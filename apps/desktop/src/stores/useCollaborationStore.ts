@@ -8,7 +8,6 @@
 import { create } from "zustand";
 import { getCollaborationState } from "@/commands";
 import { on } from "@/electron";
-import { toast } from "@tau/ui";
 import { DEFAULT_COLLABORATION_URL, type CollaborationState } from "@tau/collaboration";
 
 // 直接看桥是否注入（与 @/electron 的 isElectron 同一判据）；模块加载即接线，不读可被测试替身省略的导出
@@ -29,9 +28,6 @@ const useCollaborationStore = create<State>()(() => ({
 }));
 
 function connect() {
-  on("collaboration:save-blocked", (_event, payload: { message: string }) =>
-    toast.error(payload.message)
-  );
   on("collaboration:state", (_event, state: CollaborationState) =>
     useCollaborationStore.setState({ ...state, synced: true })
   );

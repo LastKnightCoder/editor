@@ -16,15 +16,26 @@ export function acknowledgeFreeze(
   if (!session.drainingViews.size) waiter?.resolve();
 }
 
-export async function freeze(runtime: ContentSessionRuntime, session: RuntimeSession) {
+export async function freeze(
+  runtime: ContentSessionRuntime,
+  session: RuntimeSession,
+  signal?: AbortSignal
+) {
+  signal?.throwIfAborted();
   if (session.info.frozen) throw new Error("内容正在切换，请稍后重试");
   session.info.frozen = true;
   const requestId = randomUUID();
   session.drainingViews = new Set(
     [...runtime.views].filter(([, view]) => view.documentId === session.info.id).map(([id]) => id)
   );
+  let cancel: (() => void) | undefined;
   const drained = new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("有编辑窗口未完成保存，请稍后重试")), 10000);
+    cancel = () => {
+      clearTimeout(timeout);
+      reject(signal?.reason);
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
     runtime.freezeWaiters.set(session.info.id, {
       id: requestId,
       resolve: () => {
@@ -46,7 +57,9 @@ export async function freeze(runtime: ContentSessionRuntime, session: RuntimeSes
     if (runtime.freezeWaiters.get(session.info.id)?.id === requestId) runtime.unfreeze(session);
     throw error;
   } finally {
-    runtime.freezeWaiters.delete(session.info.id);
+    if (cancel) signal?.removeEventListener("abort", cancel);
+    if (runtime.freezeWaiters.get(session.info.id)?.id === requestId)
+      runtime.freezeWaiters.delete(session.info.id);
   }
 }
 

@@ -46,18 +46,26 @@ export interface ContentProjectionStore {
   commit(write: ContentProjectionWrite): { changed: boolean; writtenBlocks: number };
 }
 
-export function project(runtime: ContentSessionRuntime, session: RuntimeSession): Promise<void> {
+export function project(
+  runtime: ContentSessionRuntime,
+  session: RuntimeSession,
+  checkScope?: () => void
+): Promise<void> {
   if (session.doc.getMap("meta").get("version") !== NODE_DOCUMENT_VERSION) return Promise.resolve();
   const pending = runtime.projecting.get(session);
   if (pending) return pending;
-  const task = runtime.projectSession(session).finally(() => {
+  const task = runtime.projectSession(session, checkScope).finally(() => {
     runtime.projecting.delete(session);
   });
   runtime.projecting.set(session, task);
   return task;
 }
 
-export async function projectSession(runtime: ContentSessionRuntime, session: RuntimeSession) {
+export async function projectSession(
+  runtime: ContentSessionRuntime,
+  session: RuntimeSession,
+  checkScope?: () => void
+) {
   const started = performance.now();
   let stage = "checkpoint",
     path = "idle",
@@ -78,6 +86,7 @@ export async function projectSession(runtime: ContentSessionRuntime, session: Ru
     const database = source && databaseModule.getDatabase(source.databaseName);
     stage = "assets";
     await runtime.sharedEffects?.preserveOwnerImages(session);
+    checkScope?.();
     if (
       !source ||
       !database?.open ||
@@ -167,6 +176,7 @@ export async function projectSession(runtime: ContentSessionRuntime, session: Ru
         content = value.content;
       }
       selectedBlocks = content.length;
+      checkScope?.();
       if (
         databaseModule.getDatabase(source.databaseName) !== database ||
         !database.open ||

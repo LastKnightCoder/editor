@@ -1,4 +1,5 @@
 export interface DocumentDrainScope {
+  signal?: AbortSignal;
   databaseName?: string;
   windowId?: number;
   /** 覆盖安装期间旧正文视图保持冻结，直到会话被释放。 */
@@ -13,6 +14,7 @@ interface Provider {
   priority?: number;
   has(scope: DocumentDrainScope): boolean;
   prepare(scope: DocumentDrainScope): Promise<DocumentDrain>;
+  preserve?(scope: DocumentDrainScope): void;
 }
 const providers = new Set<Provider>();
 export function registerDurableDocuments(provider: Provider): () => void {
@@ -22,15 +24,62 @@ export function registerDurableDocuments(provider: Provider): () => void {
 export function hasDurableDocuments(scope: DocumentDrainScope): boolean {
   return [...providers].some(provider => provider.has(scope));
 }
+
+/** 强制退出只保全恢复材料，不确认主库投影，也不清理失败的草稿。 */
+export function preserveDurableDocuments(scope: DocumentDrainScope): void {
+  for (const provider of providers) {
+    try {
+      provider.preserve?.(scope);
+    } catch (error) {
+      console.error("[document-exit] 恢复检查点未能补存，保留已有日志与草稿", error);
+    }
+  }
+}
+
+function prepareProvider(provider: Provider, scope: DocumentDrainScope): Promise<DocumentDrain> {
+  scope.signal?.throwIfAborted();
+  const task = provider.prepare(scope);
+  const signal = scope.signal;
+  if (!signal) return task;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    task.then(
+      drain => {
+        signal.removeEventListener("abort", abort);
+        if (signal.aborted) {
+          try {
+            drain.rollback();
+          } catch (error) {
+            console.error("[document-exit] 迟到的保存屏障回滚失败", error);
+          }
+          reject(signal.reason);
+        } else resolve(drain);
+      },
+      error => {
+        signal.removeEventListener("abort", abort);
+        reject(error);
+      }
+    );
+    if (signal.aborted) abort();
+  });
+}
 export async function prepareDurableDocuments(scope: DocumentDrainScope): Promise<DocumentDrain> {
   const drains: DocumentDrain[] = [];
   try {
     for (const provider of [...providers].sort(
       (left, right) => (left.priority ?? 0) - (right.priority ?? 0)
     ))
-      drains.push(await provider.prepare(scope));
+      drains.push(await prepareProvider(provider, scope));
+    scope.signal?.throwIfAborted();
   } catch (error) {
-    drains.reverse().forEach(drain => drain.rollback());
+    for (const drain of drains.reverse()) {
+      try {
+        drain.rollback();
+      } catch (rollbackError) {
+        console.error("[document-exit] 保存屏障回滚失败，继续恢复其他文档", rollbackError);
+      }
+    }
     throw error;
   }
   return {

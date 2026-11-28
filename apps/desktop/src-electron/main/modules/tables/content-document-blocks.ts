@@ -244,14 +244,20 @@ export class ContentDocumentBlocks {
         clearRelations.run(value.documentId, contentId, id);
         clearNodes.run(contentId, id);
       }
-      const upsert = db.prepare(
-        "INSERT INTO content_document_blocks(content_id,block_id,position,content,count) VALUES (?,?,?,?,?) ON CONFLICT(content_id,block_id) DO UPDATE SET position=excluded.position,content=excluded.content,count=excluded.count"
+      const insertBlock = db.prepare(
+        "INSERT INTO content_document_blocks(content_id,block_id,position,content,count) VALUES (?,?,?,?,?)"
+      );
+      // UPSERT 的更新分支会覆盖任务身份触发器的冲突策略，已有块须直接更新。
+      const updateBlock = db.prepare(
+        "UPDATE content_document_blocks SET position=?,content=?,count=? WHERE content_id=? AND block_id=?"
       );
       const insertNode = db.prepare(
         "INSERT INTO content_document_node_blocks(content_id,node_id,block_id) VALUES (?,?,?)"
       );
       for (const block of changed) {
-        upsert.run(contentId, block.id, block.position, block.content, block.count);
+        if (block.old)
+          updateBlock.run(block.position, block.content, block.count, contentId, block.id);
+        else insertBlock.run(contentId, block.id, block.position, block.content, block.count);
         for (const nodeId of block.nodeIds) insertNode.run(contentId, nodeId, block.id);
       }
       let delta = changed.reduce(

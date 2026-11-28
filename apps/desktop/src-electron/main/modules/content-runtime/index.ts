@@ -15,12 +15,14 @@ import databaseModule from "../database";
 import { restoreContentBinding } from "../collaboration/content-repository";
 import {
   hasDurableDocuments,
-  prepareDurableDocuments,
   registerDurableDocuments,
   type DocumentDrain,
   type DocumentDrainScope,
 } from "../durable-document-lifecycle";
 import { registerDurableEntityHolds } from "../durable-entity-holds";
+import { forcePendingDocumentExit, requestDocumentWindowClose } from "../document-exit";
+import { isAppQuitting } from "../../app-quit-state";
+import { preserveSessionCheckpoints } from "./drain";
 import type { CollaborationLocalStore } from "../collaboration/local-store";
 import type { CollaborationAssetService } from "../collaboration/asset-service";
 import type { ContentLocalState } from "../collaboration/content-local-state";
@@ -110,8 +112,6 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
   readonly frozenForDownload = new Set<RuntimeSession>();
 
   freezeWaiters = new Map<string, { id: string; resolve(): void }>();
-
-  protected closingWindows = new Set<number>();
 
   protected autoFlushInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -371,6 +371,7 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
     this.stopDocumentDrain = registerDurableDocuments({
       has: scope => this.hasViews(scope),
       prepare: scope => this.drainDatabase(scope),
+      preserve: scope => preserveSessionCheckpoints(this, scope),
     });
   }
 
@@ -470,8 +471,8 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
     return acknowledgeFreeze(this, viewId, requestId);
   }
 
-  async freeze(session: RuntimeSession) {
-    return freeze(this, session);
+  async freeze(session: RuntimeSession, signal?: AbortSignal) {
+    return freeze(this, session, signal);
   }
 
   removeWindowViews(windowId: number) {
@@ -490,23 +491,15 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
       this.sharing?.removeWindowViews(window.id);
     });
     window.on("close", event => {
+      if (isAppQuitting()) {
+        event.preventDefault();
+        forcePendingDocumentExit();
+        return;
+      }
       const scope = { windowId: window.id, reason: "window-close" as const };
       if (!hasDurableDocuments(scope)) return;
       event.preventDefault();
-      if (this.closingWindows.has(window.id)) return;
-      this.closingWindows.add(window.id);
-      void prepareDurableDocuments(scope)
-        .then(drain => {
-          drain.commit();
-          if (!window.isDestroyed()) window.destroy();
-        })
-        .catch(error => {
-          if (!window.isDestroyed())
-            window.webContents.send("collaboration:save-blocked", {
-              message: `部分内容未能确认保存，窗口已保留。${error instanceof Error ? error.message : String(error)}`,
-            });
-        })
-        .finally(() => this.closingWindows.delete(window.id));
+      requestDocumentWindowClose(window);
     });
     window.once("closed", () => {
       this.removeWindowViews(window.id);
@@ -564,12 +557,12 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
     );
   }
 
-  project(session: RuntimeSession): Promise<void> {
-    return project(this, session);
+  project(session: RuntimeSession, checkScope?: () => void): Promise<void> {
+    return project(this, session, checkScope);
   }
 
-  async projectSession(session: RuntimeSession) {
-    return projectSession(this, session);
+  async projectSession(session: RuntimeSession, checkScope?: () => void) {
+    return projectSession(this, session, checkScope);
   }
 
   removeStoredSession(id: string, onRemove?: () => void) {

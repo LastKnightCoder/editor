@@ -16,10 +16,12 @@ const state = vi.hoisted(() => ({
   exit: vi.fn(),
   disposeContent: vi.fn(),
   shutdownLocalContent: vi.fn(),
+  preserve: vi.fn(),
   durable: vi.fn(async () => ({ commit() {}, rollback() {} })),
 }));
 vi.mock("../modules/durable-document-lifecycle", () => ({
   prepareDurableDocuments: state.durable,
+  preserveDurableDocuments: state.preserve,
 }));
 vi.mock("electron", () => ({
   autoUpdater: { on: (...args: any[]) => state.nativeUpdater.on(...args) },
@@ -136,6 +138,10 @@ function window() {
     id: 1,
     webContents: { send: vi.fn(), isDestroyed: () => destroyed },
     isDestroyed: () => destroyed,
+    isVisible: () => !destroyed,
+    isFocused: () => !destroyed,
+    show() {},
+    focus() {},
     destroy: vi.fn(() => {
       destroyed = true;
       events.emit("closed");
@@ -158,6 +164,7 @@ beforeEach(async () => {
   state.exit.mockReset();
   state.disposeContent.mockReset();
   state.shutdownLocalContent.mockReset();
+  state.preserve.mockReset();
   state.durable.mockReset().mockResolvedValue({ commit() {}, rollback() {} });
   child = new Child();
   state.host = new PluginBackendManager({ authorized: async () => true, spawn: () => child });
@@ -461,10 +468,19 @@ it.each(["白板投影失败", "正文未确认保存"])(
     state.durable.mockRejectedValueOnce(new Error(message));
     setup({ getTrayManager: () => undefined });
     must(state.events.get("before-quit"), "before-quit")({ preventDefault: vi.fn() });
-    await vi.advanceTimersByTimeAsync(20000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(state.exit).not.toHaveBeenCalled();
     expect(win.destroy).not.toHaveBeenCalled();
-    expect(win.webContents.send).not.toHaveBeenCalled();
+    const prompt = win.webContents.send.mock.calls.find(
+      ([channel]) => channel === "documents:exit-blocked"
+    );
+    expect(prompt).toBeDefined();
+    must(state.handlers.get("documents:exit-decision"), "documents:exit-decision")(
+      { sender: win.webContents },
+      prompt?.[1].requestId,
+      "cancel"
+    );
+    await vi.advanceTimersByTimeAsync(0);
     expect(must(state.host, "state.host").beginDrain).not.toHaveBeenCalled();
     expect(state.shutdownLocalContent).not.toHaveBeenCalled();
     win.webContents.send.mockImplementation(() =>
@@ -480,6 +496,37 @@ it.each(["白板投影失败", "正文未确认保存"])(
     expect(state.shutdownLocalContent).toHaveBeenCalledOnce();
   }
 );
+
+it("用户仍然退出时保全日志，保存失败不再阻断收尾", async () => {
+  vi.useFakeTimers();
+  const win = window();
+  state.windows = [win];
+  state.durable.mockRejectedValueOnce(new Error("主库投影失败"));
+  win.webContents.send.mockImplementation((channel: string) => {
+    if (channel === "app:quitting")
+      must(
+        state.handlers.get("app:quitting-ready"),
+        "app:quitting-ready"
+      )({ sender: win.webContents });
+  });
+  setup({ getTrayManager: () => undefined });
+  must(state.events.get("before-quit"), "before-quit")({ preventDefault: vi.fn() });
+  await vi.advanceTimersByTimeAsync(0);
+  const prompt = win.webContents.send.mock.calls.find(
+    ([channel]) => channel === "documents:exit-blocked"
+  );
+  expect(prompt).toBeDefined();
+  must(state.handlers.get("documents:exit-decision"), "documents:exit-decision")(
+    { sender: win.webContents },
+    prompt?.[1].requestId,
+    "force"
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.preserve).toHaveBeenCalledWith({ reason: "quit" });
+  expect(state.exit).toHaveBeenCalledExactlyOnceWith(0);
+  expect(win.destroy).toHaveBeenCalledOnce();
+  expect(state.shutdownLocalContent).toHaveBeenCalledOnce();
+});
 
 it("保存屏障未完成时再次退出仍阻止 Electron 默认关窗", async () => {
   vi.useFakeTimers();

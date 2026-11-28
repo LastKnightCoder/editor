@@ -216,6 +216,7 @@ export async function setup(
     runtime,
     sharedDirectory: directory,
     local: localRuntime,
+    sessionRuntime: local,
     localSessions,
     localStore,
     localDirectory,

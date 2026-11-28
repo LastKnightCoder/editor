@@ -27,6 +27,7 @@ import AutoSyncManager from "@/components/AutoSyncManager";
 import { MediaModalHost } from "@/editor-providers/mediaModalHost";
 import ConversationFlashcardModal from "@/features/flashcards/components/ConversationFlashcardDialog";
 import GlobalFindBar from "@/components/GlobalFindBar";
+import { DocumentExitDialog } from "@/app/DocumentExitDialog";
 
 import { on, off } from "@/electron";
 import { platform } from "@/platform";
@@ -149,6 +150,7 @@ const Application = () => {
               }}
             >
               <AutoSyncManager />
+              <DocumentExitDialog />
               <MediaModalHost />
               <ConversationFlashcardModal />
               <DndProvider backend={HTML5Backend}>

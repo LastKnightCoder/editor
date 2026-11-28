@@ -55,10 +55,55 @@ globalThis.__tauContentProductionAudit = audit;
 const Sqlite = createRequire(path.join(application, "package.json"))("better-sqlite3");
 const transaction = Sqlite.prototype.transaction;
 Sqlite.prototype.transaction = function (...args) {
-  const execute = transaction.apply(this, args);
   const database = this;
+  const callback = args[0];
+  args[0] = function (...parameters) {
+    const fault = globalThis.__tauContentProductionProjectionCrash;
+    const matches = fault && fault.database === database.name;
+    const before = matches
+      ? database
+          .prepare("SELECT revision FROM content_documents WHERE content_id=?")
+          .get(fault.contentId)?.revision
+      : undefined;
+    const result = Reflect.apply(callback, this, parameters);
+    if (matches && fault.phase === "inside-transaction") {
+      const after = database
+        .prepare("SELECT revision FROM content_documents WHERE content_id=?")
+        .get(fault.contentId)?.revision;
+      if (before !== after) {
+        assert.equal(database.inTransaction, true);
+        fs.writeFileSync(fault.marker, JSON.stringify({ phase: fault.phase, before, after }), {
+          flush: true,
+        });
+        process.kill(process.pid, "SIGKILL");
+      }
+    }
+    return result;
+  };
+  const execute = transaction.apply(this, args);
   return new Proxy(execute, {
     apply(run, receiver, parameters) {
+      const projectionCrash = globalThis.__tauContentProductionProjectionCrash;
+      if (
+        projectionCrash?.database === database.name &&
+        projectionCrash.phase === "after-commit" &&
+        !database.inTransaction
+      ) {
+        const read = database.prepare("SELECT revision FROM content_documents WHERE content_id=?");
+        const before = read.get(projectionCrash.contentId)?.revision;
+        const result = Reflect.apply(run, receiver, parameters);
+        const after = read.get(projectionCrash.contentId)?.revision;
+        if (before !== after) {
+          assert.equal(database.inTransaction, false);
+          fs.writeFileSync(
+            projectionCrash.marker,
+            JSON.stringify({ phase: projectionCrash.phase, before, after }),
+            { flush: true }
+          );
+          process.kill(process.pid, "SIGKILL");
+        }
+        return result;
+      }
       const fault = globalThis.__tauContentProductionBindingCrash;
       if (!fault || fault.database !== database.name || database.inTransaction)
         return Reflect.apply(run, receiver, parameters);

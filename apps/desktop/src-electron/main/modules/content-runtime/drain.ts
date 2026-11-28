@@ -25,6 +25,29 @@ export function hasViews(runtime: ContentSessionRuntime, scope: DocumentDrainSco
   return runtime.lifecycle.hasOpening(scope) || runtime.sessionsForDrain(scope).length > 0;
 }
 
+export function preserveSessionCheckpoints(
+  runtime: ContentSessionRuntime,
+  scope: DocumentDrainScope
+) {
+  for (const session of runtime.sessionsForDrain(scope)) {
+    try {
+      runtime.store.db.transaction(() => {
+        runtime.store.compact(session.info.id, session.doc);
+        runtime.store.metadata(session.info);
+      })();
+      const cached = runtime.store.load(session.info.id);
+      try {
+        if (contentRevision({ ...session, doc: cached.doc }) !== contentRevision(session))
+          throw new Error("恢复检查点尚未完整保存");
+      } finally {
+        cached.doc.destroy();
+      }
+    } catch (error) {
+      console.error("[document-exit] 正文保全失败，保留已有日志与草稿", error);
+    }
+  }
+}
+
 export function drainDatabase(
   runtime: ContentSessionRuntime,
   scope: DocumentDrainScope
@@ -48,28 +71,38 @@ export async function prepareSessionDrain(
     throw new Error("正文正在保存并关闭，请稍后重试");
   for (const { session } of affected) runtime.draining.add(session);
   const resumed: RuntimeSession[] = [];
+  let rolledBack = false;
   const resume = () => {
     for (const session of resumed) {
       if (runtime.sessions.get(session.info.id) !== session || !session.info.frozen) continue;
-      runtime.unfreeze(session);
-      session.provider?.attach();
-      runtime.sharedEffects?.attach(session);
+      try {
+        runtime.unfreeze(session);
+        session.provider?.attach();
+        runtime.sharedEffects?.attach(session);
+      } catch (error) {
+        console.error("[document-exit] 恢复视图通知失败，保留正文与恢复材料", error);
+      }
     }
   };
   const release = () => {
     for (const { session } of affected) runtime.draining.delete(session);
   };
   const rollback = () => {
+    if (rolledBack) return;
+    rolledBack = true;
     release();
     resume();
   };
+  scope.signal?.addEventListener("abort", rollback, { once: true });
   try {
     for (const { session, source, database } of affected) {
+      scope.signal?.throwIfAborted();
       if (!session.info.frozen) {
         resumed.push(session);
-        await runtime.freeze(session);
+        await runtime.freeze(session, scope.signal);
       } else if (session.drainingViews?.size) throw new Error("正文仍有未确认输入，不能退出");
       const check = () => {
+        scope.signal?.throwIfAborted();
         if (
           runtime.sessions.get(session.info.id) !== session ||
           session.info.source !== source ||
@@ -110,11 +143,11 @@ export async function prepareSessionDrain(
           continue;
         }
       }
-      await runtime.project(session);
+      await runtime.project(session, check);
       check();
       if (session.info.mode === "local" && database?.open && session.projectionDirty) {
         // 等到的保存可能在最后一批排空输入前就捕获了候选。
-        await runtime.project(session);
+        await runtime.project(session, check);
         check();
         if (session.projectionDirty) throw new Error("正文仍有未保存的修改，请重试");
       }
@@ -144,5 +177,7 @@ export async function prepareSessionDrain(
   } catch (failure) {
     rollback();
     throw failure;
+  } finally {
+    scope.signal?.removeEventListener("abort", rollback);
   }
 }
