@@ -1,9 +1,9 @@
 {
   "exit.title.window": "關閉視窗前，有內容還沒儲存好",
   "exit.title.quit": "結束前，有內容還沒儲存好",
-  "exit.description": "最近的修改還沒能確認儲存。可以再試一次，或者先回去繼續編輯。",
+  "exit.description": "最近的修改沒能寫入磁碟。可以再試一次，或者先回去繼續編輯。",
   "exit.safe": "已儲存的內容和本機復原記錄都會保留，重新開啟後自動復原",
-  "exit.risk": "如果現在結束，尚未寫入本機的輸入可能找不回來",
+  "exit.risk": "如果現在結束，最後幾秒的輸入可能找不回來",
   "exit.cause": "查看原因",
   "exit.retrying": "正在儲存…",
   "exit.cancel": "繼續編輯",

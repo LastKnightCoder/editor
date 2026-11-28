@@ -1,9 +1,9 @@
 {
   "exit.title.window": "Some changes aren't saved yet",
   "exit.title.quit": "Some changes aren't saved yet",
-  "exit.description": "Your latest edits haven't been confirmed saved. Try again, or go back and keep editing.",
+  "exit.description": "Your latest edits couldn't be written to disk. Try again, or go back and keep editing.",
   "exit.safe": "Saved content and local recovery records are kept and restored when you reopen",
-  "exit.risk": "If you exit now, input not yet written to local storage may be lost",
+  "exit.risk": "If you exit now, the last few seconds of input may be lost",
   "exit.cause": "Show details",
   "exit.retrying": "Saving…",
   "exit.cancel": "Keep editing",
