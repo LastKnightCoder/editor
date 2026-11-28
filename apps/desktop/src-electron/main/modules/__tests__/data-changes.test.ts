@@ -160,7 +160,7 @@ describe("业务变更读取", () => {
       )
       .run().lastInsertRowid;
     db.prepare(
-      "INSERT INTO content_documents(content_id,document_id,format_version,contracts,revision) VALUES(?,'note',3,'{}','r1')"
+      "INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES(?,'note',5,'[]','r1')"
     ).run(content);
     const id = db
       .prepare(

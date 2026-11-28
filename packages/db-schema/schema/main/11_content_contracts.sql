@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS content_documents (
   content_id INTEGER PRIMARY KEY REFERENCES contents(id) ON DELETE CASCADE,
   document_id TEXT NOT NULL UNIQUE,
   format_version INTEGER NOT NULL,
-  contracts TEXT NOT NULL,
+  contract_ids TEXT NOT NULL,
   revision TEXT NOT NULL,
   migration_operation_id TEXT,
   migration_receipt TEXT

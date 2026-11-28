@@ -29,7 +29,7 @@ Agent 在正文上的在场由桌面主进程 `AgentPresenceHub`（`src-electron
 
 Slate 包裹或解包行内元素时，以现有正文分界和片段归属移动文本叶子，保留原共享文字及格式，使并发输入与撤销跟随原片段。移动元素使用其稳定身份更新位置引用。
 
-契约是节点数据版本的 JSON 说明，按内容摘要去重；节点保存契约引用。声明及完整 v1→v2 示例以[插件作者文档](/plugins/tau-plugin-template/docs/editor-collaboration.md)为准。普通属性默认同步，没有 `SOURCE_FIELDS`、字段名黑名单或 private blocks 同步开关；折叠、当前步骤等视图状态放本机记录，编译结果放可重建缓存。内置代码块的数据版本 2 用 `code-step` 子节点保存各步源码，复用同一 `textFields` 机制。源码字段服务 `IEditorTextFields` 由文档提供：节点树文档按 Y.Text 增量写入；本地 Y.Doc 文档（`createLocalYjsDocument`，如 Markdown 文件窗口）注册 `@tau/editor/api` 的 `slateTextFields`，字段是节点属性，经 Slate 操作整段写入后由 slate-yjs 同步，撤销走该文档的 UndoManager；无文档的临时编辑器由内核提供同样的本地字段。
+契约是节点数据版本的 JSON 说明，按内容摘要去重；节点保存契约引用。本机主库的契约定义按资料库共享，传输与独立文档仍携带完整字典，存储边界见[正文持久化](/docs/architecture/content-storage.md)。声明及完整 v1→v2 示例以[插件作者文档](/plugins/tau-plugin-template/docs/editor-collaboration.md)为准。普通属性默认同步，没有 `SOURCE_FIELDS`、字段名黑名单或 private blocks 同步开关；折叠、当前步骤等视图状态放本机记录，编译结果放可重建缓存。内置代码块的数据版本 2 用 `code-step` 子节点保存各步源码，复用同一 `textFields` 机制。源码字段服务 `IEditorTextFields` 由文档提供：节点树文档按 Y.Text 增量写入；本地 Y.Doc 文档（`createLocalYjsDocument`，如 Markdown 文件窗口）注册 `@tau/editor/api` 的 `slateTextFields`，字段是节点属性，经 Slate 操作整段写入后由 slate-yjs 同步，撤销走该文档的 UndoManager；无文档的临时编辑器由内核提供同样的本地字段。
 
 主库在同一事务保存正文、稳定正文身份、契约和投影修订，按块存储与完整读取的边界见[正文持久化](/docs/architecture/content-storage.md)。云端协作的真实基线和 epoch 属于协作缓存及服务端，不能从主库 JSON 冒充原基线；本机正文缓存缺失时建立新基线。活跃会话保持其正文及契约，主库接收带来源和观察修订的投影。正文准备、版本转换与校验归正文入口；业务元数据不解释契约，复合创建仍在原事务内携带正文。共用正文只增加原正文引用；独立复制生成新身份并保留来源契约。
 

@@ -1,3 +1,4 @@
+import { storeContractDictionary } from "../../content-contract-store";
 /** 打开正文时的自愈：主库里缺身份、缺契约或旧格式的正文备份原文后修复落库，而不是拒绝打开。 */
 import Database from "better-sqlite3";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -185,9 +186,10 @@ describe("打开时自愈", () => {
       ).run(original);
       if (name !== "旧格式正文")
         db.prepare(
-          "INSERT INTO content_documents(content_id,document_id,format_version,contracts,revision) VALUES (8,'doc-8',2,?,'r1')"
+          "INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES (8,'doc-8',4,?,'r1')"
         ).run(
-          JSON.stringify(
+          storeContractDictionary(
+            db,
             must(ContentDocumentTable.read(db, 7), "ContentDocumentTable.read(db, 7)").contracts
           )
         );
@@ -237,16 +239,16 @@ describe("打开时自愈", () => {
       ])
     );
     db.prepare(
-      "INSERT INTO content_documents(content_id,document_id,format_version,contracts,revision) VALUES (8,'doc-8',4,'{\"未来\":1}','r9')"
+      "INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES (8,'doc-8',6,'{\"未来\":1}','r9')"
     ).run();
     await expect(runtime.open(event, { contentId: 8 })).rejects.toThrow("格式不兼容");
     expect(
       db
         .prepare(
-          "SELECT format_version,contracts,revision FROM content_documents WHERE content_id=8"
+          "SELECT format_version,contract_ids,revision FROM content_documents WHERE content_id=8"
         )
         .get()
-    ).toEqual({ format_version: 4, contracts: '{"未来":1}', revision: "r9" });
+    ).toEqual({ format_version: 6, contract_ids: '{"未来":1}', revision: "r9" });
     expect(existsSync(join(host.dir, "content-repairs"))).toBe(false);
   });
 

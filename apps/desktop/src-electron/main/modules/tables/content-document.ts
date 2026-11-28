@@ -9,6 +9,8 @@ import {
   type ContentContractDictionary,
 } from "@tau/db-schema/content-contracts";
 import { validateContentContractsSync } from "@tau/db-schema/content-contracts-node";
+import { INLINE_CONTENT_STORAGE_VERSION } from "@tau/db-schema";
+import { readContractDictionary, storeContractDictionary } from "../content-contract-store";
 import { isSupportedContentStorageVersion } from "@tau/db-schema";
 import {
   isContentEntityReference,
@@ -126,7 +128,7 @@ export class ContentDocumentTable {
       | {
           document_id: string;
           format_version: number;
-          contracts: string;
+          contract_ids: string;
           revision: string;
           content: string;
         }
@@ -136,7 +138,7 @@ export class ContentDocumentTable {
       throw new Error("正文数据格式不兼容");
     return {
       documentId: row.document_id,
-      contracts: JSON.parse(row.contracts),
+      contracts: readContractDictionary(db, row.contract_ids),
       content: JSON.parse(row.content),
       revision: row.revision,
     };
@@ -218,9 +220,15 @@ export class ContentDocumentTable {
         options.applyRelations ??
         ((removed, added) => applyContentEntityRelations(db, removed, added));
       db.prepare(
-        `INSERT INTO content_documents(content_id,document_id,format_version,contracts,revision) VALUES (?,?,2,?,?)
-        ON CONFLICT(content_id) DO UPDATE SET format_version=excluded.format_version,contracts=excluded.contracts,revision=excluded.revision`
-      ).run(contentId, value.documentId, contractsJson, revision);
+        `INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES (?,?,?,?,?)
+        ON CONFLICT(content_id) DO UPDATE SET format_version=excluded.format_version,contract_ids=excluded.contract_ids,revision=excluded.revision`
+      ).run(
+        contentId,
+        value.documentId,
+        INLINE_CONTENT_STORAGE_VERSION,
+        storeContractDictionary(db, contracts),
+        revision
+      );
       const remove = db.prepare(
         "DELETE FROM content_entity_relations WHERE document_id=? AND node_id=? AND slot=?"
       );

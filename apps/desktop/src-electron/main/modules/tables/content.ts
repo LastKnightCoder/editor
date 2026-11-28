@@ -41,6 +41,7 @@ import { bindContentReplacement } from "./content-replacement";
 import { NODE_CONTRACT_PROPERTY } from "@tau/db-schema/content-contracts";
 import { isSupportedContentStorageVersion } from "@tau/db-schema";
 import { ContentCreation } from "../content-ownership/content-creation";
+import { readContractDictionaries, readContractDictionary } from "../content-contract-store";
 import type { SqliteRow } from "../../types/table";
 
 /** 引用归零后延迟回收的宽限期：窗口内撤销重新引用即可救回正文（D-136） */
@@ -126,10 +127,10 @@ export default class ContentTable {
 
   static getAllContents(db: Database.Database): IContent[] {
     const stmt = db.prepare(
-      "SELECT c.*,d.contracts,d.revision FROM content_snapshots c LEFT JOIN content_documents d ON d.content_id=c.id ORDER BY c.create_time DESC"
+      "SELECT c.*,d.contract_ids,d.revision FROM content_snapshots c LEFT JOIN content_documents d ON d.content_id=c.id ORDER BY c.create_time DESC"
     );
     const contents = stmt.all() as SqliteRow[];
-    return contents.map(content => this.parseContent(content));
+    return this.parseContents(db, contents);
   }
 
   static getContentByIds(db: Database.Database, contentIds: number[]): IContent[] {
@@ -137,10 +138,23 @@ export default class ContentTable {
 
     const placeholders = contentIds.map(() => "?").join(",");
     const stmt = db.prepare(
-      `SELECT c.*,d.contracts,d.revision FROM content_snapshots c LEFT JOIN content_documents d ON d.content_id=c.id WHERE c.id IN (${placeholders})`
+      `SELECT c.*,d.contract_ids,d.revision FROM content_snapshots c LEFT JOIN content_documents d ON d.content_id=c.id WHERE c.id IN (${placeholders})`
     );
     const contents = stmt.all(contentIds) as SqliteRow[];
-    return contents.map(content => this.parseContent(content));
+    return this.parseContents(db, contents);
+  }
+
+  private static parseContents(db: Database.Database, rows: SqliteRow[]): IContent[] {
+    const dictionaries = readContractDictionaries(
+      db,
+      rows.map(row => (row.contract_ids as string | null) ?? "[]")
+    );
+    return rows.map((row, index) =>
+      this.parseContent({
+        ...row,
+        ...(row.contract_ids ? { contracts: JSON.stringify(dictionaries[index]) } : {}),
+      })
+    );
   }
 
   static createContent(db: Database.Database, contentData: Partial<ICreateContent>): number {
@@ -167,10 +181,10 @@ export default class ContentTable {
     if (signal?.aborted) throw new Error("正文转换已结束");
     const document = db
       .prepare(
-        "SELECT c.content, d.contracts, d.format_version FROM content_snapshots c LEFT JOIN content_documents d ON d.content_id=c.id WHERE c.id=?"
+        "SELECT c.content, d.contract_ids, d.format_version FROM content_snapshots c LEFT JOIN content_documents d ON d.content_id=c.id WHERE c.id=?"
       )
       .get(contentId) as
-      | { content: string; contracts: string | null; format_version: number | null }
+      | { content: string; contract_ids: string | null; format_version: number | null }
       | undefined;
     if (!document) return { content: "", sections: sections ? [] : undefined };
     if (
@@ -187,8 +201,8 @@ export default class ContentTable {
       ? (session.doc
           .getMap("node-tree:contracts")
           .toJSON() as import("@tau/db-schema/content-contracts").ContentContractDictionary)
-      : document.contracts
-        ? JSON.parse(document.contracts)
+      : document.contract_ids
+        ? readContractDictionary(db, document.contract_ids)
         : undefined;
     const { prepareContentNodes } = await import("../../services/content-conversion");
     return prepareContentNodes(raw, title, whole, contracts, sections, signal);

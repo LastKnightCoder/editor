@@ -1,3 +1,4 @@
+import { readContractDictionary } from "../../content-contract-store";
 // @vitest-environment node
 import Database from "better-sqlite3";
 import { execFile } from "node:child_process";
@@ -86,16 +87,16 @@ function assertMain(
   expect(row.ref_count).toBe(fixture.expectedOwnerReferences);
   const metadata = db
     .prepare(
-      "SELECT document_id,format_version,contracts FROM content_documents WHERE content_id=?"
+      "SELECT document_id,format_version,contract_ids FROM content_documents WHERE content_id=?"
     )
     .get(fixture.contentId) as {
     document_id: string;
     format_version: number;
-    contracts: string;
+    contract_ids: string;
   };
   expect(metadata.document_id).toBe(fixture.documentId);
   expect(metadata.format_version).toBe(layout);
-  expect(JSON.parse(metadata.contracts)).toEqual(fixture.contracts);
+  expect(readContractDictionary(db, metadata.contract_ids)).toEqual(fixture.contracts);
   expect(db.prepare("SELECT source_id,baseline_id FROM library_identity WHERE id=1").get()).toEqual(
     { source_id: fixture.sourceId, baseline_id: fixture.libraryBaselineId }
   );
@@ -176,7 +177,7 @@ describe.runIf(process.env.TAU_CONTENT_STORAGE_ROUNDTRIP === "1")(
       { label: "G0 普通正文", shared: false },
       { label: "G4 共享绑定、数据表及行正文", shared: true },
     ])(
-      "$label 从布局 3 经移动写回布局 2，桌面继续块级保存",
+      "$label 从布局 5 经移动写回布局 4，桌面继续块级保存",
       async ({ shared }) => {
         const fixture: StorageFixture = shared
           ? {
@@ -251,7 +252,7 @@ describe.runIf(process.env.TAU_CONTENT_STORAGE_ROUNDTRIP === "1")(
           count: nodes => getContentLength(nodes as never),
           countRules: "roundtrip-v1",
         });
-        assertMain(initial, fixture, fixture.desktopInitial, fixture.counts.initial, 3);
+        assertMain(initial, fixture, fixture.desktopInitial, fixture.counts.initial, 5);
         expect(
           initial.prepare("SELECT content FROM contents WHERE id=?").get(fixture.contentId)
         ).toEqual({ content: null });
@@ -308,7 +309,7 @@ describe.runIf(process.env.TAU_CONTENT_STORAGE_ROUNDTRIP === "1")(
 
         const returned = new Database(path);
         cleanup.push(() => returned.open && returned.close());
-        assertMain(returned, fixture, fixture.mobileExpected, fixture.counts.mobile, 2);
+        assertMain(returned, fixture, fixture.mobileExpected, fixture.counts.mobile, 4);
         for (const table of [
           "content_document_blocks",
           "content_document_node_blocks",
@@ -397,14 +398,14 @@ describe.runIf(process.env.TAU_CONTENT_STORAGE_ROUNDTRIP === "1")(
             serverUrl,
             mode: "shared",
           });
-          expect(projection.readHead().formatVersion).toBe(2);
+          expect(projection.readHead().formatVersion).toBe(4);
           expect(() =>
             projection.commit({ kind: "blocks", ...blocks, expectedRevision: "失效修订" })
           ).toThrow(/修订/);
           expect(projection.commit({ kind: "blocks", ...blocks }).changed).toBe(true);
           assertDataTables(returned, true);
         } else ContentDocumentBlocks.commit(returned, fixture.contentId, blocks);
-        assertMain(returned, fixture, fixture.desktopExpected, fixture.counts.desktop, 3);
+        assertMain(returned, fixture, fixture.desktopExpected, fixture.counts.desktop, 5);
         expect(readEntities()).toEqual(entities);
         expect(
           returned.prepare("SELECT id,ref_count FROM white_board_contents ORDER BY id").all()
@@ -426,7 +427,7 @@ describe.runIf(process.env.TAU_CONTENT_STORAGE_ROUNDTRIP === "1")(
             : {}),
           node: process.version,
           rustElapsedMs,
-          layouts: [3, 2, 3],
+          layouts: [5, 4, 5],
           rustSummary: rust.stdout.split("\n").filter(line => line.startsWith("test result:")),
         };
         console.info("[content-storage-roundtrip]", JSON.stringify(report));

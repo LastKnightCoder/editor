@@ -33,6 +33,7 @@ import {
 } from "../random-walk-sampling";
 import { contentTitles } from "./content-ai-meta";
 import ContentTable from "./content";
+import { parseStoredWalkEntries, storedWalkEntry } from "../random-walk-storage";
 
 /** 牌堆张数；池不足时有多少取多少 */
 const DECK_SIZE = 5;
@@ -248,19 +249,57 @@ export default class RandomWalkTable {
   static dailyDeck(db: Database.Database, rawParams: unknown): WalkDailyDeck {
     const date = parseDate((rawParams as Partial<RandomWalkDailyDeckParams> | null)?.date);
     if (!date) throw new Error("漫步日期无效");
-    const row = db
-      .prepare(`SELECT items, cursor FROM walk_daily_decks WHERE date = ?`)
-      .get(date) as { items: string; cursor: number } | undefined;
-    if (row) {
-      const items = this.parseDeckItems(db, row.items);
-      return { date, items, cursor: Math.min(row.cursor, items.length) };
-    }
-    const deck = this.buildDeck(db, date, []);
-    db.prepare(
-      `INSERT INTO walk_daily_decks (date, items, cursor, create_time, update_time)
-       VALUES (?, ?, 0, ?, ?)`
-    ).run(date, JSON.stringify(deck.items), Date.now(), Date.now());
-    return deck;
+    return db.transaction(() => {
+      const row = db.prepare("SELECT items,cursor FROM walk_daily_decks WHERE date=?").get(date) as
+        | { items: string; cursor: number }
+        | undefined;
+      if (row) {
+        const entries = parseStoredWalkEntries(row.items);
+        const items: WalkItem[] = [];
+        let cursor = 0;
+        for (const [index, entry] of entries.entries()) {
+          const tables = {
+            card: "cards",
+            article: "articles",
+            "project-item": "project_item",
+            "diary-moment": "diary_segments",
+            "pdf-annotation": "pdf_annotations",
+            "plugin-entity": "plugin_entities",
+          };
+          const times = db
+            .prepare(
+              "SELECT create_time,update_time FROM " + tables[entry.ref.kind] + " WHERE id=?"
+            )
+            .get(entry.ref.id) as { create_time: number; update_time: number } | undefined;
+          if (!times) continue;
+          const item = this.resolveItem(db, {
+            candidate: {
+              ...entry.ref,
+              createTime: times.create_time,
+              updateTime: times.update_time,
+              lastSeenTime: null,
+              dateKey: "",
+            },
+            reason: entry.reason,
+          });
+          if (!item) continue;
+          if (index < row.cursor) cursor++;
+          items.push(item);
+        }
+        if (items.length !== entries.length)
+          db.prepare("UPDATE walk_daily_decks SET items=?,cursor=? WHERE date=?").run(
+            JSON.stringify(items.map(storedWalkEntry)),
+            cursor,
+            date
+          );
+        return { date, items, cursor };
+      }
+      const deck = this.buildDeck(db, date, []);
+      db.prepare(
+        "INSERT INTO walk_daily_decks(date,items,cursor,create_time,update_time) VALUES (?,?,0,?,?)"
+      ).run(date, JSON.stringify(deck.items.map(storedWalkEntry)), Date.now(), Date.now());
+      return deck;
+    })();
   }
 
   static dailyAdvance(db: Database.Database, rawParams: unknown): void {
@@ -283,14 +322,14 @@ export default class RandomWalkTable {
       | { items: string }
       | undefined;
     const previousRefs = previous
-      ? this.parseDeckItems(db, previous.items).map(item => item.ref)
+      ? parseStoredWalkEntries(previous.items).map(item => item.ref)
       : [];
     const deck = this.buildDeck(db, date, previousRefs);
     db.prepare(
       `INSERT INTO walk_daily_decks (date, items, cursor, create_time, update_time)
        VALUES (?, ?, 0, ?, ?)
        ON CONFLICT(date) DO UPDATE SET items = excluded.items, cursor = 0, update_time = excluded.update_time`
-    ).run(date, JSON.stringify(deck.items), Date.now(), Date.now());
+    ).run(date, JSON.stringify(deck.items.map(storedWalkEntry)), Date.now(), Date.now());
     return deck;
   }
 
@@ -385,25 +424,6 @@ export default class RandomWalkTable {
       .map(sample => this.resolveItem(db, sample))
       .filter((item): item is WalkItem => item !== null);
     return { date, items, cursor: 0 };
-  }
-
-  /** 牌堆存档解析：标题按当前数据重算（改名、标题口径变化都跟上），失效实体直接跳过 */
-  private static parseDeckItems(db: Database.Database, itemsJson: string): WalkItem[] {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(itemsJson);
-    } catch (error) {
-      // 牌堆存档读不出时整副牌会被当成空的，下次抽取重新起牌
-      reportStoredJsonFailure("walk_daily_decks.items", error);
-      return [];
-    }
-    if (!Array.isArray(raw)) return [];
-    return raw.flatMap(entry => {
-      const item = entry as WalkItem | null;
-      if (!item?.ref) return [];
-      const title = this.resolveTitle(db, item.ref);
-      return title === null ? [] : [{ ...item, title }];
-    });
   }
 
   /** 只算标题的轻量解析（same-tag 邻居与选中项共用，不回查完整数据）；实体失效返回 null */
@@ -502,7 +522,6 @@ export default class RandomWalkTable {
       lastSeenTime,
       reason,
     };
-    const content = (contentId: number | null | undefined) => this.contentBlocks(db, contentId);
 
     switch (candidate.kind) {
       case "card": {
@@ -513,7 +532,6 @@ export default class RandomWalkTable {
         return {
           ...base,
           contentId: row.content_id,
-          content: content(row.content_id),
           excerpt: null,
           note: null,
           source: null,
@@ -530,7 +548,6 @@ export default class RandomWalkTable {
         return {
           ...base,
           contentId: row.content_id,
-          content: content(row.content_id),
           excerpt: null,
           note: null,
           source: null,
@@ -559,7 +576,6 @@ export default class RandomWalkTable {
         return {
           ...base,
           contentId: row.content_id,
-          content: content(row.content_id),
           excerpt: null,
           note: null,
           source: project?.title || null,
@@ -576,7 +592,6 @@ export default class RandomWalkTable {
         return {
           ...base,
           contentId: row.content_id,
-          content: content(row.content_id),
           excerpt: null,
           note: null,
           source: null,
@@ -607,7 +622,6 @@ export default class RandomWalkTable {
         return {
           ...base,
           contentId: null,
-          content: null,
           excerpt: quote || null,
           note: note || null,
           source: row.file_name ? `${row.file_name} · 第 ${page} 页` : `第 ${page} 页`,

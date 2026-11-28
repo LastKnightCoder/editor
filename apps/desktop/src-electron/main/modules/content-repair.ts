@@ -13,6 +13,7 @@ import { ContentIdentityTable } from "./tables/content-identity";
 import { emitContentWritten } from "./content-events";
 import { findCollaborationBinding } from "./collaboration-guard";
 import { isSupportedContentStorageVersion } from "@tau/db-schema";
+import { readContractDictionary } from "./content-contract-store";
 
 interface RawContent {
   content: string;
@@ -26,10 +27,22 @@ const readRaw = (db: Database.Database, contentId: number): RawContent | null =>
   if (!row) return null;
   const document = db
     .prepare(
-      "SELECT document_id,format_version,contracts,revision FROM content_documents WHERE content_id=?"
+      "SELECT document_id,format_version,contract_ids,revision FROM content_documents WHERE content_id=?"
     )
-    .get(contentId) as RawContent["document"];
-  return { content: row.content, document };
+    .get(contentId) as
+    | { document_id: string; format_version: number; contract_ids: string; revision: string }
+    | undefined;
+  return {
+    content: row.content,
+    document: document
+      ? {
+          ...document,
+          contracts: isSupportedContentStorageVersion(document.format_version)
+            ? JSON.stringify(readContractDictionary(db, document.contract_ids))
+            : "{}",
+        }
+      : undefined,
+  };
 };
 
 const parse = (value: string | undefined): unknown => {
@@ -108,9 +121,10 @@ export async function repairContentForOpen(
     throw new Error("正文在修复期间已变化，请重试");
   }
   const directory = join(PathUtil.getAppDir(), "content-repairs");
+  const databaseFile = basename(db.name, ".db").replaceAll(":", "_");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   writeFileSync(
-    join(directory, `${Date.now()}-${basename(db.name, ".db")}-${contentId}.json`),
+    join(directory, `${Date.now()}-${databaseFile}-${contentId}.json`),
     JSON.stringify({ database: name, contentId, ...raw }),
     { mode: 0o600 }
   );

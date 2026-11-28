@@ -309,7 +309,7 @@ BEGIN
   INSERT INTO data_change_log(domain,entity_id,operation,action) SELECT 'todo','todo:'||t.id||':'||t.create_time,'upsert','updated' FROM todo_item t WHERE t.description_content_id=NEW.content_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS dc_content_documents_update AFTER UPDATE ON content_documents WHEN OLD.revision IS NOT NEW.revision OR OLD.contracts IS NOT NEW.contracts OR OLD.format_version IS NOT NEW.format_version
+CREATE TRIGGER IF NOT EXISTS dc_content_documents_update AFTER UPDATE ON content_documents WHEN OLD.revision IS NOT NEW.revision OR OLD.contract_ids IS NOT NEW.contract_ids OR OLD.format_version IS NOT NEW.format_version
 BEGIN
   INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',e.id||':'||e.create_time,'upsert' FROM calendar_event e WHERE e.id IN (SELECT id FROM calendar_event WHERE detail_content_id=NEW.content_id);
   INSERT INTO data_change_log(domain,entity_id,operation,action) SELECT 'todo','todo:'||t.id||':'||t.create_time,'upsert','updated' FROM todo_item t WHERE t.description_content_id=NEW.content_id;

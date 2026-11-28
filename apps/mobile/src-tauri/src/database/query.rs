@@ -399,21 +399,18 @@ pub fn query_content_detail(
 
     let metadata: Option<(String, String, String, i64)> = conn
         .query_row(
-            "SELECT contracts,revision,document_id,format_version FROM content_documents WHERE content_id=?1",
+            "SELECT contract_ids,revision,document_id,format_version FROM content_documents WHERE content_id=?1",
             [id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()
         .map_err(|e| format!("DB_OPEN_FAILED: 正文契约读取失败: {e}"))?;
     let (contracts, revision, document_id) = match metadata {
-        Some((_, _, _, version)) if version != 2 && version != 3 => {
+        Some((_, _, _, version)) if version != 4 && version != 5 => {
             return Err("CONTENT_CONTRACT_INVALID: 正文数据格式不兼容".into())
         }
         Some((contracts, revision, document, _)) => (
-            Some(
-                serde_json::from_str(&contracts)
-                    .map_err(|_| "CONTENT_CONTRACT_INVALID: 正文契约损坏".to_string())?,
-            ),
+            Some(super::contract_storage::read(conn, &contracts)?),
             Some(revision),
             Some(document),
         ),

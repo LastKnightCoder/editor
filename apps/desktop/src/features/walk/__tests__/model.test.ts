@@ -16,7 +16,6 @@ const item = (reason: WalkItem["reason"]): WalkItem => ({
   ref: { kind: "card", id: 1 },
   title: "标题",
   contentId: 101,
-  content: [],
   excerpt: null,
   note: null,
   source: null,

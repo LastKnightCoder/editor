@@ -12,6 +12,7 @@ const mainSegments = [
   "main/00_pragmas.sql",
   "main/00_meta.sql",
   "main/10_core.sql",
+  "main/11_contract_definitions.sql",
   "main/11_content_contracts.sql",
   "main/13_content_blocks.sql",
   "main/14_content_history_versions.sql",

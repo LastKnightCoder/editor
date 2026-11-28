@@ -1,3 +1,4 @@
+import { readContractDictionary } from "../../content-contract-store";
 // @vitest-environment node
 import Database from "better-sqlite3";
 import { Doc } from "yjs";
@@ -128,17 +129,21 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
   const stored = (id: number) => {
     const row = db
       .prepare(
-        `SELECT c.content,c.ref_count,d.document_id,d.contracts,d.revision
+        `SELECT c.content,c.ref_count,d.document_id,d.contract_ids,d.revision
          FROM content_snapshots c JOIN content_documents d ON d.content_id=c.id WHERE c.id=?`
       )
       .get(id) as {
       content: string;
       ref_count: number;
       document_id: string;
-      contracts: string;
+      contract_ids: string;
       revision: string;
     };
-    return { ...row, nodes: JSON.parse(row.content) as FixtureParagraph[] };
+    return {
+      ...row,
+      contracts: JSON.stringify(readContractDictionary(db, row.contract_ids)),
+      nodes: JSON.parse(row.content) as FixtureParagraph[],
+    };
   };
 
   const replaceText = (id: number, text: string, revision = stored(id).revision) => {

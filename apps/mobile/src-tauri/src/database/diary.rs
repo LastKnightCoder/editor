@@ -945,10 +945,10 @@ mod tests {
         update_segment_tags(&mut conn, first.segments[0].id, vec!["日常".into()]).unwrap();
         let second = upsert_entry(&mut conn, payload("second", None, true)).unwrap();
         let untouched = second.segments[1].clone();
-        let (contracts,document,revision,source): (String,String,String,String) = conn.query_row("SELECT contracts,document_id,revision,source_id FROM content_documents,library_identity WHERE content_id=?1 AND library_identity.id=1",[first.segments[0].content_id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).unwrap();
+        let (contracts,document,revision,source): (String,String,String,String) = conn.query_row("SELECT contract_ids,document_id,revision,source_id FROM content_documents,library_identity WHERE content_id=?1 AND library_identity.id=1",[first.segments[0].content_id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).unwrap();
         let mut content = first.segments[0].content.clone();
         content[0]["children"][0]["text"] = json!("changed");
-        let contracts: Value = serde_json::from_str(&contracts).unwrap();
+        let contracts = crate::database::contract_storage::read(&conn, &contracts).unwrap();
         let tx = conn.transaction().unwrap();
         super::super::write_content_snapshot(
             &tx,

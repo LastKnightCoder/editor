@@ -145,7 +145,7 @@ describe("RandomWalkTable.pick 候选过滤", () => {
     expect(picked?.title).toBe("AI 起的标题");
     expect(picked?.tags).toEqual(["tag-a"]);
     expect(picked?.contentId).toBe(cardContent);
-    expect(picked?.content).toEqual([{ type: "p", children: [{ text: expect.any(String) }] }]);
+    expect(picked).not.toHaveProperty("content");
     expect(picked?.reason).toEqual({ type: "random" });
 
     const articleContent = insertContent(
@@ -213,7 +213,7 @@ describe("RandomWalkTable.pick 候选过滤", () => {
     expect(annotation?.excerpt).toContain("被划线摘录");
     expect(annotation?.note).toBe("当年读到这里的想法记录。");
     expect(annotation?.source).toBe("论文.pdf · 第 3 页");
-    expect(annotation?.content).toBeNull();
+    expect(annotation).not.toHaveProperty("content");
     expect(annotation?.contentId).toBeNull();
     expect(annotation?.tags).toEqual(["pdf-tag"]);
   });
@@ -372,6 +372,26 @@ describe("RandomWalkTable 今日牌堆", () => {
     expect(deck.items.map(item => item.ref.id)).not.toContain(first.items[4].ref.id);
     expect(deck.items).toHaveLength(4);
     expect(deck.cursor).toBe(2);
+  });
+
+  it("已读项删除后仍从原来的未读牌继续，落库只保留引用", () => {
+    seedPool(10);
+    const first = RandomWalkTable.dailyDeck(db, { date: TODAY });
+    RandomWalkTable.dailyAdvance(db, { date: TODAY, cursor: 2 });
+    db.prepare("DELETE FROM cards WHERE id=?").run(first.items[0].ref.id);
+    const current = RandomWalkTable.dailyDeck(db, { date: TODAY });
+    expect(current.items[current.cursor].ref).toEqual(first.items[2].ref);
+    const raw = db.prepare("SELECT items FROM walk_daily_decks WHERE date=?").get(TODAY) as {
+      items: string;
+    };
+    expect(JSON.parse(raw.items)).toEqual(
+      current.items.map(({ ref, reason }) => ({ ref, reason }))
+    );
+    const selected = current.items[current.cursor];
+    db.prepare("UPDATE cards SET tags='[\"新标签\"]' WHERE id=?").run(selected.ref.id);
+    expect(RandomWalkTable.dailyDeck(db, { date: TODAY }).items[current.cursor].tags).toContain(
+      "新标签"
+    );
   });
 
   it("空池落库空牌堆且不抛错", () => {

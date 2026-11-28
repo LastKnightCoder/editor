@@ -406,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "由桌面交换测试提供隔离的共享正文布局 3 数据库文件"]
+    #[ignore = "由桌面交换测试提供隔离的共享正文布局 5 数据库文件"]
     fn desktop_shared_projection_roundtrip() {
         let baseline: Value = serde_json::from_str(include_str!(
             "../../../../../packages/db-schema/fixtures/content-storage-roundtrip-v1.json"
@@ -440,7 +440,7 @@ mod tests {
                 &db,
                 "SELECT format_version FROM content_documents WHERE content_id=7"
             ),
-            vec![3]
+            vec![5]
         );
         let binding = read_binding(&db, content_id).unwrap().unwrap();
         let room = fixture["binding"]["documentId"].as_str().unwrap();
@@ -523,7 +523,7 @@ mod tests {
                 &db,
                 "SELECT format_version FROM content_documents WHERE content_id=7"
             ),
-            vec![3]
+            vec![5]
         );
         assert_table_refs(&db, &fixture["expectedBefore"]);
 
@@ -541,7 +541,7 @@ mod tests {
                 &db,
                 "SELECT format_version FROM content_documents WHERE content_id=7"
             ),
-            vec![2]
+            vec![4]
         );
         assert_eq!(ints(&db, "SELECT COUNT(*) FROM operation WHERE operation_content_type='content' AND operation_id=7 AND operation_action='update'"), vec![1]);
         assert_eq!(

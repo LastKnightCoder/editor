@@ -89,7 +89,6 @@ const item = (id: number, title: string, tags: string[] = []): WalkItem => ({
   ref: { kind: "card", id },
   title,
   contentId: id,
-  content: [{ type: "p", children: [{ text: "正文" }] }],
   excerpt: null,
   note: null,
   source: null,

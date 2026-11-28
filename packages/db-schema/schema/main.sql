@@ -233,6 +233,11 @@ CREATE TABLE IF NOT EXISTS video_notes (
         transcript TEXT DEFAULT ''
       , transcript_segments TEXT DEFAULT '', transcript_word_segments TEXT DEFAULT '', summary TEXT DEFAULT '', highlights TEXT DEFAULT '[]', insights TEXT DEFAULT '');
 
+CREATE TABLE IF NOT EXISTS content_contract_definitions (
+  hash TEXT PRIMARY KEY NOT NULL,
+  definition TEXT NOT NULL
+);
+
 -- 身份基线随完整库快照传播，不使用本机库名推断同源。
 CREATE TABLE IF NOT EXISTS library_identity (
   id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -245,7 +250,7 @@ CREATE TABLE IF NOT EXISTS content_documents (
   content_id INTEGER PRIMARY KEY REFERENCES contents(id) ON DELETE CASCADE,
   document_id TEXT NOT NULL UNIQUE,
   format_version INTEGER NOT NULL,
-  contracts TEXT NOT NULL,
+  contract_ids TEXT NOT NULL,
   revision TEXT NOT NULL,
   migration_operation_id TEXT,
   migration_receipt TEXT
@@ -1369,7 +1374,7 @@ BEGIN
   INSERT INTO data_change_log(domain,entity_id,operation,action) SELECT 'todo','todo:'||t.id||':'||t.create_time,'upsert','updated' FROM todo_item t WHERE t.description_content_id=NEW.content_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS dc_content_documents_update AFTER UPDATE ON content_documents WHEN OLD.revision IS NOT NEW.revision OR OLD.contracts IS NOT NEW.contracts OR OLD.format_version IS NOT NEW.format_version
+CREATE TRIGGER IF NOT EXISTS dc_content_documents_update AFTER UPDATE ON content_documents WHEN OLD.revision IS NOT NEW.revision OR OLD.contract_ids IS NOT NEW.contract_ids OR OLD.format_version IS NOT NEW.format_version
 BEGIN
   INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',e.id||':'||e.create_time,'upsert' FROM calendar_event e WHERE e.id IN (SELECT id FROM calendar_event WHERE detail_content_id=NEW.content_id);
   INSERT INTO data_change_log(domain,entity_id,operation,action) SELECT 'todo','todo:'||t.id||':'||t.create_time,'upsert','updated' FROM todo_item t WHERE t.description_content_id=NEW.content_id;

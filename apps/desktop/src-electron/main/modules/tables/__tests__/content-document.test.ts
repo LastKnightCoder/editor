@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Descendant } from "slate";
 import schema from "@tau/db-schema/schema/main.sql?raw";
-import { canonicalContractJson, prepareContentContract } from "@tau/db-schema/content-contracts";
+import { prepareContentContract } from "@tau/db-schema/content-contracts";
 import { validateContentContractsSync } from "@tau/db-schema/content-contracts-node";
 import { ContentIdentityTable } from "../content-identity";
 import { ContentDocumentTable, type ContentDocumentWrite } from "../content-document";
@@ -216,11 +216,13 @@ describe("正文身份、契约与关系账的持久化", () => {
       installDocument: true,
       count: 0,
     });
-    db.prepare("UPDATE content_documents SET contracts=? WHERE content_id=1").run(
-      canonicalContractJson(saved.contracts)
-    );
+    for (const [hash, definition] of Object.entries(saved.contracts))
+      db.prepare("UPDATE content_contract_definitions SET definition=? WHERE hash=?").run(
+        JSON.stringify(Object.fromEntries(Object.entries(definition).reverse())),
+        hash
+      );
     const incoming = must(ContentDocumentTable.read(db, 1), "ContentDocumentTable.read(db, 1)");
-    expect(JSON.stringify(incoming.contracts)).not.toBe(JSON.stringify(saved.contracts));
+    expect(incoming.contracts).toEqual(saved.contracts);
     incoming.content[0].custom = { preserve: true, edited: true };
     const updated = ContentDocumentTable.commit(db, 1, incoming, {
       expectedRevision: incoming.revision,
@@ -298,7 +300,7 @@ describe("正文身份、契约与关系账的持久化", () => {
     }
   );
 
-  it("一次读取正文及契约，原始正文不在主进程解析或重编码，并保留取消信号", async () => {
+  it("分层读取正文及共享契约时不解析或重编码原始正文，并保留取消信号", async () => {
     const db = database();
     const old = await prepareContentContract("example.source", {
       type: "example.source",
@@ -325,7 +327,7 @@ describe("正文身份、契约与关系账的持久化", () => {
     expect(await ContentTable.readText(db, id, "标题", false, false, controller.signal)).toEqual({
       content: "旧源码",
     });
-    expect(queries).toHaveBeenCalledTimes(1);
+    expect(queries.mock.calls.filter(([sql]) => sql.includes("content_snapshots"))).toHaveLength(1);
     expect(readDocument).not.toHaveBeenCalled();
     expect(parse).not.toHaveBeenCalledWith(raw);
     expect(execution.execute).toHaveBeenCalledWith(

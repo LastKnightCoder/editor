@@ -209,6 +209,7 @@ pub(super) fn needs_main_initialization(conn: &Connection) -> Result<bool, Strin
         || !task_projection_complete(conn)?
         || needs_receipt_upgrade(conn)?
         || super::query_database_migration::needs_upgrade(conn)?
+        || super::contract_storage::needs_upgrade(conn)?
     {
         return Ok(true);
     }
@@ -327,6 +328,7 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
             tx.execute_batch(&format!("DROP TRIGGER IF EXISTS {trigger}"))
                 .map_err(|e| e.to_string())?;
         }
+        super::contract_storage::upgrade(&tx)?;
         tx.execute_batch(MAIN_SCHEMA_SQL)
             .map_err(|e| format!("DB_SCHEMA_MIGRATION_FAILED: Failed to apply main schema: {e}"))?;
         super::query_database_migration::upgrade(&tx, now_millis())?;

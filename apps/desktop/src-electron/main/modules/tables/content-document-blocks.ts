@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { readContractDictionary, storeContractDictionary } from "../content-contract-store";
 import { createHash } from "node:crypto";
 import { BLOCK_CONTENT_STORAGE_VERSION, isSupportedContentStorageVersion } from "@tau/db-schema";
 import { validateContentContractsSync } from "@tau/db-schema/content-contracts-node";
@@ -115,17 +116,17 @@ export class ContentDocumentBlocks {
     return db.transaction(() => {
       const previous = db
         .prepare(
-          "SELECT document_id,format_version,contracts,revision FROM content_documents WHERE content_id=?"
+          "SELECT document_id,format_version,contract_ids,revision FROM content_documents WHERE content_id=?"
         )
         .get(contentId) as
-        | { document_id: string; format_version: number; contracts: string; revision: string }
+        | { document_id: string; format_version: number; contract_ids: string; revision: string }
         | undefined;
       if (!previous || !isSupportedContentStorageVersion(previous.format_version))
         throw new Error("正文数据格式不兼容");
       if (previous.document_id !== value.documentId || previous.revision !== value.expectedRevision)
         throw new Error("正文投影修订冲突，已保留原缓存并暂停写入");
       const contracts = validateContentContractsSync(value.contracts);
-      const oldContracts = JSON.parse(previous.contracts) as ContentContractDictionary;
+      const oldContracts = readContractDictionary(db, previous.contract_ids);
       for (const [id, contract] of Object.entries(oldContracts))
         if (
           !Object.hasOwn(contracts, id) ||
@@ -142,8 +143,8 @@ export class ContentDocumentBlocks {
           .update(previous.revision)
           .update(contractsJson)
           .digest("hex");
-        db.prepare("UPDATE content_documents SET contracts=?,revision=? WHERE content_id=?").run(
-          contractsJson,
+        db.prepare("UPDATE content_documents SET contract_ids=?,revision=? WHERE content_id=?").run(
+          storeContractDictionary(db, contracts),
           revision,
           contentId
         );
@@ -300,8 +301,13 @@ export class ContentDocumentBlocks {
         .update(contractsJson)
         .digest("hex");
       db.prepare(
-        "UPDATE content_documents SET format_version=?,contracts=?,revision=? WHERE content_id=?"
-      ).run(BLOCK_CONTENT_STORAGE_VERSION, contractsJson, revision, contentId);
+        "UPDATE content_documents SET format_version=?,contract_ids=?,revision=? WHERE content_id=?"
+      ).run(
+        BLOCK_CONTENT_STORAGE_VERSION,
+        storeContractDictionary(db, contracts),
+        revision,
+        contentId
+      );
       const contentChanged = affected.size > 0;
       if (contentChanged)
         db.prepare("UPDATE contents SET count=count+?,update_time=? WHERE id=?").run(

@@ -72,7 +72,7 @@ fn data(value: &Value, depth: usize, count: &mut usize) -> Result<(), String> {
     }
     Ok(())
 }
-fn dictionary(value: &Value) -> Result<(), String> {
+pub(super) fn dictionary(value: &Value) -> Result<(), String> {
     let entries = value.as_object().ok_or_else(|| fail("契约必须为字典"))?;
     if entries.len() > 1024 || serialized(value)?.len() > 1024 * 1024 {
         return Err(fail("契约超过容量"));
@@ -351,17 +351,23 @@ pub(super) fn write(
         )
         .optional()
         .map_err(|e| fail(&e.to_string()))?;
-    if storage.is_some_and(|version| version != 2 && version != 3) {
+    if storage.is_some_and(|version| version != 4 && version != 5) {
         return Err(fail("正文数据格式不兼容"));
     }
     let previous: Option<(String, String, String)> = tx
         .query_row(
-            "SELECT document_id,contracts,revision FROM content_documents WHERE content_id=?1",
+            "SELECT document_id,contract_ids,revision FROM content_documents WHERE content_id=?1",
             [content_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()
         .map_err(|e| fail(&e.to_string()))?;
+    let previous = previous
+        .map(|(id, ids, revision)| {
+            let dictionary = super::contract_storage::read(tx, &ids)?;
+            Ok::<_, String>((id, serialized(&dictionary)?, revision))
+        })
+        .transpose()?;
     if previous.is_none() && supplied.is_none() {
         return Ok(());
     }
@@ -520,7 +526,7 @@ pub(super) fn write(
         "{:x}",
         Sha256::digest(format!("{content_json}\n{contracts_json}").as_bytes())
     );
-    tx.execute("INSERT INTO content_documents(content_id,document_id,format_version,contracts,revision) VALUES (?1,?2,2,?3,?4) ON CONFLICT(content_id) DO UPDATE SET format_version=excluded.format_version,contracts=excluded.contracts,revision=excluded.revision", params![content_id, document_id, contracts_json, revision]).map_err(|e| fail(&e.to_string()))?;
+    tx.execute("INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES (?1,?2,4,?3,?4) ON CONFLICT(content_id) DO UPDATE SET format_version=excluded.format_version,contract_ids=excluded.contract_ids,revision=excluded.revision", params![content_id, document_id, super::contract_storage::store(tx, contracts)?, revision]).map_err(|e| fail(&e.to_string()))?;
     tx.execute(
         "DELETE FROM content_entity_relations WHERE document_id=?1",
         [&document_id],
@@ -628,7 +634,7 @@ mod tests {
         db.execute("UPDATE contents SET content=NULL WHERE id=1", [])
             .unwrap();
         db.execute(
-            "UPDATE content_documents SET format_version=3 WHERE content_id=1",
+            "UPDATE content_documents SET format_version=5 WHERE content_id=1",
             [],
         )
         .unwrap();
@@ -909,7 +915,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "由桌面交换测试提供隔离的布局3数据库文件"]
+    #[ignore = "由桌面交换测试提供隔离的布局5数据库文件"]
     fn desktop_block_storage_roundtrip() {
         let fixture: Value = serde_json::from_str(include_str!(
             "../../../../../packages/db-schema/fixtures/content-storage-roundtrip-v1.json"
@@ -922,15 +928,15 @@ mod tests {
         let document = fixture["documentId"].as_str().unwrap();
         let (stored_document, layout, contracts, revision): (String, i64, String, String) = db
             .query_row(
-                "SELECT document_id,format_version,contracts,revision FROM content_documents WHERE content_id=?1",
+                "SELECT document_id,format_version,contract_ids,revision FROM content_documents WHERE content_id=?1",
                 [content_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .unwrap();
         assert_eq!(stored_document, document);
-        assert_eq!(layout, 3);
+        assert_eq!(layout, 5);
         assert_eq!(
-            serde_json::from_str::<Value>(&contracts).unwrap(),
+            super::super::contract_storage::read(&db, &contracts).unwrap(),
             fixture["contracts"]
         );
         let initial = super::super::query::query_content_detail(&db, content_id).unwrap();
@@ -982,7 +988,7 @@ mod tests {
                 |row| row.get::<_, i64>(0)
             )
             .unwrap(),
-            2
+            4
         );
         assert_eq!(
             db.query_row(

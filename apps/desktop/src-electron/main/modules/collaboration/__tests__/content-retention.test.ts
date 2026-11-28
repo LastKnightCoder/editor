@@ -88,7 +88,7 @@ describe("本机持有的依赖回收仲裁", () => {
       stopContent();
     }
     db.prepare(
-      "INSERT INTO content_documents(content_id,document_id,format_version,contracts,revision) VALUES (1,'doc',2,'{}','r')"
+      "INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES (1,'doc',4,'[]','r')"
     ).run();
     expect(hasDurableEntityHold(db, "content", 3)).toBe(true);
   });

@@ -24,6 +24,7 @@ mod calendar_time;
 mod collaboration;
 mod common;
 mod content_contracts;
+mod contract_storage;
 mod diary;
 mod document_task_header;
 mod entity_context;

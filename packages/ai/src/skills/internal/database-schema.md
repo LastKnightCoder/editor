@@ -114,16 +114,25 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `metadata`     | `TEXT NOT NULL`                                                             |
 | `state`        | `BLOB NOT NULL`                                                             |
 
+### `content_contract_definitions`
+
+资料库内按稳定摘要共享的不可变契约定义，文档通过摘要数组关联；不要整列返回定义。
+
+| 字段         | SQLite 定义                 |
+| ------------ | --------------------------- |
+| `hash`       | `TEXT PRIMARY KEY NOT NULL` |
+| `definition` | `TEXT NOT NULL`             |
+
 ### `content_documents`
 
-正文的稳定身份、存储格式与不可变契约目录，与 `contents` 同归属；存储格式 2 为整篇快照、3 为分块，正文协作协议仍为 2。不要整列返回 `contracts`。
+正文的稳定身份、存储格式与不可变契约目录，与 `contents` 同归属；存储格式 4 为整篇快照、5 为分块，契约定义从共享表装载，正文协作协议仍为 2。不要整列返回 `contract_ids`。
 
 | 字段                     | SQLite 定义                                                     |
 | ------------------------ | --------------------------------------------------------------- |
 | `content_id`             | `INTEGER PRIMARY KEY REFERENCES contents(id) ON DELETE CASCADE` |
 | `document_id`            | `TEXT NOT NULL UNIQUE`                                          |
 | `format_version`         | `INTEGER NOT NULL`                                              |
-| `contracts`              | `TEXT NOT NULL`                                                 |
+| `contract_ids`           | `TEXT NOT NULL`                                                 |
 | `revision`               | `TEXT NOT NULL`                                                 |
 | `migration_operation_id` | `TEXT`                                                          |
 | `migration_receipt`      | `TEXT`                                                          |

@@ -1,3 +1,4 @@
+import { readContractDictionaries } from "../content-contract-store";
 import { basename } from "node:path";
 import Database from "better-sqlite3";
 import log from "electron-log";
@@ -273,7 +274,7 @@ class FlashcardTable {
           c.update_time as content_update_time,
           c.count as content_count,
           c.ref_count as content_ref_count,
-          d.contracts as content_contracts,
+          d.contract_ids as content_contracts,
           d.revision as content_revision
         FROM flashcard_references fr
         LEFT JOIN content_snapshots c ON fr.content_id = c.id
@@ -293,7 +294,11 @@ class FlashcardTable {
       }
     >;
 
-    return rows.reduce<Record<number, FlashcardReference[]>>((acc, row) => {
+    const dictionaries = readContractDictionaries(
+      db,
+      rows.map(row => row.content_contracts ?? "[]")
+    );
+    return rows.reduce<Record<number, FlashcardReference[]>>((acc, row, index) => {
       if (!acc[row.card_id]) {
         acc[row.card_id] = [];
       }
@@ -322,7 +327,7 @@ class FlashcardTable {
             updateTime,
             count,
             refCount,
-            ...(contracts ? { contracts: JSON.parse(contracts), revision } : {}),
+            ...(contracts ? { contracts: dictionaries[index], revision } : {}),
           };
         } catch (e) {
           log.error("[FlashcardTable] Failed to parse content data", e);

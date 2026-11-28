@@ -14,7 +14,6 @@ const item = (id: number): WalkItem => ({
   ref: { kind: "card", id },
   title: `内容${id}`,
   contentId: id,
-  content: [],
   excerpt: null,
   note: null,
   source: null,

@@ -171,10 +171,7 @@ export function WalkView() {
   /* 做成闪卡（PDF 批注不显示入口）：闪卡引用指向当前正文 */
   const flashcardsEnabled = useFeatureEnabled("review");
   const flashcard = useFlashcardCreation({
-    getContent: () =>
-      (contentEditorRef.current?.getEditor().children ??
-        currentItem?.content ??
-        []) as Descendant[],
+    getContent: () => (contentEditorRef.current?.getEditor().children ?? []) as Descendant[],
     getReference: () => ({
       refType: "content" as const,
       contentId: currentItem?.contentId ?? 0,
@@ -258,7 +255,13 @@ export function WalkView() {
                   editorRef={contentEditorRef}
                   onOpenSource={openSource}
                   onMute={() => void muteCurrent()}
-                  onMakeFlashcard={flashcardsEnabled ? flashcard.openAiFlashcard : undefined}
+                  onMakeFlashcard={
+                    flashcardsEnabled
+                      ? () => {
+                          if (contentEditorRef.current) flashcard.openAiFlashcard();
+                        }
+                      : undefined
+                  }
                 />
                 <WalkForks
                   neighbors={neighbors}

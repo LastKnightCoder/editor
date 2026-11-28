@@ -4,7 +4,7 @@ import { useWalkI18n } from "../i18n";
  * 标签行与动作条（打开原文 / 做成闪卡 / 别再抽到这条）。内容切换走 walk-in 入场动效。
  */
 
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { BookOpen, EyeOff, Layers } from "lucide-react";
 import { formatWalkCreatedDate } from "../format";
 import type { EditorRef } from "@tau/editor";
@@ -31,6 +31,7 @@ export function WalkCard({
   /** 缺省 = 闪卡复习已关，不给制卡入口 */
   onMakeFlashcard?: () => void;
 }) {
+  const [readyKey, setReadyKey] = useState<string>();
   const language = useWalkI18n();
   const { item } = step;
   const kind = useEntityKindMeta(item.ref, walkKindMeta(item.ref.kind, language.t));
@@ -90,6 +91,7 @@ export function WalkCard({
               <ContentEditor
                 ref={editorRef}
                 contentId={item.contentId}
+                onReady={() => setReadyKey(stepKey)}
                 readonly
                 className="overflow-hidden py-0.5"
               />
@@ -108,7 +110,13 @@ export function WalkCard({
             {language.t("card.open")}
           </Button>
           {!isPdfAnnotation && onMakeFlashcard && (
-            <Button variant="ghost" size="sm" icon={Layers} onClick={onMakeFlashcard}>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={Layers}
+              onClick={onMakeFlashcard}
+              disabled={readyKey !== stepKey}
+            >
               {language.t("card.flashcard")}
             </Button>
           )}

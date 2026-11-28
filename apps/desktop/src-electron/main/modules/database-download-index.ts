@@ -17,12 +17,12 @@ type Source = {
 };
 
 const documentSource = (table: string): Source => ({
-  tables: [table, "content_snapshots", "content_documents"],
+  tables: [table, "content_snapshots", "content_documents", "content_contract_definitions"],
   fields: ["body", "title", "contracts", "format_version"],
   select: schema => `
     SELECT b.key, MAX(e.update_time, c.update_time) AS revision,
            c.content AS body, ${table === "cards" || table === "diary_segments" ? "''" : "e.title"} AS title,
-           d.contracts, d.format_version
+           (SELECT json_group_object(ref.value,json(def.definition)) FROM json_each(d.contract_ids) ref JOIN ${schema}.content_contract_definitions def ON def.hash=ref.value) AS contracts, d.format_version
     FROM batch b
     JOIN ${schema}.${table} e ON e.id = b.id
     JOIN ${schema}.content_snapshots c ON c.id = e.content_id

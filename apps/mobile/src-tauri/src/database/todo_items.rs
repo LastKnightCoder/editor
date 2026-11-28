@@ -36,13 +36,13 @@ mod creation_tests {
         );
         let stored: String = tx
             .query_row(
-                "SELECT contracts FROM content_documents WHERE content_id=?1",
+                "SELECT contract_ids FROM content_documents WHERE content_id=?1",
                 [content_id],
                 |row| row.get(0),
             )
             .unwrap();
         assert_eq!(
-            serde_json::from_str::<Value>(&stored).unwrap(),
+            crate::database::contract_storage::read(&tx, &stored).unwrap(),
             payload.contracts.clone().unwrap()
         );
         tx.commit().unwrap();

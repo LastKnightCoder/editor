@@ -9,6 +9,90 @@ import version from "@tau/db-schema/schema/main-version.json";
 import { ensureMainSchema } from "../main-schema";
 import currentSchema from "@tau/db-schema/schema/main.sql?raw";
 import { getNextModuleEntityId, getNextTaskEntityId } from "../tables/module-entity-id";
+import { canonicalContractJson, prepareContentContract } from "@tau/db-schema/content-contracts";
+import { readContractDictionary } from "../content-contract-store";
+
+it("旧库升级按摘要共享契约，保留正文身份、修订、时间与漫步进度", async () => {
+  const contract = await prepareContentContract("tau.paragraph", {
+    type: "paragraph",
+    dataVersion: 1,
+    kind: "block",
+  });
+  db.exec(
+    currentSchema
+      .replace(/CREATE TABLE IF NOT EXISTS content_contract_definitions[\s\S]*?;/, "")
+      .replaceAll("contract_ids", "contracts")
+  );
+  const dictionary = { [contract.id]: contract.contract };
+  for (const id of [1, 2]) {
+    db.prepare(
+      "INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(?,10,20,'[]',0,1)"
+    ).run(id);
+    db.prepare(
+      "INSERT INTO content_documents(content_id,document_id,format_version,contracts,revision) VALUES(?,?,2,?,'original-revision')"
+    ).run(id, `document-${id}`, JSON.stringify(dictionary));
+  }
+  const entry = {
+    ref: { kind: "card", id: 1 },
+    reason: { type: "random" },
+    content: [{ text: "正文副本" }],
+    title: "旧标题",
+  };
+  db.prepare("INSERT INTO walk_daily_decks VALUES('2026-11-28',?,1,10,20)").run(
+    JSON.stringify([entry])
+  );
+  const body = db.prepare("SELECT * FROM contents ORDER BY id").all();
+  ensureMainSchema(db);
+  const rows = db
+    .prepare(
+      "SELECT content_id,document_id,contract_ids,revision FROM content_documents ORDER BY content_id"
+    )
+    .all() as { content_id: number; document_id: string; contract_ids: string; revision: string }[];
+  expect(rows.map(row => row.document_id)).toEqual(["document-1", "document-2"]);
+  for (const row of rows) {
+    expect(row.revision).toBe("original-revision");
+    expect(readContractDictionary(db, row.contract_ids)).toEqual(dictionary);
+  }
+  expect(db.prepare("SELECT * FROM contents ORDER BY id").all()).toEqual(body);
+  expect(db.prepare("SELECT hash FROM content_contract_definitions").all()).toEqual([
+    { hash: contract.id },
+  ]);
+  const deck = db.prepare("SELECT * FROM walk_daily_decks").get() as {
+    items: string;
+    cursor: number;
+    create_time: number;
+    update_time: number;
+  };
+  expect(JSON.parse(deck.items)).toEqual([{ ref: entry.ref, reason: entry.reason }]);
+  expect([deck.cursor, deck.create_time, deck.update_time]).toEqual([1, 10, 20]);
+  const repeat = schema();
+  ensureMainSchema(db);
+  expect(schema()).toEqual(repeat);
+});
+
+it("旧库契约摘要冲突时整个结构升级回滚", async () => {
+  const contract = await prepareContentContract("tau.paragraph", {
+    type: "paragraph",
+    dataVersion: 1,
+    kind: "block",
+  });
+  db.exec(currentSchema.replaceAll("contract_ids", "contracts"));
+  db.exec(
+    "INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,10,20,'[]',0,1)"
+  );
+  db.prepare(
+    "INSERT INTO content_documents(content_id,document_id,format_version,contracts,revision) VALUES(1,'document',2,?,'revision')"
+  ).run(JSON.stringify({ [contract.id]: contract.contract }));
+  db.prepare("INSERT INTO content_contract_definitions VALUES(?,?)").run(
+    contract.id,
+    canonicalContractJson({ ...contract.contract, type: "conflicting" })
+  );
+  const originalSchema = schema(),
+    originalRows = db.prepare("SELECT * FROM content_documents").all();
+  expect(() => ensureMainSchema(db)).toThrow("契约定义冲突");
+  expect(schema()).toEqual(originalSchema);
+  expect(db.prepare("SELECT * FROM content_documents").all()).toEqual(originalRows);
+});
 
 let db: Database.Database;
 const directories: string[] = [];

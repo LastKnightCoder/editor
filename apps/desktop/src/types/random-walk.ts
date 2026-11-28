@@ -17,15 +17,15 @@ export type WalkBias = "random" | "stale" | "on-this-day";
 
 /** 选中原因：stale 为距今天数，on-this-day 为年差（往年同月同日） */
 export type WalkReason =
-  { type: "stale"; days: number } | { type: "on-this-day"; years: number } | { type: "random" };
+  | { type: "stale"; days: number }
+  | { type: "on-this-day"; years: number }
+  | { type: "random" };
 
 export interface WalkItem {
   ref: WalkRef;
   /** 卡片无标题：优先 AI 标题，否则正文首行截断 */
   title: string;
   contentId: number | null;
-  /** Slate 块（PDF 批注为 null） */
-  content: unknown[] | null;
   /** PDF 批注摘录原文；其余 null */
   excerpt: string | null;
   /** PDF 批注用户笔记纯文本；其余 null */

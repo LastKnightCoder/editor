@@ -7,6 +7,10 @@ import MAIN_SCHEMA_VERSION from "@tau/db-schema/schema/main-version.json";
 import { migrateRowIds, rowIdTables, seedRowIdSequences } from "./main-row-ids";
 import { FEATURE_ONBOARDING_KEY } from "./tables/workspace-preferences";
 import { needsQueryDatabaseUpgrade, upgradeQueryDatabases } from "./main-query-databases";
+import {
+  needsContentContractStorageUpgrade,
+  upgradeContentContractStorage,
+} from "./main-content-contracts";
 
 const schemaHash = createHash("sha1").update(MAIN_SCHEMA_SQL).digest("hex");
 const independentRowIdTables = rowIdTables(MAIN_SCHEMA_SQL);
@@ -33,12 +37,14 @@ export function ensureMainSchema(db: Database.Database): void {
   db.pragma("foreign_keys = ON");
   const receiptUpgrade = needsReceiptUpgrade(db);
   const queryDatabaseUpgrade = needsQueryDatabaseUpgrade(db);
+  const contractStorageUpgrade = needsContentContractStorageUpgrade(db);
   const hashChanged = meta.main_schema_hash !== schemaHash;
   const versionChanged = meta.main_schema_version !== String(MAIN_SCHEMA_VERSION);
   if (
     !projectionMissing &&
     !receiptUpgrade &&
     !queryDatabaseUpgrade &&
+    !contractStorageUpgrade &&
     !hashChanged &&
     !versionChanged
   ) {
@@ -53,6 +59,7 @@ export function ensureMainSchema(db: Database.Database): void {
     projectionMissing && "projection",
     receiptUpgrade && "receipts",
     queryDatabaseUpgrade && "query-databases",
+    contractStorageUpgrade && "content-contracts",
     hashChanged && "schema-hash",
     versionChanged && "version",
   ].filter(Boolean);
@@ -125,6 +132,7 @@ export function ensureMainSchema(db: Database.Database): void {
         "dc_content_document_blocks_delete",
       ])
         db.exec(`DROP TRIGGER IF EXISTS ${trigger}`);
+      upgradeContentContractStorage(db);
       db.exec(MAIN_SCHEMA_SQL);
       upgradeQueryDatabases(db);
       if (projectionMissing)
