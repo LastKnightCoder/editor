@@ -82,7 +82,8 @@ export function ScheduleView() {
         style={{ "--schedule-todo-panel-width": `${todoPanelWidth}px` } as CSSProperties}
         className="bg-surface shadow-card rounded-tau-lg relative flex min-h-0 flex-1 overflow-hidden"
       >
-        <div className="flex min-w-0 flex-1 flex-col">
+        {/* 日历内的事件分层不能越过同级抽屉。 */}
+        <div className="isolate flex min-w-0 flex-1 flex-col">
           <div className="flex flex-none flex-col px-8 pt-5">
             <CalendarHeader />
             <CalendarChips />
