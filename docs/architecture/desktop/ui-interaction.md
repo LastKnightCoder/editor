@@ -34,6 +34,10 @@ Ctrl/⌘+F 由 `GlobalFindBar` 接收。独立查找界面通过 `useFindOwner` 
 
 专属会话由页面通过 `useOwnAssist(pageKey, owner)` 接管壳层开关和作用域；全局对话页与停靠栏之间的交接遵循 [页面展示与阅读位置恢复](./page-protocol.md#页面展示与阅读位置恢复)。拖宽时辅助内容暂设为 inert，指针捕获留在手柄，结束后恢复交互。
 
+### 正文视图
+
+`features/content-dock` 在右栏打开卡片、文章、项目文档与日记，入口为 `openContentInDock(ref, { at })`（对话里的内容引用、插件 `placement: "dock"`）；独立窗口改为打开页面。视图声明 `stackable`，读写复用 `editor-window/documentDrivers.ts` 的 DocumentDriver（日记驱动只供右栏），与正文页共用同一个正文会话。被盖住即卸载，回到栈顶按参数重建；「在页面中打开」放下这一项并交给 `openEntity`。
+
 ### 网页视图
 
 主窗口中的 HTTP(S) 链接通过 `openWebInDock` 进入辅助栏；独立窗口和非 HTTP(S) 地址使用系统打开器。支持直接系统打开的链接由壳层统一接管修饰键点击。

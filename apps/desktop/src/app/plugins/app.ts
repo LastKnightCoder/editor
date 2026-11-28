@@ -322,6 +322,21 @@ export function createDesktopApp(databaseName: string): AppAdapter {
         const { openEditorWindow } = await import("@/commands/window");
         return openEditorWindow({ kind, databaseName, id: Number(ref.id) });
       }
+      if (placement === "dock" && kind) {
+        const { isDockContentKind, openContentInDock } =
+          await import("@/features/content-dock/openInDock");
+        if (!isDockContentKind(kind)) throw new Error("这类内容不能在右栏打开");
+        context.signal.throwIfAborted();
+        return openContentInDock(
+          { kind, id: Number(ref.id) },
+          {
+            ...(at && { at }),
+            available: () =>
+              !context.signal.aborted &&
+              useSettingStore.getState().setting.database.active === databaseName,
+          }
+        );
+      }
       if (kind)
         return at
           ? openEntity({ kind, id: Number(ref.id) }, { at })

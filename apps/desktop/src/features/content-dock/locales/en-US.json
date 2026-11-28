@@ -1,0 +1,17 @@
+{
+  "label": "Content",
+  "type.card": "Card",
+  "type.article": "Article",
+  "type.project-item": "Project document",
+  "type.diary-moment": "Diary",
+  "untitled": "Untitled",
+  "fallbackTitle": "{{kind}} #{{id}}",
+  "back": "Back to {{name}}",
+  "openPage": "Open as page",
+  "expand": "Expand",
+  "collapse": "Restore right pane (Esc)",
+  "close": "Close right pane",
+  "missing": "This {{kind}} doesn't exist or was deleted",
+  "missingHint": "It may have been deleted elsewhere.",
+  "titlePlaceholder": "Untitled"
+}

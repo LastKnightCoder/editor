@@ -909,8 +909,9 @@ function readRunRequest(action: unknown, options: unknown): PluginAppRunRequest 
   return { action, ref: value.ref, format: value.format as PluginExportFormat };
 }
 
-/** 打开位置与定位按宿主能力限定：独立窗口只开正文实体、停靠栏只开对话、定位只对有正文的内容 */
+/** 打开位置与定位按宿主能力限定：独立窗口与停靠栏只开正文实体（停靠栏另开主对话），定位只对有正文的内容 */
 const WINDOW_KINDS = new Set<string>(["card", "article", "document"]);
+const DOCK_KINDS = new Set<string>(["card", "article", "document", "diary", "chat-session"]);
 const LOCATABLE_KINDS = new Set<string>(["card", "article", "document", "diary", "plugin-entity"]);
 
 function readOpenOptions(
@@ -924,8 +925,8 @@ function readOpenOptions(
     throw new Error("placement 无效");
   if (placement === "window" && !WINDOW_KINDS.has(ref.kind))
     throw new Error("只有卡片、文章与项目文档能在独立窗口打开");
-  if (placement === "dock" && ref.kind !== "chat-session")
-    throw new Error("只有对话能在停靠栏打开");
+  if (placement === "dock" && !DOCK_KINDS.has(ref.kind))
+    throw new Error("只有卡片、文章、项目文档、日记与对话能在停靠栏打开");
   if (at === undefined) return { placement };
   const block = (at as { block?: unknown } | null)?.block;
   if (!Number.isSafeInteger(block) || (block as number) < 0) throw new Error("at.block 无效");
@@ -1269,7 +1270,9 @@ type StoredPluginMetadata = Omit<PluginMetadata, "i18n"> & {
 const isManifestI18n = (
   value: PluginMetadata["i18n"]
 ): value is import("./catalog-i18n").PluginManifestI18n =>
-  Boolean(value && typeof value === "object" && !("fallbackLocale" in value && "resources" in value));
+  Boolean(
+    value && typeof value === "object" && !("fallbackLocale" in value && "resources" in value)
+  );
 type WindowBinding = (
   context: PluginContext,
   definition: Omit<PluginDefinition, "windows"> & {
@@ -1569,9 +1572,7 @@ export class PluginHost {
           : {}),
         ...(definition.skills?.length ? { skills: Object.freeze([...definition.skills]) } : {}),
         ...(isManifestI18n(definition.i18n) ? { i18n: structuredClone(definition.i18n) } : {}),
-        ...(definition.locales?.length
-          ? { locales: Object.freeze([...definition.locales]) }
-          : {}),
+        ...(definition.locales?.length ? { locales: Object.freeze([...definition.locales]) } : {}),
       }),
       resolveDefinition,
       bindWindows,
