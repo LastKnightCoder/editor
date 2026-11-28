@@ -24,7 +24,7 @@ export interface LocalPluginEntry {
   directory: string;
   source?: LocalPluginSource;
   enabled?: boolean;
-  artifact?: DevelopmentPluginPackage;
+  manifest?: DevelopmentPluginPackage["manifest"];
   error?: string;
 }
 

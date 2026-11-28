@@ -1,4 +1,8 @@
-import type { DesktopPluginPackage as DevelopmentPluginPackage } from "../../../shared/plugin-package";
+import type {
+  DesktopPluginPackage as DevelopmentPluginPackage,
+  DesktopPluginManifest,
+} from "../../../shared/plugin-package";
+import { pluginWindowPackageKey } from "../../../shared/plugin-window-values";
 import { isContentPlugin as hasStaticContent } from "@tau/plugins/package";
 import { clearBrowserPluginStorage, type PluginHost } from "@tau/plugins/host";
 import type {
@@ -19,6 +23,11 @@ import {
 } from "./content-plugin-state";
 export { localPluginStateKey } from "./content-plugin-state";
 
+interface LocalPluginRecord {
+  manifest: DesktopPluginManifest;
+  load(): Promise<DevelopmentPluginPackage>;
+}
+
 export class LocalPluginManager {
   templates: readonly import("@tau/plugins/template").TemplateManifest[] = [];
   skillPackages: readonly import("@tau/plugins/template").SkillPackageManifest[] = [];
@@ -27,7 +36,7 @@ export class LocalPluginManager {
   issues: readonly LocalPluginEntry[] = [];
   updates: readonly LocalPluginUpdate[] = [];
   clientVersion = "";
-  private readonly records = new Map<string, DevelopmentPluginPackage>();
+  private readonly records = new Map<string, LocalPluginRecord>();
   private sources = new Map<string, LocalPluginSource>();
   private states: PluginActivationManager;
   private pending: Promise<unknown> = Promise.resolve();
@@ -39,6 +48,10 @@ export class LocalPluginManager {
     private readonly host: PluginHost,
     private readonly reserved: readonly string[],
     private readonly scan: () => Promise<LocalPluginScan>,
+    private readonly loadPackage: (
+      id: string,
+      packageKey: string
+    ) => Promise<DevelopmentPluginPackage>,
     private readonly getModules: () => Promise<SharedPluginModules>,
     private readonly preferences: Pick<
       Storage,
@@ -162,23 +175,24 @@ export class LocalPluginManager {
         if (this.reserved.includes(entry.id)) {
           issues.push({
             ...entry,
-            artifact: undefined,
+            manifest: undefined,
             error: "目录插件 ID 与内置插件冲突",
           });
           continue;
         }
-        if (!entry.artifact) {
+        if (!entry.manifest) {
           if (entry.template || entry.skillPackage) continue;
           issues.push({ ...entry, error: entry.error ?? "插件包不可用" });
           continue;
         }
         const previous = this.records.get(entry.id);
-        if (previous && JSON.stringify(previous) === JSON.stringify(entry.artifact)) continue;
+        if (previous && JSON.stringify(previous.manifest) === JSON.stringify(entry.manifest))
+          continue;
         if (
           previous &&
           (this.host.getState(entry.id) === "restart-required" ||
             contentPluginLoaded(entry.id) ||
-            ((hasStaticContent(previous.manifest) || hasStaticContent(entry.artifact.manifest)) &&
+            ((hasStaticContent(previous.manifest) || hasStaticContent(entry.manifest)) &&
               this.host.getState(entry.id) !== "disabled"))
         ) {
           issues.push({
@@ -189,11 +203,12 @@ export class LocalPluginManager {
           continue;
         }
         try {
+          const next = this.record(entry.manifest);
           if (previous) {
-            await this.replace(entry.artifact, previous);
+            await this.replace(next, previous);
           } else {
-            registerPluginPackage(this.host, entry.artifact, this.getModules);
-            this.records.set(entry.id, entry.artifact);
+            registerPluginPackage(this.host, next.manifest, next.load, this.getModules);
+            this.records.set(entry.id, next);
           }
         } catch (error) {
           issues.push({
@@ -217,7 +232,23 @@ export class LocalPluginManager {
     }
   }
 
-  private async replace(next: DevelopmentPluginPackage, previous: DevelopmentPluginPackage) {
+  private record(manifest: DesktopPluginManifest): LocalPluginRecord {
+    let snapshot: Promise<DevelopmentPluginPackage> | undefined;
+    return {
+      manifest,
+      load: () => {
+        snapshot ??= pluginWindowPackageKey({ manifest })
+          .then(key => this.loadPackage(manifest.id, key))
+          .catch(error => {
+            snapshot = undefined;
+            throw error;
+          });
+        return snapshot;
+      },
+    };
+  }
+
+  private async replace(next: LocalPluginRecord, previous: LocalPluginRecord) {
     const id = next.manifest.id;
     const active = this.host.getState(id) === "active" && this.enabled(id);
     try {
@@ -226,7 +257,7 @@ export class LocalPluginManager {
       if (this.host.getState(id) === "restart-required") throw new Error("请重启应用加载更新");
       await this.host.unregister(id);
       this.assertOpen();
-      registerPluginPackage(this.host, next, this.getModules);
+      registerPluginPackage(this.host, next.manifest, next.load, this.getModules);
       if (active) await this.host.enable(id);
       this.assertOpen();
       this.records.set(id, next);
@@ -240,7 +271,7 @@ export class LocalPluginManager {
         recoveryError = failure;
       }
       this.assertOpen();
-      registerPluginPackage(this.host, previous, this.getModules);
+      registerPluginPackage(this.host, previous.manifest, previous.load, this.getModules);
       this.records.set(id, previous);
       if (recoveryError || this.host.getState(id) === "restart-required")
         throw new Error("插件更新时清理未能确认完成，请重启应用");

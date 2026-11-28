@@ -7,6 +7,9 @@ import AdmZip from "adm-zip";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { pluginWindowPackageKey } from "../../../../shared/plugin-window-values";
+import type { LocalPluginScan } from "@/types/plugin-local";
+import type { DesktopPluginPackage } from "../../../../shared/plugin-package";
 import { PluginWorkspaceRegistry } from "../../services/plugin-registry";
 
 const mock = vi.hoisted(() => ({
@@ -118,7 +121,7 @@ it("正式 IPC 安装跨端内容包，启用重启后从原始格式 3 快照�
   mock.download.mockResolvedValue({ bytes, source });
   await invoke("plugin-local:stage-release", "portable-release");
   expect(await invoke("plugin-local:scan")).toMatchObject({
-    entries: [{ id, enabled: true, artifact: { manifest: { formatVersion: 3 } } }],
+    entries: [{ id, enabled: true, manifest: { formatVersion: 3 } }],
   });
   vi.resetModules();
   mock.handlers.clear();
@@ -278,6 +281,15 @@ it.each([false, true])("中心版本安装即启用，更新保留意图，内�
   const source = download("1.0.0");
   expect(await invoke("plugin-local:stage-release", "r1")).toEqual({ id, version: "1.0.0" });
   expect(mock.download).toHaveBeenCalledWith("r1", "0.59.0");
+  const listed = (await invoke("plugin-local:scan")) as LocalPluginScan;
+  const manifest = listed.entries[0].manifest;
+  if (!manifest) throw new Error("缺少已安装插件清单");
+  const packageKey = await pluginWindowPackageKey({ manifest });
+  const loaded = (await invoke("plugin-local:load", id, packageKey)) as DesktopPluginPackage;
+  expect(createHash("sha256").update(loaded.code).digest("hex")).toBe(
+    manifest.integrity[manifest.main]
+  );
+  await expect(invoke("plugin-local:load", id, "0".repeat(64))).rejects.toThrow("已变化");
   expect(await invoke("plugin-local:scan", {})).toMatchObject({
     entries: [{ id, source, enabled: true }],
     updates: [],
@@ -299,13 +311,14 @@ it.each([false, true])("中心版本安装即启用，更新保留意图，内�
       {
         id,
         enabled: true,
-        artifact: { manifest: { version: editor ? "1.0.0" : "1.1.0" } },
+        manifest: { version: editor ? "1.0.0" : "1.1.0" },
         source: editor ? source : updatedSource,
       },
     ],
     updates: [editor ? { pending: true, pendingVersion: "1.1.0" } : { previousVersion: "1.0.0" }],
   });
   await invoke("plugin-local:set-enabled", id, false);
+  await expect(invoke("plugin-local:load", id, packageKey)).rejects.toThrow("未启用");
   if (editor) {
     await expect(invoke("plugin-local:uninstall", id)).rejects.toThrow("重启");
     mock.handlers.clear();

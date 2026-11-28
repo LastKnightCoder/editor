@@ -43,6 +43,11 @@ export class PluginPackageIntegrityCache {
     return this.missCount;
   }
 
+  invalidate(directory: string) {
+    const root = path.resolve(directory) + path.sep;
+    for (const file of this.entries.keys()) if (file.startsWith(root)) this.entries.delete(file);
+  }
+
   set(filePath: string, sha256: string, fingerprint: PackageFileFingerprint) {
     this.entries.set(path.resolve(filePath), { sha256, fingerprint: { ...fingerprint } });
   }

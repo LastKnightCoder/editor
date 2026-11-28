@@ -96,8 +96,11 @@ it("编辑器插件启停只改变下次启动意图，不卸载当前渲染快�
     [],
     async () => ({
       directory: "/test",
-      entries: [{ id: "test.editor", directory: "/test/test.editor", artifact, enabled }],
+      entries: [
+        { id: "test.editor", directory: "/test/test.editor", manifest: artifact.manifest, enabled },
+      ],
     }),
+    async () => artifact,
     async () => ({}),
     localStorage,
     () => undefined,

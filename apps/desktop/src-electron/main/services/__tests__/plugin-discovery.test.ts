@@ -5,6 +5,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { discoverPlugins } from "../plugin-discovery";
+import { readDistributionPackage } from "../plugin-package";
 
 const roots: string[] = [];
 async function root() {
@@ -49,9 +50,10 @@ it("目录不存在时创建，仅扫描一层插件目录且不执行代码", a
   const result = await discoverPlugins(directory);
   expect(result.directory).toBe(directory);
   expect(result.entries.map(entry => entry.id)).toEqual(["test.a", "test.b"]);
-  expect(result.entries.every(entry => entry.artifact?.code.includes("扫描不得执行"))).toBe(true);
+  expect(result.entries.map(entry => entry.manifest?.id)).toEqual(["test.a", "test.b"]);
+  expect(JSON.stringify(result)).not.toContain("扫描不得执行");
 });
-it("坏包、ID 不一致和未完成构建分别显示错误，不阻断好包", async () => {
+it("目录列出元信息，损坏产物在加载时拒绝，清单错误不阻断好包", async () => {
   const directory = await root();
   await put(directory, "good");
   await put(directory, "changed");
@@ -59,14 +61,17 @@ it("坏包、ID 不一致和未完成构建分别显示错误，不阻断好包"
   await writeFile(path.join(directory, "changed/main.js"), "unfinished");
   await mkdir(path.join(directory, "broken"));
   const { entries } = await discoverPlugins(directory);
-  expect(entries.find(entry => entry.id === "good")?.artifact).toBeDefined();
-  expect(entries.find(entry => entry.id === "changed")?.error).toContain("产物不完整");
+  expect(entries.find(entry => entry.id === "good")?.manifest?.id).toBe("good");
+  expect(entries.find(entry => entry.id === "changed")?.manifest?.id).toBe("changed");
+  await expect(readDistributionPackage(path.join(directory, "changed"))).rejects.toThrow(
+    "产物不完整"
+  );
   expect(entries.find(entry => entry.id === "wrong")?.error).toContain("目录名");
   expect(entries.find(entry => entry.id === "broken")?.error).toBeTruthy();
   await rm(path.join(directory, "good"), { recursive: true });
   expect((await discoverPlugins(directory)).entries.some(entry => entry.id === "good")).toBe(false);
 });
-it("Skill 包按摘要校验后单独列出，插件包内 Skill 文件同样校验摘要", async () => {
+it("Skill 目录只列出声明，独立包与代码包的损坏资源均在读取时拒绝", async () => {
   const directory = await root();
   const sha = (text: string) => createHash("sha256").update(text).digest("hex");
   const readme = "---\ndescription: 统一写作风格\n---\n# 风格\n";
@@ -101,8 +106,10 @@ it("Skill 包按摘要校验后单独列出，插件包内 Skill 文件同样校
   expect(entries.find(entry => entry.id === "test.pack")).toMatchObject({
     skillPackage: { id: "test.pack", skills: ["style"] },
   });
-  expect(entries.find(entry => entry.id === "test.pack")?.artifact).toBeUndefined();
-  expect(entries.find(entry => entry.id === "test.plugin")?.error).toContain("产物不完整");
+  expect(entries.find(entry => entry.id === "test.pack")?.manifest).toBeUndefined();
+  await expect(readDistributionPackage(path.join(directory, "test.plugin"))).rejects.toThrow(
+    "产物不完整"
+  );
   await writeFile(path.join(target, "skills/style/SKILL.md"), "被改过");
-  expect((await discoverPlugins(directory)).entries[0].error).toContain("产物不完整");
+  await expect(readDistributionPackage(target)).rejects.toThrow("产物不完整");
 });

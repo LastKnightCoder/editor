@@ -15,7 +15,7 @@ const entries = new Map<
 const discovered = new Map<string, string>();
 export const rememberContentPlugin = (artifact: DevelopmentPluginPackage) =>
   discovered.set(artifact.manifest.id, JSON.stringify(artifact.manifest));
-export const contentPluginDiscovered = (artifact: DevelopmentPluginPackage) =>
+export const contentPluginDiscovered = (artifact: Pick<DevelopmentPluginPackage, "manifest">) =>
   discovered.get(artifact.manifest.id) === JSON.stringify(artifact.manifest);
 const errors = new Map<string, string>();
 const intended = new Map<string, boolean>();

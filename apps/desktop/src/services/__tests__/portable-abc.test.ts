@@ -12,6 +12,7 @@ import {
 import { addContentPlugin } from "@/app/plugins/content-plugin-state";
 import { registerPluginPackage } from "@/app/plugins/package-loader";
 import { desktopContentPlugins, desktopPortableSupport } from "../../../shared/content-plugins";
+import { version as appVersion } from "../../../package.json";
 
 afterEach(() => {
   desktopContentPlugins.install([]);
@@ -26,7 +27,7 @@ it("同一跨端 ABC 产物通过正式页面加载器启用，并保留正文�
     manifest: readDesktopPluginManifest(input.manifest),
   };
   expect(artifact.manifest.formatVersion).toBe(3);
-  const definition = evaluateDesktopPluginPackage(artifact, sharedPluginModules, "0.59.1");
+  const definition = evaluateDesktopPluginPackage(artifact, sharedPluginModules, appVersion);
   expect(definition.editorExtensions?.[0].blockPanel).toEqual(
     expect.arrayContaining([expect.objectContaining({ title: "音乐标注" })])
   );
@@ -42,7 +43,12 @@ it("同一跨端 ABC 产物通过正式页面加载器启用，并保留正文�
   expect(desktopPortableSupport.get("abc")).toBe("edit");
   const host = new PluginHost({ workspaceId: "portable-abc", storage: createMemoryStorage() });
   try {
-    registerPluginPackage(host, artifact, async () => sharedPluginModules);
+    registerPluginPackage(
+      host,
+      artifact.manifest,
+      async () => artifact,
+      async () => sharedPluginModules
+    );
     await host.enable("tau.abc");
     expect(host.listPlugins()[0].state).toBe("active");
   } finally {

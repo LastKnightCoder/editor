@@ -1,3 +1,4 @@
+import type { DesktopPluginPackage as DevelopmentPluginPackage } from "../../../../shared/plugin-package";
 import { act, StrictMode, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -19,6 +20,7 @@ vi.mock("@/page/PageProvider", () => {
 vi.mock("@/commands/fetch", () => ({ desktopFetch: vi.fn() }));
 vi.mock("@/commands/plugin-local", () => ({
   getPluginWorkspace: vi.fn(async (name: string) => name),
+  loadLocalPlugin: loadTestPackage,
   scanLocalPlugins: vi.fn(async () => ({ directory: "/test/.editor/plugins", entries: [] })),
   openPluginDirectory: vi.fn(),
   uninstallLocalPlugin: vi.fn(),
@@ -41,6 +43,17 @@ import {
   openPluginDirectory,
   setLocalPluginEnabled,
 } from "@/commands/plugin-local";
+
+const installedPackages = new Map<string, DevelopmentPluginPackage>();
+function packageMetadata(artifact: DevelopmentPluginPackage) {
+  installedPackages.set(artifact.manifest.id, artifact);
+  return artifact.manifest;
+}
+async function loadTestPackage(id: string) {
+  const artifact = installedPackages.get(id);
+  if (!artifact) throw new Error("测试插件不存在");
+  return artifact;
+}
 
 let runtime: DesktopPluginRuntime | null;
 let root: Root;
@@ -99,6 +112,7 @@ async function remount() {
   });
 }
 beforeEach(async () => {
+  installedPackages.clear();
   vi.stubEnv("DEV", false);
   vi.stubGlobal("electron", { invoke: vi.fn(async () => undefined) });
   vi.mocked(setLocalPluginEnabled).mockImplementation(async (id, enabled) => {
@@ -148,7 +162,7 @@ it("正式 Provider 启动发现本地包，管理启用后重建恢复，刷新
         id: "test.local",
         enabled: false,
         directory: "/test/.editor/plugins/test.local",
-        artifact: {
+        manifest: packageMetadata({
           manifest: {
             formatVersion: 3,
             apiVersion: 1,
@@ -164,7 +178,7 @@ it("正式 Provider 启动发现本地包，管理启用后重建恢复，刷新
             targets: { desktop: { minAppVersion: "0.0.0" } },
           },
           code: "module.exports.default=require('@tau/plugins').definePlugin({id:'test.local',name:'本地插件',version:'1.0.0',create:()=>({activate(ctx){ctx.commands.register({id:'run',title:'本地执行',run:()=>42});}})});",
-        },
+        }),
       },
     ],
   });
