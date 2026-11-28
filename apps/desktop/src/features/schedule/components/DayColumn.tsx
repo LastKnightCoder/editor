@@ -89,12 +89,12 @@ export function DayColumn() {
   const scheduleTodo = useScheduleTodo();
   const { setCurrentDate, setEditingEvent } = useScheduleStore.getState();
   const peek = usePeekStore(s => s.peek);
-  const nowMinutes = useNowMinutes();
+  useNowMinutes();
   const { day, isToday, dayEvents } = useDayEvents();
   const date = new Date(day);
   const decorOf = useEventDecor(dayEvents);
   // 分钟精度，随 useNowMinutes 的 tick 推进
-  const nowMs = getDateStart(Date.now()) + nowMinutes * 60_000;
+  const nowMs = Math.floor(Date.now() / 60_000) * 60_000;
 
   const bindings = usePomodoroBindings(dayEvents);
   const { markers, blocks, focus } = useMemo(() => {

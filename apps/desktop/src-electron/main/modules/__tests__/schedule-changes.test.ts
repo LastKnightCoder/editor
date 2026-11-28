@@ -32,6 +32,10 @@ describe("日程变更通知", () => {
       "todo:toggle-complete-cascade",
       "todo:skip-recurrence",
       "todo:update-item-type",
+      "todo:convert-event",
+      "todo:undo-convert-event",
+      "todo:undo-create-with-schedule",
+      "todo:unlink-schedule",
       "todo-calendar:sync-item",
       "pomodoro:delete-session",
     ]) {
@@ -43,6 +47,7 @@ describe("日程变更通知", () => {
       "calendar-event:count-by-calendar-ids",
       "todo:list-items",
       "todo:get-recurrence",
+      "todo:get-event-conversion-block",
       "pomodoro:summary-today",
       "flashcard:create-card",
     ]) {

@@ -50,6 +50,8 @@ export interface CalendarEvent {
   detailContentId: number;
   startInstant?: number;
   endInstant?: number;
+  /** 按时区记录的定时日程：开始时刻所在的 IANA 时区 */
+  startTimeZone?: string;
   startDate: number; // 时间戳（日期部分）
   endDate: number | null; // 时间戳（日期部分）
   startTime: number | null; // 分钟数 0-1439
@@ -62,17 +64,31 @@ export interface CalendarEvent {
 }
 
 export type CreateCalendarEvent = Omit<CalendarEvent, "id" | "createTime" | "updateTime">;
-export type UpdateCalendarEvent = Omit<CalendarEvent, "createTime" | "updateTime">;
+export type UpdateCalendarEvent = Omit<CalendarEvent, "createTime" | "updateTime"> & {
+  /** 整行写入的关联前置条件；todoItemId 本身仍不是可写字段。 */
+  expectedTodoItemId?: number | null;
+};
 
-/** 待办的一次安排：全天只指定日期，定时指定起止分钟。 */
-export type CreateTodoSchedule = {
-  todoItemId: number;
-  startDate: number;
-  calendarId?: number;
-} & (
+/** 安排时段：全天只指定日期，定时指定起止分钟；日历缺省为默认用户日历。 */
+export type TodoScheduleSlot = { startDate: number; calendarId?: number } & (
   | { allDay: true; startTime?: never; endTime?: never }
   | { allDay?: false; startTime: number; endTime: number }
 );
+
+/** 待办的一次安排 */
+export type CreateTodoSchedule = TodoScheduleSlot & { todoItemId: number };
+
+/** 原库连接中的一次撤销凭据，不携带可由渲染端改写的恢复字段。 */
+export interface TodoScheduleUndo {
+  token: string;
+}
+
+export type EventConversionBlockReason =
+  | "system"
+  | "archived"
+  | "linked"
+  | "crossDay"
+  | "invalidTime";
 
 // 视图类型
 export type CalendarViewType = "day" | "week" | "month" | "agenda";

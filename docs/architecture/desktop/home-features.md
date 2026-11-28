@@ -30,7 +30,9 @@
 
 ### 待办安排与日程编辑
 
-- 任务型日程 = 用户日历里 `calendar_event.todo_item_id` 非空的事件，只经 `calendar-event:create-for-todo`（拖入）或 `todo:create-with-schedule`（快速添加写了时段）产生；`calendar-event:update` 整行更新**不改**该列。识别一律看 `todoItemId`，不按日历名；系统待办日历只剩截止 / 周期（标记）。
+- 任务型日程 = 用户日历里 `calendar_event.todo_item_id` 非空的事件，只经 `calendar-event:create-for-todo`（拖入）、`todo:create-with-schedule`（快速添加写了时段、日程新建弹窗选「待办」）或 `todo:convert-event`（普通日程转为待办）产生；`todo:unlink-schedule` 清空该列变回普通日程；`calendar-event:update` 整行更新**不改**该列。识别一律看 `todoItemId`，不按日历名；系统待办日历只剩截止 / 周期（标记）。
+- 日程转为待办在主进程一个事务内完成：备注正文改挂到新待办描述（只换归属，不增减引用）、提醒清空、时区列清空并按本机墙上时间落回。转换与新建安排返回原连接内的短期撤销凭据，恢复字段只留在主进程；撤销校验待办、正文及关联状态未变化，新建撤销明确删除本次安排，不套用普通删除的历史保留策略。系统 / 归档日历、已关联独立或文档待办、跨天或无法按本机墙上时间表达的日程不可转换，可转换原因由主进程统一查询。
+- 待办安排只接受单日时段，表单不得静默截断结束日期。转换、撤销和解除关联的回包核对原库连接，只更新仍对应的抽屉请求，并经过未保存守卫；旧表单携带的待办关联身份与当前记录不符时拒绝整行更新。
 - 安排概况用 `useTodoSchedules(ids)`（schedule 域查询，随 `schedule:changed` 失效；待安排面板与待办详情共用），不要为此全量拉事件。
 - 可编辑判定统一 `eventTone.ts` 的 `isEditableEvent`（非系统分组日历），表单与周视图拖动共用。拖动手势 `hooks/useEventDrag`：pointer + 指针捕获，阈值内仍是点击（`consumeClick` 判别）；进行中按 Esc 在 capture 阶段取消并消费，属于手势局部消费，不进 `useOverlayDismiss`。
 - 删除日程走 `pendingDeleteStore`：隐藏 + Toast 撤销，到时或 ScheduleView 卸载才落库；过滤在 `useCalendarEvents` 里统一做。不得改回「先删再重建」（删除会连带备注 content）。

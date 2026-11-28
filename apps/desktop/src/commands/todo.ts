@@ -17,6 +17,10 @@ import {
   TodoRecurrenceCompletion,
   TodoCalendarMapping,
   TodoCalendarEventSource,
+  TodoScheduleSlot,
+  TodoScheduleUndo,
+  EventConversionBlockReason,
+  TodoPriority,
 } from "@/types";
 
 // ==================== Groups ====================
@@ -65,11 +69,39 @@ export const createTodoItem = async (payload: CreateTodoItem): Promise<TodoItem>
   return invoke("todo:create-item", payload);
 };
 
-/** 建普通待办并同时安排进某个时段（快速添加写了时段时） */
+/** 建普通待办并同时安排进某个时段（快速添加写了时段、日程页新建待办） */
 export const createTodoWithSchedule = async (
-  payload: CreateTodoItem & { schedule: { startDate: number; startTime: number; endTime: number } }
-): Promise<{ item: TodoItem; event: CalendarEvent }> => {
+  payload: CreateTodoItem & { schedule: TodoScheduleSlot }
+): Promise<{ item: TodoItem; event: CalendarEvent; undo: TodoScheduleUndo }> => {
   return invoke("todo:create-with-schedule", payload);
+};
+
+export const undoCreateTodoWithSchedule = async (undo: TodoScheduleUndo): Promise<number> => {
+  return invoke("todo:undo-create-with-schedule", undo);
+};
+
+export const getEventConversionBlock = async (
+  eventId: number
+): Promise<EventConversionBlockReason | null> => {
+  return invoke("todo:get-event-conversion-block", { eventId });
+};
+
+/** 普通日程转为待办：日程成为新待办的一次安排。 */
+export const convertEventToTodo = async (payload: {
+  eventId: number;
+  groupId: number;
+  priority?: TodoPriority;
+}): Promise<{ item: TodoItem; event: CalendarEvent; undo: TodoScheduleUndo }> => {
+  return invoke("todo:convert-event", payload);
+};
+
+export const undoConvertEventToTodo = async (payload: TodoScheduleUndo): Promise<CalendarEvent> => {
+  return invoke("todo:undo-convert-event", payload);
+};
+
+/** 解除安排与待办的关联，日程变回普通日程 */
+export const unlinkTodoSchedule = async (eventId: number): Promise<CalendarEvent> => {
+  return invoke("todo:unlink-schedule", { eventId });
 };
 
 export const deleteTodoItemCascade = async (id: number): Promise<number> => {

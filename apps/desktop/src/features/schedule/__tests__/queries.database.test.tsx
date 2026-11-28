@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Calendar, CalendarEvent } from "@/types";
+import { usePeekStore } from "../peekStore";
 
 vi.mock("@/stores/useSettingStore", async () => {
   const { create } = await import("zustand");
@@ -83,6 +84,7 @@ afterEach(() => {
   host?.remove();
   client.clear();
   sharedClient.clear();
+  usePeekStore.getState().close();
 });
 async function mount(component: React.ReactNode) {
   host = document.createElement("div");
@@ -270,6 +272,88 @@ describe("日程数据隔离", () => {
     expect(sharedClient.getQueryState(api.scheduleKeys.catalog("a"))?.isInvalidated).toBe(true);
     expect(sharedClient.getQueryState(api.scheduleKeys.catalog("b"))?.isInvalidated).toBe(false);
     expect(sharedClient.getQueryState(api.scheduleKeys.content("a", 1))?.isInvalidated).toBe(false);
+  });
+
+  it("解除关联的迟到回包不把抽屉从新请求切回旧日程", async () => {
+    await mount(<MutationProbe />);
+    const original = { ...event("A"), todoItemId: 3 };
+    usePeekStore.getState().peek(original);
+    let finish!: (value: CalendarEvent) => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        })
+    );
+    const pending = mutations.unlinkTodoSchedule(original.id, 3);
+    const next = { ...event("B"), id: 2 };
+    usePeekStore.getState().peek(next);
+    finish({ ...original, todoItemId: null });
+    await pending;
+    expect(usePeekStore.getState().event).toEqual(next);
+  });
+
+  it("撤销转换会发布恢复的日程给仍在查看它的抽屉", async () => {
+    await mount(<MutationProbe />);
+    const original = { ...event("A"), todoItemId: 3 };
+    usePeekStore.getState().peek(original);
+    const restored = { ...original, todoItemId: null, detailContentId: 9 };
+    invoke.mockResolvedValueOnce(restored);
+    const item = {
+      id: 3,
+      groupId: 1,
+      title: "A",
+      type: "normal" as const,
+      parentId: null,
+      isCompleted: false,
+      isArchived: false,
+      sortIndex: 0,
+      createTime: 0,
+      updateTime: 0,
+    };
+    await mutations.undoConvertEventToTodo({ item, undo: { token: "undo" } });
+    expect(usePeekStore.getState().event).toEqual(restored);
+    expect(invoke).toHaveBeenCalledWith(
+      "todo:undo-convert-event",
+      { token: "undo" },
+      { toolDatabaseName: "a" }
+    );
+  });
+
+  it("切库后的转换回包不复活旧抽屉，也不恢复旧项目选择", async () => {
+    await mount(<MutationProbe />);
+    usePeekStore.getState().peek(event("A"));
+    ui.getState().setLastTodoGroupId(7);
+    let finish!: (value: unknown) => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        })
+    );
+    const pending = mutations.convertEventToTodo({ eventId: 1, groupId: 7 });
+    const result = pending.catch(error => error);
+    await act(async () => switchDatabase("b"));
+    finish({
+      item: { id: 3, groupId: 7 },
+      event: { ...event("A"), todoItemId: 3 },
+      undo: { token: "undo" },
+    });
+    expect(await result).toMatchObject({ code: "DATABASE_CHANGED" });
+    expect(usePeekStore.getState().event).toBeNull();
+    expect(ui.getState().lastTodoGroupId).toBeNull();
+  });
+
+  it("切出再切回同名库也不复活旧操作闭包", async () => {
+    await mount(<MutationProbe />);
+    const previous = mutations;
+    await act(async () => switchDatabase("b"));
+    await act(async () => switchDatabase("a"));
+    const calls = invoke.mock.calls.length;
+    await expect(previous.convertEventToTodo({ eventId: 1, groupId: 7 })).rejects.toMatchObject({
+      code: "DATABASE_CHANGED",
+    });
+    expect(invoke).toHaveBeenCalledTimes(calls);
   });
 });
 

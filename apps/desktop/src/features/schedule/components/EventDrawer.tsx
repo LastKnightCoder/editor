@@ -5,21 +5,43 @@
  *
  * 未保存修改守卫：所有关闭 / 换条请求（×、关闭、Esc、点别的日程）都经 peekStore，抽屉只在
  * 表单干净时跟随；有未保存修改则先确认「放弃修改」，选「继续编辑」把 store 拨回当前这条。
+ *
+ * 「更多」菜单：普通日程可「转为待办」（系统 / 归档日历不可）；待办安排可「在待办中打开」「解除关联」，
+ * 正文顶部出来源条。
  */
 
-import { scheduleText, scheduleFormat, useScheduleI18n } from "../i18n";
+import { scheduleText, scheduleFormat, scheduleValue, useScheduleI18n } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import type { CalendarEvent } from "@/types";
-import { Trash2 } from "lucide-react";
-import { Button, ConfirmDialog, Drawer, cn, toast, useRetainedValue } from "@tau/ui";
-import { useOverlayDismiss } from "@/page/PageProvider";
-import { useCalendarCatalog } from "../queries";
+import {
+  ArrowUpRight,
+  CircleCheck,
+  ExternalLink,
+  MoreHorizontal,
+  Trash2,
+  Unlink,
+} from "lucide-react";
+import {
+  Button,
+  ConfirmDialog,
+  Drawer,
+  IconButton,
+  Menu,
+  cn,
+  toast,
+  useRetainedValue,
+} from "@tau/ui";
+import { useOverlayDismiss, usePage } from "@/page/PageProvider";
+import { useTodoSnapshot } from "@/features/todos/queries";
+import { useCalendarCatalog, useEventConversionBlock, useScheduleMutations } from "../queries";
+import { ConvertToTodoDialog } from "./ConvertToTodoDialog";
 import { TONE, eventToneStyle } from "../eventTone";
 import { usePeekStore } from "../peekStore";
 import { eventTimeLabel } from "./AgendaRow";
 import { useEventForm } from "./EventDialog/useEventForm";
 import { FocusStartButton } from "@/features/pomodoro/components/FocusStartButton";
 import { EventTitle, useEventDecor } from "./EventTitle";
+import { ScheduleError } from "../errors";
 
 export function EventDrawer({ className }: { className?: string }) {
   useScheduleI18n();
@@ -51,6 +73,90 @@ export function EventDrawer({ className }: { className?: string }) {
   }, [requested]);
 
   const calendar = event ? calendars.find(c => c.id === event.calendarId) : undefined;
+  const { navigator } = usePage();
+  const mutations = useScheduleMutations();
+  const [converting, setConverting] = useState<CalendarEvent | null>(null);
+  const linkedTodoId = event?.todoItemId ?? null;
+  const conversion = useEventConversionBlock(event?.id ?? 0, !!event && linkedTodoId == null);
+  const { snapshot } = useTodoSnapshot();
+  const linkedTodo = linkedTodoId != null ? snapshot?.byId.get(linkedTodoId) : undefined;
+  const linkedProject = linkedTodo
+    ? snapshot?.groups.find(g => g.id === linkedTodo.groupId)?.title
+    : undefined;
+  /** 只有用户日历里、未关联任何待办的普通日程能转 */
+  const blockLabels = {
+    system: "convert.unavailableSystem",
+    archived: "convert.unavailableArchived",
+    linked: "convert.unavailableLinked",
+    crossDay: "validation.todoSingleDay",
+    invalidTime: "validation.todoTime",
+  } as const;
+  const convertBlocked = conversion.data
+    ? scheduleText(blockLabels[conversion.data])
+    : conversion.isError || conversion.data === undefined
+      ? scheduleText("convert.unavailable")
+      : null;
+  const openTodo = (id: number) => navigator.push("todos", { selectedId: id });
+  const unlink = async () => {
+    if (!event || linkedTodoId == null) return;
+    try {
+      await mutations.unlinkTodoSchedule(event.id, linkedTodoId);
+      toast.success(scheduleText("feedback.unlinked"));
+    } catch (error) {
+      if (error instanceof ScheduleError && error.code === "DATABASE_CHANGED") return;
+      console.error("Failed to unlink schedule:", error);
+      toast.error(scheduleText("feedback.unlinkFailed"));
+    }
+  };
+  const moreMenu = event && !form.isSystemCalendarEvent && (
+    <Menu
+      align="end"
+      trigger={
+        <IconButton
+          className="size-7"
+          title={scheduleText("action.more")}
+          aria-label={scheduleText("action.moreNamed", { name: scheduleValue(event.title) })}
+        >
+          <MoreHorizontal className="size-4" strokeWidth={1.75} />
+        </IconButton>
+      }
+    >
+      {linkedTodoId != null ? (
+        <>
+          <Menu.Item
+            icon={<ExternalLink className="size-[15px]" strokeWidth={1.75} />}
+            onSelect={() => openTodo(linkedTodoId)}
+          >
+            {scheduleText("linked.open")}
+          </Menu.Item>
+          <Menu.Item
+            icon={<Unlink className="size-[15px]" strokeWidth={1.75} />}
+            disabled={form.dirty}
+            onSelect={() => void unlink()}
+          >
+            {scheduleText("linked.unlink")}
+          </Menu.Item>
+          {linkedTodo && (
+            <>
+              <Menu.Separator />
+              <div className="text-ink-3 text-tau-tiny px-2.5 py-1">
+                {scheduleText("linked.unlinkHint", { title: scheduleValue(linkedTodo.title) })}
+              </div>
+            </>
+          )}
+        </>
+      ) : (
+        <Menu.Item
+          icon={<CircleCheck className="size-[15px]" strokeWidth={1.75} />}
+          disabled={convertBlocked !== null || form.dirty}
+          kbd={convertBlocked ?? undefined}
+          onSelect={() => setConverting(event)}
+        >
+          {scheduleText("convert.action")}
+        </Menu.Item>
+      )}
+    </Menu>
+  );
 
   return (
     <>
@@ -79,10 +185,16 @@ export function EventDrawer({ className }: { className?: string }) {
           )
         }
         actions={
-          event &&
-          !event.allDay &&
-          decorOf(event).kind !== "pomodoro" && (
-            <FocusStartButton target={{ kind: "event", eventId: event.id }} title={event.title} />
+          event && (
+            <>
+              {!event.allDay && decorOf(event).kind !== "pomodoro" && (
+                <FocusStartButton
+                  target={{ kind: "event", eventId: event.id }}
+                  title={event.title}
+                />
+              )}
+              {moreMenu}
+            </>
           )
         }
         subtitle={
@@ -106,7 +218,9 @@ export function EventDrawer({ className }: { className?: string }) {
                 disabled={form.saving}
                 onClick={form.remove}
               >
-                {scheduleText("action.delete")}
+                {linkedTodoId != null
+                  ? scheduleText("action.deleteSchedule")
+                  : scheduleText("action.delete")}
               </Button>
             )}
             <span className="flex-1" />
@@ -125,14 +239,41 @@ export function EventDrawer({ className }: { className?: string }) {
           </>
         }
       >
+        {linkedTodoId != null && !form.isSystemCalendarEvent && (
+          <div className="bg-ok-soft text-ink-1 text-tau-sm rounded-tau-md mb-2 flex items-center gap-2 px-2.5 py-2">
+            <CircleCheck className="text-ok size-[14px] shrink-0" strokeWidth={1.75} />
+            <span className="min-w-0 flex-1 truncate">
+              {scheduleText("linked.source", { project: scheduleValue(linkedProject ?? "") })}
+            </span>
+            <button
+              type="button"
+              className="text-accent-text inline-flex shrink-0 items-center gap-0.5 hover:underline"
+              onClick={() => openTodo(linkedTodoId)}
+            >
+              {scheduleText("linked.open")}
+              <ArrowUpRight className="size-3" strokeWidth={1.75} />
+            </button>
+          </div>
+        )}
         {form.fields}
       </Drawer>
+
+      <ConvertToTodoDialog
+        event={converting}
+        onOpenChange={open => !open && setConverting(null)}
+        onConverted={() => {
+          setConverting(null);
+        }}
+      />
 
       <ConfirmDialog
         open={pending !== null}
         onOpenChange={open => {
           if (open) return;
-          if (!discarded.current) usePeekStore.setState({ event: selected }); // 继续编辑：拨回当前这条
+          if (!discarded.current) {
+            if (selected) usePeekStore.getState().peek(selected);
+            else close();
+          }
           discarded.current = false;
           setPending(null);
         }}
