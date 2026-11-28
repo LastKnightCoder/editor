@@ -1,6 +1,88 @@
 use super::*;
 
 #[test]
+fn linked_tags_upgrade_and_native_writes_preserve_shared_metadata() {
+    let rules = include_str!("../../../../../packages/db-schema/schema/main/92_linked_tags.sql");
+    let previous = MAIN_SCHEMA_SQL.replace(rules.trim(), "");
+    assert_ne!(previous, MAIN_SCHEMA_SQL);
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(&previous).unwrap();
+    conn.execute_batch(
+        "INSERT INTO contents(id,create_time,update_time,content,ref_count) VALUES(1,1,1,'[]',3);
+         INSERT INTO cards(id,create_time,update_time,content_id,tags) VALUES(1,1,1,1,'[\"卡片\"]');
+         INSERT INTO articles(id,title,create_time,update_time,content_id,tags) VALUES(1,'文章',1,1,1,'[\"文章\"]');
+         INSERT INTO project_item(id,title,create_time,update_time,content_id,tags,project_item_type) VALUES(1,'文档',1,1,1,'[\"文档\"]','document');
+         INSERT INTO white_boards(id,title,description,create_time,update_time,tags) VALUES(1,'白板','',1,1,'[\"白板\"]');
+         INSERT INTO project_item(id,title,create_time,update_time,content_id,tags,project_item_type,ref_type,ref_id) VALUES(2,'白板入口',1,1,0,'[\"项目\"]','white-board','white-board',1);",
+    ).unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let tags = |table: &str, id: i64| -> Vec<String> {
+        let raw: String = conn
+            .query_row(
+                &format!("SELECT tags FROM {table} WHERE id=?1"),
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        serde_json::from_str(&raw).unwrap()
+    };
+    let expected: std::collections::BTreeSet<String> = ["卡片", "文章", "文档"]
+        .iter()
+        .map(|tag| (*tag).to_owned())
+        .collect();
+    for table in ["cards", "articles", "project_item"] {
+        assert_eq!(
+            tags(table, 1)
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+            expected
+        );
+    }
+    for table in ["cards", "articles", "project_item"] {
+        conn.execute(
+            &format!("UPDATE {table} SET tags='[\"新标签\"]' WHERE id=1"),
+            [],
+        )
+        .unwrap();
+        for owner in ["cards", "articles", "project_item"] {
+            assert_eq!(tags(owner, 1), vec!["新标签"]);
+        }
+        conn.execute(&format!("UPDATE {table} SET tags='[]' WHERE id=1"), [])
+            .unwrap();
+        for owner in ["cards", "articles", "project_item"] {
+            assert!(tags(owner, 1).is_empty());
+        }
+    }
+    assert_eq!(tags("white_boards", 1), vec!["白板", "项目"]);
+    conn.execute("UPDATE project_item SET tags='[]' WHERE id=2", [])
+        .unwrap();
+    assert!(tags("white_boards", 1).is_empty());
+    conn.execute("UPDATE white_boards SET tags='[\"画布\"]' WHERE id=1", [])
+        .unwrap();
+    assert_eq!(tags("project_item", 2), vec!["画布"]);
+    conn.execute_batch("BEGIN;UPDATE cards SET tags='[\"回滚\"]' WHERE id=1;ROLLBACK;")
+        .unwrap();
+    assert!(tags("cards", 1).is_empty());
+    assert!(tags("articles", 1).is_empty());
+    let before: i64 = conn
+        .query_row("SELECT count(*) FROM operation", [], |row| row.get(0))
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let after: i64 = conn
+        .query_row("SELECT count(*) FROM operation", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(before, after);
+    let body: (String, i64) = conn
+        .query_row(
+            "SELECT content,ref_count FROM contents WHERE id=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(body, ("[]".to_owned(), 3));
+}
+
+#[test]
 fn row_id_upgrade_preserves_data_and_deleted_high_water() {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(&MAIN_SCHEMA_SQL.replace(" AUTOINCREMENT", ""))

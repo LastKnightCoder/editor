@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import useSettingStore from "@/stores/useSettingStore";
 import { getCardById, findOneArticle, getProjectItemById, getContentById } from "@/commands";
 import {
@@ -22,6 +23,7 @@ function receivesUpdate(databaseName: string) {
 }
 
 export const useItemUpdateListener = () => {
+  const client = useQueryClient();
   const cardEventBus = useCreation(() => defaultCardEventBus.createEditor(), []);
   const articleEventBus = useCreation(() => defaultArticleEventBus.createEditor(), []);
   const projectItemEventBus = useCreation(() => defaultProjectItemEventBus.createEditor(), []);
@@ -67,15 +69,26 @@ export const useItemUpdateListener = () => {
       contentEventBus.publishContentEvent("content:updated", content);
     };
 
+    const handleWhiteboardUpdated = (
+      _e: IpcRendererEvent,
+      data: { whiteboardId: number; databaseName: string }
+    ) => {
+      if (!receivesUpdate(data.databaseName)) return;
+      void client.invalidateQueries({ queryKey: ["whiteboards"] });
+      void client.invalidateQueries({ queryKey: ["projects", "ref-white-boards"] });
+    };
+
+    on("whiteboard:updated", handleWhiteboardUpdated);
     on("card:updated", handleCardUpdated);
     on("article:updated", handleArticleUpdated);
     on("project-item:updated", handleProjectItemUpdated);
     on("content:updated", handleContentUpdated);
     return () => {
+      off("whiteboard:updated", handleWhiteboardUpdated);
       off("card:updated", handleCardUpdated);
       off("article:updated", handleArticleUpdated);
       off("project-item:updated", handleProjectItemUpdated);
       off("content:updated", handleContentUpdated);
     };
-  }, [cardEventBus, articleEventBus, projectItemEventBus, contentEventBus]);
+  }, [client, cardEventBus, articleEventBus, projectItemEventBus, contentEventBus]);
 };

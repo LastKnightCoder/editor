@@ -13,7 +13,7 @@ import type { ContentIndexType, SearchResult } from "@/types/search";
 export interface ContentSelectorModalProps {
   open: boolean;
   onCancel: () => void;
-  onSelect: (items: SearchResult | SearchResult[]) => void;
+  onSelect: (items: SearchResult | SearchResult[]) => void | Promise<void>;
   contentType: ContentIndexType | ContentIndexType[];
   multiple?: boolean;
   /** 按实体 id 排除（置灰「已关联」） */
@@ -90,7 +90,7 @@ const ContentSelectorModal: React.FC<ContentSelectorModalProps> = ({
       }
       onConfirm={picked => {
         const results = picked.map(toSearchResult);
-        onSelect(multiple ? results : results[0]);
+        return onSelect(multiple ? results : results[0]);
       }}
     />
   );

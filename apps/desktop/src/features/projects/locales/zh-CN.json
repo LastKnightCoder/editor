@@ -1,4 +1,10 @@
 {
+  "link.connectionChanged": "资料库连接已变化，请重新打开关联窗口",
+  "select.article": "选择关联文章",
+  "select.document": "选择关联项目文档",
+  "link.article": "关联文章",
+  "link.document": "关联项目文档",
+  "link.failed": "关联失败：{{message}}",
   "title": "项目",
   "item.fallback": "项目 #{{id}}",
   "entity.count": "{{amount}} 个项目",

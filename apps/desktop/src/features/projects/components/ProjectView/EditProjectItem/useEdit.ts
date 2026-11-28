@@ -9,6 +9,21 @@ import { useDraggingStore } from "@/stores/useDraggingStore";
 import { defaultCardEventBus, defaultArticleEventBus } from "@/utils";
 import { useDatabaseChangeEffect } from "@/hooks/useDatabaseChangeEffect";
 
+const sameTags = (left?: string[], right?: string[]) =>
+  JSON.stringify(left ?? []) === JSON.stringify(right ?? []);
+
+function preservePendingMetadata(
+  current: ProjectItem,
+  base: ProjectItem | null,
+  incoming: ProjectItem
+): ProjectItem {
+  return {
+    ...incoming,
+    title: base && current.title !== base.title ? current.title : incoming.title,
+    tags: base && !sameTags(current.tags, base.tags) ? current.tags : incoming.tags,
+  };
+}
+
 const useEdit = (projectItemId: number, onLoadError?: () => void) => {
   const [projectItem, setProjectItem] = useState<ProjectItem | null>(null);
   const [loadError, setLoadError] = useState<unknown>();
@@ -52,23 +67,21 @@ const useEdit = (projectItemId: number, onLoadError?: () => void) => {
   const saveProjectItem = useMemoizedFn(async () => {
     if (!projectItem || dragging) return;
 
-    const changed =
-      JSON.stringify({
-        ...projectItem,
-        content: undefined,
-        count: undefined,
-      }) !==
-      JSON.stringify({
-        ...prevProjectItem.current,
-        content: undefined,
-        count: undefined,
-      });
-    if (!changed) return;
-
-    const updatedProjectItem = await updateProjectItem(projectItem);
+    const tagsChanged = !sameTags(projectItem.tags, prevProjectItem.current?.tags);
+    if (!tagsChanged && projectItem.title === prevProjectItem.current?.title) return;
+    const currentRequest = request.current;
+    const updatedProjectItem = await updateProjectItem({
+      ...projectItem,
+      tags: tagsChanged ? projectItem.tags : undefined,
+    });
     if (!updatedProjectItem) return;
+    if (request.current !== currentRequest) return;
 
-    setProjectItem(updatedProjectItem);
+    setProjectItem(current =>
+      current && current.id === projectItem.id
+        ? preservePendingMetadata(current, projectItem, updatedProjectItem)
+        : current
+    );
     prevProjectItem.current = updatedProjectItem;
     if (updatedProjectItem.refType === "card" && updatedProjectItem.refId) {
       const card = await getCardById(updatedProjectItem.refId);
@@ -79,6 +92,21 @@ const useEdit = (projectItemId: number, onLoadError?: () => void) => {
       articleEventBus.publishArticleEvent("article:updated", article);
     }
     return updatedProjectItem;
+  });
+
+  const onProjectItemUpdated = useMemoizedFn((incoming: ProjectItem) => {
+    if (incoming.id !== projectItemId) return;
+    const base = prevProjectItem.current;
+    const visibleTitle = projectItem
+      ? preservePendingMetadata(projectItem, base, incoming).title
+      : undefined;
+    prevProjectItem.current = incoming;
+    setProjectItem(current =>
+      current && current.id === incoming.id
+        ? preservePendingMetadata(current, base, incoming)
+        : current
+    );
+    return visibleTitle;
   });
 
   const onInit = useMemoizedFn((editor: Editor, content: Descendant[]) => {
@@ -116,6 +144,7 @@ const useEdit = (projectItemId: number, onLoadError?: () => void) => {
     onInit,
     onContentChange,
     onTitleChange,
+    onProjectItemUpdated,
     setProjectItem,
     prevProjectItem,
   };

@@ -31,10 +31,15 @@ import { useProjectItemModalStates } from "../shared/hooks/useProjectItemModalSt
 import { useWebLinkHandlers } from "../shared/hooks/useWebLinkHandlers";
 import { useVideoHandlers } from "../shared/hooks/useVideoHandlers";
 import { usePdfHandlers, createProjectItemFromPdf } from "../shared/hooks/usePdfHandlers";
-import { VIDEO_PLUGIN_MENU_PREFIX, buildAddMenuItems } from "../shared/constants/menuItems";
+import {
+  VIDEO_PLUGIN_MENU_PREFIX,
+  buildAddMenuItems,
+  projectContentLinkSource,
+} from "../shared/constants/menuItems";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
 import { renderMenuEntries } from "../shared/menuEntries";
 import { ModalKey } from "../shared/constants/modalKeys";
+import { LinkProjectContentDialog } from "../shared/LinkProjectContentDialog";
 import {
   getFileBaseName,
   selectFile,
@@ -94,6 +99,7 @@ const Project = () => {
   const { whiteboards } = useProjectRefWhiteboards();
   const createPdf = useCreatePdfRecord();
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [linkSourceType, setLinkSourceType] = useState<"article" | "document" | null>(null);
   const [addingParentProjectItemId, setAddingParentProjectItemId] = useState<number | undefined>(
     undefined
   );
@@ -568,6 +574,9 @@ const Project = () => {
     } else if (key === "link-pdf-project-item") {
       setAddingParentProjectItemId(parentProjectItemId);
       openSelectPdfModal();
+    } else if (projectContentLinkSource(key)) {
+      setAddingParentProjectItemId(parentProjectItemId);
+      setLinkSourceType(projectContentLinkSource(key));
     } else if (key === "link-card-project-item") {
       setAddingParentProjectItemId(parentProjectItemId);
       openSelectCardModal();
@@ -736,6 +745,23 @@ const Project = () => {
               </>
             )}
           </div>
+          {linkSourceType && (
+            <LinkProjectContentDialog
+              key={`${databaseName}:${linkSourceType}`}
+              sourceType={linkSourceType}
+              databaseName={databaseName}
+              projectId={Number(id)}
+              parentId={addingParentProjectItemId ?? 0}
+              onClose={() => {
+                setLinkSourceType(null);
+                setAddingParentProjectItemId(undefined);
+              }}
+              onLinked={() => {
+                refresh();
+                void reloadProjectTree();
+              }}
+            />
+          )}
           <ContentSelectorModal
             title={t("select.card")}
             open={selectCardModalOpen}

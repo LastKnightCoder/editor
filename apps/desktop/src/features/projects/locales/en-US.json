@@ -1,4 +1,10 @@
 {
+  "link.connectionChanged": "The library connection changed. Reopen the link dialog.",
+  "select.article": "Select article to link",
+  "select.document": "Select project document to link",
+  "link.article": "Link article",
+  "link.document": "Link project document",
+  "link.failed": "Could not link content: {{message}}",
   "title": "Projects",
   "item.fallback": "Project #{{id}}",
   "metric.label": "Documents",

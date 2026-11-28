@@ -102,6 +102,7 @@ const EditProjectItem = (props: { projectItemId: number }) => {
     onContentChange: onContentChangeFromEditProjectItem,
     saveProjectItem,
     setProjectItem,
+    onProjectItemUpdated,
     loadError,
   } = useEdit(projectItemId, viewport.onLoadError);
 
@@ -208,10 +209,10 @@ const EditProjectItem = (props: { projectItemId: number }) => {
       "project-item:updated",
       projectItemId,
       data => {
-        setProjectItem(data.projectItem);
+        const visibleTitle = onProjectItemUpdated(data.projectItem);
         if (!projectItem) return;
-        if (data.projectItem.title !== projectItem?.title) {
-          titleRef.current?.setValue(data.projectItem.title);
+        if (visibleTitle !== undefined && visibleTitle !== projectItem.title) {
+          titleRef.current?.setValue(visibleTitle);
         }
       }
     );
@@ -219,7 +220,7 @@ const EditProjectItem = (props: { projectItemId: number }) => {
     return () => {
       unsubscribe();
     };
-  }, [projectItemId, projectItemEventBus, setProjectItem, projectItem]);
+  }, [projectItemId, projectItemEventBus, onProjectItemUpdated, projectItem]);
 
   if (loadError) throw loadError;
   if (!projectItem) return null;

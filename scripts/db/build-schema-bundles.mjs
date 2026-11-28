@@ -28,6 +28,7 @@ const mainSegments = [
   "main/60_plugin.sql",
   "main/90_indexes.sql",
   "main/91_entity_identity_guards.sql",
+  "main/92_linked_tags.sql",
 ];
 
 const indexSegments = [

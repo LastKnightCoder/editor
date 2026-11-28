@@ -197,7 +197,7 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     expect(content[0].collabId).toBe("fixture-paragraph");
   });
 
-  it("项目文档派生卡片和文章共用正文，重复转换不重复持有，元数据独立", () => {
+  it("项目文档派生卡片和文章共用正文与标签，重复转换不重复持有", () => {
     const project = createProject("项目甲");
     const document = addDocument(project.id);
     const card = requireFixture(
@@ -226,8 +226,10 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     );
     expect(stored(document.contentId).ref_count).toBe(3);
 
-    CardTable.updateCard(db, { ...card, tags: ["卡片独有"], isTop: true });
-    ArticleTable.updateArticle(db, { ...article, tags: ["文章独有"] });
+    CardTable.updateCard(db, { ...card, tags: ["卡片处修改"], isTop: true });
+    expect(ArticleTable.getArticleById(db, article.id).tags).toEqual(["卡片处修改"]);
+    expect(ProjectTable.getProjectItem(db, document.id)?.tags).toEqual(["卡片处修改"]);
+    ArticleTable.updateArticle(db, { ...article, tags: ["文章处修改"] });
     replaceText(document.contentId, "共同正文已编辑🙂");
     const rows = db
       .prepare(
@@ -237,9 +239,9 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
       )
       .all() as { kind: string; content: string; tags: string }[];
     expect(rows.map(row => [row.kind, JSON.parse(row.tags)])).toEqual([
-      ["card", ["卡片独有"]],
-      ["article", ["文章独有"]],
-      ["project", ["项目标签"]],
+      ["card", ["文章处修改"]],
+      ["article", ["文章处修改"]],
+      ["project", ["文章处修改"]],
     ]);
     for (const row of rows)
       expect(JSON.parse(row.content)[0].children).toEqual([

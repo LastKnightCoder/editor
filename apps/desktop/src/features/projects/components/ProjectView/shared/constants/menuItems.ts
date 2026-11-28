@@ -5,6 +5,12 @@ import type { MenuEntryList } from "../menuEntries";
 /** 视频插件入口的菜单键前缀，后接插件 ID */
 export const VIDEO_PLUGIN_MENU_PREFIX = "add-video-plugin-note-project-item:";
 
+export function projectContentLinkSource(key: string): "article" | "document" | null {
+  if (key === "link-article-project-item") return "article";
+  if (key === "link-document-project-item") return "document";
+  return null;
+}
+
 /** 添加菜单：「添加视频」下每个启用的视频插件一个入口，名称取插件名。 */
 export function buildAddMenuItems(
   t: Translator<ProjectsMessageKey>["t"],
@@ -53,6 +59,14 @@ export function buildAddMenuItems(
     {
       key: "link-card-project-item",
       label: t("link.card"),
+    },
+    {
+      key: "link-article-project-item",
+      label: t("link.article"),
+    },
+    {
+      key: "link-document-project-item",
+      label: t("link.document"),
     },
     {
       key: "link-white-board-project-item",

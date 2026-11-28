@@ -43,10 +43,15 @@ import {
   createChildPdfStrategy,
   createProjectItemFromPdf,
 } from "../../shared/hooks/usePdfHandlers";
-import { VIDEO_PLUGIN_MENU_PREFIX, buildAddMenuItems } from "../../shared/constants/menuItems";
+import {
+  VIDEO_PLUGIN_MENU_PREFIX,
+  buildAddMenuItems,
+  projectContentLinkSource,
+} from "../../shared/constants/menuItems";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
 import { renderMenuEntries } from "../../shared/menuEntries";
 import { ModalKey } from "../../shared/constants/modalKeys";
+import { LinkProjectContentDialog } from "../../shared/LinkProjectContentDialog";
 
 import SVG from "react-inlinesvg";
 import For from "@/components/For";
@@ -308,6 +313,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
     onOk: onCardOk,
     onCancel: onCardCancel,
   } = useAddRefCard(cards, projectId, projectItem);
+  const [linkSourceType, setLinkSourceType] = useState<"article" | "document" | null>(null);
   const {
     selectWhiteboardModalOpen,
     openSelectWhiteboardModal,
@@ -668,6 +674,8 @@ const ProjectItem = memo((props: IProjectItemProps) => {
       openModal(ModalKey.RemotePdf);
     } else if (key === "link-pdf-project-item") {
       openSelectPdfModal();
+    } else if (projectContentLinkSource(key)) {
+      setLinkSourceType(projectContentLinkSource(key));
     } else if (key === "link-card-project-item") {
       openSelectCardModal();
     } else if (key === "link-white-board-project-item") {
@@ -975,6 +983,17 @@ const ProjectItem = memo((props: IProjectItemProps) => {
         </div>
         <ProjectReviewSlot itemId={projectItem.id} />
       </div>
+      {linkSourceType && (
+        <LinkProjectContentDialog
+          key={`${databaseName}:${linkSourceType}`}
+          sourceType={linkSourceType}
+          databaseName={databaseName}
+          projectId={projectId}
+          parentId={projectItem.id}
+          onClose={() => setLinkSourceType(null)}
+          onLinked={() => refresh(projectItem.id)}
+        />
+      )}
       <ContentSelectorModal
         title={t("select.card")}
         open={selectCardModalOpen}

@@ -67,6 +67,8 @@
 
 ### AI 新建、关联、删除与移动文档
 
+项目树根目录、子条目与思维导图的添加菜单共用文章、项目文档关联入口。选择器复用 `ContentSelectorModal`，等待关联请求完成，失败保留弹窗以便重试；请求固定选择器打开时的资料库连接，连接替换后需重开。手动关联与 AI 共用 `project:mutate-document` 的 `link` 行为；关联标签规则见 [正文存储](/docs/architecture/content-storage.md#关联内容的标签)。
+
 桌面 AI 默认在卡片、文章和项目文档三个工具组提供 `create_card`、`delete_card`、`create_article`、`delete_article`、`create_project_document`、`delete_project_document`、`link_to_project` 与 `move_project_document`。这些工具都声明 `write`，在异步解析 Markdown 前绑定会话资料库及取消信号。新建返回实体 ID 和正文 ID。卡片和文章使用已有创建、删除命令，项目文档经 `project:mutate-document` 在同一事务内校验目录并写入，成功后刷新活动原库的相关视图。
 
 项目位置由项目 ID 和父文档 ID 指定，父文档 ID 为 0 表示项目根。移动以目标列表最终的零基序号定位，缺省追加。删除返回原位置和 `stillMounted`，移动返回最终位置。关联卡片或文章按目标子列表、来源类型及实体 ID 匹配已有引用并核对正文 ID。关联项目文档按目标子列表与文档 ID 匹配，复用同一条目和子树。首次关联追加到末尾并返回 `changed: true`，已有挂载返回原位置和 `changed: false`。移动拒绝陈旧源位置、重复目标和越界序号，移动和关联均拒绝新建环。目录与正文持有的细则见 [正文存储](/docs/architecture/content-storage.md)。

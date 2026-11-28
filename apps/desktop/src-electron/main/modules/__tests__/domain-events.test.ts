@@ -50,6 +50,7 @@ import PluginEntityTable from "../tables/plugin-entity";
 import PluginRecordTable from "../tables/plugin-records";
 import { must } from "../../test-support";
 import { getNextTaskEntityId } from "../tables/module-entity-id";
+import useDynamicExtensionsStore from "@/stores/useDynamicExtensionsStore";
 
 const doc = (text: string) =>
   [{ type: "paragraph", children: [{ type: "formatted", text }] }] as never;
@@ -78,6 +79,10 @@ describe("业务数据变更事件", () => {
     );
 
   beforeAll(async () => {
+    await useDynamicExtensionsStore.getState().initExtensions();
+    await import("@/app/plugins/content-runtime");
+    const { prepareContentContracts } = await import("@/services/editorKit");
+    await prepareContentContracts();
     const spy = vi.spyOn(globalThis, "setInterval").mockImplementation(((callback: () => void) => {
       hoisted.poll = callback;
       return { unref: () => undefined };
@@ -87,7 +92,7 @@ describe("业务数据变更事件", () => {
     } finally {
       spy.mockRestore();
     }
-  });
+  }, 60000);
   beforeEach(() => {
     vi.useFakeTimers();
     hoisted.send.mockClear();
@@ -120,6 +125,55 @@ describe("业务数据变更事件", () => {
     await vi.advanceTimersByTimeAsync(600);
     expect(events()).toEqual([{ type: "card.updated", id }]);
     expect(hoisted.send.mock.calls[0][1].databaseName).toBe("alpha.db");
+  });
+
+  it("关联标签提交后通知所有实体入口，回滚和已删除入口不发刷新通知", async () => {
+    const contentId = ContentTable.createContent(db, { content: doc("共同正文") });
+    const id = card(contentId);
+    const articleId = Number(
+      db
+        .prepare(
+          "INSERT INTO articles(title,create_time,update_time,tags,content_id) VALUES('文章',1,1,'[]',?)"
+        )
+        .run(contentId).lastInsertRowid
+    );
+    const itemId = Number(
+      db
+        .prepare(
+          "INSERT INTO project_item(title,create_time,update_time,tags,content_id,ref_type,ref_id,project_item_type) VALUES('入口',1,1,'[]',?,'card',?,'document')"
+        )
+        .run(contentId, id).lastInsertRowid
+    );
+    await vi.advanceTimersByTimeAsync(600);
+    hoisted.send.mockClear();
+    expect(() =>
+      db.transaction(() => {
+        db.prepare("UPDATE cards SET tags='[\"回滚\"]' WHERE id=?").run(id);
+        throw new Error("写入中断");
+      })()
+    ).toThrow("写入中断");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(hoisted.send).not.toHaveBeenCalled();
+    db.prepare("UPDATE cards SET tags='[\"同步\"]' WHERE id=?").run(id);
+    expect(hoisted.send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(600);
+    for (const [channel, field, entityId] of [
+      ["card:updated", "cardId", id],
+      ["article:updated", "articleId", articleId],
+      ["project-item:updated", "projectItemId", itemId],
+    ] as const)
+      expect(hoisted.send).toHaveBeenCalledWith(channel, {
+        databaseName: "alpha.db",
+        [field]: entityId,
+      });
+    hoisted.send.mockClear();
+    db.prepare("UPDATE project_item SET tags='[]' WHERE id=?").run(itemId);
+    db.prepare("DELETE FROM project_item WHERE id=?").run(itemId);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(hoisted.send).not.toHaveBeenCalledWith("project-item:updated", {
+      databaseName: "alpha.db",
+      projectItemId: itemId,
+    });
   });
 
   it("日记通用正文写入提交后通知同窗消费者，回滚不发通知", async () => {

@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import Database from "better-sqlite3";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import schema from "@tau/db-schema/schema/main.sql?raw";
@@ -48,7 +49,10 @@ beforeEach(() => {
     ...ProjectTable.getListenEvents(),
   };
   ipc.mockImplementation(async (event: keyof typeof handlers, request: unknown, scope: unknown) => {
-    expect(scope).toEqual({ toolDatabaseName: databaseName, toolDatabaseConnection: "fixture" });
+    expect(scope).toMatchObject({
+      toolDatabaseName: databaseName,
+      toolDatabaseConnection: "fixture",
+    });
     return executeDatabaseCommand(db, () =>
       Reflect.apply(handlers[event], undefined, [db, request, fallbackCommandContext])
     );
@@ -73,6 +77,8 @@ async function run(name: string, args: object) {
     { databaseName }
   );
   if (!result || result.isParameterError) throw new Error(result?.content ?? "缺少工具结果");
+  // 真实 IPC 会让出事件循环，压力夹具也不能用纯微任务链阻塞测试进程通信。
+  if (process.env.TAU_DOCUMENT_TOOL_STRESS === "1" && calls % 64 === 0) await yieldTurn();
   return JSON.parse(result.content);
 }
 
@@ -248,6 +254,51 @@ it("同一正文的卡片和文章分别关联，同目录重试保留各自的�
     3
   );
 });
+
+it.each(["article", "document"] as const)(
+  "已有 %s 可关联到根目录和子目录，保留原来源且重复关联不写库",
+  async sourceType => {
+    const original = project("原位置"),
+      target = project("目标");
+    const parent = await create(target);
+    const source =
+      sourceType === "article"
+        ? await run("create_article", {
+            title: "已有文章",
+            markdown: "原文章正文",
+            tags: ["来源标签"],
+          })
+        : await run("create_project_document", {
+            projectId: original,
+            title: "已有文档",
+            markdown: "原文档正文",
+            tags: ["来源标签"],
+          });
+    const sourceId = sourceType === "article" ? source.articleId : source.documentId;
+    const child = sourceType === "document" ? await create(original, sourceId) : null;
+    const rootLink = await link(sourceType, sourceId, target);
+    const childLink = await link(sourceType, sourceId, target, parent.documentId);
+    expect(rootLink.contentId).toBe(source.contentId);
+    expect(childLink.contentId).toBe(source.contentId);
+    expect(ProjectTable.getProjectItem(db, rootLink.documentId)?.tags).toEqual(["来源标签"]);
+    if (sourceType === "document") {
+      expect(rootLink.documentId).toBe(sourceId);
+      expect(childLink.documentId).toBe(sourceId);
+      expect(ProjectTable.getProject(db, original).children).toContain(sourceId);
+      expect(ProjectTable.getProjectItem(db, sourceId)?.children).toContain(child?.documentId);
+    } else expect(ArticleTable.getArticleById(db, sourceId).contentId).toBe(source.contentId);
+    const before = storedState();
+    expect(await link(sourceType, sourceId, target)).toMatchObject({
+      documentId: rootLink.documentId,
+      changed: false,
+    });
+    expect(await link(sourceType, sourceId, target, parent.documentId)).toMatchObject({
+      documentId: childLink.documentId,
+      changed: false,
+    });
+    expect(storedState()).toEqual(before);
+  }
+);
 
 it("关联前校验目标目录和来源，拒绝形成环并保留原挂载", async () => {
   const a = project("来源"),
