@@ -4,6 +4,8 @@
 
 ## 规则
 
+- 卡片、文章、项目文档的相同非零 `content_id` 共用标签；白板与指向它的白板项目条目共用标签。关联时合并已有标签，后续标签替换、删除和清空同步到同组入口；独立正文不受影响。
+
 - 只查询当前主库；`sql_query` 只允许单条 SELECT/WITH/EXPLAIN 或受限结构 PRAGMA。
 - 独立分配的整数 `id` 统一使用 `AUTOINCREMENT`，下表主键定义按类型简写；`library_identity.id` 固定为 1，`content_id` 等从属主键不独立分配。
 - 优先显式列名、必要 JOIN、WHERE 和 LIMIT；默认最多返回 200 行。
@@ -101,18 +103,20 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `content_history_versions`
 
-随资料库同步的正文历史。版本身份稳定，回放和撤销按同一篇正文内的身份引用定位。
+随资料库同步的正文历史。版本身份稳定，回放和撤销按同一篇正文内的身份引用定位。每篇保留最近 100 条编辑记录；retired 版本仅作依赖或去重标记，不显示为恢复点。payload_codec 为 raw 或 gzip-v1，通过历史入口解码；已退役且无依赖的 payload 为空。
 
-| 字段           | SQLite 定义                                                                 |
-| -------------- | --------------------------------------------------------------------------- |
-| `document_id`  | `TEXT NOT NULL REFERENCES content_documents(document_id) ON DELETE CASCADE` |
-| `sequence`     | `INTEGER NOT NULL`                                                          |
-| `version_key`  | `TEXT NOT NULL`                                                             |
-| `previous_key` | `TEXT`                                                                      |
-| `target_key`   | `TEXT`                                                                      |
-| `checkpoint`   | `INTEGER NOT NULL`                                                          |
-| `metadata`     | `TEXT NOT NULL`                                                             |
-| `state`        | `BLOB NOT NULL`                                                             |
+| 字段            | SQLite 定义                                                                 |
+| --------------- | --------------------------------------------------------------------------- |
+| `document_id`   | `TEXT NOT NULL REFERENCES content_documents(document_id) ON DELETE CASCADE` |
+| `sequence`      | `INTEGER NOT NULL`                                                          |
+| `version_key`   | `TEXT NOT NULL`                                                             |
+| `previous_key`  | `TEXT`                                                                      |
+| `target_key`    | `TEXT`                                                                      |
+| `checkpoint`    | `INTEGER NOT NULL`                                                          |
+| `metadata`      | `TEXT NOT NULL`                                                             |
+| `payload`       | `BLOB`                                                                      |
+| `payload_codec` | `TEXT NOT NULL DEFAULT 'raw'`                                               |
+| `retired`       | `INTEGER NOT NULL DEFAULT 0`                                                |
 
 ### `content_contract_definitions`
 

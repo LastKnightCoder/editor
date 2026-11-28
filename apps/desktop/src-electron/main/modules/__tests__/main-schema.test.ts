@@ -106,6 +106,30 @@ afterEach(() => {
 });
 const schema = () => db.prepare("SELECT type, name, sql FROM sqlite_master ORDER BY name").all();
 
+it("历史载荷升级在版本标记写入失败时整体回滚，不留下半个新布局", () => {
+  ensureMainSchema(db);
+  db.exec(
+    "INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,0,0,'[]',0,1);INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES(1,'old',4,'[]','original');"
+  );
+  db.exec(
+    "DROP INDEX idx_content_history_cold;DROP TABLE content_history_versions;CREATE TABLE content_history_versions(document_id TEXT,sequence INTEGER,version_key TEXT,previous_key TEXT,target_key TEXT,checkpoint INTEGER,metadata TEXT,state BLOB,PRIMARY KEY(document_id,sequence));INSERT INTO content_history_versions VALUES('old',0,'base',NULL,NULL,1,'{\"kind\":\"baseline\",\"time\":0}',x'0000');CREATE TEMP TRIGGER fail_history_upgrade BEFORE UPDATE ON schema_meta WHEN NEW.key='main_schema_version' BEGIN SELECT RAISE(ABORT,'version write failed'); END;"
+  );
+  const original = db.prepare("SELECT * FROM content_history_versions").all();
+  expect(() => ensureMainSchema(db)).toThrow("version write failed");
+  expect(db.prepare("SELECT * FROM content_history_versions").all()).toEqual(original);
+  expect(
+    (db.pragma("table_info(content_history_versions)") as { name: string }[]).some(
+      column => column.name === "state"
+    )
+  ).toBe(true);
+  db.exec("DROP TRIGGER fail_history_upgrade");
+  ensureMainSchema(db);
+  expect(db.prepare("SELECT payload,payload_codec FROM content_history_versions").get()).toEqual({
+    payload: Buffer.from([0, 0]),
+    payload_codec: "raw",
+  });
+});
+
 describe("主库当前基线", () => {
   it("带时区的日程允许旧端打开和改名，拒绝只改旧时间字段", () => {
     ensureMainSchema(db);

@@ -5,5 +5,5 @@ WITH RECURSIVE chain(sequence,previous_key,checkpoint) AS (
     ON p.document_id=?1 AND p.version_key=c.previous_key AND p.sequence<c.sequence
   WHERE c.checkpoint=0
 )
-SELECT v.state,v.checkpoint,v.version_key,v.previous_key FROM chain JOIN content_history_versions v
+SELECT v.payload AS state,v.checkpoint,v.version_key,v.previous_key,v.payload_codec FROM chain JOIN content_history_versions v
   ON v.document_id=?1 AND v.sequence=chain.sequence ORDER BY v.sequence;

@@ -349,12 +349,15 @@ CREATE TABLE IF NOT EXISTS content_history_versions (
   target_key TEXT,
   checkpoint INTEGER NOT NULL CHECK (checkpoint IN (0,1)),
   metadata TEXT NOT NULL,
-  state BLOB NOT NULL CHECK (length(state) BETWEEN 1 AND 8388608),
+  payload BLOB CHECK (length(payload) BETWEEN 1 AND 8388608),
+  payload_codec TEXT NOT NULL DEFAULT 'raw' CHECK(payload_codec IN ('raw','gzip-v1') AND (payload_codec='raw' OR length(payload)>=54)),
+  retired INTEGER NOT NULL DEFAULT 0 CHECK(retired IN (0,1)),
   PRIMARY KEY (document_id,sequence),
   UNIQUE (document_id,version_key),
   FOREIGN KEY (document_id,previous_key) REFERENCES content_history_versions(document_id,version_key) DEFERRABLE INITIALLY DEFERRED,
   FOREIGN KEY (document_id,target_key) REFERENCES content_history_versions(document_id,version_key) DEFERRABLE INITIALLY DEFERRED,
-  CHECK (json_extract(metadata,'$.kind')='baseline' OR previous_key IS NOT NULL)
+  CHECK (json_extract(metadata,'$.kind')='baseline' OR previous_key IS NOT NULL),
+  CHECK (payload IS NOT NULL OR retired=1)
 );
 
 -- 已建立来源基线的白板文档；页表只存投影，完整二进制用于从库快照恢复同一 CRDT。
@@ -1923,6 +1926,9 @@ CREATE INDEX IF NOT EXISTS idx_content_links_target ON content_links(target_cont
 CREATE UNIQUE INDEX IF NOT EXISTS idx_compose_boards_page ON compose_boards(page_id);
 -- 首页热力图按年聚合操作流水（get-operation-daily-counts）；带 operation_id 形成覆盖索引，聚合免回表
 CREATE INDEX IF NOT EXISTS idx_operation_time ON operation(operation_time, operation_id);
+
+CREATE INDEX IF NOT EXISTS idx_content_history_cold ON content_history_versions(json_extract(metadata,'$.time'),document_id,sequence) WHERE payload_codec='raw' AND payload IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_content_history_recent ON content_history_versions(document_id,json_extract(metadata,'$.time') DESC,version_key DESC) WHERE retired=0 AND json_extract(metadata,'$.kind')!='baseline';
 
 CREATE INDEX IF NOT EXISTS idx_diary_entries_content_id ON diary_entries(content_id);
 

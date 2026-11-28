@@ -45,21 +45,22 @@ async function readLocalHistory(
   sequence: number
 ): Promise<DocumentHistoryReader & { versionKey: string }> {
   const version = await tauri.collabLocalHistoryVersion(id, sequence);
-  const previous =
-    version.entry.kind === "baseline"
-      ? undefined
-      : await tauri.collabLocalHistoryVersion(id, version.previousSequence ?? sequence - 1);
   return {
     versionKey: version.versionKey,
     previousSequence: () => version.previousSequence ?? sequence - 1,
     entry: () => version.entry,
     undone: () => version.undone,
     replay: (_id, requested) => {
-      const state = requested === sequence ? version : previous;
-      if (!state || state.entry.sequence !== requested) throw new Error("历史版本已失效");
+      const updates =
+        requested === sequence
+          ? version.updates
+          : requested === version.previousSequence
+            ? version.previousUpdates
+            : undefined;
+      if (!updates) throw new Error("历史版本已失效");
       const doc = new Y.Doc({ gc: false });
       try {
-        for (const update of state.updates) {
+        for (const update of updates) {
           Y.applyUpdate(doc, base64ToBytes(update));
           if (doc.store.pendingStructs || doc.store.pendingDs)
             throw new Error("历史版本缺少先行增量");

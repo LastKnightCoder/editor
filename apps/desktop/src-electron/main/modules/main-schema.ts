@@ -1,4 +1,5 @@
 import { needsReceiptUpgrade, upgradeCreateReceipts } from "./main-plugin-receipts";
+import { needsHistoryPayloadUpgrade, upgradeHistoryPayload } from "./main-history-payload";
 import DocumentTaskIdentitiesTable from "./tables/document-task-identities";
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -38,6 +39,7 @@ export function ensureMainSchema(db: Database.Database): void {
   const receiptUpgrade = needsReceiptUpgrade(db);
   const queryDatabaseUpgrade = needsQueryDatabaseUpgrade(db);
   const contractStorageUpgrade = needsContentContractStorageUpgrade(db);
+  const historyPayloadUpgrade = needsHistoryPayloadUpgrade(db);
   const hashChanged = meta.main_schema_hash !== schemaHash;
   const versionChanged = meta.main_schema_version !== String(MAIN_SCHEMA_VERSION);
   if (
@@ -45,6 +47,7 @@ export function ensureMainSchema(db: Database.Database): void {
     !receiptUpgrade &&
     !queryDatabaseUpgrade &&
     !contractStorageUpgrade &&
+    !historyPayloadUpgrade &&
     !hashChanged &&
     !versionChanged
   ) {
@@ -60,6 +63,7 @@ export function ensureMainSchema(db: Database.Database): void {
     receiptUpgrade && "receipts",
     queryDatabaseUpgrade && "query-databases",
     contractStorageUpgrade && "content-contracts",
+    historyPayloadUpgrade && "history-payload",
     hashChanged && "schema-hash",
     versionChanged && "version",
   ].filter(Boolean);
@@ -133,6 +137,7 @@ export function ensureMainSchema(db: Database.Database): void {
       ])
         db.exec(`DROP TRIGGER IF EXISTS ${trigger}`);
       upgradeContentContractStorage(db);
+      upgradeHistoryPayload(db);
       db.exec(MAIN_SCHEMA_SQL);
       upgradeQueryDatabases(db);
       if (projectionMissing)

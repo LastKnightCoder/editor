@@ -1119,6 +1119,7 @@ export function collabLocalHistoryVersion(documentId: string, sequence: number) 
     entry: import("@tau/collaboration").DocumentHistoryEntry;
     updates: string[];
     previousSequence: number | null;
+    previousUpdates: string[] | null;
     versionKey: string;
     undone: boolean;
   }>("collab_local_history", { documentId, sequence });

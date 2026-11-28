@@ -16,13 +16,15 @@ import { createHash } from "node:crypto";
 import schema from "@tau/db-schema/schema/main.sql?raw";
 import { CollaborationLocalStore } from "../collaboration/local-store";
 import { captureLibraryHistory, LibraryHistory } from "./library-history";
+import { compressLibraryHistory } from "./history-compression";
 
 const historyRevision = (state: Uint8Array) => createHash("sha256").update(state).digest("hex");
 
 it("两台电脑的旧历史在换库、旧客户端往返和写入中断后逐版还原", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tau-history-sync-"));
   const a = new CollaborationLocalStore(join(dir, "a")),
-    b = new CollaborationLocalStore(join(dir, "b"));
+    b = new CollaborationLocalStore(join(dir, "b")),
+    c = new CollaborationLocalStore(join(dir, "fresh"));
   const path = join(dir, "library.db"),
     blank = join(dir, "old.db");
   let db = new Database(path);
@@ -37,7 +39,7 @@ it("两台电脑的旧历史在换库、旧客户端往返和写入中断后逐�
   try {
     db.exec(schema);
     db.exec(
-      "INSERT INTO library_identity(id,source_id,baseline_id,create_time) VALUES(1,'library','original',0); INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,1,1,'[]',0,1); INSERT INTO content_documents(content_id,document_id,format_version,contracts,revision) VALUES(1,'article',3,'{}','body');"
+      "INSERT INTO library_identity(id,source_id,baseline_id,create_time) VALUES(1,'library','original',0); INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,1,1,'[]',0,1); INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES(1,'article',5,'[]','body');"
     );
     db.pragma("wal_checkpoint(TRUNCATE)");
     copyFileSync(path, blank);
@@ -96,6 +98,15 @@ it("两台电脑的旧历史在换库、旧客户端往返和写入中断后逐�
     );
     db.exec("DROP TRIGGER fail_import");
     captureLibraryHistory(db, b, undefined, true);
+    await compressLibraryHistory(db, { now: Date.now() + 31 * 86_400_000, limit: 100000 });
+    captureLibraryHistory(db, c, undefined, true);
+    expect(
+      (
+        c.db
+          .prepare("SELECT count(*) n FROM library_history_backup WHERE payload_codec='gzip-v1'")
+          .get() as { n: number }
+      ).n
+    ).toBeGreaterThan(0);
     // An old SQLite client may update the library while merely preserving unknown tables.
     db.close();
     db = new Database(path);
@@ -107,6 +118,7 @@ it("两台电脑的旧历史在换库、旧客户端往返和写入中断后逐�
     copyFileSync(blank, path);
     db = new Database(path);
     db.exec(schema);
+    captureLibraryHistory(db, c);
     captureLibraryHistory(db, b);
     captureLibraryHistory(db, a);
     captureLibraryHistory(db, b);
@@ -127,14 +139,15 @@ it("两台电脑的旧历史在换库、旧客户端往返和写入中断后逐�
         db.exec("DROP TRIGGER interrupt_restore");
         captureLibraryHistory(db, b);
         captureLibraryHistory(db, a);
+        const retainedKey = "B-159";
         const selected = db
           .prepare(
             "SELECT sequence FROM content_history_versions WHERE document_id=? AND version_key=?"
           )
-          .get(id, "op:" + key) as { sequence: number };
+          .get(id, "op:" + retainedKey) as { sequence: number };
         const version = new LibraryHistory(db).replay(id, selected.sequence);
         try {
-          expect(text(version)).toBe(expected.get(key));
+          expect(text(version)).toBe(expected.get(retainedKey));
         } finally {
           version.destroy();
         }
@@ -151,8 +164,8 @@ it("两台电脑的旧历史在换库、旧客户端往返和写入中断后逐�
       rows.push(...page);
       before = page.at(-1)?.sequence;
     }
-    expect(rows.filter(r => r.kind === "edit")).toHaveLength(expected.size);
-    expect(rows.filter(r => r.kind === "baseline")).toHaveLength(2);
+    expect(rows.filter(r => r.kind === "edit")).toHaveLength(Math.min(expected.size, 100));
+    expect(rows.filter(r => r.kind === "baseline")).toHaveLength(expected.size > 100 ? 0 : 2);
     for (const entry of rows) {
       const doc = archive.replay(id, entry.sequence);
       try {
@@ -233,6 +246,7 @@ it("两台电脑的旧历史在换库、旧客户端往返和写入中断后逐�
     // Optional native interop run uses the same two real files in both directions.
     const exchange = process.env.TAU_HISTORY_EXCHANGE;
     if (exchange) {
+      await compressLibraryHistory(db, { now: Date.now() + 31 * 86_400_000, limit: 100000 });
       db.pragma("wal_checkpoint(TRUNCATE)");
       copyFileSync(path, join(exchange, "library.db"));
       const mobile = await createTestDocument(
@@ -260,6 +274,7 @@ it("两台电脑的旧历史在换库、旧客户端往返和写入中断后逐�
     db.close();
     a.db.close();
     b.db.close();
+    c.db.close();
     rmSync(dir, { recursive: true, force: true });
   }
 }, 60000);
@@ -322,7 +337,7 @@ it("跨分片的基线可以回放，浏览列表继续合并，预览和上传�
   try {
     db.exec(schema);
     db.exec(
-      "INSERT INTO library_identity(id,source_id,baseline_id,create_time) VALUES(1,'large-library','original',0); INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,1,1,'[]',0,1); INSERT INTO content_documents(content_id,document_id,format_version,contracts,revision) VALUES(1,'large-text',3,'{}','head')"
+      "INSERT INTO library_identity(id,source_id,baseline_id,create_time) VALUES(1,'large-library','original',0); INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,1,1,'[]',0,1); INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES(1,'large-text',5,'[]','head')"
     );
     const edit = (name: string) => {
       const before = Y.encodeStateAsUpdate(doc),
@@ -351,6 +366,7 @@ it("跨分片的基线可以回放，浏览列表继续合并，预览和上传�
     expect(archive.list(id).map(row => row.kind)).toEqual(["edit", "baseline"]);
     expect(fixed.operationId).toBe("b");
     captureLibraryHistory(db, store, id, false, fixed.sequence);
+    await compressLibraryHistory(db, { now: Date.now() + 31 * 86_400_000, limit: 100000 });
     edit("c");
     captureLibraryHistory(db, store);
     for (const [seq, value] of [

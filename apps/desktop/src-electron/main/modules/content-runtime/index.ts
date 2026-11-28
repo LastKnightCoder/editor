@@ -2,6 +2,7 @@ import { app, BrowserWindow, type Event, type IpcMainInvokeEvent } from "electro
 import type * as Y from "yjs";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
+import { requestHistoryCompression } from "./history-compression";
 import type {
   CollaborationSession,
   ContentNode,
@@ -307,7 +308,10 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
   startLocal(): void {
     const { store, contentState, assets, nodeUpdates } = this.storage;
     this.initDurability(true);
+    for (const db of databaseModule.databases.values()) requestHistoryCompression(db);
     this.stopDatabaseReconnect = databaseModule.onDatabaseConnected((name, reason) => {
+      const db = databaseModule.getDatabase(name);
+      if (db) requestHistoryCompression(db);
       if (reason !== "sync_download_reconnect") return;
       for (const session of this.frozenForDownload) {
         if (session.info.source?.databaseName !== name) continue;

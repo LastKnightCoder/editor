@@ -115,4 +115,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_compose_boards_page ON compose_boards(page
 -- 首页热力图按年聚合操作流水（get-operation-daily-counts）；带 operation_id 形成覆盖索引，聚合免回表
 CREATE INDEX IF NOT EXISTS idx_operation_time ON operation(operation_time, operation_id);
 
+CREATE INDEX IF NOT EXISTS idx_content_history_cold ON content_history_versions(json_extract(metadata,'$.time'),document_id,sequence) WHERE payload_codec='raw' AND payload IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_content_history_recent ON content_history_versions(document_id,json_extract(metadata,'$.time') DESC,version_key DESC) WHERE retired=0 AND json_extract(metadata,'$.kind')!='baseline';
+
 CREATE INDEX IF NOT EXISTS idx_diary_entries_content_id ON diary_entries(content_id);
