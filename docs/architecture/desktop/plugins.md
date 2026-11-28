@@ -178,7 +178,7 @@ MCP 本机设置只接受带 `transport` 的当前服务器结构，不将旧 `b
 
 **版本与创建请求**：领域 revision 使用规范化业务状态，追加提醒、备注当前正文状态纳入判断，排序与落库时间不改变待办业务版本。正文会话使用权威修订，旧正文的插件版本使用内容摘要，冷写在事务内校验该摘要。撤销快照保留完整行与追加提醒，恢复首条后再恢复完整追加集合，并拒绝覆盖后续提醒修改。SDK 为显式 requestId 生成原始输入摘要，两端把插件身份与请求 ID 隔离；`plugin_create_receipts` 同创建事务保存当前结果身份，重试重读当前对象，与短期 task-assistant 回执分离。删除触发器永久标记原请求失效；清除插件数据时清回执。该机制是通用业务创建防重，不处理第三方协议或多设备租约。
 
-**正文输入**：SDK `PluginContentInput`（`markdown` / `nodes` / `copyOf`）由主进程 `resolvePluginContent` 统一解析——Markdown 经 `content-conversion`；`nodes` 用 `assertContentNodes` 复核后原样写入（未知节点按 ER-006 保留，不做类型白名单）；`copyOf` 只接受卡片/文章/项目文档/插件实体持有的正文并深拷贝（有会话取会话内容）；文档待办 taskId 由 doc-tasks 索引写入后统一补齐。
+**正文输入**：SDK `PluginContentInput`（`markdown` / `nodes` / `copyOf`）由主进程 `resolvePluginContent` 统一解析——Markdown 经 `content-conversion`；`nodes` 用 `assertContentNodes` 复核后原样写入（未知节点原样保留，不做类型白名单）；`copyOf` 只接受卡片/文章/项目文档/插件实体持有的正文并深拷贝（有会话取会话内容）；文档待办 taskId 由 doc-tasks 索引写入后统一补齐。
 
 **关联与打开**：`context.app.pick` 写入 `usePluginPickerUi`，壳层 `PluginEntityPickerHost` 复用 `EntityPicker`（`entity:search`，候选带 createdAt 转成一致 ID）；`context.app.open` 先经 `plugin-refs:exists` 核对（待办、日程、正文待办同时核对创建时间）再按类型打开（正文待办经 `entity:locate` 带 `at: {taskId}`）；两者要求 `navigator.userActivation.isActive`，不需数据权限。引用类型含 `project` / `notebook` / `material`（划线/PDF 标注/剪藏）/ `chat-session` / `plugin-entity`；选择后先 `plugin-refs:grant` 登记到主库 `plugin_ref_grants`（编号复用时授权不落到新内容）；`context.app.describe` 只按已获准权限给标题，其余 denied 不透露是否存在。SDK `EntityRef` 视图在 `app/plugins/entity-ref-view.tsx`（同轮渲染合并一次 describe）；卸载清数据时在资料库清理事务中撤销授权。
 
@@ -204,23 +204,31 @@ MCP 本机设置只接受带 `transport` 的当前服务器结构，不将旧 `b
 
 ## 插件中心与管理
 
-- 插件中心与已安装管理是独立页面：`plugins.page.tsx`（参数 tab = discover / installed / updates）与 `plugin-detail.page.tsx`（match params 按 pluginId 去重，tab = readme / settings / changelog / versions / community，`section` 定位设置分组）。侧栏「插件」入口在设置上方，命令面板自动收录；设置弹窗不含插件分区（`SettingsLocation` 不含 plugins）。停用插件仍能打开详情并重新启用。
-- 目录/详情/下载经主进程 plugin-local（`plugin-local:catalog / release / stage-release / uninstall / relaunch`，`net.fetch`，门户 CORS 不放行客户端）；渲染端 react-query 目录键 `["plugins","catalog",q,sort]` 60 秒新鲜期，离线显示重试空态不回退演示数据。ZIP 安装允许包内附带未声明的普通文件（随包保存不加载），条目仍查安全路径/链接/覆盖冲突/容量与摘要。安装 = 下载 → 核对大小与 SHA-256 → 可恢复事务立即提交；**插件中心首次安装即启用**（事务提交后写入启用意图，内容插件随下次完整重启进入快照），ZIP 与手动放入目录的新包默认停用；来源（中心 releaseId 等）随事务写入 `plugin-updates/sources/`，更新与恢复保留启用意图，同 ID 不跨来源接管。普通插件即时启停与更新；涉及已加载内容快照时更新保留暂存并提示重启。安装/更新 mutation 共用 `["plugins","install-release"]` 键，各 `InstallButton` 按 releaseId 从 mutation 缓存读进度与失败；「更新」标签的「全部更新」对所有可更新项并行发起下载，主进程 `PluginUpdates` 串行落盘；可更新判定为 `model.ts` 的 `availableUpdates`，侧栏「插件」入口的 `plugin-status` 徽标与之同源（待授权数 + ↑可更新数，复用目录查询缓存）。卸载 `LocalPluginManager.uninstall(id, purgeData)`：先停用、删包/备份/来源、清启用偏好，purgeData 时清当前资料库插件数据与对应本机凭据；内置插件不可卸载。
-- 兼容与升级：`readPluginPackage` 检查桌面清单的 minAppVersion 或统一目标清单的 targets.desktop 最低版本（0.58.0 起，固定目录扫描与安装共用）；plugin-local 初始化时恢复中断事务、应用暂存包再注册 IPC；安装/更新/恢复先暂存校验再同事务提交；提交后广播 `plugin-local:state-changed`，窗口重扫并串行切换实例。根目录 `~/.editor/plugins`，事务与备份在同级 plugin-updates；文件恢复不回退私有数据，激活失败尝试恢复旧内存快照。
-- 版本与文档：安装状态机与来源判定是 `features/plugins/model.ts` 纯函数；版本标签合并中心全部已发布版本（`plugin-local:versions` 翻页）与本机当前/待生效/备份。README/CHANGELOG 用 `PluginMarkdown`（只读 Editor，内容经 `toPluginDocument` 白名单过滤——原始 HTML 丢弃、图片音视频不加载、插件块按代码块、链接只留 http(s) 交系统浏览器）。Markdown 导入先按 `ignoreTypes` 递归过滤整棵语法树再转换（不为类型加特例）；资料转换用内置组合（`utils/markdown-composition.ts`），所有语言围栏统一展示源码，不调用插件导入函数、不维护节点黑名单。
-- 社区（C28）：详情 `community` 标签仅选中时读取（每页 20 条，写入后失效该插件查询）；IPC 归 plugin-local，复用安装级匿名凭证（渲染端只收 liked/canDelete 不收 token）；评论草稿在标签内存保存，失败重试不重复发表；网站与桌面身份独立，清数据后无法恢复旧身份管理权。
-- 固定目录发现：开发/正式构建均经 BACKGROUND 的 plugin-local 扫描 `PathUtil.getAppDir()/plugins` 直接子目录（目录名须等于 manifest.id，坏包单独显示不阻断好包）；插件页 ⋯ 菜单提供「已卸载插件的数据 / 从 ZIP 安装（开发态）/ 打开插件目录 / 重新扫描」，无目录选择；「已卸载插件的数据」在「已安装」分组下方默认折叠为单行入口，展开后按插件列出当前资料库及本机凭据的留存概况并支持确认后逐个清除。`app/plugins/package-loader` 把静态元信息登记为延迟定义，启用才执行 CJS 入口；LocalPluginManager 复用此加载器与正式 PluginHost，本地插件偏好镜像为应用级键；启用意图由主进程写入（中心安装即启用，其余新包停用），重启/切库恢复；活动包变化先回收旧实例登记新定义再按原意图恢复；内容快照与 restart-required 身份不热替换。
-- **生命周期与异常**：激活等待最多 10 秒；停用立即取消 signal，未决激活最多再等 5 秒；deactivate 与逆序清理共用 5 秒预算，超时继续剩余清理；普通失败且清理成功可重试，激活超时或清理失败进 restart-required（管理页显示重启提示并禁用启用）。DesktopPluginProvider 在窗口内保存需重启的插件 ID，等旧宿主有界收尾后才建新宿主（注销/切库不能绕过，不落盘）；超时只能结束等待，不能抢占同步死循环。
-- **本机工作区身份**：`services/plugin-registry.ts` 在 userData 按本机规范化库名分配 UUID（串行暂存写再 rename，只存 name 与 id），plugin-local 与 plugin-backend 共用；这是本机槽位身份不是同步身份——同步替换/重建同名库沿用。PluginProvider 直接按稳定工作区身份初始化，私有存储连接当前库。
+插件中心与详情使用独立 Page 身份，停用插件仍可打开管理信息。目录、下载、安装、更新、恢复和卸载经主进程 plugin-local；安装状态与来源判定由功能域纯模型投影，不由按钮各自推断。
+
+中心安装先下载并核验大小、摘要和安全路径，再通过可恢复事务提交，并保存来源和启用意图。中心首次安装即启用，手动放入或 ZIP 新包默认停用；更新和恢复保留原意图，同 ID 不跨来源接管。普通运行时贡献可切换，已装配的内容快照按重启边界生效。
+
+plugin-local 启动先恢复中断事务和暂存包，再开放命令。提交后按库与实例通知窗口重扫，先回收旧实例再登记新定义。文件恢复不回退私有数据，卸载默认保留数据；明确清除只处理宿主管理的当前范围，不删除作者源码或其他工作区。
+
+固定插件目录按直接子目录发现，目录名须匹配 manifest.id；坏包单独报错，不阻断其他插件。静态元信息先登记为延迟定义，启用时才执行代码。包读取、兼容性和安装事务的共同边界以 [跨端插件宿主](/docs/architecture/plugin-portability.md)为准。
+
+README 与更新日志按不可信文档处理：原始 HTML 和远程媒体不执行，代码围栏展示源码，链接交系统打开器，不调用插件 codec。社区请求使用本机安装级匿名凭证，渲染层不取得 token；失败重试保持请求身份，网站与桌面的匿名身份独立。
+
+激活、停用与逆序清理具有有界等待，取消立即发布 signal。普通失败且清理成功可重试，激活超时或清理失败进入 restart-required；切库和重建不能绕过，超时也不表示可抢占同步死循环。
+
+本机工作区 UUID 由 `services/plugin-registry.ts` 按规范化库名分配，供 plugin-local 与独立后台共用。它表示本机槽位，不是资料库同步身份；同名库被同步替换后仍需按新的连接与代次校验数据操作。
 
 ## 插件贡献位
 
-- **侧边栏**：`context.sidebar.registerGroup/registerItem` 关联本次启用的页面句柄；SDK 暴露 daily/knowledge/learning/ai/sharing/plugins 稳定分组 ID，`composeNavSections` 合并静态与动态贡献（缺省/未知分组回落「插件」，空分组隐藏）。条目用现有 Sidebar 按钮与折叠逻辑，点击沿页面句柄导航，高亮匹配 pluginId/pageId/instanceId；折叠偏好内置组按 label、自建组按命名空间 ID 保存。`registerItem` 可选 SVG 图标组件（currentColor，统一 size/strokeWidth，未提供回落 Plug）；句柄 `update({ badge, children, action })` 经 SDK 校验冻结、PluginHost 包装 assertActive——角标高频更新只重渲染 `app/PluginNavEntry.tsx` 单条目不触发整个 Sidebar。子项展开规则：条目页面在栈顶或当前页参数含某子项 params 时展开；右键菜单最多 8 条（危险项前加分隔）；拖拽类型加插件命名空间（`application/x-tau-plugin.<pluginId>.<type>`），宿主与其他插件的拖拽落不到插件子项；回调抛错只弹 appNotify。
-- **设置**：`context.settings.register(...).open()` 接 `navigator.push("plugin-detail", { pluginId, tab: "settings", section })`，设置组件只在插件启用且详情页挂载时渲染；自定义设置收拢为详情页「设置」标签的分组，`plugin:<pluginId>:<sectionId>` 精确定位；停用保留宿主管理、组件退出，重新启用恢复；分组单项注销显示不可用。保存用 `context.storage`，即时保存/失败重试/signal 校验规则不变。
-- **对象动作**：`context.actions.register` 经 PluginHost 包装（assertActive），runtime 以 `plugin:<pluginId>:<id>` 登记，`runAction` 先 `grantRefs` 把对象登记为插件选择过的引用。菜单渲染收口 `app/plugins/action-menu.tsx`：手写菜单放 `<PluginActionMenuItems target />`（内置项之后、删除分隔线之前——卡片 CardActionMenu/CardDetailView、文章 ArticleItemOps/ArticleDetailView）；数据驱动菜单用 `usePluginActions` + `insertPluginActionEntries`（key 前缀 `plugin-action:`）——项目文档目标由 `projectItemActionTarget` 决定（普通文档 document、引用型条目为被引用的卡片/文章），文档树行与网页剪藏共用 `usePluginMenuEntries(target)`（剪藏目标 `material web-clip:<id>`）；只有图标按钮的地方用 `PluginActionsMenu`（PDF 标注浮动工具条经 FloatToolbar extra 槽、标注列表悬停组末尾，目标 `material pdf-annotation:<id>`）；对话消息经 `@tau/chat-ui` MessageView 的 `renderExtraActions(text)`（删除之前），`MessageItem` 收到 `pluginSessionId`（四个插件可见场景）且有 piEntryIds 时才列；`text` 目标在命令面板「记录」组末尾每动作一行（副标题「来自插件名」），文字不登记引用。编辑器选区不经对象动作（归插件编辑器扩展，选区工具条不开放）；独立编辑窗口无插件运行时自然不列。新增菜单照此放置，不在业务域直接读 runtime。
-- **详情区块**：`context.views.registerEntityPanel` 以 `plugin:<pluginId>:<id>` 登记，渲染收口 `app/plugins/entity-panels.tsx` 的 `<PluginEntityPanels target />`——放在三个详情页洞见报告之后、正文之前，每块包 RecoverableBoundary（resetKeys 为目标）/UiProvider/PluginComponentScope，`empty:hidden` 不占位，key 用 mountId（换对象只换 target 不重挂）；宿主不加外框标题，不因挂载自动登记引用或放宽权限。
-- **正文文字装饰**：桌面主窗口通过 `context.textDecorations` 按工作区和来源读取权限注册提供方。ContentEditor 仅对包含可装饰正文的顶层块注册 DOM 观察并按视口调度，代码块等独立内容块及空块直接跳过，避免按需加载期间读取尚未挂载的 DOM；将同一块内连续的文本叶子合并后请求范围，再映射回 Slate 路径。编辑器渲染缓存的临时范围，外观（`reference`/`ghost`/`marker`/`tint`/`wavy`/`dot`）与色调由 `apps/desktop/src/app/text-decorations.css` 按主题 token 绘制，点线和荧光笔走背景以免覆盖用户的下划线和删除线；第一版的 `link`/`highlight` 在登记处映射为 `reference`/`marker`。`TextDecorationLayer` 统一绘制悬停提示、⌘/Ctrl 显形、处理中状态和 `onActivate` 返回的同名候选菜单。可选的 `getPreview` 以相同命中键及候选键返回实体引用和块位置，停留后经当前库的数据适配器与目标读取权限加载只读 content-link 预览。内容预览按触发文字上下的可用空间选侧并限制高度，正文在浮层内滚动。候选预览在菜单外定位，不参与候选列表的高度计算。块被替换、来源失效、撤权或工作区回收时取消旧请求，点击前复核授权。作者用法见[编辑器交互](/plugins/tau-plugin-template/docs/editor-interactions.md)。
+贡献由 PluginHost 绑定插件、工作区和激活代次，清理归所属作用域；宿主适配器决定页面和菜单中的呈现，不由业务域直接读取 runtime 或复制注册表。作者签名和示例统一见 [SDK 作者文档](/plugins/tau-plugin-template/docs/portability.md)。
 
-- **编辑器扩展**：作者用 `defineEditorExtension/defineEditorElement` 定义节点、命令、热键与菜单，通过插件定义的 editorExtensions 静态装配；编解码和统计分别由 editorCodecs、editorMetrics 提供。SDK 不提供动态编辑器注册接口，也不保留开发台的实验编辑器或运行期贡献会话。正式装配与启停边界见本篇「静态内容插件」。
+| 贡献       | 宿主职责与边界                                                                                                   |
+| ---------- | ---------------------------------------------------------------------------------------------------------------- |
+| 侧栏与页面 | 用页面句柄绑定导航，贡献身份含插件命名空间；稳定身份负责激活匹配、排序与持久偏好，动态角标只更新所属条目         |
+| 设置       | 由插件详情承载，按插件和 section 定位；停用保留管理入口但卸载贡献组件，保存经所属实例的存储与取消守卫            |
+| 对象动作   | `action-menu.tsx` 统一适配，执行前登记用户选过的引用并检查授权；正文选区归编辑器扩展，不通过对象菜单扩大权限     |
+| 详情区块   | 宿主提供错误边界、主题和插件作用域；挂载本身不登记引用或放宽权限，换目标不无故重建实例                           |
+| 正文装饰   | 按可见正文及来源读取权限调度临时范围，结果映射回当前 Slate 节点；替换、撤权或作用域失效时取消，激活前再次校验    |
+| 编辑器扩展 | 节点、命令、热键和菜单通过静态 editorExtensions 声明，codec 与统计分别装配，不提供另一套运行期编辑器注册生命周期 |
 
-正文任务的公开身份组件对实例分隔符、换行和保留前缀采用独立版本标记的可逆 UTF-8 编码；普通 UUID 保持原样。共享 taskKey、SQLite 日志/快照、手机原生 DTO/选择器以及桌面读取/打开/引用检查使用同一协议，正文 taskId 本身不改写。
+正文装饰只改变显示，不写原文；预览必须通过当前库的数据适配器和目标读取权限。表现样式由宿主主题维护，不由插件绕过正文读取边界。完整交互声明见 [编辑器交互](/plugins/tau-plugin-template/docs/editor-interactions.md)。

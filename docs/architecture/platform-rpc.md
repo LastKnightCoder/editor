@@ -17,7 +17,7 @@
 
 ## 两类 channel
 
-**业务命令**（约八成：article、fts、todo、diary、setting、podcast、导出、下载……）语义是「请后端做某事」，维持统一 RPC 管道；Web Server 实现同一套 channel，渲染层调用代码不变。重原生依赖（sharp、7zip、jieba、node-llama-cpp、ffmpeg/yt-dlp）留在 Node 服务端运行。
+**业务命令**（article、fts、todo、diary、setting、导出、下载等）语义是「请后端做某事」，维持统一 RPC 管道；Web Server 实现同一套 channel，渲染层调用代码不变。重原生依赖（sharp、7zip、jieba、node-llama-cpp、ffmpeg/yt-dlp）留在 Node 服务端运行。
 
 **平台能力**（窗口、本地文件、对话框、shell、系统字体、自动更新……）语义是「请本机环境做某事」，收口到 `packages/platform` 接口：
 
@@ -45,21 +45,20 @@ packages/platform/src/
 
 channel 字符串与类型只出现在契约文件：`command()` 工厂在 `@tau/rpc`，零业务类型依赖的契约放 `packages/contracts`（如 setting），依赖 `@/types` 的放 `apps/desktop/src/commands/contracts/`；`.register` 与调用两端共享类型，拼写与签名漂移在编译期暴露。dev 启动的对账报告 diff 实际注册 channel 与契约清单，是存量迁移的活清单。
 
-**尚未契约化的存量**：tables 模式 B（经 `database.ts` 包装注册，60+ tables 的 `win` 隐式尾参循环）需改造注册循环后单独批次推进；其余模块按对账清单渐进搬迁。
+数据库表包装器仍携带调用上下文尾参，按当前注册与广播契约运行；注册覆盖由实际 channel 对账核验，不在架构文档维护迁移批次。
 
 ## 中立注册表与 web-server
 
 `@tau/rpc` 的 `command-registry.ts` 与 `http-command-endpoint.ts` 零 electron 值依赖（express 仅类型引用）：Electron 侧 `command-server.ts` 只是装配（resolveEvent/鉴权/bodyParser 注入），Web Server 直接挂载同一 registry。协议 `InvokeRequest.sessionId` 已为多用户预留。
 
-`apps/web-server`（Express，默认 24680）提供 `/rpc/invoke`、`/rpc/send`、`/rpc-events` WS 与 `/health`；同一契约给出自己的实现（首个示范：setting 落 `DATA_DIR/setting.json` 原子写），鉴权用 `AUTH_TOKEN` 环境变量（未设跳过，为登录态留位）。预演：`pnpm --filter @tau/web-server dev` 起服务，desktop 渲染端以 `VITE_RPC_BASE_URL` 浏览器直开 dev server 走查，未实现 channel 返回 NO_HANDLER 属预期。
+`apps/web-server`（Express，默认 24680）提供 `/rpc/invoke`、`/rpc/send`、`/rpc-events` WS 与 `/health`；服务端按同一契约提供自己的实现，setting 写入 DATA_DIR 下的配置文件；前端通过 VITE_RPC_BASE_URL 选择传输地址，未实现 channel 明确返回 NO_HANDLER。
 
 ## 广播上下文（ctx 尾参）
 
 需要广播的 handler 签名尾部带可选 `ctx: CommandContext = fallbackCommandContext`；`database.ts` 包装层以 `createWindowCommandContext(win)` 构造并传入。行为保真：IPC 直达调用排除来源窗口，联动调用链不传 ctx 走默认全广播。`@tau/rpc` 提供 `CommandContext` 接口与 `setCommandBroadcastSink` 注入式全广播出口；`types/table.ts` 的 handler 类型保持 `(db, ...args: any)`，尾参被 rest 容纳。
 
-## 尚未承接的 Web 边界
+## Web 适配边界
 
-- 登录态鉴权（当前仅 AUTH_TOKEN）、`database.ts` 的 sender → session 路由改造。
-- 本地路径/URL 的持久化语义（文档内 `localhost:24678` 资源 URL、`ltoh://` 绝对路径、库内绝对路径）改服务端资源 ID——这是唯一不可逆的数据迁移，动手前必须备份与清洗演练。
-- nodeFetch、文件监听的服务端化；数据库层（better-sqlite3 tables）上服务端的搬运。
-- webview → iframe 受目标站 X-Frame-Options 限制，网页剪藏/批注依赖服务端抓取兜底。
+Web Server 仅开放实际注册的契约，未提供实现的 channel 明确返回 NO_HANDLER，不透传到任意主进程能力。身份认证使用服务端配置的 AUTH_TOKEN；协议中的 sessionId 字段不代表已经提供完整多用户会话路由。
+
+文档中的本机绝对路径、私有资源协议和 localhost 地址具有原宿主语义，不能直接当作服务端资源标识。浏览器无等价能力时返回 UnsupportedError；远端网页嵌入仍受站点的 X-Frame-Options 等限制，不通过 UI 声明假装具备完整桌面能力。

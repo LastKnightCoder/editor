@@ -4,7 +4,7 @@
 
 收尾（完成或放弃）必做三步，缺一不可提交：
 
-1. **沉淀**：评估任务产出——方案中「现在是什么」的部分沉淀进 `docs/architecture/`；用户表达的通用裁决（跨任务有效的规则）进 `docs/decisions.md` 或 `docs/preferences.md`；可复用的操作流程进 `docs/guides/`。其余随任务退役。
+1. **沉淀**：按根 [AGENTS.md](/AGENTS.md)「文档更新触发条件」评估实际变化。仅把新增或改变的架构事实更新到 `docs/architecture/`；跨任务有效的规则更新到 `docs/decisions.md` 或 `docs/preferences.md`；需要持续使用的操作流程更新到 `docs/guides/`。已有说明准确、没有长期事实变化时，无需新增文档内容；修复经过、测试成绩和局部实现细节随任务退役。
 2. **退役**：删除本任务目录/文件（git 历史可查）。
 3. **索引**：更新 [docs/README.md](/docs/README.md)。
 

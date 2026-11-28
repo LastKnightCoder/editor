@@ -22,9 +22,7 @@
 
 云端提供方整库同步搬运文件。桌面和移动先在下载候选库上升级并校验，成功后才替换本机库。结构变更必须保留已有资料库的正常打开路径；建库与变更步骤见 [数据库 Schema 流程](/docs/guides/db-schema-workflow.md) 和 [数据库变更手册](/docs/guides/db-change-manual.md)。聊天会话的事实源仍为 pi JSONL 文件与 chat_session 目录表。
 
-- 数据升级收尾（D-091）：当前版本须为存量数据完成最后升级，失败不放行；全部数据与配置转换完成后的版本应拒绝旧格式并删除历史转换代码。
-
-正文契约表为 library_identity、content_documents、entity_identities 与 content_entity_relations。新建带契约正文通过 ContentIdentityTable 建立来源，不用本机库名或插件工作区 UUID 证明同源。ContentDocumentTable 在同一事务提交正文、契约与关系差集，已有契约按规范化 JSON 比较，不因跨端序列化的属性顺序变化拒绝保存；本机协作持有不进入随库同步的关系表。ContentTable 读取契约与修订，格式 2 活跃会话的写入经现有节点操作和观察修订校验；旧格式明确拒绝。本机正文保存 JSON 投影，缓存缺失生成新基线，旧缓存不能覆盖外部修改后的正文。
+正文契约定义在资料库内共享，物理表与装载边界见[正文持久化](/docs/architecture/content-storage.md)。新建带契约正文通过 ContentIdentityTable 建立来源，不用本机库名或插件工作区 UUID 证明同源。ContentDocumentTable 在同一事务提交正文、契约与关系差集，已有契约按规范化 JSON 比较，不因跨端序列化的属性顺序变化拒绝保存；本机协作持有不进入随库同步的关系表。ContentTable 读取契约与修订，格式 2 活跃会话的写入经现有节点操作和观察修订校验；旧格式明确拒绝。本机正文保存 JSON 投影，缓存缺失生成新基线，旧缓存不能覆盖外部修改后的正文。
 
 正文订阅快照以 `documentIdentity` 单独返回主进程确认的正文 ID、基线 ID 与代次；渲染端按该身份校验快照。本机订阅会话 ID 只用于 IPC 路由、视图与草稿归属，不能代替正文的稳定 ID。
 
@@ -32,7 +30,7 @@
 
 正文自动投影每秒检查文档脏标记，没有文档更新时不执行投影；光标与在线状态独立于正文更新。常规编辑按事务触及节点定位顶层块，只对受影响块执行本地化、字数计算与主库提交；完整正文通过统一视图读取。首次拆块、恢复对账、整篇替换、跨端和检查点边界以[正文持久化](/docs/architecture/content-storage.md)为准。
 
-独立定时日程从主库版本 18 起在 `calendar_event` 中保存起止 UTC 毫秒和两个 IANA 时区。两端开旧库时在初始化事务内补齐可空列，已有行保留原有日期和分钟；只改标题或备注不补猜时区。旧端按原日期与分钟显示，可更新标题等非时间字段。对已有 UTC 时刻的行，只改旧时间字段的写入由数据库拒绝。独立的时区变更触发器在旧端重建普通日程触发器后仍记录变化。
+独立定时日程在 `calendar_event` 中保存起止 UTC 毫秒和两个 IANA 时区。两端开旧库时在初始化事务内补齐可空列，已有行保留原有日期和分钟；只改标题或备注不补猜时区。旧端按原日期与分钟显示，可更新标题等非时间字段。对已有 UTC 时刻的行，只改旧时间字段的写入由数据库拒绝。独立的时区变更触发器在旧端重建普通日程触发器后仍记录变化。
 
 ## 资料库连接与查询
 
@@ -48,7 +46,7 @@
 
 客户端只编辑当前格式：正文协议 2、白板协议 3。旧正文的解码、只读替代文档和 XmlText 补丁分支已删除；当前节点补丁、输入草稿、跨视图同步与撤销保留。不执行后台扫描或插件数据版本升级，也不创建、登记、导出或安装正文/白板恢复包；格式问题一律在读取与打开时自愈（见下两段）。
 
-正文自愈（`src-electron/main/modules/content-repair.ts`）：`content:get-by-id` 与打开正文会话前，若正文缺 `collabId`、缺或错 `tauContract`、身份重复、存在旧的异常对话摘录或尚无 `content_documents` 记录，经内容转换窗口的 `repair-content`（`ElementContractCatalog.repairDocument`）生成修复结果，提交事务前把原始正文与文档行写入 `content-repairs/<时间>-<库>-<id>.json`，原有有效身份与契约保留，稳定正文身份不变。当前没有声明的节点以 `host.recovered` 名下合成的契约原样保留（编辑器显示「内容已保留」占位），实体块缺有效来源引用时同样只保留不伪造引用。合格正文只做一次校验、不改写；协作中的正文以会话为准，不按主库修复。主库存储布局不是 2 或 3 的文档记录不修复，读取方照常报「正文数据格式不兼容」，避免按旧理解改写新数据；它与正文 Yjs 协议 2 独立。
+正文自愈（`src-electron/main/modules/content-repair.ts`）：`content:get-by-id` 与打开正文会话前，若正文缺 `collabId`、缺或错 `tauContract`、身份重复、存在旧的异常对话摘录或尚无 `content_documents` 记录，经内容转换窗口的 `repair-content`（`ElementContractCatalog.repairDocument`）生成修复结果，提交事务前把原始正文与文档行写入 `content-repairs/<时间>-<库>-<id>.json`，原有有效身份与契约保留，稳定正文身份不变。当前没有声明的节点以 `host.recovered` 名下合成的契约原样保留（编辑器显示「内容已保留」占位），实体块缺有效来源引用时同样只保留不伪造引用。合格正文只做一次校验、不改写；协作中的正文以会话为准，不按主库修复。主库存储布局不是 4 或 5 的文档记录不修复，读取方照常报「正文数据格式不兼容」，避免按旧理解改写新数据；它与正文 Yjs 协议 2 独立。
 
 白板自愈（`whiteboard-documents/repair.ts`，由 `white-board-content:get-by-id` 与 `WhiteboardDocumentSessions.open` 触发，备份在 `whiteboard-documents/repairs/`）：主库检查点摘要不符或字节读不出时，按同事务写入的 JSON 快照投影经 `createWhiteboardBaseline` 重建状态。本机日志读不出或与主库分叉时，`WhiteboardJournal.quarantine` 把原始行写入 `whiteboard-documents/discarded/` 后按主库重建；日志文件版本高于当前客户端时整份移入 `discarded/` 后新建。主库是权威，日志只是可重建的缓存。来源基线或拥有者错位不改写、保持报错（身份问题，改写会掩盖它）；旧 JSON 页（无文档记录）不转换，所有用户已在 0.60.1 完成转换。
 
@@ -80,7 +78,7 @@ Agent 对每篇正文的权限存于同一本机正文库的 `content_agent_perm
 
 统一算法为 `@tau/db-schema/content-metrics`，内置规则归各编辑器扩展的 metrics.ts，`@tau/editor/content-metrics` 只装配。插件以静态 editorMetrics 提供字段规则；ContentPluginRegistry 校验归属与重复，窗口安装同一快照。主进程经内容进程 inspect 取得纯数据规则，在 shared/content-metrics 装配，不执行插件代码。正文保存、导入、协作投影、状态栏与白板宿主服务使用该统计器；Markdown 块缓存随规则修订失效。
 
-空文档自动清理独立使用 isContentEmpty：只认空文本/段落，媒体、结构块、未知节点与损坏输入保守保留。编辑器 isEmpty 是交互语义，独立保留；禁止用 count 等于零判定可删除或可复用正文。作者字段协议见 [SDK 字数说明](/plugins/tau-plugin-template/docs/editor.md#字数统计)。
+空文档自动清理独立使用 isContentEmpty：只认空文本/段落，媒体、结构块、未知节点与损坏输入保守保留。编辑器 isEmpty 是交互语义，独立保留；禁止用 count 等于零判定可删除或可复用正文。作者字段协议见 [SDK 字数说明](/plugins/tau-plugin-template/docs/editor-export.md#字数统计)。
 
 ## 协作网络与身份隔离
 

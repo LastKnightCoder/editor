@@ -2,11 +2,7 @@
 
 ## 架构总览
 
-2026-09 重构：页面栈收敛为 **`src/router/`** 独立框架层，页面以 `definePage` 单文件声明。
-
-调研依据：React Navigation（getId 身份/navigate-push 双动词）、Ionic（Will/Did 四相事件）、
-Vue KeepAlive（max LRU）、React 19.2 `<Activity>`（官方保活原语）、Android/iOS（生命周期分层）、
-Flutter（`await push<T>()` 结果通道）。
+页面栈位于 **`src/router/`** 独立框架层，页面以 `definePage` 单文件声明。
 
 ```
 L5 开发者 API   definePage / usePage / usePageLifecycle / usePageGuard / useBackHandler /
@@ -18,41 +14,11 @@ L2 注册与 Schema definePage 协议 + paramsSchema DSL（编译期类型推导
 L1 路由核心     纯函数栈机（src/router/core/，无 React，可单测）
 ```
 
-## 新建一个页面
+## 页面声明
 
-```TSX
-// features/**/pages/todoDetail.page.tsx（glob 自动注册，无需改任何登记表）
-export default definePage({
-  key: "todoDetail",
-  match: "multi", // single | params(配 getId) | multi
-  params: { todoId: paramNumber(), groupId: paramOptional(paramNumber()) },
-  data: {
-    detail: {
-      key: p => ["todo", p.todoId],
-      load: p => tauri.getTodoDetail(p.todoId),
-      refetchOnResume: "if-stale", // if-stale | always | never
-    },
-  },
-  store: p => ({ draft: "" }), // 页面私有 store（可选）
-  canLeave: () => true, // 静态离开守卫（可选）
-  component: TodoDetailScreen,
-});
+页面以 `definePage` 声明参数、身份、数据、私有 store、守卫与组件，`features/**/pages/*.page.tsx` 由 glob 注册。声明式数据和 per-instance store 随页面身份归属，页面内部通过 router 提供的 hooks 访问。
 
-// 页面组件内
-const { params } = usePage<{ todoId: number }>();
-const detail = usePageQuery("detail");
-const draft = usePageStore(s => s.draft as string);
-usePageLifecycle({ onResume() {}, onPause() {} });
-usePageGuard(() => !dirtyRef.current); // 动态守卫
-useBackHandler(() => {
-  setActive(null);
-  return true;
-}); // 消费返回（如设置页退二级模块）
-```
-
-导航（任意位置）：`getNavigator().push(key, params)`；等待结果：
-`const picked = await navigator.pushForResult<R>("cardPicker", {})`，
-被打开页 `navigator.finish(result)` / `navigator.cancel()`。
+新增页面、结果回传与浮层接线见 [移动页面与浮层开发](/docs/guides/dev-mobile-pages.md)。
 
 ## 页面身份（match 三态）
 
@@ -90,7 +56,7 @@ connect/disconnect 使用普通 effect；显示与恢复业务由 `usePageLifecy
 
 - `keepAlive: "keep"`（默认）：`<Activity mode="hidden">`——React state + DOM（滚动/草稿）保留，effect 自动卸载
 - `"data"`：非激活即卸载内容；数据留在 query 缓存（重激活 = 缓存秒显 + 后台刷新）。
-  "每次全新"语义由页面 data 声明 `staleTime: 0` / `refetchOnResume: "always"` 表达（fresh 已摘除）
+  每次重新获取数据由页面 data 声明 `staleTime: 0` / `refetchOnResume: "always"` 表达
 - LRU：栈内保活页面上限 10（`MAX_LIVE_SCREENS`），超出卸载最久未访问页 DOM，数据仍在 query 缓存
 - 返回时刷新：`refetchOnResume` 声明，取代手写 leftDetailFromPreview effect
 
@@ -141,84 +107,13 @@ iPhone、iPad（含桌面模式 User-Agent）和其他平台不调用该 Android
 
 ## 浮层返回拦截（Sheet 优先关闭）
 
-返回手势必须先关浮层、再弹页面栈。仲裁权 100% 收口在 router，任何组件不得
-自行监听返回事件。**通用容器组件已内置拦截**，业务代码零接线：
+返回统一由 router 仲裁，先处理真正栈顶 entry 内的浮层，再处理页面。BottomSheet、ActionSheet、SnapSheet 和 MobileConfirmDialog 自动登记关闭处理器，业务不另加原生返回监听；确认框返回按取消处理，loading 的处理沿容器契约。
 
-- `components/BottomSheet` / `components/ActionSheet` / `components/SnapSheet` /
-  `components/MobileConfirmDialog` 打开时自动消费返回（仅关闭自身），关闭后放行正常弹栈
-- MobileConfirmDialog 的返回等同取消（对齐原生 Dialog）；loading 中不拦截
-- 浮层打开时动态注册（注册时序 = 打开时序），配合 LIFO 仲裁：
-  多浮层叠加"最近打开的先关"，嵌套场景（页面 backHandler → 内层浮层）由内向外退让
+同一页面允许多个处理器，注册时序等于打开时序，按 LIFO 询问。被较新 screen 覆盖的旧 overlay 不拦截新页面。返回流程在微任务窗口内防重入，结果通道只在守卫通过后结算。
 
-```
-新增浮层时怎么选？
-├─ 能用通用容器 → 直接用（自动获得返回拦截，无需任何接线）
-├─ 自建 createPortal 浮层 → 组件内 useSheetBackDismiss(open, dismiss, { confirm })
-└─ 有状态保活/结果回传/未保存守卫/深链 → layer: "overlay" 路由页
-```
+通用 Sheet 先完成退场，再回调页面关闭；有保存屏障或自定义离开语义的页面才由 backHandler 接管。自建 Portal 浮层使用 `useSheetBackDismiss`，需要身份保活、结果回传、守卫或深链时使用 overlay 路由页。
 
-### 路径一：overlay 路由页（有状态浮层的选择）
-
-`layer: "overlay"` 的页面打开即入 history，返回手势天然先关它。范式见
-`features/settings/pages/themeSheet.page.tsx`（主题面板）与 `quickCapture.page.tsx`
-（含"先冲洗落库再关闭"的 backHandler 用法）：
-
-```TSX
-function ThemeSheetScreen() {
-  const navigator = useNavigator();
-  return (
-    // 默认 backDismiss：返回手势经组件退场缓冲（先播动画、动画完成后才 onClose → goBack）
-    <BottomSheet open title="主题" onClose={() => void navigator.goBack("ui")}>
-      <ThemeSection />
-    </BottomSheet>
-  );
-}
-export default definePage({
-  key: "settings-theme",
-  layer: "overlay",
-  match: "single",
-  params: {},
-  component: ThemeSheetScreen,
-});
-```
-
-- `open` 恒为 `true`：显隐由"栈中是否存在该 entry"决定（OverlayHost 实现），组件卸载即关闭
-- **常规主体面板用默认 \*\*\*\*`backDismiss`**：`BottomSheet`/`ActionSheet` 内置退场缓冲，
-  所有关闭请求（遮罩/返回手势/下拉）先播完退场动画才回调 onClose——返回手势消费后
-  handler 即注销，延迟执行的 goBack 不会与拦截互喂死锁，且返回关闭与遮罩关闭一样
-  有完整动画
-- 需要在返回前做自定义处理（如 quickCapture 冲洗落库）时才传 `backDismiss={false}`，
-  并用页面 `useBackHandler` 表达返回语义——此路径返回直接弹栈，无组件退场动画
-- 未保存提醒 → `usePageGuard`；结果回传 → `pushForResult`/`finish`；进程恢复/深链白拿
-
-### 路径二：useSheetBackDismiss（自建浮层 / 需要 confirm 拦截）
-
-```TSX
-const [typeSheetOpen, setTypeSheetOpen] = useState(false);
-useSheetBackDismiss(typeSheetOpen, () => setTypeSheetOpen(false), {
-  confirm: () => shouldConfirm(), // 可选：返回 false 吞掉返回、保留浮层（未保存提醒）
-});
-```
-
-hook 可在任意宿主使用：页面树外（rootContent/AppDock 等无 PageInstanceContext 的
-场景）静默跳过，行为退化为不拦截。
-
-编辑器跨端浮层不直接引用移动端 router：源码全屏与行内公式使用
-`@tau/editor/api` 的 `OverlayBackDismiss`。移动端服务注册稳定的
-`MobileEditorOverlayDismiss` Layer，在浮层所在页面上下文调用本 hook；
-关闭或卸载时注销。契约归 editor，不经 shared，也不新增返回监听。
-缺少页面上下文时同样不拦截，仍可使用浮层自身关闭入口；这不表示其他编辑器浮层已全部接线。
-
-### 仲裁语义
-
-- 同一页面可注册多个 backHandler（`registerBackHandler` 返回注销函数，精确移除自身）
-- **LIFO**：`useBackHandler`（页面级，挂载时静态注册）先入链，浮层的动态注册
-  按打开时序后入链 → 仲裁时浮层先答，"最近打开的先关"
-- 返回仲裁只询问按 `createdAt` 判定的真正顶部 entry；被更新 screen 覆盖的旧 overlay
-  已隐藏，不应拦截 screen 的返回。仍处于顶部时，Sheet 消费器按注册时序 LIFO 先关闭浮层。
-- 返回防抖以微任务窗口计（`historyBackInFlightRef`）：真实用户两次手势间隔
-  宏任务，不受影响；**测试中连续两次 ****`goBack`**** 之间需 ****`await act(async () => { await Promise.resolve(); })`****
-  排空微任务**，否则第二次撞防抖被丢弃（见 router 集成测试"返回仲裁"用例）
+编辑器通过平台中立的 `OverlayBackDismiss` 接 `MobileEditorOverlayDismiss`，不直接引用 router。关闭、隐藏和卸载时撤销登记；没有页面上下文时保留浮层自身的关闭入口。接线步骤见 [移动页面与浮层开发](/docs/guides/dev-mobile-pages.md#浮层与返回)。
 
 ## 手势与转场
 
@@ -236,56 +131,29 @@ hook 可在任意宿主使用：页面树外（rootContent/AppDock 等无 PageIn
 
 ## 窗口档位与平板布局
 
-- **档位**：只看当前窗口宽度，分紧凑 < 600、中等 600–839、宽 ≥ 840，不看设备型号（iPad 分屏 1/3 比手机还窄）。
-  `router/windowClass.ts` 的 `useWindowClass()` 用 `matchMedia` 订阅，只给壳层与浮层组件用；`AppShell` 把档位写到
-  `<html data-window-class>`。Tailwind 断点 `medium:` / `wide:`（`styles.css` 的 `@theme`）与它同一组值；页面内列数用容器查询或
-  测量自身宽度（卡片库列表 ≥ 640 两列瀑布流），不读档位。转屏、分屏切档只改渲染，栈与草稿不动。
-- **导航**：紧凑档是底部 `AppDock`（只在 Tab 根显示）；中等与宽档换左侧导航条 `AppRail`（80 宽 + 左安全区，所有页面常驻，新建置顶、
-  4 个 Tab 根、分隔线下自选入口、底部搜索）。自选入口就是「我的」功能宫格的顺序（`features/featureEntries/`：内置功能在前、插件入口
-  按启用顺序在后，再按 `useFeatureOrder` 记在本机的用户排序），按剩余高度截取（`components/railFit.ts`：一格 48、格距 10，全放得下就全放，
-  否则最后一格换成「更多」、贴按钮弹出其余入口，连「更多」都放不下就整段收起）；入口打开的页面在栈里时导航条高亮它、Tab 不亮，再点回到该页。两者共用 `components/navTabs.ts`（视觉映射与激活 Tab）和 `components/useQuickCreate.tsx`（新建动作、长按直接说）。
-  Tab 根页面头部的全局搜索按钮在中等与宽档隐藏（由导航条承担），卡片库自己的搜索保留。
-- **屏幕左偏移**：`router/screenInset.ts` 是唯一写入方，`AppRail` 按自身实际宽度写入，同时设 CSS 变量 `--screen-inset-left` 与模块值，
-  卸载时归零。`PageHost` 的页面层从该偏移起铺并带 `contain: layout`，页内 `fixed` 元素（配件栏、块操作条等）以页面层为准，不会盖到导航条上；
-  边缘返回从导航条右缘起算 28px，跟手宽度与 tab 滑切进度都按页面层宽度算。中等与宽档关闭 Tab 根左右滑切换，`--dock-visual-height`
-  只剩底部安全区（`dock-pad` 随之收缩）。
-- **浮层形态**：中等与宽档的浮层都变成居中卡片（动效与定位在 `components/sheetMotion.ts`：水平居中在页面区域、垂直居中在键盘以上的可见区，
-  淡入缩放，无抓手与下拉关闭），遮罩挂在 body 上盖住整屏（含左导航条）。`BottomSheet` / `ActionSheet` 封顶 520 宽；
-  `SnapSheet` 封顶 680 宽，能拖到全屏的抽屉给固定高度（封顶 760），只有一档的按内容高度，卡片内把 `--mobile-safe-top`、
-  `--mobile-overlay-bottom`、`--pan-occluded-bottom` 清零，内容里的安全区留白随之收起。紧凑档仍是 `PanContainer` 底部抽屉。
-- **页面排版**：今天页与卡片库、我的页内容封顶宽度居中；今天页仍是一列、顺序同手机，插件卡片 flex 换行（手机两个一行，容器 ≥ 640 时每格至少 300），
-  wide 面板占整行。我的页功能宫格在中等与宽档一行 8 个（最多两行，超出时最后一格换成「更多」；长按任一格进入编辑、直接拖动排序，松手即存），设置分组各档都是单列，点任一项仍整页进入。
+窗口按 `router/windowClass.ts` 声明紧凑、中等与宽三档，壳层和浮层订阅当前窗口宽度，页面内容按自身容器宽度排版。转屏与分屏仅改变布局，不重建页面栈或草稿。
 
-## 今天页界面语言
+紧凑档由 Tab 根的 AppDock 承载主导航，中等与宽档改用常驻 AppRail。两者共用导航映射和新建动作，功能顺序由同一来源与本机排序偏好派生。导航项溢出由辅助入口承接，页面不按设备型号分叉。
 
-`features/home/locales/` 保存今天页的三语 JSON 词典，`useMobileHomeI18n` 绑定宿主运行时。问候、日期、议程、任务摘要、最近动态、筛选和插件错误提示按当前语言生成。动态缓存依赖翻译函数，语言变化只重新派生文案，不修改筛选 key、日记数据、任务状态或查询键。任务摘要为 TodoCheck 提供本地化 aria-label。
+`router/screenInset.ts` 唯一写入左侧页面偏移，PageHost 及手势使用同一页面区域。页面内 fixed 元素跟随该区域，不能覆盖导航条；宽档收起 Tab 滑切与底部 Dock 占位。
 
-`calendar/utils.summarizeToday` 只返回总数、未结束数量、下一件定时事件、后续数量及全天数量；展示文案由议程 Hook 生成。全天、进行中、跨天事件的判定与排序独立于语言。
+通用浮层在较宽窗口使用键盘以上的居中卡片，紧凑窗口使用底部抽屉。遮罩覆盖整窗，内容安全区由容器统一派生，不在各页重复补偿。具体断点、尺寸与动效由 windowClass 和 sheetMotion 维护。
 
-`components/navTabs.ts` 保留稳定 Tab key，在读取标签时解析宿主词典；Dock 与 Rail 订阅语言，入口切换和滑动协议不改变。问答条和对话空态共享稳定的建议问题 key，在展示时解析 `features/aiChat/locales/ask.*.json`。用户点击建议时发送所选问题文本，不修改模型、工具或 AI 输出语言配置；其余聊天界面文案由聊天域继续维护。
+## 界面语言
 
-## 常见陷阱
+今天页、导航和功能域各自维护就近 JSON 词典，接入同一宿主运行时。日期和任务摘要只返回稳定语义，显示层派生文案。切换语言不改写筛选、任务、正文或模型配置，完整边界见 [国际化](/docs/architecture/i18n.md)。
 
-- 页面组件必须由 PageHost 渲染（页面 hooks 依赖 PageInstanceContext）
-- params 必须可 JSON 序列化且通过 schema 校验（进 history 快照）；UI 瞬态放页面 store
-- query key 首位约定：`["card", cardId]`（删除/分类变更经 getQueryClient().invalidateQueries 失效）
-- `usePageQuery` 的 resume 刷新依赖 phase 变化，Activity hidden 下 effect 会卸载重启（语义正确）
-- navigator 引用稳定（useMemo []），模块级 `getNavigator()` 可在组件外使用
-- 页面级浮层（如编辑底部工具栏）不要无脑 `createPortal(document.body)`：body 上脱离页面容器的
-  transform，转场时页面在滑而浮层定在视口不动，返回后会滞留到页面卸载才消失。页面型宿主应传
-  `portalContainer`（`MobileEditorBottomToolbar` 已支持）挂进页面根容器；浮层型宿主（SnapSheet 内）
-  保持默认 body，避免被浮层容器的 transform 错位
+## 页面实例边界
 
-## 数据层现状（2026-09 补全）
+页面 hooks 只在 PageHost 提供的实例上下文内使用；params 经 schema 净化后进入 history，UI 瞬态归页面 store。可序列化数据、查询身份和导航对象不依赖显示文案。
 
-- **cards**：`useCardsQuery` 内部 `useInfiniteQuery`（key 按搜索条件参数化），
-  "加载更多" = fetchNextPage；对外接口不变，条件变化/失效由 query 语义驱动
-- **todo**：`useTodoStore` 读路径（groups/systemGroups/stats/items）走
-  `queryClient.fetchQuery`（并发去重 + 30s 缓存），mutation 后统一
-  `invalidateQueries(["todo"])`；store 保留 UI 态（filters/activeGroupId）与 action 编排
-- **diary**：同模式，key 空间 `["diary", "entries"]`
-- query key 命名空间约定：`["card", id]` / `["todo", ...]` / `["diary", ...]` / `["cards", 条件]`
-- 测试注意：store 测试 beforeEach 需 `getQueryClient().clear()` 防跨用例缓存污染
+页面浮层挂载在所属页面根容器，随转场和隐藏一起移动；浮层内部的子浮层继承其 PortalScope。需要脱离容器裁切时由宿主选择 Portal 边界，不统一改挂 body。开发步骤见 [移动页面与浮层开发](/docs/guides/dev-mobile-pages.md)。
+
+## 数据层
+
+卡片列表使用参数化的分页查询，待办和日记的读取由 query 缓存去重；mutation 按所属查询命名空间失效。store 保留过滤、选择与动作编排，不重复持有另一份服务器事实。
+
+查询键、资料库连接和原生写入上下文按身份及代次隔离。切库或覆盖后，旧异步任务不得提交到新资料库，详见 [设置文件](#设置文件)和 [插件宿主](#插件宿主)。
 
 ## 协作网络与身份
 
@@ -388,221 +256,41 @@ releaseLibrary / prepareMaintenance / dispose 由宿主显式调用，订阅取�
 
 ## 安全区与键盘避让
 
-iOS 与 Android 共用一套模型：外壳贴住可见区，每个变量只有一个写入方。普通页面的安全区留白放在滚动内容末尾；插件域页面由宿主在滚动区外固定预留底部安全区。
+iOS 与 Android 共用可见区模型，布局变量只有一个写入方。原生层提供系统安全区和键盘事件，`KeyboardViewportProvider` 统一写入键盘高度、视口顶部与可见高度；页面和公共组件消费派生值，不各自读取 env 或订阅原生键盘。
 
-Android `MainActivity.onWebViewCreate` 将原生 WebView 的滚动位置保持为零；页面滚动与光标露出由前端内部容器承担，避免输入法额外滚动原生视图后固定层与触点坐标错位。
+Android 保持原生 WebView 滚动位置为零，正文滚动和光标露出由内部容器承担；iOS 使用 visualViewport 并保留可视视口偏移。可见高度兼容系统已缩短 WebView 的情况，不能重复扣除键盘。
 
-- **写入方**：
-  - `--mobile-safe-top/bottom` 取 `max(env(safe-area-inset-*), --native-safe-*)`。`--native-safe-*` 由 Android
-    `MainActivity` 按系统栏 + 刘海 insets 注入，兜底不支持 env 安全区的 WebView。`--mobile-safe-left` 取
-    `env(safe-area-inset-left)`，只有左导航条消费（横屏刘海在左侧时）。
-  - `--kb-height`、`--kb-viewport-top`、`--kb-viewport-height` 只由 `KeyboardViewportProvider` 写入。
-    Android 通过 `tau:native-kb-height` 通知键盘高度与键盘上沿相对 WebView 顶部的位置。页面可用高度取布局视口高度和键盘上沿的较小值，兼容系统已经缩短 WebView 的情况。iOS 由 `visualViewport` 推算。
-  - 页面与组件不直接读 `env()`。
-- **可见区**：
-  - `viewportTop` 是 `visualViewport.offsetTop`。iOS 弹键盘时可能平移可视视口来露出光标；收键盘后或走原生路径时为 0。
-  - `viewportHeight` 是键盘以上的可见高度。
-  - `keyboardHeight` 是布局视口底边到键盘顶边的距离，贴键盘的浮层用 `bottom: var(--kb-height)` 定位。
-- **派生变量**：
-  - `--mobile-screen-safe-bottom`：外壳内的底部安全区，键盘弹出时归零。
-  - `--mobile-overlay-bottom`：贴屏幕底、不随键盘收缩的浮层（配件栏、BottomSheet、ActionSheet）的底部避让，
-    等于 `max(--kb-height, --mobile-safe-bottom)`，两者不叠加。
-- **页面外壳**：二级页根容器带 `.mobile-kb-screen`。它强制 `position: fixed`，`top` 取 `--kb-viewport-top`，
-  `height` 取 `--kb-viewport-height`，顶栏（`PageHeader`，自带 `padding-top: safe-top`）因此始终在可见区顶部。
-  外壳内部不要再加 `--kb-height`。
-- **滚动末尾留白**：主滚动容器带 `.mobile-page-scroll`，铺满到外壳底边，内容可以从 Home 指示条后面滑过。
-  - 末尾用 `::after` 占位（部分 WebView 不把滚动容器的 padding-bottom 计入可滚动区域）。
-  - 占位高度 = `--page-bottom-inset`（16px 呼吸 + `--mobile-screen-safe-bottom`）
-    - `--mobile-editor-toolbar-occlusion` + `--pan-occluded-bottom`。
-  - 遮挡变量由当前显示的配件栏、块操作栏、标注栏、PanContainer 写入根元素，只计栏高，不含安全区。
-  - 底部另有常显操作条、由操作条自己承担安全区时，滚动容器加 `data-page-footer`，末尾只留呼吸。
-  - 末尾需要越过 FAB 或批量栏时，在滚动容器上覆盖 `--page-bottom-inset`。
-  - 不要在外层容器上挂常驻的 padding-bottom。
-- **浮层内滚动**：SnapSheet、PanContainer 等不随键盘收缩的浮层，滚动容器用 `.mobile-kb-scroll`
-  （或带固定底栏的 `.mobile-fixed-footer-scroll`），留白 = `1rem + --mobile-overlay-bottom + 面板遮挡`。
-- **Tab 根页**：带 Dock 的页面用 `.dock-pad`；键盘弹出时 `AppDock` 隐藏。Dock 底边距 `--dock-bottom-inset`
-  = `max(--dock-gap, --mobile-safe-bottom)`，与安全区不叠加；`--dock-visual-height` 由它派生。
-- **禁止页面缩放**：`index.html` 的 viewport 带 `maximum-scale=1.0, user-scalable=no`。iOS 聚焦字号小于 16px 的
-  输入框时会自动放大并平移页面，固定布局整体错位；禁止缩放后各处输入框字号不受此限。
-- **iOS 表单辅助栏**：WKWebView 聚焦可编辑区时会出现系统辅助栏（上一个 / 下一个 / 完成）。由
-  `src-tauri/src/ios_input_accessory.rs` 在启动时替换 WKContentView 原类的 `inputAccessoryView`，让它返回 nil，
-  这样配件栏直接贴住键盘。只能替换原类的方法：如果改成派生子类再切换实例的 isa，WKWebView 的键盘避让会缩小
-  布局视口并让整页上滚。
-- **验证**：iOS 用 `pnpm dev:ios` 真机检查。Android 用 `pnpm apk` 出包，检查以下几点：
-  - 状态栏下顶栏不被遮挡（覆盖 env 不生效的 WebView）；
-  - 键盘弹出时正文与配件栏之间没有空带；
-  - 滚到底只剩「安全区 + 16px」的留白。
+安全区变量来自系统 env 与原生 inset 的合成。键盘出现时页面底部安全区归零，底部浮层使用键盘与安全区的较大值；工具栏、标注条和 PanContainer 只报告各自遮挡，不叠加计算相同区域。
+
+普通页面在滚动内容末尾预留安全区与面板遮挡；固定底栏自行承担安全区时不再重复追加。插件页面由宿主在滚动区外预留，插件仅在可用容器中布局。安全区、外壳与滚动容器的类名接线见 [移动页面与浮层开发](/docs/guides/dev-mobile-pages.md#安全区与键盘)。
+
+iOS 原生输入辅助栏由启动服务统一处理，前端配件栏复用键盘边界。页面缩放、原生辅助栏与键盘聚焦由宿主策略控制，业务不自行切换 WebView 类或补偿页面位移。
 
 ## 编辑器配件栏与键盘预留
 
-正文与闪卡的宿主节点按版本契约匹配渲染器。`content-link`、`file-attachment`、`whiteboard`、`database`、`flashcard-blank` 与桌面端保持相同的 `host.<type>` 归属、`dataVersion: 1` 和结构声明；附件复用 `BUILTIN_CONTENT_RESOURCES`。白板与数据库仍显示移动端专用提示，但契约身份与桌面端一致。`editorElementCoverage.test.ts` 检查全部已装配节点的契约覆盖及这五类节点的跨端版本匹配。
+正文与闪卡的宿主节点保持跨端相同的类型、owner 和版本契约。宿主交互由 `IEditorInteraction.touch` 声明，移动端承载触屏操作，不能通过换节点类型实现平台分叉。
 
-编辑页的格式工具是浮在键盘上沿之上的配件栏 `MobileEditorBottomToolbar`（`features/cards/editorToolbar/`）：左右各留 8px、离键盘 8px 的圆角浮岛（surface 底 + line-1 细环 + lift 投影，栏高 52px，遮挡变量写栏高 + 间距）。通用模式全栏唯一实色是左端 accent 圆形「插入」，其后的输入方式切换键与中段条目同为裸图标；右端「完成」是墨色对勾圆钮。
-动作与选区由 `useMobileEditorToolbarController` 管理，宿主页面只传 controller / portalContainer / readonly / visibleButtons。
+`MobileEditorBottomToolbar` 是展示层，`useMobileEditorToolbarController` 管理动作、选区与面板，宿主提供只读状态、可见动作和 Portal 容器。编辑上下文按 void 内部输入、展开选区、媒体或源码块、内容引用、表格与通用模式分派；上下文必须属于当前编辑器。
 
-- **键盘预留**：`KeyboardViewportProvider` 对外的 `keyboardHeight` / `viewportHeight` 与 `--kb-height` /
-  `--kb-viewport-height` 都是有效值 = max(真实键盘, 预留)（`viewportTop` 不受预留影响）；原始值见 `rawKeyboardHeight`，每轮键盘峰值见
-  `lastKeyboardHeight`（不足 100px 不记录）。`useKeyboardReservation()` 提供 reserve / releaseWhenKeyboardShown
-  （真实键盘升到 0.9 倍预留或 600ms 后释放）/ releaseNow。页面的键盘避让无需感知预留。
-- **面板占用键盘位置**：点 Aa（`StylePanel`）或 +（`InsertPanel`）时，先 reserve(面板高度) 再收键盘，面板
-  `fixed` 在视口底部、高度 = 预留；回键盘时先聚焦再关面板、按上述条件释放预留，切换期间页面高度不变。
-  面板高度取 `resolvePanelHeight`（最近键盘高度，未测到取视口 38%）。插入面板搜索时面板移到键盘上方，
-  预留 = max(原面板高度, 键盘 + 220px)；键盘升起前按预计高度（`resolveExpectedKeyboardHeight`）先抬起面板，
-  使搜索框聚焦时已在键盘之上，iOS 不会为露出它平移视口。面板容器带 `data-kb-optout`，其中输入框不参与自动露出。
-- **收键盘策略**：`keyboardSwap.ts` 封装 `blur`（默认）与 `inputmode`（`inputmode="none"` 保留焦点）两种。
-- **面板态的动作**：面板打开期间编辑器已失焦，controller 的动作作用于打开时保存的 `panelSelection` 且不聚焦，
-  执行后选区写回 `panelSelection`；需要输入浮层的动作（链接、批注）先回键盘再执行。点正文 = 只关面板，
-  选区落在点击处。
-- **上下文识别**：`editorToolbar/editingContext.ts` 的 `useEditingContext` 在 controller 内按「void 内部编辑器 > 展开选区 >
-  媒体 / 源码块 > 内容引用 > 表格 > 通用」给出 `editingContext`。void 内部编辑器靠 document `focusin` / `focusout`（后者等一帧再判）读 activeElement：
-  `.code-block-shiki-input` → code（带 textarea / uuid / language），`.ed-preview-source` 内的输入框 → block-math（先于代码块判断，二者是同一种叠层输入框），Slate 外
-  `input[data-inline-math-input]` 且选区在 inline-math 内 → inline-math；节点须经 `toSlateNode` + `findPath` 回到本编辑器确认归属，只读时不识别。
-  焦点在 void 内部编辑器时 Slate 失焦但配件栏保持可见（白名单关掉对应上下文时按通用模式渲染）。表格、引用与格式模式的左端标签点击 =
-  `dismissEditingContext`，按上下文 key（表格为 `table:<路径>`，引用为 `content-link:<路径>`）记录退回，光标离开该上下文即恢复；代码块标签打开语言选择，
-  公式标签为不可点的静态标签。
-- **模式**：通用模式（+ / Aa / 待办 / 列表 / 缩进 / 引用内容 / 图片 / 撤销）；光标折叠在内容引用的文字里为引用模式（左端标签为
-  引用的显示文字，中段预览 / 更换 / 移除，见下方「内容引用」）；展开选区为格式模式（行内样式与「转语音」，「格式」标签
-  点击折叠选区）；光标在表格为表格模式（下方插行 / 右侧插列 / 删行 / 删列 / 对齐循环，「⋯」用 `ActionSheet` 列移动行列与
-  删除表格；菜单打开期间动作作用于打开时保存的选区，关闭时恢复选区并聚焦），动作见 `tableActions.ts`；焦点在代码块 textarea 为代码块模式（语言标签点击打开
-  常用语言 / 完整语言两级 `ActionSheet`，经 `tau.code-block.set-language` 设置后在点击内回焦；中段按语言族给符号键，见
-  `codeBlockInput.ts`：单字符键与 Tab 在 textarea 上派发 keydown 交给代码块组件处理，组件未处理的键与多字符键以原生 value
-  setter + input 事件插入并替换选区，长按 Tab 450ms 反缩进；「收起键盘」blur textarea 后回阅读态）；焦点在块公式 / 行内公式
-  源码编辑器为公式（Sigma「公式」）模式（中段为 `sourceEditorInput.ts` 的
-  `MATH_SYMBOL_KEYS`，模板键带 `cursorOffset`，如 `\frac{}{}` 光标落在第一个括号内；块公式原位编辑用与代码块相同的
-  `ShikiOverlayEditor` 输入框，改动经组件 onChange 写回节点，源码编辑器失焦时立即落库；块公式输入框、行内公式 input 与代码块 textarea 共用
-  `insertIntoTextControl`；「收起键盘」blur 当前焦点后回阅读态）。`visibleButtons` 以 `AccessoryItemId` 同时过滤配件栏与
-  Aa 面板，表格 / 代码块 / 公式 / 源码块模式受 `context-table` / `context-code` / `context-math` / `context-source-block` 控制，
-  引用模式与通用模式的「引用内容」同受 `content-link` 控制。
-- **内容引用（content-link）**：`features/cards/editorExtensions/`。行内样式与网页链接同族（`accent-text` 字色 + 45% accent
-  点线下划线，网页链接为实线），光标在引用内或预览打开时加 `accent-soft` 淡底；显示文字被删空时 normalize 移除节点。
-  只读时节点为 `contentEditable=false` + `role="button"`（阅读态双击与长按选字绕开），单击打开 `ContentLinkPreviewSheet`
-  （SnapSheet，内置返回拦截；经 portal 挂到 body，并在外层截断 React 事件冒泡回节点）；编辑态单击只放光标，操作在引用模式里：
-  「预览」先 `dismissKeyboard` 再开同一个面板，关闭时恢复选区并聚焦，点「打开」不恢复；「更换」以 `replace` 意图打开选择器，
-  选中后只改目标（`retargetContentLink`），显示文字不变；「移除」走 `content-link` 动作解除引用保留文字。
-  预览面板：头部类型（名称与图标沿用脉络 `ENTITY_KIND_META`）、标题（节点里的 `contentTitle`，详情未到也能显示）、更新时间
-  与字数，正文为懒加载的只读编辑器，上拉全屏；底部「打开」先关面板再按 `openContextEntity` 的规则跳转。详情经
-  react-query（`["content-link","detail",contentId]`），`CONTENT_NOT_FOUND` 归一为 `null` 显示「引用已失效」；行内节点
-  以 `enabled: false` 订阅同一缓存，打开过一次的失效引用随之显示灰色删除线（不为每个引用拉完整正文）。协作者视角
-  （`useCollaboration` 非 local 且非 owner）直接提示「内容未共享」，不查本机库。
-  选择器 `ContentLinkPickerSheet`：空关键词列最近卡片（`getCardsOverview`），输入后经 `searchAllContent` 同时搜卡片、文章
-  与项目文档（无 `contentId` 的结果不可引用），行内显示类型图标、类型名与相对时间，命中词 accent 加粗；从选中文字或「更换」
-  进入时顶部提示将要链接 / 更换的文字。
-- **阅读态**：`features/cards/readingMode/useReadingMode` 管理编辑态，宿主把 `forcedReadonly || !editing` 传给 Editor 与配件栏
-  的 `readonly`（切换不重挂载）。顶栏不放编辑入口（只有返回 / 标题 / 宿主操作）：阅读态右下角悬浮按钮 `ReadingModeFab`
-  「编辑」在点击内同步切换并聚焦（回上次选区，否则文末）；文末选区就绪后同样经 `restoreSelectionAndFocus` 同步交付 DOM 焦点，避免 Slate 因待处理操作延迟聚焦而错过键盘唤起。正文下滑时收成圆形图标、上滑或回顶展开，块选择 / 拖拽 / 标注条出现时隐藏；
-  正文末尾（滚动容器最后一个子元素的底边）滚进按钮区域时淡出且不可点，因此不写遮挡变量、不为按钮在末尾留白；
-  双击正文在同一手势内切换并把光标放到双击处（交互元素除外）；退出编辑是配件栏右端常驻的「完成」（宿主传 `showDoneButton`，
-  取代各模式的「收起键盘」，面板 / 表格 / 格式 / 媒体模式下排在该模式右端按钮之后），经 controller 的 `setExitEditingListener` 回阅读态。只读时勾选框忽略点击，由 hook 在点击捕获阶段直接改待办节点，改动照常经
-  `onChange` 保存；`forcedReadonly`（协作建立中 / 协作只读）时隐藏「编辑」且不改正文。详情页与协作编辑页
-  `CollabEditorPage` 同一接法；初始态在内容首次就绪时定一次：空文档或「打开文档时」偏好为直接编辑则进编辑并聚焦。
-  偏好存 setting.json 的 `editor.openMode`（`read` 缺省 / `edit`），`hooks/useEditorOpenMode` 经设置桥读取，
-  设置入口为设置页「编辑器 · 打开文档时」；`ContentDetailPage` 的 `openInEditMode` 只作强制覆盖。
-  普通详情与协作详情的 45vh 最小书写高度设在实际 Editable 根节点，正文下方空白也由浏览器处理聚焦与键盘唤起，不在外层截获编辑态点击。
-  两类详情页的整屏背景与 `mobile-kb-screen` 内容外壳分离；键盘和配件面板切换期间背景始终覆盖页面层，浮层挂在整屏根节点，避免正文收缩时露出下层页。
-  阅读态选中文字时底部浮出标注条 `ReadingSelectionBar`（高亮、批注、摘录成卡片、引用内容）：slate-react 只读时不同步
-  DOM 选区，由 `useReadingSelection` 监听 `selectionchange` 自行换算为 Slate Range（展开防抖 150ms）；高亮在只读下直接写
-  marks，批注 / 引用内容经 `enterEditingWithSelection` 在点击内同步进入编辑并选中后执行配件栏动作，摘录经
-  `createQuickCard` 建卡；不可编辑（`forcedReadonly`）时不显示。
-- **块选择模式**：`features/cards/blockSelection/`，只作用于顶层块（`editor.children` 下标），接入 `ContentDetailPage` 与
-  `CollabEditorPage`（公共状态经 `useEditorBlockSelection`）。宿主注册 `IEditorInteraction.touch` 后，内核 `BlockDragHost` 直接呈现内容，不装载桌面拖拽把手、放置指示与菜单；块操作由移动端承接。
-  入口：编辑态当前块左侧把手 `BlockHandle`（编辑器聚焦、通用或格式模式、
-  无面板时显示在光标所在顶层块首行左侧，点击进入并选中该块；长按 300ms 提起拖拽，长按期间移动超过 8px 取消）；page 的「⋯」菜单项「选择块」（`blockSelectionMenuItem`，
-  经 `ContentDetailPage` 的 `actionsRef.enterBlockSelection()` 或协作页自身调用，阅读态与编辑态都可用，进入后选中 0 个）。阅读态长按
-  留给系统选词，不进入块选择。进入时先经阅读态 `exitEditing` 收键盘。`useBlockSelection` 持有激活与升序选中下标，激活期间以
-  `useSheetBackDismiss` 让返回 = 退出，块数变化裁剪越界下标，不可编辑（`forcedReadonly` / 协作只读）时不可进入且立即退出。
-  激活期间编辑器包裹元素加 `BLOCK_SELECTION_INSET_CLASS`（左内边距 28px，带过渡），正文右移空出勾选列，勾选圈不贴屏幕边。
-  块选择期间 Editor 保持可写（内核块命令按 `getCommandElementPath` 定位、异步命令经 Submission 提交，二者都要求编辑器可写；覆盖层按下时阻止默认行为，正文获得焦点即失焦并清除 DOM 选区，避免弹出键盘），配件栏
-  `readonly`；顶栏换成 `BlockSelectionHeader`（取消 / 已选 N 个块 / 全选），底部为离开屏幕边缘的悬浮条 `BlockActionBar`（未选中时只显示
-  操作提示，选中后为上移、下移、转换、复制、删除、更多；挂载期间写 `--mobile-editor-toolbar-occlusion` 给滚动容器留白），阅读态标注条与
-  `readingSurfaceProps` 不挂载。
-  转换与更多的菜单来自内核聚合的扩展菜单声明（`@tau/editor/api` 的 `resolveElementMenu`，条目带贡献来源 `owner`），由 `blockMenu.ts`
-  求值：转换取 `tau.transform` 的子项，多选按 key 取交集，执行时逐块按元素引用重新求值、自后向前调用同 key 的 `onSelect`，合并为一个
-  撤销步并保持选择；更多仅单选可用，按菜单分隔线分组，排除操作栏已有的 `tau.block.move-up/move-down/copy/delete` 与 `tau.transform`，
-  禁用项不显示，危险项置底，`owner` 不是 `tau.*` / `host.*` / `editor` 的项归入插件组（副文案「插件 · 来源」），有子项的进入二级
-  `ActionSheet`（选项点击登记动作、面板退场后执行，每级面板独立挂载），并追加宿主项「创建副本」；内核剪切项改由宿主 `cutBlocks`
-  执行并退出块选择。`BlockSelectionLayer` 渲染在
-  编辑器外层 `relative` 包裹内，不改编辑器 DOM：按 `ReactEditor.toDOMNode` 测量各块（`measureBlocks.ts`，文档 / 选择变化与
-  ResizeObserver 触发重算）绘制高亮与勾选圈，覆盖正文与左右边距的点击面拦截全部点击，按点击纵坐标切换所在块（空隙归最近的块）。
-  块操作在 `blockOps.ts` 用 Slate Transforms 实现（内核块命令只作用于单个 element）：移动整组一位（不连续块各自与相邻未选块互换，
-  到边界不可移动）、删除（删空补空段落）、复制（`@tau/editor/api` 的 `copyNodeToClipboard` 接受节点数组）、剪切（写剪贴板成功后按
-  节点引用删除）、在末个选中块后插入副本（`cloneBlockWithFreshIdentity`：递归换新 `uuid`，勾选项清除 `taskId` 与实例状态，块内引用
-  如 tabs 的 `tabKey` / `activeKey` 不变）；多步改动经 `HistoryEditor.withNewBatch` 合并为一个撤销步，删除后 toast「撤销」即 `editor.undo()`。
-- **编辑器内拖拽块**：`blockSelection/useBlockDrag.ts` 在把手长按时经 controller `dismissKeyboard()` 收键盘但保持编辑态，按开始时的块测量
-  （换算到正文滚动容器内容坐标）驱动 `usePointerReorder` 的 `startDragAt`，只在顶层块之间移动；`BlockDragLayer` 与 `BlockSelectionLayer`
-  同级，画原位置虚线占位、克隆块浮层（去掉 contenteditable / data-slate-*，原块 DOM 拖拽期间透明）与插入线，正文其他块不让位。拖拽中
-  配件栏隐藏、把手保持挂载以维持指针捕获、返回 = 取消；落下经 `moveBlockTo` 作为一个撤销步移动，光标放到该块开头且不聚焦。
-- **整理结构**：`features/cards/outline/`，底部全屏 `SnapSheet` 中按顶层块重排，「完成」时作为一个撤销步写入，「取消」/ 下拉 / 返回丢弃。
-  面板只有全屏一档、顶边即屏幕顶，顶栏直接用 `PageHeader`（`leading` 放「取消」、`PageHeaderTextButton` 放「完成」），由它承担状态栏安全区；
-  块选择顶栏 `BlockSelectionHeader` 同一写法。
-  入口：page「⋯」的「整理结构」（`outlineMenuItem`，经 `ContentDetailPage` 的 `actionsRef.openOutline()` 或协作页自身调用）与块选择
-  「更多」的宿主项（`BlockActionBar` 的 `onOpenOutline`，打开后退出块选择）；`useOutlineSheet` 打开前退出块选择、编辑态先收键盘，
-  不可编辑时提示且打开中的立即关闭。`outlineModel.ts` 为纯模型：会话以打开时的顶层块快照与原始下标排列 `order` 表示，
-  `buildOutlineRows` 给出类型、标题级别、首行摘要（最多 40 字，空文本按类型描述）与章节范围（标题到其后第一个同级或更高级标题），
-  `visibleUnits` 把折叠标题与整节合为一个单元（嵌套折叠以外层为准），`moveUnit` 整段移动，`applyOrder` 逐位 `Transforms.moveNodes`
-  合并为一个撤销步；完成时任一顶层块引用与打开时的快照不同（含块数变化）视为外部改动（协作）已使快照失效，提示后不应用。`usePointerReorder.ts` 是与渲染
-  无关的指针拖拽重排引擎（指针捕获、位移计入滚动增量、插入位按被拖项中心越过的中线数、滚动容器上下 64px 内 rAF 自动滚动、取消不回调），
-  把手带 `data-pan-ignore-drag="true"` 以免触发抽屉下拉。
-- **媒体（触屏模式）**：`services/editorRegistry` 注册 `IEditorInteraction`（`touch: true`），媒体扩展与网页视图据此改用触屏交互（见
-  `packages/editor/src/extensions/media/README.md`）：编辑态单击媒体把 Slate 选区放进该 void，`editingContext` 的 `resolveMediaContext`
-  给出 `media` 上下文（优先级在展开选区之后、表格之前；焦点在图片说明 `[data-media-caption]` 内时为说明编辑，与 void 内部编辑器同级）。
-  controller 在进入媒体上下文时收起键盘但保持编辑态（`ReactEditor.blur`，文字面板让位），`isToolbarVisible` 对媒体上下文为真；离开时关掉媒体面板。
-  配件栏媒体模式由 `mediaAccessory.tsx`（`useMediaAccessory`）渲染：左端类型标签，中段带文字的按钮——图片（尺寸 / 对齐循环 / 裁剪 / 说明 / 替换）、
-  视频（尺寸 / 对齐 / 替换）、音频（重命名 / 替换）、行内图片（小 / 中 / 大三档高度、查看、转为大图）、网页（地址 / 高度 / 刷新 / 全屏），右端「⋯」
-  （`ActionSheet`：图片的查看大图 / 替代文本 / 复制图片，各类型的块操作与删除；行内图片为删除按钮）与「键盘」（`focusAfterMedia`：光标放到媒体后的
-  文本块开头，下一块缺失或为 void 时插入空段落，行内图片放到其后，在点击内同步聚焦）；说明编辑中只留「完成」（blur 说明输入）。弹出系统选择器的菜单项
-  在点击内执行（保留用户手势），弹出输入框的项在动作面板退场后执行。尺寸 / 高度是第三种面板 `media`（`MediaPanel`：宽度小 50% / 中 75% / 满宽、对齐、
-  图片外观圆角 / 阴影 / 跟随设置；网页高度 240 / 400 / 640），打开时键盘已收起，关闭与返回都不弹键盘。操作集中在 `mediaActions.ts`：复用扩展命令
-  （`tau.image.*` / `tau.video.set-align` / `tau.webview.*` / `tau.block.delete`，按 element + path 执行，节点移动后按引用重新定位），宽度档位读写经
-  `@tau/editor/extensions/media/runtime`，替换视频 / 音频经 `openLocalMediaPicker(editor, type, element)`，改名 / 改地址 / 插入网页经 `notifier.prompt`。
-  「块操作」经 controller 的 `requestBlockSelection` 转给页面登记的块选择（`useEditorBlockSelection` 登记）。白名单项 `context-media` 控制该模式。
-  插入面板「高级」组含「网页」。共享播放器在粗指针设备（`useCoarsePointer`）上隐藏音量与画中画、进度圆点常显并加高触控区；视频双击画面左 / 右半边 ±10 秒、
-  单击延后 280ms 生效、全屏胶囊收起时点按先唤出、长按加速屏蔽系统菜单、滚出视口自动暂停；音频倍速常显并加 ±15 秒。
-- **文字转语音**：三个入口打开同一个生成面板 `features/cards/tts/TtsGenerateSheet`（`BottomSheet`）：插入面板媒体组「文字转语音」（`kind: "tts"`，光标处新插）、
-  格式模式「转语音」（`openTtsForSelection`：选中纯文本预填，收起键盘，插到选区最后一个顶层块之后）、音频媒体模式「重新生成」（仅
-  `isFromGenerate` 音频）与「替换」菜单「用文字生成」（`openTtsForAudio`：原地改写该音频，预填 `audioText`）。controller 打开前经
-  `captureTtsInsertTarget` 锁定写入位置（插入用 `captureInsertionSubmission`，选区与替换用 `captureElementSubmission`；替换在音频 src 被换掉后放弃），
-  位置不可写时提示不打开；面板打开期间配件栏隐藏。面板复用设置域的 `useTtsDomain` / `useTtsVoices` / `useTtsAudioTest` / `TtsVoicePicker`：
-  默认账号、模型、音色取 `ttsUsageSettings.default`，面板内只改本次的音色、语速（0.8 / 1.0 / 1.25 / 1.5，经 `TTSSynthesizeOptions.speed`）与多账号时的语音服务，
-  单次上限 1000 字。生成后自动试听；文字改动后旧结果不能插入；有未插入结果或生成中时遮罩与下拉不关闭，返回弹确认。确认后音频经 `IResourceService.upload`
-  落为资源，再以一个撤销批次写入 `{ src, title: 前 12 字 · 朗读, isFromGenerate: true, audioText }`（替换时用户起的标题保留），光标落到音频之后，
-  toast 提供「撤销」。没有可用语音服务时面板只给「去设置语音合成」。
-- **源码块（触屏模式）**：TikZ、Typst、HTML、乐谱、自定义块等插件源码块与内置 Mermaid、PlantUML 经 `@tau/editor-source-view`
-  的 `TouchPreviewWithEditor` 渲染（`IEditorInteraction.touch` 为真且非块公式的原位模式）：正文只显示预览，内容过宽时块内横向滚动；
-  编辑态单击经 `useTouchVoidSelection` 把选区放进该 void，空块显示斜纹占位、点按直接打开源码页；插入新块、块后空段退格、方向键进入也打开源码页。
-  源码页 `SourceEditorPage` portal 到 body：顶栏返回 / 撤销 / 重做，上方预览（块的同一份预览 DOM 移入，高度可拖动），出错时 `ErrorBar` 状态行，
-  下方原生输入框 + Shiki 高亮叠层（行号、自动换行）；字段绑定即时同步，返回即完成，返回经 `OverlayBackDismiss` 仲裁，返回后重新选中该块。
-  块经 `@tau/editor-source-view/menu` 登记 `{ title, icon, edit, copySource, readOnly }`，`resolveSourceBlockContext` 据
-  `getPreviewEditorActions` 给出 `source-block` 上下文（与媒体同级），不认具体块类型；controller 与媒体一样收起键盘、保持编辑态。
-  配件栏源码块模式由 `sourceBlockAccessory.tsx` 渲染：左端块名标签，中段「编辑」（可编辑时）/「复制」，右端「⋯」（块操作、删除，
-  不可编辑时无删除）与「键盘」（`focusAfterVoid` + `placeCaretAfterBlock`，与媒体共用）。不提供符号行。已知限制：源码页浮层
-  z 序高于 Toast，「复制源码」的提示会被页面盖住；非用户手势（插入新块定时器）打开的源码页 iOS 不自动弹键盘，需再点一下输入框。
-- **开发实验页**：`features/editorLab/`（仅开发构建注册，入口 RouterDevTools「editor lab」）用同一套预留与收键盘策略，
-  可切换策略并复制键盘、位移、输入法、选区恢复日志，用于真机验证。
+`KeyboardViewportProvider` 将真实键盘与临时预留合成同一有效高度。配件面板占用键盘区域时先预留再收键盘，回到输入时聚焦并等待真实键盘接管后释放。页面不感知切换细节，失焦、退出、取消和卸载必须释放无效预留。
+
+面板动作使用打开时保存的选区，动作后更新该选区；异步插入、替换、TTS 和媒体上传通过 submission 捕获原位置与节点身份。只读、换源、节点替换或外部修改使旧操作失效，不能按过期下标覆盖新内容。
+
+阅读态与编辑态复用同一编辑器，强制只读独立于用户选择。用户手势中的选区恢复与聚焦交付由 controller 统一处理；阅读标注、块选择和配件栏互斥展示，权限失效时退出写入模式。
+
+内容引用预览按身份缓存并懒加载正文，协作者无本地读取权限时不查本机库。更换引用只改变目标，解除引用保留显示文字；打开目标的定位经来源路由服务处理。
+
+顶层块选择、拖动与整理结构由宿主控制器负责。批量动作按当前节点引用重新定位并合并撤销；复制分配新节点及任务身份。整理面板持有打开时快照，外部结构变化后拒绝应用旧顺序。覆盖层不改变编辑器文档 DOM 和内容模型。
+
+媒体与源码块通过公共扩展和 `@tau/editor-source-view` 接入。宿主选择触屏编辑形态，源码输入、草稿提交及失效守卫保持公共契约；编辑器实验页只用于隔离诊断，不作为产品能力或验收结论。
+
+组件选项、按钮顺序和尺寸以 `features/cards/editorToolbar/`、`readingMode/`、`blockSelection/` 与 `outline/` 的实际实现为准，不在架构文档逐项登记。
 
 ## 主题与样式
 
-移动端不自带主题，主题、明暗与色值全部来自 `@tau/themes`，与桌面端同一套（机制见 [design-system.md](/docs/architecture/design-system.md) §2.4）：
+移动端与桌面共用 `@tau/themes` 的主题族、明暗和颜色契约，运行时及首帧使用同一偏好解析。手机只在 `src/styles.css` 覆盖适合触控与阅读的布局和字号尺度，不另建颜色变量或主题块，见 [设计系统](/docs/architecture/design-system.md)。
 
-- **CSS**：`src/styles.css` 引入 `@tau/themes/tokens.css`（6 主题族 × 深浅数据块 + 尺度层）与 `@tau/themes/tailwind.css`（语义类名 `bg-page / text-ink-1 / bg-tag-1-soft …`）；自身只定义布局变量（安全区、键盘、Dock 尺寸、屏幕左偏移、边缘渐隐）与窗口档位断点、由 `--tau-*` 派生的组件变量（`--dock-bg`、`--topbar-fade-*`、`--ring-track`、`--heat-*`）和移动端尺度词（`rounded-card / rounded-bento / ease-bounce`）。
-- **运行时**：`vite.config.ts` 注入 `createThemeBootstrapScript()` 首帧脚本；`AppShell` 调 `initThemeRuntime()`；组件读明暗用 `useThemeStore(s => s.mode)`，切换用 `setTheme / setAppearance`（`@tau/themes/react`）。偏好键 `tau-theme` / `tau-appearance` 与桌面同格式；旧 `tau-mobile-theme` 不读取、不转换，缺少当前偏好时使用共享默认值。
-- **设置**：`features/settings/components/ThemeSection.tsx` 明暗三档 × 主题族列表，预览直接读各主题 token。
-- **背景高亮笔触**：「我的 → 外观 → 背景高亮」（overlay 页 `settings-highlight-style`，`components/HighlightStyleSection.tsx`）选平涂 / 平头荧光笔 / 下半划线 / 干笔颗粒，写 `setting.json` 的 `appearance.highlight.style`（与桌面同构，缺省平涂）；编辑器经 `IHighlightStyle` 订阅设置桥快照（`services/editorRegistry.tsx`），选中即重绘，预览用 `HighlightMark` 的 `variant` 直接绘制。
-- **字号档位**：`src/styles.css` 的 `:root` 覆盖 `@tau/themes` 的 9 档 `--tau-text-*`（桌面密度正文 13px 不适合手机），`text-tau-*` 语义类随之取移动端值：
-  hero 28 / title-lg 22 / title 17 / body-lg 17 / body 16 / meta 14 / sm 13 / micro 12 / tiny 11。`body` 基准字号取 body 档。
-  新代码用 `text-tau-*`，同一角色同一档：时间 sm、标签 chip micro、列表行与按钮 body、说明 meta。
-- **编辑器阅读正文**：`.mobile-card-editor-content` 取 body-lg 档（17px / 1.75），内容详情页（卡片、日记、文章、项目文档）、卡片列表预览（`CardItem`）、速记、日程备注、协作编辑与插件说明共用，列表与详情同字号；编辑器内标题块用 `em` 跟随。同一类名下段间距为 0.8em，行内代码去描边、0.84em、7% 墨色淡底（覆盖编辑器包的桌面默认样式）。
-- **内容详情页外观**：`ContentDetailPage` 根容器为纸面（`bg-surface` + `.mobile-paper-page`，后者把 `--topbar-fade-*` 改为表面色），与卡片库里的卡片同底色。脉络入口是元信息行末尾的胶囊（`context/ContextBadge`，关联数为 0 或首次加载未完成时不渲染；关联卡片属于脉络「连接」分区，不另设区块）；页尾只有轻标签（`TagChips` 的 `soft` 变体，品牌淡底小方块）。脉络浮层里点条目先关浮层再跳转，浮层的全局 touchmove 拦截不会留在下层保活页上。
-- **输入框规范**：
-  - 输入文字字号 16px（`--mobile-input-font-size`），这是手机端可读下限，也是 iOS 不自动放大的阈值。
-  - 表单输入用 `.input-base`：最小高 44px（`--mobile-input-min-height`），底色页面色，聚焦时 accent 描边。它放在
-    `@layer components`，调用处可以用工具类覆盖底色、圆角、内边距，但不要覆盖字号和高度。直接放在页面底上（非卡片/
-    浮层宿主内）时必须覆盖 `bg-surface`（可配 `shadow-card`），否则与页面同底、空态失去可输入轮廓（反馈正文与
-    TTS 测试文本即此用法）。
-  - 搜索统一用 `components/SearchField`：40px 胶囊，图标 18，自带清空按钮。`tone` 按所在底色选：放在页面底上用
-    `surface`，放在卡片或面板里用 `page`。
-  - 无外框的就地输入（标签草稿、闪卡选项、答题区）加 `.input-text`，只统一字号。
-  - 例外：就地编辑跟随展示态字号，包括日程、待办、文档标题，标签胶囊，以及闪卡填空的行内输入。
-- **守护**：`src/theme/__tests__/themeVocabulary.test.ts` 扫描源码，禁止旧移动端主题变量/类名、`[data-theme]` 自建主题块与重定义 `--tau-*`（字号档位 `--tau-text-*` 除外）。
+正文、公共控件与插件使用相同的主题作用域；输入框、搜索和阅读容器由本端公共组件承载。外观设置通过服务桥传入编辑器，不改写文档数据。语言与主题变化不重建编辑会话。
 
 ## 同步与图片附件（设置）
 
@@ -628,33 +316,17 @@ Android `MainActivity.onWebViewCreate` 将原生 WebView 的滚动位置保持�
 
 ## 插件宿主
 
-原生宿主声明可读格式 1/3/4。统一应用包仅接受 `kind=plugin`、`web-v1`、无后台且显式声明移动目标的组合；独立 Skill 按 `kind=skills` 保持纯数据安装。格式 1 独立 Skill 与格式 3 Web 插件继续复用既有完整性、来源、安装、恢复与启用事务，不改写包字节。模板与 Node 后台不能在手机运行；字段与最低版本以[跨端插件架构](/docs/architecture/plugin-portability.md)为准。
+AppShell 按资料库作用域装配插件，页面和设置复用 router 的身份、保活、返回与守卫。包格式、权限、私有存储、AI 接口与源码组件的权威说明见 [跨端插件宿主](/docs/architecture/plugin-portability.md)，本篇不重复登记作者 API 和安装界面。
 
-原生 App 恢复、窗口焦点与浏览器可见性经通用环境源归一化，供前端插件订阅恢复/离开事件；规则见[应用前后台生命周期](/docs/architecture/plugin-portability.md#应用前后台生命周期)。安全核验的周期补偿不触发业务同步。
+插件会话异步启动，不阻塞首屏。插件页面通过 `PluginPageShell` 统一承担安全区、键盘可见区与局部 Portal，宿主不探测插件 DOM。今天页卡片及其浮层随首页 Activity 保活与隐藏，系统返回由所属页面仲裁。
 
-入口在 React 渲染前安装通用外链桥，插件的新窗口外链通过系统打开器处理；材料动作使用宿主生成的稳定引用，并由原生事务解析与复验。格式、错误反馈与生命周期边界统一维护于[摘录与材料动作](/docs/architecture/plugin-portability.md#摘录与材料动作)。
+普通正文使用同一插件快照装配扩展和 codec；跨域网络及原生能力由宿主服务注入。页面隐藏、切库、撤权与停用按插件运行时终结旧操作，不因返回页面而复活失效提交。
 
-正常 AppShell 按数据库作用域挂载插件宿主，“我的”功能宫格与今天页插件卡片消费语义入口，通用页面/设置页走本 router 的身份、保活、返回与守卫。包事务、私有 KV、正文快照和公共源码组件见[跨端插件宿主](/docs/architecture/plugin-portability.md)。
-
-今天页插件卡片的 `UiProvider` 使用全局 Portal 容器，使称重等浮层覆盖底部主导航；卡片及其浮层由随首页激活状态切换的 `Activity` 保活，首页退到后台时隐藏并释放浮层副作用，返回后恢复原状态。系统返回仍由首页登记的 dismiss 处理器仲裁。
-
-插件会话异步启动，不阻塞首屏；阶段广播、编辑器 kit 的读/写两种取法与「立即生效」见[跨端插件宿主](/docs/architecture/plugin-portability.md)的移动宿主小节。网页书签的跨域抓取 `IFetchService` 在插件宿主网络连接期间由 `app/plugins/host-fetch.ts` 提供，未连接时书签记为读取失败、可重试。
-
-插件域页面统一用 `PluginPageShell`（全站 PageHeader 顶栏）。背景铺满整屏，顶栏和内容随键盘可见区收缩，键盘切换期间仍能覆盖底层页面。外壳在滚动区外固定预留 `--mobile-screen-safe-bottom`，键盘弹出时该预留归零；内容容器不使用 `.mobile-page-scroll`，不追加末尾占位。所有插件页面、设置与管理页默认使用这一边界，不需要额外声明。宿主不探测插件 DOM；插件在已避开系统区域的容器内布局，底栏可正常 `sticky bottom: 0`，只保留自身呼吸间距。作者规范见[页面布局](/plugins/tau-plugin-template/docs/ui.md#手机页面的布局边界)。
-
-plugins 页使用 single 身份与 tab 参数（商店 / 已安装文字标签），右上角搜索经共享的 `components/PageHeaderSearch` 横向展开，关键词在当前标签内生效；商店为全宽列表行，右侧 `StoreActionButton` 按「获取 / 排队或下载中（点按取消）/ 校验中 / 待生效 / 已安装 / 更新 / 不可用 / 重试」投影商店主动作与该插件的应用级安装任务；已安装为开关 + 状态行，顶部 `PluginChangesBanner` 汇总已保存未生效的变更（启停、恢复上一版等）并提供「立即生效」，中心更新下载完成后自动生效；有可用更新时其下的更新条提供「全部更新」（`UpdateAllSheet` 逐项列出版本变化与新增权限，确认后全部入队，更新检查与各行共用选版查询缓存）。pluginDetail 按 pluginId 保活，商店资料与已安装管理合一：头部为图标、状态、启停开关与同源的大号主按钮，下面是统计行、一句话兼容结论与「介绍 / 设置 / 权限 / 版本」分段标签（介绍按 `@tau/plugins/document` 清洗后用编辑器只读渲染；设置内嵌通用插件设置组件，同步/上传设置进入对应宿主服务页；权限只读展示声明的权限、本会话登记的贡献与安全提示；版本含历史、更新日志与兼容性详情），⋯ 菜单承载取消待生效、恢复上一版、清除数据与卸载；插件中心没有记录时只展示本机信息。安装面板消费原生选版和安装阶段，不生成虚假百分比；下载中可关闭面板（「后台下载」），任务继续，进度留在列表行与详情主按钮上，重新打开面板读同一任务。中心安装任务存放在应用 QueryClient 对应的 MobileCenterInstallStore；页面订阅/退订不取消任务，只有显式取消操作终止它。
-
-普通正文的插入面板消费已装配插件的 blockPanel 贡献，复用面板选区和键盘预留协议；能力分级及过滤见[跨端插件宿主](/docs/architecture/plugin-portability.md)。插件中心页面与开发验证入口也消费 @tau/themes，不保留旧移动主题变量或类名。
-
-数据库、资源及会话文件的跨端对象布局、分块预算和首次使用边界见[宿主分块同步](/docs/architecture/storage-sync.md)。
-
-云端覆盖的写入门禁、请求排空和页面失效归 `services/database-runtime.ts`；正文任务由 `content-write-context.ts` 固定原库与版本。持久本机版本保存在 `schema_meta` 的 `local_generation` 键，下载候选安装前换新，旧正文任务在最终写入事务被拒绝，旧缓存按版本隔离。
+云端覆盖的写入门禁、请求排空和页面失效归 `services/database-runtime.ts`；正文写入上下文固定原库与持久代数，候选安装前换代，旧任务在最终事务中被拒绝。数据库、资源和会话文件的对象布局见 [宿主分块同步](/docs/architecture/storage-sync.md)。
 
 ## 全局提示
 
-提示只有 `@tau/ui` 的 toast 一套实现：`components/ToastViewport` 挂 `ToastHost variant="inverse"`（墨色胶囊，停靠在顶栏下方，层级 `Z_INDEX.TOAST`）。`components/toast` 保留移动端的调用形态（`toast({ type, text })`、`toast.success(...)`），内部转到 `@tau/ui`，`id` 映射为同 key 原位替换；`toastQueue` 供测试读取当前提示。插件、编辑器与公共包直接调用的 `@tau/ui` toast 走同一队列显示；编辑器进行中提示用 `loading` → `resolve/reject` 落定。
-
-停靠区按内容取宽，两侧至少留 16px；提示文字保持单行，超出胶囊上限时省略，动作按钮保持可见。
+所有提示使用 `@tau/ui` 的同一 toast 队列，移动端只保留调用形态适配与宿主外观。插件、编辑器和公共包的提示由同一 ToastHost 显示；相同 ID 原位替换，进行中提示沿 loading 到 resolve/reject 的既有状态转换，不另建提示队列。
 
 ## 提醒与系统通知
 
@@ -757,4 +429,4 @@ Android 清单包含 RECORD_AUDIO/MODIFY_AUDIO_SETTINGS，iOS 包信息包含麦
 
 ## 正文字数与空文档
 
-移动内容注册表以通用扩展规则加静态插件 editorMetrics 创建统一统计器；编辑、卡片保存、协作投影与日记提交使用同一实例。日记的 wordCount 和待办备注的 descriptionCount 在 TypeScript 命令边界计算，Rust 只校验非负安全整数并存储，不另外提取文本计字符。卡片、文章、项目文档、日程和协作写入边界同样重算，调用方传入的旧 count 不覆盖统一结果。片段复用与空态显示使用独立 isContentEmpty，图片和未知节点不因零字数被视为空白。协议见 [SDK 字数说明](/plugins/tau-plugin-template/docs/editor.md#字数统计)。
+移动内容注册表以通用扩展规则加静态插件 editorMetrics 创建统一统计器；编辑、卡片保存、协作投影与日记提交使用同一实例。日记的 wordCount 和待办备注的 descriptionCount 在 TypeScript 命令边界计算，Rust 只校验非负安全整数并存储，不另外提取文本计字符。卡片、文章、项目文档、日程和协作写入边界同样重算，调用方传入的旧 count 不覆盖统一结果。片段复用与空态显示使用独立 isContentEmpty，图片和未知节点不因零字数被视为空白。协议见 [SDK 字数说明](/plugins/tau-plugin-template/docs/editor-export.md#字数统计)。

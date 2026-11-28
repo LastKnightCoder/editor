@@ -1,16 +1,8 @@
 # 今日页与业务域数据
 
-> 今日页数据契约与各业务域（测验/日程/待办/闪卡/卡片库/脉络/洞见/PDF/列表）接线。
+本篇记录功能域的数据来源、写入归属与跨域一致性。语言和显示边界见 [国际化](/docs/architecture/i18n.md)，页面与组件职责见 [桌面总览](./overview.md)。
 
-今日主视图、统计摘要和布局编辑使用 `features/home/locales/` 的三语 JSON 词典，日期和数字按当前界面语言格式化；面板 ID 与布局存储不随语言变化。内置面板名称与插件包装器的标题在读取时解析，语言切换不创建新面板组件。
-
-待办快照保留 `dueAt`，日程保留全天标记与开始/结束分钟，最近编辑保留 `updatedAt`；查询不缓存中文日期与默认标题。面板在展示边界解析相对日期、全天状态、数量和无标题回退，语言切换不改变查询键或重新请求业务数据。
-
-回顾时间窗、评分标签、构成单位和趋势提示使用首页词典；显示数字、百分比和紧凑数量按当前语言格式化，图表的 CSS 比例、统计值与时间窗 key 保持原样。YearHeatmap 的月份、活动次数与默认说明由公共 UI 词典负责，缓存只保存月份数字，不固化语言标签。
-
-洞见列表选择器显式接收翻译器与 locale，在缓存数据上重新生成固定标题、类型和操作文案；查询键不依赖语言，AI 理由、引用原文、主题和项目名保持原样。首页漫步卡与漫步页共享的类型和选中原因由 walk 模块词典提供，纯格式化函数接收语言参数，不改变抽样池、足迹与屏蔽规则。
-
-## 今日页数据（已全部接线，features/home/queries.ts）
+## 业务域数据
 
 ### 学习测验的数据与作答会话
 
@@ -18,7 +10,6 @@
 - `quizSession.ts` 的控制器由每个 QuizTestModal 的 `useQuizSession` 独立创建；持有开始时的项目、测验及题目快照，答案和游标不持久化。重复完成复用同一在途请求，提交期间冻结作答/导航，失败保留答案可重试；取消、重开及切库后的旧结果不能完成新会话。Activity 停驻不清空当前作答。
 - 题目/名称编辑与删除成功才更新/失效原库缓存，null/false 结果视为失败；错误表单和确认框留在原地。成绩提交由主进程校验测验仍存在且归属项目一致，已删除测验不能继续写入生成题目或成绩。
 - 数据库 IPC 提交后以 `vl-quiz:changed` 携带库名通知全部窗口；与日程复用 `database-notifications.ts` 底盘。后台 runner 保持离页生成与原库写入，只失效原库查询，不再拉取全局测验列表或设置选中测验。笔记等其他任务的状态协议保留。
-- `useVLQuizStore`、未接线的全局 QuizTestSession/QuizTestStatus 类型已删除；`vl-quiz-store` 的项目/测验 ID 没有数据库身份，设置初始化直接清除，不迁移到新会话。测验业务表、成绩记录、生成执行器和题面组件保留。
 
 ### 日程数据、偏好与变更通知
 
@@ -41,10 +32,7 @@
 
 - 任务型日程 = 用户日历里 `calendar_event.todo_item_id` 非空的事件，只经 `calendar-event:create-for-todo`（拖入）或 `todo:create-with-schedule`（快速添加写了时段）产生；`calendar-event:update` 整行更新**不改**该列。识别一律看 `todoItemId`，不按日历名；系统待办日历只剩截止 / 周期（标记）。
 - 安排概况用 `useTodoSchedules(ids)`（schedule 域查询，随 `schedule:changed` 失效；待安排面板与待办详情共用），不要为此全量拉事件。
-- 待安排面板左缘使用 `ResizeHandle` 调宽（220–480px，默认 248px），支持方向键微调与双击复位；宽度经 `uiStore.todoPanelWidth` 持久化在日程偏好中，缺省或非法值归默认、越界值夹紧。时间线与日程详情抽屉通过同一宽度 CSS 变量让位。
 - 可编辑判定统一 `eventTone.ts` 的 `isEditableEvent`（非系统分组日历），表单与周视图拖动共用。拖动手势 `hooks/useEventDrag`：pointer + 指针捕获，阈值内仍是点击（`consumeClick` 判别）；进行中按 Esc 在 capture 阶段取消并消费，属于手势局部消费，不进 `useOverlayDismiss`。
-- 待办拖入用 HTML5 DnD，类型常量 `TODO_DRAG_TYPE`（`features/todos/model.ts`），落点与回执集中在 `features/schedule/todoDrop.ts`。待办行的 dragstart、月 / 周网格与当日时间线空档接收的待办 dragover / drop 阻止冒泡，避免全局 react-dnd 取消原生拖动、覆盖 dropEffect 或处理未登记的拖动；dragend 仍正常传播以清理悬停。
-- 月视图在网格容器接收待办拖入，按指针坐标确定日期（含邻月及日程覆盖层），松手即建当天全天安排，不改变当前日期或月份；悬停高亮在离开、落下及 dragend 时清除。`useScheduleTodo` 开始时间为 null 时创建全天安排，数字仍创建定时安排；`CreateTodoSchedule` 由命令封装、查询 mutation 与主进程共用，全天落库的起止时间为 null。成功回执包含「全天」及撤销，默认用户日历与跨库写入保护沿用现有协议。
 - 删除日程走 `pendingDeleteStore`：隐藏 + Toast 撤销，到时或 ScheduleView 卸载才落库；过滤在 `useCalendarEvents` 里统一做。不得改回「先删再重建」（删除会连带备注 content）。
 - 待办详情通过 `todo:update-item-type` 在一次数据库命令事务中切换类型并同步日历。切入周期时按任务 ID 复用已有规则，缺失时创建每日规则；切出周期时保留规则和打卡。
 - 日程侧勾选完成待办后必须 `emitTodoMutation`，否则待办快照（待办页、待安排面板）不刷新。
@@ -57,30 +45,17 @@
 
 ### 文档待办
 
-个人助理任务工具在 `task-assistant` 主进程模块与同名 provider 中承载，随主库和文档待办索引启动。独立待办写入主库，正文待办经内容层节点补丁落盘，共享正文沿用写入权限检查。写入按项校验、事务提交和幂等回执，跨正文与主库失败返回 pending 并恢复。工具与卡片操作支持 30 天持久化撤销，检查后续修改和原位置，不回写整篇旧快照。数据库、日程、正文编号经持久化高水位分配，不复用被删除对象的编号。批量为逐项成功，不承诺全局回滚。工具风险沿用既有权限模式。
+正文勾选项是事实源，`doc_tasks` 和属性索引是可重建投影。独立待办存主库；正文待办通过内容层节点补丁写回原文，工具不创建隐藏的 todo_item 代替正文任务。任务提醒、周期、完成实例和归档随正文保存，单次实例按原始日期识别，改期只改变安排日期。
 
-正文勾选项可携带 `taskReminder`、`taskRecurrence`、`taskOccurrenceState`、归档与完成时间；它们随正文保存，索引的 `doc_task_attributes` 仅为可重建投影。文档待办关联安排走 `doc_task_calendar_link`，不创建隐藏的 todo_item。工具可按 taskId 增删改和移动同正文子项；正文自身编辑仍是主路径。周期单次身份固定原始日期，改期只改变安排日期；勾选周期正文任务只完成当天实例。副本分配新 taskId 并清除原实例历史。
+任务身份为列表扩展提供的 `taskId`，不能用协作 `collabId` 替代。内容来源经 `ITaskIdSource` 接管身份补齐，预览不补 ID；副本重新分配任务身份并清理原实例历史。定位以来源实体和 taskId 查找，找不到目标时安全退回正文入口。
 
-- 正文里的勾选项（`check-list-item`）是唯一真相源，待办页读索引库镜像 `doc_tasks`：后台模块 `src-electron/main/modules/doc-tasks/`（BACKGROUND）订阅正文写入总线增量重算、连库对账，项目增删改名后只按已存原文重算归属；变化广播 `doc-tasks:changed`，渲染端 `src/hooks/useDocTasks.ts` 按库失效。抽取是纯函数 `src/entity/doc-tasks.ts`（`#项目名` 按完整标题、长者优先；日期正文写带年份的绝对日期，相对词以首次收集时刻为锚不漂移）。
-- 勾选项身份是 `taskId`，归 `@tau/editor/extensions/list`：规范化补齐、重复时文档序靠后者换新；不经编辑器写入的正文由索引静默补 id。**不得用协作层 collabId 作身份，doc-tasks 模块不 import 协作代码。**
-- 写回正文只经内容层 `ContentTable.patchNodes(db, contentId, patcher, { silent? })`：有编辑会话时 `patchSessionNodes` 在 Y.Doc 上就地 `setAttribute`（元素原位、与并发输入合并、不打断光标与撤销），否则改 JSON 落库并广播；共享内容拒绝写入。需要「按节点改属性」的新入口复用它，不要整篇 `updateContent`。
-- 待办页：侧栏子项「文档中」= 页面参数 `id="docs"`（`DOC_TASKS_NAV_ID`），按文档分组；按日期 / 按项目议程把未完成文档条目并入对应段（行尾显示来源）。文档条目在待办页保留勾选、打开原文、转为独立待办、本文不收集入口；标题、日期、项目、删除可在原文或助理工具中修改，两者均回写正文。
-- 打开定位 `EntityLocation` 增加 `{ taskId }`：`resolveLocationNode` 在任意嵌套层找到该勾选项，找不到退到首块；`useContentLocation` 与日记 `MomentItem` 共用。
-- 数据层在 `src/hooks/useDocTasks.ts`（待办页与正文底部状态条共用，不放 features/todos）。用户选择（本文不收集 / 已转为独立待办）存主库 `doc_task_settings`，不进可重建的索引库；快照与状态条按它过滤。
-- `patchNodes` 的 `text` 保留叶子补丁，`paragraph` 在完整段落计算最小编辑再映射到叶子与行内元素（保留格式及并发输入）。项目改名使用主库曾用名与正文归属提示，把 `#旧名` 改成 `#新名`；镜像只负责启动升级时补充此前记录，不再是改名依据的唯一来源。
-- 编辑器扩展 `src/editor-extensions/doc-tasks/` 只装在 content kit：勾选项首段的 `#项目` / 日期经扩展装饰（`@tau/editor/api` 的 `DecorationSpec`，ER-055）渲染为胶囊；`#` 候选、相对日期按空格绝对化、胶囊菜单都是改原文文字。项目能力由宿主服务 `IDocTaskGroups`（`src/services/docTaskGroups.ts`）注入，扩展不依赖待办域。日期文案归 `src/utils/dayWords.ts`。
-- 正文底部状态条 `ContentEditor/DocTasksStatusBar`：只对声明了编辑身份且可解析为卡片／文章／项目文档／日记来源的正文出现，白板文本和 Notebook 等孤立正文不宣称已收集。
+`doc-tasks` 后台模块订阅正文写入总线并在连库时对账，变化按库广播。抽取器解析完整项目名与绝对日期；首次相对日期有稳定正文锚点，索引重建不改变日期。项目旧名、归属保护和曾用名保存在主库，改词后重新解析，改名失败保留重试。
 
-审查修复后的约束（DT-011）：
+属性和段落写回统一经 `ContentTable.patchNodes`，有会话时在原 Y.Doc 上修改，保留叶子格式、行内结构、并发输入和撤销；无会话时原子更新存储并通知消费者。段落编辑在完整语义范围内计算最小修改，不整篇覆盖。只读、冻结和共享权限按内容层守卫执行。
 
-- 连接正文的 Kit 经列表包 `ITaskIdSource` 让内容来源接管身份，预览不补 id；内容层补齐已有会话时使用稳定初始化键，定位和写回仍只认正文 `taskId`，禁止使用 `collabId`。冻结时暂缓。
-- 项目旧名存主库 `doc_task_group_names`，按项目创建时间隔离 id 重用；正文 `taskGroup` 在词仍匹配时保护旧名复用，改词重新解析。连库与增量先恢复正文改名，再抽取归属，失败保留重试。
-- 相对日期首次解析以正文 `taskDateAnchor` 固定锚点及带年份日期，安全时写回绝对日期。视图正在编辑时不自动改文字；镜像和胶囊消费同一正文语义，索引重建不能改变日期。元信息补齐不计用户操作，文字变化重算字数并走写入总线。
-- `patchNodes` 的 `paragraph` 补丁在完整段落上计算最小编辑，映射到格式叶子和行内元素；不得整篇替换。身份静默补齐也通知视图刷新缓存，避免只读定位使用旧值。
-- 调度按库隔离、合并有上限的一秒窗口，初始化补对账已有连接；失败或未补齐的正文不登记完成时间并重试。索引版本 2 首次强制对账。
-- 所有 doc-tasks 命令固定发起库，IPC 等待前后校验窗口及连接对象；旧回调不能跨库。项目缓存按库和请求修订管理，切库／只读／停驻后的异步编辑不复活。
-- 来源用批量轻表查询，日记带片段 id；已完成条目可打开，已转出项统一隐藏。转出读取当前正文并在事务内幂等登记，复用已转出子项，提交后通知原库日程刷新。
-- 扩展装饰可声明 `subscribe(editor, invalidate)`，生命周期由核心清理；正文待办按段落计算完整 Range，胶囊校验 taskId 与原词，项目补全固定原输入范围并用提交守卫。
+收集开关、转为独立待办的状态与项目曾用名存主库，不进入可重建索引。转出按当前正文幂等登记，复用已转出子项；批量工具逐项返回成功和失败，不承诺跨正文与主库的全局回滚。持久化撤销校验后续修改及原位置，不重放整篇旧快照。
+
+命令固定发起库，IPC 等待前后核对窗口、连接和请求修订；切库或停驻后的旧回调不复活。索引调度按库合并，未完成或失败的正文不能登记为对账完成。来源查询使用轻表并保留日记片段身份。
 
 ### 闪卡数据与制卡
 
@@ -102,7 +77,7 @@ AI 的「卡片工具」由 `mcp/providers/card-tools.ts` 默认注册：`set_ca
 
 `features/cards/queries.ts` 按 `["cards", databaseName, "all"]` 隔离缓存，仅数据库就绪时读取；列表走主进程轻表（content 为截好的预览块），单卡全文按需经 `["cards", db, "detail", id]`（预览弹窗、导出与演示动作）。写入与卡片创建/更新/删除事件按 id 单卡并入缓存（事件载荷即全量卡片，跨窗口按 id 回查后广播），不做整域失效。`cards:*` 命令在主进程校验数据库身份，元数据只提交字段补丁并在当前记录上合并，拒绝跨库或已删除卡片写入。CardDatabaseView 经必传 `onUpdateCard(id, patch)` 接入宿主写入；连接列数据走 `useContentLinksByContentIds`，筛选结果只用于列表展示；时间组用本地自然日/周一周/自然月。标签持久化为名称字符串，表格保存标签补丁时按列选项把选项 ID 转回名称，不能保存通用多选组件的 UUID。
 
-卡片墙与表格共用预览：卡片数据就绪即可显示弹窗，`ContentEditor` 在正文会话就绪前显示 `Loading`；读取失败展示错误可重试；关闭预览保留正文/标题/标签到 Dialog `onAfterClose` 再清理，避免退场中高度塌缩。卡片墙的普通与置顶卡共用 `ContentPreivew`，默认静态展示前 3 块，单卡最多遍历 120 个节点、输出 1200 字符、深入 12 层；保留基础文字格式，媒体显示摘要标识，公式与代码展示源码，未知块保留可读子内容或占位。摘要不创建 Editor、不执行插件组件、不读取引用全文，快照变化直接更新；列表按 contentId 更新正文与字数不重拉。
+卡片墙与表格使用同一预览宿主，正文就绪前由文档会话状态控制显示。列表摘要使用有界静态投影，不创建 Editor、执行插件或查询引用全文；正文和元数据按所属身份增量更新。
 
 视图与排序由 `features/cards/preferences.ts` 按库持久化；视图切换经 `usePageBreadcrumb` 挂标题栏面包屑。筛选只剩标签条件（卡片墙/列表/表格共用同一会话查询，数据库视图将其与内置筛选叠加、会话条件不写入用户视图）；卡片库不设页内搜索——语义检索走命令面板，空态文案引导同一入口。卡片详情页（card-detail，match params 按 id 去重，连接 chip 经栈机异参原位更新）数据 = `useCardDetail` 单卡全量（含 linkCount），正文由 ContentEditor 文档会话持久化，元数据即时 patch；显式连接不经卡片元数据，存主库 `content_links`（按 contentId 绑定），脉络浮层与 ⋯ 菜单都走 `content-links:add/remove`（原子双边）。播客由插件 `tau.podcast` 经对象动作与详情区块提供，宿主不再持有卡片、文章、项目文档的播客。
 
@@ -129,15 +104,15 @@ AI 的「内容连接工具」由 `mcp/providers/content-link-tools.ts` 默认�
 
 ### AI 元信息与洞见
 
-**正文元信息**：主库 `content_ai_meta` 按 `content_id` 存每份卡片/文章/项目文档正文的 AI 标题、要点、概念、主张（带 schema_ver 与生成时的 MinHash 指纹），只由后台模块 `content-ai-queue` 写入——功能槽 `contentMetadata` 配上即处理全部、清空即停，无其他开关；连库对账 + 正文写入总线静置 10 分钟，纯文本相似度低于 `DIGEST_RECOMPUTE_THRESHOLD`（`entity/text-digest.ts`）才重算；正文删除同事务删元信息，变化经 `notifyExternalWrite("content-ai-meta:changed")` 补发（载荷带 contentIds）。卡片标题一律经取标题函数：主进程 `contentTitles/contentTitle` 按批 LEFT JOIN（禁止逐条请求），渲染端 `utils/card-title.ts`；只用于标题场合（面包屑、连接行、数据库标题列、导出与窗口标题），摘要/预览仍取正文。AI 标题仅卡片使用（文章/项目文档用用户标题），不提供手动改；元信息变化由 `patchCardAiTitles` 原地补缓存不整表重拉。进度经 `content-ai:status`。
+后台 `content-ai-queue` 根据正文变化生成标题、要点、概念和主张，主库 `content_ai_meta` 按 content_id 保存生成版本及正文指纹。模型功能分配决定是否运行，正文删除在同一事务清理元信息。卡片 AI 标题只用于标题场景，正文预览仍取原文；跨域查询批量关联元信息，变更按库和 contentIds 增量更新。
 
-**洞见视图（文档层）**：详情页元信息行「✦ AI 洞见」（功能槽 `contentInsights` 没配不出现），点击后正文就地进入洞见视图，平时正文不出现洞见。接入统一走 `features/insights/useInsightsView` 的四件：`button`、`report`（正文上方报告卡）、`frame(children)`（定位容器、段尾淡注、气泡、逐条看操作条）、`editorProps`（decorate + leafWrapper）。分析只在点击或重新分析时由主进程 `content-insights` 做一次（本地向量宽候选 + 一次模型调用 + 原文片段逐字核对），结果与处理状态存 `content_ai_insights`；标记 = 编辑器装饰不改正文，「连接」把片段包成 content-link。点正文或开始输入即退出；Esc 经 `useOverlayDismiss` 分层退出。新实体接入照这四件接线，不在详情页自建洞见状态。
+文档洞见由 `content-insights` 在用户请求时生成，结果及处理状态存 `content_ai_insights`。共享 `useInsightsView` 负责报告与原文标记，标记是装饰而非正文修改；建立连接才通过内容命令写入正文或关系。
 
-**主题与全局层洞见**：后台模块 `topic-insights` 沿知识地图「子主题 → 主题 → 全局」只读元信息分层生成，结果与处理状态存 `knowledge_ai_insights`；按变化量三档重算（<10% 不动、10–40% 增量、≥40% 或连续增量 3 次完整重写），全局每 6 小时最多一次，元信息覆盖率 ≥80% 才开始，地图过时先 `knowledge-map-builder.ensureFresh`。主对话的用户提问作为 chat-prompt 向量进索引库（只服务「问了但没写」，不进全文与检索结果，向量检索显式排除）。三个落点：① 知识地图标题行（报告卡在筛选行下，标记经 LinkGraph overlay 画覆盖层，页面参数 `insight` 打开即点亮）；② 今日页「继续」段 InsightCard（直接展开列表默认 2 条，每条带理由与证据——原话打开那次对话、笔记 openEntity 打开到命中块）；③ 项目详情回顾（项目名旁「✦ 回顾 / 结项回顾」，报告卡在当前文档上方，文档树条目的 ProjectReviewSlot 长出「可能属于这里」与「还薄」= 引用型条目，参数 `review=1` 打开即展开）。连接：两端都是卡片时主进程一个事务写 content_links；有长文时经 `services/insight-focus.ts` 登记一处再打开。主动作按类型：呼应/重复 → 连接；同一思路、缺一环、问了没写、还缺 → 写成卡片（`services/pattern-card.ts` 建空卡连上涉及的笔记，详情真正关闭仍为空则撤回）；矛盾与可以继续想 → 聊一聊（`services/insight-chat.ts` 停靠栏开对话预填提问与引用）。处理状态只有 open/linked/dismissed。vec0 按 prefixed_id 过滤不走索引，读一批笔记向量要合成一条 IN 查询，不逐个查。
+`topic-insights` 沿子主题、主题到全局分层生成洞见，项目回顾与知识地图共用候选与证据口径。结果存 `knowledge_ai_insights`，处理状态为 open / linked / dismissed。提问向量只服务对应洞见，不混入普通正文检索。连接、派生卡片与对话各走现有领域服务，不在视图中重建数据关系。
 
-洞察的阈值采样、子主题配对、全局近邻/提问分组和项目回顾候选由 `topic-insights-candidate` Worker 在独立只读索引连接上执行。主进程保留分层编排、模型调用、引用校验与结果落库；只读展示不触发冷阈值重算。候选核心只有一份，返回选中候选与证据片段，不回传整库向量。任务串行，取消标志在查询和计算循环间检查；回包、模型请求前后及写入前复核运行代次、原库连接和索引指纹，旧任务不向新库写入。
+候选计算在 `topic-insights-candidate` Worker 的独立只读索引连接执行，主进程持有调度、模型调用、引用校验与落库。只返回选中候选和证据，不传整库向量；只读展示不触发冷重算。取消检查贯穿查询与计算，回包、模型请求和写入前复核运行代次、原库及索引指纹。维护入口等待实际读线程退出，见 [主进程](./main-process.md)。
 
-**长文按节检索与定位**：长文按节切块（`entity/sections.ts`：出现两次以上的最高级标题断节，1200 字再切、80 字短节向后合并；卡片/摘录整篇一节，超 2000 字仍按长度切），嵌入文本带「实体标题 › 标题路径」；节信息存索引库 `content_sections`（按实体 + update_time 分版本，全文与向量各引用自己的索引版本，写入后清理无人引用版本）。检索按块多取再按实体去重；知识地图近邻用实体节向量均值查一次。切块口径变化必须升 `entity/chunk-version.ts`（拼入主内容指纹静默重嵌）；重嵌恢复以 `main_content_building_fingerprint` 记构建口径，仅全量成功才推进完成指纹，部分失败/中断增量续跑、保留成功向量。`openEntity(ref, { at })` 的 at 是顶层块序号，编辑器就绪后滚动与闪烁，越界退文首；日记先按 moment 定位条目；对话页参数 entry 是一次性导航意图（不在当前分支只提示不替用户切）；卡片/摘录/PDF 标注命中不带打开定位。对话 `:ref` 的 block 由 `@tau/shared` 的 remarkDocumentReference 输出。不提供「正文抽成卡片 / 选区转问题」类输出转输出入口。
+长文按节建立 `content_sections`，全文和向量各引用自己的索引版本；只清理无人引用的版本。切块规则变化推进 chunk-version，重建仅在完整成功后推进完成指纹，部分失败保留已完成结果并续跑。检索先取块再按实体去重，定位交给 `openEntity(ref, { at })`；越界安全退回，不替用户切换对话分支。具体采样与预算参数以索引和候选核心为准。
 
 ### 创作模式
 
@@ -149,31 +124,29 @@ AI 的「内容连接工具」由 `mcp/providers/content-link-tools.ts` 默认�
 
 ### Database 共享层接入
 
-查询生成的独立数据库与正文查询块使用公共 QueryDatabasePanel；通用包的 dataset.receive 原子接收列与行，allowViewEditing 允许只读结果配置列宽、列序与汇总，hiddenColumnIds 按视图保存。查询协议、只读边界与刷新见[实时查询数据库](/docs/architecture/query-database.md)。
+通用模型、视图、查询投影和扩展归 `@tau/database`，桌面统一通过 `features/shared/database/DesktopDatabase` 接入。包内声明、字段、公式和视图协议见 [Database 架构](/packages/database/docs/architecture.md)；宿主只装配资源、正文和应用链接等扩展，不在通用包引用桌面业务。
 
-**不受控边界**：`data/columns/viewConfig` 只是初始值，内部 store 管理编辑、选择与视图配置，不监听这些 props。查询只有一个执行入口：`core/projection.ts` 合并持久化 viewConfig 与会话 query（text/filters/searchResults/grouping），数据、查询或配置提交时计算一次投影，选择变化不重算；注册视图消费投影，键盘导航消费相同 rowIds/columnIds。分组由视图定义的 `grouping` 声明（缺省通用 groupBy；`"none"` 禁用；`"view"`/函数形态由视图自带），projection 不出现视图类型字符串。拖拽传记录 ID 不传过滤后索引；排序生效时禁止手动行重排。ViewTabs 工具栏：搜索折叠图标钮（清空+失焦收回）+ 筛选/排序/分组胶囊钮（激活计数），三面板保留暂存逻辑，日期分组带二级粒度。
+实例按资料库和表身份建立，视图切换保留实例。data、columns 和 viewConfig 是初始值，后续确认更新经 external 命令进入，保存只消费 user 变更。字段差量在主进程读取最新记录后合并；卸载后的补存核对原库、原行和预期旧值，拒绝已删除或冲突目标，不恢复旧整表快照。确认快照保留其他本地草稿。
 
-**公式列**：`deriveFormulaRows` 在投影开头派生，四种视图与筛选/排序都消费派生行；store 行与保存回调不含公式值，行详情单独派生。表尾汇总消费筛选后 `projection.rows`，配置在 `viewConfig.footer`（宿主 normalizeConfig 白名单已登记）；字段经 `CellPlugin.valueType/toScalar/formatScalar` 参与运算，引擎不认识具体插件；桌面扩展经 hook 插槽 `useFormulaAssist` 提供对话模型（未配置则构造器无 AI 输入框）。
+行详情关闭或切换前等待正文插槽 flush。异步正文创建和关联再次核对库与行身份；无法关联的临时正文交给回收流程，不因迟到回调重建行或释放错误引用。正文事件按所属库重新读取，未知归属的事件快照不直接写入缓存。
 
-**行详情**：`RowDetailModal` 是 Dialog 双栏（左标题+正文，右属性栏：封面 = 第一个有图列，加载中/失败露出渐变底），容器 <960 退化为单栏（同一棵树经容器查询与 display:contents 重排，编辑器不重挂、草稿不丢）。入参只有 `rowId`，行数据从 store 实时读；四个视图经 `hooks/useRowDetail` 管开合（宿主可传 `onRowDetailOpen` 接管）；上一条/下一条（J/K 让行编辑与输入法）按 `projection.rowIds`，当前行被筛出不显示位置。属性实时保存（与表格单元格同草稿+校验+transformBeforeSave 协议）；文本主列标题失焦提交，其他主列沿用字段编辑协议；关闭/切换时组件卸载补存并写回所属行（rowId 组件自持）；无 `detailContentId` 的行正文在离开时才 `createPendingContent`。空属性折叠只折叠带 Editor 的字段，折叠集合进入行时定格。
+**正文持有**：表字段通过 model 的 `contentRefs` 声明正文引用。主进程 `DataTableTable` 在创建、更新、差量写入和引用变化的同一事务内计算差量并 retain / releaseDeferred，渲染端不维护引用计数。新正文使用 `createPendingContent`，正式关联时才持有；释放到零后登记延迟回收，7 天宽限期内的撤销或复活可恢复持有。没有 tableId 的卡片宿主仍按实体自身的正文协议处理。
 
-**列表统计失效**：数据库列表行数与学习项目资料数由列表查询聚合——`commands/data-table.ts` 在携带 rows 的更新成功后失效 `["databases","list"]`；`commands/vibe-learning.ts` 在资料创建、笔记转资料实际新增、资料删除成功后失效 `["vibe-learning","list"]`（覆盖详情、内嵌表格与生成产物入口），笔记转资料落库即通知不等索引入队，失败不通知。
+**表回收**：`data_tables.ref_count` 只是提示。到期回收必须对账数据库实体、项目条目、正文数据库节点，以及本机协作和撤销历史中的真实持有；仍被引用则恢复计数并告警，持有查询未就绪或失败时保守保留。maintenance 先回收表，再处理正文，避免同批误删仍需保留的正文。新增 tableId 持有位置必须接入同一对账。
+
+查询生成的独立数据库和正文查询块共用 QueryDatabasePanel，只读数据与可编辑显示配置分开，协议见 [实时查询数据库](/docs/architecture/query-database.md)。数据库列表行数和 Notebook 资料数由列表查询聚合，原库实际写入成功后再失效对应列表，失败不通知。
 
 ### 今日页面板与统计
 
-**面板布局**：hero（问候与数字）固定非面板；内置面板登记在 `panels.ts`（固定 id/title/size/component，数组序即默认布局，ID 随库保存不要改名）。布局 = 有序 `{id, hidden}` 列表存主库 `home_panel_layout`（整份读写，乐观写失败回滚；保存过的顺序在前、未注册面板保留位置、新面板按默认序追加）。`HomePanels` 是 flex-wrap 流式容器：wide 占整行，compact `flex-[1_1_340px]`，同行等高不预设栏数；组件返回 null 外层不占位。编辑模式（「调整首页」按钮；编辑时 hero 右侧数字换成提示与「恢复默认」= 保存空布局 /「完成」，不另起提示条；Esc 退出）内容 `inert` 但不变淡。拖拽用指针事件（不用 HTML 拖放 API，Electron 里原生拖放可能起不来、连 dragend 都不来）：面板克隆成浮起卡片跟手（整行缩到 560px 宽），原位留 `[data-home-panel-slot]` 空位，拖动中的顺序是组件内 `preview`，其余面板经 motion `layout="position"` 实时让位（`FadeScroll layoutScroll`）；命中按布局位置 `offset*`（不受让位 transform 影响，紧凑面板看左右半边、整行看上下半边，让位后 10px 滞回防抖），松手才保存，Esc 取消回原序，退出编辑丢弃进行中的拖动，靠近滚动区边缘自动滚动；把手方向键移动并把焦点还给把手；隐藏面板区（点击恢复/拖回/拖进即隐藏，其上缘以下都算拖进）。回顾段保留自己的标题行与时间窗，懒加载滚动根经 `HomeScrollRootContext`。
+面板定义由 `panels.ts` 提供稳定 ID、默认顺序与组件，用户布局作为有序的 `{ id, hidden }` 存主库 `home_panel_layout`。写入乐观更新，失败回滚；未注册面板保留位置，新面板按默认序追加。拖动只修改临时预览，确认后保存，取消不改持久布局。
 
-**插件面板**：`context.home.registerPanel` 登记为 `RegisteredPluginHomePanel`（布局 ID `plugin:<pluginId>:<id>`），排在内置面板之后作默认序；宿主画 Panel 外框与标题，可选 `action` 画成标题行右侧的 PanelAction（回调出错只弹通知），插件组件包在 RecoverableBoundary、UiProvider、PluginComponentScope 里只渲染正文，正文容器为空时外层隐藏；运行时其他变更不重挂插件面板；插件停用后位置保留。
+插件面板使用带插件身份的布局 ID，由宿主提供标题、错误边界、主题和插件作用域。停用保留布局位置，运行时无关变化不重挂组件，空内容不占位。
 
-**漫步原文**：漫步页与首页牌堆的正文使用只读 `ContentEditor` 按 `contentId` 订阅当前正文会话，本地编辑与协作变化经现有文档订阅同步；会话就绪前显示 `Loading`，不展示抽取时的旧正文。足迹与抽取原因保留，正文变化不重抽、不重复记 seen；制卡从当前只读编辑器读取正文。首页只挂载当前牌与下一张牌的正文订阅。
+漫步页与首页牌堆通过只读 ContentEditor 订阅当前正文，来源变化不重抽牌、不重复记录足迹；制卡读取当前正文。每日牌堆按本地日期查询，推进使用绝对 cursor，重抽与前进乐观写回并由命令持久化。已有正文会话的变化不改变牌堆身份。
 
-**漫步牌堆**：`useTodayWalkDeck` 按 `["home","walk-deck", 本地日期]` 查询（跨零点自然换新天）；翻牌与重抽乐观写回缓存，落库走 `random-walk:daily-advance`（绝对 cursor）与 `daily-reroll`；当前牌首次露出 mark-seen。打开统一走 `features/walk/open.ts`；「从这里继续走」push `walk` 页带起点。池为空整块不渲染；`prefers-reduced-motion` 跳过动画。
+`features/home/types.ts` 与 queries 是首页数据契约来源：复习数来自卡组轻表，待办和日程按当前日期取窗，最近编辑按渐进窗口和轻表合并，专注来自番茄会话聚合，趋势与构成来自统计快照差分，热力图按本地自然年读取。统计和首页共用计算核心，不各自维护口径。
 
-**统计页**：`useStatsSnapshot(range)` 按 `d30/d90/year/all` 独立缓存——趋势/环比 = `getAllStatistic` + 日记全量快照差分（`utils/statistic.ts` 的 diffSeries，与今日页共用）；总量/构成 = 当日快照存量 + 日记字数 + 项目轻表字数（构成四分类，切窗口 keepPreviousData）；热力图/streak = `getCalendarHeatmap(今年)`；记忆保持 = 主进程 `flashcard:review-stats`（评分四档轻松/记得/模糊/忘记，保持率 = (normal+easy)/total）；专注节律 = `listPomodoroSessions` 渲染端分 24 桶聚合。热力图扫描在主进程每批 ≤1000 行、批次间让出事件循环、同年在途合并，右开区间按本地年。
-
-**今日页数据契约**（`features/home/queries.ts`，types.ts 为契约源）：reviewDueCount ← 卡组 Σ dueCount；todos ← 未完成待办（逾期>今日排序取 3）；events ← 当日日程；recentEdits ← 卡片+文章日期范围渐进窗口（14→30→90→365 天凑满 12 即停）+ 文档/项目轻表 + 最新日记混排取 12；focus/weekly ← 番茄今日与本周聚合；todayStats/weekly/trend ← 全量快照差分；heatmap ← 全年每日操作数。并行 `Promise.allSettled`，单项失败降级空值不阻塞整页。数据入口一律 react-query（带 staleTime 与窗口聚焦刷新），`refresh()` 即 refetch。新增区块：types.ts 加字段 → queries.ts 分项函数 → 面板组件登记 panels.ts。
-
-今日与回顾快照共用 `withSnapshotTimeout`，等待超过 30 秒才记录超时日志并拒绝；请求成功或失败后清除定时器，保留原返回值或错误。超时只结束等待，不取消底层 IPC 请求。
+分项并行查询，单项失败不阻断其他面板；失败保持可观测，不以伪造数据补齐。`withSnapshotTimeout` 只终止等待，不声称底层 IPC 已取消。分页、采样与单次展示数量由所属查询实现维护，不在架构文档复制。
 
 ### 闪卡复习的职责边界与写入协议
 
@@ -187,27 +160,22 @@ AI 的「内容连接工具」由 `mcp/providers/content-link-tools.ts` 默认�
 
 ### PDF 列表、阅读页与阅读状态
 
-- `features/pdfs`：列表页 `pdfs`（封面 / 列表排布，照抄 weread 书架结构）+ 阅读页 `pdf-detail`（params `pdfId`）。列表数据只走 `pdf:library`（Pdf 行 + 标注数 + 缩略图 + 本地文件是否丢失，主进程一次聚合）与 `pdf-index:status-batch`（只查已有索引库；不要逐个调 `pdf-index:status`，它会为没建过索引的文件新建库）；有文件在建索引时状态查询 3s 轮询。
-- 阅读状态（`last_open_time` / `last_page`）只经 `pdf:record-open` / `pdf:record-page` 写，**不改 update_time**：阅读器以 `pdf.id + updateTime` 作重载键，用 `update-pdf` 写进度会让阅读器整个重挂载。页数由缩略图生成时顺带写入（`pdf:save-thumbnail`），`pageCount == null` 即「从未生成过缩略图」。
-- 缩略图在渲染端用 pdfjs 生成（`features/pdfs/thumbnails.ts`，懒加载 pdfjs + worker），主进程落盘到 `<编辑器目录>/pdf-thumbnails/<库名>/<id>.webp`；列表页只为本地文件补生成，远程文件等打开阅读页、文件缓存到本地后再生成。
-- 阅读器（`features/pdfs/reader/`）：embedpdf 引擎。`PdfReaderView` 由宿主注入文件（`usePdfFile`）与索引（`usePdfIndex`）——阅读页要与对话栏共用；`PdfReader` 独立使用（项目里的 PDF 条目，无对话，左面板开关放进 HUD）。版式：左面板与对话栏是纸面两翼，栏头同为 44px（左面板页签是文字按钮，不用 Segmented），阅读区是比纸面下沉一档的圆角「阅读井」（surface-hover 底 + line-2 内描边，上下留内边距），PDF 页面落在井里。页面上的交互在 `ReaderLayout` 编排，每页叠加层（书签 / 查找命中 / 跳转闪烁 / 区域标注框 / 页边笔记图钉 / 浮动工具条 / 笔记卡）经 `ReaderContext` 取状态；文本标注的工具条挂在引擎 `AnnotationLayer` 的 `selectionMenu`。阅读区视口不接边缘渐隐（井自带上下内边距）；左面板缩略图列表是引擎组件（ref 被它占用），经 `data-pdf-thumbs` 取元素接 `FADE_SCROLL_CLASS` + `useEdgeFade`；对话栏拖宽用 `@tau/ui` 的 `ResizeHandle`（与壳层停靠栏同一件）。**页内浮层必须带 `overlayProps`（`data-pdf-overlay`）**：引擎在页面元素上挂原生指针监听，只有登记过的排除属性才不会把点浮层当成页面点击（清掉选区、开始新划线）。
-- 标注数据（`reader/data.ts`，react-query 按库分 key）：写后直接改缓存、标注数变化才失效列表；同一引擎标注的写入串行。引擎事件 ↔ 记录由 `useAnnotationSync` 同步（导入引起的事件跳过）；区域标注不进引擎，由叠加层画。颜色：文本标注以 PDF 对象里的十六进制为准（`COLOR_SPECS[*].pdfHex`，属于文件数据、不随主题），界面色块映射主题数据色 `tag-*`；外来颜色经 `colorFromHex` 按最近距离归档。新建只给高亮 / 下划线 5 色，旧的波浪线 / 删除线 / 粉色照常显示与编辑。
-- 其他域引用 PDF 一律经 PDF 域：选择已有 PDF 用 `features/pdfs/components/SelectPdfDialog`，建记录用 `features/pdfs/queries` 的 `useCreatePdfRecord`，读单个 PDF 用 `usePdfDetail`，阅读用 `reader/PdfReader`——不要另建 PDF store 或卡片（项目域的 `usePdfsStore` / `SelectPdfModal` / `PdfCard` 已删）。
-- 对话（`features/pdfs/chat/PdfChatPanel`）：`useScopedChat({ scope: "pdf-chat", domainRef: String(pdfId) })`，页面专属工具经 `usePdfChatTools` 注册到 toolScope；「问 AI」的引用经 `ChatContainer` 的 `composerAccessory` 显示成 chip、`prepareUserContent` 在发送时并进消息（`annotationModel.applyQuote`）。阅读页对话栏的开合是本机偏好（`readerPrefs.chatOpen`），经 `useOwnAssist` 接管 Ctrl/⌘+J。
+PDF 域统一提供列表轻表、单条查询、创建、选择与阅读器。列表状态批量查询已有索引，不为展示列表逐个新建索引库；缩略图由渲染端懒加载引擎生成，主进程按库保存，本地文件就绪后才补齐。
+
+阅读位置由 `pdf:record-open` / `pdf:record-page` 写入，不修改表示文件内容的 update_time。文件与索引由宿主注入阅读器，项目内嵌和独立阅读页共用核心，页面对话通过 `useScopedChat` 与作用域工具接入。
+
+`ReaderContext` 编排每页交互，浮层向引擎声明 overlayProps，避免底层指针处理器误认页面点击。引擎标注与记录经 `useAnnotationSync` 同步，同一引擎的写入串行，导入事件不重复提交；区域标注由宿主叠加层承载。
+
+标注查询按库隔离，写后更新缓存，数量变化才失效列表。PDF 对象中的颜色是文件数据，不能随界面主题改写；界面色板只做显示映射。引用、标注、对话和阅读状态共享当前 PDF 身份，不另建其他业务域的 PDF store。
 
 ### 驾驶舱列表排布与打开记录
 
-- 项目 / 数据库 / Notebook 三个列表页共用 `features/shared/cockpit`：`EntityCockpit` 承载纸面、工具栏（`CockpitToolbar`：排序 + 视图两个「按钮 + Menu」）、网格时的「最近打开」续读行、全部区（网格卡或行式列表）、归档折叠段与新建 / 编辑 / 删除弹层；条目三形态在 `EntityCards`。模块只提供 `CockpitItem[]`（含 `createTime / openedAt / lastItemTitle`）、文案与身份色，不另写列表组件。
-- 排布与排序是本机偏好，按 `prefsKey` 分模块存（`prefs.ts`，persist key `tau-cockpit-prefs`）；排序与时间展示是纯函数（`model.ts`），置顶在任何排序下都排最前。
-- 打开记录各模块一条 `*:record-open` 命令，由详情页的 `useRecord*Open` 触发，**不改 update_time、不记 operation**：
-  - 项目：`project:record-open`（进入或切换文档；不带 `itemId` 只刷新时间、保留上次文档），读取走 `project:open-states`（独立 queryKey `["projects","open-states"]`，记录后只失效这一项），`useProjectsSnapshot` 合并成 `openedAt / lastItemId / lastItemTitle`；从列表打开时有 `lastItemId` 就带上它定位。
-  - 数据库：`database-item:record-open`（进入时），`database-item:list` 直接带 `openedAt`。
-  - Notebook：`vibe-learning-project:record-open`（随 `VibeLearningView` 的 `opened` 变化：资料 / 笔记记为上次条目，其余只刷新时间），`vibe-learning-project:list` 直接带 `openedAt / lastItemTitle`。详情页恢复仍读本机 `vibe-learning-opened-<id>`，数据库记录只供列表展示。
+项目、数据库和 Notebook 列表共用 `features/shared/cockpit`，各域提供轻量条目、文案和身份，公共组件承载展示与表单。布局和排序是按模块保存的本机偏好，置顶始终优先。
+
+打开记录通过各域的 record-open 命令更新，不修改实体 update_time，也不记作内容编辑操作。项目保留最后打开文档，数据库记录最近打开时间，Notebook 的数据库摘要与本机详情恢复各自承担列表展示和页面定位，不能相互覆盖。
 
 ### 文章 / 卡片库的列表排布
 
 AI 的「文章工具」由 `mcp/providers/article-tools.ts` 默认注册：`set_article_pinned(articleId, pinned)` 设置或取消置顶，`update_article_tags(articleId, tags)` 整体替换标签；参数校验、标签清理与写操作声明和卡片共用 `entity-metadata-tools.ts`。数据库与取消信号取执行上下文，经 `bindDatabaseCommands` 调用 `articles:patch-scoped`，主进程校验库身份与文章存在性，并在当前记录上合并元数据；置顶沿用独立置顶命令，不改变编辑时间。成功且原库仍为活动库时回填文章详情、失效文章分页与标签计数，并发布本窗口文章更新事件；其他窗口沿用主进程广播，切库后的迟到结果不更新新库缓存。
 
-- 通用控件在 `features/shared/list/ListControls.tsx`：`CommandMenu`（工具栏「按钮 + Menu」）、`LayoutMenu`（网格 / 列表）、`SortHeader`（列头排序，每列方向固定）、`ListTags`（两枚 + `+N`）。驾驶舱的 `CockpitToolbar` 与列表列头也用它们。
-- 卡片库：`CardsViewMode` 增加 `list`（速切器顺序 卡片墙 / 列表 / 表格），`CardListView` 平铺行、定高虚拟滚动、列头吸顶；排序（创建 / 更新 / 字数 / 连接，置顶在前；连接数来自轻表 `linkCount`）是 `listModel.ts` 纯函数，在内存全集上排。行标题 AI 标题优先，没有时取首个非空块，摘要取其余块（`cardListText`）。点行打开预览弹窗，操作复用 `CardActionMenu`。
-- 文章：工具栏 `LayoutMenu` 切排布，偏好在 `features/articles/preferences.ts`（本机，不分库）。网格仍按更新时间分月；列表平铺 + 列头排序（字数 / 更新 / 创建），排序经 `get-article-page` 第 5 个参数 `sort` 下推主进程（白名单映射 ORDER BY，非自有键回落 `updated`），**调用方必须显式传**——主进程包装层在参数尾部追加命令上下文。列表一页 30 条（网格 12），首屏未填满时直接续页。条目操作（置顶 + ⋯）收口 `ArticleItemOps`，网格卡与列表行共用。不提供标题排序：SQLite 按码位排中文，分页在主进程，前端无法补救。
+列表排布复用 `features/shared/list`，卡片在轻表结果上派生排序，文章分页排序由主进程白名单映射。视图与排序偏好按各域既有作用域保存；分页和数据身份不依赖 UI 标签，组件不复制另一套列表控制器。

@@ -83,13 +83,14 @@ IMMEDIATE（窗口显示前）/ BACKGROUND（窗口显示后并行）。所有�
 
 ## 构建与打包
 
-- 桌面使用 TypeScript 7 原生编译器与 Vite 8（Rolldown 打包、Oxc 压缩）。入口、外置运行依赖与资源复制在 `vite.config.mts` 声明。开发依赖预构建从生产构建声明的三个 HTML 入口扫描，避免把引用主进程模块的测试交给浏览器优化器。分包使用 `rolldownOptions.output.codeSplitting`，保留 React、React DOM、路由、Mermaid 与 KaTeX 分组。渲染产物启用 `output.strictExecutionOrder`，由打包器保留跨分包的源码模块初始化顺序，避免常量或基类在初始化前被访问；不再为 loadable 维护初始化顺序特例。此设置不消除源码循环依赖，依赖边界由 `check:desktop-startup` 独立检查并接入 `prebuild`。
-- 启动阶段经现有性能事件上报：`startup:bootstrap-ready` 表示模块与扩展装配完毕并已请求挂载应用树，`startup:renderer-ready` 由应用树的布局 effect 确认 React 提交；`startup:settings-ready`、`startup:database-ready` 分别确认设置初始化和当前库连接成功；`startup:shell-ready` 由业务壳层的 effect 确认提交。数据库失败上报 `startup:database-failed`；用户选择降级进入不会补发数据库成功信号。主窗口正常就绪必须同时满足上述成功阶段，启动提示或单一渲染信号都不代表业务就绪。
-- `node apps/desktop/scripts/verify-renderer-startup.mjs` 在隐藏的隔离 Electron 窗口验证三个生产入口：主窗口等待全部成功阶段并核对业务 DOM；内容转换实际执行文档契约准备并确认没有 Node/业务桥；插件窗口核对参数版本、React 提交与 ready 握手及专属桥。检查使用临时配置、空数据响应和受控后端通道，阻断真实网络，不读取用户工作区；启动异常、数据库失败、进程退出或超时均非零退出。`--app-root` 可指定包含 `dist` 与 `dist-electron` 的目录或 ASAR；该检查覆盖渲染入口与 preload，不代替真实主进程、数据库维护、原生运行时或视觉验收。操作见[客户端构建与安装](/docs/guides/ops-client-build-install.md)。
-- Vite 开发、样板间与构建命令统一 `--configLoader runner`（默认 bundle 加载器会把工作区 TS 配置依赖外部化导致 `ERR_UNKNOWN_FILE_EXTENSION`）；配置用 `fileURLToPath(import.meta.url)` 取目录。
-- `node apps/desktop/scripts/verify-plugin-content.mjs --production` 使用已经构建的 dist 内容页面，在隔离的临时 Electron 工作区验证真实内容插件；不带该参数时独立编译源码进行验证。
-- 桌面消费的编辑器扩展包、@tau/ui、@tau/themes 由 Vite 编入产物，统一声明在桌面 devDependencies——放 dependencies 会让 electron-builder 再收集整条生产依赖链；运行时从磁盘加载的外置模块与原生依赖保留生产声明，调整后检查实际安装包与原生运行时。
-- 安装包排除依赖 `.js.map`/`.mjs.map`/`.cjs.map`（afterPack 补复制同样规则），不泛删 `.map` 数据文件；原生平台子包的 afterPack 裁剪与产物检查共用平台 token 规则，`linuxmusl` 作为独立 token 识别，禁止混入 macOS、Windows 与 glibc Linux 包；`verify:native-runtime` 用包内 Electron 逐项执行包内依赖的原生模块加载断言。
-- pi 只带 SDK（不打包独立 CLI bundle 与 esbuild），`pi-packaging-boundary.mjs` 检查已审核版本与消费者，边界变化必须重新审核；主进程 Vite 的 `resolve.dedupe` 统一桌面入口的 `@earendil-works/pi-ai`（避免 peer 解析重复进 bundle 触发 Anthropic SDK 代码生成错误）。分词词典由外置 `@node-rs/jieba/dict` 从包内加载，不复制不劫持。
-- macOS 双架构：`pnpm build` 同时产出 x64 与 arm64 的 DMG/ZIP（共用一份 latest-mac.yml；DMG 供官网、ZIP 供自动更新），`supportedArchitectures.cpu` 含两架构；afterPack 按目标裁剪原生依赖，构建结束恢复本机 better-sqlite3。双架构发行经 `run-mac-builder.mjs`：顺序构建签名（原生依赖原地重编，禁止并发）→ 并行公证附票 → 全部成功才出 target；blockmap 与合并 latest-mac.yml 由同一 PublishManager 生成，不改包不手工合并；任一签名/公证失败不产发行物。凭据推荐 `APPLE_KEYCHAIN_PROFILE`（保留 electron-builder.env）。回归：`node --test scripts/parallel-mac-packager.test.mjs scripts/release-artifacts.test.mjs`。发布前校验清单引用文件、大小、摘要与双架构四件套，禁止半套产物覆盖更新源；官网 Pages 读发布清单缓存 60 秒。
-- macOS 本机打包复用桌面构建，以同一 arm64 目标编译语音助手、裁剪原生依赖、生成安装包和执行原生运行时检查。独立输出目录隔离双架构发行产物。操作见 [Apple 芯片本机打包](/docs/guides/ops-macos-code-signing.md#apple-芯片本机打包)。
+桌面由 TypeScript 与 Vite 构建，入口、分包、外置依赖和资源复制以项目配置与锁文件为准。渲染分包保持源码模块初始化顺序，源码循环依赖由启动边界检查单独约束；打包配置不代替依赖分层。
+
+启动成功包含模块与扩展装配、React 提交、设置初始化、资料库连接及业务壳层提交等不同信号。加载界面或单一 renderer-ready 不能代表业务已就绪，数据库失败也不能补发成功信号。
+
+生产启动检查分别覆盖主窗口、隔离内容转换入口和插件窗口的 preload 与握手；检查使用临时工作区，不代表真实资料库维护、原生依赖或视觉验收。命令、失败判据与 ASAR 检查统一见 [客户端构建与安装](/docs/guides/ops-client-build-install.md#桌面生产启动检查)。
+
+公共编辑器、UI 与主题被编入 JS 产物，外置模块和原生依赖保留运行时声明。安装包按目标平台裁剪原生子包，只排除脚本源码映射，不泛删同后缀的数据文件；原生加载必须使用实际包内 Electron 核验。
+
+pi 发行只包含被宿主消费的 SDK，不携带独立 CLI 与其构建工具。原生词典和本地推理资产从明确的外置运行路径加载，不通过重复复制或入口劫持改变依赖归属。
+
+macOS 双架构构建共享 JS 产物和更新清单，原生重编与签名顺序执行，公证附票可并发；全部成功后才发布完整产物集合。任一签名、公证或完整性检查失败均不更新发行源。构建身份、源码映射与安装包绑定见 [性能诊断](./performance.md#精确构建与离线源码映射)，签名和本机打包步骤见 [macOS 手册](/docs/guides/ops-macos-code-signing.md)。
