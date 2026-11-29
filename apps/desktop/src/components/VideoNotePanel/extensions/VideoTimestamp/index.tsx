@@ -10,6 +10,9 @@ import {
 } from "@tau/editor";
 import { ReactEditor } from "slate-react";
 import VideoTimestamp from "./components/VideoTimestamp";
+import { createParagraph } from "@tau/editor/api/paragraph";
+import { videoTimestampElementDefinition } from "@/editor-extensions/element-definitions";
+import { ensureVideoNoteSelection, reportVideoNoteInsertionError } from "../insertion";
 
 export interface VideoTimestampElement {
   type: "video-timestamp";
@@ -33,7 +36,7 @@ const createTimestampElement = async (
   return {
     type: "video-timestamp",
     time,
-    previewUrl: previewUrl || undefined,
+    ...(previewUrl ? { previewUrl } : {}),
     children: [{ type: "formatted", text: "" }],
   };
 };
@@ -86,8 +89,8 @@ const withInlineVoidPadding =
 
 /** 在光标处插入当前播放时间戳（无选区时落到文末）；快捷键与工具栏按钮共用 */
 export const insertVideoTimestamp = async (editor: Editor, videoController: VideoController) => {
-  if (!editor.selection) Transforms.select(editor, Editor.end(editor, []));
   const timestampNode = await createTimestampElement(videoController);
+  ensureVideoNoteSelection(editor);
 
   Transforms.collapse(editor, { edge: "end" });
   Transforms.insertNodes(editor, timestampNode as never);
@@ -95,36 +98,33 @@ export const insertVideoTimestamp = async (editor: Editor, videoController: Vide
   ReactEditor.focus(editor);
 };
 
-/** 插入转录摘录：引用块（时间戳 + 原句）放在光标所在块之后，光标所在是空段落时直接替换它 */
+/** 转录摘录的引用块：时间戳 + 原句 */
+export const transcriptQuoteNode = (text: string, timeSec: number) => ({
+  type: "blockquote",
+  children: [
+    {
+      type: "paragraph",
+      children: [
+        { type: "formatted", text: "" },
+        { type: "video-timestamp", time: timeSec, children: [{ type: "formatted", text: "" }] },
+        { type: "formatted", text: ` ${text}` },
+      ],
+    },
+  ],
+});
+
+/** 插入转录摘录：空段落保留为引用块之后的输入位置，失败时不删除原正文。 */
 export const insertTranscriptQuote = (editor: Editor, text: string, timeSec: number) => {
+  ensureVideoNoteSelection(editor);
   const anchor = editor.selection?.anchor ?? Editor.end(editor, []);
   const blockPath = anchor.path.slice(0, 1);
   const block = Node.get(editor, blockPath) as { type?: string };
   const replaceEmpty = block.type === "paragraph" && !Node.string(block as Node).trim();
-  const quote = {
-    type: "blockquote",
-    children: [
-      {
-        type: "paragraph",
-        children: [
-          { type: "formatted", text: "" },
-          { type: "video-timestamp", time: timeSec, children: [{ type: "formatted", text: "" }] },
-          { type: "formatted", text: ` ${text}` },
-        ],
-      },
-    ],
-  };
+  const quote = transcriptQuoteNode(text, timeSec);
   const at = replaceEmpty ? blockPath : Path.next(blockPath);
   Editor.withoutNormalizing(editor, () => {
-    if (replaceEmpty) Transforms.removeNodes(editor, { at: blockPath });
     Transforms.insertNodes(editor, quote as never, { at });
-    Transforms.insertNodes(
-      editor,
-      { type: "paragraph", children: [{ type: "formatted", text: "" }] } as never,
-      {
-        at: Path.next(at),
-      }
-    );
+    if (!replaceEmpty) Transforms.insertNodes(editor, createParagraph(), { at: Path.next(at) });
   });
   Transforms.select(editor, Editor.start(editor, Path.next(at)));
   ReactEditor.focus(editor);
@@ -136,8 +136,11 @@ const timestampCommand = (videoController: VideoController): EditorCommand => ({
     return videoSurfaceT("command.timestamp");
   },
   run: async editor => {
-    if (!editor.selection) return;
-    await insertVideoTimestamp(editor, videoController);
+    try {
+      await insertVideoTimestamp(editor, videoController);
+    } catch (error) {
+      reportVideoNoteInsertionError(error);
+    }
   },
 });
 
@@ -146,9 +149,7 @@ export const createVideoTimestampExtension = (videoController: VideoController) 
     id: "host.video-timestamp",
     elements: [
       defineElement({
-        type: "video-timestamp",
-        kind: "inline",
-        isVoid: true,
+        ...videoTimestampElementDefinition,
         render: ({ attributes, element, children }: ElementRenderProps<VideoTimestampElement>) => (
           <VideoTimestamp attributes={attributes} element={element} onSeek={videoController.seekTo}>
             {children}

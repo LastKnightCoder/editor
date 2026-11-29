@@ -13,6 +13,8 @@ import type { Descendant } from "slate";
 import type { EditorRef } from "@tau/editor";
 import { Button, ConfirmDialog, IconButton, Loading, Menu, Tooltip, cn, toast } from "@tau/ui";
 import Editor from "@/components/ContentEditor";
+import { prepareContentContracts } from "@/services/editorKit";
+import { reportVideoNoteInsertionError } from "@/components/VideoNotePanel/extensions/insertion";
 import { PAGE_MARGIN_INLINE_STYLE } from "@/utils/pageMargin";
 import {
   createContent,
@@ -173,7 +175,8 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
   const createNote = useMemoizedFn(async (initial?: Descendant[]) => {
     try {
       const content = initial ?? emptyContent();
-      const contentId = await createContent(content, 0);
+      const prepared = await (await prepareContentContracts()).createDocument(content);
+      const contentId = await createContent(prepared.content, 0, prepared.contracts);
       if (!contentId) throw new Error("Failed to create content");
       const item = await createVideoNoteItem({ videoNoteId, contentId, title: "" });
       contentsRef.current.set(item.id, content);
@@ -188,8 +191,13 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
   useImperativeHandle(ref, () => ({
     insertQuote: (text, timeSec) => {
       const editor = active && initValue ? editorRef.current?.getEditor() : null;
-      if (editor) insertTranscriptQuote(editor, text, timeSec);
-      else if (!active) void createNote(quoteContent(text, timeSec));
+      if (editor) {
+        try {
+          insertTranscriptQuote(editor, text, timeSec);
+        } catch (error) {
+          reportVideoNoteInsertionError(error);
+        }
+      } else if (!active) void createNote(quoteContent(text, timeSec));
       else toast.info(projectVideoT("error.noteLoading"));
     },
   }));
@@ -227,9 +235,16 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
 
   const insertAtCursor = useMemoizedFn(async (kind: "timestamp" | "screenshot") => {
     const editor = editorRef.current?.getEditor();
-    if (!editor) return;
-    if (kind === "timestamp") await insertVideoTimestamp(editor, videoController);
-    else await insertVideoScreenshot(editor, videoController);
+    if (!editor) {
+      toast.info(projectVideoT("error.noteLoading"));
+      return;
+    }
+    try {
+      if (kind === "timestamp") await insertVideoTimestamp(editor, videoController);
+      else await insertVideoScreenshot(editor, videoController);
+    } catch (error) {
+      reportVideoNoteInsertionError(error);
+    }
   });
 
   if (loading) return <Loading minHeight={0} />;

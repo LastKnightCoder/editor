@@ -13,6 +13,12 @@ import { ReactEditor } from "slate-react";
 import VideoScreenshot from "./components/VideoScreenshot";
 import { formatTimestamp } from "../VideoTimestamp";
 import type { FormattedText } from "@tau/editor";
+import { videoScreenshotElementDefinition } from "@/editor-extensions/element-definitions";
+import {
+  ensureVideoNoteSelection,
+  reportVideoNoteInsertionError,
+  VideoFrameUnavailable,
+} from "../insertion";
 
 export interface VideoScreenshotElement {
   type: "video-screenshot";
@@ -40,9 +46,9 @@ const createScreenshotElement = async (videoController: VideoController) => {
 
 /** 在光标处插入当前帧截图（无选区时落到文末）；快捷键与工具栏按钮共用 */
 export const insertVideoScreenshot = async (editor: Editor, videoController: VideoController) => {
-  if (!editor.selection) Transforms.select(editor, Editor.end(editor, []));
   const screenshotNode = await createScreenshotElement(videoController);
-  if (!screenshotNode) return;
+  if (!screenshotNode) throw new VideoFrameUnavailable();
+  ensureVideoNoteSelection(editor);
 
   const path = setOrInsertNode(editor, screenshotNode as never);
   if (!path) return;
@@ -64,8 +70,11 @@ const videoControlCommands = (videoController: VideoController): EditorCommand[]
       return videoSurfaceT("command.screenshot");
     },
     run: async editor => {
-      if (!editor.selection) return;
-      await insertVideoScreenshot(editor, videoController);
+      try {
+        await insertVideoScreenshot(editor, videoController);
+      } catch (error) {
+        reportVideoNoteInsertionError(error);
+      }
     },
   },
   {
@@ -93,9 +102,7 @@ export const createVideoScreenshotExtension = (videoController: VideoController)
     id: "host.video-screenshot",
     elements: [
       defineElement({
-        type: "video-screenshot",
-        kind: "block",
-        isVoid: true,
+        ...videoScreenshotElementDefinition,
         render: ({ attributes, element, children }: ElementRenderProps<VideoScreenshotElement>) => (
           <VideoScreenshot
             attributes={attributes}

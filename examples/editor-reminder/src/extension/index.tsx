@@ -59,6 +59,7 @@ export const reminderExtension = defineExtension({
   elements: [
     defineElement<ReminderElement>({
       type: "example.reminder",
+      dataVersion: 1,
       kind: "block",
       render: Reminder,
       drag: { self: true, children: true },
