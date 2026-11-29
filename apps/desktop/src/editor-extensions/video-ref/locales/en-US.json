@@ -1,0 +1,19 @@
+{
+  "kind.local": "Local file",
+  "kind.remote": "Web video",
+  "kind.online": "{{provider}}",
+  "unknownVideo": "Unknown video",
+  "status.deleted": "The source video was deleted",
+  "status.localMissing": "Video file not found",
+  "status.pluginMissing": "Enable the “{{provider}}” plugin",
+  "status.unlinked": "No source video recorded",
+  "preview": "Preview",
+  "openInVideo": "Open in video page",
+  "aria.timestamp": "{{video}} {{time}}",
+  "aria.timestampUnlinked": "Video time {{time}}",
+  "shot.source": "{{time}} · {{video}}",
+  "shot.missing": "Screenshot file missing · {{time}}",
+  "shot.recapture": "Capture again",
+  "shot.captionPlaceholder": "Add a caption",
+  "shot.viewInVideo": "View in video at {{time}}"
+}

@@ -28,9 +28,23 @@ export type ContextOpenTarget =
   | { page: "entity"; ref: EntityRef; at?: EntityLocation; compose?: boolean }
   | { page: "chat"; id: string }
   | { page: "vibe-learning-detail"; id: number }
+  | {
+      page: "project-detail";
+      id: number;
+      itemId: number;
+      videoNoteItemId?: number;
+      videoNoteId?: number;
+    }
+  | {
+      page: "whiteboard-detail";
+      id: number;
+      pageId?: number;
+      videoElementId?: string;
+      videoNoteItemId?: number;
+      videoNoteId?: number;
+    }
   | { page: "review"; deckId: number }
   | { page: "diary"; date: string; momentId: number; at?: EntityLocation }
-  | { page: "whiteboard-detail"; id: number; pageId: number }
   | { page: "todos"; selectedId: number }
   | { page: "material"; target: MaterialOpenTarget };
 
@@ -87,7 +101,7 @@ export interface EntityContext {
   sources: ContextLineageItem[];
   /** 我产生了什么（谱系出边 + 引用我正文的闪卡）；已删除的不返回 */
   derived: ContextLineageItem[];
-  /** 共用正文的 Notebook 笔记（投影，KL-027） */
+  /** 共用正文的 Notebook 笔记与视频笔记（投影，KL-027） */
   notebookProjections: ContextLineageItem[];
   /** 谁在使用我：白板、待办、Notebook 资源 */
   usages: ContextUsage[];

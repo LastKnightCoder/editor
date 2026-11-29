@@ -17,6 +17,8 @@
   "transcript.start": "Start transcription",
   "note.title": "Enter a title",
   "note.delete": "Delete",
+  "note.actions": "Note actions",
+  "note.removeFromVideo": "Remove from video",
   "note.placeholder": "Start writing this note card…",
   "note.content": "Your notes",
   "note.create": "New card",

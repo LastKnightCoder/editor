@@ -58,6 +58,7 @@
   "note.placeholder": "Take notes as you watch…",
   "note.deleteConfirm": "Delete “{{title}}”?",
   "note.deleteAction": "Delete",
+  "note.removeFromVideo": "Remove from video",
   "error.notesLoad": "Could not load notes",
   "error.noteCreate": "Could not create note",
   "error.noteLoading": "The note is still loading. Try again shortly",

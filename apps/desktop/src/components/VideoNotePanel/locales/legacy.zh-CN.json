@@ -17,6 +17,8 @@
   "transcript.start": "开始转录",
   "note.title": "请输入标题",
   "note.delete": "删除",
+  "note.actions": "笔记操作",
+  "note.removeFromVideo": "从视频中移除",
   "note.placeholder": "开始记录这张笔记卡片...",
   "note.content": "创作内容",
   "note.create": "新建卡片",

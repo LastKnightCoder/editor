@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<title>视频笔记共用正文 · 可交互样板间</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<link rel="stylesheet" href="../video-note/vn.css?v=1" />
+<link rel="stylesheet" href="style.css?v=1" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div class="mock-note">
+  <h3>视频笔记共用正文 · 可交互样板间</h3>
+  方案全文见 <a href="index.html">总览</a>。窗口里的按钮都能点；顶栏「来源状态」切换一种不可用原因，会直接在文章里打开出问题那个视频的右栏预览。
+  <ul>
+    <li><b>① 添加入口</b>：项目里的视频页，点笔记栏头的 ⋯ → 添加为卡片 / 文章 / 添加到项目。切到「未命名笔记」再加文章，会先要一个标题。加完留在视频页，底部提示带「打开」；菜单里同一行变成「打开」。</li>
+    <li><b>② 文章里的视频引用</b>：三个来源的时间戳（带色点），一条截图，最后一条是没有来源的旧时间戳。悬停或 Tab 聚焦看悬停卡；单击或 ↵ 在右栏预览，默认暂停；「本文中的这段视频」点一行，视频定位、正文滚到那条引用。关掉右栏，焦点回到原来的胶囊。勾上「右栏已开对话」后，预览盖在对话上，栏头出现「返回 对话」。</li>
+    <li><b>③ 删除</b>：视频页删一篇已被文章使用的笔记、文章页删文章、视频页删整个视频（标题行的垃圾桶只是演示入口），看各自的确认文案和结果。</li>
+    <li>窗口宽选 1280 时，右栏打开会先收起侧栏；更窄时改为覆盖，Esc 关闭。</li>
+  </ul>
+</div>
+<div class="stage"><div class="win" id="win"></div></div>
+<script type="module" src="app.js?v=1"></script>
+</body>
+</html>

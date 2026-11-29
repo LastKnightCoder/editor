@@ -60,6 +60,7 @@
   "note.placeholder": "边看边记…",
   "note.deleteConfirm": "确定删除「{{title}}」吗？",
   "note.deleteAction": "删除",
+  "note.removeFromVideo": "从视频中移除",
   "error.notesLoad": "加载笔记失败",
   "error.noteCreate": "创建笔记失败",
   "error.noteLoading": "笔记还在加载，稍后再试",

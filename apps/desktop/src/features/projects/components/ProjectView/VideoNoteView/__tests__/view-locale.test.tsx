@@ -84,6 +84,9 @@ it("观看中换语保留真实视频元素、播放数值与原字幕轨，不�
       error: null,
       useLocalVideo: false,
       loader: null,
+      cached: true,
+      needsDownload: false,
+      checking: false,
     },
     transcription: {
       isTranscribing: false,

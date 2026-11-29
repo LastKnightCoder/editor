@@ -252,12 +252,20 @@ export function canonicalContentTitle(db: Database.Database, contentId: number) 
 export function prepareCanonicalContentTitle(
   db: Database.Database,
   contentId: number,
-  title?: string
+  title?: string,
+  options: { allowEmpty?: boolean } = {}
 ): { title?: string; publish?: () => void } {
   const session = contentSession(db, contentId);
   const text = session?.doc.getText("title");
   const previous = text?.toString();
-  if (!title || !session || !text || session.info.frozen || session.info.leaving)
+  if (
+    title === undefined ||
+    (!title && !options.allowEmpty) ||
+    !session ||
+    !text ||
+    session.info.frozen ||
+    session.info.leaving
+  )
     return { title: previous || undefined };
   if (previous === title) return { title };
   return {
@@ -277,7 +285,7 @@ export function prepareCanonicalContentTitle(
 }
 
 export function findContentTitle(db: Database.Database, contentId: number) {
-  for (const table of ["articles", "project_item"]) {
+  for (const table of ["articles", "project_item", "video_note_item"]) {
     const row = db
       .prepare(`SELECT title FROM ${table} WHERE content_id=? ORDER BY id LIMIT 1`)
       .get(contentId) as { title: string } | undefined;
@@ -292,6 +300,7 @@ export function projectContentTitle(db: Database.Database, contentId: number, ti
     for (const [table, entity, field] of [
       ["articles", "article", "articleId"],
       ["project_item", "project-item", "projectItemId"],
+      ["video_note_item", "video-note-item", "videoNoteItemId"],
     ]) {
       const rows = db
         .prepare(`SELECT id FROM ${table} WHERE content_id=? AND title<>?`)

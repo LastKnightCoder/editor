@@ -27,6 +27,9 @@ import {
 } from "@tau/whiteboard";
 import useSettingStore from "@/stores/useSettingStore";
 import { shouldUseLocalVideoCache } from "@/utils/video";
+import { useVideoSourceStatus } from "@/editor-extensions/video-ref/queries";
+import { isVideoSourceRef } from "@/types/video-source";
+import { isLocalVideoMeta } from "@/types";
 
 interface VideoElementProps {
   element: VideoElement;
@@ -51,7 +54,21 @@ const VideoElementComponent = memo((props: VideoElementProps) => {
   const { t } = useVideoSurfaceI18n();
   const { element, onResize, onResizeStart, onResizeEnd } = props;
 
-  const { id, x, y, width, height, src, metaInfo, resizable = true } = element;
+  const {
+    id,
+    x,
+    y,
+    width,
+    height,
+    src: storedSrc,
+    metaInfo: storedMeta,
+    resizable = true,
+  } = element;
+  const source =
+    "entity" in element && isVideoSourceRef(element.entity) ? element.entity : undefined;
+  const resolved = useVideoSourceStatus(source);
+  const metaInfo = resolved.status?.state === "available" ? resolved.status.metaInfo : storedMeta;
+  const src = metaInfo && isLocalVideoMeta(metaInfo) ? metaInfo.filePath : storedSrc;
   const autoCacheRemoteVideo = useSettingStore(state => state.setting.misc.video.autoCacheRemote);
   const shouldUseLocalVideo = useMemo(
     () => src.startsWith("tau-collab-") || shouldUseLocalVideoCache(src, autoCacheRemoteVideo),

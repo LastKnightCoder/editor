@@ -7,8 +7,7 @@ import type { FileAttachmentElement } from "./file-attachment/types";
 import type { FlashcardBlankElement } from "./flashcard-blank/types";
 import type { ProjectCardListElement } from "./project-card-list/types";
 import type { WhiteboardElement } from "./whiteboard/types";
-import type { VideoScreenshotElement } from "@/components/VideoNotePanel/extensions/VideoScreenshot";
-import type { VideoTimestampElement } from "@/components/VideoNotePanel/extensions/VideoTimestamp";
+import type { VideoScreenshotElement, VideoTimestampElement } from "./video-ref/types";
 import type { SummaryTimestampElement } from "@/components/VideoNotePanel/extensions/SummaryTimestamp";
 import type {} from "@tau/editor/api";
 

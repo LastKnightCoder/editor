@@ -60,6 +60,7 @@
   "note.placeholder": "邊看邊記…",
   "note.deleteConfirm": "確定刪除「{{title}}」嗎？",
   "note.deleteAction": "刪除",
+  "note.removeFromVideo": "從影片中移除",
   "error.notesLoad": "載入筆記失敗",
   "error.noteCreate": "建立筆記失敗",
   "error.noteLoading": "筆記仍在載入，請稍後再試",

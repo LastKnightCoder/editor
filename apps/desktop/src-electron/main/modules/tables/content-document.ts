@@ -15,6 +15,7 @@ import { isSupportedContentStorageVersion } from "@tau/db-schema";
 import {
   isContentEntityReference,
   CONTENT_ENTITY_NODE_CONTRACTS,
+  CONTENT_ENTITY_OPTIONAL_SLOTS,
   type ContentEntityKind,
   type ContentEntityRelation,
 } from "@tau/db-schema/content-identities";
@@ -86,6 +87,12 @@ export function inspectStoredContent(content: ContentNode[], contracts: ContentC
       if (!isContentEntityReference(node.entityRef) || node.entityRef.kind !== entity.kind)
         throw new Error("实体引用缺少稳定来源身份");
       relations.push({ nodeId: node.collabId, slot: "entityRef", target: node.entityRef });
+    }
+    const optional = CONTENT_ENTITY_OPTIONAL_SLOTS[contract.type];
+    if (optional && contract.owner === optional.owner) {
+      const target = node[optional.field];
+      if (isContentEntityReference(target) && target.kind === optional.kind)
+        relations.push({ nodeId: node.collabId, slot: optional.slot, target });
     }
     node.children.forEach(child => visit(child, false, depth + 1));
   };

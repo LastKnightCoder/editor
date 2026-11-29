@@ -23,6 +23,10 @@ export const CONTEXT_WRITE_EVENTS: ReadonlySet<string> = new Set([
   "update-article",
   "delete-article",
   "build-article-from-content",
+  "video-note-item:create",
+  "video-note-item:update",
+  "video-note-item:delete",
+  "delete-video-note",
   // 项目文档（含改标题、增删）
   "project:mutate-document",
   "update-project-item",

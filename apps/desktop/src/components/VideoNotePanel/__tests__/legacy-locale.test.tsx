@@ -29,6 +29,17 @@ vi.mock("@/commands", () => ({
 }));
 vi.mock("@/utils", async () => import("@/utils/time"));
 vi.mock("@/editor-extensions", () => ({}));
+vi.mock("@/features/video-note-share/useVideoPageSource", () => ({
+  useVideoPageSource: () => ({ source: undefined, stamp: () => ({}) }),
+}));
+vi.mock("@/features/video-note-share/useNoteSharing", () => ({
+  useVideoNoteItemUpdates: () => undefined,
+  useNoteSharing: () => ({ data: undefined }),
+  sharedHoldersText: () => null,
+}));
+vi.mock("@/features/video-note-share/components/ShareMenuItems", () => ({
+  useShareMenu: () => ({ items: null, dialogs: null }),
+}));
 vi.mock("@/hooks/useUploadResource", () => ({ default: () => wire.upload }));
 vi.mock("@/hooks/useLLMConfig", () => ({ useLLMConfig: () => ({}) }));
 vi.mock("@/stores/useSettingStore", () => ({

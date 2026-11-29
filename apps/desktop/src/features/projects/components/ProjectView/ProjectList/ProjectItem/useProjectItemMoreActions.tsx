@@ -1,4 +1,5 @@
 import { useProjectsI18n } from "@/features/projects/i18n";
+import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 import { ReactNode, useMemo, useState } from "react";
 import { ConfirmDialog } from "@tau/ui";
 import { usePluginMenuEntries, type MenuEntryList } from "../../shared/menuEntries";
@@ -114,6 +115,9 @@ export const useProjectItemMoreActions = (
   });
 
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
+  const videoDelete = useVideoDeleteImpact(
+    removeConfirmOpen && projectItem ? { kind: "project-item", id: projectItem.id } : null
+  );
   const handleRemoveProjectItem = useMemoizedFn(() => {
     if (!projectItem) return;
     setRemoveConfirmOpen(true);
@@ -291,7 +295,13 @@ export const useProjectItemMoreActions = (
         open={removeConfirmOpen}
         onOpenChange={setRemoveConfirmOpen}
         title={t("delete.nodeTitle")}
-        description={t("delete.nodeDescription")}
+        description={
+          <>
+            {t("delete.nodeDescription")}
+            {videoDelete.description}
+          </>
+        }
+        confirmDisabled={!videoDelete.ready}
         danger
         confirmText={t("confirm")}
         onConfirm={async () => {

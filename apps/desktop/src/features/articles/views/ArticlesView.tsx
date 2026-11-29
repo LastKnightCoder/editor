@@ -20,6 +20,7 @@ import { usePage, usePageParams } from "@/page/PageProvider";
 import { morph, queryActivePageMorph } from "@/page/morph";
 import { useScrollTopOnChange } from "@/hooks/useScrollTopOnChange";
 import { Button, ConfirmDialog, Input, Loading, Menu, Spinner, cn, toast } from "@tau/ui";
+import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 import useUploadResource from "@/hooks/useUploadResource";
 import useSettingStore from "@/stores/useSettingStore";
 import PresentationMode from "@/components/PresentationMode";
@@ -83,6 +84,9 @@ export function ArticlesView() {
 
   /* 浮层状态：删除确认 / 演示模式；busy=工具栏动作、deleting=删除确认进行中 */
   const [pendingDelete, setPendingDelete] = useState<ArticlePageItem | null>(null);
+  const videoDelete = useVideoDeleteImpact(
+    pendingDelete?.contentId ? { kind: "content", id: pendingDelete.contentId } : null
+  );
   const [presenting, setPresenting] = useState<{ content: Descendant[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -493,7 +497,13 @@ export function ArticlesView() {
         context={
           pendingDelete ? pendingDelete.title || t("fallback", { id: pendingDelete.id }) : undefined
         }
-        description={t("delete.description")}
+        description={
+          <>
+            {t("delete.description")}
+            {videoDelete.description}
+          </>
+        }
+        confirmDisabled={!videoDelete.ready}
         impact={t("delete.impact")}
         danger
         confirmText={t("delete.confirm")}

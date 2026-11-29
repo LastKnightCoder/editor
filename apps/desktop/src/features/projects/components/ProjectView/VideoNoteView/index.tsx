@@ -53,6 +53,7 @@ import { useProjectContext } from "../ProjectContext";
 import { buildWebVtt } from "./subtitle";
 import { MaterialColumn } from "./MaterialColumn";
 import { NotesStage, type NotesStageHandle } from "./NotesStage";
+import { useVideoPageSource } from "@/features/video-note-share/useVideoPageSource";
 import { quotedSegmentIndexes, type NoteMarker } from "./noteMarkers";
 
 /** 左栏（看）与右栏（记）的最小宽度 */
@@ -76,7 +77,12 @@ interface VideoNoteViewProps {
 const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
   const { t } = useProjectVideoI18n();
   const mainDbName = useSettingStore(state => state.setting.database.active);
-  const params = usePageParams<{ id: number; itemId?: number; chatId?: string }>();
+  const params = usePageParams<{
+    id: number;
+    itemId?: number;
+    chatId?: string;
+    videoNoteItemId?: number;
+  }>();
   const { navigator } = usePage();
   const { itemId: activeProjectItemId, containerWidth } = useProjectContext();
   const uploadResource = useUploadResource();
@@ -188,6 +194,15 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
       ),
     [uploadResource]
   );
+  const { stamp } = useVideoPageSource({
+    videoNoteId,
+    videoTitle: title || videoNote?.description || "",
+    metaInfo: videoNote?.metaInfo,
+    controller: videoController,
+    getVideoElement: () => videoElementRef.current,
+    selectNote: id => notesRef.current?.selectNote(id),
+    onMetaInfoChange: metaInfo => setVideoNote(note => (note ? { ...note, metaInfo } : note)),
+  });
 
   // 挂载字幕：转录生成 WebVTT，挂为 <track>
   const subtitleVtt = useMemo(() => {
@@ -440,6 +455,9 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
             ref={notesRef}
             videoNoteId={videoNoteId}
             videoController={videoController}
+            stamp={stamp}
+            videoTitle={displayTitle}
+            noteItemId={params.videoNoteItemId}
             onMarkersChange={setNoteMarkers}
           />
         </div>

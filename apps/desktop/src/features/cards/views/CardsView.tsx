@@ -33,6 +33,7 @@ import { PdfExportModal } from "@/components/PdfExportModal";
 import { getScopedCard, openCardInNewWindow } from "@/commands/card";
 import { getContentLength } from "@/utils";
 import { Button, ConfirmDialog, Loading, Menu, toast } from "@tau/ui";
+import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 import {
   cardDetailKey,
   filterCards,
@@ -91,6 +92,9 @@ export function CardsView() {
   const previewRef = useRef<HTMLDivElement>(null);
   const [creating, setCreating] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<ICard | null>(null);
+  const videoDelete = useVideoDeleteImpact(
+    pendingDelete ? { kind: "content", id: pendingDelete.contentId } : null
+  );
   const [presenting, setPresenting] = useState<ICard | null>(null);
   const [exportingImage, setExportingImage] = useState<ContentSessionTarget | null>(null);
   const [exportingEpub, setExportingEpub] = useState<ICard | null>(null);
@@ -396,7 +400,13 @@ export function CardsView() {
           deleteBridge.current = null;
         }}
         title={t("action.delete")}
-        description={t("delete.description")}
+        description={
+          <>
+            {t("delete.description")}
+            {videoDelete.description}
+          </>
+        }
+        confirmDisabled={!videoDelete.ready}
         impact={t("delete.impact")}
         danger
         confirmText={t("delete.confirm")}

@@ -1,52 +1,46 @@
 import { videoSurfaceT } from "@/services/video-surface.binding";
 import { Editor, Path, Transforms } from "slate";
-import { VideoController } from "../../VideoController";
+import { ReactEditor } from "slate-react";
 import {
   setOrInsertNode,
-  defineElement,
   defineExtension,
   type EditorCommand,
   type EditorHotkey,
-  type ElementRenderProps,
 } from "@tau/editor";
-import { ReactEditor } from "slate-react";
-import VideoScreenshot from "./components/VideoScreenshot";
-import { formatTimestamp } from "../VideoTimestamp";
-import type { FormattedText } from "@tau/editor";
-import { videoScreenshotElementDefinition } from "@/editor-extensions/element-definitions";
+import type { VideoController } from "../../VideoController";
 import {
   ensureVideoNoteSelection,
   reportVideoNoteInsertionError,
   VideoFrameUnavailable,
 } from "../insertion";
+import type { VideoRefStamp, VideoScreenshotElement } from "@/editor-extensions/video-ref/types";
 
-export interface VideoScreenshotElement {
-  type: "video-screenshot";
-  url: string;
-  time: number;
-  caption: string;
-  children: FormattedText[];
-}
+export type { VideoScreenshotElement } from "@/editor-extensions/video-ref/types";
 
-const createScreenshotElement = async (videoController: VideoController) => {
+const createScreenshotElement = async (
+  videoController: VideoController,
+  stamp: VideoRefStamp
+): Promise<VideoScreenshotElement | null> => {
   const imageUrl = await videoController.captureVideoFrame();
   if (!imageUrl) return null;
-
-  const time = videoController.getCurrentTime();
-  const timestamp = formatTimestamp(time);
 
   return {
     type: "video-screenshot",
     url: imageUrl,
-    time,
-    caption: `视频截图 - ${timestamp}`,
+    time: videoController.getCurrentTime(),
+    caption: "",
+    ...stamp,
     children: [{ type: "formatted", text: "" }],
   };
 };
 
 /** 在光标处插入当前帧截图（无选区时落到文末）；快捷键与工具栏按钮共用 */
-export const insertVideoScreenshot = async (editor: Editor, videoController: VideoController) => {
-  const screenshotNode = await createScreenshotElement(videoController);
+export const insertVideoScreenshot = async (
+  editor: Editor,
+  videoController: VideoController,
+  stamp: VideoRefStamp = {}
+) => {
+  const screenshotNode = await createScreenshotElement(videoController, stamp);
   if (!screenshotNode) throw new VideoFrameUnavailable();
   ensureVideoNoteSelection(editor);
 
@@ -62,8 +56,11 @@ export const insertVideoScreenshot = async (editor: Editor, videoController: Vid
   );
 };
 
-/** 截图与播放控制命令（原三个散装热键） */
-const videoControlCommands = (videoController: VideoController): EditorCommand[] => [
+/** 截图与播放控制命令 */
+const videoControlCommands = (
+  videoController: VideoController,
+  stamp: () => VideoRefStamp
+): EditorCommand[] => [
   {
     id: "host.video-note.screenshot",
     get title() {
@@ -71,7 +68,7 @@ const videoControlCommands = (videoController: VideoController): EditorCommand[]
     },
     run: async editor => {
       try {
-        await insertVideoScreenshot(editor, videoController);
+        await insertVideoScreenshot(editor, videoController, stamp());
       } catch (error) {
         reportVideoNoteInsertionError(error);
       }
@@ -97,24 +94,14 @@ const videoControlCommands = (videoController: VideoController): EditorCommand[]
   },
 ];
 
-export const createVideoScreenshotExtension = (videoController: VideoController) =>
+/** 视频页专属：截帧与播放控制（渲染与定位由正文 kit 的 video-ref 扩展负责） */
+export const createVideoScreenshotExtension = (
+  videoController: VideoController,
+  stamp: () => VideoRefStamp = () => ({})
+) =>
   defineExtension({
-    id: "host.video-screenshot",
-    elements: [
-      defineElement({
-        ...videoScreenshotElementDefinition,
-        render: ({ attributes, element, children }: ElementRenderProps<VideoScreenshotElement>) => (
-          <VideoScreenshot
-            attributes={attributes}
-            element={element}
-            children={children}
-            onSeek={videoController.seekTo}
-          />
-        ),
-        drag: true,
-      }),
-    ],
-    commands: videoControlCommands(videoController),
+    id: "host.video-note.screenshot-insert",
+    commands: videoControlCommands(videoController, stamp),
     hotkeys: [
       { key: "mod+shift+s", command: "host.video-note.screenshot" },
       { key: "mod+shift+l", command: "host.video-note.play" },

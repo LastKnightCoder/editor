@@ -8,8 +8,21 @@ import { openMaterialTarget } from "@/services/open-material";
 import { openPage } from "@/services/page-navigation";
 import type { ContextOpenTarget } from "@/types/entity-context";
 import { serializeEntityLocation } from "@/entity/locate";
+import { getVideoSourceReference } from "@/commands/video-source";
+import { openVideoPage } from "@/editor-extensions/video-ref/openVideoPage";
 
 export async function openContextTarget(target: ContextOpenTarget): Promise<void> {
+  if (
+    (target.page === "project-detail" || target.page === "whiteboard-detail") &&
+    target.videoNoteId !== undefined
+  ) {
+    return openVideoPage(
+      await getVideoSourceReference(target.videoNoteId),
+      undefined,
+      undefined,
+      target.videoNoteItemId
+    );
+  }
   switch (target.page) {
     case "entity":
       return target.at || target.compose
@@ -25,7 +38,22 @@ export async function openContextTarget(target: ContextOpenTarget): Promise<void
     case "review":
       return openPage("review", { deckId: target.deckId });
     case "whiteboard-detail":
-      return openPage("whiteboard-detail", { id: target.id, page: target.pageId });
+      return openPage("whiteboard-detail", {
+        id: target.id,
+        ...(target.pageId !== undefined ? { page: target.pageId } : {}),
+        ...(target.videoElementId ? { videoElementId: target.videoElementId } : {}),
+        ...(target.videoNoteItemId !== undefined
+          ? { videoNoteItemId: target.videoNoteItemId }
+          : {}),
+      });
+    case "project-detail":
+      return openPage("project-detail", {
+        id: target.id,
+        itemId: target.itemId,
+        ...(target.videoNoteItemId !== undefined
+          ? { videoNoteItemId: target.videoNoteItemId }
+          : {}),
+      });
     case "diary":
       return openPage("diary", {
         date: target.date,

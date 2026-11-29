@@ -25,6 +25,7 @@
   "kind.web-clip": "Parsed document",
   "kind.flashcard": "Flashcard",
   "kind.vl-project": "Notebook",
+  "kind.video-note-item": "Video note",
   "kind.todo": "Todo",
   "kind.notebook": "Notebook"
 }

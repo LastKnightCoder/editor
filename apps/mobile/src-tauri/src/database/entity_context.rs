@@ -40,6 +40,7 @@ const KIND_LABEL: &[(&str, &str)] = &[
     ("web-clip", "解析文档"),
     ("flashcard", "闪卡"),
     ("vl-project", "Notebook"),
+    ("video-note-item", "视频笔记"),
 ];
 
 fn kind_label(kind: &str) -> String {
@@ -820,7 +821,13 @@ fn parse_lineage_node(kind: &str, id: &str) -> Option<(String, String)> {
     }
     if matches!(
         kind,
-        "excerpt" | "pdf-annotation" | "web-clip" | "vl-note" | "flashcard" | "vl-project"
+        "excerpt"
+            | "pdf-annotation"
+            | "web-clip"
+            | "vl-note"
+            | "flashcard"
+            | "vl-project"
+            | "video-note-item"
     ) {
         return Some((kind.to_string(), numeric.to_string()));
     }
@@ -1066,6 +1073,29 @@ fn resolve_lineage_node(conn: &Connection, kind: &str, node_id: &str) -> Option<
                 meta: format!("Notebook · {}", row.1),
             })
         }
+        "video-note-item" => {
+            let row = conn
+                .query_row(
+                    "SELECT n.title, (SELECT i.title FROM project_item i
+                       WHERE i.project_item_type = 'video-note' AND i.ref_id = n.video_note_id
+                       ORDER BY i.id LIMIT 1)
+                     FROM video_note_item n WHERE n.id = ?1",
+                    params![numeric],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                )
+                .ok()?;
+            Some(ResolvedNode {
+                title: if row.0.trim().is_empty() {
+                    "未命名笔记".to_string()
+                } else {
+                    row.0
+                },
+                meta: match row.1.filter(|title| !title.trim().is_empty()) {
+                    Some(video) => format!("视频笔记 · {video}"),
+                    None => "视频笔记".to_string(),
+                },
+            })
+        }
         "flashcard" => {
             let row = conn
                 .query_row(
@@ -1249,6 +1279,43 @@ fn notebook_projections_of(conn: &Connection, content_ids: &[i64]) -> Vec<Contex
         .collect()
 }
 
+/** 与我共用正文的视频笔记（视频笔记「添加为卡片 / 文章 / 项目文档」是投影） */
+fn video_note_projections_of(
+    conn: &Connection,
+    content_ids: &[i64],
+) -> Vec<ContextLineageItemData> {
+    if content_ids.is_empty() {
+        return vec![];
+    }
+    let marks = vec!["?"; content_ids.len()].join(",");
+    let sql = format!(
+        "SELECT id, create_time FROM video_note_item WHERE content_id IN ({marks})
+         ORDER BY create_time DESC LIMIT {CONTEXT_LIMIT}"
+    );
+    let Ok(rows) = conn.prepare(&sql).and_then(|mut stmt| {
+        stmt.query_map(params_from_iter(content_ids.iter().copied()), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })
+        .map(|rows| rows.filter_map(Result::ok).collect::<Vec<_>>())
+    }) else {
+        return vec![];
+    };
+    rows.into_iter()
+        .filter_map(|(id, create_time)| {
+            let resolved = resolve_lineage_node(conn, "video-note-item", &id.to_string())?;
+            Some(to_lineage_item(
+                LineageEdgeRow {
+                    kind: "video-note-item".to_string(),
+                    node_id: id.to_string(),
+                    relation: "derived".to_string(),
+                    create_time,
+                },
+                Some(resolved),
+            ))
+        })
+        .collect()
+}
+
 /** 「被使用」分区（主库部分）：待办与 Notebook 资源；白板部分依赖索引库 whiteboard_refs，移动端不做 */
 fn usages_of(conn: &Connection, content_ids: &[i64]) -> Vec<ContextUsageData> {
     let mut usages = Vec::new();
@@ -1410,7 +1477,8 @@ pub fn entity_context_get(
     let plugin_links = plugin_links_of(&conn, &identities);
     let sources = sources_of(&conn, &identities);
     let derived = derived_of(&conn, &identities, &content_ids);
-    let notebook_projections = notebook_projections_of(&conn, &content_ids);
+    let mut notebook_projections = notebook_projections_of(&conn, &content_ids);
+    notebook_projections.extend(video_note_projections_of(&conn, &content_ids));
     let usages = usages_of(&conn, &content_ids);
     let ai_meta = ai_meta_summary_of(&conn, &content_ids);
     let inline_sources = inline_link_sources(&conn, &content_ids);

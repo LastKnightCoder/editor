@@ -38,6 +38,10 @@ Ctrl/⌘+F 由 `GlobalFindBar` 接收。独立查找界面通过 `useFindOwner` 
 
 `features/content-dock` 在右栏打开卡片、文章、项目文档与日记，入口为 `openContentInDock(ref, { at })`（对话里的内容引用、插件 `placement: "dock"`）；独立窗口改为打开页面。视图声明 `stackable`，读写复用 `editor-window/documentDrivers.ts` 的 DocumentDriver（日记驱动只供右栏），与正文页共用同一个正文会话。被盖住即卸载，回到栈顶按参数重建；「在页面中打开」放下这一项并交给 `openEntity`。
 
+### 视频视图
+
+`features/video-note-share` 的 `video` 视图预览正文里的视频引用（时间戳、截图来源行）。节点渲染在正文 kit 的 `editor-extensions/video-ref`，定位经 `locator.ts`：页面上已登记的同源播放器（项目视频页、白板视频笔记面板、右栏预览）可见时就地跳转并保持播放状态，否则压入右栏，非 stackable，同一视图再开只换参数。来源状态由主进程 `video-source:status` 按本机数据判定（身份、本地文件、所在位置），不联网；远程视频未缓存时由用户选择下载或在线播放。「在视频页打开」进入视频所在的项目条目或白板，并在播放器登记时定位。独立窗口把来源、正文与定位目标转发给同库主窗口；旧库请求拒绝导航。
+
 ### 网页视图
 
 主窗口中的 HTTP(S) 链接通过 `openWebInDock` 进入辅助栏；独立窗口和非 HTTP(S) 地址使用系统打开器。支持直接系统打开的链接由壳层统一接管修饰键点击。

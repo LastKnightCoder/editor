@@ -16,8 +16,9 @@ import {
   X,
   Zap,
   BookText,
+  MoreHorizontal,
 } from "lucide-react";
-import { Button, ConfirmDialog, Tooltip, toast } from "@tau/ui";
+import { Button, ConfirmDialog, Menu, Tooltip, toast } from "@tau/ui";
 import { useMemoizedFn, useThrottleFn } from "ahooks";
 import { FadeScroll } from "@tau/ui";
 import classNames from "classnames";
@@ -51,6 +52,13 @@ import VideoNoteChatPanel from "./VideoNoteChatPanel";
 import { TranscriptionOptionsDialog } from "./TranscriptionOptionsDialog";
 import { useVideoNoteTranscription } from "./useVideoNoteTranscription";
 import VideoNoteEpubExportModal from "./VideoNoteEpubExportModal";
+import { useVideoPageSource } from "@/features/video-note-share/useVideoPageSource";
+import { useShareMenu } from "@/features/video-note-share/components/ShareMenuItems";
+import {
+  sharedHoldersText,
+  useNoteSharing,
+  useVideoNoteItemUpdates,
+} from "@/features/video-note-share/useNoteSharing";
 
 function EbookExportTooltip({ children }: { children: ReactElement }) {
   const { t } = useEbookI18n();
@@ -77,6 +85,7 @@ const getNotePreview = (content: Descendant[] | undefined): string => {
 };
 
 interface VideoNotePanelProps {
+  initialNoteItemId?: number;
   videoNoteId: number;
   externalVideoElement?: HTMLVideoElement | null;
   videoTitle?: string;
@@ -87,6 +96,7 @@ interface VideoNotePanelProps {
 }
 
 const VideoNotePanel = ({
+  initialNoteItemId,
   videoNoteId,
   externalVideoElement,
   videoTitle,
@@ -106,7 +116,24 @@ const VideoNotePanel = ({
   } = useLLMConfig("videoEbookRewrite");
   const [videoNote, setVideoNote] = useState<IVideoNote | null>(null);
   const [noteItems, setNoteItems] = useState<VideoNoteItem[]>([]);
+  const titleDrafts = useRef(new Map<number, string>());
+  useVideoNoteItemUpdates(videoNoteId, updated =>
+    setNoteItems(items =>
+      items.map(item =>
+        item.id === updated.id
+          ? { ...updated, title: titleDrafts.current.get(item.id) ?? updated.title }
+          : item
+      )
+    )
+  );
   const [activeNoteItemId, setActiveNoteItemId] = useState<number | null>(null);
+  useEffect(() => {
+    if (initialNoteItemId !== undefined) {
+      setActiveNoteItemId(initialNoteItemId);
+      setNoteViewMode("edit");
+      setActiveTab("note");
+    }
+  }, [initialNoteItemId]);
   const [noteContentMap, setNoteContentMap] = useState<Record<number, Descendant[]>>({});
   const [loading, setLoading] = useState(true);
   const [editingSegmentIndex, setEditingSegmentIndex] = useState<number | null>(null);
@@ -209,12 +236,26 @@ const VideoNotePanel = ({
     );
   }, [uploadResource]);
 
+  const { stamp } = useVideoPageSource({
+    videoNoteId,
+    videoTitle: videoTitle || videoNote?.description || "",
+    metaInfo: videoNote?.metaInfo,
+    controller: videoController,
+    getVideoElement: () => videoElementRef.current,
+    selectNote: id => {
+      setActiveNoteItemId(id);
+      setNoteViewMode("edit");
+      setActiveTab("note");
+    },
+    onMetaInfoChange: metaInfo => setVideoNote(note => (note ? { ...note, metaInfo } : note)),
+  });
+
   const customExtensions = useMemo(() => {
     return [
-      createVideoTimestampExtension(videoController),
-      createVideoScreenshotExtension(videoController),
+      createVideoTimestampExtension(videoController, stamp),
+      createVideoScreenshotExtension(videoController, stamp),
     ];
-  }, [videoController]);
+  }, [videoController, stamp]);
 
   useEffect(() => {
     const loadData = async () => {
@@ -230,7 +271,9 @@ const VideoNotePanel = ({
         const items = await getVideoNoteItemsByVideoNoteId(videoNoteId);
         setNoteItems(items);
         const firstItemId = items[0]?.id ?? null;
-        setActiveNoteItemId(firstItemId);
+        setActiveNoteItemId(current =>
+          items.some(item => item.id === current) ? current : firstItemId
+        );
 
         const nextContentMap: Record<number, Descendant[]> = {};
         for (const item of items) {
@@ -315,22 +358,53 @@ const VideoNotePanel = ({
         id: itemId,
         title,
       });
-      setNoteItems(prev => prev.map(item => (item.id === itemId ? updated : item)));
+      if (titleDrafts.current.get(itemId)?.trim() === title) titleDrafts.current.delete(itemId);
+      setNoteItems(prev =>
+        prev.map(item =>
+          item.id === itemId
+            ? { ...updated, title: titleDrafts.current.get(itemId) ?? updated.title }
+            : item
+        )
+      );
     } catch (error) {
       console.error("Failed to update note title:", error);
+      toast.error(legacyVideoT("error.save"));
+      throw error;
     }
   });
 
   const handleChangeNoteTitle = useMemoizedFn((itemId: number, title: string) => {
+    titleDrafts.current.set(itemId, title);
     setNoteItems(prev => prev.map(item => (item.id === itemId ? { ...item, title } : item)));
   });
 
   const handleBlurNoteTitle = useMemoizedFn((itemId: number, title: string) => {
-    handleUpdateNoteTitle(itemId, title.trim());
+    void handleUpdateNoteTitle(itemId, title.trim()).catch(() => undefined);
   });
 
   // 受控确认弹窗的待确认项（替代 antd modal.confirm）
   const [pendingDeleteNoteId, setPendingDeleteNoteId] = useState<number | null>(null);
+
+  const share = useShareMenu(
+    activeNoteItem
+      ? { contentId: activeNoteItem.contentId, title: activeNoteItem.title || "" }
+      : null,
+    {
+      videoTitle: videoTitle || videoNote?.description || "",
+      onTitleChange: async title => {
+        if (!activeNoteItem) return;
+        handleChangeNoteTitle(activeNoteItem.id, title);
+        await handleUpdateNoteTitle(activeNoteItem.id, title);
+      },
+    }
+  );
+  const pendingDeleteItem = noteItems.find(item => item.id === pendingDeleteNoteId);
+  const {
+    data: pendingSharing,
+    isFetching: checkingSharing,
+    isError: sharingFailed,
+  } = useNoteSharing(pendingDeleteItem?.contentId);
+  const sharedDelete = pendingDeleteItem ? sharedHoldersText(pendingSharing) : null;
 
   const handleDeleteNote = useMemoizedFn((itemId: number) => {
     setPendingDeleteNoteId(itemId);
@@ -818,13 +892,31 @@ const VideoNotePanel = ({
                       }
                     }}
                   />
-                  <button
-                    type="button"
-                    className="rounded-lg px-2 py-1 text-xs text-red-500 transition-colors hover:bg-red-50 dark:hover:bg-red-900/20"
-                    onClick={() => handleDeleteNote(activeNoteItem.id)}
+                  <Menu
+                    align="end"
+                    className="w-[300px]"
+                    trigger={
+                      <button
+                        type="button"
+                        title={t("note.actions")}
+                        aria-label={t("note.actions")}
+                        className="text-ink-2 hover:bg-hover hover:text-ink-1 rounded-tau-sm grid size-[30px] cursor-pointer place-items-center transition-colors"
+                      >
+                        <MoreHorizontal size={16} strokeWidth={1.75} />
+                      </button>
+                    }
                   >
-                    {t("note.delete")}
-                  </button>
+                    {share.items}
+                    <Menu.Separator />
+                    <Menu.Item
+                      danger
+                      icon={<Trash2 className="size-4" strokeWidth={1.75} />}
+                      onSelect={() => handleDeleteNote(activeNoteItem.id)}
+                    >
+                      {t("note.delete")}
+                    </Menu.Item>
+                  </Menu>
+                  {share.dialogs}
                 </div>
                 <FadeScroll className="min-h-0 flex-1 pr-3.5 pb-2 pl-5">
                   <Editor
@@ -925,20 +1017,6 @@ const VideoNotePanel = ({
                             >
                               {formatDate(item.updateTime, true, locale)}
                             </span>
-                            <button
-                              type="button"
-                              className={classNames(
-                                "flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-400 opacity-0 transition-all group-hover:opacity-100",
-                                "hover:text-red-500"
-                              )}
-                              onClick={event => {
-                                event.stopPropagation();
-                                handleDeleteNote(item.id);
-                              }}
-                              title={t("note.delete")}
-                            >
-                              <Trash2 size={14} />
-                            </button>
                           </div>
                           {preview && (
                             <p
@@ -1124,8 +1202,11 @@ const VideoNotePanel = ({
         onOpenChange={v => !v && setPendingDeleteNoteId(null)}
         danger
         title={t("note.deleteTitle")}
-        description={t("note.deleteConfirm")}
-        confirmText={t("note.delete")}
+        description={sharedDelete ?? t("note.deleteConfirm")}
+        confirmText={sharedDelete ? t("note.removeFromVideo") : t("note.delete")}
+        confirmDisabled={
+          !!pendingDeleteItem && (checkingSharing || sharingFailed || !pendingSharing)
+        }
         onConfirm={confirmDeleteNote}
       />
       {optionsRequest && (
