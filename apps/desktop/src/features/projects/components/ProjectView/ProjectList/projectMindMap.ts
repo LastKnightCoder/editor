@@ -1,17 +1,18 @@
 import { Descendant } from "slate";
 import { MindMapNodeData } from "@/components/MindMap/types";
-import { Project, ProjectItem } from "@/types";
+import { Project, ProjectTreeItem } from "@/types";
 import { ProjectTreeData, ProjectTreeNode } from "@/utils/projectTree";
 
 export interface ProjectMindMapNodeMeta extends Record<string, unknown> {
   nodeKind: "project" | "project-item";
   nodeId?: string;
+  mountKey?: string;
   projectId: number;
   projectItemId?: number;
   parentId?: number;
   isRoot?: boolean;
   title: string;
-  projectItem?: ProjectItem;
+  projectItem?: ProjectTreeItem;
   path: number[];
   parentChildren: number[];
 }
@@ -57,6 +58,7 @@ const buildItemMindMapNode = (
     meta: {
       nodeKind: "project-item",
       nodeId: treeNode.nodeId,
+      mountKey: treeNode.mountKey,
       projectId: project.id,
       projectItemId: treeNode.item.id,
       parentId: treeNode.parentId,

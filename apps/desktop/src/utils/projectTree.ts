@@ -1,6 +1,6 @@
 import { getProjectItemsByIds } from "@/commands";
 import { EDragPosition, IDragItem } from "@/hooks/useDragAndDrop";
-import { Project, ProjectItem } from "@/types";
+import { Project, ProjectItem, ProjectTreeItem } from "@/types";
 import {
   canMoveTreeItem,
   getAdjustedTreeInsertIndex,
@@ -9,8 +9,9 @@ import {
 } from "@/utils/mindMapTreeUtils";
 
 export interface ProjectTreeNode {
+  mountKey: string;
   nodeId: string;
-  item: ProjectItem;
+  item: ProjectTreeItem;
   parentId: number;
   parentNodeId?: string;
   isRoot: boolean;
@@ -21,7 +22,7 @@ export interface ProjectTreeNode {
 
 export interface ProjectTreeData {
   nodes: ProjectTreeNode[];
-  itemMap: Map<number, ProjectItem>;
+  itemMap: Map<number, ProjectTreeItem>;
   nodeMap: Map<string, ProjectTreeNode>;
   itemNodeMap: Map<number, ProjectTreeNode[]>;
 }
@@ -56,7 +57,7 @@ export const loadProjectItemMap = async (rootIds: number[]): Promise<Map<number,
 
 export const buildProjectTreeData = (
   project: Project,
-  itemMap: Map<number, ProjectItem>
+  itemMap: Map<number, ProjectTreeItem>
 ): ProjectTreeData => {
   const nodeMap = new Map<string, ProjectTreeNode>();
   const itemNodeMap = new Map<number, ProjectTreeNode[]>();
@@ -77,6 +78,7 @@ export const buildProjectTreeData = (
     nextAncestors.add(itemId);
     const nodeId = getProjectTreeNodeId(item.id, path);
     const node: ProjectTreeNode = {
+      mountKey: [...ancestors, item.id].join("/"),
       nodeId,
       item,
       parentId,

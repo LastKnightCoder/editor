@@ -144,5 +144,7 @@
   "review.close": "关闭",
   "review.reference": "引用到这里",
   "review.write": "去补写",
-  "review.irrelevant": "不相关"
+  "review.irrelevant": "不相关",
+  "tree.loadFailed": "目录加载失败",
+  "tree.retry": "重试"
 }

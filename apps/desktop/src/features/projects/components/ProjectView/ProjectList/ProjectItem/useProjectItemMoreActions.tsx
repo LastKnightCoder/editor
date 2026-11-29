@@ -1,8 +1,7 @@
 import { useProjectsI18n } from "@/features/projects/i18n";
 import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
-import { ReactNode, useMemo, useState } from "react";
+import { ReactNode, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@tau/ui";
-import { usePluginMenuEntries, type MenuEntryList } from "../../shared/menuEntries";
 import { produce } from "immer";
 
 import { ContentDocumentImageExportModal } from "@/components/ContentExportModal/ContentDocumentImageExportModal";
@@ -11,7 +10,6 @@ import EpubExportModal from "@/components/EpubExportModal";
 import PresentationMode from "@/components/PresentationMode";
 import { PdfExportModal } from "@/components/PdfExportModal";
 import useFlashcardCreation from "@/features/flashcards/hooks/useFlashcardCreation";
-import { useFeatureEnabled } from "@/app/featureQueries";
 import useProjectWebLinkMeta from "@/hooks/useProjectWebLinkMeta";
 import useSettingStore from "@/stores/useSettingStore";
 import { usePage } from "@/page/PageProvider";
@@ -21,6 +19,7 @@ import {
   removeChildProjectItem,
   removeRootProjectItem,
   updateProjectItem,
+  updateProjectItemMetadata,
   updateWebLink,
 } from "@/commands";
 import { useWhiteboardMutations } from "@/features/whiteboards/queries";
@@ -29,20 +28,31 @@ import {
   copyWechatHtmlToClipboard,
   defaultProjectItemEventBus,
 } from "@/utils";
-import { EProjectItemType, ProjectItem } from "@/types";
+import { EProjectItemType, ProjectItem, type PdfExportOptions } from "@/types";
 import { useMemoizedFn } from "ahooks";
-import useContentShared from "@/hooks/useContentShared";
-import { getProjectItemMoreMenuItems, projectItemActionTarget } from "./projectItemMoreMenuItems";
 import { toast } from "@tau/ui";
 import { useProjectContext } from "../../ProjectContext";
 import { exportContentAsWord, exportContentAsMarkdown } from "@/services/content-transfer";
+import { useProjectItemDialog } from "./ProjectItemDialog";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+import { bindDatabaseCommands, getDatabaseConnection } from "@/services/command-context";
 
-interface UseProjectItemMoreActionsOptions {
+const actionCommands = {
+  getProjectItemById,
+  removeChildProjectItem,
+  removeRootProjectItem,
+  updateProjectItem,
+  updateProjectItemMetadata,
+  updateWebLink,
+};
+
+export interface UseProjectItemMoreActionsOptions {
   projectId: number;
   projectItem?: ProjectItem;
   parentProjectItemId: number;
   isRoot?: boolean;
   activeItemId?: number;
+  scopeId?: string;
   onProjectItemChange?: (projectItem: ProjectItem) => void;
   refreshProject?: () => void;
   reloadTree?: (options?: { silent?: boolean }) => void | Promise<void>;
@@ -56,8 +66,8 @@ interface UseProjectItemMoreActionsOptions {
 export const useProjectItemMoreActions = (
   options: UseProjectItemMoreActionsOptions
 ): {
-  moreMenuItems: MenuEntryList;
-  handleMoreMenuClick: (key: string) => void;
+  canRetarget: boolean;
+  handleMoreMenuClick: (key: string) => Promise<void>;
   moreActionModals: ReactNode;
 } => {
   const {
@@ -66,6 +76,7 @@ export const useProjectItemMoreActions = (
     parentProjectItemId,
     isRoot = false,
     activeItemId,
+    scopeId,
     onProjectItemChange,
     refreshProject,
     reloadTree,
@@ -74,11 +85,28 @@ export const useProjectItemMoreActions = (
   } = options;
   const { t } = useProjectsI18n();
   const { requestDocumentAction } = useProjectContext();
+  const databaseName = useSettingStore(state => state.setting.database.active);
+  const { commands, connectionId } = useDatabaseCommands(actionCommands, databaseName);
+  const currentScope = () =>
+    useSettingStore.getState().setting.database.active.replace(/\.db$/, "") ===
+      databaseName.replace(/\.db$/, "") &&
+    (!connectionId || getDatabaseConnection(databaseName)?.connectionId === connectionId);
 
-  const [exportModalOpen, setExportModalOpen] = useState(false);
-  const [epubExportModalOpen, setEpubExportModalOpen] = useState(false);
-  const [pdfExportModalOpen, setPdfExportModalOpen] = useState(false);
-  const [editTitleModalOpen, setEditTitleModalOpen] = useState(false);
+  const imageDialog = useProjectItemDialog();
+  const epubDialog = useProjectItemDialog();
+  const pdfDialog = useProjectItemDialog();
+  const editDialog = useProjectItemDialog();
+  const removeDialog = useProjectItemDialog();
+  const { open: exportModalOpen, setOpen: setExportModalOpen } = imageDialog;
+  const { open: epubExportModalOpen, setOpen: setEpubExportModalOpen } = epubDialog;
+  const { open: pdfExportModalOpen, setOpen: setPdfExportModalOpen } = pdfDialog;
+  const { open: editTitleModalOpen, setOpen: setEditTitleModalOpen } = editDialog;
+  const { open: removeConfirmOpen, setOpen: setRemoveConfirmOpen } = removeDialog;
+  const videoDelete = useVideoDeleteImpact(
+    removeConfirmOpen && projectItem ? { kind: "project-item", id: projectItem.id } : null
+  );
+  const formScope = `${databaseName.replace(/\.db$/, "")}:${scopeId ?? `${projectId}:${parentProjectItemId}:${isRoot}:${projectItem?.id ?? 0}`}`;
+  const pdfOptions = useRef(new Map<string, PdfExportOptions>());
   const [isPresentation, setIsPresentation] = useState(false);
 
   const { navigator } = usePage();
@@ -91,19 +119,11 @@ export const useProjectItemMoreActions = (
     linkId: webLinkId,
   } = useProjectWebLinkMeta(projectItem);
 
-  const shared = useContentShared(projectItem?.contentId);
-  const flashcardsEnabled = useFeatureEnabled("review");
-  const builtinMenuItems: MenuEntryList = useMemo(
-    () => getProjectItemMoreMenuItems(t, projectItem, shared, flashcardsEnabled),
-    [projectItem?.projectItemType, projectItem?.refType, shared, flashcardsEnabled, t]
-  );
-  const pluginEntries = usePluginMenuEntries(projectItemActionTarget(projectItem));
-  const moreMenuItems = pluginEntries.insert(builtinMenuItems);
-
-  const publishProjectItemUpdate = useMemoizedFn((nextProjectItem: ProjectItem) => {
+  const publishProjectItemUpdate = (nextProjectItem: ProjectItem) => {
+    if (!currentScope()) return;
     onProjectItemChange?.(nextProjectItem);
     projectItemEventBus.publishProjectItemEvent("project-item:updated", nextProjectItem);
-  });
+  };
 
   const flashcard = useFlashcardCreation({
     getContent: () => projectItem?.content || [],
@@ -114,10 +134,6 @@ export const useProjectItemMoreActions = (
     }),
   });
 
-  const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
-  const videoDelete = useVideoDeleteImpact(
-    removeConfirmOpen && projectItem ? { kind: "project-item", id: projectItem.id } : null
-  );
   const handleRemoveProjectItem = useMemoizedFn(() => {
     if (!projectItem) return;
     setRemoveConfirmOpen(true);
@@ -127,10 +143,10 @@ export const useProjectItemMoreActions = (
     {
       {
         if (isRoot) {
-          await removeRootProjectItem(projectId, projectItem.id);
+          await commands.removeRootProjectItem(projectId, projectItem.id);
           refreshProject?.();
         } else if (parentProjectItemId) {
-          const [parentProjectItem] = await removeChildProjectItem(
+          const [parentProjectItem] = await commands.removeChildProjectItem(
             projectId,
             parentProjectItemId,
             projectItem.id
@@ -165,18 +181,20 @@ export const useProjectItemMoreActions = (
     let nextTitle = textContent;
     if (projectItem.projectItemType === EProjectItemType.WebView) {
       if (webLinkId) {
-        updateWebLink({
-          id: webLinkId,
-          title: textContent,
-        }).catch(err => console.error("更新网页标题失败:", err));
+        commands
+          .updateWebLink({
+            id: webLinkId,
+            title: textContent,
+          })
+          .catch(err => console.error("更新网页标题失败:", err));
       } else if (displayWebviewUrl) {
         nextTitle = `${textContent} [${displayWebviewUrl}]`;
       }
     }
 
     if (nextTitle !== projectItem.title) {
-      const updatedProjectItem = await updateProjectItem({
-        ...projectItem,
+      const updatedProjectItem = await commands.updateProjectItemMetadata({
+        id: projectItem.id,
         title: nextTitle,
       });
       if (updatedProjectItem) {
@@ -193,23 +211,24 @@ export const useProjectItemMoreActions = (
   const handleMoreMenuClick = useMemoizedFn(async (key: string) => {
     if (!projectItem) return;
 
-    if (pluginEntries.select(key)) return;
-
     if (key === "immersive-mode" || key === "collaboration") {
       requestDocumentAction?.({
         itemId: projectItem.id,
         type: key === "immersive-mode" ? "immersive" : "collaboration",
       });
     } else if (key === "to-card") {
-      const freshProjectItem = await getProjectItemById(projectItem.id);
+      const freshProjectItem = await commands.getProjectItemById(projectItem.id);
       if (!freshProjectItem) return;
       const { createCardFromProjectItem } = await import("@/commands");
-      const createdCard = await createCardFromProjectItem(freshProjectItem.id);
+      const createdCard = await bindDatabaseCommands(
+        { createCardFromProjectItem },
+        { databaseName, connectionId }
+      ).createCardFromProjectItem(freshProjectItem.id);
       const nextProjectItem = produce(freshProjectItem, draft => {
         draft.refId = createdCard.id;
         draft.refType = "card";
       });
-      const updatedProjectItem = await updateProjectItem(nextProjectItem);
+      const updatedProjectItem = await commands.updateProjectItem(nextProjectItem);
       if (!updatedProjectItem) return;
       publishProjectItemUpdate(updatedProjectItem);
       const { defaultCardEventBus } = await import("@/utils");
@@ -224,7 +243,10 @@ export const useProjectItemMoreActions = (
       }
       if (projectItem.refType === "white-board") return;
       try {
-        const createdWhiteboard = await whiteboardMutations.create({
+        const createdWhiteboard = await bindDatabaseCommands(whiteboardMutations, {
+          databaseName,
+          connectionId,
+        }).create({
           title: projectItem.title,
           description: projectItem.title,
           tags: [],
@@ -233,7 +255,7 @@ export const useProjectItemMoreActions = (
           draft.refId = createdWhiteboard.id;
           draft.refType = "white-board";
         });
-        const updatedProjectItem = await updateProjectItem(nextProjectItem);
+        const updatedProjectItem = await commands.updateProjectItem(nextProjectItem);
         if (!updatedProjectItem) return;
         publishProjectItemUpdate(updatedProjectItem);
         toast.success(t("board.created"));
@@ -270,7 +292,6 @@ export const useProjectItemMoreActions = (
       if (projectItem.projectItemType !== EProjectItemType.Document) return;
       setIsPresentation(true);
     } else if (key === "open-in-new-window") {
-      const databaseName = useSettingStore.getState().setting.database.active;
       openProjectItemInNewWindow(databaseName, projectItem.id);
     } else if (key === "open-in-new-tab") {
       if (projectItem.projectItemType === EProjectItemType.WebView) {
@@ -292,6 +313,7 @@ export const useProjectItemMoreActions = (
   const moreActionModals = (
     <>
       <ConfirmDialog
+        onAfterClose={removeDialog.afterClose}
         open={removeConfirmOpen}
         onOpenChange={setRemoveConfirmOpen}
         title={t("delete.nodeTitle")}
@@ -310,6 +332,7 @@ export const useProjectItemMoreActions = (
         }}
       />
       <EditTitleModal
+        onAfterClose={editDialog.afterClose}
         open={editTitleModalOpen}
         onCancel={() => setEditTitleModalOpen(false)}
         onConfirm={handleEditTitleConfirm}
@@ -335,6 +358,8 @@ export const useProjectItemMoreActions = (
         )}
 
       <ContentDocumentImageExportModal
+        key={`image:${formScope}`}
+        onAfterClose={imageDialog.afterClose}
         open={exportModalOpen}
         onClose={() => setExportModalOpen(false)}
         source={
@@ -347,6 +372,7 @@ export const useProjectItemMoreActions = (
         title={projectItem?.title || "项目文档"}
       />
       <EpubExportModal
+        onAfterClose={epubDialog.afterClose}
         contentId={projectItem?.contentId}
         open={epubExportModalOpen}
         onClose={() => setEpubExportModalOpen(false)}
@@ -354,6 +380,10 @@ export const useProjectItemMoreActions = (
         title={projectItem?.title || "项目文档"}
       />
       <PdfExportModal
+        key={`pdf:${formScope}`}
+        initialOptions={pdfOptions.current.get(formScope)}
+        onOptionsChange={options => pdfOptions.current.set(formScope, options)}
+        onAfterClose={pdfDialog.afterClose}
         contentId={projectItem?.contentId}
         visible={pdfExportModalOpen}
         onClose={() => setPdfExportModalOpen(false)}
@@ -364,7 +394,11 @@ export const useProjectItemMoreActions = (
   );
 
   return {
-    moreMenuItems,
+    canRetarget:
+      !isPresentation &&
+      ![imageDialog, epubDialog, pdfDialog, editDialog, removeDialog].some(
+        dialog => dialog.retained
+      ),
     handleMoreMenuClick,
     moreActionModals,
   };

@@ -3,7 +3,7 @@ import { useProjectsI18n } from "@/features/projects/i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useMemo, useState } from "react";
 import { Descendant, Range, Transforms } from "slate";
 import { ReactEditor } from "slate-react";
-import { useCreation, useMemoizedFn, useRafInterval, useUnmount } from "ahooks";
+import { useCreation, useMemoizedFn, useRafInterval } from "ahooks";
 import { cn, IconButton, Popover, useEdgeFade } from "@tau/ui";
 import { useProjectContext } from "../ProjectContext";
 import useEdit from "./useEdit";
@@ -91,7 +91,10 @@ const EditProjectItem = (props: { projectItemId: number }) => {
   const titleRef = useRef<EditTextHandle>(null);
   const [immersiveMode, setImmersiveMode] = useState(false);
   const [editorRemountKey, setEditorRemountKey] = useState(0);
-  const projectItemEventBus = useCreation(() => defaultProjectItemEventBus.createEditor(), []);
+  const projectItemEventBus = useCreation(
+    () => defaultProjectItemEventBus.createEditor(),
+    [projectItemId]
+  );
 
   const borderClass = "border-line-1";
 
@@ -104,7 +107,7 @@ const EditProjectItem = (props: { projectItemId: number }) => {
     setProjectItem,
     onProjectItemUpdated,
     loadError,
-  } = useEdit(projectItemId, viewport.onLoadError);
+  } = useEdit(projectItemId, viewport.onLoadError, projectItemEventBus);
 
   const editorExtensions = useMemo(() => {
     return [createProjectCardListExtension(projectItemId)];
@@ -130,18 +133,8 @@ const EditProjectItem = (props: { projectItemId: number }) => {
   useComposeInsightSync(composeSession, composing, insights);
   useComposeWriting(composeSession, { active: composing, content: projectItem?.content });
   useRafInterval(async () => {
-    const updatedProjectItem = await saveProjectItem();
-    if (updatedProjectItem) {
-      projectItemEventBus.publishProjectItemEvent("project-item:updated", updatedProjectItem);
-    }
+    await saveProjectItem();
   }, 1000);
-
-  useUnmount(async () => {
-    const updatedProjectItem = await saveProjectItem();
-    if (updatedProjectItem) {
-      projectItemEventBus.publishProjectItemEvent("project-item:updated", updatedProjectItem);
-    }
-  });
 
   const onContentChange = useMemoizedFn((content: Descendant[]) => {
     onContentChangeFromEditProjectItem(content);
@@ -198,10 +191,7 @@ const EditProjectItem = (props: { projectItemId: number }) => {
   const onPressEnter = useMemoizedFn(async () => {
     titleRef.current?.blur();
     editorRef.current?.focus();
-    const updatedProjectItem = await saveProjectItem();
-    if (updatedProjectItem) {
-      projectItemEventBus.publishProjectItemEvent("project-item:updated", updatedProjectItem);
-    }
+    await saveProjectItem();
   });
 
   useEffect(() => {

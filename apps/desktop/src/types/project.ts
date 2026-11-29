@@ -33,6 +33,8 @@ export enum EProjectItemType {
 }
 
 export interface ProjectItem {
+  metadataUpdateTime?: number;
+  contentUpdateTime?: number;
   contracts?: ContentContractDictionary;
   id: number;
   createTime: number;
@@ -61,6 +63,17 @@ export type UpdateProjectItem = Omit<
   ProjectItem,
   "createTime" | "updateTime" | "content" | "count"
 >;
+
+export type ProjectTreeItem = Omit<
+  ProjectItem,
+  "content" | "count" | "contracts" | "metadataUpdateTime" | "contentUpdateTime"
+>;
+
+export interface ProjectItemMetadataPatch {
+  id: number;
+  title?: string;
+  tags?: string[];
+}
 
 export interface ProjectDocumentPosition {
   projectId: number;

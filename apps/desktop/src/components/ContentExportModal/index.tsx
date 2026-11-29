@@ -49,6 +49,7 @@ export interface ImageExportPreviewProps {
 interface ContentExportModalProps {
   open: boolean;
   onClose: () => void;
+  onAfterClose?: () => void;
   title?: string;
   renderPreview(props: ImageExportPreviewProps): ReactNode;
 }
@@ -120,6 +121,7 @@ const ContentExportModal = memo((props: ContentExportModalProps) => {
       onOpenChange={next => !next && onClose()}
       onAfterClose={() => {
         lastPreview.current = null;
+        props.onAfterClose?.();
       }}
       title={t("png.title")}
       // 标题与关闭钉在右侧设置栏内，预览区占满整个左侧高度

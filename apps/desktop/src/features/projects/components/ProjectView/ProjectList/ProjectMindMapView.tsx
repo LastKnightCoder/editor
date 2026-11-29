@@ -12,7 +12,7 @@ import { MindMapNodeData } from "@/components/MindMap/types";
 import { EProjectItemType, ICard, Project, Whiteboard } from "@/types";
 import { EDragPosition, IDragItem, type as sidebarDragType } from "@/hooks/useDragAndDrop";
 import { usePage } from "@/page/PageProvider";
-import { updateProjectItem } from "@/commands";
+import { updateProjectItemMetadata } from "@/commands";
 import { defaultProjectItemEventBus } from "@/utils";
 import { ProjectTreeData, canMoveProjectTreeItem } from "@/utils/projectTree";
 import { useProjectTreeExpandedStore } from "@/features/projects/projectTreeExpandedStore";
@@ -29,7 +29,11 @@ import {
   getProjectMindMapRootId,
   parseProjectMindMapItemId,
 } from "./projectMindMap";
-import useProjectItemMoreActions from "./ProjectItem/useProjectItemMoreActions";
+import { useProjectItemActions } from "./ProjectItem/ProjectItemActionsProvider";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+import { currentCommandScope, getDatabaseConnection } from "@/services/command-context";
+
+const metadataCommands = { updateProjectItemMetadata };
 
 interface ProjectMindMapViewProps {
   project: Project;
@@ -117,7 +121,8 @@ const ProjectMindMapItemActions = memo(
     refreshProject: ProjectMindMapViewProps["refreshProject"];
     startEditing: () => void;
   }) => {
-    const { moreMenuItems, handleMoreMenuClick, moreActionModals } = useProjectItemMoreActions({
+    const { moreMenuItems, handleMoreMenuClick } = useProjectItemActions({
+      scopeId: meta.mountKey,
       projectId: meta.projectId,
       projectItem: meta.projectItem,
       parentProjectItemId: meta.parentId || meta.projectId,
@@ -132,12 +137,7 @@ const ProjectMindMapItemActions = memo(
     });
 
     if (!moreMenuItems || moreMenuItems.length === 0) {
-      return (
-        <>
-          {content}
-          {moreActionModals}
-        </>
-      );
+      return <>{content}</>;
     }
 
     return (
@@ -149,7 +149,6 @@ const ProjectMindMapItemActions = memo(
         >
           {content}
         </ContextMenu>
-        {moreActionModals}
       </>
     );
   }
@@ -396,6 +395,7 @@ const ProjectMindMapView = (props: ProjectMindMapViewProps) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [dropPlacement, setDropPlacement] = useState<MindMapDropPlacement | null>(null);
   const { navigator } = usePage();
+  const { commands, connectionId } = useDatabaseCommands(metadataCommands, databaseName);
   // 折叠态与树视图共用 projectTreeExpandedStore（值为「是否展开」，
   // 订阅 open 记录驱动导图数据重算）
   const getOpen = useProjectTreeExpandedStore(state => state.getOpen);
@@ -499,11 +499,17 @@ const ProjectMindMapView = (props: ProjectMindMapViewProps) => {
 
   const handleRename = async (meta: ProjectMindMapNodeMeta, title: string) => {
     if (!meta.projectItem || title === meta.projectItem.title) return;
-    const updated = await updateProjectItem({
-      ...meta.projectItem,
+    const updated = await commands.updateProjectItemMetadata({
+      id: meta.projectItem.id,
       title,
     });
-    if (!updated) return;
+    if (
+      !updated ||
+      currentCommandScope()?.databaseName?.replace(/\.db$/, "") !==
+        databaseName.replace(/\.db$/, "") ||
+      getDatabaseConnection(databaseName)?.connectionId !== connectionId
+    )
+      return;
     projectItemEventBus.publishProjectItemEvent("project-item:updated", updated);
   };
 

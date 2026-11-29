@@ -5,6 +5,8 @@ import { getNextModuleEntityId } from "./module-entity-id";
 import {
   Project,
   ProjectItem,
+  ProjectTreeItem,
+  ProjectItemMetadataPatch,
   ProjectOpenState,
   ProjectDocumentPosition,
   ProjectDocumentMutation,
@@ -114,6 +116,11 @@ export default class ProjectTable {
       "project-item:reference": this.reference.bind(this),
       "project-item:children": this.getChildren.bind(this),
       "get-project-items-by-ids": this.getProjectItemsByIds.bind(this),
+      "project:tree": this.getProjectTree.bind(this),
+      "project-item:update-metadata": asynchronousDatabaseCommand(
+        async (db: Database.Database, patch: ProjectItemMetadataPatch, ctx: CommandContext) =>
+          this.updateProjectItemMetadata(db, patch, ctx)
+      ),
       "get-project-item-by-ref": this.getProjectItemByRef.bind(this),
       "get-project-item-count-in-project": this.getProjectItemCountInProject.bind(this),
       "get-project-item-counts": this.getProjectItemCounts.bind(this),
@@ -165,10 +172,27 @@ export default class ProjectTable {
     };
   }
 
+  static parseProjectTreeItem(item: SqliteRow): ProjectTreeItem {
+    return {
+      id: item.id as number,
+      createTime: item.create_time as number,
+      updateTime: item.update_time as number,
+      title: item.title as string,
+      children: JSON.parse((item.children as string) || "[]"),
+      parents: JSON.parse((item.parents as string) || "[]"),
+      projects: JSON.parse((item.projects as string) || "[]"),
+      refType: (item.ref_type as string) || "",
+      refId: (item.ref_id as number) || 0,
+      projectItemType: ((item.project_item_type as string) || "document") as EProjectItemType,
+      contentId: item.content_id as number,
+      whiteboardContentId: (item.white_board_content_id as number) || 0,
+      tags: JSON.parse((item.tags as string) || "[]"),
+    };
+  }
+
   static parseProjectItem(item: SqliteRow): ProjectItem {
     let content: Descendant[] = [];
     let count = 0;
-    const contentId = item.content_id as number;
 
     if (item.content) {
       try {
@@ -185,21 +209,12 @@ export default class ProjectTable {
       : (item.update_time as number);
 
     return {
-      id: item.id as number,
-      createTime: item.create_time as number,
-      updateTime: updateTime,
-      title: item.title as string,
-      content: content,
-      children: JSON.parse((item.children as string) || "[]"),
-      parents: JSON.parse((item.parents as string) || "[]"),
-      projects: JSON.parse((item.projects as string) || "[]"),
-      refType: (item.ref_type as string) || "",
-      refId: (item.ref_id as number) || 0,
-      whiteboardContentId: (item.white_board_content_id as number) || 0,
-      projectItemType: ((item.project_item_type as string) || "document") as EProjectItemType,
-      count: count,
-      contentId: contentId,
-      tags: JSON.parse((item.tags as string) || "[]"),
+      ...this.parseProjectTreeItem(item),
+      updateTime,
+      metadataUpdateTime: item.update_time as number,
+      contentUpdateTime: (item.content_update_time as number) || 0,
+      content,
+      count,
     };
   }
 
@@ -324,6 +339,36 @@ export default class ProjectTable {
     return saved;
   }
 
+  static updateProjectItemMetadata(
+    db: Database.Database,
+    patch: ProjectItemMetadataPatch,
+    ctx: CommandContext = fallbackCommandContext
+  ): ProjectItem | null {
+    if (patch.title === undefined && patch.tags === undefined)
+      return this.getProjectItem(db, patch.id);
+    const { saved, publishTitle } = db.transaction(() => {
+      const id = ContentIdentityTable.requireTarget(db, "project-item", patch.id);
+      const row = db.prepare("SELECT * FROM project_item WHERE id=?").get(id) as
+        | SqliteRow
+        | undefined;
+      if (!row) return { saved: null };
+      const current = this.parseProjectTreeItem(row);
+      return this.writeProjectItemMetadata(
+        db,
+        {
+          ...current,
+          ...(patch.title === undefined ? {} : { title: patch.title }),
+          tags: patch.tags,
+          id,
+        },
+        ctx,
+        patch.title
+      );
+    })();
+    publishTitle?.();
+    return saved;
+  }
+
   static writeProjectItemMetadata(
     db: Database.Database,
     item: UpdateProjectItem,
@@ -334,33 +379,39 @@ export default class ProjectTable {
 
     const stmt = db.prepare(`
       UPDATE project_item SET
-        update_time = ?,
-        title = ?,
-        children = ?,
-        parents = ?,
-        projects = ?,
-        ref_type = ?,
-        ref_id = ?,
-        project_item_type = ?,
-        tags = COALESCE(?, tags)
-      WHERE id = ?
+        update_time = @now,
+        title = @title,
+        children = @children,
+        parents = @parents,
+        projects = @projects,
+        ref_type = @refType,
+        ref_id = @refId,
+        project_item_type = @itemType,
+        tags = COALESCE(@tags, tags)
+      WHERE id = @id AND (
+        title IS NOT @title OR children IS NOT @children OR parents IS NOT @parents
+        OR projects IS NOT @projects OR ref_type IS NOT @refType OR ref_id IS NOT @refId
+        OR project_item_type IS NOT @itemType OR tags IS NOT COALESCE(@tags, tags)
+      )
     `);
     const now = Date.now();
-    stmt.run(
+    const changed = stmt.run({
       now,
-      title.title ?? item.title,
-      JSON.stringify(item.children ?? []),
-      JSON.stringify(item.parents ?? []),
-      JSON.stringify(item.projects ?? []),
-      item.refType,
-      item.refId,
-      item.projectItemType || item.projectItemType,
-      item.tags === undefined ? null : JSON.stringify(item.tags),
-      item.id
-    );
+      title: title.title ?? item.title,
+      children: JSON.stringify(item.children ?? []),
+      parents: JSON.stringify(item.parents ?? []),
+      projects: JSON.stringify(item.projects ?? []),
+      refType: item.refType,
+      refId: item.refId,
+      itemType: item.projectItemType,
+      tags: item.tags === undefined ? null : JSON.stringify(item.tags),
+      id: item.id,
+    }).changes;
 
-    Operation.insertOperation(db, "project-item", "update", item.id, now);
-    this.broadcastProjectItemUpdated(db, item, ctx);
+    if (changed) {
+      Operation.insertOperation(db, "project-item", "update", item.id, now);
+      this.broadcastProjectItemUpdated(db, item, ctx);
+    }
     return { saved: this.getProjectItem(db, item.id), publishTitle: title.publish };
   }
 
@@ -483,6 +534,22 @@ export default class ProjectTable {
     );
     const items = stmt.all(ids) as SqliteRow[];
     return items.map(item => this.parseProjectItem(item));
+  }
+
+  static getProjectTree(db: Database.Database, projectId: number): ProjectTreeItem[] {
+    const rows = db
+      .prepare(`
+      WITH RECURSIVE reachable(id) AS (
+        SELECT value FROM json_each((SELECT children FROM project WHERE id = ?))
+        UNION
+        SELECT child.value FROM reachable r
+        JOIN project_item parent ON parent.id = r.id
+        JOIN json_each(parent.children) child
+      )
+      SELECT pi.* FROM project_item pi JOIN reachable r ON pi.id = r.id
+    `)
+      .all(projectId) as SqliteRow[];
+    return rows.map(item => this.parseProjectTreeItem(item));
   }
 
   static getProjectItemByRef(db: Database.Database, refType: string, refId: number): ProjectItem[] {

@@ -1,7 +1,7 @@
 import { contentTransferErrorText } from "@/services/content-transfer.i18n";
 import { useContentExportI18n, type ContentExportMessageKey } from "../ContentExportModal/i18n";
 import { readContentForExport } from "@/services/content-transfer";
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type { Descendant } from "slate";
 import { FileText } from "lucide-react";
 import { Button, Dialog, DialogBody, NumberInput, Select, Switch } from "@tau/ui";
@@ -30,6 +30,9 @@ const CODE_BLOCK_STRATEGIES = [
 interface PdfExportModalProps {
   visible: boolean;
   onClose: () => void;
+  onAfterClose?: () => void;
+  initialOptions?: PdfExportOptions;
+  onOptionsChange?: (options: PdfExportOptions) => void;
   content: Descendant[];
   contentId?: number;
   title: string;
@@ -42,6 +45,9 @@ const FIELD_LABEL = "text-ink-1 text-tau-meta font-medium";
 export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   visible,
   onClose,
+  onAfterClose,
+  initialOptions,
+  onOptionsChange,
   content,
   contentId,
   title,
@@ -49,41 +55,56 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
 }) => {
   const { t } = useContentExportI18n();
   const [loading, setLoading] = useState(false);
-  const [pageSize, setPageSize] = useState<PdfExportOptions["pageSize"]>("A4");
-  const [landscape, setLandscape] = useState(false);
-  const [marginTop, setMarginTop] = useState(20);
-  const [marginBottom, setMarginBottom] = useState(20);
-  const [marginLeft, setMarginLeft] = useState(15);
-  const [marginRight, setMarginRight] = useState(15);
-  const [printBackground, setPrintBackground] = useState(true);
-  const [chapterBreak, setChapterBreak] = useState(true);
-  const [codeBlockStrategy, setCodeBlockStrategy] =
-    useState<(typeof CODE_BLOCK_STRATEGIES)[number]>("adaptive");
+  const [pageSize, setPageSize] = useState<PdfExportOptions["pageSize"]>(
+    initialOptions?.pageSize ?? "A4"
+  );
+  const [landscape, setLandscape] = useState(initialOptions?.landscape ?? false);
+  const [marginTop, setMarginTop] = useState(initialOptions?.margins.top ?? 20);
+  const [marginBottom, setMarginBottom] = useState(initialOptions?.margins.bottom ?? 20);
+  const [marginLeft, setMarginLeft] = useState(initialOptions?.margins.left ?? 15);
+  const [marginRight, setMarginRight] = useState(initialOptions?.margins.right ?? 15);
+  const [printBackground, setPrintBackground] = useState(initialOptions?.printBackground ?? true);
+  const [chapterBreak, setChapterBreak] = useState(initialOptions?.chapterBreak ?? true);
+  const [codeBlockStrategy, setCodeBlockStrategy] = useState<
+    (typeof CODE_BLOCK_STRATEGIES)[number]
+  >(
+    CODE_BLOCK_STRATEGIES.find(strategy => strategy === initialOptions?.codeBlockBreak.strategy) ??
+      "adaptive"
+  );
   const [error, setError] = useState<
     { key: ContentExportMessageKey } | { message: string } | { reason: Error } | null
   >(null);
+
+  const options = useMemo<PdfExportOptions>(
+    () => ({
+      pageSize,
+      landscape,
+      margins: { top: marginTop, bottom: marginBottom, left: marginLeft, right: marginRight },
+      printBackground,
+      displayHeaderFooter: false,
+      chapterBreak,
+      codeBlockBreak: { strategy: codeBlockStrategy },
+    }),
+    [
+      pageSize,
+      landscape,
+      marginTop,
+      marginBottom,
+      marginLeft,
+      marginRight,
+      printBackground,
+      chapterBreak,
+      codeBlockStrategy,
+    ]
+  );
+  useEffect(() => {
+    onOptionsChange?.(options);
+  }, [options, onOptionsChange]);
 
   const handleExport = async () => {
     try {
       setLoading(true);
       setError(null);
-
-      const options: PdfExportOptions = {
-        pageSize,
-        landscape,
-        margins: {
-          top: marginTop,
-          bottom: marginBottom,
-          left: marginLeft,
-          right: marginRight,
-        },
-        printBackground,
-        displayHeaderFooter: false,
-        chapterBreak,
-        codeBlockBreak: {
-          strategy: codeBlockStrategy,
-        },
-      };
 
       const document = await readContentForExport(content, contentId);
       const { html: rawHtml, styles } = await buildPdfHtml({
@@ -139,6 +160,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
 
   return (
     <Dialog
+      onAfterClose={onAfterClose}
       open={visible}
       onOpenChange={next => {
         if (!next) onClose();

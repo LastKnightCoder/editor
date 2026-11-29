@@ -67,6 +67,16 @@
 
 插件 SDK 的 `context.flashcards` 经 `app/plugins/flashcards.ts` 注入：查卡组走 `flashcards:read`，直接创建与自动保存走 `flashcards:write`（异步准备后与每张卡写入前复核授权），`openCreate` 要求用户操作、窗口内保存由用户确认。AI 制卡只走通用 `context.ai.requestCapability("flashcardGeneration")`，无闪卡专用授权、缓存或模型分配分支；`generate` 只返回草稿，自动保存逐项返回 cards/failed，取消或拒绝授权停止后续写入。插件写入后必须经 `invalidateFlashcardViews` 刷新来源窗口原库查询（主进程通知排除来源窗口），批量部分提交后即使取消/失败也刷新。创建结果经 `services/flashcard-results.ts` 转 SDK 草稿结构：自定义引用用 `customContent`、已有正文用不透明 `contentRef`；插件输入经 `context.content.read` 核对正文身份与读取授权（本插件自有正文免业务权限）后映射内部 `contentId`，公共引用编码只在 `utils/plugin-content-ref.ts`。填空题的节点标识与唯一性由 `editorModel.validate` 统一校验。作者用法见 `plugins/tau-plugin-template/docs/flashcards.md`。
 
+### 项目目录与文档更新
+
+项目目录通过 `project:tree` 读取可达条目的元数据，不读取正文快照；查询按项目、资料库和连接代次隔离。可见行及交互保活行按帧批量准备完整条目，正文缓存随视口淘汰。批量导出另行读取完整正文，不依赖目录缓存。
+
+树按展开状态展平并虚拟化，挂载身份取条目祖先链，兄弟排序不改变身份；同一条目的多个挂载分别保留交互状态。重命名、拖动、菜单、弹窗和当前回顾行在交互期间保活，祖先折叠后隐藏保留，交互结束或挂载删除时释放。展开状态仍与思维导图共用持久偏好。
+
+条目菜单共用项目级操作宿主，执行前读取固定目标和资料库连接；弹窗退场后才切换目标，导出选项按挂载保留。标题与标签通过 `project-item:update-metadata` 差量写入，主进程在当前结构上合并，内容相同不写操作、不广播。编辑器保存按文档和连接串行，离页冲刷最后草稿；元数据通知保留未保存字段和正在编辑的正文，保存回执由原编辑器身份发布一次。正文通知只更新正文缓存，不回发元数据事件。
+
+完整条目分别携带元数据时间与正文时间，原 `updateTime` 仍为两者最大值；目录和标题按元数据时间合并，正文按正文时间合并。初始读取、后台刷新和通知交错时拒绝过期响应；切换资料库后旧响应不能进入新库通知流。读取失败保留已有数据并提供重试。
+
 ### AI 新建、关联、删除与移动文档
 
 项目树根目录、子条目与思维导图的添加菜单共用文章、项目文档关联入口。选择器复用 `ContentSelectorModal`，等待关联请求完成，失败保留弹窗以便重试；请求固定选择器打开时的资料库连接，连接替换后需重开。手动关联与 AI 共用 `project:mutate-document` 的 `link` 行为；关联标签规则见 [正文存储](/docs/architecture/content-storage.md#关联内容的标签)。

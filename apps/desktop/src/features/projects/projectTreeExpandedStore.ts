@@ -40,6 +40,7 @@ export const useProjectTreeExpandedStore = create<ProjectTreeExpandedState>((set
     return readPersistedOpen(databaseName, itemId);
   },
   setOpen(databaseName, itemId, open) {
+    if (get().getOpen(databaseName, itemId) === open) return;
     window.localStorage.setItem(storageKey(databaseName, itemId), JSON.stringify(open));
     set(state => ({ open: { ...state.open, [openEntryKey(databaseName, itemId)]: open } }));
   },

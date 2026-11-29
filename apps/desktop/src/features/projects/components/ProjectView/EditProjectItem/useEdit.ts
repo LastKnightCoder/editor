@@ -1,153 +1,148 @@
-import { ProjectItem } from "@/types";
-import { useEffect, useRef, useState } from "react";
+import type { ProjectItem } from "@/types";
+import { useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { useCreation, useMemoizedFn } from "ahooks";
-import { getCardById, findOneArticle, getProjectItemById, updateProjectItem } from "@/commands";
-import { getContentLength } from "@/utils";
-import { Descendant, Editor } from "slate";
+import {
+  getCardById,
+  findOneArticle,
+  getProjectItemById,
+  updateProjectItemMetadata,
+} from "@/commands";
+import {
+  getContentLength,
+  defaultCardEventBus,
+  defaultArticleEventBus,
+  defaultProjectItemEventBus,
+} from "@/utils";
+import type { Descendant, Editor } from "slate";
 import { produce } from "immer";
 import { useDraggingStore } from "@/stores/useDraggingStore";
-import { defaultCardEventBus, defaultArticleEventBus } from "@/utils";
+import useSettingStore from "@/stores/useSettingStore";
+import { getDatabaseConnection } from "@/services/command-context";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
 import { useDatabaseChangeEffect } from "@/hooks/useDatabaseChangeEffect";
+import { ProjectItemMetadataSession } from "./projectItemMetadataSession";
+import type { ProjectItemEditor } from "@/utils/event-bus/project-item-event-bus";
 
-const sameTags = (left?: string[], right?: string[]) =>
-  JSON.stringify(left ?? []) === JSON.stringify(right ?? []);
+const editCommands = { getCardById, findOneArticle, getProjectItemById, updateProjectItemMetadata };
+const databaseKey = (name: string) => name.replace(/\.db$/, "");
 
-function preservePendingMetadata(
-  current: ProjectItem,
-  base: ProjectItem | null,
-  incoming: ProjectItem
-): ProjectItem {
-  return {
-    ...incoming,
-    title: base && current.title !== base.title ? current.title : incoming.title,
-    tags: base && !sameTags(current.tags, base.tags) ? current.tags : incoming.tags,
-  };
-}
-
-const useEdit = (projectItemId: number, onLoadError?: () => void) => {
-  const [projectItem, setProjectItem] = useState<ProjectItem | null>(null);
-  const [loadError, setLoadError] = useState<unknown>();
-  const request = useRef(0);
-  useEffect(
-    () => () => {
-      request.current++;
-    },
-    []
+const useEdit = (
+  projectItemId: number,
+  onLoadError?: () => void,
+  publisher?: ProjectItemEditor
+) => {
+  const database = useSettingStore(state => state.setting.database.active);
+  const { commands, connectionId } = useDatabaseCommands(editCommands, database);
+  const projectItemEventBus = useCreation(
+    () => publisher ?? defaultProjectItemEventBus.createEditor(),
+    [publisher, projectItemId]
   );
-  const prevProjectItem = useRef<ProjectItem | null>(null);
+  const box = useMemo(
+    () => ({
+      database,
+      connectionId,
+      commands,
+      publisher: projectItemEventBus,
+      model: new ProjectItemMetadataSession(projectItemId, commands.updateProjectItemMetadata),
+    }),
+    [database, connectionId, commands, projectItemId, projectItemEventBus]
+  );
+  const [view, setView] = useState<{
+    model: ProjectItemMetadataSession;
+    item: ProjectItem | null;
+    error?: unknown;
+  }>();
+  const request = useRef(0);
   const cardEventBus = useCreation(() => defaultCardEventBus.createEditor(), []);
   const articleEventBus = useCreation(() => defaultArticleEventBus.createEditor(), []);
-
-  const dragging = useDraggingStore(state => state.dragging);
-
-  // 在数据库连接或切换时加载项目条目
-  useDatabaseChangeEffect(() => {
-    if (!projectItemId) {
-      setProjectItem(null);
-      prevProjectItem.current = null;
-      return;
+  const currentScope = (target: typeof box) =>
+    databaseKey(useSettingStore.getState().setting.database.active) ===
+      databaseKey(target.database) &&
+    (!target.connectionId ||
+      getDatabaseConnection(target.database)?.connectionId === target.connectionId);
+  const saveBox = useMemoizedFn(async (target: typeof box) => {
+    try {
+      const saved = await target.model.save();
+      if (!saved || !currentScope(target)) return;
+      target.publisher.publishProjectItemEvent("project-item:updated", saved);
+      if (saved.refType === "card" && saved.refId) {
+        const card = await target.commands.getCardById(saved.refId);
+        if (!currentScope(target)) return;
+        cardEventBus.publishCardEvent("card:updated", card);
+      }
+      if (saved.refType === "article" && saved.refId) {
+        const article = await target.commands.findOneArticle(saved.refId);
+        if (!currentScope(target)) return;
+        articleEventBus.publishArticleEvent("article:updated", article);
+      }
+      return saved;
+    } catch (error) {
+      if (currentScope(target)) throw error;
     }
-
-    const current = ++request.current;
-    setLoadError(undefined);
-    void getProjectItemById(projectItemId)
-      .then(projectItem => {
-        if (request.current !== current) return;
-        if (!projectItem) throw new Error("CONTENT_NOT_FOUND");
-        setProjectItem(projectItem);
-        prevProjectItem.current = projectItem;
+  });
+  useEffect(() => {
+    const unsubscribe = box.model.subscribe(item => setView({ model: box.model, item }));
+    setView({ model: box.model, item: box.model.current });
+    return () => {
+      request.current++;
+      unsubscribe();
+      void saveBox(box).catch(error => {
+        if (currentScope(box)) console.error("保存项目元数据失败:", error);
+      });
+    };
+  }, [box, saveBox, projectItemEventBus]);
+  useDatabaseChangeEffect(() => {
+    if (!projectItemId) return;
+    const ticket = ++request.current;
+    const revision = box.model.revision;
+    void box.commands
+      .getProjectItemById(projectItemId)
+      .then(item => {
+        if (request.current !== ticket || box.model.revision !== revision) return;
+        if (!item) throw new Error("CONTENT_NOT_FOUND");
+        box.model.receive(item);
       })
       .catch(error => {
-        if (request.current !== current) return;
+        if (request.current !== ticket || box.model.revision !== revision) return;
         onLoadError?.();
-        setLoadError(error);
+        setView({ model: box.model, item: box.model.current, error });
       });
-  }, [projectItemId]);
-
+  }, [box, projectItemId]);
   const saveProjectItem = useMemoizedFn(async () => {
-    if (!projectItem || dragging) return;
-
-    const tagsChanged = !sameTags(projectItem.tags, prevProjectItem.current?.tags);
-    if (!tagsChanged && projectItem.title === prevProjectItem.current?.title) return;
-    const currentRequest = request.current;
-    const updatedProjectItem = await updateProjectItem({
-      ...projectItem,
-      tags: tagsChanged ? projectItem.tags : undefined,
-    });
-    if (!updatedProjectItem) return;
-    if (request.current !== currentRequest) return;
-
-    setProjectItem(current =>
-      current && current.id === projectItem.id
-        ? preservePendingMetadata(current, projectItem, updatedProjectItem)
-        : current
-    );
-    prevProjectItem.current = updatedProjectItem;
-    if (updatedProjectItem.refType === "card" && updatedProjectItem.refId) {
-      const card = await getCardById(updatedProjectItem.refId);
-      cardEventBus.publishCardEvent("card:updated", card);
-    }
-    if (updatedProjectItem.refType === "article" && updatedProjectItem.refId) {
-      const article = await findOneArticle(updatedProjectItem.refId);
-      articleEventBus.publishArticleEvent("article:updated", article);
-    }
-    return updatedProjectItem;
+    if (useDraggingStore.getState().dragging) return;
+    return saveBox(box);
   });
-
-  const onProjectItemUpdated = useMemoizedFn((incoming: ProjectItem) => {
-    if (incoming.id !== projectItemId) return;
-    const base = prevProjectItem.current;
-    const visibleTitle = projectItem
-      ? preservePendingMetadata(projectItem, base, incoming).title
-      : undefined;
-    prevProjectItem.current = incoming;
-    setProjectItem(current =>
-      current && current.id === incoming.id
-        ? preservePendingMetadata(current, base, incoming)
-        : current
-    );
-    return visibleTitle;
-  });
-
+  const setProjectItem = useMemoizedFn((value: SetStateAction<ProjectItem | null>) =>
+    box.model.setDraft(value)
+  );
+  const onProjectItemUpdated = useMemoizedFn((item: ProjectItem) => box.model.receive(item));
   const onInit = useMemoizedFn((editor: Editor, content: Descendant[]) => {
-    if (!editor || !projectItem) return;
-    const wordsCount = getContentLength(content);
-    const newProjectItem = produce(projectItem, draft => {
-      draft.count = wordsCount;
-    });
-    setProjectItem(newProjectItem);
+    if (editor && box.model.current)
+      box.model.setDraft({ ...box.model.current, count: getContentLength(content) });
   });
-
   const onContentChange = useMemoizedFn((content: Descendant[]) => {
-    if (!projectItem) return;
-    const wordsCount = getContentLength(content);
-    const newProjectItem = produce(projectItem, draft => {
-      draft.content = content;
-      draft.count = wordsCount;
-    });
-    setProjectItem(newProjectItem);
+    const current = box.model.current;
+    if (!current || current.content === content) return;
+    box.model.setDraft({ ...current, content, count: getContentLength(content) });
   });
-
   const onTitleChange = useMemoizedFn((title: string) => {
-    if (!projectItem) return;
-    if (title === projectItem.title) return;
-    const newProjectItem = produce(projectItem, draft => {
-      draft.title = title;
-    });
-    setProjectItem(newProjectItem);
+    const current = box.model.current;
+    if (current && current.title !== title)
+      box.model.setDraft(
+        produce(current, draft => {
+          draft.title = title;
+        })
+      );
   });
-
   return {
-    projectItem,
-    loadError,
+    projectItem: view?.model === box.model ? view.item : box.model.current,
+    loadError: view?.model === box.model ? view.error : undefined,
     saveProjectItem,
     onInit,
     onContentChange,
     onTitleChange,
     onProjectItemUpdated,
     setProjectItem,
-    prevProjectItem,
   };
 };
-
 export default useEdit;
