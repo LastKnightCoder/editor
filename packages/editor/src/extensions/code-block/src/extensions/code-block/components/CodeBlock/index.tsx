@@ -39,6 +39,7 @@ import {
   type OverlayKeydownHelpers,
 } from "@tau/editor-source-view/overlay";
 import { codeBlockActionsMap, codeBlockMap } from "../../utils/controllerMaps";
+import { codeBlockCommandIds } from "../../utils/menu";
 import {
   getActiveStepCode,
   getActiveStepHighlightLines,
@@ -762,6 +763,17 @@ const CodeBlock: React.FC<React.PropsWithChildren<ICodeBlockProps>> = ({
             steps={stepNav}
             copied={copied}
             onCopy={handleCopyCode}
+            wrap={wrap}
+            onToggleWrap={
+              readOnly
+                ? undefined
+                : () =>
+                    slateEditor.commands?.execute(
+                      codeBlockCommandIds.toggleWrap,
+                      undefined,
+                      element
+                    )
+            }
             onOpenMenu={
               readOnly
                 ? undefined

@@ -1,16 +1,6 @@
 import { menuText } from "../../../../../../menu-i18n";
 import { editorT } from "../../../../../../i18n-runtime";
-import {
-  Code2,
-  Copy,
-  FileText,
-  ListOrdered,
-  Plus,
-  Presentation,
-  Trash2,
-  WrapText,
-  X,
-} from "lucide-react";
+import { Code2, Copy, FileText, ListOrdered, Plus, Presentation, Trash2, X } from "lucide-react";
 import { Editor, Element, Transforms } from "slate";
 import { ReactEditor } from "slate-react";
 import { CODE_BLOCK_LANGUAGE_OPTIONS, normalizeCodeBlockLanguageDisplayName } from "@tau/shared";
@@ -47,6 +37,11 @@ const setCodeBlockNodes = (
 };
 
 const magicMoveOf = (element: CodeBlockElement) => normalizeMagicMove(element.magicMove);
+
+/** 代码块标题栏按钮直接触发的命令，与命令定义共用同一个 ID */
+export const codeBlockCommandIds = {
+  toggleWrap: "tau.code-block.toggle-wrap",
+} as const;
 
 export const codeBlockCommands: EditorCommand[] = [
   {
@@ -183,7 +178,7 @@ export const codeBlockCommands: EditorCommand[] = [
     },
   },
   {
-    id: "tau.code-block.toggle-wrap",
+    id: codeBlockCommandIds.toggleWrap,
     title: "开启/关闭自动换行",
     run: (editor, ctx) => {
       const element = asCodeBlock(ctx.element);
@@ -260,17 +255,6 @@ export const codeBlockMenuItems: EditorMenuEntry[] = [
     icon: <ListOrdered size={16} />,
     command: "tau.code-block.toggle-line-numbers",
     order: 40,
-  },
-  {
-    id: "tau.code-block.toggle-wrap",
-    title: menuText(ctx => {
-      if (hasSteps(ctx)) return "code.wrapUnavailable";
-      return (ctx.element as CodeBlockElement).wrap ? "code.disableWrap" : "code.wrap";
-    }),
-    icon: <WrapText size={16} />,
-    command: "tau.code-block.toggle-wrap",
-    order: 50,
-    disabled: hasSteps,
   },
   {
     id: "tau.code-block.magic-move.enable",
