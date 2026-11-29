@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
@@ -37,11 +37,18 @@ let directory: string;
 let db: Database.Database;
 let registry: ToolRegistry;
 let calls: number;
+const commandContext = {
+  ...fallbackCommandContext,
+  broadcastAll: vi.fn(),
+  broadcastOthers: vi.fn(),
+};
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "tau-document-tools-"));
   db = new Database(join(directory, databaseName));
   db.pragma("journal_mode = WAL");
   db.exec(schema);
+  commandContext.broadcastAll.mockClear();
+  commandContext.broadcastOthers.mockClear();
   rememberDatabaseConnection({ databaseName, connectionId: "fixture" });
   const handlers = {
     ...CardTable.getListenEvents(),
@@ -53,9 +60,13 @@ beforeEach(() => {
       toolDatabaseName: databaseName,
       toolDatabaseConnection: "fixture",
     });
-    return executeDatabaseCommand(db, () =>
-      Reflect.apply(handlers[event], undefined, [db, request, fallbackCommandContext])
-    );
+    return Reflect.apply(executeDatabaseCommand, undefined, [
+      db,
+      handlers[event],
+      db,
+      request,
+      commandContext,
+    ]);
   });
   vi.spyOn(console, "debug").mockImplementation(() => undefined);
   registry = new ToolRegistry();
@@ -114,10 +125,103 @@ const link = (
 ) => run("link_to_project", { sourceType, sourceId, projectId, parentId });
 
 function storedState() {
-  return ["project", "project_item", "content_documents", "contents", "operation"].map(table =>
-    db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()
+  return ["articles", "project", "project_item", "content_documents", "contents", "operation"].map(
+    table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()
   );
 }
+
+it("从文章或任一关联文档改名时，全部挂载同步且正文、标签和独立副本保留", async () => {
+  const a = project("资料"),
+    b = project("写作");
+  const parent = await create(a);
+  const article = await run("create_article", {
+    title: "原标题",
+    markdown: "保留这段正文",
+    tags: ["资料"],
+  });
+  const root = await link("article", article.articleId, a);
+  const child = await link("article", article.articleId, a, parent.documentId);
+  await link("document", root.documentId, b);
+  const independent = await create(b);
+  const originalArticle = ArticleTable.getArticleById(db, article.articleId);
+  const originalIndependent = ProjectTable.getProjectItem(db, independent.documentId);
+  const originalDocuments = [root, child].map(ref =>
+    must(ProjectTable.getProjectItem(db, ref.documentId))
+  );
+  const contentBefore = db.prepare("SELECT * FROM contents ORDER BY id").all();
+  const documentsBefore = db.prepare("SELECT * FROM content_documents ORDER BY content_id").all();
+
+  for (const [name, args, title] of [
+    ["update_article_title", { articleId: article.articleId }, "文章侧改名"],
+    ["update_project_document_title", { documentId: child.documentId }, "项目侧改名"],
+  ] as const) {
+    expect(await run(name, { ...args, title })).toMatchObject({
+      contentId: article.contentId,
+      title,
+    });
+    expect(ArticleTable.getArticleById(db, article.articleId)).toMatchObject({
+      title,
+      tags: originalArticle.tags,
+      contentId: originalArticle.contentId,
+      isTop: originalArticle.isTop,
+    });
+    for (const original of originalDocuments) {
+      expect(ProjectTable.getProjectItem(db, original.id)).toMatchObject({
+        title,
+        contentId: original.contentId,
+        tags: original.tags,
+        parents: original.parents,
+        projects: original.projects,
+        children: original.children,
+      });
+    }
+    for (const projectId of [a, b])
+      expect(
+        ProjectTable.getProjectTree(db, projectId).find(item => item.id === root.documentId)?.title
+      ).toBe(title);
+    expect(ProjectTable.getProjectItem(db, independent.documentId)).toEqual(originalIndependent);
+    expect(db.prepare("SELECT * FROM contents ORDER BY id").all()).toEqual(contentBefore);
+    expect(db.prepare("SELECT * FROM content_documents ORDER BY content_id").all()).toEqual(
+      documentsBefore
+    );
+    const saved = storedState();
+    await run(name, { ...args, title });
+    expect(storedState()).toEqual(saved);
+  }
+});
+
+it.each(["article", "project_document"] as const)(
+  "经 %s 工具改名时关联记录写入失败则全部回滚，重试后统一生效",
+  async kind => {
+    const projectId = project("事务");
+    const parent = await create(projectId);
+    const article = await run("create_article", { title: "原文章", markdown: "原正文" });
+    const root = await link("article", article.articleId, projectId);
+    const child = await link("article", article.articleId, projectId, parent.documentId);
+    const args =
+      kind === "article" ? { articleId: article.articleId } : { documentId: root.documentId };
+    const before = storedState();
+    commandContext.broadcastAll.mockClear();
+    commandContext.broadcastOthers.mockClear();
+    db.exec(`CREATE TEMP TRIGGER fail_title BEFORE UPDATE OF title ON project_item
+      WHEN NEW.id=${child.documentId} BEGIN SELECT RAISE(ABORT, '关联标题写入中断'); END`);
+    await expect(run(`update_${kind}_title`, { ...args, title: "新标题" })).rejects.toThrow(
+      "关联标题写入中断"
+    );
+    expect(storedState()).toEqual(before);
+    expect(commandContext.broadcastAll).not.toHaveBeenCalled();
+    expect(commandContext.broadcastOthers).not.toHaveBeenCalled();
+    db.exec("DROP TRIGGER fail_title");
+    await run(`update_${kind}_title`, { ...args, title: "新标题" });
+    expect(ArticleTable.getArticleById(db, article.articleId).title).toBe("新标题");
+    for (const ref of [root, child])
+      expect(ProjectTable.getProjectItem(db, ref.documentId)?.title).toBe("新标题");
+    expect(commandContext.broadcastAll.mock.calls).toContainEqual([
+      "article:updated",
+      { databaseName, articleId: article.articleId },
+    ]);
+  }
+);
 
 it("经工具新建的 Markdown 正文可读，删除实体只释放自己的正文持有", async () => {
   const projectId = project("持有者");
@@ -314,6 +418,210 @@ it("关联前校验目标目录和来源，拒绝形成环并保留原挂载", a
     await expect(link(kind, 999999, b)).rejects.toThrow("不存在");
   expect(storedState()).toEqual(before);
 });
+
+it.runIf(process.env.TAU_DOCUMENT_TOOL_STRESS === "1").each([17, 913])(
+  "标题压力：大量关联在混合改名、并发请求、失败重试与重开后保持一致（种子 %i）",
+  async seed => {
+    let state = seed;
+    const random = (limit: number) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return Math.floor((state / 2 ** 32) * limit);
+    };
+    const started = performance.now();
+    const projects = Array.from({ length: 6 }, (_, index) => project(`标题压力 ${index}`));
+    const roots = new Map(projects.map(id => [id, [] as number[]]));
+    const groups: { articleId: number; contentId: number; ids: number[]; title: string }[] = [];
+    const samples: Record<string, number[]> = { article: [], project_document: [] };
+    const capacity: Record<string, number[]> = {};
+    let injected = 0,
+      reopened = 0,
+      concurrent = 0,
+      noops = 0;
+    const sizes = [1, 10, 100, 1000, ...Array<number>(96).fill(12), ...Array<number>(40).fill(100)];
+    const insert = db.prepare(`INSERT INTO project_item
+      (create_time,update_time,title,content_id,children,parents,projects,ref_type,ref_id,project_item_type,tags)
+      VALUES(1,1,?,?,'[]','[]',?,'article',?,'document','[]')`);
+    for (const [index, size] of sizes.entries()) {
+      const title = `来源 ${index}`;
+      const article = await run("create_article", {
+        title,
+        markdown: index === 3 ? "完整正文🙂".repeat(16000) : `独立正文 ${index}`,
+      });
+      const ids = db.transaction(() => {
+        const ids: number[] = [];
+        for (let i = 0; i < size; i++) {
+          const projectId = projects[(index + i) % projects.length];
+          const id = Number(
+            insert.run(title, article.contentId, JSON.stringify([projectId]), article.articleId)
+              .lastInsertRowid
+          );
+          ids.push(id);
+          must(roots.get(projectId)).push(id);
+        }
+        db.prepare("UPDATE contents SET ref_count=? WHERE id=?").run(size + 1, article.contentId);
+        return ids;
+      })();
+      groups.push({
+        articleId: Number(article.articleId),
+        contentId: Number(article.contentId),
+        ids,
+        title,
+      });
+    }
+    db.transaction(() => {
+      for (const [id, children] of roots)
+        db.prepare("UPDATE project SET children=? WHERE id=?").run(JSON.stringify(children), id);
+    })();
+    for (const group of groups.slice(4, 20))
+      await link(
+        "document",
+        group.ids[0],
+        projects[(random(projects.length - 1) + 1 + groups.indexOf(group)) % projects.length]
+      );
+
+    const bodies = () =>
+      ["contents", "content_documents"].map(table =>
+        db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()
+      );
+    const metadata = () => [
+      db
+        .prepare("SELECT id,content_id,tags,is_top,banner_bg,is_delete FROM articles ORDER BY id")
+        .all(),
+      db
+        .prepare(
+          "SELECT id,content_id,tags,children,parents,projects,ref_type,ref_id,project_item_type FROM project_item ORDER BY id"
+        )
+        .all(),
+      db.prepare("SELECT * FROM project ORDER BY id").all(),
+    ];
+    const originalBodies = bodies(),
+      originalMetadata = metadata();
+    const audit = () => {
+      expect(db.prepare("SELECT id,title FROM articles ORDER BY id").all()).toEqual(
+        groups
+          .map(group => ({ id: group.articleId, title: group.title }))
+          .sort((a, b) => a.id - b.id)
+      );
+      expect(db.prepare("SELECT id,title FROM project_item ORDER BY id").all()).toEqual(
+        groups
+          .flatMap(group => group.ids.map(id => ({ id, title: group.title })))
+          .sort((a, b) => a.id - b.id)
+      );
+      expect(bodies()).toEqual(originalBodies);
+      expect(metadata()).toEqual(originalMetadata);
+    };
+    const rename = async (
+      group: (typeof groups)[number],
+      kind: "article" | "project_document",
+      title: string,
+      measure = true
+    ) => {
+      const before = performance.now();
+      const result = await run(`update_${kind}_title`, {
+        ...(kind === "article"
+          ? { articleId: group.articleId }
+          : { documentId: group.ids[random(group.ids.length)] }),
+        title,
+      });
+      const elapsed = performance.now() - before;
+      expect(result).toMatchObject({ title, contentId: group.contentId });
+      group.title = title;
+      if (measure) samples[kind].push(elapsed);
+      return elapsed;
+    };
+    for (let i = 0; i < 8; i++)
+      await rename(groups[4], i % 2 ? "article" : "project_document", `预热 ${i}`, false);
+    for (const group of groups.slice(0, 4)) {
+      const timings: number[] = [];
+      for (let i = 0; i < 12; i++)
+        timings.push(
+          await rename(
+            group,
+            i % 2 ? "article" : "project_document",
+            `容量 ${group.ids.length} / ${i}`
+          )
+        );
+      capacity[String(group.ids.length)] = timings;
+    }
+    for (let i = 0; i < 2000; i++) {
+      const group = groups[random(100)];
+      const kind = i % 2 ? "article" : "project_document";
+      if (i % 100 === 0) {
+        const before = storedState();
+        const rejected = `故障 ${seed} / ${i}`;
+        db.exec(`CREATE TEMP TRIGGER reject_title_stress BEFORE UPDATE OF title ON project_item
+          WHEN NEW.id=${group.ids.at(-1)} AND NEW.title='${rejected}'
+          BEGIN SELECT RAISE(ABORT, '标题压力注入故障'); END`);
+        await expect(rename(group, kind, rejected)).rejects.toThrow("标题压力注入故障");
+        db.exec("DROP TRIGGER reject_title_stress");
+        expect(storedState()).toEqual(before);
+        injected++;
+      }
+      await rename(group, kind, `改名 ${seed} / ${i} / 中英🙂 ' " & <>`);
+      if (i % 25 === 0) {
+        const before = db.prepare("SELECT total_changes()").pluck().get();
+        await rename(group, kind, group.title);
+        expect(db.prepare("SELECT total_changes()").pluck().get()).toBe(before);
+        noops++;
+      }
+      if (i % 32 === 0) {
+        const batch = Array.from({ length: 8 }, (_, j) => `并发 ${seed} / ${i} / ${j}`);
+        await Promise.all(
+          batch.map((title, j) => rename(group, j % 2 ? "article" : "project_document", title))
+        );
+        expect(group.title).toBe(batch.at(-1));
+        concurrent += batch.length;
+      }
+      if (i % 100 === 0) audit();
+      if (i % 500 === 499) {
+        db.close();
+        db = new Database(join(directory, databaseName));
+        db.pragma("journal_mode = WAL");
+        reopened++;
+        audit();
+      }
+    }
+    audit();
+    expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+    const summarize = (values: number[]) => {
+      const sorted = [...values].sort((a, b) => a - b);
+      const percentile = (fraction: number) =>
+        Number(sorted[Math.ceil(sorted.length * fraction) - 1].toFixed(2));
+      return {
+        samples: sorted.length,
+        p50Ms: percentile(0.5),
+        p95Ms: percentile(0.95),
+        maxMs: sorted.at(-1),
+      };
+    };
+    const report = {
+      seed,
+      groups: groups.length,
+      projectDocuments: sizes.reduce((sum, n) => sum + n, 0),
+      largeBodyUtf16Units: 16000 * "完整正文🙂".length,
+      calls,
+      injected,
+      reopened,
+      concurrent,
+      noops,
+      elapsedMs: Math.round(performance.now() - started),
+      latency: Object.fromEntries(
+        Object.entries(samples).map(([key, values]) => [key, summarize(values)])
+      ),
+      capacity: Object.fromEntries(
+        Object.entries(capacity).map(([key, values]) => [key, summarize(values)])
+      ),
+      scope:
+        "Production ToolRegistry/providers/main handlers with real SQLite WAL; IPC transport and broadcast delivery replaced by the test host; excludes UI and network latency.",
+    };
+    const reportDirectory = join(process.cwd(), "output/document-title-stress");
+    mkdirSync(reportDirectory, { recursive: true });
+    writeFileSync(join(reportDirectory, `seed-${seed}.json`), JSON.stringify(report, null, 2));
+    console.info(JSON.stringify(report));
+  },
+  180000
+);
 
 interface ItemRow {
   id: number;

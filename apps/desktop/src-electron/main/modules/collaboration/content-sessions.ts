@@ -305,12 +305,19 @@ export function projectContentTitle(db: Database.Database, contentId: number, ti
       const rows = db
         .prepare(`SELECT id FROM ${table} WHERE content_id=? AND title<>?`)
         .all(contentId, title) as { id: number }[];
+      if (!rows.length) continue;
       const now = Date.now();
+      db.prepare(
+        `INSERT INTO operation(operation_time,operation_id,operation_content_type,operation_action)
+         SELECT ?,id,?,'update' FROM ${table} WHERE content_id=? AND title<>?`
+      ).run(now, entity, contentId, title);
+      db.prepare(`UPDATE ${table} SET title=?,update_time=? WHERE content_id=? AND title<>?`).run(
+        title,
+        now,
+        contentId,
+        title
+      );
       for (const { id } of rows) {
-        db.prepare(`UPDATE ${table} SET title=?,update_time=? WHERE id=?`).run(title, now, id);
-        db.prepare(
-          "INSERT INTO operation(operation_time,operation_id,operation_content_type,operation_action) VALUES (?,?,?,'update')"
-        ).run(now, id, entity);
         changed.push({ channel: `${entity}:updated`, field, id });
       }
     }

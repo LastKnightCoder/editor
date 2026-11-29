@@ -21,6 +21,7 @@ export const CONTEXT_WRITE_EVENTS: ReadonlySet<string> = new Set([
   "create-article",
   "create-article-from-project-item",
   "update-article",
+  "articles:patch-scoped",
   "delete-article",
   "build-article-from-content",
   "video-note-item:create",
@@ -30,6 +31,7 @@ export const CONTEXT_WRITE_EVENTS: ReadonlySet<string> = new Set([
   // 项目文档（含改标题、增删）
   "project:mutate-document",
   "update-project-item",
+  "project-item:update-metadata",
   "delete-project-item",
   "delete-project",
   "add-root-project-item",

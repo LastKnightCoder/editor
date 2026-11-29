@@ -1,6 +1,6 @@
-import { createArticle, deleteArticle } from "@/commands/article";
+import { createArticle, deleteArticle, patchScopedArticle } from "@/commands/article";
 import { createScopedCard, deleteScopedCard } from "@/commands/card";
-import { mutateProjectDocument } from "@/commands/project";
+import { mutateProjectDocument, updateProjectItemMetadata } from "@/commands/project";
 import { DEFAULT_CARD_CONTENT } from "@/constants/card";
 import { queryClient } from "@/queryClient";
 import { bindDatabaseCommands } from "@/services/command-context";
@@ -8,6 +8,7 @@ import useSettingStore from "@/stores/useSettingStore";
 import { mergeCardIntoCache, removeCardFromCache } from "@/features/cards/cache";
 import type { ToolDefinition, ToolExecutionContext, ToolJsonSchema } from "@/types/tool";
 import { getContentLength } from "@/utils/helper";
+import { defaultProjectItemEventBus } from "@/utils/event-bus/project-item-event-bus";
 import type { MCPProviderDefinition } from "./types";
 
 type Args = Record<string, unknown>;
@@ -16,7 +17,9 @@ const writeCommands = {
   deleteScopedCard,
   createArticle,
   deleteArticle,
+  patchScopedArticle,
   mutateProjectDocument,
+  updateProjectItemMetadata,
 };
 const positiveId = { type: "integer", minimum: 1 };
 const parentId = { type: "integer", minimum: 0, description: "父文档 ID，项目根目录填 0。" };
@@ -89,12 +92,42 @@ function writeTool(
   };
 }
 
+function titleWriteTool(kind: "article" | "project_document"): ToolDefinition {
+  const isArticle = kind === "article";
+  const label = isArticle ? "文章" : "项目文档";
+  const idKey = isArticle ? "articleId" : "documentId";
+  return writeTool(
+    `update_${kind}_title`,
+    `修改${label}标题`,
+    `修改已有${label}的标题，同时更新共用同一正文的文章和所有项目文档；多处挂载同步改名，独立副本不受影响。保留正文、标签和目录位置。${idKey} 是${label}实体 ID，不是 contentId。`,
+    { [idKey]: positiveId, title: { ...title, minLength: 1 } },
+    [idKey, "title"],
+    ["articles", "projects"],
+    async (args, commands, databaseName) => {
+      const id = integer(args, idKey);
+      const nextTitle = stringArg(args, "title", true).trim();
+      if (isArticle) {
+        const article = await commands.patchScopedArticle(databaseName, id, { title: nextTitle });
+        return { articleId: article.id, contentId: article.contentId, title: article.title };
+      }
+      const item = await commands.updateProjectItemMetadata({ id, title: nextTitle });
+      if (!item) throw new Error("项目文档不存在或已删除");
+      if (activeDatabase(databaseName))
+        defaultProjectItemEventBus
+          .createEditor()
+          .publishProjectItemEvent("project-item:updated", item);
+      return { documentId: item.id, contentId: item.contentId, title: item.title };
+    }
+  );
+}
+
 export function entityWriteTools(kind: "card" | "article"): ToolDefinition[] {
   const isCard = kind === "card";
   const label = isCard ? "卡片" : "文章";
   const idKey = `${kind}Id`;
   const refreshKeys = isCard ? [] : ["articles"];
   return [
+    ...(isCard ? [] : [titleWriteTool("article")]),
     writeTool(
       `create_${kind}`,
       `新建${label}`,
@@ -154,9 +187,10 @@ function readPosition(args: Args) {
 export const projectDocumentToolsProvider: MCPProviderDefinition = {
   id: "project-document-tools",
   name: "项目文档工具",
-  description: "新建、关联、移除和移动项目目录中的文档。",
+  description: "新建、关联、移除和移动项目目录中的文档，修改文档及关联内容的标题。",
   defaultEnabled: true,
   tools: () => [
+    titleWriteTool("project_document"),
     writeTool(
       "create_project_document",
       "新建项目文档",

@@ -29,7 +29,10 @@ import ContentTable from "./content";
 import { contentTitle } from "./content-ai-meta";
 import { ContentIdentityTable } from "./content-identity";
 import type { ContentEntityTarget } from "@tau/db-schema/content-identities";
-import { prepareCanonicalContentTitle } from "../collaboration/content-sessions";
+import {
+  prepareCanonicalContentTitle,
+  projectContentTitle,
+} from "../collaboration/content-sessions";
 import CardTable from "./card";
 import ArticleTable from "./article";
 import VideoNoteTable from "./video-note";
@@ -410,9 +413,23 @@ export default class ProjectTable {
 
     if (changed) {
       Operation.insertOperation(db, "project-item", "update", item.id, now);
-      this.broadcastProjectItemUpdated(db, item, ctx);
     }
-    return { saved: this.getProjectItem(db, item.id), publishTitle: title.publish };
+    const related =
+      requestedTitle !== undefined && item.contentId > 0
+        ? projectContentTitle(db, item.contentId, title.title ?? item.title)
+        : [];
+    return {
+      saved: this.getProjectItem(db, item.id),
+      publishTitle: () => {
+        title.publish?.();
+        if (changed) this.broadcastProjectItemUpdated(db, item, ctx);
+        for (const entry of related)
+          ctx.broadcastAll(entry.channel, {
+            databaseName: basename(db.name),
+            [entry.field]: entry.id,
+          });
+      },
+    };
   }
 
   static updateProjectItemDirectory(db: Database.Database, item: ProjectItem): ProjectItem | null {

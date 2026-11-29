@@ -190,6 +190,8 @@ PDF 域统一提供列表轻表、单条查询、创建、选择与阅读器。�
 
 ### 文章 / 卡片库的列表排布
 
-AI 的「文章工具」由 `mcp/providers/article-tools.ts` 默认注册：`set_article_pinned(articleId, pinned)` 设置或取消置顶，`update_article_tags(articleId, tags)` 整体替换标签；参数校验、标签清理与写操作声明和卡片共用 `entity-metadata-tools.ts`。数据库与取消信号取执行上下文，经 `bindDatabaseCommands` 调用 `articles:patch-scoped`，主进程校验库身份与文章存在性，并在当前记录上合并元数据；置顶沿用独立置顶命令，不改变编辑时间。成功且原库仍为活动库时回填文章详情、失效文章分页与标签计数，并发布本窗口文章更新事件；其他窗口沿用主进程广播，切库后的迟到结果不更新新库缓存。
+AI 的「文章工具」由 `mcp/providers/article-tools.ts` 默认注册：`set_article_pinned(articleId, pinned)` 设置或取消置顶，`update_article_tags(articleId, tags)` 整体替换标签；参数校验、标签清理与写操作声明和卡片共用 `entity-metadata-tools.ts`。`document-write-tools.ts` 提供 `update_article_title(articleId, title)` 和 `update_project_document_title(documentId, title)`，分别调用 `articles:patch-scoped` 和 `project-item:update-metadata`；主进程按非零 `contentId` 在同一事务更新文章、项目文档与视频笔记条目的标题，保留正文、其他元数据和目录挂载，相同标题不重复写入。事务提交后才更新活跃正文会话并广播实体通知，关联侧通知包含来源窗口；项目文档工具补发本窗口目标条目的更新事件。
+
+数据库与取消信号取执行上下文，经 `bindDatabaseCommands` 调用元数据命令，主进程校验库身份与文章存在性，并在当前记录上合并补丁；置顶沿用独立置顶命令，不改变编辑时间。成功且原库仍为活动库时刷新对应查询与本窗口实体事件；其他窗口沿用主进程广播，切库后的迟到结果不更新新库缓存。标题写入命令同时触发脉络与检索索引刷新。
 
 列表排布复用 `features/shared/list`，卡片在轻表结果上派生排序，文章分页排序由主进程白名单映射。视图与排序偏好按各域既有作用域保存；分页和数据身份不依赖 UI 标签，组件不复制另一套列表控制器。
