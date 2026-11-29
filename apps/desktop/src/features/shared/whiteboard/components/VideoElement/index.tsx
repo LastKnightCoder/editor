@@ -8,7 +8,7 @@ import { If } from "@tau/ui";
 import LocalVideo from "@/components/LocalVideo";
 import OnlineVideoLoader from "@/components/OnlineVideoLoader";
 import { useOnlineVideo } from "@/hooks/useOnlineVideo";
-import { isOnlineVideoType } from "@/types/online-video";
+import { type OnlineVideoMetaInfo, isOnlineVideoType } from "@/types/online-video";
 import { ResizeCircle as ResizeCircle } from "@tau/whiteboard";
 import { ArrowConnectPointGroup as ArrowConnectPointGroup } from "@tau/whiteboard";
 import { ArrowDropConnectPoint as ArrowDropConnectPoint } from "@tau/whiteboard";
@@ -57,7 +57,9 @@ const VideoElementComponent = memo((props: VideoElementProps) => {
     () => src.startsWith("tau-collab-") || shouldUseLocalVideoCache(src, autoCacheRemoteVideo),
     [src, autoCacheRemoteVideo]
   );
-  const onlineMeta = isOnlineVideoType(metaInfo?.type) ? metaInfo : undefined;
+  const onlineMeta = isOnlineVideoType(metaInfo?.type)
+    ? (metaInfo as OnlineVideoMetaInfo)
+    : undefined;
   const online = useOnlineVideo(onlineMeta);
 
   const board = useBoard();
@@ -149,6 +151,8 @@ const VideoElementComponent = memo((props: VideoElementProps) => {
             <>
               <OnlineVideoLoader
                 providerId={String(onlineMeta?.type)}
+                cover={onlineMeta?.thumbnail}
+                coverKey={onlineMeta?.title ?? src}
                 loading={online.loading}
                 error={online.error}
                 streamProgress={online.streamProgress}

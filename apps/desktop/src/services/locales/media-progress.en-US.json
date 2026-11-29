@@ -28,5 +28,6 @@
   "loader.video": "Video",
   "loader.audio": "Audio",
   "loader.track": "Download",
-  "loader.fromFailed": "{{source}} video failed to load"
+  "loader.fromFailed": "{{source}} video failed to load",
+  "loader.playable": "Plays once the download finishes"
 }

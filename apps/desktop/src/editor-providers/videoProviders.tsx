@@ -28,6 +28,10 @@ const OnlineContent: VideoContentProvider["Content"] = ({ element, renderPlaybac
     <>
       <OnlineVideoLoader
         providerId={providerId}
+        cover={
+          typeof element.metaInfo?.thumbnail === "string" ? element.metaInfo.thumbnail : undefined
+        }
+        coverKey={String(element.metaInfo?.title ?? element.src ?? providerId)}
         framed
         loading={loading}
         error={error}
@@ -46,6 +50,7 @@ const RemoteContent: VideoContentProvider["Content"] = ({ element, renderPlaybac
   return (
     <>
       <RemoteVideoLoader
+        coverKey={element.src}
         framed
         loading={loading}
         error={error}

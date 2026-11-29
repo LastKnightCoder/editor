@@ -11,12 +11,14 @@ import RemoteVideoLoader from "@/components/RemoteVideoLoader";
 import { useOnlineVideo } from "@/hooks/useOnlineVideo";
 import { shouldUseLocalVideoCache } from "@/utils/video";
 import { isLocalVideoMeta, isRemoteVideoMeta, type VideoMetaInfo } from "@/types";
+import type { OnlineVideoMetaInfo } from "@/types/online-video";
 
 export function useVideoNoteSource(metaInfo: VideoMetaInfo | null | undefined) {
   const autoCacheRemoteVideo = useSettingStore(state => state.setting.misc.video.autoCacheRemote);
   const local = metaInfo && isLocalVideoMeta(metaInfo) ? metaInfo : undefined;
   const remoteMeta = metaInfo && isRemoteVideoMeta(metaInfo) ? metaInfo : undefined;
-  const onlineMeta = metaInfo && !local && !remoteMeta ? metaInfo : undefined;
+  const onlineMeta =
+    metaInfo && !local && !remoteMeta ? (metaInfo as OnlineVideoMetaInfo) : undefined;
 
   // 两个 hook 每次都调用，不适用的来源传 undefined（内部不做事）
   const online = useOnlineVideo(onlineMeta);
@@ -41,6 +43,8 @@ export function useVideoNoteSource(metaInfo: VideoMetaInfo | null | undefined) {
   const loader = onlineMeta ? (
     <OnlineVideoLoader
       providerId={onlineMeta.type}
+      cover={onlineMeta.thumbnail}
+      coverKey={onlineMeta.title ?? onlineMeta.type}
       loading={online.loading}
       error={online.error}
       streamProgress={online.streamProgress}
@@ -48,6 +52,7 @@ export function useVideoNoteSource(metaInfo: VideoMetaInfo | null | undefined) {
     />
   ) : remoteMeta ? (
     <RemoteVideoLoader
+      coverKey={remoteMeta.url}
       loading={remote.loading}
       error={remote.error}
       streamProgress={remote.streamProgress}
