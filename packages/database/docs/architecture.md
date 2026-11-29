@@ -61,6 +61,11 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 
 - `RowDetailModal` 包内骨架（左正文右属性栏，<960 容器查询退化单栏，同一棵树重排）。打开来源：行点击或宿主 onRowDetailOpen 接管。
 - 正文由宿主插槽 RowDetailBody 提供（桌面为 ContentEditor 会话）；关闭/切换行前等待插槽 flush()；卸载后补丁经 onDetachedRowPatch 提交（带原行预期值，迟到结果不重建已删除行）。
+- 派生数据宿主可声明 slots.retainRowDetail，在结果移除当前行时保留打开时的行快照和正文实例；宿主核对来源是否仍存在并解释结果变化。普通数据库默认仍在行删除时关闭详情。保留快照不把已消失的行重新写入 store。
+- 字段渲染器与正文插槽可消费 RowDetailCloseContext，在打开来源前等待当前正文 flush 并关闭详情；导航仍由宿主处理。
+- 正文 flush 失败时保留当前行和详情，不继续关闭、切换行或来源导航。插槽经 onSaveFailureChange 报告失败与恢复：失败期间头部的上一条 / 下一条 / 关闭不可用并说明原因，恢复入口由插槽原位提供。
+- 宿主可声明 slots.rowDetail：hostLead 把头部左侧交给插槽（经 leadSlot portal 渲染来源导航）；compactProperties 让窄窗口把属性折成标题下的摘要行与原位展开，正文紧随标题；useForm 按行返回 "fields" 时不挂正文插槽，弹窗收窄只展示字段；返回 "panel" 时不开弹窗，改渲染宿主 Panel（拿到行、位置、上一条 / 下一条、关闭与只读属性列表），主列入口图标随形态变化。
+- 当前行离开投影但详情保留时，头部以「不在结果中」代替计数，上一条 / 下一条从它最后所在的位置继续。
 - 属性与标题实时写回 store；详情侧可增删列（受 readonly/allowDeleteColumn 限制）；属性栏上移/下移排序（非拖拽）；上一条/下一条按当前视图投影后的行序。
 - 文本主列使用标题输入框；其他类型的主列使用 PropertyRow，沿用字段的 Renderer、Editor 和保存转换，禁止将对象、日期或布尔值通过标题输入框保存为字符串。
 

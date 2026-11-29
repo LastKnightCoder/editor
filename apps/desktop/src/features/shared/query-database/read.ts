@@ -2,6 +2,7 @@ import {
   isQuerySource,
   QUERY_LIMITS,
   querySerializedBytes,
+  legacyQueryDetail,
   type QueryReader,
   type QueryRecord,
 } from "@tau/shared/query-database";
@@ -20,7 +21,7 @@ const sourceKinds: Record<string, string> = {
   card: "card",
   article: "article",
   "project-item": "document",
-  "diary-moment": "diary",
+  "diary-moment": "diary-moment",
 };
 
 export function createQueryReader(
@@ -131,6 +132,15 @@ export function createQueryReader(
       throw new Error("读取的数据过大，请缩小范围");
     return {
       items,
+      details: Object.fromEntries(
+        items.map(item => [
+          item.id,
+          // 待办行的详情是任务本身（带发生日期）；日程行沿用唯一来源实体
+          request.source === "todos"
+            ? { kind: "task" as const, ref: { key: item.id } }
+            : legacyQueryDetail([{ key: "source", title: "来源", type: "entity" }], item),
+        ])
+      ),
       ...(result.nextCursor ? { cursor: result.nextCursor } : {}),
     };
   };

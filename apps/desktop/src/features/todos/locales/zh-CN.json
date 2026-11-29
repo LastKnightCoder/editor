@@ -144,6 +144,8 @@
   "drawer.focus": "专注",
   "drawer.delete": "删除（可撤销）",
   "drawer.taskTitle": "任务标题",
+  "drawer.occurrence": "这一次：{{date}}",
+  "drawer.occurrenceCheck": "完成 {{date}} 这一次",
   "field.inheritGroup": "· 随父任务",
   "field.chooseGroup": "选择项目",
   "field.moveGroup": "移动到项目",

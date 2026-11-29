@@ -29,6 +29,8 @@ export function DocTaskDrawer({
   onToggle,
   onPromote,
   onExclude,
+  headerActions,
+  children,
 }: {
   task: DocTaskItem | null;
   source: DocTaskSource | undefined;
@@ -38,6 +40,10 @@ export function DocTaskDrawer({
   onToggle(task: DocTaskItem): void;
   onPromote(task: DocTaskItem): void;
   onExclude(source: DocTaskSource): void;
+  /** 头部操作区追加的宿主控件（如查询结果的上一条 / 下一条） */
+  headerActions?: ReactNode;
+  /** 正文末尾追加的宿主区块 */
+  children?: ReactNode;
 }) {
   const { locale } = useTodosI18n();
   const { t: tReminder } = useI18n(reminderMessages, desktopI18n);
@@ -89,6 +95,7 @@ export function DocTaskDrawer({
         )
       }
       subtitle={<span className="text-ink-3 text-[11.5px]">{t("doc.editTitleInSource")}</span>}
+      actions={headerActions}
     >
       {current && currentSource && (
         <div className="flex flex-col gap-4 text-[13px]">
@@ -205,6 +212,7 @@ export function DocTaskDrawer({
               {t("doc.exclude")}
             </Button>
           </div>
+          {children}
         </div>
       )}
     </Drawer>

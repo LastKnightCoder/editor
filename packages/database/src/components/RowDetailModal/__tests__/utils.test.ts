@@ -69,6 +69,13 @@ describe("RowDetailModal utils", () => {
     expect(neighborRowIds(["a", "b"], "x")).toEqual({ index: -1, prev: null, next: null });
   });
 
+  // 查询刷新把当前行筛掉后，用户不能被困在这一条：从它离开前的位置继续
+  it("neighborRowIds：离开结果的行从原位置继续上一条 / 下一条", () => {
+    expect(neighborRowIds(["a", "c", "d"], "b", 1)).toEqual({ index: -1, prev: "a", next: "c" });
+    expect(neighborRowIds(["a"], "b", 1)).toEqual({ index: -1, prev: "a", next: null });
+    expect(neighborRowIds([], "b", 0)).toEqual({ index: -1, prev: null, next: null });
+  });
+
   it("coverImagesOf 取第一个有图的图片列", () => {
     const isImagesColumn = (col: ColumnDef) => pluginManager.hasCapability(col.type, "images");
     const columns = [column("empty", "image"), column("cover", "image"), column("more", "image")];

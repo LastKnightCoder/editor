@@ -1,6 +1,7 @@
 import { queryUiErrorText, queryUiTranslator, useQueryUiI18n } from "./ui.i18n";
 import {
   useEffect,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -9,9 +10,10 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { ChevronUp, Eye, Lock, MoreHorizontal, Plus } from "lucide-react";
+import { ChevronUp, Eye, MoreHorizontal, Plus } from "lucide-react";
 import Database, {
   defineDatabaseExtension,
+  RowDetailCloseContext,
   type DatabaseProps,
   type DatabaseRef,
   type CellPlugin,
@@ -48,9 +50,10 @@ import {
   QueryToggleButton,
   type QueryStatusKind,
 } from "./QueryParts";
-import { openEntity } from "@/services/open-content";
-import { openPage } from "@/services/page-navigation";
-import { parseTaskKey } from "@tau/shared/task-assistant";
+import { openQueryEntity } from "./open";
+import { QueryRowDetailBody, useQueryDetailForm } from "./QueryRowDetailBody";
+import { QueryTaskPanel } from "./QueryTaskPanel";
+import { QueryDetailContext } from "./detailContext";
 import type { EditorTextField } from "@tau/editor/source-contracts";
 
 const entityModel = defineFieldModel({
@@ -73,6 +76,7 @@ const entityPlugin: CellPlugin<unknown> = {
   valueType: "text",
   Renderer: ({ value }) => {
     const { t } = useQueryUiI18n();
+    const closeDetail = useContext(RowDetailCloseContext);
     if (!value || typeof value !== "object") return null;
     return (
       <button
@@ -81,7 +85,10 @@ const entityPlugin: CellPlugin<unknown> = {
         className="text-ink-1 decoration-line-1 w-full truncate px-2 text-left underline-offset-[3px] hover:underline"
         onClick={event => {
           event.stopPropagation();
-          void openQueryEntity(value).catch(error => toast.error(queryUiErrorText(error)));
+          void (async () => {
+            if (closeDetail && !(await closeDetail())) return;
+            await openQueryEntity(value);
+          })().catch(error => toast.error(queryUiErrorText(error)));
         }}
       >
         {String(value.title ?? value.id)}
@@ -91,7 +98,19 @@ const entityPlugin: CellPlugin<unknown> = {
 };
 const queryExtension = defineDatabaseExtension({
   id: "tau.query-database",
-  create: () => ({ fieldTypes: [entityPlugin] }),
+  create: () => ({
+    fieldTypes: [entityPlugin],
+    slots: {
+      RowDetailBody: QueryRowDetailBody,
+      retainRowDetail: true,
+      rowDetail: {
+        hostLead: true,
+        compactProperties: true,
+        useForm: useQueryDetailForm,
+        Panel: QueryTaskPanel,
+      },
+    },
+  }),
 });
 const extensions = [queryExtension];
 const readonlyConfig = {
@@ -101,36 +120,6 @@ const readonlyConfig = {
   allowDeleteColumn: false,
   allowViewEditing: true,
 };
-
-async function openQueryEntity(value: { kind?: unknown; id?: unknown; title?: unknown }) {
-  if (
-    typeof value.kind !== "string" ||
-    (typeof value.id !== "string" && typeof value.id !== "number")
-  )
-    return;
-  const id = Number(value.id);
-  if (value.kind === "card" || value.kind === "article")
-    return openEntity({ kind: value.kind, id });
-  if (value.kind === "document") return openEntity({ kind: "project-item", id });
-  if (value.kind === "project") return openPage("project-detail", { id });
-  if (value.kind === "whiteboard") return openPage("whiteboard-detail", { id });
-  if (value.kind === "diary")
-    return openPage(
-      "diary",
-      typeof value.title === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.title)
-        ? { date: value.title }
-        : {}
-    );
-  if (value.kind === "event" && id > 0) return openPage("schedule", { eventId: id });
-  if (value.kind === "todo") {
-    const target = parseTaskKey(String(value.id));
-    if (target?.taskRef.kind === "todo")
-      return openPage("todos", { selectedId: target.taskRef.todoId });
-  }
-  throw Object.assign(new Error("当前来源不支持直接打开"), {
-    code: "QUERY_SOURCE_OPEN_UNSUPPORTED",
-  });
-}
 
 export interface QueryDatabasePanelProps {
   definition: QueryDefinition;
@@ -609,39 +598,42 @@ export function QueryDatabasePanel({
           <i className="bg-accent animate-progress-flow absolute inset-y-0 block w-1/3 rounded-full" />
         </div>
       )}
-      <Database
-        ref={instance}
-        {...viewCallbacks}
-        bare
-        className="min-h-0 flex-1"
-        columns={data.columns}
-        data={data.rows}
-        views={viewState.views}
-        activeViewId={activeView.id}
-        viewConfig={activeView.config}
-        extensions={extensions}
-        readonly
-        config={readonlyConfig}
-        toolbar={
-          block
-            ? {
-                flush: true,
-                lead: (
-                  <span className="text-ink-1 mr-3 shrink-0 pl-2 text-[15px] font-semibold whitespace-nowrap">
-                    {sourceTitle ?? t("query")}
-                  </span>
-                ),
-                extra: (
-                  <>
-                    {columnsMenu}
-                    {statusPill}
-                    {toggle}
-                  </>
-                ),
-              }
-            : { extra: columnsMenu }
-        }
-      />
+      <QueryDetailContext.Provider value={state.result}>
+        <Database
+          key={state.binding}
+          ref={instance}
+          {...viewCallbacks}
+          bare
+          className="min-h-0 flex-1"
+          columns={data.columns}
+          data={data.rows}
+          views={viewState.views}
+          activeViewId={activeView.id}
+          viewConfig={activeView.config}
+          extensions={extensions}
+          readonly
+          config={readonlyConfig}
+          toolbar={
+            block
+              ? {
+                  flush: true,
+                  lead: (
+                    <span className="text-ink-1 mr-3 shrink-0 pl-2 text-[15px] font-semibold whitespace-nowrap">
+                      {sourceTitle ?? t("query")}
+                    </span>
+                  ),
+                  extra: (
+                    <>
+                      {columnsMenu}
+                      {statusPill}
+                      {toggle}
+                    </>
+                  ),
+                }
+              : { extra: columnsMenu }
+          }
+        />
+      </QueryDetailContext.Provider>
       {!state.result && state.loading && (
         <div
           className={cn(
@@ -654,12 +646,6 @@ export function QueryDatabasePanel({
         </div>
       )}
       {empty && <div className={block ? undefined : "absolute inset-x-0 top-20"}>{empty}</div>}
-      {!block && state.result && state.result.rows.length > 0 && (
-        <div className="text-ink-3 flex h-8 shrink-0 items-center gap-1.5 px-8 text-[12px]">
-          <Lock className="size-3" strokeWidth={2} />
-          {t("result.readonly")}
-        </div>
-      )}
     </div>
   );
 

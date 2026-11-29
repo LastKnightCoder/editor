@@ -8,7 +8,7 @@ import {
 } from "@tau/database";
 import { RowDetailBody, isBlankDocument } from "../RowDetailBody";
 const { builtInPlugins } = plugins;
-import { act, forwardRef } from "react";
+import { act, forwardRef, useImperativeHandle } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
@@ -106,6 +106,7 @@ async function renderDetail(
     onDeleteRow: (id: string) => void;
     readonly: boolean;
     Body: typeof RowDetailBody;
+    retainRowDetail: boolean;
   }> = {}
 ) {
   const fixture = buildStore(fixtureRows());
@@ -116,7 +117,12 @@ async function renderDetail(
   await act(async () => {
     root!.render(
       <DndProvider backend={HTML5Backend}>
-        <DatabaseHostContext.Provider value={{ RowDetailBody: props.Body ?? RowDetailBody }}>
+        <DatabaseHostContext.Provider
+          value={{
+            RowDetailBody: props.Body ?? RowDetailBody,
+            retainRowDetail: props.retainRowDetail,
+          }}
+        >
           <DatabaseContext.Provider value={fixture.store}>
             <RowDetailModal
               rowId={rowId}
@@ -163,6 +169,42 @@ const typeInto = (el: HTMLTextAreaElement, value: string) => {
 };
 
 describe("RowDetailModal", () => {
+  it("正文提交失败时保留当前行与详情，重试成功后才切换或关闭", async () => {
+    let reject = true;
+    const Body = forwardRef<RowDetailBodyHandle, RowDetailBodyProps>(({ row }, ref) => {
+      useImperativeHandle(ref, () => ({
+        flush: async () => {
+          if (reject) throw new Error("正文传输失败");
+        },
+      }));
+      return <div data-testid="source-row">{row.id}</div>;
+    });
+    const { onClose } = await renderDetail("r1", { Body, readonly: true });
+    await press(card(), "j");
+    expect(card().querySelector('[data-testid="source-row"]')?.textContent).toBe("r1");
+    await click(button("关闭"));
+    expect(onClose).not.toHaveBeenCalled();
+    reject = false;
+    await press(card(), "j");
+    expect(card().querySelector('[data-testid="source-row"]')?.textContent).toBe("r3");
+    await click(button("关闭"));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+  it("派生结果移除当前行时宿主可保留正文实例，普通行的默认关闭行为不变", async () => {
+    const { store, onClose } = await renderDetail("r1", { readonly: true, retainRowDetail: true });
+    const editor = card().querySelector('[data-testid="description"]');
+    await act(async () => {
+      store
+        .getState()
+        .dispatch(
+          { type: "rows.receive", rows: fixtureRows().filter(row => row.id !== "r1") },
+          "external"
+        );
+    });
+    expect(card().querySelector('[data-testid="description"]')).toBe(editor);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(store.getState().rows.some(row => row.id === "r1")).toBe(false);
+  });
   it("持久化拒绝晚到正文补丁时不硬删新内容，不改变旧内存行", async () => {
     const Body = forwardRef<RowDetailBodyHandle, RowDetailBodyProps>((props, ref) => (
       <RowDetailBody {...props} ref={ref} onRowChange={async () => false} />

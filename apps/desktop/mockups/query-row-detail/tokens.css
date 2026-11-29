@@ -1,0 +1,139 @@
+/* tokens：取值与 packages/themes/src/tokens.css 的 paper 主题一致（明 / 暗） */
+[data-mode="light"] {
+  color-scheme: light;
+  --page: #f3eee2;
+  --surface: #fffdf9;
+  --surface-hover: #f6f3ef;
+  --sunken: #e7dbc8;
+  --track: #e0d6c3;
+  --hover: rgba(67, 57, 44, 0.05);
+  --press: rgba(67, 57, 44, 0.09);
+  --selected: rgba(217, 119, 87, 0.12);
+  --ink-1: #43392c;
+  --ink-2: #6a5c49;
+  --ink-3: #a89a85;
+  --ink-inv: #fff8ef;
+  --line-1: #e9e1d2;
+  --line-2: rgba(233, 225, 210, 0.55);
+  --accent: hsl(22 58% 42%);
+  --accent-hover: hsl(22 58% 35%);
+  --accent-soft: hsla(22, 58%, 42%, 0.12);
+  --accent-text: #a05236;
+  --focus-ring: 0 0 0 3px rgba(217, 119, 87, 0.28);
+  --ok: #61795f;
+  --ok-soft: #e5ede2;
+  --warn: #a38c4d;
+  --warn-soft: #f6efd6;
+  --danger: #b0564d;
+  --danger-soft: #f6e3e0;
+  --tag-1: #61795f;
+  --tag-1-soft: #e5ede2;
+  --tag-2: #5c7d99;
+  --tag-2-soft: #e2ebf3;
+  --tag-3: #8a7aa6;
+  --tag-3-soft: #ebe6f3;
+  --tag-4: #a38c4d;
+  --tag-4-soft: #f6efd6;
+  --overlay: rgba(67, 57, 44, 0.35);
+  --shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+  --shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.4);
+  --shadow-paper:
+    0 0 0 1px rgba(120, 100, 70, 0.07), 0 2px 4px -1px rgba(120, 100, 70, 0.12),
+    0 22px 44px -18px rgba(120, 100, 70, 0.45);
+}
+[data-mode="dark"] {
+  color-scheme: dark;
+  --page: #221d16;
+  --surface: #2e2820;
+  --surface-hover: #39332b;
+  --sunken: #100d08;
+  --track: #463d31;
+  --hover: rgba(236, 226, 208, 0.06);
+  --press: rgba(236, 226, 208, 0.11);
+  --selected: hsla(22, 62%, 65%, 0.2);
+  --ink-1: #ece2d0;
+  --ink-2: #a89a85;
+  --ink-3: #857768;
+  --ink-inv: #241a10;
+  --line-1: #3a3227;
+  --line-2: rgba(58, 50, 39, 0.55);
+  --accent: hsl(22 62% 65%);
+  --accent-hover: hsl(22 62% 72%);
+  --accent-soft: hsla(22, 62%, 65%, 0.16);
+  --accent-text: hsl(22 66% 70%);
+  --focus-ring: 0 0 0 3px hsla(22, 62%, 65%, 0.3);
+  --ok: #8cab87;
+  --ok-soft: #243023;
+  --warn: #c4a458;
+  --warn-soft: #302917;
+  --danger: #d97e66;
+  --danger-soft: #34201a;
+  --tag-1: #8cab87;
+  --tag-1-soft: #243023;
+  --tag-2: #83aecf;
+  --tag-2-soft: #1e2a35;
+  --tag-3: #a596c8;
+  --tag-3-soft: #292335;
+  --tag-4: #c4a458;
+  --tag-4-soft: #302917;
+  --overlay: rgba(10, 8, 5, 0.55);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+  --shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.65);
+  --shadow-paper: 0 0 0 1px rgba(0, 0, 0, 0.3), 0 22px 44px -18px rgba(0, 0, 0, 0.7);
+}
+:root {
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --font:
+    -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans",
+    "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Menlo, monospace;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+body {
+  background: var(--page);
+  color: var(--ink-1);
+  font: 13px/1.6 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  outline: 0;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+button:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+svg.i {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+svg.i.s {
+  width: 13px;
+  height: 13px;
+}
+svg.i.xs {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.1;
+}

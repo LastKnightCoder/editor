@@ -144,6 +144,8 @@
   "drawer.focus": "Focus",
   "drawer.delete": "Delete with undo",
   "drawer.taskTitle": "Task title",
+  "drawer.occurrence": "This occurrence: {{date}}",
+  "drawer.occurrenceCheck": "Complete the {{date}} occurrence",
   "field.inheritGroup": "· Inherits parent project",
   "field.chooseGroup": "Choose project",
   "field.moveGroup": "Move to project",

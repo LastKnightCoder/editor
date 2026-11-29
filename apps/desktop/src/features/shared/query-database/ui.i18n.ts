@@ -15,6 +15,8 @@ export function useQueryUiI18n() {
 export function queryUiErrorText(error: unknown, includeName = false): string {
   if (error && typeof error === "object" && "code" in error) {
     switch (error.code) {
+      case "QUERY_DETAIL_UNAVAILABLE":
+        return queryUiTranslator.t("error.detailUnavailable");
       case "QUERY_SOURCE_OPEN_UNSUPPORTED":
         return queryUiTranslator.t("error.openUnsupported");
       case "QUERY_SAVE_IN_PROGRESS":

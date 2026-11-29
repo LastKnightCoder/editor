@@ -37,7 +37,7 @@ window.verifyQueryRuntime = async () => {
   const card = (id,title,tags,wordCount) => ({id,title,tags,wordCount,createdAt:1,updatedAt:1000,source:{kind:'card',id:id.slice(5),title}});
   const rows = [card('card:1','读书卡片',['读书'],100),card('card:2','其他',['工作'],200)];
   let reads = 0;
-  const read = async () => { reads++; return {items:rows}; };
+  const read = async () => { reads++; return {items:rows,details:Object.fromEntries(rows.map(row=>[row.id,{kind:'entity',ref:{kind:'card',id:row.source.id}}]))}; };
   const waitClean = async () => {
     for(let index=0;index<200 && document.querySelector('iframe');index++)
       await new Promise(resolve=>setTimeout(resolve,10));
@@ -46,11 +46,14 @@ window.verifyQueryRuntime = async () => {
   const definition = {version:1,language:'dsl',code:'TABLE title, wordCount TYPE number FROM cards WHERE hasTag("读书")'};
   const first = await startQuery({definition,context,read}).result;
   if(first.rows.length !== 1 || first.rows[0].values.title !== '读书卡片') throw new Error('DSL result mismatch');
+  if(first.rows[0].detail?.ref.id !== '1') throw new Error('DSL lost its detail target');
   rows.push(card('card:3','新卡片',['读书'],50));
   const refreshed = await startQuery({definition,context,read}).result;
   if(refreshed.rows.length !== 2) throw new Error('Full refresh did not read new data');
   const javascript = await startQuery({definition:{version:1,language:'javascript',code:'const cards=await data.cards.collect(); return {columns:[{key:"n",title:"数量",type:"number"}],rows:[{id:"total",values:{n:cards.length}}]};'},context,read}).result;
   if(javascript.rows[0].values.n !== 3) throw new Error('JavaScript RPC result mismatch');
+  const detailed = await startQuery({definition:{version:1,language:'javascript',code:'const cards=await data.cards.collect();return {columns:[{key:"title",title:"标题",type:"text"}],rows:cards.map(card=>({id:card.id,values:{title:card.title},detail:ctx.detail(card)}))};'},context,read}).result;
+  if(detailed.rows.length !== 3 || detailed.rows[2].detail?.ref.id !== '3') throw new Error('Script detail target did not survive Worker validation');
   const migrated=await startQuery({definition:{version:1,language:'dsl',code:'TABLE title AS "开头", tags AS "标签", createdAt AS "创建时间", updatedAt AS "更新时间", wordCount AS "字数", source AS "来源" FROM cards'},context,read}).result;
   if(migrated.rows.length !== 3 || migrated.columns.find(column=>column.key==='createdAt')?.type !== 'date' || migrated.rows[0].values.createdAt !== 1 || migrated.rows[0].values.source.id !== '1') throw new Error('Migrated card query mismatch');
   let networkBlocked = false;
@@ -77,7 +80,7 @@ window.verifyQueryRuntime = async () => {
       : ""
   }
   await waitClean();
-  return {mode:${JSON.stringify(mode)},dsl:true,migratedDsl:true,javascript:true,fullRefresh:true,networkBlocked,timeoutTerminated:terminated,cleanup:true,retryRecovered:true,oomRecovery};
+  return {mode:${JSON.stringify(mode)},dsl:true,migratedDsl:true,javascript:true,detailTargets:true,fullRefresh:true,networkBlocked,timeoutTerminated:terminated,cleanup:true,retryRecovered:true,oomRecovery};
 };`
     );
     let destination;

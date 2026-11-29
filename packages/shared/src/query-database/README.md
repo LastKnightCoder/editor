@@ -30,6 +30,7 @@ return {
   rows: cards.map(card => ({
     id: card.id,
     values: { title: card.title, words: card.wordCount },
+    detail: ctx.detail(card),
   })),
 };
 ```
@@ -38,7 +39,9 @@ collect 读取所有分页，超过预算或游标无法推进时失败。卡片
 
 cards / articles / projects / documents / whiteboards 的 id 带实体类型前缀，source.id 是原始编号字符串；documents.projectIds 是原始数字数组，可用 Number(project.source.id) 关联项目。
 
-ctx 包含 params、now、today 和 timeZone。返回日期值使用时间戳或 ISO 日期，空值为 null；多选是文本数组；entity 是 `{kind,id,title?}`。ID 和 key 不能依赖当前数组下标，聚合行可按分组键生成稳定身份。
+ctx 包含 params、now、today、timeZone 与 detail(record)。detail 只识别 collect 返回的原记录，返回 entity/content/task 详情目标或 null（task 的 ref.key 是任务身份，周期任务带 `@YYYY-MM-DD` 发生日期）；行 detail 与 values 独立，不能用用户列存放来源元数据。普通 DSL 自动保留分页 details 中的来源目标，聚合行的 detail 为 null。旧脚本没有声明时只解析结果中的唯一实体来源。
+
+返回日期值使用时间戳或 ISO 日期，空值为 null；多选是文本数组；entity 是 `{kind,id,title?}`。ID 和 key 不能依赖当前数组下标，聚合行可按分组键生成稳定身份。详情目标只描述身份；可写性、正文加载和编辑器场景由宿主核对并提供。
 
 ## 执行
 
