@@ -62,6 +62,8 @@ import { findAssignedModel, modelLabel } from "../../../services/ai-settings";
 import { useSkillCatalog, useToolSources } from "../../aiCapabilities/data";
 import { useSourceEnabled } from "../../aiCapabilities/sources";
 import { skillModeOf, useLibraryPreferences } from "../../../services/aiChat/capabilityPreferences";
+import { feedbackText } from "../feedback/i18n";
+import { useFeedbackUnread } from "../feedback/inboxStore";
 
 export const APPEARANCE_LABELS = { light: "浅色", dark: "深色", system: "跟随系统" } as const;
 
@@ -102,6 +104,7 @@ export function OverviewSection(props: OverviewSectionProps) {
   const navigator = useNavigator();
   const providers = useUploadProviders();
   const { syncSettings } = useAppContext();
+  const feedbackUnread = useFeedbackUnread();
 
   // 数据库文件大小（主库 + WAL/SHM）
   const dbSizeQuery = useQuery({
@@ -237,6 +240,16 @@ export function OverviewSection(props: OverviewSectionProps) {
         <ListItem
           icon={<IconMessageSquare />}
           label={t("module.feedback")}
+          badge={
+            feedbackUnread > 0 ? (
+              <span
+                className="bg-accent text-ink-inverse flex items-center rounded-full px-2 py-0.5 text-[11.5px] font-semibold tabular-nums"
+                aria-label={feedbackText("inbox.unreadCount", { count: feedbackUnread })}
+              >
+                {feedbackUnread.toLocaleString(locale)}
+              </span>
+            ) : undefined
+          }
           onClick={() => props.onOpenModule("feedback")}
         />
         <AboutUpdateItem onOpen={() => props.onOpenModule("about")} />

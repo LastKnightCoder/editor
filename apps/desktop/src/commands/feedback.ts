@@ -1,6 +1,9 @@
 import { FeedbackHostError } from "@/features/feedback/errors";
 import { invoke, off, on } from "@/electron";
 import type {
+  AppFeedbackInboxSnapshot,
+  AppFeedbackReplyInput,
+  AppFeedbackReplyResult,
   FeedbackCommandFailure,
   AppFeedbackEnvironment,
   AppFeedbackLogInfo,
@@ -41,6 +44,39 @@ export function onFeedbackCloseRequested(listener: () => void) {
 /** 取走主进程暂存的截图（「截取当前窗口并反馈」产生） */
 export function takePendingCaptures() {
   return invoke<FeedbackCapture[]>("app-feedback:take-pending");
+}
+
+/** 取走待打开的对话（来自系统通知；窗口挂载时调用） */
+export function takePendingThread() {
+  return invoke<string | null>("app-feedback:take-thread");
+}
+
+export function onOpenFeedbackThread(listener: () => void) {
+  on("app-feedback:open-thread", listener);
+  return () => off("app-feedback:open-thread", listener);
+}
+
+export function getFeedbackInbox() {
+  return invoke<AppFeedbackInboxSnapshot>("app-feedback:inbox");
+}
+
+/** 打开「我的反馈」时拉一次，返回拉取后的收件箱 */
+export function syncFeedbackInbox() {
+  return feedbackInvoke<AppFeedbackInboxSnapshot>("app-feedback:sync");
+}
+
+export function onFeedbackInboxChanged(listener: (snapshot: AppFeedbackInboxSnapshot) => void) {
+  on("app-feedback:changed", listener);
+  return () => off("app-feedback:changed", listener);
+}
+
+/** 打开对话即标为已读；未读只记在本机 */
+export function markFeedbackSeen(feedbackId: string) {
+  return invoke<void>("app-feedback:mark-seen", feedbackId);
+}
+
+export function replyFeedback(input: AppFeedbackReplyInput) {
+  return feedbackInvoke<AppFeedbackReplyResult>("app-feedback:reply", input);
 }
 
 export function onPendingCaptures(listener: () => void) {

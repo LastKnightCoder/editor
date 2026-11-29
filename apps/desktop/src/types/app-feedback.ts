@@ -8,6 +8,8 @@ export const APP_FEEDBACK_LIMITS = {
   images: 3,
   imageBytes: 1536 * 1024,
   logBytes: 3 * 1024 * 1024,
+  reply: 2000,
+  inboxItems: 50,
 } as const;
 
 export interface AppFeedbackSubmitInput {
@@ -66,7 +68,61 @@ export interface AppFeedbackOpenOptions {
   page?: string | null;
   /** 先截取发起窗口，再打开反馈窗口 */
   capture?: boolean;
+  /** 直接打开某条反馈的对话（来自系统通知） */
+  feedbackId?: string;
 }
+
+export type AppFeedbackPublicStatus = "received" | "doing" | "waiting_user" | "done";
+export type AppFeedbackAttachmentKind = "image" | "log" | "perf";
+
+export interface AppFeedbackReply {
+  id: string;
+  author: "staff" | "user";
+  body: string;
+  /** 开发者请求补充时希望附带的内容 */
+  requests: AppFeedbackAttachmentKind[];
+  attachments: { id: string; kind: AppFeedbackAttachmentKind; mime: string; size: number }[];
+  createdAt: string;
+}
+
+export interface AppFeedbackMineItem {
+  id: string;
+  kind: AppFeedbackKind;
+  message: string;
+  imageCount: number;
+  status: AppFeedbackPublicStatus;
+  replies: AppFeedbackReply[];
+  createdAt: string;
+  publicUpdatedAt: string;
+}
+
+export interface AppFeedbackInboxSnapshot {
+  /** 宿主的本机快照版本，包含标已读等不改变同步时间的变更 */
+  revision: number;
+  items: (AppFeedbackMineItem & { unread: boolean })[];
+  /** 最近一次成功拉取的本机时间（毫秒）；从未拉取为 null */
+  lastSyncedAt: number | null;
+}
+
+/** 需要提醒用户的变化 */
+export interface AppFeedbackNotice {
+  feedbackId: string;
+  kind: "reply" | "waiting_user" | "done";
+  message: string;
+}
+
+export interface AppFeedbackReplyInput {
+  feedbackId: string;
+  body: string;
+  /** 同一份回复草稿重试复用 */
+  clientRequestId: string;
+  images: Uint8Array[];
+  logs: { app: boolean; perf: boolean };
+}
+
+export type AppFeedbackReplyResult =
+  | { ok: true; item: AppFeedbackMineItem }
+  | Extract<AppFeedbackResult, { ok: false }>;
 
 export interface FeedbackCommandFailure {
   feedbackCommandError: true;

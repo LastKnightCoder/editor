@@ -1,5 +1,5 @@
 [default]
-description = "允许移动端待办与日程的本地提醒通知。"
+description = "允许移动端待办与日程的本地提醒通知，以及反馈回复的即时通知。"
 permissions = [
   "allow-permission-state",
   "allow-request-permission",
@@ -9,6 +9,7 @@ permissions = [
   "allow-cancel-owner",
   "allow-take-actions",
   "allow-set-foreground-banner",
+  "allow-post",
   "allow-register-listener",
   "allow-remove-listener",
 ]

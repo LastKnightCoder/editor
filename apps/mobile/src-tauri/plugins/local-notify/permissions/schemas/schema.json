@@ -292,6 +292,18 @@
           "markdownDescription": "Denies the permission_state command without any pre-configured scope."
         },
         {
+          "description": "Enables the post command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-post",
+          "markdownDescription": "Enables the post command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the post command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-post",
+          "markdownDescription": "Denies the post command without any pre-configured scope."
+        },
+        {
           "description": "Enables the register_listener command without any pre-configured scope.",
           "type": "string",
           "const": "allow-register-listener",
@@ -376,10 +388,10 @@
           "markdownDescription": "Denies the take_actions command without any pre-configured scope."
         },
         {
-          "description": "允许移动端待办与日程的本地提醒通知。\n#### This default permission set includes:\n\n- `allow-permission-state`\n- `allow-request-permission`\n- `allow-open-settings`\n- `allow-schedule`\n- `allow-snooze`\n- `allow-cancel-owner`\n- `allow-take-actions`\n- `allow-set-foreground-banner`\n- `allow-register-listener`\n- `allow-remove-listener`",
+          "description": "允许移动端待办与日程的本地提醒通知，以及反馈回复的即时通知。\n#### This default permission set includes:\n\n- `allow-permission-state`\n- `allow-request-permission`\n- `allow-open-settings`\n- `allow-schedule`\n- `allow-snooze`\n- `allow-cancel-owner`\n- `allow-take-actions`\n- `allow-set-foreground-banner`\n- `allow-post`\n- `allow-register-listener`\n- `allow-remove-listener`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "允许移动端待办与日程的本地提醒通知。\n#### This default permission set includes:\n\n- `allow-permission-state`\n- `allow-request-permission`\n- `allow-open-settings`\n- `allow-schedule`\n- `allow-snooze`\n- `allow-cancel-owner`\n- `allow-take-actions`\n- `allow-set-foreground-banner`\n- `allow-register-listener`\n- `allow-remove-listener`"
+          "markdownDescription": "允许移动端待办与日程的本地提醒通知，以及反馈回复的即时通知。\n#### This default permission set includes:\n\n- `allow-permission-state`\n- `allow-request-permission`\n- `allow-open-settings`\n- `allow-schedule`\n- `allow-snooze`\n- `allow-cancel-owner`\n- `allow-take-actions`\n- `allow-set-foreground-banner`\n- `allow-post`\n- `allow-register-listener`\n- `allow-remove-listener`"
         }
       ]
     }

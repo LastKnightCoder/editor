@@ -27,6 +27,8 @@ object ReminderStore {
   const val CHANNEL_TODO = "tau_todo_reminders"
   const val CHANNEL_EVENT = "tau_event_reminders"
   const val CHANNEL_POMODORO = "tau_pomodoro"
+  /** 不排期、立即发出的通知（反馈回复） */
+  const val CHANNEL_INSTANT = "tau_instant"
   const val EXTRA_KEY = "tau_reminder_key"
   const val EXTRA_ACTION = "tau_reminder_action"
   const val EXTRA_OWNER = "tau_reminder_owner"
@@ -176,14 +178,42 @@ object ReminderStore {
   }
 
   /** 点通知本体 / 「完成」：拉起应用主界面，带上 key 与动作交给插件转发给前端落库 */
-  private fun launchIntent(context: Context, entry: ReminderEntry, action: String): PendingIntent? {
+  private fun launchIntent(context: Context, entry: ReminderEntry, action: String): PendingIntent? =
+    launchIntent(context, entry.key, entry.owner, action)
+
+  private fun launchIntent(context: Context, key: String, owner: String, action: String): PendingIntent? {
     val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
     launch.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-      .putExtra(EXTRA_KEY, entry.key).putExtra(EXTRA_ACTION, action).putExtra(EXTRA_OWNER, entry.owner)
+      .putExtra(EXTRA_KEY, key).putExtra(EXTRA_ACTION, action).putExtra(EXTRA_OWNER, owner)
     return PendingIntent.getActivity(
-      context, (entry.key + action).hashCode(), launch,
+      context, (key + action).hashCode(), launch,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
+  }
+
+  /** 立即发一条不排期的通知（如反馈回复）：点开拉起应用，动作同样经队列交给前端 */
+  fun showNow(context: Context, key: String, owner: String, channelName: String, title: String, body: String) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val manager = context.getSystemService(NotificationManager::class.java)
+      val channel = manager.getNotificationChannel(CHANNEL_INSTANT)
+        ?: NotificationChannel(CHANNEL_INSTANT, channelName, NotificationManager.IMPORTANCE_HIGH)
+      channel.name = channelName
+      manager.createNotificationChannel(channel)
+    }
+    val builder = NotificationCompat.Builder(context, CHANNEL_INSTANT)
+      .setSmallIcon(R.drawable.ic_stat_tau)
+      .setContentTitle(title)
+      .setContentText(body)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setAutoCancel(true)
+    launchIntent(context, key, owner, ACTION_TAP)?.let { builder.setContentIntent(it) }
+    try {
+      NotificationManagerCompat.from(context).notify(notificationId(key), builder.build())
+    } catch (_: SecurityException) {
+      // 用户关掉了通知权限：静默放弃
+    }
   }
 
   fun show(context: Context, entry: ReminderEntry) {

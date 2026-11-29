@@ -80,6 +80,19 @@ export const notifyCancelOwner = (owner: string) =>
 export const notifySetForegroundBanner = (enabled: boolean) =>
   invoke<void>(command("set_foreground_banner"), { enabled });
 
+/** 立即发出、不排期的通知归属（当前只有反馈回复）：动作队列里 owner 为此值时 key 即反馈 ID */
+export const FEEDBACK_NOTIFY_OWNER = "feedback";
+
+/** 立即发一条通知（反馈回复）；点开拉起应用，tap 动作经 notifyTakeActions 交给前端 */
+export const notifyPost = (entry: {
+  key: string;
+  owner: string;
+  /** Android 通知渠道的显示名（随语言变化会更新渠道名） */
+  channelName: string;
+  title: string;
+  body: string;
+}) => invoke<void>(command("post"), entry);
+
 export async function notifyTakeActions(): Promise<NotifyAction[]> {
   const result = await invoke<{ actions: NotifyAction[] }>(command("take_actions"));
   return result.actions ?? [];
