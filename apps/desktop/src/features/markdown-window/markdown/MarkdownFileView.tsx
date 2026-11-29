@@ -32,6 +32,7 @@ import { SnapshotImagePreview } from "@/components/ContentExportModal/SnapshotIm
 import { useFindSource, type FindSource } from "@/components/GlobalFindBar/findOwner";
 import {
   ContentOutline,
+  ContentOutlineRail,
   extractContentHeaders,
   resolveEditorHeaderAnchor,
   type OutlineHeader,
@@ -86,14 +87,16 @@ export const MarkdownFileView = forwardRef<
   MarkdownViewHandle,
   {
     path: string;
-    /** 大纲贴正文右缘常驻（页面按右留白宽度判定）；不够宽时由页面降级为弹层 */
+    /** 大纲贴正文右缘常驻（页面按右留白宽度判定） */
     outlineColumn?: boolean;
+    /** 右留白不够放大纲列时，改在右留白顶部显示刻度条 */
+    outlineRail?: boolean;
     onStatus(status: FileViewStatus): void;
     onOpenMarkdown(path: string): void;
     onSaveAs(text: string): void;
   }
 >(function MarkdownFileView(
-  { path, outlineColumn = false, onStatus, onOpenMarkdown, onSaveAs },
+  { path, outlineColumn = false, outlineRail = false, onStatus, onOpenMarkdown, onSaveAs },
   ref
 ) {
   const bodyLabelId = useId();
@@ -347,8 +350,9 @@ export const MarkdownFileView = forwardRef<
     });
   }, [dirty, onStatus, resolveAnchor, headers, outlineAnchorScroll, sourceMode]);
 
-  /* sheet 够宽时大纲贴正文右缘常驻（grid 三列，正文列让位）；不够宽由页面降级为弹层 */
+  /* sheet 够宽时大纲贴正文右缘常驻（grid 三列，正文列让位）；不够宽时改为刻度条 */
   const outlineAsColumn = outlineColumn && headers.length > 0;
+  const outlineAsRail = outlineRail && !outlineColumn && headers.length > 0;
   const outlineNode = (
     <ContentOutline
       headers={headers}
@@ -485,6 +489,14 @@ export const MarkdownFileView = forwardRef<
         <MarkdownMissingBanner resave={session.resave} saveAs={() => onSaveAs(getText())} />
       )}
       <div ref={setScrollEl} className={cn(FADE_SCROLL_CLASS, "@container min-h-0 flex-1")}>
+        {outlineAsRail && (
+          <ContentOutlineRail
+            headers={headers}
+            scrollEl={outlineAnchorScroll}
+            resolveAnchor={resolveAnchor}
+            top={32}
+          />
+        )}
         <div className="grid min-h-full" style={SYMMETRIC_PAGE_GRID_STYLE}>
           <div className="col-start-2 min-w-0 pt-8 pb-24">
             {sourceView}

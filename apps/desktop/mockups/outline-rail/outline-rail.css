@@ -1,0 +1,342 @@
+.win {
+  transition: none;
+}
+.m-info {
+  color: #bfb3a0;
+  font-variant-numeric: tabular-nums;
+}
+.mock-note summary {
+  cursor: pointer;
+}
+
+.m-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 0 8px 8px;
+}
+.m-sheet {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.m-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-right: 3px solid transparent;
+}
+
+/* 对齐 @tau/ui FadeScroll：4px 细条 + 右侧 6px 透明边 + 轨道上下内缩 10px，只在可滚方向渐隐 */
+.fade-scroll {
+  overflow-y: auto;
+  border-right: 6px solid transparent;
+  --ft: 0;
+  --fb: 0;
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    transparent 0,
+    #000 calc(12px * var(--ft)),
+    #000 calc(100% - 12px * var(--fb)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    transparent 0,
+    #000 calc(12px * var(--ft)),
+    #000 calc(100% - 12px * var(--fb)),
+    transparent 100%
+  );
+}
+.m-scroll.fade-scroll {
+  border-right-width: 3px;
+}
+.fade-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.fade-scroll::-webkit-scrollbar-track {
+  margin: 10px 0;
+}
+.fade-scroll::-webkit-scrollbar-thumb {
+  border-radius: 2px;
+}
+
+/* 对称三列：左留白 | 正文 | 右留白（宽度由 JS 按留白档位算） */
+.m-pad {
+  padding-inline: var(--pm);
+}
+.m-grid {
+  display: grid;
+  grid-template-columns: var(--pm) minmax(0, 1fr) var(--pm);
+  align-items: start;
+  padding: 28px 0 60px;
+}
+.m-prose {
+  grid-column: 2;
+  min-width: 0;
+}
+.m-side {
+  grid-column: 3;
+  position: sticky;
+  top: 16px;
+  min-width: 0;
+}
+
+.m-hero {
+  padding-top: 34px;
+}
+.m-title {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink-1);
+}
+.m-meta {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.m-meta > i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  opacity: 0.6;
+}
+.m-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+.m-ib {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.m-ib:hover,
+.m-ib.on {
+  background: var(--hover);
+  color: var(--ink-1);
+}
+.m-ib svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+
+.m-prose {
+  font-size: 15px;
+  line-height: 1.85;
+  color: var(--ink-1);
+}
+.m-prose h2 {
+  font-size: 20px;
+  margin: 34px 0 10px;
+  font-weight: 600;
+}
+.m-prose h3 {
+  font-size: 16px;
+  margin: 22px 0 8px;
+  font-weight: 600;
+}
+.m-prose p {
+  margin: 0 0 14px;
+  color: var(--ink-1);
+}
+
+/* ── 常驻大纲列（留白够宽时，同现状） ── */
+.m-toc {
+  padding: 0 16px 0 24px;
+  max-width: 264px;
+  font-size: 13px;
+}
+.m-toc b {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0 2px 8px;
+  color: var(--ink-1);
+}
+.o-item {
+  display: block;
+  width: calc(100% - var(--ind, 0px));
+  margin: 4px 0 0 var(--ind, 0px);
+  padding: 5px 8px 5px 10px;
+  border-left: 2px solid transparent;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+.o-item.l3 {
+  font-size: 12px;
+}
+.o-item:hover {
+  background: var(--hover);
+  color: var(--ink-1);
+}
+.o-item.on {
+  border-color: var(--accent);
+  background: var(--selected);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+/* ── A 刻度条 ── */
+.rail-wrap {
+  display: flex;
+  justify-content: center;
+}
+.rail {
+  position: relative;
+  width: 24px;
+  padding: 8px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.rail::-webkit-scrollbar {
+  display: none;
+}
+.tick {
+  flex: none;
+  width: 24px;
+  height: var(--tick-h, 12px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  cursor: pointer;
+}
+.tick span {
+  display: block;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--line-2);
+  width: 14px;
+  transition:
+    width var(--fast) var(--ease),
+    background var(--fast) var(--ease);
+}
+.tick.l3 span {
+  width: 8px;
+}
+.tick.on span {
+  background: var(--accent);
+  width: 18px;
+}
+.tick.on.l3 span {
+  width: 12px;
+}
+.rail:hover .tick span {
+  background: var(--ink-3);
+}
+.rail:hover .tick.on span {
+  background: var(--accent);
+}
+
+/* 悬停展开的完整大纲：浮在刻度条左侧，盖在正文上 */
+.rail-panel {
+  position: absolute;
+  z-index: 20;
+  width: 248px;
+  display: flex;
+  flex-direction: column;
+  max-height: var(--panel-max, 520px);
+  overflow: hidden;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  border: 1px solid var(--line-1);
+  font-size: 13px;
+  opacity: 0;
+  transform: translateX(6px);
+  pointer-events: none;
+  transition:
+    opacity var(--fast) var(--ease),
+    transform var(--fast) var(--ease);
+}
+.rail-panel.open {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.rail-panel .o-item {
+  margin-top: 2px;
+}
+/* 浮层内滚动区：右内边距扣掉 6px 透明边；上下留白让首末条不贴卡片边 */
+.panel-body {
+  min-height: 0;
+  flex: 1;
+  padding: 8px 2px 10px 8px;
+}
+
+/* ── B 悬浮按钮 ── */
+.m-float {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 15;
+  display: none;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.plan-float.collapsed .m-float {
+  display: grid;
+}
+.m-pop {
+  position: absolute;
+  top: 48px;
+  right: 14px;
+  z-index: 20;
+  width: 248px;
+  flex-direction: column;
+  max-height: var(--panel-max, 70%);
+  overflow: hidden;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  border: 1px solid var(--line-1);
+  font-size: 13px;
+  display: none;
+}
+.m-pop.open {
+  display: flex;
+}
+.m-pop b {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 10px 12px 4px;
+  color: var(--ink-1);
+}
+.m-pop .panel-body {
+  padding-top: 2px;
+}
+
+/* 现状：只有收纳时页头才有大纲按钮 */
+#heroOutlineBtn {
+  display: none;
+}
+.plan-now.collapsed #heroOutlineBtn {
+  display: grid;
+}

@@ -521,6 +521,14 @@ export function ArticleDetailView() {
                 scrollRef={setScrollEl}
                 className="@container min-h-0 min-w-0 flex-1 border-r-[3px]"
               >
+                {showOutlineRail && (
+                  <ContentOutlineRail
+                    headers={headers}
+                    scrollEl={scrollEl}
+                    resolveAnchor={resolveAnchor}
+                    top={16}
+                  />
+                )}
                 <ArticleHero
                   article={editingArticle}
                   onTitleChange={title => {
@@ -625,15 +633,6 @@ export function ArticleDetailView() {
                     />
                   </article>
 
-                  {showOutlineRail && (
-                    <div className="sticky top-4 col-start-3 flex min-w-0 justify-center">
-                      <ContentOutlineRail
-                        headers={headers}
-                        scrollEl={scrollEl}
-                        resolveAnchor={resolveAnchor}
-                      />
-                    </div>
-                  )}
                   {showInlineOutline && (
                     <div className="sticky top-4 col-start-3 min-w-0 pr-4 pl-6">
                       <ContentOutline
