@@ -54,7 +54,6 @@ import {
   type TranscriptSegment,
 } from "@/types";
 import { onlineVideoRef } from "@/types/online-video";
-import { resolveVideoNoteOptimizationLanguage } from "./transcription-language";
 import { useVideoNoteCaptions } from "./useVideoNoteCaptions";
 
 export interface TranscriptPatch {
@@ -70,7 +69,6 @@ export interface LLMConfirmRequest {
 
 interface UseVideoNoteTranscriptionOptions {
   videoNote: VideoNote | null;
-  language: string;
   onTranscriptSaved: (patch: TranscriptPatch) => void;
 }
 
@@ -79,7 +77,6 @@ const isRemoteHttpUrl = (value: string) =>
 
 export function useVideoNoteTranscription({
   videoNote,
-  language,
   onTranscriptSaved,
 }: UseVideoNoteTranscriptionOptions) {
   useVideoTranscriptionI18n();
@@ -95,7 +92,6 @@ export function useVideoNoteTranscription({
   const isLoadingCaptions = useVideoNoteCaptions(videoNote, isTranscribing, onTranscriptSaved);
   const [progress, setProgress] = useState<VideoTranscriptionProgress | null>(null);
   const [optionsRequest, setOptionsRequest] = useState<{
-    language: string;
     initialSelection: LocalTranscriptionSelection;
   } | null>(null);
   const [detectedLanguage, setDetectedLanguage] = useState<string | null>(null);
@@ -244,16 +240,10 @@ export function useVideoNoteTranscription({
     }
   };
 
-  /** languageOverride：本次转录用指定语言（宿主刚切换语言、状态尚未生效时）；
-   *  直接作 onClick 传入时收到的事件对象会被忽略 */
   const transcribe = useMemoizedFn(
-    async (
-      languageOverride?: unknown,
-      selection: LocalTranscriptionSelection = defaultTranscriptionSelection()
-    ) => {
+    async (selection: LocalTranscriptionSelection = defaultTranscriptionSelection()) => {
       if (!videoNote || isTranscribing) return;
-      const lang = typeof languageOverride === "string" ? languageOverride : language;
-      const options = { ...localTranscriptionOptions(selection), language: lang };
+      const options = localTranscriptionOptions(selection);
       const llmRequirement = checkLLMOptimizationConfig();
       if (options.useLLMOptimization && !llmRequirement.isConfigured) {
         setLlmConfirm(createVideoLlmConfirm(llmRequirement));
@@ -273,7 +263,7 @@ export function useVideoNoteTranscription({
             id => !models.some(m => m.name === id && m.downloaded)
           )
         ) {
-          setOptionsRequest({ language: lang, initialSelection: selection });
+          setOptionsRequest({ initialSelection: selection });
           finish();
           return;
         }
@@ -331,11 +321,7 @@ export function useVideoNoteTranscription({
           throw new VideoTranscriptionFailure("words");
         if (options.useLLMOptimization && wordSegments?.length) {
           setProgress({ kind: "optimizing" });
-          void optimizeAndSave(
-            wordSegments,
-            resolveVideoNoteOptimizationLanguage(lang, detected),
-            selection.keepWords
-          );
+          void optimizeAndSave(wordSegments, detected || "auto", selection.keepWords);
           return;
         }
 
@@ -401,11 +387,8 @@ export function useVideoNoteTranscription({
     }
     setIsTranscribing(true);
     setProgress({ kind: "optimizing" });
-    // 自动模式下无检测结果时回退中文
-    void optimizeAndSave(
-      wordSegments,
-      resolveVideoNoteOptimizationLanguage(language, detectedLanguage)
-    );
+    // 已保存的旧转录可能没有检测语言，由模型根据原始文本判断。
+    void optimizeAndSave(wordSegments, detectedLanguage || "auto");
   });
 
   return {
@@ -416,12 +399,12 @@ export function useVideoNoteTranscription({
     isOptimizing,
     streamingSegments,
     canOptimize: !!videoNote?.transcriptWordSegments?.length,
+    detectedLanguage,
     transcribe,
     optimize,
     cancelOptimization,
     optionsRequest,
-    openOptions: () =>
-      setOptionsRequest({ language, initialSelection: defaultTranscriptionSelection() }),
+    openOptions: () => setOptionsRequest({ initialSelection: defaultTranscriptionSelection() }),
     closeOptions: () => setOptionsRequest(null),
     llmConfirm,
     dismissLlmConfirm: () => setLlmConfirm(null),

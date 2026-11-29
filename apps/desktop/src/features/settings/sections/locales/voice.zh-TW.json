@@ -1,4 +1,6 @@
 {
+  "ui.translateTranscriptsToInterfaceLanguage": "AI 最佳化時轉為介面語言",
+  "ui.translateTranscriptsToInterfaceLanguageHint": "開啟後，AI 將轉錄內容整理為目前介面語言；關閉後保留原語言。原始語音辨識不受影響。",
   "download.preparing": "準備下載…",
   "feedback.nativeSelected": "已改用系統識別",
   "feedback.serviceSelected": "已切換識別服務",

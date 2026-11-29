@@ -6,6 +6,7 @@ import { ASRError, throwIfASRAborted } from "@tau/asr";
 import { LocalTranscriptionService } from "../services/local-transcription";
 import { createLocalFileASR, localASRAudioFile } from "../services/asr-whisper";
 import { ASRTaskRegistry } from "../services/asr-tasks";
+import { readTranscriptionLocale } from "../services/transcription-settings";
 import database from "./database";
 import fs from "fs-extra";
 import { Module } from "../types/module";
@@ -170,6 +171,10 @@ class TranscriptionModule implements Module {
       async (event, audioPath: string, options: TranscriptionOptions, taskId: string) => {
         try {
           const data = await this.tasks.run(event.sender, taskId, async signal => {
+            const settings =
+              options.engine === "qwen"
+                ? options
+                : { ...options, outputLocale: await readTranscriptionLocale() };
             const progress = (progress: TranscriptionProgress) => {
               if (!signal.aborted && !event.sender.isDestroyed())
                 event.sender.send("transcription-progress", { ...progress, taskId });
@@ -179,12 +184,12 @@ class TranscriptionModule implements Module {
               signal
             );
             throwIfASRAborted(signal);
-            if (!shouldSegment) return this.runFile(audioPath, options, signal, progress, taskId);
+            if (!shouldSegment) return this.runFile(audioPath, settings, signal, progress, taskId);
             const segments = await this.queueManager.createSegments(audioPath, duration);
             return this.queueManager.processQueue(
               audioPath,
               segments,
-              options,
+              settings,
               (segmentPath, segmentOptions, segmentSignal) =>
                 this.runFile(segmentPath, segmentOptions, segmentSignal),
               progress,

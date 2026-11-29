@@ -29,8 +29,6 @@
   "ui.transcriptionOptionsForThisRun": "Transcription options for this run",
   "ui.cancel": "Cancel",
   "ui.startTranscription": "Start transcription",
-  "ui.recognitionLanguage": "Recognition language",
-  "ui.usePlainTextOrWhisperSubtitlesFor": "Use plain text or Whisper subtitles for this language",
   "ui.retry": "Retry",
   "ui.downloadRequired": "Download required",
   "ui.preparing": "Preparing…",
@@ -40,18 +38,5 @@
   "download.preparing": "Preparing…",
   "download.progress": "{{message}} {{percent}}%",
   "hardware.preferredGpu": "GPU runtime recommended. Transcription will prefer {{name}}",
-  "format.listSeparator": ", ",
-  "language.auto": "Auto detect",
-  "language.zh": "Chinese",
-  "language.en": "English",
-  "language.ja": "Japanese",
-  "language.ko": "Korean",
-  "language.fr": "French",
-  "language.de": "German",
-  "language.es": "Spanish",
-  "language.ru": "Russian",
-  "language.it": "Italian",
-  "language.pt": "Portuguese",
-  "language.ar": "Arabic",
-  "language.hi": "Hindi"
+  "format.listSeparator": ", "
 }

@@ -85,6 +85,7 @@ it("观看中换语保留真实视频元素、播放数值与原字幕轨，不�
       streamingSegments: [],
       transcribe,
       canOptimize: false,
+      detectedLanguage: "ja",
       optimize: vi.fn(),
       cancelOptimization: vi.fn(),
       optionsRequest: null,

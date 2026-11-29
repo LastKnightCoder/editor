@@ -8,7 +8,6 @@
 
 import { useProjectVideoI18n } from "./i18n";
 import { projectVideoT, projectVideoNoteTitle } from "./binding";
-import { transcriptionLanguageText } from "@/components/VideoNotePanel/i18n-transcription";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocalStorageState, useSize } from "ahooks";
 import {
@@ -49,11 +48,6 @@ import { useVideoNoteSource } from "@/components/VideoNotePanel/useVideoNoteSour
 import { TranscriptionOptionsDialog } from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
 import { useVideoNoteTranscription } from "@/components/VideoNotePanel/useVideoNoteTranscription";
 import { useVideoNoteChapters } from "@/components/VideoNotePanel/useVideoNoteChapters";
-import {
-  TRANSCRIPTION_LANGUAGES,
-  VIDEO_NOTE_AUTO_LANGUAGE,
-  resolveVideoNoteOptimizationLanguage,
-} from "@/components/VideoNotePanel/transcription-language";
 import { renderMenuEntries, type MenuEntryList } from "../shared/menuEntries";
 import { useProjectContext } from "../ProjectContext";
 import { buildWebVtt } from "./subtitle";
@@ -94,7 +88,6 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
   const [videoNote, setVideoNote] = useState<VideoNote | null>(null);
   const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState("");
-  const [language, setLanguage] = useState(VIDEO_NOTE_AUTO_LANGUAGE);
   const [ebookOpen, setEbookOpen] = useState(false);
   const providerName = useVideoProviderName(videoNote?.metaInfo.type);
 
@@ -179,7 +172,6 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
   const source = useVideoNoteSource(videoNote?.metaInfo);
   const transcription = useVideoNoteTranscription({
     videoNote,
-    language,
     onTranscriptSaved: patch => setVideoNote(prev => (prev ? { ...prev, ...patch } : prev)),
   });
 
@@ -315,16 +307,9 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
   ];
   moreMenuItems.push({
     key: "retranscribe",
-    label: hasSegments ? t("menu.retranscribe") : t("menu.language"),
+    label: hasSegments ? t("menu.retranscribe") : t("transcript.start"),
     icon: <RefreshCw className="size-4" strokeWidth={1.75} />,
-    // 子菜单不支持 disabled：转录进行中退化为禁用的普通项
     disabled: transcription.isTranscribing,
-    children: transcription.isTranscribing
-      ? undefined
-      : TRANSCRIPTION_LANGUAGES.map(option => ({
-          key: `retranscribe:${option.value}`,
-          label: transcriptionLanguageText(option.value, option.label),
-        })),
   });
   if (transcription.canOptimize) {
     moreMenuItems.push({
@@ -359,12 +344,8 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
 
   const handleMoreMenu = (key: string) => {
     if (key === "options") transcription.openOptions();
-    else if (key.startsWith("retranscribe:")) {
-      // 语言状态下次渲染才生效：本次转录直接用所选语言
-      const next = key.slice("retranscribe:".length);
-      setLanguage(next);
-      void transcription.transcribe(next);
-    } else if (key === "optimize") transcription.optimize();
+    else if (key === "retranscribe") void transcription.transcribe();
+    else if (key === "optimize") transcription.optimize();
     else if (key === "chapters") chapterState.regenerate();
     else if (key === "subtitle") setSubtitleMounted(!subtitleMounted);
     else if (key === "ebook") setEbookOpen(true);
@@ -443,7 +424,7 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
             source={source}
             transcription={transcription}
             subtitleTrackUrl={subtitleTrackUrl}
-            subtitleLanguage={resolveVideoNoteOptimizationLanguage(language, null)}
+            subtitleLanguage={transcription.detectedLanguage || "und"}
             chapters={chapters}
             chaptersGenerating={chapterState.generating}
             markers={playerMarkers}

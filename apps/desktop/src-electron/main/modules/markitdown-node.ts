@@ -13,6 +13,7 @@ import TurndownService from "turndown";
 import type { PiSingleShotRequest } from "@/types/pi-llm";
 import type { LlmRef } from "./llm-usage-slot";
 import { toMarkdown } from "@firecrawl/anydoc";
+import { buildTranscriptionOutputLanguageRule } from "@/constants/prompts/transcription-optimization";
 
 export interface ConvertFileResult {
   success: boolean;
@@ -219,25 +220,26 @@ const OPTIMIZATION_SYSTEM_PROMPT = `## 角色设定
 
 1. 直接输出整理后的 Markdown 文本
 2. 不要添加任何解释或说明
-3. 保持原文意思，不要改写或润色
-4. 如果是中文繁体，转换为简体中文`;
+3. 保持原文意思，除按输出语言要求忠实翻译外，不要改写、扩写或润色`;
 
 export async function optimizeTranscriptionWithLLM(options: {
   segments: TranscriptionSegment[];
   language?: string;
+  outputLocale: string | null;
   llm: LlmRef;
   feature: string;
   complete: LlmComplete;
 }): Promise<string> {
   const joined = options.segments.map(segment => segment.text).join("\n");
+  const outputLanguageRule = buildTranscriptionOutputLanguageRule(options.outputLocale);
   const result = await options.complete({
     providerId: options.llm.providerId,
     modelId: options.llm.modelId,
-    system: OPTIMIZATION_SYSTEM_PROMPT,
+    system: `${OPTIMIZATION_SYSTEM_PROMPT}\n4. ${outputLanguageRule}`,
     messages: [
       {
         role: "user",
-        content: `语言: ${options.language || "zh"}\n\n转录文本:\n${joined}`,
+        content: `原始语言: ${options.language || "zh"}\n\n转录文本:\n${joined}\n\n输出语言要求：${outputLanguageRule}`,
       },
     ],
     source: { feature: options.feature },

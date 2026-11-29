@@ -27,7 +27,6 @@
   "transcript.editTitle": "编辑转录文案",
   "transcript.editDescription": "修改转录内容",
   "transcript.placeholder": "请输入转录文案",
-  "language.placeholder": "转录语言",
   "language.choose": "选择语言",
   "transcript.options": "本次转录设置",
   "transcript.action": "转录视频",

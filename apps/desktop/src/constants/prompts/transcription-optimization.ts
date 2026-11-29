@@ -1,4 +1,33 @@
-export const TRANSCRIPTION_OPTIMIZATION_SYSTEM_PROMPT = `## 角色设定
+export function buildTranscriptionOutputLanguageRule(outputLocale: string | null): string {
+  if (outputLocale === null)
+    return "保留原文语言和书写形式，不进行翻译；只做断句、标点、明显识别错误修复和无意义重复清理。";
+  const outputLanguage =
+    outputLocale === "zh-CN"
+      ? "简体中文"
+      : outputLocale === "zh-TW"
+        ? "繁体中文"
+        : outputLocale === "en-US"
+          ? "英文"
+          : null;
+  if (!outputLanguage) throw new Error("转录优化需要解析后的实际界面语言");
+  return `所有自然语言内容必须使用${outputLanguage}（${outputLocale}）输出，包括标题和正文。原文与目标语言不同时请忠实翻译，书写形式遵循目标语言。保留原意、口语风格和专有名词，不额外扩写或删减信息。`;
+}
+
+export function buildTranscriptionOptimizationSystemPrompt(outputLocale: string | null): string {
+  const languageRule = buildTranscriptionOutputLanguageRule(outputLocale);
+  const examples =
+    outputLocale === "en-US"
+      ? `00:00.000:This is the first part of the first sentence, followed by its second part.
+00:05.230:This is the second sentence.
+00:10.560:This is the third sentence.`
+      : outputLocale === "zh-TW"
+        ? `00:00.000:這是第一句話的第一部分內容，這是第一句話的第二部分內容
+00:05.230:這是第二句話
+00:10.560:這是第三句話的內容`
+        : `00:00.000:这是第一句话的第一部分内容，这是第一句话的第二部分内容
+00:05.230:这是第二句话
+00:10.560:这是第三句话的内容`;
+  return `## 角色设定
 你是一位专业的字幕断句专家，擅长将词级时间戳的转录文本优化为自然流畅的句子级字幕。
 
 ## 任务说明
@@ -25,7 +54,7 @@ export const TRANSCRIPTION_OPTIMIZATION_SYSTEM_PROMPT = `## 角色设定
 
 ### 修复原则（重要）
 - **仅修复**：只修复明显的识别错误和清理语气词
-- **不改写**：绝不改变原文的意思、风格或表达方式
+- **不改写**：保留原文意思、风格和口语表达；跨语言输出时只做忠实翻译，不额外扩写
 - **存疑保留**：如不确定是否为错误，保留原文
 - **保持口语**：保留自然的口语表达，不要改成书面语
 
@@ -35,26 +64,33 @@ export const TRANSCRIPTION_OPTIMIZATION_SYSTEM_PROMPT = `## 角色设定
 
 时间格式：MM:SS.mmm（分:秒.毫秒，例如 00:12.345）
 
-示例输出：
-00:00.000:这是第一句话的第一部分内容，这是第一句话的第二部分内容
-00:05.230:这是第二句话
-00:10.560:这是第三句话的内容
+示例输出（仅说明时间戳格式，实际语言以输出语言要求为准）：
+${examples}
 
 ## 重要规则
 
 1. **智能断句**：根据语义在适当位置断句，并添加合适的标点符号
-2. **保持语义**：不要修改、翻译或润色原文的意思，只做断句和标点
+2. **保持语义**：保留原文意思，除按输出语言要求进行必要翻译外，只做断句、标点和上述修复
 3. **保持顺序**：句子顺序必须与原文一致
 4. **时间准确**：使用合并词中第一个词的开始时间
 5. **纯文本输出**：不要包含任何解释或额外内容
-6. **简体中文**：如果原文是中文繁体，请转换为简体中文输出
+6. **输出语言**：${languageRule}
 `;
+}
 
 export const buildTranscriptionOptimizationUserPrompt = (
   wordSegments: Array<{ text: string; start: number; end: number }>,
-  language: string
+  language: string,
+  outputLocale: string | null
 ): string => {
-  const languageHint = language === "zh" ? "中文" : language === "en" ? "英文" : language;
+  const languageHint =
+    language === "zh"
+      ? "中文"
+      : language === "en"
+        ? "英文"
+        : language === "auto" || language === "und"
+          ? "自动识别语言的"
+          : language;
 
   // 将时间戳转换为 MM:SS.mmm 格式
   const formatTime = (ms: number): string => {
@@ -67,12 +103,13 @@ export const buildTranscriptionOptimizationUserPrompt = (
 
   const segmentsList = wordSegments.map(seg => `${formatTime(seg.start)}:${seg.text}`).join("\n");
 
-  const traditionalToSimplifiedHint =
-    language === "zh" ? "\n\n**特别注意**：如果原文包含繁体中文，请全部转换为简体中文输出。" : "";
+  const outputLanguageRule = buildTranscriptionOutputLanguageRule(outputLocale);
 
   return `请将以下${languageHint}词级转录文本优化为句子级断句：
 
 ${segmentsList}
 
-请按照指定格式输出合并后的句子，每行一句。${traditionalToSimplifiedHint}`;
+请按照指定格式输出合并后的句子，每行一句。
+
+**输出语言要求**：${outputLanguageRule}`;
 };

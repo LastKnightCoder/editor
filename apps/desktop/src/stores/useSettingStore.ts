@@ -153,6 +153,7 @@ export interface ISetting {
     }>;
   };
   transcription: Partial<import("../../shared/local-transcription").LocalTranscriptionSelection> & {
+    translateToInterfaceLanguage?: boolean;
     currentModel: string;
     downloadSource: "modelscope" | "huggingface";
     device: "cuda" | "cpu";
@@ -386,6 +387,7 @@ const initialState: IState = {
     transcription: {
       currentModel: "faster-whisper-base",
       downloadSource: "modelscope",
+      translateToInterfaceLanguage: true,
       device: "cuda",
     },
     llmProviders: [],

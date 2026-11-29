@@ -27,7 +27,6 @@
   "transcript.editTitle": "Edit transcript",
   "transcript.editDescription": "Update the transcript text",
   "transcript.placeholder": "Enter transcript text",
-  "language.placeholder": "Transcription language",
   "language.choose": "Choose a language",
   "transcript.options": "Transcription options",
   "transcript.action": "Transcribe video",

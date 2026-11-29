@@ -53,12 +53,12 @@ const result: TranscriptionResponse = {
   success: true,
   errorCode: "internal",
   data: {
-    text: "字幕原文",
-    language: "ja",
+    text: "source transcript",
+    language: "en",
     duration: 2,
     processingTime: 1,
-    segments: [{ text: "字幕原文", start: 0, end: 2000 }],
-    wordSegments: [{ text: "原始词", start: 0, end: 2000 }],
+    segments: [{ text: "source transcript", start: 0, end: 2000 }],
+    wordSegments: [{ text: "source transcript", start: 0, end: 2000 }],
   },
 };
 let host: HTMLDivElement;
@@ -74,8 +74,8 @@ const note: VideoNote = {
   metaInfo: { type: "remote", url: "https://raw.example/video.mp4", title: "来源原名" },
 };
 
-function View({ current = note, language = "ja" }: { current?: VideoNote; language?: string }) {
-  workflow = useVideoNoteTranscription({ videoNote: current, language, onTranscriptSaved: saved });
+function View({ current = note }: { current?: VideoNote }) {
+  workflow = useVideoNoteTranscription({ videoNote: current, onTranscriptSaved: saved });
   const request = workflow.llmConfirm;
   return (
     <>
@@ -95,7 +95,7 @@ function View({ current = note, language = "ja" }: { current?: VideoNote; langua
   );
 }
 const render = async (
-  props: { current?: VideoNote; language?: string } = {},
+  props: { current?: VideoNote } = {},
   mode: "visible" | "hidden" = "visible"
 ) => {
   await act(async () =>
@@ -131,6 +131,7 @@ beforeEach(() => {
   useSettingStore.setState(state => ({
     setting: {
       ...state.setting,
+      transcription: { ...state.setting.transcription, translateToInterfaceLanguage: true },
       llmProviders: [],
       llmUsageSettings: { ...state.setting.llmUsageSettings, transcriptionOptimization: null },
       misc: {
@@ -173,7 +174,7 @@ it("下载与分段识别中换语保持同一任务和原语言参数，原服�
   await render();
   let pending!: Promise<void>;
   await act(async () => {
-    pending = workflow.transcribe(undefined, selection);
+    pending = workflow.transcribe(selection);
   });
   const initial = workflow.progress;
   for (const locale of ["en-US", "zh-TW"] as const) {
@@ -203,7 +204,7 @@ it("下载与分段识别中换语保持同一任务和原语言参数，原服�
   await act(async () => finishDownload({ localPath: "/raw/video.mp4" }));
   expect(wire.extract).toHaveBeenCalledWith("/raw/video.mp4");
   const options = wire.segmented.mock.calls[0][1];
-  expect(options).toMatchObject({ language: "ja", engine: "whisper", wordTimestamps: true });
+  expect(options).toMatchObject({ language: "auto", engine: "whisper", wordTimestamps: true });
   await act(async () => reportTranscription({ message: "识别提供方原进度" }));
   await act(async () => desktopLocaleSource.setLocale("zh-TW"));
   expect(workflow.progress).toBe("识别提供方原进度");
@@ -228,7 +229,7 @@ it("下载与分段识别中换语保持同一任务和原语言参数，原服�
 
 it("配置确认跨语言保持同一对象与确认目标，不重新校验或启动任务", async () => {
   await render();
-  await act(async () => workflow.transcribe(undefined, { ...selection, optimize: true }));
+  await act(async () => workflow.transcribe({ ...selection, optimize: true }));
   const request = workflow.llmConfirm;
   if (!request) throw new Error("missing config confirmation");
   const title = request.title;
@@ -258,84 +259,112 @@ it("缺少本地模型时换语保留原识别语言与选项草稿，不重新�
     data: [{ name: "faster-whisper-base", downloaded: false }],
   });
   await render();
-  await act(async () => workflow.transcribe(undefined, selection));
+  await act(async () => workflow.transcribe(selection));
   const request = workflow.optionsRequest;
   for (const locale of ["en-US", "zh-TW"] as const) {
     await act(async () => desktopLocaleSource.setLocale(locale));
     expect(workflow.optionsRequest).toBe(request);
-    expect(request).toEqual({ language: "ja", initialSelection: selection });
+    expect(request).toEqual({ initialSelection: selection });
     expect(wire.models).toHaveBeenCalledTimes(1);
     expect(wire.download).not.toHaveBeenCalled();
     expect(wire.extract).not.toHaveBeenCalled();
   }
 });
 
-it("AI断句中换语不重开流，离页后仍保存一次并保留字幕原文", async () => {
-  const provider = {
-    id: "raw-provider",
-    name: "服务商原名",
-    baseUrl: "https://raw.example",
-    api: "openai-completions" as const,
-    models: [{ id: "raw-model", name: "模型原名", reasoning: false, input: ["text"] }],
-  };
-  useSettingStore.setState(state => ({
-    setting: {
-      ...state.setting,
-      llmProviders: [provider] as never,
-      llmUsageSettings: {
-        ...state.setting.llmUsageSettings,
-        transcriptionOptimization: { providerId: provider.id, modelId: provider.models[0].id },
+it.each([
+  ["zh-CN", true],
+  ["zh-TW", true],
+  ["en-US", true],
+  ["zh-CN", false],
+])(
+  "AI断句在界面 %s、翻译开关 %s 下固定输出要求，换语不重开流且离页仍保存一次",
+  async (outputLocale, translateToInterfaceLanguage) => {
+    const provider = {
+      id: "raw-provider",
+      name: "服务商原名",
+      baseUrl: "https://raw.example",
+      api: "openai-completions" as const,
+      models: [{ id: "raw-model", name: "模型原名", reasoning: false, input: ["text"] }],
+    };
+    useSettingStore.setState(state => ({
+      setting: {
+        ...state.setting,
+        llmProviders: [provider] as never,
+        transcription: { ...state.setting.transcription, translateToInterfaceLanguage },
+        llmUsageSettings: {
+          ...state.setting.llmUsageSettings,
+          transcriptionOptimization: { providerId: provider.id, modelId: provider.models[0].id },
+        },
       },
-    },
-  }));
-  let complete!: (value: PiChatResult) => void;
-  wire.stream.mockReturnValue({
-    result: new Promise<PiChatResult>(resolve => {
-      complete = resolve;
-    }),
-    cancel: wire.cancel,
-  });
-  let finishSave!: () => void;
-  wire.save.mockImplementation(
-    () =>
-      new Promise<void>(resolve => {
-        finishSave = resolve;
+    }));
+    let complete!: (value: PiChatResult) => void;
+    wire.stream.mockReturnValue({
+      result: new Promise<PiChatResult>(resolve => {
+        complete = resolve;
+      }),
+      cancel: wire.cancel,
+    });
+    let finishSave!: () => void;
+    wire.save.mockImplementation(
+      () =>
+        new Promise<void>(resolve => {
+          finishSave = resolve;
+        })
+    );
+    desktopLocaleSource.setLocale(outputLocale);
+    await render();
+    await act(async () => workflow.transcribe({ ...selection, optimize: true }));
+    const prompt = wire.stream.mock.calls[0][0];
+    const instruction = translateToInterfaceLanguage
+      ? `（${outputLocale}）`
+      : "保留原文语言和书写形式";
+    expect(prompt.messages[0].content[0].text).toContain(instruction);
+    expect(prompt.messages[1].content[0].text).toContain(instruction);
+    expect(prompt.messages[1].content[0].text).toContain("source transcript");
+    expect(wire.transcribe.mock.calls[0][1].language).toBe("auto");
+    for (const locale of ["en-US", "zh-TW"] as const) {
+      await act(async () => {
+        desktopLocaleSource.setLocale(locale);
+        useSettingStore.setState(state => ({
+          setting: {
+            ...state.setting,
+            transcription: {
+              ...state.setting.transcription,
+              translateToInterfaceLanguage: !translateToInterfaceLanguage,
+            },
+          },
+        }));
+      });
+      expect(workflow.isOptimizing).toBe(true);
+      expect(wire.stream).toHaveBeenCalledTimes(1);
+      expect(wire.stream.mock.calls[0][0]).toBe(prompt);
+      expect(wire.cancel).not.toHaveBeenCalled();
+      expect(wire.save).not.toHaveBeenCalled();
+    }
+    await render({}, "hidden");
+    await act(async () =>
+      complete({
+        ok: true,
+        aborted: false,
+        text: "00:00.000:原始优化句\n",
+        reasoning: "",
+        message: null,
       })
-  );
-  await render({ language: "auto" });
-  await act(async () => workflow.transcribe(undefined, { ...selection, optimize: true }));
-  const prompt = wire.stream.mock.calls[0][0];
-  for (const locale of ["en-US", "zh-TW"] as const) {
-    await act(async () => desktopLocaleSource.setLocale(locale));
-    expect(workflow.isOptimizing).toBe(true);
-    expect(wire.stream).toHaveBeenCalledTimes(1);
-    expect(wire.stream.mock.calls[0][0]).toBe(prompt);
-    expect(wire.cancel).not.toHaveBeenCalled();
-    expect(wire.save).not.toHaveBeenCalled();
+    );
+    const saveArguments = wire.save.mock.calls[0];
+    expect(saveArguments).toEqual([
+      note.id,
+      "原始优化句",
+      [{ text: "原始优化句", start: 0, end: 2000 }],
+      result.data?.wordSegments,
+    ]);
+    for (const locale of ["en-US", "zh-TW"] as const) {
+      await act(async () => desktopLocaleSource.setLocale(locale));
+      expect(wire.save).toHaveBeenCalledTimes(1);
+      expect(wire.stream).toHaveBeenCalledTimes(1);
+      expect(saved).not.toHaveBeenCalled();
+    }
+    await act(async () => finishSave());
+    expect(saved).toHaveBeenCalledTimes(1);
   }
-  await render({ language: "auto" }, "hidden");
-  await act(async () =>
-    complete({
-      ok: true,
-      aborted: false,
-      text: "00:00.000:原始优化句\n",
-      reasoning: "",
-      message: null,
-    })
-  );
-  const saveArguments = wire.save.mock.calls[0];
-  expect(saveArguments).toEqual([
-    note.id,
-    "原始优化句",
-    [{ text: "原始优化句", start: 0, end: 2000 }],
-    result.data?.wordSegments,
-  ]);
-  for (const locale of ["en-US", "zh-TW"] as const) {
-    await act(async () => desktopLocaleSource.setLocale(locale));
-    expect(wire.save).toHaveBeenCalledTimes(1);
-    expect(wire.stream).toHaveBeenCalledTimes(1);
-    expect(saved).not.toHaveBeenCalled();
-  }
-  await act(async () => finishSave());
-  expect(saved).toHaveBeenCalledTimes(1);
-});
+);

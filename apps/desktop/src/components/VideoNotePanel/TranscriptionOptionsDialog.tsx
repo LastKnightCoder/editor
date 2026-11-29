@@ -3,11 +3,10 @@ import {
   transcriptionText,
   transcriptionValue,
   useTranscriptionI18n,
-  transcriptionLanguageText,
   transcriptionErrorText,
 } from "./i18n-transcription";
 import { useEffect, useState } from "react";
-import { Button, Dialog, DialogBody, Select, SettingRow, toast } from "@tau/ui";
+import { Button, Dialog, DialogBody, SettingRow, toast } from "@tau/ui";
 import {
   downloadModel,
   getModels,
@@ -18,29 +17,20 @@ import useSettingStore from "@/stores/useSettingStore";
 import { openLLMSettingsSection, checkLLMOptimizationConfig } from "@/utils/transcription";
 import { useQwenHardware } from "./useQwenHardware";
 import { TranscriptionFields } from "./TranscriptionFields";
-import { TRANSCRIPTION_LANGUAGES } from "./transcription-language";
 import {
   requiredModels,
-  qwenAlignedLanguages,
   type LocalTranscriptionSelection,
 } from "../../../shared/local-transcription";
 
 interface Props {
   initialSelection: LocalTranscriptionSelection;
-  language: string;
   onClose: () => void;
-  onStart: (language: string, selection: LocalTranscriptionSelection) => void;
+  onStart: (selection: LocalTranscriptionSelection) => void;
 }
-export function TranscriptionOptionsDialog({
-  language,
-  initialSelection,
-  onClose,
-  onStart,
-}: Props) {
+export function TranscriptionOptionsDialog({ initialSelection, onClose, onStart }: Props) {
   useTranscriptionI18n();
 
   const [selection, setSelection] = useState(initialSelection);
-  const [lang, setLanguage] = useState(language);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const hardware = useQwenHardware(selection.engine, models);
   const [busy, setBusy] = useState(false);
@@ -69,13 +59,7 @@ export function TranscriptionOptionsDialog({
   const required = requiredModels(selection, models);
   const missing = required.filter(id => !models.some(m => m.name === id && m.downloaded));
   const known = required.every(id => models.some(m => m.name === id));
-  const alignmentUnsupported =
-    selection.engine === "qwen" &&
-    selection.output === "subtitles" &&
-    lang !== "auto" &&
-    !qwenAlignedLanguages.has(lang);
   const canStart =
-    !alignmentUnsupported &&
     known &&
     !missing.length &&
     !(selection.output === "subtitles" && selection.optimize && !llmReady);
@@ -113,7 +97,7 @@ export function TranscriptionOptionsDialog({
             disabled={busy || !canStart}
             onClick={() => {
               onClose();
-              onStart(lang, selection);
+              onStart(selection);
             }}
           >
             {transcriptionText("ui.startTranscription")}
@@ -136,24 +120,6 @@ export function TranscriptionOptionsDialog({
           }}
           onChange={patch => setSelection(prev => ({ ...prev, ...patch }))}
         />
-        <SettingRow
-          title={transcriptionText("ui.recognitionLanguage")}
-          description={
-            alignmentUnsupported
-              ? transcriptionText("ui.usePlainTextOrWhisperSubtitlesFor")
-              : undefined
-          }
-        >
-          <Select
-            aria-label={transcriptionText("ui.recognitionLanguage")}
-            value={lang}
-            options={TRANSCRIPTION_LANGUAGES.map(option => ({
-              ...option,
-              label: transcriptionLanguageText(option.value, option.label),
-            }))}
-            onValueChange={setLanguage}
-          />
-        </SettingRow>
         {error && (
           <SettingRow title={errorMessage}>
             <Button

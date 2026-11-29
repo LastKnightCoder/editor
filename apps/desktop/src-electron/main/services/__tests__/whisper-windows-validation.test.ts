@@ -11,6 +11,7 @@ vi.mock("electron", () => ({
   app: {
     getPath: () => must(process.env.TAU_ASR_USER_DATA, "process.env.TAU_ASR_USER_DATA"),
     getAppPath: () => process.cwd(),
+    getLocale: () => "zh-CN",
   },
   shell: { openPath: vi.fn() },
 }));

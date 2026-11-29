@@ -4,9 +4,12 @@ import databaseModule from "../database";
 import transcriptionModule, { type TranscriptionResult } from "../transcription";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
 import vibeLearningMediaCache, { hashPayload, hashString } from "../vibe-learning-media-cache";
-import { readTranscriptionSettings } from "../../services/transcription-settings";
+import {
+  readTranscriptionOptimizationLocale,
+  readTranscriptionSettings,
+} from "../../services/transcription-settings";
 import { resolveVLOptimizationLanguage } from "../vibe-learning-transcription";
-import { TRANSCRIPTION_OPTIMIZATION_SYSTEM_PROMPT } from "@/constants/prompts/transcription-optimization";
+import { buildTranscriptionOptimizationSystemPrompt } from "@/constants/prompts/transcription-optimization";
 import type { VibeLearningIndexQueue } from "./index";
 import { optimizeTranscriptionWithLLM } from "./transcription-optimization";
 import { formatTimestamp, isAudioFile } from "./utils";
@@ -173,12 +176,13 @@ export async function processMediaResource(
         throw new Error("无可用词级时间戳，无法进行断句优化");
       }
 
+      const outputLocale = await readTranscriptionOptimizationLocale();
       const optimizationKey = vibeLearningMediaCache.buildOptimizationKey({
         transcriptionKey,
         llmProvider: optimizationLlm.providerId,
         llmModel: optimizationLlm.modelId,
         llmBaseUrl: "",
-        promptHash: hashString(TRANSCRIPTION_OPTIMIZATION_SYSTEM_PROMPT),
+        promptHash: hashString(buildTranscriptionOptimizationSystemPrompt(outputLocale)),
         wordSegmentsHash: hashPayload({ rawSegments }),
       });
 
@@ -199,7 +203,7 @@ export async function processMediaResource(
         finalSegments = await optimizeTranscriptionWithLLM(
           rawSegments,
           optimizationLanguage,
-          { llm: optimizationLlm, library: mainDbName, entityId: String(resourceId) },
+          { llm: optimizationLlm, library: mainDbName, entityId: String(resourceId), outputLocale },
           progress => {
             manager.sendStatusWithProgress(resourceId, "optimizing_transcript", progress);
           }

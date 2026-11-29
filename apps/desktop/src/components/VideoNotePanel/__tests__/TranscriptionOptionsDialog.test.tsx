@@ -67,9 +67,8 @@ it("单次改用 Qwen 转纯文字可跳过未下载的对齐模型，下一次�
       root.render(
         <TranscriptionOptionsDialog
           initialSelection={initial}
-          language="zh"
           onClose={vi.fn()}
-          onStart={(_, value) => {
+          onStart={value => {
             submitted = value;
           }}
         />
@@ -131,12 +130,7 @@ it("转录资源下载期间换语保留设备、识别语言与进度，不重�
   try {
     await act(async () =>
       root.render(
-        <TranscriptionOptionsDialog
-          initialSelection={selection}
-          language="en"
-          onClose={close}
-          onStart={start}
-        />
+        <TranscriptionOptionsDialog initialSelection={selection} onClose={close} onStart={start} />
       )
     );
     const button = (key: "ui.downloadRequiredResources" | "ui.startTranscription") =>
@@ -177,7 +171,7 @@ it("转录资源下载期间换语保留设备、识别语言与进度，不重�
     expect(run.disabled).toBe(false);
     await act(async () => run.click());
     expect(close).toHaveBeenCalledTimes(1);
-    expect(start).toHaveBeenCalledExactlyOnceWith("en", expected);
+    expect(start).toHaveBeenCalledExactlyOnceWith(expected);
     expect(downloads.download).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());

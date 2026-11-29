@@ -1,6 +1,5 @@
 import { useLegacyVideoI18n } from "./legacy.i18n";
 import { legacyVideoT } from "./legacy.binding";
-import { transcriptionLanguageText } from "./i18n-transcription";
 import { useEbookI18n } from "./i18n-ebook";
 import { useState, useRef, useEffect, useMemo, useCallback, type ReactElement } from "react";
 import {
@@ -49,8 +48,6 @@ import { createVideoScreenshotExtension } from "./extensions/VideoScreenshot";
 import { VideoController } from "./VideoController";
 import { useVideoNoteChat } from "./useVideoNoteChat";
 import VideoNoteChatPanel from "./VideoNoteChatPanel";
-import LanguageSelect from "./LanguageSelect";
-import { TRANSCRIPTION_LANGUAGES, VIDEO_NOTE_AUTO_LANGUAGE } from "./transcription-language";
 import { TranscriptionOptionsDialog } from "./TranscriptionOptionsDialog";
 import { useVideoNoteTranscription } from "./useVideoNoteTranscription";
 import VideoNoteEpubExportModal from "./VideoNoteEpubExportModal";
@@ -83,8 +80,6 @@ interface VideoNotePanelProps {
   videoNoteId: number;
   externalVideoElement?: HTMLVideoElement | null;
   videoTitle?: string;
-  transcriptionLanguage?: string;
-  onTranscriptionLanguageChange?: (language: string) => void;
   onVideoNoteChange?: (videoNote: IVideoNote) => void;
   subtitleMounted?: boolean;
   onSubtitleMountedChange?: (mounted: boolean) => void;
@@ -95,8 +90,6 @@ const VideoNotePanel = ({
   videoNoteId,
   externalVideoElement,
   videoTitle,
-  transcriptionLanguage: controlledTranscriptionLanguage,
-  onTranscriptionLanguageChange,
   onVideoNoteChange,
   subtitleMounted,
   onSubtitleMountedChange,
@@ -121,15 +114,6 @@ const VideoNotePanel = ({
   const [activeTab, setActiveTab] = useState<"transcript" | "chat" | "note">("transcript");
   const [noteViewMode, setNoteViewMode] = useState<"list" | "edit">("list");
   const [ebookExportModalOpen, setEbookExportModalOpen] = useState(false);
-  const [internalTranscriptionLanguage, setInternalTranscriptionLanguage] =
-    useState<string>(VIDEO_NOTE_AUTO_LANGUAGE);
-  const transcriptionLanguage = controlledTranscriptionLanguage ?? internalTranscriptionLanguage;
-  const handleTranscriptionLanguageChange = useMemoizedFn((language: string) => {
-    if (controlledTranscriptionLanguage === undefined) {
-      setInternalTranscriptionLanguage(language);
-    }
-    onTranscriptionLanguageChange?.(language);
-  });
   const {
     isTranscribing,
     progress: transcriptionProgress,
@@ -145,7 +129,6 @@ const VideoNotePanel = ({
     dismissLlmConfirm,
   } = useVideoNoteTranscription({
     videoNote,
-    language: transcriptionLanguage,
     onTranscriptSaved: patch => setVideoNote(prev => (prev ? { ...prev, ...patch } : null)),
   });
 
@@ -785,7 +768,7 @@ const VideoNotePanel = ({
                     "bg-accent text-ink-inverse hover:bg-accent-hover active:brightness-95"
                   )}
                   disabled={isTranscribing || !videoNote}
-                  onClick={handleTranscribe}
+                  onClick={() => void handleTranscribe()}
                 >
                   {isTranscribing ? (
                     <LoaderCircle size={14} className="animate-spin" />
@@ -1050,20 +1033,10 @@ const VideoNotePanel = ({
     <div className="flex h-full w-full flex-col">
       <div
         className={classNames(
-          "flex h-12 shrink-0 items-center justify-between gap-3 border-b border-gray-200 px-4 dark:border-gray-700",
+          "flex h-12 shrink-0 items-center justify-end gap-3 border-b border-gray-200 px-4 dark:border-gray-700",
           reserveCloseButtonSpace ? "pr-14" : ""
         )}
       >
-        <LanguageSelect
-          value={transcriptionLanguage}
-          onChange={handleTranscriptionLanguageChange}
-          options={TRANSCRIPTION_LANGUAGES.map(option => ({
-            ...option,
-            label: transcriptionLanguageText(option.value, option.label),
-          }))}
-          disabled={isTranscribing}
-          placeholder={t("language.placeholder")}
-        />
         <div className="flex items-center gap-1.5">
           <Button size="sm" variant="secondary" disabled={isTranscribing} onClick={openOptions}>
             {t("transcript.options")}
@@ -1075,7 +1048,7 @@ const VideoNotePanel = ({
                 "bg-accent text-ink-inverse hover:bg-accent-hover active:brightness-95"
               )}
               disabled={isTranscribing || !videoNote}
-              onClick={handleTranscribe}
+              onClick={() => void handleTranscribe()}
             >
               {isTranscribing ? (
                 <LoaderCircle size={14} className="animate-spin" />

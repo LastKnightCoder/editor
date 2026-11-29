@@ -52,6 +52,7 @@
     "electron-updater": "^6.6.4",
     "font-list": "^1.5.1",
     "node-llama-cpp": "3.20.0",
+    "opencc-js": "1.4.2",
     "parse5": "7.3.0",
     "proper-lockfile": "^4.1.2",
     "sharp": "^0.34.4",

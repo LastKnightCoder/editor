@@ -3,7 +3,7 @@ import PiAiRuntimeModule from "../pi-ai-runtime";
 import type { LlmRef } from "../llm-usage-slot";
 import type { TaskProgress } from "@/types/vibe-learning";
 import {
-  TRANSCRIPTION_OPTIMIZATION_SYSTEM_PROMPT,
+  buildTranscriptionOptimizationSystemPrompt,
   buildTranscriptionOptimizationUserPrompt,
 } from "@/constants/prompts/transcription-optimization";
 
@@ -126,6 +126,7 @@ export async function optimizeTranscriptionWithLLM(
   language: string,
   config: {
     llm: LlmRef;
+    outputLocale: string | null;
     /** 用量归属：资源所在知识库与资源 id */
     library: string;
     entityId: string;
@@ -135,6 +136,8 @@ export async function optimizeTranscriptionWithLLM(
   const chunkMaxChars = 18_000;
   const overlapWords = 80;
   const maxAttempts = 2;
+  const outputLocale = config.outputLocale;
+  const systemPrompt = buildTranscriptionOptimizationSystemPrompt(outputLocale);
 
   log.info(
     `[VibeLearningIndexQueue] Optimizing transcription with LLM: ${wordSegments.length} word segments`
@@ -179,7 +182,7 @@ export async function optimizeTranscriptionWithLLM(
       inProgress = 1;
       reportProgress();
 
-      const userPrompt = buildTranscriptionOptimizationUserPrompt(chunk, language);
+      const userPrompt = buildTranscriptionOptimizationUserPrompt(chunk, language, outputLocale);
 
       // 模型特殊处理
       const modelId = config.llm.modelId;
@@ -197,7 +200,7 @@ export async function optimizeTranscriptionWithLLM(
           const result = await PiAiRuntimeModule.complete({
             providerId: config.llm.providerId,
             modelId: config.llm.modelId,
-            system: TRANSCRIPTION_OPTIMIZATION_SYSTEM_PROMPT,
+            system: systemPrompt,
             messages: [{ role: "user", content: userPrompt }],
             ...(config.llm.thinkingLevel ? { thinking: config.llm.thinkingLevel } : {}),
             ...(isKimiModel ? { temperature: 0.6 } : noTemperature ? {} : { temperature: 0.3 }),

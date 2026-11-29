@@ -1,4 +1,6 @@
 {
+  "ui.translateTranscriptsToInterfaceLanguage": "AI 优化时转为界面语言",
+  "ui.translateTranscriptsToInterfaceLanguageHint": "开启后，AI 将转录内容整理为当前界面语言；关闭后保留原语言。原始语音识别不受影响。",
   "ui.modelscopeRecommendedInChina": "ModelScope（国内推荐）",
   "ui.huggingfaceInternational": "HuggingFace（国际）",
   "ui.voiceSettingsView": "语音视图",

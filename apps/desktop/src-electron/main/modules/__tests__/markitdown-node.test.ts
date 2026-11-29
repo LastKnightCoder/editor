@@ -4,10 +4,37 @@ import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
 
-import { convertDocumentToMarkdown } from "../markitdown-node";
+import {
+  convertDocumentToMarkdown,
+  optimizeTranscriptionWithLLM,
+  type LlmComplete,
+} from "../markitdown-node";
 import { must } from "../../test-support";
 
 let tempDir: string;
+
+it.each(["zh-CN", "zh-TW", "en-US", null])(
+  "转录整理把 %s 输出规则同时传入系统与用户提示",
+  async outputLocale => {
+    let request: Parameters<LlmComplete>[0] | undefined;
+    await optimizeTranscriptionWithLLM({
+      segments: [{ text: "source transcript", start: 0, end: 1000 }],
+      language: "en",
+      outputLocale,
+      llm: { providerId: "provider", modelId: "model" },
+      feature: "transcriptionOptimization",
+      complete: async value => {
+        request = value;
+        return { ok: true, text: "result" };
+      },
+    });
+    const sent = must(request, "模型请求");
+    const instruction = outputLocale ? `（${outputLocale}）` : "保留原文语言和书写形式，不进行翻译";
+    expect(sent.system).toContain(instruction);
+    expect(sent.messages[0].content).toContain(instruction);
+    expect(sent.messages[0].content).toContain("source transcript");
+  }
+);
 
 beforeEach(async () => {
   tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "markitdown-node-test-"));

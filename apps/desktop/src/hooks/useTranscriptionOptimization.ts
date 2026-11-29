@@ -2,10 +2,12 @@ import { useState, useCallback, useRef } from "react";
 import { useThrottleFn, useMemoizedFn } from "ahooks";
 import { piStreamText, type PiChatHandle } from "@/services/piLLM";
 import {
-  TRANSCRIPTION_OPTIMIZATION_SYSTEM_PROMPT,
+  buildTranscriptionOptimizationSystemPrompt,
   buildTranscriptionOptimizationUserPrompt,
 } from "@/constants/prompts/transcription-optimization";
 import { Role } from "@/constants";
+import { desktopLocaleSource } from "@/app/i18n/runtime";
+import useSettingStore from "@/stores/useSettingStore";
 import type { LLMProviderSetting, LLMModelSetting, PiThinkingLevel } from "@/types/pi-llm";
 import type { RequestMessage } from "@/types";
 
@@ -266,11 +268,20 @@ export const useTranscriptionOptimization = (
       setRawOutput("");
       setFinalSegments(null);
       const parser = new IncrementalTranscriptParser();
-      const userPrompt = buildTranscriptionOptimizationUserPrompt(wordSegments, language);
+      const translateToInterfaceLanguage =
+        useSettingStore.getState().setting.transcription.translateToInterfaceLanguage ?? true;
+      const outputLocale = translateToInterfaceLanguage ? desktopLocaleSource.getSnapshot() : null;
+      const userPrompt = buildTranscriptionOptimizationUserPrompt(
+        wordSegments,
+        language,
+        outputLocale
+      );
       const messages: RequestMessage[] = [
         {
           role: Role.System,
-          content: [{ type: "text", text: TRANSCRIPTION_OPTIMIZATION_SYSTEM_PROMPT }],
+          content: [
+            { type: "text", text: buildTranscriptionOptimizationSystemPrompt(outputLocale) },
+          ],
         },
         { role: Role.User, content: [{ type: "text", text: userPrompt }] },
       ];

@@ -291,6 +291,18 @@ function TranscriptionPanel() {
           onChange={updateTranscription}
         />
         <SettingRow
+          title={voiceText("ui.translateTranscriptsToInterfaceLanguage")}
+          description={voiceText("ui.translateTranscriptsToInterfaceLanguageHint")}
+        >
+          <Switch
+            aria-label={voiceText("ui.translateTranscriptsToInterfaceLanguage")}
+            checked={transcription.translateToInterfaceLanguage ?? true}
+            onCheckedChange={translateToInterfaceLanguage =>
+              updateTranscription({ translateToInterfaceLanguage })
+            }
+          />
+        </SettingRow>
+        <SettingRow
           title={voiceText("ui.splitLongVideos")}
           description={voiceText("ui.splitVideosLongerThan30MinutesInto")}
         >

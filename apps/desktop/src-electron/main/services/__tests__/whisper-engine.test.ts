@@ -3,11 +3,16 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from "node:fs/promis
 import path from "node:path";
 import os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const state = vi.hoisted(() => ({ root: "", run: vi.fn() }));
+const state = vi.hoisted(() => ({ root: "", run: vi.fn(), systemLocale: "zh-CN" }));
 vi.mock("electron", () => ({
-  app: { getPath: () => state.root, getAppPath: () => state.root },
+  app: {
+    getPath: () => state.root,
+    getAppPath: () => state.root,
+    getLocale: () => state.systemLocale,
+  },
   shell: { openPath: vi.fn() },
 }));
+vi.mock("../../utils/PathUtil", () => ({ default: { getAppDir: () => state.root } }));
 vi.mock("../asr-process", async importOriginal => ({
   ...(await importOriginal<typeof import("../asr-process")>()),
   runASRProcess: state.run,
@@ -21,6 +26,7 @@ import { must } from "../../test-support";
 
 const workingDirectories = new Set<string>();
 beforeEach(async () => {
+  state.systemLocale = "zh-CN";
   state.root = await mkdtemp(path.join(os.tmpdir(), "tau-whisper-中文 空格-"));
   await mkdir(path.join(state.root, "build/bin/darwin"), { recursive: true });
   await writeFile(path.join(state.root, "build/bin/darwin/whisper-cli"), "fixture");
@@ -59,6 +65,40 @@ afterEach(async () => {
 });
 
 describe.skipIf(!["darwin", "win32"].includes(process.platform))("Whisper 文件边界", () => {
+  it.each([
+    ["zh-CN", "zh-TW"],
+    ["zh-TW", "zh-CN"],
+    ["system", "zh-TW"],
+    ["system", "zh-CN"],
+  ])("识别启动后切换界面语言仍沿用 %s 的任务快照", async (language, systemLocale) => {
+    state.systemLocale = systemLocale;
+    await writeFile(path.join(state.root, "setting.json"), JSON.stringify({ language }));
+    const source = path.join(state.root, "source.wav");
+    await writeFile(source, "audio");
+    const original = must(state.run.getMockImplementation(), "state.run.getMockImplementation()");
+    state.run.mockImplementation(async (...args: Parameters<typeof original>) => {
+      const result = await original(...args);
+      if (args[0] !== "ffmpeg-fixture") {
+        const output =
+          process.platform === "darwin"
+            ? `${args[1][args[1].indexOf("-of") + 1]}.srt`
+            : must(args[1].at(-1), "input").replace(/\.wav$/, ".srt");
+        await writeFile(output, "1\n00:00:00,000 --> 00:00:01,000\n这个視頻的创业經驗\n");
+        await writeFile(
+          path.join(state.root, "setting.json"),
+          JSON.stringify({ language: "en-US" })
+        );
+      }
+      return result;
+    });
+    const result = await new TranscriptionService().transcribe(source);
+    const expected =
+      language === "zh-CN" || (language === "system" && systemLocale === "zh-CN")
+        ? "这个视频的创业经验"
+        : "這個視頻的創業經驗";
+    expect(result.text).toBe(expected);
+    expect(result.segments).toEqual([{ text: expected, start: 0, end: 1000 }]);
+  });
   it.skipIf(process.platform !== "win32").each([
     ["完成后退出故障", 0xc0000409, "complete", false, true],
     ["其他退出故障", 7, "complete", false, false],

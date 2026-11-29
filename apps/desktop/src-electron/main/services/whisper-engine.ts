@@ -13,12 +13,16 @@ import {
   normalizeLanguageOption,
 } from "../utils/transcription-language";
 import { normalizeModelSize, whisperDtwPreset } from "../utils/transcription-model";
+import { readTranscriptionLocale } from "./transcription-settings";
+import { normalizeChineseTranscript } from "./transcription-script";
 
 // ==================== 类型定义 ====================
 
 export interface TranscriptionOptions extends EngineOptions {
   modelSize?: "tiny" | "base" | "small" | "medium" | "large-v1" | "large-v2" | "large-v3";
   language?: "auto" | string;
+  /** 本次识别的界面语言快照，分段任务复用。 */
+  outputLocale?: string;
   device?: "cpu" | "cuda";
   computeType?: "int8" | "int16" | "float16" | "float32";
   wordTimestamps?: boolean;
@@ -405,6 +409,7 @@ export class TranscriptionService {
     throwIfASRAborted(signal);
     const source = await fs.stat(audioPath);
     if (!source.isFile()) throw new ASRError("invalid-input", "音频来源必须是文件");
+    const outputLocale = options.outputLocale ?? (await readTranscriptionLocale());
     const settings = {
       ...options,
       modelSize: normalizeModelSize(options.modelSize) as TranscriptionOptions["modelSize"],
@@ -531,11 +536,12 @@ export class TranscriptionService {
       } else if (normalized.language) {
         result.language = normalized.language;
       }
-      result.processingTime = (Date.now() - startedAt) / 1000;
+      const normalizedResult = await normalizeChineseTranscript(result, outputLocale);
+      normalizedResult.processingTime = (Date.now() - startedAt) / 1000;
       throwIfASRAborted(signal);
       if (recoveredExit)
         console.warn("[Transcription] 已校验并恢复 XXL 完成后的字幕，退出码 0xC0000409");
-      return result;
+      return normalizedResult;
     } finally {
       await fs.remove(temporary);
     }
