@@ -253,27 +253,69 @@ export const projectDocumentToolsProvider: MCPProviderDefinition = {
     writeTool(
       "move_project_document",
       "移动项目文档",
-      "在同一知识库内移动或重排指定挂载，可跨项目。共享父文档的子列表同步变化。index 是移动后的零基序号，省略时放在末尾。目录和挂载可用 sql_query 核对。",
+      "在同一知识库内移动或重排指定挂载，可跨项目。projectId/parentId 是被移动文档当前的源位置，不能填写目标位置。placement=before/after 表示放到目标条目上方/下方，与目标同级；inside 表示放入目标内部末尾。要求同级时必须用 before/after，不能用 inside。目标父目录和顺序由程序计算，无需计算序号。共享父文档的子列表同步变化。目录和挂载可用 sql_query 核对。",
       {
-        ...positionFields,
-        documentId: positiveId,
-        targetProjectId: positiveId,
-        targetParentId: parentId,
-        index: { type: "integer", minimum: 0 },
+        projectId: { ...positiveId, description: "被移动文档当前所在的源项目 ID。" },
+        parentId: {
+          ...parentId,
+          description:
+            "被移动文档当前的直接父文档 ID，源挂载在项目根目录时填 0。必须按移动前目录填写，与目标的父目录无关。",
+        },
+        documentId: { ...positiveId, description: "要移动的文档实体 ID。" },
+        documentTitle: {
+          type: "string",
+          description:
+            "用户要求移动的文档的当前完整标题，与 documentId 一起核验，避免误选父文档或子文档的 ID。按目录原文填写，空标题填空字符串。",
+        },
+        targetProjectId: { ...positiveId, description: "移动后所在的目标项目 ID。" },
+        targetDocumentId: {
+          type: "integer",
+          minimum: 0,
+          description:
+            "作为位置参照的目标条目 ID；放到项目根目录末尾时填 0，且 placement 必须为 inside。",
+        },
+        placement: {
+          type: "string",
+          enum: ["before", "after", "inside"],
+          description: "before：目标上方且同级；after：目标下方且同级；inside：目标内部末尾。",
+        },
+        targetParentId: {
+          ...parentId,
+          description:
+            "仅 before/after 可用。目标在同一项目有多处挂载时，用其父文档 ID 指定位置，根挂载填 0；目标位置唯一时可省略。不是要移入的目录。",
+        },
       },
-      ["projectId", "parentId", "documentId", "targetProjectId", "targetParentId"],
+      [
+        "projectId",
+        "parentId",
+        "documentId",
+        "documentTitle",
+        "targetProjectId",
+        "targetDocumentId",
+        "placement",
+      ],
       ["projects"],
-      async (args, commands) =>
-        commands.mutateProjectDocument({
+      async (args, commands) => {
+        const { placement } = args;
+        if (placement !== "before" && placement !== "after" && placement !== "inside")
+          throw new Error("placement 必须是 before、after 或 inside");
+        if (typeof args.documentTitle !== "string")
+          throw new Error("documentTitle 必须是被移动文档的当前完整标题");
+        return commands.mutateProjectDocument({
           action: "move",
           position: readPosition(args),
           documentId: integer(args, "documentId"),
+          documentTitle: args.documentTitle,
           target: {
             projectId: integer(args, "targetProjectId"),
-            parentId: integer(args, "targetParentId", 0),
+            documentId: integer(args, "targetDocumentId", 0),
+            placement,
+            ...(args.targetParentId === undefined
+              ? {}
+              : { parentId: integer(args, "targetParentId", 0) }),
           },
-          index: args.index === undefined ? undefined : integer(args, "index", 0),
-        })
+        });
+      }
     ),
   ],
 };

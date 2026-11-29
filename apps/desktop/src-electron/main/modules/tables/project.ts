@@ -9,6 +9,7 @@ import {
   ProjectItemMetadataPatch,
   ProjectOpenState,
   ProjectDocumentPosition,
+  ProjectDocumentMoveTarget,
   ProjectDocumentMutation,
   ProjectDocumentMutationResult,
   CreateProject,
@@ -966,6 +967,47 @@ export default class ProjectTable {
     };
   }
 
+  private static resolveDocumentMoveTarget(
+    db: Database.Database,
+    documentId: number,
+    target: ProjectDocumentMoveTarget
+  ): { position: ProjectDocumentPosition; index: number } {
+    const { projectId, placement } = target;
+    if (target.documentId === documentId) throw new Error("不能相对于文档自身移动");
+    if (placement === "inside") {
+      if (target.parentId !== undefined)
+        throw new Error("inside 不接受 targetParentId，请直接指定要移入的 targetDocumentId");
+      const position = { projectId, parentId: target.documentId };
+      return {
+        position,
+        index: this.childrenAt(db, position).filter(id => id !== documentId).length,
+      };
+    }
+    if (placement !== "before" && placement !== "after")
+      throw new Error("placement 必须是 before、after 或 inside");
+    if (target.documentId === 0) throw new Error("项目根目录只支持 inside");
+    const project = this.getProject(db, projectId);
+    const anchor = this.getProjectItem(db, target.documentId);
+    if (!anchor) throw new Error("目标文档不存在，请重新读取目录");
+    let parentId = target.parentId;
+    if (parentId === undefined) {
+      const parents = anchor.parents.filter(id => {
+        const parent = this.getProjectItem(db, id);
+        return parent?.projects.includes(projectId) && parent.children.includes(anchor.id);
+      });
+      if (project.children.includes(anchor.id)) parents.push(0);
+      if (parents.length === 0) throw new Error("目标文档不在指定项目中，请重新读取目录");
+      if (parents.length > 1)
+        throw new Error("目标文档在该项目有多处挂载，请用 targetParentId 指定目标挂载的父文档");
+      parentId = parents[0];
+    }
+    const position = { projectId, parentId };
+    const children = this.childrenAt(db, position).filter(id => id !== documentId);
+    const anchorIndex = children.indexOf(anchor.id);
+    if (anchorIndex < 0) throw new Error("目标文档已不在指定父目录，请重新读取目录");
+    return { position, index: anchorIndex + (placement === "after" ? 1 : 0) };
+  }
+
   static mutateDocument(
     db: Database.Database,
     request: ProjectDocumentMutation
@@ -1004,17 +1046,19 @@ export default class ProjectTable {
         };
       }
 
-      const { target } = request;
+      if (item.title !== request.documentTitle)
+        throw new Error("源文档 ID 与标题不匹配，请重新核对要移动的文档及其当前标题");
+      const { position: target, index } = this.resolveDocumentMoveTarget(
+        db,
+        documentId,
+        request.target
+      );
       const children = this.childrenAt(db, target);
       // 共享父文档在不同项目下展示的是同一份子列表。
       const same =
         position.parentId === target.parentId &&
         (target.parentId !== 0 || position.projectId === target.projectId);
       if (!same && children.includes(documentId)) throw new Error("目标位置已挂载此文档");
-      const last = children.length - (same ? 1 : 0);
-      const index = request.index ?? last;
-      if (!Number.isSafeInteger(index) || index < 0 || index > last)
-        throw new Error("目标序号超出目录范围");
       if (!same || index !== sourceIndex) {
         const moved = this.moveBetweenProjects(db, position.projectId, target.projectId, {
           dragItem: {

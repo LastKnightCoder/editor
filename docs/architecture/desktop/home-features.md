@@ -83,7 +83,9 @@
 
 桌面 AI 默认在卡片、文章和项目文档三个工具组提供 `create_card`、`delete_card`、`create_article`、`delete_article`、`create_project_document`、`delete_project_document`、`link_to_project` 与 `move_project_document`。这些工具都声明 `write`，在异步解析 Markdown 前绑定会话资料库及取消信号。新建返回实体 ID 和正文 ID。卡片和文章使用已有创建、删除命令，项目文档经 `project:mutate-document` 在同一事务内校验目录并写入，成功后刷新活动原库的相关视图。
 
-项目位置由项目 ID 和父文档 ID 指定，父文档 ID 为 0 表示项目根。移动以目标列表最终的零基序号定位，缺省追加。删除返回原位置和 `stillMounted`，移动返回最终位置。关联卡片或文章按目标子列表、来源类型及实体 ID 匹配已有引用并核对正文 ID。关联项目文档按目标子列表与文档 ID 匹配，复用同一条目和子树。首次关联追加到末尾并返回 `changed: true`，已有挂载返回原位置和 `changed: false`。移动拒绝陈旧源位置、重复目标和越界序号，移动和关联均拒绝新建环。目录与正文持有的细则见 [正文存储](/docs/architecture/content-storage.md)。
+项目位置由项目 ID 和父文档 ID 指定，父文档 ID 为 0 表示项目根。移动同时核验源文档 ID 与当前完整标题，并指定目标项目、参照条目与 `before/after/inside`：前两者与目标同级，后者追加到目标内部；目标条目为 0 时仅允许 `inside`，表示项目根目录末尾。目标父目录和最终零基序号在写入事务内解析；同一项目有多个目标挂载时，必须用 `targetParentId` 明确父目录，唯一挂载可省略。移动拒绝陈旧源位置、失效或歧义目标、自身和重复挂载，移动和关联均拒绝新建环。删除返回原位置和 `stillMounted`，移动返回实际父目录和最终序号。
+
+关联卡片或文章按目标子列表、来源类型及实体 ID 匹配已有引用并核对正文 ID。关联项目文档按目标子列表与文档 ID 匹配，复用同一条目和子树。首次关联追加到末尾并返回 `changed: true`，已有挂载返回原位置和 `changed: false`。目录与正文持有的细则见 [正文存储](/docs/architecture/content-storage.md)。
 
 ### 卡片库
 

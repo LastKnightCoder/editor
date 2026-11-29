@@ -105,15 +105,24 @@ const move = (
   targetProjectId: number,
   targetParentId: number,
   index?: number
-) =>
-  run("move_project_document", {
+) => {
+  const children = (
+    targetParentId
+      ? must(ProjectTable.getProjectItem(db, targetParentId)).children
+      : ProjectTable.getProject(db, targetProjectId).children
+  ).filter(id => id !== documentId);
+  const anchor = index === undefined ? undefined : children[index];
+  return run("move_project_document", {
     documentId,
+    documentTitle: must(ProjectTable.getProjectItem(db, documentId)).title,
     projectId,
     parentId,
     targetProjectId,
-    targetParentId,
-    index,
+    targetDocumentId: anchor ?? targetParentId,
+    placement: anchor === undefined ? "inside" : "before",
+    ...(anchor === undefined ? {} : { targetParentId }),
   });
+};
 const remove = (documentId: number, projectId: number, parentId: number) =>
   run("delete_project_document", { documentId, projectId, parentId });
 
@@ -321,7 +330,18 @@ it("从两个项目访问同一父目录可重排，独立根挂载在移除父�
   const before = storedState();
   await expect(move(child.documentId, a, shared, b, 0)).rejects.toThrow("已挂载");
   await expect(move(shared, a, 0, b, 0)).rejects.toThrow("已挂载");
-  await expect(move(child.documentId, a, shared, a, 0, 99)).rejects.toThrow("序号");
+  await expect(
+    run("move_project_document", {
+      documentId: child.documentId,
+      documentTitle: "文档",
+      projectId: a,
+      parentId: shared,
+      targetProjectId: a,
+      targetDocumentId: sibling.documentId,
+      targetParentId: 0,
+      placement: "before",
+    })
+  ).rejects.toThrow("目标文档已不在指定父目录");
   expect(storedState()).toEqual(before);
   expect(await remove(child.documentId, a, shared)).toMatchObject({ stillMounted: true });
   expect(ProjectTable.getProjectItem(db, shared)?.children).toEqual([sibling.documentId]);
@@ -330,6 +350,118 @@ it("从两个项目访问同一父目录可重排，独立根挂载在移除父�
     parents: [],
     contentId: child.contentId,
   });
+});
+
+it("放到目标下方或上方时与目标同级，保留子树和正文，重复执行不再写入", async () => {
+  // 用户反馈从子目录移到价格表同级时，文档被错误放进目标内部或项目根部。
+  const projectId = project("产品知识");
+  const section = (await create(projectId)).documentId;
+  const price = (await create(projectId, section)).documentId;
+  const archive = (await create(projectId, price)).documentId;
+  const leaf = (await create(projectId, archive)).documentId;
+  const tail = (await create(projectId, section)).documentId;
+  const contents = db.prepare("SELECT * FROM contents ORDER BY id").all();
+  const place = (parentId: number, placement: "before" | "after") =>
+    run("move_project_document", {
+      projectId,
+      parentId,
+      documentId: archive,
+      documentTitle: "文档",
+      targetProjectId: projectId,
+      targetDocumentId: price,
+      placement,
+    });
+
+  expect(await place(price, "after")).toMatchObject({ parentId: section, index: 1 });
+  expect(ProjectTable.getProjectItem(db, section)?.children).toEqual([price, archive, tail]);
+  expect(ProjectTable.getProjectItem(db, price)?.children).toEqual([]);
+  expect(ProjectTable.getProjectItem(db, archive)?.children).toEqual([leaf]);
+  expect(ProjectTable.getProjectItem(db, archive)?.parents).toEqual([section]);
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([section]);
+  expect(await place(section, "before")).toMatchObject({ parentId: section, index: 0 });
+  expect(ProjectTable.getProjectItem(db, section)?.children).toEqual([archive, price, tail]);
+  const beforeRetry = storedState();
+  await place(section, "before");
+  expect(storedState()).toEqual(beforeRetry);
+  expect(db.prepare("SELECT * FROM contents ORDER BY id").all()).toEqual(contents);
+});
+
+it("同级条目前后移动按移除源条目后的目标位置计算，根目录与内部落点不混淆", async () => {
+  const projectId = project("顺序");
+  const a = (await create(projectId)).documentId;
+  const b = (await create(projectId)).documentId;
+  const c = (await create(projectId)).documentId;
+  const place = (documentId: number, targetDocumentId: number, placement: "before" | "after") =>
+    run("move_project_document", {
+      projectId,
+      parentId: 0,
+      documentId,
+      documentTitle: "文档",
+      targetProjectId: projectId,
+      targetDocumentId,
+      placement,
+    });
+  await place(a, b, "after");
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([b, a, c]);
+  await place(c, b, "before");
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([c, b, a]);
+  await place(c, a, "after");
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([b, a, c]);
+  await move(c, projectId, 0, projectId, a);
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([b, a]);
+  expect(ProjectTable.getProjectItem(db, a)?.children).toEqual([c]);
+  await move(c, projectId, a, projectId, 0);
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([b, a, c]);
+});
+
+it("目标有多处挂载时要求明确父目录，缺失、过期、自身和成环目标均不改写数据", async () => {
+  const projectId = project("多处挂载");
+  const otherProjectId = project("其他");
+  const branch = (await create(projectId)).documentId;
+  const anchor = (await create(projectId, branch)).documentId;
+  const source = (await create(projectId)).documentId;
+  const leaf = (await create(projectId, source)).documentId;
+  await link("document", anchor, projectId);
+  const args = {
+    projectId,
+    parentId: 0,
+    documentId: source,
+    documentTitle: "文档",
+    targetProjectId: projectId,
+    targetDocumentId: anchor,
+    placement: "after",
+  };
+  const original = storedState();
+  await expect(
+    run("move_project_document", { ...args, documentTitle: "其他文档" })
+  ).rejects.toThrow("源文档 ID 与标题不匹配");
+  await expect(run("move_project_document", args)).rejects.toThrow("多处挂载");
+  await expect(
+    run("move_project_document", { ...args, targetProjectId: otherProjectId })
+  ).rejects.toThrow("目标文档不在指定项目");
+  await expect(run("move_project_document", { ...args, targetDocumentId: 999999 })).rejects.toThrow(
+    "目标文档不存在"
+  );
+  await expect(run("move_project_document", { ...args, targetDocumentId: source })).rejects.toThrow(
+    "自身"
+  );
+  await expect(run("move_project_document", { ...args, targetDocumentId: leaf })).rejects.toThrow(
+    "不能移动"
+  );
+  await expect(run("move_project_document", { ...args, targetDocumentId: 0 })).rejects.toThrow(
+    "根目录只支持 inside"
+  );
+  await expect(
+    run("move_project_document", { ...args, placement: "inside", targetParentId: 0 })
+  ).rejects.toThrow("inside 不接受 targetParentId");
+  expect(storedState()).toEqual(original);
+
+  await run("move_project_document", { ...args, targetParentId: 0 });
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([branch, anchor, source]);
+  await run("move_project_document", { ...args, targetParentId: branch });
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([branch, anchor]);
+  expect(ProjectTable.getProjectItem(db, branch)?.children).toEqual([anchor, source]);
+  expect(ProjectTable.getProjectItem(db, source)?.children).toEqual([leaf]);
 });
 
 it("同一正文的卡片和文章分别关联，同目录重试保留各自的位置", async () => {
