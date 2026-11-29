@@ -16,6 +16,9 @@ import type { DevicePolicy, EmbedTextsResult, EmbeddingHealth } from "./protocol
 // 为界面、数据库和其它后台任务保留 CPU 余量。
 const inferenceThreads = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2)));
 const contextOptions = { threads: inferenceThreads, contextSize: 512, batchSize: 512 };
+const CONTEXT_RECYCLE_IDLE_MS = 5_000;
+const CONTEXT_RECYCLE_MIN_TOKENS = 128;
+const CONTEXT_REWARM_TEXT = "__tau_search_warmup__";
 
 /** 串行化推理调用，避免并发使用同一 context */
 class PromiseQueue {
@@ -87,6 +90,62 @@ abstract class LlamaRuntimeBase {
 export class EmbeddingRuntime extends LlamaRuntimeBase {
   private context: LlamaEmbeddingContext | null = null;
   private dimensions = 0;
+  private contextTokens = 0;
+  private pendingRequests = 0;
+  private recycleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  private run<T>(task: () => Promise<T>): Promise<T> {
+    this.pendingRequests++;
+    this.clearRecycleTimer();
+    return this.queue.run(task).finally(() => {
+      this.pendingRequests--;
+      this.scheduleContextRecycle();
+    });
+  }
+
+  private clearRecycleTimer() {
+    clearTimeout(this.recycleTimer);
+    this.recycleTimer = undefined;
+  }
+
+  private scheduleContextRecycle() {
+    this.clearRecycleTimer();
+    const context = this.context;
+    const model = this.loaded?.model;
+    if (
+      this.pendingRequests ||
+      !context ||
+      !model ||
+      this.contextTokens < CONTEXT_RECYCLE_MIN_TOKENS
+    )
+      return;
+
+    // 长输入留下的原生工作区不会自行缩小；空闲后替换 context，模型权重保持常驻。
+    this.recycleTimer = setTimeout(() => {
+      this.recycleTimer = undefined;
+      void this.queue
+        .run(async () => {
+          if (this.pendingRequests || this.context !== context || this.loaded?.model !== model)
+            return;
+          let replacement: LlamaEmbeddingContext | undefined;
+          try {
+            replacement = await model.createEmbeddingContext(contextOptions);
+            const bos = model.tokens.shouldPrependBosToken ? model.tokens.bos : null;
+            const [tokens] = toEmbeddingWindows(model.tokenize(CONTEXT_REWARM_TEXT), bos);
+            await replacement.getEmbeddingFor(tokens ?? CONTEXT_REWARM_TEXT);
+            if (this.context !== context || this.loaded?.model !== model) return;
+            this.context = replacement;
+            this.contextTokens = 0;
+            replacement = undefined;
+            await context.dispose();
+          } finally {
+            await replacement?.dispose();
+          }
+        })
+        .catch(error => console.warn("[local-inference] 推理上下文回收失败", error));
+    }, CONTEXT_RECYCLE_IDLE_MS);
+    this.recycleTimer.unref();
+  }
 
   async embed(
     texts: string[],
@@ -101,7 +160,7 @@ export class EmbeddingRuntime extends LlamaRuntimeBase {
       };
     }
 
-    return this.queue.run(async () => {
+    return this.run(async () => {
       const { model } = await this.ensureLoaded(modelPath, devicePolicy);
 
       if (!this.context) {
@@ -120,6 +179,7 @@ export class EmbeddingRuntime extends LlamaRuntimeBase {
         }
         const vectors: number[][] = [];
         for (const window of windows) {
+          this.contextTokens = Math.max(this.contextTokens, window.length);
           vectors.push(Array.from((await context.getEmbeddingFor(window)).vector));
         }
         embeddings.push(averageNormalized(vectors));
@@ -147,15 +207,18 @@ export class EmbeddingRuntime extends LlamaRuntimeBase {
   }
 
   async unload(): Promise<void> {
-    await this.context?.dispose();
+    this.clearRecycleTimer();
+    const context = this.context;
     this.context = null;
+    this.contextTokens = 0;
     this.dimensions = 0;
+    await context?.dispose();
     await super.unload();
   }
 
   /** 仅确保模型已加载（预热，同时建立 embedding context） */
   async warmup(modelPath: string, devicePolicy: DevicePolicy): Promise<void> {
-    await this.queue.run(async () => {
+    await this.run(async () => {
       const { model } = await this.ensureLoaded(modelPath, devicePolicy);
       if (!this.context) {
         this.context = await model.createEmbeddingContext(contextOptions);
