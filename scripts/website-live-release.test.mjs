@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildExtensionManifest } from "./extension-release.mjs";
+import { runPnpm } from "./run-pnpm.mjs";
 
 const websiteDir = resolve(dirname(fileURLToPath(import.meta.url)), "../apps/website");
 // 使用与部署工具一致的 Workers 运行时。
@@ -17,14 +17,10 @@ test("同一份官网产物随发布清单自动更新，并在故障时保留�
   const outputDir = mkdtempSync(join(tmpdir(), "tau-live-release-"));
   let runtime;
   try {
-    execFileSync(
-      "pnpm",
-      ["exec", "wrangler", "pages", "functions", "build", "--outdir", outputDir],
-      {
-        cwd: websiteDir,
-        stdio: "pipe",
-      }
-    );
+    runPnpm(["exec", "wrangler", "pages", "functions", "build", "--outdir", outputDir], {
+      cwd: websiteDir,
+      stdio: "pipe",
+    });
     const snapshot = readFileSync(join(websiteDir, "index.html"), "utf8")
       .replaceAll("<!--tau:download-buttons-->", "<span>旧下载快照</span>")
       .replaceAll("<!--tau:version-->", "0.1.0")
