@@ -113,6 +113,12 @@ export class InferenceClient {
     child?.kill();
   }
 
+  async unload(): Promise<void> {
+    if (!this.child) return;
+    const reply = await this.request({ kind: "unload" }, "interactive");
+    if (reply.kind !== "unload") throw new Error("本地推理卸载响应类型不匹配");
+  }
+
   dispose() {
     this.disposed = true;
     this.fail(new Error("本地推理服务已关闭"));

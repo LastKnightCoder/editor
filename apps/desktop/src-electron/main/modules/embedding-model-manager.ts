@@ -1,4 +1,5 @@
-import { app, ipcMain } from "electron";
+import { modelStorage } from "../services/model-storage";
+import { ipcMain } from "electron";
 import path from "path";
 import fs from "fs-extra";
 import log from "electron-log";
@@ -53,11 +54,12 @@ interface DownloadContext {
 }
 
 class EmbeddingModelManagerService {
-  private modelsDir: string;
+  private get modelsDir(): string {
+    return modelStorage.directory("embedding");
+  }
   private activeDownloads: Map<string, DownloadContext>;
 
   constructor() {
-    this.modelsDir = path.join(app.getPath("userData"), "embedding-models");
     this.activeDownloads = new Map();
   }
 
@@ -125,6 +127,9 @@ class EmbeddingModelManagerService {
         signal: controller.signal,
       });
       const modelDir = path.join(outputDir, entry.name);
+      const downloaded = path.join(modelDir, filePath);
+      const canonical = path.join(modelDir, entry.file);
+      if (downloaded !== canonical) await fs.rename(downloaded, canonical);
       // 下载成功后恢复可能被跳过的索引重建
       embeddingIndexOrchestrator.notifyEmbeddingProviderReady();
       return { success: true, model_dir: modelDir };
@@ -137,6 +142,10 @@ class EmbeddingModelManagerService {
   }
 
   async getModels(): Promise<EmbeddingModelInfo[]> {
+    return modelStorage.use("embedding", () => this.getModelsAtDirectory());
+  }
+
+  private async getModelsAtDirectory(): Promise<EmbeddingModelInfo[]> {
     log.info("[EmbeddingModelManager] Fetch embedding model list", {
       modelsDir: this.modelsDir,
     });
@@ -144,6 +153,16 @@ class EmbeddingModelManagerService {
   }
 
   async downloadModel(
+    modelName: string,
+    source: EmbeddingDownloadSource,
+    onProgress?: (progress: EmbeddingDownloadProgress) => void
+  ): Promise<EmbeddingDownloadResult> {
+    return modelStorage.use("embedding", () =>
+      this.downloadModelAtDirectory(modelName, source, onProgress)
+    );
+  }
+
+  private async downloadModelAtDirectory(
     modelName: string,
     source: EmbeddingDownloadSource,
     onProgress?: (progress: EmbeddingDownloadProgress) => void
@@ -200,6 +219,10 @@ class EmbeddingModelManagerService {
   }
 
   async deleteModel(modelName: string): Promise<boolean> {
+    return modelStorage.use("embedding", () => this.deleteModelAtDirectory(modelName));
+  }
+
+  private async deleteModelAtDirectory(modelName: string): Promise<boolean> {
     const entry = getEmbeddingModelEntry(modelName);
     if (!entry) {
       return false;
@@ -213,6 +236,10 @@ class EmbeddingModelManagerService {
   }
 
   async isModelDownloaded(modelName: string): Promise<boolean> {
+    return modelStorage.use("embedding", () => this.isModelDownloadedAtDirectory(modelName));
+  }
+
+  private async isModelDownloadedAtDirectory(modelName: string): Promise<boolean> {
     const entry = getEmbeddingModelEntry(modelName);
     if (!entry) {
       return false;
@@ -221,6 +248,10 @@ class EmbeddingModelManagerService {
   }
 
   async getDownloadedModels(): Promise<string[]> {
+    return modelStorage.use("embedding", () => this.getDownloadedModelsAtDirectory());
+  }
+
+  private async getDownloadedModelsAtDirectory(): Promise<string[]> {
     const downloaded: string[] = [];
     for (const entry of Object.values(EMBEDDING_MODELS)) {
       if (this.isEntryDownloaded(this.modelsDir, entry)) {

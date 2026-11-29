@@ -57,6 +57,14 @@ IMMEDIATE（窗口显示前）/ BACKGROUND（窗口显示后并行）。所有�
 
 嵌入提供方只有两类：宿主内置的本地模型与嵌入插件（见「领域提供方插件 · 嵌入」）。setting.json 的 `embedding` 为 `{ active, local, plugins }`：`active` 为 `null` 或 `{ provider: "local" | "plugin", pluginId?, model, dimensions }`，默认 `null`；`local` 是下载源、设备、批大小等本地运行参数；`plugins[pluginId].config` 是插件连接配置，由插件详情 › 设置保存（`plugin-local:embeddings-config`），保存不改变 `active`。主进程 `utils/embedding-config.ts` 的 `resolveEmbeddingConfig` 是唯一解析入口；本地指纹 payload 固定为历史字面量（测试守护，存量本地索引不重建），插件指纹为 `{provider, pluginId, model, dimensions}`、不含连接配置，指纹变化即清空重建向量库。设置 › 嵌入模型（`EmbeddingSection` + `EmbeddingActiveGroup`）浏览、下载、配置都不写 `active`，只有「设为当前」并在确认框确认后才写入：已有生效模型时为危险确认并显示将清除的索引数；插件模型确认时先经渲染端注册表探测一次 embed（30 秒超时），失败留在确认框且不写设置，成功以实测维度写入。本地模型启用后自动建立索引，插件模型只手动发起。
 
+### 本机模型存储
+
+语音转录与本地向量模型的目录由 `services/model-storage.ts` 统一解析，未配置时沿用 `userData/models` 与 `userData/embedding-models`。两类路径分别原子保存在本机 `userData/model-storage.json`，不进入资料库和同步设置；损坏配置先备份再保留有效字段。迁移后未能清理的原模型文件夹按类型记在同一文件的 `retained` 中，供设置页持续提醒，用户忽略后清空。下载、检测、删除、Whisper/Qwen 转录和缺省本地向量推理消费同一个目录来源，已有显式向量 `modelDir` 调用仍有效。转录程序与 Qwen 运行包保留 `userData/bin`，随包程序保留安装资源位置。
+
+两类目录可以共用根目录，但不能互相嵌套，以免移动一类时搬走另一类正在使用的模型。每类目录独立仲裁：下载、删除和完整转录/嵌入批次持有使用占用，目录变更独占期间拒绝冲突操作；长视频占用覆盖全部分段。向量模型切换先经既有推理客户端发送 `unload`，等待 worker 释放 context 和模型句柄后再操作文件，失败保持原目录。位置变更不修改当前模型、维度或嵌入指纹，完成后通过既有提供方就绪通知恢复未完成的索引对账，已有索引保留。
+
+迁移只处理已识别模型及其文件，未知根目录内容保留；跨盘复制进入目标磁盘暂存区，内容摘要校验后逐模型原子发布，再原子提交目录配置，最后校验并清理原文件。提交前失败保持原目录与模型可用；原文件清理失败报告新目录已生效及保留路径。暂存区记录操作归属，重试只回收归属匹配且不属于活动其他进程的暂存目录；进程中断后至少保留一份完整模型。目录进度与提交结果广播给设置视图，读取代次隔离迟到的旧结果。
+
 ### 产品版本与下载统计
 
 `telemetry` 是 BACKGROUND 模块，只在正式构建启动时通过 `@tau/analytics/client` 的 `VersionClient` 上报当前应用版本，使用随机安装标识、版本号和 UTC 观测时间；同版本按上海自然日去重，版本变化时重新上报。没有渲染端埋点命令，不监听启动耗时、页面切换、窗口聚焦、退出、崩溃或持续心跳。默认只在正式构建启用，`TAU_TELEMETRY_DEBUG=1` 开启 development；`TAU_TELEMETRY_DISABLED=1` 停用。

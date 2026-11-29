@@ -1,0 +1,889 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>本地模型存放位置 · 设计稿</title>
+<style>
+  /* 取值与 packages/ui/src/theme（cream / cocoa）同源，沿用 mockups/settings */
+  :root {
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef; --bg-sunken: #e7dbc8; --bg-track: #e0d6c3;
+    --bg-hover: rgba(67, 57, 44, 0.05); --bg-press: rgba(67, 57, 44, 0.09); --bg-selected: rgba(217, 119, 87, 0.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233, 225, 210, 0.75);
+    --accent: hsl(22 58% 42%); --accent-hover: hsl(22 58% 35%); --accent-soft: hsla(22, 58%, 42%, 0.12); --accent-text: #a05236;
+    --ok: #61795f; --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e3e0; --info: #5c7d99;
+    --overlay: rgba(67, 57, 44, 0.35);
+    --shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+    --shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.4);
+    --r-sm: 8px; --r-md: 12px; --r-lg: 16px;
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+    --stage: #e8e1d1;
+  }
+  [data-theme="dark"] {
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b; --bg-sunken: #100d08; --bg-track: #463d31;
+    --bg-hover: rgba(236, 226, 208, 0.06); --bg-press: rgba(236, 226, 208, 0.11); --bg-selected: hsla(22, 62%, 65%, 0.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58, 50, 39, 0.55);
+    --accent: hsl(22 62% 65%); --accent-hover: hsl(22 62% 72%); --accent-soft: hsla(22, 62%, 65%, 0.16); --accent-text: hsl(22 66% 70%);
+    --ok: #8cab87; --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #34201a; --info: #83aecf;
+    --overlay: rgba(10, 8, 5, 0.55);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+    --shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.65);
+    --stage: #15110c;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--stage); color: var(--ink-1); padding: 28px 32px 80px;
+    font: 13px/1.65 -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif; -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  fieldset { border: 0; min-width: 0; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ic { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .spin { animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } * { transition: none !important; } }
+  .mono { font-family: var(--mono); }
+  .num { font-variant-numeric: tabular-nums; }
+  .muted { color: var(--ink-2); font-size: 12.5px; }
+  /* 细墨滚动条：对齐 @tau/ui scrollbar.css，悬停时显形 */
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: transparent; border-radius: 2px; }
+  :hover::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--ink-1) 22%, transparent); }
+  @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink-1) 22%, transparent) transparent; } }
+  .stagebox { max-width: 1440px; margin: 0 auto; }
+  /* ---------- 评审区（产品界面之外） ---------- */
+  .intro { max-width: 1180px; }
+  .intro h1 { font-size: 20px; font-weight: 600; }
+  .intro p { color: var(--ink-2); margin-top: 4px; max-width: 100ch; }
+  .review { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; align-items: start; margin: 18px 0 8px; max-width: 1400px; font-size: 12.5px; color: var(--ink-2); }
+  .review > b { font-weight: 500; padding-top: 4px; white-space: nowrap; }
+  .pills { display: flex; flex-wrap: wrap; gap: 4px; }
+  .pills button { padding: 3px 11px; border-radius: 99px; background: var(--bg-hover); }
+  .pills button:hover { background: var(--bg-press); }
+  .pills button[aria-pressed="true"] { background: var(--ink-1); color: var(--ink-inverse); }
+  .scn-desc { margin: 6px 0 16px; max-width: 1400px; font-size: 12.5px; color: var(--ink-2); min-height: 21px; }
+  .scn-desc b { color: var(--ink-1); font-weight: 500; }
+
+  /* ---------- 应用窗口 ---------- */
+  .win { height: min(860px, calc(100vh - 48px)); min-height: 620px; width: 100%; margin: 0 auto; border-radius: 14px; overflow: hidden; background: var(--bg-page); position: relative;
+    box-shadow: 0 2px 6px rgba(67,57,44,.08), 0 20px 50px rgba(67,57,44,.14); display: flex; flex-direction: column; transition: max-width .2s; max-width: 1440px; }
+  .win.narrow { max-width: 720px; }
+  .titlebar { height: 40px; flex: none; display: flex; align-items: center; padding: 0 16px; }
+  .dots { display: flex; gap: 7px; } .dots i { width: 11px; height: 11px; border-radius: 50%; background: var(--bg-track); }
+  .app { flex: 1; display: flex; min-height: 0; }
+  .app .side { width: 200px; padding: 4px 10px; color: var(--ink-2); font-size: 12.5px; flex: none; }
+  .win.narrow .app .side { width: 56px; }
+  .win.narrow .app .side span { display: none; }
+  .app .side .it { padding: 5px 8px; border-radius: 7px; display: flex; gap: 9px; align-items: center; width: 100%; text-align: left; }
+  .app .side .it:hover { background: var(--bg-hover); }
+  .app .side .it.on { background: var(--bg-selected); color: var(--accent-text); }
+  .app .main { flex: 1; padding: 20px 28px; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; align-content: start; }
+  .ghost-card { height: 140px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-card); padding: 16px; }
+  .ghost-card i { display: block; height: 7px; border-radius: 9px; background: var(--bg-sunken); margin-bottom: 9px; }
+  .setwin { flex: 1; min-height: 0; display: flex; }
+
+  /* ---------- 设置弹窗 ---------- */
+  .dlg { flex: 1; min-width: 0; background: var(--bg-page);
+    display: grid; grid-template-columns: 228px minmax(0, 1fr); overflow: hidden; position: relative; }
+  .win.narrow .dlg { grid-template-columns: minmax(0, 1fr); }
+  .win.narrow .snav { display: none; }
+  .close { position: absolute; right: 14px; top: 14px; width: 30px; height: 30px; border-radius: var(--r-sm); display: grid; place-items: center; color: var(--ink-2); font-size: 15px; z-index: 2; }
+  .close:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .snav { display: flex; flex-direction: column; min-height: 0; padding: 18px 12px 14px 14px; }
+  .snav .ttl { font-size: 14.5px; font-weight: 600; padding: 0 10px 12px; }
+  .snav .grp { font-size: 11px; color: var(--ink-3); padding: 14px 10px 4px; }
+  .snav .it { width: 100%; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: var(--r-sm); color: var(--ink-2); text-align: left; margin-bottom: 2px; }
+  .snav .it .ic { font-size: 15px; }
+  .snav .it:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .snav .it.on { background: var(--bg-selected); color: var(--accent-text); font-weight: 500; }
+  .snav .it.dim { opacity: .55; }
+  .crumb { display: none; padding: 16px 20px 0; font-size: 12.5px; color: var(--ink-2); }
+  .win.narrow .crumb { display: block; }
+  .scontent { overflow-y: auto; min-height: 0; padding: 28px 44px 56px 28px; }
+  .win.narrow .scontent { padding: 8px 18px 40px; }
+  .col { max-width: 720px; }
+  .phead { margin: 2px 0 22px; }
+  .phead h2 { font-size: 20px; font-weight: 600; line-height: 1.35; }
+  .phead p { color: var(--ink-2); font-size: 12.5px; margin-top: 3px; }
+  .tabs { display: flex; gap: 22px; margin: -6px 0 22px; }
+  .tabs span { padding: 4px 0 7px; color: var(--ink-2); position: relative; }
+  .tabs span.on { color: var(--ink-1); font-weight: 600; }
+  .tabs span.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); }
+  .group { margin-bottom: 28px; }
+  .gt { padding: 0 4px 8px; }
+  .gt h3 { font-size: 13.5px; font-weight: 600; }
+  .gt p { font-size: 12.5px; color: var(--ink-2); }
+  .panel { background: var(--bg-surface); border-radius: 14px; box-shadow: var(--shadow-card); padding: 6px; }
+  .panel > * + * { box-shadow: 0 -1px 0 var(--line-2); }
+  .row { display: flex; align-items: center; gap: 16px; padding: 11px 12px; min-height: 56px; }
+  .row .rt { flex: 1; min-width: 0; }
+  .row .rt b { display: block; font-weight: 500; font-size: 13.5px; }
+  .row .rt small { display: block; color: var(--ink-2); font-size: 12.5px; margin-top: 1px; }
+  .row.faded { opacity: .6; }
+
+  /* 控件（@tau/ui 定稿皮） */
+  .btn { height: 30px; padding: 0 12px; border-radius: var(--r-sm); background: var(--bg-surface); box-shadow: 0 0 0 1px var(--line-1) inset; font-size: 12.5px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .btn:hover:not(:disabled) { background: var(--bg-surface-hover); }
+  .btn.pri { background: var(--accent); color: var(--ink-inverse); box-shadow: 0 1px 2px rgba(120,60,30,.2); }
+  .btn.pri:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn.ghost { box-shadow: none; background: none; color: var(--ink-2); }
+  .btn.ghost:hover:not(:disabled) { background: var(--bg-hover); color: var(--ink-1); }
+  .btn.sm { height: 26px; padding: 0 8px; }
+  .btn:disabled { opacity: .45; }
+  .btn .ic { font-size: 14px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; padding: 1px 9px; border-radius: 99px; background: var(--bg-hover); color: var(--ink-2); white-space: nowrap; font-weight: 400; }
+  .chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); }
+  .chip.ok i { background: var(--ok); } .chip.warn i { background: var(--warn); } .chip.acc i { background: var(--accent); } .chip.danger i { background: var(--danger); }
+  .chip.acc { background: var(--accent-soft); color: var(--accent-text); }
+  .prog { height: 6px; border-radius: 99px; background: var(--bg-sunken); overflow: hidden; }
+  .prog i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .25s linear; }
+  .seg { display: inline-flex; box-shadow: 0 0 0 1px var(--line-1) inset; border-radius: var(--r-sm); overflow: hidden; background: var(--bg-surface); }
+  .seg b { font-weight: 400; font-size: 12.5px; padding: 0 12px; height: 30px; display: inline-flex; align-items: center; color: var(--ink-2); }
+  .seg b + b { box-shadow: -1px 0 0 var(--line-1); }
+  .seg b.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+  /* ---------- 存放位置块 ---------- */
+  .loc { padding: 14px 12px 12px; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; }
+  .loc .lic { width: 32px; height: 32px; border-radius: var(--r-sm); display: grid; place-items: center; background: var(--bg-hover); color: var(--ink-2); font-size: 15px; }
+  .loc .lt { font-weight: 500; font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
+  .path { font-family: var(--mono); font-size: 12.5px; color: var(--ink-1); word-break: break-all; line-height: 1.55; margin-top: 2px; }
+  .path .pre { color: var(--ink-2); }
+  .loc .meta { grid-column: 2 / -1; color: var(--ink-2); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 2px 14px; }
+  .loc .acts { display: flex; gap: 6px; align-items: center; }
+  .win.narrow .loc { grid-template-columns: 32px minmax(0, 1fr); }
+  .win.narrow .loc .acts { grid-column: 2; grid-row: 3; margin-top: 6px; }
+  .win.narrow .loc .meta { grid-row: 2; }
+  .loc .line { grid-column: 2 / -1; display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; margin-top: 6px; color: var(--ink-2); }
+  .loc .line .ic { margin-top: 3px; font-size: 13px; flex: none; }
+  .loc .line.warn .ic { color: var(--warn); }
+  .loc .line.lock .ic { color: var(--ink-3); }
+  .loc .line .lk { color: var(--accent-text); cursor: pointer; white-space: nowrap; }
+  .loc .line .lk:hover { text-decoration: underline; }
+  .loc .task { grid-column: 2 / -1; margin-top: 8px; padding: 4px 0 0; }
+  .loc .task .tl { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; margin-bottom: 7px; }
+  .loc .task .tl span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .scope { grid-column: 2 / -1; font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
+
+  /* 模型行 */
+  .li { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 9px 12px; min-height: 52px; }
+  .li .lic { width: 32px; height: 32px; border-radius: var(--r-sm); display: grid; place-items: center; background: var(--bg-hover); color: var(--ink-2); font-size: 15px; }
+  .li b { font-weight: 500; display: flex; gap: 8px; align-items: center; }
+  .li small { color: var(--ink-2); font-size: 12.5px; display: block; }
+  .li .acts { display: flex; gap: 4px; }
+  .li.locked .acts .btn { opacity: .45; pointer-events: none; }
+  .sub-h { padding: 10px 12px 2px; font-size: 11.5px; color: var(--ink-3); box-shadow: none !important; }
+
+  /* ---------- 二级弹窗：更改存放位置 ---------- */
+  .layer { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); place-items: center; padding: 24px; z-index: 5; }
+  .win.narrow .layer { padding: 16px 12px; }
+  .sheet { width: min(600px, 100%); max-height: 100%; outline: 1px solid var(--line-1); display: flex; flex-direction: column; border-radius: var(--r-lg); background: var(--bg-surface); box-shadow: var(--shadow-float); overflow: hidden; }
+  .sheet header { padding: 20px 24px 4px; display: flex; gap: 12px; align-items: flex-start; }
+  .sheet header h3 { font-size: 16px; font-weight: 600; line-height: 1.4; }
+  .sheet header p { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
+  .sheet header .x { margin-left: auto; width: 28px; height: 28px; border-radius: var(--r-sm); display: grid; place-items: center; color: var(--ink-2); flex: none; }
+  .sheet header .x:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .sheet .body { padding: 14px 24px 8px; overflow-y: auto; min-height: 0; }
+  .sheet footer { padding: 14px 24px 18px; display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+  .sheet footer .fnote { margin-right: auto; font-size: 12px; color: var(--ink-2); }
+  .win.narrow .sheet footer .fnote { flex-basis: 100%; margin-bottom: 2px; }
+  .sec { margin-bottom: 16px; }
+  .sec > .h { font-size: 12px; color: var(--ink-2); margin-bottom: 6px; padding: 0 2px; }
+
+  /* 从 → 到 */
+  .route { background: var(--bg-surface); border-radius: var(--r-md); box-shadow: var(--shadow-card); padding: 4px 14px; }
+  .route .rp { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 9px 0; align-items: baseline; }
+  .route .rp + .rp { box-shadow: 0 -1px 0 var(--line-2); }
+  .route .rp > span { font-size: 12px; color: var(--ink-2); }
+  .route .rp .path b { font-weight: 600; color: var(--ink-1); }
+  .route .rp .dl { display: block; font-family: inherit; font-size: 12px; color: var(--ink-2); margin-top: 1px; }
+
+  /* 目录树示意 */
+  .tree { font-family: var(--mono); font-size: 12px; line-height: 1.75; padding: 10px 14px; border-radius: var(--r-md); box-shadow: 0 0 0 1px var(--line-1) inset; color: var(--ink-2); }
+  .tree .root { color: var(--ink-1); font-weight: 600; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .tree .root em { font-style: normal; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; font-weight: 400; font-size: 11.5px; color: var(--accent-text); background: var(--accent-soft); padding: 0 8px; border-radius: 99px; }
+  .tree .n { display: flex; gap: 8px; align-items: center; padding-left: 18px; position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tree .n::before { content: "└"; position: absolute; left: 2px; color: var(--ink-3); }
+  .tree .n .tag { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; }
+  .tree .n .tag.ok { color: var(--ok); } .tree .n .tag.warn { color: var(--warn); } .tree .n .tag.danger { color: var(--danger); } .tree .n .tag.acc { color: var(--accent-text); }
+  .tree .n.ghost { color: var(--ink-3); }
+
+  /* 意图选择 */
+  .choices { display: grid; gap: 8px; }
+  .choice { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 4px 12px; padding: 12px 14px; border-radius: var(--r-md); background: var(--bg-surface); box-shadow: 0 0 0 1px var(--line-1) inset; cursor: pointer; transition: box-shadow .16s, background .16s; }
+  .choice:hover { box-shadow: 0 0 0 1px var(--ink-3) inset; }
+  .choice:has(input:checked) { box-shadow: 0 0 0 1.5px var(--accent) inset; }
+  .choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .choice input { appearance: none; width: 16px; height: 16px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--bg-track) inset; margin-top: 3px; cursor: pointer; outline: none; }
+  .choice input:checked { box-shadow: 0 0 0 4.5px var(--accent) inset; }
+  .choice b { font-weight: 500; font-size: 13.5px; }
+  .choice .cd { grid-column: 2; font-size: 12.5px; color: var(--ink-2); }
+  .choice .cf { grid-column: 2; font-size: 12px; color: var(--ink-2); display: flex; gap: 4px 14px; flex-wrap: wrap; margin-top: 2px; }
+  .choice .cf .warn { color: var(--warn); }
+  .choice.disabled { opacity: .5; cursor: not-allowed; }
+  .choice.disabled:hover { box-shadow: 0 0 0 1px var(--line-1) inset; }
+
+  /* 提示条 */
+  .callout { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; padding: 10px 14px; border-radius: var(--r-md); font-size: 12.5px; margin-bottom: 12px; }
+  .callout .ic { margin-top: 3px; }
+  .callout.warn { background: var(--warn-soft); } .callout.warn .ic { color: var(--warn); }
+  .callout.danger { background: var(--danger-soft); } .callout.danger .ic { color: var(--danger); }
+  .callout.info { box-shadow: 0 0 0 1px var(--line-1) inset; } .callout.info .ic { color: var(--ink-3); }
+  .callout b { font-weight: 600; }
+  .callout .ca { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .facts { list-style: none; display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-2); padding: 0 2px; }
+  .facts li { display: flex; gap: 8px; } .facts .ic { margin-top: 4px; font-size: 12px; color: var(--ok); }
+
+  /* 进度步骤 */
+  .steps { list-style: none; display: grid; gap: 2px; margin: 4px 0 14px; }
+  .steps li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 5px 2px; font-size: 13px; color: var(--ink-3); }
+  .steps li .dot { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; box-shadow: 0 0 0 1.5px var(--bg-track) inset; }
+  .steps li.done { color: var(--ink-2); } .steps li.done .dot { background: var(--ok); box-shadow: none; color: var(--ink-inverse); }
+  .steps li.cur { color: var(--ink-1); font-weight: 500; } .steps li.cur .dot { box-shadow: none; color: var(--accent); font-size: 15px; }
+  .steps li.fail { color: var(--danger); font-weight: 500; } .steps li.fail .dot { background: var(--danger); box-shadow: none; color: var(--ink-inverse); }
+  .steps li.warnd { color: var(--warn); } .steps li.warnd .dot { background: var(--warn); box-shadow: none; color: var(--ink-inverse); }
+  .steps li small { font-size: 12px; color: var(--ink-2); font-weight: 400; }
+  .bigprog { background: var(--bg-surface); border-radius: var(--r-md); box-shadow: var(--shadow-card); padding: 14px 16px; margin-bottom: 14px; }
+  .bigprog .pl { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--ink-2); margin-bottom: 8px; }
+  .bigprog .pl b { color: var(--ink-1); font-weight: 500; }
+  .result-h { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 14px; }
+  .result-h .bad { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 16px; }
+  .result-h .bad.ok { background: var(--bg-hover); color: var(--ok); }
+  .result-h .bad.danger { background: var(--danger-soft); color: var(--danger); }
+  .result-h .bad.warn { background: var(--warn-soft); color: var(--warn); }
+  .result-h b { font-size: 14px; font-weight: 600; display: block; }
+  .result-h p { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
+  .retained { list-style: none; margin-top: 6px; display: grid; gap: 4px; }
+  .retained li { display: flex; gap: 10px; align-items: baseline; font-size: 12px; }
+  .retained li .path { flex: 1; font-size: 12px; margin: 0; }
+  .retained li span:last-child { color: var(--ink-2); white-space: nowrap; }
+
+  /* 模拟系统选择器 */
+  .picker { width: min(520px, 100%); max-height: 100%; display: flex; flex-direction: column; outline: 1px solid var(--line-1); border-radius: 10px; background: var(--bg-surface); box-shadow: var(--shadow-float); overflow: hidden; }
+  .picker .ph { padding: 10px 14px; font-size: 12.5px; display: flex; gap: 8px; align-items: center; box-shadow: 0 1px 0 var(--line-1); }
+  .picker .ph em { font-style: normal; font-size: 11px; color: var(--ink-3); margin-left: auto; }
+  .picker .pl { padding: 6px; overflow-y: auto; min-height: 0; }
+  .picker .pi { width: 100%; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 10px; padding: 8px 10px; border-radius: 6px; text-align: left; }
+  .picker .pi:hover { background: var(--bg-hover); }
+  .picker .pi[aria-selected="true"] { background: var(--bg-selected); }
+  .picker .pi .ic { color: var(--ink-2); margin-top: 3px; }
+  .picker .pi .mono { font-size: 12px; word-break: break-all; }
+  .picker .pi small { grid-column: 2; font-size: 11.5px; color: var(--ink-2); }
+  .picker .pf { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; box-shadow: 0 -1px 0 var(--line-1); }
+
+  /* 窗口内后台任务提示 */
+  .toasts { position: absolute; right: 18px; bottom: 18px; display: grid; gap: 8px; z-index: 8; width: 340px; max-width: calc(100% - 36px); }
+  .toast { background: var(--bg-surface); border-radius: var(--r-md); box-shadow: var(--shadow-float); padding: 12px 14px; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px 10px; font-size: 12.5px; align-items: start; }
+  .toast .ic { margin-top: 3px; }
+  .toast b { font-weight: 500; }
+  .toast small { grid-column: 2 / -1; color: var(--ink-2); font-size: 12px; }
+  .toast .prog { grid-column: 2 / -1; height: 4px; margin-top: 4px; }
+  .toast .ta { grid-column: 2 / -1; display: flex; gap: 6px; margin-top: 6px; }
+  .toast.ok .ic { color: var(--ok); } .toast.warn .ic { color: var(--warn); } .toast.danger .ic { color: var(--danger); } .toast.run .ic { color: var(--accent); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="i-drive" viewBox="0 0 24 24"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01"/><path d="M10 16h.01"/></symbol>
+  <symbol id="i-audio" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+  <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m14 9-5-5-5 5"/><path d="M20 20h-7a4 4 0 0 1-4-4V4"/></symbol>
+  <symbol id="i-retry" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+  <symbol id="i-house" viewBox="0 0 24 24"><path d="M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+</svg>
+
+<div class="stagebox">
+<section class="intro">
+  <h1>本地模型存放位置 · 设计稿</h1>
+  <p>聚焦「设置 › 语音」和「设置 › 嵌入与检索」中的本地模型区。上方的切换控件只供评审，不属于产品界面。也可以直接在界面里点「更改位置…」，从模拟的系统文件夹对话框里选择不同的演示文件夹。</p>
+</section>
+
+<div class="review" id="review">
+  <b>设置页</b><div class="pills" data-group="kind"></div>
+  <b>场景</b><div class="pills" data-group="scenario"></div>
+  <b>显示</b><div class="pills" data-group="view"></div>
+</div>
+<p class="scn-desc" id="scnDesc" aria-live="polite"></p>
+
+<div class="win" id="win"></div>
+</div>
+
+<script>
+const ic = (n, cls = "") => `<svg class="ic ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const gb = n => (n >= 1 ? n.toFixed(1) + " GB" : Math.round(n * 1024) + " MB");
+// 路径最后一段加粗：长路径断行后仍能一眼看到落在哪个文件夹
+const pathHtml = p => { const i = p.lastIndexOf("\\"); return `<span class="pre">${esc(p.slice(0, i + 1))}</span><b>${esc(p.slice(i + 1))}</b>`; };
+
+const KINDS = {
+  transcription: {
+    label: "语音转录", page: "语音", noun: "语音模型", icon: "audio",
+    defaultDir: "C:\\Users\\me\\AppData\\Roaming\\Tau\\models",
+    scope: "Whisper、Qwen 转录模型和字幕时间对齐模型都放在这里；转录程序和运行包不在此处，位置不变。",
+    models: [
+      { id: "faster-whisper-large-v3", label: "Whisper large-v3", size: 3.1, meta: "推荐" },
+      { id: "faster-whisper-medium", label: "Whisper medium", size: 1.5 },
+      { id: "faster-whisper-small", label: "Whisper small", size: 0.47 },
+      { id: "qwen3-asr-1.7b", label: "Qwen3-ASR 1.7B", size: 4.1 },
+      { id: "qwen3-forced-aligner-0.6b", label: "时间对齐模型", size: 1.2, meta: "生成字幕时使用" },
+    ],
+    downloaded: ["faster-whisper-large-v3", "faster-whisper-medium", "qwen3-asr-1.7b", "qwen3-forced-aligner-0.6b"],
+    current: ["faster-whisper-large-v3", "qwen3-forced-aligner-0.6b"],
+    lock: { text: "正在转录「产品周会.m4a」，模型使用中。转录结束后才能更改存放位置。", task: "转录进行中 · 剩余约 4 分钟" },
+    keep: ["当前选用的模型不变，不需要重启", "转录程序和运行包留在原处", "只对这台电脑生效"],
+    sub: "faster-whisper-large-v3",
+  },
+  embedding: {
+    label: "向量模型", page: "嵌入与检索", noun: "向量模型", icon: "layers",
+    defaultDir: "C:\\Users\\me\\AppData\\Roaming\\Tau\\embedding-models",
+    scope: "本地向量模型单独存放，和语音模型互不影响。",
+    models: [
+      { id: "bge-m3", label: "bge-m3", size: 2.2, meta: "1024 维 · 多语言" },
+      { id: "bge-small-zh-v1.5", label: "bge-small-zh-v1.5", size: 0.1, meta: "512 维 · 中文" },
+      { id: "multilingual-e5-large", label: "multilingual-e5-large", size: 2.1, meta: "1024 维 · 多语言" },
+    ],
+    downloaded: ["bge-m3", "bge-small-zh-v1.5"],
+    current: ["bge-m3"],
+    lock: { text: "知识库正在用 bge-m3 建立索引，模型使用中。索引完成后才能更改存放位置。", task: "索引进行中 · 已处理 312 / 1,280 篇" },
+    keep: ["当前选用的模型不变，不需要重启", "已建好的向量索引保留，不需要重建", "只对这台电脑生效"],
+    sub: "bge-m3",
+  },
+};
+
+// 模拟文件夹：kind 无关的特征 + 按 kind 生成内容
+function folders(kind) {
+  const K = KINDS[kind], v = kind === "transcription";
+  const all = K.downloaded.slice();
+  return [
+    { key: "empty", path: v ? "D:\\Tau\\voice-models" : "D:\\Tau\\embedding-models", hint: "空文件夹", models: [], free: 182 },
+    { key: "existing", path: v ? "E:\\AI\\speech-models" : "E:\\AI\\embeddings", hint: "已手动复制好模型", models: all, free: 64 },
+    { key: "partial", path: "F:\\Backup\\models", hint: "只有部分模型", models: [v ? "faster-whisper-medium" : "bge-small-zh-v1.5"], free: 40 },
+    { key: "single", path: "D:\\Downloads\\" + K.sub, hint: "单个模型的文件夹", models: [], free: 182, single: true },
+    { key: "conflict", path: "E:\\Old\\models", hint: "有一份旧的同名模型", models: [], same: [K.sub], free: 70 },
+    { key: "noperm", path: "C:\\Program Files\\Shared Models", hint: "系统保护的文件夹", models: [], free: 26, noWrite: true },
+    { key: "small", path: "G:\\USB\\models", hint: "剩余空间较小的 U 盘", models: [], free: v ? 6.2 : 1.1 },
+  ];
+}
+const SCENARIOS = [
+  ["home", "当前位置与模型", "默认状态。<b>打开位置</b>只在文件管理器里查看；<b>更改位置…</b>才会换存放位置。可以从这里点「更改位置…」自己选演示文件夹。"],
+  ["fresh", "选空文件夹作下载位置", "还没下载过模型的新用户，选了一个空文件夹：没有可迁移的内容，只剩一种意图，按钮直接叫「设为下载位置」。"],
+  ["use", "选已搬好模型的文件夹", "用户已经手动把模型复制到 E 盘。新位置识别出全部模型，默认选中「直接使用」，原位置文件保留。"],
+  ["single", "误选单个模型文件夹", "选到了某个模型自己的文件夹。界面指出应选上一级，并给出一键改选。"],
+  ["running", "迁移进行中", "复制 → 校验 → 切换 → 清理，逐步可见；底部只有「在后台继续」，不提供会留下半截文件的取消。"],
+  ["background", "关闭后在后台继续", "迁移中关掉了设置窗口：右下角提示继续显示进度，可以照常使用其他功能，完成后提示结果。"],
+  ["locked", "模型正在使用", "正在转录或建立索引时，「更改位置…」不可用，原因写在位置下方，任务结束后自动恢复。"],
+  ["conflict", "同名模型冲突", "新位置里已有一份内容不同的同名模型。迁移在校验时停止，原位置继续使用，并给出处理办法。"],
+  ["noperm", "没有写入权限", "选了系统保护的文件夹，开始前的写入检查失败，原位置继续使用。"],
+  ["nospace", "空间不足", "确认前就算出需要多少空间：不够时迁移选项不可选并说明差额，「直接使用」仍可选。"],
+  ["retry", "迁移中断后重试", "复制到一半磁盘断开。失败页说明已复制的临时文件已清掉、原位置继续使用，可以直接重试。"],
+  ["retained", "旧文件未能清理", "新位置已经生效，但原位置有文件夹被占用没删掉：结果页列出路径，位置下方持续提醒并可打开原位置。"],
+];
+
+const S = {
+  kind: "transcription", scenario: "home", view: "wide", theme: "light",
+  data: null,          // 每个设置页的目录与模型
+  settingsOpen: true,
+  picker: null,        // { kind, sel }
+  flow: null,          // { kind, target, intent, step: confirm|run|done|fail, ... }
+  sheetOpen: false,
+  lock: false,
+  toasts: [],
+  timer: null,
+};
+
+function resetData() {
+  S.data = {};
+  for (const k of Object.keys(KINDS)) S.data[k] = { dir: KINDS[k].defaultDir, downloaded: KINDS[k].downloaded.slice(), retained: [] };
+}
+const modelOf = (kind, id) => KINDS[kind].models.find(m => m.id === id);
+const sizeOf = (kind, ids) => ids.reduce((n, id) => n + (modelOf(kind, id)?.size || 0), 0);
+const nameList = (kind, ids) => ids.map(id => modelOf(kind, id)?.label || id).join("、");
+
+function inspect(kind, folder) {
+  const d = S.data[kind];
+  const source = d.downloaded.slice();
+  const there = folder.models.slice();
+  const toCopy = source.filter(id => !there.includes(id));
+  const need = sizeOf(kind, toCopy);
+  const currentMissingUse = KINDS[kind].current.filter(id => !there.includes(id));
+  let intent = source.length ? "move" : "use";
+  if (there.length && KINDS[kind].current.every(id => there.includes(id))) intent = "use";
+  return { kind, folder, target: folder.path, source, there, toCopy, need, currentMissingUse, intent, step: "confirm", noSpace: source.length > 0 && need > folder.free };
+}
+/* ---------------- 设置页 ---------------- */
+const NAV = [
+  ["通用", [["外观", "gear"], ["功能模块", "box"]]],
+  ["数据", [["同步", "refresh"], ["资源存储", "drive"]]],
+  ["AI 服务", [["大语言模型", "sparkles"], ["嵌入与检索", "layers"], ["图片生成", "image"], ["语音", "audio"]]],
+];
+
+function freeOf(dir) { return dir.startsWith("C:") ? 18 : dir.startsWith("G:") ? 1 : 120; }
+function flowActive(kind) { return S.flow && S.flow.kind === kind && S.flow.step === "run"; }
+
+function locationBlock(kind) {
+  const K = KINDS[kind], d = S.data[kind], f = flowActive(kind) ? S.flow : null;
+  const locked = S.lock && !f;
+  const total = sizeOf(kind, d.downloaded);
+  const sys = d.dir.startsWith("C:");
+  const lines = [];
+  if (locked) lines.push(`<div class="line lock" id="lockReason">${ic("lock")}<span>${K.lock.text}</span></div>`);
+  if (d.retained.length) lines.push(`<div class="line warn">${ic("warn")}<span>原位置还有 ${d.retained.length} 个文件夹没能清理（${gb(sizeOf(kind, d.retained))}），可以手动删除。
+    <span class="lk" role="button" tabindex="0" data-act="open-old">打开原位置</span> · <span class="lk" role="button" tabindex="0" data-act="dismiss-retained">不再提示</span></span></div>`);
+  const task = f ? `<div class="task" role="status"><div class="tl"><span>${phaseText(f)}</span><span class="num">${Math.round(f.pct)}%</span></div><div class="prog"><i style="width:${f.pct}%"></i></div>
+    <div class="tl" style="margin:8px 0 0"><span class="muted">迁移到 <span class="mono">${esc(f.target)}</span></span><button class="btn ghost sm" data-act="reopen">查看详情</button></div></div>` : "";
+  const blocked = locked || f;
+  return `<div class="loc">
+    <span class="lic">${ic("folder")}</span>
+    <div><div class="lt">存放位置<span class="chip">仅本机</span></div><div class="path" title="${esc(d.dir)}">${pathHtml(d.dir)}</div></div>
+    <div class="acts">
+      <button class="btn ghost" data-act="open-dir" title="在文件管理器中打开">${ic("folder-open")}打开位置</button>
+      <button class="btn" data-act="change" ${blocked ? `aria-disabled="true" ${locked ? 'aria-describedby="lockReason"' : ""}` : ""} style="${blocked ? "opacity:.45;cursor:not-allowed" : ""}">更改位置…</button>
+    </div>
+    <div class="meta"><span>${d.downloaded.length ? `已下载 ${d.downloaded.length} 个模型 · ${gb(total)}` : "还没有下载模型"}</span><span>${sys ? "位于系统盘 C:" : "所在磁盘"} · 剩余 ${freeOf(d.dir)} GB</span></div>
+    <div class="scope">${K.scope}</div>
+    ${lines.join("")}${task}
+  </div>`;
+}
+
+function modelRows(kind) {
+  const K = KINDS[kind], d = S.data[kind];
+  const busy = S.lock || flowActive(kind);
+  const rows = K.models.map(m => {
+    const has = d.downloaded.includes(m.id), cur = K.current.includes(m.id) && has;
+    const chips = (cur ? `<span class="chip acc"><i></i>${S.lock && m.id === K.sub ? "使用中" : "当前选用"}</span>` : has ? `<span class="chip ok"><i></i>已下载</span>` : "");
+    const acts = has ? (cur ? "" : `<button class="btn sm">使用</button><button class="btn ghost sm" aria-label="删除 ${esc(m.label)}">${ic("trash")}</button>`)
+      : `<button class="btn sm">${ic("download")}下载</button>`;
+    return `<div class="li ${busy ? "locked" : ""}"><span class="lic">${ic(K.icon)}</span><div><b>${esc(m.label)}</b><small>${gb(m.size)}${m.meta ? " · " + m.meta : ""}</small></div><span>${chips}</span><span class="acts">${acts}</span></div>`;
+  }).join("");
+  return `<div class="row" style="min-height:40px;padding:8px 12px"><div class="rt"><small style="margin:0">模型 · 按存放位置里的文件识别</small></div>
+    <button class="btn ghost sm" data-act="rescan" ${busy ? "disabled" : ""} aria-label="重新识别存放位置里的模型">${ic("refresh", S.scanning ? "spin" : "")}${S.scanning ? "正在识别…" : "重新识别"}</button></div>${rows}`;
+}
+
+function settingsPage() {
+  const kind = S.kind, K = KINDS[kind];
+  const head = kind === "transcription"
+    ? `<div class="phead"><h2>语音</h2><p>音视频转录、语音合成与语音输入</p></div><div class="tabs"><span class="on">语音转录</span><span>语音合成</span><span>语音输入</span></div>
+       <div class="group"><div class="gt"><h3>转录引擎</h3></div><div class="panel"><div class="row faded"><div class="rt"><b>引擎</b><small>Whisper 适合通用场景，Qwen 中文更准</small></div><span class="seg"><b class="on">Whisper</b><b>Qwen</b></span></div></div></div>`
+    : `<div class="phead"><h2>嵌入与检索</h2><p>知识库检索用的向量模型，切换模型后会在后台重建索引</p></div><div class="tabs"><span class="on">向量模型</span><span>检索增强</span></div>
+       <div class="group"><div class="gt"><h3>当前模型</h3></div><div class="panel"><div class="row faded"><div class="rt"><b>bge-m3</b><small>本地 · 1024 维 · 索引 1,280 篇</small></div><span class="seg"><b class="on">本地</b><b>API</b></span></div></div></div>`;
+  return `${head}
+    <div class="group"><div class="gt"><h3>本地模型</h3><p>${kind === "transcription" ? "在本机离线转录，模型首次使用时下载" : "在本机离线运行，无需 API"}</p></div>
+      <div class="panel">${locationBlock(kind)}${modelRows(kind)}</div></div>
+    <div class="group"><div class="gt"><h3>下载</h3></div><div class="panel"><div class="row faded"><div class="rt"><b>下载源</b></div><span class="seg"><b class="on">ModelScope</b><b>HuggingFace</b></span></div></div></div>`;
+}
+
+function settingsDialog() {
+  const nav = NAV.map(([g, items]) => `<div class="grp">${g}</div>${items.map(([l, i]) => {
+    const on = (S.kind === "transcription" && l === "语音") || (S.kind === "embedding" && l === "嵌入与检索");
+    const k = l === "语音" ? "transcription" : l === "嵌入与检索" ? "embedding" : "";
+    return `<button class="it ${on ? "on" : ""} ${k ? "" : "dim"}" ${k ? `data-kind="${k}"` : "tabindex='-1'"} ${on ? 'aria-current="page"' : ""}>${ic(i)}<span>${l}</span></button>`;
+  }).join("")}`).join("");
+  return `<div class="setwin"><div class="dlg" role="dialog" aria-modal="true" aria-label="设置">
+    <button class="close" data-act="close-settings" aria-label="关闭设置">${ic("x")}</button>
+    <nav class="snav" aria-label="设置分区"><div class="ttl">设置</div>${nav}</nav>
+    <div style="display:flex;flex-direction:column;min-height:0"><div class="crumb">设置 › ${KINDS[S.kind].page}</div>
+    <div class="scontent"><div class="col">${settingsPage()}</div></div></div>
+    ${S.sheetOpen ? sheet() : ""}${S.picker ? pickerLayer() : ""}
+  </div></div>`;
+}
+/* ---------------- 更改位置弹窗 ---------------- */
+const PHASES = [["checking", "检查新位置", 6], ["copying", "复制模型", 80], ["verifying", "校验文件", 92], ["switching", "切换到新位置", 96], ["cleaning", "清理原位置", 100]];
+const USE_PHASES = [["checking", "检查新位置", 50], ["switching", "切换到新位置", 100]];
+const phasesOf = f => (f.intent === "move" && f.source.length ? PHASES : USE_PHASES);
+const phaseIdx = f => { const p = phasesOf(f); const i = p.findIndex(x => f.pct < x[2]); return i < 0 ? p.length - 1 : i; };
+function phaseText(f) {
+  const [key, label] = phasesOf(f)[phaseIdx(f)];
+  if (key === "copying") return `正在复制模型 · ${copiedText(f)}`;
+  return { checking: "正在检查新位置…", verifying: "正在校验文件…", switching: "正在切换到新位置…", cleaning: "正在清理原位置…" }[key] || label;
+}
+function copiedText(f) {
+  const r = Math.min(1, Math.max(0, (f.pct - 6) / 74));
+  return `${(f.need * r).toFixed(1)} / ${f.need.toFixed(1)} GB`;
+}
+
+function treeView(f) {
+  const K = KINDS[f.kind];
+  if (f.folder.single) {
+    const m = modelOf(f.kind, K.sub);
+    return `<div class="tree"><div class="root">${ic("folder")}${esc(K.sub)}</div>
+      <div class="n">model.bin <span class="tag warn">这是 ${esc(m.label)} 自己的文件夹</span></div><div class="n ghost">config.json</div></div>`;
+  }
+  const ids = [...new Set([...f.there, ...f.source, ...(f.folder.same || [])])];
+  const rows = ids.map(id => {
+    const inThere = f.there.includes(id), same = (f.folder.same || []).includes(id), mine = f.source.includes(id);
+    let tag;
+    if (same) tag = `<span class="tag warn">已有同名文件夹 · 迁移时会比对内容</span>`;
+    else if (inThere) tag = `<span class="tag ok">已在这里${mine && f.intent === "move" ? "，不重复复制" : ""}</span>`;
+    else if (f.intent === "move") tag = `<span class="tag acc">将复制过来 · ${gb(modelOf(f.kind, id).size)}</span>`;
+    else return `<div class="n ghost">${esc(id)} <span class="tag">不在这里</span></div>`;
+    return `<div class="n">${esc(id)} ${tag}</div>`;
+  }).join("");
+  const empty = !ids.length || (f.intent === "use" && !f.there.length && !(f.folder.same || []).length);
+  return `<div class="tree"><div class="root">${ic("folder")}${esc(f.target.split("\\").pop())}<em>存放位置选这一层</em></div>
+    ${empty && !rows ? `<div class="n ghost">（空）以后下载的模型会各自建一个子文件夹</div>` : rows}</div>`;
+}
+
+function choiceView(f) {
+  const K = KINDS[f.kind];
+  if (!f.source.length) return `<div class="callout info">${ic("info")}<div>目前还没有下载过${K.noun}。确认后，以后下载的模型会存到这个文件夹。</div></div>`;
+  const copyN = f.toCopy.length, here = f.source.length - copyN;
+  const missing = f.currentMissingUse.map(id => modelOf(f.kind, id).label);
+  const moveDisabled = f.noSpace;
+  return `<fieldset class="choices" role="radiogroup" aria-label="怎样处理现有模型">
+    <label class="choice ${moveDisabled ? "disabled" : ""}"><input type="radio" name="intent" value="move" ${f.intent === "move" ? "checked" : ""} ${moveDisabled ? "disabled" : ""}>
+      <b>把现有模型搬过去</b>
+      <span class="cd">${copyN ? `复制 ${copyN} 个模型到新位置` : "模型已都在新位置，只比对内容"}，确认无误后切换，再删除原位置的文件。中途出错会保持原样。</span>
+      <span class="cf">${moveDisabled
+        ? `<span class="warn">需要 ${gb(f.need)}，新位置所在磁盘只剩 ${gb(f.folder.free)}，还差 ${gb(f.need - f.folder.free)}</span>`
+        : `<span>需要 ${gb(f.need)} · 剩余 ${f.folder.free} GB</span>${here ? `<span>${here} 个已在新位置，不重复复制</span>` : ""}<span>大约 ${Math.max(1, Math.round(f.need / 0.6))} 分钟</span>`}</span>
+    </label>
+    <label class="choice"><input type="radio" name="intent" value="use" ${f.intent === "use" ? "checked" : ""}>
+      <b>使用这里已有的模型</b>
+      <span class="cd">适合已经自己把模型复制过去的情况。直接改用新位置，原位置的文件保留不动。</span>
+      <span class="cf">${f.there.length ? `<span>识别到 ${f.there.length} 个模型</span>` : `<span>这里还没有可识别的模型</span>`}${missing.length ? `<span class="warn">当前选用的 ${esc(missing.join("、"))} 不在这里，使用前需要重新下载</span>` : f.there.length ? `<span>当前选用的模型都在</span>` : ""}</span>
+    </label></fieldset>`;
+}
+
+function confirmView(f) {
+  const K = KINDS[f.kind], d = S.data[f.kind];
+  const parent = f.folder.single ? f.target.slice(0, f.target.lastIndexOf("\\")) : null;
+  const primary = !f.source.length ? "设为下载位置" : f.intent === "move" ? "开始迁移" : "改用此位置";
+  const blocked = f.folder.single || (f.intent === "move" && f.noSpace);
+  return {
+    title: `更改${K.noun}的存放位置`, sub: "只对这台电脑生效",
+    body: `<div class="sec"><div class="route">
+        <div class="rp"><span>现在</span><div class="path">${pathHtml(d.dir)}<span class="dl">${d.downloaded.length ? `${d.downloaded.length} 个模型 · ${gb(sizeOf(f.kind, d.downloaded))}` : "没有模型"}</span></div></div>
+        <div class="rp"><span>改到</span><div class="path">${pathHtml(f.target)}<span class="dl">所在磁盘剩余 ${f.folder.free} GB</span></div></div></div></div>
+      ${f.folder.single ? `<div class="callout warn">${ic("warn")}<div><b>请选择上一层文件夹</b><br>这里是单个模型的文件夹。存放位置要选的是装着各个模型文件夹的那一层，例如 <span class="mono">${esc(parent)}</span>。
+        <div class="ca"><button class="btn sm" data-act="use-parent">改选 ${esc(parent.split("\\").pop())}</button><button class="btn ghost sm" data-act="repick">重新选择…</button></div></div></div>` : ""}
+      <div class="sec"><div class="h">新位置里的内容</div>${treeView(f)}</div>
+      ${f.folder.single ? "" : `<div class="sec"><div class="h">${f.source.length ? "现有模型怎么处理" : "接下来"}</div>${choiceView(f)}</div>`}
+      <div class="sec"><div class="h">不会改变</div><ul class="facts">${K.keep.map(t => `<li>${ic("check")}${t}</li>`).join("")}</ul></div>`,
+    foot: `<span class="fnote">${f.intent === "move" && f.source.length ? "开始后可以关闭窗口，迁移在后台继续" : ""}</span>
+      <button class="btn ghost" data-act="repick">重新选择…</button><button class="btn" data-act="cancel">取消</button>
+      <button class="btn pri" data-act="start" ${blocked ? "disabled" : ""}>${primary}</button>`,
+  };
+}
+function stepsView(f, failAt, warnAt) {
+  const p = phasesOf(f), cur = phaseIdx(f);
+  return `<ol class="steps">${p.map(([key, label], i) => {
+    let cls = "", dot = i + 1, note = "";
+    if (failAt != null) { cls = i < failAt ? "done" : i === failAt ? "fail" : ""; dot = i < failAt ? ic("check") : i === failAt ? ic("x") : i + 1; }
+    else if (f.step === "done") { cls = i === warnAt ? "warnd" : "done"; dot = i === warnAt ? "!" : ic("check"); }
+    else { cls = i < cur ? "done" : i === cur ? "cur" : ""; dot = i < cur ? ic("check") : i === cur ? ic("loader", "spin") : i + 1; }
+    if (key === "copying" && cls === "cur") note = copiedText(f);
+    if (key === "copying" && f.toCopy.length === 0 && cls !== "cur") note = "无需复制";
+    if (key === "cleaning" && cls === "warnd") note = `${f.retained.length} 个文件夹未删除`;
+    return `<li class="${cls}"><span class="dot">${dot}</span><span>${label}</span><small>${note}</small></li>`;
+  }).join("")}</ol>`;
+}
+
+function runView(f) {
+  const K = KINDS[f.kind];
+  return {
+    title: f.intent === "move" ? `正在迁移${K.noun}` : "正在切换存放位置", sub: `到 ${f.target}`,
+    body: `<div class="bigprog" role="status" aria-live="polite"><div class="pl"><b>${phaseText(f)}</b><span class="num">${Math.round(f.pct)}%</span></div><div class="prog"><i style="width:${f.pct}%"></i></div></div>
+      ${stepsView(f)}
+      <div class="callout info">${ic("info")}<div>可以关闭这个窗口，迁移会在后台继续，完成后会提示结果。期间原位置的模型照常可用，${K.label}相关的下载和${f.kind === "transcription" ? "转录" : "索引"}会等迁移结束再开始。</div></div>`,
+    foot: `<span class="fnote">切换完成前出错，会自动删掉已复制的部分，原位置保持不变</span><button class="btn pri" data-act="background">在后台继续</button>`,
+  };
+}
+
+function doneView(f) {
+  const K = KINDS[f.kind];
+  if (f.retained.length) return {
+    title: "已改用新位置，有旧文件没能删除", sub: "",
+    body: `<div class="result-h"><span class="bad warn">${ic("warn")}</span><div><b>${K.noun}现在从新位置读取</b><p>模型已全部复制并校验，可以正常使用。原位置有 ${f.retained.length} 个文件夹正被其他程序占用，没能删除。关闭占用它的程序后可以手动删除，不影响使用。</p></div></div>
+      ${stepsView(f, null, phasesOf(f).length - 1)}
+      <div class="sec"><div class="h">仍保留在原位置</div><div class="route"><ul class="retained">${f.retained.map(id => `<li><span class="path">${esc(f.from + "\\" + id)}</span><span>${gb(modelOf(f.kind, id).size)}</span></li>`).join("")}</ul></div></div>`,
+    foot: `<button class="btn" data-act="open-old">${ic("folder-open")}打开原位置</button><button class="btn pri" data-act="finish">完成</button>`,
+  };
+  const msg = !f.source.length ? "以后下载的模型会存到这里。" : f.intent === "move" ? `已搬过去 ${f.source.length} 个模型，原位置的文件已清理。` : `识别到 ${f.there.length} 个模型，原位置的文件保留不动。`;
+  return {
+    title: "存放位置已更改", sub: "",
+    body: `<div class="result-h"><span class="bad ok">${ic("check")}</span><div><b>${K.noun}现在从新位置读取</b><p>${msg}当前选用的模型不变，不需要重启。</p></div></div>
+      <div class="route"><div class="rp"><span>位置</span><div class="path">${pathHtml(f.target)}</div></div></div>
+      ${f.currentMissingUse.length && f.intent === "use" ? `<div class="callout warn" style="margin-top:12px">${ic("warn")}<div>当前选用的 ${esc(nameList(f.kind, f.currentMissingUse))} 不在新位置，下次使用前需要重新下载。</div></div>` : ""}`,
+    foot: `<button class="btn" data-act="open-new">${ic("folder-open")}打开新位置</button><button class="btn pri" data-act="finish">完成</button>`,
+  };
+}
+
+const FAILS = {
+  conflict: f => ({ t: "新位置里有一份不同的同名模型", at: 2,
+    d: `<span class="mono">${esc(f.target + "\\" + KINDS[f.kind].sub)}</span> 和现在用的模型内容不一致，可能是旧版本或没下载完整。为避免覆盖，迁移已停止。`,
+    fix: ["把这个文件夹改名或删除后重试", "或者换一个文件夹"] }),
+  noperm: f => ({ t: "没有权限写入这个文件夹", at: 0,
+    d: `Tau 不能在 <span class="mono">${esc(f.target)}</span> 里创建文件，它可能受系统保护或属于其他用户。`,
+    fix: ["选一个你自己的文件夹，例如 D:\\Tau\\models", "或者在文件夹属性里给当前用户写入权限后重试"] }),
+  disconnect: f => ({ t: "复制时找不到新位置的磁盘", at: 1,
+    d: `复制到 ${f.failGb} GB 时，${esc(f.target.slice(0, 2))} 盘断开了连接。已复制的临时文件会在磁盘重新连接后自动清理。`,
+    fix: ["确认磁盘已连接后重试", "移动硬盘、U 盘请勿在迁移时拔出"] }),
+};
+function failView(f) {
+  const x = FAILS[f.fail](f);
+  return {
+    title: "迁移没有完成", sub: "",
+    body: `<div class="result-h"><span class="bad danger">${ic("alert")}</span><div><b>${x.t}</b><p>${x.d}</p></div></div>
+      ${stepsView(f, x.at)}
+      <div class="callout info">${ic("check")}<div><b>原位置继续使用</b>，模型都还在 <span class="mono">${esc(f.from)}</span>，没有任何改动。</div></div>
+      <div class="sec"><div class="h">可以这样处理</div><ul class="facts">${x.fix.map(t => `<li>${ic("info")}${esc(t)}</li>`).join("")}</ul></div>`,
+    foot: `<button class="btn ghost" data-act="cancel">关闭</button>${f.fail === "conflict" ? `<button class="btn" data-act="open-new">${ic("folder-open")}打开新位置</button>` : ""}
+      <button class="btn" data-act="repick">换一个文件夹…</button><button class="btn pri" data-act="retry">${ic("retry")}重试</button>`,
+  };
+}
+
+function sheet() {
+  const f = S.flow;
+  const v = f.step === "confirm" ? confirmView(f) : f.step === "run" ? runView(f) : f.step === "done" ? doneView(f) : failView(f);
+  return `<div class="layer" data-act="backdrop"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" data-stop>
+    <header><div><h3 id="sheetTitle">${v.title}</h3>${v.sub ? `<p class="mono" style="word-break:break-all">${esc(v.sub)}</p>` : ""}</div>
+      <button class="x" data-act="${f.step === "run" ? "background" : "cancel"}" aria-label="${f.step === "run" ? "关闭，迁移在后台继续" : "关闭"}">${ic("x")}</button></header>
+    <div class="body">${v.body}</div><footer>${v.foot}</footer></div></div>`;
+}
+/* ---------------- 模拟的系统文件夹对话框 ---------------- */
+function allFolders(kind) {
+  return [...folders(kind), { key: "usb", path: "H:\\Portable\\models", hint: "移动硬盘（演示迁移中断开）", models: [], free: 120 }];
+}
+function pickerLayer() {
+  const list = allFolders(S.picker.kind);
+  return `<div class="layer" data-act="picker-cancel"><div class="picker" role="dialog" aria-modal="true" aria-label="选择文件夹" data-stop>
+    <div class="ph">${ic("folder-open")}选择文件夹<em>模拟系统对话框 · 演示数据</em></div>
+    <div class="pl" role="listbox" aria-label="文件夹">${list.map(x => `<button class="pi" role="option" aria-selected="${S.picker.sel === x.key}" data-pick="${x.key}">
+      ${ic("folder")}<span class="mono">${esc(x.path)}</span><small>${esc(x.hint)}</small></button>`).join("")}</div>
+    <div class="pf"><button class="btn" data-act="picker-cancel">取消</button><button class="btn pri" data-act="picker-ok" ${S.picker.sel ? "" : "disabled"}>选择文件夹</button></div>
+  </div></div>`;
+}
+
+/* ---------------- 后台提示 ---------------- */
+function toastsView() {
+  const f = S.flow, out = [];
+  if (f && f.step === "run" && !S.sheetOpen)
+    out.push(`<div class="toast run" role="status"><span>${ic("loader", "spin")}</span><b>正在迁移${KINDS[f.kind].noun}</b><span class="num muted">${Math.round(f.pct)}%</span>
+      <small>${phaseText(f)}</small><div class="prog"><i style="width:${f.pct}%"></i></div><div class="ta"><button class="btn sm" data-act="reopen">查看详情</button></div></div>`);
+  for (const t of S.toasts)
+    out.push(`<div class="toast ${t.tone}" role="${t.tone === "danger" ? "alert" : "status"}"><span>${ic(t.icon)}</span><b>${t.title}</b>
+      <button class="btn ghost sm" data-dismiss="${t.id}" aria-label="关闭提示">${ic("x")}</button>${t.text ? `<small>${t.text}</small>` : ""}
+      ${t.action ? `<div class="ta"><button class="btn sm" data-act="${t.action[0]}" data-dismiss-after="${t.id}">${t.action[1]}</button></div>` : ""}</div>`);
+  return out.length ? `<div class="toasts">${out.join("")}</div>` : "";
+}
+let toastId = 0;
+function toast(t) { const id = ++toastId; S.toasts.push({ id, ...t }); if (!t.sticky) setTimeout(() => { S.toasts = S.toasts.filter(x => x.id !== id); render(); }, 4200); }
+
+/* ---------------- 迁移模拟 ---------------- */
+function planOf(f) {
+  if (f.attempt) return "ok"; // 演示：重试视为用户已处理问题
+  if (f.folder.key === "noperm") return "noperm";
+  if (f.folder.key === "conflict" && f.intent === "move") return "conflict";
+  if (f.folder.key === "usb" && f.intent === "move" && !f.attempt) return "disconnect";
+  return "ok";
+}
+function startFlow() {
+  const f = S.flow;
+  f.from = S.data[f.kind].dir; f.step = "run"; f.pct = 0; f.retained = []; f.plan = planOf(f);
+  tick();
+}
+function tick() {
+  clearTimeout(S.timer);
+  const f = S.flow; if (!f || f.step !== "run") return;
+  const key = phasesOf(f)[phaseIdx(f)][0];
+  const speed = { checking: 2, copying: f.toCopy.length ? 1.1 : 20, verifying: 1.2, switching: 1.5, cleaning: 1 }[key];
+  f.pct = Math.min(100, f.pct + speed);
+  const k = phasesOf(f)[phaseIdx(f)][0];
+  if (f.plan === "noperm" && f.pct >= 4) return fail("noperm");
+  if (f.plan === "conflict" && k === "verifying") return fail("conflict");
+  if (f.plan === "disconnect" && f.pct >= 44) { f.failGb = (f.need * (38 / 74)).toFixed(1); return fail("disconnect"); }
+  if (f.pct >= 100) return finish();
+  render();
+  S.timer = setTimeout(tick, 110);
+}
+function fail(code) {
+  const f = S.flow; f.step = "fail"; f.fail = code; f.attempt = (f.attempt || 0) + 1;
+  if (!S.sheetOpen) toast({ tone: "danger", icon: "alert", title: "迁移没有完成", text: "原位置继续使用，模型没有改动。", action: ["reopen", "查看原因"], sticky: true });
+  render();
+}
+function commit(f) {
+  const d = S.data[f.kind];
+  d.dir = f.target;
+  d.downloaded = f.intent === "move" ? [...new Set([...f.source, ...f.there])] : f.there.slice();
+  d.retained = f.retained.slice();
+}
+function finish() {
+  const f = S.flow; f.step = "done"; f.pct = 100;
+  if (f.plan === "retained") f.retained = KINDS[f.kind].downloaded.slice(0, 2);
+  commit(f);
+  if (!S.sheetOpen) toast(f.retained.length
+    ? { tone: "warn", icon: "warn", title: "已改用新位置，有旧文件没能删除", text: `原位置还保留 ${f.retained.length} 个文件夹，可以手动删除。`, action: ["reopen", "查看"], sticky: true }
+    : { tone: "ok", icon: "check", title: `${KINDS[f.kind].noun}已迁移到新位置`, text: esc(f.target) });
+  render();
+}
+/* ---------------- 场景 ---------------- */
+function folderBy(kind, key) { return allFolders(kind).find(x => x.key === key); }
+function openFlow(kind, folder) { S.flow = inspect(kind, folder); S.sheetOpen = true; S.focusTo = "sheet"; }
+function applyScenario(id) {
+  clearTimeout(S.timer);
+  resetData();
+  Object.assign(S, { scenario: id, flow: null, sheetOpen: false, picker: null, lock: false, toasts: [], settingsOpen: true, scanning: false });
+  const k = S.kind;
+  if (id === "fresh") { S.data[k].downloaded = []; openFlow(k, folderBy(k, "empty")); }
+  if (id === "use") openFlow(k, folderBy(k, "existing"));
+  if (id === "single") openFlow(k, folderBy(k, "single"));
+  if (id === "nospace") openFlow(k, folderBy(k, "small"));
+  if (id === "locked") S.lock = true;
+  if (id === "running" || id === "background") {
+    openFlow(k, folderBy(k, "empty")); startFlow(); S.flow.pct = 34;
+    if (id === "background") { S.sheetOpen = false; S.settingsOpen = false; }
+  }
+  if (id === "conflict" || id === "noperm" || id === "retry") {
+    const key = id === "retry" ? "usb" : id;
+    openFlow(k, folderBy(k, key)); S.flow.intent = "move"; S.flow.from = S.data[k].dir; S.flow.retained = [];
+    S.flow.failGb = (S.flow.need * 0.51).toFixed(1);
+    fail({ conflict: "conflict", noperm: "noperm", retry: "disconnect" }[id]); return;
+  }
+  if (id === "retained") {
+    openFlow(k, folderBy(k, "empty")); S.flow.from = S.data[k].dir; S.flow.plan = "retained"; finish(); return;
+  }
+  render();
+}
+
+/* ---------------- 渲染 ---------------- */
+function appShell() {
+  const side = [["首页", "house"], ["卡片", "file"], ["文章", "file"], ["项目", "box"]].map(([t, i], n) => `<button class="it ${n === 1 ? "on" : ""}">${ic(i)}<span>${t}</span></button>`).join("");
+  const set = `<button class="it" data-act="open-settings" style="margin-top:12px">${ic("gear")}<span>设置</span></button>`;
+  return `<div class="app"><nav class="side" aria-label="应用导航">${side}${set}</nav><div class="main" aria-hidden="${S.settingsOpen}">${"<div class='ghost-card'><i style='width:60%'></i><i style='width:90%'></i><i style='width:75%'></i></div>".repeat(6)}</div></div>`;
+}
+function focusKey(el) {
+  if (!el || el === document.body) return null;
+  if (el.dataset.act) return `[data-act="${el.dataset.act}"]`;
+  if (el.dataset.pick) return `[data-pick="${el.dataset.pick}"]`;
+  if (el.dataset.kind) return `[data-kind="${el.dataset.kind}"]`;
+  if (el.name === "intent") return `input[value="${el.value}"]`;
+  return null;
+}
+function render() {
+  const win = document.getElementById("win");
+  const key = focusKey(document.activeElement && win.contains(document.activeElement) ? document.activeElement : null);
+  win.className = "win" + (S.view === "narrow" ? " narrow" : "");
+  win.innerHTML = `<div class="titlebar"><div class="dots"><i></i><i></i><i></i></div></div>` + (S.settingsOpen ? settingsDialog() : appShell()) + toastsView();
+  if (S.focusTo === "sheet") {
+    S.focusTo = null;
+    (win.querySelector(".sheet input:checked:not(:disabled)") || win.querySelector(".sheet .btn.pri:not(:disabled)") || win.querySelector(".sheet .x"))?.focus();
+  } else if (S.focusTo === "picker") { S.focusTo = null; win.querySelector(".picker .pi")?.focus(); }
+  else if (S.focusTo) { const t = win.querySelector(S.focusTo); S.focusTo = null; t?.focus(); }
+  else if (key) win.querySelector(key)?.focus();
+  document.getElementById("scnDesc").innerHTML = SCENARIOS.find(s => s[0] === S.scenario)?.[2] || "";
+  renderReview();
+}
+function renderReview() {
+  const g = n => document.querySelector(`[data-group="${n}"]`);
+  g("kind").innerHTML = Object.entries(KINDS).map(([k, v]) => `<button data-k="${k}" aria-pressed="${S.kind === k}">${v.label}（${v.page}）</button>`).join("");
+  g("scenario").innerHTML = SCENARIOS.map(([id, l]) => `<button data-s="${id}" aria-pressed="${S.scenario === id}">${l}</button>`).join("");
+  g("view").innerHTML = [["wide", "宽窗口"], ["narrow", "窄窗口"]].map(([v, l]) => `<button data-v="${v}" aria-pressed="${S.view === v}">${l}</button>`).join("")
+    + [["light", "暖纸 · 晨"], ["dark", "暖纸 · 夜"]].map(([v, l]) => `<button data-t="${v}" aria-pressed="${S.theme === v}">${l}</button>`).join("");
+}
+/* ---------------- 交互 ---------------- */
+const openedToast = p => toast({ tone: "ok", icon: "folder-open", title: "已在文件管理器中打开", text: `<span class="mono">${esc(p)}</span>` });
+const ACTS = {
+  "open-settings": () => { S.settingsOpen = true; },
+  "close-settings": () => { S.settingsOpen = false; S.sheetOpen = false; S.picker = null; if (S.flow && S.flow.step !== "run") S.flow = null; },
+  "open-dir": () => openedToast(S.data[S.kind].dir),
+  "open-old": () => openedToast(S.flow?.from || KINDS[S.kind].defaultDir),
+  "open-new": () => openedToast(S.flow.target),
+  "dismiss-retained": () => { S.data[S.kind].retained = []; },
+  change: () => {
+    if (S.lock) { S.focusTo = '[data-act="change"]'; return; }
+    if (flowActive(S.kind)) { S.sheetOpen = true; S.focusTo = "sheet"; return; }
+    S.picker = { kind: S.kind, sel: null }; S.focusTo = "picker";
+  },
+  repick: () => { S.picker = { kind: S.flow?.kind || S.kind, sel: null }; S.focusTo = "picker"; },
+  "picker-cancel": () => { S.picker = null; S.focusTo = S.sheetOpen ? "sheet" : '[data-act="change"]'; },
+  "picker-ok": () => {
+    const x = folderBy(S.picker.kind, S.picker.sel); const k = S.picker.kind; S.picker = null;
+    if (!x) return;
+    openFlow(k, x);
+  },
+  "use-parent": () => {
+    const p = S.flow.target.slice(0, S.flow.target.lastIndexOf("\\"));
+    openFlow(S.flow.kind, { key: "parent", path: p, hint: "", models: [], free: 182 });
+  },
+  cancel: () => {
+    if (S.flow?.step === "run") return ACTS.background();
+    S.flow = null; S.sheetOpen = false; S.focusTo = '[data-act="change"]';
+  },
+  start: () => { S.focusTo = '[data-act="background"]'; startFlow(); },
+  background: () => {
+    S.sheetOpen = false; S.focusTo = '[data-act="reopen"]';
+  },
+  reopen: () => { S.settingsOpen = true; S.kind = S.flow?.kind || S.kind; S.sheetOpen = !!S.flow; S.focusTo = "sheet"; },
+  retry: () => { S.focusTo = '[data-act="background"]'; const f = S.flow; const a = f.attempt; Object.assign(f, inspect(f.kind, f.folder), { intent: f.intent, attempt: a }); startFlow(); },
+  finish: () => { S.flow = null; S.sheetOpen = false; S.focusTo = '[data-act="change"]'; },
+  backdrop: () => ACTS.cancel(),
+  rescan: () => {
+    S.scanning = true;
+    setTimeout(() => { S.scanning = false; toast({ tone: "ok", icon: "check", title: `识别到 ${S.data[S.kind].downloaded.length} 个模型`, text: "存放位置里的模型与列表一致" }); render(); }, 900);
+  },
+};
+
+document.addEventListener("click", e => {
+  const r = e.target.closest("[data-k],[data-s],[data-v],[data-t]");
+  if (r) {
+    if (r.dataset.k) { S.kind = r.dataset.k; applyScenario(S.scenario); return; }
+    if (r.dataset.s) { applyScenario(r.dataset.s); return; }
+    if (r.dataset.v) S.view = r.dataset.v;
+    if (r.dataset.t) { S.theme = r.dataset.t; document.documentElement.dataset.theme = S.theme; }
+    render(); return;
+  }
+  const d = e.target.closest("[data-dismiss],[data-dismiss-after]");
+  if (d) { const id = +(d.dataset.dismiss || d.dataset.dismissAfter); S.toasts = S.toasts.filter(t => t.id !== id); }
+  const kindBtn = e.target.closest("[data-kind]");
+  if (kindBtn) { S.kind = kindBtn.dataset.kind; render(); return; }
+  const pick = e.target.closest("[data-pick]");
+  if (pick) { S.picker.sel = pick.dataset.pick; S.focusTo = `[data-pick="${pick.dataset.pick}"]`; if (e.detail === 2) ACTS["picker-ok"](); render(); return; }
+  const a = e.target.closest("[data-act]");
+  if (a && a.dataset.act === "backdrop" && e.target.closest("[data-stop]")) { if (d) render(); return; }
+  if (a && a.dataset.act === "picker-cancel" && e.target.closest("[data-stop]") && !e.target.closest(".btn")) { if (d) render(); return; }
+  if (a && ACTS[a.dataset.act]) { ACTS[a.dataset.act](); render(); return; }
+  if (d) render();
+});
+document.addEventListener("change", e => {
+  if (e.target.name === "intent" && S.flow) { S.flow.intent = e.target.value; S.focusTo = `input[value="${e.target.value}"]`; render(); }
+});
+document.addEventListener("keydown", e => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches('[role="button"][data-act]')) { e.preventDefault(); e.target.click(); return; }
+  if (S.picker && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    const items = [...document.querySelectorAll(".picker .pi")]; const i = items.indexOf(document.activeElement);
+    const n = items[Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
+    if (n) { e.preventDefault(); S.picker.sel = n.dataset.pick; S.focusTo = `[data-pick="${n.dataset.pick}"]`; render(); }
+    return;
+  }
+  if (e.key !== "Escape") return;
+  if (S.picker) ACTS["picker-cancel"]();
+  else if (S.sheetOpen) ACTS.cancel();
+  else if (S.settingsOpen) ACTS["close-settings"]();
+  else return;
+  render();
+});
+
+applyScenario("home");
+</script>
+</body>
+</html>

@@ -1,3 +1,4 @@
+import { modelStorage } from "../services/model-storage";
 import type { TranscriptionProgress } from "../../../shared/media-progress";
 import { ipcMain, app } from "electron";
 import path from "path";
@@ -170,32 +171,35 @@ class TranscriptionModule implements Module {
       "transcription-transcribe-segmented",
       async (event, audioPath: string, options: TranscriptionOptions, taskId: string) => {
         try {
-          const data = await this.tasks.run(event.sender, taskId, async signal => {
-            const settings =
-              options.engine === "qwen"
-                ? options
-                : { ...options, outputLocale: await readTranscriptionLocale() };
-            const progress = (progress: TranscriptionProgress) => {
-              if (!signal.aborted && !event.sender.isDestroyed())
-                event.sender.send("transcription-progress", { ...progress, taskId });
-            };
-            const { shouldSegment, duration } = await this.queueManager.shouldSegmentAudio(
-              audioPath,
-              signal
-            );
-            throwIfASRAborted(signal);
-            if (!shouldSegment) return this.runFile(audioPath, settings, signal, progress, taskId);
-            const segments = await this.queueManager.createSegments(audioPath, duration);
-            return this.queueManager.processQueue(
-              audioPath,
-              segments,
-              settings,
-              (segmentPath, segmentOptions, segmentSignal) =>
-                this.runFile(segmentPath, segmentOptions, segmentSignal),
-              progress,
-              signal
-            );
-          });
+          const data = await modelStorage.use("transcription", () =>
+            this.tasks.run(event.sender, taskId, async signal => {
+              const settings =
+                options.engine === "qwen"
+                  ? options
+                  : { ...options, outputLocale: await readTranscriptionLocale() };
+              const progress = (progress: TranscriptionProgress) => {
+                if (!signal.aborted && !event.sender.isDestroyed())
+                  event.sender.send("transcription-progress", { ...progress, taskId });
+              };
+              const { shouldSegment, duration } = await this.queueManager.shouldSegmentAudio(
+                audioPath,
+                signal
+              );
+              throwIfASRAborted(signal);
+              if (!shouldSegment)
+                return this.runFile(audioPath, settings, signal, progress, taskId);
+              const segments = await this.queueManager.createSegments(audioPath, duration);
+              return this.queueManager.processQueue(
+                audioPath,
+                segments,
+                settings,
+                (segmentPath, segmentOptions, segmentSignal) =>
+                  this.runFile(segmentPath, segmentOptions, segmentSignal),
+                progress,
+                signal
+              );
+            })
+          );
           return { success: true, data };
         } catch (error) {
           // 用户取消属预期路径

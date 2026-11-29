@@ -39,7 +39,7 @@ class EmbeddingService {
     if (target.provider !== "local") {
       return this.embedViaPlugin(target, texts, options);
     }
-    // 本地推理不传 modelDir，localInference 缺省走 userData/embedding-models
+    // 本地推理统一解析本机模型目录，业务调用方只传模型身份。
     const result = await localInference.embedTexts(texts, {
       modelName: target.model,
       batchSize: target.batchSize || 8,

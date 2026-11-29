@@ -40,6 +40,8 @@
 
 Whisper 的中文转录会跟随「设置 › 外观 › 界面语言」统一为简体或繁体。选择「跟随系统」时按系统语言处理，选择 English 时保留识别原文。切换界面语言只影响之后发起的转录，已有字幕保持原样。
 
+模型占用空间较大时，可以在语音转录设置的「存放位置」点击「更改位置…」，迁移到其他磁盘。已经手动搬好的模型也可以直接选用，操作见[本地模型的位置](/docs/data/#本地模型的位置)。
+
 :::detail{title="转录引擎与显卡加速"}
 Windows（x64）和 Apple 芯片 Mac（macOS 14 及以上）可以在 Whisper 与 Qwen3-ASR 之间切换，模型下载源可选 ModelScope 或 Hugging Face；选「带时间轴的字幕」时，Qwen 还会自动下载时间对齐模型。在 Windows 上使用 Qwen 时默认用 CPU，驱动支持 Vulkan 1.1 及以上的 AMD、Intel 或 NVIDIA 显卡可以在「运行设备」中开启 GPU 加速（无需安装 Python 或 CUDA），切换设备会复用已下载的模型。
 :::

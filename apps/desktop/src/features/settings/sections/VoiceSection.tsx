@@ -11,19 +11,10 @@ import { useQwenHardware } from "@/components/VideoNotePanel/useQwenHardware";
 import { TranscriptionFields } from "@/components/VideoNotePanel/TranscriptionFields";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AudioLines, Cpu, Download, FolderOpen, RefreshCw } from "lucide-react";
+import { AudioLines, Cpu, Download } from "lucide-react";
 import clsx from "clsx";
 import { produce } from "immer";
-import {
-  ROW_DIVIDER,
-  SettingRow,
-  Button,
-  ConfirmDialog,
-  IconButton,
-  Select,
-  Switch,
-  toast,
-} from "@tau/ui";
+import { ROW_DIVIDER, SettingRow, Button, ConfirmDialog, Select, Switch, toast } from "@tau/ui";
 import useSettingStore from "@/stores/useSettingStore";
 import {
   deleteModel,
@@ -31,17 +22,16 @@ import {
   downloadModel,
   downloadProgram,
   getModels,
-  getModelsDir,
   getPrograms,
   onDownloadProgress,
   onProgramDownloadProgress,
-  openTranscriptionModelsDir,
   type DownloadSource,
   type ModelInfo,
   type ProgramInfo,
 } from "@/commands";
 import { isMac } from "@/platform";
 import { SettingsGroup } from "../components/SettingsGroup";
+import { ModelDirectoryRow } from "../components/ModelDirectoryRow";
 import { SettingsTabs } from "../components/SettingsTabs";
 import { StatusChip } from "../components/StatusChip";
 import { VoiceInputPanel } from "./VoiceInputPanel";
@@ -152,7 +142,7 @@ function TranscriptionPanel() {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const hardware = useQwenHardware(selection.engine, models);
   const [modelsLoading, setModelsLoading] = useState(false);
-  const [modelsDir, setModelsDir] = useState("");
+  const modelsRequest = useRef(0);
   const [programs, setPrograms] = useState<ProgramInfo[]>([]);
   const modelDownload = useDownloadTracker();
   const programDownload = useDownloadTracker();
@@ -171,14 +161,16 @@ function TranscriptionPanel() {
   };
 
   const loadModels = useCallback(async () => {
+    const request = ++modelsRequest.current;
     setModelsLoading(true);
     try {
       const result = await getModels();
-      if (result.success && result.data) setModels(result.data);
+      if (request === modelsRequest.current && result.success && result.data)
+        setModels(result.data);
     } catch (error) {
       console.error("加载转录模型失败", error);
     } finally {
-      setModelsLoading(false);
+      if (request === modelsRequest.current) setModelsLoading(false);
     }
   }, []);
 
@@ -194,9 +186,6 @@ function TranscriptionPanel() {
   useEffect(() => {
     void loadModels();
     if (!isMac) void loadPrograms();
-    getModelsDir()
-      .then(setModelsDir)
-      .catch(error => console.error("获取模型目录失败", error));
   }, [loadModels, loadPrograms]);
 
   useEffect(() => {
@@ -265,14 +254,6 @@ function TranscriptionPanel() {
       }
     } catch (error) {
       toast.error(voiceText("message.couldNotDelete", { error: voiceValue(errorText(error)) }));
-    }
-  };
-
-  const handleOpenModelsDir = async () => {
-    try {
-      await openTranscriptionModelsDir();
-    } catch (error) {
-      toast.error(voiceText("message.couldNotOpenFolder", { error: voiceValue(errorText(error)) }));
     }
   };
 
@@ -470,28 +451,13 @@ function TranscriptionPanel() {
             onValueChange={v => updateTranscription({ downloadSource: v })}
           />
         </SettingRow>
-        <SettingRow
-          title={voiceText("ui.modelFolder")}
-          description={<span className="font-tau-mono break-all">{modelsDir || "—"}</span>}
-        >
-          <IconButton
-            aria-label={voiceText("ui.openModelFolder")}
-            onClick={() => void handleOpenModelsDir()}
-          >
-            <FolderOpen size={15} strokeWidth={1.75} />
-          </IconButton>
-          <IconButton
-            aria-label={voiceText("ui.refreshModels")}
-            disabled={modelsLoading}
-            onClick={() => void loadModels()}
-          >
-            <RefreshCw
-              size={15}
-              strokeWidth={1.75}
-              className={clsx(modelsLoading && "animate-spin")}
-            />
-          </IconButton>
-        </SettingRow>
+        <ModelDirectoryRow
+          kind="transcription"
+          currentModel={currentModel}
+          refreshing={modelsLoading}
+          disabled={modelDownload.name !== null}
+          onRefresh={() => void loadModels()}
+        />
         {visibleModels.length === 0 ? (
           <div className={clsx("text-tau-meta text-ink-2 px-3 py-6 text-center", ROW_DIVIDER)}>
             {modelsLoading ? voiceText("ui.loadingModelList") : voiceText("ui.noModelsAvailable")}

@@ -8,7 +8,10 @@ const send = (reply: InferenceReply) => port.postMessage(reply);
 
 port.on("message", async ({ data }: { data: InferenceRequest }) => {
   try {
-    if (data.kind === "embed") {
+    if (data.kind === "unload") {
+      await runtime.unload();
+      send({ kind: "result", id: data.id, result: { kind: "unload" } });
+    } else if (data.kind === "embed") {
       const value = await runtime.embed([data.text], data.modelPath, data.devicePolicy);
       send({ kind: "result", id: data.id, result: { kind: "embed", value } });
     } else {
