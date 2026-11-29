@@ -6,6 +6,7 @@ import {
   transcriptionErrorText,
 } from "./i18n-transcription";
 import { useEffect, useState } from "react";
+import { CircleCheck, Download } from "lucide-react";
 import { Button, Dialog, DialogBody, SettingRow, toast } from "@tau/ui";
 import {
   downloadModel,
@@ -18,9 +19,30 @@ import { openLLMSettingsSection, checkLLMOptimizationConfig } from "@/utils/tran
 import { useQwenHardware } from "./useQwenHardware";
 import { TranscriptionFields } from "./TranscriptionFields";
 import {
+  qwenModelId,
   requiredModels,
   type LocalTranscriptionSelection,
+  type QwenModel,
 } from "../../../shared/local-transcription";
+
+/** 缺件时可直接改用的、所需资源已齐的同引擎选择 */
+function downloadedAlternative(
+  selection: LocalTranscriptionSelection,
+  models: ModelInfo[]
+): { selection: LocalTranscriptionSelection; label: string } | undefined {
+  const ready = (next: LocalTranscriptionSelection) =>
+    requiredModels(next, models).every(id => models.some(m => m.name === id && m.downloaded));
+  const candidates: LocalTranscriptionSelection[] =
+    selection.engine === "qwen"
+      ? (["1.7B", "0.6B"] as QwenModel[]).map(qwenModel => ({ ...selection, qwenModel }))
+      : models
+          .filter(m => m.downloaded && !m.name.startsWith("qwen3-"))
+          .map(m => ({ ...selection, currentModel: m.name }));
+  const next = candidates.find(ready);
+  if (!next) return;
+  const id = next.engine === "qwen" ? qwenModelId(next.qwenModel) : next.currentModel;
+  return { selection: next, label: models.find(m => m.name === id)?.label ?? id };
+}
 
 interface Props {
   initialSelection: LocalTranscriptionSelection;
@@ -34,7 +56,8 @@ export function TranscriptionOptionsDialog({ initialSelection, onClose, onStart 
   const [models, setModels] = useState<ModelInfo[]>([]);
   const hardware = useQwenHardware(selection.engine, models);
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<{ message: string; percent: number } | null>(null);
+  const [progress, setProgress] = useState<{ id: string; percent: number } | null>(null);
+  const [downloadFailed, setDownloadFailed] = useState(false);
   const [error, setError] = useState<string | { code: "modelsLoadFailed" }>("");
   const errorMessage =
     typeof error === "string" ? error : transcriptionText("error.modelsLoadFailed");
@@ -63,11 +86,17 @@ export function TranscriptionOptionsDialog({ initialSelection, onClose, onStart 
     known &&
     !missing.length &&
     !(selection.output === "subtitles" && selection.optimize && !llmReady);
-  async function download() {
+  const llmBlocked = selection.output === "subtitles" && selection.optimize && !llmReady;
+  const alternative = missing.length ? downloadedAlternative(selection, models) : undefined;
+  const percentText = (percent: number) =>
+    transcriptionText("download.percent", { percent: transcriptionValue(Math.round(percent)) });
+  /** 下载所缺资源，全部就绪后直接开始本次转录 */
+  async function downloadAndStart() {
     setBusy(true);
+    setDownloadFailed(false);
     const unsubscribe = onDownloadProgress(event => {
       if (missing.includes(event.modelName))
-        setProgress({ message: event.message ?? "", percent: event.percentage });
+        setProgress({ id: event.modelName, percent: event.percentage });
     });
     try {
       for (const id of missing) {
@@ -76,7 +105,10 @@ export function TranscriptionOptionsDialog({ initialSelection, onClose, onStart 
           throw result.error ? new Error(result.error) : new TranscriptionSettingsError();
         setModels(prev => prev.map(m => (m.name === id ? { ...m, downloaded: true } : m)));
       }
+      onClose();
+      onStart(selection);
     } catch (e) {
+      setDownloadFailed(true);
       toast.error(transcriptionErrorText(e));
     } finally {
       unsubscribe();
@@ -92,16 +124,31 @@ export function TranscriptionOptionsDialog({ initialSelection, onClose, onStart 
           <Button variant="secondary" onClick={onClose}>
             {transcriptionText("ui.cancel")}
           </Button>
-          <Button
-            variant="primary"
-            disabled={busy || !canStart}
-            onClick={() => {
-              onClose();
-              onStart(selection);
-            }}
-          >
-            {transcriptionText("ui.startTranscription")}
-          </Button>
+          {known && missing.length > 0 ? (
+            <Button
+              variant="primary"
+              icon={Download}
+              loading={busy}
+              loadingText={
+                progress ? percentText(progress.percent) : transcriptionText("download.preparing")
+              }
+              disabled={llmBlocked}
+              onClick={() => void downloadAndStart()}
+            >
+              {transcriptionText(downloadFailed ? "ui.retryDownload" : "ui.downloadAndStart")}
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              disabled={busy || !canStart}
+              onClick={() => {
+                onClose();
+                onStart(selection);
+              }}
+            >
+              {transcriptionText("ui.startTranscription")}
+            </Button>
+          )}
         </>
       }
       open
@@ -134,28 +181,45 @@ export function TranscriptionOptionsDialog({ initialSelection, onClose, onStart 
           </SettingRow>
         )}
         {known && missing.length > 0 && (
-          <SettingRow
-            title={transcriptionText("ui.downloadRequired")}
-            description={missing
-              .map(id => models.find(m => m.name === id)?.label)
-              .join(transcriptionText("format.listSeparator"))}
-          >
-            <Button
-              size="sm"
-              loading={busy}
-              loadingText={
-                progress
-                  ? transcriptionText("download.progress", {
-                      message: progress.message,
-                      percent: transcriptionValue(progress.percent),
-                    })
-                  : transcriptionText("download.preparing")
-              }
-              onClick={() => void download()}
-            >
-              {transcriptionText("ui.downloadRequiredResources")}
-            </Button>
-          </SettingRow>
+          <div className="border-line-1 rounded-tau-sm mt-4 border px-3 py-2.5">
+            <div className="text-tau-body text-ink-1 font-medium">
+              {transcriptionText("ui.downloadBeforeStart", {
+                count: transcriptionValue(missing.length),
+              })}
+            </div>
+            <ul className="mt-1.5 flex flex-col gap-1">
+              {required.map(id => {
+                const model = models.find(m => m.name === id);
+                const ready = !missing.includes(id);
+                const status = ready
+                  ? transcriptionText("ui.assetReady")
+                  : progress?.id === id
+                    ? percentText(progress.percent)
+                    : transcriptionText("ui.assetMissing");
+                return (
+                  <li key={id} className="text-tau-meta flex items-center gap-2">
+                    {ready ? (
+                      <CircleCheck size={13} className="text-ok flex-none" />
+                    ) : (
+                      <Download size={13} className="text-ink-3 flex-none" />
+                    )}
+                    <span className="text-ink-1 min-w-0 flex-1 truncate">{model?.label ?? id}</span>
+                    <span className="text-ink-3 tabular-nums">{model?.size}</span>
+                    <span className="text-ink-2 w-20 text-right tabular-nums">{status}</span>
+                  </li>
+                );
+              })}
+            </ul>
+            {alternative && !busy && (
+              <button
+                type="button"
+                className="text-ink-2 hover:bg-hover -mx-[7px] mt-1.5 rounded-[7px] px-[7px] py-1 text-[12px]"
+                onClick={() => setSelection(alternative.selection)}
+              >
+                {transcriptionText("ui.useDownloadedModel", { model: alternative.label })}
+              </button>
+            )}
+          </div>
         )}
       </DialogBody>
     </Dialog>

@@ -1,6 +1,5 @@
 {
   "download.preparing": "準備中…",
-  "download.progress": "{{message}} {{percent}}%",
   "error.downloadFailed": "模型下載失敗",
   "error.modelsLoadFailed": "無法獲取模型列表",
   "format.listSeparator": "、",
@@ -16,8 +15,6 @@
   "ui.couldNotFinishGPUDetectionStartWith": "未能完成顯卡檢測，建議先用 CPU 運行包。",
   "ui.couldNotLoadModelList": "無法獲取模型列表",
   "ui.cpuRuntimeRecommendedNoAvailableVulkanGPU": "推薦 CPU 運行包，當前未確認有可用的 Vulkan 顯卡。",
-  "ui.downloadRequired": "需要下載",
-  "ui.downloadRequiredResources": "下載所需資源",
   "ui.gpuAccelerationVulkan": "GPU 加速（Vulkan）",
   "ui.gpuRuntimeRecommendedThisGPUPassedThe": "推薦 GPU 運行包，此顯卡已通過 Qwen 設備檢測。",
   "ui.gpuRuntimeRecommendedTranscriptionWillPrefer": "推薦 GPU 運行包，轉錄優先使用 ",
@@ -38,5 +35,12 @@
   "ui.timedSubtitles": "帶時間軸的字幕",
   "ui.transcriptionEngine": "轉錄引擎",
   "ui.transcriptionOptionsForThisRun": "本次轉錄設置",
-  "ui.tryTheGPURuntimeVulkanSupportIs": "建議試用 GPU 運行包，安裝後自動驗證 Vulkan 支持。"
+  "ui.tryTheGPURuntimeVulkanSupportIs": "建議試用 GPU 運行包，安裝後自動驗證 Vulkan 支持。",
+  "ui.downloadBeforeStart": "開始前需要下載 {{count}} 項",
+  "ui.assetReady": "已就緒",
+  "ui.assetMissing": "未下載",
+  "ui.useDownloadedModel": "改用已下載的 {{model}}",
+  "ui.downloadAndStart": "下載並開始轉錄",
+  "ui.retryDownload": "重試下載",
+  "download.percent": "下載中 {{percent}}%"
 }

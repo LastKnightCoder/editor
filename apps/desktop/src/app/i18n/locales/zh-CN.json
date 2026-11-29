@@ -122,5 +122,12 @@
   "nav.itemHide": "从侧栏隐藏「{{name}}」",
   "nav.itemHideWith": "从侧栏隐藏「{{name}}」，连同 {{dependents}}",
   "nav.itemHideToast": "已隐藏「{{name}}」，内容都还在",
-  "nav.itemManageFeatures": "管理侧栏功能…"
+  "nav.itemManageFeatures": "管理侧栏功能…",
+  "settings.arrivalBack": "返回",
+  "settings.resume": "继续",
+  "prerequisite.configure": "去配置",
+  "prerequisite.llmReason": "为这个功能选择一个模型",
+  "prerequisite.llmReady": "已选好模型",
+  "prerequisite.asrReason": "下载转录需要的模型",
+  "prerequisite.asrReady": "转录所需的模型已就绪"
 }

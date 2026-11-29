@@ -15,6 +15,8 @@ import { getVLActiveTasks } from "@/commands/vibe-learning";
 import { getChatSession } from "@/commands/chat-session";
 import type { VLResourceTaskStatus } from "@/types/vibe-learning";
 import { NotebookResourceBatches } from "@/services/notifications/notebookResourceBatches";
+import { missingAsrAssets, openAsrAssets } from "@/services/prerequisites";
+import { defaultTranscriptionSelection } from "@/utils/transcription";
 import { onEmbeddingIndexProgress } from "@/commands/embedding-model";
 import { listSubagents, onSubagentsChanged } from "@/commands/subagents";
 import { off, on } from "@/electron";
@@ -400,7 +402,7 @@ export function AiTaskNotificationHost() {
       vlBatchTimers.delete(projectId);
       const batch = resourceBatches.takeReady(projectId);
       if (!batch) return;
-      const { succeeded, failed } = batch;
+      const { succeeded, failed, needsAssets } = batch;
       notifyAiTask({
         id: `vl-resources-batch:${projectId}`,
         title: aiNotifyText(
@@ -430,6 +432,17 @@ export function AiTaskNotificationHost() {
             reveal: true,
             onClick: () => openPage("vibe-learning-detail", { id: projectId }),
           },
+          ...(needsAssets
+            ? [
+                {
+                  label: aiNotifyText("action.download"),
+                  onClick: async () =>
+                    openAsrAssets(await missingAsrAssets(defaultTranscriptionSelection()), {
+                      reason: aiNotifyText("notebook.assetsArrival"),
+                    }),
+                },
+              ]
+            : []),
         ],
       });
     };

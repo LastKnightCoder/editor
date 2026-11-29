@@ -1,6 +1,7 @@
 import { flashcardsTranslator, flashcardsCount } from "../i18n";
 import { useState, useEffect, useRef } from "react";
 import { useMemoizedFn } from "ahooks";
+import { configureLlmAction } from "@/services/prerequisites";
 import { Descendant } from "slate";
 
 import { toast } from "@tau/ui";
@@ -85,7 +86,9 @@ export default function useFlashcardCreation(options: UseFlashcardCreationOption
 
   const openAiFlashcard = useMemoizedFn(() => {
     if (!options.generate && (!flashcardLLMProviderSetting || !flashcardLLMModelSetting)) {
-      toast.error(flashcardsTranslator.t("ui.configureAFlashcardModelInSettingsFirst"));
+      toast.error(flashcardsTranslator.t("ui.configureAFlashcardModelInSettingsFirst"), {
+        action: configureLlmAction("flashcardGeneration"),
+      });
       onFinish(false);
       return;
     }

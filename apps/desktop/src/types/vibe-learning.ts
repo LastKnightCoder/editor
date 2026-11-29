@@ -69,6 +69,8 @@ export interface VLResourceTaskStatus {
   projectId: number;
   mainDbName: string;
   status: VLResourceStatus | "embedding" | "cancelled";
+  /** 失败原因是本地转录资源未下载 */
+  needsAssets?: boolean;
 }
 
 export type VLResourceStatus =

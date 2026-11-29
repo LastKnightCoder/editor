@@ -30,13 +30,17 @@
   "ui.cancel": "取消",
   "ui.startTranscription": "开始转录",
   "ui.retry": "重试",
-  "ui.downloadRequired": "需要下载",
   "ui.preparing": "准备中…",
-  "ui.downloadRequiredResources": "下载所需资源",
   "error.modelsLoadFailed": "无法获取模型列表",
   "error.downloadFailed": "模型下载失败",
   "download.preparing": "准备中…",
-  "download.progress": "{{message}} {{percent}}%",
   "hardware.preferredGpu": "推荐 GPU 运行包，转录优先使用 {{name}}",
-  "format.listSeparator": "、"
+  "format.listSeparator": "、",
+  "ui.downloadBeforeStart": "开始前需要下载 {{count}} 项",
+  "ui.assetReady": "已就绪",
+  "ui.assetMissing": "未下载",
+  "ui.useDownloadedModel": "改用已下载的 {{model}}",
+  "ui.downloadAndStart": "下载并开始转录",
+  "ui.retryDownload": "重试下载",
+  "download.percent": "下载中 {{percent}}%"
 }

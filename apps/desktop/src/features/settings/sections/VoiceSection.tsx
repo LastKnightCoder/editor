@@ -46,7 +46,8 @@ import { SettingsTabs } from "../components/SettingsTabs";
 import { StatusChip } from "../components/StatusChip";
 import { VoiceInputPanel } from "./VoiceInputPanel";
 import { VoiceTtsPanel } from "./VoiceTtsPanel";
-import { useSettingsStore } from "@/app/settingsStore";
+import { asrAssetFocus, settingsRowId, useSettingsStore } from "@/app/settingsStore";
+import { ASR_PROGRAM_ASSET } from "@/services/prerequisites";
 
 const SOURCE_OPTIONS: Array<{ value: DownloadSource; label: string }> = [
   {
@@ -198,6 +199,14 @@ function TranscriptionPanel() {
       .catch(error => console.error("获取模型目录失败", error));
   }, [loadModels, loadPrograms]);
 
+  useEffect(() => {
+    const { settleArrival } = useSettingsStore.getState();
+    for (const item of [...models, ...programs])
+      if (item.downloaded) settleArrival(asrAssetFocus(item.name));
+    if (programs.some(program => program.downloaded))
+      settleArrival(asrAssetFocus(ASR_PROGRAM_ASSET));
+  }, [models, programs]);
+
   const reportModel = modelDownload.report;
   const reportProgram = programDownload.report;
   useEffect(
@@ -319,6 +328,7 @@ function TranscriptionPanel() {
           {runtimes.map(runtime => (
             <DownloadRow
               key={runtime.name}
+              id={settingsRowId(asrAssetFocus(runtime.name))}
               title={runtime.label}
               icon={<Cpu size={15} />}
               chips={
@@ -372,72 +382,75 @@ function TranscriptionPanel() {
         </SettingsGroup>
       )}
       {!isMac && selection.engine === "whisper" && (
-        <SettingsGroup
-          title={voiceText("ui.transcriptionPrograms")}
-          description={
-            hasProgram
-              ? voiceText("ui.prebuiltFasterWhisperProgramsNoPythonSetup")
-              : voiceText("ui.downloadATranscriptionProgramFirstTheGPU")
-          }
-        >
-          {programs.length === 0 ? (
-            <div className="text-tau-meta text-ink-2 px-3 py-6 text-center">
-              {voiceText("ui.noTranscriptionProgramsAvailable")}
-            </div>
-          ) : (
-            programs.map(program => (
-              <DownloadRow
-                key={program.name}
-                icon={<Cpu size={15} strokeWidth={1.75} />}
-                title={program.label}
-                chips={
-                  <>
-                    <StatusChip>{program.type}</StatusChip>
-                    {program.downloaded && (
-                      <StatusChip tone="ok">{voiceText("ui.downloaded")}</StatusChip>
-                    )}
-                  </>
-                }
-                meta={`${program.size}${program.type === "GPU" ? voiceText("ui.includesCUDADependencies") : ""}`}
-                progress={
-                  programDownload.name === program.name
-                    ? { percent: programDownload.percent, message: programDownload.message }
-                    : undefined
-                }
-              >
-                {program.downloaded ? (
-                  <Button
-                    variant="danger-soft"
-                    size="sm"
-                    onClick={() =>
-                      setPendingDelete({
-                        kind: "program",
-                        name: program.name,
-                        label: program.label,
-                      })
-                    }
-                  >
-                    {voiceText("ui.delete")}
-                  </Button>
-                ) : (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    icon={Download}
-                    loading={programDownload.name === program.name}
-                    loadingText={voiceText("ui.downloading")}
-                    disabled={
-                      programDownload.name !== null && programDownload.name !== program.name
-                    }
-                    onClick={() => void handleDownloadProgram(program)}
-                  >
-                    {voiceText("ui.download")}
-                  </Button>
-                )}
-              </DownloadRow>
-            ))
-          )}
-        </SettingsGroup>
+        <div id={settingsRowId(asrAssetFocus(ASR_PROGRAM_ASSET))} className="rounded-tau-sm">
+          <SettingsGroup
+            title={voiceText("ui.transcriptionPrograms")}
+            description={
+              hasProgram
+                ? voiceText("ui.prebuiltFasterWhisperProgramsNoPythonSetup")
+                : voiceText("ui.downloadATranscriptionProgramFirstTheGPU")
+            }
+          >
+            {programs.length === 0 ? (
+              <div className="text-tau-meta text-ink-2 px-3 py-6 text-center">
+                {voiceText("ui.noTranscriptionProgramsAvailable")}
+              </div>
+            ) : (
+              programs.map(program => (
+                <DownloadRow
+                  key={program.name}
+                  id={settingsRowId(asrAssetFocus(program.name))}
+                  icon={<Cpu size={15} strokeWidth={1.75} />}
+                  title={program.label}
+                  chips={
+                    <>
+                      <StatusChip>{program.type}</StatusChip>
+                      {program.downloaded && (
+                        <StatusChip tone="ok">{voiceText("ui.downloaded")}</StatusChip>
+                      )}
+                    </>
+                  }
+                  meta={`${program.size}${program.type === "GPU" ? voiceText("ui.includesCUDADependencies") : ""}`}
+                  progress={
+                    programDownload.name === program.name
+                      ? { percent: programDownload.percent, message: programDownload.message }
+                      : undefined
+                  }
+                >
+                  {program.downloaded ? (
+                    <Button
+                      variant="danger-soft"
+                      size="sm"
+                      onClick={() =>
+                        setPendingDelete({
+                          kind: "program",
+                          name: program.name,
+                          label: program.label,
+                        })
+                      }
+                    >
+                      {voiceText("ui.delete")}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={Download}
+                      loading={programDownload.name === program.name}
+                      loadingText={voiceText("ui.downloading")}
+                      disabled={
+                        programDownload.name !== null && programDownload.name !== program.name
+                      }
+                      onClick={() => void handleDownloadProgram(program)}
+                    >
+                      {voiceText("ui.download")}
+                    </Button>
+                  )}
+                </DownloadRow>
+              ))
+            )}
+          </SettingsGroup>
+        </div>
       )}
 
       <SettingsGroup
@@ -490,6 +503,7 @@ function TranscriptionPanel() {
             return (
               <DownloadRow
                 key={model.name}
+                id={settingsRowId(asrAssetFocus(model.name))}
                 icon={<AudioLines size={15} strokeWidth={1.75} />}
                 title={model.label}
                 chips={
@@ -579,6 +593,7 @@ function TranscriptionPanel() {
 
 /** 可下载项列表行：图标块 + 名称/状态签 + 说明 + 进度条，右侧动作 */
 function DownloadRow({
+  id,
   icon,
   title,
   chips,
@@ -586,6 +601,7 @@ function DownloadRow({
   progress,
   children,
 }: {
+  id?: string;
   icon: ReactNode;
   title: string;
   chips?: ReactNode;
@@ -594,7 +610,7 @@ function DownloadRow({
   children: ReactNode;
 }) {
   return (
-    <div className={clsx("rounded-tau-sm flex items-center gap-3 px-3 py-3", ROW_DIVIDER)}>
+    <div id={id} className={clsx("rounded-tau-sm flex items-center gap-3 px-3 py-3", ROW_DIVIDER)}>
       <span className="bg-hover text-ink-2 rounded-tau-sm grid size-8 shrink-0 place-items-center">
         {icon}
       </span>

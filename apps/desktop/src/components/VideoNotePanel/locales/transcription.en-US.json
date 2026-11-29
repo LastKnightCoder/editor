@@ -30,13 +30,17 @@
   "ui.cancel": "Cancel",
   "ui.startTranscription": "Start transcription",
   "ui.retry": "Retry",
-  "ui.downloadRequired": "Download required",
   "ui.preparing": "Preparing…",
-  "ui.downloadRequiredResources": "Download required resources",
   "error.modelsLoadFailed": "Could not load model list",
   "error.downloadFailed": "Model download failed",
   "download.preparing": "Preparing…",
-  "download.progress": "{{message}} {{percent}}%",
   "hardware.preferredGpu": "GPU runtime recommended. Transcription will prefer {{name}}",
-  "format.listSeparator": ", "
+  "format.listSeparator": ", ",
+  "ui.downloadBeforeStart": "{{count}} item(s) to download before starting",
+  "ui.assetReady": "Ready",
+  "ui.assetMissing": "Not downloaded",
+  "ui.useDownloadedModel": "Use downloaded {{model}} instead",
+  "ui.downloadAndStart": "Download and transcribe",
+  "ui.retryDownload": "Retry download",
+  "download.percent": "Downloading {{percent}}%"
 }

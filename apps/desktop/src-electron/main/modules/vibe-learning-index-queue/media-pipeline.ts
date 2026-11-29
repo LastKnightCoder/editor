@@ -1,5 +1,6 @@
 import { promises as fs } from "fs";
 import log from "electron-log";
+import { ASRError } from "@tau/asr";
 import databaseModule from "../database";
 import transcriptionModule, { type TranscriptionResult } from "../transcription";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
@@ -148,7 +149,10 @@ export async function processMediaResource(
       );
 
       if (!transcriptionResult.success || !transcriptionResult.data) {
-        throw new Error(transcriptionResult.error || "转录失败");
+        const message = transcriptionResult.error || "转录失败";
+        throw transcriptionResult.errorCode === "needs-assets"
+          ? new ASRError("needs-assets", message)
+          : new Error(message);
       }
       transcriptionData = transcriptionResult.data;
 

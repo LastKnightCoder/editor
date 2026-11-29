@@ -1,6 +1,7 @@
 import { promises as fs } from "fs";
 import os from "node:os";
 import log from "electron-log";
+import { ASRError } from "@tau/asr";
 import databaseModule from "../database";
 import markitdownModule from "../markitdown";
 import vibeLearningDBManager from "../vibe-learning-db";
@@ -515,9 +516,11 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
       elapsedMs: Date.now() - startedAt,
     };
     task.error = errorMessage;
+    // 缺本地转录资源时重试不会有结果，直接失败让用户去下载
+    const needsAssets = error instanceof ASRError && error.code === "needs-assets";
 
     // 重试逻辑
-    if (task.retryCount < 2) {
+    if (!needsAssets && task.retryCount < 2) {
       task.retryCount++;
       task.status = "pending";
       manager.processingStatus.set(resourceId, "pending");
@@ -531,7 +534,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
     task.status = "failed";
     manager.processingStatus.set(resourceId, "failed");
     manager.taskProgressMap.delete(resourceId);
-    manager.emit("status-change", resourceId, "failed", errorMessage);
+    manager.emit("status-change", resourceId, "failed", errorMessage, needsAssets);
 
     log.error("[VibeLearningIndexQueue] 资料处理失败，重试已用尽", failureContext, errorMessage);
   }

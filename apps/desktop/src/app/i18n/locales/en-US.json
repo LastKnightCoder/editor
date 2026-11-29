@@ -122,5 +122,12 @@
   "nav.itemHide": "Hide {{name}} from the sidebar",
   "nav.itemHideWith": "Hide {{name}} from the sidebar, along with {{dependents}}",
   "nav.itemHideToast": "Hidden {{name}} — your content is safe",
-  "nav.itemManageFeatures": "Manage sidebar features…"
+  "nav.itemManageFeatures": "Manage sidebar features…",
+  "settings.arrivalBack": "Back",
+  "settings.resume": "Continue",
+  "prerequisite.configure": "Set up",
+  "prerequisite.llmReason": "Choose a model for this feature",
+  "prerequisite.llmReady": "Model selected",
+  "prerequisite.asrReason": "Download the models transcription needs",
+  "prerequisite.asrReady": "Transcription models are ready"
 }

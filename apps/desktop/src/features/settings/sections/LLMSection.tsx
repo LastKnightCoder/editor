@@ -11,7 +11,7 @@
  */
 
 import { llmText, llmValue, useLlmSettingsI18n } from "./llm.i18n";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { produce } from "immer";
 import { v4 as uuidv4 } from "uuid";
@@ -579,7 +579,11 @@ function AssignmentRow({
   );
 
   return (
-    <SettingRow title={feature.label} description={feature.desc}>
+    <SettingRow
+      id={settingsRowId(llmFeatureFocus(feature.key))}
+      title={feature.label}
+      description={feature.desc}
+    >
       <div className="flex items-center gap-2">
         <Select
           aria-label={llmText("message.modelFor", { feature: llmValue(feature.label) })}
@@ -975,6 +979,11 @@ export function LLMSection() {
   const tab = useSettingsStore(state => state.llmTab);
   const setTab = (llmTab: "providers" | "assignment" | "permission" | "usage") =>
     useSettingsStore.setState({ llmTab });
+  useEffect(() => {
+    const { settleArrival } = useSettingsStore.getState();
+    for (const [key, usage] of Object.entries(llmUsageSettings))
+      if (usage) settleArrival(llmFeatureFocus(key as FeatureKey));
+  }, [llmUsageSettings]);
   const unassignedCount = ASSIGNMENT_CATEGORIES.flatMap(category => category.features).filter(
     feature => !llmUsageSettings[feature.key]
   ).length;
@@ -1559,4 +1568,4 @@ export function LLMSection() {
     </>
   );
 }
-import { useSettingsStore } from "@/app/settingsStore";
+import { llmFeatureFocus, settingsRowId, useSettingsStore } from "@/app/settingsStore";

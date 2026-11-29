@@ -24,5 +24,10 @@
   "failure.extract": "Failed to extract audio",
   "failure.transcribe": "Transcription failed",
   "failure.words": "AI segmentation requires word timestamps, but this transcript did not return them",
-  "error.transcribe": "Transcription failed: {{error}}"
+  "error.transcribe": "Transcription failed: {{error}}",
+  "error.assetsMissing": "The models this transcription needs aren't downloaded yet",
+  "action.download": "Download",
+  "arrival.reason": "Get the models this video transcription needs",
+  "arrival.ready": "Ready. You can continue transcribing",
+  "arrival.resume": "Continue transcribing"
 }

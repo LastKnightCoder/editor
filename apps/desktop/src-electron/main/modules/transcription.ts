@@ -2,7 +2,7 @@ import type { TranscriptionProgress } from "../../../shared/media-progress";
 import { ipcMain, app } from "electron";
 import path from "path";
 import { randomUUID } from "node:crypto";
-import { ASRError, throwIfASRAborted } from "@tau/asr";
+import { ASRError, throwIfASRAborted, type ASRErrorCode } from "@tau/asr";
 import { LocalTranscriptionService } from "../services/local-transcription";
 import { createLocalFileASR, localASRAudioFile } from "../services/asr-whisper";
 import { ASRTaskRegistry } from "../services/asr-tasks";
@@ -273,6 +273,7 @@ class TranscriptionModule implements Module {
     success: boolean;
     data?: TranscriptionResult;
     error?: string;
+    errorCode?: ASRErrorCode;
   }> {
     try {
       const result = await this.runFile(
@@ -287,6 +288,7 @@ class TranscriptionModule implements Module {
       return {
         success: false,
         error: error instanceof Error ? error.message : String(error),
+        errorCode: error instanceof ASRError ? error.code : "internal",
       };
     }
   }

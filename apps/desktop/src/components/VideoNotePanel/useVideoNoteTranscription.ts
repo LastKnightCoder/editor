@@ -40,6 +40,7 @@ import {
   transcribeAudioSegmented,
 } from "@/commands/transcription";
 import { checkLLMOptimizationConfig, defaultTranscriptionSelection } from "@/utils/transcription";
+import { missingAsrAssets, openAsrAssets } from "@/services/prerequisites";
 import { useLLMConfig } from "@/hooks/useLLMConfig";
 import { useTranscriptionOptimization } from "@/hooks/useTranscriptionOptimization";
 import { ensureOnlineVideo } from "@/commands/online-video-cache";
@@ -252,6 +253,7 @@ export function useVideoNoteTranscription({
 
       setIsTranscribing(true);
       setProgress({ kind: "preparing" });
+      let assetsMissing = false;
 
       try {
         const catalog = await getModels();
@@ -308,6 +310,7 @@ export function useVideoNoteTranscription({
           : transcribeAudio(audioPath, options, run));
 
         if (!result.success || !result.data) {
+          if (result.errorCode === "needs-assets") assetsMissing = true;
           throw result.error
             ? new Error(result.error)
             : new VideoTranscriptionFailure("transcribe");
@@ -346,9 +349,23 @@ export function useVideoNoteTranscription({
           toast.success(videoTranscriptionT("notice.complete"));
       } catch (error) {
         console.error("Transcription error:", error);
-        const message = videoTranscriptionT("error.transcribe", {
-          error: videoTranscriptionFailureText(error),
-        });
+        const message = assetsMissing
+          ? videoTranscriptionT("error.assetsMissing")
+          : videoTranscriptionT("error.transcribe", {
+              error: videoTranscriptionFailureText(error),
+            });
+        const download = assetsMissing
+          ? {
+              label: videoTranscriptionT("action.download"),
+              onClick: async () =>
+                openAsrAssets(await missingAsrAssets(selection), {
+                  reason: videoTranscriptionT("arrival.reason"),
+                  readyText: videoTranscriptionT("arrival.ready"),
+                  resumeLabel: videoTranscriptionT("arrival.resume"),
+                  resume: () => void transcribe(selection),
+                }),
+            }
+          : undefined;
         const notified = notifyAiTask({
           id: `video-transcription:${videoNoteId ?? "current"}`,
           title: aiNotifyText("transcription.failedTitle"),
@@ -359,8 +376,13 @@ export function useVideoNoteTranscription({
           sticky: true,
           databaseName,
           isOnSurface: isOnVideoSurface,
+          actions: download && [download],
         });
-        if (!notified && isCurrentDatabase(databaseName)) toast.error(message);
+        if (!notified && isCurrentDatabase(databaseName))
+          toast.error(
+            message,
+            download && { action: { ...download, onClick: () => void download.onClick() } }
+          );
         finish();
       }
     }
