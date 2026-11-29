@@ -59,5 +59,11 @@
   "image.radius": "圓角",
   "image.radiusLabel": "圖片圓角",
   "image.shadow": "陰影",
-  "image.shadowLabel": "圖片陰影"
+  "image.shadowLabel": "圖片陰影",
+  "codeBlock.title": "程式碼區塊",
+  "codeBlock.description": "程式碼區塊未另行設定時的預設顯示方式",
+  "codeBlock.wrap": "自動換行",
+  "codeBlock.wrapLabel": "程式碼區塊預設自動換行",
+  "codeBlock.lineNumbers": "顯示行號",
+  "codeBlock.lineNumbersLabel": "程式碼區塊預設顯示行號"
 }

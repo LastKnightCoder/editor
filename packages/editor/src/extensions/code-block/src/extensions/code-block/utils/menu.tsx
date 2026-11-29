@@ -9,11 +9,17 @@ import {
   getCommandElementPath,
   notifierOf,
   type EditorCommand,
+  type EditorCommandContext,
   type EditorMenuContext,
   type EditorMenuEntry,
 } from "@tau/editor/api";
 import { isCodeBlockV2, insertCodeStep, removeCodeStep } from "../../../codeSteps";
-import type { CodeBlockElement } from "../../../types";
+import {
+  resolveCodeBlockDisplay,
+  resolveCodeBlockDisplayDefaults,
+  type CodeBlockElement,
+} from "../../../types";
+import { readCodeBlockDisplayDefaults } from "../displayDefaults";
 import { codeBlockActionsMap, codeBlockMap } from "./controllerMaps";
 import {
   createInitialMagicMove,
@@ -37,6 +43,26 @@ const setCodeBlockNodes = (
 };
 
 const magicMoveOf = (element: CodeBlockElement) => normalizeMagicMove(element.magicMove);
+
+/** 按生效值取反；切回与默认值相同即清除单独设置，否则写入显式值 */
+const toggleDisplay = (editor: Editor, ctx: EditorCommandContext, key: "wrap" | "lineNumbers") => {
+  const element = asCodeBlock(ctx.element);
+  const path = getCommandElementPath(editor, ctx);
+  if (!element || !path) return;
+  const defaults = readCodeBlockDisplayDefaults(editor);
+  const next = !resolveCodeBlockDisplay(element, defaults)[key];
+  if (next === resolveCodeBlockDisplayDefaults(defaults)[key]) {
+    Transforms.unsetNodes(editor, key, { at: path });
+  } else {
+    Transforms.setNodes(editor, { [key]: next }, { at: path });
+  }
+};
+
+const displayOf = (ctx: EditorMenuContext) =>
+  resolveCodeBlockDisplay(
+    ctx.element as CodeBlockElement,
+    readCodeBlockDisplayDefaults(ctx.editor)
+  );
 
 /** 代码块标题栏按钮直接触发的命令，与命令定义共用同一个 ID */
 export const codeBlockCommandIds = {
@@ -168,25 +194,12 @@ export const codeBlockCommands: EditorCommand[] = [
   {
     id: "tau.code-block.toggle-line-numbers",
     title: "显示/隐藏行号",
-    run: (editor, ctx) => {
-      const element = asCodeBlock(ctx.element);
-      const path = getCommandElementPath(editor, ctx);
-      if (!element || !path) return;
-      // 行号缺省显示，只存「关闭」
-      if (element.lineNumbers === false) Transforms.unsetNodes(editor, "lineNumbers", { at: path });
-      else Transforms.setNodes(editor, { lineNumbers: false }, { at: path });
-    },
+    run: (editor, ctx) => toggleDisplay(editor, ctx, "lineNumbers"),
   },
   {
     id: codeBlockCommandIds.toggleWrap,
     title: "开启/关闭自动换行",
-    run: (editor, ctx) => {
-      const element = asCodeBlock(ctx.element);
-      const path = getCommandElementPath(editor, ctx);
-      if (!element || !path) return;
-      if (element.wrap) Transforms.unsetNodes(editor, "wrap", { at: path });
-      else Transforms.setNodes(editor, { wrap: true }, { at: path });
-    },
+    run: (editor, ctx) => toggleDisplay(editor, ctx, "wrap"),
   },
   {
     id: "tau.code-block.edit-filename",
@@ -249,9 +262,7 @@ export const codeBlockMenuItems: EditorMenuEntry[] = [
   },
   {
     id: "tau.code-block.toggle-line-numbers",
-    title: menuText(ctx =>
-      (ctx.element as CodeBlockElement).lineNumbers === false ? "code.showLines" : "code.hideLines"
-    ),
+    title: menuText(ctx => (displayOf(ctx).lineNumbers ? "code.hideLines" : "code.showLines")),
     icon: <ListOrdered size={16} />,
     command: "tau.code-block.toggle-line-numbers",
     order: 40,

@@ -5,7 +5,7 @@ import { useMobileI18n } from "../../../services/i18n-react";
 import { APP_LANGUAGES, normalizeLanguagePreference } from "@tau/shared/language";
 // 我的页根视图（v2 模板）：行内直显关键值，数据域入口收敛为两个独立页面——
 // 数据库同步（同步中心：状态 + 服务 + 数据库切换）/ 资源与存储（资源同步 + 存储目标）。
-// 外观（主题 / 图片渲染 / 背景高亮 / 正文字体 overlay 路由页）/ 编辑器（打开文档时）/ 关于与更新（版本、新版本提示）。
+// 外观（主题 / 图片渲染 / 代码块 / 背景高亮 / 正文字体 overlay 路由页）/ 编辑器（打开文档时）/ 关于与更新（版本、新版本提示）。
 
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -18,12 +18,14 @@ import {
   IMAGE_SHADOW_OPTIONS,
   normalizeImageShadowPreset,
 } from "@tau/editor/extensions/media/appearance";
+import { resolveCodeBlockDisplayDefaults } from "@tau/editor/extensions/code-block/types";
 import {
   IconAudioLines,
   IconBell,
   IconBookOpen,
   IconCircleHelp,
   IconCloud,
+  IconCode,
   IconFolder,
   IconHighlighter,
   IconImage,
@@ -130,6 +132,10 @@ export function OverviewSection(props: OverviewSectionProps) {
     normalizeImageShadowPreset(props.imageAppearance?.shadow)
   );
   const imageAppearanceValue = `${t(`image.radius.${radius}` as SettingsShellKey)} · ${t(`image.shadow.${shadow}` as SettingsShellKey)}`;
+  const codeBlockDisplay = resolveCodeBlockDisplayDefaults(
+    syncSettings.safeSetting?.appearance?.codeBlock
+  );
+  const codeBlockAppearanceValue = `${t(codeBlockDisplay.wrap ? "codeBlock.wrap.on" : "codeBlock.wrap.off")} · ${t(codeBlockDisplay.lineNumbers ? "codeBlock.lineNumbers.on" : "codeBlock.lineNumbers.off")}`;
 
   return (
     <div className="space-y-4">
@@ -212,6 +218,12 @@ export function OverviewSection(props: OverviewSectionProps) {
           label={t("imageAppearance")}
           value={imageAppearanceValue}
           onClick={() => navigator.push("settings-image-appearance")}
+        />
+        <ListItem
+          icon={<IconCode />}
+          label={t("codeBlockAppearance")}
+          value={codeBlockAppearanceValue}
+          onClick={() => navigator.push("settings-code-block-appearance")}
         />
         <HighlightStyleItem />
         <ReadingFontItem />

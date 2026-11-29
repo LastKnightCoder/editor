@@ -84,4 +84,36 @@ describe("代码步骤 Markdown", () => {
       ).toThrow();
     }
   });
+
+  it("自动换行与行号的单独设置随围栏标记往返，未设置的项不留字段", () => {
+    const base: CodeBlockV2Element = {
+      type: "code-block",
+      language: "ts",
+      uuid: "block",
+      children: [
+        { type: "code-step", code: "const a = 1;", children: [{ type: "formatted", text: "" }] },
+      ],
+    };
+    const roundTrip = (display: Pick<CodeBlockV2Element, "wrap" | "lineNumbers">) => {
+      const markdown = processor.getMarkdown([{ ...base, ...display }]);
+      const restored = processor.importFromMarkdown(markdown)[0] as CodeBlockV2Element;
+      return { markdown, wrap: restored.wrap, lineNumbers: restored.lineNumbers };
+    };
+
+    expect(roundTrip({ wrap: true, lineNumbers: false })).toEqual({
+      markdown: expect.stringContaining("```ts wrap noLineNumbers\n"),
+      wrap: true,
+      lineNumbers: false,
+    });
+    expect(roundTrip({ wrap: false, lineNumbers: true })).toEqual({
+      markdown: expect.stringContaining("```ts noWrap lineNumbers\n"),
+      wrap: false,
+      lineNumbers: true,
+    });
+    expect(roundTrip({})).toEqual({
+      markdown: expect.stringContaining("```ts\nconst a = 1;\n```"),
+      wrap: undefined,
+      lineNumbers: undefined,
+    });
+  });
 });

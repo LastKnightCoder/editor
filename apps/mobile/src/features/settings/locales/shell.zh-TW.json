@@ -64,6 +64,11 @@
   "grid.done": "完成",
   "grid.more": "更多",
   "grid.all": "全部功能",
+  "codeBlockAppearance": "程式碼區塊",
+  "codeBlock.wrap.on": "自動換行",
+  "codeBlock.wrap.off": "不換行",
+  "codeBlock.lineNumbers.on": "顯示行號",
+  "codeBlock.lineNumbers.off": "隱藏行號",
   "highlight.chisel": "平頭螢光筆",
   "highlight.swipe": "下半劃線",
   "highlight.grain": "乾筆顆粒"

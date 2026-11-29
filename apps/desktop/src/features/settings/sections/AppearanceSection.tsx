@@ -3,10 +3,10 @@
  *
  * 功能对齐 legacy AppearanceSetting 全量：明暗（升级三档：跟随系统 / 浅色 / 深色）与
  * 主题族（每套主题自带深浅两套配色）两个正交维度，接 themeStore；中文字体 / 英文字体 / 字号 / 代码字体、图片默认圆角 /
- * 阴影。主题色 6 色板不迁移（新主题体系 accent 随主题内置）。
+ * 阴影、代码块默认自动换行 / 行号。主题色 6 色板不迁移（新主题体系 accent 随主题内置）。
  * 字体与字号是应用级默认（全局生效）：useSyncFont 在 root
  * 覆盖 --tau-font / --tau-font-mono 并按 13px 基准阻尼缩放字号档位（壳层 UI 半速率
- * 跟随；编辑器内容经 --font-size 1:1 跟随）；图片外观仍只作用于内容区图片。
+ * 跟随；编辑器内容经 --font-size 1:1 跟随）；图片与代码块的外观仍只作用于内容区的对应块。
  */
 
 import { useAppearanceI18n, type AppearanceKey } from "../appearanceI18n";
@@ -18,6 +18,10 @@ import {
   type ImageBorderRadiusPreset,
   type ImageShadowPreset,
 } from "@tau/editor/extensions/media/types";
+import {
+  resolveCodeBlockDisplayDefaults,
+  type CodeBlockDisplayDefaults,
+} from "@tau/editor/extensions/code-block/types";
 import {
   HIGHLIGHT_STYLES,
   HighlightMark,
@@ -100,6 +104,7 @@ export function AppearanceSection() {
   };
 
   const imageShadow: ImageShadowPreset = appearance?.image?.shadow ?? "none";
+  const codeBlock = resolveCodeBlockDisplayDefaults(appearance?.codeBlock);
   const highlightStyle: HighlightStyle = appearance?.highlight?.style ?? "flat";
   const pageMargin: PageMarginPreset = normalizePageMargin(appearance?.pageMargin);
 
@@ -110,6 +115,15 @@ export function AppearanceSection() {
       setting: produce(s.setting, draft => {
         if (!draft.appearance) draft.appearance = {};
         draft.appearance.backdrop = { ...draft.appearance.backdrop, ...patch };
+      }),
+    }));
+  };
+
+  const updateCodeBlock = (patch: Partial<CodeBlockDisplayDefaults>) => {
+    useSettingStore.setState(s => ({
+      setting: produce(s.setting, draft => {
+        if (!draft.appearance) draft.appearance = {};
+        draft.appearance.codeBlock = { ...draft.appearance.codeBlock, ...patch };
       }),
     }));
   };
@@ -311,6 +325,23 @@ export function AppearanceSection() {
               label: t(option.label),
             }))}
             onValueChange={v => updateImage({ shadow: v as ImageShadowPreset })}
+          />
+        </SettingRow>
+      </SettingsGroup>
+
+      <SettingsGroup title={t("codeBlock.title")} description={t("codeBlock.description")}>
+        <SettingRow title={t("codeBlock.wrap")}>
+          <Switch
+            aria-label={t("codeBlock.wrapLabel")}
+            checked={codeBlock.wrap}
+            onCheckedChange={wrap => updateCodeBlock({ wrap })}
+          />
+        </SettingRow>
+        <SettingRow title={t("codeBlock.lineNumbers")}>
+          <Switch
+            aria-label={t("codeBlock.lineNumbersLabel")}
+            checked={codeBlock.lineNumbers}
+            onCheckedChange={lineNumbers => updateCodeBlock({ lineNumbers })}
           />
         </SettingRow>
       </SettingsGroup>

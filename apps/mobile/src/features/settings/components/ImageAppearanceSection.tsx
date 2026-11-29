@@ -16,8 +16,7 @@ import {
   type ImageShadowPreset,
 } from "@tau/editor/extensions/media/types";
 import { useAppContext } from "../../../app/AppContext";
-import { CheckBubble } from "../../../components/CheckBubble";
-import { GroupRow } from "./ui";
+import { PresetGroup } from "./ui";
 import { useSettingsShellI18n } from "../shell.i18n";
 import { useAppearanceI18n } from "../appearance/i18n";
 
@@ -36,29 +35,6 @@ function PresetPreview(props: {
     >
       <ImageIcon size={17} strokeWidth={2} aria-hidden="true" />
     </span>
-  );
-}
-
-function PresetGroup(props: {
-  title: string;
-  options: Array<{ value: string; label: string }>;
-  active: string;
-  onSelect: (value: string) => void;
-  renderPreview: (value: string) => React.ReactNode;
-}) {
-  return (
-    <div>
-      <p className="text-ink-2 mb-2 px-1 text-[13px] font-semibold">{props.title}</p>
-      <div className="setting-group">
-        {props.options.map(option => (
-          <GroupRow key={option.value} onClick={() => props.onSelect(option.value)}>
-            {props.renderPreview(option.value)}
-            <span className="text-ink-1 flex-1 text-[14.5px] font-medium">{option.label}</span>
-            {props.active === option.value && <CheckBubble />}
-          </GroupRow>
-        ))}
-      </div>
-    </div>
   );
 }
 

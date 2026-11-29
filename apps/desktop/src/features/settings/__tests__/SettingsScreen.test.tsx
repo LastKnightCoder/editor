@@ -52,7 +52,7 @@ it("按新信息架构渲染全部分区，页头取分区 label + description",
     "关于与更新",
   ]);
   expect(header()).toContain("外观");
-  expect(header()).toContain("语言、主题、字体与内容图片的默认呈现");
+  expect(header()).toContain("语言、主题、字体、内容图片与代码块的默认呈现");
   expect(container.textContent).toContain("外观子页");
 });
 

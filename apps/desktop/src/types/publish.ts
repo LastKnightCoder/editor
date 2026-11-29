@@ -168,6 +168,7 @@ export interface IPublishAppearanceSettings {
     highlight?: {
       style?: import("@tau/editor/extensions/text-formatting/types").HighlightStyle;
     };
+    codeBlock?: import("@tau/editor/extensions/code-block/types").CodeBlockDisplayDefaults;
   };
 }
 

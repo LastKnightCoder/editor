@@ -8,6 +8,10 @@ import {
   type ImageBorderRadiusPreset,
   type ImageShadowPreset,
 } from "@tau/editor/extensions/media/types";
+import {
+  DEFAULT_CODE_BLOCK_DISPLAY,
+  type CodeBlockDisplayDefaults,
+} from "@tau/editor/extensions/code-block/types";
 import type { HighlightStyle } from "@tau/editor/extensions/text-formatting/types";
 import { DEFAULT_PAGE_MARGIN, type PageMarginPreset } from "@/utils/pageMargin";
 
@@ -125,6 +129,8 @@ export interface ISetting {
     highlight?: {
       style?: HighlightStyle;
     };
+    /** 代码块未单独设置时跟随的显示方式 */
+    codeBlock?: CodeBlockDisplayDefaults;
     /** 壳层极光渐变背景；旧设置缺少开关时沿用开启状态 */
     backdrop?: {
       enabled?: boolean;
@@ -363,6 +369,7 @@ const initialState: IState = {
         borderRadius: "none",
         shadow: "none",
       },
+      codeBlock: { ...DEFAULT_CODE_BLOCK_DISPLAY },
       backdrop: { enabled: true, motion: true },
       pageMargin: DEFAULT_PAGE_MARGIN,
     },

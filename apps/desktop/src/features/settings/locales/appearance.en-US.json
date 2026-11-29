@@ -59,5 +59,11 @@
   "image.radius": "Corner radius",
   "image.radiusLabel": "Image corner radius",
   "image.shadow": "Shadow",
-  "image.shadowLabel": "Image shadow"
+  "image.shadowLabel": "Image shadow",
+  "codeBlock.title": "Code blocks",
+  "codeBlock.description": "Default appearance for code blocks without their own settings.",
+  "codeBlock.wrap": "Wrap lines",
+  "codeBlock.wrapLabel": "Wrap lines in code blocks by default",
+  "codeBlock.lineNumbers": "Line numbers",
+  "codeBlock.lineNumbersLabel": "Show line numbers in code blocks by default"
 }

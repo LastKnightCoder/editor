@@ -6,6 +6,7 @@ import {
   type ImageShadowPreset,
 } from "@tau/editor/extensions/media/types";
 import type { HighlightStyle } from "@tau/editor/extensions/text-formatting/types";
+import type { CodeBlockDisplayDefaults } from "@tau/editor/extensions/code-block/types";
 
 export interface DatabaseItem {
   name: string;
@@ -704,7 +705,8 @@ export interface SettingCompat {
   };
 
   /** 外观类设置（与桌面端 setting.json 的 appearance 节同构）：image 为图片渲染默认外观；
-   *  highlight.style 为背景高亮笔触（缺省平涂）；readingFont 为移动端正文字体 id（本机设置，缺省 system） */
+   *  highlight.style 为背景高亮笔触（缺省平涂）；codeBlock 为代码块未单独设置时的显示方式；
+   *  readingFont 为移动端正文字体 id（本机设置，缺省 system） */
   appearance?: {
     image?: {
       borderRadius?: ImageBorderRadiusPreset;
@@ -713,6 +715,7 @@ export interface SettingCompat {
     highlight?: {
       style?: HighlightStyle;
     };
+    codeBlock?: CodeBlockDisplayDefaults;
     readingFont?: string;
     [key: string]: unknown;
   };
