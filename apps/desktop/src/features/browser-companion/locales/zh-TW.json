@@ -19,6 +19,7 @@
   "settings.online": "在線",
   "settings.active": "{{time}}活躍",
   "settings.authorizedAt": "授權於 {{date}}",
+  "settings.baseScopes": "基礎權限",
   "settings.clientTools": "{{client}}：{{scope}}",
   "settings.revoke": "撤銷",
   "list.separator": "、",

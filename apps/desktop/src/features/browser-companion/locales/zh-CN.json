@@ -19,6 +19,7 @@
   "settings.online": "在线",
   "settings.active": "{{time}}活跃",
   "settings.authorizedAt": "授权于 {{date}}",
+  "settings.baseScopes": "基础权限",
   "settings.clientTools": "{{client}}：{{scope}}",
   "settings.revoke": "撤销",
   "list.separator": "、",

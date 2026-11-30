@@ -19,6 +19,7 @@
   "settings.online": "Online",
   "settings.active": "Active {{time}}",
   "settings.authorizedAt": "Authorized on {{date}}",
+  "settings.baseScopes": "Basic access",
   "settings.clientTools": "{{client}}: {{scope}}",
   "settings.revoke": "Revoke",
   "list.separator": ", ",
