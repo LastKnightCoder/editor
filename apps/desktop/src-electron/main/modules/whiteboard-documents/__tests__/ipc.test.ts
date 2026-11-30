@@ -35,7 +35,7 @@ vi.mock("../realtime", () => ({
   },
 }));
 vi.mock("electron", () => ({
-  app: { on: vi.fn() },
+  app: { on: vi.fn(), off: vi.fn() },
   ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => state.handlers.set(name, fn) },
   BrowserWindow: {
     getAllWindows: () => state.windows,
@@ -62,7 +62,7 @@ vi.mock("../../database", () => ({
     databases: state.databases,
     windowToDatabase: state.windowToDatabase,
     getDatabase: (name: string) => state.databases.get(name),
-    onDatabaseConnected: vi.fn(),
+    onDatabaseConnected: vi.fn(() => vi.fn()),
     formatDatabaseName: (name: string) => name.replace(/\.db$/, ""),
   },
 }));
@@ -73,7 +73,7 @@ vi.mock("../../tables/data-table", () => ({
 vi.mock("../../tables/white-board-content", () => ({
   default: { incrementRefCount: vi.fn(), deleteWhiteboard: vi.fn() },
 }));
-let service: { sessions: { dispose(): void; journal: { close(): void } } };
+let service: import("../index").WhiteboardDocumentsModule | undefined;
 let source: Y.Doc;
 beforeEach(async () => {
   vi.resetModules();
@@ -102,19 +102,18 @@ beforeEach(async () => {
   }));
   state.windowToDatabase.set(1, "A");
   state.windowToDatabase.set(2, "A");
-  const module = (await import("../index")).default;
-  await module.init();
-  service = module as unknown as typeof service;
+  const { WhiteboardDocumentsModule } = await import("../index");
+  service = new WhiteboardDocumentsModule();
+  await service.init();
   source = new Y.Doc();
   const model = new WhiteboardModel(source);
   model.submit([{ type: "create_page", title: "页" }], null);
 });
 afterEach(() => {
-  service?.sessions.dispose();
-  service?.sessions.journal.close();
+  service?.shutdown();
   source?.destroy();
   state.databases.forEach(db => db.close());
-  state.assetStore?.db.close();
+  if (state.assetStore?.db.open) state.assetStore.db.close();
   rmSync(state.dir, { recursive: true, force: true });
 });
 const event = (owner: number) => ({ sender: state.windows.find(w => w.id === owner).webContents });
@@ -123,6 +122,14 @@ const call = (name: string, owner: number, ...args: unknown[]) =>
     state.handlers.get(`whiteboard-document:${name}`),
     "state.handlers.get(`whiteboard-document:${nam..."
   )(event(owner), ...args);
+const resourceBytes = async (owner: number, leaseId: string, reference: string) => {
+  const file = await call("resource-info", owner, leaseId, reference);
+  return call("resource-read", owner, leaseId, reference, {
+    offset: 0,
+    length: file.size,
+    version: file.version,
+  });
+};
 function savedFile(name: string, bytes: Uint8Array) {
   const directory = join(state.dir, "resources");
   mkdirSync(directory, { recursive: true });
@@ -303,13 +310,13 @@ it("已存储的媒体按文档登记为不透明引用，错误窗口和已关�
   const path = savedFile("photo.png", bytes);
   const reference = await call("resource-prepare", 1, view.leaseId, path);
   expect(reference).toMatch(/^tau-collab-local:/);
-  expect((await call("resource-read", 1, view.leaseId, reference)).bytes).toEqual(bytes);
-  await expect(call("resource-read", 2, view.leaseId, reference)).rejects.toThrow("窗口");
+  expect(await resourceBytes(1, view.leaseId, reference)).toEqual(bytes);
+  await expect(resourceBytes(2, view.leaseId, reference)).rejects.toThrow("窗口");
   await expect(call("resource-resolve", 1, view.leaseId, "/private/file")).rejects.toThrow(
     "资源标识"
   );
   await call("release", 1, view.leaseId);
-  await expect(call("resource-read", 1, view.leaseId, reference)).rejects.toThrow();
+  await expect(resourceBytes(1, view.leaseId, reference)).rejects.toThrow();
 });
 it.each([false, true])("大于协作附件限额的视频仍可在白板登记和复制（共享=%s）", async shared => {
   // 用户反馈：未共享白板插入大视频被协作配额拒绝，且没有失败提示。
@@ -334,8 +341,42 @@ it.each([false, true])("大于协作附件限额的视频仍可在白板登记�
     reference
   );
   expect(statSync(await call("resource-resolve", 1, right.leaseId, copied)).size).toBe(size);
-  // 文件包的内嵌资源预算独立保留，不能重新限制本地插入。
-  await expect(call("resource-read", 1, left.leaseId, reference)).rejects.toThrow("导出预算");
+  const file = await call("resource-info", 1, left.leaseId, reference);
+  expect(file.size).toBe(size);
+  expect(
+    await call("resource-read", 1, left.leaseId, reference, {
+      offset: 0,
+      length: 3,
+      version: file.version,
+    })
+  ).toEqual(new Uint8Array([1, 2, 3]));
+  expect(
+    await call("resource-read", 1, left.leaseId, reference, {
+      offset: size - 1,
+      length: 1,
+      version: file.version,
+    })
+  ).toEqual(new Uint8Array([0]));
+});
+it("导出分块拒绝越界、文件变化和切库后的旧租约", async () => {
+  const [view] = await opened();
+  const path = savedFile("original.bin", new Uint8Array([1, 2, 3]));
+  const reference = await call("resource-prepare", 1, view.leaseId, path);
+  const file = await call("resource-info", 1, view.leaseId, reference);
+  const range = { offset: 0, length: 3, version: file.version };
+  await expect(call("resource-read", 2, view.leaseId, reference, range)).rejects.toThrow("窗口");
+  await expect(
+    call("resource-read", 1, view.leaseId, reference, { ...range, offset: 2 })
+  ).rejects.toThrow("越界");
+  await expect(
+    call("resource-read", 1, view.leaseId, reference, { ...range, length: 2 * 1024 * 1024 })
+  ).rejects.toThrow("范围");
+  writeFileSync(path, new Uint8Array([4, 5, 6, 7]));
+  await expect(call("resource-read", 1, view.leaseId, reference, range)).rejects.toThrow("变化");
+  state.windowToDatabase.set(1, "B");
+  await expect(call("resource-read", 1, view.leaseId, reference, range)).rejects.toThrow(
+    "旧资料库"
+  );
 });
 it("外部存储地址保持原地址，不能登记私有文件或带凭据的地址", async () => {
   const [view] = await opened();
@@ -371,8 +412,8 @@ it("跨文档复制资产重新登记，源不可访问时目标文档保持原�
   const original = await call("resource-prepare", 1, left.leaseId, savedFile("photo.png", bytes));
   const copy = await call("resource-import", 1, right.leaseId, left.identity.documentId, original);
   expect(copy).not.toBe(original);
-  expect((await call("resource-read", 1, right.leaseId, copy)).bytes).toEqual(bytes);
-  await expect(call("resource-read", 1, right.leaseId, original)).rejects.toThrow();
+  expect(await resourceBytes(1, right.leaseId, copy)).toEqual(bytes);
+  await expect(resourceBytes(1, right.leaseId, original)).rejects.toThrow();
   const before = await call("snapshot", 1, right.leaseId);
   await expect(
     call("resource-import", 1, right.leaseId, "unopened-source", original)

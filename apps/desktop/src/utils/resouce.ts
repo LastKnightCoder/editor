@@ -7,6 +7,7 @@ import { resolveLibraryResourcePath, toLibraryResourceReference } from "@tau/sha
 import { getRemoteResourceMapping, rememberRemoteResource } from "@/commands/library-storage";
 import { v4 as uuid } from "uuid";
 import { isLocalMediaPath, resolveLocalMediaPath } from "./localMediaPath";
+import { writeBlobToLocalFile } from "@/services/chunkedSync";
 
 const REMOTE_RESOURCE_PATH = "remote-resources";
 const LOCAL_RESOURCE_PATH = "resources";
@@ -111,7 +112,7 @@ export const copyFileToLocal = async (
     : await captureLibraryFiles();
   const {
     context,
-    commands: { getSep, createDir, pathExists, writeBinaryFile },
+    commands: { getSep, createDir, pathExists },
   } = captured;
   const editorPath = context.directory;
   const sep = await getSep();
@@ -122,6 +123,6 @@ export const copyFileToLocal = async (
   const cacheKey = uuid();
   const ext = await getFileExtension(fileName);
   const resourcePath = resourceDirPath + sep + cacheKey + (ext ? "." + ext : "");
-  await writeBinaryFile(resourcePath, new Uint8Array(await file.arrayBuffer()));
+  await writeBlobToLocalFile(resourcePath, file, context);
   return toLibraryResourceReference(resourcePath, context.directory);
 };

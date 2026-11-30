@@ -1,5 +1,6 @@
 import { win32, posix } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { File as NodeFile } from "node:buffer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMarkdownProcessor } from "@tau/markdown";
 import { paragraphCodec } from "@tau/editor/markdown";
 import { mediaMarkdownCodecs } from "@tau/editor/extensions/media/markdown";
@@ -11,9 +12,26 @@ const mocks = vi.hoisted(() => ({
   editor: "C:\\Users\\Administrator\\.editor",
   sep: "\\",
   writeBinaryFile: vi.fn(),
+  files: new Map<string, Uint8Array>(),
   readBinaryFile: vi.fn(),
   convertFileSrc: vi.fn(async (path: string) => `preview:${path}`),
   fetch: vi.fn(),
+}));
+
+vi.mock("@/electron", () => ({
+  invoke: async (channel: string, ...args: unknown[]) => {
+    if (channel === "module-init:init-module") return { success: true };
+    if (channel === "sync:file-write") {
+      const [path, offset, bytes] = args as [string, number, Uint8Array];
+      const previous = offset === 0 ? new Uint8Array() : mocks.files.get(path);
+      const content = new Uint8Array(Math.max(previous?.length ?? 0, offset + bytes.length));
+      if (previous) content.set(previous);
+      content.set(bytes, offset);
+      mocks.files.set(path, content);
+      return;
+    }
+    throw new Error(`测试未实现文件通道：${channel}`);
+  },
 }));
 
 vi.mock("@/commands", () => ({
@@ -61,11 +79,14 @@ const imageName = "han-cishi-timeline_2d52c36.png";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubGlobal("File", NodeFile);
+  mocks.files.clear();
   mocks.home = "C:\\Users\\Administrator";
   mocks.editor = `${mocks.home}\\.editor`;
   mocks.sep = "\\";
   mocks.fetch.mockResolvedValue(new Response(Uint8Array.of(37, 80, 68, 70)));
 });
+afterEach(() => vi.unstubAllGlobals());
 
 // PDF 曾把本地上传结果存进远程地址，打开时误入 fetch，报 TypeError: fetch failed。
 describe("资源下载入口的本地路径", () => {
@@ -114,10 +135,10 @@ describe("Windows 本地图片引用", () => {
     mocks.sep = sep;
     mocks.editor = `${home}${sep}.editor`;
     const bytes = new Uint8Array([1, 2, 3]);
-    const file = { name: imageName, arrayBuffer: async () => bytes.buffer } as File;
+    const file = new File([bytes], imageName);
     const reference = await copyFileToLocal(file);
     expect(reference).toMatch(/^~\/\.editor\/resources\/[^/]+\.png$/);
-    const written = mocks.writeBinaryFile.mock.calls[0];
+    const written = [...mocks.files][0];
     expect(written[1]).toEqual(bytes);
 
     const markdown = processor.getMarkdown([
@@ -168,17 +189,16 @@ describe("Windows 本地图片引用", () => {
     expect(await resolveLocalMediaPath("http://localhost:24678/resources/中文%20100%25.png")).toBe(
       "D:\\资料库\\独立目录\\resources\\中文 100%.png"
     );
-    const file = {
-      name: imageName,
-      arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
-    } as File;
+    const bytes = new Uint8Array([1, 2, 3]);
+    const file = new File([bytes], imageName);
     const first = await copyFileToLocal(file);
     const second = await copyFileToLocal(file);
     expect(first).not.toBe(second);
-    expect(mocks.writeBinaryFile.mock.calls[0][0]).not.toBe(mocks.writeBinaryFile.mock.calls[1][0]);
-    expect(await resolveLocalMediaPath(first)).toBe(
-      win32.normalize(mocks.writeBinaryFile.mock.calls[0][0])
-    );
+    const firstPath = await resolveLocalMediaPath(first);
+    const secondPath = await resolveLocalMediaPath(second);
+    expect(firstPath).not.toBe(secondPath);
+    expect(mocks.files.get(firstPath)).toEqual(bytes);
+    expect(mocks.files.get(secondPath)).toEqual(bytes);
   });
 
   it.each([

@@ -4,7 +4,8 @@ import type { WhiteboardDocumentClient } from "./client";
 
 export async function uploadWhiteboardResource(
   client: Pick<WhiteboardDocumentClient, "leaseId" | "isDisposed" | "needsReopen" | "getSnapshot">,
-  file: File
+  file: File,
+  options: { preserveOriginal?: boolean } = {}
 ) {
   const leaseId = client.leaseId;
   if (!leaseId) throw new Error("白板会话已关闭");
@@ -20,7 +21,9 @@ export async function uploadWhiteboardResource(
       throw new Error("白板资源当前不可写");
   };
   check();
-  const saved = await uploadResource(file);
+  const saved = await uploadResource(file, undefined, undefined, {
+    compress: options.preserveOriginal ? false : undefined,
+  });
   check();
   const reference = await prepareWhiteboardDocumentResource(leaseId, saved);
   check();

@@ -196,7 +196,8 @@ function BoundDocumentCanvas({
       uploadResource: file => {
         return uploadWhiteboardResource(
           client,
-          new File([Uint8Array.from(file.bytes)], file.name, { type: file.mime })
+          new File([file.blob], file.name, { type: file.mime }),
+          { preserveOriginal: true }
         );
       },
       importResource: (reference, source) => {

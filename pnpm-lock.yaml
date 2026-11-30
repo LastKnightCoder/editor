@@ -2601,6 +2601,9 @@ importers:
       '@tau/ui':
         specifier: workspace:*
         version: link:../ui
+      '@zip.js/zip.js':
+        specifier: ^2.8.11
+        version: 2.11.2
       '@zumer/snapdom':
         specifier: ^2.0.1
         version: 2.24.15

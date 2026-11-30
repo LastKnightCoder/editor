@@ -16,6 +16,8 @@ import {
   isSafeResource,
   isVideoResource,
   imageMimeFromBytes,
+  WHITEBOARD_FILE_LIMITS,
+  type WhiteboardResourceRange,
   type DeviceIdentity,
   type SharedContent,
 } from "@tau/collaboration";
@@ -33,6 +35,7 @@ import {
 } from "@tau/db-schema/content-contracts";
 import type { CollaborationLocalStore } from "./local-store";
 import type { CollaborationImageFile } from "../../../../shared/collaboration-image-storage";
+import { readFileSlice } from "../../services/chunked-sync";
 
 export interface ResourceRow {
   id: string;
@@ -391,6 +394,60 @@ export class CollaborationAssetService {
         "application/octet-stream",
       bytes,
     };
+  }
+  private async transferFileInfo(url: string, documentId: string, reference: string) {
+    const path = await this.resolveReference(url, documentId, reference),
+      info = await stat(path);
+    if (!info.isFile() || info.size > WHITEBOARD_FILE_LIMITS.asset)
+      throw new Error("资源超过 1 GiB 导出预算或不是文件");
+    const row = this.store.db
+      .prepare("SELECT name,mime FROM resources WHERE id=? AND document_id=?")
+      .get(reference.slice(reference.indexOf(":") + 1), documentId) as
+      | { name: string; mime: string }
+      | undefined;
+    const header = await readFileSlice(path, 0, Math.min(info.size, 32));
+    return {
+      path,
+      name: row?.name || basename(path),
+      mime:
+        imageMimeFromBytes(header) ||
+        row?.mime ||
+        EXTENSION_MIMES[extname(path).toLowerCase()] ||
+        "application/octet-stream",
+      size: info.size,
+      version: createHash("sha256")
+        .update(JSON.stringify([path, info.size, info.ino, info.mtimeMs, info.ctimeMs]))
+        .digest("hex"),
+    };
+  }
+  async inspectTransferFile(url: string, documentId: string, reference: string) {
+    const { name, mime, size, version } = await this.transferFileInfo(url, documentId, reference);
+    return { name, mime, size, version };
+  }
+  async readTransferChunk(
+    url: string,
+    documentId: string,
+    reference: string,
+    range: WhiteboardResourceRange
+  ) {
+    if (
+      !range ||
+      !Number.isSafeInteger(range.offset) ||
+      range.offset < 0 ||
+      !Number.isSafeInteger(range.length) ||
+      range.length < 0 ||
+      range.length > WHITEBOARD_FILE_LIMITS.chunk ||
+      typeof range.version !== "string"
+    )
+      throw new Error("资源分块范围无效");
+    const file = await this.transferFileInfo(url, documentId, reference);
+    if (file.version !== range.version || range.offset + range.length > file.size)
+      throw new Error("导出期间资源已变化或分块越界");
+    const bytes = await readFileSlice(file.path, range.offset, range.length);
+    const after = await this.transferFileInfo(url, documentId, reference);
+    if (after.version !== range.version || bytes.length !== range.length)
+      throw new Error("导出期间资源已变化");
+    return Uint8Array.from(bytes);
   }
   async resolveReference(url: string, documentId: string, reference: string) {
     if (reference.startsWith(ASSET_PREFIX))

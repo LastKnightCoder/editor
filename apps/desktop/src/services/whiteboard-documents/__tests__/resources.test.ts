@@ -6,6 +6,15 @@ import type { WhiteboardSaveState } from "../client";
 const mocks = vi.hoisted(() => ({ local: vi.fn(), plugin: vi.fn(), prepare: vi.fn() }));
 vi.mock("@/utils/resouce", () => ({ copyFileToLocal: mocks.local }));
 vi.mock("@/commands/plugin-local", () => ({ uploadPluginResource: mocks.plugin }));
+vi.mock("@/commands/library-storage", () => ({
+  readLibraryFileContext: async () => ({
+    directory: "/library",
+    home: "/home",
+    locationId: "fixture-location",
+    databaseName: "fixture.db",
+    connectionId: "fixture-connection",
+  }),
+}));
 vi.mock("@/commands/whiteboard-document", () => ({
   prepareWhiteboardDocumentResource: mocks.prepare,
 }));

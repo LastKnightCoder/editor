@@ -402,19 +402,39 @@ export function registerWhiteboardDocumentIpc(
       doc.destroy();
     }
   });
-  handle("resource-read", async (event, leaseId: string, reference: string) => {
+  handle("resource-info", async (event, leaseId: string, reference: string) => {
     const context = resourceContext(event, leaseId);
     await resourceAccess(context.key);
-    const file = await module().assets.readTransferFile(
+    const file = await module().assets.inspectTransferFile(
       context.url,
       context.documentId,
-      reference,
-      16 * 1024 * 1024
+      reference
     );
     resourceContext(event, leaseId);
     await resourceAccess(context.key);
     return file;
   });
+  handle(
+    "resource-read",
+    async (
+      event,
+      leaseId: string,
+      reference: string,
+      range: import("@tau/collaboration").WhiteboardResourceRange
+    ) => {
+      const context = resourceContext(event, leaseId);
+      await resourceAccess(context.key);
+      const bytes = await module().assets.readTransferChunk(
+        context.url,
+        context.documentId,
+        reference,
+        range
+      );
+      resourceContext(event, leaseId);
+      await resourceAccess(context.key);
+      return bytes;
+    }
+  );
   handle(
     "resource-import",
     async (event, leaseId: string, sourceDocumentId: string, reference: string) => {

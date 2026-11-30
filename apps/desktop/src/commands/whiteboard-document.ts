@@ -120,8 +120,22 @@ export const importWhiteboardDocumentResource = (
   sourceDocumentId: string,
   reference: string
 ) => call<string>("resource-import", leaseId, sourceDocumentId, reference);
-export const readWhiteboardDocumentResource = (leaseId: string, reference: string) =>
-  call<{ name: string; mime: string; bytes: Uint8Array }>("resource-read", leaseId, reference);
+export const readWhiteboardDocumentResource = async (leaseId: string, reference: string) => {
+  const file = await call<import("@tau/collaboration").WhiteboardResourceFile>(
+    "resource-info",
+    leaseId,
+    reference
+  );
+  return {
+    ...file,
+    read: (offset: number, length: number) =>
+      call<Uint8Array>("resource-read", leaseId, reference, {
+        offset,
+        length,
+        version: file.version,
+      } satisfies import("@tau/collaboration").WhiteboardResourceRange),
+  };
+};
 
 export const copyWhiteboardDocumentContent = (leaseId: string, elementId: string) =>
   call<number>("copy-content", leaseId, elementId);

@@ -11,7 +11,8 @@ import type { LibraryFileContext } from "@/commands/contracts/library-storage";
 export const uploadResource = async (
   file: File,
   signal?: AbortSignal,
-  input?: LibraryFileContext
+  input?: LibraryFileContext,
+  options: { compress?: boolean } = {}
 ): Promise<string> => {
   signal?.throwIfAborted();
   // 固定本次目标与配置，压缩期间切换设置不会把文件发往另一个存储。
@@ -26,6 +27,7 @@ export const uploadResource = async (
   const config = copyJson(pluginId ? (imageBed.plugin?.configurations[pluginId] ?? {}) : {});
   let processedFile = file;
   if (
+    options.compress !== false &&
     imageBed.enableCompression &&
     ["image/png", "image/jpeg", "image/jpg"].includes(file.type.toLowerCase())
   ) {

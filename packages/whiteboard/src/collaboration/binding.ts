@@ -58,6 +58,7 @@ import {
   duplicatePage,
   exportTransfer,
   exportFile,
+  importFile,
   importTransfer,
 } from "./transfer";
 import { beginConditional, receiveDocument, finishConditional } from "./conditional";
@@ -65,14 +66,15 @@ import { createAuthorBridge } from "./author-bridge";
 import { pageTitle, textField, textDocument, flushInputs } from "./text-fields";
 
 import type { WhiteboardCanvasType } from "./types";
+import type { TransferResourceReader, TransferResourceFile } from "./transfer-file";
 export type { WhiteboardCanvasType } from "./types";
 
 export interface WhiteboardBindingOptions {
   pageId: string;
   documentId?: string;
   createContentCopy?: (elementId: string) => Promise<number>;
-  readResource?: (reference: string) => Promise<{ name: string; mime: string; bytes: Uint8Array }>;
-  uploadResource?: (file: { name: string; mime: string; bytes: Uint8Array }) => Promise<string>;
+  readResource?: (reference: string) => Promise<TransferResourceReader>;
+  uploadResource?: (file: TransferResourceFile) => Promise<string>;
   importResource?: (reference: string, sourceDocumentId: string) => Promise<string>;
   referenceEntity?: (
     kind: import("@tau/db-schema/content-identities").ContentEntityKind,
@@ -474,6 +476,9 @@ export class CanvasBinding implements WhiteboardDocumentBinding {
   }
   exportFile(ids?: readonly string[]): Promise<Blob> {
     return exportFile(this, ids);
+  }
+  importFile(file: Blob, allPages = false): Promise<readonly string[]> {
+    return importFile(this, file, allPages);
   }
   importTransfer(
     bundle: import("@tau/collaboration").WhiteboardTransfer,
