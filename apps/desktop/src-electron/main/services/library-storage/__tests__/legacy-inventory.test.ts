@@ -149,6 +149,83 @@ describe("旧共享资源的按库引用闭包与保全", () => {
     );
   });
 
+  it.each(["raw", "gzip-v1"])(
+    "旧历史缓存未升级时仍能迁移%s历史独有附件，原缓存保持不变",
+    async codec => {
+      // 旧缓存尚未发生历史写入升级，迁移预检也必须能读取其中的原始载荷。
+      const history = await image("~/.editor/resources/legacy-history.png"),
+        current = await image("~/.editor/resources/current.png");
+      const encode = async (bytes: Uint8Array) => {
+        if (codec === "raw") return Buffer.from(bytes);
+        const compressed = await compressHistoryPayload(bytes);
+        if (!compressed) throw new Error("历史夹具应产生真实压缩载荷");
+        return compressed;
+      };
+      history.getText("title").insert(0, "旧历史".repeat(500));
+      const checkpoint = await encode(Y.encodeStateAsUpdate(history));
+      const vector = Y.encodeStateVector(history);
+      history.getText("title").insert(0, "后续编辑".repeat(500));
+      const update = await encode(Y.encodeStateAsUpdate(history, vector));
+      await resource("resources/legacy-history.png", "history attachment");
+      await resource("resources/current.png");
+      await fs.mkdir(path.dirname(stateFile()));
+      const db = new Database(stateFile());
+      try {
+        db.exec(collaborationSql);
+        db.pragma("user_version=3");
+        db.exec(`CREATE TABLE library_history_backup(
+        cache_id TEXT NOT NULL,sequence INTEGER NOT NULL,version_key TEXT NOT NULL,
+        previous_key TEXT,target_key TEXT,checkpoint INTEGER NOT NULL,metadata TEXT NOT NULL,
+        state BLOB NOT NULL${codec === "raw" ? "" : ",payload_codec TEXT NOT NULL DEFAULT 'gzip-v1'"},PRIMARY KEY(cache_id,version_key))`);
+        const bytes = Buffer.from(Y.encodeStateAsUpdate(current));
+        db.prepare("INSERT INTO sessions VALUES(?,?,?,?)").run(
+          "own-history",
+          JSON.stringify({ id: "own-history", source: { databaseName: a.name } }),
+          bytes,
+          sha(bytes)
+        );
+        const insert = db.prepare(
+          "INSERT INTO library_history_backup(cache_id,sequence,version_key,previous_key,target_key,checkpoint,metadata,state) VALUES(?,?,?,?,NULL,?,?,?)"
+        );
+        insert.run("own-history", 0, "base", null, 1, "{}", checkpoint);
+        insert.run("own-history", 1, "edit", "base", 0, "{}", update);
+      } finally {
+        db.close();
+        history.destroy();
+        current.destroy();
+      }
+      const before = await fingerprintLibraryTree(source);
+      const target = path.join(root, "legacy-history-moved");
+      await new LibraryMigration({
+        registry,
+        database: libraryDatabaseFiles,
+        transactionsDirectory: () => path.join(root, "transactions"),
+        exclusive: async () => async () => undefined,
+        adaptCandidate: async (location, candidate, destination) => {
+          await adaptLibraryMetadata(location, candidate, destination);
+        },
+      }).move({ id: randomUUID(), name: a.name, locationId: a.locationId, target });
+      expect(await fs.readFile(path.join(target, "resources/legacy-history.png"), "utf8")).toBe(
+        "history attachment"
+      );
+      const installed = new Database(path.join(target, "local-content/content.db"), {
+        readonly: true,
+      });
+      try {
+        expect(
+          installed
+            .prepare("SELECT state FROM library_history_backup WHERE cache_id=? ORDER BY sequence")
+            .pluck()
+            .all("own-history")
+        ).toEqual([checkpoint, update]);
+      } finally {
+        installed.close();
+      }
+      await verifyLibraryTree(source, before, true);
+    },
+    30_000
+  );
+
   it("同步保全历史按cache身份提取，相同sequence的不同分支按版本键分别回放并读取压缩载荷", async () => {
     const db = new Database(":memory:");
     const first = await image("~/.editor/resources/saved-first.png"),

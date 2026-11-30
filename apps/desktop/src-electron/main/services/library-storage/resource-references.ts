@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import path from "node:path";
 import type { LibraryLocation } from "@/commands/contracts/library-storage";
 import { withLibraryDatabaseSnapshot } from "./database-files";
+import { upgradeHistoryBackup } from "../../modules/main-history-payload";
 import { legacyLibraryScope, extractLegacyLibraryState } from "./legacy-state";
 import { LibraryResourceReferences, scanSqliteResourceReferences } from "./resource-inventory";
 import { collectLibraryTree } from "./tree";
@@ -39,10 +40,12 @@ export async function collectLibraryResourceReferences(
     await withLibraryDatabaseSnapshot(
       filename,
       db => {
+        // 历史保全表按需升级，扫描前先在私有副本补齐，保持源文件不变。
+        db.transaction(() => upgradeHistoryBackup(db, "main"))();
         if (scope) extractLegacyLibraryState(db, scope);
         scanSqliteResourceReferences(db, references);
       },
-      { writableCopy: Boolean(scope) }
+      { writableCopy: true }
     );
   }
   const base = location.name.replace(/\.db$/, "");

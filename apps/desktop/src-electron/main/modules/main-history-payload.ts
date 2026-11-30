@@ -29,19 +29,27 @@ export function upgradeHistoryPayload(db: Database.Database): void {
   }
 }
 
-export function upgradeHistoryBackup(db: Database.Database): void {
-  const columns = db.pragma("history_cache.table_info(library_history_backup)") as {
+export function upgradeHistoryBackup(
+  db: Database.Database,
+  schema: "main" | "history_cache" = "history_cache"
+): void {
+  const columns = db.pragma(`${schema}.table_info(library_history_backup)`) as {
     name: string;
   }[];
+  if (!columns.length) return;
   if (!columns.some(column => column.name === "payload_codec"))
     db.exec(
-      "ALTER TABLE history_cache.library_history_backup ADD COLUMN payload_codec TEXT NOT NULL DEFAULT 'raw' CHECK(payload_codec IN ('raw','gzip-v1'))"
+      `ALTER TABLE ${schema}.library_history_backup ADD COLUMN payload_codec TEXT NOT NULL DEFAULT 'raw' CHECK(payload_codec IN ('raw','gzip-v1'))`
     );
   if (!columns.some(column => column.name === "retired")) {
-    db.exec(backupSchema.replace("library_history_backup", "library_history_backup_next"));
-    db.exec(`INSERT INTO history_cache.library_history_backup_next(cache_id,sequence,version_key,previous_key,target_key,checkpoint,metadata,state,payload_codec)
-      SELECT cache_id,sequence,version_key,previous_key,target_key,checkpoint,metadata,state,payload_codec FROM history_cache.library_history_backup;
-      DROP TABLE history_cache.library_history_backup;
-      ALTER TABLE history_cache.library_history_backup_next RENAME TO library_history_backup;`);
+    db.exec(
+      backupSchema
+        .replace("history_cache.", `${schema}.`)
+        .replace("library_history_backup", "library_history_backup_next")
+    );
+    db.exec(`INSERT INTO ${schema}.library_history_backup_next(cache_id,sequence,version_key,previous_key,target_key,checkpoint,metadata,state,payload_codec)
+      SELECT cache_id,sequence,version_key,previous_key,target_key,checkpoint,metadata,state,payload_codec FROM ${schema}.library_history_backup;
+      DROP TABLE ${schema}.library_history_backup;
+      ALTER TABLE ${schema}.library_history_backup_next RENAME TO library_history_backup;`);
   }
 }
