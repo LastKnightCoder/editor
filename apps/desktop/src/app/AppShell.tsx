@@ -23,6 +23,7 @@ import { MarkdownExportHost } from "@/features/transfer/MarkdownExportHost";
 import { ImportWizardHost } from "@/features/transfer/ImportWizardHost";
 import { PluginPermissionPrompt } from "@/features/plugins/permissions/PluginPermissionPrompt";
 import { BrowserCompanionHost } from "@/features/browser-companion/BrowserCompanionHost";
+import { PiTerminalHost } from "@/features/chat/components/PiTerminalHost";
 import { PluginEntityPickerHost } from "@/features/plugins/permissions/PluginEntityPickerHost";
 import { PluginContentActionHost } from "@/features/plugins/permissions/PluginContentActionHost";
 import { FlashcardCreationHost } from "@/features/flashcards/FlashcardCreationHost";
@@ -303,6 +304,7 @@ function ShellLayout({ startedAt }: { startedAt: number }) {
       <PluginPermissionPrompt />
       {/* 浏览器伴读：扩展首次连接的授权弹窗、主题上报、打开扩展里保存的卡片 */}
       <BrowserCompanionHost />
+      <PiTerminalHost />
       {/* 插件 context.app.pick 的内容选择弹窗 */}
       <PluginEntityPickerHost />
       {/* 插件 context.app.run 打开的导出、演示与协作界面 */}

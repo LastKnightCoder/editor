@@ -180,6 +180,8 @@
   "contribution.action": "Entity actions",
   "contribution.entity-panel": "Detail panels",
   "contribution.notebook-output": "Notebook outputs",
+  "contribution.agent-extension-provider": "Agent extensions",
+  "contribution.agent-extension-provider.hint": "Provides tools, skills, and prompts to the Agent in chats; new chats load them automatically",
   "access.filesystem": "Files",
   "access.network": "Network",
   "access.process": "External programs",

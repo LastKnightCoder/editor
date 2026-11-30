@@ -1,4 +1,5 @@
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { PiHostToolDefinition } from "../pi-host-tool";
 import type { SubagentSession } from "@/types/subagent";
 import { SUBAGENT_RENDERER_KEY } from "@/types/subagent";
 import type { SubagentService } from "./service";
@@ -31,7 +32,7 @@ export function createSubagentTools(
   service: SubagentService,
   hostId: string,
   child?: SubagentSession
-): ToolDefinition[] {
+): PiHostToolDefinition[] {
   if (child)
     return [
       {

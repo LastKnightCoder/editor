@@ -37,7 +37,7 @@
 | 开发接入   | [数据库变更](./guides/db-change-manual.md)                     |
 | 开发接入   | [Schema 生成与建库](./guides/db-schema-workflow.md)            |
 | 开发接入   | [存量业务迁移](./guides/dev-domain-migration.md)               |
-| 开发接入   | [插件开发与验收](./guides/plugin-development.md)               |
+| 开发接入   | [插件开发、排障与 Pi 扩展验收](./guides/plugin-development.md) |
 | 开发接入   | [桌面插件窗口](./guides/plugin-windows.md)                     |
 | 开发接入   | [跨端 SDK 与模板验证](./guides/plugin-portability-sdk.md)      |
 | 开发接入   | [跨端真实宿主校验](./guides/plugin-portability-hosts.md)       |

@@ -13,6 +13,11 @@ import { PiPermissionScope } from "./pi-permission-scope";
 type ToolHook = NonNullable<AgentSession["agent"]["beforeToolCall"]>;
 type ToolDecision = Awaited<ReturnType<ToolHook>>;
 
+export interface PiToolAuthorizationInput {
+  toolCall: Pick<Parameters<ToolHook>[0]["toolCall"], "id" | "name">;
+  args: unknown;
+}
+
 const BUILTIN_RISKS: Record<string, ToolRisk> = {
   read: "read",
   grep: "read",
@@ -85,7 +90,10 @@ export class PiToolPermissions {
     };
   }
 
-  public readonly authorize: ToolHook = async ({ toolCall, args }, signal) => {
+  public readonly authorize = async (
+    { toolCall, args }: PiToolAuthorizationInput,
+    signal?: AbortSignal
+  ): Promise<ToolDecision> => {
     if (this.disposed || signal?.aborted) return { block: true, reason: "工具执行已中止" };
     const spec = this.options.tools.find(tool => tool.name === toolCall.name);
     const risk = spec ? (spec.risk ?? "execute") : (BUILTIN_RISKS[toolCall.name] ?? "execute");

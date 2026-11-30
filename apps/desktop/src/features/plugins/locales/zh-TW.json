@@ -180,6 +180,8 @@
   "contribution.action": "物件動作",
   "contribution.entity-panel": "詳細資料區塊",
   "contribution.notebook-output": "Notebook 輸出",
+  "contribution.agent-extension-provider": "Agent 擴充功能",
+  "contribution.agent-extension-provider.hint": "為對話裡的 Agent 提供工具、技能與提示詞，新開的對話自動載入",
   "access.filesystem": "檔案",
   "access.network": "網路",
   "access.process": "外部程式",

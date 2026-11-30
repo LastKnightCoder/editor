@@ -3,6 +3,7 @@ import {
   assertBackendName,
   backendJson,
   BACKEND_LIMITS,
+  parseBackendProcessOptions,
   type BackendReply,
   type BackendRequest,
 } from "./backend-protocol";
@@ -46,7 +47,10 @@ export class BackendRuntime {
           const signal = options?.signal
             ? AbortSignal.any([options.signal, this.controller.signal])
             : this.controller.signal;
-          return this.processTools.run(toolId, args, { signal });
+          return this.processTools.run(toolId, args, {
+            ...parseBackendProcessOptions(options ?? {}),
+            signal,
+          });
         },
       },
       pluginId: this.identity.pluginId,

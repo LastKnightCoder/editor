@@ -24,6 +24,7 @@ import type {
   ExtensionAPI,
   InlineExtension,
   ResourceLoader,
+  CreateModelRuntimeOptions,
 } from "@earendil-works/pi-coding-agent";
 import { buildPiProvider, formatUnregisteredModelError } from "./pi-ai-runtime-core";
 import { documentEntriesFromSdk, getSessionTranscript } from "@tau/ai/session";
@@ -118,7 +119,7 @@ export function transcriptOf(
 
 /**
  * 展示 entry 写入器：发送/插话前登记桌面展示形态，pi 把对应的用户消息落盘后紧跟着写一条
- * desktop-display entry。按文本认领（插话送达时机由 pi 决定，不能按调用顺序配对）。
+ * desktop-display entry。输入身份经过原生钩子和队列保留，重复或改写文本也能准确配对。
  *
  * 时序：pi 的 _handleAgentEvent 先通知监听者、**再**同步 appendMessage，所以监听到 user
  * message_end 时用户消息还没写进去——推迟一个微任务再写，展示 entry 才落在用户消息之后。
@@ -127,38 +128,57 @@ export function transcriptOf(
 export function createDisplayEntryWriter(
   session: Pick<AgentSession, "subscribe" | "sessionManager">
 ) {
-  const pending: DesktopDisplayData[] = [];
+  const pending = new Map<string, DesktopDisplayData>();
+  let disposed = false;
   const unsubscribe = session.subscribe(event => {
     if (event.type === "agent_settled") {
-      pending.length = 0;
+      pending.clear();
       return;
     }
     if (event.type !== "message_end" || event.message.role !== "user") return;
-    const text = userModelTextOf((event.message as { content: unknown }).content);
-    const index = pending.findIndex(display => display.modelText === text);
-    if (index < 0) return;
-    const [display] = pending.splice(index, 1);
+    const inputId = userInputIdOf(event.message);
+    if (inputId === undefined) return;
+    const display = pending.get(inputId);
+    if (!display) return;
+    pending.delete(inputId);
+    const modelText = userModelTextOf(event.message.content);
     queueMicrotask(() => {
+      if (disposed) return;
       try {
-        session.sessionManager.appendCustomEntry(DISPLAY_ENTRY_TYPE, display);
+        session.sessionManager.appendCustomEntry(DISPLAY_ENTRY_TYPE, {
+          ...display,
+          inputId,
+          modelText,
+        });
       } catch (error) {
         console.error("[PiSessionHost] 写展示 entry 失败:", error);
       }
     });
   });
   return {
-    expect(display: DesktopDisplayData) {
-      pending.push(display);
+    expect(inputId: string, display: DesktopDisplayData) {
+      if (disposed) throw new Error("会话展示写入器已关闭");
+      if (pending.has(inputId)) throw new Error("输入身份已登记");
+      pending.set(inputId, structuredClone(display));
     },
-    discard(display: DesktopDisplayData) {
-      const index = pending.indexOf(display);
-      if (index >= 0) pending.splice(index, 1);
+    discard(inputId: string) {
+      pending.delete(inputId);
     },
-    dispose: unsubscribe,
+    dispose() {
+      disposed = true;
+      pending.clear();
+      unsubscribe();
+    },
   };
 }
 
-/** 与 pi 出队/展示 entry 认领同一取法：只取 text 块、直接相接 */
+export function userInputIdOf(message: unknown): string | undefined {
+  if (!message || typeof message !== "object" || !("role" in message) || message.role !== "user")
+    return undefined;
+  return "inputId" in message && typeof message.inputId === "string" ? message.inputId : undefined;
+}
+
+/** 模型文本只取 text 块并直接相接，保留历史展示数据的口径。 */
 export const userModelTextOf = (content: unknown): string =>
   typeof content === "string"
     ? content
@@ -185,8 +205,7 @@ type SteerableSession = Pick<AgentSession, "activePromptRunId" | "prompt">;
  *
  * 两处细节是硬约束：
  * - **绑定当前轮**：附件读取和输入钩子期间当前轮可能结束，插话不能进入下一轮。
- * - **expandPromptTemplates: false**：关掉 pi 的斜杠命令/模板/skill 展开，送达文本与提交文本
- *   逐字一致，渲染端才能按文本认领自己的插话（pi 的队列出队也是按文本匹配的）。
+ * - **expandPromptTemplates: false**：保留桌面插话逐字提交的既有语义；展示关联使用 inputId。
  *
  * prompt() 在排队分支里一排完就调 preflightResult 并返回，但这里仍只等 preflight——
  * 免得将来 pi 调整返回时机把 IPC 一起拖住。
@@ -195,7 +214,8 @@ export async function steerHostSession(
   session: SteerableSession,
   text: string,
   images?: ImageContent[],
-  runId = session.activePromptRunId
+  runId = session.activePromptRunId,
+  inputId?: string
 ): Promise<SteerOutcome> {
   if (runId === undefined || runId !== session.activePromptRunId)
     return { ok: false, reason: "not-streaming" };
@@ -205,6 +225,7 @@ export async function steerHostSession(
       streamingBehavior: "steer",
       expandPromptTemplates: false,
       queueForRun: runId,
+      inputId,
       preflightResult: disposition => {
         if (disposition === "queued" || disposition === "handled") resolve({ ok: true });
         else if (disposition === "not-streaming") resolve({ ok: false, reason: "not-streaming" });
@@ -302,14 +323,19 @@ export function detectBashShellPath(): string | undefined {
 /** keyless 占位：pi 把缺失 key 视为未配置直接拒绝请求，无 key 本地网关（Ollama 等）需占位放行 */
 const KEYLESS_PLACEHOLDER = "no-key-required";
 
+export function hostProviderApiKey(setting: Pick<LLMProviderSetting, "apiKey">): string {
+  return setting.apiKey || KEYLESS_PLACEHOLDER;
+}
+
 export async function createHostModelRuntime(
   authPath: string,
-  providers: LLMProviderSetting[]
+  providers: LLMProviderSetting[],
+  options: Omit<CreateModelRuntimeOptions, "authPath"> = {}
 ): Promise<ModelRuntime> {
-  const runtime = await ModelRuntime.create({ authPath, allowModelNetwork: false });
+  const runtime = await ModelRuntime.create({ allowModelNetwork: false, ...options, authPath });
   for (const setting of providers) {
     runtime.registerNativeProvider(await buildPiProvider(setting));
-    await runtime.setRuntimeApiKey(setting.id, setting.apiKey || KEYLESS_PLACEHOLDER);
+    await runtime.setRuntimeApiKey(setting.id, hostProviderApiKey(setting));
   }
   return runtime;
 }

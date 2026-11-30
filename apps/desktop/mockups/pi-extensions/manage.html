@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>Pi 扩展 · 扩展管理</title>
+<link rel="stylesheet" href="pi.css" />
+<link rel="stylesheet" href="ui.css" />
+<link rel="stylesheet" href="manage.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { mount, ic, anno, rail, titlebar } from "./shared.js";
+
+const SCENES = [
+  ["s1", "1 首次使用"],
+  ["s2", "2 安装中/排队"],
+  ["s3", "3 已安装"],
+  ["s4", "4 失败/取消/中断"],
+  ["s5", "5 后台未授权"],
+  ["s6", "6 移除确认"],
+  ["s7", "7 窄窗口/长文本"],
+  ["s8", "8 入口：设置与命令"],
+];
+
+const KIND = { extensions: ["puzzle", "扩展"], skills: ["sparkles", "技能"], prompts: ["message-square-text", "提示词"], themes: ["palette", "主题"] };
+const res = counts => Object.entries(counts).filter(([, n]) => n > 0)
+  .map(([k, n]) => `<span class="res">${ic(KIND[k][0])}${KIND[k][1]} ${n}</span>`).join('<span class="dot-sep"></span>');
+
+const PKGS = {
+  web: { name: "pi-web-access", ver: "0.4.2", src: "npm:pi-web-access", type: "npm", counts: { extensions: 2, skills: 1 }, on: true },
+  review: { name: "code-review-kit", ver: "1.2.0", src: "git:github.com/acme/code-review-kit#v1.2.0", type: "git", counts: { extensions: 1, skills: 3, prompts: 4 }, on: true },
+  local: { name: "my-prompts", ver: "0.0.1", src: "D:\\pi\\my-prompts", type: "local", counts: { prompts: 6, themes: 1 }, on: false },
+  long: { name: "@very-long-organization-name/pi-extension-for-enterprise-knowledge-retrieval-and-summarization", ver: "12.0.0-beta.17", src: "git:gitlab.internal.example.com/platform/agent-tooling/pi-extensions/enterprise-knowledge-retrieval.git#feature/very-long-branch-name", type: "git", counts: { extensions: 12, skills: 8, prompts: 21, themes: 3 }, on: true },
+};
+const TYPE_IC = { npm: "package", git: "git-branch", local: "folder" };
+
+function pkgRow(p, { menu = false, pendingUpdate = false } = {}) {
+  return `<div class="item ${p.on ? "" : "off"}">
+    <span class="av">${ic(TYPE_IC[p.type])}</span>
+    <div class="nm"><b class="ell" title="${p.name}">${p.name}</b><span class="tag num">${p.ver}</span>${p.on ? "" : '<span class="tag">已停用</span>'}${pendingUpdate ? '<span class="tag info">新会话生效</span>' : ""}</div>
+    <div class="acts"><label><span class="sw ${p.on ? "on" : ""}"></span></label><button class="ib ${menu ? "on" : ""}" data-act="menu:${p.name}">${ic("ellipsis")}</button></div>
+    <div class="meta">${res(p.counts)}<span class="dot-sep"></span><span class="src ell" title="${p.src}">${p.src}</span></div>
+    ${menu ? `<div class="popover" style="right:14px;top:44px;width:200px">
+      <button class="menu-i">${ic("refresh-cw")}从原来源重新安装</button>
+      <button class="menu-i">${ic("copy")}复制来源</button>
+      <div class="menu-sep"></div>
+      <button class="menu-i danger" data-act="confirm:${p.name}">${ic("trash-2")}移除…</button></div>` : ""}
+  </div>`;
+}
+
+function addBox({ value = "", focus = false, err = "", disabled = false } = {}) {
+  return `<div class="add">
+    <div class="row">
+      <div class="input ${focus ? "focus" : ""}">${ic("link", "muted")}${value ? `<span class="val mono">${value}</span>` : '<span class="ph">npm 包名、Git 地址或本机文件夹</span>'}</div>
+      <button class="btn">${ic("folder-open")}选择文件夹</button>
+      <button class="btn primary" ${disabled ? "disabled" : ""}>${ic("download")}安装</button>
+    </div>
+    ${err ? `<div class="err">${ic("circle-alert")}${err}</div>` : `<div class="hint"><span><code>npm:pi-web-access</code></span><span><code>git:github.com/用户/仓库#v1.0</code></span><span><code>D:\\pi\\my-ext</code></span></div>`}
+  </div>`;
+}
+
+const header = (extra = "") => `<div class="pg-hd"><div class="t"><h1>Pi 扩展</h1><p>为对话里的 Agent 安装扩展、技能、提示词和主题。修改只对之后新开的对话生效，进行中的对话不受影响。</p></div>${extra}</div>`;
+const listSec = (rows, n) => `<div class="sec"><div class="sec-hd">已安装 <span class="tag num">${n}</span><span class="sp"></span></div><div class="list">${rows}</div></div>`;
+const foot = `<div class="foot">${ic("info")}<span>安装与更新在后台进行，离开此页不会中断。安装结果保存在本机，资源选择随资料库同步。</span></div>`;
+
+function job(kind, { title, l2, log } = {}) {
+  const cfg = {
+    running: ["loader", "spin", "正在安装", "", '<button class="btn sm ghost">取消</button>'],
+    canceling: ["loader", "spin", "正在取消", "warn", '<button class="btn sm ghost" disabled>取消中…</button>'],
+    queued: ["clock", "", "排队中", "", '<button class="btn sm ghost">取消</button>'],
+    failed: ["circle-x", "", "安装失败", "danger", '<button class="btn sm ghost">查看详情</button><button class="btn sm">重试</button><button class="ib" title="移除此记录">' + ic("x") + "</button>"],
+    canceled: ["ban", "", "已取消", "", '<button class="btn sm">重新安装</button><button class="ib" title="移除此记录">' + ic("x") + "</button>"],
+    interrupted: ["circle-pause", "", "已中断", "warn", '<button class="btn sm">重试</button><button class="ib" title="移除此记录">' + ic("x") + "</button>"],
+  }[kind];
+  const cls = kind === "canceling" || kind === "queued" ? "running" : kind;
+  return `<div class="job ${cls}"><span class="av">${ic(cfg[0], cfg[1])}</span>
+    <div class="l1"><b class="ell mono" style="font-weight:500">${title}</b><span class="tag ${cfg[3]}">${cfg[2]}</span></div>
+    <div class="acts" style="display:flex;gap:6px;align-items:center">${cfg[4]}</div>
+    <div class="l2 ${kind === "failed" ? "err" : ""}">${l2}</div>
+    ${kind === "running" ? '<div class="bar"></div>' : ""}${log ? `<div class="log">${log}</div>` : ""}</div>`;
+}
+const jobSec = (rows, label = "安装任务") => `<div class="sec"><div class="sec-hd">${label}</div><div class="list">${rows}</div></div>`;
+
+const shell = (body, { narrow = false, crumb = "Pi 扩展", overlay = "", railOn = "plugin" } = {}) =>
+  `<div class="win ${narrow ? "narrow" : ""}">${titlebar(crumb)}${rail(railOn)}<div class="main"><div class="pg"><div class="pg-in">${body}</div></div>${overlay}</div></div>`;
+
+const R = {
+  s1: ui => ({
+    html: shell(header() + `<div class="sec">${addBox({ focus: true })}</div>
+      <div class="sec"><div class="empty"><div class="ic">${ic("blocks")}</div><h3>还没有安装 Pi 扩展</h3>
+      <p>Pi 扩展是给 Agent 用的能力包，一个包里可以带扩展、技能、提示词和主题。从 npm、Git 或本机文件夹添加，安装好的包会出现在这里。</p>
+      <div class="kinds">${Object.values(KIND).map(([i, t]) => `<span class="tag">${ic(i)}${t}</span>`).join("")}</div></div></div>` + foot)
+      + anno("输入框获得焦点；来源类型由前缀自动识别，不另设下拉", "left:330px;top:250px")
+      + anno("本机文件夹走 app.run 的文件夹选择，无需手打路径（需新增宿主动作，见总览）", "left:820px;top:200px"),
+    note: `<h3>首次使用</h3><p>空态即引导：一句话讲清"这是给 Agent 用的能力包"、四类资源、三种来源。不放教程长文，不承诺市场。</p><ul><li>示例来源点击即填入输入框</li><li>输入不合法时（无法识别前缀、文件夹不存在）在框下方给出一行错误，按钮不禁用</li></ul>`,
+  }),
+  s2: () => ({
+    html: shell(header() + `<div class="sec">${addBox({ value: "npm:pi-search-tools" })}</div>`
+      + jobSec(job("running", { title: "git:github.com/acme/code-review-kit#v1.2.0", l2: "已运行 1 分 12 秒 · 正在安装依赖" })
+        + job("queued", { title: "npm:pi-search-tools", l2: "等前一个安装完成后开始" }))
+      + listSec(pkgRow(PKGS.web), 1) + foot)
+      + anno("任务区：来自后台 jobs 列表，离页再回来仍是真实状态", "left:560px;top:318px")
+      + anno("无百分比：不确定进度条 + 已用时 + 当前阶段（阶段为可选新字段）", "left:600px;top:400px"),
+    note: `<h3>安装中与排队</h3><ul><li>后台串行安装，排队项明确写出"等前一个完成"</li><li>输入框保持可用：再提交一个就进队列，不阻塞</li><li>取消：已开始的变为"正在取消"，等外部进程真正退出后才显示"已取消"</li><li>重新安装同一包时，已安装行上加"更新中"标签，旧版本继续可用</li><li>离页再回：页面挂载时读 jobs 列表恢复，而不是只认本地记的一个 install-job</li></ul>`,
+  }),
+  s3: ui => ({
+    html: shell(header() + `<div class="sec">${addBox()}</div>`
+      + listSec(pkgRow(PKGS.web) + pkgRow(PKGS.review, { menu: ui.menu === PKGS.review.name }) + pkgRow(PKGS.local, { pendingUpdate: false }), 3) + foot)
+      + anno("开关 = 启用/停用；只影响之后新开的对话", "left:1010px;top:300px")
+      + anno("资源计数 + 来源（凭据已遮蔽），长了截断，悬停看全文", "left:300px;top:395px")
+      + anno("次要操作收进 ⋯ 菜单；点开看看", "left:1010px;top:380px"),
+    note: `<h3>已安装</h3><p>每行：来源类型图标 · 名称 · 版本 · 停用标签；第二行：四类资源计数 · 来源。</p><ul><li>"重新安装"改名"从原来源重新安装"，说明它会拉取该来源当前内容，成功后新会话用新版本</li><li>切换开关后短暂出现"新会话生效"轻提示（Toast），不弹确认</li><li>不显示 revision、安装目录、installationId</li></ul>`,
+  }),
+  s4: () => ({
+    html: shell(header() + `<div class="sec">${addBox()}</div>`
+      + jobSec(job("failed", { title: "npm:pi-web-acess", l2: "找不到这个 npm 包，请检查包名是否拼写正确" })
+        + job("canceling", { title: "git:github.com/acme/huge-repo", l2: "正在等待下载进程退出…" })
+        + job("canceled", { title: "npm:pi-mermaid", l2: "你取消了这次安装，没有留下任何改动" })
+        + job("interrupted", { title: "D:\\pi\\my-ext", l2: "Tau 在安装过程中退出了，这次安装没有完成" }))
+      + listSec(pkgRow(PKGS.web), 1) + foot)
+      + anno("失败/取消/中断只出现在任务区，绝不进已安装列表", "left:560px;top:300px")
+      + anno("错误先给人话，原始输出收进「查看详情」", "left:640px;top:362px"),
+    note: `<h3>失败、取消、中断</h3><ul><li>失败：一句人话 + 查看详情（展开原始日志，可复制）+ 重试</li><li>取消中：按钮禁用，等外部进程退出才转"已取消"</li><li>中断：应用退出导致，给重试</li><li>×：清掉这条记录（只清记录，不动已安装内容）</li><li>常见错误映射：包不存在、网络、Git 认证、文件夹无 package.json、依赖安装失败；其余回落"安装失败"+ 详情</li></ul>`,
+  }),
+  s5: () => ({
+    html: shell(header() + `<div class="sec"><div class="banner warn">${ic("shield-alert")}<div class="bd"><b>需要允许"Pi 扩展"在本机后台运行</b><div>下载扩展、安装依赖需要访问网络、文件和启动进程。已安装的扩展不受影响，仍可在对话中使用。</div></div><button class="btn sm">去授权</button></div></div>
+      <div class="sec">${addBox({ disabled: true })}</div>` + listSec(pkgRow(PKGS.web) + pkgRow(PKGS.local), 2) + foot)
+      + anno("backend.getState() 为 blocked 时出现；「去授权」直达插件详情的「本机后台」页签", "left:760px;top:170px"),
+    note: `<h3>后台未授权</h3><p>沿用现有后台授权，不新增任何信任层级。</p><ul><li>横幅 + 去授权，跳到插件详情「本机后台」页签（需要宿主提供跳转，见总览数据接线）</li><li>安装按钮禁用；启停、移除仍可用（它们只改资料库里的选择，不需要后台）</li><li>授权完成回到本页，横幅自动消失（订阅后台状态变化）</li></ul>`,
+  }),
+  s6: () => ({
+    html: shell(header() + `<div class="sec">${addBox()}</div>` + listSec(pkgRow(PKGS.web) + pkgRow(PKGS.review) + pkgRow(PKGS.local), 3) + foot,
+      { overlay: `<div class="scrim"><div class="dialog"><h4>移除 code-review-kit？</h4>
+        <p>之后新开的对话将不再加载它带来的：</p><ul><li>扩展 1 个、技能 3 个、提示词 4 个</li></ul>
+        <p>正在进行的对话不受影响，会继续用到结束。想以后再用，可以从原来源重新安装。</p>
+        <div class="ft"><button class="btn">取消</button><button class="btn danger solid">移除</button></div></div></div>
+        <div class="toast" style="display:none"></div>` }),
+    note: `<h3>需要确认的操作</h3><ul><li>移除：ConfirmDialog，写清影响面（资源计数）与"进行中对话不受影响"</li><li>取消安装：不确认（可重试，代价小）</li><li>启用/停用：不确认，Toast 提示"新会话生效"</li><li>重新安装：不确认（失败时旧版本保留）</li><li>移除后 Toast 带"撤销"，5 秒内恢复选择（仅改资料库记录，本地副本还在，所以可撤销）</li></ul>`,
+  }),
+  s7: () => ({
+    html: shell(header() + `<div class="sec">${addBox({ value: "git:gitlab.internal.example.com/platform/agent-tooling/pi-extensions/enterprise-knowledge-retrieval.git#feature/very-long-branch-name" })}</div>`
+      + jobSec(job("running", { title: "git:gitlab.internal.example.com/platform/agent-tooling/pi-extensions/enterprise-knowledge-retrieval.git", l2: "已运行 3 分 40 秒" }))
+      + listSec(pkgRow(PKGS.long) + pkgRow(PKGS.web), 2), { narrow: true })
+      + anno("窄窗口：名称、来源单行截断；操作区固定宽度不换行", "left:330px;top:420px"),
+    note: `<h3>窄窗口与长文本</h3><ul><li>820px 宽仍单列，页边距收窄；输入框与按钮同行，"选择文件夹"在更窄时收为图标按钮</li><li>名称、来源单行省略，title 提示全文；资源计数可换行</li><li>版本号过长时截断到 14 字</li></ul>`,
+  }),
+  s8: ui => ({
+    html: `<div class="win">${titlebar("设置")}${rail("chat")}<div class="main"><div class="set">
+      <div class="set-nav"><div class="grp">通用</div><div>外观</div><div>快捷键</div><div class="grp">AI</div><div>模型</div><div>对话</div><div class="grp">插件</div><div class="on">Pi 扩展</div></div>
+      <div class="set-body"><h2>Pi 扩展</h2><div class="srow"><span class="ib" style="background:var(--accent-soft);color:var(--accent-text)">${ic("blocks")}</span><div class="t"><div>已安装 3 个，其中 2 个启用</div><div>1 个正在安装</div></div><button class="btn">管理扩展 ${ic("arrow-right")}</button></div></div>
+      </div>
+      <div class="palette"><div class="q">${ic("search", "muted")}<span>pi 扩展</span></div>
+        <div class="it on">${ic("blocks")}<span>打开 Pi 扩展</span><span class="k">Pi 扩展</span></div>
+        <div class="it">${ic("download")}<span>安装 Pi 扩展…</span><span class="k">Pi 扩展</span></div></div>
+      </div></div>`
+      + anno("设置分区只留一行摘要 + 跳转，不再嵌一整份管理界面", "left:600px;top:250px")
+      + anno("命令面板：打开页面；「安装…」打开页面并聚焦输入框", "left:700px;top:180px"),
+    note: `<h3>入口归属（推荐）</h3><ul><li><b>页面</b>是唯一的管理界面（插件页面，可从侧栏入口或命令打开）</li><li><b>设置</b>只放摘要行 + 「管理扩展」跳转</li><li><b>命令</b>：打开页面、安装（带参数时预填来源）</li></ul><p>备选见总览"信息架构"。</p>`,
+  }),
+};
+
+mount({ file: "manage.html", title: "Pi 扩展", scenes: SCENES, render: (k, ui) => R[k](ui) });
+</script>
+</body>
+</html>

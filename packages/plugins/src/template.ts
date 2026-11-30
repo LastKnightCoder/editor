@@ -116,23 +116,8 @@ export const DISTRIBUTION_LIMITS = {
   entries: 512,
 } as const;
 
-/** 包文件路径只约束文件系统边界，不约束模板的公开 URL。 */
-export function assertPackagePath(value: unknown): asserts value is string {
-  if (
-    typeof value !== "string" ||
-    !value ||
-    /[\\:%?#]/.test(value) ||
-    [...value].some(char => char.charCodeAt(0) < 0x20) ||
-    value.split("/").some(part => !part || part === "." || part === "..")
-  )
-    throw new Error("插件资源路径无效");
-}
-
-export function assertPublishPath(value: unknown): asserts value is string {
-  assertPackagePath(value);
-  if (value.split("/").some(part => part.toLowerCase() === ".git"))
-    throw new Error("发布文件不能覆盖 Git 元数据");
-}
+import { assertPackagePath, assertPublishPath } from "./package-paths.ts";
+export { assertPackagePath, assertPublishPath } from "./package-paths.ts";
 
 const SITE_FIELD_TYPES = new Set(["text", "textarea", "url", "select", "switch"]);
 
@@ -319,7 +304,7 @@ export function validateSkillPackageManifest(value: unknown): SkillPackageManife
     throw new Error("Skill 包格式、API 版本或平台不兼容");
   const codeFields =
     item.platform === "portable"
-      ? ["main", "format", "profile", "styles", "backend", "template"]
+      ? ["main", "format", "profile", "styles", "backend", "agent", "template"]
       : ["main", "template"];
   if (codeFields.some(field => Object.hasOwn(item, field)))
     throw new Error("独立 Skill 包不能包含代码入口或模板字段");

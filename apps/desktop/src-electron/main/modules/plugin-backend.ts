@@ -25,6 +25,7 @@ import { getPluginPackageLoader } from "../services/plugin-package-loader";
 import { getPluginPermissionStore } from "./plugin-permissions";
 import { PluginBackendManager, type BackendDescriptor } from "../services/plugin-backend/manager";
 import { runBackendTool } from "../services/plugin-backend/tools";
+import { backendEnvironment } from "../services/plugin-backend/environment";
 import { terminateBackendChild } from "../services/plugin-backend/terminate";
 import { discoverPlugins } from "../services/plugin-discovery";
 import {
@@ -101,29 +102,34 @@ export const pluginBackends = new PluginBackendManager({
     retryTimers.set(descriptor.key, timer);
   },
   spawn(descriptor) {
-    const env: Record<string, string> = {};
-    for (const key of [
-      "PATH",
-      "HOME",
-      "USERPROFILE",
-      "SystemRoot",
-      "WINDIR",
-      "TEMP",
-      "TMP",
-      "TMPDIR",
-      "LANG",
-      "LC_ALL",
-    ]) {
-      const value = process.env[key];
-      if (value !== undefined) env[key] = value;
-    }
-    return utilityProcess.fork(path.join(__dirname, "plugin-backend-worker.js"), [], {
+    const env = backendEnvironment();
+    const child = utilityProcess.fork(path.join(__dirname, "plugin-backend-worker.js"), [], {
       cwd: descriptor.cwd,
       env,
       execArgv: [],
-      stdio: "ignore",
+      stdio: "pipe",
       serviceName: `Tau Plugin ${descriptor.manifest.id}`,
     });
+    const fields = {
+      pluginId: descriptor.manifest.id,
+      revision: descriptor.digest,
+      workspaceId: descriptor.workspaceId,
+    };
+    child.stdout?.on("data", (data: Buffer) =>
+      console.info(
+        "[plugin-backend:stdout]",
+        { ...fields, pid: child.pid },
+        data.toString().trimEnd()
+      )
+    );
+    child.stderr?.on("data", (data: Buffer) =>
+      console.warn(
+        "[plugin-backend:stderr]",
+        { ...fields, pid: child.pid },
+        data.toString().trimEnd()
+      )
+    );
+    return child;
   },
   authorized: backendAllowed,
 });
@@ -614,9 +620,15 @@ export default {
         }
       }
     );
-    ipcMain.handle("plugin-backend:state", (event, token: string) =>
-      pluginBackends.state(ownedSession(event, token).descriptor.key)
-    );
+    ipcMain.handle("plugin-backend:state", (event, token: string) => {
+      const { descriptor } = ownedSession(event, token);
+      // 按需后台未运行时，未授权与普通停止要区分开，插件据此引导用户授权。
+      return getPluginPermissionStore()
+        .backendGranted(descriptor.manifest.id, scopeOf(descriptor), descriptor.digest)
+        .then(granted =>
+          granted ? pluginBackends.state(descriptor.key) : { state: "blocked" as const }
+        );
+    });
     ipcMain.handle("plugin-backend:disconnect", (event, token: string) => {
       ownedSession(event, token);
       closeSession(token);

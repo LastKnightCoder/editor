@@ -7,6 +7,59 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { must } from "../../test-support";
 
+it("生产精简环境仍能按系统 PATH 启动 Node 并保留实际程序输出", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "tau-tool-path-"));
+  try {
+    const bundle = path.join(directory, "tools.cjs");
+    await build({
+      entryPoints: [path.resolve(import.meta.dirname, "../plugin-backend/tools.ts")],
+      outfile: bundle,
+      bundle: true,
+      platform: "node",
+      format: "cjs",
+    });
+    const { createRequire } = await import("node:module");
+    const { runBackendTool } = createRequire(import.meta.url)(
+      bundle
+    ) as typeof import("../plugin-backend/tools");
+    // Empty Git configuration values must survive the Windows Job launcher.
+    const result = await runBackendTool(
+      {
+        cwd: directory,
+        manifest: {
+          backend: {
+            entry: "backend.js",
+            runtime: "node",
+            apiVersion: 1,
+            scope: "application",
+            activation: "on-demand",
+            lifetime: "persistent",
+            reason: "Verify the normal external process environment",
+            systemAccess: ["process"],
+            tools: [{ id: "node", command: "node" }],
+          },
+        },
+      },
+      "node",
+      [
+        "-e",
+        "process.stdout.write(JSON.stringify({ received: process.argv[1], empty: process.env.TAU_EMPTY_VALUE, unicode: process.env.TAU_UNICODE_VALUE }))",
+        "original-input",
+      ],
+      new AbortController().signal,
+      { env: { TAU_EMPTY_VALUE: "", TAU_UNICODE_VALUE: "中文 value" } }
+    );
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      received: "original-input",
+      empty: "",
+      unicode: "中文 value",
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+}, 25000);
+
 it.each(["batch", "stdio"])(
   "宿主突然退出后，%s 工具与孙进程均被监督器回收",
   async mode => {
@@ -78,7 +131,7 @@ it.each(["batch", "stdio"])(
           /* 已回收。 */
         }
       }
-      await rm(directory, { recursive: true, force: true });
+      await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   },
   25_000

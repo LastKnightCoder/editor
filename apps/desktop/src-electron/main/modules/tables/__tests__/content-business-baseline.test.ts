@@ -357,7 +357,7 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     }
   });
 
-  it.each(["项目条目", "插件文章", "Agent 文章"] as const)(
+  it.each(["项目条目", "桌面文章", "插件文章", "Agent 文章"] as const)(
     "%s改名在主库提交后才写活跃正文标题",
     async kind => {
       const isProject = kind === "项目条目";
@@ -390,7 +390,7 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
         entity: "article",
         id: article.id,
       } as const;
-      const rename = () =>
+      const rename = async () =>
         isProject
           ? executeDatabaseCommand(
               db,
@@ -399,26 +399,34 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
               { ...item, title: "新标题" },
               ctx
             )
-          : kind === "Agent 文章"
+          : kind === "桌面文章"
             ? executeDatabaseCommand(
                 db,
-                ArticleTable.getListenEvents()["articles:patch-scoped"],
+                ArticleTable.getListenEvents()["update-article"],
                 db,
-                { databaseName: db.name, id: article.id, patch: { title: "新标题" } },
+                { ...article, title: "新标题" },
                 ctx
               )
-            : executeDatabaseCommand(
-                db,
-                PluginDataTable.getListenEvents()["plugin-data:update"],
-                db,
-                {
-                  ...params,
-                  expectedRevision: requireFixture(PluginDataTable.get(db, params), "文章")
-                    .revision,
-                  patch: { title: "新标题" },
-                },
-                ctx
-              );
+            : kind === "Agent 文章"
+              ? executeDatabaseCommand(
+                  db,
+                  ArticleTable.getListenEvents()["articles:patch-scoped"],
+                  db,
+                  { databaseName: db.name, id: article.id, patch: { title: "新标题" } },
+                  ctx
+                )
+              : executeDatabaseCommand(
+                  db,
+                  PluginDataTable.getListenEvents()["plugin-data:update"],
+                  db,
+                  {
+                    ...params,
+                    expectedRevision: requireFixture(PluginDataTable.get(db, params), "文章")
+                      .revision,
+                    patch: { title: "新标题" },
+                  },
+                  ctx
+                );
       try {
         db.exec(`CREATE TEMP TRIGGER reject_title_operation BEFORE INSERT ON operation
         WHEN NEW.operation_content_type = '${isProject ? "project-item" : "article"}'
@@ -437,6 +445,63 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
           expect(ArticleTable.getArticleById(db, article.id).title).toBe("新标题");
           expect(ProjectTable.getProjectItem(db, item.id)?.title).toBe("新标题");
         }
+      } finally {
+        unregisterContentSession(session);
+        doc.destroy();
+      }
+    }
+  );
+
+  it.each(["", "默认文章标题"])(
+    "新建文章从“%s”改名并添加标签后，正文投影和重读保留新标题",
+    async initialTitle => {
+      // 用户反馈：标题只写进文章行，正文会话投影会在后续编辑时把旧标题写回来。
+      const article = ArticleTable.createArticle(db, {
+        title: initialTitle,
+        content: content as Descendant[],
+        contracts,
+        count: 0,
+        author: "",
+        tags: [],
+        links: [],
+        bannerBg: "",
+        isTop: false,
+        isDelete: false,
+      });
+      const body = requireFixture(ContentTable.getContentById(db, article.contentId), "文章正文");
+      const doc = new Doc();
+      const title = doc.getText("title");
+      title.insert(0, initialTitle);
+      const session = {
+        info: {
+          id: "article-title-and-tags",
+          mode: "local",
+          source: { contentCreatedAt: body.createTime },
+        },
+        doc,
+      } as unknown as RuntimeSession;
+      registerContentSession(db, article.contentId, session);
+      try {
+        const renamed = await executeDatabaseCommand(
+          db,
+          ArticleTable.getListenEvents()["update-article"],
+          db,
+          { ...article, title: "输入的新标题" }
+        );
+        const tagged = await executeDatabaseCommand(
+          db,
+          ArticleTable.getListenEvents()["update-article"],
+          db,
+          { ...article, title: "输入的新标题", tags: ["新标签"] }
+        );
+        projectContentTitle(db, article.contentId, title.toString());
+        expect(renamed.title).toBe("输入的新标题");
+        expect(tagged).toMatchObject({ title: "输入的新标题", tags: ["新标签"] });
+        expect(title.toString()).toBe("输入的新标题");
+        expect(ArticleTable.getArticleById(db, article.id)).toMatchObject({
+          title: "输入的新标题",
+          tags: ["新标签"],
+        });
       } finally {
         unregisterContentSession(session);
         doc.destroy();

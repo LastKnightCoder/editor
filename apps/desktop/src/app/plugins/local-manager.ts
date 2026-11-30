@@ -112,6 +112,22 @@ export class LocalPluginManager {
     return this.run(() => this.reload());
   }
 
+  async agentSessionReady(): Promise<void> {
+    await this.pending;
+    this.assertOpen();
+    for (const [id, artifact] of this.records) {
+      if (
+        "agent" in artifact.manifest &&
+        artifact.manifest.agent &&
+        this.enabled(id) &&
+        this.host.getState(id) !== "active"
+      )
+        throw new Error(
+          `Agent 扩展插件未能启用：${artifact.manifest.name}；${this.error(id) ?? "请重新启用插件"}`
+        );
+    }
+  }
+
   /** 停用后移除包；私有数据只在 purgeData 时删除，重新安装可恢复原数据。 */
   uninstall(id: string, purgeData: boolean) {
     return this.run(async () => {

@@ -25,6 +25,7 @@
   "chat.questionTitle": "AI is waiting for your answer",
   "chat.subagentQuestionTitle": "\"{{agent}}\" asked a question",
   "chat.questionFallback": "Return to the conversation to reply",
+  "chat.nativeTitle": "A Pi extension is waiting for you",
   "chat.replyReadyTitle": "Reply ready",
   "chat.replyFailedTitle": "Chat request failed",
   "chat.subagentFailedTitle": "Subtask \"{{agent}}\" failed",

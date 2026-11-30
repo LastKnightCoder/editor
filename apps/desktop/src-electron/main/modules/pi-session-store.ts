@@ -36,7 +36,7 @@ export function readTranscript(file: string | undefined, sessionDir: string): Ch
 
 /** 压缩后的估算只取压缩当时的分支投影，与 pi 的 compaction_end 口径一致。 */
 export function chatTranscriptOf(
-  manager: SessionManager
+  manager: Pick<SessionManager, "getBranch" | "getEntries">
 ): Pick<ChatMessage, "messages" | "compaction"> {
   const messages = piEntriesToDesktopMessages(transcriptOf(manager));
   const branch = manager.getBranch();

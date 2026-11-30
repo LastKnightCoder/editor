@@ -1,6 +1,7 @@
 import path from "node:path";
 import { WINDOWS_JOB_SCRIPT } from "./windows-job";
 import { POSIX_TOOL_GUARDIAN } from "./posix-tool-guardian";
+import { backendEnvironment } from "./environment";
 import type { BackendDescriptor } from "./manager";
 
 export interface PluginStdioConfig {
@@ -53,31 +54,13 @@ export function pluginMcpParameters(descriptor: BackendDescriptor, transport: Pl
     parentId: process.pid,
   });
   if (Buffer.byteLength(config) > 24000) throw new Error("插件 stdio MCP 配置过大");
-  const env: Record<string, string> = {};
-  for (const key of [
-    "PATH",
-    "HOME",
-    "USERPROFILE",
-    "SystemRoot",
-    "WINDIR",
-    "TEMP",
-    "TMP",
-    "TMPDIR",
-    "LANG",
-    "LC_ALL",
-  ]) {
-    const value = process.env[key];
-    if (value !== undefined) env[key] = value;
-  }
+  const env = backendEnvironment();
   env.TAU_PLUGIN_TOOL_CONFIG = config;
   const windows = process.platform === "win32";
   if (!windows) env.ELECTRON_RUN_AS_NODE = "1";
   return {
     command: windows
-      ? path.join(
-          process.env.SystemRoot || "C:\\Windows",
-          "System32/WindowsPowerShell/v1.0/powershell.exe"
-        )
+      ? path.join(env.SYSTEMROOT || "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe")
       : process.execPath,
     args: windows
       ? [

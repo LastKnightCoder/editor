@@ -12,6 +12,22 @@ export { usePluginEnvironment } from "./environment";
 export type { PluginEnvironment } from "./environment";
 export type { PluginNavigation, PluginNavigationEntry } from "./navigation";
 export type { PluginBackendClient, BackendStatus, BackendState } from "./backend";
+export type { AgentPluginManifest } from "./agent-manifest";
+export type {
+  PluginAgentExtensions,
+  AgentExtensionProvider,
+  AgentProviderContext,
+  PreparedAgentExtension,
+  AgentPluginServiceDefinition,
+  AgentPluginServiceHandle,
+  AgentPluginServiceRef,
+  AgentSessionControl,
+  AgentControlContext,
+  AgentSubmission,
+  AgentSubmissionInput,
+  AgentSubmissionUpdate,
+  AgentCancellation,
+} from "./agent";
 export type * from "./upload";
 export type * from "./tts";
 export type * from "./images";
@@ -158,6 +174,8 @@ export type {
   PluginEntityRef,
   PluginEntityDescription,
   PluginPickOptions,
+  PluginLocalPathOptions,
+  PluginLocalPathFilter,
   PluginPickedEntity,
 } from "./app";
 export { PLUGIN_EVENT_TYPES } from "./events";

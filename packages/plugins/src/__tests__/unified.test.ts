@@ -11,6 +11,33 @@ import {
 } from "../unified";
 import { evaluateCenterCompatibility, resolveCenterRelease } from "../center";
 import { centerHost, centerRelease } from "../../../../tests/fixtures/plugins/center";
+import { readAgentPluginManifest } from "../agent-manifest";
+import { assertPiVersionCompatibility } from "../agent-engines";
+
+it("Pi 精确版本不放行其他补丁，范围与不连续支持按作者声明判断", () => {
+  expect(() => assertPiVersionCompatibility("1.5.2", "1.5.2")).not.toThrow();
+  expect(() => assertPiVersionCompatibility("1.5.2", "1.5.3")).toThrow();
+  expect(() => assertPiVersionCompatibility(">=1.5.2 <1.6.0", "1.5.9")).not.toThrow();
+  expect(() => assertPiVersionCompatibility(">=1.5.2 <1.6.0", "1.6.0")).toThrow();
+  expect(() => assertPiVersionCompatibility("1.5.2 || 1.7.0", "1.7.0")).not.toThrow();
+  expect(() => assertPiVersionCompatibility("1.5.2 || 1.7.0", "1.6.0")).toThrow();
+  expect(() => assertPiVersionCompatibility(">=1.5.2 <2.0.0", "1.7.0-beta.1")).toThrow();
+  expect(() => assertPiVersionCompatibility(undefined, "1.5.2")).toThrow();
+  expect(() => assertPiVersionCompatibility("1.5.2", undefined)).toThrow();
+});
+
+it("Pi 引擎约束随 Agent 清单往返保留，非法范围不能静默忽略", () => {
+  const value = {
+    apiVersion: 1,
+    runtime: "node",
+    modules: ["runtime.mjs"],
+    engines: { pi: "1.5.2 || 1.7.0" },
+  };
+  const parsed = readAgentPluginManifest(value);
+  expect(readAgentPluginManifest(JSON.parse(JSON.stringify(parsed)))).toEqual(value);
+  for (const engines of [{ pi: "" }, { pi: "latest" }, { pi: 1 }, {}])
+    expect(() => readAgentPluginManifest({ ...value, engines })).toThrow();
+});
 
 const backend = {
   entry: "backend.js",
@@ -36,6 +63,36 @@ const base = {
   targets: { desktop: { minAppVersion: "0.66.3" } },
   integrity: { "main.js": "a".repeat(64) },
 };
+
+it("Agent 运行模块按独立运行配置携带代码与任意已声明资源，旧运行配置拒绝误装", () => {
+  const value = {
+    ...base,
+    profile: "agent-v1",
+    agent: {
+      apiVersion: 1,
+      runtime: "node",
+      modules: ["agent/runtime.mjs"],
+      assets: ["agent/options.json", "agent/engine.wasm", "agent/@scope/说明 options.json"],
+    },
+    integrity: {
+      ...base.integrity,
+      "agent/runtime.mjs": "b".repeat(64),
+      "agent/options.json": "c".repeat(64),
+      "agent/engine.wasm": "d".repeat(64),
+      "agent/@scope/说明 options.json": "e".repeat(64),
+    },
+  };
+  const parsed = validateUnifiedPackageManifest(value);
+  expect(validateUnifiedPackageManifest(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+  for (const override of [
+    { profile: "web-v1" },
+    { profile: "desktop-v1", backend },
+    { targets: { ios: { minAppVersion: "0.5.1" } } },
+    { agent: { ...value.agent, modules: ["../runtime.mjs"] } },
+    { agent: { ...value.agent, assets: [...value.agent.assets, "missing.bin"] } },
+  ])
+    expect(() => validateUnifiedPackageManifest({ ...value, ...override })).toThrow();
+});
 
 it("同一格式承载桌面 Web 与后台插件，平台不由格式号推断", () => {
   const web = validateDistributionManifest(base);

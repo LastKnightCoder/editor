@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import AdmZip from "adm-zip";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { pluginWindowPackageKey } from "../../../../shared/plugin-window-values";
 import type { LocalPluginScan } from "@/types/plugin-local";
 import type { DesktopPluginPackage } from "../../../../shared/plugin-package";
@@ -56,6 +56,16 @@ vi.mock("../../services/plugin-center", () => ({
 vi.mock("../../utils/PathUtil", () => ({
   default: { getAppDir: () => path.join(mock.root, ".editor") },
 }));
+// 冷模块图转换先在独立目录完成，避免超时的旧前置继续写入下一用例的目录。
+beforeAll(async () => {
+  const preparation = await mkdtemp(path.join(tmpdir(), "tau-local-module-prepare-"));
+  mock.root = preparation;
+  try {
+    await import("../plugin-local");
+  } finally {
+    await rm(preparation, { recursive: true, force: true });
+  }
+}, 30000);
 beforeEach(async () => {
   vi.resetModules();
   mock.packaged = true;

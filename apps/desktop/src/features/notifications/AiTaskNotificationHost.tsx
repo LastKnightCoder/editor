@@ -27,6 +27,7 @@ import { openEntity } from "@/services/open-content";
 import { openPage } from "@/services/page-navigation";
 import { piChatRuntime } from "@/services/piChatRuntime";
 import { usePiInteractionStore } from "@/services/piInteractions";
+import { expandPiTerminal, usePiTerminal } from "@/features/chat/components/PiTerminalHost";
 import { webClipTaskRunner } from "@/services/webClipTaskRunner";
 import type { SubagentView } from "@/types/subagent";
 import { aiNotifyText } from "@/services/notifications/ai.i18n";
@@ -292,6 +293,46 @@ export function AiTaskNotificationHost() {
       if (syncInteractions()) scheduleSubagentRefresh();
     };
     const offInteractions = usePiInteractionStore.subscribe(syncPendingInteractions);
+
+    /* ── 2b. 扩展的原生交互（选择、确认、输入）：不在该对话时提示回去作答 ── */
+    const nativeNotices = new Map<string, string>();
+    const syncNativePrompts = () => {
+      const { pending } = usePiTerminal.getState();
+      for (const sessionId of Object.keys(pending)) {
+        if (nativeNotices.has(sessionId)) continue;
+        const chatMeta = piChatRuntime.findBySessionId(sessionId);
+        if (!chatMeta) continue;
+        const sent = notifyAiTask({
+          id: `pi-native-ui:${sessionId}`,
+          title: aiNotifyText("chat.nativeTitle"),
+          body: chatMeta.title || aiNotifyText("chat.untitled"),
+          source: aiNotifyText("source.chat"),
+          icon: "messageSquare",
+          tone: "neutral",
+          sticky: true,
+          databaseName: chatMeta.databaseName ?? dbName,
+          isOnSurface: () => isChatAttended(chatMeta.conversationKey),
+          actions: [
+            {
+              label: aiNotifyText("action.review"),
+              primary: true,
+              reveal: true,
+              onClick: () => {
+                expandPiTerminal(sessionId);
+                return openChatTarget(chatMeta.chatScope || "main-chat", chatMeta.chatId);
+              },
+            },
+          ],
+        });
+        if (sent) nativeNotices.set(sessionId, sent);
+      }
+      for (const [sessionId, noticeId] of [...nativeNotices]) {
+        if (pending[sessionId]) continue;
+        nativeNotices.delete(sessionId);
+        dismissAiNotice(noticeId);
+      }
+    };
+    const offNativePrompts = usePiTerminal.subscribe(syncNativePrompts);
     const offChatState = piChatRuntime.subscribe(syncPendingInteractions);
     const offSubagents = onSubagentsChanged(scheduleSubagentRefresh);
     void refreshSubagents();
@@ -557,6 +598,7 @@ export function AiTaskNotificationHost() {
       disposed = true;
       offChatOutcome();
       offInteractions();
+      offNativePrompts();
       offChatState();
       offSubagents();
       if (subagentRefreshTimer) clearTimeout(subagentRefreshTimer);

@@ -18,6 +18,14 @@ import type {
   SubagentSessionOptions,
 } from "../pi-session-host";
 import { must } from "../../test-support";
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { localSessionControl } from "./pi-session-control.helper";
+
+type NativeHostedSession = HostedSession & {
+  session: AgentSession;
+  unsubscribe(): void;
+  displayWriter: ReturnType<typeof createDisplayEntryWriter>;
+};
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -28,7 +36,7 @@ async function setup() {
   const dir = mkdtempSync(join(tmpdir(), "pi-subagent-host-"));
   const faux = fauxProvider({});
   const modelRuntime = await createFauxModelRuntime(join(dir, "auth.json"), faux);
-  const sessions = new Map<string, HostedSession>();
+  const sessions = new Map<string, NativeHostedSession>();
   const client: PiSessionClient = {
     isDestroyed: () => false,
     send: vi.fn(),
@@ -95,8 +103,10 @@ async function setup() {
       retry: { maxRetries: 0 },
     });
     interactions.install(session);
-    const hosted: HostedSession = {
+    const displayWriter = createDisplayEntryWriter(session);
+    const hosted: NativeHostedSession = {
       session,
+      control: localSessionControl(session, displayWriter),
       sender: client,
       interactions,
       toolSpecs: [],
@@ -108,14 +118,23 @@ async function setup() {
       modelRef: request.modelRef,
       requestedCwd: dir,
       childAgent: child?.agent,
+      inheritedToolSetId: child?.inheritedTools?.toolSetId,
       systemPromptRef: { current: "按照任务执行", memory: "", memoryDatabase: undefined },
       unsubscribe: session.subscribe(event => runtime.onEvent(request.sessionId, event)),
       bridge: new PiToolCallBridge(client, request.sessionId),
       detachSender: () => {},
       memoryDatabase: undefined,
       bridgedToolNames: new Set(),
-      displayWriter: createDisplayEntryWriter(session),
+      displayWriter,
       lastActive: Date.now(),
+    };
+    const before = session.agent.beforeToolCall;
+    session.agent.beforeToolCall = async (context, signal) => {
+      const first = await hosted.authorize?.(context, signal);
+      if (first?.block) return first;
+      const decision = await before?.(context, signal);
+      if (decision?.block) return decision;
+      return (await hosted.authorize?.(context, signal)) ?? decision;
     };
     sessions.set(request.sessionId, hosted);
     return { ok: true };
@@ -154,6 +173,54 @@ async function setup() {
 }
 
 describe("子 Agent 真实 pi 会话接线", () => {
+  it("父执行器快照变化但定义不变时，后续子任务重建原生宿主", async () => {
+    const { runtime, faux, sessions, client } = await setup();
+    const parent = must(sessions.get("root"), "parent");
+    parent.toolSetId = "first-parent-snapshot";
+    parent.toolBindingContext = {
+      runtimeId: "root",
+      generation: "parent-process",
+      workspaceId: "data",
+      sessionId: parent.session.sessionId,
+      epoch: "open",
+      requestId: "parent-source",
+    };
+    faux.setResponses([
+      fauxAssistantMessage([fauxText("first result")]),
+      fauxAssistantMessage([fauxText("second result")]),
+    ]);
+    const first = runtime.service.submit("root", "first-snapshot-run", {
+      title: "快照任务",
+      message: "first",
+      mode: "sync",
+    });
+    expect(await runtime.service.wait(first, "first-snapshot-run")).toMatchObject({
+      outcome: { status: "completed", result: "first result" },
+    });
+    runtime.service.toolResult(first.origin.parentKey, "first-snapshot-run", true);
+    const firstHost = runtime
+      .snapshot(client)
+      .agents.find(item => item.agent.agentId === first.agentId)?.hostId;
+    expect(firstHost && sessions.get(firstHost)?.inheritedToolSetId).toBe("first-parent-snapshot");
+    parent.toolSetId = "second-parent-snapshot";
+    const second = runtime.service.submit("root", "second-snapshot-run", {
+      agentId: first.agentId,
+      message: "second",
+      mode: "sync",
+    });
+    expect(await runtime.service.wait(second, "second-snapshot-run")).toMatchObject({
+      outcome: { status: "completed", result: "second result" },
+    });
+    runtime.service.toolResult(second.origin.parentKey, "second-snapshot-run", true);
+    const secondHost = runtime
+      .snapshot(client)
+      .agents.find(item => item.agent.agentId === first.agentId)?.hostId;
+    expect(secondHost).not.toBe(firstHost);
+    expect(firstHost && sessions.has(firstHost)).toBe(false);
+    expect(secondHost && sessions.get(secondHost)?.inheritedToolSetId).toBe(
+      "second-parent-snapshot"
+    );
+  });
   it("子宿主仍在创建时停止父任务，迟到创建不会开始推理或泄漏宿主", async () => {
     const { runtime, faux, client, sessions, access } = await setup();
     let release!: () => void;
@@ -181,13 +248,57 @@ describe("子 Agent 真实 pi 会话接线", () => {
     expect(faux.state.callCount).toBe(0);
     create.mockRestore();
   });
-  it("必要工具桥继承失败后回收半成品宿主，父再次发送时重新继承", async () => {
-    const { runtime, faux, client } = await setup();
+  it("子容器创建等待期间父快照更换，不让旧子任务开始推理", async () => {
+    const { runtime, faux, sessions, access, client } = await setup();
+    const parent = must(sessions.get("root"), "parent");
+    parent.toolSetId = "captured-before-await";
+    parent.toolBindingContext = {
+      runtimeId: "root",
+      generation: "parent-process",
+      workspaceId: "data",
+      sessionId: parent.session.sessionId,
+      epoch: "open",
+      requestId: "parent-source",
+    };
+    const entered = Promise.withResolvers<SubagentSessionOptions | undefined>();
+    const finish = Promise.withResolvers<void>();
+    const create = access.create;
+    vi.spyOn(access, "create").mockImplementation(async (...args) => {
+      entered.resolve(args[2]);
+      await finish.promise;
+      return create(...args);
+    });
+    const run = runtime.service.submit("root", "changed-parent-during-create", {
+      title: "等待创建",
+      message: "must not run",
+      mode: "sync",
+    });
+    const captured = await entered.promise;
+    try {
+      parent.toolSetId = "new-parent-source";
+      finish.resolve();
+      expect(await runtime.service.wait(run, "changed-parent-during-create")).toMatchObject({
+        outcome: { status: "failed", error: { message: "父任务已结束，子执行未启动" } },
+      });
+      expect(captured?.inheritedTools).toEqual({
+        toolSetId: "captured-before-await",
+        parentSessionId: "root",
+        parentGeneration: "parent-process",
+      });
+      expect(faux.state.callCount).toBe(0);
+      expect([...sessions.values()].some(host => host.childAgent)).toBe(false);
+      expect(runtime.snapshot(client).agents[0]?.hostId).toBeUndefined();
+      runtime.service.toolResult(run.origin.parentKey, "changed-parent-during-create", true);
+    } finally {
+      finish.resolve();
+    }
+  });
+  it("原生工具装配失败不保留半成品宿主，后续任务重新创建并完成", async () => {
+    const { runtime, faux, client, access } = await setup();
     faux.setResponses([fauxAssistantMessage([fauxText("第二次完成")])]);
-    let inheritAttempts = 0;
-    vi.mocked(client.send).mockImplementation(channel => {
-      if (channel === "pi-subagents:inherit-tools" && ++inheritAttempts === 1)
-        throw new Error("工具桥断开");
+    vi.spyOn(access, "create").mockResolvedValueOnce({
+      ok: false,
+      error: "原工具快照已退出或被替换",
     });
     const first = runtime.service.submit("root", "bridge-first", {
       title: "工具继承",
@@ -195,7 +306,7 @@ describe("子 Agent 真实 pi 会话接线", () => {
       mode: "sync",
     });
     expect(await runtime.service.wait(first, "bridge-first")).toMatchObject({
-      outcome: { status: "failed", error: { message: "工具桥断开" } },
+      outcome: { status: "failed", error: { message: "原工具快照已退出或被替换" } },
     });
     runtime.service.toolResult(first.origin.parentKey, "bridge-first", true);
     expect(runtime.snapshot(client).agents[0].hostId).toBeUndefined();
@@ -208,7 +319,7 @@ describe("子 Agent 真实 pi 会话接线", () => {
       outcome: { status: "completed" },
     });
     runtime.service.toolResult(next.origin.parentKey, "bridge-next", true);
-    expect(inheritAttempts).toBe(2);
+    expect(faux.state.callCount).toBe(1);
   });
   it("子工具等待审批期间父停用该工具，允许旧请求也不能执行", async () => {
     const { runtime, faux, sessions, dir } = await setup();

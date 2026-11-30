@@ -164,6 +164,11 @@ const DEVELOPER_GROUPS: DocGroup[] = [
     items: [
       { slug: "ai", title: "AI", summary: "调用用户在 Tau 中配置好的大模型。" },
       {
+        slug: "agents",
+        title: "Agent 运行模块",
+        summary: "登记 Agent 扩展，在原生会话中使用 Pi API、资源与宿主服务。",
+      },
+      {
         slug: "mcp",
         title: "MCP 工具",
         summary: "给 Tau 的 AI 助手提供可调用的工具。",
