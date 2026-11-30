@@ -5,7 +5,10 @@ import { guardSession } from "./guardSession";
 import { createHttpApi, type XhrLike } from "./http";
 
 const BASE = "http://localhost:8787";
-const SESSION = { user: { id: "1", login: "a", avatarUrl: "" }, csrfToken: "csrf-1" };
+const SESSION = {
+  user: { id: "1", login: "a", avatarUrl: "" },
+  csrfToken: "csrf-1",
+};
 
 it("社区写入必须成功建立匿名身份，失败时不发送写请求并允许重试", async () => {
   let available = false;
@@ -20,7 +23,9 @@ it("社区写入必须成功建立匿名身份，失败时不发送写请求并�
   await expect(api.setPluginLiked("test.plugin", true)).rejects.toThrow();
   expect(fetch).toHaveBeenCalledTimes(1);
   available = true;
-  await expect(api.setPluginLiked("test.plugin", true)).resolves.toEqual({ liked: true });
+  await expect(api.setPluginLiked("test.plugin", true)).resolves.toEqual({
+    liked: true,
+  });
   expect(fetch).toHaveBeenLastCalledWith(
     BASE + "/v1/plugins/test.plugin/like",
     expect.objectContaining({
@@ -90,7 +95,10 @@ describe("HTTP 客户端", () => {
         status: 200,
         body: { data: { items: [], nextCursor: null } },
       }),
-      "POST /v1/submissions": () => ({ status: 201, body: { data: { id: "s1" } } }),
+      "POST /v1/submissions": () => ({
+        status: 201,
+        body: { data: { id: "s1" } },
+      }),
     });
     const api = createHttpApi({ baseUrl: BASE + "/", fetch });
     await api.listSubmissions({ scope: "mine", status: null, cursor: null });
@@ -105,12 +113,22 @@ describe("HTTP 客户端", () => {
   it("写操作从 session 取 CSRF 令牌，读操作不带", async () => {
     const { fetch, calls } = stubFetch({
       "GET /v1/session": () => ({ status: 200, body: { data: SESSION } }),
-      "GET /v1/submissions/s1": () => ({ status: 200, body: { data: { id: "s1" } } }),
-      "PATCH /v1/submissions/s1": () => ({ status: 200, body: { data: { id: "s1" } } }),
+      "GET /v1/submissions/s1": () => ({
+        status: 200,
+        body: { data: { id: "s1" } },
+      }),
+      "PATCH /v1/submissions/s1": () => ({
+        status: 200,
+        body: { data: { id: "s1" } },
+      }),
     });
     const api = createHttpApi({ baseUrl: BASE, fetch });
     await api.getSubmission("s1");
-    await api.saveSubmission("s1", { revision: 1, packageUploadId: null, repository: "" });
+    await api.saveSubmission("s1", {
+      revision: 1,
+      packageUploadId: null,
+      repository: "",
+    });
     const read = calls.find(call => call.url.endsWith("/v1/submissions/s1") && !call.init.method);
     const write = calls.find(call => call.init.method === "PATCH");
     expect(header(read!.init, "X-CSRF-Token")).toBeUndefined();
@@ -120,10 +138,16 @@ describe("HTTP 客户端", () => {
 
   it("未登录时写操作直接按 401 失败，不发出写请求", async () => {
     const { fetch, calls } = stubFetch({
-      "GET /v1/session": () => ({ status: 200, body: { data: { user: null, csrfToken: null } } }),
+      "GET /v1/session": () => ({
+        status: 200,
+        body: { data: { user: null, csrfToken: null } },
+      }),
     });
     const api = createHttpApi({ baseUrl: BASE, fetch });
-    await expect(api.logout()).rejects.toMatchObject({ status: 401, code: "UNAUTHENTICATED" });
+    await expect(api.logout()).rejects.toMatchObject({
+      status: 401,
+      code: "UNAUTHENTICATED",
+    });
     expect(calls.map(call => call.init.method ?? "GET")).toEqual(["GET"]);
   });
 
@@ -131,7 +155,13 @@ describe("HTTP 客户端", () => {
     const { fetch } = stubFetch({
       "GET /v1/submissions/x": () => ({
         status: 404,
-        body: { error: { code: "NOT_FOUND", message: "找不到提交记录", requestId: "r1" } },
+        body: {
+          error: {
+            code: "NOT_FOUND",
+            message: "找不到提交记录",
+            requestId: "r1",
+          },
+        },
       }),
     });
     const api = createHttpApi({ baseUrl: BASE, fetch });
@@ -163,9 +193,14 @@ describe("HTTP 客户端", () => {
     const { fetch } = stubFetch({
       "GET /v1/submissions": () => ({
         status: 401,
-        body: { error: { code: "UNAUTHENTICATED", message: "请登录", requestId: "r" } },
+        body: {
+          error: { code: "UNAUTHENTICATED", message: "请登录", requestId: "r" },
+        },
       }),
-      "GET /v1/session": () => ({ status: 200, body: { data: { user: null, csrfToken: null } } }),
+      "GET /v1/session": () => ({
+        status: 200,
+        body: { data: { user: null, csrfToken: null } },
+      }),
     });
     const onExpired = vi.fn();
     const api = guardSession(createHttpApi({ baseUrl: BASE, fetch }), onExpired);
@@ -233,7 +268,9 @@ const ticket = (uploadUrl: string): UploadTicket => ({
 
 describe("XHR 上传", () => {
   const sessionFetch = () =>
-    stubFetch({ "GET /v1/session": () => ({ status: 200, body: { data: SESSION } }) }).fetch;
+    stubFetch({
+      "GET /v1/session": () => ({ status: 200, body: { data: SESSION } }),
+    }).fetch;
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
   it("按服务返回的 uploadUrl PUT，withCredentials，带票据头与 CSRF，并报告进度", async () => {
@@ -261,7 +298,10 @@ describe("XHR 上传", () => {
     xhr.upload.onload?.();
     expect(progress).toEqual([4, 10]);
     xhr.respond(200, { data: { ...ticket("").upload, status: "ready" } });
-    await expect(transfer.result).resolves.toMatchObject({ id: "u1", status: "ready" });
+    await expect(transfer.result).resolves.toMatchObject({
+      id: "u1",
+      status: "ready",
+    });
   });
 
   it("相对 uploadUrl 以 API 地址为基准", async () => {
@@ -304,7 +344,11 @@ describe("XHR 上传", () => {
     );
     await flush();
     FakeXhr.last.respond(422, {
-      error: { code: "INVALID_PACKAGE", message: "缺少 manifest", requestId: "r" },
+      error: {
+        code: "INVALID_PACKAGE",
+        message: "缺少 manifest",
+        requestId: "r",
+      },
     });
     await expect(transfer.result).rejects.toMatchObject({
       status: 422,
@@ -315,13 +359,19 @@ describe("XHR 上传", () => {
 
   it("拒绝把 Cookie 与 CSRF 发往 API 以外的上传地址", async () => {
     const created = vi.fn(() => new FakeXhr());
-    const api = createHttpApi({ baseUrl: BASE, fetch: sessionFetch(), createXhr: created });
+    const api = createHttpApi({
+      baseUrl: BASE,
+      fetch: sessionFetch(),
+      createXhr: created,
+    });
     const transfer = api.sendUpload(
       ticket("https://evil.example/upload"),
       new Blob(["x"]),
       () => {}
     );
-    await expect(transfer.result).rejects.toMatchObject({ code: "BAD_RESPONSE" });
+    await expect(transfer.result).rejects.toMatchObject({
+      code: "BAD_RESPONSE",
+    });
     expect(created).not.toHaveBeenCalled();
   });
 });

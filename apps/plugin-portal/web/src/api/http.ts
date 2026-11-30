@@ -19,7 +19,8 @@ export interface XhrLike {
   responseText: string;
   upload: {
     onprogress:
-      ((event: { loaded: number; total: number; lengthComputable: boolean }) => void) | null;
+      | ((event: { loaded: number; total: number; lengthComputable: boolean }) => void)
+      | null;
     onload: (() => void) | null;
   };
   onload: (() => void) | null;
@@ -98,7 +99,10 @@ export function createHttpApi(options: HttpApiOptions): PortalApi {
   async function send(path: string, init: RequestInit = {}): Promise<Response> {
     let response: Response;
     try {
-      response = await doFetch(baseUrl + path, { ...init, credentials: "include" });
+      response = await doFetch(baseUrl + path, {
+        ...init,
+        credentials: "include",
+      });
     } catch (error) {
       if ((error as Error)?.name === "AbortError") throw abortedError();
       throw networkError();
@@ -242,6 +246,8 @@ export function createHttpApi(options: HttpApiOptions): PortalApi {
     getAppFeedback: feedbackId => read(`/v1/moderation/app-feedback/${id(feedbackId)}`),
     updateAppFeedback: (feedbackId, input) =>
       write("PATCH", `/v1/moderation/app-feedback/${id(feedbackId)}`, input),
+    replyAppFeedback: (feedbackId, input) =>
+      write("POST", `/v1/moderation/app-feedback/${id(feedbackId)}/replies`, input),
     getAppFeedbackAttachment: async (feedbackId, attachmentId) =>
       (
         await send(`/v1/moderation/app-feedback/${id(feedbackId)}/attachments/${id(attachmentId)}`)
@@ -251,7 +257,10 @@ export function createHttpApi(options: HttpApiOptions): PortalApi {
     setPluginLiked: (pluginId, liked) =>
       communityWrite("PUT", `/v1/plugins/${id(pluginId)}/like`, { liked }),
     addComment: (pluginId, message, clientRequestId) =>
-      communityWrite("POST", `/v1/plugins/${id(pluginId)}/comments`, { message, clientRequestId }),
+      communityWrite("POST", `/v1/plugins/${id(pluginId)}/comments`, {
+        message,
+        clientRequestId,
+      }),
     deleteComment: (pluginId, commentId) =>
       communityWrite("DELETE", `/v1/plugins/${id(pluginId)}/comments/${id(commentId)}`),
     githubLoginUrl: `${baseUrl}/v1/auth/github`,
@@ -286,7 +295,9 @@ export function createHttpApi(options: HttpApiOptions): PortalApi {
     saveSubmission: (submissionId, body: SaveSubmission) =>
       write<Submission>("PATCH", `/v1/submissions/${id(submissionId)}`, body),
     submitSubmission: (submissionId, revision) =>
-      write<Submission>("POST", `/v1/submissions/${id(submissionId)}/submit`, { revision }),
+      write<Submission>("POST", `/v1/submissions/${id(submissionId)}/submit`, {
+        revision,
+      }),
     withdrawSubmission: (submissionId, revision) =>
       write<Submission>("POST", `/v1/submissions/${id(submissionId)}/withdraw`, { revision }),
     deleteSubmission: submissionId =>
@@ -296,7 +307,10 @@ export function createHttpApi(options: HttpApiOptions): PortalApi {
         `/v1/submissions/${id(submissionId)}/feedback${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`
       ),
     sendFeedback: (submissionId, message, clientRequestId) =>
-      write("POST", `/v1/submissions/${id(submissionId)}/feedback`, { message, clientRequestId }),
+      write("POST", `/v1/submissions/${id(submissionId)}/feedback`, {
+        message,
+        clientRequestId,
+      }),
     getReviews: submissionId => read(`/v1/submissions/${id(submissionId)}/reviews`),
     reviewSubmission: (submissionId, input) =>
       write("POST", `/v1/submissions/${id(submissionId)}/review`, input),
