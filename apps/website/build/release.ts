@@ -140,6 +140,8 @@ const feedDir = (feed: string) => feed.slice(0, feed.lastIndexOf("/"));
 /** 浏览器扩展的发布清单（scripts/publish-extension.mjs 生成），压缩包与清单同目录 */
 const EXTENSION_FEED = "browser-extension/latest.json";
 const EXTENSION_GUIDE_HREF = "/docs/reading/#安装与连接";
+const EXTENSION_STORE_URL =
+  "https://chromewebstore.google.com/detail/mbdcbomgaodigplfofojigpeompcjlni";
 
 interface ExtensionManifest {
   version?: unknown;
@@ -279,12 +281,12 @@ export function renderReleaseMeta(info: ReleaseInfo | null) {
   return [`v${info.version}`, date, ...sizes].filter(Boolean).join(" · ");
 }
 
-/** 下载卡里的浏览器扩展入口：一句说明加两个文字链接，不与安装包按钮争主次；未发布时不渲染 */
+/** 下载卡里的浏览器扩展入口：一句说明加文字链接，不与安装包按钮争主次；商店入口常驻，安装包未发布时不给下载链接 */
 export function renderExtensionDownload(info: ReleaseInfo | null) {
   const extension = info?.extension;
-  if (!extension) return "";
+  const zip = extension ? `<a href="${extension.url}">下载安装包 v${extension.version}</a>` : "";
   return (
     "<span>浏览器扩展「Tau 伴读」：在网页上划线、批注、记笔记，内容收进 Tau。</span>" +
-    `<span class="dl-ext-links"><a href="${extension.url}">下载 v${extension.version}</a><a href="${EXTENSION_GUIDE_HREF}">安装方法</a></span>`
+    `<span class="dl-ext-links"><a href="${EXTENSION_STORE_URL}" target="_blank" rel="noopener">从 Chrome 应用商店安装</a>${zip}<a href="${EXTENSION_GUIDE_HREF}">安装方法</a></span>`
   );
 }
