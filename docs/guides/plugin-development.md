@@ -68,9 +68,9 @@
 
 #### 公开 Pi 扩展与真实模型
 
-本机先配置可用的 `deepseek-flash`，构建适配器 `pnpm --filter @tau/pi-extension-plugin build`。在 `apps/desktop` 运行 `node scripts/verify-pi-ecosystem-expanded.mjs`，通过真实适配器后台安装脚本内固定版本的公开 npm 包，在 Electron 容器中验证模型工具调用、原生键盘交互、持久化、并发隔离和 MCP 取消。
+本机先配置可用的 `deepseek-flash`，构建适配器 `pnpm --dir plugins/tau-plugin-pi-extensions build`。在 `apps/desktop` 运行 `node scripts/verify-pi-ecosystem-expanded.mjs`，通过真实适配器后台安装脚本内固定版本的公开 npm 包，在 Electron 容器中验证模型工具调用、原生键盘交互、持久化、并发隔离和 MCP 取消。
 
-查看 `apps/desktop/output/pi-ecosystem-expanded/latest.json`：逐包 installed、loaded、functional 和逐场景 status 必须分别核对，allSessionsExited 应为 true。每次运行独立保存报告、会话 JSONL、终端数据和运行日志。MCP 使用本地 stdio 协议夹具，不能据此宣称远端服务或 OAuth 已验收；本入口也不替代完整桌面入口验收。
+查看 `apps/desktop/output/pi-ecosystem-expanded/latest.json`：逐包 installed、loaded、functional 和逐场景 status 必须分别核对，allSessionsExited 应为 true。每次运行独立保存报告、会话 JSONL、终端数据和运行日志。MCP 使用本地 stdio 协议夹具，不能据此宣称远端服务或 OAuth 已验收；本入口也不替代完整桌面入口验收。 安装与页面适配器验收采用 manifest 声明的最低桌面版本作为隔离宿主夹具，同时核对旧版本拒绝安装；夹具版本不代表该客户端已经发布。
 
 复验可传 `--reuse=<此前 report.json>` 复用已安装快照，仍重新启动容器和执行场景；`--only=<场景名,场景名>` 只执行指定场景，结果只代表该子集。模型配置仅从本机读取，密钥不输出；临时 auth/models 文件在确认进程退出后清除。运行将使用真实模型额度，升级 Pi 或扩展版本后按实际变更重新验证。
 

@@ -26,7 +26,7 @@ if (published && sdkDirectory) throw new Error("npm 验证不能同时指定本�
 
 function run(command, args, cwd) {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env };
+    const env = { ...process.env, TAU_AUTHOR_SANDBOX_ROOT: directory };
     delete env.NODE_PATH;
     delete env.NODE_OPTIONS;
     const [executable, executableArgs] = resolveCommand(command, args);
@@ -96,6 +96,9 @@ try {
       "install",
       "--ignore-scripts",
       "--prefer-offline",
+      "--package-import-method=copy",
+      "--virtual-store-dir=../virtual-store",
+      "--config.virtual-store-dir-max-length=30",
       ...(frozenTemplate ? ["--frozen-lockfile"] : []),
       "--store-dir",
       path.join(directory, "store"),
@@ -108,6 +111,9 @@ try {
       "install",
       "--ignore-scripts",
       "--frozen-lockfile",
+      "--package-import-method=copy",
+      "--virtual-store-dir=../virtual-store",
+      "--config.virtual-store-dir-max-length=30",
       "--store-dir",
       path.join(directory, "store"),
     ],

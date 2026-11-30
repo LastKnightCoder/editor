@@ -1,3 +1,4 @@
+import { piExtensionPackage } from "./pi-extension-package.mjs";
 import assert from "node:assert/strict";
 import { app, utilityProcess } from "electron";
 import {
@@ -117,14 +118,12 @@ async function verify() {
     const pluginId = "tau.pi-extensions";
     const pluginRoot = join(profile, "plugins");
     const directory = join(pluginRoot, pluginId);
-    const updates = new PluginUpdates(pluginRoot, "0.68.1");
+    const updates = new PluginUpdates(pluginRoot, piExtensionPackage.minimumHostVersion);
     if (!existsSync(join(directory, "manifest.json"))) {
-      await updates.stageZip(
-        resolve(desktop, "../../examples/pi-extension-plugin/dist/tau.pi-extensions-1.0.0.zip")
-      );
+      await updates.stageZip(piExtensionPackage.archive);
       await updates.apply(pluginId, async () => true);
     }
-    const artifact = await readPluginPackage(directory, "0.68.1");
+    const artifact = await readPluginPackage(directory, piExtensionPackage.minimumHostVersion);
     const artifacts = new AgentArtifactStore(join(profile, "artifacts"));
     const catalog = new AgentRuntimeModuleCatalog(artifacts);
     cleanup.push(

@@ -6,12 +6,18 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAgentRuntimeApplication } from "./agent-runtime-application-build.mjs";
 import { buildAgentRuntimeVerification } from "./agent-runtime-verification-build.mjs";
+import { piExtensionPackage } from "./pi-extension-package.mjs";
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 if (!process.argv.includes("--reuse-build")) {
-  await buildAgentRuntimeApplication();
+  await buildAgentRuntimeApplication({ version: piExtensionPackage.minimumHostVersion });
   await buildAgentRuntimeVerification(desktop);
 }
+const host = JSON.parse(
+  readFileSync(join(desktop, "output/agent-runtime-application/host-version.json"), "utf8")
+);
+if (host.version !== piExtensionPackage.minimumHostVersion)
+  throw new Error("Verification host version changed; rerun without --reuse-build");
 const runId = randomUUID();
 const env = { ...process.env, TAU_PI_VERIFICATION_RUN_ID: runId };
 delete env.ELECTRON_RUN_AS_NODE;

@@ -1,6 +1,7 @@
 import { isBuiltin } from "node:module";
 import { dirname, join, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFileSync, writeFileSync } from "node:fs";
 import { build } from "vite";
 import {
   runtimeDependencyExternals,
@@ -8,8 +9,30 @@ import {
 } from "./runtime-dependency-externals.mjs";
 import { buildAgentRuntimeWorker } from "./build-agent-runtime-worker.mjs";
 
-export async function buildAgentRuntimeApplication() {
+export async function buildAgentRuntimeApplication({ version } = {}) {
   const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const packagePath = join(desktop, "package.json");
+  const metadata = JSON.parse(readFileSync(packagePath, "utf8"));
+  const versionPlugins = version
+    ? [
+        {
+          name: "verification-host-version",
+          enforce: "pre",
+          resolveId(source, importer) {
+            const candidate = isAbsolute(source)
+              ? resolve(source)
+              : importer && source.startsWith(".")
+                ? resolve(dirname(importer.split("?")[0]), source)
+                : undefined;
+            if (candidate === packagePath) return "\0verification-host-metadata";
+          },
+          load(id) {
+            if (id === "\0verification-host-metadata")
+              return `export const version = ${JSON.stringify(version)}; export const dependencies = ${JSON.stringify(metadata.dependencies)}; export default ${JSON.stringify({ ...metadata, version })};`;
+          },
+        },
+      ]
+    : [];
   const entry = join(desktop, "scripts/agent-runtime-application-entry.mjs");
   const isolatedPaths = "\0agent-application-paths";
   const originalPaths = join(desktop, "src-electron/main/utils/PathUtil.ts").replaceAll("\\", "/");
@@ -29,6 +52,7 @@ export async function buildAgentRuntimeApplication() {
     },
     define: { __dirname: JSON.stringify(join(desktop, "dist-electron/main")) },
     plugins: [
+      ...versionPlugins,
       {
         name: "isolated-application-profile",
         enforce: "pre",
@@ -106,6 +130,7 @@ export async function buildAgentRuntimeApplication() {
     logLevel: "error",
     resolve: { alias: { "@": join(desktop, "src") } },
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
+    plugins: versionPlugins,
     build: {
       emptyOutDir: false,
       outDir: join(desktop, "output/agent-runtime-application"),
@@ -118,6 +143,10 @@ export async function buildAgentRuntimeApplication() {
       rolldownOptions: { checks: { moduleLevelDirective: false } },
     },
   });
+  writeFileSync(
+    join(desktop, "output/agent-runtime-application/host-version.json"),
+    JSON.stringify({ version: version ?? metadata.version, fixture: true })
+  );
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

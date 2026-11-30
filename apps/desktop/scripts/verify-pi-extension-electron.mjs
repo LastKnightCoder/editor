@@ -13,6 +13,7 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID, createHash } from "node:crypto";
 import { createServer } from "node:http";
+import { piExtensionPackage } from "./pi-extension-package.mjs";
 
 app.on("window-all-closed", () => {});
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,6 +36,7 @@ const report = {
   fullApplicationIntegration: false,
   moduleReadinessFixture: true,
   externalModel: false,
+  fixtureHostVersion: piExtensionPackage.minimumHostVersion,
   backendLog,
   runtimeLog,
 };
@@ -76,13 +78,18 @@ async function verify() {
     const root = join(profile, "plugins"),
       pluginId = "tau.pi-extensions",
       directory = join(root, pluginId);
-    const updates = new PluginUpdates(root, "0.68.1");
-    const staged = await updates.stageZip(
-      resolve(desktop, "../../examples/pi-extension-plugin/dist/tau.pi-extensions-1.0.0.zip")
+    const updates = new PluginUpdates(root, piExtensionPackage.minimumHostVersion);
+    await assert.rejects(
+      new PluginUpdates(join(profile, "unsupported-host"), "0.69.0").stageZip(
+        piExtensionPackage.archive
+      ),
+      /0\.70\.0/
     );
+    report.checks.desktopBeforeMinimumVersionRejectsPackage = true;
+    const staged = await updates.stageZip(piExtensionPackage.archive);
     assert.equal(staged.id, pluginId);
     await updates.apply(pluginId, async () => true);
-    const artifact = await readPluginPackage(directory, "0.68.1");
+    const artifact = await readPluginPackage(directory, piExtensionPackage.minimumHostVersion);
     const artifacts = new AgentArtifactStore(join(profile, "artifacts"));
     const catalog = new AgentRuntimeModuleCatalog(artifacts);
     cleanup.push(

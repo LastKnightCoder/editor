@@ -2,6 +2,7 @@ import { app } from "electron";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { piExtensionPackage } from "./pi-extension-package.mjs";
 
 const profile = process.env.TAU_DESKTOP_VERIFICATION_PROFILE;
 if (!profile) throw new Error("An isolated desktop profile is required");
@@ -15,11 +16,9 @@ void app
       pathToFileURL(join(desktop, "output/agent-runtime-process/plugins.mjs")).href
     );
     const root = join(profile, ".editor/plugins");
-    const updates = new PluginUpdates(root, "0.68.1");
+    const updates = new PluginUpdates(root, piExtensionPackage.minimumHostVersion);
     await updates.initialize();
-    const staged = await updates.stageZip(
-      resolve(desktop, "../../examples/pi-extension-plugin/dist/tau.pi-extensions-1.0.0.zip")
-    );
+    const staged = await updates.stageZip(piExtensionPackage.archive);
     await updates.apply(staged.id, async () => true);
     mkdirSync(root, { recursive: true });
     writeFileSync(
