@@ -3,7 +3,7 @@
  * 阅读区 StageHeader + MarkdownReader + 底部「基于这份资料」、右侧停靠的 ChatPanel），消息样式摘自 packages/chat-ui MessageView。
  * Notebook 对话没有引用角标。
  */
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import clsx from "clsx";
 import {
   ArrowUp,
@@ -24,6 +24,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { NOTEBOOK } from "../../mock/deepwork";
+import { NotebookTree, type OutputMenu, type TreeOutput, type TreeResource } from "../parts/NotebookTree";
 
 export type NotebookState = {
   /** 新资料（来自摘录的那句划线）滑进目录 0→1 */
@@ -187,6 +188,48 @@ export function NotebookPage({ state }: { state: NotebookState }) {
               </div>
             </div>
           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 宣传片用的可参数化详情（index.tsx 布局）：目录 256 | 阅读区（打开时）| 对话。
+ * dock 0→1：对话从居中（flex-1）滑到右栏 480，阅读区从 0 撑开；阅读区按最终宽度排版、被外框裁开。
+ */
+export function NotebookWorkspace({
+  resources,
+  outputs,
+  active,
+  pressed,
+  stage,
+  dock = stage ? 1 : 0,
+  chat,
+  outputMenu,
+}: {
+  resources: TreeResource[];
+  outputs: TreeOutput[];
+  outputMenu?: OutputMenu;
+  active?: string;
+  pressed?: string;
+  stage?: ReactNode;
+  dock?: number;
+  /** 对话内容：docked 由这里按 dock 决定 */
+  chat: (docked: boolean) => ReactNode;
+}) {
+  const docked = dock >= 0.5;
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col px-4 pt-1 pb-4">
+      <div className="bg-surface shadow-card rounded-tau-lg @container relative flex min-h-0 flex-1 overflow-hidden">
+        <div className="relative z-10 w-[256px] shrink-0 shadow-[inset_-1px_0_0_var(--tau-line-2)]">
+          <NotebookTree resources={resources} outputs={outputs} active={active} pressed={pressed} outputMenu={outputMenu} />
+        </div>
+        <div className="relative min-h-0 min-w-0 overflow-hidden" style={{ flex: `${dock} 1 0px`, opacity: Math.min(1, dock * 1.6) }}>
+          {stage && <div className="absolute inset-y-0 left-0 flex w-[calc(100cqw-736px)] flex-col">{stage}</div>}
+        </div>
+        <div className={clsx("relative flex min-h-0 min-w-0 flex-col", dock > 0 && "shadow-[inset_1px_0_0_var(--tau-line-2)]")} style={{ flex: `${1 - dock} 0 ${480 * dock}px` }}>
+          {chat(docked)}
         </div>
       </div>
     </div>
