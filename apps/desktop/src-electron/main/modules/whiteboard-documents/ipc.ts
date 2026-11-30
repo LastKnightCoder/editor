@@ -70,12 +70,15 @@ const remoteStatus = (
 ): WhiteboardRemoteStatus => ({ ...status, pending: snapshot.pending.length });
 
 export function registerWhiteboardDocumentIpc(
-  module: WhiteboardDocumentsModule,
-  store: CollaborationLocalStore,
-  projected: (databaseName: string, documentId: string) => void
+  moduleSource: WhiteboardDocumentsModule | (() => WhiteboardDocumentsModule),
+  storeSource: CollaborationLocalStore | (() => CollaborationLocalStore),
+  projected: (databaseName: string, documentId: string) => void,
+  register: typeof ipcMain.handle = (channel, handler) => ipcMain.handle(channel, handler)
 ): void {
+  const module = () => (typeof moduleSource === "function" ? moduleSource() : moduleSource);
+  const store = () => (typeof storeSource === "function" ? storeSource() : storeSource);
   const handle = (name: string, fn: (event: IpcMainInvokeEvent, ...args: any[]) => unknown) =>
-    ipcMain.handle(`whiteboard-document:${name}`, fn);
+    register(`whiteboard-document:${name}`, fn);
   const transitionContext = async (
     event: IpcMainInvokeEvent,
     leaseId: string,
@@ -83,16 +86,19 @@ export function registerWhiteboardDocumentIpc(
     recoverOffline = false
   ) => {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(operationId)) throw new Error("共享操作身份无效");
-    const owner = module.leaseOwner(event, leaseId);
-    const source = module.sessions.snapshot(leaseId, owner);
+    const owner = module().leaseOwner(event, leaseId);
+    const source = module().sessions.snapshot(leaseId, owner);
     const scope = JSON.stringify([source.identity.databaseName, source.identity.documentId]);
-    if (module.transitionOwners.has(scope) && module.transitionOwners.get(scope) !== operationId)
+    if (
+      module().transitionOwners.has(scope) &&
+      module().transitionOwners.get(scope) !== operationId
+    )
       throw new Error("白板已有正在处理的共享操作");
-    module.transitionOwners.set(scope, operationId);
-    if (!module.transitionDrains.has(operationId)) {
-      let preparing = module.transitionPreparing.get(operationId);
+    module().transitionOwners.set(scope, operationId);
+    if (!module().transitionDrains.has(operationId)) {
+      let preparing = module().transitionPreparing.get(operationId);
       if (!preparing) {
-        preparing = module
+        preparing = module()
           .drain({
             databaseName: source.identity.databaseName,
             recoverOffline,
@@ -103,20 +109,20 @@ export function registerWhiteboardDocumentIpc(
             reason: "database-change",
           })
           .then(drain => {
-            module.transitionDrains.set(operationId, drain);
+            module().transitionDrains.set(operationId, drain);
           });
-        module.transitionPreparing.set(operationId, preparing);
+        module().transitionPreparing.set(operationId, preparing);
       }
       try {
         await preparing;
       } catch (error) {
-        module.transitionOwners.delete(scope);
+        module().transitionOwners.delete(scope);
         throw error;
       } finally {
-        module.transitionPreparing.delete(operationId);
+        module().transitionPreparing.delete(operationId);
       }
     }
-    const current = module.sessions.snapshot(leaseId, owner);
+    const current = module().sessions.snapshot(leaseId, owner);
     const db = databaseModule.getDatabase(current.identity.databaseName);
     if (!db) throw new Error("白板视图数据库未连接");
     return {
@@ -134,93 +140,93 @@ export function registerWhiteboardDocumentIpc(
       request: { operationId: string; serverUrl: string; pageIds: string[] }
     ) => {
       // 已绑定时直接拒绝，不为一次必然失败的请求冻结所有视图。
-      const identity = module.sessions.snapshot(
+      const identity = module().sessions.snapshot(
           leaseId,
-          module.leaseOwner(event, leaseId)
+          module().leaseOwner(event, leaseId)
         ).identity,
         bindingKey = `whiteboard-binding:${identity.databaseName}:${identity.documentId}`;
       const db = databaseModule.getDatabase(identity.databaseName);
       if (
-        store.get(bindingKey, null) ||
-        (db && module.hasSharedBaseline(db, identity.databaseName, identity.documentId))
+        store().get(bindingKey, null) ||
+        (db && module().hasSharedBaseline(db, identity.databaseName, identity.documentId))
       )
         throw new Error("此白板已绑定共享，不能再次创建并行房间");
-      const source = module.sessions.snapshot(leaseId, module.leaseOwner(event, leaseId));
-      await module.transitions.preflight(source.state, identity.documentId, request.pageIds);
+      const source = module().sessions.snapshot(leaseId, module().leaseOwner(event, leaseId));
+      await module().transitions.preflight(source.state, identity.documentId, request.pageIds);
       const context = await transitionContext(event, leaseId, request.operationId);
       try {
-        const result = await module.transitions.publish(
+        const result = await module().transitions.publish(
           context.db,
           context.name,
           context.documentId,
           request
         );
-        module.transitionDrains.get(request.operationId)?.commit();
-        module.clearTransition(request.operationId);
+        module().transitionDrains.get(request.operationId)?.commit();
+        module().clearTransition(request.operationId);
         projected(context.name, context.documentId);
         void collaborationModule.refreshShared?.().catch(() => undefined);
         return result;
       } catch (error) {
-        if (!module.blocked(context.name, context.documentId)) {
-          module.transitionDrains.get(request.operationId)?.rollback();
-          module.clearTransition(request.operationId);
+        if (!module().blocked(context.name, context.documentId)) {
+          module().transitionDrains.get(request.operationId)?.rollback();
+          module().clearTransition(request.operationId);
         }
         remoteFailure(error);
       }
     }
   );
   handle("publish-resume", async (event, databaseName: string, operationId: string) => {
-    module.owner(event, databaseName);
+    module().owner(event, databaseName);
     const db = databaseModule.getDatabase(databaseName);
     if (!db) throw new Error("原资料库未连接");
-    const documentId = module.transitions.publicationDocument(databaseName, operationId);
-    const result = await module.transitions
-      .resumePublication(db, databaseName, operationId)
+    const documentId = module().transitions.publicationDocument(databaseName, operationId);
+    const result = await module()
+      .transitions.resumePublication(db, databaseName, operationId)
       .catch(remoteFailure);
-    module.transitionDrains.get(operationId)?.commit();
-    module.clearTransition(operationId);
+    module().transitionDrains.get(operationId)?.commit();
+    module().clearTransition(operationId);
     if (documentId) projected(databaseName, documentId);
     void collaborationModule.refreshShared?.().catch(() => undefined);
     return result;
   });
   handle("publish-cancel", async (event, databaseName: string, operationId: string) => {
-    module.owner(event, databaseName);
-    const documentId = module.transitions.publicationDocument(databaseName, operationId);
-    await module.transitions.cancelPublication(databaseName, operationId).catch(remoteFailure);
-    module.transitionDrains.get(operationId)?.rollback();
-    module.clearTransition(operationId);
+    module().owner(event, databaseName);
+    const documentId = module().transitions.publicationDocument(databaseName, operationId);
+    await module().transitions.cancelPublication(databaseName, operationId).catch(remoteFailure);
+    module().transitionDrains.get(operationId)?.rollback();
+    module().clearTransition(operationId);
     if (documentId) projected(databaseName, documentId);
   });
   handle(
     "share-status",
     (event, databaseName: string, documentId: string): WhiteboardShareStatus => {
-      module.owner(event, databaseName);
+      module().owner(event, databaseName);
       const bindingKey = `whiteboard-binding:${databaseName}:${documentId}`,
         unshareKey = `whiteboard-unshare:${databaseName}:${documentId}`;
       // 本机替换已装完、只差清除绑定时补完收尾，避免本机文档再去连接已关闭的房间。
-      const unshareJob = store.get<WhiteboardUnshareJob | null>(unshareKey, null);
+      const unshareJob = store().get<WhiteboardUnshareJob | null>(unshareKey, null);
       if (unshareJob?.remoteDone) {
         const db = databaseModule.getDatabase(databaseName),
           stored = db && new WhiteboardDocumentRepository(db, databaseName).read(documentId);
-        if (stored && !module.installation.pending(databaseName, documentId)) {
+        if (stored && !module().installation.pending(databaseName, documentId)) {
           const doc = new Y.Doc();
           Y.applyUpdate(doc, stored.state);
           if (!doc.share.has("meta") || doc.getMap("meta").get("version") !== 3) {
-            store.db.transaction(() => {
-              store.delete(bindingKey);
-              store.delete(unshareKey);
+            store().db.transaction(() => {
+              store().delete(bindingKey);
+              store().delete(unshareKey);
             })();
-            module.transitionDrains.get(unshareJob.operationId)?.commit();
-            module.clearTransition(unshareJob.operationId);
+            module().transitionDrains.get(unshareJob.operationId)?.commit();
+            module().clearTransition(unshareJob.operationId);
           }
           doc.destroy();
         }
       }
-      const publication = module.transitions.pendingPublication(databaseName, documentId);
-      const unshare = module.pendingUnshare(databaseName, documentId);
+      const publication = module().transitions.pendingPublication(databaseName, documentId);
+      const unshare = module().pendingUnshare(databaseName, documentId);
       return {
         ...(unshare ? { unshare: { operationId: unshare.operationId, mode: unshare.mode } } : {}),
-        binding: store.get<WhiteboardShareStatus["binding"]>(bindingKey, null),
+        binding: store().get<WhiteboardShareStatus["binding"]>(bindingKey, null),
         publication,
       };
     }
@@ -228,8 +234,8 @@ export function registerWhiteboardDocumentIpc(
   handle(
     "remote-install",
     async (event, databaseName: string, serverUrl: string, roomId: string) => {
-      const windowId = module.owner(event, databaseName);
-      module.assertOpenAllowed(windowId, databaseName);
+      const windowId = module().owner(event, databaseName);
+      module().assertOpenAllowed(windowId, databaseName);
       if (typeof roomId !== "string" || !ROOM_ID.test(roomId)) throw new Error("共享白板身份无效");
       const db = databaseModule.getDatabase(databaseName);
       if (!db) throw new Error("资料库未连接");
@@ -250,8 +256,8 @@ export function registerWhiteboardDocumentIpc(
         };
       };
       const prefix = `whiteboard-binding:${databaseName}:`;
-      for (const row of store.db
-        .prepare("SELECT key,value FROM settings WHERE key LIKE 'whiteboard-binding:%'")
+      for (const row of store()
+        .db.prepare("SELECT key,value FROM settings WHERE key LIKE 'whiteboard-binding:%'")
         .all() as { key: string; value: string }[]) {
         if (!row.key.startsWith(prefix)) continue;
         const binding = JSON.parse(row.value) as { serverUrl: string; documentId: string };
@@ -261,32 +267,32 @@ export function registerWhiteboardDocumentIpc(
       }
       // 先固定本机文档身份，重试时沿用同一身份，避免在本库重复落一份副本。
       const installKey = `whiteboard-install:${databaseName}:${url}:${roomId}`;
-      const install = store.get<{ documentId: string } | null>(installKey, null) ?? {
+      const install = store().get<{ documentId: string } | null>(installKey, null) ?? {
         documentId: randomUUID(),
       };
-      store.set(installKey, install);
+      store().set(installKey, install);
       if (!pages(install.documentId)) {
-        const { session, release } = await module.remoteSession(url, roomId).catch(remoteFailure);
+        const { session, release } = await module().remoteSession(url, roomId).catch(remoteFailure);
         try {
           await session.synchronize().catch(remoteFailure);
           const confirmed = session.snapshot().confirmed;
           if (confirmed.protocol.id !== roomId) throw new Error("共享白板身份与远端确认不一致");
-          module.owner(event, databaseName);
-          await module.prepareView(
+          module().owner(event, databaseName);
+          await module().prepareView(
             windowId,
             databaseName,
             install.documentId,
-            module.sessions.create(databaseName, install.documentId, confirmed.state, "board")
+            module().sessions.create(databaseName, install.documentId, confirmed.state, "board")
           );
         } finally {
           release();
         }
       }
-      store.set(`${prefix}${install.documentId}`, {
+      store().set(`${prefix}${install.documentId}`, {
         serverUrl: url,
         documentId: roomId,
       });
-      store.delete(installKey);
+      store().delete(installKey);
       projected(databaseName, install.documentId);
       const installedPages = pages(install.documentId);
       if (!installedPages) throw new Error(`白板页读取失败：${install.documentId}`);
@@ -302,51 +308,51 @@ export function registerWhiteboardDocumentIpc(
     ) => {
       if (!["close", "leave", "detach"].includes(request?.mode))
         throw new Error("结束共享方式无效");
-      const identity = module.sessions.snapshot(
+      const identity = module().sessions.snapshot(
         leaseId,
-        module.leaseOwner(event, leaseId)
+        module().leaseOwner(event, leaseId)
       ).identity;
-      const pending = module.pendingUnshare(identity.databaseName, identity.documentId);
+      const pending = module().pendingUnshare(identity.databaseName, identity.documentId);
       if (pending) request = { operationId: pending.operationId, mode: pending.mode };
       const context = await transitionContext(event, leaseId, request.operationId);
       try {
-        const result = await module.unshareQueue.run(
+        const result = await module().unshareQueue.run(
           JSON.stringify([context.name, context.documentId]),
           0,
-          () => module.unshare(context, request)
+          () => module().unshare(context, request)
         );
-        module.transitionDrains.get(request.operationId)?.commit();
-        module.clearTransition(request.operationId);
+        module().transitionDrains.get(request.operationId)?.commit();
+        module().clearTransition(request.operationId);
         projected(context.name, context.documentId);
         void collaborationModule.refreshShared?.().catch(() => undefined);
         return result;
       } catch (error) {
-        if (!module.blocked(context.name, context.documentId)) {
-          module.transitionDrains.get(request.operationId)?.rollback();
-          module.clearTransition(request.operationId);
+        if (!module().blocked(context.name, context.documentId)) {
+          module().transitionDrains.get(request.operationId)?.rollback();
+          module().clearTransition(request.operationId);
         }
         remoteFailure(error);
       }
     }
   );
   handle("unshare-resume", async (event, databaseName: string, documentId: string) => {
-    module.owner(event, databaseName);
+    module().owner(event, databaseName);
     const db = databaseModule.getDatabase(databaseName);
     if (!db) throw new Error("原资料库未连接");
     const page = db
       .prepare("SELECT content_id FROM whiteboard_document_pages WHERE document_id=? LIMIT 1")
       .get(documentId) as { content_id: number } | undefined;
     if (!page) throw new Error("白板文档不存在");
-    await module.finishPendingUnshare(databaseName, page.content_id);
+    await module().finishPendingUnshare(databaseName, page.content_id);
     projected(databaseName, documentId);
     void collaborationModule.refreshShared?.().catch(() => undefined);
   });
   const resourceContext = (event: IpcMainInvokeEvent, leaseId: string) => {
-    const owner = module.leaseOwner(event, leaseId),
-      local = module.sessions.snapshot(leaseId, owner);
-    module.assertOpenAllowed(owner, local.identity.databaseName, local.identity.documentId);
-    const key = module.remoteViews.get(leaseId)?.key;
-    const binding = store.get<{ serverUrl: string; documentId: string } | null>(
+    const owner = module().leaseOwner(event, leaseId),
+      local = module().sessions.snapshot(leaseId, owner);
+    module().assertOpenAllowed(owner, local.identity.databaseName, local.identity.documentId);
+    const key = module().remoteViews.get(leaseId)?.key;
+    const binding = store().get<{ serverUrl: string; documentId: string } | null>(
       `whiteboard-binding:${local.identity.databaseName}:${local.identity.documentId}`,
       null
     );
@@ -357,14 +363,14 @@ export function registerWhiteboardDocumentIpc(
   };
   const resourceAccess = async (key?: string) => {
     if (!key) return;
-    const session = await module.remote.get(key);
+    const session = await module().remote.get(key);
     if (!session || session.snapshot().blocked)
       throw new Error("文档权限或同步状态不可用，不能读取或上传资源");
   };
   handle("copy-content", async (event, leaseId: string, elementId: string) => {
     const context = resourceContext(event, leaseId);
     await resourceAccess(context.key);
-    const local = module.sessions.snapshot(leaseId, context.owner),
+    const local = module().sessions.snapshot(leaseId, context.owner),
       doc = new Y.Doc();
     Y.applyUpdate(doc, local.state);
     const model = new WhiteboardModel(doc);
@@ -375,7 +381,7 @@ export function registerWhiteboardDocumentIpc(
       const contracts = Object.fromEntries(
         Object.entries(bundle.contracts).filter(([, contract]) => contract.domain === "editor-node")
       );
-      const assets = module.assets;
+      const assets = module().assets;
       for (const reference of bundle.resources.filter(ref => ref.startsWith("tau-collab-")))
         await assets.readTransferFile(context.url, context.documentId, reference);
       const value = await assets.localizeDocument(
@@ -400,7 +406,7 @@ export function registerWhiteboardDocumentIpc(
   handle("resource-read", async (event, leaseId: string, reference: string) => {
     const context = resourceContext(event, leaseId);
     await resourceAccess(context.key);
-    const file = await module.assets.readTransferFile(context.url, context.documentId, reference);
+    const file = await module().assets.readTransferFile(context.url, context.documentId, reference);
     resourceContext(event, leaseId);
     await resourceAccess(context.key);
     return file;
@@ -409,18 +415,18 @@ export function registerWhiteboardDocumentIpc(
     "resource-import",
     async (event, leaseId: string, sourceDocumentId: string, reference: string) => {
       const target = resourceContext(event, leaseId);
-      const source = module.sessions
-        .holders({ owner: target.owner })
+      const source = module()
+        .sessions.holders({ owner: target.owner })
         .find(
           view =>
-            module.sessions.snapshot(view.leaseId, target.owner).identity.documentId ===
+            module().sessions.snapshot(view.leaseId, target.owner).identity.documentId ===
             sourceDocumentId
         );
       if (!source) throw new Error("请先打开有权访问的源白板，资源尚未导入");
       const origin = resourceContext(event, source.leaseId);
       await resourceAccess(origin.key);
       await resourceAccess(target.key);
-      const assets = module.assets;
+      const assets = module().assets;
       const file = await assets.readTransferFile(origin.url, origin.documentId, reference);
       resourceContext(event, source.leaseId);
       resourceContext(event, leaseId);
@@ -449,7 +455,7 @@ export function registerWhiteboardDocumentIpc(
       )
         throw new Error("资源超过预算或格式无效");
       await resourceAccess(context.key);
-      const assets = module.assets;
+      const assets = module().assets;
       const reference =
         !context.url || isVideoFile(payload)
           ? await assets.keepLocalFile(context.documentId, payload)
@@ -466,29 +472,33 @@ export function registerWhiteboardDocumentIpc(
     if (!/^tau-collab-(asset|local):[a-f0-9-]{36}$/.test(reference))
       throw new Error("只允许解析此文档的资源标识");
     await resourceAccess(context.key);
-    const value = await module.assets.resolveReference(context.url, context.documentId, reference);
+    const value = await module().assets.resolveReference(
+      context.url,
+      context.documentId,
+      reference
+    );
     const current = resourceContext(event, leaseId);
     if (current.key !== context.key || current.documentId !== context.documentId)
       throw new Error("资源所属会话已变化");
     return value;
   });
   handle("reference-entity", (event, databaseName: string, kind: ContentEntityKind, id: number) => {
-    module.owner(event, databaseName);
-    module.assertOpenAllowed(module.owner(event), databaseName);
+    module().owner(event, databaseName);
+    module().assertOpenAllowed(module().owner(event), databaseName);
     if (!CONTENT_ENTITY_KINDS.includes(kind)) throw new Error("实体种类无效");
     const db = databaseModule.getDatabase(databaseName);
     if (!db) throw new Error("资料库未连接");
     return ContentIdentityTable.reference(db, kind, id);
   });
   handle("resolve-entity", (event, databaseName: string, reference: unknown) => {
-    module.owner(event, databaseName);
+    module().owner(event, databaseName);
     if (!isContentEntityReference(reference)) throw new Error("实体引用无效");
     const db = databaseModule.getDatabase(databaseName);
     if (!db) throw new Error("资料库未连接");
     return ContentIdentityTable.resolve(db, reference);
   });
   handle("locate", (event, databaseName: string, contentId: number) => {
-    module.owner(event, databaseName);
+    module().owner(event, databaseName);
     const db = databaseModule.getDatabase(databaseName);
     if (!db) throw new Error("资料库未连接");
     const found = new WhiteboardDocumentRepository(db, databaseName).byPage(contentId);
@@ -497,13 +507,13 @@ export function registerWhiteboardDocumentIpc(
   handle(
     "share-candidates",
     (event, databaseName: string, keyword: string): WhiteboardShareCandidate[] => {
-      module.owner(event, databaseName);
+      module().owner(event, databaseName);
       const db = databaseModule.getDatabase(databaseName);
       if (!db) throw new Error("资料库未连接");
       const prefix = `whiteboard-binding:${databaseName}:`;
       const shared = (
-        store.db
-          .prepare("SELECT key FROM settings WHERE key LIKE 'whiteboard-binding:%'")
+        store()
+          .db.prepare("SELECT key FROM settings WHERE key LIKE 'whiteboard-binding:%'")
           .all() as { key: string }[]
       )
         .filter(row => row.key.startsWith(prefix))
@@ -511,11 +521,11 @@ export function registerWhiteboardDocumentIpc(
       // 未完成的首次发布只能在白板页续做或取消，不作为新候选。
       return new WhiteboardDocumentRepository(db, databaseName)
         .shareCandidates(keyword.trim(), shared, 30)
-        .filter(row => !module.transitions.pendingPublication(databaseName, row.documentId));
+        .filter(row => !module().transitions.pendingPublication(databaseName, row.documentId));
     }
   );
   handle("resolve-page", (event, databaseName: string, documentId: string, pageId: string) => {
-    module.owner(event, databaseName);
+    module().owner(event, databaseName);
     const db = databaseModule.getDatabase(databaseName);
     if (!db) throw new Error("资料库未连接");
     if (!new WhiteboardDocumentRepository(db, databaseName).read(documentId))
@@ -537,22 +547,22 @@ export function registerWhiteboardDocumentIpc(
       state: Uint8Array,
       owner: "board" | "standalone"
     ) => {
-      const windowId = module.owner(event, databaseName);
-      module.assertOpenAllowed(windowId, databaseName);
-      const created = await module.prepareView(
+      const windowId = module().owner(event, databaseName);
+      module().assertOpenAllowed(windowId, databaseName);
+      const created = await module().prepareView(
         windowId,
         databaseName,
         requestId,
-        module.sessions.create(databaseName, requestId, state, owner)
+        module().sessions.create(databaseName, requestId, state, owner)
       );
       projected(databaseName, created.documentId);
       return created;
     }
   );
   handle("open", async (event, databaseName: string, contentId: number, viewId: string) => {
-    const owner = module.owner(event, databaseName);
+    const owner = module().owner(event, databaseName);
     if (
-      [...module.drains].some(
+      [...module().drains].some(
         scope =>
           !scope.documentId &&
           (scope.windowId === undefined || scope.windowId === owner) &&
@@ -560,30 +570,30 @@ export function registerWhiteboardDocumentIpc(
       )
     )
       throw new Error("白板正在关闭或切库，请稍后重试");
-    await module.finishPendingUnshare(databaseName, contentId);
-    module.owner(event, databaseName);
+    await module().finishPendingUnshare(databaseName, contentId);
+    module().owner(event, databaseName);
     const db = databaseModule.getDatabase(databaseName);
     const documentId =
       db &&
       new WhiteboardDocumentRepository(db, databaseName).byPage(contentId)?.document.documentId;
-    module.assertOpenAllowed(owner, databaseName, documentId);
-    const result = await module.prepareView(
+    module().assertOpenAllowed(owner, databaseName, documentId);
+    const result = await module().prepareView(
       owner,
       databaseName,
       documentId ?? "",
-      module.sessions.open(databaseName, contentId, owner, viewId)
+      module().sessions.open(databaseName, contentId, owner, viewId)
     );
     try {
-      module.owner(event, databaseName);
+      module().owner(event, databaseName);
     } catch (error) {
-      module.sessions.abandon(owner);
+      module().sessions.abandon(owner);
       throw error;
     }
     return result;
   });
   const publishSaved = (leaseId: string) => {
     try {
-      module.realtime.get(leaseId)?.publishDocument();
+      module().realtime.get(leaseId)?.publishDocument();
     } catch (error) {
       console.warn("[whiteboard-sync] 实时发送失败，保留耐久更新等待补偿", {
         leaseId,
@@ -592,18 +602,20 @@ export function registerWhiteboardDocumentIpc(
     }
   };
   const presenceScope = (event: IpcMainInvokeEvent, leaseId: string) => {
-    const owner = module.leaseOwner(event, leaseId);
-    const view = module.sessions.holders({ owner }).find(v => v.leaseId === leaseId);
+    const owner = module().leaseOwner(event, leaseId);
+    const view = module()
+      .sessions.holders({ owner })
+      .find(v => v.leaseId === leaseId);
     if (!view) throw new Error("白板视图已释放");
     return view.scope;
   };
   handle("agent-peers", (event, leaseId: string) =>
-    module.agents.snapshot(presenceScope(event, leaseId))
+    module().agents.snapshot(presenceScope(event, leaseId))
   );
   handle("agent-activity", (event, leaseId: string, activity: BoardAgentActivity | null) => {
     const scope = presenceScope(event, leaseId);
-    if (activity) module.agents.set(scope, leaseId, activity);
-    else module.agents.release(leaseId);
+    if (activity) module().agents.set(scope, leaseId, activity);
+    else module().agents.release(leaseId);
   });
   const agentCalls = new Map<string, AbortController>();
   handle("agent-cancel", (event, executionId: string) => {
@@ -612,13 +624,13 @@ export function registerWhiteboardDocumentIpc(
   handle(
     "agent-apply",
     async (event, leaseId: string, executionId: string, request: AgentBoardRequest) => {
-      const owner = module.leaseOwner(event, leaseId);
+      const owner = module().leaseOwner(event, leaseId);
       const key = JSON.stringify([event.sender.id, executionId]);
       if (agentCalls.has(key)) throw new Error("白板调用正在进行");
       const controller = new AbortController();
       agentCalls.set(key, controller);
       try {
-        const receipt = await module.sessions.applyAgent(
+        const receipt = await module().sessions.applyAgent(
           leaseId,
           owner,
           request,
@@ -632,9 +644,9 @@ export function registerWhiteboardDocumentIpc(
     }
   );
   handle("append", async (event, leaseId: string, batchId: string, update: Uint8Array) => {
-    const receipt = await module.sessions.append(
+    const receipt = await module().sessions.append(
       leaseId,
-      module.leaseOwner(event, leaseId),
+      module().leaseOwner(event, leaseId),
       batchId,
       update,
       "renderer"
@@ -643,30 +655,30 @@ export function registerWhiteboardDocumentIpc(
     return receipt;
   });
   handle("snapshot", (event, leaseId: string) =>
-    module.sessions.snapshot(leaseId, module.leaseOwner(event, leaseId))
+    module().sessions.snapshot(leaseId, module().leaseOwner(event, leaseId))
   );
   handle("flush", (event, leaseId: string) =>
-    module.sessions.flush(leaseId, module.leaseOwner(event, leaseId))
+    module().sessions.flush(leaseId, module().leaseOwner(event, leaseId))
   );
   handle("release", (event, leaseId: string, draftsDrained?: boolean) => {
-    const owner = module.leaseOwner(event, leaseId);
-    const room = draftsDrained === true && module.remoteViews.get(leaseId);
-    return Promise.resolve(room ? module.remote.get(room.key) : undefined)
+    const owner = module().leaseOwner(event, leaseId);
+    const room = draftsDrained === true && module().remoteViews.get(leaseId);
+    return Promise.resolve(room ? module().remote.get(room.key) : undefined)
       .then(remote =>
-        module.sessions.release(
+        module().sessions.release(
           leaseId,
           owner,
           draftsDrained === true,
           remote?.confirmedCheckpoint()
         )
       )
-      .then(() => module.releaseRemoteView(leaseId));
+      .then(() => module().releaseRemoteView(leaseId));
   });
   handle("remote-open", async (event, leaseId: string, serverUrl: string) => {
-    const owner = module.leaseOwner(event, leaseId),
-      local = module.sessions.snapshot(leaseId, owner);
-    module.assertOpenAllowed(owner, local.identity.databaseName, local.identity.documentId);
-    return module.prepareView(
+    const owner = module().leaseOwner(event, leaseId),
+      local = module().sessions.snapshot(leaseId, owner);
+    module().assertOpenAllowed(owner, local.identity.databaseName, local.identity.documentId);
+    return module().prepareView(
       owner,
       local.identity.databaseName,
       local.identity.documentId,
@@ -682,9 +694,9 @@ export function registerWhiteboardDocumentIpc(
             key,
             session: remote,
             release,
-          } = await module.remoteSession(serverUrl, documentId).catch(remoteFailure);
+          } = await module().remoteSession(serverUrl, documentId).catch(remoteFailure);
           try {
-            module.leaseOwner(event, leaseId);
+            module().leaseOwner(event, leaseId);
             const onBaseline = (value: RemoteSnapshot) =>
               meta.get("epoch") === value.confirmed.protocol.epoch &&
               meta.get("baselineId") === value.confirmed.protocol.baselineId;
@@ -696,7 +708,7 @@ export function registerWhiteboardDocumentIpc(
                 branch => branch.baseline.protocol.epoch < snapshot.confirmed.protocol.epoch
               )
             ) {
-              store.delete(`whiteboard-remote-clean:${key}`);
+              store().delete(`whiteboard-remote-clean:${key}`);
               await remote.acknowledgeWhiteboardCheckpoint(snapshot.confirmed.protocol);
               snapshot = remote.snapshot();
             }
@@ -705,7 +717,7 @@ export function registerWhiteboardDocumentIpc(
             if (
               snapshot.blocked &&
               onBaseline(snapshot) &&
-              (clean || !taintedBy(snapshot, module.cleanRejected(key)))
+              (clean || !taintedBy(snapshot, module().cleanRejected(key)))
             ) {
               await remote.restartFromConfirmed().catch(remoteFailure);
               snapshot = remote.snapshot();
@@ -713,25 +725,25 @@ export function registerWhiteboardDocumentIpc(
             if (!onBaseline(snapshot))
               return remoteStatus(snapshot, { requiresRebind: true, reason: "epoch" });
             if (
-              (snapshot.blocked || taintedBy(snapshot, module.cleanRejected(key))) &&
+              (snapshot.blocked || taintedBy(snapshot, module().cleanRejected(key))) &&
               stateHash(local.state) !== snapshot.confirmed.protocol.revision
             )
               return remoteStatus(snapshot, { requiresRebind: true, reason: "rejected" });
-            module.remoteViews.set(leaseId, { key, rejectedCount: snapshot.rejected.length });
-            if (!module.realtime.has(leaseId)) {
+            module().remoteViews.set(leaseId, { key, rejectedCount: snapshot.rejected.length });
+            if (!module().realtime.has(leaseId)) {
               const protocol = snapshot.confirmed.protocol;
               const realtime = new WhiteboardRealtime(
-                await module.remoteClient(),
+                await module().remoteClient(),
                 normalizeServerUrl(serverUrl),
                 snapshot.confirmed.protocol,
                 async state => {
-                  if (module.realtime.get(leaseId) !== realtime || remote.snapshot().blocked)
+                  if (module().realtime.get(leaseId) !== realtime || remote.snapshot().blocked)
                     return;
-                  module.leaseOwner(event, leaseId);
+                  module().leaseOwner(event, leaseId);
                   const current = new Y.Doc();
                   const incoming = new Y.Doc();
                   try {
-                    Y.applyUpdate(current, module.sessions.snapshot(leaseId, owner).state);
+                    Y.applyUpdate(current, module().sessions.snapshot(leaseId, owner).state);
                     Y.applyUpdate(incoming, state);
                     const incomingMeta = incoming.getMap("meta");
                     if (
@@ -743,7 +755,7 @@ export function registerWhiteboardDocumentIpc(
                     const update = Y.encodeStateAsUpdate(incoming, Y.encodeStateVector(current));
                     Y.applyUpdate(current, update);
                     if (stateHash(Y.encodeStateAsUpdate(current)) !== before)
-                      await module.sessions.append(
+                      await module().sessions.append(
                         leaseId,
                         owner,
                         `push:${stateHash(update)}`,
@@ -765,16 +777,16 @@ export function registerWhiteboardDocumentIpc(
                 () => {
                   const current = remote.snapshot();
                   if (
-                    module.realtime.get(leaseId) !== realtime ||
+                    module().realtime.get(leaseId) !== realtime ||
                     current.blocked ||
                     current.rejected.length !== snapshot.rejected.length
                   )
                     return;
-                  module.leaseOwner(event, leaseId);
-                  return module.sessions.snapshot(leaseId, owner).state;
+                  module().leaseOwner(event, leaseId);
+                  return module().sessions.snapshot(leaseId, owner).state;
                 }
               );
-              module.realtime.set(leaseId, realtime);
+              module().realtime.set(leaseId, realtime);
             }
             return remoteStatus(snapshot, { requiresRebind: false });
           } finally {
@@ -787,28 +799,28 @@ export function registerWhiteboardDocumentIpc(
     );
   });
   handle("refresh-shared-checkpoint", async (event, leaseId: string) => {
-    const owner = module.leaseOwner(event, leaseId);
-    const { identity } = module.sessions.snapshot(leaseId, owner);
+    const owner = module().leaseOwner(event, leaseId);
+    const { identity } = module().sessions.snapshot(leaseId, owner);
     const bindingKey = `whiteboard-binding:${identity.databaseName}:${identity.documentId}`;
-    const binding = store.get<{ serverUrl: string; documentId: string } | null>(bindingKey, null);
+    const binding = store().get<{ serverUrl: string; documentId: string } | null>(bindingKey, null);
     if (!binding) throw new Error("白板尚未共享");
-    const { key, session, release } = await module
+    const { key, session, release } = await module()
       .remoteSession(binding.serverUrl, binding.documentId)
       .catch(remoteFailure);
     try {
-      return await module.serialRemote(key, async () => {
+      return await module().serialRemote(key, async () => {
         const operationId = randomUUID();
         await session.synchronize().catch(remoteFailure);
         const snapshot = session.snapshot();
         const source = readPredecessor(
-          module.sessions.snapshot(leaseId, owner).state,
+          module().sessions.snapshot(leaseId, owner).state,
           snapshot.confirmed.protocol
         );
         const context = await transitionContext(event, leaseId, operationId, true);
         let committed = false;
         try {
-          module.stopRealtime(key);
-          const barrier = module.transitionDrains.get(operationId);
+          module().stopRealtime(key);
+          const barrier = module().transitionDrains.get(operationId);
           const recovery = await recoverOfflineBoard(
             context.source.state,
             snapshot,
@@ -821,17 +833,17 @@ export function registerWhiteboardDocumentIpc(
           try {
             await session.synchronize().catch(remoteFailure);
             const latest = session.snapshot().confirmed;
-            const currentBinding = store.get<typeof binding | null>(bindingKey, null);
+            const currentBinding = store().get<typeof binding | null>(bindingKey, null);
             if (
               latest.protocol.id !== binding.documentId ||
               currentBinding?.documentId !== latest.protocol.id ||
-              currentBinding.serverUrl !== binding.serverUrl ||
-              module.blocked(context.name, context.documentId)
+              currentBinding?.serverUrl !== binding.serverUrl ||
+              module().blocked(context.name, context.documentId)
             )
               throw new Error("原白板的共享绑定已变化");
-            module.owner(event, context.name);
+            module().owner(event, context.name);
             Y.applyUpdate(next.doc, latest.state);
-            const restored = module.sessions.installSharedCheckpoint(
+            const restored = module().sessions.installSharedCheckpoint(
               leaseId,
               owner,
               context.source,
@@ -840,11 +852,11 @@ export function registerWhiteboardDocumentIpc(
               keepOriginal
             );
             committed = true;
-            module.transitionDrains.get(operationId)?.commit();
+            module().transitionDrains.get(operationId)?.commit();
             projected(context.name, context.documentId);
             if (restored) projected(context.name, restored);
             try {
-              store.delete(`whiteboard-remote-clean:${key}`);
+              store().delete(`whiteboard-remote-clean:${key}`);
               await session.acknowledgeWhiteboardCheckpoint(latest.protocol);
             } catch (error) {
               console.warn("共享检查点已安装，旧分支将在重开时清理", String(error));
@@ -855,8 +867,8 @@ export function registerWhiteboardDocumentIpc(
             next.doc.destroy();
           }
         } finally {
-          if (!committed) module.transitionDrains.get(operationId)?.rollback();
-          module.clearTransition(operationId);
+          if (!committed) module().transitionDrains.get(operationId)?.rollback();
+          module().clearTransition(operationId);
         }
       });
     } finally {
@@ -864,24 +876,24 @@ export function registerWhiteboardDocumentIpc(
     }
   });
   handle("presence", (event, leaseId: string, value: unknown) => {
-    module.leaseOwner(event, leaseId);
+    module().leaseOwner(event, leaseId);
     const presence = readWhiteboardPresence(value);
     if (value !== null && !presence) throw new Error("白板在线状态无效");
-    module.realtime.get(leaseId)?.presence(presence);
+    module().realtime.get(leaseId)?.presence(presence);
   });
   handle("remote-sync", async (event, leaseId: string) => {
-    const owner = module.leaseOwner(event, leaseId),
-      binding = module.remoteViews.get(leaseId),
-      pending = binding && module.remote.get(binding.key);
+    const owner = module().leaseOwner(event, leaseId),
+      binding = module().remoteViews.get(leaseId),
+      pending = binding && module().remote.get(binding.key);
     if (!binding || !pending) throw new Error("白板远端会话未打开");
-    return module.serialRemote(binding.key, async () => {
+    return module().serialRemote(binding.key, async () => {
       const session = await pending;
       const failure = (error: unknown): never => {
-        if (session.snapshot().blocked) module.stopRealtime(binding.key);
+        if (session.snapshot().blocked) module().stopRealtime(binding.key);
         return remoteFailure(error);
       };
       const rebind = (snapshot: RemoteSnapshot, meta: { get(key: string): unknown }) => {
-        module.stopRealtime(binding.key);
+        module().stopRealtime(binding.key);
         return remoteStatus(snapshot, {
           requiresRebind: true,
           reason:
@@ -914,7 +926,7 @@ export function registerWhiteboardDocumentIpc(
             return failure(error);
         });
       let snapshot = session.snapshot();
-      const local = module.sessions.snapshot(leaseId, owner),
+      const local = module().sessions.snapshot(leaseId, owner),
         doc = new Y.Doc();
       try {
         Y.applyUpdate(doc, local.state);
@@ -929,7 +941,7 @@ export function registerWhiteboardDocumentIpc(
         )
           return rebind(snapshot, meta);
         try {
-          await module.pushLocal(session, local.state);
+          await module().pushLocal(session, local.state);
         } catch (error) {
           const changed = session.snapshot();
           if (changed.confirmed.protocol.epoch > protocol.epoch) return rebind(changed, meta);
@@ -942,12 +954,12 @@ export function registerWhiteboardDocumentIpc(
           snapshot.confirmed.protocol.baselineId !== protocol.baselineId
         )
           return rebind(snapshot, metaOf(local.state));
-        const requiresSync = module.sessions.snapshot(leaseId, owner).revision !== local.revision;
+        const requiresSync = module().sessions.snapshot(leaseId, owner).revision !== local.revision;
         const next = snapshot.confirmed.protocol;
         // 只把本机尚缺的远端内容作为一个批次写入本机日志；无新内容时不推进本机修订。
         const current = new Y.Doc();
         try {
-          Y.applyUpdate(current, module.sessions.snapshot(leaseId, owner).state);
+          Y.applyUpdate(current, module().sessions.snapshot(leaseId, owner).state);
           const before = stateHash(Y.encodeStateAsUpdate(current)),
             localVector = Y.encodeStateVector(current);
           Y.applyUpdate(current, snapshot.confirmed.state);
@@ -955,7 +967,7 @@ export function registerWhiteboardDocumentIpc(
             const missing = new Y.Doc();
             try {
               Y.applyUpdate(missing, snapshot.confirmed.state);
-              await module.sessions.append(
+              await module().sessions.append(
                 leaseId,
                 owner,
                 `remote:${next.sequence}:${next.revision}`,
@@ -971,7 +983,7 @@ export function registerWhiteboardDocumentIpc(
         return remoteStatus(snapshot, {
           requiresRebind: false,
           requiresSync,
-          localRevision: module.sessions.snapshot(leaseId, owner).revision,
+          localRevision: module().sessions.snapshot(leaseId, owner).revision,
         });
       } finally {
         doc.destroy();
@@ -979,8 +991,8 @@ export function registerWhiteboardDocumentIpc(
     });
   });
   handle("drained", (event, requestId: string, error?: string, offlineDraft?: Uint8Array) => {
-    const owner = module.owner(event),
-      waiter = module.waiters.get(requestId);
+    const owner = module().owner(event),
+      waiter = module().waiters.get(requestId);
     if (waiter?.owner === owner) waiter.resolve(error, offlineDraft);
   });
 }

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>数据库存储 · 设置 · 数据库</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<link rel="stylesheet" href="library.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { mount, anno, esc, pathHtml, settingsWin, databasePage, createForm, sheet, OTHERS } from "./shared.js";
+
+const SCENES = [
+  ["normal", "1 日常"],
+  ["menu", "2 更多菜单"],
+  ["detach", "3 移出列表"],
+  ["create", "4 新建数据库"],
+  ["retained", "5 迁移后有保留文件"],
+  ["failBefore", "6 未切换失败"],
+  ["failAfter", "7 已切换收尾失败"],
+  ["narrow", "8 窄窗口"],
+];
+
+const NOTES = {
+  normal: `<h3>日常</h3><ul><li>位于「同步 › 本地数据库」</li><li>上方是当前库：实际文件夹、里面有什么、模型去向、更改位置</li><li>下方是本机全部数据库，每行只有「切换」，其余收进 ⋯ 菜单</li><li>不出现删除数据的入口</li></ul>`,
+  menu: `<h3>更多菜单</h3><ul><li>非当前库：在文件管理器中显示、移出列表</li><li>当前库不能移出，所以当前行没有菜单</li></ul>`,
+  detach: `<h3>移出列表</h3><ul><li>确认框写明文件夹会保留在原处</li><li>以后用「打开已有…」重新加入</li></ul>`,
+  create: `<h3>新建数据库</h3><ul><li>复用首次建库的表单，放在弹窗里</li><li>创建成功后直接切到新库</li></ul>`,
+  retained: `<h3>迁移后有保留文件</h3><ul><li>原位置留下了早期版本的共用文件</li><li>默认折叠，只说明「当前库已不再读取」和「可能被其他库使用」</li><li>不提供删除</li></ul>`,
+  failBefore: `<h3>未切换失败</h3><ul><li>红色横幅：仍在使用原位置，可重试</li><li>「更改位置…」同时变为「重试…」</li></ul>`,
+  failAfter: `<h3>已切换收尾失败</h3><ul><li>黄色横幅：已在使用新位置，只提供「完成剩余步骤…」</li><li>不出现改回原位置的入口</li></ul>`,
+  narrow: `<h3>窄窗口</h3><ul><li>当前库的操作按钮落到路径下方</li><li>路径单行截断，title 提示全文</li></ul>`,
+};
+
+function overlay(k, ui) {
+  if (k === "detach") return sheet({
+    title: `把「${OTHERS[0].name}」移出列表？`, sub: "文件不会被删除", width: 460, closeHref: "settings.html#normal",
+    body: `<p class="muted" style="margin:0 0 10px;color:var(--ink-2)">只是不再显示在这台电脑的数据库列表里，文件夹和里面的所有内容都保留在原处：</p>
+      <div class="route"><div class="rp"><span>位置</span><div class="path">${pathHtml(OTHERS[0].root)}</div></div></div>
+      <p style="margin:10px 0 0;color:var(--ink-2)">以后可以用「打开已有…」选择这个文件夹重新加入。</p>`,
+    foot: `<button class="btn" data-href="settings.html#normal">取消</button><button class="btn primary" data-href="settings.html#normal">移出列表</button>`,
+  });
+  if (k === "create") {
+    const form = createForm("empty", ui, { inDialog: true });
+    return `<div class="scrim"><div class="sheet" style="width:min(560px,100%)" role="dialog" aria-modal="true">
+      <header><div><h3>新建数据库</h3><p>创建成功后切换到新数据库</p></div><button class="ib x" data-href="settings.html#normal" aria-label="关闭"><i data-lucide="x"></i></button></header>
+      <div class="body" style="padding-bottom:18px">${form}</div></div></div>`;
+  }
+  return "";
+}
+
+mount({
+  file: "settings.html",
+  title: "数据库存储",
+  scenes: SCENES,
+  render: (k, ui) => {
+    if (k === "menu" && ui.menu === undefined) ui.menu = true;
+    if (ui.create) location.href = "settings.html#normal";
+    const page = k === "narrow" ? "normal" : k;
+    return {
+      html: settingsWin("同步", databasePage(page, ui), overlay(k, ui), { narrow: k === "narrow" })
+        + (k === "normal" ? anno("当前库：真实文件夹 + 里面有什么 + 模型去向", "left:560px;top:150px")
+          + anno("其他库只有「切换」；移出列表在 ⋯ 里，没有删除", "left:880px;top:470px") : "")
+        + (k === "failAfter" ? anno("已切换：不给回到原位置的入口", "left:820px;top:110px") : ""),
+      note: NOTES[k],
+    };
+  },
+});
+</script>
+</body>
+</html>

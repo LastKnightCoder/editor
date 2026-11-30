@@ -11,6 +11,7 @@ import {
 import PathUtil from "../utils/PathUtil";
 import { NEW_USER_SETTING } from "../../../shared/new-user-setting";
 import { registerModelStorageCommands } from "../services/model-storage-host";
+import { registerLibraryStorageCommands } from "../services/library-storage/host";
 import { Module } from "../types/module";
 
 class SettingModule implements Module {
@@ -21,6 +22,7 @@ class SettingModule implements Module {
 
   async init() {
     registerModelStorageCommands();
+    registerLibraryStorageCommands();
     backgroundPreferenceCommands.read.register(() => backgroundPreferencesSnapshot());
     backgroundPreferenceCommands.update.register((event, patch) => {
       const sender = event.sender as WebContents;

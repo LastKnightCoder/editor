@@ -626,8 +626,10 @@ describe("桌面编辑投影与资产保全", () => {
     });
     const saved = must(ContentDocumentTable.read(db, 7), "ContentDocumentTable.read(db, 7)");
     const path = String(saved.content[1].url);
-    expect(path).toContain(join("resources", "collaboration"));
-    expect(readFileSync(path, "utf8")).toBe("LEGACY_IMAGE");
+    expect(path).toContain("~/.editor/resources/collaboration/");
+    expect(
+      readFileSync(must(localAssets.resolveLocalFile(path), "resolved persistent image"), "utf8")
+    ).toBe("LEGACY_IMAGE");
     expect(saved.content[1].previewUrl).toBe(path);
     expect(saved.content.slice(2).map(node => node.url)).toEqual([localImage, remote]);
     expect(
@@ -644,7 +646,9 @@ describe("桌面编辑投影与资产保全", () => {
     expect(
       readNodeDocument(must(localSessions.get(localId), "localSessions.get(localId)").doc).content
     ).toEqual(saved.content);
-    expect(readFileSync(path, "utf8")).toBe("LEGACY_IMAGE");
+    expect(
+      readFileSync(must(localAssets.resolveLocalFile(path), "resolved persistent image"), "utf8")
+    ).toBe("LEGACY_IMAGE");
   });
 
   it.each([false, true])("附件仅在其他设备上时仍能打开、编辑和保存（共享=%s）", async shared => {

@@ -7,6 +7,12 @@ import crypto from "node:crypto";
 import log from "electron-log";
 import fetch from "node-fetch";
 import PathUtil from "../utils/PathUtil";
+import { libraryExecution, libraryRemoteMap } from "../services/library-storage/host";
+import { resourceContextForLocation } from "../services/library-storage/resource-context";
+import { libraryRequestHandler } from "../services/library-storage/request";
+import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
+const registerLibraryHandler: typeof ipcMain.handle = (channel, handler) =>
+  ipcMain.handle(channel, libraryRequestHandler(handler));
 
 interface RemoteVideoCacheEntry {
   id: string;
@@ -36,11 +42,9 @@ let requestCounter = 0;
 const activeSenders = new Map<number, WebContents>();
 
 const CACHE_FILE = "remote-video-cache.json";
-const REMOTE_RESOURCE_MAP = "remote_local_map.json";
 const REMOTE_VIDEO_CACHE_DIR = "remote-video-cache";
 
-const getCacheFilePath = () => path.join(PathUtil.getAppDir(), CACHE_FILE);
-const getResourceMapPath = () => path.join(PathUtil.getAppDir(), REMOTE_RESOURCE_MAP);
+const getCacheFilePath = () => path.join(libraryExecution.paths().location.root, CACHE_FILE);
 
 async function readCacheConfig(): Promise<RemoteVideoCacheConfig> {
   const filePath = getCacheFilePath();
@@ -62,37 +66,31 @@ async function writeCacheConfig(config: RemoteVideoCacheConfig) {
   await fs.writeFile(filePath, JSON.stringify(config, null, 2));
 }
 
-const resolveLocalPath = (targetPath: string) => {
-  if (targetPath.startsWith("~")) {
-    return path.join(PathUtil.getHomeDir(), targetPath.slice(1));
-  }
-  return targetPath;
+const resolveLocalPath = (target: string) => {
+  const location = libraryExecution.paths().location;
+  return resolveLibraryResourcePath(target, {
+    directory: location.root,
+    home: PathUtil.getHomeDir(),
+    locationId: location.locationId,
+    historicalDirectories: location.historicalRoots,
+  });
 };
 
 const keyOf = (url: string) => crypto.createHash("md5").update(url).digest("hex");
 
-async function removeRemoteResourceMapping(url: string) {
-  try {
-    const configPath = getResourceMapPath();
-    const text = await fs.readFile(configPath, "utf-8");
-    const config = JSON.parse(text) as Record<string, string>;
-    if (config[url]) {
-      delete config[url];
-      await fs.writeFile(configPath, JSON.stringify(config));
+const removeRemoteResourceMapping = (url: string, filename: string) =>
+  libraryRemoteMap.forget(
+    resourceContextForLocation(libraryExecution.paths().location),
+    url,
+    filename,
+    () => {
+      libraryExecution.paths();
     }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
-      return;
-    }
-    log.warn(
-      "[RemoteVideoCache] removeRemoteResourceMapping failed",
-      error instanceof Error ? error.message : error
-    );
-  }
-}
+  );
 
 async function ensureEntry(entry: RemoteVideoCacheEntry): Promise<RemoteVideoCacheEntry | null> {
   try {
+    entry.localPath = path.resolve(resolveLocalPath(entry.localPath));
     await fs.access(entry.localPath);
     return entry;
   } catch {
@@ -112,7 +110,7 @@ function getNextRequestId(): number {
 }
 
 async function getCacheDir(): Promise<string> {
-  const editorDir = PathUtil.getAppDir();
+  const editorDir = libraryExecution.paths().location.root;
   const cacheDir = path.join(editorDir, REMOTE_VIDEO_CACHE_DIR);
 
   try {
@@ -315,7 +313,7 @@ async function cacheRemoteVideo(
 }
 
 const init = async () => {
-  ipcMain.handle(
+  registerLibraryHandler(
     "remote-video-cache:add",
     async (
       _event,
@@ -351,7 +349,7 @@ const init = async () => {
     }
   );
 
-  ipcMain.handle("remote-video-cache:list", async () => {
+  registerLibraryHandler("remote-video-cache:list", async () => {
     const config = await readCacheConfig();
     const entries = Object.values(config.entries);
     const validEntries: RemoteVideoCacheEntry[] = [];
@@ -362,7 +360,7 @@ const init = async () => {
         validEntries.push(ensured);
       } else {
         delete config.entries[entry.id];
-        await removeRemoteResourceMapping(entry.url);
+        await removeRemoteResourceMapping(entry.url, entry.localPath);
         changed = true;
       }
     }
@@ -374,14 +372,14 @@ const init = async () => {
     );
   });
 
-  ipcMain.handle("remote-video-cache:delete", async (_event, { id }: { id: string }) => {
+  registerLibraryHandler("remote-video-cache:delete", async (_event, { id }: { id: string }) => {
     const config = await readCacheConfig();
     const entry = config.entries[id];
     if (!entry) {
       return false;
     }
     try {
-      await fs.unlink(entry.localPath);
+      await fs.unlink(resolveLocalPath(entry.localPath));
     } catch (error) {
       log.warn(
         "[RemoteVideoCache] delete file failed",
@@ -390,28 +388,28 @@ const init = async () => {
     }
     delete config.entries[id];
     await writeCacheConfig(config);
-    await removeRemoteResourceMapping(entry.url);
+    await removeRemoteResourceMapping(entry.url, entry.localPath);
     return true;
   });
 
-  ipcMain.handle("remote-video-cache:clear", async () => {
+  registerLibraryHandler("remote-video-cache:clear", async () => {
     const config = await readCacheConfig();
     const entries = Object.values(config.entries);
     for (const entry of entries) {
       try {
-        await fs.unlink(entry.localPath);
+        await fs.unlink(resolveLocalPath(entry.localPath));
       } catch (error) {
         log.warn(
           "[RemoteVideoCache] clear unlink failed",
           error instanceof Error ? error.message : error
         );
       }
-      await removeRemoteResourceMapping(entry.url);
+      await removeRemoteResourceMapping(entry.url, entry.localPath);
     }
     await writeCacheConfig({ entries: {} });
   });
 
-  ipcMain.handle(
+  registerLibraryHandler(
     "remote-video-cache:download-with-progress",
     async (event, { url, fileName }: { url: string; fileName?: string }) => {
       const requestId = getNextRequestId();
@@ -429,28 +427,31 @@ const init = async () => {
     }
   );
 
-  ipcMain.handle("remote-video-cache:get-status", async (_event, { url }: { url: string }) => {
-    const id = keyOf(url);
-    const config = await readCacheConfig();
-    const entry = config.entries[id];
+  registerLibraryHandler(
+    "remote-video-cache:get-status",
+    async (_event, { url }: { url: string }) => {
+      const id = keyOf(url);
+      const config = await readCacheConfig();
+      const entry = config.entries[id];
 
-    if (!entry) {
-      return null;
+      if (!entry) {
+        return null;
+      }
+
+      const ensured = await ensureEntry(entry);
+      if (!ensured) {
+        delete config.entries[id];
+        await writeCacheConfig(config);
+        return null;
+      }
+
+      return {
+        cached: true,
+        localPath: ensured.localPath,
+        fileSize: ensured.fileSize,
+      };
     }
-
-    const ensured = await ensureEntry(entry);
-    if (!ensured) {
-      delete config.entries[id];
-      await writeCacheConfig(config);
-      return null;
-    }
-
-    return {
-      cached: true,
-      localPath: ensured.localPath,
-      fileSize: ensured.fileSize,
-    };
-  });
+  );
 };
 
 export default { init };

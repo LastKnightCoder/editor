@@ -6,7 +6,6 @@ import { pdfText, pdfValue } from "./i18n";
 
 import { useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { v4 as uuid } from "uuid";
 import { useSettingsStore } from "@/app/settingsStore";
 import { aiNotifyText } from "@/services/notifications/ai.i18n";
 import { isViewingPage, notifyAiTask } from "@/services/notifications/aiNotify";
@@ -14,20 +13,15 @@ import { openPage } from "@/services/page-navigation";
 import { toast } from "@tau/ui";
 import {
   convertFileSrc,
-  createDir,
   createPdf,
   ensurePdfIndex,
-  getEditorDir,
   getPdfById,
   getPdfIndexStatuses,
   getPdfLibrary,
-  getSep,
-  pathExists,
-  readBinaryFile,
   removePdf,
   selectFile,
+  showInFolder,
   updatePdf,
-  writeBinaryFile,
 } from "@/commands";
 import useUploadResource from "@/hooks/useUploadResource";
 import useGlobalStateStore from "@/stores/useGlobalStateStore";
@@ -36,6 +30,10 @@ import { remoteResourceToLocal } from "@/utils";
 import type { Pdf, PdfLibraryItem } from "@/types";
 import { toEntry, type PdfEntry } from "./model";
 import { saveThumbnailFromBytes } from "./thumbnails";
+import { captureLibraryFiles } from "@/services/library-files";
+import { bindDatabaseCommands } from "@/services/command-context";
+import { copyFileToLocal } from "@/utils/resouce";
+import { resolveLocalMediaPath } from "@/utils/localMediaPath";
 
 const hasBridge = typeof window !== "undefined" && Boolean(window.electron);
 
@@ -114,22 +112,9 @@ export function usePdfDetail(id: number) {
 
 /* ───────── 写入 ───────── */
 
-/** 复制到 <编辑器目录>/resources，文件名加 uuid 防撞 */
-async function storeLocalCopy(bytes: Uint8Array, fileName: string): Promise<string> {
-  const sep = await getSep();
-  const dir = (await getEditorDir()) + sep + "resources";
-  if (!(await pathExists(dir))) await createDir(dir);
-  const dot = fileName.lastIndexOf(".");
-  const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
-  const ext = dot > 0 ? fileName.slice(dot) : ".pdf";
-  const target = `${dir}${sep}${stem}_${uuid()}${ext}`;
-  await writeBinaryFile(target, bytes);
-  return target;
-}
-
 /** 文件实际所在的本地路径：远程文件会下载到缓存 */
 export async function resolvePdfPath(pdf: Pdf): Promise<string> {
-  if (pdf.isLocal) return pdf.filePath;
+  if (pdf.isLocal) return resolveLocalMediaPath(pdf.filePath);
   if (!pdf.remoteUrl) throw new Error("无法定位 PDF 文件");
   return remoteResourceToLocal(pdf.remoteUrl);
 }
@@ -141,27 +126,33 @@ export function usePdfActions() {
   const invalidate = () => client.invalidateQueries({ queryKey: ["pdfs"] });
 
   const importOne = async (file: File, upload: boolean) => {
+    const { context } = await captureLibraryFiles();
+    const bound = bindDatabaseCommands({ createPdf }, context);
     const bytes = new Uint8Array(await file.arrayBuffer());
     let remoteUrl = "";
     if (upload) {
       try {
         remoteUrl =
-          (await uploadResource(new File([bytes], file.name, { type: "application/pdf" }))) ?? "";
+          (await uploadResource(
+            new File([bytes], file.name, { type: "application/pdf" }),
+            undefined,
+            context
+          )) ?? "";
       } catch (error) {
         console.error("[pdfs] 上传失败", error);
       }
       if (!remoteUrl)
         toast.warning(pdfText("feedback.localAfterUploadFailure", { name: pdfValue(file.name) }));
     }
-    const pdf = await createPdf({
+    const pdf = await bound.createPdf({
       fileName: file.name,
-      filePath: remoteUrl ? "" : await storeLocalCopy(bytes, file.name),
+      filePath: remoteUrl ? "" : await copyFileToLocal(file, file.name, context),
       isLocal: !remoteUrl,
       remoteUrl,
       tags: [],
       category: "",
     });
-    await saveThumbnailFromBytes(pdf.id, bytes);
+    await saveThumbnailFromBytes(pdf.id, bytes, context);
   };
 
   return {
@@ -217,12 +208,16 @@ export function usePdfActions() {
     async uploadToCloud(entry: PdfEntry) {
       const id = toast.loading(pdfText("feedback.uploading", { title: pdfValue(entry.title) }));
       try {
-        const bytes = await readBinaryFile(entry.raw.filePath);
+        const { context, commands } = await captureLibraryFiles();
+        const bound = bindDatabaseCommands({ updatePdf }, context);
+        const bytes = await commands.readBinaryFile(entry.raw.filePath);
         const url = await uploadResource(
-          new File([new Uint8Array(bytes)], entry.raw.fileName, { type: "application/pdf" })
+          new File([new Uint8Array(bytes)], entry.raw.fileName, { type: "application/pdf" }),
+          undefined,
+          context
         );
         if (!url) throw new Error("上传未返回地址");
-        await updatePdf({ ...entry.raw, isLocal: false, remoteUrl: url, filePath: "" });
+        await bound.updatePdf({ ...entry.raw, isLocal: false, remoteUrl: url, filePath: "" });
         toast.resolve(id, pdfText("feedback.uploaded"));
       } catch (error) {
         console.error("[pdfs] 上传失败", error);
@@ -230,6 +225,11 @@ export function usePdfActions() {
         toast.error(pdfText("feedback.uploadFailed"));
       }
       await invalidate();
+    },
+
+    async reveal(entry: PdfEntry) {
+      const { context } = await captureLibraryFiles();
+      await showInFolder(await resolveLocalMediaPath(entry.raw.filePath, context));
     },
 
     /** 文件丢失时重新选择位置 */
@@ -317,10 +317,15 @@ export function usePdfActions() {
 export function useCreatePdfRecord() {
   const client = useQueryClient();
   return async (input: Omit<Pdf, "id" | "createTime" | "updateTime">): Promise<Pdf> => {
-    const pdf = await createPdf(input);
+    const { context, commands } = await captureLibraryFiles();
+    const pdf = await bindDatabaseCommands({ createPdf }, context).createPdf(input);
     if (input.isLocal && input.filePath) {
       try {
-        await saveThumbnailFromBytes(pdf.id, await readBinaryFile(input.filePath));
+        await saveThumbnailFromBytes(
+          pdf.id,
+          await commands.readBinaryFile(input.filePath),
+          context
+        );
       } catch (error) {
         console.warn("[pdfs] 生成缩略图失败", error);
       }

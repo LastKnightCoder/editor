@@ -1,6 +1,8 @@
 import { Module } from "../types/module";
 import Express, { NextFunction, Request, Response } from "express";
 import PathUtil from "../utils/PathUtil";
+import { libraryStaticFiles } from "../services/library-storage/static-files";
+import { libraryRegistry } from "../services/library-storage/host";
 import http from "http";
 import WebSocket, { WebSocketServer } from "ws";
 import { v4 as uuidv4 } from "uuid";
@@ -103,7 +105,7 @@ class ServerModule implements Module {
           return;
         }
         // 应用目录里有库文件、设置（含模型密钥）、会话与凭据，只放行资源类文件
-        if (!isServableStaticPath(req.path)) {
+        if (!req.path.startsWith("/libraries/") && !isServableStaticPath(req.path)) {
           res.status(404);
           res.setHeader("Content-Type", "text/plain; charset=utf-8");
           res.end("Not Found");
@@ -111,6 +113,7 @@ class ServerModule implements Module {
         }
         next();
       });
+      this.app.use(libraryStaticFiles(libraryRegistry));
       this.app.use(Express.static(appDir));
       this.app.use(
         (

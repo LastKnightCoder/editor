@@ -4,7 +4,12 @@ import path from "node:path";
 import { ensureDir, pathExists } from "fs-extra/esm";
 
 import BackendWebSocketServer from "../utils/BackendWebSocketServer";
-import PathUtil from "../utils/PathUtil";
+import type { LibraryLocation } from "@/commands/contracts/library-storage";
+import { libraryExecution, libraryRegistry } from "../services/library-storage/host";
+import { libraryRequestHandler } from "../services/library-storage/request";
+import { collectLibraryResourceReferences } from "../services/library-storage/resource-references";
+import { resourceContextForLocation } from "../services/library-storage/resource-context";
+import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
 import log from "electron-log";
 import {
   IRateLimitConfig,
@@ -110,7 +115,7 @@ class RateLimitedExecutor {
 
 interface ProviderAdapter {
   dispose?(): Promise<void>;
-  list(prefix: string): Promise<IRemoteFileInfo[]>;
+  list(prefix: string, required: ReadonlySet<string>): Promise<IRemoteFileInfo[]>;
   uploadPath(objectName: string, localPath: string, check: () => void): Promise<void>;
   downloadPath(objectName: string, localPath: string, check: () => void): Promise<void>;
 }
@@ -135,8 +140,14 @@ class PluginResourceAdapter implements ProviderAdapter {
       Boolean(await this.call("uploadFile", [name, bytes])),
     downloadFile: async (name: string) => this.call("downloadFile", [name]) as Promise<Uint8Array>,
   };
-  async list(prefix: string) {
-    const entries = (await this.call("listFiles", [prefix])) as IRemoteFileInfo[];
+  async list(prefix: string, required: ReadonlySet<string>) {
+    const entries: IRemoteFileInfo[] = [];
+    for (const name of required) {
+      assertFileName(name);
+      const object = await resourceManifestObject(name, chunkDigest);
+      if (!object.startsWith(prefix)) throw new Error("资源对象身份无效");
+      if (await this.store.fileExists(object)) entries.push({ name, path: object, size: 0 });
+    }
     const files: IRemoteFileInfo[] = [];
     const names = new Set<string>();
     for (const entry of entries) {
@@ -181,6 +192,32 @@ class ResourceSyncModule {
   private lastOptions: ResourceSyncOptions | null = null;
   private executor: RateLimitedExecutor | null = null;
 
+  private readonly libraries = new Map<string, ResourceSyncModule>();
+  constructor(private readonly location?: LibraryLocation) {}
+
+  private current(): ResourceSyncModule {
+    const location = libraryExecution.paths().location;
+    let sync = this.libraries.get(location.locationId);
+    if (!sync) {
+      sync = new ResourceSyncModule(location);
+      this.libraries.set(location.locationId, sync);
+    }
+    sync.backendServer = this.backendServer;
+    return sync;
+  }
+  private owner(): LibraryLocation {
+    if (!this.location) throw new Error("资源同步缺少所属资料库");
+    return libraryRegistry.location(this.location.name, this.location.locationId);
+  }
+  assertIdle(roots: readonly string[]): void {
+    if (
+      [...this.libraries.values()].some(
+        sync => sync.location && roots.includes(sync.location.root) && sync.running
+      )
+    )
+      throw new Error("资料库仍有资源正在同步，请停止后再迁移");
+  }
+
   async init(backendServer: BackendWebSocketServer) {
     this.backendServer = backendServer;
     this.registerIpcHandlers();
@@ -201,61 +238,70 @@ class ResourceSyncModule {
   }
 
   private registerIpcHandlers() {
-    ipcMain.handle("resource-sync:start", async (event, options) => {
-      return await this.startSync(options as ResourceSyncOptions, event.sender.id);
+    type Handler = Parameters<typeof ipcMain.handle>[1];
+    const handle = (
+      channel: string,
+      handler: (sync: ResourceSyncModule, ...args: Parameters<Handler>) => ReturnType<Handler>
+    ) =>
+      ipcMain.handle(
+        channel,
+        libraryRequestHandler((event, ...args) => handler(this.current(), event, ...args))
+      );
+    handle("resource-sync:start", async (sync, event, options) => {
+      return await sync.startSync(options as ResourceSyncOptions, event.sender.id);
     });
 
-    ipcMain.handle("resource-sync:resume", async (event, options) => {
-      const payload = (options as ResourceSyncOptions) || this.lastOptions;
+    handle("resource-sync:resume", async (sync, event, options) => {
+      const payload = (options as ResourceSyncOptions) || sync.lastOptions;
       if (!payload) return { ok: false, message: "缺少同步配置" };
-      return await this.startSync(payload, event.sender.id);
+      return await sync.startSync(payload, event.sender.id);
     });
 
-    ipcMain.handle("resource-sync:retry-failed", async (event, options, fileName?: string) => {
-      const payload = (options as ResourceSyncOptions) || this.lastOptions;
+    handle("resource-sync:retry-failed", async (sync, event, options, fileName?: string) => {
+      const payload = (options as ResourceSyncOptions) || sync.lastOptions;
       if (!payload) return { ok: false, message: "缺少同步配置" };
-      return await this.startSync(payload, event.sender.id, { retryFailedOnly: true, fileName });
+      return await sync.startSync(payload, event.sender.id, { retryFailedOnly: true, fileName });
     });
 
-    ipcMain.handle("resource-sync:cancel", async () => {
-      this.cancelRequested = true;
+    handle("resource-sync:cancel", async sync => {
+      sync.cancelRequested = true;
       return { ok: true };
     });
 
-    ipcMain.handle(
+    handle(
       "resource-sync:get-snapshot",
-      async (_event, options: ResourceSyncOptions): Promise<ResourceSyncSnapshot> => {
-        const fileName = this.getStatusFileName(options).fileName;
-        if (fileName === this.currentStatusName) {
+      async (sync, _event, options: ResourceSyncOptions): Promise<ResourceSyncSnapshot> => {
+        const fileName = sync.getStatusFileName(options).fileName;
+        if (fileName === sync.currentStatusName) {
           return {
-            progress: this.progress,
+            progress: sync.progress,
             statusFile:
-              this.planReady && this.statusMeta
-                ? { ...this.statusMeta.file, files: this.statuses }
+              sync.planReady && sync.statusMeta
+                ? { ...sync.statusMeta.file, files: sync.statuses }
                 : null,
           };
         }
-        const { file } = await this.prepareStatusFile(options);
-        return { progress: this.createEmptyProgress(), statusFile: file };
+        const { file } = await sync.prepareStatusFile(options);
+        return { progress: sync.createEmptyProgress(), statusFile: file };
       }
     );
 
-    ipcMain.handle("resource-sync:list-local-files", async () => {
-      const directory = path.join(PathUtil.getAppDir(), RESOURCE_PREFIX);
+    handle("resource-sync:list-local-files", async sync => {
+      const directory = path.join(sync.owner().root, RESOURCE_PREFIX);
       await ensureDir(directory);
-      return this.scanLocalFiles(directory);
+      return sync.scanLocalFiles(directory);
     });
 
-    ipcMain.handle("resource-sync:refresh", async (event, options) => {
+    handle("resource-sync:refresh", async (sync, event, options) => {
       try {
-        const payload = (options as ResourceSyncOptions) || this.lastOptions;
+        const payload = (options as ResourceSyncOptions) || sync.lastOptions;
         if (!payload) {
           throw new Error("缺少同步配置");
         }
-        if (this.running) {
+        if (sync.running) {
           throw new Error("资源同步正在进行中，无法刷新");
         }
-        const status = await this.refreshStatus(payload, event.sender.id);
+        const status = await sync.refreshStatus(payload, event.sender.id);
         return status;
       } catch (error) {
         log.error("[resource-sync] refresh failed", error);
@@ -455,7 +501,7 @@ class ResourceSyncModule {
   }
 
   private getResourceBlacklist() {
-    const db = databaseModule.getCurrentDatabase();
+    const db = databaseModule.getDatabase(this.owner().name);
     if (!db) return new Set<string>();
     try {
       const rows = db.prepare("SELECT file_name FROM resource_sync_blacklist").all() as Array<{
@@ -469,7 +515,8 @@ class ResourceSyncModule {
   }
 
   private async prepareStatusFile(options: ResourceSyncOptions): Promise<StatusFileMeta> {
-    const statusDir = path.join(PathUtil.getAppDir(), STATUS_DIR_NAME);
+    const location = this.owner();
+    const statusDir = path.join(location.root, STATUS_DIR_NAME, location.id);
     await ensureDir(statusDir);
     const statusInfo = this.getStatusFileName(options);
     const { fileName, config } = statusInfo;
@@ -542,11 +589,13 @@ class ResourceSyncModule {
     retryTargets?: Set<string> | null,
     blacklist?: Set<string> | null
   ) {
-    const resourcesDir = path.join(PathUtil.getAppDir(), RESOURCE_PREFIX);
+    const resourcesDir = path.join(this.owner().root, RESOURCE_PREFIX);
     await ensureDir(resourcesDir);
 
-    const localFiles = await this.scanLocalFiles(resourcesDir);
-    const remoteFiles = await adapter.list(RESOURCE_OBJECT_PREFIX);
+    const referenced = await this.referencedNames();
+    const localFiles = await this.scanLocalFiles(resourcesDir, referenced);
+    const required = new Set([...referenced, ...localFiles.map(file => file.name)]);
+    const remoteFiles = await adapter.list(RESOURCE_OBJECT_PREFIX, required);
     const remoteMap = new Map<string, IRemoteFileInfo>(remoteFiles.map(item => [item.name, item]));
 
     const newStatuses: Record<string, IFileSyncStatus> = {};
@@ -649,12 +698,39 @@ class ResourceSyncModule {
     return status;
   }
 
-  private async scanLocalFiles(baseDir: string) {
+  private async referencedNames(): Promise<Set<string>> {
+    const location = this.owner();
+    const references = await collectLibraryResourceReferences(location);
+    const context = resourceContextForLocation(location);
+    const directory = path.join(location.root, RESOURCE_PREFIX);
+    const names = new Set<string>();
+    for (const value of references.values) {
+      const filename = resolveLibraryResourcePath(value, context);
+      if (!path.isAbsolute(filename)) continue;
+      const relative = path.relative(directory, filename);
+      // 保留现有平铺资源协议；协作的嵌套资产继续由原协作传输负责。
+      if (
+        !relative ||
+        path.basename(relative) !== relative ||
+        relative === "." ||
+        relative === ".."
+      )
+        continue;
+      assertFileName(relative);
+      names.add(relative);
+    }
+    return names;
+  }
+
+  private async scanLocalFiles(baseDir: string, referenced?: ReadonlySet<string>) {
+    const location = this.owner();
+    const selected =
+      location.layout === "legacy" ? (referenced ?? (await this.referencedNames())) : undefined;
     const entries = await fs.readdir(baseDir, { withFileTypes: true });
     const files: Array<{ name: string; path: string; size: number }> = [];
 
     for (const entry of entries) {
-      if (entry.isFile()) {
+      if (entry.isFile() && (!selected || selected.has(entry.name))) {
         const fullPath = path.join(baseDir, entry.name);
         const stat = await fs.stat(fullPath);
         files.push({
@@ -688,6 +764,7 @@ class ResourceSyncModule {
 
     try {
       const check = () => {
+        this.owner();
         if (this.cancelRequested) throw new DOMException("资源同步已取消", "AbortError");
       };
       if (task.direction === "upload")
@@ -749,6 +826,8 @@ class ResourceSyncModule {
   private notifyProgress() {
     if (!this.backendServer) return;
     this.backendServer.sendNotification("resource-sync:progress-update", {
+      databaseName: this.location?.name,
+      locationId: this.location?.locationId,
       progress: this.progress,
     });
   }

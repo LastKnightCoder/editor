@@ -22,12 +22,27 @@ import {
   stageModelMigration,
   validateModelDirectories,
 } from "./model-storage-migration";
+import { LibraryModelStorage } from "./library-model-storage";
+import { libraryExecution, libraryRegistry } from "./library-storage/host";
 
 type Directories = Partial<Record<ModelStorageKind, string>>;
 type Retained = Partial<Record<ModelStorageKind, string[]>>;
-interface StorageHooks {
+export interface StorageHooks {
   beforeChange?(kind: ModelStorageKind): Promise<void>;
   progress?(progress: ModelStorageProgress): void;
+}
+export interface ModelStoragePersistence {
+  directory(kind: ModelStorageKind): string;
+  commit(kind: ModelStorageKind, target: string): Promise<void>;
+  validateTarget?(kind: ModelStorageKind, target: string): Promise<void>;
+  canCleanupSource?(kind: ModelStorageKind, directory: string): boolean;
+  prepareAssets?(
+    kind: ModelStorageKind,
+    source: string,
+    target: string,
+    mode: "use" | "move",
+    report: (phase: "copying" | "verifying", copied: number, total: number) => void
+  ): Promise<{ verify(): Promise<void>; retainedDirectories: string[] } | undefined>;
 }
 
 const modelBytes = (models: Awaited<ReturnType<typeof collectModelFiles>>) =>
@@ -80,7 +95,8 @@ export class ModelStorage {
 
   constructor(
     private readonly userData: () => string,
-    private readonly catalog: (kind: ModelStorageKind) => StoredModel[] = storedModels
+    private readonly catalog: (kind: ModelStorageKind) => StoredModel[] = storedModels,
+    private readonly persistence?: ModelStoragePersistence
   ) {}
 
   setHooks(hooks: StorageHooks) {
@@ -160,6 +176,7 @@ export class ModelStorage {
 
   directory(kind: ModelStorageKind): string {
     assertKind(kind);
+    if (this.persistence) return this.persistence.directory(kind);
     this.load();
     return (
       this.directories[kind] ??
@@ -231,6 +248,7 @@ export class ModelStorage {
     return this.use(kind, async directory => {
       const roots = await validateModelDirectories(directory, target, true);
       await this.checkOtherDirectory(kind, roots.target);
+      await this.persistence?.validateTarget?.(kind, roots.target);
       const models = await recognizedModels(roots.target, this.catalog(kind));
       let sourceModels: string[] = [];
       let sourceError: string | undefined;
@@ -273,6 +291,7 @@ export class ModelStorage {
   }
 
   private commit(kind: ModelStorageKind, directory: string) {
+    if (this.persistence) return this.persistence.commit(kind, directory);
     return this.save(() => ({ directories: { ...this.directories, [kind]: directory } }));
   }
 
@@ -343,11 +362,13 @@ export class ModelStorage {
       }
     };
     let staged: Awaited<ReturnType<typeof stageModelMigration>> | undefined;
+    let assets: Awaited<ReturnType<NonNullable<ModelStoragePersistence["prepareAssets"]>>>;
     let committed = false;
     try {
       report("checking");
       const roots = await validateModelDirectories(directory, target, mode === "use");
       await this.checkOtherDirectory(kind, roots.target);
+      await this.persistence?.validateTarget?.(kind, roots.target);
       for (const [otherKind, reserved] of this.targets)
         if (otherKind !== kind) assertModelRootSeparation(roots.target, reserved);
       this.targets.set(kind, roots.target);
@@ -359,23 +380,51 @@ export class ModelStorage {
       const models = await collectModelFiles(roots.source, names);
       progress = { ...progress, totalBytes: modelBytes(models) };
       await this.hooks.beforeChange?.(kind);
+      const modelTotal = progress.totalBytes;
+      let assetBytes = 0;
+      assets = await this.persistence?.prepareAssets?.(
+        kind,
+        roots.source,
+        roots.target,
+        mode,
+        (phase, copied, total) => {
+          assetBytes = copied;
+          progress = { ...progress, totalBytes: modelTotal + total };
+          report(phase, copied);
+        }
+      );
       if (models.length) {
-        staged = await stageModelMigration(roots.source, roots.target, models, report, kind);
+        staged = await stageModelMigration(
+          roots.source,
+          roots.target,
+          models,
+          (phase, bytes) => report(phase, assetBytes + bytes),
+          kind
+        );
         report("verifying");
         await staged.verify();
       }
       // 再验真实目录，防止长时间复制后挂载点或目录联接已被外部替换。
       const current = await validateModelDirectories(directory, target, mode === "use");
       await this.checkOtherDirectory(kind, current.target);
+      await this.persistence?.validateTarget?.(kind, current.target);
       if (current.source !== roots.source || current.target !== roots.target)
         throw new ModelStorageError("source-changed", "目录在迁移期间发生变化，请重新选择");
+      await assets?.verify();
       report("switching");
       await this.commit(kind, roots.target);
       committed = true;
       report("cleaning");
-      const retainedDirectories =
-        mode === "move" ? await cleanupSourceModels(roots.source, roots.target, models) : [];
-      if (mode === "move")
+      const retainedModels =
+        mode === "move"
+          ? this.persistence?.canCleanupSource?.(kind, roots.source) === false
+            ? models.map(model => path.join(roots.source, model.name))
+            : await cleanupSourceModels(roots.source, roots.target, models)
+          : [];
+      const retainedDirectories = [
+        ...new Set([...retainedModels, ...(assets?.retainedDirectories ?? [])]),
+      ];
+      if (mode === "move" || retainedDirectories.length)
         await this.save(() => ({
           retained: {
             ...this.retained,
@@ -400,4 +449,13 @@ export class ModelStorage {
   }
 }
 
-export const modelStorage = new ModelStorage(() => app.getPath("userData"));
+export const modelStorage = new LibraryModelStorage({
+  registry: libraryRegistry,
+  execution: libraryExecution,
+  create: (location, persistence) =>
+    new ModelStorage(
+      () => path.join(app.getPath("userData"), "library-model-settings", location.id),
+      storedModels,
+      persistence
+    ),
+});

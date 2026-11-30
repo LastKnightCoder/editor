@@ -1,7 +1,6 @@
 import { promises as fs } from "node:fs";
 import { extname, join } from "node:path";
 import crypto from "node:crypto";
-import PathUtil from "../utils/PathUtil";
 
 const DEFAULT_CACHE_VERSION = "v1";
 const DEFAULT_LIMIT_BYTES = 2 * 1024 * 1024 * 1024; // 2GB
@@ -15,7 +14,7 @@ interface CacheFileInfo {
 }
 
 interface VibeLearningMediaCacheOptions {
-  rootDir?: string;
+  rootDir: string;
   limitBytes?: number;
 }
 
@@ -88,8 +87,8 @@ export class VibeLearningMediaCache {
   private readonly transcriptionDir: string;
   private readonly optimizationDir: string;
 
-  constructor(options: VibeLearningMediaCacheOptions = {}) {
-    this.rootDir = options.rootDir || join(PathUtil.getAppDir(), "cache", "vibe-learning-media");
+  constructor(options: VibeLearningMediaCacheOptions) {
+    this.rootDir = options.rootDir;
     this.limitBytes = options.limitBytes ?? DEFAULT_LIMIT_BYTES;
     this.audioDir = join(this.rootDir, "audio");
     this.transcriptionDir = join(this.rootDir, "transcription");
@@ -311,6 +310,3 @@ export class VibeLearningMediaCache {
     }
   }
 }
-
-const vibeLearningMediaCache = new VibeLearningMediaCache();
-export default vibeLearningMediaCache;

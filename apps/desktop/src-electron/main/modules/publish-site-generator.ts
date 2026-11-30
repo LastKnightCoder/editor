@@ -61,6 +61,7 @@ export interface PublishSelectionInput {
 }
 
 export interface PublishGeneratorOptions {
+  resourceContext?: import("@tau/shared/resource-path").LibraryResourceContext;
   resourceDeclarations?: ContentResourceDeclarations;
   buildSearchIndex?: (
     input: BuildPublishSearchIndexInput
@@ -152,6 +153,7 @@ export class PublishSiteGenerator {
   private readonly pluginCatalog: PublishPluginCatalog;
   private readonly buildSearchIndex: NonNullable<PublishGeneratorOptions["buildSearchIndex"]>;
   private readonly resourceDeclarations: ContentResourceDeclarations;
+  private readonly resourceContext?: import("@tau/shared/resource-path").LibraryResourceContext;
 
   constructor(options: PublishGeneratorOptions) {
     if (options.plugins?.plugins.length && !options.buildSearchIndex)
@@ -163,6 +165,7 @@ export class PublishSiteGenerator {
     this.logger = options.logger;
     this.pluginCatalog = new PublishPluginCatalog(options.plugins);
     this.resourceDeclarations = options.resourceDeclarations ?? {};
+    this.resourceContext = options.resourceContext;
   }
 
   /** 生成全部发布文件 */
@@ -221,7 +224,11 @@ export class PublishSiteGenerator {
       identity => this.linkTargets[identity],
       warning => contentWarnings.add(warning)
     );
-    const images = new PublishImages(site.basePath, this.resourceDeclarations);
+    const images = new PublishImages(
+      site.basePath,
+      this.resourceDeclarations,
+      this.resourceContext
+    );
     this.output = new PublishDataOutput(
       (data, dataPath) => this.pluginCatalog.dependencies(data, dataPath),
       identity => this.linkTargets[identity],

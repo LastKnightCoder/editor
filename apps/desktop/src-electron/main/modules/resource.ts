@@ -1,5 +1,5 @@
 import { ipcMain, dialog, shell } from "electron";
-import { basename, parse, extname, join } from "node:path";
+import { basename, parse, extname, join, resolve } from "node:path";
 import { exec } from "node:child_process";
 import { getFonts } from "font-list";
 import { promises as fs } from "node:fs";
@@ -7,6 +7,9 @@ import PathUtil from "../utils/PathUtil";
 import { Module } from "../types/module";
 import crypto from "node:crypto";
 import sharp from "sharp";
+import { libraryExecution } from "../services/library-storage/host";
+import { libraryRequestHandler } from "../services/library-storage/request";
+import { containsPath } from "../services/library-storage/files";
 
 class ResourceModule implements Module {
   name = "resource";
@@ -49,21 +52,33 @@ class ResourceModule implements Module {
     });
 
     // PDF缓存相关方法
-    ipcMain.handle("write-cache-file", async (_, filePath: string, data: unknown) => {
-      return this.writeCacheFile(filePath, data);
-    });
+    ipcMain.handle(
+      "write-cache-file",
+      libraryRequestHandler(async (_, filePath: string, data: unknown) => {
+        return this.writeCacheFile(filePath, data);
+      })
+    );
 
-    ipcMain.handle("read-cache-file", async (_, filePath: string) => {
-      return this.readCacheFile(filePath);
-    });
+    ipcMain.handle(
+      "read-cache-file",
+      libraryRequestHandler(async (_, filePath: string) => {
+        return this.readCacheFile(filePath);
+      })
+    );
 
-    ipcMain.handle("cache-file-exists", async (_, filePath: string) => {
-      return this.cacheFileExists(filePath);
-    });
+    ipcMain.handle(
+      "cache-file-exists",
+      libraryRequestHandler(async (_, filePath: string) => {
+        return this.cacheFileExists(filePath);
+      })
+    );
 
-    ipcMain.handle("delete-cache-file", async (_, filePath: string) => {
-      return this.deleteCacheFile(filePath);
-    });
+    ipcMain.handle(
+      "delete-cache-file",
+      libraryRequestHandler(async (_, filePath: string) => {
+        return this.deleteCacheFile(filePath);
+      })
+    );
 
     ipcMain.handle("compress-image", async (_, buffer: Uint8Array, mimeType: string) => {
       return this.compressImage(Buffer.from(buffer), mimeType);
@@ -123,7 +138,15 @@ class ResourceModule implements Module {
 
   // 获取缓存目录路径
   private getCacheDir() {
-    return join(PathUtil.getAppDir(), "cache");
+    return join(libraryExecution.paths().location.root, "cache");
+  }
+
+  private cachePath(filePath: string): string {
+    const root = this.getCacheDir(),
+      filename = resolve(root, filePath);
+    if (!filePath || filename === root || !containsPath(root, filename))
+      throw new Error("缓存文件超出本库目录");
+    return filename;
   }
 
   // 确保缓存目录存在
@@ -140,8 +163,8 @@ class ResourceModule implements Module {
   // 写入缓存文件
   async writeCacheFile(filePath: string, data: unknown): Promise<void> {
     try {
-      const cacheDir = await this.ensureCacheDir();
-      const fullPath = join(cacheDir, filePath);
+      await this.ensureCacheDir();
+      const fullPath = this.cachePath(filePath);
 
       // 确保父目录存在
       const parentDir = join(fullPath, "..");
@@ -157,8 +180,7 @@ class ResourceModule implements Module {
   // 读取缓存文件
   async readCacheFile(filePath: string): Promise<unknown | null> {
     try {
-      const cacheDir = this.getCacheDir();
-      const fullPath = join(cacheDir, filePath);
+      const fullPath = this.cachePath(filePath);
       const data = await fs.readFile(fullPath, "utf-8");
       return JSON.parse(data);
     } catch (error) {
@@ -170,8 +192,7 @@ class ResourceModule implements Module {
   // 检查缓存文件是否存在
   async cacheFileExists(filePath: string): Promise<boolean> {
     try {
-      const cacheDir = this.getCacheDir();
-      const fullPath = join(cacheDir, filePath);
+      const fullPath = this.cachePath(filePath);
       await fs.access(fullPath);
       return true;
     } catch {
@@ -182,8 +203,7 @@ class ResourceModule implements Module {
   // 删除缓存文件
   async deleteCacheFile(filePath: string): Promise<void> {
     try {
-      const cacheDir = this.getCacheDir();
-      const fullPath = join(cacheDir, filePath);
+      const fullPath = this.cachePath(filePath);
       await fs.unlink(fullPath);
     } catch (error) {
       // 文件不存在或删除失败，忽略错误

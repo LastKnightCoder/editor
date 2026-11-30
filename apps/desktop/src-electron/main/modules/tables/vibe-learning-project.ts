@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { rmSync, existsSync } from "node:fs";
 import log from "electron-log";
 import {
@@ -15,7 +15,6 @@ import ChatSessionTable from "./chat-session";
 import VLNoteTable from "./vl-note";
 import VLQuizTable from "./vl-quiz";
 import vibeLearningDBManager from "../vibe-learning-db";
-import PathUtil from "../../utils/PathUtil";
 import { getNextModuleEntityId } from "./module-entity-id";
 import { notebookSourceOf } from "../entity-context/context-lineage";
 import type { ContextLineageItem } from "@/types/entity-context";
@@ -190,7 +189,7 @@ export default class VibeLearningProjectTable {
     vibeLearningDBManager.deleteDatabase(mainDbName, id);
 
     const dbNameWithoutExt = mainDbName.replace(/\.db$/, "");
-    const markdownDir = join(PathUtil.getAppDir(), "vibe-learning", dbNameWithoutExt, String(id));
+    const markdownDir = join(dirname(db.name), "vibe-learning", dbNameWithoutExt, String(id));
     if (!existsSync(markdownDir)) return;
     try {
       rmSync(markdownDir, { recursive: true, force: true });

@@ -19,6 +19,7 @@ import {
 import { ResourceSyncStatus, type IFileSyncStatus, type ResourceSyncSnapshot } from "@/types";
 import useSettingStore, { ESync } from "@/stores/useSettingStore";
 import { SyncSection } from "../sections/SyncSection";
+import type { LibraryLocation } from "@/commands/contracts/library-storage";
 
 const mocks = vi.hoisted(() => ({
   pluginState: "active",
@@ -26,8 +27,25 @@ const mocks = vi.hoisted(() => ({
   sections: [] as unknown[],
   probe: vi.fn(async () => ({ version: 0 })),
 }));
+const libraries = vi.hoisted(() => ({
+  read: vi.fn(),
+  create: vi.fn(),
+  detach: vi.fn(),
+  open: vi.fn(),
+  created: [] as LibraryLocation[],
+  detached: new Set<string>(),
+}));
+vi.mock("@/commands/library-storage", () => ({
+  readLibraryCatalog: libraries.read,
+  createLibrary: libraries.create,
+  detachLibrary: libraries.detach,
+  openLibraryDirectory: libraries.open,
+  readLibraryMoves: async () => ({ blocking: false, operations: [] }),
+}));
+vi.mock("@/commands/file", () => ({ selectFile: vi.fn() }));
 
 vi.mock("@/commands", () => ({
+  cancelResourceSync: vi.fn(async () => ({ ok: true })),
   getResourceSyncSnapshot: vi.fn(),
   retryFailedResourceSync: vi.fn(),
   startResourceSync: vi.fn(),
@@ -110,6 +128,52 @@ const providerSection = (pluginId: string, title: string) => ({
 beforeEach(() => {
   queryClient = new QueryClient();
   mocks.sections = [];
+  libraries.created = [];
+  libraries.detached.clear();
+  libraries.read.mockReset().mockImplementation(async () => {
+    const current: LibraryLocation[] = useSettingStore
+      .getState()
+      .setting.database.databases.map(item => ({
+        name: item.name,
+        id: "id-" + item.name,
+        locationId: "location-" + item.name,
+        sourceId: "fixture-source",
+        root: "/data/" + item.name,
+        layout: "directory",
+        modelDirectories: {},
+        historicalRoots: [],
+      }));
+    return {
+      version: 1,
+      revision: 1,
+      defaultParent: "D:/databases",
+      libraries: [
+        ...new Map(
+          [...current, ...libraries.created]
+            .filter(item => !libraries.detached.has(item.name))
+            .map(item => [item.name, item])
+        ).values(),
+      ],
+    };
+  });
+  libraries.create.mockReset().mockImplementation(async request => {
+    const name = request.name.endsWith(".db") ? request.name : request.name + ".db";
+    const location: LibraryLocation = {
+      name,
+      id: "created-id",
+      locationId: "created-location",
+      sourceId: "created-source",
+      root: request.parent + "/" + name.replace(/\.db$/, ""),
+      layout: "directory",
+      historicalRoots: [],
+      modelDirectories: {},
+    };
+    libraries.created.push(location);
+    return { location, retainedCandidates: [] };
+  });
+  libraries.detach.mockReset().mockImplementation(async name => {
+    libraries.detached.add(name);
+  });
   mocks.probe.mockReset().mockResolvedValue({ version: 0 });
   mocks.pluginState = "active";
   mocks.pluginEnabled = true;
@@ -356,7 +420,7 @@ it("在云端存储筛出失败原因，可单独重试该文件", async () => {
   );
 });
 
-it("本地数据库 Tab：展示当前库与路径，其他库可删除，新建入口与备份注记", async () => {
+it("本地数据库 Tab读取实际登记位置，其他库移出列表且保留磁盘文件", async () => {
   useSettingStore.setState(s => ({
     setting: {
       ...s.setting,
@@ -376,10 +440,35 @@ it("本地数据库 Tab：展示当前库与路径，其他库可删除，新建
   expect(tab.getAttribute("aria-selected")).toBe("true");
   expect(text()).toContain("当前数据库");
   await vi.waitFor(() => expect(text()).toContain("/data/notes.db"));
-  expect(text()).toContain("新建数据库");
-  expect(text()).toContain("拉取远程数据库前，原文件会自动备份到 backup 文件夹");
-  expect(container.querySelector('[aria-label="删除数据库：work"]')).not.toBeNull();
-  expect(container.querySelector('[aria-label="删除数据库：notes"]')).toBeNull();
+  const workAction = [...container.querySelectorAll("button")].find(item =>
+    item.getAttribute("aria-label")?.includes("work")
+  );
+  if (!workAction) throw new Error("非当前库的更多操作未挂载");
+  expect(
+    [...container.querySelectorAll("button")].some(item =>
+      item.getAttribute("aria-label")?.includes("notes")
+    )
+  ).toBe(false);
+  const removals = vi.mocked(removeFile).mock.calls.length;
+  await act(async () => workAction.click());
+  const detachItem = [...document.querySelectorAll('[role="menuitem"]')].find(item =>
+    item.textContent?.includes("移出列表")
+  ) as HTMLElement | undefined;
+  if (!detachItem) throw new Error("更多菜单里没有移出列表");
+  await act(async () => detachItem.click());
+  const confirm = [...document.querySelectorAll("button")].find(item =>
+    item.textContent?.includes("移出列表")
+  );
+  if (!confirm) throw new Error("移出确认入口未挂载");
+  await act(async () => confirm.click());
+  await vi.waitFor(() =>
+    expect(libraries.detach).toHaveBeenCalledWith("work.db", "location-work.db")
+  );
+  expect(useSettingStore.getState().setting.database.active).toBe("notes.db");
+  expect(
+    useSettingStore.getState().setting.database.databases.some(item => item.name === "work.db")
+  ).toBe(false);
+  expect(vi.mocked(removeFile).mock.calls.length).toBe(removals);
 });
 
 it("拉取远程后保留远程版本缓存", async () => {
@@ -451,6 +540,8 @@ it("切换语言保留建库草稿、光标和查询身份，主动创建时仍�
     remote: vi.mocked(getRemoteDatabaseVersion).mock.calls.length,
     resources: vi.mocked(getResourceSyncSnapshot).mock.calls.length,
     path: vi.mocked(getDatabasePath).mock.calls.length,
+    catalog: libraries.read.mock.calls.length,
+    create: libraries.create.mock.calls.length,
     upload: vi.mocked(upload).mock.calls.length,
     download: vi.mocked(download).mock.calls.length,
     close: vi.mocked(closeDatabase).mock.calls.length,
@@ -463,9 +554,9 @@ it("切换语言保留建库草稿、光标和查询身份，主动创建时仍�
     const tab = container.querySelector<HTMLButtonElement>('[role="tab"][data-tab="database"]');
     if (!tab) throw new Error("本地数据库入口未挂载");
     await act(async () => tab.click());
-    await vi.waitFor(() => expect(getDatabasePath).toHaveBeenCalledWith("data.db"));
+    await vi.waitFor(() => expect(libraries.read).toHaveBeenCalled());
     await act(async () => button(syncTranslator.t("action.new")).click());
-    const field = document.querySelector<HTMLInputElement>("#new-database-name");
+    const field = document.querySelector<HTMLInputElement>("#library-name");
     if (!field) throw new Error("建库草稿未挂载");
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
@@ -484,7 +575,7 @@ it("切换语言保留建库草稿、光标和查询身份，主动创建时仍�
         .map(query => query.queryKey);
     for (const locale of ["zh-TW", "en-US"]) {
       await act(async () => desktopLocaleSource.setLocale(locale));
-      expect(document.querySelector("#new-database-name")).toBe(field);
+      expect(document.querySelector("#library-name")).toBe(field);
       expect(field.value).toBe("用户草稿.db");
       expect(document.activeElement).toBe(field);
       expect([field.selectionStart, field.selectionEnd]).toEqual([1, 4]);
@@ -498,11 +589,12 @@ it("切换语言保留建库草稿、光标和查询身份，主动创建时仍�
           .map(query => query.queryKey)
       ).toEqual(keys);
     }
-    const create = [...document.querySelectorAll("button")].find(
-      node => node.textContent?.trim() === syncTranslator.t("action.create")
-    );
+    const create = document.querySelector<HTMLButtonElement>('form button[type="submit"]');
     if (!create) throw new Error("创建入口未挂载");
     await act(async () => create.click());
+    expect(libraries.create).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "用户草稿.db", parent: "D:/databases" })
+    );
     expect(useSettingStore.getState().setting.database.active).toBe("用户草稿.db");
     expect(useSettingStore.getState().setting.database.databases).toContainEqual({
       name: "用户草稿.db",

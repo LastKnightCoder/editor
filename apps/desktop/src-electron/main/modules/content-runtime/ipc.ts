@@ -29,6 +29,7 @@ import { saveSourceInput } from "./recovery";
 import { contentRevision } from "../collaboration/content-sessions";
 import { localContentHistoryId } from "../collaboration/session-identity";
 import type { CollaborationImageFile } from "../../../../shared/collaboration-image-storage";
+import type { LibraryIpcRegistration } from "../../services/library-storage/ipc-router";
 
 type Commands = Omit<typeof localContentCommands, "openContent">;
 export type ContentIpcContext = Pick<
@@ -541,15 +542,16 @@ export function registerContentIpc(
 export function registerLocalContentIpc(
   context: ContentIpcContext & {
     openContent: OpenContentHandler;
-  }
+  },
+  registration: LibraryIpcRegistration = ipcMain
 ): () => void {
   const channels: string[] = [];
   const register: typeof ipcMain.handle = (channel, handler) => {
-    ipcMain.handle(channel, handler);
+    registration.handle(channel, handler);
     channels.push(channel);
   };
   const remove = () => {
-    for (const channel of channels) ipcMain.removeHandler(channel);
+    for (const channel of channels) registration.removeHandler(channel);
   };
   try {
     register(localContentCommands.openContent.channel, context.openContent);

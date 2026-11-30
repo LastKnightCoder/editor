@@ -114,8 +114,8 @@ export async function resolveReadableMarkdown(params: {
     throw new Error(`资源 "${resource.name}" 尚未转换为 Markdown`);
   }
 
-  const absolutePath = getAbsoluteMarkdownPath(resource.markdownPath);
-  const exists = await checkMarkdownExists(resource.markdownPath);
+  const absolutePath = getAbsoluteMarkdownPath(resource.markdownPath, params.mainDbName);
+  const exists = await checkMarkdownExists(resource.markdownPath, params.mainDbName);
   if (!exists) {
     throw new Error("Markdown 文件不存在，可能需要重新转换");
   }

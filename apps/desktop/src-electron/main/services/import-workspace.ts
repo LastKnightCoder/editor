@@ -2,11 +2,12 @@ import Database from "better-sqlite3";
 import { Entry, openPromise, type ZipFile } from "yauzl";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, opendir, rm, rename } from "node:fs/promises";
-import { basename, extname, join, relative, sep } from "node:path";
+import { basename, extname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
-import PathUtil from "../utils/PathUtil";
+import { libraryExecution } from "./library-storage/host";
+import { toLibraryResourceReference } from "@tau/shared/resource-path";
 import sharp from "sharp";
 
 const ignored = (name: string, directory: boolean) =>
@@ -22,7 +23,10 @@ export class ImportWorkspace {
   private prefix = "";
   private abort = new AbortController();
   readonly kind: "folder" | "zip";
-  constructor(readonly root: string) {
+  constructor(
+    readonly root: string,
+    private readonly destination?: string
+  ) {
     this.kind = /\.zip$/i.test(root) ? "zip" : "folder";
     this.db.exec(`PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
       CREATE TABLE files (path TEXT PRIMARY KEY, entry TEXT);
@@ -150,10 +154,15 @@ export class ImportWorkspace {
     return Buffer.concat(chunks, size);
   }
   private resourceUrl(path: string) {
-    return "~/" + relative(PathUtil.getHomeDir(), path).split(sep).join("/");
+    return toLibraryResourceReference(
+      path,
+      this.destination ?? libraryExecution.paths().location.root
+    );
   }
   async copyAsset(location: AssetLocation, name: string, compress = false) {
-    const dir = join(PathUtil.getAppDir(), "resources");
+    const dir = this.destination
+      ? join(this.destination, "resources")
+      : libraryExecution.paths().resources;
     await mkdir(dir, { recursive: true });
     const target = join(dir, randomUUID() + extname(basename(name)));
     const temp = target + ".tmp";

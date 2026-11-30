@@ -94,28 +94,36 @@ export const buildDiffSummary = (patches: ContentEditProposalRecord["patches"]) 
 
 export const persistProposalCache = async (
   proposalId: string,
-  payload: ContentEditProposalCachePayload
+  payload: ContentEditProposalCachePayload,
+  databaseName?: string
 ) => {
   const filePath = buildProposalFilePath(proposalId);
-  await writeCacheFile(filePath, payload);
+  await writeCacheFile(filePath, payload, databaseName ? { databaseName } : undefined);
   return filePath;
 };
 
-export const readProposalCache = async (proposalFilePath: string) => {
-  return (await readCacheFile(proposalFilePath)) as ContentEditProposalCachePayload | null;
+export const readProposalCache = async (proposalFilePath: string, databaseName?: string) => {
+  return (await readCacheFile(
+    proposalFilePath,
+    databaseName ? { databaseName } : undefined
+  )) as ContentEditProposalCachePayload | null;
 };
 
 export const persistCheckpointCache = async (
   checkpointId: string,
-  payload: ContentEditCheckpointCachePayload
+  payload: ContentEditCheckpointCachePayload,
+  databaseName?: string
 ) => {
   const filePath = buildCheckpointFilePath(checkpointId);
-  await writeCacheFile(filePath, payload);
+  await writeCacheFile(filePath, payload, databaseName ? { databaseName } : undefined);
   return filePath;
 };
 
-export const readCheckpointCache = async (checkpointFilePath: string) => {
-  return (await readCacheFile(checkpointFilePath)) as ContentEditCheckpointCachePayload | null;
+export const readCheckpointCache = async (checkpointFilePath: string, databaseName?: string) => {
+  return (await readCacheFile(
+    checkpointFilePath,
+    databaseName ? { databaseName } : undefined
+  )) as ContentEditCheckpointCachePayload | null;
 };
 
 export const stringifySafe = (value: unknown) => {

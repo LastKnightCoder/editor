@@ -12,7 +12,7 @@ import {
 import databaseModule from "../database";
 import ContentTable from "../tables/content";
 import { findContentTitle, registerContentSession } from "../collaboration/content-sessions";
-import { localContentHistoryId, localSessionId } from "../collaboration/session-identity";
+import { localContentHistoryId } from "../collaboration/session-identity";
 import { recoverContentDrafts } from "./recovery";
 import { importClosedContentHistory } from "./closed-content-history";
 import type { ContentOpenContext } from "./sharing";
@@ -99,7 +99,7 @@ export async function openContent(
 
   const head = repository.head();
   if (!head) throw new Error("内容不存在");
-  const id = localSessionId(db.name, contentId, head.createdAt);
+  const id = runtime.sessionId(db, contentId, head.createdAt);
   const historyId = localContentHistoryId({
     librarySourceId: head.librarySourceId,
     contentDocumentId: head.documentId ?? undefined,

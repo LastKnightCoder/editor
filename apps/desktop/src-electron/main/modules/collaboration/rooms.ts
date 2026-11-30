@@ -22,7 +22,6 @@ import ContentTable from "../tables/content";
 import { restoreContentBinding } from "./content-repository";
 import { registerContentSession, unregisterContentSession } from "./content-sessions";
 import type { RuntimeSession } from "./types";
-import { localSessionId } from "./session-identity";
 import { findCollaborationBinding } from "../collaboration-guard";
 import type { CollaborationManager } from "./index";
 
@@ -90,7 +89,7 @@ export async function finishOpenedPublish(
   session: RuntimeSession
 ) {
   if (session.info.role !== "owner") return;
-  const id = localSessionId(db.name, source.contentId, source.contentCreatedAt);
+  const id = manager.content.sessionId(db, source.contentId, source.contentCreatedAt);
   const local = manager.localRuntime;
   if (!local.pendingShare(id)) return;
   await local.finishPublishedShare(id, source, {
@@ -252,7 +251,7 @@ export async function refreshRooms(manager: CollaborationManager) {
   ]);
   const errors: string[] = [];
   for (const url of urls) {
-    if (!manager.store.get(`identity:${url}`, null)) continue;
+    if (!manager.client.hasIdentity(url)) continue;
     try {
       const previous = manager.remoteDocuments.get(url);
       const rooms = await manager.listRooms(url);

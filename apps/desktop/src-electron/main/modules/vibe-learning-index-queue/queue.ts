@@ -1,5 +1,7 @@
 import { promises as fs } from "fs";
-import os from "node:os";
+import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
+import { libraryRegistry } from "../../services/library-storage/host";
+import { resourceContextForLocation } from "../../services/library-storage/resource-context";
 import log from "electron-log";
 import { ASRError } from "@tau/asr";
 import databaseModule from "../database";
@@ -370,9 +372,11 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
           localFilePath = await downloadRemoteFile(originalPath);
           needCleanup = true;
           log.info(`[VibeLearningIndexQueue] Downloaded to: ${localFilePath}`);
-        } else if (localFilePath.startsWith("~")) {
-          localFilePath = localFilePath.replace(/^~/, os.homedir());
-          log.info(`[VibeLearningIndexQueue] Expanded ~ path to: ${localFilePath}`);
+        } else {
+          localFilePath = resolveLibraryResourcePath(
+            localFilePath,
+            resourceContextForLocation(libraryRegistry.location(mainDbName))
+          );
         }
 
         try {
@@ -447,7 +451,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
       log.info(`[VibeLearningIndexQueue] Indexing resource ${resourceId}`);
 
       if (!markdownContent && markdownPath) {
-        const absolutePath = getAbsoluteMarkdownPath(markdownPath);
+        const absolutePath = getAbsoluteMarkdownPath(markdownPath, mainDbName);
         markdownContent = await fs.readFile(absolutePath, "utf-8");
       }
 
@@ -470,7 +474,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
 
       // 从文件读取 markdown 内容
       if (!markdownContent && markdownPath) {
-        const absolutePath = getAbsoluteMarkdownPath(markdownPath);
+        const absolutePath = getAbsoluteMarkdownPath(markdownPath, mainDbName);
         markdownContent = await fs.readFile(absolutePath, "utf-8");
       }
 
@@ -584,7 +588,7 @@ export async function deleteResourceComplete(
     // 3. 删除 Markdown 文件
     if (markdownPath) {
       try {
-        const absolutePath = getAbsoluteMarkdownPath(markdownPath);
+        const absolutePath = getAbsoluteMarkdownPath(markdownPath, mainDbName);
         await fs.unlink(absolutePath);
         log.info(`[VibeLearningIndexQueue] Deleted markdown file: ${absolutePath}`);
       } catch (error) {

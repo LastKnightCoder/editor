@@ -43,6 +43,9 @@ const findPath = (editor: Editor, element: ImageElement) => {
 };
 
 const resolveLocalPath = async (url: string, fileService?: FileService) => {
+  if (/^(?:https?:|data:|blob:)/i.test(url)) return null;
+  if (fileService?.resolveLocalPath) return fileService.resolveLocalPath(url);
+  if (url.startsWith("~/.editor/")) return null;
   if (!url.startsWith("~") || !fileService?.getHomeDir) {
     return null;
   }

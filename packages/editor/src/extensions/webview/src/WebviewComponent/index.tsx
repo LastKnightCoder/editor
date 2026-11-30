@@ -278,6 +278,7 @@ const WebviewComponent = (props: IExtensionBaseProps<WebviewElement>) => {
               allowPopups={false}
               convertFileSrc={fileService.convertFileSrc}
               getHomeDir={fileService.getHomeDir}
+              resolveLocalPath={fileService.resolveLocalPath}
               remoteResourceToLocal={resourceService.remoteResourceToLocal}
             />
           )}

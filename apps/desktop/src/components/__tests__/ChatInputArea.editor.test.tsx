@@ -9,8 +9,19 @@ import ChatInputArea, { type ChatInputAreaHandle } from "../ChatInputArea";
 
 const uploadFileMock = vi.hoisted(() => vi.fn(async (file: File) => `/saved/${file.name}`));
 const copyFileToLocalMock = vi.hoisted(() =>
-  vi.fn(async (_file: File, name: string) => `~/resources/${name}`)
+  vi.fn(async (_file: File, name: string) => `~/.editor/resources/${name}`)
 );
+vi.mock("@/services/library-files", () => ({
+  captureLibraryFiles: async () => ({
+    context: {
+      databaseName: "fixture.db",
+      connectionId: "fixture-connection",
+      locationId: "fixture-location",
+      directory: "D:/library",
+      home: "C:/home",
+    },
+  }),
+}));
 
 vi.mock("@/utils/resouce", () => ({ copyFileToLocal: copyFileToLocalMock }));
 
@@ -275,8 +286,8 @@ describe("桌面端 ChatInputArea Editor 输入", () => {
     ]);
     const savedPaths = items.slice(3).map(item => (item.type === "image" ? item.path : undefined));
     expect(savedPaths).toEqual([
-      expect.stringMatching(/^\/home\/test\/resources\//),
-      expect.stringMatching(/^\/home\/test\/resources\//),
+      expect.stringMatching(/^~\/\.editor\/resources\//),
+      expect.stringMatching(/^~\/\.editor\/resources\//),
     ]);
     expect(savedPaths[0]).not.toBe(savedPaths[1]);
     expect(copyFileToLocalMock.mock.calls.map(([file]) => file)).toEqual([screenshot, screenshot]);
@@ -323,12 +334,12 @@ describe("桌面端 ChatInputArea Editor 输入", () => {
       expect(send).not.toHaveBeenCalled();
       expect(think).not.toHaveBeenCalled();
     }
-    await act(async () => finish("~/resources/screenshot.png"));
+    await act(async () => finish("~/.editor/resources/screenshot.png"));
     const expected = [
       {
         type: "image",
-        path: "/home/test/resources/screenshot.png",
-        image: "file:///home/test/resources/screenshot.png",
+        path: "~/.editor/resources/screenshot.png",
+        image: "file://~/.editor/resources/screenshot.png",
       },
       { type: "text", text: "用户草稿 :content[id]", mentions: [] },
     ];

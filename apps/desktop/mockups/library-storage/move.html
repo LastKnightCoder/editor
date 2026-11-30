@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>数据库存储 · 更改位置</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<link rel="stylesheet" href="library.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { mount, ic, anno, esc, pathHtml, settingsWin, databasePage, sheet, LIB, TARGET, TARGET_PARENT } from "./shared.js";
+
+const SCENES = [
+  ["ready", "1 可以开始"],
+  ["pick", "2 未选位置"],
+  ["conflict", "3 目标已有内容"],
+  ["nested", "4 与原位置重叠"],
+  ["busy", "5 有任务未结束"],
+  ["saving", "6 正在保存"],
+];
+
+const NOTES = {
+  ready: `<h3>可以开始</h3><ul><li>路线写成「现在 → 迁到」，迁到 = 所选位置 \\ 库名</li><li>三段说明：点击后会发生什么、一起搬过去的内容、原磁盘为什么不一定马上腾出空间</li><li>不提供暂停、取消、后台迁移</li></ul>`,
+  pick: `<h3>未选位置</h3><ul><li>刚打开时「迁到」为空，主按钮不可用</li></ul>`,
+  conflict: `<h3>目标已有内容</h3><ul><li>schedule 返回 conflict：不覆盖</li><li>给出「选择其他位置」和「在文件管理器中显示」</li></ul>`,
+  nested: `<h3>与原位置重叠</h3><ul><li>新旧文件夹互相包含（invalid-path）</li><li>选完即可判断，直接提示换位置</li></ul>`,
+  busy: `<h3>有任务未结束</h3><ul><li>同步、导入或索引仍在使用数据库（busy）</li><li>留在弹窗里，等任务结束后再点</li></ul>`,
+  saving: `<h3>正在保存</h3><ul><li>按钮进入加载态、弹窗不可关闭</li><li>严格保存成功后应用重启，进入启动迁移页</li></ul>`,
+};
+
+function moveSheet(k) {
+  const is = (...ids) => ids.includes(k);
+  const picked = !is("pick");
+  const saving = is("saving");
+  const target = is("nested") ? "E:\\TauData\\工作资料\\新位置\\工作资料" : TARGET;
+  const parent = is("nested") ? "E:\\TauData\\工作资料\\新位置" : TARGET_PARENT;
+  const problem = is("conflict")
+    ? `<div class="banner danger">${ic("circle-alert")}<div class="bd"><b>${esc(TARGET)} 已有其他内容。</b>为避免覆盖，不会迁到这里。选择另一个位置，或先把这个文件夹改名。
+        <div class="ca"><button class="btn sm" data-href="move.html#ready">选择其他位置…</button><button class="btn ghost sm">${ic("folder-open")}在文件管理器中显示</button></div></div></div>`
+    : is("nested") ? `<div class="banner danger">${ic("circle-alert")}<div class="bd"><b>新位置不能在原文件夹里面，也不能包含原文件夹。</b>请选择原文件夹之外的位置。
+        <div class="ca"><button class="btn sm" data-href="move.html#ready">选择其他位置…</button></div></div></div>`
+    : is("busy") ? `<div class="banner warn">${ic("hourglass")}<div class="bd"><b>还有任务在使用这个数据库</b>，例如同步、导入或建立索引。等它们结束后再点「保存并重启」。</div></div>` : "";
+  const blocked = !picked || is("conflict", "nested") || saving;
+  return sheet({
+    title: `更改「${esc(LIB.name)}」的位置`, sub: "只对这台电脑生效", close: !saving, closeHref: "settings.html#normal",
+    body: `<div class="blk"><div class="route">
+        <div class="rp"><span>现在</span><div class="path">${pathHtml(LIB.root)}<span class="dl">约 8.6 GB</span></div></div>
+        <div class="rp"><span class="acc">迁到</span><div class="rr">${picked
+          ? `<div class="path">${pathHtml(target)}<span class="dl">放在 ${esc(parent)} 下，会新建「${esc(LIB.name)}」文件夹 · 所在磁盘剩余 120 GB</span></div>`
+          : `<div class="path ph">选择要放在哪个磁盘或文件夹</div>`}
+          <button class="btn sm" data-href="move.html#ready" ${saving ? "disabled" : ""}>${ic("folder-open")}${picked ? "更改…" : "选择…"}</button></div></div>
+      </div></div>
+      ${problem ? `<div class="blk">${problem}</div>` : ""}
+      <div class="blk"><div class="h">点击「保存并重启」后</div><ul class="facts">
+        <li>${ic("save")}<span><b>保存所有窗口并重启应用。</b>未保存的编辑会先存好，其他打开的窗口也会一起关闭。</span></li>
+        <li>${ic("copy")}<span><b>启动时复制并逐个校验，再切换到新位置。</b>完成前不会打开数据库；中途关闭，下次启动会接着做。</span></li>
+        <li>${ic("shield-check")}<span><b>切换前出问题，继续使用原位置。</b>迁移过程中原文件不会被改动。</span></li>
+      </ul></div>
+      <div class="blk"><div class="h">一起搬过去</div><ul class="facts">
+        <li>${ic("check")}<span>笔记与附件、会话、历史记录与草稿、学习资料、索引、缓存和备份</span></li>
+        <li>${ic("check")}<span>跟随数据库的语音模型和向量模型</span></li>
+        <li class="mut">${ic("info")}<span>单独指定了位置的模型（例如 G:\\AI\\Whisper）保持不动</span></li>
+      </ul></div>
+      <div class="blk"><div class="h">原磁盘不一定马上腾出空间</div>
+        <p>早期版本里几个数据库共用的附件和缓存，会复制一份给「${esc(LIB.name)}」，原文件留在原处，因为其他数据库可能还在用。迁移完成后可以在设置里看到留下了哪些。</p></div>`,
+    foot: `<span class="fn">${saving ? ic("loader-circle", "spin") + "正在保存所有窗口…" : "需要重启，迁移完成前无法使用这个数据库"}</span>
+      <button class="btn" data-href="settings.html#normal" ${saving ? "disabled" : ""}>取消</button>
+      <button class="btn primary" data-act="save" ${blocked ? "disabled" : ""}>${saving ? "正在保存…" : "保存并重启"}</button>`,
+  });
+}
+
+mount({
+  file: "move.html",
+  title: "数据库存储",
+  scenes: SCENES,
+  render: (k, ui, { go }) => {
+    if (ui.save) {
+      ui.save = false;
+      setTimeout(() => {
+        go("saving");
+        setTimeout(() => (location.href = "startup.html#play"), 1100);
+      });
+    }
+    return {
+      html: settingsWin("同步", databasePage("normal", {}), moveSheet(k))
+        + (k === "ready" ? anno("迁到 = 所选位置 \\ 库名，最后一段加粗", "left:900px;top:150px")
+          + anno("自选位置的模型不动，写在这里", "left:930px;top:440px") : ""),
+      note: NOTES[k],
+    };
+  },
+});
+</script>
+</body>
+</html>

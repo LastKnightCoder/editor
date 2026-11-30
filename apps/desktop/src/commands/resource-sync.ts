@@ -1,5 +1,9 @@
 import { invoke } from "@/electron";
 import type { ResourceSyncSnapshot, ISyncStatusFile, ResourceSyncOptions } from "@/types";
+import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
+
+const call = <T>(channel: string, ...args: unknown[]) =>
+  bindDatabaseCommands({ invoke }, currentCommandScope()).invoke<T>(channel, ...args);
 
 interface SyncResponse {
   ok: boolean;
@@ -8,30 +12,30 @@ interface SyncResponse {
 }
 
 export const startResourceSync = async (options: ResourceSyncOptions): Promise<SyncResponse> => {
-  return invoke("resource-sync:start", options);
+  return call("resource-sync:start", options);
 };
 
 export const resumeResourceSync = async (options?: ResourceSyncOptions): Promise<SyncResponse> => {
-  return invoke("resource-sync:resume", options);
+  return call("resource-sync:resume", options);
 };
 
 export const retryFailedResourceSync = async (
   options?: ResourceSyncOptions,
   fileName?: string
 ): Promise<SyncResponse> => {
-  return invoke("resource-sync:retry-failed", options, fileName);
+  return call("resource-sync:retry-failed", options, fileName);
 };
 
 export const cancelResourceSync = async (): Promise<SyncResponse> => {
-  return invoke("resource-sync:cancel");
+  return call("resource-sync:cancel");
 };
 
 export const getResourceSyncSnapshot = (
   options: ResourceSyncOptions
-): Promise<ResourceSyncSnapshot> => invoke("resource-sync:get-snapshot", options);
+): Promise<ResourceSyncSnapshot> => call("resource-sync:get-snapshot", options);
 
 export const refreshResourceSyncStatuses = async (
   options?: ResourceSyncOptions
 ): Promise<ISyncStatusFile | null> => {
-  return invoke("resource-sync:refresh", options);
+  return call("resource-sync:refresh", options);
 };

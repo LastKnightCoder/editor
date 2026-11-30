@@ -32,6 +32,13 @@ void bootstrap().catch(error => {
 
 async function bootstrap() {
   const startedAt = performance.now();
+  const [{ waitForLibraryMigration }, { LibraryMigrationStartup }] = await Promise.all([
+    import("./features/library-storage/startup-migration"),
+    import("./features/library-storage/startup"),
+  ]);
+  await waitForLibraryMigration(operation =>
+    root.render(<LibraryMigrationStartup operation={operation} />)
+  );
   renderStartup("正在加载应用模块…");
   // 应用模块全部改为首帧之后加载，保留原有初始化顺序与依赖关系。
   const [

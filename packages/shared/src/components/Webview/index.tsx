@@ -35,6 +35,7 @@ export interface WebviewProps {
 
   convertFileSrc?: (path: string) => Promise<string>;
   getHomeDir?: () => Promise<string>;
+  resolveLocalPath?: (reference: string) => Promise<string>;
   remoteResourceToLocal?: (url: string) => Promise<string>;
 }
 
@@ -72,6 +73,7 @@ const Webview = forwardRef<WebviewRef, WebviewProps>((props, ref) => {
     sourceType,
     convertFileSrc,
     getHomeDir,
+    resolveLocalPath,
     remoteResourceToLocal,
   } = props;
 
@@ -83,13 +85,16 @@ const Webview = forwardRef<WebviewRef, WebviewProps>((props, ref) => {
     let cancelled = false;
 
     const resolveLocalFile = async (path: string) => {
-      if (!getHomeDir || !convertFileSrc) {
+      if (!convertFileSrc) {
         setResolvedSrc(path);
         return;
       }
 
-      const homeDir = await getHomeDir();
-      const absolutePath = path.startsWith("~") ? `${homeDir}${path.slice(1)}` : path;
+      const absolutePath = resolveLocalPath
+        ? await resolveLocalPath(path)
+        : path.startsWith("~") && getHomeDir
+          ? `${await getHomeDir()}${path.slice(1)}`
+          : path;
       const fileSrc = await convertFileSrc(absolutePath);
       if (!cancelled) {
         setResolvedSrc(fileSrc);
@@ -155,7 +160,7 @@ const Webview = forwardRef<WebviewRef, WebviewProps>((props, ref) => {
     return () => {
       cancelled = true;
     };
-  }, [src, sourceType, convertFileSrc, getHomeDir, remoteResourceToLocal]);
+  }, [src, sourceType, convertFileSrc, getHomeDir, resolveLocalPath, remoteResourceToLocal]);
 
   useImperativeHandle(ref, () => ({
     getTitle: () => {

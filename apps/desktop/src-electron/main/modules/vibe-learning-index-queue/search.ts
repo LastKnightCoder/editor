@@ -64,7 +64,7 @@ export async function searchContent(
                     await embeddingService.embedTexts(
                       toEmbeddingTarget(embeddingConfig),
                       [queryText],
-                      { interactive: true }
+                      { interactive: true, databaseName: mainDbName }
                     )
                   )[0];
                   return queryEmbedding || null;
@@ -180,7 +180,7 @@ export async function grepContent(params: {
     const pathToResource = new Map<string, { id: number; name: string; markdownPath: string }>();
     const filePaths = resources.map(resource => {
       const markdownPath = resource.markdownPath as string;
-      const absolutePath = getAbsoluteMarkdownPath(markdownPath);
+      const absolutePath = getAbsoluteMarkdownPath(markdownPath, params.mainDbName);
       pathToResource.set(absolutePath, {
         id: resource.id,
         name: resource.name,

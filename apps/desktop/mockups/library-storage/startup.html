@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>数据库存储 · 启动迁移</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<link rel="stylesheet" href="library.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { mount, ic, anno, esc, pathHtml, gateWin, LIB, TARGET } from "./shared.js";
+
+const SCENES = [
+  ["copying", "1 复制 · 已知总量"],
+  ["checking", "2 检查"],
+  ["unknown", "3 复制 · 总量未知"],
+  ["adapting", "4 整理资源和模型"],
+  ["switching", "5 切换到新位置"],
+  ["resumed", "6 中断后继续"],
+  ["play", "▶ 演示完整过程"],
+];
+
+const NOTES = {
+  copying: `<h3>复制 · 已知总量</h3><ul><li>业务数据库打开前的全窗口页，页面没有按钮</li><li>九个内部阶段合并为四步：checking → ①；copying / copied → ②；adapting / ready → ③；published / restarting / committed → ④</li><li>只有复制步骤且 totalBytes &gt; 0 时显示字节和百分比</li></ul>`,
+  checking: `<h3>检查</h3><ul><li>checking 阶段：不定进度条</li></ul>`,
+  unknown: `<h3>复制 · 总量未知</h3><ul><li>totalBytes 为 0：只写「正在复制…」，不定进度条</li><li>不显示百分比或预计时间</li></ul>`,
+  adapting: `<h3>整理资源和模型</h3><ul><li>adapting / ready 阶段：不定进度条</li></ul>`,
+  switching: `<h3>切换到新位置</h3><ul><li>published 之后已切换</li><li>底部说明改为「已切换到新位置，中断后下次启动继续，并使用新位置」</li></ul>`,
+  resumed: `<h3>中断后继续</h3><ul><li>上次中断后重新启动：同一页面，只把副标题换成恢复说明</li><li>步骤从记录的阶段开始</li></ul>`,
+  play: `<h3>演示完整过程</h3><ul><li>检查 → 复制（已知总量）→ 整理 → 切换，结束后进入应用并弹出结果提示</li></ul>`,
+};
+
+const STEPS = ["检查迁移记录和新位置", "复制并校验文件", "整理资源和模型", "切换到新位置"];
+const STEP_OF = { checking: 0, copying: 1, unknown: 1, resumed: 1, adapting: 2, switching: 3 };
+const TOTAL = 8.6;
+const gb = n => n.toFixed(1) + " GB";
+
+function gate(phase, copied) {
+  const cur = STEP_OF[phase];
+  const known = phase === "copying" || phase === "resumed";
+  const pct = Math.floor((copied / TOTAL) * 100);
+  const head = known ? `正在复制并校验文件 · ${gb(copied)} / ${gb(TOTAL)}` : phase === "unknown" ? "正在复制并校验文件…" : `正在${STEPS[cur]}…`;
+  const steps = STEPS.map((label, i) => {
+    const cls = i < cur ? "done" : i === cur ? "cur" : "";
+    const dot = i < cur ? ic("check") : i === cur ? ic("loader-circle", "spin") : i + 1;
+    const extra = i === 1 && i === cur && known ? `${pct}%` : "";
+    return `<li class="${cls}"><span class="dot">${dot}</span><span>${label}</span><small class="num">${extra}</small></li>`;
+  }).join("");
+  const switched = phase === "switching";
+  return `<div class="gate"><div class="gcol">
+    <h1>正在迁移「${esc(LIB.name)}」</h1>
+    <p class="lead">${phase === "resumed" ? "上次迁移被中断，正在从记录的位置继续，已校验过的文件不会重复复制。" : "完成后会自动打开数据库。"}</p>
+    <div class="fsec"><div class="route">
+      <div class="rp"><span>从</span><div class="path">${pathHtml(LIB.root)}</div></div>
+      <div class="rp"><span class="acc">到</span><div class="path">${pathHtml(TARGET)}</div></div></div></div>
+    <div class="bigprog"><div class="pl"><b>${head}</b><span class="num">${known ? pct + "%" : ""}</span></div>
+      <div class="prog ${known ? "" : "indet"}"><i style="width:${known ? pct : 30}%"></i></div></div>
+    <ol class="steps">${steps}</ol>
+    <div class="banner plain">${ic(switched ? "circle-check" : "info")}<div class="bd">${switched
+      ? "<b>已切换到新位置</b>，正在完成剩余步骤。请不要断开目标磁盘；如果中途关闭，下次启动会继续，并使用新位置。"
+      : "请保持电脑和目标磁盘连接。如果中途关闭，下次启动会接着迁移；切换完成前，原位置的数据保持不变。"}</div></div>
+  </div></div>`;
+}
+
+mount({
+  file: "startup.html",
+  title: "数据库存储",
+  scenes: SCENES,
+  render: (k, ui, { draw }) => {
+    let phase = k, copied = 3.2;
+    if (k === "play") {
+      ui.tick = ui.tick ?? 0;
+      const t = ui.tick;
+      copied = Math.min(TOTAL, Math.max(0, (t - 6) * 0.3));
+      phase = t < 6 ? "checking" : copied < TOTAL ? "copying" : t < 48 ? "adapting" : "switching";
+      if (t >= 58) location.href = "result.html#done";
+      else ui.timer = setTimeout(() => { ui.tick = t + 1; draw(); }, 200);
+    }
+    return {
+      html: gateWin("Tau", gate(phase, copied))
+        + (k === "copying" ? anno("只有已知总量的复制步骤显示百分比", "left:880px;top:360px")
+          + anno("没有按钮：不提供暂停或取消", "left:880px;top:560px") : ""),
+      note: NOTES[k],
+    };
+  },
+});
+</script>
+</body>
+</html>

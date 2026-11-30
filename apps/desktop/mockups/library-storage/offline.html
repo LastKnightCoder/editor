@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>数据库存储 · 位置不可用</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<link rel="stylesheet" href="library.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { mount, ic, anno, esc, pathHtml, gateWin, LIB, TARGET, OTHERS } from "./shared.js";
+
+const SCENES = [
+  ["offline", "1 找不到文件夹"],
+  ["mismatch", "2 重新定位选错了"],
+  ["legacy", "3 早期版本库"],
+  ["catalog", "4 登记读取失败"],
+];
+
+const NOTES = {
+  offline: `<h3>找不到文件夹</h3><ul><li>替换通用的「数据库连接失败」页：明确数据还在，只是暂时访问不到</li><li>三种处理：重试、重新定位、先用其他库</li><li>不出现新建，不当作新用户</li><li>「仍要进入应用」弱化为文字链接</li></ul>`,
+  mismatch: `<h3>重新定位选错了</h3><ul><li>relocate 返回 identity-mismatch</li><li>说明所选文件夹不是同一个数据库，没有更改任何登记</li></ul>`,
+  legacy: `<h3>早期版本库</h3><ul><li>单个 .db 文件的库不能重新定位</li><li>只保留重试和切换</li></ul>`,
+  catalog: `<h3>登记读取失败</h3><ul><li>读不出数据库列表（invalid-registry）时不当作新用户</li><li>只给重试和打开已有数据库，不出现建库表单</li></ul>`,
+};
+
+const opt = (icon, title, desc, btn) =>
+  `<div class="opt"><span class="av">${ic(icon)}</span><div><b>${title}</b><small>${desc}</small></div>${btn}</div>`;
+
+function body(k) {
+  if (k === "catalog") return `<div class="gate"><div class="gcol">
+    <h1>无法读取数据库列表</h1>
+    <p class="lead">这台电脑记录数据库位置的文件暂时读不出来。已有数据库不会被覆盖，也不会新建空的数据库。</p>
+    <div class="err-raw" style="margin-top:8px">invalid-registry · 原数据库清单无法确认，已保留原配置</div>
+    <div class="fsec opts">
+      ${opt("rotate-ccw", "重试", "如果数据盘刚刚断开，接上后重试。", `<button class="btn primary">重试</button>`)}
+      ${opt("folder-search", "打开已有数据库", "直接选择数据库文件夹打开。", `<button class="btn">选择文件夹…</button>`)}
+    </div></div></div>`;
+  const legacy = k === "legacy";
+  const where = legacy ? "C:\\Users\\me\\.editor\\工作资料.db" : TARGET;
+  return `<div class="gate"><div class="gcol">
+    <h1>找不到「${esc(LIB.name)}」的${legacy ? "数据库文件" : "文件夹"}</h1>
+    <p class="lead">数据没有被删除，只是暂时访问不到。常见原因是移动硬盘没有连接、文件夹被改名或移走。</p>
+    <div class="fsec"><div class="route"><div class="rp"><span>上次在</span><div class="rr"><div class="path">${pathHtml(where)}</div><span class="tag warn">无法访问</span></div></div></div></div>
+    ${k === "mismatch" ? `<div class="banner danger" style="margin:12px 0 0">${ic("circle-alert")}<div class="bd"><b>所选文件夹不是「${esc(LIB.name)}」。</b>它可能是另一个数据库，或是不同来源的副本。为避免用错数据，没有更改位置，请选择原来那个文件夹。<div class="err-raw">identity-mismatch · 所选目录不是原数据库的同一来源，未更改位置</div></div></div>` : ""}
+    <div class="fsec"><div class="fh">可以这样处理</div><div class="opts">
+      ${opt("plug", "连接磁盘后重试", `接上 ${esc(where.slice(0, 2))} 所在的磁盘，然后重试。`, `<button class="btn primary">重试</button>`)}
+      ${legacy ? "" : opt("folder-search", "我把文件夹移到了别处", `选择「${esc(LIB.name)}」文件夹的新位置，确认是同一个数据库后再使用。`, `<button class="btn" data-href="offline.html#mismatch">重新定位…</button>`)}
+      ${opt("database", "先用其他数据库", `「${esc(LIB.name)}」保留在列表里，恢复后可以切回来。`, `<button class="btn">${esc(OTHERS[0].name)} ${ic("chevron-down")}</button>`)}
+    </div>
+    ${legacy ? `<p class="fnote">早期版本的数据库是单个文件，不能重新定位，请恢复原文件所在的磁盘后重试。</p>` : ""}</div>
+    <p style="margin:18px 0 0"><button class="linkish">仍要进入应用</button></p>
+  </div></div>`;
+}
+
+mount({
+  file: "offline.html",
+  title: "数据库存储",
+  scenes: SCENES,
+  render: k => ({
+    html: gateWin("Tau", body(k))
+      + (k === "offline" ? anno("重新定位走现有身份校验，选错不会改登记", "left:900px;top:430px")
+        + anno("不出现新建，不会建一个空库", "left:900px;top:520px") : ""),
+    note: NOTES[k],
+  }),
+});
+</script>
+</body>
+</html>

@@ -2,9 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import os from "node:os";
 import log from "electron-log";
-import { normalizeLocalResourcePath } from "@tau/shared/resource-path";
+import {
+  resolveLibraryResourcePath,
+  toLibraryResourceReference,
+  type LibraryResourceContext,
+} from "@tau/shared/resource-path";
 import {
   ASSET_PREFIX,
   LOCAL_ASSET_PREFIX,
@@ -108,33 +112,20 @@ export class CollaborationAssetService {
   constructor(
     private store: CollaborationLocalStore,
     private appDirectory: string,
-    private identity: (url: string) => Promise<DeviceIdentity>
+    private identity: (url: string) => Promise<DeviceIdentity>,
+    private resourceContext?: LibraryResourceContext
   ) {}
 
   private localPath(value: string): string | null {
-    value = normalizeLocalResourcePath(value);
-    if (value.startsWith("file:")) return fileURLToPath(value);
-    if (value.startsWith("ltoh:///")) return decodeURIComponent(value.slice("ltoh:///".length));
-    if (value.startsWith("~/") || value.startsWith("~\\")) {
-      const relative = value.slice(2).replace(/\\/g, "/");
-      // 历史 Windows 引用跨平台读取，应用内资源跟随当前资料目录。
-      return relative.startsWith(".editor/")
-        ? join(this.appDirectory, relative.slice(".editor/".length))
-        : join(resolve(this.appDirectory, ".."), relative);
-    }
-    if (isAbsolute(value)) return resolve(value);
-    let url: URL;
-    try {
-      url = new URL(value);
-    } catch {
-      return null;
-    }
-    if (["localhost", "127.0.0.1"].includes(url.hostname) && url.port === "24678") {
-      const path = resolve(this.appDirectory, `.${decodeURIComponent(url.pathname)}`);
-      if (!path.startsWith(resolve(this.appDirectory) + sep)) throw new Error("本地资源路径不合法");
-      return path;
-    }
-    return null;
+    const local = resolveLibraryResourcePath(
+      value,
+      this.resourceContext ?? {
+        directory: this.appDirectory,
+        home: os.homedir(),
+        locationId: "legacy",
+      }
+    );
+    return isAbsolute(local) ? resolve(local) : null;
   }
 
   private record(resource: ResourceRow) {
@@ -260,9 +251,11 @@ export class CollaborationAssetService {
   }
 
   private async upload(url: string, resource: ResourceRow) {
-    this.assertUploadPath(resource.path, resource.document_id);
+    const filename = this.localPath(resource.path);
+    if (!filename) throw new Error("待上传资源不是可读取的本机文件");
+    this.assertUploadPath(filename, resource.document_id);
     const identity = await this.identity(url);
-    const bytes = await readFile(resource.path);
+    const bytes = await readFile(filename);
     if (bytes.byteLength > MAX_BYTES) throw new Error("资源超过 25 MB");
     const form = new FormData();
     form.append("file", new Blob([bytes], { type: resource.mime }), resource.name);
@@ -278,7 +271,7 @@ export class CollaborationAssetService {
     if (!response.ok) throw new Error("资源上传失败，请检查网络和资源配额");
     const uploaded = (await response.json()) as { id: string };
     if (uploaded.id !== resource.id) throw new Error("服务器资源标识不匹配");
-    this.record({ ...resource, uploaded: UPLOADED });
+    this.record({ ...resource, path: filename, uploaded: UPLOADED });
   }
 
   /**
@@ -411,7 +404,8 @@ export class CollaborationAssetService {
     const cached = this.store.db
       .prepare("SELECT * FROM resources WHERE id=? AND document_id=?")
       .get(assetId, documentId) as ResourceRow | undefined;
-    if (cached && existsSync(cached.path)) return cached.path;
+    const cachedPath = cached && this.localPath(cached.path);
+    if (cachedPath && existsSync(cachedPath)) return cachedPath;
     const identity = await this.identity(url);
     const response = await fetch(`${url}/v1/documents/${documentId}/assets/${assetId}`, {
       headers: { Authorization: `Bearer ${identity.id}:${identity.secret}` },
@@ -476,7 +470,8 @@ export class CollaborationAssetService {
     if (isLocalAssetReference(reference)) {
       const row = this.localRow(documentId, reference);
       if (!row) return reference;
-      return row.path.startsWith(this.cacheDirectory + sep) ? this.persist(row.path) : row.path;
+      const local = this.localPath(row.path);
+      return local?.startsWith(this.cacheDirectory + sep) ? this.persist(local) : row.path;
     }
     if (!reference.startsWith(ASSET_PREFIX)) return reference;
     const saved = this.ownerImageReference(documentId, reference);
@@ -541,7 +536,7 @@ export class CollaborationAssetService {
     if (!existsSync(target)) {
       await copyFile(cached, target);
     }
-    return target;
+    return toLibraryResourceReference(target, this.appDirectory);
   }
 
   async localize(

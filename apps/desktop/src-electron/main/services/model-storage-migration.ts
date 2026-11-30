@@ -12,6 +12,7 @@ interface ModelFile {
   name: string;
   size: number;
   identity: string;
+  mode: number;
   digest?: string;
 }
 
@@ -125,7 +126,12 @@ async function modelFiles(directory: string, name: string): Promise<ModelFile[]>
       for (const entry of (await fs.readdir(filename)).sort())
         await visit(path.join(relative, entry));
     } else if (info.isFile())
-      result.push({ name: relative, size: info.size, identity: identity(info) });
+      result.push({
+        name: relative,
+        size: info.size,
+        identity: identity(info),
+        mode: info.mode & 0o777,
+      });
     else throw new ModelStorageError("invalid-path", "模型目录包含不支持的文件：" + filename);
   };
   await visit("");
@@ -255,6 +261,7 @@ export async function stageModelMigration(
           report("verifying", copied);
           if ((await digest(output)) !== file.digest)
             throw new ModelStorageError("io", "复制后的模型校验失败：" + model.name);
+          await fs.chmod(output, file.mode);
         }
       }
       await verifyModel(source, model, true);

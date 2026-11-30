@@ -7,8 +7,8 @@ export const openExternal = async (url: string) => {
 };
 
 /** 通知主进程渲染侧退出准备完成，可以继续退出流程 */
-export const notifyAppQuittingReady = async () => {
-  return await invoke("app:quitting-ready");
+export const notifyAppQuittingReady = async (error?: string) => {
+  return await invoke("app:quitting-ready", error);
 };
 
 export const getVersions = async () => {

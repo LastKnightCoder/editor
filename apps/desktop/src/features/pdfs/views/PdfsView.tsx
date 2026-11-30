@@ -21,7 +21,6 @@ import {
 } from "lucide-react";
 import { Button, ConfirmDialog, FilterPill, Input, Loading, Menu, Segmented, toast } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
-import { showInFolder } from "@/commands";
 import { usePage } from "@/page/PageProvider";
 import {
   PDF_SORTS,
@@ -89,7 +88,7 @@ export function PdfsView() {
     onRename: setRenaming,
     onUpload: e => void actions.uploadToCloud(e),
     onCopyLink: e => void copyLink(e.raw.remoteUrl),
-    onReveal: e => void showInFolder(e.raw.filePath),
+    onReveal: e => void actions.reveal(e),
     onBuildIndex: e => {
       toast.info(pdfText("feedback.indexStarted", { title: pdfValue(e.title) }));
       void actions.buildIndex(e);

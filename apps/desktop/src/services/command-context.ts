@@ -3,6 +3,7 @@ import type { DatabaseConnection } from "@/types/database-connection";
 export interface CommandScope {
   databaseName?: string;
   connectionId?: string;
+  locationId?: string;
   signal?: AbortSignal;
 }
 

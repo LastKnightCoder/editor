@@ -8,6 +8,7 @@ import { getMarkdownText } from "../../services/content-conversion";
 import { buildMaterialResourceMarkdown } from "../vl-material-resource";
 import { ensureOnlineVideo, getOnlineVideoCacheStatus } from "../online-video-cache";
 import type { VibeLearningIndexQueue } from "./index";
+import { libraryExecution, libraryRegistry } from "../../services/library-storage/host";
 
 export async function processMaterialResource(
   manager: VibeLearningIndexQueue,
@@ -98,12 +99,15 @@ export async function processOnlineVideo(
   const title = typeof meta.title === "string" && meta.title ? meta.title : resourceName;
   const target = { providerId, ref: onlineVideoRef(meta), title };
   log.info(`[VibeLearningIndexQueue] Processing online video: ${providerId}`);
-  const cached = await getOnlineVideoCacheStatus(target);
+  const location = libraryRegistry.location(mainDbName);
+  const scoped = <T>(task: () => T) =>
+    libraryExecution.run(location.name, location.locationId, task);
+  const cached = await scoped(() => getOnlineVideoCacheStatus(target));
   if (!cached) {
     manager.processingStatus.set(resourceId, "downloading");
     manager.emit("status-change", resourceId, "downloading");
   }
-  const { localPath } = cached ?? (await ensureOnlineVideo(target));
+  const { localPath } = cached ?? (await scoped(() => ensureOnlineVideo(target)));
   log.info(`[VibeLearningIndexQueue] Online video ready: ${localPath}`);
   return manager.processMediaResource(
     localPath,

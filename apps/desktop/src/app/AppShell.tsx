@@ -57,6 +57,8 @@ import { FeatureOnboarding } from "./FeatureOnboarding";
 import { useAppI18n } from "./i18n/react";
 import { parseUpgradeRequiredError } from "@tau/shared/upgrade-prompt";
 import { UpgradePromptCard } from "@/features/upgrade-prompt/UpgradePromptContent";
+import { LibraryGate } from "@/features/library-storage/LibraryGate";
+import { LibraryUnavailable } from "@/features/library-storage/LibraryUnavailable";
 
 /** 启动态叶子：只订阅语言刷新启动文案，不连带壳层主树重渲染。 */
 function BootState({
@@ -93,28 +95,38 @@ function BootState({
           />
         </div>
       ) : (
-        <div className="text-ink-1 p-6">
-          <p className="text-danger mb-3">{t("shell.dbFailed")}</p>
-          {bootError && (
-            <p className="text-ink-2 text-tau-caption mb-3 max-w-2xl break-words">{bootError}</p>
-          )}
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={onRetry}
-              className="rounded-tau-md bg-accent text-ink-inverse px-4 py-1.5"
-            >
-              {t("shell.retry")}
-            </button>
-            <button
-              type="button"
-              onClick={onEnterAnyway}
-              disabled={enterAnywayDisabled}
-              className="rounded-tau-md bg-hover text-ink-2 px-4 py-1.5"
-            >
-              {t("shell.enterAnyway")}
-            </button>
-          </div>
+        <div className="col-span-full min-w-0">
+          <LibraryUnavailable
+            onRetry={onRetry}
+            onEnterAnyway={onEnterAnyway}
+            enterAnywayDisabled={enterAnywayDisabled}
+          >
+            <div className="text-ink-1 p-6">
+              <p className="text-danger mb-3">{t("shell.dbFailed")}</p>
+              {bootError && (
+                <p className="text-ink-2 text-tau-caption mb-3 max-w-2xl break-words">
+                  {bootError}
+                </p>
+              )}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="rounded-tau-md bg-accent text-ink-inverse px-4 py-1.5"
+                >
+                  {t("shell.retry")}
+                </button>
+                <button
+                  type="button"
+                  onClick={onEnterAnyway}
+                  disabled={enterAnywayDisabled}
+                  className="rounded-tau-md bg-hover text-ink-2 px-4 py-1.5"
+                >
+                  {t("shell.enterAnyway")}
+                </button>
+              </div>
+            </div>
+          </LibraryUnavailable>
         </div>
       )}
     </div>
@@ -135,6 +147,7 @@ const DevFloatingBall = import.meta.env.DEV
   : null;
 
 export default function AppShell() {
+  useThemeRuntime();
   const databaseName = useSettingStore(state => state.setting.database.active);
   useEffect(
     () =>
@@ -147,7 +160,11 @@ export default function AppShell() {
     []
   );
   // key = 活动数据库名：切库时整体重建壳层（含启动连接流程与页面栈）
-  return <ShellBody key={databaseName} />;
+  return (
+    <LibraryGate>
+      <ShellBody key={databaseName} />
+    </LibraryGate>
+  );
 }
 
 function ShellBody() {
@@ -155,8 +172,6 @@ function ShellBody() {
   const [boot, setBoot] = useState<"connecting" | "failed" | "ready">("connecting");
   const [bootError, setBootError] = useState("");
   const startedAt = useRef(performance.now());
-
-  useThemeRuntime();
 
   const connect = useCallback(() => {
     setBoot("connecting");

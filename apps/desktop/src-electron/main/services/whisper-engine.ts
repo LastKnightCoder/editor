@@ -1,4 +1,5 @@
 import { modelStorage } from "./model-storage";
+import { whisperRuntimeAssets } from "./transcription-runtime-catalog";
 import type { TranscriptionProgress } from "../../../shared/media-progress";
 import type { EngineOptions } from "../../../shared/local-transcription";
 import { app, shell } from "electron";
@@ -107,10 +108,13 @@ export class TranscriptionService {
   private get modelsDir(): string {
     return modelStorage.directory("transcription");
   }
-  private programsDir: string;
-
-  constructor() {
-    this.programsDir = path.join(app.getPath("userData"), "bin");
+  private runtimeFile(kind: "gpu" | "cpu"): string {
+    const asset = whisperRuntimeAssets[kind];
+    return modelStorage.runtimeFile(asset.id, asset.executable);
+  }
+  private async runtimeReady(filename: string): Promise<boolean> {
+    const info = await fs.lstat(filename).catch(() => null);
+    return Boolean(info?.isFile() && !info.isSymbolicLink() && info.size > 0);
   }
 
   // ==================== 预编译程序检测 ====================
@@ -192,14 +196,14 @@ export class TranscriptionService {
     if (process.platform !== "win32") return null;
 
     // Windows GPU 版本 (faster-whisper-xxl)
-    const gpuPath = path.join(this.programsDir, "Faster-Whisper-XXL", "faster-whisper-xxl.exe");
-    if (await fs.pathExists(gpuPath)) {
+    const gpuPath = this.runtimeFile("gpu");
+    if (await this.runtimeReady(gpuPath)) {
       return { path: gpuPath, device: "cuda" };
     }
 
     // Windows CPU 版本
-    const cpuPath = path.join(this.programsDir, "faster-whisper.exe");
-    if (await fs.pathExists(cpuPath)) {
+    const cpuPath = this.runtimeFile("cpu");
+    if (await this.runtimeReady(cpuPath)) {
       return { path: cpuPath, device: "cpu" };
     }
 
@@ -227,14 +231,14 @@ export class TranscriptionService {
   async getAvailableDevices(): Promise<Array<"cuda" | "cpu">> {
     const devices: Array<"cuda" | "cpu"> = [];
 
-    const gpuPath = path.join(this.programsDir, "Faster-Whisper-XXL", "faster-whisper-xxl.exe");
-    if (await fs.pathExists(gpuPath)) {
+    const gpuPath = this.runtimeFile("gpu");
+    if (await this.runtimeReady(gpuPath)) {
       devices.push("cuda");
       devices.push("cpu"); // GPU 版也支持 CPU
     }
 
-    const cpuPath = path.join(this.programsDir, "faster-whisper.exe");
-    if (await fs.pathExists(cpuPath)) {
+    const cpuPath = this.runtimeFile("cpu");
+    if (await this.runtimeReady(cpuPath)) {
       if (!devices.includes("cpu")) {
         devices.push("cpu");
       }

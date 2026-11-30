@@ -1,10 +1,11 @@
 // @vitest-environment node
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { localContentCommands } from "@/commands/contracts/collaboration";
 import { getLocalContentRuntime, initLocalContent, shutdownLocalContent } from "./composition";
+import { libraryRegistry } from "../../services/library-storage/host";
 
 const host = vi.hoisted(() => {
   const handlers = new Map<string, unknown>();
@@ -39,7 +40,7 @@ vi.mock("../database", () => ({
 }));
 vi.mock("../video-note-index-queue");
 
-it("本机正文注册部分 IPC 失败时撤销本轮注册并允许重试", () => {
+it("本机正文注册部分 IPC 失败时撤销本轮注册并允许重试，没有库时不创建状态文件", async () => {
   host.directory = mkdtempSync(join(tmpdir(), "tau-content-composition-"));
   const { subscribe } = localContentCommands;
   const existing = vi.fn();
@@ -50,11 +51,14 @@ it("本机正文注册部分 IPC 失败时撤销本轮注册并允许重试", ()
     expect(getLocalContentRuntime).toThrow("本机正文尚未就绪");
     expect([...host.handlers]).toEqual([[subscribe.channel, existing]]);
     expect(host.removeHandler.mock.calls.flat().sort()).toEqual([...host.registered].sort());
-    expect(host.stopReconnect).toHaveBeenCalledTimes(1);
+    expect(host.stopReconnect).not.toHaveBeenCalled();
 
     host.handlers.delete(subscribe.channel);
     initLocalContent();
-    const db = getLocalContentRuntime()["store"].db;
+    expect(existsSync(join(host.directory, "local-content", "content.db"))).toBe(false);
+    writeFileSync(join(host.directory, "fixture.db"), "fixture-main-file");
+    await libraryRegistry.registerLegacy(["fixture.db"]);
+    const db = getLocalContentRuntime("fixture.db")["store"].db;
     closeStore = () => {
       if (db.open) db.close();
     };
@@ -68,7 +72,7 @@ it("本机正文注册部分 IPC 失败时撤销本轮注册并允许重试", ()
 
     shutdownLocalContent();
     expect(host.handlers.size).toBe(0);
-    expect(host.stopReconnect).toHaveBeenCalledTimes(2);
+    expect(host.stopReconnect).toHaveBeenCalledTimes(1);
   } finally {
     shutdownLocalContent();
     closeStore?.();

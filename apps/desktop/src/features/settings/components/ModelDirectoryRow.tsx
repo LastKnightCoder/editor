@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
-import { Folder, FolderOpen, Lock, RefreshCw, TriangleAlert } from "lucide-react";
-import { Button, ProgressBar, ROW_DIVIDER, toast } from "@tau/ui";
+import {
+  Check,
+  Folder,
+  FolderOpen,
+  Info,
+  Link,
+  Lock,
+  RefreshCw,
+  TriangleAlert,
+} from "lucide-react";
+import { Button, ConfirmDialog, ProgressBar, ROW_DIVIDER, toast } from "@tau/ui";
 import { selectDirectoryWithDialog } from "@/commands/extra";
 import {
   changeModelStorage,
@@ -12,6 +21,7 @@ import {
   openModelStorage,
   openRetainedModelStorage,
   readModelStorage,
+  resetModelStorage,
 } from "@/commands/model-storage";
 import type {
   ModelStorageApplied,
@@ -34,6 +44,11 @@ import {
   type StorageFailure,
 } from "./model-storage-flow";
 import { ModelStorageDialog, PathText, type ModelStorageStage } from "./ModelStorageDialog";
+import useSettingStore from "@/stores/useSettingStore";
+import { queryClient } from "@/queryClient";
+import type { LibraryCatalogSnapshot } from "@/commands/contracts/library-storage";
+import { LIBRARY_CATALOG_QUERY } from "@/features/library-storage/catalog";
+import { joinDirectory, libraryDisplayName } from "@/features/library-storage/move-state";
 
 class StorageCommandError extends Error {
   constructor(
@@ -75,9 +90,15 @@ export function ModelDirectoryRow({
   disabled?: boolean;
 }) {
   useModelStorageI18n();
+  const databaseName = useSettingStore(state => state.setting.database.active);
   const [snapshot, setSnapshot] = useState<ModelStorageSnapshot | null>(null);
   const [flow, setFlow] = useState<Flow | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [followOpen, setFollowOpen] = useState(false);
+  // 数据库清单在进入应用前已读取并缓存，这里只取当前库的根目录。
+  const library = queryClient
+    .getQueryData<LibraryCatalogSnapshot>(LIBRARY_CATALOG_QUERY)
+    ?.libraries.find(item => item.name === databaseName);
   const [pending, setPending] = useState(false);
   const [progress, setProgress] = useState<ModelStorageProgress | null>(null);
   const mounted = useRef(false);
@@ -104,12 +125,14 @@ export function ModelDirectoryRow({
   useEffect(() => {
     mounted.current = true;
     const changed = onModelStorageChanged(value => {
-      if (value.kind !== kind) return;
+      if (value.kind !== kind || (value.databaseName && value.databaseName !== databaseName))
+        return;
       void refresh();
       onRefreshRef.current();
     });
     const report = onModelStorageProgress(value => {
-      if (value.kind !== kind) return;
+      if (value.kind !== kind || (value.databaseName && value.databaseName !== databaseName))
+        return;
       lastPhase.current = value.phase;
       setProgress(value);
     });
@@ -119,7 +142,7 @@ export function ModelDirectoryRow({
       changed();
       report();
     };
-  }, [kind, refresh]);
+  }, [kind, refresh, databaseName]);
 
   const inspect = async (target: string, keep?: Flow) => {
     const inspection = unwrap(await inspectModelStorage(kind, target));
@@ -234,6 +257,17 @@ export function ModelDirectoryRow({
   const percent = overallPercent(progress);
   const retained = snapshot?.retainedDirectories ?? [];
   const noun = nounOf(kind);
+  const follows = snapshot?.followsLibrary === true;
+  const libraryName = libraryDisplayName(databaseName);
+  const followDirectory =
+    library?.layout === "directory"
+      ? joinDirectory(library.root, kind === "embedding" ? "embedding-models" : "models")
+      : undefined;
+  const restoreFollowing = async () => {
+    unwrap(await resetModelStorage(kind, "use", crypto.randomUUID()));
+    await refresh();
+    onRefreshRef.current();
+  };
 
   return (
     <>
@@ -245,6 +279,16 @@ export function ModelDirectoryRow({
           <div className="min-w-0">
             <div className="text-tau-body-lg text-ink-1 flex items-center gap-2 font-medium">
               {t("ui.location")}
+              {snapshot?.followsLibrary !== undefined && (
+                <span
+                  className={clsx(
+                    "text-tau-micro rounded-full px-2 font-normal",
+                    follows ? "bg-accent-soft text-accent-text" : "bg-hover text-ink-2"
+                  )}
+                >
+                  {follows ? t("ui.followsLibrary", { name: libraryName }) : t("ui.custom")}
+                </span>
+              )}
               <span className="bg-hover text-ink-2 text-tau-micro rounded-full px-2 font-normal">
                 {t("ui.localOnly")}
               </span>
@@ -269,7 +313,7 @@ export function ModelDirectoryRow({
               aria-describedby={locked ? `model-storage-lock-${kind}` : undefined}
               onClick={() => void choose()}
             >
-              {t("ui.change")}
+              {follows ? t("ui.useCustom") : t("ui.change")}
             </Button>
           </div>
           <div className="text-tau-sm text-ink-2 col-start-2 flex flex-wrap gap-x-3.5 gap-y-0.5 @[560px]:col-span-2">
@@ -286,7 +330,11 @@ export function ModelDirectoryRow({
             )}
           </div>
           <p className="text-tau-sm text-ink-2 col-start-2 @[560px]:col-span-2">
-            {t(`kind.${kind}.scope`)}
+            {snapshot?.followsLibrary === undefined
+              ? t(`kind.${kind}.scope`)
+              : follows
+                ? t("ui.followScope")
+                : t("ui.customScope", { noun })}
           </p>
           {snapshot && !snapshot.available && <Line tone="warn">{t("ui.unavailable")}</Line>}
           {locked && (
@@ -337,6 +385,19 @@ export function ModelDirectoryRow({
           )}
         </div>
       </div>
+      {snapshot?.followsLibrary === false && (
+        <div className={clsx("flex min-h-12 items-center gap-4 px-3 py-2.5", ROW_DIVIDER)}>
+          <div className="min-w-0 flex-1">
+            <div className="text-tau-body text-ink-1">{t("follow.row")}</div>
+            <p className="text-tau-meta text-ink-2 break-all">
+              {t("follow.rowHint", { path: snapshot.directory })}
+            </p>
+          </div>
+          <Button size="sm" icon={Link} disabled={blocked} onClick={() => setFollowOpen(true)}>
+            {t("ui.followLibrary")}
+          </Button>
+        </div>
+      )}
       <div className={clsx("flex min-h-10 items-center gap-4 px-3 py-2", ROW_DIVIDER)}>
         <span className="text-tau-meta text-ink-2 min-w-0 flex-1">{t("ui.listHeader")}</span>
         <Button
@@ -353,6 +414,50 @@ export function ModelDirectoryRow({
           {t("ui.rescan")}
         </Button>
       </div>
+      <ConfirmDialog
+        open={followOpen}
+        onOpenChange={setFollowOpen}
+        title={t("follow.title", { noun })}
+        description={
+          <div className="grid gap-3">
+            <div className="rounded-tau-md bg-surface shadow-card px-3.5 py-1">
+              <div className="grid grid-cols-[34px_minmax(0,1fr)] items-baseline gap-2.5 py-2">
+                <span className="text-tau-meta text-ink-3">{t("follow.now")}</span>
+                <PathText path={snapshot?.directory ?? ""} />
+              </div>
+              {followDirectory && (
+                <div className="border-line-1 grid grid-cols-[34px_minmax(0,1fr)] items-baseline gap-2.5 border-t py-2">
+                  <span className="text-tau-meta text-accent-text">{t("follow.to")}</span>
+                  <div>
+                    <PathText path={followDirectory} />
+                    <p className="text-tau-meta text-ink-2 mt-px">
+                      {t("follow.toHint", { name: libraryName })}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+            <ul className="text-tau-sm text-ink-2 grid gap-1">
+              <li className="flex gap-2">
+                <Check size={13} strokeWidth={2} className="text-ok mt-[3px] flex-none" />
+                {t("follow.kept")}
+              </li>
+              <li className="text-ink-3 flex gap-2">
+                <Info size={13} strokeWidth={1.75} className="mt-[3px] flex-none" />
+                {t("follow.redownload")}
+              </li>
+            </ul>
+          </div>
+        }
+        impact={t("confirm.subtitle")}
+        confirmText={t("follow.confirm")}
+        onConfirm={() =>
+          restoreFollowing().catch(error => {
+            toast.error(errorText(storageFailure(error)));
+            throw error;
+          })
+        }
+      />
       {flow && (
         <ModelStorageDialog
           open={dialogOpen}

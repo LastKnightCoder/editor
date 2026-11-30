@@ -44,6 +44,12 @@ export const resolveCorsOrigin = (
 
 // 应用目录下不对外提供的子目录：库备份、会话记录、凭据、索引、日志等
 const DENIED_TOP_DIRS = new Set([
+  "libraries",
+  "models",
+  "embedding-models",
+  "local-content",
+  "whiteboard-documents",
+  "assistant-memory",
   "backup",
   "bin",
   "browser-sessions",

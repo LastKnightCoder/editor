@@ -31,6 +31,31 @@ for (const channel of ["refresh-window-min-size", "fonts:apply", "set-window-tit
   ipcMain.handle(channel, () => undefined);
 ipcMain.handle("get-home-dir", () => profile);
 ipcMain.handle("module-init:init-module", () => ({ success: true }));
+const startupLibrary = {
+  id: "startup-library",
+  name: "startup.db",
+  root: path.join(profile, "startup"),
+  layout: "directory",
+  locationId: "startup-location",
+  sourceId: "startup-source",
+  historicalRoots: [],
+  modelDirectories: {},
+};
+ipcMain.handle("library-storage:read", () => ({
+  version: 1,
+  revision: 1,
+  defaultParent: profile,
+  libraries: [startupLibrary],
+}));
+ipcMain.handle("library-storage:moves", () => ({ blocking: false, operations: [] }));
+ipcMain.handle("library-storage:context", () => ({
+  databaseName: startupLibrary.name,
+  connectionId: "startup-fixture",
+  directory: startupLibrary.root,
+  locationId: startupLibrary.locationId,
+  home: profile,
+  historicalDirectories: [],
+}));
 ipcMain.handle("plugin-local:content-startup", () => ({ artifacts: [], errors: {}, intents: {} }));
 ipcMain.handle("create-or-connect-database", (_event, databaseName) => {
   if (process.env.TAU_STARTUP_FAIL_DATABASE) throw new Error("启动检查注入的数据库连接失败");

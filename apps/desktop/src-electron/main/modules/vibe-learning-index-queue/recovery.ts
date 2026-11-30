@@ -9,6 +9,7 @@ import { yieldEvery, yieldToEventLoop } from "../../utils/event-loop-yield";
 import type { VibeLearningIndexQueue } from "./index";
 import type { RecoverResourcesOptions } from "./types";
 import { checkMarkdownExists } from "./markdown-store";
+import { libraryExecution, libraryRegistry } from "../../services/library-storage/host";
 
 const RECOVER_YIELD_EVERY = 10;
 
@@ -151,12 +152,15 @@ export async function computeResourceStatus(
   ) {
     const { sourceType, sourceMetaInfo } = resource;
     const cached = await Promise.resolve()
-      .then(() =>
-        getOnlineVideoCacheStatus({
-          providerId: sourceType,
-          ref: onlineVideoRef(JSON.parse(sourceMetaInfo) as Record<string, unknown>),
-        })
-      )
+      .then(() => {
+        const location = libraryRegistry.location(mainDbName);
+        return libraryExecution.run(location.name, location.locationId, () =>
+          getOnlineVideoCacheStatus({
+            providerId: sourceType,
+            ref: onlineVideoRef(JSON.parse(sourceMetaInfo) as Record<string, unknown>),
+          })
+        );
+      })
       .catch(error => {
         log.warn(
           `[VibeLearningIndexQueue] Failed to check online video cache for resource ${resource.id}: ${error}`
@@ -172,7 +176,7 @@ export async function computeResourceStatus(
   }
 
   // 检查 Markdown 文件是否存在
-  const mdExists = await checkMarkdownExists(resource.markdownPath);
+  const mdExists = await checkMarkdownExists(resource.markdownPath, mainDbName);
   if (!mdExists) {
     return "need_convert";
   }

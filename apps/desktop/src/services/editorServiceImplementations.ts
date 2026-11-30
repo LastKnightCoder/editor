@@ -15,6 +15,7 @@ import LocalAudio from "@/components/LocalAudio";
 import { remoteResourceToLocal } from "@/utils";
 
 import { uploadResource as uploadResourceCommand } from "@/hooks/useUploadResource";
+import { resolveLocalMediaPath } from "@/utils/localMediaPath";
 
 let cachedHomeDir: string | null = null;
 void getHomeDir()
@@ -65,6 +66,7 @@ export const desktopFileService: FileService = {
   convertFileSrc: (filePath: string) => {
     return convertFileSrc(filePath);
   },
+  resolveLocalPath: resolveLocalMediaPath,
 };
 
 // ==================== UI Slots ====================

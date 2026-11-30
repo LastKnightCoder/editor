@@ -1,18 +1,22 @@
 import { getPluginRegistry } from "../services/plugin-workspaces";
 import { prepareDurableDocuments, withDurableDocuments } from "./durable-document-lifecycle";
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from "electron";
-import PathUtil from "../utils/PathUtil";
+import {
+  getLibraryCatalog,
+  libraryExecution,
+  libraryRegistry,
+} from "../services/library-storage/host";
 import { existsSync } from "node:fs";
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import type { DatabaseConnection } from "@/types/database-connection";
-import { join } from "node:path";
 import log from "electron-log";
 import { recordIpcCall, recordDatabaseCommand } from "./perf-monitor";
 import { withPerfTrace } from "./perf-record";
 import { isTracedDatabaseCommand, parsePerfTrace } from "../../../shared/perf-diagnostics";
 import { executeDatabaseCommand } from "./database-command";
 import { createContentAgentCommands } from "./content-runtime/agent/commands";
+import { ContentIdentityTable } from "./tables/content-identity";
 import { bindContentWriteConnection } from "./content-events";
 import { setCommandBroadcastSink, type CommandContext } from "@tau/rpc";
 import { Module } from "../types/module";
@@ -184,7 +188,7 @@ class DatabaseModule implements Module {
   get indexEventAndHandlers(): DatabaseRegistries["indexEventAndHandlers"] {
     return this.loadRegistries().indexEventAndHandlers;
   }
-  private currentDatabaseName = "data.db"; // 默认数据库
+  private currentDatabaseName = "";
   /** 普通关库与上传重连保留命令上下文，明确覆盖才使旧任务失效。 */
   private readonly connectionIds = new Map<string, string>();
   private readonly replacedWindows = new Map<number, string>();
@@ -243,7 +247,7 @@ class DatabaseModule implements Module {
   }
 
   private openReadOnlyDatabase(name: string): Database.Database {
-    const dbPath = join(PathUtil.getAppDir(), `${this.formatDatabaseName(name)}.db`);
+    const dbPath = libraryRegistry.databasePath(name);
     return new Database(dbPath, { readonly: true, fileMustExist: true });
   }
 
@@ -443,17 +447,24 @@ class DatabaseModule implements Module {
 
   openDatabase(name: string, mode: DatabaseConnectMode = "maintenance", allowOwnedSync = false) {
     const startedAt = Date.now();
-    const appDir = PathUtil.getAppDir();
-    const dbPath = join(appDir, `${this.formatDatabaseName(name)}.db`);
+    const dbPath = libraryRegistry.databasePath(name);
     assertDatabaseNotSyncing(dbPath, allowOwnedSync);
     log.info(`[database] openDatabase start: db=${name}, mode=${mode}, dbPath=${dbPath}`);
 
     const openStartAt = Date.now();
-    const database = new Database(dbPath);
+    const database = new Database(dbPath, { fileMustExist: true });
     // 失败时配合最后一条 done 日志定位卡在哪一步
     let step = "sqlite-open";
     try {
       if (!database) throw new Error("No database found");
+      const location = libraryRegistry.location(name);
+      if (location.sourceId) {
+        const hasIdentity = database
+          .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_identity'")
+          .get();
+        if (!hasIdentity || ContentIdentityTable.library(database)?.sourceId !== location.sourceId)
+          throw new Error("DATABASE_IDENTITY_CHANGED: 原位置的资料库身份已变化，不能接管或覆盖");
+      }
       log.info(
         `[database] openDatabase sqlite open done: db=${name}, elapsedMs=${Date.now() - openStartAt}`
       );
@@ -665,6 +676,8 @@ class DatabaseModule implements Module {
     if (pending) return pending;
     const task = Promise.resolve()
       .then(async () => {
+        (await import("./content-runtime/composition")).getLocalContentRuntime(name);
+        await (await import("./whiteboard-documents")).default.forLibrary(name);
         const database = this.openDatabase(name, mode, allowOwnedSync);
         bindContentWriteConnection(database, name);
         this.databases.set(name, database);
@@ -715,13 +728,14 @@ class DatabaseModule implements Module {
       const { captureLibraryHistory } = await import("./content-runtime/library-history");
       const { withLocalHistoryStore } = await import("./content-runtime/composition");
       if (!db) {
-        const path = join(PathUtil.getAppDir(), `${this.formatDatabaseName(name)}.db`);
+        const path = libraryRegistry.databasePath(name);
         if (existsSync(path)) {
           const library = new Database(path, { fileMustExist: true });
           try {
             ensureMainSchema(library);
-            withLocalHistoryStore(store =>
-              captureLibraryHistory(library, store, undefined, replace)
+            withLocalHistoryStore(
+              store => captureLibraryHistory(library, store, undefined, replace),
+              name
             );
           } finally {
             library.close();
@@ -730,7 +744,7 @@ class DatabaseModule implements Module {
         drain.commit();
         return;
       }
-      withLocalHistoryStore(store => captureLibraryHistory(db, store, undefined, replace));
+      withLocalHistoryStore(store => captureLibraryHistory(db, store, undefined, replace), name);
       if (!this.forceCheckpoint(name)) throw new Error("数据库仍在使用，不能安全关闭和同步");
       db.close();
       this.databases.delete(name);
@@ -771,8 +785,7 @@ class DatabaseModule implements Module {
       const restoring = ownerWindow && this.replacedWindows.get(ownerWindow.id) === name;
       const run = async () => {
         const connectMode: DatabaseConnectMode = mode === "normal" ? "normal" : "maintenance";
-        const appDir = PathUtil.getAppDir();
-        const dbPath = join(appDir, `${this.formatDatabaseName(name)}.db`);
+        const dbPath = libraryRegistry.databasePath(name);
         const existedBeforeConnect = this.databases.has(name);
 
         // 检测数据库切换
@@ -875,14 +888,21 @@ class DatabaseModule implements Module {
         mode?: DatabaseConnectMode,
         source?: DatabaseReconnectSource
       ) => {
-        return connectDatabase(event, name, force, mode, source);
+        await (await getLibraryCatalog()).read();
+        const location = libraryRegistry.location(name);
+        return libraryExecution.run(location.name, location.locationId, () =>
+          connectDatabase(event, location.name, force, mode, source)
+        );
       }
     );
 
     ipcMain.handle(
       "reconnect-database-fast",
       async (event, name, source?: DatabaseReconnectSource) => {
-        return connectDatabase(event, name, true, "normal", source);
+        const location = libraryRegistry.location(name);
+        return libraryExecution.run(location.name, location.locationId, () =>
+          connectDatabase(event, location.name, true, "normal", source)
+        );
       }
     );
 
@@ -966,12 +986,14 @@ class DatabaseModule implements Module {
               webContentsId: sender.id,
             },
             () =>
-              executeDatabaseCommand(
-                db,
-                this.eventAndHandlers[eventName],
-                db,
-                ...args,
-                createWindowCommandContext(win)
+              libraryExecution.run(dbName, libraryRegistry.location(dbName).locationId, () =>
+                executeDatabaseCommand(
+                  db,
+                  this.eventAndHandlers[eventName],
+                  db,
+                  ...args,
+                  createWindowCommandContext(win)
+                )
               )
           );
           const elapsedMs = call.done();
@@ -1054,11 +1076,16 @@ class DatabaseModule implements Module {
         const call = trackDatabaseCall("索引调用", dbName, eventName);
         if (readOnlyIndexEvents.has(eventName)) {
           try {
-            const res = await this.indexEventAndHandlers[eventName](
-              mainDb,
-              indexDb,
-              ...args,
-              createWindowCommandContext(win)
+            const res = await libraryExecution.run(
+              dbName,
+              libraryRegistry.location(dbName).locationId,
+              () =>
+                this.indexEventAndHandlers[eventName](
+                  mainDb,
+                  indexDb,
+                  ...args,
+                  createWindowCommandContext(win)
+                )
             );
             const elapsedMs = call.done();
             recordDatabaseCommand(dbName, eventName, elapsedMs, true);
@@ -1077,13 +1104,18 @@ class DatabaseModule implements Module {
         }
 
         try {
-          const res = await executeDatabaseCommand(
-            indexDb,
-            this.indexEventAndHandlers[eventName],
-            mainDb,
-            indexDb,
-            ...args,
-            createWindowCommandContext(win)
+          const res = await libraryExecution.run(
+            dbName,
+            libraryRegistry.location(dbName).locationId,
+            () =>
+              executeDatabaseCommand(
+                indexDb,
+                this.indexEventAndHandlers[eventName],
+                mainDb,
+                indexDb,
+                ...args,
+                createWindowCommandContext(win)
+              )
           );
           const elapsedMs = call.done();
           recordDatabaseCommand(dbName, eventName, elapsedMs, true);
@@ -1119,8 +1151,7 @@ class DatabaseModule implements Module {
     );
 
     ipcMain.handle("get-database-path", (_, name) => {
-      const appDir = PathUtil.getAppDir();
-      return join(appDir, this.addDbExtension(name));
+      return libraryRegistry.databasePath(name);
     });
   }
 }

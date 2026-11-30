@@ -11,6 +11,10 @@ import {
 } from "../services/chunked-sync";
 import { registerImportWorkspaces } from "./import-workspace-ipc";
 import { Module } from "../types/module";
+import { libraryRequestHandler } from "../services/library-storage/request";
+import { libraryExecution } from "../services/library-storage/host";
+import PathUtil from "../utils/PathUtil";
+import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
 
 interface FileWatcherRegistration {
   filePath: string;
@@ -38,94 +42,107 @@ class File implements Module {
 
   async init() {
     registerImportWorkspaces();
-    ipcMain.handle("sync:file-read", (_event, filePath, offset, length) =>
+    const handle: typeof ipcMain.handle = (channel, handler) =>
+      ipcMain.handle(channel, libraryRequestHandler(handler, true));
+    handle("sync:file-read", (_event, filePath, offset, length) =>
       readFileSlice(filePath, offset, length)
     );
-    ipcMain.handle("sync:file-read-local", (_event, filePath, offset, length) =>
+    handle("sync:file-read-local", (_event, filePath, offset, length) =>
       readLocalFileSlice(filePath, offset, length)
     );
-    ipcMain.handle("sync:file-write", (_event, filePath, offset, bytes) =>
+    handle("sync:file-write", (_event, filePath, offset, bytes) =>
       writeFileSlice(filePath, offset, bytes)
     );
-    ipcMain.handle("sync:file-size", (_event, filePath) => fileSize(filePath));
-    ipcMain.handle("sync:file-copy", (_event, source, target) => copyFile(source, target));
-    ipcMain.handle("read-binary-file", async (_event, filePath) => {
+    handle("sync:file-size", (_event, filePath) => fileSize(filePath));
+    handle("sync:file-copy", (_event, source, target) => copyFile(source, target));
+    handle("read-binary-file", async (_event, filePath) => {
       return await this.readBinaryFile(filePath);
     });
-    ipcMain.handle("write-binary-file", async (_event, filePath, content) => {
+    handle("write-binary-file", async (_event, filePath, content) => {
       return await this.writeBinaryFile(filePath, content);
     });
-    ipcMain.handle("read-text-file", async (_event, filePath) => {
+    handle("read-text-file", async (_event, filePath) => {
       return await this.readTextFile(filePath);
     });
-    ipcMain.handle("write-text-file", async (_event, filePath, content) => {
+    handle("write-text-file", async (_event, filePath, content) => {
       return await this.writeTextFile(filePath, content);
     });
-    ipcMain.handle("create-text-file-exclusive", async (_event, filePath, content) => {
+    handle("create-text-file-exclusive", async (_event, filePath, content) => {
       return await this.createTextFileExclusive(filePath, content);
     });
-    ipcMain.handle("create-dir", async (_event, dirPath) => {
+    handle("create-dir", async (_event, dirPath) => {
       return await this.createDir(dirPath);
     });
-    ipcMain.handle("path-exists", async (_event, path) => {
+    handle("path-exists", async (_event, path) => {
       return await this.pathExists(path);
     });
-    ipcMain.handle("get-sep", () => {
+    handle("get-sep", () => {
       return this.getSep();
     });
-    ipcMain.handle("remove-file", async (_event, path) => {
+    handle("remove-file", async (_event, path) => {
       return remove(path);
     });
     // 移到废纸篓（可恢复），文件树删除走这条
-    ipcMain.handle("trash-item", async (_event, path: string) => {
+    handle("trash-item", async (_event, path: string) => {
       return shell.trashItem(path);
     });
-    ipcMain.handle("rename-file-or-directory", async (_event, oldPath, newPath) => {
+    handle("rename-file-or-directory", async (_event, oldPath, newPath) => {
       return await this.renameFileOrDirectory(oldPath, newPath);
     });
-    ipcMain.handle("read-directory", async (_event, dirPath) => {
+    handle("read-directory", async (_event, dirPath) => {
       return await this.readDirectory(dirPath);
     });
-    ipcMain.handle("get-directory-name", async (_event, filePath) => {
+    handle("get-directory-name", async (_event, filePath) => {
       return this.getDirectoryName(filePath);
     });
-    ipcMain.handle("resolve-path-from", async (_event, baseDir: string, targetPath: string) => {
+    handle("resolve-path-from", async (_event, baseDir: string, targetPath: string) => {
       return this.resolvePathFrom(baseDir, targetPath);
     });
-    ipcMain.handle("is-directory", async (_event, path) => {
+    handle("is-directory", async (_event, path) => {
       return await this.isDirectory(path);
     });
-    ipcMain.handle("watch-directory", async (event: IpcMainInvokeEvent, directoryPath: string) => {
+    handle("watch-directory", async (event: IpcMainInvokeEvent, directoryPath: string) => {
       return this.watchDirectory(event, directoryPath);
     });
-    ipcMain.handle(
-      "unwatch-directory",
-      async (event: IpcMainInvokeEvent, directoryPath: string) => {
-        return this.unwatchDirectory(event.sender.id, directoryPath);
-      }
-    );
-    ipcMain.handle("watch-text-file", async (event: IpcMainInvokeEvent, filePath: string) => {
+    handle("unwatch-directory", async (event: IpcMainInvokeEvent, directoryPath: string) => {
+      return this.unwatchDirectory(event.sender.id, directoryPath);
+    });
+    handle("watch-text-file", async (event: IpcMainInvokeEvent, filePath: string) => {
       return await this.watchTextFile(event, filePath);
     });
-    ipcMain.handle("unwatch-text-file", async (event: IpcMainInvokeEvent, filePath: string) => {
+    handle("unwatch-text-file", async (event: IpcMainInvokeEvent, filePath: string) => {
       this.unwatchTextFile(event.sender.id, filePath);
     });
   }
 
+  private resolveFilePath(filePath: string): string {
+    const paths = libraryExecution.optionalPaths();
+    if (!paths) {
+      if (filePath.startsWith("~/.editor/")) throw new Error("本库资源缺少资料库上下文");
+      return filePath;
+    }
+    return resolveLibraryResourcePath(filePath, {
+      directory: paths.location.root,
+      home: PathUtil.getHomeDir(),
+      locationId: paths.location.locationId,
+      historicalDirectories: paths.location.historicalRoots,
+    });
+  }
+
   async readBinaryFile(filePath: string): Promise<Uint8Array> {
-    return await readFile(filePath);
+    return await readFile(this.resolveFilePath(filePath));
   }
 
   async writeBinaryFile(filePath: string, contents: Uint8Array): Promise<void> {
-    return await writeFile(filePath, contents);
+    return await writeFile(this.resolveFilePath(filePath), contents);
   }
 
   async readTextFile(filePath: string): Promise<string> {
-    return await readFile(filePath, { encoding: "utf-8" });
+    return await readFile(this.resolveFilePath(filePath), { encoding: "utf-8" });
   }
 
   async writeTextFile(filePath: string, contents: string): Promise<void> {
-    return await writeFile(filePath, contents, { encoding: "utf-8" });
+    return await writeFile(this.resolveFilePath(filePath), contents, { encoding: "utf-8" });
   }
 
   async createTextFileExclusive(filePath: string, contents: string): Promise<void> {
@@ -137,7 +154,7 @@ class File implements Module {
   }
 
   async pathExists(path: string): Promise<boolean> {
-    return await pathExists(path);
+    return await pathExists(this.resolveFilePath(path));
   }
 
   async getSep(): Promise<string> {

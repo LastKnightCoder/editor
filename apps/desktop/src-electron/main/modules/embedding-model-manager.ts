@@ -1,3 +1,4 @@
+import { libraryRequestHandler } from "../services/library-storage/request";
 import { modelStorage } from "../services/model-storage";
 import { ipcMain } from "electron";
 import path from "path";
@@ -167,7 +168,7 @@ class EmbeddingModelManagerService {
     source: EmbeddingDownloadSource,
     onProgress?: (progress: EmbeddingDownloadProgress) => void
   ): Promise<EmbeddingDownloadResult> {
-    if (this.activeDownloads.has(modelName)) {
+    if (this.activeDownloads.has(this.modelsDir + "\0" + modelName)) {
       return {
         success: false,
         error: `Model ${modelName} is already being downloaded`,
@@ -180,7 +181,7 @@ class EmbeddingModelManagerService {
     }
 
     const controller = new AbortController();
-    this.activeDownloads.set(modelName, { source, controller });
+    this.activeDownloads.set(this.modelsDir + "\0" + modelName, { source, controller });
 
     try {
       return await this.downloadGgufModel({
@@ -204,22 +205,24 @@ class EmbeddingModelManagerService {
         error: error instanceof Error ? error.message : String(error),
       };
     } finally {
-      this.activeDownloads.delete(modelName);
+      this.activeDownloads.delete(this.modelsDir + "\0" + modelName);
     }
   }
 
   async cancelDownload(modelName: string): Promise<boolean> {
-    const task = this.activeDownloads.get(modelName);
+    const task = this.activeDownloads.get(this.modelsDir + "\0" + modelName);
     if (!task) {
       return false;
     }
     task.controller.abort();
-    this.activeDownloads.delete(modelName);
+    this.activeDownloads.delete(this.modelsDir + "\0" + modelName);
     return true;
   }
 
   async deleteModel(modelName: string): Promise<boolean> {
-    return modelStorage.use("embedding", () => this.deleteModelAtDirectory(modelName));
+    return modelStorage.exclusive("embedding", () =>
+      modelStorage.use("embedding", () => this.deleteModelAtDirectory(modelName))
+    );
   }
 
   private async deleteModelAtDirectory(modelName: string): Promise<boolean> {
@@ -231,6 +234,7 @@ class EmbeddingModelManagerService {
     if (!(await fs.pathExists(modelDir))) {
       return false;
     }
+    await modelStorage.assertModelRemovable("embedding");
     await fs.remove(modelDir);
     return true;
   }
@@ -270,7 +274,7 @@ class EmbeddingModelManagerService {
   }
 
   isDownloading(modelName: string): boolean {
-    return this.activeDownloads.has(modelName);
+    return this.activeDownloads.has(this.modelsDir + "\0" + modelName);
   }
 }
 
@@ -284,7 +288,7 @@ class EmbeddingModelManagerModule implements Module {
   }
 
   async init() {
-    ipcMain.handle("embedding-model-get-models", async () => {
+    registerLibraryHandler("embedding-model-get-models", async () => {
       try {
         const models = await this.service.getModels();
         return { success: true, data: models };
@@ -299,7 +303,7 @@ class EmbeddingModelManagerModule implements Module {
       }
     });
 
-    ipcMain.handle(
+    registerLibraryHandler(
       "embedding-model-download",
       async (
         event,
@@ -323,12 +327,12 @@ class EmbeddingModelManagerModule implements Module {
       }
     );
 
-    ipcMain.handle("embedding-model-cancel", async (_event, modelName: string) => {
+    registerLibraryHandler("embedding-model-cancel", async (_event, modelName: string) => {
       const success = await this.service.cancelDownload(modelName);
       return { success };
     });
 
-    ipcMain.handle("embedding-model-delete", async (_event, modelName: string) => {
+    registerLibraryHandler("embedding-model-delete", async (_event, modelName: string) => {
       try {
         const success = await this.service.deleteModel(modelName);
         return { success };
@@ -344,11 +348,11 @@ class EmbeddingModelManagerModule implements Module {
       }
     });
 
-    ipcMain.handle("embedding-model-get-dir", async () => {
+    registerLibraryHandler("embedding-model-get-dir", async () => {
       return this.service.getModelsDir();
     });
 
-    ipcMain.handle(
+    registerLibraryHandler(
       "embedding-model-health",
       async (_event, modelName: string, devicePolicy: "auto" | "cpu" | "cuda" = "auto") => {
         try {
@@ -367,18 +371,21 @@ class EmbeddingModelManagerModule implements Module {
       }
     );
 
-    ipcMain.handle("embedding-model-is-downloaded", async (_event, modelName: string) => {
+    registerLibraryHandler("embedding-model-is-downloaded", async (_event, modelName: string) => {
       return this.service.isModelDownloaded(modelName);
     });
 
-    ipcMain.handle("embedding-model-get-downloaded", async () => {
+    registerLibraryHandler("embedding-model-get-downloaded", async () => {
       return this.service.getDownloadedModels();
     });
 
-    ipcMain.handle("embedding-model-is-downloading", (_event, modelName: string) => {
+    registerLibraryHandler("embedding-model-is-downloading", (_event, modelName: string) => {
       return this.service.isDownloading(modelName);
     });
   }
 }
 
 export default new EmbeddingModelManagerModule();
+
+const registerLibraryHandler: typeof ipcMain.handle = (channel, handler) =>
+  ipcMain.handle(channel, libraryRequestHandler(handler));

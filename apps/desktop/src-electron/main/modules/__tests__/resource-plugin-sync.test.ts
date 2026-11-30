@@ -2,6 +2,11 @@
 import { mkdtemp, mkdir, writeFile, readFile, rm, readdir } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import Database from "better-sqlite3";
+import { randomUUID } from "node:crypto";
+import { LibraryRegistry } from "../../services/library-storage/registry";
+import { LibraryExecutionContext } from "../../services/library-storage/context";
+import { libraryDatabaseFiles } from "../../services/library-storage/database-files";
 import {
   uploadChunkedFile,
   RESOURCE_OBJECT_PREFIX,
@@ -12,6 +17,11 @@ import { chunkDigest } from "../../services/chunked-sync";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
   root: "",
+  temporary: "",
+  active: "A.db",
+  registry: undefined as LibraryRegistry | undefined,
+  execution: undefined as LibraryExecutionContext | undefined,
+  databases: new Map<string, Database.Database>(),
   handlers: new Map<string, (...args: unknown[]) => Promise<unknown>>(),
   begin: vi.fn(),
   call: vi.fn(),
@@ -24,7 +34,26 @@ vi.mock("electron", () => ({
   },
 }));
 vi.mock("../../utils/PathUtil", () => ({ default: { getAppDir: () => mock.root } }));
-vi.mock("../database", () => ({ default: { getCurrentDatabase: () => null } }));
+vi.mock("../database", () => ({
+  default: { getDatabase: (name: string) => mock.databases.get(name) },
+}));
+vi.mock("../../services/library-storage/host", () => ({
+  get libraryRegistry() {
+    return mock.registry;
+  },
+  get libraryExecution() {
+    return mock.execution;
+  },
+}));
+vi.mock("../../services/library-storage/request", () => ({
+  libraryRequestHandler:
+    (handler: (...args: unknown[]) => unknown) =>
+    (...args: unknown[]) => {
+      if (!mock.registry || !mock.execution) throw new Error("fixture not ready");
+      const location = mock.registry.location(mock.active);
+      return mock.execution.run(location.name, location.locationId, () => handler(...args));
+    },
+}));
 vi.mock("../../services/plugin-sync", () => ({
   pluginSyncSessions: { begin: mock.begin, call: mock.call, end: mock.end },
 }));
@@ -33,26 +62,62 @@ const options = {
   pluginId: "test.sync",
   config: { endpoint: "test", secret: "test-secret" },
 };
+async function createLibrary(name: string) {
+  if (!mock.registry) throw new Error("fixture not ready");
+  const directory = path.join(mock.temporary, name);
+  await mkdir(directory);
+  const identity = await libraryDatabaseFiles.create(path.join(directory, name));
+  await writeFile(
+    path.join(directory, "library.json"),
+    JSON.stringify({
+      format: "tau-library",
+      version: 1,
+      id: randomUUID(),
+      name,
+      sourceId: identity.sourceId,
+    })
+  );
+  const location = await mock.registry.registerDirectory(directory);
+  mock.databases.set(name, new Database(path.join(directory, name)));
+  await mkdir(path.join(directory, "resources"));
+  return location;
+}
+function reference(name: string, library = mock.active) {
+  const db = mock.databases.get(library);
+  if (!db) throw new Error("fixture database unavailable");
+  db.prepare(
+    "INSERT INTO contents(create_time,update_time,content,count,ref_count) VALUES(1,1,?,1,1)"
+  ).run(JSON.stringify({ url: "~/.editor/resources/" + name }));
+}
 beforeEach(async () => {
   vi.resetModules();
   mock.handlers.clear();
   mock.begin.mockReset().mockResolvedValue("session");
   mock.call.mockReset();
   mock.end.mockClear();
-  mock.root = await mkdtemp(path.join(os.tmpdir(), "tau-resource-plugin-"));
-  await mkdir(path.join(mock.root, "resources"));
+  mock.temporary = await mkdtemp(path.join(os.tmpdir(), "tau-resource-plugin-"));
+  mock.registry = new LibraryRegistry({
+    profileDirectory: () => path.join(mock.temporary, "profile"),
+    appDirectory: () => path.join(mock.temporary, "legacy"),
+  });
+  mock.execution = new LibraryExecutionContext(mock.registry);
+  mock.active = "A.db";
+  mock.root = (await createLibrary("A.db")).root;
   const { default: module } = await import("../resource-sync");
   await module.init({ sendNotification: vi.fn() } as never);
 });
 afterEach(async () => {
-  await rm(mock.root, { recursive: true, force: true });
+  for (const db of mock.databases.values()) db.close();
+  mock.databases.clear();
+  expect(path.basename(mock.temporary)).toMatch(/^tau-resource-plugin-/);
+  await rm(mock.temporary, { recursive: true, force: true });
 });
 const invoke = (name: string, ...args: unknown[]) => {
   const fn = mock.handlers.get(name);
   if (!fn) throw new Error("缺少处理器");
   return fn({ sender: { id: 42 } }, ...args);
 };
-it("资源计划复用插件的列表/上传/下载，任务结束释放，状态文件不保存配置密钥", async () => {
+it("沿用旧资源对象和分块格式，只下载本库引用，任务结束释放且账本不保存密钥", async () => {
   await writeFile(path.join(mock.root, "resources/local.png"), new Uint8Array([1]));
   const remote = new Map<string, Uint8Array>();
   const store = {
@@ -66,6 +131,7 @@ it("资源计划复用插件的列表/上传/下载，任务结束释放，状�
       return bytes;
     },
   };
+  reference("remote.png");
   const manifest = await resourceManifestObject("remote.png", chunkDigest);
   await uploadChunkedFile(
     store,
@@ -74,11 +140,19 @@ it("资源计划复用插件的列表/上传/下载，任务结束释放，状�
     { size: 1, read: async () => new Uint8Array([2]) },
     chunkDigest
   );
+  await uploadChunkedFile(
+    store,
+    await resourceManifestObject("other-library.png", chunkDigest),
+    "other-library.png",
+    { size: 1, read: async () => new Uint8Array([9]) },
+    chunkDigest
+  );
   mock.call.mockImplementation(async (_owner, _session, method, args: unknown[]) => {
     if (method === "listFiles")
       return [...remote]
         .filter(([name]) => name.startsWith(RESOURCE_OBJECT_PREFIX))
         .map(([name, bytes]) => ({ name: name.split("/").at(-1), path: name, size: bytes.length }));
+    if (method === "fileExists") return remote.has(args[0] as string);
     if (method === "downloadFile") return store.downloadFile(args[0] as string);
     if (method === "uploadFile") return store.uploadFile(args[0] as string, args[1] as Uint8Array);
   });
@@ -104,8 +178,10 @@ it("资源计划复用插件的列表/上传/下载，任务结束释放，状�
   expect(other.progress.status).toBe("idle");
   expect(other.statusFile?.files).toEqual({});
   expect(await readFile(path.join(mock.root, "resources/remote.png"))).toEqual(Buffer.from([2]));
+  expect(await readdir(path.join(mock.root, "resources"))).not.toContain("other-library.png");
   expect(remote.has(await resourceManifestObject("local.png", chunkDigest))).toBe(true);
-  expect(mock.call).toHaveBeenCalledWith(42, "session", "listFiles", [RESOURCE_OBJECT_PREFIX]);
+  expect(mock.call.mock.calls.some(call => call[2] === "listFiles")).toBe(false);
+  expect([...remote.keys()].some(name => name.includes("/library-resources/"))).toBe(false);
   expect(mock.end).toHaveBeenCalledWith(42, "session");
   const jsonFiles: string[] = [];
   const walk = async (root: string) => {
@@ -121,10 +197,11 @@ it("资源计划复用插件的列表/上传/下载，任务结束释放，状�
 });
 it("刷新期间不允许另一同步覆盖计划，刷新完成释放会话", async () => {
   let finish!: () => void;
-  mock.call.mockImplementation(
+  await writeFile(path.join(mock.root, "resources", "queued.png"), "local");
+  mock.call.mockImplementationOnce(
     async () =>
       new Promise(resolve => {
-        finish = () => resolve([]);
+        finish = () => resolve(false);
       })
   );
   const refreshing = invoke("resource-sync:refresh", options);
@@ -137,15 +214,16 @@ it("刷新期间不允许另一同步覆盖计划，刷新完成释放会话", a
 
 it("渲染进程断开后取消资源任务，不把失效的插件操作反复重试", async () => {
   await writeFile(path.join(mock.root, "resources/local.png"), new Uint8Array([1]));
+  let probes = 0;
   mock.call.mockImplementation(async (_owner, _session, method) => {
-    if (method === "listFiles") return [];
+    if (method === "fileExists" && ++probes === 1) return false;
     throw new DOMException("同步渲染进程已断开", "AbortError");
   });
   await invoke("resource-sync:start", options);
   expect(await invoke("resource-sync:get-snapshot", options)).toMatchObject({
     progress: { status: "cancelled" },
   });
-  expect(mock.call.mock.calls.filter(call => call[2] !== "listFiles")).toHaveLength(1);
+  expect(mock.call.mock.calls.filter(call => call[2] === "fileExists")).toHaveLength(2);
   expect(mock.call.mock.calls.filter(call => call[2] === "uploadFile")).toHaveLength(0);
   expect(mock.end).toHaveBeenCalledWith(42, "session");
 });
@@ -204,4 +282,61 @@ it("同时有多个资源时实际在途文件不超过宿主并发预算", asyn
   expect(peak).toBeGreaterThan(0);
   expect(peak).toBeLessThanOrEqual(3);
   expect(running).toBe(0);
+});
+
+it("两库同步共用原协议但计划、取消和账本归各自库，取消A不影响B", async () => {
+  const second = await createLibrary("B.db");
+  await writeFile(path.join(mock.root, "resources/a.png"), "A file");
+  await writeFile(path.join(second.root, "resources/b.png"), "B file");
+  let openA!: () => void, openB!: () => void;
+  let enteredA!: () => void, enteredB!: () => void;
+  const readyA = new Promise<void>(resolve => {
+    enteredA = resolve;
+  });
+  const readyB = new Promise<void>(resolve => {
+    enteredB = resolve;
+  });
+  const waitA = new Promise<void>(resolve => {
+    openA = resolve;
+  });
+  const waitB = new Promise<void>(resolve => {
+    openB = resolve;
+  });
+  mock.begin.mockImplementation(async () => {
+    const name = mock.active;
+    if (name === "A.db") {
+      enteredA();
+      await waitA;
+    } else {
+      enteredB();
+      await waitB;
+    }
+    return name;
+  });
+  mock.call.mockImplementation(async (_owner, _session, method) =>
+    method === "fileExists" ? false : true
+  );
+  const config = { ...options, rateLimit: { requestsPerSecond: 0 } };
+  const firstTask = invoke("resource-sync:start", config);
+  await readyA;
+  mock.active = second.name;
+  const secondTask = invoke("resource-sync:start", config);
+  await readyB;
+  mock.active = "A.db";
+  await invoke("resource-sync:cancel");
+  openA();
+  openB();
+  expect(await firstTask).toMatchObject({ ok: false, cancelled: true });
+  expect(await secondTask).toMatchObject({ ok: true });
+  expect(await invoke("resource-sync:get-snapshot", config)).toMatchObject({
+    progress: { status: "cancelled" },
+  });
+  mock.active = second.name;
+  expect(await invoke("resource-sync:get-snapshot", config)).toMatchObject({
+    progress: { status: "completed" },
+    statusFile: { files: { "b.png": { syncStatus: "synced" } } },
+  });
+  const secondFiles = await readdir(path.join(second.root, "resources"));
+  expect(secondFiles).toEqual(["b.png"]);
+  expect((await readdir(path.join(second.root, "sync-status"))).length).toBeGreaterThan(0);
 });

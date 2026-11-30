@@ -23,11 +23,26 @@ vi.mock("../../utils/FfmpegService", () => ({
 import { TranscriptionService } from "../whisper-engine";
 import { ASRProcessExitError } from "../asr-process";
 import { must } from "../../test-support";
+import { libraryExecution, libraryRegistry } from "../library-storage/host";
+
+function scopedEngine() {
+  const engine = new TranscriptionService();
+  return {
+    transcribe: (...args: Parameters<TranscriptionService["transcribe"]>) => {
+      const location = libraryRegistry.location("Whisper测试.db");
+      return libraryExecution.run(location.name, location.locationId, () =>
+        engine.transcribe(...args)
+      );
+    },
+  };
+}
 
 const workingDirectories = new Set<string>();
 beforeEach(async () => {
   state.systemLocale = "zh-CN";
   state.root = await mkdtemp(path.join(os.tmpdir(), "tau-whisper-中文 空格-"));
+  await writeFile(path.join(state.root, "Whisper测试.db"), "isolated fixture");
+  await libraryRegistry.registerLegacy(["Whisper测试.db"]);
   await mkdir(path.join(state.root, "build/bin/darwin"), { recursive: true });
   await writeFile(path.join(state.root, "build/bin/darwin/whisper-cli"), "fixture");
   await mkdir(path.join(state.root, "models/whisper-cpp-base"), { recursive: true });
@@ -91,7 +106,7 @@ describe.skipIf(!["darwin", "win32"].includes(process.platform))("Whisper 文件
       }
       return result;
     });
-    const result = await new TranscriptionService().transcribe(source);
+    const result = await scopedEngine().transcribe(source);
     const expected =
       language === "zh-CN" || (language === "system" && systemLocale === "zh-CN")
         ? "这个视频的创业经验"
@@ -132,7 +147,7 @@ describe.skipIf(!["darwin", "win32"].includes(process.platform))("Whisper 文件
       if (cancel) controller.abort();
       throw new ASRProcessExitError(Number(code), result.language);
     });
-    const pending = new TranscriptionService().transcribe(source, {}, undefined, controller.signal);
+    const pending = scopedEngine().transcribe(source, {}, undefined, controller.signal);
     if (succeeds)
       await expect(pending).resolves.toMatchObject({ text: "1234 尾句", language: "zh" });
     else
@@ -148,7 +163,7 @@ describe.skipIf(!["darwin", "win32"].includes(process.platform))("Whisper 文件
     await writeFile(path.join(directory, "faster-whisper-xxl.exe"), "fixture");
     const source = path.join(state.root, "中文 输入.wav");
     await writeFile(source, "original");
-    await new TranscriptionService().transcribe(source, { device: "cpu" });
+    await scopedEngine().transcribe(source, { device: "cpu" });
     const call = state.run.mock.calls.find(([binary]) => binary.endsWith("faster-whisper-xxl.exe"));
     expect(call).toBeDefined();
     expect(must(call, "call")[1][must(call, "call")[1].indexOf("-d") + 1]).toBe("cpu");
@@ -157,7 +172,7 @@ describe.skipIf(!["darwin", "win32"].includes(process.platform))("Whisper 文件
     const source = path.join(state.root, "source.mp3");
     await writeFile(source, "original");
     await writeFile(path.join(state.root, "source.srt"), "旧结果不能使用");
-    const engine = new TranscriptionService();
+    const engine = scopedEngine();
     const results = await Promise.all([engine.transcribe(source), engine.transcribe(source)]);
     expect(results.map(result => result.text)).toEqual(["1234 尾句", "1234 尾句"]);
     expect(workingDirectories.size).toBe(2);
@@ -174,7 +189,7 @@ describe.skipIf(!["darwin", "win32"].includes(process.platform))("Whisper 文件
       if (args[0] !== "ffmpeg-fixture") throw new Error("转录进程失败");
       return result;
     });
-    await expect(new TranscriptionService().transcribe(source)).rejects.toThrow("转录进程失败");
+    await expect(scopedEngine().transcribe(source)).rejects.toThrow("转录进程失败");
     for (const dir of workingDirectories)
       await expect(readdir(dir)).rejects.toMatchObject({ code: "ENOENT" });
   });
@@ -182,12 +197,12 @@ describe.skipIf(!["darwin", "win32"].includes(process.platform))("Whisper 文件
     const controller = new AbortController();
     controller.abort();
     await expect(
-      new TranscriptionService().transcribe("missing", {}, undefined, controller.signal)
+      scopedEngine().transcribe("missing", {}, undefined, controller.signal)
     ).rejects.toMatchObject({ code: "cancelled" });
     await rm(path.join(state.root, "models"), { recursive: true });
     const source = path.join(state.root, "source.wav");
     await writeFile(source, "original");
-    await expect(new TranscriptionService().transcribe(source)).rejects.toMatchObject({
+    await expect(scopedEngine().transcribe(source)).rejects.toMatchObject({
       code: "needs-assets",
     });
     expect(state.run).not.toHaveBeenCalled();

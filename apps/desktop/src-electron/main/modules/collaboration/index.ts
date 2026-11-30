@@ -64,6 +64,9 @@ import {
 } from "./closure";
 import { flushResources, preserveOwnerImages } from "./resource-sync";
 import { readSharedAgentState, submitSharedAgentEdit } from "./agent-edits";
+import type { LibraryIpcRegistration } from "../../services/library-storage/ipc-router";
+import { LibraryCollaborationHost } from "./library-host";
+import type Database from "better-sqlite3";
 
 type SharedContentSessions = Pick<
   ContentSessionRuntime,
@@ -89,6 +92,7 @@ type SharedContentSessions = Pick<
   | "removeWindowViews"
   | "requireSession"
   | "shutdown"
+  | "sessionId"
   | "startAutoFlush"
   | "unfreeze"
 >;
@@ -181,7 +185,7 @@ export class CollaborationManager {
     return getDevelopmentServerUrl() || DEFAULT_COLLABORATION_URL;
   }
   get nickname() {
-    return this.store.get("nickname", "Tau 用户");
+    return this.client?.nickname ?? this.store.get("nickname", "Tau 用户");
   }
   private state(): CollaborationState {
     return state(this);
@@ -336,20 +340,36 @@ export class CollaborationManager {
     });
   }
 
-  async init() {
-    const appDirectory = PathUtil.getAppDir();
+  async init(options?: {
+    directory: string;
+    registration: LibraryIpcRegistration;
+    client: CollaborationClient;
+    ownsDatabase(db: Database.Database): boolean;
+    resourceContext?: import("@tau/shared/resource-path").LibraryResourceContext;
+    sessionDatabaseName?(db: Database.Database): string;
+    databaseForEvent?(): ContentDatabase;
+  }) {
+    const appDirectory = options?.directory ?? PathUtil.getAppDir();
     const store = new CollaborationLocalStore(join(appDirectory, "collaboration"));
-    this.client = new CollaborationClient(store);
-    const assets = new CollaborationAssetService(store, appDirectory, url =>
-      this.client.identity(url)
+    this.client = options?.client ?? new CollaborationClient(store);
+    const assets = new CollaborationAssetService(
+      store,
+      appDirectory,
+      url => this.client.identity(url),
+      options?.resourceContext
     );
-    const storage = createDesktopContentServices(store, assets);
+    const storage = {
+      ...createDesktopContentServices(store, assets, options?.sessionDatabaseName),
+      ownsDatabase: options?.ownsDatabase,
+      databaseForEvent: options?.databaseForEvent,
+    };
     this.initializeContentRuntime(storage);
     // 打不开的缓存由 loadCached 备份后丢弃，共享会话随后按远端快照重建，本机正文按主库重建
     for (const info of this.store.list()) {
       if (
         info.mode !== "local" &&
-        (info.role === "owner" ||
+        (!info.source ||
+          info.role === "owner" ||
           info.pending ||
           info.leaving ||
           this.assets.hasPending(info.id) ||
@@ -358,34 +378,37 @@ export class CollaborationManager {
         this.content.loadCached(info.id, info);
     }
     this.content.initDurability();
-    registerCollaborationIpc({
-      nodeUpdates: storage.nodeUpdates,
-      store: this.store,
-      contentState: storage.contentState,
-      client: this.client,
-      assets: this.assets,
-      serverUrl: () => this.serverUrl,
-      findSession: id => this.content.find(id) ?? this.localRuntime.find(id),
-      views: this.content.ipcViews,
-      state: this.state.bind(this),
-      changed: this.content.changed.bind(this.content),
-      refresh: this.refresh.bind(this),
-      databaseForEvent: this.content.databaseForEvent.bind(this.content),
-      requireSession: this.content.requireSession.bind(this.content),
-      roomAddress: this.roomAddress.bind(this),
-      openRoom: this.openRoom.bind(this),
-      acknowledgeFreeze: this.content.acknowledgeFreeze.bind(this.content),
-      prepareLeave: this.prepareLeave.bind(this),
-      createContent: this.createContent.bind(this),
-      issueInvitation: this.issueInvitation.bind(this),
-      removeView: this.content.removeView.bind(this.content),
-      presenceSnapshot: session => this.localRuntime.presenceSnapshot(session),
-      clearBinding: this.clearBinding.bind(this),
-      discardLocal: this.discardLocal.bind(this),
-      removeSession: this.removeSession.bind(this),
-      finishLeave: this.finishLeave.bind(this),
-      flushResources: this.flushResources.bind(this),
-    });
+    registerCollaborationIpc(
+      {
+        nodeUpdates: storage.nodeUpdates,
+        store: this.store,
+        contentState: storage.contentState,
+        client: this.client,
+        assets: this.assets,
+        serverUrl: () => this.serverUrl,
+        findSession: id => this.content.find(id) ?? this.localRuntime.find(id),
+        views: this.content.ipcViews,
+        state: this.state.bind(this),
+        changed: this.content.changed.bind(this.content),
+        refresh: this.refresh.bind(this),
+        databaseForEvent: this.content.databaseForEvent.bind(this.content),
+        requireSession: this.content.requireSession.bind(this.content),
+        roomAddress: this.roomAddress.bind(this),
+        openRoom: this.openRoom.bind(this),
+        acknowledgeFreeze: this.content.acknowledgeFreeze.bind(this.content),
+        prepareLeave: this.prepareLeave.bind(this),
+        createContent: this.createContent.bind(this),
+        issueInvitation: this.issueInvitation.bind(this),
+        removeView: this.content.removeView.bind(this.content),
+        presenceSnapshot: session => this.localRuntime.presenceSnapshot(session),
+        clearBinding: this.clearBinding.bind(this),
+        discardLocal: this.discardLocal.bind(this),
+        removeSession: this.removeSession.bind(this),
+        finishLeave: this.finishLeave.bind(this),
+        flushResources: this.flushResources.bind(this),
+      },
+      options?.registration.handle
+    );
     this.connectLocalRuntime();
     this.content.startAutoFlush();
     this.refreshInterval = setInterval(() => void this.refresh(), 15000);
@@ -420,4 +443,6 @@ export class CollaborationManager {
   }
 }
 
-export default new CollaborationManager(getLocalContentRuntime);
+export default new LibraryCollaborationHost(
+  name => new CollaborationManager(() => getLocalContentRuntime(name))
+);

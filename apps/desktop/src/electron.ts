@@ -118,6 +118,7 @@ export const invoke = <T = unknown>(channel: string, ...args: unknown[]): Promis
       ? {
           toolDatabaseName: scope.databaseName,
           ...(scope.connectionId ? { toolDatabaseConnection: scope.connectionId } : {}),
+          ...(scope.locationId ? { toolLibraryLocation: scope.locationId } : {}),
         }
       : {}),
     ...(operation ? { perfTrace: operation.trace } : {}),

@@ -82,6 +82,7 @@ async function run() {
     logger: console,
     plugins: request.plugins,
     resourceDeclarations: request.resourceDeclarations,
+    resourceContext: request.resourceContext,
   });
   const { files, virtualProcessed, warnings, imageWarnings } = await generator.generate(
     dataSource,

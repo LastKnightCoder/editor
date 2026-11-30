@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>数据库存储 · 首次建库</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<link rel="stylesheet" href="library.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { mount, anno, gateWin, createForm } from "./shared.js";
+
+const SCENES = [
+  ["filled", "1 已填写"],
+  ["empty", "2 空表单"],
+  ["dup", "3 重名"],
+  ["dupdir", "4 目标已有内容"],
+  ["unavail", "5 位置不可用"],
+  ["busy", "6 创建中"],
+  ["fail", "7 创建失败"],
+];
+
+const NOTES = {
+  filled: `<h3>已填写</h3><ul><li>只有登记确实为空时才出现这一页；登记读不出来走「位置不可用」</li><li>用户只选<b>放在哪里</b>，「将创建」一行实时拼出 位置 \\ 库名，最后一段加粗</li><li>建库并登记成功后才进入应用</li></ul>`,
+  empty: `<h3>空表单</h3><ul><li>还没填名称时只显示「放在」，不显示最终文件夹</li><li>主按钮不可用</li></ul>`,
+  dup: `<h3>重名</h3><ul><li>与本机已有库名大小写不敏感比较（invalid-name）</li><li>就地提示，主按钮不可用</li></ul>`,
+  dupdir: `<h3>目标已有内容</h3><ul><li>最终文件夹已存在且非空（conflict）</li><li>提示写在路径下方；不覆盖，换名称或换位置即可</li></ul>`,
+  unavail: `<h3>位置不可用</h3><ul><li>所选位置无法写入或是磁盘根目录（unavailable / invalid-path）</li><li>主按钮不可用</li></ul>`,
+  busy: `<h3>创建中</h3><ul><li>按钮进入加载态，表单只读</li></ul>`,
+  fail: `<h3>创建失败</h3><ul><li>停在原页，保留已填内容，说明已有数据没有改动</li><li>主按钮变「重试」；名称与位置未改时沿用同一建库请求 id</li></ul>`,
+};
+
+mount({
+  file: "create.html",
+  title: "数据库存储",
+  scenes: SCENES,
+  render: (k, ui, { go }) => {
+    if (ui.create && k !== "busy") {
+      ui.create = false;
+      setTimeout(() => {
+        go("busy");
+        setTimeout(() => (location.href = "settings.html#normal"), 1200);
+      });
+    }
+    return {
+      html: gateWin("Tau", `<div class="gate"><div class="gcol">
+          <h1>创建你的数据库</h1>
+          <p class="lead">给它起个名字，选择放在哪里。之后可以随时在设置中更改位置。</p>
+          ${createForm(k, ui)}
+        </div></div>`)
+        + anno("只选父位置；最终文件夹 = 位置 \\ 名称，实时显示", "left:870px;top:250px")
+        + anno("没有库时也能直接打开已有的", "left:380px;top:560px"),
+      note: NOTES[k],
+    };
+  },
+});
+</script>
+</body>
+</html>

@@ -4,30 +4,32 @@ import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import crypto from "node:crypto";
 import fetch from "node-fetch";
-import PathUtil from "../../utils/PathUtil";
+import { libraryExecution } from "../../services/library-storage/host";
+import { toLibraryResourceReference } from "@tau/shared/resource-path";
+import { containsPath } from "../../services/library-storage/files";
 import { isRemoteUrl, getExtFromUrl } from "./utils";
 
 export async function buildSourceStableId(
   originalPath: string,
   localFilePath: string
 ): Promise<string> {
+  const root = libraryExecution.paths().location.root;
   if (isRemoteUrl(originalPath)) {
     return `remote:${originalPath}`;
   }
 
   try {
     const realPath = await fs.realpath(localFilePath);
-    return `local:${realPath}`;
+    return `local:${containsPath(root, realPath) ? toLibraryResourceReference(realPath, root) : realPath}`;
   } catch {
-    return `local:${localFilePath}`;
+    return `local:${containsPath(root, localFilePath) ? toLibraryResourceReference(localFilePath, root) : localFilePath}`;
   }
 }
 
 export async function downloadRemoteFile(url: string): Promise<string> {
-  const hash = crypto.createHash("md5").update(url).digest("hex").slice(0, 8);
   const ext = getExtFromUrl(url) || ".tmp";
-  const tempDir = join(PathUtil.getAppDir(), "vibe-learning-temp");
-  const tempPath = join(tempDir, `${hash}-${Date.now()}${ext}`);
+  const tempDir = join(libraryExecution.paths().location.root, "vibe-learning-temp");
+  const tempPath = join(tempDir, `${crypto.randomUUID()}${ext}`);
 
   // 确保目录存在
   await fs.mkdir(tempDir, { recursive: true });
@@ -48,8 +50,17 @@ export async function downloadRemoteFile(url: string): Promise<string> {
   }
 
   // 写入文件
-  const fileStream = createWriteStream(tempPath);
-  await pipeline(response.body, fileStream);
+  const file = await fs.open(tempPath, "wx", 0o600);
+  try {
+    const fileStream = createWriteStream(tempPath, { fd: file.fd, autoClose: false });
+    await pipeline(response.body, fileStream);
+    await file.sync();
+  } catch (error) {
+    await file.close();
+    await fs.unlink(tempPath).catch(() => undefined);
+    throw error;
+  }
+  await file.close();
 
   return tempPath;
 }

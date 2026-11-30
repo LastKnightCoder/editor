@@ -8,18 +8,20 @@
  */
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, readdirSync, readSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import PathUtil from "../utils/PathUtil";
+import { libraryRegistry } from "../services/library-storage/host";
 
 /** 全部应用对话的根目录（各库的会话目录在它下面） */
-export const chatSessionRoot = (): string => join(PathUtil.getAppDir(), "sessions");
+export const chatSessionRoot = (databaseName: string): string =>
+  join(libraryRegistry.location(databaseName).root, "sessions");
 
 /** 库名 → 会话目录（库名可带或不带 .db 后缀） */
 export const chatSessionDirOf = (databaseName: string): string => {
   const name = databaseName.replace(/\.db$/, "");
   if (!name || name === "." || name === ".." || /[\\/]/.test(name))
     throw new Error("非法的数据库名称");
-  return join(chatSessionRoot(), name);
+  return join(chatSessionRoot(databaseName), name);
 };
 
 /**
@@ -27,7 +29,9 @@ export const chatSessionDirOf = (databaseName: string): string => {
  * 内存库（测试）没有会话目录，返回 undefined。
  */
 export const chatSessionDirOfDb = (db: { name: string; memory?: boolean }): string | undefined =>
-  db.memory || db.name === ":memory:" || !db.name ? undefined : chatSessionDirOf(basename(db.name));
+  db.memory || db.name === ":memory:" || !db.name
+    ? undefined
+    : join(dirname(db.name), "sessions", basename(db.name, ".db"));
 
 export const browserSessionRoot = (): string => join(PathUtil.getAppDir(), "browser-sessions");
 

@@ -255,7 +255,7 @@ const uploadWithProvider = async (syncProvider: ISyncProvider, options?: UploadO
     });
     const pending = sessionsToUpload(
       sessionFiles,
-      await readSessionUploadCache(cacheTarget),
+      await readSessionUploadCache(cacheTarget, databasePath),
       remote.version,
       manifests
     );
@@ -309,19 +309,23 @@ const uploadWithProvider = async (syncProvider: ISyncProvider, options?: UploadO
       remoteVersion: remote.version,
       newVersion: version,
     });
-    await writeSessionUploadCache(cacheTarget, {
-      version,
-      files: Object.fromEntries(
-        sessionFiles.map((file, index) => [
-          file.name,
-          {
-            size: file.size,
-            mtimeMs: file.mtimeMs,
-            rootHash: sessionManifests[index].rootHash,
-          },
-        ])
-      ),
-    }).catch(error => console.warn("记录对话上传状态失败，下次上传将全量检查:", error));
+    await writeSessionUploadCache(
+      cacheTarget,
+      {
+        version,
+        files: Object.fromEntries(
+          sessionFiles.map((file, index) => [
+            file.name,
+            {
+              size: file.size,
+              mtimeMs: file.mtimeMs,
+              rootHash: sessionManifests[index].rootHash,
+            },
+          ])
+        ),
+      },
+      databasePath
+    ).catch(error => console.warn("记录对话上传状态失败，下次上传将全量检查:", error));
 
     emitProgress(options, 100, { kind: "sync-complete" });
     return true;

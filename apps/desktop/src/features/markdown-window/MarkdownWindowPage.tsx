@@ -4,6 +4,7 @@ import {
   useContentTransferI18n,
 } from "@/services/content-transfer.i18n";
 import { exportContentAsWord } from "@/services/content-transfer";
+import { notifyAppQuittingReady } from "@/commands/extra";
 /**
  * Markdown 文件窗口（路由 /markdown-window?filePath= | rootPath=）：编辑磁盘上的文件 / 文件夹。
  * 主进程 windows/markdown-window.ts 负责开窗；无参数时为欢迎页。
@@ -259,7 +260,11 @@ export default function MarkdownWindowPage() {
       closingRef.current = true;
       void flush().finally(() => void closeWindow());
     };
-    const onQuitting = () => void flush();
+    const onQuitting = () =>
+      void flush().then(
+        () => notifyAppQuittingReady(),
+        error => notifyAppQuittingReady(error instanceof Error ? error.message : String(error))
+      );
     window.addEventListener("beforeunload", onBeforeUnload);
     on("app:quitting", onQuitting);
     return () => {

@@ -5,6 +5,7 @@ import {
   updateDatabaseConnection,
 } from "@/services/command-context";
 import type { DatabaseConnection } from "@/types/database-connection";
+import { withModule } from "./module-init";
 
 export type DatabaseConnectMode = "normal" | "maintenance";
 export type DatabaseConnectSource = "sync_upload_reconnect" | "sync_download_reconnect";
@@ -53,12 +54,10 @@ export const connectDatabaseByName = async (
   const { force, mode, source } = normalizeOptions(options);
   const request = ++connecting;
   const previous = getDatabaseConnection(databaseName);
-  const connection = await invoke<DatabaseConnection>(
-    "create-or-connect-database",
-    databaseName,
-    force,
-    mode,
-    source
+  const connection = await withModule("local-content", () =>
+    withModule("whiteboard-documents", () =>
+      invoke<DatabaseConnection>("create-or-connect-database", databaseName, force, mode, source)
+    )
   );
   finishConnection(request, previous, connection);
 };

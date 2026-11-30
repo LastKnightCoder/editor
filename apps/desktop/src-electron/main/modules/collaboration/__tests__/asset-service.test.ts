@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -32,7 +33,7 @@ function setup() {
   mkdirSync(appDirectory, { recursive: true });
   const store = new CollaborationLocalStore(join(appDirectory, "collaboration"));
   cleanup.push(() => {
-    store.db.close();
+    if (store.db.open) store.db.close();
     rmSync(root, { recursive: true, force: true });
   });
   const uploads: string[] = [];
@@ -312,9 +313,11 @@ describe("发起共享时的资源处理", () => {
     const contracts = { [image.id]: image.contract };
     const prepared = await assets.prepareLocalDocument(DOCUMENT, value, contracts);
     const path = String(prepared.content[0].url);
-    expect(path).toContain(join("resources", "collaboration"));
+    expect(path).toContain("~/.editor/resources/collaboration/");
     expect(prepared.content[0].previewUrl).toBe(path);
-    expect(readFileSync(path, "utf8")).toBe("IMAGE");
+    expect(readFileSync(must(assets.resolveLocalFile(path), "persistent image"), "utf8")).toBe(
+      "IMAGE"
+    );
     expect(prepared.content[1].url).toBe(foreign);
     expect(await assets.prepareLocalDocument(DOCUMENT, prepared, contracts)).toEqual(prepared);
     const cached = must(
@@ -331,7 +334,9 @@ describe("发起共享时的资源处理", () => {
     );
     expect(fromPath.content[0].url).toBe(path);
     assets.removeDocumentCache(DOCUMENT);
-    expect(readFileSync(path, "utf8")).toBe("IMAGE");
+    expect(readFileSync(must(assets.resolveLocalFile(path), "persistent image"), "utf8")).toBe(
+      "IMAGE"
+    );
     expect((await assets.prepareLocalDocument(DOCUMENT, value, contracts)).content[0].url).toBe(
       reference
     );
@@ -480,8 +485,10 @@ describe("发起共享时的资源处理", () => {
     expect(reference.startsWith(LOCAL_ASSET_PREFIX)).toBe(true);
     expect(assets.hasPending(DOCUMENT)).toBe(false);
     const local = await assets.localizeReference(SERVER, DOCUMENT, reference);
-    expect(local).toContain(join("resources", "collaboration"));
-    expect(existsSync(local) && readFileSync(local, "utf8")).toBe("VIDEO");
+    expect(local).toContain("~/.editor/resources/collaboration/");
+    expect(readFileSync(must(assets.resolveLocalFile(local), "persistent video"), "utf8")).toBe(
+      "VIDEO"
+    );
     expect(uploads).toEqual([]);
   });
 
@@ -512,4 +519,46 @@ it("旧 Windows 附件路径跨平台并随资料目录迁移，本机引用指�
     expect(assets.resolveLocalFile(reference)).toBe(file);
     expect(readFileSync(file, "utf8")).toBe("原始附件字节");
   }
+});
+
+it("整库重新定位后保留协作离线附件，并从新位置上传原待提交材料", async () => {
+  const { assets, store, root, uploads } = setup();
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  const reference = await assets.enqueue(DOCUMENT, {
+    name: "offline.png",
+    mime: "image/png",
+    bytes,
+  });
+  const assetId = reference.slice(ASSET_PREFIX.length);
+  const previous = join(root, ".editor"),
+    moved = join(root, "relocated");
+  store.db.close();
+  renameSync(previous, moved);
+  const reopened = new CollaborationLocalStore(join(moved, "collaboration"));
+  cleanup.push(() => reopened.db.close());
+  const relocated = new CollaborationAssetService(
+    reopened,
+    moved,
+    async () => ({
+      id: "device",
+      secret: "isolated fixture",
+      nickname: "作者",
+    }),
+    { directory: moved, historicalDirectories: [previous], locationId: "relocated", home: tmpdir() }
+  );
+  const upload = globalThis.fetch;
+  const offline = vi.fn(async () => {
+    throw new Error("offline");
+  });
+  vi.stubGlobal("fetch", offline);
+  const filename = await relocated.resolve(SERVER, DOCUMENT, assetId);
+  expect(relative(moved, filename)).not.toMatch(/^\.\./);
+  expect(new Uint8Array(readFileSync(filename))).toEqual(bytes);
+  expect(offline).not.toHaveBeenCalled();
+  vi.stubGlobal("fetch", upload);
+  await relocated.flush(SERVER, DOCUMENT);
+  expect(uploads).toEqual([assetId]);
+  expect(
+    reopened.db.prepare("SELECT path,uploaded FROM resources WHERE id=?").get(assetId)
+  ).toEqual({ path: filename, uploaded: 1 });
 });

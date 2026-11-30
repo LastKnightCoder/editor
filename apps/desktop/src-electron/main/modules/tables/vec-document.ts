@@ -13,6 +13,7 @@ import {
   writeContentSections,
 } from "../content-sections";
 import type { SqliteRow } from "../../types/table";
+import { basename } from "node:path";
 
 /** 一个实体可能有多个节命中：按块召回时多取几倍再按实体去重，避免长文占满名额 */
 const CHUNKS_PER_RESULT = 4;
@@ -43,7 +44,8 @@ export default class VecDocumentTable {
   private static async createEmbeddings(
     texts: string[],
     modelInfo: NonNullable<IndexParams["modelInfo"]>,
-    interactive = false
+    interactive = false,
+    databaseName?: string
   ): Promise<number[][]> {
     return embeddingService.embedTexts(
       {
@@ -55,7 +57,7 @@ export default class VecDocumentTable {
         devicePolicy: modelInfo.devicePolicy,
       },
       texts,
-      { interactive }
+      { interactive, databaseName }
     );
   }
 
@@ -236,7 +238,9 @@ export default class VecDocumentTable {
           const chunkBatch = chunks.slice(i, i + batchSize);
           const embeddings = await this.createEmbeddings(
             chunkBatch.map(chunk => chunk.embeddingText),
-            modelInfo
+            modelInfo,
+            false,
+            basename(db.name).replace(/\.index\.db$/, ".db")
           );
 
           if (embeddings.length !== chunkBatch.length) {
@@ -380,7 +384,12 @@ export default class VecDocumentTable {
 
     if (modelInfo && modelInfo.model) {
       try {
-        const embeddings = await this.createEmbeddings([query], modelInfo, true);
+        const embeddings = await this.createEmbeddings(
+          [query],
+          modelInfo,
+          true,
+          basename(mainDb.name)
+        );
         const queryEmbedding = embeddings[0];
         if (!queryEmbedding || queryEmbedding.length === 0) {
           log.warn("[VecDocument] embedding 生成为空");

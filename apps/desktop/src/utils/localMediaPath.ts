@@ -1,13 +1,16 @@
 import {
   convertFileSrc,
   getDirectoryName,
-  getEditorDir,
   getFileExtension,
   getHomeDir,
   readBinaryFile,
 } from "@/commands/file";
 import { resolvePath } from "@/commands/extra";
 import { normalizeLocalResourcePath } from "@tau/shared/resource-path";
+import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
+import { readLibraryFileContext } from "@/commands/library-storage";
+import type { LibraryFileContext } from "@/commands/contracts/library-storage";
+import { bindDatabaseCommands } from "@/services/command-context";
 
 const DIRECT_PREFIXES = ["data:", "blob:", "http://localhost", "ltoh://"];
 
@@ -65,18 +68,24 @@ export const getMediaMimeType = (ext: string): string => {
 export type LocalMediaPreviewMethod = "app-protocol" | "blob";
 
 export const toLocalMediaPreviewUrl = async (
-  absolutePath: string
+  absolutePath: string,
+  input?: LibraryFileContext
 ): Promise<{ url: string; method: LocalMediaPreviewMethod }> => {
-  const editorDir = await getEditorDir();
+  const context = input ?? (await readLibraryFileContext().catch(() => undefined));
+  const editorDir = context?.directory;
   if (
+    editorDir &&
     isSubPath(absolutePath, editorDir) &&
     !isSubPath(absolutePath, `${normalizeSlash(editorDir)}/collaboration`)
   ) {
-    const url = await convertFileSrc(absolutePath);
+    const url = await convertFileSrc(absolutePath, context);
     return { url, method: "app-protocol" };
   }
 
-  const data = (await readBinaryFile(absolutePath)) as Uint8Array<ArrayBuffer>;
+  const read = context
+    ? bindDatabaseCommands({ readBinaryFile }, context).readBinaryFile
+    : readBinaryFile;
+  const data = (await read(absolutePath)) as Uint8Array<ArrayBuffer>;
   const ext = await getFileExtension(absolutePath);
   const blob = new Blob([data], { type: getMediaMimeType(ext) });
   return { url: URL.createObjectURL(blob), method: "blob" };
@@ -177,12 +186,19 @@ const resolveRelativePath = async (value: string) => {
   return normalizeAbsolutePath(joinedPath);
 };
 
-export const resolveLocalMediaPath = async (rawValue: string) => {
+export const resolveLocalMediaPath = async (rawValue: string, input?: LibraryFileContext) => {
   const trimmedValue = (rawValue || "").trim();
   if (!trimmedValue) {
     return "";
   }
 
+  const context = input ?? (await readLibraryFileContext().catch(() => undefined));
+  if (context) {
+    const resolved = resolveLibraryResourcePath(trimmedValue, context);
+    if (resolved !== trimmedValue || isAbsoluteFilePath(resolved))
+      return normalizeAbsolutePath(resolved);
+  }
+  if (trimmedValue.startsWith("~/.editor/")) throw new Error("本库资源缺少资料库上下文");
   if (isDirectMediaUrl(trimmedValue) || isHttpUrl(trimmedValue)) {
     return trimmedValue;
   }

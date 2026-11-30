@@ -1,6 +1,10 @@
 import { invoke } from "@/electron";
 import { platform } from "@/platform";
 import type { FileSelectOptions } from "@tau/platform";
+import type { LibraryFileContext } from "./contracts/library-storage";
+import { readLibraryFileContext } from "./library-storage";
+import { libraryResourceUrl, resolveLibraryResourcePath } from "@tau/shared/resource-path";
+import { isElectron } from "@/electron";
 
 export interface TextFileChangedPayload {
   filePath: string;
@@ -125,22 +129,26 @@ export const removeFile = async (filePath: string): Promise<void> => {
   return platform.localFile.removeFile(filePath);
 };
 
-export const convertFileSrc = async (filePath: string): Promise<string> => {
-  const appDir = await getEditorDir();
-  const normalizedAppDir = appDir.replace(/\\/g, "/");
-  const normalizedFilePath = filePath.replace(/\\/g, "/");
+export const getLibraryDir = async (): Promise<string> =>
+  (await readLibraryFileContext()).directory;
 
-  if (normalizedFilePath.startsWith(normalizedAppDir + "/")) {
-    const relativePath = normalizedFilePath.replace(normalizedAppDir, "");
-    const withLeadingSlash = relativePath.startsWith("/") ? relativePath : `/${relativePath}`;
-    // 逐段编码后再拼 URL：静态服务收到请求会解码一层，编码保证解码结果与
-    // 磁盘字面文件名一致——含中文/空格的常规文件名以及历史上按 OSS 编码
-    // 对象名存盘的资源文件（文件名本身带 % 字符）都能正确命中
-    const encodedPath = withLeadingSlash.split("/").map(encodeURIComponent).join("/");
-    return `http://localhost:24678${encodedPath}`;
+export const convertFileSrc = async (
+  filePath: string,
+  input?: LibraryFileContext
+): Promise<string> => {
+  const context =
+    input ?? (isElectron ? await readLibraryFileContext().catch(() => undefined) : undefined);
+  if (context) {
+    const filename = resolveLibraryResourcePath(filePath, context);
+    const root = context.directory.replace(/\\/g, "/").replace(/\/+$/, "");
+    const normalized = filename.replace(/\\/g, "/");
+    if (normalized.toLowerCase().startsWith(root.toLowerCase() + "/"))
+      return libraryResourceUrl(filename, context);
+    filePath = filename;
   }
-
-  return `ltoh:///${normalizedFilePath.split("/").map(encodeURIComponent).join("/")}`;
+  if (filePath.startsWith("~/.editor/")) throw new Error("本库资源缺少资料库上下文");
+  const normalized = filePath.replace(/\\/g, "/");
+  return `ltoh:///${normalized.split("/").map(encodeURIComponent).join("/")}`;
 };
 
 /** 打开 Markdown 窗口：文件或文件夹路径；不传打开欢迎页 */

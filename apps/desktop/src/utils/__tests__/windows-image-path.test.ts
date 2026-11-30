@@ -31,6 +31,19 @@ vi.mock("@/commands/file", () => ({
   getFileExtension: async () => ".png",
   readBinaryFile: mocks.readBinaryFile,
   convertFileSrc: mocks.convertFileSrc,
+  getSep: async () => mocks.sep,
+  pathExists: async () => true,
+  createDir: vi.fn(),
+  writeBinaryFile: mocks.writeBinaryFile,
+}));
+vi.mock("@/commands/library-storage", () => ({
+  readLibraryFileContext: async () => ({
+    directory: mocks.editor,
+    home: mocks.home,
+    locationId: "fixture-location",
+    databaseName: "fixture.db",
+    connectionId: "fixture-connection",
+  }),
 }));
 vi.mock("@/commands/extra", () => ({
   resolvePath: async (value: string) => (mocks.sep === "\\" ? win32 : posix).normalize(value),
@@ -58,7 +71,7 @@ describe("Windows 本地图片引用", () => {
     const bytes = new Uint8Array([1, 2, 3]);
     const file = { name: imageName, arrayBuffer: async () => bytes.buffer } as File;
     const reference = await copyFileToLocal(file);
-    expect(reference).toBe(`~/.editor/resources/${imageName}`);
+    expect(reference).toMatch(/^~\/\.editor\/resources\/[^/]+\.png$/);
     const written = mocks.writeBinaryFile.mock.calls[0];
     expect(written[1]).toEqual(bytes);
 
@@ -101,9 +114,26 @@ describe("Windows 本地图片引用", () => {
     "https://images.test/a.png?signature=%5C.foo",
     "data:image/png;base64,AQID",
     "blob:https://images.test/id",
-    "http://localhost:24678/resources/a.png",
   ])("直接资源地址保持不变：%s", async reference => {
     expect(await resolveLocalMediaPath(reference)).toBe(reference);
+  });
+
+  it("HOME外的库解析旧静态地址，重复文件名不会覆盖上一份附件", async () => {
+    mocks.editor = "D:\\资料库\\独立目录";
+    expect(await resolveLocalMediaPath("http://localhost:24678/resources/中文%20100%25.png")).toBe(
+      "D:\\资料库\\独立目录\\resources\\中文 100%.png"
+    );
+    const file = {
+      name: imageName,
+      arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+    } as File;
+    const first = await copyFileToLocal(file);
+    const second = await copyFileToLocal(file);
+    expect(first).not.toBe(second);
+    expect(mocks.writeBinaryFile.mock.calls[0][0]).not.toBe(mocks.writeBinaryFile.mock.calls[1][0]);
+    expect(await resolveLocalMediaPath(first)).toBe(
+      win32.normalize(mocks.writeBinaryFile.mock.calls[0][0])
+    );
   });
 
   it.each([

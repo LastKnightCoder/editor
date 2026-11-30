@@ -40,6 +40,9 @@ export interface FileService {
    */
   getHomeDir: () => Promise<string>;
 
+  /** 由宿主在所属资料库上下文中展开托管地址。 */
+  resolveLocalPath?: (reference: string) => Promise<string>;
+
   /**
    * 将文件路径转换为可渲染地址。
    */

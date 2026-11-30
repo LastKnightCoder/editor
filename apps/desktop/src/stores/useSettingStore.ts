@@ -383,13 +383,8 @@ const initialState: IState = {
       autoSyncEnabled: false,
     },
     database: {
-      active: "data.db",
-      databases: [
-        {
-          name: "data.db",
-          version: 1,
-        },
-      ],
+      active: "",
+      databases: [],
     },
     transcription: {
       currentModel: "faster-whisper-base",

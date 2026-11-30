@@ -63,18 +63,21 @@ import ContentTable from "../tables/content";
 import WhiteboardContentTable from "../tables/white-board-content";
 import { PLUGIN_OPERATION_RETENTION_MS } from "../tables/plugin-operations";
 import { executeDatabaseCommand } from "../database-command";
-import whiteboardDocuments from "../whiteboard-documents";
+import whiteboardDocumentsHost, { WhiteboardDocumentsModule } from "../whiteboard-documents";
 import { WhiteboardDocumentRepository } from "../whiteboard-documents/repository";
 import { must } from "../../test-support";
 
 const scope = { databaseName: ":memory:", pluginId: "weekly" };
 const ctx = { broadcastOthers: vi.fn(), broadcastAll: vi.fn() };
+// 夹具使用真实文档服务实例，宿主路由本身由库隔离用例验证。
+const whiteboardDocuments = new WhiteboardDocumentsModule();
 
 describe("PluginDataTable 写入", () => {
   let db: Database.Database;
   beforeAll(async () => {
     // 新建白板由文档会话托管，删除与回收不能绕过真实文档服务。
     host.directory = mkdtempSync(join(tmpdir(), "plugin-data-whiteboard-"));
+    vi.spyOn(whiteboardDocumentsHost, "forLibrary").mockResolvedValue(whiteboardDocuments);
     await whiteboardDocuments.init();
   });
   beforeEach(() => {

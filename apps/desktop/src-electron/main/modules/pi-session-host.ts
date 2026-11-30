@@ -16,6 +16,9 @@ import databaseModule from "./database";
 import { getLocalContentRuntime } from "./content-runtime/composition";
 import whiteboardDocumentsModule from "./whiteboard-documents";
 import PathUtil from "../utils/PathUtil";
+import { libraryRegistry } from "../services/library-storage/host";
+import { resourceContextForLocation } from "../services/library-storage/resource-context";
+import { resolveLibraryResourcePath, type LibraryResourceContext } from "@tau/shared/resource-path";
 import {
   applyActiveTools,
   applyChatCompactionThreshold,
@@ -119,6 +122,7 @@ export interface PiSessionClient {
 }
 
 export interface HostedSession {
+  resourceContext?: LibraryResourceContext;
   runStartedAt?: number;
   chatScope?: string;
   manualCompaction?: boolean;
@@ -291,10 +295,7 @@ class PiSessionHostModule {
         PiSessionHostModule.guard(async () => {
           if (!PiSessionHostModule.libraryLeases.has(chatSessionDirOf(databaseName)))
             throw new Error("同步尚未锁定会话目录");
-          const databasePath = join(
-            PathUtil.getAppDir(),
-            `${databaseName.replace(/\.db$/, "")}.db`
-          );
+          const databasePath = libraryRegistry.databasePath(databaseName);
           assertDatabaseSyncLockOwned(databasePath);
           const { default: modules } = await import("../module-init/ModuleInitManager");
           for (const name of ["local-content", "whiteboard-documents"]) {
@@ -322,8 +323,8 @@ class PiSessionHostModule {
             downloadPath,
             hasSessions ? (reusedSessionFiles ?? []) : undefined
           );
-          whiteboardDocumentsModule.releaseLibrary(databaseName);
-          getLocalContentRuntime().releaseLibrary(databaseName);
+          await whiteboardDocumentsModule.releaseLibrary(databaseName);
+          getLocalContentRuntime(databaseName).releaseLibrary(databaseName);
           assertDatabaseSyncLockOwned(databasePath);
           installDatabaseDownload(
             databasePath,
@@ -468,7 +469,7 @@ class PiSessionHostModule {
           const runId = hosted.session.activePromptRunId;
           if (runId === undefined) return { ok: false, reason: "not-streaming" };
           const piImages = await Promise.all(
-            (images ?? []).map(image => readPromptImage(image, signal))
+            (images ?? []).map(image => readPromptImage(image, signal, hosted.resourceContext))
           );
           signal.throwIfAborted();
           const displayData = toDisplayData(text, display);
@@ -760,7 +761,7 @@ class PiSessionHostModule {
     externalLock = false
   ): Promise<() => void> {
     const dir = chatSessionDirOf(databaseName);
-    const databasePath = join(PathUtil.getAppDir(), `${basename(dir)}.db`);
+    const databasePath = libraryRegistry.databasePath(databaseName);
     const release = PiSessionHostModule.access.acquire([dir]);
     let releaseFile: (() => void) | undefined;
     try {
@@ -832,13 +833,16 @@ class PiSessionHostModule {
             : request.databaseName
               ? chatSessionDirOf(request.databaseName)
               : await PiSessionHostModule.currentSessionDir());
+      const libraryName =
+        child?.agent.databaseName ??
+        request.databaseName ??
+        request.source?.library ??
+        (!request.browserPageUrl && sessionDir ? basename(sessionDir) : undefined);
+      const resourceContext = libraryName
+        ? resourceContextForLocation(libraryRegistry.location(libraryName))
+        : undefined;
       if (sessionDir && !request.browserPageUrl)
-        assertDatabaseNotSyncing(
-          join(
-            PathUtil.getAppDir(),
-            `${child ? child.agent.databaseName.replace(/\.db$/, "") : basename(sessionDir)}.db`
-          )
-        );
+        assertDatabaseNotSyncing(libraryRegistry.databasePath(libraryName ?? basename(sessionDir)));
       if (sessionDir && PiSessionHostModule.blockedDirectories.has(sessionDir))
         throw new Error("对话记录正在同步，请稍后重试");
       release = PiSessionHostModule.access.acquire([
@@ -939,7 +943,10 @@ class PiSessionHostModule {
               request.modelRef.modelId
             )
           : [];
-      const workspace = resolveSessionCwd(request, PathUtil.getAppDir());
+      const workspace = resolveSessionCwd(
+        request,
+        resourceContext?.directory ?? PathUtil.getAppDir()
+      );
       if (workspace.missing) {
         console.warn(`[PiSessionHost] 对话工作目录不存在，改用应用数据目录：${request.cwd}`);
       }
@@ -1050,6 +1057,7 @@ class PiSessionHostModule {
         }
       });
       PiSessionHostModule.sessions.set(request.sessionId, {
+        resourceContext,
         chatScope: request.chatScope,
         databaseName:
           request.databaseName ??
@@ -1160,7 +1168,7 @@ class PiSessionHostModule {
         }
         // 渲染端只传定位信息（path/dataUrl），主进程读文件转 pi 的 base64 ImageContent
         const piImages = await Promise.all(
-          (images ?? []).map(image => readPromptImage(image, signal))
+          (images ?? []).map(image => readPromptImage(image, signal, hosted.resourceContext))
         );
         signal.throwIfAborted();
         if (displayData) hosted.displayWriter.expect(displayData);
@@ -1209,11 +1217,16 @@ class PiSessionHostModule {
   ): Promise<T | { ok: false; error: string }> {
     const hosted = PiSessionHostModule.sessions.get(sessionId);
     if (!hosted || hosted.closing) return { ok: false, error: "会话已关闭" };
+    if (hosted.resourceContext) {
+      try {
+        libraryRegistry.location(hosted.databaseName, hosted.resourceContext.locationId);
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
     if (hosted.childAgent) {
       try {
-        assertDatabaseNotSyncing(
-          join(PathUtil.getAppDir(), `${hosted.databaseName.replace(/\.db$/, "")}.db`)
-        );
+        assertDatabaseNotSyncing(libraryRegistry.databasePath(hosted.databaseName));
       } catch (error) {
         return {
           ok: false,
@@ -1222,9 +1235,13 @@ class PiSessionHostModule {
       }
     }
     const file = hosted.session.sessionFile;
-    if (file && dirname(dirname(file)) === chatSessionRoot()) {
+    if (
+      file &&
+      hosted.databaseName &&
+      dirname(dirname(file)) === chatSessionRoot(hosted.databaseName)
+    ) {
       try {
-        assertDatabaseNotSyncing(join(PathUtil.getAppDir(), `${basename(dirname(file))}.db`));
+        assertDatabaseNotSyncing(libraryRegistry.databasePath(hosted.databaseName));
       } catch (error) {
         return {
           ok: false,
@@ -1319,7 +1336,7 @@ class PiSessionHostModule {
   private static releaseOtherLibraries(databaseName: string): void {
     const ids = idleSessionsOfOtherLibraries(
       PiSessionHostModule.states(),
-      chatSessionRoot(),
+      chatSessionRoot(databaseName),
       chatSessionDirOf(databaseName)
     );
     ids.forEach(id => PiSessionHostModule.disposeSession(id));
@@ -1371,7 +1388,7 @@ class PiSessionHostModule {
     const sessionDir = location.databaseName
       ? chatSessionDirOf(location.databaseName)
       : await PiSessionHostModule.currentSessionDir();
-    assertDatabaseNotSyncing(join(PathUtil.getAppDir(), `${basename(sessionDir)}.db`));
+    assertDatabaseNotSyncing(libraryRegistry.databasePath(basename(sessionDir)));
     return {
       file: resolveSessionFile(sessionDir, location.sessionFile),
       sessionDir,
@@ -1477,7 +1494,8 @@ const MIME_BY_EXTENSION: Record<string, string> = {
 
 async function readPromptImage(
   image: { path?: string; dataUrl?: string },
-  signal: AbortSignal
+  signal: AbortSignal,
+  context?: LibraryResourceContext
 ): Promise<ImageContent> {
   if (image.dataUrl) {
     const match = image.dataUrl.match(/^data:([^;]+);base64,(.+)$/s);
@@ -1485,8 +1503,11 @@ async function readPromptImage(
     return { type: "image", data: match[2], mimeType: match[1] };
   }
   if (!image.path) throw new Error("缺少图片路径，请重新添加图片");
-  if (/^https?:\/\//i.test(image.path)) {
-    const response = await fetch(image.path, { signal });
+  if (!context && image.path.startsWith("~/.editor/"))
+    throw new Error("本库图片缺少所属资料库上下文");
+  const resolved = context ? resolveLibraryResourcePath(image.path, context) : image.path;
+  if (/^https?:\/\//i.test(resolved)) {
+    const response = await fetch(resolved, { signal });
     if (!response.ok) throw new Error(`无法读取图片（HTTP ${response.status}）`);
     return {
       type: "image",
@@ -1495,9 +1516,9 @@ async function readPromptImage(
     };
   }
 
-  const path = image.path.startsWith("~/")
-    ? join(PathUtil.getHomeDir(), image.path.slice(2))
-    : image.path;
+  const path = resolved.startsWith("~/")
+    ? join(PathUtil.getHomeDir(), resolved.slice(2))
+    : resolved;
   try {
     const buffer = await readFile(path, { signal });
     return {

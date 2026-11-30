@@ -264,7 +264,8 @@ class VideoNoteIndexQueue implements Module {
       const batch = chunks.slice(i, i + batchSize);
       const embeddings = await embeddingService.embedTexts(
         toEmbeddingTarget(embeddingConfig),
-        batch.map(item => item.text)
+        batch.map(item => item.text),
+        { databaseName: task.mainDbName }
       );
       for (let j = 0; j < batch.length; j++) {
         if (embeddings[j] && embeddings[j].length > 0) {
@@ -486,7 +487,7 @@ class VideoNoteIndexQueue implements Module {
                     const res = await embeddingService.embedTexts(
                       toEmbeddingTarget(embeddingConfig),
                       [queryText],
-                      { interactive: true }
+                      { interactive: true, databaseName: mainDbName }
                     );
                     return res[0] || null;
                   } catch (error) {

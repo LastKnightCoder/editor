@@ -4,7 +4,8 @@ import { ASRError } from "@tau/asr";
 import databaseModule from "../database";
 import transcriptionModule, { type TranscriptionResult } from "../transcription";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
-import vibeLearningMediaCache, { hashPayload, hashString } from "../vibe-learning-media-cache";
+import { hashPayload, hashString } from "../vibe-learning-media-cache";
+import { libraryMediaCache } from "../library-media-cache";
 import {
   readTranscriptionOptimizationLocale,
   readTranscriptionSettings,
@@ -56,6 +57,7 @@ export async function processMediaResource(
   sourceStableId: string,
   videoUrl?: string
 ): Promise<string> {
+  const vibeLearningMediaCache = libraryMediaCache(mainDbName);
   const isAudioResource = isAudioFile(localFilePath);
   let audioPath = localFilePath;
   let tempAudioPath: string | null = null;

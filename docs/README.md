@@ -77,6 +77,8 @@
 
 按 [任务收尾规则](./tasks/README.md)维护目标、方案、决策、进度和验证；完成或放弃后评估事实变化、退役任务并更新索引。期限 90 天。
 
+[每库数据目录与安全迁移](./tasks/library-data-directories/README.md) 记录首次建库、库作用域资源与模型、旧数据提取、失败恢复以及合成和真实库副本验证。
+
 [存量界面三语迁移](./tasks/i18n-migration/README.md) 记录按功能闭环推进的替换批次、词典归属、每批验收和后续计划。
 
 [画框性能](./tasks/whiteboard-frame-performance/README.md) 记录 1× / 2× / 4× CPU 降速的实际位移验收、提交优化与尚未达标的结构操作。

@@ -187,6 +187,20 @@ if (!gotTheLock) {
     const totalStartTime = Date.now();
 
     try {
+      const { resumeLibraryMigrationsBeforeOpening } =
+        await import("./services/library-storage/migration-host");
+      const libraryRecovery = resumeLibraryMigrationsBeforeOpening();
+      let recoveringLibrary = true;
+      void libraryRecovery.then(
+        () => {
+          recoveringLibrary = false;
+        },
+        () => undefined
+      );
+      void libraryRecovery.catch(error =>
+        log.error("数据库迁移启动检查未完成，保留数据并等待处理", error)
+      );
+      moduleInitManager.setStorageReady(libraryRecovery);
       // === IMMEDIATE 层：立即初始化必要模块 ===
       await moduleInitManager.initImmediate();
       log.info(`IMMEDIATE 层初始化完成，耗时: ${Date.now() - totalStartTime}ms`);
@@ -208,10 +222,11 @@ if (!gotTheLock) {
         rendererDist: RENDERER_DIST,
         preload,
       });
-      windowsReady = true;
 
       // 根据启动参数创建窗口（窗口会显示 Loading 状态）
-      if (mainWindowRequested) {
+      if (recoveringLibrary) {
+        createMainWindow();
+      } else if (mainWindowRequested) {
         showOrCreateMainWindow();
         mainWindowRequested = false;
       } else if (windowTypeToOpen) {
@@ -278,6 +293,9 @@ if (!gotTheLock) {
           log.error("BACKGROUND 层初始化失败:", error);
         }
       });
+
+      await libraryRecovery;
+      windowsReady = true;
 
       // 注册全局快捷键；返回 false 表示被其他应用占用，界面上无感知
       const registerShortcut = (accelerator: string, action: () => void) => {

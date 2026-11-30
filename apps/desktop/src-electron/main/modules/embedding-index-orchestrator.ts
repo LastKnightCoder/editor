@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain } from "electron";
+import { libraryRegistry } from "../services/library-storage/host";
 import log from "electron-log";
 import type Database from "better-sqlite3";
 import { Module } from "../types/module";
@@ -198,7 +199,10 @@ class EmbeddingIndexOrchestrator implements Module {
     if (
       !resolvedConfig ||
       resolvedConfig.provider !== "local" ||
-      !localInference.isEmbeddingModelReady({ modelName: resolvedConfig.model })
+      !localInference.isEmbeddingModelReady({
+        modelName: resolvedConfig.model,
+        modelDir: libraryRegistry.modelDirectory(dbName, "embedding"),
+      })
     ) {
       return;
     }
@@ -269,7 +273,10 @@ class EmbeddingIndexOrchestrator implements Module {
       autoIndex: resolvedConfig?.provider === "local",
       providerReady: resolvedConfig
         ? resolvedConfig.provider === "local"
-          ? localInference.isEmbeddingModelReady({ modelName: resolvedConfig.model })
+          ? localInference.isEmbeddingModelReady({
+              modelName: resolvedConfig.model,
+              modelDir: libraryRegistry.modelDirectory(mainDbName, "embedding"),
+            })
           : pluginEmbeddingsRelay.isReady(resolvedConfig.pluginId ?? "")
         : false,
       stats,
@@ -295,7 +302,10 @@ class EmbeddingIndexOrchestrator implements Module {
     }
     if (
       resolvedConfig.provider === "local" &&
-      !localInference.isEmbeddingModelReady({ modelName: resolvedConfig.model })
+      !localInference.isEmbeddingModelReady({
+        modelName: resolvedConfig.model,
+        modelDir: libraryRegistry.modelDirectory(mainDbName, "embedding"),
+      })
     ) {
       return { started: false, error: "本地向量模型尚未下载" };
     }
@@ -483,7 +493,10 @@ class EmbeddingIndexOrchestrator implements Module {
     // 下载完成后下一次 reconcile 会自动恢复重建），避免逐条任务报错
     if (
       resolvedConfig.provider === "local" &&
-      !localInference.isEmbeddingModelReady({ modelName: resolvedConfig.model })
+      !localInference.isEmbeddingModelReady({
+        modelName: resolvedConfig.model,
+        modelDir: libraryRegistry.modelDirectory(mainDbName, "embedding"),
+      })
     ) {
       log.warn(
         `[EmbeddingIndexOrchestrator] 本地向量模型未下载，跳过索引重建（${resolvedConfig.model}）；请在「设置 → 向量模型」下载，完成后将自动继续`
