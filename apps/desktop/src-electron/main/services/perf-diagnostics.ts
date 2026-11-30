@@ -9,12 +9,21 @@ import {
   type PerfInput,
   type PerfSource,
   type PerfSummary,
+  type PerfGraphicsCapture,
 } from "../../../shared/perf-diagnostics";
 
 export function summarizePerf(events: readonly PerfEvent[]): PerfSummary {
+  const identities = new Map<number, number[]>();
+  for (const { source } of events)
+    if (source.creationTime !== undefined) {
+      const times = identities.get(source.pid) ?? [];
+      if (!times.includes(source.creationTime)) times.push(source.creationTime);
+      identities.set(source.pid, times);
+    }
+  for (const times of identities.values()) times.sort((a, b) => a - b);
   const stages = new Map<string, PerfSummary["slowStages"][number]>();
   const active = new Map<string, { operationId: string; label: string; pid: number }>();
-  const processes = new Map<number, PerfSummary["processes"][number]>();
+  const processes = new Map<string, PerfSummary["processes"][number]>();
   let errors = 0;
   for (const event of events) {
     const { kind, ms, label = kind, operationId, source, values = {} } = event;
@@ -41,8 +50,14 @@ export function summarizePerf(events: readonly PerfEvent[]): PerfSummary {
       }
       stages.set(stageKey, row);
     }
-    const process = processes.get(source.pid) ?? {
+    const creationTime =
+      source.creationTime ?? identities.get(source.pid)?.findLast(at => at <= event.t);
+    const processKey = `${source.pid}:${creationTime ?? 0}`;
+    const process = processes.get(processKey) ?? {
       pid: source.pid,
+      type: source.type,
+      service: source.service,
+      creationTime,
       maxCpuCorePercent: 0,
       maxRssMB: 0,
       maxHeapMB: 0,
@@ -50,7 +65,9 @@ export function summarizePerf(events: readonly PerfEvent[]): PerfSummary {
     process.maxCpuCorePercent = Math.max(process.maxCpuCorePercent, values.cpuCorePercent ?? 0);
     process.maxRssMB = Math.max(process.maxRssMB, values.rssMB ?? 0);
     process.maxHeapMB = Math.max(process.maxHeapMB, values.usedMB ?? values.heapUsedMB ?? 0);
-    processes.set(source.pid, process);
+    if (values.gpuPercent !== undefined)
+      process.maxGpuPercent = Math.max(process.maxGpuPercent ?? 0, values.gpuPercent);
+    processes.set(processKey, process);
   }
   return {
     from: events.length ? Math.min(...events.map(event => event.t)) : null,
@@ -83,8 +100,17 @@ export class PerfDiagnostics {
   private recent: PerfIncident[] = [];
   private cooldown = new Map<string, number>();
   private cpu = new Map<number, { since: number; last: number }>();
+  private gpu = new Map<number, { since: number; last: number }>();
   private heaps = new Map<number, Array<{ t: number; mb: number }>>();
-  private operations = new Map<string, { event: PerfEvent; noticed: boolean }>();
+  private operations = new Map<
+    string,
+    {
+      event: PerfEvent;
+      noticed: boolean;
+      stages?: Array<{ label: string; pid: number; startedAt: number }>;
+    }
+  >();
+  private identities = new Map<number, number>();
   dropped = 0;
   suppressed = 0;
   callbackFailures = 0;
@@ -107,6 +133,17 @@ export class PerfDiagnostics {
     if (!parsed) {
       this.dropped++;
       return;
+    }
+    if (source.creationTime !== undefined) {
+      const previous = this.identities.get(source.pid);
+      if (previous !== undefined && previous !== source.creationTime) {
+        this.cpu.delete(source.pid);
+        this.gpu.delete(source.pid);
+        this.heaps.delete(source.pid);
+      }
+      this.identities.set(source.pid, source.creationTime);
+      if (this.identities.size > 64)
+        this.identities.delete(this.identities.keys().next().value as number);
     }
     const event: PerfEvent = {
       ...parsed,
@@ -133,6 +170,22 @@ export class PerfDiagnostics {
         this.operations.set(key, { event, noticed: false });
       }
       if (event.kind === "operation-end") this.operations.delete(key);
+      const operation =
+        this.operations.get(key) ??
+        [...this.operations.values()].find(row => row.event.operationId === event.operationId);
+      if (operation && event.kind === "stage-start") {
+        operation.stages ??= [];
+        if (operation.stages.length < 16)
+          operation.stages.push({
+            label: event.label ?? event.kind,
+            pid: source.pid,
+            startedAt: event.t,
+          });
+      }
+      if (operation && event.kind === "stage")
+        operation.stages = operation.stages?.filter(
+          stage => stage.label !== event.label || stage.pid !== source.pid
+        );
     }
     if (this.pending) {
       if (this.pending.bytes + bytes <= this.maxBytes) {
@@ -169,7 +222,10 @@ export class PerfDiagnostics {
     if (event.kind === "unresponsive") return "window-unresponsive";
     if (event.kind === "exception")
       return event.label === "react-loop" ? "react-loop" : "exception";
-    if (["event-loop", "longtask", "interaction"].includes(event.kind) && (event.ms ?? 0) >= 500)
+    if (
+      ["event-loop", "longtask", "interaction", "frame"].includes(event.kind) &&
+      (event.ms ?? 0) >= 500
+    )
       return "ui-blocked";
     if (
       ["ipc", "db-command", "stage", "operation-end", "sync-io"].includes(event.kind) &&
@@ -178,6 +234,16 @@ export class PerfDiagnostics {
       return "slow-operation";
     const pid = event.source.pid;
     if (event.kind === "resource") {
+      if ((event.values?.gpuPercent ?? 0) >= 80) {
+        const previous = this.gpu.get(pid);
+        const since =
+          previous && event.receivedAt - previous.last <= 10_000
+            ? previous.since
+            : event.receivedAt;
+        this.gpu.set(pid, { since, last: event.receivedAt });
+        if (this.gpu.size > 64) this.gpu.delete(this.gpu.keys().next().value as number);
+        if (event.receivedAt - since >= 15_000) return "sustained-gpu";
+      } else if (event.values?.gpuPercent !== undefined) this.gpu.delete(pid);
       if ((event.values?.cpuCorePercent ?? 0) >= 80) {
         const previous = this.cpu.get(pid);
         const since =
@@ -186,7 +252,7 @@ export class PerfDiagnostics {
             : event.receivedAt;
         this.cpu.set(pid, { since, last: event.receivedAt });
         if (event.receivedAt - since >= 15_000) return "sustained-cpu";
-      } else this.cpu.delete(pid);
+      } else if (event.values?.cpuCorePercent !== undefined) this.cpu.delete(pid);
       if (this.cpu.size > 64) this.cpu.delete(this.cpu.keys().next().value as number);
     }
     const mb = event.kind === "heap" ? event.values?.usedMB : undefined;
@@ -205,7 +271,10 @@ export class PerfDiagnostics {
       const reasons = this.pending.incident.reasons;
       const match = reasons.find(row => row.reason === reason && row.pid === event.source.pid);
       if (match) match.count++;
-      else if (reasons.length < 16) reasons.push({ reason, pid: event.source.pid, count: 1 });
+      else if (reasons.length < 16) {
+        reasons.push({ reason, pid: event.source.pid, count: 1 });
+        this.notifyIncident(this.pending.incident);
+      }
       return;
     }
     const key = `${event.source.pid}:${reason}`;
@@ -216,6 +285,13 @@ export class PerfDiagnostics {
     const events = this.rows.filter(
       row => row.event.receivedAt >= now - (this.options.beforeMs ?? 60_000)
     );
+    // 长任务可能早于回看窗口开始，补回开始事件才能解释后续阶段。
+    for (const { event: active } of this.operations.values())
+      if (!events.some(row => row.event.id === active.id)) {
+        const bytes = Buffer.byteLength(JSON.stringify(active));
+        if (events.reduce((sum, row) => sum + row.bytes, 0) + bytes <= this.maxBytes)
+          events.unshift({ event: active, bytes });
+      }
     const incident: PerfIncident = {
       id: `${now}-${this.sequence}`,
       sessionId: this.sessionId,
@@ -248,7 +324,7 @@ export class PerfDiagnostics {
         value.noticed = true;
         this.trigger(value.event, "unfinished-operation", now);
       }
-      if (now - value.event.receivedAt > PERF_TIMELINE_MS) {
+      if (!value.event.context?.task && now - value.event.receivedAt > PERF_TIMELINE_MS) {
         this.operations.delete(key);
         this.expiredOperations++;
       }
@@ -275,16 +351,40 @@ export class PerfDiagnostics {
         ? this.pending.incident
         : this.recent.find(row => row.id === incidentId);
     if (!incident) return;
+    if (
+      incident.cpu?.status === "skipped" &&
+      (incident.cpu.pid !== value.pid || incident.cpu.reason !== value.reason)
+    )
+      incident.cpuHistory = [...(incident.cpuHistory ?? []), incident.cpu].slice(-4);
     incident.cpu = value;
+    this.notifyIncident(incident);
+  }
+
+  updateGraphics(incidentId: string, value: PerfGraphicsCapture): void {
+    const incident =
+      this.pending?.incident.id === incidentId
+        ? this.pending.incident
+        : this.recent.find(row => row.id === incidentId);
+    if (!incident) return;
+    incident.graphics = value;
     this.notifyIncident(incident);
   }
 
   snapshot() {
     this.tick();
     const events = this.rows.map(row => row.event);
+    const summary = summarizePerf(events);
+    summary.unfinished = [...this.operations.values()].map(({ event, stages }) => ({
+      operationId: event.operationId ?? "",
+      label: event.label ?? event.kind,
+      pid: event.source.pid,
+      startedAt: event.t,
+      context: event.context,
+      stage: stages?.at(-1),
+    }));
     return {
       events,
-      summary: summarizePerf(events),
+      summary,
       incidents: this.pending
         ? [
             ...this.recent,

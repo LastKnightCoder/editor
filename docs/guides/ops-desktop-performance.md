@@ -8,12 +8,14 @@
 
 ## 读取快照
 
-1. 检查 meta 的版本、会话、CPU 核心数与导出时间。先看 collector 的丢弃、过期操作、存储失败和省略数量；缺失数据不能解释为没有问题。
+1. 检查 meta 的版本、会话、CPU 核心数与导出时间。先看 collector 的丢弃、过期操作、存储失败和省略数量，以及 incidentIndex 中未选入片段的时间、会话与采样状态；缺失数据不能解释为没有问题。
 2. 优先查看 incidents 的 reasons、状态、beforeAvailableMs 和 summary。recording/interrupted 代表采集尚未完成或中断，后段可能不存在。近期多个会话的片段以 sessionId 区分。
-3. 由 summary.processes 找 CPU、RSS 或堆峰值所在 PID，结合 windows、事件 source 和 context 定位窗口、页面及正文。与系统截图对比时统一整机/单核口径，GPU RSS 与渲染 JS heap 分开看。
+3. 由 summary.processes 找 CPU、RSS 或堆峰值所在 PID，结合 windows、事件 source 的 service/creationTime 和 context 定位窗口、页面、正文及后台任务。与系统截图对比时统一整机/单核口径，GPU RSS 与渲染 JS heap 分开看。
 4. 按 operationId/parentId 把 operation-start/end、stage-start/stage、db-command 串起来。对照慢阶段的最大耗时上下文，分辨打开会话、绑定、快照、差异、合并、保存和投影；只有开始没有结束时查看对应阶段和普通日志。不要把 db-command 当成单条 SQL。
-5. 在同一时段对照 CPU、堆、事件循环、交互、query/IPC 计数与异常。相同正文或命令反复出现只是候选，需复现确认；单次堆上涨不能证明泄漏。
+5. 在同一时段对照 CPU、堆、事件循环、交互、query/IPC 计数与异常。后台任务按 parentId/operationId 关联到索引、预热、嵌入批次和本地推理阶段，区分排队、模型加载、执行与落库，检查 summary.unfinished 的当前阶段。相同正文或命令反复出现只是候选，需复现确认；单次堆上涨不能证明泄漏。
 6. 在普通日志里搜索 React 错误、componentStack、节点身份错误和未捕获异常。性能事件不含错误正文，依靠会话、PID/窗口编号和时间关联。
+
+显卡问题先看 graphics.environment、featureStatus 与 counters 的能力状态。Windows 的 gpuPercent 是按进程最繁忙物理引擎聚合的系统计数；resource 中 cpuMachinePercent/cpuCorePercent 始终是 CPU。计数失败或平台不支持不能解释成显卡空闲。异常片段 graphics 记录短时布局、绘制、栅格化与合成阶段聚合；它不覆盖触发前的 GPU 工作，也不提供原生推理调用栈。
 
 旧快照没有 schemaVersion 2 时按原 renderer/main 数组阅读，不假设它具备操作关联或持久异常证据。
 
@@ -51,7 +53,7 @@ Remove-Item Env:TAU_PROJECT_TREE_STRESS
 
 ## CPU 调用栈与源码位置
 
-1. 检查异常片段的 cpu.status。skipped/failed/interrupted 时先读 reason，不把缺失样本当作空闲。complete 时对照 actualDurationMs、summary.sampledMs、omittedSamples 与 profileOmitted，确认样本覆盖范围。
+1. 检查异常片段的 cpu.status、cpuHistory 与 incidentIndex。skipped/failed/interrupted 时先读 reason，不把缺失样本当作空闲。complete 时对照 actualDurationMs、summary.sampledMs、omittedSamples 与 profileOmitted，确认样本覆盖范围。
 2. 使用 cpu.buildId 查找构建机器保存的 `apps/desktop/output/diagnostics-symbols/<buildId>/`。同版本重新构建的 map 也不能替代原归档；当前本机 `latest.json` 只用于检查当前产物。
 3. 在 `apps/desktop/` 运行离线映射；`--log` 可附普通日志以映射异常/React 栈，`--profiles` 可导出还原后的 V8 profile。输入支持 JSON 与 gzip。
 
@@ -76,7 +78,7 @@ pnpm --filter desktop test:perf-cpu
 node --test apps/desktop/scripts/__tests__/perf-symbolicate.test.mjs
 ```
 
-真实采样验证运行隔离的临时 Electron 实例，检查主线程忙碌时 worker 停止、renderer 热点、调试占用、取消和路径清理；不读取用户资料库。它是环境门控验证，不能替代目标设备上的开销对比。
+真实采样验证运行隔离的临时 Electron 实例，检查主线程忙碌时 worker 停止、renderer 热点、调试占用、取消、显卡环境、渲染轨迹聚合和路径清理；不读取用户资料库。它是环境门控验证，不能替代目标设备上的开销对比。
 
 ## R2 归档上传与取回
 

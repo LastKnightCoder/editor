@@ -140,7 +140,13 @@ describe("useSearchWarmUp", () => {
     });
 
     expect(isEmbeddingModelDownloaded).toHaveBeenCalledWith("bge-m3");
-    expect(embeddingModelHealth).toHaveBeenCalledWith("bge-m3", "cpu");
+    expect(embeddingModelHealth).toHaveBeenCalledWith(
+      "bge-m3",
+      "cpu",
+      expect.objectContaining({
+        context: expect.objectContaining({ reason: "startup-warmup" }),
+      })
+    );
     expect(searchContent).toHaveBeenCalledWith({
       query: "__tau_search_warmup__",
       limit: 1,

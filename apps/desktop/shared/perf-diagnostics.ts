@@ -7,6 +7,14 @@ export const PERF_EVENT_BYTES = 4096;
 export const PERF_BATCH_SIZE = 64;
 
 export interface PerfContext {
+  task?: string;
+  reason?: string;
+  provider?: string;
+  pluginId?: string;
+  model?: string;
+  devicePolicy?: string;
+  backend?: string;
+  priority?: string;
   role?: string;
   pageKey?: string;
   pageId?: string;
@@ -54,6 +62,8 @@ export interface PerfInput {
 export interface PerfSource {
   pid: number;
   type: string;
+  service?: string;
+  creationTime?: number;
   windowId?: number;
   webContentsId?: number;
   role?: string;
@@ -89,12 +99,30 @@ export interface PerfSummary {
     operationId?: string;
   }>;
   errors: number;
-  unfinished: Array<{ operationId: string; label: string; pid: number }>;
-  processes: Array<{ pid: number; maxCpuCorePercent: number; maxRssMB: number; maxHeapMB: number }>;
+  unfinished: Array<{
+    operationId: string;
+    label: string;
+    pid: number;
+    startedAt?: number;
+    context?: PerfContext;
+    stage?: { label: string; pid: number; startedAt: number };
+  }>;
+  processes: Array<{
+    pid: number;
+    type?: string;
+    service?: string;
+    creationTime?: number;
+    maxCpuCorePercent: number;
+    maxRssMB: number;
+    maxHeapMB: number;
+    maxGpuPercent?: number;
+  }>;
 }
 
 export interface PerfIncident {
   cpu?: PerfCpuCapture;
+  cpuHistory?: PerfCpuCapture[];
+  graphics?: PerfGraphicsCapture;
   id: string;
   sessionId: string;
   startedAt: number;
@@ -112,6 +140,23 @@ export interface PerfIncident {
     platform: string;
     logicalCpuCount: number;
   };
+}
+
+export interface PerfGraphicsCapture {
+  status: "recording" | "complete" | "failed" | "skipped" | "interrupted";
+  reason?: string;
+  startedAt: number;
+  endedAt?: number;
+  bytes?: number;
+  /** 仅保留经筛选的事件名称、PID、线程和耗时，不保留原始 trace 参数。 */
+  stages?: Array<{
+    name: string;
+    pid: number;
+    threadId: number;
+    count: number;
+    totalMs: number;
+    maxMs: number;
+  }>;
 }
 
 const kinds = new Set<PerfKind>([
@@ -161,6 +206,14 @@ const metricKeys = new Set([
   "queueSize",
   "inputCount",
   "outputCount",
+  "tokenCount",
+  "windowCount",
+  "threads",
+  "gpuPercent",
+  "queued",
+  "processed",
+  "indexed",
+  "failed",
 ]);
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -174,7 +227,21 @@ export const perfToken = (value: unknown): string | undefined =>
 export function parsePerfContext(value: unknown): PerfContext {
   if (!object(value)) return {};
   const result: PerfContext = {};
-  for (const key of ["role", "pageKey", "pageId", "editorId", "connectionId"] as const) {
+  for (const key of [
+    "role",
+    "pageKey",
+    "pageId",
+    "editorId",
+    "connectionId",
+    "task",
+    "reason",
+    "provider",
+    "pluginId",
+    "model",
+    "devicePolicy",
+    "backend",
+    "priority",
+  ] as const) {
     const token = perfToken(value[key]);
     if (token) result[key] = token;
   }
@@ -213,6 +280,7 @@ export function parsePerfTrace(value: unknown): PerfTrace | undefined {
 
 /** 仅数据库包装层会剥离诊断元数据；其他 IPC 的业务参数保持原协议。 */
 const tracedDatabaseCommands = new Set([
+  "search-hybrid-content",
   "content:get-by-id",
   "content:update",
   "content:edit-snapshot",

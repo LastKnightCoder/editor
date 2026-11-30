@@ -12,6 +12,7 @@ import { availableParallelism } from "node:os";
 import type { Llama, LlamaModel, LlamaEmbeddingContext } from "node-llama-cpp";
 import { averageNormalized, toEmbeddingWindows } from "./embedding-input";
 import type { DevicePolicy, EmbedTextsResult, EmbeddingHealth } from "./protocol";
+import type { PerfInput } from "../../../../shared/perf-diagnostics";
 
 // 为界面、数据库和其它后台任务保留 CPU 余量。
 const inferenceThreads = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2)));
@@ -38,18 +39,56 @@ interface LoadedModel {
 }
 
 abstract class LlamaRuntimeBase {
+  constructor(private report?: (input: PerfInput) => void) {}
+  private diagnosticFailure = false;
   protected llama: Llama | null = null;
   protected llamaModule: typeof import("node-llama-cpp") | null = null;
   protected loaded: LoadedModel | null = null;
   protected queue = new PromiseQueue();
 
+  protected async stage<T>(
+    label: string,
+    run: () => Promise<T>,
+    values?: Record<string, number>
+  ): Promise<T> {
+    const emit = (event: Omit<PerfInput, "t">) => {
+      try {
+        this.report?.({
+          ...event,
+          t: Date.now(),
+          context: {
+            backend: this.loaded?.device === "cpu" ? "cpu" : this.llama?.gpu || "cpu",
+          },
+        });
+      } catch {
+        if (!this.diagnosticFailure) console.warn("[local-inference] 诊断事件发送失败");
+        this.diagnosticFailure = true;
+      }
+    };
+    const started = performance.now();
+    emit({ kind: "stage-start", label, values });
+    try {
+      const result = await run();
+      emit({ kind: "stage", label, values, ms: performance.now() - started, status: "ok" });
+      return result;
+    } catch (error) {
+      emit({ kind: "stage", label, values, ms: performance.now() - started, status: "error" });
+      throw error;
+    }
+  }
+
   protected async getLlamaInstance(): Promise<Llama> {
     if (!this.llamaModule) {
       // node-llama-cpp 为 ESM-only，CJS 子进程产物必须动态 import。
-      this.llamaModule = await import("node-llama-cpp");
+      this.llamaModule = await this.stage("inference.module-load", () => import("node-llama-cpp"));
     }
     if (!this.llama) {
-      this.llama = await this.llamaModule.getLlama({ maxThreads: inferenceThreads });
+      const module = this.llamaModule;
+      this.llama = await this.stage(
+        "inference.backend-init",
+        () => module.getLlama({ maxThreads: inferenceThreads }),
+        { threads: inferenceThreads }
+      );
     }
     return this.llama;
   }
@@ -70,11 +109,13 @@ abstract class LlamaRuntimeBase {
     }
 
     await this.unload();
-    const model = await llama.loadModel({
-      modelPath,
-      // cpu 策略下不加载 GPU 层，其余交给 llama.cpp 自动选择
-      gpuLayers: devicePolicy === "cpu" ? 0 : undefined,
-    });
+    const model = await this.stage("inference.model-load", () =>
+      llama.loadModel({
+        modelPath,
+        // cpu 策略下不加载 GPU 层，其余交给 llama.cpp 自动选择
+        gpuLayers: devicePolicy === "cpu" ? 0 : undefined,
+      })
+    );
     this.loaded = { model, modelPath, device };
     return this.loaded;
   }
@@ -129,10 +170,15 @@ export class EmbeddingRuntime extends LlamaRuntimeBase {
             return;
           let replacement: LlamaEmbeddingContext | undefined;
           try {
-            replacement = await model.createEmbeddingContext(contextOptions);
+            replacement = await this.stage("inference.context-recycle", () =>
+              model.createEmbeddingContext(contextOptions)
+            );
             const bos = model.tokens.shouldPrependBosToken ? model.tokens.bos : null;
             const [tokens] = toEmbeddingWindows(model.tokenize(CONTEXT_REWARM_TEXT), bos);
-            await replacement.getEmbeddingFor(tokens ?? CONTEXT_REWARM_TEXT);
+            const warming = replacement;
+            await this.stage("inference.recycle-warmup", () =>
+              warming.getEmbeddingFor(tokens ?? CONTEXT_REWARM_TEXT)
+            );
             if (this.context !== context || this.loaded?.model !== model) return;
             this.context = replacement;
             this.contextTokens = 0;
@@ -164,7 +210,9 @@ export class EmbeddingRuntime extends LlamaRuntimeBase {
       const { model } = await this.ensureLoaded(modelPath, devicePolicy);
 
       if (!this.context) {
-        this.context = await model.createEmbeddingContext(contextOptions);
+        this.context = await this.stage("inference.context-create", () =>
+          model.createEmbeddingContext(contextOptions)
+        );
       }
 
       const context = this.context;
@@ -172,16 +220,33 @@ export class EmbeddingRuntime extends LlamaRuntimeBase {
       const bos = model.tokens.shouldPrependBosToken ? model.tokens.bos : null;
       const embeddings: number[][] = [];
       for (const text of texts) {
-        const windows = toEmbeddingWindows(model.tokenize(text), bos);
+        const windows = await this.stage(
+          "inference.tokenize",
+          async () => toEmbeddingWindows(model.tokenize(text), bos),
+          { inputCount: text.length }
+        );
         if (windows.length === 0) {
-          embeddings.push(Array.from((await context.getEmbeddingFor(text)).vector));
+          embeddings.push(
+            Array.from(
+              (await this.stage("inference.execute", () => context.getEmbeddingFor(text))).vector
+            )
+          );
           continue;
         }
         const vectors: number[][] = [];
-        for (const window of windows) {
-          this.contextTokens = Math.max(this.contextTokens, window.length);
-          vectors.push(Array.from((await context.getEmbeddingFor(window)).vector));
-        }
+        await this.stage(
+          "inference.execute",
+          async () => {
+            for (const window of windows) {
+              this.contextTokens = Math.max(this.contextTokens, window.length);
+              vectors.push(Array.from((await context.getEmbeddingFor(window)).vector));
+            }
+          },
+          {
+            windowCount: windows.length,
+            tokenCount: windows.reduce((sum, window) => sum + window.length, 0),
+          }
+        );
         embeddings.push(averageNormalized(vectors));
       }
 
@@ -212,8 +277,10 @@ export class EmbeddingRuntime extends LlamaRuntimeBase {
     this.context = null;
     this.contextTokens = 0;
     this.dimensions = 0;
-    await context?.dispose();
-    await super.unload();
+    await this.stage("inference.unload", async () => {
+      await context?.dispose();
+      await super.unload();
+    });
   }
 
   /** 仅确保模型已加载（预热，同时建立 embedding context） */
@@ -221,7 +288,9 @@ export class EmbeddingRuntime extends LlamaRuntimeBase {
     await this.run(async () => {
       const { model } = await this.ensureLoaded(modelPath, devicePolicy);
       if (!this.context) {
-        this.context = await model.createEmbeddingContext(contextOptions);
+        this.context = await this.stage("inference.context-create", () =>
+          model.createEmbeddingContext(contextOptions)
+        );
       }
     });
   }
