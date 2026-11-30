@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>Pi 扩展接入 · 设计方案总览</title>
+<link rel="stylesheet" href="pi.css" />
+<link rel="stylesheet" href="ui.css" />
+<style>
+body { background: var(--page); }
+.doc { max-width: 980px; margin: 0 auto; padding: 28px 32px 80px; }
+.doc h1 { font-size: 24px; margin: 8px 0 4px; }
+.doc h2 { font-size: 17px; margin: 36px 0 10px; padding-top: 14px; border-top: 1px solid var(--line-1); }
+.doc h3 { font-size: 14px; margin: 18px 0 6px; }
+.doc p, .doc li { color: var(--ink-2); }
+.doc b { color: var(--ink-1); }
+.doc table { width: 100%; border-collapse: collapse; font-size: 12.5px; background: var(--surface); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow-card); margin: 8px 0; }
+.doc th, .doc td { text-align: left; padding: 7px 10px; border-top: 1px solid var(--line-1); vertical-align: top; }
+.doc th { background: var(--hover); color: var(--ink-1); font-weight: 600; border-top: 0; }
+.doc td { color: var(--ink-2); }
+.doc code { font-family: var(--mono); font-size: 12px; background: var(--hover); padding: 0 4px; border-radius: 4px; color: var(--ink-1); }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 14px 0; }
+.cards a { display: block; padding: 14px 16px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-card); color: var(--ink-1); text-decoration: none; }
+.cards a:hover { box-shadow: var(--shadow-lift); }
+.cards a span { display: block; color: var(--ink-3); font-size: 12px; margin-top: 4px; }
+.opt { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.opt > div { background: var(--surface); border-radius: 12px; box-shadow: var(--shadow-card); padding: 12px 14px; font-size: 12.5px; }
+.opt > div.rec { box-shadow: 0 0 0 2px var(--accent); }
+.opt h4 { margin: 0 0 6px; font-size: 13px; }
+.opt ul { margin: 4px 0; padding-left: 16px; }
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 4px; font-size: 12.5px; }
+.flow .n { padding: 4px 10px; border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-card); color: var(--ink-1); }
+.flow .n.ok { background: var(--ok-soft); color: var(--ok); }
+.flow .n.bad { background: var(--danger-soft); color: var(--danger); }
+.flow .n.warn { background: var(--warn-soft); color: var(--warn); }
+.flow .n.acc { background: var(--accent-soft); color: var(--accent-text); }
+.flow .ar { color: var(--ink-3); }
+.flow .lb { color: var(--ink-3); font-size: 11.5px; }
+.doc-bar { display: flex; gap: 10px; align-items: center; }
+.doc-bar .sp { flex: 1; }
+</style>
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div class="mock-bar"><b>Pi 扩展</b><a href="index.html" class="on">总览</a> · <a href="manage.html">扩展管理</a> · <a href="native.html">对话中的原生交互</a> · <a href="plugin-detail.html">插件详情 · Agent 扩展</a><span class="sp"></span><button class="mb-btn" onclick="document.documentElement.dataset.mode=document.documentElement.dataset.mode==='dark'?'light':'dark'">深浅</button></div>
+<div class="doc">
+<h1>Pi 扩展接入 · 界面与交互方案</h1>
+<p>覆盖三块：Pi 扩展管理、对话中的 Pi 原生交互、插件详情里的「Agent 扩展」。这是待确认的方案，实现代码尚未改动。样板页右上角「说明 N」展开每个场景的规则，「标注 A」显示关键标注。</p>
+<div class="cards">
+  <a href="manage.html">扩展管理<span>首次使用、安装中/排队、已安装、失败/取消/中断、后台未授权、移除确认、窄窗口、入口</span></a>
+  <a href="native.html">对话中的原生交互<span>停靠面板、收起、多个对话在等、别的页面、主动打开、异常、窄窗口</span></a>
+  <a href="plugin-detail.html">插件详情 · Agent 扩展<span>贡献类型说明、现状对照、命名备选</span></a>
+</div>
+
+<h2>① 范围与现有问题</h2>
+<table><tr><th style="width:22%">位置</th><th>问题</th><th style="width:30%">本轮处理</th></tr>
+<tr><td>扩展管理入口</td><td>同一个 <code>Packages</code> 组件同时注册为页面、设置分区、命令，三处界面完全一样</td><td>页面为唯一管理界面；设置留摘要行；命令直达</td></tr>
+<tr><td>安装任务</td><td>只显示「正在安装…」，看不到是哪个来源、是否在排队；页面只记一个 <code>install-job</code>，排队中的第二个任务离页后就看不到了</td><td>任务区列出全部运行/排队/最近结束的任务</td></tr>
+<tr><td>错误</td><td>原始错误文本直接显示；后台未授权（<code>blocked</code>）时没有引导</td><td>人话 + 查看详情；未授权横幅直达「本机后台」页签</td></tr>
+<tr><td>已安装列表</td><td>不显示四类资源数量；「启用」checkbox 不说明只影响新会话；「重新安装」语义不清；「移除」无确认</td><td>资源计数、开关、⋯ 菜单、移除确认 + 撤销</td></tr>
+<tr><td>原生终端</td><td>全局 1000×650 弹窗，黑底，与暖纸风格冲突；不显示归属对话；自动弹出抢焦点；关闭即发 Esc 却不告知；多个对话等待时无法发现和切换</td><td>对话内停靠面板 + 等待胶囊 + 跨页通知</td></tr>
+<tr><td>终端按钮</td><td>只要 Pi 会话存在就常驻在对话顶栏</td><td>移入 ⋯ 菜单；有等待时由胶囊承担入口</td></tr>
+<tr><td>Agent 扩展</td><td>插件详情只显示「Agent 扩展 · 1」，没有说明</td><td>补一句影响说明，去掉无意义计数</td></tr>
+</table>
+<p>不在本轮：插件中心整体、聊天系统、子 Agent 面板；包市场、自动更新、回滚、批量操作、进度百分比。</p>
+
+<h2>② 信息架构与入口</h2>
+<h3>Tau 插件与 Pi 扩展包的关系</h3>
+<p>「Pi 扩展」是一个 Tau 插件；它在插件中心里和其他插件一样被启用、授权。Pi 扩展包是这个插件管理的内容，不进插件中心列表。界面用语：插件中心里叫「Pi 扩展」插件，页面里叫「扩展包」。</p>
+<h3>管理入口（三选一）</h3>
+<div class="opt">
+  <div class="rec"><h4>A 插件页面为主（推荐）</h4><ul><li>页面是唯一完整界面</li><li>设置分区一行摘要 + 「管理扩展」</li><li>命令：打开、安装…</li></ul><p>改动最小，符合插件 SDK 现有能力；坏处是设置里找不到完整列表。</p></div>
+  <div><h4>B 设置分区为主</h4><ul><li>完整界面放在设置 → Pi 扩展</li><li>不注册页面</li></ul><p>与「模型」「MCP 服务」并列易找；但设置页宽度窄，任务区和长来源挤。</p></div>
+  <div><h4>C 对话内入口</h4><ul><li>对话输入框的工具菜单直达</li></ul><p>离使用场景最近，但要在聊天系统里新增插件入口点，超出本轮范围。</p></div>
+</div>
+<h3>原生交互承载（三选一）</h3>
+<div class="opt">
+  <div class="rec"><h4>A 对话内停靠面板（推荐）</h4><ul><li>输入框上方，属于当前对话</li><li>可收起、拖高度</li></ul><p>归属一目了然，不遮挡对话流；需要处理焦点仲裁。</p></div>
+  <div><h4>B 辅助栏视图</h4><ul><li>右侧 AssistDock 里一页</li></ul><p>宽度窄（Pi 的选择列表会频繁换行），且和对话距离远。</p></div>
+  <div><h4>C 保留弹窗，补归属与切换</h4><ul><li>弹窗标题写对话名，加切换器</li></ul><p>改动最小，但仍遮挡对话、需要模态焦点。</p></div>
+</div>
+
+<h2>③ 流程与状态</h2>
+<h3>安装任务</h3>
+<div class="flow"><span class="n">提交来源</span><span class="ar">→</span><span class="n">排队中</span><span class="ar">→</span><span class="n acc">正在安装</span><span class="ar">→</span><span class="n ok">已完成</span><span class="ar">→</span><span class="n">写入资料库选择</span><span class="ar">→</span><span class="n ok">出现在已安装（新会话生效）</span></div>
+<div class="flow"><span class="n acc">正在安装</span><span class="ar">→ 取消 →</span><span class="n warn">正在取消</span><span class="lb">（等外部进程退出）</span><span class="ar">→</span><span class="n">已取消</span>　<span class="n acc">正在安装</span><span class="ar">→</span><span class="n bad">失败</span><span class="ar">→ 重试 →</span><span class="n">排队中</span>　<span class="n acc">正在安装</span><span class="ar">→ 应用退出 →</span><span class="n warn">已中断</span></div>
+<p>已取消、失败、中断只出现在任务区，不写入已安装列表。重新安装期间旧版本保持可用，完成后才替换选择；活动会话继续用原副本。</p>
+<h3>离页与恢复</h3>
+<div class="flow"><span class="n">打开页面</span><span class="ar">→</span><span class="n">读取后台状态</span><span class="lb">blocked → 授权横幅</span><span class="ar">→</span><span class="n">拉取任务列表</span><span class="ar">→</span><span class="n">订阅任务变化</span><span class="ar">→</span><span class="n">完成的任务按 jobId 只应用一次</span></div>
+<p>「应用」按任务 id 幂等：重挂载、迟到的完成事件、两个窗口同时打开都只会写一次选择。应用前校验当前资料库，资料库已切换时不应用到新库。</p>
+<h3>原生交互</h3>
+<div class="flow"><span class="n">ui_prompt_start</span><span class="ar">→</span><span class="n warn">对话标记「等你回应」</span><span class="ar">→ 当前就在该对话？</span><span class="n acc">是：展开停靠面板</span><span class="n">否：胶囊计数 + 侧栏点 + 通知卡</span></div>
+<div class="flow"><span class="n acc">面板</span><span class="ar">→ 收起 →</span><span class="n warn">仍等待（等待条）</span>　<span class="n acc">面板</span><span class="ar">→ 取消此交互 →</span><span class="n">发 Esc → ui_prompt_end</span>　<span class="n acc">面板</span><span class="ar">→ 停止回答 ■ →</span><span class="n">本轮结束，Pi 收尾</span>　<span class="n">context-closed</span><span class="ar">→</span><span class="n">清除标记，面板显示已结束</span></div>
+<h3>多对话切换</h3>
+<p>胶囊列出所有等待中的对话（标题、扩展名、交互类型、等待时长）。点击其他对话 = 导航到该对话并展开它的面板；不在当前对话里换显示别的会话。</p>
+<h3>键盘与焦点</h3>
+<table><tr><th style="width:30%">情形</th><th>行为</th></tr>
+<tr><td>焦点在终端内</td><td>所有按键（含 Esc）交给 Pi；只有 <code>Ctrl+`</code> 被宿主截获，用于收起并把焦点还给输入框</td></tr>
+<tr><td>焦点在面板外</td><td>Esc 按壳层 LIFO 关闭最上层浮层；面板不注册为可 Esc 关闭的浮层</td></tr>
+<tr><td>自动展开</td><td>不移动焦点；输入框为空且 2 秒内无键入时才聚焦终端</td></tr>
+<tr><td>面板上方有 Dialog/Popover</td><td>浮层优先，关闭后焦点回到原处</td></tr></table>
+
+<h2>④ 结构草案与复用组件</h2>
+<table><tr><th style="width:24%">界面</th><th>结构</th><th style="width:34%">复用</th></tr>
+<tr><td>扩展管理页</td><td>页头说明 → 未授权横幅（可选）→ 添加框 → 安装任务 → 已安装 → 页脚说明</td><td><code>Button</code>、<code>Switch</code>、<code>Tag</code>、<code>Menu</code>、<code>ConfirmDialog</code>、<code>Toast</code>(action 撤销)、<code>Spinner</code>、<code>Notification</code> 风格横幅</td></tr>
+<tr><td>设置分区</td><td>一行摘要 + 跳转按钮</td><td><code>SettingRow</code></td></tr>
+<tr><td>停靠面板</td><td>头部（状态徽标、标题、对话名、取消此交互、收起）→ xterm → 底部按键提示</td><td><code>IconButton</code>、<code>Button</code>；xterm 主题从 token 生成</td></tr>
+<tr><td>等待胶囊</td><td>对话顶栏，Popover 列表</td><td>仿 <code>SubagentHub</code> 的 warn 态，<code>Popover</code></td></tr>
+<tr><td>跨页通知</td><td>标题 + 扩展名 + 去回应/稍后</td><td>壳层 <code>Notification</code></td></tr>
+<tr><td>Agent 扩展说明</td><td>详情 Aside「提供的功能」加一行说明</td><td>现有 Aside 列表</td></tr></table>
+
+<h2>⑤ 实施边界、数据接线与验证</h2>
+<h3>数据与接口工作</h3>
+<table><tr><th style="width:28%">需要</th><th>做法</th><th style="width:22%">影响面</th></tr>
+<tr><td>任务列表</td><td>插件后台新增 <code>jobs</code> RPC：返回运行、排队和最近结束的任务（来源、状态、开始时间、错误摘要、可选阶段）；在 <code>status</code> 之上实现，不改文件格式</td><td>示例插件内部</td></tr>
+<tr><td>任务变化推送</td><td>用 <code>backend.subscribe</code> 推送任务变化，替代 750ms 轮询；未订阅时保留轮询兜底</td><td>示例插件内部</td></tr>
+<tr><td>错误分类</td><td>后台把常见失败归为 <code>code</code>（包不存在、网络、认证、缺 package.json、依赖安装失败），界面按 code 选文案，原文进详情</td><td>示例插件内部</td></tr>
+<tr><td>选择本机文件夹</td><td>需要宿主动作 <code>app.run("pick-folder")</code>；没有就先只支持手输路径</td><td>公开 SDK 新增一个动作（需确认）</td></tr>
+<tr><td>跳到本机后台页签</td><td>需要宿主提供「打开本插件详情的某个页签」；没有就横幅只写文字说明路径</td><td>公开 SDK 新增一个动作（需确认）</td></tr>
+<tr><td>sessionId → 对话</td><td>渲染层 <code>piChatSessionManager</code> 增加反查（对话 id、标题、资料库），用于胶囊、通知、导航</td><td>桌面端内部</td></tr>
+<tr><td>按资料库过滤</td><td><code>pi-session:ui-prompts</code> 快照与事件只显示当前资料库的会话</td><td>桌面端内部</td></tr>
+<tr><td>终端配色</td><td><code>piTerminal.ts</code> 从主题 token 生成 xterm theme，主题切换时更新</td><td>桌面端内部</td></tr></table>
+<p>运行时协议（Pi host、IPC 帧格式）不需要改动。公开 SDK 只在上面两项「需确认」处可能新增宿主动作，可以先不做。</p>
+<h3>回归验证</h3>
+<ul>
+<li>类型检查、构建；示例插件现有测试；<code>display.ts</code> 相关测试</li>
+<li><code>verify-pi-extension.mjs</code>：真实安装 npm/Git/本地三类来源；取消等外部进程退出；离页重进看到排队任务；失败不进已安装；移除后新会话不加载、旧会话继续</li>
+<li><code>verify-agent-runtime-desktop.mjs</code>：交互绑定原会话；晚打开完整重绘；收起不发 Esc、取消此交互发 Esc；两个会话同时等待各自回应；切库后不串库；重挂载不重复应用</li>
+<li>选择器按新结构调整，行为断言不减</li>
+<li>三语 locales 同步；使用文档 <code>apps/website/content/docs/</code> 对应篇与架构文档按实际变化更新</li>
+<li>视觉验收（深浅主题、长文本、窄窗口）由你完成</li>
+</ul>
+</div>
+</body>
+</html>

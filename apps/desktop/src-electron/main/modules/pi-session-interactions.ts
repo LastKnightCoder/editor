@@ -1,4 +1,5 @@
-import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import type { PiHostToolDefinition } from "./pi-host-tool";
 import type { PiHostToolSpec, PiSessionInteractionSnapshot } from "@/types/pi-session";
 import type { ToolPermissionMode } from "@/services/tool-permission/mode";
 import { ASK_QUESTION_TOOL_NAME } from "@tau/shared/chat-core";
@@ -22,10 +23,12 @@ export class PiSessionInteractions {
       tools: PiHostToolSpec[];
       getMode: () => ToolPermissionMode;
       permissionScope?: PiPermissionScope;
+      nextRevision?(): number;
       /** 发送快照到创建窗口；窗口已关闭时抛出，由等待方转为拒绝 */
       send: (snapshot: PiSessionInteractionSnapshot) => void;
     }
   ) {
+    this.revision = options.nextRevision?.() ?? 0;
     const onChange = () => this.publish();
     this.permissions = new PiToolPermissions({
       sessionId: options.sessionId,
@@ -48,7 +51,7 @@ export class PiSessionInteractions {
   }
 
   /** 宿主原生工具：只给交互会话提问能力；渲染端清单已有同名工具（外部 MCP）时让位 */
-  public hostTools(): ToolDefinition[] {
+  public hostTools(): PiHostToolDefinition[] {
     if (!this.options.interactive) return [];
     if (this.options.tools.some(tool => tool.name === ASK_QUESTION_TOOL_NAME)) return [];
     return [this.questions.toolDefinition()];
@@ -64,7 +67,7 @@ export class PiSessionInteractions {
   }
 
   private publish(): void {
-    this.revision += 1;
+    this.revision = this.options.nextRevision?.() ?? this.revision + 1;
     this.options.send(this.snapshot());
   }
 }

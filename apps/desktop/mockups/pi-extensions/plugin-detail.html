@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>Pi 扩展 · 插件详情中的 Agent 扩展</title>
+<link rel="stylesheet" href="pi.css" />
+<link rel="stylesheet" href="ui.css" />
+<style>
+.pd { flex: 1; display: grid; grid-template-columns: 1fr 280px; gap: 28px; padding: 26px 34px; overflow: auto; }
+.pd-hd { display: flex; gap: 14px; align-items: center; grid-column: 1 / -1; }
+.pd-hd .lg { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); }
+.pd-hd .lg svg { width: 26px; height: 26px; }
+.pd-hd h1 { margin: 0; font-size: 19px; }
+.pd-hd .sp { flex: 1; }
+.tabs { display: flex; gap: 18px; border-bottom: 1px solid var(--line-1); margin-bottom: 16px; color: var(--ink-2); }
+.tabs span { padding: 6px 0; }
+.tabs span.on { color: var(--ink-1); box-shadow: inset 0 -2px var(--accent); }
+.aside h5 { margin: 0 0 8px; font-size: 12px; color: var(--ink-3); font-weight: 600; }
+.aside .card { background: var(--surface); border-radius: 12px; box-shadow: var(--shadow-card); padding: 12px 14px; margin-bottom: 14px; }
+.ct { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; }
+.ct .ib { background: var(--hover); }
+.ct .t { flex: 1; min-width: 0; }
+.ct .t div:last-child { font-size: 12px; color: var(--ink-3); line-height: 1.5; }
+.ct.hl .ib { background: var(--accent-soft); color: var(--accent-text); }
+.ct a { color: var(--accent-text); font-size: 12px; }
+.readme p { color: var(--ink-2); max-width: 560px; }
+.cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.cmp > div { background: var(--surface); border-radius: 12px; box-shadow: var(--shadow-card); padding: 14px 16px; }
+.cmp h4 { margin: 0 0 8px; }
+</style>
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { mount, ic, anno, rail, titlebar } from "./shared.js";
+
+const SCENES = [["s1", "1 推荐：带说明"], ["s2", "2 现状对照"], ["s3", "3 命名备选"]];
+
+const win = inner => `<div class="win">${titlebar("插件 · Pi 扩展")}${rail("plugin")}<div class="main">${inner}</div></div>`;
+const detail = aside => `<div class="pd"><div class="pd-hd"><span class="lg">${ic("blocks")}</span><div><h1>Pi 扩展</h1><div class="muted">为对话里的 Agent 安装 Pi 扩展包 · 示例插件</div></div><span class="sp"></span><button class="btn">${ic("external-link")}打开</button><span class="sw on"></span></div>
+  <div><div class="tabs"><span class="on">介绍</span><span>设置</span><span>权限</span><span>本机后台</span><span>更新记录</span></div>
+  <div class="readme"><p>从 npm、Git 或本机文件夹安装 Pi 扩展包，并在对话中使用它们带来的扩展、技能、提示词和主题。</p></div></div>
+  <div class="aside">${aside}</div></div>`;
+
+const R = {
+  s1: () => ({
+    html: win(detail(`<h5>提供的功能</h5><div class="card">
+      <div class="ct hl"><span class="ib">${ic("bot")}</span><div class="t"><div>Agent 扩展</div><div>给对话中的 Agent 增加工具与能力。新开的对话生效，Agent 调用工具时仍按你的审批设置询问。</div></div></div>
+      <div class="ct"><span class="ib">${ic("panel-top")}</span><div class="t"><div>页面 · 1</div><div>Pi 扩展管理</div></div></div>
+      <div class="ct"><span class="ib">${ic("square-terminal")}</span><div class="t"><div>命令 · 2</div><div>打开 Pi 扩展、安装 Pi 扩展…</div></div></div>
+      <div class="ct"><span class="ib">${ic("server")}</span><div class="t"><div>本机后台</div><div>用于下载和安装扩展包</div></div></div></div>`))
+      + anno("Agent 扩展：去掉无意义的「· 1」，加一句说明它对用户意味着什么", "left:930px;top:180px")
+      + anno("说明只讲影响：新对话生效 + 沿用工具审批；不出现 provider/toolSet 等内部词", "left:900px;top:300px"),
+    note: `<h3>贡献类型「Agent 扩展」</h3><ul><li>名称保留「Agent 扩展」（与「Pi 扩展」区分：前者是 Tau 插件能力类型，后者是 Pi 包）</li><li>层级：与页面、命令同列；排在第一位，因为它是该插件的主要作用</li><li>每类贡献加一行说明，说明文案走 locales 三语</li><li>计数大于 1 才显示数字</li></ul>`,
+  }),
+  s2: () => ({
+    html: win(`<div style="flex:1;padding:30px 40px"><div class="cmp">
+      <div><h4>现状</h4><div class="ct"><span class="ib">${ic("bot")}</span><div class="t"><div>Agent 扩展 · 1</div></div></div><div class="ct"><span class="ib">${ic("panel-top")}</span><div class="t"><div>页面 · 1</div></div></div><div class="ct"><span class="ib">${ic("settings")}</span><div class="t"><div>设置 · 1</div></div></div><div class="ct"><span class="ib">${ic("square-terminal")}</span><div class="t"><div>命令 · 1</div></div></div><p class="muted" style="font-size:12px">只有名称和数量，用户无法判断启用它会改变什么。</p></div>
+      <div><h4>推荐</h4><div class="ct hl"><span class="ib">${ic("bot")}</span><div class="t"><div>Agent 扩展</div><div>给对话中的 Agent 增加工具与能力。新开的对话生效，调用工具时仍按你的审批设置询问。</div></div></div><div class="ct"><span class="ib">${ic("panel-top")}</span><div class="t"><div>页面</div><div>Pi 扩展管理</div></div></div><div class="ct"><span class="ib">${ic("square-terminal")}</span><div class="t"><div>命令 · 2</div><div>打开 Pi 扩展、安装 Pi 扩展…</div></div></div></div>
+    </div></div>`),
+    note: `<h3>对照</h3><p>设置分区只剩一行跳转后，「设置 · 1」仍会出现；它由宿主统一显示，不单独处理。</p>`,
+  }),
+  s3: () => ({
+    html: win(`<div style="flex:1;padding:30px 40px"><div class="cmp">
+      <div><h4>A「Agent 扩展」（推荐）</h4><p class="muted">与 SDK 字段 agentExtensions 一致，和插件中心其他类型（AI 服务、MCP 服务）命名方式相同。</p></div>
+      <div><h4>B「Agent 能力」</h4><p class="muted">更口语，但与「技能」易混，且和 Pi 包里的 skills 概念重叠。</p></div>
+      <div><h4>C「对话工具」</h4><p class="muted">直白，但扩展不只提供工具（还有提示词、主题），名称会窄化。</p></div>
+    </div></div>`),
+    note: `<h3>命名备选</h3><p>推荐 A，只补说明不改名。</p>`,
+  }),
+};
+
+mount({ file: "plugin-detail.html", title: "Pi 扩展", scenes: SCENES, render: k => R[k]() });
+</script>
+</body>
+</html>

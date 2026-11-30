@@ -19,6 +19,7 @@ import {
   createFauxModelRuntime,
   createHostResourceLoader,
   steerHostSession,
+  userInputIdOf,
 } from "../pi-session-host-core";
 
 // jsdom 环境的 AbortSignal 缺 any()（见 pi-session-host-core.test.ts）
@@ -107,6 +108,108 @@ const setupSession = async (options?: {
 };
 
 describe("运行中插话（pi 原生 steer）", () => {
+  it.each(["host", "extension"] as const)(
+    "输入钩子等待期间由 %s 停止，迟到输入不能重新启动",
+    async origin => {
+      const entered = deferred<void>();
+      const release = deferred<void>();
+      const { session, faux, events } = await setupSession({
+        extensionFactories: [
+          pi => {
+            pi.on("input", async (event, context) => {
+              if (event.text !== "迟到的原输入") return;
+              entered.resolve();
+              if (origin === "extension") context.abort();
+              await release.promise;
+            });
+          },
+        ],
+      });
+      faux.setResponses([
+        fauxAssistantMessage([fauxText("新输入已处理")]),
+        fauxAssistantMessage([fauxText("旧输入不应运行")]),
+      ]);
+      const pending = session.prompt("迟到的原输入", { inputId: "old-input" }).then(
+        () => "started",
+        () => "canceled"
+      );
+      try {
+        await entered.promise;
+        if (origin === "host") await session.abort();
+        expect(await pending).toBe("canceled");
+        await session.prompt("后续输入", { inputId: "new-input" });
+        release.resolve();
+        expect(
+          events
+            .filter(event => event.type === "message_start" && event.message.role === "user")
+            .map(event =>
+              event.type === "message_start" ? userInputIdOf(event.message) : undefined
+            )
+        ).toEqual(["new-input"]);
+      } finally {
+        release.resolve();
+        await pending;
+      }
+    }
+  );
+
+  it("同文跟进和插话经输入转换后仍按消息身份出队，互不认领", async () => {
+    const gates = [deferred<void>(), deferred<void>()];
+    const entered = [deferred<void>(), deferred<void>()];
+    let calls = 0;
+    const blocker = blockingTool(gates[0].promise);
+    blocker.execute = async () => {
+      const index = calls++;
+      entered[index].resolve();
+      await gates[index].promise;
+      return { content: [{ type: "text", text: "放行" }], details: undefined };
+    };
+    const { session, faux, events } = await setupSession({
+      customTools: [blocker],
+      extensionFactories: [
+        pi => {
+          pi.on("input", event =>
+            event.text === "相同输入"
+              ? { action: "transform", text: "转换后的相同输入" }
+              : undefined
+          );
+        },
+      ],
+    });
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("blocker", {})], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxToolCall("blocker", {})], { stopReason: "toolUse" }),
+      fauxAssistantMessage([fauxText("插话已处理")]),
+      fauxAssistantMessage([fauxText("跟进已处理")]),
+    ]);
+    const run = session.prompt("开始", { inputId: "initial" });
+    try {
+      await entered[0].promise;
+      await session.prompt("相同输入", { inputId: "follow", streamingBehavior: "followUp" });
+      await session.prompt("相同输入", { inputId: "steer", streamingBehavior: "steer" });
+      gates[0].resolve();
+      await entered[1].promise;
+      expect(session.getQueuedInputs()).toEqual({
+        steering: [],
+        followUp: [{ inputId: "follow", text: "转换后的相同输入" }],
+      });
+      gates[1].resolve();
+      await run;
+      const users = events.filter(
+        event => event.type === "message_start" && event.message.role === "user"
+      );
+      expect(
+        users.map(event =>
+          event.type === "message_start" ? userInputIdOf(event.message) : undefined
+        )
+      ).toEqual(["initial", "steer", "follow"]);
+      expect(session.getQueuedInputs()).toEqual({ steering: [], followUp: [] });
+    } finally {
+      for (const gate of gates) gate.resolve();
+      await run;
+    }
+  });
+
   it("工具执行中插话：在下一次请求模型前送达，仍属同一轮（只有一次 agent_settled）", async () => {
     const gate = deferred<void>();
     const { session, faux, events } = await setupSession({

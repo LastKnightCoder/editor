@@ -1,6 +1,9 @@
 /** 宿主固定启动器：新进程创建时即加入 Job，宿主或启动器退出时整组结束。 */
 export const WINDOWS_JOB_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $toolConfig = $(if ($env:TAU_PLUGIN_TOOL_CONFIG) { $env:TAU_PLUGIN_TOOL_CONFIG } else { [Console]::In.ReadToEnd() }) | ConvertFrom-Json
 Remove-Item Env:TAU_PLUGIN_TOOL_CONFIG -ErrorAction SilentlyContinue
 Add-Type -TypeDefinition @'
@@ -8,6 +11,8 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 using System.ComponentModel;
+using System.Collections;
+using System.Collections.Generic;
 public static class TauPluginJob {
   [StructLayout(LayoutKind.Sequential)] struct BasicLimits {
     public long ProcessTime, JobTime;
@@ -52,8 +57,9 @@ public static class TauPluginJob {
     }
     return result.Append('\\', slashes * 2).Append('"').ToString();
   }
-  public static int Run(string executable, string[] args, string cwd, uint parentId) {
+  public static int Run(string executable, string[] args, string cwd, uint parentId, IDictionary overrides) {
     IntPtr job = IntPtr.Zero, parent = IntPtr.Zero, list = IntPtr.Zero, jobValue = IntPtr.Zero;
+    IntPtr environment = IntPtr.Zero;
     ProcessInfo process = new ProcessInfo(); bool initialized = false;
     try {
       job = CreateJobObject(IntPtr.Zero, null); Check(job != IntPtr.Zero);
@@ -72,7 +78,14 @@ public static class TauPluginJob {
       foreach (var handle in new [] { startup.Info.Stdin, startup.Info.Stdout, startup.Info.Stderr }) Check(SetHandleInformation(handle, 1, 1));
       var command = new StringBuilder(Quote(executable));
       foreach (var arg in args) command.Append(' ').Append(Quote(arg));
-      Check(CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, true, 0x08080000, IntPtr.Zero, cwd, ref startup, out process));
+      // PowerShell removes empty environment values; preserve the caller's complete native block.
+      var values = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+      foreach (DictionaryEntry pair in Environment.GetEnvironmentVariables()) values[(string)pair.Key] = (string)pair.Value;
+      foreach (DictionaryEntry pair in overrides) values[(string)pair.Key] = (string)pair.Value;
+      var block = new StringBuilder();
+      foreach (var pair in values) block.Append(pair.Key).Append('=').Append(pair.Value).Append('\0');
+      environment = Marshal.StringToHGlobalUni(block.Append('\0').ToString());
+      Check(CreateProcess(executable, command, IntPtr.Zero, IntPtr.Zero, true, 0x08080400, environment, cwd, ref startup, out process));
       uint finished = WaitForMultipleObjects(2, new [] { process.Process, parent }, false, 0xffffffff);
       if (finished != 0) return 1;
       uint code; Check(GetExitCodeProcess(process.Process, out code)); return unchecked((int)code);
@@ -84,13 +97,16 @@ public static class TauPluginJob {
       if (initialized) DeleteProcThreadAttributeList(list);
       if (list != IntPtr.Zero) Marshal.FreeHGlobal(list);
       if (jobValue != IntPtr.Zero) Marshal.FreeHGlobal(jobValue);
+      if (environment != IntPtr.Zero) Marshal.FreeHGlobal(environment);
     }
   }
 }
 '@
 if ($toolConfig.env) { foreach ($property in $toolConfig.env.PSObject.Properties) { [Environment]::SetEnvironmentVariable($property.Name, [string]$property.Value, 'Process') } }
-$toolExecutable = @(Get-Command -Name $toolConfig.command -CommandType Application -ErrorAction Stop)
+$toolEnvironment = @{}
+if ($toolConfig.env) { foreach ($property in $toolConfig.env.PSObject.Properties) { $toolEnvironment[$property.Name] = [string]$property.Value } }
+$toolExecutable = @(Get-Command -Name $toolConfig.command -CommandType Application -ErrorAction Stop | Select-Object -First 1)
 if ($toolExecutable.Count -ne 1 -or [IO.Path]::GetExtension($toolExecutable[0].Source) -ine '.exe') { throw '外部工具必须解析到唯一的 EXE 文件' }
 $toolArguments = [string[]]@($toolConfig.args)
-exit [TauPluginJob]::Run($toolExecutable[0].Source, $toolArguments, $toolConfig.cwd, [uint32]$toolConfig.parentId)
+exit [TauPluginJob]::Run($toolExecutable[0].Source, $toolArguments, $toolConfig.cwd, [uint32]$toolConfig.parentId, $toolEnvironment)
 `;

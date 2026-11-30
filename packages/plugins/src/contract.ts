@@ -5,6 +5,7 @@ import type { PluginPages } from "./pages";
 import type { PluginEnvironment } from "./environment";
 import type { PluginNavigation } from "./navigation";
 import type { PluginAI, PluginAIFeature } from "./ai";
+import type { PluginAgentExtensions } from "./agent";
 import type { WhiteboardExtension } from "./whiteboard";
 import type { PluginServices } from "./services";
 import type { PluginEditorExtension } from "./editor";
@@ -109,6 +110,7 @@ export interface PluginContext {
   readonly fetch: typeof globalThis.fetch;
   readonly services: PluginServices;
   readonly ai: PluginAI;
+  readonly agentExtensions: PluginAgentExtensions;
   readonly mcp: PluginMCP;
   readonly chat: PluginChat;
   /** 业务数据权限的查询与申请；数据接口首次调用时也会自动申请 */

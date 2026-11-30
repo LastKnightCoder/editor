@@ -8,29 +8,15 @@ import electron from "vite-plugin-electron/simple";
 import fs from "fs-extra";
 import { createThemeBootstrapScript } from "@tau/themes";
 import { createPerfBuild, perfSymbolsPlugin } from "./scripts/perf-symbols-build.mjs";
+import { agentRuntimeWorkerPlugin } from "./scripts/build-agent-runtime-worker.mjs";
+import {
+  runtimeDependencyExternals,
+  mainRendererExternals,
+} from "./scripts/runtime-dependency-externals.mjs";
 
 import * as path from "path";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-const runtimeDependencyExternals = [
-  "7zip-min",
-  "node-llama-cpp",
-  "@firecrawl/anydoc",
-  "turndown",
-  "@node-rs/jieba",
-  "@node-rs/jieba/dict",
-  "@silvia-odwyer/photon-node",
-  "@tailwindcss/oxide",
-  "@vscode/ripgrep",
-  "better-sqlite3",
-  "electron-updater",
-  "font-list",
-  "sharp",
-  "sqlite-vec",
-  "tailwindcss",
-  "ws",
-];
 
 /** 产物级哨兵：主进程侧 chunk 禁含渲染侧动画库特征，防止依赖泄漏再次静默发生 */
 const rendererLibGuard = (distDir: string) => ({
@@ -42,7 +28,7 @@ const rendererLibGuard = (distDir: string) => ({
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) scan(full);
-        else if (entry.name.endsWith(".js")) {
+        else if (/\.[cm]?js$/.test(entry.name)) {
           const code = fs.readFileSync(full, "utf8");
           for (const [pattern, label] of features)
             if (pattern.test(code)) offenders.push(`${path.relative(distDir, full)} 含 ${label}`);
@@ -140,21 +126,22 @@ export default defineConfig(({ mode, command }) => {
               minify: true,
               outDir: "dist-electron/main",
               rolldownOptions: {
+                // 跨入口常量内联会丢失 Pi 工具共享符号；保留模块绑定。
+                optimization: { inlineConst: false },
                 external: [
                   ...runtimeDependencyExternals,
                   // Exclude large renderer-only packages to prevent memory overflow
-                  "mathjax-full",
-                  "highlight.js",
-                  "juice",
-                  "mermaid",
-                  "katex",
-                  "cheerio",
+                  ...mainRendererExternals,
                 ],
                 // @tau/ui 桶 re-export 的动画组件会在解析期触碰 framer-motion 的
                 // "use client" 指令（产物经 tree-shaking 已不含渲染库），静音解析期
                 // 告警；真正的泄漏由 rendererLibGuard 在产物级把关
                 checks: { moduleLevelDirective: false },
                 plugins: [
+                  agentRuntimeWorkerPlugin(build, __dirname, {
+                    define: perfDefine,
+                    sourcemap: perfBuild ? "hidden" : false,
+                  }),
                   ...(perfBuild ? [perfSymbolsPlugin(perfBuild, "main")] : []),
                   rendererLibGuard("dist-electron/main"),
                   {

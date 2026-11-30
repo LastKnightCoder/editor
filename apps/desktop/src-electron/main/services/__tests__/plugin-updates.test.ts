@@ -9,9 +9,54 @@ import { PluginUpdates } from "../plugin-updates";
 import type { LocalPluginSource } from "@/types/plugin-local";
 import { discoverPlugins } from "../plugin-discovery";
 import { readTemplatePackage } from "../template-package";
+import { VERSION } from "@earendil-works/pi-coding-agent";
 
 const roots: string[] = [];
 const id = "test.update";
+it("Pi 不匹配的 Agent 更新在替换前拒绝，保留已安装版本和资源", async () => {
+  const s = await setup();
+  const updates = new PluginUpdates(s.directory, "0.68.1");
+  const create = async (version: string, pi: string) => {
+    const files = {
+      "main.js": "module.exports.default = {};",
+      "runtime.mjs": "throw new Error('不应执行');",
+    };
+    const manifest = {
+      id,
+      name: "Pi 兼容",
+      version,
+      formatVersion: 4,
+      apiVersion: 1,
+      kind: "plugin",
+      platform: "portable",
+      profile: "agent-v1",
+      format: "cjs",
+      main: "main.js",
+      targets: { desktop: { minAppVersion: "0.68.1" } },
+      agent: { apiVersion: 1, runtime: "node", modules: ["runtime.mjs"], engines: { pi } },
+      integrity: Object.fromEntries(
+        Object.entries(files).map(([name, text]) => [
+          name,
+          createHash("sha256").update(text).digest("hex"),
+        ])
+      ),
+    };
+    const archive = new AdmZip();
+    for (const [name, text] of Object.entries({
+      ...files,
+      "manifest.json": JSON.stringify(manifest),
+    }))
+      archive.addFile(`${id}/${name}`, Buffer.from(text));
+    const file = path.join(s.root, version + ".zip");
+    await writeFile(file, archive.toBuffer());
+    return file;
+  };
+  await updates.stageZip(await create("1.0.0", VERSION));
+  await updates.apply(id, async () => true);
+  await expect(updates.stageZip(await create("1.1.0", "999.0.0"))).rejects.toThrow("999.0.0");
+  expect(await s.version()).toBe("1.0.0");
+  expect(await readFile(path.join(s.directory, id, "runtime.mjs"), "utf8")).toContain("不应执行");
+});
 it("纯静态模板沿用安装、更新与恢复事务，扫描不登记代码入口", async () => {
   const s = await setup();
   const packageZip = (version: string, bad = false) => {

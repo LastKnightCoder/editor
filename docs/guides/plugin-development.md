@@ -54,6 +54,30 @@
 
 ## 命令与执行记录
 
+### Agent 与 Pi 扩展排障
+
+1. 从反馈的「普通日志」取得对应时间段，或读取本机 `~/.editor/logs/session-*.log`。渲染端、Agent 容器与插件后台的输出均接入这份日志；容器输出带宿主 runtimeId，后台输出带 pluginId、revision 和 PID。
+2. 安装问题搜索 `[pi-extension]`，按 operationId 对照 install.queued、install.started、install.worker.exit 与 install.snapshot.published。取消应出现 install.cancel.complete；install.skipped 表示还未执行就被取消，install.snapshot.unpublished 表示没有发布可用副本。状态轮询不逐条记录。
+3. 准备或加载问题搜索 `[agent-extension]`。按 callId 对照提供方调用，按 owner/requestId 对照 package.prepare；再用 pluginId、revision 和 extensionId 关联模块装配。module.configure.failed 带 contracts/import/configure 阶段；module.configure.skipped 带实际 Pi 和要求范围。
+4. 会话问题搜索 `[agent-runtime]`，用 runtimeId/generation 关联容器，sessionId/epoch 关联逻辑会话。检查 process.ready/connected、session.bind、session.assemble 和 native.session.ready；输入只记录接收、结算及定向取消，用 requestId/inputId/runId 关联，不记录正文或附件。
+5. 退出问题对照 modules.dispose、module.resource.dispose 与 process.exit、session.resources.released。只有清理开始而无结束时，按最后一个阶段和 PID 定位；process.terminate.unconfirmed 或 exitConfirmed=false 表示不能认定进程与写租约已释放。
+
+阶段日志只记录身份、数量、耗时和错误类别，不序列化配置、提示词、资源内容或异常正文。流式 token、终端帧和状态查询不逐条记录。日志沿用桌面现有保留及轮转策略。
+
+### 验证命令
+
+#### 公开 Pi 扩展与真实模型
+
+本机先配置可用的 `deepseek-flash`，构建适配器 `pnpm --filter @tau/pi-extension-plugin build`。在 `apps/desktop` 运行 `node scripts/verify-pi-ecosystem-expanded.mjs`，通过真实适配器后台安装脚本内固定版本的公开 npm 包，在 Electron 容器中验证模型工具调用、原生键盘交互、持久化、并发隔离和 MCP 取消。
+
+查看 `apps/desktop/output/pi-ecosystem-expanded/latest.json`：逐包 installed、loaded、functional 和逐场景 status 必须分别核对，allSessionsExited 应为 true。每次运行独立保存报告、会话 JSONL、终端数据和运行日志。MCP 使用本地 stdio 协议夹具，不能据此宣称远端服务或 OAuth 已验收；本入口也不替代完整桌面入口验收。
+
+复验可传 `--reuse=<此前 report.json>` 复用已安装快照，仍重新启动容器和执行场景；`--only=<场景名,场景名>` 只执行指定场景，结果只代表该子集。模型配置仅从本机读取，密钥不输出；临时 auth/models 文件在确认进程退出后清除。运行将使用真实模型额度，升级 Pi 或扩展版本后按实际变更重新验证。
+
+验证 billion-context 时传 `--billion-context`，结果写入 `output/pi-billion-context/`，包含压缩、原文恢复、共用存储并发和重开检查。自动提示场景会使用显式的小窗口测试配置，其余场景使用包默认压缩设置。需要隔离宿主因素时，运行 `node scripts/verify-billion-context-native.mjs --source=<该轮 report.json>`，用当前安装的 Pi SDK 直接恢复共享隔离场景的第二个会话并保存对照日志；该对照仍使用项目安装的 Pi 补丁，不能声称是未打补丁的官方发行版。
+
+#### 其他检查
+
 以下是仓库已有命令或调用方式，执行时按变更范围选择，记录实际退出码与范围：
 
 ```sh

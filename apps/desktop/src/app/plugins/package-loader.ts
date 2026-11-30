@@ -78,6 +78,7 @@ export function registerPluginPackage(
         },
       };
     },
-    bindPackageWindows(artifact)
+    bindPackageWindows(artifact),
+    manifest
   );
 }

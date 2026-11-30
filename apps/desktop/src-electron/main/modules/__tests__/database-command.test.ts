@@ -10,7 +10,6 @@ vi.mock("../../services/content-execution", () => ({
     ) => {
       if (request.operation === "prepare-content" && "markdown" in request.input)
         request = { ...request, input: { nodes: await conversion.parse(request.input.markdown) } };
-      await import("@/app/plugins/content-runtime");
       return (
         globalThis as unknown as { tauContentExecute(input: unknown): Promise<unknown> }
       ).tauContentExecute({ hash: "unit-fixtures", artifacts: [], request });
@@ -25,6 +24,8 @@ import PluginDataTable from "../tables/plugin-data";
 import ContentTable from "../tables/content";
 import { executeDatabaseCommand } from "../database-command";
 import { must } from "../../test-support";
+import "@/app/plugins/content-runtime";
+import "@/services/editorKit";
 
 let db: Database.Database;
 const scope = { databaseName: ":memory:", pluginId: "test.backend" };

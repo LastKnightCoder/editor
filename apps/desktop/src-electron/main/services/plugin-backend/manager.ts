@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { BackendStatus } from "@tau/plugins/backend";
+import type { BackendStatus, BackendProcessOptions } from "@tau/plugins/backend";
 import type { PluginManifest } from "@tau/plugins/package";
 import {
   assertBackendName,
   backendJson,
   BACKEND_LIMITS,
+  parseBackendProcessOptions,
   type BackendReply,
 } from "@tau/plugins/backend-protocol";
 import type { JsonValue } from "@tau/plugins";
@@ -36,6 +37,9 @@ interface Call {
   timer: ReturnType<typeof setTimeout>;
 }
 interface Instance {
+  terminationRequested?: boolean;
+  finalizing?: Promise<void>;
+  toolWork: Set<Promise<void>>;
   eventWindow: { startedAt: number; count: number };
   tools: Map<string, AbortController>;
   descriptor: BackendDescriptor;
@@ -73,7 +77,8 @@ export class PluginBackendManager {
         descriptor: BackendDescriptor,
         toolId: string,
         args: string[],
-        signal: AbortSignal
+        signal: AbortSignal,
+        options?: BackendProcessOptions
       ): Promise<import("@tau/plugins/backend").BackendProcessResult>;
       changed?(): void;
       failed?(descriptor: BackendDescriptor): void;
@@ -117,7 +122,12 @@ export class PluginBackendManager {
   }
   forceDispose() {
     this.closed = true;
-    for (const instance of this.instances.values()) if (instance.child) this.finishStop(instance);
+    for (const instance of this.instances.values())
+      if (instance.child) {
+        instance.status.state = "draining";
+        this.rejectCalls(instance, new Error("后台正在停止"));
+        this.finishStop(instance);
+      }
     this.listeners.clear();
   }
   subscribe(listener: (key: string, event: string, value: JsonValue) => void) {
@@ -174,7 +184,7 @@ export class PluginBackendManager {
       ["starting", "running"].includes(previous.status.state)
     )
       return previous.ready;
-    if (previous?.child) {
+    if (previous && (previous.child || previous.finalizing)) {
       const stopping = this.stop(descriptor.key);
       revision = this.revisions.get(descriptor.key) ?? 0;
       await stopping;
@@ -206,6 +216,7 @@ export class PluginBackendManager {
       status: { state: "starting", generation },
       calls: new Map(),
       tools: new Map(),
+      toolWork: new Set(),
       queue: [],
       timers: new Set(),
       lastPong: Date.now(),
@@ -216,6 +227,13 @@ export class PluginBackendManager {
       const child = this.options.spawn(descriptor);
       instance.child = child;
       instance.status.pid = child.pid;
+      console.info("[plugin-backend] process.start", {
+        pluginId: descriptor.manifest.id,
+        workspaceId: descriptor.workspaceId,
+        generation,
+        revision: descriptor.digest,
+        pid: child.pid,
+      });
       child.on("message", value => {
         if (!this.current(instance) || !instance.child) return;
         try {
@@ -226,7 +244,18 @@ export class PluginBackendManager {
       });
       child.on("exit", code => {
         if (!this.current(instance)) return;
+        console.info("[plugin-backend] process.exit", {
+          pluginId: descriptor.manifest.id,
+          workspaceId: descriptor.workspaceId,
+          generation,
+          pid: instance.status.pid,
+          code,
+          state: instance.status.state,
+          pendingCalls: instance.calls.size,
+        });
+        instance.child = undefined;
         if (instance.status.state === "draining") this.finishStop(instance);
+        else if (instance.status.state === "failed") this.completeFailure(instance);
         else this.fail(instance, new Error(`后台进程已退出（${code}）`));
       });
       child.on("error", error => {
@@ -351,7 +380,7 @@ export class PluginBackendManager {
         throw new Error("外部工具请求过多或标识无效");
       const controller = new AbortController();
       instance.tools.set(reply.id, controller);
-      void Promise.resolve()
+      const work = Promise.resolve()
         .then(async () => {
           if (!this.options.runTool) throw new Error("宿主不支持外部工具");
           if (!(await this.options.authorized(instance.descriptor)))
@@ -361,7 +390,8 @@ export class PluginBackendManager {
             instance.descriptor,
             reply.toolId,
             reply.args,
-            controller.signal
+            controller.signal,
+            parseBackendProcessOptions(reply)
           );
         })
         .then(value => {
@@ -382,12 +412,24 @@ export class PluginBackendManager {
               message: error instanceof Error ? error.message.slice(0, 1000) : "外部工具失败",
             });
         })
-        .finally(() => instance.tools.delete(reply.id));
+        .finally(() => {
+          instance.tools.delete(reply.id);
+          instance.toolWork.delete(work);
+        });
+      instance.toolWork.add(work);
+      void work.catch(error => this.fail(instance, new Error("外部工具响应发送失败"), error));
       return;
     }
     if (reply.type === "ready" && instance.status.state === "starting") {
       const diagnostics = this.diagnostics.get(instance.descriptor.key);
       if (diagnostics) diagnostics.startupMs = Date.now() - diagnostics.startedAt;
+      console.info("[plugin-backend] process.ready", {
+        pluginId: instance.descriptor.manifest.id,
+        workspaceId: instance.descriptor.workspaceId,
+        generation: instance.generation,
+        pid: instance.child?.pid ?? instance.status.pid,
+        startupMs: diagnostics?.startupMs,
+      });
       instance.status.state = "running";
       instance.resolveReady();
       this.supervise(instance);
@@ -493,32 +535,63 @@ export class PluginBackendManager {
     );
     this.rejectCalls(instance, error);
     const child = instance.child;
-    instance.child = undefined;
     instance.status = { state: "failed", generation: instance.generation, error: error.message };
     const failures = (this.failures.get(instance.descriptor.key) ?? []).filter(
       time => Date.now() - time < 300_000
     );
     failures.push(Date.now());
     this.failures.set(instance.descriptor.key, failures);
-    if (child) (this.options.terminate ?? (child => child.kill()))(child);
-    instance.resolveStop?.();
+    if (child) this.terminate(instance);
+    else this.completeFailure(instance);
     this.changed();
-    if (!this.closed && failures.length < 3) this.options.failed?.(instance.descriptor);
+  }
+  private completeFailure(instance: Instance) {
+    instance.finalizing ??= Promise.allSettled([...instance.toolWork]).then(() => {
+      instance.resolveStop?.();
+      if (!this.closed && (this.failures.get(instance.descriptor.key)?.length ?? 0) < 3)
+        this.options.failed?.(instance.descriptor);
+    });
+  }
+  private terminate(instance: Instance) {
+    if (!instance.child || instance.terminationRequested) return;
+    instance.terminationRequested = true;
+    console.info("[plugin-backend] process.terminate.requested", {
+      pluginId: instance.descriptor.manifest.id,
+      generation: instance.generation,
+      pid: instance.status.pid,
+      pendingTools: instance.toolWork.size,
+    });
+    (this.options.terminate ?? (child => child.kill()))(instance.child);
   }
   private finishStop(instance: Instance) {
-    const child = instance.child;
-    instance.child = undefined;
+    if (instance.child) {
+      this.terminate(instance);
+      return;
+    }
     this.rejectCalls(instance, new Error("后台已停止"));
-    instance.status = { state: "stopped", generation: instance.generation };
-    if (child) (this.options.terminate ?? (child => child.kill()))(child);
-    instance.resolveStop?.();
-    this.changed();
+    instance.finalizing ??= Promise.allSettled([...instance.toolWork]).then(() => {
+      console.info("[plugin-backend] process.stop.complete", {
+        pluginId: instance.descriptor.manifest.id,
+        generation: instance.generation,
+      });
+      instance.status = { state: "stopped", generation: instance.generation };
+      instance.resolveStop?.();
+      this.changed();
+    });
   }
   stop(key: string): Promise<void> {
     this.revisions.set(key, (this.revisions.get(key) ?? 0) + 1);
     const instance = this.instances.get(key);
-    if (!instance?.child) return Promise.resolve();
+    if (!instance) return Promise.resolve();
     if (instance.stop) return instance.stop;
+    if (!instance.child) return instance.finalizing ?? Promise.resolve();
+    console.info("[plugin-backend] process.stop.start", {
+      pluginId: instance.descriptor.manifest.id,
+      generation: instance.generation,
+      pid: instance.status.pid,
+      pendingCalls: instance.calls.size,
+      queuedCalls: instance.queue.length,
+    });
     instance.status.state = "draining";
     this.rejectCalls(instance, new Error("后台正在停止"));
     instance.stop = new Promise(resolve => {

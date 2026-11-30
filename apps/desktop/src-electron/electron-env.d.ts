@@ -16,9 +16,9 @@ declare namespace NodeJS {
      * │ └── index.html    > 渲染进程
      * ```
      */
-    APP_ROOT: string;
+    APP_ROOT?: string;
     /** /dist/ 或 /public/ */
-    VITE_PUBLIC: string;
+    VITE_PUBLIC?: string;
   }
 }
 

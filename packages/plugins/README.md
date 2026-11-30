@@ -2,7 +2,7 @@
 
 跨端公共 API、作者职责与校验规则见 [跨端契约](/plugins/tau-plugin-template/docs/portability.md)，逐项宿主支持和作者适配范围见 [API 支持矩阵](/plugins/tau-plugin-template/docs/portability.md#各平台可用的接口)。
 
-生产边界：官方应用插件新发行统一使用格式 3，按目标平台、最低客户端版本与实际宿主实现选版；桌面、Android、iOS 通过固定插件中心安装。作者只使用现有插件 API 与平台声明，构建器自动生成白板装配信息；内部宿主入口不随作者 tarball 发布。当前边界见[跨端宿主架构](/docs/architecture/plugin-portability.md)。
+生产边界：构建器生成格式 4，宿主按目标平台、最低客户端版本与实际运行 profile 选版；桌面、Android、iOS 通过固定插件中心安装。作者只使用公开插件 API 与平台声明，构建器自动生成白板装配信息；内部宿主入口不随作者 tarball 发布。当前边界见[跨端宿主架构](/docs/architecture/plugin-portability.md)。
 
 同步插件从SDK0.10.0起通过渲染端context.sync.register注册，使用context.fetch访问宿主网络；不支持manifest.sync或Node后台执行，CLI不再提供同步。SDK0.11.0同时提供context.mcp，支持同一插件注册同步与多个MCP。内容codec的历史Node执行路径另记TODO，本轮不改其行为。同步插件的渲染进程边界见[跨端宿主架构](/docs/architecture/plugin-portability.md)与[桌面插件运行时](/docs/architecture/desktop/plugins.md)。
 
@@ -23,6 +23,30 @@
 - `@tau/plugins/node`：Node 私有文件存储适配器，由宿主选择目录；不进入插件公开上下文。
 
 后两项是当前内部宿主开发入口，不属于作者 SDK 契约；外部发布前收回或移至宿主包。不会通过根入口暴露宿主类或 Node 能力。统一入口只承诺受支持的公开能力，不是内部包导出的全集。
+
+### Agent 运行模块
+
+普通插件在 activate 中先通过 `await context.agentExtensions.runtime("agent/runtime.mjs", { signal })` 取得自己包内模块的不可变版本引用，再调用 `context.agentExtensions.register({ id, list, prepare })`。引用绑定登记时的完整 manifest/integrity 快照，不是可覆盖的安装目录路径；准备可以取消，完成后归本次插件激活实例持有。提供方在整个激活成功后发布，停用或激活失败时注销并取消在途准备；重新启用产生新 generation。list 返回当前资料库为新会话启用的已准备扩展快照，prepare 显式准备指定候选，不隐式启动运行模块或覆盖现有会话。下载、可选包目录与启用配置由提供方管理。
+
+桌面会话创建在入口捕获资料库及其提供方代次，按 list 装配扩展；需要指定快照的内部调用方可显式传 extensions。主进程在首次异步操作前取得模块版本租约，将逻辑引用与缓存中的物理入口分别交给容器。插件更新、停用或卸载不会替换已运行实例的代码；父会话创建托管子 Agent 时继承这份快照，并分别持有到真实进程退出。准备失败或原版本已释放会明确报错，不猜测最新版本。
+
+携带 Agent 代码的格式 4 包使用 `profile: "agent-v1"`，通过 `agent: { apiVersion: 1, runtime: "node", modules: ["agent/runtime.mjs"], assets: ["agent/options.json"] }` 声明模块与依赖文件，并为每个文件提供 integrity。modules 是独立 JavaScript 入口，assets 可包含其 JSON、WASM、相对导入等依赖。运行要求由 profile 协商，旧宿主明确拒绝不认识的 profile；这些文件不伪装成 Web 入口或 Skill Markdown。
+
+`@tau/plugins/agent` 定义提供方、准备后的扩展包和 `defineAgentRuntimeModule`；`agent-protocol` / `agent-peer` 提供双向领域协议。运行模块在原生会话进程执行，函数和引擎对象通过同进程绑定取得，不跨 IPC 序列化。
+
+`@tau/plugins/agent-submissions` 的 `agentSessionControl` 暴露会话上下文、提交、状态观察、定向取消和通用 operate。接收回执与原生执行完成分开；输入、请求、物理代次和逻辑代次贯穿真实 Pi 预检、命令、队列与完成事件。作者用法与取消语义见[提交与取消](/plugins/tau-plugin-template/docs/agents.md#提交与取消)。
+
+`context.native` 与 `context.services` 使用 `AgentLocalContracts`：`describe()` 返回实际可用版本，`use({ id, major, minMinor, is })` 选择同一 major 下满足最低 minor 的最新对象，并执行调用方的类型校验。`agent-contracts` 是宿主注册表入口；注销仅移除后续发现，不销毁已经取得的对象。资源释放归运行模块的 `context.register()` 与 `context.signal` 管理。
+
+Pi 引擎契约从公开 SDK 的 `@tau/plugins/agent-pi` 取得 `piNative`，返回当前容器真实 SDK。作者安装匹配的 `@earendil-works/pi-coding-agent` 类型依赖；绑定代码只引用其类型，不再打包第二份引擎。运行模块在 configure 阶段通过 `contributeResources` 贡献扩展路径、原生工厂、skills、prompts、themes 与上下文文件，也可通过 `configureResources` 使用完整原生资源加载选项。`onSessionReady` 得到真实 session/runtime；运行中的动态动作继续使用 Pi 原生 API。模块作用域的 session 属性在访问时给出当前原生绑定，异步操作应捕获本次身份。
+
+`@tau/plugins/agent-services` 的 `agentRpc` 提供实际宿主领域协议的请求/事件入口，调用时绑定当前会话；载荷和错误仍按对应 domain/method 的版本协商。它不等同于未注册的业务领域服务，未知方法显式失败。
+
+`agentHostServices` 提供宿主服务发现与调用：先用 `forSession(context.session)` 捕获完整会话身份，再调用 `describe()` 或 `request({ domain, method, payloadVersion, payload }, { signal, onProgress })`。旧身份不会跟随后续选中的资料库；过期调用在分派业务前失败。宿主注销方法不替换已分派执行器。当前桌面端提供 `tau.compiler` 的 `tailwind.compile` / `ffmpeg.run`、`tau.videoExtractor` 的 `probe` / `getCaptions` 与 `tau.git` 的 `publishSnapshot` / `selectCacheDirectory`；具体用法见[运行模块宿主服务](/plugins/tau-plugin-template/docs/agents.md#宿主服务)。
+
+`@tau/plugins/agent-blobs` 的 `agentBlobs` 提供会话绑定的二进制资源。`put(Blob)`、`adopt(reference)` 和 `retain(reference)` 返回资源句柄，支持按需 `stream()`、生成含真实字节的原生 `Blob/File` 的 `toBlob()` 与显式 `dispose()`。资源引用含运行时和会话代次，跨作用域持有须 retain 新租约；释放一个租约不撤销其他持有者。分块传输不限制整个文件大小，应用关闭原生进程后回收剩余租约。
+
+普通入口的 `context.agentExtensions.expose({ domain, method, payloadVersion, execute })` 将原上下文中的回调登记为不可变服务引用，激活成功后才发布。运行模块通过 `@tau/plugins/agent-plugin-services` 的 `agentPluginServices` 按会话捕获客户端，用 call(reference, payload, options) 调用原回调。回调保留同步函数和闭包；引用含原插件、工作区、方法版本与注册代次，注销或重建不会转交给同名新实现。桌面内置 Markdown 操作复用原窗口的真实服务，自定义 codec 可在 expose 回调中调用原 PluginContext。详见[同步函数的执行位置](/plugins/tau-plugin-template/docs/agents.md#保留同步函数和原插件上下文)。
 
 每个宿主绑定一个工作区和一个共享存储适配器。宿主使用 `registerTrusted` 显式登记可信定义，再 `enable`；仅注册不会执行插件代码。每次启用调用 `create` 生成独立实例。命令全名是 `插件ID:局部命令ID`，重复注册报错。
 

@@ -19,6 +19,25 @@ import {
 } from "./plugin-package";
 import { pluginSyncSessions } from "./plugin-sync";
 import { assertDesktopPackageSource } from "../../../shared/plugin-package";
+import { desktopAgentEngines } from "../../../shared/agent-engines";
+import { assertPiVersionCompatibility } from "@tau/plugins/agent";
+
+function assertAgentCompatibility(artifact: DistributionPackage): void {
+  const manifest = artifact.manifest;
+  if ("agent" in manifest && manifest.agent?.engines) {
+    try {
+      assertPiVersionCompatibility(manifest.agent.engines.pi, desktopAgentEngines.pi);
+    } catch (error) {
+      console.warn("[agent-extension] package.compatibility.rejected", {
+        pluginId: manifest.id,
+        version: manifest.version,
+        requiredPi: manifest.agent.engines.pi,
+        piVersion: desktopAgentEngines.pi,
+      });
+      throw error;
+    }
+  }
+}
 
 interface UpdateRecord {
   id: string;
@@ -234,6 +253,7 @@ export class PluginUpdates {
       if (await exists(transaction)) throw new Error("上次更新尚未恢复，暂不应用新包");
       const record = await this.record(pending, id);
       const artifact = await readPluginPackage(path.join(pending, "package"), this.clientVersion);
+      assertAgentCompatibility(artifact);
       assertPortableSource(artifact, record.source, this.options.portableCenterOrigin);
       if (artifact.manifest.id !== id) throw new Error("更新包身份不一致");
       if ((await this.fingerprint(id)) !== record.baseline)
@@ -264,6 +284,7 @@ export class PluginUpdates {
   }
   private async queue(packageDirectory: string, restore: boolean, source?: LocalPluginSource) {
     const artifact = await readPluginPackage(packageDirectory, this.clientVersion);
+    assertAgentCompatibility(artifact);
     assertPortableSource(artifact, source, this.options.portableCenterOrigin);
     const id = artifact.manifest.id;
     this.id(id);

@@ -27,7 +27,7 @@ export interface BackendContext {
     run(
       toolId: string,
       args?: readonly string[],
-      options?: { signal?: AbortSignal }
+      options?: BackendProcessOptions & { signal?: AbortSignal }
     ): Promise<BackendProcessResult>;
   };
   readonly pluginId: string;
@@ -42,6 +42,12 @@ export interface BackendContext {
     ): BackendDisposable;
     emit(event: string, value: JsonValue): void;
   };
+}
+export interface BackendProcessOptions {
+  /** 0 表示不设执行期限；省略时沿用宿主默认值。 */
+  timeoutMs?: number;
+  /** 显式传给该次程序的环境变量，不修改宿主环境。 */
+  env?: Record<string, string>;
 }
 export interface BackendProcessResult {
   exitCode: number;

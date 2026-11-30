@@ -25,6 +25,7 @@
   "chat.questionTitle": "AI 需要你回答",
   "chat.subagentQuestionTitle": "「{{agent}}」向你提問",
   "chat.questionFallback": "請回到對話作答後繼續",
+  "chat.nativeTitle": "Pi 擴充功能等你回應",
   "chat.replyReadyTitle": "對話已回覆",
   "chat.replyFailedTitle": "對話請求失敗",
   "chat.subagentFailedTitle": "子任務「{{agent}}」失敗",

@@ -1,0 +1,865 @@
+diff --git a/dist/core/agent-session.d.ts b/dist/core/agent-session.d.ts
+index 8b6a58430eea2cbb463e2b51773a8bc6e4914505..7c0a6fa570a79a1d82f3e10826b33a20c25d3d19 100644
+--- a/dist/core/agent-session.d.ts
++++ b/dist/core/agent-session.d.ts
+@@ -59,6 +59,10 @@ export type AgentSessionEvent = WithParentToolCallId<Exclude<AgentEvent, {
+     type: "queue_update";
+     steering: readonly string[];
+     followUp: readonly string[];
++    inputs: { steering: readonly QueuedPromptInput[]; followUp: readonly QueuedPromptInput[] };
++} | {
++    type: "queue_cleared";
++    inputs: { steering: readonly QueuedPromptInput[]; followUp: readonly QueuedPromptInput[] };
+ } | {
+     type: "compaction_start";
+     reason: "manual" | "threshold" | "overflow";
+@@ -174,15 +178,28 @@ export interface ExtensionBindings {
+     onError?: ExtensionErrorListener;
+ }
+ export type QueuedInputDisposition = "handled" | "queued";
+-export type PromptDisposition = QueuedInputDisposition | "started";
++export type PromptDisposition = QueuedInputDisposition | "started" | "not-streaming";
+ /** Options for AgentSession.prompt() */
++export interface QueuedPromptInput { text: string; inputId?: string; }
+ export interface PromptOptions {
++    /** Stable host identity retained through transforms, queueing, events and session history. */
++    inputId?: string;
++    /** Cancel this input's preparation and owned run without canceling other preflights. */
++    signal?: AbortSignal;
++    /** Observe a registered command before its handler runs. */
++    onCommandDispatch?: () => void;
++    /** Observe the native run reservation before asynchronous preparation. */
++    onRunDispatch?: (runId: number) => void;
++    /** Observe command errors or deferred dispatch failures that cannot reject the initial prompt. */
++    onDispatchError?: (error: unknown) => void;
+     /** Whether to dispatch extension commands and expand skill commands and prompt templates (default: true) */
+     expandPromptTemplates?: boolean;
+     /** Image attachments */
+     images?: ImageContent[];
+     /** When streaming, how to queue the message: "steer" (interrupt) or "followUp" (wait). Required if streaming. */
+     streamingBehavior?: "steer" | "followUp";
++    /** 只向指定的运行排队，运行结束时返回 not-streaming。 */
++    queueForRun?: number;
+     /** Source of input for extension input event handlers. Defaults to "interactive". */
+     source?: InputSource;
+     /** Internal hook used by RPC mode to observe how an accepted prompt was dispatched. Not called if the prompt is rejected. */
+@@ -227,7 +244,12 @@ export declare class AgentSession {
+     private _unsubscribeAgent?;
+     private _eventListeners;
+     private _isAgentRunActive;
++    private _promptRunId;
+     private _promptPreflightCount;
++    private _inputEpoch;
++    private _inputPreflights;
++    private _promptAbortController;
++    private _disposed;
+     private _agentRunAbortRequested;
+     private _idleWaitPromise;
+     private _resolveIdleWait;
+@@ -422,6 +444,8 @@ export declare class AgentSession {
+     } | undefined;
+     /** Whether the session is currently processing an agent run or post-run continuation. */
+     get isStreaming(): boolean;
++    get activePromptRunId(): number | undefined;
++    get isPreparingInput(): boolean;
+     /** Whether the session has no active agent run, compaction, branch summary, retry, or queued continuation. */
+     get isIdle(): boolean;
+     /** Current effective system prompt, including changes not yet sent to the model. */
+@@ -557,6 +581,9 @@ export declare class AgentSession {
+     private _handlePostAgentRun;
+     private _runBeforeSettleBoundary;
+     private _runInputHandlers;
++    private _assertInputActive;
++    private _cancelInputPreflights;
++    private _withInputPreflight;
+     private _normalizePromptImages;
+     /**
+      * Send a prompt to the agent.
+@@ -595,6 +622,7 @@ export declare class AgentSession {
+      */
+     steer(text: string, images?: ImageContent[], options?: {
+         source?: InputSource;
++        inputId?: string;
+     }): Promise<QueuedInputDisposition>;
+     /**
+      * Queue a follow-up message to be processed after the agent finishes.
+@@ -606,6 +634,7 @@ export declare class AgentSession {
+      */
+     followUp(text: string, images?: ImageContent[], options?: {
+         source?: InputSource;
++        inputId?: string;
+     }): Promise<QueuedInputDisposition>;
+     /**
+      * Internal: Queue a steering message (already expanded, no extension command check).
+@@ -655,6 +684,7 @@ export declare class AgentSession {
+     sendUserMessage(content: string | (TextContent | ImageContent)[], options?: {
+         deliverAs?: "steer" | "followUp";
+         expandPromptTemplates?: boolean;
++        inputId?: string;
+     }): Promise<void>;
+     /**
+      * Clear all queued messages and return them.
+@@ -664,6 +694,7 @@ export declare class AgentSession {
+     clearQueue(): {
+         steering: string[];
+         followUp: string[];
++        inputs: { steering: QueuedPromptInput[]; followUp: QueuedPromptInput[] };
+     };
+     /** Number of pending messages (includes both steering and follow-up) */
+     get pendingMessageCount(): number;
+@@ -671,6 +702,11 @@ export declare class AgentSession {
+     getSteeringMessages(): readonly string[];
+     /** Get pending follow-up messages (read-only) */
+     getFollowUpMessages(): readonly string[];
++    getQueuedInputs(): { steering: readonly QueuedPromptInput[]; followUp: readonly QueuedPromptInput[] };
++    /** Remove only matching queued user messages; false means delivery has begun or none remain. */
++    removeQueuedInput(inputId: string): boolean;
++    /** Admission generation changes when all input preflights are stopped or disposed. */
++    get inputGeneration(): number;
+     get resourceLoader(): ResourceLoader;
+     /**
+      * Abort current operation and wait for agent to become idle.
+diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
+index d67feeb70a00ff60a93583bf4ffb79a3d780fa9b..127ebae7c419512fb939f0c1026ab23db4470b0c 100644
+--- a/dist/core/agent-session.js
++++ b/dist/core/agent-session.js
+@@ -13,6 +13,15 @@
+  * Modes use this class and add their own I/O layer on top.
+  */
+ import { readFileSync } from "node:fs";
++import { AsyncResource } from "node:async_hooks";
++function abortableInput(work, signal) {
++    return new Promise((resolve, reject) => {
++        const abort = () => { signal.removeEventListener("abort", abort); reject(signal.reason); };
++        signal.addEventListener("abort", abort, { once: true });
++        Promise.resolve(work).then(value => { signal.removeEventListener("abort", abort); resolve(value); }, error => { signal.removeEventListener("abort", abort); reject(error); });
++        if (signal.aborted) abort();
++    });
++}
+ import { basename, dirname } from "node:path";
+ import { runToolCall, } from "@earendil-works/pi-agent-core";
+ import { contentText, getCurrentSystemMessage, getCurrentTools, retryDelayMs } from "@earendil-works/pi-ai";
+@@ -112,7 +121,12 @@ export class AgentSession {
+     _unsubscribeAgent;
+     _eventListeners = [];
+     _isAgentRunActive = false;
++    _promptRunId = 0;
+     _promptPreflightCount = 0;
++    _inputEpoch = 0;
++    _inputPreflights = new Set();
++    _promptAbortController;
++    _disposed = false;
+     _agentRunAbortRequested = false;
+     _idleWaitPromise;
+     _resolveIdleWait;
+@@ -709,8 +723,9 @@ export class AgentSession {
+     _emitQueueUpdate() {
+         this._emit({
+             type: "queue_update",
+-            steering: [...this._steeringMessages],
+-            followUp: [...this._followUpMessages],
++            steering: this.getSteeringMessages(),
++            followUp: this.getFollowUpMessages(),
++            inputs: this.getQueuedInputs(),
+         });
+     }
+     async _emitSessionCompactFailed(event) {
+@@ -749,13 +764,20 @@ export class AgentSession {
+         }
+         const deferred = this._deferredSettledActions.splice(0);
+         if (deferred.length > 0) {
++            const errors = [];
+             try {
+-                for (const action of deferred)
+-                    await action();
++                for (const action of deferred) {
++                    try { await action(); }
++                    catch (error) { errors.push(error); }
++                }
+             }
+             finally {
+                 this._resolveIdleWaitIfIdle();
+             }
++            if (errors.length === 1)
++                throw errors[0];
++            if (errors.length)
++                throw new AggregateError(errors, "Deferred inputs failed");
+             return;
+         }
+         this._resolveIdleWaitIfIdle();
+@@ -785,16 +807,15 @@ export class AgentSession {
+         // This ensures the UI sees the updated queue state
+         if (event.type === "message_start" && event.message.role === "user") {
+             this._overflowRecoveryAttempted = false;
+-            const messageText = contentText(event.message.content, "");
+             // Check steering queue first
+-            const steeringIndex = this._steeringMessages.indexOf(messageText);
++            const steeringIndex = this._steeringMessages.indexOf(event.message);
+             if (steeringIndex !== -1) {
+                 this._steeringMessages.splice(steeringIndex, 1);
+                 this._emitQueueUpdate();
+             }
+             else {
+                 // Check follow-up queue
+-                const followUpIndex = this._followUpMessages.indexOf(messageText);
++                const followUpIndex = this._followUpMessages.indexOf(event.message);
+                 if (followUpIndex !== -1) {
+                     this._followUpMessages.splice(followUpIndex, 1);
+                     this._emitQueueUpdate();
+@@ -1068,6 +1089,9 @@ export class AgentSession {
+      * Call this when completely done with the session.
+      */
+     dispose() {
++        this._disposed = true;
++        this._cancelInputPreflights();
++        this._promptAbortController?.abort(new DOMException("Session was disposed", "AbortError"));
+         try {
+             this.abortRetry();
+             this.abortCompaction();
+@@ -1127,6 +1151,12 @@ export class AgentSession {
+     get isStreaming() {
+         return this._isAgentRunActive;
+     }
++    get activePromptRunId() {
++        return this._isAgentRunActive && !this._agentRunAbortRequested ? this._promptRunId : undefined;
++    }
++    get isPreparingInput() {
++        return this._promptPreflightCount > 0;
++    }
+     /** Whether the session has no active agent run, compaction, branch summary, retry, or queued continuation. */
+     get isIdle() {
+         return !this._isAgentRunActive && !this.isCompacting;
+@@ -1484,32 +1514,59 @@ export class AgentSession {
+      * starting another, and an abort requested meanwhile aborts the run as soon as it exists.
+      * @param onStarted Called once the run's messages are prepared, before the first request.
+      */
+-    async _startRun(trigger, onStarted) {
++    async _startRun(trigger, onStarted, options) {
++        this._assertInputActive(this._inputEpoch, options?.signal);
++        if (this._isAgentRunActive)
++            throw new Error("Agent is already processing a prompt");
++        this._promptRunId++;
+         this._isAgentRunActive = true;
+         this._agentRunAbortRequested = false;
++        const inputEpoch = this._inputEpoch;
++        const controller = new AbortController();
++        const runId = this._promptRunId;
++        this._promptAbortController = controller;
++        const signal = options?.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
++        const abort = () => {
++            if (this._promptAbortController !== controller || this._promptRunId !== runId)
++                return;
++            this._agentRunAbortRequested = true;
++            this.abortRetry();
++            this.abortCompaction();
++            this.abortBranchSummary();
++            this.agent.abort();
++        };
++        signal.addEventListener("abort", abort, { once: true });
++        if (signal.aborted)
++            abort();
+         let messages;
+         try {
+-            messages = await this._prepareRun(trigger);
++            options?.onRunDispatch?.(runId);
++            messages = await this._prepareRun(trigger, signal, inputEpoch);
++            this._assertInputActive(inputEpoch, signal);
+         }
+         catch (error) {
++            signal.removeEventListener("abort", abort);
++            if (this._promptAbortController === controller)
++                this._promptAbortController = undefined;
++            this._runSystemPromptOptions = undefined;
+             this._isAgentRunActive = false;
+             this._flushPendingBashMessages();
+             this._flushPendingCustomMessages();
+             this._resolveIdleWaitIfIdle();
+             throw error;
+         }
+-        // Messages held while the run was starting go before its starting messages, as they would
+-        // have while idle. No run exists yet, so they cannot split a tool call from its result.
+-        this._flushPendingBashMessages();
+-        this._flushPendingCustomMessages();
+-        onStarted?.();
+-        // Compaction before the prompt may have scheduled a retry; the new prompt replaces it.
+-        this._failedResponse = undefined;
+-        this._recordSelection();
+-        // The run records the loadout in the transcript; restored tools that did not register by now
+-        // are dropped, so a tool that never registers does not stay pending.
+-        this._pendingToolNames.clear();
+         try {
++            // Messages held while the run was starting go before its starting messages, as they would
++            // have while idle. No run exists yet, so they cannot split a tool call from its result.
++            this._flushPendingBashMessages();
++            this._flushPendingCustomMessages();
++            onStarted?.();
++            // Compaction before the prompt may have scheduled a retry; the new prompt replaces it.
++            this._failedResponse = undefined;
++            this._recordSelection();
++            // The run records the loadout in the transcript; restored tools that did not register by now
++            // are dropped, so a tool that never registers does not stay pending.
++            this._pendingToolNames.clear();
+             await this.agent.prompt(messages);
+             while (!this._agentRunAbortRequested) {
+                 if (await this._handlePostAgentRun()) {
+@@ -1526,6 +1583,9 @@ export class AgentSession {
+             }
+         }
+         finally {
++            signal.removeEventListener("abort", abort);
++            if (this._promptAbortController === controller)
++                this._promptAbortController = undefined;
+             if (this._agentRunAbortRequested)
+                 this._finishCancelledRetry();
+             this._failedResponse = undefined;
+@@ -1541,15 +1601,18 @@ export class AgentSession {
+      * message followed by pending nextTurn messages (consumed here) and handler messages, with a
+      * system patch first when the prompt changed.
+      */
+-    async _prepareRun(trigger) {
++    async _prepareRun(trigger, signal, inputEpoch) {
++        this._assertInputActive(inputEpoch, signal);
+         // Check if we need to compact before sending (catches aborted responses).
+         // The starting message is sent below, so do not call agent.continue() here.
+         const lastAssistant = this._findLastAssistantMessage();
+         if (lastAssistant) {
+-            await this._checkCompaction(lastAssistant, false);
++            await abortableInput(this._checkCompaction(lastAssistant, false), signal);
+         }
++        this._assertInputActive(inputEpoch, signal);
+         const selectedToolsBefore = this._baseSystemPromptOptions.selectedTools;
+-        const result = await this._extensionRunner.emitBeforeAgentStart(trigger, this._baseSystemPromptOptions);
++        const result = await abortableInput(this._extensionRunner.emitBeforeAgentStart(trigger, this._baseSystemPromptOptions, signal), signal);
++        this._assertInputActive(inputEpoch, signal);
+         // Handlers may edit event.systemPromptOptions.selectedTools or call setActiveTools(),
+         // which updates the live loadout instead. An explicit edit wins; otherwise the live
+         // loadout is authoritative, so a setActiveTools() call is not undone here.
+@@ -1564,12 +1627,14 @@ export class AgentSession {
+         else {
+             // Normalize images after before_agent_start so extension-driven model selection
+             // determines the resize profile used for the request and history.
+-            const normalized = await this._normalizePromptImages(trigger.images);
++            const normalized = await abortableInput(this._normalizePromptImages(trigger.images), signal);
++            this._assertInputActive(inputEpoch, signal);
+             const text = normalized.hints.length > 0 ? `${trigger.prompt}\n\n${normalized.hints.join("\n")}` : trigger.prompt;
+             messages.push({
+                 role: "user",
+                 content: [{ type: "text", text }, ...normalized.images],
+                 timestamp: Date.now(),
++                ...(trigger.inputId === undefined ? {} : { inputId: trigger.inputId }),
+             });
+         }
+         // Inject any pending "nextTurn" messages as context alongside the starting message
+@@ -1651,11 +1716,32 @@ export class AgentSession {
+             this._isBeforeSettle = false;
+         }
+     }
+-    async _runInputHandlers(text, images, source, streamingBehavior) {
++    _assertInputActive(epoch, signal) {
++        signal?.throwIfAborted();
++        if (this._disposed || epoch !== this._inputEpoch)
++            throw new DOMException("Input was canceled before delivery", "AbortError");
++    }
++    _cancelInputPreflights() {
++        this._inputEpoch++;
++        for (const controller of this._inputPreflights)
++            controller.abort(new DOMException("Input was canceled before delivery", "AbortError"));
++    }
++    async _withInputPreflight(operation, signal) {
++        const controller = new AbortController();
++        this._inputPreflights.add(controller);
++        this._promptPreflightCount++;
++        try { return await operation(signal ? AbortSignal.any([controller.signal, signal]) : controller.signal); }
++        finally {
++            this._inputPreflights.delete(controller);
++            this._promptPreflightCount--;
++        }
++    }
++    async _runInputHandlers(text, images, source, streamingBehavior, signal) {
++        signal.throwIfAborted();
+         if (!this._extensionRunner.hasHandlers("input")) {
+             return { text, images };
+         }
+-        const inputResult = await this._extensionRunner.emitInput(text, images, source, streamingBehavior);
++        const inputResult = await abortableInput(this._extensionRunner.emitInput(text, images, source, streamingBehavior, signal), signal);
+         if (inputResult.action === "handled") {
+             return undefined;
+         }
+@@ -1693,51 +1779,100 @@ export class AgentSession {
+      * @throws Error if no model selected or no API key available (when not streaming)
+      */
+     async prompt(text, options) {
++        const inputEpoch = this._inputEpoch;
++        this._assertInputActive(inputEpoch, options?.signal);
++        if (options?.queueForRun !== undefined && (options.queueForRun !== this.activePromptRunId || this._agentRunAbortRequested)) {
++            options.preflightResult?.("not-streaming");
++            return;
++        }
+         if (this._isEmittingAgentSettled) {
+-            this._deferredSettledActions.push(async () => await this.prompt(text, options));
++            this._deferredSettledActions.push(AsyncResource.bind(async () => {
++                try {
++                    this._assertInputActive(inputEpoch, options?.signal);
++                    await this.prompt(text, options);
++                }
++                catch (error) {
++                    if (options?.onDispatchError) {
++                        options.onDispatchError(error);
++                        return;
++                    }
++                    throw error;
++                }
++            }));
+             return;
+         }
+         const expandPromptTemplates = options?.expandPromptTemplates ?? true;
+         const preflightResult = options?.preflightResult;
+         // Handle extension commands first (execute immediately, even during streaming)
+         // Extension commands manage their own LLM interaction via pi.sendMessage()
+-        if (expandPromptTemplates && text.startsWith("/")) {
+-            const handled = await this._tryExecuteExtensionCommand(text);
++        if (options?.queueForRun === undefined && expandPromptTemplates && text.startsWith("/")) {
++            const command = this._tryExecuteExtensionCommand(text, options?.signal, options?.onCommandDispatch, options?.onDispatchError);
++            const handled = options?.signal ? await abortableInput(command, options.signal) : await command;
++            options?.signal?.throwIfAborted();
+             if (handled) {
+                 // Extension command executed, no prompt to send
+                 preflightResult?.("handled");
+                 return;
+             }
++            this._assertInputActive(inputEpoch, options?.signal);
+         }
+         if (this._compactionAbortController !== undefined || this._branchSummaryAbortController !== undefined) {
+             throw new Error("Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.");
+         }
+         // Reserve the context through async input hooks and auth checks so tree navigation cannot
+         // start meanwhile (#9154). _startRun marks the run active synchronously, so there is no gap.
+-        this._promptPreflightCount++;
+-        let trigger;
+-        try {
+-            trigger = await this._preparePrompt(text, options);
+-        }
+-        finally {
+-            this._promptPreflightCount--;
++        const trigger = await this._withInputPreflight(signal => this._preparePrompt(text, options, inputEpoch, signal), options?.signal);
++        options?.signal?.throwIfAborted();
++        if (trigger) {
++            this._assertInputActive(inputEpoch, options?.signal);
++            if (options?.queueForRun !== undefined && (options.queueForRun !== this.activePromptRunId || this._agentRunAbortRequested)) {
++                preflightResult?.("not-streaming");
++                return;
++            }
++            // Preparation can yield while another input reserves the run.
++            if (this.isStreaming) {
++                if (!options?.streamingBehavior)
++                    throw new Error("Agent is already processing. Specify streamingBehavior to queue the message.");
++                if (options.streamingBehavior === "followUp")
++                    await this._queueFollowUp(trigger.prompt, trigger.images, trigger.inputId);
++                else
++                    await this._queueSteer(trigger.prompt, trigger.images, trigger.inputId);
++                preflightResult?.("queued");
++                return;
++            }
++            await this._startRun(trigger, () => preflightResult?.("started"), options);
++            options?.signal?.throwIfAborted();
+         }
+-        if (trigger)
+-            await this._startRun(trigger, () => preflightResult?.("started"));
+     }
+     /**
+      * Run input hooks, expand templates, queue while streaming, and validate model and auth.
+      * Returns the run trigger, or undefined when the prompt was handled or queued.
+      */
+-    async _preparePrompt(text, options) {
++    async _preparePrompt(text, options, inputEpoch, signal) {
++        this._assertInputActive(inputEpoch, signal);
+         const expandPromptTemplates = options?.expandPromptTemplates ?? true;
+         const preflightResult = options?.preflightResult;
+         // Emit input event for extension interception (before skill/template expansion)
+-        const processedInput = await this._runInputHandlers(text, options?.images, options?.source ?? "interactive", this.isStreaming ? options?.streamingBehavior : undefined);
++        let processedInput;
++        try {
++            processedInput = await this._runInputHandlers(text, options?.images, options?.source ?? "interactive", this.isStreaming ? options?.streamingBehavior : undefined, signal);
++        } catch (error) {
++            if (options?.queueForRun !== undefined && (options.queueForRun !== this.activePromptRunId || this._agentRunAbortRequested)) {
++                preflightResult?.("not-streaming");
++                return undefined;
++            }
++            throw error;
++        }
++        // 输入钩子等待期间，原来的一轮可能已结束或被下一轮取代。
++        if (options?.queueForRun !== undefined && (options.queueForRun !== this.activePromptRunId || this._agentRunAbortRequested)) {
++            preflightResult?.("not-streaming");
++            return undefined;
++        }
+         if (!processedInput) {
+             preflightResult?.("handled");
+             return undefined;
+         }
++        this._assertInputActive(inputEpoch, signal);
+         const { text: currentText, images: currentImages } = processedInput;
+         // Expand skill commands (/skill:name args) and prompt templates (/template args)
+         let expandedText = currentText;
+@@ -1751,10 +1886,10 @@ export class AgentSession {
+                 throw new Error("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
+             }
+             if (options.streamingBehavior === "followUp") {
+-                await this._queueFollowUp(expandedText, currentImages);
++                await this._queueFollowUp(expandedText, currentImages, options?.inputId);
+             }
+             else {
+-                await this._queueSteer(expandedText, currentImages);
++                await this._queueSteer(expandedText, currentImages, options?.inputId);
+             }
+             preflightResult?.("queued");
+             return undefined;
+@@ -1764,7 +1899,8 @@ export class AgentSession {
+             throw new Error(formatNoModelSelectedMessage());
+         }
+         const hasConfiguredAuth = this._modelRuntime.hasConfiguredAuth(this.model.provider) ||
+-            (await this._modelRuntime.checkAuth(this.model.provider)) !== undefined;
++            (await abortableInput(this._modelRuntime.checkAuth(this.model.provider), signal)) !== undefined;
++        this._assertInputActive(inputEpoch, signal);
+         if (!hasConfiguredAuth) {
+             const isOAuth = this._modelRuntime.isUsingOAuth(this.model.provider);
+             if (isOAuth) {
+@@ -1774,12 +1910,12 @@ export class AgentSession {
+             }
+             throw new Error(formatNoApiKeyFoundMessage(this.model.provider));
+         }
+-        return { messageType: "user", prompt: expandedText, images: currentImages };
++        return { messageType: "user", prompt: expandedText, images: currentImages, inputId: options?.inputId };
+     }
+     /**
+      * Try to execute an extension command. Returns true if command was found and executed.
+      */
+-    async _tryExecuteExtensionCommand(text) {
++    async _tryExecuteExtensionCommand(text, signal, onDispatch, onError) {
+         // Parse command name and args
+         const spaceIndex = text.indexOf(" ");
+         const commandName = spaceIndex === -1 ? text.slice(1) : text.slice(1, spaceIndex);
+@@ -1788,18 +1924,23 @@ export class AgentSession {
+         if (!command)
+             return false;
+         // Get command context from extension runner (includes session control methods)
+-        const ctx = this._extensionRunner.createCommandContext();
++        onDispatch?.();
++        const originalContext = this._extensionRunner.createCommandContext();
++        const ctx = signal ? Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(originalContext), signal: { enumerable: true, get: () => signal } }) : originalContext;
+         try {
+             await command.handler(args, ctx);
+             return true;
+         }
+         catch (err) {
++            if (signal?.aborted)
++                throw signal.reason;
+             // Emit error via extension runner
+             this._extensionRunner.emitError({
+                 extensionPath: `command:${commandName}`,
+                 event: "command",
+                 error: err instanceof Error ? err.message : String(err),
+             });
++            onError?.(err);
+             return true;
+         }
+     }
+@@ -1833,22 +1974,27 @@ export class AgentSession {
+             return text; // Return original on error
+         }
+     }
+-    async _queueUserInput(text, images, behavior, source) {
++    async _queueUserInput(text, images, behavior, source, inputId) {
++        const inputEpoch = this._inputEpoch;
++        this._assertInputActive(inputEpoch);
++        return this._withInputPreflight(async signal => {
+         if (text.startsWith("/")) {
+             this._throwIfExtensionCommand(text);
+         }
+-        const processedInput = await this._runInputHandlers(text, images, source, this.isStreaming ? behavior : undefined);
++        const processedInput = await this._runInputHandlers(text, images, source, this.isStreaming ? behavior : undefined, signal);
++        this._assertInputActive(inputEpoch, signal);
+         if (!processedInput)
+             return "handled";
+         let expandedText = this._expandSkillCommand(processedInput.text);
+         expandedText = expandPromptTemplate(expandedText, [...this.promptTemplates]);
+         if (behavior === "steer") {
+-            await this._queueSteer(expandedText, processedInput.images);
++            await this._queueSteer(expandedText, processedInput.images, inputId);
+         }
+         else {
+-            await this._queueFollowUp(expandedText, processedInput.images);
++            await this._queueFollowUp(expandedText, processedInput.images, inputId);
+         }
+         return "queued";
++        });
+     }
+     /**
+      * Queue a steering message while the agent is running.
+@@ -1860,7 +2006,7 @@ export class AgentSession {
+      * @throws Error if text is an extension command
+      */
+     async steer(text, images, options) {
+-        return this._queueUserInput(text, images, "steer", options?.source ?? "interactive");
++        return this._queueUserInput(text, images, "steer", options?.source ?? "interactive", options?.inputId);
+     }
+     /**
+      * Queue a follow-up message to be processed after the agent finishes.
+@@ -1871,37 +2017,37 @@ export class AgentSession {
+      * @throws Error if text is an extension command
+      */
+     async followUp(text, images, options) {
+-        return this._queueUserInput(text, images, "followUp", options?.source ?? "interactive");
++        return this._queueUserInput(text, images, "followUp", options?.source ?? "interactive", options?.inputId);
+     }
+     /**
+      * Internal: Queue a steering message (already expanded, no extension command check).
+      */
+-    async _queueSteer(text, images) {
+-        this._steeringMessages.push(text);
+-        this._emitQueueUpdate();
++    async _queueSteer(text, images, inputId) {
+         const content = [{ type: "text", text }];
+         if (images) {
+             content.push(...images);
+         }
+-        const message = { role: "user", content, timestamp: Date.now() };
++        const message = { role: "user", content, timestamp: Date.now(), ...(inputId === undefined ? {} : { inputId }) };
++        this._steeringMessages.push(message);
+         if (images?.length)
+             this._queuedMessagesWithImages.add(message);
+         this.agent.steer(message);
++        this._emitQueueUpdate();
+     }
+     /**
+      * Internal: Queue a follow-up message (already expanded, no extension command check).
+      */
+-    async _queueFollowUp(text, images) {
+-        this._followUpMessages.push(text);
+-        this._emitQueueUpdate();
++    async _queueFollowUp(text, images, inputId) {
+         const content = [{ type: "text", text }];
+         if (images) {
+             content.push(...images);
+         }
+-        const message = { role: "user", content, timestamp: Date.now() };
++        const message = { role: "user", content, timestamp: Date.now(), ...(inputId === undefined ? {} : { inputId }) };
++        this._followUpMessages.push(message);
+         if (images?.length)
+             this._queuedMessagesWithImages.add(message);
+         this.agent.followUp(message);
++        this._emitQueueUpdate();
+     }
+     /** Replace a queued user message's images in place with normalized ones, appending hints to its text. */
+     async _normalizeQueuedMessageImages(message) {
+@@ -2036,6 +2182,7 @@ export class AgentSession {
+             streamingBehavior: options?.deliverAs,
+             images,
+             source: "extension",
++            inputId: options?.inputId,
+         });
+     }
+     /**
+@@ -2044,13 +2191,19 @@ export class AgentSession {
+      * @returns Object with steering and followUp arrays
+      */
+     clearQueue() {
+-        const steering = [...this._steeringMessages];
+-        const followUp = [...this._followUpMessages];
++        const take = messages => messages.filter(message => this.agent.removeQueuedMessage(message)).map(message => {
++            this._queuedMessagesWithImages.delete(message);
++            return { text: contentText(message.content, ""), ...(message.inputId === undefined ? {} : { inputId: message.inputId }) };
++        });
++        const inputs = { steering: take(this._steeringMessages), followUp: take(this._followUpMessages) };
++        const steering = inputs.steering.map(input => input.text);
++        const followUp = inputs.followUp.map(input => input.text);
+         this._steeringMessages = [];
+         this._followUpMessages = [];
+         this.agent.clearAllQueues();
+         this._emitQueueUpdate();
+-        return { steering, followUp };
++        this._emit({ type: "queue_cleared", inputs });
++        return { steering, followUp, inputs };
+     }
+     /** Number of pending messages (includes both steering and follow-up) */
+     get pendingMessageCount() {
+@@ -2058,11 +2211,36 @@ export class AgentSession {
+     }
+     /** Get pending steering messages (read-only) */
+     getSteeringMessages() {
+-        return this._steeringMessages;
++        return this._steeringMessages.map(message => contentText(message.content, ""));
+     }
+     /** Get pending follow-up messages (read-only) */
+     getFollowUpMessages() {
+-        return this._followUpMessages;
++        return this._followUpMessages.map(message => contentText(message.content, ""));
++    }
++    getQueuedInputs() {
++        const describe = message => ({ text: contentText(message.content, ""), ...(message.inputId === undefined ? {} : { inputId: message.inputId }) });
++        return { steering: this._steeringMessages.map(describe), followUp: this._followUpMessages.map(describe) };
++    }
++    removeQueuedInput(inputId) {
++        if (typeof inputId !== "string" || !inputId)
++            throw new Error("inputId must be a nonempty string");
++        const selected = new Set([...this._steeringMessages, ...this._followUpMessages].filter(message => message.role === "user" && message.inputId === inputId));
++        const removed = new Set();
++        for (const message of selected) {
++            if (this.agent.removeQueuedMessage(message)) {
++                removed.add(message);
++                this._queuedMessagesWithImages.delete(message);
++            }
++        }
++        if (removed.size) {
++            this._steeringMessages = this._steeringMessages.filter(message => !removed.has(message));
++            this._followUpMessages = this._followUpMessages.filter(message => !removed.has(message));
++            this._emitQueueUpdate();
++        }
++        return selected.size > 0 && selected.size === removed.size;
++    }
++    get inputGeneration() {
++        return this._inputEpoch;
+     }
+     get resourceLoader() {
+         return this._resourceLoader;
+@@ -2071,6 +2249,8 @@ export class AgentSession {
+      * Abort current operation and wait for agent to become idle.
+      */
+     async abort() {
++        this._cancelInputPreflights();
++        this._promptAbortController?.abort(new DOMException("Run was aborted", "AbortError"));
+         if (this._isAgentRunActive) {
+             this._agentRunAbortRequested = true;
+         }
+@@ -3098,6 +3278,7 @@ export class AgentSession {
+         if (this.isCompacting) {
+             throw new Error("Wait for compaction to finish before reloading.");
+         }
++        this._cancelInputPreflights();
+         const oldRunner = this._extensionRunner;
+         const previousFlagValues = oldRunner.getFlagValues();
+         await emitSessionShutdownEvent(oldRunner, { type: "session_shutdown", reason: "reload" });
+diff --git a/dist/core/extensions/runner.d.ts b/dist/core/extensions/runner.d.ts
+index 237dcfb192e70f71fa3b7cae6e1cf6115b51d32e..5c5e055dd4c09f8d0a0fcbe1791f98c1b817ca6c 100644
+--- a/dist/core/extensions/runner.d.ts
++++ b/dist/core/extensions/runner.d.ts
+@@ -194,7 +194,7 @@ export declare class ExtensionRunner {
+     emitContext(messages: AgentMessage[]): Promise<AgentMessage[]>;
+     emitBeforeProviderRequest(payload: unknown): Promise<unknown>;
+     emitBeforeProviderHeaders(headers: ProviderHeaders): Promise<ProviderHeaders>;
+-    emitBeforeAgentStart(trigger: BeforeAgentStartTrigger, systemPromptOptions: BuildSystemPromptOptions): Promise<BeforeAgentStartCombinedResult>;
++    emitBeforeAgentStart(trigger: BeforeAgentStartTrigger, systemPromptOptions: BuildSystemPromptOptions, signal?: AbortSignal): Promise<BeforeAgentStartCombinedResult>;
+     emitResourcesDiscover(cwd: string, reason: ResourcesDiscoverEvent["reason"]): Promise<{
+         skillPaths: Array<{
+             path: string;
+@@ -210,7 +210,7 @@ export declare class ExtensionRunner {
+         }>;
+     }>;
+     /** Emit input event. Transforms chain, "handled" short-circuits. */
+-    emitInput(text: string, images: ImageContent[] | undefined, source: InputSource, streamingBehavior?: "steer" | "followUp"): Promise<InputEventResult>;
++    emitInput(text: string, images: ImageContent[] | undefined, source: InputSource, streamingBehavior?: "steer" | "followUp", signal?: AbortSignal): Promise<InputEventResult>;
+ }
+ export {};
+ //# sourceMappingURL=runner.d.ts.map
+\ No newline at end of file
+diff --git a/dist/core/extensions/runner.js b/dist/core/extensions/runner.js
+index 79d0da048233dda89054b1a93a1875b6d7d57f82..269ac64a351c567e01e6ebea6634463dad1cfb60 100644
+--- a/dist/core/extensions/runner.js
++++ b/dist/core/extensions/runner.js
+@@ -1126,10 +1126,11 @@ export class ExtensionRunner {
+         }
+         return headers;
+     }
+-    async emitBeforeAgentStart(trigger, systemPromptOptions) {
++    async emitBeforeAgentStart(trigger, systemPromptOptions, signal) {
+         const currentOptions = normalizeBuildSystemPromptOptions(systemPromptOptions);
+         const renderCurrentSystemPrompt = () => buildSystemPrompt(currentOptions);
+-        const ctx = Object.defineProperties({}, Object.getOwnPropertyDescriptors(this.createContext()));
++        const originalContext = this.createContext();
++        const ctx = Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(originalContext), ...(signal ? { signal: { enumerable: true, get: () => signal } } : {}) });
+         ctx.getSystemPrompt = () => {
+             this.assertActive();
+             return renderCurrentSystemPrompt();
+@@ -1137,6 +1138,7 @@ export class ExtensionRunner {
+         const messages = [];
+         for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "before_agent_start")) {
+             for (const handler of handlers) {
++                signal?.throwIfAborted();
+                 try {
+                     const event = {
+                         ...trigger,
+@@ -1147,6 +1149,7 @@ export class ExtensionRunner {
+                         systemPromptOptions: currentOptions,
+                     };
+                     const handlerResult = await handler(event, ctx);
++                    signal?.throwIfAborted();
+                     if (handlerResult) {
+                         const result = handlerResult;
+                         if (result.message)
+@@ -1157,6 +1160,8 @@ export class ExtensionRunner {
+                     }
+                 }
+                 catch (err) {
++                    if (signal?.aborted)
++                        throw signal.reason;
+                     const message = err instanceof Error ? err.message : String(err);
+                     const stack = err instanceof Error ? err.stack : undefined;
+                     this.emitError({
+@@ -1206,12 +1211,14 @@ export class ExtensionRunner {
+         return { skillPaths, promptPaths, themePaths };
+     }
+     /** Emit input event. Transforms chain, "handled" short-circuits. */
+-    async emitInput(text, images, source, streamingBehavior) {
+-        const ctx = this.createContext();
++    async emitInput(text, images, source, streamingBehavior, signal) {
++        const originalContext = this.createContext();
++        const ctx = signal ? Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(originalContext), signal: { enumerable: true, get: () => signal } }) : originalContext;
+         let currentText = text;
+         let currentImages = images;
+         for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "input")) {
+             for (const handler of handlers) {
++                signal?.throwIfAborted();
+                 try {
+                     const event = {
+                         type: "input",
+@@ -1221,6 +1228,7 @@ export class ExtensionRunner {
+                         streamingBehavior,
+                     };
+                     const result = (await handler(event, ctx));
++                    signal?.throwIfAborted();
+                     if (result?.action === "handled")
+                         return result;
+                     if (result?.action === "transform") {
+@@ -1229,6 +1237,7 @@ export class ExtensionRunner {
+                     }
+                 }
+                 catch (err) {
++                    if (signal?.aborted) throw signal.reason;
+                     this.emitError({
+                         extensionPath: ext.path,
+                         event: "input",
+diff --git a/dist/modes/interactive/interactive-mode.d.ts b/dist/modes/interactive/interactive-mode.d.ts
+index 6fc601645f5fe0ad734e64d10026ccddfc80f506..93050664e6097c7131fa2443fbf126e55089b111 100644
+--- a/dist/modes/interactive/interactive-mode.d.ts
++++ b/dist/modes/interactive/interactive-mode.d.ts
+@@ -404,6 +404,7 @@ export declare class InteractiveMode {
+     private toggleThinkingBlockVisibility;
+     private handleOpenExternalEditor;
+     clearEditor(): void;
++    refreshTerminal(): void;
+     showError(errorMessage: string): void;
+     showWarning(warningMessage: string): void;
+     showNewVersionNotification(release: LatestPiRelease): void;
+diff --git a/dist/modes/interactive/interactive-mode.js b/dist/modes/interactive/interactive-mode.js
+index d4e4b09197dec6ab4e2a3d5dab6f9cb8620e7644..4882cb4aad5e5dd525be13cf5214070cc7997f10 100644
+--- a/dist/modes/interactive/interactive-mode.js
++++ b/dist/modes/interactive/interactive-mode.js
+@@ -3922,6 +3922,9 @@ export class InteractiveMode {
+     // =========================================================================
+     // UI helpers
+     // =========================================================================
++    refreshTerminal() {
++        this.ui.requestRender(true);
++    }
+     clearEditor() {
+         this.editor.setText("");
+         this.ui.requestRender();

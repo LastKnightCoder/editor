@@ -1,4 +1,5 @@
 import log from "electron-log";
+import { installAgentRuntimePackageIpc } from "./agent-runtime/package-ipc";
 import { installDesktopPluginMetrics } from "../../../shared/content-metrics";
 import { portableDevelopmentArtifacts } from "../services/plugin-portable-development";
 import {
@@ -250,6 +251,7 @@ export default {
       ),
     };
     ipcMain.handle("plugin-local:content-startup", () => startupSnapshot);
+    installAgentRuntimePackageIpc(directory());
     if (!app.isPackaged)
       ipcMain.handle("plugin-local:portable-development", () => portableDevelopmentArtifacts());
     const broadcast = (channel: string) => {

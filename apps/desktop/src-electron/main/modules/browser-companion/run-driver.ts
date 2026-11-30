@@ -80,6 +80,7 @@ class InProcessClient implements PiSessionClient {
 }
 
 interface ToolCallPayload {
+  toolSetId?: string;
   executionId?: string;
   sessionId: string;
   toolCallId: string;
@@ -138,24 +139,35 @@ export function createCompanionRunDriver(
       const pageToolNames = new Set((params.browserTools ?? []).map(tool => tool.function.name));
       const desktop = context.allowTools
         ? await requestDesktopTools(hostId)
-        : { tools: [], window: null, skillsPrompt: "" };
+        : {
+            tools: [],
+            window: null,
+            skillsPrompt: "",
+            databaseName: undefined,
+            toolSetId: undefined,
+            requestId: undefined,
+          };
       const releaseDesktop = () => {
         if (desktop.window && !desktop.window.isDestroyed())
-          desktop.window.send("browser-bridge:tool-release", { sessionId: hostId });
+          desktop.window.send("browser-bridge:tool-release", {
+            sessionId: hostId,
+            requestId: desktop.requestId,
+          });
       };
 
-      let settledResolve!: () => void;
-      const settled = new Promise<void>(resolve => {
-        settledResolve = resolve;
-      });
       const client = new InProcessClient({
         onEvent: event => {
           hooks.onEvent(event as never);
-          if ((event as { type?: string }).type === "agent_settled") settledResolve();
         },
         onInteractions: snapshot => hooks.onInteractions(snapshot),
         onToolCall: payload =>
-          void executeTool(payload, pageToolNames, session.pageUrl, context.peer, desktop.window),
+          void executeTool(
+            { ...payload, toolSetId: desktop.toolSetId },
+            pageToolNames,
+            session.pageUrl,
+            context.peer,
+            desktop.window
+          ),
         onToolCancel: payload => {
           if (desktop.window && !desktop.window.isDestroyed())
             desktop.window.send("pi-tool-cancel", payload);
@@ -191,6 +203,7 @@ export function createCompanionRunDriver(
         hostToolsOnly: true,
         piSessionId: session.id,
         browserPageUrl: session.pageUrl,
+        ...(desktop.databaseName ? { databaseName: desktop.databaseName } : {}),
         ...(customTools.length > 0 ? { customTools } : {}),
         ...(params.thinkingLevel ? { thinkingLevel: params.thinkingLevel as never } : {}),
       });
@@ -209,17 +222,14 @@ export function createCompanionRunDriver(
       const baseMessages = PiSessionHostModule.transcriptOf(hostId);
       let aborted = false;
       const done = (async () => {
-        const prompted = PiSessionHostModule.prompt(
+        const outcome = await PiSessionHostModule.prompt(
           hostId,
           promptTextOf(message.content),
           [],
           Array.isArray(message.content) ? { content: message.content as never } : undefined
         );
-        // prompt 在空闲会话上要等整轮跑完才返回；拒绝则立刻返回失败
-        const outcome = await Promise.race([prompted, settled.then(() => ({ ok: true }))]);
         if (!outcome.ok)
           return { ok: false, aborted, error: (outcome as { error?: string }).error };
-        await settled;
         return { ok: true, aborted };
       })().finally(() => {
         releaseDesktop();
@@ -250,31 +260,54 @@ export function createCompanionRunDriver(
 }
 
 /** 向主窗口要桌面对话的工具清单（ToolRegistry 只在渲染端）；没有主窗口或超时就不给 */
-function requestDesktopTools(
-  sessionId: string
-): Promise<{ tools: PiHostToolSpec[]; window: Electron.WebContents | null; skillsPrompt: string }> {
+interface DesktopToolCatalog {
+  tools: PiHostToolSpec[];
+  window: Electron.WebContents | null;
+  skillsPrompt: string;
+  databaseName?: string;
+  toolSetId?: string;
+  requestId?: string;
+}
+function requestDesktopTools(sessionId: string): Promise<DesktopToolCatalog> {
   const [win] = getMainWindows();
   if (!win || win.webContents.isDestroyed())
     return Promise.resolve({ tools: [], window: null, skillsPrompt: "" });
   const contents = win.webContents;
   const requestId = randomUUID();
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       ipcMain.removeListener("browser-bridge:tool-catalog-result", onResult);
-      if (!contents.isDestroyed()) contents.send("browser-bridge:tool-release", { sessionId });
-      resolve({ tools: [], window: null, skillsPrompt: "" });
+      if (!contents.isDestroyed())
+        contents.send("browser-bridge:tool-release", { sessionId, requestId });
+      reject(new Error("Tau 工具清单准备超时，请重试"));
     }, DESKTOP_TOOL_CATALOG_TIMEOUT_MS);
     const onResult = (
-      _event: unknown,
-      payload: { requestId: string; tools: PiHostToolSpec[]; skillsPrompt?: string }
+      event: Electron.IpcMainEvent,
+      payload: {
+        requestId: string;
+        tools: PiHostToolSpec[];
+        skillsPrompt?: string;
+        databaseName?: string;
+        toolSetId?: string;
+        error?: string;
+      }
     ) => {
-      if (payload?.requestId !== requestId) return;
+      if (payload?.requestId !== requestId || event.sender !== contents) return;
       clearTimeout(timer);
       ipcMain.removeListener("browser-bridge:tool-catalog-result", onResult);
+      if (payload.error || !payload.databaseName || !payload.toolSetId) {
+        if (!contents.isDestroyed())
+          contents.send("browser-bridge:tool-release", { sessionId, requestId });
+        reject(new Error(payload.error ?? "Tau 工具清单缺少原资料库与快照身份"));
+        return;
+      }
       resolve({
         tools: payload.tools ?? [],
         window: contents,
         skillsPrompt: typeof payload.skillsPrompt === "string" ? payload.skillsPrompt : "",
+        databaseName: payload.databaseName,
+        toolSetId: payload.toolSetId,
+        requestId,
       });
     };
     ipcMain.on("browser-bridge:tool-catalog-result", onResult);

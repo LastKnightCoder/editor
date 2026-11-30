@@ -26,6 +26,7 @@ import { useShellStore } from "./shellStore";
 import { useAssistOwned } from "./assistOwner";
 import { useVisibleAssist } from "./useVisibleAssist";
 import { SubagentAttention } from "@/features/chat/components/subagents/SubagentAttention";
+import { PiTerminalAttention } from "@/features/chat/components/PiTerminalAttention";
 import { useFeatureEnabled } from "./featureQueries";
 
 export function Titlebar() {
@@ -118,6 +119,9 @@ export function Titlebar() {
       {/* Windows/Linux 三键（Mac：自绘信号灯见 Sidebar 头部）；拖拽区行为见 header 类 */}
       <div className="app-region-no-drag">
         <SubagentAttention showRunning={!chatVisible} />
+      </div>
+      <div className="app-region-no-drag">
+        <PiTerminalAttention />
       </div>
       <div className="app-region-no-drag">{isWinOrLinux && <WindowControls />}</div>
     </header>

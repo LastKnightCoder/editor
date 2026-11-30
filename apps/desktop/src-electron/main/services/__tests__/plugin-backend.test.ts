@@ -9,6 +9,7 @@ class Child extends EventEmitter {
   messages: Record<string, unknown>[] = [];
   killed = false;
   autoReady = true;
+  autoExit = true;
   postMessage(value: unknown) {
     const message = value as Record<string, unknown>;
     this.messages.push(message);
@@ -23,6 +24,7 @@ class Child extends EventEmitter {
   }
   kill() {
     this.killed = true;
+    if (this.autoExit) queueMicrotask(() => this.emit("exit", 0));
     return true;
   }
 }
@@ -76,6 +78,21 @@ afterEach(async () => {
 });
 
 describe("插件后台管理器", () => {
+  it("收到停止回执后仍等待实际进程退出再允许卸载或替换", async () => {
+    const { host, children } = fixture();
+    await host.start(descriptor);
+    children[0].autoExit = false;
+    let stopped = false;
+    const pending = host.stopPlugin(descriptor.manifest.id).then(() => {
+      stopped = true;
+    });
+    await vi.waitFor(() => expect(children[0].killed).toBe(true), { interval: 1 });
+    expect(stopped).toBe(false);
+    expect(host.state(descriptor.key).state).toBe("draining");
+    children[0].emit("exit", 0);
+    await pending;
+    expect(host.state(descriptor.key).state).toBe("stopped");
+  });
   it("未授权不创建进程，并发启动只创建一个", async () => {
     const denied = fixture(false);
     await expect(denied.host.start(descriptor)).rejects.toThrow("授权");

@@ -34,8 +34,9 @@ export type { ConversationTreeNode };
 export const DISPLAY_ENTRY_TYPE = "desktop-display";
 export const LEAF_ENTRY_TYPE = "desktop-leaf";
 
-/** 展示 entry 的载荷：按文本认领对应的用户消息（插话的用户消息不紧挨着写入，不能靠位置） */
+/** 展示 entry 的载荷；旧历史没有 inputId 时仍按原来的模型文本恢复。 */
 export interface DesktopDisplayData {
+  inputId?: string;
   /** 发给模型的用户消息文本（与 pi user message 的 text 块拼接后逐字相同） */
   modelText: string;
   /** 桌面展示内容（MessageContent 形状，含 file/mention/skills） */

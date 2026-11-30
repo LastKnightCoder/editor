@@ -7,6 +7,11 @@ import {
 } from "../piChatSession";
 import { registerPiToolSessionContext } from "../piToolBridge";
 import {
+  receivePiSessionContext,
+  forgetPiSessionContext,
+  getPiSessionContext,
+} from "../piSessionContexts";
+import {
   piSessionCreate,
   piSessionDispose,
   piSessionFindByScope,
@@ -62,6 +67,101 @@ const options = {
 } as EnsureChatSessionOptions;
 
 describe("pi 会话收养", () => {
+  it("启动期间较新的原生切换通知优先于旧创建响应，不把目标宿主交给原聊天发送", async () => {
+    let actor = "";
+    vi.mocked(piSessionCreate).mockImplementationOnce(async id => {
+      actor = id;
+      const initial = {
+        sessionId: id,
+        cwd: "original",
+        conversationKey: chatSessionKey("main-chat", options.chatId, "original"),
+        context: {
+          runtimeId: id,
+          generation: "process",
+          workspaceId: "original",
+          sessionId: options.chatId,
+          epoch: "initial-open",
+          revision: "initial-history",
+        },
+      };
+      receivePiSessionContext({
+        ...initial,
+        conversationKey: "target\u0000main-chat:changed",
+        context: {
+          ...initial.context,
+          workspaceId: "target",
+          sessionId: "changed",
+          epoch: "changed-open",
+        },
+      });
+      return { ok: true, context: initial };
+    });
+    try {
+      await expect(
+        piChatSessionManager.ensureChatSession({ ...options, databaseName: "original" })
+      ).rejects.toMatchObject({ code: "SESSION_REPLACED", executionState: "unknown" });
+      expect(
+        piChatSessionManager.resolveSessionId(options.chatScope, options.chatId, "original")
+      ).toBeUndefined();
+      expect(piSessionDispose).not.toHaveBeenCalledWith(actor);
+    } finally {
+      forgetPiSessionContext(actor, "process");
+    }
+  });
+  it("上下文按快照保存，旧进程退出通知不能撤销同名新进程的绑定", () => {
+    const change = {
+      sessionId: "reused-host",
+      cwd: "original-cwd",
+      conversationKey: "main-chat:original",
+      context: {
+        runtimeId: "reused-host",
+        generation: "old-process",
+        workspaceId: "original",
+        sessionId: "original",
+        epoch: "original-open",
+        revision: "original-history",
+      },
+    };
+    receivePiSessionContext(change);
+    change.context.workspaceId = "mutated-after-publish";
+    expect(getPiSessionContext(change.sessionId)?.context.workspaceId).toBe("original");
+    receivePiSessionContext({
+      ...change,
+      context: { ...change.context, generation: "new-process" },
+    });
+    forgetPiSessionContext(change.sessionId, "old-process");
+    expect(getPiSessionContext(change.sessionId)?.context.generation).toBe("new-process");
+    forgetPiSessionContext(change.sessionId, "new-process");
+    expect(getPiSessionContext(change.sessionId)).toBeUndefined();
+  });
+  it("原生切到另一条对话后撤销旧描述，关闭旧聊天不会关闭新的原生会话", async () => {
+    const original = await piChatSessionManager.ensureChatSession({
+      ...options,
+      databaseName: "original",
+    });
+    receivePiSessionContext({
+      sessionId: original.sessionId,
+      cwd: "target-cwd",
+      conversationKey: "target\u0000main-chat:target-chat",
+      previousConversationKey: chatSessionKey(options.chatScope, options.chatId, "original"),
+      context: {
+        runtimeId: original.sessionId,
+        generation: "native-process",
+        workspaceId: "target",
+        sessionId: "target-chat",
+        epoch: "new-open",
+        revision: "target-history",
+      },
+    });
+    expect(
+      piChatSessionManager.resolveSessionId(options.chatScope, options.chatId, "original")
+    ).toBeUndefined();
+    await piChatSessionManager.disposeByKey(
+      chatSessionKey(options.chatScope, options.chatId, "original")
+    );
+    expect(piSessionDispose).not.toHaveBeenCalledWith(original.sessionId);
+    forgetPiSessionContext(original.sessionId, "native-process");
+  });
   it("收养时不把旧服务的工具授权移交给同名的新服务", async () => {
     const previous = registryTools.current;
     const spec = {
@@ -81,19 +181,24 @@ describe("pi 会话收养", () => {
       modelRef: { providerId: options.provider.id, modelId: options.model.id },
       thinkingLevel: options.thinkingLevel,
       toolSpecs: [spec],
+      toolSetId: "original-tool-snapshot",
     });
-    await piChatSessionManager.adoptOrResolveSession("main-chat", "changed-server");
-    expect(registerPiToolSessionContext).toHaveBeenCalledWith(
-      "old-host",
-      expect.objectContaining({ sessionTools: [] })
-    );
-    const ensured = await piChatSessionManager.ensureChatSession({
-      ...options,
-      chatId: "changed-server",
-    });
-    expect(ensured.sessionId).not.toBe("old-host");
-    expect(piSessionDispose).toHaveBeenCalledWith("old-host");
-    registryTools.current = previous;
+    try {
+      await piChatSessionManager.adoptOrResolveSession("main-chat", "changed-server");
+      expect(registerPiToolSessionContext).toHaveBeenCalledWith(
+        "old-host",
+        expect.objectContaining({ sessionTools: [] }),
+        "original-tool-snapshot"
+      );
+      const ensured = await piChatSessionManager.ensureChatSession({
+        ...options,
+        chatId: "changed-server",
+      });
+      expect(ensured.sessionId).not.toBe("old-host");
+      expect(piSessionDispose).toHaveBeenCalledWith("old-host");
+    } finally {
+      registryTools.current = previous;
+    }
   });
   it("宿主创建前捕获执行器，等待期间页面注销不丢失作用域工具", async () => {
     const original = registryTools.current;

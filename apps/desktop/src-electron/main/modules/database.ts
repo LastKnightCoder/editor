@@ -200,6 +200,25 @@ class DatabaseModule implements Module {
     return { databaseName: name, connectionId };
   }
 
+  async ensureCommandConnection(name: string): Promise<DatabaseConnection> {
+    const normalized = this.formatDatabaseName(name);
+    const key =
+      [...this.databases.keys()].find(
+        candidate => this.formatDatabaseName(candidate) === normalized
+      ) ?? this.addDbExtension(normalized);
+    if (!this.getDatabase(key)?.open) await this.openReadyDatabase(key, "normal");
+    return this.commandConnection(this.registeredDatabaseName(key));
+  }
+
+  private registeredDatabaseName(name: string): string {
+    const normalized = this.formatDatabaseName(name);
+    return (
+      [...this.databases.keys(), ...this.readyDatabaseTasks.keys()].find(
+        candidate => this.formatDatabaseName(candidate) === normalized
+      ) ?? name
+    );
+  }
+
   private assertCommandConnection(name: string, connectionId: unknown): void {
     if (connectionId !== this.commandConnection(name).connectionId)
       throw new Error("DATABASE_CONNECTION_CHANGED: 原资料库连接已失效，请重新打开后再操作");
@@ -247,7 +266,7 @@ class DatabaseModule implements Module {
   }
 
   getDatabase(name: string): Database.Database | undefined {
-    return this.databases.get(name);
+    return this.databases.get(this.registeredDatabaseName(name));
   }
 
   getCurrentDatabase(): Database.Database | undefined {
@@ -259,6 +278,7 @@ class DatabaseModule implements Module {
   }
 
   getIndexDatabase(name: string): Database.Database | undefined {
+    name = this.registeredDatabaseName(name);
     try {
       return mainContentIndexDBManager.getDatabase(name);
     } catch (error) {
@@ -612,6 +632,7 @@ class DatabaseModule implements Module {
     name: string,
     reason = "unspecified"
   ): Promise<EnsureIndexReadyResult | null> {
+    name = this.registeredDatabaseName(name);
     const existing = this.indexEnsurePromises.get(name);
     if (existing) {
       log.info(`[database] index ensureReady reuse in-flight task: db=${name}, reason=${reason}`);
@@ -659,6 +680,9 @@ class DatabaseModule implements Module {
   }
 
   private openReadyDatabase(name: string, mode: DatabaseConnectMode, allowOwnedSync = false) {
+    name = this.registeredDatabaseName(name);
+    const open = this.getDatabase(name);
+    if (open?.open) return Promise.resolve(open);
     const pending = this.readyDatabaseTasks.get(name);
     if (pending) return pending;
     const task = Promise.resolve()
@@ -676,6 +700,7 @@ class DatabaseModule implements Module {
   }
 
   async reconnectForSync(name: string, source: DatabaseReconnectSource) {
+    name = this.registeredDatabaseName(name);
     const key = JSON.stringify([this.formatDatabaseName(name), source]);
     const pending = this.syncReconnectTasks.get(key);
     if (pending) return pending;
@@ -702,6 +727,7 @@ class DatabaseModule implements Module {
   }
 
   async closeForSync(name: string, replace = false) {
+    name = this.registeredDatabaseName(name);
     const drain = await prepareDurableDocuments({
       databaseName: name,
       reason: "database-sync",
@@ -764,6 +790,7 @@ class DatabaseModule implements Module {
       mode?: DatabaseConnectMode,
       source?: DatabaseReconnectSource
     ) => {
+      name = this.registeredDatabaseName(name);
       const ownerWindow = BrowserWindow.fromWebContents(event.sender);
       const previousName = ownerWindow ? this.windowToDatabase.get(ownerWindow.id) : undefined;
       const restoring = ownerWindow && this.replacedWindows.get(ownerWindow.id) === name;
@@ -796,6 +823,7 @@ class DatabaseModule implements Module {
           );
         }
 
+        name = this.registeredDatabaseName(name);
         const database = this.getDatabase(name);
         if (!database) {
           throw new Error(`No database found after connect: ${name}`);

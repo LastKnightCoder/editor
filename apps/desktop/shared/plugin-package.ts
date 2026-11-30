@@ -23,7 +23,7 @@ export const desktopPluginHost = (appVersion: string): CenterHost => ({
   appVersion,
   apiVersions: [1],
   formatVersions: [1, 2, 3, 4],
-  profiles: ["web-v1", "desktop-v1"],
+  profiles: ["web-v1", "desktop-v1", "agent-v1"],
 });
 
 export const desktopPortableHost = (appVersion: string) => ({

@@ -25,6 +25,7 @@ export interface FileFilter {
 /** selectFile 的选项（透传给原生 open dialog，Web 实现可忽略） */
 export interface FileSelectOptions {
   properties?: string[];
+  title?: string;
   filters?: FileFilter[];
 }
 

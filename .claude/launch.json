@@ -419,6 +419,20 @@
         "apps/desktop/mockups"
       ],
       "port": 8861
+    },
+    {
+      "name": "pi-extensions-mock",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8865",
+        "--bind",
+        "127.0.0.1",
+        "-d",
+        "apps/desktop/mockups/pi-extensions"
+      ],
+      "port": 8865
     }
   ]
 }
