@@ -58,7 +58,7 @@ Tau 的功能不少，刚开始不用全部了解。在下面找一条和你的�
 
 适合想让 AI 帮你查自己写过的东西、改写内容、安排待办的人。
 
-先读：[AI 对话与洞见](/docs/ai/) → [Notebook](/docs/notebook/) → [Skill 与 MCP](/docs/skills-mcp/)
+先读：[接入模型与服务](/docs/ai-setup/) → [AI 对话](/docs/ai/) → [AI 写作辅助](/docs/ai-writing/) → [Skill](/docs/skills/)
 
 第一周可以试：
 

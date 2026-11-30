@@ -48,7 +48,7 @@ describe("内置使用文档 Skill 与官网文档对账", () => {
     expect(loaded.instructions).toContain("references/shortcuts.md");
 
     const aiDoc = await snapshot.readResource("internal:tau-docs", "references/ai.md");
-    expect(aiDoc.startsWith("# AI 对话与洞见\n")).toBe(true);
+    expect(aiDoc.startsWith("# AI 对话\n")).toBe(true);
     expect(aiDoc).not.toContain("::demo{");
     expect(aiDoc).toContain("](references/shortcuts.md#全局)");
     expect(aiDoc).not.toContain("](/docs/");
