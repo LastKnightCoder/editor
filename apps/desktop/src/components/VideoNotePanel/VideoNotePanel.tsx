@@ -1,7 +1,15 @@
 import { useLegacyVideoI18n } from "./legacy.i18n";
 import { legacyVideoT } from "./legacy.binding";
 import { useEbookI18n } from "./i18n-ebook";
-import { useState, useRef, useEffect, useMemo, useCallback, type ReactElement } from "react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  useCallback,
+  type DragEvent,
+  type ReactElement,
+} from "react";
 import {
   Pencil,
   FileText,
@@ -11,6 +19,7 @@ import {
   Trash2,
   StickyNote,
   Subtitles,
+  Upload,
   Volume2,
   LoaderCircle,
   X,
@@ -50,7 +59,9 @@ import { VideoController } from "./VideoController";
 import { useVideoNoteChat } from "./useVideoNoteChat";
 import VideoNoteChatPanel from "./VideoNoteChatPanel";
 import { TranscriptionOptionsDialog } from "./TranscriptionOptionsDialog";
+import { SubtitleImportConfirmDialog } from "./SubtitleImportConfirmDialog";
 import { useVideoNoteTranscription } from "./useVideoNoteTranscription";
+import { SUBTITLE_FILE_ACCEPT } from "@/utils/subtitle-parser";
 import VideoNoteEpubExportModal from "./VideoNoteEpubExportModal";
 import { useVideoPageSource } from "@/features/video-note-share/useVideoPageSource";
 import { useShareMenu } from "@/features/video-note-share/components/ShareMenuItems";
@@ -154,10 +165,46 @@ const VideoNotePanel = ({
     cancelOptimization: handleCancelOptimization,
     llmConfirm: transcriptionLlmConfirm,
     dismissLlmConfirm,
+    pendingSubtitleImport,
+    importSubtitleFiles,
+    isSavingSubtitle,
+    confirmSubtitleImport,
+    cancelSubtitleImport,
   } = useVideoNoteTranscription({
     videoNote,
     onTranscriptSaved: patch => setVideoNote(prev => (prev ? { ...prev, ...patch } : null)),
+    onSubtitleImported: () => onSubtitleMountedChange?.(true),
   });
+  const subtitleInputRef = useRef<HTMLInputElement>(null);
+  const openSubtitlePicker = useCallback(() => {
+    subtitleInputRef.current?.click();
+  }, []);
+  const dragDepthRef = useRef(0);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const hasDragFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes("Files");
+  const handleTranscriptDragEnter = (event: DragEvent) => {
+    if (!hasDragFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragOver(true);
+  };
+  const handleTranscriptDragOver = (event: DragEvent) => {
+    if (!hasDragFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  };
+  const handleTranscriptDragLeave = (event: DragEvent) => {
+    if (!hasDragFiles(event)) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDragOver(false);
+  };
+  const handleTranscriptDrop = (event: DragEvent) => {
+    if (!hasDragFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
+    void importSubtitleFiles(event.dataTransfer.files);
+  };
 
   // 当前高亮的转录片段索引（用于视频播放时的同步高亮）
   const [currentSegmentIndex, setCurrentSegmentIndex] = useState<number | null>(null);
@@ -701,112 +748,152 @@ const VideoNotePanel = ({
 
       <div className="min-h-0 flex-1 overflow-hidden">
         {activeTab === "transcript" && (
-          <FadeScroll
-            scrollRef={transcriptContainerRef}
-            className="mb-4 h-[calc(100%-16px)] pt-5 pr-[18px] pb-1 pl-6"
+          <div
+            className="relative h-full"
+            onDragEnter={handleTranscriptDragEnter}
+            onDragOver={handleTranscriptDragOver}
+            onDragLeave={handleTranscriptDragLeave}
+            onDrop={handleTranscriptDrop}
           >
-            {isTranscribing ? (
-              <div className="flex h-full flex-col">
-                {isOptimizing && streamingSegments.length > 0 ? (
-                  <div className="flex-1 space-y-1">
-                    {streamingSegments.map((segment, index) => (
-                      <div
-                        key={`${segment.start}-${index}`}
-                        className={`flex cursor-pointer gap-3 rounded-md p-2 transition-colors hover:bg-gray-100 dark:hover:bg-zinc-800 ${
-                          segment.status === "pending" ? "opacity-70" : ""
-                        }`}
-                        onClick={() =>
-                          handleSegmentClick({
-                            text: segment.text,
-                            start: segment.start,
-                            end: segment.end ?? segment.start + 5000,
-                          })
-                        }
+            <FadeScroll
+              scrollRef={transcriptContainerRef}
+              className="mb-4 h-[calc(100%-16px)] pt-5 pr-[18px] pb-1 pl-6"
+            >
+              {isTranscribing ? (
+                <div className="flex h-full flex-col">
+                  {isOptimizing && streamingSegments.length > 0 ? (
+                    <div className="flex-1 space-y-1">
+                      {streamingSegments.map((segment, index) => (
+                        <div
+                          key={`${segment.start}-${index}`}
+                          className={`flex cursor-pointer gap-3 rounded-md p-2 transition-colors hover:bg-gray-100 dark:hover:bg-zinc-800 ${
+                            segment.status === "pending" ? "opacity-70" : ""
+                          }`}
+                          onClick={() =>
+                            handleSegmentClick({
+                              text: segment.text,
+                              start: segment.start,
+                              end: segment.end ?? segment.start + 5000,
+                            })
+                          }
+                        >
+                          <span className="shrink-0 font-mono text-xs leading-5 text-[var(--tau-accent)]">
+                            {formatTime(segment.start)}
+                          </span>
+                          <span className="text-sm text-gray-700 dark:text-gray-300">
+                            {segment.text}
+                          </span>
+                          {segment.status === "pending" && (
+                            <LoaderCircle size={12} className="text-ink-3 ml-auto animate-spin" />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex flex-1 flex-col items-center justify-center gap-3 text-gray-500">
+                      <LoaderCircle size={24} className="animate-spin" />
+                      <span className="text-sm">{transcriptionProgress}</span>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={Upload}
+                        onClick={openSubtitlePicker}
                       >
-                        <span className="shrink-0 font-mono text-xs leading-5 text-[var(--tau-accent)]">
-                          {formatTime(segment.start)}
-                        </span>
-                        <span className="text-sm text-gray-700 dark:text-gray-300">
-                          {segment.text}
-                        </span>
-                        {segment.status === "pending" && (
-                          <LoaderCircle size={12} className="text-ink-3 ml-auto animate-spin" />
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-3 text-gray-500">
-                    <LoaderCircle size={24} className="animate-spin" />
-                    <span className="text-sm">{transcriptionProgress}</span>
-                  </div>
-                )}
-                {isOptimizing && (
-                  <div className="mt-4 flex justify-center border-t border-gray-200 pt-4 dark:border-gray-700">
-                    <button
-                      className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
-                      onClick={handleCancelOptimization}
-                    >
-                      <X size={14} strokeWidth={1.75} />
-                      <span>{t("transcript.cancel")}</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : videoNote.transcriptSegments && videoNote.transcriptSegments.length > 0 ? (
-              <div className="space-y-1">
-                {videoNote.transcriptSegments.map((segment, index) => (
-                  <div
-                    key={index}
-                    ref={el => {
-                      if (el) segmentRefsMap.current.set(index, el);
-                      else segmentRefsMap.current.delete(index);
-                    }}
-                    className={classNames(
-                      "group flex items-start gap-3 rounded-md p-2 transition-colors",
-                      currentSegmentIndex === index ? "bg-info-soft" : "hover:bg-hover"
-                    )}
-                  >
-                    <span
-                      className="shrink-0 cursor-pointer font-mono text-xs leading-5 text-[var(--tau-accent)]"
-                      onClick={() => handleSegmentClick(segment)}
-                    >
-                      {formatTime(segment.start)}
-                    </span>
-                    <span
-                      className="flex-1 cursor-pointer text-sm text-gray-700 dark:text-gray-300"
-                      onClick={() => handleSegmentClick(segment)}
-                    >
-                      {segment.text}
-                    </span>
-                    <button
-                      className="invisible flex h-6 w-6 shrink-0 items-center justify-center rounded text-gray-400 group-hover:visible hover:bg-gray-200 hover:text-gray-600 dark:hover:bg-zinc-700 dark:hover:text-gray-300"
-                      onClick={e => {
-                        e.stopPropagation();
-                        handleStartEditSegment(index);
+                        {t("subtitle.switchToSubtitle")}
+                      </Button>
+                    </div>
+                  )}
+                  {isOptimizing && (
+                    <div className="mt-4 flex justify-center border-t border-gray-200 pt-4 dark:border-gray-700">
+                      <button
+                        className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20"
+                        onClick={handleCancelOptimization}
+                      >
+                        <X size={14} strokeWidth={1.75} />
+                        <span>{t("transcript.cancel")}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : videoNote.transcriptSegments && videoNote.transcriptSegments.length > 0 ? (
+                <div className="space-y-1">
+                  {videoNote.transcriptSegments.map((segment, index) => (
+                    <div
+                      key={index}
+                      ref={el => {
+                        if (el) segmentRefsMap.current.set(index, el);
+                        else segmentRefsMap.current.delete(index);
                       }}
-                      title={t("transcript.edit")}
+                      className={classNames(
+                        "group flex items-start gap-3 rounded-md p-2 transition-colors",
+                        currentSegmentIndex === index ? "bg-info-soft" : "hover:bg-hover"
+                      )}
                     >
-                      <Pencil size={14} />
-                    </button>
+                      <span
+                        className="shrink-0 cursor-pointer font-mono text-xs leading-5 text-[var(--tau-accent)]"
+                        onClick={() => handleSegmentClick(segment)}
+                      >
+                        {formatTime(segment.start)}
+                      </span>
+                      <span
+                        className="flex-1 cursor-pointer text-sm text-gray-700 dark:text-gray-300"
+                        onClick={() => handleSegmentClick(segment)}
+                      >
+                        {segment.text}
+                      </span>
+                      <button
+                        className="invisible flex h-6 w-6 shrink-0 items-center justify-center rounded text-gray-400 group-hover:visible hover:bg-gray-200 hover:text-gray-600 dark:hover:bg-zinc-700 dark:hover:text-gray-300"
+                        onClick={e => {
+                          e.stopPropagation();
+                          handleStartEditSegment(index);
+                        }}
+                        title={t("transcript.edit")}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : videoNote.transcript ? (
+                <div className="text-sm whitespace-pre-wrap text-gray-700 dark:text-gray-300">
+                  {videoNote.transcript}
+                </div>
+              ) : videoNote.description ? (
+                <div className="text-sm whitespace-pre-wrap text-gray-700 dark:text-gray-300">
+                  {videoNote.description}
+                </div>
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center gap-3 text-gray-400">
+                  <Volume2 size={24} />
+                  <span className="text-sm">{t("transcript.empty")}</span>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button size="sm" variant="primary" onClick={() => void handleTranscribe()}>
+                      {t("transcript.start")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={Upload}
+                      onClick={openSubtitlePicker}
+                    >
+                      {t("subtitle.import")}
+                    </Button>
                   </div>
-                ))}
-              </div>
-            ) : videoNote.transcript ? (
-              <div className="text-sm whitespace-pre-wrap text-gray-700 dark:text-gray-300">
-                {videoNote.transcript}
-              </div>
-            ) : videoNote.description ? (
-              <div className="text-sm whitespace-pre-wrap text-gray-700 dark:text-gray-300">
-                {videoNote.description}
-              </div>
-            ) : (
-              <div className="flex h-full flex-col items-center justify-center gap-2 text-gray-400">
-                <Volume2 size={24} />
-                <span className="text-sm">{t("transcript.empty")}</span>
+                </div>
+              )}
+            </FadeScroll>
+            {isDragOver && (
+              <div className="bg-surface border-accent shadow-card rounded-tau-md pointer-events-none absolute inset-4 z-30 flex flex-col items-center justify-center gap-2 border border-dashed px-6 text-center">
+                <div className="bg-accent-soft text-accent-text grid size-10 place-items-center rounded-[12px]">
+                  <Upload className="size-5" strokeWidth={1.75} />
+                </div>
+                <p className="text-tau-body text-ink-1 font-semibold">
+                  {hasTranscriptSegments ? t("subtitle.dropReplaceHint") : t("subtitle.dropHint")}
+                </p>
+                <p className="text-tau-sm text-ink-3">{t("subtitle.dropFormats")}</p>
               </div>
             )}
-          </FadeScroll>
+          </div>
         )}
 
         {activeTab === "chat" && (
@@ -835,22 +922,33 @@ const VideoNotePanel = ({
                   </p>
                   <p className={classNames("text-xs", "text-ink-2")}>{t("chat.hint")}</p>
                 </div>
-                <button
-                  type="button"
-                  className={classNames(
-                    "mt-1 flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50",
-                    "bg-accent text-ink-inverse hover:bg-accent-hover active:brightness-95"
-                  )}
-                  disabled={isTranscribing || !videoNote}
-                  onClick={() => void handleTranscribe()}
-                >
-                  {isTranscribing ? (
-                    <LoaderCircle size={14} className="animate-spin" />
-                  ) : (
-                    <Volume2 size={12} />
-                  )}
-                  <span>{isTranscribing ? t("transcript.running") : t("transcript.start")}</span>
-                </button>
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    className={classNames(
+                      "flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50",
+                      "bg-accent text-ink-inverse hover:bg-accent-hover active:brightness-95"
+                    )}
+                    disabled={isTranscribing || !videoNote}
+                    onClick={() => void handleTranscribe()}
+                  >
+                    {isTranscribing ? (
+                      <LoaderCircle size={14} className="animate-spin" />
+                    ) : (
+                      <Volume2 size={12} />
+                    )}
+                    <span>{isTranscribing ? t("transcript.running") : t("transcript.start")}</span>
+                  </button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={Upload}
+                    disabled={!videoNote}
+                    onClick={openSubtitlePicker}
+                  >
+                    {t("subtitle.import")}
+                  </Button>
+                </div>
               </div>
             )}
           </div>
@@ -1116,6 +1214,15 @@ const VideoNotePanel = ({
         )}
       >
         <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={Upload}
+            disabled={!videoNote || isSavingSubtitle}
+            onClick={openSubtitlePicker}
+          >
+            {t("subtitle.import")}
+          </Button>
           <Button size="sm" variant="secondary" disabled={isTranscribing} onClick={openOptions}>
             {t("transcript.options")}
           </Button>
@@ -1208,6 +1315,23 @@ const VideoNotePanel = ({
           !!pendingDeleteItem && (checkingSharing || sharingFailed || !pendingSharing)
         }
         onConfirm={confirmDeleteNote}
+      />
+      <input
+        ref={subtitleInputRef}
+        type="file"
+        accept={SUBTITLE_FILE_ACCEPT}
+        hidden
+        onChange={event => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          void importSubtitleFiles(files);
+        }}
+      />
+      <SubtitleImportConfirmDialog
+        request={pendingSubtitleImport}
+        saving={isSavingSubtitle}
+        onConfirm={() => void confirmSubtitleImport()}
+        onCancel={cancelSubtitleImport}
       />
       {optionsRequest && (
         <TranscriptionOptionsDialog

@@ -7,8 +7,8 @@
 
 import { useProjectVideoI18n } from "./i18n";
 import { projectVideoT } from "./binding";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Captions, Copy, LocateFixed, NotebookPen, Play, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { Captions, Copy, LocateFixed, NotebookPen, Play, Sparkles, Upload } from "lucide-react";
 import { Button, Spinner, cn, toast } from "@tau/ui";
 import { VideoPlayer, type VideoChapter, type VideoMarker } from "@tau/shared";
 import LocalVideo from "@/components/LocalVideo";
@@ -36,6 +36,7 @@ interface MaterialColumnProps {
   onVideoElement: (element: HTMLVideoElement | null) => void;
   onQuote: (text: string, segment: TranscriptSegment) => void;
   onAsk: (text: string, segment: TranscriptSegment) => void;
+  onPickSubtitle?: () => void;
 }
 
 interface TranscriptSelection {
@@ -61,6 +62,7 @@ export function MaterialColumn({
   onVideoElement,
   onQuote,
   onAsk,
+  onPickSubtitle,
 }: MaterialColumnProps) {
   const { t, locale } = useProjectVideoI18n();
   const segments = videoNote.transcriptSegments;
@@ -162,6 +164,33 @@ export function MaterialColumn({
   ) : null;
 
   const { isTranscribing, progress, isOptimizing, streamingSegments } = transcription;
+  const dragDepthRef = useRef(0);
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes("Files");
+  const handleDragEnter = (event: DragEvent) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragOver(true);
+  };
+  const handleDragOver = (event: DragEvent) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  };
+  const handleDragLeave = (event: DragEvent) => {
+    if (!hasFiles(event)) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDragOver(false);
+  };
+  const handleDrop = (event: DragEvent) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
+    void transcription.importSubtitleFiles(event.dataTransfer.files);
+  };
 
   return (
     // pb-4：转录视口与纸面下缘留出间距（同文档 / 网页条目正文），列表在视口边缘渐隐而非贴边硬切
@@ -233,128 +262,166 @@ export function MaterialColumn({
         )}
       </div>
 
-      {isOptimizing && streamingSegments.length > 0 ? (
-        <FadeScroll className="tau-sheet-scroll min-h-0 flex-1 [--edge-fade-bottom-size:24px] [--edge-fade-top-size:24px]">
-          <div className="flex flex-col gap-px px-3 pt-1 pb-6">
-            {streamingSegments.map((segment, index) => (
-              <div
-                key={index}
-                className="grid grid-cols-[56px_1fr] gap-3 rounded-[8px] px-3 py-1.5"
-              >
-                <span className="text-tau-sm text-ink-3 pt-px font-mono tabular-nums">
-                  {formatTime(segment.start)}
-                </span>
-                <span className="text-tau-body text-ink-2 leading-relaxed break-words">
-                  {segment.text}
-                </span>
-              </div>
-            ))}
-          </div>
-        </FadeScroll>
-      ) : hasSegments ? (
-        <div
-          ref={wrapRef}
-          className="relative flex min-h-0 flex-1 flex-col"
-          onMouseUp={() => requestAnimationFrame(readSelection)}
-        >
-          <TranscriptPanel
-            segments={segments}
-            currentSegmentIndex={currentSegmentIndex}
-            containerRef={transcriptContainerRef}
-            segmentRefsMap={segmentRefsMap}
-            onSegmentClick={handleSegmentClick}
-            chapters={chapters}
-            quotedIndexes={quotedIndexes}
-            innerClassName="px-3 pb-6 pt-1"
-            className="tau-sheet-scroll [--edge-fade-bottom-size:24px] [--edge-fade-top-size:24px]"
-          />
-          {selection && (
-            <div
-              role="toolbar"
-              aria-label={t("transcript.selection")}
-              className="bg-surface shadow-float rounded-tau-md absolute z-20 flex h-9 items-center gap-0.5 px-1.5"
-              style={{
-                left: `clamp(8px, ${selection.left}px, calc(100% - 300px))`,
-                top: selection.top,
-              }}
-              onMouseDown={event => event.preventDefault()}
-            >
-              <SelectionButton
-                accent
-                label={t("transcript.quote")}
-                icon={<NotebookPen {...ICON} />}
-                onClick={() => {
-                  onQuote(selection.text, selection.segment);
-                  finishSelection();
-                }}
-              >
-                {t("transcript.quote")}
-              </SelectionButton>
-              <SelectionButton
-                label={t("transcript.ask")}
-                icon={<Sparkles {...ICON} />}
-                onClick={() => {
-                  onAsk(selection.text, selection.segment);
-                  finishSelection();
-                }}
-              >
-                {t("transcript.ask")}
-              </SelectionButton>
-              <span aria-hidden className="bg-line-1 mx-1 h-4 w-px shrink-0" />
-              <SelectionButton
-                label={t("transcript.play")}
-                icon={<Play {...ICON} />}
-                onClick={() => {
-                  handleSegmentClick(selection.segment);
-                  finishSelection();
-                }}
-              />
-              <SelectionButton
-                label={t("transcript.copy")}
-                icon={<Copy {...ICON} />}
-                onClick={() => {
-                  void navigator.clipboard
-                    .writeText(selection.text)
-                    .then(() => toast.success(projectVideoT("transcript.copied")));
-                  finishSelection();
-                }}
-              />
+      <div
+        className="relative flex min-h-0 flex-1 flex-col"
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
+        {isOptimizing && streamingSegments.length > 0 ? (
+          <FadeScroll className="tau-sheet-scroll min-h-0 flex-1 [--edge-fade-bottom-size:24px] [--edge-fade-top-size:24px]">
+            <div className="flex flex-col gap-px px-3 pt-1 pb-6">
+              {streamingSegments.map((segment, index) => (
+                <div
+                  key={index}
+                  className="grid grid-cols-[56px_1fr] gap-3 rounded-[8px] px-3 py-1.5"
+                >
+                  <span className="text-tau-sm text-ink-3 pt-px font-mono tabular-nums">
+                    {formatTime(segment.start)}
+                  </span>
+                  <span className="text-tau-body text-ink-2 leading-relaxed break-words">
+                    {segment.text}
+                  </span>
+                </div>
+              ))}
             </div>
-          )}
-          {currentOutOfView && (
-            <button
-              type="button"
-              onClick={jumpToCurrent}
-              className="bg-surface shadow-lift text-tau-sm text-ink-1 absolute right-4 bottom-3 z-10 flex h-[30px] cursor-pointer items-center gap-1.5 rounded-full px-3"
-            >
-              <LocateFixed className="text-accent-text size-3.5" strokeWidth={1.75} />
-              {t("transcript.current")}
-            </button>
-          )}
-        </div>
-      ) : videoNote.transcript ? (
-        <FadeScroll className="tau-sheet-scroll min-h-0 flex-1 px-6">
-          <p className="text-tau-body text-ink-1 whitespace-pre-wrap">{videoNote.transcript}</p>
-        </FadeScroll>
-      ) : isTranscribing ? (
-        <div className="text-tau-meta text-ink-3 flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
-          <span>{t("transcript.pending")}</span>
-          <span className="text-tau-sm">{t("transcript.pendingHint")}</span>
-        </div>
-      ) : (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 pb-10 text-center">
-          <Captions className="text-ink-3 size-6" strokeWidth={1.5} />
-          <p className="text-tau-meta text-ink-2">
-            {t("transcript.empty")}
-            <br />
-            {t("transcript.emptyAi")}
-          </p>
-          <Button size="sm" variant="primary" onClick={() => void transcription.transcribe()}>
-            {t("transcript.start")}
-          </Button>
-          <p className="text-tau-sm text-ink-3">{t("transcript.languageHint")}</p>
-        </div>
-      )}
+          </FadeScroll>
+        ) : hasSegments ? (
+          <div
+            ref={wrapRef}
+            className="relative flex min-h-0 flex-1 flex-col"
+            onMouseUp={() => requestAnimationFrame(readSelection)}
+          >
+            <TranscriptPanel
+              segments={segments}
+              currentSegmentIndex={currentSegmentIndex}
+              containerRef={transcriptContainerRef}
+              segmentRefsMap={segmentRefsMap}
+              onSegmentClick={handleSegmentClick}
+              chapters={chapters}
+              quotedIndexes={quotedIndexes}
+              innerClassName="px-3 pb-6 pt-1"
+              className="tau-sheet-scroll [--edge-fade-bottom-size:24px] [--edge-fade-top-size:24px]"
+            />
+            {selection && (
+              <div
+                role="toolbar"
+                aria-label={t("transcript.selection")}
+                className="bg-surface shadow-float rounded-tau-md absolute z-20 flex h-9 items-center gap-0.5 px-1.5"
+                style={{
+                  left: `clamp(8px, ${selection.left}px, calc(100% - 300px))`,
+                  top: selection.top,
+                }}
+                onMouseDown={event => event.preventDefault()}
+              >
+                <SelectionButton
+                  accent
+                  label={t("transcript.quote")}
+                  icon={<NotebookPen {...ICON} />}
+                  onClick={() => {
+                    onQuote(selection.text, selection.segment);
+                    finishSelection();
+                  }}
+                >
+                  {t("transcript.quote")}
+                </SelectionButton>
+                <SelectionButton
+                  label={t("transcript.ask")}
+                  icon={<Sparkles {...ICON} />}
+                  onClick={() => {
+                    onAsk(selection.text, selection.segment);
+                    finishSelection();
+                  }}
+                >
+                  {t("transcript.ask")}
+                </SelectionButton>
+                <span aria-hidden className="bg-line-1 mx-1 h-4 w-px shrink-0" />
+                <SelectionButton
+                  label={t("transcript.play")}
+                  icon={<Play {...ICON} />}
+                  onClick={() => {
+                    handleSegmentClick(selection.segment);
+                    finishSelection();
+                  }}
+                />
+                <SelectionButton
+                  label={t("transcript.copy")}
+                  icon={<Copy {...ICON} />}
+                  onClick={() => {
+                    void navigator.clipboard
+                      .writeText(selection.text)
+                      .then(() => toast.success(projectVideoT("transcript.copied")));
+                    finishSelection();
+                  }}
+                />
+              </div>
+            )}
+            {currentOutOfView && (
+              <button
+                type="button"
+                onClick={jumpToCurrent}
+                className="bg-surface shadow-lift text-tau-sm text-ink-1 absolute right-4 bottom-3 z-10 flex h-[30px] cursor-pointer items-center gap-1.5 rounded-full px-3"
+              >
+                <LocateFixed className="text-accent-text size-3.5" strokeWidth={1.75} />
+                {t("transcript.current")}
+              </button>
+            )}
+          </div>
+        ) : videoNote.transcript ? (
+          <FadeScroll className="tau-sheet-scroll min-h-0 flex-1 px-6">
+            <p className="text-tau-body text-ink-1 whitespace-pre-wrap">{videoNote.transcript}</p>
+          </FadeScroll>
+        ) : isTranscribing ? (
+          <div className="text-tau-meta text-ink-3 flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+            <span>{t("transcript.pending")}</span>
+            <span className="text-tau-sm">{t("transcript.pendingHint")}</span>
+            {onPickSubtitle && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={Upload}
+                className="mt-1"
+                onClick={onPickSubtitle}
+              >
+                {t("transcript.switchToSubtitle")}
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 pb-10 text-center">
+            <Captions className="text-ink-3 size-6" strokeWidth={1.5} />
+            <p className="text-tau-meta text-ink-2">
+              {t("transcript.empty")}
+              <br />
+              {t("transcript.emptyAi")}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button size="sm" variant="primary" onClick={() => void transcription.transcribe()}>
+                {t("transcript.start")}
+              </Button>
+              {onPickSubtitle && (
+                <Button size="sm" variant="secondary" icon={Upload} onClick={onPickSubtitle}>
+                  {t("transcript.importSubtitle")}
+                </Button>
+              )}
+            </div>
+            <p className="text-tau-sm text-ink-3">{t("transcript.languageHint")}</p>
+          </div>
+        )}
+
+        {isDragOver && (
+          <div className="bg-surface border-accent shadow-card rounded-tau-md pointer-events-none absolute inset-x-4 inset-y-2 z-30 flex flex-col items-center justify-center gap-2 border border-dashed px-6 text-center">
+            <div className="bg-accent-soft text-accent-text grid size-10 place-items-center rounded-[12px]">
+              <Upload className="size-5" strokeWidth={1.75} />
+            </div>
+            <p className="text-tau-body text-ink-1 font-semibold">
+              {hasSegments ? t("transcript.dropReplaceHint") : t("transcript.dropHint")}
+            </p>
+            <p className="text-tau-sm text-ink-3">{t("transcript.dropFormats")}</p>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

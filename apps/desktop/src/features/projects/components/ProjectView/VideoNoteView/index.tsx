@@ -17,6 +17,7 @@ import {
   MoreHorizontal,
   RefreshCw,
   Subtitles,
+  Upload,
   Video,
   Zap,
 } from "lucide-react";
@@ -46,7 +47,9 @@ import VideoNoteEpubExportModal from "@/components/VideoNotePanel/VideoNoteEpubE
 import { VideoController } from "@/components/VideoNotePanel/VideoController";
 import { useVideoNoteSource } from "@/components/VideoNotePanel/useVideoNoteSource";
 import { TranscriptionOptionsDialog } from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
+import { SubtitleImportConfirmDialog } from "@/components/VideoNotePanel/SubtitleImportConfirmDialog";
 import { useVideoNoteTranscription } from "@/components/VideoNotePanel/useVideoNoteTranscription";
+import { SUBTITLE_FILE_ACCEPT } from "@/utils/subtitle-parser";
 import { useVideoNoteChapters } from "@/components/VideoNotePanel/useVideoNoteChapters";
 import { renderMenuEntries, type MenuEntryList } from "../shared/menuEntries";
 import { useProjectContext } from "../ProjectContext";
@@ -176,9 +179,14 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
   }, [activeProjectItemId]);
 
   const source = useVideoNoteSource(videoNote?.metaInfo);
+  const subtitleInputRef = useRef<HTMLInputElement>(null);
+  const openSubtitlePicker = useCallback(() => {
+    subtitleInputRef.current?.click();
+  }, []);
   const transcription = useVideoNoteTranscription({
     videoNote,
     onTranscriptSaved: patch => setVideoNote(prev => (prev ? { ...prev, ...patch } : prev)),
+    onSubtitleImported: () => setSubtitleMounted(true),
   });
 
   // 视频元素：笔记的时间戳 / 截帧扩展经 VideoController 读写播放状态
@@ -326,6 +334,12 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
     icon: <RefreshCw className="size-4" strokeWidth={1.75} />,
     disabled: transcription.isTranscribing,
   });
+  moreMenuItems.push({
+    key: "import-subtitle",
+    label: hasSegments ? t("menu.importSubtitleReplace") : t("menu.importSubtitle"),
+    icon: <Upload className="size-4" strokeWidth={1.75} />,
+    disabled: transcription.isSavingSubtitle,
+  });
   if (transcription.canOptimize) {
     moreMenuItems.push({
       key: "optimize",
@@ -360,6 +374,7 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
   const handleMoreMenu = (key: string) => {
     if (key === "options") transcription.openOptions();
     else if (key === "retranscribe") void transcription.transcribe();
+    else if (key === "import-subtitle") openSubtitlePicker();
     else if (key === "optimize") transcription.optimize();
     else if (key === "chapters") chapterState.regenerate();
     else if (key === "subtitle") setSubtitleMounted(!subtitleMounted);
@@ -447,6 +462,7 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
             onVideoElement={handleVideoElement}
             onQuote={handleQuote}
             onAsk={handleAsk}
+            onPickSubtitle={openSubtitlePicker}
           />
         </ResizeableAndHideableSidebar>
 
@@ -496,6 +512,23 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
         )}
       </div>
 
+      <input
+        ref={subtitleInputRef}
+        type="file"
+        accept={SUBTITLE_FILE_ACCEPT}
+        hidden
+        onChange={event => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          void transcription.importSubtitleFiles(files);
+        }}
+      />
+      <SubtitleImportConfirmDialog
+        request={transcription.pendingSubtitleImport}
+        saving={transcription.isSavingSubtitle}
+        onConfirm={() => void transcription.confirmSubtitleImport()}
+        onCancel={transcription.cancelSubtitleImport}
+      />
       {transcription.optionsRequest && (
         <TranscriptionOptionsDialog
           {...transcription.optionsRequest}

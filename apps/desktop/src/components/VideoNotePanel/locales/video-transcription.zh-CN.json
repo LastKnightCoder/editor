@@ -29,5 +29,22 @@
   "action.download": "去下载",
   "arrival.reason": "为这次视频转录准备所需的模型",
   "arrival.ready": "已就绪，可以继续转录",
-  "arrival.resume": "继续转录"
+  "arrival.resume": "继续转录",
+  "subtitle.imported": "已导入 {{name}}（{{number}} 段）",
+  "subtitle.undo": "撤销",
+  "subtitle.undone": "已撤销本次字幕导入",
+  "subtitle.replaceTitle": "替换当前转录内容？",
+  "subtitle.interruptTitle": "中止当前转录并导入字幕？",
+  "subtitle.replaceDescription": "将用新导入的 {{next}} 段字幕替换当前的 {{current}} 段转录。已写好的笔记和时间戳不会受影响。",
+  "subtitle.interruptDescription": "当前语音转录正在进行中，确认后将中止转录并直接使用这份字幕（{{next}} 段）。",
+  "subtitle.previewTitle": "新字幕开头预览",
+  "subtitle.confirmReplace": "替换转录",
+  "subtitle.confirmInterrupt": "中止转录并导入",
+  "subtitle.cancel": "取消",
+  "subtitle.error.tooLarge": "字幕文件超过 10 MB，请确认是否选择了正确的文件",
+  "subtitle.error.unsupported": "不支持的字幕格式，请选择 SRT、WebVTT、ASS/SSA 或 LRC 文件",
+  "subtitle.error.empty": "字幕文件内容为空",
+  "subtitle.error.invalid": "未能从文件中识别到有效字幕时间轴",
+  "subtitle.error.read": "读取字幕文件失败",
+  "subtitle.error.multiple": "一次只能导入一个字幕文件"
 }
