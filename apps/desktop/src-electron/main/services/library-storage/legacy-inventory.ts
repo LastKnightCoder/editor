@@ -231,6 +231,13 @@ export async function collectLegacyLibraryInventory(
   const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   tree.directories = [...directories].sort(order);
   tree.files.sort((a, b) => order(a.relative, b.relative));
+  console.info("[LibraryStorage] 旧共享资源清单完成", {
+    database: location.name,
+    files: tree.files.length,
+    references: references.values.size,
+    missing: missing.size,
+    totalBytes: tree.files.reduce((sum, file) => sum + file.size, 0),
+  });
   return { tree, cacheFiles, missing: [...missing].sort(), references: references.values.size };
 }
 

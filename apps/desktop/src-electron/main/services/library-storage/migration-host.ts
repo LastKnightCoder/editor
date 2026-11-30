@@ -16,6 +16,10 @@ const videoIdentityKey = (target: unknown) =>
 async function prepareVideoIdentities(request: MoveLibraryRequest): Promise<void> {
   const location = libraryRegistry.location(request.name);
   if (location.layout !== "legacy") return;
+  console.info("[LibraryStorage] 开始迁移前资源检查", {
+    operationId: request.id,
+    database: request.name,
+  });
   const { collectLibraryResourceReferences } = await import("./resource-references");
   const references = await collectLibraryResourceReferences(location);
   const identities: Record<string, string> = {};
@@ -31,6 +35,10 @@ async function prepareVideoIdentities(request: MoveLibraryRequest): Promise<void
     sourceId: location.sourceId,
     locationId: request.locationId,
     identities,
+  });
+  console.info("[LibraryStorage] 迁移前资源检查完成", {
+    operationId: request.id,
+    videoIdentities: Object.keys(identities).length,
   });
 }
 

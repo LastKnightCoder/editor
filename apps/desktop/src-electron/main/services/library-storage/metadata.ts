@@ -88,6 +88,7 @@ export async function adaptLibraryMetadata(
     }
     if (changed) await writeJsonAtomically(filename, result);
     receipt.jsonFiles.push({ relative, changedPaths: changed });
+    console.info("[LibraryStorage] 缓存路径适配完成", { relative, changedPaths: changed });
   }
 
   for (const relative of [
@@ -163,6 +164,7 @@ export async function adaptLibraryMetadata(
       db.close();
     }
     receipt.stateDatabases.push({ relative, changedPaths: changed });
+    console.info("[LibraryStorage] 状态库路径适配完成", { relative, changedPaths: changed });
   }
   return receipt;
 }

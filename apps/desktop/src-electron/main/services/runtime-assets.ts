@@ -75,7 +75,7 @@ async function digest(filename: string, length?: number) {
 /** 运行包可有指向包内的链接；目标实化为普通文件，迁址后不依赖旧绝对路径。 */
 async function payload(asset: Asset, hash = true): Promise<Payload> {
   const rootInfo = await fs.lstat(asset.source);
-  if (rootInfo.isSymbolicLink())
+  if (rootInfo.isSymbolicLink() && (!asset.legacy || asset.fileName))
     throw new ModelStorageError("invalid-path", "运行包根不能是链接，已保留原安装");
   const base = await fs.realpath(asset.fileName ? path.dirname(asset.source) : asset.source);
   const result: Payload = { files: [], directories: [""], links: [] };
@@ -464,6 +464,11 @@ export class RuntimeAssets {
     let total = 0,
       copied = 0;
     for (const asset of discovered.assets) {
+      console.info("[RuntimeAssets] 检查迁移运行包", {
+        id: asset.id,
+        source: asset.source,
+        legacy: asset.legacy,
+      });
       const value = await payload(asset),
         destination = this.packageDirectory(target, asset.id),
         exists = await optionalStat(destination);

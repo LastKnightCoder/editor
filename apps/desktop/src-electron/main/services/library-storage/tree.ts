@@ -243,6 +243,7 @@ export async function copyLibraryTree(
   const createdDirectories: Array<{ relative: string; inode: string }> = [];
   const copied: LibraryTree = { files: [], directories: [...original.directories] };
   let bytes = 0;
+  let copyingFile: string | undefined;
   try {
     for (const relative of original.directories) {
       if (!relative) continue;
@@ -251,6 +252,7 @@ export async function copyLibraryTree(
       createdDirectories.push({ relative, inode: inode(await fs.lstat(directory)) });
     }
     for (const file of original.files) {
+      copyingFile = file.relative;
       const input = await assertRealFile(source, file.relative);
       if (identity(await fs.lstat(input)) !== file.identity)
         throw new LibraryStorageError("source-changed", "原文件已经变化，请重新准备迁移");
@@ -314,6 +316,7 @@ export async function copyLibraryTree(
         await reader.close();
       }
     }
+    copyingFile = undefined;
     await copyLibraryPermissions(source, target, [
       ...copied.files.map(file => file.relative),
       ...copied.directories.filter(Boolean).reverse(),
@@ -324,6 +327,14 @@ export async function copyLibraryTree(
     await verifyLibraryTree(target, copied);
     return copied;
   } catch (error) {
+    console.error("[LibraryStorage] 复制或逐文件校验失败", {
+      source,
+      target,
+      file: copyingFile,
+      copiedBytes: bytes,
+      totalBytes: total,
+      stack: error instanceof Error ? (error.stack ?? error.message) : String(error),
+    });
     await discardCreated(source, target, createdFiles, createdDirectories);
     throw error;
   }

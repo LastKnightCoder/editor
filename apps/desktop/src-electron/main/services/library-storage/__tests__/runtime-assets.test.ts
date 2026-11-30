@@ -105,6 +105,34 @@ describe("下载运行包的离线归属、发布与保全", () => {
     }
   );
 
+  it("旧运行包根junction复制为普通目录，链接被重新指向时来源校验失败", async () => {
+    const source = registry.modelDirectory(legacy.name, "transcription");
+    const actual = path.join(root, "moved-runtime"),
+      replacement = path.join(root, "replacement-runtime"),
+      linked = path.join(bin, gpu.legacyName);
+    for (const directory of [actual, replacement]) {
+      await write(path.join(directory, "faster-whisper-xxl.exe"), "same executable");
+      await write(path.join(directory, "dependency.dll"), "same dependency");
+    }
+    await fs.mkdir(bin, { recursive: true });
+    await fs.symlink(actual, linked, "junction");
+    const prepared = await runtimes.prepare(legacy, source, modelRoot, "use");
+    const installed = path.join(modelRoot, "runtime-packages", gpu.id, gpu.legacyName);
+    expect((await fs.lstat(installed)).isSymbolicLink()).toBe(false);
+    expect(await fs.readFile(path.join(installed, "dependency.dll"), "utf8")).toBe(
+      "same dependency"
+    );
+    expect((await fs.lstat(linked)).isSymbolicLink()).toBe(true);
+    await prepared.verify();
+    await fs.unlink(linked);
+    await fs.symlink(replacement, linked, "junction");
+    await expect(prepared.verify()).rejects.toMatchObject({ code: "source-changed" });
+    await expect(runtimes.verifySources(legacy, source, prepared.sources)).rejects.toMatchObject({
+      code: "source-changed",
+    });
+    expect(await fs.readFile(path.join(actual, "dependency.dll"), "utf8")).toBe("same dependency");
+  });
+
   it("自选模型盘离线时仍能在本库默认位置找到已迁好的运行包", async () => {
     await installed(cpu.id, cpu.executable, "managed offline runtime");
     const offline = path.join(root, "unmounted", "models");

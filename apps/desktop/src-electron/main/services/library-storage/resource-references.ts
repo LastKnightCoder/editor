@@ -22,6 +22,8 @@ export const libraryStateDatabases = [
 export async function collectLibraryResourceReferences(
   location: LibraryLocation
 ): Promise<LibraryResourceReferences> {
+  const startedAt = Date.now();
+  console.info("[LibraryStorage] 开始扫描资料库资源", { database: location.name });
   const references = new LibraryResourceReferences();
   const scope = await withLibraryDatabaseSnapshot(path.join(location.root, location.name), db => {
     const source = db.prepare("SELECT source_id FROM library_identity WHERE id=1").pluck().get();
@@ -37,6 +39,7 @@ export async function collectLibraryResourceReferences(
       throw error;
     });
     if (!exists) continue;
+    console.info("[LibraryStorage] 开始扫描状态库", { database: location.name, relative });
     await withLibraryDatabaseSnapshot(
       filename,
       db => {
@@ -47,6 +50,11 @@ export async function collectLibraryResourceReferences(
       },
       { writableCopy: true }
     );
+    console.info("[LibraryStorage] 状态库扫描完成", {
+      database: location.name,
+      relative,
+      references: references.values.size,
+    });
   }
   const base = location.name.replace(/\.db$/, "");
   for (const relative of [path.join("sessions", base), path.join("vibe-learning", base)]) {
@@ -65,5 +73,11 @@ export async function collectLibraryResourceReferences(
       for await (const line of lines) references.add(line);
     }
   }
+  console.info("[LibraryStorage] 资料库资源扫描完成", {
+    database: location.name,
+    references: references.values.size,
+    onlineVideos: references.onlineVideos.size,
+    elapsedMs: Date.now() - startedAt,
+  });
   return references;
 }

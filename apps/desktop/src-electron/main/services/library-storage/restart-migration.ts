@@ -116,6 +116,11 @@ export class RestartLibraryMigration {
       throw new LibraryStorageError("busy", "已有数据库迁移正在准备");
     if (!validRequest(request)) throw new LibraryStorageError("invalid-path", "数据库迁移请求无效");
     this.scheduling = true;
+    console.info("[LibraryStorage] 准备迁移重启交接", {
+      operationId: request.id,
+      database: request.name,
+      target: request.target,
+    });
     try {
       await this.load();
       const location = this.deps.registry.location(request.name);
@@ -197,6 +202,7 @@ export class RestartLibraryMigration {
           try {
             await this.save();
             armed = true;
+            console.info("[LibraryStorage] 迁移重启交接已保存", { operationId: request.id });
           } catch (error) {
             this.states = previous;
             throw error;
@@ -209,6 +215,12 @@ export class RestartLibraryMigration {
         }
         throw error;
       }
+    } catch (error) {
+      console.error("[LibraryStorage] 迁移重启交接失败", {
+        operationId: request.id,
+        stack: error instanceof Error ? (error.stack ?? error.message) : String(error),
+      });
+      throw error;
     } finally {
       this.scheduling = false;
     }
@@ -224,6 +236,12 @@ export class RestartLibraryMigration {
     await this.load();
     for (const state of this.states ?? []) {
       if (state.status !== "queued" && state.status !== "running") continue;
+      console.info("[LibraryStorage] 启动时恢复迁移", {
+        operationId: state.request.id,
+        database: state.request.name,
+        phase: state.phase,
+        status: state.status,
+      });
       try {
         if (state.status === "running") state.interrupted = true;
         state.status = "running";
@@ -236,6 +254,12 @@ export class RestartLibraryMigration {
         const result = await migration.move(state.request);
         await this.finished(state, result);
       } catch (error) {
+        console.error("[LibraryStorage] 迁移失败", {
+          operationId: state.request.id,
+          database: state.request.name,
+          phase: state.phase,
+          stack: error instanceof Error ? (error.stack ?? error.message) : String(error),
+        });
         state.status = "failed";
         state.error = error instanceof Error ? error.message : String(error);
         if (error instanceof LibraryStorageError) state.errorCode = error.code;

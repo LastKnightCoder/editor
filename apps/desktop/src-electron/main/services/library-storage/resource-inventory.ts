@@ -51,10 +51,13 @@ export class LibraryResourceReferences {
             continue;
           }
         }
+        const http = /^https?:\/\//i.test(text);
         if (
-          /^(?:~[\\/]|~\.editor[\\/]|[a-z]:[\\/]|\\\\|\/|https?:\/\/|file:|ltoh:|tau-collab-(?:asset|local):)/i.test(
-            text
-          )
+          http
+            ? !/\s/.test(text) && URL.canParse(text)
+            : /^(?:~[\\/]|~\.editor[\\/]|[a-z]:[\\/]|\\\\|\/|file:|ltoh:|tau-collab-(?:asset|local):)/i.test(
+                text
+              )
         )
           this.values.add(text);
         // Markdown 与 HTML 内嵌地址不能依赖整段字符串正好等于一个地址。

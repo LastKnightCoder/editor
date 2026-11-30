@@ -71,6 +71,7 @@ it.each([
   "ltoh:///C%3A/Users/user/.editor/resources/a.png",
   "http://localhost:24678/resources/a.png",
   "http://127.0.0.1:24678/resources/a.png?cache=1#preview",
+  "http://[::1]:24678/resources/a.png",
 ])("历史资源在明确的本库上下文内绑定新位置：%s", reference => {
   expect(resolveLibraryResourcePath(reference, work)).toBe("D:/TauData/工作资料/resources/a.png");
 });
@@ -84,6 +85,25 @@ it.each([
   ["tau-collab-asset:abc", "tau-collab-asset:abc"],
 ])("不把外部文件或公网资源当成本库旧路径：%s", (reference, expected) => {
   expect(resolveLibraryResourcePath(reference, work)).toBe(expected);
+});
+
+it.each([
+  "http://external.test 向 http://another.test 发起请求",
+  "https://[示例地址] 请替换为自己的域名",
+  "http://localhost:24678.example.test/resources/a.png",
+  "http://localhost:24678@external.test/resources/a.png",
+])("资源扫描中的正文示例和外部地址不会被当作本机资源解析：%s", reference => {
+  // 笔记正文以公网 URL 开头时，迁移扫描曾因校验整段正文而中止。
+  expect(resolveLibraryResourcePath(reference, work)).toBe(reference);
+});
+
+it("资源扫描可识别库根目录，但不能把根目录序列化或预览为资源文件", () => {
+  // 历史材料中的工作目录也会进入迁移清单扫描。
+  for (const directory of ["C:/Users/user/.editor", work.directory]) {
+    expect(resolveLibraryResourcePath(directory, work)).toBe(work.directory);
+    expect(() => libraryResourceUrl(directory, work)).toThrow();
+  }
+  expect(() => toLibraryResourceReference(work.directory, work.directory)).toThrow();
 });
 
 it("旧编码文件名只解码一层，预览 URL 往返保留字面百分号", () => {

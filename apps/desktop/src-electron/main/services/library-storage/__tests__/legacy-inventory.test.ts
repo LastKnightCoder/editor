@@ -109,6 +109,31 @@ afterEach(async () => {
 });
 
 describe("旧共享资源的按库引用闭包与保全", () => {
+  it("正文中的地址示例不整段入选，纯URL、明确引用与带空格的本地附件仍保留", () => {
+    const references = new LibraryResourceReferences();
+    const prose = "http://external.test 向 http://another.test 发起请求";
+    references.add({
+      content: [
+        { text: prose },
+        { text: "https://assets.test/standalone.png" },
+        { text: "![图片](https://assets.test/markdown.png)" },
+        { html: '<img src="https://assets.test/html.png">' },
+        { url: "~/.editor/resources/本地 图片.png" },
+        { url: String.raw`C:\资料库\resources\本地 图片.png` },
+      ],
+    });
+    expect(references.values).not.toContain(prose);
+    expect([...references.values]).toEqual(
+      expect.arrayContaining([
+        "https://assets.test/standalone.png",
+        "https://assets.test/markdown.png",
+        "https://assets.test/html.png",
+        "~/.editor/resources/本地 图片.png",
+        String.raw`C:\资料库\resources\本地 图片.png`,
+      ])
+    );
+  });
+
   it("渲染端明确关联本库的审阅恢复材料与独有附件一起复制，其他提案与源文件保留", async () => {
     const recovery = "cache/content-edit/proposals/proposal_owned.json";
     await resource(
@@ -467,6 +492,8 @@ describe("旧共享资源的按库引用闭包与保全", () => {
       await resource(name);
     changeMain(a, {
       blocks: [
+        { text: "http://external.test 向 http://another.test 发起请求" },
+        { text: source },
         { url: "~/.editor/resources/shared.png" },
         { url: "~/.editor/resources/甲 专用.png" },
       ],

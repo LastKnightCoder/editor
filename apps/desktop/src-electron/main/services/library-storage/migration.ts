@@ -53,6 +53,13 @@ export class LibraryMigration {
 
   private async save(filename: string, job: LibraryMigrationJob): Promise<void> {
     await saveMigrationJob(filename, job);
+    console.info("[LibraryStorage] 迁移阶段已保存", {
+      operationId: job.id,
+      database: job.source.name,
+      phase: job.phase,
+      files: job.original?.files.length ?? 0,
+      totalBytes: job.original?.files.reduce((sum, file) => sum + file.size, 0) ?? 0,
+    });
     try {
       const total = job.original?.files.reduce((sum, file) => sum + file.size, 0) ?? 0;
       this.deps.progress?.(job.phase, job.phase === "copying" ? 0 : total, total);
@@ -68,10 +75,33 @@ export class LibraryMigration {
     if (this.running.has(location.id))
       throw new LibraryStorageError("busy", "数据库正在迁移，请等待完成后重试");
     this.running.add(location.id);
+    const startedAt = Date.now();
+    console.info("[LibraryStorage] 开始迁移", {
+      operationId: request.id,
+      database: location.name,
+      source: location.root,
+      target: request.target,
+      layout: location.layout,
+    });
     let release: (() => Promise<void>) | undefined;
     try {
       release = await this.deps.exclusive(location);
-      return await this.run(request, location);
+      console.info("[LibraryStorage] 迁移已取得文件锁", { operationId: request.id });
+      const result = await this.run(request, location);
+      console.info("[LibraryStorage] 迁移完成", {
+        operationId: request.id,
+        elapsedMs: Date.now() - startedAt,
+        retainedSource: result.retainedSource,
+        retainedCandidates: result.retainedCandidates,
+      });
+      return result;
+    } catch (error) {
+      console.error("[LibraryStorage] 迁移执行失败", {
+        operationId: request.id,
+        elapsedMs: Date.now() - startedAt,
+        stack: error instanceof Error ? (error.stack ?? error.message) : String(error),
+      });
+      throw error;
     } finally {
       try {
         await release?.();
@@ -175,12 +205,31 @@ export class LibraryMigration {
         retainedSource: [],
       };
       await this.save(filename, job);
+      console.info("[LibraryStorage] 开始生成迁移清单", { operationId: job.id });
       const tree = await this.collectSource(location);
+      console.info("[LibraryStorage] 迁移清单已生成", {
+        operationId: job.id,
+        files: tree.files.length,
+        totalBytes: tree.files.reduce((sum, file) => sum + file.size, 0),
+      });
+      let loggedPercent = -10;
       job.original = await copyLibraryTree(
         location.root,
         staging,
         tree,
-        (bytes, total) => this.deps.progress?.("copying", bytes, total),
+        (bytes, total) => {
+          const percent = total ? Math.floor((bytes * 100) / total) : 100;
+          if (percent >= loggedPercent + 10 || (percent === 100 && loggedPercent !== 100)) {
+            loggedPercent = percent;
+            console.info("[LibraryStorage] 迁移复制进度", {
+              operationId: request.id,
+              copiedBytes: bytes,
+              totalBytes: total,
+              percent,
+            });
+          }
+          this.deps.progress?.("copying", bytes, total);
+        },
         { sourceSelection: true, preserveRootPermissions: location.layout === "directory" }
       );
       job.phase = "copied";
@@ -188,24 +237,47 @@ export class LibraryMigration {
     }
     if (job.phase === "copied") {
       if (!job.original) throw new LibraryStorageError("invalid-registry", "迁移缺少复制校验清单");
+      console.info("[LibraryStorage] 开始校验源与复制副本", { operationId: job.id });
       await this.verifySource(job.source, job.original, job.models, job.runtimes);
       await this.verifyCandidate(job.staging, job.original, job.source);
       job.phase = "adapting";
       await this.save(filename, job);
       if (job.source.layout === "legacy") {
         const { adaptLegacyLibraryCandidate } = await import("./legacy-inventory");
+        console.info("[LibraryStorage] 开始提取本库状态", { operationId: job.id });
         await adaptLegacyLibraryCandidate(job.source, job.staging, this.deps.legacyInventory);
+        console.info("[LibraryStorage] 开始复制模型与运行包", { operationId: job.id });
         job.models = await this.copyLegacyDefaultModels(job.source, job.staging);
         const runtimes = new RuntimeAssets(this.deps.registry);
+        let loggedRuntimePercent = -10;
         const prepared = await runtimes.prepare(
           job.source,
           this.deps.registry.modelDirectoryForLocation(job.source, "transcription"),
           path.join(job.staging, "models"),
-          "use"
+          "use",
+          (phase, copiedBytes, totalBytes) => {
+            const percent = totalBytes ? Math.floor((copiedBytes * 100) / totalBytes) : 100;
+            if (
+              phase === "verifying" ||
+              percent >= loggedRuntimePercent + 10 ||
+              (percent === 100 && loggedRuntimePercent !== 100)
+            ) {
+              loggedRuntimePercent = percent;
+              console.info("[LibraryStorage] 运行包复制进度", {
+                operationId: request.id,
+                phase,
+                copiedBytes,
+                totalBytes,
+                percent,
+              });
+            }
+          }
         );
         job.runtimes = prepared.sources;
       }
+      console.info("[LibraryStorage] 开始适配本机路径", { operationId: job.id });
       await this.deps.adaptCandidate(job.source, job.staging, target);
+      console.info("[LibraryStorage] 开始校验适配副本", { operationId: job.id });
       await this.verifyDatabase(job.staging, job.source);
       job.installed = await fingerprintLibraryTree(job.staging);
       job.phase = "ready";
@@ -215,6 +287,7 @@ export class LibraryMigration {
       throw new LibraryStorageError("invalid-registry", "迁移缺少已验证候选清单");
 
     if (job.phase === "ready") {
+      console.info("[LibraryStorage] 开始发布候选目录", { operationId: job.id });
       await this.verifySource(job.source, job.original, job.models, job.runtimes);
       const staging = await fs.lstat(job.staging).catch(error => {
         if (isMissingFile(error)) return null;
@@ -239,6 +312,7 @@ export class LibraryMigration {
       await this.save(filename, job);
     }
     if (!committed) {
+      console.info("[LibraryStorage] 开始校验并切换登记", { operationId: job.id });
       await this.verifySource(job.source, job.original, job.models, job.runtimes);
       await this.verifyCandidate(target, job.installed, job.source);
       await this.verifyDatabase(target, job.source);
@@ -252,6 +326,7 @@ export class LibraryMigration {
       job.phase = "committed";
       await this.save(filename, job);
     }
+    console.info("[LibraryStorage] 开始校验新位置并收尾", { operationId: job.id });
     await this.verifyDatabase(target, location);
     job.retainedSource =
       job.source.layout === "legacy"

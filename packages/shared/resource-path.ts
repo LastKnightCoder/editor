@@ -66,18 +66,11 @@ function localProtocolPath(value: string): string | null {
 }
 
 function httpRelative(value: string, context: LibraryResourceContext): string | null {
-  const match = /^(https?):\/\/([^/?#]+)([^?#]*)/i.exec(value);
+  const match = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):24678(?=[/?#]|$)([^?#]*)/i.exec(
+    value
+  );
   if (!match) return null;
-  const origin = new URL(`${match[1]}://${match[2]}`);
-  if (
-    origin.protocol !== "http:" ||
-    !["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname) ||
-    origin.port !== "24678" ||
-    origin.username ||
-    origin.password
-  )
-    return null;
-  const relative = safeRelative(decodePath(match[3].replace(/^\//, "")));
+  const relative = safeRelative(decodePath(match[1].replace(/^\//, "")));
   if (!relative.startsWith("libraries/")) return relative;
   const [, locationId, ...segments] = relative.split("/");
   if (locationId !== context.locationId) throw new Error("资源所属数据库或位置已更改，请重新读取");
@@ -97,6 +90,7 @@ export function resolveLibraryResourcePath(
   const local = localProtocolPath(value) ?? value;
   for (const directory of [context.directory, ...(context.historicalDirectories ?? [])]) {
     const relative = relativeTo(directory, local);
+    if (relative === "") return withoutTrailingSlash(context.directory);
     if (relative !== null)
       return `${withoutTrailingSlash(context.directory)}/${safeRelative(relative)}`;
   }
