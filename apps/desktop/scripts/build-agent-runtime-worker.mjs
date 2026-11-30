@@ -2,6 +2,7 @@ import { isBuiltin } from "node:module";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runtimeDependencyExternals } from "./runtime-dependency-externals.mjs";
 
 export async function buildAgentRuntimeWorker(build, desktop, options = {}) {
   return build({
@@ -22,7 +23,13 @@ export async function buildAgentRuntimeWorker(build, desktop, options = {}) {
         fileName: () => "agent-runtime-worker.mjs",
       },
       rolldownOptions: {
-        external: id => isBuiltin(id) || id === "electron" || id.startsWith("@earendil-works/"),
+        external: id =>
+          isBuiltin(id) ||
+          id === "electron" ||
+          id.startsWith("@earendil-works/") ||
+          runtimeDependencyExternals.some(
+            dependency => id === dependency || id.startsWith(`${dependency}/`)
+          ),
         output: { chunkFileNames: "agent-runtime/[name]-[hash].mjs" },
       },
     },

@@ -21,7 +21,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** 产物级哨兵：主进程侧 chunk 禁含渲染侧动画库特征，防止依赖泄漏再次静默发生 */
 const rendererLibGuard = (distDir: string) => ({
   name: "assert-no-renderer-libs",
-  closeBundle() {
+  writeBundle() {
     const features: [RegExp, string][] = [[/AnimatePresence|useReducedMotion/, "framer-motion"]];
     const offenders: string[] = [];
     const scan = (dir: string) => {
