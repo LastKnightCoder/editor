@@ -17,7 +17,13 @@ import {
   pomodoroCue,
   updatePomodoroCue,
 } from "../services/pomodoro-cue-preferences";
-import { cueTimes, nextPhase, phaseMs, skipBreak, type PhaseStep } from "./pomodoro-cycle";
+import {
+  cueTimes,
+  nextPhase,
+  phaseMs,
+  skipBreak,
+  type PhaseStep,
+} from "@tau/shared/pomodoro-cycle";
 import { notificationT } from "./notification-locale";
 import PomodoroSessionTable from "./tables/pomodoro-session";
 import PomodoroPresetTable from "./tables/pomodoro-preset";

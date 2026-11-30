@@ -36,3 +36,12 @@ export function presetNameOf(
     pomoText("fallback.deletedPreset")
   );
 }
+
+/** 预设副标题：倒计时 · 25 分钟 × 4 轮 / 正计时 */
+export function presetSummary(preset: import("../../types").PomodoroPreset): string {
+  if (preset.mode !== "countdown") return pomoText("mode.countupUnlimited");
+  const base = pomoText("mode.countdownDuration", { minutes: pomoValue(preset.durationMin) });
+  return preset.rounds > 1
+    ? `${base}${pomoText("cycle.roundsSuffix", { rounds: pomoValue(preset.rounds) })}`
+    : base;
+}

@@ -4,6 +4,8 @@
 mod pomodoro_active;
 #[path = "pomodoro_common.rs"]
 mod pomodoro_common;
+#[path = "pomodoro_cycle.rs"]
+mod pomodoro_cycle;
 #[path = "pomodoro_history.rs"]
 mod pomodoro_history;
 #[path = "pomodoro_presets.rs"]

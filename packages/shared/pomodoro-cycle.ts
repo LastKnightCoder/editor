@@ -1,9 +1,21 @@
 /**
  * 循环番茄的阶段推进：给定预设与当前阶段，算出到点或跳过后去哪。
- * 纯函数，不碰数据库与 Electron；主进程 pomodoro.ts 按结果落库、响提示音、重置计时。
+ * 纯函数，桌面主进程与手机端共用（手机端 Rust 侧 pomodoro_cycle.rs 同口径）。
  */
 
-import type { PomodoroCycleSettings, PomodoroCycleState, PomodoroPhase } from "@/types";
+export type PomodoroPhase = "focus" | "break" | "long-break";
+
+interface PomodoroCycleSettings {
+  breakMin: number;
+  longBreakMin: number;
+}
+
+interface PomodoroCycleState {
+  rounds: number;
+  round: number;
+  phase: PomodoroPhase;
+  waiting?: { next: PomodoroPhase };
+}
 
 export const MINUTE_MS = 60_000;
 

@@ -34,6 +34,10 @@ it("语言切换不重启倒计时，归零只结束并庆祝一次", async () =
     archived: false,
     createTime: 1,
     updateTime: 1,
+    rounds: 1,
+    breakMin: 5,
+    longBreakMin: 15,
+    autoAdvance: true,
   };
   const session: PomodoroSession = {
     id: 17,

@@ -1,4 +1,4 @@
-import { pomoText, pomoValue, usePomodoroI18n } from "./i18n";
+import { pomoText, pomoValue, presetSummary, usePomodoroI18n } from "./i18n";
 // 番茄专注主页（P1·清单式）：统计英雄卡 + 预设纵向列表 + 进行中横条。
 // 计时 UI 由沉浸页（pomodoroFocus）承载；这里只做启动入口与进行中回跳。
 
@@ -34,7 +34,7 @@ import {
   usePomodoroWeeklySummary,
   invalidatePomodoroQueries,
 } from "./queries";
-import { usePomodoroController } from "./usePomodoroController";
+import { usePomodoroController, type UsePomodoroControllerResult } from "./usePomodoroController";
 import { formatClock, formatFocusDuration } from "./timer";
 
 const PRESET_TONES = [
@@ -48,6 +48,23 @@ const PRESET_TONES = [
 
 function presetTone(index: number) {
   return PRESET_TONES[index % PRESET_TONES.length];
+}
+
+/** 进行中横条的状态字：专注中 / 已暂停 / 休息中 / 等你继续，循环时带轮次 */
+function sessionState(controller: UsePomodoroControllerResult): string {
+  const cycle = controller.session?.cycle;
+  const state = controller.isWaiting
+    ? pomoText("cycle.stateWaiting")
+    : controller.isPaused
+      ? pomoText("state.paused")
+      : controller.isResting
+        ? pomoText("cycle.stateResting")
+        : pomoText("state.focusing");
+  if (!cycle) return state;
+  return `${state} · ${pomoText("cycle.roundOf", {
+    round: pomoValue(cycle.round),
+    rounds: pomoValue(cycle.rounds),
+  })}`;
 }
 
 type PomodoroPageProps = {
@@ -255,10 +272,15 @@ export function PomodoroPage({
               <span className="text-ink-1 min-w-0 flex-1 truncate text-[13.5px] font-bold">
                 {controller.preset?.name ?? pomoText("state.focusing")}
                 <span className="text-ink-3 ml-2 text-[11px] font-semibold">
-                  {controller.isPaused ? pomoText("state.paused") : pomoText("state.focusing")}
+                  {sessionState(controller)}
                 </span>
               </span>
-              <span className="text-accent shrink-0 text-[19px] font-extrabold tabular-nums">
+              <span
+                className="shrink-0 text-[19px] font-extrabold tabular-nums"
+                style={{
+                  color: controller.isResting ? "var(--tau-ok)" : "var(--tau-accent)",
+                }}
+              >
                 {formatClock(controller.tick?.remainMs ?? controller.tick?.elapsedMs ?? 0)}
               </span>
               <ChevronRight size={16} className="text-ink-3 shrink-0" />
@@ -399,11 +421,7 @@ export function PomodoroPage({
                         ) : null}
                       </span>
                       <span className="text-ink-3 mt-0.5 block text-[10.5px] font-semibold tabular-nums">
-                        {preset.mode === "countdown"
-                          ? pomoText("mode.countdownDuration", {
-                              minutes: pomoValue(preset.durationMin),
-                            })
-                          : pomoText("mode.countupUnlimited")}
+                        {presetSummary(preset)}
                         {running && controller.tick
                           ? ` · ${formatClock(controller.tick.remainMs ?? controller.tick.elapsedMs)}`
                           : ""}
@@ -456,11 +474,7 @@ export function PomodoroPage({
                           {preset.name}
                         </span>
                         <span className="text-ink-3 mt-0.5 block text-[10.5px] font-semibold tabular-nums">
-                          {preset.mode === "countdown"
-                            ? pomoText("mode.countdownDuration", {
-                                minutes: pomoValue(preset.durationMin),
-                              })
-                            : pomoText("mode.countupUnlimited")}
+                          {presetSummary(preset)}
                         </span>
                       </button>
                       <button

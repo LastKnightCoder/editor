@@ -292,6 +292,8 @@ pub fn run() {
             database::pomodoro_pause_session,
             database::pomodoro_resume_session,
             database::pomodoro_stop_session,
+            database::pomodoro_skip_break,
+            database::pomodoro_advance_phase,
             database::pomodoro_list_sessions,
             database::pomodoro_update_session,
             database::pomodoro_delete_session,

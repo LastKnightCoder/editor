@@ -1,11 +1,18 @@
 /**
- * 阶段提示音：Web Audio 现场合成的短音，不依赖音频文件。
+ * 番茄阶段提示音：Web Audio 现场合成的短音，不依赖音频文件；桌面与手机共用。
  * 每种声音一个合成函数；times 次之间间隔 CUE_GAP_MS。
  */
 
-import type { PomodoroCuePlayback } from "@/types/pomodoro";
+export type PomodoroCueVoice = "woodblock" | "chime" | "bell" | "drop" | "tap";
 
-type CueSound = PomodoroCuePlayback["sound"];
+/** 一次提示音：声音、音量（0–100）与响几下 */
+export interface PomodoroCue {
+  sound: PomodoroCueVoice;
+  volume: number;
+  times: number;
+}
+
+type CueSound = PomodoroCueVoice;
 
 interface Voice {
   /** 尾音长度（秒），用于收尾与背景音恢复 */
@@ -114,16 +121,32 @@ const VOICES: Record<CueSound, Voice> = {
 export const CUE_GAP_MS = 420;
 
 /** 整段提示音时长（含尾音），播放端据此恢复背景音音量 */
-export function cueDurationMs(cue: Pick<PomodoroCuePlayback, "sound" | "times">): number {
+export function cueDurationMs(cue: Pick<PomodoroCue, "sound" | "times">): number {
   return (cue.times - 1) * CUE_GAP_MS + VOICES[cue.sound].tail * 1000;
 }
 
 let context: AudioContext | undefined;
 
-export function playCue(cue: PomodoroCuePlayback): void {
+function audioContext(): AudioContext {
   context ??= new AudioContext();
-  const ctx = context;
-  if (ctx.state === "suspended") void ctx.resume();
+  if (context.state === "suspended") void context.resume();
+  return context;
+}
+
+/**
+ * 在用户手势里先建好并唤醒音频上下文：移动端 WebView 只允许手势内启动音频，
+ * 之后到点时由计时器触发的提示音才能出声。
+ */
+export function primeCueAudio(): void {
+  try {
+    audioContext();
+  } catch {
+    // 环境不支持 Web Audio 时提示音静默，交给系统通知
+  }
+}
+
+export function playCue(cue: PomodoroCue): void {
+  const ctx = audioContext();
   const master = ctx.createGain();
   master.gain.value = (cue.volume / 100) * 0.6;
   master.connect(ctx.destination);

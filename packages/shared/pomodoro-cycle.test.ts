@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextPhase, skipBreak, type PhaseStep } from "../pomodoro-cycle";
+import { nextPhase, skipBreak, type PhaseStep } from "./pomodoro-cycle";
 
 // 跑完整一组：每个阶段都按到点推进，返回经过的阶段序列
 function runSet(rounds: number, longBreakMin: number): string[] {

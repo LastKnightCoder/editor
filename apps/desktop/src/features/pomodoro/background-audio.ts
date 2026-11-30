@@ -1,7 +1,7 @@
 import type { PomodoroAudioPlayback } from "@/types/pomodoro";
 import { BACKGROUND_SOUND_FILES } from "@/constants/backgroundSounds";
 import { off, on, send } from "@/electron";
-import { cueDurationMs, playCue } from "./cue-sounds";
+import { cueDurationMs, playCue } from "@tau/shared/pomodoro-cue-sounds";
 
 /** 提示音期间背景音压到原音量的这一比例 */
 const DUCK_RATIO = 0.3;

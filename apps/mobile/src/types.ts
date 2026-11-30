@@ -363,6 +363,33 @@ export interface PomodoroPreset {
   archived: boolean;
   createTime: number;
   updateTime: number;
+  /** 循环轮数；1 = 单次 */
+  rounds: number;
+  breakMin: number;
+  /** 最后一轮后的长休息；0 = 不休息直接收组 */
+  longBreakMin: number;
+  /** 阶段到点自动进入下一阶段；false 时停住等确认 */
+  autoAdvance: boolean;
+}
+
+export type PomodoroCycleSettings = Pick<
+  PomodoroPreset,
+  "rounds" | "breakMin" | "longBreakMin" | "autoAdvance"
+>;
+
+export type PomodoroPhase = "focus" | "break" | "long-break";
+
+/** 循环预设运行中的阶段（含开始时的预设快照）；单次番茄没有这一项 */
+export interface PomodoroCycleState {
+  cycleId: number;
+  rounds: number;
+  round: number;
+  phase: PomodoroPhase;
+  focusMs: number;
+  breakMs: number;
+  longBreakMs: number;
+  autoAdvance: boolean;
+  waiting?: { next: PomodoroPhase };
 }
 
 export interface PomodoroPauseSpan {
@@ -383,6 +410,11 @@ export interface PomodoroSession {
   status: PomodoroStatus;
   createTime: number;
   updateTime: number;
+  /** 已落库记录所属的组与轮次 */
+  cycleId?: number | null;
+  cycleRound?: number | null;
+  /** 活动会话的循环阶段 */
+  cycle?: PomodoroCycleState;
 }
 
 export interface PomodoroSummary {

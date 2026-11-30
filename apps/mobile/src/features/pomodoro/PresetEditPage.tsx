@@ -9,7 +9,8 @@ import { PageHeader } from "../../components/PageHeader";
 import { MobileConfirmDialog } from "../../components/MobileConfirmDialog";
 import { toast } from "../../components/toast";
 import { useEdgeFade } from "../../hooks/useScrollState";
-import type { PomodoroMode } from "../../types";
+import type { PomodoroCycleSettings, PomodoroMode } from "../../types";
+import { CycleSection } from "./CycleSection";
 import * as tauri from "../../services/tauri";
 import { invalidatePomodoroQueries, usePomodoroPresets } from "./queries";
 
@@ -38,6 +39,12 @@ export function PresetEditPage({ presetId, onBack, onError }: PresetEditPageProp
   const [mode, setMode] = useState<PomodoroMode>("countdown");
   const [durationMin, setDurationMin] = useState(25);
   const [archived, setArchived] = useState(false);
+  const [cycle, setCycle] = useState<PomodoroCycleSettings>({
+    rounds: 1,
+    breakMin: 5,
+    longBreakMin: 15,
+    autoAdvance: true,
+  });
   const [hydrated, setHydrated] = useState(isNew);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -49,6 +56,12 @@ export function PresetEditPage({ presetId, onBack, onError }: PresetEditPageProp
     setMode(preset.mode);
     setDurationMin(preset.durationMin);
     setArchived(preset.archived);
+    setCycle({
+      rounds: preset.rounds,
+      breakMin: preset.breakMin,
+      longBreakMin: preset.longBreakMin,
+      autoAdvance: preset.autoAdvance,
+    });
     setHydrated(true);
   }, [isNew, hydrated, preset]);
 
@@ -80,6 +93,7 @@ export function PresetEditPage({ presetId, onBack, onError }: PresetEditPageProp
           name: name.trim(),
           mode,
           durationMin: mode === "countdown" ? durationMin : undefined,
+          ...(mode === "countdown" ? cycle : {}),
         });
         toast.success(pomoText("ui.presetCreated"));
       } else {
@@ -89,6 +103,8 @@ export function PresetEditPage({ presetId, onBack, onError }: PresetEditPageProp
           mode,
           // 正计时不读时长，保留原值（后端对 undefined 不更新该列）
           durationMin: mode === "countdown" ? durationMin : undefined,
+          // 正计时不能循环，后端会把轮数归 1
+          ...(mode === "countdown" ? cycle : {}),
         });
         if (preset && preset.archived !== archived) {
           await tauri.pomodoroArchivePreset(presetId, archived);
@@ -265,6 +281,14 @@ export function PresetEditPage({ presetId, onBack, onError }: PresetEditPageProp
                 ))}
               </div>
             </section>
+          ) : null}
+
+          {mode === "countdown" ? (
+            <CycleSection
+              value={cycle}
+              focusMin={durationMin}
+              onChange={patch => setCycle(value => ({ ...value, ...patch }))}
+            />
           ) : null}
 
           {!isNew ? (
