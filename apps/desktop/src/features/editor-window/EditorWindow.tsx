@@ -29,7 +29,7 @@ import {
   X,
 } from "lucide-react";
 import type { EditorRef } from "@tau/editor";
-import { IconButton, Menu, Popover, cn, toast, useEdgeFade, FADE_SCROLL_CLASS } from "@tau/ui";
+import { IconButton, Menu, cn, toast, useEdgeFade, FADE_SCROLL_CLASS } from "@tau/ui";
 import ContentEditor from "@/components/ContentEditor";
 import { ErrorBoundary } from "@tau/ui";
 import { CollaborativeTitleField } from "@/components/CollaborativeTitle";
@@ -38,6 +38,7 @@ import ContentCollaborationControl, {
 } from "@/components/ContentCollaborationControl";
 import {
   ContentOutline,
+  ContentOutlineRail,
   extractContentHeaders,
   resolveEditorHeaderAnchor,
   type OutlineHeader,
@@ -152,6 +153,7 @@ export function EditorWindow({
     []
   );
   const outlineAsColumn = outlineOn && outlineFits && headers.length > 0;
+  const outlineAsRail = outlineOn && !outlineFits && headers.length > 0;
 
   /* 选中字数 + 打字机滚动：都跟随编辑区内的 DOM 选区 */
   useEffect(() => {
@@ -365,18 +367,7 @@ export function EditorWindow({
         />
         {!focusMode && (
           <>
-            {outlineOn && !outlineAsColumn && headers.length > 0 ? (
-              <Popover
-                placement="bottom-end"
-                arrow={false}
-                className="w-[240px] p-2"
-                trigger={outlineButton}
-              >
-                {outlineNode}
-              </Popover>
-            ) : (
-              outlineButton
-            )}
+            {outlineButton}
             <IconButton
               onClick={togglePin}
               title={t(pinned ? "action.unpin" : "action.pin")}
@@ -399,6 +390,14 @@ export function EditorWindow({
           </div>
         )}
         <div ref={setScrollEl} className={cn(FADE_SCROLL_CLASS, "@container min-h-0 flex-1")}>
+          {outlineAsRail && !focusMode && (
+            <ContentOutlineRail
+              headers={headers}
+              scrollEl={scrollEl}
+              resolveAnchor={resolveAnchor}
+              top={32}
+            />
+          )}
           {/* 严格对称三列：左留白 | 居中正文 | 右留白；右留白足够宽时大纲落在第 3 列 */}
           <div className="grid min-h-full" style={SYMMETRIC_PAGE_GRID_STYLE}>
             {/* 纵向 flex：正文区撑满余高，标签行内容短时贴纸面底部、内容长时跟在正文末 */}

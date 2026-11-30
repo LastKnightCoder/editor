@@ -43,7 +43,35 @@ const brief = (items: TimelineItem[]) =>
         : `${item.kind}:${item.start}-${item.end}`
   );
 
+it("旧跨天安排按选中日裁剪占用和进行中比例，不产生负时长", () => {
+  const next = new Date(2026, 9, 6).getTime();
+  const overnight = ev(1380, 60, { endDate: next, todoItemId: 9 });
+  const blocks = (day: number, nowMs: number) =>
+    buildDayTimeline({ day, events: [overnight], nowMs }).filter(item => item.kind === "event");
+  expect(blocks(DAY, at(23, 30))).toMatchObject([
+    { start: 1380, end: 1440, phase: { kind: "live", split: 0.5 } },
+  ]);
+  expect(blocks(next, at(0, 30, next))).toMatchObject([
+    { start: 0, end: 60, phase: { kind: "live", split: 0.5 } },
+  ]);
+});
+
 describe("eventPhase", () => {
+  it.each([
+    [2, 8],
+    [10, 1],
+    [2, 29],
+    [9, 25],
+    [3, 5],
+    [9, 4],
+  ])("切换日浮动安排按墙上时间判断进行中，日期=%s/%s", (month, date) => {
+    const day = new Date(2026, month, date).getTime();
+    const event = ev(540, 600, { startDate: day, endDate: day, todoItemId: 3 });
+    expect(eventPhase(event, new Date(2026, month, date, 9, 30).getTime())).toEqual({
+      kind: "live",
+      split: 0.5,
+    });
+  });
   const e = ev(hm(9), hm(11));
   it("已结束是记录，未开始是计划", () => {
     expect(eventPhase(e, at(11))).toEqual({ kind: "record" });

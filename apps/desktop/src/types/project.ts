@@ -33,6 +33,8 @@ export enum EProjectItemType {
 }
 
 export interface ProjectItem {
+  metadataUpdateTime?: number;
+  contentUpdateTime?: number;
   contracts?: ContentContractDictionary;
   id: number;
   createTime: number;
@@ -62,6 +64,17 @@ export type UpdateProjectItem = Omit<
   "createTime" | "updateTime" | "content" | "count"
 >;
 
+export type ProjectTreeItem = Omit<
+  ProjectItem,
+  "content" | "count" | "contracts" | "metadataUpdateTime" | "contentUpdateTime"
+>;
+
+export interface ProjectItemMetadataPatch {
+  id: number;
+  title?: string;
+  tags?: string[];
+}
+
 export interface ProjectDocumentPosition {
   projectId: number;
   /** 0 表示项目根目录。 */
@@ -69,6 +82,15 @@ export interface ProjectDocumentPosition {
 }
 
 export type ProjectLinkSourceType = "card" | "article" | "document";
+
+export interface ProjectDocumentMoveTarget {
+  projectId: number;
+  /** 0 表示项目根目录，仅支持 inside。 */
+  documentId: number;
+  placement: "before" | "after" | "inside";
+  /** before/after 的目标有多处挂载时，指定其中一处的父文档。 */
+  parentId?: number;
+}
 
 export type ProjectDocumentMutation =
   | {
@@ -87,8 +109,8 @@ export type ProjectDocumentMutation =
       action: "move";
       position: ProjectDocumentPosition;
       documentId: number;
-      target: ProjectDocumentPosition;
-      index?: number;
+      documentTitle: string;
+      target: ProjectDocumentMoveTarget;
     };
 
 export interface ProjectDocumentMutationResult extends ProjectDocumentPosition {

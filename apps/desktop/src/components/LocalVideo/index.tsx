@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, memo, forwardRef, useCallback } from "react";
-import { useAsyncEffect, useMemoizedFn } from "ahooks";
+import { useMemoizedFn } from "ahooks";
 import { getHomeDir } from "@/commands";
 import { remoteResourceToLocal } from "@/utils";
 import { resolveLocalMediaPath, toLocalMediaPreviewUrl } from "@/utils/localMediaPath";
@@ -9,12 +9,18 @@ import { VideoPlayer, type VideoPlayerProps } from "@tau/shared";
 type LocalVideoProps = VideoPlayerProps & {
   src: string;
   resolveResource?: (url: string) => Promise<string>;
+  onLoadError?: (error: unknown) => void;
 };
 
 const LocalVideo = memo(
   forwardRef<HTMLVideoElement, LocalVideoProps>((props, ref) => {
-    const { src, children, resolveResource, ...rest } = props;
-    console.log("[LocalVideo] 接收到的 src:", src);
+    const { src, children, resolveResource, onError, onLoadError, ...rest } = props;
+    const loadError = useRef(onLoadError);
+    loadError.current = onLoadError;
+    const sourceVersion = useRef(0);
+    const cancelSource = useCallback(() => {
+      sourceVersion.current++;
+    }, []);
 
     const [previewUrl, setPreviewUrl] = useState<string>("");
     const videoTitle = typeof rest?.title === "string" ? (rest.title as string) : undefined;
@@ -46,52 +52,59 @@ const LocalVideo = memo(
       return innerRef.current;
     });
 
-    useAsyncEffect(async () => {
-      console.time("localVideo");
-      try {
-        const resolved = await resolveMediaSource(src, {
-          kind: "video",
-          resolveCollaborationResource: resolveResource,
-          autoCacheRemote: true,
-          title: videoTitleRef.current,
-        });
-        if (!resolved) {
-          setPreviewUrl("");
-          currentMethod.current = "default";
-          return;
-        }
-        currentMethod.current =
-          resolved.method === "app-protocol"
-            ? "localhost"
-            : resolved.method === "blob"
-              ? "read-file"
-              : "default";
+    useEffect(() => {
+      const version = ++sourceVersion.current;
+      void (async () => {
+        try {
+          const resolved = await resolveMediaSource(src, {
+            kind: "video",
+            resolveCollaborationResource: resolveResource,
+            autoCacheRemote: true,
+            title: videoTitleRef.current,
+          });
+          if (version !== sourceVersion.current) return;
+          if (!resolved) {
+            setPreviewUrl("");
+            currentMethod.current = "default";
+            return;
+          }
+          currentMethod.current =
+            resolved.method === "app-protocol"
+              ? "localhost"
+              : resolved.method === "blob"
+                ? "read-file"
+                : "default";
 
-        const videoElement = getVideoElement();
-        if (videoElement && currentMethod.current !== "default") {
-          currentTime.current = videoElement.currentTime;
-          playStatus.current = !videoElement.paused;
+          const videoElement = getVideoElement();
+          if (videoElement && currentMethod.current !== "default") {
+            currentTime.current = videoElement.currentTime;
+            playStatus.current = !videoElement.paused;
+          }
+          setPreviewUrl(resolved.url);
+        } catch (error) {
+          if (version !== sourceVersion.current) return;
+          console.error("[video] 视频取源失败", error);
+          setPreviewUrl("");
+          loadError.current?.(error);
         }
-        setPreviewUrl(resolved.url);
-      } finally {
-        console.timeEnd("localVideo");
-      }
-    }, [src, resolveResource]);
+      })();
+      return cancelSource;
+    }, [src, resolveResource, getVideoElement, cancelSource]);
 
     useEffect(() => {
       const videoElement = getVideoElement();
       if (videoElement && previewUrl) {
         videoElement.currentTime = currentTime.current;
         if (playStatus.current) {
-          videoElement.play().then();
+          void videoElement.play().catch(error => console.warn("[video] 无法恢复播放", error));
         }
       }
     }, [previewUrl, getVideoElement]);
 
     const handleOnError = useMemoizedFn(
       async (e: React.SyntheticEvent<HTMLVideoElement, Event>) => {
-        // @ts-ignore
-        const errorCode = e.target.error?.code as string;
+        const version = sourceVersion.current;
+        const errorCode = String(e.currentTarget.error?.code ?? "");
         const errorMessage: string =
           {
             "1": "MEDIA_ERR_ABORTED - 用户取消加载",
@@ -102,43 +115,53 @@ const LocalVideo = memo(
 
         console.error("视频错误:", errorMessage);
 
-        if (currentMethod.current === "localhost") {
-          let localUrl = await resolveLocalMediaPath(src);
+        try {
+          if (currentMethod.current === "localhost") {
+            let localUrl = await resolveLocalMediaPath(src);
+            if (version !== sourceVersion.current) return;
 
-          if (localUrl.startsWith("http")) {
-            try {
-              localUrl = await remoteResourceToLocal(localUrl);
-            } catch (error) {
-              console.error(error);
-              setPreviewUrl(localUrl);
-              currentMethod.current = "default";
-              return;
+            if (localUrl.startsWith("http")) {
+              try {
+                localUrl = await remoteResourceToLocal(localUrl);
+                if (version !== sourceVersion.current) return;
+              } catch (error) {
+                if (version !== sourceVersion.current) return;
+                console.error(error);
+                setPreviewUrl(localUrl);
+                currentMethod.current = "default";
+                return;
+              }
             }
+
+            const homeDir = await getHomeDir();
+            if (version !== sourceVersion.current) return;
+            const absolutePath = localUrl.startsWith("~")
+              ? `${homeDir}${localUrl.slice(1)}`
+              : localUrl;
+            const { url: videoUrl } = await toLocalMediaPreviewUrl(absolutePath);
+            if (version !== sourceVersion.current) return;
+            setPreviewUrl(videoUrl);
+
+            currentMethod.current = "read-file";
+
+            return;
+          } else if (currentMethod.current === "read-file") {
+            setPreviewUrl(src);
+            currentMethod.current = "default";
+          } else {
+            onError?.(e);
           }
-
-          const homeDir = await getHomeDir();
-          const absolutePath = localUrl.startsWith("~")
-            ? `${homeDir}${localUrl.slice(1)}`
-            : localUrl;
-          const { url: videoUrl } = await toLocalMediaPreviewUrl(absolutePath);
-          setPreviewUrl(videoUrl);
-
-          currentMethod.current = "read-file";
-
-          return;
-        } else if (currentMethod.current === "read-file") {
-          setPreviewUrl(src);
-          currentMethod.current = "default";
+        } catch (error) {
+          if (version !== sourceVersion.current) return;
+          console.error("[video] 视频备用取源失败", error);
+          loadError.current?.(error);
         }
       }
     );
 
     if (!previewUrl) {
-      console.log("[LocalVideo] previewUrl 为空，不渲染");
       return null;
     }
-
-    console.log("[LocalVideo] 最终渲染的 previewUrl:", previewUrl);
 
     return (
       <VideoPlayer

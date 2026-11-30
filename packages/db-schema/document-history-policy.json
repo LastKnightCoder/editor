@@ -1,4 +1,6 @@
 {
   "checkpointVersions": 128,
-  "checkpointReplayBytes": 1048576
+  "checkpointReplayBytes": 1048576,
+  "coldAfterDays": 30,
+  "retainedRecords": 100
 }

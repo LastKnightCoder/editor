@@ -44,4 +44,24 @@ describe("代码块显示类命令", () => {
     execute("tau.code-block.toggle-wrap");
     expect(blockOf(editor)).not.toHaveProperty("wrap");
   });
+
+  it("注册了默认值时按生效值切换，与默认相同就清除单独设置，不同才存显式值", () => {
+    const { editor, execute } = setup();
+    const defaults = { wrap: true, lineNumbers: false };
+    editor.tryGetService = () =>
+      ({
+        get: () => defaults,
+        subscribe: () => () => undefined,
+      }) as never;
+
+    execute("tau.code-block.toggle-wrap");
+    expect(blockOf(editor).wrap).toBe(false);
+    execute("tau.code-block.toggle-wrap");
+    expect(blockOf(editor)).not.toHaveProperty("wrap");
+
+    execute("tau.code-block.toggle-line-numbers");
+    expect(blockOf(editor).lineNumbers).toBe(true);
+    execute("tau.code-block.toggle-line-numbers");
+    expect(blockOf(editor)).not.toHaveProperty("lineNumbers");
+  });
 });

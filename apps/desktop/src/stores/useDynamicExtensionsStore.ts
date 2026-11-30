@@ -25,6 +25,7 @@ const useDynamicExtensionsStore = create<IDynamicExtensionsStore>(set => ({
       { default: whiteboardExtension },
       { default: databaseExtension },
       { default: queryDatabaseExtension },
+      { videoRefExtension, videoScreenshotExtension },
     ] = await Promise.all([
       import("@/editor-extensions/content-link"),
       import("@/editor-extensions/chat-ref"),
@@ -32,6 +33,7 @@ const useDynamicExtensionsStore = create<IDynamicExtensionsStore>(set => ({
       import("@/editor-extensions/whiteboard"),
       import("@/editor-extensions/database"),
       import("@/editor-extensions/query-database"),
+      import("@/editor-extensions/video-ref"),
     ]);
     set({
       extensions: [
@@ -41,6 +43,8 @@ const useDynamicExtensionsStore = create<IDynamicExtensionsStore>(set => ({
         whiteboardExtension,
         databaseExtension,
         queryDatabaseExtension,
+        videoRefExtension,
+        videoScreenshotExtension,
       ],
       initialized: true,
     });

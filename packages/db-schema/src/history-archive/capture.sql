@@ -10,11 +10,11 @@ WITH missing AS (
 ), heads AS MATERIALIZED (
   SELECT d.document_id,(SELECT MAX(v.sequence) FROM content_history_versions v WHERE v.document_id=d.document_id) AS seq FROM temp.history_documents d
 )
-INSERT INTO content_history_versions(document_id,sequence,version_key,previous_key,target_key,checkpoint,metadata,state)
+INSERT INTO content_history_versions(document_id,sequence,version_key,previous_key,target_key,checkpoint,metadata,payload,payload_codec)
 SELECT n.document_id,COALESCE(h.seq,-1)+n.ordinal,n.version_key,
   CASE WHEN json_extract(n.metadata,'$.kind')!='baseline' THEN prev.version_key END,
   COALESCE(json_extract(n.metadata,'$.targetVersion'),target.version_key),
-  n.checkpoint=n.sequence,n.metadata,p.state
+  n.checkpoint=n.sequence,n.metadata,p.state,'raw'
 FROM missing n
 LEFT JOIN heads h USING(document_id)
 LEFT JOIN temp.history_input prev ON prev.document_id=n.document_id AND prev.sequence=n.sequence-1
@@ -25,7 +25,7 @@ ORDER BY n.document_id,n.sequence;
 
 -- A listed but unsealed group may absorb another edit before it is previewed or synced.
 UPDATE content_history_versions AS v
-SET (metadata,checkpoint,state)=(SELECT n.metadata,n.checkpoint=n.sequence,p.state
+SET (metadata,checkpoint,payload,payload_codec)=(SELECT n.metadata,n.checkpoint=n.sequence,p.state,'raw'
   FROM temp.history_input n JOIN temp.history_payload p USING(document_id,sequence)
   WHERE n.document_id=v.document_id AND n.version_key=v.version_key)
 WHERE (v.document_id,v.version_key) IN (
@@ -33,5 +33,5 @@ WHERE (v.document_id,v.version_key) IN (
   JOIN content_history_versions saved ON saved.document_id=n.document_id AND saved.version_key=n.version_key
   WHERE json_extract(n.metadata,'$.groupOperationId') IS NOT NULL
     AND json_extract(saved.metadata,'$.operationId')!=json_extract(n.metadata,'$.operationId')
-    AND json_extract(saved.metadata,'$.sealed') IS NOT 1
+    AND json_extract(saved.metadata,'$.sealed') IS NOT 1 AND saved.retired=0
 );

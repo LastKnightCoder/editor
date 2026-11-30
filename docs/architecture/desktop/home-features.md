@@ -30,7 +30,9 @@
 
 ### 待办安排与日程编辑
 
-- 任务型日程 = 用户日历里 `calendar_event.todo_item_id` 非空的事件，只经 `calendar-event:create-for-todo`（拖入）或 `todo:create-with-schedule`（快速添加写了时段）产生；`calendar-event:update` 整行更新**不改**该列。识别一律看 `todoItemId`，不按日历名；系统待办日历只剩截止 / 周期（标记）。
+- 任务型日程 = 用户日历里 `calendar_event.todo_item_id` 非空的事件，只经 `calendar-event:create-for-todo`（拖入）、`todo:create-with-schedule`（快速添加写了时段、日程新建弹窗选「待办」）或 `todo:convert-event`（普通日程转为待办）产生；`todo:unlink-schedule` 清空该列变回普通日程；`calendar-event:update` 整行更新**不改**该列。识别一律看 `todoItemId`，不按日历名；系统待办日历只剩截止 / 周期（标记）。
+- 日程转为待办在主进程一个事务内完成：备注正文改挂到新待办描述（只换归属，不增减引用）、提醒清空、时区列清空并按本机墙上时间落回。转换与新建安排返回原连接内的短期撤销凭据，恢复字段只留在主进程；撤销校验待办、正文及关联状态未变化，新建撤销明确删除本次安排，不套用普通删除的历史保留策略。系统 / 归档日历、已关联独立或文档待办、跨天或无法按本机墙上时间表达的日程不可转换，可转换原因由主进程统一查询。
+- 待办安排只接受单日时段，表单不得静默截断结束日期。转换、撤销和解除关联的回包核对原库连接，只更新仍对应的抽屉请求，并经过未保存守卫；旧表单携带的待办关联身份与当前记录不符时拒绝整行更新。
 - 安排概况用 `useTodoSchedules(ids)`（schedule 域查询，随 `schedule:changed` 失效；待安排面板与待办详情共用），不要为此全量拉事件。
 - 可编辑判定统一 `eventTone.ts` 的 `isEditableEvent`（非系统分组日历），表单与周视图拖动共用。拖动手势 `hooks/useEventDrag`：pointer + 指针捕获，阈值内仍是点击（`consumeClick` 判别）；进行中按 Esc 在 capture 阶段取消并消费，属于手势局部消费，不进 `useOverlayDismiss`。
 - 删除日程走 `pendingDeleteStore`：隐藏 + Toast 撤销，到时或 ScheduleView 卸载才落库；过滤在 `useCalendarEvents` 里统一做。不得改回「先删再重建」（删除会连带备注 content）。
@@ -65,11 +67,25 @@
 
 插件 SDK 的 `context.flashcards` 经 `app/plugins/flashcards.ts` 注入：查卡组走 `flashcards:read`，直接创建与自动保存走 `flashcards:write`（异步准备后与每张卡写入前复核授权），`openCreate` 要求用户操作、窗口内保存由用户确认。AI 制卡只走通用 `context.ai.requestCapability("flashcardGeneration")`，无闪卡专用授权、缓存或模型分配分支；`generate` 只返回草稿，自动保存逐项返回 cards/failed，取消或拒绝授权停止后续写入。插件写入后必须经 `invalidateFlashcardViews` 刷新来源窗口原库查询（主进程通知排除来源窗口），批量部分提交后即使取消/失败也刷新。创建结果经 `services/flashcard-results.ts` 转 SDK 草稿结构：自定义引用用 `customContent`、已有正文用不透明 `contentRef`；插件输入经 `context.content.read` 核对正文身份与读取授权（本插件自有正文免业务权限）后映射内部 `contentId`，公共引用编码只在 `utils/plugin-content-ref.ts`。填空题的节点标识与唯一性由 `editorModel.validate` 统一校验。作者用法见 `plugins/tau-plugin-template/docs/flashcards.md`。
 
+### 项目目录与文档更新
+
+项目目录通过 `project:tree` 读取可达条目的元数据，不读取正文快照；查询按项目、资料库和连接代次隔离。可见行及交互保活行按帧批量准备完整条目，正文缓存随视口淘汰。批量导出另行读取完整正文，不依赖目录缓存。
+
+树按展开状态展平并虚拟化，挂载身份取条目祖先链，兄弟排序不改变身份；同一条目的多个挂载分别保留交互状态。重命名、拖动、菜单、弹窗和当前回顾行在交互期间保活，祖先折叠后隐藏保留，交互结束或挂载删除时释放。展开状态仍与思维导图共用持久偏好。
+
+条目菜单共用项目级操作宿主，执行前读取固定目标和资料库连接；弹窗退场后才切换目标，导出选项按挂载保留。标题与标签通过 `project-item:update-metadata` 差量写入，主进程在当前结构上合并，内容相同不写操作、不广播。编辑器保存按文档和连接串行，离页冲刷最后草稿；元数据通知保留未保存字段和正在编辑的正文，保存回执由原编辑器身份发布一次。正文通知只更新正文缓存，不回发元数据事件。
+
+完整条目分别携带元数据时间与正文时间，原 `updateTime` 仍为两者最大值；目录和标题按元数据时间合并，正文按正文时间合并。初始读取、后台刷新和通知交错时拒绝过期响应；切换资料库后旧响应不能进入新库通知流。读取失败保留已有数据并提供重试。
+
 ### AI 新建、关联、删除与移动文档
+
+项目树根目录、子条目与思维导图的添加菜单共用文章、项目文档关联入口。选择器复用 `ContentSelectorModal`，等待关联请求完成，失败保留弹窗以便重试；请求固定选择器打开时的资料库连接，连接替换后需重开。手动关联与 AI 共用 `project:mutate-document` 的 `link` 行为；关联标签规则见 [正文存储](/docs/architecture/content-storage.md#关联内容的标签)。
 
 桌面 AI 默认在卡片、文章和项目文档三个工具组提供 `create_card`、`delete_card`、`create_article`、`delete_article`、`create_project_document`、`delete_project_document`、`link_to_project` 与 `move_project_document`。这些工具都声明 `write`，在异步解析 Markdown 前绑定会话资料库及取消信号。新建返回实体 ID 和正文 ID。卡片和文章使用已有创建、删除命令，项目文档经 `project:mutate-document` 在同一事务内校验目录并写入，成功后刷新活动原库的相关视图。
 
-项目位置由项目 ID 和父文档 ID 指定，父文档 ID 为 0 表示项目根。移动以目标列表最终的零基序号定位，缺省追加。删除返回原位置和 `stillMounted`，移动返回最终位置。关联卡片或文章按目标子列表、来源类型及实体 ID 匹配已有引用并核对正文 ID。关联项目文档按目标子列表与文档 ID 匹配，复用同一条目和子树。首次关联追加到末尾并返回 `changed: true`，已有挂载返回原位置和 `changed: false`。移动拒绝陈旧源位置、重复目标和越界序号，移动和关联均拒绝新建环。目录与正文持有的细则见 [正文存储](/docs/architecture/content-storage.md)。
+项目位置由项目 ID 和父文档 ID 指定，父文档 ID 为 0 表示项目根。移动同时核验源文档 ID 与当前完整标题，并指定目标项目、参照条目与 `before/after/inside`：前两者与目标同级，后者追加到目标内部；目标条目为 0 时仅允许 `inside`，表示项目根目录末尾。目标父目录和最终零基序号在写入事务内解析；同一项目有多个目标挂载时，必须用 `targetParentId` 明确父目录，唯一挂载可省略。移动拒绝陈旧源位置、失效或歧义目标、自身和重复挂载，移动和关联均拒绝新建环。删除返回原位置和 `stillMounted`，移动返回实际父目录和最终序号。
+
+关联卡片或文章按目标子列表、来源类型及实体 ID 匹配已有引用并核对正文 ID。关联项目文档按目标子列表与文档 ID 匹配，复用同一条目和子树。首次关联追加到末尾并返回 `changed: true`，已有挂载返回原位置和 `changed: false`。目录与正文持有的细则见 [正文存储](/docs/architecture/content-storage.md)。
 
 ### 卡片库
 
@@ -91,7 +107,7 @@ AI 的「内容连接工具」由 `mcp/providers/content-link-tools.ts` 默认�
 
 - **连接**：content_links 显式连接 ∪ 正文内联引用（去重），内建于浮层、四种内容实体通用；添加/解除由脉络域的 `ContextLinksSection` + `ContentSelectorModal` 承载（四实体互连，按 contentId 排除自身与已连）。
 - **被引用**：索引库 `entity_refs`，由后台 `entity-context` 模块连库对账、经正文写入总线增量维护。
-- **共用正文**（含 Notebook 笔记投影）。
+- **共用正文**（含 Notebook 笔记与视频笔记投影；视频笔记行打开项目视频页）。
 - **被关联**：按自身与共用正文身份查 `plugin_links` 入边（`to_created_at` 须等于目标当前创建时间，孤儿与自环不算），类型名与图标经 `useEntityKindMeta` 取插件声明；数字 ID 引用类型的创建时间查询在无业务依赖的 `tables/plugin-ref-kinds.ts`（脉络与 plugin-refs 共用）；移动端 `entity_context.rs` 的 `plugin_links_of` 同口径，改规则两端一起改。
 - **来源 / 衍生**：主库谱系 `entity_lineage`，只记复制、从对话存下、剪藏等推导不出的事实，写入经 `recordLineage`，弱引用不级联删除；闪卡、投影、待办关联在查询时推导。
 - **白板使用**：索引库 `whiteboard_refs`（按元素类型解析，连库对账 + 写事件防抖对账）。
@@ -176,6 +192,8 @@ PDF 域统一提供列表轻表、单条查询、创建、选择与阅读器。�
 
 ### 文章 / 卡片库的列表排布
 
-AI 的「文章工具」由 `mcp/providers/article-tools.ts` 默认注册：`set_article_pinned(articleId, pinned)` 设置或取消置顶，`update_article_tags(articleId, tags)` 整体替换标签；参数校验、标签清理与写操作声明和卡片共用 `entity-metadata-tools.ts`。数据库与取消信号取执行上下文，经 `bindDatabaseCommands` 调用 `articles:patch-scoped`，主进程校验库身份与文章存在性，并在当前记录上合并元数据；置顶沿用独立置顶命令，不改变编辑时间。成功且原库仍为活动库时回填文章详情、失效文章分页与标签计数，并发布本窗口文章更新事件；其他窗口沿用主进程广播，切库后的迟到结果不更新新库缓存。
+AI 的「文章工具」由 `mcp/providers/article-tools.ts` 默认注册：`set_article_pinned(articleId, pinned)` 设置或取消置顶，`update_article_tags(articleId, tags)` 整体替换标签；参数校验、标签清理与写操作声明和卡片共用 `entity-metadata-tools.ts`。`document-write-tools.ts` 提供 `update_article_title(articleId, title)` 和 `update_project_document_title(documentId, title)`，分别调用 `articles:patch-scoped` 和 `project-item:update-metadata`；主进程按非零 `contentId` 在同一事务更新文章、项目文档与视频笔记条目的标题，保留正文、其他元数据和目录挂载，相同标题不重复写入。事务提交后才更新活跃正文会话并广播实体通知，关联侧通知包含来源窗口；项目文档工具补发本窗口目标条目的更新事件。
+
+数据库与取消信号取执行上下文，经 `bindDatabaseCommands` 调用元数据命令，主进程校验库身份与文章存在性，并在当前记录上合并补丁；置顶沿用独立置顶命令，不改变编辑时间。成功且原库仍为活动库时刷新对应查询与本窗口实体事件；其他窗口沿用主进程广播，切库后的迟到结果不更新新库缓存。标题写入命令同时触发脉络与检索索引刷新。
 
 列表排布复用 `features/shared/list`，卡片在轻表结果上派生排序，文章分页排序由主进程白名单映射。视图与排序偏好按各域既有作用域保存；分页和数据身份不依赖 UI 标签，组件不复制另一套列表控制器。

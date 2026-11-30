@@ -152,6 +152,7 @@ fn open_with_timeout(
         _ => reqwest::redirect::Policy::limited(5),
     };
     let client = reqwest::Client::builder()
+        .user_agent(concat!("Tau-Mobile/", env!("CARGO_PKG_VERSION")))
         .redirect(redirect)
         .connect_timeout(Duration::from_secs(30))
         .build()
@@ -457,6 +458,50 @@ mod tests {
             headers.push(byte[0]);
         }
         headers
+    }
+    #[tokio::test]
+    async fn sends_default_user_agent_and_preserves_plugin_override() {
+        // GitHub 拒绝缺少 User-Agent 的请求；回归测试检查真实网络出口。
+        for custom_header in [None, Some("User-Agent"), Some("uSeR-aGeNt")] {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = server.local_addr().unwrap();
+            let worker = std::thread::spawn(move || {
+                let (mut socket, _) = server.accept().unwrap();
+                let header = String::from_utf8(headers(&mut socket)).unwrap();
+                let agents: Vec<_> = header
+                    .lines()
+                    .filter_map(|line| line.split_once(':'))
+                    .filter(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+                    .map(|(_, value)| value.trim())
+                    .collect();
+                let accepted = match agents.as_slice() {
+                    [agent] if custom_header.is_some() => *agent == "plugin-client/1.0",
+                    [agent] => !agent.is_empty(),
+                    _ => false,
+                };
+                let status = if accepted { "200 OK" } else { "403 Forbidden" };
+                write!(
+                    socket,
+                    "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            });
+            let mut req = request(
+                format!("http://{address}/repos/owner/repo/contents"),
+                "GET",
+                None,
+            );
+            if let Some(name) = custom_header {
+                req.headers.push((name.into(), "plugin-client/1.0".into()));
+            }
+            let transfer = open(req).unwrap();
+            let meta = tokio::time::timeout(Duration::from_secs(5), response(&transfer))
+                .await
+                .unwrap()
+                .unwrap();
+            worker.join().unwrap();
+            assert_eq!(meta.status, 200, "User-Agent header: {custom_header:?}");
+        }
     }
     #[tokio::test]
     async fn status_auth_and_binary_are_preserved_without_buffering_response() {

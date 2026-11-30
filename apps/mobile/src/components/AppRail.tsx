@@ -11,6 +11,7 @@ import { useRouterContext, switchTabScreen, isTabRoot, type Navigator } from "..
 import { QuickCreateMenu } from "./QuickCreateMenu";
 import { useQuickCreate, type QuickCreateKey } from "./useQuickCreate";
 import { NAV_TABS, useActiveTab } from "./navTabs";
+import { useFeedbackUnread } from "../features/settings/feedback/inboxStore";
 import { setScreenInsetLeft } from "../router/screenInset";
 import { useFeatureEntries, type FeatureEntry } from "../features/featureEntries/useFeatureEntries";
 import { fitRailPins, type RailFit } from "./railFit";
@@ -56,6 +57,7 @@ export function AppRail() {
   // 自选入口打开的页面不归属任何 Tab，此时 Tab 不高亮
   const tabActive = useActiveTab();
   const activeTab = activePin ? null : tabActive;
+  const feedbackUnread = useFeedbackUnread();
   const topEntryId = entries[entries.length - 1]?.id;
   const navRef = useRef<HTMLElement | null>(null);
 
@@ -203,6 +205,7 @@ export function AppRail() {
               key={tab.key}
               label={tab.label}
               active={activeTab === tab.key}
+              dot={tab.key === "settings" && feedbackUnread > 0}
               icon={active => (
                 <Icon size={21} strokeWidth={active ? 2.3 : 1.9} aria-hidden="true" />
               )}
@@ -299,6 +302,8 @@ export function AppRail() {
 function RailItem(props: {
   label: string;
   active: boolean;
+  /** 右上角红点（「我的」有未读的反馈回复时） */
+  dot?: boolean;
   expanded?: boolean;
   icon: (active: boolean) => ReactNode;
   onClick: () => void;
@@ -317,10 +322,16 @@ function RailItem(props: {
     >
       <span
         className={cn(
-          "grid h-[30px] w-[52px] place-items-center rounded-full transition-colors duration-200",
+          "relative grid h-[30px] w-[52px] place-items-center rounded-full transition-colors duration-200",
           props.active && "bg-accent-soft"
         )}
       >
+        {props.dot && (
+          <span
+            aria-hidden="true"
+            className="bg-accent absolute top-0 right-[7px] size-[7px] rounded-full"
+          />
+        )}
         {props.icon(props.active)}
       </span>
       <span className="max-w-full truncate px-0.5">{props.label}</span>

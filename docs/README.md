@@ -49,6 +49,7 @@
 | 质量与验证 | [移动录音与转写](./guides/dev-mobile-recording.md)             |
 | 质量与验证 | [子 Agent 压测](./guides/dev-subagent-stress.md)               |
 | 质量与验证 | [模型出站验证](./guides/ops-model-request-validation.md)       |
+| 质量与验证 | [本地模型目录验证](./guides/dev-model-storage-verification.md) |
 | 运维与发行 | [客户端构建与安装](./guides/ops-client-build-install.md)       |
 | 运维与发行 | [构建体积与产物一致性](./guides/ops-build-size.md)             |
 | 运维与发行 | [macOS 签名与公证](./guides/ops-macos-code-signing.md)         |
@@ -76,8 +77,6 @@
 
 按 [任务收尾规则](./tasks/README.md)维护目标、方案、决策、进度和验证；完成或放弃后评估事实变化、退役任务并更新索引。期限 90 天。
 
-[Agent 扩展修复与 master 合并](./tasks/agent-extension-master-merge/README.md) 记录交互修复、合并影响与真实 Pi 扩展回归验证。
-
 [存量界面三语迁移](./tasks/i18n-migration/README.md) 记录按功能闭环推进的替换批次、词典归属、每批验收和后续计划。
 
 [画框性能](./tasks/whiteboard-frame-performance/README.md) 记录 1× / 2× / 4× CPU 降速的实际位移验收、提交优化与尚未达标的结构操作。
@@ -93,6 +92,8 @@
 [白板思维导图增强](./tasks/whiteboard-mindmap.md) 记录多种布局、快捷键与 Markdown 互转、概要/外框/联系线的分批方案与验证。
 
 [平板适配](./tasks/tablet-layout.md) 记录窗口三档、左导航条、浮层居中与宽屏排版的方案、批次与验证。
+
+[视频笔记作为卡片、文章、项目文档使用](./tasks/video-note-sharing/README.md) 记录共用正文的添加入口、视频引用节点的来源身份、右栏预览、来源不可用的恢复与删除语义。
 
 [桌面与移动正文 Yjs 合并同步](./tasks/content-sync/README.md) 记录三种同步偏好、共同 Yjs 基线、正文状态发布、两端适配与一致性验证方案。
 

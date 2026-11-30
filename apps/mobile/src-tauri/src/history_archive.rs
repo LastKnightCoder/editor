@@ -30,15 +30,23 @@ pub(crate) fn capture(
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(archive_sql!("documents"))?;
         tx.execute(archive_sql!("select-documents"), [document])?;
+        crate::history_payload::prepare_backup(&tx)?;
         tx.execute_batch(archive_sql!("recover"))?;
         for input in [archive_sql!("closed-input"), archive_sql!("mobile-input")] {
             tx.execute_batch(input)?;
             tx.execute_batch(archive_sql!("resolve-versions"))?;
             tx.execute_batch(archive_sql!("capture"))?;
+            let documents = selected_documents(&tx)?;
+            for document in &documents {
+                crate::history_retention::hydrate(&tx, document)?;
+            }
             tx.execute_batch("DROP VIEW temp.history_payload; DROP VIEW temp.history_input; DROP VIEW temp.history_raw")?;
         }
         if document.is_none() || preview.is_some() {
             tx.execute(archive_sql!("fix-versions"), [preview])?;
+        }
+        for document in selected_documents(&tx)? {
+            crate::history_retention::retain_document(&tx, &document)?;
         }
         if replacing {
             tx.execute_batch(archive_sql!("preserve"))?;
@@ -56,6 +64,11 @@ pub(crate) fn capture(
     })();
     let detach = db.execute_batch("DETACH DATABASE history_cache");
     result.and(detach).map_err(|e| e.to_string())
+}
+
+fn selected_documents(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare("SELECT d.document_id FROM temp.history_documents d WHERE EXISTS(SELECT 1 FROM content_history_versions v WHERE v.document_id=d.document_id)")?
+        .query_map([],|r|r.get(0))?.collect()
 }
 
 pub(crate) fn read(
@@ -80,10 +93,16 @@ pub(crate) fn read(
         false,
         sequence,
     )?;
-    read_versions(&db, document, before, sequence)
+    let result = read_versions(&db, document, before, sequence);
+    let name = db.database_name().to_string();
+    drop(db);
+    if result.is_ok() {
+        crate::history_compression::request(app.clone(), name);
+    }
+    result
 }
 
-fn read_versions(
+pub(crate) fn read_versions(
     db: &Connection,
     document: &str,
     before: Option<i64>,
@@ -110,6 +129,16 @@ fn read_versions(
     };
     let (raw, previous,key,undone):(String,Option<i64>,String,bool)=db.query_row("SELECT metadata,previous_sequence,version_key,undone FROM temp.history_version_entries WHERE document_id=? AND sequence=?",params![document,sequence],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(|e|e.to_string())?;
     let entry: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let updates = read_updates(db, document, sequence)?;
+    let previous_updates = previous
+        .map(|seq| read_updates(db, document, seq))
+        .transpose()?;
+    Ok(
+        json!({"entry":entry,"updates":updates,"previousSequence":previous,"previousUpdates":previous_updates,"versionKey":key,"undone":undone}),
+    )
+}
+
+fn read_updates(db: &Connection, document: &str, sequence: i64) -> Result<Vec<String>, String> {
     let mut stmt = db
         .prepare(archive_sql!("read"))
         .map_err(|e| e.to_string())?;
@@ -121,14 +150,14 @@ fn read_versions(
         if updates.is_empty() && !row.get::<_, bool>(1).map_err(|e| e.to_string())? {
             return Err("历史版本缺少起点".into());
         }
-        updates.push(STANDARD.encode(row.get::<_, Vec<u8>>(0).map_err(|e| e.to_string())?));
+        let payload = row.get::<_, Vec<u8>>(0).map_err(|e| e.to_string())?;
+        let codec = row.get::<_, String>(4).map_err(|e| e.to_string())?;
+        updates.push(STANDARD.encode(crate::history_payload::decode(&codec, &payload)?));
     }
     if updates.is_empty() {
         return Err("历史版本缺少数据".into());
     }
-    Ok(
-        json!({"entry":entry,"updates":updates,"previousSequence":previous,"versionKey":key,"undone":undone}),
-    )
+    Ok(updates)
 }
 
 #[cfg(test)]

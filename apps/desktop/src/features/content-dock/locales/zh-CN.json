@@ -1,0 +1,17 @@
+{
+  "label": "内容",
+  "type.card": "卡片",
+  "type.article": "文章",
+  "type.project-item": "项目文档",
+  "type.diary-moment": "日记",
+  "untitled": "未命名",
+  "fallbackTitle": "{{kind}} #{{id}}",
+  "back": "返回{{name}}",
+  "openPage": "在页面中打开",
+  "expand": "放大",
+  "collapse": "收回右栏 (Esc)",
+  "close": "关闭右栏",
+  "missing": "{{kind}}不存在或已被删除",
+  "missingHint": "它可能已在别处被删除。",
+  "titlePlaceholder": "未命名标题"
+}

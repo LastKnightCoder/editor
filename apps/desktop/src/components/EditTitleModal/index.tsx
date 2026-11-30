@@ -16,6 +16,7 @@ export interface EditTitleResult {
 interface EditTitleModalProps {
   open: boolean;
   onCancel: () => void;
+  onAfterClose?: () => void;
   onConfirm: (result: EditTitleResult) => void;
   initialTitle?: string;
   modalTitle?: string;
@@ -26,6 +27,7 @@ interface EditTitleModalProps {
 const EditTitleModal: React.FC<EditTitleModalProps> = ({
   open,
   onCancel,
+  onAfterClose,
   onConfirm,
   initialTitle = "",
   modalTitle,
@@ -46,6 +48,7 @@ const EditTitleModal: React.FC<EditTitleModalProps> = ({
 
   return (
     <Dialog
+      onAfterClose={onAfterClose}
       open={open}
       onOpenChange={next => !next && onCancel()}
       title={modalTitle ?? t("title")}

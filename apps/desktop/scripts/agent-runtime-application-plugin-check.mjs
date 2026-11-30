@@ -127,7 +127,7 @@ export async function verifyApplicationPlugin({
     } });
     globalThis.runtimeBinding = api.bindAgentExtensions('application-check', 'renderer-workspace', runtimeDirectory);
     globalThis.installRuntimePlugin = async artifact => {
-      api.registerPluginPackage(runtimePluginHost, artifact, async () => ({}));
+      api.registerPluginPackage(runtimePluginHost, artifact.manifest, async () => artifact, async () => ({}));
       await runtimePluginHost.enable(artifact.manifest.id);
     };
     globalThis.createRuntimeSession = (id, options) => api.piSessionCreate(id, options);

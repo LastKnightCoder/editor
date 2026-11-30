@@ -728,24 +728,41 @@ export class WhiteboardDocumentsModule {
       );
   }
   async drain(scope: WhiteboardDrainScope) {
+    scope.signal?.throwIfAborted();
     this.drains.add(scope);
-    await Promise.allSettled(
-      [...this.preparing]
-        .filter(
-          entry =>
-            (scope.windowId === undefined || scope.windowId === entry.owner) &&
-            inDrainDatabase(scope, entry.databaseName) &&
-            (!scope.documentId || scope.documentId === entry.documentId)
-        )
-        .map(entry => entry.task)
-    );
+    const cancelPreparing = () => this.drains.delete(scope);
+    scope.signal?.addEventListener("abort", cancelPreparing, { once: true });
+    try {
+      await Promise.allSettled(
+        [...this.preparing]
+          .filter(
+            entry =>
+              (scope.windowId === undefined || scope.windowId === entry.owner) &&
+              inDrainDatabase(scope, entry.databaseName) &&
+              (!scope.documentId || scope.documentId === entry.documentId)
+          )
+          .map(entry => entry.task)
+      );
+    } finally {
+      scope.signal?.removeEventListener("abort", cancelPreparing);
+    }
+    scope.signal?.throwIfAborted();
     const views = this.views(scope).map(view => ({ ...view, requestId: randomUUID() }));
     const offlineDrafts: Uint8Array[] = [];
     let draftBytes = 0,
       unmergedDrafts = false;
     let active = true;
     const cancellations: (() => void)[] = [];
+    const abort = () => {
+      active = false;
+      cancellations.forEach(cancel => cancel());
+      this.drains.delete(scope);
+      resume();
+    };
+    let resumed = false;
     const resume = () => {
+      if (resumed) return;
+      resumed = true;
       for (const view of views) {
         try {
           this.sessions.seal(view.leaseId, view.owner, view.requestId, false);
@@ -753,14 +770,21 @@ export class WhiteboardDocumentsModule {
           // 已消失的租约无需解封，其它视图仍需收到恢复通知。
         }
         const window = BrowserWindow.fromId(view.owner);
-        if (window && !window.isDestroyed())
-          window.webContents.send("whiteboard-document:resume", {
-            leaseId: view.leaseId,
-            requestId: view.requestId,
-          });
+        if (window && !window.isDestroyed()) {
+          try {
+            window.webContents.send("whiteboard-document:resume", {
+              leaseId: view.leaseId,
+              requestId: view.requestId,
+            });
+          } catch (error) {
+            console.warn("[document-exit] 白板恢复视图通知失败，保留日志", error);
+          }
+        }
       }
     };
     try {
+      scope.signal?.throwIfAborted();
+      scope.signal?.addEventListener("abort", abort, { once: true });
       await Promise.all(
         views.map(
           view =>
@@ -818,7 +842,11 @@ export class WhiteboardDocumentsModule {
             })
         )
       );
-      for (const view of views) await this.sessions.flush(view.leaseId, view.owner);
+      scope.signal?.throwIfAborted();
+      for (const view of views) {
+        await this.sessions.flush(view.leaseId, view.owner);
+        scope.signal?.throwIfAborted();
+      }
       if (scope.windowId === undefined && !scope.documentId) {
         const names = scope.databaseName
           ? [scope.databaseName]
@@ -826,6 +854,7 @@ export class WhiteboardDocumentsModule {
         for (const name of names) {
           if (databaseModule.getDatabase(name)?.open) {
             await this.sessions.flushDatabase(name);
+            scope.signal?.throwIfAborted();
           }
         }
       }
@@ -856,6 +885,8 @@ export class WhiteboardDocumentsModule {
       const code =
         error instanceof DrainInterrupted ? "DURABLE_DOCUMENT_UNSAVED" : "DURABLE_DOCUMENT_FAILED";
       throw new Error(`${code}: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      scope.signal?.removeEventListener("abort", abort);
     }
   }
 }

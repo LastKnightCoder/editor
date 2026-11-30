@@ -55,7 +55,7 @@ export function readQueryDiary(db: Database.Database): QueryRecord[] {
             )
           ),
         ],
-        source: { kind: "diary", id: String(row.id), title: day },
+        source: { kind: "diary", id: String(row.id), createdAt: row.create_time, title: day },
       };
     })
     .sort((a, b) => b.date.localeCompare(a.date) || Number(b.id.slice(6)) - Number(a.id.slice(6)));

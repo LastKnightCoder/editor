@@ -60,6 +60,9 @@ vi.mock("@/services/piChatRuntime", () => ({
     }),
   },
 }));
+vi.mock("@/services/piChatSession", () => ({
+  piChatSessionManager: { resolveStartingConversationKey: () => undefined },
+}));
 vi.mock("@/stores/useSettingStore", () => ({
   default: { getState: () => ({ setting: { database: { active: "work.db" } } }) },
 }));

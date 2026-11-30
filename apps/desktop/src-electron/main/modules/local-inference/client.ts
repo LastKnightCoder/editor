@@ -49,9 +49,11 @@ export class InferenceClient {
     }
     const child = utilityProcess.fork(join(__dirname, "local-inference-worker.js"), [], {
       serviceName: "Tau Local Embedding",
-      stdio: "ignore",
+      stdio: "pipe",
     });
     this.child = child;
+    child.stdout?.on("data", data => console.info("[local-inference]", data.toString().trimEnd()));
+    child.stderr?.on("data", data => console.warn("[local-inference]", data.toString().trimEnd()));
     this.timeout = setTimeout(() => this.fail(new Error("本地推理进程启动超时")), 30_000);
     child.on("error", type => {
       if (this.child === child) this.fail(new Error(`本地推理进程异常（${type}）`));
@@ -109,6 +111,12 @@ export class InferenceClient {
     this.active = null;
     for (const pending of this.queue.splice(0)) pending.reject(error);
     child?.kill();
+  }
+
+  async unload(): Promise<void> {
+    if (!this.child) return;
+    const reply = await this.request({ kind: "unload" }, "interactive");
+    if (reply.kind !== "unload") throw new Error("本地推理卸载响应类型不匹配");
   }
 
   dispose() {

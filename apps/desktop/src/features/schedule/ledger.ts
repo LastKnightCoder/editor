@@ -8,6 +8,7 @@
 
 import type { CalendarEvent } from "@/types";
 import type { CalendarRole } from "./eventTone";
+import { localEventInstant } from "@tau/shared/calendar-utils";
 
 export type LedgerPhase =
   | { kind: "record" }
@@ -34,6 +35,28 @@ export function eventPhase(event: CalendarEvent, nowMs: number): LedgerPhase {
   if (endMs <= nowMs) return { kind: "record" };
   if (startMs >= nowMs || endMs <= startMs) return { kind: "plan" };
   return { kind: "live", split: (nowMs - startMs) / (endMs - startMs) };
+}
+
+export function eventMinutesOnDay(event: CalendarEvent, day: number) {
+  const first = localEventInstant(event.startDate, 0);
+  const last = localEventInstant(event.endDate ?? event.startDate, 0);
+  if (event.allDay || event.startTime == null || day < first || day > last) return null;
+  const start = first < day ? 0 : event.startTime;
+  const end = last > day ? DAY_MINUTES : Math.min(DAY_MINUTES, eventEndMinutes(event));
+  return end > start ? { start, end } : null;
+}
+
+export function eventPhaseOnDay(event: CalendarEvent, day: number, nowMs: number): LedgerPhase {
+  const next = new Date(day);
+  next.setDate(next.getDate() + 1);
+  return eventPhase(
+    {
+      ...event,
+      startInstant: Math.max(absStart(event), day),
+      endInstant: Math.min(absEnd(event), next.getTime()),
+    },
+    nowMs
+  );
 }
 
 export function isMarker(event: CalendarEvent, roles: Map<number, CalendarRole>): boolean {
@@ -82,17 +105,16 @@ export function buildDayTimeline({
   const planFrom = isToday ? Math.ceil(nowMin / 15) * 15 : 0;
 
   const timed = events
-    .flatMap(e =>
-      e.allDay || e.startTime === null
-        ? []
-        : [{ event: e, start: e.startTime, end: eventEndMinutes(e) }]
-    )
+    .flatMap(event => {
+      const bounds = eventMinutesOnDay(event, day);
+      return bounds ? [{ event, ...bounds }] : [];
+    })
     .sort((a, b) => a.start - b.start);
 
   const items: TimelineItem[] = timed.map(t => ({
     kind: "event",
     ...t,
-    phase: eventPhase(t.event, nowMs),
+    phase: eventPhaseOnDay(t.event, day, nowMs),
   }));
 
   /** from 为 null 表示第一条日程之前：不算空白（睡眠等），只可能有未来空档 */
@@ -125,12 +147,13 @@ export interface FocusSpan {
   end: number;
 }
 
-const absStart = (e: CalendarEvent) => e.startInstant ?? e.startDate + (e.startTime ?? 0) * MINUTE;
+const absStart = (e: CalendarEvent) =>
+  e.startInstant ?? localEventInstant(e.startDate, e.startTime ?? 0);
 const absEnd = (e: CalendarEvent) =>
   e.endInstant ??
   (e.startInstant != null && e.endTime == null
     ? e.startInstant + 60 * MINUTE
-    : (e.endDate ?? e.startDate) + eventEndMinutes(e) * MINUTE);
+    : localEventInstant(e.endDate ?? e.startDate, eventEndMinutes(e)));
 
 /**
  * 把绑定了某事件、且专注时段完整落在该事件时间内的番茄块收进事件（画成专注条），不设容差：

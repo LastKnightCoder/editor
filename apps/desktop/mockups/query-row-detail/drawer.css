@@ -1,0 +1,222 @@
+/* 任务抽屉：查询页内非模态，表格仍可点 */
+.drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  width: 440px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--line-1);
+  box-shadow: var(--shadow-float);
+}
+.narrow .drawer {
+  width: 100%;
+}
+.dr-h {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--line-2);
+}
+.dr-b {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 20px 40px;
+}
+.tk-t {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.ck {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 4px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1.5px var(--ink-3);
+  display: grid;
+  place-items: center;
+  color: var(--ink-inv);
+}
+.ck.on {
+  background: var(--accent);
+  box-shadow: none;
+}
+.ck.round {
+  border-radius: 50%;
+}
+.tk-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.5;
+  resize: none;
+  overflow-wrap: anywhere;
+  border-radius: 6px;
+  padding: 1px 4px;
+  margin: 0 -4px;
+}
+.tk-title[contenteditable="true"]:hover {
+  background: var(--hover);
+}
+.tk-title[contenteditable="true"]:focus {
+  background: var(--hover);
+}
+.ro-note {
+  margin: 4px 0 0 28px;
+  font-size: 12px;
+  color: var(--ink-3);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.occ {
+  margin: 10px 0 0 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.sec {
+  margin-top: 22px;
+}
+.sec-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-bottom: 4px;
+}
+button.sec-h:hover {
+  color: var(--ink-2);
+}
+.fld {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  font-size: 13px;
+}
+.fld .k {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+}
+.fld .v {
+  justify-self: start;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  margin-left: -8px;
+  border-radius: 7px;
+}
+button.v:hover {
+  background: var(--hover);
+}
+.fld .v.empty {
+  color: var(--ink-3);
+}
+.gdot {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+}
+.sub {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+  font-size: 13px;
+}
+.sub .ck {
+  margin-top: 0;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+}
+.sub.done span {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+.ctx {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--page);
+}
+.ctx .sub.cur span {
+  font-weight: 600;
+}
+.desc {
+  min-height: 64px;
+  padding: 8px 10px;
+  margin: 0 -10px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  outline: none;
+}
+.desc:hover,
+.desc:focus {
+  background: var(--hover);
+}
+.dr-f {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line-2);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.dr-f .sp {
+  flex: 1;
+}
+.menu {
+  position: absolute;
+  z-index: 70;
+  min-width: 180px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow:
+    var(--shadow-float),
+    0 0 0 1px var(--line-1);
+}
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  text-align: left;
+}
+.menu button:hover {
+  background: var(--hover);
+}
+.menu button.dng {
+  color: var(--danger);
+}

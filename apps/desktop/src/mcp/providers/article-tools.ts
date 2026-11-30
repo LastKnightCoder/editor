@@ -10,7 +10,7 @@ import type { MCPProviderDefinition } from "./types";
 export const articleToolsProvider: MCPProviderDefinition = {
   id: "article-tools",
   name: "文章工具",
-  description: "新建或删除文章，设置置顶状态和标签。",
+  description: "新建或删除文章，修改文章及关联文档的标题，设置置顶状态和标签。",
   defaultEnabled: true,
   tools: () => [
     ...entityWriteTools("article"),

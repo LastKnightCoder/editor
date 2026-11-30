@@ -31,6 +31,7 @@ import StatisticTable from "./tables/statistic";
 import VecDocumentTable from "./tables/vec-document";
 import FtsTable from "./tables/fts";
 import VideoNoteTable from "./tables/video-note";
+import VideoSourceTable from "./tables/video-source";
 import VideoNoteItemTable from "./tables/video-note-item";
 import ContentTable, { CONTENT_RELEASE_GRACE_MS } from "./tables/content";
 import ContentLinkTable from "./tables/content-link";
@@ -368,6 +369,7 @@ class DatabaseModule implements Module {
       StatisticTable,
       VideoNoteItemTable,
       VideoNoteTable,
+      VideoSourceTable,
       ContentLinkTable,
       ComposeBoardTable,
       EntitySearchTable,

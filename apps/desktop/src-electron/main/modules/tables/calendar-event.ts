@@ -12,8 +12,14 @@ import log from "electron-log";
 import { getMarkdownText, mapContentSnapshots } from "../../services/content-conversion";
 import { getNextTaskEntityId } from "./module-entity-id";
 import type { SqliteRow } from "../../types/table";
+import { localEventInstant } from "@tau/shared/calendar-utils";
 
-import { localEventPoint, eventTimeStorage, type EventZoneInput } from "./calendar-event-time";
+import {
+  localEventPoint,
+  eventTimeStorage,
+  todoScheduleTimeBlock,
+  type EventZoneInput,
+} from "./calendar-event-time";
 
 export default class CalendarEventTable {
   static listEventIds(
@@ -83,6 +89,7 @@ export default class CalendarEventTable {
 
     if (typeof row.start_utc_ms === "number") {
       event.startInstant = row.start_utc_ms;
+      if (typeof row.start_time_zone === "string") event.startTimeZone = row.start_time_zone;
       if (typeof row.end_utc_ms === "number") event.endInstant = row.end_utc_ms;
       const start = localEventPoint(row.start_utc_ms);
       const end = typeof row.end_utc_ms === "number" ? localEventPoint(row.end_utc_ms) : null;
@@ -112,11 +119,10 @@ export default class CalendarEventTable {
     source?: EventZoneInput | false
   ): CalendarEvent {
     const now = Date.now();
-    const independent =
-      source !== false &&
-      !data.todoItemId &&
-      !data.allDay &&
-      CalendarTable.getDirectoryItem(db, data.calendarId)?.editable;
+    const calendar = CalendarTable.getDirectoryItem(db, data.calendarId);
+    if (data.todoItemId != null && calendar?.editable && todoScheduleTimeBlock(data))
+      throw new Error("INVALID_SCHEDULE: 待办安排需要有效的单日时段");
+    const independent = source !== false && !data.todoItemId && !data.allDay && calendar?.editable;
     const zoned = independent
       ? eventTimeStorage(data, source || undefined)
       : [null, null, null, null];
@@ -157,12 +163,16 @@ export default class CalendarEventTable {
 
   /** 新建待办的全天或定时安排（标题取待办，备注不与待办描述共用）。 */
   static createEventForTodo(db: Database.Database, data: CreateTodoSchedule): CalendarEvent {
+    if ("endDate" in data && data.endDate != null && data.endDate !== data.startDate)
+      throw new Error("INVALID_SCHEDULE: 待办安排不能跨天");
     const todo = db.prepare("SELECT title FROM todo_item WHERE id = ?").get(data.todoItemId) as
       | { title: string }
       | undefined;
     if (!todo) throw new Error(`Todo ${data.todoItemId} not found`);
     const calendarId = data.calendarId ?? this.getDefaultUserCalendarId(db);
     if (calendarId == null) throw new Error("NO_USER_CALENDAR: 请先创建一个日历");
+    if (!CalendarTable.getDirectoryItem(db, calendarId)?.writable)
+      throw new Error("CALENDAR_READONLY: 日程所在日历不可修改");
     return this.createEvent(db, {
       calendarId,
       title: todo.title,
@@ -188,12 +198,14 @@ export default class CalendarEventTable {
     const result: Record<number, { next?: CalendarEvent; last?: CalendarEvent; count: number }> =
       {};
     const ids = [...new Set(params.todoItemIds)];
-    const MINUTE = 60_000;
     const startOf = (e: CalendarEvent) =>
-      e.startDate + (e.allDay ? 0 : (e.startTime ?? 0)) * MINUTE;
+      e.startInstant ?? localEventInstant(e.startDate, e.allDay ? 0 : (e.startTime ?? 0));
     const endOf = (e: CalendarEvent) =>
-      (e.endDate ?? e.startDate) +
-      (e.allDay ? 24 * 60 : (e.endTime ?? (e.startTime ?? 0) + 60)) * MINUTE;
+      e.endInstant ??
+      localEventInstant(
+        e.endDate ?? e.startDate,
+        e.allDay ? 1440 : (e.endTime ?? (e.startTime ?? 0) + 60)
+      );
     for (let i = 0; i < ids.length; i += 500) {
       const part = ids.slice(i, i + 500);
       const rows = db
@@ -225,12 +237,24 @@ export default class CalendarEventTable {
       | SqliteRow
       | undefined;
     if (!previous) throw new Error("日程已删除");
+    if (
+      data.expectedTodoItemId !== undefined &&
+      data.expectedTodoItemId !== (previous.todo_item_id ?? null)
+    )
+      throw new Error("EVENT_CHANGED: 日程关联已变化，请重新打开后编辑");
     const changedTime =
       previous.start_date !== data.startDate ||
       (previous.end_date ?? previous.start_date) !== (data.endDate ?? data.startDate) ||
       previous.start_time !== data.startTime ||
       previous.end_time !== data.endTime ||
       Boolean(previous.all_day) !== data.allDay;
+    if (
+      previous.todo_item_id != null &&
+      changedTime &&
+      CalendarTable.getDirectoryItem(db, Number(previous.calendar_id))?.editable &&
+      todoScheduleTimeBlock(data)
+    )
+      throw new Error("INVALID_SCHEDULE: 待办安排需要有效的单日时段");
     const needsZone = previous.start_utc_ms != null || changedTime || source;
     const independent =
       needsZone &&

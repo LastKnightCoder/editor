@@ -5,10 +5,9 @@ import { Network, House, ListTree, Plus } from "lucide-react";
 import { ChevronDown } from "lucide-react";
 import { WHITEBOARD_DOCUMENT_VERSION } from "@tau/whiteboard";
 import { DEFAULT_COLUMNS, DEFAULT_ROWS } from "@/constants";
-import ProjectItem from "./ProjectItem";
+import { ProjectTreeRows } from "./ProjectTreeRows";
 import { ProjectReviewContext } from "../../../review/ProjectReviewContext";
 import { If } from "@tau/ui";
-import For from "@/components/For";
 import { ResizableAndHideableSidebar as ResizeableAndHideableSidebar } from "@tau/ui";
 
 import {
@@ -31,10 +30,15 @@ import { useProjectItemModalStates } from "../shared/hooks/useProjectItemModalSt
 import { useWebLinkHandlers } from "../shared/hooks/useWebLinkHandlers";
 import { useVideoHandlers } from "../shared/hooks/useVideoHandlers";
 import { usePdfHandlers, createProjectItemFromPdf } from "../shared/hooks/usePdfHandlers";
-import { VIDEO_PLUGIN_MENU_PREFIX, buildAddMenuItems } from "../shared/constants/menuItems";
+import {
+  VIDEO_PLUGIN_MENU_PREFIX,
+  buildAddMenuItems,
+  projectContentLinkSource,
+} from "../shared/constants/menuItems";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
 import { renderMenuEntries } from "../shared/menuEntries";
 import { ModalKey } from "../shared/constants/modalKeys";
+import { LinkProjectContentDialog } from "../shared/LinkProjectContentDialog";
 import {
   getFileBaseName,
   selectFile,
@@ -94,6 +98,7 @@ const Project = () => {
   const { whiteboards } = useProjectRefWhiteboards();
   const createPdf = useCreatePdfRecord();
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [linkSourceType, setLinkSourceType] = useState<"article" | "document" | null>(null);
   const [addingParentProjectItemId, setAddingParentProjectItemId] = useState<number | undefined>(
     undefined
   );
@@ -133,11 +138,16 @@ const Project = () => {
     void queryClient.invalidateQueries({ queryKey: ["projects", "detail", Number(id)] });
   });
 
-  const { treeData, loading: treeLoading, reload: reloadProjectTree } = useProjectTreeData(project);
-
-  // 顶层 path 缓存：本组件因侧栏拖宽、菜单开合等重渲染时，内联数组会击穿
-  // ProjectItem 的 memo，导致整棵树级联重渲染
-  const rootPaths = useMemo(() => (project?.children ?? []).map((_, index) => [index]), [project]);
+  const {
+    treeData,
+    loading: treeLoading,
+    error: treeError,
+    reload: reloadProjectTree,
+    updateItem,
+  } = useProjectTreeData(project);
+  const openItem = useMemoizedFn((itemId: number) => {
+    navigator.push("project-detail", { id: Number(id), itemId });
+  });
 
   // 定位脉冲：激活文档及其祖先一次性写入展开（覆盖此前的折叠意图）。
   // 引用稳定化使"集合变化"严格等价于"定位目标或祖先链变化"——
@@ -568,6 +578,9 @@ const Project = () => {
     } else if (key === "link-pdf-project-item") {
       setAddingParentProjectItemId(parentProjectItemId);
       openSelectPdfModal();
+    } else if (projectContentLinkSource(key)) {
+      setAddingParentProjectItemId(parentProjectItemId);
+      setLinkSourceType(projectContentLinkSource(key));
     } else if (key === "link-card-project-item") {
       setAddingParentProjectItemId(parentProjectItemId);
       openSelectCardModal();
@@ -686,7 +699,12 @@ const Project = () => {
               </Menu>
             </div>
           </div>
-          <div className="group/tree flex min-h-0 flex-1 flex-col gap-[2px] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {treeError ? (
+              <button type="button" onClick={() => void reloadProjectTree()}>
+                {t("tree.loadFailed")} · {t("tree.retry")}
+              </button>
+            ) : null}
             {sidebarView === "mindmap" ? (
               treeLoading ? (
                 <div className="flex h-full items-center justify-center text-sm opacity-60">
@@ -716,26 +734,39 @@ const Project = () => {
                     {t("tree.empty")}
                   </div>
                 </If>
-                <For
-                  data={project.children}
-                  renderItem={(projectItemId, index) => (
-                    <ProjectItem
-                      projectItemId={projectItemId}
-                      isRoot
-                      key={projectItemId}
-                      path={rootPaths[index]}
-                      parentProjectItemId={project.id}
-                      parentChildren={project.children}
-                      cards={cards}
-                      whiteboards={whiteboards}
-                      activeAncestorIds={revealAncestorIds}
-                      refreshProject={refresh}
-                    />
-                  )}
+                <ProjectTreeRows
+                  projectId={project.id}
+                  databaseName={databaseName}
+                  treeData={treeData}
+                  activeItemId={itemId}
+                  activeAncestorIds={revealAncestorIds}
+                  onProjectItemChange={updateItem}
+                  onOpenItem={openItem}
+                  cards={cards}
+                  whiteboards={whiteboards}
+                  refreshProject={refresh}
+                  metadataError={Boolean(treeError)}
                 />
               </>
             )}
           </div>
+          {linkSourceType && (
+            <LinkProjectContentDialog
+              key={`${databaseName}:${linkSourceType}`}
+              sourceType={linkSourceType}
+              databaseName={databaseName}
+              projectId={Number(id)}
+              parentId={addingParentProjectItemId ?? 0}
+              onClose={() => {
+                setLinkSourceType(null);
+                setAddingParentProjectItemId(undefined);
+              }}
+              onLinked={() => {
+                refresh();
+                void reloadProjectTree();
+              }}
+            />
+          )}
           <ContentSelectorModal
             title={t("select.card")}
             open={selectCardModalOpen}

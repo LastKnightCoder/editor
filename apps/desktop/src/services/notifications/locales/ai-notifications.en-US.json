@@ -92,5 +92,7 @@
   "skill.doneBody": "Return to the window to review and save",
   "skill.failedTitle": "Skill generation failed",
   "error.targetUnavailable": "The target content was deleted or cannot be opened",
-  "notebook.untitledProduct": "Learning output"
+  "notebook.untitledProduct": "Learning output",
+  "action.download": "Download",
+  "notebook.assetsArrival": "Download the models Notebook sources need for transcription, then retry them"
 }

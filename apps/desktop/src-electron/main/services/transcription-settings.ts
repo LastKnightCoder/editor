@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { app } from "electron";
+import { resolveAppLocale } from "@tau/shared/language";
 import PathUtil from "../utils/PathUtil";
 import {
   localTranscriptionOptions,
@@ -8,17 +10,36 @@ import {
 import { resolveUsageSlot, type SettingForLlmSlots } from "../modules/llm-usage-slot";
 
 interface StoredSettings extends SettingForLlmSlots {
-  transcription?: Parameters<typeof transcriptionDefaults>[0];
+  language?: unknown;
+  transcription?: Parameters<typeof transcriptionDefaults>[0] & {
+    translateToInterfaceLanguage?: boolean;
+  };
   misc?: { transcription?: Parameters<typeof transcriptionDefaults>[1] };
 }
 
-export async function readTranscriptionSettings() {
-  let setting: StoredSettings = {};
+async function readStoredSettings(): Promise<StoredSettings> {
   try {
-    setting = JSON.parse(await readFile(path.join(PathUtil.getAppDir(), "setting.json"), "utf8"));
+    return JSON.parse(await readFile(path.join(PathUtil.getAppDir(), "setting.json"), "utf8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return {};
   }
+}
+
+export async function readTranscriptionLocale() {
+  const setting = await readStoredSettings();
+  return resolveAppLocale(setting.language, app.getLocale());
+}
+
+export async function readTranscriptionOptimizationLocale(): Promise<string | null> {
+  const setting = await readStoredSettings();
+  return setting.transcription?.translateToInterfaceLanguage === false
+    ? null
+    : resolveAppLocale(setting.language, app.getLocale());
+}
+
+export async function readTranscriptionSettings() {
+  const setting = await readStoredSettings();
   const selection = transcriptionDefaults(setting.transcription, setting.misc?.transcription);
   const options = localTranscriptionOptions(selection);
   const llm = options.useLLMOptimization

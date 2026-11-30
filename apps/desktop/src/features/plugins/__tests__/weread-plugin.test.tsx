@@ -52,7 +52,12 @@ async function setup() {
     ...createDesktopExcerpts("data.db"),
   });
   runtimes.push(runtime);
-  registerPluginPackage(runtime.host, artifact, async () => sharedPluginModules);
+  registerPluginPackage(
+    runtime.host,
+    artifact.manifest,
+    async () => artifact,
+    async () => sharedPluginModules
+  );
   await runtime.host.enable("weread");
   return { runtime, push, openSettings };
 }

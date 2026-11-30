@@ -7,6 +7,7 @@
 ## 插件页面与作者 API
 
 - 页面声明 `dockable: true` 后可在主窗口的用户操作中调用 `handle.open(params, { placement: "dock" })`。命令面板沿用 commands.register。右栏通过单个 plugin-page 视图承载，按启用代次 mountId 和 instanceId 保持组件身份；放大只改外框，同参数身份更新 props。停用、注销与切库回收目标（包括被网页盖住的来源）。插件上下文与守卫按展示位置隔离，网页覆盖期间 Activity 保留组件状态并暂停 effect。
+- `ctx.app.open(ref, { placement: "dock" })` 把卡片、文章、项目文档与日记压进右栏历史栈（`features/content-dock`），主对话仍进对话栏；校验在 `PluginHost.readOpenOptions`，白板、项目等整页内容与插件内容不进右栏。
 - `ctx.app.openWeb(url)` 在用户操作中打开主窗口 HTTP(S) 网页，使用宿主的网页右栏和原有浏览分区。显式右栏请求在独立窗口、移动端及浏览器预览拒绝。网页加载和工具栏由宿主负责。
 
 - 插件页面统一经 `features/plugins/pages/plugin-page.page.tsx` 承载，动态定义只在 `DesktopPluginRuntime` 登记，Page 栈机与双注册表不动。承载参数为 pluginId/pageId/instanceId + 标量参数 JSON；single 页每插件页面一实例，params 页默认按完整参数去重、可自定义 getId；`open()` 缺省传空参数，返回/前进保留栈条目自己的参数。
@@ -15,6 +16,12 @@
 - 作者从 `@tau/plugins` 用定义/上下文/页面 API，从 `@tau/ui` 用组件；SDK 根入口只引 React 类型不加载 UI/DOM。`ctx.pages.register` 返回可打开与注销的页面句柄，页面组件不直接导入 Page/store。私有存储 `context.storage` 在 Electron 存当前库 `plugin_kv`（随云同步），浏览器预览用 localStorage 适配。
 - 生产装配：`DesktopPluginProvider` 不默认注册任何业务插件（主题切换示例只在测试夹具）；用户从插件中心安装，生产包禁用 ZIP 安装（开发模式保留）；官方插件与模板以 plugins/ 下的 Git submodule 维护独立 GitHub 历史，主仓库固定提交，安装到 `~/.editor/plugins`。开发构建的「插件开发台」（plugin-workbench.page）只提供已安装插件的调试命令，不承载动态编辑器实验。
 - 已启用状态：`plugin-local:set-enabled` 写主进程 `plugins/.enabled.json`（唯一写入者），窗口 localStorage 仅镜像，不反向导入；首次发现默认停用，旧 `.editor-enabled.json` 不读取；写入广播 `plugin-local:state-changed` 各窗口重读权威快照；SDK Node 入口 local-state 只读。普通页面插件即时启停，静态内容插件完整重启后生效；活跃内容插件须停用并重启后卸载，切库不改变编辑器快照。
+
+插件目录发现与包加载分离：`plugin-discovery` 只读取和验证清单兼容性，模板额外读取经摘要校验的界面词典，不遍历站点资源。`plugin-local:scan` 交付清单、启用状态、来源和维护状态；渲染宿主先登记元信息，在原有激活时机通过 `plugin-local:load` 请求代码快照。请求绑定清单摘要，主进程复验启用状态、来源、维护状态与包身份，包变化时明确拒绝，调用方刷新后重试。
+
+`PluginPackageLoader` 在主进程按插件身份共享已验证快照和并发加载任务；启动内容检查、窗口宿主、后台插件、同步与发布共用该入口。缓存限于当前进程，首次加载完整校验声明的文件，命中缓存仍复验文件指纹，变化后重新核验摘要；更新、回滚应用与卸载提交后使对应快照失效，在途旧代次不能交付。已生效的内容插件启动快照独立保留，继续遵循重启生效规则。加载诊断记录插件 ID、读取文件数与字节数、累计读取和哈希耗时及总耗时；并发文件的累计读取耗时不可与总耗时相加。
+
+安装、更新恢复与发布模板时保留完整包校验。模板列表只提供元信息与词典，实际发布通过 `readTemplatePackage` 取得经完整校验的站点字节快照，后续发布不再重读作者目录。
 
 应用根部注入响应式插件环境，DesktopPluginRuntime 的语义 navigation 入口复用真实侧栏模型；插件页通过 PortalScope/UiHostProvider 接浮层仲裁。显式开发目录、格式 3 装配及独立内容转换边界见[跨端插件宿主](/docs/architecture/plugin-portability.md)。
 

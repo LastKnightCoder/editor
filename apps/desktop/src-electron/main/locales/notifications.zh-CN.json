@@ -6,5 +6,10 @@
   "pomodoro.ended": "专注结束",
   "pomodoro.focusMinutes": "专注 {{minutes}} 分钟",
   "companion.pairTitle": "{{browser}} 想连接到 Tau",
-  "companion.pairBody": "校验码 {{code}}，请在 Tau 中确认"
+  "companion.pairBody": "校验码 {{code}}，请在 Tau 中确认",
+  "feedback.source": "反馈",
+  "feedback.waiting_user.title": "开发者需要你补充信息",
+  "feedback.done.title": "你的反馈已处理",
+  "feedback.clickReply": "点击查看并回复",
+  "feedback.clickView": "点击查看"
 }

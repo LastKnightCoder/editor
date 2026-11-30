@@ -31,7 +31,7 @@ export type Runtime = {
     SharedSessions,
     "sessions" | "views" | "drainDatabase" | "project" | "startAutoFlush"
   > &
-    Pick<ContentSessionRuntime, "broadcast" | "freeze" | "install">;
+    Pick<ContentSessionRuntime, "broadcast" | "freeze" | "install" | "acceptUpdates">;
   store: CollaborationLocalStore;
   contentState: ContentLocalState;
   assets: CollaborationAssetService;
@@ -216,6 +216,7 @@ export async function setup(
     runtime,
     sharedDirectory: directory,
     local: localRuntime,
+    sessionRuntime: local,
     localSessions,
     localStore,
     localDirectory,

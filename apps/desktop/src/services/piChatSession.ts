@@ -118,6 +118,7 @@ export const chatIdFromSessionKey = (key: string): string | null => {
 class PiChatSessionManager {
   private readonly sessions = new Map<string, ChatSessionDescriptor>();
   private readonly creating = new Map<string, Promise<EnsuredChatSession>>();
+  private readonly starting = new Map<string, string>();
   constructor() {
     subscribePiSessionContexts(change => {
       for (const [key, descriptor] of this.sessions)
@@ -135,7 +136,12 @@ class PiChatSessionManager {
     chatId: string,
     databaseName = getChatDatabase()
   ): string | undefined {
-    return this.sessions.get(chatSessionKey(chatScope, chatId, databaseName))?.sessionId;
+    const key = chatSessionKey(chatScope, chatId, databaseName);
+    return this.starting.get(key) ?? this.sessions.get(key)?.sessionId;
+  }
+
+  public resolveStartingConversationKey(sessionId: string): string | undefined {
+    return [...this.starting].find(([, id]) => id === sessionId)?.[0];
   }
 
   /**
@@ -308,6 +314,8 @@ class PiChatSessionManager {
       if (toolSetId) releasePiToolSet(toolSetId);
       throw error;
     }
+    // session_start 可以等待终端作答，此时创建响应和首个原生上下文都尚未返回。
+    this.starting.set(key, sessionId);
     const outcome = await piSessionCreate(sessionId, {
       ...(options.extensions === undefined ? {} : { extensions: options.extensions }),
       ...(toolSetId ? { toolSetId } : {}),
@@ -326,10 +334,14 @@ class PiChatSessionManager {
       ...(options.persist === false ? { persist: false } : {}),
       ...(customTools.length > 0 ? { customTools, activeToolNames: loadout.activeToolNames } : {}),
       ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
-    }).catch(error => {
-      if (toolSetId) releasePiToolSet(toolSetId);
-      throw error;
-    });
+    })
+      .catch(error => {
+        if (toolSetId) releasePiToolSet(toolSetId);
+        throw error;
+      })
+      .finally(() => {
+        if (this.starting.get(key) === sessionId) this.starting.delete(key);
+      });
     if (!outcome.ok) {
       if (toolSetId) releasePiToolSet(toolSetId);
       throw new Error(outcome.error ?? "pi 会话创建失败");

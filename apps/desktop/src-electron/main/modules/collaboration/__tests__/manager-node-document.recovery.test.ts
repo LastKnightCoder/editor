@@ -21,11 +21,97 @@ import type { RuntimeSession } from "../types";
 import { unregisterContentSession } from "../content-sessions";
 import { sourceDraftKey } from "../content-local-state";
 import { setup } from "./manager-node-document.helpers";
+import { preserveSessionCheckpoints } from "../../content-runtime/drain";
 import { must } from "../../../test-support";
 
 afterEach(resetAfterEach);
 
 describe("冷缓存恢复与资料库切换", () => {
+  it("取消超时保存立即恢复编辑，迟到的资源准备不能再写入主库", async () => {
+    const { local, sessionRuntime, localSessions, localAssets, db, localId } = await setup();
+    const session = must(localSessions.get(localId), "local session");
+    await local.project(session);
+    const before = ContentDocumentTable.read(db, 7);
+    const tree = new NodeTree(session.doc);
+    tree.insertText("paragraph", 0, "取消保存的输入", {});
+    const broadcast = sessionRuntime.broadcast.bind(sessionRuntime);
+    vi.spyOn(sessionRuntime, "broadcast").mockImplementation((channel, value) => {
+      if (
+        channel === "collaboration:freeze" &&
+        typeof value === "object" &&
+        value !== null &&
+        "frozen" in value &&
+        value.frozen === false
+      )
+        throw new Error("编辑窗口已不可达");
+      broadcast(channel, value);
+    });
+    let complete!: () => void;
+    const original = localAssets.localizeDocument.bind(localAssets);
+    const waiting = new Promise<void>(resolve => {
+      complete = resolve;
+    });
+    const localize = vi
+      .spyOn(localAssets, "localizeDocument")
+      .mockImplementationOnce(async (...args) => {
+        await waiting;
+        return original(...args);
+      });
+    const controller = new AbortController();
+    const rejected = expect(
+      local.drainDatabase({ reason: "window-close", signal: controller.signal })
+    ).rejects.toThrow("保存已中止");
+    await vi.waitFor(() => expect(localize).toHaveBeenCalled());
+    controller.abort(new Error("保存已中止"));
+    expect(session.info.frozen).toBe(false);
+    expect(sessionRuntime.draining.has(session)).toBe(false);
+    complete();
+    await rejected;
+    expect(ContentDocumentTable.read(db, 7)).toEqual(before);
+    await local.project(session);
+    expect(JSON.stringify(ContentDocumentTable.read(db, 7)?.content)).toContain("取消保存的输入");
+    tree.dispose();
+  });
+
+  it("主库保存失败后的退出检查点完整保留输入，重开后只恢复一次", async () => {
+    const {
+      local,
+      sessionRuntime,
+      localSessions,
+      localStore: store,
+      event,
+      db,
+      localId,
+    } = await setup();
+    const session = must(localSessions.get(localId), "local session");
+    await local.project(session);
+    const tree = new NodeTree(session.doc);
+    tree.insertText("paragraph", 0, "退出保全🙂", {});
+    tree.dispose();
+    db.exec(
+      "CREATE TEMP TRIGGER reject_exit_projection BEFORE UPDATE OF content ON content_document_blocks BEGIN SELECT RAISE(ABORT,'主库暂不可写'); END"
+    );
+    await expect(local.drainDatabase({ reason: "quit" })).rejects.toThrow("主库暂不可写");
+    preserveSessionCheckpoints(sessionRuntime, { reason: "quit" });
+    expect(store.db.pragma("integrity_check")).toEqual([{ integrity_check: "ok" }]);
+    expect(db.pragma("integrity_check")).toEqual([{ integrity_check: "ok" }]);
+    unregisterContentSession(session);
+    session.awareness.destroy();
+    session.doc.destroy();
+    localSessions.delete(localId);
+    db.exec("DROP TRIGGER reject_exit_projection");
+    await local.open(event, { contentId: 7 });
+    const reopened = must(localSessions.get(localId), "reopened local session");
+    expect(JSON.stringify(readNodeDocument(reopened.doc).content)).toContain("退出保全🙂正文");
+    await local.project(reopened);
+    await local.project(reopened);
+    expect(
+      ContentDocumentTable.read(db, 7)
+        ?.content[0].children?.map(node => node.text)
+        .join("")
+    ).toBe("退出保全🙂正文");
+  });
+
   it("正文退出屏障必须收到保存确认，超时恢复编辑，重试成功才保持冻结", async () => {
     const { local, localSessions, localId } = await setup();
     const session = must(localSessions.get(localId), "localSessions.get(localId)");

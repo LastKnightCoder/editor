@@ -42,6 +42,8 @@ const CODE_KEYS: Readonly<Record<string, FeedbackMessageKey>> = {
   FEEDBACK_SERVICE_UNAVAILABLE: "error.service",
   FEEDBACK_VISITOR_UNAVAILABLE: "error.visitor",
   FEEDBACK_ADDRESS_INVALID: "error.address",
+  FEEDBACK_REPLY_INVALID: "error.replyLength",
+  FEEDBACK_REPLY_EMPTY: "error.replyEmpty",
 };
 const ISSUE_KEYS: Readonly<Record<string, FeedbackMessageKey>> = {
   "image-id": "error.imageId",

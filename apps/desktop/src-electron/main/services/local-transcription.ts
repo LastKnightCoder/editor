@@ -1,3 +1,4 @@
+import { modelStorage } from "./model-storage";
 import type { TranscriptionProgress } from "../../../shared/media-progress";
 import { TranscriptionService, type TranscriptionOptions } from "./whisper-engine";
 import { groupTimedWords } from "./subtitle-cues";
@@ -11,7 +12,9 @@ export class LocalTranscriptionService extends TranscriptionService {
     signal = new AbortController().signal
   ) {
     if (options.engine === "qwen")
-      return transcribeQwen(this.getModelsDir(), audio, options, signal, progress);
+      return modelStorage.use("transcription", directory =>
+        transcribeQwen(directory, audio, options, signal, progress)
+      );
     const result = await super.transcribe(audio, options, progress, signal);
     if (options.output === "text") return { ...result, segments: [], wordSegments: undefined };
     if (options.output === "subtitles" && !result.segments.length && result.wordSegments) {

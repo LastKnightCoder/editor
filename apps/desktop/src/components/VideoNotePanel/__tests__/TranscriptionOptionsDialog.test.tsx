@@ -58,6 +58,11 @@ it("单次改用 Qwen 转纯文字可跳过未下载的对齐模型，下一次�
     return found;
   }
   const button = (label: string) => element<HTMLButtonElement>("button", label);
+  /** 资源缺失时只出现「下载并开始转录」，就绪且可提交时才出现可点的「开始转录」 */
+  const canStart = () =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>("button")).some(
+      item => item.textContent?.trim() === "开始转录" && !item.disabled
+    );
   const choose = async (label: string, option: string) => {
     await act(async () => element('button[aria-label="' + label + '"]').click());
     await act(async () => element('[role="option"]', option).click());
@@ -67,9 +72,8 @@ it("单次改用 Qwen 转纯文字可跳过未下载的对齐模型，下一次�
       root.render(
         <TranscriptionOptionsDialog
           initialSelection={initial}
-          language="zh"
           onClose={vi.fn()}
-          onStart={(_, value) => {
+          onStart={value => {
             submitted = value;
           }}
         />
@@ -78,14 +82,14 @@ it("单次改用 Qwen 转纯文字可跳过未下载的对齐模型，下一次�
     await choose("转录引擎", "Qwen3-ASR");
     expect(document.body.textContent).toContain("AMD Radeon RX 6600");
     expect(document.body.textContent).toContain("Intel Iris Xe");
-    expect(button("开始转录").disabled).toBe(true);
+    expect(canStart()).toBe(false);
     await choose("输出内容", "纯文字");
-    expect(button("开始转录").disabled).toBe(true);
+    expect(canStart()).toBe(false);
     await choose("运行设备", "GPU 加速（Vulkan）");
-    expect(button("开始转录").disabled).toBe(false);
+    expect(canStart()).toBe(true);
     await choose("运行设备", "CPU");
     await act(async () => element('button[aria-label="重新检测显卡"]').click());
-    expect(button("开始转录").disabled).toBe(true);
+    expect(canStart()).toBe(false);
     await choose("运行设备", "GPU 加速（Vulkan）");
     await act(async () => button("开始转录").click());
     expect(submitted).toMatchObject({
@@ -101,7 +105,7 @@ it("单次改用 Qwen 转纯文字可跳过未下载的对齐模型，下一次�
   }
 });
 
-it("转录资源下载期间换语保留设备、识别语言与进度，不重启下载或启动请求", async () => {
+it("转录资源下载期间换语保留设备、识别语言与进度，不重启下载，下完按原选择只启动一次", async () => {
   const { desktopLocaleSource } = await import("@/app/i18n/runtime");
   const { transcriptionText } = await import("../i18n-transcription");
   const { getModels, getQwenHardware } = await import("@/commands/model-downloader");
@@ -131,34 +135,28 @@ it("转录资源下载期间换语保留设备、识别语言与进度，不重�
   try {
     await act(async () =>
       root.render(
-        <TranscriptionOptionsDialog
-          initialSelection={selection}
-          language="en"
-          onClose={close}
-          onStart={start}
-        />
+        <TranscriptionOptionsDialog initialSelection={selection} onClose={close} onStart={start} />
       )
     );
-    const button = (key: "ui.downloadRequiredResources" | "ui.startTranscription") =>
+    const button = (key: "ui.downloadAndStart") =>
       [...document.querySelectorAll<HTMLButtonElement>("button")].find(
         node => node.textContent?.trim() === transcriptionText(key)
       );
     await act(async () => {
-      await vi.waitFor(() => expect(button("ui.downloadRequiredResources")).not.toBeUndefined());
+      await vi.waitFor(() => expect(button("ui.downloadAndStart")).not.toBeUndefined());
     });
     const loads = vi.mocked(getModels).mock.calls.length;
     const probes = vi.mocked(getQwenHardware).mock.calls.length;
-    const download = button("ui.downloadRequiredResources");
+    const download = button("ui.downloadAndStart");
     if (!download) throw new Error("资源下载入口未挂载");
     await act(async () => download.click());
     if (!downloads.progress || !finish) throw new Error("资源下载未进入服务边界");
-    const message = "原始下载进度 [runtime-cpu]";
     await act(async () =>
       downloads.progress?.({
         type: "progress",
         modelName: qwenRuntimeId("cpu"),
         percentage: 47,
-        message,
+        message: "",
       })
     );
     for (const locale of ["zh-TW", "en-US"]) {
@@ -169,15 +167,11 @@ it("转录资源下载期间换语保留设备、识别语言与进度，不重�
       expect(vi.mocked(getQwenHardware).mock.calls.length).toBe(probes);
       expect(close).not.toHaveBeenCalled();
       expect(start).not.toHaveBeenCalled();
-      expect(document.body.textContent).toContain(message);
+      expect(document.body.textContent).toContain("47%");
     }
     await act(async () => finish?.({ success: true }));
-    const run = button("ui.startTranscription");
-    if (!run) throw new Error("转录启动入口未挂载");
-    expect(run.disabled).toBe(false);
-    await act(async () => run.click());
     expect(close).toHaveBeenCalledTimes(1);
-    expect(start).toHaveBeenCalledExactlyOnceWith("en", expected);
+    expect(start).toHaveBeenCalledExactlyOnceWith(expected);
     expect(downloads.download).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());

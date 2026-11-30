@@ -176,27 +176,38 @@ it("切库屏障阻止新打开，全部持有者确认后才释放旧租约", a
   expect(() => call("snapshot", 1, a.leaseId)).toThrow("视图不属于");
   expect(() => call("snapshot", 2, b.leaseId)).toThrow("视图不属于");
 });
-it("一方失败后迟到的另一方成功回执不能再次封住活跃视图", async () => {
-  const [, b] = await opened();
-  const { prepareDurableDocuments } = await import("../../durable-document-lifecycle");
-  const pending = prepareDurableDocuments({ databaseName: "A", reason: "database-change" });
-  const failed = expect(pending).rejects.toThrow("DURABLE_DOCUMENT_FAILED: 保存失败");
-  await vi.waitFor(() => expect(requests()).toHaveLength(2));
-  const [first, second] = requests();
-  await call("drained", first.owner, first.data.requestId, "保存失败");
-  await failed;
-  await call("drained", second.owner, second.data.requestId);
-  const client = new Y.Doc();
-  Y.applyUpdate(client, b.state);
-  const model = new WhiteboardModel(client),
-    updates: Uint8Array[] = [];
-  client.on("update", update => updates.push(update));
-  model.submit([{ type: "edit_title", edit: { offset: 0, remove: 0, text: "继续" } }], {});
-  await expect(
-    call("append", 2, b.leaseId, "after-cancel", Y.mergeUpdates(updates))
-  ).resolves.toMatchObject({ revision: 1 });
-  client.destroy();
-});
+it.each(["failed", "aborted"] as const)(
+  "保存 %s 后迟到的成功回执不能再次封住活跃视图",
+  async mode => {
+    const [, b] = await opened();
+    const { prepareDurableDocuments } = await import("../../durable-document-lifecycle");
+    const controller = new AbortController();
+    const pending = prepareDurableDocuments({
+      databaseName: "A",
+      reason: "database-change",
+      signal: controller.signal,
+    });
+    const failed = expect(pending).rejects.toThrow(
+      mode === "failed" ? "DURABLE_DOCUMENT_FAILED: 保存失败" : "保存已取消"
+    );
+    await vi.waitFor(() => expect(requests()).toHaveLength(2));
+    const [first, second] = requests();
+    if (mode === "failed") await call("drained", first.owner, first.data.requestId, "保存失败");
+    else controller.abort(new Error("保存已取消"));
+    await failed;
+    await call("drained", second.owner, second.data.requestId);
+    const client = new Y.Doc();
+    Y.applyUpdate(client, b.state);
+    const model = new WhiteboardModel(client),
+      updates: Uint8Array[] = [];
+    client.on("update", update => updates.push(update));
+    model.submit([{ type: "edit_title", edit: { offset: 0, remove: 0, text: "继续" } }], {});
+    await expect(
+      call("append", 2, b.leaseId, "after-cancel", Y.mergeUpdates(updates))
+    ).resolves.toMatchObject({ revision: 1 });
+    client.destroy();
+  }
+);
 it("窗口不能提交、关闭或确认另一窗口的租约", async () => {
   const [, b] = await opened();
   expect(() => call("release", 1, b.leaseId)).toThrow("不属于");

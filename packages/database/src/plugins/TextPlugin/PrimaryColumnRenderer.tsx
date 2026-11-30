@@ -1,8 +1,17 @@
 import React from "react";
-import { PanelRight } from "lucide-react";
+import { ListChecks, PanelRight, Rows3 } from "lucide-react";
 import { CellPlugin, CellValue, ColumnDef, RowData } from "../../types";
 import { useMemoizedFn } from "ahooks";
 import { Tooltip } from "@tau/ui";
+import { useDatabaseI18n } from "../../i18n";
+import { useDatabaseSlots, type RowDetailForm } from "../../DatabaseHostContext";
+
+// 入口图标随详情形态：正文详情、任务面板、只有字段
+const FORM_ICON: Record<RowDetailForm, typeof PanelRight> = {
+  body: PanelRight,
+  panel: ListChecks,
+  fields: Rows3,
+};
 
 const PrimaryColumnRenderer: React.FC<{
   value: CellValue;
@@ -16,6 +25,10 @@ const PrimaryColumnRenderer: React.FC<{
   onOpenDetail?: (row: RowData) => void;
 }> = ({ value, plugin, column, theme, readonly, onCellValueChange, row, onOpenDetail }) => {
   const Renderer = plugin.Renderer;
+  const { t } = useDatabaseI18n();
+  const { rowDetail } = useDatabaseSlots();
+  const form = rowDetail?.useForm?.(row?.id ?? "") ?? "body";
+  const Icon = FORM_ICON[form];
   const handleOpenDetail = useMemoizedFn((e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
@@ -42,12 +55,15 @@ const PrimaryColumnRenderer: React.FC<{
           e.preventDefault();
         }}
       >
-        <Tooltip content="打开详情" delay={1000}>
-          <PanelRight
+        <Tooltip content={t("row.detailTitle")} delay={1000}>
+          <button
+            type="button"
+            aria-label={t("row.detailTitle")}
             onClick={handleOpenDetail}
-            className="hover:text-ink-1 h-4 w-4 cursor-pointer"
-            strokeWidth={1.75}
-          />
+            className="hover:text-ink-1"
+          >
+            <Icon className="h-4 w-4" strokeWidth={1.75} />
+          </button>
         </Tooltip>
       </div>
     </div>

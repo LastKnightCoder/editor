@@ -25,6 +25,7 @@
   "kind.web-clip": "解析文档",
   "kind.flashcard": "闪卡",
   "kind.vl-project": "Notebook",
+  "kind.video-note-item": "视频笔记",
   "kind.todo": "待办",
   "kind.notebook": "Notebook"
 }

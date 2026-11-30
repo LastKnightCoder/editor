@@ -6,5 +6,10 @@
   "pomodoro.ended": "Focus session ended",
   "pomodoro.focusMinutes": "Focused for {{minutes}} min",
   "companion.pairTitle": "{{browser}} wants to connect to Tau",
-  "companion.pairBody": "Verification code {{code}} — confirm it in Tau"
+  "companion.pairBody": "Verification code {{code}} — confirm it in Tau",
+  "feedback.source": "Feedback",
+  "feedback.waiting_user.title": "The developer needs more information",
+  "feedback.done.title": "Your feedback has been addressed",
+  "feedback.clickReply": "Click to view and reply",
+  "feedback.clickView": "Click to view"
 }

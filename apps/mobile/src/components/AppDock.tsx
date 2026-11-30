@@ -12,6 +12,7 @@ import { warmupDiaryTabCache } from "../features/diary/store/useDiaryStore";
 import { QuickCreateMenu } from "./QuickCreateMenu";
 import { useQuickCreate, type QuickCreateKey } from "./useQuickCreate";
 import { NAV_TABS, useActiveTab, type NavTab } from "./navTabs";
+import { useFeedbackUnread } from "../features/settings/feedback/inboxStore";
 
 // 预热延迟：避开当前 tab 首屏渲染再拉邻居数据
 const WARMUP_DELAY_MS = 600;
@@ -29,6 +30,7 @@ function AppDock() {
   // 键盘弹出时让出底部：Dock 固定在屏幕底，键盘上方的可见区不再需要它
   const visible = isTabRoot(topKey) && !isKeyboardVisible;
   const activeTab = useActiveTab();
+  const feedbackUnread = useFeedbackUnread();
 
   // 离开 Dock 可见范围时收起 FAB 菜单
   useEffect(() => {
@@ -124,6 +126,7 @@ function AppDock() {
               key={tab.key}
               tab={tab}
               active={activeTab === tab.key}
+              dot={tab.key === "settings" && feedbackUnread > 0}
               onClick={() => switchTab(tab.key)}
             />
           ))}
@@ -159,6 +162,7 @@ function AppDock() {
               key={tab.key}
               tab={tab}
               active={activeTab === tab.key}
+              dot={tab.key === "settings" && feedbackUnread > 0}
               onClick={() => switchTab(tab.key)}
             />
           ))}
@@ -169,7 +173,18 @@ function AppDock() {
   );
 }
 
-function DockTab({ tab, active, onClick }: { tab: NavTab; active: boolean; onClick: () => void }) {
+function DockTab({
+  tab,
+  active,
+  dot,
+  onClick,
+}: {
+  tab: NavTab;
+  active: boolean;
+  /** 右上角红点（「我的」有未读的反馈回复时） */
+  dot: boolean;
+  onClick: () => void;
+}) {
   const Icon = tab.icon;
   return (
     <button
@@ -181,13 +196,19 @@ function DockTab({ tab, active, onClick }: { tab: NavTab; active: boolean; onCli
       style={{ color: active ? "var(--tau-accent)" : "var(--tau-ink-3)" }}
     >
       {/* 选中态靠颜色与描边粗细区分，不加背景 */}
-      <span className="grid h-[26px] place-items-center">
+      <span className="relative grid h-[26px] place-items-center">
         {/* 描边粗细走 CSS 属性而非 SVG attribute，才能和颜色一起过渡 */}
         <Icon
           size={20}
           aria-hidden="true"
           style={{ strokeWidth: active ? 2.3 : 1.9, transition: "stroke-width 0.2s ease" }}
         />
+        {dot && (
+          <span
+            aria-hidden="true"
+            className="bg-accent absolute top-[-1px] right-[-5px] size-[7px] rounded-full"
+          />
+        )}
       </span>
       <span className="text-[10px] font-semibold">{tab.label}</span>
     </button>

@@ -9,7 +9,7 @@ import ProjectMindMapView from "../ProjectMindMapView";
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("@/page/PageProvider", () => ({ usePage: () => ({ navigator: { push } }) }));
 vi.mock("react-dnd", () => ({ useDrop: () => [{}, vi.fn()], useDrag: vi.fn() }));
-vi.mock("@/commands", () => ({ updateProjectItem: vi.fn() }));
+vi.mock("@/commands", () => ({ updateProjectItemMetadata: vi.fn() }));
 vi.mock("@/utils", () => ({
   defaultProjectItemEventBus: { createEditor: () => ({}) },
 }));

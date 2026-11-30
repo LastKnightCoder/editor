@@ -13,6 +13,7 @@ import type { Descendant } from "slate";
 import type { EditorRef } from "@tau/editor";
 import { Button, ConfirmDialog, IconButton, Loading, Menu, Tooltip, cn, toast } from "@tau/ui";
 import Editor from "@/components/ContentEditor";
+import { prepareContentContracts } from "@/services/editorKit";
 import { PAGE_MARGIN_INLINE_STYLE } from "@/utils/pageMargin";
 import {
   createContent,
@@ -27,13 +28,24 @@ import {
   createVideoTimestampExtension,
   insertTranscriptQuote,
   insertVideoTimestamp,
+  transcriptQuoteNode,
 } from "@/components/VideoNotePanel/extensions/VideoTimestamp";
 import {
   createVideoScreenshotExtension,
   insertVideoScreenshot,
 } from "@/components/VideoNotePanel/extensions/VideoScreenshot";
 import type { VideoController } from "@/components/VideoNotePanel/VideoController";
+import { reportVideoNoteInsertionError } from "@/components/VideoNotePanel/extensions/insertion";
+import type { VideoRefStamp } from "@/editor-extensions/video-ref/types";
+import { useShareMenu } from "@/features/video-note-share/components/ShareMenuItems";
+import {
+  sharedHoldersText,
+  useNoteSharing,
+  useVideoNoteItemUpdates,
+} from "@/features/video-note-share/useNoteSharing";
 import { extractNoteMarkers, type NoteMarker } from "./noteMarkers";
+
+const noStamp = (): VideoRefStamp => ({});
 
 const emptyContent = (): Descendant[] => [
   { type: "paragraph", children: [{ type: "formatted", text: "" }] } as Descendant,
@@ -42,34 +54,28 @@ const emptyContent = (): Descendant[] => [
 interface NotesStageProps {
   videoNoteId: number;
   videoController: VideoController;
+  /** 新插入的时间戳、截图带上的视频来源 */
+  stamp?: () => VideoRefStamp;
+  /** 视频名：未命名笔记添加为文章时预填标题 */
+  videoTitle?: string;
+  noteItemId?: number;
   /** 全部笔记里的时间点变化（按时间升序） */
   onMarkersChange?: (markers: NoteMarker[]) => void;
 }
 
 export interface NotesStageHandle {
+  selectNote: (id: number) => void;
   /** 转录摘录插到当前笔记光标处；还没有笔记时新建一篇 */
   insertQuote: (text: string, timeSec: number) => void;
 }
 
-const quoteContent = (text: string, timeSec: number): Descendant[] => [
-  {
-    type: "blockquote",
-    children: [
-      {
-        type: "paragraph",
-        children: [
-          { type: "formatted", text: "" },
-          { type: "video-timestamp", time: timeSec, children: [{ type: "formatted", text: "" }] },
-          { type: "formatted", text: ` ${text}` },
-        ],
-      },
-    ],
-  } as Descendant,
+const quoteContent = (text: string, timeSec: number, stamp: VideoRefStamp): Descendant[] => [
+  transcriptQuoteNode(text, timeSec, stamp) as Descendant,
   ...emptyContent(),
 ];
 
 export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function NotesStage(
-  { videoNoteId, videoController, onMarkersChange },
+  { videoNoteId, videoController, stamp = noStamp, videoTitle = "", noteItemId, onMarkersChange },
   ref
 ) {
   const { t } = useProjectVideoI18n();
@@ -87,6 +93,12 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
 
   const activeIndex = items.findIndex(item => item.id === activeId);
   const active = activeIndex >= 0 ? items[activeIndex] : null;
+  useVideoNoteItemUpdates(videoNoteId, updated =>
+    setItems(items => items.map(item => (item.id === updated.id ? updated : item)))
+  );
+  useEffect(() => {
+    if (noteItemId !== undefined) setActiveId(noteItemId);
+  }, [noteItemId, setActiveId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -126,16 +138,21 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
     };
   }, [activeContentId]);
 
+  const displayedTitle = useRef({ id: active?.id, title: active?.title });
   useEffect(() => {
-    setTitleDraft(active?.title ?? "");
+    const previous = displayedTitle.current;
+    displayedTitle.current = { id: active?.id, title: active?.title };
+    setTitleDraft(draft =>
+      previous.id !== active?.id || draft === previous.title ? (active?.title ?? "") : draft
+    );
   }, [active?.id, active?.title]);
 
   const extensions = useMemo(
     () => [
-      createVideoTimestampExtension(videoController),
-      createVideoScreenshotExtension(videoController),
+      createVideoTimestampExtension(videoController, stamp),
+      createVideoScreenshotExtension(videoController, stamp),
     ],
-    [videoController]
+    [videoController, stamp]
   );
 
   // 全部笔记的正文快照（当前笔记随编辑更新，其余取加载时内容），用于汇报时间点
@@ -173,7 +190,8 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
   const createNote = useMemoizedFn(async (initial?: Descendant[]) => {
     try {
       const content = initial ?? emptyContent();
-      const contentId = await createContent(content, 0);
+      const prepared = await (await prepareContentContracts()).createDocument(content);
+      const contentId = await createContent(prepared.content, 0, prepared.contracts);
       if (!contentId) throw new Error("Failed to create content");
       const item = await createVideoNoteItem({ videoNoteId, contentId, title: "" });
       contentsRef.current.set(item.id, content);
@@ -186,24 +204,32 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
   });
 
   useImperativeHandle(ref, () => ({
+    selectNote: setActiveId,
     insertQuote: (text, timeSec) => {
       const editor = active && initValue ? editorRef.current?.getEditor() : null;
-      if (editor) insertTranscriptQuote(editor, text, timeSec);
-      else if (!active) void createNote(quoteContent(text, timeSec));
+      if (editor) {
+        try {
+          insertTranscriptQuote(editor, text, timeSec, stamp());
+        } catch (error) {
+          reportVideoNoteInsertionError(error);
+        }
+      } else if (!active) void createNote(quoteContent(text, timeSec, stamp()));
       else toast.info(projectVideoT("error.noteLoading"));
     },
   }));
 
-  const saveTitle = useMemoizedFn(async () => {
+  const saveTitle = useMemoizedFn(async (next?: string) => {
     if (!active) return;
-    const title = titleDraft.trim();
+    const title = (next ?? titleDraft).trim();
     if (title === active.title) return;
+    if (next !== undefined) setTitleDraft(title);
     try {
       const updated = await updateVideoNoteItem({ id: active.id, title });
       setItems(prev => prev.map(item => (item.id === updated.id ? updated : item)));
     } catch (error) {
       console.error("Failed to update note title:", error);
       toast.error(projectVideoT("error.titleSave"));
+      throw error;
     }
   });
 
@@ -227,10 +253,28 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
 
   const insertAtCursor = useMemoizedFn(async (kind: "timestamp" | "screenshot") => {
     const editor = editorRef.current?.getEditor();
-    if (!editor) return;
-    if (kind === "timestamp") await insertVideoTimestamp(editor, videoController);
-    else await insertVideoScreenshot(editor, videoController);
+    if (!editor) {
+      toast.info(projectVideoT("error.noteLoading"));
+      return;
+    }
+    try {
+      if (kind === "timestamp") await insertVideoTimestamp(editor, videoController, stamp());
+      else await insertVideoScreenshot(editor, videoController, stamp());
+    } catch (error) {
+      reportVideoNoteInsertionError(error);
+    }
   });
+
+  const share = useShareMenu(
+    active ? { contentId: active.contentId, title: titleDraft || active.title } : null,
+    { videoTitle, onTitleChange: title => saveTitle(title) }
+  );
+  const {
+    data: pendingSharing,
+    isFetching: checkingSharing,
+    isError: sharingFailed,
+  } = useNoteSharing(pendingDelete?.contentId);
+  const sharedDelete = pendingDelete ? sharedHoldersText(pendingSharing) : null;
 
   if (loading) return <Loading minHeight={0} />;
 
@@ -305,7 +349,10 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
               <MoreHorizontal className="size-4" strokeWidth={1.75} />
             </button>
           }
+          className="w-[300px]"
         >
+          {share.items}
+          <Menu.Separator />
           <Menu.Item
             danger
             icon={<Trash2 className="size-4" strokeWidth={1.75} />}
@@ -314,6 +361,7 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
             {t("note.delete")}
           </Menu.Item>
         </Menu>
+        {share.dialogs}
       </div>
 
       <div className="@container min-h-0 flex-1 overflow-auto">
@@ -322,7 +370,7 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
             type="text"
             value={titleDraft}
             onChange={e => setTitleDraft(e.target.value)}
-            onBlur={() => void saveTitle()}
+            onBlur={() => void saveTitle().catch(() => undefined)}
             onKeyDown={e => {
               if (e.key === "Enter") {
                 e.preventDefault();
@@ -358,12 +406,16 @@ export const NotesStage = forwardRef<NotesStageHandle, NotesStageProps>(function
         onOpenChange={open => !open && setPendingDelete(null)}
         danger
         title={t("note.delete")}
-        description={t("note.deleteConfirm", {
-          title: pendingDelete
-            ? projectVideoNoteTitle(pendingDelete.title, items.indexOf(pendingDelete))
-            : "",
-        })}
-        confirmText={t("note.deleteAction")}
+        description={
+          sharedDelete ??
+          t("note.deleteConfirm", {
+            title: pendingDelete
+              ? projectVideoNoteTitle(pendingDelete.title, items.indexOf(pendingDelete))
+              : "",
+          })
+        }
+        confirmText={sharedDelete ? t("note.removeFromVideo") : t("note.deleteAction")}
+        confirmDisabled={!!pendingDelete && (checkingSharing || sharingFailed || !pendingSharing)}
         onConfirm={() => void confirmDelete()}
       />
     </div>

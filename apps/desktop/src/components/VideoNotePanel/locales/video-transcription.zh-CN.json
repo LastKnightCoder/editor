@@ -24,5 +24,10 @@
   "failure.extract": "提取音频失败",
   "failure.transcribe": "转录失败",
   "failure.words": "AI 断句需要逐词时间，当前转录未返回逐词时间",
-  "error.transcribe": "转录失败: {{error}}"
+  "error.transcribe": "转录失败: {{error}}",
+  "error.assetsMissing": "还没下载这次转录需要的模型",
+  "action.download": "去下载",
+  "arrival.reason": "为这次视频转录准备所需的模型",
+  "arrival.ready": "已就绪，可以继续转录",
+  "arrival.resume": "继续转录"
 }

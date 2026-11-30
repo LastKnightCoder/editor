@@ -1,5 +1,6 @@
 import type { QueryColumn, QueryColumnType, QueryResult, QueryValue } from "./types";
 import { QUERY_LIMITS, querySerializedBytes } from "./types";
+import { legacyQueryDetail, readQueryDetailTarget } from "./detail";
 
 const types = new Set<QueryColumnType>([
   "text",
@@ -107,15 +108,26 @@ export function validateQueryResult(input: unknown): QueryResult {
     if (!row.values || typeof row.values !== "object" || Array.isArray(row.values))
       throw new Error(`行 ${row.id} 缺少 values`);
     ids.add(row.id);
-    return {
-      id: row.id,
-      values: Object.fromEntries(
-        columns.map(column => [
-          column.key,
-          validateCell((row.values as Record<string, unknown>)[column.key], column),
-        ])
-      ),
-    };
+    const values = Object.fromEntries(
+      columns.map(column => [
+        column.key,
+        validateCell((row.values as Record<string, unknown>)[column.key], column),
+      ])
+    );
+    try {
+      return {
+        id: row.id,
+        values,
+        detail:
+          row.detail === undefined
+            ? legacyQueryDetail(columns, values)
+            : readQueryDetailTarget(row.detail),
+      };
+    } catch (error) {
+      throw new Error(
+        `行 ${row.id} 的详情无效：${error instanceof Error ? error.message : String(error)}`
+      );
+    }
   });
   const result = { columns, rows };
   if (querySerializedBytes(result) > QUERY_LIMITS.bytes)

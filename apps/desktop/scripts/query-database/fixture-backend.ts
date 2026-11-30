@@ -18,6 +18,7 @@ import { getNextModuleEntityId } from "../../src-electron/main/modules/tables/mo
 import { queryTasks, queryEvents } from "../../src-electron/main/modules/task-assistant/query";
 import { taskKey } from "@tau/shared/task-assistant";
 import { QUERY_SOURCES, type QuerySource } from "@tau/shared/query-database";
+import { ensureMainSchema } from "../../src-electron/main/modules/main-schema";
 
 const marker = "__query_verification__";
 function snapshot(db: Database.Database) {
@@ -74,6 +75,8 @@ export async function setupFixture(copy: string) {
   if (process.env.TAU_QUERY_STRESS_LEGACY === "1") {
     const raw = new Database(join(copy, "data.db"));
     try {
+      // 先完成存量库升级，摘要只衡量随后注入的旧关联表升级是否改动业务行。
+      ensureMainSchema(raw);
       originalSources = business(raw);
       raw.exec(
         "CREATE TABLE IF NOT EXISTS data_table_sources(table_id INTEGER PRIMARY KEY,kind TEXT,scope TEXT,fields TEXT,create_time INTEGER,update_time INTEGER)"
@@ -173,6 +176,20 @@ export async function setupFixture(copy: string) {
   }
   await database.init();
   await events.init();
+  if (process.env.TAU_QUERY_DETAIL_STRESS === "1") {
+    const { initLocalContent, getLocalContentRuntime } =
+      await import("../../src-electron/main/modules/content-runtime/composition");
+    initLocalContent();
+    const { default: docTasks } = await import("../../src-electron/main/modules/doc-tasks");
+    await docTasks.init();
+    ipcMain.handle("get-home-dir", () => copy);
+    ipcMain.handle("collaboration:state", () => ({
+      serverUrl: "http://127.0.0.1",
+      nickname: "fixture",
+      requests: [],
+      sessions: [...getLocalContentRuntime().activeSessions()].map(session => session.info),
+    }));
+  }
   const own = (sender: Electron.WebContents) => {
     const window = BrowserWindow.fromWebContents(sender);
     const name = window && database.windowToDatabase.get(window.id);
@@ -180,6 +197,43 @@ export async function setupFixture(copy: string) {
     if (!name || !db?.open) throw new Error("资料库未连接");
     return { name, db };
   };
+  if (process.env.TAU_QUERY_DETAIL_STRESS === "1") {
+    ipcMain.handle("query-detail:config", () => ({
+      caseFilter: process.env.TAU_QUERY_DETAIL_CASE,
+    }));
+    ipcMain.handle("query-detail:type", (event, text: string) => event.sender.insertText(text));
+    ipcMain.handle("query-detail:inspect", (event, contentId: number) => {
+      const { db } = own(event.sender);
+      const snapshot = ContentTable.getContentById(db, contentId);
+      const row = db
+        .prepare("SELECT ref_count,create_time FROM contents WHERE id=?")
+        .get(contentId);
+      const text = (value: unknown): string => {
+        if (!value || typeof value !== "object") return "";
+        if (Array.isArray(value)) return value.map(text).join("");
+        const node = value as { text?: string; children?: unknown };
+        return node.text ?? text(node.children);
+      };
+      return { text: text(snapshot?.content), row, blocks: snapshot?.content.length ?? 0 };
+    });
+    ipcMain.handle("query-detail:table", (event, contentId: number) => {
+      const { db } = own(event.sender);
+      return DataTableTable.create(db, {
+        columns: [
+          { id: "title", title: "标题", type: "text", isPrimary: true },
+          { id: "detail", title: "说明", type: "text" },
+        ],
+        rows: [
+          {
+            id: "shared-row",
+            title: "普通行",
+            detail: "原有 detail 列",
+            detailContentId: contentId,
+          },
+        ],
+      });
+    });
+  }
   ipcMain.handle("module-init:init-module", () => ({ success: true }));
   ipcMain.handle("task-assistant:read", async (event, operation, args, scope) => {
     const { name, db } = own(event.sender);

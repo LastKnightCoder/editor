@@ -52,6 +52,30 @@ afterEach(() => {
 });
 
 describe("本地推理子进程调度", () => {
+  it("未加载时卸载不创建子进程，已加载时等待释放应答后可重新加载", async () => {
+    await client.unload();
+    expect(electron.fork).not.toHaveBeenCalled();
+    const first = client.request(input("迁移前"), "interactive");
+    child.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    child.complete();
+    await first;
+    const unloading = client.unload();
+    let released = false;
+    void unloading.then(() => {
+      released = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(released).toBe(false);
+    const request = must(child.postMessage.mock.lastCall, "卸载请求")[0] as InferenceRequest;
+    child.emit("message", { kind: "result", id: request.id, result: { kind: "unload" } });
+    await unloading;
+    const next = client.request(input("迁移后"), "interactive");
+    await vi.advanceTimersByTimeAsync(0);
+    child.complete();
+    await expect(next).resolves.toMatchObject({ kind: "embed" });
+  });
+
   it("等待握手且只派发一条任务，查询在当前文本结束后优先执行", async () => {
     const first = client.request(input("重建一"), "background");
     expect(child.postMessage).not.toHaveBeenCalled();

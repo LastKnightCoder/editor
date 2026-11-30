@@ -89,7 +89,7 @@ export {
 };
 
 export default Database;
-export { DatabaseHostContext } from "./DatabaseHostContext";
+export { DatabaseHostContext, RowDetailCloseContext } from "./DatabaseHostContext";
 export type * from "./DatabaseHostContext";
 export { default as RowDetailModal } from "./components/RowDetailModal";
 export { default as LinkPlugin } from "./plugins/LinkPlugin";

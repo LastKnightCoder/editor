@@ -229,7 +229,9 @@ Board 在各事件入口通过 `bindHandler(eventName)` 收集插件实现的 ha
 
 Board 的私有监听容器按事件保存有序注册集合，并按回调建立索引；移除监听只访问该回调的注册项，批量卸载不会反复扫描其它元素的监听。重复注册保持插入顺序，off 移除同一回调的全部注册；emit 使用分发开始时的快照，监听中的增删只影响后续通知。once 在回调执行前移除自身，重入通知不会再次触发；单个监听失败不阻断其它监听，销毁清空全部注册。
 
-事件总线分三层：**内核事件**（`extensions/events.ts` 的 `WhiteboardKernelEvents`，共 13 个：change、value:change、selection:change、viewport:change、sketch:change、readonly:change、element:change、element:insert、element:remove、element:move、element:move-end、element:flash、active-tool:change）只有内核能发，扩展只能经 `api.on` 监听，数据类事件（value/selection/viewport/element:change/insert/remove）的载荷替换为冻结快照，`element:flash` 的公开触发入口是 `api.flashElement(id)`；**扩展事件**形如 `<命名空间>.<名称>`，扩展只能 emit 自己命名空间（扩展 id 第一段）下的事件，任何扩展都可以监听，`tau.*` 归内置扩展；**内部事件**带 `internal:` 前缀（creation-preview-change、create-gesture-start、create-gesture-cancel、context-menu），只在包内使用，订阅与发出都在运行时抛错。会触发界面操作的事件统一为 `tau.*` 扩展事件（如 `tau.modal.open`），驼峰旧名不保留。
+事件总线分三层：**内核事件**（以 `extensions/events.ts` 的 `WhiteboardKernelEvents` 为准）只有内核能发，扩展只能经 `api.on` 监听，数据类事件（value/selection/viewport/element:change/insert/remove）的载荷替换为冻结快照，`element:flash` 的公开触发入口是 `api.flashElement(id)`；**扩展事件**形如 `<命名空间>.<名称>`，扩展只能 emit 自己命名空间（扩展 id 第一段）下的事件，任何扩展都可以监听，`tau.*` 归内置扩展；**内部事件**带 `internal:` 前缀（creation-preview-change、create-gesture-start、create-gesture-cancel、context-menu），只在包内使用，订阅与发出都在运行时抛错。会触发界面操作的事件统一为 `tau.*` 扩展事件（如 `tau.modal.open`），驼峰旧名不保留。
+
+选区删除在提交前发出 `element:delete-request`，载荷只有冻结的目标 ID 和 `defer()`。宿主可用返回的单次续操作确认或取消删除；确认时重新定位目标并复核原提交守卫，失活、只读或目标替换后旧确认不能复活。未延迟的删除保持同步；延迟删除成功后由内核清空选区。
 
 ### 4.4 右键菜单扩展
 

@@ -2,7 +2,9 @@ import type { PluginWindowOptions, PluginWindowParams } from "@tau/plugins";
 import { assertLocalId, normalizePageParams } from "@tau/plugins/host";
 import type { DesktopPluginPackage } from "./plugin-package";
 
-export async function pluginWindowPackageKey({ manifest }: DesktopPluginPackage): Promise<string> {
+export async function pluginWindowPackageKey({
+  manifest,
+}: Pick<DesktopPluginPackage, "manifest">): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(manifest));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");

@@ -24,6 +24,8 @@ node scripts/verify-renderer-startup.mjs
 
 正文生产套件中的共享服务场景覆盖发布、撤权、丢回执、主库提交后硬杀与重开。核对旧视图被拒绝、原请求只产生一次效果、服务端与主库达到预期终态。白板生产套件核对富文本、跨页、引用与协议 3。专用协作套件适合检查视图、Agent 共编与故障恢复，其中独立主库夹具的覆盖范围以源码为准。
 
+待办描述的清单保存和退出保全使用 `e2e/checklist-exit.spec.ts`。运行 `TAU_CHECKLIST_EXIT_STRESS=1 pnpm --filter desktop exec playwright test e2e/checklist-exit.spec.ts`（仓库根目录；PowerShell 先设置同名环境变量）。夹具通过真实生产 IPC 连续修改文字、勾选状态、项目增删与顺序，分别验证正常退出、主库写入故障后取消及仍然退出、事务内硬杀、提交后回执前硬杀；重开后与独立预期逐项对账，并检查主库与日志库的 `integrity_check`、外键和任务身份。报告及运行日志位于 `apps/desktop/output/playwright/checklist-exit/`。该用例只操作隔离资料库，硬杀钩子仅存在于测试启动器。
+
 ```sh
 ./node_modules/.bin/playwright test e2e/collaboration.spec.ts
 TAU_COEDIT_E2E=1 ./node_modules/.bin/playwright test e2e/collaboration.spec.ts

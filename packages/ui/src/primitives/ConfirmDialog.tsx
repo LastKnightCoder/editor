@@ -30,6 +30,7 @@ import { Button } from "./Button";
 export interface ConfirmDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onAfterClose?: () => void;
   title: string;
   /** 操作对象（徽标） */
   context?: string;
@@ -57,6 +58,7 @@ export interface ConfirmDialogProps {
 export function ConfirmDialog({
   open,
   onOpenChange,
+  onAfterClose,
   title,
   context,
   description,
@@ -119,6 +121,7 @@ export function ConfirmDialog({
 
   return (
     <Dialog
+      onAfterClose={onAfterClose}
       open={open}
       onOpenChange={onOpenChange}
       title={title}

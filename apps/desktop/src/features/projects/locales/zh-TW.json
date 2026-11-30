@@ -1,4 +1,10 @@
 {
+  "link.connectionChanged": "資料庫連線已變更，請重新開啟關聯視窗",
+  "select.article": "選擇關聯文章",
+  "select.document": "選擇關聯專案文件",
+  "link.article": "關聯文章",
+  "link.document": "關聯專案文件",
+  "link.failed": "關聯失敗：{{message}}",
   "title": "專案",
   "item.fallback": "專案 #{{id}}",
   "entity.count": "{{amount}} 個專案",
@@ -138,5 +144,7 @@
   "review.close": "關閉",
   "review.reference": "引用到這裡",
   "review.write": "前往補寫",
-  "review.irrelevant": "不相關"
+  "review.irrelevant": "不相關",
+  "tree.loadFailed": "目錄載入失敗",
+  "tree.retry": "重試"
 }

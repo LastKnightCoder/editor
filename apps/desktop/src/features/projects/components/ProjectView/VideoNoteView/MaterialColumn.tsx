@@ -166,7 +166,7 @@ export function MaterialColumn({
   return (
     // pb-4：转录视口与纸面下缘留出间距（同文档 / 网页条目正文），列表在视口边缘渐隐而非贴边硬切
     <div className="flex h-full min-h-0 flex-col pb-4">
-      {/* 视频：就绪前用主题化底色的 16:9 框承载下载 / 错误态，就绪后换成播放器卡片 */}
+      {/* 视频：就绪前 16:9 框承载下载 / 错误态，就绪后原位换成播放器卡片 */}
       <div className="shrink-0 pr-3 pb-2 pl-4">
         {source.ready && source.src != null ? (
           source.useLocalVideo ? (
@@ -193,7 +193,7 @@ export function MaterialColumn({
             </VideoPlayer>
           )
         ) : (
-          <div className="rounded-tau-md bg-sunken relative aspect-video w-full overflow-hidden">
+          <div className="rounded-tau-md shadow-card relative aspect-video w-full">
             {source.loader}
           </div>
         )}

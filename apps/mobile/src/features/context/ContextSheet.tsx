@@ -275,7 +275,11 @@ export function ContextSheet({ open, context, onClose }: ContextSheetProps) {
                     />
                   ))}
                   {context.notebookProjections.map(item => (
-                    <ContextNodeRow key={`notebook:${item.nodeId}`} item={item} onOpen={openNode} />
+                    <ContextNodeRow
+                      key={`notebook:${item.kind}:${item.nodeId}`}
+                      item={item}
+                      onOpen={openNode}
+                    />
                   ))}
                 </section>
               ) : null}

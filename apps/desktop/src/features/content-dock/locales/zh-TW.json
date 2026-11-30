@@ -1,0 +1,17 @@
+{
+  "label": "內容",
+  "type.card": "卡片",
+  "type.article": "文章",
+  "type.project-item": "專案文件",
+  "type.diary-moment": "日記",
+  "untitled": "未命名",
+  "fallbackTitle": "{{kind}} #{{id}}",
+  "back": "返回{{name}}",
+  "openPage": "在頁面中開啟",
+  "expand": "放大",
+  "collapse": "收回右欄 (Esc)",
+  "close": "關閉右欄",
+  "missing": "{{kind}}不存在或已被刪除",
+  "missingHint": "它可能已在別處被刪除。",
+  "titlePlaceholder": "未命名標題"
+}

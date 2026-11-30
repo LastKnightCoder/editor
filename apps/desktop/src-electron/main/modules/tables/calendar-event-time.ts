@@ -1,5 +1,43 @@
 import type { CreateCalendarEvent } from "@/types/calendar";
 import type { SqliteRow } from "../../types/table";
+import { localEventInstant } from "@tau/shared/calendar-utils";
+
+/** 待办安排只支持单日、有效的本机墙上时段。 */
+export function todoScheduleTimeBlock(
+  event: Pick<CreateCalendarEvent, "startDate" | "endDate" | "startTime" | "endTime" | "allDay">
+): "crossDay" | "invalidTime" | null {
+  if (
+    typeof event.allDay !== "boolean" ||
+    !Number.isFinite(event.startDate) ||
+    !Number.isFinite(new Date(event.startDate).getTime())
+  )
+    return "invalidTime";
+  if (
+    event.endDate != null &&
+    new Date(event.startDate).toDateString() !== new Date(event.endDate).toDateString()
+  )
+    return "crossDay";
+  if (event.allDay) return null;
+  const start = event.startTime;
+  const end = event.endTime;
+  if (
+    start == null ||
+    end == null ||
+    !Number.isInteger(start) ||
+    !Number.isInteger(end) ||
+    start < 0 ||
+    end > 1439 ||
+    end <= start
+  )
+    return "invalidTime";
+  try {
+    resolvePoint(event.startDate, start, undefined);
+    resolvePoint(event.startDate, end, undefined);
+  } catch {
+    return "invalidTime";
+  }
+  return null;
+}
 
 export function localEventPoint(instant: number) {
   const date = new Date(instant);
@@ -14,8 +52,7 @@ function resolvePoint(day: number, minute: number, previous: unknown) {
     const local = localEventPoint(previous);
     if (local.day === day && local.minute === minute) return previous;
   }
-  const local = new Date(day);
-  local.setHours(0, minute, 0, 0);
+  const local = new Date(localEventInstant(day, minute));
   if (local.getHours() * 60 + local.getMinutes() !== minute)
     throw new Error("该时刻在设备时区不存在，请重新选择时间");
   return local.getTime();

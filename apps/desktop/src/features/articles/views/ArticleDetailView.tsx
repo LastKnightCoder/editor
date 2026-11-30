@@ -30,7 +30,6 @@ import {
   FileType,
   FileText,
   Image as ImageIcon,
-  ListTree,
   Maximize2,
   MessageSquare,
   Copy,
@@ -74,7 +73,8 @@ import {
   defaultArticleEventBus,
 } from "@/utils";
 import AddTag from "@/components/AddTag";
-import { ConfirmDialog, IconButton, Loading, Menu, Popover, cn, toast } from "@tau/ui";
+import { ConfirmDialog, IconButton, Loading, Menu, cn, toast } from "@tau/ui";
+import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 import { usePageMarginOutlineFits } from "@/hooks/usePageMargin";
 import { useContentViewport } from "@/hooks/useContentViewport";
 import { SYMMETRIC_PAGE_GRID_STYLE } from "@/utils/pageMargin";
@@ -85,6 +85,7 @@ import { ArticleSwitcher } from "../components/ArticleSwitcher";
 import { articleMorphKey } from "../morph";
 import {
   ContentOutline,
+  ContentOutlineRail,
   extractContentHeaders,
   resolveEditorHeaderAnchor,
   type OutlineHeader,
@@ -156,6 +157,11 @@ export function ArticleDetailView() {
   useComposeInsightSync(composeSession, composing, insights);
   useComposeWriting(composeSession, { active: composing, content: editingArticle?.content });
   const [pendingDelete, setPendingDelete] = useState(false);
+  const videoDelete = useVideoDeleteImpact(
+    pendingDelete && editingArticle?.contentId
+      ? { kind: "content", id: editingArticle.contentId }
+      : null
+  );
   const [deleting, setDeleting] = useState(false);
   const { remove } = useArticleMutations();
   const uploadResource = useUploadResource();
@@ -473,7 +479,7 @@ export function ArticleDetailView() {
 
   const headers = extractContentHeaders(editingArticle.content);
   const showInlineOutline = !composing && headers.length > 0 && outlineFits;
-  const showPopoverOutline = !composing && headers.length > 0 && !outlineFits;
+  const showOutlineRail = !composing && headers.length > 0 && !outlineFits;
 
   const setComposing = (next: boolean) =>
     navigator.push("article-detail", {
@@ -515,6 +521,14 @@ export function ArticleDetailView() {
                 scrollRef={setScrollEl}
                 className="@container min-h-0 min-w-0 flex-1 border-r-[3px]"
               >
+                {showOutlineRail && (
+                  <ContentOutlineRail
+                    headers={headers}
+                    scrollEl={scrollEl}
+                    resolveAnchor={resolveAnchor}
+                    top={16}
+                  />
+                )}
                 <ArticleHero
                   article={editingArticle}
                   onTitleChange={title => {
@@ -558,29 +572,6 @@ export function ArticleDetailView() {
                           sourceTitle: editingArticle.title,
                         }}
                       />
-                      {showPopoverOutline && (
-                        <Popover
-                          placement="bottom-end"
-                          arrow={false}
-                          className="w-[240px] p-2"
-                          trigger={
-                            <IconButton
-                              title={t("menu.outline")}
-                              aria-label={t("menu.outline")}
-                              className="size-[30px]"
-                            >
-                              <ListTree className="size-4" />
-                            </IconButton>
-                          }
-                        >
-                          <ContentOutline
-                            headers={headers}
-                            scrollEl={scrollEl}
-                            resolveAnchor={resolveAnchor}
-                            className="w-full"
-                          />
-                        </Popover>
-                      )}
                       <IconButton
                         title={t("menu.history")}
                         aria-label={t("menu.history")}
@@ -691,7 +682,13 @@ export function ArticleDetailView() {
           onOpenChange={setPendingDelete}
           title={t("action.delete")}
           context={editingArticle.title || t("fallback", { id: editingArticle.id })}
-          description={t("delete.description")}
+          description={
+            <>
+              {t("delete.description")}
+              {videoDelete.description}
+            </>
+          }
+          confirmDisabled={!videoDelete.ready}
           impact={t("delete.impact")}
           danger
           confirmText={t("delete.confirm")}

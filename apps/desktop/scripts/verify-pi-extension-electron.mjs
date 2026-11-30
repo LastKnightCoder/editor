@@ -149,7 +149,8 @@ async function verify() {
       const api = TauAgentVerification;
       globalThis.directory = new api.AgentExtensionDirectory();
       globalThis.host = new api.PluginHost({ workspaceId: 'adapter-library', storage: api.createMemoryStorage(), pages: { register: (_context, definition) => ({ id: definition.id, open: async () => {}, dispose() {} }) }, settings: { register: (_context, definition) => ({ id: definition.id, open: async () => {}, dispose() {} }) }, backend: () => ({ call: (method, input) => require('electron').ipcRenderer.invoke('pi-adapter-check:backend', method, input), subscribe: () => ({ dispose() {} }), getState: async () => ({ state: 'running' }) }), agentExtensions: { runtime: () => ({ ready: Promise.resolve(${JSON.stringify(registration.modules[0])}), dispose() {} }), register: (owner, provider) => directory.register(owner, provider) } });
-      api.registerPluginPackage(host, ${JSON.stringify(artifact)}, async () => api.sharedPluginModules);
+      const artifact = ${JSON.stringify(artifact)};
+      api.registerPluginPackage(host, artifact.manifest, async () => artifact, async () => api.sharedPluginModules);
       await host.enable(${JSON.stringify(pluginId)});
       globalThis.command = (name, input) => host.executeCommand(${JSON.stringify(pluginId + ":open")}, { ...input, action: name });
       globalThis.listBundles = async () => directory.list(directory.describe('adapter-library')[0], { signal: new AbortController().signal, report: async () => {} });

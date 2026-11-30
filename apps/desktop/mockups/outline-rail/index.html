@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<title>窄留白常驻大纲 · 方案对比</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<link rel="stylesheet" href="./outline-rail.css?v=2" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div class="mock-bar">
+  <b>窄留白常驻大纲</b>
+  <span>方案：</span>
+  <a href="#now" data-plan="now">现状 · 页头按钮</a>
+  <a href="#rail" data-plan="rail">A 刻度条（推荐）</a>
+  <a href="#float" data-plan="float">B 悬浮按钮</a>
+  <span class="sp"></span>
+  <span id="marginInfo" class="m-info"></span>
+  <select id="winW">
+    <option value="1000">窗口 1000</option>
+    <option value="1180" selected>窗口 1180</option>
+    <option value="1480">窗口 1480</option>
+  </select>
+  <select id="preset">
+    <option value="narrow">留白 窄</option>
+    <option value="medium" selected>留白 中</option>
+    <option value="wide">留白 宽</option>
+  </select>
+  <select id="count">
+    <option value="normal">标题 8 个</option>
+    <option value="long" selected>长文 32 个标题</option>
+  </select>
+  <select id="theme"><option value="cream">浅色</option><option value="cocoa">深色</option></select>
+</div>
+
+<div class="stage">
+  <div class="win" id="win">
+    <aside class="sb">
+      <div class="sb-head"><span class="sb-logo">T</span><span>Tau</span></div>
+      <div class="sb-scroll">
+        <div class="sb-group">
+          <div class="sb-gt">工作台</div>
+          <div class="sb-item"><i data-lucide="flame"></i><span>今日</span></div>
+          <div class="sb-item"><i data-lucide="calendar"></i><span>日程</span></div>
+        </div>
+        <div class="sb-group">
+          <div class="sb-gt">知识</div>
+          <div class="sb-item"><i data-lucide="layers"></i><span>卡片库</span></div>
+          <div class="sb-item on"><i data-lucide="file-text"></i><span>文章</span></div>
+          <div class="sb-item"><i data-lucide="pen-line"></i><span>日记</span></div>
+        </div>
+      </div>
+    </aside>
+    <div class="col">
+      <div class="tb"><span class="crumb">文章 <span style="color:var(--ink-3)">/</span> <b>本地优先笔记应用的同步设计</b></span></div>
+      <div class="m-main">
+        <section class="m-sheet" id="sheet">
+          <div class="m-scroll fade-scroll" id="scroll">
+            <div class="m-pad" id="heroPad">
+              <div class="m-hero">
+                <div class="m-title">本地优先笔记应用的同步设计</div>
+                <div class="m-meta">
+                  <span>2026-11-02 创建</span><i></i><span>12,480 字</span>
+                  <span class="m-actions">
+                    <span class="m-ib" id="heroOutlineBtn" title="大纲"><i data-lucide="list-tree"></i></span>
+                    <span class="m-ib" title="历史"><i data-lucide="history"></i></span>
+                    <span class="m-ib" title="更多"><i data-lucide="more-horizontal"></i></span>
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div class="m-grid" id="grid">
+              <article class="m-prose" id="prose"></article>
+              <aside class="m-side" id="side"></aside>
+            </div>
+          </div>
+          <!-- B：固定在纸面右上角、不随正文滚动的大纲按钮 -->
+          <span class="m-ib m-float" id="floatBtn" title="大纲"><i data-lucide="list-tree"></i></span>
+          <div class="m-pop" id="pop"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+
+<details class="mock-note">
+  <summary><b>怎么看这几版</b></summary>
+  <ul>
+    <li>先停在「长文 32 个标题」，往下滚到中段，再试着用大纲跳到别的章节。顶栏右侧会显示当前右留白宽度，以及大纲是常驻列还是收纳。</li>
+    <li><b>现状</b>：留白不足 176px 时，大纲收进页头的按钮里，滚动后按钮跟着页头一起离开视口。</li>
+    <li><b>A 刻度条</b>：右留白里常驻一列短横线，每根对应一个标题，二级更短，当前章节高亮。悬停刻度条时，左侧展开完整大纲，盖在正文上，不挤正文；点刻度线或大纲条目都能跳转。标题多到放不下时线距会压缩，再放不下就让刻度条自身可滚动。<span class="pro">一直看得到读到哪了，一次悬停就能跳转</span>；<span class="con">短横线本身不带文字，需要悬停才知道是哪一节</span>。</li>
+    <li><b>B 悬浮按钮</b>：大纲按钮固定在纸面右上角，不随正文滚动，点开是和现状一样的弹层。<span class="pro">改动最小</span>；<span class="con">每次还要点一下，也看不出当前读到哪一节</span>。</li>
+    <li>把窗口调到 1480、留白调到「中」或「宽」，三个方案都会切回常驻大纲列，这部分保持现状不变。</li>
+  </ul>
+</details>
+
+<script src="./outline-rail.js?v=3"></script>
+</body>
+</html>

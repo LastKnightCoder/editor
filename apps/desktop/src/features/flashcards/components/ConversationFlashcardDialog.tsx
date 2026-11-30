@@ -8,6 +8,7 @@ import { useFlashcardMutations } from "../queries";
 import useSettingStore from "@/stores/useSettingStore";
 import useFlashcardGeneration, { GeneratedFlashcard } from "../hooks/useFlashcardGeneration";
 import useLLMConfig from "@/hooks/useLLMConfig";
+import { configureLlmAction } from "@/services/prerequisites";
 import useTheme from "@/hooks/useTheme";
 import DeckSelectorModal from "@/features/flashcards/components/DeckSelectorDialog";
 import FlashcardGenerationModal from "@/features/flashcards/components/FlashcardGenerationDialog";
@@ -70,7 +71,9 @@ const ConversationFlashcardModal = () => {
   useEffect(() => {
     if (isModalOpen && conversationContent) {
       if (!provider || !model) {
-        toast.error(flashcardsTranslator.t("ui.configureAFlashcardModelInSettingsFirst"));
+        toast.error(flashcardsTranslator.t("ui.configureAFlashcardModelInSettingsFirst"), {
+          action: configureLlmAction("flashcardGeneration"),
+        });
         reset();
         return;
       }

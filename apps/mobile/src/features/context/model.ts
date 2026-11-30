@@ -3,6 +3,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import {
+  Clapperboard,
   FileText,
   FlaskConical,
   FolderKanban,
@@ -34,6 +35,7 @@ export const LINEAGE_KIND_META: Record<string, { label: string; icon: LucideIcon
   "web-clip": { label: "解析文档", icon: Globe },
   flashcard: { label: "闪卡", icon: Repeat },
   "vl-project": { label: "Notebook", icon: FlaskConical },
+  "video-note-item": { label: "视频笔记", icon: Clapperboard },
 };
 
 export const USAGE_KIND_META: Record<string, { label: string; icon: LucideIcon }> = {

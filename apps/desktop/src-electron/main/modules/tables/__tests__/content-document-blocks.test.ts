@@ -86,6 +86,50 @@ it("拆块保留正文，修改一个块只写一行正文载荷且不读取完�
   expect(db.prepare("SELECT count FROM contents WHERE id=1").get()).toEqual({ count: 4 });
 });
 
+// 清单首次落库后，块 UPSERT 的更新分支曾让身份触发器忽略重复的策略失效。
+it("已有清单的文字编辑和追加项目保持任务身份并完整保存", async () => {
+  const { db, saved, content, write } = await fixture();
+  const listContract = await prepareContentContract("tau.check-list", {
+    type: "check-list",
+    dataVersion: 1,
+    kind: "block",
+  });
+  const itemContract = await prepareContentContract("tau.check-list-item", {
+    type: "check-list-item",
+    dataVersion: 1,
+    kind: "block",
+  });
+  const contracts = {
+    ...saved.contracts,
+    [listContract.id]: listContract.contract,
+    [itemContract.id]: itemContract.contract,
+  };
+  const item = (id: string, text: string): ContentNode => ({
+    type: "check-list-item",
+    collabId: `item-${id}`,
+    taskId: id,
+    tauContract: itemContract.id,
+    checked: false,
+    children: [{ ...content[0], collabId: `text-${id}`, children: [{ type: "formatted", text }] }],
+  });
+  const list: ContentNode = {
+    type: "check-list",
+    collabId: "list",
+    tauContract: listContract.id,
+    children: [item("first", "")],
+  };
+  write([list], { contracts, order: ["list"] });
+  const edited = { ...list, children: [item("first", "1、内容🙂")] };
+  write([edited], { contracts });
+  const appended = { ...list, children: [...edited.children, item("second", "第二项")] };
+  write([appended], { contracts });
+  expect(ContentDocumentTable.read(db, 1)?.content).toEqual([appended]);
+  expect(db.prepare("SELECT task_id FROM document_task_identities ORDER BY task_id").all()).toEqual(
+    [{ task_id: "first" }, { task_id: "second" }]
+  );
+  expect(db.pragma("integrity_check")).toEqual([{ integrity_check: "ok" }]);
+});
+
 it("块写入、规则重计数与修订随外层事务一起回滚", async () => {
   const { db, saved, content, write } = await fixture();
   expect(() =>

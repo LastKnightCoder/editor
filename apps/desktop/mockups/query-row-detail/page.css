@@ -1,0 +1,162 @@
+/* 设计稿控制条与说明（不属于方案） */
+.ctrl {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 4px;
+  padding: 10px 24px;
+  background: var(--page);
+  border-bottom: 1px solid var(--line-1);
+}
+.ctrl h1 {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin-right: 6px;
+}
+.ctrl .demo {
+  font-size: 11px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-radius: 6px;
+  padding: 1px 7px;
+  margin-right: 8px;
+}
+.ctrl .lbl {
+  color: var(--ink-3);
+  font-size: 12px;
+  margin: 0 2px 0 10px;
+}
+.ctrl .opt {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--line-1);
+}
+.ctrl .opt:hover {
+  background: var(--hover);
+}
+.ctrl .opt.on {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: none;
+}
+.ctrl .opt.na {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.ctrl .br {
+  flex-basis: 100%;
+  height: 0;
+}
+.stage {
+  padding: 18px 24px 60px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.caption {
+  width: 100%;
+  max-width: 1280px;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.caption b {
+  color: var(--ink-1);
+  font-weight: 600;
+}
+.cap-tag {
+  font-size: 11px;
+  border-radius: 6px;
+  padding: 0 7px;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.cap-tag.todo {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* 模拟窗口 */
+.frame {
+  position: relative;
+  width: 1280px;
+  height: 800px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--page);
+  box-shadow: var(--shadow-paper);
+  transition: width 0.3s var(--ease);
+}
+.frame.narrow {
+  width: 760px;
+}
+.qp {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 0 0;
+}
+.qp-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 32px 12px;
+}
+.qp-h .crumb {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.qp-h .title {
+  font-size: 18px;
+  font-weight: 650;
+}
+.qp-h .sp {
+  flex: 1;
+}
+.pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--line-1);
+}
+.pill .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.vtabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 32px 8px;
+  font-size: 12.5px;
+}
+.vtabs span {
+  padding: 3px 10px;
+  border-radius: 7px;
+  color: var(--ink-3);
+}
+.vtabs span.on {
+  background: var(--hover);
+  color: var(--ink-1);
+  font-weight: 550;
+}

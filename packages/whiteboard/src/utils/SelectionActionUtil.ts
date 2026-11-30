@@ -8,9 +8,48 @@ import { ColumnUtil } from "./ColumnUtil";
 import { isRichTextContentEmpty } from "./RichTextContentUtil";
 import type { ColumnElement } from "../types/column";
 import type { RichTextElement } from "../plugins/RichTextPlugin";
+import { SelectTransforms } from "../transforms";
 
 export const deleteBoardElements = (board: Board, elements: BoardElement[]): boolean => {
   if (elements.length === 0) return false;
+  const valid = elements.map(element => board.captureSubmission(element));
+  if (valid.some(check => !check())) return false;
+  let deferred = false,
+    settled = false;
+  const ids = Object.freeze(elements.map(element => element.id));
+  board.emit(
+    "element:delete-request",
+    Object.freeze({
+      ids,
+      defer: () => {
+        deferred = true;
+        return {
+          cancel: () => {
+            settled = true;
+          },
+          commit: () => {
+            if (settled || valid.some(check => !check())) return false;
+            settled = true;
+            const latest = ids.flatMap(id => {
+              const node = BoardUtil.getElementById(board, id);
+              return node ? [node] : [];
+            });
+            const deleted = deleteElements(board, latest);
+            if (deleted)
+              SelectTransforms.updateSelectArea(board, { selectedElements: [], selectArea: null });
+            return deleted;
+          },
+        };
+      },
+    })
+  );
+  if (deferred) return false;
+  settled = true;
+  return deleteElements(board, elements);
+};
+
+const deleteElements = (board: Board, elements: BoardElement[]): boolean => {
+  if (!elements.length) return false;
 
   const selectedIds = new Set(elements.map(element => element.id));
 

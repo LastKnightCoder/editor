@@ -2,10 +2,8 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  VibeLearningMediaCache,
-  hashString,
-} from "../vibe-learning-media-cache";
+import { buildTranscriptionOptimizationSystemPrompt } from "@/constants/prompts/transcription-optimization";
+import { VibeLearningMediaCache, hashString } from "../vibe-learning-media-cache";
 
 async function collectFiles(dir: string): Promise<string[]> {
   const result: string[] = [];
@@ -45,16 +43,12 @@ describe("vibe-learning-media-cache", () => {
   const tempRoots: string[] = [];
 
   afterEach(async () => {
-    await Promise.all(
-      tempRoots.map((root) => fs.rm(root, { recursive: true, force: true })),
-    );
+    await Promise.all(tempRoots.map(root => fs.rm(root, { recursive: true, force: true })));
     tempRoots.length = 0;
   });
 
   it("缓存 key 应稳定且配置变化会失效", async () => {
-    const rootDir = await fs.mkdtemp(
-      path.join(os.tmpdir(), "vl-media-cache-key-"),
-    );
+    const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "vl-media-cache-key-"));
     tempRoots.push(rootDir);
     const cache = new VibeLearningMediaCache({ rootDir });
 
@@ -106,12 +100,21 @@ describe("vibe-learning-media-cache", () => {
     });
 
     expect(optKeyA).not.toBe(optKeyB);
+    const languageKeys = ["zh-CN", "zh-TW", "en-US", null].map(outputLocale =>
+      cache.buildOptimizationKey({
+        transcriptionKey: keyA,
+        llmProvider: "openai",
+        llmModel: "gpt-4o",
+        llmBaseUrl: "https://example.com",
+        promptHash: hashString(buildTranscriptionOptimizationSystemPrompt(outputLocale)),
+        wordSegmentsHash: hashString("segments-a"),
+      })
+    );
+    expect(new Set(languageKeys).size).toBe(languageKeys.length);
   });
 
   it("损坏 JSON 缓存应返回 miss 且不抛异常", async () => {
-    const rootDir = await fs.mkdtemp(
-      path.join(os.tmpdir(), "vl-media-cache-corrupt-"),
-    );
+    const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "vl-media-cache-corrupt-"));
     tempRoots.push(rootDir);
     const cache = new VibeLearningMediaCache({ rootDir });
 
@@ -132,9 +135,7 @@ describe("vibe-learning-media-cache", () => {
   });
 
   it("写入缓存时应使用原子写，不保留临时文件", async () => {
-    const rootDir = await fs.mkdtemp(
-      path.join(os.tmpdir(), "vl-media-cache-atomic-"),
-    );
+    const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "vl-media-cache-atomic-"));
     tempRoots.push(rootDir);
     const cache = new VibeLearningMediaCache({ rootDir });
 
@@ -150,14 +151,12 @@ describe("vibe-learning-media-cache", () => {
     await cache.writeOptimization(key, { segments: [{ text: "hello" }] });
 
     const files = await collectFiles(path.join(rootDir, "optimization"));
-    expect(files.some((file) => file.includes(".tmp-"))).toBe(false);
-    expect(files.some((file) => file.endsWith(`${key}.json`))).toBeTruthy();
+    expect(files.some(file => file.includes(".tmp-"))).toBe(false);
+    expect(files.some(file => file.endsWith(`${key}.json`))).toBeTruthy();
   });
 
   it("超出容量时应按 LRU 清理并满足上限", async () => {
-    const rootDir = await fs.mkdtemp(
-      path.join(os.tmpdir(), "vl-media-cache-lru-"),
-    );
+    const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "vl-media-cache-lru-"));
     tempRoots.push(rootDir);
     const cache = new VibeLearningMediaCache({ rootDir, limitBytes: 500 });
 

@@ -3,6 +3,7 @@ import { MessageCircleQuestion } from "lucide-react";
 import { Popover, toast } from "@tau/ui";
 import { useSidebarI18n } from "@/components/ChatSidebar/sidebar.i18n";
 import { piChatRuntime } from "@/services/piChatRuntime";
+import { piChatSessionManager } from "@/services/piChatSession";
 import { isCurrentDatabase } from "@/services/notifications/aiNotify";
 import { openChatTarget } from "@/services/notifications/aiTaskTargets";
 import { expandPiTerminal, usePiTerminal } from "./PiTerminalHost";
@@ -13,7 +14,10 @@ export function PiTerminalAttention() {
   const pending = usePiTerminal(state => state.pending);
   const [open, setOpen] = useState(false);
   const chats = Object.keys(pending).flatMap(sessionId => {
-    const meta = piChatRuntime.findBySessionId(sessionId);
+    const startingKey = piChatSessionManager.resolveStartingConversationKey(sessionId);
+    const meta =
+      piChatRuntime.findBySessionId(sessionId) ??
+      (startingKey ? piChatRuntime.findByKey(startingKey) : undefined);
     return meta && (!meta.databaseName || isCurrentDatabase(meta.databaseName))
       ? [{ sessionId, meta }]
       : [];

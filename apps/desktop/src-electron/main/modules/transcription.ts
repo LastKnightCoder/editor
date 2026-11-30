@@ -1,11 +1,13 @@
+import { modelStorage } from "../services/model-storage";
 import type { TranscriptionProgress } from "../../../shared/media-progress";
 import { ipcMain, app } from "electron";
 import path from "path";
 import { randomUUID } from "node:crypto";
-import { ASRError, throwIfASRAborted } from "@tau/asr";
+import { ASRError, throwIfASRAborted, type ASRErrorCode } from "@tau/asr";
 import { LocalTranscriptionService } from "../services/local-transcription";
 import { createLocalFileASR, localASRAudioFile } from "../services/asr-whisper";
 import { ASRTaskRegistry } from "../services/asr-tasks";
+import { readTranscriptionLocale } from "../services/transcription-settings";
 import database from "./database";
 import fs from "fs-extra";
 import { Module } from "../types/module";
@@ -169,28 +171,35 @@ class TranscriptionModule implements Module {
       "transcription-transcribe-segmented",
       async (event, audioPath: string, options: TranscriptionOptions, taskId: string) => {
         try {
-          const data = await this.tasks.run(event.sender, taskId, async signal => {
-            const progress = (progress: TranscriptionProgress) => {
-              if (!signal.aborted && !event.sender.isDestroyed())
-                event.sender.send("transcription-progress", { ...progress, taskId });
-            };
-            const { shouldSegment, duration } = await this.queueManager.shouldSegmentAudio(
-              audioPath,
-              signal
-            );
-            throwIfASRAborted(signal);
-            if (!shouldSegment) return this.runFile(audioPath, options, signal, progress, taskId);
-            const segments = await this.queueManager.createSegments(audioPath, duration);
-            return this.queueManager.processQueue(
-              audioPath,
-              segments,
-              options,
-              (segmentPath, segmentOptions, segmentSignal) =>
-                this.runFile(segmentPath, segmentOptions, segmentSignal),
-              progress,
-              signal
-            );
-          });
+          const data = await modelStorage.use("transcription", () =>
+            this.tasks.run(event.sender, taskId, async signal => {
+              const settings =
+                options.engine === "qwen"
+                  ? options
+                  : { ...options, outputLocale: await readTranscriptionLocale() };
+              const progress = (progress: TranscriptionProgress) => {
+                if (!signal.aborted && !event.sender.isDestroyed())
+                  event.sender.send("transcription-progress", { ...progress, taskId });
+              };
+              const { shouldSegment, duration } = await this.queueManager.shouldSegmentAudio(
+                audioPath,
+                signal
+              );
+              throwIfASRAborted(signal);
+              if (!shouldSegment)
+                return this.runFile(audioPath, settings, signal, progress, taskId);
+              const segments = await this.queueManager.createSegments(audioPath, duration);
+              return this.queueManager.processQueue(
+                audioPath,
+                segments,
+                settings,
+                (segmentPath, segmentOptions, segmentSignal) =>
+                  this.runFile(segmentPath, segmentOptions, segmentSignal),
+                progress,
+                signal
+              );
+            })
+          );
           return { success: true, data };
         } catch (error) {
           // 用户取消属预期路径
@@ -268,6 +277,7 @@ class TranscriptionModule implements Module {
     success: boolean;
     data?: TranscriptionResult;
     error?: string;
+    errorCode?: ASRErrorCode;
   }> {
     try {
       const result = await this.runFile(
@@ -282,6 +292,7 @@ class TranscriptionModule implements Module {
       return {
         success: false,
         error: error instanceof Error ? error.message : String(error),
+        errorCode: error instanceof ASRError ? error.code : "internal",
       };
     }
   }

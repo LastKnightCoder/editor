@@ -22,6 +22,7 @@ import { useFullScreen } from "@/app/useFullScreen";
 import { useFindOwner } from "@/components/GlobalFindBar/findOwner";
 import { FadeScroll } from "@tau/ui";
 import { SETTINGS_GROUPS, SETTINGS_SECTIONS, type SettingsSectionDef } from "./sections";
+import { SettingsArrivalNote } from "./components/SettingsArrivalNote";
 
 export function SettingsScreen() {
   const { t } = useAppI18n();
@@ -157,6 +158,7 @@ export function SettingsScreen() {
               <h1 className="text-tau-title-lg text-ink-1 font-semibold">{activeDef.label}</h1>
               <p className="text-tau-meta text-ink-2 mt-1">{activeDef.description}</p>
             </header>
+            <SettingsArrivalNote section={activeDef.key} />
             <ActiveSection key={activeDef.key} />
           </div>
         </FadeScroll>

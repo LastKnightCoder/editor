@@ -22,6 +22,7 @@ export function testEnvironment(
     "0013_portable_skill_distribution.sql",
     "0014_catalog_cache.sql",
     "0015_unified_packages.sql",
+    "0016_app_feedback_replies.sql",
   ].filter(
     name =>
       (options.portableSchema !== false || Number(name.slice(0, 4)) < 12) &&

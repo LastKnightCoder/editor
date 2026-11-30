@@ -4,6 +4,7 @@ import { currentWhiteboardToolScope } from "@/services/whiteboard-documents/agen
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useMemoizedFn } from "ahooks";
 import { toast } from "@tau/ui";
+import { configureLlmAction } from "@/services/prerequisites";
 import type { ChatInputAreaHandle } from "@/components/ChatInputArea";
 import { measurePerformance } from "./usePerformanceMonitor";
 import type { ChatMessage, RequestMessage, Skill } from "@/types";
@@ -158,7 +159,7 @@ export function useChatSending({
       }
     ) => {
       if (!chatProviderConfig || !chatModelConfig) {
-        message.error(sidebarT("config.required"));
+        message.error(sidebarT("config.required"), { action: configureLlmAction("chat") });
         return false;
       }
       const capturedScope =

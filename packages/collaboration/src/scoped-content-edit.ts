@@ -344,10 +344,8 @@ export async function buildScopedContentUpdate(
         if (deletion) deletions.set(edit.id, deletion);
         if (edit.restoreDeletion) {
           if (!undo) throw invalid();
-          if (
-            !tree.restoreRemoval(observedNodeIds(edit.nodes), edit.restoreDeletion, null) ||
-            !sharedValueEquals(tree.snapshot().slice(start, start + edit.nodes.length), edit.nodes)
-          )
+          // 只撤回本次删除标记，保留删除后送达的文字、属性和其他协作者的删除。
+          if (!tree.restoreRemoval(observedNodeIds(edit.nodes), edit.restoreDeletion, null))
             throw new ScopedContentConflictError([
               { opId: edit.id, blockId: String(edit.nodes[0].collabId) },
             ]);

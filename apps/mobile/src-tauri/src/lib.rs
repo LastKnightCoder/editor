@@ -10,6 +10,9 @@ mod content_history;
 mod data_change_scope;
 mod database;
 mod history_archive;
+mod history_compression;
+mod history_payload;
+mod history_retention;
 mod image_settings;
 mod incoming_file;
 #[cfg(target_os = "ios")]
@@ -112,6 +115,10 @@ pub fn run() {
             app_feedback::app_feedback_image_write,
             app_feedback::app_feedback_image_discard,
             app_feedback::app_feedback_submit,
+            app_feedback::app_feedback_inbox,
+            app_feedback::app_feedback_inbox_sync,
+            app_feedback::app_feedback_reply,
+            app_feedback::app_feedback_mark_seen,
             app_update::app_update_check,
             app_update::app_update_download,
             app_update::app_update_install,

@@ -337,6 +337,7 @@ AppShell 按资料库作用域装配插件，页面和设置复用 router 的身
 - **排期**：`features/reminders/scheduler` 取 14 天内的提醒，加上进行中的倒计时番茄（按剩余时长算到点时刻），整体替换系统排期（iOS 系统上限 64 条，只排最近 50 条；Android 200 条）。启动、回到前台、影响提醒的写命令（含番茄开始 / 暂停 / 继续 / 结束与正文保存）之后合并重排（`changes.ts` 按命令名识别）。别的设备新建的提醒要同步下载后才会排进系统。
 - **按钮**：每条通知带 `actions`——`complete`（单次截止任务：「完成」会拉起应用后勾选）、`ack`（日程、周期实例、正文待办：「知道了」只关通知）、`none`（番茄）；前两种另有「N 分钟后」，原生直接重排，键为 `<owner>:snooze`，事项完成或删除后的下一次重排撤销。点通知本体打开对应待办 / 日程 / 正文（定位到该待办）/ 番茄页。点击与「完成」先入原生队列，`ReminderHost` 收到信号或回到前台时 `take_actions` 取走处理，冷启动不丢。
 - **前台**：应用在前台时原生不弹系统横幅，改发 `delivered`，由 `ReminderHost` 显示顶部横幅（应用图标 + 按钮同上 + 查看）；已在番茄页时不叠番茄横幅（页面自己展示完成态）。设置里可关掉横幅，改为前台也弹系统通知。
+- **即时通知**：插件另有 `post` 命令，立即发一条不排期的通知、不进排期表（当前用于[反馈回复](#日志与反馈)），应用在前台时照常弹系统横幅。点击同样进入原生动作队列，`ReminderHost` 取到 owner 为 `feedback` 的动作时打开对应对话。
 - **番茄**：会话在 Rust 内存里，WebView 挂起后页面计时器不走，回到前台才自动收尾；倒计时会话收尾时专注时长封顶为预设时长，结束时刻记为到点那一刻。应用在后台被系统回收时会话丢失，通知仍会响。
 - **偏好**：`setting.json` 的 `reminders`（本机，`features/reminders/settings.ts`）——新建截止任务 / 日程 / 全天日程的默认提醒（todo 在任务刚成为有截止时间的截止任务且没有提醒时由 `useTodoStore` 套用，日程在新建表单初始化与切换全天时套用；AI 工具新建的任务不套用）、稍后间隔（5–60 分钟，随排期写给原生，原生按钮在应用未运行时也用它）、前台横幅开关。
 - **权限**：首次在 `ReminderSheet` 勾选提醒时先说明再请求系统权限；被拒后面板顶部提示去设置。设置 › 提醒与通知显示授权状态、Android 准点授权、已排期数量与上述偏好。
@@ -423,9 +424,11 @@ Android 清单包含 RECORD_AUDIO/MODIFY_AUDIO_SETTINGS，iOS 包信息包含麦
 
 前端 console 劫持（`src/utils/console-logger.ts`，main.tsx 首个 import 安装）：保留原输出同时经 `app_log` 命令写入同一文件（带 `[ui]` 来源标记）；单条 4000 字截断、每秒 100 条限流并汇总丢弃数，未捕获异常与 unhandledrejection 一并上报；非 Tauri 环境（浏览器 dev）不安装。关键埋点：插件加载/启用失败（runtime.ts 的 errors.set 处）、插件会话失败与安全模式（PluginProvider）、错误 toast 呈现（AppShell presentError）、同步结果（sync 的 response_ok/response_err 出口）、插件暂存/提交/应用待生效（plugins.rs）与协作服务启动失败、协作会话持久化失败（`features/collaboration/core`）。
 
-反馈入口在「我的 → 关于 → 反馈」（settingsModule 的 `feedback` 模块，`features/settings/feedback/`）。表单含类型（问题/建议/其他）、正文（≤4000 字）、截图（≤3 张，前端压 WebP/JPEG 长边 1920 后暂存 Rust）、环境信息开关（版本/系统/主题，platform/arch 由 Rust 补齐）、日志开关。文本草稿持久化 localStorage（提交成功后清除），clientRequestId 按草稿签名生成、原样重试复用（服务端幂等）。
+反馈入口在「我的 → 关于与更新 → 反馈」（settingsModule 的 `feedback` 模块，`features/settings/feedback/`），页内分「发送反馈 / 我的反馈」。表单含类型（问题/建议/其他）、正文（≤4000 字）、截图（≤3 张，前端压 WebP/JPEG 长边 1920 后暂存 Rust）、环境信息开关（版本/系统/主题，platform/arch 由 Rust 补齐）、日志开关。文本草稿持久化 localStorage（提交成功后清除），clientRequestId 按草稿签名生成、原样重试复用（服务端幂等）。
 
 提交链路（`src-tauri/src/app_feedback.rs`）：截图经 `app_feedback_image_write` 按 256KB base64 分块暂存内存（Android 字符串 IPC 限制，与 uploadResource 同一模式）；`app_feedback_submit` 先取匿名身份（`.editor/feedback/visitor.json`，`/v1/visitor-session` 传 `client:"mobile"`，与 desktop 同为无 Origin 原生客户端），再 multipart POST `/v1/app-feedback`（`meta` + `image`×N + `log` gzip，日志取本次运行尾部 2MiB + 上次 1MiB）。网络失败返回可重试结果并保留草稿；协议与限额以 `apps/plugin-portal/contracts` 为准。移动端不提供截图标注与性能日志附件。
+
+「我的反馈」列出本机身份提交过的反馈与开发者的回复，点开是 `feedbackThread` 路由页，可在底部追加回复（正文 ≤2000 字，可带截图与日志；开发者请求补充时默认勾上对方请求的日志；回复草稿只属于当前对话，不持久化）。收件箱缓存与合并同样在 `app_feedback.rs`（`.editor/feedback/inbox.json`，合并逻辑有 Rust 单测）：`app_feedback_inbox_sync` 只在存在未结束的反馈、刚提交未出现在列表的反馈或已处理未满 30 天的反馈时请求，节流在 Rust 侧——回到前台需距上次成功拉取 1 小时、打开列表只需 1 分钟；首拉全量把历史回复当作已读起点，本机新提交的反馈首次入箱仍识别开发者回复与状态变化，此后按 `since` 增量（拉满一页立即续拉，失败不推进时钟）。`FeedbackInboxHost`（AppShell 挂载）在启动与回到前台时触发同步，与打开列表共用在途请求、快照回填和通知分发。缓存快照携带独立递增版本，标已读也推进版本；渲染端拒绝迟到的旧快照。未读只记在本机：有未读时「我的」Tab（Dock 与 Rail）和反馈行显示红点，打开对话即标已读（`app_feedback_mark_seen`）。开发者请求补充或告知已处理时发本地通知，通知权限被关闭时只保留红点。
 
 ## 正文字数与空文档
 

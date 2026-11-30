@@ -46,11 +46,11 @@ export function checkLLMOptimizationConfig(setting = useSettingStore.getState().
   return { isConfigured: true };
 }
 
-/** 打开新设置对话框并直达 LLM 分区（旧弹窗的 llm tab 已随 legacy 页退役） */
+/** 打开设置并定位到「转录断句优化」的模型分配行 */
 export function openLLMSettingsSection(): void {
-  void import("@/app/settingsStore").then(({ useSettingsStore }) => {
-    useSettingsStore.setState({ open: true, section: "llm", llmTab: "assignment" });
-  });
+  void import("@/services/prerequisites").then(({ openLlmAssignment }) =>
+    openLlmAssignment("transcriptionOptimization")
+  );
 }
 
 export function defaultTranscriptionSelection() {

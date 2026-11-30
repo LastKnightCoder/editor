@@ -46,7 +46,7 @@ if (!available) {
   process.exit(1);
 }
 const require = createRequire(join(desktop, "package.json"));
-const { _electron } = require("@playwright/test");
+const { _electron, expect } = require("@playwright/test");
 const settings = JSON.parse(
   readFileSync(join(process.env.HOME || homedir(), ".editor/setting.json"), "utf8")
 );
@@ -139,10 +139,27 @@ try {
     pathKeys: Object.keys(process.env).filter(key => key.toLowerCase() === "path"),
     pathLength: (process.env.PATH ?? process.env.Path ?? "").length,
   }));
-  const page = await application.firstWindow();
-  mainPage = page;
+  await application.firstWindow();
+  await expect
+    .poll(
+      async () => {
+        for (const candidate of application.windows()) {
+          const role = await candidate
+            .evaluate(() => window.electron?.windowRole)
+            .catch(() => undefined);
+          if (role === "main") {
+            mainPage = candidate;
+            return true;
+          }
+        }
+        return false;
+      },
+      { timeout: 120000, message: "The production main window must expose its preload bridge" }
+    )
+    .toBe(true);
+  const page = mainPage;
   page.on("pageerror", error => report.errors.push({ renderer: redact(error.message) }));
-  await page.waitForFunction(() => typeof window.electron?.invoke === "function", {
+  await page.waitForFunction(() => typeof window.electron?.invoke === "function", null, {
     timeout: 120000,
   });
   const init = await page.evaluate(() =>

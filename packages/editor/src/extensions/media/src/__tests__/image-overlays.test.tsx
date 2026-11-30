@@ -1,15 +1,15 @@
-import { act, createRef, useEffect } from "react";
+import { Activity, act, createRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Transforms, type Descendant } from "slate";
 import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
 import { expect, it, vi } from "vitest";
-import type { ImageCropTransform } from "../components/ImageCropEditor/geometry";
+import { identityTransform, type ImageCropTransform } from "../components/ImageCropEditor/geometry";
 import { Editor, createEditorKit, defaultMenuExtension, type EditorRef } from "@tau/editor";
 import { IOverlayBackDismiss, type OverlayBackDismissProps } from "@tau/editor/api";
 import { IResourceService } from "@tau/shared/host-services";
 import { image, inlineImage, openMediaUrlInput } from "../index";
-import { IMediaActions, IEditorSlots } from "../../services";
+import { IMediaActions, IEditorSlots, type ImageSlotProps } from "../../services";
 import { createDefaultEditorSlots } from "../../slots";
 import { imageActionsMap } from "../extensions/image/utils/actionsMap";
 
@@ -45,7 +45,43 @@ vi.mock("../components/ImageCropEditor", () => ({
   },
 }));
 
-async function mount(upload: (file: File) => Promise<string>, inline = false) {
+// 浏览器缓存可在父组件的 passive effect 前完成加载；保活恢复不再派发 load。
+function CachedImage({ url, ref, onLoadError, ...props }: ImageSlotProps) {
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const loadedUrl = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const img = imageRef.current;
+    if (!img || loadedUrl.current === url) return;
+    loadedUrl.current = url;
+    img.dispatchEvent(new Event("load"));
+  }, [url]);
+  return (
+    <img
+      {...props}
+      src={url}
+      onError={onLoadError}
+      ref={img => {
+        imageRef.current = img;
+        if (img) {
+          Object.defineProperties(img, {
+            currentSrc: { configurable: true, get: () => img.src },
+            complete: { configurable: true, value: true },
+            naturalWidth: { configurable: true, value: 1752 },
+            naturalHeight: { configurable: true, value: 897 },
+          });
+        }
+        if (typeof ref === "function") return ref(img);
+        if (ref) ref.current = img;
+      }}
+    />
+  );
+}
+
+async function mount(
+  upload: (file: File) => Promise<string>,
+  inline = false,
+  ImageSlot = createDefaultEditorSlots().Image
+) {
   const dismissals = new Set<() => void>();
   function Layer({ onDismiss }: OverlayBackDismissProps) {
     useEffect(() => {
@@ -60,7 +96,7 @@ async function mount(upload: (file: File) => Promise<string>, inline = false) {
     extensions: [image, inlineImage, defaultMenuExtension],
     services: [
       register => register(IResourceService, { upload }),
-      register => register(IEditorSlots, createDefaultEditorSlots()),
+      register => register(IEditorSlots, { ...createDefaultEditorSlots(), Image: ImageSlot }),
       register => register(IOverlayBackDismiss, { Layer }),
       register =>
         register(IMediaActions, [
@@ -94,11 +130,13 @@ async function mount(upload: (file: File) => Promise<string>, inline = false) {
     ref = createRef<EditorRef>();
   document.body.appendChild(host);
   const root = createRoot(host);
-  const render = (readonly: boolean) =>
+  const render = (readonly: boolean, mode: "visible" | "hidden" = "visible") =>
     act(async () =>
       root.render(
         <DndProvider backend={HTML5Backend}>
-          <Editor ref={ref} kit={kit} readonly={readonly} initValue={value} />
+          <Activity mode={mode}>
+            <Editor ref={ref} kit={kit} readonly={readonly} initValue={value} />
+          </Activity>
         </DndProvider>
       )
     );
@@ -148,6 +186,98 @@ it("图片裁剪和业务操作经宿主退场，只读不打开且不自动回�
     await view.render(false);
     expect(view.host.querySelector("[data-media-action]")).toBeNull();
     expect(view.dismissals.size).toBe(0);
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("裁剪未修改原图且上传结果立即命中缓存时，正文完成加载", async () => {
+  const view = await mount(async () => "cropped", false, CachedImage);
+  try {
+    await view.render(false);
+    const original = view.host.querySelector("img");
+    if (!original) throw new Error("原图未挂载");
+    await act(async () => original.dispatchEvent(new Event("load")));
+    await act(async () => view.actions()?.startCrop());
+    const confirm = controls.confirm;
+    if (!confirm) throw new Error("裁剪器未挂载");
+    await act(async () =>
+      confirm({
+        transform: identityTransform({ width: 1752, height: 897 }),
+        blob: new Blob(["crop"], { type: "image/png" }),
+        ext: "png",
+      })
+    );
+    expect(view.editor.children[0]).toMatchObject({ url: "original", previewUrl: "cropped" });
+    expect(view.host.querySelector("img")?.getAttribute("src")).toBe("cropped");
+    expect(view.host.querySelector("[aria-busy]")?.getAttribute("aria-busy")).toBe("false");
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("重新进入只读详情时，已缓存的图片结束加载", async () => {
+  const view = await mount(async () => "uploaded", false, CachedImage);
+  try {
+    expect(view.host.querySelector("[aria-busy]")?.getAttribute("aria-busy")).toBe("false");
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("保活视图重新显示时，已加载图片无需再次触发 load", async () => {
+  const view = await mount(async () => "uploaded", false, CachedImage);
+  try {
+    const img = view.host.querySelector("img");
+    if (!img) throw new Error("图片未挂载");
+    await act(async () => img.dispatchEvent(new Event("load")));
+    await view.render(true, "hidden");
+    await view.render(true);
+    expect(view.host.querySelector("img")).toBe(img);
+    expect(view.host.querySelector("[aria-busy]")?.getAttribute("aria-busy")).toBe("false");
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("宿主异步挂载已缓存图片且没有 load 事件时，仍结束加载", async () => {
+  function DeferredImage(props: ImageSlotProps) {
+    const [ready, setReady] = useState(false);
+    useEffect(() => setReady(true), []);
+    return ready ? <CachedImage {...props} onLoad={undefined} /> : null;
+  }
+  const view = await mount(async () => "uploaded", false, DeferredImage);
+  try {
+    expect(view.host.querySelector("img")?.complete).toBe(true);
+    expect(view.host.querySelector("[aria-busy]")?.getAttribute("aria-busy")).toBe("false");
+  } finally {
+    await view.dispose();
+  }
+});
+
+it("切换图片地址后等待新图加载，不沿用上一张的完成状态", async () => {
+  const view = await mount(async () => "uploaded");
+  try {
+    const original = view.host.querySelector("img");
+    if (!original) throw new Error("原图未挂载");
+    Object.defineProperties(original, {
+      naturalWidth: { configurable: true, value: 1752 },
+      naturalHeight: { configurable: true, value: 897 },
+    });
+    await act(async () => original.dispatchEvent(new Event("load")));
+    await act(async () =>
+      Transforms.setNodes(view.editor, { previewUrl: "replacement" }, { at: [0] })
+    );
+    const replacement = view.host.querySelector("img");
+    if (!replacement) throw new Error("新图未挂载");
+    expect(replacement.getAttribute("src")).toBe("replacement");
+    expect(view.host.querySelector("[aria-busy]")?.getAttribute("aria-busy")).toBe("true");
+    Object.defineProperties(replacement, {
+      naturalWidth: { configurable: true, value: 640 },
+      naturalHeight: { configurable: true, value: 480 },
+    });
+    await act(async () => replacement.dispatchEvent(new Event("load")));
+    expect(view.host.querySelector("[aria-busy]")?.getAttribute("aria-busy")).toBe("false");
   } finally {
     await view.dispose();
   }

@@ -92,5 +92,7 @@
   "skill.doneBody": "點擊回到視窗檢查並儲存",
   "skill.failedTitle": "Skill 生成失敗",
   "error.targetUnavailable": "目標內容已刪除或無法開啟",
-  "notebook.untitledProduct": "學習產物"
+  "notebook.untitledProduct": "學習產物",
+  "action.download": "去下載",
+  "notebook.assetsArrival": "下載 Notebook 資料轉錄需要的模型，然後在資料裡重試"
 }

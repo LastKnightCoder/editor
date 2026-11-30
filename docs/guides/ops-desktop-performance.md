@@ -27,6 +27,28 @@ pnpm --filter desktop bench:perf-diagnostics
 
 在目标设备复现时检查 collector.collectionMs 采样事件、事件速率、资源趋势和操作耗时。若采集队列持续丢弃，先缩小高频事件范围或提高聚合程度，再比较相同操作。
 
+## 项目大目录回归与压力验证
+
+在仓库根目录运行原生基准：
+
+```sh
+pnpm --filter desktop bench:project-tree
+```
+
+脚本构建生产目录组件，在隔离 Electron 实例的 60 Hz 离屏窗口中分别加载 500、5,000、10,000 条合成笔记。输出在 `apps/desktop/output/project-tree-performance/`：检查 `native-tree-stress.json` 中的挂载数量、正文缓存、预热后 30 次选择的 P50/P95、长任务与 IPC 次数。选择不应触发目录或正文重读；滚动后缓存应受视口约束，折叠后应释放后代正文。`--sizes=500` 可缩小规模；`--skip-build` 只用于复查未改变的构建。
+
+通知竞态、保存和 SQLite 读取压力在 `apps/desktop/` 显式启用运行：
+
+```powershell
+$env:TAU_PROJECT_TREE_STRESS='1'
+pnpm exec vitest run src/features/projects/components/ProjectView/ProjectList/__tests__ src/features/projects/components/ProjectView/ProjectList/ProjectItem/__tests__ src/features/projects/components/ProjectView/EditProjectItem/__tests__/metadata-sync.test.tsx src/hooks/__tests__/useItemUpdateListener.test.tsx src-electron/main/modules/__tests__/project-tree.test.ts
+Remove-Item Env:TAU_PROJECT_TREE_STRESS
+```
+
+回归应确认千轮更新无通知回声、旧读取不能覆盖新标题、标题和正文独立更新、离页保存串行、切库响应隔离，以及同帧快速滚动只读取最后窗口。SQLite 读基准使用真实 schema、索引和生产查询，造数阶段移除写触发器以隔离读取成本，不用于评价导入写入性能。
+
+原生基准使用合成 IPC 数据与真实目录渲染器，测量范围为侧栏选择、滚动和折叠，不代表富文本编辑器打开全链路或用户实际资料库延迟。端到端验证应另取相同设备、相同资料库和正文操作的性能快照；视觉验收由用户完成。
+
 ## CPU 调用栈与源码位置
 
 1. 检查异常片段的 cpu.status。skipped/failed/interrupted 时先读 reason，不把缺失样本当作空闲。complete 时对照 actualDurationMs、summary.sampledMs、omittedSamples 与 profileOmitted，确认样本覆盖范围。

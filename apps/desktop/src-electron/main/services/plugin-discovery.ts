@@ -1,15 +1,15 @@
 import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import type { LocalPluginEntry, LocalPluginScan } from "@/types/plugin-local";
-import type { PluginPackageIntegrityCache } from "./plugin-package-integrity-cache";
-import { readDistributionPackage, isSkillPackage, isTemplatePackage } from "./plugin-package";
+import { readDistributionManifest } from "./plugin-package";
+import { isSkillPackageManifest, isTemplateManifest } from "@tau/plugins/template";
+import { readTemplateMetadata } from "./template-package";
 
 const MAX_CONCURRENT_PLUGIN_READS = 4;
 
 export async function discoverPlugins(
   directory: string,
-  clientVersion?: string,
-  cache?: PluginPackageIntegrityCache
+  clientVersion?: string
 ): Promise<LocalPluginScan> {
   await mkdir(directory, { recursive: true });
   const folders = (await readdir(directory, { withFileTypes: true }))
@@ -23,19 +23,23 @@ export async function discoverPlugins(
       const folder = folders[index];
       const location = path.join(directory, folder.name);
       try {
-        const artifact = await readDistributionPackage(location, clientVersion, cache);
-        if (artifact.manifest.id !== folder.name)
-          throw new Error("插件目录名必须与 manifest.id 一致");
-        entries[index] = isTemplatePackage(artifact)
-          ? {
-              id: folder.name,
-              directory: location,
-              template: artifact.manifest,
-              ...(artifact.messages ? { templateMessages: artifact.messages } : {}),
-            }
-          : isSkillPackage(artifact)
-            ? { id: folder.name, directory: location, skillPackage: artifact.manifest }
-            : { id: folder.name, directory: location, artifact };
+        const manifest = await readDistributionManifest(location, clientVersion);
+        if (manifest.id !== folder.name) throw new Error("插件目录名必须与 manifest.id 一致");
+        if (isTemplateManifest(manifest)) {
+          const template = await readTemplateMetadata(location, clientVersion);
+          if (template.manifest.id !== folder.name)
+            throw new Error("插件目录名必须与 manifest.id 一致");
+          entries[index] = {
+            id: folder.name,
+            directory: location,
+            template: template.manifest,
+            templateMessages: template.messages,
+          };
+        } else {
+          entries[index] = isSkillPackageManifest(manifest)
+            ? { id: folder.name, directory: location, skillPackage: manifest }
+            : { id: folder.name, directory: location, manifest };
+        }
       } catch (error) {
         entries[index] = {
           id: folder.name,

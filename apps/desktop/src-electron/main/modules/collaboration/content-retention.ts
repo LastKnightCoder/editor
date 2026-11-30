@@ -1,6 +1,10 @@
 import type Database from "better-sqlite3";
 import { collectContentRefs } from "@tau/database/model";
-import type { ContentEntityKind, ContentEntityReference } from "@tau/db-schema/content-identities";
+import {
+  VIDEO_SOURCE_RELATION_SLOT,
+  type ContentEntityKind,
+  type ContentEntityReference,
+} from "@tau/db-schema/content-identities";
 import { whiteboardEmbedPageId } from "@/entity/whiteboard-refs";
 import { ContentIdentityTable } from "../tables/content-identity";
 import { dataFieldModels } from "../tables/field-models";
@@ -102,9 +106,9 @@ export class ContentRetention {
     if (bodyRelations && includeMain) {
       for (const root of db
         .prepare(
-          "SELECT DISTINCT source_id AS sourceId,entity_kind AS kind,entity_id AS entityId FROM content_entity_relations"
+          "SELECT DISTINCT source_id AS sourceId,entity_kind AS kind,entity_id AS entityId FROM content_entity_relations WHERE slot<>?"
         )
-        .all() as ContentEntityReference[])
+        .all(VIDEO_SOURCE_RELATION_SLOT) as ContentEntityReference[])
         reference(root);
     }
     let visited = 0;
@@ -189,9 +193,9 @@ export class ContentRetention {
           const relations = db
             .prepare(
               `SELECT r.source_id AS sourceId,r.entity_kind AS kind,r.entity_id AS entityId
-            FROM whiteboard_entity_relations r JOIN whiteboard_document_pages p ON p.document_id=r.document_id WHERE p.content_id=?`
+            FROM whiteboard_entity_relations r JOIN whiteboard_document_pages p ON p.document_id=r.document_id WHERE p.content_id=? AND r.slot<>?`
             )
-            .all(id) as ContentEntityReference[];
+            .all(id, VIDEO_SOURCE_RELATION_SLOT) as ContentEntityReference[];
           relations.forEach(reference);
         }
       } else {
@@ -203,9 +207,9 @@ export class ContentRetention {
         if (document) {
           const relations = db
             .prepare(
-              "SELECT source_id AS sourceId,entity_kind AS kind,entity_id AS entityId FROM content_entity_relations WHERE document_id=?"
+              "SELECT source_id AS sourceId,entity_kind AS kind,entity_id AS entityId FROM content_entity_relations WHERE document_id=? AND slot<>?"
             )
-            .all(document.document_id) as ContentEntityReference[];
+            .all(document.document_id, VIDEO_SOURCE_RELATION_SLOT) as ContentEntityReference[];
           relations.forEach(reference);
         } else {
           const row = db.prepare("SELECT content FROM content_snapshots WHERE id=?").get(id) as

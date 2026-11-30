@@ -73,15 +73,6 @@ function activeTitle(): string {
   return document.querySelector('[data-page-active="true"] h1')?.textContent ?? "";
 }
 
-function activeButton(text: string): HTMLElement | null {
-  const nodes = [
-    ...document.querySelectorAll(
-      '[data-page-active="true"] button, [data-page-active="true"] [role="button"]'
-    ),
-  ] as HTMLElement[];
-  return nodes.find(node => node.textContent?.includes(text)) ?? null;
-}
-
 function activeTextarea(): HTMLTextAreaElement {
   return document.querySelector('[data-page-active="true"] textarea') as HTMLTextAreaElement;
 }
@@ -102,6 +93,15 @@ async function waitFor(condition: () => boolean, timeoutMs = 2000): Promise<void
   }
 }
 
+/** 提交按钮：顶部的「发送反馈」页签与它同名，取不带 aria-pressed 的那个 */
+function submitButton(label = "发送反馈"): HTMLElement | null {
+  const nodes = [...document.querySelectorAll('[data-page-active="true"] button')] as HTMLElement[];
+  return (
+    nodes.find(node => node.textContent?.includes(label) && !node.hasAttribute("aria-pressed")) ??
+    null
+  );
+}
+
 async function openFeedbackPage(): Promise<void> {
   act(() => {
     getNavigator().push("settingsModule", { module: "feedback" });
@@ -112,14 +112,14 @@ async function openFeedbackPage(): Promise<void> {
 async function clickSubmit(): Promise<void> {
   // 提交的 Promise 链在同一次 act 内 resolve，避免状态更新落在 act 外告警
   await act(async () => {
-    activeButton("发送反馈")!.click();
+    submitButton()!.click();
     await new Promise(resolve => setTimeout(resolve, 0));
   });
 }
 
 async function submitWithMessage(message: string): Promise<void> {
   setInputValue(activeTextarea(), message);
-  await waitFor(() => !activeButton("发送反馈")!.hasAttribute("disabled"));
+  await waitFor(() => !submitButton()!.hasAttribute("disabled"));
   await clickSubmit();
   await waitFor(() => submitFeedback.mock.calls.length > 0);
 }
@@ -184,8 +184,8 @@ describe("反馈页", () => {
 
   it("正文为空时不能发送", async () => {
     await openFeedbackPage();
-    expect(activeButton("发送反馈")).toBeTruthy();
-    expect(activeButton("发送反馈")!.hasAttribute("disabled")).toBe(true);
+    expect(submitButton()).toBeTruthy();
+    expect(submitButton()!.hasAttribute("disabled")).toBe(true);
     expect(submitFeedback).not.toHaveBeenCalled();
   });
 
@@ -215,7 +215,7 @@ describe("反馈页", () => {
         expect(getVersion).toHaveBeenCalledTimes(reads);
         expect(submitFeedback).toHaveBeenCalledTimes(1);
       }
-      const retry = activeButton(feedbackTranslator.t("window.title"));
+      const retry = submitButton(feedbackTranslator.t("window.title"));
       if (!retry) throw new Error("反馈提交入口未挂载");
       await act(async () => retry.click());
       expect(submitFeedback).toHaveBeenCalledTimes(2);

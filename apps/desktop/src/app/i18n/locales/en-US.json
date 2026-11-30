@@ -1,4 +1,15 @@
 {
+  "exit.title.window": "Some changes aren't saved yet",
+  "exit.title.quit": "Some changes aren't saved yet",
+  "exit.description": "Your latest edits couldn't be written to disk. Try again, or go back and keep editing.",
+  "exit.safe": "Saved content and local recovery records are kept and restored when you reopen",
+  "exit.risk": "If you exit now, the last few seconds of input may be lost",
+  "exit.cause": "Show details",
+  "exit.retrying": "Saving…",
+  "exit.cancel": "Keep editing",
+  "exit.force": "Exit anyway",
+  "exit.retry": "Retry saving",
+  "exit.failed": "Could not close. Please try again.",
   "settings.title": "Settings",
   "settings.sections": "Settings sections",
   "settings.back": "Back to app",
@@ -35,7 +46,7 @@
   "settings.group.ai": "AI services",
   "settings.group.system": "System",
   "settings.appearance.label": "Appearance",
-  "settings.appearance.description": "Language, themes, fonts, and default image appearance. Changes apply immediately.",
+  "settings.appearance.description": "Language, themes, fonts, and default image and code block appearance. Changes apply immediately.",
   "settings.features.label": "Features",
   "settings.features.description": "Choose the features you use. Hidden content remains available when you turn them back on.",
   "settings.sync.label": "Sync",
@@ -111,5 +122,12 @@
   "nav.itemHide": "Hide {{name}} from the sidebar",
   "nav.itemHideWith": "Hide {{name}} from the sidebar, along with {{dependents}}",
   "nav.itemHideToast": "Hidden {{name}} — your content is safe",
-  "nav.itemManageFeatures": "Manage sidebar features…"
+  "nav.itemManageFeatures": "Manage sidebar features…",
+  "settings.arrivalBack": "Back",
+  "settings.resume": "Continue",
+  "prerequisite.configure": "Set up",
+  "prerequisite.llmReason": "Choose a model for this feature",
+  "prerequisite.llmReady": "Model selected",
+  "prerequisite.asrReason": "Download the models transcription needs",
+  "prerequisite.asrReady": "Transcription models are ready"
 }

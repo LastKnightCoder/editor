@@ -17,6 +17,7 @@ import {
   IVideoContentProviders,
 } from "@tau/editor/extensions/media/services";
 import { IHighlightStyle } from "@tau/editor/extensions/text-formatting";
+import { ICodeBlockDisplay } from "@tau/editor/extensions/code-block";
 import { IRuntimeStyleCompiler } from "@tau/shared/runtime-style";
 import { desktopRuntimeStyleCompiler } from "./tailwindRuntime";
 import { IOverlayBackDismiss } from "@tau/editor/api";
@@ -72,6 +73,12 @@ export const desktopEditorServices: ServiceRegistration = register => {
   // 背景高亮笔触随外观设置切换，已打开的正文即时重绘
   register(IHighlightStyle, {
     get: () => useSettingStore.getState().setting.appearance?.highlight?.style,
+    subscribe: listener => useSettingStore.subscribe(listener),
+  });
+
+  // 代码块的默认显示随外观设置切换，已打开的正文即时刷新
+  register(ICodeBlockDisplay, {
+    get: () => useSettingStore.getState().setting.appearance?.codeBlock,
     subscribe: listener => useSettingStore.subscribe(listener),
   });
 };

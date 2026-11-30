@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   APP_FEEDBACK_LIMITS,
   type AppFeedbackKind,
+  type AppFeedbackReplyInput,
   type AppFeedbackSubmitInput,
 } from "@/types/app-feedback";
 import { exportScreenshot, type Annotation } from "./image";
@@ -43,17 +44,19 @@ const release = (shot: Screenshot) => {
 /** 反馈草稿：字段 + 截图（原图、标注、压缩产物）；内容变化时更换请求 ID，原样重试则复用 */
 export function useFeedbackDraft() {
   const [fields, setFields] = useState<FeedbackFields>(EMPTY_FIELDS);
+  const fieldsRef = useRef(fields);
+  fieldsRef.current = fields;
   const [screenshots, setScreenshots] = useState<Screenshot[]>([]);
   const shotsRef = useRef(screenshots);
   shotsRef.current = screenshots;
-  const request = useRef<{ signature: string; id: string } | null>(null);
+  const request = useRef<{ signature: string; id: string; theme: string | null } | null>(null);
 
   useEffect(() => () => shotsRef.current.forEach(release), []);
 
-  const update = useCallback(
-    (patch: Partial<FeedbackFields>) => setFields(current => ({ ...current, ...patch })),
-    []
-  );
+  const update = useCallback((patch: Partial<FeedbackFields>) => {
+    fieldsRef.current = { ...fieldsRef.current, ...patch };
+    setFields(fieldsRef.current);
+  }, []);
 
   const render = useCallback(async (id: string) => {
     const shot = shotsRef.current.find(item => item.id === id);
@@ -136,34 +139,66 @@ export function useFeedbackDraft() {
     shotsRef.current.forEach(release);
     shotsRef.current = [];
     setScreenshots([]);
+    fieldsRef.current = EMPTY_FIELDS;
     setFields(EMPTY_FIELDS);
     request.current = null;
   }, []);
 
   const processing = screenshots.some(shot => !shot.webp && !shot.error);
+  const attachmentsReady = !processing && screenshots.every(shot => shot.webp);
   const ready =
     !!fields.message.trim() &&
     fields.message.length <= APP_FEEDBACK_LIMITS.message &&
-    !processing &&
-    screenshots.every(shot => shot.webp);
+    attachmentsReady;
+  /** 回复：正文与附件至少有一项，只带附件时正文可为空 */
+  const replyReady =
+    fields.message.trim().length <= APP_FEEDBACK_LIMITS.reply &&
+    attachmentsReady &&
+    (!!fields.message.trim() || screenshots.length > 0 || fields.logs.app || fields.logs.perf);
 
-  const toInput = (theme: string | null): AppFeedbackSubmitInput => {
-    const images = screenshots.flatMap(shot => (shot.webp ? [shot.webp] : []));
-    const signature = JSON.stringify([fields, screenshots.map(shot => shot.annotations), theme]);
+  const images = screenshots.flatMap(shot => (shot.webp ? [shot.webp] : []));
+  const signatureOf = (theme: string | null) =>
+    JSON.stringify([
+      fieldsRef.current,
+      shotsRef.current.map(shot => [shot.id, shot.annotations]),
+      theme,
+    ]);
+  // 同一份草稿重试复用请求 ID，内容变化则换新；回复与反馈共用这一段签名
+  const requestId = (theme: string | null) => {
+    const signature = signatureOf(theme);
     if (request.current?.signature !== signature)
-      request.current = { signature, id: crypto.randomUUID() };
-    return {
-      kind: fields.kind,
-      message: fields.message,
-      clientRequestId: request.current.id,
-      includeContext: fields.includeContext,
-      theme: fields.includeContext ? theme : null,
-      images,
-      logs: fields.logs,
-    };
+      request.current = { signature, id: crypto.randomUUID(), theme };
+    return request.current.id;
   };
 
-  const dirty = !!fields.message.trim() || screenshots.length > 0;
+  const toInput = (theme: string | null): AppFeedbackSubmitInput => ({
+    kind: fields.kind,
+    message: fields.message,
+    clientRequestId: requestId(theme),
+    includeContext: fields.includeContext,
+    theme: fields.includeContext ? theme : null,
+    images,
+    logs: fields.logs,
+  });
+
+  const toReply = (feedbackId: string): AppFeedbackReplyInput => ({
+    feedbackId,
+    body: fields.message,
+    clientRequestId: requestId(null),
+    images,
+    logs: fields.logs,
+  });
+
+  const resetSubmitted = (clientRequestId: string) => {
+    const submitted = request.current;
+    if (submitted?.id !== clientRequestId || submitted.signature !== signatureOf(submitted.theme))
+      return false;
+    reset();
+    return true;
+  };
+
+  const dirty =
+    !!fields.message.trim() || screenshots.length > 0 || fields.logs.app || fields.logs.perf;
 
   return {
     fields,
@@ -173,10 +208,13 @@ export function useFeedbackDraft() {
     removeImage,
     setAnnotations,
     reset,
+    resetSubmitted,
     ready,
+    replyReady,
     processing,
     dirty,
     toInput,
+    toReply,
   };
 }
 

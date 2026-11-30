@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
+import { VERSION } from "@earendil-works/pi-coding-agent";
 import { buildAgentRuntimeVerification } from "./agent-runtime-verification-build.mjs";
 
 export async function verifyBackground(options = {}) {
@@ -304,6 +305,7 @@ export default { apiVersion: 1, configure(context) {
         modules: [
           {
             entry: realmModule,
+            engines: { pi: VERSION },
             bundle: {
               providerId: "realm",
               extensionId: "model-owner",

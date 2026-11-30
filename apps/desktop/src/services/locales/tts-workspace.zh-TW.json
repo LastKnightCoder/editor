@@ -7,9 +7,8 @@
   "action.cancel": "取消",
   "action.adding": "正在新增…",
   "action.add": "確認新增",
-  "action.acknowledge": "知道了",
-  "config.missing": "尚未設定語音服務",
-  "config.hint": "請先在設定中配置語音合成服務，再使用此功能",
+  "config.missing": "還沒有選擇語音合成服務",
+  "config.hint": "產生音訊前需要選好一個語音合成服務",
   "voice.title": "音色",
   "voice.loading": "正在載入音色…",
   "voice.choose": "選擇音色",
@@ -25,5 +24,7 @@
   "failure.generate": "文字轉語音失敗，請重試",
   "failure.settings": "文字轉語音失敗，請檢查設定",
   "failure.add": "新增音訊失敗，請重試",
-  "failure.upload": "上傳音訊失敗"
+  "failure.upload": "上傳音訊失敗",
+  "action.configure": "去設定",
+  "config.arrival": "選擇一個語音合成服務"
 }

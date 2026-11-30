@@ -585,10 +585,12 @@ describe("插件业务数据与权限", () => {
     await host.enable("weekly");
     await context().app.open({ kind: "card", id: "3" }, { placement: "window" });
     await context().app.open({ kind: "chat-session", id: "s1" }, { placement: "dock" });
+    await context().app.open({ kind: "diary", id: "4" }, { placement: "dock", at: { block: 1 } });
     await context().app.open({ kind: "plugin-entity", id: "1" }, { at: { block: 2 } });
     expect(calls.filter(call => call[0] === "open").map(call => call[2])).toEqual([
       { placement: "window" },
       { placement: "dock" },
+      { placement: "dock", at: { block: 1 } },
       { placement: "page", at: { block: 2 } },
     ]);
     const open = (ref: { kind: string; id: string }, options: unknown) =>
@@ -596,7 +598,9 @@ describe("插件业务数据与权限", () => {
     await expect(open({ kind: "todo", id: "todo:1:2" }, { placement: "window" })).rejects.toThrow(
       "独立窗口"
     );
-    await expect(open({ kind: "card", id: "3" }, { placement: "dock" })).rejects.toThrow("停靠栏");
+    await expect(open({ kind: "whiteboard", id: "3" }, { placement: "dock" })).rejects.toThrow(
+      "停靠栏"
+    );
     await expect(
       open({ kind: "card", id: "3" }, { placement: "window", at: { block: 0 } })
     ).rejects.toThrow("独立窗口不支持定位");

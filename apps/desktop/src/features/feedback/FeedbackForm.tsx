@@ -117,7 +117,7 @@ function CaptureButton({
   );
 }
 
-function Screenshots({
+export function Screenshots({
   draft,
   onCapture,
   onAnnotate,
@@ -278,7 +278,7 @@ function Environment({ draft }: { draft: FeedbackDraft }) {
   );
 }
 
-function Logs({ draft }: { draft: FeedbackDraft }) {
+export function Logs({ draft }: { draft: FeedbackDraft }) {
   useFeedbackI18n();
   const info = useQuery({
     queryKey: ["feedback", "log-info"],

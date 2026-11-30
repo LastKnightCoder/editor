@@ -29,6 +29,7 @@ const mock = vi.hoisted(() => ({
   preferences: new Map<string, boolean>(),
 }));
 vi.mock("@/commands/plugin-local", () => ({
+  loadLocalPlugin: loadTestPackage,
   scanLocalPlugins: mock.scan,
   fetchPluginCatalog: mock.catalog,
   fetchPluginRelease: mock.release,
@@ -59,6 +60,17 @@ vi.mock("@tau/editor", async () => {
     ),
   };
 });
+
+const installedPackages = new Map<string, DevelopmentPluginPackage>();
+function packageMetadata(artifact: DevelopmentPluginPackage) {
+  installedPackages.set(artifact.manifest.id, artifact);
+  return artifact.manifest;
+}
+async function loadTestPackage(id: string) {
+  const artifact = installedPackages.get(id);
+  if (!artifact) throw new Error("测试插件不存在");
+  return artifact;
+}
 
 const ID = "test.center";
 const center = {
@@ -143,6 +155,7 @@ async function click(text: string, scope: ParentNode = page()) {
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]') ?? document.body;
 
 beforeEach(async () => {
+  installedPackages.clear();
   localStorage.clear();
   mock.preferences.clear();
   scan = { directory: "/test/plugins", entries: [], updates: [] };
@@ -174,7 +187,7 @@ beforeEach(async () => {
   mock.stage.mockImplementation(async () => {
     scan = {
       ...scan,
-      entries: [{ id: ID, directory: "/x", artifact: artifact(), source: center }],
+      entries: [{ id: ID, directory: "/x", manifest: packageMetadata(artifact()), source: center }],
       updates: [],
     };
     // 主进程首次从中心安装时写入启用意图
@@ -319,7 +332,7 @@ it("发现页卡片右上角的开关直接启用和停用已安装插件", asyn
 it("详情页读取 README 安全子集，卸载默认保留私有数据", async () => {
   scan = {
     directory: "/test/plugins",
-    entries: [{ id: ID, directory: "/x", artifact: artifact(), source: center }],
+    entries: [{ id: ID, directory: "/x", manifest: packageMetadata(artifact()), source: center }],
     updates: [],
   };
   await act(async () => runtime.local?.refresh());
@@ -491,7 +504,12 @@ it("详情页按实际注册列出此插件提供的功能，并显示作者填�
   scan = {
     directory: "/test/plugins",
     entries: [
-      { id: ID, directory: "/x", artifact: withSkill({ ...artifact(), code }), source: center },
+      {
+        id: ID,
+        directory: "/x",
+        manifest: packageMetadata(withSkill({ ...artifact(), code })),
+        source: center,
+      },
     ],
     updates: [],
   };
@@ -520,11 +538,11 @@ it("更新页「全部更新」并行下载全部可更新插件，单项按钮�
   scan = {
     ...scan,
     entries: [
-      { id: ID, directory: "/a", artifact: artifact(), source: center },
+      { id: ID, directory: "/a", manifest: packageMetadata(artifact()), source: center },
       {
         id: second,
         directory: "/b",
-        artifact: secondArtifact(),
+        manifest: packageMetadata(secondArtifact()),
         source: { ...center, pluginId: second },
       },
     ],
@@ -629,7 +647,7 @@ it("已卸载插件的数据入口只列未安装插件，确认后可按插件�
   });
   scan = {
     directory: "/test/plugins",
-    entries: [{ id: ID, directory: "/x", artifact: artifact(), source: center }],
+    entries: [{ id: ID, directory: "/x", manifest: packageMetadata(artifact()), source: center }],
     updates: [],
   };
   await act(async () => {

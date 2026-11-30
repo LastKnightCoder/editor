@@ -24,5 +24,10 @@
   "failure.extract": "擷取音訊失敗",
   "failure.transcribe": "轉錄失敗",
   "failure.words": "AI 斷句需要逐詞時間，目前轉錄未傳回逐詞時間",
-  "error.transcribe": "轉錄失敗: {{error}}"
+  "error.transcribe": "轉錄失敗: {{error}}",
+  "error.assetsMissing": "還沒下載這次轉錄需要的模型",
+  "action.download": "去下載",
+  "arrival.reason": "為這次影片轉錄準備所需的模型",
+  "arrival.ready": "已就緒，可以繼續轉錄",
+  "arrival.resume": "繼續轉錄"
 }

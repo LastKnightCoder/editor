@@ -12,5 +12,7 @@
   "command.play": "播放影片",
   "command.pause": "暫停影片",
   "source.providerMissing": "請在外掛中心安裝並啟用「{{provider}}」外掛",
-  "tools.transcript": "影片筆記轉錄"
+  "tools.transcript": "影片筆記轉錄",
+  "insert.failed": "插入筆記失敗，請重試",
+  "insert.screenshotUnavailable": "無法擷取目前畫面，請等待影片載入後重試"
 }

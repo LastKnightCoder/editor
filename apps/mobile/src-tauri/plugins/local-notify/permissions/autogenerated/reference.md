@@ -1,6 +1,6 @@
 ## Default Permission
 
-允许移动端待办与日程的本地提醒通知。
+允许移动端待办与日程的本地提醒通知，以及反馈回复的即时通知。
 
 #### This default permission set includes the following:
 
@@ -12,6 +12,7 @@
 - `allow-cancel-owner`
 - `allow-take-actions`
 - `allow-set-foreground-banner`
+- `allow-post`
 - `allow-register-listener`
 - `allow-remove-listener`
 
@@ -97,6 +98,32 @@ Enables the permission_state command without any pre-configured scope.
 <td>
 
 Denies the permission_state command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`local-notify:allow-post`
+
+</td>
+<td>
+
+Enables the post command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`local-notify:deny-post`
+
+</td>
+<td>
+
+Denies the post command without any pre-configured scope.
 
 </td>
 </tr>

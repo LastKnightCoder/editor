@@ -19,6 +19,7 @@ import {
 interface EpubExportModalProps {
   open: boolean;
   onClose: () => void;
+  onAfterClose?: () => void;
   content: Descendant[];
   contentId?: number;
   title?: string;
@@ -356,6 +357,7 @@ const EpubExportModal = (props: EpubExportModalProps) => {
 
   return (
     <Dialog
+      onAfterClose={props.onAfterClose}
       title={t("epub.title")}
       icon={<BookOpen />}
       subtitle={t("epub.subtitle")}

@@ -3,15 +3,15 @@ import { useProjectsI18n } from "@/features/projects/i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useMemo, useState } from "react";
 import { Descendant, Range, Transforms } from "slate";
 import { ReactEditor } from "slate-react";
-import { useCreation, useMemoizedFn, useRafInterval, useUnmount } from "ahooks";
-import { cn, IconButton, Popover, useEdgeFade } from "@tau/ui";
+import { useCreation, useMemoizedFn, useRafInterval } from "ahooks";
+import { cn, IconButton, useEdgeFade } from "@tau/ui";
 import { useProjectContext } from "../ProjectContext";
 import useEdit from "./useEdit";
 import { defaultProjectItemEventBus } from "@/utils";
 import { EditorRef } from "@tau/editor";
 import Editor from "@/components/ContentEditor";
 import { HistoryPanel, composeEditorMarks, useContentHistory } from "@/components/ContentHistory";
-import { History as HistoryIcon, ListTree } from "lucide-react";
+import { History as HistoryIcon } from "lucide-react";
 import AddTag from "@/components/AddTag";
 import ContentCollaborationControl, {
   type ContentCollaborationControlHandle,
@@ -21,6 +21,7 @@ import EditText from "@/components/CollaborativeTitle";
 import { ErrorBoundary } from "@tau/ui";
 import {
   ContentOutline,
+  ContentOutlineRail,
   extractContentHeaders,
   resolveEditorHeaderAnchor,
   type OutlineHeader,
@@ -91,7 +92,10 @@ const EditProjectItem = (props: { projectItemId: number }) => {
   const titleRef = useRef<EditTextHandle>(null);
   const [immersiveMode, setImmersiveMode] = useState(false);
   const [editorRemountKey, setEditorRemountKey] = useState(0);
-  const projectItemEventBus = useCreation(() => defaultProjectItemEventBus.createEditor(), []);
+  const projectItemEventBus = useCreation(
+    () => defaultProjectItemEventBus.createEditor(),
+    [projectItemId]
+  );
 
   const borderClass = "border-line-1";
 
@@ -102,8 +106,9 @@ const EditProjectItem = (props: { projectItemId: number }) => {
     onContentChange: onContentChangeFromEditProjectItem,
     saveProjectItem,
     setProjectItem,
+    onProjectItemUpdated,
     loadError,
-  } = useEdit(projectItemId, viewport.onLoadError);
+  } = useEdit(projectItemId, viewport.onLoadError, projectItemEventBus);
 
   const editorExtensions = useMemo(() => {
     return [createProjectCardListExtension(projectItemId)];
@@ -129,18 +134,8 @@ const EditProjectItem = (props: { projectItemId: number }) => {
   useComposeInsightSync(composeSession, composing, insights);
   useComposeWriting(composeSession, { active: composing, content: projectItem?.content });
   useRafInterval(async () => {
-    const updatedProjectItem = await saveProjectItem();
-    if (updatedProjectItem) {
-      projectItemEventBus.publishProjectItemEvent("project-item:updated", updatedProjectItem);
-    }
+    await saveProjectItem();
   }, 1000);
-
-  useUnmount(async () => {
-    const updatedProjectItem = await saveProjectItem();
-    if (updatedProjectItem) {
-      projectItemEventBus.publishProjectItemEvent("project-item:updated", updatedProjectItem);
-    }
-  });
 
   const onContentChange = useMemoizedFn((content: Descendant[]) => {
     onContentChangeFromEditProjectItem(content);
@@ -197,10 +192,7 @@ const EditProjectItem = (props: { projectItemId: number }) => {
   const onPressEnter = useMemoizedFn(async () => {
     titleRef.current?.blur();
     editorRef.current?.focus();
-    const updatedProjectItem = await saveProjectItem();
-    if (updatedProjectItem) {
-      projectItemEventBus.publishProjectItemEvent("project-item:updated", updatedProjectItem);
-    }
+    await saveProjectItem();
   });
 
   useEffect(() => {
@@ -208,10 +200,10 @@ const EditProjectItem = (props: { projectItemId: number }) => {
       "project-item:updated",
       projectItemId,
       data => {
-        setProjectItem(data.projectItem);
+        const visibleTitle = onProjectItemUpdated(data.projectItem);
         if (!projectItem) return;
-        if (data.projectItem.title !== projectItem?.title) {
-          titleRef.current?.setValue(data.projectItem.title);
+        if (visibleTitle !== undefined && visibleTitle !== projectItem.title) {
+          titleRef.current?.setValue(visibleTitle);
         }
       }
     );
@@ -219,13 +211,13 @@ const EditProjectItem = (props: { projectItemId: number }) => {
     return () => {
       unsubscribe();
     };
-  }, [projectItemId, projectItemEventBus, setProjectItem, projectItem]);
+  }, [projectItemId, projectItemEventBus, onProjectItemUpdated, projectItem]);
 
   if (loadError) throw loadError;
   if (!projectItem) return null;
 
   const showInlineOutline = !composing && headers.length > 0 && outlineFits;
-  const showPopoverOutline = !composing && headers.length > 0 && !outlineFits;
+  const showOutlineRail = !composing && headers.length > 0 && !outlineFits;
 
   const setComposing = (next: boolean) =>
     navigator.push("project-detail", {
@@ -258,6 +250,14 @@ const EditProjectItem = (props: { projectItemId: number }) => {
               ref={setScrollEl}
               className="edge-fade-scroll tau-sheet-scroll @container/editor min-h-0 flex-1 overflow-y-auto [--edge-fade-bottom-size:24px] [--edge-fade-top-size:24px]"
             >
+              {showOutlineRail && (
+                <ContentOutlineRail
+                  headers={headers}
+                  scrollEl={scrollEl}
+                  resolveAnchor={resolveAnchor}
+                  top={20}
+                />
+              )}
               <div className="grid items-start pt-5" style={SYMMETRIC_PAGE_GRID_STYLE}>
                 <article className="col-start-2 min-w-0">
                   <header className="min-w-0">
@@ -325,29 +325,6 @@ const EditProjectItem = (props: { projectItemId: number }) => {
                       <ComposeModeToggle active={composing} onChange={setComposing} />
                       {/* 协作：已共享时常驻成员条（点开成员 Popover）；未共享不占位，由列表菜单「发起协作」打开对话框 */}
                       <span className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-                        {showPopoverOutline && (
-                          <Popover
-                            placement="bottom-end"
-                            arrow={false}
-                            className="w-[240px] p-2"
-                            trigger={
-                              <IconButton
-                                title={t("outline")}
-                                aria-label={t("outline")}
-                                className="size-[30px]"
-                              >
-                                <ListTree className="size-4" />
-                              </IconButton>
-                            }
-                          >
-                            <ContentOutline
-                              headers={headers}
-                              scrollEl={scrollEl}
-                              resolveAnchor={resolveAnchor}
-                              className="w-full"
-                            />
-                          </Popover>
-                        )}
                         <IconButton
                           title={t("history")}
                           aria-label={t("history")}

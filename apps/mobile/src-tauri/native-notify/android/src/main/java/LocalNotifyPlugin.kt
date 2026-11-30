@@ -224,4 +224,21 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
     foregroundBanner = invoke.getArgs().getBoolean("enabled", false)
     invoke.resolve()
   }
+
+  /** 立即发一条不排期的通知（反馈回复）：不进排期表，点开拉起应用并把 tap 动作入队 */
+  @Command
+  fun post(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val key = args.optString("key", "")
+    val title = args.optString("title", "")
+    if (key.isBlank() || title.isBlank()) {
+      invoke.reject("通知缺少标题")
+      return
+    }
+    ReminderStore.showNow(
+      activity, key, args.optString("owner", key.substringBeforeLast(':')),
+      args.optString("channelName", "通知"), title, args.optString("body", "")
+    )
+    invoke.resolve()
+  }
 }

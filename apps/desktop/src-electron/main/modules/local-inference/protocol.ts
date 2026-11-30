@@ -23,14 +23,18 @@ export interface EmbeddingHealth {
   dimensions?: number;
 }
 
-export type InferenceInput = {
-  modelPath: string;
-  devicePolicy: DevicePolicy;
-} & ({ kind: "embed"; text: string } | { kind: "warmup" });
+export type InferenceInput =
+  | ({
+      modelPath: string;
+      devicePolicy: DevicePolicy;
+    } & ({ kind: "embed"; text: string } | { kind: "warmup" }))
+  | { kind: "unload" };
 
 export type InferenceRequest = InferenceInput & { id: number };
 export type InferenceResult =
-  { kind: "embed"; value: EmbedTextsResult } | { kind: "warmup"; value: EmbeddingHealth };
+  | { kind: "embed"; value: EmbedTextsResult }
+  | { kind: "warmup"; value: EmbeddingHealth }
+  | { kind: "unload" };
 export type InferenceReply =
   | { kind: "ready" }
   | { kind: "result"; id: number; result: InferenceResult }

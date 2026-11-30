@@ -6,6 +6,10 @@ import webviewExtension from "@tau/editor/extensions/webview";
 import { createImageExtensions, type ImageAppearanceConfig } from "@tau/editor/extensions/media";
 import { IHighlightStyle, isHighlightStyle } from "@tau/editor/extensions/text-formatting";
 import {
+  ICodeBlockDisplay,
+  type CodeBlockDisplayDefaults,
+} from "@tau/editor/extensions/code-block";
+import {
   IEditorSlots,
   IMediaAppearance,
   IVideoContentProviders,
@@ -38,12 +42,20 @@ const videoProviders: VideoContentProvider[] = [
 
 const kits = new Map<string, EditorKit>();
 
-/** 发布内容的完整渲染组合；图片外观与高亮笔触取发布设置，同一设置复用同一个 kit。 */
+/** 发布清单里的布尔设置只认真正的布尔值，其余当作未设置 */
+const booleanSetting = (value: unknown): boolean | undefined =>
+  typeof value === "boolean" ? value : undefined;
+
+/** 发布内容的完整渲染组合；图片外观、代码块显示与高亮笔触取发布设置，同一设置复用同一个 kit。 */
 export function publishedKit(settings?: PublishSettings): EditorKit {
   const appearance = (settings?.appearance?.image ?? {}) as ImageAppearanceConfig;
   const rawHighlightStyle = settings?.appearance?.highlight?.style;
   const highlightStyle = isHighlightStyle(rawHighlightStyle) ? rawHighlightStyle : "flat";
-  const key = `${appearance.borderRadius ?? ""}|${String(appearance.shadow ?? "")}|${highlightStyle}`;
+  const codeBlockDisplay: CodeBlockDisplayDefaults = {
+    wrap: booleanSetting(settings?.appearance?.codeBlock?.wrap),
+    lineNumbers: booleanSetting(settings?.appearance?.codeBlock?.lineNumbers),
+  };
+  const key = `${appearance.borderRadius ?? ""}|${String(appearance.shadow ?? "")}|${highlightStyle}|${codeBlockDisplay.wrap ?? ""}|${codeBlockDisplay.lineNumbers ?? ""}`;
   let kit = kits.get(key);
   if (!kit) {
     kit = createEditorKit({
@@ -66,6 +78,7 @@ export function publishedKit(settings?: PublishSettings): EditorKit {
           register(IVideoContentProviders, videoProviders);
           register(IMediaAppearance, appearance);
           register(IHighlightStyle, highlightStyle);
+          register(ICodeBlockDisplay, codeBlockDisplay);
         },
       ],
       // 图片扩展按 type 替换默认组合里的同名扩展。

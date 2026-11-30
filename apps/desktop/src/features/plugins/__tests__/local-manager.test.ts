@@ -5,6 +5,17 @@ import type { DesktopPluginPackage as DevelopmentPluginPackage } from "../../../
 import { LocalPluginManager, localPluginStateKey } from "@/app/plugins/local-manager";
 import type { LocalPluginScan } from "@/types/plugin-local";
 
+const installedPackages = new Map<string, DevelopmentPluginPackage>();
+function packageMetadata(artifact: DevelopmentPluginPackage) {
+  installedPackages.set(artifact.manifest.id, artifact);
+  return artifact.manifest;
+}
+async function loadTestPackage(id: string) {
+  const artifact = installedPackages.get(id);
+  if (!artifact) throw new Error("测试插件不存在");
+  return artifact;
+}
+
 const hosts: PluginHost[] = [];
 const managers: LocalPluginManager[] = [];
 const persisted = new Map<string, boolean>();
@@ -59,6 +70,7 @@ function setup(
         })),
       };
     },
+    loadTestPackage,
     modules,
     localStorage,
     vi.fn(),
@@ -73,12 +85,13 @@ const snapshot = (...artifacts: DevelopmentPluginPackage[]): LocalPluginScan => 
   entries: artifacts.map(artifact => ({
     id: artifact.manifest.id,
     directory: "/test/plugins/" + artifact.manifest.id,
-    artifact,
+    manifest: packageMetadata(artifact),
   })),
 });
 beforeEach(() => {
   localStorage.clear();
   persisted.clear();
+  installedPackages.clear();
 });
 
 it("已启用的 Agent 包激活失败时不静默创建缺少该能力的会话，停用后可继续", async () => {

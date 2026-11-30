@@ -138,7 +138,9 @@ export const addVLIndexTask = async (params: {
 
 export const getVLResourceStatuses = async (
   resourceIds: number[]
-): Promise<Record<number, { status: VLResourceStatus | null; taskProgress?: TaskProgress }>> => {
+): Promise<
+  Record<number, { status: VLResourceTaskStatus["status"] | null; taskProgress?: TaskProgress }>
+> => {
   return await invoke("vl-get-resource-statuses", resourceIds);
 };
 

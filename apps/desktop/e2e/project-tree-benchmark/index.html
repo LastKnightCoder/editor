@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+  <head><meta charset="UTF-8" /><title>Project tree benchmark</title></head>
+  <body style="margin: 0"><div id="root"></div>
+    <script>
+      window.addEventListener("error", event => window.electron.invoke("bench:failed", { message: event.message, stack: event.error?.stack }));
+      window.addEventListener("unhandledrejection", event => window.electron.invoke("bench:failed", { message: String(event.reason), stack: event.reason?.stack }));
+    </script>
+    <script type="module" src="./renderer.tsx"></script>
+  </body>
+</html>

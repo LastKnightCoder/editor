@@ -1,6 +1,7 @@
 import { promises as fs } from "fs";
 import os from "node:os";
 import log from "electron-log";
+import { ASRError } from "@tau/asr";
 import databaseModule from "../database";
 import markitdownModule from "../markitdown";
 import vibeLearningDBManager from "../vibe-learning-db";
@@ -299,10 +300,12 @@ export async function processQueue(manager: VibeLearningIndexQueue): Promise<voi
         })
         .finally(() => {
           manager.activeTaskCount--;
-          // 从队列中移除已完成的任务
-          const index = manager.queue.indexOf(task);
-          if (index >= 0) {
-            manager.queue.splice(index, 1);
+          // 重新排队的任务仍需占据队列，直到成功或重试耗尽。
+          if (task.status !== "pending") {
+            const index = manager.queue.indexOf(task);
+            if (index >= 0) {
+              manager.queue.splice(index, 1);
+            }
           }
           // 继续处理队列
           manager.processQueue();
@@ -318,6 +321,7 @@ export async function processQueue(manager: VibeLearningIndexQueue): Promise<voi
  */
 export async function processTask(manager: VibeLearningIndexQueue, task: IndexTask): Promise<void> {
   const { resourceId, projectId, mainDbName, originalPath, resourceName, type } = task;
+  const startedAt = Date.now();
 
   try {
     let markdownContent: string | null = null;
@@ -481,6 +485,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
     }
 
     // 完成
+    task.status = "completed";
     manager.processingStatus.delete(resourceId);
     manager.taskProgressMap.delete(resourceId);
     manager.emit("status-change", resourceId, "completed");
@@ -501,23 +506,37 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
     }
 
     const errorMessage = error instanceof Error ? error.message : String(error);
+    const failureContext = {
+      resourceId,
+      projectId,
+      mainDbName,
+      type,
+      stage: manager.processingStatus.get(resourceId) ?? task.status,
+      attempt: task.retryCount + 1,
+      elapsedMs: Date.now() - startedAt,
+    };
+    task.error = errorMessage;
+    // 缺本地转录资源时重试不会有结果，直接失败让用户去下载
+    const needsAssets = error instanceof ASRError && error.code === "needs-assets";
 
     // 重试逻辑
-    if (task.retryCount < 2) {
+    if (!needsAssets && task.retryCount < 2) {
       task.retryCount++;
       task.status = "pending";
-      log.warn(
-        `[VibeLearningIndexQueue] Retrying task for resource ${resourceId}, attempt ${task.retryCount}`
-      );
+      manager.processingStatus.set(resourceId, "pending");
+      manager.taskProgressMap.delete(resourceId);
+      manager.emit("status-change", resourceId, "pending");
+      log.warn("[VibeLearningIndexQueue] 资料处理失败，重新排队", failureContext, errorMessage);
       return;
     }
 
     // 标记为失败
+    task.status = "failed";
     manager.processingStatus.set(resourceId, "failed");
     manager.taskProgressMap.delete(resourceId);
-    manager.emit("status-change", resourceId, "failed", errorMessage);
+    manager.emit("status-change", resourceId, "failed", errorMessage, needsAssets);
 
-    log.error(`[VibeLearningIndexQueue] Task failed for resource ${resourceId}: ${errorMessage}`);
+    log.error("[VibeLearningIndexQueue] 资料处理失败，重试已用尽", failureContext, errorMessage);
   }
 }
 

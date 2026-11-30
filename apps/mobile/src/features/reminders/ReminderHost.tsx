@@ -12,6 +12,7 @@ import { toast } from "../../components/toast";
 import { useTodoStore } from "../todo/store/useTodoStore";
 import { onReminderSourceChanged } from "./changes";
 import {
+  FEEDBACK_NOTIFY_OWNER,
   isNativeNotifyAvailable,
   notifyCancelOwner,
   notifySetForegroundBanner,
@@ -61,7 +62,12 @@ export function ReminderHost() {
   const [settings, setSettings] = useState(() => readReminderSettings());
   useEffect(() => subscribeMobileSettingSnapshot(() => setSettings(readReminderSettings())), []);
 
-  const open = useCallback((owner: string) => {
+  const open = useCallback((owner: string, key: string) => {
+    // 反馈回复的通知不排期：key 即反馈 ID，打开对应对话
+    if (owner === FEEDBACK_NOTIFY_OWNER) {
+      getNavigator().push("feedbackThread", { feedbackId: key });
+      return;
+    }
     const parsed = parseOwner(owner);
     if (!parsed) return;
     const navigator = getNavigator();
@@ -97,7 +103,7 @@ export function ReminderHost() {
   const handle = useCallback(
     async (action: NotifyAction) => {
       if (action.action === "done") await complete(action.owner);
-      else open(action.owner);
+      else open(action.owner, action.key);
     },
     [complete, open]
   );
@@ -224,7 +230,7 @@ export function ReminderHost() {
                 className="bg-page text-ink-1 h-[30px] rounded-[10px] px-3 text-[12.5px] font-semibold"
                 onClick={() => {
                   dismiss();
-                  open(banner.owner);
+                  open(banner.owner, banner.key);
                 }}
               >
                 {t("view")}

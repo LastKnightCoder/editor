@@ -16,7 +16,7 @@ const SAVE_INTERVAL_MS = 500;
  * 编辑窗口的文档状态：加载、本地编辑态、定时落库（无变化跳过）、跨实例同步。
  * 窗口重新获得焦点时回查一次：文档在别处被删除时切到 missing（删除不跨窗口广播）。
  */
-export function useEditorDocument(driver: DocumentDriver, id: number) {
+export function useEditorDocument(driver: DocumentDriver<unknown, string>, id: number) {
   const [entity, setEntity] = useState<unknown>(null);
   const [status, setStatus] = useState<DocumentStatus>("loading");
   const [saveState, setSaveState] = useState<SaveState>("saved");
@@ -24,6 +24,10 @@ export function useEditorDocument(driver: DocumentDriver, id: number) {
   entityRef.current = entity;
   const savedSignature = useRef("");
   const bus = useMemo(() => driver.createBus(), [driver]);
+  const signatureOf = useCallback(
+    (entity: unknown) => (driver.signature ?? metadataSignature)(entity),
+    [driver]
+  );
 
   const load = useCallback(async () => {
     try {
@@ -39,26 +43,26 @@ export function useEditorDocument(driver: DocumentDriver, id: number) {
     void load().then(loaded => {
       if (!alive) return;
       setEntity(loaded);
-      savedSignature.current = loaded ? metadataSignature(loaded) : "";
+      savedSignature.current = loaded ? signatureOf(loaded) : "";
       setStatus(loaded ? "ready" : "missing");
     });
     return () => {
       alive = false;
     };
-  }, [load]);
+  }, [load, signatureOf]);
 
   // 远端元数据更新：正文保留本地（编辑器是正文真源，本地态只供字数 / 大纲）
   useEffect(
     () =>
       bus.subscribe(id, remote => {
-        savedSignature.current = metadataSignature(remote);
+        savedSignature.current = signatureOf(remote);
         setEntity((previous: unknown) =>
           previous
             ? driver.withFields(remote, { content: driver.toDocument(previous).content })
             : remote
         );
       }),
-    [bus, driver, id]
+    [bus, driver, id, signatureOf]
   );
 
   useEffect(() => {
@@ -74,7 +78,7 @@ export function useEditorDocument(driver: DocumentDriver, id: number) {
   const persist = useCallback(async () => {
     const current = entityRef.current;
     if (!current) return;
-    const signature = metadataSignature(current);
+    const signature = signatureOf(current);
     if (signature === savedSignature.current) return;
     savedSignature.current = signature;
     setSaveState("saving");
@@ -88,7 +92,7 @@ export function useEditorDocument(driver: DocumentDriver, id: number) {
       savedSignature.current = "";
       setSaveState("error");
     }
-  }, [bus, driver]);
+  }, [bus, driver, signatureOf]);
 
   useRafInterval(() => void persist(), SAVE_INTERVAL_MS);
   useUnmount(() => void persist());

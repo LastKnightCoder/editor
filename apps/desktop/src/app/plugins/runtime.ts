@@ -73,6 +73,7 @@ import type { Navigator } from "@/page/PageProvider";
 import { LocalPluginManager } from "./local-manager";
 import {
   scanLocalPlugins,
+  loadLocalPlugin,
   uninstallLocalPlugin,
   setLocalPluginEnabled,
 } from "@/commands/plugin-local";
@@ -414,6 +415,7 @@ export class DesktopPluginRuntime {
       this.host,
       this.options.plugins.map(plugin => plugin.id),
       scanLocalPlugins,
+      loadLocalPlugin,
       async () => (await import("./shared-modules")).sharedPluginModules,
       preferences,
       () => {

@@ -13,7 +13,13 @@ import { useMemoizedFn } from "ahooks";
 import type { HighlighterCore } from "shiki/core";
 import { ChevronDown } from "lucide-react";
 
-import type { CodeBlockElement, CodeBlockV2Element, CodeBlockMagicMove } from "../../../../types";
+import {
+  resolveCodeBlockDisplay,
+  type CodeBlockElement,
+  type CodeBlockV2Element,
+  type CodeBlockMagicMove,
+} from "../../../../types";
+import { useCodeBlockDisplayDefaults } from "../../displayDefaults";
 import {
   AddParagraph,
   type AddParagraphRef,
@@ -39,6 +45,7 @@ import {
   type OverlayKeydownHelpers,
 } from "@tau/editor-source-view/overlay";
 import { codeBlockActionsMap, codeBlockMap } from "../../utils/controllerMaps";
+import { codeBlockCommandIds } from "../../utils/menu";
 import {
   getActiveStepCode,
   getActiveStepHighlightLines,
@@ -91,12 +98,12 @@ const CodeBlock: React.FC<React.PropsWithChildren<ICodeBlockProps>> = ({
     isFold: legacyIsFold = false,
     foldHeight: legacyFoldHeight = DEFAULT_FOLD_HEIGHT,
     filename,
-    wrap = false,
-    lineNumbers = true,
   } = element as CodeBlockElement;
   const { t, locale } = useEditorI18n();
   const slateEditor = useSlateStatic();
   const contextReadOnly = useReadOnly();
+  const displayDefaults = useCodeBlockDisplayDefaults();
+  const display = resolveCodeBlockDisplay(element, displayDefaults);
   const stepsModel = isCodeBlockV2(element) ? element : null;
   const blockIdentity =
     (element as unknown as { collabId?: string }).collabId ??
@@ -762,6 +769,17 @@ const CodeBlock: React.FC<React.PropsWithChildren<ICodeBlockProps>> = ({
             steps={stepNav}
             copied={copied}
             onCopy={handleCopyCode}
+            wrap={display.wrap}
+            onToggleWrap={
+              readOnly
+                ? undefined
+                : () =>
+                    slateEditor.commands?.execute(
+                      codeBlockCommandIds.toggleWrap,
+                      undefined,
+                      element
+                    )
+            }
             onOpenMenu={
               readOnly
                 ? undefined
@@ -805,8 +823,8 @@ const CodeBlock: React.FC<React.PropsWithChildren<ICodeBlockProps>> = ({
                 magicMoveHighlighter={highlighter}
                 magicMoveTheme={shikiTheme}
                 highlightLines={currentStepHighlightLines}
-                lineNumbers={lineNumbers}
-                wrap={wrap && !hasMagicMove}
+                lineNumbers={display.lineNumbers}
+                wrap={display.wrap && !hasMagicMove}
                 changedLines={changedLines}
                 changedLinesVisible={changedLinesVisible}
                 onLineNumberClick={readOnly ? undefined : handleLineNumberClick}

@@ -19,6 +19,7 @@ import { ArticlesNavTags } from "@/features/articles/components/ArticlesNav";
 import { useArticleTagCounts } from "@/features/articles/queries";
 import { McpNavBadge } from "@/features/mcp/components/McpNavBadge";
 import { PluginNavBadge } from "@/features/plugins/components/PluginNavBadge";
+import { FeedbackNavBadge } from "@/features/feedback/FeedbackNavBadge";
 import { DiaryNavTags } from "@/features/diary/components/DiaryNav";
 import { useDiaryNavHasContent } from "@/features/diary/queries";
 import { WhiteboardNavTags } from "@/features/whiteboards/components/WhiteboardNav";
@@ -34,6 +35,7 @@ export const NAV_BADGE_SLOTS: Record<NavItemBadge, ComponentType<{ collapsed: bo
   "review-due": ReviewDueBadge,
   "mcp-errors": McpNavBadge,
   "plugin-status": PluginNavBadge,
+  "feedback-unread": FeedbackNavBadge,
 };
 
 export interface NavChildrenSlotProps {

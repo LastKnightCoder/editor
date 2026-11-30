@@ -1,18 +1,20 @@
 /**
- * 编辑窗口的内容驱动：把卡片 / 文章 / 项目文档三种实体映射成统一的「文档」视图，
- * 并提供读、写、进程内广播与订阅。窗口外壳只依赖 DocumentDriver，不感知具体实体。
+ * 正文实体的内容驱动：把卡片 / 文章 / 项目文档（编辑窗口与右栏）和日记（仅右栏）映射成统一的
+ * 「文档」视图，并提供读、写、进程内广播与订阅。外壳只依赖 DocumentDriver，不感知具体实体。
  *
  * 保存分工同详情页：正文走 ContentEditor 文档会话，这里只负责元数据
  * （标题 / 标签）；跨窗口同步由主进程 broadcastOthers → useItemUpdateListener 转进程内总线。
  */
 
 import type { Descendant } from "slate";
-import { CreditCard, FileText, FolderOpen, type LucideIcon } from "lucide-react";
+import { CreditCard, FileText, FolderOpen, NotebookPen, type LucideIcon } from "lucide-react";
 import type { EditorWindowKind } from "@tau/platform";
 import type { EditorExtension } from "@tau/editor";
 import { getCardById, getScopedCardTagCounts, updateCard } from "@/commands/card";
 import { findOneArticle, getArticleTagCounts, updateArticle } from "@/commands/article";
 import { getProjectItemById, updateProjectItem } from "@/commands/project";
+import { getDiaryMoment, updateDiarySegment } from "@/commands/diary";
+import { queryClient } from "@/queryClient";
 import { createProjectCardListExtension } from "@/editor-extensions";
 import {
   defaultArticleEventBus,
@@ -21,6 +23,7 @@ import {
 } from "@/utils/event-bus";
 import type { IArticle, ICard } from "@/types";
 import type { ProjectItem } from "@/types/project";
+import type { DiarySegmentItem } from "@/types/diary";
 import type { TagCount } from "@/utils/tags";
 
 /** 外壳消费的统一视图；title / tags 为 undefined 表示该类型没有这个字段 */
@@ -42,8 +45,8 @@ export interface DocumentFields {
   content?: Descendant[];
 }
 
-export interface DocumentDriver<Entity = unknown> {
-  kind: EditorWindowKind;
+export interface DocumentDriver<Entity = unknown, Kind extends string = EditorWindowKind> {
+  kind: Kind;
   /** 用于导出等数据载荷的默认标题前缀。 */
   defaultTitlePrefix: string;
   icon: LucideIcon;
@@ -63,6 +66,8 @@ export interface DocumentDriver<Entity = unknown> {
   };
   /** 该类型额外的编辑器扩展 */
   extensions?(id: number): EditorExtension[];
+  /** 变更比对口径；缺省为 metadataSignature（正文走会话，不经 save） */
+  signature?(entity: Entity): string;
 }
 
 /** 元数据变更比对：正文与字数不参与（正文另有链路，字数由主进程按正文计算） */
@@ -168,6 +173,35 @@ const projectItemDriver: DocumentDriver<ProjectItem> = {
   extensions: id => [createProjectCardListExtension(id)],
 };
 
+/** 日记没有标题；正文也经 save 提交，主进程据此同步字数与修改时间（挂会话时不重写正文） */
+const diaryDriver: DocumentDriver<DiarySegmentItem, "diary-moment"> = {
+  kind: "diary-moment",
+  defaultTitlePrefix: "日记",
+  icon: NotebookPen,
+  hasTitle: false,
+  hasTags: false,
+  load: id => getDiaryMoment(id),
+  save: async moment => {
+    const saved = await updateDiarySegment({ segmentId: moment.id, content: moment.content });
+    return saved && { ...moment, updateTime: saved.updateTime, wordCount: saved.wordCount };
+  },
+  toDocument: moment => ({
+    id: moment.id,
+    contentId: moment.contentId,
+    content: moment.content,
+    tags: moment.tags,
+    createTime: moment.createTime,
+    updateTime: moment.updateTime,
+  }),
+  withFields: (moment, { content }) => ({ ...moment, ...(content && { content }) }),
+  // 日记页按 diary:changed 失效；本窗口的写入另行失效，不依赖广播回到自己
+  createBus: () => ({
+    publish: () => void queryClient.invalidateQueries({ queryKey: ["diary"] }),
+    subscribe: () => () => undefined,
+  }),
+  signature: moment => JSON.stringify(moment.content),
+};
+
 export const DOCUMENT_DRIVERS: Record<EditorWindowKind, DocumentDriver> = {
   card: cardDriver as DocumentDriver,
   article: articleDriver as DocumentDriver,
@@ -176,3 +210,14 @@ export const DOCUMENT_DRIVERS: Record<EditorWindowKind, DocumentDriver> = {
 
 export const isEditorWindowKind = (value: string | null): value is EditorWindowKind =>
   value !== null && value in DOCUMENT_DRIVERS;
+
+export type DockContentKind = EditorWindowKind | "diary-moment";
+
+/** 右栏能打开的正文实体 */
+export const DOCK_CONTENT_DRIVERS: Record<
+  DockContentKind,
+  DocumentDriver<unknown, DockContentKind>
+> = {
+  ...DOCUMENT_DRIVERS,
+  "diary-moment": diaryDriver as DocumentDriver<unknown, DockContentKind>,
+};

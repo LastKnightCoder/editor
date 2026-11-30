@@ -9,6 +9,7 @@ import { ResourceSelectError, ResourceSelectField } from "@/components/ResourceS
 import { TTSProviderFactory } from "@/utils/tts/TTSProviderFactory";
 import { aiNotifyText } from "@/services/notifications/ai.i18n";
 import { notifyAiTask } from "@/services/notifications/aiNotify";
+import { useSettingsStore } from "@/app/settingsStore";
 
 interface VoiceOption {
   id: string;
@@ -227,16 +228,33 @@ const TTSGenerateModal: React.FC<TTSGenerateModalProps> = ({ open, onCancel, onC
             </Button>
           </>
         ) : (
-          <Button variant="primary" size="sm" data-autofocus onClick={onCancel}>
-            {t("action.acknowledge")}
-          </Button>
+          <>
+            <Button variant="secondary" size="sm" onClick={onCancel}>
+              {t("action.cancel")}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              data-autofocus
+              onClick={() => {
+                onCancel();
+                useSettingsStore.getState().openSettingsAt({
+                  section: "voice",
+                  voiceTab: "tts",
+                  reason: t("config.arrival"),
+                });
+              }}
+            >
+              {t("action.configure")}
+            </Button>
+          </>
         )
       }
     >
       <DialogBody>
         {!isTTSConfigured ? (
-          <div className="bg-warn-soft rounded-tau-sm px-3.5 py-2.5">
-            <div className="text-tau-meta text-warn font-medium">{t("config.missing")}</div>
+          <div className="border-line-1 rounded-tau-sm border px-3.5 py-2.5">
+            <div className="text-tau-body text-ink-1 font-medium">{t("config.missing")}</div>
             <div className="text-tau-sm text-ink-2 mt-0.5">{t("config.hint")}</div>
           </div>
         ) : (

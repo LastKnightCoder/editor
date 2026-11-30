@@ -1,4 +1,10 @@
 {
+  "link.connectionChanged": "The library connection changed. Reopen the link dialog.",
+  "select.article": "Select article to link",
+  "select.document": "Select project document to link",
+  "link.article": "Link article",
+  "link.document": "Link project document",
+  "link.failed": "Could not link content: {{message}}",
   "title": "Projects",
   "item.fallback": "Project #{{id}}",
   "metric.label": "Documents",
@@ -144,5 +150,7 @@
   "review.thinCount_one": "{{number}} area to develop",
   "review.thinCount_other": "{{number}} areas to develop",
   "review.readGrowth_one": "Read this project’s document highlights and {{number}} outside candidate",
-  "review.readGrowth_other": "Read this project’s document highlights and {{number}} outside candidates"
+  "review.readGrowth_other": "Read this project’s document highlights and {{number}} outside candidates",
+  "tree.loadFailed": "Could not load the document tree",
+  "tree.retry": "Retry"
 }

@@ -7,6 +7,7 @@ import {
   querySerializedBytes,
   type QueryContext,
   type QueryDefinition,
+  type QueryDetailTarget,
   type QueryReadPage,
   type QueryReadRequest,
   type QueryResult,
@@ -45,6 +46,7 @@ async function run(definition: QueryDefinition, context: QueryContext): Promise<
   });
   if (definition.language === "dsl")
     return executeQuery(parseQuery(definition.code), read, context);
+  const detailTargets = new WeakMap<object, QueryDetailTarget | null>();
   const data = Object.freeze(
     Object.fromEntries(
       Object.keys(QUERY_SOURCES).map(name => {
@@ -52,8 +54,12 @@ async function run(definition: QueryDefinition, context: QueryContext): Promise<
         return [
           name,
           Object.freeze({
-            collect: async (options: Record<string, QueryValue> = {}) =>
-              (await collectQueryData(read, name, options)).items,
+            collect: async (options: Record<string, QueryValue> = {}) => {
+              const page = await collectQueryData(read, name, options);
+              for (const item of page.items)
+                detailTargets.set(item, page.details?.[item.id] ?? null);
+              return page.items;
+            },
           }),
         ];
       })
@@ -64,7 +70,12 @@ async function run(definition: QueryDefinition, context: QueryContext): Promise<
   ) => (data: unknown, context: QueryContext) => Promise<unknown>;
   const result = await new AsyncFunction("data", "ctx", '"use strict";\n' + definition.code)(
     data,
-    context
+    new Proxy(context, {
+      get: (target, key, receiver) =>
+        key === "detail"
+          ? (record: object) => detailTargets.get(record) ?? null
+          : Reflect.get(target, key, receiver),
+    })
   );
   return validateQueryResult(result);
 }

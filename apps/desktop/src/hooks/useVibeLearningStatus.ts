@@ -1,19 +1,35 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { checkMarkdownExists, checkVLIndexExists, getVLResourceStatuses } from "@/commands";
 import { useMemoizedFn } from "ahooks";
-import type { VLResource, VLResourceStatus, TaskProgress } from "@/types/vibe-learning";
+import type {
+  VLResource,
+  VLResourceStatus,
+  VLResourceTaskStatus,
+  TaskProgress,
+} from "@/types/vibe-learning";
 import { on, off } from "@/electron";
 
 interface StatusChangeData {
   resourceId: number;
-  status: VLResourceStatus;
+  status: VLResourceTaskStatus["status"];
   error?: string;
   taskProgress?: TaskProgress;
 }
 
+const normalizeQueueStatus = (status: unknown): VLResourceStatus | null => {
+  if (status === "embedding") return "indexing";
+  if (status === null || status === undefined || status === "completed" || status === "cancelled")
+    return null;
+  if (typeof status === "string" && Object.hasOwn(statusConfig, status))
+    return status as VLResourceStatus;
+  console.warn("[Notebook] 收到未知资料处理状态", { status });
+  return null;
+};
+
 const useIndexingStatus = (resourceIds?: number[]) => {
   const [statusMap, setStatusMap] = useState<Map<number, VLResourceStatus>>(new Map());
   const [progressMap, setProgressMap] = useState<Map<number, TaskProgress>>(new Map());
+  const eventVersions = useRef(new Map<number, number>());
   const normalizedResourceIds = useMemo(
     () =>
       Array.from(new Set(resourceIds || []))
@@ -25,40 +41,31 @@ const useIndexingStatus = (resourceIds?: number[]) => {
 
   useEffect(() => {
     const handler = (_: unknown, data: StatusChangeData) => {
+      eventVersions.current.set(
+        data.resourceId,
+        (eventVersions.current.get(data.resourceId) ?? 0) + 1
+      );
+      const status = normalizeQueueStatus(data.status);
       setStatusMap(prev => {
         const next = new Map(prev);
-        if (data.status === "completed") {
+        if (status === null) {
           next.delete(data.resourceId);
         } else {
-          next.set(data.resourceId, data.status);
+          next.set(data.resourceId, status);
         }
         return next;
       });
 
-      if (data.taskProgress) {
-        const taskProgress = data.taskProgress;
-        setProgressMap(prev => {
-          const next = new Map(prev);
+      const taskProgress = data.taskProgress;
+      setProgressMap(prev => {
+        const next = new Map(prev);
+        if (status && status !== "failed" && taskProgress) {
           next.set(data.resourceId, taskProgress);
-          return next;
-        });
-      } else {
-        // 阶段切换且未携带进度时，清理旧阶段残留进度
-        setProgressMap(prev => {
-          const next = new Map(prev);
+        } else {
           next.delete(data.resourceId);
-          return next;
-        });
-      }
-
-      // 完成或失败时清除进度
-      if (data.status === "completed" || data.status === "failed") {
-        setProgressMap(prev => {
-          const next = new Map(prev);
-          next.delete(data.resourceId);
-          return next;
-        });
-      }
+        }
+        return next;
+      });
     };
 
     on("vibe-learning-status-change", handler);
@@ -73,23 +80,33 @@ const useIndexingStatus = (resourceIds?: number[]) => {
     }
 
     let disposed = false;
+    const snapshotVersions = new Map(eventVersions.current);
     const syncSnapshot = async () => {
       try {
-        const snapshot = (await getVLResourceStatuses(normalizedResourceIds)) as Record<
-          number,
-          { status: VLResourceStatus | null; taskProgress?: TaskProgress }
-        >;
+        const snapshot = await getVLResourceStatuses(normalizedResourceIds);
 
         if (disposed) {
           return;
         }
 
+        // 查询期间收到的实时事件比快照更新，不能被旧快照覆盖。
+        const items = normalizedResourceIds
+          .filter(
+            resourceId => eventVersions.current.get(resourceId) === snapshotVersions.get(resourceId)
+          )
+          .map(resourceId => ({
+            resourceId,
+            status: normalizeQueueStatus(snapshot[resourceId]?.status),
+            taskProgress: snapshot[resourceId]?.taskProgress,
+          }));
+
         setStatusMap(prev => {
           const next = new Map(prev);
-          for (const resourceId of normalizedResourceIds) {
-            const item = snapshot[resourceId];
-            if (item?.status) {
-              next.set(resourceId, item.status);
+          for (const { resourceId, status } of items) {
+            if (status) {
+              next.set(resourceId, status);
+            } else {
+              next.delete(resourceId);
             }
           }
           return next;
@@ -97,10 +114,11 @@ const useIndexingStatus = (resourceIds?: number[]) => {
 
         setProgressMap(prev => {
           const next = new Map(prev);
-          for (const resourceId of normalizedResourceIds) {
-            const item = snapshot[resourceId];
-            if (item?.taskProgress) {
-              next.set(resourceId, item.taskProgress);
+          for (const { resourceId, status, taskProgress } of items) {
+            if (status && status !== "failed" && taskProgress) {
+              next.set(resourceId, taskProgress);
+            } else {
+              next.delete(resourceId);
             }
           }
           return next;

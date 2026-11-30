@@ -1,4 +1,15 @@
 {
+  "exit.title.window": "關閉視窗前，有內容還沒儲存好",
+  "exit.title.quit": "結束前，有內容還沒儲存好",
+  "exit.description": "最近的修改沒能寫入磁碟。可以再試一次，或者先回去繼續編輯。",
+  "exit.safe": "已儲存的內容和本機復原記錄都會保留，重新開啟後自動復原",
+  "exit.risk": "如果現在結束，最後幾秒的輸入可能找不回來",
+  "exit.cause": "查看原因",
+  "exit.retrying": "正在儲存…",
+  "exit.cancel": "繼續編輯",
+  "exit.force": "仍然結束",
+  "exit.retry": "重試儲存",
+  "exit.failed": "關閉作業未完成，請重試",
   "settings.title": "設定",
   "settings.sections": "設定分類",
   "settings.back": "返回應用程式",
@@ -35,7 +46,7 @@
   "settings.group.ai": "AI 服務",
   "settings.group.system": "系統",
   "settings.appearance.label": "外觀",
-  "settings.appearance.description": "語言、主題、字型與內容圖片的預設呈現，變更立即生效",
+  "settings.appearance.description": "語言、主題、字型、內容圖片與程式碼區塊的預設呈現，變更立即生效",
   "settings.features.label": "功能",
   "settings.features.description": "只保留用得上的功能，讓側欄更清爽。關閉功能不會刪除內容，重新開啟即可使用",
   "settings.sync.label": "同步",
@@ -111,5 +122,12 @@
   "nav.itemHide": "從側欄隱藏「{{name}}」",
   "nav.itemHideWith": "從側欄隱藏「{{name}}」，連同 {{dependents}}",
   "nav.itemHideToast": "已隱藏「{{name}}」，內容都還在",
-  "nav.itemManageFeatures": "管理側欄功能…"
+  "nav.itemManageFeatures": "管理側欄功能…",
+  "settings.arrivalBack": "返回",
+  "settings.resume": "繼續",
+  "prerequisite.configure": "去設定",
+  "prerequisite.llmReason": "為這個功能選擇一個模型",
+  "prerequisite.llmReady": "已選好模型",
+  "prerequisite.asrReason": "下載轉錄需要的模型",
+  "prerequisite.asrReady": "轉錄所需的模型已就緒"
 }

@@ -1,7 +1,10 @@
 import type { PluginContext, PluginDefinition, PluginWindowDefinition } from "@tau/plugins";
 import { attachPluginWindows } from "./windows";
 import { pluginWindowPackageKey } from "../../../shared/plugin-window-values";
-import type { DesktopPluginPackage as DevelopmentPluginPackage } from "../../../shared/plugin-package";
+import type {
+  DesktopPluginPackage as DevelopmentPluginPackage,
+  DesktopPluginManifest,
+} from "../../../shared/plugin-package";
 import { isContentPlugin } from "@tau/plugins/package";
 import { version as appVersion } from "../../../package.json";
 import { hasPluginContent } from "@tau/plugins/rendering";
@@ -31,10 +34,11 @@ export function bindPackageWindows(artifact: DevelopmentPluginPackage) {
 
 export function registerPluginPackage(
   host: PluginHost,
-  artifact: DevelopmentPluginPackage,
+  metadata: DesktopPluginManifest,
+  loadPackage: () => Promise<DevelopmentPluginPackage>,
   getModules: () => Promise<SharedPluginModules>
 ) {
-  const manifest = readDesktopPluginManifest(artifact.manifest);
+  const manifest = readDesktopPluginManifest(metadata);
   assertDesktopPluginCompatibility(manifest, appVersion);
   // 登记只使用静态元信息，启用时才执行包快照。
   host.registerDeferred(
@@ -42,6 +46,10 @@ export function registerPluginPackage(
     async signal => {
       const modules = await getModules();
       signal.throwIfAborted();
+      const artifact = await loadPackage();
+      signal.throwIfAborted();
+      if (JSON.stringify(readDesktopPluginManifest(artifact.manifest)) !== JSON.stringify(manifest))
+        throw new Error("插件包已变化，请刷新后重试");
       const definition =
         contentPluginLoaded(manifest.id) || isContentPlugin(manifest)
           ? contentPluginDefinition(artifact)
@@ -78,7 +86,7 @@ export function registerPluginPackage(
         },
       };
     },
-    bindPackageWindows(artifact),
+    async (context, definition) => bindPackageWindows(await loadPackage())(context, definition),
     manifest
   );
 }

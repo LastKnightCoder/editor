@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readPluginPackage, readDistributionPackage, isTemplatePackage } from "../plugin-package";
 import { PluginPackageIntegrityCache } from "../plugin-package-integrity-cache";
+import { readTemplateMetadata, readTemplatePackage } from "../template-package";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -272,7 +273,7 @@ async function templateResourcesFixture() {
   return { root, directory, files, manifest, save };
 }
 
-it("模板词典经过真实扫描与JSON传输，只有声明的UI词典从站点文件排除", async () => {
+it("模板列表保留词典与配置字段，发布快照只排除声明的UI词典", async () => {
   const fixture = await templateResourcesFixture();
   const { readTemplatePackage } = await import("../template-package");
   const { discoverPlugins } = await import("../plugin-discovery");
@@ -298,6 +299,19 @@ it("模板词典经过真实扫描与JSON传输，只有声明的UI词典从站�
   expect(payload.messages.resources["zh-TW"]).toEqual(
     JSON.parse(fixture.files["site/locales/tw.json"])
   );
+});
+
+it("模板列表不读取站点正文，发布时仍拒绝损坏资源，损坏词典不能进入列表", async () => {
+  const fixture = await templateResourcesFixture();
+  await writeFile(path.join(fixture.directory, "site/index.html"), "损坏站点资源");
+  const metadata = await readTemplateMetadata(fixture.directory, "0.68.0");
+  expect(metadata.manifest.template.siteFields).toEqual(fixture.manifest.template.siteFields);
+  expect(metadata.messages?.resources["zh-TW"]).toEqual(
+    JSON.parse(fixture.files["site/locales/tw.json"])
+  );
+  await expect(readTemplatePackage(fixture.directory, "0.68.0")).rejects.toThrow("摘要");
+  await writeFile(path.join(fixture.directory, "site/locales/tw.json"), "{}");
+  await expect(readTemplateMetadata(fixture.directory, "0.68.0")).rejects.toThrow("摘要");
 });
 
 it.each([

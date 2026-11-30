@@ -30,25 +30,6 @@ export function transcriptionValue(value: unknown): string {
   return format.format(value);
 }
 
-const languageCodes = [
-  "auto",
-  "zh",
-  "en",
-  "ja",
-  "ko",
-  "fr",
-  "de",
-  "es",
-  "ru",
-  "it",
-  "pt",
-  "ar",
-  "hi",
-] as const;
-export function transcriptionLanguageText(value: string, fallback: string): string {
-  const code = languageCodes.find(code => code === value);
-  return code ? transcriptionText(`language.${code}`) : fallback;
-}
 export function transcriptionErrorText(error: unknown): string {
   return error instanceof TranscriptionSettingsError
     ? transcriptionText("error.downloadFailed")

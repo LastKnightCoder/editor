@@ -52,8 +52,10 @@ app.whenReady().then(async () => {
       }
     }, 200);
     window.webContents.on("render-process-gone", (_, details) => crashes.push(details.reason));
-    window.webContents.on("console-message", ({ message }) => {
+    window.webContents.on("console-message", ({ message, level }) => {
       if (message.startsWith("QUERY_CASE:")) console.log(message);
+      else if (process.env.TAU_QUERY_DETAIL_STRESS === "1" && level === "error")
+        console.error(message);
     });
     await window.loadFile(join(scratch, "renderer/index.html"));
     const result = await window.webContents.executeJavaScript("window.verifyQueryDataStress()");

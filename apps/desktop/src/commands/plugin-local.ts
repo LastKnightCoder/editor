@@ -56,6 +56,11 @@ export const savePluginUploadConfig = (
   withModule("plugin-local", () => invoke("plugin-local:upload-config", id, config));
 export const scanLocalPlugins = (): Promise<LocalPluginScan> =>
   withModule("plugin-local", () => invoke("plugin-local:scan"));
+export const loadLocalPlugin = (
+  id: string,
+  packageKey: string
+): Promise<DevelopmentPluginPackage> =>
+  withModule("plugin-local", () => invoke("plugin-local:load", id, packageKey));
 export const openPluginDirectory = (): Promise<void> =>
   withModule("plugin-local", () => invoke("plugin-local:open-directory"));
 export const stagePluginZip = (): Promise<{ id: string; version: string } | null> =>

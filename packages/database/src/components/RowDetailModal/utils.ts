@@ -53,9 +53,18 @@ export function orderVisibleColumns(
     );
 }
 
-/** rowIds 是当前视图投影后的可见行序；当前行不在其中（被筛选掉）时没有相邻行 */
-export function neighborRowIds(rowIds: readonly string[], rowId: string) {
+/**
+ * rowIds 是当前视图投影后的可见行序。当前行不在其中（被筛选掉）时没有位置；
+ * 给了它离开前的位置 lastIndex 时，上一条 / 下一条从原位置继续。
+ */
+export function neighborRowIds(rowIds: readonly string[], rowId: string, lastIndex?: number) {
   const index = rowIds.indexOf(rowId);
+  if (index < 0 && lastIndex !== undefined && lastIndex >= 0)
+    return {
+      index,
+      prev: rowIds[Math.min(lastIndex, rowIds.length) - 1] ?? null,
+      next: rowIds[lastIndex] ?? null,
+    };
   return {
     index,
     prev: index > 0 ? rowIds[index - 1] : null,

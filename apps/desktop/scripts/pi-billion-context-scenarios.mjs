@@ -370,7 +370,7 @@ export async function exercisePiEcosystem({ report, installed, start, stage, sav
           const status = await call(
             run,
             "acp_status",
-            "Call acp_status once and report context and storage status briefly."
+            "Call acp_status exactly once with the empty object {}. Omit scope and view so the default overview includes storage status. Report briefly."
           );
           assert(
             /storage: sqlite/i.test(text(status)),

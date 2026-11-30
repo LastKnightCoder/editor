@@ -66,6 +66,7 @@ import useSettingStore from "@/stores/useSettingStore";
 import { openCardInNewWindow } from "@/commands/card";
 import { copyMarkdownToClipboard, copyWechatHtmlToClipboard, formatDate } from "@/utils";
 import { Button, ConfirmDialog, IconButton, Loading, Menu, cn, toast } from "@tau/ui";
+import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 import { PAGE_MARGIN_INLINE_STYLE } from "@/utils/pageMargin";
 import { useContentViewport } from "@/hooks/useContentViewport";
 import { loadCardTagSuggestions, useCardDetail, useCardsMutations } from "../queries";
@@ -115,6 +116,9 @@ export function CardDetailView() {
   const [immersive, setImmersive] = useState(false);
   const [editorRemountKey, setEditorRemountKey] = useState(0);
   const [pendingDelete, setPendingDelete] = useState(false);
+  const videoDelete = useVideoDeleteImpact(
+    pendingDelete && card?.contentId ? { kind: "content", id: card.contentId } : null
+  );
   const [addLinkOpen, setAddLinkOpen] = useState(false);
   const [exportKind, setExportKind] = useState<"image" | "epub" | "pdf" | null>(null);
 
@@ -520,7 +524,13 @@ export function CardDetailView() {
         open={pendingDelete}
         onOpenChange={setPendingDelete}
         title={t("action.delete")}
-        description={t("detail.deleteConfirm", { title: cardTitle })}
+        description={
+          <>
+            {t("detail.deleteConfirm", { title: cardTitle })}
+            {videoDelete.description}
+          </>
+        }
+        confirmDisabled={!videoDelete.ready}
         impact={t("delete.impact")}
         danger
         confirmText={t("delete.confirm")}

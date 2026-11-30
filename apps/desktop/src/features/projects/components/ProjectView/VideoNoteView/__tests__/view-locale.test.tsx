@@ -2,6 +2,8 @@ import { act, createRef, forwardRef, useEffect, type ComponentProps } from "reac
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { I18nRuntimeProvider } from "@tau/i18n/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { queryClient } from "@/queryClient";
 import { desktopI18n, desktopLocaleSource } from "@/app/i18n/runtime";
 import { VideoController } from "@/components/VideoNotePanel/VideoController";
 import type { VideoNoteItem } from "@/types";
@@ -48,6 +50,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root?.unmount());
   host?.remove();
+  queryClient.clear();
   desktopLocaleSource.setLocale("zh-CN");
 });
 async function mount(node: React.ReactNode) {
@@ -55,7 +58,11 @@ async function mount(node: React.ReactNode) {
   document.body.append(host);
   root = createRoot(host);
   await act(async () =>
-    root?.render(<I18nRuntimeProvider runtime={desktopI18n}>{node}</I18nRuntimeProvider>)
+    root?.render(
+      <QueryClientProvider client={queryClient}>
+        <I18nRuntimeProvider runtime={desktopI18n}>{node}</I18nRuntimeProvider>
+      </QueryClientProvider>
+    )
   );
 }
 it("观看中换语保留真实视频元素、播放数值与原字幕轨，不触发转录动作", async () => {
@@ -77,6 +84,9 @@ it("观看中换语保留真实视频元素、播放数值与原字幕轨，不�
       error: null,
       useLocalVideo: false,
       loader: null,
+      cached: true,
+      needsDownload: false,
+      checking: false,
     },
     transcription: {
       isTranscribing: false,
@@ -85,6 +95,7 @@ it("观看中换语保留真实视频元素、播放数值与原字幕轨，不�
       streamingSegments: [],
       transcribe,
       canOptimize: false,
+      detectedLanguage: "ja",
       optimize: vi.fn(),
       cancelOptimization: vi.fn(),
       optionsRequest: null,
@@ -200,27 +211,28 @@ it("英文界面从转录摘录创建笔记时保留空标题、原句和秒级�
   await mount(
     <NotesStage ref={ref} videoNoteId={7} videoController={new VideoController(() => null)} />
   );
-  await act(async () => ref.current?.insertQuote("引用原文 Mixed", 12.5));
+  await act(async () => {
+    ref.current?.insertQuote("引用原文 Mixed", 12.5);
+    await vi.waitFor(() => expect(db.createItem).toHaveBeenCalledTimes(1));
+  });
   expect(db.createItem).toHaveBeenCalledWith({ videoNoteId: 7, contentId: 81, title: "" });
-  expect(db.createContent).toHaveBeenCalledWith(
-    [
-      {
-        type: "blockquote",
-        children: [
-          {
-            type: "paragraph",
-            children: [
-              { type: "formatted", text: "" },
-              { type: "video-timestamp", time: 12.5, children: [{ type: "formatted", text: "" }] },
-              { type: "formatted", text: " 引用原文 Mixed" },
-            ],
-          },
-        ],
-      },
-      { type: "paragraph", children: [{ type: "formatted", text: "" }] },
-    ],
-    0
-  );
+  expect(db.createContent).toHaveBeenCalledWith(expect.any(Array), 0, expect.any(Object));
+  expect(db.createContent.mock.calls[0]?.[0]).toMatchObject([
+    {
+      type: "blockquote",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "formatted", text: "" },
+            { type: "video-timestamp", time: 12.5, children: [{ type: "formatted", text: "" }] },
+            { type: "formatted", text: " 引用原文 Mixed" },
+          ],
+        },
+      ],
+    },
+    { type: "paragraph", children: [{ type: "formatted", text: "" }] },
+  ]);
   expect(db.createItem).toHaveBeenCalledTimes(1);
   expect(db.update).not.toHaveBeenCalled();
 });

@@ -67,6 +67,23 @@ const options = {
 } as EnsureChatSessionOptions;
 
 describe("pi 会话收养", () => {
+  it("启动期间可按聊天定位终端，创建失败后清理临时路由", async () => {
+    const databaseName = "startup-routing";
+    const key = chatSessionKey(options.chatScope, options.chatId, databaseName);
+    vi.mocked(piSessionCreate).mockImplementationOnce(async id => {
+      expect(
+        piChatSessionManager.resolveSessionId(options.chatScope, options.chatId, databaseName)
+      ).toBe(id);
+      expect(piChatSessionManager.resolveStartingConversationKey(id)).toBe(key);
+      throw new Error("启动失败");
+    });
+    await expect(
+      piChatSessionManager.ensureChatSession({ ...options, databaseName })
+    ).rejects.toThrow("启动失败");
+    expect(
+      piChatSessionManager.resolveSessionId(options.chatScope, options.chatId, databaseName)
+    ).toBeUndefined();
+  });
   it("启动期间较新的原生切换通知优先于旧创建响应，不把目标宿主交给原聊天发送", async () => {
     let actor = "";
     vi.mocked(piSessionCreate).mockImplementationOnce(async id => {

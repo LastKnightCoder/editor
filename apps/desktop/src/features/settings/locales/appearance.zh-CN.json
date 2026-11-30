@@ -59,5 +59,11 @@
   "image.radius": "圆角",
   "image.radiusLabel": "图片圆角",
   "image.shadow": "阴影",
-  "image.shadowLabel": "图片阴影"
+  "image.shadowLabel": "图片阴影",
+  "codeBlock.title": "代码块",
+  "codeBlock.description": "代码块未单独设置时的默认显示方式",
+  "codeBlock.wrap": "自动换行",
+  "codeBlock.wrapLabel": "代码块默认自动换行",
+  "codeBlock.lineNumbers": "显示行号",
+  "codeBlock.lineNumbersLabel": "代码块默认显示行号"
 }

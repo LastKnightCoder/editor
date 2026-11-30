@@ -1,5 +1,9 @@
 import { isAppQuitting, setAppQuitting } from "./app-quit-state";
-import { prepareDurableDocuments } from "./modules/durable-document-lifecycle";
+import {
+  forcePendingDocumentExit,
+  prepareDocumentExit,
+  registerDocumentExitIpc,
+} from "./modules/document-exit";
 import { app, BrowserWindow, globalShortcut, ipcMain } from "electron";
 import log from "electron-log";
 import { shutdownLocalContent } from "./modules/content-runtime/composition";
@@ -36,6 +40,7 @@ interface QuitControllerDeps {
  */
 export function setupQuitController(deps: QuitControllerDeps): void {
   controllerDeps = deps;
+  registerDocumentExitIpc();
   ipcMain.handle(READY_CHANNEL, event => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (window) windowReadyResolvers.get(window.id)?.();
@@ -50,7 +55,10 @@ export function setupQuitController(deps: QuitControllerDeps): void {
 
 /** 更新安装也从保存屏障进入，不能让安装器先关闭业务窗口。 */
 export function requestAppQuit(installUpdate?: () => void): Promise<void> {
-  if (quitTask) return quitTask;
+  if (quitTask) {
+    if (!installUpdate) forcePendingDocumentExit();
+    return quitTask;
+  }
   if (!controllerDeps) return Promise.reject(new Error("退出控制器尚未初始化"));
   setAppQuitting(true);
   log.info(installUpdate ? "请求更新退出，等待文档确认保存" : "请求退出，等待文档确认保存");
@@ -64,9 +72,9 @@ async function runControlledQuit(
   deps: QuitControllerDeps,
   installUpdate?: () => void
 ): Promise<void> {
+  let saved: "saved" | "forced";
   try {
-    const drain = await prepareDurableDocuments({ reason: "quit" });
-    drain.commit();
+    saved = await prepareDocumentExit({ reason: "quit" }, !installUpdate);
   } catch (error) {
     setAppQuitting(false);
     log.error("文档尚未确认保存，保留窗口并取消退出:", error);
@@ -78,9 +86,14 @@ async function runControlledQuit(
     if (finished) return;
     finished = true;
     clearTimeout(forceExitTimer);
-    markSessionEnded();
-    pluginBackends.forceDispose();
-    contentExecutor.dispose();
+    if (saved === "saved") markSessionEnded();
+    for (const cleanup of [() => pluginBackends.forceDispose(), () => contentExecutor.dispose()]) {
+      try {
+        cleanup();
+      } catch (error) {
+        log.warn("退出时释放后台资源失败:", error);
+      }
+    }
     // destroy 绕过隐藏窗口和 beforeunload 的关闭拦截。
     for (const win of BrowserWindow.getAllWindows()) {
       try {

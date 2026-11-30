@@ -4,6 +4,13 @@
 
 - 新增 `context.app.pickLocalPaths`：在用户操作后打开系统的文件或文件夹选择对话框，返回绝对路径，取消时为空数组。仅桌面可用，见随包的 `docs/references.md`。
 
+## 0.65.0
+
+- `context.app.open(ref, { placement: "dock" })` 可在右侧停靠栏打开卡片、文章、项目文档和日记，并通过 `at.block` 定位正文；主对话仍可在停靠栏打开。见随包的 `docs/references.md`。
+- 发布数据的 `PublishSettings.appearance` 新增 `codeBlock`，提供代码块默认换行与行号设置；单块设置优先。见随包的 `docs/site-data.md`。
+- Markdown 输入识别 Tau Markdown，保留节点身份、插件数据契约和未知属性；普通 Markdown 导出保持原有行为。正文完整搬运仍可使用 `nodes` 与 `contracts`。见随包的 `docs/document-body.md` 与 `docs/services.md`。
+- 随包声明同步表格行底色等正文结构，配套作者模板使用 UI 0.8.0，补充 `TimeField`、浮层避让、跟随锚点、确认框关闭后回调与设置行定位的用法。
+
 ## 0.64.0
 
 - 通知新增 `isOnSurface` 同步回调。Tau 桌面端 0.68.0 起，在窗口聚焦、任务结果可见且没有设置浮层覆盖时抑制默认通知；离页时显示应用内卡片，失焦时显示独立通知窗口。查看动作关闭设置浮层，切库后拒绝打开旧库目标。接口仍仅限桌面，移动端无需为此升级。

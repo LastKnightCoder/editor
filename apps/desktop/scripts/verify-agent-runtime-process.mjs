@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, resolve, join, basename, relative, isAbsolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
+import { VERSION } from "@earendil-works/pi-coding-agent";
 import { buildAgentRuntimeVerification } from "./agent-runtime-verification-build.mjs";
 import { createVerificationInteractions } from "./agent-runtime-verification-interactions.mjs";
 
@@ -567,6 +568,7 @@ export default { apiVersion: 1, async configure(context) {
             modules: [
               {
                 entry: runtimeModule,
+                engines: { pi: VERSION },
                 bundle: {
                   providerId: "runtime-fixture",
                   extensionId: "runtime-fixture",

@@ -30,6 +30,7 @@ export const BUILTIN_CONTENT_RESOURCES = {
     { path: "url", kind: "image", preview: "previewUrl", alt: "alt", caption: "description" },
   ],
   "inline-image": [{ path: "url", kind: "image", alt: "alt" }],
+  "video-screenshot": [{ path: "url", kind: "image", caption: "caption" }],
   audio: [{ path: "src", kind: "audio" }],
   video: [{ path: "src", kind: "video" }],
   "file-attachment": [

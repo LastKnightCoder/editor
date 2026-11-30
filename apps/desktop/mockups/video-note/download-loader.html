@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cocoa">
+<head>
+<meta charset="utf-8" />
+<title>视频笔记 · 下载中的视频框</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  body { padding-bottom: 40px; }
+  .grid { max-width: 1500px; margin: 18px auto 0; padding: 0 18px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .opt { background: var(--page); border-radius: 14px; padding: 16px 16px 20px; color: var(--ink-1); }
+  .opt h4 { margin: 0 0 2px; font-size: 14px; }
+  .opt .desc { color: var(--ink-2); font-size: 12.5px; margin: 0 0 14px; min-height: 60px; }
+  /* 模拟 MaterialColumn：标题、视频框、转录段头 */
+  .col-title { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  .frame { position: relative; aspect-ratio: 16/9; width: 100%; border-radius: var(--r-md); overflow: hidden; }
+  .tr-head { display: flex; gap: 8px; align-items: center; height: 36px; padding: 0 8px; font-size: 12px; color: var(--ink-3); }
+  .tr-head b { color: var(--ink-1); font-size: 13px; }
+  .tr-line { display: grid; grid-template-columns: 48px 1fr; gap: 10px; padding: 4px 8px; font-size: 12.5px; color: var(--ink-3); }
+  .tr-line i { height: 9px; border-radius: 5px; background: var(--line-1); margin-top: 6px; }
+
+  /* 共用：进度块 */
+  .stat { display: flex; align-items: center; gap: 12px; }
+  .badge { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--accent-soft); color: var(--accent-text); }
+  .badge.err { background: var(--danger-soft); color: var(--danger); }
+  .badge.ok { background: var(--ok-soft); color: var(--ok); }
+  .badge svg.lucide { width: 16px; height: 16px; }
+  .spin { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .t1 { font-size: 13.5px; font-weight: 500; color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .t2 { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tracks { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
+  .trk .row { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; }
+  .trk .row span:first-child { color: var(--ink-2); }
+  .trk .row span:last-child { color: var(--ink-3); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .bar { height: 4px; border-radius: 4px; background: var(--sunken); overflow: hidden; }
+  .bar > div { height: 100%; border-radius: 4px; background: var(--accent); transition: width .3s var(--ease); }
+  .tips { list-style: none; margin: 12px 0 0; padding: 0 0 0 44px; font-size: 12px; color: var(--ink-3); }
+  .tips li { position: relative; padding-left: 12px; }
+  .tips li::before { content: ""; position: absolute; left: 0; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: var(--ink-3); }
+  .btn { margin: 12px 0 0 44px; height: 28px; padding: 0 12px; border-radius: 8px; background: var(--accent); color: var(--ink-inv); font-size: 12.5px; }
+
+  /* A · 纸面同色 */
+  .a .frame { background: var(--surface); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line-1); display: grid; place-items: center; }
+  .a .inner { width: 100%; max-width: 330px; padding: 0 24px; }
+
+  /* B · 封面柔化底 */
+  .b .frame { display: grid; place-items: center; box-shadow: var(--shadow-card); }
+  .b .cover { position: absolute; inset: -20px; background: var(--cover); filter: blur(18px) saturate(1.1); transform: scale(1.1); }
+  .b .veil { position: absolute; inset: 0; background: color-mix(in srgb, var(--surface) 72%, transparent); }
+  .b .inner { position: relative; width: 100%; max-width: 330px; padding: 0 24px; }
+  .b .bar { background: color-mix(in srgb, var(--ink-1) 14%, transparent); }
+
+  /* C · 封面 + 底部纸色进度栏 */
+  .c .frame { display: flex; flex-direction: column; background: var(--surface); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line-1); }
+  .c .pic { flex: 1; position: relative; overflow: hidden; background: var(--cover); }
+  .c .pic::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--surface) 30%, transparent); }
+  .c .pic .chip { position: absolute; left: 12px; top: 12px; z-index: 1; display: inline-flex; gap: 6px; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; background: var(--surface); color: var(--ink-2); font-size: 11.5px; box-shadow: var(--shadow-lift); }
+  .c .pic .chip svg.lucide { width: 12px; height: 12px; }
+  .c .foot { flex: none; padding: 10px 14px 12px; background: var(--surface); }
+  .c .foot .stat { gap: 10px; }
+  .c .foot .badge { width: 26px; height: 26px; }
+  .c .foot .badge svg.lucide { width: 14px; height: 14px; }
+  .c .foot .tracks { flex-direction: row; gap: 14px; margin-top: 10px; }
+  .c .foot .trk { flex: 1; min-width: 0; }
+  .c .foot .trk .row { margin-bottom: 4px; font-size: 11.5px; }
+  .c .err-body { flex: 1; display: grid; place-items: center; }
+  .c .err-body .inner { width: 100%; max-width: 330px; padding: 0 24px; }
+</style>
+</head>
+<body>
+<div class="mock-bar">
+  <b>视频笔记 · 下载中的视频框</b>
+  <span>状态</span>
+  <span class="seg" id="states"></span>
+  <span>主题</span>
+  <span class="seg" id="themes"></span>
+  <span class="sp"></span>
+  <span>左栏宽度按真实材料栏 ~460px 绘制</span>
+</div>
+
+<div class="mock-note">
+  <h3>现在的问题</h3>
+  视频框用的是 <code>bg-sunken</code>（深色主题是 #100d08，几乎纯黑），视频没就绪时这块黑底整张露出来，压过了整列。三个方向都去掉凹陷黑底，进度信息与版式保持不变：
+  <ul>
+    <li><b>A 纸面同色</b>：视频框换成 surface 纸色 + 细描边 + 卡片投影，和偏好里「承载内容的区域不用深凹底」一致；改动最小。</li>
+    <li><b>B 封面柔化底</b>：有封面（视频插件给的 thumbnail）时把封面高斯模糊后罩一层 72% 纸色，认得出是哪个视频；无封面退回 id 派生的有彩渐变。</li>
+    <li><b>C 封面 + 底部进度栏</b>：画面区直接显示封面（淡罩一层），进度收进画面下方的纸色底栏，音视频两条并排；就绪后封面原位换成播放器。失败态回到居中版式。</li>
+  </ul>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<div class="mock-note">
+  <h3>方案 C · 无封面时</h3>
+  远程直链没有封面；正文与白板里插入的在线视频目前也没存封面；封面地址失效时同样退回这里。画面区换成按视频标题（直链用地址）派生的粉彩渐变，色板与文章卡、画廊卡的无图封面是同一套 12 色，同样淡罩一层纸色。
+</div>
+<div class="grid" id="nocover"></div>
+
+<script type="module" src="./download-loader.js"></script>
+</body>
+</html>

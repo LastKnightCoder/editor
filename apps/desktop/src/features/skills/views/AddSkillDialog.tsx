@@ -31,6 +31,7 @@ import {
   toast,
 } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
+import { configureLlmAction } from "@/services/prerequisites";
 import { usePage } from "@/page/PageProvider";
 import useSkillStore from "@/stores/useSkillStore";
 import useLLMConfig from "@/hooks/useLLMConfig";
@@ -591,7 +592,9 @@ export function AddSkillDialog({
 
   const generate = () => {
     if (!provider || !model) {
-      toast.error(workbenchFeedback("workbench.modelRequired"));
+      toast.error(workbenchFeedback("workbench.modelRequired"), {
+        action: configureLlmAction("chat"),
+      });
       return;
     }
     setDraft("");

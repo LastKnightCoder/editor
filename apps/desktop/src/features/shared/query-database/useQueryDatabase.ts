@@ -116,6 +116,7 @@ export function useQueryDatabase(definition: QueryDefinition) {
   }, [code, databaseName, connectionId, binding]);
   return {
     ...(state.binding === binding ? state : { loading: true }),
+    binding,
     refresh: () => refresh.current?.(),
   };
 }

@@ -22,7 +22,7 @@ import {
   TriangleAlert,
   TerminalSquare,
 } from "lucide-react";
-import { togglePiTerminal } from "@/features/chat/components/PiTerminalHost";
+import { togglePiTerminal, usePiTerminal } from "@/features/chat/components/PiTerminalHost";
 import { PiTerminalDock } from "@/features/chat/components/PiTerminalDock";
 import { piChatSessionManager } from "@/services/piChatSession";
 
@@ -209,6 +209,14 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       titleRef,
       setExternalSendLoading,
       isVisible,
+    });
+    const pendingTerminalSessionId = usePiTerminal(state => {
+      const id = piChatSessionManager.resolveSessionId(
+        chatScope,
+        currentChat.id,
+        currentChat.databaseName
+      );
+      return id && state.pending[id] ? id : undefined;
     });
 
     const editTextRef = useRef<ChatInputAreaHandle>(null);
@@ -522,11 +530,9 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       ) : (
         node
       );
-    const terminalSessionId = piChatSessionManager.resolveSessionId(
-      chatScope,
-      currentChat.id,
-      currentChat.databaseName
-    );
+    const terminalSessionId =
+      piChatSessionManager.resolveSessionId(chatScope, currentChat.id, currentChat.databaseName) ??
+      pendingTerminalSessionId;
 
     return (
       <SubagentParentContext.Provider value={subagentParent}>

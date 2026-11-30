@@ -245,7 +245,8 @@ async function verify() {
       await agentServices.ready;
       globalThis.pluginHost = new api.PluginHost({ workspaceId: 'author-workspace', storage: api.createMemoryStorage(), services: api.desktopPluginServices, agentExtensions: { runtime: api.preparePluginAgentRuntime, expose: (owner, reference, definition) => agentServices.directory.expose(owner, reference, definition), register: (owner, provider) => directory.register(owner, provider) } });
       globalThis.binding = api.bindAgentExtensions('author-check', 'author-workspace', directory, () => agentServices.ready);
-      api.registerPluginPackage(pluginHost, ${JSON.stringify(artifact)}, async () => ({ '@tau/plugins': { definePlugin: api.definePlugin } }));
+      const artifact = ${JSON.stringify(artifact)};
+      api.registerPluginPackage(pluginHost, artifact.manifest, async () => artifact, async () => ({ '@tau/plugins': { definePlugin: api.definePlugin } }));
       await pluginHost.enable(${JSON.stringify(staged.id)});
     })()`);
     gitFixture = createAgentGitFixture(profile);

@@ -24,7 +24,7 @@ it("守卫拒绝时保留原实例，同一实例仍能更新参数", async () =
     const updated = { ...target, params: { filter: "book" } };
     expect(await shell().openPluginDock(updated, active)).toBe(true);
     expect(await shell().openPluginDock({ ...target, instanceId: "b" }, active)).toBe(false);
-    expect(await shell().showAssistOver("web")).toBe(false);
+    expect(await shell().pushAssist([{ view: "web" }])).toBe(false);
     expect(shell().pluginDock).toEqual(updated);
   } finally {
     release();
@@ -48,11 +48,11 @@ it("切库使正在等待守卫的打开请求失效", async () => {
 
 it("网页盖住新一代插件时，旧代清理不会移除返回目标；新代注销只释放插件", async () => {
   await shell().openPluginDock({ ...target, mountId: 2 }, active);
-  await shell().showAssistOver("web");
+  await shell().pushAssist([{ view: "web" }]);
   shell().releasePluginDock(1);
   shell().closeAssist("web");
   expect(shell().pluginDock?.mountId).toBe(2);
-  await shell().showAssistOver("web");
+  await shell().pushAssist([{ view: "web" }]);
   shell().releasePluginDock(2);
   expect(shell().assistView).toBe("web");
   shell().closeAssist("web");

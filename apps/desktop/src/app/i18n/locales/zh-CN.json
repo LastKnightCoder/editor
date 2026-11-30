@@ -1,4 +1,15 @@
 {
+  "exit.title.window": "关闭窗口前，有内容还没保存好",
+  "exit.title.quit": "退出前，有内容还没保存好",
+  "exit.description": "最近的修改没能写入磁盘。可以再试一次，或者先回去继续编辑。",
+  "exit.safe": "已保存的内容和本机恢复记录都会保留，重新打开后自动恢复",
+  "exit.risk": "如果现在退出，最后几秒的输入可能找不回来",
+  "exit.cause": "查看原因",
+  "exit.retrying": "正在保存…",
+  "exit.cancel": "继续编辑",
+  "exit.force": "仍然退出",
+  "exit.retry": "重试保存",
+  "exit.failed": "关闭操作未完成，请重试",
   "settings.title": "设置",
   "settings.sections": "设置分区",
   "settings.back": "返回应用",
@@ -35,7 +46,7 @@
   "settings.group.ai": "AI 服务",
   "settings.group.system": "系统",
   "settings.appearance.label": "外观",
-  "settings.appearance.description": "语言、主题、字体与内容图片的默认呈现，改动即刻生效",
+  "settings.appearance.description": "语言、主题、字体、内容图片与代码块的默认呈现，改动即刻生效",
   "settings.features.label": "功能",
   "settings.features.description": "只留用得上的功能，侧栏会清爽很多。关掉的功能内容都在，打开就回来",
   "settings.sync.label": "同步",
@@ -111,5 +122,12 @@
   "nav.itemHide": "从侧栏隐藏「{{name}}」",
   "nav.itemHideWith": "从侧栏隐藏「{{name}}」，连同 {{dependents}}",
   "nav.itemHideToast": "已隐藏「{{name}}」，内容都还在",
-  "nav.itemManageFeatures": "管理侧栏功能…"
+  "nav.itemManageFeatures": "管理侧栏功能…",
+  "settings.arrivalBack": "返回",
+  "settings.resume": "继续",
+  "prerequisite.configure": "去配置",
+  "prerequisite.llmReason": "为这个功能选择一个模型",
+  "prerequisite.llmReady": "已选好模型",
+  "prerequisite.asrReason": "下载转录需要的模型",
+  "prerequisite.asrReady": "转录所需的模型已就绪"
 }

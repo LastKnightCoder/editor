@@ -1,4 +1,10 @@
-import { notebookTranslator, useNotebookI18n, notebookError } from "@/features/vibe-learning/i18n";
+import {
+  notebookTranslator,
+  useNotebookI18n,
+  notebookError,
+  NotebookUiError,
+} from "@/features/vibe-learning/i18n";
+import { configureLlmAction } from "@/services/prerequisites";
 /**
  * 生成配置弹窗（内置生成应用、插件的 Notebook 输出与 PPT / 报告的 AI 编辑共用一张）：
  * 选资料、写要求，按类型多出风格 / 模板，插件输出在中间放插件自己的选项区；「开始」后建好产物占位即关闭，
@@ -217,7 +223,12 @@ export function GenerateDialog({
       onStarted(result);
       close();
     } catch (error) {
-      toast.error(notebookError(error, "generate.startFailed"));
+      const modelMissing =
+        error instanceof NotebookUiError && error.messageKey === "task.modelMissing";
+      toast.error(
+        notebookError(error, "generate.startFailed"),
+        modelMissing ? { action: configureLlmAction("chat") } : undefined
+      );
       setStarting(false);
     }
   });

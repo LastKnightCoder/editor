@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 import { build } from "vite";
 import react from "@vitejs/plugin-react-swc";
+import tailwindcss from "@tailwindcss/vite";
 
 if (process.env.TAU_QUERY_STRESS !== "1")
   throw new Error("请显式设置 TAU_QUERY_STRESS=1，仅对隔离副本执行");
@@ -45,15 +46,27 @@ await writeFile(
 );
 await writeFile(
   join(scratch, "entry.tsx"),
-  `import ${JSON.stringify(join(desktop, "scripts/query-database/fixture-renderer.tsx"))};`
+  `import ${JSON.stringify(join(desktop, `scripts/query-database/${process.env.TAU_QUERY_DETAIL_STRESS === "1" ? "detail-renderer" : "fixture-renderer"}.tsx`))};`
 );
 await build({
   configFile: false,
   root: scratch,
   base: "./",
   logLevel: "error",
-  resolve: { alias, dedupe: ["react", "react-dom"] },
-  plugins: [react()],
+  resolve: {
+    alias,
+    dedupe: [
+      "react",
+      "react-dom",
+      "slate",
+      "slate-react",
+      "react-dnd",
+      "react-dnd-html5-backend",
+      "dnd-core",
+    ],
+  },
+  plugins: [react(), ...(process.env.TAU_QUERY_DETAIL_STRESS === "1" ? [tailwindcss()] : [])],
+  define: { __TAU_PERF_BUILD_ID__: JSON.stringify("query-verification") },
   build: { outDir: "renderer", emptyOutDir: true },
 });
 const native = [

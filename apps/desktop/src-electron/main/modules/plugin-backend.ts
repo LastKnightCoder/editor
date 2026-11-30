@@ -21,7 +21,7 @@ import type { PluginBackendSnapshot } from "@/types/plugin-backend";
 import PathUtil from "../utils/PathUtil";
 import databaseModule from "./database";
 import { getPluginRegistry } from "../services/plugin-workspaces";
-import { readPluginPackage } from "../services/plugin-package";
+import { getPluginPackageLoader } from "../services/plugin-package-loader";
 import { getPluginPermissionStore } from "./plugin-permissions";
 import { PluginBackendManager, type BackendDescriptor } from "../services/plugin-backend/manager";
 import { runBackendTool } from "../services/plugin-backend/tools";
@@ -250,7 +250,7 @@ async function activateAutomaticPass() {
   const scan = await discoverPlugins(root(), app.getVersion());
   for (const entry of scan.entries) {
     if (paused || revision !== workspaceRevision) return;
-    const backend = entry.artifact?.manifest.backend;
+    const backend = entry.manifest?.backend;
     if (!backend || !state.enabled[entry.id] || backend.activation === "on-demand") continue;
     if (backend.scope === "workspace" && !activeWorkspace) continue;
     try {
@@ -299,7 +299,7 @@ async function changeWorkspace(name: string | null) {
 async function descriptorFor(id: string, workspaceId: string): Promise<BackendDescriptor> {
   assertLocalId(id);
   const directory = await realpath(path.join(root(), id));
-  const artifact = await readPluginPackage(directory, app.getVersion());
+  const artifact = await getPluginPackageLoader(root(), app.getVersion()).load(id);
   const { manifest } = artifact;
   if (manifest.id !== id || !manifest.backend) throw new Error("插件未声明后台");
   const target = await realpath(path.join(directory, manifest.backend.entry));

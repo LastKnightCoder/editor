@@ -252,12 +252,20 @@ export function canonicalContentTitle(db: Database.Database, contentId: number) 
 export function prepareCanonicalContentTitle(
   db: Database.Database,
   contentId: number,
-  title?: string
+  title?: string,
+  options: { allowEmpty?: boolean } = {}
 ): { title?: string; publish?: () => void } {
   const session = contentSession(db, contentId);
   const text = session?.doc.getText("title");
   const previous = text?.toString();
-  if (!title || !session || !text || session.info.frozen || session.info.leaving)
+  if (
+    title === undefined ||
+    (!title && !options.allowEmpty) ||
+    !session ||
+    !text ||
+    session.info.frozen ||
+    session.info.leaving
+  )
     return { title: previous || undefined };
   if (previous === title) return { title };
   return {
@@ -277,7 +285,7 @@ export function prepareCanonicalContentTitle(
 }
 
 export function findContentTitle(db: Database.Database, contentId: number) {
-  for (const table of ["articles", "project_item"]) {
+  for (const table of ["articles", "project_item", "video_note_item"]) {
     const row = db
       .prepare(`SELECT title FROM ${table} WHERE content_id=? ORDER BY id LIMIT 1`)
       .get(contentId) as { title: string } | undefined;
@@ -292,16 +300,24 @@ export function projectContentTitle(db: Database.Database, contentId: number, ti
     for (const [table, entity, field] of [
       ["articles", "article", "articleId"],
       ["project_item", "project-item", "projectItemId"],
+      ["video_note_item", "video-note-item", "videoNoteItemId"],
     ]) {
       const rows = db
         .prepare(`SELECT id FROM ${table} WHERE content_id=? AND title<>?`)
         .all(contentId, title) as { id: number }[];
+      if (!rows.length) continue;
       const now = Date.now();
+      db.prepare(
+        `INSERT INTO operation(operation_time,operation_id,operation_content_type,operation_action)
+         SELECT ?,id,?,'update' FROM ${table} WHERE content_id=? AND title<>?`
+      ).run(now, entity, contentId, title);
+      db.prepare(`UPDATE ${table} SET title=?,update_time=? WHERE content_id=? AND title<>?`).run(
+        title,
+        now,
+        contentId,
+        title
+      );
       for (const { id } of rows) {
-        db.prepare(`UPDATE ${table} SET title=?,update_time=? WHERE id=?`).run(title, now, id);
-        db.prepare(
-          "INSERT INTO operation(operation_time,operation_id,operation_content_type,operation_action) VALUES (?,?,?,'update')"
-        ).run(now, id, entity);
         changed.push({ channel: `${entity}:updated`, field, id });
       }
     }

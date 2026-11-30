@@ -139,7 +139,7 @@ const timelineViewDefinition: DatabaseViewDefinition<TimelineOptions> = {
 
 `slots` 按实例提供以下能力：
 
-- RowDetailBody：接收 row、readonly、onRowChange 和 isRowPresent，ref 暴露异步 flush；关闭与切换行前等待 flush。卸载补存由宿主正文组件负责。异步创建后必须再次检查所属行，不得用迟到结果重建行。
+- RowDetailBody：接收 row、readonly、onRowChange、isRowPresent，以及宿主声明 rowDetail 后的 leadSlot 与 onSaveFailureChange，ref 暴露异步 flush；关闭与切换行前等待 flush。rowDetail 选项见 [架构说明](./docs/architecture.md#行详情与富文本)。卸载补存由宿主正文组件负责。异步创建后必须再次检查所属行，不得用迟到结果重建行。
 - GalleryCover：接收行、列和画廊封面配置，提供正文或资源预览。
 - Image：提供图片地址解析与加载错误回调；缺省使用浏览器 img。
 - coverGradient：按行身份提供封面空态背景；缺省消费主题语义底色。

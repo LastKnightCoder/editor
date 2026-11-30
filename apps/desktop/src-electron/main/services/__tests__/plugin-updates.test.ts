@@ -83,7 +83,7 @@ it("纯静态模板沿用安装、更新与恢复事务，扫描不登记代码�
   await s.restart();
   const entry = (await discoverPlugins(s.directory, "0.58.0")).entries[0];
   expect(entry.template?.id).toBe(id);
-  expect(entry.artifact).toBeUndefined();
+  expect(entry.manifest).toBeUndefined();
   expect(entry.error).toBeUndefined();
   expect(
     (await readTemplatePackage(path.join(s.directory, id), "0.58.0")).files.map(f => f.path)
@@ -259,7 +259,7 @@ it("直接解压的不兼容包在扫描时明确拒绝，旧包未声明仍可�
   await mkdir(s.directory, { recursive: true });
   archive.extractAllTo(s.directory);
   const result = await discoverPlugins(s.directory, "0.57.2");
-  expect(result.entries[0].artifact).toBeUndefined();
+  expect(result.entries[0].manifest).toBeUndefined();
   expect(result.entries[0].error).toContain("客户端版本低于插件要求");
 });
 
@@ -349,7 +349,7 @@ it.each(["center", "zip"])("%s 安装允许额外普通文件，保存但不执�
   expect(await readFile(path.join(s.directory, id, "README.md"), "utf8")).toBe("# 更新测试");
   expect(await readFile(path.join(s.directory, id, "THIRD_PARTY_NOTICES.md"), "utf8")).toBe("x");
   expect(await readFile(path.join(s.directory, id, "docs/notes.txt"), "utf8")).toBe("附带说明");
-  expect((await discoverPlugins(s.directory, "0.58.0")).entries[0].artifact).toBeDefined();
+  expect((await discoverPlugins(s.directory, "0.58.0")).entries[0].manifest?.id).toBe(id);
 });
 
 it.each([

@@ -1,6 +1,11 @@
 import type Database from "better-sqlite3";
 import * as Y from "yjs";
 import { type DocumentHistoryEntry, type DocumentHistoryReader } from "@tau/collaboration";
+import backup from "@tau/db-schema/src/history-archive/backup.sql?raw";
+import { upgradeHistoryBackup } from "../main-history-payload";
+import { decodeHistoryPayload } from "../history-payload";
+import { requestHistoryCompression } from "./history-compression";
+import { hydrateHistoryDependencies, retainDocumentHistory } from "./history-retention";
 import recover from "@tau/db-schema/src/history-archive/recover.sql?raw";
 import preserve from "@tau/db-schema/src/history-archive/preserve.sql?raw";
 import fixVersions from "@tau/db-schema/src/history-archive/fix-versions.sql?raw";
@@ -28,11 +33,20 @@ export function captureLibraryHistory(
     db.transaction(() => {
       db.exec(documents);
       db.prepare(selectDocuments.replaceAll("?1", "@id")).run({ id: id ?? null });
+      db.exec(backup);
+      upgradeHistoryBackup(db);
       db.exec(recover);
+      const selectedDocuments = () =>
+        db
+          .prepare(`SELECT d.document_id FROM temp.history_documents d
+        WHERE EXISTS(SELECT 1 FROM content_history_versions v WHERE v.document_id=d.document_id)`)
+          .all() as { document_id: string }[];
       for (const input of [closedInput, desktopInput]) {
         db.exec(input);
         db.exec(resolveVersions);
         db.exec(capture);
+        for (const { document_id } of selectedDocuments())
+          hydrateHistoryDependencies(db, document_id);
         db.exec(
           "DROP VIEW temp.history_payload; DROP VIEW temp.history_input; DROP VIEW temp.history_raw"
         );
@@ -47,11 +61,13 @@ export function captureLibraryHistory(
         );
       if (!id || preview !== undefined)
         db.prepare(fixVersions.replaceAll("?1", "@seq")).run({ seq: preview ?? null });
+      for (const { document_id } of selectedDocuments()) retainDocumentHistory(db, document_id);
       if (replacing) db.exec(preserve);
       db.exec("DROP TABLE temp.history_documents");
     }).immediate();
   } finally {
     db.exec("DETACH DATABASE history_cache");
+    requestHistoryCompression(db);
   }
 }
 
@@ -91,11 +107,12 @@ export class LibraryHistory implements DocumentHistoryReader {
   replay(id: string, sequence: number) {
     const rows = this.db
       .prepare(read.replaceAll("?1", "@id").replaceAll("?2", "@sequence"))
-      .all({ id, sequence }) as { state: Buffer; checkpoint: number }[];
+      .all({ id, sequence }) as { state: Buffer; checkpoint: number; payload_codec: string }[];
     if (!rows[0]?.checkpoint) throw new Error("历史版本缺少起点");
     const doc = new Y.Doc({ gc: false });
     try {
-      for (const row of rows) Y.applyUpdate(doc, row.state);
+      for (const row of rows)
+        Y.applyUpdate(doc, decodeHistoryPayload(row.payload_codec, row.state));
       if (doc.store.pendingStructs || doc.store.pendingDs) throw new Error("历史版本缺少先行增量");
       return doc;
     } catch (error) {

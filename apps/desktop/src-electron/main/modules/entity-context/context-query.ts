@@ -21,6 +21,7 @@ import { reportStoredJsonFailure } from "../../utils/stored-json";
 import {
   derivedOf,
   notebookProjectionsOf,
+  videoNoteProjectionsOf,
   sourcesOf,
   toContextEntity,
   usagesOf,
@@ -255,7 +256,10 @@ export function getEntityContext(
     pluginLinks: pluginLinksOf(mainDb, identities, CONTEXT_LIMIT, toEntity),
     sources: sourcesOf(mainDb, identities, toEntity),
     derived: derivedOf(mainDb, identities, contentIds, toEntity),
-    notebookProjections: notebookProjectionsOf(mainDb, contentIds, toEntity),
+    notebookProjections: [
+      ...notebookProjectionsOf(mainDb, contentIds, toEntity),
+      ...videoNoteProjectionsOf(mainDb, contentIds, toEntity),
+    ],
     usages: usagesOf(mainDb, indexDb, identities, contentIds, unresolved, toEntity),
   };
 }

@@ -1,0 +1,150 @@
+import { EventEmitter } from "node:events";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { TaskProgress } from "@/types/vibe-learning";
+import type { VibeLearningIndexQueue } from "../index";
+import type { IndexTask, TaskStatus } from "../types";
+
+vi.mock("electron", () => ({
+  BrowserWindow: { getAllWindows: () => [] },
+}));
+vi.mock("../../database", () => ({
+  default: { getDatabase: () => undefined },
+}));
+vi.mock("../../markitdown", () => ({
+  default: { convertFile: vi.fn() },
+}));
+vi.mock("../../vibe-learning-db", () => ({ default: {} }));
+vi.mock("../../tables/vibe-learning-resource", () => ({ default: {} }));
+vi.mock("../media-download", () => ({
+  downloadRemoteFile: vi.fn(),
+  buildSourceStableId: vi.fn(),
+}));
+vi.mock("../markdown-store", () => ({
+  saveMarkdown: vi.fn(async () => "converted.md"),
+  updateResourceMarkdownPath: vi.fn(async () => undefined),
+  getAbsoluteMarkdownPath: vi.fn(),
+}));
+
+import markitdownModule from "../../markitdown";
+import {
+  addTask,
+  getResourceStatus,
+  getResourceStatuses,
+  isTaskStale,
+  processQueue,
+  processTask,
+  throwIfTaskStale,
+} from "../queue";
+
+function createQueue() {
+  const queue = Object.assign(new EventEmitter(), {
+    queue: [] as IndexTask[],
+    activeTaskCount: 0,
+    maxConcurrency: 1,
+    isProcessing: false,
+    queueGeneration: 0,
+    processingStatus: new Map<number, TaskStatus>(),
+    taskProgressMap: new Map<number, { status: TaskStatus; taskProgress: TaskProgress }>(),
+    getImageDescriptionConfig: async () => null,
+  }) as VibeLearningIndexQueue;
+  queue.processQueue = () => processQueue(queue);
+  queue.processTask = task => processTask(queue, task);
+  queue.getResourceStatus = resourceId => getResourceStatus(queue, resourceId);
+  queue.isTaskStale = task => isTaskStale(queue, task);
+  queue.throwIfTaskStale = (task, stage) => throwIfTaskStale(queue, task, stage);
+  return queue;
+}
+
+const task = {
+  resourceId: 1,
+  projectId: 10,
+  mainDbName: "test.db",
+  originalPath: "source.pdf",
+  resourceName: "source.pdf",
+  type: "convert_only",
+} as const;
+
+const conversionFailure = {
+  success: false,
+  textContent: null,
+  title: null,
+  filePath: "source.pdf",
+  error: "文档已加密，无法解析",
+};
+
+describe("学习资料队列的失败收尾", () => {
+  beforeEach(() => {
+    vi.mocked(markitdownModule.convertFile).mockReset();
+  });
+
+  // 转换异常曾使任务被移除而状态残留，重试与终态都必须经真实队列推进。
+  it("暂时转换失败后仍会重试并完成，清除旧阶段的进度", async () => {
+    vi.mocked(markitdownModule.convertFile)
+      .mockResolvedValueOnce(conversionFailure)
+      .mockResolvedValue({
+        success: true,
+        textContent: "# 正文",
+        title: null,
+        filePath: "source.pdf",
+        error: null,
+      });
+    const queue = createQueue();
+    const statuses: TaskStatus[] = [];
+    const retrySnapshots: ReturnType<typeof getResourceStatuses>[] = [];
+    queue.on("status-change", (resourceId: number, status: TaskStatus) => {
+      statuses.push(status);
+      if (status === "pending") {
+        retrySnapshots.push(getResourceStatuses(queue, [resourceId]));
+      }
+    });
+    queue.taskProgressMap.set(task.resourceId, {
+      status: "converting",
+      taskProgress: { total: 2, completed: 1, failed: 0, inProgress: 1 },
+    });
+
+    addTask(queue, task);
+
+    await vi.waitFor(() => {
+      expect(statuses).toContain("completed");
+      expect(queue.activeTaskCount).toBe(0);
+    });
+    expect(retrySnapshots).toContainEqual({ [task.resourceId]: { status: "pending" } });
+    expect(queue.queue).toEqual([]);
+    expect(getResourceStatus(queue, task.resourceId)).toBeNull();
+    expect(queue.taskProgressMap.has(task.resourceId)).toBe(false);
+    expect(statuses).not.toContain("failed");
+  });
+
+  it("持续转换失败后公开失败原因并释放队列，后续资料仍能完成", async () => {
+    vi.mocked(markitdownModule.convertFile).mockImplementation(async params =>
+      params.filePath === task.originalPath
+        ? conversionFailure
+        : {
+            success: true,
+            textContent: "# 下一份资料",
+            title: null,
+            filePath: "next.pdf",
+            error: null,
+          }
+    );
+    const queue = createQueue();
+    const failures: Array<{ resourceId: number; error?: string }> = [];
+    const completed = new Set<number>();
+    queue.on("status-change", (resourceId: number, status: TaskStatus, error?: string) => {
+      if (status === "failed") failures.push({ resourceId, error });
+      if (status === "completed") completed.add(resourceId);
+    });
+
+    addTask(queue, task);
+    addTask(queue, { ...task, resourceId: 2, originalPath: "next.pdf" });
+
+    await vi.waitFor(() => {
+      expect(getResourceStatus(queue, task.resourceId)).toBe("failed");
+      expect(completed.has(2)).toBe(true);
+      expect(queue.activeTaskCount).toBe(0);
+    });
+    expect(failures).toEqual([{ resourceId: task.resourceId, error: conversionFailure.error }]);
+    expect(queue.queue).toEqual([]);
+    expect(queue.taskProgressMap.has(task.resourceId)).toBe(false);
+  });
+});

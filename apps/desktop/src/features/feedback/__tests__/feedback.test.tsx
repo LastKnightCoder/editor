@@ -114,6 +114,22 @@ it("草稿原样重试复用请求 ID，改了内容换新 ID", async () => {
   expect(result.current.ready).toBe(false);
 });
 
+it("发送回执只清理已提交的草稿，日志附件也需要丢弃确认", async () => {
+  const { result, Probe } = useHarness(useFeedbackDraft);
+  await mount(<Probe />);
+  act(() => result.current.update({ message: "已提交正文" }));
+  const sent = result.current.toReply("feedback");
+  act(() => result.current.update({ message: "等待期间的新正文" }));
+  act(() => expect(result.current.resetSubmitted(sent.clientRequestId)).toBe(false));
+  expect(result.current.fields.message).toBe("等待期间的新正文");
+  const next = result.current.toReply("feedback");
+  act(() => expect(result.current.resetSubmitted(next.clientRequestId)).toBe(true));
+  expect(result.current.fields.message).toBe("");
+  act(() => result.current.update({ logs: { app: true, perf: false } }));
+  expect(result.current.replyReady).toBe(true);
+  expect(result.current.dirty).toBe(true);
+});
+
 it("错误报告正文超长时截断堆栈", () => {
   const message = errorReportMessage("出了点问题", "TypeError: x", "s".repeat(5000));
   expect(message.startsWith("【错误报告】出了点问题\nTypeError: x\n\nsss")).toBe(true);
@@ -273,6 +289,12 @@ it("切换语言保留真实反馈输入、截图字节与请求ID，不重压�
       );
       expect(selected?.getAttribute("aria-pressed")).toBe("true");
     }
+    // 替换同样没有标注的截图也必须成为新请求，不能重放旧附件的成功回执。
+    await act(async () => draft.removeImage(shot.id));
+    await act(async () => {
+      await draft.addImage(new Blob(["replacement"], { type: "image/png" }), "另一张图.png");
+    });
+    expect(draft.toInput("paper · light").clientRequestId).not.toBe(input.clientRequestId);
   } finally {
     if (mounted) {
       await act(async () => mounted?.root.unmount());

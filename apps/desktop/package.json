@@ -1,7 +1,7 @@
 {
   "name": "desktop",
   "private": true,
-  "version": "0.68.1",
+  "version": "0.69.0",
   "author": {
     "name": "LastKnightCoder"
   },
@@ -10,12 +10,14 @@
   "scripts": {
     "test:query-runtime": "node scripts/verify-query-database.mjs",
     "test:query-stress": "node scripts/verify-query-database-stress.mjs",
+    "test:query-detail": "cross-env TAU_QUERY_DETAIL_STRESS=1 node scripts/verify-query-database-stress.mjs",
     "test:whiteboard-text-measurement": "node scripts/verify-whiteboard-text-measurement.mjs",
     "test:mindmap-stress": "cross-env TAU_MINDMAP_STRESS=1 node scripts/verify-whiteboard-mindmap-stress.mjs",
     "test:collaboration:e2e": "playwright test e2e/collaboration.spec.ts",
     "test:assistant-memory:stress": "vitest run src-electron/main/modules/assistant-memory/__tests__ --maxWorkers 1 --no-file-parallelism",
     "test:table-delete:stress": "cross-env TAU_TABLE_DELETE_STRESS=1 vitest run src/mcp/providers/__tests__/table-deletion.test.ts --maxWorkers 1 --no-file-parallelism --silent=passed-only",
     "test:document-tools:stress": "cross-env TAU_DOCUMENT_TOOL_STRESS=1 vitest run src/mcp/providers/__tests__/document-write-tools.test.ts --maxWorkers 1 --no-file-parallelism",
+    "test:linked-tags:stress": "cross-env TAU_LINKED_TAG_STRESS=1 vitest run src-electron/main/modules/tables/__tests__/linked-tags.test.ts --maxWorkers 1 --no-file-parallelism",
     "test:content-projection:stress": "cross-env TAU_CONTENT_STRESS=1 vitest run src-electron/main/modules/collaboration/__tests__/manager-node-document.agent-operations.test.ts -t 正文投影压力 --testTimeout 120000 --maxWorkers 1 --no-file-parallelism",
     "predev": "pnpm -w db:schema:prepare && pnpm -w docs:skill:build && node scripts/build-native-speech.mjs",
     "dev": "vite --configLoader runner",
@@ -32,6 +34,7 @@
     "test:perf-cpu": "cross-env TAU_PERF_BENCH=1 node scripts/verify-perf-cpu.mjs",
     "perf:symbolicate": "node scripts/perf-symbolicate.mjs",
     "bench:perf-diagnostics": "cross-env TAU_PERF_BENCH=1 node scripts/bench-perf-diagnostics.mjs",
+    "bench:project-tree": "cross-env TAU_PROJECT_TREE_STRESS=1 node scripts/bench-project-tree.mjs",
     "build:native-speech": "node scripts/build-native-speech.mjs",
     "preview:ppt": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/preview-ppt-templates.mjs",
     "test:insight-worker": "node scripts/verify-insight-worker.mjs",
@@ -54,6 +57,7 @@
     "electron-updater": "^6.6.4",
     "font-list": "^1.5.1",
     "node-llama-cpp": "3.20.0",
+    "opencc-js": "1.4.2",
     "parse5": "7.3.0",
     "proper-lockfile": "^4.1.2",
     "sharp": "^0.34.4",
