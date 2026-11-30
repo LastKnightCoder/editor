@@ -193,6 +193,56 @@ describe("上下文与官方 pi v3 差分", () => {
 });
 
 describe("分支与展示投影", () => {
+  it("重复或改写的模型文本按输入身份匹配，未知身份不认领别人的展示", () => {
+    const document = add(fresh(), [
+      {
+        type: "message",
+        id: "u1",
+        message: { ...message("user", "相同模型文本"), inputId: "first" },
+      },
+      {
+        type: "message",
+        id: "u2",
+        message: { ...message("user", "相同模型文本"), inputId: "second" },
+      },
+      {
+        type: "custom",
+        id: "d2",
+        customType: "desktop-display",
+        data: {
+          inputId: "second",
+          modelText: "改写前文本",
+          content: [{ type: "text", text: "第二份附件" }],
+        },
+      },
+      {
+        type: "custom",
+        id: "missing",
+        customType: "desktop-display",
+        data: {
+          inputId: "missing",
+          modelText: "相同模型文本",
+          content: [{ type: "text", text: "未送达附件" }],
+        },
+      },
+      {
+        type: "custom",
+        id: "d1",
+        customType: "desktop-display",
+        data: {
+          inputId: "first",
+          modelText: "相同模型文本",
+          content: [{ type: "text", text: "第一份附件" }],
+        },
+      },
+    ]);
+    const restored = parseSessionFile(serializeSessionFile(document));
+    expect(getSessionTranscript(restored).map(entry => entry.display?.content)).toEqual([
+      [{ type: "text", text: "第一份附件" }],
+      [{ type: "text", text: "第二份附件" }],
+    ]);
+  });
+
   it("工具展示结果与模型结果分别保留，重开后不将模型专用内容显示给用户", () => {
     const document = add(fresh(), [
       { type: "message", id: "u", message: message("user", "读取") },

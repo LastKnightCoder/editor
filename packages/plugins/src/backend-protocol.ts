@@ -1,5 +1,6 @@
 import type { JsonValue } from "./json";
 import { copyJson } from "./values";
+import type { BackendProcessOptions } from "./backend";
 
 export const BACKEND_SESSION_INVALID = "PLUGIN_BACKEND_SESSION_INVALID:";
 
@@ -20,7 +21,13 @@ export type BackendRequest =
   | { type: "ping"; generation: string }
   | { type: "stop"; generation: string };
 export type BackendReply =
-  | { type: "tool-call"; generation: string; id: string; toolId: string; args: string[] }
+  | ({
+      type: "tool-call";
+      generation: string;
+      id: string;
+      toolId: string;
+      args: string[];
+    } & BackendProcessOptions)
   | { type: "tool-cancel"; generation: string; id: string }
   | { type: "ready" | "pong" | "stopped"; generation: string }
   | { type: "result"; generation: string; id: string; value: JsonValue }
@@ -30,6 +37,39 @@ export type BackendReply =
 export function assertBackendName(value: unknown): asserts value is string {
   if (typeof value !== "string" || !/^[a-zA-Z][\w.-]{0,127}$/.test(value))
     throw new Error("后台方法或事件名称无效");
+}
+
+export function parseBackendProcessOptions(value: {
+  timeoutMs?: unknown;
+  env?: unknown;
+}): BackendProcessOptions {
+  const result: BackendProcessOptions = {};
+  if (value.timeoutMs !== undefined) {
+    if (
+      !Number.isSafeInteger(value.timeoutMs) ||
+      (value.timeoutMs as number) < 0 ||
+      (value.timeoutMs as number) > 0x7fffffff
+    )
+      throw new Error("外部工具执行期限无效");
+    result.timeoutMs = value.timeoutMs as number;
+  }
+  if (value.env !== undefined) {
+    if (!value.env || typeof value.env !== "object" || Array.isArray(value.env))
+      throw new Error("外部工具环境变量无效");
+    const env: Record<string, string> = {};
+    for (const [name, entry] of Object.entries(value.env)) {
+      if (!name || /[=\0]/.test(name) || typeof entry !== "string" || entry.includes("\0"))
+        throw new Error("外部工具环境变量无效");
+      Object.defineProperty(env, name, {
+        value: entry,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+    result.env = env;
+  }
+  return result;
 }
 
 export function backendJson(value: unknown): JsonValue {

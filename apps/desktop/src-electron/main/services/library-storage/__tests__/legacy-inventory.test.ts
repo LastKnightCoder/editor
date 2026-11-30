@@ -31,6 +31,7 @@ import { extractLegacyLibraryState } from "../legacy-state";
 import { compressHistoryPayload } from "../../../modules/history-payload";
 import { sourceDraftKey } from "../../../modules/collaboration/content-local-state";
 import { RuntimeAssets } from "../../runtime-assets";
+import { ImportHistory } from "../../import-history";
 import { CollaborationLocalStore } from "../../../modules/collaboration/local-store";
 
 let root: string;
@@ -944,4 +945,38 @@ describe("旧共享资源的按库引用闭包与保全", () => {
       db.close();
     }
   });
+});
+
+it("旧共享导入账本按来源分别提取，其他库与原账本仍可继续撤销", async () => {
+  const history = new ImportHistory(path.join(source, "import-history.sqlite"));
+  let migrated: ImportHistory | undefined;
+  try {
+    for (const [location, run, id] of [
+      [a, "run-a", 1],
+      [b, "run-b", 2],
+    ] as const) {
+      if (!location.sourceId) throw new Error("fixture source missing");
+      history.begin(run, location.sourceId);
+      history.add(run, { kind: "article", id, sourceId: location.sourceId, createdAt: 1 });
+    }
+    const target = path.join(root, "with-import-history");
+    await new LibraryMigration({
+      registry,
+      database: libraryDatabaseFiles,
+      transactionsDirectory: () => path.join(root, "transactions"),
+      exclusive: async () => async () => undefined,
+      adaptCandidate: async (...args) => {
+        await adaptLibraryMetadata(...args);
+      },
+    }).move({ id: randomUUID(), name: a.name, locationId: a.locationId, target });
+    migrated = new ImportHistory(path.join(target, "import-history.sqlite"));
+    if (!a.sourceId || !b.sourceId) throw new Error("fixture source missing");
+    expect(migrated.page("run-a", a.sourceId, 0).map(row => row.receipt.id)).toEqual([1]);
+    expect(() => migrated?.count("run-b", b.sourceId ?? "")).toThrow("另一份");
+    expect(history.count("run-a", a.sourceId)).toBe(1);
+    expect(history.count("run-b", b.sourceId)).toBe(1);
+  } finally {
+    migrated?.close();
+    history.close();
+  }
 });

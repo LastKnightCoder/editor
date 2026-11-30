@@ -3,9 +3,10 @@ import { captureLibraryFiles } from "@/services/library-files";
 import type { LibraryFileContext } from "@/commands/contracts/library-storage";
 import * as fileCommands from "@/commands/file";
 import { bindDatabaseCommands } from "@/services/command-context";
-import { toLibraryResourceReference } from "@tau/shared/resource-path";
+import { resolveLibraryResourcePath, toLibraryResourceReference } from "@tau/shared/resource-path";
 import { getRemoteResourceMapping, rememberRemoteResource } from "@/commands/library-storage";
 import { v4 as uuid } from "uuid";
+import { isLocalMediaPath, resolveLocalMediaPath } from "./localMediaPath";
 
 const REMOTE_RESOURCE_PATH = "remote-resources";
 const LOCAL_RESOURCE_PATH = "resources";
@@ -42,7 +43,10 @@ export const remoteResourceToLocal = async (
   fileName?: string,
   input?: LibraryFileContext
 ) => {
+  if (isLocalMediaPath(url.trim())) return resolveLocalMediaPath(url, input);
   const context = input ?? (await captureLibraryFiles()).context;
+  const resolved = resolveLibraryResourcePath(url, context);
+  if (isLocalMediaPath(resolved)) return resolveLocalMediaPath(resolved, context);
   const { pathExists, createDir, writeBinaryFile } = bindDatabaseCommands(fileCommands, context);
   if (!fileName) {
     fileName = await getFileBaseName(url);

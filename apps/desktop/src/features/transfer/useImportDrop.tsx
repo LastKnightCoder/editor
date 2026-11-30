@@ -1,16 +1,15 @@
 import { useImportI18n } from "./i18n-import";
 /**
- * 页面拖入导入：把文件夹或 .zip 拖到卡片 / 文章 / 项目页的纸面上，直接打开批量导入向导并锁定目标。
- * 返回挂在纸面容器上的拖拽处理器与遮罩（容器需 relative）；其它文件拖入只提示，不处理。
+ * 页面拖入导入：把文件夹、ZIP 或笔记文件拖到卡片 / 文章 / 项目页的纸面上，直接打开导入窗口并锁定去向。
+ * 返回挂在纸面容器上的拖拽处理器与遮罩（容器需 relative）；不支持的文件只提示，不打开窗口。
  */
 
 import { useRef, useState, type DragEvent } from "react";
-import { FolderInput } from "lucide-react";
+import { Import } from "lucide-react";
 import { toast } from "@tau/ui";
-import { isDirectory } from "@/commands/file";
 import { useTransferStore } from "@/app/transferStore";
-import type { ImportTarget } from "@/utils/content-transfer/batch-import";
-import { isZipPath } from "@/utils/content-transfer/source";
+import type { ImportTarget } from "@tau/content-import";
+import { readDropSource } from "./import/dropSource";
 
 const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes("Files");
 
@@ -18,15 +17,23 @@ export function useImportDrop(target: ImportTarget) {
   const { t } = useImportI18n();
   const [dragging, setDragging] = useState(false);
   const depth = useRef(0);
+  const destination = t(
+    target === "project" ? "dest.newProject" : target === "article" ? "dest.article" : "dest.card"
+  );
 
-  const openFrom = async (file: File | undefined) => {
-    const path = file ? window.electron.getPathForFile?.(file) : undefined;
-    if (!path) return;
-    if (isZipPath(path) || (await isDirectory(path).catch(() => false))) {
-      useTransferStore.getState().openImportWizard({ target, sourcePath: path });
-    } else {
-      toast.info(t("drop.unsupported"));
-    }
+  const openFrom = async (files: File[]) => {
+    const result = await readDropSource(files);
+    if (!result) return;
+    if (result.kind === "ok")
+      useTransferStore.getState().openImportWizard({ target, sourcePath: result.input });
+    else if (result.kind === "mixed") toast.info(t("source.dropMixed"));
+    else
+      toast.info(t("drop.unsupported"), {
+        action: {
+          label: t("drop.showFormats"),
+          onClick: () => useTransferStore.getState().openImportWizard({ target }),
+        },
+      });
   };
 
   const dropProps = {
@@ -48,16 +55,16 @@ export function useImportDrop(target: ImportTarget) {
       event.preventDefault();
       depth.current = 0;
       setDragging(false);
-      void openFrom(event.dataTransfer.files[0]);
+      void openFrom([...event.dataTransfer.files]);
     },
   };
 
   const overlay = dragging ? (
     <div className="border-accent bg-accent-soft/90 text-accent-text rounded-tau-lg pointer-events-none absolute inset-2.5 z-10 grid place-items-center border-2 border-dashed text-center">
       <div className="flex flex-col items-center gap-1.5">
-        <FolderInput className="size-7" strokeWidth={1.5} />
-        <span className="text-[15px] font-semibold">{t("drop.release")}</span>
-        <span className="text-tau-meta text-ink-2">{t(`drop.${target}`)}</span>
+        <Import className="size-7" strokeWidth={1.5} />
+        <span className="text-[15px] font-semibold">{t("drop.release", { destination })}</span>
+        <span className="text-tau-meta text-ink-2">{t("drop.hint")}</span>
       </div>
     </div>
   ) : null;

@@ -12,7 +12,19 @@ import React, {
 import type { ElementType } from "react";
 import { useMemoizedFn } from "ahooks";
 import { useDrop } from "react-dnd";
-import { CornerDownRight, GitBranch, Pencil, RotateCw, Trash2, TriangleAlert } from "lucide-react";
+import {
+  CornerDownRight,
+  GitBranch,
+  MoreHorizontal,
+  Pencil,
+  RotateCw,
+  Trash2,
+  TriangleAlert,
+  TerminalSquare,
+} from "lucide-react";
+import { togglePiTerminal, usePiTerminal } from "@/features/chat/components/PiTerminalHost";
+import { PiTerminalDock } from "@/features/chat/components/PiTerminalDock";
+import { piChatSessionManager } from "@/services/piChatSession";
 
 import ChatInputArea from "@/components/ChatInputArea";
 import type { ChatInputAreaHandle } from "@/components/ChatInputArea";
@@ -56,7 +68,7 @@ import { SidebarError, sidebarErrorText } from "./sidebar-errors";
 import { useConversationTree } from "@/features/chat/useConversationTree";
 import { ConversationTreePanel } from "@/features/chat/components/ConversationTreePanel";
 import { conversationEntryTail } from "@/features/chat/conversationTree";
-import { FADE_SCROLL_CLASS, Popover, cn, toast } from "@tau/ui";
+import { FADE_SCROLL_CLASS, Menu, Popover, cn, toast } from "@tau/ui";
 import type { EditTextHandle } from "@tau/ui";
 import { useChatModelConfig } from "./hooks/useChatModelConfig";
 import { useChatRuntime } from "./hooks/useChatRuntime";
@@ -197,6 +209,14 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       titleRef,
       setExternalSendLoading,
       isVisible,
+    });
+    const pendingTerminalSessionId = usePiTerminal(state => {
+      const id = piChatSessionManager.resolveSessionId(
+        chatScope,
+        currentChat.id,
+        currentChat.databaseName
+      );
+      return id && state.pending[id] ? id : undefined;
     });
 
     const editTextRef = useRef<ChatInputAreaHandle>(null);
@@ -510,6 +530,9 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       ) : (
         node
       );
+    const terminalSessionId =
+      piChatSessionManager.resolveSessionId(chatScope, currentChat.id, currentChat.databaseName) ??
+      pendingTerminalSessionId;
 
     return (
       <SubagentParentContext.Provider value={subagentParent}>
@@ -528,6 +551,11 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
             ref={node => {
               dropChatContent(node);
             }}
+            onKeyDown={event => {
+              if (!terminalSessionId || !event.ctrlKey || event.key !== "`") return;
+              event.preventDefault();
+              togglePiTerminal(terminalSessionId);
+            }}
             className={cn(
               "ease-tau-out rounded-tau-lg relative flex h-full min-h-0 flex-col transition-[background,box-shadow] duration-[160ms] motion-reduce:transition-none",
               // 拖入卡片 / 文章：accent 轻染整块，提示可放下
@@ -536,7 +564,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
                 "bg-accent-soft shadow-[inset_0_0_0_2px_var(--tau-accent)]"
             )}
           >
-            {(conversationTree.branchCount > 1 || hasSubagents) && (
+            {(conversationTree.branchCount > 1 || hasSubagents || terminalSessionId) && (
               <div
                 className={cn("flex flex-none items-center justify-end gap-1.5 pt-1.5", chatGutter)}
               >
@@ -576,6 +604,29 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
                       onSelect={row => void handleTreeSelect(row)}
                     />
                   </Popover>
+                )}
+                {terminalSessionId && (
+                  <Menu
+                    align="end"
+                    trigger={
+                      <button
+                        type="button"
+                        aria-label={t("header.more")}
+                        title={t("header.more")}
+                        className="hover:bg-hover aria-expanded:bg-hover text-ink-2 rounded p-1.5"
+                      >
+                        <MoreHorizontal size={14} strokeWidth={1.75} />
+                      </button>
+                    }
+                  >
+                    <Menu.Item
+                      icon={<TerminalSquare size={14} strokeWidth={1.75} />}
+                      kbd="Ctrl+`"
+                      onSelect={() => togglePiTerminal(terminalSessionId, true)}
+                    >
+                      {t("terminal.open")}
+                    </Menu.Item>
+                  </Menu>
                 )}
               </div>
             )}
@@ -663,6 +714,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
                 >
                   {column(
                     <>
+                      <PiTerminalDock sessionId={terminalSessionId} isVisible={isVisible} />
                       {pendingSteers.length > 0 ? (
                         <div className="mb-2 space-y-1.5" aria-label={t("steer.label")}>
                           <div className="text-tau-meta text-ink-3 px-1">{t("steer.status")}</div>

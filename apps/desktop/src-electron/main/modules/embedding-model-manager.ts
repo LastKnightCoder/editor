@@ -18,6 +18,8 @@ import {
   DownloadSource,
 } from "../utils/model-download";
 import { Module } from "../types/module";
+import { parsePerfTrace } from "../../../shared/perf-diagnostics";
+import { withPerfTrace } from "./perf-record";
 
 export type EmbeddingDownloadSource = DownloadSource;
 
@@ -354,9 +356,22 @@ class EmbeddingModelManagerModule implements Module {
 
     registerLibraryHandler(
       "embedding-model-health",
-      async (_event, modelName: string, devicePolicy: "auto" | "cpu" | "cuda" = "auto") => {
+      async (
+        event,
+        modelName: string,
+        devicePolicy: "auto" | "cpu" | "cuda" = "auto",
+        trace?: unknown
+      ) => {
         try {
-          return await this.service.health(modelName, devicePolicy);
+          return await withPerfTrace(
+            parsePerfTrace(trace),
+            {
+              pid: process.pid,
+              type: "main",
+              webContentsId: event.sender.id,
+            },
+            () => this.service.health(modelName, devicePolicy)
+          );
         } catch (error) {
           log.error("[EmbeddingModelManager] Health check failed", {
             modelName,

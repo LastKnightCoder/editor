@@ -18,6 +18,7 @@ import useSkillStore from "@/stores/useSkillStore";
 import { buildPiChatSystemPrompt } from "./piChatSession";
 
 let installed = false;
+const catalogs = new Map<string, { requestId: string; controller: AbortController }>();
 
 /** 桌面工具清单：只给已启用的（扩展对话每轮新建会话，不需要全集 + 活跃子集） */
 export const desktopToolCatalog = (
@@ -38,28 +39,58 @@ export function installBrowserBridgeRenderer(): void {
   if (installed) return;
   installed = true;
   initPiToolBridge();
-  on("browser-bridge:tool-release", (_event: unknown, payload: { sessionId: string }) => {
-    unregisterPiToolSessionContext(payload.sessionId);
-  });
+  on(
+    "browser-bridge:tool-release",
+    (_event: unknown, payload: { sessionId: string; requestId?: string }) => {
+      const current = catalogs.get(payload.sessionId);
+      if (payload.requestId && current?.requestId !== payload.requestId) return;
+      current?.controller.abort();
+      catalogs.delete(payload.sessionId);
+      unregisterPiToolSessionContext(payload.sessionId);
+    }
+  );
   on(
     "browser-bridge:tool-catalog",
     async (_event: unknown, payload: { requestId: string; sessionId: string }) => {
-      const tools = getToolRegistryAgentTools({ includeBuiltinSkillTools: true });
-      // 与桌面对话同一份 Skills 清单注入（只列清单，正文由 get_skill_readme 按需读取）
-      await useSkillStore
-        .getState()
-        .loadSkills()
-        .catch(() => undefined);
-      const skillsPrompt = buildPiChatSystemPrompt("", useSkillStore.getState().skills, []).trim();
-      registerPiToolSessionContext(payload.sessionId, {
-        databaseName: getChatDatabase(),
+      catalogs.get(payload.sessionId)?.controller.abort();
+      const current = { requestId: payload.requestId, controller: new AbortController() };
+      catalogs.set(payload.sessionId, current);
+      const databaseName = getChatDatabase();
+      const tools = getToolRegistryAgentTools({ databaseName, includeBuiltinSkillTools: true });
+      const toolSetId = registerPiToolSessionContext(payload.sessionId, {
+        databaseName,
         sessionTools: tools.map(tool => ({ ...tool, executor: tool.execute })),
       });
-      send("browser-bridge:tool-catalog-result", {
-        requestId: payload.requestId,
-        tools: desktopToolCatalog(tools),
-        skillsPrompt,
-      });
+      try {
+        if (!databaseName) throw new Error("会话所属资料库尚未就绪");
+        // 与桌面对话同一份 Skills 清单注入（只列清单，正文由 get_skill_readme 按需读取）
+        await useSkillStore.getState().loadSkills();
+        current.controller.signal.throwIfAborted();
+        if (catalogs.get(payload.sessionId) !== current) return;
+        if (getChatDatabase() !== databaseName)
+          throw new Error("准备工具清单期间资料库已切换，请重新发起回答");
+        const skillsPrompt = buildPiChatSystemPrompt(
+          "",
+          useSkillStore.getState().skills,
+          []
+        ).trim();
+        send("browser-bridge:tool-catalog-result", {
+          requestId: payload.requestId,
+          databaseName,
+          toolSetId,
+          tools: desktopToolCatalog(tools),
+          skillsPrompt,
+        });
+      } catch (error) {
+        if (current.controller.signal.aborted || catalogs.get(payload.sessionId) !== current)
+          return;
+        unregisterPiToolSessionContext(payload.sessionId);
+        catalogs.delete(payload.sessionId);
+        send("browser-bridge:tool-catalog-result", {
+          requestId: payload.requestId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   );
 }

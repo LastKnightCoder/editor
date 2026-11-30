@@ -9,7 +9,7 @@ const context = (name: string, id = "call-1") =>
   ({
     toolCall: { id, name, arguments: {} },
     args: { path: "示例.md" },
-  }) as Parameters<PiToolPermissions["authorize"]>[0];
+  }) as Parameters<NonNullable<AgentSession["agent"]["beforeToolCall"]>>[0];
 const setup = (
   mode: ToolPermissionMode = "manual",
   interactive = true,

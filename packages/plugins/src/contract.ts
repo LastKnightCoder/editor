@@ -5,6 +5,7 @@ import type { PluginPages } from "./pages";
 import type { PluginEnvironment } from "./environment";
 import type { PluginNavigation } from "./navigation";
 import type { PluginAI, PluginAIFeature } from "./ai";
+import type { PluginAgentExtensions } from "./agent";
 import type { WhiteboardExtension } from "./whiteboard";
 import type { PluginServices } from "./services";
 import type { PluginEditorExtension } from "./editor";
@@ -40,6 +41,7 @@ import type { PluginTransactionRunner } from "./transaction";
 import type { PluginFlashcards } from "./flashcards";
 import type { PluginNotifications } from "./notifications";
 import type { PluginSpeech } from "./speech";
+import type { PluginImporters } from "./importers";
 
 import type { JsonValue } from "./json";
 export type { JsonValue } from "./json";
@@ -68,6 +70,8 @@ export interface PluginCommand {
 }
 
 export interface PluginContext {
+  /** Desktop 0.70.0+ main-window importers; absent on other hosts. */
+  readonly importers?: PluginImporters;
   readonly environment: PluginEnvironment;
   readonly i18n: Translator;
   readonly environmentChanges: {
@@ -109,6 +113,7 @@ export interface PluginContext {
   readonly fetch: typeof globalThis.fetch;
   readonly services: PluginServices;
   readonly ai: PluginAI;
+  readonly agentExtensions: PluginAgentExtensions;
   readonly mcp: PluginMCP;
   readonly chat: PluginChat;
   /** 业务数据权限的查询与申请；数据接口首次调用时也会自动申请 */

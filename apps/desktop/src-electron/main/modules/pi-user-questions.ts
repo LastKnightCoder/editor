@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { PiHostToolDefinition } from "./pi-host-tool";
 import type { PiUserQuestionRequest } from "@/types/pi-session";
 import {
   ASK_QUESTION_DESCRIPTION,
@@ -57,7 +58,7 @@ export class PiUserQuestions {
     return [...this.pending.values()].map(item => item.request);
   }
 
-  public toolDefinition(): ToolDefinition {
+  public toolDefinition(): PiHostToolDefinition {
     return {
       name: ASK_QUESTION_TOOL_NAME,
       label: ASK_QUESTION_TOOL_NAME,

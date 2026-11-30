@@ -23,14 +23,15 @@ import {
   showInFolder,
   updatePdf,
 } from "@/commands";
-import useUploadResource from "@/hooks/useUploadResource";
+import { hasRemoteUploadTarget, uploadRemoteResource } from "@/services/resource-upload";
 import useGlobalStateStore from "@/stores/useGlobalStateStore";
 import useSettingStore from "@/stores/useSettingStore";
-import { remoteResourceToLocal } from "@/utils";
+import { remoteResourceToLocal } from "@/utils/resouce";
 import type { Pdf, PdfLibraryItem } from "@/types";
 import { toEntry, type PdfEntry } from "./model";
 import { saveThumbnailFromBytes } from "./thumbnails";
 import { captureLibraryFiles } from "@/services/library-files";
+import type { LibraryFileContext } from "@/commands/contracts/library-storage";
 import { bindDatabaseCommands } from "@/services/command-context";
 import { copyFileToLocal } from "@/utils/resouce";
 import { resolveLocalMediaPath } from "@/utils/localMediaPath";
@@ -113,15 +114,14 @@ export function usePdfDetail(id: number) {
 /* ───────── 写入 ───────── */
 
 /** 文件实际所在的本地路径：远程文件会下载到缓存 */
-export async function resolvePdfPath(pdf: Pdf): Promise<string> {
-  if (pdf.isLocal) return resolveLocalMediaPath(pdf.filePath);
+export async function resolvePdfPath(pdf: Pdf, context?: LibraryFileContext): Promise<string> {
+  if (pdf.isLocal) return resolveLocalMediaPath(pdf.filePath, context);
   if (!pdf.remoteUrl) throw new Error("无法定位 PDF 文件");
-  return remoteResourceToLocal(pdf.remoteUrl);
+  return remoteResourceToLocal(pdf.remoteUrl, undefined, context);
 }
 
 export function usePdfActions() {
   const client = useQueryClient();
-  const uploadResource = useUploadResource();
   const mainDbName = useSettingStore(s => s.setting.database.active);
   const invalidate = () => client.invalidateQueries({ queryKey: ["pdfs"] });
 
@@ -130,14 +130,12 @@ export function usePdfActions() {
     const bound = bindDatabaseCommands({ createPdf }, context);
     const bytes = new Uint8Array(await file.arrayBuffer());
     let remoteUrl = "";
-    if (upload) {
+    if (upload && hasRemoteUploadTarget(useSettingStore.getState().setting.imageBed)) {
       try {
-        remoteUrl =
-          (await uploadResource(
-            new File([bytes], file.name, { type: "application/pdf" }),
-            undefined,
-            context
-          )) ?? "";
+        remoteUrl = await uploadRemoteResource(
+          { name: file.name, mimeType: "application/pdf", content: bytes },
+          new AbortController().signal
+        );
       } catch (error) {
         console.error("[pdfs] 上传失败", error);
       }
@@ -210,11 +208,10 @@ export function usePdfActions() {
       try {
         const { context, commands } = await captureLibraryFiles();
         const bound = bindDatabaseCommands({ updatePdf }, context);
-        const bytes = await commands.readBinaryFile(entry.raw.filePath);
-        const url = await uploadResource(
-          new File([new Uint8Array(bytes)], entry.raw.fileName, { type: "application/pdf" }),
-          undefined,
-          context
+        const bytes = await commands.readBinaryFile(await resolvePdfPath(entry.raw, context));
+        const url = await uploadRemoteResource(
+          { name: entry.raw.fileName, mimeType: "application/pdf", content: new Uint8Array(bytes) },
+          new AbortController().signal
         );
         if (!url) throw new Error("上传未返回地址");
         await bound.updatePdf({ ...entry.raw, isLocal: false, remoteUrl: url, filePath: "" });

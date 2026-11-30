@@ -32,6 +32,7 @@ const ipc = vi.hoisted(() => {
   const overrides = new Map<string, Handler>();
   const listeners = new Map<string, Set<(...args: any[]) => void>>();
   const defaults = new Map<string, Handler>([
+    ["module-init:init-module", () => ({ success: true })],
     // piSessionCreate 把 sessionId 放在首参对象里；宿主回传会话文件名供草稿登记
     [
       "pi-session:create",
@@ -103,6 +104,13 @@ const ipc = vi.hoisted(() => {
 /* ChatContainerCore 桩：不渲染虚拟列表，但按真实协议调用 render* 回调与 ref，
    并把最新 props 暴露给测试（isLoading/error/queuedMessageCount/onStopGeneration） */
 const coreShell = vi.hoisted(() => ({ props: null as any }));
+const terminalConnections = vi.hoisted(() => new Set<string>());
+vi.mock("@/services/piTerminal", () => ({
+  connectPiTerminal: (_element: HTMLElement, sessionId: string) => {
+    terminalConnections.add(sessionId);
+    return { dispose: () => terminalConnections.delete(sessionId) };
+  },
+}));
 vi.mock("@tau/chat-ui", async importOriginal => {
   const actual = await importOriginal<Record<string, unknown>>();
   const React = await import("react");
@@ -228,6 +236,7 @@ import type { ChatContainerHandle } from "../ChatContainer";
 import ChatContainer from "../ChatContainer";
 import { chatSessionKey } from "@/services/piChatSession";
 import { piChatRuntime } from "@/services/piChatRuntime";
+import { PiTerminalHost, usePiTerminal } from "@/features/chat/components/PiTerminalHost";
 import { usePiInteractionStore } from "@/services/piInteractions";
 import useChatSessionStore, { ChatBucketStatus } from "@/stores/useChatSessionStore";
 import useSettingStore from "@/stores/useSettingStore";
@@ -446,6 +455,44 @@ afterEach(() => {
   host.remove();
   for (const key of usedSessionKeys) piChatRuntime.disposeConversation(key);
   usedSessionKeys = [];
+});
+
+it("扩展启动时提问可挂接终端作答，创建完成前不发送模型请求", async () => {
+  const chat = savedChat("startup-native-ui", []);
+  const { handle, Harness } = mountChat({ chat });
+  let finishCreate!: (value: { ok: boolean }) => void;
+  ipc.overrides.set("pi-session:ui-prompts", () => []);
+  ipc.overrides.set("pi-session:create", () => new Promise(resolve => (finishCreate = resolve)));
+  await act(async () =>
+    root.render(
+      <>
+        <PiTerminalHost />
+        <Harness />
+      </>
+    )
+  );
+  let sending!: Promise<boolean>;
+  await act(async () => {
+    sending = handle.current!.sendUserMessage(text("启动扩展"));
+    await flushMicrotasks();
+  });
+  await vi.waitFor(() => expect(createdSessionId()).toBeTypeOf("string"));
+  const sessionId = createdSessionId();
+  try {
+    await act(async () => {
+      ipc.emit("pi-session-ui", { sessionId, phase: "prompt-start", pendingCount: 1 });
+    });
+    await vi.waitFor(() => expect([...terminalConnections]).toEqual([sessionId]));
+    expect(promptPayloads()).toEqual([]);
+  } finally {
+    await act(async () => {
+      ipc.emit("pi-session-ui", { sessionId, phase: "prompt-end", pendingCount: 0 });
+      finishCreate({ ok: true });
+      await sending;
+    });
+    usePiTerminal.setState({ pending: {}, collapsed: {}, manual: {}, owners: {} });
+  }
+  expect(promptPayloads()).toHaveLength(1);
 });
 
 it.each([

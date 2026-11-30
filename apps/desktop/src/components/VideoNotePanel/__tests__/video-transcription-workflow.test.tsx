@@ -1,11 +1,12 @@
-import { act, Activity } from "react";
+import { act, Activity, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ConfirmDialog } from "@tau/ui";
+import { ConfirmDialog, toast } from "@tau/ui";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { desktopLocaleSource } from "@/app/i18n/runtime";
 import useSettingStore from "@/stores/useSettingStore";
 import type { VideoNote } from "@/types";
+import { updateDatabaseConnection } from "@/services/command-context";
 import type { LocalTranscriptionSelection } from "../../../../shared/local-transcription";
 import type { TranscriptionResponse } from "@/commands/transcription";
 import type { PiChatResult } from "@/services/piLLM";
@@ -66,6 +67,7 @@ let root: Root;
 let client: QueryClient;
 let workflow: ReturnType<typeof useVideoNoteTranscription>;
 const saved = vi.fn();
+const subtitleImported = vi.fn();
 const confirmed = vi.fn();
 const note: VideoNote = {
   id: 7,
@@ -75,7 +77,16 @@ const note: VideoNote = {
 };
 
 function View({ current = note }: { current?: VideoNote }) {
-  workflow = useVideoNoteTranscription({ videoNote: current, onTranscriptSaved: saved });
+  const [videoNote, setVideoNote] = useState(current);
+  useEffect(() => setVideoNote(current), [current]);
+  workflow = useVideoNoteTranscription({
+    videoNote,
+    onTranscriptSaved: patch => {
+      saved(patch);
+      setVideoNote(previous => ({ ...previous, ...patch }));
+    },
+    onSubtitleImported: subtitleImported,
+  });
   const request = workflow.llmConfirm;
   return (
     <>
@@ -127,7 +138,19 @@ beforeEach(() => {
   wire.segment.mockResolvedValue({ success: true, shouldSegment: false });
   wire.transcribe.mockResolvedValue(result);
   wire.segmented.mockResolvedValue(result);
-  wire.save.mockResolvedValue(undefined);
+  wire.save.mockImplementation(
+    async (id, transcript, transcriptSegments, transcriptWordSegments) => ({
+      ...note,
+      id,
+      transcript,
+      transcriptSegments,
+      transcriptWordSegments,
+    })
+  );
+  updateDatabaseConnection({
+    databaseName: useSettingStore.getState().setting.database.active,
+    connectionId: "subtitle-test",
+  });
   useSettingStore.setState(state => ({
     setting: {
       ...state.setting,
@@ -271,6 +294,27 @@ it("缺少本地模型时换语保留原识别语言与选项草稿，不重新�
   }
 });
 
+function configureOptimization(translateToInterfaceLanguage = true) {
+  const provider = {
+    id: "raw-provider",
+    name: "服务商原名",
+    baseUrl: "https://raw.example",
+    api: "openai-completions" as const,
+    models: [{ id: "raw-model", name: "模型原名", reasoning: false, input: ["text"] }],
+  };
+  useSettingStore.setState(state => ({
+    setting: {
+      ...state.setting,
+      llmProviders: [provider] as never,
+      transcription: { ...state.setting.transcription, translateToInterfaceLanguage },
+      llmUsageSettings: {
+        ...state.setting.llmUsageSettings,
+        transcriptionOptimization: { providerId: provider.id, modelId: provider.models[0].id },
+      },
+    },
+  }));
+}
+
 it.each([
   ["zh-CN", true],
   ["zh-TW", true],
@@ -279,24 +323,7 @@ it.each([
 ])(
   "AI断句在界面 %s、翻译开关 %s 下固定输出要求，换语不重开流且离页仍保存一次",
   async (outputLocale, translateToInterfaceLanguage) => {
-    const provider = {
-      id: "raw-provider",
-      name: "服务商原名",
-      baseUrl: "https://raw.example",
-      api: "openai-completions" as const,
-      models: [{ id: "raw-model", name: "模型原名", reasoning: false, input: ["text"] }],
-    };
-    useSettingStore.setState(state => ({
-      setting: {
-        ...state.setting,
-        llmProviders: [provider] as never,
-        transcription: { ...state.setting.transcription, translateToInterfaceLanguage },
-        llmUsageSettings: {
-          ...state.setting.llmUsageSettings,
-          transcriptionOptimization: { providerId: provider.id, modelId: provider.models[0].id },
-        },
-      },
-    }));
+    configureOptimization(translateToInterfaceLanguage);
     let complete!: (value: PiChatResult) => void;
     wire.stream.mockReturnValue({
       result: new Promise<PiChatResult>(resolve => {
@@ -307,8 +334,8 @@ it.each([
     let finishSave!: () => void;
     wire.save.mockImplementation(
       () =>
-        new Promise<void>(resolve => {
-          finishSave = resolve;
+        new Promise<VideoNote>(resolve => {
+          finishSave = () => resolve(note);
         })
     );
     desktopLocaleSource.setLocale(outputLocale);
@@ -368,3 +395,477 @@ it.each([
     expect(saved).toHaveBeenCalledTimes(1);
   }
 );
+
+function makeSubtitleFile(content: string, name: string) {
+  const bytes = new TextEncoder().encode(content);
+  return {
+    name,
+    size: bytes.byteLength,
+    arrayBuffer: async () =>
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  } as unknown as File;
+}
+
+const sampleSrt = [
+  "1",
+  "00:00:01,000 --> 00:00:03,500",
+  "导入第一句",
+  "",
+  "2",
+  "00:00:04,000 --> 00:00:06,200",
+  "导入第二句",
+].join("\n");
+
+it("空态导入有效字幕文件直接落库并自动通知挂载，支持撤销还原", async () => {
+  await render();
+  await act(async () => workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "lec01.srt")));
+
+  expect(workflow.pendingSubtitleImport).toBeNull();
+  expect(wire.save).toHaveBeenCalledWith(
+    note.id,
+    "导入第一句 导入第二句",
+    [
+      { start: 1000, end: 3500, text: "导入第一句" },
+      { start: 4000, end: 6200, text: "导入第二句" },
+    ],
+    undefined
+  );
+  expect(saved).toHaveBeenCalledWith({
+    transcript: "导入第一句 导入第二句",
+    transcriptSegments: [
+      { start: 1000, end: 3500, text: "导入第一句" },
+      { start: 4000, end: 6200, text: "导入第二句" },
+    ],
+    transcriptWordSegments: undefined,
+  });
+  expect(subtitleImported).toHaveBeenCalledTimes(1);
+
+  await act(async () => workflow.undoSubtitleImport());
+  expect(wire.save).toHaveBeenLastCalledWith(note.id, "", [], undefined);
+});
+
+it("已有转录时导入字幕先进入替换确认，取消不改动，确认替换后可撤销恢复旧数据", async () => {
+  const existingNote: VideoNote = {
+    ...note,
+    transcript: "旧转录",
+    transcriptSegments: [{ start: 0, end: 1500, text: "旧转录" }],
+    transcriptWordSegments: [{ start: 0, end: 1500, text: "旧转录" }],
+  };
+  await render({ current: existingNote });
+
+  await act(async () => workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "new.srt")));
+  expect(workflow.pendingSubtitleImport?.mode).toBe("replace");
+  expect(workflow.pendingSubtitleImport?.existingCount).toBe(1);
+  expect(wire.save).not.toHaveBeenCalled();
+
+  await act(async () => workflow.cancelSubtitleImport());
+  expect(workflow.pendingSubtitleImport).toBeNull();
+  expect(wire.save).not.toHaveBeenCalled();
+
+  await act(async () => workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "new.srt")));
+  await act(async () => workflow.confirmSubtitleImport());
+  expect(workflow.pendingSubtitleImport).toBeNull();
+  expect(wire.save).toHaveBeenCalledWith(
+    existingNote.id,
+    "导入第一句 导入第二句",
+    [
+      { start: 1000, end: 3500, text: "导入第一句" },
+      { start: 4000, end: 6200, text: "导入第二句" },
+    ],
+    undefined
+  );
+  expect(subtitleImported).toHaveBeenCalledTimes(1);
+
+  await act(async () => workflow.undoSubtitleImport());
+  expect(wire.save).toHaveBeenLastCalledWith(
+    existingNote.id,
+    "旧转录",
+    existingNote.transcriptSegments,
+    existingNote.transcriptWordSegments
+  );
+});
+
+it("转录进行中导入字幕先确认再中止 ASR，旧转录晚返回不会覆盖已导入字幕", async () => {
+  let finishTranscription!: (value: TranscriptionResponse) => void;
+  let capturedSignal: AbortSignal | undefined;
+  wire.transcribe.mockImplementation((_audio, _options, run) => {
+    capturedSignal = run.signal;
+    return new Promise(resolve => {
+      finishTranscription = resolve;
+    });
+  });
+
+  await render();
+  let running!: Promise<void>;
+  await act(async () => {
+    running = workflow.transcribe(selection);
+  });
+  expect(workflow.isTranscribing).toBe(true);
+  expect(capturedSignal?.aborted).toBe(false);
+
+  // 损坏文件不打断进行中的转录
+  await act(async () => workflow.importSubtitleFile(makeSubtitleFile("无效文本", "broken.srt")));
+  expect(workflow.pendingSubtitleImport).toBeNull();
+  expect(workflow.isTranscribing).toBe(true);
+  expect(capturedSignal?.aborted).toBe(false);
+
+  // 有效字幕进入中断确认
+  await act(async () => workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "fast.srt")));
+  expect(workflow.pendingSubtitleImport?.mode).toBe("interrupt");
+  expect(capturedSignal?.aborted).toBe(false);
+
+  await act(async () => workflow.confirmSubtitleImport());
+  expect(capturedSignal?.aborted).toBe(true);
+  expect(workflow.isTranscribing).toBe(false);
+  expect(wire.save).toHaveBeenCalledTimes(1);
+  expect(subtitleImported).toHaveBeenCalledTimes(1);
+
+  // 旧 ASR 晚返回也不得覆盖已导入字幕
+  await act(async () => {
+    finishTranscription(result);
+    await running;
+  });
+  expect(wire.save).toHaveBeenCalledTimes(1);
+  expect(saved).toHaveBeenCalledTimes(1);
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const slowSubtitle = (content = sampleSrt, name = "slow.srt") => {
+  const read = deferred<ArrayBuffer>();
+  const bytes = new TextEncoder().encode(content);
+  const file = makeSubtitleFile(content, name);
+  file.arrayBuffer = () => read.promise;
+  return { file, finish: () => read.resolve(bytes.buffer) };
+};
+
+it("文件读取期间开始转录时仍须确认，取消不终止 ASR", async () => {
+  const asr = deferred<TranscriptionResponse>();
+  let signal: AbortSignal | undefined;
+  wire.transcribe.mockImplementation((_audio, _options, run) => {
+    signal = run.signal;
+    return asr.promise;
+  });
+  const read = slowSubtitle();
+  await render();
+  let reading!: Promise<void>;
+  let running!: Promise<void>;
+  await act(async () => {
+    reading = workflow.importSubtitleFile(read.file);
+  });
+  await act(async () => {
+    running = workflow.transcribe(selection);
+  });
+  await act(async () => {
+    read.finish();
+    await reading;
+  });
+  expect(workflow.pendingSubtitleImport?.mode).toBe("interrupt");
+  expect(signal?.aborted).toBe(false);
+  expect(wire.save).not.toHaveBeenCalled();
+  await act(async () => workflow.cancelSubtitleImport());
+  expect(workflow.isTranscribing).toBe(true);
+  await act(async () => {
+    asr.resolve(result);
+    await running;
+  });
+});
+
+it("文件读取期间出现已有字幕时按最新内容要求替换确认", async () => {
+  const read = slowSubtitle();
+  await render();
+  let reading!: Promise<void>;
+  await act(async () => {
+    reading = workflow.importSubtitleFile(read.file);
+  });
+  await render({
+    current: {
+      ...note,
+      transcript: "平台字幕",
+      transcriptSegments: [{ start: 0, end: 1000, text: "平台字幕" }],
+    },
+  });
+  await act(async () => {
+    read.finish();
+    await reading;
+  });
+  expect(workflow.pendingSubtitleImport?.mode).toBe("replace");
+  expect(workflow.pendingSubtitleImport?.existingCount).toBe(1);
+  expect(wire.save).not.toHaveBeenCalled();
+});
+
+it("较早的文件读取晚返回时不覆盖较新的导入", async () => {
+  const read = slowSubtitle(sampleSrt, "older.srt");
+  await render();
+  let reading!: Promise<void>;
+  await act(async () => {
+    reading = workflow.importSubtitleFile(read.file);
+  });
+  await act(async () =>
+    workflow.importSubtitleFile(
+      makeSubtitleFile(sampleSrt.replaceAll("导入", "新字幕"), "newer.srt")
+    )
+  );
+  const writes = wire.save.mock.calls.length;
+  await act(async () => {
+    read.finish();
+    await reading;
+  });
+  expect(workflow.pendingSubtitleImport).toBeNull();
+  expect(wire.save).toHaveBeenCalledTimes(writes);
+  expect(wire.save.mock.calls.at(-1)?.[1]).toContain("新字幕");
+});
+
+it("写库返回空结果时保留原转录并允许重试", async () => {
+  const failure = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const existing = {
+      ...note,
+      transcript: "旧转录",
+      transcriptSegments: [{ start: 0, end: 1000, text: "旧转录" }],
+    };
+    await render({ current: existing });
+    wire.save.mockResolvedValueOnce(null);
+    await act(async () => workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "new.srt")));
+    await act(async () => workflow.confirmSubtitleImport());
+    expect(saved).not.toHaveBeenCalled();
+    expect(subtitleImported).not.toHaveBeenCalled();
+    expect(workflow.pendingSubtitleImport?.fileName).toBe("new.srt");
+    expect(workflow.isSavingSubtitle).toBe(false);
+    await act(async () => workflow.confirmSubtitleImport());
+    expect(workflow.pendingSubtitleImport).toBeNull();
+    expect(subtitleImported).toHaveBeenCalledTimes(1);
+  } finally {
+    failure.mockRestore();
+  }
+});
+
+it("连续导入使旧 Toast 撤销失效，最新导入撤销后仍可再次导入", async () => {
+  const success = vi.spyOn(toast, "success");
+  try {
+    await render();
+    await act(async () => workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "first.srt")));
+    const firstAction = success.mock.calls.at(-1)?.[1]?.action;
+    if (!firstAction || typeof firstAction === "function") throw new Error("missing undo action");
+    await act(async () =>
+      workflow.importSubtitleFile(
+        makeSubtitleFile(sampleSrt.replaceAll("导入", "第二份"), "second.srt")
+      )
+    );
+    await act(async () => workflow.confirmSubtitleImport());
+    const writes = wire.save.mock.calls.length;
+    await act(async () => firstAction.onClick());
+    expect(wire.save).toHaveBeenCalledTimes(writes);
+    await act(async () => workflow.undoSubtitleImport());
+    expect(wire.save.mock.calls.at(-1)?.[1]).toBe("导入第一句 导入第二句");
+    await act(async () => workflow.undoSubtitleImport());
+    expect(wire.save).toHaveBeenCalledTimes(writes + 1);
+    await act(async () => workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "third.srt")));
+    expect(workflow.pendingSubtitleImport?.mode).toBe("replace");
+  } finally {
+    success.mockRestore();
+  }
+});
+
+it("字幕编辑后旧撤销不能回滚用户的新内容", async () => {
+  await render();
+  await act(async () => workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "first.srt")));
+  await render({
+    current: {
+      ...note,
+      transcript: "用户修改",
+      transcriptSegments: [{ start: 0, end: 1000, text: "用户修改" }],
+    },
+  });
+  const writes = wire.save.mock.calls.length;
+  await act(async () => workflow.undoSubtitleImport());
+  expect(wire.save).toHaveBeenCalledTimes(writes);
+});
+
+it("确认提交期间重复确认、取消与转录入口不会打断保存", async () => {
+  const write = deferred<VideoNote>();
+  await render({ current: { ...note, transcript: "旧转录" } });
+  await act(async () => workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "one.srt")));
+  wire.save.mockReturnValueOnce(write.promise);
+  let committing!: Promise<void>;
+  await act(async () => {
+    committing = workflow.confirmSubtitleImport();
+    void workflow.transcribe(selection);
+  });
+  expect(wire.models).not.toHaveBeenCalled();
+  expect(workflow.isSavingSubtitle).toBe(true);
+  await act(async () => {
+    void workflow.confirmSubtitleImport();
+    workflow.cancelSubtitleImport();
+  });
+  expect(wire.save).toHaveBeenCalledTimes(1);
+  expect(workflow.pendingSubtitleImport?.fileName).toBe("one.srt");
+  await act(async () => {
+    write.resolve(note);
+    await committing;
+  });
+  expect(workflow.isSavingSubtitle).toBe(false);
+  expect(workflow.pendingSubtitleImport).toBeNull();
+});
+
+it("旧视频保存完成不清理新视频的确认或触发挂载", async () => {
+  const write = deferred<VideoNote>();
+  wire.save.mockReturnValueOnce(write.promise);
+  await render();
+  let committing!: Promise<void>;
+  await act(async () => {
+    committing = workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "a.srt"));
+  });
+  await render({ current: { ...note, id: 8, transcript: "B old" } });
+  await act(async () => workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "b.srt")));
+  await act(async () => {
+    write.resolve(note);
+    await committing;
+  });
+  expect(workflow.pendingSubtitleImport?.fileName).toBe("b.srt");
+  expect(saved).not.toHaveBeenCalled();
+  expect(subtitleImported).not.toHaveBeenCalled();
+});
+
+it.each(["视频", "数据库", "连接"])("读取期间切换%s后丢弃旧文件", async kind => {
+  const read = slowSubtitle();
+  await render({ current: { ...note, transcript: "原字幕" } });
+  let reading!: Promise<void>;
+  await act(async () => {
+    reading = workflow.importSubtitleFile(read.file);
+  });
+  const databaseName = useSettingStore.getState().setting.database.active;
+  try {
+    if (kind === "视频") await render({ current: { ...note, id: 8, transcript: "另一视频" } });
+    else if (kind === "连接")
+      await act(async () => updateDatabaseConnection({ databaseName, connectionId: "replaced" }));
+    else
+      await act(async () =>
+        useSettingStore.setState(state => ({
+          setting: {
+            ...state.setting,
+            database: { ...state.setting.database, active: "other-subtitle-test" },
+          },
+        }))
+      );
+    await act(async () => {
+      read.finish();
+      await reading;
+    });
+    expect(workflow.pendingSubtitleImport).toBeNull();
+    expect(wire.save).not.toHaveBeenCalled();
+  } finally {
+    await act(async () =>
+      useSettingStore.setState(state => ({
+        setting: {
+          ...state.setting,
+          database: { ...state.setting.database, active: databaseName },
+        },
+      }))
+    );
+  }
+});
+
+it("中止下载阶段转录后旧下载进度不再更新状态", async () => {
+  const download = deferred<{ localPath: string }>();
+  let report!: (value: { progress: number; message: string }) => void;
+  wire.download.mockImplementationOnce((_payload, onProgress) => {
+    report = onProgress;
+    return download.promise;
+  });
+  await render();
+  let running!: Promise<void>;
+  await act(async () => {
+    running = workflow.transcribe(selection);
+  });
+  await act(async () => workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "fast.srt")));
+  await act(async () => workflow.confirmSubtitleImport());
+  expect(workflow.progress).toBe("");
+  await act(async () => report({ progress: 80, message: "old progress" }));
+  expect(workflow.progress).toBe("");
+  await act(async () => {
+    download.resolve({ localPath: "/old/video.mp4" });
+    await running;
+  });
+  expect(wire.extract).not.toHaveBeenCalled();
+});
+
+it("多文件拖入不写库或中断正在进行的转录", async () => {
+  const asr = deferred<TranscriptionResponse>();
+  let signal: AbortSignal | undefined;
+  wire.transcribe.mockImplementation((_audio, _options, run) => {
+    signal = run.signal;
+    return asr.promise;
+  });
+  await render();
+  let running!: Promise<void>;
+  await act(async () => {
+    running = workflow.transcribe(selection);
+  });
+  await act(async () =>
+    workflow.importSubtitleFiles([
+      makeSubtitleFile(sampleSrt, "a.srt"),
+      makeSubtitleFile(sampleSrt, "b.srt"),
+    ])
+  );
+  expect(signal?.aborted).toBe(false);
+  expect(workflow.isTranscribing).toBe(true);
+  expect(workflow.pendingSubtitleImport).toBeNull();
+  expect(wire.save).not.toHaveBeenCalled();
+  await act(async () => {
+    asr.resolve(result);
+    await running;
+  });
+});
+
+it("字幕导入取消 AI 断句，旧模型结果不再保存或重新进入优化状态", async () => {
+  configureOptimization();
+  const completion = deferred<PiChatResult>();
+  wire.stream.mockReturnValue({ result: completion.promise, cancel: wire.cancel });
+  await render();
+  await act(async () => workflow.transcribe({ ...selection, optimize: true }));
+  expect(workflow.isOptimizing).toBe(true);
+  await act(async () =>
+    workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "replacement.srt"))
+  );
+  expect(workflow.pendingSubtitleImport?.mode).toBe("interrupt");
+  await act(async () => workflow.confirmSubtitleImport());
+  expect(workflow.isOptimizing).toBe(false);
+  expect(workflow.isTranscribing).toBe(false);
+  expect(workflow.canOptimize).toBe(false);
+  expect(wire.cancel).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    completion.resolve({
+      ok: true,
+      aborted: false,
+      text: "00:00.000:旧优化句\n",
+      reasoning: "",
+      message: null,
+    })
+  );
+  expect(wire.save).toHaveBeenCalledTimes(1);
+  expect(workflow.progress).toBe("");
+});
+
+it("撤销字幕导入恢复词级时间戳与原识别语言", async () => {
+  await render();
+  await act(async () => workflow.transcribe(selection));
+  expect(workflow.detectedLanguage).toBe("en");
+  expect(workflow.canOptimize).toBe(true);
+  await act(async () =>
+    workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "replacement.srt"))
+  );
+  await act(async () => workflow.confirmSubtitleImport());
+  expect(workflow.detectedLanguage).toBeNull();
+  expect(workflow.canOptimize).toBe(false);
+  await act(async () => workflow.undoSubtitleImport());
+  expect(workflow.detectedLanguage).toBe("en");
+  expect(workflow.canOptimize).toBe(true);
+  expect(wire.save.mock.calls.at(-1)?.[3]).toEqual(result.data?.wordSegments);
+});

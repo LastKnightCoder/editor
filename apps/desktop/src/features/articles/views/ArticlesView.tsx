@@ -14,7 +14,7 @@
 
 import { useArticlesI18n } from "../i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FileText, FolderInput, Import, PanelsLeftRight, Plus, Search, X } from "lucide-react";
+import { FileText, Import, PanelsLeftRight, Plus, Search, X } from "lucide-react";
 import { FadeScroll } from "@tau/ui";
 import { usePage, usePageParams } from "@/page/PageProvider";
 import { morph, queryActivePageMorph } from "@/page/morph";
@@ -25,14 +25,8 @@ import useUploadResource from "@/hooks/useUploadResource";
 import useSettingStore from "@/stores/useSettingStore";
 import PresentationMode from "@/components/PresentationMode";
 import { isElectron } from "@/electron";
-import {
-  findOneArticle,
-  openArticleInNewWindow,
-  updateArticleBannerBg,
-  createArticle as createArticleCommand,
-} from "@/commands/article";
+import { findOneArticle, openArticleInNewWindow, updateArticleBannerBg } from "@/commands/article";
 import { getFileBaseName, readBinaryFile, selectFile } from "@/commands";
-import { getContentLength } from "@/utils";
 import type { Descendant } from "slate";
 import type { ArticlePageItem } from "@/types";
 import { LayoutMenu } from "@/features/shared/list/ListControls";
@@ -44,11 +38,7 @@ import { ArticleCard } from "./ArticleCard";
 import { formatCompactCount } from "@/features/shared/list/format";
 import { ArticleMonthLabel } from "../components/ArticleMonthLabel";
 import { articleMorphKey } from "../morph";
-import {
-  exportContentAsWord,
-  exportContentAsMarkdown,
-  importMarkdownFiles,
-} from "@/services/content-transfer";
+import { exportContentAsWord, exportContentAsMarkdown } from "@/services/content-transfer";
 import { useTransferStore } from "@/app/transferStore";
 import { useImportDrop } from "@/features/transfer/useImportDrop";
 
@@ -210,30 +200,8 @@ export function ArticlesView() {
 
   const importDrop = useImportDrop("article");
   const handleImport = useCallback(async () => {
-    setBusy(true);
-    try {
-      const imported = await importMarkdownFiles(
-        ({ title, content, contracts }) =>
-          createArticleCommand({
-            title,
-            bannerBg: "",
-            bannerPosition: "center",
-            isTop: false,
-            isDelete: false,
-            author: "",
-            content,
-            contracts,
-            tags: [],
-            links: [],
-            count: getContentLength(content),
-          }),
-        { target: "article" }
-      );
-      if (imported > 0) feed.refresh();
-    } finally {
-      setBusy(false);
-    }
-  }, [feed]);
+    useTransferStore.getState().openImportWizard({ target: "article" });
+  }, []);
 
   const cardActions: ArticleItemActions = {
     onOpen: openDetail,
@@ -321,34 +289,17 @@ export function ArticlesView() {
           <LayoutMenu value={layout} onChange={next => updatePreferences({ layout: next })} />
           {/* 导入：带文字的次要按钮（同 Skill 页「关联目录 + 添加」），不用裸图标——
               下箭头落横线是通用的「下载 / 导出」语义，且裸图标夹在搜索框与主按钮之间分量不齐 */}
-          <Menu
-            align="end"
-            trigger={
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={Import}
-                disabled={busy}
-                title={t("import.title")}
-                className="shrink-0 whitespace-nowrap"
-              >
-                {t("import.action")}
-              </Button>
-            }
+          <Button
+            onClick={() => void handleImport()}
+            variant="secondary"
+            size="sm"
+            icon={Import}
+            disabled={busy}
+            title={t("import.title")}
+            className="shrink-0 whitespace-nowrap"
           >
-            <Menu.Item
-              icon={<FileText className="size-[15px] shrink-0" strokeWidth={1.75} />}
-              onSelect={() => void handleImport()}
-            >
-              {t("import.files")}
-            </Menu.Item>
-            <Menu.Item
-              icon={<FolderInput className="size-[15px] shrink-0" strokeWidth={1.75} />}
-              onSelect={() => useTransferStore.getState().openImportWizard({ target: "article" })}
-            >
-              {t("import.folder")}
-            </Menu.Item>
-          </Menu>
+            {t("import.action")}
+          </Button>
           <Menu
             align="end"
             trigger={

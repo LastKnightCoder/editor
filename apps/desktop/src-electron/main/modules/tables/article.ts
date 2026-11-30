@@ -55,7 +55,10 @@ export default class ArticleTable {
       ),
       "create-article": this.createArticle.bind(this),
       "create-article-from-project-item": this.createArticleFromProjectItem.bind(this),
-      "update-article": this.updateArticle.bind(this),
+      "update-article": asynchronousDatabaseCommand(
+        async (db: Database.Database, article: IUpdateArticle, ctx?: CommandContext) =>
+          this.updateArticle(db, article, ctx)
+      ),
       "delete-article": (db: Database.Database, articleId: number) =>
         this.deleteArticleById(db, articleId),
       "get-all-articles": this.getAllArticles.bind(this),
@@ -311,7 +314,29 @@ export default class ArticleTable {
     article: IUpdateArticle,
     ctx: CommandContext = fallbackCommandContext
   ): IArticle {
-    return this.writeArticleMetadata(db, article, ctx);
+    const { saved, publishTitle, related } = db.transaction(() => {
+      const current = this.getArticleById(db, article.id);
+      const planned = prepareCanonicalContentTitle(db, current.contentId, article.title);
+      const saved = this.writeArticleMetadata(
+        db,
+        article,
+        { ...ctx, broadcastOthers: () => undefined },
+        planned.title
+      );
+      const related = projectContentTitle(db, current.contentId, saved.title);
+      return { saved, publishTitle: planned.publish, related };
+    })();
+    publishTitle?.();
+    ctx.broadcastOthers("article:updated", {
+      databaseName: basename(db.name),
+      articleId: article.id,
+    });
+    for (const entry of related)
+      ctx.broadcastAll(entry.channel, {
+        databaseName: basename(db.name),
+        [entry.field]: entry.id,
+      });
+    return saved;
   }
 
   static writeArticleMetadata(

@@ -1,0 +1,438 @@
+/* ---------- 导入中 ---------- */
+.run {
+  padding: 8px 22px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 32px;
+  min-height: 0;
+  flex: 1;
+}
+.phases {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ph {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: center;
+  padding: 10px 0;
+}
+.ph .dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--tau-line-1);
+  display: grid;
+  place-items: center;
+}
+.ph.done .dot {
+  background: var(--tau-ok-soft);
+  border-color: transparent;
+  color: var(--tau-ok);
+}
+.ph.active .dot {
+  border-color: var(--tau-accent);
+}
+.ph.active .dot::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tau-accent);
+}
+.ph .nm {
+  font-weight: 600;
+}
+.ph.pending .nm {
+  color: var(--tau-ink-3);
+  font-weight: 400;
+}
+.ph .ct {
+  color: var(--tau-ink-3);
+  font-size: 12.5px;
+}
+.ph.active .ct {
+  color: var(--tau-ink-1);
+}
+.ph .bar {
+  grid-column: 2 / 4;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--tau-bg-track);
+  overflow: hidden;
+}
+.ph .bar i {
+  display: block;
+  height: 100%;
+  background: var(--tau-accent);
+  border-radius: 999px;
+}
+.ph .cur {
+  grid-column: 2 / 4;
+  color: var(--tau-ink-3);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tally {
+  background: var(--plane);
+  border-radius: var(--r-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-self: start;
+}
+.tally .big {
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.tally .cap {
+  color: var(--tau-ink-3);
+  font-size: 12px;
+}
+.tally hr {
+  border: 0;
+  border-top: 1px solid var(--tau-line-1);
+}
+.tally .ln {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--tau-ink-2);
+}
+
+/* ---------- 结果 ---------- */
+.res {
+  padding: 4px 22px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+.verdict {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.verdict .badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.verdict .badge.ok {
+  background: var(--tau-ok-soft);
+  color: var(--tau-ok);
+}
+.verdict .badge.warn {
+  background: var(--tau-warn-soft);
+  color: var(--tau-warn);
+}
+.verdict .badge.danger {
+  background: var(--tau-danger-soft);
+  color: var(--tau-danger);
+}
+.verdict h4 {
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.verdict p {
+  color: var(--tau-ink-2);
+  margin-top: 2px;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 28px;
+  padding: 0 0 0 48px;
+}
+.facts div {
+  display: flex;
+  flex-direction: column;
+}
+.facts .v {
+  font-size: 16px;
+  font-weight: 650;
+}
+.facts .k {
+  color: var(--tau-ink-3);
+  font-size: 12px;
+}
+.notes {
+  padding-left: 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ngrp {
+  border-radius: 10px;
+  background: var(--plane);
+}
+.ngrp > button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  text-align: left;
+}
+.ngrp > button .c {
+  margin-left: auto;
+  color: var(--tau-ink-3);
+  font-size: 12px;
+}
+.ngrp .items {
+  padding: 0 12px 10px 34px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  color: var(--tau-ink-2);
+}
+.ngrp .items .mono {
+  color: var(--tau-ink-1);
+}
+.errbox {
+  margin-left: 48px;
+  border-radius: 10px;
+  background: var(--tau-danger-soft);
+  padding: 10px 12px;
+  font-size: 12.5px;
+}
+.errbox .mono {
+  color: var(--tau-ink-2);
+  display: block;
+  margin-top: 4px;
+}
+
+/* ---------- 确认框 ---------- */
+.confirm {
+  width: 440px;
+  background: var(--tau-bg-surface);
+  border-radius: var(--r-lg);
+  box-shadow: var(--tau-shadow-float);
+  padding: 18px 20px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.confirm h3 {
+  font-size: 15px;
+  font-weight: 650;
+}
+.confirm p {
+  color: var(--tau-ink-2);
+}
+.confirm ul {
+  margin-left: 18px;
+  color: var(--tau-ink-2);
+}
+.confirm .imp {
+  color: var(--tau-ink-3);
+  font-size: 12px;
+}
+.confirm .foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+.stacked {
+  position: absolute;
+  inset: 0;
+  background: var(--tau-overlay);
+  display: grid;
+  place-items: center;
+  z-index: 8;
+}
+
+/* ---------- 设置页 ---------- */
+.settings {
+  position: absolute;
+  inset: 0;
+  background: var(--tau-overlay);
+  display: grid;
+  place-items: center;
+  z-index: 4;
+}
+.setwin {
+  width: 900px;
+  height: 620px;
+  background: var(--tau-bg-page);
+  border-radius: var(--r-lg);
+  box-shadow: var(--tau-shadow-float);
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  overflow: hidden;
+}
+.setnav {
+  padding: 18px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  color: var(--tau-ink-2);
+}
+.setnav .it {
+  padding: 5px 10px;
+  border-radius: 7px;
+}
+.setnav .it.on {
+  background: var(--tau-bg-selected);
+  color: var(--tau-ink-1);
+  font-weight: 600;
+}
+.setmain {
+  background: var(--tau-bg-surface);
+  padding: 22px 28px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.setmain h2 {
+  font-size: 18px;
+  font-weight: 650;
+}
+.sgroup h5 {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.sgroup .gd {
+  color: var(--tau-ink-3);
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.srow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+}
+.srow + .srow {
+  border-top: 1px solid var(--tau-line-2);
+}
+.srow .lbl {
+  flex: 1;
+  min-width: 0;
+}
+.srow .lbl .t {
+  font-weight: 600;
+}
+.srow .lbl .d {
+  color: var(--tau-ink-3);
+  font-size: 12px;
+}
+.pill {
+  font-size: 11.5px;
+  padding: 0 7px;
+  border-radius: 999px;
+  margin-left: 6px;
+  font-weight: 400;
+}
+.pill.warn {
+  background: var(--tau-warn-soft);
+  color: var(--tau-warn);
+}
+.pill.danger {
+  background: var(--tau-danger-soft);
+  color: var(--tau-danger);
+}
+.pill.mute {
+  background: var(--tau-bg-surface-hover);
+  color: var(--tau-ink-3);
+}
+
+/* ---------- 页面入口 ---------- */
+.menu {
+  position: absolute;
+  background: var(--tau-bg-surface);
+  border-radius: 10px;
+  box-shadow: var(--tau-shadow-float);
+  padding: 4px;
+  min-width: 210px;
+  z-index: 6;
+}
+.menu .mi {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 7px;
+}
+.menu .mi.on {
+  background: var(--tau-bg-hover);
+}
+.menu .mi .muted {
+  margin-left: auto;
+  font-size: 12px;
+}
+.menu hr {
+  border: 0;
+  border-top: 1px solid var(--tau-line-1);
+  margin: 4px 6px;
+}
+.dropmask {
+  position: absolute;
+  inset: 10px;
+  border-radius: var(--r-lg);
+  outline: 2px dashed var(--tau-accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--tau-accent-soft) 85%, var(--tau-bg-surface));
+  display: grid;
+  place-items: center;
+  text-align: center;
+  z-index: 3;
+}
+.dropmask .big {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--tau-accent-text);
+}
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  background: var(--tau-ink-1);
+  color: var(--tau-ink-inverse);
+  border-radius: 10px;
+  padding: 9px 14px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  box-shadow: var(--tau-shadow-float);
+  z-index: 9;
+  font-size: 12.5px;
+}
+.toast .link {
+  color: var(--tau-ink-inverse);
+  text-decoration: underline;
+}
+.ptree {
+  width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ptree .n {
+  padding: 4px 8px;
+  border-radius: 7px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--tau-ink-2);
+}
+.ptree .n.on {
+  background: var(--tau-bg-selected);
+  color: var(--tau-ink-1);
+}

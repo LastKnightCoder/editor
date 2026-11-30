@@ -1,3 +1,5 @@
+import { prepareContentContract } from "@tau/db-schema/content-contracts";
+import { fileAttachmentElementDefinition } from "@/editor-extensions/element-definitions";
 import { Blob as NodeBlob } from "node:buffer";
 import { Uint8ArrayReader, ZipReader, TextWriter, configure as configureZip } from "@zip.js/zip.js";
 import type { Descendant } from "slate";
@@ -125,6 +127,50 @@ describe("资源地址遍历", () => {
   });
 });
 
+it("uploads contract-bound host attachments using the active path and clears only the host's local state", async () => {
+  const host = await prepareContentContract(
+    "host.file-attachment",
+    fileAttachmentElementDefinition
+  );
+  const foreign = await prepareContentContract("example.custom", fileAttachmentElementDefinition);
+  const attachment = {
+    type: "file-attachment",
+    fileName: "document.pdf",
+    filePath: "https://old/document.pdf",
+    localFilePath: "/selected/document.pdf",
+    isLocal: true,
+    uuid: "attachment",
+    tauContract: host.id,
+    children: [text("")],
+  };
+  const contracts = { [host.id]: host.contract, [foreign.id]: foreign.contract };
+  const content = doc(attachment);
+  expect(collectAssetUrls(content, undefined, contracts)).toEqual([
+    { url: "/selected/document.pdf", kind: "file" },
+  ]);
+  const [uploaded] = mapAssetUrls(content, () => "~/.editor/resources/document.pdf", {
+    uploaded: true,
+    contracts,
+  });
+  expect(uploaded).toMatchObject({
+    filePath: "~/.editor/resources/document.pdf",
+    isLocal: false,
+    tauContract: host.id,
+  });
+  expect(uploaded).not.toHaveProperty("localFilePath");
+  expect(attachment.isLocal).toBe(true);
+  const [custom] = mapAssetUrls(
+    doc({ ...attachment, tauContract: foreign.id }),
+    url => `stored:${url}`,
+    { uploaded: true, contracts }
+  );
+  expect(custom).toMatchObject({
+    isLocal: true,
+    localFilePath: "stored:/selected/document.pdf",
+    tauContract: foreign.id,
+  });
+});
+
 describe("导出包", () => {
   beforeAll(() => vi.stubGlobal("Blob", NodeBlob));
   afterAll(() => vi.unstubAllGlobals());
@@ -242,9 +288,6 @@ describe("PDF 图片内联", () => {
 
 describe("导入资源入库", () => {
   const importIo = (files: Record<string, Uint8Array>, uploads: string[]): ImportIo => ({
-    readTextFile: vi.fn(),
-    getDirectoryName: vi.fn(),
-    getFileBaseName: vi.fn(),
     getHomeDir: async () => "/home/me",
     resolvePathFrom: async (base, target) =>
       target.startsWith("/") ? target : `${base}/${target.replace(/^\.\//, "")}`,

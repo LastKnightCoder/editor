@@ -1,0 +1,2370 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>视频直接导入字幕文件 · 三方案交互设计稿</title>
+<style>
+  /* ===== @tau/themes · paper (light / dark) 权威 token ===== */
+  :root,
+  [data-theme="paper"][data-mode="light"] {
+    color-scheme: light;
+    --tau-bg-page: #f3eee2;
+    --tau-bg-surface: #fffdf9;
+    --tau-bg-surface-hover: #f6f3ef;
+    --tau-bg-sunken: #e7dbc8;
+    --tau-bg-track: #e0d6c3;
+    --tau-bg-hover: rgba(67, 57, 44, 0.05);
+    --tau-bg-press: rgba(67, 57, 44, 0.09);
+    --tau-bg-selected: rgba(217, 119, 87, 0.12);
+    --tau-ink-1: #43392c;
+    --tau-ink-2: #6a5c49;
+    --tau-ink-3: #a89a85;
+    --tau-ink-inverse: #fff8ef;
+    --tau-line-1: #e9e1d2;
+    --tau-line-2: rgba(233, 225, 210, 0.55);
+    --tau-accent: hsl(22 58% 42%);
+    --tau-accent-hover: hsl(22 58% 35%);
+    --tau-accent-soft: hsla(22, 58%, 42%, 0.12);
+    --tau-accent-text: #a05236;
+    --tau-focus-ring: 0 0 0 3px rgba(217, 119, 87, 0.28);
+    --tau-ok: #61795f;
+    --tau-ok-soft: #e5ede2;
+    --tau-warn: #a38c4d;
+    --tau-warn-soft: #f6efd6;
+    --tau-danger: #b0564d;
+    --tau-danger-soft: #f6e3e0;
+    --tau-info: #5c7d99;
+    --tau-info-soft: #e2ebf3;
+    --tau-overlay: rgba(67, 57, 44, 0.35);
+    --tau-shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+    --tau-shadow-lift: 0 1px 2px rgba(120, 100, 70, 0.06), 0 6px 16px -10px rgba(120, 100, 70, 0.22);
+    --tau-shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.4);
+    --tau-glow-1: #f6d3b6;
+    --tau-glow-2: #f1d4ca;
+    --tau-glow-3: #f4e3ae;
+  }
+
+  [data-theme="paper"][data-mode="dark"] {
+    color-scheme: dark;
+    --tau-bg-page: #221d16;
+    --tau-bg-surface: #2e2820;
+    --tau-bg-surface-hover: #39332b;
+    --tau-bg-sunken: #100d08;
+    --tau-bg-track: #463d31;
+    --tau-bg-hover: rgba(236, 226, 208, 0.06);
+    --tau-bg-press: rgba(236, 226, 208, 0.11);
+    --tau-bg-selected: hsla(22, 62%, 65%, 0.2);
+    --tau-ink-1: #ece2d0;
+    --tau-ink-2: #a89a85;
+    --tau-ink-3: #857768;
+    --tau-ink-inverse: #241a10;
+    --tau-line-1: #3a3227;
+    --tau-line-2: rgba(58, 50, 39, 0.55);
+    --tau-accent: hsl(22 62% 65%);
+    --tau-accent-hover: hsl(22 62% 72%);
+    --tau-accent-soft: hsla(22, 62%, 65%, 0.16);
+    --tau-accent-text: hsl(22 66% 70%);
+    --tau-focus-ring: 0 0 0 3px hsla(22, 62%, 65%, 0.4);
+    --tau-ok: #8cab87;
+    --tau-ok-soft: #243023;
+    --tau-warn: #c4a458;
+    --tau-warn-soft: #302917;
+    --tau-danger: #d97e66;
+    --tau-danger-soft: #34201a;
+    --tau-info: #83aecf;
+    --tau-info-soft: #1e2a35;
+    --tau-overlay: rgba(10, 8, 5, 0.55);
+    --tau-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+    --tau-shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.26), 0 6px 16px -10px rgba(0, 0, 0, 0.52);
+    --tau-shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.65);
+    --tau-glow-1: #492c18;
+    --tau-glow-2: #47221f;
+    --tau-glow-3: #3b3215;
+  }
+
+  :root {
+    --tau-radius-sm: 8px;
+    --tau-radius-md: 12px;
+    --tau-radius-lg: 16px;
+    --tau-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --tau-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --tau-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    font-family: var(--tau-font);
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--tau-ink-1);
+    background: var(--tau-bg-page);
+    -webkit-font-smoothing: antialiased;
+    display: flex;
+    flex-direction: column;
+  }
+
+  button, input, select { font-family: inherit; color: inherit; }
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: none;
+    box-shadow: var(--tau-focus-ring);
+  }
+  .mono { font-family: var(--tau-font-mono); }
+  .num { font-variant-numeric: tabular-nums; }
+  .hidden { display: none !important; }
+
+  /* ===== 极光背景（与 AuroraBackdrop 同构） ===== */
+  .aurora {
+    position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 0;
+  }
+  .aurora::before, .aurora::after {
+    content: ""; position: absolute; border-radius: 50%; filter: blur(110px); opacity: 0.42;
+  }
+  .aurora::before { width: 560px; height: 560px; background: var(--tau-glow-1); top: -220px; right: -100px; }
+  .aurora::after { width: 480px; height: 480px; background: var(--tau-glow-3); bottom: -200px; left: 80px; }
+
+  /* ===== 顶部评审控制条 ===== */
+  .review-bar {
+    position: relative; z-index: 90; flex: none;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 8px 14px;
+    background: var(--tau-bg-surface);
+    box-shadow: 0 1px 0 var(--tau-line-1);
+    font-size: 12px;
+  }
+  .review-title {
+    display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--tau-ink-1); margin-right: 4px;
+  }
+  .review-tag {
+    font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 999px;
+    background: var(--tau-accent-soft); color: var(--tau-accent-text);
+  }
+  .review-label { font-size: 11px; color: var(--tau-ink-3); margin-left: 4px; }
+  .seg {
+    display: inline-flex; padding: 2px; border-radius: 9px;
+    border: 1px solid var(--tau-line-1); background: var(--tau-bg-page); gap: 2px;
+  }
+  .seg button {
+    border: none; background: transparent; cursor: pointer;
+    height: 24px; padding: 0 9px; border-radius: 7px; font-size: 12px; color: var(--tau-ink-2);
+    transition: background 140ms var(--tau-ease-out), color 140ms var(--tau-ease-out);
+    display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  }
+  .seg button:hover { color: var(--tau-ink-1); }
+  .seg button[aria-pressed="true"] {
+    background: var(--tau-bg-surface); color: var(--tau-ink-1); font-weight: 600;
+    box-shadow: 0 1px 2px rgba(67, 57, 44, 0.08);
+  }
+  .seg .rec { font-size: 10.5px; font-weight: 600; color: var(--tau-accent-text); }
+  .review-select {
+    height: 28px; padding: 0 26px 0 9px; border-radius: 8px;
+    border: 1px solid var(--tau-line-1); background: var(--tau-bg-surface);
+    font-size: 12px; color: var(--tau-ink-1); cursor: pointer;
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23857768' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 8px center;
+  }
+  .review-spacer { flex: 1; }
+  .review-actions { display: flex; align-items: center; gap: 6px; }
+  .pill-btn {
+    height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-surface); color: var(--tau-ink-2); font-size: 12px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    transition: background 140ms var(--tau-ease-out), border-color 140ms, color 140ms;
+  }
+  .pill-btn:hover { background: var(--tau-bg-surface-hover); color: var(--tau-ink-1); border-color: var(--tau-ink-3); }
+  .pill-btn.active { background: var(--tau-accent-soft); color: var(--tau-accent-text); border-color: transparent; font-weight: 550; }
+
+  /* ===== @tau/ui 基础件精确还原 ===== */
+  .btn {
+    height: 32px; padding: 0 14px; border-radius: 9px; border: none; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    font-size: 13px; font-weight: 550; white-space: nowrap; user-select: none;
+    transition: background 140ms var(--tau-ease-out), border-color 140ms, color 140ms, filter 140ms;
+  }
+  .btn.sm { height: 28px; padding: 0 11px; font-size: 12.5px; border-radius: 8px; }
+  .btn.xs { height: 24px; padding: 0 9px; font-size: 11.5px; border-radius: 7px; }
+  .btn svg { width: 14px; height: 14px; flex: none; }
+  .btn:disabled { opacity: 0.45; pointer-events: none; }
+
+  .btn-primary { background: var(--tau-accent); color: var(--tau-ink-inverse); font-weight: 600; }
+  .btn-primary:hover { background: var(--tau-accent-hover); }
+  .btn-secondary { background: var(--tau-bg-surface); color: var(--tau-ink-1); border: 1px solid var(--tau-line-1); }
+  .btn-secondary:hover { background: var(--tau-bg-surface-hover); border-color: var(--tau-ink-3); }
+  .btn-soft { background: var(--tau-accent-soft); color: var(--tau-accent-text); }
+  .btn-soft:hover { filter: brightness(0.96); }
+  .btn-ghost { background: transparent; color: var(--tau-ink-2); }
+  .btn-ghost:hover { background: var(--tau-bg-hover); color: var(--tau-ink-1); }
+  .btn-danger { background: var(--tau-danger); color: var(--tau-ink-inverse); font-weight: 600; }
+  .btn-danger:hover { filter: brightness(0.92); }
+
+  .icon-btn {
+    width: 30px; height: 30px; border-radius: 8px; border: none; background: transparent;
+    color: var(--tau-ink-2); cursor: pointer; display: grid; place-items: center; flex: none;
+    transition: background 140ms var(--tau-ease-out), color 140ms;
+  }
+  .icon-btn:hover { background: var(--tau-bg-hover); color: var(--tau-ink-1); }
+  .icon-btn.on { background: var(--tau-bg-selected); color: var(--tau-accent-text); }
+  .icon-btn svg { width: 15px; height: 15px; }
+
+  .chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px;
+    background: var(--tau-bg-hover); color: var(--tau-ink-2); white-space: nowrap;
+  }
+  .chip.surface { background: var(--tau-bg-surface); border: 1px solid var(--tau-line-1); }
+  .chip.accent { background: var(--tau-accent-soft); color: var(--tau-accent-text); }
+  .chip.ok { background: var(--tau-ok-soft); color: var(--tau-ok); }
+  .chip.warn { background: var(--tau-warn-soft); color: var(--tau-warn); }
+  .chip.danger { background: var(--tau-danger-soft); color: var(--tau-danger); }
+
+  .spin { animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ===== 桌面端真实壳层 ===== */
+  .shell {
+    position: relative; z-index: 1; flex: 1; min-height: 0;
+    display: grid; grid-template-columns: 188px minmax(0, 1fr);
+  }
+  .sidebar {
+    display: flex; flex-direction: column; padding: 12px 10px 14px;
+    user-select: none; min-height: 0;
+  }
+  .traffic { display: flex; align-items: center; gap: 7px; padding: 2px 8px 14px; }
+  .traffic span { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  .traffic .r { background: #ec6a5e; }
+  .traffic .y { background: #f4bf4f; }
+  .traffic .g { background: #61c554; }
+  .ws-pill {
+    margin: 0 4px 12px; padding: 6px 9px; border-radius: 9px;
+    display: flex; align-items: center; gap: 8px; color: var(--tau-ink-1); font-size: 12.5px; font-weight: 550;
+  }
+  .ws-dot {
+    width: 20px; height: 20px; border-radius: 6px; background: var(--tau-accent-soft); color: var(--tau-accent-text);
+    display: grid; place-items: center; font-size: 11px; font-weight: 600; flex: none;
+  }
+  .nav-group { margin-bottom: 10px; }
+  .nav-label { font-size: 11px; color: var(--tau-ink-3); padding: 4px 10px; font-weight: 500; }
+  .nav-item {
+    position: relative; height: 30px; padding: 0 10px; border-radius: 8px;
+    display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--tau-ink-2);
+    cursor: default;
+  }
+  .nav-item svg { width: 15px; height: 15px; opacity: 0.85; flex: none; }
+  .nav-item.active { background: var(--tau-bg-selected); color: var(--tau-ink-1); font-weight: 550; }
+  .nav-item.active::before {
+    content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px;
+    border-radius: 0 3px 3px 0; background: var(--tau-accent);
+  }
+  .nav-item.active svg { color: var(--tau-accent-text); opacity: 1; }
+
+  .main-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0 12px 12px 0; }
+  .titlebar {
+    height: 38px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 4px;
+  }
+  .crumb { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--tau-ink-2); min-width: 0; }
+  .crumb .sep { color: var(--tau-ink-3); }
+  .crumb .cur { color: var(--tau-ink-1); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* 暖纸主面 */
+  .sheet {
+    flex: 1; min-height: 0; display: flex; flex-direction: column;
+    background: var(--tau-bg-surface);
+    border-radius: var(--tau-radius-lg);
+    box-shadow: var(--tau-shadow-card), inset 0 0 0 1px var(--tau-line-2);
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* ===== StageHeader（与 VideoNoteView 真实同构） ===== */
+  .stage-header {
+    height: 48px; flex: none; display: flex; align-items: center; gap: 10px;
+    padding: 0 16px;
+    box-shadow: inset 0 -1px 0 var(--tau-line-2);
+  }
+  .stage-icon { color: var(--tau-ink-2); display: grid; place-items: center; flex: none; }
+  .stage-icon svg { width: 16px; height: 16px; }
+  .stage-title-wrap { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 10px; }
+  .stage-title { font-size: 14px; font-weight: 600; color: var(--tau-ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stage-meta { font-size: 12px; color: var(--tau-ink-3); white-space: nowrap; }
+  .stage-actions { display: flex; align-items: center; gap: 4px; flex: none; position: relative; }
+
+  /* ===== Menu 浮层 ===== */
+  .menu-wrap { position: relative; }
+  .menu-popover {
+    position: absolute; top: calc(100% + 6px); right: 0; z-index: 60;
+    min-width: 210px; padding: 5px;
+    background: var(--tau-bg-surface);
+    border-radius: var(--tau-radius-md);
+    border: 1px solid var(--tau-line-1);
+    box-shadow: var(--tau-shadow-float);
+  }
+  .menu-item {
+    width: 100%; border: none; background: transparent; cursor: pointer;
+    height: 32px; padding: 0 9px; border-radius: 7px;
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12.5px; color: var(--tau-ink-1); text-align: left;
+    transition: background 120ms var(--tau-ease-out);
+  }
+  .menu-item:hover:not(:disabled) { background: var(--tau-bg-hover); }
+  .menu-item:disabled { opacity: 0.4; cursor: not-allowed; }
+  .menu-item svg { width: 14px; height: 14px; color: var(--tau-ink-2); flex: none; }
+  .menu-item .badge { margin-left: auto; font-size: 10.5px; color: var(--tau-accent-text); background: var(--tau-accent-soft); padding: 0 6px; border-radius: 999px; }
+  .menu-sep { height: 1px; background: var(--tau-line-1); margin: 4px 6px; }
+
+  /* ===== VideoNoteView 剧场双栏 ===== */
+  .theater {
+    flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(420px, 55%) minmax(320px, 45%);
+  }
+  .material-col {
+    display: flex; flex-direction: column; min-height: 0;
+    border-right: 1px solid var(--tau-line-2);
+    padding-bottom: 12px;
+    position: relative;
+  }
+
+  /* 播放器卡片：画面 + 下方纸色底栏（控件不遮画面） */
+  .player-wrap { flex: none; padding: 12px 12px 8px 16px; }
+  .player-card {
+    border-radius: var(--tau-radius-md);
+    overflow: hidden;
+    background: var(--tau-bg-surface);
+    box-shadow: var(--tau-shadow-card), 0 0 0 1px var(--tau-line-1);
+  }
+  .video-screen {
+    position: relative; aspect-ratio: 16 / 9; width: 100%;
+    background: linear-gradient(135deg, #2b251f 0%, #3d3328 52%, #241e18 100%);
+    overflow: hidden; display: flex; flex-direction: column; justify-content: space-between;
+    padding: 14px 16px;
+    cursor: pointer;
+  }
+  .video-slide-grid {
+    position: absolute; inset: 0; opacity: 0.14;
+    background-image: radial-gradient(rgba(255, 248, 239, 0.45) 1px, transparent 1px);
+    background-size: 18px 18px;
+  }
+  .video-slide-head {
+    position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: center;
+    font-size: 11px; color: rgba(255, 248, 239, 0.58);
+  }
+  .video-slide-center {
+    position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 18px;
+    padding: 4px 0;
+  }
+  .raft-node {
+    width: 68px; padding: 8px 6px; border-radius: 9px; text-align: center;
+    border: 1px solid rgba(255, 248, 239, 0.22); background: rgba(255, 248, 239, 0.06);
+    color: #fff8ef; font-size: 11px;
+  }
+  .raft-node.leader {
+    border-color: rgba(235, 146, 102, 0.75); background: rgba(217, 119, 87, 0.22);
+  }
+  .raft-node small { display: block; font-size: 9.5px; color: rgba(255, 248, 239, 0.65); margin-top: 2px; }
+  .raft-arrow { color: rgba(255, 248, 239, 0.45); font-size: 14px; }
+
+  /* 画面内挂载字幕预览 */
+  .video-caption-overlay {
+    position: relative; z-index: 2; align-self: center; max-width: 90%;
+    padding: 4px 11px; border-radius: 6px;
+    background: rgba(20, 16, 12, 0.78);
+    color: #fff8ef; font-size: 12.5px; line-height: 1.45; text-align: center;
+    min-height: 26px;
+  }
+  .video-caption-overlay.off { visibility: hidden; }
+
+  /* 画面下方纸色底栏 */
+  .player-bar {
+    padding: 7px 12px 9px;
+    background: var(--tau-bg-surface);
+    border-top: 1px solid var(--tau-line-2);
+  }
+  .progress-track {
+    position: relative; height: 14px; display: flex; align-items: center; cursor: pointer;
+    margin-bottom: 4px;
+  }
+  .progress-rail {
+    position: relative; width: 100%; height: 4px; border-radius: 999px;
+    background: var(--tau-bg-track); overflow: visible;
+  }
+  .progress-fill {
+    position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px;
+    background: var(--tau-accent);
+  }
+  .progress-chapter-gap {
+    position: absolute; top: -1px; bottom: -1px; width: 2px; background: var(--tau-bg-surface); z-index: 2;
+  }
+  .progress-marker {
+    position: absolute; top: 6px; width: 5px; height: 5px; border-radius: 50%;
+    background: var(--tau-accent-text); transform: translateX(-50%); opacity: 0.8;
+  }
+  .player-controls {
+    display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--tau-ink-2);
+  }
+  .player-controls .time { font-family: var(--tau-font-mono); font-variant-numeric: tabular-nums; font-size: 11px; color: var(--tau-ink-2); }
+  .player-controls .chap-now {
+    margin-left: 4px; color: var(--tau-ink-3); font-size: 11px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px;
+  }
+  .player-controls .sp { flex: 1; }
+  .ctl-btn {
+    border: none; background: transparent; cursor: pointer; height: 24px; padding: 0 6px; border-radius: 6px;
+    display: inline-flex; align-items: center; gap: 4px; color: var(--tau-ink-2); font-size: 11.5px;
+    transition: background 120ms, color 120ms;
+  }
+  .ctl-btn:hover { background: var(--tau-bg-hover); color: var(--tau-ink-1); }
+  .ctl-btn.on { background: var(--tau-accent-soft); color: var(--tau-accent-text); font-weight: 550; }
+  .ctl-btn svg { width: 14px; height: 14px; }
+
+  /* 转录栏头 */
+  .transcript-head {
+    height: 36px; flex: none; display: flex; align-items: center; gap: 6px;
+    padding: 0 18px 0 20px; font-size: 12px; color: var(--tau-ink-3);
+  }
+  .transcript-head .label { font-size: 13px; font-weight: 600; color: var(--tau-ink-1); }
+  .transcript-head .sp { flex: 1; }
+  .text-action {
+    border: none; background: transparent; cursor: pointer; padding: 2px 7px; border-radius: 6px;
+    font-size: 12px; color: var(--tau-accent-text); font-weight: 500;
+    transition: background 120ms;
+  }
+  .text-action:hover { background: var(--tau-accent-soft); }
+  .text-action.muted { color: var(--tau-ink-2); font-weight: 400; }
+  .text-action.muted:hover { background: var(--tau-bg-hover); color: var(--tau-ink-1); }
+
+  /* 导入结果轻反馈条（方案 A / C 事后校准与撤销） */
+  .post-import-bar {
+    margin: 0 16px 6px; padding: 7px 10px; border-radius: 9px;
+    background: var(--tau-bg-page);
+    border: 1px solid var(--tau-line-1);
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    font-size: 12px; color: var(--tau-ink-2);
+  }
+  .post-import-bar.warn {
+    background: var(--tau-warn-soft);
+    border-color: transparent;
+    color: var(--tau-ink-1);
+  }
+  .post-import-bar .info { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+  .post-import-bar .fname { font-weight: 550; color: var(--tau-ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+  .post-import-bar .actions { display: flex; align-items: center; gap: 4px; flex: none; }
+
+  /* 转录主体区（支持拖放落区） */
+  .transcript-body {
+    flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden;
+  }
+  .transcript-scroll {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 2px 12px 24px;
+    mask-image: linear-gradient(to bottom, transparent 0, black 12px, black calc(100% - 20px), transparent 100%);
+  }
+  .transcript-scroll::-webkit-scrollbar { width: 6px; }
+  .transcript-scroll::-webkit-scrollbar-thumb { background: var(--tau-line-1); border-radius: 999px; }
+
+  .chapter-sticky {
+    position: sticky; top: 0; z-index: 2;
+    background: var(--tau-bg-surface);
+    display: flex; align-items: baseline; gap: 8px;
+    padding: 10px 10px 5px; font-size: 12px; font-weight: 600; color: var(--tau-ink-1);
+  }
+  .chapter-sticky .ts { font-family: var(--tau-font-mono); font-weight: 400; color: var(--tau-ink-3); font-size: 11.5px; }
+
+  .seg-row {
+    display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 10px;
+    padding: 6px 10px; border-radius: 8px; cursor: pointer;
+    transition: background 120ms var(--tau-ease-out);
+  }
+  .seg-row:hover { background: var(--tau-bg-hover); }
+  .seg-row.current { background: var(--tau-bg-selected); }
+  .seg-ts { font-family: var(--tau-font-mono); font-size: 11.5px; color: var(--tau-ink-3); padding-top: 2px; font-variant-numeric: tabular-nums; }
+  .seg-row.current .seg-ts { color: var(--tau-accent-text); }
+  .seg-text { font-size: 13px; line-height: 1.62; color: var(--tau-ink-2); word-break: break-word; }
+  .seg-row.current .seg-text { color: var(--tau-ink-1); }
+  .seg-text .quoted { background: var(--tau-accent-soft); border-radius: 3px; padding: 0 2px; }
+  .seg-text .sub-line { display: block; font-size: 12px; color: var(--tau-ink-3); margin-top: 1px; }
+
+  /* 划选浮动工具条 */
+  .sel-toolbar {
+    position: absolute; z-index: 15; right: 18px; top: 10px;
+    height: 34px; padding: 0 6px; border-radius: 10px;
+    background: var(--tau-bg-surface);
+    border: 1px solid var(--tau-line-1);
+    box-shadow: var(--tau-shadow-float);
+    display: flex; align-items: center; gap: 2px;
+  }
+  .sel-toolbar button {
+    border: none; background: transparent; cursor: pointer; height: 26px; padding: 0 8px; border-radius: 7px;
+    font-size: 12px; color: var(--tau-ink-2); display: inline-flex; align-items: center; gap: 5px;
+  }
+  .sel-toolbar button:hover { background: var(--tau-bg-hover); color: var(--tau-ink-1); }
+  .sel-toolbar button.accent { color: var(--tau-accent-text); font-weight: 550; }
+  .sel-toolbar button.accent:hover { background: var(--tau-accent-soft); }
+
+  /* 空态（干净暖纸，不堆大虚线框） */
+  .empty-state {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 20px 28px 30px; text-align: center; gap: 11px;
+  }
+  .empty-icon { color: var(--tau-ink-3); }
+  .empty-icon svg { width: 24px; height: 24px; }
+  .empty-desc { font-size: 12.5px; color: var(--tau-ink-2); line-height: 1.65; max-width: 340px; }
+  .empty-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  .empty-hint { font-size: 11.5px; color: var(--tau-ink-3); }
+
+  /* 方案 C：同目录发现建议行 */
+  .sibling-banner {
+    width: 100%; max-width: 400px; text-align: left;
+    padding: 10px 12px; border-radius: 11px;
+    background: var(--tau-bg-page);
+    border: 1px solid var(--tau-line-1);
+    display: flex; flex-direction: column; gap: 8px;
+    margin-bottom: 4px;
+  }
+  .sibling-top { display: flex; align-items: center; gap: 8px; }
+  .sibling-ico {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: var(--tau-accent-soft); color: var(--tau-accent-text);
+    display: grid; place-items: center; flex: none;
+  }
+  .sibling-ico svg { width: 15px; height: 15px; }
+  .sibling-meta { min-width: 0; flex: 1; }
+  .sibling-title { font-size: 12px; color: var(--tau-ink-2); }
+  .sibling-file { font-size: 12.5px; font-weight: 600; color: var(--tau-ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sibling-foot { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+  .sibling-alt { font-size: 11.5px; color: var(--tau-ink-3); }
+  .sibling-alt button {
+    border: none; background: transparent; color: var(--tau-ink-2); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; font-size: 11.5px;
+  }
+  .sibling-alt button:hover { color: var(--tau-ink-1); }
+
+  /* 转录进行中态（缓慢推进 + 允许改用字幕） */
+  .transcribing-box {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 20px 28px 32px; text-align: center; gap: 10px;
+  }
+  .progress-mini {
+    width: 240px; height: 5px; border-radius: 999px; background: var(--tau-bg-track); overflow: hidden;
+  }
+  .progress-mini > span {
+    display: block; height: 100%; border-radius: 999px; background: var(--tau-accent);
+    transition: width 300ms var(--tau-ease-out);
+  }
+  .slow-switch {
+    margin-top: 6px; padding: 8px 12px; border-radius: 10px;
+    background: var(--tau-bg-page); border: 1px solid var(--tau-line-1);
+    display: inline-flex; align-items: center; gap: 10px; font-size: 12px; color: var(--tau-ink-2);
+  }
+
+  /* 拖拽文件经过时的落区叠层（常态隐藏，拖入时浮现） */
+  .drop-overlay {
+    position: absolute; inset: 8px 14px 8px 14px; z-index: 25;
+    border-radius: var(--tau-radius-md);
+    border: 1.5px dashed var(--tau-accent);
+    background: var(--tau-bg-surface);
+    box-shadow: var(--tau-shadow-card);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+    text-align: center; padding: 20px;
+  }
+  .drop-overlay .drop-ico {
+    width: 40px; height: 40px; border-radius: 12px;
+    background: var(--tau-accent-soft); color: var(--tau-accent-text);
+    display: grid; place-items: center;
+  }
+  .drop-overlay .drop-ico svg { width: 20px; height: 20px; }
+  .drop-overlay strong { font-size: 13.5px; color: var(--tau-ink-1); }
+  .drop-overlay p { font-size: 12px; color: var(--tau-ink-2); max-width: 280px; }
+
+  /* ===== 右栏：笔记 NotesStage ===== */
+  .notes-col { display: flex; flex-direction: column; min-height: 0; }
+  .notes-head {
+    height: 44px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 16px;
+    border-bottom: 1px solid var(--tau-line-2);
+  }
+  .note-pill {
+    height: 26px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 550;
+    background: var(--tau-bg-selected); color: var(--tau-accent-text);
+    display: inline-flex; align-items: center;
+  }
+  .notes-head .sp { flex: 1; }
+  .notes-editor {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 20px 26px 32px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .note-title { font-size: 17px; font-weight: 650; color: var(--tau-ink-1); }
+  .note-p { font-size: 13.5px; line-height: 1.75; color: var(--tau-ink-2); }
+  .ts-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 0 6px; height: 20px; border-radius: 6px;
+    background: var(--tau-accent-soft); color: var(--tau-accent-text);
+    font-family: var(--tau-font-mono); font-size: 11px; vertical-align: 1px; cursor: pointer;
+    margin-right: 4px;
+  }
+  .quote-block {
+    padding: 10px 12px; border-radius: 9px;
+    background: var(--tau-bg-page);
+    border-left: 3px solid var(--tau-accent);
+    font-size: 13px; color: var(--tau-ink-1);
+  }
+  .quote-block .q-meta {
+    display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 11px; color: var(--tau-ink-3);
+  }
+
+  /* ===== 白板视频抽屉视角（VideoNotePanel） ===== */
+  .whiteboard-stage {
+    flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 410px;
+    background: var(--tau-bg-page);
+    position: relative;
+  }
+  .wb-canvas {
+    position: relative; overflow: hidden; padding: 28px;
+    background-image: radial-gradient(var(--tau-line-1) 1.2px, transparent 1.2px);
+    background-size: 20px 20px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .wb-video-card {
+    width: 440px; border-radius: var(--tau-radius-md); overflow: hidden;
+    background: var(--tau-bg-surface);
+    box-shadow: var(--tau-shadow-card), 0 0 0 2px var(--tau-accent);
+  }
+  .wb-card-bar {
+    padding: 8px 12px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; color: var(--tau-ink-2);
+  }
+  .wb-drawer {
+    background: var(--tau-bg-surface);
+    border-left: 1px solid var(--tau-line-1);
+    box-shadow: var(--tau-shadow-lift);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .wb-drawer-top {
+    height: 46px; flex: none; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px; border-bottom: 1px solid var(--tau-line-2); gap: 6px;
+  }
+  .wb-drawer-tabs {
+    height: 44px; flex: none; display: flex; align-items: center; padding: 0 12px;
+    border-bottom: 1px solid var(--tau-line-2);
+  }
+
+  /* ===== 应用内 Dialog（不使用 Electron 原生 dialog） ===== */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 120;
+    background: var(--tau-overlay);
+    display: grid; place-items: center; padding: 20px;
+  }
+  .dialog {
+    width: 100%; max-width: 460px; max-height: calc(100vh - 48px);
+    background: var(--tau-bg-surface);
+    border-radius: var(--tau-radius-lg);
+    border: 1px solid var(--tau-line-1);
+    box-shadow: var(--tau-shadow-float);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .dialog.lg { max-width: 560px; }
+  .dialog-head {
+    padding: 16px 18px 12px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  }
+  .dialog-title { font-size: 15px; font-weight: 650; color: var(--tau-ink-1); }
+  .dialog-sub { font-size: 12px; color: var(--tau-ink-3); margin-top: 2px; }
+  .dialog-body {
+    padding: 0 18px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+    font-size: 13px; color: var(--tau-ink-2);
+  }
+  .dialog-foot {
+    padding: 12px 18px; border-top: 1px solid var(--tau-line-2);
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  }
+  .dialog-foot .left-opt { margin-right: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tau-ink-2); cursor: pointer; }
+
+  /* 弹窗内组件：文件卡、预览列表、调整项 */
+  .file-summary {
+    padding: 10px 12px; border-radius: 10px;
+    background: var(--tau-bg-page); border: 1px solid var(--tau-line-1);
+    display: flex; align-items: center; gap: 10px;
+  }
+  .file-summary .f-ico {
+    width: 34px; height: 34px; border-radius: 9px;
+    background: var(--tau-accent-soft); color: var(--tau-accent-text);
+    display: grid; place-items: center; flex: none;
+  }
+  .file-summary .f-meta { min-width: 0; flex: 1; }
+  .file-summary .f-name { font-size: 13px; font-weight: 600; color: var(--tau-ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-summary .f-stats { font-size: 11.5px; color: var(--tau-ink-2); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+
+  .alert-box {
+    padding: 9px 11px; border-radius: 9px; font-size: 12px; line-height: 1.55;
+    display: flex; align-items: flex-start; gap: 8px;
+  }
+  .alert-box.warn { background: var(--tau-warn-soft); color: var(--tau-ink-1); }
+  .alert-box.danger { background: var(--tau-danger-soft); color: var(--tau-danger); }
+  .alert-box.info { background: var(--tau-info-soft); color: var(--tau-ink-1); }
+  .alert-box svg { width: 15px; height: 15px; flex: none; margin-top: 2px; }
+
+  .preview-box {
+    border-radius: 10px; border: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-surface); overflow: hidden;
+  }
+  .preview-head {
+    padding: 6px 11px; background: var(--tau-bg-page);
+    border-bottom: 1px solid var(--tau-line-2);
+    font-size: 11.5px; color: var(--tau-ink-3);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .preview-list { padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; max-height: 175px; overflow-y: auto; }
+  .preview-row {
+    display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px;
+    padding: 4px 6px; border-radius: 6px; font-size: 12px;
+  }
+  .preview-row .ts { font-family: var(--tau-font-mono); color: var(--tau-ink-3); font-size: 11px; padding-top: 1px; }
+  .preview-row .txt { color: var(--tau-ink-1); }
+
+  .adjust-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+    padding: 10px 12px; border-radius: 10px;
+    border: 1px solid var(--tau-line-1); background: var(--tau-bg-page);
+  }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field.full { grid-column: 1 / -1; }
+  .field label { font-size: 11.5px; color: var(--tau-ink-2); font-weight: 500; }
+  .field select, .field input[type="number"] {
+    height: 30px; padding: 0 9px; border-radius: 8px;
+    border: 1px solid var(--tau-line-1); background: var(--tau-bg-surface);
+    font-size: 12.5px; color: var(--tau-ink-1);
+  }
+  .offset-row { display: flex; align-items: center; gap: 6px; }
+  .offset-row input { width: 76px; text-align: center; font-family: var(--tau-font-mono); }
+
+  /* 模拟文件选择器弹窗（演示用，也支持真文件选择） */
+  .sample-list { display: flex; flex-direction: column; gap: 6px; }
+  .sample-item {
+    width: 100%; text-align: left; padding: 9px 11px; border-radius: 10px;
+    border: 1px solid var(--tau-line-1); background: var(--tau-bg-surface); cursor: pointer;
+    display: flex; align-items: center; gap: 10px;
+    transition: background 120ms, border-color 120ms;
+  }
+  .sample-item:hover { background: var(--tau-bg-surface-hover); border-color: var(--tau-ink-3); }
+  .sample-item .ext {
+    width: 38px; height: 26px; border-radius: 6px; flex: none;
+    background: var(--tau-bg-page); border: 1px solid var(--tau-line-1);
+    display: grid; place-items: center; font-family: var(--tau-font-mono); font-size: 10.5px; font-weight: 600; color: var(--tau-ink-2);
+  }
+  .sample-item .s-info { min-width: 0; flex: 1; }
+  .sample-item .s-name { font-size: 12.5px; font-weight: 600; color: var(--tau-ink-1); }
+  .sample-item .s-desc { font-size: 11.5px; color: var(--tau-ink-3); }
+
+  /* 右侧设计说明抽屉 */
+  .spec-drawer {
+    position: fixed; top: 45px; right: 0; bottom: 0; width: 420px; z-index: 100;
+    background: var(--tau-bg-surface);
+    border-left: 1px solid var(--tau-line-1);
+    box-shadow: var(--tau-shadow-float);
+    display: flex; flex-direction: column;
+  }
+  .spec-head {
+    padding: 14px 16px; border-bottom: 1px solid var(--tau-line-2);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .spec-body { flex: 1; overflow-y: auto; padding: 14px 16px 28px; display: flex; flex-direction: column; gap: 14px; font-size: 12.5px; color: var(--tau-ink-2); }
+  .spec-sec h4 { font-size: 13px; color: var(--tau-ink-1); margin-bottom: 6px; font-weight: 650; }
+  .spec-sec p, .spec-sec li { line-height: 1.65; }
+  .spec-sec ul { padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
+  .spec-table { width: 100%; border-collapse: collapse; font-size: 11.5px; margin-top: 6px; }
+  .spec-table th, .spec-table td {
+    text-align: left; padding: 6px 7px; border-bottom: 1px solid var(--tau-line-2); vertical-align: top;
+  }
+  .spec-table th { color: var(--tau-ink-3); font-weight: 550; }
+  .spec-table td { color: var(--tau-ink-2); }
+  .spec-table td:first-child { color: var(--tau-ink-1); font-weight: 550; white-space: nowrap; }
+
+  /* Toast */
+  .toast-host {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 150;
+    display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+  }
+  .toast {
+    pointer-events: auto;
+    padding: 8px 14px; border-radius: 10px;
+    background: var(--tau-bg-surface); color: var(--tau-ink-1);
+    border: 1px solid var(--tau-line-1);
+    box-shadow: var(--tau-shadow-float);
+    display: flex; align-items: center; gap: 8px; font-size: 12.5px;
+  }
+  .toast .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tau-ok); flex: none; }
+  .toast.warn .dot { background: var(--tau-warn); }
+  .toast.danger .dot { background: var(--tau-danger); }
+</style>
+</head>
+<body>
+<div class="aurora" aria-hidden="true"></div>
+
+<!-- 隐藏真文件选择器：支持直接导入用户电脑里的真实 .srt / .vtt / .ass / .lrc -->
+<input id="real-file-input" type="file" accept=".srt,.vtt,.ass,.ssa,.lrc,.txt" class="hidden" />
+
+<!-- 顶部评审控制条 -->
+<header class="review-bar">
+  <div class="review-title">
+    <span>视频导入字幕</span>
+    <span class="review-tag">交互设计稿</span>
+  </div>
+
+  <div class="seg" role="group" aria-label="方案切换">
+    <button id="btn-plan-a" aria-pressed="true" onclick="setPlan('A')">方案 A · 直落即用 <span class="rec">推荐</span></button>
+    <button id="btn-plan-b" aria-pressed="false" onclick="setPlan('B')">方案 B · 预检弹窗</button>
+    <button id="btn-plan-c" aria-pressed="false" onclick="setPlan('C')">方案 C · 同目录发现+智能分流</button>
+  </div>
+
+  <span class="review-label">界面</span>
+  <div class="seg" role="group" aria-label="界面视角">
+    <button id="btn-view-project" aria-pressed="true" onclick="setSurface('project')">项目视频页</button>
+    <button id="btn-view-whiteboard" aria-pressed="false" onclick="setSurface('whiteboard')">白板抽屉</button>
+  </div>
+
+  <span class="review-label">状态预设</span>
+  <select id="scenario-select" class="review-select" onchange="applyScenario(this.value)">
+    <option value="empty">空态（未转录）</option>
+    <option value="transcribing">转录进行中（速度很慢）</option>
+    <option value="existing">已有转录（替换场景）</option>
+    <option value="dragging">拖拽字幕文件经过转录区</option>
+  </select>
+
+  <div class="review-spacer"></div>
+
+  <div class="review-actions">
+    <button class="pill-btn" onclick="openPickerModal()" title="选择内置异常/正常测试样例，或上传本机真实字幕文件">测试导入样例 / 真实文件</button>
+    <button class="pill-btn" id="btn-mode" onclick="toggleMode()">深色模式</button>
+    <button class="pill-btn" id="btn-spec" onclick="toggleSpec()">设计说明与对比</button>
+  </div>
+</header>
+
+<!-- 主舞台 -->
+<div id="app-root" class="shell"></div>
+
+<!-- 弹窗宿主 -->
+<div id="modal-root"></div>
+
+<!-- 设计说明抽屉 -->
+<aside id="spec-drawer" class="spec-drawer hidden" aria-label="设计说明与方案对比"></aside>
+
+<!-- Toast 宿主 -->
+<div id="toast-host" class="toast-host"></div>
+
+<script>
+// ==================== 图标库（与 Lucide 1.75px 同构） ====================
+const ICO = {
+  home: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>`,
+  inbox: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>`,
+  folder: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`,
+  board: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect width="18" height="14" x="3" y="4" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></svg>`,
+  video: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>`,
+  chat: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>`,
+  more: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>`,
+  captions: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect width="18" height="14" x="3" y="5" rx="2"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/></svg>`,
+  upload: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>`,
+  fileSub: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h3M13 13h3M8 17h5"/></svg>`,
+  refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>`,
+  sliders: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>`,
+  listTree: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 12h-8"/><path d="M21 6H8"/><path d="M21 18h-8"/><path d="M3 6v4c0 1.1.9 2 2 2h3"/><path d="M3 10v6c0 1.1.9 2 2 2h3"/></svg>`,
+  book: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>`,
+  play: `<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg>`,
+  pause: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`,
+  clock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
+  camera: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>`,
+  quote: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4M2 10h4M2 14h4M2 18h4"/><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/></svg>`,
+  sparkle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>`,
+  warn: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>`,
+  spinner: `<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>`,
+  volume: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`,
+  pencil: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>`,
+  undo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
+};
+
+// ==================== 内置演示字幕数据 ====================
+const VIDEO_DURATION_MS = 2720_000; // 45:20
+
+const EXISTING_ASR_SEGMENTS = [
+  { start: 0, end: 8200, text: "大家好今天我们来讲第三讲，主要围绕拉夫特共识算法的设计动机来展开。" },
+  { start: 8400, end: 18500, text: "之前很多同学反馈帕克索斯非常难懂，实际上它在工程落地时也会遇到很多边界问题。" },
+  { start: 18700, end: 29400, text: "所以迪亚哥和约翰在二零一四年提出了以可理解性为第一目标的共识算法。" },
+  { start: 29800, end: 41200, text: "它把整个共识问题拆成三个相对独立的子问题：领导者选举、日志复制以及安全性。" },
+];
+
+const SAMPLE_FILES = {
+  "zh-srt": {
+    id: "zh-srt",
+    name: "lecture-03-raft.zh.srt",
+    format: "SRT",
+    encoding: "UTF-8",
+    size: "18.4 KB",
+    desc: "标准 UTF-8 中文字幕（正常流程 · 10 段演示）",
+    anomalies: [],
+    segments: [
+      { start: 0, end: 7800, text: "大家好，欢迎回到分布式系统第三讲。今天我们来拆解 Raft 共识算法。" },
+      { start: 8100, end: 17900, text: "在学习 Paxos 时大家普遍觉得难以建立直觉，而且论文描述与工程实现之间隔着一层鸿沟。" },
+      { start: 18300, end: 28900, text: "Raft 的核心设计目标只有一个：可理解性（Understandability）。" },
+      { start: 29400, end: 42000, text: "它通过「问题分解」把共识拆成三个正交模块：Leader 选举、日志复制、以及安全性约束。" },
+      { start: 42600, end: 55400, text: "先看状态机：任意时刻，集群中的每个节点只处于 Follower、Candidate、Leader 三种角色之一。" },
+      { start: 56000, end: 71200, text: "正常情况下所有写入请求都只经由 Leader 处理，由 Leader 将日志条目并发复制到多数派节点。" },
+      { start: 72000, end: 86500, text: "Raft 用单调递增的任期号（Term）充当逻辑时钟，帮助节点快速识别过期消息与过期的旧主。" },
+      { start: 87100, end: 103400, text: "如果 Follower 在选举超时窗口内没有收到心跳，它就会递增 Term、转为 Candidate 发起投票。" },
+      { start: 104000, end: 119200, text: "这里最巧妙的设计是「随机化选举超时」：把各节点超时分散在 150ms 到 300ms 之间，避免选票瓜分。" },
+      { start: 120000, end: 136500, text: "下一节我们结合日志匹配特性，看看出现网络分区后旧 Leader 恢复时如何安全回滚未提交日志。" },
+    ],
+    chapters: [
+      { start: 0, title: "为什么提出 Raft：可理解性优先" },
+      { start: 42600, title: "节点角色与任期号（Term）" },
+      { start: 87100, title: "随机化超时与 Leader 选举" },
+    ],
+  },
+  "bilingual-vtt": {
+    id: "bilingual-vtt",
+    name: "MIT-6.824-lec06.bilingual.vtt",
+    format: "WebVTT",
+    encoding: "UTF-8",
+    size: "31.2 KB",
+    desc: "中英双语 WebVTT（可测试双语行筛选：保留双语 / 仅中文 / 仅英文）",
+    bilingual: true,
+    anomalies: [],
+    segments: [
+      { start: 0, end: 8000, text: "今天我们来看 Raft 如何在存在网络分区时保持线性一致性。\nToday we look at how Raft preserves linearizability under network partitions." },
+      { start: 8400, end: 19200, text: "关键不变量叫做「选举限制」：候选人的日志必须至少和多数派一样新。\nThe key invariant is the Election Restriction: a candidate's log must be at least as up-to-date as any majority." },
+      { start: 19600, end: 31500, text: "怎样比较两份日志谁更新？先比最后一条日志的任期号，任期相同再比日志长度。\nHow do we compare two logs? Compare the last entry's term first, then compare log length." },
+      { start: 32000, end: 45800, text: "注意 Figure 8 的经典陷阱：Leader 绝不能仅凭副本数直接提交旧任期的日志。\nWatch out for the classic Figure 8 trap: a leader must never commit entries from a previous term by counting replicas alone." },
+      { start: 46300, end: 61000, text: "它必须等待当前任期产生至少一条新日志并被多数派复制，从而间接提交之前所有条目。\nIt must commit an entry from its current term first, which indirectly commits all preceding entries." },
+      { start: 61600, end: 76000, text: "这也是为什么很多同学在 Lab 2C 压测里会偶发回滚已确认数据的根本原因。\nThat is the root cause behind intermittent rollbacks in Lab 2C stress tests." },
+    ],
+    chapters: [
+      { start: 0, title: "选举限制与日志新旧判定" },
+      { start: 32000, title: "Figure 8 陷阱与当前任期提交规则" },
+    ],
+  },
+  "gbk-garbled": {
+    id: "gbk-garbled",
+    name: "第三讲_共识算法_旧版字幕.srt",
+    format: "SRT",
+    encoding: "UTF-8",
+    detectedIssue: "garbled",
+    size: "14.9 KB",
+    desc: "模拟 GBK 编码误按 UTF-8 读取出现乱码（可切换编码至 GB18030 修复）",
+    anomalies: ["garbled"],
+    garbledSegments: [
+      { start: 0, end: 7800, text: "\uFFFD\uFFFD\uFFFDҺã\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD共识\uFFFD\uFFFD㷨\uFFFDĹ\uFFFD\uFFFD\uFFFDʵ\uFFFD\uFFFD" },
+      { start: 8100, end: 17900, text: "\uFFFD\uFFFD\uFFFD\uFFFD Paxos \uFFFDڹ\uFFFD\uFFFD\uFFFD\uFFFDк\uFFFD\uFFFDѵ\uFFFD\uFFFDԣ\uFFFD Raft \uFFFD\uFFFD״̬\uFFFD\uFFFDֽ\uFFFDΪ\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFDģ\uFFFD顣" },
+      { start: 18300, end: 28900, text: "ÿ\uFFFD\uFFFD\uFFFDڵ\uFFFD\uFFFD\uFFFD Follower\uFFFD\uFFFD Candidate\uFFFD\uFFFD Leader ֮\uFFFD\uFFFD\uFFFDл\uFFFD\uFFFD\uFFFD" },
+      { start: 29400, end: 42000, text: "\uFFFD\uFFFD\uFFFD\uFFFDʱû\uFFFD\uFFFD\uFFFDյ\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFDڵ\uFFFDͻ\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFDµ\uFFFDһ\uFFFD\uFFFDѡ\uFFFD١\uFFFD" },
+      { start: 42600, end: 55400, text: "ͨ\uFFFD\uFFFD\uFFFD\uFFFD\uFFFDʱ\uFFFD\uFFFD\uFFFDڣ\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFDѡƱ\uFFFD\uFFFD\uFFFDֵĸ\uFFFD\uFFFDʡ\uFFFD" },
+    ],
+    segments: [
+      { start: 0, end: 7800, text: "大家好，今天我们来讲分布式共识算法的工程实现。" },
+      { start: 8100, end: 17900, text: "因为 Paxos 在工程中很难调试，Raft 把状态机分解为三个清晰模块。" },
+      { start: 18300, end: 28900, text: "每个节点在 Follower、Candidate、Leader 之间切换。" },
+      { start: 29400, end: 42000, text: "若超时没有收到心跳，节点就会发起新的一轮选举。" },
+      { start: 42600, end: 55400, text: "通过随机超时窗口，极大降低选票瓜分的概率。" },
+    ],
+    chapters: [
+      { start: 0, title: "Raft 的工程拆解与选举机制" },
+    ],
+  },
+  "offset-ass": {
+    id: "offset-ass",
+    name: "raft-talk-subtitled.ass",
+    format: "ASS",
+    encoding: "UTF-8",
+    size: "42.7 KB",
+    desc: "ASS 特效字幕（自动剥离 {\\an8} 标签 + 含超长尾句 & 2.5s 时间轴偏差）",
+    anomalies: ["duration"],
+    segments: [
+      { start: 2500, end: 10500, text: "（自动清理了 ASS 位置与样式标签）欢迎来到本节实战复盘。" },
+      { start: 11000, end: 21800, text: "我们录屏剪掉了 2.5 秒片头，所以这版字幕整体偏晚了 2.5 秒。" },
+      { start: 22400, end: 35000, text: "在时间轴偏移里输入 -2.5 秒，就能与当前视频画面精准对齐。" },
+      { start: 35600, end: 49200, text: "另外这份文件末尾包含一条 48:10 的彩蛋字幕，略超出当前 45:20 视频时长。" },
+      { start: 2890000, end: 2896000, text: "【片尾参考资料】完整论文与 TLA+ 规约见课程主页。" },
+    ],
+    chapters: [
+      { start: 2500, title: "实战复盘与时间轴校准演示" },
+    ],
+  },
+  "broken": {
+    id: "broken",
+    name: "lecture-03-notes.txt",
+    format: "未知",
+    encoding: "UTF-8",
+    size: "3.1 KB",
+    desc: "损坏 / 非字幕文件（测试解析失败提示，确保不覆盖已有数据）",
+    error: "未能从文件中识别到有效字幕时间轴。支持标准 SRT、WebVTT、ASS/SSA 与 LRC 格式。",
+  },
+};
+
+const SIBLING_CANDIDATES = [
+  { key: "zh-srt", name: "lecture-03-raft.zh.srt", meta: "同目录 · SRT · 10 段 · UTF-8" },
+  { key: "bilingual-vtt", name: "MIT-6.824-lec06.bilingual.vtt", meta: "同目录 · WebVTT · 中英双语" },
+];
+
+// ==================== 真实字幕解析器（支持用户拖入本地真实文件） ====================
+function parseTimeToMs(raw) {
+  const clean = raw.trim().replace(",", ".");
+  const parts = clean.split(":");
+  if (parts.length === 3) {
+    const h = Number(parts[0]) || 0;
+    const m = Number(parts[1]) || 0;
+    const s = Number(parts[2]) || 0;
+    return Math.round((h * 3600 + m * 60 + s) * 1000);
+  }
+  if (parts.length === 2) {
+    const m = Number(parts[0]) || 0;
+    const s = Number(parts[1]) || 0;
+    return Math.round((m * 60 + s) * 1000);
+  }
+  return NaN;
+}
+
+function parseRealSubtitleFile(fileName, text) {
+  const ext = (fileName.split(".").pop() || "").toLowerCase();
+  const content = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const segments = [];
+
+  if (ext === "ass" || ext === "ssa" || /^\[Script Info\]/m.test(content)) {
+    const lines = content.split("\n");
+    for (const line of lines) {
+      if (!line.startsWith("Dialogue:")) continue;
+      const body = line.slice("Dialogue:".length).trim();
+      const cols = body.split(",");
+      if (cols.length < 10) continue;
+      const start = parseTimeToMs(cols[1]);
+      const end = parseTimeToMs(cols[2]);
+      const rawText = cols.slice(9).join(",").replace(/\{[^}]*\}/g, "").replace(/\\N|\\n/g, "\n").trim();
+      if (Number.isFinite(start) && rawText) {
+        segments.push({ start, end: Number.isFinite(end) && end > start ? end : start + 2500, text: rawText });
+      }
+    }
+    return { format: "ASS", segments };
+  }
+
+  if (ext === "lrc" || /^\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/m.test(content)) {
+    const rows = [];
+    for (const line of content.split("\n")) {
+      const m = line.match(/^\[(\d{1,2}:\d{2}(?:\.\d{1,3})?)\](.*)$/);
+      if (!m) continue;
+      const start = parseTimeToMs(m[1]);
+      const txt = m[2].trim();
+      if (Number.isFinite(start) && txt) rows.push({ start, text: txt });
+    }
+    for (let i = 0; i < rows.length; i++) {
+      const end = i + 1 < rows.length ? rows[i + 1].start : rows[i].start + 3500;
+      segments.push({ start: rows[i].start, end, text: rows[i].text });
+    }
+    return { format: "LRC", segments };
+  }
+
+  // SRT / WebVTT
+  const blocks = content.split(/\n{2,}/);
+  const timeRe = /(\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*-->\s*(\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3}/;
+  for (const block of blocks) {
+    const lines = block.split("\n").map(l => l.trim()).filter(Boolean);
+    const idx = lines.findIndex(l => timeRe.test(l));
+    if (idx === -1) continue;
+    const match = lines[idx].match(/((?:\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3})/);
+    if (!match) continue;
+    const start = parseTimeToMs(match[1]);
+    const end = parseTimeToMs(match[2]);
+    const txt = lines.slice(idx + 1).join("\n").replace(/<[^>]+>/g, "").trim();
+    if (Number.isFinite(start) && txt) {
+      segments.push({ start, end: Number.isFinite(end) && end > start ? end : start + 2000, text: txt });
+    }
+  }
+  const format = ext === "vtt" || content.startsWith("WEBVTT") ? "WebVTT" : "SRT";
+  return { format, segments };
+}
+
+// ==================== 全局状态 ====================
+const state = {
+  plan: "A", // A | B | C
+  surface: "project", // project | whiteboard
+  mode: "light", // light | dark
+  specOpen: false,
+
+  // 视频与转录状态
+  status: "empty", // empty | transcribing | ready
+  transcribePercent: 14,
+  transcribeTimer: null,
+  isDragging: false,
+
+  segments: [],
+  chapters: [],
+  chaptersGenerating: false,
+  importedMeta: null, // { name, format, encoding, offsetSec, bilingualMode, rawFile, hasAnomaly }
+  prevSnapshot: null, // 用于方案 A/C「撤销」
+  showPostBar: false,
+
+  // 播放器状态
+  currentTimeMs: 8500,
+  playing: false,
+  playTimer: null,
+  subtitleMounted: true,
+
+  // 交互状态
+  menuOpen: false,
+  wbTab: "transcript", // transcript | chat | note
+  siblingIndex: 0,
+  siblingDismissed: false,
+  selectedSegIdx: null, // 用于演示划选工具条
+  quotedIndexes: new Set([1]),
+  notes: [
+    { kind: "text", time: 8100, text: "核心痛点：Paxos 论文和真实多副本状态机之间缺少工程蓝图。" },
+  ],
+
+  // 弹窗状态
+  modal: null,
+  // modal kinds:
+  // - { kind: 'picker' }
+  // - { kind: 'preview', file, encoding, offsetSec, bilingualMode, autoMount, isReplace, isInterrupt, reason }
+  // - { kind: 'confirm-replace', file, isInterrupt }
+  // - { kind: 'calibrate', encoding, offsetSec, bilingualMode }
+  // - { kind: 'error', fileName, message }
+};
+
+// ==================== 工具函数 ====================
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function fmtTime(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const pad = n => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function showToast(text, tone = "ok") {
+  const host = document.getElementById("toast-host");
+  const el = document.createElement("div");
+  el.className = `toast ${tone}`;
+  el.innerHTML = `<span class="dot"></span><span>${esc(text)}</span>`;
+  host.appendChild(el);
+  setTimeout(() => el.remove(), 3000);
+}
+
+function transformSegments(file, opts) {
+  const { encoding = "UTF-8", offsetSec = 0, bilingualMode = "both" } = opts;
+  const base =
+    file.detectedIssue === "garbled" && encoding === "UTF-8"
+      ? file.garbledSegments
+      : file.segments;
+  const offsetMs = Math.round((Number(offsetSec) || 0) * 1000);
+  return base.map(seg => {
+    let text = seg.text;
+    const lines = text.split("\n").filter(Boolean);
+    if (lines.length >= 2) {
+      if (bilingualMode === "first") text = lines[0];
+      else if (bilingualMode === "second") text = lines[lines.length - 1];
+    }
+    const start = Math.max(0, seg.start + offsetMs);
+    const end = Math.max(start + 400, seg.end + offsetMs);
+    return { start, end, text };
+  });
+}
+
+function detectAnomalies(file, segments) {
+  const issues = [];
+  if (segments.some(s => s.text.includes("\uFFFD"))) {
+    issues.push({ kind: "garbled", text: "检测到异常字符（疑似 GBK / Big5 编码），可在下方切换字符编码预览。" });
+  }
+  const last = segments[segments.length - 1];
+  if (last && last.end > VIDEO_DURATION_MS + 10_000) {
+    issues.push({
+      kind: "duration",
+      text: `末句时间（${fmtTime(last.end)}）超出当前视频时长（${fmtTime(VIDEO_DURATION_MS)}），可确认是否匹配当前视频或调整时间偏移。`,
+    });
+  }
+  return issues;
+}
+
+function getCurrentSegmentIndex() {
+  if (!state.segments.length) return null;
+  const t = state.currentTimeMs;
+  for (let i = 0; i < state.segments.length; i++) {
+    const s = state.segments[i];
+    const next = state.segments[i + 1];
+    if (t >= s.start && t < s.end) return i;
+    if (next && t >= s.end && t < next.start) return i;
+  }
+  if (t >= state.segments[state.segments.length - 1].end) return state.segments.length - 1;
+  return null;
+}
+
+// ==================== 顶部控制条动作 ====================
+function setPlan(plan) {
+  state.plan = plan;
+  ["A", "B", "C"].forEach(p => {
+    document.getElementById(`btn-plan-${p.toLowerCase()}`).setAttribute("aria-pressed", String(p === plan));
+  });
+  state.menuOpen = false;
+  if (state.specOpen) renderSpec();
+  render();
+}
+
+function setSurface(surface) {
+  state.surface = surface;
+  document.getElementById("btn-view-project").setAttribute("aria-pressed", String(surface === "project"));
+  document.getElementById("btn-view-whiteboard").setAttribute("aria-pressed", String(surface === "whiteboard"));
+  state.menuOpen = false;
+  render();
+}
+
+function toggleMode() {
+  state.mode = state.mode === "light" ? "dark" : "light";
+  document.documentElement.setAttribute("data-mode", state.mode);
+  document.getElementById("btn-mode").textContent = state.mode === "light" ? "深色模式" : "浅色模式";
+}
+
+function toggleSpec() {
+  state.specOpen = !state.specOpen;
+  document.getElementById("btn-spec").classList.toggle("active", state.specOpen);
+  const el = document.getElementById("spec-drawer");
+  el.classList.toggle("hidden", !state.specOpen);
+  if (state.specOpen) renderSpec();
+}
+
+function applyScenario(kind) {
+  stopTranscribeTimer();
+  state.isDragging = false;
+  state.menuOpen = false;
+  state.modal = null;
+  state.showPostBar = false;
+  state.selectedSegIdx = null;
+  state.siblingDismissed = false;
+
+  if (kind === "empty") {
+    state.status = "empty";
+    state.segments = [];
+    state.chapters = [];
+    state.importedMeta = null;
+  } else if (kind === "transcribing") {
+    state.status = "transcribing";
+    state.segments = [];
+    state.chapters = [];
+    state.importedMeta = null;
+    state.transcribePercent = 14;
+    startTranscribeTimer();
+  } else if (kind === "existing") {
+    state.status = "ready";
+    state.segments = EXISTING_ASR_SEGMENTS.map(s => ({ ...s }));
+    state.chapters = [{ start: 0, title: "Raft 设计动机与三个子问题" }];
+    state.importedMeta = null;
+    state.currentTimeMs = 8500;
+  } else if (kind === "dragging") {
+    state.status = "empty";
+    state.segments = [];
+    state.chapters = [];
+    state.importedMeta = null;
+    state.isDragging = true;
+  }
+  render();
+}
+
+function startTranscribe() {
+  stopTranscribeTimer();
+  state.status = "transcribing";
+  state.segments = [];
+  state.chapters = [];
+  state.importedMeta = null;
+  state.showPostBar = false;
+  state.transcribePercent = 6;
+  document.getElementById("scenario-select").value = "transcribing";
+  startTranscribeTimer();
+  render();
+}
+
+function startTranscribeTimer() {
+  stopTranscribeTimer();
+  state.transcribeTimer = setInterval(() => {
+    if (state.status !== "transcribing") { stopTranscribeTimer(); return; }
+    state.transcribePercent = Math.min(92, state.transcribePercent + 1);
+    render();
+  }, 1800);
+}
+
+function stopTranscribeTimer() {
+  if (state.transcribeTimer) { clearInterval(state.transcribeTimer); state.transcribeTimer = null; }
+}
+
+// ==================== 核心导入流：按方案分流 ====================
+function openPickerModal() {
+  state.menuOpen = false;
+  state.isDragging = false;
+  state.modal = { kind: "picker" };
+  render();
+}
+
+function triggerRealFilePicker() {
+  document.getElementById("real-file-input").click();
+}
+
+function handleSubtitleFileSelected(file) {
+  state.isDragging = false;
+  state.menuOpen = false;
+
+  if (file.error || !file.segments || !file.segments.length) {
+    state.modal = {
+      kind: "error",
+      fileName: file.name,
+      message: file.error || "文件中未解析到任何有效字幕段落，请检查时间轴格式。",
+    };
+    render();
+    return;
+  }
+
+  const isReplace = state.status === "ready" && state.segments.length > 0;
+  const isInterrupt = state.status === "transcribing";
+  const initialOpts = {
+    encoding: file.encoding || "UTF-8",
+    offsetSec: 0,
+    bilingualMode: "both",
+  };
+  const previewSegs = transformSegments(file, initialOpts);
+  const anomalies = detectAnomalies(file, previewSegs);
+
+  // 方案 B：始终进导入预检弹窗
+  if (state.plan === "B") {
+    state.modal = {
+      kind: "preview",
+      file,
+      ...initialOpts,
+      autoMount: true,
+      isReplace,
+      isInterrupt,
+      reason: isInterrupt
+        ? "确认导入后将中止当前语音转录，并直接写入这份字幕。"
+        : isReplace
+          ? `当前已有 ${state.segments.length} 段转录，导入后将替换为这份字幕（已写好的笔记不受影响）。`
+          : null,
+    };
+    render();
+    return;
+  }
+
+  // 方案 C：有异常或覆盖/打断时才升格到预检弹窗，正常空态直落
+  if (state.plan === "C") {
+    if (anomalies.length > 0 || isReplace || isInterrupt) {
+      state.modal = {
+        kind: "preview",
+        file,
+        ...initialOpts,
+        autoMount: true,
+        isReplace,
+        isInterrupt,
+        reason: isInterrupt
+          ? "检测到正在转录：确认导入将中止转录并立即应用这份字幕。"
+          : isReplace
+            ? `将替换当前的 ${state.segments.length} 段内容，请先核对字幕前几句。`
+            : "检测到以下潜在问题，已自动暂停为你打开预检：",
+      };
+      render();
+      return;
+    }
+    commitImport(file, initialOpts, true);
+    return;
+  }
+
+  // 方案 A（推荐）：空态直落即用；已有转录或正在转录时弹出简洁 ConfirmDialog
+  if (isReplace || isInterrupt) {
+    state.modal = {
+      kind: "confirm-replace",
+      file,
+      isInterrupt,
+    };
+    render();
+    return;
+  }
+  commitImport(file, initialOpts, true);
+}
+
+function commitImport(file, opts, autoMount) {
+  stopTranscribeTimer();
+  // 保存上一个快照供撤销
+  state.prevSnapshot = {
+    status: state.status,
+    segments: state.segments.map(s => ({ ...s })),
+    chapters: state.chapters.map(c => ({ ...c })),
+    importedMeta: state.importedMeta ? { ...state.importedMeta } : null,
+  };
+
+  const nextSegments = transformSegments(file, opts);
+  const anomalies = detectAnomalies(file, nextSegments);
+
+  state.status = "ready";
+  state.segments = nextSegments;
+  state.chapters = [];
+  state.chaptersGenerating = true;
+  state.subtitleMounted = autoMount ?? state.subtitleMounted;
+  state.currentTimeMs = nextSegments[0]?.start ?? 0;
+  state.importedMeta = {
+    name: file.name,
+    format: file.format,
+    encoding: opts.encoding,
+    offsetSec: Number(opts.offsetSec) || 0,
+    bilingualMode: opts.bilingualMode || "both",
+    rawFile: file,
+    anomalies,
+  };
+  state.showPostBar = state.plan !== "B" || anomalies.length > 0;
+  state.modal = null;
+  document.getElementById("scenario-select").value = "existing";
+
+  showToast(`已导入 ${file.name}（${nextSegments.length} 段）`, anomalies.length ? "warn" : "ok");
+  render();
+
+  // 模拟 useVideoNoteChapters 监听 transcriptSegments 变化自动分章
+  const expectedName = file.name;
+  setTimeout(() => {
+    if (state.importedMeta?.name !== expectedName || state.status !== "ready") return;
+    state.chaptersGenerating = false;
+    state.chapters = file.chapters
+      ? file.chapters.map(c => ({ ...c, start: Math.max(0, c.start + Math.round((opts.offsetSec || 0) * 1000)) }))
+      : [{ start: state.segments[0]?.start ?? 0, title: "字幕正文" }];
+    render();
+  }, 1100);
+}
+
+function undoImport() {
+  if (!state.prevSnapshot) return;
+  const snap = state.prevSnapshot;
+  state.status = snap.status;
+  state.segments = snap.segments;
+  state.chapters = snap.chapters;
+  state.importedMeta = snap.importedMeta;
+  state.prevSnapshot = null;
+  state.showPostBar = false;
+  state.chaptersGenerating = false;
+  if (state.status === "transcribing") startTranscribeTimer();
+  document.getElementById("scenario-select").value = state.status === "ready" ? "existing" : state.status;
+  showToast("已撤销本次字幕导入");
+  render();
+}
+
+function openCalibrateModal() {
+  if (!state.importedMeta?.rawFile) return;
+  state.modal = {
+    kind: "calibrate",
+    encoding: state.importedMeta.encoding,
+    offsetSec: state.importedMeta.offsetSec,
+    bilingualMode: state.importedMeta.bilingualMode,
+  };
+  render();
+}
+
+function applyCalibration() {
+  if (state.modal?.kind !== "calibrate" || !state.importedMeta?.rawFile) return;
+  const file = state.importedMeta.rawFile;
+  const opts = {
+    encoding: state.modal.encoding,
+    offsetSec: Number(state.modal.offsetSec) || 0,
+    bilingualMode: state.modal.bilingualMode,
+  };
+  const nextSegments = transformSegments(file, opts);
+  const anomalies = detectAnomalies(file, nextSegments);
+  state.segments = nextSegments;
+  state.importedMeta = { ...state.importedMeta, ...opts, anomalies };
+  state.modal = null;
+  showToast("字幕已更新");
+  render();
+}
+
+// ==================== 播放与互动 ====================
+function togglePlay() {
+  if (state.playing) {
+    state.playing = false;
+    clearInterval(state.playTimer);
+    state.playTimer = null;
+  } else {
+    state.playing = true;
+    state.playTimer = setInterval(() => {
+      state.currentTimeMs = (state.currentTimeMs + 1000) % VIDEO_DURATION_MS;
+      render();
+    }, 800);
+  }
+  render();
+}
+
+function seekTo(ms) {
+  state.currentTimeMs = Math.max(0, Math.min(VIDEO_DURATION_MS, ms));
+  render();
+}
+
+function quoteSegment(idx) {
+  const seg = state.segments[idx];
+  if (!seg) return;
+  state.quotedIndexes.add(idx);
+  state.notes.push({ kind: "quote", time: seg.start, text: seg.text.replace(/\n/g, " ") });
+  state.selectedSegIdx = null;
+  showToast("已摘录到右侧笔记");
+  render();
+}
+
+// ==================== 真实文件拖放与上传监听 ====================
+document.getElementById("real-file-input").addEventListener("change", async e => {
+  const f = e.target.files?.[0];
+  e.target.value = "";
+  if (!f) return;
+  await ingestBrowserFile(f);
+});
+
+async function ingestBrowserFile(f) {
+  const text = await f.text();
+  const parsed = parseRealSubtitleFile(f.name, text);
+  if (!parsed.segments.length) {
+    handleSubtitleFileSelected({
+      id: "real",
+      name: f.name,
+      format: parsed.format,
+      error: "未能识别到有效字幕时间轴。请确认文件为标准 SRT、WebVTT、ASS 或 LRC 格式。",
+    });
+    return;
+  }
+  const hasBilingual = parsed.segments.some(s => s.text.includes("\n"));
+  handleSubtitleFileSelected({
+    id: "real",
+    name: f.name,
+    format: parsed.format,
+    encoding: "UTF-8",
+    size: `${(f.size / 1024).toFixed(1)} KB`,
+    bilingual: hasBilingual,
+    segments: parsed.segments,
+  });
+}
+
+window.addEventListener("dragover", e => {
+  if (e.dataTransfer?.types?.includes("Files")) {
+    e.preventDefault();
+    if (!state.isDragging) {
+      state.isDragging = true;
+      render();
+    }
+  }
+});
+window.addEventListener("dragleave", e => {
+  if (e.relatedTarget === null && state.isDragging) {
+    state.isDragging = false;
+    render();
+  }
+});
+window.addEventListener("drop", async e => {
+  if (e.dataTransfer?.files?.length) {
+    e.preventDefault();
+    state.isDragging = false;
+    await ingestBrowserFile(e.dataTransfer.files[0]);
+  }
+});
+
+// ==================== 视图渲染 ====================
+function renderPlayer() {
+  const curIdx = getCurrentSegmentIndex();
+  const curSeg = curIdx != null ? state.segments[curIdx] : null;
+  const curChapter = state.chapters.reduce((acc, c) => (c.start <= state.currentTimeMs ? c : acc), null);
+  const pct = Math.min(100, (state.currentTimeMs / VIDEO_DURATION_MS) * 100);
+
+  return `
+    <div class="player-card">
+      <div class="video-screen" onclick="togglePlay()">
+        <div class="video-slide-grid"></div>
+        <div class="video-slide-head">
+          <span>CS244b · Lecture 03 — Consensus &amp; Raft</span>
+          <span class="mono num">${fmtTime(state.currentTimeMs)} / ${fmtTime(VIDEO_DURATION_MS)}</span>
+        </div>
+        <div class="video-slide-center">
+          <div class="raft-node">Follower<small>Term 4 · Log 12</small></div>
+          <span class="raft-arrow">←</span>
+          <div class="raft-node leader">Leader<small>Term 4 · Commit 12</small></div>
+          <span class="raft-arrow">→</span>
+          <div class="raft-node">Follower<small>Term 4 · Log 12</small></div>
+        </div>
+        <div class="video-caption-overlay ${!(state.subtitleMounted && curSeg) ? "off" : ""}">
+          ${curSeg ? esc(curSeg.text).replace(/\n/g, "<br/>") : "占位"}
+        </div>
+      </div>
+      <div class="player-bar">
+        <div class="progress-track" onclick="const r=this.getBoundingClientRect(); seekTo(((event.clientX-r.left)/r.width)*${VIDEO_DURATION_MS})">
+          <div class="progress-rail">
+            <div class="progress-fill" style="width:${pct.toFixed(2)}%"></div>
+            ${state.chapters.slice(1).map(c => `<span class="progress-chapter-gap" style="left:${((c.start / VIDEO_DURATION_MS) * 100).toFixed(2)}%"></span>`).join("")}
+            ${state.notes.map(n => `<span class="progress-marker" title="笔记时间戳 ${fmtTime(n.time)}" style="left:${((n.time / VIDEO_DURATION_MS) * 100).toFixed(2)}%"></span>`).join("")}
+          </div>
+        </div>
+        <div class="player-controls">
+          <button class="ctl-btn" onclick="togglePlay()" title="${state.playing ? "暂停" : "播放"}">
+            ${state.playing ? ICO.pause : ICO.play}
+          </button>
+          <span class="time">${fmtTime(state.currentTimeMs)} / ${fmtTime(VIDEO_DURATION_MS)}</span>
+          ${curChapter ? `<span class="chap-now">· ${esc(curChapter.title)}</span>` : ""}
+          <span class="sp"></span>
+          <button class="ctl-btn ${state.subtitleMounted && state.segments.length ? "on" : ""}"
+            ${!state.segments.length ? "disabled style='opacity:.38'" : ""}
+            onclick="state.subtitleMounted=!state.subtitleMounted; render();"
+            title="${state.segments.length ? (state.subtitleMounted ? "关闭画面字幕" : "在画面挂载字幕") : "导入字幕或转录后可挂载"}">
+            ${ICO.captions} <span>CC</span>
+          </button>
+          <span class="ctl-btn" style="cursor:default">1.25×</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderTranscriptBody(compact = false) {
+  const curIdx = getCurrentSegmentIndex();
+
+  // 1) 转录进行中
+  if (state.status === "transcribing") {
+    return `
+      <div class="transcribing-box">
+        <div style="color:var(--tau-accent-text)">${ICO.spinner}</div>
+        <div style="font-size:13px;font-weight:550;color:var(--tau-ink-1)">正在本地转录（Qwen3-ASR 1.7B）· <span class="num">${state.transcribePercent}%</span></div>
+        <div class="progress-mini"><span style="width:${state.transcribePercent}%"></span></div>
+        <div class="empty-hint">预计还需约 6 分钟 · 可以先在右侧记笔记，时间戳和截帧不依赖转录</div>
+        <div class="slow-switch">
+          <span>已有现成字幕文件？</span>
+          <button class="btn sm btn-secondary" onclick="openPickerModal()">${ICO.upload} 改用字幕文件</button>
+        </div>
+      </div>
+    `;
+  }
+
+  // 2) 已有字幕/转录段落
+  if (state.status === "ready" && state.segments.length) {
+    let lastChap = -1;
+    const chapterFor = start => {
+      let idx = -1;
+      for (let i = 0; i < state.chapters.length; i++) {
+        if (state.chapters[i].start <= start) idx = i;
+      }
+      return idx;
+    };
+
+    return `
+      ${state.showPostBar && state.importedMeta ? `
+        <div class="post-import-bar ${state.importedMeta.anomalies?.length ? "warn" : ""}">
+          <div class="info">
+            <span style="color:${state.importedMeta.anomalies?.length ? "var(--tau-warn)" : "var(--tau-ok)"};display:grid;place-items:center">
+              ${state.importedMeta.anomalies?.length ? ICO.warn : ICO.check}
+            </span>
+            <span class="fname" title="${esc(state.importedMeta.name)}">${esc(state.importedMeta.name)}</span>
+            <span class="chip surface">${esc(state.importedMeta.format)}</span>
+            ${state.importedMeta.anomalies?.length ? `<span class="chip warn">检测到异常</span>` : ""}
+          </div>
+          <div class="actions">
+            <button class="text-action" onclick="openCalibrateModal()">${state.importedMeta.anomalies?.length ? "修复编码 / 偏移" : "时间偏移 / 编码"}</button>
+            ${state.prevSnapshot ? `<button class="text-action muted" onclick="undoImport()">撤销</button>` : ""}
+            <button class="icon-btn" style="width:22px;height:22px" onclick="state.showPostBar=false; render();" title="收起提示">×</button>
+          </div>
+        </div>
+      ` : ""}
+
+      <div class="transcript-body">
+        ${state.selectedSegIdx != null && !compact ? `
+          <div class="sel-toolbar" role="toolbar" aria-label="转录选区">
+            <button class="accent" onclick="quoteSegment(${state.selectedSegIdx})">${ICO.quote} 摘到笔记</button>
+            <button onclick="showToast('已带上原句打开 AI 对话'); state.selectedSegIdx=null; render();">${ICO.sparkle} 问 AI</button>
+            <button onclick="seekTo(state.segments[${state.selectedSegIdx}].start); state.selectedSegIdx=null; render();">${ICO.play}</button>
+            <button onclick="state.selectedSegIdx=null; render();">×</button>
+          </div>
+        ` : ""}
+        <div class="transcript-scroll">
+          ${state.segments.map((seg, i) => {
+            const cIdx = state.chapters.length ? chapterFor(seg.start) : -1;
+            const showChap = cIdx >= 0 && cIdx !== lastChap;
+            if (showChap) lastChap = cIdx;
+            const lines = seg.text.split("\n");
+            const quoted = state.quotedIndexes.has(i);
+            return `
+              ${showChap ? `
+                <div class="chapter-sticky">
+                  <span class="ts num">${fmtTime(state.chapters[cIdx].start)}</span>
+                  <span>${esc(state.chapters[cIdx].title)}</span>
+                </div>
+              ` : ""}
+              <div class="seg-row ${curIdx === i ? "current" : ""}"
+                onclick="seekTo(${seg.start}); state.selectedSegIdx = (${i}); render();"
+                title="点击跳播，同时演示划选工具条">
+                <span class="seg-ts">${fmtTime(seg.start)}</span>
+                <span class="seg-text">
+                  <span class="${quoted ? "quoted" : ""}">${esc(lines[0])}</span>
+                  ${lines.slice(1).map(l => `<span class="sub-line">${esc(l)}</span>`).join("")}
+                </span>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  // 3) 空态
+  const sibling = SIBLING_CANDIDATES[state.siblingIndex];
+  return `
+    <div class="empty-state">
+      ${state.plan === "C" && !state.siblingDismissed ? `
+        <div class="sibling-banner">
+          <div class="sibling-top">
+            <span class="sibling-ico">${ICO.fileSub}</span>
+            <div class="sibling-meta">
+              <div class="sibling-title">在视频同目录发现字幕文件</div>
+              <div class="sibling-file">${esc(sibling.name)}</div>
+            </div>
+            <button class="btn sm btn-primary" onclick="handleSubtitleFileSelected(SAMPLE_FILES['${sibling.key}'])">直接导入</button>
+          </div>
+          <div class="sibling-foot">
+            <span class="sibling-alt">
+              ${esc(sibling.meta)} ·
+              <button onclick="state.siblingIndex=(state.siblingIndex+1)%SIBLING_CANDIDATES.length; render();">切换另一份 (${SIBLING_CANDIDATES.length})</button>
+            </span>
+            <button class="text-action muted" style="font-size:11.5px" onclick="state.siblingDismissed=true; render();">忽略</button>
+          </div>
+        </div>
+      ` : `
+        <span class="empty-icon">${ICO.captions}</span>
+      `}
+      <p class="empty-desc">
+        还没有转录。有了字幕后能跟着读、划句子摘到笔记，<br/>也能让 AI 基于视频内容回答。
+      </p>
+      <div class="empty-actions">
+        <button class="btn sm ${state.plan === "C" && !state.siblingDismissed ? "btn-secondary" : "btn-primary"}" onclick="startTranscribe()">开始转录</button>
+        <button class="btn sm btn-secondary" onclick="openPickerModal()">${ICO.upload} 导入字幕</button>
+      </div>
+      <p class="empty-hint">支持 SRT、WebVTT、ASS、LRC · 也可直接把字幕文件拖到这里</p>
+    </div>
+  `;
+}
+
+function renderDropOverlay() {
+  if (!state.isDragging) return "";
+  const isReplace = state.status === "ready" && state.segments.length > 0;
+  return `
+    <div class="drop-overlay">
+      <div class="drop-ico">${ICO.upload}</div>
+      <strong>${isReplace ? "松开以替换当前转录字幕" : "松开即可导入字幕"}</strong>
+      <p>支持 .srt、.vtt、.ass、.ssa、.lrc 文件（可把本机字幕拖进本页真实解析，或点下方演示落入）</p>
+      <div style="display:flex;gap:8px;margin-top:4px">
+        <button class="btn sm btn-primary" onclick="handleSubtitleFileSelected(SAMPLE_FILES['zh-srt'])">模拟松手（正常 SRT）</button>
+        <button class="btn sm btn-secondary" onclick="handleSubtitleFileSelected(SAMPLE_FILES['gbk-garbled'])">模拟松手（GBK 乱码）</button>
+        <button class="btn sm btn-ghost" onclick="state.isDragging=false; document.getElementById('scenario-select').value=state.status==='ready'?'existing':state.status; render();">取消</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderMoreMenu() {
+  if (!state.menuOpen) return "";
+  const hasSegs = state.status === "ready" && state.segments.length > 0;
+  const busy = state.status === "transcribing";
+  return `
+    <div class="menu-popover" role="menu">
+      <button class="menu-item" ${busy ? "disabled" : ""} onclick="showToast('打开本次转录设置弹窗'); state.menuOpen=false; render();">
+        ${ICO.sliders} <span>本次转录设置…</span>
+      </button>
+      <button class="menu-item" ${busy ? "disabled" : ""} onclick="startTranscribe(); state.menuOpen=false;">
+        ${ICO.refresh} <span>${hasSegs ? "重新转录" : "开始转录"}</span>
+      </button>
+      <button class="menu-item" onclick="openPickerModal()">
+        ${ICO.upload} <span>${hasSegs ? "导入字幕替换…" : "导入字幕…"}</span>
+        <span class="badge">新</span>
+      </button>
+      ${hasSegs && state.importedMeta ? `
+        <button class="menu-item" onclick="state.menuOpen=false; openCalibrateModal();">
+          ${ICO.clock} <span>校准字幕时间 / 编码…</span>
+        </button>
+      ` : ""}
+      ${hasSegs ? `
+        <button class="menu-item" onclick="showToast('正在重新生成 AI 章节…'); state.menuOpen=false; render();">
+          ${ICO.listTree} <span>重新生成章节</span>
+        </button>
+        <button class="menu-item" onclick="state.subtitleMounted=!state.subtitleMounted; state.menuOpen=false; render();">
+          ${ICO.captions} <span>${state.subtitleMounted ? "取消挂载字幕" : "挂载字幕"}</span>
+        </button>
+      ` : ""}
+      <div class="menu-sep"></div>
+      <button class="menu-item" ${!hasSegs ? "disabled" : ""} onclick="showToast('打开 AI 导出电子书'); state.menuOpen=false; render();">
+        ${ICO.book} <span>AI 导出电子书</span>
+      </button>
+    </div>
+  `;
+}
+
+function renderProjectSurface() {
+  const hasSegs = state.status === "ready" && state.segments.length > 0;
+  const statusLabel =
+    state.status === "transcribing"
+      ? "转录中…"
+      : hasSegs
+        ? state.importedMeta
+          ? "已导入字幕"
+          : "已转录"
+        : "未转录";
+
+  return `
+    <aside class="sidebar">
+      <div class="traffic"><span class="r"></span><span class="y"></span><span class="g"></span></div>
+      <div class="ws-pill"><span class="ws-dot">T</span><span>我的知识库</span></div>
+      <div class="nav-group">
+        <div class="nav-item">${ICO.home}<span>首页</span></div>
+        <div class="nav-item">${ICO.inbox}<span>收集箱</span></div>
+        <div class="nav-item active">${ICO.folder}<span>项目</span></div>
+        <div class="nav-item">${ICO.board}<span>白板</span></div>
+      </div>
+      <div class="nav-group">
+        <div class="nav-label">分布式系统导论</div>
+        <div class="nav-item" style="font-size:12px;padding-left:14px">第 1 讲：MapReduce</div>
+        <div class="nav-item" style="font-size:12px;padding-left:14px">第 2 讲：RPC 与容错</div>
+        <div class="nav-item active" style="font-size:12px;padding-left:14px">第 3 讲：Raft 共识算法</div>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <div class="titlebar">
+        <div class="crumb">
+          <span>项目</span><span class="sep">/</span>
+          <span>分布式系统导论</span><span class="sep">/</span>
+          <span class="cur">第 3 讲：Raft 共识算法</span>
+        </div>
+      </div>
+
+      <main class="sheet">
+        <div class="stage-header">
+          <span class="stage-icon">${ICO.video}</span>
+          <div class="stage-title-wrap">
+            <span class="stage-title">第 3 讲：Raft 共识算法 · 本地课程录像</span>
+            <span class="stage-meta">本地视频 · ${statusLabel}</span>
+          </div>
+          <div class="stage-actions">
+            <button class="icon-btn" title="展开对话 (⌘J)" onclick="showToast('${hasSegs ? "展开基于字幕的 AI 对话栏" : "导入字幕或转录后即可向 AI 提问"}')">${ICO.chat}</button>
+            <div class="menu-wrap">
+              <button class="icon-btn" title="更多操作" onclick="event.stopPropagation(); state.menuOpen=!state.menuOpen; render();">${ICO.more}</button>
+              ${renderMoreMenu()}
+            </div>
+          </div>
+        </div>
+
+        <div class="theater">
+          <!-- 左栏：播放器 + 转录 -->
+          <section class="material-col">
+            <div class="player-wrap">${renderPlayer()}</div>
+
+            <div class="transcript-head">
+              <span class="label">转录</span>
+              ${hasSegs ? `
+                <span class="num">· ${state.segments.length} 段${state.chaptersGenerating ? " · 正在分章节…" : state.chapters.length ? ` · ${state.chapters.length} 章` : ""}</span>
+              ` : ""}
+              ${state.status === "transcribing" ? `
+                <span style="display:inline-flex;align-items:center;gap:5px">${ICO.spinner} 正在转录 ${state.transcribePercent}%…</span>
+              ` : ""}
+              <span class="sp"></span>
+              ${hasSegs ? `
+                <button class="text-action muted" onclick="openPickerModal()" title="导入其他字幕文件替换当前内容">导入字幕</button>
+              ` : ""}
+            </div>
+
+            <div class="transcript-body">
+              ${renderTranscriptBody(false)}
+              ${renderDropOverlay()}
+            </div>
+          </section>
+
+          <!-- 右栏：笔记 -->
+          <section class="notes-col">
+            <div class="notes-head">
+              <span class="note-pill">笔记 1</span>
+              <span class="sp"></span>
+              <button class="icon-btn" title="插入时间戳 (⌘⇧T)" onclick="state.notes.push({kind:'text',time:state.currentTimeMs,text:'记下此处关键结论…'}); render();">${ICO.clock}</button>
+              <button class="icon-btn" title="截取当前帧 (⌘⇧S)" onclick="showToast('已截取当前帧 ' + fmtTime(state.currentTimeMs))">${ICO.camera}</button>
+            </div>
+            <div class="notes-editor">
+              <div class="note-title">Raft 共识算法笔记</div>
+              <p class="note-p">把大问题拆成 Leader 选举、日志复制和安全性三个独立约束，理解成本远低于 Paxos。</p>
+              ${state.notes.map(n => n.kind === "quote" ? `
+                <div class="quote-block">
+                  <div class="q-meta"><span class="ts-badge" onclick="seekTo(${n.time})">${fmtTime(n.time)}</span><span>来自转录摘录</span></div>
+                  <div>${esc(n.text)}</div>
+                </div>
+              ` : `
+                <p class="note-p"><span class="ts-badge" onclick="seekTo(${n.time})">${fmtTime(n.time)}</span>${esc(n.text)}</p>
+              `).join("")}
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  `;
+}
+
+function renderWhiteboardSurface() {
+  const hasSegs = state.status === "ready" && state.segments.length > 0;
+  return `
+    <aside class="sidebar">
+      <div class="traffic"><span class="r"></span><span class="y"></span><span class="g"></span></div>
+      <div class="ws-pill"><span class="ws-dot">T</span><span>我的知识库</span></div>
+      <div class="nav-group">
+        <div class="nav-item">${ICO.home}<span>首页</span></div>
+        <div class="nav-item">${ICO.inbox}<span>收集箱</span></div>
+        <div class="nav-item">${ICO.folder}<span>项目</span></div>
+        <div class="nav-item active">${ICO.board}<span>白板</span></div>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <div class="titlebar">
+        <div class="crumb">
+          <span>白板</span><span class="sep">/</span>
+          <span class="cur">分布式系统知识图谱 · 视频笔记抽屉</span>
+        </div>
+      </div>
+      <main class="sheet">
+        <div class="whiteboard-stage">
+          <div class="wb-canvas">
+            <div class="wb-video-card">
+              ${renderPlayer()}
+              <div class="wb-card-bar">
+                <strong style="color:var(--tau-ink-1)">第 3 讲：Raft 共识算法.mp4</strong>
+                <span class="chip accent">已选中 · 右侧抽屉</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- VideoNotePanel 抽屉 -->
+          <div class="wb-drawer">
+            <div class="wb-drawer-top">
+              <span style="font-size:12.5px;font-weight:600;color:var(--tau-ink-1)">视频笔记</span>
+              <div style="display:flex;align-items:center;gap:5px">
+                <button class="btn xs btn-secondary" onclick="openPickerModal()">${ICO.upload} 导入字幕</button>
+                <button class="btn xs btn-primary" ${state.status === "transcribing" ? "disabled" : ""} onclick="startTranscribe()">${ICO.volume} ${state.status === "transcribing" ? "转录中" : "转录"}</button>
+                <button class="icon-btn ${state.subtitleMounted && hasSegs ? "on" : ""}" style="width:26px;height:26px"
+                  ${!hasSegs ? "disabled style='opacity:.4'" : ""}
+                  onclick="state.subtitleMounted=!state.subtitleMounted; render();"
+                  title="挂载字幕">${ICO.captions}</button>
+              </div>
+            </div>
+
+            <div class="wb-drawer-tabs">
+              <div class="seg">
+                <button aria-pressed="${state.wbTab === "transcript"}" onclick="state.wbTab='transcript'; render();">${ICO.volume} 转录</button>
+                <button aria-pressed="${state.wbTab === "chat"}" onclick="state.wbTab='chat'; render();">${ICO.chat} 对话</button>
+                <button aria-pressed="${state.wbTab === "note"}" onclick="state.wbTab='note'; render();">${ICO.pencil} 笔记</button>
+              </div>
+            </div>
+
+            <div class="transcript-body">
+              ${state.wbTab === "transcript" ? `
+                ${renderTranscriptBody(true)}
+                ${renderDropOverlay()}
+              ` : state.wbTab === "chat" ? (hasSegs ? `
+                <div class="empty-state">
+                  <span class="empty-icon" style="color:var(--tau-accent-text)">${ICO.chat}</span>
+                  <p class="empty-desc">已加载 <strong class="num">${state.segments.length}</strong> 段字幕，现在可以直接针对视频内容向 AI 提问。</p>
+                </div>
+              ` : `
+                <div class="empty-state">
+                  <span class="empty-icon">${ICO.chat}</span>
+                  <p class="empty-desc">AI 对话需要视频文字内容。转录耗时较长时，也可以直接导入现成字幕文件。</p>
+                  <div class="empty-actions">
+                    <button class="btn sm btn-primary" onclick="startTranscribe()">开始转录</button>
+                    <button class="btn sm btn-secondary" onclick="openPickerModal()">${ICO.upload} 导入字幕</button>
+                  </div>
+                </div>
+              `) : `
+                <div class="notes-editor" style="padding:16px">
+                  <div class="note-title" style="font-size:15px">Raft 共识算法笔记</div>
+                  ${state.notes.map(n => `<p class="note-p" style="font-size:12.5px"><span class="ts-badge" onclick="seekTo(${n.time})">${fmtTime(n.time)}</span>${esc(n.text)}</p>`).join("")}
+                </div>
+              `}
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  `;
+}
+
+// ==================== 弹窗渲染 ====================
+function renderModal() {
+  const root = document.getElementById("modal-root");
+  if (!state.modal) { root.innerHTML = ""; return; }
+
+  // 1) 演示文件选择器（同时支持选择电脑真实文件）
+  if (state.modal.kind === "picker") {
+    root.innerHTML = `
+      <div class="modal-backdrop" onclick="closeModal()">
+        <div class="dialog lg" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+          <div class="dialog-head">
+            <div>
+              <div class="dialog-title">选择字幕文件（交互稿演示选择器）</div>
+              <div class="dialog-sub">实际客户端中会直接打开系统文件选择框；这里可点选典型样例或选本机真实文件</div>
+            </div>
+            <button class="icon-btn" onclick="closeModal()" aria-label="关闭">×</button>
+          </div>
+          <div class="dialog-body">
+            <div class="sample-list">
+              ${Object.values(SAMPLE_FILES).map(f => `
+                <button class="sample-item" onclick="handleSubtitleFileSelected(SAMPLE_FILES['${f.id}'])">
+                  <span class="ext">${esc(f.format)}</span>
+                  <div class="s-info">
+                    <div class="s-name">${esc(f.name)}</div>
+                    <div class="s-desc">${esc(f.desc)}</div>
+                  </div>
+                  ${f.error ? `<span class="chip danger">解析失败</span>` : f.anomalies?.length ? `<span class="chip warn">边缘测试</span>` : f.bilingual ? `<span class="chip accent">双语</span>` : `<span class="chip ok">标准</span>`}
+                </button>
+              `).join("")}
+            </div>
+          </div>
+          <div class="dialog-foot">
+            <button class="btn btn-soft" style="margin-right:auto" onclick="triggerRealFilePicker()">${ICO.upload} 从本机选择真实字幕文件…</button>
+            <button class="btn btn-secondary" onclick="closeModal()">取消</button>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  // 2) 方案 A：已有转录 / 转录中的轻量确认弹窗
+  if (state.modal.kind === "confirm-replace") {
+    const { file, isInterrupt } = state.modal;
+    const preview = file.segments.slice(0, 2);
+    root.innerHTML = `
+      <div class="modal-backdrop" onclick="closeModal()">
+        <div class="dialog" role="alertdialog" aria-modal="true" onclick="event.stopPropagation()">
+          <div class="dialog-head">
+            <div>
+              <div class="dialog-title">${isInterrupt ? "中止当前转录并导入字幕？" : "替换当前转录内容？"}</div>
+              <div class="dialog-sub">${esc(file.name)} · ${esc(file.format)} · ${file.segments.length} 段</div>
+            </div>
+            <button class="icon-btn" onclick="closeModal()" aria-label="关闭">×</button>
+          </div>
+          <div class="dialog-body">
+            <p>${isInterrupt
+              ? `当前语音转录已进行到 ${state.transcribePercent}%，确认后将立即停止转录并直接使用这份字幕。`
+              : `将使用新导入的 ${file.segments.length} 段字幕替换当前的 ${state.segments.length} 段转录。已写好的视频笔记和时间戳不会受影响；AI 章节将按新字幕自动更新。`
+            }</p>
+            <div class="preview-box">
+              <div class="preview-head"><span>新字幕开头预览</span><span>共 ${file.segments.length} 段</span></div>
+              <div class="preview-list">
+                ${preview.map(s => `
+                  <div class="preview-row">
+                    <span class="ts num">${fmtTime(s.start)}</span>
+                    <span class="txt">${esc(s.text.replace(/\n/g, " / "))}</span>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          </div>
+          <div class="dialog-foot">
+            <button class="btn btn-secondary" onclick="closeModal()">取消</button>
+            <button class="btn btn-primary" onclick="commitImport(state.modal.file, {encoding:'UTF-8',offsetSec:0,bilingualMode:'both'}, true)">${isInterrupt ? "中止转录并导入" : "替换转录"}</button>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  // 3) 方案 B / C：导入预检弹窗（预览 + 编码 + 偏移 + 双语）
+  if (state.modal.kind === "preview") {
+    const m = state.modal;
+    const segs = transformSegments(m.file, m);
+    const anomalies = detectAnomalies(m.file, segs);
+    const hasMultiline = m.file.segments.some(s => s.text.includes("\n"));
+    const spanText = segs.length ? `${fmtTime(segs[0].start)} – ${fmtTime(segs[segs.length - 1].end)}` : "—";
+
+    root.innerHTML = `
+      <div class="modal-backdrop" onclick="closeModal()">
+        <div class="dialog lg" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+          <div class="dialog-head">
+            <div>
+              <div class="dialog-title">${m.isInterrupt ? "中止转录并导入字幕" : m.isReplace ? "导入字幕并替换当前内容" : "导入字幕"}</div>
+              <div class="dialog-sub">核对前几句无误后落库，支持实时切换编码与时间轴偏移</div>
+            </div>
+            <button class="icon-btn" onclick="closeModal()" aria-label="关闭">×</button>
+          </div>
+          <div class="dialog-body">
+            <div class="file-summary">
+              <span class="f-ico">${ICO.fileSub}</span>
+              <div class="f-meta">
+                <div class="f-name">${esc(m.file.name)}</div>
+                <div class="f-stats">
+                  <span class="chip surface">${esc(m.file.format)}</span>
+                  <span class="num">${segs.length} 段</span>
+                  <span>·</span>
+                  <span class="mono num">${spanText}</span>
+                </div>
+              </div>
+              <button class="btn xs btn-secondary" onclick="openPickerModal()">重选文件</button>
+            </div>
+
+            ${m.reason ? `<div class="alert-box info">${ICO.warn}<span>${esc(m.reason)}</span></div>` : ""}
+            ${anomalies.map(a => `<div class="alert-box warn">${ICO.warn}<span>${esc(a.text)}</span></div>`).join("")}
+
+            <div class="preview-box">
+              <div class="preview-head">
+                <span>前 ${Math.min(5, segs.length)} 句预览</span>
+                <span>视频总长 ${fmtTime(VIDEO_DURATION_MS)}</span>
+              </div>
+              <div class="preview-list">
+                ${segs.slice(0, 5).map(s => `
+                  <div class="preview-row">
+                    <span class="ts num">${fmtTime(s.start)}</span>
+                    <span class="txt">${esc(s.text).replace(/\n/g, "<br/>")}</span>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+
+            <div class="adjust-grid">
+              <div class="field">
+                <label>字符编码</label>
+                <select onchange="state.modal.encoding=this.value; renderModal();">
+                  <option value="UTF-8" ${m.encoding === "UTF-8" ? "selected" : ""}>UTF-8（默认）</option>
+                  <option value="GB18030" ${m.encoding === "GB18030" ? "selected" : ""}>GB18030 / GBK（简体中文）</option>
+                  <option value="Big5" ${m.encoding === "Big5" ? "selected" : ""}>Big5（繁体中文）</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>时间轴偏移（秒）</label>
+                <div class="offset-row">
+                  <button class="btn xs btn-secondary" onclick="state.modal.offsetSec=Number((state.modal.offsetSec-0.5).toFixed(1)); renderModal();">-0.5</button>
+                  <input type="number" step="0.5" value="${m.offsetSec}" onchange="state.modal.offsetSec=Number(this.value)||0; renderModal();" />
+                  <button class="btn xs btn-secondary" onclick="state.modal.offsetSec=Number((state.modal.offsetSec+0.5).toFixed(1)); renderModal();">+0.5</button>
+                </div>
+              </div>
+              ${hasMultiline ? `
+                <div class="field full">
+                  <label>双语 / 多行字幕处理</label>
+                  <select onchange="state.modal.bilingualMode=this.value; renderModal();">
+                    <option value="both" ${m.bilingualMode === "both" ? "selected" : ""}>保留全部行（双语并排）</option>
+                    <option value="first" ${m.bilingualMode === "first" ? "selected" : ""}>仅保留第一行</option>
+                    <option value="second" ${m.bilingualMode === "second" ? "selected" : ""}>仅保留最后一行</option>
+                  </select>
+                </div>
+              ` : ""}
+            </div>
+          </div>
+          <div class="dialog-foot">
+            <label class="left-opt">
+              <input type="checkbox" ${m.autoMount ? "checked" : ""} onchange="state.modal.autoMount=this.checked" />
+              <span>导入后在画面挂载字幕</span>
+            </label>
+            <button class="btn btn-secondary" onclick="closeModal()">取消</button>
+            <button class="btn btn-primary" onclick="commitImport(state.modal.file, state.modal, state.modal.autoMount)">
+              ${m.isInterrupt ? "中止转录并导入" : m.isReplace ? "确认替换" : "导入字幕"}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  // 4) 事后轻校准弹窗（方案 A / C 导入后遇到乱码或时间偏差时按需调出）
+  if (state.modal.kind === "calibrate") {
+    const m = state.modal;
+    const file = state.importedMeta.rawFile;
+    const segs = transformSegments(file, m);
+    const hasMultiline = file.segments.some(s => s.text.includes("\n"));
+    root.innerHTML = `
+      <div class="modal-backdrop" onclick="closeModal()">
+        <div class="dialog" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+          <div class="dialog-head">
+            <div>
+              <div class="dialog-title">校准字幕时间与编码</div>
+              <div class="dialog-sub">${esc(file.name)}</div>
+            </div>
+            <button class="icon-btn" onclick="closeModal()" aria-label="关闭">×</button>
+          </div>
+          <div class="dialog-body">
+            <div class="adjust-grid">
+              <div class="field">
+                <label>字符编码</label>
+                <select onchange="state.modal.encoding=this.value; renderModal();">
+                  <option value="UTF-8" ${m.encoding === "UTF-8" ? "selected" : ""}>UTF-8</option>
+                  <option value="GB18030" ${m.encoding === "GB18030" ? "selected" : ""}>GB18030 / GBK</option>
+                  <option value="Big5" ${m.encoding === "Big5" ? "selected" : ""}>Big5</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>时间轴偏移（秒）</label>
+                <div class="offset-row">
+                  <button class="btn xs btn-secondary" onclick="state.modal.offsetSec=Number((state.modal.offsetSec-0.5).toFixed(1)); renderModal();">-0.5</button>
+                  <input type="number" step="0.5" value="${m.offsetSec}" onchange="state.modal.offsetSec=Number(this.value)||0; renderModal();" />
+                  <button class="btn xs btn-secondary" onclick="state.modal.offsetSec=Number((state.modal.offsetSec+0.5).toFixed(1)); renderModal();">+0.5</button>
+                </div>
+              </div>
+              ${hasMultiline ? `
+                <div class="field full">
+                  <label>双语 / 多行字幕</label>
+                  <select onchange="state.modal.bilingualMode=this.value; renderModal();">
+                    <option value="both" ${m.bilingualMode === "both" ? "selected" : ""}>保留全部行</option>
+                    <option value="first" ${m.bilingualMode === "first" ? "selected" : ""}>仅保留第一行</option>
+                    <option value="second" ${m.bilingualMode === "second" ? "selected" : ""}>仅保留最后一行</option>
+                  </select>
+                </div>
+              ` : ""}
+            </div>
+            <div class="preview-box">
+              <div class="preview-head"><span>实时预览（前 3 句）</span></div>
+              <div class="preview-list">
+                ${segs.slice(0, 3).map(s => `
+                  <div class="preview-row">
+                    <span class="ts num">${fmtTime(s.start)}</span>
+                    <span class="txt">${esc(s.text).replace(/\n/g, "<br/>")}</span>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          </div>
+          <div class="dialog-foot">
+            <button class="btn btn-secondary" onclick="closeModal()">取消</button>
+            <button class="btn btn-primary" onclick="applyCalibration()">应用调整</button>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  // 5) 解析失败弹窗
+  if (state.modal.kind === "error") {
+    root.innerHTML = `
+      <div class="modal-backdrop" onclick="closeModal()">
+        <div class="dialog" role="alertdialog" aria-modal="true" onclick="event.stopPropagation()">
+          <div class="dialog-head">
+            <div>
+              <div class="dialog-title">无法导入这份字幕文件</div>
+              <div class="dialog-sub">${esc(state.modal.fileName)}</div>
+            </div>
+            <button class="icon-btn" onclick="closeModal()" aria-label="关闭">×</button>
+          </div>
+          <div class="dialog-body">
+            <div class="alert-box danger">${ICO.warn}<span>${esc(state.modal.message)}</span></div>
+            <p style="font-size:12.5px">原有视频笔记与转录内容未被修改。你可以重新选择其他字幕文件，或直接使用本地语音转录。</p>
+          </div>
+          <div class="dialog-foot">
+            <button class="btn btn-ghost" style="margin-right:auto" onclick="closeModal(); startTranscribe();">改用语音转录</button>
+            <button class="btn btn-secondary" onclick="closeModal()">关闭</button>
+            <button class="btn btn-primary" onclick="openPickerModal()">重新选择文件</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+}
+
+function closeModal() {
+  state.modal = null;
+  render();
+}
+
+// ==================== 设计说明与对比抽屉 ====================
+function renderSpec() {
+  const el = document.getElementById("spec-drawer");
+  el.innerHTML = `
+    <div class="spec-head">
+      <strong style="font-size:13.5px">设计说明与三方案对比</strong>
+      <button class="icon-btn" onclick="toggleSpec()" aria-label="关闭">×</button>
+    </div>
+    <div class="spec-body">
+      <div class="spec-sec">
+        <h4>核心洞察</h4>
+        <p>用户反馈「视频转录好慢，能否直接导入字幕文件」，真实痛点不止在空态，还发生在<strong>已经点下「开始转录」等得不耐烦的途中</strong>，以及<strong>本地视频同目录已自带 .srt/.vtt 字幕</strong>的场景。</p>
+      </div>
+
+      <div class="spec-sec">
+        <h4>三套方案横向对比</h4>
+        <table class="spec-table">
+          <thead>
+            <tr><th>维度</th><th>方案 A（推荐）</th><th>方案 B</th><th>方案 C</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>正常空态导入</td>
+              <td>选文件 / 拖入直接落库，零弹窗（最轻快）</td>
+              <td>先弹预检窗看前 5 句，再点「导入字幕」</td>
+              <td>同目录自动发现一键导入；手动选正常文件直落</td>
+            </tr>
+            <tr>
+              <td>乱码 / 偏移 / 双语</td>
+              <td>落库后顶部轻提示条提供「时间偏移 / 编码」按需校准 + 一键撤销</td>
+              <td>导入前在预检窗里一次性调好再落库</td>
+              <td>自动检测乱码与时长越界，仅异常时才弹预检窗</td>
+            </tr>
+            <tr>
+              <td>已有转录替换</td>
+              <td>应用内轻量替换确认（展示新字幕前 2 句）</td>
+              <td>预检窗内直接展示替换提示，一次确认</td>
+              <td>自动走预检窗展示替换提示</td>
+            </tr>
+            <tr>
+              <td>AI 自动分章影响</td>
+              <td>若事后改编码/偏移会再次触发分章（可用短 debounce 或等提示条收起后再分章）</td>
+              <td>一次落库，不重复触发 AI 分章</td>
+              <td>异常不落库，正常文件直接触发分章</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="spec-sec">
+        <h4>全局一致的入口设计（三方案共用）</h4>
+        <ul>
+          <li><strong>项目视频页空态</strong>：主按钮「开始转录」旁并列次按钮「导入字幕」，整块转录区支持直接拖放（常态不画大虚线表单框，拖文件经过时浮现暖纸落区）。</li>
+          <li><strong>转录进行中</strong>：进度提示下方提供「已有现成字幕？改用字幕文件」，选好并确认后中止本地 ASR 任务直接切字幕。</li>
+          <li><strong>条目 ⋯ 更多菜单</strong>：新增「导入字幕… / 导入字幕替换…」，随时可覆盖或替换平台字幕 / 旧转录。</li>
+          <li><strong>白板视频抽屉</strong>：顶部工具条补齐「导入字幕」，转录空态与对话锁定空态均提供并列入口。</li>
+        </ul>
+      </div>
+
+      <div class="spec-sec">
+        <h4>数据与架构复用（零新表）</h4>
+        <ul>
+          <li>解析输出直接对齐现有 <code>TranscriptSegment[] = { start, end, text }[]</code>（毫秒），走 <code>updateVideoNoteTranscript</code> 落库，清空旧词级时间戳 <code>transcriptWordSegments</code>。</li>
+          <li>自动复用全链路能力：同步高亮跳播、划选摘到笔记、问 AI、画面挂载字幕（<code>buildWebVtt</code>）、AI 自动章节（<code>useVideoNoteChapters</code> 按 hash 自动刷新）、AI 导出电子书与全文索引。</li>
+          <li>建议首批支持格式：<strong>SRT、WebVTT (.vtt)、ASS/SSA（剥离样式标签）、LRC</strong>；编码优先自动探测 BOM / UTF-8，失败自动回退 GB18030。</li>
+        </ul>
+      </div>
+
+      <div class="spec-sec">
+        <h4>待确认决策点</h4>
+        <ul>
+          <li>倾向 <strong>方案 A</strong>（极简直落）、<strong>方案 B</strong>（先看再导），还是 <strong>方案 C</strong>（加上本地视频同目录自动发现）？</li>
+          <li>「时间偏移 / 双语过滤 / 手动切编码」是第一版就做，还是首批先做「UTF-8/GB18030 自动探测 + 一键导入」，偏移校准留作后续？</li>
+          <li>导入成功后是否默认自动开启「画面挂载字幕」（当前已有转录默认不自动挂载，需手动开）？</li>
+        </ul>
+      </div>
+    </div>
+  `;
+}
+
+function render() {
+  const root = document.getElementById("app-root");
+  root.innerHTML = state.surface === "project" ? renderProjectSurface() : renderWhiteboardSurface();
+  renderModal();
+}
+
+document.addEventListener("click", e => {
+  if (state.menuOpen && !e.target.closest(".menu-wrap")) {
+    state.menuOpen = false;
+    render();
+  }
+});
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    if (state.modal) { closeModal(); return; }
+    if (state.menuOpen) { state.menuOpen = false; render(); return; }
+    if (state.specOpen) { toggleSpec(); return; }
+  }
+});
+
+render();
+</script>
+</body>
+</html>

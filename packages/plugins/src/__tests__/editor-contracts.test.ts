@@ -112,6 +112,44 @@ describe("修复已存正文", () => {
     expect(result.content).toEqual(good.content);
   });
 
+  it("新建与修复以调用时的正文为准，输出中重复出现的来源子树互不共享可变数据", async () => {
+    const value = await catalog();
+    const shared = { type: "paragraph", metadata: { labels: ["原始"] }, children: [text("原文")] };
+    const input = [shared, shared];
+    const creating = value.createDocument(input as never);
+    shared.children[0].text = "调用后变化";
+    shared.metadata.labels.push("后来");
+    const created = await creating;
+    const blocks = created.content as unknown as (typeof shared)[];
+    expect(blocks.map(block => block.children[0].text)).toEqual(["原文", "原文"]);
+    blocks[0].metadata.labels.push("仅第一份");
+    expect(blocks[1].metadata.labels).toEqual(["原始"]);
+    expect(shared.metadata.labels).toEqual(["原始", "后来"]);
+    const ids = created.content.map(node => (node as unknown as { collabId: string }).collabId);
+    expect(new Set(ids).size).toBe(input.length);
+
+    const repairing = value.repairDocument(created.content, created.contracts);
+    blocks[0].children[0].text = "修复期间变化";
+    const repaired = await repairing;
+    expect((repaired.content as unknown as (typeof shared)[])[0].children[0].text).toBe("原文");
+    expect(repaired.repaired).toBe(false);
+    expect(
+      repaired.content.map(node => (node as unknown as { collabId: string }).collabId)
+    ).toEqual(ids);
+  });
+
+  it("循环或指数展开的来源树在分配输出前明确拒绝", async () => {
+    const value = await catalog();
+    const cycle: { type: string; children: unknown[] } = { type: "paragraph", children: [] };
+    cycle.children.push(cycle);
+    await expect(value.createDocument([cycle] as never)).rejects.toThrow("层级");
+    await expect(value.repairDocument([cycle])).rejects.toThrow("层级");
+    let branch: unknown = text("共享叶子");
+    for (let depth = 0; depth < 20; depth++)
+      branch = { type: "paragraph", children: [branch, branch] };
+    await expect(value.createDocument([branch] as never)).rejects.toThrow("节点数量");
+  });
+
   it("补身份与契约、重复身份重新分配，已有有效身份保留", async () => {
     const value = await catalog();
     const pid = value.current("paragraph")!.id;

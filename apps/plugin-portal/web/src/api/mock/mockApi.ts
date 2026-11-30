@@ -161,7 +161,11 @@ export function createMockApi(
         fail("REVISION_CONFLICT", "插件状态已变化");
       const createdAt = new Date().toISOString();
       if (disabling)
-        disabledPlugins.set(input.pluginId, { reason: input.reason, at: createdAt, by: "demo" });
+        disabledPlugins.set(input.pluginId, {
+          reason: input.reason,
+          at: createdAt,
+          by: "demo",
+        });
       else disabledPlugins.delete(input.pluginId);
       const row: PluginModerationEvent = {
         id: input.clientRequestId,
@@ -174,7 +178,10 @@ export function createMockApi(
       pluginEvents.unshift(row);
       return row;
     },
-    listPluginModerationEvents: async () => ({ items: [...pluginEvents], nextCursor: null }),
+    listPluginModerationEvents: async () => ({
+      items: [...pluginEvents],
+      nextCursor: null,
+    }),
     getCommunity: async pluginId => {
       if (disabledPlugins.has(pluginId)) throw new PortalApiError(404, "NOT_FOUND", "插件尚未发布");
       return {
@@ -290,7 +297,11 @@ export function createMockApi(
     getPluginStats: async pluginId => {
       if (!visibleReleasesOf(pluginId).length)
         throw new PortalApiError(404, "NOT_FOUND", "插件未发布");
-      return { downloadsTotal: 0, downloads7d: 0, windowStart: new Date().toISOString() };
+      return {
+        downloadsTotal: 0,
+        downloads7d: 0,
+        windowStart: new Date().toISOString(),
+      };
     },
     getSession: async () => ({
       user,
@@ -406,7 +417,12 @@ export function createMockApi(
       if (row.status === "draft") return structuredClone(row);
       if (row.status !== "pending_review") fail("SUBMISSION_LOCKED", "只有审核中的提交可以撤回");
       if (row.revision !== revision) fail("REVISION_CONFLICT", "记录已变化");
-      const next = { ...row, status: "draft" as const, canEdit: true, revision: revision + 1 };
+      const next = {
+        ...row,
+        status: "draft" as const,
+        canEdit: true,
+        revision: revision + 1,
+      };
       records.set(id, next);
       return structuredClone(next);
     },
@@ -481,7 +497,11 @@ export function createMockApi(
         createdAt: new Date().toISOString(),
       };
       const status = (
-        { approve: "approved", request_changes: "changes_requested", reject: "rejected" } as const
+        {
+          approve: "approved",
+          request_changes: "changes_requested",
+          reject: "rejected",
+        } as const
       )[input.decision];
       records.set(id, {
         ...row,
@@ -540,7 +560,10 @@ export function createMockApi(
       return structuredClone(result);
     },
     packageDownloadUrl: () => null,
-    listFeedback: async id => ({ items: messages.get(id) ?? [], nextCursor: null }),
+    listFeedback: async id => ({
+      items: messages.get(id) ?? [],
+      nextCursor: null,
+    }),
     sendFeedback: async (id, message, requestId) => {
       const list = messages.get(id) ?? [];
       const old = list.find(x => x.id === requestId);

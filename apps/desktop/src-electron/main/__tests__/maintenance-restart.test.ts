@@ -33,6 +33,7 @@ vi.mock("electron", () => ({
 vi.mock("electron-log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock("../modules/content-runtime/composition", () => ({ shutdownLocalContent: vi.fn() }));
 vi.mock("../modules/collaboration", () => ({ default: { shutdown: vi.fn() } }));
+vi.mock("../modules/pi-session-host", () => ({ default: { shutdown: vi.fn() } }));
 vi.mock("../modules/mcp", () => ({ default: { disconnectAll: vi.fn() } }));
 vi.mock("../modules/plugin-backend", () => ({
   arePluginBackendsPaused: () => state.paused,

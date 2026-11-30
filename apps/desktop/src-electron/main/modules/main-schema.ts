@@ -138,6 +138,7 @@ export function ensureMainSchema(db: Database.Database): void {
         db.exec(`DROP TRIGGER IF EXISTS ${trigger}`);
       upgradeContentContractStorage(db);
       upgradeHistoryPayload(db);
+      db.exec("DROP VIEW IF EXISTS document_task_invalid_parts");
       db.exec(MAIN_SCHEMA_SQL);
       upgradeQueryDatabases(db);
       if (projectionMissing)

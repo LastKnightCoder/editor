@@ -1,4 +1,12 @@
-import { ChevronDown, Filter, Image, ScrollText, VenetianMask, X } from "lucide-react";
+import {
+  ChevronDown,
+  CornerDownRight,
+  Filter,
+  Image,
+  ScrollText,
+  VenetianMask,
+  X,
+} from "lucide-react";
 import { Button, FilterPill, IconButton, Loading, Menu, cn } from "@tau/ui";
 import type { AppFeedbackFilter, AppFeedbackSummary } from "../../../../contracts";
 import { formatRelative } from "../../components/format";
@@ -60,6 +68,12 @@ function Row({
             </span>
           )}
           <span>{formatRelative(item.createdAt)}</span>
+          {item.lastReplyAuthor === "user" && (
+            <span className="text-accent-text inline-flex items-center gap-0.5 font-medium">
+              <CornerDownRight size={12} />
+              用户有新回复
+            </span>
+          )}
           {item.imageCount > 0 && (
             <span className="inline-flex items-center gap-0.5">
               <Image size={12} />
@@ -121,7 +135,10 @@ export function FeedbackList({
           <Menu.RadioGroup
             value={filter.kind}
             onValueChange={kind =>
-              onFilterChange({ ...filter, kind: kind as AppFeedbackFilter["kind"] })
+              onFilterChange({
+                ...filter,
+                kind: kind as AppFeedbackFilter["kind"],
+              })
             }
           >
             {(Object.keys(KIND_FILTER_LABELS) as AppFeedbackFilter["kind"][]).map(kind => (
@@ -132,7 +149,7 @@ export function FeedbackList({
           </Menu.RadioGroup>
         </Menu>
         {filter.visitorId && (
-          <span className="bg-accent-soft text-accent-text text-tau-sm inline-flex h-7 items-center gap-1.5 rounded-full pl-2.5 pr-1">
+          <span className="bg-accent-soft text-accent-text text-tau-sm inline-flex h-7 items-center gap-1.5 rounded-full pr-1 pl-2.5">
             <VenetianMask size={13} />
             只看 <span className="font-tau-mono">{filter.visitorId.slice(0, 10)}</span>
             <IconButton

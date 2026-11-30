@@ -111,6 +111,7 @@ async function wrapTools(
       );
       return {
         ...definition,
+        databaseName: entry.databaseName,
         name,
         settingsKey,
         displayName: `${entry.definition.id}:${definition.name.replace(/_/g, "-")}`,

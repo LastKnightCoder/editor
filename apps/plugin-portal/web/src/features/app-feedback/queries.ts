@@ -3,6 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import type {
   AppFeedbackDetail,
   AppFeedbackFilter,
+  AppFeedbackStaffReplyInput,
   AppFeedbackUpdate,
 } from "../../../../contracts";
 import { useApi } from "../../app/api";
@@ -39,6 +40,19 @@ export function useUpdateAppFeedback(id: string) {
       await client.invalidateQueries({ queryKey: [...ROOT, "list"] });
     },
     // 版本冲突说明别处改过：重新拉取详情，让管理员基于最新状态再操作
+    onError: () => client.invalidateQueries({ queryKey: [...ROOT, "detail", id] }),
+  });
+}
+
+export function useReplyAppFeedback(id: string) {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: AppFeedbackStaffReplyInput) => api.replyAppFeedback(id, input),
+    onSuccess: async detail => {
+      client.setQueryData<AppFeedbackDetail>([...ROOT, "detail", id], detail);
+      await client.invalidateQueries({ queryKey: [...ROOT, "list"] });
+    },
     onError: () => client.invalidateQueries({ queryKey: [...ROOT, "detail", id] }),
   });
 }

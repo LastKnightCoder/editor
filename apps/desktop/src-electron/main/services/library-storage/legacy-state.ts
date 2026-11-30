@@ -72,6 +72,15 @@ export function extractLegacyLibraryState(db: Database.Database, scope: LegacyLi
   };
   const tables = tablesOf(db);
   db.transaction(() => {
+    const importHistory = tables.has("runs") && tables.has("receipts");
+    if (importHistory) {
+      if (Number(db.pragma("user_version", { simple: true })) > 1)
+        throw new Error("导入回执格式高于当前版本，未提交迁移");
+      db.prepare(
+        "DELETE FROM receipts WHERE run_id NOT IN (SELECT id FROM runs WHERE source_id=?)"
+      ).run(scope.location.sourceId);
+      db.prepare("DELETE FROM runs WHERE source_id<>?").run(scope.location.sourceId);
+    }
     if (tables.has("sessions")) {
       for (const row of db.prepare("SELECT id,metadata FROM sessions").all() as Array<{
         id: string;
@@ -139,6 +148,7 @@ export function extractLegacyLibraryState(db: Database.Database, scope: LegacyLi
       "checkpoint_reclaims",
       "remote_branches",
       "remote_receipts",
+      ...(importHistory ? ["runs", "receipts"] : []),
     ]);
     for (const table of tables) {
       if (known.has(table)) continue;

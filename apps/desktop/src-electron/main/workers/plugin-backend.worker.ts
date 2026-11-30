@@ -7,7 +7,11 @@ import {
   type BackendContext,
   type BackendProcessResult,
 } from "@tau/plugins/backend";
-import { backendJson, type BackendRequest } from "@tau/plugins/backend-protocol";
+import {
+  backendJson,
+  parseBackendProcessOptions,
+  type BackendRequest,
+} from "@tau/plugins/backend-protocol";
 
 const port = process.parentPort;
 if (!port) throw new Error("插件后台必须由宿主启动");
@@ -22,13 +26,22 @@ const tools = new Map<
 const processTools: BackendContext["process"] = {
   run(toolId, args = [], options) {
     options?.signal?.throwIfAborted();
+    const executionOptions = parseBackendProcessOptions(options ?? {});
     return new Promise((resolve, reject) => {
       const id = randomUUID();
       const cancel = () => {
         port.postMessage({ type: "tool-cancel", generation, id });
-        finish(new Error("外部工具已取消"));
       };
-      const timer = setTimeout(() => finish(new Error("外部工具响应超时")), 35_000);
+      const timer =
+        executionOptions.timeoutMs === 0
+          ? undefined
+          : setTimeout(
+              () => {
+                cancel();
+                finish(new Error("外部工具响应超时，进程停止未确认"));
+              },
+              Math.min((executionOptions.timeoutMs ?? 30000) + 5000, 0x7fffffff)
+            );
       const cleanup = () => {
         clearTimeout(timer);
         options?.signal?.removeEventListener("abort", cancel);
@@ -47,7 +60,9 @@ const processTools: BackendContext["process"] = {
           id,
           toolId,
           args: backendJson([...args]),
+          ...executionOptions,
         });
+        if (options?.signal?.aborted) cancel();
       } catch (error) {
         finish(error instanceof Error ? error : new Error("外部工具请求失败"));
       }

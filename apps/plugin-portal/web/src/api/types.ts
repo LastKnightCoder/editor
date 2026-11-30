@@ -23,6 +23,7 @@ import type {
   AppFeedbackDetail,
   AppFeedbackFilter,
   AppFeedbackPage,
+  AppFeedbackStaffReplyInput,
   AppFeedbackUpdate,
 } from "../../../contracts";
 
@@ -64,6 +65,7 @@ export interface PortalApi {
   listAppFeedback(filter: AppFeedbackFilter, cursor: string | null): Promise<AppFeedbackPage>;
   getAppFeedback(id: string): Promise<AppFeedbackDetail>;
   updateAppFeedback(id: string, input: AppFeedbackUpdate): Promise<AppFeedbackDetail>;
+  replyAppFeedback(id: string, input: AppFeedbackStaffReplyInput): Promise<AppFeedbackDetail>;
   /** 附件需管理员会话，取回 Blob 后由页面生成 object URL */
   getAppFeedbackAttachment(id: string, attachmentId: string): Promise<Blob>;
   getCommunity(

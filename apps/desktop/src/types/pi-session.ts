@@ -7,6 +7,22 @@ import type { PiThinkingLevel } from "./pi-llm";
 import type { UsageSource } from "./model-usage";
 import type { ToolRisk } from "./tool";
 import type { AskQuestionPayload } from "@tau/shared/chat-core";
+import type { AgentControlContext, AgentExecutionStamp } from "@tau/plugins/agent";
+import type { AgentProtocolErrorData } from "@tau/plugins/agent-protocol";
+import type { JsonValue } from "@tau/plugins";
+
+export type PiSessionOperationFailure = {
+  ok: false;
+  error: string;
+  failure: AgentProtocolErrorData;
+};
+export type PiSessionControlContextResult =
+  | { ok: true; context: AgentControlContext }
+  | PiSessionOperationFailure;
+export type PiSessionControlResult<T> =
+  | { ok: true; value: T; execution: AgentExecutionStamp }
+  | PiSessionOperationFailure;
+export type PiSessionOperationResult = PiSessionControlResult<JsonValue>;
 
 /** 桌面工具清单项（渲染端 ToolRegistry 序列化）：JSON Schema 直通 pi */
 export interface PiHostToolSpec {
@@ -72,7 +88,9 @@ export interface PiHostToolCallResult {
 
 /** 主进程 pi-tool-call 事件载荷（工具桥：pi 调用 → 渲染端执行） */
 export interface PiToolCallPayload {
+  toolSetId?: string;
   executionId?: string;
+  execution?: AgentExecutionStamp;
   sessionId: string;
   toolCallId: string;
   toolName: string;
@@ -155,6 +173,8 @@ export interface PiBrowserSessionInfo {
 
 /** 会话创建参数（PiSessionCreateRequest 的渲染端形状） */
 export interface PiSessionCreateRequestV2 {
+  toolSetId?: string;
+  extensions?: import("@tau/plugins/agent").PreparedAgentExtension[];
   toolScope?: string;
   databaseName?: string;
   sessionId: string;

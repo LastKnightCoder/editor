@@ -463,7 +463,7 @@ export function paletteCommands(): PaletteCommand[] {
       },
       icon: FolderInput,
       keywords:
-        "import folder zip markdown obsidian typora migrate 导入 批量 文件夹 压缩包 迁移 迁入 笔记",
+        "import folder zip markdown obsidian typora notion airtable migrate 导入 批量 文件夹 压缩包 迁移 迁入 笔记 在线",
       kind: "action",
       action: "import-batch",
     },

@@ -16,6 +16,7 @@ const mainSegments = [
   "main/11_content_contracts.sql",
   "main/13_content_blocks.sql",
   "main/14_content_history_versions.sql",
+  "main/15_content_import_origins.sql",
   "main/12_whiteboard_documents.sql",
   "main/20_content.sql",
   "main/30_project.sql",

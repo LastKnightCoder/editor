@@ -43,6 +43,29 @@ import { EbookExportDialog } from "../../app-kit/parts/EbookExportDialog";
 import { ProjectCrumb, ProjectTreePage } from "../../app-kit/pages/ProjectTreePage";
 import { VideoNotePage } from "../../app-kit/pages/VideoNotePage";
 import { OnlineVideoDialog } from "../../app-kit/parts/OnlineVideoDialog";
+import { QuizDialog } from "../../app-kit/parts/QuizDialog";
+import { MindmapView, NoteView, ResourceReader, TaskProgress, promptOf } from "../../app-kit/parts/NotebookStage";
+import { ASK, ASK_OUTLINE, FLOW_TEXT, HIGHLIGHTS, MINDMAP, NB, OUTLINE, QUIZ } from "../../mock/notebook";
+import { NotebookWorkspace } from "../../app-kit/pages/NotebookPage";
+import { VideoNoteChat } from "../../app-kit/parts/VideoNoteChat";
+import { AddResourceDialog, NotePickerDialog, type AddResourceState } from "../../app-kit/parts/AddResourceDialog";
+import { GenerateDialog } from "../../app-kit/parts/GenerateDialog";
+import { CreateNotebookDialog, NotebookListPage } from "../../app-kit/pages/NotebookListPage";
+
+const nbBehind = (dialog: React.ReactNode) => (
+  <AppWindow active="vibe-learning" crumb={NB.title}>
+    <NotebookWorkspace resources={NB_ALL.slice(0, 2)} outputs={[]} chat={docked => <VideoNoteChat variant="notebook" docked={docked} />} />
+    {dialog}
+  </AppWindow>
+);
+const nbAdd = (state: AddResourceState, pressed?: Parameters<typeof AddResourceDialog>[0]["pressed"]) => nbBehind(<AddResourceDialog state={state} appear={1} pressed={pressed} />);
+
+const NB_ALL = [
+  { ...NB.sources.flow, status: "converting" as const, percent: 62 },
+  { ...NB.sources.web, status: "indexing" as const },
+  { ...NB.sources.video, status: "downloading" as const, percent: 38 },
+  { ...NB.sources.card1, appear: 0.5 },
+];
 
 /** 白板全部画出、视口适配全部内容（纸面 1186×834） */
 const BOARD_FULL: BoardReveal = { shapes: [1, 1, 1], arrows: 1, link: 1, mind: MIND_NODES.map(() => 1), ref: 1 };
@@ -339,6 +362,155 @@ export const GALLERY_PAGES = {
   notebook: () => (
     <AppWindow active="vibe-learning" crumb="专注与深度工作">
       <NotebookPage state={{ added: 1, ask: 1, answer: 1 }} />
+    </AppWindow>
+  ),
+  nbEmpty: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <NotebookWorkspace resources={[]} outputs={[]} chat={docked => <VideoNoteChat variant="notebook" docked={docked} />} />
+    </AppWindow>
+  ),
+  nbAdding: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <NotebookWorkspace resources={NB_ALL} outputs={[]} pressed="add-resource" chat={docked => <VideoNoteChat variant="notebook" docked={docked} input="为什么被打断之后" caret />} />
+    </AppWindow>
+  ),
+  nbAsk: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <NotebookWorkspace
+        resources={[NB.sources.flow, NB.sources.web, { ...NB.sources.video, status: "transcribing", percent: 54 }, NB.sources.card1, NB.sources.card2]}
+        outputs={[]}
+        chat={docked => <VideoNoteChat variant="notebook" docked={docked} turns={[{ exchange: ASK, user: 1, tools: [1, 1, 1], answer: 0.7 }]} />}
+      />
+    </AppWindow>
+  ),
+  nbDocking: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <NotebookWorkspace
+        resources={Object.values(NB.sources)}
+        outputs={[]}
+        active="flow"
+        dock={0.5}
+        stage={<ResourceReader title={NB.sources.flow.title} heading={FLOW_TEXT.heading} paragraphs={FLOW_TEXT.paragraphs} />}
+        chat={docked => <VideoNoteChat variant="notebook" docked={docked} turns={[{ exchange: ASK, user: 1, tools: [1, 1, 1], answer: 1 }]} />}
+      />
+    </AppWindow>
+  ),
+  nbDocked: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <NotebookWorkspace
+        resources={Object.values(NB.sources)}
+        outputs={[
+          { id: "hl", kind: "highlights", title: HIGHLIGHTS.title },
+          { id: "mm", kind: "mindmap", title: MINDMAP.title },
+          { id: "ol", kind: "outline", title: OUTLINE.title, generating: true, appear: 1 },
+        ]}
+        active="mm"
+        stage={<MindmapView title={MINDMAP.title} tree={MINDMAP} reveal={3} />}
+        chat={docked => (
+          <VideoNoteChat
+            variant="notebook"
+            docked={docked}
+            turns={[
+              { exchange: ASK, user: 1, tools: [1, 1, 1], answer: 1 },
+              { exchange: ASK_OUTLINE, user: 1, tools: [1], answer: 1, product: { kind: "outline", title: OUTLINE.title, status: "输出中", running: true, action: "生成过程" } },
+            ]}
+          />
+        )}
+      />
+    </AppWindow>
+  ),
+  nbList: () => (
+    <AppWindow active="vibe-learning">
+      <NotebookListPage pressedCreate created={{ item: { title: NB.title, desc: NB.goal, count: 0, time: "刚刚创建" }, appear: 0.6 }} />
+    </AppWindow>
+  ),
+  nbCreate: () => (
+    <AppWindow active="vibe-learning">
+      <NotebookListPage />
+      <CreateNotebookDialog appear={1} title={NB.title} desc="搞懂专注为什么" caret="desc" />
+    </AppWindow>
+  ),
+  nbProductReady: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <NotebookWorkspace
+        resources={Object.values(NB.sources)}
+        outputs={[{ id: "ol", kind: "outline", title: OUTLINE.title }]}
+        active="flow"
+        stage={<ResourceReader title={NB.sources.flow.title} heading={FLOW_TEXT.heading} paragraphs={FLOW_TEXT.paragraphs} />}
+        chat={docked => (
+          <VideoNoteChat
+            variant="notebook"
+            docked={docked}
+            turns={[{ exchange: ASK_OUTLINE, user: 1, tools: [1], answer: 1, product: { kind: "outline", title: OUTLINE.title, status: "已生成", action: "打开", pressed: true } }]}
+          />
+        )}
+      />
+    </AppWindow>
+  ),
+  nbAddFile: () => nbAdd({ tab: "file", dragOver: true, uploaded: ["心流.pdf"] }),
+  nbAddWeb: () => nbAdd({ tab: "url", url: NB.web.url, caret: true }, "clip"),
+  nbAddWebFetch: () => nbAdd({ tab: "url", url: NB.web.url, step: "extracting" }),
+  nbAddVideo: () => nbAdd({ tab: "video", provider: NB.video.provider, url: NB.video.url, parsing: true }),
+  nbAddVideoResolved: () =>
+    nbAdd({ tab: "video", provider: NB.video.provider, url: NB.video.url, resolved: { title: NB.sources.video.title, variants: NB.video.variants, selected: NB.video.selected, appear: 1 } }),
+  nbAddNote: () => nbAdd({ tab: "note" }, "pick"),
+  nbPicker: () => nbBehind(<NotePickerDialog appear={1} picked={NB.pickedNotes} items={NB.pickerItems} />),
+  nbGenerate: () => nbBehind(<GenerateDialog kind="highlights" resources={Object.values(NB.sources)} selected={["flow"]} appear={1} pressed />),
+  nbGenerateQuiz: () => nbBehind(<GenerateDialog kind="quiz" resources={Object.values(NB.sources)} selected={Object.keys(NB.sources)} appear={1} />),
+  nbReader: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <div className="bg-surface shadow-card rounded-tau-lg mx-4 mb-4 h-[calc(100%-20px)] overflow-hidden">
+        <ResourceReader title={NB.sources.flow.title} heading={FLOW_TEXT.heading} paragraphs={FLOW_TEXT.paragraphs} pressed="highlights" />
+      </div>
+    </AppWindow>
+  ),
+  nbQuizTask: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <div className="bg-surface shadow-card rounded-tau-lg mx-4 mb-4 h-[calc(100%-20px)] overflow-hidden">
+        <TaskProgress
+          kind="quiz"
+          title={QUIZ.title}
+          basedOn={["心流.pdf", "注意力为什么越来越稀缺"]}
+          running={false}
+          chars={3120}
+          seconds={48}
+          quiz={{ prompts: QUIZ.questions.map(promptOf), total: QUIZ.total }}
+        />
+      </div>
+    </AppWindow>
+  ),
+  nbNotes: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <div className="bg-surface shadow-card rounded-tau-lg mx-4 mb-4 flex h-[calc(100%-20px)] overflow-hidden">
+        <div className="flex-1">
+          <NoteView kind="highlights" title={HIGHLIGHTS.title} sections={HIGHLIGHTS.sections.map(s => ({ heading: s.heading, items: s.points }))} />
+        </div>
+        <div className="flex-1">
+          <NoteView kind="outline" title={OUTLINE.title} sections={OUTLINE.steps.map(s => ({ heading: s.heading, items: s.items }))} reveal={0.6} />
+        </div>
+      </div>
+    </AppWindow>
+  ),
+  nbMindmap: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <div className="bg-surface shadow-card rounded-tau-lg mx-4 mb-4 h-[calc(100%-20px)] overflow-hidden">
+        <MindmapView title={MINDMAP.title} tree={MINDMAP} reveal={3} />
+      </div>
+    </AppWindow>
+  ),
+  nbQuiz: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <QuizDialog title={QUIZ.title} total={QUIZ.total} questions={QUIZ.questions} appear={1} answering={{ index: 0, picked: 1, feedback: 1 }} />
+    </AppWindow>
+  ),
+  nbQuizCloze: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <QuizDialog title={QUIZ.title} total={QUIZ.total} questions={QUIZ.questions} appear={1} answering={{ index: 2, typed: "改变", caret: true, feedback: 0 }} />
+    </AppWindow>
+  ),
+  nbQuizResult: () => (
+    <AppWindow active="vibe-learning" crumb={NB.title}>
+      <QuizDialog title={QUIZ.title} total={QUIZ.total} questions={QUIZ.questions} appear={1} result={{ ...QUIZ.result, count: 1 }} />
     </AppWindow>
   ),
   loopCard: () => (

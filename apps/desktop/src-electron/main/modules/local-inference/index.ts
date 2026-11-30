@@ -56,7 +56,8 @@ class LocalInferenceService {
     for (const text of texts) {
       const reply = await this.client.request(
         { kind: "embed", text, modelPath, devicePolicy: options.devicePolicy || "auto" },
-        options.priority || "background"
+        options.priority || "background",
+        { model: getEmbeddingModelEntry(options.modelName)?.name }
       );
       if (reply.kind !== "embed") throw new Error("本地推理响应类型不匹配");
       result.embeddings.push(...reply.value.embeddings);
@@ -92,7 +93,8 @@ class LocalInferenceService {
     if (!fs.existsSync(modelPath)) return { success: true, health: unloaded };
     const reply = await this.client.request(
       { kind: "warmup", modelPath, devicePolicy: options.devicePolicy || "auto" },
-      "interactive"
+      "interactive",
+      { model: getEmbeddingModelEntry(options.modelName)?.name, reason: "health-warmup" }
     );
     if (reply.kind !== "warmup") throw new Error("本地推理响应类型不匹配");
     return { success: true, health: reply.value };

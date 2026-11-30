@@ -50,6 +50,8 @@ vi.mock("../../services/plugin-backend/terminate", () => ({
 }));
 
 class Child extends EventEmitter {
+  stdout = new EventEmitter();
+  stderr = new EventEmitter();
   pid = 999;
   postMessage(message: { type: string; generation: string }) {
     if (message.type === "init" || message.type === "stop" || message.type === "ping")
@@ -61,6 +63,7 @@ class Child extends EventEmitter {
       );
   }
   kill() {
+    queueMicrotask(() => this.emit("exit", 0));
     return true;
   }
 }
@@ -149,6 +152,32 @@ it("自动启动没有授权时不执行，前台授予后启动，暂停后阻�
   await request("grant", "example.backend", snapshot.digest, null);
   await backend.activatePluginBackends();
   expect(state.spawn).toHaveBeenCalledTimes(2);
+});
+
+it("后台输出进入宿主日志并保留插件版本身份，标准输出与错误输出分级", async () => {
+  const child = new Child();
+  state.spawn.mockImplementationOnce(() => child);
+  const snapshot = await request("snapshot", "example.backend");
+  await request("grant", "example.backend", snapshot.digest, "always");
+  const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    child.stdout.emit("data", Buffer.from("installer started\n"));
+    child.stderr.emit("data", Buffer.from("installer canceled\n"));
+    expect(info).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ pluginId: "example.backend", revision: snapshot.digest }),
+      "installer started"
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ pluginId: "example.backend", revision: snapshot.digest }),
+      "installer canceled"
+    );
+  } finally {
+    info.mockRestore();
+    warn.mockRestore();
+  }
 });
 
 it("旧版本摘要和后台窗口不能提交授权，临时授权在停用后失效", async () => {

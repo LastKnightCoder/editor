@@ -38,6 +38,11 @@
   "subtitle.needsTranscript": "Transcribe before adding subtitles",
   "subtitle.mounted": "Subtitles added (select to remove)",
   "subtitle.mount": "Add subtitles",
+  "subtitle.import": "Import subtitles",
+  "subtitle.switchToSubtitle": "Use subtitle file",
+  "subtitle.dropHint": "Drop to import subtitles",
+  "subtitle.dropReplaceHint": "Drop to replace transcript",
+  "subtitle.dropFormats": "Supports SRT, WebVTT, ASS/SSA, LRC",
   "note.deleteTitle": "Delete note card",
   "note.deleteConfirm": "Delete this note card?",
   "settings.open": "Open settings"

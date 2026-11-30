@@ -1,5 +1,6 @@
 import type {
   AppFeedbackDetail,
+  AppFeedbackPublicStatus,
   AppFeedbackStatus,
   AppFeedbackSummary,
 } from "../../../../contracts";
@@ -22,10 +23,19 @@ function sample(
     imageCount: 0,
     hasLogs: false,
     contact: null,
-    context: { appVersion: "0.59.0", platform: "darwin", osVersion: "15.4", arch: "arm64" },
+    context: {
+      appVersion: "0.59.0",
+      platform: "darwin",
+      osVersion: "15.4",
+      arch: "arm64",
+    },
     note: "",
     revision: 0,
     attachments: [],
+    lastReplyAuthor: null,
+    publicStatus: "received",
+    publicUpdatedAt: createdAt,
+    replies: [],
     updatedAt: createdAt,
     createdAt,
     ...partial,
@@ -39,10 +49,27 @@ const SCREENSHOT = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="
 <rect x="560" y="380" width="250" height="120" rx="10" fill="#efe4d3"/><rect x="260" y="370" width="340" height="140" fill="none" stroke="#b0564d" stroke-width="4" rx="6"/>
 </svg>`;
 
+/** 与服务端一致：ignored 不改变反馈者看到的状态 */
+function withStatus(row: AppFeedbackDetail, status: AppFeedbackStatus | undefined) {
+  if (!status) return {};
+  if (status === "ignored") return { status };
+  const publicStatus: AppFeedbackPublicStatus = status === "new" ? "received" : status;
+  return {
+    status,
+    publicStatus,
+    publicUpdatedAt:
+      publicStatus === row.publicStatus ? row.publicUpdatedAt : new Date().toISOString(),
+  };
+}
+
 /** 模拟模式的用户反馈：几条覆盖不同类型与附件组合的样例 */
 export function createAppFeedbackMock(): Pick<
   PortalApi,
-  "listAppFeedback" | "getAppFeedback" | "updateAppFeedback" | "getAppFeedbackAttachment"
+  | "listAppFeedback"
+  | "getAppFeedback"
+  | "updateAppFeedback"
+  | "replyAppFeedback"
+  | "getAppFeedbackAttachment"
 > {
   const rows = new Map<string, AppFeedbackDetail>(
     [
@@ -81,7 +108,19 @@ export function createAppFeedbackMock(): Pick<
         kind: "other",
         message: "界面很好看，用了一周了，谢谢作者。",
         status: "done",
+        publicStatus: "done",
         createdAt: hoursAgo(50),
+        lastReplyAuthor: "staff",
+        replies: [
+          {
+            id: "r-1",
+            author: "staff",
+            body: "谢谢支持！",
+            requests: [],
+            attachments: [],
+            createdAt: hoursAgo(49),
+          },
+        ],
       }),
     ].map(row => [row.id, row])
   );
@@ -100,6 +139,7 @@ export function createAppFeedbackMock(): Pick<
     platform: row.platform,
     imageCount: row.imageCount,
     hasLogs: row.hasLogs,
+    lastReplyAuthor: row.lastReplyAuthor,
     createdAt: row.createdAt,
   });
   return {
@@ -109,7 +149,13 @@ export function createAppFeedbackMock(): Pick<
           (filter.kind === "all" || row.kind === filter.kind) &&
           (!filter.visitorId || row.visitorId === filter.visitorId)
       );
-      const counts: Record<AppFeedbackStatus, number> = { new: 0, doing: 0, done: 0, ignored: 0 };
+      const counts: Record<AppFeedbackStatus, number> = {
+        new: 0,
+        doing: 0,
+        waiting_user: 0,
+        done: 0,
+        ignored: 0,
+      };
       for (const row of scoped) counts[row.status] += 1;
       return {
         items: scoped
@@ -126,10 +172,37 @@ export function createAppFeedbackMock(): Pick<
         throw new PortalApiError(409, "REVISION_CONFLICT", "这条反馈刚被更新过，请刷新后重试");
       const next = {
         ...row,
-        status: input.status ?? row.status,
+        ...withStatus(row, input.status),
         note: input.note ?? row.note,
         revision: row.revision + 1,
         updatedAt: new Date().toISOString(),
+      };
+      rows.set(id, next);
+      return next;
+    },
+    replyAppFeedback: async (id, input) => {
+      const row = get(id);
+      if (row.revision !== input.revision)
+        throw new PortalApiError(409, "REVISION_CONFLICT", "这条反馈刚被更新过，请刷新后重试");
+      const now = new Date().toISOString();
+      const next: AppFeedbackDetail = {
+        ...row,
+        ...withStatus(row, input.status),
+        publicUpdatedAt: now,
+        lastReplyAuthor: "staff",
+        replies: [
+          ...row.replies,
+          {
+            id: crypto.randomUUID(),
+            author: "staff",
+            body: input.body.trim(),
+            requests: input.requests ?? [],
+            attachments: [],
+            createdAt: now,
+          },
+        ],
+        revision: row.revision + 1,
+        updatedAt: now,
       };
       rows.set(id, next);
       return next;

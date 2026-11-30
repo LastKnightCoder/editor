@@ -7,7 +7,7 @@ import { ContentDocumentTable } from "../../tables/content-document";
 import Database from "better-sqlite3";
 import * as Y from "yjs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import schema from "@tau/db-schema/schema/main.sql?raw";
@@ -123,6 +123,13 @@ const call = (name: string, owner: number, ...args: unknown[]) =>
     state.handlers.get(`whiteboard-document:${name}`),
     "state.handlers.get(`whiteboard-document:${nam..."
   )(event(owner), ...args);
+function savedFile(name: string, bytes: Uint8Array) {
+  const directory = join(state.dir, "resources");
+  mkdirSync(directory, { recursive: true });
+  const path = join(directory, name);
+  writeFileSync(path, bytes);
+  return path;
+}
 async function opened() {
   const created = await call("create", 1, "A", "doc", Y.encodeStateAsUpdate(source), "board");
   return Promise.all([
@@ -282,7 +289,7 @@ it("稳定外部引用只解析当前来源，不能误读本机同号实体或�
   state.windowToDatabase.set(2, "B");
   expect(() => call("resolve-entity", 2, "A", reference)).toThrow("旧资料库");
 });
-it("媒体按文档缓存为不透明引用，错误窗口和已关闭租约不能读取", async () => {
+it("已存储的媒体按文档登记为不透明引用，错误窗口和已关闭租约不能读取", async () => {
   const created = await call(
     "create",
     1,
@@ -293,11 +300,8 @@ it("媒体按文档缓存为不透明引用，错误窗口和已关闭租约不�
   );
   const view = await call("open", 1, "A", created.contentIds[0], "resource-view");
   const bytes = new Uint8Array([1, 2, 3]);
-  const reference = await call("resource-upload", 1, view.leaseId, {
-    name: "photo.png",
-    mime: "image/png",
-    bytes,
-  });
+  const path = savedFile("photo.png", bytes);
+  const reference = await call("resource-prepare", 1, view.leaseId, path);
   expect(reference).toMatch(/^tau-collab-local:/);
   expect((await call("resource-read", 1, view.leaseId, reference)).bytes).toEqual(bytes);
   await expect(call("resource-read", 2, view.leaseId, reference)).rejects.toThrow("窗口");
@@ -306,6 +310,43 @@ it("媒体按文档缓存为不透明引用，错误窗口和已关闭租约不�
   );
   await call("release", 1, view.leaseId);
   await expect(call("resource-read", 1, view.leaseId, reference)).rejects.toThrow();
+});
+it.each([false, true])("大于协作附件限额的视频仍可在白板登记和复制（共享=%s）", async shared => {
+  // 用户反馈：未共享白板插入大视频被协作配额拒绝，且没有失败提示。
+  const [left] = await opened();
+  const created = await call("create", 1, "A", "target", Y.encodeStateAsUpdate(source), "board");
+  const right = await call("open", 1, "A", created.contentIds[0], "target");
+  if (shared)
+    must(state.assetStore, "state.assetStore").set(
+      `whiteboard-binding:A:${left.identity.documentId}`,
+      { serverUrl: "https://collab.test", documentId: "room" }
+    );
+  const path = savedFile("video.mp4", new Uint8Array([1, 2, 3]));
+  const size = 25 * 1024 * 1024 + 1;
+  truncateSync(path, size);
+  const reference = await call("resource-prepare", 1, left.leaseId, path);
+  expect(await call("resource-resolve", 1, left.leaseId, reference)).toBe(path);
+  const copied = await call(
+    "resource-import",
+    1,
+    right.leaseId,
+    left.identity.documentId,
+    reference
+  );
+  expect(statSync(await call("resource-resolve", 1, right.leaseId, copied)).size).toBe(size);
+  // 文件包的内嵌资源预算独立保留，不能重新限制本地插入。
+  await expect(call("resource-read", 1, left.leaseId, reference)).rejects.toThrow("导出预算");
+});
+it("外部存储地址保持原地址，不能登记私有文件或带凭据的地址", async () => {
+  const [view] = await opened();
+  const external = "https://storage.test/video.mp4";
+  expect(await call("resource-prepare", 1, view.leaseId, external)).toBe(external);
+  const privateFile = join(state.dir, "setting.json");
+  writeFileSync(privateFile, "PRIVATE_FIXTURE");
+  await expect(call("resource-prepare", 1, view.leaseId, privateFile)).rejects.toThrow("资源目录");
+  await expect(
+    call("resource-prepare", 1, view.leaseId, "https://user:password@storage.test/video.mp4")
+  ).rejects.toThrow();
 });
 it("跨文档复制资产重新登记，源不可访问时目标文档保持原样", async () => {
   const first = await call(
@@ -327,11 +368,7 @@ it("跨文档复制资产重新登记，源不可访问时目标文档保持原�
   const left = await call("open", 1, "A", first.contentIds[0], "left");
   const right = await call("open", 1, "A", second.contentIds[0], "right");
   const bytes = new Uint8Array([9, 8, 7]);
-  const original = await call("resource-upload", 1, left.leaseId, {
-    name: "photo.png",
-    mime: "image/png",
-    bytes,
-  });
+  const original = await call("resource-prepare", 1, left.leaseId, savedFile("photo.png", bytes));
   const copy = await call("resource-import", 1, right.leaseId, left.identity.documentId, original);
   expect(copy).not.toBe(original);
   expect((await call("resource-read", 1, right.leaseId, copy)).bytes).toEqual(bytes);

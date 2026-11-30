@@ -151,6 +151,13 @@ export default class ChatSessionTable {
     return row ? this.parse(row) : null;
   }
 
+  static getByFile(db: Database.Database, file: string): ChatSessionRow | null {
+    const row = db.prepare("SELECT * FROM chat_session WHERE session_file = ?").get(file) as
+      | RawRow
+      | undefined;
+    return row ? this.parse(row) : null;
+  }
+
   /** 按场景列出会话：置顶（order_num 非空）在前、其余按最近更新降序——与旧列表语义一致 */
   static list(db: Database.Database, filter?: ChatSessionListFilter): ChatSessionRow[] {
     const where: string[] = [];

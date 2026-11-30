@@ -7,6 +7,9 @@ const t = pluginTranslator.t;
 
 /** 详情页的显示顺序与文案，按实际注册的稳定类型统计。 */
 export const CONTRIBUTION_LABELS: Record<PluginContributionKind, string> = {
+  get importer() {
+    return t("contribution.importer");
+  },
   get page() {
     return t("contribution.page");
   },
@@ -78,6 +81,15 @@ export const CONTRIBUTION_LABELS: Record<PluginContributionKind, string> = {
   },
   get "notebook-output"() {
     return t("contribution.notebook-output");
+  },
+  get "agent-extension-provider"() {
+    return t("contribution.agent-extension-provider");
+  },
+};
+/** 用户不熟悉的贡献类型附一句说明。 */
+export const CONTRIBUTION_HINTS: Partial<Record<PluginContributionKind, string>> = {
+  get "agent-extension-provider"() {
+    return t("contribution.agent-extension-provider.hint");
   },
 };
 export const SYSTEM_ACCESS_LABELS: Record<PluginSystemAccess, string> = {

@@ -122,8 +122,10 @@ export function getSessionTranscript(
     ) {
       const data = entry.data;
       if (!Array.isArray(data.content) || typeof data.modelText !== "string") continue;
-      const index = pendingUsers.findIndex(
-        user => userText(user.message.content) === data.modelText
+      const index = pendingUsers.findIndex(user =>
+        typeof data.inputId === "string"
+          ? user.message.inputId === data.inputId
+          : userText(user.message.content) === data.modelText
       );
       if (index < 0) continue;
       const [user] = pendingUsers.splice(index, 1);

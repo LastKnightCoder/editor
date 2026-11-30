@@ -38,6 +38,11 @@
   "subtitle.needsTranscript": "請先轉錄再加入字幕",
   "subtitle.mounted": "已加入字幕（可關閉）",
   "subtitle.mount": "加入字幕",
+  "subtitle.import": "匯入字幕",
+  "subtitle.switchToSubtitle": "改用字幕檔案",
+  "subtitle.dropHint": "放開以匯入字幕檔案",
+  "subtitle.dropReplaceHint": "放開以取代目前字幕",
+  "subtitle.dropFormats": "支援 SRT、WebVTT、ASS/SSA、LRC",
   "note.deleteTitle": "刪除筆記卡片",
   "note.deleteConfirm": "確定刪除這張筆記卡片嗎？",
   "settings.open": "開啟設定"

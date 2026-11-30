@@ -1,4 +1,5 @@
 import type { MessageContent } from "./llm";
+import type { AgentExecutionStamp } from "@tau/plugins/agent";
 
 export type { ToolCallPayload } from "@tau/shared";
 
@@ -51,6 +52,7 @@ export interface ToolExecutionMetadata {
   flags?: ToolExecutionFlags;
   agentTitle?: string;
   executionId?: string;
+  agentExecution?: AgentExecutionStamp;
 }
 
 export interface ToolExecutionContext {
@@ -76,6 +78,7 @@ export type ToolExecutor = (
 export type ToolRisk = "read" | "write" | "execute";
 
 export interface ToolDefinition {
+  databaseName?: string;
   executionIdentity?: string;
   name: string;
   /** 逐工具偏好的稳定键；未指定时使用调用名。 */

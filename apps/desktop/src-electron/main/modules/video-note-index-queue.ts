@@ -265,7 +265,7 @@ class VideoNoteIndexQueue implements Module {
       const embeddings = await embeddingService.embedTexts(
         toEmbeddingTarget(embeddingConfig),
         batch.map(item => item.text),
-        { databaseName: task.mainDbName }
+        { databaseName: task.mainDbName, task: "video-note-index" }
       );
       for (let j = 0; j < batch.length; j++) {
         if (embeddings[j] && embeddings[j].length > 0) {

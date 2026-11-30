@@ -38,6 +38,11 @@
   "subtitle.needsTranscript": "请先转录后再挂载字幕",
   "subtitle.mounted": "已挂载字幕（可关闭）",
   "subtitle.mount": "挂载字幕",
+  "subtitle.import": "导入字幕",
+  "subtitle.switchToSubtitle": "改用字幕文件",
+  "subtitle.dropHint": "松开以导入字幕文件",
+  "subtitle.dropReplaceHint": "松开以替换当前字幕",
+  "subtitle.dropFormats": "支持 SRT、WebVTT、ASS/SSA、LRC",
   "note.deleteTitle": "删除笔记卡片",
   "note.deleteConfirm": "确定删除该笔记卡片吗？",
   "settings.open": "打开设置"

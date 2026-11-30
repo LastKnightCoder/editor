@@ -360,6 +360,15 @@ CREATE TABLE IF NOT EXISTS content_history_versions (
   CHECK (payload IS NOT NULL OR retired=1)
 );
 
+CREATE TABLE IF NOT EXISTS content_import_origins (
+  content_id INTEGER PRIMARY KEY REFERENCES contents(id) ON DELETE CASCADE,
+  importer_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  created_at INTEGER,
+  updated_at INTEGER,
+  properties TEXT NOT NULL DEFAULT '{}'
+);
+
 -- 已建立来源基线的白板文档；页表只存投影，完整二进制用于从库快照恢复同一 CRDT。
 CREATE TABLE IF NOT EXISTS whiteboard_documents (
   document_id TEXT PRIMARY KEY,
@@ -1461,7 +1470,11 @@ WHERE NOT json_valid(p.content) OR json_type(CASE WHEN json_valid(p.content) THE
 OR EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(p.content) THEN p.content ELSE '[]' END) j
 WHERE j.type='object' AND CASE WHEN j.type='object' THEN json_extract(j.value,'$.type') END='check-list-item'
 AND (CASE WHEN j.type='object' THEN json_type(j.value,'$.taskId') END IS NOT 'text' OR CASE WHEN j.type='object' THEN length(json_extract(j.value,'$.taskId')) END=0))
-OR EXISTS(SELECT 1 FROM document_task_projection_candidates t WHERE t.content_id=p.content_id AND t.part_key=p.part_key GROUP BY task_id HAVING COUNT(*)>1);
+OR EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(p.content) THEN p.content ELSE '[]' END) j
+WHERE j.type='object' AND CASE WHEN j.type='object' THEN json_extract(j.value,'$.type') END='check-list-item'
+AND CASE WHEN j.type='object' THEN json_type(j.value,'$.taskId') END='text'
+AND CASE WHEN j.type='object' THEN length(json_extract(j.value,'$.taskId')) END>0
+GROUP BY CAST(json_extract(j.value,'$.taskId') AS TEXT) HAVING COUNT(*)>1);
 CREATE VIEW IF NOT EXISTS document_task_source_contents AS
 SELECT content_id FROM cards WHERE content_id IS NOT NULL
 UNION ALL SELECT content_id FROM articles WHERE is_delete=0 AND content_id IS NOT NULL

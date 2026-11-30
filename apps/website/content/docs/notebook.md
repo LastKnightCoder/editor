@@ -2,7 +2,7 @@ Notebook 用来围绕一个主题集中学习。你把相关的 PDF、网页、�
 
 在[全局搜索](/docs/shortcuts/#全局)中选择「Notebook」，可以按名称查找并打开学习空间；选择「对话」还能找到其中的专属对话。
 
-使用 Notebook 需要先连接 AI 模型，详见 [AI 对话与洞见](/docs/ai/)。
+使用 Notebook 需要先连接 AI 模型，详见 [接入模型与服务](/docs/ai-setup/)。
 
 ## 一个完整的例子
 

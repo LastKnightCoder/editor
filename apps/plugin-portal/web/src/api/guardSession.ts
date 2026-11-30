@@ -22,6 +22,7 @@ export function guardSession(api: PortalApi, onExpired: () => void): PortalApi {
     listAppFeedback: (filter, cursor) => watch(api.listAppFeedback(filter, cursor)),
     getAppFeedback: id => watch(api.getAppFeedback(id)),
     updateAppFeedback: (id, input) => watch(api.updateAppFeedback(id, input)),
+    replyAppFeedback: (id, input) => watch(api.replyAppFeedback(id, input)),
     getAppFeedbackAttachment: (id, attachmentId) =>
       watch(api.getAppFeedbackAttachment(id, attachmentId)),
     getCommunity: (id, cursor) => api.getCommunity(id, cursor),

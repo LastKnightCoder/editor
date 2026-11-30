@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { Editor, Node, Transforms, createEditor } from "slate";
+import { Editor, Node, Transforms, createEditor, type Descendant } from "slate";
 import { NodeTree } from "@tau/collaboration";
 import { withNodeTree } from "../withNodeTree";
+import { projectNodeTree } from "../nodeTreeProjection";
 
 function setup(texts: string[]) {
   const base = new NodeTree(new Y.Doc());
@@ -49,6 +50,46 @@ function setup(texts: string[]) {
 }
 
 describe("候选模型的拆段与合段并发门槛", () => {
+  it("投影跨父级移动后插入和局部编辑仍定位原身份，选区与外部引用跟随普通 Slate 操作", () => {
+    const paragraph = (id: string, text: string) => ({
+      type: "paragraph" as const,
+      collabId: id,
+      children: [{ type: "formatted" as const, text }],
+    });
+    const quote = (id: string, children: Descendant[]) => ({
+      type: "blockquote" as const,
+      collabId: id,
+      children,
+    });
+    const editor = createEditor();
+    editor.children = [
+      quote("left", [paragraph("a", "A"), paragraph("b", "B")]),
+      quote("right", [paragraph("c", "C")]),
+    ] as unknown as Descendant[];
+    const path = Editor.pathRef(editor, [0, 1]),
+      point = Editor.pointRef(editor, { path: [0, 1, 0], offset: 1 });
+    Transforms.select(editor, { path: [0, 1, 0], offset: 1 });
+    try {
+      const next = [
+        quote("new-parent", [paragraph("b", "Bx"), paragraph("c", "C")]),
+        quote("left", [paragraph("new", "D"), paragraph("a", "A")]),
+      ] as unknown as Descendant[];
+      projectNodeTree(editor, next);
+      expect(editor.children).toEqual(next);
+      expect(path.current).toEqual([0, 0]);
+      expect(point.current).toEqual({ path: [0, 0, 0], offset: 2 });
+      expect(editor.selection?.anchor).toEqual(point.current);
+      Transforms.moveNodes(editor, { at: [1, 0], to: [0, 2] });
+      projectNodeTree(editor, [paragraph("b", "Bxy")], "b");
+      expect(Node.string(Node.get(editor, [0, 0]))).toBe("Bxy");
+      expect(Node.string(Node.get(editor, [0, 2]))).toBe("D");
+      expect(Node.string(Node.get(editor, [1, 0]))).toBe("A");
+    } finally {
+      path.unref();
+      point.unref();
+    }
+  });
+
   it("协作选区可序列化并跟随拆段、移动和合段，拒绝错误作用域与损坏载荷", () => {
     const { left, right, exchange, dispose } = setup(["abcd", "x"]);
     try {

@@ -31,6 +31,9 @@ import {
   shouldStartInBackground,
   shouldKeepBackgroundAlive,
 } from "./services/background-preferences";
+import { initializeHardwareAcceleration } from "./services/hardware-acceleration";
+
+initializeHardwareAcceleration();
 
 (async (): Promise<void> => {
   const contextMenu = await import("electron-context-menu");

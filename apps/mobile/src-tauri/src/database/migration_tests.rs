@@ -740,3 +740,29 @@ fn actual_history_retention_exchange() {
     std::fs::write(root.join("native-retention-report.json"),serde_json::to_vec_pretty(&serde_json::json!({"passed":true,"processed":processed,"elapsedMs":elapsed_ms,"retained":100,"chainAndPreviousHashes":true,"oldCache":true,"oldLibrary":true,"phoneEdits":phone})).unwrap()).unwrap();
     println!("HISTORY_RETENTION_EXCHANGE_OK");
 }
+
+#[test]
+fn task_validation_view_upgrade_preserves_body_and_rejects_duplicate_ids() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP VIEW document_task_invalid_parts; CREATE VIEW document_task_invalid_parts AS SELECT id AS content_id,'' AS part_key,'outdated' AS reason FROM contents WHERE 0;").unwrap();
+    let body = r#"[{"type":"check-list-item","taskId":"a","children":[{"text":"待办"}]}]"#;
+    conn.execute("INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,10,20,?1,1,1)",[body]).unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let saved: String = conn
+        .query_row("SELECT content FROM contents WHERE id=1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(saved, body);
+    let duplicate =
+        r#"[{"type":"check-list-item","taskId":"a"},{"type":"check-list-item","taskId":"a"}]"#;
+    conn.execute("UPDATE contents SET content=?1 WHERE id=1", [duplicate])
+        .unwrap();
+    let errors: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM document_task_projection_errors WHERE content_id=1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(errors, 1);
+}

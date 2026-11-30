@@ -86,6 +86,7 @@ export function registerPluginPackage(
         },
       };
     },
-    async (context, definition) => bindPackageWindows(await loadPackage())(context, definition)
+    async (context, definition) => bindPackageWindows(await loadPackage())(context, definition),
+    manifest
   );
 }

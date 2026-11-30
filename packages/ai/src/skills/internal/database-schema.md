@@ -412,7 +412,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `document_task_projection_errors`
 
-无法解析或身份重复时持久记录错误，保留旧任务身份，拒绝完成正文变化检查点；正文修复后捕获触发器清除对应错误。
+无法解析或身份重复时持久记录错误，保留旧任务身份，拒绝完成正文变化检查点；正文修复后捕获触发器清除对应错误。重复身份按当前正文片段的 JSON 检查，不扫描其他正文。
 
 | 字段         | SQLite 定义        |
 | ------------ | ------------------ |
@@ -1473,6 +1473,19 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `answers`       | `TEXT NOT NULL`       |
 | `duration`      | `INTEGER NOT NULL`    |
 | `create_time`   | `INTEGER NOT NULL`    |
+
+### `content_import_origins`
+
+导入来源的原始时间与属性，和 Tau 的创建/修改时间分开保存；正文删除时级联清理。properties 是有预算的 JSON，不包含正文或资源字节。
+
+| 字段          | SQLite 定义                                                     |
+| ------------- | --------------------------------------------------------------- |
+| `content_id`  | `INTEGER PRIMARY KEY REFERENCES contents(id) ON DELETE CASCADE` |
+| `importer_id` | `TEXT NOT NULL`                                                 |
+| `source_id`   | `TEXT NOT NULL`                                                 |
+| `created_at`  | `INTEGER`                                                       |
+| `updated_at`  | `INTEGER`                                                       |
+| `properties`  | `TEXT NOT NULL DEFAULT '{}'`                                    |
 
 ### `whiteboard_documents`
 

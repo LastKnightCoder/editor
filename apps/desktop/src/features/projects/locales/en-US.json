@@ -79,7 +79,7 @@
   "link.pdf": "Link existing PDF",
   "link.card": "Link card",
   "link.board": "Link whiteboard",
-  "import.markdown": "Import Markdown",
+  "import.markdown": "Import notes…",
   "card.created": "Card created",
   "board.created": "Whiteboard created",
   "board.createFailed": "Could not create whiteboard",

@@ -10,6 +10,7 @@ import { collectLibraryTree } from "./tree";
 import { isMissingFile } from "./error";
 
 export const libraryStateDatabases = [
+  "import-history.sqlite",
   "local-content/content.db",
   "collaboration/collaboration.db",
   "whiteboard-documents/state.db",

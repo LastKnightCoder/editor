@@ -1,6 +1,7 @@
 import { VideoCacheFailure } from "../../../shared/video-cache-failure";
 import type { MediaProgressSemantic } from "../../../shared/media-progress";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import * as https from "node:https";
@@ -99,21 +100,36 @@ export function createYtDlpDownloadFailure(rawMessage: string, cause: unknown): 
 
 export default class YtDlpService {
   private static binaryPath: string | null = null;
+  private static inFlight: Promise<string> | undefined;
   private static readonly BEST_FALLBACK_FORMAT = "bestvideo+bestaudio/best";
 
   static async ensureBinary(proxy?: string): Promise<string> {
     if (this.binaryPath) return this.binaryPath;
+    this.inFlight ??= this.prepareBinary(proxy).finally(() => {
+      this.inFlight = undefined;
+    });
+    return this.inFlight;
+  }
+
+  private static async prepareBinary(proxy?: string): Promise<string> {
     const fileName = this.getBinaryFileName();
 
     const dir = path.join(PathUtil.getAppDir(), "bin");
     const binPath = path.join(dir, fileName);
     try {
       await fs.access(binPath);
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       await fs.mkdir(dir, { recursive: true });
       const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${fileName}`;
       log.info(`[YtDlp] downloading binary from ${url}`);
-      await this.downloadBinary(url, binPath, 0, proxy);
+      const temporary = `${binPath}.${randomUUID()}.download`;
+      try {
+        await this.downloadBinary(url, temporary, 0, proxy);
+        await fs.rename(temporary, binPath);
+      } finally {
+        await fs.rm(temporary, { force: true });
+      }
     }
 
     await this.markExecutable(binPath);
@@ -127,8 +143,8 @@ export default class YtDlpService {
   }
 
   /** 查询页面标题与全部可下载格式，不做平台相关的筛选。 */
-  static async probe(url: string, proxy?: string): Promise<VideoProbeResult> {
-    const info = await this.fetchRawInfo(url, proxy);
+  static async probe(url: string, proxy?: string, signal?: AbortSignal): Promise<VideoProbeResult> {
+    const info = await this.fetchRawInfo(url, proxy, signal);
     const formats: VideoFormat[] = (info.formats || [])
       .filter(format => format.format_id && (format.vcodec !== "none" || format.acodec !== "none"))
       .map(format => ({
@@ -180,7 +196,7 @@ export default class YtDlpService {
         path.join(directory, "captions.%(ext)s"),
         ...this.buildJsRuntimeArgs(),
       ];
-      if (proxy) args.push("--proxy", proxy);
+      if (proxy !== undefined) args.push("--proxy", proxy);
       await this.exec(bin, args, signal);
       signal.throwIfAborted();
       const files = (await fs.readdir(directory)).filter(file => file.endsWith(`.${track.format}`));
@@ -260,6 +276,7 @@ export default class YtDlpService {
       const child = spawn(bin, args, {
         stdio: ["ignore", "pipe", "pipe"],
         env: this.getYtDlpSpawnEnv(),
+        windowsHide: true,
       });
 
       let stderrBuf = "";
@@ -448,7 +465,7 @@ export default class YtDlpService {
       ? await waitForCompiler(() => this.ensureBinary(proxy), signal)
       : await this.ensureBinary(proxy);
     const args = ["--ignore-config", "--no-playlist", "-J", ...this.buildJsRuntimeArgs()];
-    if (proxy) args.push("--proxy", proxy);
+    if (proxy !== undefined) args.push("--proxy", proxy);
     args.push("--", url);
     const { stdout } = await this.exec(bin, args, signal);
     return JSON.parse(stdout) as RawYtDlpInfo;
@@ -554,7 +571,7 @@ export default class YtDlpService {
       "-o",
       outputTemplate,
     ];
-    if (options.proxy) {
+    if (options.proxy !== undefined) {
       args.push("--proxy", options.proxy);
     }
     args.push(options.url);

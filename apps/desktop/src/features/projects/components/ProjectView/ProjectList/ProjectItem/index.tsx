@@ -76,7 +76,7 @@ import {
   Video,
   Table,
 } from "lucide-react";
-import { getContentLength, getEditorText, defaultProjectItemEventBus } from "@/utils";
+import { getEditorText, defaultProjectItemEventBus } from "@/utils";
 import whiteboardIcon from "@/assets/icons/white-board.svg";
 
 import { EditText, EditTextHandle } from "@tau/ui";
@@ -93,7 +93,7 @@ import { getDatabaseConnection } from "@/services/command-context";
 
 import { preparedProjectTreeItem } from "../projectTreeItem";
 import { toast, Tooltip, Menu } from "@tau/ui";
-import { importMarkdownFiles } from "@/services/content-transfer";
+import { useTransferStore } from "@/app/transferStore";
 
 const metadataCommands = { updateProjectItemMetadata };
 const NO_CHILDREN: number[] = [];
@@ -669,27 +669,9 @@ const ProjectItem = memo((props: IProjectItemProps) => {
     } else if (key === "link-white-board-project-item") {
       openSelectWhiteboardModal();
     } else if (key === "import-markdown") {
-      if (!projectItem) return;
-      await importMarkdownFiles(
-        async ({ title, content, contracts }) => {
-          const [parentProjectItem] = await addChildProjectItem(projectItemId, {
-            title,
-            content,
-            contracts,
-            children: [],
-            refType: "",
-            refId: 0,
-            projectItemType: EProjectItemType.Document,
-            count: getContentLength(content),
-            whiteboardContentId: 0,
-          });
-          if (parentProjectItem) {
-            setProjectItem(parentProjectItem);
-            projectItemEventBus.publishProjectItemEvent("project-item:updated", parentProjectItem);
-          }
-        },
-        { target: "project-item" }
-      );
+      useTransferStore
+        .getState()
+        .openImportWizard({ target: "project", projectId, parentItemId: projectItemId });
     }
   });
 

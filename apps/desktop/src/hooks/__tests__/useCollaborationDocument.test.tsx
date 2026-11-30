@@ -13,7 +13,6 @@ const host = vi.hoisted(() => ({
   preserveDocument: vi.fn(),
   upload: vi.fn(),
   prepareResource: vi.fn(),
-  memberUpload: vi.fn(),
   snapshot: undefined as undefined | Record<string, unknown>,
 }));
 vi.mock("@/electron", () => ({
@@ -34,7 +33,6 @@ vi.mock("@/commands/contracts/collaboration", () => {
     update: { call: host.update },
     prepareFragment: { call: vi.fn() },
     prepareResource: { call: host.prepareResource },
-    uploadSharedResource: { call: host.memberUpload },
     updateNodeView: { call: vi.fn() },
   };
   return { collaborationCommands: commands, localContentCommands: commands };
@@ -52,7 +50,6 @@ afterEach(() => {
     host.preserveDocument,
     host.upload,
     host.prepareResource,
-    host.memberUpload,
   ])
     fn.mockReset();
 });
@@ -133,25 +130,13 @@ it.each(["local", "shared"] as const)(
     const uploaded = "https://images.test/compressed.webp";
     host.upload.mockResolvedValue(uploaded);
     host.prepareResource.mockResolvedValue(uploaded);
-    host.memberUpload.mockResolvedValue("tau-collab-asset:member");
     const bytes = new Uint8Array([1, 2, 3]);
     const file = Object.assign(new File([bytes], "image.png", { type: "image/png" }), {
       arrayBuffer: async () => bytes.buffer,
     });
-    if (mode === "local") {
-      await expect(current!.binding!.uploadResource(file)).resolves.toBe(uploaded);
-      expect(host.upload).toHaveBeenCalledWith(file);
-      expect(host.prepareResource).toHaveBeenCalledWith(current!.binding!.viewId, uploaded);
-    } else {
-      await expect(current!.binding!.uploadResource(file)).resolves.toBe("tau-collab-asset:member");
-      expect(host.memberUpload).toHaveBeenCalledWith(current!.binding!.viewId, {
-        name: file.name,
-        mime: file.type,
-        bytes,
-      });
-      expect(host.upload).not.toHaveBeenCalled();
-      expect(host.prepareResource).not.toHaveBeenCalled();
-    }
+    await expect(current!.binding!.uploadResource(file)).resolves.toBe(uploaded);
+    expect(host.upload).toHaveBeenCalledWith(file);
+    expect(host.prepareResource).toHaveBeenCalledWith(current!.binding!.viewId, uploaded);
 
     await act(async () => current!.binding!.doc.getText("title").insert(0, "未送达"));
     await vi.waitFor(() => expect(host.preserveDocument).toHaveBeenCalled());

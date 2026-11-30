@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<title>日程页 · 顶部快速添加 · 设计稿</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<link rel="stylesheet" href="./style.css?v=2" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div class="mock-bar">
+  <b>日程页 · 顶部快速添加</b>
+  <span class="sp"></span>
+  <span>主题</span>
+  <button class="on" data-theme-btn="cream">浅色</button>
+  <button data-theme-btn="cocoa">深色</button>
+</div>
+<div class="wrap">
+  <h1>在日程页顶部用一句话添加日程</h1>
+  <p class="lead">现在日程的自然语言添加藏在「今天」抽屉底部，要先打开抽屉才能用。稿子把它提到页面顶部，外观和交互与待办页的快速添加一致：左侧 ✦ 图标，输入时下方实时显示「识别为」，回车创建，Esc 清空。两个稿子都可以直接输入试用，周视图会预览日程落点。</p>
+
+  <!-- 方案 A -->
+  <div class="plan-h"><h2>方案 A · 页头下方整行输入条</h2><span class="tag">推荐</span></div>
+  <p class="plan-d">输入条放在标题工具条和日历 chips 之间，占满纸宽，样式直接复用待办页 QuickAddBar（圆角 14、聚焦浮起阴影）。右侧有「日历」入口，可以不写 #日历 也能手动选；识别行在输入条内部展开，把下面的视图往下推 30px。</p>
+  <details class="notes"><summary>设计说明</summary><ul>
+    <li>没写日期时落在当前选中的那一天（与工具条标题、右侧当日时间线同一天），识别行的日期会写出来，避免用户以为是今天。</li>
+    <li>日历优先级：#日历 &gt; 右侧手动选 &gt; 上次快速添加用过的日历 &gt; 第一个可写日历。未明确指定时日历 token 半透明显示，表示是默认值。</li>
+    <li>回车后：主视图翻到日程所在的周 / 月，新日程块闪一下；Toast「已添加到 12月3日 · 工作」带「打开」，点开进详情抽屉补地点、提醒等。</li>
+    <li>落点在当前视图范围外（例如下周）时，识别行日期用强调色，并提示「回车后跳到 12月8日 所在周」。</li>
+    <li>⌘/ 全局聚焦输入条（与待办页同键）。原「今天」抽屉底部的快速添加删除，入口只保留一处。</li>
+    <li>待安排栏打开、纸变窄时，右侧「日历」入口只保留色点，提示文字先收起。</li>
+  </ul></details>
+  <div class="try">试试：
+    <button data-try="a">明天 3 点 评审 #工作</button>
+    <button data-try="a">周五 10:00-11:30 牙医 #生活</button>
+    <button data-try="a">下周一 全天 团建</button>
+    <button data-try="a">12月24日 晚上 8 点 平安夜聚餐 #家庭</button>
+  </div>
+  <div class="paper" id="paper-a">
+    <div class="hdr" data-hdr></div>
+    <div class="qa" id="qa-a">
+      <div class="line">
+        <i data-lucide="sparkles"></i>
+        <input placeholder="添加日程：试试「明天 3 点 评审 #工作」或「周五 10:00-11:30 牙医」" />
+        <button class="tool" data-cal-tool title="选择日历（也可以在输入里写 #日历）"><span class="dot"></span><span class="nm"></span><i data-lucide="chevron-down" style="width:12px;height:12px"></i></button>
+        <span class="enter"></span>
+      </div>
+      <div class="parsed"></div>
+    </div>
+    <div class="chips" data-chips></div>
+    <div class="week" data-week></div>
+    <div class="toast"></div>
+  </div>
+
+  <!-- 方案 B -->
+  <div class="plan-h"><h2>方案 B · 嵌在工具条里，聚焦展开</h2><span class="tag" style="color:var(--ink-3)">备选</span></div>
+  <p class="plan-d">输入框放在工具条「今天」按钮右侧，平时 300px 宽，聚焦后展开到 520px；识别结果用浮层显示在输入框下方，不推动页面。不增加纵向高度，代价是输入框小、和待办页样子不完全一样，窄窗口下会和视图切换抢位置。</p>
+  <details class="notes"><summary>设计说明</summary><ul>
+    <li>落点规则、回车反馈与方案 A 相同；日历选择收进浮层底部，用 Tab 切换。</li>
+    <li>宽度低于 1100px 时输入框收成一个 ✦ 按钮，点开后浮层里输入。</li>
+  </ul></details>
+  <div class="try">试试：
+    <button data-try="b">后天 下午 2 点半 周会 #工作</button>
+    <button data-try="b">周三 读书会</button>
+  </div>
+  <div class="paper" id="paper-b">
+    <div class="hdr" data-hdr data-inline></div>
+    <div class="chips" data-chips></div>
+    <div class="week" data-week></div>
+    <div class="toast"></div>
+  </div>
+
+  <!-- 状态 -->
+  <div class="plan-h"><h2>边界状态（方案 A）</h2></div>
+  <div class="states" id="states"></div>
+</div>
+<script type="module" src="./app.js?v=1"></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 describe("数据库迁移对账", () => {
   it("有记录的旧数据库迁移保留提交和反馈且外键有效", () => {
@@ -64,7 +64,11 @@ describe("数据库迁移对账", () => {
         "INSERT INTO releases(id,plugin_id,version,submission_id,package_upload_id,publisher_id,object_key,sha256,size,content_json,repository,source_commit,state,created_at) VALUES('r','p','1.0.0','s','u','42','k','h',1,?,'repo','c','published','t')"
       ).run(
         JSON.stringify({
-          manifest: { name: "旧插件", description: "旧简介", minAppVersion: "0.58.0" },
+          manifest: {
+            name: "旧插件",
+            description: "旧简介",
+            minAppVersion: "0.58.0",
+          },
         })
       );
       run("0004_release_catalog.sql");
@@ -73,6 +77,62 @@ describe("数据库迁移对账", () => {
         description: "旧简介",
         min_app_version: "0.58.0",
       });
+    } finally {
+      db.close();
+    }
+  });
+  it("0016保留已有反馈与附件，按内部状态回填对外状态，忽略的回填为已收到", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const run = (name: string) =>
+        db.exec(readFileSync(new URL(`../infra/migrations/${name}`, import.meta.url), "utf8"));
+      run("0001_submissions.sql");
+      for (const name of readdirSync(new URL("../infra/migrations/", import.meta.url)).sort())
+        if (name > "0002" && name < "0016") run(name);
+      db.exec(`PRAGMA foreign_keys=ON;
+        INSERT INTO visitors(id,token_hash,created_at) VALUES('v','h','t');
+        INSERT INTO app_feedback(id,visitor_id,client_request_id,kind,message,status,note,revision,created_at,updated_at) VALUES
+          ('a','v','c1','bug','m1','ignored','内部',3,'2026-01-01','2026-01-05'),
+          ('b','v','c2','idea','m2','doing','',1,'2026-01-02','2026-01-03'),
+          ('c','v','c3','other','m3','done','',2,'2026-01-04','2026-01-06');
+        INSERT INTO app_feedback_attachments VALUES('x','a','image','k','image/png',1,0);`);
+      run("0016_app_feedback_replies.sql");
+      expect(
+        db
+          .prepare(
+            "SELECT id,status,note,revision,public_status,public_updated_at FROM app_feedback ORDER BY id"
+          )
+          .all()
+      ).toEqual([
+        {
+          id: "a",
+          status: "ignored",
+          note: "内部",
+          revision: 3,
+          public_status: "received",
+          public_updated_at: "2026-01-01",
+        },
+        {
+          id: "b",
+          status: "doing",
+          note: "",
+          revision: 1,
+          public_status: "doing",
+          public_updated_at: "2026-01-02",
+        },
+        {
+          id: "c",
+          status: "done",
+          note: "",
+          revision: 2,
+          public_status: "done",
+          public_updated_at: "2026-01-04",
+        },
+      ]);
+      expect(
+        db.prepare("SELECT id,feedback_id,reply_id,object_key FROM app_feedback_attachments").all()
+      ).toEqual([{ id: "x", feedback_id: "a", reply_id: null, object_key: "k" }]);
+      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       db.close();
     }

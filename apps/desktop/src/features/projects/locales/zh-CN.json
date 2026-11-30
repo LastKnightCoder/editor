@@ -81,7 +81,7 @@
   "link.pdf": "关联已有 PDF",
   "link.card": "关联卡片",
   "link.board": "关联白板",
-  "import.markdown": "导入Markdown",
+  "import.markdown": "导入笔记…",
   "card.created": "成功建立卡片",
   "board.created": "成功创建白板",
   "board.createFailed": "创建白板失败",

@@ -51,6 +51,45 @@ export default class DataTableTable {
     return refs;
   }
 
+  /** Release/restore ownership without materializing a large imported table in JavaScript. */
+  private static storedContentRefs(db: Database.Database, id: number): Map<number, number> {
+    const stored = db.prepare("SELECT columns FROM data_tables WHERE id=?").get(id) as
+      | { columns: string }
+      | undefined;
+    const columns = JSON.parse(stored?.columns || "[]") as DataTable["columns"];
+    const counted = columns.filter(column =>
+      dataFieldModels.some(model => model.type === column.type && model.contentRefs)
+    );
+    const refs = new Map<number, number>();
+    if (!counted.length) {
+      const rows = db
+        .prepare(`SELECT json_extract(j.value,'$.detailContentId')*1.0 AS id,count(*) AS n
+        FROM data_tables t,json_each(t.rows) j WHERE t.id=? AND json_type(j.value,'$.detailContentId') IN ('integer','real')
+        AND json_extract(j.value,'$.detailContentId')>0 AND round(json_extract(j.value,'$.detailContentId'))=json_extract(j.value,'$.detailContentId')
+        GROUP BY json_extract(j.value,'$.detailContentId')`)
+        .iterate(id) as Iterable<{ id: number; n: number }>;
+      for (const row of rows) refs.set(row.id, row.n);
+      return refs;
+    }
+    const rows = db
+      .prepare("SELECT j.value FROM data_tables t,json_each(t.rows) j WHERE t.id=?")
+      .iterate(id) as Iterable<{ value: string }>;
+    for (const row of rows) {
+      const current = this.collectTableRefs({ columns: counted, rows: [JSON.parse(row.value)] });
+      for (const [contentId, count] of current)
+        refs.set(contentId, (refs.get(contentId) ?? 0) + count);
+    }
+    return refs;
+  }
+
+  private static changeStoredContentRefs(db: Database.Database, id: number, retain: boolean) {
+    const refs = this.storedContentRefs(db, id);
+    for (const [contentId, count] of refs)
+      for (let index = 0; index < count; index++)
+        if (retain) ContentTable.retain(db, contentId);
+        else ContentTable.releaseDeferred(db, contentId);
+  }
+
   /**
    * 同一事务内按「写入前 vs 写入后」的正文引用差集同步：新增 retain（撤销待回收），
    * 减少 releaseDeferred（归零只登记不硬删）。调用方须保证表存活（ref_count > 0），
@@ -339,7 +378,9 @@ export default class DataTableTable {
     // incrementRefCount 复活，因此不硬删任何正文；引用由 >0 变 0 时才把当前
     // 全部引用交给延迟回收并登记表待回收（D-136）
     return db.transaction(() => {
-      const table = this.getById(db, id);
+      const table = db.prepare("SELECT ref_count FROM data_tables WHERE id=?").get(id) as
+        | { ref_count: number }
+        | undefined;
       const stmt = db.prepare(`
         UPDATE data_tables SET ref_count = MAX(ref_count - 1, 0) WHERE id = ?
       `);
@@ -347,8 +388,8 @@ export default class DataTableTable {
 
       Operation.insertOperation(db, "data-table", "delete", id, Date.now());
 
-      if (table && (table.refCount ?? 0) > 0 && (table.refCount ?? 0) - 1 <= 0) {
-        this.syncContentRefs(db, table, null);
+      if (table && table.ref_count === 1) {
+        this.changeStoredContentRefs(db, id, false);
         db.prepare(
           "INSERT OR IGNORE INTO data_table_pending_releases (table_id, released_at) VALUES (?, ?)"
         ).run(id, Date.now());
@@ -361,7 +402,9 @@ export default class DataTableTable {
   static incrementRefCount(db: Database.Database, id: number): number {
     // 读-改-写同事务：撤销/粘贴让已删除的表复活（0 变 1）时重新持有全部引用（D-136）
     return db.transaction(() => {
-      const table = this.getById(db, id);
+      const table = db.prepare("SELECT ref_count FROM data_tables WHERE id=?").get(id) as
+        | { ref_count: number }
+        | undefined;
       const stmt = db.prepare(`
         UPDATE data_tables SET ref_count = ref_count + 1 WHERE id = ?
       `);
@@ -371,8 +414,8 @@ export default class DataTableTable {
         const updateTimeStmt = db.prepare(`UPDATE data_tables SET update_time = ? WHERE id = ?`);
         updateTimeStmt.run(Date.now(), id);
         // 只在恰好由 0 变 1 时复活：负计数（存量数据）加一后仍是已删除表，由回收对账归正
-        if (table && (table.refCount ?? 0) === 0) {
-          this.syncContentRefs(db, null, table);
+        if (table?.ref_count === 0) {
+          this.changeStoredContentRefs(db, id, true);
           db.prepare("DELETE FROM data_table_pending_releases WHERE table_id = ?").run(id);
         }
       }
@@ -463,7 +506,9 @@ export default class DataTableTable {
       try {
         // better-sqlite3 事务可嵌套（自动降级为 savepoint），外层已有事务时也能安全调用
         collected += db.transaction(() => {
-          const table = this.getById(db, id);
+          const table = db.prepare("SELECT ref_count FROM data_tables WHERE id=?").get(id) as
+            | { ref_count: number }
+            | undefined;
           if (!table) {
             db.prepare("DELETE FROM data_table_pending_releases WHERE table_id = ?").run(id);
             return 0;
@@ -488,7 +533,7 @@ export default class DataTableTable {
 
           if (refs > 0) {
             db.prepare("UPDATE data_tables SET ref_count = ? WHERE id = ?").run(refs, id);
-            if ((table.refCount ?? 0) === 0) this.syncContentRefs(db, null, table);
+            if (table.ref_count === 0) this.changeStoredContentRefs(db, id, true);
             db.prepare("DELETE FROM data_table_pending_releases WHERE table_id = ?").run(id);
             console.warn(`[data-table] 表计数漂移，按实际引用复活: tableId=${id}, refs=${refs}`);
             return 0;

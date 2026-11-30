@@ -102,6 +102,7 @@ export const libraryMigrations = new RestartLibraryMigration({
       sync.assertIdle(locations.map(item => item.root));
       const releases: Array<() => void> = [];
       try {
+        releases.push(await sessions.acquireRestart());
         await prepareVideoIdentities(request);
         for (const location of locations) {
           const filename = path.join(location.root, location.name);

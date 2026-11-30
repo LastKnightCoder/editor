@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { definePlugin } from "@tau/plugins";
-import { createMemoryStorage, PluginHost, type DevelopmentPluginPackage } from "@tau/plugins/host";
+import { createMemoryStorage, PluginHost } from "@tau/plugins/host";
+import type { DesktopPluginPackage as DevelopmentPluginPackage } from "../../../../shared/plugin-package";
 import { LocalPluginManager, localPluginStateKey } from "@/app/plugins/local-manager";
 import type { LocalPluginScan } from "@/types/plugin-local";
 
@@ -91,6 +92,38 @@ beforeEach(() => {
   localStorage.clear();
   persisted.clear();
   installedPackages.clear();
+});
+
+it("已启用的 Agent 包激活失败时不静默创建缺少该能力的会话，停用后可继续", async () => {
+  const agent = artifact("test.agent");
+  agent.manifest = {
+    id: agent.manifest.id,
+    name: agent.manifest.name,
+    version: agent.manifest.version,
+    apiVersion: 1,
+    platform: "portable",
+    format: "cjs",
+    main: "main.js",
+    targets: { desktop: { minAppVersion: "0.68.1" } },
+    formatVersion: 4,
+    kind: "plugin",
+    profile: "agent-v1",
+    agent: { apiVersion: 1, runtime: "node", modules: ["runtime.mjs"] },
+    integrity: { ...agent.manifest.integrity, "runtime.mjs": "b".repeat(64) },
+  };
+  agent.code =
+    "module.exports.default = { id: 'test.agent', name: 'test.agent', version: '1.0.0', apiVersion: 1, create() { return { activate() { throw new Error('Module preparation failed'); } }; } };";
+  const web = artifact("test.web");
+  web.code =
+    "module.exports.default = { id: 'test.web', name: 'test.web', version: '1.0.0', apiVersion: 1, create() { return { activate() { throw new Error('Unrelated plugin failure'); } }; } };";
+  persisted.set(agent.manifest.id, true);
+  persisted.set(web.manifest.id, true);
+  const { manager, host } = setup(async () => snapshot(agent, web));
+  await manager.refresh();
+  expect(host.getState(agent.manifest.id)).toBe("failed");
+  await expect(manager.agentSessionReady()).rejects.toThrow();
+  await manager.disable(agent.manifest.id);
+  await expect(manager.agentSessionReady()).resolves.toBeUndefined();
 });
 afterEach(async () => {
   vi.restoreAllMocks();

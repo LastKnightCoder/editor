@@ -40,6 +40,8 @@ import {
   usePiInteractionStore,
 } from "./piInteractions";
 import { withStreamingUpdateTime } from "@/components/ChatSidebar/streamingUtils";
+import { subscribePiSessionContexts, getPiSessionContext } from "./piSessionContexts";
+import type { PiSessionContextChange } from "../../shared/pi-session-context";
 
 /** 组件提供的会话依赖（必须无组件生命周期：store action / IPC command） */
 export interface PiChatRuntimeDeps {
@@ -183,6 +185,30 @@ class PiChatRuntime {
   private readonly conversations = new Map<string, ConversationEntry>();
   private readonly listeners = new Set<(conversationKey: string) => void>();
   private readonly outcomeListeners = new Set<(outcome: PiChatRunOutcome) => void>();
+  constructor() {
+    subscribePiSessionContexts(change => this.acceptSessionContext(change));
+  }
+  private acceptSessionContext(change: PiSessionContextChange): void {
+    for (const [key, entry] of this.conversations) {
+      if (
+        entry.sessionId !== change.sessionId ||
+        !change.conversationKey ||
+        key === change.conversationKey
+      )
+        continue;
+      entry.unsubscribe?.();
+      entry.unsubscribe = null;
+      entry.reducer?.reset();
+      entry.reducer = null;
+      entry.sessionId = null;
+      entry.streaming = false;
+      entry.pending = false;
+      entry.queuePaused = true;
+      this.requeuePendingSteers(entry, key);
+      if (change.failure) entry.deps.ui?.onStreamError?.(change.failure.message);
+      this.notify(key);
+    }
+  }
 
   /** 订阅会话运行态变化（streaming 置/清），组件据此刷新 sendLoading */
   public subscribe(listener: (conversationKey: string) => void): () => void {
@@ -334,6 +360,11 @@ class PiChatRuntime {
     entry.unsubscribe?.();
     entry.reducer?.reset();
     entry.sessionId = sessionId;
+    const binding = getPiSessionContext(sessionId);
+    if (binding?.conversationKey && binding.conversationKey !== key) {
+      this.acceptSessionContext(binding);
+      return;
+    }
     entry.reducer = this.createReducer(key, entry);
     const reducer = entry.reducer;
     const lastMessage = entry.chat.current.messages.at(-1);

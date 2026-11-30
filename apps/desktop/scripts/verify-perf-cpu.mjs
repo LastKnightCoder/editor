@@ -34,6 +34,14 @@ try {
     format: "cjs",
     external: ["electron"],
   });
+  await build({
+    entryPoints: [path.join(root, "src-electron/main/services/perf-graphics.ts")],
+    outfile: path.join(temporary, "graphics.cjs"),
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    external: ["electron"],
+  });
   const fixture = `function cpuFixtureHotLoop(duration) {
     const end = Date.now() + duration; let value = 1;
     while (Date.now() < end) value = Math.sqrt(value + Math.random());
@@ -58,6 +66,7 @@ try {
     const inspector = require('node:inspector');
     const { app, BrowserWindow } = require('electron');
     const { captureCpu } = require('./capture.cjs');
+    const { PerfGraphicsRecorder, graphicsEnvironment } = require('./graphics.cjs');
     app.setPath('userData', path.join(__dirname, 'profile'));
     app.on('window-all-closed', () => undefined);
     app.whenReady().then(async () => {
@@ -98,9 +107,24 @@ try {
       setTimeout(() => controller.abort(), 100);
       await assert.rejects(cancel, /cancelled/);
       assert(!win.webContents.debugger.isAttached(), '取消后未释放调试会话');
+      const environment = graphicsEnvironment(await app.getGPUInfo('complete'));
+      assert.equal(environment.status, 'available', '缺少显卡环境');
+      let graphicsRecorder;
+      const graphics = await new Promise((resolve, reject) => {
+        graphicsRecorder = new PerfGraphicsRecorder((_id, value) => {
+          if (value.status === 'complete') resolve(value);
+          else if (value.status === 'failed') reject(new Error(value.reason));
+        });
+        graphicsRecorder.consider({ id: 'native-graphics', status: 'recording',
+          reasons: [{ reason: 'ui-blocked', pid: source.pid, count: 1 }] });
+      });
+      graphicsRecorder.close();
+      assert(graphics.bytes > 0, '渲染轨迹没有生成');
+      assert(Array.isArray(graphics.stages), '缺少渲染阶段聚合');
+      assert(!JSON.stringify(graphics).includes(__dirname), '渲染轨迹泄漏机器路径');
       console.log(JSON.stringify({ mainMs: main.actualDurationMs, rendererMs: renderer.actualDurationMs,
         mainSamples: main.summary.samples, rendererSamples: renderer.summary.samples }));
-      console.log('[perf-cpu] 真实主/渲染采样、阻塞期间停止、调试占用、取消与路径清理通过');
+      console.log('[perf-cpu] 真实主/渲染采样、阻塞期间停止、调试占用、取消、GPU 环境与渲染轨迹通过');
       win.destroy(); app.exit(0);
     }).catch(error => { console.error(error); app.exit(1); });
   `

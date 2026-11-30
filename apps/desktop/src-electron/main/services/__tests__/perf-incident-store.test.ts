@@ -55,3 +55,58 @@ it("轮转只处理诊断文件，坏片段与超出反馈预算的片段明确�
   await writeFile(path.join(directory, "incident-broken.json.gz"), "broken");
   expect((await store.readRecent("new-session")).omitted).toBe(1);
 });
+
+it("最近片段均未采到调用栈时，反馈仍保留较早的有效证据及被省略片段目录", async () => {
+  const store = new PerfIncidentStore(directory);
+  const first = incident();
+  first.cpu = {
+    buildId: "build",
+    pid: 1,
+    type: "renderer",
+    status: "complete",
+    startedAt: first.startedAt,
+    intervalUs: 10000,
+    durationMs: 5000,
+    profile: { nodes: [], startTime: 0, endTime: 5000, samples: [], timeDeltas: [] },
+  };
+  await store.save(first);
+  await store.save({
+    ...first,
+    id: `${first.id}-graphics`,
+    startedAt: first.startedAt + 1,
+    cpu: undefined,
+    graphics: {
+      status: "complete",
+      startedAt: first.startedAt,
+      stages: [{ name: "RasterTask", pid: 1, threadId: 2, count: 1, totalMs: 10, maxMs: 10 }],
+    },
+  });
+  for (let i = 1; i <= 4; i++)
+    await store.save({
+      ...first,
+      id: `${first.id}-${i}`,
+      startedAt: first.startedAt + i + 1,
+      cpu: undefined,
+    });
+  const result = await store.readRecent("previous");
+  expect(result.incidents.some(row => row.id === first.id && row.cpu?.profile)).toBe(true);
+  expect(result.incidents.some(row => row.id === `${first.id}-4`)).toBe(true);
+  expect(
+    result.incidents.some(row => row.id === `${first.id}-graphics` && row.graphics?.stages?.length)
+  ).toBe(true);
+  expect(result.index.filter(row => !row.included).map(row => row.id)).toHaveLength(result.omitted);
+  expect(result.index.some(row => row.id === first.id && row.hasCpuProfile && row.included)).toBe(
+    true
+  );
+});
+
+it("同一片段的密集更新合并写盘，最终状态不会被较早状态覆盖", async () => {
+  const store = new PerfIncidentStore(directory);
+  const value = incident();
+  const writes = Array.from({ length: 12 }, (_, index) =>
+    store.save({ ...value, status: index === 11 ? "complete" : "recording" })
+  );
+  await Promise.all(writes);
+  expect(store.failures).toBe(0);
+  expect((await store.readRecent("previous")).incidents[0].status).toBe("complete");
+});

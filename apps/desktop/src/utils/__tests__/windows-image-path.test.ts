@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMarkdownProcessor } from "@tau/markdown";
 import { paragraphCodec } from "@tau/editor/markdown";
 import { mediaMarkdownCodecs } from "@tau/editor/extensions/media/markdown";
-import { copyFileToLocal } from "../resouce";
+import { copyFileToLocal, remoteResourceToLocal } from "../resouce";
 import { resolveLocalMediaPath, toLocalMediaPreviewUrl } from "../localMediaPath";
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   writeBinaryFile: vi.fn(),
   readBinaryFile: vi.fn(),
   convertFileSrc: vi.fn(async (path: string) => `preview:${path}`),
+  fetch: vi.fn(),
 }));
 
 vi.mock("@/commands", () => ({
@@ -23,6 +24,10 @@ vi.mock("@/commands", () => ({
   createDir: vi.fn(),
   writeBinaryFile: mocks.writeBinaryFile,
   generateCacheKey: async () => "han-cishi-timeline_2d52c36",
+  getFileBaseName: async () => "fixture.pdf",
+  readTextFile: async () => "{}",
+  writeTextFile: vi.fn(),
+  desktopFetch: mocks.fetch,
 }));
 vi.mock("@/commands/file", () => ({
   getEditorDir: async () => mocks.editor,
@@ -37,6 +42,8 @@ vi.mock("@/commands/file", () => ({
   writeBinaryFile: mocks.writeBinaryFile,
 }));
 vi.mock("@/commands/library-storage", () => ({
+  getRemoteResourceMapping: async () => null,
+  rememberRemoteResource: vi.fn(),
   readLibraryFileContext: async () => ({
     directory: mocks.editor,
     home: mocks.home,
@@ -57,6 +64,44 @@ beforeEach(() => {
   mocks.home = "C:\\Users\\Administrator";
   mocks.editor = `${mocks.home}\\.editor`;
   mocks.sep = "\\";
+  mocks.fetch.mockResolvedValue(new Response(Uint8Array.of(37, 80, 68, 70)));
+});
+
+// PDF 曾把本地上传结果存进远程地址，打开时误入 fetch，报 TypeError: fetch failed。
+describe("资源下载入口的本地路径", () => {
+  it.each([
+    [
+      "~/.editor/resources/fixture.pdf",
+      "C:\\Users\\Administrator\\.editor\\resources\\fixture.pdf",
+    ],
+    ["D:/papers/fixture.pdf", "D:\\papers\\fixture.pdf"],
+    [
+      "http://localhost:24678/libraries/fixture-location/resources/fixture.pdf",
+      "C:\\Users\\Administrator\\.editor\\resources\\fixture.pdf",
+    ],
+    ["ltoh:///D%3A/papers/a%20b.pdf", "D:\\papers\\a b.pdf"],
+    ["file:///D:/papers/a%20b.pdf", "D:\\papers\\a b.pdf"],
+    ["\\\\server\\papers\\fixture.pdf", "\\\\server\\papers\\fixture.pdf"],
+  ])("直接定位文件，不发起下载：%s", async (reference, expected) => {
+    expect(await remoteResourceToLocal(reference)).toBe(expected);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.writeBinaryFile).not.toHaveBeenCalled();
+  });
+
+  it("其他库的挂载地址不能被下载进当前库缓存", async () => {
+    await expect(
+      remoteResourceToLocal("http://localhost:24678/libraries/other-library/resources/fixture.pdf")
+    ).rejects.toThrow();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.writeBinaryFile).not.toHaveBeenCalled();
+  });
+
+  it("远程 PDF 的响应字节仍写入本地缓存", async () => {
+    const url = "https://files.test/fixture.pdf";
+    const cached = await remoteResourceToLocal(url);
+    expect(mocks.fetch).toHaveBeenCalledWith(url, expect.objectContaining({ method: "GET" }));
+    expect(mocks.writeBinaryFile).toHaveBeenCalledWith(cached, Uint8Array.of(37, 80, 68, 70));
+  });
 });
 
 describe("Windows 本地图片引用", () => {

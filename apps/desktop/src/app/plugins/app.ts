@@ -32,6 +32,7 @@ import { normalizeEntityRefKind, type EntityRef } from "@/entity/ref";
 import type { EntityCandidate, EntityKind } from "@/types";
 import { resolvePluginContentTarget } from "./content-target";
 import { toContentSource } from "./data";
+import { selectFile } from "@/commands/file";
 import { assertPluginUserActivation } from "./user-activation";
 
 /** 插件类型 → 宿主选择器的实体类型；材料一类对应划线、PDF 标注与剪藏 */
@@ -265,6 +266,23 @@ export function createDesktopApp(databaseName: string): AppAdapter {
           !context.signal.aborted &&
           useSettingStore.getState().setting.database.active === databaseName
       );
+    },
+    async pickLocalPaths(context, options) {
+      assertPluginUserActivation();
+      context.signal.throwIfAborted();
+      const properties = [options.type === "directory" ? "openDirectory" : "openFile"];
+      if (options.multiple) properties.push("multiSelections");
+      const paths = await selectFile({
+        properties,
+        filters: options.filters,
+        title: options.title,
+      }).catch(error => {
+        // 主进程把取消当作错误抛出
+        if (error instanceof Error && error.message.includes("User canceled")) return null;
+        throw error;
+      });
+      context.signal.throwIfAborted();
+      return paths ?? [];
     },
     pick(context, plugin, options) {
       assertPluginUserActivation();

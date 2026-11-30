@@ -8,7 +8,7 @@ import { contentTransferTranslator, contentTransferErrorText } from "./content-t
 
 import type { Descendant } from "slate";
 import { toast } from "@tau/ui";
-import { saveFileWithDialog, selectFile, showInFolder } from "@/commands";
+import { saveFileWithDialog, showInFolder } from "@/commands";
 import { sanitizeFileName } from "@/utils/file-name";
 import {
   collectBundleAssets,
@@ -16,7 +16,6 @@ import {
   zipBundle,
   type BundleFile,
 } from "@/utils/content-transfer/bundle";
-import { readMarkdownForImport, type ImportedMarkdown } from "@/utils/content-transfer/import";
 
 const t = contentTransferTranslator.t;
 
@@ -121,73 +120,6 @@ export const exportContentAsMarkdown = async (input: {
     console.error("[transfer] 导出失败", { format: "markdown", contentId: input.contentId }, error);
     toast.error(t("export.failed", { reason: contentTransferErrorText(error) }));
   }
-};
-
-/**
- * 选择 Markdown 文件逐个导入：解析与资源入库在此完成，落库由调用方的 create 负责。
- * 单个文件失败不中断其余文件，结束后汇总提示。返回成功导入的数量。
- */
-export const importMarkdownFiles = async (
-  create: (doc: ImportedMarkdown) => Promise<unknown>,
-  options: { target: "card" | "article" | "project-item" }
-): Promise<number> => {
-  const paths = await selectFile({
-    properties: ["openFile", "multiSelections"],
-    filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
-  }).catch(error => {
-    console.error(error);
-    return null;
-  });
-  if (!paths?.length) return 0;
-
-  let imported = 0;
-  let failed = 0;
-  const warnings: string[] = [];
-  const startedAt = performance.now();
-  for (const path of paths) {
-    try {
-      const doc = await readMarkdownForImport(path);
-      await create(doc);
-      imported += 1;
-      warnings.push(...doc.warnings);
-    } catch (error) {
-      failed += 1;
-      console.error(`导入失败（${path}）:`, error);
-    }
-  }
-
-  if (imported === 0) {
-    toast.error(t("import.failed"));
-  } else {
-    const status =
-      failed > 0 && warnings.length > 0
-        ? "partialBoth"
-        : failed > 0
-          ? "partialFailed"
-          : warnings.length > 0
-            ? "partialMissing"
-            : "done";
-    const locale = desktopI18n.getSnapshot();
-    const summary = t(`import.${options.target}.${status}`, {
-      count: imported,
-      amount: imported.toLocaleString(locale),
-      failed: failed.toLocaleString(locale),
-      missing: warnings.length.toLocaleString(locale),
-    });
-    if (failed > 0 || warnings.length > 0) {
-      if (warnings.length) console.warn("导入警告:", warnings);
-      toast.warning(summary);
-    } else toast.success(summary);
-  }
-  console.info("[transfer] Markdown 文件导入结束", {
-    target: options.target,
-    selected: paths.length,
-    imported,
-    failed,
-    warnings: warnings.length,
-    elapsedMs: Math.round(performance.now() - startedAt),
-  });
-  return imported;
 };
 
 interface WordExportInput {

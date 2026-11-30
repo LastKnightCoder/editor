@@ -22,6 +22,8 @@ import {
 import { Button, ConfirmDialog, FilterPill, Input, Loading, Menu, Segmented, toast } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
 import { usePage } from "@/page/PageProvider";
+import useSettingStore from "@/stores/useSettingStore";
+import { hasRemoteUploadTarget } from "@/services/resource-upload";
 import {
   PDF_SORTS,
   PDF_SOURCES,
@@ -50,6 +52,8 @@ export function PdfsView() {
   const { entries, loading } = usePdfLibrary();
   const actions = usePdfActions();
   const { layout, sort, uploadOnImport, setLayout, setSort, setUploadOnImport } = usePdfPrefs();
+  const canUpload = useSettingStore(state => hasRemoteUploadTarget(state.setting.imageBed));
+  const shouldUpload = canUpload && uploadOnImport;
 
   const [source, setSource] = useState<PdfSource>("all");
   const [query, setQuery] = useState("");
@@ -81,12 +85,12 @@ export function PdfsView() {
     }
   }, [all]);
 
-  const importFiles = (files: File[]) => void actions.importFiles(files, uploadOnImport);
+  const importFiles = (files: File[]) => void actions.importFiles(files, shouldUpload);
 
   const itemActions: PdfItemActions = {
     onOpen: e => navigator.push("pdf-detail", { pdfId: e.id }),
     onRename: setRenaming,
-    onUpload: e => void actions.uploadToCloud(e),
+    onUpload: canUpload ? e => void actions.uploadToCloud(e) : undefined,
     onCopyLink: e => void copyLink(e.raw.remoteUrl),
     onReveal: e => void actions.reveal(e),
     onBuildIndex: e => {
@@ -299,7 +303,7 @@ export function PdfsView() {
               <FileDown className="size-7" strokeWidth={1.5} />
               <span className="text-[15px] font-semibold">{pdfText("upload.dropTitle")}</span>
               <span className="text-tau-meta text-ink-2">
-                {uploadOnImport ? pdfText("upload.cloudHint") : pdfText("upload.localHint")}
+                {shouldUpload ? pdfText("upload.cloudHint") : pdfText("upload.localHint")}
               </span>
             </div>
           </div>
@@ -309,7 +313,8 @@ export function PdfsView() {
       <AddPdfDialog
         open={adding !== null}
         initialTab={adding ?? "local"}
-        uploadOnImport={uploadOnImport}
+        canUpload={canUpload}
+        uploadOnImport={shouldUpload}
         onUploadOnImportChange={setUploadOnImport}
         onClose={() => setAdding(null)}
         onFiles={importFiles}

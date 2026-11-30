@@ -1,13 +1,42 @@
 /**
  * PiSessionHost 模块（会话 harness 宿主）：
  * 渲染进程的会话生命周期经 IPC 驱动（create/prompt/steer/abort/dispose；steer = 运行中插话，
- * 见 steerHostSession），
+ * 由独立的原生运行容器执行），
  * AgentSessionEvent 经 pi-session-event 通道按 sessionId 路由回创建窗口。
  * 桌面工具经 pi-tool-call 桥回渲染端 ToolRegistry 执行（结果经 pi-session:tool-* 回传）；
  * 历史（桌面 chat-core 消息）在 create 时转换灌入（desktopMessagesToPi）。
  * 模型注册中心与设置订阅复用 pi-ai 模块的同一数据源（v2 llmProviders）。
  */
-import { ipcMain } from "electron";
+import { ipcMain, webContents } from "electron";
+import type { JsonValue } from "@tau/plugins";
+import type { PiSessionUiPromptUpdate } from "../../../shared/agent-terminal";
+import {
+  AgentProtocolError,
+  agentProtocolError,
+  parseAgentExecutionStamp,
+  parseAgentOperation,
+} from "@tau/plugins/agent-protocol";
+import { createApplicationAgentServices } from "../services/agent-host-services";
+import { observeAgentClientClosure } from "../services/agent-client-lifecycle";
+import type {
+  PreparedAgentExtension,
+  AgentSessionControl,
+  AgentExecutionStamp,
+} from "@tau/plugins/agent";
+import type {
+  PiSessionControlContextResult,
+  PiSessionOperationFailure,
+  PiSessionOperationResult,
+} from "@/types/pi-session";
+import { runtimeRecord, runtimeString } from "./agent-runtime/validation";
+import { nativeRuntimeJson } from "./agent-runtime/json";
+import { adoptPiSessionCatalog, describePiSessionCatalog } from "./pi-session-adoption";
+import { agentRendererServices } from "../services/agent-renderer-services";
+import { parsePiSessionToolPreparation } from "../../../shared/pi-session-assembly";
+import { piConversationKey, type PiSessionContextChange } from "../../../shared/pi-session-context";
+import { parsePreparedAgentExtension } from "@tau/plugins/agent-bundle";
+import { getAgentRuntimeModules } from "../services/agent-runtime-modules";
+import type { AgentRuntimeModuleLease } from "./agent-runtime/module-catalog";
 import assistantMemory from "./assistant-memory";
 import { emitMemorySourceChanged, setMemoryForeground } from "./assistant-memory/activity";
 import { emitAgentRunEnded } from "./agent-run-events";
@@ -19,24 +48,10 @@ import PathUtil from "../utils/PathUtil";
 import { libraryRegistry } from "../services/library-storage/host";
 import { resourceContextForLocation } from "../services/library-storage/resource-context";
 import { resolveLibraryResourcePath, type LibraryResourceContext } from "@tau/shared/resource-path";
-import {
-  applyActiveTools,
-  applyChatCompactionThreshold,
-  assembleHostSession,
-  restrictToHostTools,
-  createDisplayEntryWriter,
-  createHostModelRuntime,
-  createHostResourceLoader,
-  detectBashShellPath,
-  resolveAgentShellPath,
-  steerHostSession,
-  transcriptOf,
-} from "./pi-session-host-core";
+import { detectBashShellPath, resolveAgentShellPath, transcriptOf } from "./pi-session-host-core";
 import { piEntriesToDesktopMessages } from "./pi-session-transcript";
-import { retryHostSession } from "./pi-session-retry";
 import { desktopMessagesToPi, PiToolCallBridge } from "./pi-session-bridge";
 import {
-  applySessionEdit,
   applySessionEditToFile,
   browserSessionFile,
   listSessionFiles,
@@ -52,7 +67,6 @@ import {
   assertSafeSessionId,
   browserSessionDirOf,
   chatSessionDirOf,
-  chatSessionRoot,
   findSessionFileById,
   resolveSessionFile,
 } from "./pi-session-paths";
@@ -63,7 +77,7 @@ import {
   resolveFileConflict,
   type HostedSessionState,
 } from "./pi-session-lifecycle";
-import { conversationTreeOf, type DesktopDisplayData } from "./pi-session-files";
+import { conversationTreeOf } from "./pi-session-files";
 import {
   checkoutWorkspaceBranch,
   listWorkspaceBranches,
@@ -91,14 +105,20 @@ import {
   parseSessionScope,
 } from "./model-usage/trackers";
 import type { UsageSource } from "@/types/model-usage";
-import type { LLMProviderSetting, PiThinkingLevel } from "@/types/pi-llm";
+import type { PiThinkingLevel } from "@/types/pi-llm";
 import type { ChatSessionMessage, RequestMessage } from "@/types";
-import type { AgentSession, ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-agent";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { basename, dirname, extname, join } from "node:path";
 import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import type { PiSessionView, PiSessionControl } from "./pi-session-port";
+import type { PiToolAuthorizationInput } from "./pi-tool-permissions";
+import { RemotePiSession } from "./agent-runtime/session";
+import type { AgentSessionTarget } from "./agent-runtime/bindings";
+import type { AgentMethodContext } from "@tau/plugins/agent-peer";
+import { spawnElectronAgentRuntime } from "./agent-runtime/electron-process";
 import { existsSync, mkdirSync, statSync } from "node:fs";
-import { PiSessionAccess } from "./pi-session-access";
+import { PiSessionAccess, canonicalSessionPath } from "./pi-session-access";
 import { PiSubagentHost } from "./pi-subagents/host";
 import type { PiPermissionScope } from "./pi-permission-scope";
 import { SUBAGENT_TOOL_NAMES, type SubagentSession } from "@/types/subagent";
@@ -123,6 +143,12 @@ export interface PiSessionClient {
 
 export interface HostedSession {
   resourceContext?: LibraryResourceContext;
+  uiPrompts?: JsonValue[];
+  toolSetId?: string;
+  inheritedToolSetId?: string;
+  toolBindingContext?: AgentExecutionStamp;
+  agentExtensions?: PreparedAgentExtension[];
+  runtimeModules?: AgentRuntimeModuleLease[];
   runStartedAt?: number;
   chatScope?: string;
   manualCompaction?: boolean;
@@ -134,8 +160,16 @@ export interface HostedSession {
   toolScope?: string;
   operations: Map<AbortController, Promise<unknown>>;
   closing?: Promise<void>;
-  session: AgentSession;
-  unsubscribe: () => void;
+  closeFailed?: boolean;
+  startup?: { abort(): void; done: Promise<void> };
+  runtimeContext?: { workspaceId: string; sessionId: string; epoch: string; file?: string };
+  contextChange?: PiSessionContextChange;
+  session: PiSessionView;
+  control: PiSessionControl;
+  authorize?(
+    input: PiToolAuthorizationInput,
+    signal?: AbortSignal
+  ): Promise<{ block?: boolean; reason?: string; terminate?: boolean } | undefined>;
   sender: PiSessionClient;
   bridge: PiToolCallBridge;
   interactions: PiSessionInteractions;
@@ -151,13 +185,13 @@ export interface HostedSession {
   thinkingLevel?: PiThinkingLevel;
   /** 渲染端请求的工作目录（原样，收养时据此判断是否需要重建） */
   requestedCwd: string;
-  /** 展示 entry 写入器：prompt/steer 登记，用户消息落盘后紧跟着写 */
-  displayWriter: ReturnType<typeof createDisplayEntryWriter>;
   /** 最近活动时间（空闲回收用） */
   lastActive: number;
 }
 
 export interface PiSessionCreateRequest {
+  toolSetId?: string;
+  extensions?: PreparedAgentExtension[];
   toolScope?: string;
   databaseName?: string;
   sessionId: string;
@@ -205,6 +239,8 @@ export interface SubagentSessionOptions {
   agent: SubagentSession;
   directory: string;
   permissionScope: PiPermissionScope;
+  signal?: AbortSignal;
+  inheritedTools?: { toolSetId: string; parentSessionId: string; parentGeneration: string };
 }
 
 class PiSessionHostModule {
@@ -228,10 +264,11 @@ class PiSessionHostModule {
 
   private static readonly access = new PiSessionAccess();
   private static readonly creating = new Set<string>();
+  private static stopping = false;
+  private static readonly startups = new Map<string, { abort(): void; done: Promise<void> }>();
   private static readonly blockedDirectories = new Set<string>();
   private static readonly libraryLeases = new Map<string, () => void>();
   private static readonly sessions = new Map<string, HostedSession>();
-  private static latestProviders: LLMProviderSetting[] = [];
   private static shellPath: string | undefined;
   private static permissionMode = normalizePermissionMode(undefined);
   /** 取证开关：PI_DUMP_REQUESTS=1 时出站请求写 ~/.editor/pi-request-dumps/（image_url 截断防膨胀） */
@@ -347,7 +384,6 @@ class PiSessionHostModule {
     }
 
     userSettingModule.onSettingChanged(({ newSetting }) => {
-      PiSessionHostModule.latestProviders = resolveV2Providers(newSetting);
       PiSessionHostModule.permissionMode = normalizePermissionMode(
         newSetting.agentPermission?.mode
       );
@@ -355,19 +391,85 @@ class PiSessionHostModule {
         hosted.interactions.permissions.modeChanged();
     });
     void userSettingModule.getSettingSnapshot().then(setting => {
-      PiSessionHostModule.latestProviders = resolveV2Providers(setting);
       PiSessionHostModule.permissionMode = normalizePermissionMode(setting.agentPermission?.mode);
     });
 
     ipcMain.handle("pi-session:create", async (event, request: PiSessionCreateRequest) => {
       return PiSessionHostModule.createSession(event.sender, request);
     });
+    ipcMain.handle("pi-session:control-context", (event, value: unknown) => {
+      try {
+        const input = runtimeRecord(value, "会话控制上下文");
+        const id = runtimeString(input.sessionId, "宿主会话");
+        if (PiSessionHostModule.sessions.get(id)?.sender !== event.sender)
+          throw new AgentProtocolError("SESSION_CLOSED", "原窗口的会话不存在");
+        return PiSessionHostModule.controlContext(id);
+      } catch (error) {
+        return PiSessionHostModule.operationFailure(error);
+      }
+    });
+    ipcMain.handle("pi-session:operate", (event, value: unknown) => {
+      try {
+        const input = runtimeRecord(value, "原生会话操作");
+        const id = runtimeString(input.sessionId, "宿主会话");
+        if (PiSessionHostModule.sessions.get(id)?.sender !== event.sender)
+          throw new AgentProtocolError("SESSION_CLOSED", "原窗口的会话不存在");
+        const raw = runtimeRecord(input.operation, "原生操作");
+        const operation = parseAgentOperation(raw);
+        return PiSessionHostModule.operate(
+          id,
+          {
+            ...operation,
+            ...(raw.expectedRevision === undefined
+              ? {}
+              : { expectedRevision: runtimeString(raw.expectedRevision, "expectedRevision") }),
+          },
+          parseAgentExecutionStamp(input.execution)
+        );
+      } catch (error) {
+        return PiSessionHostModule.operationFailure(error);
+      }
+    });
+    ipcMain.handle(
+      "pi-session:terminal-input",
+      (event, { sessionId, data }: { sessionId: string; data: string }) =>
+        PiSessionHostModule.guard(async () => {
+          const hosted = PiSessionHostModule.sessions.get(sessionId);
+          if (!hosted || hosted.sender !== event.sender) throw new Error("会话不存在");
+          if (typeof data !== "string") throw new Error("终端输入必须是文本");
+          await hosted.control.terminalInput(data);
+          return {};
+        })
+    );
+    ipcMain.handle(
+      "pi-session:terminal-resize",
+      (
+        event,
+        {
+          sessionId,
+          columns,
+          rows,
+          redraw,
+        }: { sessionId: string; columns: number; rows: number; redraw?: boolean }
+      ) =>
+        PiSessionHostModule.guard(async () => {
+          const hosted = PiSessionHostModule.sessions.get(sessionId);
+          if (!hosted || hosted.sender !== event.sender) throw new Error("会话不存在");
+          await hosted.control.resizeTerminal(columns, rows, redraw === true);
+          return {};
+        })
+    );
     ipcMain.handle("pi-session:interactions", event => ({
       ok: true,
       snapshots: [...PiSessionHostModule.sessions.values()]
         .filter(hosted => hosted.sender === event.sender)
         .map(hosted => hosted.interactions.snapshot()),
     }));
+    ipcMain.handle("pi-session:ui-prompts", event =>
+      [...PiSessionHostModule.sessions.entries()]
+        .filter(([, hosted]) => hosted.sender === event.sender && hosted.uiPrompts?.length)
+        .map(([sessionId, hosted]) => ({ sessionId, events: hosted.uiPrompts }))
+    );
     ipcMain.handle(
       "pi-session:approve-tool",
       (
@@ -433,7 +535,7 @@ class PiSessionHostModule {
         if (!hosted.session.isIdle) return { ok: false, error: "请等当前回答结束后再压缩" };
         hosted.manualCompaction = true;
         try {
-          const result = await hosted.session.compact();
+          const result = await hosted.control.compact();
           return { ok: true, estimatedTokensAfter: result.estimatedTokensAfter };
         } catch (error) {
           if (
@@ -472,11 +574,8 @@ class PiSessionHostModule {
             (images ?? []).map(image => readPromptImage(image, signal, hosted.resourceContext))
           );
           signal.throwIfAborted();
-          const displayData = toDisplayData(text, display);
-          if (displayData) hosted.displayWriter.expect(displayData);
-          const outcome = await steerHostSession(hosted.session, text, piImages, runId);
-          if (!outcome.ok && displayData) hosted.displayWriter.discard(displayData);
-          return outcome;
+          const inputId = randomUUID();
+          return hosted.control.steer(text, { inputId, signal, images: piImages, display, runId });
         });
       }
     );
@@ -489,17 +588,18 @@ class PiSessionHostModule {
         const hosted = PiSessionHostModule.sessions.get(sessionId);
         if (!hosted || hosted.sender !== event.sender) return { ok: false, error: "会话不存在" };
         if (compactionOnly) {
-          if (hosted.manualCompaction) hosted.session.abortCompaction();
+          if (hosted.manualCompaction) await hosted.control.abortCompaction();
           return { ok: true };
         }
         await PiSessionHostModule.subagentRuntime?.stop(sessionId);
-        await PiSessionHostModule.abort(sessionId);
+        await PiSessionHostModule.abort(sessionId, true);
         // 中止不清 pi 的插话队列：没送达的插话会滞留，等下一次 prompt 开跑时被一起吞进去。
         // 停止的语义是「这些都别发了」，所以这里清空，未送达的文本交渲染端退回待发送队列。
-        const cleared = hosted.session.clearQueue();
+        const cleared = await hosted.control.clearQueue();
         return {
           ok: true,
           stranded: [...cleared.steering, ...cleared.followUp],
+          strandedInputs: [...cleared.inputs.steering, ...cleared.inputs.followUp],
         };
       }
     );
@@ -586,36 +686,35 @@ class PiSessionHostModule {
         PiSessionHostModule.guard(async () => {
           const { file, sessionDir } = await PiSessionHostModule.locate(location);
           if (!file) throw new Error("对话还没有保存下来，暂时不能修改历史");
-          const release = PiSessionHostModule.access.acquire([file]);
-          try {
-            const hosted = PiSessionHostModule.findByFile(file);
-            if (!hosted) {
+          const hosted = PiSessionHostModule.findByFile(file);
+          if (!hosted) {
+            const release = PiSessionHostModule.access.acquire([file]);
+            try {
               applySessionEditToFile(file, edit);
               notifyMemorySessionEdit(file, location);
               return readChatTranscript(file, sessionDir);
+            } finally {
+              release();
             }
-            const { session } = hosted;
-            if (
-              hosted.closing ||
-              hosted.operations.size ||
-              session.isStreaming ||
-              session.isCompacting
-            ) {
-              throw new Error("回答进行中，请先停止再修改历史");
-            }
-            const hostedKey = [...PiSessionHostModule.sessions].find(
-              ([, item]) => item === hosted
-            )?.[0];
-            if (hostedKey === undefined) throw new Error("会话已释放，无法应用修改");
-            await PiSessionHostModule.subagentRuntime?.stop(hostedKey);
-            applySessionEdit(session.sessionManager, edit);
-            notifyMemorySessionEdit(file, location);
-            session.refreshContext();
-            hosted.lastActive = Date.now();
-            return chatTranscriptOf(session.sessionManager);
-          } finally {
-            release();
           }
+          const { session } = hosted;
+          if (
+            hosted.closing ||
+            hosted.operations.size ||
+            session.isStreaming ||
+            session.isCompacting
+          ) {
+            throw new Error("回答进行中，请先停止再修改历史");
+          }
+          const hostedKey = [...PiSessionHostModule.sessions].find(
+            ([, item]) => item === hosted
+          )?.[0];
+          if (hostedKey === undefined) throw new Error("会话已释放，无法应用修改");
+          await PiSessionHostModule.subagentRuntime?.stop(hostedKey);
+          await hosted.control.edit(edit);
+          notifyMemorySessionEdit(file, location);
+          hosted.lastActive = Date.now();
+          return chatTranscriptOf(session.sessionManager);
         })
     );
     // 同步只枚举会话文件，字节由宿主分块读写。
@@ -650,6 +749,8 @@ class PiSessionHostModule {
         thinkingLevel: hosted?.thinkingLevel,
         cwd: hosted?.requestedCwd,
         toolSpecs: hosted?.toolSpecs,
+        toolSetId: hosted?.toolSetId,
+        context: hosted?.contextChange,
         toolScope: hosted?.toolScope,
         busy: found ? PiSessionHostModule.states().find(state => state.id === found)?.busy : false,
         ...(hosted ? chatTranscriptOf(hosted.session.sessionManager) : {}),
@@ -664,13 +765,13 @@ class PiSessionHostModule {
     });
     ipcMain.handle(
       "pi-session:set-active-tools",
-      (
+      async (
         _event,
         { sessionId, activeToolNames }: { sessionId: string; activeToolNames: string[] }
       ) => {
         const hosted = PiSessionHostModule.sessions.get(sessionId);
         if (!hosted) return { ok: false, error: "会话不存在" };
-        applyActiveTools(hosted.session, hosted.bridgedToolNames, activeToolNames);
+        await hosted.control.setActiveBridgedTools([...hosted.bridgedToolNames], activeToolNames);
         return { ok: true };
       }
     );
@@ -762,19 +863,21 @@ class PiSessionHostModule {
   ): Promise<() => void> {
     const dir = chatSessionDirOf(databaseName);
     const databasePath = libraryRegistry.databasePath(databaseName);
-    const release = PiSessionHostModule.access.acquire([dir]);
+    if (PiSessionHostModule.blockedDirectories.has(dir)) throw new Error("此库正在同步");
+    let release: (() => void) | undefined;
     let releaseFile: (() => void) | undefined;
+    PiSessionHostModule.blockedDirectories.add(dir);
     try {
-      if (externalLock) {
-        if (!isDatabaseSyncLocked(databasePath)) throw new Error("CLI 尚未锁定数据库");
-      } else releaseFile = acquireDatabaseSyncLock(databasePath);
       const sessions = PiSessionHostModule.states().filter(
         item => item.file && dirname(item.file) === dir
       );
       if (sessions.some(item => item.busy || item.retained))
         throw new Error("此库仍有对话在运行，请停止回答后再同步");
-      PiSessionHostModule.blockedDirectories.add(dir);
       await Promise.all(sessions.map(item => PiSessionHostModule.disposeSession(item.id)));
+      release = PiSessionHostModule.access.acquire([dir]);
+      if (externalLock) {
+        if (!isDatabaseSyncLocked(databasePath)) throw new Error("CLI 尚未锁定数据库");
+      } else releaseFile = acquireDatabaseSyncLock(databasePath);
       let released = false;
       const unlock = () => {
         if (released) return;
@@ -782,7 +885,7 @@ class PiSessionHostModule {
         try {
           releaseFile?.();
         } finally {
-          release();
+          release?.();
           PiSessionHostModule.blockedDirectories.delete(dir);
           PiSessionHostModule.libraryLeases.delete(dir);
         }
@@ -793,7 +896,7 @@ class PiSessionHostModule {
       try {
         releaseFile?.();
       } finally {
-        release();
+        release?.();
         PiSessionHostModule.blockedDirectories.delete(dir);
       }
       throw error;
@@ -805,25 +908,63 @@ class PiSessionHostModule {
     request: PiSessionCreateRequest,
     child?: SubagentSessionOptions
   ) {
+    if (PiSessionHostModule.stopping) return { ok: false, error: "应用正在退出" };
     if (
       PiSessionHostModule.sessions.has(request.sessionId) ||
       PiSessionHostModule.creating.has(request.sessionId)
-    ) {
+    )
       return { ok: false, error: "会话已存在" };
-    }
     let interactions: PiSessionInteractions | undefined;
     let bridge: PiToolCallBridge | undefined;
+    let session: RemotePiSession | undefined;
     let release: (() => void) | undefined;
-    PiSessionHostModule.creating.add(request.sessionId);
-    try {
-      const setting = await userSettingModule.getSettingSnapshot();
-      PiSessionHostModule.permissionMode = normalizePermissionMode(setting.agentPermission?.mode);
-      const authPath = join(PathUtil.getAppDir(), "pi", "auth.json");
-      const modelRuntime = await createHostModelRuntime(
-        authPath,
-        PiSessionHostModule.latestProviders
+    let installed = false;
+    const runtimeModules: AgentRuntimeModuleLease[] = [];
+    const startup = new AbortController();
+    const onParentCancelled = () => startup.abort(child?.signal?.reason);
+    const settled = Promise.withResolvers<void>();
+    PiSessionHostModule.startups.set(request.sessionId, {
+      abort: () => startup.abort(),
+      done: settled.promise,
+    });
+    const onSenderClosed = () => {
+      startup.abort();
+      void PiSessionHostModule.disposeSession(request.sessionId).catch(error =>
+        console.error("[PiSessionHost] 窗口关闭清理失败:", error)
       );
-      // 会话目录：浏览器扩展对话跟页面走（与库无关），其余跟当前库
+    };
+    PiSessionHostModule.creating.add(request.sessionId);
+    const detachSender = observeAgentClientClosure(sender, onSenderClosed);
+    child?.signal?.addEventListener("abort", onParentCancelled, { once: true });
+    try {
+      if (child?.signal?.aborted) onParentCancelled();
+      startup.signal.throwIfAborted();
+      const extensions = (request.extensions ?? []).map(parsePreparedAgentExtension);
+      const identities = new Set<string>();
+      for (const bundle of extensions) {
+        const identity = JSON.stringify([
+          bundle.runtimeModule.pluginId,
+          bundle.providerId,
+          bundle.extensionId,
+        ]);
+        if (identities.has(identity))
+          throw new AgentProtocolError("EXTENSION_CONFLICT", "同一扩展不能重复装配到会话");
+        identities.add(identity);
+        runtimeModules.push(getAgentRuntimeModules().acquire(bundle.runtimeModule));
+      }
+      const moduleLoads = extensions.map((bundle, index) => {
+        const module = runtimeModules[index];
+        if (!module)
+          throw new AgentProtocolError("MODULE_ENTRY_UNAVAILABLE", "扩展运行模块租约缺失");
+        return {
+          bundle,
+          entry: module.entry,
+          ...(module.engines ? { engines: module.engines } : {}),
+        };
+      });
+      const setting = await userSettingModule.getSettingSnapshot();
+      startup.signal.throwIfAborted();
+      PiSessionHostModule.permissionMode = normalizePermissionMode(setting.agentPermission?.mode);
       const sessionDir =
         child?.directory ??
         (request.persist === false
@@ -833,6 +974,12 @@ class PiSessionHostModule {
             : request.databaseName
               ? chatSessionDirOf(request.databaseName)
               : await PiSessionHostModule.currentSessionDir());
+      const databaseName = (
+        child?.agent.databaseName ??
+        request.databaseName ??
+        request.source?.library ??
+        (sessionDir ? basename(sessionDir) : "data")
+      ).replace(/\.db$/, "");
       const libraryName =
         child?.agent.databaseName ??
         request.databaseName ??
@@ -842,69 +989,72 @@ class PiSessionHostModule {
         ? resourceContextForLocation(libraryRegistry.location(libraryName))
         : undefined;
       if (sessionDir && !request.browserPageUrl)
-        assertDatabaseNotSyncing(libraryRegistry.databasePath(libraryName ?? basename(sessionDir)));
+        assertDatabaseNotSyncing(libraryRegistry.databasePath(databaseName));
       if (sessionDir && PiSessionHostModule.blockedDirectories.has(sessionDir))
         throw new Error("对话记录正在同步，请稍后重试");
       release = PiSessionHostModule.access.acquire([
-        ...(sessionDir
-          ? [
-              join(sessionDir, `@${request.piSessionId ?? request.sessionId}`),
-              ...(request.sessionFile ? [resolveSessionFile(sessionDir, request.sessionFile)] : []),
-              ...(request.browserPageUrl && request.piSessionId
-                ? [findSessionFileById(sessionDir, request.piSessionId)].filter(
-                    (file): file is string => Boolean(file)
-                  )
-                : []),
-            ]
-          : []),
-        `host:${request.sessionId}`,
+        ...(sessionDir ? [join(sessionDir, "@" + (request.piSessionId ?? request.sessionId))] : []),
+        "host:" + request.sessionId,
       ]);
-      bridge = new PiToolCallBridge(sender, request.sessionId);
+      const toolBridge = new PiToolCallBridge(sender, request.sessionId);
+      bridge = toolBridge;
       const agentTools = request.hostToolsOnly
         ? []
         : PiSessionHostModule.subagents().tools(request.sessionId, child?.agent);
-      const toolSpecs = (request.customTools ?? []).filter(
+      let toolSpecs = (request.customTools ?? []).filter(
         tool => !(SUBAGENT_TOOL_NAMES as readonly string[]).includes(tool.name)
       );
-      interactions = new PiSessionInteractions({
-        sessionId: request.sessionId,
-        interactive: request.interactive === true,
-        tools: [
-          ...toolSpecs,
-          ...agentTools.map(tool => ({
-            name: tool.name,
-            description: tool.description,
-            parameters: tool.parameters as Record<string, unknown>,
-            risk: "read" as const,
-            source: "subagents",
-          })),
-        ],
-        permissionScope: child?.permissionScope,
-        getMode: () => PiSessionHostModule.permissionMode,
-        send: snapshot => {
-          PiSessionHostModule.touch(request.sessionId);
-          if (sender.isDestroyed()) throw new Error("会话窗口已关闭");
-          sender.send("pi-session-interactions", snapshot);
-        },
-      });
+      let interactionRevision = 0;
+      const createInteractions = (specs: PiHostToolSpec[], library: string) => {
+        const candidate = new PiSessionInteractions({
+          sessionId: request.sessionId,
+          interactive: request.interactive === true,
+          tools: [
+            ...specs,
+            ...agentTools.map(tool => ({
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.parameters as Record<string, unknown>,
+              risk: "read" as const,
+              source: "subagents",
+            })),
+          ],
+          permissionScope:
+            child?.agent.databaseName.replace(/\.db$/, "") === library
+              ? child.permissionScope
+              : undefined,
+          nextRevision: () => ++interactionRevision,
+          getMode: () => PiSessionHostModule.permissionMode,
+          send: snapshot => {
+            if (interactions !== candidate) return;
+            PiSessionHostModule.touch(request.sessionId);
+            if (sender.isDestroyed()) throw new Error("会话窗口已关闭");
+            sender.send("pi-session-interactions", snapshot);
+          },
+        });
+        return candidate;
+      };
+      let sessionInteractions = createInteractions(toolSpecs, databaseName);
+      interactions = sessionInteractions;
+      let currentToolSetId =
+        request.toolSetId === undefined
+          ? undefined
+          : runtimeString(request.toolSetId, "工具快照身份");
       const bridgedToolNames = new Set(toolSpecs.map(tool => tool.name));
       const customTools = [
-        ...bridge.toToolDefinitions(toolSpecs),
-        ...interactions.hostTools(),
+        ...toolBridge.toToolDefinitions(toolSpecs, currentToolSetId),
+        ...sessionInteractions.hostTools(),
         ...agentTools,
       ];
       const memoryDatabase =
         sessionDir && !request.browserPageUrl && request.chatScope === "main-chat"
-          ? (request.databaseName ?? basename(sessionDir))
+          ? databaseName
           : undefined;
       const systemPromptRef: HostSystemPrompt = {
         current: request.systemPrompt ?? "",
         memory: memoryDatabase ? null : "",
         memoryDatabase,
       };
-      const initialSystemPrompt = systemPromptRef.current;
-      // 文件可能还不存在：pi 等第一条 assistant 消息出现才落盘（首轮预检失败就没有文件），
-      // 不存在时 assembleHostSession 按 piSessionId 新建（见其注释）
       if (request.piSessionId) assertSafeSessionId(request.piSessionId);
       const openedFile =
         sessionDir && request.piSessionId
@@ -926,15 +1076,9 @@ class PiSessionHostModule {
             : request.sessionFile
               ? resolveSessionFile(sessionDir, request.sessionFile)
               : undefined);
-      // 同一文件只能有一个宿主（两个 SessionManager 并发写会互相覆盖）：空闲的顶替、忙的拒绝
       const conflict = resolveFileConflict(PiSessionHostModule.states(), sessionFile);
-      if ("reject" in conflict) {
-        interactions.dispose();
-        bridge.dispose();
-        return { ok: false, error: conflict.reject };
-      }
+      if ("reject" in conflict) throw new Error(conflict.reject);
       await Promise.all(conflict.dispose.map(id => PiSessionHostModule.disposeSession(id)));
-      // resume 时历史已在 JSONL 里，灌入会重复
       const initialMessages =
         !sessionFile && request.initialMessages?.length
           ? await desktopMessagesToPi(
@@ -947,78 +1091,30 @@ class PiSessionHostModule {
         request,
         resourceContext?.directory ?? PathUtil.getAppDir()
       );
-      if (workspace.missing) {
-        console.warn(`[PiSessionHost] 对话工作目录不存在，改用应用数据目录：${request.cwd}`);
-      }
-      const providerName = resolveV2Providers(setting).find(
-        provider => provider.id === request.modelRef.providerId
-      )?.name;
-      const session = await assembleHostSession({
-        cwd: workspace.cwd,
-        agentDir: join(PathUtil.getAppDir(), "pi"),
-        modelRuntime,
-        modelRef: request.modelRef,
-        ...(providerName ? { providerName } : {}),
-        sessionDir,
-        ...(sessionFile ? { sessionFile } : {}),
-        ...(request.piSessionId ? { sessionId: request.piSessionId } : {}),
-        systemPrompt: request.systemPrompt,
-        shellPath: request.shellPath || PiSessionHostModule.resolveShellPath(setting),
-        ...(customTools.length > 0 ? { customTools } : {}),
-        ...(request.thinkingLevel ? { thinkingLevel: request.thinkingLevel } : {}),
-        ...(initialMessages.length > 0 ? { initialMessages } : {}),
-        ...(request.retryMaxRetries !== undefined
-          ? { retry: { maxRetries: request.retryMaxRetries } }
-          : { retry: { maxRetries: 5 } }),
-        ...(PiSessionHostModule.requestDumpDir
-          ? { dumpRequestDir: PiSessionHostModule.requestDumpDir }
-          : {}),
-        // 动态 systemPrompt：渲染端经 set-system-prompt 更新，每轮 agent start 前替换；
-        // 个人背景在本宿主第一轮计算后冻结（见 renderHostSystemPrompt）。
-        ...(initialSystemPrompt !== undefined
-          ? {
-              resourceLoader: await createHostResourceLoader({
-                cwd: workspace.cwd,
-                agentDir: join(PathUtil.getAppDir(), "pi"),
-                systemPrompt: initialSystemPrompt,
-                extensionFactories: [createDynamicSystemPromptExtension(systemPromptRef)],
-                ...(PiSessionHostModule.requestDumpDir
-                  ? { dumpRequestDir: PiSessionHostModule.requestDumpDir }
-                  : {}),
-              }),
-            }
-          : {}),
-      });
+      if (workspace.missing)
+        console.warn("[PiSessionHost] 对话工作目录不存在，改用默认工作目录：" + request.cwd);
       if (request.hostToolsOnly && ownsPPTDraft(sender, workspace.cwd))
-        interactions.permissions.allowWorkspaceWrites();
-      interactions.install(session);
-      // 全集已注册，收敛到本轮活跃子集（缺省全部活跃，保持旧行为）
-      if (request.activeToolNames) {
-        applyActiveTools(session, bridgedToolNames, request.activeToolNames);
-      }
-      if (request.hostToolsOnly) {
-        restrictToHostTools(session, new Set(customTools.map(tool => tool.name)));
-      }
-      if (sender.isDestroyed()) {
-        interactions.dispose();
-        session.dispose();
-        bridge.dispose();
-        return { ok: false, error: "会话窗口已关闭" };
-      }
-      const displayWriter = createDisplayEntryWriter(session);
-      const onSenderClosed = () => PiSessionHostModule.disposeSession(request.sessionId);
-      sender.once("destroyed", onSenderClosed);
-      sender.once("render-process-gone", onSenderClosed);
-      const parsedScope = parseSessionScope(request.scope);
+        sessionInteractions.permissions.allowWorkspaceWrites();
+      const usageIdentity = {
+        sessionId: request.piSessionId ?? request.sessionId,
+        library: databaseName,
+        scope: parseSessionScope(request.scope).scope,
+      };
+      const attributions = new Map<string, { scope: string; memoryDatabase?: string }>([
+        [
+          JSON.stringify([databaseName, usageIdentity.sessionId]),
+          { scope: usageIdentity.scope, memoryDatabase },
+        ],
+      ]);
       const trackUsage = createSessionUsageTracker(
         () => ({
           providerId: request.modelRef.providerId,
           modelId: request.modelRef.modelId,
-          feature: request.source?.feature || featureOfScope(parsedScope.scope),
-          scope: parsedScope.scope,
-          sessionId: session.sessionId,
+          feature: request.source?.feature || featureOfScope(usageIdentity.scope),
+          scope: usageIdentity.scope,
+          sessionId: usageIdentity.sessionId,
           entityId: request.source?.entityId ?? null,
-          library: request.source?.library ?? parsedScope.library ?? request.databaseName ?? null,
+          library: request.source?.library ?? usageIdentity.library,
           customCost: PiAiRuntimeModule.isCustomPriced(
             request.modelRef.providerId,
             request.modelRef.modelId
@@ -1026,86 +1122,538 @@ class PiSessionHostModule {
         }),
         input => modelUsageModule.record(input)
       );
-      const unsubscribe = session.subscribe(sessionEvent => {
-        const hosted = PiSessionHostModule.sessions.get(request.sessionId);
-        if (hosted) {
-          if (sessionEvent.type === "agent_start") hosted.runStartedAt ??= Date.now();
-          else if (sessionEvent.type === "agent_settled") hosted.runStartedAt = undefined;
-        }
-        if (sessionEvent.type === "agent_start") setMemoryForeground(request.sessionId, true);
-        if (sessionEvent.type === "agent_end") {
-          if (memoryDatabase && session.sessionFile)
-            emitMemorySourceChanged(memoryDatabase, {
-              kind: "chat",
-              id: session.sessionId,
-            });
-          setMemoryForeground(request.sessionId, false);
-          emitAgentRunEnded(request.scope);
-        }
-        trackUsage(sessionEvent);
-        PiSessionHostModule.touch(request.sessionId);
-        PiSessionHostModule.subagentRuntime?.onEvent(request.sessionId, sessionEvent);
-        if (sender.isDestroyed()) return;
-        try {
-          sender.send("pi-session-event", {
-            sessionId: request.sessionId,
-            event: sessionEvent,
-            ...(sessionEvent.type === "compaction_end" ? { modelRef: request.modelRef } : {}),
-          });
-        } catch (error) {
-          console.error("[PiSessionHost] 事件序列化失败:", error);
-        }
-      });
-      PiSessionHostModule.sessions.set(request.sessionId, {
-        resourceContext,
-        chatScope: request.chatScope,
-        databaseName:
-          request.databaseName ??
-          request.source?.library ??
-          (sessionDir ? basename(sessionDir) : "data"),
-        interactive: request.interactive === true,
-        hostToolsOnly: request.hostToolsOnly === true,
-        childAgent: child?.agent,
-        toolSpecs: structuredClone(toolSpecs),
-        toolScope: request.toolScope,
-        operations: new Map(),
-        session,
-        unsubscribe,
-        sender,
-        bridge,
-        interactions,
-        detachSender: () => {
-          sender.removeListener("destroyed", onSenderClosed);
-          sender.removeListener("render-process-gone", onSenderClosed);
+      let productTarget: string | undefined;
+      let publishedContext: string | undefined;
+      let adoptedCatalog: ReturnType<typeof adoptPiSessionCatalog> | undefined;
+      session = await RemotePiSession.create({
+        hostServices: createApplicationAgentServices(sender),
+        id: request.sessionId,
+        workspaceId: databaseName,
+        cwd: workspace.cwd,
+        agentDir: join(PathUtil.getAppDir(), "pi"),
+        access: PiSessionHostModule.access,
+        signal: startup.signal,
+        process: () =>
+          spawnElectronAgentRuntime(join(__dirname, "agent-runtime-worker.mjs"), {
+            cwd: workspace.cwd,
+            name: "Tau Agent " + request.sessionId,
+            onOutput: (channel, data) =>
+              console.log(
+                "[PiSessionHost:" + channel + "]",
+                { runtimeId: request.sessionId },
+                data.trimEnd()
+              ),
+          }),
+        initialization: {
+          modules: moduleLoads,
+          providers: resolveV2Providers(setting),
+          modelRef: request.modelRef,
+          authPath: join(PathUtil.getAppDir(), "pi", "auth.json"),
+          sessionDir,
+          sessionFile,
+          piSessionId: request.piSessionId,
+          systemPrompt: request.systemPrompt,
+          shellPath: request.shellPath || PiSessionHostModule.resolveShellPath(setting),
+          thinkingLevel: request.thinkingLevel,
+          initialMessages,
+          desktop: {
+            bridgedNames: [...bridgedToolNames],
+            activeBridgeNames: request.activeToolNames,
+            hostToolsOnly: request.hostToolsOnly === true,
+            dynamicPrompt: true,
+            retryMaxRetries: request.retryMaxRetries ?? 5,
+            dumpRequestDir: PiSessionHostModule.requestDumpDir,
+          },
         },
-        systemPromptRef,
-        memoryDatabase,
-        bridgedToolNames,
-        scope: request.scope,
-        modelRef: request.modelRef,
-        thinkingLevel: request.thinkingLevel,
-        requestedCwd: request.cwd,
-        displayWriter,
-        lastActive: Date.now(),
+        tools: customTools,
+        ...(currentToolSetId || child?.inheritedTools
+          ? {
+              assemble: async (target: AgentSessionTarget, context: AgentMethodContext) => {
+                const inheritance = currentToolSetId ? undefined : child?.inheritedTools;
+                const sourceId = currentToolSetId ?? inheritance?.toolSetId;
+                if (!sourceId)
+                  throw new AgentProtocolError("SESSION_ASSEMBLY_MISSING", "原工具快照已释放");
+                const hosted = PiSessionHostModule.sessions.get(request.sessionId);
+                if (!hosted || hosted.closing)
+                  throw new AgentProtocolError("SESSION_CLOSED", "目标会话已关闭");
+                hosted.toolBindingContext = context.execution;
+                const library = context.execution.workspaceId;
+                const databaseConnection = await databaseModule.ensureCommandConnection(library);
+                context.signal.throwIfAborted();
+                let chatScope = request.chatScope ?? "main-chat";
+                let conversationKey = request.scope;
+                if (
+                  target.sessionFile &&
+                  PiSessionHostModule.libraryForSessionFile(target.sessionFile)
+                ) {
+                  const shared =
+                    databaseModule.getDatabase(library) ??
+                    databaseModule.getDatabase(library + ".db");
+                  const database = shared?.open
+                    ? shared
+                    : databaseModule.openDatabase(library, "normal");
+                  try {
+                    const descriptor = describePiSessionCatalog(
+                      database,
+                      target.sessionId,
+                      target.sessionFile,
+                      target.parentSession
+                    );
+                    const original =
+                      target.sessionId === (request.piSessionId ?? request.sessionId) &&
+                      library === databaseName;
+                    if (!original || descriptor.catalog || descriptor.parent) {
+                      chatScope = descriptor.chatScope;
+                      conversationKey = piConversationKey(
+                        library,
+                        descriptor.scope,
+                        target.sessionId
+                      );
+                    }
+                  } finally {
+                    if (database !== shared) database.close();
+                  }
+                } else if (
+                  target.sessionId !== (request.piSessionId ?? request.sessionId) ||
+                  library !== databaseName
+                ) {
+                  chatScope = "main-chat";
+                  conversationKey = piConversationKey(library, chatScope, target.sessionId);
+                }
+                const owner = webContents.getAllWebContents().find(contents => contents === sender);
+                const prepared = parsePiSessionToolPreparation(
+                  await agentRendererServices.call(
+                    owner,
+                    {
+                      domain: "tau.session",
+                      method: "assemble",
+                      payloadVersion: { major: 1, minor: 0 },
+                      payload: nativeRuntimeJson({
+                        toolSetId: sourceId,
+                        ...(inheritance && child
+                          ? {
+                              inherit: {
+                                parentSessionId: inheritance.parentSessionId,
+                                parentGeneration: inheritance.parentGeneration,
+                                agentId: child.agent.agentId,
+                                agentTitle: child.agent.title,
+                                configuration: {
+                                  specs: request.customTools ?? [],
+                                  activeToolNames:
+                                    request.activeToolNames ??
+                                    (request.customTools ?? []).map(tool => tool.name),
+                                  ...(request.systemPrompt === undefined
+                                    ? {}
+                                    : { systemPrompt: request.systemPrompt }),
+                                },
+                              },
+                            }
+                          : {}),
+                        target: {
+                          ...target,
+                          sessionId: request.sessionId,
+                          context: context.execution,
+                          conversationKey,
+                          chatScope,
+                          databaseConnection,
+                        },
+                      }),
+                    },
+                    context,
+                    { kind: "application" }
+                  )
+                );
+                context.signal.throwIfAborted();
+                const nextSpecs = prepared.specs.filter(
+                  tool => !(SUBAGENT_TOOL_NAMES as readonly string[]).includes(tool.name)
+                );
+                const previous = sessionInteractions;
+                sessionInteractions = createInteractions(nextSpecs, library);
+                interactions = sessionInteractions;
+                hosted.interactions = sessionInteractions;
+                previous.dispose();
+                if (request.hostToolsOnly && ownsPPTDraft(sender, target.cwd))
+                  sessionInteractions.permissions.allowWorkspaceWrites();
+                if (!sender.isDestroyed())
+                  sender.send("pi-session-interactions", sessionInteractions.snapshot());
+                toolSpecs = nextSpecs;
+                hosted.toolSpecs = structuredClone(nextSpecs);
+                currentToolSetId = prepared.toolSetId;
+                hosted.toolSetId = currentToolSetId;
+                bridgedToolNames.clear();
+                for (const tool of nextSpecs) bridgedToolNames.add(tool.name);
+                if (prepared.systemPrompt !== undefined)
+                  systemPromptRef.current = prepared.systemPrompt;
+                const memoryLibrary =
+                  !child &&
+                  !request.browserPageUrl &&
+                  chatScope === "main-chat" &&
+                  PiSessionHostModule.libraryForSessionFile(target.sessionFile)
+                    ? library
+                    : undefined;
+                hosted.memoryDatabase = memoryLibrary;
+                systemPromptRef.memoryDatabase = memoryLibrary;
+                systemPromptRef.memory = memoryLibrary ? null : "";
+                attributions.set(JSON.stringify([library, target.sessionId]), {
+                  scope: parseSessionScope(conversationKey).scope,
+                  memoryDatabase: memoryLibrary,
+                });
+                const targetTools = [
+                  ...toolBridge.toToolDefinitions(nextSpecs, currentToolSetId),
+                  ...sessionInteractions.hostTools(),
+                  ...agentTools,
+                ];
+                return {
+                  tools: targetTools,
+                  configuration: {
+                    modules: moduleLoads,
+                    resources: { extensions: [], skills: [], prompts: [], themes: [] },
+                    systemPrompt: prepared.systemPrompt,
+                    shellPath: request.shellPath || PiSessionHostModule.resolveShellPath(setting),
+                    desktop: {
+                      bridgedNames: [...bridgedToolNames],
+                      activeBridgeNames: [...prepared.activeToolNames],
+                      hostToolsOnly: request.hostToolsOnly === true,
+                      dynamicPrompt: true,
+                      retryMaxRetries: request.retryMaxRetries ?? 5,
+                      dumpRequestDir: PiSessionHostModule.requestDumpDir,
+                    },
+                  },
+                };
+              },
+            }
+          : {}),
+        authorize: async (input, signal, execution) => {
+          const hosted = PiSessionHostModule.sessions.get(request.sessionId);
+          if (!hosted || hosted.closing || signal.aborted)
+            return { block: true, reason: "会话已关闭，工具未执行" };
+          if (
+            hosted.toolBindingContext &&
+            (hosted.toolBindingContext.workspaceId !== execution.workspaceId ||
+              hosted.toolBindingContext.sessionId !== execution.sessionId ||
+              hosted.toolBindingContext.epoch !== execution.epoch ||
+              hosted.toolBindingContext.generation !== execution.generation)
+          )
+            return { block: true, reason: "宿主工具的目标装配代次已变化" };
+          if (
+            !hosted.toolBindingContext &&
+            hosted.databaseName !== databaseName &&
+            bridgedToolNames.has(input.toolCall.name)
+          )
+            return { block: true, reason: "宿主工具的资料库上下文已变化，需要重新装配工具" };
+          const before = await hosted.authorize?.(input, signal);
+          if (before?.block) return before;
+          const decision = await sessionInteractions.permissions.authorize(input, signal);
+          if (decision?.block) return decision;
+          return (await hosted.authorize?.(input, signal)) ?? decision;
+        },
+        systemPrompt: query => renderHostSystemPrompt(systemPromptRef, query),
+        resolveWorkspace: async (target, previous) => {
+          const targetLibrary =
+            PiSessionHostModule.libraryForSessionFile(target.sessionFile) ?? previous;
+          const targetDirectory = chatSessionDirOf(targetLibrary);
+          if (PiSessionHostModule.blockedDirectories.has(targetDirectory))
+            throw new Error("对话记录正在同步，请稍后重试");
+          if (
+            !request.browserPageUrl ||
+            PiSessionHostModule.libraryForSessionFile(target.sessionFile)
+          )
+            assertDatabaseNotSyncing(libraryRegistry.databasePath(targetLibrary));
+          const hosted = PiSessionHostModule.sessions.get(request.sessionId);
+          if (
+            hosted &&
+            !hosted.startup &&
+            (hosted.session.sessionId !== target.sessionId || hosted.databaseName !== targetLibrary)
+          )
+            await PiSessionHostModule.subagentRuntime?.release(request.sessionId);
+          return targetLibrary;
+        },
+        onAllocated: allocated => {
+          session = allocated;
+          PiSessionHostModule.sessions.set(request.sessionId, {
+            resourceContext,
+            toolSetId: currentToolSetId,
+            inheritedToolSetId: child?.inheritedTools?.toolSetId,
+            agentExtensions: extensions,
+            runtimeModules,
+            chatScope: request.chatScope,
+            databaseName,
+            interactive: request.interactive === true,
+            hostToolsOnly: request.hostToolsOnly === true,
+            childAgent: child?.agent,
+            toolSpecs: structuredClone(toolSpecs),
+            toolScope: request.toolScope,
+            operations: new Map(),
+            session: allocated,
+            control: allocated,
+            sender,
+            bridge: toolBridge,
+            interactions: sessionInteractions,
+            startup: { abort: () => startup.abort(), done: settled.promise },
+            detachSender,
+            systemPromptRef,
+            memoryDatabase,
+            bridgedToolNames,
+            scope: request.scope,
+            modelRef: request.modelRef,
+            thinkingLevel: request.thinkingLevel,
+            requestedCwd: request.cwd,
+            lastActive: Date.now(),
+          });
+        },
+        onCheckpoint: (view, context, phase) => {
+          const hosted = PiSessionHostModule.sessions.get(request.sessionId);
+          if (!hosted) return;
+          hosted.modelRef = view.modelRef ?? hosted.modelRef;
+          if (view.isIdle) {
+            hosted.runStartedAt = undefined;
+            setMemoryForeground(request.sessionId, false);
+          }
+          const next = { ...context, file: view.sessionFile };
+          if (hosted.resourceContext)
+            libraryRegistry.location(hosted.databaseName, hosted.resourceContext.locationId);
+          const library =
+            PiSessionHostModule.libraryForSessionFile(view.sessionFile) ??
+            (hosted.resourceContext ? context.workspaceId : undefined);
+          const nextResourceContext = library
+            ? resourceContextForLocation(libraryRegistry.location(library))
+            : undefined;
+          hosted.runtimeContext = next;
+          hosted.databaseName = context.workspaceId;
+          hosted.resourceContext = nextResourceContext;
+          if (
+            systemPromptRef.memoryDatabase &&
+            systemPromptRef.memoryDatabase !== context.workspaceId
+          ) {
+            systemPromptRef.memoryDatabase = context.workspaceId;
+            systemPromptRef.memory = null;
+            hosted.memoryDatabase = context.workspaceId;
+          }
+          const target = JSON.stringify([context.workspaceId, view.sessionId, view.sessionFile]);
+          productTarget ??= target;
+          if (phase !== "ready") return;
+          let failure: PiSessionContextChange["failure"];
+          let metadataChanged = false;
+          const adopting = productTarget !== target;
+          if (adopting) {
+            hosted.scope = piConversationKey(context.workspaceId, "native-runtime", view.sessionId);
+            hosted.chatScope = undefined;
+            hosted.toolScope = undefined;
+            hosted.requestedCwd = view.sessionManager.getCwd();
+            adoptedCatalog = undefined;
+            try {
+              const library = PiSessionHostModule.libraryForSessionFile(view.sessionFile);
+              if (library && !hosted.childAgent) {
+                adoptedCatalog = PiSessionHostModule.adoptNativeCatalog(library, view);
+                metadataChanged = adoptedCatalog.changed;
+                hosted.scope = adoptedCatalog.conversationKey;
+                hosted.chatScope = adoptedCatalog.chatScope;
+                hosted.memoryDatabase =
+                  adoptedCatalog.row.scope === "main-chat" ? library : undefined;
+                systemPromptRef.memoryDatabase = hosted.memoryDatabase;
+                systemPromptRef.memory = hosted.memoryDatabase ? null : "";
+                attributions.set(JSON.stringify([context.workspaceId, view.sessionId]), {
+                  scope: parseSessionScope(hosted.scope).scope,
+                  memoryDatabase: hosted.memoryDatabase,
+                });
+              }
+              productTarget = target;
+            } catch (error) {
+              failure = agentProtocolError(error).toJSON();
+            }
+          } else if (adoptedCatalog && view.isIdle) {
+            try {
+              adoptedCatalog = PiSessionHostModule.adoptNativeCatalog(context.workspaceId, view);
+              metadataChanged = adoptedCatalog.changed;
+            } catch (error) {
+              failure = agentProtocolError(error).toJSON();
+            }
+          }
+          const notification = JSON.stringify(next);
+          if (notification !== publishedContext || adopting || metadataChanged || failure) {
+            const previousConversationKey = hosted.contextChange?.conversationKey;
+            const change: PiSessionContextChange = {
+              sessionId: request.sessionId,
+              context,
+              cwd: view.sessionManager.getCwd(),
+              ...(view.sessionFile ? { sessionFile: view.sessionFile } : {}),
+              ...(view.modelRef ? { modelRef: view.modelRef } : {}),
+              conversationKey: hosted.scope,
+              ...(previousConversationKey ? { previousConversationKey } : {}),
+              ...(adoptedCatalog
+                ? { chatScope: adoptedCatalog.chatScope, catalog: adoptedCatalog.row }
+                : {}),
+              ...(failure ? { failure } : {}),
+            };
+            hosted.contextChange = change;
+            publishedContext = notification;
+            if (!sender.isDestroyed()) sender.send("pi-session-context", change);
+          }
+        },
+        onEvent: (event, view, source) => {
+          const attribution = attributions.get(
+            JSON.stringify([source.workspaceId, source.sessionId])
+          );
+          usageIdentity.sessionId = source.sessionId;
+          usageIdentity.library = source.workspaceId;
+          usageIdentity.scope = attribution?.scope ?? parseSessionScope(request.scope).scope;
+          trackUsage(event);
+          if (event.type === "agent_end" && attribution?.memoryDatabase && source.sessionFile)
+            emitMemorySourceChanged(source.workspaceId, { kind: "chat", id: source.sessionId });
+          if (!source.current) return;
+          const hosted = PiSessionHostModule.sessions.get(request.sessionId);
+          if (hosted) {
+            if (event.type === "agent_start") hosted.runStartedAt ??= Date.now();
+            else if (event.type === "agent_settled") hosted.runStartedAt = undefined;
+          }
+          if (event.type === "agent_start") setMemoryForeground(request.sessionId, true);
+          if (event.type === "agent_end") {
+            setMemoryForeground(request.sessionId, false);
+            emitAgentRunEnded(request.scope);
+          }
+          PiSessionHostModule.touch(request.sessionId);
+          PiSessionHostModule.subagentRuntime?.onEvent(request.sessionId, event);
+          if (!sender.isDestroyed())
+            sender.send("pi-session-event", {
+              sessionId: request.sessionId,
+              event,
+              ...(event.type === "compaction_end"
+                ? { modelRef: view.modelRef ?? request.modelRef }
+                : {}),
+            });
+        },
+        onTerminal: frame => {
+          if (!sender.isDestroyed())
+            sender.send("pi-session-terminal", { sessionId: request.sessionId, frame });
+        },
+        onUiPrompt: (phase, event) => {
+          const hosted = PiSessionHostModule.sessions.get(request.sessionId);
+          if (hosted) {
+            hosted.uiPrompts ??= [];
+            if (phase === "prompt-start") hosted.uiPrompts.push(event);
+            else hosted.uiPrompts.pop();
+          }
+          if (!sender.isDestroyed()) {
+            const update: PiSessionUiPromptUpdate = {
+              sessionId: request.sessionId,
+              phase,
+              event,
+              pendingCount: hosted?.uiPrompts?.length ?? 0,
+            };
+            sender.send("pi-session-ui", update);
+          }
+        },
+        onSubmission: update => {
+          if (!sender.isDestroyed())
+            sender.send("pi-session-submission", { sessionId: request.sessionId, update });
+        },
+        onError: error => {
+          console.error("[PiSessionHost] 原生容器错误:", error);
+          if (!sender.isDestroyed())
+            sender.send("pi-session-runtime-error", {
+              sessionId: request.sessionId,
+              error: error.message,
+            });
+        },
+        onExit: () => {
+          const hosted = PiSessionHostModule.sessions.get(request.sessionId);
+          const context = hosted?.contextChange?.context ?? hosted?.toolBindingContext;
+          try {
+            if (context && !sender.isDestroyed())
+              sender.send("pi-session-context-closed", {
+                sessionId: request.sessionId,
+                generation: context.generation,
+              });
+          } catch {
+            // 窗口断开不能阻止已退出进程的资源回收。
+          }
+          for (const module of runtimeModules) module.dispose();
+          if (PiSessionHostModule.sessions.has(request.sessionId))
+            void PiSessionHostModule.disposeSession(request.sessionId).catch(error =>
+              console.error("[PiSessionHost] 容器退出清理失败:", error)
+            );
+        },
       });
+      startup.signal.throwIfAborted();
+      if (sender.isDestroyed()) throw new Error("会话窗口已关闭");
+      const hosted = PiSessionHostModule.sessions.get(request.sessionId);
+      if (!hosted || hosted.closing) throw new Error("会话已释放");
+      hosted.startup = undefined;
+      installed = true;
       if (!child && !request.hostToolsOnly)
         PiSessionHostModule.subagents().attach(request.sessionId);
-      // 回传会话文件（相对会话目录）与 pi 会话 id：目录表据此登记，下次打开走 resume
       return {
         ok: true,
         piSessionId: session.sessionId,
+        context: hosted.contextChange,
         ...(session.sessionFile ? { sessionFile: basename(session.sessionFile) } : {}),
       };
     } catch (error) {
+      try {
+        await session?.dispose();
+      } catch (cleanup) {
+        console.error("[PiSessionHost] 创建失败清理未完成:", cleanup);
+      }
       interactions?.dispose();
       bridge?.dispose();
+      const hosted = PiSessionHostModule.sessions.get(request.sessionId);
+      const retained = session && !session.hasExited && hosted;
+      if (retained) {
+        hosted.startup = undefined;
+        hosted.closeFailed = true;
+        hosted.closing = Promise.reject(
+          new AgentProtocolError(
+            "PROCESS_STOP_UNCONFIRMED",
+            "启动失败的容器未确认退出，仍保留写租约",
+            "unknown",
+            true
+          )
+        );
+        void hosted.closing.catch(() => {});
+      } else PiSessionHostModule.sessions.delete(request.sessionId);
+      const reason = error instanceof Error ? error.message : String(error);
       return {
         ok: false,
-        error: error instanceof Error ? error.message : String(error),
+        error: retained ? "容器未确认退出，请重试关闭；原错误：" + reason : reason,
       };
     } finally {
+      child?.signal?.removeEventListener("abort", onParentCancelled);
+      if (!session || session.hasExited) for (const module of runtimeModules) module.dispose();
       release?.();
       PiSessionHostModule.creating.delete(request.sessionId);
+      PiSessionHostModule.startups.delete(request.sessionId);
+      if (!installed && !PiSessionHostModule.sessions.has(request.sessionId)) {
+        detachSender();
+      }
+      settled.resolve();
+    }
+  }
+
+  private static libraryForSessionFile(file: string | undefined): string | undefined {
+    if (!file) return undefined;
+    const directory = dirname(canonicalSessionPath(file));
+    const key = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
+    const location = libraryRegistry
+      .snapshot()
+      .libraries.find(
+        location =>
+          !location.detached &&
+          key(join(location.root, "sessions", location.name.replace(/\.db$/, ""))) ===
+            key(directory)
+      );
+    return location?.name.replace(/\.db$/, "");
+  }
+
+  private static adoptNativeCatalog(library: string, view: PiSessionView) {
+    const shared =
+      databaseModule.getDatabase(library) ?? databaseModule.getDatabase(library + ".db");
+    const database = shared?.open ? shared : databaseModule.openDatabase(library, "normal");
+    try {
+      const adoption = adoptPiSessionCatalog(database, library, view);
+      if (adoption.changed) databaseModule.notifyExternalWrite("chat-session:update", library);
+      return adoption;
+    } finally {
+      if (database !== shared) database.close();
     }
   }
 
@@ -1131,6 +1679,53 @@ class PiSessionHostModule {
     return PiSessionHostModule.createSession(client, request);
   }
 
+  private static operationFailure(error: unknown): PiSessionOperationFailure {
+    const failure = agentProtocolError(error);
+    return { ok: false, error: failure.message, failure: failure.toJSON() };
+  }
+
+  public static controlContext(sessionId: string): PiSessionControlContextResult {
+    try {
+      const hosted = PiSessionHostModule.sessions.get(sessionId);
+      if (
+        !hosted ||
+        hosted.closing ||
+        hosted.startup ||
+        !(hosted.control instanceof RemotePiSession)
+      )
+        throw new AgentProtocolError("SESSION_NOT_READY", "原生会话控制尚未就绪");
+      return { ok: true, context: hosted.control.operationContext };
+    } catch (error) {
+      return PiSessionHostModule.operationFailure(error);
+    }
+  }
+
+  public static async operate(
+    sessionId: string,
+    operation: Parameters<AgentSessionControl["operate"]>[0],
+    source: AgentExecutionStamp
+  ): Promise<PiSessionOperationResult> {
+    const outcome = await PiSessionHostModule.runWithSession<PiSessionOperationResult>(
+      sessionId,
+      async signal => {
+        try {
+          const hosted = PiSessionHostModule.sessions.get(sessionId);
+          if (!hosted || hosted.startup || !(hosted.control instanceof RemotePiSession))
+            throw new AgentProtocolError("SESSION_NOT_READY", "原生会话控制尚未就绪");
+          const execution = parseAgentExecutionStamp(source);
+          const value = await hosted.control.operate(operation, execution, signal);
+          return { ok: true, value, execution };
+        } catch (error) {
+          return PiSessionHostModule.operationFailure(error);
+        }
+      }
+    );
+    if (outcome.ok || "failure" in outcome) return outcome;
+    return PiSessionHostModule.operationFailure(
+      new AgentProtocolError("OPERATION_NOT_STARTED", outcome.error)
+    );
+  }
+
   /**
    * 提交一轮（渲染端 IPC 与主进程客户端共用）。会话空闲时 pi 的 prompt 要等整轮跑完才返回，
    * 调用方需要「立即返回」时不要 await 它（坑 7）。
@@ -1146,44 +1741,30 @@ class PiSessionHostModule {
       const hosted = PiSessionHostModule.sessions.get(sessionId);
       if (!hosted) return { ok: false, error: "会话已关闭" };
       if (hosted.operations.size > 1) return { ok: false, error: "Agent is already processing" };
-      // 展示 entry 的模型文本取实际送给 pi 的 text（逐字相同，投影才认领得上）
-      const displayData = toDisplayData(text, display);
+      const inputId = randomUUID();
       try {
         if (hosted.chatScope) {
           const setting = await userSettingModule.getSettingSnapshot();
           signal.throwIfAborted();
-          applyChatCompactionThreshold(hosted.session, setting.chatCompactionPercent);
-        }
-        if (
-          retry &&
-          (await retryHostSession(
-            hosted.session,
-            retry,
-            renderHostSystemPrompt(hosted.systemPromptRef),
-            signal
-          ))
-        ) {
-          hosted.lastActive = Date.now();
-          return { ok: true };
+          await hosted.control.configure(setting.chatCompactionPercent);
         }
         // 渲染端只传定位信息（path/dataUrl），主进程读文件转 pi 的 base64 ImageContent
         const piImages = await Promise.all(
           (images ?? []).map(image => readPromptImage(image, signal, hosted.resourceContext))
         );
         signal.throwIfAborted();
-        if (displayData) hosted.displayWriter.expect(displayData);
         hosted.lastActive = Date.now();
-        await hosted.session.prompt(text, {
-          // 与插话同理：关掉模板/技能展开，落盘的用户消息与送出文本逐字一致，展示 entry 才认领得上
+        await hosted.control.prompt(text, {
+          inputId,
+          signal,
+          display,
+          retry,
+          ...(retry ? { retrySystemPrompt: renderHostSystemPrompt(hosted.systemPromptRef) } : {}),
           expandPromptTemplates: false,
-          preflightResult: () => {
-            if (signal.aborted) void hosted.session.abort();
-          },
           ...(piImages.length > 0 ? { images: piImages } : {}),
         });
         return { ok: true };
       } catch (error) {
-        if (displayData) hosted.displayWriter.discard(displayData);
         // 用户停止属预期路径
         if (!signal.aborted)
           console.error(`[PiSessionHost] 提交对话失败: sessionId=${sessionId}`, error);
@@ -1202,7 +1783,7 @@ class PiSessionHostModule {
   ): Promise<T | { ok: false; error: string }> {
     const hosted = PiSessionHostModule.sessions.get(sessionId);
     if (!hosted || hosted.closing) return Promise.resolve({ ok: false, error: "会话已关闭" });
-    if (hosted.operations.size || hosted.session.isStreaming || hosted.session.isCompacting) {
+    if (hosted.startup || hosted.operations.size || !hosted.session.isIdle) {
       return Promise.resolve({
         ok: false,
         error: "Agent is already processing",
@@ -1235,13 +1816,10 @@ class PiSessionHostModule {
       }
     }
     const file = hosted.session.sessionFile;
-    if (
-      file &&
-      hosted.databaseName &&
-      dirname(dirname(file)) === chatSessionRoot(hosted.databaseName)
-    ) {
+    const library = PiSessionHostModule.libraryForSessionFile(file);
+    if (library) {
       try {
-        assertDatabaseNotSyncing(libraryRegistry.databasePath(hosted.databaseName));
+        assertDatabaseNotSyncing(libraryRegistry.databasePath(library));
       } catch (error) {
         return {
           ok: false,
@@ -1271,17 +1849,68 @@ class PiSessionHostModule {
     }
   }
 
-  public static async abort(sessionId: string): Promise<void> {
+  public static async abort(sessionId: string, preserveQueue = false): Promise<void> {
     const hosted = PiSessionHostModule.sessions.get(sessionId);
     if (!hosted) return;
     for (const controller of hosted.operations.keys()) controller.abort();
-    await hosted.session.abort();
+    await hosted.control.abort();
     await Promise.allSettled([...hosted.operations.values()]);
-    hosted.session.clearQueue();
+    if (!preserveQueue) await hosted.control.clearQueue();
   }
 
   public static dispose(sessionId: string): Promise<void> {
     return PiSessionHostModule.disposeSession(sessionId);
+  }
+
+  public static async acquireRestart(): Promise<() => void> {
+    if (
+      PiSessionHostModule.stopping ||
+      PiSessionHostModule.startups.size ||
+      PiSessionHostModule.states().some(session => session.busy || session.retained)
+    )
+      throw new Error("还有 Agent 会话正在准备、运行或等待处理，请结束后重试迁移");
+    PiSessionHostModule.stopping = true;
+    try {
+      const results = await Promise.allSettled(
+        [...PiSessionHostModule.sessions.keys()].map(id => PiSessionHostModule.disposeSession(id))
+      );
+      const errors = results.flatMap(result =>
+        result.status === "rejected" ? [result.reason] : []
+      );
+      if (errors.length) throw new AggregateError(errors, "Agent 会话维护准备失败");
+      let released = false;
+      return () => {
+        if (!released) {
+          released = true;
+          PiSessionHostModule.stopping = false;
+        }
+      };
+    } catch (error) {
+      PiSessionHostModule.stopping = false;
+      throw error;
+    }
+  }
+
+  public static async shutdown(): Promise<void> {
+    const startedAt = Date.now();
+    console.info("[PiSessionHost] shutdown.start", {
+      sessionCount: PiSessionHostModule.sessions.size,
+      startupCount: PiSessionHostModule.startups.size,
+    });
+    PiSessionHostModule.stopping = true;
+    const startups = [...PiSessionHostModule.startups.values()];
+    for (const startup of startups) startup.abort();
+    await Promise.all(startups.map(startup => startup.done));
+    const results = await Promise.allSettled(
+      [...PiSessionHostModule.sessions.keys()].map(id => PiSessionHostModule.disposeSession(id))
+    );
+    const errors = results.flatMap(result => (result.status === "rejected" ? [result.reason] : []));
+    console.info("[PiSessionHost] shutdown.finished", {
+      errorCount: errors.length,
+      remainingSessions: PiSessionHostModule.sessions.size,
+      elapsedMs: Date.now() - startedAt,
+    });
+    if (errors.length) throw new AggregateError(errors, "Agent 会话退出清理失败");
   }
 
   public static interactionsOf(sessionId: string) {
@@ -1314,9 +1943,9 @@ class PiSessionHostModule {
         retained: Boolean(PiSessionHostModule.subagentRuntime?.pinned(hosted)),
         busy:
           Boolean(hosted.closing) ||
+          Boolean(hosted.startup) ||
           hosted.operations.size > 0 ||
-          hosted.session.isStreaming ||
-          hosted.session.isCompacting ||
+          !hosted.session.isIdle ||
           snapshot.approvals.length > 0 ||
           snapshot.questions.length > 0,
         lastActive: hosted.lastActive,
@@ -1334,10 +1963,14 @@ class PiSessionHostModule {
 
   /** 切库：释放其他库目录里的空闲宿主（它们不会再被用到） */
   private static releaseOtherLibraries(databaseName: string): void {
-    const ids = idleSessionsOfOtherLibraries(
-      PiSessionHostModule.states(),
-      chatSessionRoot(databaseName),
-      chatSessionDirOf(databaseName)
+    const states = PiSessionHostModule.states();
+    const current = chatSessionDirOf(databaseName);
+    const ids = new Set(
+      libraryRegistry
+        .snapshot()
+        .libraries.flatMap(location =>
+          idleSessionsOfOtherLibraries(states, join(location.root, "sessions"), current)
+        )
     );
     ids.forEach(id => PiSessionHostModule.disposeSession(id));
   }
@@ -1345,21 +1978,52 @@ class PiSessionHostModule {
   private static disposeSession(sessionId: string): Promise<void> {
     const hosted = PiSessionHostModule.sessions.get(sessionId);
     if (!hosted) return Promise.resolve();
-    if (hosted.closing) return hosted.closing;
+    if (hosted.closing && !hosted.closeFailed) return hosted.closing;
+    if (hosted.startup) {
+      const startup = hosted.startup;
+      startup.abort();
+      hosted.closing = startup.done;
+      return hosted.closing;
+    }
+    hosted.closeFailed = false;
     hosted.closing = (async () => {
-      hosted.detachSender();
-      await PiSessionHostModule.subagentRuntime?.release(sessionId);
-      await PiSessionHostModule.abort(sessionId);
-      emitAgentRunEnded(hosted.scope);
-      hosted.displayWriter.dispose();
-      hosted.interactions.dispose();
-      hosted.unsubscribe();
-      setMemoryForeground(sessionId, false);
-      hosted.session.dispose();
-      hosted.bridge.dispose();
-      if (hosted.childAgent && !hosted.sender.isDestroyed())
-        hosted.sender.send("pi-subagents:release-tools", { sessionId });
-      PiSessionHostModule.sessions.delete(sessionId);
+      const errors: unknown[] = [];
+      for (const controller of hosted.operations.keys()) controller.abort();
+      try {
+        const cleanup = await Promise.allSettled([
+          PiSessionHostModule.subagentRuntime?.release(sessionId),
+          hosted.control.dispose(),
+          ...hosted.operations.values(),
+        ]);
+        for (const outcome of cleanup)
+          if (outcome.status === "rejected") errors.push(outcome.reason);
+      } finally {
+        if (hosted.control.hasExited) {
+          for (const module of hosted.runtimeModules ?? []) module.dispose();
+          hosted.detachSender();
+          emitAgentRunEnded(hosted.scope);
+          hosted.interactions.dispose();
+          setMemoryForeground(sessionId, false);
+          hosted.bridge.dispose();
+          if (PiSessionHostModule.sessions.get(sessionId) === hosted)
+            PiSessionHostModule.sessions.delete(sessionId);
+        } else {
+          hosted.closeFailed = true;
+          errors.push(
+            new AgentProtocolError(
+              "PROCESS_STOP_UNCONFIRMED",
+              "容器未确认退出，仍保留写租约",
+              "unknown",
+              true
+            )
+          );
+        }
+      }
+      if (errors.length)
+        throw new AggregateError(
+          errors,
+          hosted.closeFailed ? "容器未确认退出，写租约仍保留，可重试关闭" : "会话清理未完成"
+        );
     })();
     return hosted.closing;
   }
@@ -1418,19 +2082,6 @@ class PiSessionHostModule {
   }
 }
 
-/** 渲染端传来的展示形态 + 实际送给 pi 的文本 → 展示 entry 载荷 */
-const toDisplayData = (
-  text: string,
-  display: PiPromptDisplay | undefined
-): DesktopDisplayData | undefined =>
-  display && Array.isArray(display.content) && display.content.length > 0
-    ? {
-        modelText: text,
-        content: display.content,
-        ...(display.clientId ? { clientId: display.clientId } : {}),
-      }
-    : undefined;
-
 /**
  * 宿主会话的系统提示：current 由渲染端 set-system-prompt 更新；memory 是个人背景，
  * 在本宿主第一轮按该轮输入计算后冻结，后台归纳不改动它，保证同一宿主内系统提示逐字稳定。
@@ -1467,21 +2118,6 @@ function notifyMemorySessionEdit(file: string, location: PiSessionLocation) {
     .get(basename(file)) as { id: string } | undefined;
   if (row) emitMemorySourceChanged(name, { kind: "chat", id: row.id }, true);
 }
-
-/** 动态 systemPrompt 扩展：每轮 agent start 前替换为渲染端当前值 + 冻结的个人背景 */
-const createDynamicSystemPromptExtension = (
-  systemPromptRef: HostSystemPrompt
-): InlineExtension => ({
-  name: "dynamic-system-prompt",
-  hidden: true,
-  factory: (pi: ExtensionAPI) => {
-    pi.on("before_agent_start", event => {
-      if (event.messageType !== "user") return;
-      const current = renderHostSystemPrompt(systemPromptRef, event.prompt);
-      return current ? { systemPrompt: current } : undefined;
-    });
-  },
-});
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   ".png": "image/png",

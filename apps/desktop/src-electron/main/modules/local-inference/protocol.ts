@@ -1,3 +1,5 @@
+import type { PerfInput, PerfTrace } from "../../../../shared/perf-diagnostics";
+
 export type DevicePolicy = "auto" | "cpu" | "cuda";
 export type InferencePriority = "background" | "interactive";
 
@@ -30,12 +32,13 @@ export type InferenceInput =
     } & ({ kind: "embed"; text: string } | { kind: "warmup" }))
   | { kind: "unload" };
 
-export type InferenceRequest = InferenceInput & { id: number };
+export type InferenceRequest = InferenceInput & { id: number; trace?: PerfTrace };
 export type InferenceResult =
   | { kind: "embed"; value: EmbedTextsResult }
   | { kind: "warmup"; value: EmbeddingHealth }
   | { kind: "unload" };
 export type InferenceReply =
+  | { kind: "diagnostic"; id: number; event: PerfInput }
   | { kind: "ready" }
   | { kind: "result"; id: number; result: InferenceResult }
   | { kind: "error"; id: number; message: string };

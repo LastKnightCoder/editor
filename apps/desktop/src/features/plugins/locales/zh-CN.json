@@ -1,4 +1,5 @@
 {
+  "contribution.importer": "导入格式",
   "common.cancel": "取消",
   "common.retry": "重试",
   "common.return": "返回",
@@ -180,6 +181,8 @@
   "contribution.action": "对象动作",
   "contribution.entity-panel": "详情区块",
   "contribution.notebook-output": "Notebook 输出",
+  "contribution.agent-extension-provider": "Agent 扩展",
+  "contribution.agent-extension-provider.hint": "为对话里的 Agent 提供工具、技能和提示词，新开的对话自动加载",
   "access.filesystem": "文件",
   "access.network": "网络",
   "access.process": "外部程序",

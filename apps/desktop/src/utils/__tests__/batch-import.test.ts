@@ -1,3 +1,6 @@
+import { readFrontmatter } from "@/importers/metadata";
+import { scanFixture, type FixtureScanIo } from "@/importers/__tests__/scan-fixture";
+import { mapAssetUrls } from "../content-transfer/assets";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -7,14 +10,12 @@ import { importSourceFixture as memorySource } from "./import-source-fixture";
 import type { Descendant } from "slate";
 import { describe, expect, it, vi } from "vitest";
 import {
-  readFrontmatter,
   readPlanDocument,
   runImport,
-  scanImportSource,
   summarizePlan,
+  buildPlanTree,
   type ImportDeps,
-  type ScanDeps,
-} from "../content-transfer/batch-import";
+} from "@tau/content-import";
 import { normalizeRelativePath } from "../content-transfer/source";
 
 vi.mock("@/commands/file", () => ({
@@ -32,7 +33,7 @@ vi.mock("@/utils/localMediaPath", () => ({
 }));
 vi.mock("@/hooks/useUploadResource", () => ({ uploadResource: vi.fn() }));
 
-const scanDeps = (existing: string[] = []): ScanDeps => ({
+const scanDeps = (existing: string[] = []): FixtureScanIo => ({
   pathExists: async path => existing.includes(path),
   getHomeDir: async () => "/home/me",
   resolvePathFrom: async (base, target) =>
@@ -48,6 +49,8 @@ const fakeDeps = () => {
     return { id, contentId: id * 100 };
   };
   const deps: ImportDeps = {
+    mapAssets: (content, mapper, contracts) =>
+      mapAssetUrls(content, mapper, { uploaded: true, contracts }),
     upload: async file => `~/.editor/resources/${file.fileName}`,
     createProject: async title => {
       calls.push(`project:${title}`);
@@ -69,7 +72,9 @@ const fakeDeps = () => {
     replaceContent: async (contentId, content) => {
       updates.set(contentId, content);
     },
-    createDatabase: async ({ title, headers, rows }) => {
+    createDatabaseStream: async ({ title, headers, pages }) => {
+      const rows: string[][] = [];
+      for await (const page of pages) rows.push(...page);
       calls.push(`database:${title}[${headers.join(",")}]x${rows.length}`);
       return 500;
     },
@@ -147,8 +152,10 @@ describe("扫描", () => {
       "读书/img/radar.png": "png",
       "其它.txt": "x",
     });
-    const plan = await scanImportSource(source, scanDeps(["/vault/outside.png"]));
-    expect(plan.docs.map(doc => doc.path)).toEqual(["读书/反脆弱.md", "读书/原则.md"]);
+    const plan = await scanFixture(source, scanDeps(["/vault/outside.png"]));
+    expect(new Set(plan.docs.map(doc => doc.path))).toEqual(
+      new Set(["读书/反脆弱.md", "读书/原则.md"])
+    );
     expect([...plan.assets.keys()].sort()).toEqual([
       "disk:/vault/outside.png",
       "source:读书/img/radar.png",
@@ -173,7 +180,7 @@ describe("扫描", () => {
   });
 
   it("同级 X.md 与 X/ 合并为带子级的文档节点，文件夹先于文档", async () => {
-    const plan = await scanImportSource(
+    const plan = await scanFixture(
       memorySource({ "b.md": "b", "a.md": "a", "a/c.md": "c", "z/d.md": "d" }),
       scanDeps()
     );
@@ -197,7 +204,7 @@ describe("执行", () => {
     });
 
   it("项目：建项目与文档树，资源只传一次，链接回填为 content-link 并保留原文字", async () => {
-    const plan = await scanImportSource(vault(), scanDeps());
+    const plan = await scanFixture(vault(), scanDeps());
     const { deps, calls, updates } = fakeDeps();
     const upload = vi.spyOn(deps, "upload");
     const result = await runImport(
@@ -237,7 +244,7 @@ describe("执行", () => {
   });
 
   it("文章：顶层文件夹 + frontmatter 为标签；只导选中，指向未选中文档的链接不回填", async () => {
-    const plan = await scanImportSource(vault(), scanDeps());
+    const plan = await scanFixture(vault(), scanDeps());
     const principle = plan.docs.find(doc => doc.title === "原则")!;
     const essay = plan.docs.find(doc => doc.title === "随笔")!;
     const { deps, calls, updates } = fakeDeps();
@@ -260,7 +267,7 @@ describe("执行", () => {
 
   it("扫描后来源被修改时，写入与回填都使用已预览的正文", async () => {
     const files = { "a.md": "原稿 [下一篇](b.md)", "b.md": "下一篇正文" };
-    const plan = await scanImportSource(memorySource(files), scanDeps());
+    const plan = await scanFixture(memorySource(files), scanDeps());
     files["a.md"] = "改稿";
     const { deps, updates } = fakeDeps();
     const created: string[] = [];
@@ -287,7 +294,7 @@ describe("执行", () => {
   });
 
   it("卡片：完整文件夹路径作层级标签，关闭 frontmatter 标签", async () => {
-    const plan = await scanImportSource(
+    const plan = await scanFixture(
       memorySource({ "a/b/c.md": "---\ntags: x\n---\nc" }),
       scanDeps()
     );
@@ -307,7 +314,7 @@ describe("执行", () => {
   });
 
   it("停止或写库前检查失败时保留已写入部分，标记中断", async () => {
-    const plan = await scanImportSource(vault(), scanDeps());
+    const plan = await scanFixture(vault(), scanDeps());
     const { deps } = fakeDeps();
     let writes = 0;
     const result = await runImport(
@@ -323,7 +330,7 @@ describe("执行", () => {
       {
         beforeWrite: () => {
           writes += 1;
-          if (writes > 1) throw new Error("数据库已切换");
+          if (writes > 2) throw new Error("数据库已切换");
         },
       }
     );
@@ -332,7 +339,7 @@ describe("执行", () => {
     const controller = new AbortController();
     controller.abort();
     const canceled = await runImport(
-      plan,
+      await scanFixture(vault(), scanDeps()),
       {
         target: "card",
         projectTitle: "",
@@ -348,7 +355,7 @@ describe("执行", () => {
   });
 
   it("资源上传失败记警告，正文保留原地址", async () => {
-    const plan = await scanImportSource(
+    const plan = await scanFixture(
       memorySource({ "a.md": "![](p.png)", "p.png": "x" }),
       scanDeps()
     );
@@ -368,4 +375,142 @@ describe("执行", () => {
     expect(result.assetCount).toBe(0);
     expect(result.warnings[0]).toContain("上传失败");
   });
+  it("rejects a second execution of the same preview without duplicating committed objects", async () => {
+    const plan = await scanFixture(memorySource({ "a.md": "正文" }), scanDeps());
+    const { deps, calls } = fakeDeps();
+    const options = {
+      target: "article" as const,
+      projectTitle: "",
+      selected: new Set([0]),
+      useSourceTags: false,
+      importTables: false,
+    };
+    await runImport(plan, options, deps);
+    await expect(runImport(plan, options, deps)).rejects.toThrow("已开始执行");
+    expect(calls).toEqual(["article:a[]"]);
+  });
+
+  it("preserves edits on a link conflict and continues the remaining link backfill", async () => {
+    const plan = await scanFixture(
+      memorySource({ "a.md": "[乙](b.md)", "b.md": "[甲](a.md)" }),
+      scanDeps()
+    );
+    const { deps, updates } = fakeDeps();
+    const replace = deps.replaceContent;
+    deps.createArticle = async input => ({
+      id: input.title === "a" ? 1 : 2,
+      contentId: input.title === "a" ? 100 : 200,
+      revision: "observed",
+    });
+    deps.replaceContent = async (id, body, revision) => {
+      expect(revision).toBe("observed");
+      if (id === 100) throw new Error("CONTENT_VERSION_CONFLICT: 用户修改");
+      return replace(id, body, revision);
+    };
+    const result = await runImport(
+      plan,
+      {
+        target: "article",
+        projectTitle: "",
+        selected: new Set([0, 1]),
+        useSourceTags: false,
+        importTables: false,
+      },
+      deps
+    );
+    expect(result.stopped).toBeUndefined();
+    expect(result.linkCount).toBe(1);
+    expect(
+      result.warnings.some(warning => warning.includes("a.md") && warning.includes("已修改"))
+    ).toBe(true);
+    expect(updates.has(100)).toBe(false);
+    expect(findNode(updates.get(200), "content-link")).toMatchObject({ refId: 1 });
+  });
+
+  it("inserts under the selected existing project parent and retains committed partial results on cancel", async () => {
+    const plan = await scanFixture(memorySource({ "a.md": "甲", "b.md": "乙" }), scanDeps());
+    const { deps, calls } = fakeDeps();
+    const controller = new AbortController();
+    const commits: number[] = [];
+    const result = await runImport(
+      plan,
+      {
+        target: "project",
+        projectId: 42,
+        parentItemId: 77,
+        projectTitle: "",
+        selected: new Set([0, 1]),
+        useSourceTags: false,
+        importTables: false,
+      },
+      deps,
+      {
+        signal: controller.signal,
+        async onCommit(result) {
+          if (result.docCount) {
+            commits.push(result.docCount);
+            controller.abort();
+          }
+        },
+      }
+    );
+    expect(result).toMatchObject({ stopped: "canceled", docCount: 1, entityIds: [1] });
+    expect(result.projectId).toBeUndefined();
+    expect(calls).toEqual(["item:a<77:1"]);
+    expect(commits[0]).toBe(1);
+  });
+});
+
+it("retains source titles in cards and keeps them when internal links are backfilled", async () => {
+  const source = memorySource({
+    "one.md": "Body with [target](two.md)",
+    "two.md": "# two\n\nTarget body",
+  });
+  const plan = await scanFixture(source, scanDeps());
+  const { deps, updates } = fakeDeps();
+  const bodies: Descendant[][] = [];
+  deps.createCard = async input => {
+    bodies.push(input.content);
+    return { id: bodies.length, contentId: bodies.length * 100 };
+  };
+  const result = await runImport(
+    plan,
+    {
+      target: "card",
+      projectTitle: "",
+      selected: new Set(plan.docs.map(doc => doc.key)),
+      useSourceTags: true,
+      importTables: false,
+    },
+    deps
+  );
+  expect(result.docCount).toBe(2);
+  for (const [index, doc] of plan.docs.entries()) {
+    expect(bodies[index][0]).toMatchObject({ type: "header", children: [{ text: doc.title }] });
+    expect(bodies[index].filter(node => node.type === "header")).toHaveLength(1);
+  }
+  expect(updates.get(100)?.[0]).toMatchObject({ type: "header", children: [{ text: "one" }] });
+  expect(findNode(updates.get(100), "content-link")).toMatchObject({
+    contentType: "card",
+    contentTitle: "two",
+  });
+});
+
+it("keeps same-titled source parents distinct when explicit source identities define the hierarchy", async () => {
+  const plan = await scanFixture(
+    memorySource({ "one.md": "one", "two.md": "two", "child.md": "child" }),
+    scanDeps()
+  );
+  const [one, two, child] = plan.docs;
+  one.title = "Same";
+  two.title = "Same";
+  child.parentSourceId = two.path;
+  const tree = buildPlanTree(plan.docs);
+  expect(tree.find(node => node.doc?.path === one.path)?.children).toEqual([]);
+  expect(
+    tree.find(node => node.doc?.path === two.path)?.children.map(node => node.doc?.path)
+  ).toEqual([child.path]);
+  one.parentSourceId = child.path;
+  two.parentSourceId = one.path;
+  expect(() => buildPlanTree(plan.docs)).toThrow("循环");
 });

@@ -12,6 +12,7 @@ import { Descendant } from "slate";
 import { basename } from "node:path";
 
 import Operation from "./operation";
+import { readContentImportOrigin } from "./content-import-origin";
 import WhiteboardContentTable from "./white-board-content";
 import ContentAiMetaTable from "./content-ai-meta";
 import ContentAiInsightsTable from "./content-ai-insights";
@@ -35,6 +36,7 @@ import {
 } from "../content-node-patches";
 import { type ContentNode } from "@tau/collaboration";
 import { createTaskIdPatcher } from "@tau/editor/extensions/list/task-ids";
+import { ensureNewContentTaskIds } from "@/utils/content-task-ids";
 import { getNextTaskEntityId } from "./module-entity-id";
 import { ContentDocumentTable } from "./content-document";
 import { bindContentReplacement } from "./content-replacement";
@@ -106,6 +108,7 @@ export default class ContentTable {
     const stored = ContentDocumentTable.read(db, Number(contentId));
     const parsed = {
       ...this.parseContent(content),
+      importOrigin: readContentImportOrigin(db, Number(contentId)),
       ...(stored ? { revision: stored.revision, contracts: stored.contracts } : {}),
     };
     const session = contentSession(db, Number(contentId));
@@ -234,6 +237,7 @@ export default class ContentTable {
     { content, contracts }: Pick<ICreateContent, "content" | "contracts">,
     initialRefCount: 0 | 1
   ): number {
+    ensureNewContentTaskIds(content);
     const count = getContentLength(content);
     const now = Date.now();
     const id = getNextTaskEntityId(db, "contents");

@@ -62,7 +62,7 @@ export interface CenterVersion {
   formatVersion: 1 | 2 | 3 | 4;
   packageKind?: DistributionPackageKind;
   apiVersion: 1;
-  profile: "web-v1" | "desktop-v1" | null;
+  profile: "web-v1" | "desktop-v1" | "agent-v1" | null;
   targets: CenterTargets;
   publishedAt: string;
   size: number;

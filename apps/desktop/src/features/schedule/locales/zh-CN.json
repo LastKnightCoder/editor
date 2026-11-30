@@ -104,7 +104,7 @@
   "todo.unscheduled": "待安排",
   "todo.width": "待安排侧栏宽度",
   "day.collapse": "收起当日时间线",
-  "day.expandHint": "打开当日时间线（快速添加、空档安排）",
+  "day.expandHint": "打开当日时间线（空档安排、补记）",
   "summary.items": "{{count}} 项",
   "day.noPlans": "无安排",
   "merge.summary": "{{calendars}} 个日历 · 共 {{events}} 项日程",

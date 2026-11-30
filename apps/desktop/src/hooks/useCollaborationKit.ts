@@ -6,7 +6,7 @@ import type { ContentCollaborationBinding } from "@tau/editor-collab";
 import { getContentKit } from "@/services/editorKit";
 import { createAssetMedia } from "@/components/CollaborationUI/AssetMedia";
 import { ITaskIdSource } from "@tau/editor/extensions/list/task-ids";
-import { NODE_DOCUMENT_VERSION, isSafeResource, isVideoResource } from "@tau/collaboration";
+import { NODE_DOCUMENT_VERSION, isSafeResource } from "@tau/collaboration";
 import { codeBlockV2Extension } from "@tau/editor/extensions/code-block";
 
 const derived = new WeakMap<ContentCollaborationBinding, Map<EditorKit, EditorKit>>();
@@ -46,8 +46,6 @@ export function collaborationKit(
                 : reference;
             }
           : async file => {
-              if (binding.role !== "owner" || isVideoResource(file.name, file.type))
-                return binding.uploadResource(file);
               if (!binding.prepareResource) throw new Error("共享资源转换服务尚未就绪");
               return binding.prepareResource(await base.get(IResourceService).upload(file));
             },

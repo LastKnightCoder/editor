@@ -9,6 +9,7 @@ import {
   type PortablePluginManifest,
 } from "./portable.ts";
 import { validateBackendManifest } from "./backend-manifest.ts";
+import { readAgentPluginManifest, type AgentPluginManifest } from "./agent-manifest.ts";
 import { readPluginMetadata, readPluginFilePath, readPluginFiles } from "./package-fields.ts";
 import { readPackageTargets, type PackageTargets } from "./package-targets.ts";
 import { comparePluginVersions } from "./version.ts";
@@ -49,14 +50,25 @@ interface UnifiedPluginBase
 export interface UnifiedWebPluginManifest extends UnifiedPluginBase {
   readonly profile: "web-v1";
   readonly backend?: never;
+  readonly agent?: never;
 }
 
 export interface UnifiedDesktopPluginManifest extends UnifiedPluginBase {
   readonly profile: "desktop-v1";
   readonly backend: NonNullable<LegacyPluginManifest["backend"]>;
+  readonly agent?: never;
 }
 
-export type UnifiedPluginManifest = UnifiedWebPluginManifest | UnifiedDesktopPluginManifest;
+export interface UnifiedAgentPluginManifest extends UnifiedPluginBase {
+  readonly profile: "agent-v1";
+  readonly agent: AgentPluginManifest;
+  readonly backend?: NonNullable<LegacyPluginManifest["backend"]>;
+}
+
+export type UnifiedPluginManifest =
+  | UnifiedWebPluginManifest
+  | UnifiedDesktopPluginManifest
+  | UnifiedAgentPluginManifest;
 export interface UnifiedSkillPackageManifest
   extends
     Omit<
@@ -110,23 +122,32 @@ export function validateUnifiedPluginManifest(value: unknown): UnifiedPluginMani
   const header = readUnifiedHeader(item);
   if (item.kind !== "plugin" || item.format !== "cjs")
     throw new Error("应用插件类型或入口格式不兼容");
-  if (item.profile !== "web-v1" && item.profile !== "desktop-v1")
+  if (item.profile !== "web-v1" && item.profile !== "desktop-v1" && item.profile !== "agent-v1")
     throw new Error("插件运行配置不兼容");
   const metadata = readPluginMetadata(item);
   const main = readPluginFilePath(item.main, ".js");
   const styles = item.styles === undefined ? undefined : readPluginFilePath(item.styles, ".css");
   const backend = item.backend === undefined ? undefined : validateBackendManifest(item.backend);
+  const agent = item.agent === undefined ? undefined : readAgentPluginManifest(item.agent);
+  if (item.profile === "agent-v1" ? !agent : !!agent)
+    throw new Error("Agent 运行模块必须使用 agent-v1 运行配置");
   if (item.profile === "web-v1" && backend) throw new Error("Web 运行配置不能包含本机后台");
   if (
     item.profile === "desktop-v1" &&
     (!backend || !header.targets.desktop || header.targets.android || header.targets.ios)
   )
     throw new Error("本机后台必须声明桌面目标，不能声明移动目标");
+  if (agent && (!header.targets.desktop || header.targets.android || header.targets.ios))
+    throw new Error("Agent 运行模块需要桌面目标");
   if (backend?.entry === main) throw new Error("后台入口不能与渲染入口相同");
+  const agentFiles = agent ? [...agent.modules, ...(agent.assets ?? [])] : [];
+  if (agentFiles.some(path => path === main || path === styles || path === backend?.entry))
+    throw new Error("Agent 模块资源与其他入口重复");
   const files = readPluginFiles(item, [
     main,
     ...(styles ? [styles] : []),
     ...(backend ? [backend.entry] : []),
+    ...agentFiles,
   ]);
   if (
     Object.keys(item.integrity as Record<string, unknown>).some(
@@ -144,6 +165,13 @@ export function validateUnifiedPluginManifest(value: unknown): UnifiedPluginMani
     ...(styles ? { styles } : {}),
     ...files,
   };
+  if (agent)
+    return Object.freeze({
+      ...common,
+      profile: "agent-v1" as const,
+      agent,
+      ...(backend ? { backend } : {}),
+    });
   if (backend) return Object.freeze({ ...common, profile: "desktop-v1" as const, backend });
   return Object.freeze({ ...common, profile: "web-v1" as const });
 }
@@ -221,7 +249,7 @@ export function buildUnifiedPluginManifest(
     apiVersion: 1,
     kind: "plugin",
     format: "cjs",
-    profile: item.backend ? "desktop-v1" : "web-v1",
+    profile: item.agent ? "agent-v1" : item.backend ? "desktop-v1" : "web-v1",
     targets: authorTargets(item),
   });
   assertMobilePermissions(manifest);

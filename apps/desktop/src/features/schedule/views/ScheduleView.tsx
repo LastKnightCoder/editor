@@ -1,7 +1,7 @@
 /**
  * 日程页视图（月刊式）。
  *
- * 一整张纸：页头工具条 + 日历 chips（显隐 + 「管理日历」弹窗）+ 主视图（月 / 周 / 议程）占满宽度；
+ * 一整张纸：页头工具条 + 自然语言快速添加（⌘/ 聚焦）+ 日历 chips（显隐 + 「管理日历」弹窗）+ 主视图（月 / 周 / 议程）占满宽度；
  * 当日时间线（快速添加）是纸内右侧的非模态抽屉（整张纸高度），由工具条末尾「今天 · N 项」按钮开关
  * （开合状态持久化）。点日程在同位打开详情抽屉（可直接编辑保存），新建进 EventDialog。
  * 「待安排」面板是纸内右侧常驻栏（开合持久化）：开着时两个抽屉左移一栏让位，面板与当日时间线可同屏拖放。
@@ -9,7 +9,7 @@
  */
 
 import { scheduleText, useScheduleI18n } from "../i18n";
-import { useEffect, type CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { Drawer, cn } from "@tau/ui";
 import { ErrorState } from "@/components/ErrorState";
 import { useOverlayDismiss, usePage, usePageParams } from "@/page/PageProvider";
@@ -19,6 +19,7 @@ import CalendarHeader from "../components/CalendarHeader";
 import CalendarView from "../components/CalendarView";
 import EventDialog from "../components/EventDialog";
 import { CalendarChips } from "../components/CalendarChips";
+import { ScheduleQuickAdd } from "../components/ScheduleQuickAdd";
 import { DayColumn } from "../components/DayColumn";
 import { EventDrawer } from "../components/EventDrawer";
 import { TodoPanel } from "../components/TodoPanel";
@@ -75,6 +76,19 @@ export function ScheduleView() {
     navigator.push("schedule", {});
   }, [params.eventId, detail.data, detail.error, detail.isSuccess, detail.isError, navigator]);
 
+  /* ⌘/Ctrl+/ 聚焦快速添加（仅本页在栈顶时生效） */
+  const quickAddRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const onKeydown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key !== "/" || e.altKey) return;
+      if (navigator.current()?.key !== "schedule") return;
+      e.preventDefault();
+      quickAddRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKeydown);
+    return () => window.removeEventListener("keydown", onKeydown);
+  }, [navigator]);
+
   return (
     <div className="mx-auto flex h-full min-h-0 w-full max-w-[1720px] flex-col px-4 pt-1 pb-4">
       {/* 一整张纸：页头 + chips 固定在纸顶，主视图占满；当日抽屉盖在纸内右侧、与纸同高 */}
@@ -86,6 +100,7 @@ export function ScheduleView() {
         <div className="isolate flex min-w-0 flex-1 flex-col">
           <div className="flex flex-none flex-col px-8 pt-5">
             <CalendarHeader />
+            <ScheduleQuickAdd inputRef={quickAddRef} />
             <CalendarChips />
           </div>
           {/* 左 26px + 各视图 6px = 页头的 px-8；内容右侧留白由各视图自己补 */}

@@ -29,5 +29,22 @@
   "action.download": "去下載",
   "arrival.reason": "為這次影片轉錄準備所需的模型",
   "arrival.ready": "已就緒，可以繼續轉錄",
-  "arrival.resume": "繼續轉錄"
+  "arrival.resume": "繼續轉錄",
+  "subtitle.imported": "已匯入 {{name}}（{{number}} 段）",
+  "subtitle.undo": "復原",
+  "subtitle.undone": "已復原本次字幕匯入",
+  "subtitle.replaceTitle": "取代目前轉錄內容？",
+  "subtitle.interruptTitle": "中止目前轉錄並匯入字幕？",
+  "subtitle.replaceDescription": "將以新匯入的 {{next}} 段字幕取代目前的 {{current}} 段轉錄。已寫好的筆記與時間戳記不會受影響。",
+  "subtitle.interruptDescription": "目前語音轉錄正在進行中，確認後將中止轉錄並直接使用這份字幕（{{next}} 段）。",
+  "subtitle.previewTitle": "新字幕開頭預覽",
+  "subtitle.confirmReplace": "取代轉錄",
+  "subtitle.confirmInterrupt": "中止轉錄並匯入",
+  "subtitle.cancel": "取消",
+  "subtitle.error.tooLarge": "字幕檔案超過 10 MB，請確認是否選擇了正確的檔案",
+  "subtitle.error.unsupported": "不支援的字幕格式，請選擇 SRT、WebVTT、ASS/SSA 或 LRC 檔案",
+  "subtitle.error.empty": "字幕檔案內容為空",
+  "subtitle.error.invalid": "未能從檔案中辨識到有效字幕時間軸",
+  "subtitle.error.read": "讀取字幕檔案失敗",
+  "subtitle.error.multiple": "一次只能匯入一個字幕檔案"
 }

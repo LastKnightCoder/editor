@@ -21,10 +21,12 @@ const report = {
 };
 const frozenTemplate = process.argv.includes("--frozen-template");
 const published = process.argv.includes("--published");
+const sdkDirectory = process.argv.find(value => value.startsWith("--sdk-directory="))?.slice(16);
+if (published && sdkDirectory) throw new Error("npm 验证不能同时指定本地 SDK 目录");
 
 function run(command, args, cwd) {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env };
+    const env = { ...process.env, TAU_AUTHOR_SANDBOX_ROOT: directory };
     delete env.NODE_PATH;
     delete env.NODE_OPTIONS;
     const [executable, executableArgs] = resolveCommand(command, args);
@@ -51,8 +53,8 @@ function run(command, args, cwd) {
   });
 }
 try {
-  const sdk = path.join(directory, "sdk");
-  if (!published) {
+  const sdk = sdkDirectory ? path.resolve(sdkDirectory) : path.join(directory, "sdk");
+  if (!published && !sdkDirectory) {
     console.log("生成本地 SDK/UI tarball");
     await run(process.execPath, ["scripts/plugins/package-sdk.mjs", sdk], root);
   }
@@ -78,6 +80,7 @@ try {
       author
     );
   report.sdkSource = published ? "npm" : "local-tarball";
+  if (!published) report.sdkDirectory = sdk;
   await cp(
     path.join(root, "scripts/plugins/fixtures/portable-contract-check.tsx"),
     path.join(author, "src/contract-check.tsx")
@@ -93,6 +96,9 @@ try {
       "install",
       "--ignore-scripts",
       "--prefer-offline",
+      "--package-import-method=copy",
+      "--virtual-store-dir=../virtual-store",
+      "--config.virtual-store-dir-max-length=30",
       ...(frozenTemplate ? ["--frozen-lockfile"] : []),
       "--store-dir",
       path.join(directory, "store"),
@@ -105,6 +111,9 @@ try {
       "install",
       "--ignore-scripts",
       "--frozen-lockfile",
+      "--package-import-method=copy",
+      "--virtual-store-dir=../virtual-store",
+      "--config.virtual-store-dir-max-length=30",
       "--store-dir",
       path.join(directory, "store"),
     ],
@@ -169,6 +178,29 @@ try {
   await cp(archive, path.join(author, "dist/editor-example.zip"));
   report.editorArtifact.archive = path.join(author, "dist/editor-example.zip");
   report.checks.push("同一模板的编辑器入口直接注册贡献");
+  {
+    const desktopVersion = JSON.parse(
+      await readFile(path.join(root, "apps/desktop/package.json"), "utf8")
+    ).version;
+    const minimumDesktopVersion = "0.70.0";
+    await writeFile(
+      manifestPath,
+      JSON.stringify(
+        { ...manifest, targets: { desktop: { minAppVersion: minimumDesktopVersion } } },
+        null,
+        2
+      )
+    );
+    await writeFile(sourcePath, "export { default } from '../examples/importer';\n");
+    await run("pnpm", ["build"], author);
+    const importerInspection = await run(process.execPath, ["inspect-build.mjs"], author);
+    report.importerArtifact = JSON.parse(importerInspection.trim().split("\n").at(-1));
+    report.importerArtifact.desktopSourceVersion = desktopVersion;
+    report.importerArtifact.minimumDesktopVersion = minimumDesktopVersion;
+    await cp(archive, path.join(author, "dist/importer-example.zip"));
+    report.importerArtifact.archive = path.join(author, "dist/importer-example.zip");
+    report.checks.push("流式 JSONL 导入示例在仓库外完成类型检查与打包");
+  }
   await writeFile(manifestPath, manifestText);
   await writeFile(sourcePath, source);
   await run("pnpm", ["build"], author);

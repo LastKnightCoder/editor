@@ -144,6 +144,47 @@ describe("异常片段状态机", () => {
     const snapshot = recorder.snapshot();
     expect(snapshot.collector.callbackFailures).toBe(1);
     expect(snapshot.collector.expiredOperations).toBe(1);
-    expect(snapshot.summary.unfinished).toEqual([{ operationId: "next", label: "save", pid: 10 }]);
+    expect(snapshot.summary.unfinished).toEqual([
+      expect.objectContaining({ operationId: "next", label: "save", pid: 10 }),
+    ]);
+  });
+
+  it("后台任务超过回看窗口仍保留任务身份，结束后移出进行中列表", () => {
+    let now = 1000;
+    const recorder = new PerfDiagnostics("test", { now: () => now });
+    recorder.record(
+      {
+        t: now,
+        kind: "operation-start",
+        operationId: "index",
+        label: "vec-index.reconcile",
+        context: { task: "vec-index", reason: "startup_reconcile" },
+      },
+      source
+    );
+    now += 180_000;
+    expect(recorder.snapshot().summary.unfinished).toEqual([
+      expect.objectContaining({
+        operationId: "index",
+        context: { task: "vec-index", reason: "startup_reconcile" },
+      }),
+    ]);
+    recorder.record({ t: now, kind: "operation-end", operationId: "index" }, source);
+    expect(recorder.snapshot().summary.unfinished).toEqual([]);
+  });
+
+  it("持续显卡负载与进程 CPU 采样分别判断，不互相重置", () => {
+    let now = 1000;
+    const recorder = new PerfDiagnostics("test", { now: () => now });
+    for (let i = 0; i < 4; i++) {
+      recorder.record({ t: now, kind: "resource", values: { gpuPercent: 95 } }, source);
+      recorder.record({ t: now, kind: "resource", values: { cpuCorePercent: 1 } }, source);
+      now += 5000;
+    }
+    expect(recorder.snapshot().incidents[0].reasons).toContainEqual({
+      reason: "sustained-gpu",
+      pid: source.pid,
+      count: 1,
+    });
   });
 });

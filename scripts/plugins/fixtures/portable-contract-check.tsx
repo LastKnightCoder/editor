@@ -1,5 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- 此文件验证作者声明，不作为热更新组件入口。 */
 import { usePluginEnvironment, type PluginContext, type PluginPageProps } from "@tau/plugins";
+import { AnchoredPanel, Button, ConfirmDialog, Popover, SettingRow, TimeField } from "@tau/ui";
+import type { PublishSettings } from "@tau/plugins/publish-data";
 import {
   validatePortablePluginManifest,
   validatePortableDistributionManifest,
@@ -19,6 +21,42 @@ export function notificationContract(context: PluginContext, isOnSurface: () => 
   };
   void invalid;
   return context.notifications.send(options);
+}
+
+export function floatingUiContract(
+  anchor: HTMLElement | null,
+  onAfterClose: () => void,
+  onOpenChange: (open: boolean) => void,
+  onTimeChange: (time: string) => void
+) {
+  const avoid = () => anchor?.getBoundingClientRect() ?? null;
+  return (
+    <>
+      <AnchoredPanel anchor={anchor} avoid={avoid} followAnchor>
+        选项
+      </AnchoredPanel>
+      <Popover trigger={<Button>选项</Button>} avoid={avoid} followAnchor>
+        内容
+      </Popover>
+      <ConfirmDialog
+        open={false}
+        onOpenChange={onOpenChange}
+        title="确认"
+        onAfterClose={onAfterClose}
+      />
+      <SettingRow id="example-settings-target" title="显示方式" />
+      <TimeField value="09:00" onValueChange={onTimeChange} step={15} />
+    </>
+  );
+}
+
+export const publishAppearanceContract: PublishSettings = {
+  appearance: { codeBlock: { wrap: true, lineNumbers: false } },
+};
+
+export async function dockOpenContract(context: PluginContext) {
+  await context.app.open({ kind: "card", id: "example" }, { placement: "dock", at: { block: 1 } });
+  await context.app.open({ kind: "diary", id: "example" }, { placement: "dock" });
 }
 
 export function Page({ context }: PluginPageProps) {

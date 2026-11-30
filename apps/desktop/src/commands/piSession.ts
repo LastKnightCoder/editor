@@ -5,6 +5,9 @@
  */
 import { invoke, on, off } from "@/electron";
 import { withModule } from "./module-init";
+import { currentCommandScope, bindDatabaseCommands } from "@/services/command-context";
+import { resolveAgentExtensions } from "@/services/agent-extensions";
+import type { PiSessionContextChange } from "../../shared/pi-session-context";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { PiThinkingLevel } from "@/types/pi-llm";
 import type {
@@ -24,12 +27,155 @@ import type {
 } from "@/types/pi-session";
 import type { AskQuestionAnswerItem } from "@tau/shared/chat-core";
 import type { ChatMessage, ChatSessionMessage } from "@/types";
+import type { AgentTerminalFrame, PiSessionUiPromptUpdate } from "../../shared/agent-terminal";
+import type { JsonValue } from "@tau/plugins";
+import type {
+  AgentSessionControl,
+  AgentExecutionStamp,
+  AgentSubmissionInput,
+  AgentSubmissionUpdate,
+} from "@tau/plugins/agent";
+import {
+  parseAgentSubmission,
+  parseAgentSubmissionInput,
+  parseAgentSubmissionUpdate,
+  parseAgentCancellation,
+} from "@tau/plugins/agent-submissions";
+import { agentJson } from "@tau/plugins/agent-protocol";
+import type {
+  PiSessionControlContextResult,
+  PiSessionOperationResult,
+  PiSessionControlResult,
+} from "@/types/pi-session";
 
 export type PiSessionCreateOptions = Omit<PiSessionCreateRequestV2, "sessionId">;
 
 interface Outcome {
   ok: boolean;
   error?: string;
+}
+
+export function piSessionControlContext(sessionId: string): Promise<PiSessionControlContextResult> {
+  return invoke("pi-session:control-context", { sessionId });
+}
+export function piSessionOperate(
+  sessionId: string,
+  operation: Parameters<AgentSessionControl["operate"]>[0],
+  execution: AgentExecutionStamp
+): Promise<PiSessionOperationResult> {
+  return invoke("pi-session:operate", { sessionId, operation, execution });
+}
+
+async function sessionControlCall<T>(
+  sessionId: string,
+  method: string,
+  payload: JsonValue,
+  execution: AgentExecutionStamp,
+  decode: (value: unknown) => T
+): Promise<PiSessionControlResult<T>> {
+  const outcome = await piSessionOperate(
+    sessionId,
+    { domain: "session", method, payloadVersion: { major: 1, minor: 0 }, payload },
+    execution
+  );
+  return outcome.ok ? { ...outcome, value: decode(outcome.value) } : outcome;
+}
+
+export function piSessionSubmit(
+  sessionId: string,
+  input: AgentSubmissionInput,
+  execution: AgentExecutionStamp
+) {
+  return sessionControlCall(
+    sessionId,
+    "submit",
+    agentJson(parseAgentSubmissionInput(input)),
+    execution,
+    parseAgentSubmission
+  );
+}
+export function piSessionCancel(
+  sessionId: string,
+  targetRequestId: string,
+  execution: AgentExecutionStamp
+) {
+  return sessionControlCall(
+    sessionId,
+    "cancel",
+    { targetRequestId },
+    execution,
+    parseAgentCancellation
+  );
+}
+export function piSessionSubmissionStatus(
+  sessionId: string,
+  targetRequestId: string,
+  execution: AgentExecutionStamp
+) {
+  return sessionControlCall(
+    sessionId,
+    "submission-status",
+    { targetRequestId },
+    execution,
+    parseAgentSubmissionUpdate
+  );
+}
+export function piSessionWaitSubmission(
+  sessionId: string,
+  targetRequestId: string,
+  execution: AgentExecutionStamp
+) {
+  return sessionControlCall(
+    sessionId,
+    "submission-wait",
+    { targetRequestId },
+    execution,
+    parseAgentSubmissionUpdate
+  );
+}
+export function onPiSessionSubmission(
+  sessionId: string,
+  listener: (update: AgentSubmissionUpdate) => void
+): () => void {
+  const handler = (_event: unknown, payload: { sessionId: string; update: unknown }) => {
+    if (payload?.sessionId === sessionId) listener(parseAgentSubmissionUpdate(payload.update));
+  };
+  on("pi-session-submission", handler);
+  return () => off("pi-session-submission", handler);
+}
+
+export function piSessionTerminalInput(sessionId: string, data: string): Promise<Outcome> {
+  return invoke("pi-session:terminal-input", { sessionId, data });
+}
+export function piSessionTerminalResize(
+  sessionId: string,
+  columns: number,
+  rows: number,
+  redraw = false
+): Promise<Outcome> {
+  return invoke("pi-session:terminal-resize", { sessionId, columns, rows, redraw });
+}
+
+export function onPiSessionTerminal(
+  sessionId: string,
+  listener: (frame: AgentTerminalFrame) => void
+): () => void {
+  const handler = (_event: unknown, payload: { sessionId: string; frame: AgentTerminalFrame }) => {
+    if (payload?.sessionId === sessionId) listener(payload.frame);
+  };
+  on("pi-session-terminal", handler);
+  return () => off("pi-session-terminal", handler);
+}
+
+export function onPiSessionUiPrompt(
+  sessionId: string,
+  listener: (phase: "prompt-start" | "prompt-end", event: JsonValue) => void
+): () => void {
+  const handler = (_event: unknown, payload: PiSessionUiPromptUpdate) => {
+    if (payload?.sessionId === sessionId) listener(payload.phase, payload.event);
+  };
+  on("pi-session-ui", handler);
+  return () => off("pi-session-ui", handler);
 }
 
 /** 本窗口全部宿主会话的待处理交互（工具审批 + 提问）快照 */
@@ -67,8 +213,25 @@ export function onPiSessionInteractions(
 export function piSessionCreate(
   sessionId: string,
   options: PiSessionCreateOptions
-): Promise<Outcome & { piSessionId?: string; sessionFile?: string }> {
-  return invoke("pi-session:create", { sessionId, ...options });
+): Promise<
+  Outcome & { piSessionId?: string; sessionFile?: string; context?: PiSessionContextChange }
+> {
+  const scope = currentCommandScope();
+  const databaseName = options.databaseName ?? scope?.databaseName;
+  const captured = { ...scope, ...(databaseName ? { databaseName } : {}) };
+  const commands = bindDatabaseCommands({ invoke }, captured);
+  return (async () => {
+    const extensions =
+      options.extensions ??
+      (databaseName ? await resolveAgentExtensions(databaseName, captured.signal) : []);
+    captured.signal?.throwIfAborted();
+    return commands.invoke("pi-session:create", {
+      sessionId,
+      ...options,
+      databaseName,
+      extensions,
+    });
+  })();
 }
 
 /**
@@ -108,7 +271,9 @@ export function piSessionCompact(
 export function piSessionAbort(
   sessionId: string,
   options?: { compactionOnly: boolean }
-): Promise<Outcome & { stranded?: string[] }> {
+): Promise<
+  Outcome & { stranded?: string[]; strandedInputs?: { inputId?: string; text: string }[] }
+> {
   return invoke("pi-session:abort", { sessionId, ...options });
 }
 
@@ -189,6 +354,8 @@ export const piSessionInstallDownload = (
   invoke("pi-session:install-download", { databaseName, hasSessions, reusedSessionFiles });
 
 export type PiSessionRecovery = Outcome & {
+  toolSetId?: string;
+  context?: PiSessionContextChange;
   sessionId?: string;
   modelRef?: { providerId: string; modelId: string };
   thinkingLevel?: PiThinkingLevel;

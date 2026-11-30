@@ -1,5 +1,5 @@
 import MAIN_SCHEMA_SQL from "@tau/db-schema/schema/main.sql?raw";
-import { expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,6 +42,11 @@ vi.mock("electron", () => ({
   nativeTheme: {},
   session: {},
 }));
+beforeAll(async () => {
+  await import("../database");
+  await import("../main-content-index-db");
+  await import("../main-content-vec-index-queue");
+}, 60_000);
 it("真实数据库 IPC 按会话库执行，checkpoint 被占用时拒绝关闭", async () => {
   paths.root = mkdtempSync(join(tmpdir(), "pi-database-binding-"));
   const { default: database } = await import("../database");

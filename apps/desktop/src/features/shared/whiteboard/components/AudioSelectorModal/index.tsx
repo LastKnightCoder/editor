@@ -50,17 +50,23 @@ const AudioSelectorModal = ({ open, onClose, board, action }: AudioSelectorModal
   });
 
   const handleAddAudio = useMemoizedFn(async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
     if (file) {
       const toastId = toast.loading(() => whiteboardAvT("processing.audio"));
       try {
         await AudioUtil.insertAudio(file, board, whiteboardMedia(board));
+      } catch (error) {
+        console.error("添加本地音频失败:", error);
+        toast.error(whiteboardAvT("error.audio"));
       } finally {
         toast.dismiss(toastId);
+        handleClose();
       }
+    } else {
+      handleClose();
     }
-    event.target.value = "";
-    handleClose();
   });
 
   const handleRemoteConfirm = useMemoizedFn(async (url: string) => {
