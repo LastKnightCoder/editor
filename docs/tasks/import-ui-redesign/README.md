@@ -127,9 +127,11 @@ close              → running 时拒绝；其余关闭并释放会话
 ### SDK 正式发行
 
 - [x] **Investigate/Triage/Understand the problem**：npm latest 为 `0.66.0`，新导入 API 尚未发行；用户明确授权直接正式发布，并确认最低桌面版本为 `0.70.0`。
-- [ ] **IN_PROGRESS — 固定发行输入**：版本定为 `0.67.0`，同步 API 与作者文档的宿主要求，固定源码 / 文档提交并生成 tarball；只替换这次变更的插件 SDK，UI 沿用已发布包。
-- [ ] **发布到 npm**：核对上一正式包的公开接口差异及候选作者构建，发布 latest 并核验 registry integrity 与可安装性。
-- [ ] **同步与收尾**：作者模板使用精确公开依赖与真实锁文件，执行 npm / frozen 作者验证，提交并合回 master。
+- [x] **固定发行输入**：正式版 `0.67.0` 由源码 `e12831b10` 和固定模板文档 `27457ac` 生成；导入 API 最低桌面 `0.70.0`。18 个旧公开入口完整保留，新增 17 个导入导出符号；UI 使用已发布 `0.8.0` 的原始 tarball。
+- [x] **发布到 npm**：npm 已公开 `@xiongtao.xt/tau-plugins@0.67.0`，latest 指向该版；registry integrity 和下载字节 SHA-512 均与发行候选一致。
+- [x] **同步与收尾**：本地作者模板改用精确公开依赖和真实 registry 锁；真实 npm / frozen 安装、类型与页面 / 编辑器 / 导入示例打包通过，桌面 0.70 接受、0.69 拒绝的兼容边界通过。发行结果与提交继续合回 master。
+
+发行证据保存在根 `output/sdk-release-0.67.0/`，包括固定输入、API 对比、候选与真实 npm 作者报告、版本边界和 registry 摘要。首轮包外构建遇 Windows 临时目录占用，使用独立临时根重跑同一包后通过；未重打候选、未重复发布。
 
 ### 合并回 master
 
