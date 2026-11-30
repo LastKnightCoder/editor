@@ -21,6 +21,8 @@ const report = {
 };
 const frozenTemplate = process.argv.includes("--frozen-template");
 const published = process.argv.includes("--published");
+const sdkDirectory = process.argv.find(value => value.startsWith("--sdk-directory="))?.slice(16);
+if (published && sdkDirectory) throw new Error("npm 验证不能同时指定本地 SDK 目录");
 
 function run(command, args, cwd) {
   return new Promise((resolve, reject) => {
@@ -51,8 +53,8 @@ function run(command, args, cwd) {
   });
 }
 try {
-  const sdk = path.join(directory, "sdk");
-  if (!published) {
+  const sdk = sdkDirectory ? path.resolve(sdkDirectory) : path.join(directory, "sdk");
+  if (!published && !sdkDirectory) {
     console.log("生成本地 SDK/UI tarball");
     await run(process.execPath, ["scripts/plugins/package-sdk.mjs", sdk], root);
   }
@@ -78,6 +80,7 @@ try {
       author
     );
   report.sdkSource = published ? "npm" : "local-tarball";
+  if (!published) report.sdkDirectory = sdk;
   await cp(
     path.join(root, "scripts/plugins/fixtures/portable-contract-check.tsx"),
     path.join(author, "src/contract-check.tsx")

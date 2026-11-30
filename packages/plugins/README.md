@@ -2,7 +2,7 @@
 
 跨端公共 API、作者职责与校验规则见 [跨端契约](/plugins/tau-plugin-template/docs/portability.md)，逐项宿主支持和作者适配范围见 [API 支持矩阵](/plugins/tau-plugin-template/docs/portability.md#各平台可用的接口)。
 
-生产边界：官方应用插件新发行统一使用格式 3，按目标平台、最低客户端版本与实际宿主实现选版；桌面、Android、iOS 通过固定插件中心安装。作者只使用现有插件 API 与平台声明，构建器自动生成白板装配信息；内部宿主入口不随作者 tarball 发布。当前边界见[跨端宿主架构](/docs/architecture/plugin-portability.md)。
+生产边界：官方应用插件新发行统一使用格式 4，按目标平台、最低客户端版本与实际宿主实现选版；桌面、Android、iOS 通过固定插件中心安装。作者只使用现有插件 API 与平台声明，构建器自动生成白板装配信息；内部宿主入口不随作者 tarball 发布。当前边界见[跨端宿主架构](/docs/architecture/plugin-portability.md)。
 
 同步插件从SDK0.10.0起通过渲染端context.sync.register注册，使用context.fetch访问宿主网络；不支持manifest.sync或Node后台执行，CLI不再提供同步。SDK0.11.0同时提供context.mcp，支持同一插件注册同步与多个MCP。内容codec的历史Node执行路径另记TODO，本轮不改其行为。同步插件的渲染进程边界见[跨端宿主架构](/docs/architecture/plugin-portability.md)与[桌面插件运行时](/docs/architecture/desktop/plugins.md)。
 
