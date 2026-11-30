@@ -70,7 +70,7 @@ export interface PluginCommand {
 }
 
 export interface PluginContext {
-  /** Desktop source importers; absent on hosts without an import workflow. */
+  /** Desktop 0.70.0+ main-window importers; absent on other hosts. */
   readonly importers?: PluginImporters;
   readonly environment: PluginEnvironment;
   readonly i18n: Translator;

@@ -124,6 +124,13 @@ close              → running 时拒绝；其余关闭并释放会话
 
 ## 进度与验证
 
+### SDK 正式发行
+
+- [x] **Investigate/Triage/Understand the problem**：npm latest 为 `0.66.0`，新导入 API 尚未发行；用户明确授权直接正式发布，并确认最低桌面版本为 `0.70.0`。
+- [ ] **IN_PROGRESS — 固定发行输入**：版本定为 `0.67.0`，同步 API 与作者文档的宿主要求，固定源码 / 文档提交并生成 tarball；只替换这次变更的插件 SDK，UI 沿用已发布包。
+- [ ] **发布到 npm**：核对上一正式包的公开接口差异及候选作者构建，发布 latest 并核验 registry integrity 与可安装性。
+- [ ] **同步与收尾**：作者模板使用精确公开依赖与真实锁文件，执行 npm / frozen 作者验证，提交并合回 master。
+
 ### 合并回 master
 
 - [x] **Investigate/Triage/Understand the problem**：双方 HEAD 同为 `1891cc0`；工作分支有 422 个待提交路径，master 另有本地修改，交叠仅限移动端迁移测试和生成的使用文档资源。
