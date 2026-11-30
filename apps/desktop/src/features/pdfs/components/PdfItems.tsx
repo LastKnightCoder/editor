@@ -22,7 +22,7 @@ import { PdfCover } from "./PdfCover";
 export interface PdfItemActions {
   onOpen(entry: PdfEntry): void;
   onRename(entry: PdfEntry): void;
-  onUpload(entry: PdfEntry): void;
+  onUpload?(entry: PdfEntry): void;
   onCopyLink(entry: PdfEntry): void;
   onReveal(entry: PdfEntry): void;
   onBuildIndex(entry: PdfEntry): void;
@@ -57,12 +57,14 @@ function menuItems(entry: PdfEntry, actions: PdfItemActions) {
       </Menu.Item>
       {entry.isLocal && !entry.fileMissing && (
         <>
-          <Menu.Item
-            icon={<MenuIcon icon={CloudUpload} />}
-            onSelect={() => actions.onUpload(entry)}
-          >
-            {pdfText("file.upload")}
-          </Menu.Item>
+          {actions.onUpload && (
+            <Menu.Item
+              icon={<MenuIcon icon={CloudUpload} />}
+              onSelect={() => actions.onUpload?.(entry)}
+            >
+              {pdfText("file.upload")}
+            </Menu.Item>
+          )}
           <Menu.Item icon={<MenuIcon icon={FolderOpen} />} onSelect={() => actions.onReveal(entry)}>
             {pdfText("file.reveal")}
           </Menu.Item>

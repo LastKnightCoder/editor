@@ -1,5 +1,7 @@
 import { app, utilityProcess, type UtilityProcess } from "electron";
 import { join } from "node:path";
+import { beginMainPerfOperation, recordPerf } from "../perf-record";
+import { parsePerfInput, type PerfContext } from "../../../../shared/perf-diagnostics";
 import type {
   InferenceInput,
   InferencePriority,
@@ -11,6 +13,9 @@ import type {
 interface PendingInference {
   request: InferenceRequest;
   priority: InferencePriority;
+  operation: ReturnType<typeof beginMainPerfOperation>;
+  queuedAt: number;
+  dispatchedAt?: number;
   resolve(result: InferenceResult): void;
   reject(error: Error): void;
 }
@@ -27,10 +32,33 @@ export class InferenceClient {
   private scheduled: ReturnType<typeof setTimeout> | undefined;
   private quitHookInstalled = false;
 
-  request(input: InferenceInput, priority: InferencePriority): Promise<InferenceResult> {
+  request(
+    input: InferenceInput,
+    priority: InferencePriority,
+    context: PerfContext = {}
+  ): Promise<InferenceResult> {
     if (this.disposed) return Promise.reject(new Error("本地推理服务已关闭"));
     return new Promise((resolve, reject) => {
-      this.queue.push({ request: { ...input, id: ++this.nextId }, priority, resolve, reject });
+      const operation = beginMainPerfOperation(
+        `inference.${input.kind}`,
+        {
+          task: "local-inference",
+          ...context,
+          priority,
+          ...("devicePolicy" in input ? { devicePolicy: input.devicePolicy } : {}),
+        },
+        { queueSize: this.queue.length, inputCount: input.kind === "embed" ? input.text.length : 0 }
+      );
+      const pending: PendingInference = {
+        request: { ...input, id: ++this.nextId, trace: operation.trace },
+        priority,
+        operation,
+        queuedAt: performance.now(),
+        resolve,
+        reject,
+      };
+      this.queue.push(pending);
+      this.record(pending, "stage-start", "inference.queue");
       try {
         this.ensureStarted();
         this.schedule();
@@ -69,12 +97,29 @@ export class InferenceClient {
         this.schedule();
         return;
       }
+      if (reply.kind === "diagnostic") {
+        const event = parsePerfInput(reply.event);
+        if (event && child.pid)
+          recordPerf(event, { pid: child.pid, type: "utility", service: "local-inference" });
+        return;
+      }
       const pending = this.active;
       if (!pending || pending.request.id !== reply.id) return;
       clearTimeout(this.timeout);
       this.active = null;
-      if (reply.kind === "result") pending.resolve(reply.result);
-      else pending.reject(new Error(reply.message));
+      this.record(
+        pending,
+        "stage",
+        "inference.response",
+        performance.now() - (pending.dispatchedAt ?? pending.queuedAt)
+      );
+      if (reply.kind === "result") {
+        pending.operation.end();
+        pending.resolve(reply.result);
+      } else {
+        pending.operation.end("error");
+        pending.reject(new Error(reply.message));
+      }
       this.schedule();
     });
   }
@@ -93,6 +138,9 @@ export class InferenceClient {
     const interactiveIndex = this.queue.findIndex(item => item.priority === "interactive");
     const [pending] = this.queue.splice(interactiveIndex < 0 ? 0 : interactiveIndex, 1);
     this.active = pending;
+    pending.dispatchedAt = performance.now();
+    this.record(pending, "stage", "inference.queue", pending.dispatchedAt - pending.queuedAt);
+    this.record(pending, "stage-start", "inference.response");
     this.timeout = setTimeout(() => this.fail(new Error("本地向量推理超时")), 180_000);
     try {
       this.child.postMessage(pending.request);
@@ -107,10 +155,31 @@ export class InferenceClient {
     const child = this.child;
     this.child = null;
     this.ready = false;
+    this.active?.operation.end(this.disposed ? "cancelled" : "error");
     this.active?.reject(error);
     this.active = null;
-    for (const pending of this.queue.splice(0)) pending.reject(error);
+    for (const pending of this.queue.splice(0)) {
+      pending.operation.end(this.disposed ? "cancelled" : "error");
+      pending.reject(error);
+    }
     child?.kill();
+  }
+
+  private record(
+    pending: PendingInference,
+    kind: "stage-start" | "stage",
+    label: string,
+    ms?: number
+  ) {
+    recordPerf({
+      t: Date.now(),
+      kind,
+      label,
+      ms,
+      operationId: pending.operation.trace.operationId,
+      context: pending.operation.trace.context,
+      values: { queueSize: this.queue.length },
+    });
   }
 
   async unload(): Promise<void> {

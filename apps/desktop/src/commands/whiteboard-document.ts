@@ -110,10 +110,8 @@ export const resolveWhiteboardEntity = (
   reference: import("@tau/db-schema/content-identities").ContentEntityReference
 ) => call<number | null>("resolve-entity", databaseName, reference);
 
-export const uploadWhiteboardDocumentResource = (
-  leaseId: string,
-  payload: { name: string; mime: string; bytes: Uint8Array }
-) => call<string>("resource-upload", leaseId, payload);
+export const prepareWhiteboardDocumentResource = (leaseId: string, reference: string) =>
+  call<string>("resource-prepare", leaseId, reference);
 export const resolveWhiteboardDocumentResource = (leaseId: string, reference: string) =>
   call<string>("resource-resolve", leaseId, reference);
 

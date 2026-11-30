@@ -13,6 +13,7 @@ import {
   writeContentSections,
 } from "../content-sections";
 import type { SqliteRow } from "../../types/table";
+import { measureMainPerfStage } from "../perf-record";
 
 /** 一个实体可能有多个节命中：按块召回时多取几倍再按实体去重，避免长文占满名额 */
 const CHUNKS_PER_RESULT = 4;
@@ -234,9 +235,14 @@ export default class VecDocumentTable {
         const allEmbeddings: number[][] = [];
         for (let i = 0; i < chunks.length; i += batchSize) {
           const chunkBatch = chunks.slice(i, i + batchSize);
-          const embeddings = await this.createEmbeddings(
-            chunkBatch.map(chunk => chunk.embeddingText),
-            modelInfo
+          const embeddings = await measureMainPerfStage(
+            "vec-index.embed-batch",
+            () =>
+              this.createEmbeddings(
+                chunkBatch.map(chunk => chunk.embeddingText),
+                modelInfo
+              ),
+            { inputCount: chunkBatch.length }
           );
 
           if (embeddings.length !== chunkBatch.length) {
@@ -245,27 +251,32 @@ export default class VecDocumentTable {
 
           allEmbeddings.push(...embeddings);
         }
-        db.transaction(() => {
-          this.removeIndexByIdAndType(db, id, type);
-          writeContentSections(db, prefixedId, updateTime, chunks);
-          const stmt = db.prepare(`
+        measureMainPerfStage(
+          "vec-index.write",
+          () =>
+            db.transaction(() => {
+              this.removeIndexByIdAndType(db, id, type);
+              writeContentSections(db, prefixedId, updateTime, chunks);
+              const stmt = db.prepare(`
             INSERT INTO vec_documents
             (prefixed_id, update_time, content, type, chunk_index, vec_embedding)
             VALUES (?, ?, ?, ?, ?, vec_f32(?))
           `);
 
-          for (let j = 0; j < chunks.length; j++) {
-            stmt.run(
-              prefixedId,
-              updateTime,
-              chunks[j].text,
-              type,
-              BigInt(chunks[j].chunkIndex),
-              JSON.stringify(allEmbeddings[j])
-            );
-          }
-          pruneContentSections(db, prefixedId);
-        })();
+              for (let j = 0; j < chunks.length; j++) {
+                stmt.run(
+                  prefixedId,
+                  updateTime,
+                  chunks[j].text,
+                  type,
+                  BigInt(chunks[j].chunkIndex),
+                  JSON.stringify(allEmbeddings[j])
+                );
+              }
+              pruneContentSections(db, prefixedId);
+            })(),
+          { writtenBlocks: chunks.length }
+        );
 
         return true;
       } catch (error) {

@@ -3,6 +3,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { gzip as gzipCallback, gunzip as gunzipCallback } from "node:zlib";
 import type { PerfIncident } from "../../../shared/perf-diagnostics";
+import { incidentKey, incidentIndex, selectPerfIncidents } from "./perf-incident-selection";
 
 const gzip = promisify(gzipCallback),
   gunzip = promisify(gunzipCallback);
@@ -18,7 +19,7 @@ interface Options {
 /** 单个写队列与原子替换：采集中的片段也可跨崩溃保留。 */
 export class PerfIncidentStore {
   private tail: Promise<void> = Promise.resolve();
-  private pendingWrites = 0;
+  private pendingWrites = new Map<string, { value: PerfIncident; promise: Promise<void> }>();
   failures = 0;
   private now: () => number;
 
@@ -30,34 +31,43 @@ export class PerfIncidentStore {
   }
 
   save(incident: PerfIncident): Promise<void> {
-    if (this.pendingWrites >= 4) {
+    const name = `incident-${incident.sessionId}-${incident.id}.json.gz`;
+    if (!filePattern.test(name)) return Promise.reject(new Error("无效的诊断片段身份"));
+    const existing = this.pendingWrites.get(name);
+    if (existing) {
+      existing.value = structuredClone(incident);
+      return existing.promise;
+    }
+    if (this.pendingWrites.size >= 4) {
       this.failures++;
       return Promise.reject(new Error("诊断写入队列已满"));
     }
-    this.pendingWrites++;
-    const value = structuredClone(incident);
-    const save = this.tail
+    const pending = { value: structuredClone(incident), promise: Promise.resolve() };
+    pending.promise = this.tail
       .then(async () => {
         await fs.mkdir(this.directory, { recursive: true });
-        const name = `incident-${value.sessionId}-${value.id}.json.gz`;
-        if (!filePattern.test(name)) throw new Error("无效的诊断片段身份");
         const file = path.join(this.directory, name),
           temporary = `${file}.tmp`;
-        try {
-          await fs.writeFile(temporary, await gzip(JSON.stringify(value)));
-          await fs.rename(temporary, file);
-        } finally {
-          await fs.rm(temporary, { force: true });
+        while (true) {
+          const value = pending.value;
+          try {
+            await fs.writeFile(temporary, await gzip(JSON.stringify(value)));
+            await fs.rename(temporary, file);
+          } finally {
+            await fs.rm(temporary, { force: true });
+          }
+          await this.pruneFiles();
+          if (value === pending.value) break;
         }
-        await this.pruneFiles();
       })
       .finally(() => {
-        this.pendingWrites--;
+        this.pendingWrites.delete(name);
       });
-    this.tail = save.catch(() => {
+    this.pendingWrites.set(name, pending);
+    this.tail = pending.promise.catch(() => {
       this.failures++;
     });
-    return save;
+    return pending.promise;
   }
 
   prune(): Promise<void> {
@@ -109,21 +119,17 @@ export class PerfIncidentStore {
 
   async readRecent(sessionId: string, maxBytes = 4 * 1024 * 1024) {
     await this.tail;
-    const incidents: PerfIncident[] = [];
-    let bytes = 0,
-      omitted = 0;
+    let incidents: PerfIncident[] = [];
+    const index: Array<ReturnType<typeof incidentIndex>> = [];
+    let unreadable = 0;
     const rows = await this.files();
     for (const row of rows) {
-      if (incidents.length >= 3 || row.bytes > maxBytes) {
-        omitted++;
+      if (row.bytes > maxBytes) {
+        unreadable++;
         continue;
       }
       try {
         const data = await gunzip(await fs.readFile(row.file), { maxOutputLength: maxBytes });
-        if (bytes + data.length > maxBytes) {
-          omitted++;
-          continue;
-        }
         const value: PerfIncident = JSON.parse(data.toString("utf8"));
         if (
           !value ||
@@ -137,13 +143,21 @@ export class PerfIncidentStore {
           value.status = "interrupted";
         if (value.cpu?.status === "recording" && value.sessionId !== sessionId)
           value.cpu.status = "interrupted";
-        incidents.push(value);
-        bytes += data.length;
+        if (value.graphics?.status === "recording" && value.sessionId !== sessionId)
+          value.graphics.status = "interrupted";
+        index.push(incidentIndex(value));
+        incidents = selectPerfIncidents([...incidents, value], sessionId, maxBytes);
       } catch {
-        omitted++;
+        unreadable++;
       }
     }
-    return { incidents, omitted };
+    const selected = new Set(incidents.map(incidentKey));
+    return {
+      incidents,
+      omitted: unreadable + index.length - incidents.length,
+      unreadable,
+      index: index.map(row => ({ ...row, included: selected.has(incidentKey(row)) })),
+    };
   }
 
   flush() {

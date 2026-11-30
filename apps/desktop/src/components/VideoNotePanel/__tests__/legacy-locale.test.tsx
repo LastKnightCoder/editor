@@ -68,6 +68,13 @@ vi.mock("../useVideoNoteTranscription", () => ({
     cancelOptimization: () => undefined,
     llmConfirm: null,
     dismissLlmConfirm: () => undefined,
+    pendingSubtitleImport: null,
+    isSavingSubtitle: false,
+    importSubtitleFiles: async () => undefined,
+    importSubtitleFile: async () => undefined,
+    confirmSubtitleImport: async () => undefined,
+    cancelSubtitleImport: () => undefined,
+    undoSubtitleImport: async () => undefined,
   }),
 }));
 vi.mock("@/components/ContentEditor", () => ({

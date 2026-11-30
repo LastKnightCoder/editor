@@ -1,6 +1,6 @@
 import { ipcMain, app, BrowserWindow, shell, type WebContents } from "electron";
 import { monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks";
-import { cpus } from "node:os";
+import { cpus, release } from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
 import log from "electron-log";
@@ -20,10 +20,18 @@ import { PerfCpuScheduler } from "../services/perf-cpu-scheduler";
 import { captureCpu } from "../services/perf-cpu-capture";
 import { perfBuildId } from "../../../shared/perf-build";
 import {
+  incidentKey,
+  incidentIndex,
+  selectPerfIncidents,
+} from "../services/perf-incident-selection";
+import { PerfGpuSampler } from "../services/perf-gpu";
+import { PerfGraphicsRecorder, graphicsEnvironment } from "../services/perf-graphics";
+import {
   PERF_BATCH_SIZE,
   PERF_EVENT_CHANNEL,
   parsePerfContext,
   parsePerfInput,
+  perfToken,
   type PerfSource,
 } from "../../../shared/perf-diagnostics";
 
@@ -34,6 +42,38 @@ const cores = cpus().length;
 const store = new PerfIncidentStore(path.join(PathUtil.getAppDir(), "logs", "performance"));
 const rates = new Map<number, { second: number; count: number }>();
 let histogram: IntervalHistogram | undefined;
+const gpu = new PerfGpuSampler();
+let stopped = false;
+let graphicsInfo:
+  | ReturnType<typeof graphicsEnvironment>
+  | { status: "pending" | "failed"; reason?: string } = { status: "pending" };
+
+function metricSource(
+  metric: Electron.ProcessMetric,
+  identities: ReturnType<typeof windows>
+): PerfSource {
+  const window = identities.find(row => row.pid === metric.pid);
+  const name = metric.serviceName ?? metric.name ?? "";
+  const service =
+    name === "Tau Local Embedding"
+      ? "local-inference"
+      : perfToken(name.replace(/^Tau Plugin /, "plugin:").replace(/\s+/g, "-"));
+  return {
+    ...(metric.type === "Browser"
+      ? { pid: metric.pid, type: "main" }
+      : window
+        ? {
+            pid: window.pid,
+            type: window.type,
+            windowId: window.windowId,
+            webContentsId: window.webContentsId,
+            role: window.role,
+          }
+        : { pid: metric.pid, type: metric.type.toLowerCase() }),
+    creationTime: metric.creationTime,
+    service,
+  };
+}
 
 function sourceFor(contents: WebContents): PerfSource {
   return {
@@ -122,20 +162,10 @@ function sample() {
     },
   });
   const identities = windows();
-  for (const metric of app.getAppMetrics()) {
+  const metrics = app.getAppMetrics();
+  for (const metric of metrics) {
     const window = identities.find(row => row.pid === metric.pid);
-    const source: PerfSource =
-      metric.type === "Browser"
-        ? { pid: metric.pid, type: "main" }
-        : window
-          ? {
-              pid: window.pid,
-              type: window.type,
-              windowId: window.windowId,
-              webContentsId: window.webContentsId,
-              role: window.role,
-            }
-          : { pid: metric.pid, type: metric.type.toLowerCase() };
+    const source = metricSource(metric, identities);
     recordPerf(
       {
         t,
@@ -150,6 +180,38 @@ function sample() {
       source
     );
   }
+  const gpuStarted = performance.now();
+  if (["starting", "available"].includes(gpu.state.status))
+    void gpu.sample(metrics.map(row => row.pid)).then(rows => {
+      if (stopped) return;
+      const current = app.getAppMetrics();
+      for (const row of rows) {
+        const metric = metrics.find(metric => metric.pid === row.pid);
+        if (
+          !metric ||
+          !current.some(
+            live => live.pid === metric.pid && live.creationTime === metric.creationTime
+          )
+        )
+          continue;
+        recordPerf(
+          {
+            t: Date.now(),
+            kind: "resource",
+            label: `gpu-engine:${row.engine}`,
+            values: { gpuPercent: row.gpuPercent },
+          },
+          metricSource(metric, identities)
+        );
+      }
+      if (gpu.state.status === "available")
+        recordPerf({
+          t: Date.now(),
+          kind: "collector",
+          label: "gpu-counters",
+          values: { collectionMs: performance.now() - gpuStarted, count: rows.length },
+        });
+    });
   recordPerf({ t, kind: "collector", values: { collectionMs: performance.now() - started } });
   perfDiagnostics.tick();
 }
@@ -164,12 +226,15 @@ export async function buildSnapshot() {
   const saved = await store.readRecent(perfDiagnostics.sessionId).catch(error => {
     store.failures++;
     log.warn("[perf-monitor] 诊断片段读取失败", error);
-    return { incidents: [], omitted: 1 };
+    return { incidents: [], omitted: 1, unreadable: 1, index: [] };
   });
-  const incidentKey = (incident: { sessionId: string; id: string }) =>
-    `${incident.sessionId}:${incident.id}`;
   const incidents = new Map(saved.incidents.map(incident => [incidentKey(incident), incident]));
   for (const incident of current.incidents) incidents.set(incidentKey(incident), incident);
+  const selected = selectPerfIncidents([...incidents.values()], perfDiagnostics.sessionId);
+  const selectedKeys = new Set(selected.map(incidentKey));
+  const index = new Map(saved.index.map(row => [incidentKey(row), row]));
+  for (const incident of current.incidents)
+    index.set(incidentKey(incident), { ...incidentIndex(incident), included: false });
   return {
     schemaVersion: 2,
     meta: {
@@ -179,6 +244,8 @@ export async function buildSnapshot() {
       electronVersion: process.versions.electron,
       nodeVersion: process.versions.node,
       platform: process.platform,
+      osRelease: release(),
+      arch: process.arch,
       uptimeSec: Math.round(process.uptime()),
       exportedAt: new Date().toISOString(),
       logicalCpuCount: cores,
@@ -186,14 +253,24 @@ export async function buildSnapshot() {
       eventLoopResolutionMs: EVENT_LOOP_RESOLUTION_MS,
     },
     main: { startupCpuProfile },
+    graphics: {
+      environment: graphicsInfo,
+      featureStatus: app.getGPUFeatureStatus(),
+      counters: gpu.state,
+    },
     windows: windows(),
     summary: current.summary,
     timeline: current.events,
-    incidents: [...incidents.values()].sort((a, b) => b.startedAt - a.startedAt).slice(0, 3),
+    incidents: selected,
+    incidentIndex: [...index.values()].map(row => ({
+      ...row,
+      included: selectedKeys.has(incidentKey(row)),
+      omissionReason: selectedKeys.has(incidentKey(row)) ? undefined : "selection-budget",
+    })),
     collector: {
       ...current.collector,
       storageFailures: store.failures,
-      omittedIncidents: saved.omitted,
+      omittedIncidents: (saved.unreadable ?? 0) + index.size - selected.length,
     },
   };
 }
@@ -208,6 +285,23 @@ export async function exportSnapshot(): Promise<PerfSnapshotResult> {
 }
 
 const init = async (): Promise<void> => {
+  const gpuDeadline = setTimeout(() => {
+    graphicsInfo = { status: "failed", reason: "gpu-info-timeout" };
+  }, 5000);
+  void app
+    .getGPUInfo("complete")
+    .then(
+      info => {
+        graphicsInfo = graphicsEnvironment(info);
+      },
+      () => {
+        graphicsInfo = { status: "failed", reason: "gpu-info-unavailable" };
+      }
+    )
+    .finally(() => clearTimeout(gpuDeadline));
+  const graphics = new PerfGraphicsRecorder((id, value) =>
+    perfDiagnostics.updateGraphics(id, value)
+  );
   const cpu = new PerfCpuScheduler({
     buildId: perfBuildId,
     capture: captureCpu,
@@ -227,21 +321,28 @@ const init = async (): Promise<void> => {
       })
       .catch(error => log.warn("[perf-monitor] 诊断片段保存失败", error));
     cpu.consider(incident);
+    graphics.consider(incident);
   };
   subscribePerfIncidents(save);
   for (const incident of perfDiagnostics.snapshot().incidents) save(incident);
   await store.prune().catch(error => log.warn("[perf-monitor] 诊断片段清理失败", error));
   histogram = monitorEventLoopDelay({ resolution: EVENT_LOOP_RESOLUTION_MS });
   histogram.enable();
-  const interval = setInterval(sample, 5000);
+  const interval = setInterval(() => {
+    sample();
+    cpu.tick(perfDiagnostics.snapshot().incidents);
+  }, 5000);
   const rateInterval = setInterval(flushIpcRate, 60_000);
   ipcMain.on(PERF_EVENT_CHANNEL, (event, payload: unknown) => receive(event.sender, payload));
   ipcMain.handle("perf-monitor:export-snapshot", exportSnapshot);
   app.once("will-quit", () => {
+    stopped = true;
     clearInterval(interval);
     clearInterval(rateInterval);
     histogram?.disable();
     cpu.close();
+    graphics.close();
+    gpu.close();
     perfDiagnostics.finish();
   });
   log.info("[perf-monitor] 性能诊断已启动，异常片段自动保存在本机");

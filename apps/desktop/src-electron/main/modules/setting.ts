@@ -4,10 +4,15 @@ import fsExtra from "fs-extra/esm";
 import { join } from "node:path";
 import { settingCommands } from "@tau/contracts";
 import { backgroundPreferenceCommands } from "@/commands/contracts/background-preferences";
+import { hardwareAccelerationCommands } from "@/commands/contracts/hardware-acceleration";
 import {
   backgroundPreferencesSnapshot,
   updateBackgroundPreferences,
 } from "../services/background-preferences";
+import {
+  hardwareAccelerationSnapshot,
+  updateHardwareAcceleration,
+} from "../services/hardware-acceleration";
 import PathUtil from "../utils/PathUtil";
 import { NEW_USER_SETTING } from "../../../shared/new-user-setting";
 import { registerModelStorageCommands } from "../services/model-storage-host";
@@ -21,6 +26,14 @@ class SettingModule implements Module {
 
   async init() {
     registerModelStorageCommands();
+    hardwareAccelerationCommands.read.register(() => hardwareAccelerationSnapshot());
+    hardwareAccelerationCommands.update.register((event, enabled) => {
+      const sender = event.sender as WebContents;
+      const window = BrowserWindow.fromWebContents(sender);
+      if (!window || event.senderFrame !== sender.mainFrame) throw new Error("设置调用窗口无效");
+      if (!window.isFocused()) throw new Error("请在前台设置页更改硬件加速设置");
+      return updateHardwareAcceleration(enabled);
+    });
     backgroundPreferenceCommands.read.register(() => backgroundPreferencesSnapshot());
     backgroundPreferenceCommands.update.register((event, patch) => {
       const sender = event.sender as WebContents;

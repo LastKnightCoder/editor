@@ -1,6 +1,8 @@
 import type { IndexType } from "@/types/search";
 import { invoke, on, off } from "@/electron";
 import { withModule } from "./module-init";
+import { currentPerfTrace } from "@/utils/perf-trace";
+import type { PerfTrace } from "../../shared/perf-diagnostics";
 
 const invokeEmbedding = <T = unknown>(channel: string, ...args: unknown[]): Promise<T> =>
   withModule("embedding-model-manager", () => invoke<T>(channel, ...args));
@@ -66,7 +68,8 @@ export async function deleteEmbeddingModel(
 
 export async function embeddingModelHealth(
   modelName: string,
-  devicePolicy: EmbeddingDevicePolicy = "auto"
+  devicePolicy: EmbeddingDevicePolicy = "auto",
+  trace: PerfTrace | undefined = currentPerfTrace()
 ): Promise<{
   success: boolean;
   health?: {
@@ -78,7 +81,7 @@ export async function embeddingModelHealth(
   };
   error?: string;
 }> {
-  return invokeEmbedding("embedding-model-health", modelName, devicePolicy);
+  return invokeEmbedding("embedding-model-health", modelName, devicePolicy, trace);
 }
 
 export async function isEmbeddingModelDownloaded(modelName: string): Promise<boolean> {

@@ -58,12 +58,13 @@ export async function prepareUnshareCandidate(
       if (!reference.startsWith("tau-collab-")) continue;
       const hosted = reference.startsWith(ASSET_PREFIX);
       try {
-        const file = await assets.readTransferFile(
+        mappings[reference] = await assets.copyReference(
           hosted && input.mode !== "detach" ? input.serverUrl : "",
           input.roomId,
+          "",
+          input.documentId,
           reference
         );
-        mappings[reference] = await assets.keepLocalFile(input.documentId, file);
       } catch (error) {
         if (hosted && input.mode !== "detach")
           throw new Error(

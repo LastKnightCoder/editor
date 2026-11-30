@@ -14,6 +14,7 @@ type AddTab = "local" | "remote";
 export function AddPdfDialog({
   open,
   initialTab = "local",
+  canUpload,
   uploadOnImport,
   onUploadOnImportChange,
   onClose,
@@ -22,6 +23,7 @@ export function AddPdfDialog({
 }: {
   open: boolean;
   initialTab?: AddTab;
+  canUpload: boolean;
   uploadOnImport: boolean;
   onUploadOnImportChange(upload: boolean): void;
   onClose(): void;
@@ -112,11 +114,13 @@ export function AddPdfDialog({
                     </span>
                     <span className="text-tau-sm text-ink-3">{pdfText("upload.multipleHint")}</span>
                   </FileDropZone>
-                  <Checkbox
-                    checked={uploadOnImport}
-                    onChange={e => onUploadOnImportChange(e.target.checked)}
-                    label={pdfText("upload.cloudOption")}
-                  />
+                  {canUpload && (
+                    <Checkbox
+                      checked={uploadOnImport}
+                      onChange={e => onUploadOnImportChange(e.target.checked)}
+                      label={pdfText("upload.cloudOption")}
+                    />
+                  )}
                 </div>
               ),
             },

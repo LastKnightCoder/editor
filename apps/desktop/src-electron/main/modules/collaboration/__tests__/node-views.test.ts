@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ import { Awareness, encodeAwarenessUpdate } from "y-protocols/awareness";
 import { createNodeDocument } from "@tau/collaboration";
 import { prepareContentContract } from "@tau/db-schema/content-contracts";
 import { CollaborationLocalStore } from "../local-store";
+import { CollaborationAssetService } from "../asset-service";
 import { ContentLocalState } from "../content-local-state";
 import { registerCollaborationIpc } from "../ipc-controller";
 import type { CollaborationIpcContext, RuntimeSession } from "../types";
@@ -132,6 +133,17 @@ it("本机视图经真实 IPC 和协作库保存，重开保留且不产生文�
 });
 
 it("共享资源转换绑定视图，公网地址不触发上传，本地资产排队且迟到结果不放行", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "tau-content-resource-"));
+  const store = new CollaborationLocalStore(join(directory, "collaboration"));
+  cleanup.push(() => {
+    store.db.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const assets = new CollaborationAssetService(store, directory, async () => {
+    throw new Error("资源登记不能联网");
+  });
+  const resourceDirectory = join(directory, "resources");
+  mkdirSync(resourceDirectory);
   const session = {
     info: {
       id: "room",
@@ -143,19 +155,13 @@ it("共享资源转换绑定视图，公网地址不触发上传，本地资产�
     provider: { detach: vi.fn() },
   } as unknown as RuntimeSession;
   const view = { documentId: "room", windowId: 1 };
-  const shareReference = vi.fn(
-    async (_server: string, _document: string, reference: string) => reference
-  );
-  const hasPending = vi.fn(() => false);
-  const enqueue = vi.fn(async () => "tau-collab-asset:member");
-  const keepLocalFile = vi.fn(async () => "tau-collab-local:video");
   const flushResources = vi.fn(async () => {});
   const context = {
     store: {},
     views: new Map([["view", view]]),
     requireSession: () => session,
     findSession: () => session,
-    assets: { shareReference, hasPending, enqueue, keepLocalFile },
+    assets,
     changed: vi.fn(),
     flushResources,
   } as unknown as CollaborationIpcContext;
@@ -168,52 +174,34 @@ it("共享资源转换绑定视图，公网地址不触发上传，本地资产�
   const event = { sender: { id: 1 } };
   const remote = "https://images.test/compressed.webp";
   await expect(prepare({ sender: { id: 2 } }, "view", remote)).rejects.toThrow("视图");
-  expect(shareReference).not.toHaveBeenCalled();
   await expect(prepare(event, "view", remote)).resolves.toBe(remote);
   expect(flushResources).not.toHaveBeenCalled();
   expect(must(session.provider, "session.provider").detach).not.toHaveBeenCalled();
 
-  const local = "~/.editor/resources/compressed.webp";
-  shareReference.mockResolvedValueOnce("tau-collab-asset:queued");
-  hasPending.mockReturnValueOnce(true);
-  await expect(prepare(event, "view", local)).resolves.toBe("tau-collab-asset:queued");
-  expect(shareReference).toHaveBeenLastCalledWith("https://collab.test", "room", local, "", true);
+  const local = join(resourceDirectory, "compressed.webp");
+  writeFileSync(local, "SAVED_IMAGE");
+  await expect(prepare(event, "view", local)).resolves.toMatch(/^tau-collab-asset:/);
   expect(must(session.provider, "session.provider").detach).toHaveBeenCalledTimes(1);
   expect(flushResources).toHaveBeenCalledTimes(1);
 
   session.info.role = "editor";
-  await expect(prepare(event, "view", remote)).rejects.toThrow("成员图片");
-  const file = { name: "member.png", mime: "image/png", bytes: new Uint8Array([1, 2, 3]) };
-  await expect(
-    must(
-      handlers.get("collaboration:upload-shared-resource"),
-      "handlers.get('collaboration:upload-shared-res..."
-    )(event, "view", file)
-  ).resolves.toBe("tau-collab-asset:member");
-  expect(enqueue).toHaveBeenCalledWith("room", file);
-  session.info.role = "owner";
-  await expect(
-    must(
-      handlers.get("collaboration:upload-shared-resource"),
-      "handlers.get('collaboration:upload-shared-res..."
-    )(event, "view", file)
-  ).rejects.toThrow("作者图片");
-  const video = { ...file, name: "clip.mp4", mime: "video/mp4" };
-  await expect(
-    must(
-      handlers.get("collaboration:upload-shared-resource"),
-      "handlers.get('collaboration:upload-shared-res..."
-    )(event, "view", video)
-  ).resolves.toBe("tau-collab-local:video");
-  expect(keepLocalFile).toHaveBeenCalledWith("room", video);
-  expect(enqueue).toHaveBeenCalledTimes(1);
+  await expect(prepare(event, "view", remote)).resolves.toBe(remote);
+  // 正文的视频与大附件都不能因协作附件配额阻止插入。
+  const size = 25 * 1024 * 1024 + 1;
+  for (const name of ["clip.mp4", "recording.wav"]) {
+    const path = join(resourceDirectory, name);
+    writeFileSync(path, "SAVED_MEDIA");
+    truncateSync(path, size);
+    const reference = await prepare(event, "view", path);
+    expect(reference).toMatch(/^tau-collab-local:/);
+    expect(statSync(await assets.resolveReference("", "room", reference)).size).toBe(size);
+  }
 
-  shareReference.mockImplementationOnce(async () => {
+  vi.spyOn(assets, "prepareReference").mockImplementationOnce(async () => {
     context.views.delete("view");
     return "tau-collab-asset:late";
   });
   await expect(prepare(event, "view", local)).rejects.toThrow("会话已变化");
-  expect(flushResources).toHaveBeenCalledTimes(1);
 });
 
 it("粘贴中的本地文件必须属于真实来源正文，不能借图片契约读取私有路径", async () => {

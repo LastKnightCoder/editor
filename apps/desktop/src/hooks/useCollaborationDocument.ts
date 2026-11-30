@@ -4,7 +4,6 @@ import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
 import {
   isCollaborationResource,
-  isVideoResource,
   readNodeDocument,
   NODE_DOCUMENT_VERSION,
   validateNodeDocument,
@@ -217,8 +216,15 @@ export default function useCollaborationDocument(documentId?: string, mode?: "lo
           viewId,
         });
         setFrozen(Boolean(snapshot.session.frozen));
-        const prepareResource = (reference: string) =>
-          commands.prepareResource.call(viewId, reference);
+        const checkResourceView = () => {
+          if (disposed || currentView.current !== viewId) throw new Error("资源上传视图已失效");
+        };
+        const prepareResource = async (reference: string) => {
+          checkResourceView();
+          const prepared = await commands.prepareResource.call(viewId, reference);
+          checkResourceView();
+          return prepared;
+        };
         activeBinding = {
           prepareFragment: (sourceId, content, contracts) =>
             commands.prepareFragment.call(viewId, sourceId, content, contracts),
@@ -245,15 +251,10 @@ export default function useCollaborationDocument(documentId?: string, mode?: "lo
             });
             void sendDrafts().catch(() => {});
           },
-          uploadResource: async file =>
-            snapshot.session.mode === "local" ||
-            (snapshot.session.role === "owner" && !isVideoResource(file.name, file.type))
-              ? prepareResource(await uploadResource(file))
-              : commands.uploadSharedResource.call(viewId, {
-                  name: file.name,
-                  mime: file.type,
-                  bytes: new Uint8Array(await file.arrayBuffer()),
-                }),
+          uploadResource: async file => {
+            checkResourceView();
+            return prepareResource(await uploadResource(file));
+          },
           prepareResource,
           resolveResource: async url =>
             isCollaborationResource(url) ? commands.resolveResource.call(id, url) : url,

@@ -32,6 +32,26 @@ afterEach(() => {
 });
 
 describe("隔离进程中的嵌入运行时", () => {
+  it("原生推理的诊断包含阶段与实际后端，不携带正文或模型路径", async () => {
+    const loaded = model([1, 0]);
+    mocks.loadModel.mockResolvedValue(loaded);
+    const events: unknown[] = [];
+    const runtime = new EmbeddingRuntime(event => events.push(event));
+    await runtime.embed(["private-body"], "/private/model.gguf", "cpu");
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "stage-start", label: "inference.model-load" }),
+        expect.objectContaining({
+          kind: "stage",
+          label: "inference.execute",
+          status: "ok",
+          context: { backend: "cpu" },
+        }),
+      ])
+    );
+    expect(JSON.stringify(events)).not.toContain("private");
+    await runtime.unload();
+  });
   it("限制线程与上下文，保留补 BOS、480 token 分窗和归一化算法", async () => {
     const loaded = model([3, 4]);
     mocks.loadModel.mockResolvedValue(loaded);
