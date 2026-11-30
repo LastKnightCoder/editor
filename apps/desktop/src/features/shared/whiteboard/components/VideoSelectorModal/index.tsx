@@ -54,17 +54,23 @@ const VideoSelectorModal = ({ open, onClose, board, action }: VideoSelectorModal
   });
 
   const handleAddVideo = useMemoizedFn(async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
     if (file) {
       const toastId = toast.loading(() => whiteboardAvT("processing.video"));
       try {
         await VideoUtil.insertVideo(file, board, whiteboardMedia(board));
+      } catch (error) {
+        console.error("添加本地视频失败:", error);
+        toast.error(whiteboardAvT("error.video"));
       } finally {
         toast.dismiss(toastId);
+        handleClose();
       }
+    } else {
+      handleClose();
     }
-    event.target.value = "";
-    handleClose();
   });
 
   const handleRemoteConfirm = useMemoizedFn(async (result: RemoteVideoSelectResult) => {

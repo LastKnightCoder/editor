@@ -115,15 +115,16 @@ it("本机与共享正文都沿用场景上传，共享时仅转换返回的本�
       { ...binding, mode: "shared", role: "editor" },
       kit
     ).registry.get(IResourceService);
-    await expect(member.upload(file)).resolves.toBe("tau-collab-asset:shared");
-    expect(managedUpload).toHaveBeenCalledWith(file);
-    expect(upload).toHaveBeenCalledTimes(4);
-    expect(prepareResource).toHaveBeenCalledTimes(2);
+    await expect(member.upload(file)).resolves.toBe("https://images.test/compressed.webp");
+    expect(managedUpload).not.toHaveBeenCalled();
+    expect(upload).toHaveBeenCalledTimes(5);
+    expect(prepareResource).toHaveBeenCalledTimes(3);
     const video = new File(["video"], "clip.mp4", { type: "video/mp4" });
     await shared.upload(video);
-    expect(managedUpload).toHaveBeenLastCalledWith(video);
-    expect(upload).toHaveBeenCalledTimes(4);
-    expect(prepareResource).toHaveBeenCalledTimes(2);
+    expect(managedUpload).not.toHaveBeenCalled();
+    expect(upload).toHaveBeenCalledTimes(6);
+    expect(upload).toHaveBeenLastCalledWith(video);
+    expect(prepareResource).toHaveBeenLastCalledWith("https://images.test/compressed.webp");
     const portable = vi.fn(async () => "tau-collab-local:paired");
     const paired = collaborationKit({ ...binding, prepareResource: portable }, kit).registry.get(
       IResourceService

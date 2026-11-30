@@ -9,7 +9,8 @@ import {
 } from "@tau/whiteboard";
 import { toast } from "@tau/ui";
 import { desktopI18n, desktopLocaleSource } from "@/app/i18n/runtime";
-vi.mock("../media", () => ({ whiteboardMedia: () => ({}) }));
+const media = vi.hoisted(() => ({ upload: vi.fn(), videoInfo: vi.fn() }));
+vi.mock("../media", () => ({ whiteboardMedia: () => media }));
 import AudioSelectorModal from "../components/AudioSelectorModal";
 import VideoSelectorModal from "../components/VideoSelectorModal";
 let root: Root | undefined;
@@ -21,6 +22,7 @@ afterEach(async () => {
   session?.dispose();
   desktopLocaleSource.setLocale("zh-CN");
   vi.restoreAllMocks();
+  vi.resetAllMocks();
 });
 it.each(["audio", "video"] as const)(
   "%s插入挂起期间换语不再选择文件或插入，原文件/白板与关闭结算保持",
@@ -85,3 +87,42 @@ it.each(["audio", "video"] as const)(
     expect(operation).toHaveBeenCalledTimes(1);
   }
 );
+it.each(["audio", "video"] as const)("%s存储失败后提示错误并允许重新选择同一文件", async kind => {
+  // 资源上传拒绝曾成为未处理异常，只移除加载提示且留下文件选择值。
+  session = createWhiteboardSession({
+    children: [],
+    viewPort: { minX: 0, minY: 0, width: 800, height: 600, zoom: 1 },
+    selection: { selectedElements: [], selectArea: null },
+    version: WHITEBOARD_DOCUMENT_VERSION,
+  });
+  media.videoInfo.mockResolvedValue({ width: 1920, height: 1080 });
+  media.upload.mockRejectedValue(new Error("存储不可用"));
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const errors = vi.spyOn(toast, "error"),
+    loading = vi.spyOn(toast, "loading");
+  const dismiss = vi.spyOn(toast, "dismiss"),
+    closed = vi.fn();
+  const Selector = kind === "audio" ? AudioSelectorModal : VideoSelectorModal;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () =>
+    root?.render(<Selector open action="local" board={session.api} onClose={closed} />)
+  );
+  const input = host.querySelector("input");
+  if (!input) throw new Error("missing file input");
+  const file = new File(["bytes"], `media.${kind === "video" ? "mp4" : "wav"}`, {
+    type: `${kind}/*`,
+  });
+  Object.defineProperty(input, "files", { configurable: true, value: [file] });
+  Object.defineProperty(input, "value", { configurable: true, writable: true, value: "selected" });
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(input.value).toBe("");
+    expect(media.upload).toHaveBeenCalledTimes(attempt);
+    expect(errors).toHaveBeenCalledTimes(attempt);
+    expect(closed).toHaveBeenCalledTimes(attempt);
+    expect(dismiss).toHaveBeenCalledWith(loading.mock.results[attempt - 1].value);
+    expect(session.api.children).toEqual([]);
+  }
+});

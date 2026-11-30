@@ -8,7 +8,6 @@ import { prepareContentContract } from "@tau/db-schema/content-contracts";
 import {
   referenceWhiteboardEntity,
   resolveWhiteboardEntity,
-  uploadWhiteboardDocumentResource,
   resolveWhiteboardDocumentResource,
   importWhiteboardDocumentResource,
   readWhiteboardDocumentResource,
@@ -41,6 +40,7 @@ import {
   whiteboardRemoteSync,
 } from "@/services/whiteboard-documents/registry";
 import type { WhiteboardDocumentClient } from "@/services/whiteboard-documents/client";
+import { uploadWhiteboardResource } from "@/services/whiteboard-documents/resources";
 import type { BoardCanvasHandle } from "./BoardCanvas";
 import {
   PendingTransition,
@@ -194,8 +194,10 @@ function BoundDocumentCanvas({
         return readWhiteboardDocumentResource(client.leaseId, reference);
       },
       uploadResource: file => {
-        if (!client.leaseId) throw new Error("白板会话已关闭");
-        return uploadWhiteboardDocumentResource(client.leaseId, file);
+        return uploadWhiteboardResource(
+          client,
+          new File([Uint8Array.from(file.bytes)], file.name, { type: file.mime })
+        );
       },
       importResource: (reference, source) => {
         if (!client.leaseId) throw new Error("白板会话已关闭");
@@ -300,15 +302,7 @@ function BoundDocumentCanvas({
           document={binding}
           presence={remoteSync ? { pageId, channel: remoteSync } : undefined}
           documentResources={{
-            upload: async file => {
-              if (!client.leaseId || client.getSnapshot().frozen)
-                throw new Error("白板资源当前不可写");
-              return uploadWhiteboardDocumentResource(client.leaseId, {
-                name: file.name,
-                mime: file.type,
-                bytes: new Uint8Array(await file.arrayBuffer()),
-              });
-            },
+            upload: file => uploadWhiteboardResource(client, file),
             remoteResourceToLocal: async reference => {
               if (!client.leaseId) throw new Error("白板会话已关闭");
               return resolveWhiteboardDocumentResource(client.leaseId, reference);

@@ -1,8 +1,5 @@
 import { command } from "@tau/rpc";
-import type {
-  CollaborationImageFile,
-  OwnerImageReply,
-} from "../../../shared/collaboration-image-storage";
+import type { OwnerImageReply } from "../../../shared/collaboration-image-storage";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import type {
   CollaborationSession,
@@ -82,9 +79,6 @@ export const collaborationCommands = {
   ),
   freezeAck: command<[string, string?], void>("collaboration:freeze-ack"),
   prepareResource: command<[string, string], string>("collaboration:prepare-resource"),
-  uploadSharedResource: command<[string, CollaborationImageFile], string>(
-    "collaboration:upload-shared-resource"
-  ),
   ownerImageConnect: command<[string], void>("collaboration:owner-image-connect"),
   ownerImageRelease: command<[string], void>("collaboration:owner-image-release"),
   ownerImageReply: command<[OwnerImageReply], void>("collaboration:owner-image-reply"),
@@ -113,9 +107,6 @@ export const localContentCommands = {
   ),
   freezeAck: command<[string, string?], void>("local-content:freeze-ack"),
   prepareResource: command<[string, string], string>("local-content:prepare-resource"),
-  uploadSharedResource: command<[string, CollaborationImageFile], string>(
-    "local-content:upload-shared-resource"
-  ),
   resolveResource: command<[string, string], string>("local-content:resource"),
   awareness: command<[string, string, Uint8Array, number], void>("local-content:awareness"),
 };

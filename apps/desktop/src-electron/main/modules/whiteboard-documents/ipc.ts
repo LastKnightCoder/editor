@@ -16,7 +16,6 @@ import {
   type ContentEntityKind,
 } from "@tau/db-schema/content-identities";
 import collaborationModule from "../collaboration";
-import { isVideoFile } from "../collaboration/asset-service";
 import databaseModule from "../database";
 import { ContentIdentityTable } from "../tables/content-identity";
 import { CollaborationLocalStore } from "../collaboration/local-store";
@@ -377,7 +376,7 @@ export function registerWhiteboardDocumentIpc(
       );
       const assets = module.assets;
       for (const reference of bundle.resources.filter(ref => ref.startsWith("tau-collab-")))
-        await assets.readTransferFile(context.url, context.documentId, reference);
+        await assets.resolveReference(context.url, context.documentId, reference);
       const value = await assets.localizeDocument(
         context.url,
         context.documentId,
@@ -400,7 +399,12 @@ export function registerWhiteboardDocumentIpc(
   handle("resource-read", async (event, leaseId: string, reference: string) => {
     const context = resourceContext(event, leaseId);
     await resourceAccess(context.key);
-    const file = await module.assets.readTransferFile(context.url, context.documentId, reference);
+    const file = await module.assets.readTransferFile(
+      context.url,
+      context.documentId,
+      reference,
+      16 * 1024 * 1024
+    );
     resourceContext(event, leaseId);
     await resourceAccess(context.key);
     return file;
@@ -421,46 +425,35 @@ export function registerWhiteboardDocumentIpc(
       await resourceAccess(origin.key);
       await resourceAccess(target.key);
       const assets = module.assets;
-      const file = await assets.readTransferFile(origin.url, origin.documentId, reference);
+      const copied = await assets.copyReference(
+        origin.url,
+        origin.documentId,
+        target.url,
+        target.documentId,
+        reference
+      );
       resourceContext(event, source.leaseId);
       resourceContext(event, leaseId);
       await resourceAccess(origin.key);
       await resourceAccess(target.key);
-      const copied =
-        !target.url || isVideoFile(file)
-          ? await assets.keepLocalFile(target.documentId, file)
-          : await assets.enqueue(target.documentId, file);
-      if (target.url && !isVideoFile(file)) await assets.flush(target.url, target.documentId);
-      resourceContext(event, leaseId);
-      await resourceAccess(target.key);
       return copied;
     }
   );
-  handle(
-    "resource-upload",
-    async (event, leaseId: string, payload: { name: string; mime: string; bytes: Uint8Array }) => {
-      const context = resourceContext(event, leaseId);
-      if (
-        !payload ||
-        typeof payload.name !== "string" ||
-        typeof payload.mime !== "string" ||
-        !(payload.bytes instanceof Uint8Array) ||
-        payload.bytes.byteLength > 25 * 1024 * 1024
-      )
-        throw new Error("资源超过预算或格式无效");
-      await resourceAccess(context.key);
-      const assets = module.assets;
-      const reference =
-        !context.url || isVideoFile(payload)
-          ? await assets.keepLocalFile(context.documentId, payload)
-          : await assets.enqueue(context.documentId, payload);
-      if (context.url && !isVideoFile(payload)) await assets.flush(context.url, context.documentId);
-      const current = resourceContext(event, leaseId);
-      if (current.key !== context.key || current.documentId !== context.documentId)
-        throw new Error("资源所属会话已变化，已保留上传结果");
-      return reference;
-    }
-  );
+  handle("resource-prepare", async (event, leaseId: string, reference: string) => {
+    const context = resourceContext(event, leaseId);
+    if (typeof reference !== "string" || !reference) throw new Error("上传未返回资源地址");
+    await resourceAccess(context.key);
+    const prepared = await module.assets.prepareReference(
+      context.url,
+      context.documentId,
+      reference
+    );
+    const current = resourceContext(event, leaseId);
+    if (current.key !== context.key || current.documentId !== context.documentId)
+      throw new Error("资源所属会话已变化，已保留存储结果");
+    await resourceAccess(current.key);
+    return prepared;
+  });
   handle("resource-resolve", async (event, leaseId: string, reference: string) => {
     const context = resourceContext(event, leaseId);
     if (!/^tau-collab-(asset|local):[a-f0-9-]{36}$/.test(reference))

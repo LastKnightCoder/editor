@@ -164,6 +164,36 @@ describe("发起共享时的资源处理", () => {
     expect(readFileSync(otherPath)).toEqual(Buffer.from(bytes));
     expect(basename(dirname(otherPath))).not.toContain(":");
   });
+  it("大视频从旧文档缓存复制后，清理源文档仍保留完整文件", async () => {
+    const { assets } = setup();
+    const bytes = new Uint8Array(25 * 1024 * 1024 + 1);
+    bytes[0] = 17;
+    bytes[bytes.length - 1] = 29;
+    const original = await assets.keepLocalFile(DOCUMENT, {
+      name: "video.mp4",
+      mime: "video/mp4",
+      bytes,
+    });
+    const copied = await assets.copyReference("", DOCUMENT, "", "target", original);
+    assets.removeDocumentCache(DOCUMENT);
+    const path = await assets.resolveReference("", "target", copied);
+    expect(readFileSync(path).equals(bytes)).toBe(true);
+    await expect(assets.resolveReference("", "other", copied)).rejects.toThrow();
+  });
+  it("协作附件上传失败仍保留用户已保存的资源，不留下待上传引用", async () => {
+    const { assets, file } = setup();
+    const path = file("image.png", "SAVED_IMAGE");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("offline", { status: 503 }))
+    );
+    const reference = await assets.prepareReference(SERVER, DOCUMENT, path);
+    expect(reference).toMatch(/^tau-collab-local:/);
+    expect(readFileSync(await assets.resolveReference("", DOCUMENT, reference), "utf8")).toBe(
+      "SAVED_IMAGE"
+    );
+    expect(assets.hasPending(DOCUMENT)).toBe(false);
+  });
 
   it("资源下载使用相同的安全目录，已有共享文档目录名保持不变", async () => {
     const { assets } = setup();
