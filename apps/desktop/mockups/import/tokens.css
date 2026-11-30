@@ -1,0 +1,76 @@
+/* 取值与 packages/themes/src/tokens.css 的 paper 主题同步 */
+[data-mode="light"] {
+  --tau-bg-page: #f3eee2;
+  --tau-bg-surface: #fffdf9;
+  --tau-bg-surface-hover: #f6f3ef;
+  --tau-bg-sunken: #e7dbc8;
+  --tau-bg-track: #e0d6c3;
+  --tau-bg-hover: rgba(67, 57, 44, 0.05);
+  --tau-bg-press: rgba(67, 57, 44, 0.09);
+  --tau-bg-selected: rgba(217, 119, 87, 0.12);
+  --tau-ink-1: #43392c;
+  --tau-ink-2: #6a5c49;
+  --tau-ink-3: #a89a85;
+  --tau-ink-inverse: #fff8ef;
+  --tau-line-1: #e9e1d2;
+  --tau-line-2: rgba(233, 225, 210, 0.55);
+  --tau-accent: hsl(22 58% 42%);
+  --tau-accent-hover: hsl(22 58% 35%);
+  --tau-accent-soft: hsla(22, 58%, 42%, 0.12);
+  --tau-accent-text: #a05236;
+  --tau-focus-ring: 0 0 0 3px rgba(217, 119, 87, 0.28);
+  --tau-ok: #61795f;
+  --tau-ok-soft: #e5ede2;
+  --tau-warn: #a38c4d;
+  --tau-warn-soft: #f6efd6;
+  --tau-danger: #b0564d;
+  --tau-danger-soft: #f6e3e0;
+  --tau-info: #5c7d99;
+  --tau-info-soft: #e2ebf3;
+  --tau-overlay: rgba(67, 57, 44, 0.35);
+  --tau-shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+  --tau-shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.4);
+  --desk: #e8e1d1;
+  --plane: color-mix(in srgb, var(--tau-bg-page) 55%, var(--tau-bg-surface));
+}
+[data-mode="dark"] {
+  --tau-bg-page: #221d16;
+  --tau-bg-surface: #2e2820;
+  --tau-bg-surface-hover: #39332b;
+  --tau-bg-sunken: #100d08;
+  --tau-bg-track: #463d31;
+  --tau-bg-hover: rgba(236, 226, 208, 0.06);
+  --tau-bg-press: rgba(236, 226, 208, 0.11);
+  --tau-bg-selected: hsla(22, 62%, 65%, 0.2);
+  --tau-ink-1: #ece2d0;
+  --tau-ink-2: #a89a85;
+  --tau-ink-3: #857768;
+  --tau-ink-inverse: #241a10;
+  --tau-line-1: #3a3227;
+  --tau-line-2: rgba(58, 50, 39, 0.55);
+  --tau-accent: hsl(22 62% 65%);
+  --tau-accent-hover: hsl(22 62% 72%);
+  --tau-accent-soft: hsla(22, 62%, 65%, 0.16);
+  --tau-accent-text: hsl(22 66% 70%);
+  --tau-focus-ring: 0 0 0 3px hsla(22, 62%, 65%, 0.4);
+  --tau-ok: #8cab87;
+  --tau-ok-soft: #243023;
+  --tau-warn: #c4a458;
+  --tau-warn-soft: #302917;
+  --tau-danger: #d97e66;
+  --tau-danger-soft: #34201a;
+  --tau-info: #83aecf;
+  --tau-info-soft: #1e2a35;
+  --tau-overlay: rgba(10, 8, 5, 0.55);
+  --tau-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+  --tau-shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.65);
+  --desk: #15110c;
+  --plane: color-mix(in srgb, var(--tau-bg-page) 45%, var(--tau-bg-surface));
+}
+:root {
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}

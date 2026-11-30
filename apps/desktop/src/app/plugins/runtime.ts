@@ -3,6 +3,7 @@ import { AgentExtensionDirectory } from "@tau/plugins/agent-providers";
 import { preparePluginAgentRuntime } from "@/commands/plugin-agent";
 import { bindAgentExtensions } from "@/services/agent-extensions";
 import { connectAgentServiceRenderer } from "./agent-services";
+import { desktopImporterAdapter } from "./importers";
 import { isMainWindow } from "@/utils/window-role";
 import { useShellStore } from "../shellStore";
 import { assertPluginUserActivation } from "./user-activation";
@@ -250,6 +251,7 @@ export class DesktopPluginRuntime {
     });
     this.textDecorations = new DesktopTextDecorations(options.permissions, options.data);
     this.host = new PluginHost({
+      importers: isMainWindow() ? desktopImporterAdapter : undefined,
       textDecorations: isMainWindow() ? this.textDecorations : undefined,
       materialActionFeedback: {
         success: label => {

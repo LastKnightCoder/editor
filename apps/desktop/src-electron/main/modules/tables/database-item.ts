@@ -80,9 +80,34 @@ export default class DatabaseItemTable {
         isPrimary: true,
       };
       const dataTable = DataTableTable.create(db, {
-        columns: item.query ? [] : [defaultColumn],
+        columns: item.query
+          ? []
+          : item.initialTable
+            ? item.initialTable.headers.map((title, index) => ({
+                id:
+                  item.initialTable?.columnIds?.[index] ??
+                  (index === 0 ? defaultColumn.id : uuidv4()),
+                title,
+                type: "text",
+                width: 200,
+                ...(index === 0 ? { isPrimary: true } : {}),
+              }))
+            : [defaultColumn],
         rows: [],
       });
+      if (item.initialTable) {
+        DataTableTable.update(db, {
+          id: dataTable.id,
+          columns: dataTable.columns,
+          rows: item.initialTable.rows.map(row => ({
+            id: uuidv4(),
+            ...Object.fromEntries(
+              dataTable.columns.map((column, index) => [column.id, row[index] ?? ""])
+            ),
+          })),
+          activeViewId: dataTable.activeViewId,
+        });
+      }
       if (item.query) DataTableQueryTable.attach(db, dataTable.id, item.query);
 
       const id = getNextModuleEntityId(db);

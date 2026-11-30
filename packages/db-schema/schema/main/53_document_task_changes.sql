@@ -40,7 +40,11 @@ WHERE NOT json_valid(p.content) OR json_type(CASE WHEN json_valid(p.content) THE
 OR EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(p.content) THEN p.content ELSE '[]' END) j
 WHERE j.type='object' AND CASE WHEN j.type='object' THEN json_extract(j.value,'$.type') END='check-list-item'
 AND (CASE WHEN j.type='object' THEN json_type(j.value,'$.taskId') END IS NOT 'text' OR CASE WHEN j.type='object' THEN length(json_extract(j.value,'$.taskId')) END=0))
-OR EXISTS(SELECT 1 FROM document_task_projection_candidates t WHERE t.content_id=p.content_id AND t.part_key=p.part_key GROUP BY task_id HAVING COUNT(*)>1);
+OR EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(p.content) THEN p.content ELSE '[]' END) j
+WHERE j.type='object' AND CASE WHEN j.type='object' THEN json_extract(j.value,'$.type') END='check-list-item'
+AND CASE WHEN j.type='object' THEN json_type(j.value,'$.taskId') END='text'
+AND CASE WHEN j.type='object' THEN length(json_extract(j.value,'$.taskId')) END>0
+GROUP BY CAST(json_extract(j.value,'$.taskId') AS TEXT) HAVING COUNT(*)>1);
 CREATE VIEW IF NOT EXISTS document_task_source_contents AS
 SELECT content_id FROM cards WHERE content_id IS NOT NULL
 UNION ALL SELECT content_id FROM articles WHERE is_delete=0 AND content_id IS NOT NULL

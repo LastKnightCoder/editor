@@ -48,6 +48,7 @@ for (const [file, hash] of Object.entries(parsed.integrity))
 const targets = [];
 for (const platform of ["desktop", "android", "ios"]) {
   const target = parsed.targets[platform];
+  if (!target) continue;
   const environment = {
     platform,
     input: { coarsePointer: platform !== "desktop", finePointer: platform === "desktop" },

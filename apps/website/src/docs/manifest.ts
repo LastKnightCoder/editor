@@ -22,6 +22,11 @@ const DOC_GROUPS: DocGroup[] = [
         summary: "写下第一张卡片，再把它连进你的知识网。",
       },
       {
+        slug: "import",
+        title: "导入笔记",
+        summary: "从其他笔记软件迁入正文、目录、标签与附件。",
+      },
+      {
         slug: "paths",
         title: "选一条路线",
         summary: "按你想做的事，挑三四篇先读。",

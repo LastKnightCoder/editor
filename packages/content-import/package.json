@@ -1,0 +1,23 @@
+{
+  "name": "@tau/content-import",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tau/db-schema": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "^3.2.4"
+  },
+  "peerDependencies": {
+    "slate": ">=0.123.0"
+  }
+}

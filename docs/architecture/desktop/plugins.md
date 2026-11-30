@@ -253,3 +253,7 @@ README 与更新日志按不可信文档处理：原始 HTML 和远程媒体不�
 | 编辑器扩展 | 节点、命令、热键和菜单通过静态 editorExtensions 声明，codec 与统计分别装配，不提供另一套运行期编辑器注册生命周期 |
 
 正文装饰只改变显示，不写原文；预览必须通过当前库的数据适配器和目标读取权限。表现样式由宿主主题维护，不由插件绕过正文读取边界。完整交互声明见 [编辑器交互](/plugins/tau-plugin-template/docs/editor-interactions.md)。
+
+## 导入器贡献
+
+主窗口通过 `app/plugins/importers.ts` 为 PluginHost 提供导入器适配，`context.importers.register` 绑定激活作用域并显示为 `importer` 贡献。格式解析通过受选中来源限制的会话进行，不持有业务创建与撤销端口。停用撤销注册并取消在途扫描，已完成计划与正文留给宿主；辅助窗口不装配此接口。协议与写入边界见[正文导入](/docs/architecture/content-import.md)。

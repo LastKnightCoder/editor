@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>正文导入 · 交互重设计</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="dialog.css">
+<link rel="stylesheet" href="review.css">
+<link rel="stylesheet" href="run.css">
+</head>
+<body>
+<nav class="scenes" aria-label="场景">
+  <h1>正文导入</h1>
+  <div class="sub">一个窗口、三段：选来源 → 检查并决定去向 → 导入与结果。左侧按流程列出全部状态，按钮可点跳转。</div>
+  <div class="tools" id="mode">
+    <button class="chipbtn" data-mode="light" aria-pressed="true">浅色</button>
+    <button class="chipbtn" data-mode="dark" aria-pressed="false">深色</button>
+  </div>
+  <div id="scene-list"></div>
+</nav>
+<div class="stage" id="stage"></div>
+<script type="module" src="mockup.js"></script>
+</body>
+</html>

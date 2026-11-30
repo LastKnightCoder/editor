@@ -14,6 +14,7 @@
 | [AI 入口与能力](./architecture/ai-capabilities.md)   | 各场景模型、Skill、工具与审批范围    |
 | [子 Agent](./architecture/subagents.md)              | 身份、执行、权限、消息与持久化       |
 | [正文持久化](./architecture/content-storage.md)      | 文档身份、主库投影、业务持有与历史   |
+| [正文导入](./architecture/content-import.md)         | 格式插件、流式读取、预览、事务与撤销 |
 | [实时协作](./architecture/collaboration.md)          | 共享协议、回执、资源及身份           |
 | [宿主分块同步](./architecture/storage-sync.md)       | 资料库、资源与会话文件同步           |
 | [实时查询数据库](./architecture/query-database.md)   | 只读执行、刷新、定义与宿主适配       |
@@ -42,6 +43,7 @@
 | 开发接入   | [跨端 SDK 与模板验证](./guides/plugin-portability-sdk.md)      |
 | 开发接入   | [跨端真实宿主校验](./guides/plugin-portability-hosts.md)       |
 | 质量与验证 | [代码检查与格式化](./guides/development-quality.md)            |
+| 质量与验证 | [导入回归与容量](./guides/dev-import-validation.md)            |
 | 质量与验证 | [正文回归与容量](./guides/dev-content-verification.md)         |
 | 质量与验证 | [数据库重连](./guides/dev-database-reconnect.md)               |
 | 质量与验证 | [查询数据库](./guides/dev-query-database-verification.md)      |
@@ -74,6 +76,10 @@
 [个人偏好](./preferences.md)保存用户的设计、交互和协作偏好。
 
 ## tasks/ — 进行中任务
+
+[导入格式扩展](./tasks/import-formats-expansion/README.md) 记录已接入来源、生产回归与容量证据，以及待补的真实账号 / 原始设备数据验收。
+
+[正文导入界面重设计](./tasks/import-ui-redesign/README.md) 记录导入窗口的信息架构、状态机、入口衔接、配套后端小改动与设计稿位置。
 
 按 [任务收尾规则](./tasks/README.md)维护目标、方案、决策、进度和验证；完成或放弃后评估事实变化、退役任务并更新索引。期限 90 天。
 

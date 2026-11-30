@@ -57,7 +57,6 @@ import {
   useProjectRefCards,
   useProjectRefWhiteboards,
 } from "@/features/projects/queries";
-import { getContentLength } from "@/utils";
 import { collectAncestorItemIds, isSameNumberSet } from "@/utils/projectTree";
 import { importLocalPdf } from "../shared/utils/bookImport";
 import useSettingStore from "@/stores/useSettingStore";
@@ -74,7 +73,7 @@ import { usePage } from "@/page/PageProvider";
 import { selectTreeCollapsed, useProjectTreeStore } from "@/features/projects/projectTreeStore";
 import { useProjectTreeExpandedStore } from "@/features/projects/projectTreeExpandedStore";
 import { toast, Tooltip, Menu } from "@tau/ui";
-import { importMarkdownFiles } from "@/services/content-transfer";
+import { useTransferStore } from "@/app/transferStore";
 
 const Project = () => {
   const uploadResource = useUploadResource();
@@ -588,28 +587,11 @@ const Project = () => {
       setAddingParentProjectItemId(parentProjectItemId);
       openSelectWhiteboardModal();
     } else if (key === "import-markdown") {
-      await importMarkdownFiles(
-        async ({ title, content, contracts }) => {
-          const [newProject, item] = await addProjectItemToTarget(
-            {
-              title,
-              content,
-              contracts,
-              children: [],
-              refType: "",
-              refId: 0,
-              projectItemType: EProjectItemType.Document,
-              count: getContentLength(content),
-              whiteboardContentId: 0,
-            },
-            parentProjectItemId
-          );
-          if (item) {
-            navigator.push("project-detail", { id: newProject.id, itemId: item.id });
-          }
-        },
-        { target: "project-item" }
-      );
+      useTransferStore.getState().openImportWizard({
+        target: "project",
+        projectId: project.id,
+        parentItemId: parentProjectItemId,
+      });
     }
   });
 

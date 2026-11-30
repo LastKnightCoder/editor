@@ -17,7 +17,8 @@
     "./src/history-archive/*.sql": "./src/history-archive/*.sql",
     "./src/*": "./src/*.ts",
     "./content-metrics": "./content-metrics.ts",
-    "./data-versions": "./data-versions.ts"
+    "./data-versions": "./data-versions.ts",
+    "./content-import": "./content-import.ts"
   },
   "dependencies": {
     "proper-lockfile": "^4.1.2",

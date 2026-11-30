@@ -331,6 +331,8 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
         }
         super::contract_storage::upgrade(&tx)?;
         crate::history_payload::upgrade(&tx)?;
+        tx.execute_batch("DROP VIEW IF EXISTS document_task_invalid_parts")
+            .map_err(|e| e.to_string())?;
         tx.execute_batch(MAIN_SCHEMA_SQL)
             .map_err(|e| format!("DB_SCHEMA_MIGRATION_FAILED: Failed to apply main schema: {e}"))?;
         super::query_database_migration::upgrade(&tx, now_millis())?;

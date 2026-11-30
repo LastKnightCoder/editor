@@ -26,7 +26,8 @@
     "pnpm-lock.yaml",
     "package-lock.json",
     "**/__fixtures__/*.md",
-    "packages/ai/src/skills/internal/*.generated.ts"
+    "packages/ai/src/skills/internal/*.generated.ts",
+    "apps/desktop/src/importers/__tests__/fixtures/upstream"
   ],
   "overrides": [
     {

@@ -41,6 +41,8 @@ import CatalogSearchTable from "./tables/catalog-search";
 import WhiteboardContentTable from "./tables/white-board-content";
 import DataTableTable from "./tables/data-table";
 import DatabaseItemTable from "./tables/database-item";
+import ContentImportTable from "./tables/content-import";
+import { closeImportTables } from "../services/import-table-stage";
 import DataTableQueryTable from "./tables/data-table-query";
 import VibeLearningProjectTable from "./tables/vibe-learning-project";
 import DataTableViewTable from "./tables/data-table-view";
@@ -376,6 +378,7 @@ class DatabaseModule implements Module {
       CatalogSearchTable,
       DataTableTable,
       DatabaseItemTable,
+      ContentImportTable,
       DataTableQueryTable,
       DataTableViewTable,
       TodoGroupTable,
@@ -711,6 +714,7 @@ class DatabaseModule implements Module {
       if (source === "sync_download_reconnect") await getPluginRegistry().invalidateChanges(name);
       const existingSync = this.databases.get(name);
       if (existingSync) {
+        closeImportTables(existingSync);
         existingSync.close();
         this.databases.delete(name);
         await mainContentIndexDBManager.closeDatabase(name);
@@ -758,6 +762,7 @@ class DatabaseModule implements Module {
       }
       withLocalHistoryStore(store => captureLibraryHistory(db, store, undefined, replace));
       if (!this.forceCheckpoint(name)) throw new Error("数据库仍在使用，不能安全关闭和同步");
+      closeImportTables(db);
       db.close();
       this.databases.delete(name);
       if (replace) this.connectionIds.delete(this.formatDatabaseName(name));
@@ -814,7 +819,10 @@ class DatabaseModule implements Module {
           );
           if (this.databases.has(name)) {
             const existing = this.databases.get(name);
-            if (existing) existing.close();
+            if (existing) {
+              closeImportTables(existing);
+              existing.close();
+            }
             this.databases.delete(name);
             await mainContentIndexDBManager.closeDatabase(name);
           }
@@ -1137,6 +1145,7 @@ class DatabaseModule implements Module {
     ipcMain.handle("close-all-database", async () =>
       withDurableDocuments({ reason: "database-change" }, async () => {
         for (const [name, database] of this.databases) {
+          closeImportTables(database);
           database.close();
           this.databases.delete(name);
           this.indexEnsurePromises.delete(name);

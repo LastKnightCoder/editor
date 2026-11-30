@@ -99,6 +99,7 @@ export default defineConfig(({ mode, command }) => {
               "src-electron/main/workers/pi-conversation-turn.worker.ts",
             "local-inference-worker": "src-electron/main/workers/local-inference.worker.ts",
             "perf-cpu-worker": "src-electron/main/workers/perf-cpu.worker.ts",
+            "content-import-worker": "src-electron/main/workers/content-import.worker.ts",
             "plugin-backend-worker": "src-electron/main/workers/plugin-backend.worker.ts",
           },
           onstart(args) {

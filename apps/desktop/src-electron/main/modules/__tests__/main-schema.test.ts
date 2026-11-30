@@ -483,3 +483,74 @@ it("升级替换既有捕获触发器，不把新建误报成修改", () => {
     db.prepare("SELECT action FROM data_change_log WHERE domain='calendar' AND entity_id='1'").get()
   ).toEqual({ action: "created" });
 });
+
+it("updates the task validation view in place while preserving documents and task identities", () => {
+  db.exec(currentSchema);
+  db.exec(
+    "DROP VIEW document_task_invalid_parts; CREATE VIEW document_task_invalid_parts AS SELECT id AS content_id,'' AS part_key,'outdated' AS reason FROM contents WHERE 0;"
+  );
+  const task = (id: string) => ({
+    type: "check-list-item",
+    taskId: id,
+    children: [{ text: "待办" }],
+  });
+  db.prepare(
+    "INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,10,20,?,1,1)"
+  ).run(JSON.stringify([task("a")]));
+  const before = db.prepare("SELECT * FROM contents").all();
+  ensureMainSchema(db);
+  expect(db.prepare("SELECT * FROM contents").all()).toEqual(before);
+  expect(
+    db.prepare("SELECT task_id FROM document_task_identities WHERE content_id=1").all()
+  ).toEqual([{ task_id: "a" }]);
+  db.prepare("UPDATE contents SET content=? WHERE id=1").run(
+    JSON.stringify([task("a"), task("a")])
+  );
+  expect(
+    db.prepare("SELECT reason FROM document_task_projection_errors WHERE content_id=1").all()
+  ).toEqual([{ reason: "invalid task projection" }]);
+  db.prepare("UPDATE contents SET content=? WHERE id=1").run(
+    JSON.stringify([task("a"), task("b")])
+  );
+  expect(
+    db.prepare("SELECT reason FROM document_task_projection_errors WHERE content_id=1").all()
+  ).toEqual([]);
+  expect(
+    db
+      .prepare("SELECT task_id FROM document_task_identities WHERE content_id=1 ORDER BY task_id")
+      .all()
+  ).toEqual([{ task_id: "a" }, { task_id: "b" }]);
+});
+
+it("opens a library predating import provenance without rewriting its bodies and retains provenance across reopen", () => {
+  const directory = mkdtempSync(join(tmpdir(), "tau-import-origin-upgrade-"));
+  directories.push(directory);
+  const file = join(directory, "main.sqlite");
+  db.close();
+  db = new Database(file);
+  db.exec(currentSchema.replace(/CREATE TABLE IF NOT EXISTS content_import_origins[\s\S]*?;/, ""));
+  db.exec(
+    "INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(17,10,20,'[]',0,1); INSERT INTO articles(id,title,content_id,create_time,update_time) VALUES(21,'原文',17,10,20)"
+  );
+  const original = db.prepare("SELECT * FROM contents WHERE id=17").get();
+  db.close();
+  db = new Database(file);
+  ensureMainSchema(db);
+  expect(db.prepare("SELECT * FROM contents WHERE id=17").get()).toEqual(original);
+  db.prepare("INSERT INTO content_import_origins VALUES(17,'tau:bear','source',-1000,2000,?)").run(
+    JSON.stringify({ labels: ["来源标签"] })
+  );
+  db.close();
+  db = new Database(file);
+  ensureMainSchema(db);
+  expect(
+    db
+      .prepare(
+        "SELECT importer_id,created_at,properties FROM content_import_origins WHERE content_id=17"
+      )
+      .get()
+  ).toEqual({ importer_id: "tau:bear", created_at: -1000, properties: '{"labels":["来源标签"]}' });
+  expect(db.prepare("SELECT * FROM contents WHERE id=17").get()).toEqual(original);
+  db.exec("DELETE FROM articles WHERE id=21; DELETE FROM contents WHERE id=17");
+  expect(db.prepare("SELECT content_id FROM content_import_origins").all()).toEqual([]);
+});

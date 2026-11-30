@@ -40,6 +40,41 @@ const entityValid = (node: Record<string, unknown>, contract: ContentContract) =
   return isContentEntityReference(ref) && ref.kind === entity.kind;
 };
 
+/** Snapshot before asynchronous work; inspect tree expansion before allocating the copy. */
+function snapshotDocument(content: unknown): unknown[] {
+  const roots: unknown[] = Array.isArray(content) ? content : [];
+  const stack = [{ nodes: roots, index: 0, depth: 0 }];
+  let count = 0;
+  while (stack.length) {
+    const frame = stack[stack.length - 1];
+    if (frame.index === frame.nodes.length) {
+      stack.pop();
+      continue;
+    }
+    if (++count > 250_000) throw new Error("正文节点数量超过限制");
+    const value = frame.nodes[frame.index++];
+    if (
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      "children" in value &&
+      Array.isArray(value.children) &&
+      value.children.length
+    ) {
+      if (frame.depth >= 64) throw new Error("正文层级超过限制");
+      stack.push({ nodes: value.children, index: 0, depth: frame.depth + 1 });
+    }
+  }
+  return structuredClone(roots);
+}
+
+function copyNodeProperties(input: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(input.children)) return structuredClone(input);
+  const { children: _children, ...properties } = input;
+  // Descendants are visited separately, so each payload is copied once per output node.
+  return structuredClone(properties);
+}
+
 /**
  * 静态声明的准备结果；文档始终按已有摘要匹配，不用当前插件重新解释旧数据。
  * 编辑器装配传完整 ElementSpec（按版本分发行为）；无界面转换只传持久化声明。
@@ -127,6 +162,7 @@ export class ElementContractCatalog<E extends ElementContractDefinition = Elemen
     supplied: ContentContractDictionary = {}
   ): Promise<{ content: Descendant[]; contracts: ContentContractDictionary; repaired: boolean }> {
     let repaired = !Array.isArray(content);
+    const snapshot = snapshotDocument(content);
     // 字典本身损坏时整体弃用，节点改按当前声明重新绑定
     const source = await validateContentContracts(supplied).catch(() => {
       repaired = true;
@@ -158,9 +194,17 @@ export class ElementContractCatalog<E extends ElementContractDefinition = Elemen
     ): Promise<Record<string, unknown>> => {
       if (depth > 64) throw new Error("正文层级超过限制");
       const node = (
-        input && typeof input === "object" && !Array.isArray(input) ? structuredClone(input) : {}
+        input && typeof input === "object" && !Array.isArray(input)
+          ? copyNodeProperties(input as Record<string, unknown>)
+          : {}
       ) as Record<string, unknown>;
-      if (typeof node.text === "string" && !Array.isArray(node.children)) return node;
+      const children =
+        input && typeof input === "object" && "children" in input && Array.isArray(input.children)
+          ? input.children
+          : [];
+      const hasChildren =
+        input && typeof input === "object" && "children" in input && Array.isArray(input.children);
+      if (typeof node.text === "string" && !hasChildren) return node;
       if (typeof node.type !== "string" || !node.type) {
         repaired = true;
         node.type = "paragraph";
@@ -179,18 +223,17 @@ export class ElementContractCatalog<E extends ElementContractDefinition = Elemen
           node[field] =
             node[field] === undefined || node[field] === null ? "" : String(node[field]);
         }
-      const children = Array.isArray(node.children) ? node.children : [];
       if (!children.length) repaired = true;
       const childInline = children.some(
         child => typeof (child as { text?: unknown })?.text === "string"
       );
-      node.children = children.length
-        ? await Promise.all(children.map(child => visit(child, childInline, depth + 1)))
-        : [{ type: "formatted", text: "" }];
+      const converted = [];
+      for (const child of children) converted.push(await visit(child, childInline, depth + 1));
+      node.children = converted.length ? converted : [{ type: "formatted", text: "" }];
       return node;
     };
     const roots: unknown[] = [];
-    for (const node of Array.isArray(content) ? content : []) {
+    for (const node of snapshot) {
       if (typeof (node as { text?: unknown })?.text === "string") {
         // 根上的裸文本包进段落，正文根只能是元素
         repaired = true;
@@ -211,6 +254,7 @@ export class ElementContractCatalog<E extends ElementContractDefinition = Elemen
   }
 
   async createDocument(content: readonly Descendant[], supplied: ContentContractDictionary = {}) {
+    const snapshot = snapshotDocument(content);
     const source = await validateContentContracts(supplied);
     const contracts: Record<string, ContentContractDictionary[string]> = {};
     const visit = (input: Record<string, unknown>, depth = 0): Record<string, unknown> => {
@@ -228,7 +272,7 @@ export class ElementContractCatalog<E extends ElementContractDefinition = Elemen
         throw new Error("新建正文缺少节点声明，须提供有效来源契约");
       contracts[id] = contract;
       const node: Record<string, unknown> = {
-        ...structuredClone(input),
+        ...copyNodeProperties(input),
         collabId: crypto.randomUUID(),
         [NODE_CONTRACT_PROPERTY]: id,
       };
@@ -241,7 +285,7 @@ export class ElementContractCatalog<E extends ElementContractDefinition = Elemen
       );
       return node;
     };
-    const value = content.map(node =>
+    const value = snapshot.map(node =>
       visit(node as unknown as Record<string, unknown>)
     ) as unknown as Descendant[];
     return { content: value, contracts: await validateContentContracts(contracts) };

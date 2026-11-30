@@ -178,6 +178,27 @@ try {
   await cp(archive, path.join(author, "dist/editor-example.zip"));
   report.editorArtifact.archive = path.join(author, "dist/editor-example.zip");
   report.checks.push("同一模板的编辑器入口直接注册贡献");
+  if (!published) {
+    const desktopVersion = JSON.parse(
+      await readFile(path.join(root, "apps/desktop/package.json"), "utf8")
+    ).version;
+    await writeFile(
+      manifestPath,
+      JSON.stringify(
+        { ...manifest, targets: { desktop: { minAppVersion: desktopVersion } } },
+        null,
+        2
+      )
+    );
+    await writeFile(sourcePath, "export { default } from '../examples/importer';\n");
+    await run("pnpm", ["build"], author);
+    const importerInspection = await run(process.execPath, ["inspect-build.mjs"], author);
+    report.importerArtifact = JSON.parse(importerInspection.trim().split("\n").at(-1));
+    report.importerArtifact.testedDesktopCandidate = desktopVersion;
+    await cp(archive, path.join(author, "dist/importer-example.zip"));
+    report.importerArtifact.archive = path.join(author, "dist/importer-example.zip");
+    report.checks.push("流式 JSONL 导入示例在仓库外完成类型检查与打包");
+  }
   await writeFile(manifestPath, manifestText);
   await writeFile(sourcePath, source);
   await run("pnpm", ["build"], author);

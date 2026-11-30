@@ -7,6 +7,9 @@ const t = pluginTranslator.t;
 
 /** 详情页的显示顺序与文案，按实际注册的稳定类型统计。 */
 export const CONTRIBUTION_LABELS: Record<PluginContributionKind, string> = {
+  get importer() {
+    return t("contribution.importer");
+  },
   get page() {
     return t("contribution.page");
   },

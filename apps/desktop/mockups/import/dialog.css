@@ -1,0 +1,290 @@
+/* ---------- 导入窗口 ---------- */
+.overlay {
+  position: absolute;
+  inset: 0;
+  background: var(--tau-overlay);
+  display: grid;
+  place-items: center;
+  z-index: 5;
+}
+.dlg {
+  width: 920px;
+  height: 640px;
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+  background: var(--tau-bg-surface);
+  border-radius: var(--r-lg);
+  box-shadow: var(--tau-shadow-float);
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+.dlg.compact {
+  width: 600px;
+  height: auto;
+}
+.dlg-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px 0 22px;
+}
+.dlg-head h3 {
+  font-size: 15px;
+  font-weight: 650;
+}
+.dlg-head .x {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--tau-ink-3);
+}
+.dlg-head .x:hover {
+  background: var(--tau-bg-hover);
+  color: var(--tau-ink-1);
+}
+.dlg-head .lockhint {
+  margin-left: auto;
+  color: var(--tau-ink-3);
+  font-size: 12px;
+}
+
+/* 路线句：从哪里来 → 到哪里去，导入前每段可点改 */
+.route {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding: 8px 22px 12px;
+  color: var(--tau-ink-2);
+}
+.route .seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: 7px;
+  color: var(--tau-ink-1);
+  font-weight: 600;
+  max-width: 320px;
+}
+.route .seg span.t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.route button.seg:hover {
+  background: var(--tau-bg-hover);
+}
+.route button.seg::after {
+  content: "▾";
+  font-size: 10px;
+  color: var(--tau-ink-3);
+  font-weight: 400;
+}
+.route .seg .k {
+  color: var(--tau-ink-3);
+  font-weight: 400;
+}
+.route .arrow {
+  color: var(--tau-ink-3);
+}
+.route .fmt {
+  color: var(--tau-ink-3);
+  font-weight: 400;
+}
+
+.dlg-body {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dlg-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px 14px 22px;
+}
+.dlg-foot .impact {
+  color: var(--tau-ink-3);
+  font-size: 12px;
+  margin-right: auto;
+}
+.dlg-foot .impact.danger {
+  color: var(--tau-danger);
+}
+
+/* ---------- 来源 ---------- */
+.src {
+  padding: 6px 22px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+}
+.drop {
+  border-radius: var(--r-md);
+  background: var(--plane);
+  padding: 22px 24px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  outline: 1.5px dashed var(--tau-line-1);
+  outline-offset: -1.5px;
+}
+.drop.hot {
+  outline-color: var(--tau-accent);
+  background: var(--tau-accent-soft);
+}
+.drop .big {
+  font-size: 15px;
+  font-weight: 600;
+}
+.drop .acts {
+  display: flex;
+  gap: 8px;
+}
+.sectitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tau-ink-2);
+  margin-bottom: 6px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.sectitle .muted {
+  font-weight: 400;
+  font-size: 12px;
+}
+.rows {
+  display: flex;
+  flex-direction: column;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  text-align: left;
+  width: 100%;
+}
+.row:hover {
+  background: var(--tau-bg-hover);
+}
+.row .ttl {
+  font-weight: 600;
+}
+.row .desc {
+  color: var(--tau-ink-3);
+  font-size: 12px;
+}
+.row .end {
+  margin-left: auto;
+  color: var(--tau-ink-3);
+}
+.logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 13px;
+  background: var(--tau-bg-surface-hover);
+  color: var(--tau-ink-2);
+  flex-shrink: 0;
+}
+.fmtlist {
+  columns: 3;
+  column-gap: 24px;
+  color: var(--tau-ink-2);
+  font-size: 12.5px;
+  padding: 4px 10px;
+}
+.fmtlist li {
+  list-style: none;
+  break-inside: avoid;
+  padding: 2px 0;
+}
+.fmtlist li .muted {
+  font-size: 11.5px;
+}
+
+/* ---------- 连接在线来源 ---------- */
+.conn {
+  padding: 4px 22px 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 28px;
+  overflow-y: auto;
+}
+.conn form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.conn .help {
+  background: var(--plane);
+  border-radius: var(--r-md);
+  padding: 14px 16px;
+  color: var(--tau-ink-2);
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.conn .help ol {
+  margin-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.conn .help code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  background: var(--tau-bg-surface);
+  padding: 0 4px;
+  border-radius: 4px;
+}
+.fielderr {
+  color: var(--tau-danger);
+  font-size: 12px;
+}
+.callout {
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 12.5px;
+}
+.callout.danger {
+  background: var(--tau-danger-soft);
+  color: var(--tau-ink-1);
+}
+.callout.warn {
+  background: var(--tau-warn-soft);
+  color: var(--tau-ink-1);
+}
+.callout.info {
+  background: var(--plane);
+  color: var(--tau-ink-1);
+}
+.callout b {
+  display: block;
+}
+.callout .ink2 {
+  font-size: 12.5px;
+}
+.callout .acts {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}

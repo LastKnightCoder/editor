@@ -41,6 +41,7 @@ import type { PluginTransactionRunner } from "./transaction";
 import type { PluginFlashcards } from "./flashcards";
 import type { PluginNotifications } from "./notifications";
 import type { PluginSpeech } from "./speech";
+import type { PluginImporters } from "./importers";
 
 import type { JsonValue } from "./json";
 export type { JsonValue } from "./json";
@@ -69,6 +70,8 @@ export interface PluginCommand {
 }
 
 export interface PluginContext {
+  /** Desktop source importers; absent on hosts without an import workflow. */
+  readonly importers?: PluginImporters;
   readonly environment: PluginEnvironment;
   readonly i18n: Translator;
   readonly environmentChanges: {

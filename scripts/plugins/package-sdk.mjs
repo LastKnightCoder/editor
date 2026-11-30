@@ -151,7 +151,13 @@ try {
         : (declarations.get(source) ??
           (source.endsWith(".d.ts") ? await readFile(source, "utf8") : undefined));
       if (!text) throw new Error(`缺少声明产物：${source}`);
-      const file = ts.createSourceFile(targetOf(source), text, ts.ScriptTarget.Latest, true);
+      const file = ts.createSourceFile(
+        targetOf(source),
+        text,
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TS
+      );
       const edits = [];
       const pending = [];
       function visit(node) {

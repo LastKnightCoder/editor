@@ -1,13 +1,12 @@
 /**
  * 来源方言：把 Obsidian / Notion / Logseq 的私有写法在解析前改写成标准 Markdown，
  * 扫描与执行（batch-import）不感知方言。
- * - 文档名解析：[[笔记]] / ![[附件]] 按名称（大小写不敏感，重名取同目录、再取最短路径）定位，
+ * - 文档名解析：[[笔记]] / ![[附件]] 按名称（大小写不敏感，重名仅取唯一同目录目标，否则报告歧义）定位，
  *   改写为相对路径的标准链接 / 图片，后续沿用相对 .md 链接回填与资源入库。
  * - 只改写代码块与行内代码之外的文本。
  */
 
 import { relativeBundlePath, encodeMarkdownPath } from "./bundle";
-import type { TransferSource } from "./source";
 
 export type DialectKey = "generic" | "obsidian" | "notion" | "logseq";
 
@@ -186,15 +185,17 @@ export const convertCallouts = (markdown: string) => {
 const normalizeName = (value: string) => value.trim().replace(/\\/g, "/").toLowerCase();
 
 /**
- * 名称 → 路径索引（Obsidian「最短路径」语义）：带目录的先按来源根、再按当前目录匹配，
- * 再按路径后缀；只有文件名的按文件名，重名优先同目录、再取路径最短。
+ * 名称 → 路径索引：带目录的先按来源根、再按当前目录匹配，
+ * 再按路径后缀；只有文件名的按文件名，重名只接受唯一同目录目标，否则保持未解析。
  */
 export const createNameResolver = (paths: string[], keyOf: (path: string) => string) => {
   const byKey = new Map<string, string[]>();
-  const byFull = new Map<string, string>();
+  const byFull = new Map<string, string[]>();
   for (const path of paths) {
     const full = normalizeName(keyOf(path));
-    byFull.set(full, path);
+    const fullMatches = byFull.get(full);
+    if (fullMatches) fullMatches.push(path);
+    else byFull.set(full, [path]);
     const base = full.split("/").pop() || full;
     const matches = byKey.get(base);
     if (matches) matches.push(path);
@@ -206,19 +207,20 @@ export const createNameResolver = (paths: string[], keyOf: (path: string) => str
     if (name.includes("/")) {
       const fromDir = dirOf(fromPath).join("/").toLowerCase();
       const relative = fromDir ? `${fromDir}/${name}` : name;
-      const hit =
-        byFull.get(name) ??
-        byFull.get(relative) ??
-        byKey
-          .get(name.split("/").pop() ?? "")
-          ?.find(path => normalizeName(keyOf(path)).endsWith(`/${name}`));
-      if (hit) return hit;
+      const exact = byFull.get(name) ?? byFull.get(relative);
+      if (exact) return exact.length === 1 ? exact[0] : null;
+      const suffix = byKey
+        .get(name.split("/").pop() ?? "")
+        ?.filter(path => normalizeName(keyOf(path)).endsWith(`/${name}`));
+      return suffix?.length === 1 ? suffix[0] : null;
     }
     const candidates = byKey.get(name.split("/").pop() || name);
     if (!candidates?.length) return null;
     if (candidates.length === 1) return candidates[0];
-    const sameDir = candidates.find(path => dirOf(path).join("/") === dirOf(fromPath).join("/"));
-    return sameDir ?? [...candidates].sort((a, b) => a.length - b.length)[0];
+    const sameDir = candidates.filter(
+      path => dirOf(path).join("/").toLowerCase() === dirOf(fromPath).join("/").toLowerCase()
+    );
+    return sameDir.length === 1 ? sameDir[0] : null;
   };
 };
 
@@ -235,7 +237,7 @@ const convertWikiLinks = (
   text: string,
   line: string,
   ctx: DialectContext,
-  out: Pick<DialectOutput, "unresolvedLinks">,
+  out: Pick<DialectOutput, "unresolvedLinks" | "notes">,
   options: WikiOptions
 ) =>
   text.replace(WIKI_RE, (whole, bang: string, inner: string) => {
@@ -244,7 +246,11 @@ const convertWikiLinks = (
     const target = rawTarget.trim();
     // [[#标题]] / [[^块]]：指向本文内部，降为文字
     const notePart = target.split(/#/)[0].trim();
-    if (!notePart) return alias || target.replace(/^#\^?/, "");
+    if (!notePart) {
+      out.notes.push(`本文锚点暂不能精确定位，已保留文字：${target}`);
+      return alias || target.replace(/^#\^?/, "");
+    }
+    if (target.includes("#")) out.notes.push(`锚点暂不能精确定位，已保留来源文档：${target}`);
 
     const ext = extOf(notePart);
     if (bang && ext && ext !== "md") {
@@ -275,7 +281,7 @@ const convertWikiLinks = (
       out.unresolvedLinks.push(notePart);
       return label;
     }
-    // ![[笔记]] 嵌入无法展开，降为链接
+    if (bang) out.notes.push(`笔记嵌入已保留为来源链接：${notePart}`);
     return `[${escapeLinkText(label)}](${linkTarget(ctx.path, note)})`;
   });
 
@@ -449,9 +455,9 @@ export const logseqDialect: SourceDialect = {
         .replace(/\[([^\]\n]+)\]\(\[\[([^\]\n]+)\]\]\)/g, "[[$2|$1]]")
         // #[[多词标签]] → #多词标签
         .replace(/#\[\[([^\]\n]+)\]\]/g, (_, tag: string) => `#${tag.replace(/\s+/g, "-")}`)
-        .replace(/\(\(([0-9a-f-]{36})\)\)/gi, () => {
+        .replace(/\(\(([0-9a-f-]{36})\)\)/gi, whole => {
           blockRefs += 1;
-          return "";
+          return whole;
         })
         .replace(/\^\^(?=\S)([^^\n]*?\S)\^\^/g, "==$1==");
       next = convertHighlights(convertWikiLinks(next, line.whole, ctx, output, { aliases: true }));
@@ -466,27 +472,10 @@ export const logseqDialect: SourceDialect = {
     });
     output.tags.push(...collectInlineTags(converted));
     output.tags = [...new Set(output.tags)];
-    if (blockRefs > 0) output.notes.push(`${blockRefs} 处块引用 ((…)) 无法保留，已移除`);
+    if (blockRefs > 0) output.notes.push(`${blockRefs} 处块引用未找到目标，已保留原记法`);
     output.markdown = converted;
     return output;
   },
-};
-
-export const DIALECTS: Record<DialectKey, SourceDialect> = {
-  generic: genericDialect,
-  obsidian: obsidianDialect,
-  notion: notionDialect,
-  logseq: logseqDialect,
-};
-
-/** 自动识别：Logseq 配置 > .obsidian 目录 > 过半文件名带 Notion id > 通用 */
-export const detectDialect = (source: TransferSource): DialectKey => {
-  if (source.files.includes("logseq/config.edn")) return "logseq";
-  if (source.markers.includes(".obsidian")) return "obsidian";
-  const markdown = source.files.filter(isMarkdown);
-  const withId = markdown.filter(path => NOTION_ID_RE.test(path.split("/").pop() || ""));
-  if (markdown.length > 0 && withId.length * 2 >= markdown.length) return "notion";
-  return "generic";
 };
 
 /** 名称解析器：文档按无扩展名路径，Logseq 另按页面名、title:: 与日志日期 */

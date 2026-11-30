@@ -34,7 +34,7 @@
   "command.capture-todo": "Add task",
   "command.capture-event": "Add event",
   "command.open-markdown": "Open Markdown file or folder",
-  "command.import-batch": "Import folder or ZIP file…",
+  "command.import-batch": "Import notes…",
   "command.export-markdown": "Export Markdown ZIP file…",
   "command.export-perf-snapshot": "Export performance snapshot",
   "command.capture-feedback": "Capture window and send feedback",

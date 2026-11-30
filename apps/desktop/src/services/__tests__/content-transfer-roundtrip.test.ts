@@ -78,6 +78,7 @@ const bridge = vi.hoisted(() => {
         ...CardTable.getListenEvents(),
         ...ArticleTable.getListenEvents(),
         ...ContentTable.getListenEvents(),
+        ...ContentImportTable.getListenEvents(),
       };
       const handler = handlers[channel];
       if (!handler) throw new Error(`未桥接的命令：${channel}`);
@@ -126,7 +127,9 @@ import { useImportHistoryStore } from "@/stores/useImportHistoryStore";
 import CardTable from "../../../src-electron/main/modules/tables/card";
 import ArticleTable from "../../../src-electron/main/modules/tables/article";
 import ContentTable from "../../../src-electron/main/modules/tables/content";
+import ContentImportTable from "../../../src-electron/main/modules/tables/content-import";
 import { executeDatabaseCommand } from "../../../src-electron/main/modules/database-command";
+import { importHistory } from "../../../src-electron/main/services/import-history";
 const bridgeSender = new EventEmitter();
 const text = (value: string) => ({ type: "formatted", text: value });
 const paragraph = (...children: unknown[]) => ({ type: "paragraph", children });
@@ -167,6 +170,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   useImportHistoryStore.setState({ records: [] });
+  importHistory().close();
   for (const db of bridge.databases.values()) db.close();
   bridge.databases.clear();
   vi.unstubAllGlobals();
@@ -276,9 +280,14 @@ it("正式 Markdown 导出和批量导入在独立库保留正文、契约和资
   expect(destinationDb.prepare("SELECT document_id FROM content_documents").get()).not.toEqual(
     sourceDocument
   );
+  await plan.source.close();
 
+  const retryPlan = await scanImport(bridge.archive);
   bridge.denyResourceWrite = true;
-  const failedAsset = await executeImport(plan, options);
+  const failedAsset = await executeImport(retryPlan, {
+    ...options,
+    selected: new Set(retryPlan.docs.map(doc => doc.key)),
+  });
   expect(failedAsset.result).toMatchObject({
     docCount: 1,
     assetCount: 0,
@@ -293,7 +302,7 @@ it("正式 Markdown 导出和批量导入在独立库保留正文、契约和资
     url: asset.location.path,
   });
   expect(await readFile(destinationImage)).toEqual(image);
-  await plan.source.close();
+  await retryPlan.source.close();
   selectLibrary("source.db");
   expect(await getContentById(card.contentId)).toEqual(original);
   expect(await readFile(sourceImage)).toEqual(image);

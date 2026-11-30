@@ -5,6 +5,7 @@ import {
   snapshotContributionText,
 } from "./contribution-i18n";
 import type { PluginHomePanelInput } from "./home";
+import type { ImporterDefinition } from "@tau/content-import";
 import type { PluginWindowDefinition } from "./windows";
 import {
   createI18nRuntime,
@@ -1269,7 +1270,8 @@ export type PluginContributionKind =
   | "action"
   | "entity-panel"
   | "agent-extension-provider"
-  | "notebook-output";
+  | "notebook-output"
+  | "importer";
 
 export interface PluginInfo {
   backend?: import("./package").PluginBackendManifest;
@@ -1518,6 +1520,9 @@ export class PluginHost {
           provider: PluginTextDecorationProvider,
           owner: { readonly name: string }
         ): PluginTextDecorationHandle;
+      };
+      importers?: {
+        register(context: PluginContext, definition: ImporterDefinition): Disposable;
       };
       views?: ViewsAdapter;
       notebooks?: NotebooksAdapter;
@@ -2089,6 +2094,15 @@ export class PluginHost {
     context.views = this.buildViewsContext(deps);
     context.notebooks = this.buildNotebooksContext(deps);
     context.actions = this.buildActionsContext(deps);
+    const importers = this.options.importers;
+    if (importers) {
+      context.importers = Object.freeze({
+        register: (definition: ImporterDefinition) => {
+          this.assertActive(entry, activation);
+          return registerAs("importer", importers.register(context, definition));
+        },
+      });
+    }
     const decorations = this.options.textDecorations;
     if (decorations) {
       context.textDecorations = Object.freeze({

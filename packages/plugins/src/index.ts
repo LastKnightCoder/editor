@@ -8,6 +8,7 @@ export {
 } from "@tau/i18n";
 export { useI18n } from "@tau/i18n/react";
 import type { PluginDefinition } from "./contract";
+export * from "./importers";
 export { usePluginEnvironment } from "./environment";
 export type { PluginEnvironment } from "./environment";
 export type { PluginNavigation, PluginNavigationEntry } from "./navigation";
