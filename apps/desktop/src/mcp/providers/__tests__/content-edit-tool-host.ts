@@ -10,7 +10,10 @@ import { NodeTree, validateNodeDocument, type ContentNode } from "@tau/collabora
 import { prepareContentContracts } from "@/services/editorKit";
 import { setChatDatabase } from "@/services/chatDatabase";
 import { contentEditToolsProvider } from "../content-edit-tools";
-import { unregisterContentSession } from "../../../../src-electron/main/modules/collaboration/content-sessions";
+import {
+  contentSession,
+  unregisterContentSession,
+} from "../../../../src-electron/main/modules/collaboration/content-sessions";
 import { setup } from "../../../../src-electron/main/modules/collaboration/__tests__/manager-node-document.helpers";
 import { ContentDocumentTable } from "../../../../src-electron/main/modules/tables/content-document";
 import { registerAgentEditExecution } from "../../../../src-electron/main/modules/agent-run-events";
@@ -133,15 +136,23 @@ export async function openContentToolHost(
       ],
     };
   };
-  const session = () => must(fixture.localSessions.get(fixture.localId), "正文会话");
-  const flush = () => fixture.local.project(session());
+  const session = () => must(contentSession(fixture.db, 7), "正文会话");
+  const runtime = (active = session()) =>
+    active.info.mode === "local" ? fixture.local : fixture.runtime.content;
+  const flush = () => {
+    const active = session();
+    return runtime(active).project(active);
+  };
   const reopen = async () => {
     await flush();
     const old = session();
     unregisterContentSession(old);
+    old.provider?.destroy();
     old.awareness.destroy();
     old.doc.destroy();
-    fixture.localSessions.delete(fixture.localId);
+    const sessions =
+      old.info.mode === "local" ? fixture.localSessions : fixture.runtime.content.sessions;
+    sessions.delete(old.info.id);
     await fixture.local.open(fixture.event, { contentId: 7 });
     await validateNodeDocument(session().doc);
   };
@@ -160,7 +171,7 @@ export async function openContentToolHost(
     const tree = new NodeTree(peer);
     try {
       tree.insertText(blockId, 0, text, {}, tree.spans(blockId)[0]?.attributes);
-      await fixture.local.acceptUpdates(
+      await runtime().acceptUpdates(
         session(),
         Y.encodeStateAsUpdate(peer, vector),
         () => undefined
@@ -198,7 +209,7 @@ export async function openContentToolHost(
       return {
         content: tree.read(),
         update,
-        commit: () => fixture.local.acceptUpdates(session(), update, () => undefined),
+        commit: () => runtime().acceptUpdates(session(), update, () => undefined),
       };
     } finally {
       editor.disposeNodeTree();
