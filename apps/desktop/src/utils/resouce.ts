@@ -12,6 +12,7 @@ import {
   generateCacheKey,
 } from "@/commands";
 import { normalizeLocalResourcePath } from "@tau/shared/resource-path";
+import { isLocalMediaPath, resolveLocalMediaPath } from "./localMediaPath";
 
 // 将远程资源下载到本地
 // 先查看是否已经下载过，如果没有则下载
@@ -77,6 +78,8 @@ export const getCachedRemoteResource = async (url: string): Promise<string | nul
 };
 
 export const remoteResourceToLocal = async (url: string, fileName?: string) => {
+  if (isLocalMediaPath(url.trim())) return resolveLocalMediaPath(url);
+
   if (!fileName) {
     fileName = await getFileBaseName(url);
     // 微信公众号图片，需要特殊处理

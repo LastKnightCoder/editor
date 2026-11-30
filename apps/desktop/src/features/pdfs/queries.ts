@@ -29,10 +29,11 @@ import {
   updatePdf,
   writeBinaryFile,
 } from "@/commands";
-import useUploadResource from "@/hooks/useUploadResource";
+import { hasRemoteUploadTarget, uploadRemoteResource } from "@/services/resource-upload";
 import useGlobalStateStore from "@/stores/useGlobalStateStore";
 import useSettingStore from "@/stores/useSettingStore";
-import { remoteResourceToLocal } from "@/utils";
+import { remoteResourceToLocal } from "@/utils/resouce";
+import { resolveLocalMediaPath } from "@/utils/localMediaPath";
 import type { Pdf, PdfLibraryItem } from "@/types";
 import { toEntry, type PdfEntry } from "./model";
 import { saveThumbnailFromBytes } from "./thumbnails";
@@ -129,24 +130,25 @@ async function storeLocalCopy(bytes: Uint8Array, fileName: string): Promise<stri
 
 /** 文件实际所在的本地路径：远程文件会下载到缓存 */
 export async function resolvePdfPath(pdf: Pdf): Promise<string> {
-  if (pdf.isLocal) return pdf.filePath;
+  if (pdf.isLocal) return resolveLocalMediaPath(pdf.filePath);
   if (!pdf.remoteUrl) throw new Error("无法定位 PDF 文件");
   return remoteResourceToLocal(pdf.remoteUrl);
 }
 
 export function usePdfActions() {
   const client = useQueryClient();
-  const uploadResource = useUploadResource();
   const mainDbName = useSettingStore(s => s.setting.database.active);
   const invalidate = () => client.invalidateQueries({ queryKey: ["pdfs"] });
 
   const importOne = async (file: File, upload: boolean) => {
     const bytes = new Uint8Array(await file.arrayBuffer());
     let remoteUrl = "";
-    if (upload) {
+    if (upload && hasRemoteUploadTarget(useSettingStore.getState().setting.imageBed)) {
       try {
-        remoteUrl =
-          (await uploadResource(new File([bytes], file.name, { type: "application/pdf" }))) ?? "";
+        remoteUrl = await uploadRemoteResource(
+          { name: file.name, mimeType: "application/pdf", content: bytes },
+          new AbortController().signal
+        );
       } catch (error) {
         console.error("[pdfs] 上传失败", error);
       }
@@ -217,9 +219,10 @@ export function usePdfActions() {
     async uploadToCloud(entry: PdfEntry) {
       const id = toast.loading(pdfText("feedback.uploading", { title: pdfValue(entry.title) }));
       try {
-        const bytes = await readBinaryFile(entry.raw.filePath);
-        const url = await uploadResource(
-          new File([new Uint8Array(bytes)], entry.raw.fileName, { type: "application/pdf" })
+        const bytes = await readBinaryFile(await resolvePdfPath(entry.raw));
+        const url = await uploadRemoteResource(
+          { name: entry.raw.fileName, mimeType: "application/pdf", content: new Uint8Array(bytes) },
+          new AbortController().signal
         );
         if (!url) throw new Error("上传未返回地址");
         await updatePdf({ ...entry.raw, isLocal: false, remoteUrl: url, filePath: "" });
