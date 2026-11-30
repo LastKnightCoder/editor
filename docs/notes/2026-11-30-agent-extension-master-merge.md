@@ -1,5 +1,7 @@
 # Agent 扩展修复与 master 合并验收
 
+验收日志、JSON 报告等 `output/` 路径是原验收 worktree 中的本地产物，不随 Git 分发；下文保留仓库根目录相对路径与 runId，供回到原工作区复核。
+
 结论：交互问题已修复，本地 master `3e3532490bcb0f4860963e80c530326231ccbb3c` 的冲突已解决。合并后，正常生产桌面、独立插件作者链路、原生容器及安装压力检查通过；此前下载的 12 个公开 Pi 包在下列固定版本和已测功能中没有发现合并引入的回退。结论不等于整个 Pi 生态、所有模型或长期运行均无问题。
 
 ## 代码与合并边界
@@ -23,22 +25,22 @@
 
 ## 正常生产桌面与作者运行
 
-| 验证                           | 结果与证据                                                                                                                                                                                                                                                    |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 正常生产 main/preload/renderer | [桌面报告](/apps/desktop/output/agent-runtime-desktop/bba98931-911a-4f48-b94a-f4ef6c3b3533/report.json)，8 项通过，`fullApplicationIntegration=true`，没有模块就绪夹具，实际 Deepseek Flash                                                                   |
-| 桌面插件页面                   | 实际从页面安装 `pi-web-access@0.48.0`，真实聊天调用 `fetch_content` 并持久化工具结果和模型回答                                                                                                                                                                |
-| 原生终端                       | 启动提问自动展开、真实键盘选择、结束后收起；之后手动接入终端能重绘扩展原始页脚                                                                                                                                                                                |
-| 浏览器伴读                     | 真实 WebSocket 配对、原始页面工具调用、桌面 SQL 工具、用量和记录持久化均通过                                                                                                                                                                                  |
-| 重载与退出                     | 连续三次正常 renderer reload 的窗口监听器数量一致；验证进程正常退出，含模型配置的隔离目录已删除                                                                                                                                                               |
-| 应用宿主链路                   | [报告](/apps/desktop/output/agent-runtime-application/report.json)，runId `7dc05b69-12e9-41e1-b3d2-97f042e987d3`，26 项通过；真实 IPC、数据库、审批、取消、子 Agent、更新卸载后的版本固定                                                                     |
-| 独立插件作者                   | SDK tarball 在干净作者工程中安装、类型与 ZIP 构建通过；[运行报告](/apps/desktop/output/agent-runtime-author/report.json)，runId `87428a03-10cd-4e67-b9b9-7a1829b5e26c`，10 项通过，包含原生模块、中文资源、真实 Markdown/编译/媒体/视频服务、发布与所有权隔离 |
-| 后台子 Agent                   | [报告](/apps/desktop/output/agent-runtime-background-electron/report.json)，runId `d7351914-2ac9-4d96-be08-b33c7f2e07b7`，7 项通过；原版 pi-subagents 实际启动后台 runner、调用子模型并退出                                                                   |
+| 验证                           | 结果与证据                                                                                                                                                                                                                                                     |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 正常生产 main/preload/renderer | 桌面报告（`apps/desktop/output/agent-runtime-desktop/bba98931-911a-4f48-b94a-f4ef6c3b3533/report.json`），8 项通过，`fullApplicationIntegration=true`，没有模块就绪夹具，实际 Deepseek Flash                                                                   |
+| 桌面插件页面                   | 实际从页面安装 `pi-web-access@0.48.0`，真实聊天调用 `fetch_content` 并持久化工具结果和模型回答                                                                                                                                                                 |
+| 原生终端                       | 启动提问自动展开、真实键盘选择、结束后收起；之后手动接入终端能重绘扩展原始页脚                                                                                                                                                                                 |
+| 浏览器伴读                     | 真实 WebSocket 配对、原始页面工具调用、桌面 SQL 工具、用量和记录持久化均通过                                                                                                                                                                                   |
+| 重载与退出                     | 连续三次正常 renderer reload 的窗口监听器数量一致；验证进程正常退出，含模型配置的隔离目录已删除                                                                                                                                                                |
+| 应用宿主链路                   | 报告（`apps/desktop/output/agent-runtime-application/report.json`），runId `7dc05b69-12e9-41e1-b3d2-97f042e987d3`，26 项通过；真实 IPC、数据库、审批、取消、子 Agent、更新卸载后的版本固定                                                                     |
+| 独立插件作者                   | SDK tarball 在干净作者工程中安装、类型与 ZIP 构建通过；运行报告（`apps/desktop/output/agent-runtime-author/report.json`），runId `87428a03-10cd-4e67-b9b9-7a1829b5e26c`，10 项通过，包含原生模块、中文资源、真实 Markdown/编译/媒体/视频服务、发布与所有权隔离 |
+| 后台子 Agent                   | 报告（`apps/desktop/output/agent-runtime-background-electron/report.json`），runId `d7351914-2ac9-4d96-be08-b33c7f2e07b7`，7 项通过；原版 pi-subagents 实际启动后台 runner、调用子模型并退出                                                                   |
 
 除正常桌面外，表中宿主和作者检查使用独立验收窗口或模块就绪夹具，不冒充完整生产壳层。作者视频验收使用明确指定的本机已有 yt-dlp，可执行文件 SHA-256 为 `3db811b366b2da47337d2fcfdfe5bbd9a258dad3f350c54974f005df115a1545`；没有声称此次从 GitHub 下载成功。
 
 ## 已下载公开扩展的合并后回归
 
-前 9 个包由重新构建的真实适配器 ZIP 和插件后台重新安装，再进入真实 Electron 原生容器执行。完整轮 [报告](/apps/desktop/output/pi-ecosystem-expanded/095d51cb-f460-4858-8a4b-060f3d58cdd8/report.json) 的 12 个场景全部通过，使用用户配置的 Deepseek Flash，记录 105 次模型响应和 64 次工具调用；没有用“安装成功”代替功能调用。
+前 9 个包由重新构建的真实适配器 ZIP 和插件后台重新安装，再进入真实 Electron 原生容器执行。完整轮 报告（`apps/desktop/output/pi-ecosystem-expanded/095d51cb-f460-4858-8a4b-060f3d58cdd8/report.json`） 的 12 个场景全部通过，使用用户配置的 Deepseek Flash，记录 105 次模型响应和 64 次工具调用；没有用“安装成功”代替功能调用。
 
 | 公开包                               | 版本    | 本轮实际功能                                                                                      |
 | ------------------------------------ | ------- | ------------------------------------------------------------------------------------------------- |
@@ -55,23 +57,23 @@
 | `pi-web-access`                      | 0.48.0  | Electron 与 Node 原生运行真实抓取；正常桌面也实际安装和调用                                       |
 | `pi-subagents`                       | 0.90.0  | Electron 与 Node 中真实委派、独立记录和输出；后台 runner 调用及退出                               |
 
-billion-context 的[完整轮](/apps/desktop/output/pi-billion-context/8af5fc2b-7d07-4589-8e5b-e04f73345793/report.json)先有 4 项通过，另 1 项因模型选择了缩小范围的 status 输出，未包含脚本需要的存储标识而失败。保持存储断言，明确要求无参数 status 后，[仅复验该场景](/apps/desktop/output/pi-billion-context/b8ff575c-832b-44f2-b227-18bd0c236e26/report.json)通过；没有覆盖原始失败报告，也不把最初一轮写成全绿。
+billion-context 的完整轮（`apps/desktop/output/pi-billion-context/8af5fc2b-7d07-4589-8e5b-e04f73345793/report.json`）先有 4 项通过，另 1 项因模型选择了缩小范围的 status 输出，未包含脚本需要的存储标识而失败。保持存储断言，明确要求无参数 status 后，仅复验该场景（`apps/desktop/output/pi-billion-context/b8ff575c-832b-44f2-b227-18bd0c236e26/report.json`）通过；没有覆盖原始失败报告，也不把最初一轮写成全绿。
 
 多扩展组合覆盖四个真实容器并行运行、待办与记忆隔离及重开恢复。MCP 服务为本地真实协议夹具，生态扩展是公开原包；没有验证外部托管 MCP 服务。其余 9 个包的批量验收不经过生产页面，不将其等同于逐包 UI 验收。
 
 ## 压力与直接回归
 
-| 检查                        | 结果                                                                                                                                                                                         |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Electron 原生压力与崩溃恢复 | [报告](/apps/desktop/output/agent-runtime-electron-crash/report.json)，`4da862e5-8878-4e13-8cea-acd79be1245f`，51 项通过                                                                     |
-| Node 原生压力与崩溃恢复     | [报告](/apps/desktop/output/agent-runtime-node-crash/report.json)，`7b1a7a3e-54fb-4d6e-b9a7-0a1e8ef7bc64`，51 项通过                                                                         |
-| 每种原生模式的规模          | 4 个容器、576 条排队输入、724 次受控本地 SSE 模型请求；输入恰好一次、深层大载荷、嵌套工具、取消、fork/new/reload、实际崩溃和原记录恢复                                                       |
-| 安装/更新/取消压力          | [报告](/apps/desktop/output/pi-extension/report.json)，`97d3594a-d9c3-463d-99e4-9ade5275120c`，12 项通过；12 个排队安装，6 完成/6 取消，256 条旧原生命令保持资源版本，取消等待 OS 进程树退出 |
-| SQLite 连接升级压力         | [日志](/output/agent-master-merge/database-stress.log)，2 文件 10 项通过；100 次重连、16 读者、6400 次读取、100 次写入、200 次旧连接拒绝、2 窗口                                             |
-| 桌面直接回归                | [日志](/output/agent-master-merge/desktop-regressions.log)，25 文件 209 项通过；另 6 个桥接/权限/后台文件 50 项通过，plugin-local 冷启动准备修正后 8 项通过                                  |
-| 启动交互最终回归            | [日志](/output/agent-master-merge/startup-ui-routing-final.log)，3 文件 44 项通过，含聊天发送/停止/队列、终端所有权、启动失败路由清理；未伪造原生上下文                                      |
-| SDK 与适配器                | SDK 5 文件 52 项、适配器 2 项通过；SDK tarball、适配 ZIP、模板和生产 Vite 构建通过                                                                                                           |
-| 静态与结构检查              | 最终桌面/SDK 类型、lint、schema 构建与对账、启动/插件边界通过；`test:quality` 103 项通过；提交钩子继续执行文档、页面标签、数据库和白板边界检查                                               |
+| 检查                        | 结果                                                                                                                                                                                          |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Electron 原生压力与崩溃恢复 | 报告（`apps/desktop/output/agent-runtime-electron-crash/report.json`），`4da862e5-8878-4e13-8cea-acd79be1245f`，51 项通过                                                                     |
+| Node 原生压力与崩溃恢复     | 报告（`apps/desktop/output/agent-runtime-node-crash/report.json`），`7b1a7a3e-54fb-4d6e-b9a7-0a1e8ef7bc64`，51 项通过                                                                         |
+| 每种原生模式的规模          | 4 个容器、576 条排队输入、724 次受控本地 SSE 模型请求；输入恰好一次、深层大载荷、嵌套工具、取消、fork/new/reload、实际崩溃和原记录恢复                                                        |
+| 安装/更新/取消压力          | 报告（`apps/desktop/output/pi-extension/report.json`），`97d3594a-d9c3-463d-99e4-9ade5275120c`，12 项通过；12 个排队安装，6 完成/6 取消，256 条旧原生命令保持资源版本，取消等待 OS 进程树退出 |
+| SQLite 连接升级压力         | 日志（`output/agent-master-merge/database-stress.log`），2 文件 10 项通过；100 次重连、16 读者、6400 次读取、100 次写入、200 次旧连接拒绝、2 窗口                                             |
+| 桌面直接回归                | 日志（`output/agent-master-merge/desktop-regressions.log`），25 文件 209 项通过；另 6 个桥接/权限/后台文件 50 项通过，plugin-local 冷启动准备修正后 8 项通过                                  |
+| 启动交互最终回归            | 日志（`output/agent-master-merge/startup-ui-routing-final.log`），3 文件 44 项通过，含聊天发送/停止/队列、终端所有权、启动失败路由清理；未伪造原生上下文                                      |
+| SDK 与适配器                | SDK 5 文件 52 项、适配器 2 项通过；SDK tarball、适配 ZIP、模板和生产 Vite 构建通过                                                                                                            |
+| 静态与结构检查              | 最终桌面/SDK 类型、lint、schema 构建与对账、启动/插件边界通过；`test:quality` 103 项通过；提交钩子继续执行文档、页面标签、数据库和白板边界检查                                                |
 
 受控本地模型请求用于确定性并发与崩溃测试，与 Deepseek Flash 的外部调用分开统计。这是有限规模的行为压力验证，没有以单次耗时推导生产吞吐上限或证明长期无内存泄漏。
 
