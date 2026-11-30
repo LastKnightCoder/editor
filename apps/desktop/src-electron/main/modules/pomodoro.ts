@@ -34,7 +34,7 @@ export type BackgroundSoundType =
   | "autumn"
   | "tide"
   | "summer"
-  | "wind-chime"
+  | "cafe"
   | "bonfire"
   | "rain";
 

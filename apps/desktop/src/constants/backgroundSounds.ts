@@ -1,13 +1,13 @@
 import type { BackgroundSoundType } from "@/types/pomodoro";
 
-import brookAudio from "@/assets/audio/brook.mp3";
-import birdsAudio from "@/assets/audio/birds.mp3";
-import autumnAudio from "@/assets/audio/autumn.mp3";
-import tideAudio from "@/assets/audio/tide.mp3";
-import summerAudio from "@/assets/audio/summer.mp3";
-import windChimeAudio from "@/assets/audio/wind-chime.mp3";
-import bonfireAudio from "@/assets/audio/bonfire.mp3";
-import rainAudio from "@/assets/audio/rain.mp3";
+import brookAudio from "@/assets/audio/brook.ogg";
+import birdsAudio from "@/assets/audio/birds.ogg";
+import autumnAudio from "@/assets/audio/autumn.ogg";
+import tideAudio from "@/assets/audio/tide.ogg";
+import summerAudio from "@/assets/audio/summer.ogg";
+import cafeAudio from "@/assets/audio/cafe.ogg";
+import bonfireAudio from "@/assets/audio/bonfire.ogg";
+import rainAudio from "@/assets/audio/rain.ogg";
 
 const BACKGROUND_SOUND_NAMES: Record<Exclude<BackgroundSoundType, null>, string> = {
   brook: "小溪",
@@ -15,7 +15,7 @@ const BACKGROUND_SOUND_NAMES: Record<Exclude<BackgroundSoundType, null>, string>
   autumn: "秋风",
   tide: "潮汐",
   summer: "夏夜",
-  "wind-chime": "风铃",
+  cafe: "咖啡馆",
   bonfire: "篝火",
   rain: "大雨",
 };
@@ -26,7 +26,7 @@ export const BACKGROUND_SOUND_FILES: Record<Exclude<BackgroundSoundType, null>, 
   autumn: autumnAudio,
   tide: tideAudio,
   summer: summerAudio,
-  "wind-chime": windChimeAudio,
+  cafe: cafeAudio,
   bonfire: bonfireAudio,
   rain: rainAudio,
 };
@@ -41,7 +41,7 @@ export const BACKGROUND_SOUND_OPTIONS: Array<{
   { value: "autumn", label: BACKGROUND_SOUND_NAMES.autumn },
   { value: "tide", label: BACKGROUND_SOUND_NAMES.tide },
   { value: "summer", label: BACKGROUND_SOUND_NAMES.summer },
-  { value: "wind-chime", label: BACKGROUND_SOUND_NAMES["wind-chime"] },
+  { value: "cafe", label: BACKGROUND_SOUND_NAMES.cafe },
   { value: "bonfire", label: BACKGROUND_SOUND_NAMES.bonfire },
   { value: "rain", label: BACKGROUND_SOUND_NAMES.rain },
 ];
