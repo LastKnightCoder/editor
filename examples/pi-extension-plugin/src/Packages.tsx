@@ -157,7 +157,11 @@ export function Packages({
 
   const install = async (spec: PiPackageSpec, replace?: string) => {
     setError("");
-    const request = { operationId: crypto.randomUUID(), spec, ...(replace ? { replace } : {}) };
+    const request = {
+      operationId: crypto.randomUUID(),
+      spec,
+      ...(replace ? { replace } : {}),
+    };
     try {
       await manager.start(agentJson(request));
       return true;
@@ -202,7 +206,9 @@ export function Packages({
     void edit({ installationId: item.package.installationId, enabled }).then(
       () =>
         toast.success(
-          t(enabled ? "toast.enabled" : "toast.disabled", { name: item.package.summary.name })
+          t(enabled ? "toast.enabled" : "toast.disabled", {
+            name: item.package.summary.name,
+          })
         ),
       () => undefined
     );
@@ -219,148 +225,162 @@ export function Packages({
   };
 
   return (
-    <section className="pi-packages" aria-label={t("title")}>
-      <header className="pi-head">
-        <h1>{t("title")}</h1>
-        <p>{t("description")}</p>
-      </header>
-      {blocked && (
-        <div className="pi-banner" role="status">
-          <ShieldAlert {...ICON} />
-          <div>
-            <b>{t("blocked.title")}</b>
-            <p>{t("blocked.body")}</p>
-          </div>
-        </div>
-      )}
-      <form
-        className="pi-add"
-        onSubmit={event => {
-          event.preventDefault();
-          void submit();
-        }}
-      >
-        <label htmlFor="pi-package-source" className="pi-sr">
-          {t("source")}
-        </label>
-        <div className="pi-add-row">
-          <Input
-            id="pi-package-source"
-            lead={Link}
-            value={source}
-            autoFocus={focusSource}
-            spellCheck={false}
-            aria-invalid={error ? true : undefined}
-            onChange={event => {
-              setSource(event.target.value);
-              if (error) setError("");
+    <div className="pi-page">
+      <div className="pi-card">
+        <section className="pi-packages" aria-label={t("title")}>
+          <header className="pi-head">
+            <h1>{t("title")}</h1>
+            <p>{t("description")}</p>
+          </header>
+          {blocked && (
+            <div className="pi-banner" role="status">
+              <ShieldAlert {...ICON} />
+              <div>
+                <b>{t("blocked.title")}</b>
+                <p>{t("blocked.body")}</p>
+              </div>
+            </div>
+          )}
+          <form
+            className="pi-add"
+            onSubmit={event => {
+              event.preventDefault();
+              void submit();
             }}
-            placeholder={t("sourcePlaceholder")}
-            wrapperClassName="pi-grow"
-            className="pi-mono"
-          />
-          <IconButton
-            aria-label={t("pickFolder")}
-            title={t("pickFolder")}
-            disabled={blocked || submitting}
-            onClick={() => void pickFolder()}
           >
-            <FolderOpen {...ICON} />
-          </IconButton>
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={blocked || submitting || !source.trim()}
-          >
-            <Download {...ICON} />
-            {t("install")}
-          </Button>
-        </div>
-        {error ? (
-          <p className="pi-add-error" role="alert">
-            <CircleAlert size={13} strokeWidth={1.75} />
-            {error}
-          </p>
-        ) : (
-          <div className="pi-add-hint">
-            {["npm:pi-web-access", "git:github.com/user/repo@v1.0.0", "D:\\pi\\my-extension"].map(
-              example => (
-                <button key={example} type="button" onClick={() => setSource(example)}>
-                  {example}
-                </button>
-              )
+            <label htmlFor="pi-package-source" className="pi-sr">
+              {t("source")}
+            </label>
+            <div className="pi-add-row">
+              <Input
+                id="pi-package-source"
+                lead={Link}
+                value={source}
+                autoFocus={focusSource}
+                spellCheck={false}
+                aria-invalid={error ? true : undefined}
+                onChange={event => {
+                  setSource(event.target.value);
+                  if (error) setError("");
+                }}
+                placeholder={t("sourcePlaceholder")}
+                wrapperClassName="pi-grow"
+                className="pi-mono"
+              />
+              <IconButton
+                aria-label={t("pickFolder")}
+                title={t("pickFolder")}
+                disabled={blocked || submitting}
+                onClick={() => void pickFolder()}
+              >
+                <FolderOpen {...ICON} />
+              </IconButton>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={blocked || submitting || !source.trim()}
+              >
+                <Download {...ICON} />
+                {t("install")}
+              </Button>
+            </div>
+            {error ? (
+              <p className="pi-add-error" role="alert">
+                <CircleAlert size={13} strokeWidth={1.75} />
+                {error}
+              </p>
+            ) : (
+              <div className="pi-add-hint">
+                {[
+                  "npm:pi-web-access",
+                  "git:github.com/user/repo@v1.0.0",
+                  "D:\\pi\\my-extension",
+                ].map(example => (
+                  <button key={example} type="button" onClick={() => setSource(example)}>
+                    {example}
+                  </button>
+                ))}
+              </div>
             )}
-          </div>
-        )}
-      </form>
-      {snapshot.views.length > 0 && (
-        <Section title={t("section.jobs")}>
-          {snapshot.views.map(view => (
-            <JobRow
-              key={view.job.operationId}
-              view={view}
-              now={now}
-              t={t}
-              blocked={blocked}
-              onCancel={() =>
-                void jobs.cancel(view.job.operationId).catch(error => toast.error(String(error)))
-              }
-              onRetry={() =>
-                void manager
-                  .dismiss(view.job.operationId)
-                  .then(() => install(view.job.spec, view.job.replace))
-              }
-              onDismiss={() => void manager.dismiss(view.job.operationId).then(() => jobs.sync())}
-            />
-          ))}
-        </Section>
-      )}
-      {selections && selections.length > 0 ? (
-        <Section title={t("section.installed")} count={selections.length}>
-          {selections.map(item => (
-            <PackageRow
-              key={item.package.installationId}
-              item={item}
-              t={t}
-              updating={updating.has(item.package.installationId)}
-              blocked={blocked}
-              onToggle={enabled => toggle(item, enabled)}
-              onUpdate={() => void install(item.spec, item.package.installationId)}
-              onRemove={() => setRemoving(item)}
-            />
-          ))}
-        </Section>
-      ) : selections && snapshot.ready && !snapshot.views.length ? (
-        <div className="pi-empty">
-          <span className="pi-empty-icon">
-            <Blocks size={20} strokeWidth={1.75} />
-          </span>
-          <h3>{t("emptyTitle")}</h3>
-          <p>{t("emptyBody")}</p>
-        </div>
-      ) : null}
-      <p className="pi-foot">
-        <Info size={13} strokeWidth={1.75} />
-        {t("footer")}
-      </p>
-      <ConfirmDialog
-        open={!!removing}
-        onOpenChange={open => !open && setRemoving(undefined)}
-        title={t("remove.title", { name: removing?.package.summary.name ?? "" })}
-        description={t("remove.description")}
-        impact={
-          removing && resourceText(t, removing.package.summary.counts)
-            ? t("remove.impact", { resources: resourceText(t, removing.package.summary.counts) })
-            : undefined
-        }
-        confirmText={t("remove.confirm")}
-        danger
-        onConfirm={async () => {
-          if (removing) await remove(removing);
-          setRemoving(undefined);
-        }}
-      />
-    </section>
+          </form>
+          {snapshot.views.length > 0 && (
+            <Section title={t("section.jobs")}>
+              {snapshot.views.map(view => (
+                <JobRow
+                  key={view.job.operationId}
+                  view={view}
+                  now={now}
+                  t={t}
+                  blocked={blocked}
+                  onCancel={() =>
+                    void jobs
+                      .cancel(view.job.operationId)
+                      .catch(error => toast.error(String(error)))
+                  }
+                  onRetry={() =>
+                    void manager
+                      .dismiss(view.job.operationId)
+                      .then(() => install(view.job.spec, view.job.replace))
+                  }
+                  onDismiss={() =>
+                    void manager.dismiss(view.job.operationId).then(() => jobs.sync())
+                  }
+                />
+              ))}
+            </Section>
+          )}
+          {selections && selections.length > 0 ? (
+            <Section title={t("section.installed")} count={selections.length}>
+              {selections.map(item => (
+                <PackageRow
+                  key={item.package.installationId}
+                  item={item}
+                  t={t}
+                  updating={updating.has(item.package.installationId)}
+                  blocked={blocked}
+                  onToggle={enabled => toggle(item, enabled)}
+                  onUpdate={() => void install(item.spec, item.package.installationId)}
+                  onRemove={() => setRemoving(item)}
+                />
+              ))}
+            </Section>
+          ) : selections && snapshot.ready && !snapshot.views.length ? (
+            <div className="pi-empty">
+              <span className="pi-empty-icon">
+                <Blocks size={20} strokeWidth={1.75} />
+              </span>
+              <h3>{t("emptyTitle")}</h3>
+              <p>{t("emptyBody")}</p>
+            </div>
+          ) : null}
+          <p className="pi-foot">
+            <Info size={13} strokeWidth={1.75} />
+            {t("footer")}
+          </p>
+          <ConfirmDialog
+            open={!!removing}
+            onOpenChange={open => !open && setRemoving(undefined)}
+            title={t("remove.title", {
+              name: removing?.package.summary.name ?? "",
+            })}
+            description={t("remove.description")}
+            impact={
+              removing && resourceText(t, removing.package.summary.counts)
+                ? t("remove.impact", {
+                    resources: resourceText(t, removing.package.summary.counts),
+                  })
+                : undefined
+            }
+            confirmText={t("remove.confirm")}
+            danger
+            onConfirm={async () => {
+              if (removing) await remove(removing);
+              setRemoving(undefined);
+            }}
+          />
+        </section>
+      </div>
+    </div>
   );
 }
 
