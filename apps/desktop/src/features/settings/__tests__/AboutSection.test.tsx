@@ -39,6 +39,11 @@ vi.mock("@/commands/contracts/background-preferences", () => ({
     },
   },
 }));
+vi.mock("@/commands/contracts/hardware-acceleration", () => ({
+  hardwareAccelerationCommands: {
+    read: { call: vi.fn(async () => ({ enabled: true, restartRequired: false })) },
+  },
+}));
 vi.mock("@/platform", () => ({ platform: { os: "darwin" } }));
 
 let container: HTMLDivElement;
