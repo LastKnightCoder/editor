@@ -1,5 +1,8 @@
 import {
   PomodoroBindTarget,
+  PomodoroCueSettings,
+  PomodoroCuePlayback,
+  PomodoroPhase,
   PomodoroPreset,
   PomodoroSession,
   RpcMessageType,
@@ -7,14 +10,22 @@ import {
   RpcResponseMessage,
 } from "@/types";
 import BackendWebSocketServer from "../utils/BackendWebSocketServer";
-import { setPomodoroAudioState } from "../windows/pomodoro-audio";
-import { routeNotification } from "../windows";
+import { playPomodoroCue, setPomodoroAudioState } from "../windows/pomodoro-audio";
+import { dismissNotification, routeNotification } from "../windows";
+import {
+  loadPomodoroCue,
+  pomodoroCue,
+  updatePomodoroCue,
+} from "../services/pomodoro-cue-preferences";
+import { cueTimes, nextPhase, phaseMs, skipBreak, type PhaseStep } from "./pomodoro-cycle";
 import { notificationT } from "./notification-locale";
 import PomodoroSessionTable from "./tables/pomodoro-session";
 import PomodoroPresetTable from "./tables/pomodoro-preset";
 import databaseModule from "./database";
 import { basename } from "node:path";
 import { broadcastScheduleChange } from "./schedule-changes";
+
+const CYCLE_NOTIFICATION_ID = "pomodoro-cycle";
 
 export type BackgroundSoundType =
   | null
@@ -35,6 +46,9 @@ class PomodoroModule {
   private autoStopTriggered = false;
   private backgroundSound: BackgroundSoundType = null;
   private backgroundVolume = 50;
+  /** 循环会话的预设快照：开始时固定，运行中改预设不影响本组 */
+  private cyclePreset: PomodoroPreset | null = null;
+  private cueSeq = 0;
 
   async init(backendServer: BackendWebSocketServer) {
     this.backendServer = backendServer;
@@ -44,6 +58,7 @@ class PomodoroModule {
       this.handleDatabaseChange();
     });
     this.startTickTimer();
+    void loadPomodoroCue();
 
     this.backendServer.addMessageHandler(
       "pomodoro:get-selected-preset",
@@ -118,6 +133,9 @@ class PomodoroModule {
           const binding = PomodoroSessionTable.resolveBinding(db, payload.target);
 
           const now = Date.now();
+          const cycled = preset.mode === "countdown" && preset.rounds > 1 && !!expectedMs;
+          this.cyclePreset = cycled ? preset : null;
+          dismissNotification(CYCLE_NOTIFICATION_ID);
           this.activeSession = {
             id: now,
             presetId: payload.presetId,
@@ -132,6 +150,11 @@ class PomodoroModule {
             createTime: now,
             updateTime: now,
             ...binding,
+            ...(cycled
+              ? {
+                  cycle: { cycleId: now, rounds: preset.rounds, round: 1, phase: "focus" as const },
+                }
+              : {}),
           };
 
           this.autoStopTriggered = false;
@@ -174,7 +197,7 @@ class PomodoroModule {
             throw new Error("No active session");
           }
 
-          if (this.activeSession.status !== "running") {
+          if (this.activeSession.status !== "running" || this.activeSession.cycle?.waiting) {
             throw new Error("Session is not running");
           }
 
@@ -353,6 +376,29 @@ class PomodoroModule {
       }
     );
 
+    this.backendServer.addMessageHandler("pomodoro:skip-break", message =>
+      this.respond(message, () => this.skipBreak())
+    );
+    this.backendServer.addMessageHandler("pomodoro:advance", message =>
+      this.respond(message, () => this.advance())
+    );
+    this.backendServer.addMessageHandler("pomodoro:get-cue", async message =>
+      this.respond(message, async () => {
+        await loadPomodoroCue();
+        return pomodoroCue();
+      })
+    );
+    this.backendServer.addMessageHandler("pomodoro:set-cue", message =>
+      this.respond(message, async () => {
+        const { preview, ...patch } = (message.params ?? {}) as Partial<PomodoroCueSettings> & {
+          preview?: boolean;
+        };
+        const next = await updatePomodoroCue(patch);
+        if (preview) this.playCue(1);
+        return next;
+      })
+    );
+
     this.backendServer.addMessageHandler(
       "pomodoro:get-background-sound",
       async (message: RpcRequestMessage) => {
@@ -402,15 +448,184 @@ class PomodoroModule {
     );
   }
 
+  private async respond(
+    message: RpcRequestMessage,
+    run: () => unknown
+  ): Promise<RpcResponseMessage> {
+    const { id, method } = message;
+    try {
+      return { type: RpcMessageType.Response, id, method, result: await run(), error: null };
+    } catch (error) {
+      // 走 WebSocket 的请求不经过 IPC 入口，失败只回给界面
+      console.error(`[pomodoro] ${method} 处理失败`, error);
+      return {
+        type: RpcMessageType.Response,
+        id,
+        method,
+        result: null,
+        error: { code: 1, message: error instanceof Error ? error.message : String(error) },
+      };
+    }
+  }
+
+  private playCue(times: number) {
+    const { sound, volume } = pomodoroCue();
+    if (!sound || volume <= 0) return;
+    const cue: PomodoroCuePlayback = { seq: ++this.cueSeq, sound, volume, times };
+    playPomodoroCue(cue);
+  }
+
+  /** 进入一个阶段：重置计时字段，循环信息原样带上 */
+  private enterPhase(phase: PomodoroPhase, round: number) {
+    const session = this.activeSession;
+    const preset = this.cyclePreset;
+    if (!session?.cycle || !preset) return;
+    const now = Date.now();
+    this.activeSession = {
+      ...session,
+      id: now,
+      startTime: now,
+      expectedMs: phaseMs(preset, preset.durationMin, phase),
+      focusMs: 0,
+      pauseTotalMs: 0,
+      pauseCount: 0,
+      pauses: [],
+      status: "running",
+      updateTime: now,
+      cycle: { ...session.cycle, phase, round, waiting: undefined },
+    };
+    this.autoStopTriggered = false;
+    this.notifyActiveSessionChanged();
+  }
+
+  private endCycle() {
+    this.activeSession = null;
+    this.cyclePreset = null;
+    this.notifyActiveSessionChanged();
+  }
+
+  /** 走到下一步：自动接续或停住等确认 */
+  private goTo(step: PhaseStep) {
+    const session = this.activeSession;
+    if (!session?.cycle) return;
+    if (step.kind === "done") return this.endCycle();
+    if (this.cyclePreset?.autoAdvance) return this.enterPhase(step.phase, step.round);
+    const now = Date.now();
+    this.activeSession = {
+      ...session,
+      updateTime: now,
+      cycle: { ...session.cycle, waiting: { next: step.phase } },
+    };
+    this.notifyActiveSessionChanged();
+  }
+
+  /** 循环阶段到点 */
+  private async completeCyclePhase() {
+    const session = this.activeSession;
+    const preset = this.cyclePreset;
+    if (!session?.cycle || !preset) return;
+    const { phase } = session.cycle;
+    if (phase === "focus") this.saveFocusRecord(session, "completed");
+    const step = nextPhase(preset, session.cycle);
+    this.playCue(cueTimes(phase, step));
+    this.notifyCycleStep(session, phase, step);
+    this.goTo(step);
+  }
+
+  private skipBreak() {
+    const session = this.activeSession;
+    if (!session?.cycle) throw new Error("No active cycle");
+    const step = skipBreak(session.cycle);
+    if (!step) throw new Error("Not in a break");
+    dismissNotification(CYCLE_NOTIFICATION_ID);
+    if (step.kind === "done") this.endCycle();
+    else this.enterPhase(step.phase, step.round);
+    return this.activeSession;
+  }
+
+  private advance() {
+    const session = this.activeSession;
+    const next = session?.cycle?.waiting?.next;
+    if (!session?.cycle || !next) throw new Error("Not waiting");
+    dismissNotification(CYCLE_NOTIFICATION_ID);
+    // 等确认停在专注结束后时 round 还是上一轮，进入专注要 +1
+    const round = next === "focus" ? session.cycle.round + 1 : session.cycle.round;
+    this.enterPhase(next, round);
+    return this.activeSession;
+  }
+
+  /** 阶段切换通知：仍按分流规则，主窗口在前台时进应用内卡栈 */
+  private notifyCycleStep(session: PomodoroSession, from: PomodoroPhase, step: PhaseStep) {
+    const cycle = session.cycle;
+    if (!cycle) return;
+    const minutes = (ms: number) => Math.round(ms / 60_000);
+    try {
+      if (step.kind === "done") {
+        routeNotification(
+          {
+            id: CYCLE_NOTIFICATION_ID,
+            title: notificationT("pomodoro.cycleDone", { rounds: cycle.rounds }),
+            body: session.boundTitle ?? this.cyclePreset?.name,
+            icon: "timer",
+            tone: "ok",
+            sticky: true,
+          },
+          { kind: "main" }
+        );
+        return;
+      }
+      const waiting = !this.cyclePreset?.autoAdvance;
+      const preset = this.cyclePreset;
+      if (!preset) return;
+      const nextMinutes = minutes(phaseMs(preset, preset.durationMin, step.phase));
+      const title =
+        from === "focus"
+          ? notificationT(
+              step.phase === "long-break" ? "pomodoro.longBreakNext" : "pomodoro.breakNext",
+              { round: cycle.round, minutes: nextMinutes }
+            )
+          : notificationT("pomodoro.focusNext", { round: step.round });
+      const isBreak = step.phase !== "focus";
+      const actions: { label: string; primary?: boolean }[] = [];
+      // 处理函数在状态已变时抛错，由通知卡展示失败
+      const handlers: (() => void)[] = [];
+      if (waiting) {
+        actions.push({
+          label: notificationT(isBreak ? "pomodoro.startBreak" : "pomodoro.startFocus"),
+          primary: true,
+        });
+        handlers.push(() => {
+          this.advance();
+        });
+      }
+      if (isBreak) {
+        actions.push({ label: notificationT("pomodoro.skipBreak") });
+        handlers.push(() => {
+          this.skipBreak();
+        });
+      }
+      routeNotification(
+        {
+          id: CYCLE_NOTIFICATION_ID,
+          title,
+          body: session.boundTitle ?? preset.name,
+          icon: "timer",
+          actions,
+          sticky: waiting,
+        },
+        { kind: "main", handlers }
+      );
+    } catch (error) {
+      console.error("[pomodoro] 阶段通知发送失败", error);
+    }
+  }
+
   private getDatabase() {
     return databaseModule.getCurrentDatabase();
   }
 
   private handleDatabaseChange(): void {
-    if (this.activeSession) {
-      this.activeSession = null;
-      this.notifyActiveSessionChanged();
-    }
+    if (this.activeSession) this.endCycle();
   }
 
   private setSelectedPreset(preset: PomodoroPreset | null) {
@@ -446,8 +661,12 @@ class PomodoroModule {
   }
 
   private async autoStopSession() {
-    console.log("Auto stopping countdown session");
     try {
+      if (this.activeSession?.cycle) {
+        await this.completeCyclePhase();
+        return;
+      }
+      if (this.activeSession) this.playCue(3);
       const result = await this.stopSession(true);
       if (result) {
         console.log("Auto stop completed, session saved:", result.id);
@@ -457,53 +676,72 @@ class PomodoroModule {
     }
   }
 
+  /** 结束整组或单次：专注阶段按 5 分钟门槛落库；休息 / 等确认中直接收组 */
   private async stopSession(asComplete: boolean): Promise<PomodoroSession | null> {
-    if (!this.activeSession) {
+    const session = this.activeSession;
+    if (!session) {
       throw new Error("No active session");
     }
+    dismissNotification(CYCLE_NOTIFICATION_ID);
+    if (session.cycle && (session.cycle.phase !== "focus" || session.cycle.waiting)) {
+      this.endCycle();
+      return null;
+    }
+    const saved = this.saveFocusRecord(session, asComplete ? "completed" : "stopped", {
+      notify: !session.cycle,
+    });
+    this.endCycle();
+    return saved;
+  }
 
+  /**
+   * 把一个专注阶段落库：写记录与日历事件。不足 5 分钟不落库返回 null。
+   * 落库失败时抛错并收组，不让循环在缺记录的情况下继续。
+   */
+  private saveFocusRecord(
+    session: PomodoroSession,
+    status: "completed" | "stopped",
+    options: { notify?: boolean } = {}
+  ): PomodoroSession | null {
     const db = this.getDatabase();
     if (!db) {
+      this.endCycle();
       throw new Error("Database not connected");
     }
 
     const now = Date.now();
-    const pauses = this.activeSession.pauses;
-
-    if (this.activeSession.status === "paused" && pauses.length > 0) {
-      const last = pauses[pauses.length - 1];
-      if (last && last.end === undefined) {
-        last.end = now;
-      }
-    }
-
+    const pauses = session.pauses.map(p => (p.end === undefined ? { ...p, end: now } : p));
     const pauseTotalMs = pauses.reduce((acc, p) => acc + ((p.end ?? now) - p.start), 0);
-    const focusMs = Math.max(0, now - this.activeSession.startTime - pauseTotalMs);
+    let focusMs = Math.max(0, now - session.startTime - pauseTotalMs);
+    // 到点自动结束按秒 tick，可能多出不到一秒
+    if (status === "completed" && session.expectedMs && focusMs > session.expectedMs)
+      focusMs = session.expectedMs;
 
-    // 如果专注时长小于 5 分钟，不保存记录，直接清除
+    // 如果专注时长小于 5 分钟，不保存记录
     const FIVE_MINUTES_MS = 5 * 60 * 1000;
-    if (focusMs < FIVE_MINUTES_MS) {
-      this.activeSession = null;
-      this.notifyActiveSessionChanged();
-      return null;
+    if (focusMs < FIVE_MINUTES_MS) return null;
+
+    let savedSession: PomodoroSession;
+    try {
+      const { boundEventId, boundTodoId, boundTitle } = session;
+      savedSession = PomodoroSessionTable.insertCompletedSession(db, {
+        ...PomodoroSessionTable.refreshBinding(db, { boundEventId, boundTodoId, boundTitle }),
+        presetId: session.presetId,
+        startTime: session.startTime,
+        endTime: now,
+        expectedMs: session.expectedMs,
+        focusMs,
+        pauseTotalMs,
+        pauseCount: session.pauseCount,
+        pauses,
+        status,
+        cycleId: session.cycle?.cycleId,
+        cycleRound: session.cycle?.round,
+      });
+    } catch (error) {
+      this.endCycle();
+      throw error;
     }
-
-    // 判断状态：正计时或倒计时完成为 completed，否则为 stopped
-    const status: "completed" | "stopped" = asComplete ? "completed" : "stopped";
-
-    const { boundEventId, boundTodoId, boundTitle } = this.activeSession;
-    const savedSession = PomodoroSessionTable.insertCompletedSession(db, {
-      ...PomodoroSessionTable.refreshBinding(db, { boundEventId, boundTodoId, boundTitle }),
-      presetId: this.activeSession.presetId,
-      startTime: this.activeSession.startTime,
-      endTime: now,
-      expectedMs: this.activeSession.expectedMs,
-      focusMs,
-      pauseTotalMs,
-      pauseCount: this.activeSession.pauseCount,
-      pauses,
-      status,
-    });
 
     // 创建日历事件
     try {
@@ -514,6 +752,7 @@ class PomodoroModule {
       console.error("Failed to create calendar event:", e);
     }
 
+    if (options.notify === false) return savedSession;
     // 会话结束回报经通知分流；发在模块层而非 tables 层（tables 拉进窗口模块图会成环）
     try {
       routeNotification(
@@ -535,10 +774,6 @@ class PomodoroModule {
       // 通知失败不影响会话落库，但用户就收不到完成提示
       console.error("[pomodoro] 会话结束通知发送失败", error);
     }
-
-    this.activeSession = null;
-    this.notifyActiveSessionChanged();
-
     return savedSession;
   }
 
@@ -567,7 +802,8 @@ class PomodoroModule {
           if (
             remainMs === 0 &&
             !this.autoStopTriggered &&
-            this.activeSession.status === "running"
+            this.activeSession.status === "running" &&
+            !this.activeSession.cycle?.waiting
           ) {
             this.autoStopTriggered = true;
             // 异步执行停止操作，避免阻塞 tick

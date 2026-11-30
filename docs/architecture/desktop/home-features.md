@@ -19,9 +19,12 @@
 - `uiStore.ts` 只管理日期、视图、分区展开、当日面板、草稿和合并会话。偏好存入 tau-schedule-preferences，旧 calendar-store 的合法偏好先迁移再删除；不迁移数据库 ID 或记录。切库清除草稿、速览和合并选择，保活切页保留会话。useCalendarStore 与旧 useCalendarEvents 包装已删除；历史表升级和当前日历命令保留。
 - 域外取日程：`useCalendarEvents` 依赖日程页 uiStore，域外不得使用；取某天日程用 `useEventsOfDay(day)`，日历角色用 `useCalendarRoles`（都不碰 uiStore，随 `schedule:changed` 失效）。
 
-### 番茄绑定与跨域启动
+### 番茄循环、提示音与跨域启动
 
-- 主进程保存计时和背景音状态，只向一个已就绪的主窗口或辅助窗口发送播放指令。播放窗口关闭或重载时，另一个已就绪的窗口按声音的累计播放时长接手。没有可接手的窗口且仍需播放时才创建无界面的音频 WebContentsView，窗口接手、暂停、结束或取消背景音时释放。
+- 主进程保存计时和背景音状态，只向一个已就绪的主窗口或辅助窗口发送播放指令。播放窗口关闭或重载时，另一个已就绪的窗口按声音的累计播放时长接手。没有可接手的窗口时，只要有会话在进行（或刚响过提示音的 6 秒内）就保留无界面的音频 WebContentsView，会话结束后释放。
+- 循环：倒计时预设的 `rounds / break_min / long_break_min / auto_advance` 决定节奏，`rounds = 1` 即单次番茄，正计时恒为 1。开始时主进程固定一份预设快照，活动会话带 `cycle`（组 id、轮次、阶段、可选 `waiting`），每进入一个阶段重置计时字段。阶段推进是纯函数 `modules/pomodoro-cycle.ts`：专注 → 休息 → … → 最后一轮专注 → 长休息（为 0 则直接收组）。`auto_advance = 0` 时到点停在 `waiting`，经 `pomodoro:advance` 继续；`pomodoro:skip-break` 在休息或待休息时开始下一轮，长休息跳过即收组。
+- 记账：每个专注阶段到点落一条 `pomodoro_sessions`，带 `cycle_id / cycle_round`；休息不落库。专注中「结束」按单次规则（不足 5 分钟丢弃）后收组，休息或等待中「结束」直接收组。落库失败即收组，不在缺记录时继续循环。整组完成只发一条完成回报，渲染端 `timerStore` 按阶段变化累计本组轮数与时长。
+- 提示音：声型与音量是本机偏好（`userData/pomodoro-cue.json`，`services/pomodoro-cue-preferences.ts`），不进资料库。主进程到点时把带自增 `seq` 的提示随播放状态下发，播放页按 `seq` 去重，用 Web Audio 合成（`features/pomodoro/cue-sounds.ts`），响时背景音渐变压低再恢复。专注结束两下、休息结束一下、整组或单次完成三下。阶段通知固定 id `pomodoro-cycle`，按钮在主进程执行，下一阶段开始或跳过时撤销。
 
 - 会话可选绑定一条日历事件或一条待办：`pomodoro_sessions.bound_event_id / bound_todo_id / bound_title`。主进程 `PomodoroSessionTable.resolveBinding` 解析（待办来源事件反查待办），结束时 `refreshBinding` 取最新标题，对象已删则用快照。番茄写日历的标题只经 `pomodoroEventTitle`（结束写入与改时长重建同一规则）。
 - 读取绑定须容忍悬空 id：移动端编辑待办会删除重建其日历事件。按待办聚合用 `bound_todo_id`（`pomodoro:summary-by-todo`）。

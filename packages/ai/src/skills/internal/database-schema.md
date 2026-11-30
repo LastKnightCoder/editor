@@ -1104,16 +1104,20 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `pomodoro_presets`
 
-| 字段           | SQLite 定义                   |
-| -------------- | ----------------------------- |
-| `id`           | `INTEGER PRIMARY KEY`         |
-| `name`         | `TEXT NOT NULL`               |
-| `mode`         | `TEXT NOT NULL`               |
-| `duration_min` | `INTEGER NOT NULL DEFAULT 25` |
-| `sort_order`   | `INTEGER NOT NULL DEFAULT 0`  |
-| `archived`     | `INTEGER NOT NULL DEFAULT 0`  |
-| `create_time`  | `INTEGER NOT NULL`            |
-| `update_time`  | `INTEGER NOT NULL`            |
+| 字段             | SQLite 定义                   |
+| ---------------- | ----------------------------- |
+| `id`             | `INTEGER PRIMARY KEY`         |
+| `name`           | `TEXT NOT NULL`               |
+| `mode`           | `TEXT NOT NULL`               |
+| `duration_min`   | `INTEGER NOT NULL DEFAULT 25` |
+| `sort_order`     | `INTEGER NOT NULL DEFAULT 0`  |
+| `archived`       | `INTEGER NOT NULL DEFAULT 0`  |
+| `create_time`    | `INTEGER NOT NULL`            |
+| `update_time`    | `INTEGER NOT NULL`            |
+| `rounds`         | `INTEGER NOT NULL DEFAULT 1`  |
+| `break_min`      | `INTEGER NOT NULL DEFAULT 5`  |
+| `long_break_min` | `INTEGER NOT NULL DEFAULT 15` |
+| `auto_advance`   | `INTEGER NOT NULL DEFAULT 1`  |
 
 ### `pomodoro_sessions`
 
@@ -1134,6 +1138,8 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `bound_event_id` | `INTEGER`                    |
 | `bound_todo_id`  | `INTEGER`                    |
 | `bound_title`    | `TEXT`                       |
+| `cycle_id`       | `INTEGER`                    |
+| `cycle_round`    | `INTEGER`                    |
 
 ### `pomodoro_calendar_mapping`
 

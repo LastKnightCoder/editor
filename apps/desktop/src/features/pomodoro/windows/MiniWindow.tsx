@@ -4,20 +4,32 @@ import { pomoText, pomoValue, usePomodoroI18n, pomoFormat } from "../i18n";
  * （原型 288×68 等比放大 1.25 倍，字号 / 控件一律用字面像素，不随全局字号缩放）。
  * 平时只显示预设名 · 状态、剩余时间、结束时刻与底边进度线；悬停（或暂停时常显）右侧换成
  * 暂停继续 / 结束 / 回到番茄页。不足 5 分钟结束在窗内原位确认；结束后原位显示结果，可再来一个。
+ * 循环预设：状态后带轮次刻度，休息时进度线与主控换 ok 绿、悬停多「跳过休息」；停住等确认时原位给下一步按钮。
  * 整个窗体可拖动（app-region-drag），交互件一律 no-drag。
  * 窗口尺寸固定，主窗口的页面缩放会连带放大这里（同 origin），内容层用 CSS zoom 反向抵消。
  */
 
 import { useState, type ReactNode } from "react";
-import { AlertTriangle, Check, Expand, Pause, Play, Square, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Coffee,
+  Expand,
+  Pause,
+  Play,
+  SkipForward,
+  Square,
+  X,
+} from "lucide-react";
 import { cn } from "@tau/ui";
 import { platform } from "@/platform";
 import { hidePomodoroMiniWindow } from "@/commands/window";
 import { requestOpenPageInMainWindow } from "@/services/main-window-requests";
-import { formatClock, formatHM, isEarlyStop } from "../model";
+import { cycleView, formatClock, formatHM, isEarlyStop } from "../model";
 import { usePomodoroPresets } from "../queries";
 import { pomodoroActions, useLiveTiming } from "../timerStore";
 import { PresetDot } from "../components/PomodoroBits";
+import { RoundTicks } from "../components/CycleBits";
 import { useAuxWindowBoot, useCancelPageZoom, useEndResult } from "./useAuxWindow";
 
 const NO_DRAG = "app-region-no-drag";
@@ -27,12 +39,14 @@ function MiniButton({
   onClick,
   primary,
   paused,
+  resting,
   children,
 }: {
   label: string;
   onClick(): void;
   primary?: boolean;
   paused?: boolean;
+  resting?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -45,7 +59,10 @@ function MiniButton({
         NO_DRAG,
         "grid flex-none place-items-center rounded-full transition-colors duration-150",
         primary
-          ? cn("text-ink-inverse size-10", paused ? "bg-warn" : "bg-accent hover:bg-accent-hover")
+          ? cn(
+              "text-ink-inverse size-10",
+              paused ? "bg-warn" : resting ? "bg-ok" : "bg-accent hover:bg-accent-hover"
+            )
           : "text-ink-2 hover:bg-hover hover:text-ink-1 size-[35px] rounded-[10px]"
       )}
     >
@@ -60,7 +77,7 @@ function TextButton({
   children,
 }: {
   onClick(): void;
-  tone?: "neutral" | "accent" | "danger";
+  tone?: "neutral" | "accent" | "rest" | "danger";
   children: ReactNode;
 }) {
   return (
@@ -71,6 +88,7 @@ function TextButton({
         NO_DRAG,
         "h-8 flex-none rounded-[10px] px-3 text-[15px] font-medium transition-colors duration-150",
         tone === "accent" && "bg-accent-soft text-accent-text",
+        tone === "rest" && "bg-ok-soft text-ok",
         tone === "danger" && "bg-danger-soft text-danger",
         tone === "neutral" && "bg-hover text-ink-1 hover:bg-press"
       )}
@@ -100,8 +118,10 @@ export function MiniWindow() {
     requestOpenPageInMainWindow("pomodoro");
     void hidePomodoroMiniWindow();
   };
+  const view = session ? cycleView(session) : null;
+  const inFocus = !session?.cycle || (session.cycle.phase === "focus" && !view?.waiting);
   const stop = () => {
-    if (timing?.willDiscard && !confirming) return setConfirming(true);
+    if (inFocus && timing?.willDiscard && !confirming) return setConfirming(true);
     setConfirming(false);
     void pomodoroActions.stop();
   };
@@ -110,7 +130,41 @@ export function MiniWindow() {
   let progress = 0;
   let barTone = "bg-accent";
 
-  if (session && timing && confirming && timing.willDiscard) {
+  const cycle = session?.cycle;
+  if (session && timing && cycle && view?.waiting) {
+    const next = cycle.waiting?.next ?? "focus";
+    progress = 1;
+    barTone = "bg-ok";
+    body = (
+      <>
+        <div className="min-w-0 flex-1">
+          <div className="text-ok flex items-center gap-2 text-[15px] font-medium whitespace-nowrap">
+            <Check className="size-4 flex-none" strokeWidth={2.4} />
+            <span className="truncate">
+              {cycle.phase === "focus"
+                ? pomoText("cycle.roundDone", { round: pomoValue(cycle.round) })
+                : pomoText("cycle.breakOver")}
+            </span>
+          </div>
+          <div className="text-ink-2 mt-1 flex items-center gap-2 text-[15.5px]">
+            <RoundTicks rounds={cycle.rounds} done={view.done} />
+            {next === "focus" ? pomoText("cycle.timeToFocus") : pomoText("cycle.timeToBreak")}
+          </div>
+        </div>
+        {next !== "focus" && (
+          <TextButton onClick={() => void pomodoroActions.skipBreak()}>
+            {pomoText("cycle.skipBreak")}
+          </TextButton>
+        )}
+        <TextButton
+          tone={next === "focus" ? "accent" : "rest"}
+          onClick={() => void pomodoroActions.advance()}
+        >
+          {next === "focus" ? pomoText("cycle.startFocus") : pomoText("cycle.startBreak")}
+        </TextButton>
+      </>
+    );
+  } else if (session && timing && confirming && inFocus && timing.willDiscard) {
     progress = timing.progress;
     barTone = "bg-warn";
     body = (
@@ -132,21 +186,46 @@ export function MiniWindow() {
     );
   } else if (session && timing) {
     const countdown = timing.remainMs !== undefined;
+    const resting = !!view?.resting;
     progress = timing.progress;
-    barTone = timing.paused ? "bg-warn" : "bg-accent";
+    barTone = timing.paused ? "bg-warn" : resting ? "bg-ok" : "bg-accent";
     body = (
       <>
         <div className="min-w-0 flex-1">
           <div className="text-ink-2 flex items-center gap-2 text-[15px] whitespace-nowrap">
-            <PresetDot presetId={session.presetId} className="size-2" />
-            <span className="truncate">{session.boundTitle ?? nameOf(session.presetId)}</span>
-            <span className={cn(timing.paused ? "text-warn font-medium" : "text-ink-3")}>
+            {resting ? (
+              <Coffee className="text-ok size-4 flex-none" strokeWidth={1.75} />
+            ) : (
+              <PresetDot presetId={session.presetId} className="size-2" />
+            )}
+            <span className="truncate">
+              {resting
+                ? cycle?.phase === "long-break"
+                  ? pomoText("cycle.longBreakTitle")
+                  : pomoText("cycle.breakTitle")
+                : (session.boundTitle ?? nameOf(session.presetId))}
+            </span>
+            <span
+              className={cn(
+                timing.paused ? "text-warn font-medium" : resting ? "text-ok" : "text-ink-3"
+              )}
+            >
               {timing.paused
                 ? pomoText("state.paused")
-                : countdown
-                  ? pomoText("state.remaining")
-                  : pomoText("state.elapsed")}
+                : cycle
+                  ? pomoText(resting ? "cycle.stateBreakShort" : "cycle.stateFocusShort")
+                  : countdown
+                    ? pomoText("state.remaining")
+                    : pomoText("state.elapsed")}
             </span>
+            {cycle && view && (
+              <RoundTicks
+                rounds={cycle.rounds}
+                done={view.done}
+                progress={resting ? undefined : timing.progress}
+                resting={resting}
+              />
+            )}
           </div>
           <div
             className={cn(
@@ -158,7 +237,12 @@ export function MiniWindow() {
           </div>
         </div>
         {/* min-w = 悬停控件组宽：控件浮出时不压住左侧预设名 */}
-        <div className="relative flex h-10 min-w-[114px] flex-none items-center justify-end">
+        <div
+          className={cn(
+            "relative flex h-10 flex-none items-center justify-end",
+            resting ? "min-w-[150px]" : "min-w-[114px]"
+          )}
+        >
           <span
             className={cn(
               "text-ink-3 whitespace-nowrap text-[14.5px] tabular-nums transition-opacity duration-150",
@@ -179,9 +263,18 @@ export function MiniWindow() {
               timing.paused && "pointer-events-auto opacity-100"
             )}
           >
+            {resting && (
+              <MiniButton
+                label={pomoText("cycle.skipBreak")}
+                onClick={() => void pomodoroActions.skipBreak()}
+              >
+                <SkipForward className="size-[17px]" strokeWidth={1.75} />
+              </MiniButton>
+            )}
             <MiniButton
               primary
               paused={timing.paused}
+              resting={resting}
               label={timing.paused ? pomoText("ui.resume") : pomoText("ui.pause")}
               onClick={() => void pomodoroActions.toggle()}
             >
@@ -199,6 +292,40 @@ export function MiniWindow() {
             </MiniButton>
           </div>
         </div>
+      </>
+    );
+  } else if (result?.cycle) {
+    progress = 1;
+    barTone = result.cycle.completed > 0 ? "bg-ok" : "bg-track";
+    const preset = presets.byId.get(result.presetId);
+    body = (
+      <>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 text-[15px] whitespace-nowrap">
+            {result.cycle.completed > 0 ? (
+              <Check className="text-ok size-4 flex-none" strokeWidth={2.4} />
+            ) : (
+              <AlertTriangle className="text-warn size-4 flex-none" strokeWidth={1.75} />
+            )}
+            <span className="truncate">
+              {result.cycle.completed > 0
+                ? pomoText("cycle.setDone")
+                : pomoText("ui.lessThan5MinutesNotRecorded")}
+            </span>
+          </div>
+          <div className="text-ink-2 mt-1 flex items-center gap-2 text-[15.5px]">
+            <RoundTicks rounds={result.cycle.rounds} done={result.cycle.completed} />
+            {pomoText("cycle.setDoneCount", { count: pomoValue(result.cycle.completed) })}
+          </div>
+        </div>
+        {preset && (
+          <TextButton tone="accent" onClick={() => void pomodoroActions.start(preset)}>
+            {pomoText("cycle.startAnotherSet")}
+          </TextButton>
+        )}
+        <MiniButton label={pomoText("ui.closeMiniWindow")} onClick={close}>
+          <X className="size-[17px]" strokeWidth={1.75} />
+        </MiniButton>
       </>
     );
   } else if (result) {

@@ -1,21 +1,33 @@
-import { pomoText, usePomodoroI18n, pomoFormat } from "../i18n";
+import { pomoText, pomoValue, usePomodoroI18n, pomoFormat } from "../i18n";
 /**
  * 番茄沉浸窗（全屏置顶，路由 /pomodoro/immersive）：纯黑底 + 大号黑色翻牌时钟（白字），
  * 牌面不跟随主题色（窗口固定深色 token 只供控件与弹出层用）。
  * 除时间外只留上方一行暗色信息：预设名 · 状态。
  * 控件（背景音 / 暂停继续 / 结束 / 退出）随鼠标移动浮出，静止 2.2 秒淡出；暂停、确认、完成时常显。
  * Esc 退出，空格暂停继续。结束后牌面停住、原位显示结果，可再来一个。
+ * 循环预设：信息行带轮次刻度；休息时信息行换 ok 绿并多「跳过休息」，停住等确认时控件常显。
  */
 
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { AlertTriangle, Check, Music, Pause, Play, Square, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Coffee,
+  Music,
+  Pause,
+  Play,
+  SkipForward,
+  Square,
+  X,
+} from "lucide-react";
 import { cn } from "@tau/ui";
 import { hidePomodoroImmersiveWindow } from "@/commands/window";
-import { formatClock, isEarlyStop } from "../model";
+import { cycleView, formatClock, isEarlyStop } from "../model";
 import { usePomodoroPresets } from "../queries";
 import { pomodoroActions, useLiveTiming } from "../timerStore";
 import { FlipClock } from "../components/FlipClock";
 import { PresetDot } from "../components/PomodoroBits";
+import { RoundTicks } from "../components/CycleBits";
 import { SoundPopover } from "../components/SoundPopover";
 import { useAuxWindowBoot, useEndResult } from "./useAuxWindow";
 
@@ -58,7 +70,7 @@ function TextButton({
   children,
 }: {
   onClick(): void;
-  tone?: "neutral" | "primary" | "danger";
+  tone?: "neutral" | "primary" | "rest" | "danger";
   children: ReactNode;
 }) {
   return (
@@ -68,6 +80,7 @@ function TextButton({
       className={cn(
         "h-[max(30px,5.4vh)] rounded-[max(9px,1.6vh)] px-[max(14px,2.4vh)] text-[length:max(12px,2vh)] font-medium transition-colors duration-150",
         tone === "primary" && "bg-accent text-ink-inverse hover:bg-accent-hover",
+        tone === "rest" && "bg-ok text-ink-inverse",
         tone === "danger" && "bg-danger-soft text-danger",
         tone === "neutral" && "bg-page/70 text-ink-1 hover:bg-page"
       )}
@@ -93,8 +106,10 @@ export function ImmersiveWindow() {
     setConfirming(false);
     void hidePomodoroImmersiveWindow();
   };
+  const view = session ? cycleView(session) : null;
+  const inFocus = !session?.cycle || (session.cycle.phase === "focus" && !view?.waiting);
   const stop = () => {
-    if (timing?.willDiscard && !confirming) return setConfirming(true);
+    if (inFocus && timing?.willDiscard && !confirming) return setConfirming(true);
     setConfirming(false);
     void pomodoroActions.stop();
   };
@@ -126,22 +141,87 @@ export function ImmersiveWindow() {
   }, []);
 
   const nameOf = (presetId: number) => presets.byId.get(presetId)?.name ?? pomoText("ui.focus2");
-  const showConfirm = !!(confirming && timing?.willDiscard);
+  const showConfirm = !!(confirming && inFocus && timing?.willDiscard);
   const paused = !!timing?.paused;
-  const pinned = paused || showConfirm || !!result || !session;
+  const pinned = paused || showConfirm || !!result || !session || !!view?.waiting;
 
   let meta: ReactNode = null;
   let clock = "00:00";
   let controls: ReactNode = null;
 
-  if (session && timing) {
+  const cycle = session?.cycle;
+  const ticks =
+    cycle && view && timing ? (
+      <span className="text-ink-3 ml-[max(4px,0.8vh)] flex items-center gap-[max(6px,1vh)]">
+        <RoundTicks
+          rounds={cycle.rounds}
+          done={view.done}
+          progress={view.resting || view.waiting ? undefined : timing.progress}
+          resting={view.resting}
+        />
+        {view.resting || view.waiting
+          ? pomoText("cycle.doneOf", {
+              round: pomoValue(view.done),
+              rounds: pomoValue(cycle.rounds),
+            })
+          : pomoText("cycle.roundOf", {
+              round: pomoValue(cycle.round),
+              rounds: pomoValue(cycle.rounds),
+            })}
+      </span>
+    ) : null;
+
+  if (session && timing && cycle && view?.waiting) {
+    const next = cycle.waiting?.next ?? "focus";
+    clock = "00:00";
+    meta = (
+      <>
+        <Check className="text-ok size-[max(13px,2.2vh)]" strokeWidth={2.4} />
+        <span className="text-ok">
+          {cycle.phase === "focus"
+            ? pomoText("cycle.roundDone", { round: pomoValue(cycle.round) })
+            : pomoText("cycle.breakOver")}
+        </span>
+        {ticks}
+      </>
+    );
+    controls = (
+      <>
+        {next !== "focus" && (
+          <TextButton onClick={() => void pomodoroActions.skipBreak()}>
+            {pomoText("cycle.skipBreak")}
+          </TextButton>
+        )}
+        <TextButton onClick={stop}>{pomoText("ui.end")}</TextButton>
+        <TextButton
+          tone={next === "focus" ? "primary" : "rest"}
+          onClick={() => void pomodoroActions.advance()}
+        >
+          {next === "focus" ? pomoText("cycle.startFocus") : pomoText("cycle.startBreak")}
+        </TextButton>
+      </>
+    );
+  } else if (session && timing) {
     const countdown = timing.remainMs !== undefined;
+    const resting = !!view?.resting;
     clock = formatClock(timing.displayMs);
     meta = (
       <>
-        <PresetDot presetId={session.presetId} className="size-[max(7px,1.1vh)]" />
-        <span>{session.boundTitle ?? nameOf(session.presetId)}</span>
-        {session.boundTitle && <span className="text-ink-3">· {nameOf(session.presetId)}</span>}
+        {resting ? (
+          <Coffee className="text-ok size-[max(13px,2.2vh)]" strokeWidth={1.75} />
+        ) : (
+          <PresetDot presetId={session.presetId} className="size-[max(7px,1.1vh)]" />
+        )}
+        <span className={cn(resting && "text-ok")}>
+          {resting
+            ? cycle?.phase === "long-break"
+              ? pomoText("cycle.longBreakTitle")
+              : pomoText("cycle.breakTitle")
+            : (session.boundTitle ?? nameOf(session.presetId))}
+        </span>
+        {!resting && session.boundTitle && (
+          <span className="text-ink-3">· {nameOf(session.presetId)}</span>
+        )}
         <span className={paused ? "text-warn font-medium" : "text-ink-3"}>
           ·{" "}
           {paused
@@ -150,6 +230,7 @@ export function ImmersiveWindow() {
               ? pomoText("state.remaining")
               : pomoText("state.elapsed")}
         </span>
+        {ticks}
       </>
     );
     controls = showConfirm ? (
@@ -168,7 +249,7 @@ export function ImmersiveWindow() {
         <SoundPopover
           placement="top"
           trigger={
-            <RoundButton label={pomoText("ui.backgroundSound")}>
+            <RoundButton label={pomoText("ui.sound")}>
               <Music className="size-[max(14px,2.4vh)]" strokeWidth={1.75} />
             </RoundButton>
           }
@@ -176,6 +257,7 @@ export function ImmersiveWindow() {
         <RoundButton
           primary
           paused={paused}
+          className={cn(!paused && resting && "bg-ok hover:bg-ok")}
           label={paused ? pomoText("ui.resumeSpace") : pomoText("ui.pauseSpace")}
           onClick={() => void pomodoroActions.toggle()}
         >
@@ -188,9 +270,45 @@ export function ImmersiveWindow() {
         <RoundButton label={pomoText("ui.end")} onClick={stop}>
           <Square className="size-[max(14px,2.4vh)]" strokeWidth={1.75} />
         </RoundButton>
+        {resting && (
+          <RoundButton
+            label={pomoText("cycle.skipBreak")}
+            onClick={() => void pomodoroActions.skipBreak()}
+          >
+            <SkipForward className="size-[max(14px,2.4vh)]" strokeWidth={1.75} />
+          </RoundButton>
+        )}
         <RoundButton label={pomoText("ui.exitImmersiveModeEsc")} onClick={exit}>
           <X className="size-[max(14px,2.4vh)]" strokeWidth={1.75} />
         </RoundButton>
+      </>
+    );
+  } else if (result?.cycle) {
+    clock = formatClock(result.focusMs);
+    meta =
+      result.cycle.completed > 0 ? (
+        <span className="text-ok flex items-center gap-2">
+          <Check className="size-[max(13px,2.2vh)]" strokeWidth={2.4} />
+          {pomoText("cycle.setDone")}
+          <span className="text-ink-3">
+            · {pomoText("cycle.setDoneCount", { count: pomoValue(result.cycle.completed) })}
+          </span>
+        </span>
+      ) : (
+        <span className="text-warn flex items-center gap-2">
+          <AlertTriangle className="size-[max(13px,2.2vh)]" strokeWidth={1.75} />
+          {pomoText("ui.lessThan5MinutesThisSessionWasNotRecorded")}
+        </span>
+      );
+    const preset = presets.byId.get(result.presetId);
+    controls = (
+      <>
+        {preset && (
+          <TextButton tone="primary" onClick={() => void pomodoroActions.start(preset)}>
+            {pomoText("cycle.startAnotherSet")}
+          </TextButton>
+        )}
+        <TextButton onClick={exit}>{pomoText("ui.exitImmersiveMode")}</TextButton>
       </>
     );
   } else if (result) {

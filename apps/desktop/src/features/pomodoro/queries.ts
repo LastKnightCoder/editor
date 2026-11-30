@@ -21,7 +21,7 @@ import {
   updatePomodoroPreset,
   updatePomodoroSession,
 } from "@/commands/pomodoro";
-import type { PomodoroMode, PomodoroPreset, PomodoroSession } from "@/types";
+import type { PomodoroCycleSettings, PomodoroMode, PomodoroPreset, PomodoroSession } from "@/types";
 import { DAY_MS, startOfDay } from "./model";
 import { addDays, type DayWindow } from "./range";
 import { usePomodoroTimer } from "./timerStore";
@@ -134,18 +134,19 @@ export function useEarliestDay() {
 export function useInvalidateOnSessionEnd() {
   const queryClient = useQueryClient();
   const seq = usePomodoroTimer(s => s.lastResult?.seq);
+  const recordSeq = usePomodoroTimer(s => s.recordSeq);
   useEffect(() => {
-    if (seq == null) return;
+    if (seq == null && recordSeq === 0) return;
     // 主进程先落库再广播，但留一拍余量给写入与日历映射
     const timer = window.setTimeout(() => {
       void queryClient.invalidateQueries({ queryKey: SESSIONS_KEY });
       void queryClient.invalidateQueries({ queryKey: ["home"] });
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [seq, queryClient]);
+  }, [seq, recordSeq, queryClient]);
 }
 
-export interface PresetDraft {
+export interface PresetDraft extends PomodoroCycleSettings {
   name: string;
   mode: PomodoroMode;
   durationMin: number;
@@ -164,6 +165,10 @@ export function usePomodoroMutations() {
       name: draft.name,
       mode: draft.mode,
       durationMin: draft.mode === "countdown" ? draft.durationMin : undefined,
+      rounds: draft.mode === "countdown" ? draft.rounds : 1,
+      breakMin: draft.breakMin,
+      longBreakMin: draft.longBreakMin,
+      autoAdvance: draft.autoAdvance,
     });
     return {
       async createPreset(draft: PresetDraft) {

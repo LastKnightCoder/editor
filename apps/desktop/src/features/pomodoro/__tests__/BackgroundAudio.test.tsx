@@ -50,7 +50,7 @@ it("有会话且选了声音才播放，暂停后可续播，结束后释放音�
     positionMs = 0
   ) => {
     if (!bridge.receive) throw new Error("播放器未注册");
-    bridge.receive(null, { status, sound, volume, positionMs });
+    bridge.receive(null, { status, sound, volume, positionMs, cue: null });
   };
   try {
     update(null, "brook");

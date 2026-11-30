@@ -1,6 +1,7 @@
 import { pomoText, usePomodoroI18n } from "../i18n";
 /**
- * 预设编辑 Popover：名称 / 计时方式（倒计时 · 正计时）/ 时长（步进 + 快捷档）。
+ * 预设编辑 Popover：名称 / 计时方式（倒计时 · 正计时）/ 时长（步进 + 快捷档）/ 循环。
+ * 循环轮数为 1 时休息相关项收起；≥ 2 时展开休息、长休息、接续方式与节奏预览。
  * 新建与编辑同一形态；触发器模式（工具栏「新建预设」）与锚点模式（chip 右键「编辑」）都支持。
  */
 
@@ -9,6 +10,7 @@ import { ArrowUp, Hourglass, Minus, Pencil, Plus } from "lucide-react";
 import { Button, IconButton, Input, NumberInput, Popover, Segmented, cn, toast } from "@tau/ui";
 import type { PomodoroMode, PomodoroPreset } from "@/types";
 import type { PresetDraft } from "../queries";
+import { CycleFields } from "./CycleFields";
 
 const QUICK_MINUTES = [10, 15, 25, 30, 45, 50, 60, 90];
 const MAX_MINUTES = 600;
@@ -17,6 +19,10 @@ const draftOf = (preset: PomodoroPreset | null): PresetDraft => ({
   name: preset?.name ?? "",
   mode: preset?.mode ?? "countdown",
   durationMin: preset && preset.mode === "countdown" ? preset.durationMin : 25,
+  rounds: preset?.rounds ?? 1,
+  breakMin: preset?.breakMin ?? 5,
+  longBreakMin: preset?.longBreakMin ?? 15,
+  autoAdvance: preset?.autoAdvance ?? true,
 });
 
 export function PresetEditorPopover({
@@ -79,7 +85,7 @@ export function PresetEditorPopover({
       onOpenChange={onOpenChange}
       placement={placement}
       arrow={false}
-      className="w-[320px]"
+      className="w-[344px]"
     >
       <Popover.Header
         icon={
@@ -128,7 +134,9 @@ export function PresetEditorPopover({
             </Segmented>
           </Field>
           {draft.mode === "countdown" ? (
-            <Field label={pomoText("ui.duration")}>
+            <Field
+              label={draft.rounds > 1 ? pomoText("cycle.focusDuration") : pomoText("ui.duration")}
+            >
               <div className="flex items-center gap-1.5">
                 <IconButton
                   aria-label={pomoText("ui.subtract5Minutes")}
@@ -172,6 +180,13 @@ export function PresetEditorPopover({
                 ))}
               </div>
             </Field>
+          ) : null}
+          {draft.mode === "countdown" ? (
+            <CycleFields
+              value={draft}
+              focusMin={draft.durationMin}
+              onChange={patch => setDraft(d => ({ ...d, ...patch }))}
+            />
           ) : (
             <p className="text-ink-2 text-tau-meta">
               {pomoText("ui.countUpHasNoTimeLimitEndItManually")}

@@ -289,6 +289,40 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
                 }
             }
         }
+        for (table, columns) in [
+            (
+                "pomodoro_presets",
+                &[
+                    ("rounds", "INTEGER NOT NULL DEFAULT 1"),
+                    ("break_min", "INTEGER NOT NULL DEFAULT 5"),
+                    ("long_break_min", "INTEGER NOT NULL DEFAULT 15"),
+                    ("auto_advance", "INTEGER NOT NULL DEFAULT 1"),
+                ][..],
+            ),
+            (
+                "pomodoro_sessions",
+                &[("cycle_id", "INTEGER"), ("cycle_round", "INTEGER")][..],
+            ),
+        ] {
+            let existing: Vec<String> = tx
+                .prepare(&format!("PRAGMA table_info({table})"))
+                .map_err(|e| e.to_string())?
+                .query_map([], |r| r.get(1))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            if existing.is_empty() {
+                continue;
+            }
+            for (name, definition) in columns {
+                if !existing.iter().any(|col| col == name) {
+                    tx.execute_batch(&format!(
+                        "ALTER TABLE {table} ADD COLUMN {name} {definition}"
+                    ))
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+        }
         let log_exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='data_change_log')",[],|r|r.get(0)).map_err(|e|e.to_string())?;
         if log_exists {
             let names = tx

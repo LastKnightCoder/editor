@@ -13,6 +13,7 @@ export {
   hideFeedbackWindow,
 } from "./utility-windows";
 export {
+  dismissNotification,
   routeNotification,
   type NotificationActionHandler,
   type NotificationOrigin,

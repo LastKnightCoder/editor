@@ -99,6 +99,31 @@ export function ensureMainSchema(db: Database.Database): void {
             db.exec(`ALTER TABLE todo_item ADD COLUMN ${name} ${definition}`);
         }
       }
+      for (const [table, columns] of [
+        [
+          "pomodoro_presets",
+          [
+            ["rounds", "INTEGER NOT NULL DEFAULT 1"],
+            ["break_min", "INTEGER NOT NULL DEFAULT 5"],
+            ["long_break_min", "INTEGER NOT NULL DEFAULT 15"],
+            ["auto_advance", "INTEGER NOT NULL DEFAULT 1"],
+          ],
+        ],
+        [
+          "pomodoro_sessions",
+          [
+            ["cycle_id", "INTEGER"],
+            ["cycle_round", "INTEGER"],
+          ],
+        ],
+      ] as const) {
+        if (!tables.some(entry => entry.name === table)) continue;
+        const existing = db.pragma(`table_info(${table})`) as { name: string }[];
+        for (const [name, definition] of columns) {
+          if (!existing.some(column => column.name === name))
+            db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+        }
+      }
       const logExists = db
         .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='data_change_log'")
         .get();

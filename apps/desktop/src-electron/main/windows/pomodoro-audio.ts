@@ -1,7 +1,11 @@
 import { WebContentsView, type WebContents } from "electron";
 import path from "node:path";
 import log from "electron-log";
-import type { PomodoroAudioPlayback, PomodoroAudioState } from "@/types/pomodoro";
+import type {
+  PomodoroAudioPlayback,
+  PomodoroAudioState,
+  PomodoroCuePlayback,
+} from "@/types/pomodoro";
 import { isAppQuitting } from "../app-quit-state";
 import { windowContext } from "./context";
 
@@ -9,6 +13,11 @@ const hosts = new Set<WebContents>();
 let background: WebContentsView | undefined;
 let backgroundReady = false;
 let state: PomodoroAudioState = { status: null, sound: null, volume: 50 };
+let cue: PomodoroCuePlayback | null = null;
+/** 提示音播完前保留隐藏播放页，整组完成时会话已结束也要响完 */
+let cueHoldUntil = 0;
+let cueReleaseTimer: NodeJS.Timeout | undefined;
+const CUE_HOLD_MS = 6_000;
 
 let elapsedMs = 0;
 let playingSince = 0;
@@ -21,7 +30,10 @@ function sendPlayback(contents: WebContents) {
   const playback: PomodoroAudioPlayback = {
     ...state,
     positionMs: playbackPosition(performance.now()),
+    cue,
   };
+  // 每次提示音只交付一次：之后换宿主窗口不重放
+  cue = null;
   contents.send("pomodoro:audio-state", playback);
 }
 
@@ -43,7 +55,8 @@ function syncPlayer() {
     sendPlayback(host);
     return;
   }
-  if (state.status !== "running" || !state.sound) {
+  // 有会话就保留播放页：阶段提示音要在只剩托盘时也能响
+  if (!state.status && Date.now() >= cueHoldUntil) {
     releaseBackground();
     return;
   }
@@ -92,6 +105,15 @@ export function setPomodoroAudioState(next: PomodoroAudioState) {
   elapsedMs = state.sound === next.sound && next.status && state.status ? playbackPosition(now) : 0;
   playingSince = now;
   state = next;
+  syncPlayer();
+}
+
+/** 响一次提示音：随播放状态下发，播放端按 seq 去重 */
+export function playPomodoroCue(next: PomodoroCuePlayback) {
+  cue = next;
+  cueHoldUntil = Date.now() + CUE_HOLD_MS;
+  clearTimeout(cueReleaseTimer);
+  cueReleaseTimer = setTimeout(syncPlayer, CUE_HOLD_MS + 100);
   syncPlayer();
 }
 
