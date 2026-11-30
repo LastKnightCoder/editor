@@ -31,6 +31,7 @@ vi.mock("../queries", () => ({
   useToggleTodoEvent: () => () => undefined,
   usePomodoroBindings: () => ({}),
   useScheduleMutations: () => ({ createEvent, scheduleTodo, deleteEvent: vi.fn() }),
+  useWritableCalendars: () => calendars.filter(c => !c.isInSystemGroup && !c.archived),
 }));
 
 import { useScheduleStore } from "../uiStore";

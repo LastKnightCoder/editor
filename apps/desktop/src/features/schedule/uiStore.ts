@@ -28,6 +28,8 @@ interface SchedulePreferences {
   newEntryKind: NewEntryKind;
   /** 日程页上次新建待办用的项目 */
   lastTodoGroupId: number | null;
+  /** 顶部快速添加上次落到的日历 */
+  lastQuickAddCalendarId: number | null;
 }
 
 const defaults: SchedulePreferences = {
@@ -40,6 +42,7 @@ const defaults: SchedulePreferences = {
   todoPanelWidth: TODO_PANEL_DEFAULT_WIDTH,
   newEntryKind: "event",
   lastTodoGroupId: null,
+  lastQuickAddCalendarId: null,
 };
 
 export function sanitizeSchedulePreferences(value: unknown): SchedulePreferences {
@@ -74,6 +77,11 @@ export function sanitizeSchedulePreferences(value: unknown): SchedulePreferences
       typeof source.lastTodoGroupId === "number" && Number.isInteger(source.lastTodoGroupId)
         ? source.lastTodoGroupId
         : null,
+    lastQuickAddCalendarId:
+      typeof source.lastQuickAddCalendarId === "number" &&
+      Number.isInteger(source.lastQuickAddCalendarId)
+        ? source.lastQuickAddCalendarId
+        : null,
   };
 }
 
@@ -97,6 +105,7 @@ interface ScheduleState extends SchedulePreferences {
   setTodoPanelWidth(width: number): void;
   setNewEntryKind(kind: NewEntryKind): void;
   setLastTodoGroupId(id: number): void;
+  setLastQuickAddCalendarId(id: number): void;
   toggleMergeMode(): void;
   toggleCalendarForMerge(id: number): void;
   resetSession(): void;
@@ -134,6 +143,7 @@ export const useScheduleStore = create<ScheduleState>()(
         setTodoPanelWidth: width => set({ todoPanelWidth: clampTodoPanelWidth(width) }),
         setNewEntryKind: newEntryKind => set({ newEntryKind }),
         setLastTodoGroupId: lastTodoGroupId => set({ lastTodoGroupId }),
+        setLastQuickAddCalendarId: lastQuickAddCalendarId => set({ lastQuickAddCalendarId }),
         toggleMergeMode: () =>
           set(state => ({
             mergeModeEnabled: !state.mergeModeEnabled,
@@ -167,7 +177,7 @@ export const useScheduleStore = create<ScheduleState>()(
 useSettingStore.subscribe((state, previous) => {
   if (state.setting.database.active !== previous.setting.database.active) {
     useScheduleStore.getState().resetSession();
-    useScheduleStore.setState({ lastTodoGroupId: null });
+    useScheduleStore.setState({ lastTodoGroupId: null, lastQuickAddCalendarId: null });
     usePeekStore.getState().close();
   }
 });

@@ -16,11 +16,16 @@
   "event.calendarRequired": "Create a calendar first",
   "event.added": "Added on {{date}} · {{calendar}}",
   "event.failed": "Could not add event",
-  "event.placeholder": "Quick add: 15:00 Review #work",
+  "event.placeholder": "Add event: try \"15:00 Review #work\" or \"10:00-11:30 Dentist\"",
   "todo.noGroup": "Create a task project before adding tasks",
   "todo.placeholder": "Add a task: try “17:00 Submit report p1 @review #project”",
   "todo.enter": "Press Enter to add",
   "todo.parsed": "Recognized as",
   "todo.title": "Title: {{title}}",
-  "todo.empty": "(empty)"
+  "todo.empty": "(empty)",
+  "event.noCalendar": "Create a calendar before adding events",
+  "event.calendar": "Choose calendar (or type #calendar)",
+  "event.open": "Open",
+  "event.titleMissing": "No title yet",
+  "event.jump": "Enter jumps to {{date}}"
 }

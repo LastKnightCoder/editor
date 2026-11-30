@@ -307,7 +307,7 @@ export function FeatureFrame({ film, timeline, music }: { film: Film; timeline: 
           <Ending frame={frame} at={ending.at} out={ending.out} line={film.ending.line} url={film.ending.url} />
           <ManifestoOverlay text={film.intro.text} sub={film.intro.sub} accent={film.intro.accent} at={intro.at} out={intro.out} size={128} />
           {film.tags?.map(tag => (
-            <ModuleTag key={tag.module} module={tag.module} feature={tag.feature} at={tag.at} out={tag.out} />
+            <ModuleTag key={`${tag.module}-${tag.at}`} module={tag.module} feature={tag.feature} at={tag.at} out={tag.out} />
           ))}
           {hasSfx && film.sfx && <Audio src={staticFile(film.sfx)} />}
           {music ?? <MusicBed track={TRACKS.romantic} frames={timeline.end} />}

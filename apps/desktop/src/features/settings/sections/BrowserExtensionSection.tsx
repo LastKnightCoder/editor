@@ -1,12 +1,17 @@
 /**
- * 浏览器扩展：「Tau 伴读」扩展的连接授权。已授权的浏览器可调整可选权限或撤销（撤销即断开）；
+ * 浏览器扩展：「Tau 伴读」的商店安装入口与连接授权。已授权的浏览器可调整可选权限或撤销（撤销即断开）；
  * 关闭「接受新的连接请求」后，未授权的扩展发起连接直接被拒绝、不弹窗。
  */
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Globe } from "lucide-react";
+import { ExternalLink, Globe } from "lucide-react";
 import { Button, SettingRow, Switch, toast } from "@tau/ui";
-import { REQUIRED_SCOPES, type CompanionScope } from "@tau/shared/browser-companion";
+import {
+  BROWSER_COMPANION_STORE_URL,
+  REQUIRED_SCOPES,
+  type CompanionScope,
+} from "@tau/shared/browser-companion";
+import { openExternal } from "@/commands/extra";
 import { off, on } from "@/electron";
 import {
   getBrowserCompanionSnapshot,
@@ -46,6 +51,15 @@ export function BrowserExtensionSection() {
   return (
     <>
       <SettingsGroup>
+        <SettingRow title={t("settings.install")} description={t("settings.installHint")}>
+          <Button
+            variant="secondary"
+            icon={ExternalLink}
+            onClick={() => void openExternal(BROWSER_COMPANION_STORE_URL)}
+          >
+            {t("settings.openStore")}
+          </Button>
+        </SettingRow>
         <SettingRow title={t("settings.accept")} description={t("settings.acceptHint")}>
           <Switch
             aria-label={t("settings.accept")}

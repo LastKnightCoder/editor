@@ -8,7 +8,7 @@ import { mark } from "../shared/run.ts";
 import { pasteAndResolve } from "../shared/steps.ts";
 import type { Card, Chapter, EndingAt } from "../shared/timeline.ts";
 import { ASK, cameraPath, DIALOG, EBOOK as EBOOK_VIEW, FINDER, FULL, NOTE_LEFT, NOTE_RIGHT, PROJECT, SEEK, SHOT, SHOT_NOTE } from "../shared/views.ts";
-import { bar, beat, onBeat } from "./beats.ts";
+import { bar, beat, onBeat } from "../shared/beats.ts";
 
 /** 片头宣言：影片从前奏第 5 小节开始，宣言先在空舞台上出现；第 7 小节轻鼓进来时退场，项目窗口同时浮上来 */
 export const PROMO_INTRO: Card = { text: "看网课，边看边记。", sub: "Tau · 视频笔记", accent: [4, 8] };

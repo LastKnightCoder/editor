@@ -9,10 +9,8 @@
  */
 
 import { scheduleText, scheduleValue, scheduleFormat, useScheduleI18n } from "../i18n";
-import { useQuickAddI18n } from "@/features/shared/quick-add/i18n";
-import { describeEventQuickAdd } from "@/features/shared/quick-add/format";
 import { useMemo, useState, type CSSProperties, type DragEvent } from "react";
-import { ChevronLeft, ChevronRight, CornerDownLeft, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { IconButton, cn, toast } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
 import { useScheduleStore } from "../uiStore";
@@ -22,17 +20,11 @@ import {
   useCalendarRoles,
   usePomodoroBindings,
   useScheduleMutations,
+  useWritableCalendars,
 } from "../queries";
 import { formatTime, getDateStart } from "@/utils/calendar";
 import type { Calendar, CalendarEvent } from "@/types";
-import {
-  PLAN_OUTLINE,
-  TONE,
-  TONE_SOFT_BG,
-  eventToneStyle,
-  ledgerFill,
-  toneStyle,
-} from "../eventTone";
+import { PLAN_OUTLINE, TONE, eventToneStyle, ledgerFill, toneStyle } from "../eventTone";
 import {
   absorbFocus,
   buildDayTimeline,
@@ -44,7 +36,7 @@ import {
 } from "../ledger";
 import { usePeekStore } from "../peekStore";
 import { DROP_MINUTES, isTodoDrag, readTodoDrag, useScheduleTodo } from "../todoDrop";
-import { extractCalendarTag, parseQuickAdd } from "../quickAdd";
+import { extractCalendarTag } from "../quickAdd";
 import { AllDayBar } from "./EventChips";
 import { EventTitle, useEventDecor } from "./EventTitle";
 import { useNowMinutes } from "./TimeGridParts";
@@ -71,12 +63,6 @@ export function useDayEvents() {
     [events, day]
   );
   return { day, isToday, dayEvents };
-}
-
-/** 可写入的用户日历（排除系统日历与已归档），首个为默认 */
-function useWritableCalendars() {
-  const { calendars } = useCalendarCatalog();
-  return useMemo(() => calendars.filter(c => !c.isInSystemGroup && !c.archived), [calendars]);
 }
 
 export function DayColumn() {
@@ -267,8 +253,6 @@ export function DayColumn() {
           />
         ))}
       </FadeScroll>
-
-      <QuickAdd day={day} />
     </div>
   );
 }
@@ -538,132 +522,5 @@ function RecordGap({
         GAP_FRAME
       )}
     />
-  );
-}
-
-/** 底部快速添加：输入即解析，命中片段以标签回显；回车创建 */
-function QuickAdd({ day }: { day: number }) {
-  useScheduleI18n();
-
-  const language = useQuickAddI18n();
-  const { t, locale } = language;
-  const { calendars } = useCalendarCatalog();
-  const candidates = useWritableCalendars();
-  const { createEvent } = useScheduleMutations();
-  const [text, setText] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [focused, setFocused] = useState(false);
-
-  const parsed = useMemo(
-    () => (text.trim() ? parseQuickAdd(text, { baseDate: day, calendars: candidates }) : null),
-    [text, day, candidates]
-  );
-  const calendar = parsed?.calendarId
-    ? candidates.find(c => c.id === parsed.calendarId)
-    : candidates[0];
-
-  const submit = async () => {
-    if (!parsed || saving) return;
-    if (!parsed.title) {
-      toast.warning(t("event.titleRequired"));
-      return;
-    }
-    if (!calendar) {
-      toast.warning(t("event.calendarRequired"));
-      return;
-    }
-    const timed = parsed.startTime !== null;
-    setSaving(true);
-    try {
-      await createEvent({
-        title: parsed.title,
-        calendarId: calendar.id,
-        detailContentId: 0,
-        startDate: parsed.date,
-        endDate: timed ? parsed.date : null,
-        startTime: parsed.startTime,
-        endTime: parsed.endTime,
-        color: null,
-        allDay: !timed,
-      });
-      const d = new Date(parsed.date);
-      toast.success(
-        t("event.added", {
-          date: new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric" }).format(d),
-          calendar: calendar.title,
-        })
-      );
-      setText("");
-    } catch (error) {
-      console.error("Failed to quick add event:", error);
-      toast.error(t("event.failed"));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const whenLabel = parsed
-    ? describeEventQuickAdd(
-        parsed,
-        Date.now(),
-        language,
-        parsed.date !== day || Boolean(parsed.hints.date)
-      )
-    : "";
-
-  return (
-    <div className="flex-none px-6 pb-5">
-      <div
-        className={cn(
-          "border-line-1 bg-surface flex min-h-[38px] items-center gap-2 rounded-[10px] border pl-3 pr-2 transition-shadow",
-          focused && "border-accent shadow-[var(--tau-focus-ring)]"
-        )}
-      >
-        <Plus className="text-ink-3 size-4 shrink-0" strokeWidth={1.75} />
-        <input
-          value={text}
-          onChange={e => setText(e.target.value)}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onKeyDown={e => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) void submit();
-            if (e.key === "Escape" && text) {
-              e.stopPropagation();
-              setText("");
-            }
-          }}
-          disabled={saving}
-          placeholder={t("event.placeholder")}
-          className="text-tau-body placeholder:text-ink-3 min-w-0 flex-1 bg-transparent outline-none"
-        />
-        {parsed && <CornerDownLeft className="text-ink-3 size-3.5 shrink-0" strokeWidth={1.75} />}
-      </div>
-      {parsed && (
-        <div className="mt-1.5 flex flex-wrap items-center gap-1 px-1">
-          <span className="bg-accent-soft text-accent-text text-tau-micro rounded-full px-2 py-px">
-            {whenLabel}
-          </span>
-          {calendar && (
-            <span
-              style={eventToneStyle(
-                { calendarId: calendar.id, color: null } as CalendarEvent,
-                calendars
-              )}
-              className={cn(
-                "text-tau-micro rounded-full px-2 py-px text-[color-mix(in_srgb,var(--cal)_78%,var(--tau-ink-1))]",
-                TONE,
-                TONE_SOFT_BG,
-                !parsed.hints.calendar && "opacity-70"
-              )}
-            >
-              {calendar.title}
-            </span>
-          )}
-          {parsed.title && (
-            <span className="text-ink-3 text-tau-micro truncate">「{parsed.title}」</span>
-          )}
-        </div>
-      )}
-    </div>
   );
 }

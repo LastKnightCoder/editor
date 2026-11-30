@@ -132,10 +132,12 @@ describe("浏览器扩展", () => {
     expect(html).toContain('href="/docs/reading/#安装与连接"');
   });
 
-  it("未发布（404）时没有入口", async () => {
+  it("安装包未发布（404）时只保留商店入口", async () => {
     const info = await fetchReleaseInfo(fakeFetch({ "desktop/latest.yml": WINDOWS_YML }));
     expect(info.extension).toBeNull();
-    expect(renderExtensionDownload(info)).toBe("");
+    const html = renderExtensionDownload(info);
+    expect(html).toContain('href="https://chromewebstore.google.com/detail/');
+    expect(html).not.toContain(`${RELEASE_BASE_URL}/browser-extension/`);
   });
 
   it("清单缺版本、版本不是 x.y.z 或文件名带路径时视为未发布", () => {
