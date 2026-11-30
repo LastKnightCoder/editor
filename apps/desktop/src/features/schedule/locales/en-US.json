@@ -104,7 +104,7 @@
   "todo.unscheduled": "Unscheduled",
   "todo.width": "Unscheduled tasks panel width",
   "day.collapse": "Hide day timeline",
-  "day.expandHint": "Open day timeline (quick add and free time)",
+  "day.expandHint": "Open day timeline (free time and logging)",
   "summary.items": "Items: {{count}}",
   "day.noPlans": "No plans",
   "merge.summary": "Calendars: {{calendars}} · Events: {{events}}",

@@ -162,7 +162,13 @@ export function useCalendarCatalog(enabled = true) {
   };
 }
 
-function scheduleRange(view: CalendarViewType, date: number) {
+/** 可写入的用户日历（排除系统日历与已归档），首个为默认 */
+export function useWritableCalendars() {
+  const { calendars } = useCalendarCatalog();
+  return useMemo(() => calendars.filter(c => !c.isInSystemGroup && !c.archived), [calendars]);
+}
+
+export function scheduleRange(view: CalendarViewType, date: number) {
   if (view === "day") return { start: getDateStart(date), end: getDateEnd(date) };
   if (view === "week") return { start: getWeekStart(date), end: getWeekEnd(date) };
   const current = new Date(date);
