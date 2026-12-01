@@ -1,4 +1,5 @@
 import { menuText } from "../menu-i18n";
+import { builtinRotation } from "../utils/tilt";
 import { FileText, Maximize2 } from "lucide-react";
 import {
   Board,
@@ -12,7 +13,7 @@ import {
 } from "../types";
 import type { ViewPort } from "../types/viewport";
 import { ContainmentBehavior, MovementBehavior, SnapBehavior } from "../types/capabilities";
-import { BoardUtil, getResizedBBox, PathUtil } from "../utils";
+import { BoardUtil, PathUtil } from "../utils";
 import DocumentElementComponent from "../components/DocumentElement";
 import { CommonPlugin, CommonElement } from "./CommonPlugin";
 import { SelectTransforms } from "../transforms";
@@ -158,21 +159,15 @@ export class DocumentPlugin extends CommonPlugin implements IBoardPlugin {
     isPreserveRatio = false,
     isAdsorb = false
   ) {
-    if (!this.originResizeElement) return;
-    const box = getResizedBBox(
-      this.originResizeElement,
-      position,
-      startPoint,
-      endPoint,
-      isPreserveRatio
-    );
+    const box = this.resizedBox(position, startPoint, endPoint, isPreserveRatio);
+    if (!box) return;
     // 小于下限时停在上一帧，避免拖左 / 上边时位置跳动
     if (box.width < MIN_SIZE || box.height < MIN_SIZE) return;
     const snapped = board.snap.resize({
       element,
       bounds: box,
       position,
-      enabled: isAdsorb,
+      enabled: isAdsorb && !builtinRotation(element),
       preserveRatio: isPreserveRatio,
     });
     const newElement = { ...element, ...snapped };

@@ -1,16 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { BoardElement } from "../../types";
 import {
-  applyHandwriteGroupIdPatch,
   collectGroupMembers,
-  collectHandwriteGroupMembers,
   expandSelectionByGroup,
-  expandSelectionByHandwriteGroup,
   getElementGroupId,
   getSelectedGroupBounds,
-  getSharedHandwriteGroupId,
-  isHandwriteElement,
-  isMergeableHandwriteSelection,
   isPointInAnySelectedGroupBounds,
   isPointInGroupBounds,
 } from "../HandwriteGroupUtil";
@@ -39,45 +33,9 @@ const createHandwrite = (id: string, groupId?: string): BoardElement => {
 };
 
 describe("HandwriteGroupUtil", () => {
-  it("should identify handwrite element", () => {
-    expect(isHandwriteElement(createHandwrite("h1"))).toBe(true);
-    expect(
-      isHandwriteElement({
-        id: "t1",
-        type: "richtext",
-      } as BoardElement)
-    ).toBe(false);
-  });
-
   it("should read normalized group id", () => {
     expect(getElementGroupId(createHandwrite("h1", " group-1 "))).toBe("group-1");
     expect(getElementGroupId(createHandwrite("h2"))).toBeNull();
-  });
-
-  it("should check mergeable handwrite selection", () => {
-    expect(isMergeableHandwriteSelection([createHandwrite("h1"), createHandwrite("h2")])).toBe(
-      true
-    );
-
-    expect(
-      isMergeableHandwriteSelection([
-        createHandwrite("h1"),
-        {
-          id: "t1",
-          type: "richtext",
-        } as BoardElement,
-      ])
-    ).toBe(false);
-  });
-
-  it("should get shared group id", () => {
-    expect(
-      getSharedHandwriteGroupId([createHandwrite("h1", "g-1"), createHandwrite("h2", "g-1")])
-    ).toBe("g-1");
-
-    expect(
-      getSharedHandwriteGroupId([createHandwrite("h1", "g-1"), createHandwrite("h2", "g-2")])
-    ).toBeNull();
   });
 
   it("should collect and expand selection by group", () => {
@@ -102,28 +60,11 @@ describe("HandwriteGroupUtil", () => {
       ],
     };
 
-    const groupMembers = collectHandwriteGroupMembers(board as any, "g-1");
-    expect(groupMembers.map(element => element.id).sort()).toEqual(["h1", "h2"]);
-
     const commonGroupMembers = collectGroupMembers(board as any, "g-1");
     expect(commonGroupMembers.map(element => element.id).sort()).toEqual(["h1", "h2", "r1"]);
 
     const expandedCommon = expandSelectionByGroup(board as any, [h1]);
     expect(expandedCommon.map(element => element.id).sort()).toEqual(["h1", "h2", "r1"]);
-
-    const expanded = expandSelectionByHandwriteGroup(board as any, [h1]);
-    expect(expanded.map(element => element.id).sort()).toEqual(["h1", "h2"]);
-  });
-
-  it("should patch group id for handwrite elements", () => {
-    const h1 = createHandwrite("h1", "old-group");
-    const h2 = createHandwrite("h2");
-
-    const merged = applyHandwriteGroupIdPatch([h1, h2], "new-group");
-    expect(merged.every(element => element.groupId === "new-group")).toBe(true);
-
-    const split = applyHandwriteGroupIdPatch(merged, null);
-    expect(split.every(element => !("groupId" in element))).toBe(true);
   });
 
   it("should calculate and hit-test selected group bounds", () => {

@@ -16,6 +16,8 @@ import type {
 } from "../../types";
 import { BoardUtil, ColumnUtil, FrameUtil, MindUtil } from "../../utils";
 import { constrainCreateGeometry } from "../../interactions/createGesture";
+import { builtinRotation, tiltedBounds } from "../../utils/tilt";
+import { tryResolveBoardAccess } from "../access";
 
 /** 旧 useCreateFrame 的最小创建尺寸（画布单位） */
 export const FRAME_CREATE_MIN_SIZE = 10;
@@ -34,7 +36,12 @@ export function collectFrameChildren(
     element =>
       element.type !== "frame" &&
       element.type !== "arrow" &&
-      FrameUtil.isElementInFrame(element, frame) &&
+      FrameUtil.isElementInFrame(
+        element,
+        frame,
+        frame.containmentPolicy,
+        tryResolveBoardAccess(api)?.getBounds(element) ?? undefined
+      ) &&
       api.canContain("frame", element)
   );
 }
@@ -63,7 +70,7 @@ export function getElementBounds(element: BoardElement): ElementBounds | null {
     typeof width === "number" &&
     typeof height === "number"
   ) {
-    return { minX: x, minY: y, maxX: x + width, maxY: y + height };
+    return tiltedBounds({ x, y, width, height }, builtinRotation(element));
   }
   return null;
 }
@@ -106,7 +113,10 @@ export const frameCreateGesture: CustomCreateGesture = {
 
         // 松手时按子元素包围盒扩张边界（与旧实现 FrameUtil.calculateFrameBounds 同一规则）
         const childBounds = state.captured
-          .map(getElementBounds)
+          .map(
+            element =>
+              tryResolveBoardAccess(endCtx.api)?.getBounds(element) ?? getElementBounds(element)
+          )
           .filter((bounds): bounds is ElementBounds => bounds !== null);
         const bounds = FrameUtil.calculateFrameBoundsFromBounds(state.frame, childBounds);
         const frame: FrameElement = { ...state.frame, ...bounds, children: [] };

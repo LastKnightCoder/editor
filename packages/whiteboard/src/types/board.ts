@@ -15,6 +15,17 @@ export interface ContextMenuContext extends BoardContextMenuPayload {
   board: Board;
 }
 
+/** 右键菜单分区，按此顺序排列，分区之间画分隔线；未声明的条目归入 element（类型专属） */
+export const MENU_SECTIONS = [
+  "clipboard",
+  "style",
+  "arrange",
+  "structure",
+  "element",
+  "output",
+] as const;
+export type MenuSection = (typeof MENU_SECTIONS)[number];
+
 // 插件返回的右键菜单项
 export interface PluginContextMenuItem {
   key: string;
@@ -23,6 +34,11 @@ export interface PluginContextMenuItem {
   shortcut?: string;
   danger?: boolean;
   disabled?: boolean;
+  /** 不可用的原因，禁用时显示在快捷键位置 */
+  disabledReason?: string;
+  section?: MenuSection;
+  /** 子菜单内的分组：相邻条目分组不同时画分隔线 */
+  subgroup?: string;
   priority: number; // 排序优先级，数字越小越靠前
   children?: PluginContextMenuItem[]; // 支持两级嵌套
   onSelect: (context: ContextMenuContext) => void;

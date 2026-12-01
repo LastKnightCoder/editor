@@ -22,7 +22,7 @@ import {
   useSelectState,
   useSketch,
 } from "../../hooks";
-import { BoardUtil, MindThemeUtil, MindUtil, PathUtil } from "../../utils";
+import { BoardUtil, MindThemeUtil, MindUtil, PathUtil, isLockedOnBoard } from "../../utils";
 import { useMindLayout, useMindMode, useMindTheme } from "../../hooks/useMindTheme";
 import useHandleResize from "./hooks/useHandleResize.ts";
 import { useMindNodeKeyboardNavigation } from "./hooks/useMindNodeKeyboardNavigation.ts";
@@ -254,6 +254,8 @@ const MindNode = (props: MindNodeProps) => {
 
   const handleDoubleClick = useMemoizedFn(
     (e: React.MouseEvent<HTMLDivElement, MouseEvent<HTMLDivElement, Event>>) => {
+      // 锁定的导图不进入编辑，双击交给画布
+      if (isLockedOnBoard(board, element)) return;
       e.stopPropagation();
       setIsEditing(true);
       board.isEditingElements = [...board.isEditingElements.filter(eid => eid !== id), id];
@@ -278,7 +280,7 @@ const MindNode = (props: MindNodeProps) => {
   );
 
   const onContentChange = useMemoizedFn((value: Descendant[]) => {
-    if (!isEditing) return;
+    if (!isEditing || isLockedOnBoard(board, element)) return;
 
     const newElement = produce(element, draft => {
       draft.text = value;
@@ -311,6 +313,7 @@ const MindNode = (props: MindNodeProps) => {
       return;
     }
 
+    if (root.locked) return;
     const newRoot = MindUtil.toggleFold(root, element, direction);
     const rootPath = PathUtil.getPathByElement(board, root);
     if (!rootPath) return;
@@ -550,7 +553,10 @@ const MindNode = (props: MindNodeProps) => {
                 ref={editorRef}
                 initValue={text}
                 readonly={
-                  !isEditing || board.readonly || Boolean(board.document && !collaborativeDocument)
+                  !isEditing ||
+                  isLockedOnBoard(board, element) ||
+                  board.readonly ||
+                  Boolean(board.document && !collaborativeDocument)
                 }
                 className={cn(
                   "box-border w-fit rounded-[4px] p-4",

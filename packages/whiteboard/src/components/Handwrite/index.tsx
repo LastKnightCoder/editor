@@ -1,3 +1,4 @@
+import { flipTransform } from "../../utils/tilt";
 import { memo, useMemo } from "react";
 import { useMemoizedFn } from "ahooks";
 import { If as If } from "@tau/ui";
@@ -106,6 +107,7 @@ const Handwrite = memo((props: HandwriteProps) => {
     <g className={styles.container}>
       <path
         className={styles.strokePath}
+        transform={flipTransform(element, { x, y, width, height })}
         d={pathData}
         fill={fillColor}
         fillOpacity={style.opacity}

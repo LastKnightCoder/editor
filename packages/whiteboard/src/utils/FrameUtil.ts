@@ -15,6 +15,7 @@ import {
 } from "../types/frame";
 import { isRectIntersect, getRectIntersectionArea } from "./common";
 import { PathUtil } from "./PathUtil";
+import { builtinRotation, tiltedBounds } from "./tilt";
 
 const LOCAL_STORAGE_KEY = "whiteboard-frame";
 
@@ -170,7 +171,8 @@ export class FrameUtil {
   static isElementInFrame(
     element: BoardElement,
     frame: FrameElement,
-    policy: "full" | "partial" = "partial"
+    policy: "full" | "partial" = "partial",
+    bounds?: ElementBounds
   ): boolean {
     const frameBounds = {
       x: frame.x - frame.padding,
@@ -179,11 +181,17 @@ export class FrameUtil {
       height: frame.height + 2 * frame.padding,
     };
 
+    const outer =
+      bounds ??
+      tiltedBounds(
+        { x: element.x, y: element.y, width: element.width || 0, height: element.height || 0 },
+        builtinRotation(element)
+      );
     const elementBounds = {
-      x: element.x,
-      y: element.y,
-      width: element.width || 0,
-      height: element.height || 0,
+      x: outer.minX,
+      y: outer.minY,
+      width: outer.maxX - outer.minX,
+      height: outer.maxY - outer.minY,
     };
 
     if (policy === "full") {

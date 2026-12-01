@@ -24,3 +24,4 @@ export * from "./HandwriteUtil";
 export * from "./HandwriteGroupUtil";
 export * from "./ExportImageUtil";
 export * from "./LayerOrderUtil";
+export * from "./ElementEditUtil";

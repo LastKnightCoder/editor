@@ -33,6 +33,9 @@ export const SelectionContext = createContext<Selection | SelectionStore | null>
 /** 静态元素层（选中的箭头/内部连接元素已提升到交互层时）强制无选区；元素级选中订阅据此短路 */
 export const StaticSelectionContext = createContext(false);
 
+/** 当前渲染的元素是否锁定：缩放手柄与文字编辑入口据此隐藏；每个元素各自提供，不向子元素继承 */
+export const ElementLockedContext = createContext(false);
+
 export const BoardStateContext = createContext<{
   movingStore: MovingElementsStore;
   simplifiedRenderZoomThreshold: number;

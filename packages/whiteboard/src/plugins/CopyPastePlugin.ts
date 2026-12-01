@@ -12,25 +12,35 @@ import {
   PluginContextMenuItem,
 } from "../types";
 import {
+  BoardUtil,
   PathUtil,
   buildClipboardPayload,
   getElementGroupId,
   writeClipboardPayload,
   deleteBoardElements,
   RichTextUtil,
-  getLayerOrderActionState,
-  executeLayerOrderAction,
+  isLockedOnBoard,
 } from "../utils";
 import { SelectTransforms, ViewPortTransforms } from "../transforms";
 
-import { detectHotkeyPlatform, formatHotkey } from "../utils/hotkeyFormat";
-
 import { v4 as getUuid } from "uuid";
 import React from "react";
-import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, Copy, Trash2 } from "lucide-react";
+import { Copy } from "lucide-react";
+import { buildEditMenu } from "./editMenu";
+import {
+  getDuplicateAnchor,
+  getDuplicateTargets,
+  shiftDuplicateTransfer,
+  translateDuplicateElements,
+} from "../utils/ElementDuplicateUtil";
+import { buildCopyInsertion, type ElementDropDestination } from "../utils/ElementDropUtil";
 import { isMarkdownLikeText } from "@tau/markdown";
 
 import { Descendant } from "slate";
+
+const DUPLICATE_OFFSET = 16;
+/** 菜单与快捷键各持一个插件实例，上一次创建副本的记录按画布共享 */
+const lastDuplicates = new WeakMap<Board, { sources: string[]; copies: string[] }>();
 
 export class CopyPastePlugin implements IBoardPlugin {
   name = "copy-paste";
@@ -118,135 +128,55 @@ export class CopyPastePlugin implements IBoardPlugin {
 
   getContextMenu(context: ContextMenuContext): PluginContextMenuItem[] {
     const { targetElements, board } = context;
-    const items: PluginContextMenuItem[] = [];
-    const targetCount = targetElements.length;
-    // 复制不走 hotkeys 仲裁（监听 clipboard 事件），文字仅按平台生成
-    const copyShortcut = formatHotkey("mod+c", detectHotkeyPlatform());
-    const deleteShortcut =
-      board.extensions?.api.getShortcut("tau.selection.delete") ??
-      formatHotkey("delete", detectHotkeyPlatform());
-
-    // 复制菜单项
-    if (targetCount === 0) {
-      // 没有选中元素时，显示禁用的复制项
-      items.push({
-        key: "copy",
-        ...menuText(board, "menus.clipboard.copy"),
-        icon: React.createElement(Copy, { size: 14 }),
-        shortcut: copyShortcut,
-        priority: 300,
-        disabled: true,
-        onSelect: () => {},
-      });
-    } else {
-      const layerActionState = getLayerOrderActionState(board, targetElements);
-      items.push({
-        key: "copy",
-        ...menuText(
-          board,
-          targetCount > 1 ? "menus.clipboard.copySelected" : "menus.clipboard.copyElement"
-        ),
-        icon: React.createElement(Copy, { size: 14 }),
-        shortcut: copyShortcut,
-        priority: 300,
-        onSelect: (ctx: ContextMenuContext) => {
-          // 过滤掉容器内的元素
-          const filteredElements = this.filterContainerChildren(ctx.board, targetElements);
-          const payload = buildClipboardPayload(ctx.board, filteredElements);
-          if (!payload) return;
-          const text = ctx.board.capabilityService.getClipboardText(filteredElements);
-          writeClipboardPayload(payload, text).then(success => {
-            if (!success) {
-              console.warn("复制到剪贴板失败");
-            }
-          });
-        },
-      });
-
-      items.push(
-        {
-          key: "layer-move-up",
-          ...menuText(board, "menus.clipboard.up"),
-          icon: React.createElement(ArrowUp, { size: 14 }),
-          priority: 304,
-          disabled: layerActionState.moveUpDisabled,
-          onSelect: (ctx: ContextMenuContext) => {
-            executeLayerOrderAction(ctx.board, ctx.targetElements, "move-up");
-          },
-        },
-        {
-          key: "layer-move-down",
-          ...menuText(board, "menus.clipboard.down"),
-          icon: React.createElement(ArrowDown, { size: 14 }),
-          priority: 305,
-          disabled: layerActionState.moveDownDisabled,
-          onSelect: (ctx: ContextMenuContext) => {
-            executeLayerOrderAction(ctx.board, ctx.targetElements, "move-down");
-          },
-        },
-        {
-          key: "layer-move-top",
-          ...menuText(board, "menus.clipboard.top"),
-          icon: React.createElement(ArrowUpToLine, { size: 14 }),
-          priority: 306,
-          disabled: layerActionState.moveTopDisabled,
-          onSelect: (ctx: ContextMenuContext) => {
-            executeLayerOrderAction(ctx.board, ctx.targetElements, "move-top");
-          },
-        },
-        {
-          key: "layer-move-bottom",
-          ...menuText(board, "menus.clipboard.bottom"),
-          icon: React.createElement(ArrowDownToLine, { size: 14 }),
-          priority: 307,
-          disabled: layerActionState.moveBottomDisabled,
-          onSelect: (ctx: ContextMenuContext) => {
-            executeLayerOrderAction(ctx.board, ctx.targetElements, "move-bottom");
-          },
-        }
-      );
-
-      // 删除菜单项（仅在非只读且非演示模式时显示）
-      const canDelete =
-        !board.readonly &&
-        !board.presentationManager.isPresentationMode &&
-        !board.presentationManager.isCreatingSequence;
-
-      if (canDelete) {
-        items.push({
-          key: "delete",
-          ...menuText(
-            board,
-            targetCount > 1 ? "menus.clipboard.deleteSelected" : "menus.clipboard.deleteElement"
-          ),
-          icon: React.createElement(Trash2, { size: 14 }),
-          shortcut: deleteShortcut,
-          priority: 310,
-          danger: true,
-          onSelect: (ctx: ContextMenuContext) => {
-            // 过滤掉容器内的元素，避免重复删除
-            const filteredElements = this.filterContainerChildren(ctx.board, targetElements);
-            const deleted = deleteBoardElements(ctx.board, filteredElements);
-            if (!deleted) return;
-            const targetIds = new Set(filteredElements.map(element => element.id));
-            const remainingSelected = ctx.board.selection.selectedElements.filter(
-              element => !targetIds.has(element.id)
-            );
-            SelectTransforms.updateSelectArea(ctx.board, {
-              selectArea: null,
-              selectedElements: remainingSelected,
-            });
-          },
+    const items = buildEditMenu(context, {
+      copy: (target, elements) => {
+        const filteredElements = this.filterContainerChildren(target, [...elements]);
+        const payload = buildClipboardPayload(target, filteredElements);
+        if (!payload) return;
+        const text = target.capabilityService.getClipboardText(filteredElements);
+        void writeClipboardPayload(payload, text).then(success => {
+          if (!success) console.warn("复制到剪贴板失败");
         });
-      }
-    }
+      },
+      cut: (target, elements) => {
+        void this.cutElements(target, elements).catch(error => {
+          console.error("剪切失败", error);
+        });
+      },
+      paste: target => {
+        void this.pasteFromSystemClipboard(target).catch(error => {
+          console.error("读取剪贴板失败", error);
+        });
+      },
+      remove: (target, elements) => {
+        // 过滤掉容器内的元素，避免重复删除；锁定元素保留
+        const filteredElements = this.filterContainerChildren(
+          target,
+          elements.filter(element => !isLockedOnBoard(target, element))
+        );
+        if (!deleteBoardElements(target, filteredElements)) return;
+        const targetIds = new Set(filteredElements.map(element => element.id));
+        SelectTransforms.updateSelectArea(target, {
+          selectArea: null,
+          selectedElements: target.selection.selectedElements.filter(
+            element => !targetIds.has(element.id)
+          ),
+        });
+      },
+    });
 
-    if (targetCount && board.document?.pages && board.document.moveToPage && !board.readonly) {
+    if (
+      targetElements.length &&
+      board.document?.pages &&
+      board.document.moveToPage &&
+      !board.readonly
+    ) {
       items.push({
         key: "move-to-page",
         ...menuText(board, "menus.clipboard.movePage"),
         icon: React.createElement(Copy, { size: 14 }),
-        priority: 306,
+        section: "structure",
+        priority: 42,
         onSelect: () => {},
         children: board.document.pages().map(page => {
           const title = page.title;
@@ -267,12 +197,14 @@ export class CopyPastePlugin implements IBoardPlugin {
   }
 
   onCopy(e: ClipboardEvent, board: Board) {
-    // 读取当前所有选择的元素
-    const selectedElements = board.selection.selectedElements;
-    if (selectedElements.length === 0) return;
+    this.copyElements(e, board, board.selection.selectedElements);
+  }
+
+  private copyElements(e: ClipboardEvent, board: Board, elements: readonly BoardElement[]) {
+    if (elements.length === 0) return;
 
     // 过滤掉容器内的元素
-    const filteredElements = this.filterContainerChildren(board, selectedElements);
+    const filteredElements = this.filterContainerChildren(board, [...elements]);
 
     const payload = buildClipboardPayload(board, filteredElements);
     if (!payload) return;
@@ -287,7 +219,13 @@ export class CopyPastePlugin implements IBoardPlugin {
   }
 
   onCut(e: ClipboardEvent, board: Board) {
-    const selectedElements = board.selection.selectedElements;
+    // 锁定元素不剪切，留在原地与选区里
+    const kept = board.selection.selectedElements.filter(element =>
+      isLockedOnBoard(board, element)
+    );
+    const selectedElements = board.selection.selectedElements.filter(
+      element => !isLockedOnBoard(board, element)
+    );
     if (selectedElements.length === 0) return;
 
     // 过滤掉容器内的元素，避免重复删除
@@ -306,12 +244,12 @@ export class CopyPastePlugin implements IBoardPlugin {
       }
     }
 
-    if (board.document) this.onCopy(e, board);
+    if (board.document) this.copyElements(e, board, selectedElements);
     board.apply(ops);
-    if (!board.document) this.onCopy(e, board);
+    if (!board.document) this.copyElements(e, board, selectedElements);
     SelectTransforms.updateSelectArea(board, {
       selectArea: null,
-      selectedElements: [],
+      selectedElements: kept,
     });
   }
 
@@ -351,6 +289,7 @@ export class CopyPastePlugin implements IBoardPlugin {
     const selected = board.selection.selectedElements;
     if (selected.length !== 1 || board.isEditingElements.length > 0) return false;
     const target = selected[0];
+    if (isLockedOnBoard(board, target)) return false;
     const pasteInto = board.capabilityService.getClipboardCapability(target.type).pasteInto;
     if (!pasteInto) return false;
     const payloads = candidates.flatMap(candidate => {
@@ -407,44 +346,8 @@ export class CopyPastePlugin implements IBoardPlugin {
     if (elements.length === 0) {
       return false;
     }
-
-    // 收集所有需要替换的ID映射，包括子元素
-    const idMaps = new Map<string, string>();
-    this.collectAllIds(elements, idMaps);
-
-    elements.forEach(element => {
-      // 更新元素位置并替换所有ID引用
-      this.updateElementIds(element, idMaps);
-    });
-
-    const groupIdMaps = new Map<string, string>();
-    this.collectGroupIds(elements, groupIdMaps);
-    elements.forEach(element => {
-      this.updateGroupIds(element, groupIdMaps);
-    });
-
-    const childrenLength = board.children.length;
-    const ops: Operation[] = [];
-    for (const element of elements) {
-      const path = [childrenLength];
-      ops.push({
-        type: "insert_node",
-        path,
-        node: element,
-      });
-    }
-
-    ops.push({
-      type: "set_selection",
-      properties: board.selection,
-      newProperties: {
-        selectedElements: elements,
-        selectArea: null,
-      },
-    });
-
     try {
-      board.apply(ops);
+      this.insertElements(board, elements);
     } catch (error) {
       // 剪贴板可能携带第三方元素，数据不合规时放弃本次粘贴（不落入文本粘贴兜底）
       if (error instanceof WhiteboardValidationError) {
@@ -455,12 +358,225 @@ export class CopyPastePlugin implements IBoardPlugin {
       }
       throw error;
     }
-    if (!board.document) this.syncPastedContentRefs(elements);
     ViewPortTransforms.centerElementsIfNotInViewPort(board, elements);
 
     e.preventDefault();
     e.stopImmediatePropagation();
     return true;
+  }
+
+  /** 值模式插入：换新 id 与组 id，插到顶层末尾并选中；返回插入后的元素 */
+  private insertElements(
+    board: Board,
+    elements: BoardElement[],
+    destinations: readonly ElementDropDestination[] = []
+  ): BoardElement[] {
+    const idMaps = new Map<string, string>();
+    this.collectAllIds(elements, idMaps);
+    elements.forEach(element => {
+      this.updateElementIds(element, idMaps);
+    });
+
+    const groupIdMaps = new Map<string, string>();
+    this.collectGroupIds(elements, groupIdMaps);
+    elements.forEach(element => {
+      this.updateGroupIds(element, groupIdMaps);
+    });
+
+    const placements = destinations.map(destination => ({
+      ...destination,
+      elementIds: destination.elementIds.flatMap(id => {
+        const mapped = idMaps.get(id);
+        return mapped ? [mapped] : [];
+      }),
+    }));
+    const ops = buildCopyInsertion(board, elements, placements);
+    ops.push({
+      type: "set_selection",
+      properties: board.selection,
+      newProperties: {
+        selectedElements: elements,
+        selectArea: null,
+      },
+    });
+    board.apply(ops);
+    if (!board.document) this.syncPastedContentRefs(elements);
+    return elements;
+  }
+
+  /** 菜单里的剪切：没有原生剪贴板事件，写系统剪贴板后删除；锁定元素跳过 */
+  async cutElements(board: Board, elements: readonly BoardElement[]): Promise<void> {
+    const targets = this.filterContainerChildren(
+      board,
+      elements.filter(element => !isLockedOnBoard(board, element))
+    );
+    const valid = board.captureSubmission();
+    const children = board.children,
+      selection = board.selection;
+    if (!valid()) return;
+    const payload = buildClipboardPayload(board, targets);
+    if (!payload) return;
+    const copied = await writeClipboardPayload(
+      payload,
+      board.capabilityService.getClipboardText(targets)
+    );
+    if (!copied || !valid() || board.children !== children || board.selection !== selection) return;
+    const latest = targets.flatMap(element => {
+      const node = BoardUtil.getElementById(board, element.id);
+      return node && !isLockedOnBoard(board, node) ? [node] : [];
+    });
+    if (latest.length !== targets.length || !deleteBoardElements(board, latest)) return;
+    const removedIds = new Set(latest.map(element => element.id));
+    SelectTransforms.updateSelectArea(board, {
+      selectArea: null,
+      selectedElements: selection.selectedElements.filter(element => !removedIds.has(element.id)),
+    });
+  }
+
+  /** 系统剪贴板也进入完整的 ingest 链，保留白板结构与媒体类型。 */
+  async pasteFromSystemClipboard(board: Board): Promise<void> {
+    const valid = board.captureSubmission();
+    const selection = board.selection,
+      children = board.children;
+    if (!valid()) return;
+    const data = new DataTransfer();
+    if (navigator.clipboard.read) {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        for (const type of item.types) {
+          const blob = await item.getType(type);
+          if (type === "application/json" || type.startsWith("text/"))
+            data.setData(type, await blob.text());
+          else data.items.add(new File([blob], "clipboard", { type }));
+        }
+      }
+    } else {
+      data.setData("text/plain", await navigator.clipboard.readText());
+    }
+    if (!valid() || board.selection !== selection || board.children !== children) return;
+    board.onPaste(new ClipboardEvent("paste", { clipboardData: data, cancelable: true }));
+  }
+
+  /** 导图有自己的 ⌘D（复制分支），通用创建副本不处理 */
+  canDuplicate(board: Board, elements: BoardElement[]): boolean {
+    return (
+      !board.readonly &&
+      elements.length > 0 &&
+      !elements.some(element => element.type === "mind-node") &&
+      board.captureSubmission()() &&
+      getDuplicateTargets(board, elements).length > 0
+    );
+  }
+
+  /**
+   * 创建副本：默认右下偏移 16px；副本被挪动后再次创建，沿用这次的位移；
+   * 传入 offset 时按给定位移放置（Alt 拖出副本）。
+   * 文档模式经 transfer 导入，位移在导入前写进包里，整次创建是一步撤销。
+   */
+  async duplicate(
+    board: Board,
+    elements: BoardElement[],
+    offset?: readonly [number, number],
+    destinations: readonly ElementDropDestination[] = []
+  ): Promise<void> {
+    if (!this.canDuplicate(board, elements)) return;
+    const targets = getDuplicateTargets(board, elements);
+    if (!targets.length) return;
+    if (destinations.some(destination => !BoardUtil.getElementById(board, destination.containerId)))
+      return;
+    const prepared = targets.map(element => {
+      const parent = BoardUtil.getParent(board, element);
+      const placement = destinations.find(destination =>
+        destination.elementIds.includes(element.id)
+      );
+      const container = placement && BoardUtil.getElementById(board, placement.containerId);
+      return parent && parent.id !== container?.id
+        ? board.capabilityService.releaseContainedElement(parent, element)
+        : element;
+    });
+    const [dx, dy] = offset ?? this.duplicateOffset(board, targets);
+    let copies: BoardElement[];
+    if (board.document?.exportTransfer && board.document.importTransfer) {
+      const bundle = board.document.exportTransfer(targets.map(element => element.id));
+      // 有序容器的渲染坐标由布局派生，导出包中的原始几何不能直接作为拖动副本的起点。
+      bundle.pages = bundle.pages.map(page => ({
+        ...page,
+        elements: page.elements.map(node => {
+          const source = targets.find(element => element.id === node.id);
+          return source && [source.x, source.y, source.width, source.height].every(Number.isFinite)
+            ? {
+                ...node,
+                geometry: {
+                  ...node.geometry,
+                  x: source.x,
+                  y: source.y,
+                  width: source.width,
+                  height: source.height,
+                },
+              }
+            : node;
+        }),
+      }));
+      shiftDuplicateTransfer(board, bundle, dx, dy);
+      bundle.pages = bundle.pages.map(page => ({
+        ...page,
+        elements: page.elements.map(node => {
+          const released = prepared.find(element => element.id === node.id);
+          return released && released !== targets.find(element => element.id === node.id)
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  resizable: true,
+                  autoHeight: false,
+                  ...(Object.hasOwn(released, "maxWidth") ? { maxWidth: released.maxWidth } : {}),
+                  ...(Object.hasOwn(released, "maxHeight")
+                    ? { maxHeight: released.maxHeight }
+                    : {}),
+                  ...(Object.hasOwn(released, "resized") ? { resized: released.resized } : {}),
+                },
+              }
+            : node;
+        }),
+      }));
+      bundle.presentations = [];
+      try {
+        await board.document.importTransfer(bundle, false, destinations);
+      } catch (error) {
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : whiteboardT(board, "menus.clipboard.importFailed")
+        );
+        return;
+      }
+      copies = [...board.selection.selectedElements];
+    } else {
+      copies = this.insertElements(
+        board,
+        translateDuplicateElements(board, prepared, dx, dy),
+        destinations
+      );
+    }
+    lastDuplicates.set(board, {
+      sources: targets.map(element => element.id),
+      copies: copies.map(element => element.id),
+    });
+  }
+
+  private duplicateOffset(board: Board, targets: BoardElement[]): [number, number] {
+    const last = lastDuplicates.get(board);
+    const ids = targets.map(element => element.id);
+    if (last && last.copies.length === ids.length && last.copies.every(id => ids.includes(id))) {
+      const sources = last.sources.flatMap(id => {
+        const node = BoardUtil.getElementById(board, id);
+        return node ? [node] : [];
+      });
+      const from = sources.length === last.sources.length && getDuplicateAnchor(board, sources);
+      const to = getDuplicateAnchor(board, targets);
+      if (from && to) return [to.x - from.x, to.y - from.y];
+    }
+    return [DUPLICATE_OFFSET, DUPLICATE_OFFSET];
   }
 
   private tryPasteTextAsRichText(e: ClipboardEvent, board: Board): boolean {

@@ -127,7 +127,9 @@ export class ResizingState implements InteractionState {
     if (end.x !== this.start.x || end.y !== this.start.y) this.moved = true;
     if (!this.moved) return true;
     this.end = end;
-    this.preview(() => this.callbacks.onResize(this.start, end, event.shiftKey, !event.altKey));
+    this.preview(() =>
+      this.callbacks.onResize(this.start, end, event.shiftKey, !(event.metaKey || event.ctrlKey))
+    );
     return true;
   }
   onGlobalPointerMove(event: PointerEvent) {

@@ -1,7 +1,7 @@
 import type Board from "../../Board";
 import type { BoardElement, Operation } from "../../types";
 import { SnapBehavior } from "../../types/capabilities";
-import { PathUtil } from "../../utils";
+import { PathUtil, isLockedOnBoard } from "../../utils";
 import { ContinuousArrowMoveState } from "./ContinuousArrowMoveState";
 
 /**
@@ -26,13 +26,15 @@ export class KeyboardMoveState extends ContinuousArrowMoveState {
   // 执行元素移动 - 为键盘方向键移动服务
   private moveSelectedElementsByOffset(board: Board, offsetX: number, offsetY: number) {
     const selectedElements = board.selection.selectedElements;
-    if (selectedElements.length === 0) return false;
+    // 锁定元素不随方向键移动，但留在选区里
+    const movable = selectedElements.filter(element => !isLockedOnBoard(board, element));
+    if (movable.length === 0) return false;
 
     const capService = board.capabilityService;
     const operations: Operation[] = [];
     const movedElements: BoardElement[] = [];
 
-    selectedElements.forEach(element => {
+    movable.forEach(element => {
       // 使用 board.moveElement 方法获取移动后的元素位置
       const movedElement = board.moveElement(element, offsetX, offsetY);
       if (movedElement) {
@@ -63,7 +65,10 @@ export class KeyboardMoveState extends ContinuousArrowMoveState {
           properties: board.selection,
           newProperties: {
             selectArea: board.selection.selectArea,
-            selectedElements: movedElements,
+            selectedElements: [
+              ...selectedElements.filter(element => isLockedOnBoard(board, element)),
+              ...movedElements,
+            ],
           },
         },
         false

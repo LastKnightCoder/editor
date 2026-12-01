@@ -126,7 +126,7 @@ const Frame = memo(
     const handleTitleBlur = () => {
       setIsEditingTitle(false);
       titleRef.current?.blur();
-      if (board.document) return;
+      if (board.document || element.locked || board.readonly) return;
       const newTitle = titleRef.current?.getValue() || "";
       const framePath = PathUtil.getPathByElement(board, element);
       if (framePath) {
@@ -234,6 +234,7 @@ const Frame = memo(
         >
           <div
             className="pointer-events-auto flex h-full w-fit items-center"
+            data-whiteboard-group-entry-ignore=""
             onPointerDown={e => {
               e.stopPropagation();
             }}
@@ -242,6 +243,7 @@ const Frame = memo(
             }}
             onDoubleClick={e => {
               e.stopPropagation();
+              if (element.locked || board.readonly) return;
               setIsEditingTitle(true);
               // 这里提前设置为 true，这样才能 focus，通过 React 状态同步就晚了
               titleRef.current?.setContentEditable(true);
@@ -272,7 +274,7 @@ const Frame = memo(
                     ? "0 1px 1px rgba(0,0,0,0.25)"
                     : "0 1px 1px rgba(255,255,255,0.25)",
               }}
-              contentEditable={isEditingTitle}
+              contentEditable={isEditingTitle && !element.locked && !board.readonly}
               onBlur={handleTitleBlur}
               onPressEnter={handleTitleBlur}
             />

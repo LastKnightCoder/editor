@@ -10,7 +10,7 @@ interface BuiltinSpec extends Omit<WhiteboardContractDefinition, "type" | "dataV
   transient?: readonly string[];
   body?: string;
 }
-const common = ["groupId", "resizable", "autoHeight", "sketch"];
+const common = ["groupId", "resizable", "autoHeight", "sketch", "flipX", "flipY", "locked"];
 /** 仅分类宿主已知字段；未知插件仍由其精确契约处理。 */
 const specs: Readonly<Record<string, BuiltinSpec>> = {
   richtext: {

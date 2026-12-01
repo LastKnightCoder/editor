@@ -5,6 +5,7 @@ import { CULL_CELL_PX, viewportCellStart } from "../../utils/ViewportUtil";
 import Grid from "../Grid";
 import SelectArea from "../SelectArea";
 import GroupSelectionBounds from "../GroupSelectionBounds";
+import SelectionRotateHandle from "../SelectionRotateHandle";
 import ReferenceLines from "../ReferenceLines";
 import { ArrowMarkerSvg } from "../ArrowMarkers";
 import ArrowCustomConnectOverlay from "../ArrowCustomConnectOverlay";
@@ -223,6 +224,7 @@ const BoardContent = memo(
             <g data-export-ignore="true">
               <GroupSelectionBounds />
             </g>
+            <SelectionRotateHandle />
             <g data-export-ignore="true">
               <ReferenceLines board={board} zoom={zoom} />
             </g>

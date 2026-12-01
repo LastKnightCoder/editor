@@ -12,6 +12,57 @@ import { PathUtil } from "../utils/PathUtil";
 import { BoardUtil } from "../utils/BoardUtil";
 import { ARROW_CONNECT_ID } from "../constants/arrow";
 import { SelectTransforms } from "../transforms/SelectTransforms";
+import {
+  boxCenter,
+  builtinRotation,
+  hitTilted,
+  keepAnchor,
+  rotatePoint,
+  tiltedBounds,
+} from "../utils/tilt";
+import { EHandlerPosition as HandlerPosition } from "../types/resize";
+
+/** 缩放手柄在框上的位置（与 PointUtil.getResizePointFromRect 一致；这里不引 PointUtil 以免循环依赖） */
+function handleOf(
+  box: { x: number; y: number; width: number; height: number },
+  position: HandlerPosition
+) {
+  const left = box.x,
+    right = box.x + box.width,
+    top = box.y,
+    bottom = box.y + box.height,
+    middleX = box.x + box.width / 2,
+    middleY = box.y + box.height / 2;
+  switch (position) {
+    case HandlerPosition.TopLeft:
+      return { x: left, y: top };
+    case HandlerPosition.Top:
+      return { x: middleX, y: top };
+    case HandlerPosition.TopRight:
+      return { x: right, y: top };
+    case HandlerPosition.Left:
+      return { x: left, y: middleY };
+    case HandlerPosition.Right:
+      return { x: right, y: middleY };
+    case HandlerPosition.BottomLeft:
+      return { x: left, y: bottom };
+    case HandlerPosition.Bottom:
+      return { x: middleX, y: bottom };
+    case HandlerPosition.BottomRight:
+      return { x: right, y: bottom };
+  }
+}
+
+const OPPOSITE: Record<HandlerPosition, HandlerPosition> = {
+  [HandlerPosition.TopLeft]: HandlerPosition.BottomRight,
+  [HandlerPosition.TopRight]: HandlerPosition.BottomLeft,
+  [HandlerPosition.BottomLeft]: HandlerPosition.TopRight,
+  [HandlerPosition.BottomRight]: HandlerPosition.TopLeft,
+  [HandlerPosition.Top]: HandlerPosition.Bottom,
+  [HandlerPosition.Bottom]: HandlerPosition.Top,
+  [HandlerPosition.Left]: HandlerPosition.Right,
+  [HandlerPosition.Right]: HandlerPosition.Left,
+};
 
 export type CommonElement = BoardElement & {
   x: number;
@@ -19,6 +70,12 @@ export type CommonElement = BoardElement & {
   width: number;
   height: number;
 };
+
+interface ResizeConstraints {
+  minWidth?: number;
+  maxWidth?: number;
+  height?: number;
+}
 
 export abstract class CommonPlugin implements IBoardPlugin {
   abstract name: string;
@@ -144,7 +201,29 @@ export abstract class CommonPlugin implements IBoardPlugin {
     };
   }
 
+  /** 画布坐标转回元素未旋转时的坐标，供各类型按轴对齐的框做命中判断 */
+  static toLocal(element: CommonElement, x: number, y: number): Point {
+    const degrees = builtinRotation(element);
+    return degrees ? rotatePoint({ x, y }, boxCenter(element), -degrees) : { x, y };
+  }
+
+  getRotation(_board: Board, element: CommonElement) {
+    return builtinRotation(element);
+  }
+
   getArrowBindPoint(
+    board: Board,
+    element: CommonElement,
+    connectId: string,
+    customOffset?: CustomOffset
+  ) {
+    const point = this.getLocalArrowBindPoint(board, element, connectId, customOffset);
+    const degrees = builtinRotation(element);
+    return point && degrees ? rotatePoint(point, boxCenter(element), degrees) : point;
+  }
+
+  /** 元素未旋转时的连接点；旋转由 getArrowBindPoint 统一换算 */
+  protected getLocalArrowBindPoint(
     _board: Board,
     element: CommonElement,
     connectId: string,
@@ -188,6 +267,8 @@ export abstract class CommonPlugin implements IBoardPlugin {
   }
 
   isHit(_board: Board, element: CommonElement, x: number, y: number) {
+    const degrees = builtinRotation(element);
+    if (degrees) return hitTilted(element, degrees, { x, y });
     const { x: left, y: top, width, height } = element;
 
     return x >= left && x <= left + width && y >= top && y <= top + height;
@@ -202,6 +283,8 @@ export abstract class CommonPlugin implements IBoardPlugin {
   }
 
   getBounds(_board: Board, element: CommonElement) {
+    const degrees = builtinRotation(element);
+    if (degrees) return tiltedBounds(element, degrees);
     const { x = 0, y = 0, width = 0, height = 0 } = element;
     return {
       minX: x,
@@ -218,7 +301,84 @@ export abstract class CommonPlugin implements IBoardPlugin {
   ) {
     if (!selectArea) return false;
     const selectRect = selectAreaToRect(selectArea);
-    return isRectIntersect(element, selectRect);
+    const degrees = builtinRotation(element);
+    if (!degrees) return isRectIntersect(element, selectRect);
+    const bounds = tiltedBounds(element, degrees);
+    return isRectIntersect(
+      {
+        x: bounds.minX,
+        y: bounds.minY,
+        width: bounds.maxX - bounds.minX,
+        height: bounds.maxY - bounds.minY,
+      },
+      selectRect
+    );
+  }
+
+  /**
+   * 旋转元素在自身方向上缩放：指针转回局部坐标算出新框，再平移让对侧手柄在画布上不动。
+   * 角度为 0 时同样修正等比缩放与越过对侧时的锚点。
+   */
+  static rotatedResizeBox(
+    origin: CommonElement,
+    position: EHandlerPosition,
+    startPoint: Point,
+    endPoint: Point,
+    isPreserveRatio: boolean,
+    degrees: number,
+    constraints?: ResizeConstraints
+  ) {
+    const center = boxCenter(origin);
+    const start = rotatePoint(startPoint, center, -degrees);
+    const end = rotatePoint(endPoint, center, -degrees);
+    const box = getResizedBBox(origin, position, start, end, isPreserveRatio);
+    box.width = Math.max(
+      constraints?.minWidth ?? 0,
+      Math.min(constraints?.maxWidth ?? Infinity, box.width)
+    );
+    if (constraints?.height !== undefined) box.height = constraints.height;
+    const anchor = handleOf(origin, OPPOSITE[position]);
+    const handle = handleOf(origin, position);
+    // 等比缩放和越过对侧时，新框对应的锚点不一定仍在旧的局部坐标上。
+    const nextAnchor = {
+      x:
+        handle.x === anchor.x
+          ? box.x + box.width / 2
+          : handle.x + end.x - start.x < anchor.x
+            ? box.x + box.width
+            : box.x,
+      y:
+        handle.y === anchor.y
+          ? box.y + box.height / 2
+          : handle.y + end.y - start.y < anchor.y
+            ? box.y + box.height
+            : box.y,
+    };
+    return keepAnchor(origin, box, anchor, nextAnchor, degrees);
+  }
+
+  /** 本次缩放的新框：未旋转时沿用轴对齐算法，旋转时在元素自身方向上缩放 */
+  protected resizedBox(
+    position: EHandlerPosition,
+    startPoint: Point,
+    endPoint: Point,
+    isPreserveRatio = false,
+    constraints?: ResizeConstraints
+  ) {
+    const origin = this.originResizeElement;
+    if (!origin) return null;
+    const degrees = builtinRotation(origin);
+    return degrees || constraints
+      ? CommonPlugin.rotatedResizeBox(
+          origin,
+          position,
+          startPoint,
+          endPoint,
+          isPreserveRatio,
+          degrees,
+          constraints
+        )
+      : getResizedBBox(origin, position, startPoint, endPoint, isPreserveRatio);
   }
 
   protected onResizeStart(element: CommonElement) {
@@ -234,15 +394,17 @@ export abstract class CommonPlugin implements IBoardPlugin {
     isPreserveRatio = false,
     isAdsorb = false
   ): void | CommonElement {
-    if (!this.originResizeElement) return;
-    const newBBox = getResizedBBox(
-      this.originResizeElement,
+    const newBBox = this.resizedBox(position, startPoint, endPoint, isPreserveRatio);
+    if (!newBBox) return;
+    // 吸附参考线按轴对齐计算，旋转时不适用
+    return this.applyResizedBBox(
+      board,
+      element,
+      newBBox,
       position,
-      startPoint,
-      endPoint,
-      isPreserveRatio
+      isPreserveRatio,
+      isAdsorb && !builtinRotation(element)
     );
-    return this.applyResizedBBox(board, element, newBBox, position, isPreserveRatio, isAdsorb);
   }
 
   /** 把算好的新框经吸附后写入当前节点（只 patch 几何字段）并更新选区。 */

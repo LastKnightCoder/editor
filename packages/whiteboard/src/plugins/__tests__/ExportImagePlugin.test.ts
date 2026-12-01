@@ -73,7 +73,7 @@ describe("ExportImagePlugin", () => {
   });
 });
 
-it("导入失败换语只更新已有反馈，保留抛错时预算并透传未知诊断", async () => {
+it("导入目标失效后换语只更新已有反馈，并透传外部文件导入诊断", async () => {
   const source = createLocaleStore("zh-CN");
   const runtime = createI18nRuntime({ localeSource: source });
   const board = new Board(
@@ -82,10 +82,10 @@ it("导入失败换语只更新已有反馈，保留抛错时预算并透传未�
     { selectedElements: [], selectArea: null }
   );
   bindWhiteboardI18n(board, runtime);
-  const importing = vi.fn().mockResolvedValue([]);
+  const importing = vi.fn().mockRejectedValue(new Error("外部解析诊断"));
   board.document = {
     exportFile: async () => new Blob(),
-    importTransfer: importing,
+    importFile: importing,
   } as unknown as WhiteboardDocumentBinding;
   const nativeCreate = document.createElement.bind(document);
   let input: HTMLInputElement | undefined;
@@ -103,53 +103,40 @@ it("导入失败换语只更新已有反馈，保留抛错时预算并透传未�
     .getContextMenu(context)
     .find(item => item.key === "import-whiteboard-data");
   if (!action) throw new Error("导入动作未生成");
-  let sizeReads = 0;
   try {
     action.onSelect(context);
     if (!input) throw new Error("原生文件选择器未创建");
-    expect(input.accept).toBe(".json,application/json");
+    expect(input.accept).toBe(".zip,application/zip,.json,application/json");
+    const file = new File(["{}"], "whiteboard.json", { type: "application/json" });
     Object.defineProperty(input, "files", {
       configurable: true,
-      value: [
-        {
-          get size() {
-            sizeReads++;
-            return 33 * 1024 * 1024;
-          },
-        },
-      ],
+      value: [file],
     });
+    board.setActive(false);
     input.dispatchEvent(new Event("change"));
     await vi.waitFor(() => expect(errors).toHaveBeenCalledTimes(1));
     const readFeedback = toast
       .items()
       .find(item => item.id === errors.mock.results[0].value)?.getMessage;
     if (!readFeedback) throw new Error("自产错误没有稳定翻译反馈");
-    const original = readFeedback(),
-      capturedReads = sizeReads;
+    const original = readFeedback();
     for (const locale of ["zh-TW", "en-US"]) {
       source.setLocale(locale);
       readFeedback();
-      expect(sizeReads).toBe(capturedReads);
       expect(errors).toHaveBeenCalledTimes(1);
       expect(importing).not.toHaveBeenCalled();
     }
     expect(readFeedback()).not.toBe(original);
+    board.setActive(true);
     action.onSelect(context);
     if (!input) throw new Error("第二次文件选择器未创建");
     Object.defineProperty(input, "files", {
       configurable: true,
-      value: [
-        {
-          size: 1,
-          text: async () => {
-            throw new Error("外部解析诊断");
-          },
-        },
-      ],
+      value: [file],
     });
     input.dispatchEvent(new Event("change"));
     await vi.waitFor(() => expect(errors).toHaveBeenCalledTimes(2));
+    expect(importing).toHaveBeenCalledWith(file, true);
     expect(errors.mock.calls[1][0]).toBe("外部解析诊断");
   } finally {
     for (const result of errors.mock.results)

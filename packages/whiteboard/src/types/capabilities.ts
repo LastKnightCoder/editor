@@ -209,6 +209,10 @@ export interface IContainmentCapability {
    */
   onChildInserted?: (board: Board, container: BoardElement) => void;
 
+  /** 收纳副本前的纯排版，与插入合并为一次提交。 */
+  layoutChildren?: (board: Board, container: BoardElement) => BoardElement;
+  /** 副本离开容器时恢复独立编辑属性，不修改原元素。 */
+  releaseChild?: (element: BoardElement) => BoardElement;
   /**
    * 元素移出后的回调
    * @param removedChild 被移除的子元素（可选，用于恢复属性等）

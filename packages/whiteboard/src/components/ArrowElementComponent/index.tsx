@@ -322,7 +322,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
   const commitDescription = useMemoizedFn(() => {
     if (collaborativeDocument) return;
     const currentArrow = BoardUtil.getElementById(board, id) as ArrowElement | null;
-    if (!currentArrow) return;
+    if (!currentArrow || currentArrow.locked || board.readonly) return;
 
     const nextDescription = normalizeDescription(draftDescription);
     const prevDescription = normalizeDescription(currentArrow.description);
@@ -362,7 +362,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
   });
 
   const startEditingDescription = useMemoizedFn(() => {
-    if (board.readonly) return;
+    if (board.readonly || element.locked) return;
     setIsEditingDescription(true);
     isEditingDescriptionRef.current = true;
     addEditingElement();
@@ -573,7 +573,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
               onChange={collaborativeDocument ? undefined : handleDescriptionChange}
               onFocus={handleDescriptionFocus}
               onBlur={handleDescriptionBlur}
-              readonly={!isEditingDescription}
+              readonly={!isEditingDescription || element.locked || board.readonly}
               hotkeyConfigs={descriptionHotkeyConfigs}
               kit={text.kit()}
               className={classNames(styles.descriptionEditor, handTextClass(sketch))}
@@ -582,7 +582,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
           </div>
         </foreignObject>
       )}
-      <If condition={isSelected}>
+      <If condition={isSelected && !element.locked && !board.readonly}>
         {points.map((point, index) => (
           <ArrowActivePoint
             key={index}

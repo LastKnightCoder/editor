@@ -11,6 +11,16 @@ import { compareHotkey, parseHotkey, type HotKey } from "is-hotkey";
 export interface HotkeyCodeSpec {
   code: string;
   shift: boolean;
+  /** 主修饰键（mac 为 ⌘，其它平台为 Ctrl） */
+  mod?: boolean;
+  alt?: boolean;
+}
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
+
+/** 键码条目的展示键串（与 formatHotkey 的写法一致），如 "mod+alt+KeyC"、"Digit1+shift" */
+export function hotkeyCodeKey(spec: HotkeyCodeSpec): string {
+  return `${spec.mod ? "mod+" : ""}${spec.alt ? "alt+" : ""}${spec.code}${spec.shift ? "+shift" : ""}`;
 }
 
 export type HotkeyMatcher = (event: KeyboardEvent) => boolean;
@@ -37,12 +47,14 @@ export function createHotkeyMatcher(key: string | HotkeyCodeSpec): HotkeyMatcher
     return event => compareHotkey(parsed, event);
   }
   if (typeof key?.code !== "string" || typeof key.shift !== "boolean") return null;
+  const mod = key.mod === true,
+    alt = key.alt === true;
   return event =>
     event.code === key.code &&
     event.shiftKey === key.shift &&
-    !event.altKey &&
-    !event.ctrlKey &&
-    !event.metaKey;
+    event.altKey === alt &&
+    (IS_MAC ? event.metaKey : event.ctrlKey) === mod &&
+    (IS_MAC ? event.ctrlKey : event.metaKey) === false;
 }
 
 /** 单个键名的归一（is-hotkey toKeyName 语义）：小写化并替换别名（esc→escape、del→delete…）；不认识返回 null */

@@ -9,8 +9,6 @@ import { PointUtil } from "../utils/PointUtil";
 import { EHandlerPosition } from "../types/resize";
 import type { Point } from "../types/point";
 import type Board from "../Board";
-import { getResizedBBox } from "../utils/common";
-import { boxCenter, keepAnchor, rotatePoint } from "../utils/tilt";
 import ResizeCircle from "../components/ResizeCircle";
 import ArrowConnectPointGroup from "../components/ArrowConnectPointGroup";
 import ArrowDropConnectPoint from "../components/ArrowDropConnectPoint";
@@ -20,17 +18,6 @@ import {
   RESIZE_CIRCLE_FILL,
   RESIZE_CIRCLE_RADIUS,
 } from "../constants";
-
-const OPPOSITE: Record<EHandlerPosition, EHandlerPosition> = {
-  [EHandlerPosition.TopLeft]: EHandlerPosition.BottomRight,
-  [EHandlerPosition.TopRight]: EHandlerPosition.BottomLeft,
-  [EHandlerPosition.BottomLeft]: EHandlerPosition.TopRight,
-  [EHandlerPosition.BottomRight]: EHandlerPosition.TopLeft,
-  [EHandlerPosition.Top]: EHandlerPosition.Bottom,
-  [EHandlerPosition.Bottom]: EHandlerPosition.Top,
-  [EHandlerPosition.Left]: EHandlerPosition.Right,
-  [EHandlerPosition.Right]: EHandlerPosition.Left,
-};
 
 /** 内部适配器仅复用矩形算法；作者只能声明交互选项，拿不到此实例。 */
 export class ElementInteraction extends CommonPlugin {
@@ -64,33 +51,19 @@ export class ElementInteraction extends CommonPlugin {
         isPreserveRatio,
         isAdsorb
       );
-    const center = boxCenter(origin);
-    const start = rotatePoint(startPoint, center, -degrees);
-    const end = rotatePoint(endPoint, center, -degrees);
-    const box = getResizedBBox(origin, position, start, end, isPreserveRatio);
-    const points = PointUtil.getResizePointFromRect(origin);
-    const anchor = points[OPPOSITE[position]];
-    const handle = points[position];
-    // 等比缩放和越过对侧时，新框对应的锚点不一定仍在旧的局部坐标上。
-    const nextAnchor = {
-      x:
-        handle.x === anchor.x
-          ? box.x + box.width / 2
-          : handle.x + end.x - start.x < anchor.x
-            ? box.x + box.width
-            : box.x,
-      y:
-        handle.y === anchor.y
-          ? box.y + box.height / 2
-          : handle.y + end.y - start.y < anchor.y
-            ? box.y + box.height
-            : box.y,
-    };
+    const box = CommonPlugin.rotatedResizeBox(
+      origin,
+      position,
+      startPoint,
+      endPoint,
+      isPreserveRatio,
+      degrees
+    );
     // 吸附参考线按轴对齐计算，倾斜时不适用
     return this.applyResizedBBox(
       board,
       element,
-      keepAnchor(origin, box, anchor, nextAnchor, degrees),
+      box,
       position,
       isPreserveRatio,
       !degrees && isAdsorb

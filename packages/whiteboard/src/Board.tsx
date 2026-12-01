@@ -19,13 +19,27 @@ import {
   BoardContextMenuPayload,
   ContextMenuContext,
   PluginContextMenuItem,
+  MENU_SECTIONS,
   CustomOffset,
   Point,
   PageSketch,
   DEFAULT_PAGE_SKETCH,
 } from "./types";
-import { isValid, executeSequence, BoardUtil, PathUtil } from "./utils";
+import { isValid, executeSequence, BoardUtil, PathUtil, PointUtil } from "./utils";
 import ViewportUtil from "./utils/ViewportUtil";
+import { ElementLockedContext } from "./context";
+import { boxCenter, builtinRotation } from "./utils/tilt";
+
+/** 内置元素旋转：外包一层绕中心旋转的组，元素自己画的选中框、手柄与连接点随之一起转 */
+function rotateRendered(element: BoardElement, content: React.ReactNode) {
+  const degrees = builtinRotation(element);
+  const center = degrees
+    ? boxCenter(element as BoardElement & { x: number; y: number; width: number; height: number })
+    : null;
+  return (
+    <g transform={center ? `rotate(${degrees} ${center.x} ${center.y})` : undefined}>{content}</g>
+  );
+}
 
 import BoardOperations from "./utils/BoardOperations";
 import { CapabilityService } from "./services/CapabilityService";
@@ -196,6 +210,7 @@ class Board {
 
   /** 替换 children 并重建快照与选区引用，不进 undo 历史、不 emit change */
   replaceChildrenSilently(children: BoardElement[]) {
+    const hadSelection = this.selection.selectedElements.length > 0;
     this.children = children;
     // selection.selectedElements 持有的是元素快照，children 替换后需重新绑定，避免旧字段被写回
     const selectedElements = this.selection?.selectedElements;
@@ -219,6 +234,7 @@ class Board {
         };
       }
     }
+    this.reconcileEnteredGroup(hadSelection && !this.selection.selectedElements.length);
     this.snapshot = {
       children: this.children,
       selection: this.selection,
@@ -231,6 +247,10 @@ class Board {
   private submissionVersion = 0;
   private removedElementVersions = new Map<string, number>();
   setActive(active: boolean) {
+    if (!active) {
+      this.enteredGroupId = null;
+      this.releaseTemporaryHand();
+    }
     if (!active && this.active) this.interactions.cancel();
     if (this.active !== active) this.submissionVersion++;
     this.active = active;
@@ -306,6 +326,38 @@ class Board {
   };
 
   /** 当前工具（"tau.select" 表示非创建模式） */
+  /** 双击进入的组：点选不再扩成整组，可单选组内成员；本机状态，不进文档与历史 */
+  private _enteredGroupId: string | null = null;
+  get enteredGroupId() {
+    return this._enteredGroupId;
+  }
+  set enteredGroupId(groupId: string | null) {
+    if (this._enteredGroupId === groupId) return;
+    this._enteredGroupId = groupId;
+    this.emit("internal:entered-group-change");
+  }
+  private reconcileEnteredGroup(selectionCleared = false): boolean {
+    const groupId = this.enteredGroupId;
+    if (!groupId) return false;
+    let members = 0;
+    BoardUtil.dfs(this, node => {
+      if (node.groupId === groupId) members++;
+    });
+    if (
+      selectionCleared ||
+      members < 2 ||
+      (this.selection.selectedElements.length > 0 &&
+        !this.selection.selectedElements.some(element => element.groupId === groupId))
+    ) {
+      this.enteredGroupId = null;
+      return true;
+    }
+    return false;
+  }
+
+  /** 按住空格前的工具，松开后切回 */
+  private temporaryHandFrom: { tool: string; options: Record<string, unknown> | undefined } | null =
+    null;
   private _activeTool: string = SELECT_TOOL_ID;
   private _activeToolOptions: Readonly<Record<string, unknown>> | null = null;
 
@@ -627,6 +679,67 @@ class Board {
     executeSequence(fns, event, this);
   }
 
+  /**
+   * 双击组内元素先进入组并只选中它，捕获阶段处理，元素自己的双击（编辑文字、展开文档）
+   * 要等进入组后再双击一次。返回 true 表示已进入组。
+   */
+  enterGroupAt(event: MouseEvent): boolean {
+    if (this.activeTool === HAND_TOOL_ID || this.presentationManager.isPresentationMode)
+      return false;
+    const point = PointUtil.screenToViewPort(this, event.clientX, event.clientY);
+    if (!point) return false;
+    const hits = BoardUtil.getHitElements(this, point.x, point.y);
+    const target = hits[hits.length - 1];
+    const groupId = target?.groupId;
+    if (!target || !groupId || groupId === this.enteredGroupId) return false;
+    if (event.target instanceof Element) {
+      if (
+        isEditableTarget(event.target) ||
+        event.target.closest("button, [data-whiteboard-group-entry-ignore]")
+      )
+        return false;
+      if (
+        event.target
+          .closest("[data-whiteboard-element-id]")
+          ?.getAttribute("data-whiteboard-element-id") !== target.id
+      )
+        return false;
+    }
+    this.enteredGroupId = groupId;
+    this.apply(
+      {
+        type: "set_selection",
+        properties: this.selection,
+        newProperties: { selectArea: null, selectedElements: [target] },
+      },
+      false
+    );
+    return true;
+  }
+
+  /** Esc 退出组：选回整组 */
+  private exitGroupOnEscape(event: KeyboardEvent): boolean {
+    const groupId = this.enteredGroupId;
+    if (event.key !== "Escape" || !groupId || this.isEditingElements.length > 0) return false;
+    if (isEditableTarget(event.target)) return false;
+    this.enteredGroupId = null;
+    const members: BoardElement[] = [];
+    BoardUtil.dfs(this, node => {
+      if (node.groupId === groupId) members.push(node);
+    });
+    event.preventDefault();
+    event.stopPropagation();
+    this.apply(
+      {
+        type: "set_selection",
+        properties: this.selection,
+        newProperties: { selectArea: null, selectedElements: members },
+      },
+      false
+    );
+    return true;
+  }
+
   onDblClick(event: MouseEvent) {
     if (this.readonly || this.activeTool === HAND_TOOL_ID) return;
     const fns = this.plugins.map(bindHandler("onDblClick")).filter(isValid);
@@ -667,7 +780,9 @@ class Board {
         });
       }
     }
-    return allItems.sort((a, b) => a.priority - b.priority);
+    const sectionOf = (item: PluginContextMenuItem) =>
+      MENU_SECTIONS.indexOf(item.section ?? "element");
+    return allItems.sort((a, b) => sectionOf(a) - sectionOf(b) || a.priority - b.priority);
   }
 
   onWheel(event: WheelEvent) {
@@ -684,6 +799,8 @@ class Board {
       return;
     if (this.extensions?.onKeyDown(event)) return;
     if (this.interactions.routeKeyDown(event)) return;
+    if (this.holdTemporaryHand(event)) return;
+    if (this.exitGroupOnEscape(event)) return;
     if (this.exitCreateToolOnEscape(event)) return;
     const fns = this.plugins.map(bindHandler("onKeyDown")).filter(isValid);
     executeSequence(fns, event, this);
@@ -711,7 +828,50 @@ class Board {
     return true;
   }
 
+  /**
+   * 按住空格临时切到抓手：选中对象的空格命令（文档卡速览、导图编辑）先处理，没人处理才进入；
+   * 松开空格或窗口失焦时切回原工具。
+   */
+  private holdTemporaryHand(event: KeyboardEvent): boolean {
+    if (event.key !== " " || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+      return false;
+    if (this.temporaryHandFrom) {
+      event.preventDefault();
+      return true;
+    }
+    if (
+      event.repeat ||
+      this.readonly ||
+      this.activeTool === HAND_TOOL_ID ||
+      this.isEditingElements.length > 0 ||
+      this.presentationManager.isPresentationMode ||
+      !this.extensions?.tools.some(tool => tool.id === HAND_TOOL_ID)
+    )
+      return false;
+    const from = {
+      tool: this.activeTool,
+      options: this.activeToolOptions ? { ...this.activeToolOptions } : undefined,
+    };
+    if (!this.setActiveTool(HAND_TOOL_ID)) return false;
+    this.temporaryHandFrom = from;
+    event.preventDefault();
+    return true;
+  }
+
+  releaseTemporaryHand() {
+    const from = this.temporaryHandFrom;
+    if (!from) return;
+    this.temporaryHandFrom = null;
+    // 期间工具被别处改掉（如点了工具栏）就不再切回
+    if (this.activeTool === HAND_TOOL_ID) this.setActiveTool(from.tool, from.options);
+  }
+
   onKeyUp(event: KeyboardEvent) {
+    if (event.key === " " && this.temporaryHandFrom) {
+      event.preventDefault();
+      this.releaseTemporaryHand();
+      return;
+    }
     if (this.interactions.routeKeyUp(event)) return;
     const fns = this.plugins.map(bindHandler("onKeyUp")).filter(isValid);
     executeSequence(fns, event, this);
@@ -916,6 +1076,14 @@ class Board {
 
     // 如果没有变化，直接返回
     if (!metadata.hasChanges) {
+      const clear = submittedOps.some(
+        op =>
+          op.type === "set_selection" &&
+          op.newProperties.selectedElements?.length === 0 &&
+          !op.preserveEnteredGroup &&
+          !data.selection?.selectArea
+      );
+      if (this.reconcileEnteredGroup(clear)) this.emit("selection:change", this.selection);
       return;
     }
     resize?.record(executedOps, this.children, data.children);
@@ -1016,6 +1184,18 @@ class Board {
       this.sketch = data.sketch;
       changed = true;
       sketchChanged = true;
+    }
+
+    const clearGroup = submittedOps.some(
+      op =>
+        op.type === "set_selection" &&
+        op.newProperties.selectedElements?.length === 0 &&
+        !op.preserveEnteredGroup &&
+        !this.selection.selectArea
+    );
+    if (this.reconcileEnteredGroup(clearGroup)) {
+      changed = true;
+      selectionChanged = true;
     }
 
     if (updateHistory && !this.document) {
@@ -1164,7 +1344,11 @@ class Board {
             )
           }
         >
-          {plugin.render?.(this, { element, children }) ?? render()}
+          <ElementLockedContext.Provider value={element.locked === true}>
+            <g data-whiteboard-element-id={element.id}>
+              {rotateRendered(element, plugin.render?.(this, { element, children }) ?? render())}
+            </g>
+          </ElementLockedContext.Provider>
         </ErrorBoundary>
       );
     } catch (error) {

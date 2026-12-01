@@ -155,3 +155,11 @@ it("超限附件在读取内容前拒绝，来源读取不完整时停止导出"
     }))
   ).rejects.toThrow(/资源已变化/);
 });
+
+it("JSON 白板包超限时在读取正文前拒绝", async () => {
+  const file = new Blob(["{}"], { type: "application/json" });
+  Object.defineProperty(file, "size", { value: WHITEBOARD_FILE_LIMITS.data + 1 });
+  const text = vi.spyOn(file, "text");
+  await expect(readWhiteboardFile(file, () => undefined)).rejects.toThrow(/预算/);
+  expect(text).not.toHaveBeenCalled();
+});

@@ -139,11 +139,13 @@ const Richtext = (props: RichTextProps) => {
     maxWidth,
     maxHeight,
     resized,
-    readonly,
+    readonly: readonlyField,
     autoFocus,
     resizable = true,
     autoHeight = false,
   } = element;
+  // 锁定的文本与只读文本一样不进入编辑
+  const readonly = readonlyField || element.locked === true;
   const { variant, tone } = resolveTextStyle(element);
   const textStyle = useMemo(() => ({ variant, tone }), [variant, tone]);
   const padding = useMemo(() => getTextBoxPadding(textStyle), [textStyle]);

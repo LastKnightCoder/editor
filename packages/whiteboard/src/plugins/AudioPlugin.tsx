@@ -25,7 +25,6 @@ import {
 } from "../types/capabilities";
 import AudioElementComponent from "../components/AudioElement";
 import { AUDIO_CARD_HEIGHT, AUDIO_DEFAULT_WIDTH } from "../constants/audio";
-import { PathUtil } from "../utils";
 
 export class AudioPlugin extends CommonPlugin implements IBoardPlugin {
   name = "audio";
@@ -258,7 +257,7 @@ export class AudioPlugin extends CommonPlugin implements IBoardPlugin {
     board: Board,
     element: AudioElement,
     position: EHandlerPosition,
-    _startPoint: Point,
+    startPoint: Point,
     endPoint: Point,
     _isPreserveRatio?: boolean,
     _isAdsorb?: boolean
@@ -268,42 +267,12 @@ export class AudioPlugin extends CommonPlugin implements IBoardPlugin {
       return;
     }
 
-    const path = PathUtil.getPathByElement(board, element);
-    if (!path) return;
-
-    let newWidth = element.width;
-    let newX = element.x;
-
-    // Calculate new width based on resize handle position
-    if (position === EHandlerPosition.Left) {
-      const dx = element.x - endPoint.x;
-      newWidth = element.width + dx;
-      newX = endPoint.x;
-    } else if (position === EHandlerPosition.Right) {
-      newWidth = endPoint.x - element.x;
-    }
-
-    // Clamp width to min/max
-    newWidth = Math.max(200, Math.min(600, newWidth));
-
-    // Recalculate x if left handle was used (to keep right edge stable when clamping)
-    if (position === EHandlerPosition.Left) {
-      newX = element.x + element.width - newWidth;
-    }
-
-    board.apply(
-      {
-        type: "set_node",
-        path,
-        properties: {
-          x: element.x,
-          width: element.width,
-          height: element.height,
-        },
-        newProperties: { x: newX, width: newWidth, height: AUDIO_CARD_HEIGHT }, // Always keep height constant
-      },
-      false
-    );
+    const box = this.resizedBox(position, startPoint, endPoint, false, {
+      minWidth: 200,
+      maxWidth: 600,
+      height: AUDIO_CARD_HEIGHT,
+    });
+    if (box) this.applyResizedBBox(board, element, box, position, false, false);
   };
 
   render(_board: Board, { element }: { element: AudioElement }) {

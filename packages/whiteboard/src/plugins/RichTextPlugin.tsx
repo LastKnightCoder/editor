@@ -1,4 +1,5 @@
 import { menuText } from "../menu-i18n";
+import { builtinRotation } from "../utils/tilt";
 import { embeddedTextOptions, type TextExtensionOptions } from "../extensions/text";
 import { DOMSizeMeasurer } from "../extensions/DOMSizeMeasurer";
 import { Descendant } from "slate";
@@ -18,7 +19,7 @@ import {
   MovementBehavior,
   ChildrenRenderOrder,
 } from "../types/capabilities";
-import { BoardUtil, PathUtil, PointUtil, getResizedBBox } from "../utils";
+import { BoardUtil, PathUtil, PointUtil } from "../utils";
 import { buildRichTextElement } from "../extensions/creators/text";
 
 import RichText from "../components/RichText";
@@ -208,8 +209,8 @@ export class RichTextPlugin extends CommonPlugin {
     _isPreserveRatio = false,
     isAdsorb = false
   ) {
-    if (!this.originResizeElement) return;
-    const newBBox = getResizedBBox(this.originResizeElement, position, startPoint, endPoint);
+    const newBBox = this.resizedBox(position, startPoint, endPoint);
+    if (!newBBox) return;
     const newElement = {
       ...element,
       ...newBBox,
@@ -224,7 +225,7 @@ export class RichTextPlugin extends CommonPlugin {
       element: newElement,
       bounds: newBBox,
       position,
-      enabled: isAdsorb,
+      enabled: isAdsorb && !builtinRotation(element),
     });
     Object.assign(newElement, snapped, {
       maxWidth: snapped.width,
