@@ -15,5 +15,9 @@
   "shot.missing": "截图文件缺失 · {{time}}",
   "shot.recapture": "重新截取",
   "shot.captionPlaceholder": "添加说明",
-  "shot.viewInVideo": "在视频中查看 {{time}}"
+  "shot.viewInVideo": "在视频中查看 {{time}}",
+  "unknownAudio": "未知音频",
+  "kind.remoteAudio": "网络音频",
+  "kind.recording": "录音",
+  "openInAudio": "在音频页打开"
 }

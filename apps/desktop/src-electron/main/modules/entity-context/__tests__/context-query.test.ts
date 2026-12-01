@@ -24,6 +24,8 @@ import VibeLearningResourceTable from "../../tables/vibe-learning-resource";
 import VLNoteTable from "../../tables/vl-note";
 import VideoNoteTable from "../../tables/video-note";
 import VideoNoteItemTable from "../../tables/video-note-item";
+import AudioNoteTable from "../../tables/audio-note";
+import AudioNoteItemTable from "../../tables/audio-note-item";
 import WhiteboardContentTable from "../../tables/white-board-content";
 import WhiteboardTable from "../../tables/whiteboard";
 import { CONTENT_AI_META_CHANGED_EVENT } from "../../tables/content-ai-meta";
@@ -520,6 +522,8 @@ describe("CONTEXT_WRITE_EVENTS", () => {
         VLNoteTable,
         VideoNoteTable,
         VideoNoteItemTable,
+        AudioNoteTable,
+        AudioNoteItemTable,
         ExcerptTable,
         PdfTable,
         PluginDataTable,

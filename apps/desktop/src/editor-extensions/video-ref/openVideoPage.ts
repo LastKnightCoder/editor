@@ -33,7 +33,7 @@ export async function openVideoPage(
     await openPage("project-detail", {
       id: place.projectId,
       itemId: place.itemId,
-      videoNoteItemId: noteId,
+      ...(status.media === "audio" ? { audioNoteItemId: noteId } : { videoNoteItemId: noteId }),
     });
   else {
     if (place.elementId) requestVideoNoteOpen(place.elementId);

@@ -26,6 +26,7 @@ const KINDS = [
   "flashcard",
   "vl-project",
   "video-note-item",
+  "audio-note-item",
   "todo",
   "notebook",
 ] as const;

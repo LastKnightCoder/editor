@@ -369,7 +369,21 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
     if (!reference) return;
     return registerVideoPlayer(reference, {
       kind: "page",
-      seekTo: time => controller.seekTo(time),
+      // 从别的文档跳过来时音频可能还在加载：元数据就绪后再定位
+      seekTo: time => {
+        const seekWhenReady = (tries = 0) => {
+          const element = audioRef.current;
+          if (element && element.readyState >= 1) return controller.seekTo(time);
+          if (element)
+            return element.addEventListener("loadedmetadata", () => controller.seekTo(time), {
+              once: true,
+            });
+          // 播放源还在解析（远程缓存、插件取流），元素出现后再定位
+          if (tries < 120) window.setTimeout(() => seekWhenReady(tries + 1), 500);
+        };
+        seekWhenReady();
+      },
+      selectNote: noteId => notesRef.current?.selectNote(noteId),
       isVisible: () => isElementVisible(stripRef.current),
     });
   }, [reference, controller]);

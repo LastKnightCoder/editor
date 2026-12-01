@@ -15,5 +15,9 @@
   "shot.missing": "Screenshot file missing · {{time}}",
   "shot.recapture": "Capture again",
   "shot.captionPlaceholder": "Add a caption",
-  "shot.viewInVideo": "View in video at {{time}}"
+  "shot.viewInVideo": "View in video at {{time}}",
+  "unknownAudio": "Unknown audio",
+  "kind.remoteAudio": "Web audio",
+  "kind.recording": "Recording",
+  "openInAudio": "Open audio page"
 }

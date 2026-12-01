@@ -15,7 +15,8 @@ export type LineageNode =
   | { kind: "vl-note"; id: number }
   | { kind: "flashcard"; id: number }
   | { kind: "vl-project"; id: number }
-  | { kind: "video-note-item"; id: number };
+  | { kind: "video-note-item"; id: number }
+  | { kind: "audio-note-item"; id: number };
 
 export type LineageNodeKind = LineageNode["kind"];
 

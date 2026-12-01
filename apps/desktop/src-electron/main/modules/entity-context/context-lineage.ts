@@ -75,6 +75,7 @@ const KIND_LABEL: Record<LineageNode["kind"], string> = {
   flashcard: "闪卡",
   "vl-project": "Notebook",
   "video-note-item": "视频笔记",
+  "audio-note-item": "音频笔记",
 };
 
 /**
@@ -182,6 +183,44 @@ function resolveNode(
                   videoNoteId: row.video_note_id,
                 }
               : null,
+      };
+    }
+    case "audio-note-item": {
+      const row = db
+        .prepare(
+          `SELECT n.title, n.source_id, i.id AS item_id, i.title AS audio_title, i.projects
+           FROM audio_note_entries n
+           LEFT JOIN project_item i ON i.project_item_type = 'audio-note' AND i.ref_id = n.source_id
+           WHERE n.id = ? ORDER BY i.id LIMIT 1`
+        )
+        .get(node.id) as
+        | {
+            title: string;
+            source_id: number;
+            item_id: number | null;
+            audio_title: string | null;
+            projects: string | null;
+          }
+        | undefined;
+      if (!row) return null;
+      let projectId = 0;
+      try {
+        projectId = Number(JSON.parse(row.projects || "[]")[0]) || 0;
+      } catch {
+        projectId = 0;
+      }
+      return {
+        title: row.title || "未命名笔记",
+        meta: row.audio_title ? `音频笔记 · ${row.audio_title}` : "音频笔记",
+        open:
+          row.item_id && projectId
+            ? {
+                page: "project-detail",
+                id: projectId,
+                itemId: row.item_id,
+                audioNoteItemId: node.id,
+              }
+            : null,
       };
     }
     case "web-clip":
@@ -338,6 +377,28 @@ export function videoNoteProjectionsOf(
     .all(...contentIds) as Array<{ id: number; create_time: number }>;
   return rows.flatMap(row => {
     const node: LineageNode = { kind: "video-note-item", id: row.id };
+    const resolved = resolveNode(db, node, toEntity);
+    return resolved
+      ? [toItem({ node, relation: "derived", anchor: null, createTime: row.create_time }, resolved)]
+      : [];
+  });
+}
+
+/** 与我共用正文的音频笔记（音频笔记「添加为卡片 / 文章 / 项目文档」是投影） */
+export function audioNoteProjectionsOf(
+  db: Database.Database,
+  contentIds: number[],
+  toEntity: (ref: EntityRef) => ContextEntity | null
+): ContextLineageItem[] {
+  if (contentIds.length === 0) return [];
+  const rows = db
+    .prepare(
+      `SELECT id, create_time FROM audio_note_entries WHERE content_id IN (${marks(contentIds)})
+       ORDER BY create_time DESC LIMIT ${LIMIT}`
+    )
+    .all(...contentIds) as Array<{ id: number; create_time: number }>;
+  return rows.flatMap(row => {
+    const node: LineageNode = { kind: "audio-note-item", id: row.id };
     const resolved = resolveNode(db, node, toEntity);
     return resolved
       ? [toItem({ node, relation: "derived", anchor: null, createTime: row.create_time }, resolved)]

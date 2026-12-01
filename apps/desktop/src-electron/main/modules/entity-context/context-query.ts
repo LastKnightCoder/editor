@@ -22,6 +22,7 @@ import {
   derivedOf,
   notebookProjectionsOf,
   videoNoteProjectionsOf,
+  audioNoteProjectionsOf,
   sourcesOf,
   toContextEntity,
   usagesOf,
@@ -259,6 +260,7 @@ export function getEntityContext(
     notebookProjections: [
       ...notebookProjectionsOf(mainDb, contentIds, toEntity),
       ...videoNoteProjectionsOf(mainDb, contentIds, toEntity),
+      ...audioNoteProjectionsOf(mainDb, contentIds, toEntity),
     ],
     usages: usagesOf(mainDb, indexDb, identities, contentIds, unresolved, toEntity),
   };

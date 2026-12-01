@@ -33,6 +33,7 @@ export type ContextOpenTarget =
       id: number;
       itemId: number;
       videoNoteItemId?: number;
+      audioNoteItemId?: number;
       videoNoteId?: number;
     }
   | {

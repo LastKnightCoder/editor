@@ -53,6 +53,9 @@ export async function openContextTarget(target: ContextOpenTarget): Promise<void
         ...(target.videoNoteItemId !== undefined
           ? { videoNoteItemId: target.videoNoteItemId }
           : {}),
+        ...(target.audioNoteItemId !== undefined
+          ? { audioNoteItemId: target.audioNoteItemId }
+          : {}),
       });
     case "diary":
       return openPage("diary", {

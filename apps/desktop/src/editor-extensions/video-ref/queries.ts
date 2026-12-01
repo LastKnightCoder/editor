@@ -8,6 +8,7 @@ import { getVideoSourceStatus, inferVideoSource } from "@/commands/video-source"
 import { on } from "@/electron";
 import useDatabaseConnected from "@/hooks/useDatabaseConnected";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
+import { useAudioProviders } from "@/hooks/useAudioProviders";
 import { queryClient } from "@/queryClient";
 import useSettingStore from "@/stores/useSettingStore";
 import { isOnlineVideoType } from "@/types/online-video";
@@ -29,6 +30,9 @@ export function invalidateVideoSources(databaseName?: string) {
 }
 
 on("video-note:deleted", (_event, payload: { databaseName: string }) =>
+  invalidateVideoSources(payload.databaseName)
+);
+on("audio-note:deleted", (_event, payload: { databaseName: string }) =>
   invalidateVideoSources(payload.databaseName)
 );
 on("video-source:updated", (_event, payload: { databaseName: string }) =>
@@ -54,13 +58,13 @@ export function useVideoSourceStatus(source: VideoSourceRef | undefined): Resolv
   const database = useSettingStore(state => state.setting.database.active);
   const connected = useDatabaseConnected();
   const { ready, providers } = useVideoProviders();
+  const audioProviders = useAudioProviders();
   const query = useQuery({
     queryKey: source
       ? videoSourceKeys.status(database, source)
       : [...videoSourceKeys.root(database), "none"],
     queryFn: async () => (await getVideoSourceStatus([source!]))[0],
-    // 音频笔记的来源状态尚未接入主进程，先只按插入时的快照显示
-    enabled: connected && !!source && source.kind === "video-note",
+    enabled: connected && !!source,
     staleTime: 60_000,
   });
   const status = query.data;
@@ -70,7 +74,14 @@ export function useVideoSourceStatus(source: VideoSourceRef | undefined): Resolv
   else if (status?.state === "available") {
     const type = status.metaInfo.type;
     if (status.localMissing) problem = "local-missing";
-    else if (isOnlineVideoType(type) && ready && !providers.some(item => item.id === type))
+    else if (status.media === "audio") {
+      if (
+        !["local", "remote", "recording"].includes(type) &&
+        audioProviders.ready &&
+        !audioProviders.providers.some(item => item.id === type)
+      )
+        problem = "plugin-missing";
+    } else if (isOnlineVideoType(type) && ready && !providers.some(item => item.id === type))
       problem = "plugin-missing";
   }
   return {

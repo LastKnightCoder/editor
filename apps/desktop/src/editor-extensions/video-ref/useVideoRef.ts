@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { useSlateSelector, useSlateStatic } from "slate-react";
 import { useVideoProviderName } from "@/hooks/useVideoProviders";
+import { useAudioProviderName } from "@/hooks/useAudioProviders";
 import { isOnlineVideoType } from "@/types/online-video";
 import { isVideoSourceRef, videoSourceKey, type VideoSourceRef } from "@/types/video-source";
 import { useVideoRefHost } from "./context";
@@ -33,9 +34,12 @@ export function useVideoRef(element: VideoRefElement) {
     restoreVideoRefSelection(editor, element);
   }, [editor, element]);
   const status = resolved.status?.state === "available" ? resolved.status : undefined;
-  const providerName = useVideoProviderName(
-    status && isOnlineVideoType(status.metaInfo.type) ? status.metaInfo.type : undefined
+  const audio = status?.media === "audio";
+  const videoProviderName = useVideoProviderName(
+    status && !audio && isOnlineVideoType(status.metaInfo.type) ? status.metaInfo.type : undefined
   );
+  const audioProviderName = useAudioProviderName(audio ? status.metaInfo.type : undefined);
+  const providerName = audio ? audioProviderName : videoProviderName;
 
   const dot = useMemo(() => {
     const keys = documentKeys ? documentKeys.split("|") : [];
@@ -44,14 +48,17 @@ export function useVideoRef(element: VideoRefElement) {
     return index < 0 ? undefined : DOT_COLORS[index % DOT_COLORS.length];
   }, [documentKeys, source]);
 
-  const title = status?.title || element.origin?.title || t("unknownVideo");
+  const title =
+    status?.title || element.origin?.title || t(audio ? "unknownAudio" : "unknownVideo");
   const kindLabel = !status
     ? ""
     : status.metaInfo.type === "local"
       ? t("kind.local")
       : status.metaInfo.type === "remote"
-        ? t("kind.remote")
-        : t("kind.online", { provider: providerName ?? status.metaInfo.type });
+        ? t(audio ? "kind.remoteAudio" : "kind.remote")
+        : audio && status.metaInfo.type === "recording"
+          ? t("kind.recording")
+          : t("kind.online", { provider: providerName ?? status.metaInfo.type });
   const problemText =
     resolved.problem === "deleted"
       ? t("status.deleted")

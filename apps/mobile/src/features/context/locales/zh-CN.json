@@ -27,5 +27,6 @@
   "kind.vl-project": "Notebook",
   "kind.video-note-item": "视频笔记",
   "kind.todo": "待办",
-  "kind.notebook": "Notebook"
+  "kind.notebook": "Notebook",
+  "kind.audio-note-item": "音频笔记"
 }

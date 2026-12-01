@@ -117,6 +117,11 @@ const DOC_GROUPS: DocGroup[] = [
         summary: "左边看、右边记：跟着字幕读，划一句摘进笔记，按章节跳着看。",
       },
       {
+        slug: "audio-notes",
+        title: "音频笔记",
+        summary: "录下课堂和会议，边听边记：跟着转录读，打书签、摘原句，分出是谁在说。",
+      },
+      {
         slug: "notebook",
         title: "Notebook",
         summary: "围绕一组资料提问，把读懂的整理成大纲。",

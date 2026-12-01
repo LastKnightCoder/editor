@@ -102,7 +102,54 @@ export function videoSourcePlace(db: Database.Database, videoNoteId: number) {
   return { title: undefined, place: null };
 }
 
+/** 音频笔记的来源状态：只在项目里，位置即项目条目 */
+function audioStatusOf(
+  db: Database.Database,
+  reference: ContentEntityReference
+): VideoSourceStatus {
+  const id = ContentIdentityTable.resolve(db, reference);
+  const row =
+    id === null
+      ? undefined
+      : (db.prepare("SELECT meta_info FROM audio_note_sources WHERE id=?").get(id) as
+          | { meta_info: string }
+          | undefined);
+  let meta: (VideoMetaInfo & { filePath?: string; title?: string }) | null = null;
+  try {
+    meta = row ? JSON.parse(row.meta_info) : null;
+  } catch {
+    meta = null;
+  }
+  if (id === null || !meta) return { state: "deleted" };
+  const item = db
+    .prepare(
+      "SELECT id,title,projects FROM project_item WHERE project_item_type='audio-note' AND ref_id=? ORDER BY id LIMIT 1"
+    )
+    .get(id) as { id: number; title: string; projects: string } | undefined;
+  let projectId = 0;
+  try {
+    projectId = Number(JSON.parse(item?.projects || "[]")[0]) || 0;
+  } catch {
+    projectId = 0;
+  }
+  return {
+    state: "available",
+    media: "audio",
+    videoNoteId: id,
+    title: item?.title || meta.title || "",
+    metaInfo: meta,
+    localMissing: meta.type === "local" ? !meta.filePath || !existsSync(meta.filePath) : false,
+    place: item && projectId ? { kind: "project", projectId, itemId: item.id } : null,
+    notes: db
+      .prepare(
+        "SELECT id,content_id AS contentId FROM audio_note_entries WHERE source_id=? ORDER BY id"
+      )
+      .all(id) as { id: number; contentId: number }[],
+  };
+}
+
 function statusOf(db: Database.Database, reference: ContentEntityReference): VideoSourceStatus {
+  if (reference.kind === "audio-note") return audioStatusOf(db, reference);
   const videoNoteId =
     reference.kind === "video-note" ? ContentIdentityTable.resolve(db, reference) : null;
   const row =

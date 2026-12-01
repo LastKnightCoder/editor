@@ -176,6 +176,7 @@ export type ProjectItemType =
   | "document"
   | "white-board"
   | "video-note"
+  | "audio-note"
   | "web-view"
   | "table-view"
   | "pdf"

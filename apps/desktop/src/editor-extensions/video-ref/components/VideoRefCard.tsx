@@ -17,6 +17,8 @@ interface VideoRefCardProps {
 export function VideoRefCard({ info, time, imageUrl, onPreview, onOpenPage }: VideoRefCardProps) {
   const { t } = useVideoRefI18n();
   const canPreview = !!info.source;
+  // 右栏预览只有视频播放器，音频直接去音频笔记页
+  const audio = info.status?.media === "audio";
   return (
     <div className="w-[264px] overflow-hidden">
       {imageUrl && <LocalImage url={imageUrl} className="block aspect-video w-full object-cover" />}
@@ -34,12 +36,14 @@ export function VideoRefCard({ info, time, imageUrl, onPreview, onOpenPage }: Vi
       </div>
       {canPreview && (
         <div className="flex gap-1 px-2 pb-2">
-          <Button size="sm" variant="ghost" icon={PanelRight} onClick={onPreview}>
-            {t("preview")}
-          </Button>
+          {!audio && (
+            <Button size="sm" variant="ghost" icon={PanelRight} onClick={onPreview}>
+              {t("preview")}
+            </Button>
+          )}
           {info.status?.place && (
             <Button size="sm" variant="ghost" icon={ArrowUpRight} onClick={onOpenPage}>
-              {t("openInVideo")}
+              {t(audio ? "openInAudio" : "openInVideo")}
             </Button>
           )}
         </div>

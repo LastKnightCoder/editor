@@ -68,5 +68,6 @@
   "document.create": "新增文件",
   "add.current": "（加入目前層級）",
   "open.editor": "開啟編輯",
-  "time.yesterday": "昨天 {{time}}"
+  "time.yesterday": "昨天 {{time}}",
+  "type.audio-note": "音訊筆記"
 }

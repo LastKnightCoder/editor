@@ -27,5 +27,6 @@
   "kind.vl-project": "Notebook",
   "kind.video-note-item": "Video note",
   "kind.todo": "Todo",
-  "kind.notebook": "Notebook"
+  "kind.notebook": "Notebook",
+  "kind.audio-note-item": "Audio note"
 }
