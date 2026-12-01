@@ -91,21 +91,3 @@ export class PageViewport {
 }
 
 export const PageViewportContext = createContext<PageViewport | null>(null);
-
-/** 形变捕获新画面前，也要等正文的位置准备完成；此阶段浏览器暂停 rAF。 */
-export function waitForPagePresentation(): Promise<void> {
-  if (!document.querySelector("[data-page-preparing]")) return Promise.resolve();
-  return new Promise(resolve => {
-    const observer = new MutationObserver(() => {
-      if (document.querySelector("[data-page-preparing]")) return;
-      observer.disconnect();
-      resolve();
-    });
-    observer.observe(document.body, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["data-page-preparing"],
-      childList: true,
-    });
-  });
-}

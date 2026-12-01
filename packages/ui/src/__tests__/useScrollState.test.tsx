@@ -44,6 +44,15 @@ it("固定高度内文字增删后更新可滚方向，不保留已经消失的�
       vi.runOnlyPendingTimers();
     });
     expect(state).toEqual({ scrolled: false, canScrollDown: true });
+
+    await act(async () => {
+      scroller.scrollTop = 50;
+      scroller.dispatchEvent(new Event("scroll"));
+      scroller.scrollTop = 180;
+      scroller.dispatchEvent(new Event("scroll"));
+      vi.runOnlyPendingTimers();
+    });
+    expect(state).toEqual({ scrolled: true, canScrollDown: false });
   } finally {
     act(() => root.unmount());
     container.remove();

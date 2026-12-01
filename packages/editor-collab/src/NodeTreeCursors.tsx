@@ -4,7 +4,7 @@ import { Range } from "slate";
 import { CursorOverlay, type CursorOverlayData } from "./Cursors";
 import type { NodeTreeEditor } from "./withNodeTree";
 import type { ContentCollaborationBinding } from "./types";
-import { effectiveZoom } from "./cursorOverlay";
+import { effectiveZoom, isOwnDevice } from "./cursorOverlay";
 
 export function NodeTreeCursors({
   binding,
@@ -17,7 +17,12 @@ export function NodeTreeCursors({
   const selection = useSlateSelection();
   const focused = useSlateSelector(editor => ReactEditor.isFocused(editor));
   const owner = useRef(crypto.randomUUID());
-  const [cursors, setCursors] = useState<CursorOverlayData[]>([]);
+  const [overlay, setOverlay] = useState({
+    cursors: [] as CursorOverlayData[],
+    width: 0,
+    height: 0,
+    zoom: 1,
+  });
   const publishSelection = useCallback(() => {
     const current = binding.awareness.getLocalState()?.nodeTreeSelection;
     if (ReactEditor.isFocused(editor)) {
@@ -48,32 +53,52 @@ export function NodeTreeCursors({
       frame = 0;
       const container = containerRef.current;
       if (!container) return;
+      const local = binding.awareness.getLocalState()?.user?.id;
+      const localUserId = typeof local === "string" ? local : undefined;
+      const peers: { clientId: number; data: CursorOverlayData["data"]; range: Range }[] = [];
+      for (const [clientId, state] of binding.awareness.getStates()) {
+        if (clientId === binding.awareness.clientID) continue;
+        const userId = typeof state.user?.id === "string" ? state.user.id : undefined;
+        if (isOwnDevice(userId, localUserId)) continue;
+        const range = editor.resolveNodeTreeSelection(state.nodeTreeSelection?.range);
+        if (range)
+          peers.push({
+            clientId,
+            range,
+            data: {
+              id: userId,
+              name: typeof state.user?.name === "string" ? state.user.name.slice(0, 100) : "协作者",
+            },
+          });
+      }
+      // 单人阅读不需要光标几何；隐藏正文也不能因光标层渲染而强制布局。
+      if (!peers.length) {
+        setOverlay(previous => (previous.cursors.length ? { ...previous, cursors: [] } : previous));
+        return;
+      }
       const origin = container.getBoundingClientRect(),
         next: CursorOverlayData[] = [],
         zoom = effectiveZoom(container);
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+      const scrollTop = container.scrollTop;
+      const scrollLeft = container.scrollLeft;
       const box = (rect: DOMRect) => ({
-        top: rect.top - origin.top + container.scrollTop * zoom,
-        left: rect.left - origin.left + container.scrollLeft * zoom,
+        top: rect.top - origin.top + scrollTop * zoom,
+        left: rect.left - origin.left + scrollLeft * zoom,
         width: rect.width,
         height: rect.height,
       });
-      for (const [clientId, state] of binding.awareness.getStates()) {
-        if (clientId === binding.awareness.clientID) continue;
-        const range = editor.resolveNodeTreeSelection(state.nodeTreeSelection?.range);
-        if (!range) continue;
+      for (const { clientId, data, range } of peers) {
         try {
           const selected = ReactEditor.toDOMRange(editor, range);
           const caret = ReactEditor.toDOMRange(editor, {
             anchor: range.focus,
             focus: range.focus,
           }).getBoundingClientRect();
-          const user = state.user;
           next.push({
             clientId,
-            data: {
-              id: typeof user?.id === "string" ? user.id : undefined,
-              name: typeof user?.name === "string" ? user.name.slice(0, 100) : "协作者",
-            },
+            data,
             caretPosition: box(caret),
             selectionRects: Range.isCollapsed(range)
               ? []
@@ -83,7 +108,7 @@ export function NodeTreeCursors({
           /* 不可见或已删除的节点不绘制旧光标。 */
         }
       }
-      setCursors(next);
+      setOverlay({ cursors: next, width, height, zoom });
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);
@@ -105,12 +130,12 @@ export function NodeTreeCursors({
       window.removeEventListener("scroll", schedule, true);
     };
   }, [binding, editor, containerRef]);
-  const local = binding.awareness.getLocalState()?.user?.id;
   return (
     <CursorOverlay
-      cursors={cursors}
-      containerRef={containerRef}
-      localUserId={typeof local === "string" ? local : undefined}
+      cursors={overlay.cursors}
+      containerWidth={overlay.width}
+      containerHeight={overlay.height}
+      zoom={overlay.zoom}
     />
   );
 }

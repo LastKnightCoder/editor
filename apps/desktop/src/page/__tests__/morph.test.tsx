@@ -15,6 +15,7 @@ import { morph, startPageTransition } from "../morph";
 interface TransitionRun {
   before: string[];
   after: string[];
+  skipped: boolean;
 }
 
 const VISIBLE_RECT = { width: 100, height: 80, top: 10, left: 10, bottom: 90, right: 110 };
@@ -29,7 +30,7 @@ function namedIds() {
 function installViewTransition() {
   const runs: TransitionRun[] = [];
   const start = vi.fn((update: () => Promise<void> | void) => {
-    const run: TransitionRun = { before: namedIds(), after: [] };
+    const run: TransitionRun = { before: namedIds(), after: [], skipped: false };
     runs.push(run);
     const updateCallbackDone = Promise.resolve()
       .then(update)
@@ -40,7 +41,9 @@ function installViewTransition() {
       updateCallbackDone,
       ready: updateCallbackDone,
       finished: updateCallbackDone,
-      skipTransition: vi.fn(),
+      skipTransition: () => {
+        run.skipped = true;
+      },
       types: new Set<string>(),
     };
   });
@@ -104,6 +107,32 @@ describe("morph", () => {
     await vi.waitFor(() => expect(namedIds()).toEqual([]));
     expect(runs[0].before).toEqual(["from"]);
     expect(runs[0].after).toEqual([]);
+  });
+
+  it("目标需要异步加载时完成导航并跳过形变，不冻结旧画面等待目标", async () => {
+    // 性能快照中反复进入正文时，捕获阶段轮询目标放大了点击后的停顿。
+    vi.useFakeTimers();
+    try {
+      const { runs } = installViewTransition();
+      const from = element("from");
+      let navigated = false;
+      await act(async () =>
+        morph({
+          from,
+          update: () => {
+            navigated = true;
+            from.remove();
+          },
+          to: () => null,
+        })
+      );
+      expect(navigated).toBe(true);
+      expect(runs[0].skipped).toBe(true);
+      expect(namedIds()).toEqual([]);
+      expect(document.documentElement.dataset.morph).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("不支持、减少动效或源元素缺失时直接执行更新，不挂名", () => {

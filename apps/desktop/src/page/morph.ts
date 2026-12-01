@@ -3,28 +3,23 @@
  *
  * 元素用 `data-morph-key` 声明自己代表的对象（同一对象在列表、浮层、详情页用同一 key）。
  * 转场时只给一对元素临时挂上 MORPH_NAME：旧画面挂源元素，更新后挂目标元素，浏览器
- * 补间两者的位置尺寸；结束后摘掉。目标未就绪（超时）或不在视口时不挂名，源元素淡出。
+ * 补间两者的位置尺寸；结束后摘掉。目标未就绪时跳过转场，不在视口时只让源元素淡出。
  *
  * 转场期间根上带 `data-morph`：更新回调执行时 rAF 不触发，靠 rAF 播入场的浮层
  * 据此直接渲染终态（`[[data-morph]_&]` 变体），否则会被截成透明。
  */
 
 import { flushSync } from "react-dom";
-import { waitForPagePresentation } from "./viewport";
 
 const MORPH_KEY_ATTR = "data-morph-key";
 
 const MORPH_NAME = "page-morph";
-const READY_TIMEOUT_MS = 400;
-const READY_POLL_MS = 16;
 
 let activeTransition: ReturnType<Document["startViewTransition"]> | null = null;
 /** 正在执行某次转场的同步更新：期间嵌套发起的转场（如更新里调了 navigator.back）直接执行 */
 let updating = false;
 /** 当前挂着 MORPH_NAME 的元素：新转场开始前同步摘掉，避免与上一轮残留重名导致转场中止 */
 const namedElements = new Set<HTMLElement>();
-/** 形变序号：被后一轮打断的等待结束后不再挂名 */
-let morphSeq = 0;
 
 function canTransition() {
   return (
@@ -45,10 +40,10 @@ function setName(el: HTMLElement) {
 
 /**
  * 以视图转场执行一次状态更新（update 内同步 setState / dispatch，由此处 flushSync）。
- * afterUpdate 在提交后、截取新画面前执行，可异步等待新画面就绪。
+ * afterUpdate 在提交后、截取新画面前同步执行；返回 false 跳过此次动画。
  * 不支持、减少动效或嵌套在另一次更新里时直接执行 update，返回 false。
  */
-export function startPageTransition(update: () => void, afterUpdate?: () => Promise<void>) {
+export function startPageTransition(update: () => void, afterUpdate?: () => boolean | void) {
   if (updating || !canTransition()) {
     update();
     return false;
@@ -56,25 +51,27 @@ export function startPageTransition(update: () => void, afterUpdate?: () => Prom
   activeTransition?.skipTransition();
   const root = document.documentElement;
   root.dataset.morph = "";
-  const transition = document.startViewTransition(async () => {
+  const transition = document.startViewTransition(() => {
     updating = true;
     try {
       flushSync(update);
     } finally {
       updating = false;
     }
-    await afterUpdate?.();
-    await waitForPagePresentation();
+    // 捕获期间浏览器暂停 rAF，正文恢复必须留在正常渲染阶段完成。
+    if (document.querySelector("[data-page-preparing]") || afterUpdate?.() === false)
+      transition.skipTransition();
   });
   activeTransition = transition;
   // 被跳过（新一轮打断、重名）时 ready 会 reject，属预期
   transition.ready.catch(() => undefined);
-  void transition.finished.finally(() => {
+  const cleanup = () => {
     if (activeTransition !== transition) return;
     activeTransition = null;
     clearNames();
     delete root.dataset.morph;
-  });
+  };
+  void transition.finished.then(cleanup, cleanup);
   return true;
 }
 
@@ -82,7 +79,7 @@ export interface MorphOptions {
   /** 旧画面里的共享元素；null（或不在视口）时不形变，直接执行 update */
   from: Element | null | undefined;
   update: () => void;
-  /** 新画面里的共享元素；返回 null 表示尚未就绪，轮询到 400ms 为止 */
+  /** 新画面里的共享元素；尚未就绪时跳过此次动画 */
   to: () => Element | null | undefined;
 }
 
@@ -91,7 +88,6 @@ export function morph({ from, update, to }: MorphOptions) {
     update();
     return;
   }
-  const seq = ++morphSeq;
   clearNames();
   setName(from);
   const started = startPageTransition(
@@ -99,10 +95,10 @@ export function morph({ from, update, to }: MorphOptions) {
       clearNames();
       update();
     },
-    async () => {
-      const target = await waitFor(to);
-      if (seq !== morphSeq) return;
-      if (target instanceof HTMLElement && inViewport(target)) setName(target);
+    () => {
+      const target = to();
+      if (!(target instanceof HTMLElement)) return false;
+      if (inViewport(target)) setName(target);
     }
   );
   if (!started) clearNames();
@@ -155,13 +151,4 @@ function inViewport(el: Element) {
     rect.top < window.innerHeight &&
     rect.left < window.innerWidth
   );
-}
-
-async function waitFor(resolve: () => Element | null | undefined) {
-  const deadline = Date.now() + READY_TIMEOUT_MS;
-  for (;;) {
-    const found = resolve();
-    if (found || Date.now() >= deadline) return found ?? null;
-    await new Promise(r => setTimeout(r, READY_POLL_MS));
-  }
 }

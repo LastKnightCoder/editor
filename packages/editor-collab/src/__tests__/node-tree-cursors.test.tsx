@@ -120,6 +120,16 @@ it.each(["原生聚焦", "输入法恢复焦点"])("移动端选区经桌面状�
     await act(async () => {
       await new Promise(resolve => requestAnimationFrame(resolve));
     });
+    await act(async () => {
+      peers[0].awareness.setLocalStateField("user", { id: "device-1", name: "同一设备" });
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    });
+    expect(host.querySelector('[data-peer="1"] [data-collaboration-cursor]')).toBeNull();
+    await act(async () => {
+      peers[0].awareness.setLocalStateField("user", { id: "device-0", name: "远端设备" });
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    });
+    expect(host.querySelector('[data-peer="1"] [data-collaboration-cursor]')).not.toBeNull();
     const outside = document.createElement("button");
     host.appendChild(outside);
     await act(async () => {
