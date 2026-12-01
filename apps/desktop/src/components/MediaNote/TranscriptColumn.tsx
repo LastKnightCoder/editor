@@ -15,7 +15,16 @@ import {
   type DragEvent,
   type ReactNode,
 } from "react";
-import { Captions, Copy, LocateFixed, NotebookPen, Play, Sparkles, Upload } from "lucide-react";
+import {
+  Captions,
+  Copy,
+  LocateFixed,
+  NotebookPen,
+  Play,
+  Sparkles,
+  Upload,
+  Users,
+} from "lucide-react";
 import { Button, Spinner, cn, toast } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
 import TranscriptPanel, {
@@ -59,6 +68,8 @@ interface TranscriptColumnProps {
   onPickSubtitle?: () => void;
   /** 区分了说话人时：换人处出名字行，点名字改名 */
   speakers?: ComponentProps<typeof TranscriptPanel>["speakers"];
+  /** 划选工具条里「改归说话人」（区分了说话人时） */
+  onReassign?: (segment: TranscriptSegment) => void;
 }
 
 interface TranscriptSelection {
@@ -84,6 +95,7 @@ export function TranscriptColumn({
   onAsk,
   onPickSubtitle,
   speakers,
+  onReassign,
 }: TranscriptColumnProps) {
   const { t, locale } = useMediaNoteI18n();
   const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
@@ -303,6 +315,16 @@ export function TranscriptColumn({
                   >
                     {t("transcript.ask")}
                   </SelectionButton>
+                )}
+                {onReassign && (
+                  <SelectionButton
+                    label={t("transcript.reassign")}
+                    icon={<Users {...ICON} />}
+                    onClick={() => {
+                      onReassign(selection.segment);
+                      finishSelection();
+                    }}
+                  />
                 )}
                 <span aria-hidden className="bg-line-1 mx-1 h-4 w-px shrink-0" />
                 <SelectionButton

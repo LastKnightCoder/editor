@@ -74,12 +74,17 @@ function insertBookmark(editor: Editor, time: number, stamp: VideoRefStamp) {
   ReactEditor.focus(editor);
 }
 
-function quoteCurrent(editor: Editor, segment: TranscriptSegment | null, stamp: VideoRefStamp) {
+function quoteCurrent(
+  editor: Editor,
+  segment: TranscriptSegment | null,
+  stamp: VideoRefStamp,
+  quoteText: (segment: TranscriptSegment) => string
+) {
   if (!segment) {
     toast.info(projectAudioT("note.noCurrentSentence"));
     return;
   }
-  insertTranscriptQuote(editor, segment.text, segment.start / 1000, stamp);
+  insertTranscriptQuote(editor, quoteText(segment), segment.start / 1000, stamp);
 }
 
 interface AudioNotesStageProps {
@@ -87,6 +92,8 @@ interface AudioNotesStageProps {
   controller: MediaController;
   /** 正在播放的转录句；没有转录时为 null */
   currentSegment: () => TranscriptSegment | null;
+  /** 摘录写进笔记的文字（带说话人名） */
+  quoteText: (segment: TranscriptSegment) => string;
   stamp: () => VideoRefStamp;
   audioTitle?: string;
   noteItemId?: number;
@@ -97,7 +104,16 @@ export type AudioNotesStageHandle = MediaNotesStageHandle;
 
 export const AudioNotesStage = forwardRef<AudioNotesStageHandle, AudioNotesStageProps>(
   function AudioNotesStage(
-    { audioNoteId, controller, currentSegment, stamp, audioTitle, noteItemId, onMarkersChange },
+    {
+      audioNoteId,
+      controller,
+      currentSegment,
+      quoteText,
+      stamp,
+      audioTitle,
+      noteItemId,
+      onMarkersChange,
+    },
     ref
   ) {
     const { t } = useProjectAudioI18n();
@@ -127,7 +143,7 @@ export const AudioNotesStage = forwardRef<AudioNotesStageHandle, AudioNotesStage
               },
               run: editor => {
                 try {
-                  quoteCurrent(editor, currentSegment(), stamp());
+                  quoteCurrent(editor, currentSegment(), stamp(), quoteText);
                 } catch (error) {
                   reportVideoNoteInsertionError(error);
                 }
@@ -140,7 +156,7 @@ export const AudioNotesStage = forwardRef<AudioNotesStageHandle, AudioNotesStage
           ],
         }),
       ],
-      [controller, currentSegment, stamp]
+      [controller, currentSegment, quoteText, stamp]
     );
 
     return (
@@ -183,7 +199,9 @@ export const AudioNotesStage = forwardRef<AudioNotesStageHandle, AudioNotesStage
               <IconButton
                 aria-label={t("note.quoteCurrent")}
                 onClick={() =>
-                  insertAtCursor(editor => quoteCurrent(editor, currentSegment(), stamp()))
+                  insertAtCursor(editor =>
+                    quoteCurrent(editor, currentSegment(), stamp(), quoteText)
+                  )
                 }
               >
                 <Quote className="size-4" strokeWidth={1.75} />

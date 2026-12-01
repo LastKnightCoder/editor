@@ -38,7 +38,7 @@ import {
   runDiarization,
 } from "@/commands/speaker-diarization";
 import { assignSpeakers } from "@/components/MediaNote/speakers";
-import EditTitleModal from "@/components/EditTitleModal";
+import { SpeakerDialog, type SpeakerDialogTarget } from "./SpeakerDialog";
 import { desktopI18n } from "@/app/i18n/runtime";
 import useSettingStore from "@/stores/useSettingStore";
 import useChatSessionStore from "@/stores/useChatSessionStore";
@@ -54,7 +54,10 @@ import VideoNoteChatPanel, {
   type TranscriptQuote,
   type VideoNoteChatPanelHandle,
 } from "@/components/VideoNotePanel/VideoNoteChatPanel";
-import { TranscriptionOptionsDialog } from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
+import {
+  TranscriptionOptionsDialog,
+  type MediaTranscriptionSelection,
+} from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
 import { SubtitleImportConfirmDialog } from "@/components/VideoNotePanel/SubtitleImportConfirmDialog";
 import { renderMenuEntries, type MenuEntryList } from "../shared/menuEntries";
 import type { AudioNote, TranscriptSegment } from "@/types";
@@ -382,6 +385,7 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
   );
 
   // 转录：取本地文件（远程先缓存）→ 本地引擎 → 可选 AI 断句 → 落库；也可导入字幕
+  const [diarizing, setDiarizing] = useState<string | null>(null);
   const subtitleInputRef = useRef<HTMLInputElement>(null);
   const openSubtitlePicker = useCallback(() => subtitleInputRef.current?.click(), []);
   const noteRef = useRef(note);
@@ -400,12 +404,54 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
     ) => updateAudioNoteTranscript({ id, transcript, transcriptSegments, transcriptWordSegments }),
     []
   );
+  // 说话人名：没改过时叫「说话人 N」；依赖 note.speakers 以便改名后刷新
+  const speakers = note?.speakers;
+  const speakerName = useCallback(
+    (speakerId: string) =>
+      speakers?.[speakerId] || t("speakers.name", { number: speakerId.replace(/^S/, "") }),
+    [t, speakers]
+  );
+  // 转录后自动区分说话人（设置开关或本次转录设置）；失败只提示，不影响转录落库
+  const refineSegments = useCallback(
+    async (
+      audioPath: string,
+      segments: TranscriptSegment[],
+      selection: MediaTranscriptionSelection
+    ) => {
+      const enabled =
+        selection.diarize ?? useSettingStore.getState().setting.transcription.diarizeSpeakers;
+      const current = noteRef.current;
+      if (!enabled || !current || !segments.length) return segments;
+      try {
+        const status = await getDiarizationStatus();
+        if (!status.installed) {
+          toast.info(t("speakers.notInstalled"));
+          return segments;
+        }
+        setDiarizing(t("menu.speakersRunning"));
+        const assigned = assignSpeakers(
+          segments,
+          await runDiarization(audioPath, selection.speakerCount)
+        );
+        setNote(await updateAudioNoteSpeakers(current.id, {}));
+        return assigned;
+      } catch (error) {
+        console.error("Speaker diarization failed:", error);
+        toast.error(t("speakers.failed"));
+        return segments;
+      } finally {
+        setDiarizing(null);
+      }
+    },
+    [t]
+  );
   const transcription = useMediaNoteTranscription({
     media: "audio",
     record: note,
     getLocalPath,
     saveTranscript,
     onTranscriptSaved: patch => setNote(prev => (prev ? { ...prev, ...patch } : prev)),
+    refineSegments,
   });
 
   const chapterState = useVideoNoteChapters({
@@ -417,9 +463,18 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
   const chapters = chapterState.chapters;
 
   const notesRef = useRef<AudioNotesStageHandle>(null);
-  const handleQuote = useCallback((text: string, segment: TranscriptSegment) => {
-    notesRef.current?.insertQuote(text, segment.start / 1000);
-  }, []);
+  // 摘录带上说话人名（区分了说话人时）
+  const quoteText = useCallback(
+    (segment: TranscriptSegment, text = segment.text) =>
+      segment.speakerId ? `${text} —— ${speakerName(segment.speakerId)}` : text,
+    [speakerName]
+  );
+  const handleQuote = useCallback(
+    (text: string, segment: TranscriptSegment) => {
+      notesRef.current?.insertQuote(quoteText(segment, text), segment.start / 1000);
+    },
+    [quoteText]
+  );
 
   // 对话：默认收起、⌘J 开合；放得下三栏时停靠右栏，否则作为抽屉盖在笔记栏上
   const mainDbName = useSettingStore(state => state.setting.database.active);
@@ -526,11 +581,10 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
     void transcription.transcribe();
   }, [note, transcription]);
   // 说话人区分：可选能力，首次使用先下载说话人模型；结果写回转录段的 speakerId
-  const [diarizing, setDiarizing] = useState<string | null>(null);
   const [speakerConfirm, setSpeakerConfirm] = useState<
     { kind: "download"; bytes: number } | { kind: "rerun" } | null
   >(null);
-  const [renameTarget, setRenameTarget] = useState<string | null>(null);
+  const [speakerTarget, setSpeakerTarget] = useState<SpeakerDialogTarget | null>(null);
   const formatNumber = (value: number) =>
     value.toLocaleString(desktopI18n.getSnapshot(), { useGrouping: false });
   const identifySpeakers = async (confirmed: "download" | "rerun" | null = null) => {
@@ -574,8 +628,56 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
     }
   };
   const hasSpeakers = !!segments?.some(segment => segment.speakerId);
-  const speakerName = (speakerId: string) =>
-    note?.speakers[speakerId] || t("speakers.name", { number: speakerId.replace(/^S/, "") });
+  const speakerIds = useMemo(
+    () => [...new Set((segments ?? []).flatMap(item => (item.speakerId ? [item.speakerId] : [])))],
+    [segments]
+  );
+  /** 改说话人归属后写回转录（文字不变） */
+  const saveSpeakerSegments = async (next: TranscriptSegment[], names?: Record<string, string>) => {
+    const current = noteRef.current;
+    if (!current) return;
+    try {
+      let saved = await updateAudioNoteTranscript({
+        id: current.id,
+        transcript: current.transcript ?? "",
+        transcriptSegments: next,
+        transcriptWordSegments: current.transcriptWordSegments,
+      });
+      if (names) saved = await updateAudioNoteSpeakers(current.id, names);
+      setNote(saved);
+    } catch (error) {
+      console.error("Failed to save speakers:", error);
+      toast.error(t("speakers.saveFailed"));
+    }
+  };
+  const renameSpeaker = (speakerId: string, name: string) => {
+    const current = noteRef.current;
+    if (!current) return;
+    const next = { ...current.speakers, [speakerId]: name };
+    if (!name) delete next[speakerId];
+    void updateAudioNoteSpeakers(current.id, next).then(setNote);
+  };
+  const mergeSpeaker = (from: string, into: string) => {
+    const current = noteRef.current;
+    if (!current?.transcriptSegments) return;
+    const names = { ...current.speakers };
+    delete names[from];
+    void saveSpeakerSegments(
+      current.transcriptSegments.map(item =>
+        item.speakerId === from ? { ...item, speakerId: into } : item
+      ),
+      names
+    );
+  };
+  const reassignSegment = (segmentIndex: number, speakerId: string) => {
+    const current = noteRef.current;
+    if (!current?.transcriptSegments) return;
+    void saveSpeakerSegments(
+      current.transcriptSegments.map((item, index) =>
+        index === segmentIndex ? { ...item, speakerId } : item
+      )
+    );
+  };
 
   const recover = async () => {
     if (!pendingRecording) return;
@@ -776,8 +878,23 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
               onQuote={handleQuote}
               onAsk={handleAsk}
               onPickSubtitle={openSubtitlePicker}
+              onReassign={
+                hasSpeakers
+                  ? segment =>
+                      setSpeakerTarget({
+                        kind: "segment",
+                        segmentIndex: segments?.indexOf(segment) ?? -1,
+                        speakerId: segment.speakerId,
+                      })
+                  : undefined
+              }
               speakers={
-                hasSpeakers ? { nameOf: speakerName, onRename: setRenameTarget } : undefined
+                hasSpeakers
+                  ? {
+                      nameOf: speakerName,
+                      onRename: speakerId => setSpeakerTarget({ kind: "speaker", speakerId }),
+                    }
+                  : undefined
               }
               renderPlayer={attach => (
                 <div ref={stripRef} className="shrink-0 pr-3 pb-2 pl-4">
@@ -815,6 +932,7 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
             audioNoteId={audioNoteId}
             controller={controller}
             currentSegment={currentSegment}
+            quoteText={quoteText}
             stamp={stamp}
             audioTitle={displayTitle}
             noteItemId={params.audioNoteItemId}
@@ -875,6 +993,11 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
       {transcription.optionsRequest && (
         <TranscriptionOptionsDialog
           {...transcription.optionsRequest}
+          initialSelection={{
+            ...transcription.optionsRequest.initialSelection,
+            diarize: !!useSettingStore.getState().setting.transcription.diarizeSpeakers,
+          }}
+          speakers
           onClose={transcription.closeOptions}
           onStart={transcription.transcribe}
         />
@@ -899,20 +1022,14 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
           void identifySpeakers(kind);
         }}
       />
-      <EditTitleModal
-        open={renameTarget != null}
-        initialTitle={renameTarget ? speakerName(renameTarget) : ""}
-        modalTitle={t("speakers.rename")}
-        modalDescription={t("speakers.renameHint")}
-        onCancel={() => setRenameTarget(null)}
-        onConfirm={({ title: name }) => {
-          const target = renameTarget;
-          setRenameTarget(null);
-          if (!target || !note) return;
-          const next = { ...note.speakers, [target]: name.trim() };
-          if (!name.trim()) delete next[target];
-          void updateAudioNoteSpeakers(note.id, next).then(setNote);
-        }}
+      <SpeakerDialog
+        target={speakerTarget}
+        speakerIds={speakerIds}
+        nameOf={speakerName}
+        onClose={() => setSpeakerTarget(null)}
+        onRename={renameSpeaker}
+        onMerge={mergeSpeaker}
+        onReassign={(index, speakerId) => index >= 0 && reassignSegment(index, speakerId)}
       />
       <ConfirmDialog
         open={discardOpen}

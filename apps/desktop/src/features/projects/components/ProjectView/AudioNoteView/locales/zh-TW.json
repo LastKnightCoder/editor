@@ -70,5 +70,15 @@
   "speakers.rerunConfirm": "重新區分會覆蓋改過的說話者名稱。",
   "speakers.name": "說話者 {{number}}",
   "speakers.rename": "修改說話者名稱",
-  "speakers.renameHint": "改一次，這段錄音中這個人的名稱都會更新。"
+  "speakers.renameHint": "改一次，這段錄音中這個人的名稱都會更新。",
+  "speakers.reassign": "這句是誰說的",
+  "speakers.edit": "說話者",
+  "speakers.cancel": "取消",
+  "speakers.save": "儲存",
+  "speakers.mergeHint": "分錯了？把這位併到另一位說話者：",
+  "speakers.mergeInto": "合併到「{{name}}」",
+  "speakers.newSpeaker": "另一位說話者",
+  "speakers.reassignAction": "改歸說話者",
+  "speakers.notInstalled": "說話者模型還沒下載，這次沒有區分說話者；可在設定 › 語音轉錄中下載",
+  "speakers.saveFailed": "儲存說話者失敗"
 }

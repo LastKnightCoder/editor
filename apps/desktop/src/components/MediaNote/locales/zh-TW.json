@@ -53,5 +53,6 @@
   "transcript.emptyAi.audio": "也能讓 AI 根據錄音內容回答",
   "note.emptyHint.audio": "邊聽邊記，時間戳和書籤都能一鍵插入",
   "note.placeholder.audio": "邊聽邊記…",
-  "note.removeFrom.audio": "從音訊中移除"
+  "note.removeFrom.audio": "從音訊中移除",
+  "transcript.reassign": "改歸說話者"
 }

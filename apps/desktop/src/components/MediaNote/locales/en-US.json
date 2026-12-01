@@ -55,5 +55,6 @@
   "transcript.emptyAi.audio": "and ask AI about the recording",
   "note.emptyHint.audio": "Take notes as you listen, with one-click timestamps and bookmarks",
   "note.placeholder.audio": "Take notes as you listen…",
-  "note.removeFrom.audio": "Remove from audio"
+  "note.removeFrom.audio": "Remove from audio",
+  "transcript.reassign": "Change speaker"
 }

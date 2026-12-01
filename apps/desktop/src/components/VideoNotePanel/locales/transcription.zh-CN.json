@@ -42,5 +42,10 @@
   "ui.useDownloadedModel": "改用已下载的 {{model}}",
   "ui.downloadAndStart": "下载并开始转录",
   "ui.retryDownload": "重试下载",
-  "download.percent": "下载中 {{percent}}%"
+  "download.percent": "下载中 {{percent}}%",
+  "ui.speakers": "区分说话人",
+  "ui.speakersHint": "转录完成后按声音把每句归给说话人",
+  "ui.speakerCount": "说话人数",
+  "ui.speakerCountAuto": "自动判断",
+  "ui.speakerCountValue": "{{number}} 人"
 }

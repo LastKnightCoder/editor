@@ -72,5 +72,13 @@
   "ui.useRealTimeSystemRecognitionRecordingsStay": "使用系統自帶的實時識別，錄音不離開本機",
   "ui.voiceInput": "語音輸入",
   "ui.voiceInputIsUnavailableOnDesktopSo": "電腦上沒有語音輸入入口，這裡的選擇不會被用到；手機上請在「我的 › 語音輸入」里設置",
-  "ui.voiceSettingsView": "語音視圖"
+  "ui.voiceSettingsView": "語音視圖",
+  "speakers.title": "說話者",
+  "speakers.auto": "轉錄音訊後區分說話者",
+  "speakers.autoHint": "音訊筆記轉錄完成後，依聲音把每句歸給說話者；會議、訪談、課堂提問用得上。在本機執行，不上傳錄音",
+  "speakers.model": "說話者模型",
+  "speakers.modelHint": "區分說話者用的程式與模型",
+  "speakers.remove": "刪除",
+  "speakers.downloadFailed": "說話者模型下載失敗，請重試",
+  "speakers.removeFailed": "刪除失敗"
 }

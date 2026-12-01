@@ -53,6 +53,7 @@ import { missingAsrAssets, openAsrAssets } from "@/services/prerequisites";
 import { useLLMConfig } from "@/hooks/useLLMConfig";
 import type { TranscriptSegment } from "@/types";
 import type { MediaNoteKind } from "./types";
+import type { MediaTranscriptionSelection } from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
 import { useTranscriptionOptimization } from "@/hooks/useTranscriptionOptimization";
 
 export interface TranscriptPatch {
@@ -121,6 +122,15 @@ interface UseMediaNoteTranscriptionOptions {
   onSubtitleImported?: () => void;
   /** 平台字幕读取（视频插件）：参数为是否正在手动转录，返回是否正在读取 */
   useCaptions?: (manualTranscription: boolean) => boolean;
+  /**
+   * 保存前对转录段再加工（音频笔记的说话人区分）：拿到提取出的音频与本次选择，
+   * 返回加工后的段；失败时自行提示并返回原段，不影响转录落库
+   */
+  refineSegments?: (
+    audioPath: string,
+    segments: TranscriptSegment[],
+    selection: MediaTranscriptionSelection
+  ) => Promise<TranscriptSegment[]>;
 }
 
 const noCaptions = () => false;
@@ -133,6 +143,7 @@ export function useMediaNoteTranscription({
   onTranscriptSaved,
   onSubtitleImported,
   useCaptions = noCaptions,
+  refineSegments,
 }: UseMediaNoteTranscriptionOptions) {
   useVideoTranscriptionI18n();
   const {
@@ -239,7 +250,8 @@ export function useMediaNoteTranscription({
   const optimizeAndSave = async (
     wordSegments: TranscriptSegment[],
     language: string,
-    keepWords = true
+    keepWords = true,
+    refine?: (segments: TranscriptSegment[]) => Promise<TranscriptSegment[]>
   ) => {
     const controller = new AbortController();
     optimizationTask.current?.abort();
@@ -249,11 +261,13 @@ export function useMediaNoteTranscription({
       if (!result || controller.signal.aborted) {
         return;
       }
+      const segments = refine ? await refine(result.segments) : result.segments;
+      if (controller.signal.aborted) return;
       setProgress({ kind: "saving" });
       await saveTranscript(
         {
-          transcript: result.segments.map(segment => segment.text).join(" "),
-          transcriptSegments: result.segments,
+          transcript: segments.map(segment => segment.text).join(" "),
+          transcriptSegments: segments,
           transcriptWordSegments: keepWords ? wordSegments : undefined,
         },
         () => !controller.signal.aborted
@@ -302,7 +316,7 @@ export function useMediaNoteTranscription({
   };
 
   const transcribe = useMemoizedFn(
-    async (selection: LocalTranscriptionSelection = defaultTranscriptionSelection()) => {
+    async (selection: MediaTranscriptionSelection = defaultTranscriptionSelection()) => {
       if (
         !record ||
         isTranscribing ||
@@ -406,15 +420,24 @@ export function useMediaNoteTranscription({
         if (options.useLLMOptimization && wordSegments?.length) {
           if (transcriptionTask.current === controller) transcriptionTask.current = null;
           setProgress({ kind: "optimizing" });
-          void optimizeAndSave(wordSegments, detected || "auto", selection.keepWords);
+          void optimizeAndSave(
+            wordSegments,
+            detected || "auto",
+            selection.keepWords,
+            refineSegments && (segments => refineSegments(audioPath, segments, selection))
+          );
           return;
         }
 
+        const segments = refineSegments
+          ? await refineSegments(audioPath, result.data.segments, selection)
+          : result.data.segments;
+        if (controller.signal.aborted) return;
         setProgress({ kind: "saving" });
         await saveTranscript(
           {
             transcript: result.data.text,
-            transcriptSegments: result.data.segments,
+            transcriptSegments: segments,
             transcriptWordSegments: selection.keepWords ? wordSegments : undefined,
           },
           () => !controller.signal.aborted

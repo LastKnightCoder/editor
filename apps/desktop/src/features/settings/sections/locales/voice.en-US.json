@@ -72,5 +72,13 @@
   "ui.optionalForExampleKeepEnglishAbbreviationsUp": "Optional, for example keep English abbreviations; up to 1000 characters",
   "download.preparing": "Preparing download…",
   "feedback.nativeSelected": "Switched to system recognition",
-  "feedback.serviceSelected": "Recognition service changed"
+  "feedback.serviceSelected": "Recognition service changed",
+  "speakers.title": "Speakers",
+  "speakers.auto": "Identify speakers after transcribing audio",
+  "speakers.autoHint": "After an audio note is transcribed, assign each sentence to a speaker by voice. Useful for meetings, interviews and class Q&A. Runs on this computer; the recording is not uploaded",
+  "speakers.model": "Speaker model",
+  "speakers.modelHint": "Program and model used to identify speakers",
+  "speakers.remove": "Delete",
+  "speakers.downloadFailed": "Couldn't download the speaker model. Try again",
+  "speakers.removeFailed": "Couldn't delete"
 }

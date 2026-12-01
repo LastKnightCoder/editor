@@ -71,5 +71,15 @@
   "speakers.rename": "Rename speaker",
   "speakers.renameHint": "Changing it once updates this speaker everywhere in the recording.",
   "speakers.done_one": "Found {{number}} speaker",
-  "speakers.done_other": "Found {{number}} speakers"
+  "speakers.done_other": "Found {{number}} speakers",
+  "speakers.reassign": "Who said this?",
+  "speakers.edit": "Speaker",
+  "speakers.cancel": "Cancel",
+  "speakers.save": "Save",
+  "speakers.mergeHint": "Split by mistake? Merge this speaker into another:",
+  "speakers.mergeInto": "Merge into “{{name}}”",
+  "speakers.newSpeaker": "Another speaker",
+  "speakers.reassignAction": "Change speaker",
+  "speakers.notInstalled": "The speaker model isn't downloaded, so speakers weren't identified this time. Download it in Settings › Voice › Transcription",
+  "speakers.saveFailed": "Couldn't save speakers"
 }

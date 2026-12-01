@@ -160,6 +160,8 @@ export interface ISetting {
   };
   transcription: Partial<import("../../shared/local-transcription").LocalTranscriptionSelection> & {
     translateToInterfaceLanguage?: boolean;
+    /** 音频笔记转录完成后区分说话人（默认关） */
+    diarizeSpeakers?: boolean;
     currentModel: string;
     downloadSource: "modelscope" | "huggingface";
     device: "cuda" | "cpu";

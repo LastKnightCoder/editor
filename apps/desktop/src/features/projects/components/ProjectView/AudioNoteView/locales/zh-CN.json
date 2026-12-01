@@ -70,5 +70,15 @@
   "speakers.rerunConfirm": "重新区分会覆盖改过的说话人名字。",
   "speakers.name": "说话人 {{number}}",
   "speakers.rename": "改说话人名字",
-  "speakers.renameHint": "改一次，这段录音里这个人的名字都会更新。"
+  "speakers.renameHint": "改一次，这段录音里这个人的名字都会更新。",
+  "speakers.reassign": "这句是谁说的",
+  "speakers.edit": "说话人",
+  "speakers.cancel": "取消",
+  "speakers.save": "保存",
+  "speakers.mergeHint": "分错了？把这位并到另一位说话人：",
+  "speakers.mergeInto": "合并到「{{name}}」",
+  "speakers.newSpeaker": "另一位说话人",
+  "speakers.reassignAction": "改归说话人",
+  "speakers.notInstalled": "说话人模型还没下载，这次没有区分说话人；可在设置 › 语音转录里下载",
+  "speakers.saveFailed": "保存说话人失败"
 }

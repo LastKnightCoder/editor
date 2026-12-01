@@ -42,5 +42,11 @@
   "ui.useDownloadedModel": "Use downloaded {{model}} instead",
   "ui.downloadAndStart": "Download and transcribe",
   "ui.retryDownload": "Retry download",
-  "download.percent": "Downloading {{percent}}%"
+  "download.percent": "Downloading {{percent}}%",
+  "ui.speakers": "Identify speakers",
+  "ui.speakersHint": "After transcribing, assign each sentence to a speaker by voice",
+  "ui.speakerCount": "Number of speakers",
+  "ui.speakerCountAuto": "Detect automatically",
+  "ui.speakerCountValue_one": "{{number}} speaker",
+  "ui.speakerCountValue_other": "{{number}} speakers"
 }

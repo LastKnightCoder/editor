@@ -11,7 +11,13 @@ import { useQwenHardware } from "@/components/VideoNotePanel/useQwenHardware";
 import { TranscriptionFields } from "@/components/VideoNotePanel/TranscriptionFields";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AudioLines, Cpu, Download } from "lucide-react";
+import { AudioLines, Cpu, Download, Users } from "lucide-react";
+import {
+  getDiarizationStatus,
+  installDiarization,
+  removeDiarization,
+  type DiarizationStatus,
+} from "@/commands/speaker-diarization";
 import clsx from "clsx";
 import { produce } from "immer";
 import { ROW_DIVIDER, SettingRow, Button, ConfirmDialog, Select, Switch, toast } from "@tau/ui";
@@ -304,6 +310,11 @@ function TranscriptionPanel() {
         </SettingRow>
       </SettingsGroup>
 
+      <SpeakerSettings
+        enabled={!!transcription.diarizeSpeakers}
+        onEnabledChange={diarizeSpeakers => updateTranscription({ diarizeSpeakers })}
+      />
+
       {selection.engine === "qwen" && runtimes.length > 0 && (
         <SettingsGroup title={voiceText("ui.transcriptionPrograms")}>
           {runtimes.map(runtime => (
@@ -558,6 +569,88 @@ function TranscriptionPanel() {
 }
 
 /** 可下载项列表行：图标块 + 名称/状态签 + 说明 + 进度条，右侧动作 */
+/** 说话人区分：开关 + 说话人模型（分离程序与模型同一个包，按需下载，可删除） */
+function SpeakerSettings({
+  enabled,
+  onEnabledChange,
+}: {
+  enabled: boolean;
+  onEnabledChange: (enabled: boolean) => void;
+}) {
+  const [status, setStatus] = useState<DiarizationStatus | null>(null);
+  const [progress, setProgress] = useState<{ percent: number; message: string | null } | null>(
+    null
+  );
+  const refresh = useCallback(
+    () =>
+      void getDiarizationStatus()
+        .then(setStatus)
+        .catch(() => setStatus(null)),
+    []
+  );
+  useEffect(refresh, [refresh]);
+  if (!status?.supported) return null;
+  const size = `${Math.ceil(status.bytes / 1e6)} MB`;
+  const download = async () => {
+    setProgress({ percent: 0, message: null });
+    try {
+      await installDiarization((received, total) =>
+        setProgress({ percent: total ? (received / total) * 100 : 0, message: null })
+      );
+    } catch (error) {
+      console.error("Failed to install speaker model:", error);
+      toast.error(voiceText("speakers.downloadFailed"));
+    } finally {
+      setProgress(null);
+      refresh();
+    }
+  };
+  return (
+    <SettingsGroup title={voiceText("speakers.title")}>
+      <SettingRow title={voiceText("speakers.auto")} description={voiceText("speakers.autoHint")}>
+        <Switch
+          aria-label={voiceText("speakers.auto")}
+          checked={enabled}
+          onCheckedChange={next => {
+            onEnabledChange(next);
+            if (next && !status.installed) void download();
+          }}
+        />
+      </SettingRow>
+      <DownloadRow
+        icon={<Users size={15} />}
+        title={voiceText("speakers.model")}
+        chips={status.installed && <StatusChip tone="ok">{voiceText("ui.downloaded")}</StatusChip>}
+        meta={voiceText("speakers.modelHint") + " · " + size}
+        progress={progress ?? undefined}
+      >
+        {status.installed ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() =>
+              void removeDiarization()
+                .then(refresh)
+                .catch(() => toast.error(voiceText("speakers.removeFailed")))
+            }
+          >
+            {voiceText("speakers.remove")}
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!!progress}
+            onClick={() => void download()}
+          >
+            {voiceText("ui.download")}
+          </Button>
+        )}
+      </DownloadRow>
+    </SettingsGroup>
+  );
+}
+
 function DownloadRow({
   id,
   icon,

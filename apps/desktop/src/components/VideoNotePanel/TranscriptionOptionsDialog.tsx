@@ -7,7 +7,7 @@ import {
 } from "./i18n-transcription";
 import { useEffect, useState } from "react";
 import { CircleCheck, Download } from "lucide-react";
-import { Button, Dialog, DialogBody, SettingRow, toast } from "@tau/ui";
+import { Button, Dialog, DialogBody, Select, SettingRow, Switch, toast } from "@tau/ui";
 import {
   downloadModel,
   getModels,
@@ -44,12 +44,26 @@ function downloadedAlternative(
   return { selection: next, label: models.find(m => m.name === id)?.label ?? id };
 }
 
+/** 本次转录的选择；音频笔记另有说话人区分与人数 */
+export type MediaTranscriptionSelection = LocalTranscriptionSelection & {
+  diarize?: boolean;
+  /** 说话人数，不填自动判断 */
+  speakerCount?: number;
+};
+
 interface Props {
-  initialSelection: LocalTranscriptionSelection;
+  initialSelection: MediaTranscriptionSelection;
   onClose: () => void;
-  onStart: (selection: LocalTranscriptionSelection) => void;
+  onStart: (selection: MediaTranscriptionSelection) => void;
+  /** 显示说话人区分选项（音频笔记） */
+  speakers?: boolean;
 }
-export function TranscriptionOptionsDialog({ initialSelection, onClose, onStart }: Props) {
+export function TranscriptionOptionsDialog({
+  initialSelection,
+  onClose,
+  onStart,
+  speakers = false,
+}: Props) {
   useTranscriptionI18n();
 
   const [selection, setSelection] = useState(initialSelection);
@@ -167,6 +181,40 @@ export function TranscriptionOptionsDialog({ initialSelection, onClose, onStart 
           }}
           onChange={patch => setSelection(prev => ({ ...prev, ...patch }))}
         />
+        {speakers && (
+          <>
+            <SettingRow
+              title={transcriptionText("ui.speakers")}
+              description={transcriptionText("ui.speakersHint")}
+            >
+              <Switch
+                aria-label={transcriptionText("ui.speakers")}
+                checked={!!selection.diarize}
+                onCheckedChange={diarize => setSelection(prev => ({ ...prev, diarize }))}
+              />
+            </SettingRow>
+            {selection.diarize && (
+              <SettingRow title={transcriptionText("ui.speakerCount")}>
+                <Select
+                  aria-label={transcriptionText("ui.speakerCount")}
+                  value={String(selection.speakerCount ?? 0)}
+                  options={[0, 2, 3, 4, 5, 6].map(count => ({
+                    value: String(count),
+                    label: count
+                      ? transcriptionText("ui.speakerCountValue", {
+                          count,
+                          number: transcriptionValue(count),
+                        })
+                      : transcriptionText("ui.speakerCountAuto"),
+                  }))}
+                  onValueChange={value =>
+                    setSelection(prev => ({ ...prev, speakerCount: Number(value) || undefined }))
+                  }
+                />
+              </SettingRow>
+            )}
+          </>
+        )}
         {error && (
           <SettingRow title={errorMessage}>
             <Button
