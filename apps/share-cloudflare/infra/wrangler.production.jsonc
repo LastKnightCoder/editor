@@ -24,8 +24,7 @@
     {
       "binding": "DB",
       "database_name": "tau-share",
-      // TODO：执行 `wrangler d1 create tau-share` 后填写返回的 database_id。
-      "database_id": "TODO-tau-share-database-id",
+      "database_id": "8bb6b0a4-53ff-4e3c-9d77-efbe0858a500",
       "migrations_dir": "migrations",
     },
     {

@@ -68,11 +68,13 @@ pnpm --filter @tau/share-cloudflare exec wrangler deploy --dry-run --config infr
 
 撤销往往针对设备本身（丢失、转手），只在一个空间撤销不代表另一个空间愿意继续信任它；合并后它能看到两边的内容，因此按更严格的一侧处理。代价最多是一次重新配对。发起合并的设备在两边都有效，合并后的空间至少保留一台已授权设备。
 
-## 部署前置（用户操作）
+## 部署与更新
 
-1. `wrangler d1 create tau-share`，把返回的 `database_id` 填入 `infra/wrangler.production.jsonc`（当前为 TODO 占位，运维脚本会拒绝执行）。
+1. 正式配置已绑定 D1 `tau-share`。首次部署到其他环境时，先创建独立 D1 并更新 `infra/wrangler.production.jsonc` 中的 `database_id`。
 2. `node infra/ops.mjs buckets --execute`：创建私有桶 `tau-share-objects` 并为 `staging/` 加 1 天生命周期兜底。确认桶不开 r2.dev 与公开域名；所有读取必须经 Worker 校验状态。
 3. `node infra/ops.mjs migrate --execute`：备份后应用迁移。
 4. 构建阅读页后 `node infra/ops.mjs deploy --execute`；`share.taunote.app` 由 `routes.custom_domain` 绑定。
 
 运维脚本默认只打印计划，加 `--execute` 才执行；`migrate`、`deploy`、`rollback` 要求工作区无未提交改动。
+
+统一管理后台依赖本服务导出的 `AdminApi`；先部署本服务，再部署 [管理后台](/apps/admin/README.md)。阅读页和 API 在同一个 Worker 中发布。
