@@ -43,6 +43,11 @@ interface TableState {
   query: DatabaseQuery;
   /** 关联目标表快照：只参与投影派生，不进撤销与保存 */
   related: RelatedTables;
+  /** 宿主请求打开某行详情（如从别的表跳转过来）；nonce 让同一行可以重复请求 */
+  detailRequest: { rowId: string; nonce: number } | null;
+  requestRowDetail(rowId: string): void;
+  /** 视图处理完请求后清除，切换视图时不会重复打开 */
+  clearRowDetailRequest(): void;
   projection: DatabaseProjection;
   lastChange: DatabaseChange | null;
   setQuery(query: Partial<DatabaseQuery>): void;
@@ -293,6 +298,12 @@ export const createDatabaseStore = (
 
       query: emptyQuery,
       related: emptyRelated,
+      detailRequest: null,
+      requestRowDetail: rowId =>
+        setState(state => ({
+          detailRequest: { rowId, nonce: (state.detailRequest?.nonce ?? 0) + 1 },
+        })),
+      clearRowDetailRequest: () => setState({ detailRequest: null }),
       projection: projectDatabase(
         initialRows,
         initialColumns,

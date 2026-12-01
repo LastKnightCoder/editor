@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import useDatabaseStore from "./useDatabaseStore";
 import { useMemoizedFn } from "ahooks";
 import type { RowData } from "../types";
 
@@ -19,6 +20,19 @@ function useRowDetail(onRowDetailOpen?: (row: RowData) => void) {
   });
 
   const closeRowDetail = useMemoizedFn(() => setDetailRowId(null));
+
+  // 宿主经 DatabaseRef.openRowDetail 请求打开的行，交给当前视图的打开逻辑
+  const detailRequest = useDatabaseStore(state => state.detailRequest);
+  const rows = useDatabaseStore(state => state.rows);
+  const clearRequest = useDatabaseStore(state => state.clearRowDetailRequest);
+  useEffect(() => {
+    if (!detailRequest) return;
+    const row = rows.find(item => item.id === detailRequest.rowId);
+    clearRequest();
+    if (row) openRowDetail(row);
+    // 只响应新请求；行数据变化不重复打开
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailRequest]);
 
   return { detailRowId, openRowDetail, showRowDetail, closeRowDetail };
 }

@@ -99,3 +99,12 @@ export { useDatabaseStore } from "./hooks";
 export { default as Database } from "./Database";
 export { normalizeUrl } from "./plugins/LinkPlugin/utils";
 export type * from "./types";
+export type { DatabaseRelationHost, RelationTarget } from "./RelationHostContext";
+export type { RelatedTable, RelatedTables } from "./core/relations";
+export {
+  RELATION_TYPE,
+  LOOKUP_TYPE,
+  emptyRelated,
+  primaryColumnOf,
+  relationTargetIds,
+} from "./core/relations";

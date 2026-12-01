@@ -18,6 +18,7 @@ import { DatabaseFocusContext } from "./DatabaseFocusContext";
 
 import {
   CellPlugin,
+  ColumnDef,
   DatabaseProps,
   RowData,
   DatabaseViewType,
@@ -43,6 +44,9 @@ export interface DatabaseRef {
   addRow: (rowData?: Partial<RowData>) => void;
   updateRow: (rowId: string, data: Partial<RowData>) => void;
   getRows: () => RowData[];
+  getColumns: () => ColumnDef[];
+  /** 打开某行的详情（当前视图的详情形态）；行不存在时忽略 */
+  openRowDetail: (rowId: string) => void;
   dispatch: (command: DatabaseCommand, source?: DatabaseChange["source"]) => void;
   setQuery: (query: Partial<DatabaseQuery>) => void;
 }
@@ -213,6 +217,8 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
       getRows: () => {
         return store.getState().rows;
       },
+      getColumns: () => store.getState().columns,
+      openRowDetail: rowId => store.getState().requestRowDetail(rowId),
     }));
 
     useEffect(() => {

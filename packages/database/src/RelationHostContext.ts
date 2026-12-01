@@ -23,6 +23,13 @@ export interface DatabaseRelationHost {
   openTable?(targetId: number): void;
   /** 在目标表新增一行，首列填入 title；返回新行 id，失败返回 null */
   createRow?(targetId: number, title: string): Promise<string | null>;
+  /** 改写目标表一行的字段；expected 为改前的值，目标已变化时返回 false */
+  patchRow?(
+    targetId: number,
+    rowId: string,
+    patch: Record<string, unknown>,
+    expected: Record<string, unknown>
+  ): Promise<boolean>;
 }
 
 /** 实例内的关联上下文：宿主能力（可缺省）与本实例的插件管理器 */
