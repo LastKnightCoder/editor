@@ -221,6 +221,8 @@ it("视频列表结构不合法时只丢弃列表，单个视频仍可添加", a
   const lists: unknown[] = [
     { title: "合集", label: "合集", items: [{ title: "第 1 集", url: "u1" }, { title: "缺地址" }] },
     { title: "合集", label: "合集", items: [] },
+    { title: "合集", label: "合集", items: new Array(2) },
+    { title: "合集", label: "合集", items: {} },
     {
       title: "合集",
       label: "合集",
@@ -236,6 +238,8 @@ it("视频列表结构不合法时只丢弃列表，单个视频仍可添加", a
     )
   );
   const resolve = () => registry.execute({ kind: "resolve", pluginId: "a.video", url: "u" });
+  expect((await resolve()).list).toBeUndefined();
+  expect((await resolve()).list).toBeUndefined();
   expect((await resolve()).list).toBeUndefined();
   expect((await resolve()).list).toBeUndefined();
   // 越界的 current 视为链接指向列表本身，无效时长省略

@@ -25,7 +25,7 @@ function validateList(value: unknown): VideoList | undefined {
   if (!isRecord(value) || typeof value.title !== "string" || typeof value.label !== "string")
     return undefined;
   if (!Array.isArray(value.items)) return undefined;
-  const items = value.items.slice(0, LIST_LIMIT).map(item => {
+  const items = Array.from(value.items.slice(0, LIST_LIMIT), item => {
     if (!isRecord(item) || typeof item.title !== "string" || typeof item.url !== "string")
       return null;
     const cover = optionalText(item.cover);

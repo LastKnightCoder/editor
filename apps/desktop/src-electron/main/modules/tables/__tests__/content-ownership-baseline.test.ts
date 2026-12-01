@@ -203,4 +203,42 @@ describe("正文持有基准 F5：独立对账与插件恢复", () => {
     expect(restore()).toEqual({ entity: "card", id: card.id });
     assertOwnership(card.contentId, 6);
   });
+
+  it("重试的子项插在后续成功项之前，位置失效时不创建条目或增加正文持有", async () => {
+    const { item, card } = await fixture();
+    const input = {
+      title: "视频",
+      contentId: card.contentId,
+      content: [],
+      count: 0,
+      children: [],
+      refType: "",
+      refId: 0,
+      whiteboardContentId: 0,
+      projectItemType: EProjectItemType.Document,
+    };
+    const handler = ProjectTable.getListenEvents()["add-child-project-item"];
+    const [, first] = requireFixture(handler(db, item.id, input, {}), "第一项");
+    const [, third] = requireFixture(
+      ProjectTable.addChildProjectItem(db, item.id, input),
+      "第三项"
+    );
+    const [, second] = requireFixture(
+      ProjectTable.addChildProjectItem(db, item.id, input, requireFixture(third, "第三项").id),
+      "第二项"
+    );
+    expect(ProjectTable.getProjectItem(db, item.id)?.children).toEqual([
+      requireFixture(first, "第一项").id,
+      requireFixture(second, "第二项").id,
+      requireFixture(third, "第三项").id,
+    ]);
+    const before = recount();
+    expect(() => ProjectTable.addChildProjectItem(db, item.id, input, -1)).toThrow();
+    expect(recount()).toEqual(before);
+    expect(ProjectTable.getProjectItem(db, item.id)?.children).toEqual([
+      first?.id,
+      second?.id,
+      third?.id,
+    ]);
+  });
 });

@@ -32,73 +32,99 @@ export function useOnlineVideoBatch(
   const controller = useRef<AbortController | null>(null);
   const stopped = useRef(false);
   const added = useRef(0);
+  const finished = useRef(false);
+  const completed = useRef(new Set<number>());
 
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(
+    () => () => {
+      const current = controller.current;
+      controller.current = null;
+      current?.abort();
+    },
+    []
+  );
 
   const update = (index: number, row: OnlineVideoBatchRow) =>
     setRows(prev => new Map(prev).set(index, row));
 
-  const finish = useCallback(() => target?.finish(added.current), [target]);
+  const finish = useCallback(() => {
+    if (controller.current || finished.current) return;
+    finished.current = true;
+    target?.finish(added.current);
+  }, [target]);
 
   const run = useCallback(
     async (list: VideoList, indexes: readonly number[]) => {
-      if (!target || !indexes.length) return;
+      if (!target || controller.current || finished.current) return;
+      const pending = [...new Set(indexes)]
+        .filter(index => !completed.current.has(index))
+        .sort((a, b) => a - b);
+      if (!pending.length) return;
       const current = new AbortController();
       controller.current = current;
+      const active = () => controller.current === current;
       stopped.current = false;
       setRunning(true);
       setRows(prev => {
         const next = new Map(prev);
-        for (const index of indexes) next.set(index, { status: "pending" });
+        for (const index of pending) next.set(index, { status: "pending" });
         return next;
       });
       let failed = false;
       try {
-        write.current ??= await target.start(list);
-      } catch (error) {
-        const text = videoSelectionFailureText(error);
-        for (const index of indexes) update(index, { status: "failed", error: text });
-        controller.current = null;
-        setRunning(false);
-        return;
-      }
-      for (const index of indexes) {
-        if (current.signal.aborted) break;
-        update(index, { status: "resolving" });
-        try {
-          const item = list.items[index];
-          const info = await callPluginVideo(
-            { kind: "resolve", pluginId: providerId, url: item.url },
-            current.signal
-          );
-          const variant = info.variants[info.defaultVariant ?? 0] ?? info.variants[0];
-          await write.current(
-            {
-              url: item.url,
-              providerId,
-              providerName,
-              title: info.title,
-              cover: info.cover ?? item.cover,
-              ref: variant.ref,
-            },
-            index
-          );
-          added.current += 1;
-          update(index, { status: "done" });
-        } catch (error) {
-          if (current.signal.aborted) {
-            update(index, { status: "pending" });
-            break;
+        const writer = write.current ?? (await target.start(list));
+        if (!active()) return;
+        write.current = writer;
+        for (const index of pending) {
+          if (current.signal.aborted) break;
+          update(index, { status: "resolving" });
+          try {
+            const item = list.items[index];
+            const info = await callPluginVideo(
+              { kind: "resolve", pluginId: providerId, url: item.url },
+              current.signal
+            );
+            if (!active() || current.signal.aborted) break;
+            const variant = info.variants[info.defaultVariant ?? 0] ?? info.variants[0];
+            await writer(
+              {
+                url: item.url,
+                providerId,
+                providerName,
+                title: info.title,
+                cover: info.cover ?? item.cover,
+                ref: variant.ref,
+              },
+              index
+            );
+            if (!active()) return;
+            completed.current.add(index);
+            added.current += 1;
+            update(index, { status: "done" });
+          } catch (error) {
+            if (!active()) return;
+            if (current.signal.aborted) {
+              update(index, { status: "pending" });
+              break;
+            }
+            failed = true;
+            update(index, { status: "failed", error: videoSelectionFailureText(error) });
           }
-          failed = true;
-          update(index, { status: "failed", error: videoSelectionFailureText(error) });
+        }
+      } catch (error) {
+        if (!active()) return;
+        failed = true;
+        const text = videoSelectionFailureText(error);
+        for (const index of pending) update(index, { status: "failed", error: text });
+      } finally {
+        if (active()) {
+          controller.current = null;
+          setRunning(false);
+          if (stopped.current || !failed) finish();
         }
       }
-      controller.current = null;
-      setRunning(false);
-      if (stopped.current || !failed) target.finish(added.current);
     },
-    [providerId, providerName, target]
+    [providerId, providerName, target, finish]
   );
 
   const stop = useCallback(() => {
@@ -107,10 +133,13 @@ export function useOnlineVideoBatch(
   }, []);
 
   const reset = useCallback(() => {
-    controller.current?.abort();
+    const current = controller.current;
     controller.current = null;
+    current?.abort();
     write.current = null;
     added.current = 0;
+    finished.current = false;
+    completed.current = new Set();
     setRows(new Map());
     setRunning(false);
   }, []);

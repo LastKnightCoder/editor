@@ -122,7 +122,8 @@ export const addRootProjectItem = async (
 
 export const addChildProjectItem = async (
   parentProjectItemId: number,
-  projectItem: CreateProjectItem
+  projectItem: CreateProjectItem,
+  beforeId?: number
 ): Promise<[ProjectItem | null, ProjectItem | null]> => {
   const command = bindDatabaseCommands({ invoke }, currentCommandScope());
   if (
@@ -136,7 +137,7 @@ export const addChildProjectItem = async (
         await import("@/services/editorKit")
       ).prepareNewContent(projectItem.content, projectItem.contracts)),
     };
-  return await command.invoke("add-child-project-item", parentProjectItemId, projectItem);
+  return await command.invoke("add-child-project-item", parentProjectItemId, projectItem, beforeId);
 };
 
 export const createSharedProjectItemFromContent = async (params: {

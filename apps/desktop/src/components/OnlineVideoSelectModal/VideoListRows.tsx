@@ -65,7 +65,7 @@ export function VideoPickList({
   selected: ReadonlySet<number>;
   current?: number;
   currentLabel: string;
-  onToggle: (index: number, event: MouseEvent) => void;
+  onToggle: (index: number, event: Pick<MouseEvent, "shiftKey">) => void;
 }) {
   return (
     <div className="border-line-1 max-h-[360px] overflow-auto rounded-[10px] border p-1">
@@ -76,11 +76,16 @@ export function VideoPickList({
             key={index}
             role="checkbox"
             aria-checked={on}
-            tabIndex={-1}
+            tabIndex={0}
             onMouseDown={event => event.shiftKey && event.preventDefault()}
             onClick={event => onToggle(index, event)}
+            onKeyDown={event => {
+              if (event.key !== " " && event.key !== "Enter") return;
+              event.preventDefault();
+              if (!event.repeat) onToggle(index, event);
+            }}
             className={cn(
-              "flex cursor-default items-center gap-2.5 rounded-[7px] px-2 py-1.5 select-none",
+              "focus-visible:ring-accent flex cursor-default items-center gap-2.5 rounded-[7px] px-2 py-1.5 select-none focus-visible:ring-2 focus-visible:outline-none",
               on ? "bg-selected" : "hover:bg-hover"
             )}
           >

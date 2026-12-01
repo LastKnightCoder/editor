@@ -138,7 +138,18 @@ export default class ProjectTable {
       "get-all-project-items": this.getAllProjectItems.bind(this),
       "get-project-items-by-content-id": this.getProjectItemsByContentId.bind(this),
       "add-root-project-item": this.addRootProjectItem.bind(this),
-      "add-child-project-item": this.addChildProjectItem.bind(this),
+      "add-child-project-item": (
+        db: Database.Database,
+        parentId: number,
+        item: CreateProjectItem,
+        beforeId?: unknown
+      ) =>
+        this.addChildProjectItem(
+          db,
+          parentId,
+          item,
+          typeof beforeId === "number" ? beforeId : undefined
+        ),
       "add-ref-root-project-item": this.addRefRootProjectItem.bind(this),
       "add-ref-child-project-item": this.addRefChildProjectItem.bind(this),
       "remove-root-project-item": (
@@ -733,9 +744,10 @@ export default class ProjectTable {
   static addChildProjectItem(
     db: Database.Database,
     parentProjectItemId: number,
-    projectItem: CreateProjectItem
+    projectItem: CreateProjectItem,
+    beforeId?: number
   ): [ProjectItem | null, ProjectItem | null] | null {
-    return this.itemOwnership(db).addChild(parentProjectItemId, projectItem);
+    return this.itemOwnership(db).addChild(parentProjectItemId, projectItem, beforeId);
   }
 
   static addRefRootProjectItem(

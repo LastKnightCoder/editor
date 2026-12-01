@@ -209,7 +209,11 @@ const Project = () => {
   }, []);
 
   const addProjectItemToTarget = useMemoizedFn(
-    async (createProjectItem: CreateProjectItem, parentProjectItemId?: number) => {
+    async (
+      createProjectItem: CreateProjectItem,
+      parentProjectItemId?: number,
+      beforeId?: number
+    ) => {
       if (!project) {
         throw new Error("项目尚未加载完成");
       }
@@ -218,7 +222,11 @@ const Project = () => {
         applyProject(result[0]);
         return result;
       }
-      const [, createdItem] = await addChildProjectItem(parentProjectItemId, createProjectItem);
+      const [, createdItem] = await addChildProjectItem(
+        parentProjectItemId,
+        createProjectItem,
+        beforeId
+      );
       const newProject = await getProjectById(project.id);
       applyProject(newProject);
       const parentProjectItem = await getProjectItemById(parentProjectItemId);
@@ -247,8 +255,10 @@ const Project = () => {
         setAddingParentProjectItemId(undefined);
         return projectItem;
       },
-      addChildItem: async (parentId: number, createItem: CreateProjectItem) => {
-        await addProjectItemToTarget(createItem, parentId);
+      addChildItem: async (parentId: number, createItem: CreateProjectItem, beforeId?: number) => {
+        const [, created] = await addProjectItemToTarget(createItem, parentId, beforeId);
+        if (!created) throw new Error(t("video.createFailed"));
+        return created;
       },
     }),
     [addProjectItemToTarget, addingParentProjectItemId, navigator, project, t]

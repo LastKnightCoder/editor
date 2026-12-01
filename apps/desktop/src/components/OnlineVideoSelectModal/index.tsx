@@ -95,17 +95,19 @@ export default function OnlineVideoSelectModal({
     if (selection) onConfirm(selection);
   };
 
-  const toggle = (index: number, event: MouseEvent) => {
+  const toggle = (index: number, event: Pick<MouseEvent, "shiftKey">) => {
+    const previousAnchor = anchor.current;
+    const shift = event.shiftKey;
+    anchor.current = index;
     setSelected(prev => {
       const next = new Set(prev);
-      if (event.shiftKey) {
-        const [from, to] = [Math.min(anchor.current, index), Math.max(anchor.current, index)];
+      if (shift) {
+        const [from, to] = [Math.min(previousAnchor, index), Math.max(previousAnchor, index)];
         for (let i = from; i <= to; i++) next.add(i);
       } else if (next.has(index)) next.delete(index);
       else next.add(index);
       return next;
     });
-    anchor.current = index;
   };
 
   const rows = runner.rows;

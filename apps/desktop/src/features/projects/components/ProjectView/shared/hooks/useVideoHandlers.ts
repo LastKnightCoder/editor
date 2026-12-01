@@ -22,7 +22,11 @@ export interface VideoAddStrategy {
     options?: { quiet?: boolean }
   ) => Promise<IProjectItem | null>;
   /** 添加到已有项之下（批量添加的视频笔记挂在合集文档下） */
-  addChildItem: (parentId: number, createItem: CreateProjectItem) => Promise<void>;
+  addChildItem: (
+    parentId: number,
+    createItem: CreateProjectItem,
+    beforeId?: number
+  ) => Promise<IProjectItem>;
 }
 
 /**
@@ -33,7 +37,8 @@ export interface ChildVideoStrategyConfig {
   projectId: number | undefined;
   addChildProjectItem: (
     parentId: number,
-    createItem: CreateProjectItem
+    createItem: CreateProjectItem,
+    beforeId?: number
   ) => Promise<[IProjectItem | null, IProjectItem | null]>;
   setProjectItem: (projectItem: IProjectItem) => void;
   projectItemEventBus: {
@@ -67,10 +72,16 @@ export const createChildVideoStrategy = (config: ChildVideoStrategyConfig): Vide
     }
     return created;
   },
-  addChildItem: async (parentId: number, createItem: CreateProjectItem) => {
-    const [parentProjectItem] = await config.addChildProjectItem(parentId, createItem);
+  addChildItem: async (parentId: number, createItem: CreateProjectItem, beforeId?: number) => {
+    const [parentProjectItem, created] = await config.addChildProjectItem(
+      parentId,
+      createItem,
+      beforeId
+    );
+    if (!created) throw new Error(t("video.createFailed"));
     if (parentProjectItem)
       config.projectItemEventBus.publishProjectItemEvent("project-item:updated", parentProjectItem);
+    return created;
   },
 });
 
@@ -118,10 +129,17 @@ export const useVideoHandlers = (options: UseVideoHandlersOptions) => {
           { quiet: true }
         );
         if (!folder) throw new Error(t("video.addFailed"));
-        return async selection => {
+        const children = new Map<number, number>();
+        return async (selection, index) => {
           const createProjectItem = await createOnlineVideoNoteItem(selection);
           if (!createProjectItem) throw new Error(t("video.createFailed"));
-          await strategy.addChildItem(folder.id, createProjectItem);
+          const next = [...children.keys()].filter(key => key > index).sort((a, b) => a - b)[0];
+          const created = await strategy.addChildItem(
+            folder.id,
+            createProjectItem,
+            children.get(next)
+          );
+          children.set(index, created.id);
         };
       },
       finish: added => {

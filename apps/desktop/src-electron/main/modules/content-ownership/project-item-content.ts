@@ -60,16 +60,20 @@ export class ProjectItemOwnership {
 
   addChild(
     parentId: number,
-    input: CreateProjectItem
+    input: CreateProjectItem,
+    beforeId?: number
   ): [ProjectItem | null, ProjectItem | null] | null {
     return this.store.transaction(() => {
       const parent = this.store.readItem(parentId);
       if (!parent) return null;
+      const index =
+        beforeId === undefined ? parent.children.length : parent.children.indexOf(beforeId);
+      if (index < 0) throw new Error("子项插入位置已变化");
       const itemId = this.store.insertItem(input, this.acquireContent(input), {
         parents: [parentId],
         projects: parent.projects,
       });
-      parent.children = [...new Set([...parent.children, itemId])];
+      parent.children.splice(index, 0, itemId);
       const updatedParent = this.store.writeDirectoryItem(parent);
       if (!updatedParent) throw new Error("父项目条目已变化");
       return [updatedParent, this.store.readItem(itemId)];
