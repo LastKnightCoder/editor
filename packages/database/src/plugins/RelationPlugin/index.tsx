@@ -1,4 +1,3 @@
-import React from "react";
 import { Workflow } from "lucide-react";
 import type { RelationColumnConfig } from "@tau/shared/database-types";
 import type { CellFilterDefinition, CellPlugin } from "../../types";

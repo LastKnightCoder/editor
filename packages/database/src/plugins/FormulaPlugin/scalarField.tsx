@@ -1,4 +1,3 @@
-import React from "react";
 import type { CellFilterDefinition, CellPlugin, CellValue, ColumnDef } from "../../types";
 import { isFormulaCell, type Scalar, type ValueType } from "../../core/formula";
 import TextEditor from "../TextPlugin/components/Editor";

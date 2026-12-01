@@ -19,6 +19,7 @@ import { dataFieldModels } from "./field-models";
 import DataTableQueryTable from "./data-table-query";
 import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
 import { basename } from "node:path";
+import { removeRowReferences, syncRelationWrite, type TableData } from "./data-table-relations";
 
 export default class DataTableTable {
   static getListenEvents() {
@@ -105,6 +106,32 @@ export default class DataTableTable {
     const { retain, release } = diffContentRefs(beforeRefs ?? new Map(), afterRefs ?? new Map());
     retain.forEach(contentId => ContentTable.retain(db, contentId));
     release.forEach(contentId => ContentTable.releaseDeferred(db, contentId));
+  }
+
+  /**
+   * 关联维护：同一事务内同步双向关联、建反向列，并清除指向已删行的引用。
+   * 直接改写 after；返回被连带改写的其他表，写入提交后逐一广播。
+   */
+  private static applyRelations(
+    db: Database.Database,
+    id: number,
+    before: TableData | null,
+    after: TableData
+  ): Set<number> {
+    const touched = syncRelationWrite(db, id, before, after);
+    const kept = new Set(after.rows.map(row => row.id));
+    const removed = (before?.rows ?? []).map(row => row.id).filter(rowId => !kept.has(rowId));
+    for (const other of removeRowReferences(db, id, removed, after)) touched.add(other);
+    return touched;
+  }
+
+  private static broadcastChanged(
+    db: Database.Database,
+    ctx: CommandContext,
+    ids: Iterable<number>
+  ) {
+    for (const tableId of ids)
+      ctx.broadcastAll("query-database:changed", { databaseName: basename(db.name), tableId });
   }
 
   static parse(row: Record<string, unknown>): DataTable {
@@ -215,6 +242,7 @@ export default class DataTableTable {
     request: UpdateDataTable,
     ctx: CommandContext = fallbackCommandContext
   ): DataTable | null {
+    let related = new Set<number>();
     const updated = db.transaction(() => {
       const table = {
         ...request,
@@ -233,10 +261,15 @@ export default class DataTableTable {
     `);
       const now = Date.now();
       const before = this.getById(db, table.id);
+      const next = { columns: table.columns || [], rows: table.rows || [] };
+      if (before && (before.refCount ?? 0) > 0)
+        related = this.applyRelations(db, table.id, before, next);
+      table.columns = next.columns;
+      table.rows = next.rows;
       stmt.run(
         now,
-        JSON.stringify(table.columns || []),
-        JSON.stringify(table.rows || []),
+        JSON.stringify(table.columns),
+        JSON.stringify(table.rows),
         table.activeViewId ?? null,
         table.id
       );
@@ -254,11 +287,7 @@ export default class DataTableTable {
 
       return this.getById(db, table.id);
     })();
-    if (updated)
-      ctx.broadcastAll("query-database:changed", {
-        databaseName: basename(db.name),
-        tableId: updated.id,
-      });
+    if (updated) this.broadcastChanged(db, ctx, [updated.id, ...related]);
     return updated;
   }
 
@@ -267,6 +296,7 @@ export default class DataTableTable {
     request: PatchDataTableRow,
     ctx: CommandContext = fallbackCommandContext
   ): boolean {
+    let related = new Set<number>();
     const patched = db.transaction(() => {
       const input = {
         ...request,
@@ -292,23 +322,28 @@ export default class DataTableTable {
         if (JSON.stringify(actual) !== JSON.stringify(expected)) return false;
       }
       const patch = Object.fromEntries(fields.map(field => [field, input.patch[field]]));
-      const rows = table.rows.map(item => (item.id === input.rowId ? { ...item, ...patch } : item));
+      const next = {
+        columns: table.columns,
+        rows: table.rows.map(item => (item.id === input.rowId ? { ...item, ...patch } : item)),
+      };
+      related = this.applyRelations(db, table.id, table, next);
+      const { columns, rows } = next;
       const now = Date.now();
-      db.prepare("UPDATE data_tables SET rows = ?, update_time = ? WHERE id = ?").run(
+      db.prepare("UPDATE data_tables SET columns = ?, rows = ?, update_time = ? WHERE id = ?").run(
+        JSON.stringify(columns),
         JSON.stringify(rows),
         now,
         table.id
       );
       Operation.insertOperation(db, "data-table", "update", table.id, now);
       // 补丁可能改 detailContentId 或 rich-text 单元格：同一事务内按差集同步引用（D-136）
-      this.syncContentRefs(db, table, { columns: table.columns, rows });
+      this.syncContentRefs(db, table, { columns, rows });
       return true;
     })();
-    if (patched)
-      ctx.broadcastAll("query-database:changed", {
-        databaseName: basename(db.name),
-        tableId: request.tableId,
-      });
+    if (patched) {
+      const tableId = ContentIdentityTable.requireTarget(db, "data-table", request.tableId);
+      this.broadcastChanged(db, ctx, [tableId, ...related]);
+    }
     return patched;
   }
 
@@ -317,6 +352,7 @@ export default class DataTableTable {
     request: ApplyDataTableChanges,
     ctx: CommandContext = fallbackCommandContext
   ): DataTable | null {
+    let related = new Set<number>();
     const result = db.transaction(() => {
       const input = {
         ...request,
@@ -351,25 +387,23 @@ export default class DataTableTable {
       for (const [id, row] of patches) {
         if (inserted.has(id) && !removed.has(id)) rows.push(row);
       }
+      const next = { columns, rows };
+      related = this.applyRelations(db, table.id, table, next);
       const now = Date.now();
       db.prepare("UPDATE data_tables SET columns = ?, rows = ?, update_time = ? WHERE id = ?").run(
-        JSON.stringify(columns),
-        JSON.stringify(rows),
+        JSON.stringify(next.columns),
+        JSON.stringify(next.rows),
         now,
         table.id
       );
       // 删除行 / 删除列的正文引用随差集进入延迟回收，撤销重加即恢复（D-136）
-      this.syncContentRefs(db, table, { columns, rows });
-      DataTableViewTable.syncViewsWithTable(db, table.id, columns, rows);
+      this.syncContentRefs(db, table, next);
+      DataTableViewTable.syncViewsWithTable(db, table.id, next.columns, next.rows);
       Operation.insertOperation(db, "data-table", "update", table.id, now);
       return this.getById(db, table.id);
     })();
     // 协作正文的标题须在本地事务提交后再发布
-    if (result)
-      ctx.broadcastAll("query-database:changed", {
-        databaseName: basename(db.name),
-        tableId: result.id,
-      });
+    if (result) this.broadcastChanged(db, ctx, [result.id, ...related]);
     return result;
   }
 

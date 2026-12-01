@@ -1,4 +1,3 @@
-import React from "react";
 import { CornerDownRight } from "lucide-react";
 import type { LookupColumnConfig } from "@tau/shared/database-types";
 import type { CellPlugin } from "../../types";

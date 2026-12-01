@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import { useMemo } from "react";
 import { Select } from "@tau/ui";
 import type { AggregateOp, LookupColumnConfig, LookupOp } from "@tau/shared/database-types";
 import type {
