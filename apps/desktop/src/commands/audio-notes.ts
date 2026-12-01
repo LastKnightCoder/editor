@@ -56,3 +56,7 @@ export const deleteAudioNoteItem = (id: number): Promise<number> =>
 /** 写进笔记时间戳的来源身份 */
 export const getAudioNoteReference = (id: number): Promise<VideoSourceRef> =>
   invoke("audio-note:reference", id);
+
+/** 按来源找音频笔记，没有就新建（白板上的音频元素用） */
+export const findOrCreateAudioNote = (metaInfo: AudioMetaInfo): Promise<AudioNote> =>
+  invoke("audio-note:find-or-create", metaInfo);

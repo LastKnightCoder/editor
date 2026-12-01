@@ -81,5 +81,7 @@
   "speakers.newSpeaker": "Another speaker",
   "speakers.reassignAction": "Change speaker",
   "speakers.notInstalled": "The speaker model isn't downloaded, so speakers weren't identified this time. Download it in Settings › Voice › Transcription",
-  "speakers.saveFailed": "Couldn't save speakers"
+  "speakers.saveFailed": "Couldn't save speakers",
+  "drawer.label": "Audio note",
+  "drawer.close": "Close audio note"
 }

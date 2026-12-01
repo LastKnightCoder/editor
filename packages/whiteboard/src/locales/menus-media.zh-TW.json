@@ -42,5 +42,6 @@
   "menus.media.exportFailed": "白板匯出失敗",
   "menus.media.importFailed": "白板匯入失敗",
   "menus.media.importBudget": "白板套件超過匯入限制",
-  "menus.media.importTarget": "匯入目標已變更"
+  "menus.media.importTarget": "匯入目標已變更",
+  "menus.media.openAudioNote": "開啟音訊筆記"
 }

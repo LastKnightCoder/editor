@@ -16,6 +16,7 @@ import {
   type BoardDeletionContinuation,
 } from "@tau/whiteboard";
 import NotePanel from "./components/NotePanel";
+import { AudioNoteDrawer } from "./AudioNoteDrawer";
 import {
   decrementContentRefCount as baseDecrementContentRefCount,
   incrementContentRefCount as baseIncrementContentRefCount,
@@ -394,6 +395,7 @@ export function NoteLayers() {
           }}
         />
       )}
+      <AudioNoteDrawer isCurrent={isCurrent} />
       <Drawer
         modal={false}
         open={activeVideoNote != null}

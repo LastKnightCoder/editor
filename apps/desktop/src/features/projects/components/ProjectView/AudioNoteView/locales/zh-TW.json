@@ -80,5 +80,7 @@
   "speakers.newSpeaker": "另一位說話者",
   "speakers.reassignAction": "改歸說話者",
   "speakers.notInstalled": "說話者模型還沒下載，這次沒有區分說話者；可在設定 › 語音轉錄中下載",
-  "speakers.saveFailed": "儲存說話者失敗"
+  "speakers.saveFailed": "儲存說話者失敗",
+  "drawer.label": "音訊筆記",
+  "drawer.close": "關閉音訊筆記"
 }

@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import type { AudioNote, TranscriptSegment } from "@/types";
 import { isVideoNoteInsights } from "@/types/video-note";
 import Operation from "./operation";
+import { canonicalContractJson } from "@tau/db-schema/content-contracts";
 import AudioNoteItemTable from "./audio-note-item";
 import { ContentIdentityTable } from "./content-identity";
 import ChatSessionTable from "./chat-session";
@@ -47,6 +48,7 @@ export default class AudioNoteTable {
       "update-audio-note-speakers": this.updateSpeakers.bind(this),
       "delete-audio-note": this.remove.bind(this),
       "audio-note:reference": this.reference.bind(this),
+      "audio-note:find-or-create": this.findOrCreate.bind(this),
     };
   }
 
@@ -80,6 +82,24 @@ export default class AudioNoteTable {
       )
       .run(now, now, JSON.stringify(metaInfo));
     return this.getById(db, Number(result.lastInsertRowid));
+  }
+
+  /** 白板上的音频元素按来源找音频笔记：同一段音频共用一份笔记，没有就新建 */
+  static findOrCreate(db: Database.Database, metaInfo: AudioNote["metaInfo"]): AudioNote {
+    const wanted = canonicalContractJson(metaInfo);
+    const rows = db.prepare(`SELECT id, meta_info FROM audio_note_sources`).all() as {
+      id: number;
+      meta_info: string;
+    }[];
+    for (const row of rows) {
+      try {
+        if (canonicalContractJson(JSON.parse(row.meta_info)) === wanted)
+          return this.getById(db, row.id);
+      } catch {
+        // 无法解析的来源不参与匹配
+      }
+    }
+    return this.create(db, metaInfo);
   }
 
   static getById(db: Database.Database, id: number): AudioNote {

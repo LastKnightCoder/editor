@@ -80,5 +80,7 @@
   "speakers.newSpeaker": "另一位说话人",
   "speakers.reassignAction": "改归说话人",
   "speakers.notInstalled": "说话人模型还没下载，这次没有区分说话人；可在设置 › 语音转录里下载",
-  "speakers.saveFailed": "保存说话人失败"
+  "speakers.saveFailed": "保存说话人失败",
+  "drawer.label": "音频笔记",
+  "drawer.close": "关闭音频笔记"
 }

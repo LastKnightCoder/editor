@@ -1,7 +1,7 @@
 import { menuText } from "../menu-i18n";
 import { whiteboardFeedback } from "../feedback-i18n";
 import { mediaMenu, browserMediaInfo, type MediaCapabilities } from "../extensions/media";
-import { Music2, Link, Download, Upload, Mic, Podcast } from "lucide-react";
+import { Music2, Link, Download, Upload, Mic, Podcast, FileText } from "lucide-react";
 import { v4 as getUuid } from "uuid";
 import { toast } from "@tau/ui";
 
@@ -126,6 +126,16 @@ export class AudioPlugin extends CommonPlugin implements IBoardPlugin {
     const audioElements = targetElements.filter(el => el.type === "audio") as AudioElement[];
     if (audioElements.length === 1) {
       const audioElement = audioElements[0];
+
+      items.push({
+        key: "open-audio-note",
+        ...menuText(context.board, "menus.media.openAudioNote"),
+        icon: <FileText size={14} />,
+        priority: 49,
+        onSelect: (ctx: ContextMenuContext) => {
+          ctx.board.emit("tau.audio-note.open", audioElement);
+        },
+      });
 
       items.push({
         key: "copy-audio-link",

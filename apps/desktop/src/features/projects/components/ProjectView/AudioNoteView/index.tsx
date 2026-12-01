@@ -242,11 +242,60 @@ function AudioElement({
   return <audio ref={ref} src={src} preload="metadata" hidden />;
 }
 
-interface AudioNoteViewProps {
-  audioNoteId: number;
+/** 左栏（听）：页面里是可拖宽的左栏，嵌在窄抽屉里改成上半部 */
+function ListenPane({
+  embedded,
+  width,
+  onWidthChange,
+  minWidth,
+  maxWidth,
+  children,
+}: {
+  embedded: boolean;
+  width: number;
+  onWidthChange: (width: number) => void;
+  minWidth: number;
+  maxWidth: number;
+  children: React.ReactNode;
+}) {
+  if (embedded)
+    return (
+      <div className="flex h-[48%] min-h-[240px] shrink-0 flex-col shadow-[inset_0_-1px_0_var(--tau-line-2)]">
+        {children}
+      </div>
+    );
+  return (
+    <ResizableAndHideableSidebar
+      width={width}
+      onWidthChange={onWidthChange}
+      open
+      sidebarPosition="left"
+      minWidth={minWidth}
+      maxWidth={maxWidth}
+      showDivider
+      className="h-full"
+    >
+      {children}
+    </ResizableAndHideableSidebar>
+  );
 }
 
-const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
+interface AudioNoteViewProps {
+  audioNoteId: number;
+  /** 嵌在白板抽屉等窄容器里：上下排布，不接管项目文档树与 ⌘J */
+  embedded?: boolean;
+  /** 嵌入时的标题（不在项目里，取不到项目条目名） */
+  embeddedTitle?: string;
+  /** 嵌入时要打开的那篇笔记 */
+  initialNoteItemId?: number;
+}
+
+const AudioNoteView = ({
+  audioNoteId,
+  embedded = false,
+  embeddedTitle,
+  initialNoteItemId,
+}: AudioNoteViewProps) => {
   const { t } = useProjectAudioI18n();
   const params = usePageParams<{ audioNoteItemId?: number }>();
   const { itemId: activeProjectItemId, containerWidth } = useProjectContext();
@@ -266,9 +315,9 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
 
   const setTreeAutoCollapse = useProjectTreeStore(s => s.setAutoCollapse);
   useEffect(() => {
-    if (!containerWidth) return;
+    if (!containerWidth || embedded) return;
     setTreeAutoCollapse(containerWidth - readTreeWidth() < TWO_COLUMNS_MIN);
-  }, [containerWidth, setTreeAutoCollapse]);
+  }, [containerWidth, setTreeAutoCollapse, embedded]);
   useEffect(() => () => setTreeAutoCollapse(false), [setTreeAutoCollapse]);
 
   useEffect(() => {
@@ -287,11 +336,12 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
   }, [audioNoteId]);
 
   useEffect(() => {
+    if (embedded) return setTitle(embeddedTitle ?? "");
     if (!activeProjectItemId) return setTitle("");
     getProjectItemById(activeProjectItemId)
       .then(item => setTitle(item?.title || ""))
       .catch(() => setTitle(""));
-  }, [activeProjectItemId]);
+  }, [activeProjectItemId, embedded, embeddedTitle]);
 
   const { source: playback, problem } = usePlaybackSource(note);
   const providerName = useAudioProviderName(
@@ -504,7 +554,7 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
   const toggleChat = useCallback(() => setChatOpen(!chatOpen), [chatOpen, setChatOpen]);
   const dockWidth = clampDockChatWidth(chatWidth ?? DOCK_CHAT_MIN);
   const startDockResize = useDockResize(dockWidth, setChatWidth);
-  const chatDocked = !!chatOpen && rootWidth >= LISTEN_MIN + NOTES_MIN + dockWidth;
+  const chatDocked = !embedded && !!chatOpen && rootWidth >= LISTEN_MIN + NOTES_MIN + dockWidth;
   useOverlayDismiss(() => setChatOpen(false), !!chatOpen && !chatDocked);
 
   const transcriptText = useMemo(
@@ -512,25 +562,29 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
     [note?.transcript, segments]
   );
   const toolScope = useVideoNoteChat(audioNoteId, mainDbName, true, AUDIO_TOOL_TARGET);
-  useOwnAssist("project-detail", {
-    isChatOpen: () => chatOpen,
-    toggle: toggleChat,
-    quickChat: () => ({
-      chatScope: `audio-note-chat:${audioNoteId}`,
-      placeholder: projectAudioT("chat.placeholder"),
-      toolScope,
-      customSystemPrompt: buildVideoNoteSystemPrompt({
-        transcript: transcriptText,
-        target: AUDIO_TOOL_TARGET,
+  useOwnAssist(
+    "project-detail",
+    {
+      isChatOpen: () => chatOpen,
+      toggle: toggleChat,
+      quickChat: () => ({
+        chatScope: `audio-note-chat:${audioNoteId}`,
+        placeholder: projectAudioT("chat.placeholder"),
+        toolScope,
+        customSystemPrompt: buildVideoNoteSystemPrompt({
+          transcript: transcriptText,
+          target: AUDIO_TOOL_TARGET,
+        }),
+        show: id => {
+          useChatSessionStore
+            .getState()
+            .setCurrent({ scope: "audio-note-chat", domainRef: String(audioNoteId) }, id);
+          setChatOpen(true);
+        },
       }),
-      show: id => {
-        useChatSessionStore
-          .getState()
-          .setCurrent({ scope: "audio-note-chat", domainRef: String(audioNoteId) }, id);
-        setChatOpen(true);
-      },
-    }),
-  });
+    },
+    !embedded
+  );
 
   // 问 AI：展开对话并带上原句；对话尚未挂载时等挂载后补上
   const chatRef = useRef<VideoNoteChatPanelHandle | null>(null);
@@ -827,16 +881,13 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
           </>
         }
       />
-      <div className="relative flex min-h-0 flex-1">
-        <ResizableAndHideableSidebar
+      <div className={cn("relative flex min-h-0 flex-1", embedded && "flex-col")}>
+        <ListenPane
+          embedded={embedded}
           width={listenActual}
           onWidthChange={width => setListenWidth(width)}
-          open
-          sidebarPosition="left"
           minWidth={LISTEN_MIN}
           maxWidth={listenMax}
-          showDivider
-          className="h-full"
         >
           {waitingRecording ? (
             <div ref={stripRef} className="flex h-full min-h-0 flex-col pb-4">
@@ -939,8 +990,8 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
               )}
             />
           )}
-        </ResizableAndHideableSidebar>
-        <div className="min-w-0 flex-1">
+        </ListenPane>
+        <div className="min-h-0 min-w-0 flex-1">
           <AudioNotesStage
             ref={notesRef}
             audioNoteId={audioNoteId}
@@ -949,7 +1000,7 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
             quoteText={quoteText}
             stamp={stamp}
             audioTitle={displayTitle}
-            noteItemId={params.audioNoteItemId}
+            noteItemId={params.audioNoteItemId ?? initialNoteItemId}
             onMarkersChange={setNoteMarkers}
           />
         </div>
@@ -962,7 +1013,7 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
                 : "bg-surface shadow-float absolute inset-y-0 right-0 z-20",
               !chatOpen && "hidden"
             )}
-            style={chatDocked ? { width: dockWidth } : { left: listenActual }}
+            style={chatDocked ? { width: dockWidth } : { left: embedded ? 0 : listenActual }}
           >
             {chatDocked && (
               <div
