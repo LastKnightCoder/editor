@@ -90,6 +90,18 @@
 
 关联卡片或文章按目标子列表、来源类型及实体 ID 匹配已有引用并核对正文 ID。关联项目文档按目标子列表与文档 ID 匹配，复用同一条目和子树。首次关联追加到末尾并返回 `changed: true`，已有挂载返回原位置和 `changed: false`。目录与正文持有的细则见 [正文存储](/docs/architecture/content-storage.md)。
 
+### 音视频笔记
+
+视频笔记（`video_notes` / `video_note_item`）与音频笔记（`audio_note_sources` / `audio_note_entries`）数据独立，界面共用 `components/MediaNote/`：`TranscriptColumn`（播放器插槽 + 跟随转录、划选摘录、字幕拖入、说话人行）、`MediaNotesStage`（多篇笔记，条目读写由 `MediaNoteItemsApi` 注入，工具按钮与编辑器扩展由宿主给出）、`useMediaNoteTranscription`（取本地文件、写库、平台字幕与保存前再加工由宿主传入）、`noteMarkers`（扫描正文时间点生成刻度）。视频页的 `MaterialColumn` / `NotesStage` 与音频页 `AudioNoteView` 都是这些部件的薄包装；对话面板与转录工具按 `media` 切换会话 scope（`video-note-chat` / `audio-note-chat`）、提示词与文案。
+
+音频笔记的来源 `meta_info` 为本地文件（只存路径）、远程地址、资料库内录音（`recording` + `resourcePath`）或音频插件引用。播放与转录要本地文件：远程地址走 `remote-audio-cache`，插件音频走主进程 `online-audio-cache`（身份 = 插件 ID + 规范化引用，索引与文件同在资料库下 `online-audio-cache/`，索引只存文件名）；未缓存时先用插件直链在线播放并后台缓存。波形峰值由主进程 `audio-peaks` 用 ffmpeg 解码为 8 kHz 单声道、每 0.25 秒一个峰值，按路径 + 大小 + 修改时间缓存在应用目录；取不到时退成普通进度条。表名避开已退役旧音频笔记的 `audio_notes` / `audio_note_item`；实体 kind 与项目条目类型为 `audio-note`，编号高水位计入旧记录。
+
+录音会话为渲染端应用级单例（`AudioNoteView/recordingSession.ts`），MediaRecorder 每秒一段 Opus/WebM 经主进程 `audio-recording` 追加到资料库 `recordings/<会话>.webm.part`，旁写 JSON 记所属笔记；结束时 ffmpeg `-c copy` 重新封装补时长与索引后移入 `resources/`（失败保留原文件）并写回 `meta_info`，页面随后自动转录；启动后存在的会话可恢复或丢弃。
+
+说话人区分为可选能力：运行包（sherpa-onnx 分离程序 + 切分与声纹模型）按平台固定清单 `services/speaker-diarization/bundle-<平台>.json` 下载校验，装进模型存放位置的运行时目录，主进程以子进程调用；`assignSpeakers` 把每句归给时间重叠最长的说话轮次，编号按出现顺序为 S1、S2，写回转录段 `speakerId`，改过的名字存 `speakers`。自动区分经 `refineSegments` 在转录保存前执行（设置 `transcription.diarizeSpeakers` 或本次转录设置），失败只提示、照常保存。运行包发布见 [说话人分离运行包](/docs/guides/ops-client-build-install.md#说话人分离运行包发布到-r2)。
+
+删除项目条目时级联删除音频笔记、笔记正文、对话与检索索引，音频文件不直接删（失去引用后由资源清理处理）。白板音频元素「打开音频笔记」按来源 `audio-note:find-or-create`，同一段音频共用一份笔记，不建白板实体引用。
+
 ### 卡片库
 
 AI 的「卡片工具」由 `mcp/providers/card-tools.ts` 默认注册：`set_card_pinned(cardId, pinned)` 显式设置或取消置顶，`update_card_tags(cardId, tags)` 整体替换标签（空数组清空，名称去首尾空白与重复项）；两者均声明 `write`，按现有工具权限审批。工具只接受卡片实体 ID，数据库与取消信号取执行上下文，经 `bindDatabaseCommands` 调用原库 `patchScopedCard`；只写对应元数据字段。成功后复用 `features/cards/cache.ts` 单卡并入原库缓存，仅原库仍为活动库时发布本窗口卡片更新事件，其他窗口沿用主进程广播。
@@ -110,7 +122,7 @@ AI 的「内容连接工具」由 `mcp/providers/content-link-tools.ts` 默认�
 
 - **连接**：content_links 显式连接 ∪ 正文内联引用（去重），内建于浮层、四种内容实体通用；添加/解除由脉络域的 `ContextLinksSection` + `ContentSelectorModal` 承载（四实体互连，按 contentId 排除自身与已连）。
 - **被引用**：索引库 `entity_refs`，由后台 `entity-context` 模块连库对账、经正文写入总线增量维护。
-- **共用正文**（含 Notebook 笔记与视频笔记投影；视频笔记行打开项目视频页）。
+- **共用正文**（含 Notebook 笔记与视频、音频笔记投影；视频笔记行打开项目视频页，音频笔记行打开音频笔记页）。
 - **被关联**：按自身与共用正文身份查 `plugin_links` 入边（`to_created_at` 须等于目标当前创建时间，孤儿与自环不算），类型名与图标经 `useEntityKindMeta` 取插件声明；数字 ID 引用类型的创建时间查询在无业务依赖的 `tables/plugin-ref-kinds.ts`（脉络与 plugin-refs 共用）；移动端 `entity_context.rs` 的 `plugin_links_of` 同口径，改规则两端一起改。
 - **来源 / 衍生**：主库谱系 `entity_lineage`，只记复制、从对话存下、剪藏等推导不出的事实，写入经 `recordLineage`，弱引用不级联删除；闪卡、投影、待办关联在查询时推导。
 - **白板使用**：索引库 `whiteboard_refs`（按元素类型解析，连库对账 + 写事件防抖对账）。

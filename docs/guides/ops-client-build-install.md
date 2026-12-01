@@ -154,6 +154,15 @@ curl -L --retry 3 -o ggml-base.bin \
 2. CPU 包运行 `pnpm publish:qwen-runtime --windows-x64`，GPU 包运行 `pnpm publish:qwen-runtime --windows-x64-gpu`。脚本校验上游原包，发布到 R2 的 `runtimes/qwen-audio-cpp/win32-x64/`，从公开地址下载验证后分别更新 [CPU 固定清单](/apps/desktop/src-electron/main/services/qwen/bundle-win32-x64.json) 和 [GPU 固定清单](/apps/desktop/src-electron/main/services/qwen/bundle-win32-x64-gpu.json)。
 3. 在 Windows x64 的「设置 › AI 服务 › 语音 › 语音转录」中选 Qwen，先转纯文字，再下载时间对齐模型转字幕。检查点击字幕能定位到对应语音，在 AMD、Intel 或 NVIDIA 显卡机器上检查安装前的系统显卡名称与运行包建议；下载 GPU 包后确认界面自动更新为实际可用的 Vulkan 显卡。单次改用 GPU，核对进度显示的设备名称、字幕时间和模型文件复用，再手动切回 CPU。未检测到 Vulkan 硬件时应提示切回 CPU。
 
+## 说话人分离运行包发布到 R2
+
+音频笔记的「区分说话人」使用 sherpa-onnx 的离线分离程序与两个模型，按平台（darwin-arm64 / darwin-x64 / win32-x64）合成一个运行包，由 [发布脚本](/scripts/publish-diarization-runtime.mjs) 生成并上传。在 macOS 或 Linux 上运行（要保留可执行权限）。
+
+1. 升级上游时，核对 sherpa-onnx 发布页各平台 `shared` 包（Windows 用 `shared-MT-Release`）与切分、声纹模型的大小和 SHA-256，更新脚本里的固定记录。
+2. `pnpm publish:diarization-runtime --dry-run` 只打包不上传：下载并校验上游文件，组装 `bin/`、`lib/`、`models/`、`licenses/`、`NOTICE.txt`、`runtime.json`；与本机同平台的包用四人中文录音冒烟，至少分出两个说话人才通过。
+3. 使用 R2 凭据（`R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`）运行 `pnpm publish:diarization-runtime`，可加 `--platform <平台>` 只发一个。对象路径含压缩包 SHA-256，脚本从公开地址回下载校验后写入 [客户端固定清单](/apps/desktop/src-electron/main/services/speaker-diarization/)；上游与布局都没变时直接跳过。随客户端提交清单，旧客户端继续下载自己固定的版本。
+4. 在 Windows x64 上打开「设置 › AI 服务 › 语音 › 语音转录 › 说话人模型」下载，对一段两人对话的音频笔记执行「⋯ › 区分说话人」，确认分出两位说话人。
+
 ## 浏览器扩展发布到 R2
 
 「Tau 伴读」上架应用商店之前，用户从官网下载 zip，在浏览器开发者模式下「加载未打包的扩展程序」安装；官网页尾下载卡读取同一份清单显示版本与入口。Chrome 在 Windows、macOS 上不允许安装商店以外的打包扩展（crx），这是只能分发 zip 的原因。
