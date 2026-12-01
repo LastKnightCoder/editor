@@ -1,6 +1,7 @@
 {
   "bucket.remoteVideo": "Remote video",
   "bucket.onlineVideo": "Online video",
+  "bucket.onlineAudio": "Online audio",
   "bucket.remoteAudio": "Remote audio",
   "bucket.remoteImage": "Remote images",
   "media.video": "Video",
@@ -10,6 +11,7 @@
   "source.remote": "Remote",
   "source.online": "Online video",
   "item.untitledVideo": "Untitled video",
+  "item.untitledAudio": "Untitled audio",
   "title": "Cache",
   "description": "Clearing removes local cached files. They will be downloaded again when needed.",
   "filter.media": "Media type",

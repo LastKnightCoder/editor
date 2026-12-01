@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { callPluginAudio } from "@/commands/plugin-audio";
+import { getOnlineAudioCacheStatus } from "@/commands/online-audio-cache";
 import { audioSourceFailureText, useAudioSourceI18n } from "@/services/audio-source.i18n";
 import { onlineAudioRef, type OnlineAudioMetaInfo } from "@/types/online-audio";
 import { VideoHostFailure } from "../../shared/video-host-failure";
@@ -7,6 +8,8 @@ import { useAudioProviders } from "./useAudioProviders";
 
 interface OnlineAudioState {
   url: string | null;
+  /** url 是本机缓存文件（音频笔记缓存过）而不是临时直链 */
+  cached?: boolean;
   loading: boolean;
   error: unknown | null;
 }
@@ -34,11 +37,17 @@ export function useOnlineAudio(meta: OnlineAudioMetaInfo) {
     }
     const controller = new AbortController();
     setState({ url: null, loading: true, error: null });
-    callPluginAudio(
-      { kind: "playback", pluginId: providerId, ref: JSON.parse(refKey) },
-      controller.signal
-    )
-      .then(({ url }) => {
+    const ref = JSON.parse(refKey);
+    getOnlineAudioCacheStatus({ providerId, ref })
+      .catch(() => null)
+      .then(async cached => {
+        if (controller.signal.aborted) return;
+        if (cached)
+          return setState({ url: cached.localPath, cached: true, loading: false, error: null });
+        const { url } = await callPluginAudio(
+          { kind: "playback", pluginId: providerId, ref },
+          controller.signal
+        );
         if (!controller.signal.aborted) setState({ url, loading: false, error: null });
       })
       .catch(error => {

@@ -13,7 +13,7 @@ const OnlineAudio = forwardRef<HTMLAudioElement, OnlineAudioProps>(
   ({ src, meta, info, ...rest }, ref) => {
     const { t } = useAudioSourceI18n();
     const name = useAudioProviderName(meta.type);
-    const { url, loading, error, retry } = useOnlineAudio(meta);
+    const { url, cached, loading, error, retry } = useOnlineAudio(meta);
     const status = error ? (
       <span className="text-danger">
         {t("playback.failed", { reason: error })}
@@ -33,7 +33,15 @@ const OnlineAudio = forwardRef<HTMLAudioElement, OnlineAudioProps>(
     if (!url) return <AudioPlayer ref={ref} src="" label={meta.title} info={status} {...rest} />;
     // 续播与波形缓存跟随来源链接，不跟随会变化的直链
     return (
-      <LocalAudio ref={ref} src={url} label={meta.title} info={status} persistKey={src} {...rest} />
+      <LocalAudio
+        ref={ref}
+        src={url}
+        autoCacheRemote={cached ? undefined : false}
+        label={meta.title}
+        info={status}
+        persistKey={src}
+        {...rest}
+      />
     );
   }
 );

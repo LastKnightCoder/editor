@@ -35,7 +35,8 @@ import {
   buildAddMenuItems,
   projectContentLinkSource,
 } from "../shared/constants/menuItems";
-import { pickLocalAudioProjectItem } from "../shared/audioNoteItem";
+import { useAudioNoteAdd } from "../shared/useAudioNoteAdd";
+import { useAudioProviders } from "@/hooks/useAudioProviders";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
 import { renderMenuEntries } from "../shared/menuEntries";
 import { ModalKey } from "../shared/constants/modalKeys";
@@ -254,12 +255,19 @@ const Project = () => {
   );
 
   const { providers: videoProviders } = useVideoProviders();
-  const addMenuItems = useMemo(() => buildAddMenuItems(t, videoProviders), [videoProviders, t]);
+  const { providers: audioProviders } = useAudioProviders();
+  const addMenuItems = useMemo(
+    () => buildAddMenuItems(t, videoProviders, audioProviders),
+    [videoProviders, audioProviders, t]
+  );
+  const audioAdd = useAudioNoteAdd();
   const [videoSourceId, setVideoSourceId] = useState<string | null>(null);
-  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm, onlineVideoBatch } = useVideoHandlers({
-    closeModal,
-    strategy: targetAwareAddStrategy,
-  });
+  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm, onlineVideoBatch } = useVideoHandlers(
+    {
+      closeModal,
+      strategy: targetAwareAddStrategy,
+    }
+  );
 
   const { handleRemotePdfConfirm, handleSelectPdfConfirm } = usePdfHandlers({
     closeModal,
@@ -519,16 +527,18 @@ const Project = () => {
       if (projectItem) {
         navigator.push("project-detail", { id: newProject.id, itemId: projectItem.id });
       }
-    } else if (key === "add-local-audio-note-project-item") {
-      const createProjectItem = await pickLocalAudioProjectItem();
-      if (!createProjectItem) return;
-      const [newProject, projectItem] = await addProjectItemToTarget(
-        createProjectItem,
-        parentProjectItemId
-      );
-      if (projectItem) {
-        navigator.push("project-detail", { id: newProject.id, itemId: projectItem.id });
-      }
+    } else if (
+      await audioAdd.handle(key, async createProjectItem => {
+        const [newProject, projectItem] = await addProjectItemToTarget(
+          createProjectItem,
+          parentProjectItemId
+        );
+        if (projectItem) {
+          navigator.push("project-detail", { id: newProject.id, itemId: projectItem.id });
+        }
+      })
+    ) {
+      // 音频的本地 / 远程 / 插件入口
     } else if (key === "add-remote-video-note-project-item") {
       setAddingParentProjectItemId(parentProjectItemId);
       openModal(ModalKey.WebVideo);
@@ -801,6 +811,7 @@ const Project = () => {
             onSelectFile={handleSelectWebviewFile}
             onConfirm={handleWebviewConfirm}
           />
+          {audioAdd.modals}
           {videoSourceId && (
             <OnlineVideoSelectModal
               providerId={videoSourceId}

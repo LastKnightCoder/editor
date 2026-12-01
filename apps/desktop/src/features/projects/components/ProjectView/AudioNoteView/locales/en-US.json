@@ -35,5 +35,6 @@
   "chat.collapseShortcut": "Collapse chat (Ctrl/⌘ J)",
   "chat.expandShortcut": "Expand chat (Ctrl/⌘ J)",
   "chat.resize": "Resize chat panel",
-  "chat.placeholder": "Ask about this recording; answers will continue in the chat panel"
+  "chat.placeholder": "Ask about this recording; answers will continue in the chat panel",
+  "source.pluginMissing": "Enable the {{provider}} plugin to play this audio"
 }

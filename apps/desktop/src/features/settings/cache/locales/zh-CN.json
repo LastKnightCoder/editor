@@ -1,6 +1,7 @@
 {
   "bucket.remoteVideo": "远程视频",
   "bucket.onlineVideo": "在线视频",
+  "bucket.onlineAudio": "在线音频",
   "bucket.remoteAudio": "远程音频",
   "bucket.remoteImage": "远程图片",
   "media.video": "视频",
@@ -10,6 +11,7 @@
   "source.remote": "远程",
   "source.online": "在线视频",
   "item.untitledVideo": "未命名视频",
+  "item.untitledAudio": "未命名音频",
   "title": "缓存",
   "description": "清除只删除本地缓存文件，再次播放或加载时会重新下载",
   "filter.media": "媒体类型",

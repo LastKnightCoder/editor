@@ -54,6 +54,11 @@ import { registerVideoPlayer } from "@/editor-extensions/video-ref/locator";
 import { isElementVisible } from "@/features/video-note-share/useVideoPageSource";
 import type { MediaController } from "@/components/VideoNotePanel/VideoController";
 import { resolveMediaSource } from "@/utils/mediaSource";
+import { toLocalMediaPreviewUrl } from "@/utils/localMediaPath";
+import { callPluginAudio } from "@/commands/plugin-audio";
+import { ensureOnlineAudio, getOnlineAudioCacheStatus } from "@/commands/online-audio-cache";
+import { useAudioProviderName, useAudioProviders } from "@/hooks/useAudioProviders";
+import { isOnlineAudioMeta, onlineAudioRef } from "@/types/online-audio";
 import { useOverlayDismiss, usePageParams } from "@/page/PageProvider";
 import { useProjectTreeStore } from "@/features/projects/projectTreeStore";
 import { TranscriptColumn, type AttachMedia } from "@/components/MediaNote/TranscriptColumn";
@@ -88,8 +93,31 @@ const playbackTarget = (note: AudioNote | null) =>
         ? note.metaInfo.url
         : "";
 
-/** 转录要本地文件：远程地址先缓存到本机（已缓存直接用） */
-async function localFileOf(target: string, onDownload: () => void): Promise<string | null> {
+const pluginTarget = (note: AudioNote | null) =>
+  note && isOnlineAudioMeta(note.metaInfo)
+    ? {
+        providerId: note.metaInfo.type,
+        ref: onlineAudioRef(note.metaInfo),
+        title: note.metaInfo.title,
+      }
+    : null;
+
+/** 转录要本地文件：远程地址与插件音频先缓存到本机（已缓存直接用） */
+async function localFileOf(
+  note: AudioNote | null,
+  signal: AbortSignal,
+  onDownload: (percent?: number) => void
+): Promise<string | null> {
+  const plugin = pluginTarget(note);
+  if (plugin) {
+    onDownload();
+    const cached = await ensureOnlineAudio(plugin, {
+      signal,
+      onProgress: (done, total) => onDownload(total ? (done / total) * 100 : undefined),
+    });
+    return cached.localPath;
+  }
+  const target = playbackTarget(note);
   if (!target) return null;
   const resolved = await resolveMediaSource(target, { kind: "audio", autoCacheRemote: true });
   if (resolved?.localPath) return resolved.localPath;
@@ -98,39 +126,70 @@ async function localFileOf(target: string, onDownload: () => void): Promise<stri
   return (await resolved.pendingLocalPath) ?? null;
 }
 
+type PlaybackProblem = "file-missing" | "plugin-missing" | "unavailable";
+
+/**
+ * 播放源：本地 / 远程走通用媒体解析（远程后台缓存）；插件音频已缓存就播本地文件，
+ * 否则先用插件给的临时直链在线播放，同时后台缓存，缓存好后提供本地路径（不打断播放）。
+ */
 function usePlaybackSource(note: AudioNote | null) {
-  const autoCache = true;
   const [source, setSource] = useState<PlaybackSource | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [problem, setProblem] = useState<PlaybackProblem | null>(null);
   const hasNote = !!note;
   const target = playbackTarget(note);
+  const plugin = pluginTarget(note);
+  const pluginKey = plugin ? JSON.stringify([plugin.providerId, plugin.ref]) : "";
+  const { ready, providers } = useAudioProviders();
+  const pluginAvailable = !!plugin && providers.some(item => item.id === plugin.providerId);
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setSource(null);
-    setFailed(false);
-    if (!target) {
-      if (hasNote) setFailed(true);
-      return;
-    }
-    void resolveMediaSource(target, { kind: "audio", autoCacheRemote: autoCache })
-      .then(resolved => {
+    setProblem(null);
+    const fail = (reason: PlaybackProblem) => !cancelled && setProblem(reason);
+    const withLocal = (localPath: string) =>
+      setSource(current => (current ? { ...current, localPath } : current));
+    if (pluginKey) {
+      const [providerId, ref] = JSON.parse(pluginKey) as [string, Record<string, never>];
+      const target = { providerId, ref };
+      void (async () => {
+        const cached = await getOnlineAudioCacheStatus(target).catch(() => null);
         if (cancelled) return;
-        if (!resolved?.url || resolved.failed) {
-          setFailed(true);
+        if (cached) {
+          const { url } = await toLocalMediaPreviewUrl(cached.localPath);
+          if (!cancelled) setSource({ url, localPath: cached.localPath });
           return;
         }
-        setSource({ url: resolved.url, localPath: resolved.localPath });
-        void resolved.pendingLocalPath?.then(localPath => {
-          if (!cancelled && localPath)
-            setSource(current => (current ? { ...current, localPath } : current));
-        });
-      })
-      .catch(() => !cancelled && setFailed(true));
+        if (!pluginAvailable) return ready ? fail("plugin-missing") : undefined;
+        const { url } = await callPluginAudio(
+          { kind: "playback", pluginId: providerId, ref },
+          controller.signal
+        );
+        if (cancelled) return;
+        setSource({ url });
+        const local = await ensureOnlineAudio(target, { signal: controller.signal });
+        if (!cancelled) withLocal(local.localPath);
+      })().catch(() => fail("unavailable"));
+    } else if (!target) {
+      if (hasNote) fail("unavailable");
+    } else {
+      void resolveMediaSource(target, { kind: "audio", autoCacheRemote: true })
+        .then(resolved => {
+          if (cancelled) return;
+          if (!resolved?.url || resolved.failed) return fail("file-missing");
+          setSource({ url: resolved.url, localPath: resolved.localPath });
+          void resolved.pendingLocalPath?.then(localPath => {
+            if (!cancelled && localPath) withLocal(localPath);
+          });
+        })
+        .catch(() => fail("file-missing"));
+    }
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [target, hasNote, autoCache]);
-  return { source, failed };
+  }, [target, pluginKey, pluginAvailable, ready, hasNote]);
+  return { source, problem };
 }
 
 /** 播放元素：交给转录栏跟随播放，同时交给本页（波形条、笔记时间点） */
@@ -204,7 +263,10 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
       .catch(() => setTitle(""));
   }, [activeProjectItemId]);
 
-  const { source: playback, failed } = usePlaybackSource(note);
+  const { source: playback, problem } = usePlaybackSource(note);
+  const providerName = useAudioProviderName(
+    note && isOnlineAudioMeta(note.metaInfo) ? note.metaInfo.type : undefined
+  );
   const localPath = playback?.localPath;
   const [peaks, setPeaks] = useState<number[] | null>(null);
   useEffect(() => {
@@ -292,8 +354,8 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
   const noteRef = useRef(note);
   noteRef.current = note;
   const getLocalPath = useCallback(
-    (_signal: AbortSignal, report: (progress: { kind: "downloading" }) => void) =>
-      localFileOf(playbackTarget(noteRef.current), () => report({ kind: "downloading" })),
+    (signal: AbortSignal, report: (progress: { kind: "downloading"; percent?: number }) => void) =>
+      localFileOf(noteRef.current, signal, percent => report({ kind: "downloading", percent })),
     []
   );
   const saveTranscript = useCallback(
@@ -413,7 +475,7 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
         ? t("source.remote")
         : note.metaInfo.type === "recording"
           ? t("source.recording")
-          : ((note.metaInfo as { title?: string }).title ?? note.metaInfo.type);
+          : (providerName ?? note.metaInfo.type);
   const hasSegments = !!segments?.length;
   const meta = [
     sourceLabel,
@@ -524,11 +586,13 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
             onPickSubtitle={openSubtitlePicker}
             renderPlayer={attach => (
               <div ref={stripRef} className="shrink-0 pr-3 pb-2 pl-4">
-                {failed ? (
+                {problem ? (
                   <div className="bg-surface shadow-card rounded-tau-md text-tau-meta text-ink-3 flex h-[132px] items-center justify-center px-6 text-center">
-                    {note.metaInfo.type === "local"
+                    {problem === "file-missing"
                       ? t("source.fileMissing")
-                      : t("source.unavailable")}
+                      : problem === "plugin-missing"
+                        ? t("source.pluginMissing", { provider: providerName ?? "" })
+                        : t("source.unavailable")}
                   </div>
                 ) : (
                   <WaveformStrip

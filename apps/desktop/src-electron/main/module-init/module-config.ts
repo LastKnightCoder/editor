@@ -30,6 +30,7 @@ import onlineVideoCacheModule from "../modules/online-video-cache";
 import remoteVideoCacheModule from "../modules/remote-video-cache";
 import remoteAudioCacheModule from "../modules/remote-audio-cache";
 import audioPeaksModule from "../modules/audio-peaks";
+import onlineAudioCacheModule from "../modules/online-audio-cache";
 import remoteImageCacheModule from "../modules/remote-image-cache";
 import publishModule from "../modules/publish";
 import { initNotificationLocale } from "../modules/notification-locale";
@@ -217,6 +218,12 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
     layer: InitLayer.BACKGROUND,
     dependencies: ["logger", "resource"],
     init: () => remoteAudioCacheModule.init(),
+  },
+  {
+    name: "online-audio-cache",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger", "resource"],
+    init: async () => onlineAudioCacheModule.init(),
   },
   {
     name: "audio-peaks",

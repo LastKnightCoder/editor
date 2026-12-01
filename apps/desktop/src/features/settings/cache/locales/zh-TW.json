@@ -1,6 +1,7 @@
 {
   "bucket.remoteVideo": "遠端影片",
   "bucket.onlineVideo": "線上影片",
+  "bucket.onlineAudio": "線上音訊",
   "bucket.remoteAudio": "遠端音訊",
   "bucket.remoteImage": "遠端圖片",
   "media.video": "影片",
@@ -10,6 +11,7 @@
   "source.remote": "遠端",
   "source.online": "線上影片",
   "item.untitledVideo": "未命名影片",
+  "item.untitledAudio": "未命名音訊",
   "title": "快取",
   "description": "清除只會刪除本機快取檔案，再次播放或載入時會重新下載",
   "filter.media": "媒體類型",

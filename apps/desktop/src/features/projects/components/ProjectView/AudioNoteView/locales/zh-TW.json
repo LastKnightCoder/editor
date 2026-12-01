@@ -35,5 +35,6 @@
   "chat.collapseShortcut": "收合對話 (Ctrl/⌘ J)",
   "chat.expandShortcut": "展開對話 (Ctrl/⌘ J)",
   "chat.resize": "調整對話欄寬度",
-  "chat.placeholder": "問這段錄音，回答會在旁邊的對話欄繼續"
+  "chat.placeholder": "問這段錄音，回答會在旁邊的對話欄繼續",
+  "source.pluginMissing": "啟用「{{provider}}」外掛後即可播放"
 }
