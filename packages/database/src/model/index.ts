@@ -14,3 +14,12 @@ export {
   type TableToMarkdownResult,
 } from "./table-markdown";
 export type { CellValue, ColumnDef, RowData, SelectOption } from "../types";
+export {
+  RELATION_TYPE,
+  LOOKUP_TYPE,
+  emptyRelated,
+  primaryColumnOf,
+  relationTargetIds,
+  type RelatedTable,
+  type RelatedTables,
+} from "../core/relations";

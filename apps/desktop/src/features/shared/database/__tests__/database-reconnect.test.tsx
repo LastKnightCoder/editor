@@ -7,7 +7,7 @@ import type { Descendant } from "slate";
 
 const state = vi.hoisted(() => {
   const invoke = vi.fn();
-  window.electron = { platform: "darwin", invoke, on: vi.fn() } as unknown as ElectronAPI;
+  window.electron = { platform: "darwin", invoke, on: vi.fn(), off: vi.fn() } as unknown as ElectronAPI;
   return {
     invoke,
     active: "a.db",

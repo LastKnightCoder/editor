@@ -1,15 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useMemoizedFn } from "ahooks";
+import type { ColumnDef, DatabaseRef, DatabaseRelationHost } from "@tau/database";
 import {
   emptyRelated,
   primaryColumnOf,
   relationTargetIds,
-  type ColumnDef,
-  type DatabaseRef,
-  type DatabaseRelationHost,
   type RelatedTable,
   type RelatedTables,
-} from "@tau/database";
+} from "@tau/database/model";
 import { getDataTableById, patchDataTableRow, updateDataTableChanges } from "@/commands/data-table";
 import { listDatabaseItems } from "@/commands/database-item";
 import { off, on } from "@/electron";
