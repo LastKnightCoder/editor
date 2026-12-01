@@ -33,6 +33,7 @@ import { LayoutMenu } from "@/features/shared/list/ListControls";
 import { ARTICLE_PAGE_SIZE, useArticleFeed, useArticleMutations, bucketByMonths } from "../queries";
 import { useArticlesPreferencesStore } from "../preferences";
 import { ArticleListRows } from "../components/ArticleListRows";
+import { ArticlesEmpty, ArticlesNoMatch } from "../components/ArticlesEmpty";
 import type { ArticleItemActions } from "../components/ArticleItemOps";
 import { ArticleCard } from "./ArticleCard";
 import { formatCompactCount } from "@/features/shared/list/format";
@@ -77,7 +78,9 @@ export function ArticlesView() {
   const videoDelete = useVideoDeleteImpact(
     pendingDelete?.contentId ? { kind: "content", id: pendingDelete.contentId } : null
   );
-  const [presenting, setPresenting] = useState<{ content: Descendant[] } | null>(null);
+  const [presenting, setPresenting] = useState<{
+    content: Descendant[];
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -158,7 +161,10 @@ export function ArticlesView() {
       const paths = await selectFile({
         properties: ["openFile"],
         filters: [
-          { name: t("cover.imageType"), extensions: ["jpg", "jpeg", "png", "gif", "bmp", "webp"] },
+          {
+            name: t("cover.imageType"),
+            extensions: ["jpg", "jpeg", "png", "gif", "bmp", "webp"],
+          },
         ],
       });
       const path = Array.isArray(paths) ? paths[0] : paths;
@@ -331,91 +337,65 @@ export function ArticlesView() {
 
         {/* 滚动区：FadeScroll（右侧 6px 透明边 + pr-[26px] = 左侧 pl-8），离纸底 16px；
             网格 pt-1 给首行卡片 hover 的 lift 阴影留出绘制空间；列表不留 pt，列头贴顶吸附 */}
-        <FadeScroll
-          scrollRef={setScrollEl}
-          topFade={!listLayout}
-          className={cn("mb-4 min-h-0 flex-1 pb-2 pl-8 pr-[26px]", !listLayout && "pt-1")}
-        >
-          {listLayout && feed.total > 0 && (
-            <ArticleListRows
-              items={feed.items}
-              sort={listSort}
-              onSortChange={next => updatePreferences({ listSort: next })}
-              actions={cardActions}
+        {feed.total === 0 ? (
+          filtering ? (
+            <ArticlesNoMatch
+              query={query}
+              tag={tag}
+              onClearSearch={() => setSearch("")}
+              onShowAll={() => {
+                setSearch("");
+                navigator.push("articles", { id: "" });
+              }}
             />
-          )}
+          ) : (
+            <ArticlesEmpty
+              disabled={busy}
+              onCreate={() => void handleCreate()}
+              onCompose={() => void handleCreate(true)}
+              onImport={() => void handleImport()}
+            />
+          )
+        ) : (
+          <FadeScroll
+            scrollRef={setScrollEl}
+            topFade={!listLayout}
+            className={cn("mb-4 min-h-0 flex-1 pb-2 pl-8 pr-[26px]", !listLayout && "pt-1")}
+          >
+            {listLayout && (
+              <ArticleListRows
+                items={feed.items}
+                sort={listSort}
+                onSortChange={next => updatePreferences({ listSort: next })}
+                actions={cardActions}
+              />
+            )}
 
-          {/* 置顶段 */}
-          {!listLayout && tops.length > 0 && (
-            <MonthSection label={t("section.pinned")} count={tops.length} words={sumWords(tops)}>
-              {tops.map(article => (
-                <ArticleCard key={article.id} article={article} {...cardActions} />
-              ))}
-            </MonthSection>
-          )}
-
-          {/* 月分段（段内统一竖卡） */}
-          {!listLayout &&
-            months.map(month => (
-              <MonthSection
-                key={month.key}
-                label={<ArticleMonthLabel year={month.year} month={month.month} />}
-                count={month.items.length}
-                words={month.words}
-              >
-                {month.items.map(article => (
+            {/* 置顶段 */}
+            {!listLayout && tops.length > 0 && (
+              <MonthSection label={t("section.pinned")} count={tops.length} words={sumWords(tops)}>
+                {tops.map(article => (
                   <ArticleCard key={article.id} article={article} {...cardActions} />
                 ))}
               </MonthSection>
-            ))}
+            )}
 
-          {/* 空态：筛选无结果 / 还没有文章 */}
-          {feed.total === 0 &&
-            (filtering ? (
-              <div className="flex flex-col items-center gap-2 px-0 py-20 text-center">
-                <p className="text-ink-2 text-[15px] font-medium">{t("empty.filtered")}</p>
-                <p className="text-ink-3 text-[12.5px]">
-                  {query ? t("empty.query", { query }) : t("empty.tag")}
-                </p>
-                <Button
-                  className="mt-3"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setSearch("");
-                    if (tag) navigator.push("articles", { id: "" });
-                  }}
+            {/* 月分段（段内统一竖卡） */}
+            {!listLayout &&
+              months.map(month => (
+                <MonthSection
+                  key={month.key}
+                  label={<ArticleMonthLabel year={month.year} month={month.month} />}
+                  count={month.items.length}
+                  words={month.words}
                 >
-                  {t("filter.clear")}
-                </Button>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center gap-2 px-0 py-20 text-center">
-                <p className="text-ink-2 text-[15px] font-medium">{t("empty.title")}</p>
-                <p className="text-ink-3 text-[12.5px]">{t("empty.hint")}</p>
-                <div className="mt-3 flex gap-2">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    icon={Plus}
-                    onClick={() => void handleCreate()}
-                  >
-                    {t("create.article")}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void handleImport()}
-                  >
-                    {t("import.markdown")}
-                  </Button>
-                </div>
-              </div>
-            ))}
+                  {month.items.map(article => (
+                    <ArticleCard key={article.id} article={article} {...cardActions} />
+                  ))}
+                </MonthSection>
+              ))}
 
-          {/* 无限滚动指示 */}
-          {feed.total > 0 && (
+            {/* 无限滚动指示 */}
             <div className="text-ink-3 mt-4 flex min-h-[56px] items-center justify-center gap-2.5 text-[12px]">
               {feed.loadingMore ? (
                 <>
@@ -430,12 +410,15 @@ export function ArticlesView() {
                 )
               ) : (
                 <span className="tabular-nums">
-                  {t("loaded", { count: feed.total, amount: feed.total.toLocaleString(locale) })}
+                  {t("loaded", {
+                    count: feed.total,
+                    amount: feed.total.toLocaleString(locale),
+                  })}
                 </span>
               )}
             </div>
-          )}
-        </FadeScroll>
+          </FadeScroll>
+        )}
       </div>
 
       {/* 删除确认 */}
