@@ -1,11 +1,24 @@
 /**
  * 番茄专注：悬停预设点 ▶ 开始，左栏换成播放器，可暂停、继续、结束；结束后记录落进右侧时间账本。
- * 示意把 25 分钟压成 25 秒走完，便于看到完整过程。结构按 features/pomodoro 的 FocusRail 与 Ledger 重建。
+ * 示意把 25 分钟压成 25 秒走完，便于看到完整过程。循环预设每轮专注、休息各压成一两秒，一整组十几秒走完，
+ * 休息时播放器换成绿色，可跳过休息；同一组的记录在账本里用细线相连。
+ * 结构按 features/pomodoro 的 FocusRail 与 Ledger 重建。
  */
 import { useEffect, useRef, useState } from "react";
-import { Expand, Music, Pause, PictureInPicture2, Play, Square } from "lucide-react";
+import {
+  Coffee,
+  Expand,
+  Music,
+  Pause,
+  PictureInPicture2,
+  Play,
+  SkipForward,
+  Square,
+} from "lucide-react";
 import { cn } from "@tau/ui";
 import { AppWindow } from "../AppWindow.tsx";
+import { type CyclePhase, type CycleSetting, nextPhase, phaseSeconds, phaseStep } from "./cycle.ts";
+import { RoundTicks } from "./RoundTicks.tsx";
 
 interface Preset {
   id: number;
@@ -13,12 +26,21 @@ interface Preset {
   minutes: number;
   dot: string;
   block: string;
+  cycle?: CycleSetting;
 }
 
 const PRESETS: Preset[] = [
   { id: 1, name: "写作", minutes: 25, dot: "bg-accent", block: "bg-accent" },
   { id: 2, name: "具体数学", minutes: 50, dot: "bg-tag-2", block: "bg-tag-2" },
   { id: 3, name: "英语听力", minutes: 15, dot: "bg-tag-4", block: "bg-tag-4" },
+  {
+    id: 4,
+    name: "番茄工作法",
+    minutes: 25,
+    dot: "bg-tag-5",
+    block: "bg-tag-5",
+    cycle: { rounds: 4, breakMin: 5, longBreakMin: 15 },
+  },
 ];
 
 interface Session {
@@ -26,6 +48,8 @@ interface Session {
   /** 一天中的起止小时 */
   from: number;
   to: number;
+  /** 同属一个循环组的记录共用一个编号 */
+  group?: number;
 }
 
 const HISTORY: { label: string; week: string; sessions: Session[] }[] = [
@@ -71,8 +95,36 @@ const DEMO_SPEED = 60;
 
 interface Live {
   preset: Preset;
+  /** 当前阶段已走的模拟秒数 */
   elapsed: number;
   paused: boolean;
+  phase: CyclePhase;
+  /** 已做完的轮数 */
+  done: number;
+  /** 本组开始到当前阶段开始的模拟秒数 */
+  offset: number;
+  group: number;
+}
+
+/** 同一组里至少两条记录时，返回整组从第一条开始到最后一条结束的跨度，账本里画成色块下的一道细线 */
+function groupSpans(sessions: Session[]) {
+  const spans = new Map<number, { group: number; from: number; to: number; count: number }>();
+  for (const session of sessions) {
+    if (session.group == null) continue;
+    const span = spans.get(session.group);
+    if (span) {
+      span.from = Math.min(span.from, session.from);
+      span.to = Math.max(span.to, session.to);
+      span.count += 1;
+    } else
+      spans.set(session.group, {
+        group: session.group,
+        from: session.from,
+        to: session.to,
+        count: 1,
+      });
+  }
+  return [...spans.values()].filter(span => span.count > 1);
 }
 
 const hm = (hour: number) =>
@@ -81,12 +133,25 @@ const hm = (hour: number) =>
 const clock = (seconds: number) =>
   `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
+const phaseTotal = (state: Live) =>
+  state.preset.cycle
+    ? phaseSeconds(state.phase, state.preset.minutes, state.preset.cycle)
+    : state.preset.minutes * 60;
+
+const phaseTick = (state: Live) =>
+  state.preset.cycle
+    ? phaseStep(state.phase, state.preset.minutes, state.preset.cycle)
+    : DEMO_SPEED / 10;
+
 export default function PomodoroDemo() {
   const [live, setLive] = useState<Live | null>(null);
   const [today, setToday] = useState(HISTORY[0].sessions);
   const [toast, setToast] = useState<string | null>(null);
+  // 一组循环走完后「现在」随之后移，下一次专注接在后面
+  const [nowHour, setNowHour] = useState(NOW_HOUR);
+  const groupSeq = useRef(0);
 
-  const total = live ? live.preset.minutes * 60 : 0;
+  const total = live ? phaseTotal(live) : 0;
   const running = live !== null && !live.paused;
   const finished = live !== null && live.elapsed >= total;
 
@@ -98,13 +163,76 @@ export default function PomodoroDemo() {
         ...list,
         {
           preset: state.preset.id,
-          from: NOW_HOUR,
-          to: NOW_HOUR + minutes / 60,
+          from: nowHour,
+          to: nowHour + minutes / 60,
         },
       ]);
       setToast(`完成「${state.preset.name}」· ${Math.round(minutes)} 分钟`);
     }
     setLive(null);
+  };
+
+  const recordRound = (state: Live, minutes: number) => {
+    const from = nowHour + state.offset / 3600;
+    setToday(list => [
+      ...list,
+      { preset: state.preset.id, from, to: from + minutes / 60, group: state.group },
+    ]);
+  };
+
+  const endGroup = (state: Live, cycle: CycleSetting, done: number, message?: string) => {
+    setToast(
+      message ??
+        (done >= cycle.rounds
+          ? `${state.preset.name} 本组完成：${done} 个番茄`
+          : `${state.preset.name} 本组结束：完成 ${done} / ${cycle.rounds} 轮`)
+    );
+    // 连跑几组时别让色块越过午夜
+    setNowHour(hour => Math.min(hour + (state.offset + state.elapsed) / 3600, 21.5));
+    setLive(null);
+  };
+
+  /** 阶段走完或跳过休息：专注轮记一条，再进入下一阶段 */
+  const advance = (state: Live) => {
+    const cycle = state.preset.cycle;
+    if (!cycle) return;
+    let done = state.done;
+    if (state.phase === "focus") {
+      recordRound(state, state.elapsed / 60);
+      done += 1;
+    }
+    const next = nextPhase(state.phase, done, cycle);
+    if (!next) return endGroup(state, cycle, done);
+    setLive({
+      ...state,
+      phase: next,
+      done,
+      elapsed: 0,
+      offset: state.offset + state.elapsed,
+    });
+  };
+
+  /** 「结束」结束整组：做完的轮次已在账本里，进行中的一轮满 5 分钟也记下 */
+  const stop = (state: Live) => {
+    const cycle = state.preset.cycle;
+    if (!cycle) return finish(state);
+    const minutes = state.elapsed / 60;
+    if (state.phase === "focus" && minutes >= 5) recordRound(state, minutes);
+    const discarded = state.phase === "focus" && minutes < 5 && state.done === 0;
+    endGroup(state, cycle, state.done, discarded ? "不足 5 分钟，本次未记录" : undefined);
+  };
+
+  const start = (preset: Preset) => {
+    groupSeq.current += 1;
+    setLive({
+      preset,
+      elapsed: 0,
+      paused: false,
+      phase: "focus",
+      done: 0,
+      offset: 0,
+      group: groupSeq.current,
+    });
   };
 
   useEffect(() => {
@@ -114,7 +242,7 @@ export default function PomodoroDemo() {
         state && !state.paused
           ? {
               ...state,
-              elapsed: Math.min(state.elapsed + DEMO_SPEED / 10, state.preset.minutes * 60),
+              elapsed: Math.min(state.elapsed + phaseTick(state), phaseTotal(state)),
             }
           : state
       );
@@ -122,11 +250,13 @@ export default function PomodoroDemo() {
     return () => clearInterval(timer);
   }, [running]);
 
-  // 走满时长自动结束；finish 每次渲染都是新函数，只在跨过终点那一刻触发
-  const finishRef = useRef(finish);
-  finishRef.current = finish;
+  // 走满时长自动结束或进入下一阶段；回调每次渲染都是新函数，只在跨过终点那一刻触发
+  const phaseEndRef = useRef((state: Live) =>
+    state.preset.cycle ? advance(state) : finish(state)
+  );
+  phaseEndRef.current = state => (state.preset.cycle ? advance(state) : finish(state));
   useEffect(() => {
-    if (finished && live) finishRef.current(live);
+    if (finished && live) phaseEndRef.current(live);
   }, [finished, live]);
 
   useEffect(() => {
@@ -136,6 +266,21 @@ export default function PomodoroDemo() {
   }, [toast]);
 
   const rows = [{ ...HISTORY[0], sessions: today }, ...HISTORY.slice(1)];
+  const cycle = live?.preset.cycle;
+  const resting = live !== null && live.phase !== "focus";
+  const phaseStart = live ? nowHour + live.offset / 3600 : nowHour;
+  const phaseEnd = phaseStart + total / 3600;
+  // 循环进行中「现在」随阶段推进；单次专注保持原样，色块从现在线往右长
+  const markerHour = cycle && live ? phaseStart + live.elapsed / 3600 : nowHour;
+  const liveSession: Session | null =
+    live && !resting
+      ? {
+          preset: live.preset.id,
+          from: phaseStart,
+          to: phaseStart + live.elapsed / 3600,
+          group: cycle ? live.group : undefined,
+        }
+      : null;
 
   return (
     <AppWindow active="pomodoro" crumb="番茄专注" height={420}>
@@ -150,36 +295,86 @@ export default function PomodoroDemo() {
         <div className="grid min-h-0 flex-1 grid-cols-[260px_minmax(0,1fr)] max-md:grid-cols-1">
           <aside className="flex min-h-0 flex-col pt-3 pr-4 pb-4 pl-6">
             {live ? (
-              <section className="border-line-1 animate-doc-in relative overflow-hidden rounded-[18px] border px-5 pt-4 pb-4">
+              // 每换一个阶段重新挂载一次，入场动画充当阶段提示
+              <section
+                key={`${live.phase}-${live.done}`}
+                className="border-line-1 animate-doc-in relative overflow-hidden rounded-[18px] border px-5 pt-4 pb-4"
+              >
                 <div className="flex items-center gap-[7px] font-semibold">
-                  <span className={cn("size-2 rounded-full", live.preset.dot)} />
-                  {live.preset.name}
+                  {resting ? (
+                    <Coffee className="text-ok size-4 flex-none" strokeWidth={1.75} />
+                  ) : (
+                    <span className={cn("size-2 flex-none rounded-full", live.preset.dot)} />
+                  )}
+                  <span className="min-w-0 truncate">
+                    {resting
+                      ? live.phase === "long-break"
+                        ? "长休息"
+                        : "休息一下"
+                      : live.preset.name}
+                  </span>
+                  {resting && (
+                    <span className="text-ink-3 text-tau-sm min-w-[3em] shrink truncate font-normal">
+                      {live.preset.name}
+                    </span>
+                  )}
                   <span
                     className={cn(
-                      "text-tau-sm ml-auto font-medium",
-                      live.paused ? "text-warn" : "text-accent-text"
+                      "text-tau-sm ml-auto flex-none font-medium",
+                      live.paused ? "text-warn" : resting ? "text-ok" : "text-accent-text"
                     )}
                   >
-                    {live.paused ? "已暂停" : "剩余"}
+                    {live.paused
+                      ? "已暂停"
+                      : cycle
+                        ? resting
+                          ? "休息 · 剩余"
+                          : "专注 · 剩余"
+                        : "剩余"}
                   </span>
                 </div>
-                <div className="mt-2 text-[44px] leading-none font-medium tracking-[-0.03em] tabular-nums">
+                <div
+                  className={cn(
+                    "mt-2 text-[44px] leading-none font-medium tracking-[-0.03em] tabular-nums",
+                    live.paused && "text-ink-2"
+                  )}
+                >
                   {clock(total - live.elapsed)}
                 </div>
-                <div className="text-ink-2 text-tau-sm mt-2 tabular-nums">
-                  {hm(NOW_HOUR)} 开始 → {hm(NOW_HOUR + live.preset.minutes / 60)} 结束
-                </div>
+                {cycle ? (
+                  <div className="text-ink-2 text-tau-sm mt-2 flex items-center truncate whitespace-nowrap tabular-nums">
+                    <RoundTicks
+                      rounds={cycle.rounds}
+                      done={live.done}
+                      progress={resting ? undefined : live.elapsed / total}
+                      className="mr-1.5"
+                    />
+                    {resting
+                      ? `${live.done} / ${cycle.rounds} 轮已完成`
+                      : `第 ${live.done + 1} / ${cycle.rounds} 轮`}
+                    <span className="truncate">
+                      {" · "}
+                      {live.phase === "break" ? `下一轮 ${hm(phaseEnd)}` : `${hm(phaseEnd)} 结束`}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="text-ink-2 text-tau-sm mt-2 tabular-nums">
+                    {hm(nowHour)} 开始 → {hm(nowHour + live.preset.minutes / 60)} 结束
+                  </div>
+                )}
+                {resting && <p className="text-ink-3 text-tau-meta mt-2.5">离开屏幕，走动一下</p>}
                 <div className="bg-track mt-3 h-[3px] overflow-hidden rounded-full">
                   <div
                     className={cn(
                       "h-full rounded-full transition-[width] duration-100 ease-linear",
-                      live.paused ? "bg-warn" : "bg-accent"
+                      live.paused ? "bg-warn" : resting ? "bg-ok" : "bg-accent"
                     )}
                     style={{ width: `${(live.elapsed / total) * 100}%` }}
                   />
                 </div>
                 <div className="text-ink-2 mt-3.5 flex items-center gap-0.5">
-                  {[PictureInPicture2, Expand, Music].map((Icon, index) => (
+                  {/* 栏窄：休息时让出位置给「跳过休息」 */}
+                  {(resting ? [Music] : [PictureInPicture2, Expand, Music]).map((Icon, index) => (
                     <span key={index} className="grid size-[30px] place-items-center rounded-[8px]">
                       <Icon className="size-4" strokeWidth={1.75} />
                     </span>
@@ -188,18 +383,35 @@ export default function PomodoroDemo() {
                     type="button"
                     aria-label="结束"
                     title="结束"
-                    onClick={() => finish(live)}
+                    onClick={() => stop(live)}
                     className="hover:bg-hover grid size-[30px] place-items-center rounded-[8px]"
                   >
                     <Square className="size-4" strokeWidth={1.75} />
                   </button>
+                  {resting && (
+                    <button
+                      type="button"
+                      onClick={() => advance(live)}
+                      className="hover:bg-hover text-ink-1 text-tau-sm ml-1 inline-flex h-[30px] items-center gap-1 rounded-[8px] px-1.5 font-medium whitespace-nowrap"
+                    >
+                      <SkipForward
+                        className="size-3.5 flex-none max-[380px]:hidden"
+                        strokeWidth={1.75}
+                      />
+                      跳过休息
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-label={live.paused ? "继续" : "暂停"}
                     onClick={() => setLive({ ...live, paused: !live.paused })}
                     className={cn(
-                      "text-ink-inverse ml-auto grid size-[42px] place-items-center rounded-full transition-colors duration-150",
-                      live.paused ? "bg-warn" : "bg-accent hover:bg-accent-hover"
+                      "text-ink-inverse ml-auto grid size-[42px] flex-none place-items-center rounded-full transition-colors duration-150",
+                      live.paused
+                        ? "bg-warn"
+                        : resting
+                          ? "bg-ok"
+                          : "bg-accent hover:bg-accent-hover"
                     )}
                   >
                     {live.paused ? (
@@ -225,7 +437,9 @@ export default function PomodoroDemo() {
                   <span className={cn("size-2 shrink-0 rounded-full", preset.dot)} />
                   <span className="min-w-0 flex-1 truncate">{preset.name}</span>
                   <span className="text-ink-3 text-tau-sm font-normal tabular-nums">
-                    {preset.minutes}′
+                    {preset.cycle
+                      ? `${preset.minutes}′ × ${preset.cycle.rounds}`
+                      : `${preset.minutes}′`}
                   </span>
                   <span className="relative ml-0.5 grid size-[18px] place-items-center">
                     <kbd
@@ -240,7 +454,7 @@ export default function PomodoroDemo() {
                       <button
                         type="button"
                         aria-label={`开始「${preset.name}」`}
-                        onClick={() => setLive({ preset, elapsed: 0, paused: false })}
+                        onClick={() => start(preset)}
                         className="bg-accent text-ink-inverse hover:bg-accent-hover absolute -inset-[3px] grid scale-75 place-items-center rounded-full opacity-0 transition-[opacity,transform,background] duration-150 group-hover/chip:scale-100 group-hover/chip:opacity-100 focus-visible:scale-100 focus-visible:opacity-100"
                       >
                         <Play className="ml-px size-2.5 fill-current" strokeWidth={0} />
@@ -321,22 +535,34 @@ export default function PomodoroDemo() {
                         />
                       );
                     })}
-                    {live && rowIndex === 0 && (
+                    {live && liveSession && rowIndex === 0 && (
                       <i
                         className={cn(
                           "absolute top-1/2 h-4 -translate-y-1/2 animate-pulse rounded-[4px] opacity-70",
                           live.preset.block
                         )}
                         style={{
-                          left: `${pct(NOW_HOUR)}%`,
-                          width: `max(4px, ${(live.elapsed / 3600 / AXIS_SPAN) * 100}%)`,
+                          left: `${pct(liveSession.from)}%`,
+                          width: `max(4px, ${pct(liveSession.to) - pct(liveSession.from)}%)`,
                         }}
                       />
                     )}
+                    {groupSpans(
+                      rowIndex === 0 && liveSession ? [...row.sessions, liveSession] : row.sessions
+                    ).map(span => (
+                      <i
+                        key={span.group}
+                        className="bg-ink-3 absolute top-[calc(50%+11px)] h-px rounded-full"
+                        style={{
+                          left: `${pct(span.from)}%`,
+                          width: `${pct(span.to) - pct(span.from)}%`,
+                        }}
+                      />
+                    ))}
                     {rowIndex === 0 && (
                       <i
                         className="bg-ink-1 absolute inset-y-1.5 w-0.5 rounded-[1px]"
-                        style={{ left: `${pct(NOW_HOUR)}%` }}
+                        style={{ left: `${pct(markerHour)}%` }}
                       />
                     )}
                   </div>
