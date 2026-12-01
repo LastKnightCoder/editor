@@ -26,11 +26,15 @@ import ArticleTable from "../tables/article";
 import ProjectTable from "../tables/project";
 import PluginElementResourcesTable from "../tables/plugin-element-resources";
 import { ContentIdentityTable } from "../tables/content-identity";
+import collaboration from "../collaboration";
+import { contentSession } from "../collaboration/content-sessions";
+import { getLocalContentRuntime } from "../content-runtime/composition";
 import { createPublishContentResolver } from "../publish-project-card-list";
 import TailwindRuntimeModule from "../tailwind-runtime";
 import { DEFAULT_SHARE_ORIGIN, PublicShareApi } from "./api";
 import { PublicShareService, type ShareEntity, type ShareSnapshotContext } from "./service";
 import { PublicShareStore, type SecretCipher } from "./store";
+import { saveShareContent } from "./content";
 
 /** 环境变量只用于本地 Worker 联调，正式包固定使用公开服务地址。 */
 export const SHARE_ORIGIN = (
@@ -74,6 +78,7 @@ export function loadShareEntity(
     return {
       kind: "card",
       id: card.id,
+      contentId: card.contentId,
       title: card.aiTitle?.trim() || plainText(card.content, 40) || `#${card.id}`,
       contentType: "card",
       content: card.content ?? [],
@@ -91,6 +96,7 @@ export function loadShareEntity(
     return {
       kind: "article",
       id: article.id,
+      contentId: article.contentId,
       title: article.title?.trim() || plainText(article.content, 40) || `#${article.id}`,
       contentType: "article",
       content: article.content ?? [],
@@ -103,6 +109,7 @@ export function loadShareEntity(
     return {
       kind: "project-item",
       id: item.id,
+      contentId: item.contentId,
       title: item.title?.trim() || plainText(item.content, 40) || `#${item.id}`,
       contentType: "doc",
       content: item.content ?? [],
@@ -185,6 +192,15 @@ export function createPublicShareService() {
         .replace(/\.local$/i, "")
         .trim(),
     loadEntity: loadShareEntity,
+    saveContent: async (library, contentId) => {
+      const session = contentSession(library.db, contentId);
+      if (!session) return;
+      const runtime =
+        session.info.mode === "local"
+          ? getLocalContentRuntime(library.name)
+          : (await collaboration.forLibrary(library.name)).content;
+      await saveShareContent(library.db, session, runtime);
+    },
     snapshotContext,
     changed: sourceId => broadcast("public-share:changed", { sourceId }),
   });

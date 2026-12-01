@@ -159,6 +159,47 @@ describe("回收与新引用的竞态", () => {
     expect(read.status).toBe(200);
   });
 
+  it("回收认领返回前被重新上传时，仍删除已认领的旧键并保留新文件", async () => {
+    const { env, sqlite, objects, device, space, image } = await cancelledImage();
+    const imageId = sqlite.prepare("SELECT id FROM objects WHERE sha256=?").get(sha256(image))?.id;
+    const oldKey = objectRow(sqlite, sha256(image))?.r2_key;
+    if (!imageId || !oldKey) throw new Error("待回收的图片不存在");
+    const prepare = env.DB.prepare.bind(env.DB);
+    let next: Awaited<ReturnType<typeof publish>> | undefined;
+    vi.spyOn(env.DB, "prepare").mockImplementation(sql => {
+      const statement = prepare(sql);
+      if (sql.startsWith("UPDATE objects SET state='deleting'")) {
+        const bind = statement.bind.bind(statement);
+        vi.spyOn(statement, "bind").mockImplementation((...args) => {
+          const bound = bind(...args);
+          const run = bound.run.bind(bound);
+          vi.spyOn(bound, "run").mockImplementation(async () => {
+            const result = await run();
+            if (result.meta.changes && args[1] === imageId && !next)
+              next = await publish(device, {
+                space,
+                source: source("library-1", "b"),
+                images: [image],
+              });
+            return result;
+          });
+          return bound;
+        });
+      }
+      return statement;
+    });
+    await reclaimObjects(env, Date.now());
+    expect(next?.committed?.status).toBe(200);
+    expect(objects.objects.has(oldKey)).toBe(false);
+    const read = await device.call(
+      "GET",
+      `/api/v1/public/shares/${next?.committed?.data.shareId}/r/${sha256(image)}`
+    );
+    expect(read.status).toBe(200);
+    const rows = sqlite.prepare("SELECT r2_key FROM objects").all() as { r2_key: string }[];
+    expect([...objects.objects.keys()].sort()).toEqual(rows.map(row => row.r2_key).sort());
+  });
+
   it("新发布先持有待回收对象时，回收任务不能认领它", async () => {
     const { env, sqlite, device, space, image } = await cancelledImage();
     const plan = buildPublish({ space, source: source("library-1", "b"), images: [image] });
@@ -194,6 +235,49 @@ describe("回收与新引用的竞态", () => {
 });
 
 describe("空间合并", () => {
+  it("重复正文快照合并并回收源文件后，两条分享链接仍能读取", async () => {
+    const { env, sqlite } = testEnvironment();
+    const device = await registerDevice(env);
+    const spaceA = await claim(device, "library-a");
+    const spaceB = await claim(device, "library-b");
+    const image = PNG(10);
+    const first = await publish(device, {
+      space: spaceA,
+      source: source("library-a", "a"),
+      title: "相同标题",
+      text: "相同正文",
+      images: [image],
+    });
+    const second = await publish(device, {
+      space: spaceB,
+      source: source("library-b", "b"),
+      title: "相同标题",
+      text: "相同正文",
+      images: [image],
+    });
+    expect(first.committed?.status).toBe(200);
+    expect(second.committed?.status).toBe(200);
+    expect(first.plan.body.snapshot.sha256).toBe(second.plan.body.snapshot.sha256);
+    const merged = await device.call("POST", "/api/v1/spaces/merge", {
+      operationId: "merge-duplicate-snapshots",
+      sourceSpaceId: spaceA,
+      targetSpaceId: spaceB,
+    });
+    expect(merged.status).toBe(200);
+    sqlite.prepare("UPDATE objects SET reclaim_after=0 WHERE state='reclaiming'").run();
+    await reclaimObjects(env, Date.now());
+    for (const share of [first, second]) {
+      const id = share.committed?.data.shareId;
+      const read = await device.call("GET", `/api/v1/public/shares/${id}`);
+      expect(read.status).toBe(200);
+      expect(read.data.content.content[0].children[0].text).toBe("相同正文");
+      expect(
+        (await device.call("GET", `/api/v1/public/shares/${id}/r/${sha256(image)}`)).status
+      ).toBe(200);
+    }
+    expect(merged.data.usage.usedBytes).toBe(first.plan.body.snapshot.size + image.byteLength);
+  });
+
   it("合并后全部分享链接、作者状态与运营状态保留，旧空间 ID 仍可访问", async () => {
     const { env } = testEnvironment();
     const admin = adminApi(env);

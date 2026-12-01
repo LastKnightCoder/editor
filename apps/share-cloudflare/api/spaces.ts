@@ -343,6 +343,13 @@ export async function mergeSpaces(request: Request, env: Env, device: Device): P
         .bind(source.id, target.id),
       db
         .prepare(
+          `WITH duplicates AS (${duplicate})
+           UPDATE revisions SET snapshot_object_id=(SELECT target_object FROM duplicates WHERE source_object=revisions.snapshot_object_id)
+           WHERE snapshot_object_id IN (SELECT source_object FROM duplicates)`
+        )
+        .bind(source.id, target.id),
+      db
+        .prepare(
           `DELETE FROM holdings WHERE object_id IN (SELECT source_object FROM (${duplicate}))`
         )
         .bind(source.id, target.id),

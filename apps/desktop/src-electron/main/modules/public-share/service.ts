@@ -57,6 +57,7 @@ export interface ShareLibrary {
 export interface ShareEntity {
   kind: ShareSourceKind;
   id: number;
+  contentId: number;
   title: string;
   contentType: ShareContentType;
   content: unknown[];
@@ -76,6 +77,7 @@ export interface PublicShareServiceDeps {
   api: PublicShareApi;
   deviceName: () => string;
   loadEntity: (db: Database.Database, target: PublicShareTarget) => ShareEntity | null;
+  saveContent: (library: ShareLibrary, contentId: number) => Promise<void>;
   snapshotContext: (
     library: ShareLibrary,
     entity: ShareEntity,
@@ -678,13 +680,23 @@ export class PublicShareService {
   ): Promise<PublicShareReview> {
     this.sweep();
     const sourceId = this.identity(library);
-    const entity = this.deps.loadEntity(library.db, target);
-    if (!entity) throw new Error("找不到这篇文档，可能已被删除");
+    const before = this.deps.loadEntity(library.db, target);
+    if (!before) throw new Error("找不到这篇文档，可能已被删除");
     const reference = ContentIdentityTable.reference(
       library.db,
       target.kind,
       target.id
     ) as ReviewSession["reference"];
+    await this.deps.saveContent(library, before.contentId);
+    const entity = this.deps.loadEntity(library.db, target);
+    const latestReference = ContentIdentityTable.reference(library.db, target.kind, target.id);
+    if (
+      this.identity(library) !== sourceId ||
+      !entity ||
+      entity.contentId !== before.contentId ||
+      latestReference?.entityId !== reference.entityId
+    )
+      throw new Error("文档在保存期间已变化，请重新打开分享");
     const context = await this.deps.snapshotContext(library, entity, editorContext);
     const reviewId = randomUUID();
     const session: ReviewSession = {

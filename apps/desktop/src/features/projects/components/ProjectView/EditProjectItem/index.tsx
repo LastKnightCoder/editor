@@ -74,7 +74,6 @@ const EditProjectItem = (props: { projectItemId: number }) => {
   const composing = locationParams.layout === "compose";
   const editorRef = useRef<EditorRef>(null);
   const collaborationRef = useRef<ContentCollaborationControlHandle>(null);
-  const { open: openPublicShare, dialog: publicShareDialog } = usePublicShareDialog();
   const { t, locale } = useProjectsI18n();
   const { projectId, documentAction, clearDocumentAction } = useProjectContext();
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
@@ -138,6 +137,8 @@ const EditProjectItem = (props: { projectItemId: number }) => {
   });
   useComposeInsightSync(composeSession, composing, insights);
   useComposeWriting(composeSession, { active: composing, content: projectItem?.content });
+  const { open: openPublicShare, dialog: publicShareDialog } =
+    usePublicShareDialog(saveProjectItem);
   useRafInterval(async () => {
     await saveProjectItem();
   }, 1000);

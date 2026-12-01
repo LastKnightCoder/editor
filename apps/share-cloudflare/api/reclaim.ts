@@ -14,6 +14,7 @@ const CLAIM = `UPDATE objects SET state='deleting', generation=generation+1, cla
   WHERE id=?2 AND (
     (state='reclaiming' AND reclaim_after<=?1) OR (state='deleting' AND claimed_at<=?1-${STALE_CLAIM_MS})
   )
+  AND generation=?3
   AND NOT EXISTS(SELECT 1 FROM holdings h WHERE h.object_id=objects.id)
   AND NOT EXISTS(SELECT 1 FROM publishes p WHERE p.space_id=objects.space_id AND p.state='pending' AND instr(p.declared_shas, objects.sha256)>0)`;
 
@@ -21,14 +22,12 @@ const CLAIM = `UPDATE objects SET state='deleting', generation=generation+1, cla
 async function reclaimIds(env: Env, ids: string[], now: number) {
   let deleted = 0;
   for (const id of ids) {
-    const claimed = await env.DB.prepare(CLAIM).bind(now, id).run();
-    if (!claimed.meta.changes) continue;
-    const row = await env.DB.prepare(
-      "SELECT r2_key, generation FROM objects WHERE id=? AND state='deleting'"
-    )
+    const row = await env.DB.prepare("SELECT r2_key, generation FROM objects WHERE id=?")
       .bind(id)
       .first<{ r2_key: string; generation: number }>();
     if (!row) continue;
+    const claimed = await env.DB.prepare(CLAIM).bind(now, id, row.generation).run();
+    if (!claimed.meta.changes) continue;
     try {
       await env.OBJECTS.delete(row.r2_key);
     } catch {
@@ -38,7 +37,7 @@ async function reclaimIds(env: Env, ids: string[], now: number) {
     const removed = await env.DB.prepare(
       "DELETE FROM objects WHERE id=? AND generation=? AND state='deleting'"
     )
-      .bind(id, row.generation)
+      .bind(id, row.generation + 1)
       .run();
     deleted += removed.meta.changes;
   }

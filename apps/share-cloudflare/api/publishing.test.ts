@@ -27,6 +27,49 @@ async function pairInto(owner: TestDevice, joiner: TestDevice, sourceId: string,
 afterEach(() => vi.useRealTimers());
 
 describe("发布事务", () => {
+  it("同一对象并发重试上传后只保留一份可计量、可回收的文件", async () => {
+    const { env, sqlite, objects } = testEnvironment();
+    const device = await registerDevice(env);
+    const space = await claim(device, "library-1");
+    const image = PNG(1);
+    const plan = buildPublish({ space, source: source(), images: [image] });
+    const prepared = await device.call("POST", `/api/v1/spaces/${space}/publishes`, plan.body);
+    expect(prepared.status).toBe(201);
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>(resolve => {
+      enter = resolve;
+    });
+    const resume = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const put = objects.put.bind(objects);
+    let blocked = false;
+    vi.spyOn(objects, "put").mockImplementation(async (key, bytes, options) => {
+      await put(key, bytes, options);
+      if (!key.startsWith("staging/") && !blocked) {
+        blocked = true;
+        enter();
+        await resume;
+      }
+    });
+    const url = `/api/v1/publishes/${prepared.data.publishId}/objects/${sha256(image)}`;
+    const first = device.call("PUT", url, image, { "Content-Type": "image/png" });
+    await entered;
+    try {
+      const second = await device.call("PUT", url, image, { "Content-Type": "image/png" });
+      expect(second.status).toBe(200);
+    } finally {
+      release();
+    }
+    expect((await first).status).toBe(200);
+    const rows = sqlite.prepare("SELECT r2_key FROM objects").all() as { r2_key: string }[];
+    expect([...objects.objects.keys()].sort()).toEqual(rows.map(row => row.r2_key).sort());
+    expect((await device.call("GET", `/api/v1/spaces/${space}`)).data.usage.reservedBytes).toBe(
+      prepared.data.reservedBytes
+    );
+  });
+
   it("同一空间并发两次准备只有一个取得预占", async () => {
     const { env } = testEnvironment();
     const device = await registerDevice(env);

@@ -60,6 +60,7 @@ export interface PublicShareDialogProps {
   target: PublicShareTarget | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  beforeReview?: () => Promise<unknown>;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -68,7 +69,12 @@ function needsDecision(review: PublicShareReview) {
   return review.unsupported.length > 0 || review.plugins.some(plugin => plugin.source === "custom");
 }
 
-export function PublicShareDialog({ target, open, onOpenChange }: PublicShareDialogProps) {
+export function PublicShareDialog({
+  target,
+  open,
+  onOpenChange,
+  beforeReview,
+}: PublicShareDialogProps) {
   const { t, locale } = usePublicShareI18n();
   const { commands } = usePublicShareCommands();
   const invalidate = useInvalidatePublicShare();
@@ -82,6 +88,7 @@ export function PublicShareDialog({ target, open, onOpenChange }: PublicShareDia
   const [pairing, setPairing] = useState(false);
   const cancelShare = useCancelPublicShare();
   const checkRef = useRef<string | null>(null);
+  const attemptRef = useRef(0);
   const bytes = (value: number) => formatShareBytes(value, locale);
 
   const runCheck = useCallback(
@@ -89,6 +96,7 @@ export function PublicShareDialog({ target, open, onOpenChange }: PublicShareDia
       current: PublicShareReview,
       decisions: { upload: Set<string>; force: Set<string>; accept: boolean }
     ) => {
+      const attempt = attemptRef.current;
       setStep({ kind: "checking" });
       try {
         const check = await commands.checkPublicShare(current.reviewId, {
@@ -96,6 +104,11 @@ export function PublicShareDialog({ target, open, onOpenChange }: PublicShareDia
           forceCustom: [...decisions.force],
           acceptOmissions: decisions.accept,
         });
+        if (attempt !== attemptRef.current) {
+          if (check.status === "ready")
+            void commands.discardPublicShareCheck(check.checkId).catch(() => undefined);
+          return;
+        }
         if (check.status === "ready") checkRef.current = check.checkId;
         if (check.status === "plugins-unresolved") {
           const next = new Set([...decisions.force, ...check.plugins.map(plugin => plugin.id)]);
@@ -109,6 +122,7 @@ export function PublicShareDialog({ target, open, onOpenChange }: PublicShareDia
         }
         setStep({ kind: "checked", check });
       } catch (error) {
+        if (attempt !== attemptRef.current) return;
         setStep({
           kind: "checked",
           check: { status: "error", error: { code: "LOCAL", message: errorText(error) } },
@@ -120,6 +134,7 @@ export function PublicShareDialog({ target, open, onOpenChange }: PublicShareDia
 
   const start = useCallback(async () => {
     if (!target) return;
+    const attempt = ++attemptRef.current;
     setStep({ kind: "loading" });
     setReview(null);
     setForceCustom(new Set());
@@ -127,7 +142,10 @@ export function PublicShareDialog({ target, open, onOpenChange }: PublicShareDia
     setAcceptOmissions(false);
     checkRef.current = null;
     try {
+      await beforeReview?.();
+      if (attempt !== attemptRef.current) return;
       const loaded = await commands.reviewPublicShare(target);
+      if (attempt !== attemptRef.current) return;
       const upload = new Set(
         loaded.plugins.filter(plugin => plugin.source === "custom").map(plugin => plugin.id)
       );
@@ -136,24 +154,31 @@ export function PublicShareDialog({ target, open, onOpenChange }: PublicShareDia
       if (needsDecision(loaded)) setStep({ kind: "decide" });
       else void runCheck(loaded, { upload, force: new Set(), accept: false });
     } catch (error) {
+      if (attempt !== attemptRef.current) return;
       setStep({ kind: "load-error", error: errorText(error) });
     }
-  }, [commands, runCheck, target]);
+  }, [beforeReview, commands, runCheck, target]);
+
+  const discardReview = useCallback(() => {
+    attemptRef.current++;
+    const checkId = checkRef.current;
+    checkRef.current = null;
+    if (checkId) void commands.discardPublicShareCheck(checkId).catch(() => undefined);
+  }, [commands]);
 
   useEffect(() => {
-    if (open) void start();
+    if (!open) return;
+    void start();
+    return discardReview;
     // 只在打开或换文档时重新检查
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, target?.kind, target?.id]);
 
   // 关闭时释放尚未使用的预占（发布中不能关闭）。
   const close = useCallback(() => {
-    const checkId = checkRef.current;
-    checkRef.current = null;
-    if (checkId && step.kind === "checked")
-      void commands.discardPublicShareCheck(checkId).catch(() => undefined);
+    discardReview();
     onOpenChange(false);
-  }, [commands, onOpenChange, step.kind]);
+  }, [discardReview, onOpenChange]);
 
   const decisions = () => ({ upload: uploadPlugins, force: forceCustom, accept: acceptOmissions });
 

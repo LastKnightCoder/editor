@@ -6,7 +6,7 @@ import { usePublicShareI18n } from "../i18n";
 import { usePublicShareStatus } from "../queries";
 import { PublicShareDialog } from "./PublicShareDialog";
 
-export function usePublicShareDialog(): {
+export function usePublicShareDialog(beforeReview?: () => Promise<unknown>): {
   open: (target: PublicShareTarget) => void;
   dialog: ReactNode;
 } {
@@ -17,7 +17,12 @@ export function usePublicShareDialog(): {
     setOpen(true);
   }, []);
   const dialog = target ? (
-    <PublicShareDialog target={target} open={open} onOpenChange={setOpen} />
+    <PublicShareDialog
+      target={target}
+      open={open}
+      onOpenChange={setOpen}
+      beforeReview={beforeReview}
+    />
   ) : null;
   return { open: show, dialog };
 }

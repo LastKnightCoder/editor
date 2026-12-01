@@ -114,13 +114,13 @@ export async function uploadObject(
         publish.id,
         now
       ),
-      // 正在删除的旧对象换新键与新代次，旧回收任务按代次删行时会失败，只删得掉旧键。
+      // pending 重试复用同一个键；只有已被回收认领的对象才换键，旧回收任务仍只删除旧键。
       env.DB.prepare(
         `INSERT INTO objects(id,space_id,sha256,size,media_type,kind,r2_key,state,generation,created_at)
          VALUES(?,?,?,?,?,?,?,'pending',1,?)
          ON CONFLICT(space_id,sha256) DO UPDATE SET r2_key=excluded.r2_key, size=excluded.size, media_type=excluded.media_type,
            kind=excluded.kind, state='pending', generation=objects.generation+1, reclaim_after=NULL, claimed_at=NULL
-         WHERE objects.state IN ('pending','deleting')`
+         WHERE objects.state='deleting'`
       ).bind(
         newId(),
         publish.space_id,
@@ -146,8 +146,8 @@ export async function uploadObject(
   )
     .bind(publish.space_id, sha)
     .first<{ id: string; r2_key: string; generation: number; state: string }>())!;
-  if (row.r2_key === objectKey && row.state === "pending") {
-    await env.OBJECTS.put(objectKey, bytes, {
+  if (row.state === "pending") {
+    await env.OBJECTS.put(row.r2_key, bytes, {
       httpMetadata: { contentType: declared.mediaType },
       sha256: sha,
     });

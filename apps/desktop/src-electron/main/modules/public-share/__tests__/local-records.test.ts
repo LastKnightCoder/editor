@@ -8,8 +8,9 @@ import schema from "@tau/db-schema/schema/main.sql?raw";
 import type { ShareSummary } from "@tau/share-cloudflare/contracts";
 import { ContentIdentityTable } from "../../tables/content-identity";
 import { PublicShareApi } from "../api";
-import { PublicShareService } from "../service";
+import { PublicShareService, type PublicShareServiceDeps } from "../service";
 import { PublicShareStore, type SecretCipher } from "../store";
+import { must } from "../../../test-support";
 
 vi.mock("electron");
 
@@ -90,20 +91,90 @@ function server(ownedSource: () => string) {
   return { fetch, calls };
 }
 
-function service(root: string, fetch: (input: string, init?: RequestInit) => Promise<Response>) {
+function service(
+  root: string,
+  fetch: (input: string, init?: RequestInit) => Promise<Response>,
+  overrides: Partial<PublicShareServiceDeps> = {}
+) {
   return new PublicShareService({
     store: new PublicShareStore(root, ORIGIN, () => cipher),
     api: new PublicShareApi(ORIGIN, fetch),
     deviceName: () => "MacBook",
     loadEntity: () => null,
+    saveContent: async () => undefined,
     snapshotContext: async () => {
       throw new Error("本用例不生成快照");
     },
     changed: () => undefined,
+    ...overrides,
   });
 }
 
 describe("公开分享的本机记录", () => {
+  it("等待保存完成后重新读取标题并冻结快照", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "public-share-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const db = library();
+    db.prepare(
+      "INSERT INTO articles(id,title,create_time,update_time) VALUES (1,'原题',1,1)"
+    ).run();
+    const sourceId = must(ContentIdentityTable.library(db), "资料库来源不存在").sourceId;
+    const remote = server(() => sourceId);
+    let title = "原题";
+    const shares = service(root, remote.fetch, {
+      loadEntity: () => ({
+        kind: "article",
+        id: 1,
+        contentId: 7,
+        title,
+        contentType: "article",
+        content: [],
+        updatedAt: 1,
+      }),
+      saveContent: async () => {
+        await Promise.resolve();
+        title = "最后输入的新标题";
+      },
+      snapshotContext: async (_library, entity) => ({ content: entity.content, plugins: [] }),
+    });
+    const review = await shares.review(
+      { db, name: "读书与研究" },
+      { kind: "article", id: 1 },
+      null
+    );
+    expect(review.title).toBe("最后输入的新标题");
+  });
+
+  it("保存失败时终止分享检查，不使用数据库中的旧内容继续发布", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "public-share-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const db = library();
+    db.prepare(
+      "INSERT INTO articles(id,title,create_time,update_time) VALUES (1,'原题',1,1)"
+    ).run();
+    const remote = server(
+      () => must(ContentIdentityTable.library(db), "资料库来源不存在").sourceId
+    );
+    const shares = service(root, remote.fetch, {
+      loadEntity: () => ({
+        kind: "article",
+        id: 1,
+        contentId: 7,
+        title: "原题",
+        contentType: "article",
+        content: [],
+        updatedAt: 1,
+      }),
+      saveContent: async () => {
+        throw new Error("保存失败");
+      },
+      snapshotContext: async (_library, entity) => ({ content: entity.content, plugins: [] }),
+    });
+    await expect(
+      shares.review({ db, name: "读书与研究" }, { kind: "article", id: 1 }, null)
+    ).rejects.toThrow("保存失败");
+  });
+
   it("主库被下载替换为另一来源后，设备凭据与原来源的空间授权仍在，原分享照常可管理", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "public-share-"));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
