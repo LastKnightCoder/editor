@@ -293,4 +293,23 @@ it("声明倾斜的元素按倾斜后的矩形命中、给出外接范围与箭�
   expect(board.getRotation(plainNode)).toBe(0);
   expect(board.isHit(plainNode, 302, 2)).toBe(true);
   expect(board.getBounds(plainNode)).toEqual({ minX: 300, minY: 0, maxX: 400, maxY: 80 });
+
+  await act(async () =>
+    board.apply(
+      [
+        {
+          type: "set_selection",
+          properties: board.selection,
+          newProperties: { selectArea: null, selectedElements: [tiltedNode] },
+        },
+      ],
+      false
+    )
+  );
+  const points = [...container.querySelectorAll('[data-layer="connect-point-overlay"] circle')];
+  const rightPoint = points.find(point => Number(point.getAttribute("cx")) > 100);
+  if (!rightPoint) throw new Error("倾斜元素的外扩连接点未显示");
+  // 外扩右连接点距中心 70，旋转到画布后应与元素法线方向一致。
+  expect(Number(rightPoint.getAttribute("cx"))).toBeCloseTo(50 + 70 * Math.cos(Math.PI / 6));
+  expect(Number(rightPoint.getAttribute("cy"))).toBeCloseTo(75);
 });

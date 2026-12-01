@@ -161,6 +161,17 @@ export class DraggingState implements InteractionState {
           me => capService.shouldElementSnap(me) && capService.shouldParticipateInRefLines(me)
         )
         .filter(hasSnapBounds)
+        .map(element => {
+          const bounds = board.getRotation(element) ? board.getBounds(element) : null;
+          return bounds
+            ? {
+                x: bounds.minX,
+                y: bounds.minY,
+                width: bounds.maxX - bounds.minX,
+                height: bounds.maxY - bounds.minY,
+              }
+            : element;
+        })
     );
     if (!snapBounds) {
       board.snap.end();

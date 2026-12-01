@@ -54,7 +54,7 @@ export class ElementInteraction extends CommonPlugin {
   ) => {
     const origin = this.originResizeElement;
     const degrees = origin ? this.tiltOf(origin) : 0;
-    if (!origin || !degrees)
+    if (!origin || (!degrees && !isPreserveRatio))
       return this.onResize(
         board,
         element,
@@ -65,22 +65,35 @@ export class ElementInteraction extends CommonPlugin {
         isAdsorb
       );
     const center = boxCenter(origin);
-    const box = getResizedBBox(
-      origin,
-      position,
-      rotatePoint(startPoint, center, -degrees),
-      rotatePoint(endPoint, center, -degrees),
-      isPreserveRatio
-    );
-    const anchor = PointUtil.getResizePointFromRect(origin)[OPPOSITE[position]];
+    const start = rotatePoint(startPoint, center, -degrees);
+    const end = rotatePoint(endPoint, center, -degrees);
+    const box = getResizedBBox(origin, position, start, end, isPreserveRatio);
+    const points = PointUtil.getResizePointFromRect(origin);
+    const anchor = points[OPPOSITE[position]];
+    const handle = points[position];
+    // 等比缩放和越过对侧时，新框对应的锚点不一定仍在旧的局部坐标上。
+    const nextAnchor = {
+      x:
+        handle.x === anchor.x
+          ? box.x + box.width / 2
+          : handle.x + end.x - start.x < anchor.x
+            ? box.x + box.width
+            : box.x,
+      y:
+        handle.y === anchor.y
+          ? box.y + box.height / 2
+          : handle.y + end.y - start.y < anchor.y
+            ? box.y + box.height
+            : box.y,
+    };
     // 吸附参考线按轴对齐计算，倾斜时不适用
     return this.applyResizedBBox(
       board,
       element,
-      keepAnchor(origin, box, anchor, degrees),
+      keepAnchor(origin, box, anchor, nextAnchor, degrees),
       position,
       isPreserveRatio,
-      false
+      !degrees && isAdsorb
     );
   };
 }

@@ -276,7 +276,27 @@ export class ArrowPlugin implements IBoardPlugin {
     };
   }
 
-  getBounds(_board: Board, element: ArrowElement) {
+  private getPathPoints(board: Board, element: ArrowElement): Point[] {
+    const { points, source, target } = element;
+    if (element.lineType !== EArrowLineType.ORTHOGONAL || points.length !== 2) return points;
+    const { sourceRotation, targetRotation } = ArrowUtil.getBoundRotations(
+      board,
+      id => BoardUtil.getElementById(board, id),
+      element
+    );
+    return ArrowUtil.getOrthogonalPoints(
+      points[0],
+      points[1],
+      source.connectId,
+      target.connectId,
+      source.customOffset,
+      target.customOffset,
+      sourceRotation,
+      targetRotation
+    );
+  }
+
+  getBounds(board: Board, element: ArrowElement) {
     const { points, midPoint } = element;
     if (!points || points.length === 0) {
       return {
@@ -292,8 +312,7 @@ export class ArrowPlugin implements IBoardPlugin {
     let maxX = -Infinity;
     let maxY = -Infinity;
 
-    // 参与包围盒计算的点：默认为端点
-    const considerPoints: Point[] = [...points];
+    const considerPoints = [...this.getPathPoints(board, element)];
 
     // 二次贝塞尔曲线的弓背会偏离两端点连线，包围盒必须包含贝塞尔控制点
     // （曲线必落在 start、controlPoint、end 三点构成的凸包内），否则弯曲后弓背
@@ -324,8 +343,7 @@ export class ArrowPlugin implements IBoardPlugin {
     const { points, midPoint } = element;
     const { x, y, width, height } = selectAreaToRect(selectArea);
 
-    // 参与框选判定的点序列：默认为端点
-    const considerPoints: Point[] = [...points];
+    const considerPoints = [...this.getPathPoints(board, element)];
 
     // 弯曲曲线需把 midPoint 纳入，否则框选罩住弓背但未罩住端点时会漏选
     if (

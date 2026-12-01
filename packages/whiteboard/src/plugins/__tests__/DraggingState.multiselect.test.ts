@@ -15,6 +15,7 @@ import type {
 } from "../../types";
 import { ContainmentBehavior, MovementBehavior } from "../../types/capabilities";
 import { ColumnUtil, PathUtil } from "../../utils";
+import { defineWhiteboardExtension } from "../../extensions/api";
 
 const viewPort: ViewPort = {
   minX: 0,
@@ -241,5 +242,41 @@ describe("全选拖拽与 Column 容器判定", () => {
 
     const latestColumn = board.children.find(el => el.id === "col") as ColumnElement;
     expect(latestColumn.children.map(c => c.id)).toContain("outside");
+  });
+
+  it("倾斜元素移动时，吸附参考线与实际外接边对齐", () => {
+    const source = {
+      id: "tilted",
+      type: "acme.tilted",
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      rotation: 30,
+    };
+    setup([source, createRichText("target", 200, 300)]);
+    board.installExtensions([
+      defineWhiteboardExtension({
+        id: "acme.tilted",
+        elements: [{ type: source.type, interaction: { tilt: { max: 30 } }, render: () => null }],
+        create: () => ({}),
+      }),
+    ]);
+    board.apply(
+      {
+        type: "set_selection",
+        properties: board.selection,
+        newProperties: { selectedElements: [source] },
+      },
+      false
+    );
+    board.onPointerDown(pointerEvent(50, 50));
+    // 外接框比原始几何宽，右边靠近目标左边时应吸附到 x=200。
+    board.onPointerMove(pointerEvent(130, 50));
+    expect(board.snap.getGuides().some(guide => guide.axis === "x" && guide.x1 === 200)).toBe(true);
+    board.onPointerUp(pointerEvent(130, 50));
+    const moved = board.children.find(element => element.id === source.id);
+    if (!moved) throw new Error("移动后的倾斜元素不存在");
+    expect(board.getBounds(moved)?.maxX).toBeCloseTo(200);
   });
 });

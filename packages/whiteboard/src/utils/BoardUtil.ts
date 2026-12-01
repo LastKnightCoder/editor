@@ -6,6 +6,8 @@ import SpatialHitIndex, { getHitTestChildren } from "./SpatialHitIndex";
 import { TreePath as SlatePath } from "./TreePath";
 
 export class BoardUtil {
+  private static elementIndexCache = new WeakMap<BoardElement[], Map<string, BoardElement>>();
+
   private static hitIndexCache = new WeakMap<
     Board,
     {
@@ -805,20 +807,18 @@ export class BoardUtil {
   }
 
   static getElementById(board: Board, id: string): BoardElement | null {
-    const root = board.children.find(node => node.id === id);
-    if (root) return root;
-    let element: BoardElement | null = null;
-    this.dfs(
-      board,
-      node => {
-        if (node.id === id) {
-          element = node;
-          return true;
-        }
-      },
-      true
-    );
-    return element;
+    let index = this.elementIndexCache.get(board.children);
+    if (!index) {
+      index = new Map();
+      const queue = [...board.children];
+      for (let at = 0; at < queue.length; at++) {
+        const node = queue[at];
+        if (!index.has(node.id)) index.set(node.id, node);
+        if (node.children) queue.push(...node.children);
+      }
+      this.elementIndexCache.set(board.children, index);
+    }
+    return index.get(id) ?? null;
   }
 }
 

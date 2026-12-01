@@ -16,6 +16,7 @@ import { useActiveTool, useBoard, useBoardState, usePresentationState } from "..
 import type { BoardElement, Point } from "../../types";
 import ArrowConnectPoint from "../ArrowConnectPoint";
 import { ArrowConnectPointOverlayContext, StaticSelectionContext } from "../../context";
+import { rotatePoint } from "../../utils/tilt";
 
 type ArrowConnectPointData = {
   connectId: string;
@@ -213,24 +214,37 @@ const ArrowConnectPointGroup = memo((props: ArrowConnectPointGroupProps) => {
   const showConnectPoints =
     !isPresentationMode &&
     (isSelected || (supportsHover && !isDisabledByDrop && (isOwner || isDraggingFromConnectPoint)));
-  const connectPointNodes = showConnectPoints
-    ? points.map(point => (
-        <ArrowConnectPoint
-          key={`${element.id}-${point.connectId}`}
-          element={element}
-          connectId={point.connectId}
-          x={point.point.x}
-          y={point.point.y}
-          r={ARROW_CONNECT_POINT_RADIUS}
-          fill={ARROW_CONNECT_POINT_FILL}
-          onConnectStart={handleConnectStart}
-          onReleaseInSpace={onReleaseInSpace}
-          onPointerEnter={handlePointPointerEnter}
-          onPointerLeave={handlePointPointerLeave}
-        />
-      ))
-    : null;
   const overlayContainer = overlayRef?.current ?? null;
+  const rotation = overlayContainer ? board.getRotation(element) : 0;
+  const connectPointNodes = showConnectPoints
+    ? points.map(item => {
+        const point = rotation
+          ? rotatePoint(
+              item.point,
+              {
+                x: element.x + element.width / 2,
+                y: element.y + element.height / 2,
+              },
+              rotation
+            )
+          : item.point;
+        return (
+          <ArrowConnectPoint
+            key={`${element.id}-${item.connectId}`}
+            element={element}
+            connectId={item.connectId}
+            x={point.x}
+            y={point.y}
+            r={ARROW_CONNECT_POINT_RADIUS}
+            fill={ARROW_CONNECT_POINT_FILL}
+            onConnectStart={handleConnectStart}
+            onReleaseInSpace={onReleaseInSpace}
+            onPointerEnter={handlePointPointerEnter}
+            onPointerLeave={handlePointPointerLeave}
+          />
+        );
+      })
+    : null;
 
   return (
     <>

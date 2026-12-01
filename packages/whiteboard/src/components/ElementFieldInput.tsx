@@ -5,6 +5,7 @@ import {
   type TextFieldInputFailure,
 } from "@tau/editor/text-field-input";
 import { useBoard } from "../hooks/useBoard";
+import { useReadonly } from "../hooks/useReadonly";
 import { useNodeI18n } from "../nodes-i18n";
 import { useWhiteboardAPI } from "../extensions/authorApi";
 import type { ElementTextFieldProps } from "../extensions/elementTextFieldService";
@@ -27,15 +28,19 @@ export function ElementFieldInput({
   const input = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const [value, setValue] = useState("");
   const [failure, setFailure] = useState<TextFieldInputFailure>();
-  const readonly = api.readonly || !!failure;
+  const failed = useRef(false);
+  const readonly = useReadonly() || api.readonly || !!failure;
 
   useLayoutEffect(() => {
     const element = input.current;
     if (!element) return;
+    failed.current = false;
+    setFailure(undefined);
     const handle = api.getTextBinding(elementId, field);
-    const binding = bindTextFieldTextarea(element, handle, setValue, (_message, reason) =>
-      setFailure(reason)
-    );
+    const binding = bindTextFieldTextarea(element, handle, setValue, (_message, reason) => {
+      failed.current = true;
+      setFailure(reason);
+    });
     return () => {
       binding.dispose();
       handle.dispose();
@@ -85,7 +90,10 @@ export function ElementFieldInput({
     onPointerDown: stop,
     onMouseDown: stop,
     onDoubleClick: stop,
-    onBlur: () => onDone?.(),
+    onBlur: () => {
+      // 原生 blur 会先提交组合输入；同步拒写时不能通知插件卸载尚未保存的草稿。
+      if (!failed.current) onDone?.();
+    },
     onKeyDown: (event: KeyboardEvent) => {
       if (event.nativeEvent.isComposing) return;
       if (event.key === "Escape" || (event.key === "Enter" && !multiline)) {

@@ -32,7 +32,7 @@ describe("小角度倾斜几何", () => {
       { x: 100, y: 40 },
       { x: 160, y: 90 }
     );
-    const moved = keepAnchor(box, next, { x: 0, y: 0 }, degrees);
+    const moved = keepAnchor(box, next, { x: 0, y: 0 }, { x: next.x, y: next.y }, degrees);
     const fixedAfter = rotatePoint(
       { x: moved.x, y: moved.y },
       { x: moved.x + moved.width / 2, y: moved.y + moved.height / 2 },

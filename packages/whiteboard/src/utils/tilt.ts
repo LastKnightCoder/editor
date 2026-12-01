@@ -55,13 +55,16 @@ export function hitTilted(box: BBox, degrees: number, point: Point): boolean {
   );
 }
 
-/**
- * 缩放后的框平移补偿：resize 在元素自身方向上算出新框时，固定点 anchor 的局部坐标不变，
- * 但新框中心变了，绕新中心倾斜会让 anchor 在画布上漂移；平移新框抵消这段漂移。
- */
-export function keepAnchor(origin: BBox, next: BBox, anchor: Point, degrees: number): BBox {
+/** 平移新框，让缩放前后的对应锚点在画布上重合。 */
+export function keepAnchor(
+  origin: BBox,
+  next: BBox,
+  anchor: Point,
+  nextAnchor: Point,
+  degrees: number
+): BBox {
   const before = rotatePoint(anchor, boxCenter(origin), degrees);
-  const after = rotatePoint(anchor, boxCenter(next), degrees);
+  const after = rotatePoint(nextAnchor, boxCenter(next), degrees);
   return { ...next, x: next.x + before.x - after.x, y: next.y + before.y - after.y };
 }
 
