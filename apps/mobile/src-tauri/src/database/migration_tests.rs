@@ -1,6 +1,64 @@
 use super::*;
 
 #[test]
+fn calendar_location_upgrade_preserves_old_events_and_rolls_back_before_retry() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE calendar_event(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,create_time INTEGER NOT NULL,update_time INTEGER NOT NULL,
+      calendar_id INTEGER NOT NULL,title TEXT NOT NULL,detail_content_id INTEGER DEFAULT 0,
+      start_date INTEGER NOT NULL,end_date INTEGER,start_time INTEGER,end_time INTEGER,color TEXT,
+      all_day INTEGER DEFAULT 0,todo_item_id INTEGER,start_utc_ms INTEGER,end_utc_ms INTEGER,
+      start_time_zone TEXT,end_time_zone TEXT);
+      INSERT INTO calendar_event(id,create_time,update_time,calendar_id,title,start_date,start_time,end_time)
+        VALUES(41,1,2,1,'旧日程',0,540,600);
+      CREATE TABLE schema_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL);
+      INSERT INTO schema_meta VALUES('main_schema_version','23',1),('main_schema_hash','old',1);
+      CREATE TEMP TRIGGER fail_location_upgrade BEFORE UPDATE ON schema_meta
+        WHEN NEW.key='main_schema_version' BEGIN SELECT RAISE(ABORT,'upgrade interrupted'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("upgrade interrupted"));
+    assert!(conn.prepare("SELECT location FROM calendar_event").is_err());
+    assert_eq!(
+        get_meta(&conn, "main_schema_version").unwrap().as_deref(),
+        Some("23")
+    );
+    conn.execute_batch("DROP TRIGGER fail_location_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let row: (String, i64, i64, Option<String>) = conn
+        .query_row(
+            "SELECT title,start_time,end_time,location FROM calendar_event WHERE id=41",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("旧日程".into(), 540, 600, None));
+    for update in [
+        "UPDATE calendar_event SET location='市图书馆' WHERE id=41",
+        "UPDATE calendar_event SET location='线上',start_utc_ms=32400000,end_utc_ms=36000000,start_time_zone='UTC',end_time_zone='UTC' WHERE id=41",
+    ] {
+        conn.execute_batch("DELETE FROM data_change_log").unwrap();
+        conn.execute_batch(update).unwrap();
+        let mut stmt = conn.prepare("SELECT domain,operation,action FROM data_change_log").unwrap();
+        let logs = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))
+            .unwrap().collect::<Result<Vec<_>,_>>().unwrap();
+        assert_eq!(logs, vec![("event".into(),"upsert".into(),"updated".into())]);
+    }
+    conn.execute_batch("UPDATE calendar_event SET title='旧端改名' WHERE id=41")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let row: (String, String) = conn
+        .query_row(
+            "SELECT title,location FROM calendar_event WHERE id=41",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("旧端改名".into(), "线上".into()));
+}
+
+#[test]
 fn linked_tags_upgrade_and_native_writes_preserve_shared_metadata() {
     let rules = include_str!("../../../../../packages/db-schema/schema/main/92_linked_tags.sql");
     let previous = MAIN_SCHEMA_SQL.replace(rules.trim(), "");

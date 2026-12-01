@@ -257,6 +257,7 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
                 ("end_utc_ms", "INTEGER"),
                 ("start_time_zone", "TEXT"),
                 ("end_time_zone", "TEXT"),
+                ("location", "TEXT"),
             ] {
                 if !columns.iter().any(|col| col == name) {
                     tx.execute_batch(&format!(
@@ -346,6 +347,7 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
             "dc_todo_item_meta_update",
             "dc_calendar_event_insert",
             "dc_calendar_event_update",
+            "dc_calendar_event_zone_update",
             "dc_todo_group_insert",
             "dc_todo_group_update",
             "dc_calendar_insert",

@@ -12,7 +12,7 @@ import log from "electron-log";
 import { getMarkdownText, mapContentSnapshots } from "../../services/content-conversion";
 import { getNextTaskEntityId } from "./module-entity-id";
 import type { SqliteRow } from "../../types/table";
-import { localEventInstant } from "@tau/shared/calendar-utils";
+import { localEventInstant, normalizeEventLocation } from "@tau/shared/calendar-utils";
 
 import {
   localEventPoint,
@@ -56,6 +56,7 @@ export default class CalendarEventTable {
       "calendar-event:get-by-id": this.getEventById.bind(this),
       "calendar-event:get-by-calendar-id": this.getEventsByCalendarId.bind(this),
       "calendar-event:count-by-calendar-ids": this.countCalendarEvents.bind(this),
+      "calendar-event:recent-locations": this.getRecentLocations.bind(this),
       "calendar-event:get-by-date-range": asynchronousDatabaseCommand(
         this.getEventsByDateRange.bind(this)
       ),
@@ -85,6 +86,7 @@ export default class CalendarEventTable {
       color: (row.color as ProjectColorName) || null,
       allDay: Boolean(row.all_day),
       todoItemId: (row.todo_item_id as number | null) ?? null,
+      location: (row.location as string | null) || null,
     };
 
     if (typeof row.start_utc_ms === "number") {
@@ -128,8 +130,8 @@ export default class CalendarEventTable {
       : [null, null, null, null];
     const stmt = db.prepare(`
       INSERT INTO calendar_event
-      (id, create_time, update_time, calendar_id, title, detail_content_id, start_date, end_date, start_time, end_time, color, all_day, todo_item_id, start_utc_ms, end_utc_ms, start_time_zone, end_time_zone)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (id, create_time, update_time, calendar_id, title, detail_content_id, start_date, end_date, start_time, end_time, color, all_day, todo_item_id, start_utc_ms, end_utc_ms, start_time_zone, end_time_zone, location)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const res = stmt.run(
@@ -146,7 +148,8 @@ export default class CalendarEventTable {
       data.color || null,
       Number(data.allDay || false),
       data.todoItemId ?? null,
-      ...zoned
+      ...zoned,
+      normalizeEventLocation(data.location)
     );
 
     Operation.insertOperation(db, "calendar_event", "insert", res.lastInsertRowid, now);
@@ -284,7 +287,7 @@ export default class CalendarEventTable {
         start_time = ?,
         end_time = ?,
         color = ?,
-        all_day = ?, start_utc_ms=?, end_utc_ms=?, start_time_zone=?, end_time_zone=?
+        all_day = ?, start_utc_ms=?, end_utc_ms=?, start_time_zone=?, end_time_zone=?, location=?
       WHERE id = ?
     `);
 
@@ -300,6 +303,9 @@ export default class CalendarEventTable {
       data.color || null,
       Number(data.allDay || false),
       ...zoned,
+      data.location === undefined
+        ? ((previous.location as string | null) ?? null)
+        : normalizeEventLocation(data.location),
       data.id
     );
 
@@ -353,6 +359,24 @@ export default class CalendarEventTable {
       .all(...ids) as { id: number; count: number }[];
     for (const row of rows) counts[row.id] = row.count;
     return counts;
+  }
+
+  /** 最近用过的地点：取最近更新的 500 条带地点日程，按使用次数、再按最近使用排序。 */
+  static getRecentLocations(
+    db: Database.Database,
+    limit = 8
+  ): { location: string; count: number }[] {
+    return db
+      .prepare(
+        `SELECT location, COUNT(*) AS count FROM (
+           SELECT location, update_time FROM calendar_event
+           WHERE location IS NOT NULL ORDER BY update_time DESC LIMIT 500
+         ) GROUP BY location ORDER BY count DESC, MAX(update_time) DESC LIMIT ?`
+      )
+      .all(Math.min(Math.max(1, Math.trunc(limit) || 8), 50)) as {
+      location: string;
+      count: number;
+    }[];
   }
 
   static async getEventsByDateRange(

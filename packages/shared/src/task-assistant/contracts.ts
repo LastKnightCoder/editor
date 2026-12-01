@@ -136,6 +136,8 @@ export interface AssistantCalendarEvent {
   revision: string;
   title: string;
   calendarId: number;
+  /** 地点文字（也可能是会议链接） */
+  location?: string;
   reminderOffsets?: number[];
   notes?: { contentId: number; createdAt: number };
   start: string;

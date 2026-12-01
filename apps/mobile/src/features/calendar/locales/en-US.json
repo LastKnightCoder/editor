@@ -136,5 +136,10 @@
   "duration.minutes_one": "{{amount}} minute",
   "duration.minutes_other": "{{amount}} minutes",
   "action.revertTime": "Revert time",
-  "feedback.timeReverted": "Time restored. You can still save title or note changes."
+  "feedback.timeReverted": "Time restored. You can still save title or note changes.",
+  "event.location": "Location",
+  "event.locationPlaceholder": "Add a place or meeting link",
+  "event.navigate": "Directions",
+  "event.openLink": "Open",
+  "event.openLocationFailed": "Couldn't open"
 }

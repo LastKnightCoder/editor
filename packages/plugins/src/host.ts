@@ -28,6 +28,7 @@ import {
   type CalendarDirectoryInput,
   type CalendarDirectoryPatch,
 } from "@tau/shared/task-assistant";
+import { MAX_EVENT_LOCATION_LENGTH } from "@tau/shared/calendar-utils";
 import {
   readTodoParentId,
   readTodoCompletionTime,
@@ -366,6 +367,7 @@ export type ContentAccessOwner = ContentOwnerEntity | "calendar-event" | "todo";
 
 /** 宿主负责工作区绑定；参数已校验并复制，返回值由 PluginHost 再复制后交给插件。 */
 export interface ScheduleDataAdapter {
+  readonly supportsLocations?: boolean;
   readonly supportsTimeZones?: boolean;
   get(
     context: PluginContext,
@@ -1087,6 +1089,7 @@ function readId(id: unknown): string {
 
 /** 字段规则：数字为非空字符串的最大长度，对象形式可允许空串；meta 为插件自有内容的 meta */
 type FieldRule =
+  | "event-location"
   | "parent-id"
   | "todo-priority"
   | "todo-tags"
@@ -1117,6 +1120,13 @@ function readFields<T>(
     }
     if (rule === "boolean") {
       if (typeof item !== "boolean") throw new Error(`${key} 无效`);
+      result[key] = item;
+    } else if (rule === "event-location") {
+      if (
+        item !== null &&
+        (typeof item !== "string" || Array.from(item).length > MAX_EVENT_LOCATION_LENGTH)
+      )
+        throw new Error("日程地点无效");
       result[key] = item;
     } else if (rule === "parent-id") result[key] = item === null ? null : readTodoParentId(item);
     else if (rule === "todo-priority") {
@@ -3773,6 +3783,7 @@ export class PluginHost {
     const { context, guard, dataAdapter, deliver } = deps;
     const crud = this.makeResourceCrud<CalendarWrite, PluginCalendarEvent>(deps, {
       createFields: {
+        location: "event-location",
         title: MAX_TITLE,
         start: 64,
         end: 64,
@@ -3785,6 +3796,7 @@ export class PluginHost {
       },
       createRequired: ["title", "start", "end", "allDay"],
       updateFields: {
+        location: "event-location",
         title: MAX_TITLE,
         start: 64,
         end: 64,
@@ -3800,6 +3812,8 @@ export class PluginHost {
         const fields =
           write.action === "create" ? write.input : write.action === "update" ? write.patch : {};
         const adapter = dataAdapter();
+        if ("location" in fields && !adapter.schedule?.supportsLocations)
+          throw new Error("请升级 Tau 后再写入日程地点");
         if (
           ("startTimeZone" in fields || "endTimeZone" in fields) &&
           !adapter.schedule?.supportsTimeZones
@@ -3816,6 +3830,7 @@ export class PluginHost {
       },
     });
     return Object.freeze({
+      supportsLocations: this.options.data?.schedule?.supportsLocations === true,
       supportsTimeZones: this.options.data?.schedule?.supportsTimeZones === true,
       ensureNotes: async (id: string, options: PluginWriteOptions) => {
         const expectedRevision = readRevision(options);

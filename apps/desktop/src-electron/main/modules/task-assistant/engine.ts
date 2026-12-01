@@ -39,6 +39,7 @@ import {
   releasePins,
   restoreSnapshot,
   snapshotEffects,
+  normalizeSnapshotRow,
   type Snapshot,
 } from "./snapshots";
 import {
@@ -61,6 +62,7 @@ import { independentStates } from "./recurrence";
 import { assertTaskOccurrence as assertOccurrence } from "./holidays";
 
 export interface TaskInput {
+  location?: string | null;
   requestId: string;
   requestHash?: string;
   taskRef?: TaskRef;
@@ -629,8 +631,10 @@ export class TaskAssistantEngine {
     ) {
       const actual = captureTodos(this.db, descendantIds(this.db, after.taskRef.todoId));
       for (const [table, rows] of Object.entries(actual)) {
-        const expected = new Set((after.rows[table] ?? []).map(row => canonical(row)));
-        if (rows.some(row => !expected.has(canonical(row))))
+        const expected = new Set(
+          (after.rows[table] ?? []).map(row => canonical(normalizeSnapshotRow(table, row)))
+        );
+        if (rows.some(row => !expected.has(canonical(normalizeSnapshotRow(table, row)))))
           fail("UNDO_CONFLICT", "待办的关联关系已有后续修改");
       }
     }

@@ -81,6 +81,7 @@ export function eventView(event: CalendarEvent) {
     end: event.allDay ? end : `${end}T${minutesText(event.endTime ?? event.startTime)}`,
     calendarId: String(event.calendarId),
     calendar: event.calendarTitle,
+    ...(event.location ? { location: event.location } : {}),
     system: event.isInSystemEvent,
   };
 }
@@ -399,12 +400,14 @@ export const createCalendarEventTool: HostTool = {
       end: time,
       allDay: { type: "boolean" },
       calendarId: { type: "string", description: "缺省为第一个非系统日历" },
+      location: { type: "string", maxLength: 500, description: "地点或会议链接" },
     },
     ["title", "start", "end", "allDay"]
   ),
   execute: async input => {
     const title = text(input, "title")?.trim();
     if (!title) return failure("INVALID_TITLE", "标题不能为空");
+    const location = text(input, "location")?.trim();
     const schedule = eventSchedule(
       text(input, "start") ?? "",
       text(input, "end") ?? "",
@@ -427,6 +430,7 @@ export const createCalendarEventTool: HostTool = {
       calendarId: calendarId!,
       title,
       ...schedule,
+      ...(location ? { location } : {}),
     });
     void invalidateCalendarQueries();
     return ok({ success: true, operation: "create_calendar_event", event: eventView(created) });
@@ -436,7 +440,8 @@ export const createCalendarEventTool: HostTool = {
 const updateCalendarEventTool: HostTool = {
   name: "update_calendar_event",
   risk: "write",
-  description: "修改用户日程的标题或起止；不能修改系统日程。改起止时 start、end、allDay 一起给。",
+  description:
+    "修改用户日程的标题、起止或地点；不能修改系统日程。改起止时 start、end、allDay 一起给；location 传空字符串清除地点。",
   inputSchema: objectSchema(
     {
       eventId: { type: "string" },
@@ -446,6 +451,7 @@ const updateCalendarEventTool: HostTool = {
         start: time,
         end: time,
         allDay: { type: "boolean" },
+        location: { type: "string", maxLength: 500 },
       }),
     },
     ["eventId", "patch"]
@@ -480,6 +486,7 @@ const updateCalendarEventTool: HostTool = {
       detailContentId: event.detailContentId,
       color: event.color,
       ...schedule,
+      ...(typeof patch.location === "string" ? { location: patch.location.trim() || null } : {}),
     });
     void invalidateCalendarQueries();
     return ok(

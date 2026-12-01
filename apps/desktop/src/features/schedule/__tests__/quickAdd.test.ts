@@ -12,6 +12,27 @@ const parse = (input: string, baseDate = day(9, 24)) =>
   parseQuickAdd(input, { baseDate, now: NOW, calendars });
 
 describe("parseQuickAdd", () => {
+  it("地点里的日期和链接片段不参与时间与日历解析，邮箱保持原样", () => {
+    expect(parse("明天 15:00 评审 @https://meet.example.com/10:00#工作 #学习")).toMatchObject({
+      title: "评审",
+      date: day(9, 25),
+      startTime: 900,
+      calendarId: 2,
+      location: "https://meet.example.com/10:00#工作",
+    });
+    expect(parse("评审 @明天3点会议室")).toMatchObject({
+      title: "评审",
+      date: day(9, 24),
+      startTime: null,
+      location: "明天3点会议室",
+    });
+    expect(parse("联系 user@example.com ＠会议室 #工作")).toMatchObject({
+      title: "联系 user@example.com",
+      location: "会议室",
+      calendarId: 1,
+    });
+  });
+
   it("相对日期 + 时间范围 + 日历", () => {
     const r = parse("明天 15:00-16:30 评审日历方案 #工作");
     expect(r).toMatchObject({

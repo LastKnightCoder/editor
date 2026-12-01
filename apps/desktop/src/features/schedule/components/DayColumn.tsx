@@ -39,6 +39,7 @@ import { DROP_MINUTES, isTodoDrag, readTodoDrag, useScheduleTodo } from "../todo
 import { extractCalendarTag } from "../quickAdd";
 import { AllDayBar } from "./EventChips";
 import { EventTitle, useEventDecor } from "./EventTitle";
+import { EventLocation } from "./EventLocation";
 import { useNowMinutes } from "./TimeGridParts";
 
 const hours = (minutes: number) =>
@@ -433,6 +434,7 @@ function EventCard({
         {formatTime(item.start)} – {formatTime(item.end)} ·{" "}
         {calendars.find(c => c.id === item.event.calendarId)?.title}
       </span>
+      <EventLocation event={item.event} className="text-ink-3 text-tau-meta" />
       {focus && focus.length > 0 && (
         // 专注细轨：整条 = 日程起止，实段 = 收进来的番茄
         <div style={focusTone} className={cn("mt-1 flex items-center gap-2", TONE)}>

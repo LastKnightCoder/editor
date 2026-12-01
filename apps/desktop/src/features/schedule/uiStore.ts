@@ -16,6 +16,9 @@ const clampTodoPanelWidth = (width: number) =>
 /** 新建弹窗建的是普通日程还是待办（记住上次的选择） */
 export type NewEntryKind = "event" | "todo";
 
+/** 「地图」按钮打开地点用的地图；null = 按平台默认 */
+export type MapProvider = "apple" | "amap" | "baidu";
+
 interface SchedulePreferences {
   currentView: CalendarViewType;
   showSystemSection: boolean;
@@ -30,6 +33,7 @@ interface SchedulePreferences {
   lastTodoGroupId: number | null;
   /** 顶部快速添加上次落到的日历 */
   lastQuickAddCalendarId: number | null;
+  mapProvider: MapProvider | null;
 }
 
 const defaults: SchedulePreferences = {
@@ -43,6 +47,7 @@ const defaults: SchedulePreferences = {
   newEntryKind: "event",
   lastTodoGroupId: null,
   lastQuickAddCalendarId: null,
+  mapProvider: null,
 };
 
 export function sanitizeSchedulePreferences(value: unknown): SchedulePreferences {
@@ -82,6 +87,12 @@ export function sanitizeSchedulePreferences(value: unknown): SchedulePreferences
       Number.isInteger(source.lastQuickAddCalendarId)
         ? source.lastQuickAddCalendarId
         : null,
+    mapProvider:
+      source.mapProvider === "apple" ||
+      source.mapProvider === "amap" ||
+      source.mapProvider === "baidu"
+        ? source.mapProvider
+        : null,
   };
 }
 
@@ -106,6 +117,7 @@ interface ScheduleState extends SchedulePreferences {
   setNewEntryKind(kind: NewEntryKind): void;
   setLastTodoGroupId(id: number): void;
   setLastQuickAddCalendarId(id: number): void;
+  setMapProvider(provider: MapProvider): void;
   toggleMergeMode(): void;
   toggleCalendarForMerge(id: number): void;
   resetSession(): void;
@@ -144,6 +156,7 @@ export const useScheduleStore = create<ScheduleState>()(
         setNewEntryKind: newEntryKind => set({ newEntryKind }),
         setLastTodoGroupId: lastTodoGroupId => set({ lastTodoGroupId }),
         setLastQuickAddCalendarId: lastQuickAddCalendarId => set({ lastQuickAddCalendarId }),
+        setMapProvider: mapProvider => set({ mapProvider }),
         toggleMergeMode: () =>
           set(state => ({
             mergeModeEnabled: !state.mergeModeEnabled,

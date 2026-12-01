@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 // 日历域出参 DTO：字段名与桌面端 types/calendar.ts 对齐（serde camelCase）。
@@ -56,6 +56,8 @@ pub struct CalendarEventDto {
     pub calendar_title: Option<String>,
     pub calendar_color: Option<String>,
     pub is_in_system_event: bool,
+    /// 地点文字（也可能是会议链接）
+    pub location: Option<String>,
 }
 
 // ── payload ──
@@ -106,6 +108,8 @@ pub struct CreateCalendarEventPayload {
     pub end_time: Option<i64>,
     pub color: Option<String>,
     pub all_day: bool,
+    #[serde(default)]
+    pub location: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -124,6 +128,36 @@ pub struct UpdateCalendarEventPayload {
     pub end_time: Option<i64>,
     pub color: Option<String>,
     pub all_day: bool,
+    /// 缺省 = 不改；null = 清除
+    #[serde(default, deserialize_with = "present")]
+    pub location: Option<Option<String>>,
+}
+
+/// 让「字段存在且为 null」与「字段缺省」可区分
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::*;
+
+    #[test]
+    fn update_location_distinguishes_omission_null_and_text() {
+        let payload = serde_json::json!({
+            "id":1,"calendarId":1,"title":"评审","startDate":0,"allDay":true
+        });
+        let missing: UpdateCalendarEventPayload = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(missing.location, None);
+        let mut cleared = payload.clone();
+        cleared["location"] = Value::Null;
+        let cleared: UpdateCalendarEventPayload = serde_json::from_value(cleared).unwrap();
+        assert_eq!(cleared.location, Some(None));
+        let mut located = payload;
+        located["location"] = serde_json::json!("市图书馆");
+        let located: UpdateCalendarEventPayload = serde_json::from_value(located).unwrap();
+        assert_eq!(located.location, Some(Some("市图书馆".into())));
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -546,6 +546,12 @@ pub(super) fn event_dto(
     let id = row["id"].as_i64().ok_or("日程身份无效")?;
     let (start, end) = dates::event_times(row, zone)?;
     let mut result = json!({"id":format!("{id}:{}",row["create_time"]),"revision":snapshots::digest(&snapshots::capture_events(conn,&[id])?),"title":row["title"],"calendarId":row["calendar_id"].as_i64().ok_or("日历身份无效")?.to_string(),"start":start,"end":end,"allDay":row["all_day"]==1});
+    if row["location"]
+        .as_str()
+        .is_some_and(|value| !value.is_empty())
+    {
+        result["location"] = row["location"].clone();
+    }
     let linked = snapshots::rows(
         conn,
         "doc_task_calendar_link",
@@ -1321,7 +1327,7 @@ pub(super) fn write_calendar(
         )?;
         let fields = dates::schedule(input, zone, true)?;
         let id = assistant_tasks::next_id(&tx, "calendar_event")?;
-        tx.execute("INSERT INTO calendar_event(id,create_time,update_time,calendar_id,title,detail_content_id,start_date,end_date,start_time,end_time,all_day,start_utc_ms,end_utc_ms,start_time_zone,end_time_zone) VALUES(?1,?2,?2,?3,?4,0,?5,?6,?7,?8,?9,?10,?11,?12,?13)",params![id,now,calendar,input["title"].as_str().ok_or("缺少日程标题")?,fields["start_date"].as_i64(),fields["end_date"].as_i64(),fields["start_time"].as_i64(),fields["end_time"].as_i64(),fields["all_day"].as_i64(),fields["start_utc_ms"].as_i64(),fields["end_utc_ms"].as_i64(),fields["start_time_zone"].as_str(),fields["end_time_zone"].as_str()]).map_err(sql_error)?;
+        tx.execute("INSERT INTO calendar_event(id,create_time,update_time,calendar_id,title,detail_content_id,start_date,end_date,start_time,end_time,all_day,start_utc_ms,end_utc_ms,start_time_zone,end_time_zone,location) VALUES(?1,?2,?2,?3,?4,0,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",params![id,now,calendar,input["title"].as_str().ok_or("缺少日程标题")?,fields["start_date"].as_i64(),fields["end_date"].as_i64(),fields["start_time"].as_i64(),fields["end_time"].as_i64(),fields["all_day"].as_i64(),fields["start_utc_ms"].as_i64(),fields["end_utc_ms"].as_i64(),fields["start_time_zone"].as_str(),fields["end_time_zone"].as_str(),super::calendar::normalize_location(input["location"].as_str())]).map_err(sql_error)?;
         if let Some(notes) = input.get("notes") {
             let content = super::plugin_data::create_content_input(&tx, plugin, notes)?;
             tx.execute(
@@ -1439,7 +1445,7 @@ pub(super) fn write_calendar(
                     fields[name] = row[name].clone();
                 }
             }
-            tx.execute("UPDATE calendar_event SET title=?1,calendar_id=?2,start_date=?3,end_date=?4,start_time=?5,end_time=?6,all_day=?7,update_time=MAX(update_time+1,?8), start_utc_ms=?10,end_utc_ms=?11,start_time_zone=?12,end_time_zone=?13 WHERE id=?9",params![merged["title"].as_str(),calendar,fields["start_date"].as_i64(),fields["end_date"].as_i64(),fields["start_time"].as_i64(),fields["end_time"].as_i64(),fields["all_day"].as_i64(),now,id,fields["start_utc_ms"].as_i64(),fields["end_utc_ms"].as_i64(),fields["start_time_zone"].as_str(),fields["end_time_zone"].as_str()]).map_err(sql_error)?;
+            tx.execute("UPDATE calendar_event SET title=?1,calendar_id=?2,start_date=?3,end_date=?4,start_time=?5,end_time=?6,all_day=?7,update_time=MAX(update_time+1,?8), start_utc_ms=?10,end_utc_ms=?11,start_time_zone=?12,end_time_zone=?13,location=CASE WHEN ?14 THEN ?15 ELSE location END WHERE id=?9",params![merged["title"].as_str(),calendar,fields["start_date"].as_i64(),fields["end_date"].as_i64(),fields["start_time"].as_i64(),fields["end_time"].as_i64(),fields["all_day"].as_i64(),now,id,fields["start_utc_ms"].as_i64(),fields["end_utc_ms"].as_i64(),fields["start_time_zone"].as_str(),fields["end_time_zone"].as_str(),patch.get("location").is_some(),super::calendar::normalize_location(patch["location"].as_str())]).map_err(sql_error)?;
             if let Some(reminders) = patch.get("reminders") {
                 super::plugin_schedule_data::set_reminders(&tx, "event", id, reminders, true)?;
             }
@@ -2244,6 +2250,123 @@ mod relation_tests {
         super::super::migrator::ensure_main_schema(&db).unwrap();
         db.execute("INSERT INTO calendar(id,title,color,create_time,update_time) VALUES(100,'个人','#000',1,1)",[]).unwrap();
         db
+    }
+    #[test]
+    fn calendar_location_round_trips_and_partial_updates_preserve_it() {
+        let mut db = database();
+        let location = format!("{}😀", "馆".repeat(499));
+        let created = write_calendar(
+            &mut db,
+            "fixture",
+            &json!({"action":"create","input":{
+                "title":"评审","calendarId":"100","start":"2026-12-04","end":"2026-12-05",
+                "allDay":true,"location":format!(" {location} ")
+            }}),
+            ZONE,
+        )
+        .unwrap();
+        assert_eq!(created["location"], location);
+        let listed = query_calendar(
+            &mut db,
+            &json!({"view":"stored"}),
+            ZONE,
+            &HolidayDays::new(),
+        )
+        .unwrap();
+        assert!(listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event == &created));
+        let update = |revision: &Value, patch: Value| json!({"action":"update","id":created["id"],"expectedRevision":revision,"patch":patch});
+        let renamed = write_calendar(
+            &mut db,
+            "fixture",
+            &update(&created["revision"], json!({"title":"新标题"})),
+            ZONE,
+        )
+        .unwrap();
+        assert_eq!(renamed["location"], location);
+        let changed = write_calendar(
+            &mut db,
+            "fixture",
+            &update(
+                &renamed["revision"],
+                json!({"location":"https://meet.example.com/room#work"}),
+            ),
+            ZONE,
+        )
+        .unwrap();
+        assert_ne!(changed["revision"], renamed["revision"]);
+        assert!(write_calendar(
+            &mut db,
+            "fixture",
+            &update(&renamed["revision"], json!({"location":null})),
+            ZONE
+        )
+        .is_err());
+        let cleared = write_calendar(
+            &mut db,
+            "fixture",
+            &update(&changed["revision"], json!({"location":null})),
+            ZONE,
+        )
+        .unwrap();
+        assert!(cleared.get("location").is_none());
+        let (id, _) = parse_event(created["id"].as_str().unwrap()).unwrap();
+        assert!(snapshots::row(&db, "calendar_event", id).unwrap().unwrap()["location"].is_null());
+    }
+
+    #[test]
+    fn legacy_event_restore_accepts_missing_empty_location_but_protects_later_edits() {
+        for edited in [false, true] {
+            let mut db = database();
+            let created = write_calendar(&mut db,"fixture", &json!({"action":"create","input":{
+                "title":"评审","calendarId":"100","start":"2026-12-04","end":"2026-12-05","allDay":true
+            }}),ZONE).unwrap();
+            let (id, _) = parse_event(created["id"].as_str().unwrap()).unwrap();
+            let mut before = snapshots::capture_events(&db, &[id]).unwrap();
+            db.execute("UPDATE calendar_event SET title='改名' WHERE id=?1", [id])
+                .unwrap();
+            let mut after = snapshots::capture_events(&db, &[id]).unwrap();
+            // 旧插件快照没有地点列，升级补出的 NULL 仍表示原来的空地点。
+            for snapshot in [&mut before, &mut after] {
+                for row in snapshot["calendar_event"].as_array_mut().unwrap() {
+                    row.as_object_mut().unwrap().remove("location");
+                }
+            }
+            snapshots::record_mutation(
+                &db,
+                "fixture",
+                "event",
+                created["id"].as_str().unwrap(),
+                "评审",
+                &before,
+                &after,
+                "update_calendar_event",
+            )
+            .unwrap();
+            let operation: String = db.query_row("SELECT id FROM task_assistant_operation WHERE tool_name='update_calendar_event'",[],|r|r.get(0)).unwrap();
+            if edited {
+                db.execute(
+                    "UPDATE calendar_event SET location='市图书馆' WHERE id=?1",
+                    [id],
+                )
+                .unwrap();
+                assert!(snapshots::restore(&db, &operation)
+                    .unwrap_err()
+                    .contains("PLUGIN_CONFLICT"));
+                assert_eq!(
+                    snapshots::row(&db, "calendar_event", id).unwrap().unwrap()["location"],
+                    "市图书馆"
+                );
+            } else {
+                snapshots::restore(&db, &operation).unwrap();
+                let row = snapshots::row(&db, "calendar_event", id).unwrap().unwrap();
+                assert_eq!(row["title"], "评审");
+                assert!(row["location"].is_null());
+            }
+        }
     }
     #[test]
     fn zoned_event_round_trips_across_devices_and_rejects_a_stale_revision() {

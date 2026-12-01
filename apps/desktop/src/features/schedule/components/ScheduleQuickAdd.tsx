@@ -5,7 +5,7 @@
  */
 
 import { useMemo, useState, type Ref } from "react";
-import { ChevronDown, Clock, Sparkles, Sun, TriangleAlert } from "lucide-react";
+import { ChevronDown, Clock, MapPin, Sparkles, Sun, TriangleAlert } from "lucide-react";
 import { Menu, cn, toast } from "@tau/ui";
 import { useQuickAddI18n } from "@/features/shared/quick-add/i18n";
 import { describeEventQuickAdd } from "@/features/shared/quick-add/format";
@@ -76,6 +76,7 @@ export function ScheduleQuickAdd({ inputRef }: { inputRef?: Ref<HTMLInputElement
         endTime: parsed.endTime,
         color: null,
         allDay: !timed,
+        location: parsed.location,
       });
       const { setCurrentDate, setLastQuickAddCalendarId } = useScheduleStore.getState();
       setLastQuickAddCalendarId(calendar.id);
@@ -195,6 +196,12 @@ export function ScheduleQuickAdd({ inputRef }: { inputRef?: Ref<HTMLInputElement
             >
               <span className="size-[7px] rounded-full bg-[var(--cal)]" />
               {calendar.title}
+            </span>
+          )}
+          {parsed.location && (
+            <span className={cn(TOKEN, "bg-hover text-ink-1 [&_svg]:text-ink-3")}>
+              <MapPin strokeWidth={1.75} />
+              {parsed.location}
             </span>
           )}
           <span className="ml-1.5">

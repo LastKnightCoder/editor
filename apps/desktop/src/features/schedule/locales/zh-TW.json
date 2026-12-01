@@ -212,5 +212,20 @@
   "convert.unavailableLinked": "已關聯其他待辦",
   "validation.todoSingleDay": "待辦安排僅支援同一天，跨天請拆成多次安排",
   "validation.todoTime": "這個時段無法依本機時間安排，請重新選擇",
-  "error.remindersLoad": "提醒讀取失敗，請重試後儲存"
+  "error.remindersLoad": "提醒讀取失敗，請重試後儲存",
+  "field.location": "地點",
+  "location.placeholder": "新增地點或會議連結",
+  "location.recent": "最近用過",
+  "location.useTyped": "使用「{{text}}」",
+  "location.times": "{{count}} 次",
+  "location.clear": "清除地點",
+  "location.copy": "複製地點",
+  "location.copied": "已複製地點",
+  "location.openMap": "地圖",
+  "location.openLink": "開啟",
+  "location.chooseMap": "選擇地圖",
+  "map.apple": "在「地圖」中開啟",
+  "map.amap": "在高德地圖網頁開啟",
+  "map.baidu": "在百度地圖網頁開啟",
+  "location.openFailed": "開啟失敗"
 }

@@ -77,6 +77,10 @@ export const countCalendarEvents = async (
   return await invoke("calendar-event:count-by-calendar-ids", calendarIds);
 };
 
+export const getRecentEventLocations = async (): Promise<{ location: string; count: number }[]> => {
+  return await invoke("calendar-event:recent-locations");
+};
+
 export const getEventsByDateRange = async (
   startDate: number,
   endDate: number,

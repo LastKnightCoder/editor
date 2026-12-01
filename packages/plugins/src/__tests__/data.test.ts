@@ -14,6 +14,7 @@ import {
   type AppAdapter,
   type ContentAccessOwner,
   type DataAdapter,
+  type CalendarWrite,
   type EntitiesAdapter,
   type RecordsAdapter,
   type PluginTransactionOp,
@@ -1373,6 +1374,51 @@ describe("插件业务数据与权限", () => {
       "当前宿主"
     );
     await expect(ctx.data.calendar.query({ view: "stored" })).rejects.toThrow("当前宿主");
+  });
+  it("地点写入保留缺省、清除与 Unicode 边界，不支持地点的宿主明确拒绝", async () => {
+    const fixture = setup({
+      declared: ["calendar:write"],
+      granted: new Set<PluginPermission>(["calendar:write"]),
+    });
+    const input = { title: "评审", start: "2026-12-04", end: "2026-12-05", allDay: true };
+    await fixture.host.enable("weekly");
+    const options = { expectedRevision: "r1" };
+    await expect(
+      fixture.context().data.calendar.update("event", { location: null }, options)
+    ).rejects.toThrow("地点");
+    await expect(
+      fixture.context().data.calendar.create({ ...input, location: "会议室" })
+    ).rejects.toThrow("地点");
+    const supported = setup({
+      declared: ["calendar:write"],
+      granted: new Set<PluginPermission>(["calendar:write"]),
+    });
+    supported.data.schedule = {
+      supportsLocations: true,
+      get: async () => null,
+      directories: async () => ({ items: [] }),
+    };
+    const writes: CalendarWrite[] = [];
+    supported.data.writeCalendar = async (_context, write) => {
+      writes.push(write);
+      return null;
+    };
+    await supported.host.enable("weekly");
+    const calendar = supported.context().data.calendar;
+    const location = `${"馆".repeat(499)}😀`;
+    await calendar.create({ ...input, location });
+    await calendar.update("event", { location: null }, options);
+    await calendar.update("event", { location: "" }, options);
+    await calendar.update("event", { title: "改名" }, options);
+    expect(writes).toEqual([
+      { action: "create", input: { ...input, location } },
+      { action: "update", id: "event", patch: { location: null }, expectedRevision: "r1" },
+      { action: "update", id: "event", patch: { location: "" }, expectedRevision: "r1" },
+      { action: "update", id: "event", patch: { title: "改名" }, expectedRevision: "r1" },
+    ]);
+    await expect(calendar.update("event", { location: `${location}尾` }, options)).rejects.toThrow(
+      "地点"
+    );
   });
   it.each([
     ["calendar-event", "calendar:read", "calendar:write"],

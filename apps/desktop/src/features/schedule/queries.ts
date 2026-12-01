@@ -247,6 +247,20 @@ export function useEventReminders(id: number, enabled = true) {
   });
 }
 
+/** 地点输入框的「最近用过」：随日程写入一起失效。 */
+export function useRecentEventLocations(enabled: boolean) {
+  const { database, commands, connectionId } = useScheduleCommands();
+  const connected = useDatabaseConnected();
+  return useQuery({
+    queryKey: databaseQueryKey(
+      [...scheduleKeys.root(database), "locations"] as const,
+      connectionId
+    ),
+    queryFn: () => commands.getRecentEventLocations(),
+    enabled: connected && enabled,
+  });
+}
+
 export function useEventConversionBlock(id: number, enabled: boolean) {
   const { database, commands, connectionId } = useScheduleCommands();
   const connected = useDatabaseConnected();

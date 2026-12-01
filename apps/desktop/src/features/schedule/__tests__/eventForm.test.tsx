@@ -3,14 +3,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CalendarEvent } from "@/types";
+import type { Descendant } from "slate";
 
-const { fetchContent, updateContent, updateEvent, createTodoEvent, done } = vi.hoisted(() => ({
-  fetchContent: vi.fn(),
-  updateContent: vi.fn(),
-  updateEvent: vi.fn(),
-  createTodoEvent: vi.fn(),
-  done: vi.fn(),
-}));
+const { fetchContent, updateContent, updateEvent, createTodoEvent, done, recentLocations } =
+  vi.hoisted(() => ({
+    fetchContent: vi.fn(),
+    updateContent: vi.fn(),
+    updateEvent: vi.fn(),
+    createTodoEvent: vi.fn(),
+    done: vi.fn(),
+    recentLocations: [] as { location: string; count: number }[],
+  }));
 const NO_REMINDERS = { data: [] as number[] };
 vi.mock("@tau/editor", () => ({ Editor: () => null }));
 vi.mock("@/services/editorKit", () => ({ getContentKit: () => ({}) }));
@@ -26,6 +29,7 @@ vi.mock("../queries", () => ({
   }),
   useScheduleMutations: () => ({ updateEvent, createTodoEvent, setEventReminders: vi.fn() }),
   useEventReminders: () => NO_REMINDERS,
+  useRecentEventLocations: () => ({ data: recentLocations }),
   useEventContent: (id: number, enabled: boolean) =>
     useQuery({
       queryKey: ["content", id],
@@ -52,7 +56,9 @@ const event: CalendarEvent = {
   createTime: 0,
   updateTime: 0,
 };
-const description = [{ type: "paragraph", children: [{ type: "formatted", text: "备注" }] }];
+const description: Descendant[] = [
+  { type: "paragraph", children: [{ type: "formatted", text: "备注" }] },
+];
 let activeEvent = event;
 let root: Root | undefined;
 let host: HTMLDivElement;
@@ -64,6 +70,7 @@ function Probe() {
   return form.fields;
 }
 beforeEach(() => {
+  recentLocations.splice(0);
   fetchContent.mockReset();
   updateContent.mockReset();
   updateEvent.mockReset();
@@ -72,6 +79,40 @@ beforeEach(() => {
   activeEvent = event;
   useScheduleStore.setState({ newEntryKind: "event", lastTodoGroupId: null });
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+});
+
+it("地点建议在组合输入时保留按键，键盘活动项与无障碍焦点一致", async () => {
+  recentLocations.push({ location: "市图书馆", count: 2 }, { location: "会议室", count: 1 });
+  activeEvent = { ...event, detailContent: description };
+  await mount();
+  const input = host.querySelector<HTMLInputElement>('input[aria-autocomplete="list"]');
+  if (!input) throw new Error("未找到地点输入框");
+  await act(async () => input.focus());
+  const initial = input.getAttribute("aria-activedescendant");
+  for (const key of ["ArrowDown", "Enter", "Escape"]) {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => input.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(false);
+    expect(input.getAttribute("aria-activedescendant")).toBe(initial);
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+  }
+  await act(async () =>
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))
+  );
+  const activeId = input.getAttribute("aria-activedescendant");
+  if (!activeId) throw new Error("建议列表缺少活动项");
+  expect(activeId).not.toBe(initial);
+  expect(document.getElementById(activeId)?.getAttribute("aria-selected")).toBe("true");
+  await act(async () =>
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+  );
+  expect(input.value).toBe("会议室");
+  expect(input.getAttribute("aria-expanded")).toBe("false");
 });
 afterEach(() => {
   if (root) act(() => root?.unmount());

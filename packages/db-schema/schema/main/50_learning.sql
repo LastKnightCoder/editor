@@ -154,7 +154,8 @@ CREATE TABLE IF NOT EXISTS calendar_event (
         start_utc_ms INTEGER,
         end_utc_ms INTEGER,
         start_time_zone TEXT,
-        end_time_zone TEXT
+        end_time_zone TEXT,
+        location TEXT
       );
 CREATE TABLE IF NOT EXISTS weread_notebook (
         book_id TEXT PRIMARY KEY,

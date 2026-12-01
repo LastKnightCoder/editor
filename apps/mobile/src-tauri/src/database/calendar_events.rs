@@ -21,7 +21,7 @@ use crate::database::todo_calendar_sync::{
 const EVENT_JOIN_COLUMNS: &str =
     "e.id, e.calendar_id, e.title, e.detail_content_id, e.start_date, \
      e.end_date, e.start_time, e.end_time, e.color, e.all_day, \
-     c.title AS calendar_title, c.color AS calendar_color, c.group_id AS calendar_group_id,e.start_utc_ms,e.end_utc_ms";
+     c.title AS calendar_title, c.color AS calendar_color, c.group_id AS calendar_group_id,e.start_utc_ms,e.end_utc_ms,e.location";
 
 type EventRow = (
     i64,
@@ -114,6 +114,7 @@ fn parse_event_row(
         is_in_system_event: is_in_system_group(calendar_group_id, groups),
         calendar_title,
         calendar_color,
+        location: row.get(15)?,
     })
 }
 
@@ -139,6 +140,7 @@ fn parse_plain_event_row(
         calendar_title: Some(calendar_title.to_string()),
         calendar_color: Some(calendar_color.to_string()),
         is_in_system_event: true,
+        location: None,
     })
 }
 
@@ -462,6 +464,12 @@ pub fn calendar_event_create(
     get_event_by_id_with_conn(&conn, id, time_zone)
 }
 
+/// 与桌面一致：去首尾空白，空串存 NULL，最长 500 字
+pub(crate) fn normalize_location(location: Option<&str>) -> Option<String> {
+    let text = location?.trim();
+    (!text.is_empty()).then(|| text.chars().take(500).collect())
+}
+
 pub(crate) fn insert_event_in_tx(
     tx: &Transaction<'_>,
     payload: &CreateCalendarEventPayload,
@@ -496,8 +504,8 @@ pub(crate) fn insert_event_in_tx(
     tx.execute(
         "
         INSERT INTO calendar_event
-        (id, create_time, update_time, calendar_id, title, detail_content_id, start_date, end_date, start_time, end_time, color, all_day,start_utc_ms,end_utc_ms,start_time_zone,end_time_zone)
-        VALUES (?11, ?1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,?12,?13,?14,?15)
+        (id, create_time, update_time, calendar_id, title, detail_content_id, start_date, end_date, start_time, end_time, color, all_day,start_utc_ms,end_utc_ms,start_time_zone,end_time_zone,location)
+        VALUES (?11, ?1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,?12,?13,?14,?15,?16)
         ",
         params![
             now,
@@ -511,6 +519,7 @@ pub(crate) fn insert_event_in_tx(
             payload.color,
             if payload.all_day { 1 } else { 0 },
             super::super::assistant_tasks::next_id(tx,"calendar_event")?,start,end,start.map(|_|zone.0.name()),end.map(|_|zone.0.name()),
+            normalize_location(payload.location.as_deref()),
         ],
     )
     .map_err(|e| db_err("CALENDAR_EVENT_CREATE_FAILED", "insert event", e))?;
@@ -602,7 +611,8 @@ pub fn calendar_event_update(
         "
         UPDATE calendar_event
         SET calendar_id = ?1, title = ?2, detail_content_id = ?3, start_date = ?4, end_date = ?5,
-            start_time = ?6, end_time = ?7, color = ?8, all_day = ?9, update_time = ?10,start_utc_ms=?12,end_utc_ms=?13,start_time_zone=?14,end_time_zone=?15
+            start_time = ?6, end_time = ?7, color = ?8, all_day = ?9, update_time = ?10,start_utc_ms=?12,end_utc_ms=?13,start_time_zone=?14,end_time_zone=?15,
+            location = CASE WHEN ?16 THEN ?17 ELSE location END
         WHERE id = ?11
         ",
         params![
@@ -617,6 +627,8 @@ pub fn calendar_event_update(
             if payload.all_day { 1 } else { 0 },
             now,
             payload.id,start,end,start_zone,end_zone,
+            payload.location.is_some(),
+            normalize_location(payload.location.clone().flatten().as_deref()),
         ],
     )
     .map_err(|e| db_err("CALENDAR_EVENT_UPDATE_FAILED", "update event", e))?;
@@ -680,6 +692,17 @@ pub(crate) fn delete_event_in_tx(tx: &Transaction<'_>, event_id: i64) -> Result<
 mod time_zone_tests {
     use super::*;
     use chrono_tz::{America::New_York, Asia::Tokyo};
+
+    #[test]
+    fn location_limit_preserves_unicode_characters_and_normalizes_empty_input() {
+        let location = format!("{}😀", "馆".repeat(499));
+        assert_eq!(normalize_location(Some(&location)), Some(location.clone()));
+        assert_eq!(
+            normalize_location(Some(&format!("{location}尾"))),
+            Some(location)
+        );
+        assert_eq!(normalize_location(Some(" \t ")), None);
+    }
 
     #[test]
     fn native_calendar_creation_is_visible_on_the_next_day_in_tokyo() {

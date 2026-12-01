@@ -131,6 +131,60 @@ it("历史载荷升级在版本标记写入失败时整体回滚，不留下半�
 });
 
 describe("主库当前基线", () => {
+  it("地点升级在同一事务内补列并保留旧日程，失败可重试且只记录一次地点变更", () => {
+    db.exec(`
+      CREATE TABLE calendar_event (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,create_time INTEGER NOT NULL,update_time INTEGER NOT NULL,
+        calendar_id INTEGER NOT NULL,title TEXT NOT NULL,detail_content_id INTEGER DEFAULT 0,
+        start_date INTEGER NOT NULL,end_date INTEGER,start_time INTEGER,end_time INTEGER,color TEXT,
+        all_day INTEGER DEFAULT 0,todo_item_id INTEGER,start_utc_ms INTEGER,end_utc_ms INTEGER,
+        start_time_zone TEXT,end_time_zone TEXT
+      );
+      INSERT INTO calendar_event(id,create_time,update_time,calendar_id,title,start_date,start_time,end_time)
+        VALUES(41,1,2,1,'旧日程',0,540,600);
+      CREATE TABLE schema_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL);
+      INSERT INTO schema_meta VALUES('main_schema_version','23',1),('main_schema_hash','old',1);
+      CREATE TEMP TRIGGER fail_location_upgrade BEFORE UPDATE ON schema_meta
+        WHEN NEW.key='main_schema_version' BEGIN SELECT RAISE(ABORT,'upgrade interrupted'); END;
+    `);
+    const original = db.prepare("SELECT * FROM calendar_event").get() as Record<
+      string,
+      string | number | null
+    >;
+    expect(() => ensureMainSchema(db)).toThrow("upgrade interrupted");
+    expect(db.prepare("SELECT * FROM calendar_event").get()).toEqual(original);
+    expect(
+      db.prepare("SELECT value FROM schema_meta WHERE key='main_schema_version'").get()
+    ).toEqual({
+      value: "23",
+    });
+    db.exec("DROP TRIGGER fail_location_upgrade");
+    ensureMainSchema(db);
+    expect(db.prepare("SELECT * FROM calendar_event").get()).toEqual({
+      ...original,
+      location: null,
+    });
+    db.exec(
+      "DELETE FROM data_change_log;UPDATE calendar_event SET location='市图书馆' WHERE id=41"
+    );
+    expect(db.prepare("SELECT domain,operation,action FROM data_change_log").all()).toEqual([
+      { domain: "event", operation: "upsert", action: "updated" },
+    ]);
+    db.exec(`
+      DELETE FROM data_change_log;
+      UPDATE calendar_event SET location='线上',start_utc_ms=32400000,end_utc_ms=36000000,
+        start_time_zone='UTC',end_time_zone='UTC' WHERE id=41;
+    `);
+    expect(db.prepare("SELECT domain,operation,action FROM data_change_log").all()).toEqual([
+      { domain: "event", operation: "upsert", action: "updated" },
+    ]);
+    db.exec("UPDATE calendar_event SET title='旧端改名' WHERE id=41");
+    const saved = db.prepare("SELECT * FROM calendar_event").get();
+    ensureMainSchema(db);
+    expect(db.prepare("SELECT * FROM calendar_event").get()).toEqual(saved);
+    expect(saved).toMatchObject({ title: "旧端改名", location: "线上" });
+  });
+
   it("带时区的日程允许旧端打开和改名，拒绝只改旧时间字段", () => {
     ensureMainSchema(db);
     db.exec(`

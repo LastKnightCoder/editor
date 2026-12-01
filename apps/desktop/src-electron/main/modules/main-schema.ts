@@ -81,6 +81,7 @@ export function ensureMainSchema(db: Database.Database): void {
           ["end_utc_ms", "INTEGER"],
           ["start_time_zone", "TEXT"],
           ["end_time_zone", "TEXT"],
+          ["location", "TEXT"],
         ]) {
           if (!columns.some(column => column.name === name))
             db.exec(`ALTER TABLE calendar_event ADD COLUMN ${name} ${type}`);
@@ -146,6 +147,7 @@ export function ensureMainSchema(db: Database.Database): void {
         "dc_todo_item_meta_update",
         "dc_calendar_event_insert",
         "dc_calendar_event_update",
+        "dc_calendar_event_zone_update",
         "dc_todo_group_insert",
         "dc_todo_group_update",
         "dc_calendar_insert",

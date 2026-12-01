@@ -16,7 +16,7 @@
   "event.calendarRequired": "請先建立日曆",
   "event.added": "已新增至 {{date}} · {{calendar}}",
   "event.failed": "新增失敗",
-  "event.placeholder": "新增日程：試試「明天 3 點 評審 #工作」或「週五 10:00-11:30 牙醫」",
+  "event.placeholder": "新增日程：試試「明天 3 點 評審 @會議室 #工作」或「週五 10:00-11:30 牙醫」",
   "todo.noGroup": "先新增專案，再新增待辦",
   "todo.placeholder": "新增待辦：試試「17:00 交週報 !高 @評審 #專案」",
   "todo.enter": "按 Enter 新增",

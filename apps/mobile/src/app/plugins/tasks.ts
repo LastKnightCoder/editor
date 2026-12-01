@@ -326,6 +326,7 @@ export function createMobileTasks(
         context
       ),
     schedule: {
+      supportsLocations: true,
       supportsTimeZones: true,
       get: (
         context: PluginContext,

@@ -22,6 +22,7 @@ import {
   CalendarDays,
   ChevronDown,
   Folder,
+  MapPin,
   NotebookText,
   SignalHigh,
   Palette,
@@ -66,6 +67,7 @@ import { useTodoGroups } from "@/features/todos/queries";
 import { GroupDot, PriorityIcon, PRIORITY_TONE } from "@/features/todos/components/TodoBits";
 import { useTodosI18n } from "@/features/todos/i18n";
 import { ScheduleError } from "../../errors";
+import { LocationActions, LocationInput } from "../LocationInput";
 
 const FORM_PRIORITIES: readonly TodoPriority[] = ["none", "low", "medium", "high"];
 
@@ -77,6 +79,7 @@ interface FormValues {
   startTime: string;
   endTime: string;
   allDay: boolean;
+  location: string;
   color: ProjectColorName | null;
   description: Descendant[];
   reminders: number[];
@@ -94,6 +97,7 @@ function formSnapshot(value: FormValues) {
     value.allDay ? "" : value.startTime,
     value.allDay ? "" : value.endTime,
     value.allDay,
+    value.location.trim(),
     value.color,
     richTextPlainText(value.description),
     value.reminders,
@@ -144,6 +148,7 @@ export function useEventForm(
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("10:00");
   const [allDay, setAllDay] = useState(false);
+  const [location, setLocation] = useState("");
   const [color, setColor] = useState<ProjectColorName | null>(null);
   const [description, setDescription] = useState<Descendant[]>(DEFAULT_CONTENT);
   const [reminders, setReminders] = useState<number[]>([]);
@@ -169,6 +174,7 @@ export function useEventForm(
     startTime,
     endTime,
     allDay,
+    location,
     color,
     description,
     reminders,
@@ -227,6 +233,7 @@ export function useEventForm(
       startDate: dayjs(editingEvent.startDate).format("YYYY-MM-DD"),
       endDate: editingEvent.endDate ? dayjs(editingEvent.endDate).format("YYYY-MM-DD") : "",
       allDay: editingEvent.allDay,
+      location: editingEvent.location ?? "",
       color: editingEvent.color,
       startTime: editingEvent.startTime !== null ? toHHmm(editingEvent.startTime) : "09:00",
       endTime: editingEvent.endTime !== null ? toHHmm(editingEvent.endTime) : "10:00",
@@ -248,6 +255,7 @@ export function useEventForm(
     setStartDate(values.startDate);
     setEndDate(values.endDate);
     setAllDay(values.allDay);
+    setLocation(values.location);
     setColor(values.color);
     setStartTime(values.startTime);
     setEndTime(values.endTime);
@@ -380,6 +388,7 @@ export function useEventForm(
         endTime: endTimeMinutes,
         allDay,
         color,
+        location: location.trim() || null,
       };
       const saved =
         editingEvent && editingEvent.id !== 0
@@ -614,6 +623,17 @@ export function useEventForm(
           aria-label={scheduleText("time.allDay")}
         />
       </FieldRow>
+
+      {!asTodo && !isSystemCalendarEvent && (
+        <FieldRow icon={MapPin} label={scheduleText("field.location")}>
+          <div className="flex items-center gap-1">
+            <div className="min-w-0 flex-1">
+              <LocationInput value={location} onChange={setLocation} />
+            </div>
+            <LocationActions location={location} />
+          </div>
+        </FieldRow>
+      )}
 
       {asTodo && (
         <>

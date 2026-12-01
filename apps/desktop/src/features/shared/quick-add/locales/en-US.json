@@ -16,7 +16,7 @@
   "event.calendarRequired": "Create a calendar first",
   "event.added": "Added on {{date}} · {{calendar}}",
   "event.failed": "Could not add event",
-  "event.placeholder": "Add event: try \"15:00 Review #work\" or \"10:00-11:30 Dentist\"",
+  "event.placeholder": "Add event: try \"15:00 Review @Room-5 #work\" or \"10:00-11:30 Dentist\"",
   "todo.noGroup": "Create a task project before adding tasks",
   "todo.placeholder": "Add a task: try “17:00 Submit report p1 @review #project”",
   "todo.enter": "Press Enter to add",

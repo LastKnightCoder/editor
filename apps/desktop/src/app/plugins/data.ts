@@ -230,6 +230,7 @@ function toEvent(event: AssistantCalendarEvent): PluginCalendarEvent {
     writable: event.writable,
     ...(!event.writable ? { readonlyReason: "系统日历或虚拟标记不可写" } : {}),
     title: event.title,
+    ...(event.location ? { location: event.location } : {}),
     start: event.start,
     end: event.end,
     allDay: event.allDay,
@@ -405,6 +406,7 @@ export function createDesktopData(databaseName: string): DesktopDataAdapter {
         context.signal
       ),
     schedule: {
+      supportsLocations: true,
       supportsTimeZones: true,
       async get(context, entity, id) {
         const event = entity === "event" ? parseEventId(id) : null;

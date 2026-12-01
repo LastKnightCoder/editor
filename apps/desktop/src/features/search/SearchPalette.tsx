@@ -341,7 +341,9 @@ export function SearchPalette() {
       icon: CalendarPlus,
       title: title ? t("capture.event", { title }) : t("capture.eventEmpty"),
       sub: parsed
-        ? `${when} · ${calendar ? calendar.title : t("capture.calendarMissing")}`
+        ? [when, calendar ? calendar.title : t("capture.calendarMissing"), parsed.location]
+            .filter(Boolean)
+            .join(" · ")
         : t("capture.eventExample"),
       tag: { label: t("type.calendar-event"), cls: "bg-info-soft text-info" },
       hint: !title,
@@ -363,6 +365,7 @@ export function SearchPalette() {
             endTime: parsed.endTime,
             color: null,
             allDay: !timed,
+            location: parsed.location,
           })
             .then(() => {
               const d = new Date(parsed.date);

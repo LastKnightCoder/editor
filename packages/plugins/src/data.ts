@@ -419,6 +419,8 @@ export interface PluginCalendarEvent {
   id: string;
   revision: string;
   title: string;
+  /** 地点或会议链接；未设置或未提供时省略。 */
+  location?: string;
   start: string;
   end: string;
   startTimeZone?: string;
@@ -455,6 +457,8 @@ export interface PluginTodoPatch {
 }
 
 export interface PluginCalendarInput {
+  /** 地点或会议链接，最多 500 个 Unicode 字符；更新时省略保留，null 或空串清除。 */
+  location?: string | null;
   notes?: PluginContentInput;
   reminders?: PluginReminder[];
   title: string;
@@ -567,6 +571,8 @@ export interface PluginData {
     delete(id: string, options: PluginWriteOptions): Promise<void>;
   };
   readonly calendar: {
+    /** 支持地点的读取与写入。 */
+    readonly supportsLocations?: boolean;
     /** 独立定时日程可往返保存起止 IANA 时区；旧宿主没有此标志。 */
     readonly supportsTimeZones?: boolean;
     /** 为尚无备注的日程建立空正文；已有备注保持原样。 */

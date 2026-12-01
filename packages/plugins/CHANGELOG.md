@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.71.0
+
+- 日程支持读写 `location`，可填写地点或会议链接；更新时省略保留原值，传入 null 或空字符串清除。写入前检查 `context.data.calendar.supportsLocations`，用法见随包的 `docs/task-data.md`。
+
 ## 0.70.0
 
 - 白板新增 `ElementTextField`：在自己的元素上直接输入 `collaboration.textFields` 里的文字，按字符与协作者合并，输入法、撤销重做和只读由宿主处理，不必再手写输入框绑定。需要 Tau 桌面端 0.71.0 或更新版本。见随包的 `docs/whiteboard.md`。

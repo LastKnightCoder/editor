@@ -18,6 +18,20 @@ const KEYS: Record<string, string[]> = {
   todo_occurrence_override: ["todo_item_id", "todo_created_at", "series_id", "occurrence_date"],
 };
 export type Snapshot = Record<string, Row[]>;
+export function normalizeSnapshotRow(table: string, row: Row | undefined): Row | undefined {
+  if (table !== "calendar_event" || !row) return row;
+  const normalized = { ...row };
+  // 旧快照缺少新增的可空列，空值不代表后续编辑。
+  for (const field of [
+    "start_utc_ms",
+    "end_utc_ms",
+    "start_time_zone",
+    "end_time_zone",
+    "location",
+  ])
+    if (normalized[field] === null) delete normalized[field];
+  return normalized;
+}
 const dependencies = new Set(["todo_group", "calendar"]);
 function withDependencies(db: Database.Database, snapshot: Snapshot): Snapshot {
   for (const [table, rows, field] of [
@@ -233,13 +247,10 @@ export function restoreSnapshot(
           `SELECT * FROM ${table} WHERE ${KEYS[table].map(field => `${field}=?`).join(" AND ")}`
         )
         .get(...KEYS[table].map(field => identity[field])) as Row | undefined;
-      if (current && expected && table === "calendar_event") {
-        // v17 撤销快照没有时区列；仅忽略升级时新增且仍为空的字段。
-        for (const field of ["start_utc_ms", "end_utc_ms", "start_time_zone", "end_time_zone"]) {
-          if (!(field in expected) && current[field] === null) delete current[field];
-        }
-      }
-      if (canonical(current) !== canonical(expected))
+      if (
+        canonical(normalizeSnapshotRow(table, current)) !==
+        canonical(normalizeSnapshotRow(table, expected))
+      )
         fail("UNDO_CONFLICT", "操作对象已有后续修改，不能自动撤销");
       changes.push({ table, before: previous, after: expected });
     }

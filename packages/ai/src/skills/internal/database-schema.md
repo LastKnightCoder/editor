@@ -1225,8 +1225,9 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `end_utc_ms`        | `INTEGER`             |
 | `start_time_zone`   | `TEXT`                |
 | `end_time_zone`     | `TEXT`                |
+| `location`          | `TEXT`                |
 
-独立定时日程的 UTC 毫秒与原始 IANA 时区按起止分别保存。历史行为空，按原日期和分钟读取；全天日程按日期读取。
+独立定时日程的 UTC 毫秒与原始 IANA 时区按起止分别保存。历史行为空，按原日期和分钟读取；全天日程按日期读取。`location` 是用户填写的地点文字（也可能是会议链接），没有填为空。
 
 ### `weread_notebook`
 

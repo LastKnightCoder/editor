@@ -126,5 +126,10 @@
   "color.gray": "灰色",
   "color.gray-brown": "灰褐色",
   "action.revertTime": "还原时间",
-  "feedback.timeReverted": "已还原为原时间，你可以继续保存标题或备注"
+  "feedback.timeReverted": "已还原为原时间，你可以继续保存标题或备注",
+  "event.location": "地点",
+  "event.locationPlaceholder": "添加地点或会议链接",
+  "event.navigate": "导航",
+  "event.openLink": "打开",
+  "event.openLocationFailed": "打开失败"
 }

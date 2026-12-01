@@ -10,6 +10,7 @@ mod calendar_pomodoro;
 pub(super) mod calendar_types;
 
 pub use calendar_calendars::*;
+pub(crate) use calendar_events::normalize_location;
 pub use calendar_events::*;
 
 // 番茄钟桥不暴露 command，仅供 pomodoro 域在事务内调用

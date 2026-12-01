@@ -212,5 +212,20 @@
   "convert.unavailableLinked": "已关联其他待办",
   "validation.todoSingleDay": "待办安排仅支持同一天，跨天请拆为多次安排",
   "validation.todoTime": "这个时段无法按本机时间安排，请重新选择",
-  "error.remindersLoad": "提醒读取失败，请重试后保存"
+  "error.remindersLoad": "提醒读取失败，请重试后保存",
+  "field.location": "地点",
+  "location.placeholder": "添加地点或会议链接",
+  "location.recent": "最近用过",
+  "location.useTyped": "使用「{{text}}」",
+  "location.times": "{{count}} 次",
+  "location.clear": "清除地点",
+  "location.copy": "复制地点",
+  "location.copied": "已复制地点",
+  "location.openMap": "地图",
+  "location.openLink": "打开",
+  "location.chooseMap": "选择地图",
+  "map.apple": "在「地图」中打开",
+  "map.amap": "在高德地图网页打开",
+  "map.baidu": "在百度地图网页打开",
+  "location.openFailed": "打开失败"
 }

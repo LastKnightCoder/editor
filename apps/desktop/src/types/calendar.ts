@@ -61,6 +61,8 @@ export interface CalendarEvent {
   detailContent?: Descendant[]; // 预加载的描述内容
   /** 关联的待办：有值即「任务型」事件（把待办安排进这个时段）；整行更新不改它 */
   todoItemId?: number | null;
+  /** 地点：自由文字，也可能是会议链接；更新时缺省表示不改 */
+  location?: string | null;
 }
 
 export type CreateCalendarEvent = Omit<CalendarEvent, "id" | "createTime" | "updateTime">;
