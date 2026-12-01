@@ -2,8 +2,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LibraryLocation, LibraryCatalogSnapshot } from "@/commands/contracts/library-storage";
+import { toast } from "@tau/ui";
+import type {
+  LibraryLocation,
+  LibraryCatalogSnapshot,
+  LibraryMoveState,
+} from "@/commands/contracts/library-storage";
 import useSettingStore from "@/stores/useSettingStore";
+import { LIBRARY_CATALOG_QUERY, useLibraryMoveDialogs } from "../catalog";
 import { CreateLibraryForm } from "../CreateLibraryForm";
 import { LibraryGate } from "../LibraryGate";
 import { LibraryUnavailable } from "../LibraryUnavailable";
@@ -14,10 +20,11 @@ const transport = vi.hoisted(() => ({
   open: vi.fn(),
   select: vi.fn(),
   exists: vi.fn(),
+  moves: vi.fn(),
 }));
 vi.mock("@/commands/library-storage", () => ({
   readLibraryCatalog: transport.read,
-  readLibraryMoves: async () => ({ blocking: false, operations: [] }),
+  readLibraryMoves: transport.moves,
   createLibrary: transport.create,
   openLibraryDirectory: transport.open,
   relocateLibraryDirectory: vi.fn(),
@@ -79,6 +86,7 @@ beforeEach(() => {
   transport.create.mockReset();
   transport.open.mockReset();
   transport.exists.mockReset();
+  transport.moves.mockReset().mockResolvedValue({ blocking: false, operations: [] });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -86,6 +94,80 @@ beforeEach(() => {
   useSettingStore.setState({
     inited: true,
     setting: { ...original.setting, database: { active: "", databases: [] } },
+  });
+});
+
+describe("迁移结果提示", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    useLibraryMoveDialogs.getState().close();
+    vi.restoreAllMocks();
+  });
+
+  it("查看遗留文件后重开应用不再提示，同一资料库的新迁移仍会提示", async () => {
+    // 已提示回执曾只存于会话，导致每次重开应用都再次提醒原位置的遗留文件。
+    const success = vi.spyOn(toast, "success").mockReturnValue(0);
+    const operation: LibraryMoveState = {
+      request: {
+        id: "move-first",
+        name: location.name,
+        locationId: "before",
+        target: location.root,
+      },
+      sourceRoot: "C:/旧资料",
+      status: "complete",
+      phase: "complete",
+      copiedBytes: 0,
+      totalBytes: 0,
+      locationChanged: true,
+      retainedSource: ["C:/旧资料"],
+      retainedCandidates: [],
+    };
+    transport.moves.mockResolvedValue({ blocking: false, operations: [operation] });
+    useSettingStore.setState({
+      setting: { ...original.setting, database: { active: location.name, databases: [] } },
+    });
+    const enter = async () => {
+      query.setQueryData(LIBRARY_CATALOG_QUERY, catalog([location]));
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={query}>
+            <LibraryGate>
+              <div />
+            </LibraryGate>
+          </QueryClientProvider>
+        )
+      );
+    };
+    const restart = async () => {
+      await act(async () => root.unmount());
+      query.clear();
+      root = createRoot(host);
+      sessionStorage.clear();
+      await enter();
+    };
+    await enter();
+    expect(success).toHaveBeenCalledTimes(1);
+    const action = success.mock.calls[0][1]?.action;
+    if (!action) throw new Error("Missing migration result action");
+    await act(async () => action.onClick());
+    expect(useLibraryMoveDialogs.getState().view).toBe("result");
+    await act(async () => useLibraryMoveDialogs.getState().close());
+    await restart();
+    expect(success).toHaveBeenCalledTimes(1);
+
+    transport.moves.mockResolvedValue({
+      blocking: false,
+      operations: [operation, { ...operation, request: { ...operation.request, id: "move-next" } }],
+    });
+    await restart();
+    expect(success).toHaveBeenCalledTimes(2);
   });
 });
 

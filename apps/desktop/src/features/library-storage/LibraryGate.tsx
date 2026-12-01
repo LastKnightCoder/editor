@@ -145,7 +145,7 @@ function CatalogUnreadable({
   );
 }
 
-/** 迁移结束后的第一次进入：底部提示结果，点「查看」打开结果弹窗。每次迁移只提示一次。 */
+/** 迁移结果跨启动只提示一次，点「查看」打开结果弹窗。 */
 function useMoveReceipt(selected: LibraryLocation | undefined) {
   const { t } = useLibraryStorageI18n();
   const queryClient = useQueryClient();
@@ -159,8 +159,8 @@ function useMoveReceipt(selected: LibraryLocation | undefined) {
         const outcome = moveOutcome(last);
         if (outcome === "running") return;
         const key = `library-move:${last.request.id}:${last.status}`;
-        if (sessionStorage.getItem(key)) return;
-        sessionStorage.setItem(key, "shown");
+        if (localStorage.getItem(key)) return;
+        localStorage.setItem(key, "shown");
         const name = libraryDisplayName(selected.name);
         const action = {
           label: t("action.view"),
