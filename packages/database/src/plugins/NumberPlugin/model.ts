@@ -1,3 +1,4 @@
+import { parseNumberText } from "../../core/textValues";
 import { defineFieldModel } from "../../model/field-model";
 import type { CellValue, ColumnDef } from "../../types";
 import { formatNumber, type NumberFormatConfig } from "./utils/numberUtils";
@@ -14,4 +15,5 @@ export const numberFieldModel = defineFieldModel<NumberColumnConfig>({
   type: "number",
   valueType: "number",
   toText: numberText,
+  fromText: text => parseNumberText(text),
 });

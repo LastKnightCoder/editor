@@ -12,6 +12,13 @@ export interface DatabaseFieldModel<TConfig = unknown> {
   resources?: readonly ContentResourceSpec[];
   valueType?: ValueType | ((column: ColumnDef<TConfig>) => ValueType | undefined);
   toScalar?(value: CellValue, column: ColumnDef<TConfig>): Scalar;
+  /**
+   * 文本 → 单元格值（粘贴、导入用）。传入的文本已去掉首尾空白且非空；
+   * 转换不了返回 undefined。不声明的字段不接受粘贴与导入。
+   */
+  fromText?(text: string, column: ColumnDef<TConfig>): CellValue | undefined;
+  /** 写入这些文本前补齐列配置（如单选新建选项）；返回新配置，无需改动时原样返回 */
+  withTextOptions?(texts: readonly string[], column: ColumnDef<TConfig>): unknown;
 }
 
 export function defineFieldModel<T>(model: DatabaseFieldModel<T>): DatabaseFieldModel<T> {

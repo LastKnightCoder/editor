@@ -18,6 +18,36 @@ import type { DatabaseView, FooterSpec, SortRule } from "./types";
 import PluginManager from "./PluginManager";
 import { emptyQuery, projectDatabase, type DatabaseProjection } from "./core/projection";
 import { emptyRelated, isDerivedFieldType, type RelatedTables } from "./core/relations";
+import type { CellChanges } from "./core/cellChanges";
+import type { ImportUndo } from "./core/importPlan";
+import type { RawCell } from "./core/cells";
+
+export interface PasteResult {
+  written: number;
+  newRows: number;
+  newColumns: number;
+  invalid: number;
+  skipped: number;
+  nonce: number;
+}
+
+export interface PendingPaste {
+  block: RawCell[][];
+  start: CellCoord;
+  fillTo?: { rowCount: number; columnCount: number };
+  extraColumns: number;
+  availableColumns: number;
+}
+
+export interface ImportResult {
+  inserted: number;
+  updated: number;
+  skippedRows: number;
+  invalid: CellCoord[];
+  undo: ImportUndo;
+  /** 已撤销：结果条随之收起 */
+  reverted?: boolean;
+}
 import { applyRowChanges, diffRows } from "./core/changes";
 import { reconcileDataset } from "./core/reconcile";
 import { syncSelfRelationRows } from "./core/relation-write";
@@ -68,7 +98,27 @@ interface TableState {
   moveColumn: (columnId: string, targetId: string) => void;
   moveRow: (rowId: string, targetId: string) => void;
 
-  selectCell: (rowId: string, columnId: string) => void;
+  /** extend 为 true 时保留锚点，选中锚点到这一格的区域 */
+  selectCell: (rowId: string, columnId: string, extend?: boolean) => void;
+  /** 区域选区的锚点；为 null 时选区就是 selectedCell 一格 */
+  selectionAnchor: CellCoord | null;
+  selectRange: (anchor: CellCoord, focus: CellCoord) => void;
+  /** 一次批量写入（粘贴、清空、导入）：一次提交、一步撤销 */
+  applyCellChanges: (changes: CellChanges) => void;
+  /** 粘贴或导入后转换不了、已留空的格子，下一次编辑前标出 */
+  cellMarks: CellCoord[];
+  setCellMarks: (marks: CellCoord[]) => void;
+  /** 撤销一次导入：删新增的行与列，还原仍等于导入值的格子与被补选项的列配置 */
+  revertImport: (undo: ImportUndo) => void;
+  /** 最近一次粘贴的结果，结果条读取；nonce 区分连续两次粘贴 */
+  pasteResult: PasteResult | null;
+  /** 剪贴板比右边的列宽、等用户选择处理方式的粘贴 */
+  pendingPaste: PendingPaste | null;
+  /** 最近一次导入的结果，导入结果条读取 */
+  importResult: ImportResult | null;
+  setClipboardState: (
+    state: Partial<Pick<TableState, "pasteResult" | "pendingPaste" | "importResult">>
+  ) => void;
   startEditing: (rowId: string, columnId: string) => void;
   stopEditing: () => void;
   clearCellSelection: () => void; // 清除单元格选择
@@ -91,7 +141,7 @@ interface TableState {
     cellValues?: readonly ColumnCellValue[]
   ) => void;
 
-  moveCellSelection: (direction: Direction | string) => void;
+  moveCellSelection: (direction: Direction | string, extend?: boolean) => void;
 
   setViewConfig: (config: TableViewConfig) => void;
   setGroupBy: (groupConfig: TableViewConfig["groupBy"]) => void;
@@ -255,6 +305,9 @@ export const createDatabaseStore = (
         projection,
         selectedCell: switchedView ? null : validCell(next.selectedCell),
         editingCell: switchedView ? null : validCell(next.editingCell),
+        selectionAnchor: switchedView ? null : validCell(next.selectionAnchor),
+        // 粘贴或导入的问题标记只保留到下一次编辑
+        ...(dataChanged && source === "user" && before.cellMarks.length ? { cellMarks: [] } : {}),
         lastChange:
           dataChanged || viewChanged
             ? {
@@ -550,8 +603,82 @@ export const createDatabaseStore = (
         );
       },
 
-      selectCell: (rowId, columnId) => {
-        set({ selectedCell: { rowId, columnId }, editingCell: null });
+      selectionAnchor: null,
+      cellMarks: [],
+      pasteResult: null,
+      pendingPaste: null,
+      importResult: null,
+      setClipboardState: patch => setState(patch),
+      setCellMarks: marks => setState({ cellMarks: marks }),
+      selectCell: (rowId, columnId, extend = false) => {
+        const { selectedCell, selectionAnchor } = get();
+        set({
+          selectedCell: { rowId, columnId },
+          selectionAnchor: extend ? (selectionAnchor ?? selectedCell) : null,
+          editingCell: null,
+        });
+      },
+      selectRange: (anchor, focus) => {
+        set({ selectionAnchor: anchor, selectedCell: focus, editingCell: null });
+      },
+      applyCellChanges: changes => {
+        if (
+          !changes.addColumns.length &&
+          !changes.insertRows.length &&
+          !changes.patches.length &&
+          !Object.keys(changes.columnConfigs).length
+        )
+          return;
+        set(
+          produce<TableState>(state => {
+            for (const [columnId, config] of Object.entries(changes.columnConfigs)) {
+              const column = state.columns.find(item => item.id === columnId);
+              if (column) column.config = config;
+            }
+            for (const column of changes.addColumns) {
+              state.columns.push(column);
+              state.viewConfig.columnOrder = [...state.viewConfig.columnOrder, column.id];
+              state.columnWidths[column.id] = column.width || 200;
+            }
+            const index = new Map(state.rows.map((row, position) => [row.id, position]));
+            for (const { rowId, columnId, value } of changes.patches) {
+              const position = index.get(rowId);
+              if (position !== undefined) state.rows[position][columnId] = value;
+            }
+            for (const row of changes.insertRows) {
+              state.rows.push(row);
+              state.viewConfig.rowOrder = [...state.viewConfig.rowOrder, row.id];
+            }
+          })
+        );
+        get().commitHistory();
+      },
+      revertImport: undo => {
+        const inserted = new Set(undo.insertedRowIds);
+        const added = new Set(undo.addedColumnIds);
+        set(
+          produce<TableState>(state => {
+            state.rows = state.rows.filter(row => !inserted.has(row.id));
+            state.viewConfig.rowOrder = state.viewConfig.rowOrder.filter(id => !inserted.has(id));
+            const index = new Map(state.rows.map((row, position) => [row.id, position]));
+            for (const cell of undo.updatedCells) {
+              const position = index.get(cell.rowId);
+              if (position === undefined) continue;
+              const row = state.rows[position];
+              // 导入之后又改过的格子保留改动
+              if (JSON.stringify(row[cell.columnId] ?? null) === JSON.stringify(cell.after ?? null))
+                row[cell.columnId] = cell.before;
+            }
+            state.columns = state.columns.filter(column => !added.has(column.id));
+            state.viewConfig.columnOrder = state.viewConfig.columnOrder.filter(id => !added.has(id));
+            for (const row of state.rows) for (const id of added) delete row[id];
+            for (const [columnId, config] of Object.entries(undo.configsBefore)) {
+              const column = state.columns.find(item => item.id === columnId);
+              if (column) column.config = config;
+            }
+          })
+        );
+        get().commitHistory();
       },
 
       startEditing: (rowId, columnId) => {
@@ -771,8 +898,8 @@ export const createDatabaseStore = (
         get().commitHistory();
       },
 
-      moveCellSelection: direction => {
-        const { selectedCell, projection, editingCell } = get();
+      moveCellSelection: (direction, extend = false) => {
+        const { selectedCell, projection, editingCell, selectionAnchor } = get();
 
         if (!selectedCell || editingCell) return;
 
@@ -806,7 +933,10 @@ export const createDatabaseStore = (
         const newRowId = projection.rowIds[newRowIndex];
         const newColumnId = projection.columnIds[newColIndex];
 
-        set({ selectedCell: { rowId: newRowId, columnId: newColumnId } });
+        set({
+          selectedCell: { rowId: newRowId, columnId: newColumnId },
+          selectionAnchor: extend ? (selectionAnchor ?? selectedCell) : null,
+        });
       },
 
       setViewConfig: config => {

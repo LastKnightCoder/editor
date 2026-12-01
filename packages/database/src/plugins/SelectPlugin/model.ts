@@ -1,5 +1,6 @@
 import { defineFieldModel } from "../../model/field-model";
 import type { SelectOption } from "../../types";
+import { findOption, namesInTexts, withNamedOptions } from "./textOptions";
 
 export const selectFieldModel = defineFieldModel<{ options: SelectOption[] }>({
   type: "select",
@@ -11,4 +12,6 @@ export const selectFieldModel = defineFieldModel<{ options: SelectOption[] }>({
   },
   toScalar: (value, column) =>
     column.config?.options?.find(option => option.id === value)?.name ?? null,
+  fromText: (text, column) => findOption(column.config, text)?.id,
+  withTextOptions: (texts, column) => withNamedOptions(column.config, namesInTexts(texts, false)),
 });

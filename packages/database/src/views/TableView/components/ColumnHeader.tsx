@@ -30,6 +30,10 @@ interface ColumnHeaderProps {
   commands?: DatabaseCommandsRuntime;
   /** 整列失效的原因（如关联的数据库已删除）；表头换成警示样式 */
   issue?: string | null;
+  /** 点表头选中整列 */
+  onSelect?: (columnId: string) => void;
+  /** 这一列在当前多格选区里 */
+  inRange?: boolean;
 }
 
 interface DragItem {
@@ -41,6 +45,8 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
   ({
     column,
     issue,
+    onSelect,
+    inRange = false,
     width,
     onResizeStart,
     moveColumn,
@@ -144,6 +150,7 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
           <div
             className="flex h-full flex-1 cursor-pointer items-center overflow-hidden font-medium whitespace-nowrap"
             title={issue ? `${column.title} · ${issue}` : column.title}
+            onClick={() => onSelect?.(column.id)}
           >
             {issue ? (
               <span className="text-warn mr-1.5 inline-flex items-center [&_svg]:size-[14px]">
@@ -155,7 +162,7 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
             <span
               className={classNames(
                 "text-tau-sm flex h-full items-center truncate",
-                issue ? "text-warn" : "text-ink-2"
+                issue ? "text-warn" : inRange ? "text-accent-text" : "text-ink-2"
               )}
             >
               {column.title}

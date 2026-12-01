@@ -30,7 +30,7 @@ it("键盘操作只影响目标实例，输入与输入法、导航组合键让�
     );
     const target = host.querySelector('[data-id="a"]')!;
     target.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    expect(a).toHaveBeenCalledExactlyOnceWith("down");
+    expect(a).toHaveBeenCalledExactlyOnceWith("down", false);
     expect(b).not.toHaveBeenCalled();
     target.dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, bubbles: true })

@@ -4,6 +4,7 @@ import { useMemoizedFn } from "ahooks";
 import classNames from "classnames";
 
 import { CellValue, ColumnDef, CellPlugin, RowData } from "../../../types";
+import type { RangeEdges } from "../../../core/selection";
 import { useCellEditor } from "../../../hooks";
 import PrimaryColumnRenderer from "../../../plugins/TextPlugin/PrimaryColumnRenderer";
 
@@ -26,6 +27,12 @@ interface CellProps {
   onColumnChange: (column: ColumnDef) => void;
   row?: RowData;
   onOpenRowDetail?: (row: RowData) => void;
+  /** 在多格选区里时它在选区外沿的边，用于描边；不在选区里为 null */
+  edges?: RangeEdges | null;
+  /** 粘贴或导入后没能转换、已留空 */
+  marked?: boolean;
+  onPointerDown?: (rowId: string, columnId: string, extend: boolean) => void;
+  onPointerEnter?: (rowId: string, columnId: string) => void;
 }
 
 const MemoizedRenderer = memo(
@@ -117,9 +124,15 @@ const Cell: React.FC<CellProps> = memo(
     readonly,
     row,
     onOpenRowDetail,
+    edges,
+    marked,
+    onPointerDown,
+    onPointerEnter,
   }) => {
     const restoreFocus = useContext(DatabaseFocusContext);
     const finishing = useRef(false);
+    // 按下时它是否已是唯一选中的格子：只有再点一次已选中的格子才进入编辑
+    const wasSelected = useRef(false);
     const isColumnReadonly = Boolean(readonly || column.readonly);
 
     const handleDoubleClick = useMemoizedFn(() => {
@@ -159,8 +172,24 @@ const Cell: React.FC<CellProps> = memo(
       if (restore) queueMicrotask(() => restoreFocus?.());
     });
 
+    const handleMouseDown = useMemoizedFn((event: React.MouseEvent) => {
+      if (event.button !== 0 || !onPointerDown) return;
+      wasSelected.current = isSelected && !edges && !event.shiftKey;
+      // Shift 扩展选区时不要顺带选中文字
+      if (event.shiftKey) event.preventDefault();
+      onPointerDown(rowId, columnId, event.shiftKey);
+    });
+
+    const handleMouseEnter = useMemoizedFn((event: React.MouseEvent) => {
+      if (event.buttons === 1) onPointerEnter?.(rowId, columnId);
+    });
+
     const handleClick = useMemoizedFn(() => {
       const editable = plugin?.editable;
+      if (onPointerDown) {
+        if (!isColumnReadonly && editable && wasSelected.current) onStartEditing(rowId, columnId);
+        return;
+      }
       if (isColumnReadonly) return;
       if (isSelected && editable) {
         // 如果已经被选中，点击则进入编辑模式
@@ -214,12 +243,27 @@ const Cell: React.FC<CellProps> = memo(
         data-table-cell
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
+        onMouseDown={handleMouseDown}
+        onMouseEnter={handleMouseEnter}
+        data-cell={`${rowId}:${columnId}`}
       >
-        {isSelected ? (
+        {edges && (
+          <div
+            className={classNames(
+              "bg-accent-soft border-accent pointer-events-none absolute inset-0 z-[1] box-border",
+              edges.top && "border-t-2",
+              edges.bottom && "border-b-2",
+              edges.left && "border-l-2",
+              edges.right && "border-r-2"
+            )}
+          />
+        )}
+        {isSelected && !edges ? (
           <div className="border-accent pointer-events-none absolute top-0 left-0 box-border h-full w-full border-2" />
         ) : (
           <div className="border-line-2 absolute top-0 right-0 h-full border-r" />
         )}
+        {marked && <div className="bg-warn pointer-events-none absolute right-1 bottom-0 left-1 h-0.5 rounded-full" />}
         {column.isPrimary && row && plugin && plugin.type !== "unsupported" ? (
           <PrimaryColumnRenderer
             value={value}

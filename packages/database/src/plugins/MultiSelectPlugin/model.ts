@@ -1,5 +1,7 @@
 import { defineFieldModel } from "../../model/field-model";
 import type { SelectOption } from "../../types";
+import { splitNames } from "../../core/textValues";
+import { findOption, namesInTexts, withNamedOptions } from "../SelectPlugin/textOptions";
 
 export const multiSelectFieldModel = defineFieldModel<{ options: SelectOption[] }>({
   type: "multiSelect",
@@ -22,4 +24,9 @@ export const multiSelectFieldModel = defineFieldModel<{ options: SelectOption[] 
       .filter(Boolean);
     return names.length ? names.join(", ") : null;
   },
+  fromText: (text, column) => {
+    const ids = splitNames(text).map(name => findOption(column.config, name)?.id);
+    return ids.every(Boolean) ? [...new Set(ids as string[])] : undefined;
+  },
+  withTextOptions: (texts, column) => withNamedOptions(column.config, namesInTexts(texts, true)),
 });

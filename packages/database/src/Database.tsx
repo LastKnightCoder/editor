@@ -36,6 +36,9 @@ import { DatabaseContext } from "./DatabaseContext";
 import { ViewRegistryContext } from "./views/ViewRegistryContext";
 import MissingView from "./components/MissingView";
 import RelationIssueBanner from "./components/RelationIssueBanner";
+import ImportResultBanner from "./components/ImportResultBanner";
+import { PasteOverflowPrompt, PasteResultBar } from "./components/PasteFeedback";
+import { useCellClipboard } from "./hooks/useCellClipboard";
 import ViewTabs from "./ViewTabs";
 import { useDatabaseI18n } from "./i18n";
 
@@ -250,8 +253,8 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
     });
 
     useKeyboardNavigation(
-      direction => {
-        store.getState().moveCellSelection(direction);
+      (direction, extend) => {
+        store.getState().moveCellSelection(direction, extend);
       },
       e => {
         const { selectedCell, editingCell, columns } = store.getState();
@@ -267,8 +270,44 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
           }
         }
       },
-      rootRef
+      rootRef,
+      e => {
+        const { selectedCell, editingCell } = store.getState();
+        if (!selectedCell || editingCell || readonly) return;
+        e.preventDefault();
+        clipboard.clearSelection();
+      }
     );
+
+    const clipboard = useCellClipboard({
+      store,
+      plugins: pluginMgr,
+      rootRef,
+      readonly: !!readonly,
+      config,
+    });
+    // ⌘A：焦点在表格上（不在输入框里）时选中当前视图的全部格子
+    useEffect(() => {
+      const handle = (event: KeyboardEvent) => {
+        if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "a") return;
+        const active = document.activeElement;
+        if (!rootRef.current || !active || !rootRef.current.contains(active)) return;
+        if (isEditableTarget(event.target) || isEditableTarget(active)) return;
+        if (!store.getState().selectedCell) return;
+        event.preventDefault();
+        clipboard.selectAll();
+      };
+      document.addEventListener("keydown", handle);
+      return () => document.removeEventListener("keydown", handle);
+    }, [store, clipboard]);
+    const showFirstMark = useMemoizedFn(() => {
+      const [first] = store.getState().cellMarks;
+      if (!first) return;
+      store.getState().selectCell(first.rowId, first.columnId);
+      rootRef.current
+        ?.querySelector(`[data-cell="${CSS.escape(`${first.rowId}:${first.columnId}`)}"]`)
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
 
     useUndoRedoShortcut(
       () => store.getState().undo(),
@@ -449,6 +488,9 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
                       />
                     </div>
                     <RelationIssueBanner readonly={!!readonly} />
+                    <ImportResultBanner readonly={!!readonly} />
+                    <PasteOverflowPrompt rootRef={rootRef} onResolve={clipboard.resolvePendingPaste} />
+                    <PasteResultBar onShowMark={showFirstMark} />
                     <div className="flex min-h-0 w-full flex-1 flex-col">{View}</div>
                     <ConfirmDialog
                       open={confirmDeleteViewId !== null}
