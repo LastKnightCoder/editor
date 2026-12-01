@@ -109,7 +109,7 @@ export function PairingDialog({
         <p className="text-tau-body text-ink-2">{t("pairing.lead")}</p>
         {state.kind === "starting" && (
           <div className="py-6">
-            <Loading />
+            <Loading minHeight={0} />
           </div>
         )}
         {state.kind === "waiting" && (

@@ -21,7 +21,7 @@ import {
   Upload,
   KeyRound,
 } from "lucide-react";
-import { Button, Checkbox, ConfirmDialog, Dialog, DialogBody, Loading, toast } from "@tau/ui";
+import { Button, Checkbox, ConfirmDialog, Dialog, DialogBody, Spinner, toast } from "@tau/ui";
 import { off, on } from "@/electron";
 import { openExternal } from "@/commands/extra";
 import { openFeedbackWindow } from "@/commands/feedback";
@@ -294,7 +294,7 @@ export function PublicShareDialog({
   if (step.kind === "loading" || step.kind === "checking") {
     body = (
       <div className="text-tau-meta text-ink-3 flex items-center gap-2 py-8">
-        <Loading />
+        <Spinner />
         <span>{t(step.kind === "loading" ? "review.loading" : "check.loading")}</span>
       </div>
     );

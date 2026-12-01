@@ -103,7 +103,7 @@ export function DevicesDialog({
       <Dialog open={open} onOpenChange={onOpenChange} title={t("devices.title")} width={440}>
         <DialogBody>
           {devices.isPending ? (
-            <Loading />
+            <Loading minHeight={120} />
           ) : devices.error ? (
             <p className="text-tau-meta text-danger">{errorText(devices.error)}</p>
           ) : (
