@@ -46,6 +46,9 @@ export const CONTRIBUTION_LABELS: Record<PluginContributionKind, string> = {
   get video() {
     return t("contribution.video");
   },
+  get audio() {
+    return t("contribution.audio");
+  },
   get publish() {
     return t("contribution.publish");
   },

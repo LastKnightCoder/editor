@@ -20,6 +20,7 @@ import type { PluginWebSocket } from "./websocket";
 import type { PluginImages } from "./images";
 import type { PluginEmbeddings } from "./embeddings";
 import type { PluginVideo } from "./video";
+import type { PluginAudio } from "./audio";
 import type { PluginPublish } from "./publish";
 import type { PluginSidebar } from "./sidebar";
 import type { PluginHome } from "./home";
@@ -97,6 +98,8 @@ export interface PluginContext {
   /** API 嵌入提供方：渲染进程内实现，主进程经 relay 调用 */
   readonly embeddings: PluginEmbeddings;
   readonly video: PluginVideo;
+  /** 在线音频来源（如播客平台）：渲染进程内实现，宿主按链接调用 */
+  readonly audio: PluginAudio;
   readonly publish: PluginPublish;
   readonly sidebar: PluginSidebar;
   /** 首页面板 */

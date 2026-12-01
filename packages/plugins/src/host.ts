@@ -139,6 +139,7 @@ import type { PluginWebSocket, PluginSocketOptions } from "./websocket";
 import type { ImageProviderDefinition } from "./images";
 import type { EmbeddingProviderDefinition } from "./embeddings";
 import type { VideoProviderDefinition } from "./video";
+import type { AudioProviderDefinition } from "./audio";
 import type { PublishProviderDefinition } from "./publish";
 export { assertLocalId, copyJson } from "./values";
 import {
@@ -1258,6 +1259,7 @@ export type PluginContributionKind =
   | "images"
   | "embeddings"
   | "video"
+  | "audio"
   | "publish"
   | "mcp"
   | "chat"
@@ -1510,6 +1512,9 @@ export class PluginHost {
       };
       video?: {
         register(context: PluginContext, definition: VideoProviderDefinition): Disposable;
+      };
+      audio?: {
+        register(context: PluginContext, definition: AudioProviderDefinition): Disposable;
       };
       sidebar?: SidebarAdapter;
       home?: HomeAdapter;
@@ -2038,6 +2043,7 @@ export class PluginHost {
     context.images = this.buildImagesContext(deps);
     context.embeddings = this.buildEmbeddingsContext(deps);
     context.video = this.buildVideoContext(deps);
+    context.audio = this.buildAudioContext(deps);
     context.asr = this.buildASRContext(deps);
     context.websocket = this.buildWebSocketContext(deps);
     context.tts = this.buildTTSContext(deps);
@@ -2568,6 +2574,25 @@ export class PluginHost {
               throw new Error(`视频提供方缺少 ${method} 方法`);
           if (instance.getCaptions !== undefined && typeof instance.getCaptions !== "function")
             throw new Error("视频提供方 getCaptions 必须是方法");
+          return instance;
+        },
+      }),
+    });
+  }
+
+  private buildAudioContext(deps: ContextDeps): PluginContext["audio"] {
+    return Object.freeze({
+      register: this.makeProviderRegister(deps, {
+        kind: "audio",
+        ownerError: "音频提供方必须属于当前插件",
+        unavailableError: "当前宿主不支持音频提供方",
+        notActiveError: "音频插件尚未激活",
+        adapter: this.options.audio,
+        invoke: create => {
+          const instance = create();
+          for (const method of ["matches", "resolve", "getPlayback"] as const)
+            if (typeof instance?.[method] !== "function")
+              throw new Error(`音频提供方缺少 ${method} 方法`);
           return instance;
         },
       }),

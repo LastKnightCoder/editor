@@ -219,6 +219,7 @@
   "category.skill": "Skill",
   "category.voice": "語音",
   "category.video": "影片",
+  "category.audio": "音訊",
   "permission.cards:read": "讀取卡片",
   "permission.cards:write": "新增及修改卡片",
   "permission.cards:delete": "刪除卡片",

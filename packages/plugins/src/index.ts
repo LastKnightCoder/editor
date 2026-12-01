@@ -34,6 +34,7 @@ export type * from "./tts";
 export type * from "./images";
 export type * from "./embeddings";
 export type * from "./video";
+export type * from "./audio";
 export type * from "./publish";
 export type {
   JsonValue,
