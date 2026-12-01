@@ -84,16 +84,26 @@ export async function collectLibraryTree(root: string): Promise<LibraryTree> {
   return tree;
 }
 
+/** 本进程内刚按摘要校验过的文件（键为绝对路径），身份未变时可复用摘要；不落盘，重启后为空。 */
+export type VerifiedFiles = Map<string, { identity: string; digest: string }>;
+
 export async function fingerprintLibraryTree(
   root: string,
-  report?: (hashedBytes: number, totalBytes: number) => void
+  report?: (hashedBytes: number, totalBytes: number) => void,
+  verified?: VerifiedFiles
 ): Promise<LibraryTree> {
   const directory = await rootDirectory(root);
   const tree = await collectLibraryTree(directory);
-  const total = tree.files.reduce((sum, file) => sum + file.size, 0);
+  const pending: LibraryFile[] = [];
+  for (const file of tree.files) {
+    const known = verified?.get(path.join(directory, file.relative));
+    if (known && known.identity === file.identity) file.digest = known.digest;
+    else pending.push(file);
+  }
+  const total = pending.reduce((sum, file) => sum + file.size, 0);
   let hashed = 0;
   report?.(0, total);
-  for (const file of tree.files) {
+  for (const file of pending) {
     const filename = await assertRealFile(directory, file.relative);
     file.digest = await hashFile(filename, undefined, bytes => {
       hashed += bytes;
@@ -129,12 +139,20 @@ async function assertRealFile(root: string, relative: string): Promise<string> {
   return filename;
 }
 
+export interface VerifyTreeOptions {
+  ignoredEmptyDirectories?: readonly string[];
+  onBytes?: HashedBytes;
+  /** false 时只比清单、大小与身份，不重读内容；由调用方保证之后仍有全量摘要闸门。 */
+  hash?: boolean;
+  /** 摘要校验通过的文件记入此表，供后续指纹复用。 */
+  verified?: VerifiedFiles;
+}
+
 export async function verifyLibraryTree(
   root: string,
   expected: LibraryTree,
   requireSourceIdentity = false,
-  ignoredEmptyDirectories: readonly string[] = [],
-  onBytes?: HashedBytes
+  { ignoredEmptyDirectories = [], onBytes, hash = true, verified }: VerifyTreeOptions = {}
 ): Promise<void> {
   const directory = await rootDirectory(root);
   validateTreePaths(directory, expected);
@@ -165,10 +183,12 @@ export async function verifyLibraryTree(
     )
       throw new LibraryStorageError("source-changed", "目录中的文件发生变化");
     const filename = await assertRealFile(directory, file.relative);
-    if (original.digest && (await hashFile(filename, undefined, onBytes)) !== original.digest)
+    const digest = hash ? original.digest : undefined;
+    if (digest && (await hashFile(filename, undefined, onBytes)) !== digest)
       throw new LibraryStorageError("source-changed", "文件内容校验不一致");
     if (identity(await fs.lstat(filename)) !== file.identity)
       throw new LibraryStorageError("source-changed", "校验期间文件发生变化");
+    if (digest) verified?.set(filename, { identity: file.identity, digest });
   }
 }
 
@@ -176,7 +196,7 @@ export async function verifyLibraryTree(
 export async function verifyLibrarySelection(
   root: string,
   expected: LibraryTree,
-  onBytes?: HashedBytes
+  { onBytes, hash = true }: Pick<VerifyTreeOptions, "onBytes" | "hash"> = {}
 ): Promise<void> {
   const directory = await rootDirectory(root);
   validateTreePaths(directory, expected);
@@ -184,7 +204,7 @@ export async function verifyLibrarySelection(
     const filename = await assertRealFile(directory, file.relative);
     if (
       identity(await fs.lstat(filename)) !== file.identity ||
-      (file.digest && (await hashFile(filename, undefined, onBytes)) !== file.digest)
+      (hash && file.digest && (await hashFile(filename, undefined, onBytes)) !== file.digest)
     )
       throw new LibraryStorageError("source-changed", "共享源中属于本库的文件发生变化");
     if (identity(await fs.lstat(filename)) !== file.identity)
@@ -246,8 +266,9 @@ export async function copyLibraryTree(
   options: {
     sourceSelection?: boolean;
     preserveRootPermissions?: boolean;
-    /** 复制结束后源与副本各再读一遍全量字节。 */
+    /** 复制结束后重读副本全量字节的进度。 */
     verifying?: HashedBytes;
+    verified?: VerifiedFiles;
   } = {}
 ): Promise<LibraryTree> {
   const source = await rootDirectory(sourceRoot);
@@ -331,8 +352,6 @@ export async function copyLibraryTree(
         if (identity(await reader.stat()) !== file.identity)
           throw new LibraryStorageError("source-changed", "复制期间原文件发生变化");
         const digest = hash.digest("hex");
-        if ((await hashFile(output)) !== digest)
-          throw new LibraryStorageError("io", "复制文件校验失败");
         await fs.chmod(output, file.mode);
         await fs.utimes(output, new Date(file.atimeMs), new Date(file.mtimeMs));
         copied.files.push({ ...file, digest });
@@ -346,9 +365,13 @@ export async function copyLibraryTree(
       ...copied.directories.filter(Boolean).reverse(),
       ...((options.preserveRootPermissions ?? !options.sourceSelection) ? [""] : []),
     ]);
-    if (options.sourceSelection) await verifyLibrarySelection(source, copied, options.verifying);
-    else await verifyLibraryTree(source, copied, true, [], options.verifying);
-    await verifyLibraryTree(target, copied, false, [], options.verifying);
+    // 源只复核身份：复制时已按句柄前后身份把关，内容由调用方切换前的全量摘要闸门兜底。
+    if (options.sourceSelection) await verifyLibrarySelection(source, copied, { hash: false });
+    else await verifyLibraryTree(source, copied, true, { hash: false });
+    await verifyLibraryTree(target, copied, false, {
+      onBytes: options.verifying,
+      verified: options.verified,
+    });
     return copied;
   } catch (error) {
     console.error("[LibraryStorage] 复制或逐文件校验失败", {

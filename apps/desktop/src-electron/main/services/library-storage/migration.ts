@@ -15,6 +15,7 @@ import {
   verifyLibrarySelection,
   type HashedBytes,
   type LibraryTree,
+  type VerifiedFiles,
 } from "./tree";
 import { readMigrationJob, saveMigrationJob, type LibraryMigrationJob } from "./migration-journal";
 import type { LegacyInventoryOptions } from "./legacy-inventory";
@@ -214,6 +215,10 @@ export class LibraryMigration {
       await this.save(filename, job);
     }
 
+    // 本次运行内已按摘要校验过的副本文件；续跑时为空，相应校验自动回到全量重读。
+    const verified: VerifiedFiles = new Map();
+    let copiedThisRun = false;
+    let fingerprintedThisRun = false;
     if (!job || job.phase === "copying" || job.phase === "adapting") {
       await this.requireEmptyTarget(target);
       const retainedCandidates = job ? [...job.retainedCandidates, job.staging] : [];
@@ -239,7 +244,7 @@ export class LibraryMigration {
         totalBytes: tree.files.reduce((sum, file) => sum + file.size, 0),
       });
       let loggedPercent = -10;
-      const verifying = this.meter("verify", treeBytes(tree) * 2);
+      const verifying = this.meter("verify", treeBytes(tree));
       this.activity("copy", 0, treeBytes(tree));
       job.original = await copyLibraryTree(
         location.root,
@@ -263,17 +268,24 @@ export class LibraryMigration {
           sourceSelection: true,
           preserveRootPermissions: location.layout === "directory",
           verifying,
+          verified,
         }
       );
+      copiedThisRun = true;
       job.phase = "copied";
       await this.save(filename, job);
     }
     if (job.phase === "copied") {
       if (!job.original) throw new LibraryStorageError("invalid-registry", "迁移缺少复制校验清单");
       console.info("[LibraryStorage] 开始校验源与复制副本", { operationId: job.id });
-      const verifying = this.meter("verify", modelBytes(job.models) + treeBytes(job.original) * 2);
-      await this.verifySource(job.source, job.original, job.models, job.runtimes, verifying);
-      await this.verifyCandidate(job.staging, job.original, job.source, verifying);
+      // 源只复核身份与清单（续跑时入口已全量重读，切换前还有全量闸门）；本次刚复制完的副本无需重读。
+      const verifying = this.meter("verify", copiedThisRun ? 0 : treeBytes(job.original));
+      await this.verifySource(job.source, job.original, job.models, job.runtimes, { hash: false });
+      if (!copiedThisRun)
+        await this.verifyCandidate(job.staging, job.original, job.source, {
+          onBytes: verifying,
+          verified,
+        });
       job.phase = "adapting";
       await this.save(filename, job);
       if (job.source.layout === "legacy") {
@@ -282,7 +294,7 @@ export class LibraryMigration {
         this.activity("state");
         await adaptLegacyLibraryCandidate(job.source, job.staging, this.deps.legacyInventory);
         console.info("[LibraryStorage] 开始复制模型与运行包", { operationId: job.id });
-        job.models = await this.copyLegacyDefaultModels(job.source, job.staging);
+        job.models = await this.copyLegacyDefaultModels(job.source, job.staging, verified);
         const runtimes = new RuntimeAssets(this.deps.registry);
         let loggedRuntimePercent = -10;
         this.activity("runtimes");
@@ -317,9 +329,12 @@ export class LibraryMigration {
       await this.deps.adaptCandidate(job.source, job.staging, target);
       console.info("[LibraryStorage] 开始校验适配副本", { operationId: job.id });
       await this.verifyDatabase(job.staging, job.source);
-      job.installed = await fingerprintLibraryTree(job.staging, (hashed, total) =>
-        this.activity("verify", hashed, total)
+      job.installed = await fingerprintLibraryTree(
+        job.staging,
+        (hashed, total) => this.activity("verify", hashed, total),
+        verified
       );
+      fingerprintedThisRun = true;
       job.phase = "ready";
       await this.save(filename, job);
     }
@@ -328,14 +343,18 @@ export class LibraryMigration {
 
     if (job.phase === "ready") {
       console.info("[LibraryStorage] 开始发布候选目录", { operationId: job.id });
-      const verifying = this.publishMeter(job);
-      await this.verifySource(job.source, job.original, job.models, job.runtimes, verifying);
+      // 发布前只复核源身份；本次刚算完指纹的 staging 只比身份（替换会换 ino），续跑时全量重读。
+      const verifying = this.meter("verify", fingerprintedThisRun ? 0 : treeBytes(job.installed));
+      await this.verifySource(job.source, job.original, job.models, job.runtimes, { hash: false });
       const staging = await fs.lstat(job.staging).catch(error => {
         if (isMissingFile(error)) return null;
         throw error;
       });
       if (staging) {
-        await this.verifyCandidate(job.staging, job.installed, job.source, verifying);
+        await this.verifyCandidate(job.staging, job.installed, job.source, {
+          onBytes: verifying,
+          hash: !fingerprintedThisRun,
+        });
         await this.verifyDatabase(job.staging, job.source);
         await this.requireEmptyTarget(target);
         await this.deps.registry.validateTarget(target, location.id);
@@ -346,7 +365,7 @@ export class LibraryMigration {
         }
         await fs.rename(job.staging, target);
       } else {
-        await this.verifyCandidate(target, job.installed, job.source, verifying);
+        await this.verifyCandidate(target, job.installed, job.source, { onBytes: verifying });
         await this.verifyDatabase(target, job.source);
       }
       job.phase = "published";
@@ -354,9 +373,15 @@ export class LibraryMigration {
     }
     if (!committed) {
       console.info("[LibraryStorage] 开始校验并切换登记", { operationId: job.id });
-      const verifying = this.publishMeter(job);
-      await this.verifySource(job.source, job.original, job.models, job.runtimes, verifying);
-      await this.verifyCandidate(target, job.installed, job.source, verifying);
+      // 切换前的全量摘要闸门：前面所有只比身份的复核都由这里兜底。
+      const verifying = this.meter(
+        "verify",
+        modelBytes(job.models) + treeBytes(job.original) + treeBytes(job.installed)
+      );
+      await this.verifySource(job.source, job.original, job.models, job.runtimes, {
+        onBytes: verifying,
+      });
+      await this.verifyCandidate(target, job.installed, job.source, { onBytes: verifying });
       await this.verifyDatabase(target, job.source);
       await this.deps.beforeCommit?.(job.source, target);
       location = await this.deps.registry.commitMove(
@@ -419,27 +444,23 @@ export class LibraryMigration {
     return inventory.tree;
   }
 
-  /** 发布与切换前各重读一遍源、模型和候选副本。 */
-  private publishMeter(job: LibraryMigrationJob): HashedBytes {
-    return this.meter(
-      "verify",
-      modelBytes(job.models) + treeBytes(job.original) + treeBytes(job.installed)
-    );
-  }
-
+  /** hash 为 false 时按 installed 记录的身份比对，用于本次运行内刚算完指纹的候选。 */
   private verifyCandidate(
     root: string,
     expected: LibraryTree,
     location: LibraryLocation,
-    onBytes?: HashedBytes
+    {
+      onBytes,
+      hash = true,
+      verified,
+    }: { onBytes?: HashedBytes; hash?: boolean; verified?: VerifiedFiles } = {}
   ): Promise<void> {
-    return verifyLibraryTree(
-      root,
-      expected,
-      false,
-      this.deps.sourceLockDirectories?.(location, root) ?? [],
-      onBytes
-    );
+    return verifyLibraryTree(root, expected, !hash, {
+      ignoredEmptyDirectories: this.deps.sourceLockDirectories?.(location, root) ?? [],
+      onBytes,
+      hash,
+      verified,
+    });
   }
 
   private async verifySource(
@@ -447,7 +468,7 @@ export class LibraryMigration {
     expected: LibraryTree,
     models?: LibraryMigrationJob["models"],
     runtimes?: RuntimeSourceReceipt[],
-    onBytes?: HashedBytes
+    { onBytes, hash = true }: { onBytes?: HashedBytes; hash?: boolean } = {}
   ): Promise<void> {
     const currentLocation = this.deps.registry.location(location.name, location.locationId);
     for (const kind of ["transcription", "embedding"] as const)
@@ -464,7 +485,8 @@ export class LibraryMigration {
           throw new LibraryStorageError("source-changed", "旧运行包来源已改变，请重新复制");
         });
     for (const model of models ?? []) {
-      if (model.original) await verifyLibraryTree(model.source, model.original, true, [], onBytes);
+      if (model.original)
+        await verifyLibraryTree(model.source, model.original, true, { onBytes, hash });
       else if (
         await fs.lstat(model.source).catch(error => {
           if (isMissingFile(error)) return null;
@@ -474,7 +496,7 @@ export class LibraryMigration {
         throw new LibraryStorageError("source-changed", "原模型目录在迁移期间发生变化，请重试");
     }
     this.deps.assertExclusive?.(location);
-    await verifyLibrarySelection(location.root, expected, onBytes);
+    await verifyLibrarySelection(location.root, expected, { onBytes, hash });
     const current = await this.collectSource(location);
     if (
       JSON.stringify(current.directories) !== JSON.stringify(expected.directories) ||
@@ -486,7 +508,8 @@ export class LibraryMigration {
 
   private async copyLegacyDefaultModels(
     location: LibraryLocation,
-    candidate: string
+    candidate: string,
+    verified: VerifiedFiles
   ): Promise<NonNullable<LibraryMigrationJob["models"]>> {
     const planned: Array<{
       source: string;
@@ -519,14 +542,14 @@ export class LibraryMigration {
       const target = path.join(candidate, relative);
       await fs.mkdir(target, { mode: 0o700 });
       const base = copiedBefore;
-      const verifying = this.meter("verify", treeBytes(original) * 2);
+      const verifying = this.meter("verify", treeBytes(original));
       this.activity("models", base, total);
       const copied = await copyLibraryTree(
         source,
         target,
         original,
         bytes => this.activity("models", base + bytes, total),
-        { verifying }
+        { verifying, verified }
       );
       copiedBefore += treeBytes(original);
       models.push({ source, relative, original: copied });
