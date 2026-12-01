@@ -6,6 +6,7 @@ import { getProjectItemById } from "@/commands";
 import { EProjectItemType, ProjectItem } from "@/types";
 import { useProjectContext } from "../ProjectContext";
 import VideoNoteView from "../VideoNoteView";
+import AudioNoteView from "../AudioNoteView";
 import { BoardCanvas } from "@/features/whiteboards/components/BoardCanvas";
 import WebViewProjectItemView from "../WebViewProjectItemView";
 import TableProjectItemView from "../TableProjectItemView";
@@ -43,6 +44,14 @@ const EditProjectView = () => {
     return (
       <div className="h-full w-full">
         <VideoNoteView key={projectItem.id} videoNoteId={projectItem.refId} />
+      </div>
+    );
+  }
+
+  if (projectItem.projectItemType === EProjectItemType.AudioNote) {
+    return (
+      <div className="h-full w-full">
+        <AudioNoteView key={projectItem.id} audioNoteId={projectItem.refId} />
       </div>
     );
   }

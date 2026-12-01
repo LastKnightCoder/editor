@@ -4,14 +4,14 @@ import { ReactEditor } from "slate-react";
 import { defineExtension, type EditorCommand } from "@tau/editor";
 import { createParagraph } from "@tau/editor/api/paragraph";
 import { ensureVideoNoteSelection, reportVideoNoteInsertionError } from "../insertion";
-import type { VideoController } from "../../VideoController";
+import type { MediaController } from "../../VideoController";
 import type { VideoRefStamp, VideoTimestampElement } from "@/editor-extensions/video-ref/types";
 
 export type { VideoTimestampElement } from "@/editor-extensions/video-ref/types";
 export { formatTimestamp } from "@/editor-extensions/video-ref/types";
 
 const createTimestampElement = async (
-  videoController: VideoController,
+  videoController: MediaController,
   stamp: VideoRefStamp
 ): Promise<VideoTimestampElement> => {
   const time = videoController.getCurrentTime();
@@ -29,7 +29,7 @@ const createTimestampElement = async (
 /** 在光标处插入当前播放时间戳（无选区时落到文末）；快捷键与工具栏按钮共用 */
 export const insertVideoTimestamp = async (
   editor: Editor,
-  videoController: VideoController,
+  videoController: MediaController,
   stamp: VideoRefStamp = {}
 ) => {
   const timestampNode = await createTimestampElement(videoController, stamp);
@@ -84,7 +84,7 @@ export const insertTranscriptQuote = (
 };
 
 const timestampCommand = (
-  videoController: VideoController,
+  videoController: MediaController,
   stamp: () => VideoRefStamp
 ): EditorCommand => ({
   id: "host.video-note.timestamp",
@@ -102,7 +102,7 @@ const timestampCommand = (
 
 /** 视频页专属：插入当前时间戳（渲染与定位由正文 kit 的 video-ref 扩展负责） */
 export const createVideoTimestampExtension = (
-  videoController: VideoController,
+  videoController: MediaController,
   stamp: () => VideoRefStamp = () => ({})
 ) =>
   defineExtension({

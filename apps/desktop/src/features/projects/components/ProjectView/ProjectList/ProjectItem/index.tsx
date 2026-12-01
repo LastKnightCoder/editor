@@ -47,6 +47,7 @@ import {
   buildAddMenuItems,
   projectContentLinkSource,
 } from "../../shared/constants/menuItems";
+import { pickLocalAudioProjectItem } from "../../shared/audioNoteItem";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
 import { renderMenuEntries } from "../../shared/menuEntries";
 import { ModalKey } from "../../shared/constants/modalKeys";
@@ -74,6 +75,7 @@ import {
   Plus,
   Globe,
   Video,
+  AudioLines,
   Table,
 } from "lucide-react";
 import { getEditorText, defaultProjectItemEventBus } from "@/utils";
@@ -611,6 +613,14 @@ const ProjectItem = memo((props: IProjectItemProps) => {
         setProjectItem(parentProjectItem);
         projectItemEventBus.publishProjectItemEvent("project-item:updated", parentProjectItem);
       }
+    } else if (key === "add-local-audio-note-project-item") {
+      const createProjectItem = await pickLocalAudioProjectItem();
+      if (!createProjectItem) return;
+      const [parentProjectItem] = await addChildProjectItem(projectItemId, createProjectItem);
+      if (parentProjectItem) {
+        setProjectItem(parentProjectItem);
+        projectItemEventBus.publishProjectItemEvent("project-item:updated", parentProjectItem);
+      }
     } else if (key === "add-remote-video-note-project-item") {
       openModal(ModalKey.WebVideo);
     } else if (key.startsWith(VIDEO_PLUGIN_MENU_PREFIX)) {
@@ -738,6 +748,8 @@ const ProjectItem = memo((props: IProjectItemProps) => {
         return <SVG src={whiteboardIcon} className={leafIconClass} />;
       case EProjectItemType.VideoNote:
         return <Video className={leafIconClass} strokeWidth={1.75} />;
+      case EProjectItemType.AudioNote:
+        return <AudioLines className={leafIconClass} strokeWidth={1.75} />;
       case EProjectItemType.WebView:
         return <Globe className={leafIconClass} strokeWidth={1.75} />;
       case EProjectItemType.TableView:

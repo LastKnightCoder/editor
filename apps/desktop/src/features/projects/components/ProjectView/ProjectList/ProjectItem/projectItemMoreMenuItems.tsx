@@ -176,6 +176,19 @@ export const getProjectItemMoreMenuItems = (
     ];
   }
 
+  if (projectItem?.projectItemType === EProjectItemType.AudioNote) {
+    return [
+      {
+        key: "remove",
+        label: t("delete.audio"),
+      },
+      {
+        key: "edit-title",
+        label: t("edit.title"),
+      },
+    ];
+  }
+
   if (projectItem?.projectItemType === EProjectItemType.WebView) {
     return [
       {

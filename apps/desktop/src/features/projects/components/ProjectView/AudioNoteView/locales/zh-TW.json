@@ -1,0 +1,21 @@
+{
+  "audio.missing": "音訊筆記不存在",
+  "audio.missingHint": "這則筆記可能已被刪除或載入異常",
+  "audio.untitled": "未命名音訊",
+  "error.load": "載入失敗",
+  "source.local": "本機音訊",
+  "source.remote": "遠端音訊",
+  "source.recording": "錄音",
+  "source.unavailable": "音訊暫時無法播放",
+  "source.fileMissing": "找不到音訊檔案",
+  "status.notTranscribed": "未轉錄",
+  "note.timestamp": "插入時間戳",
+  "note.timestampShortcut": "插入目前時間戳（⌘⇧T）",
+  "note.bookmark": "書籤",
+  "note.bookmarkShortcut": "在目前時間加書籤（⌘⇧B）",
+  "note.quoteCurrent": "摘目前句",
+  "note.quoteCurrentShortcut": "把正在播放的這一句摘進筆記（⌘⇧U）",
+  "note.noCurrentSentence": "轉錄完成後才能摘目前句",
+  "command.bookmark": "插入書籤",
+  "command.quoteCurrent": "摘錄目前句"
+}

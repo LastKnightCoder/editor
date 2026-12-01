@@ -2,7 +2,7 @@ import { useProjectsI18n } from "@/features/projects/i18n";
 import { memo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { renderMenuEntries, type MenuEntryList } from "../shared/menuEntries";
 import { Menu, ContextMenu } from "@tau/ui";
-import { FileText, FolderOpen, Globe, Plus, Table, Video } from "lucide-react";
+import { AudioLines, FileText, FolderOpen, Globe, Plus, Table, Video } from "lucide-react";
 import { useDrag, useDrop } from "react-dnd";
 import classnames from "classnames";
 import { EditText, EditTextHandle } from "@tau/ui";
@@ -57,6 +57,8 @@ const getItemIcon = (type?: EProjectItemType, hasChildren = false) => {
   if (type === EProjectItemType.Whiteboard)
     return <FolderOpen className="size-4" strokeWidth={1.75} />;
   if (type === EProjectItemType.VideoNote) return <Video className="size-4" strokeWidth={1.75} />;
+  if (type === EProjectItemType.AudioNote)
+    return <AudioLines className="size-4" strokeWidth={1.75} />;
   if (type === EProjectItemType.WebView) return <Globe className="size-4" strokeWidth={1.75} />;
   if (type === EProjectItemType.TableView) return <Table className="size-4" strokeWidth={1.75} />;
   if (type === EProjectItemType.Pdf)

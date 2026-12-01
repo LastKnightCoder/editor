@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState, type PropsWithChildren } from "react";
 import { useFocused, useSelected, type RenderElementProps } from "slate-react";
 import { AnchoredPanel, cn } from "@tau/ui";
+import { Bookmark } from "lucide-react";
 import { useVideoRefI18n } from "../i18n";
 import { locateVideo } from "../locator";
 import { openVideoPage } from "../openVideoPage";
@@ -93,6 +94,9 @@ export const VideoTimestamp = memo(function VideoTimestamp({
             className="size-1.5 shrink-0 rounded-full"
             style={{ background: info.dot }}
           />
+        )}
+        {element.variant === "bookmark" && (
+          <Bookmark aria-hidden className="size-3 shrink-0" strokeWidth={2} />
         )}
         {time}
       </span>

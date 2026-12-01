@@ -40,6 +40,11 @@ export function buildAddMenuItems(
       ],
     },
     {
+      key: "add-audio-note-project-item",
+      label: t("add.audio"),
+      children: [{ key: "add-local-audio-note-project-item", label: t("add.localAudio") }],
+    },
+    {
       key: "add-webview-project-item",
       label: t("add.web"),
     },

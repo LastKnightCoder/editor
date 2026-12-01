@@ -35,6 +35,7 @@ import {
   buildAddMenuItems,
   projectContentLinkSource,
 } from "../shared/constants/menuItems";
+import { pickLocalAudioProjectItem } from "../shared/audioNoteItem";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
 import { renderMenuEntries } from "../shared/menuEntries";
 import { ModalKey } from "../shared/constants/modalKeys";
@@ -507,6 +508,16 @@ const Project = () => {
         count: 0,
         whiteboardContentId: 0,
       };
+      const [newProject, projectItem] = await addProjectItemToTarget(
+        createProjectItem,
+        parentProjectItemId
+      );
+      if (projectItem) {
+        navigator.push("project-detail", { id: newProject.id, itemId: projectItem.id });
+      }
+    } else if (key === "add-local-audio-note-project-item") {
+      const createProjectItem = await pickLocalAudioProjectItem();
+      if (!createProjectItem) return;
       const [newProject, projectItem] = await addProjectItemToTarget(
         createProjectItem,
         parentProjectItemId

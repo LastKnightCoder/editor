@@ -24,9 +24,11 @@ export interface MediaNoteTranscription {
   progress: string;
   isOptimizing: boolean;
   streamingSegments: StreamingTranscriptSegment[];
-  transcribe: () => Promise<void>;
   cancelOptimization: () => void;
-  importSubtitleFiles: (files: ArrayLike<File>) => Promise<void>;
+  /** 不提供时空态不给「开始转录」 */
+  transcribe?: () => Promise<void>;
+  /** 不提供时不接受拖入字幕文件 */
+  importSubtitleFiles?: (files: ArrayLike<File>) => Promise<void>;
 }
 
 export type AttachMedia = (element: HTMLVideoElement | HTMLAudioElement | null) => void;
@@ -44,7 +46,8 @@ interface TranscriptColumnProps {
   /** 播放器：把媒体元素交给 attach，转录才能跟随播放 */
   renderPlayer: (attach: AttachMedia) => ReactNode;
   onQuote: (text: string, segment: TranscriptSegment) => void;
-  onAsk: (text: string, segment: TranscriptSegment) => void;
+  /** 不提供时划选工具条不显示「问 AI」 */
+  onAsk?: (text: string, segment: TranscriptSegment) => void;
   onPickSubtitle?: () => void;
 }
 
@@ -148,7 +151,8 @@ export function TranscriptColumn({
   const dragDepthRef = useRef(0);
   const [isDragOver, setIsDragOver] = useState(false);
 
-  const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes("Files");
+  const hasFiles = (event: DragEvent) =>
+    !!transcription.importSubtitleFiles && Array.from(event.dataTransfer.types).includes("Files");
   const handleDragEnter = (event: DragEvent) => {
     if (!hasFiles(event)) return;
     event.preventDefault();
@@ -170,7 +174,7 @@ export function TranscriptColumn({
     event.preventDefault();
     dragDepthRef.current = 0;
     setIsDragOver(false);
-    void transcription.importSubtitleFiles(event.dataTransfer.files);
+    void transcription.importSubtitleFiles?.(event.dataTransfer.files);
   };
 
   return (
@@ -276,16 +280,18 @@ export function TranscriptColumn({
                 >
                   {t("transcript.quote")}
                 </SelectionButton>
-                <SelectionButton
-                  label={t("transcript.ask")}
-                  icon={<Sparkles {...ICON} />}
-                  onClick={() => {
-                    onAsk(selection.text, selection.segment);
-                    finishSelection();
-                  }}
-                >
-                  {t("transcript.ask")}
-                </SelectionButton>
+                {onAsk && (
+                  <SelectionButton
+                    label={t("transcript.ask")}
+                    icon={<Sparkles {...ICON} />}
+                    onClick={() => {
+                      onAsk(selection.text, selection.segment);
+                      finishSelection();
+                    }}
+                  >
+                    {t("transcript.ask")}
+                  </SelectionButton>
+                )}
                 <span aria-hidden className="bg-line-1 mx-1 h-4 w-px shrink-0" />
                 <SelectionButton
                   label={t("transcript.play")}
@@ -347,16 +353,24 @@ export function TranscriptColumn({
               {t(`transcript.emptyAi.${media}`)}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button size="sm" variant="primary" onClick={() => void transcription.transcribe()}>
-                {t("transcript.start")}
-              </Button>
+              {transcription.transcribe && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => void transcription.transcribe?.()}
+                >
+                  {t("transcript.start")}
+                </Button>
+              )}
               {onPickSubtitle && (
                 <Button size="sm" variant="secondary" icon={Upload} onClick={onPickSubtitle}>
                   {t("transcript.importSubtitle")}
                 </Button>
               )}
             </div>
-            <p className="text-tau-sm text-ink-3">{t("transcript.languageHint")}</p>
+            {transcription.importSubtitleFiles && (
+              <p className="text-tau-sm text-ink-3">{t("transcript.languageHint")}</p>
+            )}
           </div>
         )}
 

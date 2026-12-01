@@ -1,0 +1,21 @@
+{
+  "audio.missing": "音频笔记不存在",
+  "audio.missingHint": "该笔记可能已被删除或加载异常",
+  "audio.untitled": "未命名音频",
+  "error.load": "加载失败",
+  "source.local": "本地音频",
+  "source.remote": "远程音频",
+  "source.recording": "录音",
+  "source.unavailable": "音频暂时放不了",
+  "source.fileMissing": "找不到音频文件",
+  "status.notTranscribed": "未转录",
+  "note.timestamp": "插入时间戳",
+  "note.timestampShortcut": "插入当前时间戳（⌘⇧T）",
+  "note.bookmark": "书签",
+  "note.bookmarkShortcut": "在当前时间打书签（⌘⇧B）",
+  "note.quoteCurrent": "摘当前句",
+  "note.quoteCurrentShortcut": "把正在播放的这一句摘进笔记（⌘⇧U）",
+  "note.noCurrentSentence": "转录完成后才能摘当前句",
+  "command.bookmark": "插入书签",
+  "command.quoteCurrent": "摘录当前句"
+}

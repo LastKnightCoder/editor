@@ -1,5 +1,6 @@
 import { invoke } from "@/electron";
 import type { AudioMetaInfo, AudioNote, AudioNoteItem, TranscriptSegment } from "@/types";
+import type { VideoSourceRef } from "@/types/video-source";
 
 export const createAudioNote = (metaInfo: AudioMetaInfo): Promise<AudioNote> =>
   invoke("create-audio-note", metaInfo);
@@ -51,3 +52,7 @@ export const getAudioNoteItemsByAudioNoteId = (audioNoteId: number): Promise<Aud
 
 export const deleteAudioNoteItem = (id: number): Promise<number> =>
   invoke("audio-note-item:delete", id);
+
+/** 写进笔记时间戳的来源身份 */
+export const getAudioNoteReference = (id: number): Promise<VideoSourceRef> =>
+  invoke("audio-note:reference", id);

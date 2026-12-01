@@ -304,7 +304,7 @@ export function notesHead({ rec = false } = {}) {
     <span class="sp"></span>
     <button class="tool" title="在光标处插入当前时间"><i data-lucide="clock-3"></i><span class="lb">时间戳</span><span class="k">⌘⇧T</span></button>
     <button class="tool" title="在当前时间打一个书签，不打断书写"><i data-lucide="bookmark"></i><span class="lb">书签</span><span class="k">⌘⇧B</span></button>
-    ${rec ? "" : `<button class="tool" title="把正在播放的这一句摘进笔记"><i data-lucide="quote"></i><span class="lb">摘当前句</span><span class="k">⌘⇧E</span></button>`}
+    ${rec ? "" : `<button class="tool" title="把正在播放的这一句摘进笔记"><i data-lucide="quote"></i><span class="lb">摘当前句</span><span class="k">⌘⇧U</span></button>`}
     <button class="ib" title="笔记操作：重命名 / 删除 / 在别处使用"><i data-lucide="more-horizontal"></i></button>
   </div>`;
 }

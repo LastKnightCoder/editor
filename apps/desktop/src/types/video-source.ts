@@ -9,7 +9,10 @@ import {
 import type { EntityRef } from "@/entity/ref";
 import type { VideoMetaInfo } from "./video-note";
 
-export type VideoSourceRef = ContentEntityReference & { kind: "video-note" };
+/** 时间点的来源：视频笔记，或音频笔记（同一套时间戳节点与定位） */
+export type VideoSourceRef = ContentEntityReference & { kind: "video-note" | "audio-note" };
+
+export const isAudioSourceRef = (source: VideoSourceRef) => source.kind === "audio-note";
 
 /** 插入时的快照：来源删除后仍能显示名字、访问原链接；本地文件不存路径 */
 export interface VideoOrigin {
@@ -60,4 +63,4 @@ export const videoSourceKey = (source: ContentEntityReference) =>
   `${source.sourceId}:${source.entityId}`;
 
 export const isVideoSourceRef = (value: unknown): value is VideoSourceRef =>
-  isContentEntityReference(value) && value.kind === "video-note";
+  isContentEntityReference(value) && (value.kind === "video-note" || value.kind === "audio-note");

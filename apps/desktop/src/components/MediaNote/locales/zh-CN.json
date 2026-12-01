@@ -37,5 +37,21 @@
   "transcript.emptyAi.video": "也能让 AI 基于视频内容回答",
   "note.emptyHint.video": "边看边记，时间戳和截帧都能一键插入",
   "note.placeholder.video": "边看边记…",
-  "note.removeFrom.video": "从视频中移除"
+  "note.removeFrom.video": "从视频中移除",
+  "marker.timestamp": "时间戳",
+  "marker.quote": "摘录",
+  "marker.screenshot": "截帧",
+  "marker.bookmark": "书签",
+  "player.back": "后退 15 秒",
+  "player.forward": "前进 15 秒",
+  "player.play": "播放",
+  "player.pause": "暂停",
+  "player.skipSilence": "跳过静音",
+  "player.skipSilenceHint": "播放时跳过 1.5 秒以上的停顿",
+  "player.rate": "倍速",
+  "transcript.pendingHint.audio": "可以先开始记笔记，时间戳和书签不依赖转录",
+  "transcript.emptyAi.audio": "也能让 AI 基于录音内容回答",
+  "note.emptyHint.audio": "边听边记，时间戳和书签都能一键插入",
+  "note.placeholder.audio": "边听边记…",
+  "note.removeFrom.audio": "从音频中移除"
 }

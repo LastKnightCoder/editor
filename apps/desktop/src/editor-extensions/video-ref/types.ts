@@ -4,6 +4,8 @@ import type { VideoOrigin, VideoSourceRef } from "@/types/video-source";
 export interface VideoTimestampElement {
   type: "video-timestamp";
   time: number;
+  /** 书签：只标一个时间点，不跟文字 */
+  variant?: "bookmark";
   /** 该时间点的截图预览 */
   previewUrl?: string;
   source?: VideoSourceRef;

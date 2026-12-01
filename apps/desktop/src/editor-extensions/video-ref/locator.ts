@@ -148,6 +148,8 @@ export function locateVideo(source: VideoSourceRef, time: number, from: VideoLoc
   time = Math.max(0, time);
   const player = findVisibleVideoPlayer(source);
   if (player) return player.seekTo(time, from);
+  // 音频笔记只在自己的页面上定位；右栏预览与「在页面打开」尚未支持音频
+  if (source.kind === "audio-note") return;
   const opened = preview
     ? preview(source, time, from)
     : import("./openVideoPage").then(({ openVideoPage }) =>

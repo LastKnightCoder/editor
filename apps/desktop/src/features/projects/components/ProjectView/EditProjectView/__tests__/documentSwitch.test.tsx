@@ -12,6 +12,7 @@ vi.mock("../../EditProjectItem", () => ({
   default: ({ projectItemId }: { projectItemId: number }) => <div>文档 {projectItemId}</div>,
 }));
 vi.mock("../../VideoNoteView", () => ({ default: () => null }));
+vi.mock("../../AudioNoteView", () => ({ default: () => null }));
 vi.mock("@/features/whiteboards/components/BoardCanvas", () => ({ BoardCanvas: () => null }));
 vi.mock("../../WebViewProjectItemView", () => ({ default: () => null }));
 vi.mock("../../TableProjectItemView", () => ({ default: () => null }));

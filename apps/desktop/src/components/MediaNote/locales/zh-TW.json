@@ -37,5 +37,21 @@
   "transcript.emptyAi.video": "也能讓 AI 根據影片內容回答",
   "note.emptyHint.video": "邊看邊記，一鍵插入時間戳記和擷取畫面",
   "note.placeholder.video": "邊看邊記…",
-  "note.removeFrom.video": "從影片中移除"
+  "note.removeFrom.video": "從影片中移除",
+  "marker.timestamp": "時間戳記",
+  "marker.quote": "摘錄",
+  "marker.screenshot": "擷取畫面",
+  "marker.bookmark": "書籤",
+  "player.back": "倒退 15 秒",
+  "player.forward": "前進 15 秒",
+  "player.play": "播放",
+  "player.pause": "暫停",
+  "player.skipSilence": "跳過靜音",
+  "player.skipSilenceHint": "播放時跳過 1.5 秒以上的停頓",
+  "player.rate": "倍速",
+  "transcript.pendingHint.audio": "可以先開始記筆記，時間戳和書籤不依賴轉錄",
+  "transcript.emptyAi.audio": "也能讓 AI 根據錄音內容回答",
+  "note.emptyHint.audio": "邊聽邊記，時間戳和書籤都能一鍵插入",
+  "note.placeholder.audio": "邊聽邊記…",
+  "note.removeFrom.audio": "從音訊中移除"
 }

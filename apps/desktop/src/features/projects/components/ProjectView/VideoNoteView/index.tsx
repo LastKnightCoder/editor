@@ -8,7 +8,7 @@
 
 import { useProjectVideoI18n } from "./i18n";
 import { projectVideoT } from "./binding";
-import { mediaNoteTitle } from "@/components/MediaNote/binding";
+import { MarkerTip } from "@/components/MediaNote/MarkerTip";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocalStorageState, useSize } from "ahooks";
 import {
@@ -267,18 +267,10 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
       noteMarkers.map(marker => ({
         id: marker.id,
         time: marker.time,
-        kind: marker.kind,
-        content: (
-          <>
-            {marker.text || t(`marker.${marker.kind}`)}
-            <span className="text-ink-3 text-tau-micro mt-0.5 block">
-              {t(`marker.${marker.kind}`)} ·{" "}
-              {mediaNoteTitle(marker.noteTitle, marker.noteIndex ?? 0)}
-            </span>
-          </>
-        ),
+        kind: marker.kind === "bookmark" ? "timestamp" : marker.kind,
+        content: <MarkerTip marker={marker} />,
       })),
-    [noteMarkers, t]
+    [noteMarkers]
   );
   const quotedIndexes = useMemo(
     () => quotedSegmentIndexes(noteMarkers, videoNote?.transcriptSegments),

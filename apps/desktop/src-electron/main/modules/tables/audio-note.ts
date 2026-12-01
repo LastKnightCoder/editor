@@ -5,6 +5,7 @@ import type { AudioNote, TranscriptSegment } from "@/types";
 import { isVideoNoteInsights } from "@/types/video-note";
 import Operation from "./operation";
 import AudioNoteItemTable from "./audio-note-item";
+import { ContentIdentityTable } from "./content-identity";
 
 interface AudioNoteRow {
   id: number;
@@ -43,6 +44,7 @@ export default class AudioNoteTable {
       "update-audio-note-insights": this.updateInsights.bind(this),
       "update-audio-note-speakers": this.updateSpeakers.bind(this),
       "delete-audio-note": this.remove.bind(this),
+      "audio-note:reference": this.reference.bind(this),
     };
   }
 
@@ -156,6 +158,11 @@ export default class AudioNoteTable {
       payload.id
     );
     return this.getById(db, payload.id);
+  }
+
+  /** 稳定来源身份：写进笔记时间戳，复制到别处也认得出是哪段音频 */
+  static reference(db: Database.Database, id: number) {
+    return ContentIdentityTable.reference(db, "audio-note", id);
   }
 
   /** 删除条目、笔记正文；音频文件不直接删，失去引用后由资源清理处理 */

@@ -59,7 +59,8 @@ export function useVideoSourceStatus(source: VideoSourceRef | undefined): Resolv
       ? videoSourceKeys.status(database, source)
       : [...videoSourceKeys.root(database), "none"],
     queryFn: async () => (await getVideoSourceStatus([source!]))[0],
-    enabled: connected && !!source,
+    // 音频笔记的来源状态尚未接入主进程，先只按插入时的快照显示
+    enabled: connected && !!source && source.kind === "video-note",
     staleTime: 60_000,
   });
   const status = query.data;

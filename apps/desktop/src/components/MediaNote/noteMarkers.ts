@@ -9,7 +9,7 @@ export interface NoteMarker {
   id: string;
   /** 秒 */
   time: number;
-  kind: "timestamp" | "quote" | "screenshot";
+  kind: "timestamp" | "quote" | "screenshot" | "bookmark";
   /** 所在段落文字（摘录即原句），截帧取说明 */
   text: string;
   noteId: number;
@@ -26,7 +26,13 @@ const snippet = (text: string) => {
   return clean.length > SNIPPET_MAX ? `${clean.slice(0, SNIPPET_MAX)}…` : clean;
 };
 
-type MarkerNode = { type?: string; time?: unknown; caption?: unknown; children?: Descendant[] };
+type MarkerNode = {
+  type?: string;
+  time?: unknown;
+  variant?: unknown;
+  caption?: unknown;
+  children?: Descendant[];
+};
 
 export function extractNoteMarkers(
   content: Descendant[] | undefined,
@@ -47,7 +53,7 @@ export function extractNoteMarkers(
         markers.push({
           id,
           time: element.time,
-          kind: inQuote ? "quote" : "timestamp",
+          kind: element.variant === "bookmark" ? "bookmark" : inQuote ? "quote" : "timestamp",
           text: snippet(block ? Node.string(block) : ""),
           noteId: note.id,
           noteTitle: note.title,

@@ -1,0 +1,21 @@
+{
+  "audio.missing": "Audio note not found",
+  "audio.missingHint": "It may have been deleted or failed to load",
+  "audio.untitled": "Untitled audio",
+  "error.load": "Failed to load",
+  "source.local": "Local audio",
+  "source.remote": "Remote audio",
+  "source.recording": "Recording",
+  "source.unavailable": "This audio can't be played right now",
+  "source.fileMissing": "Audio file not found",
+  "status.notTranscribed": "Not transcribed",
+  "note.timestamp": "Insert timestamp",
+  "note.timestampShortcut": "Insert current timestamp (⌘⇧T)",
+  "note.bookmark": "Bookmark",
+  "note.bookmarkShortcut": "Bookmark the current time (⌘⇧B)",
+  "note.quoteCurrent": "Quote current",
+  "note.quoteCurrentShortcut": "Quote the sentence playing now (⌘⇧U)",
+  "note.noCurrentSentence": "Quoting the current sentence needs a transcript",
+  "command.bookmark": "Insert bookmark",
+  "command.quoteCurrent": "Quote current sentence"
+}
