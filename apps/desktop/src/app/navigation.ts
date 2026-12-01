@@ -26,6 +26,7 @@ import {
   FolderKanban,
   Table,
   Send,
+  Earth,
   MessageCircle,
   Sparkles,
   Plug,
@@ -252,7 +253,7 @@ export const NAV_SECTIONS: NavSection<LucideIcon>[] = [
     ],
   },
   {
-    // 对外：实时协作 → 静态发布
+    // 对外：实时协作 → 单篇公开链接 → 静态站点
     id: SIDEBAR_GROUPS.sharing,
     collapseKey: "分享",
     get label() {
@@ -268,6 +269,13 @@ export const NAV_SECTIONS: NavSection<LucideIcon>[] = [
         badge: "collab-requests",
         children: "collaboration-sessions",
       }, // features/collaboration（共享内容作为子项嵌套在此入口下）
+      {
+        key: "public-share",
+        get label() {
+          return appTranslator.t("nav.public-share");
+        },
+        icon: Earth,
+      }, // features/public-share（单篇快照公开链接的管理页；关掉时文档菜单也不给发布入口）
       {
         key: "publish",
         get label() {

@@ -1,8 +1,9 @@
 /**
- * 设置 › 公开分享：当前资料库已授权空间的全部分享（服务端事实，本机只缓存）、用量、
- * 设备关联与空间合并。本机找不到原文的分享仍可打开、复制和取消，但不能更新。
+ * 公开分享页（侧栏「分享」组）：当前资料库已授权空间的全部分享（服务端事实，本机只缓存）、
+ * 用量、设备关联与空间合并。本机找不到原文的分享仍可打开、复制和取消，但不能更新。
+ * 外壳为一整张纸（同 MCP / 发布页）。
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import {
   ChevronDown,
   CloudOff,
@@ -23,10 +24,20 @@ import {
   ShieldOff,
   WifiOff,
 } from "lucide-react";
-import { Button, ConfirmDialog, IconButton, Input, Loading, Menu, Panel, cn, toast } from "@tau/ui";
+import {
+  Button,
+  ConfirmDialog,
+  FadeScroll,
+  IconButton,
+  Input,
+  Menu,
+  Panel,
+  Spinner,
+  cn,
+  toast,
+} from "@tau/ui";
 import { openExternal } from "@/commands/extra";
 import { getProjectItemById } from "@/commands/project";
-import { useSettingsStore } from "@/app/settingsStore";
 import { openPage } from "@/services/page-navigation";
 import type { PublicShareOverview, PublicShareRow } from "@/types/public-share";
 import { formatShareBytes, formatShareDate, formatShareTime } from "../format";
@@ -65,7 +76,6 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 function openOriginal(row: PublicShareRow) {
   const local = row.local;
   if (!local) return;
-  useSettingsStore.getState().closeSettings();
   try {
     if (local.kind === "article") openPage("article-detail", { id: local.id });
     else if (local.kind === "card") openPage("card-detail", { id: local.id });
@@ -79,7 +89,26 @@ function openOriginal(row: PublicShareRow) {
   }
 }
 
-export function PublicShareSettings() {
+export function PublicShareView() {
+  const { t } = usePublicShareI18n();
+  return (
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-[1720px] flex-col px-4 pt-1 pb-4">
+      <div className="bg-surface shadow-card rounded-tau-lg flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex flex-none flex-col px-8 pt-5">
+          <h1 className="text-tau-title-lg flex h-10 items-center font-semibold tracking-[-0.01em]">
+            {t("page.title")}
+          </h1>
+          <p className="text-tau-meta text-ink-2 mt-1 px-0.5 pb-3">{t("page.description")}</p>
+        </div>
+        <FadeScroll className="mb-4 min-h-0 flex-1 pt-3 pr-[26px] pb-2 pl-8">
+          <ShareManager />
+        </FadeScroll>
+      </div>
+    </div>
+  );
+}
+
+function ShareManager() {
   const { t, locale } = usePublicShareI18n();
   const [viewSourceId, setViewSourceId] = useState<string | undefined>(undefined);
   const query = usePublicShareOverview(viewSourceId);
@@ -118,7 +147,12 @@ export function PublicShareSettings() {
       .sort((left, right) => right.publishedAt - left.publishedAt);
   }, [filter, overview?.shares, search]);
 
-  if (query.isPending) return <Loading />;
+  if (query.isPending)
+    return (
+      <div className="grid place-items-center py-16">
+        <Spinner />
+      </div>
+    );
   if (query.error || !overview)
     return (
       <Empty icon={CloudOff} title={t("list.errorTitle")} detail={errorText(query.error)}>
@@ -314,7 +348,7 @@ export function PublicShareSettings() {
       )}
 
       {ready && (
-        <Panel className="p-0">
+        <Panel className="overflow-hidden p-0">
           <div className="flex flex-wrap items-center gap-2 px-3 pt-3 pb-2">
             <div className="relative w-[260px] max-w-full">
               <Search
@@ -348,7 +382,9 @@ export function PublicShareSettings() {
             <span className="flex-1" />
             {overview.fetchedAt && (
               <span className="text-tau-meta text-ink-3">
-                {t("list.fetchedAt", { time: formatShareTime(overview.fetchedAt, locale) })}
+                {t("list.fetchedAt", {
+                  time: formatShareTime(overview.fetchedAt, locale),
+                })}
               </span>
             )}
             <IconButton
@@ -369,9 +405,10 @@ export function PublicShareSettings() {
             <div role="table" aria-label={t("list.title")} className="border-line-2 border-t">
               <div
                 role="row"
-                className="text-ink-3 grid min-h-[30px] grid-cols-[minmax(0,1fr)_96px_40px] items-center gap-3 px-3 text-[11.5px] md:grid-cols-[minmax(0,1fr)_108px_128px_72px_96px]"
+                className="text-ink-3 grid min-h-[30px] grid-cols-[minmax(0,1fr)_76px_96px_40px] items-center gap-3 px-3 text-[11.5px] md:grid-cols-[minmax(0,1fr)_84px_108px_128px_72px_96px]"
               >
                 <span role="columnheader">{t("list.col.title")}</span>
+                <span role="columnheader">{t("list.col.type")}</span>
                 <span role="columnheader">{t("list.col.state")}</span>
                 <span role="columnheader" className="hidden md:block">
                   {t("list.col.published")}
@@ -492,7 +529,31 @@ function Empty({
   );
 }
 
-const TYPE_KEY = { doc: "type.doc", article: "type.article", card: "type.card" } as const;
+const TYPE_KEY = {
+  doc: "type.doc",
+  article: "type.article",
+  card: "type.card",
+} as const;
+
+/** 类型色与发布页的内容类型一致（卡片 tag-1 / 文章 tag-2 / 项目文档 tag-4） */
+const TYPE_TONE = {
+  card: "bg-tag-1-soft text-tag-1",
+  article: "bg-tag-2-soft text-tag-2",
+  doc: "bg-tag-4-soft text-tag-4",
+} as const;
+
+function TypeTag({ type, children }: { type: keyof typeof TYPE_TONE; children: ReactNode }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex h-[20px] items-center rounded-full px-2 text-[11px] font-medium whitespace-nowrap",
+        TYPE_TONE[type]
+      )}
+    >
+      {children}
+    </span>
+  );
+}
 
 function ShareRowView({
   row,
@@ -520,11 +581,26 @@ function ShareRowView({
       ? t("row.offlineUpdate")
       : t("action.update");
   const copy = () => void copyShareUrl(row.url, t("toast.copied"));
+  const notes = [
+    !row.local && active && (
+      <span className="text-warn inline-flex items-center gap-1">
+        <FileQuestion className="size-3" strokeWidth={1.75} aria-hidden />
+        {t("row.noLocal")}
+      </span>
+    ),
+    row.modified && <span className="text-warn">{t("mark.modified")}</span>,
+    !active && <span>{t("row.linkGone")}</span>,
+    active && row.sharedResourceCount > 0 && (
+      <span className="truncate">
+        {t("row.sharedResources", { count: row.sharedResourceCount })}
+      </span>
+    ),
+  ].filter(Boolean);
   return (
     <div
       role="row"
       className={cn(
-        "border-line-2 hover:bg-hover grid min-h-[54px] grid-cols-[minmax(0,1fr)_96px_40px] items-center gap-3 border-b px-3 py-1.5 last:border-b-0 md:grid-cols-[minmax(0,1fr)_108px_128px_72px_96px]",
+        "border-line-2 hover:bg-hover grid min-h-[54px] grid-cols-[minmax(0,1fr)_76px_96px_40px] items-center gap-3 border-b px-3 py-1.5 last:border-b-0 md:grid-cols-[minmax(0,1fr)_84px_108px_128px_72px_96px]",
         !active && "opacity-80"
       )}
     >
@@ -537,23 +613,20 @@ function ShareRowView({
         >
           {row.title}
         </b>
-        <span className="text-ink-3 flex min-w-0 items-center gap-1.5 text-[11.5px]">
-          <span>{t(TYPE_KEY[row.contentType])}</span>
-          {!row.local && active && (
-            <span className="text-warn inline-flex items-center gap-1">
-              · <FileQuestion className="size-3" strokeWidth={1.75} aria-hidden />
-              {t("row.noLocal")}
-            </span>
-          )}
-          {row.modified && <span className="text-warn">· {t("mark.modified")}</span>}
-          {!active && <span>· {t("row.linkGone")}</span>}
-          {active && row.sharedResourceCount > 0 && (
-            <span className="truncate">
-              · {t("row.sharedResources", { count: row.sharedResourceCount })}
-            </span>
-          )}
-        </span>
+        {notes.length > 0 && (
+          <span className="text-ink-3 flex min-w-0 items-center gap-1.5 text-[11.5px]">
+            {notes.map((note, index) => (
+              <Fragment key={index}>
+                {index > 0 && <span aria-hidden>·</span>}
+                {note}
+              </Fragment>
+            ))}
+          </span>
+        )}
       </div>
+      <span role="cell">
+        <TypeTag type={row.contentType}>{t(TYPE_KEY[row.contentType])}</TypeTag>
+      </span>
       <span role="cell">
         {state === "public" && <Chip tone="ok">{t("state.public")}</Chip>}
         {state === "disabled" && <Chip tone="danger">{t("state.disabled")}</Chip>}

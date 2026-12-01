@@ -343,7 +343,7 @@ export function CardDetailView() {
                       >
                         {shared ? t("detail.members") : t("detail.startCollab")}
                       </Menu.Item>
-                      {isElectron && (
+                      {isElectron && publicShareMenu && (
                         <Menu.Item
                           icon={
                             <publicShareMenu.icon

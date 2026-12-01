@@ -24,6 +24,7 @@ export const FEATURE_DESCRIPTION_KEYS: Readonly<Record<string, FeatureCopyKey>> 
   skills: "description.skills",
   mcp: "description.mcp",
   collaboration: "description.collaboration",
+  "public-share": "description.public-share",
   publish: "description.publish",
 };
 

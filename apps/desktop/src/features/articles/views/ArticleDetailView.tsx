@@ -382,7 +382,7 @@ export function ArticleDetailView() {
         >
           {t(shared ? "menu.members" : "menu.share")}
         </Menu.Item>
-        {isElectron && (
+        {isElectron && publicShareMenu && (
           <Menu.Item
             icon={<publicShareMenu.icon className="size-[15px] shrink-0" strokeWidth={1.75} />}
             onSelect={() => openPublicShare({ kind: "article", id: editingArticle.id })}

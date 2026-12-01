@@ -192,7 +192,8 @@ export function useProjectItemActions(options: ActionTarget) {
         options.projectItem,
         shared,
         flashcardsEnabled,
-        publicShareMenu.label
+        Boolean(publicShareMenu),
+        publicShareMenu?.label
       ),
     [
       t,

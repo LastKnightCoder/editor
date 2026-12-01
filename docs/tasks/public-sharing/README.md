@@ -428,7 +428,7 @@ D1 和 R2 不构成跨产品原子事务。顺序应是先准备并验证不可�
 | 渲染器改造   | `packages/blog/src/load.ts`                            | 单插件读取、摘要、求值或校验失败只跳过该插件，对应节点显示占位；其他插件与正文照常渲染。                                                                                                |
 | 主进程服务   | `apps/desktop/src-electron/main/modules/public-share/` | 单篇快照生成（复用 `PublishImages`、`PublishPluginCatalog`、`build*InitData`）、资源摘要、云端调用；IPC 走 `libraryRequestHandler`，携带连接身份。                                      |
 | 私有凭据     | `userData/public-share/<sourceId>.json`                | 仿 `plugin-center-visitor`：只在主进程使用，secret 经 safeStorage 加密，不随主库下载覆盖。                                                                                              |
-| 桌面界面     | 新建 `apps/desktop/src/features/public-share/`         | 按 home 四件套组织：发布面板、设置「连接」组下的「公开分享」分区、设备关联与空间合并、标题栏状态标记；三语词典。                                                                        |
+| 桌面界面     | 新建 `apps/desktop/src/features/public-share/`         | 按 home 四件套组织：发布面板、侧栏「分享」组下的「公开分享」页（可在设置 › 功能关闭，关闭后文档菜单与标题栏标记一并收起）、设备关联与空间合并、标题栏状态标记；三语词典。               |
 
 ### 14.2 执行顺序
 

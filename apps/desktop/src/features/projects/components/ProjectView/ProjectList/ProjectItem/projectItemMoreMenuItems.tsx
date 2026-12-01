@@ -51,6 +51,8 @@ export const getProjectItemMoreMenuItems = (
   shared = false,
   /** 闪卡复习关掉时不给制卡入口 */
   flashcards = true,
+  /** 公开分享关掉时不给发布入口 */
+  publicShare = true,
   publicShareLabel = t("publicShare")
 ): MenuEntryList => {
   if (projectItem?.projectItemType === EProjectItemType.Document) {
@@ -75,7 +77,7 @@ export const getProjectItemMoreMenuItems = (
       shared
         ? { key: "collaboration", label: t("members"), icon: menuIcon(Users) }
         : { key: "collaboration", label: t("share"), icon: menuIcon(Share2) },
-      ...(isElectron
+      ...(isElectron && publicShare
         ? [{ key: "public-share", label: publicShareLabel, icon: menuIcon(Globe) }]
         : []),
       {

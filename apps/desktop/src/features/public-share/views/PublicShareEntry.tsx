@@ -1,6 +1,10 @@
-/** 文档入口：「更多」菜单项打开发布面板，标题旁的小标记显示已公开状态并可点开同一面板。 */
+/**
+ * 文档入口：「更多」菜单项打开发布面板，标题旁的小标记显示已公开状态并可点开同一面板。
+ * 设置 › 功能里关掉「公开分享」时两者都不出现。
+ */
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Globe } from "lucide-react";
+import { useFeatureEnabled } from "@/app/featureQueries";
 import type { PublicShareTarget } from "@/types/public-share";
 import { usePublicShareI18n } from "../i18n";
 import { usePublicShareStatus } from "../queries";
@@ -27,14 +31,15 @@ export function usePublicShareDialog(beforeReview?: () => Promise<unknown>): {
   return { open: show, dialog };
 }
 
-/** 菜单项文案与图标；各功能域按自己的菜单组件渲染。 */
+/** 菜单项文案与图标，功能关掉时为 null；各功能域按自己的菜单组件渲染。 */
 export function usePublicShareMenuLabel(target: PublicShareTarget | null) {
   const { t } = usePublicShareI18n();
-  const { data } = usePublicShareStatus(target);
+  const enabled = useFeatureEnabled("public-share");
+  const { data } = usePublicShareStatus(enabled ? target : null);
   const published = Boolean(data?.share);
   return useMemo(
-    () => ({ label: t(published ? "menu.update" : "menu.entry"), icon: Globe }),
-    [published, t]
+    () => (enabled ? { label: t(published ? "menu.update" : "menu.entry"), icon: Globe } : null),
+    [enabled, published, t]
   );
 }
 
@@ -46,9 +51,10 @@ export function PublicShareMark({
   onOpen: () => void;
 }) {
   const { t } = usePublicShareI18n();
-  const { data } = usePublicShareStatus(target);
+  const enabled = useFeatureEnabled("public-share");
+  const { data } = usePublicShareStatus(enabled ? target : null);
   const share = data?.share;
-  if (!share) return null;
+  if (!enabled || !share) return null;
   const disabled = share.moderation.state === "disabled";
   const label = disabled
     ? t("mark.disabled")

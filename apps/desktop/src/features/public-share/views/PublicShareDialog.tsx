@@ -25,7 +25,7 @@ import { Button, Checkbox, ConfirmDialog, Dialog, DialogBody, Spinner, toast } f
 import { off, on } from "@/electron";
 import { openExternal } from "@/commands/extra";
 import { openFeedbackWindow } from "@/commands/feedback";
-import { useSettingsStore } from "@/app/settingsStore";
+import { openPage } from "@/services/page-navigation";
 import type {
   PublicShareCheck,
   PublicShareError,
@@ -650,7 +650,7 @@ export function PublicShareDialog({
 
 function openManage(close: () => void) {
   close();
-  useSettingsStore.getState().openSettings("publicShare");
+  openPage("public-share");
 }
 
 export function CancelImpact({
