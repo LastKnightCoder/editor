@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>白板 · 通用编辑</title>
+<!-- 视觉参考，非导出源（D-001）。规格见 docs/tasks/whiteboard-editing/README.md。 -->
+<link rel="stylesheet" href="editing.css">
+</head>
+<body>
+  <header class="top">
+    <h1>白板 · 通用编辑</h1>
+    <nav class="scenes" id="scenes"></nav>
+    <span class="sp"></span>
+    <button class="ghost" id="keysToggle">快捷键</button>
+    <button class="ghost" id="themeToggle">深色</button>
+  </header>
+  <p class="brief" id="brief"></p>
+  <main class="sheet">
+    <div class="stage" id="stage">
+      <div class="world" id="world"></div>
+      <svg class="guides" id="guides"></svg>
+      <div class="overlay" id="overlay"></div>
+    </div>
+    <div class="chrome bar" id="bar"></div>
+    <div class="tip" id="tip"></div>
+    <div class="chrome attr gone" id="attr"></div>
+    <div class="chrome pop" id="pop"></div>
+    <div class="chrome pop menu" id="menu"></div>
+    <div class="chrome pop menu subm" id="submenu"></div>
+    <div class="chrome toast" id="toast"></div>
+    <aside class="chrome keys gone" id="keys"></aside>
+  </main>
+  <script src="editing.js"></script>
+</body>
+</html>

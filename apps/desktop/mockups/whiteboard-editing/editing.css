@@ -1,0 +1,717 @@
+/* 白板通用编辑设计稿：视觉参考，非导出源（D-001）。实现时改组件 Tailwind 类。 */
+:root {
+  --bg-page: #f3eee2;
+  --bg-surface: #fffdf9;
+  --bg-hover: rgba(67, 57, 44, 0.06);
+  --bg-press: rgba(67, 57, 44, 0.1);
+  --ink-1: #43392c;
+  --ink-2: #6a5c49;
+  --ink-3: #a89a85;
+  --accent-text: #a05236;
+  --accent-soft: hsla(22, 58%, 42%, 0.12);
+  --line-1: #e9e1d2;
+  --line-2: rgba(200, 188, 168, 0.45);
+  --canvas: #fbf7ef;
+  --dot: rgba(67, 57, 44, 0.26);
+  --lift: 0 1px 2px rgba(120, 100, 70, 0.08), 0 6px 16px -8px rgba(120, 100, 70, 0.32);
+  --float: 0 2px 6px rgba(120, 100, 70, 0.1), 0 14px 32px -12px rgba(120, 100, 70, 0.38);
+  --el-blue: #dbe8fb;
+  --el-green: #e4f1ea;
+  --el-amber: #f6e3cf;
+  --el-rose: #f6dde0;
+  --st-blue: #6f8fc4;
+  --st-green: #6aa384;
+  --st-amber: #c48a52;
+  --st-rose: #c27580;
+  --guide: #d0623f;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root[data-theme="cocoa"] {
+  --bg-page: #1f1a15;
+  --bg-surface: #2a241e;
+  --bg-hover: rgba(240, 228, 210, 0.07);
+  --bg-press: rgba(240, 228, 210, 0.12);
+  --ink-1: #efe6d8;
+  --ink-2: #c7b9a4;
+  --ink-3: #8a7c68;
+  --accent-text: #e3a17f;
+  --accent-soft: hsla(24, 62%, 60%, 0.16);
+  --line-1: #3a3229;
+  --line-2: rgba(240, 228, 210, 0.1);
+  --canvas: #241f1a;
+  --dot: rgba(240, 228, 210, 0.17);
+  --lift: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 20px -8px rgba(0, 0, 0, 0.55);
+  --float: 0 2px 6px rgba(0, 0, 0, 0.35), 0 16px 36px -12px rgba(0, 0, 0, 0.6);
+  --el-blue: #2f3b4d;
+  --el-green: #2d3d34;
+  --el-amber: #4a3828;
+  --el-rose: #4a2f33;
+  --st-blue: #8fb0e6;
+  --st-green: #8cc6a5;
+  --st-amber: #e0a873;
+  --st-rose: #e096a0;
+  --guide: #ec8a66;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  background: var(--bg-page);
+  color: var(--ink-1);
+  font:
+    13px/1.6 -apple-system,
+    "PingFang SC",
+    "MiSans",
+    "Microsoft YaHei",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+kbd {
+  font:
+    10.5px/1 ui-monospace,
+    Consolas,
+    monospace;
+  background: var(--bg-hover);
+  border-radius: 4px;
+  padding: 2px 5px;
+  color: var(--ink-2);
+}
+svg {
+  display: block;
+}
+
+/* ───────── 顶部：场景切换 ───────── */
+.top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 18px;
+}
+.top h1 {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.scenes {
+  display: flex;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.scenes button {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.scenes button:hover {
+  background: var(--bg-hover);
+  color: var(--ink-1);
+}
+.scenes button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.top .sp {
+  flex: 1;
+}
+.top .ghost {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.top .ghost:hover {
+  background: var(--bg-hover);
+  color: var(--ink-1);
+}
+
+.brief {
+  flex: none;
+  margin: 0 18px 10px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  min-height: 20px;
+}
+.brief b {
+  color: var(--ink-1);
+  font-weight: 500;
+}
+
+.sheet {
+  position: relative;
+  flex: 1;
+  margin: 0 14px 14px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--canvas);
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.stage {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(var(--dot) 1px, transparent 1.2px);
+  background-size: 20px 20px;
+  touch-action: none;
+  user-select: none;
+}
+.stage.hand {
+  cursor: grab;
+}
+.stage.hand.grabbing {
+  cursor: grabbing;
+}
+.world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+/* ───────── 元素 ───────── */
+.el {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 8px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.el .body {
+  position: absolute;
+  inset: 0;
+  background: var(--fill);
+  border: var(--sw, 1.5px) var(--ls, solid) var(--stroke);
+}
+.el .label {
+  position: relative;
+  color: var(--ink-1);
+  pointer-events: none;
+}
+.el.rect .body {
+  border-radius: 8px;
+}
+.el.ellipse .body {
+  border-radius: 50%;
+}
+.el.poly .body {
+  border: 0;
+  background: none;
+}
+.el.poly .body svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.el.poly .body polygon {
+  fill: var(--fill);
+  stroke: var(--stroke);
+  stroke-width: var(--sw, 1.5px);
+  vector-effect: non-scaling-stroke;
+}
+.el.text .body {
+  background: none;
+  border: 0;
+}
+.el.text {
+  font-size: 16px;
+  font-weight: 500;
+}
+.el.locked .lockmark {
+  display: grid;
+}
+.lockmark {
+  display: none;
+  position: absolute;
+  right: -8px;
+  top: -8px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  place-items: center;
+  background: var(--bg-surface);
+  color: var(--ink-3);
+  box-shadow:
+    var(--lift),
+    0 0 0 1px var(--line-2);
+  opacity: 0;
+  transition: opacity 0.12s var(--ease-out);
+}
+.el.locked:hover .lockmark,
+.el.locked.sel .lockmark {
+  opacity: 1;
+}
+.lockmark svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* ───────── 选择、组合、手柄 ───────── */
+.overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.selbox {
+  position: absolute;
+  border: 1.5px solid var(--accent-text);
+  border-radius: 2px;
+  transform-origin: center;
+}
+.selbox.locked {
+  border-style: dashed;
+  border-color: var(--ink-3);
+}
+.selbox.member {
+  border-width: 1px;
+}
+.groupbox {
+  position: absolute;
+  border: 1px dashed var(--accent-text);
+  border-radius: 4px;
+  opacity: 0.7;
+}
+.handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -5px 0 0 -5px;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--accent-text);
+  border-radius: 2px;
+}
+.rot {
+  position: absolute;
+  left: 50%;
+  top: -30px;
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--bg-surface);
+  color: var(--accent-text);
+  box-shadow:
+    var(--lift),
+    0 0 0 1.5px var(--accent-text);
+  pointer-events: auto;
+  cursor: grab;
+}
+.rot svg {
+  width: 11px;
+  height: 11px;
+}
+.rot::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 18px;
+  width: 1.5px;
+  height: 12px;
+  margin-left: -0.75px;
+  background: var(--accent-text);
+}
+.marquee {
+  position: absolute;
+  border: 1px solid var(--accent-text);
+  background: var(--accent-soft);
+  border-radius: 2px;
+}
+.badge {
+  position: absolute;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--ink-1);
+  color: var(--bg-surface);
+  white-space: nowrap;
+  font:
+    500 11px/1.2 ui-monospace,
+    Consolas,
+    monospace;
+  font-variant-numeric: tabular-nums;
+  translate: -50% 0;
+}
+
+/* ───────── 吸附参考线与间距标注 ───────── */
+svg.guides {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.guides .ln {
+  stroke: var(--guide);
+  stroke-width: 1;
+}
+.guides .gap {
+  stroke: var(--guide);
+  stroke-width: 1;
+}
+.guides .tick {
+  stroke: var(--guide);
+  stroke-width: 1;
+}
+.guides .gaptx {
+  fill: var(--guide);
+  font:
+    500 10.5px ui-monospace,
+    Consolas,
+    monospace;
+  text-anchor: middle;
+}
+.guides .gapbg {
+  fill: var(--canvas);
+}
+
+/* ───────── 浮动层通用外观 ───────── */
+.chrome {
+  position: absolute;
+  background: var(--bg-surface);
+  border-radius: 12px;
+  box-shadow:
+    var(--lift),
+    0 0 0 1px var(--line-2);
+}
+.ib {
+  position: relative;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 7px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  font-size: 12.5px;
+  transition:
+    color 0.12s var(--ease-out),
+    background-color 0.12s var(--ease-out);
+}
+.ib:hover {
+  background: var(--bg-hover);
+  color: var(--ink-1);
+}
+.ib[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.ib[aria-expanded="true"] {
+  background: var(--bg-press);
+  color: var(--ink-1);
+}
+.ib:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ib:disabled:hover {
+  background: none;
+  color: var(--ink-2);
+}
+.ib svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.sep {
+  width: 1px;
+  height: 18px;
+  background: var(--line-1);
+  margin: 0 3px;
+  flex: none;
+}
+.swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--fill);
+  box-shadow:
+    inset 0 0 0 2px var(--stroke),
+    0 0 0 1px var(--line-1);
+}
+/* ───────── 工具栏 ───────── */
+.bar {
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+}
+.bar .ib {
+  width: 30px;
+  padding: 0;
+}
+.bar .ib .k {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font:
+    9px/1 ui-monospace,
+    Consolas,
+    monospace;
+  color: var(--ink-3);
+}
+.bar .ib[aria-pressed="true"] .k {
+  color: var(--accent-text);
+}
+.tip {
+  position: absolute;
+  z-index: 8;
+  top: 52px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  translate: -50% 0;
+  background: var(--ink-1);
+  color: var(--bg-surface);
+  font-size: 12px;
+  border-radius: 6px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s var(--ease-out);
+}
+.tip.on {
+  opacity: 1;
+}
+.tip kbd {
+  background: color-mix(in srgb, var(--bg-surface) 20%, transparent);
+  color: inherit;
+}
+
+/* ───────── 浮动属性条 ───────── */
+.attr {
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  translate: -50% 0;
+  transition: opacity 0.12s var(--ease-out);
+}
+.attr.gone {
+  opacity: 0;
+  pointer-events: none;
+}
+.attr .lockstate {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 8px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.attr .lockstate svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ───────── 弹层与菜单 ───────── */
+.pop {
+  z-index: 9;
+  padding: 6px;
+  box-shadow:
+    var(--float),
+    0 0 0 1px var(--line-2);
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+  transform-origin: top center;
+  pointer-events: none;
+  transition:
+    opacity 0.14s var(--ease-out),
+    transform 0.14s var(--ease-out);
+}
+.pop.on {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.pop .hd {
+  padding: 4px 8px 4px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.pop .grid {
+  display: grid;
+  grid-template-columns: repeat(3, 30px);
+  gap: 2px;
+  padding: 0 4px 4px;
+}
+.pop .grid .ib {
+  padding: 0;
+}
+.pop .rowbtns {
+  display: flex;
+  gap: 2px;
+  padding: 0 4px 4px;
+}
+.pop .rowbtns .ib {
+  flex: 1;
+}
+.pop .swatches {
+  display: flex;
+  gap: 4px;
+  padding: 2px 6px 6px;
+}
+.pop .swatches button {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+}
+.pop .swatches button:hover {
+  background: var(--bg-hover);
+}
+.pop .swatches button[aria-pressed="true"] {
+  background: var(--accent-soft);
+}
+
+.menu {
+  z-index: 10;
+  width: 228px;
+  padding: 5px;
+}
+.menu .mi {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  text-align: left;
+  color: var(--ink-1);
+}
+.menu .mi:hover {
+  background: var(--bg-hover);
+}
+.menu .mi:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+.menu .mi:disabled:hover {
+  background: none;
+}
+.menu .mi svg {
+  width: 15px;
+  height: 15px;
+  color: var(--ink-2);
+  flex: none;
+}
+.menu .mi .tx {
+  flex: 1;
+}
+.menu .mi .why {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.menu .mi kbd {
+  background: none;
+  padding: 0;
+  color: var(--ink-3);
+}
+.menu .mi.danger {
+  color: #b5483a;
+}
+.menu .mi.danger svg {
+  color: currentColor;
+}
+.menu .mi.sub::after {
+  content: "›";
+  color: var(--ink-3);
+  margin-left: 4px;
+}
+.menu .div {
+  height: 1px;
+  background: var(--line-1);
+  margin: 4px 6px;
+}
+.menu.subm {
+  width: 200px;
+}
+
+/* ───────── 提示与快捷键卡 ───────── */
+.toast {
+  left: 50%;
+  bottom: 16px;
+  z-index: 11;
+  height: 32px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  translate: -50% 0;
+  font-size: 12.5px;
+  color: var(--ink-1);
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition:
+    opacity 0.14s var(--ease-out),
+    transform 0.14s var(--ease-out);
+}
+.toast.on {
+  opacity: 1;
+  transform: none;
+}
+.keys {
+  right: 12px;
+  bottom: 12px;
+  z-index: 6;
+  width: 236px;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.keys h3 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-1);
+  margin-bottom: 6px;
+}
+.keys .r {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  height: 22px;
+  align-items: center;
+}
+.keys.gone {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pop,
+  .toast,
+  .tip,
+  .attr {
+    transition: none;
+  }
+}

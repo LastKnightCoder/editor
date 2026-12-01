@@ -95,6 +95,8 @@
 
 [在当前白板与 Agent 共同编辑](./tasks/whiteboard-agent/README.md) 记录当前页 MCP 工具、协作身份、实时提交与压测验收计划。
 
+[白板通用编辑与功能补齐](./tasks/whiteboard-editing/README.md) 记录相对专业白板的功能缺口与优先级、旋转 / 组合 / 锁定等通用编辑的交互规格、待决项与设计稿位置。
+
 [白板标签插件](./tasks/whiteboard-tag-plugin/README.md) 记录标签插件的数据模型、为它补的 SDK 通用倾斜与元素文字输入、设计稿位置与验收清单。
 
 [在线视频批量添加](./tasks/online-video-batch/README.md) 记录 B 站合集 / 分 P 批量添加的 SDK 可选接口、宿主流程、入口范围与设计稿位置。

@@ -11,6 +11,10 @@ export interface BoardElement {
   type: string;
   name?: string;
   groupId?: string;
+  /** 锁定：防误操作，不能移动、缩放与删除；受控 API 与 AI 仍可修改 */
+  locked?: boolean;
+  flipX?: boolean;
+  flipY?: boolean;
   children?: BoardElement[];
   resizable?: boolean;
   autoHeight?: boolean;

@@ -7,6 +7,7 @@ import { ColumnUtil } from "../utils/ColumnUtil";
 import { MindUtil } from "../utils/MindUtil";
 import type { BoardElement } from "../types/element";
 import type { CanvasBinding } from "./binding";
+import { whiteboardEditingFields } from "@tau/collaboration";
 
 export const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 export const authorSnapshot = (
@@ -179,6 +180,7 @@ export function project(binding: CanvasBinding, node: WhiteboardElementSnapshot)
     ...(node.name === undefined ? {} : { name: node.name }),
     ...(type ? binding.feedback.get(node.id) : undefined),
     ...canvasFields(node, type),
+    ...whiteboardEditingFields(node.style),
     ...(container === "free" || container === "layout" || children.length ? { children } : {}),
   };
   const previous = binding.projections.get(node.id);

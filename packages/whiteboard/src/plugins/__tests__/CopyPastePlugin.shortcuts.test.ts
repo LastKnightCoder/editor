@@ -12,10 +12,14 @@ const createElement = (id: string): BoardElement =>
   ({ id, type: "geometry", x: 0, y: 0, width: 120, height: 80 }) as BoardElement;
 
 /** 无扩展运行时的 board stub（删除项文字走 formatHotkey 兜底） */
-const createBoardStub = (extensions?: { api: { getShortcut(commandId: string): string | null } }) =>
+const createBoardStub = (extensions?: {
+  api: { getShortcut(commandId: string): string | null };
+  isCommandEnabled(commandId: string): boolean;
+}) =>
   ({
     children: [],
     readonly: false,
+    captureSubmission: () => () => true,
     selection: { selectedElements: [], selectArea: null },
     presentationManager: { isPresentationMode: false, isCreatingSequence: false },
     capabilityService: { shouldReverseChildren: () => true, requiresRelayout: () => false },
@@ -53,19 +57,20 @@ describe("CopyPastePlugin 右键菜单快捷键文字", () => {
     expect(items.find(item => item.key === "delete")?.shortcut).toBe("Delete");
   });
 
-  it("无选中时禁用的复制项仍显示平台文字", () => {
+  it("空白处的粘贴项显示平台文字（展示专用，不走 hotkeys 仲裁）", () => {
     stubHotkeyPlatform("mac");
     const items = new CopyPastePlugin().getContextMenu(createContext(createBoardStub(), []));
-    const copy = items.find(item => item.key === "copy");
-    expect(copy?.disabled).toBe(true);
-    expect(copy?.shortcut).toBe("⌘C");
+    expect(items.find(item => item.key === "copy")).toBeUndefined();
+    expect(items.find(item => item.key === "paste")?.shortcut).toBe("⌘V");
   });
 
   it("删除项优先取扩展运行时的绑定文字（getShortcut），复制不经过它", () => {
     stubHotkeyPlatform("mac");
     const getShortcut = vi.fn(() => "覆盖文字");
     const items = new CopyPastePlugin().getContextMenu(
-      createContext(createBoardStub({ api: { getShortcut } }), [createElement("a")])
+      createContext(createBoardStub({ api: { getShortcut }, isCommandEnabled: () => true }), [
+        createElement("a"),
+      ])
     );
     expect(items.find(item => item.key === "delete")?.shortcut).toBe("覆盖文字");
     expect(items.find(item => item.key === "copy")?.shortcut).toBe("⌘C");

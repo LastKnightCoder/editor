@@ -21,6 +21,8 @@ import { createServiceRegistry } from "@tau/shared/service-registry";
 import { IWhiteboardAuthorPermission } from "../extensions/authorAccess";
 import { prepareWhiteboardContract } from "@tau/db-schema/content-contracts";
 import Board from "../Board";
+import { groupElements, ungroupElements, toggleElementsLock } from "../utils/ElementEditUtil";
+import { CopyPastePlugin } from "../plugins/CopyPastePlugin";
 const cleanup: (() => void)[] = [];
 afterEach(() =>
   cleanup
@@ -910,3 +912,50 @@ it.skipIf(process.env.WHITEBOARD_PREVIEW_BENCH !== "1")(
   },
   120000
 );
+
+it("作者元素组合与锁定独立于私有数据，可撤销、重开与复制", async () => {
+  const definition = defineElement<unknown>({
+    type: "example.board.shape",
+    dataVersion: 1,
+    render: () => null,
+    schema: {
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate: (value: unknown) =>
+          value && typeof value === "object" && Object.keys(value).every(key => key === "value")
+            ? { value }
+            : { issues: [{ message: "私有数据不允许额外字段" }] },
+      },
+    },
+  });
+  const f = await fixture(definition);
+  const a = f.create({ value: 1 }),
+    b = f.create({ value: 2 });
+  f.api.select([a, b]);
+  expect(groupElements(f.board, f.board.selection.selectedElements)).toBe(true);
+  const group = f.board.children[0].groupId;
+  f.binding.splitHistory();
+  ungroupElements(f.board, f.board.selection.selectedElements);
+  expect(f.board.children.every(node => node.groupId === undefined)).toBe(true);
+  f.binding.undo();
+  expect(f.board.children.map(node => node.groupId)).toEqual([group, group]);
+  toggleElementsLock(f.board, f.board.selection.selectedElements);
+  f.binding.splitHistory();
+  toggleElementsLock(f.board, f.board.selection.selectedElements);
+  expect(f.board.children.every(node => node.locked === undefined)).toBe(true);
+  f.binding.undo();
+  const reopened = await fixture(definition, Y.encodeStateAsUpdate(f.doc));
+  expect(reopened.board.children.map(node => [node.groupId, node.locked])).toEqual([
+    [group, true],
+    [group, true],
+  ]);
+  expect(reopened.api.getElement(a)?.data).toEqual({ value: 1 });
+  expect(reopened.api.getElement(b)?.data).toEqual({ value: 2 });
+  await new CopyPastePlugin().duplicate(f.board, [...f.board.children]);
+  const copies = f.board.selection.selectedElements;
+  expect(copies[0].groupId).not.toBe(group);
+  expect(copies[0].groupId).toBe(copies[1].groupId);
+  expect(copies.every(node => node.locked === undefined)).toBe(true);
+  expect(copies.map(node => node.data)).toEqual([{ value: 1 }, { value: 2 }]);
+});

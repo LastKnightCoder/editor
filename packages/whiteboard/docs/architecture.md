@@ -143,7 +143,7 @@ Board（数据内核：Operation / undo / 事件总线；阶段 A 未改动，�
 
 演示序列和帧有独立身份、删除标记与位置引用。帧目标集合是一次选择意图，按整体竞争；不同帧独立更新。播放按文档页顺序定位第一个仍有目标的页面，只显示该页可见目标；空帧不改变视口。保存顺序引用不随撤销物理删除；公共历史对竞争导致无法还原的属性保守保留，一次 undo/redo 只处理当前步骤，不继续撤销较早的文字。
 
-无损传输读取当前投影，重新分配页面、元素、正文及演示身份；普通 data、未知版本与固定外部引用保真。只有精确匹配的宿主契约才能解释内部连线/分组。候选分段执行受原命令预算约束，最终以一次增量进入历史，并转交初始化保护范围；初始化载荷不会随创建撤销消失。资源权限与字节读取由宿主完成，失败不部分写入目标。
+无损传输读取当前投影，重新分配页面、元素、正文及演示身份；普通 data、未知版本与固定外部引用保真。只有精确匹配的宿主契约才能解释 data 中的内部连线/分组；宿主保留外壳分组按通用元数据处理。候选分段执行受原命令预算约束，最终以一次增量进入历史，并转交初始化保护范围；初始化载荷不会随创建撤销消失。资源权限与字节读取由宿主完成，失败不部分写入目标。
 
 ### 可编辑文件包
 
@@ -155,7 +155,9 @@ Board（数据内核：Operation / undo / 事件总线；阶段 A 未改动，�
 
 ### 3.1 BoardElement 与能力
 
-- `types/board.ts` 定义 `BoardElement` 通用字段：`id/type/name/groupId/children` 与能力控制 `resizable/autoHeight`。
+- `types/board.ts` 定义 `BoardElement` 通用字段：`id/type/name/groupId/children`、能力控制 `resizable/autoHeight`，以及通用编辑字段 `locked/flipX/flipY`。这些字段登记在协作公共字段表（`collaboration/builtins.ts` 的 `common`），数据字段名单不参与契约摘要，新增字段不改变 contractId 与 dataVersion；旧版本客户端照常打开，只是不解释新字段。
+- 作者元素的公共编辑字段通过外壳 `style` 的 `host.whiteboard.groupId/locked/flipX/flipY` 保留键持久化，不进入插件 `data/schema`。每个键独立合并；空值清除对应画布投影字段，撤销恢复原值。传输对该命名空间的分组与内置 `data.groupId` 统一重映射，不解释作者私有数据。
+- `groupId` 对所有可组合元素通用：点选组内任一元素由 `expandSelectionByGroup` 扩成整组；连线、画框、分栏与导图节点不参与组合，组成员须同一父级，组合时已有组合并成新组、不嵌套。`locked` 是防误操作标记：删除、剪切、全选与排列命令跳过锁定元素，选中全部锁定元素时属性条只显示解锁；受控 API 与 AI 写入不受限。
 - 富文本外观优先读取 `variant/tone`；没有时由旧版 `background/topColor` 只读换算（这两个字段随画布投影，不改写存量数据），都没有时使用透明样式。设置样式时不删除未知字段。渲染、尺寸测量与缩略图使用同一解析函数。脑图的旧主题 ID 读取时映射到当前 `MIND_PALETTES` 配色，未登记值回落默认配色。
 - 脑图布局存在根节点的 `layout` 字段（缺省 `mind`，未登记值按 `mind` 排布），策略位于 `utils/mind-layout/`：每种布局给出排布、父子连线、折叠按钮位置、方向键语义与拖拽落点。`level` 与三级以下的 `direction` 继承是数据规范，与布局无关；单向布局不改写 `direction`，切回 `mind` 恢复原左右分配。单向布局下左右两个折叠标记合一读写。悬停布局卡片的预览坐标只进 `mindThemePreviewStore`，不写文档。拖拽预览与松手提交使用同一目标布局；升级和拖拽（同树换父、跨树、拖出、整图合并）通过 `move_node` 保留节点与正文身份，移动后再对同一结构生成布局与区间补丁。本机根拖动的合并提交补记预览前的属性，撤销同时恢复结构与拖前坐标。
 - 脑图概要是带 `summaryRange { startId, endId }` 的子节点，外框是父节点上的 `boundaries[]`；区间只认非概要兄弟，双向布局下只在起点同侧连成一组。布局只排非概要兄弟（外框首尾留出内边距），概要随后贴在区间外侧的括号尖外；方向键、拖拽插入位置与大纲导出都跳过概要。删除先把端点向区间内收缩，整段删光时外框移除、概要节点连带删除；布局前的 `reconcileRanges` 兜住并发删除与跨文档粘贴造成的端点失效（端点退化为另一端，两端都失效时概要退回普通子节点）。同一区间再次添加概要时复用已有节点与正文；并发生成的重复概要按当前兄弟顺序保留首个概要，其余投影为普通节点，保留身份与正文并避免重叠。不同区间的概要在基础布局后用空间索引检查可见正文，以整棵概要子树向外侧避让；按父级复用范围查询批次，括号向避让后的正文补连线。外框写入由 codec 的 `recordProperties` 分类为记录差异，投影与导入导出仍是 `boundaries[]`；独立外框与同一外框的不同字段可以并发合并，记录存储与删除规则见[协作模型](/packages/collaboration/README.md#白板纯数据模型)。复制、粘贴与迁移导入同步重映射区间 id；transfer 转投影保留原 id，同批多子树统一分配副本身份。包围盒查询的缓存仅在同一批几何计算中有效，每个可见子树至多计算一次；同父节点的区间查询共享按方向分组的兄弟索引。布局放置概要与渲染概要/外框各自创建查询批次，坐标和折叠变化后的下一批重新计算。
@@ -204,7 +206,7 @@ Board（数据内核：Operation / undo / 事件总线；阶段 A 未改动，�
 - 事件处理：鼠标/键盘/指针/粘贴/拖拽/滚轮等（Board 层按顺序分发）。
 - 几何能力：`isHit`、`moveElement`、`getBounds`、`getArrowBindPoint`、`isElementSelected`。
 - 渲染：`render(board,{element,children}) => ReactElement`。
-- 菜单：`getContextMenu(context)` 返回 `PluginContextMenuItem[]`，按 `priority` 排序。
+- 菜单：`getContextMenu(context)` 返回 `PluginContextMenuItem[]`，先按分区 `section` 再按 `priority` 排序。
 - 能力声明：`getCapabilities()`。
 
 ### 4.2 内置元素策略（由 `extensions/builtins.tsx` 与桌面装配组合）
@@ -242,14 +244,17 @@ Board 的私有监听容器按事件保存有序注册集合，并按回调建�
 ### 4.4 右键菜单扩展
 
 - 插件实现 `getContextMenu` 返回菜单项，Board 聚合排序后交给 `ContextMenuLayer`；右键浮层经包内 `internal:context-menu` 事件打开。
+- 分区固定为 `MENU_SECTIONS`（`types/board.ts`）：clipboard（剪切 / 复制 / 粘贴 / 创建副本）→ style（复制 / 粘贴样式）→ arrange（「排列」子菜单：层级、对齐、匹配尺寸）→ structure（组合、锁定、移动到画板页）→ element（未声明分区的类型专属条目）→ output（导出、删除）。分区之间画分隔线；子菜单内用 `subgroup` 分组。通用分区由 `plugins/editMenu.ts` 的 `buildEditMenu` 生成，条目以显式目标 ID 执行已注册命令，置灰状态取相同目标的 `isCommandEnabled`，不可用原因 `disabledReason` 显示在快捷键位置。
+- 浮动属性条最右的「⋯」（`AttributeSetter/EditActions.tsx`）以选区为目标发出同一 `internal:context-menu`，与右键是同一份菜单。
 - 菜单项可 emit `tau.modal.open` 扩展事件，对应扩展的界面层（如导出、媒体 URL 弹窗）监听后弹出选择器（图片/视频/音频/Webview/白板）。文档不走弹窗：`/`、工具栏、右键与从文档卡连接点拖到空白处都发 `tau.document.insert`（`DOCUMENT_INSERT_EVENT`），宿主就地打开检索，选定后调 `placeDocuments` 一次提交插入、连线与选中（`keepSelection` 时不改选中）。
 
 ### 4.5 快捷键仲裁
 
-- 快捷键是扩展贡献：`hotkeys: [{ key, command }]`（is-hotkey 键串，按 event.key 匹配）；内置的 shift+数字组合因键盘布局间 event.key 漂移走包内键码通道（按 event.code 匹配，仅内置扩展可用，`extensions/hotkeys.ts` 的 InternalContributions.hotkeyCodes）。
+- 快捷键是扩展贡献：`hotkeys: [{ key, command }]`（is-hotkey 键串，按 event.key 匹配）；内置的 shift+数字与 ⌥ 组合（mac 上 ⌥ 会改写 event.key）走包内键码通道（按 event.code 匹配，可带 `mod` / `alt` / `shift`，仅内置扩展可用，`extensions/hotkeys.ts` 的 InternalContributions.hotkeyCodes）。
 - 仲裁在扩展运行时（`extensions/runtime.tsx` 的 onKeyDown）：按「tau 优先 + 装配顺序」收集全部键匹配条目，第一条 enabled 的命令拦截（preventDefault + stopPropagation）并执行；命令 enabled 不满足时不拦截按键，全部不可用则放行给后续事件链。输入法组合、编辑上下文、元素编辑中与演示态整体不响应——撤销/全选因此在编辑态让位给正文编辑器（编辑器自带 slate-history）。
 - 宿主保留键不可声明（装配即拒绝）：mod+k / mod+p（命令面板）、mod+j（停靠栏）、mod+shift+j（快捷对话）、alt+left / alt+right（前进后退）、escape（浮层退场）。
 - 内置清单见 `extensions/interactionCommands.ts`（tau.interaction）：撤销 mod+z、重做 mod+shift+z 与 mod+y、全选 mod+a、删除 delete/backspace、缩放 mod+= / mod+-、全览 mod+o / z、shift+1 全部 / shift+2 选中 / shift+0 复位缩放；回车打开文档（enter → `tau.document.open`）、空格速览（space → `tau.document.peek`，按住文档卡 250ms 也发同一事件）、PDF 卡翻页（`[` / `]` → `tau.document.page-prev` / `page-next`，发 `tau.document.turn-page`）、`/` 放入文档（→ `tau.document.insert-at-pointer`）与 R 长出相关（→ `tau.document.related`，发 `tau.document.related` 事件）在 `tau.document` 扩展，后两者装配了文档工具才登记。
+- 通用编辑命令在 `extensions/editingCommands.ts`，随 tau.interaction 装配：组合 mod+g、取消组合 mod+shift+g、锁定 / 解锁 mod+shift+l、复制样式 mod+alt+c、粘贴样式 mod+alt+v、上移 / 下移一层 mod+] / mod+[、移至顶层 / 底层 mod+alt+] / mod+alt+[、对齐与匹配尺寸（无快捷键）、工具切换单键 v h t r o a f p m（`tau.tool.*`）；R 复用最近的形状创建参数，O 选择圆形。创建副本 mod+d（`tau.clipboard.duplicate`）在 tau.clipboard，选区含导图节点时不可用，交给导图自己的复制分支。单键与选中对象的同键命令按 enabled 让位：桌面装配中 tau.document 先于 tau.interaction，选中文档卡时 R 仍是「相关」。
 - 快捷键显示文字只有一个来源：`api.getShortcut(commandId)`（`utils/hotkeyFormat.ts` 的 formatHotkey + detectHotkeyPlatform 按平台格式化）。
 - 遗留：思维导图节点键盘导航仍靠 document 监听器抢先注册 + stopImmediatePropagation 阻断后续监听（`useMindNodeKeyboardNavigation`）；方向键移动与演示翻页是模式内交互，留在交互层。
 
@@ -326,7 +331,7 @@ Board 的私有监听容器按事件保存有序注册集合，并按回调建�
 
 ### 6.4 复制/粘贴/拖拽
 
-- Copy/Cut/Paste 通过 `CopyPastePlugin`，监听按实例根节点仲裁；粘贴时克隆选中元素并偏移。复制时 `application/json` 总是白板 JSON，`text/plain` 先取元素类型的 `clipboard.copyText`，没有时也写白板 JSON。粘贴时只选中一个元素且不在编辑文字，先交给该类型的 `clipboard.pasteInto`，未处理再走白板 JSON 与文本框粘贴。
+- Copy/Cut/Paste 通过 `CopyPastePlugin`，监听按实例根节点仲裁；粘贴时克隆选中元素并偏移。菜单粘贴读取剪贴板 MIME 数据并进入同一 ingest 链，保留白板结构和媒体。创建副本独立平移子树，复制内部连线并重绑端点，排除外连线，副本不锁定；连续复制按源与副本的包围盒位移排列，不复制演示序列。复制时 `application/json` 总是白板 JSON，`text/plain` 先取元素类型的 `clipboard.copyText`，没有时也写白板 JSON。粘贴时只选中一个元素且不在编辑文字，先交给该类型的 `clipboard.pasteInto`，未处理再走白板 JSON 与文本框粘贴。
 - `FileDragDropPlugin` 处理外部文件（图片/视频/音频/白板）拖拽导入，调用对应插件插入。
 
 ### 6.5 编辑与富文本

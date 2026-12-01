@@ -31,6 +31,7 @@ import { assertEmittableEventName, assertSubscribableEventName } from "./events"
 import { createExtensionScope } from "./scope";
 import {
   createHotkeyMatcher,
+  hotkeyCodeKey,
   isReservedHotkey,
   type HotkeyEntry,
   type HotkeyCodeSpec,
@@ -602,7 +603,7 @@ export class ExtensionRuntime {
               `扩展 ${id} 的键码快捷键形态不合法：${JSON.stringify(hotkey)}`,
               hotkey?.command
             );
-          const pair = `${hotkey.code}${hotkey.shift ? "+shift" : ""}→${hotkey.command}`;
+          const pair = `${hotkeyCodeKey(hotkey)}→${hotkey.command}`;
           if (declaredHotkeys.has(pair))
             return invalidDefinition(`扩展 ${id} 重复声明快捷键条目 ${pair}`, hotkey.command);
           declaredHotkeys.add(pair);
@@ -995,7 +996,7 @@ export class ExtensionRuntime {
           match: matcherOf(hotkey.key),
         })),
         ...readHotkeyCodes(entry.value).map(hotkey => ({
-          key: `${hotkey.code}${hotkey.shift ? "+shift" : ""}`,
+          key: hotkeyCodeKey(hotkey),
           command: hotkey.command,
           extensionId: entry.id,
           order,
@@ -1185,6 +1186,16 @@ export class ExtensionRuntime {
     const owner = this.toolOwners.get(id);
     return owner && this.authorOwners.get(owner);
   }
+  /** 命令当前是否可用（菜单据此置灰）；未注册的命令视为不可用 */
+  isCommandEnabled(id: string, payload?: unknown): boolean {
+    const found = this.findCommand(id);
+    if (!found) return false;
+    try {
+      return found.command.enabled?.(found.api, payload) ?? true;
+    } catch {
+      return false;
+    }
+  }
   async executeFor(owner: string, id: string, payload?: unknown) {
     const command = this.findCommand(id);
     if (!command || this.authorOwners.get(command.owner) !== owner)
@@ -1205,7 +1216,7 @@ export class ExtensionRuntime {
     const found = this.findCommand(id);
     if (!found) throw new Error(`未注册白板命令：${id}`);
     try {
-      if (found.command.enabled && !found.command.enabled(found.api)) return;
+      if (found.command.enabled && !found.command.enabled(found.api, payload)) return;
       return await found.command.execute(found.api, payload);
     } catch (error) {
       console.error(`白板扩展 ${found.owner} 的命令 ${id} 失败`, error);

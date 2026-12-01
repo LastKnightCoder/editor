@@ -1,3 +1,4 @@
+import { getCommandTargets } from "../utils/ElementEditUtil";
 import { useWhiteboardI18n } from "../i18n";
 import { useWhiteboardUiI18n } from "../ui-i18n";
 import { useEffect, useState, type ComponentType } from "react";
@@ -96,6 +97,7 @@ import {
   PresentationPlugin,
 } from "../plugins";
 import { createInteractionContributions } from "./interactionCommands";
+import { createEditingContributions } from "./editingCommands";
 import { PointUtil } from "../utils/PointUtil";
 import GeometryTool from "../components/Toolbar/Geometry";
 import ArrowTool from "../components/Toolbar/Arrow";
@@ -745,12 +747,13 @@ export function createInteractionExtension() {
   return builtin(
     "tau.interaction",
     () => [new ViewPortPlugin()],
-    () => {
-      const { commands, hotkeys, hotkeyCodes } = createInteractionContributions();
+    api => {
+      const interaction = createInteractionContributions();
+      const editing = createEditingContributions(api);
       return {
-        commands,
-        hotkeys,
-        hotkeyCodes,
+        commands: [...interaction.commands, ...editing.commands],
+        hotkeys: [...interaction.hotkeys, ...editing.hotkeys],
+        hotkeyCodes: [...interaction.hotkeyCodes, ...editing.hotkeyCodes],
         tools: [
           pointerMode(SELECT_TOOL_ID, 0, "指针", MousePointer2),
           pointerMode(HAND_TOOL_ID, 1, "抓手", Hand),
@@ -767,7 +770,20 @@ export function createClipboardExtension() {
     (_board, api) => [new CopyPastePlugin(text(api))],
     api => {
       const clipboard = new CopyPastePlugin(text(api));
+      const selected = (payload?: unknown) => getCommandTargets(resolveBoardAccess(api), payload);
       return {
+        commands: [
+          {
+            id: "tau.clipboard.duplicate",
+            enabled: (_api, payload) =>
+              clipboard.canDuplicate(resolveBoardAccess(api), selected(payload)),
+            execute: (_api, payload) =>
+              clipboard.duplicate(resolveBoardAccess(api), selected(payload)).catch(error => {
+                console.error("创建副本失败", error);
+              }),
+          },
+        ],
+        hotkeys: [{ key: "mod+d", command: "tau.clipboard.duplicate" }],
         ingest: [
           {
             id: "tau.clipboard.paste",

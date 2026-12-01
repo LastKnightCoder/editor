@@ -8,6 +8,7 @@ import {
 import { createDocumentExtension, createInteractionExtension } from "../extensions/builtins";
 import { ViewPortTransforms } from "../transforms";
 import { FIT_VIEW_PADDING } from "../constants";
+import { GEOMETRY_TOOL_ID } from "../constants/tools";
 import type { BoardElement } from "../types";
 import type { IBoardPlugin } from "../types/board";
 import { restoreHotkeyPlatform, stubHotkeyPlatform } from "./hotkey-platform-stub";
@@ -586,4 +587,29 @@ describe("getShortcut", () => {
     const { board } = install([], [], [createInteractionExtension(), thirdParty]);
     expect(board.extensions!.api.getShortcut("tau.history.undo")).toBe("⌘Z");
   });
+});
+
+it("R/O 可直接创建形状，R 保留最近选择的形状", async () => {
+  const { createStandardWhiteboardExtensions } = await import("../extensions/builtins");
+  const { buildGeometryElement } = await import("../extensions/creators/geometry");
+  const { geometryItems } = await import("../components/Toolbar/Geometry/config");
+  const { board } = install([], [], createStandardWhiteboardExtensions());
+  for (const key of ["r", "o"]) {
+    board.onKeyDown(keydown({ key }));
+    const created = buildGeometryElement(
+      { x: 0, y: 0, width: 100, height: 80 },
+      board.activeToolOptions
+    );
+    expect(created?.paths.length).toBeGreaterThan(0);
+  }
+  const triangle = geometryItems.find(item => item.geometryType === "triangle");
+  if (!triangle) throw new Error("三角形未登记");
+  board.setActiveTool(GEOMETRY_TOOL_ID, { ...triangle });
+  board.onKeyDown(keydown({ key: "v" }));
+  board.onKeyDown(keydown({ key: "r" }));
+  const created = buildGeometryElement(
+    { x: 0, y: 0, width: 100, height: 80 },
+    board.activeToolOptions
+  );
+  expect(created?.geometryType).toBe(triangle.geometryType);
 });

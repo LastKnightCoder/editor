@@ -376,6 +376,8 @@ const WhiteboardCanvas = forwardRef<WhiteboardRef, WhiteboardProps & { board: Bo
             shortcut: item.shortcut,
             danger: item.danger,
             disabled: item.disabled || isReadonly,
+            description: item.disabled ? item.disabledReason : undefined,
+            section: item.section ?? item.subgroup,
             children: item.children?.map(convertItem),
             onSelect: () => {
               item.onSelect({ ...context, board: boardInstance });

@@ -1,6 +1,6 @@
 import { FIT_VIEW_PADDING } from "../constants";
 import { ViewPortTransforms, SelectTransforms } from "../transforms";
-import { BoardUtil, deleteBoardElements } from "../utils";
+import { BoardUtil, deleteBoardElements, isElementLocked } from "../utils";
 import type { Board, BoardElement, ViewPort } from "../types";
 import { resolveBoardAccess } from "./access";
 import type { WhiteboardAPI, WhiteboardCommand } from "./api";
@@ -41,7 +41,7 @@ export function createInteractionContributions() {
         const board = boardOf(api);
         const allElements: BoardElement[] = [];
         BoardUtil.dfs(board, node => {
-          allElements.push(node);
+          if (!isElementLocked(node)) allElements.push(node);
         });
         SelectTransforms.updateSelectArea(board, {
           selectArea: null,
@@ -53,15 +53,23 @@ export function createInteractionContributions() {
       id: "tau.selection.delete",
       enabled: api => {
         const board = boardOf(api);
-        return board.captureSubmission()() && board.selection.selectedElements.length > 0;
+        return (
+          board.captureSubmission()() &&
+          board.selection.selectedElements.some(element => !isElementLocked(element))
+        );
       },
       execute: api => {
         const board = boardOf(api);
-        const deleted = deleteBoardElements(board, [...board.selection.selectedElements]);
+        // 锁定元素不删除，留在选区里
+        const kept = board.selection.selectedElements.filter(isElementLocked);
+        const targets = board.selection.selectedElements.filter(
+          element => !isElementLocked(element)
+        );
+        const deleted = deleteBoardElements(board, targets);
         if (deleted) {
           SelectTransforms.updateSelectArea(board, {
             selectArea: null,
-            selectedElements: [],
+            selectedElements: kept,
           });
         }
       },

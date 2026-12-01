@@ -19,6 +19,7 @@ import {
   BoardContextMenuPayload,
   ContextMenuContext,
   PluginContextMenuItem,
+  MENU_SECTIONS,
   CustomOffset,
   Point,
   PageSketch,
@@ -667,7 +668,9 @@ class Board {
         });
       }
     }
-    return allItems.sort((a, b) => a.priority - b.priority);
+    const sectionOf = (item: PluginContextMenuItem) =>
+      MENU_SECTIONS.indexOf(item.section ?? "element");
+    return allItems.sort((a, b) => sectionOf(a) - sectionOf(b) || a.priority - b.priority);
   }
 
   onWheel(event: WheelEvent) {

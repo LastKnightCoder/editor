@@ -22,12 +22,8 @@
   "menus.whiteboard.create": "创建新白板",
   "menus.whiteboard.reference": "引用已有白板",
   "menus.handwrite": "手写",
-  "menus.handwrite.merge": "合并手写",
-  "menus.handwrite.split": "拆分手写组",
   "menus.handwrite.shortcuts": "手写快捷",
   "menus.handwrite.wider": "线宽 +1",
   "menus.handwrite.narrower": "线宽 -1",
-  "menus.handwrite.pressure": "切换压感模拟",
-  "menus.handwrite.merged": "已合并 {{count}} 条手写",
-  "menus.handwrite.splitResult": "已拆分 {{count}} 条手写"
+  "menus.handwrite.pressure": "切换压感模拟"
 }

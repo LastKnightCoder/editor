@@ -1,261 +1,200 @@
 import { useAttributeI18n } from "../../../attributes-i18n";
+import { useWhiteboardI18n } from "../../../i18n";
 import { memo } from "react";
 import { useMemoizedFn } from "ahooks";
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
   AlignEndHorizontal,
   AlignEndVertical,
   AlignHorizontalDistributeCenter,
   AlignStartHorizontal,
   AlignStartVertical,
   AlignVerticalDistributeCenter,
-  Link2,
+  Group,
+  Layers,
+  MoveHorizontal,
+  MoveVertical,
   Ungroup,
 } from "lucide-react";
-import { toast } from "@tau/ui";
-import { v4 as getUuid } from "uuid";
 import { BoardElement } from "../../../index";
 import { useBoard, useZoom } from "../../../hooks";
 import {
-  applyHandwriteGroupIdPatch,
-  getSharedHandwriteGroupId,
-  isHandwriteElement,
-  isMergeableHandwriteSelection,
+  alignElements,
+  canMatchSize,
+  getWholeGroupId,
   isValid,
+  matchElementsSize,
+  type AlignKind,
 } from "../../../utils";
-import { AttrAction, ChromeGap } from "../../../chrome";
+import { AttrAction, AttrPopover, ChromeGap, Field } from "../../../chrome";
 import { MultiSketchPopover } from "../SketchPopover";
+import { LockButton } from "../EditActions";
 
 interface MultiSelectSetterProps {
-  /** 可对齐元素（已剔除连线与容器内部元素） */
+  /** 可对齐元素（已剔除连线、容器内部元素与锁定元素） */
   elements: BoardElement[];
   /** 批量笔触的作用范围：全部选中元素 */
   sketchTargets: BoardElement[];
   onChange: (elements: BoardElement[]) => void;
 }
 
+const ALIGN_ITEMS: readonly { kind: AlignKind; icon: typeof Layers }[] = [
+  { kind: "left", icon: AlignStartVertical },
+  { kind: "hcenter", icon: AlignCenterVertical },
+  { kind: "right", icon: AlignEndVertical },
+  { kind: "top", icon: AlignStartHorizontal },
+  { kind: "vcenter", icon: AlignCenterHorizontal },
+  { kind: "bottom", icon: AlignEndHorizontal },
+];
+const ALIGN_LABELS = {
+  left: "menus.edit.alignLeft",
+  hcenter: "menus.edit.alignHCenter",
+  right: "menus.edit.alignRight",
+  top: "menus.edit.alignTop",
+  vcenter: "menus.edit.alignVCenter",
+  bottom: "menus.edit.alignBottom",
+} as const;
+
 const MultiSelectSetter = memo((props: MultiSelectSetterProps) => {
-  const { t } = useAttributeI18n();
+  const { t: ta } = useAttributeI18n();
+  const { t } = useWhiteboardI18n();
   const { elements, sketchTargets, onChange } = props;
   const canAlign = elements.length > 1;
 
   const zoom = useZoom();
   const board = useBoard();
-  const canMergeHandwrite = isMergeableHandwriteSelection(elements);
-  const sharedHandwriteGroupId = getSharedHandwriteGroupId(elements);
-  const canSplitHandwrite =
-    elements.length > 1 && elements.every(isHandwriteElement) && !!sharedHandwriteGroupId;
+  const wholeGroup = getWholeGroupId(board, sketchTargets);
+  const run = (command: string) => {
+    void board.extensions?.execute(command).catch(() => {});
+  };
+  const enabled = (command: string) => board.extensions?.isCommandEnabled(command) ?? false;
+  const shortcut = (command: string) => board.extensions?.api.getShortcut(command) ?? undefined;
 
-  const handleMergeHandwrite = useMemoizedFn(() => {
-    if (!canMergeHandwrite) {
-      toast.warning(t("attributes.handwrite.mergeUnavailable"));
-      return;
-    }
-    const mergedElements = applyHandwriteGroupIdPatch(elements, getUuid());
-    onChange(mergedElements);
-    toast.success(t("attributes.handwrite.merged", { count: mergedElements.length }));
+  const handleAlign = useMemoizedFn((kind: AlignKind) => {
+    const moved = alignElements(board, elements, kind);
+    if (moved.length) onChange(moved);
   });
 
-  const handleSplitHandwriteGroup = useMemoizedFn(() => {
-    if (!canSplitHandwrite) {
-      toast.warning(t("attributes.handwrite.splitUnavailable"));
-      return;
-    }
-    const splitElements = applyHandwriteGroupIdPatch(elements, null);
-    onChange(splitElements);
-    toast.success(t("attributes.handwrite.splitResult", { count: splitElements.length }));
+  const handleMatch = useMemoizedFn((dimension: "width" | "height") => {
+    const resized = matchElementsSize(elements, dimension);
+    if (resized.length) onChange(resized);
   });
 
-  // 左对齐，按照最左边的元素，设置相同的 x
-  const handleAlignLeft = useMemoizedFn(() => {
-    if (elements.length <= 1) return;
-
-    const minX = Math.min(...elements.map(el => el.x));
-    const newElements = elements
-      .map(el => {
-        const diffX = minX - el.x;
-        const newElement = board.moveElement(el, diffX, 0);
-        return newElement;
-      })
-      .filter(isValid);
-
-    onChange(newElements);
-  });
-
-  // 右对齐，按照最右边的元素，设置相同的 x
-  const handleAlignRight = useMemoizedFn(() => {
-    if (elements.length <= 1) return;
-
-    const maxRight = Math.max(...elements.map(el => el.x + el.width));
-    const newElements = elements
-      .map(el => {
-        const diffX = maxRight - el.x - el.width;
-        const newElement = board.moveElement(el, diffX, 0);
-        return newElement;
-      })
-      .filter(isValid);
-
-    onChange(newElements);
-  });
-
-  // 顶部对齐，按照最上面的元素，设置相同的 y
-  const handleAlignTop = useMemoizedFn(() => {
-    if (elements.length <= 1) return;
-
-    const minY = Math.min(...elements.map(el => el.y));
-    const newElements = elements
-      .map(el => {
-        const diffY = minY - el.y;
-        const newElement = board.moveElement(el, 0, diffY);
-        return newElement;
-      })
-      .filter(isValid);
-
-    onChange(newElements);
-  });
-
-  // 底部对齐，按照最下面的元素，设置相同的 y
-  const handleAlignBottom = useMemoizedFn(() => {
-    if (elements.length <= 1) return;
-
-    const maxBottom = Math.max(...elements.map(el => el.y + el.height));
-    const newElements = elements
-      .map(el => {
-        const diffY = maxBottom - el.y - el.height;
-        const newElement = board.moveElement(el, 0, diffY);
-        return newElement;
-      })
-      .filter(isValid);
-
-    onChange(newElements);
-  });
-
-  // 横向均分，按照 x 排序，均匀分布元素
+  // 横向均分：按 x 排序，相邻元素之间留固定间距
   const handleDistributeHorizontal = useMemoizedFn(() => {
     if (elements.length < 2) return;
-
-    // 按照x坐标排序
     const sortedElements = [...elements].sort((a, b) => a.x - b.x);
-
-    // 获取第一个元素的位置作为起点
-    const firstElement = sortedElements[0];
-    const leftBound = firstElement.x;
-
-    // 创建新元素数组
     const newElements = [...sortedElements];
-
     const gap = 24 / zoom;
-
-    // 从左到右依次排列所有元素
-    let currentX = leftBound;
-
-    // 重新设置每个元素的位置
+    let currentX = sortedElements[0].x;
     for (let i = 1; i < sortedElements.length; i++) {
       const prevElement = sortedElements[i - 1];
       const element = sortedElements[i];
-
-      const diffX = currentX + prevElement.width + gap - element.x;
-
-      const newElement = board.moveElement(element, diffX, 0);
+      const newElement = board.moveElement(
+        element,
+        currentX + prevElement.width + gap - element.x,
+        0
+      );
       if (!newElement) continue;
-
       currentX = newElement.x;
-
       newElements[i] = newElement;
     }
-
-    onChange(newElements);
+    onChange(newElements.filter(isValid));
   });
 
-  // 纵向均分，按照 y 排序，均匀分布元素
+  // 纵向均分：按 y 排序，相邻元素之间留固定间距
   const handleDistributeVertical = useMemoizedFn(() => {
     if (elements.length < 2) return;
-
-    // 按照y坐标排序
     const sortedElements = [...elements].sort((a, b) => a.y - b.y);
-
-    // 获取第一个元素的位置作为起点
-    const firstElement = sortedElements[0];
-    const topBound = firstElement.y;
-
-    // 创建新元素数组
     const newElements = [...sortedElements];
-
     const gap = 24 / zoom;
-
-    // 从上到下依次排列所有元素
-    let currentY = topBound;
-
-    // 重新设置每个元素的位置
+    let currentY = sortedElements[0].y;
     for (let i = 1; i < sortedElements.length; i++) {
       const prevElement = sortedElements[i - 1];
       const element = sortedElements[i];
-
-      const diffY = currentY + prevElement.height + gap - element.y;
-
-      const newElement = board.moveElement(element, 0, diffY);
+      const newElement = board.moveElement(
+        element,
+        0,
+        currentY + prevElement.height + gap - element.y
+      );
       if (!newElement) continue;
-
       currentY = newElement.y;
-
       newElements[i] = newElement;
     }
-
-    onChange(newElements);
+    onChange(newElements.filter(isValid));
   });
+
+  const canMatch = canMatchSize(elements);
 
   return (
     <>
       {canAlign && (
-        <>
-          <AttrAction
-            label={t("attributes.align.left")}
-            icon={<AlignStartVertical strokeWidth={1.75} />}
-            onClick={handleAlignLeft}
-          />
-          <AttrAction
-            label={t("attributes.align.right")}
-            icon={<AlignEndVertical strokeWidth={1.75} />}
-            onClick={handleAlignRight}
-          />
-          <AttrAction
-            label={t("attributes.align.top")}
-            icon={<AlignStartHorizontal strokeWidth={1.75} />}
-            onClick={handleAlignTop}
-          />
-          <AttrAction
-            label={t("attributes.align.bottom")}
-            icon={<AlignEndHorizontal strokeWidth={1.75} />}
-            onClick={handleAlignBottom}
-          />
-          <AttrAction
-            label={t("attributes.distribute.horizontal")}
-            icon={<AlignHorizontalDistributeCenter strokeWidth={1.75} />}
-            onClick={handleDistributeHorizontal}
-          />
-          <AttrAction
-            label={t("attributes.distribute.vertical")}
-            icon={<AlignVerticalDistributeCenter strokeWidth={1.75} />}
-            onClick={handleDistributeVertical}
-          />
-        </>
+        <AttrPopover
+          label={t("menus.edit.arrange")}
+          icon={<Layers strokeWidth={1.75} />}
+          width={232}
+        >
+          <Field label={ta("attributes.align")}>
+            <div className="grid grid-cols-3 gap-0.5">
+              {ALIGN_ITEMS.map(({ kind, icon: Icon }) => (
+                <AttrAction
+                  key={kind}
+                  label={t(ALIGN_LABELS[kind])}
+                  icon={<Icon strokeWidth={1.75} />}
+                  onClick={() => handleAlign(kind)}
+                />
+              ))}
+            </div>
+          </Field>
+          <Field label={t("menus.edit.distributeAndSize")}>
+            <div className="grid grid-cols-4 gap-0.5">
+              <AttrAction
+                label={ta("attributes.distribute.horizontal")}
+                icon={<AlignHorizontalDistributeCenter strokeWidth={1.75} />}
+                onClick={handleDistributeHorizontal}
+              />
+              <AttrAction
+                label={ta("attributes.distribute.vertical")}
+                icon={<AlignVerticalDistributeCenter strokeWidth={1.75} />}
+                onClick={handleDistributeVertical}
+              />
+              <AttrAction
+                label={t("menus.edit.matchWidth")}
+                icon={<MoveHorizontal strokeWidth={1.75} />}
+                disabled={!canMatch}
+                onClick={() => handleMatch("width")}
+              />
+              <AttrAction
+                label={t("menus.edit.matchHeight")}
+                icon={<MoveVertical strokeWidth={1.75} />}
+                disabled={!canMatch}
+                onClick={() => handleMatch("height")}
+              />
+            </div>
+          </Field>
+        </AttrPopover>
       )}
-      {/* 手写合并 / 拆分只在选区满足条件时出现，不摆禁用态 */}
-      {(canMergeHandwrite || canSplitHandwrite) && <ChromeGap />}
-      {canMergeHandwrite && (
+      {wholeGroup ? (
         <AttrAction
-          label={t("attributes.handwrite.merge")}
-          icon={<Link2 strokeWidth={1.75} />}
-          onClick={handleMergeHandwrite}
-        />
-      )}
-      {canSplitHandwrite && (
-        <AttrAction
-          label={t("attributes.handwrite.split")}
+          label={t("menus.edit.ungroup")}
+          kbd={shortcut("tau.selection.ungroup")}
           icon={<Ungroup strokeWidth={1.75} />}
-          onClick={handleSplitHandwriteGroup}
+          disabled={!enabled("tau.selection.ungroup")}
+          onClick={() => run("tau.selection.ungroup")}
         />
+      ) : (
+        enabled("tau.selection.group") && (
+          <AttrAction
+            label={t("menus.edit.group")}
+            kbd={shortcut("tau.selection.group")}
+            icon={<Group strokeWidth={1.75} />}
+            onClick={() => run("tau.selection.group")}
+          />
+        )
       )}
-      {canAlign && <ChromeGap />}
+      <LockButton />
+      <ChromeGap />
       <MultiSketchPopover elements={sketchTargets} />
     </>
   );

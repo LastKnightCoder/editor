@@ -89,7 +89,7 @@ export interface WhiteboardAPI {
 
 export interface WhiteboardCommand {
   id: string;
-  enabled?(api: WhiteboardAPI): boolean;
+  enabled?(api: WhiteboardAPI, payload?: unknown): boolean;
   execute(api: WhiteboardAPI, payload?: unknown): unknown;
 }
 
