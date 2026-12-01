@@ -257,8 +257,38 @@ export default class DataTableQueryTable {
         date: "date",
         select: "select",
         multiSelect: "multiSelect",
+        // 关联按目标行标题列出，查询里可按名字筛选
+        relation: "multiSelect",
+      };
+      const titleCache = new Map<number, Map<string, string>>();
+      const relationTitles = (targetId: number) => {
+        const cached = titleCache.get(targetId);
+        if (cached) return cached;
+        const target = db
+          .prepare("SELECT columns,rows FROM data_tables WHERE id=? AND ref_count>0")
+          .get(targetId) as { columns: string; rows: string } | undefined;
+        const targetColumns = JSON.parse(target?.columns || "[]") as ColumnDef[];
+        const primary = targetColumns.find(column => column.isPrimary) ?? targetColumns[0];
+        const titles = new Map(
+          (JSON.parse(target?.rows || "[]") as QueryRecord[]).map(row => {
+            const value = primary ? row[primary.id] : null;
+            return [String(row.id), typeof value === "string" ? value : ""] as const;
+          })
+        );
+        titleCache.set(targetId, titles);
+        return titles;
       };
       const readCell = (column: ColumnDef, value: QueryValue): QueryValue => {
+        if (column.type === "relation") {
+          const targetId = (column.config as { targetTableId?: unknown } | undefined)
+            ?.targetTableId;
+          if (typeof targetId !== "number" || !Array.isArray(value)) return [];
+          const titles = relationTitles(targetId);
+          return value.flatMap(id => {
+            const title = typeof id === "string" ? titles.get(id) : undefined;
+            return title ? [title] : [];
+          });
+        }
         if (column.type === "date" && value && typeof value === "object" && !Array.isArray(value))
           return value.start ?? null;
         if (column.type === "select" || column.type === "multiSelect") {
