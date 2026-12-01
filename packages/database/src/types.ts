@@ -296,7 +296,14 @@ export interface CellPlugin<T> {
   validateConfig?(
     config: T | undefined,
     ctx: FieldConfigValidationContext
-  ): { ok: true; config: T } | { ok: false; message: string };
+  ):
+    | {
+        ok: true;
+        config: T;
+        /** 随配置一起写入的本列单元格新值（如改成百分比时把 80 换成 0.8），与配置同一步撤销 */
+        cellValues?: ColumnCellValue[];
+      }
+    | { ok: false; message: string };
 }
 
 // ValidationRule is imported from @tau/shared
@@ -324,6 +331,12 @@ export interface SelectOption {
   id: string;
   name: string;
   color: (typeof SELECT_COLORS)[number];
+}
+
+/** 某一行在当前列的新值 */
+export interface ColumnCellValue {
+  rowId: string;
+  value: CellValue;
 }
 
 export interface CellFilterDefinition<TColumnConfig> {

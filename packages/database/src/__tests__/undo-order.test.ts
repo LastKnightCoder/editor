@@ -69,3 +69,18 @@ describe("撤销恢复的行列回到删除前的位置", () => {
     expect(store.getState().viewConfig.columnOrder).toEqual(["a", "b", "c"]);
   });
 });
+
+describe("编辑列时随配置一起改的单元格值", () => {
+  // 数字列改成百分比会把 80 换成 0.8；撤销一次必须同时恢复格式和原值，否则格式回到数字、值却停在 0.8
+  it("与列配置同一步撤销", () => {
+    const store = createStore();
+    store.getState().editColumn("b", { config: { format: "percent" } }, [
+      { rowId: "r1", value: 0.02 },
+      { rowId: "r2", value: 0.05 },
+    ]);
+    expect(store.getState().rows.map(row => row.b)).toEqual([0.02, 0.05, "8"]);
+    store.getState().undo();
+    expect(store.getState().columns.find(column => column.id === "b")?.config).toBeUndefined();
+    expect(store.getState().rows.map(row => row.b)).toEqual(["2", "5", "8"]);
+  });
+});

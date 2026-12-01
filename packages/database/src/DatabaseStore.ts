@@ -5,6 +5,7 @@ import {
   ColumnDef,
   RowData,
   CellValue,
+  ColumnCellValue,
   TableSnapshot,
   CellCoord,
   TableViewConfig,
@@ -83,7 +84,12 @@ interface TableState {
   deleteRows: (rowIds: readonly string[]) => void;
   addColumn: (column: Partial<ColumnDef>) => void;
   deleteColumn: (columnId: string) => void;
-  editColumn: (columnId: string, updates: Partial<ColumnDef>) => void; // 编辑列属性
+  /** 编辑列属性；cellValues 为随配置一起改的本列单元格值，与列修改同一步撤销 */
+  editColumn: (
+    columnId: string,
+    updates: Partial<ColumnDef>,
+    cellValues?: readonly ColumnCellValue[]
+  ) => void;
 
   moveCellSelection: (direction: Direction | string) => void;
 
@@ -730,7 +736,7 @@ export const createDatabaseStore = (
         set(state => ({ viewConfig: { ...state.viewConfig, rowOrder: order } }));
       },
 
-      editColumn: (columnId, updates) => {
+      editColumn: (columnId, updates, cellValues) => {
         set(
           produce<TableState>(state => {
             const columnIndex = state.columns.findIndex(c => c.id === columnId);
@@ -753,6 +759,12 @@ export const createDatabaseStore = (
                 state.rows.forEach((row: RowData) => {
                   delete row[columnId];
                 });
+              else if (cellValues?.length) {
+                const byId = new Map(cellValues.map(item => [item.rowId, item.value]));
+                state.rows.forEach((row: RowData) => {
+                  if (byId.has(row.id)) row[columnId] = byId.get(row.id) as CellValue;
+                });
+              }
             }
           })
         );

@@ -2,7 +2,7 @@ import React, { memo, useState, useRef, useEffect, useMemo } from "react";
 import { useMemoizedFn } from "ahooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useDatabaseStore, useRowDetail } from "../../hooks";
-import { RowData, ColumnDef, CellValue, GalleryViewConfig } from "../../types";
+import { RowData, ColumnDef, ColumnCellValue, CellValue, GalleryViewConfig } from "../../types";
 import { getViewOptions } from "../../core/viewOptions";
 import GalleryCard from "./GalleryCard";
 import AddCard from "./AddCard";
@@ -77,20 +77,22 @@ const GalleryView: React.FC<GalleryViewProps> = memo(
       setColumnEditOpen(true);
     });
 
-    const handleSaveColumn = useMemoizedFn((columnData: Partial<ColumnDef>) => {
-      if (editingColumnId) {
-        editColumn(editingColumnId, columnData);
-      } else {
-        if (!allowAddColumn) return;
-        addColumn({
-          title: columnData.title || `列 ${columns.length + 1}`,
-          type: columnData.type || "text",
-          ...columnData,
-        });
+    const handleSaveColumn = useMemoizedFn(
+      (columnData: Partial<ColumnDef>, cellValues?: ColumnCellValue[]) => {
+        if (editingColumnId) {
+          editColumn(editingColumnId, columnData, cellValues);
+        } else {
+          if (!allowAddColumn) return;
+          addColumn({
+            title: columnData.title || `列 ${columns.length + 1}`,
+            type: columnData.type || "text",
+            ...columnData,
+          });
+        }
+        setColumnEditOpen(false);
+        setEditingColumnId(null);
       }
-      setColumnEditOpen(false);
-      setEditingColumnId(null);
-    });
+    );
 
     const handleDeleteRow = useMemoizedFn((rowId: string) => {
       if (onRowDelete) {

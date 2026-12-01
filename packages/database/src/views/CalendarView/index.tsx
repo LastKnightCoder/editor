@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import dayjs from "dayjs";
 import { v4 as uuidv4 } from "uuid";
 import { useDatabaseStore, useRowDetail } from "../../hooks";
-import { RowData, ColumnDef, CalendarViewConfig } from "../../types";
+import { RowData, ColumnDef, ColumnCellValue, CalendarViewConfig } from "../../types";
 import { getViewOptions } from "../../core/viewOptions";
 import { DateValue, DatePluginConfig } from "../../plugins/DatePlugin";
 import MonthGrid from "./MonthGrid";
@@ -182,20 +182,22 @@ const CalendarView: React.FC<CalendarViewProps> = memo(
       setColumnEditOpen(true);
     });
 
-    const handleSaveColumn = useMemoizedFn((columnData: Partial<ColumnDef>) => {
-      if (editingColumnId) {
-        editColumn(editingColumnId, columnData);
-      } else {
-        if (!allowAddColumn) return;
-        addColumn({
-          title: columnData.title || `列 ${columns.length + 1}`,
-          type: columnData.type || "text",
-          ...columnData,
-        });
+    const handleSaveColumn = useMemoizedFn(
+      (columnData: Partial<ColumnDef>, cellValues?: ColumnCellValue[]) => {
+        if (editingColumnId) {
+          editColumn(editingColumnId, columnData, cellValues);
+        } else {
+          if (!allowAddColumn) return;
+          addColumn({
+            title: columnData.title || `列 ${columns.length + 1}`,
+            type: columnData.type || "text",
+            ...columnData,
+          });
+        }
+        setColumnEditOpen(false);
+        setEditingColumnId(null);
       }
-      setColumnEditOpen(false);
-      setEditingColumnId(null);
-    });
+    );
 
     // 如果没有日期列，显示提示
     if (!dateColumn) {

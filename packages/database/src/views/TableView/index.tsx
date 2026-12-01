@@ -1,7 +1,7 @@
 import React, { useRef, memo, useState, useMemo, useEffect } from "react";
 import { useClickAway, useMemoizedFn } from "ahooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ColumnDef, CellValue, RowData } from "../../types";
+import { ColumnDef, ColumnCellValue, CellValue, RowData } from "../../types";
 import { useDatabaseStore, useRowDetail } from "../../hooks";
 import ColumnHeader from "./components/ColumnHeader";
 import ColumnEditModal from "./components/ColumnEditModal";
@@ -138,20 +138,22 @@ const TableView: React.FC<TableViewProps> = memo(
       setColumnEditOpen(true);
     });
 
-    const handleSaveColumn = useMemoizedFn((columnData: Partial<ColumnDef>) => {
-      if (editingColumnId) {
-        editColumn(editingColumnId, columnData);
-      } else {
-        if (!allowAddColumn) return;
-        addColumn({
-          title: columnData.title || `列 ${storeColumns.length + 1}`,
-          type: columnData.type || "text",
-          ...columnData,
-        });
+    const handleSaveColumn = useMemoizedFn(
+      (columnData: Partial<ColumnDef>, cellValues?: ColumnCellValue[]) => {
+        if (editingColumnId) {
+          editColumn(editingColumnId, columnData, cellValues);
+        } else {
+          if (!allowAddColumn) return;
+          addColumn({
+            title: columnData.title || `列 ${storeColumns.length + 1}`,
+            type: columnData.type || "text",
+            ...columnData,
+          });
+        }
+        setColumnEditOpen(false);
+        setEditingColumnId(null);
       }
-      setColumnEditOpen(false);
-      setEditingColumnId(null);
-    });
+    );
 
     const handleCellChange = useMemoizedFn((rowId: string, columnId: string, value: CellValue) => {
       const column = storeColumns.find(c => c.id === columnId);

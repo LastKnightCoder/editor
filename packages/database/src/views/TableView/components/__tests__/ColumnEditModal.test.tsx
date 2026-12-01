@@ -109,36 +109,45 @@ describe("ColumnEditModal（字段声明配置面板）", () => {
     const onSave = renderModal({});
     await pickType("单选");
     clickSave();
-    expect(onSave).toHaveBeenCalledWith({
-      title: "列名",
-      type: "select",
-      width: 200,
-      config: { options: [] },
-    });
+    expect(onSave).toHaveBeenCalledWith(
+      {
+        title: "列名",
+        type: "select",
+        width: 200,
+        config: { options: [] },
+      },
+      undefined
+    );
   });
 
   it("新建 multiSelect：与单选共用选项面板，默认 config { options: [] }", async () => {
     const onSave = renderModal({});
     await pickType("多选");
     clickSave();
-    expect(onSave).toHaveBeenCalledWith({
-      title: "列名",
-      type: "multiSelect",
-      width: 200,
-      config: { options: [] },
-    });
+    expect(onSave).toHaveBeenCalledWith(
+      {
+        title: "列名",
+        type: "multiSelect",
+        width: 200,
+        config: { options: [] },
+      },
+      undefined
+    );
   });
 
   it("新建 date：默认 config 为 showTime/isRange/sortField/groupField 四键", async () => {
     const onSave = renderModal({});
     await pickType("日期");
     clickSave();
-    expect(onSave).toHaveBeenCalledWith({
-      title: "列名",
-      type: "date",
-      width: 200,
-      config: { showTime: false, isRange: false, sortField: "start", groupField: "start" },
-    });
+    expect(onSave).toHaveBeenCalledWith(
+      {
+        title: "列名",
+        type: "date",
+        width: 200,
+        config: { showTime: false, isRange: false, sortField: "start", groupField: "start" },
+      },
+      undefined
+    );
   });
 
   it("新建 text：payload 不含 config（原 config 保留由 store 负责）", () => {
@@ -201,12 +210,15 @@ describe("ColumnEditModal（字段声明配置面板）", () => {
     click(checkbox!);
     clickSave();
 
-    expect(onSave).toHaveBeenCalledWith({
-      title: "日期",
-      type: "date",
-      width: 140,
-      config: { showTime: true, isRange: true, sortField: "start", groupField: "end" },
-    });
+    expect(onSave).toHaveBeenCalledWith(
+      {
+        title: "日期",
+        type: "date",
+        width: 140,
+        config: { showTime: true, isRange: true, sortField: "start", groupField: "end" },
+      },
+      undefined
+    );
   });
 
   it("编辑无面板字段（rich-text 模拟插件）：payload 不含 config，原 config 不被改写", () => {

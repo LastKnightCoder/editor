@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库 · 数字格式</title>
+<style>
+  /* tokens：取自 packages/themes/src/tokens.css 暖纸主题 */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-text: #a05236;
+    --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e3e0;
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6;
+    --star: #e9a21b;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 16px 40px -12px rgba(120,100,70,.4);
+    --scrim: rgba(67,57,44,.16);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-text: hsl(22 66% 70%);
+    --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #34201a;
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917;
+    --star: #e0a33a;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+    --scrim: rgba(0,0,0,.35);
+  }
+  :root { --ease: cubic-bezier(.22,1,.36,1); --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif; --mono: ui-monospace, Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  /* ---------- mock 外壳（不属于方案） ---------- */
+  .ctrl { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sp { flex: 1; }
+  .ctrl .mode { height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .ctrl .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .layout { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 10px 10px 4px; font-size: 12px; color: var(--ink-3); }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 14px; }
+  .stage { padding: 24px 36px 80px; min-width: 0; }
+  .screen { display: none; } .screen.on { display: block; }
+  details.note { margin-bottom: 22px; max-width: 1080px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 10px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计说明 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 14px 32px; } details.note li { margin: 3px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+
+  /* ---------- 数据库页 ---------- */
+  .page { position: relative; max-width: 1080px; padding: 28px 32px 32px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .page h2 { font-size: 22px; font-weight: 600; letter-spacing: .01em; }
+  .page .desc { color: var(--ink-3); margin-top: 2px; }
+  .tb { display: flex; align-items: center; height: 38px; margin-top: 14px; border-bottom: 1px solid var(--line-1); }
+  .tabs { display: flex; gap: 20px; height: 100%; padding-left: 4px; }
+  .bm { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 100%; color: var(--ink-3); }
+  .bm.on { color: var(--ink-1); font-weight: 500; }
+  .bm.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--ink-1); }
+  .tools { margin-left: auto; display: flex; gap: 2px; }
+  .tool { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--ink-2); opacity: .55; }
+  .tool:hover { opacity: 1; background: var(--bg-hover); }
+
+  .grid { display: grid; }
+  .th { display: flex; align-items: center; gap: 6px; height: 35px; padding: 0 8px; color: var(--ink-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; border-bottom: 1px solid var(--line-1); position: relative; }
+  .th svg.i { width: 14px; height: 14px; }
+  .th.idx, .td.idx { justify-content: center; }
+  .th.warn { color: var(--warn); }
+  .td { display: flex; align-items: center; gap: 4px; height: 37px; padding: 0 8px; min-width: 0; overflow: hidden; white-space: nowrap; border-bottom: 1px solid var(--line-2); }
+  .td.idx { color: var(--ink-3); font: 12px var(--mono); }
+  .td.num { justify-content: flex-end; font-family: var(--mono); font-size: 12.5px; }
+  .td.muted { color: var(--ink-3); }
+  .td.focus { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 3px; }
+  .td.dead { color: var(--ink-3); }
+  .row-hover > .td { background: var(--bg-hover); }
+  .float { position: absolute; z-index: 20; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); }
+  .tip { position: absolute; z-index: 20; padding: 7px 10px; border-radius: 8px; background: var(--ink-1); color: var(--ink-inverse); font-size: 12px; line-height: 1.5; white-space: nowrap; }
+
+  /* 列编辑弹窗 */
+  .scrim { position: absolute; inset: 0; border-radius: 14px; background: var(--scrim); }
+  .modal { position: absolute; z-index: 30; left: 50%; top: 40px; transform: translateX(-50%); width: 560px; padding: 20px 22px 18px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-float); }
+  .modal h3 { font-size: 15px; font-weight: 600; margin-bottom: 14px; }
+  .menu { width: 210px; padding: 5px; }
+  .menu .mi { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 9px; border-radius: 7px; text-align: left; font-weight: 400; font-size: 13px; color: var(--ink-1); }
+  .menu .mi.on { background: var(--bg-hover); }
+  .menu .mi .r { margin-left: auto; color: var(--ink-3); font-size: 12px; }
+  .menu .mi .ck { margin-left: auto; color: var(--accent-text); width: 14px; height: 14px; }
+  .menu .mi.dis { color: var(--ink-3); }
+  .menu .mi.danger { color: var(--danger); }
+  .menu .sep { height: 1px; background: var(--line-1); margin: 4px 6px; }
+  .menu .cap { padding: 4px 9px 2px; font-size: 11.5px; color: var(--ink-3); }
+  .td.num, .num-v { font-variant-numeric: tabular-nums; }
+  .td.neg { color: var(--danger); }
+  .foot-row > .td { border-bottom: 0; color: var(--ink-3); font-size: 12px; }
+  .foot-row > .td.num b { color: var(--ink-1); font-weight: 500; margin-left: 6px; font-family: var(--mono); font-size: 12.5px; }
+
+  /* 列编辑弹窗（对应 ColumnEditModal，数字类型时出现「格式」配置区） */
+  .page.tall { min-height: 760px; overflow: hidden; }
+  .modal { width: 420px; top: 28px; }
+  .modal .in { width: 100%; height: 34px; padding: 0 10px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-1); background: var(--bg-surface); display: flex; align-items: center; gap: 6px; }
+  .modal .in .r { margin-left: auto; color: var(--ink-3); }
+  .modal .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+  .btn { height: 30px; padding: 0 14px; border-radius: 8px; font-size: 13px; }
+  .btn.sec { box-shadow: inset 0 0 0 1px var(--line-1); color: var(--ink-1); }
+  .btn.pri { background: var(--accent); color: var(--ink-inverse); }
+  .sect { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line-1); }
+  .sect > .fl:first-child { margin-top: 0; }
+
+  /* 格式：三枚按钮，选中描 accent；每枚带一个示例值，选之前就知道长什么样 */
+  .fmts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .fmt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 11px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line-1); text-align: left; }
+  .fmt:hover { box-shadow: inset 0 0 0 1px var(--ink-3); }
+  .fmt .k { font-size: 12.5px; color: var(--ink-2); }
+  .fmt .s { font: 13px var(--mono); color: var(--ink-1); font-variant-numeric: tabular-nums; }
+  .fmt[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .fmt[aria-pressed="true"] .k { color: var(--accent-text); font-weight: 500; }
+
+  /* 选项行：左标签右控件 */
+  .opts { margin-top: 12px; display: flex; flex-direction: column; gap: 2px; }
+  .orow { position: relative; display: flex; align-items: center; min-height: 36px; gap: 10px; }
+  .orow > .l { flex: 1; color: var(--ink-1); }
+  .orow > .l small { display: block; color: var(--ink-3); font-size: 11.5px; line-height: 1.4; }
+  .pick { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 10px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-1); color: var(--ink-1); min-width: 120px; justify-content: space-between; }
+  .pick:hover { box-shadow: inset 0 0 0 1px var(--ink-3); }
+  .pick .m { font-family: var(--mono); color: var(--ink-3); font-size: 12px; }
+  .pick svg.i { width: 13px; height: 13px; color: var(--ink-3); }
+  .unit { width: 120px; height: 28px; padding: 0 10px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-1); }
+  .unit::placeholder { color: var(--ink-3); }
+  .cb { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--line-1); color: var(--ink-inverse); flex: none; }
+  .cb svg.i { width: 11px; height: 11px; stroke-width: 2.5; }
+  .cb[aria-checked="true"] { background: var(--accent); box-shadow: none; }
+  .orow.check { cursor: pointer; }
+  .orow .menu { position: absolute; right: 0; top: 34px; z-index: 40; }
+  .menu .mi .m { margin-left: auto; font: 12px var(--mono); color: var(--ink-3); }
+  .menu .mi .m + .ck { margin-left: 8px; }
+  /* 预览：用这一列真实的前几行，而不是假数 */
+  .prev { margin-top: 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line-1); padding: 6px 12px; }
+  .prev .cap { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--ink-3); padding: 2px 0 4px; }
+  .prev .pr { display: flex; justify-content: space-between; align-items: center; height: 26px; font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .prev .pr .raw { color: var(--ink-3); }
+  .prev .pr .out { color: var(--ink-1); }
+  .prev .pr .out.neg { color: var(--danger); }
+  .hint { margin-top: 10px; padding: 8px 11px; border-radius: 8px; background: var(--warn-soft); color: var(--ink-2); font-size: 12px; line-height: 1.55; }
+  .hint b { color: var(--ink-1); font-weight: 500; }
+  .hint .act { color: var(--accent-text); margin-left: 4px; text-decoration: underline; text-underline-offset: 2px; }
+
+  /* 单元格编辑：编辑态显示原值，格式符号作为不可删的前后缀 */
+  .cells { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; max-width: 1080px; }
+  .ce { padding: 18px 20px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .ce h4 { font-size: 12.5px; color: var(--ink-2); font-weight: 500; margin-bottom: 10px; }
+  .ce .pair { display: flex; flex-direction: column; gap: 8px; }
+  .ce .lab { font-size: 11.5px; color: var(--ink-3); }
+  .cell { display: flex; align-items: center; justify-content: flex-end; gap: 3px; height: 37px; padding: 0 10px; border-radius: 3px; font: 12.5px var(--mono); font-variant-numeric: tabular-nums; box-shadow: inset 0 0 0 1px var(--line-1); }
+  .cell.editing { box-shadow: inset 0 0 0 2px var(--accent); background: var(--bg-surface); }
+  .cell .af { color: var(--ink-3); }
+  .cell .caret { width: 1px; height: 15px; background: var(--ink-1); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .ce p { margin-top: 10px; font-size: 12px; color: var(--ink-3); line-height: 1.6; }
+</style>
+</head>
+<body>
+<div class="ctrl">
+  <h1>数据库 · 数字格式</h1>
+  <span class="sp"></span>
+  <button class="mode" id="mode">切到深色</button>
+</div>
+
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">在表格里</div>
+    <button data-s="s1" class="on"><span class="n">1</span>各种格式的列</button>
+    <div class="grp">设置格式</div>
+    <button data-s="s2"><span class="n">2</span>货币 · 预算列</button>
+    <button data-s="s3"><span class="n">3</span>改成百分比 · 已有数据</button>
+    <div class="grp">填写</div>
+    <button data-s="s4"><span class="n">4</span>编辑单元格</button>
+  </nav>
+
+  <main class="stage">
+    <section class="screen on" id="s1">
+      <details class="note" open><summary>格式只改显示，不改存的数</summary><ul>
+        <li>数字列多一个<b>格式</b>：数字 / 货币 / 百分比。存的始终是一个数，排序、筛选、汇总、公式都按原值算。</li>
+        <li>数字一律<b>右对齐 + 等宽数字</b>，同一列小数点对齐；负数用 danger 色，不加括号。</li>
+        <li>表尾汇总<b>沿用列的格式</b>（求和 ¥89,400.00、平均 64%），不用再单独设。</li>
+        <li>列头右侧不放格式标记：格式从值本身就能看出来，多一个标记只是噪音。</li>
+      </ul></details>
+      <div class="page" id="p1"></div>
+    </section>
+
+    <section class="screen" id="s2">
+      <details class="note" open><summary>在「编辑列」弹窗里设置，选了就能看到效果</summary><ul>
+        <li>类型选「数字」后，弹窗下方出现<b>格式</b>区：三枚按钮各带示例值，不用 Segmented。</li>
+        <li>选项随格式变化：<b>数字</b>有小数位、千分位、单位；<b>货币</b>有币种、小数位、千分位；<b>百分比</b>只有小数位。</li>
+        <li>小数位默认「自动」，即现在的行为（整数不带小数，其他保留两位）；切到货币自动变 2 位（日元 0 位），用户改过就不再跟着变。</li>
+        <li><b>预览用这一列真实的前几行</b>，原值在左、显示在右，改什么立刻看到。</li>
+        <li>旧配置里的前缀 / 后缀收进数字格式的「单位」，位置可选前或后；切到货币或百分比时单位隐藏但保留，切回来还在。</li>
+      </ul></details>
+      <div class="page tall" id="p2"></div>
+    </section>
+
+    <section class="screen" id="s3">
+      <details class="note" open><summary>百分比按小数存：0.8 显示为 80%</summary><ul>
+        <li>这样公式、汇总、和进度列互转都不用换算；与常见表格软件一致。</li>
+        <li>已有数据大多是按「80」这种整数填的，直接切换会显示成 8000%。所以检测到这一列有大于 1 的值时，提示里给一个<b>「把现有值除以 100」</b>的勾选，默认勾上，保存时一并改。</li>
+        <li>这是改数据的动作，提示里写清楚影响几行；不勾就只改显示。</li>
+      </ul></details>
+      <div class="page tall" id="p3"></div>
+    </section>
+
+    <section class="screen" id="s4">
+      <details class="note" open><summary>编辑时显示原值，符号留在框里不用敲</summary><ul>
+        <li>进入编辑去掉千分位，便于修改；货币符号、% 和单位作为灰色前后缀留在输入框里，不可删、也不用输入。</li>
+        <li>百分比列<b>按百分数输入</b>：敲 80 存 0.8。粘贴「80%」「¥1,200」「1,200 元」也能识别成数。</li>
+        <li>小数位只影响显示，不截断存的值：输入 12.345 在 2 位小数列显示 12.35，再编辑仍是 12.345。</li>
+      </ul></details>
+      <div class="cells" id="p4"></div>
+    </section>
+  </main>
+</div>
+<script>
+const ic = (p, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24">${p}</svg>`;
+const I = {
+  chev: '<path d="m6 9 6 6 6-6"/>', check: '<path d="M20 6 9 17l-5-5"/>', hash: '<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/>',
+  text: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>', tag: '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+};
+const CUR = [
+  { code: "CNY", name: "人民币", sym: "¥", dec: 2 }, { code: "USD", name: "美元", sym: "$", dec: 2 },
+  { code: "EUR", name: "欧元", sym: "€", dec: 2 }, { code: "GBP", name: "英镑", sym: "£", dec: 2 },
+  { code: "JPY", name: "日元", sym: "¥", dec: 0 }, { code: "HKD", name: "港币", sym: "HK$", dec: 2 },
+];
+const curOf = code => CUR.find(c => c.code === code);
+
+/* 格式化：c = { fmt: number|currency|percent, dec: 'auto'|0-4, thou, cur, unit, unitPos } */
+function format(v, c) {
+  if (v === null || v === undefined) return "";
+  const x = c.fmt === "percent" ? v * 100 : v;
+  const d = c.dec === "auto" ? (Number.isInteger(+x.toFixed(9)) ? 0 : 2) : c.dec;
+  let s = Math.abs(x).toFixed(d);
+  if (c.thou) { const [a, b] = s.split("."); s = a.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (b ? "." + b : ""); }
+  const neg = x < 0 ? "-" : "";
+  if (c.fmt === "currency") return neg + curOf(c.cur).sym + s;
+  if (c.fmt === "percent") return neg + s + "%";
+  if (c.unit) return c.unitPos === "before" ? neg + c.unit + s : neg + s + c.unit;
+  return neg + s;
+}
+const decLabel = d => d === "auto" ? "自动" : d === 0 ? "整数" : `${d} 位`;
+const decSample = d => d === "auto" ? "1 · 1.25" : (1).toFixed(d);
+
+const CAT = { hard: ["硬装", "s-done"], soft: ["软装", "s-doing"], other: ["其他", "s-want"] };
+const COLS = {
+  budget: { n: "预算", c: { fmt: "currency", dec: 2, thou: true, cur: "CNY" } },
+  paid: { n: "实付", c: { fmt: "currency", dec: 2, thou: true, cur: "CNY" } },
+  done: { n: "完成度", c: { fmt: "percent", dec: 0, thou: false } },
+  area: { n: "面积", c: { fmt: "number", dec: 1, thou: false, unit: "m²", unitPos: "after" } },
+};
+const ROWS = [
+  { t: "水电改造", cat: "hard", budget: 18000, paid: 17650, done: 1, area: 86.5 },
+  { t: "地面铺贴", cat: "hard", budget: 24000, paid: 26300, done: 0.8, area: 92 },
+  { t: "全屋定制柜", cat: "soft", budget: 31000, paid: 15500, done: 0.5, area: 14.2 },
+  { t: "灯具", cat: "soft", budget: 6400, paid: 1680, done: 0.25, area: null },
+  { t: "窗帘", cat: "soft", budget: 4200, paid: 3900, done: 0.9, area: 38.6 },
+  { t: "设计费返还", cat: "other", budget: 5800, paid: -1800, done: 1, area: null },
+];
+const sum = k => ROWS.reduce((a, r) => a + (r[k] ?? 0), 0);
+const avg = k => sum(k) / ROWS.filter(r => r[k] != null).length;
+function tableHTML(cols = COLS, rows = ROWS) {
+  const keys = ["budget", "paid", "done", "area"];
+  const th = (icon, n, cls = "") => `<div class="th ${cls}">${icon ? ic(icon) : ""}${n}</div>`;
+  let h = `<h2>装修预算</h2><div class="desc">按项目记录预算和实际花费</div>
+    <div class="tb"><div class="tabs"><span class="bm on">全部</span><span class="bm">按分类</span></div></div>
+    <div class="grid" style="grid-template-columns:40px 150px 84px 128px 128px 84px 96px 1fr">`;
+  h += th("", "#", "idx") + th(I.text, "项目") + th(I.tag, "分类");
+  keys.forEach(k => h += th(I.hash, cols[k].n, "num-h"));
+  h += `<div class="th add-col">${ic(I.plus)}</div>`;
+  rows.forEach((r, i) => {
+    const [cn, cc] = CAT[r.cat];
+    h += `<div class="td idx">${i + 1}</div><div class="td">${r.t}</div><div class="td"><span class="tag ${cc}">${cn}</span></div>`;
+    keys.forEach(k => h += `<div class="td num ${r[k] < 0 ? "neg" : ""}">${format(r[k], cols[k].c)}</div>`);
+    h += `<div class="td"></div>`;
+  });
+  const agg = (label, v, c) => `<div class="td num">${label}<b>${format(v, c)}</b></div>`;
+  const avgOf = k => rows.reduce((a, r) => a + (r[k] ?? 0), 0) / rows.filter(r => r[k] != null).length;
+  const sumOf = k => rows.reduce((a, r) => a + (r[k] ?? 0), 0);
+  h += `<div class="foot-row" style="display:contents"><div class="td"></div><div class="td">${rows.length} 项</div><div class="td"></div>`
+    + agg("求和", sumOf("budget"), cols.budget.c) + agg("求和", sumOf("paid"), cols.paid.c)
+    + agg("平均", avgOf("done"), cols.done.c) + agg("求和", sumOf("area"), cols.area.c) + `<div class="td"></div></div>`;
+  return h + `</div>`;
+}
+document.getElementById("p1").innerHTML = tableHTML();
+document.querySelectorAll(".th.num-h").forEach(e => e.style.justifyContent = "flex-end");
+
+/* ---------- 编辑列弹窗：数字格式区 ---------- */
+function mountModal(host, { colKey, title, start, rows, bg }) {
+  const st = { ...start, decTouched: false, menu: null, convert: true };
+  host.innerHTML = tableHTML(bg.cols, bg.rows) + `<div class="scrim"></div><div class="float modal"></div>`;
+  host.querySelectorAll(".th.num-h").forEach(e => e.style.justifyContent = "flex-end");
+  const m = host.querySelector(".modal");
+  const values = rows.map(r => r[colKey]).filter(v => v != null);
+  const over1 = values.filter(v => Math.abs(v) > 1);
+  const shown = v => st.fmt === "percent" && st.convert && over1.length ? v / 100 : v;
+
+  const pick = (key, val, extra = "") => `<button class="pick" data-menu="${key}">${val}${extra}${ic(I.chev)}</button>`;
+  const menu = (key, items) => st.menu !== key ? "" : `<div class="float menu">${items.map(it =>
+    `<button class="mi" data-set="${key}" data-v="${it.v}">${it.l}<span class="m">${it.m ?? ""}</span>${it.on ? ic(I.check, "i ck") : ""}</button>`).join("")}</div>`;
+  const checkRow = (key, label, sub) => `<div class="orow check" data-toggle="${key}"><span class="l">${label}${sub ? `<small>${sub}</small>` : ""}</span>
+    <span class="cb" role="checkbox" aria-checked="${!!st[key]}">${ic(I.check)}</span></div>`;
+  const decRow = () => `<div class="orow"><span class="l">小数位</span>${pick("dec", decLabel(st.dec))}
+    ${menu("dec", ["auto", 0, 1, 2, 3, 4].map(d => ({ v: d, l: decLabel(d), m: decSample(d), on: st.dec === d })))}</div>`;
+  const thouRow = () => checkRow("thou", "千分位分隔符", "1234567 显示为 1,234,567");
+  function opts() {
+    const c = curOf(st.cur ?? "CNY");
+    if (st.fmt === "currency") return `<div class="orow"><span class="l">币种</span>${pick("cur", c.name, ` <span class="m">${c.sym}</span>`)}
+      ${menu("cur", CUR.map(x => ({ v: x.code, l: x.name, m: `${x.sym} ${x.code}`, on: x.code === st.cur })))}</div>` + decRow() + thouRow();
+    if (st.fmt === "percent") return decRow();
+    return decRow() + thouRow() + `<div class="orow"><span class="l">单位<small>显示在数字前或后，如 m²、kg、页</small></span>
+      <input class="unit" placeholder="无" value="${st.unit ?? ""}">${pick("pos", st.unitPos === "before" ? "在前" : "在后")}
+      ${menu("pos", [{ v: "before", l: "在数字前", m: "$12", on: st.unitPos === "before" }, { v: "after", l: "在数字后", m: "12kg", on: st.unitPos !== "before" }])}</div>`;
+  }
+  function hint() {
+    if (st.fmt !== "percent" || !over1.length) return "";
+    return `<div class="hint">百分比按小数存，0.8 显示为 80%。这一列有 <b>${over1.length} 个值大于 1</b>（如 ${over1[0]}），不处理会显示成 ${format(over1[0], { fmt: "percent", dec: 0 })}。
+      <div class="orow check" data-toggle="convert" style="min-height:30px;margin-top:4px"><span class="l">把现有值除以 100<small>保存时改 ${over1.length} 行，可撤销</small></span>
+      <span class="cb" role="checkbox" aria-checked="${st.convert}">${ic(I.check)}</span></div></div>`;
+  }
+  function render() {
+    const sym = curOf(st.cur ?? "CNY").sym;
+    const fmts = [["number", "数字", "1,234.5"], ["currency", "货币", `${sym}1,234.50`], ["percent", "百分比", "12.5%"]];
+    m.innerHTML = `<h3>编辑列</h3>
+      <span class="fl" style="margin-top:0">列名</span><div class="in">${title}</div>
+      <span class="fl">类型</span><div class="in">${ic(I.hash)}数字<span class="r">${ic(I.chev)}</span></div>
+      <div class="sect"><span class="fl">格式</span>
+        <div class="fmts">${fmts.map(([k, l, s]) => `<button class="fmt" data-fmt="${k}" aria-pressed="${st.fmt === k}"><span class="k">${l}</span><span class="s">${s}</span></button>`).join("")}</div>
+        <div class="opts">${opts()}</div>${hint()}
+        <div class="prev"><div class="cap"><span>这一列的前 ${Math.min(4, values.length)} 行</span><span>显示为</span></div>
+          ${values.slice(0, 4).map(v => { const o = shown(v); return `<div class="pr"><span class="raw">${v}</span><span class="out ${o < 0 ? "neg" : ""}">${format(o, st)}</span></div>`; }).join("")}</div>
+      </div>
+      <div class="foot"><button class="btn sec">取消</button><button class="btn pri">保存</button></div>`;
+  }
+  m.addEventListener("click", e => {
+    const t = e.target.closest("[data-fmt],[data-menu],[data-set],[data-toggle]");
+    if (!t) { if (!e.target.closest(".unit")) { st.menu = null; render(); } return; }
+    if (t.dataset.fmt) {
+      st.fmt = t.dataset.fmt; st.menu = null;
+      if (st.fmt === "currency") { st.cur ??= "CNY"; st.thou = true; }
+      if (!st.decTouched) st.dec = st.fmt === "currency" ? curOf(st.cur).dec : "auto";
+    } else if (t.dataset.menu) st.menu = st.menu === t.dataset.menu ? null : t.dataset.menu;
+    else if (t.dataset.set) {
+      const k = t.dataset.set, v = t.dataset.v;
+      if (k === "dec") { st.dec = v === "auto" ? "auto" : +v; st.decTouched = true; }
+      if (k === "cur") { st.cur = v; if (!st.decTouched) st.dec = curOf(v).dec; }
+      if (k === "pos") st.unitPos = v;
+      st.menu = null;
+    } else if (t.dataset.toggle) st[t.dataset.toggle] = !st[t.dataset.toggle];
+    render();
+  });
+  m.addEventListener("input", e => {
+    if (!e.target.matches(".unit")) return;
+    st.unit = e.target.value; render();
+    const u = m.querySelector(".unit"); u.focus(); u.setSelectionRange(u.value.length, u.value.length);
+  });
+  render();
+}
+
+mountModal(document.getElementById("p2"), {
+  colKey: "budget", title: "预算", rows: ROWS, start: { ...COLS.budget.c }, bg: {},
+});
+const RAW_DONE = ROWS.map(r => ({ ...r, done: Math.round(r.done * 100) }));
+mountModal(document.getElementById("p3"), {
+  colKey: "done", title: "完成度", rows: RAW_DONE, start: { fmt: "percent", dec: "auto", thou: false },
+  bg: { cols: { ...COLS, done: { n: "完成度", c: { fmt: "number", dec: "auto" } } }, rows: RAW_DONE },
+});
+
+/* ---------- 编辑单元格 ---------- */
+const CELLS = [
+  { h: "货币 · 人民币 2 位", show: "¥31,000.00", pre: "¥", raw: "31000", post: "", p: "编辑去掉千分位；粘贴「¥31,000」「31000元」都识别为 31000。" },
+  { h: "百分比 · 整数", show: "80%", pre: "", raw: "80", post: "%", p: "按百分数输入，存为 0.8。粘贴「80%」同样存 0.8，粘贴「0.8」视为 0.8%，与输入一致。" },
+  { h: "数字 · 1 位 · 单位在后", show: "14.2m²", pre: "", raw: "14.2", post: "m²", p: "单位不用输入；敲 14.25 显示 14.3，存的仍是 14.25。" },
+];
+document.getElementById("p4").innerHTML = CELLS.map(c => `<div class="ce"><h4>${c.h}</h4><div class="pair">
+  <span class="lab">显示</span><div class="cell">${c.show}</div>
+  <span class="lab">编辑中</span><div class="cell editing">${c.pre ? `<span class="af">${c.pre}</span>` : ""}${c.raw}<span class="caret"></span>${c.post ? `<span class="af">${c.post}</span>` : ""}</div>
+  </div><p>${c.p}</p></div>`).join("");
+
+document.getElementById("rail").addEventListener("click", e => {
+  const b = e.target.closest("button[data-s]"); if (!b) return;
+  document.querySelectorAll("#rail button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === b.dataset.s));
+});
+document.getElementById("mode").addEventListener("click", e => {
+  const root = document.documentElement, dark = root.dataset.mode === "dark";
+  root.dataset.mode = dark ? "light" : "dark"; e.target.textContent = dark ? "切到深色" : "切到浅色";
+});
+</script>
+</body>
+</html>

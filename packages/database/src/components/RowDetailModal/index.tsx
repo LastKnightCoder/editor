@@ -25,7 +25,7 @@ import {
   useDatabaseSlots,
   type RowDetailBodyHandle,
 } from "../../DatabaseHostContext";
-import type { CellValue, ColumnDef } from "../../types";
+import type { CellValue, ColumnCellValue, ColumnDef } from "../../types";
 import type PluginManager from "../../PluginManager";
 import ColumnEditModal from "../../views/TableView/components/ColumnEditModal";
 import { useDatabaseStore } from "../../hooks";
@@ -245,11 +245,13 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
       }
     });
 
-    const handleSaveColumnConfig = useMemoizedFn((columnData: Partial<ColumnDef>) => {
-      if (!editingColumnId) return;
-      editColumn(editingColumnId, columnData);
-      setEditingColumnId(null);
-    });
+    const handleSaveColumnConfig = useMemoizedFn(
+      (columnData: Partial<ColumnDef>, cellValues?: ColumnCellValue[]) => {
+        if (!editingColumnId) return;
+        editColumn(editingColumnId, columnData, cellValues);
+        setEditingColumnId(null);
+      }
+    );
 
     const handleDeleteColumn = useMemoizedFn((column: ColumnDef) => {
       if (readonly || column.isPrimary || !allowDeleteColumn) return;

@@ -184,6 +184,7 @@ const Cell: React.FC<CellProps> = memo(
         <div
           className={classNames("ring-accent relative z-[3] h-10 overflow-hidden p-0 ring-2")}
           style={cellStyle}
+          data-table-cell
         >
           {plugin?.Editor ? (
             <MemoizedEditor
@@ -209,6 +210,8 @@ const Cell: React.FC<CellProps> = memo(
       <div
         className={classNames("relative h-10 overflow-hidden p-0")}
         style={cellStyle}
+        // 表格格子标记：字段渲染器据此只在表格里调整对齐（如数字右对齐），行详情与卡片不受影响
+        data-table-cell
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
       >

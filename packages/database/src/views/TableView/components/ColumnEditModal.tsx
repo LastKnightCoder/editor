@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useState } from "react";
-import { ColumnDef } from "../../../types";
+import type { ColumnCellValue, ColumnDef } from "../../../types";
 import PluginManager from "../../../PluginManager";
 import { Button, Dialog, DialogBody, Input, Select } from "@tau/ui";
 import { useDatabaseStore } from "../../../hooks";
@@ -11,7 +11,8 @@ interface ColumnEditModalProps {
   open: boolean;
   column: ColumnDef | null;
   onCancel: () => void;
-  onSave: (column: Partial<ColumnDef>) => void;
+  /** cellValues：配置面板要求随保存一起改的本列单元格值 */
+  onSave: (column: Partial<ColumnDef>, cellValues?: ColumnCellValue[]) => void;
   theme: "light" | "dark";
   pluginManager: PluginManager;
 }
@@ -98,6 +99,7 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
     const normalizedWidth = Math.max(50, Math.min(500, Number.isFinite(rawWidth) ? rawWidth : 200));
 
     let config = draftConfig;
+    let cellValues: ColumnCellValue[] | undefined;
     if (plugin?.validateConfig) {
       const result = plugin.validateConfig(draftConfig, {
         column,
@@ -111,6 +113,7 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
         return;
       }
       config = result.config;
+      cellValues = result.cellValues;
     }
 
     const payload: Partial<ColumnDef> = {
@@ -120,7 +123,7 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
       ...(ConfigPanel ? { config } : {}),
     };
 
-    onSave(payload);
+    onSave(payload, cellValues);
   };
 
   return (

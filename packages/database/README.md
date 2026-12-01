@@ -27,7 +27,7 @@ import Database, { type DatabaseRef } from "@tau/database";
 
 字段的纯数据部分与 React 组件分文件（D-137）：`defineFieldModel` 声明 `DatabaseFieldModel`（`toText` 值转纯文本、可选 `contentRefs` 正文引用、`resources` 文件资源声明、`valueType` / `toScalar`），内置字段经 `builtInFieldModels` 提供（relation 的 toText 输出行 id，需要标题的消费方先按目标表换成标题）；根入口的 CellPlugin 从同一份 model 组装纯成员，行为不变。主进程与 MCP 等非 UI 消费方只依赖该子入口。子入口的运行时依赖闭包不可达 React / DOM 与 UI、状态库（type-only 导入不计入），由 `scripts/check-database-boundaries.mjs` 守护；新增成员时保持 model 文件零 `.tsx`、零 UI 导入。
 
-字段还可声明 `ConfigPanel`（列配置编辑面板，受控组件，ColumnEditModal 在类型区下方渲染；未声明的字段保存时不改动 config）与可选 `validateConfig` 保存前最终校验；面板需要更宽弹窗时在组件上挂 `dialogWidth` 静态属性（如公式构造器 880）。
+字段还可声明 `ConfigPanel`（列配置编辑面板，受控组件，ColumnEditModal 在类型区下方渲染；未声明的字段保存时不改动 config）与可选 `validateConfig` 保存前最终校验（可同时返回 `cellValues`，即随配置一起改的本列单元格值，如数字列改成百分比时 80 → 0.8，与列修改同一步撤销）；面板需要更宽弹窗时在组件上挂 `dialogWidth` 静态属性（如公式构造器 880）。
 
 文件资源沿用 `@tau/db-schema/content-resources` 的静态声明和解析器，路径以 `{ value: 单元格值 }` 为根，例如图片字段 `resources: [{ path: "value[].url", kind: "image" }]`；不增加资源枚举回调。
 
