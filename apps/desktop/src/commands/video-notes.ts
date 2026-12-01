@@ -1,4 +1,5 @@
 import { invoke } from "@/electron";
+import type { SpeakerAssignmentsUpdate, TranscriptSegmentUpdate } from "@/types/media-note";
 import { VideoNote, TranscriptSegment } from "@/types";
 import type { VideoCaptions } from "@tau/plugins";
 
@@ -131,3 +132,11 @@ export const updateVideoNoteInsights = async (
     return null;
   }
 };
+
+export const updateVideoNoteSpeakerAssignments = (
+  payload: SpeakerAssignmentsUpdate
+): Promise<VideoNote | null> => invoke("update-video-note-speaker-assignments", payload);
+
+export const editVideoNoteTranscriptSegment = (
+  payload: TranscriptSegmentUpdate
+): Promise<VideoNote | null> => invoke("edit-video-note-transcript-segment", payload);

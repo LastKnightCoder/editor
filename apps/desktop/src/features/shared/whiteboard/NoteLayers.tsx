@@ -2,9 +2,9 @@ import { useVideoSurfaceI18n } from "@/services/video-surface.i18n";
 import { videoSurfaceT } from "@/services/video-surface.binding";
 import { IResourceService } from "@tau/shared/host-services";
 import { getWhiteboardDocument } from "@tau/whiteboard/collaboration";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocalStorageState, useMemoizedFn } from "ahooks";
-import { ConfirmDialog, Drawer, toast, useRetainedValue } from "@tau/ui";
+import { ConfirmDialog, Drawer, Loading, toast, useRetainedValue } from "@tau/ui";
 import {
   useBoard,
   BoardUtil,
@@ -25,7 +25,6 @@ import {
   createEmptyVideoNote as baseCreateEmptyVideoNote,
   getVideoNoteById as baseGetVideoNoteById,
 } from "@/commands";
-import VideoNotePanel from "@/components/VideoNotePanel/VideoNotePanel";
 import type { VideoMetaInfo } from "@/types";
 import useSettingStore from "@/stores/useSettingStore";
 import { bindDatabaseCommands, getDatabaseConnection } from "@/services/command-context";
@@ -33,6 +32,22 @@ import { unlinkMindNote } from "./unlinkMindNote";
 import { usePageOptional } from "@/page/PageProvider";
 import { VideoElementDeleteDialog } from "@/features/video-note-share/components/VideoElementDeleteDialog";
 import { subscribeVideoNoteOpen, takeVideoNoteOpen } from "@/editor-extensions/video-ref/locator";
+
+// 视频笔记页连带编辑器与对话，打开抽屉时再加载
+const VideoNoteView = lazy(
+  () => import("@/features/projects/components/ProjectView/VideoNoteView")
+);
+
+/** 抽屉标题：在线视频用插件给的标题，否则取文件名 */
+const videoTitleOf = (element: VideoElement) => {
+  const metaTitle = element.metaInfo && "title" in element.metaInfo ? element.metaInfo.title : "";
+  if (typeof metaTitle === "string" && metaTitle) return metaTitle;
+  try {
+    return decodeURIComponent(element.src.split(/[?#]/)[0].split(/[\\/]/).pop() || "");
+  } catch {
+    return element.src;
+  }
+};
 
 const isRemoteHttpUrl = (src: string) => {
   if (!/^https?:\/\//i.test(src)) {
@@ -106,6 +121,7 @@ export function NoteLayers() {
   const [activeVideoNote, setActiveVideoNote] = useState<{
     videoNoteId: number;
     elementId: string;
+    title: string;
   } | null>(null);
   const [activeVideoElement, setActiveVideoElement] = useState<HTMLVideoElement | null>(null);
   // 视频笔记抽屉退场期间保留最后一条，内容不在滑出途中消失
@@ -276,6 +292,7 @@ export function NoteLayers() {
         setActiveVideoNote({
           videoNoteId,
           elementId: element.id,
+          title: videoTitleOf(element),
         });
         setActiveVideoElement(videoElementRefs.current.get(element.id) ?? null);
       } catch (error) {
@@ -415,12 +432,16 @@ export function NoteLayers() {
         className="z-50 overflow-hidden"
       >
         {shownVideoNote && (
-          <VideoNotePanel
-            initialNoteItemId={videoNoteItemId}
-            videoNoteId={shownVideoNote.videoNoteId}
-            externalVideoElement={activeVideoElement}
-            reserveCloseButtonSpace
-          />
+          <Suspense fallback={<Loading minHeight={0} />}>
+            <VideoNoteView
+              key={shownVideoNote.videoNoteId}
+              videoNoteId={shownVideoNote.videoNoteId}
+              embedded
+              embeddedTitle={shownVideoNote.title}
+              initialNoteItemId={videoNoteItemId}
+              externalVideoElement={activeVideoElement}
+            />
+          </Suspense>
         )}
       </Drawer>
       <ConfirmDialog

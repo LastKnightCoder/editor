@@ -7,6 +7,7 @@ import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Drawer, useRetainedValue } from "../Drawer";
+import { UiDismissBoundary } from "../../UiHostProvider";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -86,6 +87,30 @@ describe("Drawer", () => {
     );
     keydown(document.querySelector<HTMLElement>('[data-testid="inner"]')!, "Escape");
     expect(change).not.toHaveBeenCalled();
+  });
+
+  it("内层对话的 Esc 先关闭对话，再按才关闭外层抽屉", () => {
+    const change = vi.fn();
+    let chatOpen = true;
+    function Host() {
+      const [open, setOpen] = useState(true);
+      chatOpen = open;
+      return (
+        <Drawer open modal={false} isolateKeyboard onOpenChange={change} label="media">
+          <UiDismissBoundary open={open} dismiss={() => setOpen(false)}>
+            <button data-testid="chat-focus" />
+          </UiDismissBoundary>
+        </Drawer>
+      );
+    }
+    mount(<Host />);
+    const focus = document.querySelector<HTMLElement>('[data-testid="chat-focus"]');
+    if (!focus) throw new Error("Missing chat focus target");
+    keydown(focus, "Escape");
+    expect(chatOpen).toBe(false);
+    expect(change).not.toHaveBeenCalled();
+    keydown(focus, "Escape");
+    expect(change).toHaveBeenCalledWith(false);
   });
 
   it("初始焦点落 data-autofocus，关闭卸载后归还触发元素并回调 onAfterClose", async () => {

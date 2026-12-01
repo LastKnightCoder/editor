@@ -1,6 +1,7 @@
 import { invoke } from "@/electron";
 import type { AudioMetaInfo, AudioNote, AudioNoteItem, TranscriptSegment } from "@/types";
 import type { VideoSourceRef } from "@/types/video-source";
+import type { SpeakerAssignmentsUpdate, TranscriptSegmentUpdate } from "@/types/media-note";
 
 export const createAudioNote = (metaInfo: AudioMetaInfo): Promise<AudioNote> =>
   invoke("create-audio-note", metaInfo);
@@ -26,10 +27,13 @@ export const updateAudioNoteInsights = (
   insights: AudioNote["insights"]
 ): Promise<AudioNote> => invoke("update-audio-note-insights", { id, insights });
 
-export const updateAudioNoteSpeakers = (
-  id: number,
-  speakers: Record<string, string>
-): Promise<AudioNote> => invoke("update-audio-note-speakers", { id, speakers });
+export const updateAudioNoteSpeakerAssignments = (
+  payload: SpeakerAssignmentsUpdate
+): Promise<AudioNote | null> => invoke("update-audio-note-speaker-assignments", payload);
+
+export const editAudioNoteTranscriptSegment = (
+  payload: TranscriptSegmentUpdate
+): Promise<AudioNote | null> => invoke("edit-audio-note-transcript-segment", payload);
 
 export const deleteAudioNote = (id: number): Promise<number> => invoke("delete-audio-note", id);
 

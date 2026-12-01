@@ -1,9 +1,17 @@
 /**
- * 说话人区分：转录完成后按设置自动分离，或在 ⋯ 里手动「区分说话人」。
- * 异步任务捕获所属条目与资料库，结果写回转录段的 speakerId，改过的名字存在条目的 speakers 里。
+ * 说话人区分（音频笔记、视频笔记共用）：转录完成后按设置自动分离，或在 ⋯ 里手动「区分说话人」；
+ * 结果写回转录段的 speakerId，改过的名字存在条目自己的 speakers 里。只分出 1 位时不写说话人。
  */
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { ConfirmDialog, toast } from "@tau/ui";
 import { desktopI18n } from "@/app/i18n/runtime";
 import {
@@ -20,6 +28,15 @@ import { useMediaNoteI18n } from "./i18n";
 import { assignSpeakers, type SpeakerTurn } from "./speakers";
 import { SpeakerDialog, type SpeakerDialogTarget } from "./SpeakerDialog";
 import type { MediaTranscriptionSelection } from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
+import type { MediaNoteKind } from "./types";
+import {
+  publishSpeakerSaved,
+  runSpeakerTask,
+  speakerTaskKey,
+  speakerTaskProgress,
+  subscribeSpeakerSaved,
+  subscribeSpeakerTask,
+} from "./speakerTasks";
 
 export interface SpeakerRecord {
   id: number;
@@ -30,33 +47,52 @@ export interface SpeakerRecord {
 }
 
 interface UseMediaNoteSpeakersOptions<T extends SpeakerRecord> {
+  media: MediaNoteKind;
   record: T | null;
   onRecord: (record: T) => void;
+  getRecord: (id: number) => Promise<T | null>;
   /** 手动区分时取本机媒体文件（远程、在线来源先缓存）；percent 为缓存进度 */
   getLocalPath: (
     signal: AbortSignal,
     onProgress: (percent?: number) => void
   ) => Promise<string | null>;
   /** 写回转录段（文字不变，只改 speakerId） */
-  saveSegments: (record: T, segments: TranscriptSegment[]) => Promise<T | null>;
-  saveNames: (id: number, names: Record<string, string>) => Promise<T | null>;
+  saveSegments: (
+    record: T,
+    segments: TranscriptSegment[],
+    names?: Record<string, string>
+  ) => Promise<T | null>;
+  /** 改名弹窗里帮助认人的内容 */
+  renderPreview?: (speakerId: string, segments: TranscriptSegment[]) => ReactNode;
 }
 
 const formatNumber = (value: number) =>
   value.toLocaleString(desktopI18n.getSnapshot(), { useGrouping: false });
 
+/** 分离结果并进转录段；只有 1 位说话人时去掉编号，转录不出名字行 */
 function applyTurns(segments: TranscriptSegment[], turns: SpeakerTurn[]) {
   const assigned = assignSpeakers(segments, turns);
   const count = new Set(assigned.map(item => item.speakerId).filter(Boolean)).size;
-  return { segments: assigned, count };
+  if (!count) throw new Error("No speakers found");
+  if (count > 1) return { segments: assigned, count };
+  return {
+    segments: segments.map(segment => {
+      const next = { ...segment };
+      delete next.speakerId;
+      return next;
+    }),
+    count,
+  };
 }
 
 export function useMediaNoteSpeakers<T extends SpeakerRecord>({
+  media,
   record,
   onRecord,
+  getRecord,
   getLocalPath,
   saveSegments,
-  saveNames,
+  renderPreview,
 }: UseMediaNoteSpeakersOptions<T>) {
   const { t } = useMediaNoteI18n();
   const recordRef = useRef(record);
@@ -66,10 +102,10 @@ export function useMediaNoteSpeakers<T extends SpeakerRecord>({
   const commands = useMemo(
     () =>
       bindDatabaseCommands(
-        { saveSegments, saveNames, getLocalPath },
+        { saveSegments, getRecord, getLocalPath },
         { databaseName, connectionId }
       ),
-    [saveSegments, saveNames, getLocalPath, databaseName, connectionId]
+    [saveSegments, getRecord, getLocalPath, databaseName, connectionId]
   );
   const applyRecord = useCallback(
     (saved: T) => {
@@ -82,7 +118,31 @@ export function useMediaNoteSpeakers<T extends SpeakerRecord>({
     },
     [onRecord, databaseName, connectionId]
   );
-  const [diarizing, setDiarizing] = useState<string | null>(null);
+  const key = speakerTaskKey(media, databaseName, connectionId, record?.id);
+  const subscribeTask = useCallback(
+    (listener: () => void) => subscribeSpeakerTask(key, listener),
+    [key]
+  );
+  const manualProgress = useSyncExternalStore(subscribeTask, () => speakerTaskProgress(key));
+  const [autoProgress, setDiarizing] = useState<string | null>(null);
+  const diarizing = manualProgress ?? autoProgress;
+  const latest = useRef({ commands, record, applyRecord });
+  latest.current = { commands, record, applyRecord };
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribeSpeakerSaved(key, () => {
+      const { commands, record, applyRecord } = latest.current;
+      if (!record) return;
+      void commands
+        .getRecord(record.id)
+        .then(saved => active && saved && applyRecord(saved))
+        .catch(error => console.error("Failed to refresh speakers:", error));
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [key]);
   const [confirm, setConfirm] = useState<
     { kind: "download"; bytes: number } | { kind: "rerun" } | null
   >(null);
@@ -103,15 +163,18 @@ export function useMediaNoteSpeakers<T extends SpeakerRecord>({
   const hasSpeakers = speakerIds.length > 0;
 
   const resetNames = useCallback(
-    async (id: number, signal?: AbortSignal) => {
+    async (current: T, signal?: AbortSignal) => {
       signal?.throwIfAborted();
-      const saved = await commands.saveNames(id, {});
+      const saved = await commands.saveSegments(current, current.transcriptSegments ?? [], {});
+      if (!saved) throw new Error("Transcript changed");
       if (saved && !signal?.aborted) applyRecord(saved);
     },
     [commands, applyRecord]
   );
   const announce = (count: number) =>
-    toast.success(t("speakers.done", { count, number: formatNumber(count) }));
+    count > 1
+      ? toast.success(t("speakers.done", { count, number: formatNumber(count) }))
+      : toast.info(t("speakers.single"));
 
   // 转录后自动区分（设置开关或本次转录设置）；失败只提示，不影响转录落库
   const refineSegments = useCallback(
@@ -136,7 +199,8 @@ export function useMediaNoteSpeakers<T extends SpeakerRecord>({
           transcribed,
           await runDiarization(audioPath, selection.speakerCount, signal)
         );
-        await resetNames(current.id, signal);
+        await resetNames(current, signal);
+        if (result.count < 2) toast.info(t("speakers.single"));
         return result.segments;
       } catch (error) {
         if (signal.aborted) return transcribed;
@@ -154,38 +218,56 @@ export function useMediaNoteSpeakers<T extends SpeakerRecord>({
     const current = record;
     const transcribed = current?.transcriptSegments;
     if (!current || !transcribed?.length) return void toast.info(t("speakers.needTranscript"));
-    const signal = new AbortController().signal;
-    const status = await getDiarizationStatus();
+    if (speakerTaskProgress(key)) return;
+    const status = await getDiarizationStatus().catch(error => {
+      console.error("Failed to read speaker model status:", error);
+      toast.error(t("speakers.failed"));
+      return null;
+    });
+    if (!status) return;
     if (!status.supported) return void toast.error(t("speakers.unsupported"));
     if (!status.installed && confirmed !== "download")
       return setConfirm({ kind: "download", bytes: status.bytes });
-    if (Object.keys(current.speakers ?? {}).length && !confirmed)
+    if (
+      (Object.keys(current.speakers ?? {}).length ||
+        transcribed.some(segment => segment.speakerId)) &&
+      !confirmed
+    )
       return setConfirm({ kind: "rerun" });
-    try {
-      if (!status.installed)
-        await installDiarization((received, total) =>
-          setDiarizing(
-            t("speakers.downloading", {
-              percent: formatNumber(total ? Math.floor((received / total) * 100) : 0),
-            })
+    await runSpeakerTask(key, t("speakers.preparing"), async (signal, report) => {
+      try {
+        if (!status.installed)
+          await installDiarization((received, total) =>
+            report(
+              t("speakers.downloading", {
+                percent: formatNumber(total ? Math.floor((received / total) * 100) : 0),
+              })
+            )
+          );
+        signal.throwIfAborted();
+        report(t("speakers.preparing"));
+        const localPath = await commands.getLocalPath(signal, percent =>
+          report(
+            typeof percent === "number"
+              ? t("speakers.preparingPercent", { percent: formatNumber(Math.floor(percent)) })
+              : t("speakers.preparing")
           )
         );
-      setDiarizing(t("menu.speakersRunning"));
-      const localPath = await commands.getLocalPath(signal, () => undefined);
-      if (!localPath) throw new Error("media file unavailable");
-      setDiarizing(t("menu.speakersRunning"));
-      const result = applyTurns(transcribed, await runDiarization(localPath));
-      const saved = await commands.saveSegments(current, result.segments);
-      if (!saved) throw new Error("save failed");
-      applyRecord(saved);
-      await resetNames(current.id);
-      announce(result.count);
-    } catch (error) {
-      console.error("Speaker diarization failed:", error);
-      toast.error(t("speakers.failed"));
-    } finally {
-      setDiarizing(null);
-    }
+        signal.throwIfAborted();
+        if (!localPath) throw new Error("media file unavailable");
+        report(t("menu.speakersRunning"));
+        const result = applyTurns(transcribed, await runDiarization(localPath, undefined, signal));
+        signal.throwIfAborted();
+        const saved = await commands.saveSegments(current, result.segments, {});
+        publishSpeakerSaved(key);
+        if (!saved) return void toast.info(t("speakers.changed"));
+        announce(result.count);
+      } catch (error) {
+        if (signal.aborted) return;
+        console.error("Speaker diarization failed:", error);
+        toast.error(t("speakers.failed"));
+      }
+    });
   };
 
   /** 改说话人归属后写回转录；names 给出时一并更新名字 */
@@ -196,9 +278,9 @@ export function useMediaNoteSpeakers<T extends SpeakerRecord>({
     const current = record;
     if (!current) return;
     try {
-      let saved = await commands.saveSegments(current, next);
-      if (saved && nextNames) saved = await commands.saveNames(current.id, nextNames);
-      if (!saved) throw new Error("save failed");
+      const saved = await commands.saveSegments(current, next, nextNames);
+      publishSpeakerSaved(key);
+      if (!saved) return void toast.info(t("speakers.changed"));
       applyRecord(saved);
     } catch (error) {
       console.error("Failed to save speakers:", error);
@@ -210,10 +292,7 @@ export function useMediaNoteSpeakers<T extends SpeakerRecord>({
     if (!current) return;
     const next = { ...current.speakers, [speakerId]: name };
     if (!name) delete next[speakerId];
-    void commands
-      .saveNames(current.id, next)
-      .then(saved => saved && applyRecord(saved))
-      .catch(() => toast.error(t("speakers.saveFailed")));
+    void saveSpeakerSegments(current.transcriptSegments ?? [], next);
   };
   const merge = (from: string, into: string) => {
     const current = record;
@@ -286,6 +365,9 @@ export function useMediaNoteSpeakers<T extends SpeakerRecord>({
         onRename={rename}
         onMerge={merge}
         onReassign={reassign}
+        renderPreview={
+          renderPreview && segments ? speakerId => renderPreview(speakerId, segments) : undefined
+        }
       />
     </>
   );

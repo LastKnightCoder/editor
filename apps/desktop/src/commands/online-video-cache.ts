@@ -5,6 +5,7 @@ import {
 import type { VideoRef } from "@tau/plugins";
 import { invoke, off, on } from "@/electron";
 import { withModule } from "./module-init";
+import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
 import type { OnlineVideoCacheProgress, OnlineVideoCacheResult } from "../../shared/video-renderer";
 
 export interface OnlineVideoTarget {
@@ -13,7 +14,10 @@ export interface OnlineVideoTarget {
   title?: string;
 }
 
-const module = <T>(run: () => Promise<T>) => withModule("online-video-cache", run);
+const module = <T>(run: (command: { invoke: typeof invoke }) => Promise<T>) => {
+  const command = bindDatabaseCommands({ invoke }, currentCommandScope());
+  return withModule("online-video-cache", () => run(command));
+};
 
 /** 确保在线视频已缓存到本地，返回本地文件路径；进度按本次请求过滤。 */
 export function ensureOnlineVideo(
@@ -23,19 +27,19 @@ export function ensureOnlineVideo(
     onProgress?: (progress: OnlineVideoCacheProgress) => void;
   } = {}
 ): Promise<OnlineVideoCacheResult> {
-  return module(async () => {
+  return module(async command => {
     options.signal?.throwIfAborted();
     const requestId = crypto.randomUUID();
     const listener = (_event: unknown, progress: OnlineVideoCacheProgress) => {
       if (progress.requestId === requestId) options.onProgress?.(progress);
     };
     const cancel = () => {
-      void invoke("online-video-cache:cancel", requestId).catch(() => undefined);
+      void command.invoke("online-video-cache:cancel", requestId).catch(() => undefined);
     };
     on("online-video-cache:progress", listener);
     options.signal?.addEventListener("abort", cancel, { once: true });
     try {
-      const result = await invoke<VideoCacheResponse<OnlineVideoCacheResult>>(
+      const result = await command.invoke<VideoCacheResponse<OnlineVideoCacheResult>>(
         "online-video-cache:ensure",
         requestId,
         target
@@ -50,9 +54,9 @@ export function ensureOnlineVideo(
 }
 
 export const getOnlineVideoCacheStatus = (target: OnlineVideoTarget) =>
-  module(async () =>
+  module(async command =>
     unwrapVideoCacheResponse(
-      await invoke<VideoCacheResponse<OnlineVideoCacheResult | null>>(
+      await command.invoke<VideoCacheResponse<OnlineVideoCacheResult | null>>(
         "online-video-cache:status",
         target
       )
@@ -70,9 +74,10 @@ export interface OnlineVideoCacheEntry {
 }
 
 export const listOnlineVideoCache = () =>
-  module(() => invoke<OnlineVideoCacheEntry[]>("online-video-cache:list"));
+  module(command => command.invoke<OnlineVideoCacheEntry[]>("online-video-cache:list"));
 
 export const deleteOnlineVideoCache = (id: string) =>
-  module(() => invoke<boolean>("online-video-cache:delete", id));
+  module(command => command.invoke<boolean>("online-video-cache:delete", id));
 
-export const clearOnlineVideoCache = () => module(() => invoke<void>("online-video-cache:clear"));
+export const clearOnlineVideoCache = () =>
+  module(command => command.invoke<void>("online-video-cache:clear"));

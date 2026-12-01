@@ -47,7 +47,7 @@ describe("useVideoNoteSource", () => {
     expect(r.result).toMatchObject({ src: "/a.mp4", useLocalVideo: true, ready: true });
     // 不适用的来源 hook 收到 undefined
     expect(online).toHaveBeenCalledWith(undefined);
-    expect(remote).toHaveBeenCalledWith(undefined);
+    expect(remote).toHaveBeenCalledWith(undefined, {});
   });
 
   it("视频插件内容：地址与加载态取自提供方插件取源", () => {
@@ -65,7 +65,7 @@ describe("useVideoNoteSource", () => {
     remote.mockReturnValue({ ...idle, loading: true });
     const r = renderSource({ type: "remote", url: "https://x/v.mp4" } as VideoMetaInfo);
     unmount = r.unmount;
-    expect(remote).toHaveBeenCalledWith("https://x/v.mp4");
+    expect(remote).toHaveBeenCalledWith("https://x/v.mp4", {});
     expect(r.result).toMatchObject({ loading: true, ready: false });
   });
 

@@ -1,6 +1,6 @@
 import { useReadingI18n } from "../reading.i18n";
 import { Fragment } from "react";
-import { NotebookPen } from "lucide-react";
+import { NotebookPen, Pencil } from "lucide-react";
 import { cn } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
 import { formatTime } from "./useTranscriptSync";
@@ -37,6 +37,7 @@ interface TranscriptPanelProps {
     nameOf: (speakerId: string) => string;
     onRename: (speakerId: string) => void;
   };
+  edit?: { label: string; onEdit: (segment: TranscriptSegment) => void };
 }
 
 /** 每句所属章节下标（章节按 start 升序） */
@@ -59,6 +60,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   innerClassName = "mx-auto max-w-[760px] px-6 pb-10 pt-2",
   className,
   speakers,
+  edit,
 }) => {
   const { t } = useReadingI18n();
   if (!segments || segments.length === 0) {
@@ -113,7 +115,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 }}
                 data-segment-index={index}
                 className={cn(
-                  "grid cursor-pointer grid-cols-[56px_1fr] gap-3 rounded-[8px] px-3 py-1.5 transition-colors",
+                  "group grid cursor-pointer gap-3 rounded-[8px] px-3 py-1.5 transition-colors",
+                  edit ? "grid-cols-[56px_1fr_24px]" : "grid-cols-[56px_1fr]",
                   current ? "bg-selected" : "hover:bg-hover"
                 )}
                 onClick={() => {
@@ -136,7 +139,10 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                     current ? "text-ink-1" : "text-ink-2"
                   )}
                 >
-                  <span className={cn(quoted && "bg-accent-soft rounded-[3px]")}>
+                  <span
+                    data-transcript-text
+                    className={cn(quoted && "bg-accent-soft rounded-[3px]")}
+                  >
                     {segment.text}
                   </span>
                   {quoted && (
@@ -148,6 +154,20 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                     </span>
                   )}
                 </span>
+                {edit && (
+                  <button
+                    type="button"
+                    aria-label={edit.label}
+                    title={edit.label}
+                    className="text-ink-3 hover:bg-hover hover:text-ink-1 rounded-tau-sm invisible grid size-6 place-items-center group-hover:visible focus:visible"
+                    onClick={event => {
+                      event.stopPropagation();
+                      edit.onEdit(segment);
+                    }}
+                  >
+                    <Pencil className="size-3.5" strokeWidth={1.75} />
+                  </button>
+                )}
               </div>
             </Fragment>
           );

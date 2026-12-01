@@ -217,7 +217,7 @@ CREATE TABLE IF NOT EXISTS video_notes (
         meta_info TEXT NOT NULL,
         description TEXT DEFAULT '',
         transcript TEXT DEFAULT ''
-      , transcript_segments TEXT DEFAULT '', transcript_word_segments TEXT DEFAULT '', summary TEXT DEFAULT '', highlights TEXT DEFAULT '[]', insights TEXT DEFAULT '');
+      , transcript_segments TEXT DEFAULT '', transcript_word_segments TEXT DEFAULT '', summary TEXT DEFAULT '', highlights TEXT DEFAULT '[]', insights TEXT DEFAULT '', speakers TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS audio_note_entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         create_time INTEGER NOT NULL,

@@ -25,7 +25,7 @@ import {
   Upload,
   Users,
 } from "lucide-react";
-import { Button, Spinner, cn, toast } from "@tau/ui";
+import { Button, Dialog, DialogBody, Textarea, Spinner, cn, toast } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
 import TranscriptPanel, {
   type TranscriptChapter,
@@ -34,6 +34,11 @@ import { formatTime, useTranscriptSync } from "@/components/MediaTranscript/useT
 import type { StreamingTranscriptSegment } from "@/hooks/useTranscriptionOptimization";
 import type { TranscriptSegment } from "@/types";
 import type { MediaNoteKind } from "./types";
+import {
+  groupTranscriptExcerpts,
+  readTranscriptExcerpts,
+  type TranscriptExcerpt,
+} from "./transcriptSelection";
 
 /** 转录栏用到的转录状态与动作，由各媒体的转录 hook 提供 */
 export interface MediaNoteTranscription {
@@ -46,6 +51,7 @@ export interface MediaNoteTranscription {
   transcribe?: () => Promise<void>;
   /** 不提供时不接受拖入字幕文件 */
   importSubtitleFiles?: (files: ArrayLike<File>) => Promise<void>;
+  editSegment?: (segment: TranscriptSegment, text: string) => Promise<boolean>;
 }
 
 export type AttachMedia = (element: HTMLVideoElement | HTMLAudioElement | null) => void;
@@ -62,7 +68,7 @@ interface TranscriptColumnProps {
   quotedIndexes: ReadonlySet<number>;
   /** 播放器：把媒体元素交给 attach，转录才能跟随播放 */
   renderPlayer: (attach: AttachMedia) => ReactNode;
-  onQuote: (text: string, segment: TranscriptSegment) => void;
+  onQuote: (excerpts: TranscriptExcerpt[]) => void;
   /** 不提供时划选工具条不显示「问 AI」 */
   onAsk?: (text: string, segment: TranscriptSegment) => void;
   onPickSubtitle?: () => void;
@@ -75,6 +81,7 @@ interface TranscriptColumnProps {
 interface TranscriptSelection {
   text: string;
   segment: TranscriptSegment;
+  excerpts: TranscriptExcerpt[];
   /** 工具条位置：相对转录区 */
   left: number;
   top: number;
@@ -112,6 +119,8 @@ export function TranscriptColumn({
   // ---- 划选工具条：只认转录区内的选区，滚动时跟着重新定位 ----
   const wrapRef = useRef<HTMLDivElement>(null);
   const [selection, setSelection] = useState<TranscriptSelection | null>(null);
+  const [editing, setEditing] = useState<{ segment: TranscriptSegment; text: string } | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   const selectionOpenRef = useRef(false);
   selectionOpenRef.current = !!selection;
   const readSelection = useCallback(() => {
@@ -127,10 +136,8 @@ export function TranscriptColumn({
       setSelection(null);
       return;
     }
-    const first = Array.from(wrap.querySelectorAll("[data-segment-index]")).find(el =>
-      range.intersectsNode(el)
-    );
-    const segment = segments?.[Number(first?.getAttribute("data-segment-index"))];
+    const excerpts = readTranscriptExcerpts(wrap, range, segments ?? []);
+    const segment = excerpts[0]?.segment;
     const rect = range.getBoundingClientRect();
     const box = wrap.getBoundingClientRect();
     if (!segment || rect.bottom < box.top || rect.top > box.bottom) {
@@ -139,8 +146,9 @@ export function TranscriptColumn({
     }
     const above = rect.top - box.top - 44;
     setSelection({
-      text,
+      text: excerpts.map(excerpt => excerpt.text).join("\n"),
       segment,
+      excerpts,
       left: rect.left - box.left,
       top: above >= 4 ? above : rect.bottom - box.top + 6,
     });
@@ -279,6 +287,14 @@ export function TranscriptColumn({
               chapters={chapters}
               quotedIndexes={quotedIndexes}
               speakers={speakers}
+              edit={
+                transcription.editSegment && !isTranscribing
+                  ? {
+                      label: t("transcript.edit"),
+                      onEdit: segment => setEditing({ segment, text: segment.text }),
+                    }
+                  : undefined
+              }
               innerClassName="px-3 pb-6 pt-1"
               className="tau-sheet-scroll [--edge-fade-bottom-size:24px] [--edge-fade-top-size:24px]"
             />
@@ -298,7 +314,7 @@ export function TranscriptColumn({
                   label={t("transcript.quote")}
                   icon={<NotebookPen {...ICON} />}
                   onClick={() => {
-                    onQuote(selection.text, selection.segment);
+                    onQuote(groupTranscriptExcerpts(selection.excerpts));
                     finishSelection();
                   }}
                 >
@@ -420,6 +436,53 @@ export function TranscriptColumn({
           </div>
         )}
       </div>
+      <Dialog
+        open={editing != null}
+        onOpenChange={open => !open && !savingEdit && setEditing(null)}
+        title={t("transcript.edit")}
+        footer={
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={savingEdit}
+              onClick={() => setEditing(null)}
+            >
+              {t("speakers.cancel")}
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={savingEdit || !editing?.text.trim()}
+              onClick={async () => {
+                if (!editing || savingEdit) return;
+                setSavingEdit(true);
+                try {
+                  if (await transcription.editSegment?.(editing.segment, editing.text))
+                    setEditing(null);
+                } finally {
+                  setSavingEdit(false);
+                }
+              }}
+            >
+              {t("speakers.save")}
+            </Button>
+          </>
+        }
+      >
+        <DialogBody>
+          <Textarea
+            data-autofocus
+            aria-label={t("transcript.edit")}
+            rows={5}
+            value={editing?.text ?? ""}
+            disabled={savingEdit}
+            onChange={event =>
+              setEditing(current => current && { ...current, text: event.target.value })
+            }
+          />
+        </DialogBody>
+      </Dialog>
     </div>
   );
 }

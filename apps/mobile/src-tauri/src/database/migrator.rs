@@ -304,6 +304,7 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
                 "pomodoro_sessions",
                 &[("cycle_id", "INTEGER"), ("cycle_round", "INTEGER")][..],
             ),
+            ("video_notes", &[("speakers", "TEXT DEFAULT ''")][..]),
         ] {
             let existing: Vec<String> = tx
                 .prepare(&format!("PRAGMA table_info({table})"))

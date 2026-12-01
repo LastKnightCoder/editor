@@ -117,6 +117,7 @@ export function ensureMainSchema(db: Database.Database): void {
             ["cycle_round", "INTEGER"],
           ],
         ],
+        ["video_notes", [["speakers", "TEXT DEFAULT ''"]]],
       ] as const) {
         if (!tables.some(entry => entry.name === table)) continue;
         const existing = db.pragma(`table_info(${table})`) as { name: string }[];

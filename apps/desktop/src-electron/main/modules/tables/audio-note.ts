@@ -9,6 +9,8 @@ import AudioNoteItemTable from "./audio-note-item";
 import { ContentIdentityTable } from "./content-identity";
 import ChatSessionTable from "./chat-session";
 import { audioNoteIndexQueue } from "../video-note-index-queue";
+import { editTranscriptSegment, updateSpeakerAssignments } from "./media-note-transcript";
+import type { SpeakerAssignmentsUpdate, TranscriptSegmentUpdate } from "@/types/media-note";
 
 interface AudioNoteRow {
   id: number;
@@ -45,7 +47,8 @@ export default class AudioNoteTable {
       "update-audio-note-duration": this.updateDuration.bind(this),
       "update-audio-note-transcript": this.updateTranscript.bind(this),
       "update-audio-note-insights": this.updateInsights.bind(this),
-      "update-audio-note-speakers": this.updateSpeakers.bind(this),
+      "update-audio-note-speaker-assignments": this.updateSpeakerAssignments.bind(this),
+      "edit-audio-note-transcript-segment": this.editTranscriptSegment.bind(this),
       "delete-audio-note": this.remove.bind(this),
       "audio-note:reference": this.reference.bind(this),
       "audio-note:find-or-create": this.findOrCreate.bind(this),
@@ -172,15 +175,21 @@ export default class AudioNoteTable {
     return this.getById(db, payload.id);
   }
 
-  static updateSpeakers(
+  static updateSpeakerAssignments(
     db: Database.Database,
-    payload: { id: number; speakers: Record<string, string> }
-  ): AudioNote {
-    db.prepare(`UPDATE audio_note_sources SET update_time = ?, speakers = ? WHERE id = ?`).run(
-      Date.now(),
-      JSON.stringify(payload.speakers),
-      payload.id
-    );
+    payload: SpeakerAssignmentsUpdate
+  ): AudioNote | null {
+    if (!updateSpeakerAssignments(db, "audio_note_sources", payload)) return null;
+    audioNoteIndexQueue.enqueueTask(basename(db.name), payload.id);
+    return this.getById(db, payload.id);
+  }
+
+  static editTranscriptSegment(
+    db: Database.Database,
+    payload: TranscriptSegmentUpdate
+  ): AudioNote | null {
+    if (!editTranscriptSegment(db, "audio_note_sources", payload)) return null;
+    audioNoteIndexQueue.enqueueTask(basename(db.name), payload.id);
     return this.getById(db, payload.id);
   }
 

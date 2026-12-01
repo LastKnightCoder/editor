@@ -92,13 +92,13 @@
 
 ### 音视频笔记
 
-视频笔记（`video_notes` / `video_note_item`）与音频笔记（`audio_note_sources` / `audio_note_entries`）数据独立，界面共用 `components/MediaNote/`：`TranscriptColumn`（播放器插槽 + 跟随转录、划选摘录、字幕拖入、说话人行）、`MediaNotesStage`（多篇笔记，条目读写由 `MediaNoteItemsApi` 注入，工具按钮与编辑器扩展由宿主给出）、`useMediaNoteTranscription`（取本地文件、写库、平台字幕与保存前再加工由宿主传入）、`noteMarkers`（扫描正文时间点生成刻度）。视频页的 `MaterialColumn` / `NotesStage` 与音频页 `AudioNoteView` 都是这些部件的薄包装；对话面板与转录工具按 `media` 切换会话 scope（`video-note-chat` / `audio-note-chat`）、提示词与文案。
+视频笔记（`video_notes` / `video_note_item`）与音频笔记（`audio_note_sources` / `audio_note_entries`）数据独立，界面共用 `components/MediaNote/`：`TranscriptColumn`（播放器插槽 + 跟随转录、划选摘录、字幕拖入、说话人行）、`MediaNotesStage`（多篇笔记，条目读写由 `MediaNoteItemsApi` 注入，工具按钮与编辑器扩展由宿主给出）、`useMediaNoteTranscription`（取本地文件、写库、平台字幕与保存前再加工由宿主传入）、`noteMarkers`（扫描正文时间点生成刻度）。视频页的 `MaterialColumn` / `NotesStage` 与音频页 `AudioNoteView` 都是这些部件的薄包装；两页都有 `embedded` 模式供白板抽屉使用（上半转录、下半笔记，对话盖在上面，不接管项目文档树与 ⌘J），视频嵌入时不放播放器，转录跟随、时间戳与截帧都作用于画布上的视频元素（`externalVideoElement`），⋯ 里不出「挂载字幕」；对话面板与转录工具按 `media` 切换会话 scope（`video-note-chat` / `audio-note-chat`）、提示词与文案。
 
 音频笔记的来源 `meta_info` 为本地文件（只存路径）、远程地址、资料库内录音（`recording` + `resourcePath`）或音频插件引用。播放与转录要本地文件：远程地址走 `remote-audio-cache`，插件音频走主进程 `online-audio-cache`（身份 = 插件 ID + 规范化引用，索引与文件同在资料库下 `online-audio-cache/`，索引只存文件名）；未缓存时先用插件直链在线播放并后台缓存。波形峰值由主进程 `audio-peaks` 用 ffmpeg 解码为 8 kHz 单声道、每 0.25 秒一个峰值，按路径 + 大小 + 修改时间缓存在应用目录；取不到时退成普通进度条。表名避开已退役旧音频笔记的 `audio_notes` / `audio_note_item`；实体 kind 与项目条目类型为 `audio-note`，编号高水位计入旧记录。
 
 录音会话为渲染端应用级单例（`AudioNoteView/recordingSession.ts`），MediaRecorder 每秒一段 Opus/WebM 经主进程 `audio-recording` 追加到资料库 `recordings/<会话>.webm.part`，旁写 JSON 记所属笔记；结束时 ffmpeg `-c copy` 重新封装补时长与索引后移入 `resources/`（失败保留原文件）并写回 `meta_info`，页面随后自动转录；启动后存在的会话可恢复或丢弃。
 
-说话人区分为可选能力：运行包（sherpa-onnx 分离程序 + 切分与声纹模型）按平台固定清单 `services/speaker-diarization/bundle-<平台>.json` 下载校验，装进模型存放位置的运行时目录，主进程以子进程调用；`assignSpeakers` 把每句归给时间重叠最长的说话轮次，编号按出现顺序为 S1、S2，写回转录段 `speakerId`，改过的名字存 `speakers`。界面编排由 `components/MediaNote/useMediaNoteSpeakers` 承担。自动区分经 `refineSegments` 在转录保存前执行（设置 `transcription.diarizeSpeakers` 或本次转录设置），失败只提示、照常保存。运行包发布见 [说话人分离运行包](/docs/guides/ops-client-build-install.md#说话人分离运行包发布到-r2)。
+说话人区分为音视频笔记共用的可选能力：运行包（sherpa-onnx 分离程序 + 切分与声纹模型）按平台固定清单 `services/speaker-diarization/bundle-<平台>.json` 下载校验，装进模型存放位置的运行时目录，主进程以子进程调用（先用 ffmpeg 从音频或视频文件抽出 16 kHz 单声道）；`assignSpeakers` 把每句归给时间重叠最长的说话轮次，编号按出现顺序为 S1、S2，写回转录段 `speakerId`，改过的名字存条目的 `speakers`（`audio_note_sources.speakers` / `video_notes.speakers`）。界面流程在 `components/MediaNote/useMediaNoteSpeakers`：本机转录时经 `refineSegments` 在保存前自动区分（设置 `transcription.diarizeSpeakers` 或本次转录设置），失败只提示、照常保存；平台字幕与导入字幕没有本机音频，只在 ⋯「区分说话人」手动触发，先经宿主的取本地文件缓存媒体。手动区分任务按媒体类型、资料库连接与条目共享，离开页面后继续，重开接回进度；替换字幕、重新转录或断句会作废旧任务。归属与名字在同一事务核对原字幕和原归属后写入，只补 `speakerId`，迟到结果不能覆盖新字幕或人工修正；只分出 1 位时不写 `speakerId`。改名、合并、改归由 `SpeakerDialog` 完成，视频页另给这位说话人最长几段发言的截帧（隐藏 video 元素截取，跨域截不出时不显示）。运行包发布见 [说话人分离运行包](/docs/guides/ops-client-build-install.md#说话人分离运行包发布到-r2)。
 
 删除项目条目时级联删除音频笔记、笔记正文、对话与检索索引，音频文件不直接删（失去引用后由资源清理处理）。白板音频元素「打开音频笔记」按来源 `audio-note:find-or-create`，同一段音频共用一份笔记，不建白板实体引用；没有项目挂载的音频笔记通过 `audio-note-detail` 独立页承接跨文档时间戳和脉络定位。
 

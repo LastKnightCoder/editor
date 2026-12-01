@@ -132,7 +132,7 @@ interface VideoOrigin {
 | `features/video-note-share/`         | 分享菜单、右栏 `video.assist.tsx`、预览取源与不可用状态、删除影响提示                                            | `assistStack`、`video-ref/locator.ts`、`useVideoNoteSource`                |
 | `useVideoSourceStatus`（新，渲染端） | 合并主进程批量状态与插件登记，按来源去重缓存；列表与只读预览不调用                                               | IPC `video-source:status`、`useVideoProviders`                             |
 | 主进程 `tables/video-source.ts`      | `video-source:status`（身份、本地文件、标题与所在位置，不联网）、`video-source:relink-local`、引用与删除影响统计 | `ContentIdentityTable`、关系表                                             |
-| 视频笔记菜单                         | `NotesStage` 与 `VideoNotePanel` 共用「在别处使用」菜单组件                                                      | `buildCardFromContent`、`buildArticleFromContent`、`InsertNoteToTreeModal` |
+| 视频笔记菜单                         | `MediaNotesStage`（视频页、白板视频抽屉与音频笔记）共用「在别处使用」菜单组件                                    | `buildCardFromContent`、`buildArticleFromContent`、`InsertNoteToTreeModal` |
 | 脉络                                 | `videoNoteProjectionsOf`，LineageNode 增加 `video-note-item` 展示与打开                                          | `entity-context`                                                           |
 | 标题投影                             | `projectContentTitle` / `findContentTitle` 纳入 `video_note_item`；`updateVideoNoteItem` 改名走正文标题入口      | `content-sessions.ts`                                                      |
 | 删除提示                             | 删除笔记 / 删除视频前查询其他持有者与引用数                                                                      | `EntitySearchTable.locateAll`、关系表                                      |

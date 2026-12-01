@@ -739,6 +739,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `summary`                  | `TEXT DEFAULT ''`     |
 | `highlights`               | `TEXT DEFAULT '[]'`   |
 | `insights`                 | `TEXT DEFAULT ''`     |
+| `speakers`                 | `TEXT DEFAULT ''`     |
 
 ### `audio_note_entries`
 

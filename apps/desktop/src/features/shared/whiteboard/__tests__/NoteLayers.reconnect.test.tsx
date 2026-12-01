@@ -18,7 +18,9 @@ vi.mock("@/stores/useSettingStore", () => ({
 }));
 vi.mock("@/commands", async () => import("@/commands/video-notes"));
 vi.mock("../components/NotePanel", () => ({ default: () => null }));
-vi.mock("@/components/VideoNotePanel/VideoNotePanel", () => ({ default: () => null }));
+vi.mock("@/features/projects/components/ProjectView/VideoNoteView", () => ({
+  default: () => null,
+}));
 import { NoteLayers } from "../NoteLayers";
 
 let root: Root;

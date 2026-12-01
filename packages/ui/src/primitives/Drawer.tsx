@@ -42,7 +42,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { UiDismissBoundary } from "../UiHostProvider";
+import { UiDismissBoundary, type UiDismissHandle } from "../UiHostProvider";
 import { cn } from "../cn";
 import { PortalScope, usePortalContainer } from "../UiProvider";
 import { useEdgeFade } from "../hooks/useEdgeFade";
@@ -130,6 +130,7 @@ export function Drawer({
   const portalContainer = usePortalContainer();
   const { t } = useUiI18n();
   const panelRef = useRef<HTMLElement | null>(null);
+  const dismissBoundaryRef = useRef<UiDismissHandle | null>(null);
   const lastActiveRef = useRef<HTMLElement | null>(null);
   const wasMounted = useRef(false);
   const afterCloseRef = useRef(onAfterClose);
@@ -197,7 +198,8 @@ export function Drawer({
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      close();
+      if (dismissBoundaryRef.current) dismissBoundaryRef.current.dismiss();
+      else close();
     } else if (e.key === "Tab" && modal) {
       trapTabKey(e, panelRef.current);
     }
@@ -370,13 +372,13 @@ export function Drawer({
 
   if (!modal)
     return (
-      <UiDismissBoundary open={open} dismiss={close}>
+      <UiDismissBoundary ref={dismissBoundaryRef} open={open} dismiss={close}>
         {panel}
       </UiDismissBoundary>
     );
 
   return createPortal(
-    <UiDismissBoundary open={open} dismiss={close}>
+    <UiDismissBoundary ref={dismissBoundaryRef} open={open} dismiss={close}>
       <div
         aria-hidden
         onClick={close}

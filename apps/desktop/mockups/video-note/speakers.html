@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<title>视频笔记 · 说话人区分</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<link rel="stylesheet" href="vn.css?v=1" />
+<link rel="stylesheet" href="../audio-note/an.css?v=1" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  .vn-item { position: relative; }
+  .sp-menu { position: absolute; top: 46px; right: 12px; z-index: 20; width: 272px; }
+  .sp-menu .it .s.warn { color: var(--ink-3); }
+  .sp-menu .hint { padding: 2px 10px 6px 34px; font-size: 11.5px; line-height: 1.5; color: var(--ink-3); }
+  .sp-busy { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
+  .sp-busy .vn-prog { width: 90px; }
+  .sp-mask { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(20, 18, 14, 0.18); }
+  .sp-dlg { width: 420px; padding: 18px 20px 16px; border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-float); font-size: 13px; color: var(--ink-1); }
+  .sp-dlg h4 { margin: 0 0 4px; font-size: 14.5px; }
+  .sp-dlg .d { margin: 0 0 12px; font-size: 12px; color: var(--ink-3); line-height: 1.55; }
+  .sp-dlg input { width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-1); background: var(--surface); color: var(--ink-1); font: inherit; }
+  .sp-faces { display: flex; gap: 8px; margin: 0 0 12px; }
+  .sp-faces figure { flex: 1; margin: 0; }
+  .sp-faces svg { display: block; width: 100%; border-radius: 6px; }
+  .sp-faces figcaption { margin-top: 3px; font: 10.5px/1 var(--mono); color: var(--ink-3); }
+  .sp-dlg .merge { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 14px; }
+  .sp-dlg .merge button { height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line-1); background: var(--surface); color: var(--ink-2); font: inherit; font-size: 12px; }
+  .sp-dlg .ft { display: flex; justify-content: flex-end; gap: 8px; }
+  .sp-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line-2); }
+  .sp-row:first-of-type { border-top: 0; }
+  .sp-row .tx { flex: 1; }
+  .sp-row .tx .s { font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
+  .sp-sw { width: 32px; height: 18px; border-radius: 9px; background: var(--accent); position: relative; flex: none; }
+  .sp-sw::after { content: ""; position: absolute; top: 2px; right: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
+  .sp-sel { height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line-1); font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px; color: var(--ink-1); }
+  .an-who { cursor: pointer; }
+  .an-who .th { width: 22px; height: 14px; border-radius: 3px; overflow: hidden; display: inline-block; }
+  .an-who .th svg { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div class="mock-note">
+  <h3>视频笔记 · 说话人区分：自动 + 手动，按转录来源分</h3>
+  沿用音频笔记那套（本机 sherpa-onnx 分离、名字行、改名 / 合并 / 改归、摘录带名字），差别只在<b>什么时候自动跑</b>和<b>视频独有的认人</b>。
+  <ul>
+    <li><b>本机转录的视频 → 自动</b>：和音频共用「设置 › 语音转录 › 转录后区分说话人」（去掉「音频」二字），转录时已经把音频抽出来了，顺手分离几乎零额外成本；单条视频在「本次转录设置」里可临时开关、填人数。</li>
+    <li><b>平台字幕 / 导入的字幕 → 手动</b>：打开视频就读字幕，此时本机没有音频，自动跑意味着悄悄下载整段视频再占 CPU，所以只在 <span class="k">⋯ › 区分说话人</span> 手动触发；在线视频先缓存到本机（已有的缓存流程），再分离，字幕文字不变，只补名字。</li>
+    <li><b>认人</b>：视频有画面，改名弹窗里给这位说话人三段发言的截帧，看脸起名。这是视频比音频多的一点，其余界面完全一致。</li>
+    <li><b>只听出 1 位时不分轮</b>：讲课、解说类视频大多一个人，名字行只会是噪音；分离结果只有 1 人时不写说话人，提示「只有 1 位说话人，未分轮」。音频笔记同样适用。</li>
+    <li class="con">－ 背景音乐、片头片尾容易被分成多出来的一位：靠「合并到…」和填人数兜底，不另做音乐过滤。</li>
+  </ul>
+</div>
+
+<div class="stage"><div class="win" id="win"></div></div>
+
+<script type="module" src="speakers.js?v=1"></script>
+</body>
+</html>

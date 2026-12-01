@@ -110,6 +110,7 @@ it("观看中换语保留真实视频元素、播放数值与原字幕轨，不�
       confirmSubtitleImport: vi.fn(async () => undefined),
       cancelSubtitleImport: vi.fn(),
       undoSubtitleImport: vi.fn(async () => undefined),
+      editSegment: vi.fn(async () => true),
     },
     subtitleTrackUrl: "blob:original-subtitle",
     subtitleLanguage: "ja",
@@ -201,7 +202,7 @@ it("笔记换语保留未保存标题、焦点选区与编辑器，标记只存�
     expect(db.createItem).not.toHaveBeenCalled();
   }
 });
-it("英文界面从转录摘录创建笔记时保留空标题、原句和秒级时间戳", async () => {
+it("跨说话人摘录一次创建一篇笔记，并保留各段署名和时间戳", async () => {
   desktopLocaleSource.setLocale("en-US");
   db.items.mockResolvedValue([]);
   db.content.mockResolvedValue(null);
@@ -219,7 +220,10 @@ it("英文界面从转录摘录创建笔记时保留空标题、原句和秒级�
     <NotesStage ref={ref} videoNoteId={7} videoController={new VideoController(() => null)} />
   );
   await act(async () => {
-    ref.current?.insertQuote("引用原文 Mixed", 12.5);
+    ref.current?.insertQuotes([
+      { text: "引用原文 Mixed —— 甲", timeSec: 12.5 },
+      { text: "回答 —— 乙", timeSec: 18 },
+    ]);
     await vi.waitFor(() => expect(db.createItem).toHaveBeenCalledTimes(1));
   });
   expect(db.createItem).toHaveBeenCalledWith({ videoNoteId: 7, contentId: 81, title: "" });
@@ -233,7 +237,20 @@ it("英文界面从转录摘录创建笔记时保留空标题、原句和秒级�
           children: [
             { type: "formatted", text: "" },
             { type: "video-timestamp", time: 12.5, children: [{ type: "formatted", text: "" }] },
-            { type: "formatted", text: " 引用原文 Mixed" },
+            { type: "formatted", text: " 引用原文 Mixed —— 甲" },
+          ],
+        },
+      ],
+    },
+    {
+      type: "blockquote",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "formatted", text: "" },
+            { type: "video-timestamp", time: 18, children: [{ type: "formatted", text: "" }] },
+            { type: "formatted", text: " 回答 —— 乙" },
           ],
         },
       ],

@@ -19,7 +19,17 @@ import {
   Upload,
   Zap,
 } from "lucide-react";
-import { Button, ConfirmDialog, IconButton, Loading, Menu, Tooltip, cn, toast } from "@tau/ui";
+import {
+  Button,
+  ConfirmDialog,
+  IconButton,
+  Loading,
+  Menu,
+  Tooltip,
+  UiDismissBoundary,
+  cn,
+  toast,
+} from "@tau/ui";
 import { ResizableAndHideableSidebar } from "@tau/ui";
 import { StageHeader } from "@/components/StageHeader";
 import {
@@ -29,7 +39,8 @@ import {
   getProjectItemById,
   updateAudioNoteDuration,
   updateAudioNoteInsights,
-  updateAudioNoteSpeakers,
+  updateAudioNoteSpeakerAssignments,
+  editAudioNoteTranscriptSegment,
   updateAudioNoteTranscript,
 } from "@/commands";
 import { useMediaNoteSpeakers } from "@/components/MediaNote/useMediaNoteSpeakers";
@@ -71,6 +82,7 @@ import { MarkerTip } from "@/components/MediaNote/MarkerTip";
 import { quotedSegmentIndexes, type NoteMarker } from "@/components/MediaNote/noteMarkers";
 import { useProjectContext } from "../ProjectContext";
 import { AudioNotesStage, type AudioNotesStageHandle } from "./AudioNotesStage";
+import type { TranscriptExcerpt } from "@/components/MediaNote/transcriptSelection";
 import { RecordingStrip } from "./RecordingStrip";
 import {
   discardRecording,
@@ -483,17 +495,19 @@ const AudioNoteView = ({
   );
   // 说话人区分：转录后自动区分或 ⋯ 里手动区分，名字与修正见 useMediaNoteSpeakers
   const speakerState = useMediaNoteSpeakers({
+    media: "audio",
     record: note,
     onRecord: setNote,
+    getRecord: getAudioNoteById,
     getLocalPath: (signal, onProgress) => localFileOf(note, signal, onProgress),
-    saveSegments: (current, transcriptSegments) =>
-      updateAudioNoteTranscript({
+    saveSegments: (current, segments, speakers) =>
+      updateAudioNoteSpeakerAssignments({
         id: current.id,
-        transcript: current.transcript ?? "",
-        transcriptSegments,
-        transcriptWordSegments: current.transcriptWordSegments,
+        expectedSegments: current.transcriptSegments ?? [],
+        expectedSpeakers: current.speakers ?? {},
+        speakerIds: segments.map(segment => segment.speakerId ?? null),
+        speakers,
       }),
-    saveNames: updateAudioNoteSpeakers,
   });
   const { diarizing, quoteText, refineSegments } = speakerState;
   const transcription = useMediaNoteTranscription({
@@ -501,6 +515,7 @@ const AudioNoteView = ({
     record: note,
     getLocalPath,
     saveTranscript,
+    saveSegment: editAudioNoteTranscriptSegment,
     onTranscriptSaved: patch => setNote(prev => (prev ? { ...prev, ...patch } : prev)),
     refineSegments,
   });
@@ -515,8 +530,13 @@ const AudioNoteView = ({
 
   const notesRef = useRef<AudioNotesStageHandle>(null);
   const handleQuote = useCallback(
-    (text: string, segment: TranscriptSegment) => {
-      notesRef.current?.insertQuote(quoteText(segment, text), segment.start / 1000);
+    (excerpts: TranscriptExcerpt[]) => {
+      notesRef.current?.insertQuotes(
+        excerpts.map(({ text, segment }) => ({
+          text: quoteText(segment, text),
+          timeSec: segment.start / 1000,
+        }))
+      );
     },
     [quoteText]
   );
@@ -728,43 +748,48 @@ const AudioNoteView = ({
 
   return (
     <div ref={rootRef} className="flex h-full min-h-0 w-full flex-col">
-      <StageHeader
-        icon={<AudioLines className="size-4" strokeWidth={1.75} />}
-        title={<span title={displayTitle}>{displayTitle}</span>}
-        meta={meta}
-        actions={
-          <>
-            <Tooltip
-              content={chatOpen ? t("chat.collapseShortcut") : t("chat.expandShortcut")}
-              placement="bottom"
-            >
-              <IconButton
-                aria-label={chatOpen ? t("chat.collapse") : t("chat.expand")}
-                aria-pressed={!!chatOpen}
-                onClick={toggleChat}
-                className={cn(chatOpen && "bg-selected text-accent-text enabled:hover:bg-selected")}
+      {/* 白板抽屉的关闭按钮浮在右上角，嵌入时给它让出位置 */}
+      <div className={cn("shrink-0", embedded && "pr-9")}>
+        <StageHeader
+          icon={<AudioLines className="size-4" strokeWidth={1.75} />}
+          title={<span title={displayTitle}>{displayTitle}</span>}
+          meta={meta}
+          actions={
+            <>
+              <Tooltip
+                content={chatOpen ? t("chat.collapseShortcut") : t("chat.expandShortcut")}
+                placement="bottom"
               >
-                <MessageCircle className="size-4" strokeWidth={1.75} />
-              </IconButton>
-            </Tooltip>
-            <Menu
-              align="end"
-              trigger={
-                <button
-                  type="button"
-                  title={t("menu.more")}
-                  aria-label={t("menu.more")}
-                  className="text-ink-2 hover:bg-hover hover:text-ink-1 rounded-tau-sm grid size-[30px] cursor-pointer place-items-center transition-colors"
+                <IconButton
+                  aria-label={chatOpen ? t("chat.collapse") : t("chat.expand")}
+                  aria-pressed={!!chatOpen}
+                  onClick={toggleChat}
+                  className={cn(
+                    chatOpen && "bg-selected text-accent-text enabled:hover:bg-selected"
+                  )}
                 >
-                  <MoreHorizontal className="size-4" strokeWidth={1.75} />
-                </button>
-              }
-            >
-              {renderMenuEntries(moreMenuItems, handleMoreMenu)}
-            </Menu>
-          </>
-        }
-      />
+                  <MessageCircle className="size-4" strokeWidth={1.75} />
+                </IconButton>
+              </Tooltip>
+              <Menu
+                align="end"
+                trigger={
+                  <button
+                    type="button"
+                    title={t("menu.more")}
+                    aria-label={t("menu.more")}
+                    className="text-ink-2 hover:bg-hover hover:text-ink-1 rounded-tau-sm grid size-[30px] cursor-pointer place-items-center transition-colors"
+                  >
+                    <MoreHorizontal className="size-4" strokeWidth={1.75} />
+                  </button>
+                }
+              >
+                {renderMenuEntries(moreMenuItems, handleMoreMenu)}
+              </Menu>
+            </>
+          }
+        />
+      </div>
       <div className={cn("relative flex min-h-0 flex-1", embedded && "flex-col")}>
         <ListenPane
           embedded={embedded}
@@ -872,36 +897,38 @@ const AudioNoteView = ({
           />
         </div>
         {chatMounted && (
-          <div
-            className={cn(
-              "flex min-h-0 min-w-0 flex-col",
-              chatDocked
-                ? "relative shrink-0 shadow-[inset_1px_0_0_var(--tau-line-2)]"
-                : "bg-surface shadow-float absolute inset-y-0 right-0 z-20",
-              !chatOpen && "hidden"
-            )}
-            style={chatDocked ? { width: dockWidth } : { left: embedded ? 0 : listenActual }}
-          >
-            {chatDocked && (
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={t("chat.resize")}
-                onPointerDown={startDockResize}
-                className="hover:bg-accent/30 absolute inset-y-0 -left-[3px] z-10 w-[6px] cursor-col-resize transition-colors"
+          <UiDismissBoundary open={!!chatOpen && !chatDocked} dismiss={() => setChatOpen(false)}>
+            <div
+              className={cn(
+                "flex min-h-0 min-w-0 flex-col",
+                chatDocked
+                  ? "relative shrink-0 shadow-[inset_1px_0_0_var(--tau-line-2)]"
+                  : "bg-surface shadow-float absolute inset-y-0 right-0 z-20",
+                !chatOpen && "hidden"
+              )}
+              style={chatDocked ? { width: dockWidth } : { left: embedded ? 0 : listenActual }}
+            >
+              {chatDocked && (
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={t("chat.resize")}
+                  onPointerDown={startDockResize}
+                  className="hover:bg-accent/30 absolute inset-y-0 -left-[3px] z-10 w-[6px] cursor-col-resize transition-colors"
+                />
+              )}
+              <VideoNoteChatPanel
+                media="audio"
+                isVisible={chatOpen}
+                ref={onChatRef}
+                videoNoteId={audioNoteId}
+                toolScope={toolScope}
+                transcript={transcriptText}
+                docked
+                onClose={() => setChatOpen(false)}
               />
-            )}
-            <VideoNoteChatPanel
-              media="audio"
-              isVisible={chatOpen}
-              ref={onChatRef}
-              videoNoteId={audioNoteId}
-              toolScope={toolScope}
-              transcript={transcriptText}
-              docked
-              onClose={() => setChatOpen(false)}
-            />
-          </div>
+            </div>
+          </UiDismissBoundary>
         )}
       </div>
 

@@ -1,6 +1,6 @@
 /**
  * 音视频笔记 · 笔记栏：一条音视频可有多篇笔记，栏头胶囊切换 / 新建，正文为协同编辑器。
- * 时间点相关的扩展与工具按钮由宿主给出；对外暴露 insertQuote（转录摘录插到光标处），
+ * 时间点相关的扩展与工具按钮由宿主给出；对外暴露 insertQuotes（转录摘录插到光标处），
  * 并汇报全部笔记里的时间点（播放器刻度）。
  */
 
@@ -83,11 +83,14 @@ interface MediaNotesStageProps<Item extends MediaNoteItem> {
 export interface MediaNotesStageHandle {
   selectNote: (id: number) => void;
   /** 转录摘录插到当前笔记光标处；还没有笔记时新建一篇 */
-  insertQuote: (text: string, timeSec: number) => void;
+  insertQuotes: (quotes: Array<{ text: string; timeSec: number }>) => void;
 }
 
-const quoteContent = (text: string, timeSec: number, stamp: VideoRefStamp): Descendant[] => [
-  transcriptQuoteNode(text, timeSec, stamp) as Descendant,
+const quoteContent = (
+  quotes: Array<{ text: string; timeSec: number }>,
+  stamp: VideoRefStamp
+): Descendant[] => [
+  ...quotes.map(quote => transcriptQuoteNode(quote.text, quote.timeSec, stamp) as Descendant),
   ...emptyContent(),
 ];
 
@@ -225,15 +228,18 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
 
   useImperativeHandle(ref, () => ({
     selectNote: setActiveId,
-    insertQuote: (text, timeSec) => {
+    insertQuotes: quotes => {
+      if (!quotes.length) return;
       const editor = active && initValue ? editorRef.current?.getEditor() : null;
       if (editor) {
         try {
-          insertTranscriptQuote(editor, text, timeSec, stamp());
+          const reference = stamp();
+          for (const quote of quotes)
+            insertTranscriptQuote(editor, quote.text, quote.timeSec, reference);
         } catch (error) {
           reportVideoNoteInsertionError(error);
         }
-      } else if (!active) void createNote(quoteContent(text, timeSec, stamp()));
+      } else if (!active) void createNote(quoteContent(quotes, stamp()));
       else toast.info(mediaNoteT("error.noteLoading"));
     },
   }));

@@ -73,4 +73,6 @@ export interface VideoNote {
   summary?: string; // 视频总结（Markdown 格式）
   highlights?: VideoNoteHighlight[]; // AI 高亮片段
   insights?: VideoNoteInsights;
+  /** 说话人编号 → 改过的名字；没改过的不在里面 */
+  speakers?: Record<string, string>;
 }

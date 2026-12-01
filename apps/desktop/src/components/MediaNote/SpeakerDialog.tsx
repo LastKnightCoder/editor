@@ -4,7 +4,7 @@
  */
 
 import { useMediaNoteI18n } from "./i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Users } from "lucide-react";
 import { Button, Dialog, DialogBody, Input, cn } from "@tau/ui";
 
@@ -14,13 +14,15 @@ export type SpeakerDialogTarget =
 
 interface SpeakerDialogProps {
   target: SpeakerDialogTarget | null;
-  /** 当前录音里出现过的说话人，按出现顺序 */
+  /** 转录里出现过的说话人，按出现顺序 */
   speakerIds: string[];
   nameOf: (speakerId: string) => string;
   onClose: () => void;
   onRename: (speakerId: string, name: string) => void;
   onMerge: (from: string, into: string) => void;
   onReassign: (segmentIndex: number, speakerId: string) => void;
+  /** 改名时帮助认人的内容（视频：这位说话人发言时的截帧） */
+  renderPreview?: (speakerId: string) => ReactNode;
 }
 
 export function SpeakerDialog({
@@ -31,6 +33,7 @@ export function SpeakerDialog({
   onRename,
   onMerge,
   onReassign,
+  renderPreview,
 }: SpeakerDialogProps) {
   const { t } = useMediaNoteI18n();
   const [name, setName] = useState("");
@@ -85,6 +88,7 @@ export function SpeakerDialog({
       <DialogBody>
         {target?.kind === "speaker" ? (
           <div className="flex flex-col gap-4">
+            {renderPreview?.(target.speakerId)}
             <Input
               data-autofocus
               aria-label={t("speakers.rename")}

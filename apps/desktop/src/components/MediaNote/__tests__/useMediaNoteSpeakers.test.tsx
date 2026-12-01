@@ -9,6 +9,7 @@ import {
   rememberDatabaseConnection,
 } from "@/services/command-context";
 import useSettingStore from "@/stores/useSettingStore";
+import { cancelSpeakerTask, speakerTaskKey } from "../speakerTasks";
 
 const wire = vi.hoisted(() => ({ run: vi.fn(), invoke: vi.fn() }));
 vi.mock("@/commands/speaker-diarization", () => ({
@@ -51,11 +52,12 @@ function rowOf(database: string) {
 }
 function View({ record }: { record: SpeakerRecord }) {
   workflow = useMediaNoteSpeakers({
+    media: "audio",
     record,
     onRecord: applied,
+    getRecord: id => invoke("get-record", id),
     getLocalPath: async () => "/source.wav",
-    saveSegments: (current, next) => invoke("save-segments", current.id, next),
-    saveNames: (id, names) => invoke("save-names", id, names),
+    saveSegments: (current, next, speakers) => invoke("save-segments", current.id, next, speakers),
   });
   return null;
 }
@@ -69,13 +71,15 @@ beforeEach(async () => {
   useSettingStore.setState(state => ({
     setting: { ...state.setting, database: { ...state.setting.database, active: "origin.db" } },
   }));
-  wire.invoke.mockImplementation(async (channel, _id, value) => {
+  wire.invoke.mockImplementation(async (channel, _id, value, speakers) => {
     const database = (invokingCommandScope() ?? getWindowDatabaseConnection())?.databaseName;
     if (!database) throw new Error("Missing database context");
     const row = rowOf(database);
+    if (channel === "get-record") return row;
     const next = {
       ...row,
-      ...(channel === "save-names" ? { speakers: value } : { transcriptSegments: value }),
+      transcriptSegments: value,
+      ...(speakers ? { speakers } : {}),
     };
     rows.set(database, next);
     return next;
@@ -86,8 +90,82 @@ beforeEach(async () => {
   await act(async () => root.render(<View record={rowOf("origin.db")} />));
 });
 afterEach(async () => {
+  cancelSpeakerTask(speakerTaskKey("audio", "origin.db", "origin-connection", 7));
   await act(async () => root.unmount());
   host.remove();
+});
+
+it("关闭再打开同一条目共享进行中的分离，完成后刷新新页面", async () => {
+  let finish!: (turns: object[]) => void;
+  wire.run.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      })
+  );
+  let task!: Promise<void>;
+  await act(async () => {
+    task = workflow.identify("rerun");
+  });
+  await act(async () => root.render(null));
+  await act(async () => root.render(<View record={rowOf("origin.db")} />));
+  expect(workflow.diarizing).not.toBeNull();
+  await act(async () => {
+    await workflow.identify("rerun");
+  });
+  await act(async () => {
+    finish([
+      { startMs: 0, endMs: 1000, speaker: "a" },
+      { startMs: 1000, endMs: 2000, speaker: "b" },
+    ]);
+    await task;
+  });
+  expect(rowOf("origin.db").transcriptSegments?.map(segment => segment.speakerId)).toEqual([
+    "S1",
+    "S2",
+  ]);
+  expect(applied).toHaveBeenLastCalledWith(rowOf("origin.db"));
+  expect(workflow.diarizing).toBeNull();
+});
+
+it("新字幕作废手动分离后不再写回旧段落", async () => {
+  let finish!: (turns: object[]) => void;
+  wire.run.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      })
+  );
+  let task!: Promise<void>;
+  await act(async () => {
+    task = workflow.identify("rerun");
+  });
+  const imported = [{ start: 0, end: 9000, text: "新字幕" }];
+  await act(async () => {
+    cancelSpeakerTask(speakerTaskKey("audio", "origin.db", "origin-connection", 7));
+    rows.set("origin.db", { ...rowOf("origin.db"), transcriptSegments: imported });
+    root.render(<View record={rowOf("origin.db")} />);
+    finish([{ startMs: 0, endMs: 1000, speaker: "a" }]);
+    await task;
+  });
+  expect(rowOf("origin.db").transcriptSegments).toEqual(imported);
+  expect(rowOf("origin.db").speakers).toEqual({ S1: "原名" });
+});
+
+it("重新区分只听出一人时原子清除已有归属和改名", async () => {
+  const previous = {
+    ...rowOf("origin.db"),
+    transcriptSegments: [
+      { ...segments[0], speakerId: "S1" },
+      { ...segments[1], speakerId: "S2" },
+    ],
+  };
+  rows.set("origin.db", previous);
+  wire.run.mockResolvedValueOnce([{ startMs: 0, endMs: 2000, speaker: "a" }]);
+  await act(async () => root.render(<View record={previous} />));
+  await act(async () => workflow.identify("rerun"));
+  expect(rowOf("origin.db").transcriptSegments).toEqual(segments);
+  expect(rowOf("origin.db").speakers).toEqual({});
 });
 
 it("分离期间切到同编号的另一资料库仍只修改原库", async () => {

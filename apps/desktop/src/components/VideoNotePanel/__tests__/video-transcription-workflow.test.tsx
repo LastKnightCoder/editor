@@ -11,6 +11,7 @@ import type { LocalTranscriptionSelection } from "../../../../shared/local-trans
 import type { TranscriptionResponse } from "@/commands/transcription";
 import type { PiChatResult } from "@/services/piLLM";
 import { useVideoNoteTranscription } from "../useVideoNoteTranscription";
+import { runSpeakerTask, speakerTaskKey } from "@/components/MediaNote/speakerTasks";
 
 const wire = vi.hoisted(() => ({
   models: vi.fn(),
@@ -22,6 +23,7 @@ const wire = vi.hoisted(() => ({
   download: vi.fn(),
   ensureOnline: vi.fn(),
   save: vi.fn(),
+  edit: vi.fn(),
   stream: vi.fn(),
   cancel: vi.fn(),
 }));
@@ -32,7 +34,10 @@ vi.mock("@/commands/transcription", () => ({
   shouldSegmentAudio: wire.segment,
   transcribeAudioSegmented: wire.segmented,
 }));
-vi.mock("@/commands", () => ({ updateVideoNoteTranscript: wire.save }));
+vi.mock("@/commands", () => ({
+  updateVideoNoteTranscript: wire.save,
+  editVideoNoteTranscriptSegment: wire.edit,
+}));
 vi.mock("@/commands/remote-video-cache", () => ({
   getRemoteVideoCacheStatus: wire.cacheStatus,
   downloadRemoteVideoWithProgress: wire.download,
@@ -415,6 +420,35 @@ const sampleSrt = [
   "00:00:04,000 --> 00:00:06,200",
   "导入第二句",
 ].join("\n");
+
+it("字幕导入作废同一条目的后台说话人任务", async () => {
+  await render();
+  let signal!: AbortSignal;
+  let finish!: () => void;
+  const key = speakerTaskKey(
+    "video",
+    useSettingStore.getState().setting.database.active,
+    "subtitle-test",
+    note.id
+  );
+  const task = runSpeakerTask(key, "preparing", async current => {
+    signal = current;
+    await new Promise<void>(resolve => {
+      finish = resolve;
+    });
+  });
+  try {
+    await act(async () => workflow.importSubtitleFile(makeSubtitleFile(sampleSrt, "new.srt")));
+    expect(signal.aborted).toBe(true);
+    expect(workflow.pendingSubtitleImport).toBeNull();
+    expect(saved).toHaveBeenCalledWith(
+      expect.objectContaining({ transcript: "导入第一句 导入第二句" })
+    );
+  } finally {
+    finish();
+    await task;
+  }
+});
 
 it("空态导入有效字幕文件直接落库并自动通知挂载，支持撤销还原", async () => {
   await render();

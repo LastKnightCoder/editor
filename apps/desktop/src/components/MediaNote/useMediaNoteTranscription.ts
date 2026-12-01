@@ -56,6 +56,9 @@ import type { MediaNoteKind } from "./types";
 import type { MediaTranscriptionSelection } from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
 import { useTranscriptionOptimization } from "@/hooks/useTranscriptionOptimization";
 import { preserveSpeakerAssignments } from "./speakers";
+import type { TranscriptSegmentUpdate } from "@/types/media-note";
+import { cancelSpeakerTask, speakerTaskKey } from "./speakerTasks";
+import { mediaNoteT } from "./binding";
 
 export interface TranscriptPatch {
   transcript: string;
@@ -104,7 +107,7 @@ const transcriptSnapshot = (note: TranscriptRecord): TranscriptPatch => ({
   transcriptWordSegments: note.transcriptWordSegments,
 });
 
-interface UseMediaNoteTranscriptionOptions {
+export interface UseMediaNoteTranscriptionOptions {
   media: MediaNoteKind;
   record: TranscriptRecord | null;
   /** 取可转录的本地文件路径（可能先下载）；取不到返回 null */
@@ -120,6 +123,7 @@ interface UseMediaNoteTranscriptionOptions {
     words?: TranscriptSegment[]
   ) => Promise<unknown>;
   onTranscriptSaved: (patch: TranscriptPatch) => void;
+  saveSegment?: (payload: TranscriptSegmentUpdate) => Promise<TranscriptRecord | null>;
   onSubtitleImported?: () => void;
   /** 平台字幕读取（视频插件）：参数为是否正在手动转录，返回是否正在读取 */
   useCaptions?: (manualTranscription: boolean) => boolean;
@@ -146,6 +150,7 @@ export function useMediaNoteTranscription({
   onSubtitleImported,
   useCaptions = noCaptions,
   refineSegments,
+  saveSegment,
 }: UseMediaNoteTranscriptionOptions) {
   useVideoTranscriptionI18n();
   const {
@@ -189,9 +194,11 @@ export function useMediaNoteTranscription({
   const lastSubtitleUndo = useRef<SubtitleUndo | null>(null);
   visibleRecord.current = recordId;
   const transcriptCommands = bindDatabaseCommands(
-    { save: saveCommand, getLocalPath },
+    { save: saveCommand, getLocalPath, edit: saveSegment },
     { databaseName, connectionId }
   );
+  const cancelSpeakers = () =>
+    cancelSpeakerTask(speakerTaskKey(media, databaseName, connectionId, recordId));
 
   useEffect(() => {
     setDetectedLanguage(null);
@@ -333,6 +340,7 @@ export function useMediaNoteTranscription({
         return;
       }
 
+      cancelSpeakers();
       const controller = new AbortController();
       lastSubtitleUndo.current = null;
       transcriptionTask.current?.abort();
@@ -527,6 +535,7 @@ export function useMediaNoteTranscription({
     }
     lastSubtitleUndo.current = null;
     setIsTranscribing(true);
+    cancelSpeakers();
     setProgress({ kind: "optimizing" });
     // 已保存的旧转录可能没有检测语言，由模型根据原始文本判断。
     const previous = record?.transcriptSegments ?? [];
@@ -560,6 +569,7 @@ export function useMediaNoteTranscription({
     subtitleMutation.current = operation;
     lastSubtitleUndo.current = null;
     setSubtitleSaveTarget(entry.target);
+    cancelSpeakers();
     try {
       await saveTranscript(entry.snapshot, canApply);
       if (!canApply()) return;
@@ -605,6 +615,7 @@ export function useMediaNoteTranscription({
     lastSubtitleUndo.current = null;
     setSubtitleSaveTarget(target);
     abortOngoingWork();
+    cancelSpeakers();
     try {
       await saveTranscript(imported, canApply);
       if (!canApply()) return;
@@ -706,6 +717,31 @@ export function useMediaNoteTranscription({
     await restoreSubtitleSnapshot(lastSubtitleUndo.current);
   });
 
+  const editSegment = useMemoizedFn(async (segment: TranscriptSegment, text: string) => {
+    const edit = transcriptCommands.edit;
+    const segments = record?.transcriptSegments;
+    const segmentIndex = segments?.indexOf(segment) ?? -1;
+    if (!edit || !record || !segments || isTranscribing || isSavingSubtitle) return false;
+    if (segmentIndex < 0) {
+      toast.info(mediaNoteT("transcript.changed"));
+      return false;
+    }
+    cancelSpeakers();
+    try {
+      const saved = await edit({ id: record.id, expectedSegments: segments, segmentIndex, text });
+      if (!saved) {
+        toast.info(mediaNoteT("transcript.changed"));
+        return false;
+      }
+      if (isCurrentSubtitleTarget(subtitleTarget)) onTranscriptSaved(transcriptSnapshot(saved));
+      return true;
+    } catch (error) {
+      console.error("Failed to edit transcript segment:", error);
+      toast.error(videoTranscriptionT("notice.saveFailed"));
+      return false;
+    }
+  });
+
   return {
     isTranscribing: isTranscribing || isLoadingCaptions || isSavingSubtitle,
     progress: isSavingSubtitle
@@ -732,5 +768,6 @@ export function useMediaNoteTranscription({
     confirmSubtitleImport,
     cancelSubtitleImport,
     undoSubtitleImport,
+    editSegment: saveSegment ? editSegment : undefined,
   };
 }

@@ -5,7 +5,7 @@
  */
 
 import { useCallback } from "react";
-import { updateVideoNoteTranscript } from "@/commands";
+import { editVideoNoteTranscriptSegment, updateVideoNoteTranscript } from "@/commands";
 import { ensureOnlineVideo } from "@/commands/online-video-cache";
 import {
   downloadRemoteVideoWithProgress,
@@ -16,6 +16,7 @@ import { onlineVideoRef } from "@/types/online-video";
 import {
   useMediaNoteTranscription,
   type TranscriptPatch,
+  type UseMediaNoteTranscriptionOptions,
 } from "@/components/MediaNote/useMediaNoteTranscription";
 import type { VideoTranscriptionProgress } from "./video-transcription.binding";
 import { useVideoNoteCaptions } from "./useVideoNoteCaptions";
@@ -30,7 +31,8 @@ export type {
 const isRemoteHttpUrl = (value: string) =>
   /^https?:\/\//i.test(value) && !/^https?:\/\/localhost/i.test(value);
 
-const getVideoLocalPath = async (
+/** 视频的本机文件：本地直接用，远程 / 在线视频先缓存（转录与说话人区分共用） */
+export const getVideoLocalPath = async (
   videoNote: VideoNote | null,
   signal: AbortSignal,
   setProgress: (progress: VideoTranscriptionProgress) => void
@@ -57,6 +59,7 @@ const getVideoLocalPath = async (
         downloadPercent: typeof p.progress === "number" ? p.progress : undefined,
       });
     });
+    signal.throwIfAborted();
     return result.localPath || null;
   };
 
@@ -68,6 +71,7 @@ const getVideoLocalPath = async (
   const result = await commands.ensureOnlineVideo(
     { providerId: metaInfo.type, ref: onlineVideoRef(metaInfo), title: metaInfo.title },
     {
+      signal,
       onProgress: p => {
         if (signal.aborted) return;
         setProgress({
@@ -79,6 +83,7 @@ const getVideoLocalPath = async (
       },
     }
   );
+  signal.throwIfAborted();
   return result.localPath;
 };
 
@@ -86,12 +91,15 @@ interface UseVideoNoteTranscriptionOptions {
   videoNote: VideoNote | null;
   onTranscriptSaved: (patch: TranscriptPatch) => void;
   onSubtitleImported?: () => void;
+  /** 保存前再加工转录段（项目视频页的说话人区分） */
+  refineSegments?: UseMediaNoteTranscriptionOptions["refineSegments"];
 }
 
 export function useVideoNoteTranscription({
   videoNote,
   onTranscriptSaved,
   onSubtitleImported,
+  refineSegments,
 }: UseVideoNoteTranscriptionOptions) {
   const getLocalPath = useCallback(
     (signal: AbortSignal, report: (progress: VideoTranscriptionProgress) => void) =>
@@ -105,8 +113,10 @@ export function useVideoNoteTranscription({
     record: videoNote,
     getLocalPath,
     saveTranscript: updateVideoNoteTranscript,
+    saveSegment: editVideoNoteTranscriptSegment,
     onTranscriptSaved,
     onSubtitleImported,
     useCaptions,
+    refineSegments,
   });
 }

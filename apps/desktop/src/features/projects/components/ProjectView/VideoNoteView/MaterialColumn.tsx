@@ -4,7 +4,7 @@
  */
 
 import { useProjectVideoI18n } from "./i18n";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, type ComponentProps } from "react";
 import { VideoPlayer, type VideoChapter, type VideoMarker } from "@tau/shared";
 import LocalVideo from "@/components/LocalVideo";
 import type { TranscriptChapter } from "@/components/MediaTranscript/TranscriptPanel";
@@ -26,9 +26,14 @@ interface MaterialColumnProps {
   quotedIndexes: ReadonlySet<number>;
   /** 视频元素挂载 / 卸载（笔记的时间戳、截帧扩展经它控制播放） */
   onVideoElement: (element: HTMLVideoElement | null) => void;
-  onQuote: (text: string, segment: TranscriptSegment) => void;
+  onQuote: ComponentProps<typeof TranscriptColumn>["onQuote"];
   onAsk: (text: string, segment: TranscriptSegment) => void;
   onPickSubtitle?: () => void;
+  /** 区分了说话人时：名字行与「改归说话人」 */
+  speakers?: ComponentProps<typeof TranscriptColumn>["speakers"];
+  onReassign?: (segment: TranscriptSegment) => void;
+  /** 嵌在白板抽屉时画布上的视频元素：不放播放器，转录跟随它 */
+  externalVideoElement?: HTMLVideoElement | null;
 }
 
 export function MaterialColumn({
@@ -45,6 +50,9 @@ export function MaterialColumn({
   onQuote,
   onAsk,
   onPickSubtitle,
+  speakers,
+  onReassign,
+  externalVideoElement,
 }: MaterialColumnProps) {
   return (
     <TranscriptColumn
@@ -58,19 +66,40 @@ export function MaterialColumn({
       onQuote={onQuote}
       onAsk={onAsk}
       onPickSubtitle={onPickSubtitle}
-      renderPlayer={attach => (
-        <VideoSlot
-          attach={attach}
-          source={source}
-          subtitleTrackUrl={subtitleTrackUrl}
-          subtitleLanguage={subtitleLanguage}
-          chapters={chapters}
-          markers={markers}
-          onVideoElement={onVideoElement}
-        />
-      )}
+      speakers={speakers}
+      onReassign={onReassign}
+      renderPlayer={attach =>
+        externalVideoElement !== undefined ? (
+          <ExternalVideo attach={attach} element={externalVideoElement} />
+        ) : (
+          <VideoSlot
+            attach={attach}
+            source={source}
+            subtitleTrackUrl={subtitleTrackUrl}
+            subtitleLanguage={subtitleLanguage}
+            chapters={chapters}
+            markers={markers}
+            onVideoElement={onVideoElement}
+          />
+        )
+      }
     />
   );
+}
+
+/** 画布上的视频：只把元素交给转录跟随，不渲染画面 */
+function ExternalVideo({
+  attach,
+  element,
+}: {
+  attach: AttachMedia;
+  element: HTMLVideoElement | null;
+}) {
+  useEffect(() => {
+    attach(element);
+    return () => attach(null);
+  }, [attach, element]);
+  return null;
 }
 
 function VideoSlot({
