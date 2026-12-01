@@ -24,7 +24,7 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 - `ColumnDef`：id/title/type/config/width/hidden/isPrimary/validation；`config` 由插件自定义。
 - `RowData`：`{ id, [columnId]: CellValue }`；CellValue 形态由插件决定（date 为 `{start,end}`，select 为 optionId，multi-select 为 `Array<{id,name,color}>` 等）。
 - `TableViewConfig`（@tau/shared）：columnOrder/columnWidths/rowOrder/groupBy/sorts/filters（FilterGroup 条件树）/footer（表尾汇总：单列聚合或以各列汇总为叶子的组合表达式）+ galleryConfig（封面类型/图片列）、calendarConfig（日期列）、kanbanConfig（分组列/列顺序）。
-- Props 要点：`data/columns/views/activeViewId/viewConfig` 必填；`extensions` 声明式扩展集合（必须引用稳定，变更即报错）；`relations` 关联宿主（见「关联与引用」）；`config` 控制增删行列开关；`onDataChange`（仅用户操作触发）/`onViewConfigChange`；视图 CRUD 回调（onCreateView 等）；行回调（onRowDetailOpen/onRowAdd/onRowDelete/onRowCleanup/onDetachedRowPatch）；`theme/readonly/bare/className`。
+- Props 要点：`dataTransfer` 导入导出的宿主能力（见「选区、复制粘贴与导入导出」）；`data/columns/views/activeViewId/viewConfig` 必填；`extensions` 声明式扩展集合（必须引用稳定，变更即报错）；`relations` 关联宿主（见「关联与引用」）；`config` 控制增删行列开关；`onDataChange`（仅用户操作触发）/`onViewConfigChange`；视图 CRUD 回调（onCreateView 等）；行回调（onRowDetailOpen/onRowAdd/onRowDelete/onRowCleanup/onDetachedRowPatch）；`theme/readonly/bare/className`。
 - `DatabaseRef`：`deleteRow/addRow/updateRow/getRows/getColumns`、`subscribeData(listener)`（订阅实例列与行的变化）、`openRowDetail(rowId)`（按当前视图的详情形态打开某行）、`dispatch(command, source?)`（外部变更入口：`rows.apply` 差量 / `rows.receive` 确认快照 / `dataset.receive`（整体替换，如只读查询结果）/ `dataset.reconcile`（三方合并持久化表快照，submitted 标识保存确认）/ `related.receive` 关联快照 / `column.configure` / `column.resize` / `view.receive` / `view.remove` / `views.reorder`）、`setQuery(query)`（会话查询，不写入视图配置）。
 
 ## 状态管理与数据流
@@ -52,6 +52,14 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 - 列失效（目标表已删除、关联列或目标字段不存在）由 `relationColumnIssue` 返回错误码、展示层翻译：表头换成警示样式，关联的数据库已删除时视图上方给出说明与删除此列。
 - 没有宿主的实例不提供关联与引用类型；引用要先有关联列。行详情里关联字段显示为关联行列表，点击后在同一个详情里叠开目标行的字段（经宿主 patchRow 写回），可逐层返回或在原表中打开。
 - 自关联的本地反向差量在生成保存事件前同步，进入同一撤销步。双向同步、反向列维护与删行清理属于宿主写路径；两端单行约束冲突整笔拒绝，撤销恢复关联列时重新建立双方指针。桌面实现见 `apps/desktop/src-electron/main/modules/tables/data-table-relations.ts`。
+
+## 选区、复制粘贴与导入导出
+
+- 选区：store 的 `selectedCell` 是当前格，`selectionAnchor` 是区域的另一端（null 时只选这一格）；`core/selection.ts` 按投影的行序与列序求矩形。拖选、Shift 点击、Shift + 方向键、点行号 / 表头选整行整列、⌘A 全选；视图切换或任一端离开投影时锚点失效。
+- 批量写入统一为 `CellChanges`（新列、已有列的新配置、格子补丁、新行），经 `applyCellChanges` 一次提交、一步撤销。粘贴、⌫ 清空与导入都走它；转换不了的格子记在 `cellMarks`，下一次用户编辑时清除。
+- 文本转值由字段 model 声明：`fromText(text, column)` 返回值或 undefined，`withTextOptions(texts, column)` 在写入前补齐配置（单选、多选新建选项）。关联按目标行标题匹配、匹配不到留空，不在目标表新建行；公式、引用与未声明 `fromText` 的字段不接受写入。表格文件里已带类型的数字、布尔与日期先按类型直取。
+- 复制写制表符文本与 HTML 表格，文本写法（日期 YYYY-MM-DD、选项与关联写名字）能被粘贴原样读回；粘贴优先读 HTML 表格。剪贴板比剩余列宽时先问新建列（类型按内容推断）还是截断。
+- 导入导出：文件的选择、读取与保存由宿主经 `dataTransfer`（`DatabaseDataTransferHost`）提供，包内收到的是按工作表分好的格子（`ImportFile`）。导入到已有表由 `planImport` 生成 `CellChanges` 与撤销信息，重名按单列匹配新增、更新（空值不覆盖）或跳过；导入为新数据库用 `buildImportedTable` 推断每列类型，独立组件 `ImportNewDatabaseDialog` 不依赖 Database 实例。导出取派生后的值，CSV 由 `toCsv` 生成（UTF-8 带 BOM）。
 
 ## 视图系统
 

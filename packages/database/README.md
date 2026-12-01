@@ -154,7 +154,21 @@ const relations: DatabaseRelationHost = {
 <Database relations={relations} {...props} />;
 ```
 
-`related` 引用变化即重新投影；其余成员缺省时对应入口不出现。宿主需提供目标的关联依赖快照，供继续叠开与跨表公式求值；自关联写入在本地同步反向差量，保存确认不清空本次撤销。关联和引用的异常以稳定错误码返回，由展示层翻译。
+`related` 引用变化即重新投影；其余成员缺省时对应入口不出现。
+
+导入导出经 `dataTransfer`（`DatabaseDataTransferHost`）接入：宿主负责选择、读取与保存文件，包内负责对应列、类型转换、写入与生成导出内容。成员缺省时对应菜单项不出现，「复制整个视图」总是可用：
+
+```tsx
+const dataTransfer: DatabaseDataTransferHost = {
+  title: "书单", // 导入对话框与导出文件名用
+  pickFile: async () => readSheets(await chooseFile()), // 返回 ImportFile，取消为 null
+  readDroppedFile: async file => readSheets(file), // 不支持的文件返回 null
+  saveExport: async ({ format, fileName, headers, rows }) => save(format, fileName, headers, rows),
+};
+<Database dataTransfer={dataTransfer} {...props} />;
+```
+
+字段 model 可选声明 `fromText` 与 `withTextOptions`，以接受粘贴与导入；未声明的字段在粘贴与导入时跳过。宿主需提供目标的关联依赖快照，供继续叠开与跨表公式求值；自关联写入在本地同步反向差量，保存确认不清空本次撤销。关联和引用的异常以稳定错误码返回，由展示层翻译。
 
 `slots` 按实例提供以下能力：
 
