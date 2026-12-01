@@ -99,7 +99,15 @@ export class LibraryCreation {
   constructor(private readonly deps: CreationDependencies) {}
 
   async create(input: CreateLibraryRequest): Promise<CreatedLibrary> {
-    if (!input || !validId(input.id) || !isAbsoluteDirectory(input.parent))
+    if (
+      !input ||
+      !validId(input.id) ||
+      !isAbsoluteDirectory(input.parent) ||
+      (input.replaces !== undefined &&
+        (!object(input.replaces) ||
+          typeof input.replaces.name !== "string" ||
+          typeof input.replaces.locationId !== "string"))
+    )
       throw new LibraryStorageError("invalid-path", "建库请求无效");
     const request = { ...input, name: normalizeLibraryName(input.name) };
     const parent = await canonicalDirectory(input.parent);
@@ -130,13 +138,20 @@ export class LibraryCreation {
     } catch (error) {
       if (!isMissingFile(error)) throw error;
     }
-    const registered = this.deps.registry
-      .snapshot()
-      .libraries.find(
-        item =>
-          item.operationId === request.id ||
-          libraryNameKey(item.name) === libraryNameKey(request.name)
-      );
+    const libraries = this.deps.registry.snapshot().libraries;
+    const replaced =
+      request.replaces && !libraries.some(item => item.operationId === request.id)
+        ? await this.deps.registry.replaceableLocation(
+            request.replaces.name,
+            request.replaces.locationId
+          )
+        : undefined;
+    const registered = libraries.find(
+      item =>
+        item.id !== replaced?.id &&
+        (item.operationId === request.id ||
+          libraryNameKey(item.name) === libraryNameKey(request.name))
+    );
     if (registered) {
       if (
         registered.operationId !== request.id ||
@@ -151,7 +166,7 @@ export class LibraryCreation {
       });
       return { location: registered, retainedCandidates: journal?.retainedCandidates ?? [] };
     }
-    await this.deps.registry.validateTarget(target);
+    await this.deps.registry.validateTarget(target, replaced?.id);
 
     if (journal && journal.state !== "preparing") {
       const staged = await fs.lstat(journal.staging).catch(error => {
@@ -191,7 +206,7 @@ export class LibraryCreation {
     }
 
     if (journal.state === "ready") {
-      await this.deps.registry.validateTarget(target);
+      await this.deps.registry.validateTarget(target, replaced?.id);
       try {
         const info = await fs.lstat(target);
         if (!info.isDirectory() || info.isSymbolicLink() || (await fs.readdir(target)).length)
@@ -204,7 +219,11 @@ export class LibraryCreation {
       journal.state = "published";
       await writeJsonAtomically(filename, journal);
     }
-    const location = await this.deps.registry.registerDirectory(target, request.id);
+    const location = await this.deps.registry.registerDirectory(
+      target,
+      request.id,
+      replaced && request.replaces
+    );
     journal.state = "committed";
     await writeJsonAtomically(filename, journal).catch(error =>
       console.warn("[LibraryStorage] 库已登记，建库日志等待下次核对", error)

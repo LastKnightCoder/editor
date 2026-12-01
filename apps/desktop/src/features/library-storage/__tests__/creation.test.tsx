@@ -6,20 +6,23 @@ import type { LibraryLocation, LibraryCatalogSnapshot } from "@/commands/contrac
 import useSettingStore from "@/stores/useSettingStore";
 import { CreateLibraryForm } from "../CreateLibraryForm";
 import { LibraryGate } from "../LibraryGate";
+import { LibraryUnavailable } from "../LibraryUnavailable";
 
 const transport = vi.hoisted(() => ({
   read: vi.fn(),
   create: vi.fn(),
   open: vi.fn(),
   select: vi.fn(),
+  exists: vi.fn(),
 }));
 vi.mock("@/commands/library-storage", () => ({
   readLibraryCatalog: transport.read,
   readLibraryMoves: async () => ({ blocking: false, operations: [] }),
   createLibrary: transport.create,
   openLibraryDirectory: transport.open,
+  relocateLibraryDirectory: vi.fn(),
 }));
-vi.mock("@/commands/file", () => ({ selectFile: transport.select }));
+vi.mock("@/commands/file", () => ({ selectFile: transport.select, pathExists: transport.exists }));
 vi.mock("../i18n", () => ({ useLibraryStorageI18n: () => ({ t: (key: string) => key }) }));
 vi.mock("@/app/WindowControls", () => ({
   MacTrafficLights: () => null,
@@ -46,13 +49,15 @@ const catalog = (libraries: LibraryLocation[]): LibraryCatalogSnapshot => ({
   libraries,
   defaultParent: "D:/资料",
 });
-const button = (text: string) => {
-  const match = [...host.querySelectorAll("button")].find(item => item.textContent?.includes(text));
+const button = (text: string, container: ParentNode = host) => {
+  const match = [...container.querySelectorAll("button")].find(item =>
+    item.textContent?.includes(text)
+  );
   if (!match) throw new Error("Missing action " + text);
   return match;
 };
-async function name(value: string) {
-  const input = host.querySelector<HTMLInputElement>("#library-name");
+async function name(value: string, container: ParentNode = host) {
+  const input = container.querySelector<HTMLInputElement>("#library-name");
   if (!input) throw new Error("Missing library name input");
   await act(async () => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
@@ -61,8 +66,8 @@ async function name(value: string) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-async function submit() {
-  const form = host.querySelector("form");
+async function submit(container: ParentNode = host) {
+  const form = container.querySelector("form");
   if (!form) throw new Error("Missing library creation form");
   await act(async () => {
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -72,6 +77,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   transport.read.mockReset();
   transport.create.mockReset();
+  transport.open.mockReset();
+  transport.exists.mockReset();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -81,6 +88,47 @@ beforeEach(() => {
     setting: { ...original.setting, database: { active: "", databases: [] } },
   });
 });
+
+const other: LibraryLocation = {
+  ...location,
+  id: "other-id",
+  name: "其他.db",
+  root: "E:/其他",
+  locationId: "other-location",
+};
+
+/** 库文件夹不在；parentExists 决定上级文件夹在不在（被删 / 磁盘没接）。 */
+async function showUnavailable(
+  layout: LibraryLocation["layout"] = "directory",
+  { parentExists = true } = {}
+) {
+  const missing = { ...location, layout };
+  transport.read.mockResolvedValue(catalog([missing, other]));
+  transport.exists.mockImplementation(async (path: string) => parentExists && path === "D:/资料");
+  useSettingStore.setState({
+    setting: {
+      ...original.setting,
+      database: { active: missing.name, databases: [{ name: missing.name, version: 1 }] },
+    },
+  });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={query}>
+        <LibraryGate>
+          <LibraryUnavailable
+            onRetry={() => undefined}
+            onEnterAnyway={() => undefined}
+            enterAnywayDisabled={false}
+          >
+            <div data-fallback="true" />
+          </LibraryUnavailable>
+        </LibraryGate>
+      </QueryClientProvider>
+    )
+  );
+  await vi.waitFor(() => expect(host.querySelector("main")).not.toBeNull());
+  return missing;
+}
 afterEach(async () => {
   await act(async () => root.unmount());
   query.clear();
@@ -89,6 +137,66 @@ afterEach(async () => {
 });
 
 describe("首次建库的真实提交与重试交互", () => {
+  it.each(["legacy", "directory"] as const)(
+    "%s 旧库被删后可沿用原名新建并替换旧登记，失败仍停在原库，成功才切换",
+    async layout => {
+      const missing = await showUnavailable(layout);
+      await vi.waitFor(() => expect(host.querySelector("form")).not.toBeNull());
+      expect(transport.create).not.toHaveBeenCalled();
+      await name("其他");
+      expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+      await name("研究");
+      transport.create.mockRejectedValueOnce(new Error("disk unavailable"));
+      await submit();
+      expect(useSettingStore.getState().setting.database.active).toBe(missing.name);
+      const rebuilt = { ...location, id: "new-id", locationId: "new-location" };
+      transport.create.mockResolvedValue({ location: rebuilt, retainedCandidates: [] });
+      transport.read.mockResolvedValue(catalog([other, rebuilt]));
+      await submit();
+      expect(transport.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          name: "研究",
+          parent: layout === "directory" ? "D:/资料" : catalog([]).defaultParent,
+          replaces: { name: missing.name, locationId: missing.locationId },
+        })
+      );
+      await vi.waitFor(() =>
+        expect(
+          query.getQueryData<LibraryCatalogSnapshot>(["library-storage", "catalog"])?.libraries
+        ).toContainEqual(rebuilt)
+      );
+      expect(useSettingStore.getState().setting.database.active).toBe(rebuilt.name);
+      expect(transport.open).not.toHaveBeenCalled();
+    }
+  );
+
+  it("磁盘没接时新建收起，展开后默认放到本机默认位置", async () => {
+    await showUnavailable("directory", { parentExists: false });
+    await vi.waitFor(() =>
+      expect(host.querySelector('button[aria-expanded="false"]')).not.toBeNull()
+    );
+    expect(host.querySelector("form")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>("button[aria-expanded]")?.click());
+    transport.create.mockResolvedValue({ location, retainedCandidates: [] });
+    await submit();
+    expect(transport.create.mock.calls[0][0].parent).toBe(catalog([]).defaultParent);
+  });
+
+  it("旧库丢失时可从恢复入口打开另一个已有库，取消选择不改变当前库", async () => {
+    const missing = await showUnavailable();
+    await vi.waitFor(() => expect(host.querySelector("form")).not.toBeNull());
+    transport.select.mockResolvedValueOnce([]);
+    await act(async () => button("action.open").click());
+    expect(useSettingStore.getState().setting.database.active).toBe(missing.name);
+    const opened = { ...other, id: "third-id", name: "第三.db", locationId: "third-location" };
+    transport.select.mockResolvedValue([opened.root]);
+    transport.open.mockResolvedValue(opened);
+    transport.read.mockResolvedValue(catalog([missing, other, opened]));
+    await act(async () => button("action.open").click());
+    expect(useSettingStore.getState().setting.database.active).toBe(opened.name);
+    expect(transport.create).not.toHaveBeenCalled();
+  });
+
   it("名称位置提交成功前不激活主界面，创建请求携带用户选择的位置", async () => {
     transport.read.mockResolvedValue(catalog([]));
     let finish!: (value: { location: LibraryLocation; retainedCandidates: string[] }) => void;

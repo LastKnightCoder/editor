@@ -119,12 +119,12 @@ export class LibraryCatalog {
       if (
         !registered.libraries.some(item => libraryNameKey(item.name) === libraryNameKey(name)) &&
         !libraries.some(item => libraryNameKey(item.name) === libraryNameKey(name))
-      )
-        throw new LibraryStorageError(
-          "unavailable",
-          "已配置的数据库文件不可访问，请恢复数据位置后重试"
-        );
+      ) {
+        console.warn("[LibraryStorage] 已配置的旧库文件不可访问，保留原位置登记", { name });
+        libraries.push({ name, ...(modelDirectories ? { modelDirectories } : {}) });
+      }
     }
-    if (libraries.length) await this.deps.registry.registerLegacy(libraries);
+    if (libraries.length)
+      await this.deps.registry.registerLegacy(libraries, { allowMissing: true });
   }
 }

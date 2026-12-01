@@ -31,6 +31,8 @@ export interface CreateLibraryRequest {
   id: string;
   name: string;
   parent: string;
+  /** 文件已不在的旧库：新库登记成功时从列表移除这条，名称可以沿用。 */
+  replaces?: { name: string; locationId: string };
 }
 
 export interface CreatedLibrary {

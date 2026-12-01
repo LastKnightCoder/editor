@@ -3,7 +3,7 @@ import { CircleAlert, FolderOpen, FolderSearch, RotateCcw } from "lucide-react";
 import { Button, Input } from "@tau/ui";
 import { selectFile } from "@/commands/file";
 import { createLibrary, openLibraryDirectory } from "@/commands/library-storage";
-import type { LibraryLocation } from "@/commands/contracts/library-storage";
+import type { CreateLibraryRequest, LibraryLocation } from "@/commands/contracts/library-storage";
 import { useLibraryStorageI18n } from "./i18n";
 import { isDialogCancel, libraryFailure, type LibraryFailure } from "./errors";
 import { joinDirectory } from "./move-state";
@@ -14,19 +14,26 @@ const LOCATION_CODES = new Set(["conflict", "unavailable", "invalid-path"]);
 
 export function CreateLibraryForm({
   defaultParent,
+  defaultName = "",
   names = [],
+  replaces,
+  footnote,
   inDialog = false,
   onCancel,
   onCreated,
 }: {
   defaultParent: string;
+  defaultName?: string;
   names?: readonly string[];
+  /** 文件已不在的旧库：建成后由主进程从列表移除，新库可以沿用它的名称。 */
+  replaces?: CreateLibraryRequest["replaces"];
+  footnote?: ReactNode;
   inDialog?: boolean;
   onCancel?: () => void;
   onCreated(location: LibraryLocation): void | Promise<void>;
 }) {
   const { t } = useLibraryStorageI18n();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(defaultName);
   const [parent, setParent] = useState(defaultParent);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<(LibraryFailure & { from: "create" | "open" }) | null>(
@@ -62,7 +69,12 @@ export function CreateLibraryForm({
     if (intention.current.fingerprint !== fingerprint)
       intention.current = { id: crypto.randomUUID(), fingerprint };
     try {
-      const result = await createLibrary({ id: intention.current.id, name: name.trim(), parent });
+      const result = await createLibrary({
+        id: intention.current.id,
+        name: name.trim(),
+        parent,
+        ...(replaces ? { replaces } : {}),
+      });
       await onCreated(result.location);
     } catch (error) {
       setFailure({ ...libraryFailure(error), from: "create" });
@@ -160,7 +172,7 @@ export function CreateLibraryForm({
           <RawError>{generalFailure.message}</RawError>
         </Banner>
       ) : (
-        <p className="text-tau-meta text-ink-3 mt-3">{t("location.hint")}</p>
+        <p className="text-tau-meta text-ink-3 mt-3">{footnote ?? t("location.hint")}</p>
       )}
       <div className="mt-5 flex flex-wrap items-center gap-2">
         {!inDialog && openButton}

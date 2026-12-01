@@ -156,6 +156,37 @@ describe("实际建库与登记的跨文件提交", () => {
     );
   });
 
+  it("用户删掉库文件夹后可在原位置同名重建并替换旧登记，文件还在的库不能被替换", async () => {
+    const { location: deleted } = await creation.create(request());
+    const { location: kept } = await creation.create({ ...request(), name: "读书" });
+    await fs.rm(deleted.root, { recursive: true });
+    const replacing = {
+      ...request(),
+      replaces: { name: deleted.name, locationId: deleted.locationId },
+    };
+    const { location: rebuilt } = await creation.create(replacing);
+    expect(rebuilt.root).toBe(deleted.root);
+    expect(rebuilt.id).not.toBe(deleted.id);
+    expect((await openCreation(openRegistry()).create(replacing)).location.id).toBe(rebuilt.id);
+    expect(
+      openRegistry()
+        .snapshot()
+        .libraries.map(item => [item.name, item.id])
+    ).toEqual([
+      [kept.name, kept.id],
+      [rebuilt.name, rebuilt.id],
+    ]);
+
+    await expect(
+      creation.create({
+        ...request(),
+        name: "读书",
+        replaces: { name: kept.name, locationId: kept.locationId },
+      })
+    ).rejects.toMatchObject({ code: "conflict" });
+    expect(registry.snapshot().libraries.map(item => item.id)).toEqual([kept.id, rebuilt.id]);
+  });
+
   it("已有用户文件的同名目录在初始化前被拒绝，不覆盖也不遗留候选", async () => {
     const target = path.join(parent, "工作资料");
     await fs.mkdir(target, { recursive: true });

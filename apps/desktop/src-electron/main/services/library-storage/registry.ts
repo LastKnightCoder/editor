@@ -126,6 +126,14 @@ export async function readLibraryMarker(root: string): Promise<LibraryDirectoryM
   };
 }
 
+async function databaseExists(location: LibraryLocation): Promise<boolean> {
+  const info = await fs.lstat(path.join(location.root, location.name)).catch(error => {
+    if (isMissingFile(error)) return null;
+    throw error;
+  });
+  return Boolean(info);
+}
+
 export class LibraryRegistry {
   private loaded?: { filename: string; snapshot: LibraryRegistrySnapshot };
   private pending: Promise<unknown> = Promise.resolve();
@@ -236,7 +244,8 @@ export class LibraryRegistry {
           sourceId?: string;
           modelDirectories?: Partial<Record<ModelStorageKind, string>>;
         }
-    >
+    >,
+    options: { allowMissing?: boolean } = {}
   ): Promise<LibraryRegistrySnapshot> {
     return this.transact(async snapshot => {
       const root = await canonicalDirectory(this.directories.appDirectory());
@@ -273,7 +282,16 @@ export class LibraryRegistry {
           if (existing.layout === "legacy" && sourceId) existing.sourceId = sourceId;
           continue;
         }
-        await requireRegularFile(path.join(root, name));
+        try {
+          await requireRegularFile(path.join(root, name));
+        } catch (error) {
+          if (
+            !options.allowMissing ||
+            !(error instanceof LibraryStorageError) ||
+            error.code !== "unavailable"
+          )
+            throw error;
+        }
         snapshot.libraries.push({
           id: randomUUID(),
           name,
@@ -337,11 +355,42 @@ export class LibraryRegistry {
     return root;
   }
 
-  registerDirectory(root: string, operationId?: string): Promise<LibraryLocation> {
+  /** 原数据库文件已不在的登记才能被新库替换；文件还在时应走重新定位或迁移。 */
+  async replaceableLocation(name: string, locationId: string): Promise<LibraryLocation> {
+    const location = this.location(name, locationId);
+    if (await databaseExists(location))
+      throw new LibraryStorageError("conflict", "原数据库仍可访问，不能被新数据库替换");
+    return location;
+  }
+
+  registerDirectory(
+    root: string,
+    operationId?: string,
+    replaces?: { name: string; locationId: string }
+  ): Promise<LibraryLocation> {
     return this.transact(async snapshot => {
       if (operationId !== undefined && !token(operationId))
         throw new LibraryStorageError("invalid-path", "数据库操作标识无效");
       const inspected = await this.inspectDirectory(root);
+      if (replaces) {
+        const index = snapshot.libraries.findIndex(
+          item =>
+            !item.detached &&
+            libraryNameKey(item.name) === libraryNameKey(replaces.name) &&
+            item.locationId === replaces.locationId
+        );
+        if (index < 0)
+          throw new LibraryStorageError("stale-location", "数据库位置已经改变，请刷新后重试");
+        const replaced = snapshot.libraries[index];
+        // 同名重建在原位置时，新库已经发布到旧路径上，不能再当作旧库还在。
+        if (
+          path.join(replaced.root, replaced.name) !==
+            path.join(inspected.root, inspected.marker.name) &&
+          (await databaseExists(replaced))
+        )
+          throw new LibraryStorageError("conflict", "原数据库仍可访问，不能被新数据库替换");
+        snapshot.libraries.splice(index, 1);
+      }
       const existing = snapshot.libraries.find(
         item =>
           item.id === inspected.marker.id ||
@@ -405,11 +454,7 @@ export class LibraryRegistry {
             "invalid-path",
             "旧共享布局需要先按库提取，不能直接重新定位"
           );
-        const original = await fs.lstat(path.join(location.root, location.name)).catch(error => {
-          if (isMissingFile(error)) return null;
-          throw error;
-        });
-        if (original)
+        if (await databaseExists(location))
           throw new LibraryStorageError("conflict", "原数据库仍可访问，请使用迁移功能更改位置");
       }
       if (

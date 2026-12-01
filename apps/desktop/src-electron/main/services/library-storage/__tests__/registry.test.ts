@@ -26,7 +26,9 @@ async function fixture(directory: string, name = "工作.db", id = randomUUID())
 }
 
 beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), "tau-library-registry-中文 空格-"));
+  root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "tau-library-registry-中文 空格-"))
+  );
   profile = path.join(root, "profile");
   app = path.join(root, "旧应用目录");
   registry = openRegistry();
@@ -35,7 +37,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   // 所有测试写入均由本用例的 mkdtemp 根拥有。
-  expect(path.dirname(path.resolve(root))).toBe(path.resolve(os.tmpdir()));
+  expect(path.dirname(root)).toBe(await fs.realpath(os.tmpdir()));
   expect(path.basename(root)).toMatch(/^tau-library-registry-/);
   await fs.rm(root, { recursive: true, force: true });
 });
@@ -129,6 +131,21 @@ describe("本机库位置登记的持久提交与隔离", () => {
     await registry.registerDirectory(first);
     await expect(registry.registerDirectory(second)).rejects.toMatchObject({ code: "conflict" });
     expect(openRegistry().databasePath("Work")).toBe(path.join(first, "Work.db"));
+  });
+
+  it("显式保留缺失旧库只登记位置，已有目录仍不能当作数据库", async () => {
+    await registry.registerLegacy(["缺失"], { allowMissing: true });
+    expect(openRegistry().databasePath("缺失")).toBe(path.join(app, "缺失.db"));
+    await expect(fs.stat(app)).rejects.toMatchObject({ code: "ENOENT" });
+    await fs.mkdir(path.join(app, "目录.db"), { recursive: true });
+    await expect(registry.registerLegacy(["目录"], { allowMissing: true })).rejects.toMatchObject({
+      code: "invalid-path",
+    });
+    expect(
+      openRegistry()
+        .snapshot()
+        .libraries.map(item => item.name)
+    ).toEqual(["缺失.db"]);
   });
 
   it("候选位置不能与另一库或固定 profile 重叠", async () => {
