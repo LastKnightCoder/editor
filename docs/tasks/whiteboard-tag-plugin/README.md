@@ -126,10 +126,11 @@ ElementTextField(props: {
 - [x] 方案与设计稿评审
 - [x] SDK：`interaction.tilt`（类型检查、边界检查、几何单测通过；未在真实客户端里拖拽验证）
 - [x] SDK：`ElementTextField`（类型检查、白板边界检查通过；未在真实客户端里试输入）
-- [x] 插件实现：`plugins/tau-plugin-tag`（尚未建独立仓库与 submodule）
+- [x] 插件实现：独立仓库 LastKnightCoder/tau-plugin-tag，已作为 `plugins/tau-plugin-tag` submodule
 - [ ] 在 Tau 里安装验证：新建即输入、双击编辑、清空删除、宽度收紧、属性栏、手绘、倾斜缩放
-- [ ] SDK 0.70.0（含 `ElementTextField` 与 `interaction.tilt`）发布后生成插件锁文件
+- [x] SDK 0.70.0 已发布（npm integrity 与本地包一致），插件锁文件来自 npm
+- [ ] 插件中心首次网页提交以绑定仓库
 
 ## 验证
 
-- 仓库外副本注入本地 SDK（`scripts/plugins/package-sdk.mjs` + `use-local-sdk.mjs`）后 `pnpm build` 通过，产物 `taunote.tag-0.1.0.zip`。
+- SDK 0.70.0 候选包（`--docs-ref=e1439a4`，模板分支 `codex/sdk-0-70-whiteboard-docs`）仓库外作者验证通过；发布后插件用 npm 依赖冻结安装、构建通过，仓库 CI 通过。
