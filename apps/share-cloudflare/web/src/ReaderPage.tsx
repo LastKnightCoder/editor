@@ -1,6 +1,6 @@
 import { Component, useState, type ReactNode } from "react";
 import { ContentRenderer, type DataResult } from "@tau/blog";
-import { IconButton, Tooltip, toast } from "@tau/ui";
+import { FadeScroll, IconButton, Tooltip, toast } from "@tau/ui";
 import { locale, t } from "./i18n";
 import { FlagIcon, LinkIcon, MoonIcon, SunIcon } from "./icons";
 import { useShareTheme } from "./theme";
@@ -65,7 +65,7 @@ function ToolButton({
   children: ReactNode;
 }) {
   return (
-    <Tooltip content={label} placement="bottom">
+    <Tooltip content={label} placement="top">
       <IconButton aria-label={label} onClick={onClick}>
         {children}
       </IconButton>
@@ -81,21 +81,7 @@ export function ReaderPage({ shareId, result }: { shareId: string; result: DataR
   const dark = mode === "dark";
   return (
     <div className="share-reader">
-      <header className="share-top">
-        <ToolButton
-          label={t(dark ? "reader.themeLight" : "reader.themeDark")}
-          onClick={() => setAppearance(dark ? "light" : "dark")}
-        >
-          {dark ? <SunIcon width={16} height={16} /> : <MoonIcon width={16} height={16} />}
-        </ToolButton>
-        <ToolButton label={t("reader.copyLink")} onClick={() => void copyLink()}>
-          <LinkIcon width={16} height={16} />
-        </ToolButton>
-        <ToolButton label={t("reader.report")} onClick={() => setReporting(true)}>
-          <FlagIcon width={16} height={16} />
-        </ToolButton>
-      </header>
-      <main>
+      <FadeScroll className="share-scroll">
         <article className="share-paper">
           {title ? <h1 className="share-title">{title}</h1> : null}
           <div className="share-prose">
@@ -110,7 +96,22 @@ export function ReaderPage({ shareId, result }: { shareId: string; result: DataR
             </ContentBoundary>
           </div>
         </article>
-      </main>
+      </FadeScroll>
+      <nav className="share-dock">
+        <ToolButton
+          label={t(dark ? "reader.themeLight" : "reader.themeDark")}
+          onClick={() => setAppearance(dark ? "light" : "dark")}
+        >
+          {dark ? <SunIcon width={17} height={17} /> : <MoonIcon width={17} height={17} />}
+        </ToolButton>
+        <ToolButton label={t("reader.copyLink")} onClick={() => void copyLink()}>
+          <LinkIcon width={17} height={17} />
+        </ToolButton>
+        <span className="share-dock-sep" aria-hidden="true" />
+        <ToolButton label={t("reader.report")} onClick={() => setReporting(true)}>
+          <FlagIcon width={17} height={17} />
+        </ToolButton>
+      </nav>
       <ReportDialog shareId={shareId} open={reporting} onOpenChange={setReporting} />
     </div>
   );

@@ -1,7 +1,7 @@
 import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { ToastHost, UiProvider } from "@tau/ui";
+import { initScrollbarAutoHide, ToastHost, UiProvider } from "@tau/ui";
 import { App } from "./App";
 import { resolveMockFlag } from "./env";
 import { locale } from "./i18n";
@@ -15,6 +15,7 @@ async function bootstrap() {
   }
   document.documentElement.lang = locale;
   initShareTheme();
+  initScrollbarAutoHide();
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <UiProvider>

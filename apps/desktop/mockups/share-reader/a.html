@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>分享阅读页 · A 整张纸</title>
+    <link rel="stylesheet" href="shared.css" />
+    <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+    <style>
+      /* 整个视口就是一张纸：纸色铺满，不再有「页面底 + 卡片」两层 */
+      .stage {
+        background: var(--surface);
+      }
+      .tools {
+        position: absolute;
+        top: 16px;
+        right: 22px;
+        z-index: 10;
+        display: flex;
+        gap: 2px;
+      }
+      .column {
+        max-width: 680px;
+        margin: 0 auto;
+        padding: 96px 32px 120px;
+      }
+      .title {
+        margin: 0 0 40px;
+        font-size: 34px;
+        line-height: 1.35;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+        text-wrap: balance;
+      }
+      /* 标题下一道短陶土线，取代原来的日期/阅读时长行 */
+      .title::after {
+        content: "";
+        display: block;
+        width: 36px;
+        height: 3px;
+        margin-top: 22px;
+        border-radius: 2px;
+        background: var(--accent);
+      }
+      .end {
+        display: flex;
+        justify-content: center;
+        margin-top: 64px;
+        color: var(--line-1);
+      }
+      .end svg {
+        width: 18px;
+        height: 18px;
+      }
+
+      @container (max-width: 640px) {
+        .tools {
+          top: 8px;
+          right: 6px;
+        }
+        .column {
+          padding: 64px 22px 72px;
+        }
+        .title {
+          font-size: 26px;
+          margin-bottom: 28px;
+        }
+        .title::after {
+          margin-top: 16px;
+        }
+        .prose {
+          font-size: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="stage">
+      <div class="tools">
+        <button class="ib" data-action="theme"></button>
+        <button class="ib" data-action="copy" data-tip="复制链接" aria-label="复制链接">
+          <i data-lucide="link"></i>
+        </button>
+        <button class="ib" data-action="report" data-tip="举报" aria-label="举报">
+          <i data-lucide="flag"></i>
+        </button>
+      </div>
+      <div class="fade-scroll">
+        <article class="column">
+          <h1 class="title" data-title></h1>
+          <div class="prose" data-content></div>
+          <div class="end"><i data-lucide="asterisk"></i></div>
+        </article>
+      </div>
+    </div>
+    <script type="module">
+      import { mount } from "./shared.js";
+      mount();
+    </script>
+  </body>
+</html>

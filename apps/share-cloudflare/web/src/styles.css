@@ -2,13 +2,17 @@
 @import "@tau/blog/styles.css";
 /* @tau/blog 只带组件与工具类，不含 preflight；缺了它按钮会露出浏览器原生边框和底色 */
 @import "tailwindcss/preflight.css" layer(base);
+/* FadeScroll 的细墨滚动条（仅悬停/滚动中显形），由 initScrollbarAutoHide 驱动 */
+@import "../../../../packages/ui/src/scrollbar.css";
 
 @custom-variant dark (.dark &);
 
 html,
 body {
+  height: 100%;
   margin: 0;
-  background: var(--tau-bg-page);
+  overflow: hidden;
+  background: var(--tau-bg-surface);
   color: var(--tau-ink-1);
   font-family: var(--tau-font);
   -webkit-font-smoothing: antialiased;
@@ -23,40 +27,72 @@ button {
   outline-offset: 2px;
 }
 
-/* ── 阅读页 ── */
-.share-top {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 2px;
-  height: 48px;
-  padding: 0 20px;
-  background: color-mix(in srgb, var(--tau-bg-page) 88%, transparent);
-  backdrop-filter: blur(8px);
+/* ── 阅读页：整张纸铺满视口，工具收进底部居中的不透明胶囊 ── */
+/* UiProvider 在 #root 与阅读页之间多包一层 .tau-ui，整条链都要撑满视口，滚动才发生在 FadeScroll 内 */
+#root,
+#root > .tau-ui,
+.share-reader {
+  height: 100%;
+}
+.share-reader {
+  position: relative;
+}
+.share-scroll {
+  height: 100%;
+  /* 底部渐隐带加长，正文从胶囊后方淡出而不是被它硬切 */
+  --edge-fade-bottom-size: 72px;
 }
 .share-paper {
-  max-width: 760px;
+  max-width: 660px;
   box-sizing: border-box;
-  margin: 8px auto 40px;
-  padding: 48px 56px 40px;
-  border-radius: 14px;
-  background: var(--tau-bg-surface);
-  box-shadow: var(--tau-shadow-paper, var(--tau-shadow-card));
+  margin: 0 auto;
+  padding: 88px 32px 140px;
 }
 .share-title {
-  margin: 0 0 28px;
-  font-size: 30px;
-  line-height: 1.3;
+  margin: 0 0 12px;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.35;
   letter-spacing: 0.01em;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 .share-prose {
-  font-size: 15.5px;
-  line-height: 1.85;
+  font-size: 16px;
+  line-height: 1.9;
+  letter-spacing: 0.01em;
   color: var(--tau-ink-1);
+}
+/* 正文首段是段落时放大为引子，替代元信息行在标题与正文之间建立层次 */
+.share-prose [data-slate-editor] > .ed-block:first-child > div > p {
+  margin: 28px 0 36px;
+  font-size: 18px;
+  line-height: 1.8;
+  color: var(--tau-ink-2);
+}
+.share-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  z-index: 20;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--tau-bg-surface);
+  box-shadow:
+    var(--tau-shadow-lift),
+    0 0 0 1px var(--tau-line-1);
+  transform: translateX(-50%);
+}
+.share-dock button {
+  width: 32px;
+  height: 32px;
+}
+.share-dock-sep {
+  width: 1px;
+  margin: 7px 3px;
+  background: var(--tau-line-1);
 }
 /* 图片加载占位与元素提示沿用编辑器的 --ed-bg-sunken；分享页改为浅一档的表面色，不铺深色底 */
 .share-prose .tau-editor {
@@ -180,20 +216,20 @@ button {
   color: var(--tau-danger);
 }
 
-/* ── 手机：纸面去掉外框铺满 ── */
+/* ── 手机 ── */
 @media (max-width: 640px) {
-  .share-top {
-    padding: 0 14px;
-  }
   .share-paper {
-    margin: 0;
-    padding: 22px 20px 30px;
-    border-radius: 0;
-    box-shadow: none;
+    padding: 56px 22px 120px;
   }
   .share-title {
-    margin-bottom: 20px;
-    font-size: 23px;
+    font-size: 26px;
+  }
+  .share-prose [data-slate-editor] > .ed-block:first-child > div > p {
+    margin: 20px 0 28px;
+    font-size: 17px;
+  }
+  .share-dock {
+    bottom: 18px;
   }
 }
 
