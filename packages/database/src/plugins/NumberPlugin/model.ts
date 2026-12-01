@@ -15,5 +15,11 @@ export const numberFieldModel = defineFieldModel<NumberColumnConfig>({
   type: "number",
   valueType: "number",
   toText: numberText,
-  fromText: text => parseNumberText(text),
+  // 表格软件里的百分比会以「80%」复制出来，按百分比存的小数读回；不带 % 的数字原样存
+  fromText: text => {
+    const value = text.trim();
+    if (!value.endsWith("%")) return parseNumberText(value);
+    const percent = parseNumberText(value.slice(0, -1));
+    return percent === undefined ? undefined : Number((percent / 100).toPrecision(15));
+  },
 });

@@ -108,6 +108,12 @@ describe("文本转字段值的边界", () => {
   it("数字认千分位与货币符号，不把编号里的字母吞掉", () => {
     expect(parseNumberText("¥1,234.5")).toBe(1234.5);
     expect(parseNumberText("12a")).toBeUndefined();
+    // 百分比格式的列按小数存，Excel 复制出的「80%」要读回 0.8
+    const number = plugins.getModel("number")!;
+    const column = { id: "n", title: "完成率", type: "number" };
+    expect(number.fromText?.("80%", column)).toBe(0.8);
+    expect(number.fromText?.("33.3%", column)).toBe(0.333);
+    expect(number.fromText?.("0.8", column)).toBe(0.8);
   });
 
   it("评分只接受范围内、落在步长上的值，星号按个数", () => {
