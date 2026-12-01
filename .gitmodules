@@ -106,3 +106,6 @@
 [submodule "plugins/tau-plugin-pi-extensions"]
 	path = plugins/tau-plugin-pi-extensions
 	url = https://github.com/LastKnightCoder/tau-plugin-pi-extensions.git
+[submodule "plugins/tau-plugin-xiaoyuzhou"]
+	path = plugins/tau-plugin-xiaoyuzhou
+	url = https://github.com/LastKnightCoder/tau-plugin-xiaoyuzhou.git
