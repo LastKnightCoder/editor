@@ -2,20 +2,6 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "whiteboard-editing-mock",
-      "runtimeExecutable": "python3",
-      "runtimeArgs": [
-        "-m",
-        "http.server",
-        "8871",
-        "--bind",
-        "127.0.0.1",
-        "-d",
-        "apps/desktop/mockups/whiteboard-editing"
-      ],
-      "port": 8871
-    },
-    {
       "name": "context-chat-mock",
       "runtimeExecutable": "python3",
       "runtimeArgs": ["-m", "http.server", "8843", "--bind", "127.0.0.1", "-d", "."],
