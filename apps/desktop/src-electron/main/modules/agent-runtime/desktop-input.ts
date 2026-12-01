@@ -1,6 +1,5 @@
 import type { PiPromptRetry } from "@/types/pi-session";
-import type { DesktopDisplayData } from "../pi-session-files";
-import type { SessionEdit } from "../pi-session-store";
+import type { DesktopDisplayData, SessionEdit } from "../pi-session-files";
 import { AgentProtocolError } from "@tau/plugins/agent-protocol";
 import { runtimeRecord, runtimeString } from "./validation";
 

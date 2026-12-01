@@ -3,8 +3,7 @@ import type { JsonValue } from "@tau/plugins";
 import type { AgentMethodContext } from "@tau/plugins/agent-peer";
 import { AgentProtocolError } from "@tau/plugins/agent-protocol";
 import { applyActiveTools, applyChatCompactionThreshold } from "../pi-session-host-core";
-import { applySessionEdit } from "../pi-session-store";
-import { closeDanglingToolCalls } from "../pi-session-files";
+import { applySessionEdit, closeDanglingToolCalls } from "../pi-session-files";
 import { runtimeSessionEdit } from "./desktop-input";
 import { runtimeRecord, runtimeString } from "./validation";
 

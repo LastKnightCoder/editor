@@ -15,6 +15,8 @@ import {
   loadSessionTranscript,
 } from "../pi-session-host-core";
 import {
+  applySessionEdit,
+  applySessionEditToFile,
   conversationTreeOf,
   forkAfterEntry,
   omitEntries,
@@ -22,7 +24,6 @@ import {
   switchToVersion,
   writeSessionFile,
 } from "../pi-session-files";
-import { applySessionEdit, applySessionEditToFile } from "../pi-session-store";
 import { ConversationTurnReader } from "../pi-conversation-turn";
 import type { RequestMessage } from "@/types";
 

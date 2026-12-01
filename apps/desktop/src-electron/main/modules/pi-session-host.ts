@@ -52,13 +52,11 @@ import { detectBashShellPath, resolveAgentShellPath, transcriptOf } from "./pi-s
 import { piEntriesToDesktopMessages } from "./pi-session-transcript";
 import { desktopMessagesToPi, PiToolCallBridge } from "./pi-session-bridge";
 import {
-  applySessionEditToFile,
   browserSessionFile,
   listSessionFiles,
   readConversationTree,
   chatTranscriptOf,
   readChatTranscript,
-  type SessionEdit,
 } from "./pi-session-store";
 import { readConversationTurn } from "./pi-conversation-turn-client";
 import mainContentIndexDBManager from "./main-content-index-db";
@@ -77,7 +75,7 @@ import {
   resolveFileConflict,
   type HostedSessionState,
 } from "./pi-session-lifecycle";
-import { conversationTreeOf } from "./pi-session-files";
+import { applySessionEditToFile, conversationTreeOf, type SessionEdit } from "./pi-session-files";
 import {
   checkoutWorkspaceBranch,
   listWorkspaceBranches,

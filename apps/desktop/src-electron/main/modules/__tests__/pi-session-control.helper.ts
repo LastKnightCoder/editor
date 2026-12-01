@@ -6,8 +6,7 @@ import {
   createDisplayEntryWriter,
   steerHostSession,
 } from "../pi-session-host-core";
-import { applySessionEdit } from "../pi-session-store";
-import { closeDanglingToolCalls } from "../pi-session-files";
+import { applySessionEdit, closeDanglingToolCalls } from "../pi-session-files";
 import { retryHostSession } from "../pi-session-retry";
 import { withHostSystemPrompt } from "../pi-session-prompt-context";
 

@@ -1,6 +1,6 @@
 /**
- * pi 会话文件的存储层：会话目录的定位、读投影、改历史、删除、浏览器扩展会话列表、
- * 同步上传文件清单。electron-free，可单测；IPC 壳在 pi-session-host.ts。
+ * pi 会话文件的存储层：会话目录的定位、读投影、删除、浏览器扩展会话列表、
+ * 同步上传文件清单；资料库目录由主进程宿主定位，IPC 壳在 pi-session-host.ts。
  *
  * 两类会话目录：
  * - 应用对话：`sessions/<库名>/`，目录行在 chat_session 表里，文件名存在目录行；
@@ -18,14 +18,7 @@ import type { ChatMessage, ChatSessionMessage } from "@/types";
 import type { PiBrowserSessionInfo } from "@/types/pi-session";
 import { loadSessionTranscript, transcriptOf } from "./pi-session-host-core";
 import { piEntriesToDesktopMessages } from "./pi-session-transcript";
-import {
-  conversationTreeOf,
-  forkAfterEntry,
-  omitEntries,
-  rewindToBeforeEntry,
-  switchToVersion,
-  type ConversationTreeNode,
-} from "./pi-session-files";
+import { conversationTreeOf, type ConversationTreeNode } from "./pi-session-files";
 import { browserSessionDirOf, findSessionFileById } from "./pi-session-paths";
 
 /** 读会话投影，文件不存在时按空对话处理。 */
@@ -93,33 +86,6 @@ export function readConversationTree(
 /** 投影里的用户消息数（目录行 messageCount 的口径：用户提问次数） */
 export const countUserMessages = (messages: ChatSessionMessage[]) =>
   messages.filter(message => message.role === "user").length;
-
-/**
- * 改会话树的操作（分支都在同一文件里）：
- * - rewind：编辑重发/重新生成，回到这条用户消息之前；
- * - fork：从这里建分支，回到这条回答之后（下一条消息成为新版本）；
- * - switch：切到一条用户消息所在的版本；
- * - omit：删除消息（context_edit 省略）。
- */
-export type SessionEdit =
-  | { kind: "rewind"; entryId: string }
-  | { kind: "fork"; entryId: string }
-  | { kind: "switch"; entryId: string }
-  | { kind: "omit"; entryIds: string[] };
-
-/** 在一个 SessionManager 上执行改树操作（宿主会话的或新打开的；调用方负责刷新宿主上下文） */
-export function applySessionEdit(manager: SessionManager, edit: SessionEdit): void {
-  if (edit.kind === "rewind") rewindToBeforeEntry(manager, edit.entryId);
-  else if (edit.kind === "fork") forkAfterEntry(manager, edit.entryId);
-  else if (edit.kind === "switch") switchToVersion(manager, edit.entryId);
-  else if (edit.entryIds.length > 0) omitEntries(manager, edit.entryIds);
-}
-
-/** 没有宿主开着这个文件时：直接打开文件改 */
-export function applySessionEditToFile(file: string, edit: SessionEdit): void {
-  if (!existsSync(file)) throw new Error("对话还没有保存下来，暂时不能修改历史");
-  applySessionEdit(SessionManager.open(file), edit);
-}
 
 // ── 浏览器扩展会话 ────────────────────────────────────────────────────────────
 

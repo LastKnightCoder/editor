@@ -23,13 +23,17 @@ export async function buildAgentRuntimeWorker(build, desktop, options = {}) {
         fileName: () => "agent-runtime-worker.mjs",
       },
       rolldownOptions: {
-        external: id =>
-          isBuiltin(id) ||
-          id === "electron" ||
-          id.startsWith("@earendil-works/") ||
-          runtimeDependencyExternals.some(
-            dependency => id === dependency || id.startsWith(`${dependency}/`)
-          ),
+        external: (id, importer) => {
+          if (id === "electron" || id.startsWith("electron/"))
+            throw new Error(`Agent 容器不能依赖 Electron 主进程模块：${importer} → ${id}`);
+          return (
+            isBuiltin(id) ||
+            id.startsWith("@earendil-works/") ||
+            runtimeDependencyExternals.some(
+              dependency => id === dependency || id.startsWith(`${dependency}/`)
+            )
+          );
+        },
         output: { chunkFileNames: "agent-runtime/[name]-[hash].mjs" },
       },
     },

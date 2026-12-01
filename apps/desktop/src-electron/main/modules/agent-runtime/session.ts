@@ -28,7 +28,7 @@ import type { PiSessionControl, PiSessionView, PiSessionPromptOptions } from "..
 import type { PiHostToolDefinition } from "../pi-host-tool";
 import type { PiToolAuthorizationInput } from "../pi-tool-permissions";
 import type { PiSessionAccess } from "../pi-session-access";
-import type { SessionEdit } from "../pi-session-store";
+import type { SessionEdit } from "../pi-session-files";
 import {
   parseAgentRuntimeSessionConfiguration,
   type AgentRuntimeInitialization,

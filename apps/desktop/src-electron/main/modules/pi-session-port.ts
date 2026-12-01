@@ -2,7 +2,7 @@ import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { PiPromptDisplay, PiPromptRetry } from "@/types/pi-session";
 import type { ReadonlyPiSessionManager } from "./agent-runtime/read-view";
-import type { SessionEdit } from "./pi-session-store";
+import type { SessionEdit } from "./pi-session-files";
 import type { SteerOutcome } from "./pi-session-host-core";
 
 export interface PiSessionView {
