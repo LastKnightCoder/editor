@@ -27,7 +27,7 @@ const IMAGE_EXTENSIONS = new Set([
   ".apng",
 ]);
 
-function localImagePath(source: string, input?: LibraryResourceContext): string | null {
+export function localImagePath(source: string, input?: LibraryResourceContext): string | null {
   const context = input ?? {
     directory: PathUtil.getAppDir(),
     home: PathUtil.getHomeDir(),
@@ -62,7 +62,7 @@ function imageFailure(error: unknown): string {
   return error instanceof Error ? error.message : "本地图片读取失败";
 }
 
-function readLocalImage(path: string): Buffer {
+export function readLocalImage(path: string): Buffer {
   try {
     return readFileSync(path);
   } catch (error) {

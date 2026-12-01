@@ -182,6 +182,11 @@ const DOC_GROUPS: DocGroup[] = [
         summary: "把内容发布成自己的静态网站。",
       },
       {
+        slug: "public-share",
+        title: "公开分享",
+        summary: "把一篇笔记变成任何人都能打开的网页链接。",
+      },
+      {
         slug: "collaboration",
         title: "协作",
         summary: "邀请别人和你一起实时编辑同一份内容。",

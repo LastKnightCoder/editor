@@ -23,6 +23,7 @@ import {
   Info,
   Globe,
   LayoutGrid,
+  Earth,
   type LucideIcon,
 } from "lucide-react";
 import { AppearanceSection } from "./sections/AppearanceSection";
@@ -37,6 +38,7 @@ import { ImageGenerationSection } from "./sections/ImageGenerationSection";
 import { VoiceSection } from "./sections/VoiceSection";
 import { AboutSection } from "./sections/AboutSection";
 import { BrowserExtensionSection } from "./sections/BrowserExtensionSection";
+import { PublicShareSettings } from "@/features/public-share/views/PublicShareSettings";
 
 export type SettingsSectionKey =
   | "appearance"
@@ -47,6 +49,7 @@ export type SettingsSectionKey =
   | "transfer"
   | "integration"
   | "browserExtension"
+  | "publicShare"
   | "llm"
   | "embedding"
   | "imageGeneration"
@@ -163,6 +166,17 @@ export const SETTINGS_GROUPS: SettingsSectionGroup[] = [
         },
         icon: Globe,
         component: BrowserExtensionSection,
+      },
+      {
+        key: "publicShare",
+        get label() {
+          return appTranslator.t("settings.publicShare.label");
+        },
+        get description() {
+          return appTranslator.t("settings.publicShare.description");
+        },
+        icon: Earth,
+        component: PublicShareSettings,
       },
     ],
   },

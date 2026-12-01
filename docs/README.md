@@ -77,6 +77,10 @@
 
 ## tasks/ — 进行中任务
 
+[公开分享功能](./tasks/public-sharing/README.md) 记录单篇快照分享、动态插件、客户端与运营管理、10 MB 空间额度、多设备授权及资源回收的 UI 和基本功能交接要求。
+
+[统一管理后台](./tasks/admin-console/README.md) 记录 admin.taunote.app 的 GitHub 白名单登录、分享运营 / 埋点 / 用户反馈三个板块、服务绑定调用与迁移顺序。
+
 [导入格式扩展](./tasks/import-formats-expansion/README.md) 记录已接入来源、生产回归与容量证据，以及待补的真实账号 / 原始设备数据验收。
 
 [正文导入界面重设计](./tasks/import-ui-redesign/README.md) 记录导入窗口的信息架构、状态机、入口衔接、配套后端小改动与设计稿位置。

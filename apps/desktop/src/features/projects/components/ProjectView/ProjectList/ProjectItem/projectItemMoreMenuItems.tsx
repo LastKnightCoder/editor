@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FileText,
   FileType,
+  Globe,
   Image as ImageIcon,
   Layers,
   MessageSquare,
@@ -73,6 +74,9 @@ export const getProjectItemMoreMenuItems = (
       shared
         ? { key: "collaboration", label: t("members"), icon: menuIcon(Users) }
         : { key: "collaboration", label: t("share"), icon: menuIcon(Share2) },
+      ...(isElectron
+        ? [{ key: "public-share", label: t("publicShare"), icon: menuIcon(Globe) }]
+        : []),
       {
         key: "copy",
         label: t("copy"),

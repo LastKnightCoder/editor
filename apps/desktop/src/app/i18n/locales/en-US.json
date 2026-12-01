@@ -59,6 +59,8 @@
   "settings.transfer.description": "Move from other note apps or export your content with images.",
   "settings.browserExtension.label": "Browser extension",
   "settings.browserExtension.description": "Connect Tau Companion to highlight web pages, take notes, and chat.",
+  "settings.publicShare.label": "Public shares",
+  "settings.publicShare.description": "Public links published from this library, share space usage, and devices that can manage them",
   "settings.llm.label": "Language models",
   "settings.llm.description": "Configure model providers and assign models to features.",
   "settings.embedding.label": "Embeddings",

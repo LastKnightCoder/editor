@@ -35,6 +35,7 @@ import audioRecordingModule from "../modules/audio-recording";
 import speakerDiarizationModule from "../modules/speaker-diarization";
 import remoteImageCacheModule from "../modules/remote-image-cache";
 import publishModule from "../modules/publish";
+import publicShareModule from "../modules/public-share";
 import { initNotificationLocale } from "../modules/notification-locale";
 import todoReminderModule from "../modules/todo-reminder";
 import holidayServiceModule from "../modules/holiday-service";
@@ -356,6 +357,12 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
     init: async () => {
       publishModule.init();
     },
+  },
+  {
+    name: "public-share",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger", "database"],
+    init: () => publicShareModule.init(),
   },
 
   // 功能模块

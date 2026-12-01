@@ -26,7 +26,8 @@
       "@tau/rpc": ["../../packages/rpc/src"],
       "@tau/db-schema/*": ["../../packages/db-schema/*"],
       "@tau/shared": ["../../packages/shared/src"],
-      "@tau/shared/*": ["../../packages/shared/*"]
+      "@tau/shared/*": ["../../packages/shared/*"],
+      "@tau/share-cloudflare/contracts": ["../share-cloudflare/contracts/index.ts"]
     }
   },
   "include": ["src", "src-electron"],

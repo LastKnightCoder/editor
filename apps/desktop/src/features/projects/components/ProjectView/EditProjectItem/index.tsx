@@ -48,6 +48,10 @@ import { projectItemActionTarget } from "../ProjectList/ProjectItem/projectItemM
 import { usePageMarginOutlineFits } from "@/hooks/usePageMargin";
 import { useContentViewport } from "@/hooks/useContentViewport";
 import { SYMMETRIC_PAGE_GRID_STYLE } from "@/utils/pageMargin";
+import {
+  PublicShareMark,
+  usePublicShareDialog,
+} from "@/features/public-share/views/PublicShareEntry";
 
 const cloneRange = (selection: Range | null): Range | null => {
   if (!selection) return null;
@@ -70,6 +74,7 @@ const EditProjectItem = (props: { projectItemId: number }) => {
   const composing = locationParams.layout === "compose";
   const editorRef = useRef<EditorRef>(null);
   const collaborationRef = useRef<ContentCollaborationControlHandle>(null);
+  const { open: openPublicShare, dialog: publicShareDialog } = usePublicShareDialog();
   const { t, locale } = useProjectsI18n();
   const { projectId, documentAction, clearDocumentAction } = useProjectContext();
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
@@ -177,9 +182,18 @@ const EditProjectItem = (props: { projectItemId: number }) => {
   useEffect(() => {
     if (!projectItem || documentAction?.itemId !== projectItemId) return;
     if (documentAction.type === "immersive") handleEnterImmersiveMode();
+    else if (documentAction.type === "public-share")
+      openPublicShare({ kind: "project-item", id: projectItemId });
     else collaborationRef.current?.open();
     clearDocumentAction?.();
-  }, [documentAction, projectItem, projectItemId, clearDocumentAction, handleEnterImmersiveMode]);
+  }, [
+    documentAction,
+    projectItem,
+    projectItemId,
+    clearDocumentAction,
+    handleEnterImmersiveMode,
+    openPublicShare,
+  ]);
 
   const headers = useMemo(
     () => extractContentHeaders(projectItem?.content),
@@ -297,6 +311,12 @@ const EditProjectItem = (props: { projectItemId: number }) => {
                             ),
                           })}
                         </div>
+                        <PublicShareMark
+                          target={{ kind: "project-item", id: projectItem.id }}
+                          onOpen={() =>
+                            openPublicShare({ kind: "project-item", id: projectItem.id })
+                          }
+                        />
                         {/* 字数属于文档本身，随信息行走（项目详情不设底部状态栏） */}
                         <div className="whitespace-nowrap tabular-nums">
                           {t("meta.words", {
@@ -446,6 +466,8 @@ const EditProjectItem = (props: { projectItemId: number }) => {
           </ComposeLayout>
         </div>
         {history.isOpen && <HistoryPanel history={history} containerRef={rootViewRef} />}
+
+        {publicShareDialog}
 
         {/* 沉浸模式 */}
         {immersiveMode && (

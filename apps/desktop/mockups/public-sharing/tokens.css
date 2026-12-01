@@ -1,0 +1,127 @@
+/* 公开分享设计稿 · 主题 token 与基础重置，取值同 ../chat/shared.css 前段（cream / cocoa） */
+
+[data-theme="cream"] {
+  color-scheme: light;
+  --page: #f3eee2;
+  --surface: #fffdf9;
+  --surface-hover: #f6f3ef;
+  --sunken: #e7dbc8;
+  --hover: rgba(67, 57, 44, 0.05);
+  --press: rgba(67, 57, 44, 0.09);
+  --selected: rgba(217, 119, 87, 0.12);
+  --ink-1: #43392c;
+  --ink-2: #6a5c49;
+  --ink-3: #a89a85;
+  --ink-inv: #fff8ef;
+  --line-1: #e9e1d2;
+  --line-2: rgba(233, 225, 210, 0.55);
+  --accent: hsl(22 58% 42%);
+  --accent-hover: hsl(22 58% 35%);
+  --accent-soft: hsla(22, 58%, 42%, 0.12);
+  --accent-text: #a05236;
+  --focus: 0 0 0 3px rgba(217, 119, 87, 0.28);
+  --ok: #61795f;
+  --ok-soft: #e5ede2;
+  --warn: #a38c4d;
+  --warn-soft: #f6efd6;
+  --danger: #b0564d;
+  --danger-soft: #f6e3e0;
+  --info: #5c7d99;
+  --info-soft: #e2ebf3;
+  --tag-3: #8a7aa6;
+  --tag-3-soft: #ebe6f3;
+  --overlay: rgba(67, 57, 44, 0.35);
+  --shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+  --shadow-lift: 0 1px 2px rgba(120, 100, 70, 0.06), 0 6px 16px -10px rgba(120, 100, 70, 0.22);
+  --shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.4);
+  --code-bg: #faf6ee;
+}
+[data-theme="cocoa"] {
+  color-scheme: dark;
+  --page: #221d16;
+  --surface: #2e2820;
+  --surface-hover: #39332b;
+  --sunken: #100d08;
+  --hover: rgba(236, 226, 208, 0.06);
+  --press: rgba(236, 226, 208, 0.11);
+  --selected: hsla(22, 62%, 65%, 0.2);
+  --ink-1: #ece2d0;
+  --ink-2: #a89a85;
+  --ink-3: #857768;
+  --ink-inv: #241a10;
+  --line-1: #3a3227;
+  --line-2: rgba(58, 50, 39, 0.55);
+  --accent: hsl(22 62% 65%);
+  --accent-hover: hsl(22 62% 72%);
+  --accent-soft: hsla(22, 62%, 65%, 0.16);
+  --accent-text: hsl(22 66% 70%);
+  --focus: 0 0 0 3px hsla(22, 62%, 65%, 0.4);
+  --ok: #8cab87;
+  --ok-soft: #243023;
+  --warn: #c4a458;
+  --warn-soft: #302917;
+  --danger: #d97e66;
+  --danger-soft: #34201a;
+  --info: #83aecf;
+  --info-soft: #1e2a35;
+  --tag-3: #a596c8;
+  --tag-3-soft: #292335;
+  --overlay: rgba(10, 8, 5, 0.55);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+  --shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.26), 0 6px 16px -10px rgba(0, 0, 0, 0.52);
+  --shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.65);
+  --code-bg: #26211a;
+}
+
+:root {
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --fast: 160ms;
+  --normal: 240ms;
+  --font:
+    -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans",
+    "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  --sidebar-w: 218px;
+  --sidebar-w-c: 58px;
+  --titlebar-h: 46px;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+body {
+  font: 13px/1.65 var(--font);
+  color: var(--ink-1);
+  background: #1b1813;
+}
+[data-theme="cream"] body {
+  background: #d9d2c4;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+}
+svg.lucide {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
+  flex: none;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.mono {
+  font-family: var(--mono);
+}

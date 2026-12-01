@@ -211,10 +211,15 @@ export const useProjectItemMoreActions = (
   const handleMoreMenuClick = useMemoizedFn(async (key: string) => {
     if (!projectItem) return;
 
-    if (key === "immersive-mode" || key === "collaboration") {
+    if (key === "immersive-mode" || key === "collaboration" || key === "public-share") {
       requestDocumentAction?.({
         itemId: projectItem.id,
-        type: key === "immersive-mode" ? "immersive" : "collaboration",
+        type:
+          key === "immersive-mode"
+            ? "immersive"
+            : key === "collaboration"
+              ? "collaboration"
+              : "public-share",
       });
     } else if (key === "to-card") {
       const freshProjectItem = await commands.getProjectItemById(projectItem.id);

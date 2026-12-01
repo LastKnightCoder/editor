@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>公开分享发布流程</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600&family=Noto+Serif+SC:wght@400&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}body{margin:0;padding:40px 24px;background:#f5f5f5;color:#2d3142;font-family:'Geist','Noto Sans SC','PingFang SC',sans-serif}.frame{max-width:1280px;min-width:0;margin:auto}.eyebrow{font:500 11px 'Geist Mono',monospace;letter-spacing:.14em;color:#4f5d75}h1{font:400 32px 'Instrument Serif','Noto Serif SC',serif;margin:12px 0}p{font-size:14px;line-height:1.8}.diagram-container{width:100%;overflow-x:auto}svg{display:block;width:100%;min-width:1280px}.name{font:600 16px 'Geist','Noto Sans SC','PingFang SC',sans-serif;fill:#2d3142;text-anchor:middle}.sub{font:400 12px 'Geist','Noto Sans SC','PingFang SC',sans-serif;fill:#4f5d75;text-anchor:middle}.tech{font:400 11px 'Geist Mono',monospace;fill:#4f5d75;text-anchor:middle}.label{font:500 12px 'Geist','Noto Sans SC','PingFang SC',sans-serif;fill:#4f5d75;text-anchor:middle}.edge{fill:none;stroke:#4f5d75;stroke-width:1.5;marker-end:url(#arrow)}.node{fill:#fff;stroke:#2d3142;stroke-width:1.2}.end{fill:#f5f5f5;stroke:#4f5d75;stroke-width:1.2}.decision{fill:#f5f5f5;stroke:#4f5d75;stroke-width:1.2}.focal{fill:rgba(235,108,54,0.08);stroke:#eb6c36;stroke-width:1.5}.legend{font:500 12px 'Geist','Noto Sans SC','PingFang SC',sans-serif;fill:#4f5d75}@media print{.diagram-container{overflow-x:visible}svg{min-width:0}}
+</style></head><body><main class="frame"><p class="eyebrow">FLOWCHART · DIAGRAM DESIGN / DEFAULT</p><h1>公开分享发布流程</h1><p>交接方案 · 每个资料库分享空间总额度 10 MB，鼓励自有图床；资源按摘要复用，手动更新同一链接。</p><div class="diagram-container"><svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="flow-title flow-desc"><title id="flow-title">公开分享发布流程</title><desc id="flow-desc">服务端验证匿名管理凭据和禁用状态，预占额度后只上传缺少的资源，校验成功才更新快照，失败保留旧版并回收暂存。</desc><defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#4f5d75"/></marker></defs><rect width="1280" height="720" fill="#f5f5f5"/>
+<path class="edge" d="M196 104V152"/>
+<path class="edge" d="M196 224V256"/>
+<path class="edge" d="M300 328H480"/>
+<path class="edge" d="M196 400V464"/>
+<path class="edge" d="M612 364V464"/>
+<path class="edge" d="M744 328H888"/>
+<path class="edge" d="M744 512H888"/>
+<path class="edge" d="M744 488H800Q816 488 816 472V408Q816 392 832 392H1012Q1028 392 1028 376V364"/>
+<g><rect x="364" y="292" width="48" height="20" fill="#f5f5f5"/><text x="388" y="307" class="label">通过</text></g>
+<g><rect x="208" y="420" width="48" height="20" fill="#f5f5f5"/><text x="232" y="435" class="label">拒绝</text></g>
+<g><rect x="624" y="404" width="72" height="20" fill="#f5f5f5"/><text x="660" y="419" class="label">校验成功</text></g>
+<g><rect x="772" y="292" width="80" height="20" fill="#f5f5f5"/><text x="812" y="307" class="label">上传失败</text></g>
+<g><rect x="828" y="428" width="80" height="20" fill="#f5f5f5"/><text x="868" y="443" class="label">提交失败</text></g>
+<g><rect x="772" y="528" width="80" height="20" fill="#f5f5f5"/><text x="812" y="543" class="label">提交成功</text></g>
+<g><rect x="64" y="40" width="264" height="64" rx="20" class="end"/><text x="196" y="67" class="name">发布或更新分享</text><text x="196" y="88" class="sub">客户端携带私有管理凭据</text></g>
+<g><rect x="64" y="152" width="264" height="72" rx="6" class="node"/><text x="196" y="181" class="name">冻结快照并查询资源清单</text><text x="196" y="204" class="sub">计算摘要；由服务端确认已有资源</text></g>
+<g><polygon points="196,256 300,328 196,400 92,328" class="decision"/><text x="196" y="322" class="name">允许发布？</text><text x="196" y="345" class="sub">鉴权、禁用状态与额度预占</text></g>
+<g><rect x="64" y="464" width="264" height="72" rx="20" class="end"/><text x="196" y="493" class="name">返回原因，当前分享不变</text><text x="196" y="516" class="sub">额度不足、凭据无效或已被禁用</text></g>
+<g><rect x="480" y="292" width="264" height="72" rx="6" class="node"/><text x="612" y="321" class="name">上传缺少的资源并核验</text><text x="612" y="344" class="sub">限制实际字节；校验摘要与文件类型</text></g>
+<g><rect x="480" y="464" width="264" height="72" rx="6" class="node"/><text x="612" y="493" class="name">提交快照、资源引用和配额</text><text x="612" y="516" class="sub">重验发布状态与修订；结算预占</text></g>
+<g><rect x="888" y="292" width="280" height="72" rx="20" class="end"/><text x="1028" y="321" class="name">保留旧版，回收暂存</text><text x="1028" y="344" class="sub">释放预占，允许安全重试</text></g>
+<g><rect x="888" y="464" width="280" height="72" rx="20" class="focal"/><text x="1028" y="493" class="name">同一链接展示新快照</text><text x="1028" y="516" class="sub">读取正文和图片前均检查禁用状态</text></g>
+<line x1="64" y1="616" x2="1216" y2="616" stroke="#bfc0c0"/><text x="64" y="644" class="legend">范围：发布事务。正文、资源字节可独立缓存；缓存不能绕过分享状态检查。</text><text x="64" y="672" class="legend">圆角端点：入口／结果　　矩形：处理步骤　　菱形：服务端判定　　橙色：对外生效点</text>
+</svg></div><p>管理入口分为客户端的资料库分享列表，以及独立鉴权的运营后台。匿名凭据可证明管理权限；资料库 ID 和设备 ID 用于归属、来源记录，不能证明真实用户身份。</p></main></body></html>

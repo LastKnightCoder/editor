@@ -59,6 +59,8 @@
   "settings.transfer.description": "从其它笔记工具迁入，或把内容连同图片打包带走",
   "settings.browserExtension.label": "浏览器扩展",
   "settings.browserExtension.description": "授权「Tau 伴读」扩展在网页里标注、记笔记，并用 Tau 的模型对话",
+  "settings.publicShare.label": "公开分享",
+  "settings.publicShare.description": "当前资料库发布的公开链接、分享空间用量与可管理的设备",
   "settings.llm.label": "大语言模型",
   "settings.llm.description": "接入服务商与模型，再为各项功能指定模型",
   "settings.embedding.label": "嵌入模型",

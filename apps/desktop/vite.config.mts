@@ -70,6 +70,10 @@ export default defineConfig(({ mode, command }) => {
         "@tau/rpc": path.resolve(__dirname, "../../packages/rpc"),
         "@tau/platform": path.resolve(__dirname, "../../packages/platform"),
         "@tau/shared": path.resolve(__dirname, "../../packages/shared"),
+        "@tau/share-cloudflare/contracts": path.resolve(
+          __dirname,
+          "../share-cloudflare/contracts/index.ts"
+        ),
       },
     },
     plugins: [
@@ -120,6 +124,10 @@ export default defineConfig(({ mode, command }) => {
                 "@tau/rpc": path.resolve(__dirname, "../../packages/rpc"),
                 "@tau/shared": path.resolve(__dirname, "../../packages/shared"),
                 "@tau/db-schema": path.resolve(__dirname, "../../packages/db-schema"),
+                "@tau/share-cloudflare/contracts": path.resolve(
+                  __dirname,
+                  "../share-cloudflare/contracts/index.ts"
+                ),
               },
             },
             build: {

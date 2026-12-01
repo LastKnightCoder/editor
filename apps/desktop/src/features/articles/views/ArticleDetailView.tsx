@@ -60,6 +60,11 @@ import ContentCollaborationControl, {
   type ContentCollaborationControlHandle,
 } from "@/components/ContentCollaborationControl";
 import useContentShared from "@/hooks/useContentShared";
+import {
+  PublicShareMark,
+  usePublicShareDialog,
+  usePublicShareMenuLabel,
+} from "@/features/public-share/views/PublicShareEntry";
 import useEditArticle from "@/hooks/useEditArticle";
 import useFlashcardCreation from "@/features/flashcards/hooks/useFlashcardCreation";
 import { useFeatureEnabled } from "@/app/featureQueries";
@@ -138,6 +143,8 @@ export function ArticleDetailView() {
   const editorRef = useRef<EditorRef>(null);
   const collaborationRef = useRef<ContentCollaborationControlHandle>(null);
   const shared = useContentShared(editingArticle?.contentId);
+  const { open: openPublicShare, dialog: publicShareDialog } = usePublicShareDialog();
+  const publicShareMenu = usePublicShareMenuLabel();
   const getEditor = useCallback(() => editorRef.current?.getEditor(), []);
   /* 编辑历史页边注：与正文同纸的右栏，选中条目联动正文块标注（连接线画在纸面行容器内） */
   const paperRowRef = useRef<HTMLDivElement>(null);
@@ -305,11 +312,15 @@ export function ArticleDetailView() {
           onOpenArticle={articleId => navigator.push("article-detail", { id: articleId })}
           onDeleteCurrent={() => navigator.back()}
         />
+        <PublicShareMark
+          target={{ kind: "article", id: editingArticle.id }}
+          onOpen={() => openPublicShare({ kind: "article", id: editingArticle.id })}
+        />
       </span>
     );
     // navigator 引用稳定（dispatch 闭包）；回调闭包随 editingArticle 更新
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingArticle, navigator, t]);
+  }, [editingArticle, navigator, t, openPublicShare]);
   usePageBreadcrumb("article-detail", breadcrumbNode);
 
   /* 元信息行右侧 ⋯ 菜单（结构对齐卡片详情）：场景（高频）与协作在前，复制/导出居中，
@@ -371,6 +382,14 @@ export function ArticleDetailView() {
         >
           {t(shared ? "menu.members" : "menu.share")}
         </Menu.Item>
+        {isElectron && (
+          <Menu.Item
+            icon={<publicShareMenu.icon className="size-[15px] shrink-0" strokeWidth={1.75} />}
+            onSelect={() => openPublicShare({ kind: "article", id: editingArticle.id })}
+          >
+            {publicShareMenu.label}
+          </Menu.Item>
+        )}
         {isElectron && (
           <Menu.Item icon={<HistoryIcon className="size-[15px]" />} onSelect={() => history.open()}>
             {t("menu.history")}
@@ -470,7 +489,7 @@ export function ArticleDetailView() {
     );
     // 菜单回调闭包随 editingArticle/数据库名更新
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingArticle, databaseName, shared, t]);
+  }, [editingArticle, databaseName, shared, t, openPublicShare, publicShareMenu]);
 
   if (loadError) throw loadError;
   if (!editingArticle) {
@@ -675,6 +694,8 @@ export function ArticleDetailView() {
           content={editingArticle.content}
           title={editingArticle.title || `文章 #${editingArticle.id}`}
         />
+
+        {publicShareDialog}
 
         {/* 删除确认：确认后返回上一页 */}
         <ConfirmDialog

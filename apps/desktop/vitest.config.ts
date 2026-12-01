@@ -48,6 +48,10 @@ export default defineConfig({
       "@tau/shared": path.resolve(__dirname, "../../packages/shared"),
       "@tau/editor-collab": path.resolve(__dirname, "../../packages/editor-collab"),
       "@tau/db-schema": path.resolve(__dirname, "../../packages/db-schema"),
+      "@tau/share-cloudflare/contracts": path.resolve(
+        __dirname,
+        "../share-cloudflare/contracts/index.ts"
+      ),
       "better-sqlite3": nodeSqlite,
       "@emoji-mart/react": emojiPicker,
     },

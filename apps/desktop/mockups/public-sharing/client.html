@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>公开分享 · 客户端设计稿</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="sharing.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  /* 文档窗口缩略：标题栏 + 正文 */
+  .doc { height: 300px; display: flex; flex-direction: column; position: relative; }
+  .doc .tb { height: 42px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 16px; box-shadow: inset 0 -1px 0 var(--line-2); }
+  .doc .tb .ttl { flex: 1; font-size: 13px; color: var(--ink-2); display: flex; align-items: center; gap: 8px; }
+  .doc .body { padding: 22px 40px; color: var(--ink-2); font-size: 13px; }
+  .doc .body h4 { font-size: 20px; margin: 0 0 10px; color: var(--ink-1); }
+  .doc .body p { margin: 0 0 8px; }
+  .doc .menu { position: absolute; right: 12px; top: 40px; }
+  .share-mark { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--ok); }
+
+  /* 管理页：侧栏 + 内容 */
+  .page { display: flex; min-height: 560px; }
+  .side { width: 200px; flex: none; padding: 14px 8px; box-shadow: inset -1px 0 0 var(--line-2); font-size: 13px; }
+  .side .it { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 7px; color: var(--ink-2); }
+  .side .it.on { background: var(--selected); color: var(--ink-1); }
+  .side .grp { font-size: 11.5px; color: var(--ink-3); padding: 12px 10px 4px; }
+  .main { flex: 1; min-width: 0; padding: 18px 24px 24px; }
+  .ph { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
+  .ph h3 { margin: 0; font-size: 18px; }
+  .ph .sub { color: var(--ink-3); font-size: 12px; }
+  .usage { margin-left: auto; width: 300px; flex: none; }
+  .usage .top { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); margin-bottom: 5px; }
+  .usage .top b { color: var(--ink-1); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .filters { display: flex; gap: 6px; align-items: center; margin: 4px 0 10px; }
+  .filters .search { flex: 1; max-width: 280px; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--line-1); border-radius: 8px; color: var(--ink-3); font-size: 12.5px; }
+
+  /* 分享列表：行式，不做每项一张卡 */
+  .list { border-top: 1px solid var(--line-2); }
+  .srow { display: grid; grid-template-columns: minmax(0, 1fr) 108px 120px 72px 96px; gap: 12px; align-items: center; min-height: 54px; padding: 6px 8px; border-bottom: 1px solid var(--line-2); font-size: 12.5px; }
+  .srow:hover { background: var(--hover); }
+  .srow.head { min-height: 30px; font-size: 11.5px; color: var(--ink-3); }
+  .srow.head:hover { background: none; }
+  .srow .ti { min-width: 0; }
+  .srow .ti b { display: block; font-weight: 500; color: var(--ink-1); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .srow .ti span { color: var(--ink-3); font-size: 11.5px; display: flex; gap: 8px; align-items: center; }
+  .srow .ti .miss { color: var(--warn); }
+  .srow .num { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .srow .ops { display: flex; justify-content: flex-end; gap: 2px; }
+  .srow.dim .ti b { color: var(--ink-2); }
+  .empty { padding: 56px 0; text-align: center; color: var(--ink-2); }
+  .empty .i { width: 28px; height: 28px; color: var(--ink-3); margin-bottom: 8px; }
+  .empty h4 { margin: 0 0 4px; font-size: 14px; color: var(--ink-1); }
+  .empty p { margin: 0 auto 14px; max-width: 380px; font-size: 12.5px; }
+  @media (max-width: 760px) { .usage { display: none; } .srow { grid-template-columns: minmax(0, 1fr) 96px 40px; } .srow > :nth-child(3), .srow > :nth-child(4) { display: none; } .side { display: none; } }
+</style>
+</head>
+<body>
+<div class="sheet">
+<header>
+  <h1>公开分享 · 客户端</h1>
+  <p>发布与更新面板、当前资料库的分享管理、空间关联。发布的是当前快照，原文后续修改需手动「更新分享」；每个资料库分享空间共 10 MB（10,000,000 字节），正文、平台托管图片和自定义插件共同占用。</p>
+</header>
+<nav class="toolbar-top">
+  <a class="on" href="client.html">客户端</a><a href="reader.html">公开阅读页</a><a href="admin.html">运营后台</a>
+  <span style="flex:1"></span>
+  <button onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'cream' ? 'cocoa' : 'cream'">切换明暗</button>
+</nav>
+<section class="part">
+  <h2>1 · 入口 <small>文档标题栏 ⋯ 菜单，与「协作」「发布到博客」并列</small></h2>
+  <p class="note">项目文档、文章、卡片三类正文入口共用同一发布路径；视频笔记、整个项目不出现该项。已分享的文档在标题栏显示一枚小标记，点开即回到同一面板（主动作变为「更新分享」）。</p>
+  <div class="grid">
+    <div>
+      <p class="cap"><b>未分享</b> 菜单项「公开分享…」</p>
+      <div class="win doc">
+        <div class="tb"><div class="ttl">项目 · 读书会 / 《置身事内》读书笔记</div><span class="ib"><i data-lucide="users"></i></span><span class="ib" style="background:var(--hover)"><i data-lucide="more-horizontal"></i></span></div>
+        <div class="body"><h4>《置身事内》读书笔记</h4><p>地方政府的土地财政如何与基建投资互相支撑……</p><p class="t3">（正文缩略）</p></div>
+        <div class="menu">
+          <div class="it"><i data-lucide="users" class="i"></i>协作…</div>
+          <div class="it"><i data-lucide="rss" class="i"></i>发布到博客…</div>
+          <div class="it hl"><i data-lucide="globe" class="i"></i>公开分享…</div>
+          <hr />
+          <div class="it"><i data-lucide="download" class="i"></i>导出…</div>
+          <div class="it"><i data-lucide="history" class="i"></i>历史版本</div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="cap"><b>已分享</b> 标题旁的标记；原文有改动时提示「有未更新的修改」</p>
+      <div class="win doc">
+        <div class="tb"><div class="ttl">项目 · 读书会 / 《置身事内》读书笔记 <span class="share-mark"><i data-lucide="globe" class="i s"></i>已公开 · 有未更新的修改</span></div><span class="ib"><i data-lucide="users"></i></span><span class="ib"><i data-lucide="more-horizontal"></i></span></div>
+        <div class="body"><h4>《置身事内》读书笔记</h4><p>地方政府的土地财政如何与基建投资互相支撑……</p><p>新增一段：转移支付与事权划分。</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="part">
+  <h2>2 · 发布面板 <small>应用内浮层，宽 520；发布前先列出本次会公开什么</small></h2>
+  <p class="note">资源检查按真实结果分组：已在空间中（按内容摘要复用，不再上传）、待上传、外链（原样引用，不占空间）、不支持或读不到。「本次新增」只算空间里还没有的字节，用量条区分已用、本次新增、预占与待回收。</p>
+  <div class="grid">
+    <div>
+      <p class="cap"><b>首次发布</b> 检查完成，可以发布</p>
+      <div class="backdrop"><div class="dialog">
+        <div class="hd"><i data-lucide="globe" class="i" style="color:var(--accent)"></i><h3>公开分享</h3><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd">
+          <p class="lead-line">将《置身事内》读书笔记的<b>当前版本</b>发布为公开链接。之后修改原文不会自动同步，需要回到这里更新。</p>
+          <div class="box">
+            <div class="bh">图片 <span class="n">6</span><span class="r t3 sm">本次新增 1.2 MB</span></div>
+            <ul class="rows">
+              <li><i data-lucide="upload" class="i s"></i><span class="nm">土地出让收入走势.png</span><span class="chip plain">待上传</span><span class="sz">820 KB</span></li>
+              <li><i data-lucide="upload" class="i s"></i><span class="nm">城投债规模.png</span><span class="chip plain">待上传</span><span class="sz">410 KB</span></li>
+              <li><i data-lucide="check" class="i s"></i><span class="nm">封面.jpg 等 2 张</span><span class="chip plain mute">已在空间中</span><span class="sz">—</span></li>
+              <li><i data-lucide="link" class="i s"></i><span class="nm">2 张外链图片（img.example.com）</span><span class="chip plain mute">外链</span><span class="sz">—</span></li>
+            </ul>
+          </div>
+          <div class="box">
+            <div class="bh">插件 <span class="n">2</span></div>
+            <ul class="rows">
+              <li><i data-lucide="puzzle" class="i s"></i><span class="nm">思维导图 2.4.1</span><span class="chip plain mute">插件中心</span><span class="sz">不占空间</span></li>
+              <li><i data-lucide="puzzle" class="i s"></i><span class="nm">数学公式 1.8.0</span><span class="chip plain mute">插件中心</span><span class="sz">不占空间</span></li>
+            </ul>
+          </div>
+          <div style="margin-top:14px">
+            <div class="usage-row" style="display:flex;justify-content:space-between;font-size:12px;color:var(--ink-2);margin-bottom:5px"><span>分享空间</span><span class="num">3.4 MB + 本次 1.3 MB / 10 MB</span></div>
+            <div class="meter"><i class="used" style="width:34%"></i><i class="add" style="width:13%"></i></div>
+            <div class="legend"><span style="--c:var(--accent)">已用 3.4 MB</span><span style="--c:var(--accent);opacity:.7">本次新增 1.3 MB（含正文 64 KB）</span></div>
+          </div>
+        </div>
+        <div class="ft"><span class="sp">任何拿到链接的人都能查看</span><button class="btn ghost">取消</button><button class="btn primary">发布</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>需要用户决定</b> 自定义插件、未支持的本地资源</p>
+      <div class="backdrop"><div class="dialog">
+        <div class="hd"><i data-lucide="globe" class="i" style="color:var(--accent)"></i><h3>公开分享</h3><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd">
+          <div class="box">
+            <div class="bh"><i data-lucide="puzzle" class="i s" style="color:var(--warn)"></i>自定义插件「课堂时间轴」0.3.0<span class="r t3 sm">186 KB</span></div>
+            <div style="padding:0 12px 10px;font-size:12.5px;color:var(--ink-2)">
+              <p style="margin:0 0 8px">这个插件不来自插件中心。文中 3 个时间轴块需要它才能显示。上传后，打开分享页的人会下载它的浏览器构建代码；插件的设置、存储和后台脚本不会上传。</p>
+              <div class="opt on"><i class="radio"></i><div><b>上传插件构建（186 KB，计入空间）</b><span>时间轴在分享页中可正常交互</span></div></div>
+              <div class="opt"><i class="radio"></i><div><b>不上传</b><span>3 个时间轴块显示为「此内容无法在分享页显示」</span></div></div>
+            </div>
+          </div>
+          <div class="box">
+            <div class="bh"><i data-lucide="file-warning" class="i s" style="color:var(--warn)"></i>无法随分享发布的本地文件 <span class="n">2</span></div>
+            <ul class="rows">
+              <li class="bad"><i data-lucide="film" class="i s"></i><span class="nm">课堂录像.mp4</span><span class="chip plain">视频暂不托管</span><span class="sz">48 MB</span></li>
+              <li class="bad"><i data-lucide="image-off" class="i s"></i><span class="nm">示意图-旧.png</span><span class="chip plain">文件已不在本机</span><span class="sz">—</span></li>
+            </ul>
+            <p style="margin:0;padding:0 12px 10px;font-size:12px;color:var(--ink-3)">可以把它们上传到自己的图床或网盘，在原文中替换为公开链接后再发布。<a class="link">定位到原文</a></p>
+          </div>
+          <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:10px;color:var(--ink-2)"><input type="checkbox" /> 不包含这 2 个文件继续发布（分享页对应位置显示占位）</label>
+        </div>
+        <div class="ft"><span class="sp">勾选后才能发布</span><button class="btn ghost">返回</button><button class="btn primary" disabled>发布</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>空间不足</b> 服务端拒绝预占后的说明</p>
+      <div class="backdrop"><div class="dialog">
+        <div class="hd"><i data-lucide="globe" class="i" style="color:var(--accent)"></i><h3>公开分享</h3><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd">
+          <div class="notice danger"><i data-lucide="hard-drive" class="i"></i><div><b>分享空间不够这次发布</b><br />本次需要新增 2.6 MB，空间还剩 1.1 MB。</div></div>
+          <div style="margin-top:12px">
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--ink-2);margin-bottom:5px"><span>分享空间</span><span class="num">8.9 / 10 MB</span></div>
+            <div class="meter"><i class="used" style="width:81%"></i><i class="rsv" style="width:3%"></i><i class="gc" style="width:5%"></i></div>
+            <div class="legend"><span style="--c:var(--accent)">已用 8.1 MB</span><span style="--c:var(--warn)">进行中的发布预占 0.3 MB</span><span style="--c:var(--ink-3)">待回收 0.5 MB</span></div>
+            <p class="xs t3" style="margin:6px 0 0">待回收的空间在清理完成后释放，通常几分钟内。</p>
+          </div>
+          <p style="margin:14px 0 6px;font-size:12.5px;color:var(--ink-2)">可以这样腾出空间：</p>
+          <ul class="rows" style="padding:0">
+            <li><i data-lucide="link" class="i s"></i><span class="nm">把文中 3 张大图换成自己图床的链接</span><span class="sz">约 2.2 MB</span></li>
+            <li><i data-lucide="list" class="i s"></i><span class="nm">取消不再需要的分享</span><a class="link sm">管理分享</a></li>
+          </ul>
+        </div>
+        <div class="ft"><span class="sp"></span><button class="btn ghost">关闭</button><button class="btn">重新检查</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>发布中</b> 四个阶段；只有上传阶段有真实字节进度</p>
+      <div class="backdrop"><div class="dialog">
+        <div class="hd"><i data-lucide="globe" class="i" style="color:var(--accent)"></i><h3>正在发布</h3></div>
+        <div class="bd">
+          <ul class="steps">
+            <li class="done"><span class="dot"><i data-lucide="check" class="i s"></i></span>准备快照与资源清单</li>
+            <li class="now"><span class="dot"></span>上传图片和插件<span class="r">2 / 3 个 · 0.9 / 1.4 MB</span></li>
+            <li><span class="dot"></span>服务端校验</li>
+            <li><span class="dot"></span>提交并切换链接</li>
+          </ul>
+          <div class="bar"><i style="width:64%"></i></div>
+          <p class="xs t3" style="margin:12px 0 0">停止后不会影响已发布的版本。</p>
+        </div>
+        <div class="ft"><span class="sp"></span><button class="btn">停止</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>成功</b> 收到服务端确认回执后才显示</p>
+      <div class="backdrop"><div class="dialog">
+        <div class="hd"><i data-lucide="circle-check" class="i" style="color:var(--ok)"></i><h3>已公开分享</h3><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd">
+          <div class="url"><span>share.taunote.app/k7Qm2vXa</span><button class="btn sm"><i data-lucide="copy" class="i s"></i>复制链接</button></div>
+          <dl class="kv" style="margin-top:12px"><dt>发布内容</dt><dd>12 月 1 日 14:32 的版本</dd><dt>空间</dt><dd class="num">4.7 / 10 MB</dd></dl>
+          <p class="xs t3" style="margin:10px 0 0">之后修改原文，标题栏会提示「有未更新的修改」。</p>
+        </div>
+        <div class="ft"><a class="link sm" style="margin-right:auto">管理所有分享</a><button class="btn"><i data-lucide="external-link" class="i s"></i>在浏览器打开</button><button class="btn primary">完成</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>失败</b> 原链接仍是上一版</p>
+      <div class="backdrop"><div class="dialog">
+        <div class="hd"><i data-lucide="circle-alert" class="i" style="color:var(--danger)"></i><h3>没有发布成功</h3><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd">
+          <div class="notice"><i data-lucide="image" class="i"></i><div>「城投债规模.png」上传后校验不通过（文件在上传期间被修改）。已公开的链接仍是 11 月 28 日的版本，没有变化。</div></div>
+        </div>
+        <div class="ft"><span class="sp"></span><button class="btn ghost">关闭</button><button class="btn primary">重试</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>结果未确认</b> 提交时断网，不能当失败也不能当成功</p>
+      <div class="backdrop"><div class="dialog">
+        <div class="hd"><i data-lucide="cloud-off" class="i" style="color:var(--warn)"></i><h3>还不确定是否发布成功</h3><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd">
+          <p class="lead-line" style="margin:0">提交请求已发出，但网络在等待回应时中断。恢复联网后会用同一次操作查询结果，不会重复发布或重复占用空间。</p>
+        </div>
+        <div class="ft"><span class="sp">联网后自动查询</span><button class="btn ghost">关闭</button><button class="btn primary">立即查询结果</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>已有分享</b> 主动作是更新同一链接</p>
+      <div class="backdrop"><div class="dialog">
+        <div class="hd"><i data-lucide="globe" class="i" style="color:var(--accent)"></i><h3>公开分享</h3><span class="chip ok">公开中</span><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd">
+          <div class="url"><span>share.taunote.app/k7Qm2vXa</span><span class="ib"><i data-lucide="copy"></i></span><span class="ib"><i data-lucide="external-link"></i></span></div>
+          <dl class="kv" style="margin-top:12px"><dt>已发布</dt><dd>11 月 28 日 09:10 的版本 · 由「MacBook Air」发布</dd><dt>本次变化</dt><dd>正文有修改；新增 1 张图片（410 KB），移除 1 张</dd></dl>
+          <div style="margin-top:12px"><div style="display:flex;justify-content:space-between;font-size:12px;color:var(--ink-2);margin-bottom:5px"><span>分享空间</span><span class="num">4.7 MB + 本次 0.4 MB / 10 MB</span></div><div class="meter"><i class="used" style="width:47%"></i><i class="add" style="width:4%"></i></div><p class="xs t3" style="margin:6px 0 0">被移除的图片在更新成功后回收；其他分享仍在用的不会删除。</p></div>
+        </div>
+        <div class="ft"><button class="btn ghost" style="color:var(--danger)">取消分享</button><span class="sp"></span><button class="btn ghost">关闭</button><button class="btn primary">更新分享</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>平台已停止公开</b> 作者仍能查看、取消，更新不会解除</p>
+      <div class="backdrop"><div class="dialog">
+        <div class="hd"><i data-lucide="globe" class="i" style="color:var(--accent)"></i><h3>公开分享</h3><span class="chip danger">已被平台停用</span><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd">
+          <div class="notice danger"><i data-lucide="shield-alert" class="i"></i><div><b>这条分享已被平台停止公开</b><br />原因：涉嫌侵犯他人版权（12 月 1 日）。访问者看到「此内容已停止公开」。修改并更新不会自动恢复。</div></div>
+          <p class="xs t3" style="margin:10px 0 0">如有异议，请通过反馈说明并附上分享链接。</p>
+        </div>
+        <div class="ft"><button class="btn ghost" style="color:var(--danger)">取消分享</button><span class="sp"></span><button class="btn">反馈异议</button><button class="btn primary" disabled>更新分享</button></div>
+      </div></div>
+    </div>
+  </div>
+</section>
+<section class="part">
+  <h2>3 · 分享管理 <small>设置 › 公开分享；列表来自服务端，本机只是缓存</small></h2>
+  <p class="note">一行一条分享，状态、最近发布、占用并列。占用列是「这篇独占的部分」，与其他分享共用的图片只在顶部总量里算一次。原文被覆盖或删除后，记录照常保留并标出「本机找不到原文」，仍可打开、复制、取消，但不能更新。</p>
+  <div class="grid wide">
+    <div>
+      <p class="cap"><b>正常列表</b> 含共用资源、原文缺失、平台停用、清理中四种行</p>
+      <div class="win page">
+        <nav class="side">
+          <div class="grp">设置</div>
+          <div class="it"><i data-lucide="settings" class="i"></i>通用</div>
+          <div class="it"><i data-lucide="database" class="i"></i>资料库</div>
+          <div class="it"><i data-lucide="refresh-cw" class="i"></i>同步</div>
+          <div class="it"><i data-lucide="rss" class="i"></i>博客</div>
+          <div class="it on"><i data-lucide="globe" class="i"></i>公开分享</div>
+          <div class="it"><i data-lucide="puzzle" class="i"></i>插件</div>
+        </nav>
+        <main class="main">
+          <div class="ph">
+            <div><h3>公开分享</h3><div class="sub">资料库「读书与研究」· 本机与另外 1 台设备可管理 · <a class="link">设备</a></div></div>
+            <div class="usage">
+              <div class="top"><span>分享空间</span><span><b>4.7 MB</b> / 10 MB</span></div>
+              <div class="meter"><i class="used" style="width:44%"></i><i class="gc" style="width:3%"></i></div>
+              <div class="legend"><span style="--c:var(--accent)">已用 4.4 MB</span><span style="--c:var(--ink-3)">待回收 0.3 MB</span><a class="link" style="margin-left:auto">明细</a></div>
+            </div>
+          </div>
+          <div class="filters">
+            <div class="search"><i data-lucide="search" class="i s"></i>搜索标题</div>
+            <button class="btn sm">全部状态<i data-lucide="chevron-down" class="i s"></i></button>
+            <span style="flex:1"></span>
+            <span class="xs t3">刚刚刷新</span><span class="ib"><i data-lucide="refresh-cw"></i></span>
+          </div>
+          <div class="list">
+            <div class="srow head"><span>标题</span><span>状态</span><span>最近发布</span><span>独占</span><span></span></div>
+            <div class="srow"><div class="ti"><b>《置身事内》读书笔记</b><span>项目文档 · <span class="miss">有未更新的修改</span></span></div><span><span class="chip ok">公开中</span></span><span class="num">11月28日 · MacBook Air</span><span class="num">1.6 MB</span><span class="ops"><span class="ib" title="复制链接"><i data-lucide="copy"></i></span><span class="ib" title="更新"><i data-lucide="cloud-upload"></i></span><span class="ib"><i data-lucide="more-horizontal"></i></span></span></div>
+            <div class="srow"><div class="ti"><b>货币政策传导的三条路径</b><span>文章 · 2 张图片与其他分享共用</span></div><span><span class="chip ok">公开中</span></span><span class="num">11月20日 · 本机</span><span class="num">0.9 MB</span><span class="ops"><span class="ib"><i data-lucide="copy"></i></span><span class="ib"><i data-lucide="cloud-upload"></i></span><span class="ib"><i data-lucide="more-horizontal"></i></span></span></div>
+            <div class="srow"><div class="ti"><b>费曼学习法实践记录</b><span>卡片 · <span class="miss"><i data-lucide="file-question" class="i s"></i>本机找不到原文</span></span></div><span><span class="chip ok">公开中</span></span><span class="num">10月30日 · iPad</span><span class="num">0.4 MB</span><span class="ops"><span class="ib"><i data-lucide="copy"></i></span><span class="ib" style="opacity:.35" title="原文不在本机，无法更新"><i data-lucide="cloud-upload"></i></span><span class="ib"><i data-lucide="more-horizontal"></i></span></span></div>
+            <div class="srow dim"><div class="ti"><b>某电影台词整理</b><span>项目文档</span></div><span><span class="chip danger">平台停用</span></span><span class="num">10月12日 · 本机</span><span class="num">1.1 MB</span><span class="ops"><span class="ib"><i data-lucide="info"></i></span><span class="ib"><i data-lucide="more-horizontal"></i></span></span></div>
+            <div class="srow dim"><div class="ti"><b>周会纪要模板</b><span>文章 · 链接已失效</span></div><span><span class="chip mute">正在回收空间</span></span><span class="num">刚刚取消</span><span class="num t3">0.3 MB</span><span class="ops"></span></div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+  <div class="grid" style="margin-top:22px">
+    <div>
+      <p class="cap"><b>行菜单</b></p>
+      <div class="backdrop" style="background:none;padding:0;place-items:start">
+        <div class="menu">
+          <div class="it"><i data-lucide="external-link" class="i"></i>在浏览器打开</div>
+          <div class="it"><i data-lucide="copy" class="i"></i>复制链接</div>
+          <div class="it"><i data-lucide="cloud-upload" class="i"></i>更新分享</div>
+          <div class="it"><i data-lucide="file-text" class="i"></i>打开原文</div>
+          <div class="it"><i data-lucide="hard-drive" class="i"></i>查看资源与占用</div>
+          <hr />
+          <div class="it danger"><i data-lucide="link-2-off" class="i"></i>取消分享…</div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="cap"><b>取消分享确认</b> 不承诺空间立刻释放</p>
+      <div class="backdrop"><div class="dialog" style="max-width:420px">
+        <div class="hd"><h3>取消分享「货币政策传导的三条路径」？</h3></div>
+        <div class="bd" style="font-size:12.5px;color:var(--ink-2)">
+          <ul style="margin:0;padding-left:18px;line-height:1.9">
+            <li>链接 share.taunote.app/pR3n8cWd 立即失效，已打开的页面无法收回。</li>
+            <li>只被这篇使用的图片（0.9 MB）会在几分钟内回收。</li>
+            <li>另有 2 张图片仍被其他分享使用，会保留。</li>
+            <li>原文不受影响；以后重新分享会生成新链接。</li>
+          </ul>
+        </div>
+        <div class="ft"><span class="sp"></span><button class="btn ghost">保留</button><button class="btn danger">取消分享</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>占用明细</b> 去重口径，可核对</p>
+      <div class="backdrop"><div class="dialog" style="max-width:440px">
+        <div class="hd"><h3>分享空间明细</h3><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd">
+          <div class="box"><ul class="rows" style="padding:4px">
+            <li><span class="nm">正文快照（5 篇）</span><span class="sz">0.3 MB</span></li>
+            <li><span class="nm">图片（去重后 23 张）</span><span class="sz">3.9 MB</span></li>
+            <li><span class="nm">自定义插件（1 个）</span><span class="sz">0.2 MB</span></li>
+            <li><span class="nm t3">进行中的发布预占</span><span class="sz">0</span></li>
+            <li><span class="nm t3">待回收（清理中）</span><span class="sz">0.3 MB</span></li>
+            <li style="font-weight:600"><span class="nm">合计</span><span class="sz" style="color:var(--ink-1)">4.7 / 10 MB</span></li>
+          </ul></div>
+          <p class="xs t3" style="margin:10px 0 0">外链图片和插件中心的插件不占空间。同一张图片被多篇分享引用只算一次。</p>
+        </div>
+      </div></div>
+    </div>
+  </div>
+</section>
+<section class="part">
+  <h2>4 · 管理页的其他状态 <small>每种状态独立说明，查询失败不显示成空列表</small></h2>
+  <div class="grid">
+    <div><p class="cap"><b>空态</b></p><div class="win"><div class="empty"><i data-lucide="globe"></i><h4>还没有公开分享</h4><p>在文档标题栏的 ⋯ 菜单选择「公开分享」，把一篇笔记发布成任何人可打开的链接。</p></div></div></div>
+    <div><p class="cap"><b>查询失败</b></p><div class="win"><div class="empty"><i data-lucide="cloud-off"></i><h4>无法读取分享列表</h4><p>连接分享服务失败。你的分享没有受到影响。</p><button class="btn">重试</button></div></div></div>
+    <div><p class="cap"><b>离线 · 显示缓存</b> 列表顶部提示，更新和取消不可用</p><div class="win" style="padding:12px"><div class="notice info"><i data-lucide="wifi-off" class="i"></i><div>当前离线，显示的是 12 月 1 日 10:02 的记录。联网后才能更新或取消分享。</div></div></div></div>
+    <div><p class="cap"><b>空间超额</b> 合并空间后可能出现；管理不锁</p><div class="win" style="padding:12px"><div class="notice danger"><i data-lucide="hard-drive" class="i"></i><div><b>分享空间已用 12.3 / 10 MB</b><br />合并两个资料库的分享后超出额度。已有分享照常公开，也能取消和清理；新发布与增加内容的更新暂停，直到用量低于 10 MB。</div></div></div></div>
+    <div><p class="cap"><b>需要关联</b> 资料库已有分享空间，本机尚无授权</p><div class="win" style="padding:12px"><div class="notice warn"><i data-lucide="key-round" class="i"></i><div><b>这台设备还不能管理本资料库的分享</b><br />资料库「读书与研究」已在其他设备上发布过分享。在已关联的设备上确认后，这台设备就能看到并管理全部分享。</div><div class="act"><button class="btn sm primary">关联这台设备</button></div></div></div></div>
+    <div><p class="cap"><b>覆盖数据库后</b> 旧资料库的分享仍可找到</p><div class="win" style="padding:12px"><div class="notice info"><i data-lucide="history" class="i"></i><div><b>还有 3 条分享属于覆盖前的资料库</b><br />下载远端数据库后，本机仍保留对原分享空间的管理权。可以继续管理，或与当前资料库的空间合并（合并后共用 10 MB）。</div><div class="act"><button class="btn sm">查看</button><button class="btn sm">合并…</button></div></div></div></div>
+    <div><p class="cap"><b>设备授权被撤销</b></p><div class="win" style="padding:12px"><div class="notice danger"><i data-lucide="shield-off" class="i"></i><div><b>这台设备的分享管理权已被移除</b><br />在另一台设备的「设备」列表中移除了本机。重新关联后才能管理。</div><div class="act"><button class="btn sm">重新关联</button></div></div></div></div>
+  </div>
+</section>
+<section class="part">
+  <h2>5 · 设备关联与空间合并 <small>授权靠已关联设备确认，资料库同名或同 UUID 都不够</small></h2>
+  <p class="note">新设备发起请求并显示配对码，已关联设备在管理页收到确认浮层，核对配对码后同意。不需要账号；授权材料只在两台设备与服务端之间交换，不进入公开内容。</p>
+  <div class="grid">
+    <div>
+      <p class="cap"><b>新设备</b> 等待确认</p>
+      <div class="backdrop"><div class="dialog" style="max-width:420px">
+        <div class="hd"><h3>关联这台设备</h3><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd" style="text-align:center">
+          <p class="lead-line" style="text-align:left">在已经能管理分享的设备上打开 设置 › 公开分享，会看到一条关联请求。确认两边的配对码一致后同意。</p>
+          <div class="mono" style="font-size:28px;letter-spacing:.3em;margin:10px 0 4px">482 913</div>
+          <p class="xs t3" style="margin:0">10 分钟内有效 · 正在等待确认…</p>
+        </div>
+        <div class="ft"><span class="sp"></span><button class="btn ghost">取消</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>已关联设备</b> 收到请求</p>
+      <div class="backdrop"><div class="dialog" style="max-width:420px">
+        <div class="hd"><i data-lucide="key-round" class="i" style="color:var(--accent)"></i><h3>允许「iPad」管理分享？</h3></div>
+        <div class="bd">
+          <dl class="kv"><dt>配对码</dt><dd class="mono" style="font-size:16px;letter-spacing:.2em">482 913</dd><dt>请求时间</dt><dd>刚刚</dd></dl>
+          <p class="xs t3" style="margin:10px 0 0">同意后，「iPad」可以查看、更新和取消本资料库的全部分享。配对码不一致时请拒绝。</p>
+        </div>
+        <div class="ft"><span class="sp"></span><button class="btn ghost">拒绝</button><button class="btn primary">同意</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>设备列表</b> 管理页顶部「设备」</p>
+      <div class="backdrop"><div class="dialog" style="max-width:440px">
+        <div class="hd"><h3>可管理分享的设备</h3><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd"><div class="box"><ul class="rows" style="padding:4px">
+          <li><i data-lucide="laptop" class="i s"></i><span class="nm">MacBook Air（本机）</span><span class="sz">首次关联 11月2日</span></li>
+          <li><i data-lucide="tablet" class="i s"></i><span class="nm">iPad</span><span class="sz">最近使用 10月30日</span><button class="btn sm ghost" style="color:var(--danger)">移除</button></li>
+        </ul></div></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>合并空间</b> 两边都已授权才可用</p>
+      <div class="backdrop"><div class="dialog" style="max-width:460px">
+        <div class="hd"><h3>合并分享空间</h3><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd" style="font-size:12.5px;color:var(--ink-2)">
+          <div class="box"><ul class="rows" style="padding:4px">
+            <li><span class="nm">当前资料库「读书与研究」</span><span class="sz">5 条 · 4.7 MB</span></li>
+            <li><span class="nm">覆盖前的资料库「读书与研究」</span><span class="sz">3 条 · 2.1 MB</span></li>
+            <li style="font-weight:600"><span class="nm">合并后</span><span class="sz" style="color:var(--ink-1)">8 条 · 6.5 MB / 10 MB</span></li><li><span class="nm t3 xs">两边共用的 4 张图片只算一次</span></li>
+          </ul></div>
+          <p style="margin:10px 0 0">所有链接保持不变；已取消和被平台停用的分享维持原状态。合并后两边共用一份 10 MB 额度，无法撤销。</p>
+        </div>
+        <div class="ft"><span class="sp"></span><button class="btn ghost">取消</button><button class="btn primary">合并</button></div>
+      </div></div>
+    </div>
+  </div>
+</section>
+</div>
+<script>lucide.createIcons();</script>
+</body>
+</html>

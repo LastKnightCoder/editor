@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>公开分享 · 运营后台设计稿</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="sharing.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  .app { display: grid; grid-template-columns: 196px minmax(0, 1fr) 380px; min-height: 720px; }
+  .app.two { grid-template-columns: 196px minmax(0, 1fr); }
+  .nav { padding: 12px 8px; box-shadow: inset -1px 0 0 var(--line-2); font-size: 13px; }
+  .nav .brand { display: flex; align-items: center; gap: 8px; padding: 4px 10px 14px; font-weight: 600; }
+  .nav .brand small { font-weight: 400; color: var(--ink-3); font-size: 11.5px; }
+  .nav .it { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 7px; color: var(--ink-2); }
+  .nav .it.on { background: var(--selected); color: var(--ink-1); }
+  .nav .it .n { margin-left: auto; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .nav .it.on .n { color: var(--accent-text); }
+  .nav .who { margin-top: 24px; padding: 10px; font-size: 11.5px; color: var(--ink-3); box-shadow: inset 0 1px 0 var(--line-2); }
+  .ctr { padding: 16px 20px; min-width: 0; }
+  .ctr h3 { margin: 0 0 10px; font-size: 16px; }
+  .find { display: flex; gap: 8px; margin-bottom: 10px; }
+  .find .search { flex: 1; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border: 1px solid var(--accent); box-shadow: var(--focus); border-radius: 9px; font: 12.5px var(--mono); color: var(--ink-1); }
+  .find .search .hint { margin-left: auto; font: 11.5px var(--font); color: var(--ink-3); }
+  .flt { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .flt .btn.on { border-color: var(--accent); color: var(--accent-text); }
+  .tbl { border-top: 1px solid var(--line-2); font-size: 12.5px; }
+  .tr { display: grid; grid-template-columns: 92px minmax(0, 1fr) 110px 92px 88px; gap: 10px; align-items: center; min-height: 46px; padding: 4px 8px; border-bottom: 1px solid var(--line-2); }
+  .tr.head { min-height: 30px; font-size: 11.5px; color: var(--ink-3); }
+  .tr:not(.head):hover { background: var(--hover); }
+  .tr.on { background: var(--selected); }
+  .tr .id { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+  .tr .ti { min-width: 0; } .tr .ti b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tr .ti span { font-size: 11.5px; color: var(--ink-3); }
+  .tr .num { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+  .pager { display: flex; justify-content: space-between; align-items: center; padding: 10px 8px; font-size: 12px; color: var(--ink-3); }
+  .det { box-shadow: inset 1px 0 0 var(--line-2); padding: 16px 18px; min-width: 0; }
+  .det h4 { margin: 0 0 2px; font-size: 15px; }
+  .det .sid { font: 12px var(--mono); color: var(--ink-3); }
+  .det .sec { margin-top: 16px; }
+  .det .sec > .st { font-size: 11.5px; color: var(--ink-3); margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+  .det .sec > .st a { margin-left: auto; }
+  .gates { display: grid; gap: 4px; }
+  .gates div { display: flex; align-items: center; gap: 8px; font-size: 12.5px; height: 28px; padding: 0 10px; border: 1px solid var(--line-1); border-radius: 8px; }
+  .gates div span:first-child { width: 64px; color: var(--ink-3); }
+  .gates div .r { margin-left: auto; }
+  .verdict { font-size: 12.5px; margin-top: 6px; display: flex; align-items: center; gap: 6px; }
+  .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+  .pv { border: 1px solid var(--line-1); border-radius: 10px; padding: 12px 14px; font-size: 12.5px; color: var(--ink-2); max-height: 210px; overflow: hidden; position: relative; }
+  .pv h5 { margin: 0 0 6px; font-size: 14px; color: var(--ink-1); }
+  .pv p { margin: 0 0 6px; }
+  .pv .blk { display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--ink-3); border: 1px dashed var(--line-1); border-radius: 7px; padding: 5px 8px; margin: 6px 0; }
+  .pv .imgph { height: 54px; border-radius: 7px; border: 1px solid var(--line-1); display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 11.5px; color: var(--ink-3); margin: 6px 0; }
+  .pv::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: linear-gradient(transparent, var(--surface)); }
+  .log { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+  .log li { display: grid; grid-template-columns: 76px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line-2); }
+  .log li time { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .log li b { font-weight: 500; }
+  .log li span { color: var(--ink-3); display: block; }
+  .tag { font-size: 11px; color: var(--ink-3); border: 1px solid var(--line-1); border-radius: 5px; padding: 0 5px; }
+  .rp { display: grid; grid-template-columns: 92px minmax(0, 1fr) 120px 70px 120px; gap: 10px; align-items: center; min-height: 52px; padding: 4px 8px; border-bottom: 1px solid var(--line-2); font-size: 12.5px; }
+  .rp.head { min-height: 30px; font-size: 11.5px; color: var(--ink-3); }
+  @media (max-width: 1100px) { .app { grid-template-columns: minmax(0, 1fr); } .nav { display: none; } .det { box-shadow: inset 0 1px 0 var(--line-2); } }
+</style>
+</head>
+<body>
+<div class="sheet">
+<header>
+  <h1>公开分享 · 运营后台</h1>
+  <p>统一管理后台 admin.taunote.app 的「分享」板块，GitHub 登录且只放行白名单账号，后端逐请求校验。后台不执行任何上传插件；需要看完整交互时跳到公开阅读页的来源打开，不嵌在后台页面里。</p>
+</header>
+<nav class="toolbar-top">
+  <a href="client.html">客户端</a><a href="reader.html">公开阅读页</a><a class="on" href="admin.html">运营后台</a>
+  <span style="flex:1"></span>
+  <button onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'cream' ? 'cocoa' : 'cream'">切换明暗</button>
+</nav>
+
+<section class="part">
+  <h2>1 · 分享检索与处置 <small>粘贴举报链接 → 定位 → 右侧看三种状态与受控预览 → 处置</small></h2>
+  <p class="note">搜索框接受完整链接、分享 ID、标题关键词或空间 ID。右侧把「作者状态」「平台许可」「空间状态」分三行列出，最后一行是由三者推出的「当前是否公开」，避免把停用和作者取消混为一谈。</p>
+  <div class="win app">
+    <aside class="nav">
+      <div class="brand"><i data-lucide="globe" class="i" style="color:var(--accent)"></i>分享运营 <small>Tau</small></div>
+      <div class="it on"><i data-lucide="search" class="i"></i>分享</div>
+      <div class="it"><i data-lucide="flag" class="i"></i>举报<span class="n">7</span></div>
+      <div class="it"><i data-lucide="boxes" class="i"></i>分享空间</div>
+      <div class="it"><i data-lucide="scroll-text" class="i"></i>处置记录</div>
+      <div class="it"><i data-lucide="gauge" class="i"></i>限流与容量</div>
+      <div class="who">@lastknightcoder<br />GitHub 登录</div>
+    </aside>
+    <main class="ctr">
+      <h3>分享</h3>
+      <div class="find"><div class="search"><i data-lucide="search" class="i s"></i>https://share.taunote.app/v9Lx4tQe<span class="hint">已识别为分享 ID v9Lx4tQe</span></div></div>
+      <div class="flt">
+        <button class="btn sm">状态：全部<i data-lucide="chevron-down" class="i s"></i></button>
+        <button class="btn sm on">有举报<i data-lucide="x" class="i s"></i></button>
+        <button class="btn sm">更新时间：近 7 天<i data-lucide="chevron-down" class="i s"></i></button>
+        <button class="btn sm">空间<i data-lucide="chevron-down" class="i s"></i></button>
+      </div>
+      <div class="tbl">
+        <div class="tr head"><span>分享 ID</span><span>标题 · 空间</span><span>当前</span><span>更新</span><span>举报</span></div>
+        <div class="tr on"><span class="id">v9Lx4tQe</span><div class="ti"><b>某电影全部台词整理（附剧照）</b><span>空间 sp_8f2c… · 3 条分享</span></div><span><span class="chip ok">公开中</span></span><span class="num">12-01 09:14</span><span class="num">3 · 版权</span></div>
+        <div class="tr"><span class="id">a2Kd7wPn</span><div class="ti"><b>免费领取会员！点击链接</b><span>空间 sp_c41a… · 41 条分享</span></div><span><span class="chip danger">平台停用</span></span><span class="num">11-30 22:41</span><span class="num">5 · 诈骗</span></div>
+        <div class="tr"><span class="id">Hq3mZ8rc</span><div class="ti"><b>考研政治押题（完整版）</b><span>空间 sp_1d09… · 2 条分享</span></div><span><span class="chip mute">作者已取消</span></span><span class="num">11-29 18:03</span><span class="num">1 · 版权</span></div>
+        <div class="tr"><span class="id">Tn6pW2ka</span><div class="ti"><b>周末徒步路线与装备</b><span>空间 sp_77be… · 6 条分享</span></div><span><span class="chip ok">公开中</span></span><span class="num">11-28 11:20</span><span class="num">1 · 其他</span></div>
+      </div>
+      <div class="pager"><span>4 条</span><span>按更新时间倒序</span></div>
+    </main>
+    <aside class="det">
+      <h4>某电影全部台词整理（附剧照）</h4>
+      <div class="sid">v9Lx4tQe · 项目文档 · 修订 #4</div>
+      <div class="sec">
+        <div class="st">状态</div>
+        <div class="gates">
+          <div><span>作者</span>分享中<span class="r chip plain mute">12-01 09:14 更新</span></div>
+          <div><span>平台许可</span>允许</div>
+          <div><span>空间</span>正常</div>
+        </div>
+        <div class="verdict"><i data-lucide="eye" class="i s" style="color:var(--ok)"></i>当前公开可访问</div>
+        <div class="acts"><button class="btn sm danger"><i data-lucide="ban" class="i s"></i>停止公开…</button><button class="btn sm"><i data-lucide="external-link" class="i s"></i>在公开页打开</button><button class="btn sm ghost">查看空间</button></div>
+      </div>
+      <div class="sec">
+        <div class="st">受控预览 · 不运行插件<a class="link xs">全部正文</a></div>
+        <div class="pv">
+          <h5>某电影全部台词整理（附剧照）</h5>
+          <p>第一幕。雨夜，车站。「你终于来了。」「我说过我会来的。」……</p>
+          <div class="imgph"><i data-lucide="image" class="i s"></i>剧照-01.jpg · 1.2 MB · 平台托管</div>
+          <div class="blk"><i data-lucide="puzzle" class="i s"></i>插件块：时间轴（自定义上传 0.3.0）· 未运行</div>
+          <p>第二幕。……</p>
+        </div>
+      </div>
+      <div class="sec">
+        <div class="st">来源</div>
+        <dl class="kv"><dt>空间</dt><dd class="mono xs">sp_8f2c41e0 · 7.8 / 10 MB</dd><dt>创建</dt><dd>11-26 · 设备 dv_3a1f…</dd><dt>最近更新</dt><dd>12-01 · 设备 dv_3a1f…</dd><dt>资源</dt><dd>正文 48 KB · 图片 9 张 5.6 MB · 自定义插件 1 个</dd></dl>
+      </div>
+      <div class="sec">
+        <div class="st">举报 3 · 处置记录</div>
+        <ul class="log">
+          <li><time>12-01 10:02</time><div><b>举报 · 侵犯版权</b><span>「整部剧本照搬，剧照来自官方」</span></div></li>
+          <li><time>12-01 09:40</time><div><b>举报 · 侵犯版权</b><span>无说明</span></div></li>
+          <li><time>11-30 21:15</time><div><b>举报 · 其他</b><span>「有大量剧照」</span></div></li>
+        </ul>
+      </div>
+    </aside>
+  </div>
+</section>
+<section class="part">
+  <h2>2 · 处置动作 <small>写明影响范围，原因必填并进入处置记录</small></h2>
+  <div class="grid">
+    <div>
+      <p class="cap"><b>停止公开</b></p>
+      <div class="backdrop"><div class="dialog" style="max-width:460px">
+        <div class="hd"><h3>停止公开 v9Lx4tQe？</h3></div>
+        <div class="bd">
+          <p class="lead-line">正文和它引用的图片、插件请求随即被拒绝，最长 60 秒内各地缓存全部生效。作者会在客户端看到「已被平台停用」和下方原因；作者更新不会解除。</p>
+          <label class="lbl">原因（作者可见）</label>
+          <button class="btn" style="width:100%;justify-content:space-between">涉嫌侵犯他人版权<i data-lucide="chevron-down" class="i s"></i></button>
+          <label class="lbl">内部备注（仅后台可见）</label><textarea class="field">3 条版权举报，正文为剧本全文照搬。</textarea>
+          <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:10px;color:var(--ink-2)"><input type="checkbox" checked /> 保留复核材料 90 天，到期后与正常回收一并删除</label>
+        </div>
+        <div class="ft"><span class="sp"></span><button class="btn ghost">取消</button><button class="btn danger">停止公开</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>恢复许可</b> 不复活作者已取消的分享</p>
+      <div class="backdrop"><div class="dialog" style="max-width:460px">
+        <div class="hd"><h3>恢复 Hq3mZ8rc 的平台许可？</h3></div>
+        <div class="bd">
+          <div class="gates"><div><span>作者</span>已取消<span class="r chip plain mute">11-29</span></div><div><span>平台许可</span>停用 → <b>允许</b></div><div><span>空间</span>正常</div></div>
+          <div class="notice info" style="margin-top:10px"><i data-lucide="info" class="i"></i><div>作者已经取消这条分享，恢复许可后链接<b>仍然无法访问</b>，只撤销平台的停用记录。</div></div>
+          <label class="lbl">原因</label><input class="field" value="复核后确认举报不成立" />
+        </div>
+        <div class="ft"><span class="sp"></span><button class="btn ghost">取消</button><button class="btn primary">恢复许可</button></div>
+      </div></div>
+    </div>
+    <div>
+      <p class="cap"><b>封禁空间</b> 阻止同一授权来源继续发布</p>
+      <div class="backdrop"><div class="dialog" style="max-width:460px">
+        <div class="hd"><h3>封禁空间 sp_c41a…？</h3></div>
+        <div class="bd">
+          <p class="lead-line">该空间有 41 条分享、3 台已授权设备。封禁后这些设备都无法再发布或更新。</p>
+          <div class="opt on"><i class="radio"></i><div><b>拒绝新发布，并停止公开全部现有分享</b><span>41 条一并停用，各自记录原因</span></div></div>
+          <div class="opt"><i class="radio"></i><div><b>只拒绝新发布</b><span>现有分享保持当前状态，可逐条处理</span></div></div>
+          <label class="lbl">原因</label><input class="field" value="批量发布诈骗链接" />
+          <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:10px;color:var(--ink-2)"><input type="checkbox" checked /> 同时限制这些设备新建分享空间</label>
+        </div>
+        <div class="ft"><span class="sp"></span><button class="btn ghost">取消</button><button class="btn danger">封禁</button></div>
+      </div></div>
+    </div>
+  </div>
+</section>
+<section class="part">
+  <h2>3 · 举报队列 <small>同一分享的举报合并成一行，处理后整行离开队列</small></h2>
+  <div class="win app two">
+    <aside class="nav">
+      <div class="brand"><i data-lucide="globe" class="i" style="color:var(--accent)"></i>分享运营 <small>Tau</small></div>
+      <div class="it"><i data-lucide="search" class="i"></i>分享</div>
+      <div class="it on"><i data-lucide="flag" class="i"></i>举报<span class="n">7</span></div>
+      <div class="it"><i data-lucide="boxes" class="i"></i>分享空间</div>
+      <div class="it"><i data-lucide="scroll-text" class="i"></i>处置记录</div>
+      <div class="it"><i data-lucide="gauge" class="i"></i>限流与容量</div>
+    </aside>
+    <main class="ctr">
+      <h3>待处理举报</h3>
+      <div class="flt"><button class="btn sm on">待处理 7</button><button class="btn sm">已处理</button><button class="btn sm">已驳回</button><span style="flex:1"></span><button class="btn sm">类型：全部<i data-lucide="chevron-down" class="i s"></i></button></div>
+      <div class="tbl">
+        <div class="rp head"><span>分享 ID</span><span>标题 · 最新说明</span><span>类型</span><span>次数</span><span></span></div>
+        <div class="rp"><span class="id mono xs">v9Lx4tQe</span><div class="ti" style="min-width:0"><b style="font-weight:500">某电影全部台词整理（附剧照）</b><div class="xs t3">「整部剧本照搬，剧照来自官方」</div></div><span>侵犯版权</span><span class="num">3</span><span style="display:flex;gap:4px;justify-content:flex-end"><button class="btn sm">查看</button><button class="btn sm ghost">驳回</button></span></div>
+        <div class="rp"><span class="id mono xs">Tn6pW2ka</span><div class="ti" style="min-width:0"><b style="font-weight:500">周末徒步路线与装备</b><div class="xs t3">「图片是我拍的」</div></div><span>其他</span><span class="num">1</span><span style="display:flex;gap:4px;justify-content:flex-end"><button class="btn sm">查看</button><button class="btn sm ghost">驳回</button></span></div>
+        <div class="rp"><span class="id mono xs">Mf8cR1yv</span><div class="ti" style="min-width:0"><b style="font-weight:500 ;color:var(--ink-3)">（已被作者取消）</b><div class="xs t3">无说明</div></div><span>违法或有害</span><span class="num">2</span><span style="display:flex;gap:4px;justify-content:flex-end"><button class="btn sm">查看</button><button class="btn sm ghost">关闭</button></span></div>
+      </div>
+    </main>
+  </div>
+</section>
+
+<section class="part">
+  <h2>4 · 分享空间、处置记录与容量 <small>后台以列表为主，不做大数字仪表盘</small></h2>
+  <div class="grid">
+    <div>
+      <p class="cap"><b>空间详情</b></p>
+      <div class="win" style="padding:16px 18px">
+        <h4 style="margin:0 0 2px;font-size:15px">sp_c41a90d2</h4><div class="xs t3" style="margin-bottom:10px">创建于 11-29 · <span class="chip danger" style="vertical-align:middle">已封禁</span></div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--ink-2);margin-bottom:5px"><span>用量</span><span class="num">9.6 / 10 MB · 待回收 0</span></div>
+        <div class="meter"><i class="used" style="width:96%"></i></div>
+        <div class="box" style="margin-top:12px"><div class="bh">已授权设备 <span class="n">3</span></div><ul class="rows">
+          <li><span class="nm mono xs">dv_9e02…</span><span class="sz">首次 11-29 · 最近 11-30</span><span class="chip plain mute">已限制</span></li>
+          <li><span class="nm mono xs">dv_41bb…</span><span class="sz">首次 11-29 · 最近 11-30</span><span class="chip plain mute">已限制</span></li>
+          <li><span class="nm mono xs">dv_c7f0…</span><span class="sz">首次 11-30 · 最近 11-30</span><span class="chip plain mute">已限制</span></li>
+        </ul></div>
+        <div class="acts"><button class="btn sm">解除封禁…</button><button class="btn sm ghost">查看 41 条分享</button></div>
+      </div>
+    </div>
+    <div>
+      <p class="cap"><b>处置记录</b> 操作者、目标、动作、原因、时间</p>
+      <div class="win" style="padding:12px 18px">
+        <ul class="log">
+          <li><time>12-01 10:20</time><div><b>停止公开 · v9Lx4tQe</b><span>@lastknightcoder · 涉嫌侵犯他人版权 · 复核材料保留至 03-01</span></div></li>
+          <li><time>12-01 09:58</time><div><b>恢复许可 · Hq3mZ8rc</b><span>@lastknightcoder · 复核后确认举报不成立 · 作者已取消，仍不公开</span></div></li>
+          <li><time>11-30 23:02</time><div><b>封禁空间 · sp_c41a…</b><span>@lastknightcoder · 批量发布诈骗链接 · 41 条一并停用</span></div></li>
+          <li><time>11-30 23:02</time><div><b>限制设备 · 3 台</b><span>@lastknightcoder · 随空间封禁</span></div></li>
+          <li><time>11-28 15:40</time><div><b>驳回举报 · Tn6pW2ka</b><span>@lastknightcoder · 举报人无法证明权属</span></div></li>
+        </ul>
+      </div>
+    </div>
+    <div>
+      <p class="cap"><b>限流与容量</b> 参数集中维护；全站开关在顶部</p>
+      <div class="win" style="padding:14px 18px">
+        <div class="notice" style="margin-bottom:10px"><i data-lucide="power" class="i"></i><div><b>接收新上传</b><br />关闭后所有空间只能查看、取消和清理。</div><div class="act"><button class="btn sm">暂停接收</button></div></div>
+        <div class="box"><ul class="rows" style="padding:4px">
+          <li><span class="nm">每个空间总额度</span><span class="sz">10,000,000 字节</span></li>
+          <li><span class="nm">单张图片上限</span><span class="sz">2 MB</span></li>
+          <li><span class="nm">单次发布新增上限</span><span class="sz">5 MB</span></li>
+          <li><span class="nm">更新临时缓冲 · 存活</span><span class="sz">2 MB · 30 分钟</span></li>
+          <li><span class="nm">新建空间 · 每设备每日</span><span class="sz">3 个</span></li>
+          <li><span class="nm">未引用资源宽限期</span><span class="sz">24 小时</span></li>
+          <li><span class="nm">停用复核保留</span><span class="sz">90 天</span></li>
+          <li><span class="nm">全站已用存储</span><span class="sz">38.2 GB / 上限 200 GB</span></li>
+        </ul></div>
+        <p class="xs t3" style="margin:8px 0 0">数值为设计稿占位，最终取值以任务文档 §1.2 落定为准。</p>
+      </div>
+    </div>
+  </div>
+</section>
+</div>
+<script>lucide.createIcons();</script>
+</body>
+</html>

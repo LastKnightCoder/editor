@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 
 export interface ProjectDocumentAction {
   itemId: number;
-  type: "immersive" | "collaboration";
+  type: "immersive" | "collaboration" | "public-share";
 }
 
 export const ProjectContext = createContext<{
