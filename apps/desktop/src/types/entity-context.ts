@@ -44,6 +44,7 @@ export type ContextOpenTarget =
       videoNoteItemId?: number;
       videoNoteId?: number;
     }
+  | { page: "audio-note-detail"; id: number; audioNoteItemId?: number }
   | { page: "review"; deckId: number }
   | { page: "diary"; date: string; momentId: number; at?: EntityLocation }
   | { page: "todos"; selectedId: number }

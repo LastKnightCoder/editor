@@ -7,7 +7,8 @@ import { AUDIO_PLUGIN_MENU_PREFIX } from "./constants/menuItems";
 import { audioProjectItem, pickLocalAudioProjectItem } from "./audioNoteItem";
 import { desktopI18n } from "@/app/i18n/runtime";
 import { projectAudioT } from "../AudioNoteView/binding";
-import { useRecordingSession } from "../AudioNoteView/recordingSession";
+import useSettingStore from "@/stores/useSettingStore";
+import { recordingKey, useRecordingSession } from "../AudioNoteView/recordingSession";
 
 type AddItem = (item: CreateProjectItem) => unknown;
 
@@ -48,7 +49,11 @@ export function useAudioNoteAdd() {
       );
       if (!item) return true;
       // 打开这条音频笔记时直接开始录音
-      useRecordingSession.getState().autoStart.add(item.refId);
+      useRecordingSession
+        .getState()
+        .autoStart.add(
+          recordingKey(useSettingStore.getState().setting.database.active, item.refId)
+        );
       await add(item);
       return true;
     }

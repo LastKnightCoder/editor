@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignSpeakers } from "../speakers";
+import { assignSpeakers, preserveSpeakerAssignments } from "../speakers";
 
 const seg = (start: number, end: number): { start: number; end: number; speakerId?: string } => ({
   start,
@@ -34,4 +34,17 @@ describe("assignSpeakers", () => {
     const result = assignSpeakers([seg(0, 500)], [{ startMs: 1000, endMs: 2000, speaker: "x" }]);
     expect(result[0].speakerId).toBeUndefined();
   });
+});
+
+it("重新断句按累计重叠保留人工说话人编号且不向无归属区间外推", () => {
+  const next = preserveSpeakerAssignments(
+    [seg(0, 3000), seg(3000, 4500), seg(5000, 6000)],
+    [
+      { ...seg(0, 1000), speakerId: "S7" },
+      { ...seg(1000, 1800), speakerId: "S2" },
+      { ...seg(1800, 3000), speakerId: "S2" },
+      { ...seg(3000, 4500), speakerId: "S7" },
+    ]
+  );
+  expect(next.map(item => item.speakerId)).toEqual(["S2", "S7", undefined]);
 });

@@ -32,14 +32,7 @@ import {
   updateAudioNoteSpeakers,
   updateAudioNoteTranscript,
 } from "@/commands";
-import {
-  getDiarizationStatus,
-  installDiarization,
-  runDiarization,
-} from "@/commands/speaker-diarization";
-import { assignSpeakers } from "@/components/MediaNote/speakers";
-import { SpeakerDialog, type SpeakerDialogTarget } from "./SpeakerDialog";
-import { desktopI18n } from "@/app/i18n/runtime";
+import { useMediaNoteSpeakers } from "@/components/MediaNote/useMediaNoteSpeakers";
 import useSettingStore from "@/stores/useSettingStore";
 import useChatSessionStore from "@/stores/useChatSessionStore";
 import { DOCK_CHAT_MIN, clampDockChatWidth, useDockResize } from "@/hooks/useDockResize";
@@ -54,10 +47,7 @@ import VideoNoteChatPanel, {
   type TranscriptQuote,
   type VideoNoteChatPanelHandle,
 } from "@/components/VideoNotePanel/VideoNoteChatPanel";
-import {
-  TranscriptionOptionsDialog,
-  type MediaTranscriptionSelection,
-} from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
+import { TranscriptionOptionsDialog } from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
 import { SubtitleImportConfirmDialog } from "@/components/VideoNotePanel/SubtitleImportConfirmDialog";
 import { renderMenuEntries, type MenuEntryList } from "../shared/menuEntries";
 import type { AudioNote, TranscriptSegment } from "@/types";
@@ -68,7 +58,7 @@ import { registerVideoPlayer } from "@/editor-extensions/video-ref/locator";
 import { isElementVisible } from "@/features/video-note-share/useVideoPageSource";
 import type { MediaController } from "@/components/VideoNotePanel/VideoController";
 import { resolveMediaSource } from "@/utils/mediaSource";
-import { toLocalMediaPreviewUrl } from "@/utils/localMediaPath";
+import { resolveLocalMediaPath, toLocalMediaPreviewUrl } from "@/utils/localMediaPath";
 import { callPluginAudio } from "@/commands/plugin-audio";
 import { ensureOnlineAudio, getOnlineAudioCacheStatus } from "@/commands/online-audio-cache";
 import { useAudioProviderName, useAudioProviders } from "@/hooks/useAudioProviders";
@@ -86,6 +76,7 @@ import {
   discardRecording,
   listPendingRecordings,
   recordedMs,
+  recordingKey,
   recoverRecording,
   useRecordingSession,
   type PendingRecording,
@@ -148,8 +139,12 @@ async function localFileOf(
   }
   const target = playbackTarget(note);
   if (!target) return null;
+  if (!/^https?:\/\//i.test(target)) return resolveLocalMediaPath(target);
   const resolved = await resolveMediaSource(target, { kind: "audio", autoCacheRemote: true });
-  if (resolved?.localPath) return resolved.localPath;
+  if (resolved?.localPath) {
+    if (resolved.method === "blob") URL.revokeObjectURL(resolved.url);
+    return resolved.localPath;
+  }
   if (!resolved?.pendingLocalPath) return null;
   onDownload();
   return (await resolved.pendingLocalPath) ?? null;
@@ -174,6 +169,13 @@ function usePlaybackSource(note: AudioNote | null) {
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
+    const ownedUrls = new Set<string>();
+    const ownUrl = (url: string) => {
+      if (url.startsWith("blob:")) {
+        if (cancelled) URL.revokeObjectURL(url);
+        else ownedUrls.add(url);
+      }
+    };
     setSource(null);
     setProblem(null);
     const fail = (reason: PlaybackProblem) => !cancelled && setProblem(reason);
@@ -187,6 +189,7 @@ function usePlaybackSource(note: AudioNote | null) {
         if (cancelled) return;
         if (cached) {
           const { url } = await toLocalMediaPreviewUrl(cached.localPath);
+          ownUrl(url);
           if (!cancelled) setSource({ url, localPath: cached.localPath });
           return;
         }
@@ -197,14 +200,20 @@ function usePlaybackSource(note: AudioNote | null) {
         );
         if (cancelled) return;
         setSource({ url });
-        const local = await ensureOnlineAudio(target, { signal: controller.signal });
-        if (!cancelled) withLocal(local.localPath);
+        try {
+          const local = await ensureOnlineAudio(target, { signal: controller.signal });
+          if (!cancelled) withLocal(local.localPath);
+        } catch (error) {
+          if (!controller.signal.aborted)
+            console.warn("Failed to cache audio for offline use:", error);
+        }
       })().catch(() => fail("unavailable"));
     } else if (!target) {
       if (hasNote && !waiting) fail("unavailable");
     } else {
       void resolveMediaSource(target, { kind: "audio", autoCacheRemote: true })
         .then(resolved => {
+          if (resolved) ownUrl(resolved.url);
           if (cancelled) return;
           if (!resolved?.url || resolved.failed) return fail("file-missing");
           setSource({ url: resolved.url, localPath: resolved.localPath });
@@ -217,6 +226,7 @@ function usePlaybackSource(note: AudioNote | null) {
     return () => {
       cancelled = true;
       controller.abort();
+      ownedUrls.forEach(url => URL.revokeObjectURL(url));
     };
   }, [target, pluginKey, pluginAvailable, ready, hasNote, waiting]);
   return { source, problem };
@@ -288,6 +298,7 @@ interface AudioNoteViewProps {
   embeddedTitle?: string;
   /** 嵌入时要打开的那篇笔记 */
   initialNoteItemId?: number;
+  pageKey?: string;
 }
 
 const AudioNoteView = ({
@@ -295,6 +306,7 @@ const AudioNoteView = ({
   embedded = false,
   embeddedTitle,
   initialNoteItemId,
+  pageKey = "project-detail",
 }: AudioNoteViewProps) => {
   const { t } = useProjectAudioI18n();
   const params = usePageParams<{ audioNoteItemId?: number }>();
@@ -315,10 +327,13 @@ const AudioNoteView = ({
 
   const setTreeAutoCollapse = useProjectTreeStore(s => s.setAutoCollapse);
   useEffect(() => {
-    if (!containerWidth || embedded) return;
+    if (!containerWidth || embedded || pageKey !== "project-detail") return;
     setTreeAutoCollapse(containerWidth - readTreeWidth() < TWO_COLUMNS_MIN);
-  }, [containerWidth, setTreeAutoCollapse, embedded]);
-  useEffect(() => () => setTreeAutoCollapse(false), [setTreeAutoCollapse]);
+  }, [containerWidth, setTreeAutoCollapse, embedded, pageKey]);
+  useEffect(() => {
+    if (embedded || pageKey !== "project-detail") return;
+    return () => setTreeAutoCollapse(false);
+  }, [embedded, pageKey, setTreeAutoCollapse]);
 
   useEffect(() => {
     let cancelled = false;
@@ -336,12 +351,12 @@ const AudioNoteView = ({
   }, [audioNoteId]);
 
   useEffect(() => {
-    if (embedded) return setTitle(embeddedTitle ?? "");
-    if (!activeProjectItemId) return setTitle("");
+    if (embedded || pageKey !== "project-detail") return setTitle(embeddedTitle ?? "");
+    if (!activeProjectItemId) return setTitle(embeddedTitle ?? "");
     getProjectItemById(activeProjectItemId)
       .then(item => setTitle(item?.title || ""))
       .catch(() => setTitle(""));
-  }, [activeProjectItemId, embedded, embeddedTitle]);
+  }, [activeProjectItemId, embedded, embeddedTitle, pageKey]);
 
   const { source: playback, problem } = usePlaybackSource(note);
   const providerName = useAudioProviderName(
@@ -375,7 +390,8 @@ const AudioNoteView = ({
       // 录音中的时间戳取已录时长，录完后与音频时间轴一致
       getCurrentTime: () => {
         const active = useRecordingSession.getState().active;
-        return active?.audioNoteId === audioNoteId
+        return active?.audioNoteId === audioNoteId &&
+          active.database === useSettingStore.getState().setting.database.active
           ? recordedMs(active) / 1000
           : (audioRef.current?.currentTime ?? 0);
       },
@@ -449,15 +465,12 @@ const AudioNoteView = ({
   );
 
   // 转录：取本地文件（远程先缓存）→ 本地引擎 → 可选 AI 断句 → 落库；也可导入字幕
-  const [diarizing, setDiarizing] = useState<string | null>(null);
   const subtitleInputRef = useRef<HTMLInputElement>(null);
   const openSubtitlePicker = useCallback(() => subtitleInputRef.current?.click(), []);
-  const noteRef = useRef(note);
-  noteRef.current = note;
   const getLocalPath = useCallback(
     (signal: AbortSignal, report: (progress: { kind: "downloading"; percent?: number }) => void) =>
-      localFileOf(noteRef.current, signal, percent => report({ kind: "downloading", percent })),
-    []
+      localFileOf(note, signal, percent => report({ kind: "downloading", percent })),
+    [note]
   );
   const saveTranscript = useCallback(
     (
@@ -468,47 +481,21 @@ const AudioNoteView = ({
     ) => updateAudioNoteTranscript({ id, transcript, transcriptSegments, transcriptWordSegments }),
     []
   );
-  // 说话人名：没改过时叫「说话人 N」；依赖 note.speakers 以便改名后刷新
-  const speakers = note?.speakers;
-  const speakerName = useCallback(
-    (speakerId: string) =>
-      speakers?.[speakerId] || t("speakers.name", { number: speakerId.replace(/^S/, "") }),
-    [t, speakers]
-  );
-  // 转录后自动区分说话人（设置开关或本次转录设置）；失败只提示，不影响转录落库
-  const refineSegments = useCallback(
-    async (
-      audioPath: string,
-      segments: TranscriptSegment[],
-      selection: MediaTranscriptionSelection
-    ) => {
-      const enabled =
-        selection.diarize ?? useSettingStore.getState().setting.transcription.diarizeSpeakers;
-      const current = noteRef.current;
-      if (!enabled || !current || !segments.length) return segments;
-      try {
-        const status = await getDiarizationStatus();
-        if (!status.installed) {
-          toast.info(t("speakers.notInstalled"));
-          return segments;
-        }
-        setDiarizing(t("menu.speakersRunning"));
-        const assigned = assignSpeakers(
-          segments,
-          await runDiarization(audioPath, selection.speakerCount)
-        );
-        setNote(await updateAudioNoteSpeakers(current.id, {}));
-        return assigned;
-      } catch (error) {
-        console.error("Speaker diarization failed:", error);
-        toast.error(t("speakers.failed"));
-        return segments;
-      } finally {
-        setDiarizing(null);
-      }
-    },
-    [t]
-  );
+  // 说话人区分：转录后自动区分或 ⋯ 里手动区分，名字与修正见 useMediaNoteSpeakers
+  const speakerState = useMediaNoteSpeakers({
+    record: note,
+    onRecord: setNote,
+    getLocalPath: (signal, onProgress) => localFileOf(note, signal, onProgress),
+    saveSegments: (current, transcriptSegments) =>
+      updateAudioNoteTranscript({
+        id: current.id,
+        transcript: current.transcript ?? "",
+        transcriptSegments,
+        transcriptWordSegments: current.transcriptWordSegments,
+      }),
+    saveNames: updateAudioNoteSpeakers,
+  });
+  const { diarizing, quoteText, refineSegments } = speakerState;
   const transcription = useMediaNoteTranscription({
     media: "audio",
     record: note,
@@ -527,12 +514,6 @@ const AudioNoteView = ({
   const chapters = chapterState.chapters;
 
   const notesRef = useRef<AudioNotesStageHandle>(null);
-  // 摘录带上说话人名（区分了说话人时）
-  const quoteText = useCallback(
-    (segment: TranscriptSegment, text = segment.text) =>
-      segment.speakerId ? `${text} —— ${speakerName(segment.speakerId)}` : text,
-    [speakerName]
-  );
   const handleQuote = useCallback(
     (text: string, segment: TranscriptSegment) => {
       notesRef.current?.insertQuote(quoteText(segment, text), segment.start / 1000);
@@ -563,7 +544,7 @@ const AudioNoteView = ({
   );
   const toolScope = useVideoNoteChat(audioNoteId, mainDbName, true, AUDIO_TOOL_TARGET);
   useOwnAssist(
-    "project-detail",
+    pageKey,
     {
       isChatOpen: () => chatOpen,
       toggle: toggleChat,
@@ -608,7 +589,9 @@ const AudioNoteView = ({
 
   // 录音：新建的录音笔记打开即开录；意外中断的录音给出恢复；录完自动转录
   const waitingRecording = awaitingRecording(note);
-  const recordingHere = useRecordingSession(state => state.active?.audioNoteId === audioNoteId);
+  const recordingHere = useRecordingSession(
+    state => state.active?.audioNoteId === audioNoteId && state.active.database === mainDbName
+  );
   const startRecording = useRecordingSession(state => state.start);
   const [pendingRecording, setPendingRecording] = useState<PendingRecording | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -616,7 +599,7 @@ const AudioNoteView = ({
   useEffect(() => {
     if (!waitingRecording || recordingHere) return;
     const { active, autoStart } = useRecordingSession.getState();
-    if (!active && autoStart.has(audioNoteId)) {
+    if (!active && autoStart.has(recordingKey(mainDbName, audioNoteId))) {
       void startRecording(audioNoteId, mainDbName);
       return;
     }
@@ -648,105 +631,6 @@ const AudioNoteView = ({
     toast.info(projectAudioT("record.autoTranscribe"));
     void transcription.transcribe();
   }, [note, transcription]);
-  // 说话人区分：可选能力，首次使用先下载说话人模型；结果写回转录段的 speakerId
-  const [speakerConfirm, setSpeakerConfirm] = useState<
-    { kind: "download"; bytes: number } | { kind: "rerun" } | null
-  >(null);
-  const [speakerTarget, setSpeakerTarget] = useState<SpeakerDialogTarget | null>(null);
-  const formatNumber = (value: number) =>
-    value.toLocaleString(desktopI18n.getSnapshot(), { useGrouping: false });
-  const identifySpeakers = async (confirmed: "download" | "rerun" | null = null) => {
-    const current = noteRef.current;
-    const segments = current?.transcriptSegments;
-    if (!current || !segments?.length) return void toast.info(t("speakers.needTranscript"));
-    const status = await getDiarizationStatus();
-    if (!status.supported) return void toast.error(t("speakers.unsupported"));
-    if (!status.installed && confirmed !== "download")
-      return setSpeakerConfirm({ kind: "download", bytes: status.bytes });
-    if (Object.keys(current.speakers).length && !confirmed)
-      return setSpeakerConfirm({ kind: "rerun" });
-    setDiarizing(t("menu.speakersRunning"));
-    try {
-      if (!status.installed)
-        await installDiarization((received, total) =>
-          setDiarizing(
-            t("speakers.downloading", {
-              percent: formatNumber(total ? Math.floor((received / total) * 100) : 0),
-            })
-          )
-        );
-      setDiarizing(t("menu.speakersRunning"));
-      const localPath = await localFileOf(current, new AbortController().signal, () => undefined);
-      if (!localPath) throw new Error("audio file unavailable");
-      const assigned = assignSpeakers(segments, await runDiarization(localPath));
-      await updateAudioNoteTranscript({
-        id: current.id,
-        transcript: current.transcript ?? "",
-        transcriptSegments: assigned,
-        transcriptWordSegments: current.transcriptWordSegments,
-      });
-      setNote(await updateAudioNoteSpeakers(current.id, {}));
-      const count = new Set(assigned.map(item => item.speakerId).filter(Boolean)).size;
-      toast.success(t("speakers.done", { count, number: formatNumber(count) }));
-    } catch (error) {
-      console.error("Speaker diarization failed:", error);
-      toast.error(t("speakers.failed"));
-    } finally {
-      setDiarizing(null);
-    }
-  };
-  const hasSpeakers = !!segments?.some(segment => segment.speakerId);
-  const speakerIds = useMemo(
-    () => [...new Set((segments ?? []).flatMap(item => (item.speakerId ? [item.speakerId] : [])))],
-    [segments]
-  );
-  /** 改说话人归属后写回转录（文字不变） */
-  const saveSpeakerSegments = async (next: TranscriptSegment[], names?: Record<string, string>) => {
-    const current = noteRef.current;
-    if (!current) return;
-    try {
-      let saved = await updateAudioNoteTranscript({
-        id: current.id,
-        transcript: current.transcript ?? "",
-        transcriptSegments: next,
-        transcriptWordSegments: current.transcriptWordSegments,
-      });
-      if (names) saved = await updateAudioNoteSpeakers(current.id, names);
-      setNote(saved);
-    } catch (error) {
-      console.error("Failed to save speakers:", error);
-      toast.error(t("speakers.saveFailed"));
-    }
-  };
-  const renameSpeaker = (speakerId: string, name: string) => {
-    const current = noteRef.current;
-    if (!current) return;
-    const next = { ...current.speakers, [speakerId]: name };
-    if (!name) delete next[speakerId];
-    void updateAudioNoteSpeakers(current.id, next).then(setNote);
-  };
-  const mergeSpeaker = (from: string, into: string) => {
-    const current = noteRef.current;
-    if (!current?.transcriptSegments) return;
-    const names = { ...current.speakers };
-    delete names[from];
-    void saveSpeakerSegments(
-      current.transcriptSegments.map(item =>
-        item.speakerId === from ? { ...item, speakerId: into } : item
-      ),
-      names
-    );
-  };
-  const reassignSegment = (segmentIndex: number, speakerId: string) => {
-    const current = noteRef.current;
-    if (!current?.transcriptSegments) return;
-    void saveSpeakerSegments(
-      current.transcriptSegments.map((item, index) =>
-        index === segmentIndex ? { ...item, speakerId } : item
-      )
-    );
-  };
-
   const recover = async () => {
     if (!pendingRecording) return;
     try {
@@ -822,7 +706,7 @@ const AudioNoteView = ({
   if (hasSegments)
     moreMenuItems.push({
       key: "speakers",
-      label: diarizing ?? t("menu.speakers"),
+      label: speakerState.menuLabel,
       icon: <Users className="size-4" strokeWidth={1.75} />,
       disabled: !!diarizing || transcription.isTranscribing,
     });
@@ -839,7 +723,7 @@ const AudioNoteView = ({
     else if (key === "import-subtitle") openSubtitlePicker();
     else if (key === "optimize") transcription.optimize();
     else if (key === "chapters") chapterState.regenerate();
-    else if (key === "speakers") void identifySpeakers();
+    else if (key === "speakers") void speakerState.identify();
   };
 
   return (
@@ -943,24 +827,7 @@ const AudioNoteView = ({
               onQuote={handleQuote}
               onAsk={handleAsk}
               onPickSubtitle={openSubtitlePicker}
-              onReassign={
-                hasSpeakers
-                  ? segment =>
-                      setSpeakerTarget({
-                        kind: "segment",
-                        segmentIndex: segments?.indexOf(segment) ?? -1,
-                        speakerId: segment.speakerId,
-                      })
-                  : undefined
-              }
-              speakers={
-                hasSpeakers
-                  ? {
-                      nameOf: speakerName,
-                      onRename: speakerId => setSpeakerTarget({ kind: "speaker", speakerId }),
-                    }
-                  : undefined
-              }
+              {...speakerState.columnProps}
               renderPlayer={attach => (
                 <div ref={stripRef} className="shrink-0 pr-3 pb-2 pl-4">
                   {problem ? (
@@ -1067,35 +934,7 @@ const AudioNoteView = ({
           onStart={transcription.transcribe}
         />
       )}
-      <ConfirmDialog
-        open={speakerConfirm != null}
-        onOpenChange={open => !open && setSpeakerConfirm(null)}
-        title={speakerConfirm?.kind === "download" ? t("speakers.download") : t("menu.speakers")}
-        description={
-          speakerConfirm?.kind === "download"
-            ? t("speakers.downloadHint", {
-                size: formatNumber(Math.ceil(speakerConfirm.bytes / 1e6)),
-              })
-            : t("speakers.rerunConfirm")
-        }
-        confirmText={
-          speakerConfirm?.kind === "download" ? t("speakers.download") : t("menu.speakers")
-        }
-        onConfirm={() => {
-          const kind = speakerConfirm?.kind ?? null;
-          setSpeakerConfirm(null);
-          void identifySpeakers(kind);
-        }}
-      />
-      <SpeakerDialog
-        target={speakerTarget}
-        speakerIds={speakerIds}
-        nameOf={speakerName}
-        onClose={() => setSpeakerTarget(null)}
-        onRename={renameSpeaker}
-        onMerge={mergeSpeaker}
-        onReassign={(index, speakerId) => index >= 0 && reassignSegment(index, speakerId)}
-      />
+      {speakerState.dialogs}
       <ConfirmDialog
         open={discardOpen}
         onOpenChange={setDiscardOpen}

@@ -99,6 +99,7 @@
   "settings.backHint": "Back (Esc)",
   "page.articleDetail": "Article details",
   "page.projectDetail": "Project details",
+  "page.audioNoteDetail": "Audio note",
   "page.plugin": "Plugin page",
   "page.pluginWorkbench": "Plugin workbench",
   "page.pluginEntity": "Plugin content",

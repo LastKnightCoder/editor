@@ -4,7 +4,7 @@
  * 项目条目视频页与白板视频抽屉共用。
  */
 
-import { useMemoizedFn } from "ahooks";
+import { useCallback } from "react";
 import { updateVideoNoteTranscript } from "@/commands";
 import { ensureOnlineVideo } from "@/commands/online-video-cache";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@/components/MediaNote/useMediaNoteTranscription";
 import type { VideoTranscriptionProgress } from "./video-transcription.binding";
 import { useVideoNoteCaptions } from "./useVideoNoteCaptions";
+import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
 
 export type {
   LLMConfirmRequest,
@@ -35,15 +36,19 @@ const getVideoLocalPath = async (
   setProgress: (progress: VideoTranscriptionProgress) => void
 ): Promise<string | null> => {
   if (!videoNote) return null;
+  const commands = bindDatabaseCommands(
+    { getRemoteVideoCacheStatus, downloadRemoteVideoWithProgress, ensureOnlineVideo },
+    currentCommandScope()
+  );
   const { metaInfo } = videoNote;
 
   const getRemoteVideoLocalPath = async (remoteUrl: string) => {
-    const status = await getRemoteVideoCacheStatus(remoteUrl);
+    const status = await commands.getRemoteVideoCacheStatus(remoteUrl);
     signal.throwIfAborted();
     if (status?.localPath) return status.localPath;
 
     setProgress({ kind: "downloading" });
-    const result = await downloadRemoteVideoWithProgress({ url: remoteUrl }, p => {
+    const result = await commands.downloadRemoteVideoWithProgress({ url: remoteUrl }, p => {
       if (signal.aborted) return;
       setProgress({
         kind: "service",
@@ -60,7 +65,7 @@ const getVideoLocalPath = async (
       ? getRemoteVideoLocalPath(metaInfo.filePath)
       : metaInfo.filePath;
   if (isRemoteVideoMeta(metaInfo)) return getRemoteVideoLocalPath(metaInfo.url);
-  const result = await ensureOnlineVideo(
+  const result = await commands.ensureOnlineVideo(
     { providerId: metaInfo.type, ref: onlineVideoRef(metaInfo), title: metaInfo.title },
     {
       onProgress: p => {
@@ -88,9 +93,10 @@ export function useVideoNoteTranscription({
   onTranscriptSaved,
   onSubtitleImported,
 }: UseVideoNoteTranscriptionOptions) {
-  const getLocalPath = useMemoizedFn(
+  const getLocalPath = useCallback(
     (signal: AbortSignal, report: (progress: VideoTranscriptionProgress) => void) =>
-      getVideoLocalPath(videoNote, signal, report)
+      getVideoLocalPath(videoNote, signal, report),
+    [videoNote]
   );
   const useCaptions = (manualTranscription: boolean) =>
     useVideoNoteCaptions(videoNote, manualTranscription, onTranscriptSaved);

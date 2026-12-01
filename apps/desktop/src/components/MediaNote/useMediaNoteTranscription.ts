@@ -55,6 +55,7 @@ import type { TranscriptSegment } from "@/types";
 import type { MediaNoteKind } from "./types";
 import type { MediaTranscriptionSelection } from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
 import { useTranscriptionOptimization } from "@/hooks/useTranscriptionOptimization";
+import { preserveSpeakerAssignments } from "./speakers";
 
 export interface TranscriptPatch {
   transcript: string;
@@ -129,7 +130,8 @@ interface UseMediaNoteTranscriptionOptions {
   refineSegments?: (
     audioPath: string,
     segments: TranscriptSegment[],
-    selection: MediaTranscriptionSelection
+    selection: MediaTranscriptionSelection,
+    signal: AbortSignal
   ) => Promise<TranscriptSegment[]>;
 }
 
@@ -187,7 +189,7 @@ export function useMediaNoteTranscription({
   const lastSubtitleUndo = useRef<SubtitleUndo | null>(null);
   visibleRecord.current = recordId;
   const transcriptCommands = bindDatabaseCommands(
-    { save: saveCommand },
+    { save: saveCommand, getLocalPath },
     { databaseName, connectionId }
   );
 
@@ -251,7 +253,7 @@ export function useMediaNoteTranscription({
     wordSegments: TranscriptSegment[],
     language: string,
     keepWords = true,
-    refine?: (segments: TranscriptSegment[]) => Promise<TranscriptSegment[]>
+    refine?: (segments: TranscriptSegment[], signal: AbortSignal) => Promise<TranscriptSegment[]>
   ) => {
     const controller = new AbortController();
     optimizationTask.current?.abort();
@@ -261,7 +263,7 @@ export function useMediaNoteTranscription({
       if (!result || controller.signal.aborted) {
         return;
       }
-      const segments = refine ? await refine(result.segments) : result.segments;
+      const segments = refine ? await refine(result.segments, controller.signal) : result.segments;
       if (controller.signal.aborted) return;
       setProgress({ kind: "saving" });
       await saveTranscript(
@@ -355,7 +357,7 @@ export function useMediaNoteTranscription({
           finish();
           return;
         }
-        const videoPath = await getLocalPath(controller.signal, value => {
+        const videoPath = await transcriptCommands.getLocalPath(controller.signal, value => {
           if (!controller.signal.aborted) setProgress(value);
         });
         if (controller.signal.aborted) return;
@@ -424,13 +426,14 @@ export function useMediaNoteTranscription({
             wordSegments,
             detected || "auto",
             selection.keepWords,
-            refineSegments && (segments => refineSegments(audioPath, segments, selection))
+            refineSegments &&
+              ((segments, signal) => refineSegments(audioPath, segments, selection, signal))
           );
           return;
         }
 
         const segments = refineSegments
-          ? await refineSegments(audioPath, result.data.segments, selection)
+          ? await refineSegments(audioPath, result.data.segments, selection, controller.signal)
           : result.data.segments;
         if (controller.signal.aborted) return;
         setProgress({ kind: "saving" });
@@ -526,7 +529,10 @@ export function useMediaNoteTranscription({
     setIsTranscribing(true);
     setProgress({ kind: "optimizing" });
     // 已保存的旧转录可能没有检测语言，由模型根据原始文本判断。
-    void optimizeAndSave(wordSegments, detectedLanguage || "auto");
+    const previous = record?.transcriptSegments ?? [];
+    void optimizeAndSave(wordSegments, detectedLanguage || "auto", true, async segments =>
+      preserveSpeakerAssignments(segments, previous)
+    );
   });
 
   const abortOngoingWork = () => {

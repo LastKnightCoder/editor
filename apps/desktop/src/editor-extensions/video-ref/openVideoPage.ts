@@ -20,7 +20,7 @@ export async function openVideoPage(
   const database = useSettingStore.getState().setting.database.active;
   const [status] = await getVideoSourceStatus([source]);
   if (database !== useSettingStore.getState().setting.database.active) return;
-  if (status?.state !== "available" || !status.place) {
+  if (status?.state !== "available" || (!status.place && status.media !== "audio")) {
     toast.info(videoRefTranslator.t("status.deleted"));
     return;
   }
@@ -29,6 +29,14 @@ export async function openVideoPage(
   )?.id;
   requestSeekOnOpen(source, time, noteId);
   const { place } = status;
+  if (!place) {
+    await openPage("audio-note-detail", {
+      id: status.videoNoteId,
+      audioNoteItemId: noteId,
+      title: status.title,
+    });
+    return;
+  }
   if (place.kind === "project")
     await openPage("project-detail", {
       id: place.projectId,

@@ -99,6 +99,7 @@
   "settings.backHint": "返回 (Esc)",
   "page.articleDetail": "文章详情",
   "page.projectDetail": "项目详情",
+  "page.audioNoteDetail": "音频笔记",
   "page.plugin": "插件页面",
   "page.pluginWorkbench": "插件开发台",
   "page.pluginEntity": "插件内容",

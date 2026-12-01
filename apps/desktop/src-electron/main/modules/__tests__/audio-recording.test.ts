@@ -8,6 +8,7 @@ const ctx = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   updateMeta: vi.fn(),
   updateDuration: vi.fn(),
+  db: { transaction: (apply: () => unknown) => apply },
 }));
 
 vi.mock("electron", () => ({
@@ -25,9 +26,13 @@ vi.mock("../../services/library-storage/request", () => ({
 vi.mock("../../utils/FfmpegService", () => ({
   default: { ensureBinary: vi.fn(async () => Promise.reject(new Error("no ffmpeg"))) },
 }));
-vi.mock("../database", () => ({ default: { getDatabase: () => ({}) } }));
+vi.mock("../database", () => ({ default: { getDatabase: () => ctx.db } }));
 vi.mock("../tables/audio-note", () => ({
-  default: { updateMeta: ctx.updateMeta, updateDuration: ctx.updateDuration },
+  default: {
+    updateMeta: ctx.updateMeta,
+    updateDuration: ctx.updateDuration,
+    getById: () => ({ metaInfo: { type: "recording", resourcePath: "" } }),
+  },
 }));
 
 const call = (channel: string, ...args: unknown[]) => ctx.handlers.get(channel)!({}, ...args);
@@ -74,5 +79,22 @@ it("录音进行中的会话不出现在待恢复列表里", async () => {
   await freshModule();
   const sessionId = await call("audio-recording:start", { audioNoteId: 1, database: "a.db" });
   await call("audio-recording:append", sessionId, new Uint8Array([1]));
+  expect(await call("audio-recording:pending")).toEqual([]);
+});
+
+// 写库失败不能消耗恢复清单，否则文件虽在磁盘上，用户也再找不回这段录音。
+it("收尾写库失败后仍能恢复原始音频并安全重试", async () => {
+  await freshModule();
+  const id = await call("audio-recording:start", { audioNoteId: 7, database: "library.db" });
+  await call("audio-recording:append", id, new Uint8Array([9, 8, 7]));
+  ctx.updateMeta.mockImplementationOnce(() => {
+    throw new Error("database unavailable");
+  });
+  await expect(call("audio-recording:finish", id)).rejects.toThrow("database unavailable");
+  expect(await call("audio-recording:pending")).toMatchObject([{ sessionId: id, bytes: 3 }]);
+  expect([...(await readFile(join(ctx.root, "recordings", `${id}.webm.part`)))]).toEqual([9, 8, 7]);
+  expect(await readdir(join(ctx.root, "resources"))).toEqual([]);
+  await call("audio-recording:finish", id);
+  expect([...(await readFile(join(ctx.root, "resources", `${id}.webm`)))]).toEqual([9, 8, 7]);
   expect(await call("audio-recording:pending")).toEqual([]);
 });

@@ -24,5 +24,25 @@ export async function installDiarization(onProgress?: (received: number, total: 
 
 export const removeDiarization = (): Promise<void> => invoke("speaker-diarization:remove");
 
-export const runDiarization = (audioPath: string, numSpeakers?: number): Promise<SpeakerTurn[]> =>
-  invoke("speaker-diarization:run", crypto.randomUUID(), audioPath, numSpeakers);
+export async function runDiarization(
+  audioPath: string,
+  numSpeakers?: number,
+  signal?: AbortSignal
+): Promise<SpeakerTurn[]> {
+  signal?.throwIfAborted();
+  const requestId = crypto.randomUUID();
+  const cancel = () => void invoke("speaker-diarization:cancel", requestId).catch(() => undefined);
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    const result = await invoke<SpeakerTurn[]>(
+      "speaker-diarization:run",
+      requestId,
+      audioPath,
+      numSpeakers
+    );
+    signal?.throwIfAborted();
+    return result;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
+}

@@ -10,7 +10,10 @@ export interface TranscriptToolTarget {
   /** 界面与提示里的叫法 */
   noun: string;
   search: typeof searchVideoNoteContent;
-  load: (id: number) => Promise<{ transcriptSegments?: TranscriptSegment[] } | null>;
+  load: (id: number) => Promise<{
+    transcriptSegments?: TranscriptSegment[];
+    speakers?: Record<string, string>;
+  } | null>;
 }
 
 export const VIDEO_TOOL_TARGET: TranscriptToolTarget = {
@@ -114,12 +117,10 @@ export const createVideoNoteSearchTool = (
       };
     }
 
-    const results = await target.search({
-      videoNoteId,
-      mainDbName,
-      query,
-      limit,
-    });
+    const [results, note] = await Promise.all([
+      target.search({ videoNoteId, mainDbName, query, limit }),
+      target.load(videoNoteId),
+    ]);
 
     return {
       content: JSON.stringify({
@@ -129,6 +130,14 @@ export const createVideoNoteSearchTool = (
           start: item.start,
           end: item.end,
           text: item.text,
+          segments: note?.transcriptSegments
+            ?.filter(
+              segment => segment.speakerId && segment.end >= item.start && segment.start <= item.end
+            )
+            .map(segment => ({
+              ...segment,
+              speakerName: note.speakers?.[segment.speakerId ?? ""] || segment.speakerId,
+            })),
           score: item.score,
           rrfScore: item.rrfScore,
         })),
@@ -249,13 +258,25 @@ export const createGetVideoNoteTranscriptRangeTool = (
         },
         returnedSegments: matchedSegments.length,
         truncated,
-        transcript: matchedSegments.map(segment => segment.text).join(" "),
+        transcript: matchedSegments
+          .map(segment =>
+            segment.speakerId
+              ? `${videoNote.speakers?.[segment.speakerId] || segment.speakerId}: ${segment.text}`
+              : segment.text
+          )
+          .join(" "),
         segments: matchedSegments.map(segment => ({
           text: segment.text,
           start: segment.start,
           end: segment.end,
           startTime: formatMs(segment.start),
           endTime: formatMs(segment.end),
+          ...(segment.speakerId
+            ? {
+                speakerId: segment.speakerId,
+                speakerName: videoNote.speakers?.[segment.speakerId] || segment.speakerId,
+              }
+            : {}),
         })),
       }),
     };

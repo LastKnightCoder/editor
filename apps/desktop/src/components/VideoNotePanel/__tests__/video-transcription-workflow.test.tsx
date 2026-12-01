@@ -869,3 +869,27 @@ it("撤销字幕导入恢复词级时间戳与原识别语言", async () => {
   expect(workflow.canOptimize).toBe(true);
   expect(wire.save.mock.calls.at(-1)?.[3]).toEqual(result.data?.wordSegments);
 });
+
+// 白板抽屉换视频时复用组件；任务的文件来源和写入身份必须来自同一次启动。
+it("等待模型目录时切换视频仍转录原视频且不覆盖新页面", async () => {
+  let resolveModels!: (value: unknown) => void;
+  wire.models.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        resolveModels = resolve;
+      })
+  );
+  await render({ current: { ...note, metaInfo: { type: "local", filePath: "/original.mp4" } } });
+  let task!: Promise<void>;
+  await act(async () => {
+    task = workflow.transcribe(selection);
+  });
+  await render({ current: { ...note, id: 8, metaInfo: { type: "local", filePath: "/next.mp4" } } });
+  await act(async () => {
+    resolveModels({ success: true, data: [{ name: "faster-whisper-base", downloaded: true }] });
+    await task;
+  });
+  expect(wire.extract).toHaveBeenCalledWith("/original.mp4");
+  expect(wire.save.mock.calls[0][0]).toBe(note.id);
+  expect(saved).not.toHaveBeenCalled();
+});

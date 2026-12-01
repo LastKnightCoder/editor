@@ -1,5 +1,6 @@
 import type { AudioRef } from "@tau/plugins";
 import { invoke, off, on } from "@/electron";
+import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
 
 export interface OnlineAudioTarget {
   providerId: string;
@@ -29,6 +30,8 @@ export async function ensureOnlineAudio(
   target: OnlineAudioTarget,
   options: { signal?: AbortSignal; onProgress?: (downloaded: number, total: number) => void } = {}
 ): Promise<OnlineAudioCacheResult> {
+  options.signal?.throwIfAborted();
+  const command = bindDatabaseCommands({ invoke }, currentCommandScope());
   const requestId = crypto.randomUUID();
   const listener = (
     _event: unknown,
@@ -36,11 +39,12 @@ export async function ensureOnlineAudio(
   ) => {
     if (progress.requestId === requestId) options.onProgress?.(progress.downloaded, progress.total);
   };
-  const abort = () => void invoke("online-audio-cache:cancel", requestId);
+  const abort = () =>
+    void command.invoke("online-audio-cache:cancel", requestId).catch(() => undefined);
   on("online-audio-cache:progress", listener);
   options.signal?.addEventListener("abort", abort, { once: true });
   try {
-    return await invoke("online-audio-cache:ensure", requestId, target);
+    return await command.invoke("online-audio-cache:ensure", requestId, target);
   } finally {
     off("online-audio-cache:progress", listener);
     options.signal?.removeEventListener("abort", abort);

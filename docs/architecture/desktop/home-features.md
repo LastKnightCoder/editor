@@ -98,9 +98,9 @@
 
 录音会话为渲染端应用级单例（`AudioNoteView/recordingSession.ts`），MediaRecorder 每秒一段 Opus/WebM 经主进程 `audio-recording` 追加到资料库 `recordings/<会话>.webm.part`，旁写 JSON 记所属笔记；结束时 ffmpeg `-c copy` 重新封装补时长与索引后移入 `resources/`（失败保留原文件）并写回 `meta_info`，页面随后自动转录；启动后存在的会话可恢复或丢弃。
 
-说话人区分为可选能力：运行包（sherpa-onnx 分离程序 + 切分与声纹模型）按平台固定清单 `services/speaker-diarization/bundle-<平台>.json` 下载校验，装进模型存放位置的运行时目录，主进程以子进程调用；`assignSpeakers` 把每句归给时间重叠最长的说话轮次，编号按出现顺序为 S1、S2，写回转录段 `speakerId`，改过的名字存 `speakers`。自动区分经 `refineSegments` 在转录保存前执行（设置 `transcription.diarizeSpeakers` 或本次转录设置），失败只提示、照常保存。运行包发布见 [说话人分离运行包](/docs/guides/ops-client-build-install.md#说话人分离运行包发布到-r2)。
+说话人区分为可选能力：运行包（sherpa-onnx 分离程序 + 切分与声纹模型）按平台固定清单 `services/speaker-diarization/bundle-<平台>.json` 下载校验，装进模型存放位置的运行时目录，主进程以子进程调用；`assignSpeakers` 把每句归给时间重叠最长的说话轮次，编号按出现顺序为 S1、S2，写回转录段 `speakerId`，改过的名字存 `speakers`。界面编排由 `components/MediaNote/useMediaNoteSpeakers` 承担。自动区分经 `refineSegments` 在转录保存前执行（设置 `transcription.diarizeSpeakers` 或本次转录设置），失败只提示、照常保存。运行包发布见 [说话人分离运行包](/docs/guides/ops-client-build-install.md#说话人分离运行包发布到-r2)。
 
-删除项目条目时级联删除音频笔记、笔记正文、对话与检索索引，音频文件不直接删（失去引用后由资源清理处理）。白板音频元素「打开音频笔记」按来源 `audio-note:find-or-create`，同一段音频共用一份笔记，不建白板实体引用。
+删除项目条目时级联删除音频笔记、笔记正文、对话与检索索引，音频文件不直接删（失去引用后由资源清理处理）。白板音频元素「打开音频笔记」按来源 `audio-note:find-or-create`，同一段音频共用一份笔记，不建白板实体引用；没有项目挂载的音频笔记通过 `audio-note-detail` 独立页承接跨文档时间戳和脉络定位。
 
 ### 卡片库
 

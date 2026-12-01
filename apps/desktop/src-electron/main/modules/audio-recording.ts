@@ -47,17 +47,23 @@ const registerLibraryHandler: typeof ipcMain.handle = (channel, handler) =>
 
 /** 同一会话的写入串行，结束等最后一段写完 */
 const writes = new Map<string, Promise<void>>();
+const finishing = new Map<string, Promise<Awaited<ReturnType<typeof commit>>>>();
 function queue(sessionId: string, task: () => Promise<void>) {
-  const next = (writes.get(sessionId) ?? Promise.resolve()).then(task);
+  const key = `${root()}\0${sessionId}`;
+  const next = (writes.get(key) ?? Promise.resolve()).then(task);
   writes.set(
-    sessionId,
+    key,
     next.catch(() => undefined)
   );
   return next;
 }
 
 async function readInfo(sessionId: string): Promise<SessionInfo> {
-  return JSON.parse(await fs.readFile(infoOf(sessionId), "utf8")) as SessionInfo;
+  const info = JSON.parse(await fs.readFile(infoOf(sessionId), "utf8")) as SessionInfo;
+  const library = libraryExecution.paths().location.name;
+  if (library && library.replace(/\.db$/, "") !== info.database.replace(/\.db$/, ""))
+    throw new Error("录音会话不属于当前资料库");
+  return info;
 }
 
 function remux(ffmpeg: string, input: string, output: string): Promise<void> {
@@ -78,29 +84,54 @@ function remux(ffmpeg: string, input: string, output: string): Promise<void> {
 
 /** 把会话文件收成资源，写回音频笔记的来源与时长 */
 async function commit(sessionId: string, durationMs?: number) {
-  await writes.get(sessionId);
+  await writes.get(`${root()}\0${sessionId}`);
   const info = await readInfo(sessionId);
+  const db = databaseModule.getDatabase(info.database);
+  if (!db) throw new Error("录音所属资料库未打开");
   const part = partOf(sessionId);
   const resources = path.join(root(), RESOURCES_DIR);
   await fs.mkdir(resources, { recursive: true });
-  const output = path.join(resources, `${randomUUID()}.webm`);
+  const output = path.join(resources, `${sessionId}.webm`);
+  const resourcePath = toLibraryResourceReference(output, root());
+  const existing = AudioNoteTable.getById(db, info.audioNoteId);
+  if (
+    existing.metaInfo.type === "recording" &&
+    existing.metaInfo.resourcePath === resourcePath &&
+    (await fs.stat(output).then(
+      () => true,
+      () => false
+    ))
+  ) {
+    await fs.rm(infoOf(sessionId), { force: true });
+    await fs.rm(part, { force: true });
+    return existing;
+  }
   try {
     await remux(await FfmpegService.ensureBinary(), part, output);
-    await fs.rm(part, { force: true });
   } catch (error) {
     log.warn("[audio-recording] 重新封装失败，保留原始录音", error);
-    await fs.rename(part, output);
+    await fs.copyFile(part, output);
+  }
+  let saved;
+  try {
+    if (databaseModule.getDatabase(info.database) !== db)
+      throw new Error("录音所属资料库连接已变化");
+    saved = db.transaction(() => {
+      const note = AudioNoteTable.updateMeta(db, {
+        id: info.audioNoteId,
+        metaInfo: { type: "recording", resourcePath },
+      });
+      return durationMs && durationMs > 0
+        ? AudioNoteTable.updateDuration(db, { id: info.audioNoteId, durationMs })
+        : note;
+    })();
+  } catch (error) {
+    await fs.rm(output, { force: true }).catch(() => undefined);
+    throw error;
   }
   await fs.rm(infoOf(sessionId), { force: true });
-  const db = databaseModule.getDatabase(info.database);
-  if (!db) throw new Error("录音所属资料库未打开");
-  const note = AudioNoteTable.updateMeta(db, {
-    id: info.audioNoteId,
-    metaInfo: { type: "recording", resourcePath: toLibraryResourceReference(output, root()) },
-  });
-  return durationMs && durationMs > 0
-    ? AudioNoteTable.updateDuration(db, { id: info.audioNoteId, durationMs })
-    : note;
+  await fs.rm(part, { force: true });
+  return saved;
 }
 
 async function pending(): Promise<PendingRecording[]> {
@@ -114,7 +145,12 @@ async function pending(): Promise<PendingRecording[]> {
   const result: PendingRecording[] = [];
   for (const name of names) {
     const sessionId = name.replace(/\.json$/, "");
-    if (!name.endsWith(".json") || !SESSION_ID.test(sessionId) || writes.has(sessionId)) continue;
+    if (
+      !name.endsWith(".json") ||
+      !SESSION_ID.test(sessionId) ||
+      writes.has(`${root()}\0${sessionId}`)
+    )
+      continue;
     try {
       const info = await readInfo(sessionId);
       const { size } = await fs.stat(partOf(sessionId));
@@ -141,28 +177,40 @@ export default {
         await fs.writeFile(partOf(sessionId), new Uint8Array());
         const info: SessionInfo = { ...payload, startedAt: Date.now() };
         await fs.writeFile(infoOf(sessionId), JSON.stringify(info));
-        writes.set(sessionId, Promise.resolve());
+        writes.set(`${root()}\0${sessionId}`, Promise.resolve());
         return sessionId;
       }
     );
     registerLibraryHandler(
       "audio-recording:append",
-      (_event, sessionId: string, chunk: Uint8Array) =>
-        queue(sessionId, () => fs.appendFile(partOf(sessionId), chunk))
+      (_event, sessionId: string, chunk: Uint8Array) => {
+        if (finishing.has(`${root()}\0${sessionId}`)) throw new Error("录音正在收尾");
+        return queue(sessionId, async () => {
+          await readInfo(sessionId);
+          await fs.appendFile(partOf(sessionId), chunk);
+        });
+      }
     );
     registerLibraryHandler(
       "audio-recording:finish",
       async (_event, sessionId: string, durationMs?: number) => {
+        const key = `${root()}\0${sessionId}`;
+        const current = finishing.get(key);
+        if (current) return current;
+        const task = commit(sessionId, durationMs);
+        finishing.set(key, task);
         try {
-          return await commit(sessionId, durationMs);
+          return await task;
         } finally {
-          writes.delete(sessionId);
+          writes.delete(key);
+          finishing.delete(key);
         }
       }
     );
     registerLibraryHandler("audio-recording:discard", async (_event, sessionId: string) => {
-      await writes.get(sessionId);
-      writes.delete(sessionId);
+      if (finishing.has(`${root()}\0${sessionId}`)) throw new Error("录音正在收尾");
+      await writes.get(`${root()}\0${sessionId}`);
+      writes.delete(`${root()}\0${sessionId}`);
       await fs.rm(partOf(sessionId), { force: true });
       await fs.rm(infoOf(sessionId), { force: true });
     });

@@ -41,7 +41,7 @@ export function VideoRefCard({ info, time, imageUrl, onPreview, onOpenPage }: Vi
               {t("preview")}
             </Button>
           )}
-          {info.status?.place && (
+          {(info.status?.place || audio) && (
             <Button size="sm" variant="ghost" icon={ArrowUpRight} onClick={onOpenPage}>
               {t(audio ? "openInAudio" : "openInVideo")}
             </Button>

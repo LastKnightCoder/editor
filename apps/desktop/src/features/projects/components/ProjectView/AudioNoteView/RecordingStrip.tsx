@@ -80,6 +80,7 @@ export function RecordingStrip() {
         </span>
         <span className="flex-1" />
         <IconButton
+          disabled={active.finishing}
           aria-label={paused ? t("record.resume") : t("record.pause")}
           onClick={paused ? resume : pause}
         >
@@ -91,6 +92,7 @@ export function RecordingStrip() {
         </IconButton>
         <button
           type="button"
+          disabled={active.finishing}
           onClick={() => void stop()}
           className="text-tau-sm text-ink-1 hover:bg-hover rounded-tau-sm flex h-7 cursor-pointer items-center gap-1.5 px-3 font-medium shadow-[inset_0_0_0_1px_var(--tau-line-1)]"
         >

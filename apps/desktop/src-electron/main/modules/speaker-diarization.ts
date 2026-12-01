@@ -20,18 +20,26 @@ export default {
     ipcMain.handle("speaker-diarization:remove", () => removeDiarization());
     ipcMain.handle(
       "speaker-diarization:run",
-      async (_event, requestId: string, audioPath: string, numSpeakers?: number) => {
+      async (event, requestId: string, audioPath: string, numSpeakers?: number) => {
         const controller = new AbortController();
-        running.set(requestId, controller);
+        const key = `${event.sender.id}:${requestId}`;
+        running.set(key, controller);
+        const cancel = () => controller.abort();
+        event.sender.once("destroyed", cancel);
+        event.sender.once("render-process-gone", cancel);
+        event.sender.once("did-navigate", cancel);
         try {
           return await diarize(audioPath, { numSpeakers, signal: controller.signal });
         } finally {
-          running.delete(requestId);
+          running.delete(key);
+          event.sender.off("destroyed", cancel);
+          event.sender.off("render-process-gone", cancel);
+          event.sender.off("did-navigate", cancel);
         }
       }
     );
-    ipcMain.handle("speaker-diarization:cancel", (_event, requestId: string) => {
-      running.get(requestId)?.abort();
+    ipcMain.handle("speaker-diarization:cancel", (event, requestId: string) => {
+      running.get(`${event.sender.id}:${requestId}`)?.abort();
     });
   },
 };

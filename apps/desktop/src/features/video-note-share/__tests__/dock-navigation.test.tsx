@@ -331,3 +331,32 @@ it("播放器已离开目标时刻后，再点相同时间戳仍把真实媒体�
     expect(video.currentTime).toBe(12);
   }
 });
+
+it("无项目挂载的音频仍打开笔记页并在播放器登记后定位", async () => {
+  const audio = { sourceId: "library-id", kind: "audio-note" as const, entityId: "board-audio" };
+  wire.status.mockResolvedValue([
+    {
+      state: "available",
+      media: "audio",
+      videoNoteId: 15,
+      title: "访谈",
+      metaInfo: { type: "local", filePath: "/interview.mp3" },
+      localMissing: false,
+      place: null,
+      notes: [{ id: 23, contentId: 42 }],
+    },
+  ]);
+  await openVideoPage(audio, 12, 42);
+  expect(wire.opened).toHaveBeenCalledWith("audio-note-detail", {
+    id: 15,
+    title: "访谈",
+    audioNoteItemId: 23,
+  });
+  const seekTo = vi.fn();
+  const selectNote = vi.fn();
+  stop.push(
+    registerVideoPlayer(audio, { kind: "page", seekTo, selectNote, isVisible: () => true })
+  );
+  expect(seekTo.mock.calls[0][0]).toBe(12);
+  expect(selectNote).toHaveBeenCalledWith(23);
+});

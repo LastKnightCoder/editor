@@ -3,7 +3,7 @@
  * 分离会在交叉说话、远场录音时分错，这里让用户手动纠正。
  */
 
-import { useProjectAudioI18n } from "./i18n";
+import { useMediaNoteI18n } from "./i18n";
 import { useEffect, useState } from "react";
 import { Users } from "lucide-react";
 import { Button, Dialog, DialogBody, Input, cn } from "@tau/ui";
@@ -32,7 +32,7 @@ export function SpeakerDialog({
   onMerge,
   onReassign,
 }: SpeakerDialogProps) {
-  const { t } = useProjectAudioI18n();
+  const { t } = useMediaNoteI18n();
   const [name, setName] = useState("");
   const speakerTarget = target?.kind === "speaker" ? target.speakerId : null;
   useEffect(() => {

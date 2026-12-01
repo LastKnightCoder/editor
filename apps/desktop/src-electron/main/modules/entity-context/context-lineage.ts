@@ -220,7 +220,7 @@ function resolveNode(
                 itemId: row.item_id,
                 audioNoteItemId: node.id,
               }
-            : null,
+            : { page: "audio-note-detail", id: row.source_id, audioNoteItemId: node.id },
       };
     }
     case "web-clip":

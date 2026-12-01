@@ -24,6 +24,11 @@ export async function openContextTarget(target: ContextOpenTarget): Promise<void
     );
   }
   switch (target.page) {
+    case "audio-note-detail":
+      return openPage("audio-note-detail", {
+        id: target.id,
+        audioNoteItemId: target.audioNoteItemId,
+      });
     case "entity":
       return target.at || target.compose
         ? openEntity(target.ref, {
