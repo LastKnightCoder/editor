@@ -3,7 +3,7 @@ import type PluginManager from "../PluginManager";
 import type { CellCoord, CellValue, ColumnDef, RowData } from "../types";
 import {
   type ConvertContext,
-  type RawCell,
+  type CellInput,
   createCellConverter,
   prepareColumnForCells,
 } from "./cells";
@@ -52,7 +52,7 @@ export const convertContextOf = (table: TableContext): ConvertContext => ({
 
 /** 新列：类型按将写入的值推断，标题为「列 N」并避开已有标题 */
 export function inferNewColumn(
-  cells: readonly RawCell[],
+  cells: readonly CellInput[],
   existingTitles: Set<string>,
   title?: string
 ): ColumnDef {
@@ -74,17 +74,20 @@ export function inferNewColumn(
 export function writeBlock(
   table: TableContext,
   targets: { rowIds: (string | null)[]; columns: ColumnDef[] },
-  block: readonly (readonly RawCell[])[],
+  block: readonly (readonly CellInput[])[],
   changes: CellChanges,
-  options: { keepOnEmpty?: boolean } = {}
+  options: { keepOnEmpty?: ReadonlySet<string> } = {}
 ): CellWriteReport {
   const report: CellWriteReport = { written: 0, invalid: [], skipped: 0 };
   const newRows = new Map(changes.insertRows.map(row => [row.id, row]));
   const ctx = convertContextOf(table);
   targets.columns.forEach((column, columnIndex) => {
     const cells = block.map(row => row[columnIndex] ?? null);
-    const prepared = prepareColumnForCells(column, cells, table.plugins);
-    if (prepared !== column) {
+    const current = Object.hasOwn(changes.columnConfigs, column.id)
+      ? { ...column, config: changes.columnConfigs[column.id] }
+      : column;
+    const prepared = prepareColumnForCells(current, cells, table.plugins);
+    if (prepared !== current) {
       const added = changes.addColumns.find(item => item.id === column.id);
       if (added) added.config = prepared.config;
       else changes.columnConfigs[column.id] = prepared.config;
@@ -98,7 +101,7 @@ export function writeBlock(
         if (raw !== null && raw !== "") report.skipped++;
         return;
       }
-      if (result.kind === "empty" && options.keepOnEmpty) return;
+      if (result.kind === "empty" && options.keepOnEmpty?.has(rowId)) return;
       const value = result.kind === "value" ? result.value : null;
       if (result.kind === "invalid") report.invalid.push({ rowId, columnId: column.id });
       const inserted = newRows.get(rowId);

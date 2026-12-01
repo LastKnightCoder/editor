@@ -1,4 +1,4 @@
-import type { RawCell } from "./cells";
+import type { CellInput } from "./cells";
 import {
   type CellChanges,
   type CellWriteReport,
@@ -14,7 +14,7 @@ export type PasteOverflow = "create" | "truncate";
 
 export interface PasteInput {
   /** 剪贴板内容，按行 */
-  block: readonly (readonly RawCell[])[];
+  block: readonly (readonly CellInput[])[];
   /** 粘贴起点：当前视图里的行序与列序及起点位置 */
   rowIds: readonly string[];
   columnIds: readonly string[];
@@ -51,7 +51,7 @@ export function planPaste(table: TableContext, input: PasteInput): PastePlan {
     block = Array.from({ length: input.fillTo.rowCount }, () =>
       Array.from({ length: input.fillTo!.columnCount }, () => block[0][0])
     );
-  const width = Math.max(...block.map(row => row.length));
+  const width = block.reduce((width, row) => Math.max(width, row.length), 0);
   const available = input.columnIds.length - input.start.columnIndex;
   const extraColumns = Math.max(0, width - available);
   if (extraColumns && input.allowAddColumns && !input.overflow)

@@ -311,10 +311,7 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
     const showFirstMark = useMemoizedFn(() => {
       const [first] = store.getState().cellMarks;
       if (!first) return;
-      store.getState().selectCell(first.rowId, first.columnId);
-      rootRef.current
-        ?.querySelector(`[data-cell="${CSS.escape(`${first.rowId}:${first.columnId}`)}"]`)
-        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      store.getState().requestCellReveal(first);
     });
 
     useUndoRedoShortcut(
@@ -454,121 +451,130 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
 
     return (
       <DataTransferHostContext.Provider value={dataTransfer ?? null}>
-      <RelationContext.Provider value={relationContext}>
-        <DatabaseHostContext.Provider value={slots}>
-          <DatabaseFocusContext.Provider value={restoreFocus}>
-            <DatabaseWriteContext.Provider value={commitRowPatch}>
-              <DatabaseContext.Provider value={store}>
-                <ViewRegistryContext.Provider value={viewRegistry}>
-                  <div
-                    ref={rootRef}
-                    tabIndex={-1}
-                    onDragOver={event => {
-                      if (!canDropFile || !event.dataTransfer.types.includes("Files")) return;
-                      event.preventDefault();
-                      setDragging(true);
-                    }}
-                    onDragLeave={event => {
-                      if (!rootRef.current?.contains(event.relatedTarget as Node | null))
+        <RelationContext.Provider value={relationContext}>
+          <DatabaseHostContext.Provider value={slots}>
+            <DatabaseFocusContext.Provider value={restoreFocus}>
+              <DatabaseWriteContext.Provider value={commitRowPatch}>
+                <DatabaseContext.Provider value={store}>
+                  <ViewRegistryContext.Provider value={viewRegistry}>
+                    <div
+                      ref={rootRef}
+                      tabIndex={-1}
+                      onDragOver={event => {
+                        if (!canDropFile || !event.dataTransfer.types.includes("Files")) return;
+                        event.preventDefault();
+                        setDragging(true);
+                      }}
+                      onDragLeave={event => {
+                        if (!rootRef.current?.contains(event.relatedTarget as Node | null))
+                          setDragging(false);
+                      }}
+                      onDrop={event => {
+                        if (!canDropFile || !event.dataTransfer.files.length) return;
+                        event.preventDefault();
                         setDragging(false);
-                    }}
-                    onDrop={event => {
-                      if (!canDropFile || !event.dataTransfer.files.length) return;
-                      event.preventDefault();
-                      setDragging(false);
-                      const [dropped] = Array.from(event.dataTransfer.files);
-                      void dataTransfer
-                        ?.readDroppedFile?.(dropped)
-                        .then(file => {
-                          if (file) setImportFile(file);
-                          else toast.error(t("import.unsupported"));
-                        })
-                        .catch(error => {
-                          console.error("读取拖入的文件失败:", error);
-                          toast.error(t("import.readFailed"));
-                        });
-                    }}
-                    onPointerDownCapture={event => {
-                      if (
-                        event.target instanceof Node &&
-                        rootRef.current?.contains(event.target) &&
-                        !isEditableTarget(event.target)
-                      ) {
-                        rootRef.current.focus({ preventScroll: true });
-                      }
-                    }}
-                    className={cn(
-                      "relative flex h-full w-full flex-col overflow-hidden",
-                      !bare && "bg-surface border-line-1 shadow-card rounded-tau-md border",
-                      className,
-                      {
-                        "cursor-col-resize select-none": isResizing,
-                      }
-                    )}
-                  >
-                    <div className="shrink-0">
-                      <ViewTabs
-                        pluginManager={pluginMgr}
-                        viewRegistry={viewRegistry}
-                        onCreateView={handleCreateView}
-                        onDeleteView={handleDeleteView}
-                        onActiveViewIdChange={onActiveViewIdChange}
-                        onRenameView={handleRenameView}
-                        onUpdateView={handleUpdateView}
-                        onReorderViews={handleReorderViews}
-                        theme={finalTheme}
-                        bare={bare}
-                        toolbar={toolbar}
-                        dataMenu={
-                          <DataMenu
-                            pluginManager={pluginMgr}
-                            readonly={!!readonly}
-                            allowImport={config?.allowAddRow !== false}
-                            onImport={setImportFile}
-                          />
+                        const [dropped] = Array.from(event.dataTransfer.files);
+                        void dataTransfer
+                          ?.readDroppedFile?.(dropped)
+                          .then(file => {
+                            if (file) setImportFile(file);
+                            else toast.error(t("import.unsupported"));
+                          })
+                          .catch(error => {
+                            console.error("读取拖入的文件失败:", error);
+                            toast.error(
+                              error instanceof Error ? error.message : t("import.readFailed")
+                            );
+                          });
+                      }}
+                      onPointerDownCapture={event => {
+                        if (
+                          event.target instanceof Node &&
+                          rootRef.current?.contains(event.target) &&
+                          !isEditableTarget(event.target)
+                        ) {
+                          rootRef.current.focus({ preventScroll: true });
                         }
+                      }}
+                      className={cn(
+                        "relative flex h-full w-full flex-col overflow-hidden",
+                        !bare && "bg-surface border-line-1 shadow-card rounded-tau-md border",
+                        className,
+                        {
+                          "cursor-col-resize select-none": isResizing,
+                        }
+                      )}
+                    >
+                      <div className="shrink-0">
+                        <ViewTabs
+                          pluginManager={pluginMgr}
+                          viewRegistry={viewRegistry}
+                          onCreateView={handleCreateView}
+                          onDeleteView={handleDeleteView}
+                          onActiveViewIdChange={onActiveViewIdChange}
+                          onRenameView={handleRenameView}
+                          onUpdateView={handleUpdateView}
+                          onReorderViews={handleReorderViews}
+                          theme={finalTheme}
+                          bare={bare}
+                          toolbar={toolbar}
+                          dataMenu={
+                            <DataMenu
+                              pluginManager={pluginMgr}
+                              readonly={!!readonly}
+                              allowImport={config?.allowAddRow !== false}
+                              onImport={setImportFile}
+                            />
+                          }
+                        />
+                      </div>
+                      <RelationIssueBanner readonly={!!readonly} />
+                      <ImportResultBanner readonly={!!readonly} />
+                      <PasteOverflowPrompt
+                        rootRef={rootRef}
+                        onResolve={clipboard.resolvePendingPaste}
+                      />
+                      <PasteResultBar onShowMark={showFirstMark} />
+                      {dragging && (
+                        <div className="border-accent bg-surface/95 pointer-events-none absolute inset-3 z-40 grid place-items-center rounded-xl border-[1.5px] border-dashed">
+                          <div className="text-center">
+                            <div className="text-ink-1 font-medium">
+                              {t("import.drop.title", {
+                                table: dataTransfer?.title || t("export.defaultName"),
+                              })}
+                            </div>
+                            <div className="text-ink-3 text-tau-meta mt-1">
+                              {t("import.drop.hint")}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                      {importFile && (
+                        <ImportDialog
+                          file={importFile}
+                          tableTitle={dataTransfer?.title || t("export.defaultName")}
+                          pluginManager={pluginMgr}
+                          onClose={() => setImportFile(null)}
+                        />
+                      )}
+                      <div className="flex min-h-0 w-full flex-1 flex-col">{View}</div>
+                      <ConfirmDialog
+                        open={confirmDeleteViewId !== null}
+                        onOpenChange={open => {
+                          if (!open) setConfirmDeleteViewId(null);
+                        }}
+                        title={t("view.deleteTitle")}
+                        danger
+                        confirmText={t("common.delete")}
+                        onConfirm={() => handleConfirmDeleteView()}
                       />
                     </div>
-                    <RelationIssueBanner readonly={!!readonly} />
-                    <ImportResultBanner readonly={!!readonly} />
-                    <PasteOverflowPrompt rootRef={rootRef} onResolve={clipboard.resolvePendingPaste} />
-                    <PasteResultBar onShowMark={showFirstMark} />
-                    {dragging && (
-                      <div className="border-accent bg-surface/95 pointer-events-none absolute inset-3 z-40 grid place-items-center rounded-xl border-[1.5px] border-dashed">
-                        <div className="text-center">
-                          <div className="text-ink-1 font-medium">
-                            {t("import.drop.title", { table: dataTransfer?.title || t("export.defaultName") })}
-                          </div>
-                          <div className="text-ink-3 text-tau-meta mt-1">{t("import.drop.hint")}</div>
-                        </div>
-                      </div>
-                    )}
-                    {importFile && (
-                      <ImportDialog
-                        file={importFile}
-                        tableTitle={dataTransfer?.title || t("export.defaultName")}
-                        pluginManager={pluginMgr}
-                        onClose={() => setImportFile(null)}
-                      />
-                    )}
-                    <div className="flex min-h-0 w-full flex-1 flex-col">{View}</div>
-                    <ConfirmDialog
-                      open={confirmDeleteViewId !== null}
-                      onOpenChange={open => {
-                        if (!open) setConfirmDeleteViewId(null);
-                      }}
-                      title={t("view.deleteTitle")}
-                      danger
-                      confirmText={t("common.delete")}
-                      onConfirm={() => handleConfirmDeleteView()}
-                    />
-                  </div>
-                </ViewRegistryContext.Provider>
-              </DatabaseContext.Provider>
-            </DatabaseWriteContext.Provider>
-          </DatabaseFocusContext.Provider>
-        </DatabaseHostContext.Provider>
-      </RelationContext.Provider>
+                  </ViewRegistryContext.Provider>
+                </DatabaseContext.Provider>
+              </DatabaseWriteContext.Provider>
+            </DatabaseFocusContext.Provider>
+          </DatabaseHostContext.Provider>
+        </RelationContext.Provider>
       </DataTransferHostContext.Provider>
     );
   }

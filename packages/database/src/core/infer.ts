@@ -1,4 +1,4 @@
-import { type RawCell, rawToText } from "./cells";
+import { type RawCell, type CellInput, isCopiedCell, rawToText } from "./cells";
 import { parseBooleanText, parseDateText, parseNumberText } from "./textValues";
 import { withNamedOptions } from "../plugins/SelectPlugin/textOptions";
 
@@ -21,11 +21,13 @@ const isUrl = (text: string) => /^(https?:\/\/|www\.)\S+$/i.test(text);
  * 按一列的值推断字段类型：布尔 → 数字 → 日期 → 链接 → 单选 → 文本。
  * 空值不计入；全空的列为文本。
  */
-export function inferField(cells: readonly RawCell[]): InferredField {
-  const filled = cells.filter(
-    (cell): cell is Exclude<RawCell, null> =>
-      cell !== null && !(typeof cell === "string" && !cell.trim())
-  );
+export function inferField(cells: readonly CellInput[]): InferredField {
+  const filled = cells
+    .map(cell => (isCopiedCell(cell) ? cell.text : cell))
+    .filter(
+      (cell): cell is Exclude<RawCell, null> =>
+        cell !== null && !(typeof cell === "string" && !cell.trim())
+    );
   if (!filled.length) return { type: "text" };
   const share = (test: (cell: Exclude<RawCell, null>) => boolean) =>
     filled.filter(test).length / filled.length >= THRESHOLD;
@@ -54,7 +56,8 @@ export function inferField(cells: readonly RawCell[]): InferredField {
   ) {
     const showTime = filled.some(
       cell =>
-        (typeof cell === "object" && (new Date(cell.date).getHours() || new Date(cell.date).getMinutes())) ||
+        (typeof cell === "object" &&
+          (new Date(cell.date).getHours() || new Date(cell.date).getMinutes())) ||
         (typeof cell === "string" && parseDateText(cell)?.hasTime)
     );
     return { type: "date", config: showTime ? { showTime: true } : {} };

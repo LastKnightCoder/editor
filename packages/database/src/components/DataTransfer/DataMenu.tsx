@@ -2,25 +2,15 @@ import { useRef, useState } from "react";
 import { Copy, FileDown, FileUp, FileSpreadsheet, MoreHorizontal } from "lucide-react";
 import { Button, Checkbox, Menu, Popover, toast, cn } from "@tau/ui";
 import { useDatabaseStore } from "../../hooks";
-import { useDataTransferHost, type ExportFormat, type ImportFile } from "../../DataTransferHostContext";
+import {
+  useDataTransferHost,
+  type ExportFormat,
+  type ImportFile,
+} from "../../DataTransferHostContext";
 import type PluginManager from "../../PluginManager";
 import { useDatabaseI18n } from "../../i18n";
-import { serializeCells } from "../../core/clipboard";
-import { exportData, type ExportScope } from "./exportRows";
-
-/** 写入系统剪贴板：制表符文本与 HTML 表格 */
-async function writeClipboard(text: string, html: string) {
-  if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        "text/plain": new Blob([text], { type: "text/plain" }),
-        "text/html": new Blob([html], { type: "text/html" }),
-      }),
-    ]);
-    return;
-  }
-  await navigator.clipboard.writeText(text);
-}
+import { writeClipboard } from "../../core/clipboard";
+import { copyData, exportData, type ExportScope } from "./exportRows";
 
 /**
  * 工具栏最右的「⋯」：导入 CSV 或 Excel、导出、复制整个视图。
@@ -40,7 +30,9 @@ const DataMenu = ({
   const { t } = useDatabaseI18n();
   const host = useDataTransferHost();
   const store = useDatabaseStore();
-  const viewName = useDatabaseStore(state => state.views.find(view => view.id === state.activeViewId)?.name);
+  const viewName = useDatabaseStore(
+    state => state.views.find(view => view.id === state.activeViewId)?.name
+  );
   const rowCount = useDatabaseStore(state => state.projection.rows.length);
   const totalRows = useDatabaseStore(state => state.rows.length);
   const visibleColumns = useDatabaseStore(state => state.projection.columnIds.length);
@@ -55,11 +47,11 @@ const DataMenu = ({
   const title = [host?.title, viewName].filter(Boolean).join(" · ") || t("export.defaultName");
 
   const copy = async (exportScope: ExportScope, onlyVisible: boolean) => {
-    const data = exportData(store, pluginManager, exportScope, onlyVisible);
-    const { text, html } = serializeCells([data.headers, ...data.rows]);
+    const data = copyData(store, pluginManager, exportScope, onlyVisible);
+    const { text, html } = data;
     try {
       await writeClipboard(text, html);
-      toast.success(t("export.copied", { count: data.rows.length }));
+      toast.success(t("export.copied", { count: data.rowCount }));
     } catch (error) {
       console.error("复制表格失败:", error);
       toast.error(t("export.copyFailed"));
@@ -87,7 +79,7 @@ const DataMenu = ({
       if (file) onImport(file);
     } catch (error) {
       console.error("读取导入文件失败:", error);
-      toast.error(t("import.readFailed"));
+      toast.error(error instanceof Error ? error.message : t("import.readFailed"));
     }
   };
 
@@ -147,7 +139,9 @@ const DataMenu = ({
               )}
             >
               <span className="text-ink-1 flex items-center gap-2 font-medium">
-                <FileSpreadsheet className={cn("size-4", item === "csv" ? "text-tag-2" : "text-tag-1")} />
+                <FileSpreadsheet
+                  className={cn("size-4", item === "csv" ? "text-tag-2" : "text-tag-1")}
+                />
                 {item === "csv" ? "CSV" : "Excel"}
               </span>
               <span className="text-ink-3 text-tau-meta">
@@ -198,7 +192,13 @@ const DataMenu = ({
             <Copy className="size-3.5" />
             {t("export.copy")}
           </Button>
-          <Button variant="primary" size="sm" className="flex-1" disabled={busy} onClick={() => void save()}>
+          <Button
+            variant="primary"
+            size="sm"
+            className="flex-1"
+            disabled={busy}
+            onClick={() => void save()}
+          >
             {t("export.save")}
           </Button>
         </div>

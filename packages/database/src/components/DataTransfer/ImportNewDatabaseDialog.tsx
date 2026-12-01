@@ -7,14 +7,19 @@ import type { DatabaseExtension } from "../../extensions";
 import { installDatabaseExtensions } from "../../extensions";
 import { builtInPlugins } from "../../plugins";
 import { emptyRelated } from "../../core/relations";
-import { buildImportedTable, detectHeader, sheetToSource } from "../../core/importPlan";
+import {
+  buildImportedTable,
+  detectHeader,
+  sheetToSource,
+  IMPORT_ROW_LIMIT,
+} from "../../core/importPlan";
 import { inferField } from "../../core/infer";
 import { useDatabaseI18n, pluginDisplayName } from "../../i18n";
 import ColumnIcon from "../../ColumnIcon";
-import { IMPORT_ROW_LIMIT, NEW_COLUMN_TYPES } from "./ImportDialog";
+import { NEW_COLUMN_TYPES } from "./ImportDialog";
 
 const PREVIEW_ROWS = 6;
-const noop = () => {};
+const noop = () => undefined;
 const emptyExtensions: readonly DatabaseExtension[] = [];
 
 export interface ImportedDatabase {
@@ -40,31 +45,46 @@ export const ImportNewDatabaseDialog = ({
 }) => {
   const { t } = useDatabaseI18n();
   const pluginManager = useMemo(
-    () => installDatabaseExtensions(builtInPlugins as CellPlugin<unknown>[], extensions).pluginManager,
+    () =>
+      installDatabaseExtensions(builtInPlugins as CellPlugin<unknown>[], extensions).pluginManager,
     [extensions]
   );
   const [sheetIndex, setSheetIndex] = useState(0);
-  const sheet = file.sheets[sheetIndex] ?? { name: "", rows: [] };
+  const sheet = useMemo(
+    () => file.sheets[sheetIndex] ?? { name: "", rows: [] },
+    [file.sheets, sheetIndex]
+  );
   const [headerChoice, setHeaderChoice] = useState<Record<number, boolean>>({});
   const hasHeader = headerChoice[sheetIndex] ?? detectHeader(sheet.rows);
   const source = useMemo(() => sheetToSource(sheet.rows, hasHeader), [sheet, hasHeader]);
-  const defaultTitle = (file.sheets.length > 1 ? sheet.name : file.name.replace(/\.[^.]+$/, "")) || file.name;
+  const tooMany = source.records.length > IMPORT_ROW_LIMIT;
+  const defaultTitle =
+    (file.sheets.length > 1 ? sheet.name : file.name.replace(/\.[^.]+$/, "")) || file.name;
   const [title, setTitle] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<Record<string, { type?: string; skip?: boolean }>>({});
   const key = `${sheetIndex}:${hasHeader}`;
-  const list = source.headers.map((_, index) => {
-    const override = overrides[`${key}:${index}`];
-    if (!override?.type) return override?.skip ? { skip: true } : undefined;
-    const field = inferField(source.records.map(row => row[index] ?? null));
-    return { type: override.type, config: field.type === override.type ? field.config : undefined };
-  });
+  const list = useMemo(
+    () =>
+      source.headers.map((_, index) => {
+        const override = overrides[`${key}:${index}`];
+        if (tooMany) return undefined;
+        if (!override?.type) return override?.skip ? { skip: true } : undefined;
+        const field = inferField(source.records.map(row => row[index] ?? null));
+        return {
+          type: override.type,
+          config: field.type === override.type ? field.config : undefined,
+        };
+      }),
+    [source, overrides, key, tooMany]
+  );
   const built = useMemo(
-    () => buildImportedTable({ plugins: pluginManager, related: emptyRelated }, source, list),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pluginManager, source, JSON.stringify(list)]
+    () =>
+      tooMany
+        ? { columns: [], rows: [], invalid: [] }
+        : buildImportedTable({ plugins: pluginManager, related: emptyRelated }, source, list),
+    [pluginManager, source, tooMany, list]
   );
   const [busy, setBusy] = useState(false);
-  const tooMany = source.records.length > IMPORT_ROW_LIMIT;
   const counts = built.columns.reduce<Record<string, number>>((all, column) => {
     all[column.type] = (all[column.type] ?? 0) + 1;
     return all;
@@ -122,7 +142,9 @@ export const ImportNewDatabaseDialog = ({
       <div className="flex flex-col gap-4 px-6 pt-2 pb-4">
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex w-80 flex-col gap-1.5">
-            <span className="text-ink-2 text-tau-meta font-medium">{t("import.newDatabase.name")}</span>
+            <span className="text-ink-2 text-tau-meta font-medium">
+              {t("import.newDatabase.name")}
+            </span>
             <Input value={title ?? defaultTitle} onChange={event => setTitle(event.target.value)} />
           </label>
           {file.sheets.length > 1 && (
@@ -146,7 +168,9 @@ export const ImportNewDatabaseDialog = ({
             label={t("import.dialog.hasHeader")}
           />
         </div>
-        <span className="text-ink-2 text-tau-meta -mb-2 font-medium">{t("import.newDatabase.types")}</span>
+        <span className="text-ink-2 text-tau-meta -mb-2 font-medium">
+          {t("import.newDatabase.types")}
+        </span>
         <div className="ring-line-1 overflow-x-auto rounded-[10px] ring-1 ring-inset">
           <div
             className="grid min-w-max"
@@ -161,7 +185,9 @@ export const ImportNewDatabaseDialog = ({
                   className="border-line-1 flex h-10 items-center gap-1.5 border-b px-2"
                 >
                   {column && <ColumnIcon type={column.type} pluginManager={pluginManager} />}
-                  <span className={cn("truncate", column ? "text-ink-1" : "text-ink-3 line-through")}>
+                  <span
+                    className={cn("truncate", column ? "text-ink-1" : "text-ink-3 line-through")}
+                  >
                     {header}
                   </span>
                   <Menu
@@ -171,7 +197,9 @@ export const ImportNewDatabaseDialog = ({
                         type="button"
                         className="ring-line-1 text-ink-2 text-tau-micro ml-auto flex h-[22px] shrink-0 items-center gap-1 rounded-md pr-1.5 pl-2 ring-1 ring-inset"
                       >
-                        {column ? pluginDisplayName(t, column.type, column.type) : t("import.dialog.skip")}
+                        {column
+                          ? pluginDisplayName(t, column.type, column.type)
+                          : t("import.dialog.skip")}
                         <ChevronDown className="size-3" />
                       </button>
                     }
@@ -184,7 +212,9 @@ export const ImportNewDatabaseDialog = ({
                       >
                         <span className="flex w-full items-center gap-2">
                           {pluginDisplayName(t, type, type)}
-                          {column?.type === type && <Check className="text-accent-text ml-auto size-3.5" />}
+                          {column?.type === type && (
+                            <Check className="text-accent-text ml-auto size-3.5" />
+                          )}
                         </span>
                       </Menu.Item>
                     ))}
@@ -204,7 +234,9 @@ export const ImportNewDatabaseDialog = ({
               source.headers.map((_, index) => {
                 const kept = keptIndexes.indexOf(index);
                 const column = kept >= 0 ? built.columns[kept] : undefined;
-                const Renderer = column ? pluginManager.getPlugin(column.type)?.Renderer : undefined;
+                const Renderer = column
+                  ? pluginManager.getPlugin(column.type)?.Renderer
+                  : undefined;
                 return (
                   <div
                     key={`${row.id}:${index}`}
@@ -212,7 +244,11 @@ export const ImportNewDatabaseDialog = ({
                   >
                     {column && Renderer && (
                       <Renderer
-                        value={pluginManager.transformAfterLoad(column.type, row[column.id], column.config)}
+                        value={pluginManager.transformAfterLoad(
+                          column.type,
+                          row[column.id],
+                          column.config
+                        )}
                         column={column}
                         theme="light"
                         readonly

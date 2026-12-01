@@ -20,8 +20,11 @@ export function withNamedOptions(
   names: readonly string[]
 ): OptionsConfig {
   const options = [...(config?.options ?? [])];
+  const known = new Set(options.map(option => option.name.trim().toLowerCase()));
   for (const name of names) {
-    if (!name || options.some(option => sameName(option.name, name))) continue;
+    const key = name.trim().toLowerCase();
+    if (!name || known.has(key)) continue;
+    known.add(key);
     options.push({
       id: config?.optionIdFromName ? name : uuid(),
       name,
@@ -33,3 +36,33 @@ export function withNamedOptions(
 
 export const namesInTexts = (texts: readonly string[], multiple: boolean) =>
   multiple ? texts.flatMap(splitNames) : texts.map(text => text.trim());
+
+/** 只撤回导入添加且仍未被修改、使用的选项，保留之后的配置编辑 */
+export function revertImportedOptions(
+  current: unknown,
+  before: unknown,
+  after: unknown,
+  usedIds: ReadonlySet<string>
+): unknown {
+  const previous = (before as Partial<OptionsConfig> | undefined)?.options ?? [];
+  const imported = (after as Partial<OptionsConfig> | undefined)?.options ?? [];
+  const previousIds = new Set(previous.map(option => option.id));
+  const added = new Map(
+    imported.filter(option => !previousIds.has(option.id)).map(option => [option.id, option])
+  );
+  const config = current as Partial<OptionsConfig> | undefined;
+  const options = (config?.options ?? []).filter(option => {
+    const addedOption = added.get(option.id);
+    return (
+      !addedOption ||
+      usedIds.has(option.id) ||
+      JSON.stringify(option) !== JSON.stringify(addedOption)
+    );
+  });
+  if (
+    JSON.stringify(current) === JSON.stringify(after) &&
+    !options.some(option => added.has(option.id))
+  )
+    return before;
+  return { ...config, options };
+}

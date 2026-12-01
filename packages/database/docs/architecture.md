@@ -56,10 +56,10 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 ## 选区、复制粘贴与导入导出
 
 - 选区：store 的 `selectedCell` 是当前格，`selectionAnchor` 是区域的另一端（null 时只选这一格）；`core/selection.ts` 按投影的行序与列序求矩形。拖选、Shift 点击、Shift + 方向键、点行号 / 表头选整行整列、⌘A 全选；视图切换或任一端离开投影时锚点失效。
-- 批量写入统一为 `CellChanges`（新列、已有列的新配置、格子补丁、新行），经 `applyCellChanges` 一次提交、一步撤销。粘贴、⌫ 清空与导入都走它；转换不了的格子记在 `cellMarks`，下一次用户编辑时清除。
-- 文本转值由字段 model 声明：`fromText(text, column)` 返回值或 undefined，`withTextOptions(texts, column)` 在写入前补齐配置（单选、多选新建选项）。关联按目标行标题匹配、匹配不到留空，不在目标表新建行；公式、引用与未声明 `fromText` 的字段不接受写入。表格文件里已带类型的数字、布尔与日期先按类型直取。
-- 复制写制表符文本与 HTML 表格，文本写法（日期 YYYY-MM-DD、选项与关联写名字）能被粘贴原样读回；粘贴优先读 HTML 表格。剪贴板比剩余列宽时先问新建列（类型按内容推断）还是截断。
-- 导入导出：文件的选择、读取与保存由宿主经 `dataTransfer`（`DatabaseDataTransferHost`）提供，包内收到的是按工作表分好的格子（`ImportFile`）。导入到已有表由 `planImport` 生成 `CellChanges` 与撤销信息，重名按单列匹配新增、更新（空值不覆盖）或跳过；导入为新数据库用 `buildImportedTable` 推断每列类型，独立组件 `ImportNewDatabaseDialog` 不依赖 Database 实例。导出取派生后的值，CSV 由 `toCsv` 生成（UTF-8 带 BOM）。
+- 批量写入统一为 `CellChanges`（新列、已有列的新配置、格子补丁、新行），经 `applyCellChanges` 一次提交、一步撤销。粘贴、⌫ 清空与导入都走它；转换不了的格子记在 `cellMarks`，下一次用户编辑时清除。定位可见问题格时由表格虚拟列表先挂载再滚动；视图外的问题格打开所在行的详情，保持当前视图的数据范围。
+- 文本转值由字段 model 声明：`fromText(text, column)` 接收保留首尾空白的非空文本，返回值或 undefined，`withTextOptions(texts, column)` 在写入前补齐配置（单选、多选新建选项）。关联按目标行标题匹配、匹配不到留空，不在目标表新建行；只读列、公式、引用与未声明 `fromText` 的字段不接受文本写入；清空独立判断可写性，不依赖文本转换能力。表格文件里已带类型的数字、布尔与日期先按类型直取。
+- 复制写制表符文本与 HTML 表格，外部表示中日期为本地绝对日期、选项与关联为名字；HTML 同时携带字段类型、必要配置及原值，Tau 内部粘贴保留日期范围和关联行身份，跨类型或外部粘贴按文本转换。HTML 表格展开跨行、跨列合并；富格式剪贴板写入失败时降级到纯文本。剪贴板比剩余列宽时先问新建列（类型按内容推断）还是截断。
+- 导入导出：文件的选择、读取与保存由宿主经 `dataTransfer`（`DatabaseDataTransferHost`）提供，包内收到的是按工作表分好的格子（`ImportFile`）。导入到已有表由 `planImport` 生成 `CellChanges` 与撤销信息，重名按目标字段转换后的值匹配新增、更新（空值不覆盖）或跳过；撤销导入按前后差量恢复格子与选项配置，保留后续手工改值、配置修改及仍被使用的新选项；导入为新数据库用 `buildImportedTable` 推断每列类型，独立组件 `ImportNewDatabaseDialog` 不依赖 Database 实例。导出取派生并按字段读取规则归一化后的值，CSV 由 `toCsv` 生成（UTF-8 带 BOM），文本空白原样保留。桌面文件宿主支持 UTF-8、GB18030/GBK 与带 BOM 的 UTF-16 文本；Excel 完整加载前流式校验每表 20 万行、整本展开 100 万格、解压 128 MB 的读取限额（含隐藏表），导入规划上限为 5 万行；无缓存结果的公式明确报错。
 
 ## 视图系统
 

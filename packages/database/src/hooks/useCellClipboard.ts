@@ -5,10 +5,10 @@ import type { DatabaseStoreType } from "../DatabaseContext";
 import type PluginManager from "../PluginManager";
 import type { DatabaseConfig } from "../types";
 import { rangeBetween, type CellRange } from "../core/selection";
-import { exportMatrix, readClipboard, serializeCells } from "../core/clipboard";
+import { readClipboard, serializeCopiedCells } from "../core/clipboard";
 import { emptyCellChanges } from "../core/cellChanges";
 import { planPaste, type PasteOverflow } from "../core/paste";
-import { acceptsCellText, type RawCell } from "../core/cells";
+import { canClearCell, type CellInput } from "../core/cells";
 import type { PendingPaste } from "../DatabaseStore";
 
 interface ClipboardOptions {
@@ -45,7 +45,7 @@ export function useCellClipboard({ store, plugins, rootRef, readonly, config }: 
     const columns = range.columnIds
       .map(id => state.columns.find(column => column.id === id))
       .filter(column => column !== undefined);
-    const { text, html } = serializeCells(exportMatrix(rows, columns, plugins).rows);
+    const { text, html } = serializeCopiedCells(rows, columns, plugins);
     event.clipboardData?.setData("text/plain", text);
     event.clipboardData?.setData("text/html", html);
     event.preventDefault();
@@ -57,14 +57,18 @@ export function useCellClipboard({ store, plugins, rootRef, readonly, config }: 
     const changes = emptyCellChanges();
     for (const columnId of range.columnIds) {
       const column = state.columns.find(item => item.id === columnId);
-      if (!column || column.readonly || !acceptsCellText(column, plugins)) continue;
+      if (!column || !canClearCell(column, plugins)) continue;
       for (const rowId of range.rowIds) changes.patches.push({ rowId, columnId, value: null });
     }
     state.applyCellChanges(changes);
   });
 
   const runPaste = useMemoizedFn(
-    (pending: Omit<PendingPaste, "extraColumns" | "availableColumns">, overflow?: PasteOverflow) => {
+    (
+      pending: Omit<PendingPaste, "extraColumns" | "availableColumns">,
+      overflow?: PasteOverflow
+    ) => {
+      if (readonly) return;
       const state = store.getState();
       const { rowIds, columnIds } = state.projection;
       const start = {
@@ -95,7 +99,10 @@ export function useCellClipboard({ store, plugins, rootRef, readonly, config }: 
       if (pastedRows.length && pastedColumns.length)
         store.getState().selectRange(
           { rowId: pastedRows[0], columnId: pastedColumns[0] },
-          { rowId: pastedRows[pastedRows.length - 1], columnId: pastedColumns[pastedColumns.length - 1] }
+          {
+            rowId: pastedRows[pastedRows.length - 1],
+            columnId: pastedColumns[pastedColumns.length - 1],
+          }
         );
       store.getState().setClipboardState({
         pendingPaste: null,
@@ -127,7 +134,7 @@ export function useCellClipboard({ store, plugins, rootRef, readonly, config }: 
     if (readonly || !owns(event)) return;
     const range = currentRange(store);
     if (!range) return;
-    const block: RawCell[][] = readClipboard({
+    const block: CellInput[][] = readClipboard({
       html: event.clipboardData?.getData("text/html"),
       text: event.clipboardData?.getData("text/plain"),
     });

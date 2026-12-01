@@ -1,4 +1,4 @@
-import React, { useRef, memo, useState, useMemo, useEffect } from "react";
+import React, { useRef, memo, useState, useMemo, useEffect, useLayoutEffect } from "react";
 import { useClickAway, useMemoizedFn } from "ahooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ColumnDef, ColumnCellValue, CellValue, CellCoord, RowData } from "../../types";
@@ -285,6 +285,30 @@ const TableView: React.FC<TableViewProps> = memo(
       overscan: 10,
     });
 
+    const reveal = useDatabaseStore(state => state.cellRevealRequest);
+    const located = useRef<number | null>(null);
+    const virtualItems = rowVirtualizer.getVirtualItems();
+    useLayoutEffect(() => {
+      if (!reveal) {
+        located.current = null;
+        return;
+      }
+      const index = flatItems.findIndex(
+        item => item.type === "row" && item.row.id === reveal.rowId
+      );
+      if (index >= 0) rowVirtualizer.scrollToIndex(index, { align: "auto" });
+    }, [reveal, flatItems, rowVirtualizer]);
+    useLayoutEffect(() => {
+      if (!reveal || located.current === reveal.nonce) return;
+      const cell = scrollParentRef.current?.querySelector<HTMLElement>(
+        `[data-cell="${CSS.escape(`${reveal.rowId}:${reveal.columnId}`)}"]`
+      );
+      if (cell) {
+        cell.scrollIntoView({ block: "nearest", inline: "nearest" });
+        located.current = reveal.nonce;
+      }
+    }, [reveal, virtualItems]);
+
     useEffect(() => {
       const scrollElement = scrollParentRef.current;
       if (!scrollElement) return;
@@ -384,7 +408,7 @@ const TableView: React.FC<TableViewProps> = memo(
               }}
               ref={tableBodyRef}
             >
-              {rowVirtualizer.getVirtualItems().map(virtualRow => {
+              {virtualItems.map(virtualRow => {
                 const item = flatItems[virtualRow.index];
                 if (!item) return null;
                 if (item.type === "header") {

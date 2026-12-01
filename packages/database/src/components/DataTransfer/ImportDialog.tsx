@@ -9,6 +9,8 @@ import { useDatabaseI18n, pluginDisplayName } from "../../i18n";
 import { acceptsCellText, rawToText } from "../../core/cells";
 import { inferField } from "../../core/infer";
 import {
+  IMPORT_ROW_LIMIT,
+  countImportMatches,
   type ImportDuplicate,
   type ImportTarget,
   defaultImportTargets,
@@ -19,13 +21,24 @@ import {
 import { primaryColumnOf } from "../../core/relations";
 import ColumnIcon from "../../ColumnIcon";
 
-/** 单次导入的行数上限，与表格一次能稳定承载的规模一致 */
-export const IMPORT_ROW_LIMIT = 50_000;
 /** 新建列可选的类型：不含需要额外配置的公式、关联与引用 */
-export const NEW_COLUMN_TYPES = ["text", "number", "select", "multiSelect", "date", "checkbox", "link", "star"];
+export const NEW_COLUMN_TYPES = [
+  "text",
+  "number",
+  "select",
+  "multiSelect",
+  "date",
+  "checkbox",
+  "link",
+  "star",
+];
 
 const targetKey = (target: ImportTarget) =>
-  target.kind === "column" ? `col:${target.columnId}` : target.kind === "new" ? `new:${target.type}` : "skip";
+  target.kind === "column"
+    ? `col:${target.columnId}`
+    : target.kind === "new"
+      ? `new:${target.type}`
+      : "skip";
 
 const sampleOf = (cells: unknown[]) =>
   cells
@@ -60,17 +73,30 @@ const ImportDialog = ({
       setClipboardState: state.setClipboardState,
     }));
   const [sheetIndex, setSheetIndex] = useState(0);
-  const sheet = file.sheets[sheetIndex] ?? { name: "", rows: [] };
+  const sheet = useMemo(
+    () => file.sheets[sheetIndex] ?? { name: "", rows: [] },
+    [file.sheets, sheetIndex]
+  );
   const [headerChoice, setHeaderChoice] = useState<Record<number, boolean>>({});
   const hasHeader = headerChoice[sheetIndex] ?? detectHeader(sheet.rows);
   const source = useMemo(() => sheetToSource(sheet.rows, hasHeader), [sheet, hasHeader]);
+  const tooMany = source.records.length > IMPORT_ROW_LIMIT;
   const [targetsBySheet, setTargetsBySheet] = useState<Record<string, ImportTarget[]>>({});
   const sourceKey = `${sheetIndex}:${hasHeader}`;
-  const targets = targetsBySheet[sourceKey] ?? defaultImportTargets(source, columns);
+  const defaults = useMemo(
+    () =>
+      tooMany
+        ? source.headers.map((): ImportTarget => ({ kind: "skip" }))
+        : defaultImportTargets(source, columns),
+    [source, columns, tooMany]
+  );
+  const targets = targetsBySheet[sourceKey] ?? defaults;
   const primary = primaryColumnOf(columns);
   const [duplicate, setDuplicate] = useState<ImportDuplicate>({ mode: "append" });
   const writable = columns.filter(column => acceptsCellText(column, pluginManager));
-  const mappedColumnIds = targets.flatMap(target => (target.kind === "column" ? [target.columnId] : []));
+  const mappedColumnIds = targets.flatMap(target =>
+    target.kind === "column" ? [target.columnId] : []
+  );
   const matchColumnId =
     duplicate.mode === "append"
       ? (mappedColumnIds.find(id => id === primary?.id) ?? mappedColumnIds[0])
@@ -78,22 +104,28 @@ const ImportDialog = ({
 
   const plan = useMemo(
     () =>
-      planImport({ columns, rows, plugins: pluginManager, related }, source, targets, duplicate),
-    [columns, rows, pluginManager, related, source, targets, duplicate]
+      tooMany
+        ? null
+        : planImport(
+            { columns, rows, plugins: pluginManager, related },
+            source,
+            targets,
+            duplicate
+          ),
+    [columns, rows, pluginManager, related, source, targets, duplicate, tooMany]
   );
   const matched = useMemo(() => {
-    if (!matchColumnId) return 0;
-    const probe = planImport(
+    if (!matchColumnId || tooMany) return 0;
+    return countImportMatches(
       { columns, rows, plugins: pluginManager, related },
-      { headers: source.headers, records: source.records },
+      source,
       targets,
-      { mode: "skip", columnId: matchColumnId }
+      matchColumnId
     );
-    return probe.skippedRows;
-  }, [columns, rows, pluginManager, related, source, targets, matchColumnId]);
-  const tooMany = source.records.length > IMPORT_ROW_LIMIT;
+  }, [columns, rows, pluginManager, related, source, targets, matchColumnId, tooMany]);
 
   const setTarget = (index: number, key: string) => {
+    if (tooMany) return;
     const next = [...targets];
     if (key === "skip") next[index] = { kind: "skip" };
     else if (key.startsWith("col:")) next[index] = { kind: "column", columnId: key.slice(4) };
@@ -112,7 +144,11 @@ const ImportDialog = ({
 
   const targetOptions = (index: number) => {
     const current = targets[index];
-    const newType = current.kind === "new" ? current.type : inferField(source.records.map(row => row[index] ?? null)).type;
+    if (tooMany) return [];
+    const newType =
+      current.kind === "new"
+        ? current.type
+        : inferField(source.records.map(row => row[index] ?? null)).type;
     return [
       ...writable.map(column => ({
         value: `col:${column.id}`,
@@ -127,7 +163,9 @@ const ImportDialog = ({
             <ColumnIcon type={type} pluginManager={pluginManager} />
             {t("import.dialog.newColumn", { type: pluginDisplayName(t, type, type) })}
             {type === newType && current.kind !== "new" && (
-              <span className="text-ink-3 text-tau-meta ml-auto">{t("import.dialog.inferred")}</span>
+              <span className="text-ink-3 text-tau-meta ml-auto">
+                {t("import.dialog.inferred")}
+              </span>
             )}
           </span>
         ),
@@ -139,12 +177,13 @@ const ImportDialog = ({
   };
 
   const apply = () => {
+    if (!plan) return;
     applyCellChanges(plan.changes);
     setCellMarks(plan.invalid);
     setClipboardState({
       importResult: {
-        inserted: plan.inserted,
-        updated: plan.updated,
+        inserted: plan?.inserted ?? 0,
+        updated: plan?.updated ?? 0,
         skippedRows: plan.skippedRows,
         invalid: plan.invalid,
         undo: plan.undo,
@@ -177,10 +216,10 @@ const ImportDialog = ({
             {tooMany
               ? t("import.dialog.tooMany", { limit: IMPORT_ROW_LIMIT.toLocaleString() })
               : t("import.dialog.summary", {
-                  inserted: plan.inserted,
-                  updated: plan.updated,
-                  columns: plan.changes.addColumns.length,
-                  invalid: plan.invalid.length,
+                  inserted: plan?.inserted ?? 0,
+                  updated: plan?.updated ?? 0,
+                  columns: plan?.changes.addColumns.length ?? 0,
+                  invalid: plan?.invalid.length ?? 0,
                 })}
           </span>
           <Button variant="secondary" size="sm" onClick={onClose}>
@@ -189,10 +228,12 @@ const ImportDialog = ({
           <Button
             variant="primary"
             size="sm"
-            disabled={tooMany || !source.records.length || !targets.some(target => target.kind !== "skip")}
+            disabled={
+              tooMany || !source.records.length || !targets.some(target => target.kind !== "skip")
+            }
             onClick={apply}
           >
-            {t("import.dialog.confirm", { count: plan.inserted + plan.updated })}
+            {t("import.dialog.confirm", { count: (plan?.inserted ?? 0) + (plan?.updated ?? 0) })}
           </Button>
         </div>
       }
@@ -205,7 +246,10 @@ const ImportDialog = ({
           <span className="flex flex-col">
             <span className="text-ink-1 font-medium">{file.name}</span>
             <span className="text-ink-3 text-tau-meta">
-              {t("import.dialog.size", { rows: source.records.length, columns: source.headers.length })}
+              {t("import.dialog.size", {
+                rows: source.records.length,
+                columns: source.headers.length,
+              })}
             </span>
           </span>
           {file.sheets.length > 1 && (
@@ -239,9 +283,11 @@ const ImportDialog = ({
           </div>
           {source.headers.map((header, index) => {
             const target = targets[index];
-            const report = plan.columns[index];
+            const report = plan?.columns[index] ?? { invalid: 0, skipped: false, newOptions: [] };
             const column =
-              target.kind === "column" ? columns.find(item => item.id === target.columnId) : undefined;
+              target.kind === "column"
+                ? columns.find(item => item.id === target.columnId)
+                : undefined;
             return (
               <div
                 key={`${sourceKey}:${index}`}
@@ -250,13 +296,16 @@ const ImportDialog = ({
                 <span className="flex min-w-0 flex-col">
                   <span className="text-ink-1 truncate">{header}</span>
                   <span className="text-ink-3 text-tau-meta truncate">
-                    {sampleOf(source.records.map(row => row[index]))}
+                    {sampleOf(source.records.slice(0, 20).map(row => row[index]))}
                   </span>
                 </span>
                 <ArrowRight className="text-ink-3 size-3.5" />
                 <Select
                   size="sm"
-                  className={cn("w-[214px]", target.kind === "new" && "[&_button]:text-accent-text")}
+                  className={cn(
+                    "w-[214px]",
+                    target.kind === "new" && "[&_button]:text-accent-text"
+                  )}
                   matchTriggerWidth={false}
                   searchable
                   options={targetOptions(index)}
@@ -271,12 +320,18 @@ const ImportDialog = ({
                       <TriangleAlert className="size-3" />
                       {t("import.dialog.invalid", {
                         count: report.invalid,
-                        type: pluginDisplayName(t, column?.type ?? (target.kind === "new" ? target.type : ""), ""),
+                        type: pluginDisplayName(
+                          t,
+                          column?.type ?? (target.kind === "new" ? target.type : ""),
+                          ""
+                        ),
                       })}
                     </span>
                   ) : report.newOptions.length ? (
                     <span className="text-ink-3">
-                      {t("import.dialog.newOptions", { names: report.newOptions.slice(0, 4).join("、") })}
+                      {t("import.dialog.newOptions", {
+                        names: report.newOptions.slice(0, 4).join("、"),
+                      })}
                     </span>
                   ) : (
                     <span className="text-tag-1">{t("import.dialog.ok")}</span>
@@ -339,7 +394,13 @@ const ImportDialog = ({
   );
 };
 
-function OptionLabel({ column, pluginManager }: { column: ColumnDef; pluginManager: PluginManager }) {
+function OptionLabel({
+  column,
+  pluginManager,
+}: {
+  column: ColumnDef;
+  pluginManager: PluginManager;
+}) {
   return (
     <span className="flex items-center gap-2">
       <ColumnIcon type={column.type} pluginManager={pluginManager} />

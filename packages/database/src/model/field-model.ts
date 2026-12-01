@@ -13,7 +13,7 @@ export interface DatabaseFieldModel<TConfig = unknown> {
   valueType?: ValueType | ((column: ColumnDef<TConfig>) => ValueType | undefined);
   toScalar?(value: CellValue, column: ColumnDef<TConfig>): Scalar;
   /**
-   * 文本 → 单元格值（粘贴、导入用）。传入的文本已去掉首尾空白且非空；
+   * 文本 → 单元格值（粘贴、导入用）。传入的文本保留首尾空白，空值由调用方处理；
    * 转换不了返回 undefined。不声明的字段不接受粘贴与导入。
    */
   fromText?(text: string, column: ColumnDef<TConfig>): CellValue | undefined;

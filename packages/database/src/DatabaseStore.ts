@@ -20,7 +20,8 @@ import { emptyQuery, projectDatabase, type DatabaseProjection } from "./core/pro
 import { emptyRelated, isDerivedFieldType, type RelatedTables } from "./core/relations";
 import type { CellChanges } from "./core/cellChanges";
 import type { ImportUndo } from "./core/importPlan";
-import type { RawCell } from "./core/cells";
+import type { CellInput } from "./core/cells";
+import { revertImportedOptions } from "./plugins/SelectPlugin/textOptions";
 
 export interface PasteResult {
   written: number;
@@ -32,7 +33,7 @@ export interface PasteResult {
 }
 
 export interface PendingPaste {
-  block: RawCell[][];
+  block: CellInput[][];
   start: CellCoord;
   fillTo?: { rowCount: number; columnCount: number };
   extraColumns: number;
@@ -81,6 +82,9 @@ interface TableState {
   requestRowDetail(rowId: string): void;
   /** 视图处理完请求后清除，切换视图时不会重复打开 */
   clearRowDetailRequest(): void;
+  /** 定位可见问题格；视图外的格子通过行详情查看 */
+  cellRevealRequest: (CellCoord & { nonce: number }) | null;
+  requestCellReveal(cell: CellCoord): void;
   projection: DatabaseProjection;
   lastChange: DatabaseChange | null;
   setQuery(query: Partial<DatabaseQuery>): void;
@@ -271,6 +275,13 @@ export const createDatabaseStore = (
       const previousViewType = before.views.find(view => view.id === before.activeViewId)?.type;
       const switchedView =
         next.activeViewId !== before.activeViewId || viewType !== previousViewType;
+      const cellRevealRequest =
+        switchedView ||
+        viewChanged ||
+        (dataChanged && source === "user") ||
+        next.query !== before.query
+          ? null
+          : next.cellRevealRequest;
       const projection =
         dataChanged ||
         viewChanged ||
@@ -303,6 +314,7 @@ export const createDatabaseStore = (
         ...(externalReset ?? {}),
         views: next.views,
         projection,
+        cellRevealRequest,
         selectedCell: switchedView ? null : validCell(next.selectedCell),
         editingCell: switchedView ? null : validCell(next.editingCell),
         selectionAnchor: switchedView ? null : validCell(next.selectionAnchor),
@@ -603,6 +615,23 @@ export const createDatabaseStore = (
         );
       },
 
+      cellRevealRequest: null,
+      requestCellReveal: cell => {
+        const state = get();
+        if (
+          !state.projection.rowIds.includes(cell.rowId) ||
+          !state.projection.columnIds.includes(cell.columnId)
+        ) {
+          state.requestRowDetail(cell.rowId);
+          return;
+        }
+        set({
+          cellRevealRequest: { ...cell, nonce: (state.cellRevealRequest?.nonce ?? 0) + 1 },
+          selectedCell: cell,
+          selectionAnchor: null,
+          editingCell: null,
+        });
+      },
       selectionAnchor: null,
       cellMarks: [],
       pasteResult: null,
@@ -615,11 +644,17 @@ export const createDatabaseStore = (
         set({
           selectedCell: { rowId, columnId },
           selectionAnchor: extend ? (selectionAnchor ?? selectedCell) : null,
+          cellRevealRequest: null,
           editingCell: null,
         });
       },
       selectRange: (anchor, focus) => {
-        set({ selectionAnchor: anchor, selectedCell: focus, editingCell: null });
+        set({
+          selectionAnchor: anchor,
+          selectedCell: focus,
+          editingCell: null,
+          cellRevealRequest: null,
+        });
       },
       applyCellChanges: changes => {
         if (
@@ -637,7 +672,7 @@ export const createDatabaseStore = (
             }
             for (const column of changes.addColumns) {
               state.columns.push(column);
-              state.viewConfig.columnOrder = [...state.viewConfig.columnOrder, column.id];
+              state.viewConfig.columnOrder.push(column.id);
               state.columnWidths[column.id] = column.width || 200;
             }
             const index = new Map(state.rows.map((row, position) => [row.id, position]));
@@ -647,7 +682,7 @@ export const createDatabaseStore = (
             }
             for (const row of changes.insertRows) {
               state.rows.push(row);
-              state.viewConfig.rowOrder = [...state.viewConfig.rowOrder, row.id];
+              state.viewConfig.rowOrder.push(row.id);
             }
           })
         );
@@ -670,11 +705,30 @@ export const createDatabaseStore = (
                 row[cell.columnId] = cell.before;
             }
             state.columns = state.columns.filter(column => !added.has(column.id));
-            state.viewConfig.columnOrder = state.viewConfig.columnOrder.filter(id => !added.has(id));
+            state.viewConfig.columnOrder = state.viewConfig.columnOrder.filter(
+              id => !added.has(id)
+            );
             for (const row of state.rows) for (const id of added) delete row[id];
-            for (const [columnId, config] of Object.entries(undo.configsBefore)) {
-              const column = state.columns.find(item => item.id === columnId);
-              if (column) column.config = config;
+            for (const saved of undo.columnConfigs) {
+              const column = state.columns.find(item => item.id === saved.columnId);
+              if (!column || column.type !== saved.type) continue;
+              if (column.type === "select" || column.type === "multiSelect") {
+                const used = new Set<string>();
+                for (const row of state.rows) {
+                  const value = row[column.id];
+                  if (typeof value === "string") used.add(value);
+                  else if (Array.isArray(value))
+                    for (const id of value) if (typeof id === "string") used.add(id);
+                }
+                column.config = revertImportedOptions(
+                  column.config,
+                  saved.before,
+                  saved.after,
+                  used
+                );
+              } else if (JSON.stringify(column.config) === JSON.stringify(saved.after)) {
+                column.config = saved.before;
+              }
             }
           })
         );
@@ -693,7 +747,7 @@ export const createDatabaseStore = (
       },
 
       clearCellSelection: () => {
-        set({ selectedCell: null, editingCell: null });
+        set({ selectedCell: null, editingCell: null, cellRevealRequest: null });
       },
 
       commitHistory: () => {
@@ -936,6 +990,7 @@ export const createDatabaseStore = (
         set({
           selectedCell: { rowId: newRowId, columnId: newColumnId },
           selectionAnchor: extend ? (selectionAnchor ?? selectedCell) : null,
+          cellRevealRequest: null,
         });
       },
 
