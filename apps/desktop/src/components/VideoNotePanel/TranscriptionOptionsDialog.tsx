@@ -133,6 +133,7 @@ export function TranscriptionOptionsDialog({
   return (
     <Dialog
       title={transcriptionText("ui.transcriptionOptionsForThisRun")}
+      width={640}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
