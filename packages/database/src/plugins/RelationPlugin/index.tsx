@@ -5,6 +5,7 @@ import { relationIdsOf, relationTitlesOf } from "../../core/relations";
 import { relationFieldModel } from "./model";
 import Renderer from "./Renderer";
 import Editor from "./Editor";
+import RelationDetail from "./RelationDetail";
 import RelationConfigPanel, { validateRelationConfig } from "./ConfigPanel";
 
 const titlesText = (titles: readonly string[]) => titles.join("、");
@@ -43,6 +44,7 @@ const RelationPlugin: CellPlugin<RelationColumnConfig> = {
   model: relationFieldModel,
   Renderer,
   Editor,
+  DetailRenderer: RelationDetail,
   Icon: ({ className }) => <Workflow className={className} />,
   ConfigPanel: RelationConfigPanel,
   validateConfig: validateRelationConfig,

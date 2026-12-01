@@ -36,6 +36,8 @@ import RowCover from "./RowCover";
 import { DatabaseWriteContext } from "../../DatabaseWriteContext";
 import RowDetailHeader from "./RowDetailHeader";
 import TitleField from "./TitleField";
+import { RelationStackContext } from "./RelationStackContext";
+import { useRelatedRowFrame, type RelatedFrame } from "./RelatedRowFrame";
 import {
   collectFoldedColumnIds,
   coverImagesOf,
@@ -89,6 +91,13 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
     const [saveFailed, setSaveFailed] = useState(false);
     const [summaryOpen, setSummaryOpen] = useState(false);
     const bodyRef = useRef<RowDetailBodyHandle>(null);
+    // 叠开的关联行；每层记下进入时上一层的标题，作为返回胶囊的文字
+    const [stack, setStack] = useState<(RelatedFrame & { backTitle: string })[]>([]);
+    const [stackRowId, setStackRowId] = useState(currentId);
+    if (stackRowId !== currentId) {
+      setStackRowId(currentId);
+      setStack([]);
+    }
     const {
       row: storedRow,
       rowIds,
@@ -110,17 +119,22 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
       updateCellValue: state.updateCellValue,
       activeView: state.views.find(view => view.id === state.activeViewId),
     }));
+    const projectedRow = useDatabaseStore(state =>
+      state.projection.rows.find(item => item.id === currentId)
+    );
 
     const [retainedRow, setRetainedRow] = useState(storedRow);
     if (storedRow && retainedRow !== storedRow) setRetainedRow(storedRow);
     const row =
       storedRow ?? (retainRowDetail && retainedRow?.id === currentId ? retainedRow : undefined);
 
-    // 公式列的值只在派生行里；宿主正文仍拿存储行，避免派生值被当作补丁写回
-    const displayRow = useMemo(
-      () => (row ? (getRowDeriver(columns, pluginManager)?.(row) ?? row) : undefined),
-      [row, columns, pluginManager]
-    );
+    // 公式、引用与关联标题只在派生行里；宿主正文仍拿存储行，避免派生值被当作补丁写回。
+    // 投影里有这一行时用投影（含引用列），离开结果的行退回只派生公式
+    const displayRow = useMemo(() => {
+      if (!row) return undefined;
+      if (projectedRow && projectedRow.id === row.id) return projectedRow;
+      return getRowDeriver(columns, pluginManager)?.(row) ?? row;
+    }, [row, projectedRow, columns, pluginManager]);
 
     const orderedColumns = useMemo(
       () => orderVisibleColumns(columns, columnOrder),
@@ -207,6 +221,8 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
 
     const handleKeyDown = useMemoizedFn((e: KeyboardEvent<HTMLDivElement>) => {
       if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      // 叠开关联行时 K / J 不切换，避免分不清在切哪张表
+      if (stack.length) return;
       if (isEditableTarget(e.target)) return;
       if (e.key === "j" || e.key === "k") {
         e.preventDefault();
@@ -236,6 +252,18 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
       if (!found) return null;
       return { ...found, width: columnWidths[editingColumnId] || found.width || 200 } as ColumnDef;
     }, [editingColumnId, columns, columnWidths]);
+
+    const top = stack[stack.length - 1] ?? null;
+    const frame = useRelatedRowFrame({
+      frame: top,
+      backTitle: top?.backTitle ?? "",
+      theme,
+      readonly,
+      pluginManager,
+      onBack: () => setStack(items => items.slice(0, -1)),
+      onClose: () => void handleClose(),
+      commitSelf: commitCell,
+    });
 
     if (!row) return null;
 
@@ -299,6 +327,29 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
           />
         </RowDetailCloseContext.Provider>
       );
+    const relationStack = {
+      push: (targetId: number, rowId: string) =>
+        setStack(items => [...items, { targetId, rowId, backTitle: frame?.title ?? title }]),
+    };
+    if (frame)
+      return (
+        <RowDetailCloseContext.Provider value={handleClose}>
+          <RelationStackContext.Provider value={relationStack}>
+            <Dialog
+              open
+              // Esc 与点外部先退一层，退到底层后再关闭
+              onOpenChange={open => !open && setStack(items => items.slice(0, -1))}
+              title={frame.title || t("row.detailTitle")}
+              width={640}
+              height={720}
+              className="overflow-hidden"
+              header={frame.header}
+            >
+              {frame.body}
+            </Dialog>
+          </RelationStackContext.Provider>
+        </RowDetailCloseContext.Provider>
+      );
     const propertyList = (
       <>
         <div className="flex flex-col gap-px">
@@ -352,6 +403,7 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
 
     return (
       <RowDetailCloseContext.Provider value={handleClose}>
+        <RelationStackContext.Provider value={relationStack}>
         <Dialog
           open
           onOpenChange={open => !open && void handleClose()}
@@ -524,6 +576,7 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
             }}
           />
         </Dialog>
+        </RelationStackContext.Provider>
       </RowDetailCloseContext.Provider>
     );
   }

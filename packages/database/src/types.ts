@@ -249,6 +249,14 @@ export interface CellPlugin<T> {
     readonly: boolean;
     autoOpen?: boolean;
   }>;
+  /** 行详情里的展示与编辑；声明后替代详情中的单元格渲染与点击进入编辑 */
+  DetailRenderer?: React.ComponentType<{
+    value: CellValue;
+    column: ColumnDef;
+    theme: "light" | "dark";
+    readonly: boolean;
+    onCellValueChange: (newValue: CellValue) => void;
+  }>;
   getGroupKey?: (row: RowData, column: ColumnDef, granularity?: GroupGranularity) => string;
   sort?: (params: {
     a: CellValue;

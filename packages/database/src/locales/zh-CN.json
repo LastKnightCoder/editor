@@ -440,5 +440,10 @@
   "lookup.op.median": "中位数",
   "lookup.op.min": "最小值",
   "lookup.op.max": "最大值",
-  "lookup.config.comma": "，"
+  "lookup.config.comma": "，",
+  "relation.frameFrom": "来自 {{table}}",
+  "relation.openInTable": "在{{table}}中打开",
+  "relation.frameGone": "这一行已经不在了",
+  "relation.banner": "「{{column}}」关联的数据库已删除，这一列只能查看。",
+  "relation.deleteColumn": "删除此列"
 }

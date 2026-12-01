@@ -450,5 +450,10 @@
   "lookup.op.median": "Median",
   "lookup.op.min": "Min",
   "lookup.op.max": "Max",
-  "lookup.config.comma": ","
+  "lookup.config.comma": ",",
+  "relation.frameFrom": "From {{table}}",
+  "relation.openInTable": "Open in {{table}}",
+  "relation.frameGone": "This row no longer exists",
+  "relation.banner": "The database linked by “{{column}}” was deleted. This column is view-only.",
+  "relation.deleteColumn": "Delete column"
 }

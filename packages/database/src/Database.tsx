@@ -34,6 +34,7 @@ import { useColumnResize, useKeyboardNavigation, useUndoRedoShortcut } from "./h
 import { DatabaseContext } from "./DatabaseContext";
 import { ViewRegistryContext } from "./views/ViewRegistryContext";
 import MissingView from "./components/MissingView";
+import RelationIssueBanner from "./components/RelationIssueBanner";
 import ViewTabs from "./ViewTabs";
 import { useDatabaseI18n } from "./i18n";
 
@@ -440,6 +441,7 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
                         toolbar={toolbar}
                       />
                     </div>
+                    <RelationIssueBanner readonly={!!readonly} />
                     <div className="flex min-h-0 w-full flex-1 flex-col">{View}</div>
                     <ConfirmDialog
                       open={confirmDeleteViewId !== null}
