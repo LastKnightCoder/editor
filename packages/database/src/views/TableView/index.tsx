@@ -11,6 +11,7 @@ import FooterRow from "./components/FooterRow";
 import { Plus } from "lucide-react";
 import { Tooltip, ConfirmDialog } from "@tau/ui";
 import { builtInAggregateRegistry } from "../../core/formula";
+import { relationColumnIssue } from "../../core/relations";
 import type { DatabaseViewComponentProps } from "../types";
 import { useDatabaseI18n } from "../../i18n";
 
@@ -172,6 +173,7 @@ const TableView: React.FC<TableViewProps> = memo(
     });
 
     const projection = useDatabaseStore(state => state.projection);
+    const related = useDatabaseStore(state => state.related);
     const { groups: groupedRows, grouped: isGrouped, columnIds: visibleColumnOrder } = projection;
 
     const searchActive = useDatabaseStore(state => state.query.searchResults !== null);
@@ -271,6 +273,7 @@ const TableView: React.FC<TableViewProps> = memo(
                 readonly={readonly && !config?.allowViewEditing}
                 allowDeleteColumn={allowDeleteColumn}
                 commands={commands}
+                issue={relationColumnIssue(column, storeColumns, related)}
               />
             );
           })}

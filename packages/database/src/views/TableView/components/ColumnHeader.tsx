@@ -1,6 +1,6 @@
 import React, { memo, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
-import { MoreHorizontal } from "lucide-react";
+import { MoreHorizontal, TriangleAlert } from "lucide-react";
 import { Menu, ConfirmDialog } from "@tau/ui";
 
 import { useDrag, useDrop, DropTargetMonitor, DragSourceMonitor } from "react-dnd";
@@ -28,6 +28,8 @@ interface ColumnHeaderProps {
   allowDeleteColumn?: boolean; // 是否允许删除列，默认 true
   /** 扩展命令运行时；扩展项排在「编辑」之后、「删除」之前，与内置项之间有分隔线 */
   commands?: DatabaseCommandsRuntime;
+  /** 整列失效的原因（如关联的数据库已删除）；表头换成警示样式 */
+  issue?: string | null;
 }
 
 interface DragItem {
@@ -38,6 +40,7 @@ interface DragItem {
 const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
   ({
     column,
+    issue,
     width,
     onResizeStart,
     moveColumn,
@@ -140,10 +143,21 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
         <div className="box-border flex h-full cursor-grab items-center px-2 py-2">
           <div
             className="flex h-full flex-1 cursor-pointer items-center overflow-hidden font-medium whitespace-nowrap"
-            title={column.title}
+            title={issue ? `${column.title} · ${issue}` : column.title}
           >
-            <ColumnIcon type={column.type} pluginManager={pluginManager} />
-            <span className="text-tau-sm text-ink-2 flex h-full items-center truncate">
+            {issue ? (
+              <span className="text-warn mr-1.5 inline-flex items-center [&_svg]:size-[14px]">
+                <TriangleAlert />
+              </span>
+            ) : (
+              <ColumnIcon type={column.type} pluginManager={pluginManager} />
+            )}
+            <span
+              className={classNames(
+                "text-tau-sm flex h-full items-center truncate",
+                issue ? "text-warn" : "text-ink-2"
+              )}
+            >
               {column.title}
             </span>
           </div>

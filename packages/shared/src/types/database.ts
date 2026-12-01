@@ -119,6 +119,28 @@ export type AggregateOp =
  */
 export type FooterSpec = { kind: "aggregate"; op: string } | { kind: "expr"; expr: FormulaExpr };
 
+// ============ Relation Types ============
+
+/** 关联列：单元格值为目标表行 id 数组（按用户选择顺序） */
+export interface RelationColumnConfig {
+  targetTableId: number;
+  limit: "one" | "many";
+  /** 双向关联时对方表中的反向列；两列互相记录 */
+  reverseColumnId?: string;
+  /** 新建双向关联时对方列的标题；写路径建好反向列后改为记录 reverseColumnId */
+  reverseTitle?: string;
+}
+
+/** 引用列的取值方式：show 原样列出目标字段的值，其余与表尾汇总一致 */
+export type LookupOp = "show" | AggregateOp;
+
+/** 引用列：经本表的关联列读取目标表某个字段；值不落库，读取时计算 */
+export interface LookupColumnConfig {
+  relationColumnId: string;
+  targetColumnId: string;
+  op: LookupOp;
+}
+
 // ============ Formula Types ============
 
 /** 公式参与运算的值类型；date 为毫秒时间戳 */

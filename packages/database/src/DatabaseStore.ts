@@ -16,9 +16,9 @@ import {
 import type { DatabaseView, FooterSpec, SortRule } from "./types";
 import PluginManager from "./PluginManager";
 import { emptyQuery, projectDatabase, type DatabaseProjection } from "./core/projection";
+import { emptyRelated, isDerivedFieldType, type RelatedTables } from "./core/relations";
 import { applyRowChanges, diffRows } from "./core/changes";
 import { cloneViewOptions, setViewOptions } from "./core/viewOptions";
-import { FORMULA_TYPE } from "./core/formula";
 import { ViewRegistry } from "./views/ViewRegistry";
 
 export enum Direction {
@@ -41,6 +41,8 @@ interface TableState {
   editingCell: CellCoord | null;
 
   query: DatabaseQuery;
+  /** 关联目标表快照：只参与投影派生，不进撤销与保存 */
+  related: RelatedTables;
   projection: DatabaseProjection;
   lastChange: DatabaseChange | null;
   setQuery(query: Partial<DatabaseQuery>): void;
@@ -195,14 +197,19 @@ export const createDatabaseStore = (
       const switchedView =
         next.activeViewId !== before.activeViewId || viewType !== previousViewType;
       const projection =
-        dataChanged || viewChanged || next.query !== before.query || switchedView
+        dataChanged ||
+        viewChanged ||
+        next.query !== before.query ||
+        next.related !== before.related ||
+        switchedView
           ? projectDatabase(
               next.rows,
               next.columns,
               next.viewConfig,
               next.query,
               plugins,
-              viewRegistry.get(viewType ?? "")
+              viewRegistry.get(viewType ?? ""),
+              next.related
             )
           : before.projection;
       const validCell = (cell: CellCoord | null) =>
@@ -285,6 +292,7 @@ export const createDatabaseStore = (
       editingCell: null,
 
       query: emptyQuery,
+      related: emptyRelated,
       projection: projectDatabase(
         initialRows,
         initialColumns,
@@ -351,6 +359,10 @@ export const createDatabaseStore = (
             }),
             source
           );
+          return;
+        }
+        if (command.type === "related.receive") {
+          if (get().related !== command.related) commit({ related: command.related }, source);
           return;
         }
         if (command.type === "column.configure") {
@@ -602,8 +614,8 @@ export const createDatabaseStore = (
             state.viewConfig.columnOrder = [...state.viewConfig.columnOrder, columnId];
             state.columnWidths[columnId] = columnData.width || 200;
 
-            // 公式列的值只在投影里派生，存储行不留该列
-            if (newColumn.type !== FORMULA_TYPE)
+            // 公式与引用列的值只在投影里派生，存储行不留该列
+            if (!isDerivedFieldType(newColumn.type))
               state.rows.forEach((row: RowData) => {
                 row[columnId] = null;
               });
@@ -676,7 +688,7 @@ export const createDatabaseStore = (
                   [columnId]: nextWidth,
                 };
               }
-              if (updates.type === FORMULA_TYPE)
+              if (updates.type && isDerivedFieldType(updates.type))
                 state.rows.forEach((row: RowData) => {
                   delete row[columnId];
                 });

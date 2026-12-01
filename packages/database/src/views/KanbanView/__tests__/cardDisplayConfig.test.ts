@@ -103,7 +103,7 @@ describe("cardDisplayConfig", () => {
   });
 
   it("卡片字段与优先级识别基于声明，内置字段结果与旧类型白名单一致", () => {
-    // 旧实现的类型白名单：卡片可展示 9 类；优先级 = select / multiSelect
+    // 旧实现的类型白名单 9 类，加上卡片上显示为行胶囊的关联；优先级 = select / multiSelect
     const legacySupported = new Set([
       "text",
       "number",
@@ -114,6 +114,7 @@ describe("cardDisplayConfig", () => {
       "star",
       "progress",
       "link",
+      "relation",
     ]);
     const pluginManager = new PluginManager();
     pluginManager.registerPlugins(builtInPlugins as unknown as CellPlugin<unknown>[]);

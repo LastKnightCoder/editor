@@ -11,6 +11,8 @@ import { useCreation, useMemoizedFn } from "ahooks";
 import { ConfirmDialog, cn, isEditableTarget } from "@tau/ui";
 import { useThemeStore } from "@tau/themes/react";
 import { DatabaseHostContext } from "./DatabaseHostContext";
+import { RelationContext } from "./RelationHostContext";
+import { emptyRelated } from "./core/relations";
 import { DatabaseWriteContext } from "./DatabaseWriteContext";
 import { DatabaseFocusContext } from "./DatabaseFocusContext";
 
@@ -62,6 +64,7 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
       views,
       config,
       extensions = emptyExtensions,
+      relations,
       onRowCleanup,
       onDetachedRowPatch,
       onDataChange,
@@ -128,6 +131,15 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
         definitions: commandDefinitions,
       }),
       [store, pluginMgr, commandDefinitions]
+    );
+
+    const relatedSnapshot = relations?.related ?? emptyRelated;
+    useEffect(() => {
+      store.getState().dispatch({ type: "related.receive", related: relatedSnapshot }, "external");
+    }, [store, relatedSnapshot]);
+    const relationContext = useMemo(
+      () => ({ host: relations ?? null, pluginManager: pluginMgr }),
+      [relations, pluginMgr]
     );
 
     const systemTheme = useThemeStore(state => state.mode);
@@ -380,64 +392,66 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
     ]);
 
     return (
-      <DatabaseHostContext.Provider value={slots}>
-        <DatabaseFocusContext.Provider value={restoreFocus}>
-          <DatabaseWriteContext.Provider value={commitRowPatch}>
-            <DatabaseContext.Provider value={store}>
-              <ViewRegistryContext.Provider value={viewRegistry}>
-                <div
-                  ref={rootRef}
-                  tabIndex={-1}
-                  onPointerDownCapture={event => {
-                    if (
-                      event.target instanceof Node &&
-                      rootRef.current?.contains(event.target) &&
-                      !isEditableTarget(event.target)
-                    ) {
-                      rootRef.current.focus({ preventScroll: true });
-                    }
-                  }}
-                  className={cn(
-                    "relative flex h-full w-full flex-col overflow-hidden",
-                    !bare && "bg-surface border-line-1 shadow-card rounded-tau-md border",
-                    className,
-                    {
-                      "cursor-col-resize select-none": isResizing,
-                    }
-                  )}
-                >
-                  <div className="shrink-0">
-                    <ViewTabs
-                      pluginManager={pluginMgr}
-                      viewRegistry={viewRegistry}
-                      onCreateView={handleCreateView}
-                      onDeleteView={handleDeleteView}
-                      onActiveViewIdChange={onActiveViewIdChange}
-                      onRenameView={handleRenameView}
-                      onUpdateView={handleUpdateView}
-                      onReorderViews={handleReorderViews}
-                      theme={finalTheme}
-                      bare={bare}
-                      toolbar={toolbar}
+      <RelationContext.Provider value={relationContext}>
+        <DatabaseHostContext.Provider value={slots}>
+          <DatabaseFocusContext.Provider value={restoreFocus}>
+            <DatabaseWriteContext.Provider value={commitRowPatch}>
+              <DatabaseContext.Provider value={store}>
+                <ViewRegistryContext.Provider value={viewRegistry}>
+                  <div
+                    ref={rootRef}
+                    tabIndex={-1}
+                    onPointerDownCapture={event => {
+                      if (
+                        event.target instanceof Node &&
+                        rootRef.current?.contains(event.target) &&
+                        !isEditableTarget(event.target)
+                      ) {
+                        rootRef.current.focus({ preventScroll: true });
+                      }
+                    }}
+                    className={cn(
+                      "relative flex h-full w-full flex-col overflow-hidden",
+                      !bare && "bg-surface border-line-1 shadow-card rounded-tau-md border",
+                      className,
+                      {
+                        "cursor-col-resize select-none": isResizing,
+                      }
+                    )}
+                  >
+                    <div className="shrink-0">
+                      <ViewTabs
+                        pluginManager={pluginMgr}
+                        viewRegistry={viewRegistry}
+                        onCreateView={handleCreateView}
+                        onDeleteView={handleDeleteView}
+                        onActiveViewIdChange={onActiveViewIdChange}
+                        onRenameView={handleRenameView}
+                        onUpdateView={handleUpdateView}
+                        onReorderViews={handleReorderViews}
+                        theme={finalTheme}
+                        bare={bare}
+                        toolbar={toolbar}
+                      />
+                    </div>
+                    <div className="flex min-h-0 w-full flex-1 flex-col">{View}</div>
+                    <ConfirmDialog
+                      open={confirmDeleteViewId !== null}
+                      onOpenChange={open => {
+                        if (!open) setConfirmDeleteViewId(null);
+                      }}
+                      title={t("view.deleteTitle")}
+                      danger
+                      confirmText={t("common.delete")}
+                      onConfirm={() => handleConfirmDeleteView()}
                     />
                   </div>
-                  <div className="flex min-h-0 w-full flex-1 flex-col">{View}</div>
-                  <ConfirmDialog
-                    open={confirmDeleteViewId !== null}
-                    onOpenChange={open => {
-                      if (!open) setConfirmDeleteViewId(null);
-                    }}
-                    title={t("view.deleteTitle")}
-                    danger
-                    confirmText={t("common.delete")}
-                    onConfirm={() => handleConfirmDeleteView()}
-                  />
-                </div>
-              </ViewRegistryContext.Provider>
-            </DatabaseContext.Provider>
-          </DatabaseWriteContext.Provider>
-        </DatabaseFocusContext.Provider>
-      </DatabaseHostContext.Provider>
+                </ViewRegistryContext.Provider>
+              </DatabaseContext.Provider>
+            </DatabaseWriteContext.Provider>
+          </DatabaseFocusContext.Provider>
+        </DatabaseHostContext.Provider>
+      </RelationContext.Provider>
     );
   }
 );

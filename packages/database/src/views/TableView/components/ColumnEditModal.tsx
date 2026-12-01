@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import { ColumnDef } from "../../../types";
 import PluginManager from "../../../PluginManager";
 import { Button, Dialog, DialogBody, Input, Select } from "@tau/ui";
 import { useDatabaseStore } from "../../../hooks";
 import { useDatabaseI18n, pluginDisplayName } from "../../../i18n";
+import { RelationContext } from "../../../RelationHostContext";
+import { LOOKUP_TYPE, RELATION_TYPE } from "../../../core/relations";
 
 interface ColumnEditModalProps {
   open: boolean;
@@ -35,10 +37,22 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
     rows: state.rows,
   }));
 
-  const plugins = pluginManager.getAllPlugins();
+  const relationHost = useContext(RelationContext)?.host ?? null;
+  const [titleTouched, setTitleTouched] = useState(false);
+  const hasRelation = columns.some(item => item.type === RELATION_TYPE && item.id !== column?.id);
+  // 关联需要宿主读取其他表：没有宿主的实例不提供关联与引用；引用要先有关联列
+  const plugins = pluginManager
+    .getAllPlugins()
+    .filter(
+      plugin =>
+        relationHost ||
+        (plugin.type !== RELATION_TYPE && plugin.type !== LOOKUP_TYPE) ||
+        plugin.type === column?.type
+    );
   const pluginOptions = plugins.map(plugin => ({
     label: pluginDisplayName(t, plugin.type, plugin.name),
     value: plugin.type,
+    disabled: plugin.type === LOOKUP_TYPE && !hasRelation && column?.type !== LOOKUP_TYPE,
   }));
 
   const plugin = pluginManager.getPlugin(type);
@@ -59,8 +73,14 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
       }
       setTitleError("");
       setConfigError(null);
+      setTitleTouched(false);
     }
   }, [open, column?.id]);
+
+  /** 配置面板按选择给出的列名：只在新建且用户没改过列名时采用 */
+  const suggestTitle = (suggested: string) => {
+    if (!column && !titleTouched && suggested.trim()) setTitle(suggested);
+  };
 
   /** 切换类型时草稿配置回原列配置（切回原类型）或清空（换成其它类型） */
   const handleTypeChange = (next: string) => {
@@ -131,6 +151,7 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
               value={title}
               onChange={e => {
                 setTitle(e.target.value);
+                setTitleTouched(true);
                 if (e.target.value.trim()) setTitleError("");
               }}
               placeholder={t("table.columnModal.titlePlaceholder")}
@@ -176,6 +197,7 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
               title={title}
               error={configError}
               setError={setConfigError}
+              onSuggestTitle={suggestTitle}
             />
           )}
         </div>

@@ -26,6 +26,8 @@ import type { SELECT_COLORS } from "./constants";
 import type { DatabaseImage } from "./DatabaseHostContext";
 import type { DatabaseExtension } from "./extensions";
 import type { DatabaseFieldModel } from "./model/field-model";
+import type { RelatedTables } from "./core/relations";
+import type { DatabaseRelationHost } from "./RelationHostContext";
 import type PluginManager from "./PluginManager";
 
 // Re-export shared types
@@ -98,6 +100,7 @@ export type DatabaseCommand =
   | { type: "rows.apply"; changes: RowChanges }
   | { type: "rows.receive"; rows: RowData[] }
   | { type: "dataset.receive"; columns: ColumnDef[]; rows: RowData[] }
+  | { type: "related.receive"; related: RelatedTables }
   | { type: "column.configure"; id: string; config: unknown }
   | { type: "column.resize"; id: string; width: number }
   | { type: "view.receive"; view: DatabaseView; activate?: boolean }
@@ -132,6 +135,8 @@ export interface DatabaseProps {
   config?: DatabaseConfig;
   /** 声明式扩展集合；引用在实例生命周期内必须稳定，变更会抛错 */
   extensions?: readonly DatabaseExtension[];
+  /** 关联字段的宿主能力；缺省时关联列只显示已读到的数据，不提供跨表动作 */
+  relations?: DatabaseRelationHost;
   onRowCleanup?: (row: RowData) => void | Promise<void>;
   onDetachedRowPatch?: (
     rowId: string,
@@ -197,6 +202,8 @@ export interface FieldConfigPanelProps<T> {
   /** 保存校验失败的错误文本，与 setError 配对；面板决定展示位置 */
   error: string | null;
   setError(message: string | null): void;
+  /** 按当前选择建议列名；弹窗只在新建且用户没改过列名时采用 */
+  onSuggestTitle?(title: string): void;
 }
 
 /** validateConfig 的上下文：与列配置校验所需的环境一致（正在编辑的列、全表与插件管理器） */
