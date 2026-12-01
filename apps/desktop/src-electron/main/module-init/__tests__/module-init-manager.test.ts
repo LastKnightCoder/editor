@@ -43,7 +43,7 @@ describe("当前模块就绪保障", () => {
     const handler = mocks.handle.mock.calls[0][1];
     const first = handler({}, "feature");
     const second = handler({}, "feature");
-    expect(initDependency).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(initDependency).toHaveBeenCalledTimes(1));
     expect(initFeature).not.toHaveBeenCalled();
     finish();
     await startup;

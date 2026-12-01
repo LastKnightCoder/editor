@@ -69,6 +69,7 @@ ipcMain.handle("plugin-permissions:snapshot", () => ({}));
 ipcMain.handle("get-window-state", () => ({ maximized: false, fullscreen: false }));
 ipcMain.handle("workspace-preferences:get", () => ({ disabledFeatures: [], onboarding: "done" }));
 ipcMain.handle("home-layout:get", () => []);
+ipcMain.handle("app-feedback:inbox", () => ({ items: [], revision: 0, lastSyncedAt: null }));
 ipcMain.handle("pi-session:interactions", () => ({ ok: true, snapshots: [] }));
 ipcMain.handle("pi-session:ui-prompts", () => []);
 ipcMain.handle("plugin-agent:services-ready", () => undefined);
