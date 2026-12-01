@@ -57,5 +57,18 @@
   "record.discard": "丢弃",
   "record.discardConfirm": "丢弃后这段录音无法找回。",
   "record.autoTranscribe": "录音已保存，正在转录",
-  "add.title": "录音 {{time}}"
+  "add.title": "录音 {{time}}",
+  "menu.speakers": "区分说话人",
+  "menu.speakersRunning": "正在区分说话人…",
+  "speakers.download": "下载说话人模型",
+  "speakers.downloadHint": "区分说话人需要先下载说话人模型（约 {{size}} MB），在本机运行，不上传录音。",
+  "speakers.downloading": "正在下载说话人模型 {{percent}}%",
+  "speakers.unsupported": "当前系统暂不支持区分说话人",
+  "speakers.needTranscript": "先转录，再区分说话人",
+  "speakers.done": "已区分出 {{number}} 位说话人",
+  "speakers.failed": "未能区分说话人，转录内容不受影响",
+  "speakers.rerunConfirm": "重新区分会覆盖改过的说话人名字。",
+  "speakers.name": "说话人 {{number}}",
+  "speakers.rename": "改说话人名字",
+  "speakers.renameHint": "改一次，这段录音里这个人的名字都会更新。"
 }

@@ -15,6 +15,7 @@ import {
   Mic,
   MoreHorizontal,
   RefreshCw,
+  Users,
   Upload,
   Zap,
 } from "lucide-react";
@@ -28,8 +29,17 @@ import {
   getProjectItemById,
   updateAudioNoteDuration,
   updateAudioNoteInsights,
+  updateAudioNoteSpeakers,
   updateAudioNoteTranscript,
 } from "@/commands";
+import {
+  getDiarizationStatus,
+  installDiarization,
+  runDiarization,
+} from "@/commands/speaker-diarization";
+import { assignSpeakers } from "@/components/MediaNote/speakers";
+import EditTitleModal from "@/components/EditTitleModal";
+import { desktopI18n } from "@/app/i18n/runtime";
 import useSettingStore from "@/stores/useSettingStore";
 import useChatSessionStore from "@/stores/useChatSessionStore";
 import { DOCK_CHAT_MIN, clampDockChatWidth, useDockResize } from "@/hooks/useDockResize";
@@ -515,6 +525,58 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
     toast.info(projectAudioT("record.autoTranscribe"));
     void transcription.transcribe();
   }, [note, transcription]);
+  // 说话人区分：可选能力，首次使用先下载说话人模型；结果写回转录段的 speakerId
+  const [diarizing, setDiarizing] = useState<string | null>(null);
+  const [speakerConfirm, setSpeakerConfirm] = useState<
+    { kind: "download"; bytes: number } | { kind: "rerun" } | null
+  >(null);
+  const [renameTarget, setRenameTarget] = useState<string | null>(null);
+  const formatNumber = (value: number) =>
+    value.toLocaleString(desktopI18n.getSnapshot(), { useGrouping: false });
+  const identifySpeakers = async (confirmed: "download" | "rerun" | null = null) => {
+    const current = noteRef.current;
+    const segments = current?.transcriptSegments;
+    if (!current || !segments?.length) return void toast.info(t("speakers.needTranscript"));
+    const status = await getDiarizationStatus();
+    if (!status.supported) return void toast.error(t("speakers.unsupported"));
+    if (!status.installed && confirmed !== "download")
+      return setSpeakerConfirm({ kind: "download", bytes: status.bytes });
+    if (Object.keys(current.speakers).length && !confirmed)
+      return setSpeakerConfirm({ kind: "rerun" });
+    setDiarizing(t("menu.speakersRunning"));
+    try {
+      if (!status.installed)
+        await installDiarization((received, total) =>
+          setDiarizing(
+            t("speakers.downloading", {
+              percent: formatNumber(total ? Math.floor((received / total) * 100) : 0),
+            })
+          )
+        );
+      setDiarizing(t("menu.speakersRunning"));
+      const localPath = await localFileOf(current, new AbortController().signal, () => undefined);
+      if (!localPath) throw new Error("audio file unavailable");
+      const assigned = assignSpeakers(segments, await runDiarization(localPath));
+      await updateAudioNoteTranscript({
+        id: current.id,
+        transcript: current.transcript ?? "",
+        transcriptSegments: assigned,
+        transcriptWordSegments: current.transcriptWordSegments,
+      });
+      setNote(await updateAudioNoteSpeakers(current.id, {}));
+      const count = new Set(assigned.map(item => item.speakerId).filter(Boolean)).size;
+      toast.success(t("speakers.done", { count, number: formatNumber(count) }));
+    } catch (error) {
+      console.error("Speaker diarization failed:", error);
+      toast.error(t("speakers.failed"));
+    } finally {
+      setDiarizing(null);
+    }
+  };
+  const hasSpeakers = !!segments?.some(segment => segment.speakerId);
+  const speakerName = (speakerId: string) =>
+    note?.speakers[speakerId] || t("speakers.name", { number: speakerId.replace(/^S/, "") });
+
   const recover = async () => {
     if (!pendingRecording) return;
     try {
@@ -557,11 +619,12 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
   const hasSegments = !!segments?.length;
   const meta = [
     sourceLabel,
-    transcription.isTranscribing
-      ? t("status.transcribing")
-      : hasSegments
-        ? t("status.transcribed")
-        : t("status.notTranscribed"),
+    diarizing ??
+      (transcription.isTranscribing
+        ? t("status.transcribing")
+        : hasSegments
+          ? t("status.transcribed")
+          : t("status.notTranscribed")),
   ].join(" · ");
 
   const moreMenuItems: MenuEntryList = [
@@ -586,6 +649,13 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
       icon: <Zap className="size-4" strokeWidth={1.75} />,
       disabled: transcription.isTranscribing,
     });
+  if (hasSegments)
+    moreMenuItems.push({
+      key: "speakers",
+      label: diarizing ?? t("menu.speakers"),
+      icon: <Users className="size-4" strokeWidth={1.75} />,
+      disabled: !!diarizing || transcription.isTranscribing,
+    });
   if (chapterState.canRegenerate)
     moreMenuItems.push({
       key: "chapters",
@@ -599,6 +669,7 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
     else if (key === "import-subtitle") openSubtitlePicker();
     else if (key === "optimize") transcription.optimize();
     else if (key === "chapters") chapterState.regenerate();
+    else if (key === "speakers") void identifySpeakers();
   };
 
   return (
@@ -705,6 +776,9 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
               onQuote={handleQuote}
               onAsk={handleAsk}
               onPickSubtitle={openSubtitlePicker}
+              speakers={
+                hasSpeakers ? { nameOf: speakerName, onRename: setRenameTarget } : undefined
+              }
               renderPlayer={attach => (
                 <div ref={stripRef} className="shrink-0 pr-3 pb-2 pl-4">
                   {problem ? (
@@ -805,6 +879,41 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
           onStart={transcription.transcribe}
         />
       )}
+      <ConfirmDialog
+        open={speakerConfirm != null}
+        onOpenChange={open => !open && setSpeakerConfirm(null)}
+        title={speakerConfirm?.kind === "download" ? t("speakers.download") : t("menu.speakers")}
+        description={
+          speakerConfirm?.kind === "download"
+            ? t("speakers.downloadHint", {
+                size: formatNumber(Math.ceil(speakerConfirm.bytes / 1e6)),
+              })
+            : t("speakers.rerunConfirm")
+        }
+        confirmText={
+          speakerConfirm?.kind === "download" ? t("speakers.download") : t("menu.speakers")
+        }
+        onConfirm={() => {
+          const kind = speakerConfirm?.kind ?? null;
+          setSpeakerConfirm(null);
+          void identifySpeakers(kind);
+        }}
+      />
+      <EditTitleModal
+        open={renameTarget != null}
+        initialTitle={renameTarget ? speakerName(renameTarget) : ""}
+        modalTitle={t("speakers.rename")}
+        modalDescription={t("speakers.renameHint")}
+        onCancel={() => setRenameTarget(null)}
+        onConfirm={({ title: name }) => {
+          const target = renameTarget;
+          setRenameTarget(null);
+          if (!target || !note) return;
+          const next = { ...note.speakers, [target]: name.trim() };
+          if (!name.trim()) delete next[target];
+          void updateAudioNoteSpeakers(note.id, next).then(setNote);
+        }}
+      />
       <ConfirmDialog
         open={discardOpen}
         onOpenChange={setDiscardOpen}

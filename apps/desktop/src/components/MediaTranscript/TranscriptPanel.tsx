@@ -9,6 +9,7 @@ interface TranscriptSegment {
   text: string;
   start: number;
   end: number;
+  speakerId?: string;
 }
 
 /** 章节段头：起点毫秒 + 标题 */
@@ -31,6 +32,11 @@ interface TranscriptPanelProps {
   innerClassName?: string;
   /** 滚动视口的附加类（如纸面内视口内缩：tau-sheet-scroll、渐隐尺寸） */
   className?: string;
+  /** 区分了说话人时：换人处出名字行，点名字改名 */
+  speakers?: {
+    nameOf: (speakerId: string) => string;
+    onRename: (speakerId: string) => void;
+  };
 }
 
 /** 每句所属章节下标（章节按 start 升序） */
@@ -52,6 +58,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   quotedIndexes,
   innerClassName = "mx-auto max-w-[760px] px-6 pb-10 pt-2",
   className,
+  speakers,
 }) => {
   const { t } = useReadingI18n();
   if (!segments || segments.length === 0) {
@@ -74,6 +81,11 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             owners && chapters && owners[index] !== owners[index - 1]
               ? chapters[owners[index]]
               : null;
+          const speakerId = segment.speakerId;
+          const speakerChanged =
+            !!speakers &&
+            !!speakerId &&
+            (!!chapter || speakerId !== segments[index - 1]?.speakerId);
           return (
             <Fragment key={index}>
               {chapter && (
@@ -83,6 +95,16 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                   </span>
                   <span className="min-w-0 truncate">{chapter.title}</span>
                 </div>
+              )}
+              {speakerChanged && speakerId && (
+                <button
+                  type="button"
+                  onClick={() => speakers.onRename(speakerId)}
+                  className="text-tau-sm text-ink-2 hover:text-ink-1 flex cursor-pointer items-center gap-1.5 self-start pt-2.5 pr-3 pb-0.5 pl-[80px] font-medium"
+                >
+                  <span aria-hidden className="bg-accent-text size-1.5 rounded-full" />
+                  {speakers.nameOf(speakerId)}
+                </button>
               )}
               <div
                 ref={el => {

@@ -6,7 +6,15 @@
 
 import { useMediaNoteI18n } from "./i18n";
 import { mediaNoteT } from "./binding";
-import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 import { Captions, Copy, LocateFixed, NotebookPen, Play, Sparkles, Upload } from "lucide-react";
 import { Button, Spinner, cn, toast } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
@@ -49,6 +57,8 @@ interface TranscriptColumnProps {
   /** 不提供时划选工具条不显示「问 AI」 */
   onAsk?: (text: string, segment: TranscriptSegment) => void;
   onPickSubtitle?: () => void;
+  /** 区分了说话人时：换人处出名字行，点名字改名 */
+  speakers?: ComponentProps<typeof TranscriptPanel>["speakers"];
 }
 
 interface TranscriptSelection {
@@ -73,6 +83,7 @@ export function TranscriptColumn({
   onQuote,
   onAsk,
   onPickSubtitle,
+  speakers,
 }: TranscriptColumnProps) {
   const { t, locale } = useMediaNoteI18n();
   const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
@@ -255,6 +266,7 @@ export function TranscriptColumn({
               onSegmentClick={handleSegmentClick}
               chapters={chapters}
               quotedIndexes={quotedIndexes}
+              speakers={speakers}
               innerClassName="px-3 pb-6 pt-1"
               className="tau-sheet-scroll [--edge-fade-bottom-size:24px] [--edge-fade-top-size:24px]"
             />

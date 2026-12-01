@@ -22,6 +22,8 @@ export interface TranscriptSegment {
   text: string;
   start: number; // milliseconds
   end: number; // milliseconds
+  /** 区分了说话人时的编号（S1、S2…） */
+  speakerId?: string;
 }
 
 export interface VideoNoteHighlight {

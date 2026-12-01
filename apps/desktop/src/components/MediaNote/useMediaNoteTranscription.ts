@@ -205,7 +205,7 @@ export function useMediaNoteTranscription({
   useEffect(() => {
     if (!recordId) return;
     return registerActiveSurface(`${media}-note:${recordId}`);
-  }, [recordId]);
+  }, [media, recordId]);
 
   const isOnRecordSurface = () =>
     Boolean(recordId) &&

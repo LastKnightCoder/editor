@@ -32,6 +32,7 @@ import remoteAudioCacheModule from "../modules/remote-audio-cache";
 import audioPeaksModule from "../modules/audio-peaks";
 import onlineAudioCacheModule from "../modules/online-audio-cache";
 import audioRecordingModule from "../modules/audio-recording";
+import speakerDiarizationModule from "../modules/speaker-diarization";
 import remoteImageCacheModule from "../modules/remote-image-cache";
 import publishModule from "../modules/publish";
 import { initNotificationLocale } from "../modules/notification-locale";
@@ -231,6 +232,12 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
     layer: InitLayer.BACKGROUND,
     dependencies: ["logger", "database"],
     init: async () => audioRecordingModule.init(),
+  },
+  {
+    name: "speaker-diarization",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger"],
+    init: async () => speakerDiarizationModule.init(),
   },
   {
     name: "audio-peaks",

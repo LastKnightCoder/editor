@@ -57,5 +57,18 @@
   "record.discard": "捨棄",
   "record.discardConfirm": "捨棄後這段錄音無法找回。",
   "record.autoTranscribe": "錄音已儲存，正在轉錄",
-  "add.title": "錄音 {{time}}"
+  "add.title": "錄音 {{time}}",
+  "menu.speakers": "區分說話者",
+  "menu.speakersRunning": "正在區分說話者…",
+  "speakers.download": "下載說話者模型",
+  "speakers.downloadHint": "區分說話者需要先下載說話者模型（約 {{size}} MB），在本機執行，不上傳錄音。",
+  "speakers.downloading": "正在下載說話者模型 {{percent}}%",
+  "speakers.unsupported": "目前的系統暫不支援區分說話者",
+  "speakers.needTranscript": "先轉錄，再區分說話者",
+  "speakers.done": "已區分出 {{number}} 位說話者",
+  "speakers.failed": "未能區分說話者，轉錄內容不受影響",
+  "speakers.rerunConfirm": "重新區分會覆蓋改過的說話者名稱。",
+  "speakers.name": "說話者 {{number}}",
+  "speakers.rename": "修改說話者名稱",
+  "speakers.renameHint": "改一次，這段錄音中這個人的名稱都會更新。"
 }
