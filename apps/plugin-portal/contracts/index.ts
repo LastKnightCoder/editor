@@ -433,6 +433,8 @@ export interface AppFeedbackReply {
   requests: AppFeedbackAttachmentKind[];
   /** 只有 user 回复会有；反馈者看到的是自己附件的元数据，内容只能经管理员接口读取 */
   attachments: AppFeedbackAttachment[];
+  /** 写下 staff 回复的管理员 GitHub login；只在管理接口返回，旧回复为 null */
+  staffLogin?: string | null;
   createdAt: string;
 }
 /** 用户可整体关闭；字段均为客户端自报，仅作排查参考。 */
@@ -539,4 +541,49 @@ export interface AppFeedbackInbox {
   items: AppFeedbackMineItem[];
   /** 下次轮询作为 since 传回；取服务端时钟，客户端不用本机时间 */
   serverTime: string;
+}
+
+// ── 管理接口（WorkerEntrypoint `AdminApi`，只经服务绑定调用，无公网路由） ──
+
+/** 统一管理后台核身后传入的管理员；服务端信任服务绑定来源，不再自行鉴权。 */
+export interface AdminActor {
+  githubId: string;
+  login: string;
+}
+export type AdminResult<T> =
+  | { data: T }
+  | { error: { status: number; code: ErrorCode; message: string } };
+export interface AppFeedbackListInput extends AppFeedbackFilter {
+  cursor?: string | null;
+}
+/** 附件内容以流返回，由调用方原样转发。 */
+export interface AppFeedbackAttachmentFile {
+  body: ReadableStream<Uint8Array>;
+  mime: string;
+  size: number;
+  /** 图片可内联查看；日志一律按下载处理 */
+  inline: boolean;
+  filename: string;
+}
+export interface FeedbackAdminApi {
+  listFeedback(
+    actor: AdminActor,
+    input: AppFeedbackListInput
+  ): Promise<AdminResult<AppFeedbackPage>>;
+  getFeedback(actor: AdminActor, id: string): Promise<AdminResult<AppFeedbackDetail>>;
+  updateFeedback(
+    actor: AdminActor,
+    id: string,
+    input: AppFeedbackUpdate
+  ): Promise<AdminResult<AppFeedbackDetail>>;
+  replyFeedback(
+    actor: AdminActor,
+    id: string,
+    input: AppFeedbackStaffReplyInput
+  ): Promise<AdminResult<AppFeedbackDetail>>;
+  getAttachment(
+    actor: AdminActor,
+    feedbackId: string,
+    attachmentId: string
+  ): Promise<AdminResult<AppFeedbackAttachmentFile>>;
 }

@@ -19,7 +19,6 @@ import type {
 } from "../../../../contracts";
 import { PortalApiError } from "../errors";
 import { content, sampleSubmission } from "./samples";
-import { createAppFeedbackMock } from "./appFeedback";
 
 export function createMockApi(
   options: {
@@ -106,7 +105,6 @@ export function createMockApi(
           systemReviewed: release.systemReviewed ?? false,
         })),
     ]),
-    ...createAppFeedbackMock(),
     listModerationComments: async () => ({ items: [], nextCursor: null }),
     listModerationEvents: async () => ({ items: [], nextCursor: null }),
     moderate: async () => {

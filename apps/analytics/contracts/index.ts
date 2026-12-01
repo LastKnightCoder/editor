@@ -38,3 +38,34 @@ export interface BreakdownRow {
   label: string;
   count: number;
 }
+
+// ── 管理接口（WorkerEntrypoint `AdminApi`，只经统一管理后台的服务绑定调用，无公网路由） ──
+
+/** 统一管理后台核身后传入的管理员；本服务信任服务绑定来源。 */
+export interface AdminActor {
+  githubId: string;
+  login: string;
+}
+
+/** 统一筛选：上海自然日 from/to（含两端，最多90天，默认最近7天）。 */
+export interface AnalyticsQuery {
+  from?: string;
+  to?: string;
+  product?: string;
+  environment?: string;
+}
+
+export type BreakdownDimension = "versions" | "downloads" | "channels";
+
+export type AdminResult<T> =
+  | { data: T; meta: QueryMeta }
+  | { error: { status: number; code: string; message: string } };
+
+export interface AnalyticsAdminApi {
+  overview(actor: AdminActor, query: AnalyticsQuery): Promise<AdminResult<Overview>>;
+  timeseries(actor: AdminActor, query: AnalyticsQuery): Promise<AdminResult<TrendRow[]>>;
+  breakdown(
+    actor: AdminActor,
+    query: AnalyticsQuery & { dimension: BreakdownDimension }
+  ): Promise<AdminResult<BreakdownRow[]>>;
+}

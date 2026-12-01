@@ -14,9 +14,12 @@ import {
   type AppFeedbackReplyAuthor,
   type AppFeedbackStatus,
   type AppFeedbackSummary,
+  type AdminActor,
+  type AppFeedbackAttachmentFile,
+  type AppFeedbackListInput,
 } from "../contracts";
-import { body, fail, isReviewer, json, readLimited, sha256, type Env } from "./platform";
-import { boundary, nextCursor } from "./moderation";
+import { fail, json, readLimited, sha256, type Env } from "./platform";
+import { cursorBoundary, nextCursor } from "./moderation";
 import { visitorFor } from "./visitors";
 
 // 全站每日写入 R2 的上限：超出即熔断，最坏情况下的存储与流量成本有界
@@ -34,7 +37,6 @@ const CONTEXT_KEYS: (keyof AppFeedbackContext)[] = [
   "theme",
   "locale",
 ];
-const PREFIX = "/v1/moderation/app-feedback";
 
 interface FeedbackRow {
   id: string;
@@ -62,6 +64,7 @@ interface ReplyRow {
   body: string;
   requests_json: string;
   client_request_id: string;
+  staff_login: string | null;
   created_at: string;
 }
 interface AttachmentRow {
@@ -363,8 +366,8 @@ const parseRequests = (text: string): AppFeedbackAttachmentKind[] => {
   }
 };
 
-/** 批量读取回复与回复附件，按反馈 ID 分组、按时间正序。 */
-async function repliesOf(env: Env, feedbackIds: string[]) {
+/** 批量读取回复与回复附件，按反馈 ID 分组、按时间正序；staffLogin 只给管理接口。 */
+async function repliesOf(env: Env, feedbackIds: string[], forStaff = false) {
   const grouped = new Map<string, AppFeedbackReply[]>(feedbackIds.map(id => [id, []]));
   if (!feedbackIds.length) return grouped;
   const ids = JSON.stringify(feedbackIds);
@@ -389,6 +392,7 @@ async function repliesOf(env: Env, feedbackIds: string[]) {
       attachments: attachments.results
         .filter(item => item.reply_id === row.id)
         .map(({ id, kind, mime, size }) => ({ id, kind, mime, size })),
+      ...(forStaff ? { staffLogin: row.staff_login } : {}),
       createdAt: row.created_at,
     });
   return grouped;
@@ -577,18 +581,19 @@ export async function appFeedbackRoute(request: Request, env: Env, path: string)
   return userReply(request, env, match[1]);
 }
 
-async function list(env: Env, url: URL) {
-  const status = url.searchParams.get("status") ?? "new";
-  const kind = url.searchParams.get("kind") ?? "all";
-  const visitor = url.searchParams.get("visitorId") ?? "";
+async function list(env: Env, input: Partial<AppFeedbackListInput>): Promise<AppFeedbackPage> {
+  const status = input.status ?? "new";
+  const kind = input.kind ?? "all";
+  const visitor = input.visitorId ?? "";
   if (
-    (status !== "all" && !STATUSES.includes(status as AppFeedbackStatus)) ||
-    (kind !== "all" && !KINDS.includes(kind as AppFeedbackKind)) ||
+    (status !== "all" && !STATUSES.includes(status)) ||
+    (kind !== "all" && !KINDS.includes(kind)) ||
+    typeof visitor !== "string" ||
     !/^[\w-]{0,80}$/.test(visitor)
   )
     fail(400, "INVALID_INPUT", "反馈筛选无效");
   const scope = JSON.stringify(["app-feedback", status, kind, visitor]);
-  const after = boundary(url, scope);
+  const after = cursorBoundary(input.cursor, scope);
   const filters = "(?='all' OR f.kind=?) AND (?='' OR f.visitor_id=?)";
   const rows = await env.DB.prepare(
     `${ROW_SELECT} WHERE ${filters} AND (?='all' OR f.status=?)
@@ -610,13 +615,13 @@ async function list(env: Env, url: URL) {
   )
     .bind(kind, kind, visitor, visitor)
     .all<{ status: AppFeedbackStatus; n: number }>();
-  return json<AppFeedbackPage>({
+  return {
     items: rows.results.slice(0, 20).map(summaryDto),
     nextCursor: nextCursor(rows.results, scope),
     counts: Object.fromEntries(
       STATUSES.map(key => [key, counts.results.find(row => row.status === key)?.n ?? 0])
     ) as Record<AppFeedbackStatus, number>,
-  });
+  };
 }
 
 async function detail(env: Env, id: string): Promise<AppFeedbackDetail> {
@@ -628,7 +633,7 @@ async function detail(env: Env, id: string): Promise<AppFeedbackDetail> {
     )
       .bind(id)
       .all<AppFeedbackAttachment>(),
-    repliesOf(env, [id]),
+    repliesOf(env, [id], true),
   ]);
   return {
     ...summaryDto(row),
@@ -663,8 +668,11 @@ function statusUpdate(
   ).bind(status, note, touchPublic ? 1 : 0, next, next, now, next, now, id, revision);
 }
 
-async function update(request: Request, env: Env, id: string) {
-  const input = await body(request);
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+async function update(env: Env, id: string, raw: unknown): Promise<AppFeedbackDetail> {
+  const input = isObject(raw) ? raw : {};
   if (
     !Number.isSafeInteger(input.revision) ||
     (input.status !== undefined && !STATUSES.includes(input.status as AppFeedbackStatus)) ||
@@ -685,11 +693,16 @@ async function update(request: Request, env: Env, id: string) {
     await detail(env, id);
     fail(409, "REVISION_CONFLICT", "这条反馈刚被更新过，请刷新后重试");
   }
-  return json(await detail(env, id));
+  return detail(env, id);
 }
 
-async function staffReply(request: Request, env: Env, id: string) {
-  const input = await body(request);
+async function staffReply(
+  env: Env,
+  actor: AdminActor,
+  id: string,
+  raw: unknown
+): Promise<AppFeedbackDetail> {
+  const input = isObject(raw) ? raw : {};
   const text = typeof input.body === "string" ? input.body.trim() : "";
   const status = input.status as AppFeedbackStatus | undefined;
   const requests = input.requests ?? [];
@@ -714,7 +727,7 @@ async function staffReply(request: Request, env: Env, id: string) {
     .first<ReplyRow>();
   if (previous) {
     if (previous.body !== text) fail(409, "REVISION_CONFLICT", "请求ID已经用于另一条回复");
-    return json(await detail(env, id));
+    return detail(env, id);
   }
   await detail(env, id);
   const now = new Date().toISOString();
@@ -723,14 +736,15 @@ async function staffReply(request: Request, env: Env, id: string) {
   const [changed] = await env.DB.batch([
     statusUpdate(env, id, input.revision as number, now, status ?? null, null, true),
     env.DB.prepare(
-      `INSERT INTO app_feedback_replies(id,feedback_id,author,body,requests_json,client_request_id,created_at)
-      SELECT ?,?,'staff',?,?,?,? WHERE EXISTS(SELECT 1 FROM app_feedback WHERE id=? AND revision=? AND updated_at=?)`
+      `INSERT INTO app_feedback_replies(id,feedback_id,author,body,requests_json,client_request_id,staff_login,created_at)
+      SELECT ?,?,'staff',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM app_feedback WHERE id=? AND revision=? AND updated_at=?)`
     ).bind(
       replyId,
       id,
       text,
       JSON.stringify(requests),
       clientRequestId,
+      actor.login,
       now,
       id,
       (input.revision as number) + 1,
@@ -738,10 +752,14 @@ async function staffReply(request: Request, env: Env, id: string) {
     ),
   ]);
   if (!changed.meta.changes) fail(409, "REVISION_CONFLICT", "这条反馈刚被更新过，请刷新后重试");
-  return json(await detail(env, id));
+  return detail(env, id);
 }
 
-async function attachment(env: Env, feedbackId: string, attachmentId: string) {
+async function attachment(
+  env: Env,
+  feedbackId: string,
+  attachmentId: string
+): Promise<AppFeedbackAttachmentFile> {
   const row = await env.DB.prepare(
     "SELECT * FROM app_feedback_attachments WHERE id=? AND feedback_id=?"
   )
@@ -750,38 +768,26 @@ async function attachment(env: Env, feedbackId: string, attachmentId: string) {
   const object = row ? await env.FEEDBACK.get(row.object_key) : null;
   if (!row || !object) return fail(404, "NOT_FOUND", "附件不存在或已过期删除");
   const name = `feedback-${feedbackId.slice(0, 8)}-${row.kind}`;
-  return new Response(await object.arrayBuffer(), {
-    headers: {
-      "Content-Type": row.mime,
-      // 附件来自匿名用户：沙箱化，图片之外一律按下载处理
-      "Content-Security-Policy": "sandbox",
-      "Content-Disposition":
-        row.kind === "image"
-          ? "inline"
-          : `attachment; filename="${name}.${row.kind === "perf" ? "json" : "log"}.gz"`,
-    },
-  });
+  return {
+    body: object.body as unknown as ReadableStream<Uint8Array>,
+    mime: row.mime,
+    size: row.size,
+    inline: row.kind === "image",
+    filename:
+      row.kind === "image"
+        ? `${name}.${row.mime.slice(6)}`
+        : `${name}.${row.kind === "perf" ? "json" : "log"}.gz`,
+  };
 }
 
-export async function appFeedbackModerationRoute(
-  request: Request,
-  env: Env,
-  reviewer: string,
-  path: string
-) {
-  if (path !== PREFIX && !path.startsWith(PREFIX + "/")) return null;
-  if (!isReviewer(env, reviewer)) fail(403, "FORBIDDEN", "只有管理员可以查看用户反馈");
-  if (path === PREFIX && request.method === "GET") return list(env, new URL(request.url));
-  const reply = /^\/([\w-]{1,80})\/replies$/.exec(path.slice(PREFIX.length));
-  if (reply && request.method === "POST") return staffReply(request, env, reply[1]);
-  const match = /^\/([\w-]{1,80})(?:\/attachments\/([\w-]{1,80}))?$/.exec(
-    path.slice(PREFIX.length)
-  );
-  if (match && !match[2] && request.method === "GET") return json(await detail(env, match[1]));
-  if (match && !match[2] && request.method === "PATCH") return update(request, env, match[1]);
-  if (match?.[2] && request.method === "GET") return attachment(env, match[1], match[2]);
-  return fail(404, "NOT_FOUND", "接口不存在");
-}
+/** 管理端操作：权限由调用方（统一管理后台）核验，这里只校验输入并执行。 */
+export const appFeedbackAdmin = {
+  list,
+  detail,
+  update,
+  reply: staffReply,
+  attachment,
+};
 
 /** 定时清理：清理过期的额度计数。反馈记录和附件永久保留。 */
 export async function cleanAppFeedback(env: Env) {

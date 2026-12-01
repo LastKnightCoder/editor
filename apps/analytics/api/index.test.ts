@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handle } from "./index";
 import { testEnvironment } from "./testing";
 import { cleanup } from "./cleanup";
-import { queryWindow } from "./queries";
+import { adminQuery, breakdown, overview, queryWindow, timeseries } from "./queries";
+import type { AdminResult, AnalyticsQuery } from "../contracts";
 import { geolocation } from "./geo";
 
 let fixture: ReturnType<typeof testEnvironment>;
@@ -43,13 +44,15 @@ const report = (input: unknown = payload(), headers: Record<string, string> = {}
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(input),
   });
-const admin = async (path = "/v1/admin/overview") => {
-  const response = await request(path, {
-    headers: { Authorization: `Bearer ${fixture.env.ADMIN_TOKEN}` },
-  });
-  expect(response.status).toBe(200);
-  return response.json();
+// 管理查询经服务绑定调用，管理员身份由统一管理后台核验
+const admin = {
+  overview: (query: AnalyticsQuery = {}) => adminQuery(query, meta => overview(fixture.env, meta)),
+  timeseries: (query: AnalyticsQuery = {}) =>
+    adminQuery(query, meta => timeseries(fixture.env, meta)),
+  breakdown: (dimension: string, query: AnalyticsQuery = {}) =>
+    adminQuery(query, meta => breakdown(fixture.env, meta, dimension)),
 };
+const statusOf = (result: AdminResult<unknown>) => ("error" in result ? result.error.status : 200);
 const count = (table: string) =>
   fixture.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n ?? 0;
 
@@ -81,16 +84,18 @@ describe("应用版本采集", () => {
     vi.setSystemTime("2026-10-24T12:00:00Z");
     await report(payload(installation, "0.59.3"));
     await report(payload());
-    expect((await admin()).data).toEqual({ reporting_installations: 2, download_starts: 0 });
-    const versions = await admin("/v1/admin/breakdown?dimension=versions");
+    expect(await admin.overview()).toMatchObject({
+      data: { reporting_installations: 2, download_starts: 0 },
+    });
+    const versions = await admin.breakdown("versions");
+    if ("error" in versions) throw new Error(versions.error.message);
     expect(versions.data).toEqual([
       { key: "0.59.2", label: "0.59.2", count: 1 },
       { key: "0.59.3", label: "0.59.3", count: 1 },
     ]);
     expect(versions.meta).toMatchObject({ timezone: "Asia/Shanghai", metric_version: 2 });
-    expect((await admin("/v1/admin/timeseries")).data.at(-1)).toMatchObject({
-      reporting_installations: 2,
-    });
+    const trend = await admin.timeseries();
+    expect("data" in trend && trend.data.at(-1)).toMatchObject({ reporting_installations: 2 });
   });
 
   it("拒绝额外行为/设备字段、无效版本/身份/时间、超大正文及越权来源", async () => {
@@ -170,41 +175,12 @@ describe("应用版本采集", () => {
 });
 
 describe("管理与保留范围", () => {
-  it("管理认证、签名Cookie、过期与登出，秘密缺失时关闭访问", async () => {
-    expect((await request("/v1/admin/overview")).status).toBe(401);
-    const login = () =>
-      request("/v1/admin/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Origin: origin },
-        body: JSON.stringify({ token: fixture.env.ADMIN_TOKEN }),
-      });
-    const response = await login();
-    const cookie = response.headers.get("Set-Cookie") ?? "";
-    expect(cookie).toContain("HttpOnly; SameSite=Strict");
-    expect(cookie).toContain("Secure");
-    expect(cookie).not.toContain(fixture.env.ADMIN_TOKEN);
-    const headers = { Cookie: cookie.split(";")[0] };
-    expect((await request("/v1/admin/session", { headers })).status).toBe(200);
-    expect(
-      (
-        await request("/v1/admin/session", {
-          headers: { Cookie: headers.Cookie.replace(/.$/, "X") },
-        })
-      ).status
-    ).toBe(401);
-    vi.setSystemTime(Date.now() + 9 * 3600000);
-    expect((await request("/v1/admin/session", { headers })).status).toBe(401);
-    expect(
-      (await request("/v1/admin/logout", { method: "POST" })).headers.get("Set-Cookie")
-    ).toContain("Max-Age=0");
-    fixture.env.ADMIN_TOKEN = undefined;
-    expect((await request("/v1/admin/session")).status).toBe(503);
+  it("公网不再开放管理接口，只经服务绑定查询", async () => {
+    for (const path of ["/v1/admin/session", "/v1/admin/overview", "/v1/admin/login", "/"])
+      expect((await request(path)).status).toBe(404);
   });
 
   it("移除行为查询和维度，继续拒绝SQL与无效日期", async () => {
-    const headers = { Authorization: `Bearer ${fixture.env.ADMIN_TOKEN}` };
-    for (const path of ["retention", "events"])
-      expect((await request("/v1/admin/" + path, { headers })).status).toBe(404);
     for (const dimension of [
       "pages",
       "features",
@@ -213,22 +189,16 @@ describe("管理与保留范围", () => {
       "provinces",
       "events;DROP TABLE events",
     ])
-      expect(
-        (
-          await request(`/v1/admin/breakdown?dimension=${encodeURIComponent(dimension)}`, {
-            headers,
-          })
-        ).status
-      ).toBe(400);
+      expect(statusOf(await admin.breakdown(dimension))).toBe(400);
     for (const query of [
-      "from=2026-02-30",
-      "to=bad",
-      "from=2020-01-01",
-      "from=2026-10-25",
-      "environment=staging",
+      { from: "2026-02-30" },
+      { to: "bad" },
+      { from: "2020-01-01" },
+      { from: "2026-10-25" },
+      { environment: "staging" },
     ])
-      expect((await request(`/v1/admin/overview?${query}`, { headers })).status).toBe(400);
-    expect(() => queryWindow(new URL(origin + "?to=invalid"))).toThrow();
+      expect(statusOf(await admin.overview(query))).toBe(400);
+    expect(() => queryWindow({ to: "invalid" })).toThrow();
     const req = new Request(origin);
     Object.defineProperty(req, "cf", { value: { country: "CN", regionCode: "31" } });
     expect(geolocation(req).region_code).toBe("CN-31");
@@ -261,10 +231,10 @@ describe("R2下载发起", () => {
       fixture.sqlite.prepare("SELECT visitor_hash,region_code FROM download_receipts").get() ?? {};
     expect(String(row.visitor_hash)).toMatch(/^[a-f0-9]{64}$/);
     expect(row.region_code).toBe("CN-33");
-    expect((await admin()).data.download_starts).toBe(1);
-    expect((await admin("/v1/admin/breakdown?dimension=channels")).data).toEqual([
-      { key: "website", label: "website", count: 1 },
-    ]);
+    expect(await admin.overview()).toMatchObject({ data: { download_starts: 1 } });
+    expect(await admin.breakdown("channels")).toMatchObject({
+      data: [{ key: "website", label: "website", count: 1 }],
+    });
     vi.setSystemTime("2026-10-25T12:00:00Z");
     await download();
     expect(count("download_receipts")).toBe(2);

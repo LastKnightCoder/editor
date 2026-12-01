@@ -23,6 +23,7 @@ export function testEnvironment(
     "0014_catalog_cache.sql",
     "0015_unified_packages.sql",
     "0016_app_feedback_replies.sql",
+    "0017_app_feedback_staff_login.sql",
   ].filter(
     name =>
       (options.portableSchema !== false || Number(name.slice(0, 4)) < 12) &&
@@ -133,6 +134,7 @@ export function testEnvironment(
         const value = feedback.get(key);
         return value
           ? {
+              body: new Blob([new Uint8Array(value.bytes)]).stream(),
               arrayBuffer: async () =>
                 value.bytes.buffer.slice(
                   value.bytes.byteOffset,

@@ -4,7 +4,7 @@
 
 统计只回答两个问题：用户使用哪些应用版本，以及通过官网下载入口发起了多少次安装包下载。不采集启动耗时、使用时长、页面访问、会话、崩溃和功能行为；后台不提供这些指标、留存或事件明细。
 
-独立 Worker `tau-analytics`、D1 `tau-analytics` 和同域管理后台位于 `analytics.taunote.app`。安装包仍由 R2 桶 `tau-release` 的原下载域名分发。插件门户数据库、用户主动提交的反馈与本机性能诊断不属于本统计服务，不随本次收敛移除。
+独立 Worker `tau-analytics` 与 D1 `tau-analytics` 位于 `analytics.taunote.app`，只提供公开接口；统计查看在统一管理后台 `admin.taunote.app`，经服务绑定调用本服务的 `AdminApi`。安装包仍由 R2 桶 `tau-release` 的原下载域名分发。插件门户数据库、用户主动提交的反馈与本机性能诊断不属于本统计服务，不随本次收敛移除。
 
 ## 版本上报
 
@@ -55,14 +55,14 @@
 
 ## 管理后台
 
-管理员使用高熵凭据交换 HttpOnly/Secure/SameSite=Strict Cookie，或用 bearer 做运维读取；凭据不进 URL、前端包或浏览器持久存储。后台仅“应用版本”和“下载统计”两个页签，react-query 管理请求、刷新和错误，不回退模拟数据。
+管理员身份由统一管理后台的 GitHub 白名单登录核验；本服务导出 WorkerEntrypoint `AdminApi`，只经服务绑定可达，不再有 ADMIN_TOKEN、管理会话或公网管理路由。后台板块仅“应用版本”和“下载统计”两个页签，react-query 管理请求、刷新和错误，不回退模拟数据。
 
-保留 `/v1/admin/overview`、`timeseries`、`breakdown`，指标版本为 2；维度仅 versions/downloads/channels。原 retention/events 查询和行为维度返回不存在或不支持。查询 product/environment/from/to，默认最近七天、最多九十天；版本以所选时间段的最新观测归组，下载显示所选时间段内的发起数。失败不显示为零。
+`AdminApi` 提供 `overview`、`timeseries`、`breakdown`，指标版本为 2；维度仅 versions/downloads/channels。原 retention/events 查询和行为维度返回不存在或不支持。查询 product/environment/from/to，默认最近七天、最多九十天；版本以所选时间段的最新观测归组，下载显示所选时间段内的发起数。失败不显示为零。
 
 ## 部署与验证
 
-顺序为：备份 D1 → 应用 0003 → 部署 Worker 与同域后台 → 运行独立 development 标识的远端验证 → 发布桌面新版。仅合并代码不会改变线上采集，旧安装包也不会因 Worker 更新自动替换自身代码。
+顺序为：备份 D1 → 应用迁移 → 部署 Worker → 运行独立 development 标识的远端验证 → 发布桌面新版。仅合并代码不会改变线上采集，旧安装包也不会因 Worker 更新自动替换自身代码。
 
 远端验证只写独立测试安装及下载标记，finally 定向清理；不读取真实用户明细。历史触发器已退役，不能通过回退至旧行为采集 Worker 来恢复新协议；修复应基于最小版本上报实现向前发布。
 
-本地验证覆盖版本去重、升级、乱序、迁移、正文边界、旧接口退役、认证、下载计数与故障不阻断下载、清理、客户端落盘和有界重试；同时执行类型检查和构建。视觉由用户验收。当前部署记录为 Workers Free，不新增付费专属 CPU 配置或订阅。
+本地验证覆盖版本去重、升级、乱序、迁移、正文边界、旧接口退役、管理接口不对公网开放、下载计数与故障不阻断下载、清理、客户端落盘和有界重试；同时执行类型检查和构建。视觉由用户验收。当前部署记录为 Workers Free，不新增付费专属 CPU 配置或订阅。

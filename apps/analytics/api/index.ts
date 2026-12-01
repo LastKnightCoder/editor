@@ -1,14 +1,11 @@
-import { authRoute, requireAdmin } from "./auth";
 import { cleanup } from "./cleanup";
 import { download } from "./downloads";
 import { reportVersion } from "./versions";
 import { fail, HttpError, json, type Env } from "./platform";
-import { queryRoute } from "./queries";
 
 export async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const origin = request.headers.get("Origin");
-  const isPublic = !url.pathname.startsWith("/v1/admin/");
   const allowed = origin === url.origin || env.ALLOWED_ORIGINS.split(",").includes(origin ?? "");
   let response: Response;
   try {
@@ -35,19 +32,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
         env,
         decodeURIComponent(url.pathname.slice("/v1/downloads/".length))
       );
-    else if (url.pathname.startsWith("/v1/admin/")) {
-      const auth = await authRoute(request, env, url.pathname);
-      if (auth) response = auth;
-      else {
-        await requireAdmin(request, env);
-        if (request.method !== "GET") fail(405, "METHOD", "请求方法不支持");
-        response =
-          url.pathname === "/v1/admin/session"
-            ? json({ authenticated: true })
-            : await queryRoute(request, env);
-      }
-    } else if (url.pathname.startsWith("/v1/")) response = fail(404, "NOT_FOUND", "接口不存在");
-    else response = await env.ASSETS.fetch(request);
+    else response = fail(404, "NOT_FOUND", "接口不存在");
   } catch (error) {
     const issue =
       error instanceof HttpError
@@ -61,16 +46,12 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     if (issue.status === 429) response.headers.set("Retry-After", "60");
   }
   response = new Response(response.body, response);
-  if (url.pathname.startsWith("/v1/") || url.pathname === "/health")
-    response.headers.set("Cache-Control", "no-store");
+  response.headers.set("Cache-Control", "no-store");
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("Referrer-Policy", "no-referrer");
   response.headers.set("Vary", "Origin");
-  response.headers.set(
-    "Content-Security-Policy",
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
-  );
-  if (origin && allowed && isPublic) response.headers.set("Access-Control-Allow-Origin", origin);
+  response.headers.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+  if (origin && allowed) response.headers.set("Access-Control-Allow-Origin", origin);
   return response;
 }
 export default { fetch: handle, scheduled: (_event: unknown, env: Env) => cleanup(env) };

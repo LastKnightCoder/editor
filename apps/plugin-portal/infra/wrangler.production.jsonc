@@ -2,7 +2,7 @@
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "tau-plugin-portal-api",
   "account_id": "ba54fcb8459b528b75991a4de5e5d023",
-  "main": "../api/index.ts",
+  "main": "../api/worker.ts",
   "compatibility_date": "2026-10-16",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,

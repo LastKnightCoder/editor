@@ -6,13 +6,10 @@ interface RateLimiter {
 export interface Env {
   DB: D1Database;
   RELEASES: R2Bucket;
-  ASSETS: { fetch(request: Request): Promise<Response> };
-  ADMIN_TOKEN?: string;
   DOWNLOAD_HASH_KEY?: string;
   ALLOWED_ORIGINS: string;
   DOWNLOAD_ORIGIN: string;
   VERSION_LIMITER?: RateLimiter;
-  LOGIN_LIMITER?: RateLimiter;
   DOWNLOAD_LIMITER?: RateLimiter;
 }
 export class HttpError extends Error {

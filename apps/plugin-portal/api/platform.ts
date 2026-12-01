@@ -1,4 +1,4 @@
-import type { ApiResult, ErrorCode } from "../contracts";
+import type { AdminResult, ApiResult, ErrorCode } from "../contracts";
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 
 export interface Env {
@@ -101,4 +101,15 @@ export function cookie(request: Request, name: string): string | null {
 }
 export function setCookie(env: Env, name: string, value: string, seconds: number): string {
   return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${env.API_ORIGIN.startsWith("https:") ? "; Secure" : ""}`;
+}
+/** 把业务错误转成可跨服务绑定传递的结构化结果（RPC 只保留异常的 message）。 */
+export async function adminResult<T>(run: () => Promise<T>): Promise<AdminResult<T>> {
+  try {
+    return { data: await run() };
+  } catch (error) {
+    if (error instanceof HttpError)
+      return { error: { status: error.status, code: error.code, message: error.message } };
+    console.error({ event: "admin_api_error" });
+    return { error: { status: 500, code: "INTERNAL_ERROR", message: "服务处理失败，请重试" } };
+  }
 }

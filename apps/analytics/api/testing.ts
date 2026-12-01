@@ -51,8 +51,6 @@ export function testEnvironment() {
       },
     },
     RELEASES: { head: async (key: string) => (objects.has(key) ? { key } : null) },
-    ASSETS: { fetch: async () => new Response("统计后台") },
-    ADMIN_TOKEN: "test-only-admin-token-".repeat(3),
     DOWNLOAD_HASH_KEY: "test-only-download-salt-".repeat(3),
     ALLOWED_ORIGINS: "https://taunote.app,http://localhost:5181",
     DOWNLOAD_ORIGIN: "https://dl.taunote.app",

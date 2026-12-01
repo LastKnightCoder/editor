@@ -9,36 +9,42 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const origin = "https://analytics.taunote.app";
 const website = "https://tau-website-cvr.pages.dev";
-const token = fs
-  .readFileSync(path.join(os.homedir(), ".config/tau/analytics/admin-token"), "utf8")
-  .trim();
-if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("本机管理员秘密格式无效");
 const marker = `deploy-check-${randomBytes(6).toString("hex")}`;
 const installation = randomUUID();
 const report = { tested_at: new Date().toISOString(), origin, marker, checks: [] };
 const request = (url, init = {}) => fetch(url, { ...init, signal: AbortSignal.timeout(20000) });
 const check = name => report.checks.push(name);
 let failure;
+// 管理查询只经统一管理后台的服务绑定可达，远端核对直接读 D1 中本次测试标识的记录
+const d1 = sql => {
+  const result = spawnSync(
+    "pnpm",
+    [
+      "exec",
+      "wrangler",
+      "d1",
+      "execute",
+      "tau-analytics",
+      "--remote",
+      "--json",
+      "--config",
+      "infra/wrangler.production.jsonc",
+      "--command",
+      sql,
+    ],
+    { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000 }
+  );
+  if (result.status !== 0) throw new Error("D1 查询失败");
+  return JSON.parse(result.stdout)[0]?.results ?? [];
+};
 
 try {
   const health = await request(origin + "/health");
   assert.equal(health.status, 200);
   assert.equal((await health.json()).data.ok, true);
-  assert.equal((await request(origin + "/v1/admin/overview")).status, 401);
-  check("健康检查与匿名访问拦截");
-
-  const login = await request(origin + "/v1/admin/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: origin },
-    body: JSON.stringify({ token }),
-  });
-  assert.equal(login.status, 200);
-  const cookie = login.headers.get("Set-Cookie") ?? "";
-  assert.ok(
-    cookie.includes("HttpOnly") && cookie.includes("Secure") && cookie.includes("SameSite=Strict")
-  );
-  const headers = { Cookie: cookie.split(";")[0] };
-  check("管理员登录与安全会话Cookie");
+  for (const pathname of ["/v1/admin/overview", "/v1/admin/login", "/"])
+    assert.equal((await request(origin + pathname)).status, 404);
+  check("健康检查，公网不再开放管理接口与后台页面");
 
   const version = `0.0.0-${marker}`;
   const payload = {
@@ -68,25 +74,14 @@ try {
   );
   check("行为采集接口已停用");
 
-  const overview = await request(origin + "/v1/admin/overview?environment=development", {
-    headers,
-  });
-  assert.equal(overview.status, 200);
-  assert.ok((await overview.json()).data.reporting_installations >= 1);
-  for (const endpoint of ["timeseries", "breakdown?dimension=versions"]) {
-    const response = await request(
-      `${origin}/v1/admin/${endpoint}${endpoint.includes("?") ? "&" : "?"}environment=development`,
-      { headers }
-    );
-    assert.equal(response.status, 200);
-    const body = await response.json();
-    assert.equal(body.meta.metric_version, 2);
-    if (endpoint.includes("versions"))
-      assert.ok(body.data.some(row => row.key === version && row.count === 1));
-  }
-  for (const endpoint of ["events", "retention"])
-    assert.equal((await request(`${origin}/v1/admin/${endpoint}`, { headers })).status, 404);
-  check("版本分布及下载查询，不再开放行为明细与留存");
+  const observed = d1(
+    `SELECT app_version FROM installation_versions WHERE product='tau-desktop' AND environment='development' AND installation_id='${installation}'`
+  );
+  assert.deepEqual(
+    observed.map(row => row.app_version),
+    [version]
+  );
+  check("版本观测落库且重复上报不新增记录");
 
   const preflight = await request(origin + "/v1/versions", {
     method: "OPTIONS",
@@ -130,9 +125,8 @@ try {
     assert.equal(response.headers.get("Location"), `https://dl.taunote.app/desktop/${artifact}`);
     assert.equal(response.headers.get("Cache-Control"), "no-store");
   }
-  const downloads = await request(origin + "/v1/admin/breakdown?dimension=downloads", { headers });
-  const row = (await downloads.json()).data.find(item => item.key.endsWith(` · ${marker}`));
-  assert.ok(row && row.count === 1);
+  const [row] = d1(`SELECT SUM(count) AS count FROM daily_downloads WHERE channel='${marker}'`);
+  assert.equal(row?.count, 1);
   const bytes = await request(`https://dl.taunote.app/desktop/${artifact}`, {
     headers: { Range: "bytes=0-0", "User-Agent": userAgent },
   });
@@ -142,17 +136,6 @@ try {
   }
   assert.equal((await bytes.arrayBuffer()).byteLength, 1);
   check("R2对象校验、跳转、下载去重与实际文件1字节读取");
-
-  const html = await request(origin + "/");
-  assert.equal(html.status, 200);
-  assert.ok((html.headers.get("Content-Security-Policy") ?? "").includes("frame-ancestors 'none'"));
-  const content = await html.text();
-  for (const match of content.matchAll(/(?:src|href)="(\/assets\/[^\"]+)"/g))
-    assert.equal((await request(origin + match[1])).status, 200);
-  const logout = await request(origin + "/v1/admin/logout", { method: "POST", headers });
-  assert.equal(logout.status, 200);
-  assert.ok((logout.headers.get("Set-Cookie") ?? "").includes("Max-Age=0"));
-  check("后台静态资源、安全头与退出登录");
 } catch (error) {
   failure = error;
 } finally {
