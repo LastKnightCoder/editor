@@ -1,6 +1,6 @@
 import { useNodeI18n } from "../../nodes-i18n";
 import { columnCountLabel } from "../../node-labels";
-import React, { memo, useState, useRef, useEffect, useLayoutEffect } from "react";
+import React, { memo, useContext, useState, useRef, useEffect, useLayoutEffect } from "react";
 import { useMemoizedFn } from "ahooks";
 import { ChevronDown, Plus } from "lucide-react";
 import { cn } from "@tau/ui";
@@ -14,6 +14,7 @@ import {
   useSketch,
   useResize,
 } from "../../hooks";
+import { ElementLockedContext } from "../../context";
 import { PathUtil, ColumnUtil } from "../../utils";
 import ArrowConnectPointGroup from "../ArrowConnectPointGroup";
 import ArrowDropConnectPoint from "../ArrowDropConnectPoint";
@@ -84,7 +85,7 @@ const Column = memo(
       // 从编辑元素列表中移除
       board.isEditingElements = board.isEditingElements.filter(eid => eid !== element.id);
 
-      if (board.document) return;
+      if (board.document || element.locked || board.readonly) return;
       const newTitle = titleRef.current?.getValue() || "";
       const columnPath = PathUtil.getPathByElement(board, element);
       if (columnPath) {
@@ -315,6 +316,7 @@ const Column = memo(
             onWheel={e => e.stopPropagation()}
             onDoubleClick={e => {
               e.stopPropagation();
+              if (element.locked || board.readonly) return;
               setIsEditingTitle(true);
               handleTitleFocus();
               titleRef.current?.setContentEditable(true);
@@ -332,7 +334,7 @@ const Column = memo(
                 handTextClass(sketch)
               )}
               style={{ color: COLUMN_COLORS.title }}
-              contentEditable={isEditingTitle}
+              contentEditable={isEditingTitle && !element.locked && !board.readonly}
               onBlur={handleTitleBlur}
               onPressEnter={handleTitleBlur}
             />
@@ -585,6 +587,7 @@ interface ColumnResizeHandleProps {
 const ColumnResizeHandle = memo(
   ({ x, y, height, position, onResizeStart, onResize, onResizeEnd }: ColumnResizeHandleProps) => {
     const handleRef = useRef<SVGRectElement>(null);
+    const locked = useContext(ElementLockedContext);
     useResize({
       ref: handleRef,
       onResizeStart,
@@ -592,6 +595,7 @@ const ColumnResizeHandle = memo(
       onResizeEnd,
     });
 
+    if (locked) return null;
     const handleWidth = 8;
     const handleX = position === EHandlerPosition.Left ? x - handleWidth / 2 : x - handleWidth / 2;
 

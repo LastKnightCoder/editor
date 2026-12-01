@@ -482,9 +482,10 @@ export class CanvasBinding implements WhiteboardDocumentBinding {
   }
   importTransfer(
     bundle: import("@tau/collaboration").WhiteboardTransfer,
-    allPages = false
+    allPages = false,
+    destinations?: readonly import("../utils/ElementDropUtil").ElementDropDestination[]
   ): Promise<readonly string[]> {
-    return importTransfer(this, bundle, allPages);
+    return importTransfer(this, bundle, allPages, undefined, undefined, destinations);
   }
   linkEntity(
     id: string,
@@ -551,6 +552,10 @@ export class CanvasBinding implements WhiteboardDocumentBinding {
     this.board?.interactions.cancel();
     this.endGesture(false);
     this.splitHistory();
+    if (this.board && this.page !== pageId) {
+      this.board.enteredGroupId = null;
+      this.board.releaseTemporaryHand();
+    }
     this.page = pageId;
     refresh(this);
   }

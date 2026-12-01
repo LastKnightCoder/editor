@@ -1,3 +1,4 @@
+import { flipTransform } from "../../utils/tilt";
 import { useTextExtension } from "../../extensions/text";
 import { useEditingElementCleanup } from "../../hooks/useEditingElementCleanup";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -218,6 +219,7 @@ const Geometry = memo((props: GeometryProps) => {
   });
 
   const handleTextContentChange = useMemoizedFn((content: Descendant[]) => {
+    if (element.locked || board.readonly) return;
     const path = PathUtil.getPathByElement(board, element);
     if (!path) return;
     const nextText = {
@@ -281,20 +283,23 @@ const Geometry = memo((props: GeometryProps) => {
         height={height}
         viewBox={`0 0 ${width} ${height}`}
       >
-        {sketch.enabled ? (
-          <SketchGeometry element={element} width={width} height={height} sketch={sketch} />
-        ) : (
-          <GeometryRenderer
-            element={element}
-            width={width}
-            height={height}
-            fill={fill}
-            fillOpacity={fillOpacity}
-            stroke={stroke}
-            strokeWidth={strokeWidth}
-            strokeOpacity={strokeOpacity}
-          />
-        )}
+        {/* 翻转只镜像轮廓，文字在下方的 foreignObject 里保持正向 */}
+        <g transform={flipTransform(element, { x: 0, y: 0, width, height })}>
+          {sketch.enabled ? (
+            <SketchGeometry element={element} width={width} height={height} sketch={sketch} />
+          ) : (
+            <GeometryRenderer
+              element={element}
+              width={width}
+              height={height}
+              fill={fill}
+              fillOpacity={fillOpacity}
+              stroke={stroke}
+              strokeWidth={strokeWidth}
+              strokeOpacity={strokeOpacity}
+            />
+          )}
+        </g>
       </svg>
       {showEditor && (
         <foreignObject x={x} y={y} width={width} height={height} className="border-none">
@@ -320,7 +325,10 @@ const Geometry = memo((props: GeometryProps) => {
                 onFocus={handleOnFocus}
                 onBlur={handleOnBlur}
                 readonly={
-                  !isEditing || board.readonly || Boolean(board.document && !collaborativeDocument)
+                  !isEditing ||
+                  element.locked ||
+                  board.readonly ||
+                  Boolean(board.document && !collaborativeDocument)
                 }
                 onChange={board.document ? undefined : handleTextContentChange}
                 hotkeyConfigs={geometryHotkeyConfigs}

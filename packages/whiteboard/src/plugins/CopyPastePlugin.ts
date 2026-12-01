@@ -33,6 +33,7 @@ import {
   shiftDuplicateTransfer,
   translateDuplicateElements,
 } from "../utils/ElementDuplicateUtil";
+import { buildCopyInsertion, type ElementDropDestination } from "../utils/ElementDropUtil";
 import { isMarkdownLikeText } from "@tau/markdown";
 
 import { Descendant } from "slate";
@@ -288,6 +289,7 @@ export class CopyPastePlugin implements IBoardPlugin {
     const selected = board.selection.selectedElements;
     if (selected.length !== 1 || board.isEditingElements.length > 0) return false;
     const target = selected[0];
+    if (isLockedOnBoard(board, target)) return false;
     const pasteInto = board.capabilityService.getClipboardCapability(target.type).pasteInto;
     if (!pasteInto) return false;
     const payloads = candidates.flatMap(candidate => {
@@ -364,7 +366,11 @@ export class CopyPastePlugin implements IBoardPlugin {
   }
 
   /** 值模式插入：换新 id 与组 id，插到顶层末尾并选中；返回插入后的元素 */
-  private insertElements(board: Board, elements: BoardElement[]): BoardElement[] {
+  private insertElements(
+    board: Board,
+    elements: BoardElement[],
+    destinations: readonly ElementDropDestination[] = []
+  ): BoardElement[] {
     const idMaps = new Map<string, string>();
     this.collectAllIds(elements, idMaps);
     elements.forEach(element => {
@@ -377,12 +383,14 @@ export class CopyPastePlugin implements IBoardPlugin {
       this.updateGroupIds(element, groupIdMaps);
     });
 
-    const childrenLength = board.children.length;
-    const ops: Operation[] = elements.map(element => ({
-      type: "insert_node",
-      path: [childrenLength],
-      node: element,
+    const placements = destinations.map(destination => ({
+      ...destination,
+      elementIds: destination.elementIds.flatMap(id => {
+        const mapped = idMaps.get(id);
+        return mapped ? [mapped] : [];
+      }),
     }));
+    const ops = buildCopyInsertion(board, elements, placements);
     ops.push({
       type: "set_selection",
       properties: board.selection,
@@ -468,19 +476,72 @@ export class CopyPastePlugin implements IBoardPlugin {
   async duplicate(
     board: Board,
     elements: BoardElement[],
-    offset?: readonly [number, number]
+    offset?: readonly [number, number],
+    destinations: readonly ElementDropDestination[] = []
   ): Promise<void> {
     if (!this.canDuplicate(board, elements)) return;
     const targets = getDuplicateTargets(board, elements);
     if (!targets.length) return;
+    if (destinations.some(destination => !BoardUtil.getElementById(board, destination.containerId)))
+      return;
+    const prepared = targets.map(element => {
+      const parent = BoardUtil.getParent(board, element);
+      const placement = destinations.find(destination =>
+        destination.elementIds.includes(element.id)
+      );
+      const container = placement && BoardUtil.getElementById(board, placement.containerId);
+      return parent && parent.id !== container?.id
+        ? board.capabilityService.releaseContainedElement(parent, element)
+        : element;
+    });
     const [dx, dy] = offset ?? this.duplicateOffset(board, targets);
     let copies: BoardElement[];
     if (board.document?.exportTransfer && board.document.importTransfer) {
       const bundle = board.document.exportTransfer(targets.map(element => element.id));
+      // 有序容器的渲染坐标由布局派生，导出包中的原始几何不能直接作为拖动副本的起点。
+      bundle.pages = bundle.pages.map(page => ({
+        ...page,
+        elements: page.elements.map(node => {
+          const source = targets.find(element => element.id === node.id);
+          return source && [source.x, source.y, source.width, source.height].every(Number.isFinite)
+            ? {
+                ...node,
+                geometry: {
+                  ...node.geometry,
+                  x: source.x,
+                  y: source.y,
+                  width: source.width,
+                  height: source.height,
+                },
+              }
+            : node;
+        }),
+      }));
       shiftDuplicateTransfer(board, bundle, dx, dy);
+      bundle.pages = bundle.pages.map(page => ({
+        ...page,
+        elements: page.elements.map(node => {
+          const released = prepared.find(element => element.id === node.id);
+          return released && released !== targets.find(element => element.id === node.id)
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  resizable: true,
+                  autoHeight: false,
+                  ...(Object.hasOwn(released, "maxWidth") ? { maxWidth: released.maxWidth } : {}),
+                  ...(Object.hasOwn(released, "maxHeight")
+                    ? { maxHeight: released.maxHeight }
+                    : {}),
+                  ...(Object.hasOwn(released, "resized") ? { resized: released.resized } : {}),
+                },
+              }
+            : node;
+        }),
+      }));
       bundle.presentations = [];
       try {
-        await board.document.importTransfer(bundle);
+        await board.document.importTransfer(bundle, false, destinations);
       } catch (error) {
         toast.error(
           error instanceof Error
@@ -491,7 +552,11 @@ export class CopyPastePlugin implements IBoardPlugin {
       }
       copies = [...board.selection.selectedElements];
     } else {
-      copies = this.insertElements(board, translateDuplicateElements(board, targets, dx, dy));
+      copies = this.insertElements(
+        board,
+        translateDuplicateElements(board, prepared, dx, dy),
+        destinations
+      );
     }
     lastDuplicates.set(board, {
       sources: targets.map(element => element.id),

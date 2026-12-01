@@ -77,5 +77,8 @@
   "menus.edit.reason.noStyle": "先复制样式",
   "menus.edit.locked": "已锁定",
   "menus.edit.more": "更多",
-  "menus.edit.distributeAndSize": "均分与尺寸"
+  "menus.edit.distributeAndSize": "均分与尺寸",
+  "menus.edit.flipHorizontal": "水平翻转",
+  "menus.edit.flipVertical": "垂直翻转",
+  "menus.edit.reason.flip": "只有形状、图片和手写能翻转"
 }

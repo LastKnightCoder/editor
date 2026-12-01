@@ -6,12 +6,11 @@ import {
   PointUtil,
   PathUtil,
   isValid,
-  collectGroupMembers,
   expandSelectionByGroup,
   isPointInAnySelectedGroupBounds,
-  getElementGroupId,
   isLockedOnBoard,
 } from "../../utils";
+import { getElementDropDestinations } from "../../utils/ElementDropUtil";
 import type { InteractionState } from "../InteractionState";
 import { hasSnapBounds, unionBounds } from "../../utils/snap/SnapGeometry";
 
@@ -61,6 +60,8 @@ export class DraggingState implements InteractionState {
       selectedElements.find(selectedElement => selectedElement.id === element.id)
     );
     const isHitSelectedGroupBounds =
+      !board.enteredGroupId &&
+      !topHit &&
       hitElements.length === 0 &&
       selectedElements.length > 0 &&
       isPointInAnySelectedGroupBounds(board, selectedElements, startPoint.x, startPoint.y);
@@ -75,8 +76,7 @@ export class DraggingState implements InteractionState {
       moveElements = selectedElements.map(el => BoardUtil.getElementById(board, el.id) || el);
     } else if (hitElements.length > 0) {
       const hitElement = hitElements[hitElements.length - 1];
-      const hitGroupId = getElementGroupId(hitElement);
-      const candidates = hitGroupId ? collectGroupMembers(board, hitGroupId) : [hitElement];
+      const candidates = expandSelectionByGroup(board, [hitElement]);
       moveElements = candidates.map(
         element => BoardUtil.getElementById(board, element.id) || element
       );
@@ -109,7 +109,7 @@ export class DraggingState implements InteractionState {
     const state = new DraggingState();
     state.moveElements = moveElements;
     state.startPoint = startPoint;
-    state.isHitSelected = isHitSelected;
+    state.isHitSelected = isHitSelected || Boolean(board.enteredGroupId);
     state.dropAsCopy = e.altKey;
 
     if (!isEditableEventTarget(e.target)) {
@@ -120,6 +120,7 @@ export class DraggingState implements InteractionState {
     board.apply(
       {
         type: "set_selection",
+        preserveEnteredGroup: true,
         properties: board.selection,
         newProperties: {
           selectedElements: [],
@@ -404,6 +405,8 @@ export class DraggingState implements InteractionState {
     const frame = this.framePosition(e, board);
     const moved = frame ? null : this.getUpdatedInfo(e, board).movedElements;
     const target = frame ?? moved?.find(element => element.id === root?.id);
+    const point = PointUtil.screenToViewPort(board, e.clientX, e.clientY);
+    const destinations = point && moved ? getElementDropDestinations(board, moved, point) : [];
     const dx = root && target ? target.x - root.x : 0,
       dy = root && target ? target.y - root.y : 0;
     if (!board.document) {
@@ -426,6 +429,7 @@ export class DraggingState implements InteractionState {
       ?.execute("tau.clipboard.duplicate", {
         elementIds: origins.map(element => element.id),
         offset: [dx, dy],
+        destinations,
       })
       .catch(() => {});
   }

@@ -1,4 +1,5 @@
 import { menuText } from "../menu-i18n";
+import { builtinRotation } from "../utils/tilt";
 import { Layout, Link2, Plus } from "lucide-react";
 import {
   Board,
@@ -15,7 +16,7 @@ import {
   MovementBehavior,
   ChildrenRenderOrder,
 } from "../types/capabilities";
-import { BoardUtil, getResizedBBox, PathUtil } from "../utils";
+import { BoardUtil, PathUtil } from "../utils";
 import { WHITEBOARD_CARD_HEIGHT } from "../components/WhiteboardCard";
 import WhiteboardElementComponent from "../components/WhiteboardElement";
 import { CommonPlugin, CommonElement } from "./CommonPlugin";
@@ -127,8 +128,8 @@ export class WhiteboardPlugin extends CommonPlugin implements IBoardPlugin {
     _isPreserveRatio = false,
     isAdsorb = false
   ) {
-    if (!this.originResizeElement) return;
-    const newBBox = getResizedBBox(this.originResizeElement, position, startPoint, endPoint);
+    const newBBox = this.resizedBox(position, startPoint, endPoint);
+    if (!newBBox) return;
 
     // 白板高度固定，只允许宽度调整
     const newElement = {
@@ -153,7 +154,7 @@ export class WhiteboardPlugin extends CommonPlugin implements IBoardPlugin {
         height: WHITEBOARD_CARD_HEIGHT,
       },
       position,
-      enabled: isAdsorb,
+      enabled: isAdsorb && !builtinRotation(element),
       axes: ["x"],
     });
     newElement.x = snapped.x;

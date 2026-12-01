@@ -1,18 +1,47 @@
 import { afterEach, expect, it, vi } from "vitest";
 import Board from "../Board";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import Whiteboard from "../Whiteboard";
+import { useBoard } from "../hooks/useBoard";
+import { defineWhiteboardExtension } from "../extensions/api";
+import {
+  createServiceRegistry,
+  createEmbeddedRichTextService,
+  IWhiteboardRichText,
+} from "../extensions";
+import { createRemovalFixture } from "../collaboration/__tests__/removal-fixture";
+import { FrameUtil } from "../utils/FrameUtil";
+import { ColumnUtil } from "../utils/ColumnUtil";
+import { DocumentPlugin } from "../plugins/DocumentPlugin";
+import { MindUtil } from "../utils/MindUtil";
+import { buildMindRootElement } from "../extensions/creators/mind";
+
 import { createDocumentExtension, createStandardWhiteboardExtensions } from "../extensions";
 import { BOARD_TO_CONTAINER } from "../constants/map";
 import { GEOMETRY_TOOL_ID, HAND_TOOL_ID } from "../constants/tools";
 import type { BoardElement } from "../types";
 
 const boards: Board[] = [];
-afterEach(() => {
+const disposers: Array<() => void | Promise<void>> = [];
+afterEach(async () => {
+  for (const dispose of disposers.splice(0).reverse()) await dispose();
   boards.splice(0).forEach(board => board.destroy());
+  vi.unstubAllGlobals();
 });
 
 const card = (id: string, x: number, y: number, extra: Partial<BoardElement> = {}) =>
   ({ id, type: "document", x, y, width: 80, height: 50, title: id, ...extra }) as BoardElement;
 
+function extensionsOf(board: Board) {
+  if (!board.extensions) throw new Error("白板扩展未安装");
+  return board.extensions;
+}
+function containerOf(board: Board) {
+  const container = BOARD_TO_CONTAINER.get(board);
+  if (!container) throw new Error("画布容器未挂载");
+  return container;
+}
 function setup(children: BoardElement[]) {
   const board = new Board(
     children,
@@ -43,13 +72,18 @@ function setup(children: BoardElement[]) {
   const pointer = (x: number, y: number, init: PointerEventInit = {}) =>
     new MouseEvent("pointermove", { clientX: x, clientY: y, button: 0, ...init }) as PointerEvent;
   /** 走交互内核的完整一次按下—移动—松手 */
-  const press = (from: [number, number], to?: [number, number], init: PointerEventInit = {}) => {
+  const press = (
+    from: [number, number],
+    to?: [number, number],
+    init: PointerEventInit = {},
+    moveInit = init
+  ) => {
     board.interactions.tryStartPointerGesture(pointer(...from, init));
     if (to) {
-      board.interactions.routePointerMove(pointer(...to, init));
-      board.interactions.routePointerMove(pointer(...to, init));
+      board.interactions.routePointerMove(pointer(...to, moveInit));
+      board.interactions.routePointerMove(pointer(...to, moveInit));
     }
-    const end = pointer(...(to ?? from), init);
+    const end = pointer(...(to ?? from), to ? moveInit : init);
     board.interactions.routePointerUp(end);
     board.interactions.routeGlobalPointerUp(end);
   };
@@ -118,4 +152,440 @@ it("按住空格临时切到抓手，松开回到原来的工具与参数", () =
   board.onKeyUp(key("keyup", " "));
   expect(board.activeTool).toBe(GEOMETRY_TOOL_ID);
   expect(board.activeToolOptions).toEqual({ geometryType: "circle" });
+});
+
+// 回归：组内直接拖另一个成员和修饰键点选曾绕过 enteredGroupId。
+it("进入组后直接拖动另一成员只移动它，修饰键逐个切换成员", () => {
+  const { board, press, selectedIds, byId } = setup([
+    card("a", 100, 100, { groupId: "g" }),
+    card("b", 300, 100, { groupId: "g" }),
+  ]);
+  board.enterGroupAt(new MouseEvent("dblclick", { clientX: 120, clientY: 120 }));
+  press([320, 120], [400, 200], {}, { ctrlKey: true });
+  expect(byId("a")).toMatchObject({ x: 100, y: 100 });
+  expect(byId("b")).toMatchObject({ x: 380, y: 180 });
+  press([120, 120]);
+  press([400, 200], undefined, { ctrlKey: true });
+  press([120, 120], undefined, { ctrlKey: true });
+  expect(selectedIds()).toEqual(["b"]);
+  extensionsOf(board).api.select([]);
+  press([120, 120]);
+  expect(selectedIds()).toEqual(["a", "b"]);
+});
+
+it("已选中的锁定组仍可作为框选起点，组扩展不会重新加入锁定成员", () => {
+  const { board, press, selectedIds } = setup([
+    card("a", 100, 100, { groupId: "g", locked: true }),
+    card("b", 300, 100, { groupId: "g", locked: true }),
+    card("c", 600, 200),
+  ]);
+  extensionsOf(board).api.select(["a", "b"]);
+  press([120, 120], [800, 400]);
+  expect(selectedIds()).toEqual(["c"]);
+  board.apply({
+    type: "set_node",
+    path: [1],
+    properties: { locked: true },
+    newProperties: { locked: undefined },
+  });
+  extensionsOf(board).api.select([]);
+  press([290, 90], [400, 170]);
+  expect(selectedIds()).toEqual(["b"]);
+});
+
+it.each([
+  [false, "frame"],
+  [true, "frame"],
+  [false, "column"],
+  [true, "column"],
+] as const)("Alt 副本按落点进入容器且整次一步撤销，文档=%s，容器=%s", async (document, type) => {
+  const fixture = document ? await createRemovalFixture() : null;
+  const { board: valueBoard } = setup([]);
+  const board = fixture?.board ?? valueBoard;
+  if (fixture) {
+    disposers.push(fixture.dispose);
+    board.addPlugin(new DocumentPlugin());
+  }
+  BOARD_TO_CONTAINER.set(board, containerOf(valueBoard));
+  const frame = {
+    ...(type === "frame"
+      ? FrameUtil.createFrame(300, 100, 500, 500)
+      : ColumnUtil.createColumn(300, 100, 500)),
+    id: "frame",
+  };
+  board.apply([
+    { type: "insert_node", path: [0], node: frame },
+    { type: "insert_node", path: [1], node: card("source", 100, 100) },
+  ]);
+  const event = (x: number, y: number, down = false) =>
+    new MouseEvent("pointermove", {
+      clientX: x,
+      clientY: y,
+      button: 0,
+      altKey: true,
+      ctrlKey: !down,
+    }) as PointerEvent;
+  if (!document) board.undos = [];
+  board.interactions.tryStartPointerGesture(event(120, 120, true));
+  board.interactions.routePointerMove(event(420, 180));
+  const end = event(420, 180);
+  board.interactions.routePointerUp(end);
+  board.interactions.routeGlobalPointerUp(end);
+  await vi.waitFor(() => expect(board.children[0].children).toHaveLength(1));
+  expect(board.children[1]).toMatchObject({ id: "source", x: 100, y: 100 });
+  if (type === "frame") expect(board.children[0].children?.[0]).toMatchObject({ x: 400, y: 160 });
+  else expect(board.children[0].children?.[0]).toMatchObject({ x: 308, resizable: false });
+  board.undo();
+  expect(board.children[0].children).toHaveLength(0);
+  expect(board.children.map(node => node.id)).toEqual(["frame", "source"]);
+});
+
+it("锁定导图拒绝粘贴和结构菜单，子节点解锁会解锁中心主题", async () => {
+  const root = MindUtil.layout({
+    ...buildMindRootElement(100, 100, 13),
+    id: "root",
+    locked: true,
+    defaultFocus: false,
+    children: [{ ...buildMindRootElement(0, 0, 13), id: "child", level: 2, defaultFocus: false }],
+  });
+  const { board } = setup([root]);
+  const paste = board.capabilityService.getClipboardCapability("mind-node").pasteInto;
+  if (!paste) throw new Error("导图未提供粘贴能力");
+  paste(board, root.children[0], { payloads: [], text: "new child" });
+  expect(board.children[0].children?.map(node => node.id)).toEqual(["child"]);
+  const menu = board.getContextMenu({
+    targetElements: [root],
+    selectedElements: [root],
+    hitElements: [root],
+    isHitSelected: true,
+    viewPortPoint: { x: 100, y: 100 },
+    clientX: 100,
+    clientY: 100,
+  });
+  expect(menu.some(item => item.key === "add-mind-node")).toBe(false);
+  extensionsOf(board).api.select(["child"]);
+  await extensionsOf(board).execute("tau.selection.toggle-lock");
+  expect(board.children[0].locked).not.toBe(true);
+});
+
+it.each([false, true])(
+  "Alt 拖动导图保留原图，落点产生独立副本且可一次撤销，文档=%s",
+  async document => {
+    const root = {
+      ...buildMindRootElement(100, 100, 13),
+      id: "root",
+      width: 100,
+      defaultFocus: false,
+    };
+    const fixture = document ? await createRemovalFixture() : null;
+    const { board: local } = setup([root]);
+    const board = fixture?.board ?? local;
+    if (fixture) {
+      disposers.push(fixture.dispose);
+      fixture.insert(root);
+      BOARD_TO_CONTAINER.set(board, containerOf(local));
+    }
+    const event = (x: number, y: number) =>
+      new MouseEvent("pointermove", {
+        clientX: x,
+        clientY: y,
+        button: 0,
+        altKey: true,
+      }) as PointerEvent;
+    board.onPointerDown(event(120, 120));
+    board.onGlobalPointerMove(event(420, 320));
+    board.onPointerUp(event(420, 320));
+    board.onGlobalPointerUp(event(420, 320));
+    expect(board.children.find(node => node.id === "root")).toMatchObject({ x: 100, y: 100 });
+    expect(board.children.find(node => node.id !== "root")).toMatchObject({
+      type: "mind-node",
+      x: 400,
+      y: 300,
+    });
+    board.undo();
+    expect(board.children.map(node => node.id)).toEqual(["root"]);
+  }
+);
+
+async function renderBoard(children: BoardElement[]) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+  );
+  let board: Board | undefined;
+  function Capture() {
+    board = useBoard();
+    return null;
+  }
+  const capture = defineWhiteboardExtension({
+    id: "test.capture",
+    create: () => ({
+      layers: [{ id: "test.capture.layer", position: "canvas", component: Capture }],
+    }),
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  disposers.push(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  });
+  await act(async () =>
+    root.render(
+      <Whiteboard
+        extensions={[
+          ...createStandardWhiteboardExtensions(),
+          createDocumentExtension({ Body: () => null }),
+          capture,
+        ]}
+        services={createServiceRegistry(register =>
+          register(IWhiteboardRichText, createEmbeddedRichTextService())
+        )}
+        initData={children}
+        initViewPort={{ minX: 0, minY: 0, width: 1000, height: 700, zoom: 1 }}
+        showToolbar={false}
+        showAttributeSetter={false}
+        showStatusBar={false}
+      />
+    )
+  );
+  if (!board) throw new Error("画布未挂载");
+  const current: Board = board;
+  const container = containerOf(current);
+  container.getBoundingClientRect = () =>
+    ({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 700,
+      width: 1000,
+      height: 700,
+    }) as DOMRect;
+  Object.defineProperty(container, "clientWidth", { value: 1000 });
+  Object.defineProperty(container, "clientHeight", { value: 700 });
+  return { board: current, host, container };
+}
+
+it("选中时解锁会重新启用缩放手柄", async () => {
+  const { board, host, container } = await renderBoard([
+    { ...FrameUtil.createFrame(100, 100, 300, 300), id: "frame", locked: true },
+  ]);
+  await act(async () => extensionsOf(board).api.select(["frame"]));
+  await act(async () => extensionsOf(board).execute("tau.selection.toggle-lock"));
+  const handle = host.querySelector('g[style*="resize"]');
+  if (!handle) throw new Error("解锁后未出现手柄");
+  await act(async () =>
+    handle.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: 100,
+        clientY: 100,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  );
+  await act(async () =>
+    container.dispatchEvent(
+      new MouseEvent("pointermove", {
+        button: 0,
+        clientX: 50,
+        clientY: 50,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  );
+  await act(async () =>
+    container.dispatchEvent(
+      new MouseEvent("pointerup", {
+        button: 0,
+        clientX: 50,
+        clientY: 50,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  );
+  expect(board.children[0]).toMatchObject({ x: 50, y: 50, width: 350, height: 350 });
+});
+
+it("画框标题双击不会进入背后的组，锁定标题不进入编辑", async () => {
+  const { board, host } = await renderBoard([
+    card("a", 500, 60, { groupId: "g" }),
+    card("b", 700, 60, { groupId: "g" }),
+    { ...FrameUtil.createFrame(500, 100, 300, 300), id: "frame", locked: true },
+  ]);
+  const title = host.querySelector("#frame-title-frame");
+  if (!title) throw new Error("标题未挂载");
+  await act(async () =>
+    title.dispatchEvent(
+      new MouseEvent("dblclick", { bubbles: true, cancelable: true, clientX: 520, clientY: 80 })
+    )
+  );
+  expect(board.selection.selectedElements).toEqual([]);
+  expect(title.getAttribute("contenteditable")).toBe("false");
+});
+
+it("新增导图的空格优先编辑，临时抓手在画布外松开也恢复", async () => {
+  const { board, container } = await renderBoard([]);
+  const node = {
+    ...buildMindRootElement(100, 100, 13),
+    id: "mind",
+    width: 100,
+    defaultFocus: false,
+  };
+  await act(async () => {
+    board.apply({ type: "insert_node", path: [0], node });
+    extensionsOf(board).api.select([node.id]);
+  });
+  container.focus();
+  await act(async () =>
+    container.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: " ",
+        code: "Space",
+        keyCode: 32,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  );
+  expect(board.activeTool).not.toBe(HAND_TOOL_ID);
+  expect(board.selection.selectedElements).toEqual([]);
+  await act(async () => board.apply({ type: "remove_node", path: [0], node: board.children[0] }));
+  container.focus();
+  await act(async () =>
+    container.dispatchEvent(
+      new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })
+    )
+  );
+  expect(board.activeTool).toBe(HAND_TOOL_ID);
+  const outside = document.createElement("input");
+  document.body.append(outside);
+  disposers.push(() => outside.remove());
+  outside.focus();
+  await act(async () =>
+    outside.dispatchEvent(new KeyboardEvent("keyup", { key: " ", bubbles: true }))
+  );
+  expect(board.activeTool).toBe("tau.select");
+});
+
+it.each([false, true])("多选 Alt 副本分别落入各自命中的画框，文档=%s", async document => {
+  const fixture = document ? await createRemovalFixture() : null;
+  const { board: local } = setup([]);
+  const board = fixture?.board ?? local;
+  if (fixture) disposers.push(fixture.dispose);
+  BOARD_TO_CONTAINER.set(board, containerOf(local));
+  const nodes = [
+    { ...FrameUtil.createFrame(400, 300, 150, 150), id: "left" },
+    { ...FrameUtil.createFrame(650, 300, 150, 150), id: "right" },
+    card("a", 100, 100),
+    card("b", 350, 100),
+  ];
+  nodes.forEach(node => board.apply({ type: "insert_node", path: [board.children.length], node }));
+  extensionsOf(board).api.select(["a", "b"]);
+  const event = (x: number, y: number, down = false) =>
+    new MouseEvent("pointermove", {
+      clientX: x,
+      clientY: y,
+      button: 0,
+      altKey: true,
+      ctrlKey: !down,
+    }) as PointerEvent;
+  board.interactions.tryStartPointerGesture(event(120, 120, true));
+  board.interactions.routePointerMove(event(420, 320));
+  board.interactions.routePointerUp(event(420, 320));
+  board.interactions.routeGlobalPointerUp(event(420, 320));
+  await vi.waitFor(() =>
+    expect(board.children.slice(0, 2).map(node => node.children?.map(child => child.x))).toEqual([
+      [400],
+      [650],
+    ])
+  );
+  expect(board.children.slice(2).map(node => [node.id, node.x, node.y])).toEqual([
+    ["a", 100, 100],
+    ["b", 350, 100],
+  ]);
+});
+
+it.each([false, true])(
+  "从分栏 Alt 拖出的副本恢复独立缩放，原元素仍留在分栏，文档=%s",
+  async document => {
+    const column = {
+      ...ColumnUtil.createColumn(100, 100, 300),
+      id: "column",
+      children: [card("source", 0, 0)],
+    };
+    const fixture = document ? await createRemovalFixture() : null;
+    const { board: local } = setup([ColumnUtil.layoutColumn(column)]);
+    const board = fixture?.board ?? local;
+    if (fixture) {
+      disposers.push(fixture.dispose);
+      board.addPlugin(new DocumentPlugin());
+      fixture.insert(column);
+    }
+    BOARD_TO_CONTAINER.set(board, containerOf(local));
+    const source = board.children[0].children?.[0];
+    if (!source) throw new Error("分栏缺少源元素");
+    const event = (x: number, y: number, down = false) =>
+      new MouseEvent("pointermove", {
+        clientX: x,
+        clientY: y,
+        button: 0,
+        altKey: true,
+        ctrlKey: !down,
+      }) as PointerEvent;
+    board.interactions.tryStartPointerGesture(event(source.x + 10, source.y + 10, true));
+    board.interactions.routePointerMove(event(700, 400));
+    board.interactions.routePointerUp(event(700, 400));
+    board.interactions.routeGlobalPointerUp(event(700, 400));
+    await vi.waitFor(() =>
+      expect(board.children.find(node => node.id !== "column")).toMatchObject({
+        x: 690,
+        y: 390,
+        resizable: true,
+        autoHeight: false,
+      })
+    );
+    expect(board.children[0].children?.[0]).toMatchObject({
+      id: "source",
+      x: source.x,
+      y: source.y,
+      resizable: false,
+    });
+  }
+);
+
+it("切页后退出组，即使两页保留了相同的组标识", async () => {
+  const fixture = await createRemovalFixture();
+  disposers.push(fixture.dispose);
+  const { board: local } = setup([]);
+  const { board, binding, model, insert } = fixture;
+  board.addPlugin(new DocumentPlugin());
+  BOARD_TO_CONTAINER.set(board, containerOf(local));
+  model.submit([{ type: "create_page", id: "next", title: "下一页" }], null);
+  insert(card("a", 100, 100, { groupId: "g" }));
+  insert(card("b", 300, 100, { groupId: "g" }));
+  binding.switchPage("next");
+  insert(card("c", 100, 100, { groupId: "g" }));
+  insert(card("d", 300, 100, { groupId: "g" }));
+  binding.switchPage("page");
+  board.enterGroupAt(new MouseEvent("dblclick", { clientX: 120, clientY: 120 }));
+  binding.switchPage("next");
+  const pointer = new MouseEvent("pointermove", {
+    clientX: 120,
+    clientY: 120,
+    button: 0,
+  }) as PointerEvent;
+  board.interactions.tryStartPointerGesture(pointer);
+  board.interactions.routePointerUp(pointer);
+  board.interactions.routeGlobalPointerUp(pointer);
+  expect(board.selection.selectedElements.map(node => node.id).sort()).toEqual(["c", "d"]);
 });

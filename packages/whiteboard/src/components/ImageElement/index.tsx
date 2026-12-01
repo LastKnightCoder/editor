@@ -1,3 +1,4 @@
+import { flipScale } from "../../utils/tilt";
 import { useWhiteboardUiI18n } from "../../ui-i18n";
 import { memo, useMemo, useState, useEffect, useRef } from "react";
 import { useMemoizedFn } from "ahooks";
@@ -249,6 +250,9 @@ const ImageElementComponent = memo((props: ImageElementProps) => {
     borderRadius: 8,
   };
 
+  const flip = flipScale(element);
+  const imageFlip = flip.x === 1 && flip.y === 1 ? undefined : `scale(${flip.x}, ${flip.y})`;
+
   return (
     <>
       {showDescription && (
@@ -327,6 +331,7 @@ const ImageElementComponent = memo((props: ImageElementProps) => {
           style={{
             boxShadow: getShadowStyle(shadowSize, isDark),
             borderRadius: 4,
+            transform: imageFlip,
           }}
         />
       </foreignObject>

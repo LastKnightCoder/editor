@@ -40,6 +40,8 @@ export class ColumnPlugin extends CommonPlugin implements IBoardPlugin {
 
         // 有序容器：子元素位置由 Column 布局管理，拖拽反馈由本插件维护
         orderedChildren: true,
+        layoutChildren: (_board, container) => ColumnUtil.layoutColumn(container as ColumnElement),
+        releaseChild: element => ColumnUtil.releaseChild(element),
 
         buildChildDragFeedbackOps: (
           board: Board,

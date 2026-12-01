@@ -280,7 +280,7 @@ const MindNode = (props: MindNodeProps) => {
   );
 
   const onContentChange = useMemoizedFn((value: Descendant[]) => {
-    if (!isEditing) return;
+    if (!isEditing || isLockedOnBoard(board, element)) return;
 
     const newElement = produce(element, draft => {
       draft.text = value;
@@ -313,6 +313,7 @@ const MindNode = (props: MindNodeProps) => {
       return;
     }
 
+    if (root.locked) return;
     const newRoot = MindUtil.toggleFold(root, element, direction);
     const rootPath = PathUtil.getPathByElement(board, root);
     if (!rootPath) return;
@@ -552,7 +553,10 @@ const MindNode = (props: MindNodeProps) => {
                 ref={editorRef}
                 initValue={text}
                 readonly={
-                  !isEditing || board.readonly || Boolean(board.document && !collaborativeDocument)
+                  !isEditing ||
+                  isLockedOnBoard(board, element) ||
+                  board.readonly ||
+                  Boolean(board.document && !collaborativeDocument)
                 }
                 className={cn(
                   "box-border w-fit rounded-[4px] p-4",

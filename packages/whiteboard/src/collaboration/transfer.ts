@@ -1,4 +1,6 @@
 import { exportWhiteboardTransfer, prepareWhiteboardTransfer } from "@tau/collaboration";
+import { BoardUtil } from "../utils/BoardUtil";
+import type { ElementDropDestination } from "../utils/ElementDropUtil";
 import type { BoardElement } from "../types/element";
 import { flatten, refresh } from "./projection";
 import { assertWritable, canEditElement } from "./element-access";
@@ -79,12 +81,16 @@ export async function importFile(binding: CanvasBinding, file: Blob, allPages = 
   }
 }
 
+const anchorBefore = (id?: string): import("@tau/collaboration").WhiteboardAnchor =>
+  id ? { beforeId: id } : {};
+
 export async function importTransfer(
   binding: CanvasBinding,
   bundle: import("@tau/collaboration").WhiteboardTransfer,
   allPages = false,
   readResource?: (reference: string) => Promise<TransferResourceFile>,
-  check?: () => void
+  check?: () => void,
+  destinations: readonly ElementDropDestination[] = []
 ): Promise<readonly string[]> {
   const board = assertWritable(binding),
     valid = board.captureSubmission();
@@ -130,6 +136,33 @@ export async function importTransfer(
   check?.();
   if (!valid() || binding.page !== page) throw new Error("导入目标已变化，原内容未改变");
   assertWritable(binding);
+  for (const destination of destinations) {
+    const container = BoardUtil.getElementById(board, destination.containerId);
+    if (allPages || !container || !canEditElement(binding, container.id))
+      throw new Error("副本落点已失效");
+    const beforeId = container.children?.[destination.index]?.id;
+    for (const node of bundle.pages.flatMap(page => page.elements)) {
+      if (!destination.elementIds.includes(node.id)) continue;
+      const id = plan.ids.get(node.id);
+      const element = {
+        ...node.geometry,
+        ...node.data,
+        id: node.id,
+        type: node.type,
+      } as BoardElement;
+      if (
+        id &&
+        board.capabilityService.canBeContained(element) &&
+        board.capabilityService.canContain(container, element)
+      )
+        plan.commands.push({
+          type: "move_node",
+          id,
+          parent: { kind: "element", id: container.id },
+          ...anchorBefore(beforeId),
+        });
+    }
+  }
   enterGroup(binding);
   binding.writing = true;
   try {
@@ -150,12 +183,16 @@ export async function importTransfer(
     const ids = new Set(
       bundle.pages.flatMap(page => page.elements).map(node => plan.ids.get(node.id))
     );
+    const selectedElements: BoardElement[] = [];
+    BoardUtil.dfs(board, node => {
+      if (ids.has(node.id)) selectedElements.push(node);
+    });
     board.apply(
       {
         type: "set_selection",
         properties: board.selection,
         newProperties: {
-          selectedElements: board.children.filter(node => ids.has(node.id)),
+          selectedElements,
           selectArea: null,
         },
       },

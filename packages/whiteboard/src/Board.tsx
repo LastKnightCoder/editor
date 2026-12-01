@@ -28,6 +28,17 @@ import {
 import { isValid, executeSequence, BoardUtil, PathUtil, PointUtil } from "./utils";
 import ViewportUtil from "./utils/ViewportUtil";
 import { ElementLockedContext } from "./context";
+import { boxCenter, builtinRotation } from "./utils/tilt";
+
+/** 内置元素旋转：外包一层绕中心旋转的组，元素自己画的选中框、手柄与连接点随之一起转 */
+function rotateRendered(element: BoardElement, content: React.ReactNode) {
+  const degrees = builtinRotation(element);
+  if (!degrees) return content;
+  const center = boxCenter(
+    element as BoardElement & { x: number; y: number; width: number; height: number }
+  );
+  return <g transform={`rotate(${degrees} ${center.x} ${center.y})`}>{content}</g>;
+}
 
 import BoardOperations from "./utils/BoardOperations";
 import { CapabilityService } from "./services/CapabilityService";
@@ -198,6 +209,7 @@ class Board {
 
   /** 替换 children 并重建快照与选区引用，不进 undo 历史、不 emit change */
   replaceChildrenSilently(children: BoardElement[]) {
+    const hadSelection = this.selection.selectedElements.length > 0;
     this.children = children;
     // selection.selectedElements 持有的是元素快照，children 替换后需重新绑定，避免旧字段被写回
     const selectedElements = this.selection?.selectedElements;
@@ -221,6 +233,7 @@ class Board {
         };
       }
     }
+    this.reconcileEnteredGroup(hadSelection && !this.selection.selectedElements.length);
     this.snapshot = {
       children: this.children,
       selection: this.selection,
@@ -233,6 +246,10 @@ class Board {
   private submissionVersion = 0;
   private removedElementVersions = new Map<string, number>();
   setActive(active: boolean) {
+    if (!active) {
+      this.enteredGroupId = null;
+      this.releaseTemporaryHand();
+    }
     if (!active && this.active) this.interactions.cancel();
     if (this.active !== active) this.submissionVersion++;
     this.active = active;
@@ -309,7 +326,34 @@ class Board {
 
   /** 当前工具（"tau.select" 表示非创建模式） */
   /** 双击进入的组：点选不再扩成整组，可单选组内成员；本机状态，不进文档与历史 */
-  enteredGroupId: string | null = null;
+  private _enteredGroupId: string | null = null;
+  get enteredGroupId() {
+    return this._enteredGroupId;
+  }
+  set enteredGroupId(groupId: string | null) {
+    if (this._enteredGroupId === groupId) return;
+    this._enteredGroupId = groupId;
+    this.emit("internal:entered-group-change");
+  }
+  private reconcileEnteredGroup(selectionCleared = false): boolean {
+    const groupId = this.enteredGroupId;
+    if (!groupId) return false;
+    let members = 0;
+    BoardUtil.dfs(this, node => {
+      if (node.groupId === groupId) members++;
+    });
+    if (
+      selectionCleared ||
+      members < 2 ||
+      (this.selection.selectedElements.length > 0 &&
+        !this.selection.selectedElements.some(element => element.groupId === groupId))
+    ) {
+      this.enteredGroupId = null;
+      return true;
+    }
+    return false;
+  }
+
   /** 按住空格前的工具，松开后切回 */
   private temporaryHandFrom: { tool: string; options: Record<string, unknown> | undefined } | null =
     null;
@@ -647,6 +691,19 @@ class Board {
     const target = hits[hits.length - 1];
     const groupId = target?.groupId;
     if (!target || !groupId || groupId === this.enteredGroupId) return false;
+    if (event.target instanceof Element) {
+      if (
+        isEditableTarget(event.target) ||
+        event.target.closest("button, [data-whiteboard-group-entry-ignore]")
+      )
+        return false;
+      if (
+        event.target
+          .closest("[data-whiteboard-element-id]")
+          ?.getAttribute("data-whiteboard-element-id") !== target.id
+      )
+        return false;
+    }
     this.enteredGroupId = groupId;
     this.apply(
       {
@@ -1018,6 +1075,14 @@ class Board {
 
     // 如果没有变化，直接返回
     if (!metadata.hasChanges) {
+      const clear = submittedOps.some(
+        op =>
+          op.type === "set_selection" &&
+          op.newProperties.selectedElements?.length === 0 &&
+          !op.preserveEnteredGroup &&
+          !data.selection?.selectArea
+      );
+      if (this.reconcileEnteredGroup(clear)) this.emit("selection:change", this.selection);
       return;
     }
     resize?.record(executedOps, this.children, data.children);
@@ -1118,6 +1183,18 @@ class Board {
       this.sketch = data.sketch;
       changed = true;
       sketchChanged = true;
+    }
+
+    const clearGroup = submittedOps.some(
+      op =>
+        op.type === "set_selection" &&
+        op.newProperties.selectedElements?.length === 0 &&
+        !op.preserveEnteredGroup &&
+        !this.selection.selectArea
+    );
+    if (this.reconcileEnteredGroup(clearGroup)) {
+      changed = true;
+      selectionChanged = true;
     }
 
     if (updateHistory && !this.document) {
@@ -1267,7 +1344,9 @@ class Board {
           }
         >
           <ElementLockedContext.Provider value={element.locked === true}>
-            {plugin.render?.(this, { element, children }) ?? render()}
+            <g data-whiteboard-element-id={element.id}>
+              {rotateRendered(element, plugin.render?.(this, { element, children }) ?? render())}
+            </g>
           </ElementLockedContext.Provider>
         </ErrorBoundary>
       );

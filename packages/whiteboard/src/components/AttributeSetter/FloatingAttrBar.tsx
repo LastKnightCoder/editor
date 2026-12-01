@@ -5,10 +5,13 @@ import { BOARD_TO_CONTAINER } from "../../constants";
 import { useBoard, useBoardState, useViewPort } from "../../hooks";
 import type { BoardElement, MindNodeElement } from "../../types";
 import { AttrBarContext, ChromeBar } from "../../chrome";
+import { getRotateTargets } from "../../utils";
 
 /** 工具条占据的顶部区域（top-3 + 38px 高 + 余量）：属性条不压到它 */
 const TOP_RESERVED = 58;
 const GAP = 12;
+/** 选区可旋转时，上方要给旋转手柄（离选框 26px、半径 6px）留出位置 */
+const ROTATE_HANDLE_GAP = 44;
 const EDGE = 8;
 
 function getMindNodeSelfBounds({ x, y, width, height }: MindNodeElement) {
@@ -44,6 +47,7 @@ export default function FloatingAttrBar({
     return () => ro.disconnect();
   }, []);
 
+  const rotatable = getRotateTargets(board, elements).length > 0;
   const container = BOARD_TO_CONTAINER.get(board);
   const cw = container?.clientWidth ?? 0;
   const ch = container?.clientHeight ?? 0;
@@ -77,7 +81,7 @@ export default function FloatingAttrBar({
   let top = 0;
   let left = 0;
   if (box) {
-    top = box.top - size.h - GAP;
+    top = box.top - size.h - (rotatable ? ROTATE_HANDLE_GAP : GAP);
     if (top < TOP_RESERVED) {
       side = "bottom";
       top = box.bottom + GAP;

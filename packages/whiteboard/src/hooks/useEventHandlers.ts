@@ -48,6 +48,7 @@ const useEventHandlers = (board: Board) => {
   });
 
   const handleKeyUp = useMemoizedFn((event: KeyboardEvent) => {
+    if (event.key === " ") board.releaseTemporaryHand();
     if (!ownsBoardEvent(board, event)) return;
     // 已开始的方向键手势必须收到释放，即使焦点已转到画布内的输入框。
     board.onKeyUp(event);

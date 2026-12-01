@@ -16,6 +16,8 @@ import {
   copyElementStyle,
   dropSelectedDescendants,
   executeLayerOrderAction,
+  flipElements,
+  getFlipTargets,
   getArrangeTargets,
   getCommandTargets,
   getGroupUnavailableReason,
@@ -189,6 +191,17 @@ export function createEditingContributions(api: WhiteboardAPI) {
         );
       },
     })),
+    ...(["horizontal", "vertical"] as const).map((axis): WhiteboardCommand => ({
+      id: `tau.arrange.flip-${axis}`,
+      enabled: (api, payload) => {
+        const board = boardOf(api);
+        return writable(board) && getFlipTargets(board, selected(board, payload)).length > 0;
+      },
+      execute: (api, payload) => {
+        const board = boardOf(api);
+        commitElementChanges(board, flipElements(board, selected(board, payload), axis));
+      },
+    })),
     ...(Object.keys(LAYER_ACTIONS) as (keyof typeof LAYER_ACTIONS)[]).map(
       (action): WhiteboardCommand => ({
         id: `tau.arrange.order-${action}`,
@@ -237,6 +250,8 @@ export function createEditingContributions(api: WhiteboardAPI) {
 
   // ⌥ 组合在 mac 上改写 event.key（⌥C → ç），按 event.code 登记
   const hotkeyCodes: (HotkeyCodeSpec & { command: string })[] = [
+    { code: "KeyH", shift: true, command: "tau.arrange.flip-horizontal" },
+    { code: "KeyV", shift: true, command: "tau.arrange.flip-vertical" },
     {
       code: "KeyC",
       mod: true,

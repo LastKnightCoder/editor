@@ -44,9 +44,15 @@ export const PageSchematic = memo(function PageSchematic({
       preserveAspectRatio="xMidYMid slice"
       aria-hidden
     >
-      {shapes.map((shape, i) => (
-        <Shape key={i} shape={shape} unit={unit} gradientId={`${idPrefix}g${i}`} />
-      ))}
+      {shapes.map((shape, i) =>
+        shape.transform ? (
+          <g key={i} transform={shape.transform}>
+            <Shape shape={shape} unit={unit} gradientId={`${idPrefix}g${i}`} />
+          </g>
+        ) : (
+          <Shape key={i} shape={shape} unit={unit} gradientId={`${idPrefix}g${i}`} />
+        )
+      )}
     </svg>
   );
 });

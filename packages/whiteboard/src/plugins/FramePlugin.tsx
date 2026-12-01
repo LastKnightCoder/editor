@@ -65,6 +65,10 @@ export class FramePlugin extends CommonPlugin implements IBoardPlugin {
       containment: {
         asContainer: ContainmentBehavior.Any,
         canBeContained: false,
+        layoutChildren: (board, container) =>
+          container.autoResize
+            ? { ...container, ...FrameUtil.calculateFrameBounds(board, container as FrameElement) }
+            : container,
         // 注意：arrow 的排除是多余的,因为 ArrowPlugin 已声明 canBeContained: false
         // 这里只需排除 frame 以防止嵌套
         canContain: (child: BoardElement) => child.type !== "frame",

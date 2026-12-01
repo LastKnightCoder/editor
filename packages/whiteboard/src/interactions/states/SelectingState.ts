@@ -69,18 +69,24 @@ export class SelectingState implements InteractionState {
     state.startPoint = startPoint;
     const selectedElements = expandSelectionByGroup(board, board.selection.selectedElements);
     const isHitSelectedGroupBounds =
+      !board.enteredGroupId &&
+      !state.lockedHit &&
       state.hitElements.length === 0 &&
       isPointInAnySelectedGroupBounds(board, selectedElements, startPoint.x, startPoint.y);
     state.hitSelectedGroupBounds = isHitSelectedGroupBounds;
 
-    SelectTransforms.updateSelectArea(board, {
-      selectedElements:
-        state.hitElements && state.hitElements.length > 0
-          ? selectedElements
-          : isHitSelectedGroupBounds
+    SelectTransforms.updateSelectArea(
+      board,
+      {
+        selectedElements:
+          state.hitElements && state.hitElements.length > 0
             ? selectedElements
-            : [],
-    });
+            : isHitSelectedGroupBounds
+              ? selectedElements
+              : [],
+      },
+      true
+    );
     return state;
   }
 
@@ -131,7 +137,7 @@ export class SelectingState implements InteractionState {
       if (isMultiSelect) {
         // 多选模式下，如果点击的元素已经在选中列表中，则移除它；否则添加它
         const clickedGroupId = getElementGroupId(clickedElement);
-        if (clickedGroupId) {
+        if (clickedGroupId && clickedGroupId !== board.enteredGroupId) {
           const groupMembers = collectGroupMembers(board, clickedGroupId);
           const selectedIds = new Set(selectedElements.map(el => el.id));
           const isFullGroupSelected = groupMembers.every(member => selectedIds.has(member.id));
@@ -164,6 +170,8 @@ export class SelectingState implements InteractionState {
     }
 
     selectedElements = expandSelectionByGroup(board, selectedElements);
+    if (this.moved && !this.hitElements?.length && !this.hitSelectedGroupBounds)
+      selectedElements = selectedElements.filter(element => !isLockedOnBoard(board, element));
 
     // 确保选择区域被清除
     SelectTransforms.updateSelectArea(board, {
@@ -207,7 +215,9 @@ export class SelectingState implements InteractionState {
       element => !isLockedOnBoard(board, element)
     );
 
-    const expandedSelectedElements = expandSelectionByGroup(board, selectedElements);
+    const expandedSelectedElements = expandSelectionByGroup(board, selectedElements).filter(
+      element => !isLockedOnBoard(board, element)
+    );
 
     SelectTransforms.updateSelectArea(board, {
       selectArea,

@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useMemoizedFn } from "ahooks";
 import { isHotkey } from "is-hotkey";
 import { Board, MindNodeElement } from "../../../types";
@@ -482,7 +483,6 @@ const NON_EDITING_KEYBOARD_CONFIG: KeyboardConfig = {
   arrowdown: handleNavigate("down"),
   arrowleft: handleNavigate("left"),
   arrowright: handleNavigate("right"),
-  space: handleEnterEditMode,
   "shift+tab": handlePromote,
   "mod+d": handleDuplicate,
   "mod+.": handleToggleCollapsed,
@@ -540,10 +540,25 @@ export const useMindNodeKeyboardNavigation = (
   editor: EditorRef | null,
   retainContent?: (contentId: number) => void
 ) => {
+  const enterEdit = useMemoizedFn((id: string) => {
+    if (id !== element.id || board.readonly || isLockedOnBoard(board, element)) return;
+    handleEnterEditMode({ board, element, setIsEditing, editor, retainContent });
+  });
+  useEffect(() => {
+    board.on("tau.mind.edit", enterEdit);
+    return () => board.off("tau.mind.edit", enterEdit);
+  }, [board, enterEdit]);
   const handleKeyDown = useMemoizedFn((e: KeyboardEvent) => {
     // 锁定的导图只保留方向键在节点间移动
-    if (!isEditing && isLockedOnBoard(board, element)) {
-      if (!LOCKED_NAVIGATION_KEYS.has(e.key) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey)
+    if (isLockedOnBoard(board, element)) {
+      if (
+        isEditing ||
+        !LOCKED_NAVIGATION_KEYS.has(e.key) ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey
+      )
         return;
     }
     const onlyOneSelected =

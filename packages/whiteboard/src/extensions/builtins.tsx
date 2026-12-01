@@ -1,4 +1,4 @@
-import { getCommandTargets } from "../utils/ElementEditUtil";
+import { getCommandTargets, isLockedOnBoard } from "../utils/ElementEditUtil";
 import { useWhiteboardI18n } from "../i18n";
 import { useWhiteboardUiI18n } from "../ui-i18n";
 import { useEffect, useState, type ComponentType } from "react";
@@ -402,6 +402,23 @@ export function createMindExtension(Selector?: TextExtensionOptions["Selector"])
     (_board, api) => [withText(new MindPlugin(text(api)), text(api))],
     api => ({
       creators: { "mind-node": mindCreateSpec },
+      commands: [
+        {
+          id: "tau.mind.edit",
+          enabled: api => {
+            const board = resolveBoardAccess(api),
+              selected = board.selection.selectedElements;
+            return (
+              board.captureSubmission()() &&
+              selected.length === 1 &&
+              selected[0].type === "mind-node" &&
+              !isLockedOnBoard(board, selected[0])
+            );
+          },
+          execute: api => api.emit("tau.mind.edit", api.selection.selectedElements[0].id),
+        },
+      ],
+      hotkeys: [{ key: "space", command: "tau.mind.edit" }],
       tools: [
         {
           id: MIND_TOOL_ID,
@@ -763,7 +780,39 @@ export function createInteractionExtension() {
     }
   );
 }
-/** 创建副本命令的可选位移载荷 `{ offset: [dx, dy] }` */
+const readDestinations = (payload: unknown) => {
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    !("destinations" in payload) ||
+    !Array.isArray(payload.destinations)
+  )
+    return [];
+  return payload.destinations.flatMap((value: unknown) => {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      !("containerId" in value) ||
+      !("index" in value) ||
+      !("elementIds" in value)
+    )
+      return [];
+    return typeof value.containerId === "string" &&
+      typeof value.index === "number" &&
+      Number.isInteger(value.index) &&
+      value.index >= 0 &&
+      Array.isArray(value.elementIds) &&
+      value.elementIds.every((id: unknown) => typeof id === "string")
+      ? [
+          {
+            containerId: value.containerId,
+            index: value.index,
+            elementIds: value.elementIds as string[],
+          },
+        ]
+      : [];
+  });
+};
 const readOffset = (payload: unknown): [number, number] | undefined => {
   if (!payload || typeof payload !== "object" || !("offset" in payload)) return undefined;
   const offset = payload.offset;
@@ -789,7 +838,12 @@ export function createClipboardExtension() {
               clipboard.canDuplicate(resolveBoardAccess(api), selected(payload)),
             execute: (_api, payload) =>
               clipboard
-                .duplicate(resolveBoardAccess(api), selected(payload), readOffset(payload))
+                .duplicate(
+                  resolveBoardAccess(api),
+                  selected(payload),
+                  readOffset(payload),
+                  readDestinations(payload)
+                )
                 .catch(error => {
                   console.error("创建副本失败", error);
                 }),

@@ -78,5 +78,8 @@
   "menus.edit.reason.noStyle": "Copy a style first",
   "menus.edit.locked": "Locked",
   "menus.edit.more": "More",
-  "menus.edit.distributeAndSize": "Distribute and size"
+  "menus.edit.distributeAndSize": "Distribute and size",
+  "menus.edit.flipHorizontal": "Flip horizontal",
+  "menus.edit.flipVertical": "Flip vertical",
+  "menus.edit.reason.flip": "Only shapes, images and freehand can flip"
 }

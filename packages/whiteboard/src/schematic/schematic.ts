@@ -1,3 +1,4 @@
+import { boxCenter, builtinRotation, flipTransform } from "../utils/tilt";
 /**
  * 白板页示意图：直接从页数据（元素树）生成一张简略的结构示意，替代真实截图。
  * 只保留结构与颜色——思维导图画成色块 + 连线、文本卡片画成若干灰条、媒体画成占位图标，
@@ -19,9 +20,24 @@ import { getTextBandColor, getTextSurface, resolveTextStyle } from "../constants
 import type { SchematicFill, SchematicShape } from "../types/schematic";
 export type { SchematicFill, SchematicShape } from "../types/schematic";
 
+/** 画布内部使用的图元：内置元素旋转、翻转时外加一层 transform（作者图元不带） */
+export type SchematicRenderShape = SchematicShape & { transform?: string };
+
 export interface Schematic {
   viewBox: { x: number; y: number; w: number; h: number };
-  shapes: SchematicShape[];
+  shapes: SchematicRenderShape[];
+}
+
+/** 内置元素的旋转与翻转合成一个 SVG transform；都没有时为 undefined */
+function elementTransform(e: AnyElement): string | undefined {
+  const box = { x: e.x, y: e.y, width: e.width, height: e.height };
+  const degrees = builtinRotation(e);
+  const center = boxCenter(box);
+  const parts = [
+    degrees ? `rotate(${degrees} ${center.x} ${center.y})` : "",
+    flipTransform(e, box) ?? "",
+  ].filter(Boolean);
+  return parts.length ? parts.join(" ") : undefined;
 }
 
 /** 中性色走主题变量，深浅色自动适配 */
@@ -46,7 +62,7 @@ interface Ctx {
   isBuiltin?: (element: BoardElement) => boolean;
   snapshot: ReturnType<typeof createSnapshotReader>;
   dark: boolean;
-  shapes: SchematicShape[];
+  shapes: SchematicRenderShape[];
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 }
 
@@ -385,6 +401,15 @@ function element(ctx: Ctx, e: AnyElement) {
     } catch (error) {
       console.error(`白板缩略图生成失败：${e.type}`, error);
     }
+  }
+  const transform = elementTransform(e);
+  if (transform) {
+    // 先按未旋转、未翻转画出图元，再整体套上变换
+    const start = ctx.shapes.length;
+    element(ctx, { ...e, rotation: 0, flipX: false, flipY: false });
+    for (let index = start; index < ctx.shapes.length; index++)
+      ctx.shapes[index] = { ...ctx.shapes[index], transform };
+    return;
   }
   switch (e.type) {
     case "richtext":

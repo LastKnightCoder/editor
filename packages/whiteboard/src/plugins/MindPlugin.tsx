@@ -50,9 +50,11 @@ import {
   PointUtil,
   PathUtil,
   BoardUtil,
+  isLockedOnBoard,
 } from "../utils";
 import { getMindLayout } from "../utils/mind-layout";
 import BoardOperations from "../utils/BoardOperations";
+import { buildCopyInsertion, getElementDropDestinations } from "../utils/ElementDropUtil";
 import type { MoveNodeOperation } from "../types/operation";
 import {
   cancelMindRelation,
@@ -229,6 +231,7 @@ export class MindPlugin implements IBoardPlugin {
     target: MindNodeElement,
     { payloads, text }: { payloads: unknown[]; text?: string }
   ) {
+    if (isLockedOnBoard(board, target)) return false;
     for (const payload of payloads) {
       const subtrees = mindSubtreesFromPayload(payload);
       if (subtrees) return this.attachUnder(board, target, subtrees);
@@ -258,6 +261,7 @@ export class MindPlugin implements IBoardPlugin {
 
   /** 把若干子树挂到 target 下，一次提交，选中挂上去的第一个 */
   private attachUnder(board: Board, target: MindNodeElement, subtrees: MindNodeElement[]) {
+    if (isLockedOnBoard(board, target)) return false;
     const root = MindUtil.getRoot(board, target);
     const rootPath = root && PathUtil.getPathByElement(board, root);
     if (!root || !rootPath) return false;
@@ -330,7 +334,7 @@ export class MindPlugin implements IBoardPlugin {
     const node = ctx.targetElements.find(el => el.type === "mind-node") as MindNodeElement;
     if (!node) return;
     const currentRoot = MindUtil.getRoot(ctx.board, node);
-    if (!currentRoot) return;
+    if (!currentRoot || currentRoot.locked) return;
     const newRoot = change(currentRoot, node);
     const rootPath = PathUtil.getPathByElement(ctx.board, currentRoot);
     if (!newRoot || !rootPath) return;
@@ -502,6 +506,7 @@ export class MindPlugin implements IBoardPlugin {
   }
 
   private dragState: MindDragState = EMPTY_MIND_DRAG_STATE;
+  private copyDrag = false;
 
   private cancelDragPreviewFrame: (() => void) | null = null;
 
@@ -509,7 +514,7 @@ export class MindPlugin implements IBoardPlugin {
     clientX: number;
     clientY: number;
     pointerId: number;
-    altKey: boolean;
+    disableSnap: boolean;
   } | null = null;
 
   private listeners: Set<() => void> = new Set();
@@ -545,7 +550,7 @@ export class MindPlugin implements IBoardPlugin {
       | undefined;
     if (mindNode) {
       const root = MindUtil.getRoot(context.board, mindNode);
-      if (!root) return items;
+      if (!root || root.locked) return items;
 
       const isRootNode = MindUtil.isRoot(mindNode);
 
@@ -949,7 +954,13 @@ export class MindPlugin implements IBoardPlugin {
     if (!sourceId) return false;
     cancelMindRelation(board);
     const source = BoardUtil.getElementById(board, sourceId) as MindNodeElement | null;
-    if (!source || source.id === target.id) return true;
+    if (
+      !source ||
+      source.id === target.id ||
+      isLockedOnBoard(board, source) ||
+      isLockedOnBoard(board, target)
+    )
+      return true;
     const arrow = createMindRelation(source, target);
     board.apply([
       { type: "insert_node", path: [board.children.length], node: arrow },
@@ -1119,6 +1130,7 @@ export class MindPlugin implements IBoardPlugin {
     };
 
     this.cancelScheduledPointerMove();
+    this.copyDrag = e.altKey;
     // 注意：此处不清空选区——未越过拖拽阈值的点击要回落为点选语义，
     // 清空选区的时机后移到拖拽真正开始时（updateDragPreview）。
 
@@ -1126,7 +1138,7 @@ export class MindPlugin implements IBoardPlugin {
     window.getSelection?.()?.removeAllRanges();
 
     this.setDragState({
-      mode: MindUtil.isRoot(mindNode) ? "root-translate" : "preview",
+      mode: MindUtil.isRoot(mindNode) && !this.copyDrag ? "root-translate" : "preview",
       isDragging: false,
       draggedNode: mindNode,
       sourceRootId: sourceRoot.id,
@@ -1153,7 +1165,7 @@ export class MindPlugin implements IBoardPlugin {
       clientX: e.clientX,
       clientY: e.clientY,
       pointerId: e.pointerId,
-      altKey: e.altKey,
+      disableSnap: e.metaKey || e.ctrlKey,
     };
 
     if (!this.cancelDragPreviewFrame) {
@@ -1162,7 +1174,7 @@ export class MindPlugin implements IBoardPlugin {
         const pending = this.pendingPointerMove;
         this.pendingPointerMove = null;
         if (!pending || pending.pointerId !== this.dragState.pointerId) return;
-        this.updateDragPreview(board, pending.clientX, pending.clientY, pending.altKey);
+        this.updateDragPreview(board, pending.clientX, pending.clientY, pending.disableSnap);
       };
       if (globalThis.requestAnimationFrame && globalThis.cancelAnimationFrame) {
         const frame = globalThis.requestAnimationFrame(update);
@@ -1182,9 +1194,10 @@ export class MindPlugin implements IBoardPlugin {
       return;
     }
 
-    this.updateDragPreview(board, e.clientX, e.clientY, e.altKey);
+    this.updateDragPreview(board, e.clientX, e.clientY, e.metaKey || e.ctrlKey);
     if (this.dragState.isDragging) {
-      this.commitDrop(board);
+      if (this.copyDrag) this.commitCopyDrop(board, e);
+      else this.commitDrop(board);
     }
     if (this.dragState.mode === "root-translate" && this.dragState.isDragging) {
       board.emit("element:move-end");
@@ -1224,7 +1237,7 @@ export class MindPlugin implements IBoardPlugin {
     });
   }
 
-  updateDragPreview(board: Board, clientX: number, clientY: number, altKey = false) {
+  updateDragPreview(board: Board, clientX: number, clientY: number, disableSnap = false) {
     const { draggedNode, startPoint, dragOffset, currentTarget } = this.dragState;
     if (!draggedNode || !startPoint) return;
 
@@ -1273,12 +1286,12 @@ export class MindPlugin implements IBoardPlugin {
         currentTarget
       );
 
-      // 吸附优先级：有合并候选时优先合并吸附；无候选且未按 Alt 时
+      // 吸附优先级：有合并候选时优先合并吸附；无候选且未关闭吸附时
       // 与其他元素对齐吸附（与通用拖拽管线同规则）
       const { dx, dy } = board.snap.move({
         elements: [latestRoot],
         bounds: { x: nextX, y: nextY, width: latestRoot.width, height: latestRoot.height },
-        enabled: !target && !altKey,
+        enabled: !target && !disableSnap,
       });
       const snapX = nextX + dx;
       const snapY = nextY + dy;
@@ -1317,6 +1330,14 @@ export class MindPlugin implements IBoardPlugin {
         y: nextY,
       };
       target = MindUtil.findNearestMindNode(board, previewNode, currentTarget);
+      if (this.copyDrag && MindUtil.isRoot(draggedNode)) {
+        const snap = board.snap.move({
+          elements: [draggedNode],
+          bounds: previewNode,
+          enabled: !target && !disableSnap,
+        });
+        previewNode = { ...previewNode, x: previewNode.x + snap.dx, y: previewNode.y + snap.dy };
+      }
     }
     const connectionLineColor = target ? this.getConnectionLineColor(board, target.node) : null;
 
@@ -1345,12 +1366,44 @@ export class MindPlugin implements IBoardPlugin {
     ).lineColor;
   }
 
+  private commitCopyDrop(board: Board, event: PointerEvent) {
+    const { draggedNode, previewNode, currentTarget } = this.dragState;
+    if (!draggedNode || !previewNode || isLockedOnBoard(board, draggedNode)) return;
+    const target = currentTarget && BoardUtil.getElementById(board, currentTarget.node.id);
+    if (target?.type === "mind-node") {
+      this.attachUnder(board, target as MindNodeElement, [draggedNode]);
+      return;
+    }
+    const copy = MindUtil.createNewRootNode(MindUtil.cloneSubtree(draggedNode), previewNode);
+    const point = PointUtil.screenToViewPort(board, event.clientX, event.clientY);
+    const destinations = point
+      ? getElementDropDestinations(board, [previewNode], point).map(destination => ({
+          ...destination,
+          elementIds: [copy.id],
+        }))
+      : [];
+    board.apply([
+      ...buildCopyInsertion(board, [copy as BoardElement], destinations),
+      {
+        type: "set_selection",
+        properties: board.selection,
+        newProperties: { selectArea: null, selectedElements: [copy as BoardElement] },
+      },
+    ]);
+    if (!board.document)
+      MindUtil.dfs(copy, {
+        before: node => {
+          if (node.contentId) void this.text.retain?.(node.contentId);
+        },
+      });
+  }
+
   commitDrop(board: Board) {
     const { draggedNode, sourceRootId, previewNode, currentTarget } = this.dragState;
     if (!draggedNode || !sourceRootId || !previewNode) return;
 
     const sourceRoot = BoardUtil.getElementById(board, sourceRootId) as MindNodeElement | null;
-    if (!sourceRoot || sourceRoot.type !== "mind-node") return;
+    if (!sourceRoot || sourceRoot.type !== "mind-node" || sourceRoot.locked) return;
 
     const latestDraggedNode = MindUtil.findNodeInTree(sourceRoot, draggedNode.id);
     if (!latestDraggedNode || !MindUtil.canMoveNode(sourceRoot, latestDraggedNode)) {
@@ -1405,7 +1458,7 @@ export class MindPlugin implements IBoardPlugin {
 
       const targetRoot = MindUtil.getRoot(board, targetNode);
       const targetPath = targetRoot ? PathUtil.getPathByElement(board, targetRoot) : null;
-      if (!targetRoot || !targetPath) return;
+      if (!targetRoot || !targetPath || targetRoot.locked) return;
 
       const placement = MindUtil.calculateInsertPosition(
         targetNode,
@@ -1529,6 +1582,7 @@ export class MindPlugin implements IBoardPlugin {
     this.cancelScheduledPointerMove();
     // 清除拖拽期间的对齐参考线
     board.snap.end();
+    this.copyDrag = false;
     this.setDragState(EMPTY_MIND_DRAG_STATE);
   }
 

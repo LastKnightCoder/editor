@@ -459,9 +459,18 @@ export class CapabilityService {
     return element;
   }
 
-  /**
-   * 触发插入后回调
-   */
+  layoutContainer(container: BoardElement): BoardElement {
+    return (
+      this.getContainmentCapability(container.type).layoutChildren?.(this.board, container) ??
+      container
+    );
+  }
+
+  releaseContainedElement(container: BoardElement, element: BoardElement): BoardElement {
+    return this.getContainmentCapability(container.type).releaseChild?.(element) ?? element;
+  }
+
+  /** 触发插入后回调。 */
   notifyChildInserted(container: BoardElement): void {
     const caps = this.getContainmentCapability(container.type);
     caps.onChildInserted?.(this.board, container);

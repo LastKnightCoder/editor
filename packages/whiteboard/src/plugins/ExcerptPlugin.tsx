@@ -1,3 +1,4 @@
+import { builtinRotation } from "../utils/tilt";
 import {
   Board,
   BoardElement,
@@ -7,7 +8,7 @@ import {
   IElementCapabilities,
 } from "../types";
 import { ContainmentBehavior, MovementBehavior, SnapBehavior } from "../types/capabilities";
-import { BoardUtil, getResizedBBox, PathUtil } from "../utils";
+import { BoardUtil, PathUtil } from "../utils";
 import ExcerptElementComponent from "../components/ExcerptElement";
 import { CommonPlugin, CommonElement } from "./CommonPlugin";
 import { SelectTransforms } from "../transforms";
@@ -76,20 +77,14 @@ export class ExcerptPlugin extends CommonPlugin implements IBoardPlugin {
     isPreserveRatio = false,
     isAdsorb = false
   ) {
-    if (!this.originResizeElement) return;
-    const box = getResizedBBox(
-      this.originResizeElement,
-      position,
-      startPoint,
-      endPoint,
-      isPreserveRatio
-    );
+    const box = this.resizedBox(position, startPoint, endPoint, isPreserveRatio);
+    if (!box) return;
     if (box.width < MIN_WIDTH || box.height < MIN_HEIGHT) return;
     const snapped = board.snap.resize({
       element,
       bounds: box,
       position,
-      enabled: isAdsorb,
+      enabled: isAdsorb && !builtinRotation(element),
       preserveRatio: isPreserveRatio,
     });
     const next = { ...element, ...snapped };

@@ -13,6 +13,8 @@ import {
   ClipboardPaste,
   Copy,
   CopyPlus,
+  FlipHorizontal2,
+  FlipVertical2,
   Group,
   Layers,
   Lock,
@@ -38,6 +40,7 @@ import type {
 } from "../types";
 import {
   getArrangeTargets,
+  getFlipTargets,
   getGroupUnavailableReason,
   getLockTargets,
   getWholeGroupId,
@@ -230,6 +233,21 @@ export function buildEditMenu(
             subgroup: "size",
             priority: 20 + index,
             reason: alignReason,
+          })
+        ),
+        ...(["horizontal", "vertical"] as const).map((axis, index) =>
+          commandItem({
+            key: `flip-${axis}`,
+            label: axis === "horizontal" ? "menus.edit.flipHorizontal" : "menus.edit.flipVertical",
+            icon: icon(axis === "horizontal" ? FlipHorizontal2 : FlipVertical2),
+            command: `tau.arrange.flip-${axis}`,
+            subgroup: "flip",
+            priority: 30 + index,
+            reason:
+              lockedReason ??
+              (getFlipTargets(board, [...targetElements]).length
+                ? null
+                : t("menus.edit.reason.flip")),
           })
         ),
       ],

@@ -28,7 +28,8 @@ export interface WhiteboardDocumentBinding {
   ): import("@tau/collaboration/whiteboard-types").WhiteboardTransfer;
   importTransfer?(
     bundle: import("@tau/collaboration/whiteboard-types").WhiteboardTransfer,
-    allPages?: boolean
+    allPages?: boolean,
+    destinations?: readonly import("./utils/ElementDropUtil").ElementDropDestination[]
   ): Promise<readonly string[]>;
   linkEntity?(
     elementId: string,

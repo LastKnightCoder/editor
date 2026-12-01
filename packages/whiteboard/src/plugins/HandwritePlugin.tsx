@@ -1,3 +1,4 @@
+import { unflipPoint } from "../utils/tilt";
 import { menuText } from "../menu-i18n";
 import { Gauge, Minus, PenLine, Plus, Sparkles } from "lucide-react";
 import {
@@ -168,6 +169,7 @@ export class HandwritePlugin extends CommonPlugin implements IBoardPlugin {
   }
 
   isHit(_board: Board, element: HandwriteElement, x: number, y: number) {
+    const local = unflipPoint(element, element, CommonPlugin.toLocal(element, x, y));
     const outlinePoints = denormalizeOutline(element.outline, {
       x: element.x,
       y: element.y,
@@ -177,7 +179,7 @@ export class HandwritePlugin extends CommonPlugin implements IBoardPlugin {
 
     const pathData = outlineToSvgPath(outlinePoints);
     if (pathData) {
-      const isInPath = CanvasUtil.isPointInPath(new Path2D(pathData), x, y);
+      const isInPath = CanvasUtil.isPointInPath(new Path2D(pathData), local.x, local.y);
       if (isInPath) {
         return true;
       }

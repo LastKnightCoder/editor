@@ -157,6 +157,8 @@ Board（数据内核：Operation / undo / 事件总线；阶段 A 未改动，�
 
 - `types/board.ts` 定义 `BoardElement` 通用字段：`id/type/name/groupId/children`、能力控制 `resizable/autoHeight`，以及通用编辑字段 `locked/flipX/flipY`。这些字段登记在协作公共字段表（`collaboration/builtins.ts` 的 `common`），数据字段名单不参与契约摘要，新增字段不改变 contractId 与 dataVersion；旧版本客户端照常打开，只是不解释新字段。
 - 作者元素的公共编辑字段通过外壳 `style` 的 `host.whiteboard.groupId/locked/flipX/flipY` 保留键持久化，不进入插件 `data/schema`。每个键独立合并；空值清除对应画布投影字段，撤销恢复原值。传输对该命名空间的分组与内置 `data.groupId` 统一重映射，不解释作者私有数据。
+- 旋转与翻转：内置元素复用几何字段 `rotation`（度，绕中心），可旋转类型见 `utils/tilt.ts` 的 `ROTATABLE_TYPES`（画框、分栏、导图节点、连线不旋转），读取统一经 `builtinRotation`。`Board.renderPluginElement` 给旋转元素外包一层绕中心旋转的 `<g>`，元素自己画的选中框、缩放手柄与连接点随之转动；`CommonPlugin` 的 `getRotation`、`getBounds`（外接矩形）、`isHit`（指针转回局部坐标）、`getArrowBindPoint`（局部连接点再转出）与框选按角度换算，作者元素的倾斜沿用自己的同套算法。缩放在元素自身方向上计算（`CommonPlugin.rotatedResizeBox`，对角锚点在画布上不动），旋转时不做轴对齐吸附。翻转写 `flipX` / `flipY`，只对 `FLIPPABLE_TYPES`（形状、图片、手写）生效：形状只镜像轮廓、文字不镜像，图片镜像画面，手写镜像笔迹并在命中时镜像回去。示意图在内部图元上附加 `transform`，作者图元类型不变。
+- 旋转手柄 `components/SelectionRotateHandle` 画在选区上方：单选沿元素自身方向，多选与整组画外接框；拖动复用 `startResize` 手势（预览写 `x/y/rotation`，松手合成一步撤销），⇧ 按 15° 步进，否则在直角附近 4° 内吸附。可旋转时浮动属性条多让出一段位置给手柄。
 - `groupId` 对所有可组合元素通用：点选组内任一元素由 `expandSelectionByGroup` 扩成整组；连线、画框、分栏与导图节点不参与组合，组成员须同一父级，组合时已有组合并成新组、不嵌套。`locked` 是防误操作标记：删除、剪切、全选与排列命令跳过锁定元素，选中全部锁定元素时属性条只显示解锁；受控 API 与 AI 写入不受限。
 - 富文本外观优先读取 `variant/tone`；没有时由旧版 `background/topColor` 只读换算（这两个字段随画布投影，不改写存量数据），都没有时使用透明样式。设置样式时不删除未知字段。渲染、尺寸测量与缩略图使用同一解析函数。脑图的旧主题 ID 读取时映射到当前 `MIND_PALETTES` 配色，未登记值回落默认配色。
 - 脑图布局存在根节点的 `layout` 字段（缺省 `mind`，未登记值按 `mind` 排布），策略位于 `utils/mind-layout/`：每种布局给出排布、父子连线、折叠按钮位置、方向键语义与拖拽落点。`level` 与三级以下的 `direction` 继承是数据规范，与布局无关；单向布局不改写 `direction`，切回 `mind` 恢复原左右分配。单向布局下左右两个折叠标记合一读写。悬停布局卡片的预览坐标只进 `mindThemePreviewStore`，不写文档。拖拽预览与松手提交使用同一目标布局；升级和拖拽（同树换父、跨树、拖出、整图合并）通过 `move_node` 保留节点与正文身份，移动后再对同一结构生成布局与区间补丁。本机根拖动的合并提交补记预览前的属性，撤销同时恢复结构与拖前坐标。
@@ -303,7 +305,7 @@ Board 的私有监听容器按事件保存有序注册集合，并按回调建�
 ### 6.2 移动与吸附（交互内核 DraggingState）
 
 - 锁定：画布上的锁定判断用 `isLockedOnBoard`（导图节点跟随所在导图的中心主题）。`SelectingState` 按下处最上层是锁定元素时按空白处开始框选，没移动就松手才选中它；框选结果去掉锁定元素。`DraggingState` 的移动集合去掉锁定元素，`KeyboardMoveState` 同样跳过。Board 渲染每个元素时提供 `ElementLockedContext`，`ResizeCircle` 据此不画缩放手柄；形状、文本与导图节点的文字编辑入口检查锁定；`MindPlugin.claimPointerGesture` 对锁定的导图不开启拖拽，导图键盘只保留无修饰的方向键。
-- Alt 拖出副本：按下时按着 Alt 的拖动照常预览原元素，松手时先回退预览（值模式手动写回原位置，文档模式由取消手势回退），再以落点位移执行 `tau.clipboard.duplicate`（载荷 `{ elementIds, offset }`）。文档模式的创建副本是异步导入，不能在拖动中途生成。
+- Alt 拖出副本：按下时按着 Alt 的拖动照常预览原元素，松手时先回退预览（值模式手动写回原位置，文档模式由取消手势回退），再以落点位移与容器位置执行 `tau.clipboard.duplicate`（载荷 `{ elementIds, offset, destinations }`）；容器收纳与复制同一步撤销。文档模式的创建副本是异步导入，不能在拖动中途生成。
 - 进入组：`Board.enteredGroupId` 是本机状态，不进文档与历史。画布容器在捕获阶段把双击交给 `Board.enterGroupAt`：命中组内元素且未进入该组时进入并只选中它，元素自己的双击（编辑文字、展开文档）要等进入后再双击。`expandSelectionByGroup` 对已进入的组不扩展；`SelectingState` 点到组外时退出，`Esc` 退出并选回整组；`GroupSelectionBounds` 进入期间画出组范围。
 - 临时抓手：`Board.onKeyDown` 在扩展快捷键与交互内核都不处理空格时，记下当前工具与参数并切到 `tau.hand`；`onKeyUp` 与窗口失焦时切回（期间工具被别处改掉则不切回）。
 - 等距测距线（`ReferenceLines` 的 `GapGuide`）在线旁标出间距，按缩放换算字号。
@@ -311,6 +313,7 @@ Board 的私有监听容器按事件保存有序注册集合，并按回调建�
 ### 6.2 移动与吸附（能力系统 + SnapManager）
 
 - 判断命中元素并决定是否移动选中集（Frame 子元素容器移动时跳过避免双移；整体回放到全部运动元素含箭头；拖动中按住 ⌘ / Ctrl 跳过吸附；结束 board.snap.end()）。
+- 副本收纳通过容器的纯 `layoutChildren` 与 `releaseChild` 能力计算排版和独立编辑属性，再与插入同批提交；文档导入把容器归属并入同一模型事务。
 - **能力声明**：插件通过 `getCapabilities` 返回 `IElementCapabilities`，`CapabilityService` 查询：
   - `shouldParticipateInRefLines`：是否参与参考线显示/吸附。
   - `shouldElementSnap` & `getSnapCapability(type)`：吸附行为，支持 `SnapBehavior.RootOnly`（如 mind-node root）。
@@ -324,7 +327,7 @@ Board 的私有监听容器按事件保存有序注册集合，并按回调建�
   - 候选：首次调用时拍快照——视口内、参与参考线、排除运动元素及其子孙；视口变化时重拍。
   - 网格：网格可见时（`board.snap.setGridSize`）改为对网格取整，不画参考线，与对象吸附二选一。
   - 生命周期：交互结束调用 `board.snap.end()`；另有窗口级 pointerup/pointercancel/blur 兜底清空，参考线不会残留。
-- **按键控制**：Alt 关闭吸附。
+- **按键控制**：拖动中按 ⌘ / Ctrl 关闭吸附，缩放时按 Alt 关闭吸附。
 
 ---
 

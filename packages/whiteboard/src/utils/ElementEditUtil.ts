@@ -4,6 +4,13 @@ import { BoardUtil } from "./BoardUtil";
 import { MindUtil } from "./MindUtil";
 import { PathUtil } from "./PathUtil";
 import { isValid } from "./common";
+import {
+  FLIPPABLE_TYPES,
+  ROTATABLE_TYPES,
+  boxCenter,
+  builtinRotation,
+  normalizeDegrees,
+} from "./tilt";
 import { getDefaultHandwriteStyle, rebuildHandwriteGeometry } from "./HandwriteUtil";
 import type { HandwriteElement } from "../plugins/HandwritePlugin";
 
@@ -134,7 +141,16 @@ export const canLockElement = (element: BoardElement) =>
   element.type !== "mind-node" || MindUtil.isRoot(element as MindNodeElement);
 
 export const getLockTargets = (board: Board, elements: BoardElement[]) =>
-  dropSelectedDescendants(board, elements).filter(canLockElement);
+  dropSelectedDescendants(board, [
+    ...new Map(
+      elements.map(element => {
+        const root =
+          element.type === "mind-node" ? MindUtil.getRoot(board, element as MindNodeElement) : null;
+        const target = root?.locked ? (root as BoardElement) : element;
+        return [target.id, target] as const;
+      })
+    ).values(),
+  ]).filter(canLockElement);
 
 /** 有未锁定的就全部锁定，否则全部解锁；返回锁定后的状态，无目标时为 null */
 export const toggleElementsLock = (board: Board, elements: BoardElement[]): boolean | null => {
@@ -202,6 +218,55 @@ export const ungroupElements = (board: Board, elements: BoardElement[]): boolean
   );
 
 // ───────── 对齐与尺寸 ─────────
+
+export type FlipAxis = "horizontal" | "vertical";
+
+/** 翻转目标：未锁定的形状、图片与手写 */
+export const getFlipTargets = (board: Board, elements: readonly BoardElement[]) =>
+  getUnlockedTargets(board, [...elements]).filter(element => FLIPPABLE_TYPES.has(element.type));
+
+/**
+ * 翻转：切换 flipX / flipY 并取反角度；多选时以选区中心为轴，同时镜像各元素的位置。
+ * 返回改好的元素（不写回）。
+ */
+export const flipElements = (
+  board: Board,
+  elements: readonly BoardElement[],
+  axis: FlipAxis
+): BoardElement[] => {
+  const targets = getFlipTargets(board, elements);
+  const boxes = targets.map(element => board.getBounds(element)).filter(isValid);
+  if (targets.length === 0 || boxes.length !== targets.length) return [];
+  const pivot = {
+    x: (Math.min(...boxes.map(box => box.minX)) + Math.max(...boxes.map(box => box.maxX))) / 2,
+    y: (Math.min(...boxes.map(box => box.minY)) + Math.max(...boxes.map(box => box.maxY))) / 2,
+  };
+  const key = axis === "horizontal" ? "flipX" : "flipY";
+  return targets.map(element => {
+    const center = boxCenter(
+      element as BoardElement & { x: number; y: number; width: number; height: number }
+    );
+    const dx = axis === "horizontal" ? 2 * (pivot.x - center.x) : 0;
+    const dy = axis === "vertical" ? 2 * (pivot.y - center.y) : 0;
+    const moved = dx || dy ? (board.moveElement(element, dx, dy) ?? element) : element;
+    const next = withField(moved, key, element[key] === true ? undefined : true);
+    const rotation = builtinRotation(element);
+    return rotation ? { ...next, rotation: normalizeDegrees(-rotation) } : next;
+  });
+};
+
+/** 旋转目标：选区里全是可旋转、未锁定的元素时才可旋转，否则为空 */
+export const getRotateTargets = (board: Board, elements: readonly BoardElement[]) => {
+  const targets = dropSelectedDescendants(board, [...elements]);
+  const rotatable = targets.every(
+    element =>
+      ROTATABLE_TYPES.has(element.type) &&
+      !isLockedOnBoard(board, element) &&
+      typeof element.x === "number" &&
+      typeof element.width === "number"
+  );
+  return rotatable ? targets : [];
+};
 
 /** 对齐与匹配尺寸的目标：去掉连线、容器内部元素与锁定元素 */
 export const getArrangeTargets = (board: Board, elements: readonly BoardElement[]) => {

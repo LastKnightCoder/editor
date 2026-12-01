@@ -40,6 +40,7 @@ export class WebviewPlugin extends CommonPlugin implements IBoardPlugin {
   }
 
   isHit(_board: Board, element: CommonElement, x: number, y: number): boolean {
+    ({ x, y } = CommonPlugin.toLocal(element, x, y));
     const { x: elementX, y: elementY, width, height } = element;
     return (
       x >= elementX - DRAG_PADDING &&
