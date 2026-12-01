@@ -1,0 +1,1664 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream" data-scheme="a" data-content="article" data-device="desktop">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>公开分享阅读页 · 设计稿选型</title>
+    <style>
+      /* ── 1. Tau 暖纸主题 Token（与 packages/themes/src/themes/paper.theme.ts 对齐） ── */
+      [data-theme="cream"] {
+        color-scheme: light;
+        --page: #f3eee2;
+        --surface: #fffdf9;
+        --surface-hover: #f6f3ef;
+        --sunken: #e7dbc8;
+        --hover: rgba(67, 57, 44, 0.05);
+        --press: rgba(67, 57, 44, 0.09);
+        --selected: rgba(217, 119, 87, 0.12);
+        --ink-1: #43392c;
+        --ink-2: #6a5c49;
+        --ink-3: #a89a85;
+        --ink-inv: #fff8ef;
+        --line-1: #e9e1d2;
+        --line-2: rgba(233, 225, 210, 0.58);
+        --accent: hsl(22 58% 42%);
+        --accent-hover: hsl(22 58% 35%);
+        --accent-soft: hsla(22, 58%, 42%, 0.12);
+        --accent-text: #a05236;
+        --focus: 0 0 0 3px rgba(217, 119, 87, 0.28);
+        --ok: #61795f;
+        --info: #5c7d99;
+        --danger: #b0564d;
+        --overlay: rgba(67, 57, 44, 0.35);
+        --shadow-card:
+          0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 28px -14px rgba(120, 100, 70, 0.2);
+        --shadow-lift:
+          0 1px 2px rgba(120, 100, 70, 0.06), 0 6px 16px -10px rgba(120, 100, 70, 0.22);
+        --shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.38);
+        --quote-bg: rgba(67, 57, 44, 0.025);
+        --code-bg: #faf6ee;
+        --phone-desk: #ddd5c6;
+      }
+
+      [data-theme="cocoa"] {
+        color-scheme: dark;
+        --page: #221d16;
+        --surface: #2e2820;
+        --surface-hover: #39332b;
+        --sunken: #100d08;
+        --hover: rgba(236, 226, 208, 0.06);
+        --press: rgba(236, 226, 208, 0.11);
+        --selected: hsla(22, 62%, 65%, 0.2);
+        --ink-1: #ece2d0;
+        --ink-2: #a89a85;
+        --ink-3: #857768;
+        --ink-inv: #241a10;
+        --line-1: #3a3227;
+        --line-2: rgba(58, 50, 39, 0.62);
+        --accent: hsl(22 62% 65%);
+        --accent-hover: hsl(22 62% 72%);
+        --accent-soft: hsla(22, 62%, 65%, 0.16);
+        --accent-text: hsl(22 66% 70%);
+        --focus: 0 0 0 3px hsla(22, 62%, 65%, 0.4);
+        --ok: #8cab87;
+        --info: #83aecf;
+        --danger: #d97e66;
+        --overlay: rgba(10, 8, 5, 0.56);
+        --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 12px 28px -14px rgba(0, 0, 0, 0.52);
+        --shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.26), 0 6px 16px -10px rgba(0, 0, 0, 0.52);
+        --shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.68);
+        --quote-bg: rgba(236, 226, 208, 0.035);
+        --code-bg: #26211a;
+        --phone-desk: #14110c;
+      }
+
+      :root {
+        --r-sm: 8px;
+        --r-md: 12px;
+        --r-lg: 16px;
+        --ease: cubic-bezier(0.22, 1, 0.36, 1);
+        --fast: 160ms;
+        --normal: 240ms;
+        --sans:
+          -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans",
+          "Microsoft YaHei", sans-serif;
+        --serif:
+          "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "PingFang SC", Georgia,
+          serif;
+        --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Menlo, monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        font-family: var(--sans);
+        color: var(--ink-1);
+        background: var(--page);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      button {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+      }
+
+      button:focus-visible,
+      a:focus-visible {
+        outline: none;
+        box-shadow: var(--focus);
+      }
+
+      svg.ico {
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.75;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex: none;
+      }
+
+      /* ── 2. 设计稿舞台与设备预览壳 ── */
+      .viewport-shell {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        padding-bottom: 58px;
+        background: var(--page);
+      }
+
+      [data-device="phone"] .viewport-shell {
+        align-items: center;
+        justify-content: center;
+        padding: 20px 16px 72px;
+        background: var(--phone-desk);
+      }
+
+      .stage {
+        position: relative;
+        flex: 1;
+        width: 100%;
+        min-height: 0;
+        overflow: hidden;
+        container-type: inline-size;
+        background: var(--page);
+      }
+
+      [data-device="phone"] .stage {
+        flex: none;
+        width: 390px;
+        height: min(812px, calc(100vh - 96px));
+        border-radius: 30px;
+        box-shadow:
+          var(--shadow-float),
+          0 0 0 1px var(--line-1);
+      }
+
+      /* 滚动区（细墨隐形滚动条） */
+      .scroll-area {
+        height: 100%;
+        overflow-y: auto;
+        overflow-x: hidden;
+        scrollbar-width: thin;
+        scrollbar-color: transparent transparent;
+      }
+      .scroll-area.scrolling {
+        scrollbar-color: color-mix(in srgb, var(--ink-1) 20%, transparent) transparent;
+      }
+      .scroll-area::-webkit-scrollbar {
+        width: 5px;
+      }
+      .scroll-area::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      .scroll-area::-webkit-scrollbar-thumb {
+        border-radius: 99px;
+        background: transparent;
+      }
+      .scroll-area.scrolling::-webkit-scrollbar-thumb {
+        background: color-mix(in srgb, var(--ink-1) 20%, transparent);
+      }
+
+      /* ── 3. 共用精致原子：品牌印记、轻按钮、正文排版 ── */
+      .brand-mark {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--ink-2);
+        text-decoration: none;
+        user-select: none;
+      }
+      .brand-tile {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        display: grid;
+        place-items: center;
+        background: var(--surface);
+        border: 1px solid var(--line-1);
+        color: var(--ink-1);
+        font-family: var(--serif);
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1;
+      }
+      .brand-name {
+        font-family: var(--serif);
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: var(--ink-2);
+      }
+
+      .ib {
+        position: relative;
+        display: inline-grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border-radius: var(--r-sm);
+        color: var(--ink-2);
+        transition:
+          background var(--fast) var(--ease),
+          color var(--fast) var(--ease);
+      }
+      .ib:hover {
+        background: var(--hover);
+        color: var(--ink-1);
+      }
+      .ib:active {
+        background: var(--press);
+      }
+      .ib[data-tip]::after {
+        content: attr(data-tip);
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        padding: 4px 8px;
+        border-radius: 6px;
+        background: var(--ink-1);
+        color: var(--ink-inv);
+        font-size: 12px;
+        line-height: 1.3;
+        white-space: nowrap;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity var(--fast) var(--ease);
+        z-index: 30;
+      }
+      .ib[data-tip]:hover::after {
+        opacity: 1;
+      }
+      .ib.tip-left[data-tip]::after {
+        top: 50%;
+        right: calc(100% + 8px);
+        transform: translateY(-50%);
+      }
+
+      /* 共用正文排版 —— 重点：绝不把首段放大/改灰冒充标题 */
+      .doc-title {
+        margin: 0;
+        font-family: var(--serif);
+        font-size: 32px;
+        font-weight: 600;
+        line-height: 1.36;
+        letter-spacing: 0.015em;
+        color: var(--ink-1);
+        text-wrap: balance;
+        overflow-wrap: anywhere;
+      }
+
+      .title-rule {
+        width: 28px;
+        height: 2px;
+        margin: 22px 0 32px;
+        border-radius: 2px;
+        background: var(--accent);
+        opacity: 0.72;
+      }
+
+      .prose {
+        color: var(--ink-1);
+        font-size: 16px;
+        line-height: 1.88;
+        letter-spacing: 0.015em;
+      }
+      .prose > *:first-child {
+        margin-top: 0;
+      }
+      .prose > *:last-child {
+        margin-bottom: 0;
+      }
+      .prose p {
+        margin: 0 0 1.2em;
+        color: var(--ink-1);
+      }
+      .prose h2 {
+        margin: 2.3em 0 0.75em;
+        font-family: var(--serif);
+        font-size: 21px;
+        font-weight: 600;
+        line-height: 1.45;
+        letter-spacing: 0.01em;
+        color: var(--ink-1);
+        scroll-margin-top: 72px;
+      }
+      .prose h3 {
+        margin: 1.8em 0 0.55em;
+        font-size: 16.5px;
+        font-weight: 600;
+        line-height: 1.5;
+        color: var(--ink-1);
+        scroll-margin-top: 72px;
+      }
+      .prose blockquote {
+        margin: 1.5em 0;
+        padding: 12px 18px;
+        border-radius: 0 var(--r-sm) var(--r-sm) 0;
+        background: var(--quote-bg);
+        box-shadow: inset 2.5px 0 0 var(--accent);
+        color: var(--ink-2);
+      }
+      .prose blockquote p {
+        margin: 0;
+        color: var(--ink-2);
+      }
+      .prose ul {
+        margin: 0 0 1.2em;
+        padding-left: 1.35em;
+      }
+      .prose li {
+        margin: 0.35em 0;
+      }
+      .prose li::marker {
+        color: var(--ink-3);
+      }
+      .prose strong {
+        font-weight: 600;
+        color: var(--ink-1);
+      }
+      .prose code {
+        padding: 0.12em 0.38em;
+        border-radius: 5px;
+        background: var(--hover);
+        font: 0.87em var(--mono);
+      }
+      .prose pre {
+        margin: 1.5em 0;
+        padding: 15px 18px;
+        border-radius: var(--r-md);
+        background: var(--code-bg);
+        border: 1px solid var(--line-1);
+        font: 13.5px/1.7 var(--mono);
+        color: var(--ink-1);
+        overflow-x: auto;
+      }
+      .prose figure {
+        margin: 1.8em 0;
+      }
+      .prose figure .img-box {
+        aspect-ratio: 2 / 1;
+        border-radius: var(--r-md);
+        border: 1px solid var(--line-2);
+        background: linear-gradient(
+          155deg,
+          color-mix(in srgb, var(--info) 12%, var(--surface)),
+          color-mix(in srgb, var(--accent) 10%, var(--surface))
+        );
+        overflow: hidden;
+      }
+      .prose figure svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      .prose figcaption {
+        margin-top: 9px;
+        font-size: 13px;
+        color: var(--ink-3);
+        text-align: center;
+      }
+      .prose .ph {
+        display: flex;
+        gap: 12px;
+        align-items: flex-start;
+        margin: 1.6em 0;
+        padding: 14px 16px;
+        border: 1px dashed var(--line-1);
+        border-radius: var(--r-md);
+        background: var(--surface);
+        font-size: 13.5px;
+        line-height: 1.6;
+        color: var(--ink-2);
+      }
+      .prose .ph b {
+        display: block;
+        margin-bottom: 2px;
+        font-weight: 550;
+        color: var(--ink-1);
+      }
+      .prose .ph svg {
+        margin-top: 2px;
+        color: var(--ink-3);
+      }
+
+      /* 共用目录样式 */
+      .toc-list {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        border-left: 1px solid var(--line-1);
+        padding-left: 12px;
+      }
+      .toc-item {
+        display: block;
+        width: 100%;
+        text-align: left;
+        padding: 4px 0;
+        font-size: 12.5px;
+        line-height: 1.45;
+        color: var(--ink-3);
+        transition: color var(--fast) var(--ease);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .toc-item:hover {
+        color: var(--ink-1);
+      }
+      .toc-item.sub {
+        padding-left: 12px;
+        font-size: 12px;
+      }
+      .toc-item.active {
+        color: var(--accent-text);
+        font-weight: 500;
+      }
+
+      /* 落款栏 */
+      .colophon {
+        margin-top: 48px;
+        padding-top: 20px;
+        border-top: 1px solid var(--line-2);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 12.5px;
+        color: var(--ink-3);
+      }
+      .colophon.compact {
+        margin-top: 32px;
+        padding-top: 16px;
+      }
+      .colophon-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .colophon-dot {
+        width: 3px;
+        height: 3px;
+        border-radius: 50%;
+        background: var(--ink-3);
+        opacity: 0.6;
+      }
+      .text-action {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 8px;
+        margin-right: -8px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        color: var(--ink-3);
+        transition:
+          background var(--fast) var(--ease),
+          color var(--fast) var(--ease);
+      }
+      .text-action:hover {
+        background: var(--hover);
+        color: var(--ink-1);
+      }
+      .text-action svg {
+        width: 13px;
+        height: 13px;
+      }
+
+      /* 失效态页面（所有方案统一，居中克制） */
+      .status-view {
+        min-height: 100%;
+        display: grid;
+        place-items: center;
+        padding: 32px 24px;
+      }
+      .status-card {
+        width: min(380px, 100%);
+        padding: 40px 32px 34px;
+        border-radius: var(--r-lg);
+        background: var(--surface);
+        border: 1px solid var(--line-1);
+        box-shadow: var(--shadow-card);
+        text-align: center;
+      }
+      .status-icon-wrap {
+        width: 44px;
+        height: 44px;
+        margin: 0 auto 16px;
+        border-radius: 12px;
+        background: var(--page);
+        color: var(--ink-3);
+        display: grid;
+        place-items: center;
+      }
+      .status-card h1 {
+        margin: 0 0 8px;
+        font-family: var(--serif);
+        font-size: 18px;
+        font-weight: 600;
+        color: var(--ink-1);
+      }
+      .status-card p {
+        margin: 0;
+        font-size: 13.5px;
+        line-height: 1.65;
+        color: var(--ink-2);
+      }
+      .status-foot {
+        margin-top: 22px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line-2);
+        font-size: 12px;
+        color: var(--ink-3);
+        font-family: var(--mono);
+      }
+
+      /* ═══════════════════════════════════════════════════════════════════════
+         方案 A · 桌上信笺（Letterpress Sheet）
+         奶油桌底 + 居中圆角暖白信笺纸 + 纸外极简轻顶栏 + 宽屏右侧隐形目录 + 纸底落款
+         短卡片自动以紧凑信卡呈现并舒适居中
+      ═══════════════════════════════════════════════════════════════════════ */
+      .view-a {
+        min-height: 100%;
+        background: var(--page);
+        display: flex;
+        flex-direction: column;
+      }
+      .a-topbar {
+        width: 100%;
+        max-width: 780px;
+        margin: 0 auto;
+        padding: 20px 6px 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .a-topbar.is-short-card {
+        max-width: 620px;
+      }
+      .a-tools {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+      }
+      .a-stage-grid {
+        flex: 1;
+        width: 100%;
+        padding: 0 24px 64px;
+        display: grid;
+        grid-template-columns: 1fr minmax(0, 780px) 1fr;
+        align-items: start;
+      }
+      .a-stage-grid.is-short-card {
+        grid-template-columns: 1fr minmax(0, 620px) 1fr;
+        align-items: center;
+        padding-top: 8px;
+        padding-bottom: 84px;
+      }
+      .a-sheet {
+        grid-column: 2;
+        background: var(--surface);
+        border: 1px solid var(--line-1);
+        border-radius: 18px;
+        box-shadow: var(--shadow-card);
+        padding: 64px 72px 48px;
+      }
+      .a-sheet.no-title {
+        padding: 52px 68px 40px;
+      }
+      .a-stage-grid.is-short-card .a-sheet {
+        padding: 44px 48px 34px;
+      }
+      .a-sheet .prose {
+        max-width: 636px;
+      }
+      /* 宽屏长文右侧静谧目录：贴纸页右缘外侧，不挤压纸页居中 */
+      .a-toc {
+        grid-column: 3;
+        position: sticky;
+        top: 40px;
+        padding-left: 28px;
+        width: 204px;
+        display: none;
+      }
+      @container (min-width: 1220px) {
+        .a-toc.has-toc {
+          display: block;
+        }
+      }
+      @container (max-width: 840px) {
+        .a-topbar,
+        .a-topbar.is-short-card {
+          padding: 14px 20px 10px;
+        }
+        .a-stage-grid,
+        .a-stage-grid.is-short-card {
+          display: block;
+          padding: 0 16px 48px;
+        }
+        .a-sheet,
+        .a-sheet.no-title {
+          padding: 40px 32px 32px;
+        }
+      }
+      @container (max-width: 600px) {
+        .view-a {
+          background: var(--surface);
+        }
+        .a-topbar,
+        .a-topbar.is-short-card {
+          max-width: none;
+          padding: 10px 16px;
+          border-bottom: 1px solid var(--line-2);
+          background: var(--surface);
+          position: sticky;
+          top: 0;
+          z-index: 15;
+        }
+        .a-stage-grid,
+        .a-stage-grid.is-short-card {
+          display: block;
+          padding: 0;
+        }
+        .a-sheet,
+        .a-sheet.no-title,
+        .a-stage-grid.is-short-card .a-sheet {
+          border: 0;
+          border-radius: 0;
+          box-shadow: none;
+          padding: 28px 22px 48px;
+        }
+        .doc-title {
+          font-size: 25px;
+        }
+      }
+
+      /* ═══════════════════════════════════════════════════════════════════════
+         方案 B · 书册长页（Editorial Monograph）
+         长文：全幅暖白书页 + 不透明轻书眉（滚动后现文题 + 1.5px 阅读进度细线）
+         卡片：自动切换为奶油桌面 + 居中暖白精致便签卡（按内容形态自适应）
+      ═══════════════════════════════════════════════════════════════════════ */
+      .view-b {
+        min-height: 100%;
+        background: var(--surface);
+        display: flex;
+        flex-direction: column;
+      }
+      .view-b.is-card-mode {
+        background: var(--page);
+      }
+      .b-header {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        height: 52px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--line-2);
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        padding: 0 24px;
+      }
+      .view-b.is-card-mode .b-header {
+        background: var(--page);
+        border-bottom-color: transparent;
+      }
+      .b-header-title {
+        max-width: 360px;
+        font-family: var(--serif);
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--ink-2);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        opacity: 0;
+        transition: opacity var(--normal) var(--ease);
+        justify-self: center;
+      }
+      .b-header-title.visible {
+        opacity: 1;
+      }
+      .b-header-right {
+        justify-self: end;
+        display: flex;
+        align-items: center;
+        gap: 2px;
+      }
+      .b-progress {
+        position: absolute;
+        left: 0;
+        bottom: -1px;
+        height: 1.5px;
+        width: 0;
+        background: var(--accent);
+        pointer-events: none;
+      }
+      .b-article-wrap {
+        max-width: 680px;
+        width: 100%;
+        margin: 0 auto;
+        padding: 64px 28px 80px;
+      }
+      .b-article-wrap.no-title {
+        padding-top: 48px;
+      }
+      .b-card-stage {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px 20px 72px;
+      }
+      .b-card-paper {
+        width: min(600px, 100%);
+        background: var(--surface);
+        border: 1px solid var(--line-1);
+        border-radius: 18px;
+        box-shadow: var(--shadow-card);
+        padding: 44px 48px 34px;
+      }
+      .b-card-paper.tall {
+        width: min(660px, 100%);
+        padding: 50px 54px 38px;
+      }
+      .b-card-stage.align-top {
+        align-items: flex-start;
+        padding-top: 20px;
+      }
+      @container (max-width: 600px) {
+        .b-header {
+          height: 48px;
+          padding: 0 14px;
+        }
+        .b-header-title {
+          display: none;
+        }
+        .b-article-wrap,
+        .b-article-wrap.no-title {
+          padding: 28px 22px 56px;
+        }
+        .view-b.is-card-mode {
+          background: var(--surface);
+        }
+        .view-b.is-card-mode .b-header {
+          background: var(--surface);
+          border-bottom-color: var(--line-2);
+        }
+        .b-card-stage {
+          align-items: flex-start;
+          padding: 0;
+        }
+        .b-card-paper,
+        .b-card-paper.tall {
+          width: 100%;
+          border: 0;
+          border-radius: 0;
+          box-shadow: none;
+          padding: 28px 22px 48px;
+        }
+      }
+
+      /* ═══════════════════════════════════════════════════════════════════════
+         方案 C · 素纸双翼（Atelier Margin）
+         奶油桌底衬通高大幅纸页，无顶栏干扰、开屏即正文；
+         宽屏左翼放 Tau 印记 + 日期 + 长文目录，右翼放竖排轻工具（零遮挡正文）
+      ═══════════════════════════════════════════════════════════════════════ */
+      .view-c {
+        min-height: 100%;
+        background: var(--page);
+        display: flex;
+        flex-direction: column;
+      }
+      .c-mobile-bar {
+        display: none;
+      }
+      .c-grid {
+        flex: 1;
+        width: 100%;
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 0 24px;
+        display: grid;
+        grid-template-columns: 1fr minmax(0, 740px) 1fr;
+        align-items: stretch;
+      }
+      .c-left {
+        padding: 56px 28px 48px 0;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+      }
+      .c-left-inner {
+        position: sticky;
+        top: 44px;
+        width: min(172px, 100%);
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+      .c-meta-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .c-date {
+        font-size: 12px;
+        color: var(--ink-3);
+        padding-left: 30px;
+      }
+      .c-paper {
+        min-height: 100%;
+        background: var(--surface);
+        border-left: 1px solid var(--line-1);
+        border-right: 1px solid var(--line-1);
+        padding: 72px 68px 64px;
+        display: flex;
+        flex-direction: column;
+      }
+      .c-paper.no-title {
+        padding-top: 60px;
+      }
+      .c-paper.is-short-card {
+        justify-content: center;
+        padding-top: 48px;
+        padding-bottom: 72px;
+      }
+      .c-right {
+        padding: 52px 0 48px 20px;
+      }
+      .c-rail {
+        position: sticky;
+        top: 40px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        width: 36px;
+      }
+      .c-rail .rail-sep {
+        width: 16px;
+        height: 1px;
+        margin: 4px auto;
+        background: var(--line-1);
+      }
+      @container (max-width: 960px) {
+        .c-grid {
+          display: block;
+          padding: 0;
+        }
+        .c-left,
+        .c-right {
+          display: none;
+        }
+        .c-mobile-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          height: 48px;
+          padding: 0 16px;
+          background: var(--surface);
+          border-bottom: 1px solid var(--line-2);
+          position: sticky;
+          top: 0;
+          z-index: 15;
+        }
+        .c-mobile-tools {
+          display: flex;
+          gap: 2px;
+        }
+        .c-paper,
+        .c-paper.no-title,
+        .c-paper.is-short-card {
+          border: 0;
+          padding: 32px 24px 56px;
+          justify-content: flex-start;
+        }
+      }
+
+      /* ── 4. 举报浮层与 Toast（对齐 @tau/ui） ── */
+      .overlay {
+        position: absolute;
+        inset: 0;
+        z-index: 60;
+        display: grid;
+        place-items: center;
+        padding: 20px;
+        background: var(--overlay);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity var(--normal) var(--ease);
+      }
+      .overlay.open {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      .dialog {
+        width: min(400px, 100%);
+        border-radius: var(--r-lg);
+        background: var(--surface);
+        border: 1px solid var(--line-1);
+        box-shadow: var(--shadow-float);
+        transform: translateY(6px);
+        transition: transform var(--normal) var(--ease);
+      }
+      .overlay.open .dialog {
+        transform: none;
+      }
+      .dialog header {
+        display: flex;
+        align-items: center;
+        padding: 16px 14px 4px 20px;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .dialog header span {
+        flex: 1;
+      }
+      .dialog .body {
+        display: grid;
+        gap: 16px;
+        padding: 12px 20px 6px;
+        font-size: 13px;
+      }
+      .dialog label.field {
+        display: grid;
+        gap: 6px;
+        color: var(--ink-2);
+      }
+      .dialog .radios {
+        display: grid;
+        gap: 3px;
+      }
+      .dialog .radio {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 0;
+        color: var(--ink-1);
+        cursor: pointer;
+      }
+      .dialog .radio i {
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 1.5px var(--ink-3);
+      }
+      .dialog .radio.on i {
+        box-shadow: inset 0 0 0 4.5px var(--accent);
+      }
+      .dialog textarea,
+      .dialog input {
+        width: 100%;
+        padding: 8px 11px;
+        border: 1px solid var(--line-1);
+        border-radius: var(--r-sm);
+        background: var(--surface);
+        color: var(--ink-1);
+        font: inherit;
+        outline: none;
+        resize: none;
+      }
+      .dialog textarea:focus,
+      .dialog input:focus {
+        border-color: var(--accent);
+        box-shadow: var(--focus);
+      }
+      .dialog footer {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 16px 20px 18px;
+      }
+      .btn {
+        height: 32px;
+        padding: 0 14px;
+        border-radius: 10px;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--ink-2);
+        transition:
+          background var(--fast) var(--ease),
+          color var(--fast) var(--ease);
+      }
+      .btn:hover {
+        background: var(--hover);
+        color: var(--ink-1);
+      }
+      .btn.primary {
+        background: var(--accent);
+        color: var(--ink-inv);
+      }
+      .btn.primary:hover {
+        background: var(--accent-hover);
+      }
+
+      .toast {
+        position: absolute;
+        left: 50%;
+        bottom: 24px;
+        z-index: 70;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 15px;
+        border-radius: 10px;
+        background: var(--ink-1);
+        color: var(--ink-inv);
+        font-size: 13px;
+        box-shadow: var(--shadow-float);
+        opacity: 0;
+        transform: translate(-50%, 6px);
+        transition:
+          opacity var(--normal) var(--ease),
+          transform var(--normal) var(--ease);
+        pointer-events: none;
+      }
+      .toast.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+
+      /* ── 5. 底部设计稿评审控制条（仅设计稿工具，不属于真实页面） ── */
+      .mock-dock {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 100;
+        height: 58px;
+        padding: 0 16px;
+        background: #241f18;
+        color: #ebe2d2;
+        border-top: 1px solid rgba(255, 248, 239, 0.08);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 12.5px;
+        overflow-x: auto;
+      }
+      .mock-group {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex: none;
+      }
+      .mock-label {
+        color: #9e917d;
+        margin-right: 4px;
+        font-size: 12px;
+      }
+      .mock-btn {
+        padding: 6px 11px;
+        border-radius: 8px;
+        color: #d8cebd;
+        white-space: nowrap;
+        transition:
+          background var(--fast) var(--ease),
+          color var(--fast) var(--ease);
+      }
+      .mock-btn:hover {
+        background: rgba(255, 248, 239, 0.08);
+        color: #fff8ef;
+      }
+      .mock-btn.on {
+        background: hsl(22 58% 45%);
+        color: #fff8ef;
+        font-weight: 500;
+      }
+      .mock-btn.sub.on {
+        background: rgba(255, 248, 239, 0.16);
+        color: #fff8ef;
+      }
+      .mock-sep {
+        width: 1px;
+        height: 18px;
+        background: rgba(255, 248, 239, 0.12);
+        margin: 0 4px;
+        flex: none;
+      }
+      .mock-desc {
+        color: #b7aa95;
+        font-size: 12px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      @media (max-width: 1100px) {
+        .mock-desc {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="viewport-shell">
+      <div class="stage" id="stage">
+        <div class="scroll-area" id="scrollArea"></div>
+
+        <!-- 举报弹窗 -->
+        <div class="overlay" id="reportOverlay" role="dialog" aria-modal="true" aria-label="举报这条分享">
+          <div class="dialog">
+            <header>
+              <span>举报这条分享</span>
+              <button class="ib" data-action="close-report" aria-label="关闭">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></svg>
+              </button>
+            </header>
+            <div class="body">
+              <div>
+                <div style="color: var(--ink-2); margin-bottom: 6px">举报原因</div>
+                <div class="radios">
+                  <div class="radio on"><i></i>侵犯版权或他人权利</div>
+                  <div class="radio"><i></i>违法或有害内容</div>
+                  <div class="radio"><i></i>垃圾信息或诈骗</div>
+                  <div class="radio"><i></i>其他</div>
+                </div>
+              </div>
+              <label class="field">
+                补充说明（可选）
+                <textarea rows="3" placeholder="例如原作品链接"></textarea>
+              </label>
+              <label class="field">
+                联系邮箱（可选，用于回复处理结果）
+                <input type="email" placeholder="name@example.com" />
+              </label>
+            </div>
+            <footer>
+              <button class="btn" data-action="close-report">取消</button>
+              <button class="btn primary" data-action="submit-report">提交</button>
+            </footer>
+          </div>
+        </div>
+
+        <!-- Toast -->
+        <div class="toast" id="toast" role="status">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></svg>
+          <span id="toastText"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 设计稿选型控制条 -->
+    <nav class="mock-dock" aria-label="设计稿控制条">
+      <div class="mock-group">
+        <span class="mock-label">方案</span>
+        <button class="mock-btn on" data-set-scheme="a">A · 桌上信笺（推荐）</button>
+        <button class="mock-btn" data-set-scheme="b">B · 书册长页</button>
+        <button class="mock-btn" data-set-scheme="c">C · 素纸双翼</button>
+      </div>
+
+      <span class="mock-sep"></span>
+
+      <div class="mock-group">
+        <span class="mock-label">内容</span>
+        <button class="mock-btn sub on" data-set-content="article">有标题长文</button>
+        <button class="mock-btn sub" data-set-content="card-short">无标题短卡片</button>
+        <button class="mock-btn sub" data-set-content="card-rich">无标题图文卡片</button>
+        <button class="mock-btn sub" data-set-content="status">已取消状态页</button>
+      </div>
+
+      <span class="mock-sep"></span>
+
+      <div class="mock-group">
+        <button class="mock-btn sub on" data-set-device="desktop">桌面</button>
+        <button class="mock-btn sub" data-set-device="phone">手机</button>
+        <span class="mock-sep"></span>
+        <button class="mock-btn sub" data-action="toggle-theme" id="dockThemeBtn">深色</button>
+      </div>
+    </nav>
+
+    <script>
+      (function () {
+        const ICONS = {
+          sun: '<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-15.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2M20 12h2m-15.66 6.34-1.41 1.41m14.14-14.14-1.41 1.41"/></svg>',
+          moon: '<svg class="ico" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>',
+          link: '<svg class="ico" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+          flag: '<svg class="ico" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>',
+          puzzle: '<svg class="ico" viewBox="0 0 24 24"><path d="M19.44 7.85c-.48.48-1.22.6-1.82.3a1.46 1.46 0 0 0-2.05 1.33v.02c0 .58.35 1.1.88 1.33.6.27.99.88.99 1.54V14a2 2 0 0 1-2 2h-1.63c-.66 0-1.27-.39-1.54-.99a1.46 1.46 0 0 0-1.33-.88h-.02c-.58 0-1.1.35-1.33.88-.27.6-.88.99-1.54.99H6a2 2 0 0 1-2-2v-1.63c0-.66.39-1.27.99-1.54.53-.23.88-.75.88-1.33v-.02c0-.58-.35-1.1-.88-1.33A1.68 1.68 0 0 1 4 8.61V7a2 2 0 0 1 2-2h1.61c.66 0 1.27-.39 1.54-.99.23-.53.75-.88 1.33-.88h.02c.58 0 1.1.35 1.33.88.27.6.88.99 1.54.99H15a2 2 0 0 1 2 2v.18c0 .44.28.82.68 1 .6.27 1.24.13 1.76-.33z"/></svg>',
+          eyeOff: '<svg class="ico" viewBox="0 0 24 24"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>',
+        };
+
+        const CHART_SVG = `
+          <svg viewBox="0 0 600 300" preserveAspectRatio="none">
+            <g stroke="var(--line-1)" stroke-width="1" stroke-dasharray="3 4">
+              <line x1="36" y1="70" x2="564" y2="70"/>
+              <line x1="36" y1="145" x2="564" y2="145"/>
+              <line x1="36" y1="220" x2="564" y2="220"/>
+            </g>
+            <polyline fill="none" stroke="var(--accent)" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"
+              points="36,248 112,232 188,214 264,186 340,148 416,104 492,66 564,84"/>
+            <polyline fill="none" stroke="var(--info)" stroke-width="2.5" stroke-dasharray="7 5" stroke-linecap="round"
+              points="36,256 124,244 212,226 300,208 388,192 476,182 564,174"/>
+          </svg>
+        `;
+
+        const CARD_SKETCH_SVG = `
+          <svg viewBox="0 0 600 300" preserveAspectRatio="none">
+            <g fill="none" stroke="var(--line-1)" stroke-width="1.5">
+              <rect x="64" y="64" width="136" height="68" rx="10" fill="var(--surface)"/>
+              <rect x="232" y="116" width="136" height="68" rx="10" fill="var(--surface)" stroke="var(--accent)"/>
+              <rect x="400" y="64" width="136" height="68" rx="10" fill="var(--surface)"/>
+              <rect x="400" y="168" width="136" height="68" rx="10" fill="var(--surface)"/>
+              <path d="M200 98 C216 98, 216 150, 232 150"/>
+              <path d="M368 150 C384 150, 384 98, 400 98"/>
+              <path d="M368 150 C384 150, 384 202, 400 202"/>
+            </g>
+            <g fill="var(--ink-2)" font-size="13" text-anchor="middle" font-family="sans-serif">
+              <text x="132" y="103">随手记下</text>
+              <text x="300" y="155" fill="var(--accent-text)" font-weight="600">提炼卡片</text>
+              <text x="468" y="103">串成主题</text>
+              <text x="468" y="207">长成文章</text>
+            </g>
+          </svg>
+        `;
+
+        const CONTENTS = {
+          article: {
+            kind: "article",
+            shortCard: false,
+            title: "《置身事内》读书笔记",
+            date: "2026 年 11 月 28 日",
+            headings: [
+              { id: "h-1", level: 2, text: "一、土地财政" },
+              { id: "h-2", level: 2, text: "二、城投与债务" },
+              { id: "h-2-1", level: 3, text: "债务的结构问题" },
+              { id: "h-3", level: 2, text: "三、我的几点想法" },
+            ],
+            html: `
+              <p>这本书把地方政府放在经济发展的中心位置来讲。读完最深的印象是：土地、财政与基建三件事是一套连在一起的机制，单看任何一件都会误判。</p>
+              <h2 id="h-1">一、土地财政</h2>
+              <p>分税制改革后，地方财政收入占比下降，但支出责任没有同步下降。缺口靠什么补？答案是土地出让。地方政府垄断了土地一级市场，工业用地低价招商，商住用地高价出让，用后者补贴前者。</p>
+              <figure>
+                <div class="img-box">${CHART_SVG}</div>
+                <figcaption>图 1　土地出让收入与地方本级税收走势示意</figcaption>
+              </figure>
+              <blockquote><p>土地出让收入不是税，却比很多税更像地方政府的「第二财政」。</p></blockquote>
+              <p>这套机制的好处是快：基础设施先修起来，人口和产业随后跟进。代价是地方财政高度依赖房地产周期。</p>
+              <h2 id="h-2">二、城投与债务</h2>
+              <p>城投公司是地方政府的融资平台。它以土地作抵押向银行借款，资金投向道路、园区和地铁。几个关键要点：</p>
+              <ul>
+                <li>城投的信用来自地方政府的隐性担保；</li>
+                <li>项目本身的现金流往往不足以还本付息；</li>
+                <li>债务滚动依赖土地持续升值与再融资窗口。</li>
+              </ul>
+              <div class="ph">
+                ${ICONS.puzzle}
+                <div>
+                  <b>此内容未随分享发布</b>
+                  作者没有随分享发布显示这部分内容所需的插件（课堂时间轴）。
+                </div>
+              </div>
+              <h3 id="h-2-1">债务的结构问题</h3>
+              <p>按书中口径，地方政府显性债务加上城投的有息债务，规模与当年 GDP 相当。真正的问题不在总量，而在结构：期限短、成本高、集中在财力较弱的地区。</p>
+              <pre>可支配财力 = 本级税收 + 转移支付 + 土地出让 + 新增债务</pre>
+              <h2 id="h-3">三、我的几点想法</h2>
+              <p>把地方政府看作一家「公司」有助于理解它的行为：它有收入、有成本、有融资渠道，也会为了增长而加杠杆。但它的目标函数比公司复杂，考核、民生和稳定都在里面。</p>
+              <p>下一步想读的是书里推荐的几篇关于分税制的论文，看看 1994 年改革前后的数据对比。</p>
+            `,
+          },
+          "card-short": {
+            kind: "card",
+            shortCard: true,
+            title: "",
+            date: "2026 年 12 月 1 日",
+            headings: [],
+            html: `
+              <p>写卡片的时候最舒服的状态，其实是根本不用先想标题。一个刚冒出来的念头，直接落第一句话就好。</p>
+              <p>如果系统硬把第一句话拎出来放大当标题，反而把原本自然连贯的语气打断了——读者会以为第一句是总领全篇的口号，其实它只是随手起个头。</p>
+              <p>真正成熟的笔记工具应该接受「无标题」是一种常态，而不是把它当成需要自动修补的残缺。</p>
+            `,
+          },
+          "card-rich": {
+            kind: "card",
+            shortCard: false,
+            title: "",
+            date: "2026 年 11 月 30 日",
+            headings: [],
+            html: `
+              <p>整理半年来的笔记，发现真正反复翻看的不是长篇摘抄，而是那些三五百字、带着当时真实语境的小卡片。</p>
+              <blockquote><p>先让想法落纸，再决定它要不要长成一篇有标题的文章。</p></blockquote>
+              <figure>
+                <div class="img-box">${CARD_SKETCH_SVG}</div>
+                <figcaption>从零散想法到成篇文档的自然生长路径</figcaption>
+              </figure>
+              <p>后来我给自己定了三条很轻的习惯：</p>
+              <ul>
+                <li><strong>不强迫起名</strong>：一条卡片只讲一件事，直接写正文；</li>
+                <li><strong>保留原始措辞</strong>：当时为什么触动自己，比标准术语更珍贵；</li>
+                <li><strong>分享时如实呈现</strong>：有标题就有标题，没标题就干干净净从第一行开始读。</li>
+              </ul>
+            `,
+          },
+          status: {
+            kind: "status",
+            shortCard: false,
+            title: "",
+            date: "",
+            headings: [],
+            html: "",
+          },
+        };
+
+        const root = document.documentElement;
+        const scrollArea = document.getElementById("scrollArea");
+        const reportOverlay = document.getElementById("reportOverlay");
+        const toastEl = document.getElementById("toast");
+        const toastText = document.getElementById("toastText");
+        const dockThemeBtn = document.getElementById("dockThemeBtn");
+
+        let state = {
+          scheme: "a",
+          content: "article",
+          device: "desktop",
+          theme: "cream",
+        };
+
+        function brandHtml() {
+          return `
+            <span class="brand-mark">
+              <span class="brand-tile">τ</span>
+              <span class="brand-name">Tau</span>
+            </span>
+          `;
+        }
+
+        function themeButtonHtml(extraClass = "") {
+          const dark = state.theme === "cocoa";
+          const tip = dark ? "切换到浅色" : "切换到深色";
+          return `<button class="ib ${extraClass}" data-action="toggle-theme" data-tip="${tip}" aria-label="${tip}">${dark ? ICONS.sun : ICONS.moon}</button>`;
+        }
+
+        function copyButtonHtml(extraClass = "") {
+          return `<button class="ib ${extraClass}" data-action="copy" data-tip="复制链接" aria-label="复制链接">${ICONS.link}</button>`;
+        }
+
+        function reportIconButtonHtml(extraClass = "") {
+          return `<button class="ib ${extraClass}" data-action="open-report" data-tip="举报" aria-label="举报">${ICONS.flag}</button>`;
+        }
+
+        function tocHtml(headings) {
+          if (!headings.length) return "";
+          return `
+            <nav class="toc-list" aria-label="目录">
+              ${headings
+                .map(
+                  (h, idx) =>
+                    `<button class="toc-item ${h.level === 3 ? "sub" : ""} ${idx === 0 ? "active" : ""}" data-jump="${h.id}">${h.text}</button>`
+                )
+                .join("")}
+            </nav>
+          `;
+        }
+
+        function colophonHtml(doc, { showReport = true, compact = false } = {}) {
+          return `
+            <footer class="colophon ${compact ? "compact" : ""}">
+              <div class="colophon-left">
+                <span>由 Tau 分享</span>
+                ${doc.date ? `<span class="colophon-dot"></span><span>${doc.date}</span>` : ""}
+              </div>
+              ${
+                showReport
+                  ? `<button class="text-action" data-action="open-report">${ICONS.flag}<span>举报</span></button>`
+                  : ""
+              }
+            </footer>
+          `;
+        }
+
+        function renderStatus() {
+          return `
+            <main class="status-view">
+              <div class="status-card">
+                <div class="status-icon-wrap">${ICONS.eyeOff}</div>
+                <h1>这条分享已被作者取消</h1>
+                <p>内容不再公开。如需继续查看，请联系分享者重新发布。</p>
+                <div class="status-foot">share.taunote.app</div>
+              </div>
+            </main>
+          `;
+        }
+
+        function renderSchemeA(doc) {
+          const hasTitle = Boolean(doc.title);
+          const hasToc = doc.headings.length >= 2;
+          return `
+            <div class="view-a">
+              <header class="a-topbar ${doc.shortCard ? "is-short-card" : ""}">
+                ${brandHtml()}
+                <div class="a-tools">
+                  ${themeButtonHtml()}
+                  ${copyButtonHtml()}
+                </div>
+              </header>
+              <main class="a-stage-grid ${doc.shortCard ? "is-short-card" : ""}">
+                <article class="a-sheet ${hasTitle ? "" : "no-title"}">
+                  ${hasTitle ? `<h1 class="doc-title">${doc.title}</h1><div class="title-rule" aria-hidden="true"></div>` : ""}
+                  <div class="prose">${doc.html}</div>
+                  ${colophonHtml(doc, { showReport: true, compact: doc.shortCard })}
+                </article>
+                <aside class="a-toc ${hasToc ? "has-toc" : ""}">
+                  ${tocHtml(doc.headings)}
+                </aside>
+              </main>
+            </div>
+          `;
+        }
+
+        function renderSchemeB(doc) {
+          const isCard = doc.kind === "card";
+          const hasTitle = Boolean(doc.title);
+          if (isCard) {
+            return `
+              <div class="view-b is-card-mode">
+                <header class="b-header">
+                  ${brandHtml()}
+                  <span class="b-header-title"></span>
+                  <div class="b-header-right">
+                    ${themeButtonHtml()}
+                    ${copyButtonHtml()}
+                  </div>
+                </header>
+                <main class="b-card-stage ${doc.shortCard ? "" : "align-top"}">
+                  <article class="b-card-paper ${doc.shortCard ? "" : "tall"}">
+                    <div class="prose">${doc.html}</div>
+                    ${colophonHtml(doc, { showReport: true, compact: doc.shortCard })}
+                  </article>
+                </main>
+              </div>
+            `;
+          }
+          return `
+            <div class="view-b">
+              <header class="b-header">
+                ${brandHtml()}
+                <span class="b-header-title" id="bHeaderTitle">${doc.title}</span>
+                <div class="b-header-right">
+                  ${themeButtonHtml()}
+                  ${copyButtonHtml()}
+                  ${reportIconButtonHtml()}
+                </div>
+                <div class="b-progress" id="bProgress"></div>
+              </header>
+              <main class="b-article-wrap ${hasTitle ? "" : "no-title"}">
+                ${hasTitle ? `<h1 class="doc-title" id="bDocTitle">${doc.title}</h1><div class="title-rule" aria-hidden="true"></div>` : ""}
+                <div class="prose">${doc.html}</div>
+                ${colophonHtml(doc, { showReport: false })}
+              </main>
+            </div>
+          `;
+        }
+
+        function renderSchemeC(doc) {
+          const hasTitle = Boolean(doc.title);
+          return `
+            <div class="view-c">
+              <header class="c-mobile-bar">
+                ${brandHtml()}
+                <div class="c-mobile-tools">
+                  ${themeButtonHtml()}
+                  ${copyButtonHtml()}
+                  ${reportIconButtonHtml()}
+                </div>
+              </header>
+              <div class="c-grid">
+                <aside class="c-left">
+                  <div class="c-left-inner">
+                    <div class="c-meta-stack">
+                      ${brandHtml()}
+                      ${doc.date ? `<span class="c-date">${doc.date}</span>` : ""}
+                    </div>
+                    ${tocHtml(doc.headings)}
+                  </div>
+                </aside>
+                <article class="c-paper ${hasTitle ? "" : "no-title"} ${doc.shortCard ? "is-short-card" : ""}">
+                  ${hasTitle ? `<h1 class="doc-title">${doc.title}</h1><div class="title-rule" aria-hidden="true"></div>` : ""}
+                  <div class="prose">${doc.html}</div>
+                  ${colophonHtml(doc, { showReport: true, compact: doc.shortCard })}
+                </article>
+                <aside class="c-right">
+                  <div class="c-rail">
+                    ${themeButtonHtml("tip-left")}
+                    ${copyButtonHtml("tip-left")}
+                    <span class="rail-sep" aria-hidden="true"></span>
+                    ${reportIconButtonHtml("tip-left")}
+                  </div>
+                </aside>
+              </div>
+            </div>
+          `;
+        }
+
+        function render() {
+          root.dataset.theme = state.theme;
+          root.dataset.scheme = state.scheme;
+          root.dataset.content = state.content;
+          root.dataset.device = state.device;
+
+          const doc = CONTENTS[state.content];
+          if (doc.kind === "status") {
+            scrollArea.innerHTML = renderStatus();
+          } else if (state.scheme === "a") {
+            scrollArea.innerHTML = renderSchemeA(doc);
+          } else if (state.scheme === "b") {
+            scrollArea.innerHTML = renderSchemeB(doc);
+          } else {
+            scrollArea.innerHTML = renderSchemeC(doc);
+          }
+          scrollArea.scrollTop = 0;
+
+          // 同步底部控制条状态
+          document.querySelectorAll("[data-set-scheme]").forEach((btn) => {
+            btn.classList.toggle("on", btn.dataset.setScheme === state.scheme);
+          });
+          document.querySelectorAll("[data-set-content]").forEach((btn) => {
+            btn.classList.toggle("on", btn.dataset.setContent === state.content);
+          });
+          document.querySelectorAll("[data-set-device]").forEach((btn) => {
+            btn.classList.toggle("on", btn.dataset.setDevice === state.device);
+          });
+          dockThemeBtn.textContent = state.theme === "cocoa" ? "浅色" : "深色";
+          onScrollUpdate();
+        }
+
+        let scrollFadeTimer;
+        function onScrollUpdate() {
+          const max = scrollArea.scrollHeight - scrollArea.clientHeight;
+          const progress = max > 0 ? Math.min(1, Math.max(0, scrollArea.scrollTop / max)) : 0;
+
+          const bProgress = document.getElementById("bProgress");
+          if (bProgress) bProgress.style.width = `${progress * 100}%`;
+
+          const bHeaderTitle = document.getElementById("bHeaderTitle");
+          const bDocTitle = document.getElementById("bDocTitle");
+          if (bHeaderTitle && bDocTitle) {
+            const rect = bDocTitle.getBoundingClientRect();
+            const stageTop = scrollArea.getBoundingClientRect().top;
+            bHeaderTitle.classList.toggle("visible", rect.bottom < stageTop + 56);
+          }
+
+          // 目录高亮同步
+          const tocItems = scrollArea.querySelectorAll(".toc-item[data-jump]");
+          if (tocItems.length) {
+            const stageTop = scrollArea.getBoundingClientRect().top;
+            let activeId = tocItems[0].dataset.jump;
+            tocItems.forEach((item) => {
+              const target = scrollArea.querySelector(`#${item.dataset.jump}`);
+              if (target && target.getBoundingClientRect().top - stageTop <= 110) {
+                activeId = item.dataset.jump;
+              }
+            });
+            tocItems.forEach((item) => {
+              item.classList.toggle("active", item.dataset.jump === activeId);
+            });
+          }
+        }
+
+        scrollArea.addEventListener("scroll", () => {
+          scrollArea.classList.add("scrolling");
+          clearTimeout(scrollFadeTimer);
+          scrollFadeTimer = setTimeout(() => scrollArea.classList.remove("scrolling"), 700);
+          onScrollUpdate();
+        });
+
+        let toastTimer;
+        function showToast(message) {
+          toastText.textContent = message;
+          toastEl.classList.add("show");
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1800);
+        }
+
+        document.addEventListener("click", (event) => {
+          const schemeBtn = event.target.closest("[data-set-scheme]");
+          if (schemeBtn) {
+            state.scheme = schemeBtn.dataset.setScheme;
+            render();
+            return;
+          }
+          const contentBtn = event.target.closest("[data-set-content]");
+          if (contentBtn) {
+            state.content = contentBtn.dataset.setContent;
+            render();
+            return;
+          }
+          const deviceBtn = event.target.closest("[data-set-device]");
+          if (deviceBtn) {
+            state.device = deviceBtn.dataset.setDevice;
+            render();
+            return;
+          }
+          const jumpBtn = event.target.closest("[data-jump]");
+          if (jumpBtn) {
+            const el = scrollArea.querySelector(`#${jumpBtn.dataset.jump}`);
+            if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+            return;
+          }
+          const radio = event.target.closest(".radio");
+          if (radio) {
+            reportOverlay.querySelectorAll(".radio").forEach((r) => r.classList.toggle("on", r === radio));
+            return;
+          }
+          const actionEl = event.target.closest("[data-action]");
+          if (!actionEl) return;
+          const action = actionEl.dataset.action;
+          if (action === "toggle-theme") {
+            state.theme = state.theme === "cream" ? "cocoa" : "cream";
+            render();
+          } else if (action === "copy") {
+            showToast("链接已复制");
+          } else if (action === "open-report") {
+            reportOverlay.classList.add("open");
+          } else if (action === "close-report") {
+            reportOverlay.classList.remove("open");
+          } else if (action === "submit-report") {
+            reportOverlay.classList.remove("open");
+            showToast("已收到举报，我们会尽快处理");
+          }
+        });
+
+        reportOverlay.addEventListener("click", (event) => {
+          if (event.target === reportOverlay) reportOverlay.classList.remove("open");
+        });
+        document.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") reportOverlay.classList.remove("open");
+        });
+
+        render();
+      })();
+    </script>
+  </body>
+</html>

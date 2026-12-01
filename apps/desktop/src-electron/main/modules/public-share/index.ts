@@ -80,6 +80,7 @@ export function loadShareEntity(
       id: card.id,
       contentId: card.contentId,
       title: card.aiTitle?.trim() || plainText(card.content, 40) || `#${card.id}`,
+      snapshotTitle: "",
       contentType: "card",
       content: card.content ?? [],
       updatedAt: card.update_time,
@@ -93,11 +94,13 @@ export function loadShareEntity(
       return null;
     }
     if (!article?.id) return null;
+    const realTitle = article.title?.trim() ?? "";
     return {
       kind: "article",
       id: article.id,
       contentId: article.contentId,
-      title: article.title?.trim() || plainText(article.content, 40) || `#${article.id}`,
+      title: realTitle || plainText(article.content, 40) || `#${article.id}`,
+      snapshotTitle: realTitle,
       contentType: "article",
       content: article.content ?? [],
       updatedAt: article.update_time,
@@ -106,11 +109,13 @@ export function loadShareEntity(
   if (target.kind === "project-item") {
     const [item] = ProjectTable.getProjectItemsByIds(db, [target.id]);
     if (!item || item.projectItemType !== EProjectItemType.Document) return null;
+    const realTitle = item.title?.trim() ?? "";
     return {
       kind: "project-item",
       id: item.id,
       contentId: item.contentId,
-      title: item.title?.trim() || plainText(item.content, 40) || `#${item.id}`,
+      title: realTitle || plainText(item.content, 40) || `#${item.id}`,
+      snapshotTitle: realTitle,
       contentType: "doc",
       content: item.content ?? [],
       updatedAt: Math.max(item.updateTime, item.contentUpdateTime ?? 0),

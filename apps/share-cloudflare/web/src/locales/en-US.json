@@ -44,5 +44,7 @@
   "placeholder.omittedMedia": "File not included in this share",
   "placeholder.omittedPlugin": "Content not included in this share",
   "reader.themeLight": "Switch to light mode",
-  "reader.themeDark": "Switch to dark mode"
+  "reader.themeDark": "Switch to dark mode",
+  "reader.sharedVia": "Shared via Tau",
+  "reader.toc": "Contents"
 }

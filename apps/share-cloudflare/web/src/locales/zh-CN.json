@@ -44,5 +44,7 @@
   "placeholder.omittedMedia": "文件未随分享发布",
   "placeholder.omittedPlugin": "此内容未随分享发布",
   "reader.themeLight": "切换到浅色",
-  "reader.themeDark": "切换到深色"
+  "reader.themeDark": "切换到深色",
+  "reader.sharedVia": "由 Tau 分享",
+  "reader.toc": "目录"
 }

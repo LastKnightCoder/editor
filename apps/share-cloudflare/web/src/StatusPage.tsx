@@ -15,8 +15,10 @@ export function StatusPage({ status }: { status: UnavailableStatus }) {
   const Icon = ICONS[status];
   return (
     <main className="share-status">
-      <div>
-        <Icon className="share-status-icon" width={30} height={30} />
+      <div className="share-status-card">
+        <div className="share-status-icon-wrap">
+          <Icon width={22} height={22} />
+        </div>
         <h1>{t(`status.${status}.title`)}</h1>
         <p>{t(`status.${status}.body`)}</p>
         {status === "unavailable" ? (
@@ -28,7 +30,7 @@ export function StatusPage({ status }: { status: UnavailableStatus }) {
             {t("status.reload")}
           </Button>
         ) : (
-          <div className="share-status-home">{location.host}</div>
+          <div className="share-status-foot">{location.host}</div>
         )}
       </div>
     </main>

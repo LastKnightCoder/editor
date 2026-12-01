@@ -7,12 +7,17 @@
 
 @custom-variant dark (.dark &);
 
+:root {
+  --share-serif:
+    "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "PingFang SC", Georgia, serif;
+}
+
 html,
 body {
   height: 100%;
   margin: 0;
   overflow: hidden;
-  background: var(--tau-bg-surface);
+  background: var(--tau-bg-page);
   color: var(--tau-ink-1);
   font-family: var(--tau-font);
   -webkit-font-smoothing: antialiased;
@@ -27,7 +32,7 @@ button {
   outline-offset: 2px;
 }
 
-/* ── 阅读页：整张纸铺满视口，工具收进底部居中的不透明胶囊 ── */
+/* ── 阅读页：暖纸桌面上的信笺纸页，纸外轻顶栏 + 宽屏右侧静谧目录 + 纸底落款 ── */
 /* UiProvider 在 #root 与阅读页之间多包一层 .tau-ui，整条链都要撑满视口，滚动才发生在 FadeScroll 内 */
 #root,
 #root > .tau-ui,
@@ -36,67 +41,242 @@ button {
 }
 .share-reader {
   position: relative;
+  background: var(--tau-bg-page);
 }
 .share-scroll {
   height: 100%;
-  /* 底部渐隐带加长，正文从胶囊后方淡出而不是被它硬切 */
-  --edge-fade-bottom-size: 72px;
 }
-.share-paper {
-  max-width: 660px;
+.share-view {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.share-topbar {
+  width: 100%;
+  max-width: 780px;
   box-sizing: border-box;
   margin: 0 auto;
-  padding: 88px 32px 140px;
+  padding: 20px 6px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
-.share-title {
-  margin: 0 0 12px;
-  font-size: 34px;
-  font-weight: 700;
-  line-height: 1.35;
-  letter-spacing: 0.01em;
-  text-wrap: balance;
-  overflow-wrap: anywhere;
+.share-topbar.is-short-card {
+  max-width: 620px;
 }
-.share-prose {
-  font-size: 16px;
-  line-height: 1.9;
-  letter-spacing: 0.01em;
+.share-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--tau-ink-2);
+  user-select: none;
+}
+.share-brand-tile {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: var(--tau-bg-surface);
+  border: 1px solid var(--tau-line-1);
   color: var(--tau-ink-1);
+  font-family: var(--share-serif);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
 }
-/* 正文首段是段落时放大为引子，替代元信息行在标题与正文之间建立层次 */
-.share-prose [data-slate-editor] > .ed-block:first-child > div > p {
-  margin: 28px 0 36px;
-  font-size: 18px;
-  line-height: 1.8;
+.share-brand-name {
+  font-family: var(--share-serif);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--tau-ink-2);
 }
-.share-dock {
-  position: absolute;
-  left: 50%;
-  bottom: 22px;
-  z-index: 20;
+.share-tools {
   display: flex;
+  align-items: center;
   gap: 2px;
-  padding: 4px;
-  border-radius: 14px;
-  background: var(--tau-bg-surface);
-  box-shadow:
-    var(--tau-shadow-lift),
-    0 0 0 1px var(--tau-line-1);
-  transform: translateX(-50%);
 }
-.share-dock button {
+.share-tools button {
   width: 32px;
   height: 32px;
 }
-.share-dock-sep {
-  width: 1px;
-  margin: 7px 3px;
-  background: var(--tau-line-1);
+
+.share-stage-grid {
+  flex: 1;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 24px 64px;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 780px) 1fr;
+  align-items: start;
+}
+.share-stage-grid.is-short-card {
+  grid-template-columns: 1fr minmax(0, 620px) 1fr;
+  align-items: center;
+  padding-top: 8px;
+  padding-bottom: 84px;
+}
+
+.share-sheet {
+  grid-column: 2;
+  min-width: 0;
+  box-sizing: border-box;
+  background: var(--tau-bg-surface);
+  border: 1px solid var(--tau-line-1);
+  border-radius: 18px;
+  box-shadow: var(--tau-shadow-card);
+  padding: 64px 72px 48px;
+}
+.share-sheet.no-title {
+  padding: 52px 68px 40px;
+}
+.share-stage-grid.is-short-card .share-sheet {
+  padding: 44px 48px 34px;
+}
+
+.share-title {
+  margin: 0;
+  font-family: var(--share-serif);
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.36;
+  letter-spacing: 0.015em;
+  color: var(--tau-ink-1);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.share-title-rule {
+  width: 28px;
+  height: 2px;
+  margin: 22px 0 32px;
+  border-radius: 2px;
+  background: var(--tau-accent);
+  opacity: 0.72;
+}
+
+.share-prose {
+  font-size: 16px;
+  line-height: 1.88;
+  letter-spacing: 0.015em;
+  color: var(--tau-ink-1);
+}
+.share-prose [data-slate-editor] h1,
+.share-prose [data-slate-editor] h2 {
+  font-family: var(--share-serif);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.share-prose [data-slate-editor] h1,
+.share-prose [data-slate-editor] h2,
+.share-prose [data-slate-editor] h3,
+.share-prose [data-slate-editor] h4 {
+  scroll-margin-top: 32px;
 }
 /* 图片加载占位与元素提示沿用编辑器的 --ed-bg-sunken；分享页改为浅一档的表面色，不铺深色底 */
 .share-prose .tau-editor {
   --ed-bg-sunken: var(--tau-bg-surface-hover);
+}
+
+/* ── 宽屏右侧静谧目录：贴纸页右缘外侧，不影响纸页居中 ── */
+.share-toc {
+  grid-column: 3;
+  position: sticky;
+  top: 40px;
+  box-sizing: border-box;
+  padding-left: 28px;
+  width: 204px;
+  display: none;
+}
+@media (min-width: 1220px) {
+  .share-toc {
+    display: block;
+  }
+}
+.share-toc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-left: 1px solid var(--tau-line-1);
+  padding-left: 12px;
+}
+.share-toc-item {
+  display: block;
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--tau-ink-3);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--tau-dur-fast) var(--tau-ease-out);
+}
+.share-toc-item:hover {
+  color: var(--tau-ink-1);
+}
+.share-toc-item.sub {
+  padding-left: 12px;
+  font-size: 12px;
+}
+.share-toc-item.active {
+  color: var(--tau-accent-text);
+  font-weight: 500;
+}
+
+/* ── 纸底落款栏 ── */
+.share-colophon {
+  margin-top: 48px;
+  padding-top: 20px;
+  border-top: 1px solid var(--tau-line-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--tau-ink-3);
+}
+.share-colophon.compact {
+  margin-top: 32px;
+  padding-top: 16px;
+}
+.share-colophon-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.share-colophon-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--tau-ink-3);
+  opacity: 0.6;
+}
+.share-colophon-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  margin-right: -8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-size: 12.5px;
+  color: var(--tau-ink-3);
+  cursor: pointer;
+  transition:
+    background var(--tau-dur-fast) var(--tau-ease-out),
+    color var(--tau-dur-fast) var(--tau-ease-out);
+}
+.share-colophon-action:hover {
+  background: var(--tau-bg-hover);
+  color: var(--tau-ink-1);
 }
 
 /* 准备正文时的骨架 */
@@ -177,32 +357,55 @@ button {
   min-height: 100dvh;
   box-sizing: border-box;
   padding: 24px;
+  background: var(--tau-bg-page);
   text-align: center;
 }
-.share-status-icon {
-  margin-bottom: 10px;
+.share-status-card {
+  width: min(380px, 100%);
+  box-sizing: border-box;
+  padding: 40px 32px 34px;
+  border-radius: var(--tau-radius-lg);
+  background: var(--tau-bg-surface);
+  border: 1px solid var(--tau-line-1);
+  box-shadow: var(--tau-shadow-card);
+}
+.share-status-icon-wrap {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 16px;
+  border-radius: 12px;
+  background: var(--tau-bg-page);
   color: var(--tau-ink-3);
+  display: grid;
+  place-items: center;
 }
-.share-status h1 {
-  margin: 0 0 6px;
-  font-size: 17px;
+.share-status-card h1 {
+  margin: 0 0 8px;
+  font-family: var(--share-serif);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--tau-ink-1);
 }
-.share-status p {
-  max-width: 340px;
-  margin: 0 auto;
-  font-size: 13px;
+.share-status-card p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.65;
   color: var(--tau-ink-2);
 }
-.share-status-home {
-  margin-top: 18px;
+.share-status-foot {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--tau-line-2);
   font-size: 12px;
+  font-family: var(--tau-font-mono);
   color: var(--tau-ink-3);
 }
 .share-status-action {
-  margin-top: 14px;
+  margin-top: 18px;
 }
 .share-status-loading {
   color: var(--tau-ink-3);
+  font-size: 13.5px;
 }
 
 /* ── 举报浮层 ── */
@@ -216,20 +419,55 @@ button {
   color: var(--tau-danger);
 }
 
+/* ── 窄桌面 / 平板 ── */
+@media (max-width: 840px) {
+  .share-topbar,
+  .share-topbar.is-short-card {
+    padding: 14px 20px 10px;
+  }
+  .share-stage-grid,
+  .share-stage-grid.is-short-card {
+    display: block;
+    padding: 0 16px 48px;
+  }
+  .share-sheet,
+  .share-sheet.no-title {
+    padding: 40px 32px 32px;
+  }
+}
+
 /* ── 手机 ── */
-@media (max-width: 640px) {
-  .share-paper {
-    padding: 56px 22px 120px;
+@media (max-width: 600px) {
+  html,
+  body,
+  .share-reader {
+    background: var(--tau-bg-surface);
+  }
+  .share-topbar,
+  .share-topbar.is-short-card {
+    max-width: none;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--tau-line-2);
+    background: var(--tau-bg-surface);
+    position: sticky;
+    top: 0;
+    z-index: 15;
+  }
+  .share-stage-grid,
+  .share-stage-grid.is-short-card {
+    display: block;
+    padding: 0;
+  }
+  .share-sheet,
+  .share-sheet.no-title,
+  .share-stage-grid.is-short-card .share-sheet {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 28px 22px 48px;
   }
   .share-title {
-    font-size: 26px;
-  }
-  .share-prose [data-slate-editor] > .ed-block:first-child > div > p {
-    margin: 20px 0 28px;
-    font-size: 17px;
-  }
-  .share-dock {
-    bottom: 18px;
+    font-size: 25px;
   }
 }
 

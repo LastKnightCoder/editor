@@ -58,11 +58,17 @@ export interface ShareEntity {
   kind: ShareSourceKind;
   id: number;
   contentId: number;
+  /** 管理列表与服务端检索用的非空识别名。 */
   title: string;
+  /** 写入快照给公开阅读页展示的真实标题；卡片与无题原文为空字符串。 */
+  snapshotTitle?: string;
   contentType: ShareContentType;
   content: unknown[];
   updatedAt: number;
 }
+
+const snapshotTitleOf = (entity: ShareEntity) =>
+  entity.snapshotTitle ?? (entity.contentType === "card" ? "" : entity.title);
 
 /** 快照所需的本机上下文：资源声明、插件包与来源、样式编译，由宿主装配。 */
 export type ShareSnapshotContext = Omit<
@@ -434,6 +440,7 @@ export class PublicShareService {
     const key = JSON.stringify([
       entity.updatedAt,
       entity.title,
+      snapshotTitleOf(entity),
       published.decisions.uploadPlugins,
       published.decisions.forceCustom,
     ]);
@@ -620,7 +627,7 @@ export class PublicShareService {
     return buildShareSnapshot({
       ...context,
       contentType: entity.contentType,
-      title: entity.title,
+      title: snapshotTitleOf(entity),
       plugins: context.plugins.map(candidate =>
         forced.has(candidate.plugin.artifact.manifest.id)
           ? { ...candidate, source: "custom" as const }

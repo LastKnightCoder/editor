@@ -67,6 +67,29 @@ const demo: PublishedData = {
   ],
 };
 
+const shortCard: PublishedData = {
+  version: 1,
+  key: "card",
+  meta: { type: "card", publishTime: Date.UTC(2026, 11, 1) },
+  content: {
+    id: 0,
+    tags: [],
+    createTime: Date.UTC(2026, 11, 1),
+    updateTime: Date.UTC(2026, 11, 1),
+    content: [
+      paragraph(
+        "写卡片的时候最舒服的状态，其实是根本不用先想标题。一个刚冒出来的念头，直接落第一句话就好。"
+      ),
+      paragraph(
+        "如果系统硬把第一句话拎出来放大当标题，反而把原本自然连贯的语气打断了——读者会以为第一句是总领全篇的口号，其实它只是随手起个头。"
+      ),
+      paragraph(
+        "真正成熟的笔记工具应该接受「无标题」是一种常态，而不是把它当成需要自动修补的残缺。"
+      ),
+    ],
+  },
+};
+
 const UNAVAILABLE: Record<string, [number, PublicShareUnavailable["status"]]> = {
   missing: [404, "not_found"],
   cancelled: [410, "cancelled"],
@@ -98,6 +121,7 @@ export function installMockApi() {
     const [, , , , , shareId, ...rest] = url.pathname.split("/");
     if (rest.length) return new Response("", { status: 503 });
     if (shareId === "demo") return Response.json({ data: demo });
+    if (shareId === "card") return Response.json({ data: shortCard });
     const [status, shareStatus] = UNAVAILABLE[shareId] ?? [404, "not_found"];
     return failure(status, shareStatus);
   };
