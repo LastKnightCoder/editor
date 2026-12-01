@@ -3,7 +3,11 @@ import type PluginManager from "../PluginManager";
 import type { CellValue, ColumnDef, RowData } from "../types";
 import { aggregate } from "./formula/aggregate";
 import { defaultScalar } from "./formula/context";
-import { FORMULA_TYPE, deriveFormulaRows } from "./formula/derive";
+import { FORMULA_TYPE, formulaConfigOf } from "./formula/derive";
+import { createFormulaContext } from "./formula/context";
+import { validateFormula } from "./formula/validate";
+import { evaluateExpr } from "./formula/evaluate";
+import type { FormulaContext } from "./formula/types";
 import type { Scalar, ValueType } from "./formula/types";
 
 export const RELATION_TYPE = "relation";
@@ -33,12 +37,21 @@ export const emptyRelated: RelatedTables = Object.freeze({
   missing: new Set<number>(),
 });
 
+export type RelationIssue =
+  | "target-missing"
+  | "relation-missing"
+  | "field-missing"
+  | "lookup-target"
+  | "cycle"
+  | "not-numeric"
+  | "dependency";
+
 /** 引用列在派生行里的值：只存在于投影，不进存储 */
 export interface LookupCellValue {
   /** 原样显示时为各关联行的目标字段值（按关联顺序），汇总时为空数组 */
   values: CellValue[];
   value: Scalar;
-  error?: string;
+  error?: RelationIssue;
 }
 
 export const isLookupCell = (value: unknown): value is LookupCellValue =>
@@ -83,24 +96,32 @@ export function relationTargetIds(columns: readonly ColumnDef[]): number[] {
 export function relationColumnIssue(
   column: ColumnDef,
   columns: readonly ColumnDef[],
-  related: RelatedTables
-): string | null {
+  related: RelatedTables,
+  plugins?: PluginManager
+): RelationIssue | null {
   if (column.type === RELATION_TYPE) {
     const id = relationConfigOf(column).targetTableId;
-    return typeof id === "number" && related.missing.has(id) ? "关联的数据库已删除" : null;
+    return typeof id === "number" && related.missing.has(id) ? "target-missing" : null;
   }
   if (column.type !== LOOKUP_TYPE) return null;
   const config = lookupConfigOf(column);
   const relation = columns.find(item => item.id === config.relationColumnId);
-  if (!relation || relation.type !== RELATION_TYPE) return "关联列已不存在";
+  if (!relation || relation.type !== RELATION_TYPE) return "relation-missing";
   const targetId = relationConfigOf(relation).targetTableId;
-  if (typeof targetId !== "number") return "关联列已不存在";
-  if (related.missing.has(targetId)) return "关联的数据库已删除";
+  if (typeof targetId !== "number") return "relation-missing";
+  if (related.missing.has(targetId)) return "target-missing";
   const table = targetId === related.selfId ? { columns } : (related.tables.get(targetId) ?? null);
   if (!table) return null;
   const target = table.columns.find(item => item.id === config.targetColumnId);
-  if (!target) return "引用的字段已不存在";
-  if (target.type === LOOKUP_TYPE) return "不能引用另一个引用列";
+  if (!target) return "field-missing";
+  if (target.type === LOOKUP_TYPE) return "lookup-target";
+  if (
+    plugins &&
+    config.op &&
+    !["show", "countAll", "countEmpty", "countNonEmpty", "unique"].includes(config.op) &&
+    plugins.getValueType(target) !== "number"
+  )
+    return "not-numeric";
   return null;
 }
 
@@ -112,44 +133,16 @@ export function lookupValueType(column: ColumnDef): ValueType {
 interface TableIndex {
   table: RelatedTable;
   byId: Map<string, RowData>;
-}
-
-/** 按当前列定义解析关联目标；自关联取实例内的行 */
-function resolveTarget(
-  targetId: number | undefined,
-  related: RelatedTables,
-  self: { columns: readonly ColumnDef[]; rows: readonly RowData[] },
-  plugins: PluginManager,
-  cache: Map<number, TableIndex | null>
-): TableIndex | null {
-  if (typeof targetId !== "number") return null;
-  if (cache.has(targetId)) return cache.get(targetId) ?? null;
-  const table =
-    targetId === related.selfId
-      ? {
-          id: targetId,
-          title: related.tables.get(targetId)?.title ?? "",
-          columns: [...self.columns],
-          rows: [...self.rows],
-        }
-      : related.tables.get(targetId);
-  if (!table) {
-    cache.set(targetId, null);
-    return null;
-  }
-  // 目标表的公式列先派生，引用公式列时取到结果
-  const rows = deriveFormulaRows(table.rows, table.columns, plugins);
-  const index = { table: { ...table, rows }, byId: new Map(rows.map(row => [row.id, row])) };
-  cache.set(targetId, index);
-  return index;
+  context: FormulaContext;
 }
 
 function scalarOf(value: CellValue, column: ColumnDef, plugins: PluginManager): Scalar {
   const plugin = plugins.getPlugin(column.type);
   const valueType = plugins.getValueType(column);
-  // 不参与运算的字段只用于计数类汇总：非空记 1，界面不对它开放数值汇总
   if (!plugin || !valueType)
-    return value === null || value === undefined || value === "" ? null : 1;
+    return value == null || value === "" || (Array.isArray(value) && !value.length)
+      ? null
+      : JSON.stringify(value);
   const loaded = plugins.transformAfterLoad(column.type, value, column.config);
   return plugin.toScalar ? plugin.toScalar(loaded, column) : defaultScalar(loaded, valueType);
 }
@@ -157,18 +150,12 @@ function scalarOf(value: CellValue, column: ColumnDef, plugins: PluginManager): 
 interface DeriveCache {
   related: RelatedTables;
   plugins: PluginManager;
-  /** 自关联时派生结果还依赖本表全部行 */
   rows: RowData[] | null;
   byRow: WeakMap<RowData, RowData>;
 }
-
 const deriveCaches = new WeakMap<readonly ColumnDef[], DeriveCache>();
 
-/**
- * 给行补上关联标题与引用列的值，供展示、筛选、排序、公式与表尾汇总使用。
- * 派生结果只在投影中存在；本表没有关联列时原样返回。列、关联快照与（自关联时）
- * 全部行不变时，同一源行复用同一派生对象，下游公式缓存随之命中。
- */
+/** 关联与公式按实际字段依赖求值；缓存只依赖不可变的列、行与宿主快照。 */
 export function deriveRelatedRows(
   rows: RowData[],
   columns: readonly ColumnDef[],
@@ -180,7 +167,10 @@ export function deriveRelatedRows(
   if (!relations.length && !lookups.length) return rows;
   const selfRelated =
     related.selfId !== undefined &&
-    relations.some(column => relationConfigOf(column).targetTableId === related.selfId);
+    [...columns, ...[...related.tables.values()].flatMap(table => table.columns)].some(
+      column =>
+        column.type === RELATION_TYPE && relationConfigOf(column).targetTableId === related.selfId
+    );
   const previous = deriveCaches.get(columns);
   const reusable =
     previous &&
@@ -193,87 +183,138 @@ export function deriveRelatedRows(
   if (!reusable) deriveCaches.set(columns, cached);
   const missing = rows.filter(row => !cached.byRow.has(row));
   if (missing.length) {
-    const derived = deriveUncached(missing, columns, relations, lookups, related, plugins, rows);
-    missing.forEach((row, index) => cached.byRow.set(row, derived[index]));
+    const derive = createRelationDeriver(rows, columns, related, plugins);
+    for (const row of missing) cached.byRow.set(row, derive(row));
   }
   return rows.map(row => cached.byRow.get(row) ?? row);
 }
 
-function deriveUncached(
+function createRelationDeriver(
   rows: RowData[],
   columns: readonly ColumnDef[],
-  relations: ColumnDef[],
-  lookups: ColumnDef[],
   related: RelatedTables,
-  plugins: PluginManager,
-  allRows: RowData[]
-): RowData[] {
-  const cache = new Map<number, TableIndex | null>();
-  const self = { columns, rows: allRows };
-  const targetOf = (column: ColumnDef) =>
-    resolveTarget(relationConfigOf(column).targetTableId, related, self, plugins, cache);
-  const columnById = new Map(columns.map(column => [column.id, column]));
-
-  type LookupPlan =
-    | { id: string; error: string }
-    | {
-        id: string;
-        relationId: string;
-        index: TableIndex;
-        target: ColumnDef;
-        op: NonNullable<LookupColumnConfig["op"]>;
-      }
-    | { id: string; pending: true };
-  const plans: LookupPlan[] = lookups.map(column => {
-    const issue = relationColumnIssue(column, columns, related);
-    if (issue) return { id: column.id, error: issue };
+  plugins: PluginManager
+): (row: RowData) => RowData {
+  const selfId = related.selfId ?? -1;
+  const self: RelatedTable = {
+    id: selfId,
+    title: related.tables.get(selfId)?.title ?? "",
+    columns: [...columns],
+    rows,
+  };
+  const tables = new Map(related.tables);
+  tables.set(selfId, self);
+  const indices = new Map<number, TableIndex>();
+  for (const table of tables.values())
+    indices.set(table.id, {
+      table,
+      byId: new Map(table.rows.map(row => [row.id, row])),
+      context: createFormulaContext(table.columns, plugins),
+    });
+  const root = indices.get(selfId);
+  if (!root) throw new Error("关联派生缺少本表索引");
+  const cache = new WeakMap<RowData, Map<string, CellValue>>();
+  const visiting = new WeakMap<RowData, Set<string>>();
+  const failure = (error: RelationIssue): LookupCellValue => ({ values: [], value: null, error });
+  const read = (index: TableIndex, row: RowData, column: ColumnDef): CellValue => {
+    if (column.type !== LOOKUP_TYPE && column.type !== FORMULA_TYPE) return row[column.id];
+    const values = cache.get(row) ?? new Map<string, CellValue>();
+    cache.set(row, values);
+    if (values.has(column.id)) return values.get(column.id);
+    const active = visiting.get(row) ?? new Set<string>();
+    visiting.set(row, active);
+    if (active.has(column.id))
+      return column.type === LOOKUP_TYPE ? failure("cycle") : { value: null, error: "cycle" };
+    active.add(column.id);
+    const result =
+      column.type === LOOKUP_TYPE ? lookup(index, row, column) : formula(index, row, column);
+    active.delete(column.id);
+    values.set(column.id, result);
+    return result;
+  };
+  const formula = (index: TableIndex, row: RowData, column: ColumnDef): CellValue => {
+    const { expr } = formulaConfigOf(column);
+    let dependency: string | undefined;
+    const context: FormulaContext = {
+      resolveColumn: id => {
+        const ref = index.context.resolveColumn(id);
+        const field = index.table.columns.find(item => item.id === id);
+        if (!ref || !field) return ref;
+        return {
+          ...ref,
+          read: () => {
+            const value = read(index, row, field);
+            if (
+              value &&
+              typeof value === "object" &&
+              "error" in value &&
+              typeof value.error === "string"
+            )
+              dependency = value.error;
+            return ref.read({ ...row, [id]: value });
+          },
+        };
+      },
+    };
+    const valid = validateFormula(expr, context);
+    if (!valid.ok || !expr)
+      return { value: null, error: valid.ok ? "还有没填完的地方" : valid.error.message };
+    const result = evaluateExpr(expr, row, context);
+    if (dependency) return { value: null, error: dependency };
+    return result.ok ? { value: result.value } : { value: null, error: result.error.message };
+  };
+  const lookup = (index: TableIndex, row: RowData, column: ColumnDef): LookupCellValue => {
+    const issue = relationColumnIssue(
+      column,
+      index.table.columns,
+      { ...related, tables, selfId: index.table.id },
+      plugins
+    );
+    if (issue) return failure(issue);
     const config = lookupConfigOf(column);
-    const relation = columnById.get(config.relationColumnId ?? "");
-    const index = relation ? targetOf(relation) : null;
-    const target = index?.table.columns.find(item => item.id === config.targetColumnId);
-    if (!relation || !index || !target) return { id: column.id, pending: true };
-    return { id: column.id, relationId: relation.id, index, target, op: config.op ?? "show" };
-  });
-
-  return rows.map(row => {
+    const relation = index.table.columns.find(item => item.id === config.relationColumnId);
+    const targetIndex = relation
+      ? indices.get(relationConfigOf(relation).targetTableId ?? -2)
+      : undefined;
+    const field = targetIndex?.table.columns.find(item => item.id === config.targetColumnId);
+    if (!relation || !targetIndex || !field) return { values: [], value: null };
+    const cells = relationIdsOf(row[relation.id]).flatMap(id => {
+      const target = targetIndex.byId.get(id);
+      return target ? [read(targetIndex, target, field)] : [];
+    });
+    for (const cell of cells)
+      if (cell && typeof cell === "object" && "error" in cell && cell.error)
+        return failure(cell.error === "cycle" ? "cycle" : "dependency");
+    const op = config.op ?? "show";
+    if (op === "show")
+      return {
+        values: cells,
+        value:
+          cells
+            .map(value => plugins.getCellText(value, field))
+            .filter(Boolean)
+            .join("、") || null,
+      };
+    const result = aggregate(
+      op,
+      cells.map(value => scalarOf(value, field, plugins))
+    );
+    return result.ok ? { values: [], value: result.value.value } : failure("not-numeric");
+  };
+  return row => {
     const derived: RowData = { ...row };
-    for (const column of relations) {
-      const index = targetOf(column);
+    for (const column of columns) {
+      if (column.type === LOOKUP_TYPE) derived[column.id] = read(root, row, column);
+      if (column.type !== RELATION_TYPE) continue;
+      const index = indices.get(relationConfigOf(column).targetTableId ?? -2);
       const primary = index ? primaryColumnOf(index.table.columns) : undefined;
       derived[relationTitlesKey(column.id)] = relationIdsOf(row[column.id]).flatMap(id => {
         const target = index?.byId.get(id);
-        if (!target) return [];
-        return [primary ? plugins.getCellText(target[primary.id], primary) : ""];
+        return target && index
+          ? [primary ? plugins.getCellText(read(index, target, primary), primary) : ""]
+          : [];
       });
-    }
-    for (const plan of plans) {
-      if ("error" in plan) {
-        derived[plan.id] = { values: [], value: null, error: plan.error } satisfies LookupCellValue;
-        continue;
-      }
-      if ("pending" in plan) {
-        derived[plan.id] = { values: [], value: null } satisfies LookupCellValue;
-        continue;
-      }
-      const targets = relationIdsOf(row[plan.relationId]).flatMap(id => {
-        const target = plan.index.byId.get(id);
-        return target ? [target] : [];
-      });
-      if (plan.op === "show") {
-        const values = targets.map(target => target[plan.target.id]);
-        const text = values
-          .map(value => plugins.getCellText(value, plan.target))
-          .filter(Boolean)
-          .join("、");
-        derived[plan.id] = { values, value: text || null } satisfies LookupCellValue;
-        continue;
-      }
-      const scalars = targets.map(target => scalarOf(target[plan.target.id], plan.target, plugins));
-      const result = aggregate(plan.op, scalars);
-      derived[plan.id] = result.ok
-        ? ({ values: [], value: result.value.value } satisfies LookupCellValue)
-        : ({ values: [], value: null, error: result.error.message } satisfies LookupCellValue);
     }
     return derived;
-  });
+  };
 }

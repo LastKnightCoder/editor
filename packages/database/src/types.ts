@@ -94,12 +94,19 @@ export interface RowChanges {
   upsert: RowData[];
   remove: string[];
   inserted?: string[];
+  expected?: RowData[];
 }
 
 export type DatabaseCommand =
   | { type: "rows.apply"; changes: RowChanges }
   | { type: "rows.receive"; rows: RowData[] }
   | { type: "dataset.receive"; columns: ColumnDef[]; rows: RowData[] }
+  | {
+      type: "dataset.reconcile";
+      columns: ColumnDef[];
+      rows: RowData[];
+      submitted?: DatabaseData;
+    }
   | { type: "related.receive"; related: RelatedTables }
   | { type: "column.configure"; id: string; config: unknown }
   | { type: "column.resize"; id: string; width: number }
@@ -112,6 +119,7 @@ export interface DatabaseChange {
   rows: RowChanges;
   dataChanged: boolean;
   columnsChanged?: boolean;
+  expectedColumns?: ColumnDef[];
   viewChanged: boolean;
 }
 
@@ -143,7 +151,10 @@ export interface DatabaseProps {
     patch: Partial<RowData>,
     previousRow: RowData
   ) => Promise<boolean>;
-  onDataChange?: (data: DatabaseData, change: DatabaseChange) => void;
+  onDataChange?: (
+    data: DatabaseData,
+    change: DatabaseChange
+  ) => DatabaseData | void | Promise<DatabaseData | void>;
   onViewConfigChange?: (config: TableViewConfig) => void;
   onActiveViewIdChange?: (viewId: number | null) => Promise<void>;
   onCreateView?: (view: CreateDatabaseView) => Promise<DatabaseView | null>;

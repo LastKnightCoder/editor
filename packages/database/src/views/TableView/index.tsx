@@ -273,7 +273,10 @@ const TableView: React.FC<TableViewProps> = memo(
                 readonly={readonly && !config?.allowViewEditing}
                 allowDeleteColumn={allowDeleteColumn}
                 commands={commands}
-                issue={relationColumnIssue(column, storeColumns, related)}
+                issue={(() => {
+                  const issue = relationColumnIssue(column, storeColumns, related, pluginManager);
+                  return issue ? t(`relation.issue.${issue}`) : null;
+                })()}
               />
             );
           })}

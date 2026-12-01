@@ -49,11 +49,11 @@ import Database, { type DatabaseRef } from "@tau/database";
 ## 数据与状态
 
 - data、columns、views、activeViewId、viewConfig 提供实例初始状态，重渲染不覆盖本地编辑。
-- 用户编辑经 onDataChange/onViewConfigChange 通知宿主持久化；会话查询不写入视图配置。
-- 外部确认更新经 `ref.dispatch(command, "external")`，不触发保存回调；使用 rows.apply 提交字段差量，rows.receive 提交确认快照。
+- 用户编辑经 onDataChange/onViewConfigChange 通知宿主持久化；行差量携带被修改字段的 expected 原值，列变化携带 expectedColumns，宿主在事务内拒绝过期覆盖。onDataChange 可返回已保存的列与行，供宿主确认回写；会话查询不写入视图配置。
+- 外部确认更新经 `ref.dispatch(command, "external")`，不触发保存回调；使用 rows.apply 提交字段差量，rows.receive 提交行快照；持久化表使用 dataset.reconcile 合并确认的列与行，保留读取期间的本地修改。保存确认携带 submitted（该次提交的数据），保留并校正撤销历史；真正的外部变更仍重建撤销基线。
 - 查询经 `ref.setQuery()` 接入；四种视图、键盘与拖拽共用内部 projection。
 - 键盘仅作用于事件目标所在实例，输入、输入法组合及导航组合键让行。
-- Cmd/Ctrl+Z 撤销、Shift+Cmd/Ctrl+Z 或 Ctrl+Y 重做，只覆盖行与列数据（经 user 变更落库，视图配置不回滚）；外部确认更新到达时撤销栈以新数据重建基线。
+- Cmd/Ctrl+Z 撤销、Shift+Cmd/Ctrl+Z 或 Ctrl+Y 重做，只覆盖行与列数据（经 user 变更落库，视图配置不回滚）；真正的外部数据变更到达时撤销栈以新数据重建基线。
 - 行详情的卸载草稿和异步正文经 onDetachedRowPatch 提交行标识、字段补丁与原行预期值；父级订阅退出后不再调用整表 onDataChange。宿主检查最新目标并返回是否应用，缺少该能力或目标删除时拒绝提交。宿主只按实体身份建立实例，不按活动视图重挂载。
 - 表格视图底部有表尾汇总行，配置存 `viewConfig.footer`（列 id → `{ kind: "aggregate", op }`），按视图持久化；汇总输入是投影后（筛选后）的行。宿主持久化视图配置时须保留 `footer` 键。
 - 通用字段、查询配置经 shared 的纯类型入口复用；本包不消费持久化模型，也不访问 SQLite、Electron 或业务页面。插槽接收的行字段是不透明数据，不读取业务标识。
@@ -154,7 +154,7 @@ const relations: DatabaseRelationHost = {
 <Database relations={relations} {...props} />;
 ```
 
-`related` 引用变化即重新投影；其余成员缺省时对应入口不出现。
+`related` 引用变化即重新投影；其余成员缺省时对应入口不出现。宿主需提供目标的关联依赖快照，供继续叠开与跨表公式求值；自关联写入在本地同步反向差量，保存确认不清空本次撤销。关联和引用的异常以稳定错误码返回，由展示层翻译。
 
 `slots` 按实例提供以下能力：
 

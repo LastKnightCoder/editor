@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import type { RelationColumnConfig } from "@tau/shared/database-types";
+import { applyRelationDelta, syncSelfRelationRows } from "@tau/database/model";
 import type { DataTable } from "@/types";
 import Operation from "./operation";
 import DataTableViewTable from "./data-table-view";
@@ -57,32 +58,6 @@ function writeTable(db: Database.Database, id: number, table: TableData, columns
   Operation.insertOperation(db, "data-table", "update", id, now);
 }
 
-/** 在 rows 中把 rowId 加入 / 移出各目标行的某列 */
-function linkCells(
-  rows: Rows,
-  columnId: string,
-  targetRowIds: string[],
-  rowId: string,
-  add: boolean
-) {
-  if (!targetRowIds.length) return false;
-  const targets = new Set(targetRowIds);
-  let changed = false;
-  for (let index = 0; index < rows.length; index++) {
-    const row = rows[index];
-    if (!targets.has(row.id)) continue;
-    const current = idsOf(row[columnId]);
-    const has = current.includes(rowId);
-    if (add === has) continue;
-    rows[index] = {
-      ...row,
-      [columnId]: add ? [...current, rowId] : current.filter(id => id !== rowId),
-    };
-    changed = true;
-  }
-  return changed;
-}
-
 /**
  * 一次数据表写入的关联维护，与主表写入在同一事务内执行，直接改写 after：
  * 1. 新建的双向关联列在目标表建反向列（自关联时建在本表），两列互记 reverseColumnId；
@@ -128,7 +103,7 @@ export function syncRelationWrite(
 
   // 1. 新建双向关联列：在目标表补反向列
   for (const column of [...after.columns]) {
-    if (!isRelation(column) || beforeColumns.has(column.id)) continue;
+    if (!isRelation(column) || isRelation(beforeColumns.get(column.id))) continue;
     const { reverseTitle, ...config } = configOf(column);
     const targetId = targetIdOf(column);
     if (reverseTitle === undefined || config.reverseColumnId) {
@@ -166,7 +141,21 @@ export function syncRelationWrite(
   }
 
   // 3. 格子维护
-  const beforeRows = new Map((before?.rows ?? []).map(row => [row.id, row]));
+  // 恢复被删列时，对方保留下来的单向列重新与本列配对。
+  for (const column of after.columns) {
+    if (!isRelation(column)) continue;
+    const targetId = targetIdOf(column);
+    const target = targetOf(targetId);
+    const reverse = target?.columns.find(item => item.id === configOf(column).reverseColumnId);
+    if (!target || !isRelation(reverse) || targetIdOf(reverse) !== tableId) continue;
+    const reverseConfig = configOf(reverse);
+    if (!reverseConfig.reverseColumnId && !isRelation(beforeColumns.get(column.id))) {
+      setConfig(target, reverse.id, { ...reverseConfig, reverseColumnId: column.id });
+      markColumns(targetId);
+      after.rows = applyRelationDelta([], target.rows, reverse, column, after.rows);
+    }
+  }
+  after.rows = syncSelfRelationRows(before?.rows ?? [], after.rows, after.columns, tableId, true);
   for (const column of [...after.columns]) {
     if (!isRelation(column)) continue;
     const config = configOf(column);
@@ -174,9 +163,15 @@ export function syncRelationWrite(
     const target = targetOf(targetId);
     if (!target) continue; // 目标已删除：保留原值，界面显示为失效
     const reverse = target.columns.find(item => item.id === config.reverseColumnId);
-    const reverseId = isRelation(reverse) ? reverse.id : undefined;
+    const reverseId =
+      isRelation(reverse) &&
+      targetIdOf(reverse) === tableId &&
+      configOf(reverse).reverseColumnId === column.id
+        ? reverse.id
+        : undefined;
     if (config.reverseColumnId && !reverseId) setConfig(after, column.id, withoutReverse(config));
-    const existed = beforeColumns.has(column.id);
+    if (targetId === tableId) continue;
+    const existed = isRelation(beforeColumns.get(column.id));
     const valid = new Set(target.rows.map(item => item.id));
     for (let index = 0; index < after.rows.length; index++) {
       const row = after.rows[index];
@@ -186,13 +181,18 @@ export function syncRelationWrite(
       if ((stored !== undefined && stored !== null) || next.length)
         if (JSON.stringify(next) !== JSON.stringify(stored))
           after.rows[index] = { ...row, [column.id]: next };
-      if (!reverseId) continue;
-      const previous = existed ? idsOf(beforeRows.get(row.id)?.[column.id]) : [];
-      const added = next.filter(id => !previous.includes(id));
-      const removed = previous.filter(id => !next.includes(id));
-      const linked = linkCells(target.rows, reverseId, added, row.id, true);
-      const unlinked = linkCells(target.rows, reverseId, removed, row.id, false);
-      if ((linked || unlinked) && targetId !== tableId) dirty.add(targetId);
+    }
+    if (!reverseId || !reverse) continue;
+    const rows = applyRelationDelta(
+      existed ? (before?.rows ?? []) : [],
+      after.rows,
+      column,
+      reverse,
+      target.rows
+    );
+    if (rows !== target.rows) {
+      target.rows = rows;
+      dirty.add(targetId);
     }
   }
 
@@ -235,12 +235,12 @@ export function removeRowReferences(
     return changed;
   };
   strip(self);
-  // 列定义按紧凑 JSON 存储，先按目标 id 预筛再解析
+  // 用 JSON 字段预筛，不依赖导入数据的空白或数字序列化方式。
   const candidates = db
     .prepare(
-      "SELECT id FROM data_tables WHERE id != ? AND ref_count > 0 AND columns LIKE ? ESCAPE '\\'"
+      "SELECT DISTINCT t.id FROM data_tables t, json_each(t.columns) c WHERE t.id != ? AND t.ref_count > 0 AND json_extract(c.value, '$.type') = 'relation' AND json_extract(c.value, '$.config.targetTableId') = ?"
     )
-    .all(tableId, `%"targetTableId":${tableId}%`) as Array<{ id: number }>;
+    .all(tableId, tableId) as Array<{ id: number }>;
   for (const { id } of candidates) {
     const target = loadTarget(db, id);
     if (!target) continue;

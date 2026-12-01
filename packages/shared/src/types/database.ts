@@ -42,11 +42,13 @@ export interface DatabaseRowChanges {
   upsert: RowData[];
   remove: string[];
   inserted?: string[];
+  expected?: RowData[];
 }
 
 export interface DatabaseDataChange {
   rows: DatabaseRowChanges;
   columnsChanged?: boolean;
+  expectedColumns?: ColumnDef[];
 }
 
 // ============ View Types ============
@@ -251,7 +253,10 @@ export interface DatabaseHookResult {
   table: DataTable | null;
   views: DataTableView[];
   activeViewId: number | null;
-  onDataChange?: (data: DatabaseData, change?: DatabaseDataChange) => Promise<void> | void;
+  onDataChange?: (
+    data: DatabaseData,
+    change?: DatabaseDataChange
+  ) => Promise<DatabaseData | void> | DatabaseData | void;
   onViewConfigChange?: (config: TableViewConfig) => Promise<void> | void;
   onActiveViewIdChange?: (viewId: number | null) => Promise<void> | void;
   onCreateView?: (view: CreateDataTableView) => Promise<DataTableView | null>;

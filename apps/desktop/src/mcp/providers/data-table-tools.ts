@@ -2,7 +2,7 @@ import { listDatabaseItems } from "@/commands/database-item";
 import { getDataTableDetail } from "@/commands/data-table";
 import { getAllProjectItems } from "@/commands/project";
 import { bindDatabaseCommands } from "@/services/command-context";
-import { builtInFieldModels, tableToMarkdown, type AnyConfigFieldModel } from "@tau/database/model";
+import { builtInFieldModels, tableToMarkdown, tableRowTitles } from "@tau/database/model";
 import { desktopFieldModels } from "@/features/shared/database/desktopFieldModels";
 import type { DataTable, ProjectItem } from "@/types";
 import type { ToolParameterSchema } from "@/types";
@@ -51,9 +51,6 @@ async function resolveRelationCells(
 ): Promise<Pick<DataTable, "columns" | "rows">> {
   const relations = table.columns.filter(column => column.type === "relation");
   if (!relations.length) return table;
-  const models = new Map<string, AnyConfigFieldModel>(
-    dataFieldModels.map(model => [model.type, model])
-  );
   const targets = await loadTableSizes(
     scoped,
     [
@@ -65,14 +62,7 @@ async function resolveRelationCells(
   const titleMaps = new Map(
     relations.map(column => {
       const target = targets.get((column.config as { targetTableId?: number })?.targetTableId ?? 0);
-      const primary = target?.columns.find(item => item.isPrimary) ?? target?.columns[0];
-      const model = primary ? models.get(primary.type) : undefined;
-      const titles = new Map(
-        (target?.rows ?? []).map(row => [
-          row.id,
-          primary && model ? model.toText(row[primary.id], primary) : String(row.id),
-        ])
-      );
+      const titles = target ? tableRowTitles(target, dataFieldModels) : new Map<string, string>();
       return [column.id, target ? titles : null] as const;
     })
   );
@@ -244,7 +234,8 @@ export const dataTableToolsProvider: MCPProviderDefinition = {
         ]);
 
         const maxRows = clampMaxRows(args.maxRows);
-        const readable = await resolveRelationCells(scoped, table);
+        const columns = table.columns.filter(column => column.type !== "lookup");
+        const readable = await resolveRelationCells(scoped, { columns, rows: table.rows });
         const result = tableToMarkdown({
           columns: readable.columns,
           rows: readable.rows,
@@ -260,7 +251,7 @@ export const dataTableToolsProvider: MCPProviderDefinition = {
               tableId,
               title: titleOfTable(databaseItems, projectItems, tableId),
               view: view ? { id: view.id, name: view.name, type: view.type } : null,
-              columns: table.columns.map(column => ({ title: column.title, type: column.type })),
+              columns: columns.map(column => ({ title: column.title, type: column.type })),
               totalRows: result.totalRows,
               truncated: result.truncated,
               note: result.truncated

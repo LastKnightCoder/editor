@@ -33,6 +33,24 @@ export interface TableToMarkdownResult {
 const DEFAULT_MAX_ROWS = 100;
 const DEFAULT_MAX_CELL_LENGTH = 200;
 
+/** 关联的可读标题与普通单元格复用字段 model，公式主列先计算。 */
+export function tableRowTitles(
+  table: Pick<TableToMarkdownInput, "columns" | "rows">,
+  models: FieldModelRegistry
+): Map<string, string> {
+  const columns = table.columns ?? [];
+  const primary = columns.find(column => column.isPrimary) ?? columns[0];
+  const registry = toFieldModelMap(models);
+  const model = primary ? registry.get(primary.type) : undefined;
+  const derive = createRowDeriverFromContext(columns, modelFormulaContext(columns, registry));
+  return new Map(
+    (table.rows ?? []).map(source => {
+      const row = derive ? derive(source) : source;
+      return [row.id, primary && model ? model.toText(row[primary.id], primary) : row.id];
+    })
+  );
+}
+
 /** 按字段 model 建立公式求值上下文：valueType/toScalar 取自 model（输入为存储原值） */
 function modelFormulaContext(
   columns: readonly ColumnDef[],

@@ -23,13 +23,19 @@ interface PropertyRowProps {
   rowId: string;
   column: ColumnDef;
   value: CellValue;
+  storedValue?: CellValue;
   pluginManager: PluginManager;
   theme: "light" | "dark";
   readonly: boolean;
   columnOrder: string[];
   moveColumn: (columnId: string, targetId: string) => void;
   allowDelete: boolean;
-  onCommit: (rowId: string, columnId: string, value: CellValue) => void;
+  onCommit: (
+    rowId: string,
+    columnId: string,
+    value: CellValue,
+    expected?: CellValue
+  ) => boolean | void | Promise<boolean | void>;
   onEditColumn: (columnId: string) => void;
   onDeleteColumn: (column: ColumnDef) => void;
   onColumnChange: (column: ColumnDef) => void;
@@ -41,6 +47,7 @@ const PropertyRow = ({
   rowId,
   column,
   value,
+  storedValue = value,
   pluginManager,
   theme,
   readonly,
@@ -62,11 +69,14 @@ const PropertyRow = ({
   const Renderer = plugin?.Renderer;
   const isColumnReadonly = Boolean(readonly || column.readonly);
 
-  const commit = useMemoizedFn((next: CellValue) => onCommit(rowId, column.id, next));
+  const commit = useMemoizedFn((next: CellValue, expected: CellValue = storedValue) =>
+    onCommit(rowId, column.id, next, expected)
+  );
   const { isEditing, draftValue, startEditing, handleChange, finishEdit } = useCellEditor(
     value,
     commit,
-    column.validation
+    column.validation,
+    storedValue
   );
   const { error } = useValidation(draftValue, column.validation);
 
@@ -168,7 +178,7 @@ const PropertyRow = ({
           ref={gripRef}
           aria-hidden
           title={t("row.dragReorder")}
-          className="text-ink-3 absolute -left-5 top-[6px] grid h-[22px] w-[18px] cursor-grab place-items-center rounded-[5px] opacity-0 transition-opacity group-hover/prop:opacity-100"
+          className="text-ink-3 absolute top-[6px] -left-5 grid h-[22px] w-[18px] cursor-grab place-items-center rounded-[5px] opacity-0 transition-opacity group-hover/prop:opacity-100"
         >
           <GripVertical className="size-3.5" strokeWidth={1.75} />
         </span>

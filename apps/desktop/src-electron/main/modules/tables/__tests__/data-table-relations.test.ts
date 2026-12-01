@@ -7,6 +7,7 @@ vi.mock("../../video-note-index-queue");
 
 import DataTableTable from "../data-table";
 import { must } from "../../../test-support";
+import type { ApplyDataTableChanges } from "@/types";
 
 const TITLE = { id: "title", title: "名称", type: "text", isPrimary: true };
 
@@ -20,6 +21,24 @@ describe("数据表关联的写入维护", () => {
   afterEach(() => db.close());
 
   const read = (id: number) => must(DataTableTable.getById(db, id));
+  const apply = (input: ApplyDataTableChanges) => {
+    const table = read(input.id as number);
+    return DataTableTable.applyChanges(db, {
+      ...input,
+      ...(input.columns ? { expectedColumns: table.columns } : {}),
+      rows: {
+        ...input.rows,
+        expected:
+          input.rows.expected ??
+          input.rows.upsert.map(patch => {
+            const row = table.rows.find(item => item.id === patch.id);
+            return Object.fromEntries(
+              Object.keys(patch).map(key => [key, key === "id" ? patch.id : (row?.[key] ?? null)])
+            ) as typeof patch;
+          }),
+      },
+    });
+  };
   const cell = (id: number, rowId: string, columnId: string) =>
     read(id).rows.find(row => row.id === rowId)?.[columnId];
   const reverseOf = (id: number, columnId: string) =>
@@ -45,7 +64,7 @@ describe("数据表关联的写入维护", () => {
         { id: "b2", title: "三体" },
       ],
     });
-    DataTableTable.applyChanges(db, {
+    apply({
       id: books.id,
       columns: [
         TITLE,
@@ -77,7 +96,7 @@ describe("数据表关联的写入维护", () => {
 
   it("一边增删关联，另一边的反向列同步增删", () => {
     const { authors, books, reverse } = booksAndAuthors();
-    DataTableTable.applyChanges(db, {
+    apply({
       id: books,
       rows: {
         upsert: [
@@ -91,7 +110,7 @@ describe("数据表关联的写入维护", () => {
     expect(cell(authors, "a2", reverse)).toEqual(["b2"]);
 
     // 从反向那一侧移除，正向格子随之更新
-    DataTableTable.applyChanges(db, {
+    apply({
       id: authors,
       rows: { upsert: [{ id: "a1", [reverse]: ["b2"] }], remove: [] },
     });
@@ -108,26 +127,26 @@ describe("数据表关联的写入维护", () => {
       ],
       rows: [{ id: "n1", title: "随笔", who: ["a1", "a2"] }],
     });
-    DataTableTable.applyChanges(db, {
+    apply({
       id: books,
       rows: { upsert: [{ id: "b1", author: ["a1", "a2"] }], remove: [] },
     });
-    DataTableTable.applyChanges(db, { id: authors, rows: { upsert: [], remove: ["a1"] } });
+    apply({ id: authors, rows: { upsert: [], remove: ["a1"] } });
     expect(cell(books, "b1", "author")).toEqual(["a2"]);
     expect(cell(notes.id, "n1", "who")).toEqual(["a2"]);
 
     // 删除来源行时，对方反向列里的它也被清掉
-    DataTableTable.applyChanges(db, { id: books, rows: { upsert: [], remove: ["b1"] } });
+    apply({ id: books, rows: { upsert: [], remove: ["b1"] } });
     expect(cell(authors, "a2", reverse)).toEqual([]);
   });
 
   it("删除双向关联列后，对方反向列降为单向并保留已有数据", () => {
     const { authors, books, reverse } = booksAndAuthors();
-    DataTableTable.applyChanges(db, {
+    apply({
       id: books,
       rows: { upsert: [{ id: "b1", author: ["a1"] }], remove: [] },
     });
-    DataTableTable.applyChanges(db, {
+    apply({
       id: books,
       columns: [TITLE],
       rows: { upsert: [], remove: [] },
@@ -150,11 +169,11 @@ describe("数据表关联的写入维护", () => {
       ],
       rows: [{ id: "s1", title: "x" }],
     });
-    DataTableTable.applyChanges(db, {
+    apply({
       id: books,
       rows: { upsert: [{ id: "b1", author: ["missing", "a2"] }], remove: [] },
     });
-    DataTableTable.applyChanges(db, {
+    apply({
       id: single.id,
       rows: { upsert: [{ id: "s1", lead: ["a1", "a2"] }], remove: [] },
     });
@@ -170,7 +189,7 @@ describe("数据表关联的写入维护", () => {
         { id: "t2", title: "改稿" },
       ],
     });
-    DataTableTable.applyChanges(db, {
+    apply({
       id: tasks.id,
       columns: [
         TITLE,
@@ -184,10 +203,154 @@ describe("数据表关联的写入维护", () => {
       rows: { upsert: [], remove: [] },
     });
     const after = must(reverseOf(tasks.id, "before"));
-    DataTableTable.applyChanges(db, {
+    apply({
       id: tasks.id,
       rows: { upsert: [{ id: "t2", before: ["t1"] }], remove: [] },
     });
     expect(cell(tasks.id, "t1", after)).toEqual(["t2"]);
+  });
+
+  it("过期整表和关联格子保存均拒绝覆盖刚同步的关联", () => {
+    const { authors, books, reverse } = booksAndAuthors();
+    const stale = read(authors);
+    apply({ id: books, rows: { upsert: [{ id: "b1", author: ["a1"] }], remove: [] } });
+    expect(() =>
+      DataTableTable.update(db, {
+        ...stale,
+        expected: { columns: stale.columns, rows: stale.rows },
+      })
+    ).toThrow("DATA_TABLE_CONFLICT");
+    expect(() => DataTableTable.update(db, stale)).toThrow("DATA_TABLE_CONFLICT");
+    expect(() =>
+      DataTableTable.applyChanges(db, {
+        id: authors,
+        rows: {
+          upsert: [{ id: "a1", [reverse]: ["b2"] }],
+          expected: [{ id: "a1", [reverse]: null }],
+          remove: [],
+        },
+      })
+    ).toThrow("DATA_TABLE_CONFLICT");
+    expect(cell(books, "b1", "author")).toEqual(["a1"]);
+    expect(cell(authors, "a1", reverse)).toEqual(["b1"]);
+  });
+
+  it("从反向端突破单行限制时整笔回滚", () => {
+    const { authors, books, reverse } = booksAndAuthors();
+    const columns = read(books).columns.map(column =>
+      column.id === "author"
+        ? { ...column, config: { ...(column.config as object), limit: "one" } }
+        : column
+    );
+    apply({ id: books, columns, rows: { upsert: [{ id: "b1", author: ["a1"] }], remove: [] } });
+    expect(() =>
+      apply({ id: authors, rows: { upsert: [{ id: "a2", [reverse]: ["b1"] }], remove: [] } })
+    ).toThrow("RELATION_LIMIT");
+    expect(cell(books, "b1", "author")).toEqual(["a1"]);
+    expect(cell(authors, "a2", reverse)).toBeUndefined();
+  });
+
+  it.each(["delete", "type"])("撤销关联列的 %s 后恢复反向端编辑", action => {
+    const { authors, books, reverse } = booksAndAuthors();
+    apply({ id: books, rows: { upsert: [{ id: "b1", author: ["a1"] }], remove: [] } });
+    const original = read(books);
+    apply({
+      id: books,
+      columns:
+        action === "delete"
+          ? [TITLE]
+          : original.columns.map(c =>
+              c.id === "author" ? { ...c, type: "text", config: undefined } : c
+            ),
+      rows: { upsert: [], remove: [] },
+    });
+    apply({
+      id: books,
+      columns: original.columns,
+      rows: { upsert: [{ id: "b1", author: ["a1"] }], remove: [] },
+    });
+    apply({ id: authors, rows: { upsert: [{ id: "a1", [reverse]: [] }], remove: [] } });
+    expect(cell(books, "b1", "author")).toEqual([]);
+  });
+
+  it("新建自关联列的同一次提交填值，两端同步且删除不被遍历重新加入", () => {
+    const table = DataTableTable.create(db, {
+      columns: [TITLE],
+      rows: [{ id: "t1" }, { id: "t2" }, { id: "t3" }],
+    });
+    apply({
+      id: table.id,
+      columns: [
+        TITLE,
+        {
+          id: "rel",
+          title: "前置",
+          type: "relation",
+          config: { targetTableId: table.id, reverseTitle: "后续" },
+        },
+      ],
+      rows: {
+        upsert: [
+          { id: "t2", rel: ["t1"] },
+          { id: "t3", rel: ["t1", "t2"] },
+        ],
+        remove: [],
+      },
+    });
+    const reverse = must(reverseOf(table.id, "rel"));
+    expect(cell(table.id, "t1", reverse)).toEqual(["t2", "t3"]);
+    apply({
+      id: table.id,
+      rows: {
+        upsert: [
+          { id: "t2", rel: [] },
+          { id: "t3", rel: ["t2"] },
+        ],
+        remove: [],
+      },
+    });
+    expect(cell(table.id, "t1", reverse)).toEqual([]);
+    expect(cell(table.id, "t2", reverse)).toEqual(["t3"]);
+  });
+
+  it("普通列改为双向关联时建立反向列并同步同次提交的值", () => {
+    const target = DataTableTable.create(db, { columns: [TITLE], rows: [{ id: "a" }] });
+    const table = DataTableTable.create(db, {
+      columns: [TITLE, { id: "rel", title: "备注", type: "text" }],
+      rows: [{ id: "b" }],
+    });
+    apply({
+      id: table.id,
+      columns: [
+        TITLE,
+        {
+          id: "rel",
+          title: "关联",
+          type: "relation",
+          config: { targetTableId: target.id, reverseTitle: "反向" },
+        },
+      ],
+      rows: { upsert: [{ id: "b", rel: ["a"] }], remove: [] },
+    });
+    expect(cell(target.id, "a", must(reverseOf(table.id, "rel")))).toEqual(["b"]);
+  });
+
+  it("删行清理不依赖列 JSON 的空白，也不会把相同前缀的目标编号当成同一表", () => {
+    const { authors, books } = booksAndAuthors();
+    const unrelated = DataTableTable.create(db, {
+      columns: [
+        TITLE,
+        { id: "ref", title: "Ref", type: "relation", config: { targetTableId: authors * 10 } },
+      ],
+      rows: [{ id: "n", ref: ["a1"] }],
+    });
+    apply({ id: books, rows: { upsert: [{ id: "b1", author: ["a1"] }], remove: [] } });
+    db.prepare("UPDATE data_tables SET columns=? WHERE id=?").run(
+      JSON.stringify(read(books).columns, null, 2),
+      books
+    );
+    apply({ id: authors, rows: { upsert: [], remove: ["a1"] } });
+    expect(cell(books, "b1", "author")).toEqual([]);
+    expect(cell(unrelated.id, "n", "ref")).toEqual(["a1"]);
   });
 });

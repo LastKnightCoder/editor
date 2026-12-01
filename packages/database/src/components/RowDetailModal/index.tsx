@@ -31,6 +31,7 @@ import ColumnEditModal from "../../views/TableView/components/ColumnEditModal";
 import { useDatabaseStore } from "../../hooks";
 import PropertyRow from "./PropertyRow";
 import { getRowDeriver } from "../../core/formula";
+import { deriveRelatedRows } from "../../core/relations";
 import { useDatabaseI18n } from "../../i18n";
 import RowCover from "./RowCover";
 import { DatabaseWriteContext } from "../../DatabaseWriteContext";
@@ -122,6 +123,8 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
     const projectedRow = useDatabaseStore(state =>
       state.projection.rows.find(item => item.id === currentId)
     );
+    const related = useDatabaseStore(state => state.related);
+    const allRows = useDatabaseStore(state => state.rows);
 
     const [retainedRow, setRetainedRow] = useState(storedRow);
     if (storedRow && retainedRow !== storedRow) setRetainedRow(storedRow);
@@ -129,12 +132,16 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
       storedRow ?? (retainRowDetail && retainedRow?.id === currentId ? retainedRow : undefined);
 
     // 公式、引用与关联标题只在派生行里；宿主正文仍拿存储行，避免派生值被当作补丁写回。
-    // 投影里有这一行时用投影（含引用列），离开结果的行退回只派生公式
+    // 筛选之外打开的行也使用同一条关联与公式派生管线。
     const displayRow = useMemo(() => {
       if (!row) return undefined;
       if (projectedRow && projectedRow.id === row.id) return projectedRow;
-      return getRowDeriver(columns, pluginManager)?.(row) ?? row;
-    }, [row, projectedRow, columns, pluginManager]);
+      const rows = allRows.some(item => item.id === row.id) ? allRows : [...allRows, row];
+      const derived =
+        deriveRelatedRows(rows, columns, related, pluginManager).find(item => item.id === row.id) ??
+        row;
+      return getRowDeriver(columns, pluginManager)?.(derived) ?? derived;
+    }, [row, projectedRow, columns, pluginManager, allRows, related]);
 
     const orderedColumns = useMemo(
       () => orderVisibleColumns(columns, columnOrder),
@@ -187,7 +194,7 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
       setSaveFailed(failed);
     });
 
-    const flushDescription = async () => {
+    const flushDescription = useMemoizedFn(async () => {
       try {
         await bodyRef.current?.flush();
         return true;
@@ -197,7 +204,15 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
         toast.error(saveFailedRef.current ? t("row.saveLocked") : t("row.saveFailed"));
         return false;
       }
-    };
+    });
+    const requestedRow = useRef(rowId);
+    useEffect(() => {
+      if (requestedRow.current === rowId) return;
+      requestedRow.current = rowId;
+      void flushDescription().then(saved => {
+        if (saved && requestedRow.current === rowId) setCurrentId(rowId);
+      });
+    }, [rowId, flushDescription]);
 
     const handleClose = useMemoizedFn(async () => {
       if (!(await flushDescription())) return false;
@@ -404,178 +419,182 @@ const RowDetailModal: React.FC<RowDetailModalProps> = memo(
     return (
       <RowDetailCloseContext.Provider value={handleClose}>
         <RelationStackContext.Provider value={relationStack}>
-        <Dialog
-          open
-          onOpenChange={open => !open && void handleClose()}
-          title={title || t("row.detailTitle")}
-          width={fieldsOnly ? 640 : 1120}
-          height={fieldsOnly ? undefined : 880}
-          onKeyDown={handleKeyDown}
-          className="overflow-hidden"
-          header={
-            <RowDetailHeader
-              viewName={activeView?.name}
-              viewType={activeView?.type}
-              title={title}
-              index={index}
-              total={rowIds.length}
-              lead={
-                rowDetail?.hostLead && !fieldsOnly ? (
-                  <div ref={setLeadSlot} className="flex min-w-0 flex-1 items-center" />
-                ) : undefined
-              }
-              away={index < 0 && retainRowDetail}
-              lockedReason={lockedReason}
-              onPrev={prev ? () => void goTo(prev) : undefined}
-              onNext={next ? () => void goTo(next) : undefined}
-              onDeleteRow={onDeleteRow && !readonly ? () => onDeleteRow(row.id) : undefined}
-              onClose={() => void handleClose()}
-            />
-          }
-        >
-          <div className="@container/row-detail flex min-h-0 flex-1 flex-col">
-            <div
-              ref={setBodyEl}
-              className={cn(
-                FADE_SCROLL_CLASS,
-                "flex min-h-0 flex-1 flex-col pb-16 pl-8 pr-[26px]",
-                fieldsOnly
-                  ? "pb-8"
-                  : "@min-[960px]/row-detail:grid @min-[960px]/row-detail:grid-cols-[minmax(0,1fr)_320px] @min-[960px]/row-detail:grid-rows-[minmax(0,1fr)] @min-[960px]/row-detail:overflow-hidden @min-[960px]/row-detail:border-r-0 @min-[960px]/row-detail:p-0"
-              )}
-            >
+          <Dialog
+            open
+            onOpenChange={open => !open && void handleClose()}
+            title={title || t("row.detailTitle")}
+            width={fieldsOnly ? 640 : 1120}
+            height={fieldsOnly ? undefined : 880}
+            onKeyDown={handleKeyDown}
+            className="overflow-hidden"
+            header={
+              <RowDetailHeader
+                viewName={activeView?.name}
+                viewType={activeView?.type}
+                title={title}
+                index={index}
+                total={rowIds.length}
+                lead={
+                  rowDetail?.hostLead && !fieldsOnly ? (
+                    <div ref={setLeadSlot} className="flex min-w-0 flex-1 items-center" />
+                  ) : undefined
+                }
+                away={index < 0 && retainRowDetail}
+                lockedReason={lockedReason}
+                onPrev={prev ? () => void goTo(prev) : undefined}
+                onNext={next ? () => void goTo(next) : undefined}
+                onDeleteRow={onDeleteRow && !readonly ? () => onDeleteRow(row.id) : undefined}
+                onClose={() => void handleClose()}
+              />
+            }
+          >
+            <div className="@container/row-detail flex min-h-0 flex-1 flex-col">
               <div
-                ref={setMainEl}
+                ref={setBodyEl}
                 className={cn(
                   FADE_SCROLL_CLASS,
-                  "contents",
-                  !fieldsOnly &&
-                    "@min-[960px]/row-detail:block @min-[960px]/row-detail:pb-[72px] @min-[960px]/row-detail:pl-[60px] @min-[960px]/row-detail:pr-[46px] @min-[960px]/row-detail:pt-2.5"
+                  "flex min-h-0 flex-1 flex-col pb-16 pl-8 pr-[26px]",
+                  fieldsOnly
+                    ? "pb-8"
+                    : "@min-[960px]/row-detail:grid @min-[960px]/row-detail:grid-cols-[minmax(0,1fr)_320px] @min-[960px]/row-detail:grid-rows-[minmax(0,1fr)] @min-[960px]/row-detail:overflow-hidden @min-[960px]/row-detail:border-r-0 @min-[960px]/row-detail:p-0"
                 )}
               >
-                {primaryColumn && (
-                  <div className="order-1 mt-2 mb-5 @min-[960px]/row-detail:order-none">
-                    {primaryColumn.type === "text" ? (
-                      <TitleField
+                <div
+                  ref={setMainEl}
+                  className={cn(
+                    FADE_SCROLL_CLASS,
+                    "contents",
+                    !fieldsOnly &&
+                      "@min-[960px]/row-detail:block @min-[960px]/row-detail:pb-[72px] @min-[960px]/row-detail:pl-[60px] @min-[960px]/row-detail:pr-[46px] @min-[960px]/row-detail:pt-2.5"
+                  )}
+                >
+                  {primaryColumn && (
+                    <div className="order-1 mt-2 mb-5 @min-[960px]/row-detail:order-none">
+                      {primaryColumn.type === "text" ? (
+                        <TitleField
+                          key={row.id}
+                          rowId={row.id}
+                          value={title}
+                          placeholder={t("row.titlePlaceholder", { column: primaryColumn.title })}
+                          readonly={readonly || Boolean(primaryColumn.readonly)}
+                          onCommit={(targetRowId, value) =>
+                            commitCell(targetRowId, primaryColumn.id, value)
+                          }
+                        />
+                      ) : (
+                        <PropertyRow
+                          key={`${row.id}:${primaryColumn.id}`}
+                          rowId={row.id}
+                          column={primaryColumn}
+                          value={displayRow?.[primaryColumn.id]}
+                          pluginManager={pluginManager}
+                          theme={theme}
+                          readonly={readonly}
+                          columnOrder={columnOrder}
+                          moveColumn={moveColumn}
+                          allowDelete={false}
+                          onCommit={commitCell}
+                          onEditColumn={setEditingColumnId}
+                          onDeleteColumn={handleDeleteColumn}
+                          onColumnChange={handleColumnConfigChange}
+                        />
+                      )}
+                    </div>
+                  )}
+                  {compact && (
+                    <PropertySummary
+                      items={summary}
+                      total={propertyColumns.length}
+                      open={summaryOpen}
+                      onToggle={() => setSummaryOpen(value => !value)}
+                    >
+                      {propertyList}
+                    </PropertySummary>
+                  )}
+                  {RowDetailBody && !fieldsOnly && (
+                    <div className="order-3 mt-7 max-w-[700px] @min-[960px]/row-detail:order-none @min-[960px]/row-detail:mt-0">
+                      <RowDetailBody
                         key={row.id}
-                        rowId={row.id}
-                        value={title}
-                        placeholder={t("row.titlePlaceholder", { column: primaryColumn.title })}
-                        readonly={readonly || Boolean(primaryColumn.readonly)}
-                        onCommit={(targetRowId, value) =>
-                          commitCell(targetRowId, primaryColumn.id, value)
-                        }
-                      />
-                    ) : (
-                      <PropertyRow
-                        key={`${row.id}:${primaryColumn.id}`}
-                        rowId={row.id}
-                        column={primaryColumn}
-                        value={displayRow?.[primaryColumn.id]}
-                        pluginManager={pluginManager}
-                        theme={theme}
+                        ref={bodyRef}
+                        row={row}
                         readonly={readonly}
-                        columnOrder={columnOrder}
-                        moveColumn={moveColumn}
-                        allowDelete={false}
-                        onCommit={commitCell}
-                        onEditColumn={setEditingColumnId}
-                        onDeleteColumn={handleDeleteColumn}
-                        onColumnChange={handleColumnConfigChange}
+                        leadSlot={leadSlot}
+                        onSaveFailureChange={reportSaveFailure}
+                        isRowPresent={() => store.getState().rows.some(item => item.id === row.id)}
+                        onRowChange={patch => {
+                          if (!store.getState().rows.some(item => item.id === row.id)) return false;
+                          if (commitRowPatch) return commitRowPatch(row.id, patch);
+                          for (const [field, value] of Object.entries(patch)) {
+                            if (field !== "id") commitCell(row.id, field, value);
+                          }
+                        }}
                       />
-                    )}
-                  </div>
-                )}
-                {compact && (
-                  <PropertySummary
-                    items={summary}
-                    total={propertyColumns.length}
-                    open={summaryOpen}
-                    onToggle={() => setSummaryOpen(value => !value)}
-                  >
-                    {propertyList}
-                  </PropertySummary>
-                )}
-                {RowDetailBody && !fieldsOnly && (
-                  <div className="order-3 mt-7 max-w-[700px] @min-[960px]/row-detail:order-none @min-[960px]/row-detail:mt-0">
-                    <RowDetailBody
-                      key={row.id}
-                      ref={bodyRef}
-                      row={row}
-                      readonly={readonly}
-                      leadSlot={leadSlot}
-                      onSaveFailureChange={reportSaveFailure}
-                      isRowPresent={() => store.getState().rows.some(item => item.id === row.id)}
-                      onRowChange={patch => {
-                        if (!store.getState().rows.some(item => item.id === row.id)) return false;
-                        if (commitRowPatch) return commitRowPatch(row.id, patch);
-                        for (const [field, value] of Object.entries(patch)) {
-                          if (field !== "id") commitCell(row.id, field, value);
-                        }
-                      }}
+                    </div>
+                  )}
+                </div>
+
+                <aside
+                  ref={setRailEl}
+                  className={cn(
+                    FADE_SCROLL_CLASS,
+                    "order-2",
+                    compact && "hidden @min-[960px]/row-detail:block",
+                    fieldsOnly && "mt-1",
+                    "@min-[960px]/row-detail:order-none @min-[960px]/row-detail:pb-10 @min-[960px]/row-detail:pl-[26px] @min-[960px]/row-detail:pr-4 @min-[960px]/row-detail:pt-1.5"
+                  )}
+                >
+                  {cover.length > 0 && (
+                    <RowCover
+                      rowId={row.id}
+                      image={cover[0]}
+                      onPreview={() => setPreviewIndex(0)}
                     />
-                  </div>
-                )}
+                  )}
+                  {readonly && !fieldsOnly && (
+                    <div className="text-ink-3 text-tau-micro mb-1.5 flex h-7 items-center gap-1.5 px-2">
+                      <Lock className="size-3" strokeWidth={2} />
+                      {t("row.readonlyProperties")}
+                    </div>
+                  )}
+                  {propertyList}
+                </aside>
               </div>
-
-              <aside
-                ref={setRailEl}
-                className={cn(
-                  FADE_SCROLL_CLASS,
-                  "order-2",
-                  compact && "hidden @min-[960px]/row-detail:block",
-                  fieldsOnly && "mt-1",
-                  "@min-[960px]/row-detail:order-none @min-[960px]/row-detail:pb-10 @min-[960px]/row-detail:pl-[26px] @min-[960px]/row-detail:pr-4 @min-[960px]/row-detail:pt-1.5"
-                )}
-              >
-                {cover.length > 0 && (
-                  <RowCover rowId={row.id} image={cover[0]} onPreview={() => setPreviewIndex(0)} />
-                )}
-                {readonly && !fieldsOnly && (
-                  <div className="text-ink-3 text-tau-micro mb-1.5 flex h-7 items-center gap-1.5 px-2">
-                    <Lock className="size-3" strokeWidth={2} />
-                    {t("row.readonlyProperties")}
-                  </div>
-                )}
-                {propertyList}
-              </aside>
             </div>
-          </div>
 
-          <ImagePreview
-            images={cover.map(image => ({ src: image.url, alt: image.alt }))}
-            index={previewIndex ?? 0}
-            onIndexChange={setPreviewIndex}
-            open={previewIndex !== null}
-            onOpenChange={open => !open && setPreviewIndex(null)}
-            ImageComponent={Image}
-          />
-          {editingColumnData && (
-            <ColumnEditModal
-              open
-              column={editingColumnData}
-              onCancel={() => setEditingColumnId(null)}
-              onSave={handleSaveColumnConfig}
-              theme={theme}
-              pluginManager={pluginManager}
+            <ImagePreview
+              images={cover.map(image => ({ src: image.url, alt: image.alt }))}
+              index={previewIndex ?? 0}
+              onIndexChange={setPreviewIndex}
+              open={previewIndex !== null}
+              onOpenChange={open => !open && setPreviewIndex(null)}
+              ImageComponent={Image}
             />
-          )}
-          <ConfirmDialog
-            open={confirmDeleteColumn !== null}
-            onOpenChange={open => {
-              if (!open) setConfirmDeleteColumn(null);
-            }}
-            title={t("row.deletePropertyTitle")}
-            context={confirmDeleteColumn?.title}
-            impact={t("row.deletePropertyImpact")}
-            danger
-            confirmText={t("common.delete")}
-            onConfirm={() => {
-              const column = confirmDeleteColumn;
-              if (column) deleteColumn(column.id);
-            }}
-          />
-        </Dialog>
+            {editingColumnData && (
+              <ColumnEditModal
+                open
+                column={editingColumnData}
+                onCancel={() => setEditingColumnId(null)}
+                onSave={handleSaveColumnConfig}
+                theme={theme}
+                pluginManager={pluginManager}
+              />
+            )}
+            <ConfirmDialog
+              open={confirmDeleteColumn !== null}
+              onOpenChange={open => {
+                if (!open) setConfirmDeleteColumn(null);
+              }}
+              title={t("row.deletePropertyTitle")}
+              context={confirmDeleteColumn?.title}
+              impact={t("row.deletePropertyImpact")}
+              danger
+              confirmText={t("common.delete")}
+              onConfirm={() => {
+                const column = confirmDeleteColumn;
+                if (column) deleteColumn(column.id);
+              }}
+            />
+          </Dialog>
         </RelationStackContext.Provider>
       </RowDetailCloseContext.Provider>
     );

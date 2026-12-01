@@ -18,6 +18,8 @@ import PluginManager from "./PluginManager";
 import { emptyQuery, projectDatabase, type DatabaseProjection } from "./core/projection";
 import { emptyRelated, isDerivedFieldType, type RelatedTables } from "./core/relations";
 import { applyRowChanges, diffRows } from "./core/changes";
+import { reconcileDataset } from "./core/reconcile";
+import { syncSelfRelationRows } from "./core/relation-write";
 import { cloneViewOptions, setViewOptions } from "./core/viewOptions";
 import { ViewRegistry } from "./views/ViewRegistry";
 
@@ -177,6 +179,7 @@ export const createDatabaseStore = (
   };
 
   let confirmedRows = initialRows;
+  let confirmedColumns = initialColumns;
   // 基线快照保证第一次数据修改即可撤销
   const baselineSnapshot = createSnapshot({
     columns: initialColumns,
@@ -186,10 +189,21 @@ export const createDatabaseStore = (
   return create<TableState>((setState, get) => {
     const commit = (
       update: Parameters<typeof setState>[0],
-      source: DatabaseChange["source"] = "user"
+      source: DatabaseChange["source"] = "user",
+      preserveHistory = false
     ) => {
       const before = get();
-      const patch = typeof update === "function" ? update(before) : update;
+      let patch = typeof update === "function" ? update(before) : update;
+      if (source === "user" && (patch.rows || patch.columns))
+        patch = {
+          ...patch,
+          rows: syncSelfRelationRows(
+            before.rows,
+            patch.rows ?? before.rows,
+            patch.columns ?? before.columns,
+            before.related.selfId
+          ),
+        };
       const next = { ...before, ...patch };
       const dataChanged = next.rows !== before.rows || next.columns !== before.columns;
       const viewChanged = next.viewConfig !== before.viewConfig;
@@ -225,7 +239,7 @@ export const createDatabaseStore = (
           : null;
       // 外部数据变更以新数据重建撤销基线，撤销不回滚外部更新
       const externalReset =
-        dataChanged && source === "external"
+        dataChanged && source === "external" && !preserveHistory
           ? { history: [createSnapshot(next)], historyIndex: 0 }
           : undefined;
       setState({
@@ -242,6 +256,7 @@ export const createDatabaseStore = (
                 dataChanged,
                 viewChanged,
                 columnsChanged: next.columns !== before.columns,
+                ...(next.columns !== before.columns ? { expectedColumns: before.columns } : {}),
                 rows: diffRows(before.rows, next.rows),
               }
             : before.lastChange,
@@ -318,6 +333,7 @@ export const createDatabaseStore = (
       dispatch: (command, source = "user") => {
         if (command.type === "dataset.receive") {
           confirmedRows = command.rows;
+          confirmedColumns = command.columns;
           commit(
             state => ({
               columns: command.columns,
@@ -331,6 +347,40 @@ export const createDatabaseStore = (
             }),
             "external"
           );
+          return;
+        }
+        if (command.type === "dataset.reconcile") {
+          const state = get();
+          const incoming = { columns: command.columns, rows: command.rows };
+          const base = command.submitted ?? { columns: confirmedColumns, rows: confirmedRows };
+          const next = reconcileDataset(base, state, incoming);
+          confirmedColumns = command.columns;
+          confirmedRows = command.rows;
+          const history = command.submitted
+            ? state.history.map(snapshot => ({
+                ...snapshot,
+                ...reconcileDataset(base, snapshot, incoming),
+              }))
+            : state.history;
+          if (
+            next.columns !== state.columns ||
+            next.rows !== state.rows ||
+            history !== state.history
+          )
+            commit(
+              {
+                ...next,
+                history,
+                columnWidths: Object.fromEntries(
+                  next.columns.map(column => [
+                    column.id,
+                    state.columnWidths[column.id] ?? column.width ?? 200,
+                  ])
+                ),
+              },
+              "external",
+              Boolean(command.submitted)
+            );
           return;
         }
         if (command.type === "view.receive") {

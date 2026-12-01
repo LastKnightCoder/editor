@@ -445,5 +445,14 @@
   "relation.openInTable": "在{{table}}中開啟",
   "relation.frameGone": "這一列已經不在了",
   "relation.banner": "「{{column}}」關聯的資料庫已刪除，這一欄只能查看。",
-  "relation.deleteColumn": "刪除此欄"
+  "relation.deleteColumn": "刪除此欄",
+  "relation.issue.target-missing": "關聯的資料庫已刪除",
+  "relation.issue.relation-missing": "關聯欄已不存在",
+  "relation.issue.field-missing": "引用的欄位已不存在",
+  "relation.issue.lookup-target": "不能引用另一個引用欄",
+  "relation.issue.cycle": "關聯、引用與公式之間存在循環依賴",
+  "relation.issue.not-numeric": "引用的欄位不是數字，不能使用此彙總方式",
+  "relation.issue.dependency": "引用的欄位暫時無法計算",
+  "relation.saveConflict": "此欄位已被其他操作修改，草稿已保留，請核對後重試",
+  "relation.saveFailed": "儲存失敗，草稿已保留，請重試"
 }

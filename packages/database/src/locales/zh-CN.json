@@ -445,5 +445,14 @@
   "relation.openInTable": "在{{table}}中打开",
   "relation.frameGone": "这一行已经不在了",
   "relation.banner": "「{{column}}」关联的数据库已删除，这一列只能查看。",
-  "relation.deleteColumn": "删除此列"
+  "relation.deleteColumn": "删除此列",
+  "relation.issue.target-missing": "关联的数据库已删除",
+  "relation.issue.relation-missing": "关联列已不存在",
+  "relation.issue.field-missing": "引用的字段已不存在",
+  "relation.issue.lookup-target": "不能引用另一个引用列",
+  "relation.issue.cycle": "关联、引用与公式之间存在循环依赖",
+  "relation.issue.not-numeric": "引用的字段不是数字，不能使用此汇总方式",
+  "relation.issue.dependency": "引用的字段暂时无法计算",
+  "relation.saveConflict": "该字段已被其他操作修改，草稿已保留，请核对后重试",
+  "relation.saveFailed": "保存失败，草稿已保留，请重试"
 }

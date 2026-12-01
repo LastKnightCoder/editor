@@ -1,6 +1,6 @@
 import { useContext, type ReactNode } from "react";
 import { ArrowUpRight, ChevronLeft, X } from "lucide-react";
-import { IconButton, Tooltip } from "@tau/ui";
+import { IconButton, Tooltip, toast } from "@tau/ui";
 import type { CellValue, ColumnDef, RowData } from "../../types";
 import type PluginManager from "../../PluginManager";
 import { LOOKUP_TYPE, primaryColumnOf } from "../../core/relations";
@@ -60,14 +60,25 @@ export function useRelatedRowFrame({
   const primary = primaryColumnOf(columns);
   const title = row && primary ? pluginManager.getCellText(row[primary.id], primary) : "";
   const writable = !readonly && (isSelf || Boolean(host?.patchRow));
-  const commit = (rowId: string, columnId: string, value: CellValue) => {
+  const commit = async (rowId: string, columnId: string, value: CellValue, expected: CellValue) => {
     if (isSelf) return commitSelf(rowId, columnId, value);
     const column = columns.find(item => item.id === columnId);
     if (!column || !row) return;
     const next = pluginManager.transformBeforeSave(column.type, value, column.config);
-    void host
-      ?.patchRow?.(frame.targetId, rowId, { [columnId]: next }, { [columnId]: row[columnId] ?? null })
-      .catch(error => console.error("保存关联行属性失败:", error));
+    try {
+      const applied = await host?.patchRow?.(
+        frame.targetId,
+        rowId,
+        { [columnId]: next },
+        { [columnId]: expected ?? null }
+      );
+      if (!applied) toast.error(t("relation.saveConflict"));
+      return Boolean(applied);
+    } catch (error) {
+      console.error("保存关联行属性失败:", error);
+      toast.error(t("relation.saveFailed"));
+      return false;
+    }
   };
 
   const header = (
@@ -111,7 +122,7 @@ export function useRelatedRowFrame({
           .filter(column => column !== primary && !column.hidden && column.type !== LOOKUP_TYPE)
           .map(column => (
             <FrameProperty
-              key={`${row.id}:${column.id}`}
+              key={`${frame.targetId}:${row.id}:${column.id}`}
               row={row}
               column={column}
               pluginManager={pluginManager}
@@ -143,13 +154,19 @@ function FrameProperty({
   pluginManager: PluginManager;
   theme: "light" | "dark";
   readonly: boolean;
-  onCommit(rowId: string, columnId: string, value: CellValue): void;
+  onCommit(
+    rowId: string,
+    columnId: string,
+    value: CellValue,
+    expected: CellValue
+  ): Promise<boolean | void>;
 }) {
   return (
     <PropertyRow
       rowId={row.id}
       column={column}
       value={pluginManager.transformAfterLoad(column.type, row[column.id], column.config)}
+      storedValue={row[column.id] ?? null}
       pluginManager={pluginManager}
       theme={theme}
       readonly={readonly}

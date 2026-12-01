@@ -12,6 +12,8 @@ import {
   type QueryValue,
 } from "@tau/shared/query-database";
 import type { ColumnDef } from "@tau/shared/database-types";
+import { isDerivedFieldType, tableRowTitles } from "@tau/database/model";
+import { dataFieldModels } from "./field-models";
 import PluginDataTable from "./plugin-data";
 import PluginReadonlyTable from "./plugin-data-readonly";
 import type { PluginDataEntity, PluginReadonlyEntity } from "@/types/plugin-data";
@@ -247,7 +249,9 @@ export default class DataTableQueryTable {
         .prepare("SELECT columns,rows,create_time FROM data_tables WHERE id=? AND ref_count>0")
         .get(tableId) as { columns: string; rows: string; create_time: number } | undefined;
       if (!record) throw new Error("数据库不存在");
-      const columns = JSON.parse(record.columns) as ColumnDef[];
+      const columns = (JSON.parse(record.columns) as ColumnDef[]).filter(
+        column => !isDerivedFieldType(column.type)
+      );
       const rows = JSON.parse(record.rows) as QueryRecord[];
       const offset = request.cursor ? numeric(request.cursor, "游标") : 0;
       const typeMap: Record<string, QueryColumnType> = {
@@ -268,12 +272,9 @@ export default class DataTableQueryTable {
           .prepare("SELECT columns,rows FROM data_tables WHERE id=? AND ref_count>0")
           .get(targetId) as { columns: string; rows: string } | undefined;
         const targetColumns = JSON.parse(target?.columns || "[]") as ColumnDef[];
-        const primary = targetColumns.find(column => column.isPrimary) ?? targetColumns[0];
-        const titles = new Map(
-          (JSON.parse(target?.rows || "[]") as QueryRecord[]).map(row => {
-            const value = primary ? row[primary.id] : null;
-            return [String(row.id), typeof value === "string" ? value : ""] as const;
-          })
+        const titles = tableRowTitles(
+          { columns: targetColumns, rows: JSON.parse(target?.rows || "[]") },
+          dataFieldModels
         );
         titleCache.set(targetId, titles);
         return titles;

@@ -11,6 +11,7 @@ import {
 } from "../../core/relations";
 import { useDatabaseStore } from "../../hooks";
 import { useRelationContext } from "../../RelationHostContext";
+import { useDatabaseI18n } from "../../i18n";
 import { useRelationTarget } from "../RelationPlugin/useRelationTarget";
 
 const noop = () => {};
@@ -47,11 +48,17 @@ export function formatLookupNumber(
 
 const Renderer: React.FC<{ value: CellValue; column: ColumnDef; theme: "light" | "dark" }> = memo(
   ({ value, column, theme }) => {
+    const { t } = useDatabaseI18n();
     const { pluginManager } = useRelationContext();
     const target = useLookupTarget(lookupConfigOf(column), column);
     if (!isLookupCell(value) || value.error)
       return (
-        <div className="h-full w-full" title={isLookupCell(value) ? value.error : undefined} />
+        <div
+          className="h-full w-full"
+          title={
+            isLookupCell(value) && value.error ? t(`relation.issue.${value.error}`) : undefined
+          }
+        />
       );
     if (lookupValueType(column) === "number") {
       const formatTarget = target ? pluginManager.getPlugin(target.type)?.formatScalar : undefined;

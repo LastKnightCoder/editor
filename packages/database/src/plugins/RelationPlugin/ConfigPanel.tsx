@@ -27,7 +27,7 @@ const RelationConfigPanel: React.FC<FieldConfigPanelProps<RelationColumnConfig>>
   const selfId = useDatabaseStore(state => state.related.selfId);
   const [targets, setTargets] = useState<RelationTarget[] | null>(null);
   const draft: Draft = config ?? {};
-  const creating = !column;
+  const creating = column?.type !== "relation";
   const limit = draft.limit ?? "many";
   const twoWay = creating ? draft.reverseTitle !== undefined : Boolean(draft.reverseColumnId);
 
@@ -165,7 +165,7 @@ export function validateRelationConfig(
   if (!config || typeof config.targetTableId !== "number")
     return { ok: false, message: t("relation.config.targetRequired") };
   const reverseTitle = config.reverseTitle?.trim();
-  if (!ctx.column && config.reverseTitle !== undefined && !reverseTitle)
+  if (ctx.column?.type !== "relation" && config.reverseTitle !== undefined && !reverseTitle)
     return { ok: false, message: t("relation.config.reverseTitleRequired") };
   return {
     ok: true,

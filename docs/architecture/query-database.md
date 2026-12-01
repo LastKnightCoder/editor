@@ -8,7 +8,7 @@
 
 桌面适配在 `features/shared/query-database/`：`read.ts` 固定资料库与连接代次，普通内容复用主进程插件业务只读投影，待办和日程复用 task-assistant 的查询语义。日记和普通数据库由 `tables/data-table-query.ts` 投影。正文通过明确的 contentId 与创建时间读取，不通过任意 SQL 或文件路径访问。
 
-数据目录包含 cards、articles、projects、documents、todos、calendar、diary、tables、whiteboards、notebooks、materials、chats、contents。Notebook、材料、对话的开放范围沿用当前只读协议，对话不含消息正文。普通数据库通过 tableId 读取，关联列投影为目标行标题组成的多选值，查询数据库之间不互相读取。
+数据目录包含 cards、articles、projects、documents、todos、calendar、diary、tables、whiteboards、notebooks、materials、chats、contents。Notebook、材料、对话的开放范围沿用当前只读协议，对话不含消息正文。普通数据库通过 tableId 读取，关联列投影为目标行标题组成的多选值，不暴露值未落库的引用列和公式列；查询数据库之间不互相读取。
 
 ## 执行与刷新
 

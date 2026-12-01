@@ -20,6 +20,11 @@ import DataTableQueryTable from "./data-table-query";
 import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
 import { basename } from "node:path";
 import { removeRowReferences, syncRelationWrite, type TableData } from "./data-table-relations";
+import {
+  assertTableChanges,
+  assertTableReplacement,
+  retainReverseColumns,
+} from "./data-table-conflicts";
 
 export default class DataTableTable {
   static getListenEvents() {
@@ -261,7 +266,9 @@ export default class DataTableTable {
     `);
       const now = Date.now();
       const before = this.getById(db, table.id);
+      if (before) assertTableReplacement(before, request);
       const next = { columns: table.columns || [], rows: table.rows || [] };
+      if (before) next.columns = retainReverseColumns(before.columns, next.columns);
       if (before && (before.refCount ?? 0) > 0)
         related = this.applyRelations(db, table.id, before, next);
       table.columns = next.columns;
@@ -361,10 +368,13 @@ export default class DataTableTable {
       const table = this.getById(db, input.id);
       if (!table || (table.refCount ?? 0) <= 0) return null;
       DataTableQueryTable.assertWritable(db, table.id);
+      assertTableChanges(table, input);
       const removed = new Set(input.rows.remove);
       const inserted = new Set(input.rows.inserted ?? []);
       const patches = new Map(input.rows.upsert.map(row => [row.id, row]));
-      const columns = input.columns ?? table.columns;
+      const columns = input.columns
+        ? retainReverseColumns(table.columns, input.columns)
+        : table.columns;
       const removedColumns = table.columns.filter(
         column => !columns.some(next => next.id === column.id)
       );

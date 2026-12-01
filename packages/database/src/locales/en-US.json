@@ -455,5 +455,14 @@
   "relation.openInTable": "Open in {{table}}",
   "relation.frameGone": "This row no longer exists",
   "relation.banner": "The database linked by “{{column}}” was deleted. This column is view-only.",
-  "relation.deleteColumn": "Delete column"
+  "relation.deleteColumn": "Delete column",
+  "relation.issue.target-missing": "The linked database was deleted",
+  "relation.issue.relation-missing": "The relation column no longer exists",
+  "relation.issue.field-missing": "The referenced field no longer exists",
+  "relation.issue.lookup-target": "A lookup cannot reference another lookup",
+  "relation.issue.cycle": "Relations, lookups and formulas form a circular dependency",
+  "relation.issue.not-numeric": "This aggregation requires a numeric field",
+  "relation.issue.dependency": "The referenced field cannot be calculated",
+  "relation.saveConflict": "This field changed elsewhere. Your draft was kept; review the changes before retrying.",
+  "relation.saveFailed": "Could not save. Your draft was kept; please try again."
 }

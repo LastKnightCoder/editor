@@ -22,6 +22,7 @@ export interface UseEditDatabaseDeps {
     id: DataTableTarget;
     rows: DatabaseRowChanges;
     columns?: ColumnDef[];
+    expectedColumns?: ColumnDef[];
   }) => Promise<DataTable | null>;
   getDataTableDetail: (
     tableId: DataTableTarget
@@ -30,6 +31,7 @@ export interface UseEditDatabaseDeps {
     data: DatabaseData & {
       id: DataTableTarget;
       activeViewId: number | null;
+      expected?: DatabaseData;
     }
   ) => Promise<DataTable | null>;
   updateDataTableView: (view: UpdateDataTableView) => Promise<DataTableView | null>;
@@ -114,18 +116,22 @@ export function useEditDatabase(
         ? await deps.updateDataTableChanges({
             id: tableId,
             rows: change.rows,
-            ...(change.columnsChanged ? { columns: data.columns } : {}),
+            ...(change.columnsChanged
+              ? { columns: data.columns, expectedColumns: change.expectedColumns ?? table.columns }
+              : {}),
           })
         : await deps.updateDataTable({
             id: tableId,
             columns: data.columns,
             rows: data.rows,
             activeViewId: table.activeViewId,
+            expected: { columns: table.columns, rows: table.rows },
           });
     if (updated && current() && request >= lastSnapshot.current) {
       lastSnapshot.current = request;
       setTable(updated);
     }
+    return updated ?? undefined;
   };
 
   const onViewConfigChange = async (config: TableViewConfig) => {

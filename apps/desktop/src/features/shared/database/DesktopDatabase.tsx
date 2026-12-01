@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Database, { type DatabaseProps, type DatabaseRef } from "@tau/database";
+import { toast } from "@tau/ui";
 import { patchDataTableRow } from "@/commands/data-table";
 import { getDatabaseConnection } from "@/services/command-context";
 import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
@@ -8,6 +9,7 @@ import { toDatabaseView } from "./viewAdapter";
 import { desktopDatabaseExtension } from "./desktopExtension";
 import { useDesktopRelations } from "./useDesktopRelations";
 import { subscribeRowOpenIntent, takeRowOpenIntent } from "./rowOpenIntent";
+import { sharedDatabaseTranslator } from "./i18n";
 
 const desktopOnlyExtensions: NonNullable<DatabaseProps["extensions"]> = [desktopDatabaseExtension];
 const rowCommands = { patchDataTableRow };
@@ -36,7 +38,11 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
     ref
   ) => {
     const [databaseName] = useState(() => useSettingStore.getState().setting.database.active);
+    const { commands, connectionId } = useDatabaseCommands(rowCommands, databaseName);
     const instance = useRef<DatabaseRef>(null);
+    const writes = useMemo(() => ({ current: { pending: 0, epoch: 0 } }), [connectionId]);
+    const saveQueue = useMemo(() => ({ current: Promise.resolve() }), [connectionId]);
+    const [settled, setSettled] = useState(0);
     const attachRef = useCallback(
       (value: DatabaseRef | null) => {
         instance.current = value;
@@ -45,26 +51,6 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
       },
       [ref]
     );
-    useEffect(() => {
-      if (tableId)
-        instance.current?.dispatch({ type: "rows.receive", rows: props.data }, "external");
-    }, [props.data, tableId]);
-    // 写入路径会改写列配置（如双向关联记下反向列），确认后的配置回到实例
-    useEffect(() => {
-      const database = instance.current;
-      if (!tableId || !database) return;
-      const current = database.getColumns();
-      const sameSet =
-        current.length === props.columns.length &&
-        current.every(column => props.columns.some(next => next.id === column.id));
-      if (!sameSet) return;
-      for (const column of props.columns)
-        database.dispatch(
-          { type: "column.configure", id: column.id, config: column.config },
-          "external"
-        );
-    }, [props.columns, tableId]);
-    const { commands, connectionId } = useDatabaseCommands(rowCommands, databaseName);
     const combinedExtensions = useMemo(
       () => (extensions ? [desktopDatabaseExtension, ...extensions] : desktopOnlyExtensions),
       [extensions]
@@ -75,20 +61,63 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
         getDatabaseConnection(databaseName)?.connectionId === connectionId,
       [databaseName, connectionId]
     );
-    const relations = useDesktopRelations(tableId, props.columns, databaseName, instance, isCurrent);
+    const relations = useDesktopRelations(
+      tableId,
+      props.columns,
+      databaseName,
+      instance,
+      isCurrent,
+      writes,
+      settled
+    );
     useEffect(() => {
       if (!tableId) return;
-      const open = (rowId: string) => instance.current?.openRowDetail(rowId);
-      const pending = takeRowOpenIntent(tableId);
+      const scope = `${databaseName}:${connectionId ?? ""}`;
+      const open = (rowId: string) => {
+        if (isCurrent()) instance.current?.openRowDetail(rowId);
+      };
+      const pending = takeRowOpenIntent(scope, tableId);
       // 视图在首帧之后才订阅详情请求
       if (pending) queueMicrotask(() => open(pending));
-      return subscribeRowOpenIntent(tableId, open);
-    }, [tableId]);
+      return subscribeRowOpenIntent(scope, tableId, open);
+    }, [tableId, databaseName, connectionId, isCurrent]);
     const saveData = useCallback<NonNullable<DatabaseProps["onDataChange"]>>(
       (data, change) => {
-        if (isCurrent()) return onDataChange?.(data, change);
+        if (!isCurrent()) return;
+        const database = instance.current;
+        writes.current.pending++;
+        writes.current.epoch++;
+        const saved = saveQueue.current.then(async () => {
+          if (!isCurrent()) return;
+          const confirmed = await onDataChange?.(data, change);
+          if (confirmed && isCurrent() && database === instance.current)
+            database?.dispatch(
+              { type: "dataset.reconcile", ...confirmed, submitted: data },
+              "external"
+            );
+          return confirmed;
+        });
+        const complete = saved
+          .catch(error => {
+            console.error("保存数据库失败:", error);
+            if (!isCurrent()) return;
+            const message = error instanceof Error ? error.message : "";
+            toast.error(
+              message.startsWith("DATA_TABLE_CONFLICT:")
+                ? sharedDatabaseTranslator.t("editor.saveConflict")
+                : message.startsWith("RELATION_LIMIT:")
+                  ? sharedDatabaseTranslator.t("editor.relationLimit")
+                  : message || sharedDatabaseTranslator.t("editor.saveFailed")
+            );
+          })
+          .finally(() => {
+            writes.current.pending--;
+            if (isCurrent()) setSettled(value => value + 1);
+          });
+        saveQueue.current = complete.then(() => undefined);
+        return complete;
       },
-      [isCurrent, onDataChange]
+      [isCurrent, onDataChange, writes, saveQueue]
     );
     const saveView = useCallback<NonNullable<DatabaseProps["onViewConfigChange"]>>(
       config => {

@@ -25,6 +25,7 @@ import {
   DatabaseQuery,
   DatabaseCommand,
   DatabaseChange,
+  DatabaseData,
 } from "./types";
 import { createDatabaseStore } from "./DatabaseStore";
 import { builtInPlugins } from "./plugins";
@@ -46,6 +47,7 @@ export interface DatabaseRef {
   updateRow: (rowId: string, data: Partial<RowData>) => void;
   getRows: () => RowData[];
   getColumns: () => ColumnDef[];
+  subscribeData: (listener: (data: DatabaseData) => void) => () => void;
   /** 打开某行的详情（当前视图的详情形态）；行不存在时忽略 */
   openRowDetail: (rowId: string) => void;
   dispatch: (command: DatabaseCommand, source?: DatabaseChange["source"]) => void;
@@ -219,6 +221,11 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
         return store.getState().rows;
       },
       getColumns: () => store.getState().columns,
+      subscribeData: listener =>
+        store.subscribe((state, previous) => {
+          if (state.columns !== previous.columns || state.rows !== previous.rows)
+            listener({ columns: state.columns, rows: state.rows });
+        }),
       openRowDetail: rowId => store.getState().requestRowDetail(rowId),
     }));
 

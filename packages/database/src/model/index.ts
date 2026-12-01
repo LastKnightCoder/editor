@@ -12,14 +12,17 @@ export {
   tableToMarkdown,
   type TableToMarkdownInput,
   type TableToMarkdownResult,
+  tableRowTitles,
 } from "./table-markdown";
 export type { CellValue, ColumnDef, RowData, SelectOption } from "../types";
+export { applyRelationDelta, syncSelfRelationRows } from "../core/relation-write";
 export {
   RELATION_TYPE,
   LOOKUP_TYPE,
   emptyRelated,
   primaryColumnOf,
   relationTargetIds,
+  isDerivedFieldType,
   type RelatedTable,
   type RelatedTables,
 } from "../core/relations";
