@@ -4,6 +4,22 @@ import { createHash } from "node:crypto";
 import type { Env } from "./platform";
 import { handle } from "./router";
 
+/**
+ * D1 按位置绑定 `?NNN`，node:sqlite 却把它当命名参数、拒绝位置绑定；
+ * 这里按 SQLite 的编号规则（裸 `?` 取已用最大编号 + 1）展开成裸 `?` 与对应参数。
+ */
+function positional(sql: string, args: unknown[]) {
+  let highest = 0;
+  const expanded: unknown[] = [];
+  const text = sql.replace(/\?(\d+)?/g, (_, digits?: string) => {
+    const index = digits ? Number(digits) : highest + 1;
+    highest = Math.max(highest, index);
+    expanded.push(args[index - 1]);
+    return "?";
+  });
+  return { text, values: expanded as never[] };
+}
+
 /** 用 node:sqlite 跑真实迁移伪造 D1：batch 为单个事务，任一语句抛错整体回滚。 */
 export function fakeD1(sqlite: DatabaseSync) {
   class Statement {
@@ -14,21 +30,25 @@ export function fakeD1(sqlite: DatabaseSync) {
     bind(...args: unknown[]) {
       return new Statement(this.sql, args);
     }
+    private prepared() {
+      const { text, values } = positional(this.sql, this.args);
+      return { statement: sqlite.prepare(text), values };
+    }
     async first(column?: string) {
-      const row = (sqlite.prepare(this.sql).get(...(this.args as never[])) ?? null) as Record<
-        string,
-        unknown
-      > | null;
+      const { statement, values } = this.prepared();
+      const row = (statement.get(...values) ?? null) as Record<string, unknown> | null;
       return column ? (row?.[column] ?? null) : row;
     }
     async all() {
-      return { results: sqlite.prepare(this.sql).all(...(this.args as never[])), success: true };
+      const { statement, values } = this.prepared();
+      return { results: statement.all(...values), success: true };
     }
     async run() {
       return this.execute();
     }
     execute() {
-      const result = sqlite.prepare(this.sql).run(...(this.args as never[]));
+      const { statement, values } = this.prepared();
+      const result = statement.run(...values);
       return { success: true, meta: { changes: Number(result.changes) } };
     }
   }
