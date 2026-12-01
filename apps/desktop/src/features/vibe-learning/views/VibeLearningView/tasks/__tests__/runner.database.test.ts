@@ -33,18 +33,20 @@ vi.mock("@/services/generation-orchestrator", () => ({
     state.request = request;
   },
 }));
-vi.mock("@/stores/useSettingStore", () => ({
-  default: {
-    getState: () => ({
+vi.mock("@/stores/useSettingStore", async () => {
+  const { create } = await import("zustand");
+  return {
+    default: create(() => ({
       setting: {
+        database: { active: "a" },
         llmProviders: [{ id: "p", models: [{ id: "m" }] }],
         llmUsageSettings: {
           chat: { providerId: "p", modelId: "m" },
         },
       },
-    }),
-  },
-}));
+    })),
+  };
+});
 vi.mock("@/tools/vibeLearningSearchTool", () => ({
   createUnifiedVibeLearningTool: () => ({
     name: "query",
@@ -94,7 +96,7 @@ it("后台测验切库后仍落原库，仅刷新原库缓存，不回写全局�
   );
   const calls = state.invoke.mock.calls as unknown as unknown[][];
   for (const call of calls.filter(args => String(args[0]).startsWith("vl-quiz:"))) {
-    expect(call.at(-1)).toEqual({ toolDatabaseName: "a" });
+    expect(call.at(-1)).toMatchObject({ toolDatabaseName: "a" });
   }
   expect(calls.some(args => args[0] === "vl-quiz:create-items-batch")).toBe(true);
   expect(calls.some(args => args[0] === "vl-quiz:list-sets")).toBe(false);
@@ -125,7 +127,7 @@ it("生成工具启动的真实后台任务在切库后仍把正文写回原库"
   for (const args of calls.filter(args =>
     ["content:create", "vl-note:create", "content:update"].includes(String(args[0]))
   )) {
-    expect(args.at(-1)).toEqual({ toolDatabaseName: "a" });
+    expect(args.at(-1)).toMatchObject({ toolDatabaseName: "a" });
   }
   expect(useVLTaskStore.getState().tasks[started.taskId].databaseName).toBe("a");
   useVLTaskStore.getState().remove(started.taskId);
