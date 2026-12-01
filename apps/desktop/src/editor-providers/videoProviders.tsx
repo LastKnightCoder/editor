@@ -7,7 +7,9 @@ import { MonitorPlay } from "lucide-react";
 
 import RemoteVideoLoader from "@/components/RemoteVideoLoader";
 import OnlineVideoLoader from "@/components/OnlineVideoLoader";
-import OnlineVideoSelectModal from "@/components/OnlineVideoSelectModal";
+import OnlineVideoSelectModal, {
+  type OnlineVideoSelection,
+} from "@/components/OnlineVideoSelectModal";
 import { getVideoProviders } from "@/commands/plugin-video";
 import { useOnlineVideo } from "@/hooks/useOnlineVideo";
 import { buildOnlineVideoMeta, isOnlineVideoType } from "@/types/online-video";
@@ -93,17 +95,32 @@ export const getDesktopVideoInsertSources = (): MediaInsertSource[] =>
     icon: MonitorPlay,
     mediaTypes: ["video"],
     open: ({ onInsert }) => {
+      const toPayload = (result: OnlineVideoSelection) => ({
+        src: result.url,
+        metaInfo: buildOnlineVideoMeta(result.providerId, result.ref, result.title),
+      });
+      // 批量时先收集，结束后按列表顺序一次插入，避免逐个插入打断光标位置
+      const pending = new Map<number, ReturnType<typeof toPayload>>();
       const close = showMediaNode(
         <OnlineVideoSelectModal
           providerId={provider.id}
           open
           onCancel={() => close()}
           onConfirm={result => {
-            onInsert({
-              src: result.url,
-              metaInfo: buildOnlineVideoMeta(result.providerId, result.ref, result.title),
-            });
+            onInsert(toPayload(result));
             close();
+          }}
+          batch={{
+            start: async () => async (result, index) => {
+              pending.set(index, toPayload(result));
+            },
+            finish: () => {
+              const payloads = [...pending.entries()]
+                .sort(([a], [b]) => a - b)
+                .map(([, payload]) => payload);
+              if (payloads.length) onInsert(payloads);
+              close();
+            },
           }}
         />
       );

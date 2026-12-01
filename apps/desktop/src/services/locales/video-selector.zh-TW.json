@@ -12,5 +12,20 @@
   "failure.invalid": "請輸入有效的影片連結",
   "failure.otherProvider": "這個連結屬於「{{provider}}」，請從對應入口新增",
   "failure.unsupported": "「{{provider}}」無法辨識這個連結",
-  "failure.resolve": "解析失敗，請稍後再試"
+  "failure.resolve": "解析失敗，請稍後再試",
+  "partOf": "屬於{{label}}「{{title}}」· 共 {{count}} 個",
+  "pickMany": "選擇多個",
+  "listTitle": "{{label}}「{{title}}」",
+  "listMeta": "{{provider}} · 共 {{count}} 個",
+  "selectAll": "全選",
+  "selected": "已選 {{count}} 個",
+  "current": "目前",
+  "defaultQuality": "每部影片使用預設畫質",
+  "addMany": "加入 {{count}} 個",
+  "adding": "正在加入 {{done}} / {{total}}",
+  "addedWithFailures": "已加入 {{done}} 個，{{failed}} 個失敗",
+  "stop": "停止",
+  "close": "關閉",
+  "retryFailed": "重試失敗的 {{count}} 個",
+  "failure.listOnly": "這個連結是一組影片，這裡一次只能加入一個，請貼上單一影片的連結"
 }

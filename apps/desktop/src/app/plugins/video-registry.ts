@@ -5,6 +5,7 @@ import type {
   VideoPlaybackSource,
   VideoProviderDefinition,
   ResolvedVideo,
+  VideoList,
   VideoRef,
   VideoCaptions,
 } from "@tau/plugins";
@@ -16,6 +17,38 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
 const optionalText = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+
+const LIST_LIMIT = 500;
+
+/** 列表只是附加能力：结构不合法时整个丢弃，单个视频照常可用。 */
+function validateList(value: unknown): VideoList | undefined {
+  if (!isRecord(value) || typeof value.title !== "string" || typeof value.label !== "string")
+    return undefined;
+  if (!Array.isArray(value.items)) return undefined;
+  const items = value.items.slice(0, LIST_LIMIT).map(item => {
+    if (!isRecord(item) || typeof item.title !== "string" || typeof item.url !== "string")
+      return null;
+    const cover = optionalText(item.cover);
+    const duration =
+      typeof item.duration === "number" && Number.isFinite(item.duration) && item.duration > 0
+        ? item.duration
+        : undefined;
+    return {
+      title: item.title,
+      url: item.url,
+      ...(cover ? { cover } : {}),
+      ...(duration !== undefined ? { duration } : {}),
+    };
+  });
+  if (!items.length || items.some(item => item === null)) return undefined;
+  const current = Number.isInteger(value.current) ? (value.current as number) : -1;
+  return {
+    title: value.title,
+    label: value.label,
+    items: items as VideoList["items"],
+    ...(current >= 0 && current < items.length ? { current } : {}),
+  };
+}
 
 /** 逐字段归一插件结果：可选字段允许缺省或为 undefined，引用须为纯 JSON。 */
 function validateResolved(value: ResolvedVideo): ResolvedVideo {
@@ -34,9 +67,11 @@ function validateResolved(value: ResolvedVideo): ResolvedVideo {
   });
   const cover = optionalText(value.cover);
   const index = Number.isInteger(value.defaultVariant) ? value.defaultVariant : undefined;
+  const list = validateList(value.list);
   return {
     title: value.title,
     ...(cover ? { cover } : {}),
+    ...(list ? { list } : {}),
     variants,
     ...(index !== undefined && index >= 0 && index < variants.length
       ? { defaultVariant: index }

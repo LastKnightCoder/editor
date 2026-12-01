@@ -3,5 +3,6 @@
   "invalid": "请输入有效的视频链接",
   "otherProvider": "该链接属于「{{provider}}」，请从对应入口添加",
   "unsupported": "「{{provider}}」无法识别该链接",
-  "resolve": "解析失败，请稍后重试"
+  "resolve": "解析失败，请稍后重试",
+  "listOnly": "这个链接是一组视频，这里一次只能添加一个，请粘贴单个视频的链接"
 }

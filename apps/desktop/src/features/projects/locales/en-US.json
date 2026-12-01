@@ -107,6 +107,7 @@
   "select.cardRequired": "Select a card",
   "select.boardRequired": "Select a whiteboard",
   "video.added": "Video note added",
+  "video.batchAdded": "Added {{count}} video notes",
   "video.addFailed": "Could not add video",
   "video.remoteAdded": "Remote video added",
   "video.remoteFailed": "Could not add online video",

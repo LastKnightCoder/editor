@@ -14,7 +14,7 @@ import { useCreatePdfRecord } from "@/features/pdfs/queries";
 import { toast } from "@tau/ui";
 
 export interface PdfAddStrategy {
-  addProjectItem: (createItem: CreateProjectItem) => Promise<void>;
+  addProjectItem: (createItem: CreateProjectItem) => Promise<unknown>;
 }
 
 export interface UsePdfHandlersOptions {

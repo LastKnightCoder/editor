@@ -231,19 +231,23 @@ const Project = () => {
 
   const targetAwareAddStrategy = useMemo(
     () => ({
-      addProjectItem: async (createItem: CreateProjectItem) => {
+      addProjectItem: async (createItem: CreateProjectItem, options?: { quiet?: boolean }) => {
         if (!project) {
           toast.error(t("loading.project"));
-          return;
+          return null;
         }
         const [newProject, projectItem] = await addProjectItemToTarget(
           createItem,
           addingParentProjectItemId
         );
-        if (projectItem) {
+        if (projectItem && !options?.quiet) {
           navigator.push("project-detail", { id: newProject.id, itemId: projectItem.id });
         }
         setAddingParentProjectItemId(undefined);
+        return projectItem;
+      },
+      addChildItem: async (parentId: number, createItem: CreateProjectItem) => {
+        await addProjectItemToTarget(createItem, parentId);
       },
     }),
     [addProjectItemToTarget, addingParentProjectItemId, navigator, project, t]
@@ -252,7 +256,7 @@ const Project = () => {
   const { providers: videoProviders } = useVideoProviders();
   const addMenuItems = useMemo(() => buildAddMenuItems(t, videoProviders), [videoProviders, t]);
   const [videoSourceId, setVideoSourceId] = useState<string | null>(null);
-  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm } = useVideoHandlers({
+  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm, onlineVideoBatch } = useVideoHandlers({
     closeModal,
     strategy: targetAwareAddStrategy,
   });
@@ -803,6 +807,7 @@ const Project = () => {
               open={modalStates.onlineVideo}
               onCancel={() => closeModal(ModalKey.OnlineVideo)}
               onConfirm={handleOnlineVideoConfirm}
+              batch={onlineVideoBatch}
             />
           )}
 

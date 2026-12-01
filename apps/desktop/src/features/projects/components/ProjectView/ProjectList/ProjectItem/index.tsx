@@ -257,7 +257,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
   const { providers: videoProviders } = useVideoProviders();
   const addMenuItems = useMemo(() => buildAddMenuItems(t, videoProviders), [videoProviders, t]);
   const [videoSourceId, setVideoSourceId] = useState<string | null>(null);
-  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm } = useVideoHandlers({
+  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm, onlineVideoBatch } = useVideoHandlers({
     closeModal,
     strategy: videoStrategy,
   });
@@ -1016,6 +1016,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
           open={modalStates.onlineVideo}
           onCancel={() => closeModal(ModalKey.OnlineVideo)}
           onConfirm={handleOnlineVideoConfirm}
+          batch={onlineVideoBatch}
         />
       )}
     </>

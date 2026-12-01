@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>在线视频 · 批量添加</title>
+<style>
+  /* tokens：与 packages/ui 的 paper / cocoa 主题一致 */
+  :root {
+    --page: #f3eee2; --surface: #fffdf9; --track: #e0d6c3;
+    --hover: rgba(67, 57, 44, 0.05); --press: rgba(67, 57, 44, 0.09); --selected: rgba(217, 119, 87, 0.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inv: #fff8ef;
+    --line-1: #e9e1d2; --line-2: #f0e9dc;
+    --accent: hsl(22 58% 42%); --accent-hover: hsl(22 58% 35%); --accent-soft: hsla(22, 58%, 42%, 0.12); --accent-text: #a05236;
+    --danger: #b4533f; --danger-soft: rgba(180, 83, 63, 0.1); --ok: #5f8a5a;
+    --scrim: rgba(67, 57, 44, 0.22);
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 18px 48px -12px rgba(120,100,70,.42);
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  }
+  [data-theme="cocoa"] {
+    color-scheme: dark;
+    --page: #221d16; --surface: #2e2820; --track: #463d31;
+    --hover: rgba(236, 226, 208, 0.06); --press: rgba(236, 226, 208, 0.11); --selected: hsla(22, 62%, 65%, 0.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inv: #221d16;
+    --line-1: #3a3227; --line-2: #332c22;
+    --accent: hsl(22 62% 65%); --accent-hover: hsl(22 62% 72%); --accent-soft: hsla(22, 62%, 65%, 0.16); --accent-text: hsl(22 66% 70%);
+    --danger: #e08a74; --danger-soft: rgba(224, 138, 116, 0.14); --ok: #9cc192;
+    --scrim: rgba(0, 0, 0, 0.45);
+    --shadow-card: 0 1px 2px rgba(0,0,0,.2), 0 8px 28px rgba(0,0,0,.25);
+    --shadow-float: 0 18px 48px -12px rgba(0,0,0,.7);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--page); color: var(--ink-1); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; min-height: 100vh; }
+  button, input { font: inherit; color: inherit; background: none; border: 0; outline: 0; }
+  button { cursor: pointer; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* 控制条（设计稿自身，不属于方案） */
+  .ctrl { position: sticky; top: 0; z-index: 90; display: flex; align-items: center; gap: 6px; padding: 10px 24px; background: var(--surface); border-bottom: 1px solid var(--line-1); flex-wrap: wrap; }
+  .ctrl b { font-weight: 600; margin-right: 8px; }
+  .ctrl button { padding: 3px 10px; border-radius: 6px; color: var(--ink-2); }
+  .ctrl button:hover { background: var(--hover); }
+  .ctrl button[aria-pressed="true"] { background: var(--selected); color: var(--accent-text); }
+  .ctrl .sp { flex: 1; }
+  .note { max-width: 560px; margin: 20px auto 0; color: var(--ink-3); font-size: 12px; padding: 0 4px; }
+
+  /* 舞台：模拟应用底 + 遮罩 */
+  .stage { display: flex; justify-content: center; padding: 28px 24px 60px; }
+
+  /* 对话框（与 @tau/ui Dialog 同结构：头 / 体 / 脚） */
+  .dlg { width: 560px; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow-float); border: 1px solid var(--line-1); display: flex; flex-direction: column; overflow: hidden; }
+  .dlg-h { display: flex; gap: 10px; padding: 16px 20px 4px; align-items: flex-start; }
+  .dlg-h .ic { width: 28px; height: 28px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; }
+  .dlg-h h2 { font-size: 14px; font-weight: 600; line-height: 28px; }
+  .dlg-h p { color: var(--ink-3); font-size: 12px; margin-top: -2px; }
+  .dlg-h .x { margin-left: auto; width: 26px; height: 26px; border-radius: 6px; color: var(--ink-3); display: grid; place-items: center; }
+  .dlg-h .x:hover { background: var(--hover); }
+  .dlg-b { padding: 12px 20px 16px; display: flex; flex-direction: column; gap: 14px; }
+  .dlg-f { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; align-items: center; }
+  .dlg-f .lead { margin-right: auto; color: var(--ink-3); font-size: 12px; }
+
+  .btn { height: 28px; padding: 0 12px; border-radius: 7px; font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px; transition: background .15s var(--ease); }
+  .btn.sec { border: 1px solid var(--line-1); color: var(--ink-2); }
+  .btn.sec:hover { background: var(--hover); }
+  .btn.pri { background: var(--accent); color: var(--ink-inv); }
+  .btn.pri:hover { background: var(--accent-hover); }
+  .btn[disabled] { opacity: .45; pointer-events: none; }
+
+  .field label { display: block; font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
+  .input { height: 32px; width: 100%; border: 1px solid var(--line-1); border-radius: 8px; padding: 0 10px; background: var(--surface); }
+  .input:focus { border-color: var(--accent); }
+  .select { height: 32px; width: 100%; border: 1px solid var(--line-1); border-radius: 8px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; color: var(--ink-1); }
+
+  /* 视频预览（ResourceSelectPreview） */
+  .pv { display: flex; gap: 12px; align-items: center; }
+  .pv .cv { width: 96px; height: 54px; border-radius: 6px; flex: none; }
+  .pv .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pv .m { font-size: 12px; color: var(--ink-3); }
+  .pv > div { min-width: 0; flex: 1; }
+  /* 「属于合集」一行：同色 + line-1 描边，不铺深底 */
+  .rel { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line-1); border-radius: 9px; padding: 9px 10px 9px 12px; }
+  .rel .tx { flex: 1; min-width: 0; color: var(--ink-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rel .tx b { color: var(--ink-1); font-weight: 500; }
+  .rel .btn { height: 26px; color: var(--accent-text); }
+  .rel .btn:hover { background: var(--accent-soft); }
+
+  /* 列表 */
+  .lhead { display: flex; align-items: center; gap: 10px; padding: 0 2px; }
+  .lhead .cnt { color: var(--ink-3); font-size: 12px; }
+  .lhead .sp { flex: 1; }
+  .lhead .lk { font-size: 12px; color: var(--ink-2); padding: 2px 8px; border-radius: 6px; }
+  .lhead .lk:hover { background: var(--hover); }
+  .list { border: 1px solid var(--line-1); border-radius: 10px; max-height: 360px; overflow: auto; padding: 4px; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 7px; cursor: default; user-select: none; }
+  .row:hover { background: var(--hover); }
+  .row.on { background: var(--selected); }
+  .row .no { width: 22px; text-align: right; color: var(--ink-3); font-size: 11.5px; font-variant-numeric: tabular-nums; flex: none; }
+  .row .cv { width: 64px; height: 36px; border-radius: 4px; flex: none; }
+  .row .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .chip { font-size: 11px; color: var(--accent-text); border: 1px solid var(--accent-soft); border-radius: 999px; padding: 0 7px; flex: none; }
+  .row .d { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; width: 42px; text-align: right; }
+  .row .st { width: 18px; height: 18px; display: grid; place-items: center; flex: none; }
+  .row.pending .t, .row.pending .cv { opacity: .5; }
+  .row.failed { background: transparent; }
+  .row .err { display: block; font-size: 11.5px; color: var(--danger); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .tw { flex: 1; min-width: 0; }
+
+  .cb { width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--track); flex: none; display: grid; place-items: center; background: var(--surface); }
+  .cb.on { background: var(--accent); border-color: var(--accent); color: var(--ink-inv); }
+  .cb.mix { background: var(--accent); border-color: var(--accent); }
+  .cb.mix::after { content: ""; width: 8px; height: 2px; border-radius: 1px; background: var(--ink-inv); }
+  .cb svg.i { width: 11px; height: 11px; stroke-width: 2.6; }
+
+  .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--track); border-top-color: var(--accent); animation: sp .8s linear infinite; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  .ok { color: var(--ok); } .bad { color: var(--danger); } .wait { width: 6px; height: 6px; border-radius: 50%; background: var(--track); }
+
+  .bar { height: 3px; border-radius: 2px; background: var(--line-1); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); transition: width .3s var(--ease); }
+  .errline { color: var(--danger); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+</style>
+</head>
+<body>
+<div class="ctrl">
+  <b>在线视频 · 批量添加</b>
+  <button data-s="paste">① 粘贴链接</button>
+  <button data-s="single">② 单个 + 属于合集</button>
+  <button data-s="list">③ 勾选</button>
+  <button data-s="adding">④ 添加中</button>
+  <button data-s="failed">⑤ 部分失败</button>
+  <button data-s="nobatch">⑥ 不支持批量的入口</button>
+  <span class="sp"></span>
+  <button id="theme">切换主题</button>
+</div>
+<p class="note" id="note"></p>
+<div class="stage"><div class="dlg" id="dlg"></div></div>
+<script src="app.js"></script>
+</body>
+</html>

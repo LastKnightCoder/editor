@@ -214,3 +214,34 @@ it("停用字幕提供方后拒绝迟到结果", async () => {
   finish(null);
   await expect(result).rejects.toMatchObject({ name: "AbortError" });
 });
+
+it("视频列表结构不合法时只丢弃列表，单个视频仍可添加", async () => {
+  const video = { title: "第 1 集", variants: [{ label: "1080P", ref: { id: "1" } }] };
+  const registry = new RendererVideoRegistry(() => ({}));
+  const lists: unknown[] = [
+    { title: "合集", label: "合集", items: [{ title: "第 1 集", url: "u1" }, { title: "缺地址" }] },
+    { title: "合集", label: "合集", items: [] },
+    {
+      title: "合集",
+      label: "合集",
+      items: [{ title: "第 1 集", url: "u1", duration: -3 }],
+      current: 5,
+    },
+  ];
+  let next = 0;
+  registry.register(
+    context("a.video"),
+    definition("a.video", () =>
+      instance({ resolve: async () => ({ ...video, list: lists[next++] as never }) })
+    )
+  );
+  const resolve = () => registry.execute({ kind: "resolve", pluginId: "a.video", url: "u" });
+  expect((await resolve()).list).toBeUndefined();
+  expect((await resolve()).list).toBeUndefined();
+  // 越界的 current 视为链接指向列表本身，无效时长省略
+  expect((await resolve()).list).toEqual({
+    title: "合集",
+    label: "合集",
+    items: [{ title: "第 1 集", url: "u1" }],
+  });
+});

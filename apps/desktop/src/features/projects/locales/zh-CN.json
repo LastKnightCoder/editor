@@ -110,6 +110,7 @@
   "select.cardRequired": "请选择卡片",
   "select.boardRequired": "请选择白板",
   "video.added": "视频笔记添加成功",
+  "video.batchAdded": "已添加 {{count}} 条视频笔记",
   "video.addFailed": "添加视频失败",
   "video.remoteAdded": "远程视频添加成功",
   "video.remoteFailed": "添加在线视频失败",
