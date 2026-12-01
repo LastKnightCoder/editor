@@ -1,4 +1,5 @@
 import { ArrowElement, BoardElement, CustomOffset, Point } from "../types";
+import { rotatePoint } from "./tilt";
 import {
   ARROW_CONNECT_ID,
   ARROW_CUSTOM_CONNECT_MIN_WORLD,
@@ -57,14 +58,17 @@ export const getCustomConnectCandidate = (
     width: number;
     height: number;
   },
-  mousePoint: Point,
-  zoom: number
+  rawMousePoint: Point,
+  zoom: number,
+  /** 元素倾斜角（度）：在元素自身方向上求边缘交点，结果再转回画布 */
+  rotation = 0
 ): CustomConnectCandidate | null => {
   const { x, y, width, height } = element;
   if (width <= 0 || height <= 0) return null;
-
   const cx = x + 0.5 * width;
   const cy = y + 0.5 * height;
+  const center = { x: cx, y: cy };
+  const mousePoint = rotation ? rotatePoint(rawMousePoint, center, -rotation) : rawMousePoint;
   const dx = mousePoint.x - cx;
   const dy = mousePoint.y - cy;
 
@@ -80,17 +84,19 @@ export const getCustomConnectCandidate = (
   const exitX = cx + t * dx;
   const exitY = cy + t * dy;
 
-  const point: Point = {
+  const local: Point = {
     x: Math.max(x, Math.min(x + width, exitX)),
     y: Math.max(y, Math.min(y + height, exitY)),
   };
 
   const customOffset: CustomOffset = {
-    u: clamp01((point.x - x) / width),
-    v: clamp01((point.y - y) / height),
+    u: clamp01((local.x - x) / width),
+    v: clamp01((local.y - y) / height),
   };
 
-  const distance = Math.hypot(point.x - mousePoint.x, point.y - mousePoint.y);
+  // 旋转不改变距离，在局部坐标里量即可
+  const distance = Math.hypot(local.x - mousePoint.x, local.y - mousePoint.y);
+  const point = rotation ? rotatePoint(local, center, rotation) : local;
   // 阈值取屏幕像素换算值与外扩框下限的较大者，避免外扩命中却被阈值拒绝
   const threshold = Math.max(ARROW_CUSTOM_CONNECT_PROXIMITY / zoom, ARROW_CUSTOM_CONNECT_MIN_WORLD);
   if (distance > threshold) return null;
@@ -101,14 +107,15 @@ export const getCustomConnectCandidate = (
 export const getNearestCustomConnectCandidate = (
   elements: BoardElement[],
   mousePoint: Point,
-  zoom: number
+  zoom: number,
+  rotationOf: (element: BoardElement) => number = () => 0
 ): ElementCustomConnectCandidate | null => {
   let nearest: ElementCustomConnectCandidate | null = null;
 
   const visit = (items: BoardElement[]) => {
     for (const element of items) {
       if (element.type !== "arrow" && hasBBox(element)) {
-        const candidate = getCustomConnectCandidate(element, mousePoint, zoom);
+        const candidate = getCustomConnectCandidate(element, mousePoint, zoom, rotationOf(element));
         if (candidate && (!nearest || candidate.distance < nearest.distance)) {
           nearest = {
             ...candidate,

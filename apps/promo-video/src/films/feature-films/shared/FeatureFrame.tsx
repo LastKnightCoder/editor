@@ -61,6 +61,8 @@ export type Film = {
   introAt?: { at: number; out: number };
   /** 窗口从第几帧开始浮上来；缺省 0（片头宣言叠在窗口上）。设成宣言退场前，宣言就先在空舞台上单独出现 */
   windowFrom?: number;
+  /** 哪些划选是在文字上（光标显示成 I 形）；缺省全部。拖动元素、拉框选、拖出箭头时光标仍是箭头 */
+  textDrags?: string[];
   /** 画面底部的模块标签（kit/ModuleTag）：交代这一段演的是哪项能力 */
   tags?: { module: string; feature: string; at: number; out: number }[];
 };
@@ -273,6 +275,8 @@ export function FeatureFrame({ film, timeline, music }: { film: Film; timeline: 
   const ending = timeline.ending;
   const until = next?.card?.at ?? ending.at;
   const path = cursorPath(replay, known.current);
+  // 光标一停到文字上就换成 I 形（到位前一点），松开后再换回箭头
+  const textSpans: [number, number][] = replay.drags.filter(drag => !film.textDrags || film.textDrags.includes(drag.hit)).map(drag => [drag.from - PACE.settle - 14, drag.to + 8]);
   const keySpot = film.keysAt?.(current, tools);
   const keys = keySpot ? project(camera, keySpot.x, keySpot.y) : KEYS_HOME;
   const hasSfx = !!film.sfx && getStaticFiles().some(file => file.name === film.sfx);
@@ -291,7 +295,7 @@ export function FeatureFrame({ film, timeline, music }: { film: Film; timeline: 
                   <ClickRings clicks={replay.clicks} hits={known.current} frame={frame} />
                   {path.length > 0 && (
                     <div style={{ position: "absolute", inset: 0, zIndex: 1000, pointerEvents: "none" }}>
-                      <Cursor path={path} visibleFrom={path[0].at - 22} visibleTo={path[path.length - 1].at + 30} text={replay.drags.map(drag => [drag.from - PACE.settle - 4, drag.to + 8])} />
+                      <Cursor path={path} visibleFrom={path[0].at - 22} visibleTo={path[path.length - 1].at + 30} text={textSpans} />
                     </div>
                   )}
                 </div>

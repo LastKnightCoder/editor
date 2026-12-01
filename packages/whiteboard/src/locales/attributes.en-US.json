@@ -161,5 +161,7 @@
   "attributes.mind.palette.autumn": "Autumn",
   "attributes.mind.palette.forest": "Forest",
   "attributes.mind.palette.berry": "Berry",
-  "attributes.mind.palette.neon": "Neon"
+  "attributes.mind.palette.neon": "Neon",
+  "attributes.tilt": "Tilt",
+  "attributes.tilt.random": "Random tilt"
 }

@@ -23,6 +23,8 @@ interface ArrowProps {
   animated?: boolean;
   animationSpeed?: number;
   midPoint?: Point;
+  sourceRotation?: number;
+  targetRotation?: number;
 }
 
 const Arrow = memo((props: ArrowProps) => {

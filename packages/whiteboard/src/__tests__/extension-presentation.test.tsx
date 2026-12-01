@@ -226,3 +226,71 @@ it("声明生成角点手柄，复用内核缩放历史与矩形连接，手绘 
   });
   expect(container.querySelectorAll("[data-resize-handle]")).toHaveLength(0);
 });
+
+it("声明倾斜的元素按倾斜后的矩形命中、给出外接范围与箭头端点；未声明的元素忽略 rotation", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+  );
+  let board!: Board;
+  function Capture() {
+    board = useBoard();
+    return null;
+  }
+  const tilted = { ...node(), id: "tilted", type: "acme.tilted", rotation: 30 };
+  const plain = { ...node(), id: "plain", x: 300, rotation: 30 };
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  await act(async () =>
+    root.render(
+      <Whiteboard
+        initData={[tilted, plain]}
+        initViewPort={{ minX: 0, minY: 0, width: 800, height: 600, zoom: 1 }}
+        showToolbar={false}
+        showStatusBar={false}
+        showAttributeSetter={false}
+        extensions={[
+          createInteractionExtension(),
+          defineWhiteboardExtension({
+            id: "acme.tilted",
+            elements: [
+              {
+                ...definition,
+                type: "acme.tilted",
+                interaction: { connect: "rect", tilt: { max: 30 } },
+              },
+            ],
+            create: () => ({}),
+          }),
+          defineWhiteboardExtension({ id: "acme.box", elements: [definition], create: () => ({}) }),
+          defineWhiteboardExtension({
+            id: "test.capture",
+            create: () => ({
+              layers: [{ id: "test.capture.layer", position: "canvas", component: Capture }],
+            }),
+          }),
+        ]}
+      />
+    )
+  );
+  const [tiltedNode, plainNode] = board.children;
+  // 100×80 的框绕中心 (50,40) 顺时针转 30°：右边中点 (100,40) 落到 (50+50cos30, 40+50sin30)
+  const right = board.getArrowBindPoint(tiltedNode, ARROW_CONNECT_ID.RIGHT)!;
+  expect(right.x).toBeCloseTo(50 + 50 * Math.cos(Math.PI / 6));
+  expect(right.y).toBeCloseTo(65);
+  expect(board.isHit(tiltedNode, 2, 2)).toBe(false);
+  expect(board.isHit(tiltedNode, 50, 40)).toBe(true);
+  expect(board.getBounds(tiltedNode)!.minX).toBeLessThan(0);
+  expect(board.getRotation(plainNode)).toBe(0);
+  expect(board.isHit(plainNode, 302, 2)).toBe(true);
+  expect(board.getBounds(plainNode)).toEqual({ minX: 300, minY: 0, maxX: 400, maxY: 80 });
+});

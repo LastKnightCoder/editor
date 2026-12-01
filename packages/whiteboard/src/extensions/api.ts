@@ -121,6 +121,8 @@ export interface WhiteboardElementDefinition<TData = unknown> {
   interaction?: {
     resize?: { handles?: "corners" | "all"; preserveAspectRatio?: boolean };
     connect?: "rect";
+    /** 小角度倾斜：角度存在几何 rotation（度，绕中心），宿主负责绘制、选框、缩放、命中与属性栏倾斜项；max 为 1～30 */
+    tilt?: { max: number };
   };
   sketch?: true;
   schematic?(element: ElementParam<TData>, context: { dark: boolean }): readonly SchematicShape[];

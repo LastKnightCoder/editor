@@ -5,6 +5,7 @@ import { BoardElement, Operation, FrameElement, type Selection } from "../../typ
 import { SelectionContext } from "../../context";
 import { BoardUtil, FrameUtil, PathUtil } from "../../utils";
 import FloatingAttrBar from "./FloatingAttrBar";
+import { TiltSetter } from "./TiltSetter";
 
 const AttributeSetterContent = ({ suspended = false }: { suspended?: boolean }) => {
   const selection = useSelection();
@@ -114,11 +115,13 @@ const AttributeSetterContent = ({ suspended = false }: { suspended?: boolean }) 
     const element = validElements[0];
 
     const Component = inspectors[element.type];
+    const tiltMax = board.extensions?.getElementDefinition(element.type)?.interaction?.tilt?.max;
 
-    if (Component) {
+    if (Component || tiltMax) {
       return (
         <FloatingAttrBar elements={[element]}>
-          <Component onChange={onElementChange} element={element} />
+          {Component && <Component onChange={onElementChange} element={element} />}
+          {tiltMax && <TiltSetter element={element} max={tiltMax} onChange={onElementChange} />}
         </FloatingAttrBar>
       );
     }

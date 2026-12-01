@@ -84,7 +84,7 @@ export function DockShell({ open, title, model, draft, children }: { open: numbe
         <div className="relative min-h-0 flex-1 overflow-hidden pr-2.5 pl-5">{children}</div>
 
         <div className="box-border flex-none px-5 pt-2 pb-3">
-          <div className="border-line-1 bg-surface relative rounded-[16px] border pt-3 pr-2.5 pb-2.5 pl-3.5">
+          <div data-hit="assist-input" className="border-line-1 bg-surface relative rounded-[16px] border pt-3 pr-2.5 pb-2.5 pl-3.5">
             <div className="text-tau-body-lg min-h-[22px] px-0.5">
               {draft ? (
                 <span>

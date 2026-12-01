@@ -107,6 +107,8 @@ export interface IBoardPlugin {
     customOffset?: CustomOffset,
     children?: BoardElement[]
   ): Point | null;
+  /** 元素当前生效的倾斜角（度，绕中心）；不提供即不倾斜 */
+  getRotation?(board: Board, element: BoardElement): number;
   isElementSelected?(
     board: Board,
     element: BoardElement,

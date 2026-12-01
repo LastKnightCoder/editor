@@ -1178,6 +1178,12 @@ class Board {
     return value.map(element => this.renderElement(element));
   }
 
+  /** 元素当前生效的倾斜角（度）：只有声明了倾斜的元素非 0，其余元素的 rotation 不参与计算 */
+  getRotation(element: BoardElement): number {
+    const plugin = this.plugins.find(plugin => plugin.name === element.type);
+    return plugin?.getRotation?.(this, element) ?? 0;
+  }
+
   getArrowBindPoint(
     element: BoardElement,
     connectId: string,

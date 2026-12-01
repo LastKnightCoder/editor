@@ -158,5 +158,7 @@
   "attributes.mind.palette.autumn": "暖秋",
   "attributes.mind.palette.forest": "森林",
   "attributes.mind.palette.berry": "莓果",
-  "attributes.mind.palette.neon": "霓虹"
+  "attributes.mind.palette.neon": "霓虹",
+  "attributes.tilt": "倾斜",
+  "attributes.tilt.random": "随手一点"
 }

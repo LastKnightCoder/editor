@@ -4,6 +4,7 @@
  * engine/{geometry,ink,levels,random,shape,arrow,types}.ts ← packages/whiteboard/src/utils/sketch/
  * engine/dash.ts ← utils/dash.ts，engine/MindThemeUtil.ts ← utils/MindThemeUtil.ts，engine/mind-themes.ts ← constants/mind-themes.ts，
  * engine/sketchTypes.ts ← types/sketch.ts、types/arrow.ts 里用到的类型。
+ * stickman/{poses,strokes,render,types}.ts ← plugins/tau-plugin-stickman/src/model/（火柴人插件的姿态与笔画），stickman/constants.ts 只留用到的颜色与留白。
  */
 export { sketchShape } from "./engine/shape";
 export { sketchArrow } from "./engine/arrow";

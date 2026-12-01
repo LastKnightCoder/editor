@@ -1,7 +1,7 @@
 import ToolPanelFailure from "../components/Toolbar/ToolPanelFailure";
 import { whiteboardAuthorOwner } from "./authorApi";
 import { assertWhiteboardElementVersions } from "./versions";
-import { createElement, Fragment } from "react";
+import { createElement, Fragment, type ReactNode } from "react";
 import { ElementControls, ElementInteraction } from "./ElementInteraction";
 import type { CommonElement } from "../plugins/CommonPlugin";
 import { resolveSketch, isSketchableType } from "../utils/sketch/resolve";
@@ -41,6 +41,7 @@ import { readDefinitionSchemaVersion, readElementSchemaVersion } from "./element
 import { SELECT_TOOL_ID } from "../constants/tools";
 import { collectChangedElementProblems, WhiteboardValidationError } from "./validation";
 import { UnknownElement } from "../components/UnknownElement";
+import { MAX_TILT, boxCenter, hitTilted, rotatePoint, tiltOf, tiltedBounds } from "../utils/tilt";
 import {
   CONTAINER_KINDS,
   ContainmentBehavior,
@@ -529,6 +530,14 @@ export class ExtensionRuntime {
                 typeof interaction.resize.preserveAspectRatio !== "boolean"))
           )
             return invalidDefinition("元素交互声明无效", type);
+          if (
+            interaction?.tilt !== undefined &&
+            (typeof interaction.tilt !== "object" ||
+              interaction.tilt === null ||
+              typeof interaction.tilt.max !== "number" ||
+              !(interaction.tilt.max >= 1 && interaction.tilt.max <= MAX_TILT))
+          )
+            return invalidDefinition(`tilt.max 必须在 1～${MAX_TILT} 度之间`, type);
           try {
             assertWhiteboardElementVersions(element);
           } catch (error) {
@@ -771,7 +780,11 @@ export class ExtensionRuntime {
       const plugins = [...internalPlugins];
       for (const element of elements) {
         const currentVersion = readDefinitionSchemaVersion(element);
-        const interaction = new ElementInteraction(element.type);
+        const interaction = new ElementInteraction(element.type, node => tilt(node));
+        const tilt = (node: BoardElement) =>
+          isVersionCompatible(node)
+            ? tiltOf(node, resolved(node)?.element.interaction?.tilt?.max)
+            : 0;
         const resolved = (node: BoardElement) => {
           if (board.creationPreviewSession?.owns(node)) return { element, access: "read" as const };
           if (
@@ -807,10 +820,19 @@ export class ExtensionRuntime {
           name: element.type,
           render: (_board, props) => {
             const entry = resolved(props.element);
+            const degrees = tilt(props.element);
+            const center = degrees ? boxCenter(props.element as CommonElement) : null;
+            // 作者按未倾斜的框绘制；倾斜时选框与手柄同组旋转，始终贴合元素
+            const wrap = (...children: ReactNode[]) =>
+              center
+                ? createElement(
+                    "g",
+                    { transform: `rotate(${degrees} ${center.x} ${center.y})` },
+                    ...children
+                  )
+                : createElement(Fragment, null, ...children);
             return isVersionCompatible(props.element) && entry
-              ? createElement(
-                  Fragment,
-                  null,
+              ? wrap(
                   createElement(
                     APIContext,
                     {
@@ -847,22 +869,41 @@ export class ExtensionRuntime {
                 );
           },
           getCapabilities: declaredCapabilities ? () => declaredCapabilities : undefined,
+          getRotation: element.interaction?.tilt ? (_board, node) => tilt(node) : undefined,
           getArrowBindPoint: element.interaction?.connect
-            ? (board, node, point, offset) =>
-                isVersionCompatible(node)
-                  ? interaction.getArrowBindPoint(board, node as CommonElement, point, offset)
-                  : null
+            ? (board, node, point, offset) => {
+                if (!isVersionCompatible(node)) return null;
+                const bound = interaction.getArrowBindPoint(
+                  board,
+                  node as CommonElement,
+                  point,
+                  offset
+                );
+                const degrees = tilt(node);
+                return bound && degrees
+                  ? rotatePoint(bound, boxCenter(node as CommonElement), degrees)
+                  : bound;
+              }
             : undefined,
-          getBounds: element.getBounds
-            ? (_board, node) =>
-                isVersionCompatible(node)
-                  ? (resolved(node)?.element.getBounds?.(clone(node)) ?? defaultBounds(node))
-                  : defaultBounds(node)
-            : undefined,
+          getBounds:
+            element.getBounds || element.interaction?.tilt
+              ? (_board, node) => {
+                  if (!isVersionCompatible(node)) return defaultBounds(node);
+                  const own = resolved(node)?.element.getBounds;
+                  if (own) return own(clone(node)) ?? defaultBounds(node);
+                  const degrees = tilt(node);
+                  return degrees && defaultBounds(node)
+                    ? tiltedBounds(node as CommonElement, degrees)
+                    : defaultBounds(node);
+                }
+              : undefined,
           isHit: (_board, node, x, y) => {
             if (isVersionCompatible(node)) {
               const isHit = resolved(node)?.element.isHit;
               if (isHit) return isHit(clone(node), x, y);
+              const degrees = tilt(node);
+              if (degrees && defaultBounds(node))
+                return hitTilted(node as CommonElement, degrees, { x, y });
               const box = board.getBounds(node);
               return !!box && x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY;
             }

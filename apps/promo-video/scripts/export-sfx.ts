@@ -1,5 +1,5 @@
 // 回放片的音效：从回放时间轴导出事件表，再由 scripts/sfx/sfx.py 合成成 public/sfx/<片名>.mp3
-// 用法（在 apps/promo-video 下）：pnpm sfx tutorial | video-notes | video-notes-promo | notebook-promo；改了章节脚本要重跑，否则声音和画面对不上
+// 用法（在 apps/promo-video 下）：pnpm sfx tutorial | video-notes | video-notes-promo | notebook-promo | whiteboard-promo；改了章节脚本要重跑，否则声音和画面对不上
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import type { Sfx } from "../src/kit/replay.ts";
@@ -20,6 +20,11 @@ const films: Record<string, () => Promise<{ events: Sfx[]; file: string }>> = {
     Promise.all([import("../src/films/feature-films/shared/timeline.ts"), import("../src/films/feature-films/notebook/script.ts")]).then(([timeline, script]) => ({
       events: timeline.sfxEvents(timeline.layout(script.NB_CHAPTERS, script.NB_ENDING_AT)),
       file: "notebook-promo",
+    })),
+  "whiteboard-promo": () =>
+    Promise.all([import("../src/films/feature-films/shared/timeline.ts"), import("../src/films/feature-films/whiteboard/script.ts")]).then(([timeline, script]) => ({
+      events: timeline.sfxEvents(timeline.layout(script.WB_CHAPTERS, script.WB_ENDING_AT)),
+      file: "whiteboard-promo",
     })),
 };
 

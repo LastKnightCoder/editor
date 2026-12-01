@@ -9,7 +9,7 @@ import { Descendant, Node } from "slate";
 import { useEffect, memo, useMemo, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
 import { useSelectState, useBoard, useSketch } from "../../hooks";
-import { ArrowElement, BoardElement } from "../../types";
+import { ArrowElement, BoardElement, EArrowLineType } from "../../types";
 import Arrow from "../Arrow";
 import ArrowActivePoint from "./ArrowActivePoint";
 import ArrowMidPointHandle from "./ArrowMidPointHandle";
@@ -154,6 +154,11 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
 
   const displayColor = getArrowDisplayColor(element, isDark);
   const relationOpacity = mindRelationOpacity(board, element);
+  // 只有正交线按端点倾斜调整首末段；其余线型不读，避免每次渲染查找绑定元素
+  const { sourceRotation, targetRotation } =
+    lineType === EArrowLineType.ORTHOGONAL
+      ? ArrowUtil.getBoundRotations(board, id => BoardUtil.getElementById(board, id), element)
+      : { sourceRotation: 0, targetRotation: 0 };
   const labelPath = useMemo(() => {
     return ArrowUtil.getArrowPath({
       lineType,
@@ -165,8 +170,12 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
       sourceCustomOffset: source.customOffset,
       targetCustomOffset: target.customOffset,
       midPoint,
+      sourceRotation,
+      targetRotation,
     });
   }, [
+    sourceRotation,
+    targetRotation,
     lineType,
     midPoint,
     points,
@@ -530,6 +539,8 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
         animated={animated}
         animationSpeed={animationSpeed}
         midPoint={midPoint}
+        sourceRotation={sourceRotation}
+        targetRotation={targetRotation}
       />
       {shouldRenderDescription && displayAnchor && (
         <foreignObject

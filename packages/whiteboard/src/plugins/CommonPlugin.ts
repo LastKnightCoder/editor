@@ -242,6 +242,18 @@ export abstract class CommonPlugin implements IBoardPlugin {
       endPoint,
       isPreserveRatio
     );
+    return this.applyResizedBBox(board, element, newBBox, position, isPreserveRatio, isAdsorb);
+  }
+
+  /** 把算好的新框经吸附后写入当前节点（只 patch 几何字段）并更新选区。 */
+  protected applyResizedBBox(
+    board: Board,
+    element: CommonElement,
+    newBBox: { x: number; y: number; width: number; height: number },
+    position: EHandlerPosition,
+    isPreserveRatio: boolean,
+    isAdsorb: boolean
+  ): void | CommonElement {
     const newElement = {
       ...element,
       ...newBBox,

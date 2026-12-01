@@ -18,6 +18,8 @@ export type ElementCreateSpec<TData = unknown> = NonNullable<
 >;
 export { useSketch, usePageSketch } from "./extensions/authorHooks";
 export { AttrPopover, AttrToggle, OptionGrid, Seg } from "./chrome";
+export { ElementTextField } from "./extensions/ElementTextField";
+export type { ElementTextFieldProps } from "./extensions/elementTextFieldService";
 export { default as SketchPopover } from "./components/SketchPopover";
 export * as sketch from "./authorSketch";
 export { default as SketchPaths } from "./components/SketchPaths";

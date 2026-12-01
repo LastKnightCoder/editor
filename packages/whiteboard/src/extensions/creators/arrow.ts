@@ -5,6 +5,7 @@ import type { ArrowStylePreset } from "../../utils/ArrowStyleUtil";
 import { getPrevArrowStylePreset } from "../../utils/ArrowStyleUtil";
 import { getNearestCustomConnectCandidate } from "../../utils/ConnectPointUtil";
 import { ArrowConnectTracker } from "../../utils/ArrowConnectTracker";
+import { tryResolveBoardAccess } from "../access";
 import { constrainCreateGeometry } from "../../interactions/createGesture";
 import { ARROW_CONNECT_ID } from "../../constants";
 
@@ -63,7 +64,12 @@ export const arrowCreateGesture: CustomCreateGesture = {
     const preset = getPrevArrowStylePreset();
     // 旧 pointerdown：按住 Alt 时起点吸附最近的自定义连接点，并写入 source 绑定
     const sourceCandidate = ctx.alt
-      ? getNearestCustomConnectCandidate(ctx.api.children, ctx.start, ctx.zoom)
+      ? getNearestCustomConnectCandidate(
+          ctx.api.children,
+          ctx.start,
+          ctx.zoom,
+          element => tryResolveBoardAccess(ctx.api)?.getRotation(element) ?? 0
+        )
       : null;
     const sourceSnap: ArrowSourceSnap | null = sourceCandidate
       ? {

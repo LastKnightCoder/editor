@@ -212,7 +212,7 @@ export class ArrowPlugin implements IBoardPlugin {
     return path;
   }
 
-  isHit(_board: Board, element: ArrowElement, x: number, y: number) {
+  isHit(board: Board, element: ArrowElement, x: number, y: number) {
     const {
       points,
       lineType,
@@ -232,6 +232,9 @@ export class ArrowPlugin implements IBoardPlugin {
       sourceCustomOffset: element.source.customOffset,
       targetCustomOffset: element.target.customOffset,
       midPoint,
+      ...(lineType === EArrowLineType.ORTHOGONAL
+        ? ArrowUtil.getBoundRotations(board, id => BoardUtil.getElementById(board, id), element)
+        : {}),
     });
 
     if (path) {

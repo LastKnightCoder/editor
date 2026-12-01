@@ -1,8 +1,65 @@
-import { EArrowLineType, EMarkerType, Point, GetArrowPathParams, CustomOffset } from "../types";
+import {
+  EArrowLineType,
+  EMarkerType,
+  Point,
+  GetArrowPathParams,
+  CustomOffset,
+  type ArrowElement,
+  type BoardElement,
+} from "../types";
 import { ARROW_SIZE, ARROW_CONNECT_ID } from "../constants";
 import { getConnectEdgeOrientation } from "./ConnectPointUtil";
+import { rotatePoint } from "./tilt";
+
+/** 倾斜端点先沿边缘法线伸出的长度（画布坐标） */
+const TILTED_EDGE_STUB = 20;
+
+/** 连接点所在边的外法线（元素自身方向）；中心或无法判定的自定义点返回 null */
+function edgeNormal(connectId?: string, customOffset?: CustomOffset): Point | null {
+  if (connectId === ARROW_CONNECT_ID.TOP) return { x: 0, y: -1 };
+  if (connectId === ARROW_CONNECT_ID.BOTTOM) return { x: 0, y: 1 };
+  if (connectId === ARROW_CONNECT_ID.LEFT) return { x: -1, y: 0 };
+  if (connectId === ARROW_CONNECT_ID.RIGHT) return { x: 1, y: 0 };
+  if (connectId === ARROW_CONNECT_ID.CUSTOM && customOffset) {
+    const orientation = getConnectEdgeOrientation(connectId, customOffset);
+    if (orientation === "vertical") return { x: 0, y: customOffset.v < 0.5 ? -1 : 1 };
+    if (orientation === "horizontal") return { x: customOffset.u < 0.5 ? -1 : 1, y: 0 };
+  }
+  return null;
+}
+
+function extendAlongEdge(
+  point: Point,
+  connectId: string | undefined,
+  customOffset: CustomOffset | undefined,
+  rotation: number
+): Point {
+  const normal = edgeNormal(connectId, customOffset);
+  if (!normal) return point;
+  const direction = rotatePoint(normal, { x: 0, y: 0 }, rotation);
+  return {
+    x: point.x + direction.x * TILTED_EDGE_STUB,
+    y: point.y + direction.y * TILTED_EDGE_STUB,
+  };
+}
 
 export class ArrowUtil {
+  /** 箭头两端所绑元素的倾斜角（度），未绑定或未倾斜为 0 */
+  static getBoundRotations(
+    board: { getRotation(element: BoardElement): number },
+    find: (id: string) => BoardElement | null | undefined,
+    arrow: Pick<ArrowElement, "source" | "target">
+  ): { sourceRotation: number; targetRotation: number } {
+    const rotation = (bindId?: string) => {
+      const element = bindId ? find(bindId) : null;
+      return element ? board.getRotation(element) : 0;
+    };
+    return {
+      sourceRotation: rotation(arrow.source.bindId),
+      targetRotation: rotation(arrow.target.bindId),
+    };
+  }
+
   static getMiddlePoint = (
     startPoint: Point,
     endPoint: Point,
@@ -54,8 +111,41 @@ export class ArrowUtil {
     }
   };
 
-  // 计算正交线的路径点
+  /**
+   * 正交线路径点。端点所在元素倾斜时（rotation 非 0），先沿倾斜后的边缘法线伸出一小段，
+   * 从伸出点开始再按水平/垂直规则走线，使首末段垂直于倾斜的边、箭头正对边缘。
+   */
   static getOrthogonalPoints = (
+    startPoint: Point,
+    endPoint: Point,
+    sourceConnectId?: string,
+    targetConnectId?: string,
+    sourceCustomOffset?: CustomOffset,
+    targetCustomOffset?: CustomOffset,
+    sourceRotation = 0,
+    targetRotation = 0
+  ): Point[] => {
+    const start = sourceRotation
+      ? extendAlongEdge(startPoint, sourceConnectId, sourceCustomOffset, sourceRotation)
+      : startPoint;
+    const end = targetRotation
+      ? extendAlongEdge(endPoint, targetConnectId, targetCustomOffset, targetRotation)
+      : endPoint;
+    const points = ArrowUtil.getAxisOrthogonalPoints(
+      start,
+      end,
+      sourceConnectId,
+      targetConnectId,
+      sourceCustomOffset,
+      targetCustomOffset
+    );
+    if (start !== startPoint) points.unshift({ ...startPoint });
+    if (end !== endPoint) points.push({ ...endPoint });
+    return points;
+  };
+
+  // 计算正交线的路径点（端点所在边均为水平/垂直）
+  private static getAxisOrthogonalPoints = (
     startPoint: Point,
     endPoint: Point,
     sourceConnectId?: string,
@@ -285,7 +375,9 @@ export class ArrowUtil {
           arrow.sourceConnectId,
           arrow.targetConnectId,
           arrow.sourceCustomOffset,
-          arrow.targetCustomOffset
+          arrow.targetCustomOffset,
+          arrow.sourceRotation,
+          arrow.targetRotation
         );
 
         return orthogonalPoints.reduce((path, point, index) => {

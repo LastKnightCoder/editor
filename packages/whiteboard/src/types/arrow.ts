@@ -59,4 +59,7 @@ export interface GetArrowPathParams {
   sourceCustomOffset?: CustomOffset;
   targetCustomOffset?: CustomOffset;
   midPoint?: Point; // 曲线通过的中间点
+  /** 端点所绑元素的倾斜角（度）；正交线据此让首末段垂直于倾斜的边 */
+  sourceRotation?: number;
+  targetRotation?: number;
 }

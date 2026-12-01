@@ -1,5 +1,5 @@
 /**
- * B 站封面静帧（产品片、视频笔记功能片、编辑器教程片各一套文案和窗口），两种版式：wide（16:9，1920×1080）左字右窗；standard（4:3，1440×1080）上字下窗。
+ * B 站封面静帧（产品片、视频笔记功能片、编辑器教程片、白板宣传片各一套文案和窗口），两种版式：wide（16:9，1920×1080）左字右窗；standard（4:3，1440×1080）上字下窗。
  * 缩成列表缩略图时只认得出两行大字和窗口轮廓，所以字要大、字数要少；
  * B 站信息流在底部约 120px 叠播放量与时长，文字都放在这条带之上。
  */
@@ -15,6 +15,7 @@ import { FEATURE_WINDOW } from "../../mock/videonote";
 import { GALLERY_PAGES } from "../gallery/Gallery";
 import { ArticleWindow } from "../product/scenes/WriteChapter";
 import { TutorialChapterWindow } from "./TutorialChapterWindow";
+import { WhiteboardCoverWindow } from "../feature-films/whiteboard/CoverWindow";
 
 type CoverCopy = {
   kicker: string;
@@ -25,7 +26,7 @@ type CoverCopy = {
   badge: string;
 };
 
-export type CoverFilm = "product" | "videoNotes" | "tutorial";
+export type CoverFilm = "product" | "videoNotes" | "tutorial" | "whiteboard";
 
 export const COVERS: Record<CoverFilm, CoverCopy> = {
   product: {
@@ -41,6 +42,13 @@ export const COVERS: Record<CoverFilm, CoverCopy> = {
     accent: "边看边记",
     features: ["划句摘录", "时间戳", "截帧", "问 AI", "写成电子书"],
     badge: "B 站 / YouTube · 粘个链接就能记",
+  },
+  whiteboard: {
+    kicker: "Tau · 白板",
+    lines: ["摊开资料，", "理清思路。"],
+    accent: "理清思路",
+    features: ["PDF 摘录", "思维导图", "AI 画图", "火柴人", "一键演示"],
+    badge: "手绘风格 · 画完直接放映",
   },
   tutorial: {
     kicker: "Tau · 编辑器教程",
@@ -197,7 +205,25 @@ function Veil({ direction, from, to }: { direction: string; from: number; to: nu
 }
 
 /** 16:9 的窗口：产品片是白板在后、文章居中、知识地图在前；视频笔记是记笔记的窗口在后、问 AI 的窗口在前；教程片是代码与公式在后、标题与列表在前 */
+/** 白板封面取成片最后的状态（手绘画风、小人举旗）：一扇看导图和流程，一扇看两个画框里的资料 */
+const WB_FRAME = 5600;
+const WB_VIEWS = {
+  mind: { x: 2120, y: 440, zoom: 0.95 },
+  frames: { x: 740, y: 300, zoom: 0.82 },
+};
+
 function WideWindows({ film }: { film: CoverFilm }) {
+  if (film === "whiteboard")
+    return (
+      <>
+        <Tilted x={960} y={40} scale={0.56} rotate={4} z={1} size={FEATURE_WINDOW}>
+          <WhiteboardCoverWindow frame={WB_FRAME} view={WB_VIEWS.frames} sketch />
+        </Tilted>
+        <Tilted x={880} y={420} scale={0.62} rotate={-3} z={2} size={FEATURE_WINDOW}>
+          <WhiteboardCoverWindow frame={WB_FRAME} view={WB_VIEWS.mind} sketch />
+        </Tilted>
+      </>
+    );
   if (film === "tutorial")
     return (
       <>
@@ -237,6 +263,17 @@ function WideWindows({ film }: { film: CoverFilm }) {
 
 /** 4:3 的窗口：下方摊开（底部叠播放量的那条带只压到窗口） */
 function StandardWindows({ film }: { film: CoverFilm }) {
+  if (film === "whiteboard")
+    return (
+      <>
+        <Tilted x={-40} y={640} scale={0.5} rotate={-4} z={1} size={FEATURE_WINDOW}>
+          <WhiteboardCoverWindow frame={WB_FRAME} view={WB_VIEWS.frames} sketch />
+        </Tilted>
+        <Tilted x={420} y={580} scale={0.56} rotate={2} z={2} size={FEATURE_WINDOW}>
+          <WhiteboardCoverWindow frame={WB_FRAME} view={WB_VIEWS.mind} sketch />
+        </Tilted>
+      </>
+    );
   if (film === "tutorial")
     return (
       <>
@@ -307,7 +344,7 @@ function StandardCover({ film }: { film: CoverFilm }) {
       <div style={{ position: "absolute", zIndex: 5, left: 90, top: 80, display: "flex", flexDirection: "column", alignItems: "flex-start" }}>
         <Kicker copy={copy} />
         <div style={{ marginTop: 34 }}>
-          <Title copy={copy} size={film === "tutorial" ? 116 : 140} oneLine />
+          <Title copy={copy} size={film === "tutorial" || film === "whiteboard" ? 116 : 140} oneLine />
         </div>
         <div style={{ marginTop: 36, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", maxWidth: 1260 }}>
           <Chips copy={copy} />
