@@ -49,6 +49,31 @@ it("主进程按服务器排序翻页并去重，不遗漏更新查询所需的�
   );
 });
 const bytes = Buffer.from("zip-bytes");
+
+it("目录新增未知分类时仍保留插件、已知分类和可安装版本", async () => {
+  // 旧客户端收到 audio 分类后曾因缺少翻译导致整个插件中心崩溃。
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    mock.fetch.mockResolvedValueOnce(
+      Response.json({
+        data: { items: [{ ...catalogEntry("future"), categories: ["sync", "future-category"] }] },
+      })
+    );
+    const { items } = await fetchPluginCatalog("0.70.2");
+    expect(items[0]).toMatchObject({
+      pluginId: "future",
+      categories: ["sync"],
+      compatible: { releaseId: release.releaseId },
+    });
+    expect(warn).toHaveBeenCalledWith(expect.any(String), {
+      pluginId: "future",
+      categories: ["future-category"],
+    });
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 const release = {
   releaseId: "r1",
   pluginId: "test.center",

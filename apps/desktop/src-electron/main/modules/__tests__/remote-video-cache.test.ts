@@ -1,7 +1,7 @@
 import { RemoteVideoFailure } from "../../../../shared/remote-video-failure";
 // @vitest-environment node
 import { Readable } from "node:stream";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -32,6 +32,14 @@ vi.mock("@/electron", () => ({
 vi.mock("node-fetch", () => ({ default: state.fetch }));
 vi.mock("../../utils/PathUtil", () => ({
   default: { getAppDir: () => state.root, getHomeDir: () => state.root },
+}));
+vi.mock("../../services/library-storage/host", () => ({
+  libraryExecution: {
+    paths: () => ({ location: { root: state.root, locationId: "test", historicalRoots: [] } }),
+  },
+}));
+vi.mock("../../services/library-storage/request", () => ({
+  libraryRequestHandler: (handler: (...args: unknown[]) => unknown) => handler,
 }));
 import cache from "../remote-video-cache";
 beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
@@ -150,4 +158,83 @@ it("未知网络失败和Abort仍走原拒绝，不创建已知DTO或重试", as
     ).rejects.toBe(error);
   }
   expect(state.fetch).toHaveBeenCalledTimes(2);
+});
+
+it("网页响应和伪装成视频的HTML不会落入缓存，可换成视频直链重试", async () => {
+  // 事故中 B 站网页被保存为 .mp4，下载成功后才反复报格式不支持。
+  state.root = await mkdtemp(path.join(os.tmpdir(), "tau-remote-html-"));
+  const packets: Array<Record<string, unknown>> = [];
+  state.sender = {
+    isDestroyed: () => false,
+    send: (_name: string, value: Record<string, unknown>) => packets.push(value),
+  };
+  await cache.init();
+  const commands = await import("@/commands/remote-video-cache");
+  const url = "https://example.invalid/watch";
+  for (const contentType of ["text/html; charset=utf-8", "application/octet-stream"]) {
+    state.fetch.mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers({ "content-type": contentType }),
+      body: Readable.from([
+        Buffer.from("\uFEFF \n<!DOCTYPE HTML><html><body>播放器</body></html>"),
+      ]),
+    });
+    await expect(commands.downloadRemoteVideoWithProgress({ url })).rejects.toMatchObject({
+      code: "not-video",
+    });
+    expect(packets.at(-1)).toMatchObject({ stage: "error", code: "video.remote.error.not-video" });
+    expect(await commands.getRemoteVideoCacheStatus(url)).toBeNull();
+    expect(await readdir(path.join(state.root, "remote-video-cache"))).toEqual([]);
+  }
+  state.fetch.mockResolvedValueOnce({
+    ok: true,
+    headers: new Headers({ "content-type": "video/mp4" }),
+    body: Readable.from([Buffer.from([0, 0, 0, 24, 102, 116, 121, 112])]),
+  });
+  const result = await commands.downloadRemoteVideoWithProgress({ url });
+  expect(result.cached).toBe(false);
+  expect(await commands.getRemoteVideoCacheStatus(url)).toMatchObject({
+    cached: true,
+    fileSize: 8,
+  });
+});
+
+it("下载流中断时删除半成品，不留下可播放缓存", async () => {
+  state.root = await mkdtemp(path.join(os.tmpdir(), "tau-remote-stream-"));
+  state.sender = { isDestroyed: () => false, send: () => undefined };
+  const error = new Error("connection interrupted");
+  state.fetch.mockResolvedValueOnce({
+    ok: true,
+    headers: new Headers({ "content-type": "video/mp4" }),
+    body: Readable.from(
+      (async function* () {
+        yield Buffer.from([0, 0, 0, 24]);
+        throw error;
+      })()
+    ),
+  });
+  await cache.init();
+  const commands = await import("@/commands/remote-video-cache");
+  const url = "https://example.invalid/interrupted.mp4";
+  await expect(commands.downloadRemoteVideoWithProgress({ url })).rejects.toBe(error);
+  expect(await commands.getRemoteVideoCacheStatus(url)).toBeNull();
+  expect(await readdir(path.join(state.root, "remote-video-cache"))).toEqual([]);
+});
+
+it("旧版误缓存的网页失效时保留用户提供的原文件", async () => {
+  state.root = await mkdtemp(path.join(os.tmpdir(), "tau-remote-stale-html-"));
+  state.sender = { isDestroyed: () => false, send: () => undefined };
+  const filename = path.join(state.root, "user-file.mp4");
+  const html = "<html><body>Not a video</body></html>";
+  await writeFile(filename, html);
+  await cache.init();
+  const commands = await import("@/commands/remote-video-cache");
+  const url = "https://example.invalid/watch";
+  await commands.addRemoteVideoCacheEntry({ url, localPath: filename });
+  expect(await commands.getRemoteVideoCacheStatus(url)).toBeNull();
+  const index = JSON.parse(
+    await readFile(path.join(state.root, "remote-video-cache.json"), "utf8")
+  );
+  expect(Object.keys(index.entries)).toEqual([]);
+  expect(await readFile(filename, "utf8")).toBe(html);
 });

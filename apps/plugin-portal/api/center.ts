@@ -1,4 +1,3 @@
-import { isPluginCategory } from "@tau/plugins/package";
 import { distributionPackageKind } from "@tau/plugins/template";
 import {
   normalizeCenterHost,
@@ -36,6 +35,7 @@ import {
 } from "./catalog-data";
 import { downloadPublishedRelease, type ReleaseRow } from "./releases";
 import { portablePlatformEnabled } from "./portable-review";
+import { catalogCategories } from "./catalog-categories";
 
 interface Position {
   rank: number;
@@ -228,7 +228,7 @@ function* entries(
       pluginId: id,
       name: latest.name,
       description: latest.description,
-      categories: strings(latest.categories).filter(isPluginCategory),
+      categories: catalogCategories(strings(latest.categories), query.host),
       keywords: strings(latest.keywords),
       ...(i18n ? { i18n } : {}),
       ...(locales ? { locales } : {}),
@@ -254,7 +254,7 @@ function facets(data: CatalogData, query: ReturnType<typeof normalizeCenterQuery
         row => platform === "all" || Object.hasOwn(JSON.parse(row.targets_json), platform)
       );
       if (!latest || !matchesCatalogQuery(latest, query.q)) continue;
-      const categories = strings(latest.categories).filter(isPluginCategory);
+      const categories = catalogCategories(strings(latest.categories), query.host);
       if (!query.category || categories.includes(query.category)) platformCounts[platform]++;
       if (platform === query.platform)
         for (const category of categories)

@@ -38,8 +38,6 @@ import {
 import type { IPublishFaviconConfig } from "@/types/publish";
 
 export type ConnectionState = "idle" | "checking" | "ok" | "fail";
-const isUserCanceled = (error: unknown) =>
-  error instanceof Error && error.message === "User canceled file selection";
 const updateSetting = (
   recipe: (draft: ReturnType<typeof useSettingStore.getState>["setting"]) => void
 ) => useSettingStore.setState(s => ({ setting: produce(s.setting, recipe) }));
@@ -187,7 +185,6 @@ export function usePublishConfig() {
       );
       toast.success(publishFeedback("favicon.cached"));
     } catch (error) {
-      if (isUserCanceled(error)) return;
       toast.error(
         publishFeedback("favicon.selectFailed", {
           error: error instanceof Error ? error.message : String(error),

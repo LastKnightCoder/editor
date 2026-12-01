@@ -1,6 +1,7 @@
 import { app, net } from "electron";
 import { createHash } from "node:crypto";
 import { comparePluginVersions } from "@tau/plugins/host";
+import { isPluginCategory } from "@tau/plugins/package";
 import type { LocalPluginSource } from "@/types/plugin-local";
 import type { PluginCatalog, PluginRelease, PluginVersionRecord } from "@/types/plugin-center";
 import type { PluginCatalogSort } from "@/types/plugin-center";
@@ -133,15 +134,24 @@ export async function fetchPluginCatalog(
       true
     );
     windowStart ??= page.windowStart;
-    for (const item of page.items)
-      if (!entries.has(item.pluginId))
+    for (const item of page.items) {
+      if (!entries.has(item.pluginId)) {
+        const categories: unknown[] = Array.isArray(item.categories) ? item.categories : [];
+        const unknownCategories = categories.filter(category => !isPluginCategory(category));
+        if (unknownCategories.length)
+          console.warn("[plugin-center] 忽略客户端尚不支持的分类", {
+            pluginId: item.pluginId,
+            categories: unknownCategories,
+          });
         entries.set(item.pluginId, {
           ...item,
-          categories: [...item.categories],
+          categories: categories.filter(isPluginCategory),
           keywords: [...item.keywords],
           latest: catalogVersion(item.latest),
           compatible: item.compatible ? catalogVersion(item.compatible) : null,
         });
+      }
+    }
     if (!page.nextCursor) break;
     if (seen.has(page.nextCursor)) throw new Error("插件目录分页异常，请刷新重试");
     seen.add(page.nextCursor);

@@ -29,6 +29,10 @@ export function getDatabaseConnection(databaseName: string): DatabaseConnection 
   return connections.get(databaseKey(databaseName));
 }
 
+export function getWindowDatabaseConnection(): DatabaseConnection | undefined {
+  return connected;
+}
+
 export function subscribeDatabaseConnections(listener: () => void): () => void {
   connectionListeners.add(listener);
   return () => connectionListeners.delete(listener);

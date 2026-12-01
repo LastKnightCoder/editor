@@ -1,4 +1,4 @@
-import { ipcMain, dialog, shell } from "electron";
+import { ipcMain, dialog, shell, type OpenDialogOptions } from "electron";
 import { basename, parse, extname, join, resolve } from "node:path";
 import { exec } from "node:child_process";
 import { getFonts } from "font-list";
@@ -100,22 +100,11 @@ class ResourceModule implements Module {
     }
   }
 
-  selectFile(options = { properties: ["openFile"] }): Promise<string[] | null> {
-    return new Promise((resolve, reject) => {
-      dialog
-        // @ts-ignore
-        .showOpenDialog(options)
-        .then(result => {
-          if (result.canceled) {
-            reject(new Error("User canceled file selection"));
-          } else {
-            resolve(result.filePaths);
-          }
-        })
-        .catch(err => {
-          reject(err);
-        });
-    });
+  async selectFile(
+    options: OpenDialogOptions = { properties: ["openFile"] }
+  ): Promise<string[] | null> {
+    const result = await dialog.showOpenDialog(options);
+    return result.canceled ? null : result.filePaths;
   }
 
   getFileBaseName(filePath: string, noExtension?: boolean) {

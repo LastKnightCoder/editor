@@ -182,6 +182,43 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("旧桌面浏览新分类时保留插件与可安装版本，只隐藏不支持的分类", async () => {
+  // 0.70.2 的分类词典没有 audio，目录返回该值会让整个插件中心渲染失败。
+  const current = await approve(
+    skillZip({ desktop: true, manifest: { categories: ["audio", "skill"] } })
+  );
+  const host = {
+    ...centerHost,
+    platform: "desktop",
+    appVersion: "0.70.2",
+    formatVersions: [1, 2, 3, 4],
+  };
+  for (const appVersion of ["0.70.1", "0.70.2"]) {
+    for (const response of [
+      await request("/v2/catalog/query", { platform: "desktop", host: { ...host, appVersion } }),
+      await request(`/v1/catalog?appVersion=${appVersion}`),
+    ]) {
+      expect(response.status).toBe(200);
+      const { data } = await response.json();
+      expect(data.items[0]).toMatchObject({
+        pluginId: "test.portable",
+        categories: ["skill"],
+        latest: { releaseId: current.release.id },
+        compatible: { releaseId: current.release.id },
+      });
+      expect(data.categoryCounts).toEqual({ skill: 1 });
+    }
+  }
+  for (const input of [
+    { platform: "desktop", host: { ...host, appVersion: "0.70.3" } },
+    { platform: "desktop" },
+  ]) {
+    const { data } = await (await request("/v2/catalog/query", input)).json();
+    expect(data.items[0].categories).toEqual(["audio", "skill"]);
+    expect(data.categoryCounts).toEqual({ audio: 1, skill: 1 });
+  }
+});
+
 it("统一后台包必须经系统审核，旧宿主保持旧版且历史下载字节不变", async () => {
   const oldBytes = zip("1.0.0", {}, true);
   const old = await approve(oldBytes);

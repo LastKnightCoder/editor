@@ -172,9 +172,9 @@ describe("EmbeddingIndexOrchestrator(video-note)", () => {
 
   it("未选择资料库或连接尚未建立时不读取索引库", async () => {
     // 首次启动曾把空库名交给索引路径解析，误报数据库名称非法。
-    await (embeddingIndexOrchestrator as any).reconcileForCurrentDb("", {}, "startup_reconcile");
+    await embeddingIndexOrchestrator["reconcileForCurrentDb"]("", {}, "startup_reconcile");
     mockContext.databaseModuleMock.getDatabase.mockReturnValueOnce(undefined);
-    await (embeddingIndexOrchestrator as any).reconcileForCurrentDb(
+    await embeddingIndexOrchestrator["reconcileForCurrentDb"](
       "pending.db",
       {},
       "startup_reconcile"
@@ -187,11 +187,7 @@ describe("EmbeddingIndexOrchestrator(video-note)", () => {
     mockContext.databaseModuleMock.getDatabase
       .mockReturnValueOnce({ name: "data.db" })
       .mockReturnValueOnce(undefined);
-    await (embeddingIndexOrchestrator as any).reconcileForCurrentDb(
-      "data.db",
-      {},
-      "startup_reconcile"
-    );
+    await embeddingIndexOrchestrator["reconcileForCurrentDb"]("data.db", {}, "startup_reconcile");
     expect(mockContext.databaseModuleMock.getIndexDatabase).not.toHaveBeenCalled();
     expect(mockContext.metaStore.size).toBe(0);
   });

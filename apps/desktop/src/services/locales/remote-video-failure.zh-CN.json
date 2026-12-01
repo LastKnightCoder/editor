@@ -1,4 +1,5 @@
 {
   "failure.http": "视频下载失败：HTTP {{status}}",
-  "failure.arguments": "缺少视频链接或本地路径"
+  "failure.arguments": "缺少视频链接或本地路径",
+  "failure.not-video": "链接返回的不是视频文件，请使用视频直链，或通过对应的视频来源插件添加"
 }

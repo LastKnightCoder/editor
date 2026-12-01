@@ -254,6 +254,25 @@ it("发现页安装后立即登记并启用，用户可从已安装停用", asyn
   expect(mock.preferences.get(ID)).toBe(false);
 });
 
+it("旧缓存中的未知分类不阻断浏览、详情与安装", async () => {
+  // 主进程升级前写入或已缓存的目录也可能携带当前客户端不认识的分类。
+  const external: PluginCatalog = JSON.parse(
+    JSON.stringify({
+      ...catalog,
+      items: [{ ...catalog.items[0], categories: ["future-category"] }],
+    })
+  );
+  mock.catalog.mockResolvedValue(external);
+  await act(async () => client.invalidateQueries({ queryKey: ["plugins", "catalog"] }));
+  await settle();
+  await act(async () => navigator?.push(PLUGIN_DETAIL_KEY, { pluginId: ID }));
+  await settle();
+  await click("安装");
+  await click("安装", dialog());
+  expect(mock.stage).toHaveBeenCalledWith("r1");
+  expect(runtime.host.getState(ID)).toBe("active");
+});
+
 it("勾选不再提示后再次安装普通插件直接开始，可从插件页菜单恢复提示", async () => {
   await click("安装");
   const skip = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]');
@@ -523,7 +542,7 @@ it("详情页按实际注册列出此插件提供的功能，并显示作者填�
   if (!aside) throw new Error("详情侧栏不存在");
   expect(aside.textContent).toContain("分类AI");
   const items = [...aside.querySelectorAll("li")].map(item => item.textContent);
-  expect(items).toEqual(["命令2", "Skill1"]);
+  expect(items).toEqual(["命令2", "Skill"]);
 });
 
 it("更新页「全部更新」并行下载全部可更新插件，单项按钮同步显示进度", async () => {

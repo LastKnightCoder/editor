@@ -4,6 +4,8 @@ import { ipcMain, WebContents } from "electron";
 import path from "node:path";
 import fs from "node:fs/promises";
 import crypto from "node:crypto";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import log from "electron-log";
 import fetch from "node-fetch";
 import PathUtil from "../utils/PathUtil";
@@ -91,10 +93,25 @@ const removeRemoteResourceMapping = (url: string, filename: string) =>
 async function ensureEntry(entry: RemoteVideoCacheEntry): Promise<RemoteVideoCacheEntry | null> {
   try {
     entry.localPath = path.resolve(resolveLocalPath(entry.localPath));
-    await fs.access(entry.localPath);
+    await assertVideoFile(entry.localPath);
     return entry;
-  } catch {
+  } catch (error) {
+    if (error instanceof RemoteVideoFailure)
+      log.warn("[RemoteVideoCache] 忽略无效的视频缓存", { id: entry.id });
     return null;
+  }
+}
+
+async function assertVideoFile(filename: string): Promise<void> {
+  const file = await fs.open(filename, "r");
+  try {
+    const buffer = Buffer.alloc(1024);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+    const head = buffer.subarray(0, bytesRead).toString("utf8").trimStart();
+    if (!bytesRead || /^(?:<!doctype\s+html\b|<(?:html|head|body)\b)/i.test(head))
+      throw new RemoteVideoFailure("not-video");
+  } finally {
+    await file.close();
   }
 }
 
@@ -156,44 +173,44 @@ async function downloadFileWithProgress(
     throw new RemoteVideoFailure("http", { status: response.status });
   }
 
+  const contentType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  if (
+    !response.body ||
+    ["text/html", "application/xhtml+xml", "application/json"].includes(contentType ?? "")
+  ) {
+    if (response.body instanceof Readable) response.body.destroy();
+    throw new RemoteVideoFailure("not-video");
+  }
+
   const totalSize = parseInt(response.headers.get("content-length") || "0");
   let downloadedSize = 0;
 
   const fileHandle = await fs.open(outputPath, "w");
-  const writer = fileHandle.createWriteStream();
-
-  return new Promise((resolve, reject) => {
-    response.body?.on("data", (chunk: Buffer) => {
-      downloadedSize += chunk.length;
-      writer.write(chunk);
-
-      if (requestId) {
-        const percent = totalSize > 0 ? (downloadedSize / totalSize) * 100 : 0;
-        sendProgressEvent({
-          requestId,
-          stage: "downloading",
-          progress: percent,
-          message: `Downloading video... ${percent.toFixed(1)}%`,
-          code: "video.remote.downloading",
-          params: { percent },
-          downloaded: downloadedSize,
-          total: totalSize,
-        });
-      }
-    });
-
-    response.body?.on("end", async () => {
-      await writer.end();
-      await fileHandle.close();
-      resolve(downloadedSize);
-    });
-
-    response.body?.on("error", async error => {
-      await writer.end();
-      await fileHandle.close();
-      reject(error);
-    });
-  });
+  await pipeline(
+    response.body,
+    new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        downloadedSize += chunk.length;
+        if (requestId) {
+          const percent = totalSize > 0 ? (downloadedSize / totalSize) * 100 : 0;
+          sendProgressEvent({
+            requestId,
+            stage: "downloading",
+            progress: percent,
+            message: `Downloading video... ${percent.toFixed(1)}%`,
+            code: "video.remote.downloading",
+            params: { percent },
+            downloaded: downloadedSize,
+            total: totalSize,
+          });
+        }
+        callback(null, chunk);
+      },
+    }),
+    fileHandle.createWriteStream()
+  );
+  await assertVideoFile(outputPath);
+  return downloadedSize;
 }
 
 async function cacheRemoteVideo(
@@ -294,10 +311,12 @@ async function cacheRemoteVideo(
               code: "video.remote.error.http",
               params: { status: error.params.status },
             }
-          : {
-              code: "video.remote.error",
-              params: { error: error instanceof Error ? error.message : String(error) },
-            }),
+          : error instanceof RemoteVideoFailure && error.code === "not-video"
+            ? { code: "video.remote.error.not-video" }
+            : {
+                code: "video.remote.error",
+                params: { error: error instanceof Error ? error.message : String(error) },
+              }),
       });
     }
 

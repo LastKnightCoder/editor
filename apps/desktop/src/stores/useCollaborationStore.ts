@@ -6,15 +6,25 @@
  */
 
 import { create } from "zustand";
-import { getCollaborationState } from "@/commands";
+import { getCollaborationState } from "@/commands/collaboration";
+import { withModule } from "@/commands/module-init";
 import { on } from "@/electron";
+import {
+  bindDatabaseCommands,
+  getDatabaseConnection,
+  getWindowDatabaseConnection,
+  subscribeDatabaseConnections,
+} from "@/services/command-context";
+import useGlobalStateStore from "./useGlobalStateStore";
+import useSettingStore from "./useSettingStore";
+import type { DatabaseConnection } from "@/types/database-connection";
 import { DEFAULT_COLLABORATION_URL, type CollaborationState } from "@tau/collaboration";
 
 // 直接看桥是否注入（与 @/electron 的 isElectron 同一判据）；模块加载即接线，不读可被测试替身省略的导出
 const hasBridge = typeof window !== "undefined" && Boolean(window.electron);
 
 interface State extends CollaborationState {
-  /** 已收到主进程的真实状态（此前是占位值，界面不应据此显示空态） */
+  /** 首次读取已完成；失败由 error 表达，等待期间不显示占位空态。 */
   synced: boolean;
 }
 
@@ -28,9 +38,13 @@ const useCollaborationStore = create<State>()(() => ({
 }));
 
 function connect() {
-  on("collaboration:state", (_event, state: CollaborationState) =>
-    useCollaborationStore.setState({ ...state, synced: true })
-  );
+  let connection: DatabaseConnection | undefined;
+  let revision = 0;
+  on("collaboration:state", (_event, state: CollaborationState) => {
+    if (!connection) return;
+    revision++;
+    useCollaborationStore.setState({ ...state, error: state.error, synced: true });
+  });
   on(
     "collaboration:removed",
     (_event, { documentId, replaced }: { documentId: string; replaced?: boolean }) => {
@@ -41,15 +55,46 @@ function connect() {
       }));
     }
   );
-  // 主进程协作模块在窗口显示后初始化，首拉失败时按秒重试
-  const load = (remaining: number) => {
-    void getCollaborationState()
-      .then(state => useCollaborationStore.setState({ ...state, synced: true }))
-      .catch(() => {
-        if (remaining > 0) setTimeout(() => load(remaining - 1), 1000);
+  const load = () => {
+    const { inited, setting } = useSettingStore.getState();
+    const active = setting.database.active;
+    const known =
+      inited && useGlobalStateStore.getState().databaseStatus[active] === "ready"
+        ? getDatabaseConnection(active)
+        : undefined;
+    const next =
+      known?.connectionId === getWindowDatabaseConnection()?.connectionId ? known : undefined;
+    if (connection?.connectionId === next?.connectionId) return;
+    connection = next;
+    const requestRevision = ++revision;
+    useCollaborationStore.setState({
+      sessions: [],
+      requests: [],
+      whiteboards: [],
+      error: undefined,
+      nickname: "",
+      synced: false,
+    });
+    if (!next) return;
+    const commands = bindDatabaseCommands({ getCollaborationState }, next);
+    void withModule("collaboration", () => commands.getCollaborationState())
+      .then(state => {
+        if (requestRevision === revision)
+          useCollaborationStore.setState({ ...state, error: state.error, synced: true });
+      })
+      .catch(error => {
+        if (requestRevision !== revision) return;
+        console.warn("[collaboration] 读取协作状态失败", error);
+        useCollaborationStore.setState({
+          error: error instanceof Error ? error.message : String(error),
+          synced: true,
+        });
       });
   };
-  load(20);
+  useSettingStore.subscribe(load);
+  useGlobalStateStore.subscribe(load);
+  subscribeDatabaseConnections(load);
+  load();
 }
 
 if (hasBridge) connect();

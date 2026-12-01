@@ -139,7 +139,6 @@ export function usePublishRun(config: PublishConfig) {
         if (!paths || paths.length === 0) return;
         targetDir = paths[0];
       } catch (error) {
-        if (error instanceof Error && error.message === "User canceled file selection") return;
         toast.error(executionFeedback("directory.failed", { error: String(error) }));
         return;
       }
