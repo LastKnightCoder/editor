@@ -33,11 +33,12 @@ import { boxCenter, builtinRotation } from "./utils/tilt";
 /** 内置元素旋转：外包一层绕中心旋转的组，元素自己画的选中框、手柄与连接点随之一起转 */
 function rotateRendered(element: BoardElement, content: React.ReactNode) {
   const degrees = builtinRotation(element);
-  if (!degrees) return content;
-  const center = boxCenter(
-    element as BoardElement & { x: number; y: number; width: number; height: number }
+  const center = degrees
+    ? boxCenter(element as BoardElement & { x: number; y: number; width: number; height: number })
+    : null;
+  return (
+    <g transform={center ? `rotate(${degrees} ${center.x} ${center.y})` : undefined}>{content}</g>
   );
-  return <g transform={`rotate(${degrees} ${center.x} ${center.y})`}>{content}</g>;
 }
 
 import BoardOperations from "./utils/BoardOperations";

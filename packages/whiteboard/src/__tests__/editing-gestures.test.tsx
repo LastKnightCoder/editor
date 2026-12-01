@@ -416,6 +416,47 @@ it("选中时解锁会重新启用缩放手柄", async () => {
   expect(board.children[0]).toMatchObject({ x: 50, y: 50, width: 350, height: 350 });
 });
 
+// 回归：旋转手柄只读可变 Board 字段，工具或只读状态变化后没有更新交互状态。
+it("切换工具或只读状态会停用旋转手柄，恢复后同一手柄仍能发起旋转", async () => {
+  const { board, host } = await renderBoard([card("turn", 100, 100)]);
+  await act(async () => extensionsOf(board).api.select(["turn"]));
+  const handle = host.querySelector("[data-rotate-handle]");
+  if (!handle) throw new Error("旋转手柄未挂载");
+  expect(handle.getAttribute("aria-hidden")).toBe("false");
+  await act(async () => board.setActiveTool(HAND_TOOL_ID));
+  expect(handle.getAttribute("aria-hidden")).toBe("true");
+  await act(async () => board.setActiveTool("tau.select"));
+  await act(async () => {
+    board.readonly = true;
+  });
+  expect(handle.getAttribute("aria-hidden")).toBe("true");
+  await act(async () => {
+    board.readonly = false;
+  });
+  expect(handle.getAttribute("aria-hidden")).toBe("false");
+  await act(async () =>
+    handle.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: 140,
+        clientY: 74,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  );
+  const end = new MouseEvent("pointerup", {
+    clientX: 191,
+    clientY: 125,
+    button: 0,
+  }) as PointerEvent;
+  await act(async () => {
+    board.interactions.routeGlobalPointerMove(end);
+    board.interactions.routeGlobalPointerUp(end);
+  });
+  expect(board.children[0].rotation).toBeCloseTo(90);
+});
+
 it("画框标题双击不会进入背后的组，锁定标题不进入编辑", async () => {
   const { board, host } = await renderBoard([
     card("a", 500, 60, { groupId: "g" }),

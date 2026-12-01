@@ -16,6 +16,21 @@ const mind = (patch: Record<string, unknown>, children: unknown[] = []) => ({
 });
 
 describe("buildSchematic", () => {
+  // 回归：旋转只作用于图元、范围仍取原框，长条旋转后会被示意图裁掉。
+  it("视口完整包含旋转后的细长元素", () => {
+    const schematic = buildSchematic(
+      [{ id: "turned", type: "image", x: 0, y: 0, width: 2000, height: 20, rotation: 90 }],
+      { aspect: 16 / 9, dark: false }
+    );
+    if (!schematic) throw new Error("非空示意图未生成");
+    // 中心 (1000,10)，旋转后的外接框为 x=990~1010、y=-990~1010。
+    const box = schematic.viewBox;
+    expect(box.x).toBeLessThan(990);
+    expect(box.x + box.w).toBeGreaterThan(1010);
+    expect(box.y).toBeLessThan(-990);
+    expect(box.y + box.h).toBeGreaterThan(1010);
+  });
+
   it("空画布返回 null", () => {
     expect(buildSchematic([], opts)).toBeNull();
     expect(buildSchematic(undefined, opts)).toBeNull();

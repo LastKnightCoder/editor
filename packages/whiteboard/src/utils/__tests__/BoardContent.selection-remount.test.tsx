@@ -253,6 +253,51 @@ const RenderHarness = ({
 };
 
 describe("BoardContent 选中变化稳定性", () => {
+  // 回归：跨过 0° 时旋转包装层曾改变组件层级，导致嵌入内容重载。
+  it("旋转跨过零度并撤销重做时保留资源实例和未提交输入", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const captured: { board?: Board } = {};
+    try {
+      await act(async () =>
+        root.render(
+          <RenderHarness
+            initChildren={[
+              { id: "webview", type: "webview", x: 100, y: 100, width: 200, height: 100 },
+            ]}
+            onBoardReady={board => {
+              captured.board = board;
+            }}
+          />
+        )
+      );
+      const board = captured.board;
+      const input = host.querySelector("input");
+      if (!board || !input) throw new Error("嵌入内容未挂载");
+      input.value = "尚未提交的编辑";
+      for (const rotation of [45, 0, -45]) {
+        await act(async () =>
+          board.apply({
+            type: "set_node",
+            path: [0],
+            properties: { rotation: board.children[0].rotation },
+            newProperties: { rotation },
+          })
+        );
+        expect(host.querySelector("input")).toBe(input);
+        expect(input.value).toBe("尚未提交的编辑");
+      }
+      await act(async () => board.undo());
+      await act(async () => board.redo());
+      expect(host.querySelector("input")).toBe(input);
+      expect(input.value).toBe("尚未提交的编辑");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
   it.each(
     [false, true].flatMap(strict => [false, true].map(registered => [strict, registered] as const))
   )(

@@ -81,5 +81,6 @@
   "menus.edit.distributeAndSize": "Distribute and size",
   "menus.edit.flipHorizontal": "Flip horizontal",
   "menus.edit.flipVertical": "Flip vertical",
-  "menus.edit.reason.flip": "Only shapes, images and freehand can flip"
+  "menus.edit.reason.flip": "Only shapes, images and freehand can flip",
+  "menus.edit.reason.layoutTransform": "Flip items inside columns one at a time"
 }

@@ -1,4 +1,8 @@
-import { exportWhiteboardTransfer, prepareWhiteboardTransfer } from "@tau/collaboration";
+import {
+  exportWhiteboardTransfer,
+  prepareWhiteboardTransfer,
+  type TransferElement,
+} from "@tau/collaboration";
 import { BoardUtil } from "../utils/BoardUtil";
 import type { ElementDropDestination } from "../utils/ElementDropUtil";
 import type { BoardElement } from "../types/element";
@@ -84,6 +88,19 @@ export async function importFile(binding: CanvasBinding, file: Blob, allPages = 
 const anchorBefore = (id?: string): import("@tau/collaboration").WhiteboardAnchor =>
   id ? { beforeId: id } : {};
 
+function dropElement(node: TransferElement): BoardElement {
+  return {
+    ...node.data,
+    ...node.geometry,
+    id: node.id,
+    type: node.type,
+    contractId: node.contractId,
+    data: node.data,
+    style: node.style,
+    children: node.children.map(dropElement),
+  };
+}
+
 export async function importTransfer(
   binding: CanvasBinding,
   bundle: import("@tau/collaboration").WhiteboardTransfer,
@@ -136,30 +153,50 @@ export async function importTransfer(
   check?.();
   if (!valid() || binding.page !== page) throw new Error("导入目标已变化，原内容未改变");
   assertWritable(binding);
+  const dropElements = destinations.length
+    ? bundle.pages.flatMap(page => page.elements.map(dropElement))
+    : [];
   for (const destination of destinations) {
     const container = BoardUtil.getElementById(board, destination.containerId);
     if (allPages || !container || !canEditElement(binding, container.id))
       throw new Error("副本落点已失效");
     const beforeId = container.children?.[destination.index]?.id;
-    for (const node of bundle.pages.flatMap(page => page.elements)) {
-      if (!destination.elementIds.includes(node.id)) continue;
-      const id = plan.ids.get(node.id);
-      const element = {
-        ...node.geometry,
-        ...node.data,
-        id: node.id,
-        type: node.type,
-      } as BoardElement;
+    const inserted: BoardElement[] = [];
+    for (const element of dropElements) {
+      if (!destination.elementIds.includes(element.id)) continue;
+      const id = plan.ids.get(element.id);
       if (
         id &&
         board.capabilityService.canBeContained(element) &&
         board.capabilityService.canContain(container, element)
-      )
+      ) {
+        inserted.push(element);
         plan.commands.push({
           type: "move_node",
           id,
           parent: { kind: "element", id: container.id },
           ...anchorBefore(beforeId),
+        });
+      }
+    }
+    if (container.autoResize && inserted.length) {
+      const next = board.capabilityService.layoutContainer({
+        ...container,
+        children: [...(container.children ?? []), ...inserted],
+      });
+      if ((["x", "y", "width", "height"] as const).some(key => next[key] !== container[key]))
+        plan.commands.push({
+          type: "set_node",
+          id: container.id,
+          patch: {
+            geometry: {
+              x: next.x,
+              y: next.y,
+              width: next.width,
+              height: next.height,
+              rotation: container.rotation ?? 0,
+            },
+          },
         });
     }
   }

@@ -1,4 +1,4 @@
-import { boxCenter, builtinRotation, flipTransform } from "../utils/tilt";
+import { boxCenter, builtinRotation, flipTransform, tiltedBounds } from "../utils/tilt";
 /**
  * 白板页示意图：直接从页数据（元素树）生成一张简略的结构示意，替代真实截图。
  * 只保留结构与颜色——思维导图画成色块 + 连线、文本卡片画成若干灰条、媒体画成占位图标，
@@ -385,7 +385,11 @@ function element(ctx: Ctx, e: AnyElement) {
   if (!hasBox(e)) return;
   if (e.type === "mind-node") return mindTree(ctx, e);
 
-  grow(ctx, e.x, e.y, e.width, e.height);
+  const bounds = tiltedBounds(
+    { x: e.x, y: e.y, width: e.width, height: e.height },
+    builtinRotation(e)
+  );
+  grow(ctx, bounds.minX, bounds.minY, bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
   const definition = ctx.definitions.get(e.type);
   if (
     definition?.schematic &&
@@ -403,14 +407,14 @@ function element(ctx: Ctx, e: AnyElement) {
     }
   }
   const transform = elementTransform(e);
-  if (transform) {
-    // 先按未旋转、未翻转画出图元，再整体套上变换
-    const start = ctx.shapes.length;
-    element(ctx, { ...e, rotation: 0, flipX: false, flipY: false });
+  const start = ctx.shapes.length;
+  drawBuiltinElement(ctx, e);
+  if (transform)
     for (let index = start; index < ctx.shapes.length; index++)
       ctx.shapes[index] = { ...ctx.shapes[index], transform };
-    return;
-  }
+}
+
+function drawBuiltinElement(ctx: Ctx, e: AnyElement) {
   switch (e.type) {
     case "richtext":
     case "document":

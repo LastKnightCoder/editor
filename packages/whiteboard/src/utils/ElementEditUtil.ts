@@ -221,9 +221,21 @@ export const ungroupElements = (board: Board, elements: BoardElement[]): boolean
 
 export type FlipAxis = "horizontal" | "vertical";
 
+/** 有序容器管理成员位置，多选变换不能直接写回这些派生坐标。 */
+export const hasLayoutManagedTransform = (board: Board, elements: readonly BoardElement[]) =>
+  elements.length > 1 &&
+  elements.some(element => {
+    const parent = BoardUtil.getParent(board, element);
+    return parent && board.capabilityService.hasOrderedChildren(parent);
+  });
+
 /** 翻转目标：未锁定的形状、图片与手写 */
-export const getFlipTargets = (board: Board, elements: readonly BoardElement[]) =>
-  getUnlockedTargets(board, [...elements]).filter(element => FLIPPABLE_TYPES.has(element.type));
+export const getFlipTargets = (board: Board, elements: readonly BoardElement[]) => {
+  const targets = getUnlockedTargets(board, [...elements]).filter(element =>
+    FLIPPABLE_TYPES.has(element.type)
+  );
+  return hasLayoutManagedTransform(board, targets) ? [] : targets;
+};
 
 /**
  * 翻转：切换 flipX / flipY 并取反角度；多选时以选区中心为轴，同时镜像各元素的位置。
@@ -265,7 +277,7 @@ export const getRotateTargets = (board: Board, elements: readonly BoardElement[]
       typeof element.x === "number" &&
       typeof element.width === "number"
   );
-  return rotatable ? targets : [];
+  return rotatable && !hasLayoutManagedTransform(board, targets) ? targets : [];
 };
 
 /** 对齐与匹配尺寸的目标：去掉连线、容器内部元素与锁定元素 */

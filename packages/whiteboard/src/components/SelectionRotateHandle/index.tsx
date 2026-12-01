@@ -1,7 +1,15 @@
 import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { SELECT_RECT_STROKE, SELECT_RECT_STROKE_WIDTH } from "../../constants";
 import { SELECT_TOOL_ID } from "../../constants/tools";
-import { useBoard, useBoardState, useSelection, useZoom } from "../../hooks";
+import {
+  useActiveTool,
+  useBoard,
+  useBoardState,
+  usePresentationState,
+  useReadonly,
+  useSelection,
+  useZoom,
+} from "../../hooks";
 import { useResize } from "../../hooks/useResize";
 import { PathUtil, getRotateTargets, getWholeGroupId } from "../../utils";
 import {
@@ -60,6 +68,9 @@ const SelectionRotateHandle = memo(() => {
   const board = useBoard();
   const selection = useSelection();
   const zoom = useZoom();
+  const activeTool = useActiveTool();
+  const readonly = useReadonly();
+  const { isPresentationMode } = usePresentationState();
   const { movingStore } = useBoardState();
   const moving = useSyncExternalStore(movingStore.subscribe, movingStore.getBoardMoving);
   const handleRef = useRef<SVGGElement>(null);
@@ -133,10 +144,10 @@ const SelectionRotateHandle = memo(() => {
   const visible =
     targets.length > 0 &&
     !moving &&
-    !board.readonly &&
-    board.activeTool === SELECT_TOOL_ID &&
+    !readonly &&
+    activeTool === SELECT_TOOL_ID &&
     board.isEditingElements.length === 0 &&
-    !board.presentationManager.isPresentationMode;
+    !isPresentationMode;
 
   // 单选：元素自身方向；多选：旋转中沿用开始时的外接框并整体转动，否则取当前外接框
   const frame: Box | null = !visible
@@ -186,6 +197,7 @@ const SelectionRotateHandle = memo(() => {
       <g
         ref={handleRef}
         data-rotate-handle
+        aria-hidden={!frame}
         style={{ display: frame ? undefined : "none", cursor: rotating ? "grabbing" : "grab" }}
       >
         <circle cx={handle.x} cy={handle.y} r={radius * 2} fill="transparent" />

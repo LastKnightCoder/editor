@@ -80,5 +80,6 @@
   "menus.edit.distributeAndSize": "均分与尺寸",
   "menus.edit.flipHorizontal": "水平翻转",
   "menus.edit.flipVertical": "垂直翻转",
-  "menus.edit.reason.flip": "只有形状、图片和手写能翻转"
+  "menus.edit.reason.flip": "只有形状、图片和手写能翻转",
+  "menus.edit.reason.layoutTransform": "分栏内的元素请逐个翻转"
 }

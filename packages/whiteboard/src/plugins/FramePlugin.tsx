@@ -96,9 +96,14 @@ export class FramePlugin extends CommonPlugin implements IBoardPlugin {
           FrameUtil.calculateFrameBounds(board, container as FrameElement),
 
         // 容器协议实现
-        isElementInContainer: (_board: Board, container: BoardElement, element: BoardElement) => {
+        isElementInContainer: (board: Board, container: BoardElement, element: BoardElement) => {
           const frame = container as FrameElement;
-          return FrameUtil.isElementInFrame(element, frame, frame.containmentPolicy);
+          return FrameUtil.isElementInFrame(
+            element,
+            frame,
+            frame.containmentPolicy,
+            board.getBounds(element) ?? undefined
+          );
         },
 
         isChildInContainer: (container: BoardElement, child: BoardElement) => {
@@ -324,12 +329,17 @@ export class FramePlugin extends CommonPlugin implements IBoardPlugin {
       const parent = BoardUtil.getParent(board, boardElement);
       if (parent && capService.isContainer(parent)) return false;
 
-      return FrameUtil.isElementInFrame(boardElement, updatedFrame);
+      return capService.isElementInContainer(updatedFrame, boardElement);
     });
 
     // 处理移出 frame 的元素 - 使用 move_node 从 frame.children 移动到 board.children
     const outChildren = element.children.filter(child => {
-      return !FrameUtil.isElementInFrame(child, updatedFrame);
+      return !FrameUtil.isElementInFrame(
+        child,
+        updatedFrame,
+        "partial",
+        board.getBounds(child) ?? undefined
+      );
     });
 
     outChildren.forEach(child => {

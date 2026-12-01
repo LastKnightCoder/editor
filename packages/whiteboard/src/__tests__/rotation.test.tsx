@@ -5,7 +5,13 @@ import { CommonPlugin, type CommonElement } from "../plugins/CommonPlugin";
 import { ARROW_CONNECT_ID } from "../constants/arrow";
 import { EHandlerPosition } from "../types/resize";
 import { PointUtil } from "../utils/PointUtil";
-import { flipElements } from "../utils/ElementEditUtil";
+import { flipElements, getRotateTargets } from "../utils/ElementEditUtil";
+import { AudioPlugin } from "../plugins/AudioPlugin";
+import { WhiteboardPlugin } from "../plugins/WhiteboardPlugin";
+import { AUDIO_CARD_HEIGHT } from "../constants/audio";
+import { WHITEBOARD_CARD_HEIGHT } from "../components/WhiteboardCard";
+import { ColumnUtil } from "../utils/ColumnUtil";
+import { FrameUtil } from "../utils/FrameUtil";
 import { boxCenter, rotateBoxAround, rotatePoint, snapRotation } from "../utils/tilt";
 import type { BoardElement } from "../types";
 
@@ -118,4 +124,104 @@ it("多选水平翻转以选区中心为轴镜像位置、切换翻转标记并�
   expect(next[0]).toMatchObject({ x: 160, flipX: true });
   expect(next[1]).toMatchObject({ x: 0, rotation: -90 });
   expect(next[1].flipX).toBeUndefined();
+});
+
+// 回归：音频按画布 X 轴缩放、嵌入白板丢弃 Y 位移，都会让旋转后的对侧锚点漂移。
+it.each(["audio", "whiteboard"] as const)("旋转后的 %s 沿自身方向加宽且对侧不动", type => {
+  const height = type === "audio" ? AUDIO_CARD_HEIGHT : WHITEBOARD_CARD_HEIGHT;
+  const origin = {
+    ...turned,
+    type,
+    x: 100,
+    y: 100,
+    width: 300,
+    height,
+    src: "https://example.com/audio.mp3",
+    name: "Board",
+    maxWidth: 300,
+    maxHeight: height,
+    resized: true,
+  };
+  const board = setup([origin]);
+  const plugin = type === "audio" ? new AudioPlugin() : new WhiteboardPlugin();
+  board.addPlugin(plugin);
+  plugin.originResizeElement = origin;
+  const start = { x: 250, y: 100 + height / 2 + 150 };
+  const end = { x: start.x, y: start.y + 50 };
+  if (plugin instanceof WhiteboardPlugin)
+    plugin.onResize(board, { ...origin, type: "whiteboard" }, EHandlerPosition.Right, start, end);
+  else plugin.onResize(board, origin, EHandlerPosition.Right, start, end);
+  const next = board.children[0] as CommonElement;
+  expect(next.width).toBeCloseTo(350);
+  expect(next.height).toBe(height);
+  const anchor = rotatePoint({ x: next.x, y: next.y + next.height / 2 }, boxCenter(next), 90);
+  expect(anchor.x).toBeCloseTo(250);
+  expect(anchor.y).toBeCloseTo(100 + height / 2 - 150);
+});
+
+it.each([1000, -350])("音频缩放遇到宽度限制或越过对侧时仍守住锚点，位移=%s", delta => {
+  const origin = {
+    ...turned,
+    type: "audio",
+    src: "https://example.com/audio.mp3",
+    x: 100,
+    y: 100,
+    width: 300,
+    height: AUDIO_CARD_HEIGHT,
+  };
+  const board = setup([origin]);
+  const plugin = new AudioPlugin();
+  board.addPlugin(plugin);
+  plugin.originResizeElement = origin;
+  const start = { x: 250, y: 100 + origin.height / 2 + 150 };
+  plugin.onResize(board, origin, EHandlerPosition.Right, start, { x: start.x, y: start.y + delta });
+  const next = board.children[0] as CommonElement;
+  const requested = Math.abs(origin.width + delta);
+  if (delta > 0) expect(next.width).toBeLessThan(requested);
+  else expect(next.width).toBeGreaterThan(requested);
+  const anchor = rotatePoint(
+    { x: next.x + (delta < -origin.width ? next.width : 0), y: next.y + next.height / 2 },
+    boxCenter(next),
+    90
+  );
+  expect(anchor.x).toBeCloseTo(250);
+  expect(anchor.y).toBeCloseTo(100 + origin.height / 2 - 150);
+});
+
+// 回归：分栏的派生坐标曾被当成自由坐标提交，刷新排版后只剩角度或镜像标记。
+it("分栏成员允许原地变换，但拒绝多选位置变换", () => {
+  const image = { id: "a", type: "image", x: 0, y: 0, width: 80, height: 50 } as BoardElement;
+  const column = ColumnUtil.layoutColumn({
+    ...ColumnUtil.createColumn(100, 100, 300),
+    children: [image, { ...image, id: "b" }],
+  });
+  const board = setup([column]);
+  const elements = column.children;
+  expect(getRotateTargets(board, elements)).toEqual([]);
+  expect(flipElements(board, elements, "vertical")).toEqual([]);
+  expect(
+    board.extensions?.isCommandEnabled("tau.arrange.flip-vertical", { elementIds: ["a", "b"] })
+  ).toBe(false);
+  expect(getRotateTargets(board, elements.slice(0, 1)).map(element => element.id)).toEqual(["a"]);
+  expect(
+    board.extensions?.isCommandEnabled("tau.arrange.flip-vertical", { elementIds: ["a"] })
+  ).toBe(true);
+});
+
+it.each(["full", "partial"] as const)("画框按旋转后外接矩形判定 %s 收纳", policy => {
+  const element = {
+    ...turned,
+    type: "image",
+    x: 10,
+    y: 10,
+    width: 200,
+    height: 20,
+  } as BoardElement;
+  const board = setup([element]);
+  const frame = { ...FrameUtil.createFrame(0, 0, 220, 40), padding: 0, containmentPolicy: policy };
+  // 原框完全在画框内；旋转后 y=-80~120，和画框的重叠不足一半。
+  expect(board.capabilityService.isElementInContainer(frame, element)).toBe(false);
+  expect(board.capabilityService.isElementInContainer(frame, { ...element, rotation: 0 })).toBe(
+    true
+  );
 });

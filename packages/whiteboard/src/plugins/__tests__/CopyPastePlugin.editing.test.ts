@@ -4,6 +4,7 @@ import Board from "../../Board";
 import { createStandardWhiteboardExtensions } from "../../extensions/builtins";
 import { createRemovalFixture } from "../../collaboration/__tests__/removal-fixture";
 import { ColumnUtil } from "../../utils/ColumnUtil";
+import { FrameUtil } from "../../utils/FrameUtil";
 import { commitElementChanges, toggleElementsLock } from "../../utils/ElementEditUtil";
 import { CopyPastePlugin } from "../CopyPastePlugin";
 import { defineWhiteboardExtension, type WhiteboardExtension } from "../../extensions/api";
@@ -67,6 +68,27 @@ async function setup(document: boolean, extra: WhiteboardExtension[] = []) {
       board.apply({ type: "insert_node", path: [board.children.length], node }),
   };
 }
+
+// 回归：文档导入只收纳副本，没有把自适应画框的扩展合入同一事务。
+it.each([false, true])("副本收纳扩展画框，撤销重做同时还原副本和边界，文档=%s", async document => {
+  const f = await setup(document);
+  f.insert({ ...FrameUtil.createFrame(300, 100, 200, 200), id: "frame" });
+  f.insert({ ...rect("source", 100), y: 140, width: 80, height: 50 });
+  const original = f.board.children;
+  f.board.undos = [];
+  await new CopyPastePlugin().duplicate(
+    f.board,
+    [original[1]],
+    [340, 0],
+    [{ containerId: "frame", index: 0, elementIds: ["source"] }]
+  );
+  expect(f.board.children[0]).toMatchObject({ width: 240, children: [{ x: 440, width: 80 }] });
+  f.board.undo();
+  expect(f.board.children[0]).toMatchObject({ width: 200, children: [] });
+  expect(f.board.children[1]).toMatchObject({ id: "source", x: 100 });
+  f.board.redo();
+  expect(f.board.children[0]).toMatchObject({ width: 240, children: [{ x: 440, width: 80 }] });
+});
 
 it.each([false, true])("复制内部连线并重绑端点，外部连线留在原处，文档=%s", async document => {
   const f = await setup(document);

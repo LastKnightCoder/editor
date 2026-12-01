@@ -71,6 +71,12 @@ export type CommonElement = BoardElement & {
   height: number;
 };
 
+interface ResizeConstraints {
+  minWidth?: number;
+  maxWidth?: number;
+  height?: number;
+}
+
 export abstract class CommonPlugin implements IBoardPlugin {
   abstract name: string;
 
@@ -319,12 +325,18 @@ export abstract class CommonPlugin implements IBoardPlugin {
     startPoint: Point,
     endPoint: Point,
     isPreserveRatio: boolean,
-    degrees: number
+    degrees: number,
+    constraints?: ResizeConstraints
   ) {
     const center = boxCenter(origin);
     const start = rotatePoint(startPoint, center, -degrees);
     const end = rotatePoint(endPoint, center, -degrees);
     const box = getResizedBBox(origin, position, start, end, isPreserveRatio);
+    box.width = Math.max(
+      constraints?.minWidth ?? 0,
+      Math.min(constraints?.maxWidth ?? Infinity, box.width)
+    );
+    if (constraints?.height !== undefined) box.height = constraints.height;
     const anchor = handleOf(origin, OPPOSITE[position]);
     const handle = handleOf(origin, position);
     // 等比缩放和越过对侧时，新框对应的锚点不一定仍在旧的局部坐标上。
@@ -350,19 +362,21 @@ export abstract class CommonPlugin implements IBoardPlugin {
     position: EHandlerPosition,
     startPoint: Point,
     endPoint: Point,
-    isPreserveRatio = false
+    isPreserveRatio = false,
+    constraints?: ResizeConstraints
   ) {
     const origin = this.originResizeElement;
     if (!origin) return null;
     const degrees = builtinRotation(origin);
-    return degrees
+    return degrees || constraints
       ? CommonPlugin.rotatedResizeBox(
           origin,
           position,
           startPoint,
           endPoint,
           isPreserveRatio,
-          degrees
+          degrees,
+          constraints
         )
       : getResizedBBox(origin, position, startPoint, endPoint, isPreserveRatio);
   }

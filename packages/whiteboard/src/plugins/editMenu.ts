@@ -28,6 +28,7 @@ import {
   Ungroup,
 } from "lucide-react";
 import { menuText } from "../menu-i18n";
+import { FLIPPABLE_TYPES } from "../utils/tilt";
 import type { WhiteboardMessageKey } from "../messages";
 import { whiteboardT } from "../i18n-runtime";
 import { detectHotkeyPlatform, formatHotkey } from "../utils/hotkeyFormat";
@@ -41,6 +42,7 @@ import type {
 import {
   getArrangeTargets,
   getFlipTargets,
+  hasLayoutManagedTransform,
   getGroupUnavailableReason,
   getLockTargets,
   getWholeGroupId,
@@ -247,7 +249,17 @@ export function buildEditMenu(
               lockedReason ??
               (getFlipTargets(board, [...targetElements]).length
                 ? null
-                : t("menus.edit.reason.flip")),
+                : t(
+                    hasLayoutManagedTransform(
+                      board,
+                      targets.filter(
+                        element =>
+                          FLIPPABLE_TYPES.has(element.type) && !isLockedOnBoard(board, element)
+                      )
+                    )
+                      ? "menus.edit.reason.layoutTransform"
+                      : "menus.edit.reason.flip"
+                  )),
           })
         ),
       ],
