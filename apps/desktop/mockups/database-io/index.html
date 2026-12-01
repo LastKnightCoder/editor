@@ -1,0 +1,697 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库 · 数据进出</title>
+<style>
+
+  /* tokens：取自 packages/themes/src/tokens.css 暖纸主题 */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-text: #a05236;
+    --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e3e0;
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6;
+    --star: #e9a21b;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 16px 40px -12px rgba(120,100,70,.4);
+    --scrim: rgba(67,57,44,.16);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-text: hsl(22 66% 70%);
+    --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #34201a;
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917;
+    --star: #e0a33a;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+    --scrim: rgba(0,0,0,.35);
+  }
+  :root { --ease: cubic-bezier(.22,1,.36,1); --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif; --mono: ui-monospace, Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  /* ---------- mock 外壳（不属于方案） ---------- */
+  .ctrl { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sp { flex: 1; }
+  .ctrl .mode { height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .ctrl .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .layout { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 10px 10px 4px; font-size: 12px; color: var(--ink-3); }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 14px; }
+  .stage { padding: 24px 36px 80px; min-width: 0; }
+  .screen { display: none; } .screen.on { display: block; }
+  details.note { margin-bottom: 22px; max-width: 1080px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 10px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计说明 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 14px 32px; } details.note li { margin: 3px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+
+  /* ---------- 数据库页 ---------- */
+  .page { position: relative; max-width: 1080px; padding: 28px 32px 32px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .page h2 { font-size: 22px; font-weight: 600; letter-spacing: .01em; }
+  .page .desc { color: var(--ink-3); margin-top: 2px; }
+  .tb { display: flex; align-items: center; height: 38px; margin-top: 14px; border-bottom: 1px solid var(--line-1); }
+  .tabs { display: flex; gap: 20px; height: 100%; padding-left: 4px; }
+  .bm { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 100%; color: var(--ink-3); }
+  .bm.on { color: var(--ink-1); font-weight: 500; }
+  .bm.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--ink-1); }
+  .tools { margin-left: auto; display: flex; gap: 2px; }
+  .tool { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--ink-2); opacity: .55; }
+  .tool:hover { opacity: 1; background: var(--bg-hover); }
+
+  .grid { display: grid; }
+  .th { display: flex; align-items: center; gap: 6px; height: 35px; padding: 0 8px; color: var(--ink-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; border-bottom: 1px solid var(--line-1); position: relative; }
+  .th svg.i { width: 14px; height: 14px; }
+  .th.idx, .td.idx { justify-content: center; }
+  .th.warn { color: var(--warn); }
+  .td { display: flex; align-items: center; gap: 4px; height: 37px; padding: 0 8px; min-width: 0; overflow: hidden; white-space: nowrap; border-bottom: 1px solid var(--line-2); }
+  .td.idx { color: var(--ink-3); font: 12px var(--mono); }
+  .td.num { justify-content: flex-end; font-family: var(--mono); font-size: 12.5px; }
+  .td.muted { color: var(--ink-3); }
+  .td.focus { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 3px; }
+  .td.dead { color: var(--ink-3); }
+  .row-hover > .td { background: var(--bg-hover); }
+  .add-col { color: var(--ink-3); }
+
+  /* 关联行胶囊：与表面同色 + line-1 描边，不铺底色 */
+  .rc { display: inline-flex; align-items: center; gap: 3px; height: 22px; max-width: 100%; padding: 0 7px; border-radius: 6px; font-size: 12.5px; color: var(--ink-1); background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+  .rc .go { width: 12px; height: 12px; color: var(--ink-3); opacity: 0; }
+  .rc.hover { box-shadow: inset 0 0 0 1px var(--ink-3); }
+  .rc.hover .go { opacity: 1; }
+  .rc.gone { color: var(--ink-3); text-decoration: line-through; }
+  .more-n { font: 11.5px var(--mono); color: var(--ink-3); padding: 0 2px; }
+  .cell-add { display: grid; place-items: center; width: 22px; height: 22px; margin-left: auto; border-radius: 6px; color: var(--ink-2); background: var(--bg-hover); flex: none; }
+  .cell-add svg.i { width: 13px; height: 13px; }
+
+  .tag { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 99px; font-size: 12px; white-space: nowrap; flex: none; background: var(--cs); color: var(--c); }
+  .tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .s-done { --c: var(--t1); --cs: var(--t1s); } .s-doing { --c: var(--t2); --cs: var(--t2s); } .s-want { --c: var(--t3); --cs: var(--t3s); }
+  .s-jp { --c: var(--t4); --cs: var(--t4s); } .s-co { --c: var(--t1); --cs: var(--t1s); } .s-us { --c: var(--t2); --cs: var(--t2s); } .s-cn { --c: var(--t3); --cs: var(--t3s); } .s-uk { --c: var(--t4); --cs: var(--t4s); }
+  .stars { display: flex; gap: 1px; color: var(--star); }
+  .stars svg.i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+  .stars .off { color: var(--line-1); }
+  /* ---------- 浮层 ---------- */
+  .float { position: absolute; z-index: 20; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); }
+  .tip { position: absolute; z-index: 20; padding: 7px 10px; border-radius: 8px; background: var(--ink-1); color: var(--ink-inverse); font-size: 12px; line-height: 1.5; white-space: nowrap; }
+  .tip em { font-style: normal; opacity: .65; }
+
+  /* 列编辑弹窗 */
+  .scrim { position: absolute; inset: 0; border-radius: 14px; background: var(--scrim); }
+  .modal { position: absolute; z-index: 30; left: 50%; top: 40px; transform: translateX(-50%); width: 560px; padding: 20px 22px 18px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-float); }
+  .modal h3 { font-size: 15px; font-weight: 600; margin-bottom: 14px; }
+  .fl { display: block; margin: 14px 0 6px; font-size: 12px; color: var(--ink-2); font-weight: 500; }
+  .fl:first-of-type { margin-top: 0; }
+  .inp { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .inp.focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .inp .chev { margin-left: auto; width: 13px; height: 13px; color: var(--ink-3); }
+  .types { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .ty { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); font-size: 12.5px; }
+  .ty svg.i { width: 14px; height: 14px; }
+  .ty.on { color: var(--accent-text); background: var(--accent-soft); box-shadow: inset 0 0 0 1px transparent; font-weight: 500; }
+  .cfg { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-1); }
+  .radio { display: flex; align-items: flex-start; gap: 10px; padding: 9px 10px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--line-1); }
+  .radio + .radio { margin-top: 6px; }
+  .radio .dot { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-1); flex: none; }
+  .radio.on { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .radio.on .dot { box-shadow: inset 0 0 0 5px var(--accent); }
+  .radio .h { font-weight: 500; } .radio .d { font-size: 12px; color: var(--ink-3); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .switch-row { display: flex; align-items: center; gap: 10px; }
+  .switch-row .txt { flex: 1; } .switch-row .d { font-size: 12px; color: var(--ink-3); }
+  .sw { width: 32px; height: 18px; border-radius: 99px; background: var(--line-1); position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg-surface); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+  .sw.on { background: var(--accent); } .sw.on::after { left: 16px; }
+  .say { margin-top: 14px; padding: 10px 12px; border-radius: 9px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  .say b { color: var(--ink-1); font-weight: 500; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .btn { height: 32px; padding: 0 14px; border-radius: 8px; color: var(--ink-2); }
+  .btn:hover { background: var(--bg-hover); }
+  .btn.primary { background: var(--accent); color: var(--ink-inverse); font-weight: 500; }
+  .menu { width: 210px; padding: 5px; }
+  .menu .mi { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 9px; border-radius: 7px; text-align: left; font-weight: 400; font-size: 13px; color: var(--ink-1); }
+  .menu .mi.on { background: var(--bg-hover); }
+  .menu .mi .r { margin-left: auto; color: var(--ink-3); font-size: 12px; }
+  .menu .mi .ck { margin-left: auto; color: var(--accent-text); width: 14px; height: 14px; }
+  .menu .mi.dis { color: var(--ink-3); }
+  .menu .mi.danger { color: var(--danger); }
+  .menu .sep { height: 1px; background: var(--line-1); margin: 4px 6px; }
+  .menu .cap { padding: 4px 9px 2px; font-size: 11.5px; color: var(--ink-3); }
+  /* 异常提示条 */
+  .banner { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 8px 12px; border-radius: 9px; background: var(--warn-soft); color: var(--warn); font-size: 12.5px; }
+  .banner b { color: var(--ink-1); font-weight: 500; }
+
+
+  /* ---------- 选区 ---------- */
+  .grid { position: relative; }
+  .td.sel { background: var(--accent-soft); }
+  .th.sel, .td.idx.sel { color: var(--accent-text); background: var(--accent-soft); }
+  .range { position: absolute; z-index: 4; pointer-events: none; border: 2px solid var(--accent); border-radius: 3px; }
+  .range .handle { position: absolute; right: -4px; bottom: -4px; width: 7px; height: 7px; background: var(--accent); border: 1.5px solid var(--bg-surface); border-radius: 1px; }
+  .td.flash { background: color-mix(in srgb, var(--t1) 16%, transparent); }
+  .td.newrow { background: color-mix(in srgb, var(--t1) 9%, transparent); }
+  .td.bad { box-shadow: inset 0 -2px 0 var(--warn); }
+  .td.skip { color: var(--ink-3); background: repeating-linear-gradient(135deg, transparent 0 6px, var(--bg-hover) 6px 7px); }
+  .statusline { display: flex; align-items: center; gap: 14px; height: 32px; padding: 0 10px; margin-top: 8px; color: var(--ink-3); font-size: 12px; }
+  .statusline b { color: var(--ink-1); font-weight: 500; font-family: var(--mono); font-size: 12px; }
+  .statusline kbd, .kbd { font: 11px var(--mono); padding: 1px 5px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line-1); color: var(--ink-2); }
+  .statusline .sp { flex: 1; }
+
+  /* 粘贴结果条：贴在表格底部，常驻不透明 */
+  .resultbar { position: absolute; z-index: 15; left: 50%; transform: translateX(-50%); bottom: 26px; display: flex; align-items: center; gap: 12px; padding: 9px 10px 9px 14px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); font-size: 12.5px; white-space: nowrap; }
+  .resultbar .ok { color: var(--t1); }
+  .resultbar .warnline { color: var(--warn); display: inline-flex; align-items: center; gap: 5px; }
+  .resultbar .sepv { width: 1px; height: 16px; background: var(--line-1); }
+  .resultbar .btn { height: 28px; padding: 0 10px; }
+  .linkbtn { color: var(--accent-text); }
+
+  /* 列不够时的选择 */
+  .ask { width: 300px; padding: 14px; }
+  .ask h5 { font-size: 13.5px; font-weight: 600; margin-bottom: 4px; }
+  .ask p { color: var(--ink-2); font-size: 12.5px; margin-bottom: 12px; }
+  .choice { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 9px; text-align: left; box-shadow: inset 0 0 0 1px var(--line-1); }
+  .choice + .choice { margin-top: 6px; }
+  .choice.on { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .choice .h { font-weight: 500; } .choice .d { font-size: 12px; color: var(--ink-3); }
+  .choice svg.i { margin-top: 2px; color: var(--ink-2); }
+
+  /* 工具栏菜单与拖入 */
+  .tool.on { opacity: 1; background: var(--bg-hover); }
+  .menu .mi svg.i { width: 15px; height: 15px; color: var(--ink-2); }
+  .menu .mi .k { margin-left: auto; font: 11px var(--mono); color: var(--ink-3); }
+  .drop { position: absolute; z-index: 12; left: 20px; right: 20px; top: 118px; bottom: 20px; display: grid; place-items: center; border-radius: 12px; border: 1.5px dashed var(--accent); background: color-mix(in srgb, var(--bg-surface) 94%, var(--accent)); }
+  .drop .inner { text-align: center; }
+  .drop .file { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 9px; background: var(--bg-surface); box-shadow: var(--shadow-card); font-weight: 500; }
+  .drop .tip { margin-top: 10px; color: var(--ink-2); }
+  .drop .sub { margin-top: 2px; color: var(--ink-3); font-size: 12px; }
+
+  /* ---------- 导入对话框 ---------- */
+  .dlg { position: absolute; z-index: 30; left: 50%; top: 28px; transform: translateX(-50%); width: 820px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-float); overflow: hidden; }
+  .dlg-h { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 18px 0 22px; border-bottom: 1px solid var(--line-1); }
+  .dlg-h h3 { font-size: 15px; font-weight: 600; }
+  .dlg-h .route { color: var(--ink-3); font-size: 12.5px; }
+  .dlg-h .route b { color: var(--ink-1); font-weight: 500; }
+  .dlg-h .sp { flex: 1; }
+  .dlg-b { padding: 16px 22px 6px; }
+  .dlg-f { display: flex; align-items: center; gap: 10px; padding: 12px 18px 14px 22px; border-top: 1px solid var(--line-1); }
+  .dlg-f .sum { color: var(--ink-2); font-size: 12.5px; }
+  .dlg-f .sp { flex: 1; }
+  .srcbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .fileicon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--t1); background: var(--t1s); }
+  .fileicon.csv { color: var(--t2); background: var(--t2s); }
+  .srcbar .name { font-weight: 500; }
+  .srcbar .meta { color: var(--ink-3); font-size: 12.5px; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px 0 10px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-1); font-size: 12.5px; }
+  .pill svg.i { width: 13px; height: 13px; color: var(--ink-3); }
+  .check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); }
+  .check .box { display: grid; place-items: center; width: 15px; height: 15px; border-radius: 4px; background: var(--accent); color: var(--ink-inverse); }
+  .check .box svg.i { width: 10px; height: 10px; stroke-width: 2.6; }
+
+  .map { border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line-1); overflow: hidden; }
+  .map .mr { display: grid; grid-template-columns: 180px 26px 220px 1fr; align-items: center; min-height: 42px; padding: 0 12px; border-top: 1px solid var(--line-2); font-size: 13px; }
+  .map .mr:first-child { border-top: 0; min-height: 30px; color: var(--ink-3); font-size: 12px; }
+  .map .src { display: flex; flex-direction: column; min-width: 0; }
+  .map .src .sample { color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .map .arrow { color: var(--ink-3); }
+  .map .arrow svg.i { width: 14px; height: 14px; }
+  .sel-box { display: inline-flex; align-items: center; gap: 7px; height: 30px; width: 204px; padding: 0 8px 0 10px; border-radius: 8px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); font-size: 12.5px; }
+  .sel-box svg.i { width: 14px; height: 14px; color: var(--ink-2); }
+  .sel-box .chev { margin-left: auto; width: 12px; height: 12px; color: var(--ink-3); }
+  .sel-box.new { color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-soft); background: var(--accent-soft); }
+  .sel-box.new svg.i { color: var(--accent-text); }
+  .sel-box.off { color: var(--ink-3); }
+  .sel-box.open { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .note-cell { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--ink-3); }
+  .issue { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); font-size: 12px; }
+  .issue svg.i { width: 12px; height: 12px; }
+  .okline { color: var(--t1); }
+  .section-t { margin: 18px 0 8px; font-size: 12px; font-weight: 500; color: var(--ink-2); }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .card-opt { padding: 10px 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line-1); }
+  .card-opt.on { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .card-opt .h { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+  .card-opt .h .dot { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-1); flex: none; }
+  .card-opt.on .h .dot { box-shadow: inset 0 0 0 4.5px var(--accent); }
+  .card-opt .d { margin-top: 3px; padding-left: 22px; font-size: 12px; color: var(--ink-3); }
+  .card-opt .d .inline { display: inline-flex; margin-top: 6px; }
+
+  /* 推断类型的预览表 */
+  .pvt { border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line-1); overflow: hidden; }
+  .pvt .grid .th { height: 40px; background: var(--bg-surface); }
+  .typechip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px 0 7px; border-radius: 6px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); font-size: 11.5px; margin-left: auto; }
+  .typechip svg.i { width: 11px; height: 11px; }
+  .typechip.open { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--ink-1); }
+
+  /* 导入后的提示条 */
+  .banner.info { background: var(--t1s); color: var(--t1); }
+  .banner .acts { margin-left: auto; display: flex; gap: 4px; }
+  .banner .acts .btn { height: 26px; padding: 0 10px; color: var(--ink-1); }
+
+  /* 导出面板 */
+  .export { width: 360px; padding: 14px 14px 12px; }
+  .export h5 { font-size: 13.5px; font-weight: 600; margin-bottom: 10px; }
+  .export .lbl { margin: 12px 0 6px; font-size: 12px; font-weight: 500; color: var(--ink-2); }
+  .fmt { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .fmt .card-opt .d { padding-left: 0; }
+  .rowopt { display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 2px; font-size: 13px; }
+  .rowopt .dot { width: 15px; height: 15px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-1); flex: none; }
+  .rowopt.on .dot { box-shadow: inset 0 0 0 4.5px var(--accent); }
+  .rowopt .r { margin-left: auto; color: var(--ink-3); font: 12px var(--mono); }
+  .export .foot { display: flex; gap: 8px; margin-top: 14px; }
+  .export .foot .btn { flex: 1; height: 32px; box-shadow: inset 0 0 0 1px var(--line-1); }
+  .export .foot .btn.primary { box-shadow: none; }
+  /* @@CSS2@@ */
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></symbol>
+  <symbol id="i-num" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"/></symbol>
+  <symbol id="i-select" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
+  <symbol id="i-date" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+  <symbol id="i-checkbox" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-url" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 24 24"><path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17.5v.01"/></symbol>
+  <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-sheet" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 10h16M4 15h16M10 4v16"/></symbol>
+  <symbol id="i-cols" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M10 4v16M15 4v16"/></symbol>
+  <symbol id="i-cut" viewBox="0 0 24 24"><path d="M4 12h16"/><path d="M8 7l-4 5 4 5M16 7l4 5-4 5"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+</svg>
+
+<div class="ctrl">
+  <h1>数据库 · 数据进出</h1>
+  <span class="sp"></span>
+  <button class="mode" id="mode">切到深色</button>
+</div>
+
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">在表格里</div>
+    <button data-s="s1" class="on"><span class="n">1</span>选中区域</button>
+    <button data-s="s2"><span class="n">2</span>粘贴进来</button>
+    <button data-s="s3"><span class="n">3</span>列不够时</button>
+    <div class="grp">导入</div>
+    <button data-s="s4"><span class="n">4</span>入口与拖入</button>
+    <button data-s="s5"><span class="n">5</span>导入到这张表</button>
+    <button data-s="s6"><span class="n">6</span>导入为新数据库</button>
+    <button data-s="s7"><span class="n">7</span>导入之后</button>
+    <div class="grp">导出</div>
+    <button data-s="s8"><span class="n">8</span>导出</button>
+  </nav>
+
+  <main class="stage">
+<section class="screen on" id="s1">
+  <details class="note" open><summary>选中一块区域</summary><ul>
+    <li>拖动、Shift + 点击或 Shift + 方向键扩展选区；点行号选整行，点表头选整列，<span class="kbd">⌘A</span> 选当前视图全部。选区是<b>浅 accent 底 + 2px 描边</b>，对应的行号和表头同时变色。</li>
+    <li>底部状态行写选区大小；选中数字列时给出求和与平均（只读，不进表尾汇总）。没有选区时这一行不出现。</li>
+    <li><span class="kbd">⌘C</span> 复制为制表符文本和 HTML 表格，粘到 Excel、Numbers、飞书表格保持行列；在 Tau 里再粘回来时保留原值（选项、日期、关联不变成文字）。<span class="kbd">⌘X</span> 剪切，<span class="kbd">⌫</span> 清空选区，都只产生一步撤销。</li>
+    <li>公式、引用列可以被选中和复制，不能清空或粘贴，选区里这些格子保持原样。</li>
+  </ul></details>
+  <div class="page" data-sel="1,3,3,5"></div>
+</section>
+
+<section class="screen" id="s2">
+  <details class="note" open><summary>从 Excel 粘进来</summary><ul>
+    <li>粘贴以选区左上角为起点，按剪贴板的行列展开；超出现有行时<b>自动新增行</b>（浅绿底），一次粘贴是一步撤销。</li>
+    <li>每个值按目标列的类型转换：数字认千分位和货币符号，日期认常见写法（2026/3/1、2026-03-01、3月1日），单选按名字匹配、没有的选项直接新建，复选框认 是 / 否、TRUE / FALSE、✓、1 / 0，关联按目标行标题匹配。</li>
+    <li>转换不了的值<b>留空并在格子下沿标黄线</b>，不写入原文字；底部结果条写明个数，「查看」跳到第一个。</li>
+    <li>结果条在下一次编辑或 8 秒后收起；「撤销」等同 <span class="kbd">⌘Z</span>。</li>
+  </ul></details>
+  <div class="page" data-flash="4-7:1-4" data-newrows="2" data-bad="6:4" data-paste="1" style="min-height:520px">
+    <div class="resultbar">
+      <span class="ok">✓</span><span>已粘贴 16 格，新增 2 行</span>
+      <span class="sepv"></span>
+      <span class="warnline"><svg class="i" style="width:13px;height:13px"><use href="#i-warn"/></svg>1 个值没能转成评分</span>
+      <button class="btn linkbtn">查看</button>
+      <span class="sepv"></span>
+      <button class="btn"><svg class="i" style="width:13px;height:13px;vertical-align:-2px"><use href="#i-undo"/></svg> 撤销</button>
+    </div>
+  </div>
+</section>
+
+<section class="screen" id="s3">
+  <details class="note" open><summary>剪贴板比右边的列宽</summary><ul>
+    <li>粘贴会超出最后一列时先问一句，选项写清后果：<b>新建 3 列</b>（类型按剪贴板内容推断，列名取剪贴板第一行或「列 1、列 2」）或<b>只粘贴前 2 列</b>。默认选新建。</li>
+    <li>行数超出不问，直接新增行；列数超出才问，因为新建列会改变表结构。</li>
+    <li>回车确认，Esc 取消本次粘贴。设置了筛选、排序或分组时，新增的行按规则排到它该在的位置，结果条里给出「定位」。</li>
+  </ul></details>
+  <div class="page" data-sel="2,5,2,5" style="min-height:520px">
+    <div class="float ask" data-anchor="sel" data-dx="-120">
+      <h5>剪贴板里有 5 列，右边只有 2 列</h5>
+      <p>选一种方式继续粘贴：</p>
+      <button class="choice on"><svg class="i"><use href="#i-cols"/></svg><span><span class="h">新建 3 列</span><br><span class="d">列名取剪贴板第一行：出版社、ISBN、备注</span></span></button>
+      <button class="choice"><svg class="i"><use href="#i-cut"/></svg><span><span class="h">只粘贴前 2 列</span><br><span class="d">多出来的 3 列不粘</span></span></button>
+      <div class="actions" style="margin-top:12px"><button class="btn">取消</button><button class="btn primary">粘贴</button></div>
+    </div>
+  </div>
+</section>
+<section class="screen" id="s4">
+  <details class="note" open><summary>入口：工具栏「⋯」与把文件拖进来</summary><ul>
+    <li>工具栏最右的「⋯」是新加的入口，收着<b>导入 CSV 或 Excel</b>、<b>导出</b>、<b>复制整个视图</b>；高频的筛选排序位置不动。</li>
+    <li>把 .csv / .tsv / .xlsx 拖到表格上，整张表出现虚线落点，松手直接打开「导入到这张表」。拖进数据库列表页则是「导入为新数据库」。</li>
+    <li>数据库列表的「新建数据库」下拉加一项「从文件导入」，走导入为新数据库。全局导入窗口里的 CSV 来源保持不变。</li>
+    <li>只读的查询数据库不出现导入，只有导出和复制。</li>
+  </ul></details>
+  <div class="page" data-tools-on="1" style="min-height:420px">
+    <div class="float menu" data-anchor="more" style="width:220px">
+      <button class="mi on"><svg class="i"><use href="#i-import"/></svg>导入 CSV 或 Excel…</button>
+      <button class="mi"><svg class="i"><use href="#i-export"/></svg>导出…<span class="k">⇧⌘E</span></button>
+      <button class="mi"><svg class="i"><use href="#i-copy"/></svg>复制整个视图</button>
+    </div>
+  </div>
+  <div style="height:20px"></div>
+  <div class="page" style="min-height:420px">
+    <div class="drop"><div class="inner">
+      <span class="file"><span class="fileicon"><svg class="i"><use href="#i-sheet"/></svg></span>书单 2026.xlsx</span>
+      <div class="tip">松开导入到「书单」</div>
+      <div class="sub">下一步对应列，导入前不会改动表格</div>
+    </div></div>
+  </div>
+</section>
+
+<section class="screen" id="s5">
+  <details class="note" open><summary>导入到这张表：对应列</summary><ul>
+    <li>顶部一行写来源与去向。Excel 有多个工作表时可以换；「首行是表头」默认按内容判断，可改。</li>
+    <li>每一列一行：左边是文件里的列名和前几个值，右边选对应到哪一列。<b>同名自动对上</b>；对不上的默认「新建列」，类型按内容推断；也可以选「不导入」。</li>
+    <li>右侧写这一列导入后会发生什么：新选项会加到单选里，转换不了的值个数（会留空），全部正常时写「全部可用」。不预先列出每个问题值，导入后可以筛出来看。</li>
+    <li>和已有行重复时三选一：新增一行、按某一列匹配后更新已有行、跳过。默认新增；选「更新」时要指定匹配列，并写出找到几行同名。</li>
+    <li>底部一句话总结结果，主按钮写清数量。导入是一步操作，可以从结果条或撤销整次导入。</li>
+  </ul></details>
+  <div class="page" style="min-height:860px">
+    <div class="scrim"></div>
+    <div class="dlg">
+      <div class="dlg-h"><h3>导入到「书单」</h3><span class="route">来自 <b>书单 2026.xlsx</b></span><span class="sp"></span><button class="btn"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-b">
+        <div class="srcbar">
+          <span class="fileicon"><svg class="i"><use href="#i-sheet"/></svg></span>
+          <span><span class="name">书单 2026.xlsx</span><br><span class="meta">128 行 · 7 列</span></span>
+          <span class="pill">工作表「2026」<svg class="i"><use href="#i-chev"/></svg></span>
+          <span class="check"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>首行是表头</span>
+        </div>
+        <div class="map">
+          <div class="mr"><span>文件里的列</span><span></span><span>导入到</span><span>导入后</span></div>
+          <div class="mr"><span class="src"><span>书名</span><span class="sample">挪威的森林、三体、百年孤独…</span></span><span class="arrow"><svg class="i"><use href="#i-right"/></svg></span><span class="sel-box"><svg class="i"><use href="#i-text"/></svg>书名<svg class="i chev"><use href="#i-chev"/></svg></span><span class="note-cell okline">全部可用</span></div>
+          <div class="mr"><span class="src"><span>作者</span><span class="sample">村上春树、刘慈欣…</span></span><span class="arrow"><svg class="i"><use href="#i-right"/></svg></span><span class="sel-box"><svg class="i"><use href="#i-text"/></svg>作者<svg class="i chev"><use href="#i-chev"/></svg></span><span class="note-cell okline">全部可用</span></div>
+          <div class="mr"><span class="src"><span>阅读状态</span><span class="sample">读完、在读、搁置…</span></span><span class="arrow"><svg class="i"><use href="#i-right"/></svg></span><span class="sel-box"><svg class="i"><use href="#i-select"/></svg>状态<svg class="i chev"><use href="#i-chev"/></svg></span><span class="note-cell">新增选项 <span class="tag s-jp">搁置</span></span></div>
+          <div class="mr"><span class="src"><span>我的评分</span><span class="sample">4、5、4.5、五星…</span></span><span class="arrow"><svg class="i"><use href="#i-right"/></svg></span><span class="sel-box"><svg class="i"><use href="#i-star"/></svg>评分<svg class="i chev"><use href="#i-chev"/></svg></span><span class="note-cell"><span class="issue"><svg class="i"><use href="#i-warn"/></svg>3 个值不是 1–5 的整数，会留空</span></span></div>
+          <div class="mr"><span class="src"><span>页数</span><span class="sample">384、302、360…</span></span><span class="arrow"><svg class="i"><use href="#i-right"/></svg></span><span class="sel-box"><svg class="i"><use href="#i-num"/></svg>页数<svg class="i chev"><use href="#i-chev"/></svg></span><span class="note-cell okline">全部可用</span></div>
+          <div class="mr"><span class="src"><span>ISBN</span><span class="sample">9787532751853…</span></span><span class="arrow"><svg class="i"><use href="#i-right"/></svg></span><span class="sel-box new open" style="position:relative"><svg class="i"><use href="#i-plus"/></svg>新建列 · 文本<svg class="i chev"><use href="#i-chev"/></svg>
+            <div class="float menu" style="top:36px;left:0;width:230px">
+              <div class="cap">新建列</div>
+              <button class="mi on"><svg class="i"><use href="#i-text"/></svg>文本<span class="r">推断</span><svg class="i ck"><use href="#i-check"/></svg></button>
+              <button class="mi"><svg class="i"><use href="#i-num"/></svg>数字</button>
+              <div class="sep"></div>
+              <div class="cap">已有的列</div>
+              <button class="mi"><svg class="i"><use href="#i-date"/></svg>读完日期</button>
+              <div class="sep"></div>
+              <button class="mi dis"><svg class="i"><use href="#i-x"/></svg>不导入</button>
+            </div></span><span class="note-cell">13 位数字按文本导入，避免丢掉开头的 0</span></div>
+          <div class="mr"><span class="src"><span>备注</span><span class="sample">朋友推荐、二刷…</span></span><span class="arrow"><svg class="i"><use href="#i-right"/></svg></span><span class="sel-box off"><svg class="i"><use href="#i-x"/></svg>不导入<svg class="i chev"><use href="#i-chev"/></svg></span><span class="note-cell"></span></div>
+        </div>
+        <div class="section-t">书名相同的行</div>
+        <div class="cards">
+          <div class="card-opt"><div class="h"><span class="dot"></span>新增一行</div><div class="d">同名的书也各占一行</div></div>
+          <div class="card-opt on"><div class="h"><span class="dot"></span>更新已有行</div><div class="d">按 <span class="pill" style="height:22px">书名<svg class="i"><use href="#i-chev"/></svg></span> 匹配，找到 8 行同名；文件里的空值不覆盖</div></div>
+          <div class="card-opt"><div class="h"><span class="dot"></span>跳过</div><div class="d">已有的行保持不变</div></div>
+        </div>
+        <div style="height:14px"></div>
+      </div>
+      <div class="dlg-f"><span class="sum">将新增 120 行、更新 8 行，新建 1 列；3 个值会留空。</span><span class="sp"></span><button class="btn">取消</button><button class="btn primary">导入 128 行</button></div>
+    </div>
+  </div>
+</section>
+<section class="screen" id="s6">
+  <details class="note" open><summary>导入为新数据库：确认每列的类型</summary><ul>
+    <li>名称默认取文件名（多工作表时取工作表名），可以改。</li>
+    <li>直接用表格预览导入后的样子：前 6 行按推断出的类型渲染，表头右侧的<b>类型胶囊</b>点开可以改。改了类型，预览立刻按新类型重排。</li>
+    <li>推断规则：九成以上的值能转成同一种类型才用它；不同值不超过 12 个且有重复时推断为单选；13 位以上的数字、带前导 0 的编号按文本。第一列为主列。</li>
+    <li>这里只建类型，不对应已有列；要合并进已有的表，从那张表的「⋯」导入。</li>
+  </ul></details>
+  <div class="page" style="min-height:700px">
+    <div class="scrim"></div>
+    <div class="dlg" style="width:880px">
+      <div class="dlg-h"><h3>导入为新数据库</h3><span class="route">来自 <b>读书笔记.csv</b> · 128 行</span><span class="sp"></span><button class="btn"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-b">
+        <label class="fl">名称</label>
+        <div class="inp" style="width:320px">读书笔记</div>
+        <div class="section-t" style="margin-top:16px">列与类型（点类型可以改）</div>
+        <div class="pvt"><div id="infer"></div></div>
+        <div style="height:14px"></div>
+      </div>
+      <div class="dlg-f"><span class="sum">7 列：文本 2、单选 1、数字 1、日期 1、复选框 1、链接 1。</span><span class="sp"></span><button class="btn">取消</button><button class="btn primary">创建数据库</button></div>
+    </div>
+  </div>
+</section>
+
+<section class="screen" id="s7">
+  <details class="note" open><summary>导入之后</summary><ul>
+    <li>导入完成后视图上方出现一条结果，写明新增、更新和没能转换的个数。<b>只看有问题的行</b>加一条临时筛选（不保存进视图），问题格子下沿标黄线。</li>
+    <li><b>撤销导入</b>删除新增的行、还原被更新的格子、删掉为这次导入新建的列与选项；撤销只针对这一次导入，之后手动改过的行保留改动。</li>
+    <li>结果条在离开页面或点 × 后消失；撤销入口随之消失，此后用 <span class="kbd">⌘Z</span> 撤销仍然有效，直到撤销栈被别的操作清掉。</li>
+  </ul></details>
+  <div class="page" data-bad="2:4,5:4" data-import-banner="1"></div>
+</section>
+
+<section class="screen" id="s8">
+  <details class="note" open><summary>导出</summary><ul>
+    <li>格式两选一：<b>CSV</b>（UTF-8 带 BOM，Excel 直接打开不乱码）和 <b>Excel</b>（.xlsx，保留数字、日期和复选框的类型，单选导出为文字）。</li>
+    <li>范围默认<b>当前视图</b>：按视图的筛选、排序与列顺序，行数随视图实时显示；也可以选全部行。默认只导出显示的列。</li>
+    <li>关联与引用导出为文字（作者名、平均分）；富文本导出纯文本，图片与附件导出文件名。</li>
+    <li>「复制到剪贴板」用同样的范围与列，直接粘到别的表格或文档；「导出…」打开系统保存位置，文件名默认「书单 · 在读.csv」。</li>
+  </ul></details>
+  <div class="page" data-tools-on="1" style="min-height:560px">
+    <div class="float export" data-anchor="more" data-dx="-330">
+      <h5>导出「书单 · 全部书」</h5>
+      <div class="lbl" style="margin-top:0">格式</div>
+      <div class="fmt">
+        <div class="card-opt on"><div class="h"><span class="fileicon csv" style="width:24px;height:24px"><svg class="i" style="width:13px;height:13px"><use href="#i-sheet"/></svg></span>CSV</div><div class="d">通用，任何表格软件都能打开</div></div>
+        <div class="card-opt"><div class="h"><span class="fileicon" style="width:24px;height:24px"><svg class="i" style="width:13px;height:13px"><use href="#i-sheet"/></svg></span>Excel</div><div class="d">保留数字、日期等类型</div></div>
+      </div>
+      <div class="lbl">范围</div>
+      <div class="rowopt on"><span class="dot"></span>当前视图（按筛选与排序）<span class="r">6 行</span></div>
+      <div class="rowopt"><span class="dot"></span>全部行<span class="r">128 行</span></div>
+      <div class="lbl">列</div>
+      <span class="check"><span class="box"><svg class="i"><use href="#i-check"/></svg></span>只导出显示的列（6 列）</span>
+      <div class="foot"><button class="btn"><svg class="i" style="width:13px;height:13px;vertical-align:-2px"><use href="#i-copy"/></svg> 复制到剪贴板</button><button class="btn primary">导出…</button></div>
+    </div>
+  </div>
+</section>
+  </main>
+</div>
+<script>
+const ST = { done: "读完", doing: "在读", want: "想读", shelved: "搁置" };
+const STC = { done: "s-done", doing: "s-doing", want: "s-want", shelved: "s-jp" };
+const COLS = [
+  { t: "idx", w: "40px" }, { t: "text", n: "书名", w: "170px", ic: "text" }, { t: "text", n: "作者", w: "130px", ic: "text" },
+  { t: "select", n: "状态", w: "96px", ic: "select" }, { t: "star", n: "评分", w: "110px", ic: "star" },
+  { t: "num", n: "页数", w: "72px", ic: "num" }, { t: "date", n: "读完日期", w: "112px", ic: "date" }, { t: "add", w: "1fr" },
+];
+const ROWS = [
+  ["挪威的森林", "村上春树", "done", 4, 384, "2026-01-12"],
+  ["海边的卡夫卡", "村上春树", "doing", 0, 512, ""],
+  ["百年孤独", "加西亚·马尔克斯", "done", 5, 360, "2026-02-03"],
+  ["霍乱时期的爱情", "加西亚·马尔克斯", "want", 0, 401, ""],
+  ["深度工作", "卡尔·纽波特", "done", 4, 296, "2026-03-20"],
+  ["三体", "刘慈欣", "done", 5, 302, "2026-04-02"],
+];
+const PASTED = [
+  ["长安的荔枝", "马伯庸", "doing", 4],
+  ["置身事内", "兰小欢", "done", 5],
+  ["人类简史", "尤瓦尔·赫拉利", "shelved", null],
+  ["额尔古纳河右岸", "迟子建", "want", 3],
+];
+const svg = (id, extra = "") => `<svg class="i"${extra}><use href="#i-${id}"/></svg>`;
+const stars = n => n ? `<span class="stars">${[1, 2, 3, 4, 5].map(i => `<svg class="i${i > n ? " off" : ""}"><use href="#i-star"/></svg>`).join("")}</span>` : "";
+const parseCells = spec => {
+  const out = new Set();
+  (spec || "").split(",").filter(Boolean).forEach(part => {
+    const [r, c] = part.split(":");
+    const [r1, r2 = r1] = r.split("-").map(Number);
+    const [c1, c2 = c1] = c.split("-").map(Number);
+    for (let i = r1; i <= r2; i++) for (let j = c1; j <= c2; j++) out.add(`${i},${j}`);
+  });
+  return out;
+};
+function cellHtml(col, v) {
+  switch (col.t) {
+    case "text": return v ?? "";
+    case "select": return v ? `<span class="tag ${STC[v]}">${ST[v]}</span>` : "";
+    case "star": return stars(v);
+    case "num": return v ?? "";
+    case "date": return v ?? "";
+  }
+  return "";
+}
+function render(page) {
+  const d = page.dataset;
+  let rows = ROWS.map(r => [...r]);
+  const newRows = Number(d.newrows || 0);
+  if (d.paste) {
+    PASTED.forEach((p, i) => {
+      const at = 4 + i;
+      rows[at] = rows[at] ? [...p, rows[at][4], rows[at][5]] : [...p, null, ""];
+    });
+  }
+  const [s1, c1, s2, c2] = (d.sel || "").split(",").map(Number);
+  const inSel = (r, c) => d.sel && r >= s1 && r <= s2 && c >= c1 && c <= c2;
+  const flash = parseCells(d.flash), bad = parseCells(d.bad);
+  const firstNew = rows.length - newRows;
+  const head = COLS.map((c, i) => {
+    if (c.t === "idx") return `<div class="th idx">#</div>`;
+    if (c.t === "add") return `<div class="th">${svg("plus")}</div>`;
+    return `<div class="th${d.sel && i >= c1 && i <= c2 ? " sel" : ""}" data-c="${i}">${svg(c.ic)}${c.n}</div>`;
+  }).join("");
+  const body = rows.map((r, ri) => COLS.map((c, ci) => {
+    const cls = ["td"];
+    if (c.t === "num") cls.push("num");
+    if (c.t === "idx") { cls.push("idx"); if (d.sel && ri >= s1 && ri <= s2) cls.push("sel"); return `<div class="${cls.join(" ")}">${ri + 1}</div>`; }
+    if (c.t === "add") return `<div class="td"></div>`;
+    if (inSel(ri, ci)) cls.push("sel");
+    if (bad.has(`${ri},${ci}`)) cls.push("bad");
+    else if (flash.has(`${ri},${ci}`)) cls.push("flash");
+    else if (ri >= firstNew && newRows) cls.push("newrow");
+    return `<div class="${cls.join(" ")}" data-r="${ri}" data-c="${ci}">${cellHtml(c, r[ci - 1])}</div>`;
+  }).join("")).join("");
+  const top = document.createElement("div");
+  top.innerHTML = `<h2>书单</h2><div class="desc">读过、在读和想读的书</div>
+    <div class="tb"><div class="tabs"><span class="bm on">全部书</span><span class="bm">在读</span><span class="bm">书架</span></div>
+    <div class="tools"><span class="tool">${svg("search")}</span><span class="tool">${svg("filter")}</span><span class="tool">${svg("sort")}</span><span class="tool${d.toolsOn ? " on" : ""}" data-more>${svg("more")}</span></div></div>`;
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  grid.style.gridTemplateColumns = COLS.map(c => c.w).join(" ");
+  grid.innerHTML = head + body;
+  page.prepend(...top.childNodes);
+  const nodes = [grid];
+  if (d.importBanner) {
+    const banner = document.createElement("div");
+    banner.className = "banner info";
+    banner.innerHTML = `<span>✓</span><span><b>已导入 128 行</b>：新增 120 行、更新 8 行，2 个评分没能转换</span><span class="acts"><button class="btn">只看有问题的行</button><button class="btn">撤销导入</button><button class="btn">${svg("x", ' style="width:13px;height:13px"')}</button></span>`;
+    nodes.unshift(banner);
+  }
+  if (d.sel && (s1 !== s2 || c1 !== c2)) {
+    const line = document.createElement("div");
+    line.className = "statusline";
+    line.innerHTML = `<span>已选 <b>${s2 - s1 + 1}</b> 行 × <b>${c2 - c1 + 1}</b> 列</span><span>页数 · 求和 <b>1,273</b> · 平均 <b>424</b></span><span class="sp"></span><span><span class="kbd">⌘C</span> 复制</span><span><span class="kbd">⌘V</span> 粘贴</span><span><span class="kbd">⌫</span> 清空</span>`;
+    nodes.push(line);
+  }
+  page.querySelector(".tb").after(...nodes);
+}
+function renderInfer(host) {
+  const cols = [
+    { n: "书名", t: "文本", ic: "text", w: "150px" }, { n: "作者", t: "文本", ic: "text", w: "120px" },
+    { n: "状态", t: "单选 · 4", ic: "select", w: "120px" }, { n: "评分", t: "数字", ic: "num", w: "96px", open: true },
+    { n: "读完", t: "日期", ic: "date", w: "110px" }, { n: "推荐", t: "复选框", ic: "checkbox", w: "100px" },
+    { n: "豆瓣", t: "链接", ic: "url", w: "1fr" },
+  ];
+  const rows = [
+    ["长安的荔枝", "马伯庸", "doing", "4", "2026-05-01", true, "book.douban.com/…"],
+    ["置身事内", "兰小欢", "done", "5", "2026-04-18", true, "book.douban.com/…"],
+    ["人类简史", "尤瓦尔·赫拉利", "shelved", "3", "", false, ""],
+    ["额尔古纳河右岸", "迟子建", "want", "", "", false, "book.douban.com/…"],
+    ["置身事内", "兰小欢", "done", "4.5", "2026-04-20", true, ""],
+  ];
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  grid.style.gridTemplateColumns = cols.map(c => c.w).join(" ");
+  grid.innerHTML = cols.map(c => `<div class="th" style="position:relative;overflow:visible">${svg(c.ic)}<span style="color:var(--ink-1)">${c.n}</span><span class="typechip${c.open ? " open" : ""}">${c.t}${svg("chev")}</span>${c.open ? `
+      <div class="float menu" style="top:38px;right:0;width:200px">
+        <button class="mi on">${svg("num")}数字<span class="r">推断</span>${svg("check").replace('class="i"', 'class="i ck"')}</button>
+        <button class="mi">${svg("star")}评分</button>
+        <button class="mi">${svg("text")}文本</button>
+        <button class="mi">${svg("select")}单选</button>
+        <div class="sep"></div>
+        <button class="mi dis">${svg("x")}不导入这一列</button>
+      </div>` : ""}</div>`).join("") +
+    rows.map(r => r.map((v, i) => {
+      const c = cols[i];
+      if (c.ic === "select") return `<div class="td"><span class="tag ${STC[v]}">${ST[v]}</span></div>`;
+      if (c.ic === "num") return `<div class="td num">${v}</div>`;
+      if (c.ic === "checkbox") return `<div class="td">${v ? `<span class="check"><span class="box">${svg("check")}</span></span>` : `<span style="width:15px;height:15px;border-radius:4px;box-shadow:inset 0 0 0 1.5px var(--line-1);display:inline-block"></span>`}</div>`;
+      if (c.ic === "url") return `<div class="td" style="color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--line-1)">${v}</div>`;
+      return `<div class="td">${v}</div>`;
+    }).join("")).join("");
+  host.append(grid);
+}
+function place(page, anchor, el, dx = 0) {
+  if (!anchor) return;
+  const pr = page.getBoundingClientRect(), ar = anchor.getBoundingClientRect();
+  el.style.top = `${ar.bottom - pr.top + 6}px`;
+  el.style.left = `${ar.left - pr.left + dx}px`;
+}
+function layout(screen) {
+  screen.querySelectorAll(".page").forEach(page => {
+    const d = page.dataset;
+    page.querySelectorAll(".range").forEach(el => el.remove());
+    if (d.sel) {
+      const [s1, c1, s2, c2] = d.sel.split(",").map(Number);
+      const a = page.querySelector(`.td[data-r="${s1}"][data-c="${c1}"]`);
+      const b = page.querySelector(`.td[data-r="${s2}"][data-c="${c2}"]`);
+      const grid = page.querySelector(".grid");
+      if (a && b) {
+        const gr = grid.getBoundingClientRect(), ar = a.getBoundingClientRect(), br = b.getBoundingClientRect();
+        const box = Object.assign(document.createElement("div"), { className: "range", innerHTML: '<span class="handle"></span>' });
+        Object.assign(box.style, { left: `${ar.left - gr.left}px`, top: `${ar.top - gr.top}px`, width: `${br.right - ar.left}px`, height: `${br.bottom - ar.top}px` });
+        grid.append(box);
+      }
+    }
+    page.querySelectorAll(".float[data-anchor]").forEach(el => {
+      const anchor = el.dataset.anchor === "sel"
+        ? page.querySelector(".range")
+        : page.querySelector("[data-more]");
+      place(page, anchor, el, Number(el.dataset.dx || 0));
+    });
+  });
+}
+document.querySelectorAll(".page").forEach(page => { if (!page.closest("#s6")) render(page); });
+renderInfer(document.getElementById("infer"));
+document.querySelectorAll("#s6 .page").forEach(page => {
+  const top = document.createElement("div");
+  top.innerHTML = `<h2>数据库</h2><div class="desc">最近打开</div>`;
+  page.prepend(...top.childNodes);
+});
+const show = id => {
+  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id));
+  document.querySelectorAll("#rail button").forEach(b => b.classList.toggle("on", b.dataset.s === id));
+  layout(document.getElementById(id));
+  history.replaceState(null, "", `#${id}`);
+};
+document.getElementById("rail").addEventListener("click", e => { const b = e.target.closest("button[data-s]"); if (b) show(b.dataset.s); });
+const modeBtn = document.getElementById("mode");
+modeBtn.addEventListener("click", () => {
+  const dark = document.documentElement.dataset.mode === "dark";
+  document.documentElement.dataset.mode = dark ? "light" : "dark";
+  modeBtn.textContent = dark ? "切到深色" : "切到浅色";
+  layout(document.querySelector(".screen.on"));
+});
+show(location.hash.slice(1) || "s1");
+</script>
+</body>
+</html>
