@@ -194,11 +194,11 @@ describe("KnowledgeMapTable：读写", () => {
 });
 
 describe("KnowledgeMapTable.listEntities：节点范围与命名", () => {
-  it("卡片、未删文章、非引用型且有正文的项目文档；共用正文只出一个节点", () => {
+  it("卡片、未删文章、有正文的项目文档（含引用型）；共用正文只出一个节点", () => {
     const shared = content();
     const cardId = card(shared, ["JavaScript/Symbol"]);
     const pid = project("前端体系");
-    item(shared, { projectId: pid, refType: "card" }); // 引用型：不出
+    item(shared, { projectId: pid, refType: "card" }); // 引用型：共用正文，被卡片合并
     const articleId = article(content(), ["渲染"]);
     article(content(), [], 1); // 软删：不出
     const docId = item(content(), { projectId: pid, title: "浏览器" });
@@ -206,6 +206,26 @@ describe("KnowledgeMapTable.listEntities：节点范围与命名", () => {
     item(content(), { projectId: pid, type: "white-board" }); // 非文档：不出
     const keys = KnowledgeMapTable.listEntities(mainDb).map(e => e.key);
     expect(keys).toEqual([`article:${articleId}`, `card:${cardId}`, `project-item:${docId}`]);
+  });
+
+  it("只有项目入口的正文（ref_type='content'）仍然出节点", () => {
+    const pid = project("B站视频");
+    const docId = item(content(), { projectId: pid, title: "存在和告别", refType: "content" });
+    const entities = KnowledgeMapTable.listEntities(mainDb);
+    expect(entities.map(e => e.key)).toEqual([`project-item:${docId}`]);
+    expect(entities[0].projectId).toBe(pid);
+  });
+
+  it("被合并条目的项目归属补给代表节点", () => {
+    const pid = project("B站视频");
+    const shared = content();
+    const cardId = card(shared, []);
+    item(shared, { projectId: pid, refType: "content" }); // 与卡片共用正文
+    const entity = must(
+      KnowledgeMapTable.listEntities(mainDb).find(e => e.key === `card:${cardId}`),
+      "card entity"
+    );
+    expect(entity.projectId).toBe(pid);
   });
 
   it("项目文档有 tag 用 tag，没有则用「项目名 / 顶层文档」", () => {

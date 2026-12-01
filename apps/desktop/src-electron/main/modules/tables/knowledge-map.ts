@@ -1,8 +1,9 @@
 /**
  * 知识地图表：读取计算输入、读写离线结果。
  *
- * 节点是「我的思考」中成形的观点：卡片、未删文章、项目里非引用型且有正文的文档（07 §2.1）。
- * 共用一份正文的身份只出一个节点（卡片 > 文章 > 项目文档）。节点以 "kind:id" 为键。
+ * 节点是「我的思考」中成形的观点：卡片、未删文章、项目里有正文的文档（07 §2.1）。
+ * 共用一份正文的身份只出一个节点（卡片 > 文章 > 项目文档），节点继承被合并条目的项目归属。
+ * 节点以 "kind:id" 为键。
  *
  * 计算本身（向量近邻 + 主题划分 + 布局）不在这里做——见 knowledge-map-builder，它在 worker 线程里跑，
  * 本表只负责 IO。读输入必须在主线程：better-sqlite3 连接不能跨线程共享。
@@ -133,8 +134,7 @@ export default class KnowledgeMapTable {
          SELECT 'project-item', p.id, p.content_id, p.tags, MAX(p.update_time, COALESCE(ct.update_time, 0)),
                 p.create_time, p.title, p.projects
          FROM project_item p JOIN content_snapshots ct ON ct.id = p.content_id
-         WHERE p.project_item_type = 'document' AND ct.count > 0
-           AND (p.ref_type IS NULL OR p.ref_type NOT IN ('card', 'article', 'content'))`
+         WHERE p.project_item_type = 'document' AND ct.count > 0`
       )
       .all() as Array<{
       kind: EntityRefKind;
@@ -147,19 +147,26 @@ export default class KnowledgeMapTable {
       projects: string | null;
     }>;
     rows.sort((a, b) => ENTITY_REF_PRIORITY[a.kind] - ENTITY_REF_PRIORITY[b.kind] || a.id - b.id);
-    const byContent = new Set<number>();
+    // 共用一份正文的多个身份只出一个节点；被合并条目的项目归属补给代表节点，
+    // 否则「添加到项目…」的入口在地图上会失去项目筛选维度（卡片/文章本身不带项目）
+    const byContent = new Map<number, MapEntity>();
     const entities: MapEntity[] = [];
     for (const row of rows) {
+      const projectId =
+        Number(parseJson<unknown[]>(row.projects, [], "knowledge-map.projects")[0]) || null;
       if (row.contentId) {
-        if (byContent.has(row.contentId)) continue;
-        byContent.add(row.contentId);
+        const existing = byContent.get(row.contentId);
+        if (existing) {
+          if (existing.projectId === null && projectId !== null) existing.projectId = projectId;
+          continue;
+        }
       }
       let tags = stringTags(row.tags);
       if (tags.length === 0 && row.kind === "project-item") {
         const path = paths.get(row.id);
         if (path) tags = [path];
       }
-      entities.push({
+      const entity: MapEntity = {
         key: `${row.kind}:${row.id}`,
         kind: row.kind,
         id: row.id,
@@ -168,9 +175,10 @@ export default class KnowledgeMapTable {
         updateTime: row.updateTime,
         createdAt: row.createdAt,
         title: row.title ?? "",
-        projectId:
-          Number(parseJson<unknown[]>(row.projects, [], "knowledge-map.projects")[0]) || null,
-      });
+        projectId,
+      };
+      if (row.contentId) byContent.set(row.contentId, entity);
+      entities.push(entity);
     }
     return entities.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   }
