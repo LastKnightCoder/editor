@@ -18,7 +18,7 @@ interface TranscriptSegment {
 }
 
 // 流式阶段的 segment，end 可能为 null（等待下一句确定）
-interface StreamingTranscriptSegment {
+export interface StreamingTranscriptSegment {
   text: string;
   start: number;
   end: number | null;

@@ -7,7 +7,7 @@ import { queryClient } from "@/queryClient";
 import { desktopI18n, desktopLocaleSource } from "@/app/i18n/runtime";
 import { VideoController } from "@/components/VideoNotePanel/VideoController";
 import type { VideoNoteItem } from "@/types";
-import type { NoteMarker } from "../noteMarkers";
+import type { NoteMarker } from "@/components/MediaNote/noteMarkers";
 const db = vi.hoisted(() => ({
   items: vi.fn(),
   content: vi.fn(),

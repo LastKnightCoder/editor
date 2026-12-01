@@ -7,7 +7,8 @@
  */
 
 import { useProjectVideoI18n } from "./i18n";
-import { projectVideoT, projectVideoNoteTitle } from "./binding";
+import { projectVideoT } from "./binding";
+import { mediaNoteTitle } from "@/components/MediaNote/binding";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocalStorageState, useSize } from "ahooks";
 import {
@@ -57,7 +58,7 @@ import { buildWebVtt } from "./subtitle";
 import { MaterialColumn } from "./MaterialColumn";
 import { NotesStage, type NotesStageHandle } from "./NotesStage";
 import { useVideoPageSource } from "@/features/video-note-share/useVideoPageSource";
-import { quotedSegmentIndexes, type NoteMarker } from "./noteMarkers";
+import { quotedSegmentIndexes, type NoteMarker } from "@/components/MediaNote/noteMarkers";
 
 /** 左栏（看）与右栏（记）的最小宽度 */
 const WATCH_MIN = 440;
@@ -272,7 +273,7 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
             {marker.text || t(`marker.${marker.kind}`)}
             <span className="text-ink-3 text-tau-micro mt-0.5 block">
               {t(`marker.${marker.kind}`)} ·{" "}
-              {projectVideoNoteTitle(marker.noteTitle, marker.noteIndex ?? 0)}
+              {mediaNoteTitle(marker.noteTitle, marker.noteIndex ?? 0)}
             </span>
           </>
         ),
@@ -330,7 +331,7 @@ const VideoNoteView = ({ videoNoteId }: VideoNoteViewProps) => {
   ];
   moreMenuItems.push({
     key: "retranscribe",
-    label: hasSegments ? t("menu.retranscribe") : t("transcript.start"),
+    label: hasSegments ? t("menu.retranscribe") : t("menu.transcribe"),
     icon: <RefreshCw className="size-4" strokeWidth={1.75} />,
     disabled: transcription.isTranscribing,
   });
