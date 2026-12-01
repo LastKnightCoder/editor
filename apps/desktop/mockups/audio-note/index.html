@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<title>音频笔记 · 方案与决策</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<link rel="stylesheet" href="../video-note/vn.css?v=1" />
+<link rel="stylesheet" href="an.css?v=1" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  [data-theme] body { background: var(--page); }
+  .ov .row2 { display: flex; gap: 28px; align-items: flex-start; }
+  .ov .row2 > div { flex: 1; }
+  .ov .states { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+  .ov .states a { padding: 6px 12px; border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-card); text-decoration: none; color: var(--ink-1); font-size: 13px; }
+  .ov .states a span { color: var(--ink-3); font-size: 12px; margin-left: 6px; }
+</style>
+</head>
+<body>
+<div class="ov">
+  <h1>音频笔记 · 方案与决策</h1>
+  <p class="lead">
+    音频笔记 = 视频笔记去掉画面、加上录音。适合<b>长、要回听</b>的声音：课堂和讲座录音、组会、访谈、播客单集。它是独立的条目，但笔记、转录、划句摘录、时间戳、问 AI、「在别处使用」的界面和用法都与视频笔记一致；新东西是<b>波形条</b>、<b>录音</b>和可选的<b>说话人区分</b>。
+  </p>
+
+  <h2>先看界面</h2>
+  <p>版面已定 B：和视频笔记统一，转录、笔记的纵向空间不受挤压。A 留作对照。两个版面只差波形条放在哪，其余（转录、笔记、对话、录音）完全相同。点进去可切状态、窗口宽度、文档树、深浅色，页顶导航可以在 A / B 间来回切。</p>
+  <h3 class="pl"><a href="listen.html">A 波形横贯</a> <span style="color:var(--ink-3);font-size:12px;font-weight:400">未采用</span></h3>
+  <p class="pd">波形条横跨整个条目区，下面左转录、右笔记。波形最宽，长录音里停顿和段落一眼可见。</p>
+  <div class="states"><a href="listen.html#listen">边听边记</a><a href="listen.html#sel">划词摘录</a><a href="listen.html#chat">展开对话</a><a href="listen.html#rec">录音中</a><a href="listen.html#busy">转录中</a><a href="listen.html#none">未转录</a></div>
+  <h3 class="pl"><a href="listen-b.html">B 波形在左栏</a> <span class="rec">已选</span></h3>
+  <p class="pd">波形条收进左栏顶部，和视频笔记的播放器同位；笔记栏顶到头，多出约 110px 高度。</p>
+  <div class="states"><a href="listen-b.html#listen">边听边记</a><a href="listen-b.html#sel">划词摘录</a><a href="listen-b.html#chat">展开对话</a><a href="listen-b.html#rec">录音中</a><a href="listen-b.html#busy">转录中</a><a href="listen-b.html#none">未转录</a></div>
+
+  <h2>和已有的音频能力有什么不同</h2>
+  <p>文档里已经能插音频（桌面音频块；手机上可以边录边打字，录完「转文字」插成折叠块）。音频笔记不替代它们，分工按「录音是附件还是主体」划：</p>
+  <table>
+    <tr><th></th><th>文档里的音频块</th><th>音频笔记</th></tr>
+    <tr><td><b>主体</b></td><td>文档；音频是其中一段附件</td><td>录音；笔记围着它写，可以有好几篇</td></tr>
+    <tr><td><b>典型长度</b></td><td>几十秒到几分钟的语音备忘</td><td>半小时以上，要跳着回听</td></tr>
+    <tr><td><b>文字</b></td><td>整段转文字，折叠块</td><td>逐句转录，跟随播放高亮，按章节、说话人分组</td></tr>
+    <tr><td><b>回连</b></td><td>无</td><td>笔记里的时间戳 / 摘录 / 书签钉在波形上，点击跳播；复制到别的文档仍能跳回</td></tr>
+    <tr><td><b>AI</b></td><td>无</td><td>基于整段转录对话，回答带可点的时间</td></tr>
+  </table>
+
+  <h2>和视频笔记的差异</h2>
+  <table>
+    <tr><th>部分</th><th>视频笔记</th><th>音频笔记</th></tr>
+    <tr><td><b>播放器</b></td><td class="old">左栏画面 + 纸色底栏，进度条按章节分段</td><td>横贯条目区的<b>真实波形</b>（解码峰值），章节处断开、章节名排在上方；取不到峰值时退成普通进度条</td></tr>
+    <tr><td><b>控件</b></td><td class="old">播放、倍速、字幕、画中画、全屏</td><td>±15 秒、播放、<b>跳过静音</b>、倍速、音量</td></tr>
+    <tr><td><b>转录</b></td><td class="old">按章节分组</td><td>按章节分组；开了说话人区分时再按<b>说话人</b>分轮</td></tr>
+    <tr><td><b>笔记工具</b></td><td class="old">时间戳 ⌘⇧T · 截帧 ⌘⇧S</td><td>时间戳 ⌘⇧T · <b>书签 ⌘⇧B</b>（只打点不写字）· <b>摘当前句 ⌘⇧E</b>（不看转录也能摘）</td></tr>
+    <tr><td><b>来源</b></td><td class="old">本地视频、远程视频、视频网站插件</td><td>本地音频、远程音频、<b>直接录音</b>、音频插件（如小宇宙）</td></tr>
+    <tr><td><b>版面</b></td><td class="old">A 剧场：左看右记，对话 ⌘J</td><td>同视频笔记 A 剧场：左栏波形条 + 转录，右栏笔记，对话 ⌘J；章节名只显示当前一章</td></tr>
+  </table>
+
+  <h2>入口与来源</h2>
+  <div class="row2">
+    <div>
+      <p>项目文档树「+」里和「添加视频」并列。「录一段」直接在项目里新建一条音频笔记并开始录音，结束后自动转录。</p>
+      <p><b>在线来源走已有的音频插件接口</b>（<code>context.audio.register</code>）：装了小宇宙插件，菜单里就多一行「小宇宙」，粘贴单集链接、预览标题和节目名后添加。宿主不写平台代码，和编辑器、白板里的在线音频用同一套。</p>
+      <p>和编辑器里只在线收听不同，音频笔记要转录、画波形，所以添加后由宿主把音频缓存到本机（取流仍调插件的 <code>getPlayback</code>，插件不用改）；缓存完成前可以先听先记。</p>
+      <p>白板上的「音频」元素右键也给「打开音频笔记」，与视频一致。</p>
+    </div>
+    <div class="an-menu">
+      <div class="it"><i data-lucide="file-text"></i>新建文档</div>
+      <div class="it"><i data-lucide="clapperboard"></i>添加视频<span class="s">›</span></div>
+      <div class="it on"><i data-lucide="audio-lines"></i>添加音频<span class="s">›</span></div>
+      <div class="dv"></div>
+      <div class="gt">添加音频</div>
+      <div class="it"><i data-lucide="mic"></i>录一段<span class="s">⌘⇧R</span></div>
+      <div class="it"><i data-lucide="folder-open"></i>本地音频…</div>
+      <div class="it"><i data-lucide="link"></i>远程音频…</div>
+      <div class="dv"></div>
+      <div class="it"><i data-lucide="podcast"></i>小宇宙<span class="s">插件</span></div>
+    </div>
+  </div>
+
+  <h2>说话人区分（可选能力）</h2>
+  <p>默认关闭；开了之后转录结果按人分轮，没开就是不分人的普通转录，界面不出名字行。</p>
+  <table>
+    <tr><th>环节</th><th>做法</th></tr>
+    <tr><td><b>开关</b></td><td>「设置 › AI 服务 › 语音 › 语音转录」加「区分说话人」，首次打开时下载说话人模型；单条音频在「⋯ › 本次转录设置」里可临时开关，并可填人数（默认自动判断）</td></tr>
+    <tr><td><b>本地识别</b></td><td>用 <a href="https://github.com/k2-fsa/sherpa-onnx" target="_blank">sherpa-onnx</a> 的离线说话人分离：<a href="https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/models.html" target="_blank">pyannote segmentation-3.0 切分 + 3D-Speaker 声纹 + 聚类</a>，模型几十 MB，CPU 即可，有 <a href="https://k2-fsa.github.io/sherpa/onnx/javascript-api/examples/speaker_diarization.html" target="_blank">Node 接口</a>，不依赖 Python 和登录 Hugging Face</td></tr>
+    <tr><td><b>和转录合并</b></td><td>分离只输出「谁在哪段时间说话」，与转录引擎无关：转录完成后再跑一遍，每句按时间重叠最多的那段归给对应说话人。Whisper、Qwen3-ASR 都能用，不改现有转录流程</td></tr>
+    <tr><td><b>云端识别插件</b></td><td>识别插件的能力声明里已有 <code>speakerLabels</code>、转录段已有 <code>speakerId</code>；插件自带说话人时直接用，不再跑本地分离</td></tr>
+    <tr><td><b>改名</b></td><td>默认「说话人 1 / 2」；点名字改一次全篇生效，摘录到笔记的引用块带上名字。名字只存在这条音频笔记里，不做跨录音的声纹库</td></tr>
+    <tr><td><b>出错时</b></td><td>交叉说话、远场录音会分错：可以把某句改归另一人，或合并两个说话人；分离失败不影响转录，提示后照常显示不分人的结果</td></tr>
+  </table>
+
+  <h2>已定的</h2>
+  <table>
+    <tr><th>问题</th><th>结论</th></tr>
+    <tr><td><b>做不做</b></td><td>做，导入 + 录音一起做</td></tr>
+    <tr><td><b>版面</b></td><td>B：波形条在左栏顶部，和视频笔记同一版面</td></tr>
+    <tr><td><b>数据</b></td><td>独立的音频笔记，不并进视频笔记</td></tr>
+    <tr><td><b>在线来源</b></td><td>这轮就做，走已有的音频插件接口，小宇宙插件直接可用</td></tr>
+    <tr><td><b>说话人</b></td><td>支持，作为可选能力，默认关闭</td></tr>
+    <tr><td><b>录音时出字</b></td><td>不出，结束后自动转录</td></tr>
+  </table>
+
+  <h2>落地时要改的</h2>
+  <table>
+    <tr><th>部分</th><th>改动</th></tr>
+    <tr><td><b>数据</b></td><td>新增音频笔记条目及其笔记、转录、章节、说话人名的存储；同步 schema 校验脚本与 AI Schema 文档</td></tr>
+    <tr><td><b>共用部件</b></td><td>独立条目但不复制界面：转录面板、笔记栏（多篇笔记、时间戳命令）、对话、AI 章节从视频笔记里抽成两边共用的部件，各自只提供播放器与来源</td></tr>
+    <tr><td><b>播放</b></td><td>波形条组件：解码峰值并缓存、章节断口、笔记刻度插槽、±15 秒、跳过静音</td></tr>
+    <tr><td><b>录音</b></td><td>录音（Opus 分片写进资料库资源目录）、输入设备选择、意外退出后恢复已录部分；结束后排队转录</td></tr>
+    <tr><td><b>在线来源</b></td><td>添加入口按已注册的音频插件生成；宿主缓存音频到本机供转录与波形使用</td></tr>
+    <tr><td><b>转录</b></td><td>复用本地转录队列；说话人分离作为转录后的可选一步，模型走现有模型下载与存放位置</td></tr>
+    <tr><td><b>引用</b></td><td>正文里的时间戳节点支持音频笔记来源，悬停显示音频名与那一刻的波形片段；右栏预览用波形条代替画面</td></tr>
+  </table>
+</div>
+<script>document.documentElement.dataset.theme = localStorage.getItem("chat-mock-theme") || "cream"; window.lucide && lucide.createIcons();</script>
+</body>
+</html>

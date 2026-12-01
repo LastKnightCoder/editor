@@ -1,0 +1,8 @@
+{
+  "layout": 1,
+  "sherpaOnnx": "2.0.3",
+  "sha256": "e95a460b431b9ca1d772299b085b988dab948753b2881969f9edb1821219b625",
+  "bytes": 34005298,
+  "inputsSha256": "848a3420f52b5bf99d2ebc112fd41d04a6419fffdabce32cc3c08eeb8a7d4ed0",
+  "url": "https://dl.taunote.app/runtimes/speaker-diarization/win32-x64/e95a460b431b9ca1d772299b085b988dab948753b2881969f9edb1821219b625.tar.gz"
+}

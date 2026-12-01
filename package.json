@@ -35,6 +35,7 @@
     "publish:extension": "node scripts/publish-extension.mjs",
     "build:qwen-runtime": "python3 scripts/build-qwen-runtime.py",
     "publish:qwen-runtime": "node scripts/publish-qwen-runtime.mjs",
+    "publish:diarization-runtime": "node scripts/publish-diarization-runtime.mjs",
     "publish:fonts": "node scripts/publish-fonts.mjs",
     "dev:ext": "pnpm --filter browser-extension dev",
     "build:ext": "pnpm --filter browser-extension build",
