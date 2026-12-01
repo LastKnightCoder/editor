@@ -17,5 +17,9 @@
   "ask.example": "举个例子",
   "suggest.summary": "总结这个视频的核心观点",
   "suggest.chapters": "按章节列出要点和时间点",
-  "suggest.quiz": "出 5 道自测题"
+  "suggest.quiz": "出 5 道自测题",
+  "chat.empty.audio": "问问这段录音",
+  "chat.transcriptNeeded.audio": "转录完成后，AI 才能基于录音内容回答",
+  "chat.quote.audio": "录音 {{time}}",
+  "suggest.summary.audio": "总结这段录音的核心观点"
 }

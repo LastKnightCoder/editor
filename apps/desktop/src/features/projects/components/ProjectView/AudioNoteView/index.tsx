@@ -8,8 +8,16 @@ import { useProjectAudioI18n } from "./i18n";
 import { projectAudioT } from "./binding";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocalStorageState, useSize } from "ahooks";
-import { AudioLines } from "lucide-react";
-import { Loading, toast } from "@tau/ui";
+import {
+  AudioLines,
+  ListTree,
+  MessageCircle,
+  MoreHorizontal,
+  RefreshCw,
+  Upload,
+  Zap,
+} from "lucide-react";
+import { ConfirmDialog, IconButton, Loading, Menu, Tooltip, cn, toast } from "@tau/ui";
 import { ResizableAndHideableSidebar } from "@tau/ui";
 import { StageHeader } from "@/components/StageHeader";
 import {
@@ -18,7 +26,26 @@ import {
   getAudioNoteReference,
   getProjectItemById,
   updateAudioNoteDuration,
+  updateAudioNoteInsights,
+  updateAudioNoteTranscript,
 } from "@/commands";
+import useSettingStore from "@/stores/useSettingStore";
+import useChatSessionStore from "@/stores/useChatSessionStore";
+import { DOCK_CHAT_MIN, clampDockChatWidth, useDockResize } from "@/hooks/useDockResize";
+import { useOwnAssist, usePageChatPanel } from "@/app/assistOwner";
+import { openLLMSettingsSection } from "@/utils/transcription";
+import { SUBTITLE_FILE_ACCEPT } from "@/utils/subtitle-parser";
+import { AUDIO_TOOL_TARGET, buildVideoNoteSystemPrompt } from "@/tools/videoNoteSearchTool";
+import { useMediaNoteTranscription } from "@/components/MediaNote/useMediaNoteTranscription";
+import { useVideoNoteChapters } from "@/components/VideoNotePanel/useVideoNoteChapters";
+import { useVideoNoteChat } from "@/components/VideoNotePanel/useVideoNoteChat";
+import VideoNoteChatPanel, {
+  type TranscriptQuote,
+  type VideoNoteChatPanelHandle,
+} from "@/components/VideoNotePanel/VideoNoteChatPanel";
+import { TranscriptionOptionsDialog } from "@/components/VideoNotePanel/TranscriptionOptionsDialog";
+import { SubtitleImportConfirmDialog } from "@/components/VideoNotePanel/SubtitleImportConfirmDialog";
+import { renderMenuEntries, type MenuEntryList } from "../shared/menuEntries";
 import type { AudioNote, TranscriptSegment } from "@/types";
 import { isLocalAudioMeta, isRemoteAudioMeta } from "@/types";
 import type { VideoSourceRef } from "@/types/video-source";
@@ -27,13 +54,9 @@ import { registerVideoPlayer } from "@/editor-extensions/video-ref/locator";
 import { isElementVisible } from "@/features/video-note-share/useVideoPageSource";
 import type { MediaController } from "@/components/VideoNotePanel/VideoController";
 import { resolveMediaSource } from "@/utils/mediaSource";
-import { usePageParams } from "@/page/PageProvider";
+import { useOverlayDismiss, usePageParams } from "@/page/PageProvider";
 import { useProjectTreeStore } from "@/features/projects/projectTreeStore";
-import {
-  TranscriptColumn,
-  type AttachMedia,
-  type MediaNoteTranscription,
-} from "@/components/MediaNote/TranscriptColumn";
+import { TranscriptColumn, type AttachMedia } from "@/components/MediaNote/TranscriptColumn";
 import { WaveformStrip, type WaveformMarker } from "@/components/MediaNote/WaveformStrip";
 import { MarkerTip } from "@/components/MediaNote/MarkerTip";
 import { quotedSegmentIndexes, type NoteMarker } from "@/components/MediaNote/noteMarkers";
@@ -51,18 +74,28 @@ const readTreeWidth = () => {
   }
 };
 
-/** 转录将在后续接入；当前只展示已有的转录 */
-const NO_TRANSCRIPTION: MediaNoteTranscription = {
-  isTranscribing: false,
-  progress: "",
-  isOptimizing: false,
-  streamingSegments: [],
-  cancelOptimization: () => undefined,
-};
-
 interface PlaybackSource {
   url: string;
   localPath?: string;
+}
+
+const playbackTarget = (note: AudioNote | null) =>
+  !note
+    ? ""
+    : isLocalAudioMeta(note.metaInfo)
+      ? note.metaInfo.filePath
+      : isRemoteAudioMeta(note.metaInfo)
+        ? note.metaInfo.url
+        : "";
+
+/** 转录要本地文件：远程地址先缓存到本机（已缓存直接用） */
+async function localFileOf(target: string, onDownload: () => void): Promise<string | null> {
+  if (!target) return null;
+  const resolved = await resolveMediaSource(target, { kind: "audio", autoCacheRemote: true });
+  if (resolved?.localPath) return resolved.localPath;
+  if (!resolved?.pendingLocalPath) return null;
+  onDownload();
+  return (await resolved.pendingLocalPath) ?? null;
 }
 
 function usePlaybackSource(note: AudioNote | null) {
@@ -70,13 +103,7 @@ function usePlaybackSource(note: AudioNote | null) {
   const [source, setSource] = useState<PlaybackSource | null>(null);
   const [failed, setFailed] = useState(false);
   const hasNote = !!note;
-  const target = !note
-    ? ""
-    : isLocalAudioMeta(note.metaInfo)
-      ? note.metaInfo.filePath
-      : isRemoteAudioMeta(note.metaInfo)
-        ? note.metaInfo.url
-        : "";
+  const target = playbackTarget(note);
   useEffect(() => {
     let cancelled = false;
     setSource(null);
@@ -258,22 +285,114 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
     () => quotedSegmentIndexes(noteMarkers, segments),
     [noteMarkers, segments]
   );
-  const chapters = useMemo(
-    () =>
-      note?.insights?.chapters.map(chapter => ({ start: chapter.start, title: chapter.title })) ??
-      [],
-    [note?.insights]
+
+  // 转录：取本地文件（远程先缓存）→ 本地引擎 → 可选 AI 断句 → 落库；也可导入字幕
+  const subtitleInputRef = useRef<HTMLInputElement>(null);
+  const openSubtitlePicker = useCallback(() => subtitleInputRef.current?.click(), []);
+  const noteRef = useRef(note);
+  noteRef.current = note;
+  const getLocalPath = useCallback(
+    (_signal: AbortSignal, report: (progress: { kind: "downloading" }) => void) =>
+      localFileOf(playbackTarget(noteRef.current), () => report({ kind: "downloading" })),
+    []
   );
+  const saveTranscript = useCallback(
+    (
+      id: number,
+      transcript: string,
+      transcriptSegments: TranscriptSegment[],
+      transcriptWordSegments?: TranscriptSegment[]
+    ) => updateAudioNoteTranscript({ id, transcript, transcriptSegments, transcriptWordSegments }),
+    []
+  );
+  const transcription = useMediaNoteTranscription({
+    media: "audio",
+    record: note,
+    getLocalPath,
+    saveTranscript,
+    onTranscriptSaved: patch => setNote(prev => (prev ? { ...prev, ...patch } : prev)),
+  });
+
+  const chapterState = useVideoNoteChapters({
+    videoNote: note,
+    busy: transcription.isTranscribing,
+    onSaved: insights => setNote(prev => (prev ? { ...prev, insights } : prev)),
+    saveInsights: updateAudioNoteInsights,
+  });
+  const chapters = chapterState.chapters;
 
   const notesRef = useRef<AudioNotesStageHandle>(null);
   const handleQuote = useCallback((text: string, segment: TranscriptSegment) => {
     notesRef.current?.insertQuote(text, segment.start / 1000);
   }, []);
 
-  const listenMax = Math.max(LISTEN_MIN, rootWidth - NOTES_MIN);
+  // 对话：默认收起、⌘J 开合；放得下三栏时停靠右栏，否则作为抽屉盖在笔记栏上
+  const mainDbName = useSettingStore(state => state.setting.database.active);
+  const [chatWidth, setChatWidth] = useLocalStorageState("audio-note-chat-width", {
+    defaultValue: DOCK_CHAT_MIN,
+  });
+  const [preferredOpen, setPreference] = useLocalStorageState("audio-note-chat-open", {
+    defaultValue: false,
+  });
+  const [chatOpen, setChatOpen] = usePageChatPanel(!!preferredOpen, setPreference);
+  const [chatMounted, setChatMounted] = useState(!!chatOpen);
+  if (chatOpen && !chatMounted) setChatMounted(true);
+  const toggleChat = useCallback(() => setChatOpen(!chatOpen), [chatOpen, setChatOpen]);
+  const dockWidth = clampDockChatWidth(chatWidth ?? DOCK_CHAT_MIN);
+  const startDockResize = useDockResize(dockWidth, setChatWidth);
+  const chatDocked = !!chatOpen && rootWidth >= LISTEN_MIN + NOTES_MIN + dockWidth;
+  useOverlayDismiss(() => setChatOpen(false), !!chatOpen && !chatDocked);
+
+  const transcriptText = useMemo(
+    () => note?.transcript?.trim() || segments?.map(item => item.text).join(" ") || "",
+    [note?.transcript, segments]
+  );
+  const toolScope = useVideoNoteChat(audioNoteId, mainDbName, true, AUDIO_TOOL_TARGET);
+  useOwnAssist("project-detail", {
+    isChatOpen: () => chatOpen,
+    toggle: toggleChat,
+    quickChat: () => ({
+      chatScope: `audio-note-chat:${audioNoteId}`,
+      placeholder: projectAudioT("chat.placeholder"),
+      toolScope,
+      customSystemPrompt: buildVideoNoteSystemPrompt({
+        transcript: transcriptText,
+        target: AUDIO_TOOL_TARGET,
+      }),
+      show: id => {
+        useChatSessionStore
+          .getState()
+          .setCurrent({ scope: "audio-note-chat", domainRef: String(audioNoteId) }, id);
+        setChatOpen(true);
+      },
+    }),
+  });
+
+  // 问 AI：展开对话并带上原句；对话尚未挂载时等挂载后补上
+  const chatRef = useRef<VideoNoteChatPanelHandle | null>(null);
+  const pendingQuote = useRef<TranscriptQuote | null>(null);
+  const handleAsk = useCallback(
+    (text: string, segment: TranscriptSegment) => {
+      const quote = { text, time: segment.start / 1000 };
+      setChatOpen(true);
+      if (chatRef.current) chatRef.current.attachQuote(quote);
+      else pendingQuote.current = quote;
+    },
+    [setChatOpen]
+  );
+  const onChatRef = useCallback((handle: VideoNoteChatPanelHandle | null) => {
+    chatRef.current = handle;
+    if (handle && pendingQuote.current) {
+      handle.attachQuote(pendingQuote.current);
+      pendingQuote.current = null;
+    }
+  }, []);
+
+  const columnsWidth = rootWidth - (chatDocked ? dockWidth : 0);
+  const listenMax = Math.max(LISTEN_MIN, columnsWidth - NOTES_MIN);
   const listenActual = Math.min(
     listenMax,
-    Math.max(LISTEN_MIN, listenWidth ?? Math.round(rootWidth * 0.52))
+    Math.max(LISTEN_MIN, listenWidth ?? Math.round(columnsWidth * 0.52))
   );
 
   if (loading) return <Loading minHeight={0} />;
@@ -295,9 +414,52 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
         : note.metaInfo.type === "recording"
           ? t("source.recording")
           : ((note.metaInfo as { title?: string }).title ?? note.metaInfo.type);
-  const meta = [sourceLabel, segments?.length ? null : t("status.notTranscribed")]
-    .filter(Boolean)
-    .join(" · ");
+  const hasSegments = !!segments?.length;
+  const meta = [
+    sourceLabel,
+    transcription.isTranscribing
+      ? t("status.transcribing")
+      : hasSegments
+        ? t("status.transcribed")
+        : t("status.notTranscribed"),
+  ].join(" · ");
+
+  const moreMenuItems: MenuEntryList = [
+    { key: "options", label: t("menu.options"), disabled: transcription.isTranscribing },
+    {
+      key: "retranscribe",
+      label: hasSegments ? t("menu.retranscribe") : t("menu.transcribe"),
+      icon: <RefreshCw className="size-4" strokeWidth={1.75} />,
+      disabled: transcription.isTranscribing,
+    },
+    {
+      key: "import-subtitle",
+      label: hasSegments ? t("menu.importSubtitleReplace") : t("menu.importSubtitle"),
+      icon: <Upload className="size-4" strokeWidth={1.75} />,
+      disabled: transcription.isSavingSubtitle,
+    },
+  ];
+  if (transcription.canOptimize)
+    moreMenuItems.push({
+      key: "optimize",
+      label: t("menu.optimize"),
+      icon: <Zap className="size-4" strokeWidth={1.75} />,
+      disabled: transcription.isTranscribing,
+    });
+  if (chapterState.canRegenerate)
+    moreMenuItems.push({
+      key: "chapters",
+      label: chapterState.generating ? t("menu.chaptersGenerating") : t("menu.chapters"),
+      icon: <ListTree className="size-4" strokeWidth={1.75} />,
+      disabled: chapterState.generating || transcription.isTranscribing,
+    });
+  const handleMoreMenu = (key: string) => {
+    if (key === "options") transcription.openOptions();
+    else if (key === "retranscribe") void transcription.transcribe();
+    else if (key === "import-subtitle") openSubtitlePicker();
+    else if (key === "optimize") transcription.optimize();
+    else if (key === "chapters") chapterState.regenerate();
+  };
 
   return (
     <div ref={rootRef} className="flex h-full min-h-0 w-full flex-col">
@@ -305,6 +467,38 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
         icon={<AudioLines className="size-4" strokeWidth={1.75} />}
         title={<span title={displayTitle}>{displayTitle}</span>}
         meta={meta}
+        actions={
+          <>
+            <Tooltip
+              content={chatOpen ? t("chat.collapseShortcut") : t("chat.expandShortcut")}
+              placement="bottom"
+            >
+              <IconButton
+                aria-label={chatOpen ? t("chat.collapse") : t("chat.expand")}
+                aria-pressed={!!chatOpen}
+                onClick={toggleChat}
+                className={cn(chatOpen && "bg-selected text-accent-text enabled:hover:bg-selected")}
+              >
+                <MessageCircle className="size-4" strokeWidth={1.75} />
+              </IconButton>
+            </Tooltip>
+            <Menu
+              align="end"
+              trigger={
+                <button
+                  type="button"
+                  title={t("menu.more")}
+                  aria-label={t("menu.more")}
+                  className="text-ink-2 hover:bg-hover hover:text-ink-1 rounded-tau-sm grid size-[30px] cursor-pointer place-items-center transition-colors"
+                >
+                  <MoreHorizontal className="size-4" strokeWidth={1.75} />
+                </button>
+              }
+            >
+              {renderMenuEntries(moreMenuItems, handleMoreMenu)}
+            </Menu>
+          </>
+        }
       />
       <div className="relative flex min-h-0 flex-1">
         <ResizableAndHideableSidebar
@@ -321,11 +515,13 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
             media="audio"
             segments={segments}
             transcript={note.transcript}
-            transcription={NO_TRANSCRIPTION}
+            transcription={transcription}
             chapters={chapters}
-            chaptersGenerating={false}
+            chaptersGenerating={chapterState.generating}
             quotedIndexes={quotedIndexes}
             onQuote={handleQuote}
+            onAsk={handleAsk}
+            onPickSubtitle={openSubtitlePicker}
             renderPlayer={attach => (
               <div ref={stripRef} className="shrink-0 pr-3 pb-2 pl-4">
                 {failed ? (
@@ -365,7 +561,75 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
             onMarkersChange={setNoteMarkers}
           />
         </div>
+        {chatMounted && (
+          <div
+            className={cn(
+              "flex min-h-0 min-w-0 flex-col",
+              chatDocked
+                ? "relative shrink-0 shadow-[inset_1px_0_0_var(--tau-line-2)]"
+                : "bg-surface shadow-float absolute inset-y-0 right-0 z-20",
+              !chatOpen && "hidden"
+            )}
+            style={chatDocked ? { width: dockWidth } : { left: listenActual }}
+          >
+            {chatDocked && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t("chat.resize")}
+                onPointerDown={startDockResize}
+                className="hover:bg-accent/30 absolute inset-y-0 -left-[3px] z-10 w-[6px] cursor-col-resize transition-colors"
+              />
+            )}
+            <VideoNoteChatPanel
+              media="audio"
+              isVisible={chatOpen}
+              ref={onChatRef}
+              videoNoteId={audioNoteId}
+              toolScope={toolScope}
+              transcript={transcriptText}
+              docked
+              onClose={() => setChatOpen(false)}
+            />
+          </div>
+        )}
       </div>
+
+      <input
+        ref={subtitleInputRef}
+        type="file"
+        accept={SUBTITLE_FILE_ACCEPT}
+        hidden
+        onChange={event => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          void transcription.importSubtitleFiles(files);
+        }}
+      />
+      <SubtitleImportConfirmDialog
+        request={transcription.pendingSubtitleImport}
+        saving={transcription.isSavingSubtitle}
+        onConfirm={() => void transcription.confirmSubtitleImport()}
+        onCancel={transcription.cancelSubtitleImport}
+      />
+      {transcription.optionsRequest && (
+        <TranscriptionOptionsDialog
+          {...transcription.optionsRequest}
+          onClose={transcription.closeOptions}
+          onStart={transcription.transcribe}
+        />
+      )}
+      <ConfirmDialog
+        open={transcription.llmConfirm != null}
+        onOpenChange={open => !open && transcription.dismissLlmConfirm()}
+        title={transcription.llmConfirm?.title ?? ""}
+        description={transcription.llmConfirm?.description ?? ""}
+        confirmText={t("settings.open")}
+        onConfirm={() => {
+          transcription.dismissLlmConfirm();
+          openLLMSettingsSection();
+        }}
+      />
     </div>
   );
 };

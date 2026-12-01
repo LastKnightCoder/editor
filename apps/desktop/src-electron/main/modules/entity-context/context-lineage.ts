@@ -57,6 +57,7 @@ const CHAT_SCOPE: Record<string, { label: string; openable: boolean }> = {
   "main-chat": { label: "对话", openable: true },
   "pdf-chat": { label: "PDF 对话", openable: false },
   "video-note-chat": { label: "视频笔记对话", openable: false },
+  "audio-note-chat": { label: "音频笔记对话", openable: false },
   "vibe-learning-chat": { label: "Notebook 对话", openable: false },
 };
 

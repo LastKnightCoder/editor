@@ -20,9 +20,12 @@ export async function openChatTarget(
     openPage("pdf-detail", { pdfId: Number(ref), chatId });
   } else if (scope === "vibe-learning-chat" && ref) {
     openPage("vibe-learning-detail", { id: Number(ref), chatId });
-  } else if (scope === "video-note-chat" && ref) {
+  } else if ((scope === "video-note-chat" || scope === "audio-note-chat") && ref) {
     const commands = bindDatabaseCommands({ getProjectItemByRef }, { databaseName });
-    const items = await commands.getProjectItemByRef("video-note", Number(ref));
+    const items = await commands.getProjectItemByRef(
+      scope === "video-note-chat" ? "video-note" : "audio-note",
+      Number(ref)
+    );
     assertCurrentDatabase(databaseName);
     const item = items.find(item => item.projects.length > 0);
     if (!item) throw new Error(aiNotifyText("error.targetUnavailable"));

@@ -42,8 +42,8 @@ import markitdownModule from "../modules/markitdown";
 import embeddingModelManager from "../modules/embedding-model-manager";
 import vibeLearningDBManager from "../modules/vibe-learning-db";
 import vibeLearningIndexQueue from "../modules/vibe-learning-index-queue";
-import videoNoteIndexDBManager from "../modules/video-note-index-db";
-import videoNoteIndexQueue from "../modules/video-note-index-queue";
+import videoNoteIndexDBManager, { audioNoteIndexDBManager } from "../modules/video-note-index-db";
+import videoNoteIndexQueue, { audioNoteIndexQueue } from "../modules/video-note-index-queue";
 import mainContentFtsIndexQueue from "../modules/main-content-fts-index-queue";
 import domainEventsModule from "../modules/domain-events";
 import mainContentVecIndexQueue from "../modules/main-content-vec-index-queue";
@@ -381,6 +381,18 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
     layer: InitLayer.BACKGROUND,
     dependencies: ["logger", "database", "video-note-index-db"],
     init: () => videoNoteIndexQueue.init(),
+  },
+  {
+    name: "audio-note-index-db",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger", "database"],
+    init: () => audioNoteIndexDBManager.init(),
+  },
+  {
+    name: "audio-note-index-queue",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger", "database", "audio-note-index-db"],
+    init: () => audioNoteIndexQueue.init(),
   },
   {
     name: "knowledge-map-builder",

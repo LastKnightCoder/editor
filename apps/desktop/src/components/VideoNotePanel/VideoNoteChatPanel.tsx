@@ -23,7 +23,12 @@ import { useScopedChat } from "@/hooks/useScopedChat";
 import { MarkdownProvider } from "@/components/ChatSidebar/MarkdownContext";
 import { useChatMarkdownComponents } from "@/components/ChatUI";
 import type { ChatContainerHandle } from "@/components/ChatSidebar/ChatContainer";
-import { buildVideoNoteSystemPrompt } from "@/tools/videoNoteSearchTool";
+import {
+  AUDIO_TOOL_TARGET,
+  VIDEO_TOOL_TARGET,
+  buildVideoNoteSystemPrompt,
+} from "@/tools/videoNoteSearchTool";
+import type { MediaNoteKind } from "@/components/MediaNote/types";
 import type { MessageContentItem } from "@tau/shared";
 import { formatTimestamp } from "./extensions/VideoTimestamp";
 
@@ -31,6 +36,8 @@ const ChatContainer = lazy(() => import("@/components/ChatSidebar/ChatContainer"
 
 interface VideoNoteChatPanelProps {
   isVisible?: boolean;
+  /** 对话所属的媒体：决定会话分桶、提示词与文案；videoNoteId 为该媒体笔记的 ID */
+  media?: MediaNoteKind;
   videoNoteId: number;
   toolScope: string;
   transcript: string;
@@ -53,12 +60,16 @@ export interface VideoNoteChatPanelHandle {
 
 const QUICK_ASKS = [
   { labelKey: "ask.explain", prompt: "解释一下这句话" },
-  { labelKey: "ask.expand", prompt: "结合视频前后内容展开讲讲这里" },
+  { labelKey: "ask.expand", prompt: "结合前后内容展开讲讲这里" },
   { labelKey: "ask.example", prompt: "举个例子说明这句话" },
 ] as const;
 
-const applyQuote = (content: MessageContentItem[], quote: TranscriptQuote) => {
-  const lines = `> 视频 ${formatTimestamp(quote.time)}\n> ${quote.text}`;
+const applyQuote = (
+  content: MessageContentItem[],
+  quote: TranscriptQuote,
+  media: MediaNoteKind
+) => {
+  const lines = `> ${media === "audio" ? "录音" : "视频"} ${formatTimestamp(quote.time)}\n> ${quote.text}`;
   const index = content.findIndex(item => item.type === "text");
   if (index < 0) return [{ type: "text" as const, text: lines }, ...content];
   const next = [...content];
@@ -68,26 +79,34 @@ const applyQuote = (content: MessageContentItem[], quote: TranscriptQuote) => {
 };
 
 /** 新对话的建议提问：总结不再是独立功能，交给对话 */
-const SUGGESTED_PROMPTS = [
-  { labelKey: "suggest.summary", prompt: "总结这个视频的核心观点" },
+const summaryPrompt = (media: MediaNoteKind) =>
+  media === "audio"
+    ? ({ labelKey: "suggest.summary.audio", prompt: "总结这段录音的核心观点" } as const)
+    : ({ labelKey: "suggest.summary", prompt: "总结这个视频的核心观点" } as const);
+const OTHER_PROMPTS = [
   { labelKey: "suggest.chapters", prompt: "按章节列出要点和时间点" },
   { labelKey: "suggest.quiz", prompt: "出 5 道自测题" },
 ] as const;
 
 function ChatEmptyState({
+  media,
   hasTranscript,
   onPick,
 }: {
+  media: MediaNoteKind;
   hasTranscript: boolean;
   onPick: (prompt: string) => void;
 }) {
   const { t } = useVideoWatchI18n();
+  const audio = media === "audio";
   return (
     <div className="flex h-full flex-col items-center justify-center px-6 pb-10 text-center">
-      <h2 className="text-tau-title text-ink-1 font-semibold">{t("chat.empty")}</h2>
+      <h2 className="text-tau-title text-ink-1 font-semibold">
+        {t(audio ? "chat.empty.audio" : "chat.empty")}
+      </h2>
       {hasTranscript ? (
         <div className="mt-4 flex w-full max-w-[320px] flex-col gap-2">
-          {SUGGESTED_PROMPTS.map(suggestion => (
+          {[summaryPrompt(media), ...OTHER_PROMPTS].map(suggestion => (
             <button
               key={suggestion.labelKey}
               type="button"
@@ -99,7 +118,9 @@ function ChatEmptyState({
           ))}
         </div>
       ) : (
-        <p className="text-tau-meta text-ink-3 mt-2">{t("chat.transcriptNeeded")}</p>
+        <p className="text-tau-meta text-ink-3 mt-2">
+          {t(audio ? "chat.transcriptNeeded.audio" : "chat.transcriptNeeded")}
+        </p>
       )}
     </div>
   );
@@ -107,7 +128,15 @@ function ChatEmptyState({
 
 const VideoNoteChatPanel = forwardRef<VideoNoteChatPanelHandle, VideoNoteChatPanelProps>(
   function VideoNoteChatPanel(
-    { videoNoteId, toolScope, transcript, docked = false, onClose, isVisible = true },
+    {
+      media = "video",
+      videoNoteId,
+      toolScope,
+      transcript,
+      docked = false,
+      onClose,
+      isVisible = true,
+    },
     ref
   ) {
     const { t } = useVideoWatchI18n();
@@ -117,15 +146,20 @@ const VideoNoteChatPanel = forwardRef<VideoNoteChatPanelHandle, VideoNoteChatPan
 
     const isConnected = useDatabaseConnected();
 
-    const systemPrompt = useMemo(() => buildVideoNoteSystemPrompt({ transcript }), [transcript]);
-
-    // 本视频笔记的对话（统一会话 store 按 video-note-chat + videoNoteId 分桶）
-    const bucket = useMemo(
-      () => ({ scope: "video-note-chat" as const, domainRef: String(videoNoteId) }),
-      [videoNoteId]
+    const systemPrompt = useMemo(
+      () =>
+        buildVideoNoteSystemPrompt({
+          transcript,
+          target: media === "audio" ? AUDIO_TOOL_TARGET : VIDEO_TOOL_TARGET,
+        }),
+      [transcript, media]
     );
+
+    // 本笔记的对话（统一会话 store 按媒体对应的 scope + 笔记 ID 分桶）
+    const scope = media === "audio" ? ("audio-note-chat" as const) : ("video-note-chat" as const);
+    const bucket = useMemo(() => ({ scope, domainRef: String(videoNoteId) }), [scope, videoNoteId]);
     const { rows, loaded, currentChat, select, newChat, rename, remove } = useScopedChat(bucket, {
-      draftSlot: "video-note",
+      draftSlot: `${media}-note`,
       autoLoad: isConnected,
     });
 
@@ -158,12 +192,15 @@ const VideoNoteChatPanel = forwardRef<VideoNoteChatPanelHandle, VideoNoteChatPan
       },
     }));
     // 引用随这一条消息发出，发出即清掉
-    const prepareUserContent = useCallback((content: MessageContentItem[]) => {
-      const current = quoteRef.current;
-      if (!current) return content;
-      setQuote(null);
-      return applyQuote(content, current);
-    }, []);
+    const prepareUserContent = useCallback(
+      (content: MessageContentItem[]) => {
+        const current = quoteRef.current;
+        if (!current) return content;
+        setQuote(null);
+        return applyQuote(content, current, media);
+      },
+      [media]
+    );
     const fillInput = (text: string) => {
       chatContainerRef.current?.setInputValue(text);
       chatContainerRef.current?.focusInput();
@@ -174,7 +211,9 @@ const VideoNoteChatPanel = forwardRef<VideoNoteChatPanelHandle, VideoNoteChatPan
         <div className="bg-surface border-line-1 rounded-tau-md flex items-start gap-2 border px-2.5 py-2">
           <div className="min-w-0 flex-1">
             <div className="text-tau-meta text-ink-3 tabular-nums">
-              {t("chat.quote", { time: formatTimestamp(quote.time) })}
+              {t(media === "audio" ? "chat.quote.audio" : "chat.quote", {
+                time: formatTimestamp(quote.time),
+              })}
             </div>
             <div className="text-tau-sm text-ink-2 line-clamp-2">{quote.text}</div>
           </div>
@@ -251,7 +290,7 @@ const VideoNoteChatPanel = forwardRef<VideoNoteChatPanelHandle, VideoNoteChatPan
               isDark={isDark}
               markdownComponents={markdownComponents}
               isVisible={isVisible}
-              chatScope={`video-note-chat:${videoNoteId}`}
+              chatScope={`${scope}:${videoNoteId}`}
               toolScope={toolScope}
               sendLoading={sendLoading}
               setSendLoading={setSendLoading}
@@ -266,6 +305,7 @@ const VideoNoteChatPanel = forwardRef<VideoNoteChatPanelHandle, VideoNoteChatPan
               contentMaxWidth={docked ? undefined : 760}
               emptyState={
                 <ChatEmptyState
+                  media={media}
                   hasTranscript={!!transcript}
                   onPick={prompt => {
                     void chatContainerRef.current?.sendUserMessage([

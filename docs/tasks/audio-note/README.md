@@ -364,7 +364,7 @@ stateDiagram-v2
 - [x] **1 共用部件抽取**：`components/MediaNote/` 下的 `TranscriptColumn`、`MediaNotesStage`、`noteMarkers` 与通用词典；视频笔记的 `MaterialColumn` / `NotesStage` 改为薄包装（播放器、笔记条目、时间戳与截帧工具），行为不变。对话面板与转录 hook 留到第 3 批随音频接入时再抽。
 - [x] **2a 数据与主进程**：两张表、实体 kind、主进程表与 IPC、渲染端命令、项目条目类型 `AudioNote`、删除项目条目级联、正文保留闭包与标题同步、写入事件、导出树类型名。
 - [x] **2b 条目与页面**：「添加音频 › 本地音频」入口、`AudioNoteView`、`WaveformStrip`（主进程 ffmpeg 峰值缓存、章节断口、刻度、±15 秒、跳过静音、倍速）、多篇笔记、时间戳 / 书签 ⌘⇧B / 摘当前句 ⌘⇧U、树图标与更多菜单、路由。时间点来源已放宽到 `audio-note`，在音频页内就地跳转；右栏预览与悬停卡的来源状态仍只认视频（第 7 批）。远程音频入口与插件来源一起放第 4 批。
-- [ ] **3 转录、章节与对话**：抽出 `MediaNoteChatPanel` 与 `useMediaNoteTranscription`；本地转录、AI 断句、导入字幕、章节、对话 scope 与两个工具、检索索引。
+- [x] **3 转录、章节与对话**：转录流程抽成 `useMediaNoteTranscription`（视频笔记改为包装，补平台字幕与取文件），章节 hook 接受任意记录与写库命令，对话面板按 `media` 切换会话 scope（`audio-note-chat`）、提示词与文案；检索复用视频笔记的索引库与队列（按 kind 分两组索引文件与 IPC），嵌入切换时两组一起重建。音频页接上转录、字幕导入、AI 断句、章节与 ⌘J 对话。插件对话场景（`PLUGIN_CHAT_SCOPES`）暂不开放音频笔记。
 - [ ] **4 在线来源**：`online-audio-cache`、插件来源入口、来源状态与恢复、缓存设置项。
 - [ ] **5 录音**：录音会话、分片写盘、封装、恢复、权限与设备、标题栏指示、结束后自动转录。
 - [ ] **6 说话人区分**：模型下载、分离、归句、改名 / 改归属 / 合并、设置开关。

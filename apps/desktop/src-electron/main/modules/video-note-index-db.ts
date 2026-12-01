@@ -17,20 +17,23 @@ interface VideoNoteIndexChunk {
   embedding?: number[];
 }
 
+/** 转录检索索引的归属：视频笔记与音频笔记各用一组索引文件 */
+export type TranscriptIndexKind = "video-note" | "audio-note";
+
 class VideoNoteIndexedDBManager implements Module {
   name: string;
   private databases: Map<string, Database.Database> = new Map();
   private currentVecDimensions = 3072;
 
-  constructor() {
-    this.name = "video-note-index-db";
+  constructor(readonly kind: TranscriptIndexKind = "video-note") {
+    this.name = `${kind}-index-db`;
   }
 
   async init() {
     this.loadDimensionsFromConfig();
 
     ipcMain.handle(
-      "video-note-index-db:get",
+      `${this.kind}-index-db:get`,
       async (_event, mainDbName: string, videoNoteId: number) => {
         this.getDatabase(mainDbName, videoNoteId);
         return true;
@@ -38,7 +41,7 @@ class VideoNoteIndexedDBManager implements Module {
     );
 
     ipcMain.handle(
-      "video-note-index-db:delete",
+      `${this.kind}-index-db:delete`,
       async (_event, mainDbName: string, videoNoteId: number) => {
         this.deleteDatabase(mainDbName, videoNoteId);
         return true;
@@ -48,7 +51,7 @@ class VideoNoteIndexedDBManager implements Module {
 
   private getDatabaseKey(mainDbName: string, videoNoteId: number): string {
     const dbNameWithoutExt = normalizeMainDbBase(mainDbName);
-    return `${dbNameWithoutExt}-video-note-${videoNoteId}`;
+    return `${dbNameWithoutExt}-${this.kind}-${videoNoteId}`;
   }
 
   private getDatabasePath(mainDbName: string, videoNoteId: number): string {
@@ -164,7 +167,7 @@ class VideoNoteIndexedDBManager implements Module {
   }
 
   closeAllForMainDB(mainDbName: string): void {
-    const prefix = `${mainDbName.replace(/\.db$/, "")}-video-note-`;
+    const prefix = `${mainDbName.replace(/\.db$/, "")}-${this.kind}-`;
     for (const [key, db] of this.databases.entries()) {
       if (!key.startsWith(prefix)) {
         continue;
@@ -390,6 +393,8 @@ class VideoNoteIndexedDBManager implements Module {
   }
 }
 
-const videoNoteIndexedDBManager = new VideoNoteIndexedDBManager();
+const videoNoteIndexedDBManager = new VideoNoteIndexedDBManager("video-note");
+export const audioNoteIndexDBManager = new VideoNoteIndexedDBManager("audio-note");
 export type { VideoNoteIndexChunk };
+export type TranscriptIndexDBManager = VideoNoteIndexedDBManager;
 export default videoNoteIndexedDBManager;

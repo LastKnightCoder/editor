@@ -22,6 +22,13 @@ export const searchVideoNoteContent = async (
   return await invoke("video-note-search-content", params);
 };
 
+/** 音频笔记的转录检索：与视频笔记同一套索引，参数里的 videoNoteId 即音频笔记 ID */
+export const searchAudioNoteContent = async (
+  params: VideoNoteSearchParams
+): Promise<VideoNoteSearchResult[]> => {
+  return await invoke("audio-note-search-content", params);
+};
+
 export const rebuildVideoNoteIndexAfterEmbeddingSwitch = async (params: {
   dimensions: number;
   reason?: "config_switch" | "model_switch" | "db_switch" | "startup_reconcile";

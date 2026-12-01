@@ -17,5 +17,9 @@
   "ask.example": "Give an example",
   "suggest.summary": "Summarize the main ideas in this video",
   "suggest.chapters": "List key points and timestamps by chapter",
-  "suggest.quiz": "Create 5 self-test questions"
+  "suggest.quiz": "Create 5 self-test questions",
+  "chat.empty.audio": "Ask about this recording",
+  "chat.transcriptNeeded.audio": "Once transcribed, AI can answer from the recording",
+  "chat.quote.audio": "Recording {{time}}",
+  "suggest.summary.audio": "Summarize the key points of this recording"
 }

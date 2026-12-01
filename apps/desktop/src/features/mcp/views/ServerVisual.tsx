@@ -19,6 +19,7 @@ import {
   Plug,
   Terminal,
   Video,
+  AudioLines,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -38,6 +39,7 @@ const BUILTIN_ICONS: Record<string, LucideIcon> = {
 const SCOPED_ICONS: Record<string, LucideIcon> = {
   "scoped-pdf": BookMarked,
   "scoped-video-note": Video,
+  "scoped-audio-note": AudioLines,
   "scoped-vibe-learning": FlaskConical,
 };
 

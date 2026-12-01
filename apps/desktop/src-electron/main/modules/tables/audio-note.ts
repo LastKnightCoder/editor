@@ -6,6 +6,8 @@ import { isVideoNoteInsights } from "@/types/video-note";
 import Operation from "./operation";
 import AudioNoteItemTable from "./audio-note-item";
 import { ContentIdentityTable } from "./content-identity";
+import ChatSessionTable from "./chat-session";
+import { audioNoteIndexQueue } from "../video-note-index-queue";
 
 interface AudioNoteRow {
   id: number;
@@ -133,6 +135,8 @@ export default class AudioNoteTable {
       payload.transcriptWordSegments ? JSON.stringify(payload.transcriptWordSegments) : "",
       payload.id
     );
+    if (payload.transcriptSegments?.length)
+      audioNoteIndexQueue.enqueueTask(basename(db.name), payload.id);
     return this.getById(db, payload.id);
   }
 
@@ -172,6 +176,8 @@ export default class AudioNoteTable {
     ctx: CommandContext = fallbackCommandContext
   ): number {
     AudioNoteItemTable.removeByAudioNoteId(db, id);
+    ChatSessionTable.removeByDomain(db, "audio-note-chat", String(id));
+    audioNoteIndexQueue.cleanupVideoNoteArtifacts(basename(db.name), id);
     const result = db.prepare(`DELETE FROM audio_note_sources WHERE id = ?`).run(id);
     Operation.insertOperation(db, "audio-note", "delete", id, Date.now());
     if (result.changes > 0)

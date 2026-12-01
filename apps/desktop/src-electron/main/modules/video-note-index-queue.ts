@@ -5,7 +5,12 @@ import log from "electron-log";
 import type { EmbeddingProviderKind } from "@/types/embedding";
 import { Module } from "../types/module";
 import databaseModule from "./database";
-import videoNoteIndexDBManager, { type VideoNoteIndexChunk } from "./video-note-index-db";
+import videoNoteIndexDBManager, {
+  audioNoteIndexDBManager,
+  type TranscriptIndexDBManager,
+  type TranscriptIndexKind,
+  type VideoNoteIndexChunk,
+} from "./video-note-index-db";
 import embeddingService, { type EmbeddingTarget } from "./embedding-service";
 import { resolveEmbeddingConfig, type ResolvedEmbeddingConfig } from "../utils/embedding-config";
 import { runSearchPipeline } from "./search-core/pipeline";
@@ -56,8 +61,16 @@ interface HandleEmbeddingSwitchByPolicyResult {
 
 type IndexVideoNoteResult = "done" | "retry";
 
+/** 转录检索索引队列：视频笔记与音频笔记各一个实例，读各自的转录表，写各自的索引文件 */
 class VideoNoteIndexQueue implements Module {
-  name = "video-note-index-queue";
+  name: string;
+  constructor(
+    readonly kind: TranscriptIndexKind,
+    private readonly table: "video_notes" | "audio_note_sources",
+    private readonly manager: TranscriptIndexDBManager
+  ) {
+    this.name = `${kind}-index-queue`;
+  }
   private queue: IndexTask[] = [];
   private queueGeneration = 0;
   private isProcessing = false;
@@ -66,12 +79,12 @@ class VideoNoteIndexQueue implements Module {
   private static readonly RECOVER_YIELD_EVERY = 20;
 
   async init() {
-    ipcMain.handle("video-note-search-content", async (_event, params) => {
+    ipcMain.handle(`${this.kind}-search-content`, async (_event, params) => {
       return this.searchContent(params);
     });
 
     ipcMain.handle(
-      "video-note-rebuild-after-embedding-switch",
+      `${this.kind}-rebuild-after-embedding-switch`,
       async (
         _event,
         params: {
@@ -85,7 +98,7 @@ class VideoNoteIndexQueue implements Module {
     );
 
     ipcMain.handle(
-      "video-note-index-statuses",
+      `${this.kind}-index-statuses`,
       async (
         _event,
         params: {
@@ -97,7 +110,7 @@ class VideoNoteIndexQueue implements Module {
         const result: Record<number, { indexed: boolean }> = {};
         for (const videoNoteId of videoNoteIds) {
           result[videoNoteId] = {
-            indexed: videoNoteIndexDBManager.checkIndexExists(mainDbName, videoNoteId),
+            indexed: this.manager.checkIndexExists(mainDbName, videoNoteId),
           };
         }
         return result;
@@ -223,7 +236,7 @@ class VideoNoteIndexQueue implements Module {
           task.generation === this.queueGeneration
         )
     );
-    videoNoteIndexDBManager.deleteDatabase(mainDbName, videoNoteId);
+    this.manager.deleteDatabase(mainDbName, videoNoteId);
   }
 
   private async indexVideoNote(task: IndexTask): Promise<IndexVideoNoteResult> {
@@ -233,11 +246,11 @@ class VideoNoteIndexQueue implements Module {
     }
 
     const row = db
-      .prepare("SELECT transcript_segments FROM video_notes WHERE id = ? LIMIT 1")
+      .prepare(`SELECT transcript_segments FROM ${this.table} WHERE id = ? LIMIT 1`)
       .get(task.videoNoteId) as { transcript_segments?: string } | undefined;
     const segments = this.parseTranscriptSegments(row?.transcript_segments);
     if (segments.length === 0) {
-      videoNoteIndexDBManager.removeIndex(task.mainDbName, task.videoNoteId);
+      this.manager.removeIndex(task.mainDbName, task.videoNoteId);
       return "done";
     }
 
@@ -252,7 +265,7 @@ class VideoNoteIndexQueue implements Module {
 
     const embeddingConfig = await this.getEmbeddingConfig();
     if (!embeddingConfig) {
-      videoNoteIndexDBManager.createIndex(task.mainDbName, task.videoNoteId, chunks);
+      this.manager.createIndex(task.mainDbName, task.videoNoteId, chunks);
       return "done";
     }
 
@@ -274,7 +287,7 @@ class VideoNoteIndexQueue implements Module {
       }
     }
 
-    videoNoteIndexDBManager.createIndex(task.mainDbName, task.videoNoteId, chunks);
+    this.manager.createIndex(task.mainDbName, task.videoNoteId, chunks);
     return "done";
   }
 
@@ -292,7 +305,7 @@ class VideoNoteIndexQueue implements Module {
       }
       this.cachedEmbeddingConfig = resolved;
 
-      videoNoteIndexDBManager.setVecDimensions(resolved.dimensions);
+      this.manager.setVecDimensions(resolved.dimensions);
       return this.cachedEmbeddingConfig;
     } catch (error) {
       log.error(`[VideoNoteIndexQueue] load embedding config failed: ${error}`);
@@ -315,13 +328,13 @@ class VideoNoteIndexQueue implements Module {
     }
 
     const tableExists = db
-      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='video_notes'")
-      .get();
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?")
+      .get(this.table);
     if (!tableExists) {
       return;
     }
 
-    const rows = db.prepare("SELECT id, transcript_segments FROM video_notes").all() as Array<{
+    const rows = db.prepare(`SELECT id, transcript_segments FROM ${this.table}`).all() as Array<{
       id: number;
       transcript_segments?: string;
     }>;
@@ -336,7 +349,7 @@ class VideoNoteIndexQueue implements Module {
         this.enqueueTask(mainDbName, row.id);
         continue;
       }
-      const indexed = videoNoteIndexDBManager.checkIndexExists(mainDbName, row.id);
+      const indexed = this.manager.checkIndexExists(mainDbName, row.id);
       if (!indexed) {
         this.enqueueTask(mainDbName, row.id);
       }
@@ -351,18 +364,18 @@ class VideoNoteIndexQueue implements Module {
     if (!db) {
       return false;
     }
-    const rows = db.prepare("SELECT id FROM video_notes").all() as Array<{
+    const rows = db.prepare(`SELECT id FROM ${this.table}`).all() as Array<{
       id: number;
     }>;
-    videoNoteIndexDBManager.setVecDimensions(dimensions);
+    this.manager.setVecDimensions(dimensions);
     let ok = true;
     let processed = 0;
     for (const row of rows) {
-      const exists = videoNoteIndexDBManager.checkIndexExists(mainDbName, row.id);
+      const exists = this.manager.checkIndexExists(mainDbName, row.id);
       if (!exists) {
         continue;
       }
-      const reinitOk = videoNoteIndexDBManager.reinitVecTable(mainDbName, row.id, dimensions);
+      const reinitOk = this.manager.reinitVecTable(mainDbName, row.id, dimensions);
       if (!reinitOk) {
         ok = false;
       }
@@ -472,7 +485,7 @@ class VideoNoteIndexQueue implements Module {
     try {
       const embeddingConfig = await this.getEmbeddingConfig();
 
-      const adapter = createVideoNoteAdapter();
+      const adapter = createVideoNoteAdapter(this.manager);
       const { results } = await runSearchPipeline({
         query,
         limit,
@@ -516,5 +529,14 @@ class VideoNoteIndexQueue implements Module {
   }
 }
 
-const videoNoteIndexQueue = new VideoNoteIndexQueue();
+const videoNoteIndexQueue = new VideoNoteIndexQueue(
+  "video-note",
+  "video_notes",
+  videoNoteIndexDBManager
+);
+export const audioNoteIndexQueue = new VideoNoteIndexQueue(
+  "audio-note",
+  "audio_note_sources",
+  audioNoteIndexDBManager
+);
 export default videoNoteIndexQueue;

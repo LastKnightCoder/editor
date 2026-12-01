@@ -12,7 +12,7 @@ import mainContentVecIndexQueue, {
 } from "./main-content-vec-index-queue";
 import vibeLearningIndexQueue from "./vibe-learning-index-queue";
 import localInference from "./local-inference";
-import videoNoteIndexQueue from "./video-note-index-queue";
+import videoNoteIndexQueue, { audioNoteIndexQueue } from "./video-note-index-queue";
 import { pluginEmbeddingsRelay } from "../services/plugin-embeddings";
 import { resolveEmbeddingConfig, type ResolvedEmbeddingConfig } from "../utils/embedding-config";
 import {
@@ -126,6 +126,7 @@ class EmbeddingIndexOrchestrator implements Module {
         mainContentVecIndexQueue.abortCurrentRun();
         vibeLearningIndexQueue.abortCurrentRun();
         videoNoteIndexQueue.abortCurrentRun();
+        audioNoteIndexQueue.abortCurrentRun();
       }
 
       this.enqueueReconcile({
@@ -330,12 +331,16 @@ class EmbeddingIndexOrchestrator implements Module {
     resolvedConfig: ResolvedEmbeddingConfig,
     reason: "manual" | "content_idle"
   ) {
+    if (!mainDbName || !databaseModule.getDatabase(mainDbName)) return;
     const ensureResult = await databaseModule.ensureIndexDatabaseReady(
       mainDbName,
       `embedding:${reason}`
     );
-    const indexDb = databaseModule.getIndexDatabase(mainDbName);
-    if (!ensureResult || !databaseModule.getDatabase(mainDbName) || !indexDb) {
+    const indexDb =
+      ensureResult && databaseModule.getDatabase(mainDbName)
+        ? databaseModule.getIndexDatabase(mainDbName)
+        : null;
+    if (!indexDb) {
       log.info(
         `[EmbeddingIndexOrchestrator] Skip ${reason} index, database not connected: ${mainDbName}`
       );
@@ -469,12 +474,16 @@ class EmbeddingIndexOrchestrator implements Module {
     setting: Record<string, unknown>,
     reason: MainContentReconcileReason
   ) {
+    if (!mainDbName || !databaseModule.getDatabase(mainDbName)) return;
     const ensureResult = await databaseModule.ensureIndexDatabaseReady(
       mainDbName,
       `embedding:${reason}`
     );
-    const indexDb = databaseModule.getIndexDatabase(mainDbName);
-    if (!ensureResult || !databaseModule.getDatabase(mainDbName) || !indexDb) {
+    const indexDb =
+      ensureResult && databaseModule.getDatabase(mainDbName)
+        ? databaseModule.getIndexDatabase(mainDbName)
+        : null;
+    if (!indexDb) {
       log.info(
         `[EmbeddingIndexOrchestrator] Skip reconcile, database not connected: ${mainDbName}`
       );
@@ -611,7 +620,16 @@ class EmbeddingIndexOrchestrator implements Module {
       reason,
     });
 
-    if (videoNoteResult.reinitOk || !videoNoteFingerprintChanged) {
+    // 音频笔记与视频笔记共用同一份转录索引指纹
+    const audioNoteResult = await audioNoteIndexQueue.handleEmbeddingSwitchByPolicy({
+      mainDbName,
+      dimensions: resolvedConfig.dimensions,
+      fingerprintChanged: videoNoteFingerprintChanged,
+      provider: resolvedConfig.provider,
+      reason,
+    });
+
+    if ((videoNoteResult.reinitOk && audioNoteResult.reinitOk) || !videoNoteFingerprintChanged) {
       this.setMetaValue(indexDb, VIDEO_NOTE_FINGERPRINT_KEY, resolvedConfig.fingerprint);
     }
 

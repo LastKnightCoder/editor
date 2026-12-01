@@ -101,6 +101,7 @@ const CHAT_SCOPE_LABEL: Record<string, string> = {
   "main-chat": "对话",
   "pdf-chat": "PDF 对话",
   "video-note-chat": "视频笔记对话",
+  "audio-note-chat": "音频笔记对话",
   "vibe-learning-chat": "Notebook 对话",
 };
 

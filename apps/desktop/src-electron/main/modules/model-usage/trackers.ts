@@ -206,6 +206,7 @@ const SCOPE_FEATURES: Record<string, string> = {
   "main-chat": "chat",
   "pdf-chat": "pdfChat",
   "video-note-chat": "videoNoteChat",
+  "audio-note-chat": "audioNoteChat",
   "vibe-learning-chat": "vibeLearningChat",
   browser: "browserChat",
   "inline-content-edit": "inlineAssistant",

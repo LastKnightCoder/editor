@@ -35,7 +35,9 @@ const mockContext = vi.hoisted(() => {
         migrationState: "done",
         rebuildState: "ready",
       })),
-      getDatabase: vi.fn(() => ({ name: "data.db" })),
+      getDatabase: vi.fn<(_name: string) => { name: string } | undefined>(() => ({
+        name: "data.db",
+      })),
       getIndexDatabase: vi.fn(() => fakeIndexDb),
       getCurrentDatabaseName: vi.fn(() => "data.db"),
       getIndexRebuildState: vi.fn((_dbName: string, _target?: string) => "ready"),
@@ -113,6 +115,16 @@ vi.mock("../vibe-learning-index-queue", () => ({
 
 vi.mock("../video-note-index-queue", () => ({
   default: mockContext.videoNoteQueueMock,
+  audioNoteIndexQueue: {
+    abortCurrentRun: vi.fn(),
+    handleEmbeddingSwitchByPolicy: vi.fn(async () => ({
+      reinitOk: true,
+      queued: 0,
+      droppedPending: 0,
+      previousGeneration: 0,
+      currentGeneration: 1,
+    })),
+  },
 }));
 
 vi.mock("../../utils/embedding-config", () => ({
@@ -121,6 +133,10 @@ vi.mock("../../utils/embedding-config", () => ({
 
 vi.mock("../../services/plugin-embeddings", () => ({
   pluginEmbeddingsRelay: mockContext.pluginEmbeddingsRelayMock,
+}));
+
+vi.mock("../../services/library-storage/host", () => ({
+  libraryRegistry: { modelDirectory: (name: string, kind: string) => `/models/${name}/${kind}` },
 }));
 
 import embeddingIndexOrchestrator, {
@@ -138,6 +154,8 @@ describe("EmbeddingIndexOrchestrator(video-note)", () => {
     mockContext.vibeLearningQueueMock.handleEmbeddingSwitchByPolicy.mockClear();
     mockContext.videoNoteQueueMock.handleEmbeddingSwitchByPolicy.mockClear();
     mockContext.databaseModuleMock.ensureIndexDatabaseReady.mockClear();
+    mockContext.databaseModuleMock.getDatabase.mockReset().mockReturnValue({ name: "data.db" });
+    mockContext.databaseModuleMock.getIndexDatabase.mockClear();
     mockContext.databaseModuleMock.getIndexRebuildState.mockReset();
     mockContext.databaseModuleMock.getIndexRebuildState.mockReturnValue("ready");
     mockContext.resolveEmbeddingConfig.mockReset();
@@ -150,6 +168,32 @@ describe("EmbeddingIndexOrchestrator(video-note)", () => {
       batchSize: 8,
       model: "model-a",
     });
+  });
+
+  it("未选择资料库或连接尚未建立时不读取索引库", async () => {
+    // 首次启动曾把空库名交给索引路径解析，误报数据库名称非法。
+    await (embeddingIndexOrchestrator as any).reconcileForCurrentDb("", {}, "startup_reconcile");
+    mockContext.databaseModuleMock.getDatabase.mockReturnValueOnce(undefined);
+    await (embeddingIndexOrchestrator as any).reconcileForCurrentDb(
+      "pending.db",
+      {},
+      "startup_reconcile"
+    );
+    expect(mockContext.databaseModuleMock.ensureIndexDatabaseReady).not.toHaveBeenCalled();
+    expect(mockContext.databaseModuleMock.getIndexDatabase).not.toHaveBeenCalled();
+  });
+
+  it("等待索引就绪时原连接关闭，不再读取其索引库", async () => {
+    mockContext.databaseModuleMock.getDatabase
+      .mockReturnValueOnce({ name: "data.db" })
+      .mockReturnValueOnce(undefined);
+    await (embeddingIndexOrchestrator as any).reconcileForCurrentDb(
+      "data.db",
+      {},
+      "startup_reconcile"
+    );
+    expect(mockContext.databaseModuleMock.getIndexDatabase).not.toHaveBeenCalled();
+    expect(mockContext.metaStore.size).toBe(0);
   });
 
   it("embedding 指纹变化时，video-note 队列应按重建策略执行", async () => {

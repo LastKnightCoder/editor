@@ -60,14 +60,28 @@ export const parseChapters = (text: string, segments: TranscriptSegment[]): Vide
 
 const NO_CHAPTERS: VideoNoteChapter[] = [];
 
+/** 章节所在的记录：视频笔记或音频笔记，章节都存在 insights 里 */
+interface ChapterRecord {
+  id: number;
+  transcriptSegments?: TranscriptSegment[];
+  insights?: VideoNote["insights"];
+}
+
 interface UseVideoNoteChaptersOptions {
-  videoNote: VideoNote | null;
+  videoNote: ChapterRecord | null;
   /** 转录 / 断句进行中不生成 */
   busy: boolean;
   onSaved: (insights: VideoNote["insights"]) => void;
+  /** 写库命令，默认写视频笔记 */
+  saveInsights?: (id: number, insights: VideoNote["insights"]) => Promise<unknown>;
 }
 
-export function useVideoNoteChapters({ videoNote, busy, onSaved }: UseVideoNoteChaptersOptions) {
+export function useVideoNoteChapters({
+  videoNote,
+  busy,
+  onSaved,
+  saveInsights = updateVideoNoteInsights,
+}: UseVideoNoteChaptersOptions) {
   const {
     provider,
     model,
@@ -104,7 +118,7 @@ export function useVideoNoteChapters({ videoNote, busy, onSaved }: UseVideoNoteC
         generatedAt: Date.now(),
         chapters: parseChapters(result.text, input.segments),
       };
-      await updateVideoNoteInsights(input.id, next);
+      await saveInsights(input.id, next);
       return { id: input.id, insights: next };
     },
   });

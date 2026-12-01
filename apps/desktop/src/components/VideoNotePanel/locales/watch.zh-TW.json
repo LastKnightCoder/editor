@@ -17,5 +17,9 @@
   "ask.example": "舉個例子",
   "suggest.summary": "總結這段影片的核心觀點",
   "suggest.chapters": "依章節列出重點和時間點",
-  "suggest.quiz": "出 5 道自我測驗題"
+  "suggest.quiz": "出 5 道自我測驗題",
+  "chat.empty.audio": "問問這段錄音",
+  "chat.transcriptNeeded.audio": "轉錄完成後，AI 才能根據錄音內容回答",
+  "chat.quote.audio": "錄音 {{time}}",
+  "suggest.summary.audio": "總結這段錄音的核心觀點"
 }
