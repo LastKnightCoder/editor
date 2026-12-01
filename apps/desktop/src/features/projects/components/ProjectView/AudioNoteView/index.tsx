@@ -12,12 +12,13 @@ import {
   AudioLines,
   ListTree,
   MessageCircle,
+  Mic,
   MoreHorizontal,
   RefreshCw,
   Upload,
   Zap,
 } from "lucide-react";
-import { ConfirmDialog, IconButton, Loading, Menu, Tooltip, cn, toast } from "@tau/ui";
+import { Button, ConfirmDialog, IconButton, Loading, Menu, Tooltip, cn, toast } from "@tau/ui";
 import { ResizableAndHideableSidebar } from "@tau/ui";
 import { StageHeader } from "@/components/StageHeader";
 import {
@@ -47,7 +48,7 @@ import { TranscriptionOptionsDialog } from "@/components/VideoNotePanel/Transcri
 import { SubtitleImportConfirmDialog } from "@/components/VideoNotePanel/SubtitleImportConfirmDialog";
 import { renderMenuEntries, type MenuEntryList } from "../shared/menuEntries";
 import type { AudioNote, TranscriptSegment } from "@/types";
-import { isLocalAudioMeta, isRemoteAudioMeta } from "@/types";
+import { isLocalAudioMeta, isRecordingAudioMeta, isRemoteAudioMeta } from "@/types";
 import type { VideoSourceRef } from "@/types/video-source";
 import type { VideoRefStamp } from "@/editor-extensions/video-ref/types";
 import { registerVideoPlayer } from "@/editor-extensions/video-ref/locator";
@@ -67,6 +68,15 @@ import { MarkerTip } from "@/components/MediaNote/MarkerTip";
 import { quotedSegmentIndexes, type NoteMarker } from "@/components/MediaNote/noteMarkers";
 import { useProjectContext } from "../ProjectContext";
 import { AudioNotesStage, type AudioNotesStageHandle } from "./AudioNotesStage";
+import { RecordingStrip } from "./RecordingStrip";
+import {
+  discardRecording,
+  listPendingRecordings,
+  recordedMs,
+  recoverRecording,
+  useRecordingSession,
+  type PendingRecording,
+} from "./recordingSession";
 
 const LISTEN_MIN = 400;
 const NOTES_MIN = 360;
@@ -91,7 +101,13 @@ const playbackTarget = (note: AudioNote | null) =>
       ? note.metaInfo.filePath
       : isRemoteAudioMeta(note.metaInfo)
         ? note.metaInfo.url
-        : "";
+        : isRecordingAudioMeta(note.metaInfo)
+          ? note.metaInfo.resourcePath
+          : "";
+
+/** 新建的录音笔记在录完之前没有音频文件 */
+const awaitingRecording = (note: AudioNote | null) =>
+  !!note && isRecordingAudioMeta(note.metaInfo) && !note.metaInfo.resourcePath;
 
 const pluginTarget = (note: AudioNote | null) =>
   note && isOnlineAudioMeta(note.metaInfo)
@@ -136,6 +152,7 @@ function usePlaybackSource(note: AudioNote | null) {
   const [source, setSource] = useState<PlaybackSource | null>(null);
   const [problem, setProblem] = useState<PlaybackProblem | null>(null);
   const hasNote = !!note;
+  const waiting = awaitingRecording(note);
   const target = playbackTarget(note);
   const plugin = pluginTarget(note);
   const pluginKey = plugin ? JSON.stringify([plugin.providerId, plugin.ref]) : "";
@@ -171,7 +188,7 @@ function usePlaybackSource(note: AudioNote | null) {
         if (!cancelled) withLocal(local.localPath);
       })().catch(() => fail("unavailable"));
     } else if (!target) {
-      if (hasNote) fail("unavailable");
+      if (hasNote && !waiting) fail("unavailable");
     } else {
       void resolveMediaSource(target, { kind: "audio", autoCacheRemote: true })
         .then(resolved => {
@@ -188,7 +205,7 @@ function usePlaybackSource(note: AudioNote | null) {
       cancelled = true;
       controller.abort();
     };
-  }, [target, pluginKey, pluginAvailable, ready, hasNote]);
+  }, [target, pluginKey, pluginAvailable, ready, hasNote, waiting]);
   return { source, problem };
 }
 
@@ -292,14 +309,20 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
   const controller = useMemo<MediaController>(
     () => ({
       captureVideoFrame: async () => null,
-      getCurrentTime: () => audioRef.current?.currentTime ?? 0,
+      // 录音中的时间戳取已录时长，录完后与音频时间轴一致
+      getCurrentTime: () => {
+        const active = useRecordingSession.getState().active;
+        return active?.audioNoteId === audioNoteId
+          ? recordedMs(active) / 1000
+          : (audioRef.current?.currentTime ?? 0);
+      },
       seekTo: time => {
         if (audioRef.current) audioRef.current.currentTime = time;
       },
       play: () => void audioRef.current?.play(),
       pause: () => audioRef.current?.pause(),
     }),
-    []
+    [audioNoteId]
   );
 
   const segments = note?.transcriptSegments;
@@ -450,6 +473,61 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
     }
   }, []);
 
+  // 录音：新建的录音笔记打开即开录；意外中断的录音给出恢复；录完自动转录
+  const waitingRecording = awaitingRecording(note);
+  const recordingHere = useRecordingSession(state => state.active?.audioNoteId === audioNoteId);
+  const startRecording = useRecordingSession(state => state.start);
+  const [pendingRecording, setPendingRecording] = useState<PendingRecording | null>(null);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const transcribeAfterLoad = useRef(false);
+  useEffect(() => {
+    if (!waitingRecording || recordingHere) return;
+    const { active, autoStart } = useRecordingSession.getState();
+    if (!active && autoStart.has(audioNoteId)) {
+      void startRecording(audioNoteId, mainDbName);
+      return;
+    }
+    let cancelled = false;
+    void listPendingRecordings()
+      .then(list => {
+        if (cancelled) return;
+        setPendingRecording(
+          list.find(item => item.audioNoteId === audioNoteId && item.database === mainDbName) ??
+            null
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [waitingRecording, recordingHere, audioNoteId, mainDbName, startRecording]);
+  const wasRecording = useRef(recordingHere);
+  useEffect(() => {
+    if (wasRecording.current && !recordingHere) {
+      transcribeAfterLoad.current = true;
+      void getAudioNoteById(audioNoteId).then(setNote);
+    }
+    wasRecording.current = recordingHere;
+  }, [recordingHere, audioNoteId]);
+  useEffect(() => {
+    if (!transcribeAfterLoad.current || !note || awaitingRecording(note)) return;
+    transcribeAfterLoad.current = false;
+    toast.info(projectAudioT("record.autoTranscribe"));
+    void transcription.transcribe();
+  }, [note, transcription]);
+  const recover = async () => {
+    if (!pendingRecording) return;
+    try {
+      const recovered = await recoverRecording(pendingRecording.sessionId);
+      setPendingRecording(null);
+      transcribeAfterLoad.current = true;
+      setNote(recovered);
+    } catch (error) {
+      console.error("Failed to recover recording:", error);
+      toast.error(projectAudioT("record.finishFailed"));
+    }
+  };
+
   const columnsWidth = rootWidth - (chatDocked ? dockWidth : 0);
   const listenMax = Math.max(LISTEN_MIN, columnsWidth - NOTES_MIN);
   const listenActual = Math.min(
@@ -573,45 +651,89 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
           showDivider
           className="h-full"
         >
-          <TranscriptColumn
-            media="audio"
-            segments={segments}
-            transcript={note.transcript}
-            transcription={transcription}
-            chapters={chapters}
-            chaptersGenerating={chapterState.generating}
-            quotedIndexes={quotedIndexes}
-            onQuote={handleQuote}
-            onAsk={handleAsk}
-            onPickSubtitle={openSubtitlePicker}
-            renderPlayer={attach => (
-              <div ref={stripRef} className="shrink-0 pr-3 pb-2 pl-4">
-                {problem ? (
-                  <div className="bg-surface shadow-card rounded-tau-md text-tau-meta text-ink-3 flex h-[132px] items-center justify-center px-6 text-center">
-                    {problem === "file-missing"
-                      ? t("source.fileMissing")
-                      : problem === "plugin-missing"
-                        ? t("source.pluginMissing", { provider: providerName ?? "" })
-                        : t("source.unavailable")}
+          {waitingRecording ? (
+            <div ref={stripRef} className="flex h-full min-h-0 flex-col pb-4">
+              <div className="shrink-0 pr-3 pb-2 pl-4">
+                {recordingHere ? (
+                  <RecordingStrip />
+                ) : pendingRecording ? (
+                  <div className="bg-surface shadow-card rounded-tau-md flex flex-col items-center gap-2 px-6 py-5 text-center">
+                    <p className="text-tau-body text-ink-1 font-medium">
+                      {t("record.recoverTitle")}
+                    </p>
+                    <p className="text-tau-meta text-ink-3">{t("record.recoverHint")}</p>
+                    <div className="flex gap-2">
+                      <Button size="sm" variant="primary" onClick={() => void recover()}>
+                        {t("record.recover")}
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => setDiscardOpen(true)}>
+                        {t("record.discard")}
+                      </Button>
+                    </div>
                   </div>
                 ) : (
-                  <WaveformStrip
-                    audio={audio}
-                    peaks={peaks}
-                    chapters={chapters}
-                    markers={waveformMarkers}
-                    skipSilence={!!skipSilence}
-                    onSkipSilenceChange={setSkipSilence}
-                    rate={rate ?? 1}
-                    onRateChange={setRate}
-                  />
-                )}
-                {playback && (
-                  <AudioElement src={playback.url} attach={attach} onElement={setAudio} />
+                  <div className="bg-surface shadow-card rounded-tau-md flex flex-col items-center gap-3 px-6 py-5 text-center">
+                    <p className="text-tau-meta text-ink-3">{t("record.empty")}</p>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      icon={Mic}
+                      onClick={() => void startRecording(audioNoteId, mainDbName)}
+                    >
+                      {t("record.start")}
+                    </Button>
+                  </div>
                 )}
               </div>
-            )}
-          />
+              {recordingHere && (
+                <div className="text-tau-meta text-ink-2 flex flex-1 flex-col items-center justify-center gap-2 px-10 text-center">
+                  <Mic className="text-ink-3 size-5" strokeWidth={1.5} />
+                  <p>{t("record.hint")}</p>
+                  <p className="text-tau-sm text-ink-3">{t("record.hintSub")}</p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <TranscriptColumn
+              media="audio"
+              segments={segments}
+              transcript={note.transcript}
+              transcription={transcription}
+              chapters={chapters}
+              chaptersGenerating={chapterState.generating}
+              quotedIndexes={quotedIndexes}
+              onQuote={handleQuote}
+              onAsk={handleAsk}
+              onPickSubtitle={openSubtitlePicker}
+              renderPlayer={attach => (
+                <div ref={stripRef} className="shrink-0 pr-3 pb-2 pl-4">
+                  {problem ? (
+                    <div className="bg-surface shadow-card rounded-tau-md text-tau-meta text-ink-3 flex h-[132px] items-center justify-center px-6 text-center">
+                      {problem === "file-missing"
+                        ? t("source.fileMissing")
+                        : problem === "plugin-missing"
+                          ? t("source.pluginMissing", { provider: providerName ?? "" })
+                          : t("source.unavailable")}
+                    </div>
+                  ) : (
+                    <WaveformStrip
+                      audio={audio}
+                      peaks={peaks}
+                      chapters={chapters}
+                      markers={waveformMarkers}
+                      skipSilence={!!skipSilence}
+                      onSkipSilenceChange={setSkipSilence}
+                      rate={rate ?? 1}
+                      onRateChange={setRate}
+                    />
+                  )}
+                  {playback && (
+                    <AudioElement src={playback.url} attach={attach} onElement={setAudio} />
+                  )}
+                </div>
+              )}
+            />
+          )}
         </ResizableAndHideableSidebar>
         <div className="min-w-0 flex-1">
           <AudioNotesStage
@@ -683,6 +805,19 @@ const AudioNoteView = ({ audioNoteId }: AudioNoteViewProps) => {
           onStart={transcription.transcribe}
         />
       )}
+      <ConfirmDialog
+        open={discardOpen}
+        onOpenChange={setDiscardOpen}
+        danger
+        title={t("record.discard")}
+        description={t("record.discardConfirm")}
+        confirmText={t("record.discard")}
+        onConfirm={() => {
+          setDiscardOpen(false);
+          if (!pendingRecording) return;
+          void discardRecording(pendingRecording.sessionId).then(() => setPendingRecording(null));
+        }}
+      />
       <ConfirmDialog
         open={transcription.llmConfirm != null}
         onOpenChange={open => !open && transcription.dismissLlmConfirm()}

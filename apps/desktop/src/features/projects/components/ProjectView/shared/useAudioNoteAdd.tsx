@@ -5,6 +5,9 @@ import RemoteAudioSelectModal from "@/components/RemoteAudioSelectModal";
 import OnlineAudioSelectModal from "@/components/OnlineAudioSelectModal";
 import { AUDIO_PLUGIN_MENU_PREFIX } from "./constants/menuItems";
 import { audioProjectItem, pickLocalAudioProjectItem } from "./audioNoteItem";
+import { desktopI18n } from "@/app/i18n/runtime";
+import { projectAudioT } from "../AudioNoteView/binding";
+import { useRecordingSession } from "../AudioNoteView/recordingSession";
 
 type AddItem = (item: CreateProjectItem) => unknown;
 
@@ -30,6 +33,23 @@ export function useAudioNoteAdd() {
     if (key === "add-local-audio-note-project-item") {
       const item = await pickLocalAudioProjectItem();
       if (item) await add(item);
+      return true;
+    }
+    if (key === "add-record-audio-note-project-item") {
+      const time = new Date().toLocaleString(desktopI18n.getSnapshot(), {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      const item = await audioProjectItem(
+        { type: "recording", resourcePath: "" },
+        projectAudioT("add.title", { time })
+      );
+      if (!item) return true;
+      // 打开这条音频笔记时直接开始录音
+      useRecordingSession.getState().autoStart.add(item.refId);
+      await add(item);
       return true;
     }
     if (key === "add-remote-audio-note-project-item") {

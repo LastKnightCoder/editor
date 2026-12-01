@@ -46,6 +46,7 @@ export function buildAddMenuItems(
       key: "add-audio-note-project-item",
       label: t("add.audio"),
       children: [
+        { key: "add-record-audio-note-project-item", label: t("add.recordAudio") },
         { key: "add-local-audio-note-project-item", label: t("add.localAudio") },
         { key: "add-remote-audio-note-project-item", label: t("add.remoteAudio") },
       ],
