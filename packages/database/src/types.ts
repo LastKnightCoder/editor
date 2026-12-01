@@ -28,6 +28,7 @@ import type { DatabaseExtension } from "./extensions";
 import type { DatabaseFieldModel } from "./model/field-model";
 import type { RelatedTables } from "./core/relations";
 import type { DatabaseRelationHost } from "./RelationHostContext";
+import type { DatabaseDataTransferHost } from "./DataTransferHostContext";
 import type PluginManager from "./PluginManager";
 
 // Re-export shared types
@@ -145,6 +146,8 @@ export interface DatabaseProps {
   extensions?: readonly DatabaseExtension[];
   /** 关联字段的宿主能力；缺省时关联列只显示已读到的数据，不提供跨表动作 */
   relations?: DatabaseRelationHost;
+  /** 导入导出的宿主能力：选择、读取与保存文件；缺省时只能复制视图 */
+  dataTransfer?: DatabaseDataTransferHost;
   onRowCleanup?: (row: RowData) => void | Promise<void>;
   onDetachedRowPatch?: (
     rowId: string,

@@ -185,6 +185,30 @@ export function planImport(
   };
 }
 
+/** 首行像表头：都是非空文字、互不相同，且不全是数字 */
+export function detectHeader(rows: readonly (readonly RawCell[])[]): boolean {
+  const [first, second] = rows;
+  if (!first?.length || !second) return Boolean(first?.length);
+  const texts = first.map(cell => (typeof cell === "string" ? cell.trim() : ""));
+  if (texts.some(text => !text)) return false;
+  if (new Set(texts).size !== texts.length) return false;
+  return !texts.every(text => /^[-+]?\d[\d,.]*$/.test(text));
+}
+
+/** 工作表 → 表头与数据行；没有表头时列名为「列 1、列 2…」，整行为空的跳过 */
+export function sheetToSource(rows: readonly RawCell[][], hasHeader: boolean): ImportSource {
+  const width = Math.max(0, ...rows.map(row => row.length));
+  const header = hasHeader ? (rows[0] ?? []) : [];
+  const headers = Array.from({ length: width }, (_, index) => {
+    const text = header[index];
+    return typeof text === "string" && text.trim() ? text.trim() : `列 ${index + 1}`;
+  });
+  const records = (hasHeader ? rows.slice(1) : rows)
+    .filter(row => row.some(cell => cell !== null && rawToText(cell) !== ""))
+    .map(row => Array.from({ length: width }, (_, index) => row[index] ?? null));
+  return { headers, records };
+}
+
 /**
  * 导入为新数据库：每列按内容推断类型（可被 overrides 覆盖），第一列为主列。
  * 返回可直接写入新表的列与行，以及每列转换不了的个数。

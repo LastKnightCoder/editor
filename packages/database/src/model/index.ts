@@ -26,3 +26,5 @@ export {
   type RelatedTable,
   type RelatedTables,
 } from "../core/relations";
+export type { RawCell } from "../core/cells";
+export { toCsv, parseTsv, type ExportCell } from "../core/clipboard";

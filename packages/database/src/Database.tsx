@@ -8,7 +8,7 @@ import {
   useImperativeHandle,
 } from "react";
 import { useCreation, useMemoizedFn } from "ahooks";
-import { ConfirmDialog, cn, isEditableTarget } from "@tau/ui";
+import { ConfirmDialog, cn, isEditableTarget, toast } from "@tau/ui";
 import { useThemeStore } from "@tau/themes/react";
 import { DatabaseHostContext } from "./DatabaseHostContext";
 import { RelationContext } from "./RelationHostContext";
@@ -39,6 +39,9 @@ import RelationIssueBanner from "./components/RelationIssueBanner";
 import ImportResultBanner from "./components/ImportResultBanner";
 import { PasteOverflowPrompt, PasteResultBar } from "./components/PasteFeedback";
 import { useCellClipboard } from "./hooks/useCellClipboard";
+import DataMenu from "./components/DataTransfer/DataMenu";
+import ImportDialog from "./components/DataTransfer/ImportDialog";
+import { DataTransferHostContext, type ImportFile } from "./DataTransferHostContext";
 import ViewTabs from "./ViewTabs";
 import { useDatabaseI18n } from "./i18n";
 
@@ -75,6 +78,7 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
       config,
       extensions = emptyExtensions,
       relations,
+      dataTransfer,
       onRowCleanup,
       onDetachedRowPatch,
       onDataChange,
@@ -300,6 +304,10 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
       document.addEventListener("keydown", handle);
       return () => document.removeEventListener("keydown", handle);
     }, [store, clipboard]);
+    const [importFile, setImportFile] = useState<ImportFile | null>(null);
+    const [dragging, setDragging] = useState(false);
+    const canDropFile =
+      Boolean(dataTransfer?.readDroppedFile) && !readonly && config?.allowAddRow !== false;
     const showFirstMark = useMemoizedFn(() => {
       const [first] = store.getState().cellMarks;
       if (!first) return;
@@ -445,6 +453,7 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
     ]);
 
     return (
+      <DataTransferHostContext.Provider value={dataTransfer ?? null}>
       <RelationContext.Provider value={relationContext}>
         <DatabaseHostContext.Provider value={slots}>
           <DatabaseFocusContext.Provider value={restoreFocus}>
@@ -454,6 +463,31 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
                   <div
                     ref={rootRef}
                     tabIndex={-1}
+                    onDragOver={event => {
+                      if (!canDropFile || !event.dataTransfer.types.includes("Files")) return;
+                      event.preventDefault();
+                      setDragging(true);
+                    }}
+                    onDragLeave={event => {
+                      if (!rootRef.current?.contains(event.relatedTarget as Node | null))
+                        setDragging(false);
+                    }}
+                    onDrop={event => {
+                      if (!canDropFile || !event.dataTransfer.files.length) return;
+                      event.preventDefault();
+                      setDragging(false);
+                      const [dropped] = Array.from(event.dataTransfer.files);
+                      void dataTransfer
+                        ?.readDroppedFile?.(dropped)
+                        .then(file => {
+                          if (file) setImportFile(file);
+                          else toast.error(t("import.unsupported"));
+                        })
+                        .catch(error => {
+                          console.error("读取拖入的文件失败:", error);
+                          toast.error(t("import.readFailed"));
+                        });
+                    }}
                     onPointerDownCapture={event => {
                       if (
                         event.target instanceof Node &&
@@ -485,12 +519,38 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
                         theme={finalTheme}
                         bare={bare}
                         toolbar={toolbar}
+                        dataMenu={
+                          <DataMenu
+                            pluginManager={pluginMgr}
+                            readonly={!!readonly}
+                            allowImport={config?.allowAddRow !== false}
+                            onImport={setImportFile}
+                          />
+                        }
                       />
                     </div>
                     <RelationIssueBanner readonly={!!readonly} />
                     <ImportResultBanner readonly={!!readonly} />
                     <PasteOverflowPrompt rootRef={rootRef} onResolve={clipboard.resolvePendingPaste} />
                     <PasteResultBar onShowMark={showFirstMark} />
+                    {dragging && (
+                      <div className="border-accent bg-surface/95 pointer-events-none absolute inset-3 z-40 grid place-items-center rounded-xl border-[1.5px] border-dashed">
+                        <div className="text-center">
+                          <div className="text-ink-1 font-medium">
+                            {t("import.drop.title", { table: dataTransfer?.title || t("export.defaultName") })}
+                          </div>
+                          <div className="text-ink-3 text-tau-meta mt-1">{t("import.drop.hint")}</div>
+                        </div>
+                      </div>
+                    )}
+                    {importFile && (
+                      <ImportDialog
+                        file={importFile}
+                        tableTitle={dataTransfer?.title || t("export.defaultName")}
+                        pluginManager={pluginMgr}
+                        onClose={() => setImportFile(null)}
+                      />
+                    )}
                     <div className="flex min-h-0 w-full flex-1 flex-col">{View}</div>
                     <ConfirmDialog
                       open={confirmDeleteViewId !== null}
@@ -509,6 +569,7 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
           </DatabaseFocusContext.Provider>
         </DatabaseHostContext.Provider>
       </RelationContext.Provider>
+      </DataTransferHostContext.Provider>
     );
   }
 );

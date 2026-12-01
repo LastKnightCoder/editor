@@ -54,6 +54,8 @@ interface ViewTabsProps {
   /** 铺在页面纸上：左右内距对齐纸内其它行（px-8） */
   bare?: boolean;
   toolbar?: DatabaseToolbarOptions;
+  /** 工具栏最右的「⋯」：导入、导出与复制视图 */
+  dataMenu?: React.ReactNode;
 }
 
 interface ViewTabItemProps {
@@ -376,6 +378,7 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
     theme,
     bare = false,
     toolbar,
+    dataMenu,
   }) => {
     const { t } = useDatabaseI18n();
     const {
@@ -682,6 +685,7 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
               onSubmit={groupBy => setGroupBy(groupBy)}
             />
           </Popover>
+          {dataMenu}
         </div>
         <ViewTypeSelectModal
           open={showViewTypeSelect}
