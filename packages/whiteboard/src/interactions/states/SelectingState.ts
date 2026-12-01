@@ -7,6 +7,7 @@ import {
   collectGroupMembers,
   expandSelectionByGroup,
   getElementGroupId,
+  isLockedOnBoard,
   isPointInAnySelectedGroupBounds,
 } from "../../utils";
 import { SelectTransforms } from "../../transforms";
@@ -29,6 +30,8 @@ export class SelectingState implements InteractionState {
   private startPoint: { x: number; y: number } | null = null;
   private hitElements: BoardElement[] | null = null;
   private hitSelectedGroupBounds = false;
+  /** 按下处最上层是锁定元素：按空白处框选，松手时没移动才选中它 */
+  private lockedHit: BoardElement | null = null;
   private moved = false;
   /** 命中元素时的拖拽阶段，容器 pointerup 提交后清空 */
   private drag: DraggingState | null = null;
@@ -55,6 +58,14 @@ export class SelectingState implements InteractionState {
 
     const state = new SelectingState();
     state.hitElements = BoardUtil.getHitElements(board, startPoint.x, startPoint.y);
+    const topHit = state.hitElements[state.hitElements.length - 1];
+    // 点到组外（或空白处）时退出已进入的组
+    if (board.enteredGroupId && topHit?.groupId !== board.enteredGroupId)
+      board.enteredGroupId = null;
+    if (topHit && isLockedOnBoard(board, topHit)) {
+      state.lockedHit = topHit;
+      state.hitElements = [];
+    }
     state.startPoint = startPoint;
     const selectedElements = expandSelectionByGroup(board, board.selection.selectedElements);
     const isHitSelectedGroupBounds =
@@ -112,14 +123,10 @@ export class SelectingState implements InteractionState {
     let selectedElements: BoardElement[] = board.selection.selectedElements;
 
     const isMultiSelect = e.ctrlKey || e.metaKey;
+    const hitElements = this.lockedHit && !this.moved ? [this.lockedHit] : this.hitElements;
 
-    if (
-      !this.hitSelectedGroupBounds &&
-      !this.moved &&
-      this.hitElements &&
-      this.hitElements.length > 0
-    ) {
-      const clickedElement = this.hitElements[this.hitElements.length - 1];
+    if (!this.hitSelectedGroupBounds && !this.moved && hitElements && hitElements.length > 0) {
+      const clickedElement = hitElements[hitElements.length - 1];
 
       if (isMultiSelect) {
         // 多选模式下，如果点击的元素已经在选中列表中，则移除它；否则添加它
@@ -195,7 +202,10 @@ export class SelectingState implements InteractionState {
       focus: endPoint,
     };
 
-    const selectedElements = BoardUtil.getElementsInSelectArea(board, selectArea);
+    // 锁定元素只能点选，框选跳过
+    const selectedElements = BoardUtil.getElementsInSelectArea(board, selectArea).filter(
+      element => !isLockedOnBoard(board, element)
+    );
 
     const expandedSelectedElements = expandSelectionByGroup(board, selectedElements);
 

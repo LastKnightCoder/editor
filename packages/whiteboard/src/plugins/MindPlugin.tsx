@@ -1105,7 +1105,8 @@ export class MindPlugin implements IBoardPlugin {
     if (!startPoint) return null;
 
     const sourceRoot = MindUtil.getRoot(board, mindNode);
-    if (!sourceRoot) return null;
+    // 锁定的导图不拖动，交给框选
+    if (!sourceRoot || sourceRoot.locked) return null;
 
     if (!MindUtil.canMoveNode(sourceRoot, mindNode)) return null;
 

@@ -1,6 +1,6 @@
 import { FIT_VIEW_PADDING } from "../constants";
 import { ViewPortTransforms, SelectTransforms } from "../transforms";
-import { BoardUtil, deleteBoardElements, isElementLocked } from "../utils";
+import { BoardUtil, deleteBoardElements, isLockedOnBoard } from "../utils";
 import type { Board, BoardElement, ViewPort } from "../types";
 import { resolveBoardAccess } from "./access";
 import type { WhiteboardAPI, WhiteboardCommand } from "./api";
@@ -41,7 +41,7 @@ export function createInteractionContributions() {
         const board = boardOf(api);
         const allElements: BoardElement[] = [];
         BoardUtil.dfs(board, node => {
-          if (!isElementLocked(node)) allElements.push(node);
+          if (!isLockedOnBoard(board, node)) allElements.push(node);
         });
         SelectTransforms.updateSelectArea(board, {
           selectArea: null,
@@ -55,15 +55,17 @@ export function createInteractionContributions() {
         const board = boardOf(api);
         return (
           board.captureSubmission()() &&
-          board.selection.selectedElements.some(element => !isElementLocked(element))
+          board.selection.selectedElements.some(element => !isLockedOnBoard(board, element))
         );
       },
       execute: api => {
         const board = boardOf(api);
         // 锁定元素不删除，留在选区里
-        const kept = board.selection.selectedElements.filter(isElementLocked);
+        const kept = board.selection.selectedElements.filter(element =>
+          isLockedOnBoard(board, element)
+        );
         const targets = board.selection.selectedElements.filter(
-          element => !isElementLocked(element)
+          element => !isLockedOnBoard(board, element)
         );
         const deleted = deleteBoardElements(board, targets);
         if (deleted) {

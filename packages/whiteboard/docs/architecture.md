@@ -302,9 +302,15 @@ Board 的私有监听容器按事件保存有序注册集合，并按回调建�
 
 ### 6.2 移动与吸附（交互内核 DraggingState）
 
+- 锁定：画布上的锁定判断用 `isLockedOnBoard`（导图节点跟随所在导图的中心主题）。`SelectingState` 按下处最上层是锁定元素时按空白处开始框选，没移动就松手才选中它；框选结果去掉锁定元素。`DraggingState` 的移动集合去掉锁定元素，`KeyboardMoveState` 同样跳过。Board 渲染每个元素时提供 `ElementLockedContext`，`ResizeCircle` 据此不画缩放手柄；形状、文本与导图节点的文字编辑入口检查锁定；`MindPlugin.claimPointerGesture` 对锁定的导图不开启拖拽，导图键盘只保留无修饰的方向键。
+- Alt 拖出副本：按下时按着 Alt 的拖动照常预览原元素，松手时先回退预览（值模式手动写回原位置，文档模式由取消手势回退），再以落点位移执行 `tau.clipboard.duplicate`（载荷 `{ elementIds, offset }`）。文档模式的创建副本是异步导入，不能在拖动中途生成。
+- 进入组：`Board.enteredGroupId` 是本机状态，不进文档与历史。画布容器在捕获阶段把双击交给 `Board.enterGroupAt`：命中组内元素且未进入该组时进入并只选中它，元素自己的双击（编辑文字、展开文档）要等进入后再双击。`expandSelectionByGroup` 对已进入的组不扩展；`SelectingState` 点到组外时退出，`Esc` 退出并选回整组；`GroupSelectionBounds` 进入期间画出组范围。
+- 临时抓手：`Board.onKeyDown` 在扩展快捷键与交互内核都不处理空格时，记下当前工具与参数并切到 `tau.hand`；`onKeyUp` 与窗口失焦时切回（期间工具被别处改掉则不切回）。
+- 等距测距线（`ReferenceLines` 的 `GapGuide`）在线旁标出间距，按缩放换算字号。
+
 ### 6.2 移动与吸附（能力系统 + SnapManager）
 
-- 判断命中元素并决定是否移动选中集（Frame 子元素容器移动时跳过避免双移；整体回放到全部运动元素含箭头；Alt 跳过吸附；结束 board.snap.end()）。
+- 判断命中元素并决定是否移动选中集（Frame 子元素容器移动时跳过避免双移；整体回放到全部运动元素含箭头；拖动中按住 ⌘ / Ctrl 跳过吸附；结束 board.snap.end()）。
 - **能力声明**：插件通过 `getCapabilities` 返回 `IElementCapabilities`，`CapabilityService` 查询：
   - `shouldParticipateInRefLines`：是否参与参考线显示/吸附。
   - `shouldElementSnap` & `getSnapCapability(type)`：吸附行为，支持 `SnapBehavior.RootOnly`（如 mind-node root）。

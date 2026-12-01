@@ -187,6 +187,8 @@ const Geometry = memo((props: GeometryProps) => {
   });
 
   const handleDbClick = useMemoizedFn((e: MouseEvent) => {
+    // 锁定的形状不进入文字编辑，双击交给画布（如进入组）
+    if (element.locked) return;
     e.stopPropagation();
     setIsEditing(true);
     addEditingElement();

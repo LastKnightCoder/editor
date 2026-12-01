@@ -668,6 +668,7 @@ const WhiteboardCanvas = forwardRef<WhiteboardRef, WhiteboardProps & { board: Bo
     useEffect(() => {
       const handleWindowBlur = () => {
         clearPointerViewport();
+        board.releaseTemporaryHand();
         board.interactions.cancel();
         board.snap.end();
         board.emit("element:move-end");
@@ -868,6 +869,14 @@ const WhiteboardCanvas = forwardRef<WhiteboardRef, WhiteboardProps & { board: Bo
                         onContextMenu={handleContextMenu}
                         onClick={handleClick}
                         onDoubleClick={handleDblClick}
+                        onDoubleClickCapture={event => {
+                          if (
+                            ownsBoardEvent(board, event.nativeEvent) &&
+                            !isCanvasOverlayEvent(event) &&
+                            board.enterGroupAt(event.nativeEvent)
+                          )
+                            event.stopPropagation();
+                        }}
                         onPointerDownCapture={event => {
                           if (
                             ownsBoardEvent(board, event.nativeEvent) &&

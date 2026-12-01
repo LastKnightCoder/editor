@@ -1,7 +1,7 @@
 import { useMemoizedFn } from "ahooks";
 import { isHotkey } from "is-hotkey";
 import { Board, MindNodeElement } from "../../../types";
-import { BoardUtil, MindUtil, PathUtil } from "../../../utils";
+import { BoardUtil, MindUtil, PathUtil, isLockedOnBoard } from "../../../utils";
 import { EditorRef } from "@tau/editor";
 import { produce } from "immer";
 import { getMindLayout, type MindArrowKey, type MindLayout } from "../../../utils/mind-layout";
@@ -465,6 +465,8 @@ const MULTI_SELECT_KEYBOARD_CONFIG: KeyboardConfig = {
   "mod+shift+b": handleAddBoundary,
 };
 
+const LOCKED_NAVIGATION_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
+
 // 非编辑状态下的快捷键配置
 const NON_EDITING_KEYBOARD_CONFIG: KeyboardConfig = {
   "mod+arrowup": handleMoveNodeUp,
@@ -539,6 +541,11 @@ export const useMindNodeKeyboardNavigation = (
   retainContent?: (contentId: number) => void
 ) => {
   const handleKeyDown = useMemoizedFn((e: KeyboardEvent) => {
+    // 锁定的导图只保留方向键在节点间移动
+    if (!isEditing && isLockedOnBoard(board, element)) {
+      if (!LOCKED_NAVIGATION_KEYS.has(e.key) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey)
+        return;
+    }
     const onlyOneSelected =
       board.selection.selectedElements && board.selection.selectedElements.length === 1;
 

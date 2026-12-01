@@ -763,6 +763,16 @@ export function createInteractionExtension() {
     }
   );
 }
+/** 创建副本命令的可选位移载荷 `{ offset: [dx, dy] }` */
+const readOffset = (payload: unknown): [number, number] | undefined => {
+  if (!payload || typeof payload !== "object" || !("offset" in payload)) return undefined;
+  const offset = payload.offset;
+  return Array.isArray(offset) &&
+    offset.length === 2 &&
+    offset.every(value => typeof value === "number" && Number.isFinite(value))
+    ? [offset[0], offset[1]]
+    : undefined;
+};
 export function createClipboardExtension() {
   const text = lazyTextOptions();
   return builtin(
@@ -778,9 +788,11 @@ export function createClipboardExtension() {
             enabled: (_api, payload) =>
               clipboard.canDuplicate(resolveBoardAccess(api), selected(payload)),
             execute: (_api, payload) =>
-              clipboard.duplicate(resolveBoardAccess(api), selected(payload)).catch(error => {
-                console.error("创建副本失败", error);
-              }),
+              clipboard
+                .duplicate(resolveBoardAccess(api), selected(payload), readOffset(payload))
+                .catch(error => {
+                  console.error("创建副本失败", error);
+                }),
           },
         ],
         hotkeys: [{ key: "mod+d", command: "tau.clipboard.duplicate" }],

@@ -10,6 +10,7 @@ import {
   expandSelectionByGroup,
   isPointInAnySelectedGroupBounds,
   getElementGroupId,
+  isLockedOnBoard,
 } from "../../utils";
 import type { InteractionState } from "../InteractionState";
 import { hasSnapBounds, unionBounds } from "../../utils/snap/SnapGeometry";
@@ -30,6 +31,8 @@ export class DraggingState implements InteractionState {
   private frameTarget?: { id: string; x: number; y: number };
   private frameTimer?: ReturnType<typeof setTimeout>;
   private frameEnded = false;
+  /** 按下时按着 Alt：松手时原元素回到原位，在落点放副本 */
+  private dropAsCopy = false;
 
   private constructor() {}
 
@@ -50,7 +53,10 @@ export class DraggingState implements InteractionState {
     if (!startPoint) return null;
 
     const selectedElements = expandSelectionByGroup(board, board.selection.selectedElements);
-    const hitElements = BoardUtil.getHitElements(board, startPoint.x, startPoint.y);
+    const rawHits = BoardUtil.getHitElements(board, startPoint.x, startPoint.y);
+    // 最上层是锁定元素时按空白处处理：不拖动，交给框选
+    const topHit = rawHits[rawHits.length - 1];
+    const hitElements = topHit && isLockedOnBoard(board, topHit) ? [] : rawHits;
     const isHitSelectedElement = hitElements.some(element =>
       selectedElements.find(selectedElement => selectedElement.id === element.id)
     );
@@ -78,9 +84,12 @@ export class DraggingState implements InteractionState {
       moveElements = null;
     }
 
+    // 锁定元素不随拖动移动
+    moveElements = moveElements?.filter(element => !isLockedOnBoard(board, element)) ?? null;
+
     // ctrl/meta 点击交给点选逻辑处理多选，不开启拖拽
     const isMultiSelect = e.ctrlKey || e.metaKey;
-    if (!moveElements || isMultiSelect) return null;
+    if (!moveElements?.length || isMultiSelect) return null;
 
     // 找到所有的容器元素（如 frame/column），如果移动集合包含容器的子元素，
     // 把这些子元素从 moveElements 中移除（它们随容器整体移动）
@@ -101,6 +110,7 @@ export class DraggingState implements InteractionState {
     state.moveElements = moveElements;
     state.startPoint = startPoint;
     state.isHitSelected = isHitSelected;
+    state.dropAsCopy = e.altKey;
 
     if (!isEditableEventTarget(e.target)) {
       e.preventDefault();
@@ -178,11 +188,11 @@ export class DraggingState implements InteractionState {
       return { movedElements };
     }
 
-    // 按下 altKey 表示不吸附
+    // 拖动中按住 ⌘ / Ctrl 临时关闭吸附
     const { dx, dy } = board.snap.move({
       elements: moveElements,
       bounds: snapBounds,
-      enabled: !e.altKey,
+      enabled: !(e.metaKey || e.ctrlKey),
     });
     if (dx !== 0 || dy !== 0) {
       movedElements = moveAll(rawOffsetX + dx, rawOffsetY + dy);
@@ -254,7 +264,7 @@ export class DraggingState implements InteractionState {
     const snap = board.snap.move({
       elements: this.moveElements,
       bounds: { x, y, width: root.width, height: root.height },
-      enabled: !event.altKey,
+      enabled: !(event.metaKey || event.ctrlKey),
     });
     return { id: root.id, x: x + snap.dx, y: y + snap.dy };
   }
@@ -384,6 +394,42 @@ export class DraggingState implements InteractionState {
     if (!this.isFinished) this.clearAllContainerDragState(board);
   }
 
+  /**
+   * Alt 拖出副本：先取消本次拖动让原元素回到原位，再按落点位移创建副本，整次一步撤销。
+   * 文档模式的创建副本是异步导入，不能在拖动中途生成，所以拖动时预览的是原元素。
+   */
+  private dropCopy(e: PointerEvent, board: Board) {
+    const origins = this.moveElements ?? [];
+    const root = origins[0];
+    const frame = this.framePosition(e, board);
+    const moved = frame ? null : this.getUpdatedInfo(e, board).movedElements;
+    const target = frame ?? moved?.find(element => element.id === root?.id);
+    const dx = root && target ? target.x - root.x : 0,
+      dy = root && target ? target.y - root.y : 0;
+    if (!board.document) {
+      // 值模式的拖动预览不进历史，取消时手动把原元素放回
+      const revert: Operation[] = [];
+      origins.forEach(origin => {
+        const current = BoardUtil.getElementById(board, origin.id);
+        const path = current && PathUtil.getPathByElement(board, current);
+        if (current && path)
+          revert.push(...board.capabilityService.buildElementMoveOps(current, origin, path));
+      });
+      if (revert.length) board.apply(revert, false);
+    }
+    this.clearAllContainerDragState(board);
+    board.snap.end();
+    board.emit("element:move-end");
+    board.interactions.cancel();
+    if (!dx && !dy) return;
+    void board.extensions
+      ?.execute("tau.clipboard.duplicate", {
+        elementIds: origins.map(element => element.id),
+        offset: [dx, dy],
+      })
+      .catch(() => {});
+  }
+
   /** 拖拽手势在 pointerup 后必然结束 */
   onPointerUp(e: PointerEvent, board: Board) {
     try {
@@ -409,6 +455,11 @@ export class DraggingState implements InteractionState {
       // 如果没有移动，也要清除参考线
       board.snap.end();
       board.emit("element:move-end");
+      return;
+    }
+
+    if (this.dropAsCopy) {
+      this.dropCopy(e, board);
       return;
     }
 

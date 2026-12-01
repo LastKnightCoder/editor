@@ -19,7 +19,7 @@ import {
   writeClipboardPayload,
   deleteBoardElements,
   RichTextUtil,
-  isElementLocked,
+  isLockedOnBoard,
 } from "../utils";
 import { SelectTransforms, ViewPortTransforms } from "../transforms";
 
@@ -151,7 +151,7 @@ export class CopyPastePlugin implements IBoardPlugin {
         // 过滤掉容器内的元素，避免重复删除；锁定元素保留
         const filteredElements = this.filterContainerChildren(
           target,
-          elements.filter(element => !isElementLocked(element))
+          elements.filter(element => !isLockedOnBoard(target, element))
         );
         if (!deleteBoardElements(target, filteredElements)) return;
         const targetIds = new Set(filteredElements.map(element => element.id));
@@ -219,9 +219,11 @@ export class CopyPastePlugin implements IBoardPlugin {
 
   onCut(e: ClipboardEvent, board: Board) {
     // 锁定元素不剪切，留在原地与选区里
-    const kept = board.selection.selectedElements.filter(isElementLocked);
+    const kept = board.selection.selectedElements.filter(element =>
+      isLockedOnBoard(board, element)
+    );
     const selectedElements = board.selection.selectedElements.filter(
-      element => !isElementLocked(element)
+      element => !isLockedOnBoard(board, element)
     );
     if (selectedElements.length === 0) return;
 
@@ -398,7 +400,7 @@ export class CopyPastePlugin implements IBoardPlugin {
   async cutElements(board: Board, elements: readonly BoardElement[]): Promise<void> {
     const targets = this.filterContainerChildren(
       board,
-      elements.filter(element => !isElementLocked(element))
+      elements.filter(element => !isLockedOnBoard(board, element))
     );
     const valid = board.captureSubmission();
     const children = board.children,
@@ -413,7 +415,7 @@ export class CopyPastePlugin implements IBoardPlugin {
     if (!copied || !valid() || board.children !== children || board.selection !== selection) return;
     const latest = targets.flatMap(element => {
       const node = BoardUtil.getElementById(board, element.id);
-      return node && !isElementLocked(node) ? [node] : [];
+      return node && !isLockedOnBoard(board, node) ? [node] : [];
     });
     if (latest.length !== targets.length || !deleteBoardElements(board, latest)) return;
     const removedIds = new Set(latest.map(element => element.id));
@@ -459,14 +461,19 @@ export class CopyPastePlugin implements IBoardPlugin {
   }
 
   /**
-   * 创建副本：默认右下偏移 16px；副本被挪动后再次创建，沿用这次的位移。
+   * 创建副本：默认右下偏移 16px；副本被挪动后再次创建，沿用这次的位移；
+   * 传入 offset 时按给定位移放置（Alt 拖出副本）。
    * 文档模式经 transfer 导入，位移在导入前写进包里，整次创建是一步撤销。
    */
-  async duplicate(board: Board, elements: BoardElement[]): Promise<void> {
+  async duplicate(
+    board: Board,
+    elements: BoardElement[],
+    offset?: readonly [number, number]
+  ): Promise<void> {
     if (!this.canDuplicate(board, elements)) return;
     const targets = getDuplicateTargets(board, elements);
     if (!targets.length) return;
-    const [dx, dy] = this.duplicateOffset(board, targets);
+    const [dx, dy] = offset ?? this.duplicateOffset(board, targets);
     let copies: BoardElement[];
     if (board.document?.exportTransfer && board.document.importTransfer) {
       const bundle = board.document.exportTransfer(targets.map(element => element.id));

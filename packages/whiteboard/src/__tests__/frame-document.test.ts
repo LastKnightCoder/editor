@@ -346,15 +346,16 @@ it("框内分栏优先接纳内容，拖出回到外框，整体移动不改变�
     const node = locate(id);
     const start = { x: node.x + 10, y: node.y + 10 };
     getApi(board).select([id]);
-    const event = (x: number, y: number) =>
+    const event = (x: number, y: number, down = false) =>
       new MouseEvent("pointermove", {
         clientX: x,
         clientY: y,
         button: 0,
-        altKey: true,
+        // 拖动中按 Ctrl 关闭吸附；按下时不带修饰键（按着 Alt 按下会拖出副本）
+        ctrlKey: !down,
       }) as PointerEvent;
     binding.beginGesture();
-    const state = DraggingState.tryStart(board, event(start.x, start.y));
+    const state = DraggingState.tryStart(board, event(start.x, start.y, true));
     if (!state) throw new Error("拖动未开始");
     state.onPointerMove(event(endX, endY), board);
     state.onPointerUp(event(endX, endY), board);
@@ -378,14 +379,15 @@ it("框内分栏优先接纳内容，拖出回到外框，整体移动不改变�
   const beforeCancel = model.read();
   const old = locate("outside");
   getApi(board).select(["outside"]);
-  const pointer = (x: number, y: number) =>
+  const pointer = (x: number, y: number, down = false) =>
     new MouseEvent("pointermove", {
       clientX: x,
       clientY: y,
       button: 0,
-      altKey: true,
+      // 拖动中按 Ctrl 关闭吸附；按下时不带修饰键（按着 Alt 按下会拖出副本）
+      ctrlKey: !down,
     }) as PointerEvent;
-  board.interactions.tryStartPointerGesture(pointer(old.x + 10, old.y + 10));
+  board.interactions.tryStartPointerGesture(pointer(old.x + 10, old.y + 10, true));
   board.interactions.routePointerMove(pointer(old.x + 60, old.y + 40));
   vi.advanceTimersByTime(60);
   expect(model.read()).not.toEqual(beforeCancel);

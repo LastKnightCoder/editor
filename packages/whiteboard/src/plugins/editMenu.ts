@@ -43,6 +43,7 @@ import {
   getWholeGroupId,
   hasStyleClip,
   isElementLocked,
+  isLockedOnBoard,
   dropSelectedDescendants,
 } from "../utils";
 
@@ -124,7 +125,7 @@ export function buildEditMenu(
   }
 
   const targets = dropSelectedDescendants(board, [...targetElements]);
-  const allLocked = targetElements.every(isElementLocked);
+  const allLocked = targetElements.every(element => isLockedOnBoard(board, element));
   const lockedReason = allLocked ? t("menus.edit.reason.locked") : null;
   const arrangeCount = getArrangeTargets(board, [...targetElements]).length;
   const alignReason = lockedReason ?? (arrangeCount < 2 ? t("menus.edit.reason.count") : null);

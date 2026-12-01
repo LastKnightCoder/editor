@@ -136,7 +136,7 @@
 - 通用编辑命令放进 `tau.interaction`（`extensions/editingCommands.ts`），包括组合、取消组合、锁定、复制 / 粘贴样式、层级、对齐、匹配尺寸与工具切换。创建副本在 `tau.clipboard`，翻转命令归第 3 批。
 - 单键工具快捷键与文档卡的 `r`、空格靠命令 `enabled` 自然让位：选中文档卡时「相关」可用，排在前面先执行。
 - 导图节点的键盘是每个节点在 `document` 上的独立监听，不进仲裁。通用 ⌘D 在选区含导图节点时不可用；导图节点自己的删除、空格监听消费对应按键，通用删除保留多选处理能力。
-- 按住空格临时抓手归第 2 批，届时复用 `PanningState`。
+- 按住空格临时抓手在 `Board.onKeyDown` 里处理：扩展快捷键与交互内核都不处理空格时切到抓手工具，松开或失焦切回。
 
 ### 菜单与浮动工具条
 
@@ -145,9 +145,46 @@
 - 浮动工具条在 `components/AttributeSetter/index.tsx` 装配 `EditActions.tsx` 的固定尾部「⋯」，打开的是同一份 `Board.getContextMenu` 结果。
 - `MultiSelectSetter` 补水平居中、垂直居中、匹配宽高，加组合与锁定按钮；全选锁定时只显示「已锁定 · 解锁」。
 
-### 交互内核（调研未完成）
+### 交互内核（第 2 批）
 
-旋转手柄与旋转手势、锁定元素在点选 / 框选 / 拖动 / 缩放中的行为、组的点选与双击进入、Alt 拖出副本、拖动中按 ⌘ 关闭吸附、等间距标注、各元素的旋转与翻转渲染、命中测试和箭头连接点，都在 `interactions/states/`、选区组件和各元素插件里。这部分调研被中断，方案待补。
+现状：指针手势由 `interactions/InteractionManager.ts` 裁决，按下时依次尝试创建手势、元素声明的自定义手势、`SelectingState`（点选 / 框选，内嵌 `DraggingState` 拖动阶段）、`PanningState`。组的整组选中已经通用：`SelectingState` 与 `DraggingState` 都经 `expandSelectionByGroup` 扩成整组。等距吸附与测距线已存在（`utils/snap/SnapGaps.ts`、`components/ReferenceLines`），只是没有距离数字。
+
+- **锁定**
+  - `SelectingState.tryStart`：最上层命中元素是锁定元素时，按「未命中」处理，开始框选；记下这个锁定元素，松手时没有移动就选中它（整组）。
+  - `BoardUtil.getElementsInSelectArea` 的结果去掉锁定元素。
+  - `DraggingState.tryStart`：移动集合去掉锁定元素，去掉后为空就不进入拖动。
+  - 缩放与方向键：选区全锁定时不显示缩放手柄（各元素组件按 `locked` 隐藏手柄），`KeyboardMoveState` 跳过锁定元素。
+  - 文字编辑：双击锁定元素不进入编辑（形状、文本组件的编辑入口检查 `locked`）。
+- **双击进入组**
+  - Board 增加「当前进入的组」状态 `enteredGroupId`（本机状态，不进文档与历史）。`expandSelectionByGroup` 遇到这个组时不扩展，于是可以单选组内成员。
+  - 双击组内元素时进入该组并只选中它；点组外、按 Esc 或选区清空时退出。进入组时组外框改用虚线框（`GroupSelectionBounds`）。
+- **Alt 拖出副本，⌘ 关闭吸附**
+  - `DraggingState.tryStart` 记下按下时是否按着 Alt。拖动过程照常预览原元素的位移。
+  - 松手时如果是 Alt 拖动：先取消本次拖动（`board.interactions.cancel()` 回退预览，原元素回到原位），再按拖动的位移调用第 1 批的创建副本（`CopyPastePlugin.duplicate`，传入位移）。整次是一步撤销。文档模式的创建副本是异步的，所以没法在拖动中途就生成副本。
+  - `getUpdatedInfo` 与 `framePosition` 里的 `enabled: !e.altKey` 改为 `!(e.metaKey || e.ctrlKey)`。缩放的「Alt 从中心」不变。
+- **等间距标注**：`ReferenceLines` 的 `GapGuide` 在测距线中点加距离数字（按缩放换算字号，四舍五入到整数）。
+- **按住空格临时抓手**：`Board.onKeyDown` 在扩展快捷键都没有处理空格时（文档卡速览、导图编辑会先处理），把当前工具和参数记下并切到 `tau.hand`；`onKeyUp` 与窗口失焦时切回。复用现有抓手工具的光标、工具栏高亮与 `PanningState`。
+
+### 旋转与翻转（第 3 批）
+
+现状：作者元素的倾斜已经有一套完整做法，内置元素照着走。作者元素在 `extensions/runtime.tsx` 里由外层 `<g transform="rotate(...)">` 包住元素和选中框、手柄一起转；`getBounds` 用 `utils/tilt.ts` 的 `tiltedBounds` 取外接矩形；`isHit` 把指针反转回元素坐标再判断；`getArrowBindPoint` 把连接点按角度转出去；缩放在元素坐标里算，再用 `keepAnchor` 保持对角点不动。`Board.getRotation` 已被箭头端点、连接点浮层、拖入连线、吸附包围盒使用。
+
+- **元素层**：`CommonPlugin` 增加 `getRotation`，可旋转类型返回 `element.rotation`。
+  - `render` 统一在 Board 渲染入口外包一层旋转 `<g>`，元素各自画的选中框、缩放手柄、连接点跟着转，不改各元素组件。
+  - `getBounds`、`isHit`、`getArrowBindPoint` 按角度换算，复用 `utils/tilt.ts`。
+  - 可旋转：形状、文本、图片、手写、文档卡、视频、网页、嵌入白板、摘录。画框、分栏、导图节点、连线不旋转。
+- **缩放**：`CommonPlugin.onResize` 先把起止点按 `-rotation` 转回元素坐标再算尺寸，再用 `keepAnchor` 修正位置，和作者元素的 `ElementInteraction` 同一套算法。
+- **旋转手柄**：新组件 `RotateHandle`，画在选中框上方正中，只在单选或整组选中、可旋转、未锁定时出现。
+  - 拖动复用 `InteractionManager.startResize`：`ResizingState` 本身就是「回调里提交 set_node 预览，松手合成一步撤销」的通用手势，旋转只需要提供回调，不新增手势状态。
+  - 单选写 `rotation`；整组或多选时，每个元素绕公共中心转，同时写 `x`、`y`、`rotation`。
+  - 按住 ⇧ 按 15° 吸附，接近 0° / 90° / 180° / 270° 时轻吸附；手柄旁显示角度。
+  - 多选（非整组）的公共选框目前没有统一组件，第 3 批新增一个多选外框，旋转手柄挂在它上面。
+- **翻转**
+  - 只对形状、图片、手写生效：形状只镜像轮廓、文字不镜像；图片镜像画面；手写镜像笔迹。
+  - 写 `flipX` / `flipY`，在各自渲染组件内部用 `scale` 实现，不影响选中框与命中。
+  - 命令 `tau.arrange.flip-h` / `flip-v`（⇧H / ⇧V）进「排列」子菜单与属性条；多选时以选区中心为轴，同时镜像位置，并取反角度。
+- **示意图**：`schematic/schematic.ts` 给可旋转元素加 `rotate`，给形状、图片、手写加翻转。
+- **文字编辑**：在旋转状态下直接编辑（已裁决）。`foreignObject` 在旋转的 `<g>` 里随之旋转；需要在真实应用里确认光标定位与输入法候选框位置正常，有问题再单独处理。
 
 ### 其他消费方
 
@@ -179,16 +216,18 @@
 - [x] 通用编辑设计稿
 - [x] 用户评审设计稿与待决项
 - [x] 第 1 批：`locked` / `flipX` / `flipY` 字段登记；组合、锁定、复制 / 粘贴样式、对齐（含水平 / 垂直居中）、匹配宽高、层级、工具单键、创建副本等命令与快捷键；右键菜单分区与「排列」子菜单；浮动工具条「⋯」、锁定按钮、全锁定时的解锁条、多选「排列」弹层；手写合并 / 拆分并入通用组合
-- [ ] 交互内核调研（另开会话）
-- [ ] 第 2 批：锁定元素不可拖动 / 缩放、在锁定元素上拖动改为框选、双击进入组、Alt 拖出副本、拖动中按 ⌘ 关吸附、等间距标注、按住空格临时抓手
+- [x] 交互内核调研（方案见「交互内核（第 2 批）」「旋转与翻转（第 3 批）」）
+- [x] 第 2 批：锁定元素不可拖动 / 缩放 / 编辑文字、在锁定元素上拖动改为框选、锁定导图（锁在中心主题）、双击进入组、Alt 拖出副本、拖动中按 ⌘ 关吸附、等间距数字、按住空格临时抓手
 - [ ] 第 3 批：旋转与翻转（渲染、旋转手柄、命中、连接点、示意图）、翻转命令 ⇧H / ⇧V
-- [ ] 第 4 批：官网使用文档（`apps/website/content/docs/whiteboard.md`）；第 1 批的锁定在第 2 批前仍能被拖动，使用文档等第 2 批一起写
+- [x] 官网使用文档（`apps/website/content/docs/whiteboard.md`）：组合、锁定、创建副本、复制样式、排列、统一菜单、工具单键与空格抓手；第 3 批再补旋转与翻转
 - [ ] P1、P2 逐项立项
 
-第 1 批留给后续批次的已知缺口：
+留给第 3 批的已知缺口：
 
-- 锁定目前只拦删除、剪切、全选、排列和属性条，拖动与缩放归第 2 批。
 - 菜单与属性条里的翻转入口随第 3 批加。
+- 缩放时按 Alt 仍是关闭吸附（规格只改了拖动），与拖动的 ⌘ 不一致；第 3 批改缩放手柄时一并统一。
 - 删除了 `plugins/__tests__/CopyPastePlugin.layer-order.test.ts`：层级条目改为执行命令，层级计算仍由 `utils/__tests__/LayerOrderUtil.test.ts` 覆盖。
+
+第 2 批新增 `src/__tests__/editing-gestures.test.tsx`（锁定元素上拖动改框选、进入 / 退出组、Alt 拖出副本、空格临时抓手）；`collaboration-products` 与 `frame-document` 里按 Alt 关吸附的拖动辅助函数改为拖动中按 Ctrl。
 
 验证：`pnpm --filter @tau/whiteboard check`、`check:boundaries` 通过；指定范围与快捷键、作者元素、协作等相关测试 3043 项通过；协作传输基线 3 项通过。文件导入相关的 13 项测试通过；`toolbar-ui.test.tsx` 一项在全量并发下偶发失败，单独运行通过。`pnpm check:docs` 因本 worktree 未初始化的插件子模块产生 53 处既有死链错误。

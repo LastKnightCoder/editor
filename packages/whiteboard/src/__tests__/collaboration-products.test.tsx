@@ -837,16 +837,17 @@ it.each([false, true])(
     BOARD_TO_CONTAINER.set(board, host);
     cleanup.push(() => BOARD_TO_CONTAINER.delete(board));
     const current = () => board.children.find(node => node.id === column.id) as typeof column;
-    const event = (x: number, y: number) =>
+    const event = (x: number, y: number, down = false) =>
       new MouseEvent("pointermove", {
         clientX: x,
         clientY: y,
         button: 0,
-        altKey: true,
+        // 拖动中按 Ctrl 关闭吸附；按下时不带修饰键（按着 Alt 按下会拖出副本）
+        ctrlKey: !down,
       }) as PointerEvent;
     board.extensions!.api.select([child.id]);
     binding.beginGesture({ realtime });
-    const state = DraggingState.tryStart(board, event(660, 210));
+    const state = DraggingState.tryStart(board, event(660, 210, true));
     if (!state) throw new Error("拖动未开始");
     state.onPointerMove(event(200, 180), board);
     expect(ColumnUtil.getVisualLayout(current()).placeholderY).not.toBeNull();

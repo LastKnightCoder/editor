@@ -132,8 +132,9 @@ export const isPointInAnySelectedGroupBounds = (
   return boundsCollection.some(bounds => isPointInGroupBounds(bounds, x, y, padding));
 };
 
+/** 点选扩成整组；已双击进入的组不扩展，以便单选组内成员 */
 export const expandSelectionByGroup = (
-  board: Pick<Board, "children">,
+  board: Pick<Board, "children"> & { enteredGroupId?: string | null },
   elements: BoardElement[]
 ): BoardElement[] => {
   if (elements.length === 0) return [];
@@ -144,7 +145,7 @@ export const expandSelectionByGroup = (
   for (const element of elements) {
     selectedMap.set(element.id, element);
     const groupId = getElementGroupId(element);
-    if (groupId) {
+    if (groupId && groupId !== board.enteredGroupId) {
       groupIds.add(groupId);
     }
   }

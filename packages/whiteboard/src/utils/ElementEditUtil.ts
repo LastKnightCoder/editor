@@ -67,6 +67,12 @@ const styleClips = new WeakMap<Board, StyleClip>();
 
 export const isElementLocked = (element: BoardElement) => element.locked === true;
 
+/** 画布上是否锁定：导图节点跟随所在导图的中心主题 */
+export const isLockedOnBoard = (board: Board, element: BoardElement) =>
+  isElementLocked(element) ||
+  (element.type === "mind-node" &&
+    MindUtil.getRoot(board, element as MindNodeElement)?.locked === true);
+
 export const getCommandTargets = (board: Board, payload?: unknown): BoardElement[] => {
   if (!payload || typeof payload !== "object" || !("elementIds" in payload))
     return [...board.selection.selectedElements];
@@ -145,7 +151,7 @@ export const toggleElementsLock = (board: Board, elements: BoardElement[]): bool
 
 /** 可编辑的选中元素：锁定元素只能选中、复制和解锁 */
 export const getUnlockedTargets = (board: Board, elements: BoardElement[]) =>
-  dropSelectedDescendants(board, elements).filter(element => !isElementLocked(element));
+  dropSelectedDescendants(board, elements).filter(element => !isLockedOnBoard(board, element));
 
 // ───────── 组合 ─────────
 

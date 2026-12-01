@@ -22,7 +22,7 @@ import {
   useSelectState,
   useSketch,
 } from "../../hooks";
-import { BoardUtil, MindThemeUtil, MindUtil, PathUtil } from "../../utils";
+import { BoardUtil, MindThemeUtil, MindUtil, PathUtil, isLockedOnBoard } from "../../utils";
 import { useMindLayout, useMindMode, useMindTheme } from "../../hooks/useMindTheme";
 import useHandleResize from "./hooks/useHandleResize.ts";
 import { useMindNodeKeyboardNavigation } from "./hooks/useMindNodeKeyboardNavigation.ts";
@@ -254,6 +254,8 @@ const MindNode = (props: MindNodeProps) => {
 
   const handleDoubleClick = useMemoizedFn(
     (e: React.MouseEvent<HTMLDivElement, MouseEvent<HTMLDivElement, Event>>) => {
+      // 锁定的导图不进入编辑，双击交给画布
+      if (isLockedOnBoard(board, element)) return;
       e.stopPropagation();
       setIsEditing(true);
       board.isEditingElements = [...board.isEditingElements.filter(eid => eid !== id), id];

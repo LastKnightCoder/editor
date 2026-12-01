@@ -9,7 +9,7 @@ import {
   PathUtil,
   commitElementChanges,
   getArrangeTargets,
-  isElementLocked,
+  isLockedOnBoard,
 } from "../../utils";
 import { ChromeGap } from "../../chrome";
 import { LockButton, LockedBar, MoreMenuButton } from "./EditActions";
@@ -66,7 +66,7 @@ const AttributeSetterContent = ({ suspended = false }: { suspended?: boolean }) 
     return null;
   }
 
-  if (validElements.length > 0 && validElements.every(isElementLocked)) {
+  if (validElements.length > 0 && validElements.every(element => isLockedOnBoard(board, element))) {
     return (
       <FloatingAttrBar elements={validElements}>
         <LockedBar />
