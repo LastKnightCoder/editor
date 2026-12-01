@@ -155,22 +155,26 @@ export function UrlRow({ url }: { url: string }) {
 export function UsageMeter({
   usage,
   adding = 0,
+  currentReservedBytes = 0,
   compact = false,
   extra,
 }: {
   usage: SpaceUsage;
   adding?: number;
+  currentReservedBytes?: number;
   compact?: boolean;
   extra?: ReactNode;
 }) {
   const { t, locale } = usePublicShareI18n();
   const bytes = (value: number) => formatShareBytes(value, locale);
+  // 服务端用量已含本次预占，改以「本次新增」展示时不能再计入预占。
+  const reservedBytes = Math.max(0, usage.reservedBytes - currentReservedBytes);
   const total = Math.max(
     usage.quotaBytes,
-    usage.usedBytes + usage.reservedBytes + usage.reclaimingBytes + adding
+    usage.usedBytes + reservedBytes + usage.reclaimingBytes + adding
   );
   const width = (value: number) => `${Math.min(100, (value / total) * 100)}%`;
-  const occupied = usage.usedBytes + usage.reservedBytes + usage.reclaimingBytes;
+  const occupied = usage.usedBytes + reservedBytes + usage.reclaimingBytes;
   return (
     <div>
       <div className="text-tau-meta text-ink-2 mb-1.5 flex justify-between gap-3">
@@ -195,7 +199,7 @@ export function UsageMeter({
       >
         <i className="bg-accent block h-full" style={{ width: width(usage.usedBytes) }} />
         <i className="bg-accent block h-full opacity-50" style={{ width: width(adding) }} />
-        <i className="bg-warn block h-full" style={{ width: width(usage.reservedBytes) }} />
+        <i className="bg-warn block h-full" style={{ width: width(reservedBytes) }} />
         <i
           className="bg-ink-3 block h-full opacity-60"
           style={{ width: width(usage.reclaimingBytes) }}
@@ -205,9 +209,7 @@ export function UsageMeter({
         <div className="text-tau-meta text-ink-3 mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
           <span>{t("usage.used", { size: bytes(usage.usedBytes) })}</span>
           {adding > 0 && <span>{t("usage.adding", { size: bytes(adding) })}</span>}
-          {usage.reservedBytes > 0 && (
-            <span>{t("usage.reserved", { size: bytes(usage.reservedBytes) })}</span>
-          )}
+          {reservedBytes > 0 && <span>{t("usage.reserved", { size: bytes(reservedBytes) })}</span>}
           {usage.reclaimingBytes > 0 && (
             <span>{t("usage.reclaiming", { size: bytes(usage.reclaimingBytes) })}</span>
           )}

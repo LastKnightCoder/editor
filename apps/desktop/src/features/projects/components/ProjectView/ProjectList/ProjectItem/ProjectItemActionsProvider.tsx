@@ -12,8 +12,9 @@ import { toast } from "@tau/ui";
 import { useProjectsI18n } from "@/features/projects/i18n";
 import { useFeatureEnabled } from "@/app/featureQueries";
 import useContentShared from "@/hooks/useContentShared";
+import { usePublicShareMenuLabel } from "@/features/public-share/views/PublicShareEntry";
 import { defaultProjectItemEventBus } from "@/utils/event-bus";
-import type { ProjectItem, ProjectTreeItem } from "@/types/project";
+import { EProjectItemType, type ProjectItem, type ProjectTreeItem } from "@/types/project";
 import { getProjectItemById } from "@/commands";
 import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
 import { useProjectContext } from "../../ProjectContext";
@@ -178,15 +179,28 @@ export function useProjectItemActions(options: ActionTarget) {
   const { t } = useProjectsI18n();
   const shared = useContentShared(options.projectItem?.contentId);
   const flashcardsEnabled = useFeatureEnabled("review");
+  const publicShareMenu = usePublicShareMenuLabel(
+    options.projectItem?.projectItemType === EProjectItemType.Document
+      ? { kind: "project-item", id: options.projectItem.id }
+      : null
+  );
   const plugins = usePluginMenuEntries(projectItemActionTarget(options.projectItem));
   const builtin = useMemo(
-    () => getProjectItemMoreMenuItems(t, options.projectItem, shared, flashcardsEnabled),
+    () =>
+      getProjectItemMoreMenuItems(
+        t,
+        options.projectItem,
+        shared,
+        flashcardsEnabled,
+        publicShareMenu.label
+      ),
     [
       t,
       options.projectItem?.projectItemType,
       options.projectItem?.refType,
       shared,
       flashcardsEnabled,
+      publicShareMenu,
     ]
   );
   const moreMenuItems = plugins.insert(builtin);

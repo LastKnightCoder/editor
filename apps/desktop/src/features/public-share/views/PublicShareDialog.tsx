@@ -275,8 +275,11 @@ export function PublicShareDialog({
         title: t("dialog.publishing"),
         icon: <ShareIcon icon={Globe} className="text-accent" />,
       };
-    return { title: t("dialog.title"), icon: <ShareIcon icon={Globe} className="text-accent" /> };
-  }, [step.kind, t]);
+    return {
+      title: t(existing ? "action.update" : "dialog.title"),
+      icon: <ShareIcon icon={Globe} className="text-accent" />,
+    };
+  }, [existing, step.kind, t]);
 
   let body: ReactNode = null;
   let footer: ReactNode = null;
@@ -983,6 +986,7 @@ function ReadyBody({
       <UsageMeter
         usage={check.usage}
         adding={check.newBytes}
+        currentReservedBytes={check.reservedBytes}
         extra={<span>{t("usage.snapshot", { size: bytes(check.snapshotBytes) })}</span>}
       />
       {check.existing && removed > 0 && (

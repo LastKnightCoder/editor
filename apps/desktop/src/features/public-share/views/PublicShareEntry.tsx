@@ -28,9 +28,14 @@ export function usePublicShareDialog(beforeReview?: () => Promise<unknown>): {
 }
 
 /** 菜单项文案与图标；各功能域按自己的菜单组件渲染。 */
-export function usePublicShareMenuLabel() {
+export function usePublicShareMenuLabel(target: PublicShareTarget | null) {
   const { t } = usePublicShareI18n();
-  return useMemo(() => ({ label: t("menu.entry"), icon: Globe }), [t]);
+  const { data } = usePublicShareStatus(target);
+  const published = Boolean(data?.share);
+  return useMemo(
+    () => ({ label: t(published ? "menu.update" : "menu.entry"), icon: Globe }),
+    [published, t]
+  );
 }
 
 export function PublicShareMark({

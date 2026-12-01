@@ -50,7 +50,8 @@ export const getProjectItemMoreMenuItems = (
   /** 文档已共享：协作项改「协作成员」（打开成员 Popover） */
   shared = false,
   /** 闪卡复习关掉时不给制卡入口 */
-  flashcards = true
+  flashcards = true,
+  publicShareLabel = t("publicShare")
 ): MenuEntryList => {
   if (projectItem?.projectItemType === EProjectItemType.Document) {
     return [
@@ -75,7 +76,7 @@ export const getProjectItemMoreMenuItems = (
         ? { key: "collaboration", label: t("members"), icon: menuIcon(Users) }
         : { key: "collaboration", label: t("share"), icon: menuIcon(Share2) },
       ...(isElectron
-        ? [{ key: "public-share", label: t("publicShare"), icon: menuIcon(Globe) }]
+        ? [{ key: "public-share", label: publicShareLabel, icon: menuIcon(Globe) }]
         : []),
       {
         key: "copy",

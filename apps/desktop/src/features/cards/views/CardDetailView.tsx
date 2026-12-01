@@ -111,7 +111,7 @@ export function CardDetailView() {
   const collaborationRef = useRef<ContentCollaborationControlHandle>(null);
   const shared = useContentShared(card?.contentId);
   const { open: openPublicShare, dialog: publicShareDialog } = usePublicShareDialog();
-  const publicShareMenu = usePublicShareMenuLabel();
+  const publicShareMenu = usePublicShareMenuLabel({ kind: "card", id });
   /* 编辑历史页边注：与正文同纸的右栏，选中条目联动正文块标注（连接线画在纸面行容器内） */
   const paperRowRef = useRef<HTMLDivElement>(null);
   const history = useContentHistory({
