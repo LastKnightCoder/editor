@@ -333,6 +333,7 @@
   "resource.clipRetry": "剪藏失败，请稍后重试",
   "resource.enterVideo": "请输入视频链接",
   "resource.videoSuccess": "视频添加成功，正在后台处理...",
+  "resource.videosAdded": "已加入 {{amount}} 个视频，正在后台处理…",
   "resource.videoFailed": "添加视频失败，请稍后重试",
   "resource.notesAdded": "已加入 {{amount}} 份笔记",
   "resource.notesExist": "选中的笔记都已在资料里",

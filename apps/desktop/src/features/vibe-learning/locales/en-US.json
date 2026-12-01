@@ -447,6 +447,8 @@
   "note.pdfWarnings_other": "PDF exported with {{amount}} notices",
   "resource.notesAdded_one": "Added {{amount}} note",
   "resource.notesAdded_other": "Added {{amount}} notes",
+  "resource.videosAdded_one": "Added {{amount}} video. Processing continues in the background…",
+  "resource.videosAdded_other": "Added {{amount}} videos. Processing continues in the background…",
   "task.workspaceMissing": "The presentation workspace is not ready",
   "task.pluginPlanMissing": "The plugin output has no task instructions",
   "task.currentUnavailable": "Could not read the current content",

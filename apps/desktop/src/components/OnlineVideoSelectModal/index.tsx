@@ -1,8 +1,8 @@
 import { useVideoSelectorI18n } from "@/services/video-selector.i18n";
 import { VideoSelectionFailure } from "@/services/video-selector-error";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useState } from "react";
 import { MonitorPlay } from "lucide-react";
-import { Button, Checkbox, Dialog, DialogBody, Select } from "@tau/ui";
+import { Button, Dialog, DialogBody, Select } from "@tau/ui";
 import {
   ResourceSelectError,
   ResourceSelectField,
@@ -10,9 +10,14 @@ import {
   ResourceSelectPreview,
 } from "@/components/ResourceSelectDialog";
 import { useOnlineVideoResolver, type OnlineVideoSelection } from "@/hooks/useOnlineVideoResolver";
-import { useOnlineVideoBatch, type OnlineVideoBatchTarget } from "@/hooks/useOnlineVideoBatch";
+import {
+  useOnlineVideoBatch,
+  useOnlineVideoList,
+  useVideoBatchHeader,
+  type OnlineVideoBatchTarget,
+} from "@/hooks/useOnlineVideoBatch";
 import { useVideoProviderName } from "@/hooks/useVideoProviders";
-import { VideoListHint, VideoPickList, VideoProgressList } from "./VideoListRows";
+import { VideoBatchDialogContent, VideoBatchDialogFooter, VideoListHint } from "./VideoListRows";
 
 export type { OnlineVideoSelection } from "@/hooks/useOnlineVideoResolver";
 export type { OnlineVideoBatchTarget } from "@/hooks/useOnlineVideoBatch";
@@ -44,18 +49,18 @@ export default function OnlineVideoSelectModal({
   const runner = useOnlineVideoBatch(providerId, name, batch);
   const { analyzing, error, resolved, variant, reset } = resolver;
   const list = batch ? resolved?.list : undefined;
-  const [picking, setPicking] = useState(false);
-  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
-  const anchor = useRef(0);
+  const picker = useOnlineVideoList(list);
+  const batchHeader = useVideoBatchHeader(list, name, runner.rows, runner.running);
 
   const { reset: resetBatch } = runner;
+  const { reset: resetPicker } = picker;
   const { setError } = resolver;
   const batchEnabled = !!batch;
 
   const resetAll = () => {
     reset();
     resetBatch();
-    setPicking(false);
+    resetPicker();
   };
 
   useEffect(() => {
@@ -63,23 +68,14 @@ export default function OnlineVideoSelectModal({
     setUrl(initialUrl);
     reset();
     resetBatch();
-    setPicking(false);
-  }, [open, initialUrl, providerId, reset, resetBatch]);
+    resetPicker();
+  }, [open, initialUrl, providerId, reset, resetBatch, resetPicker]);
 
-  // 进入勾选：链接指向列表本身时直接勾选，否则默认只勾当前这一项
+  // 不支持批量的入口遇到纯列表链接时给出提示
   useEffect(() => {
-    if (!resolved?.list) return;
-    const current = resolved.list.current;
-    if (!batchEnabled) {
-      if (current === undefined) {
-        reset();
-        setError(new VideoSelectionFailure("listOnly"));
-      }
-      return;
-    }
-    setSelected(new Set(current === undefined ? [] : [current]));
-    anchor.current = current ?? 0;
-    setPicking(current === undefined);
+    if (batchEnabled || !resolved?.list || resolved.list.current !== undefined) return;
+    reset();
+    setError(new VideoSelectionFailure("listOnly"));
   }, [resolved, batchEnabled, reset, setError]);
 
   const analyze = () => {
@@ -95,126 +91,45 @@ export default function OnlineVideoSelectModal({
     if (selection) onConfirm(selection);
   };
 
-  const toggle = (index: number, event: Pick<MouseEvent, "shiftKey">) => {
-    const previousAnchor = anchor.current;
-    const shift = event.shiftKey;
-    anchor.current = index;
-    setSelected(prev => {
-      const next = new Set(prev);
-      if (shift) {
-        const [from, to] = [Math.min(previousAnchor, index), Math.max(previousAnchor, index)];
-        for (let i = from; i <= to; i++) next.add(i);
-      } else if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
-  };
-
-  const rows = runner.rows;
-  const progress = !!list && rows.size > 0;
-  const done = [...rows.values()].filter(row => row.status === "done").length;
-  const failed = [...rows.entries()].filter(([, row]) => row.status === "failed");
+  const progress = !!list && runner.rows.size > 0;
   const close = () => {
     if (runner.running) return;
     if (progress) runner.finish();
     else onCancel();
   };
 
-  if (list && (picking || progress)) {
-    const all = selected.size === list.items.length;
-    const listTitle = t("listTitle", { label: list.label, title: list.title });
-    const title = !progress
-      ? listTitle
-      : !runner.running && failed.length
-        ? t("addedWithFailures", { done, failed: failed.length })
-        : t("adding", { done, total: rows.size });
-    const indexes = [...selected].sort((a, b) => a - b);
-    const footer = !progress ? (
-      <>
-        <span className="text-ink-3 text-tau-sm mr-auto">{t("defaultQuality")}</span>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => (list.current === undefined ? resetAll() : setPicking(false))}
-        >
-          {t("back")}
-        </Button>
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={!selected.size}
-          onClick={() => void runner.run(list, indexes)}
-        >
-          {t("addMany", { count: selected.size })}
-        </Button>
-      </>
-    ) : runner.running ? (
-      <Button variant="secondary" size="sm" onClick={runner.stop}>
-        {t("stop")}
-      </Button>
-    ) : (
-      <>
-        <Button variant="secondary" size="sm" onClick={runner.finish}>
-          {t("close")}
-        </Button>
-        {failed.length > 0 && (
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() =>
-              void runner.run(
-                list,
-                failed.map(([index]) => index)
-              )
-            }
-          >
-            {t("retryFailed", { count: failed.length })}
-          </Button>
-        )}
-      </>
-    );
+  if (list && (picker.picking || progress)) {
     return (
       <Dialog
         open={open}
         onOpenChange={next => !next && close()}
-        title={title}
-        subtitle={
-          progress ? listTitle : t("listMeta", { provider: name, count: list.items.length })
-        }
+        title={batchHeader.title}
+        subtitle={batchHeader.subtitle}
         icon={<MonitorPlay className="size-4" strokeWidth={1.75} />}
         size="lg"
         locked={runner.running}
-        footer={footer}
+        footer={
+          <VideoBatchDialogFooter
+            rows={runner.rows}
+            running={runner.running}
+            selectedCount={picker.selected.size}
+            onBack={() => (list.current === undefined ? resetAll() : picker.setPicking(false))}
+            onAdd={() => void runner.run(list, picker.selectedIndexes)}
+            onStop={runner.stop}
+            onFinish={runner.finish}
+            onRetryFailed={indexes => void runner.run(list, indexes)}
+          />
+        }
       >
         <DialogBody>
-          <div className="flex flex-col gap-3">
-            {progress ? (
-              <VideoProgressList items={list.items} rows={rows} />
-            ) : (
-              <>
-                <div className="flex items-center justify-between px-1.5">
-                  <Checkbox
-                    label={t("selectAll")}
-                    checked={all}
-                    indeterminate={!all && selected.size > 0}
-                    onChange={() =>
-                      setSelected(all ? new Set() : new Set(list.items.map((_, index) => index)))
-                    }
-                  />
-                  <span className="text-ink-3 text-tau-sm">
-                    {t("selected", { count: selected.size })}
-                  </span>
-                </div>
-                <VideoPickList
-                  items={list.items}
-                  selected={selected}
-                  current={list.current}
-                  currentLabel={t("current")}
-                  onToggle={toggle}
-                />
-              </>
-            )}
-          </div>
+          <VideoBatchDialogContent
+            list={list}
+            rows={runner.rows}
+            selected={picker.selected}
+            allSelected={picker.allSelected}
+            onToggle={picker.toggle}
+            onToggleAll={picker.toggleAll}
+          />
         </DialogBody>
       </Dialog>
     );
@@ -283,7 +198,7 @@ export default function OnlineVideoSelectModal({
                     count: list.items.length,
                   })}
                   action={t("pickMany")}
-                  onPick={() => setPicking(true)}
+                  onPick={() => picker.setPicking(true)}
                 />
               )}
             </>

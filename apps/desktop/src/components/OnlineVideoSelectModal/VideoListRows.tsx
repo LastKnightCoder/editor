@@ -1,9 +1,10 @@
 import type { MouseEvent } from "react";
-import type { VideoListItem } from "@tau/plugins";
+import type { VideoList, VideoListItem } from "@tau/plugins";
 import { Check, CircleAlert, ListVideo } from "lucide-react";
 import { Button, Checkbox, Spinner, cn } from "@tau/ui";
 import LocalImage from "@/components/LocalImage";
 import type { OnlineVideoBatchRow } from "@/hooks/useOnlineVideoBatch";
+import { useVideoSelectorI18n } from "@/services/video-selector.i18n";
 
 const formatDuration = (seconds?: number) => {
   if (!seconds) return "";
@@ -157,5 +158,103 @@ export function VideoProgressList({
           );
         })}
     </div>
+  );
+}
+
+/** 批量弹窗正文：勾选列表或逐个添加进度。 */
+export function VideoBatchDialogContent({
+  list,
+  rows,
+  selected,
+  allSelected,
+  onToggle,
+  onToggleAll,
+}: {
+  list: VideoList;
+  rows: ReadonlyMap<number, OnlineVideoBatchRow>;
+  selected: ReadonlySet<number>;
+  allSelected: boolean;
+  onToggle: (index: number, event: Pick<MouseEvent, "shiftKey">) => void;
+  onToggleAll: () => void;
+}) {
+  const { t } = useVideoSelectorI18n();
+  if (rows.size > 0) return <VideoProgressList items={list.items} rows={rows} />;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between px-1.5">
+        <Checkbox
+          label={t("selectAll")}
+          checked={allSelected}
+          indeterminate={!allSelected && selected.size > 0}
+          onChange={onToggleAll}
+        />
+        <span className="text-ink-3 text-tau-sm">{t("selected", { count: selected.size })}</span>
+      </div>
+      <VideoPickList
+        items={list.items}
+        selected={selected}
+        current={list.current}
+        currentLabel={t("current")}
+        onToggle={onToggle}
+      />
+    </div>
+  );
+}
+
+/** 批量弹窗底部操作区：勾选态返回/添加、进行态停止、失败态关闭/重试。 */
+export function VideoBatchDialogFooter({
+  rows,
+  running,
+  selectedCount,
+  onBack,
+  onAdd,
+  onStop,
+  onFinish,
+  onRetryFailed,
+}: {
+  rows: ReadonlyMap<number, OnlineVideoBatchRow>;
+  running: boolean;
+  selectedCount: number;
+  onBack: () => void;
+  onAdd: () => void;
+  onStop: () => void;
+  onFinish: () => void;
+  onRetryFailed: (indexes: number[]) => void;
+}) {
+  const { t } = useVideoSelectorI18n();
+  if (rows.size === 0) {
+    return (
+      <>
+        <span className="text-ink-3 text-tau-sm mr-auto">{t("defaultQuality")}</span>
+        <Button variant="secondary" size="sm" onClick={onBack}>
+          {t("back")}
+        </Button>
+        <Button variant="primary" size="sm" disabled={!selectedCount} onClick={onAdd}>
+          {t("addMany", { count: selectedCount })}
+        </Button>
+      </>
+    );
+  }
+  if (running) {
+    return (
+      <Button variant="secondary" size="sm" onClick={onStop}>
+        {t("stop")}
+      </Button>
+    );
+  }
+  const failedIndexes = [...rows.entries()]
+    .filter(([, row]) => row.status === "failed")
+    .map(([index]) => index);
+  return (
+    <>
+      <Button variant="secondary" size="sm" onClick={onFinish}>
+        {t("close")}
+      </Button>
+      {failedIndexes.length > 0 && (
+        <Button variant="primary" size="sm" onClick={() => onRetryFailed(failedIndexes)}>
+          {t("retryFailed", { count: failedIndexes.length })}
+        </Button>
+      )}
+    </>
   );
 }

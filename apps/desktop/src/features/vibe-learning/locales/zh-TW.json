@@ -333,6 +333,7 @@
   "resource.clipRetry": "擷取失敗，請稍後再試",
   "resource.enterVideo": "請輸入影片連結",
   "resource.videoSuccess": "影片新增成功，正在背景處理…",
+  "resource.videosAdded": "已加入 {{amount}} 部影片，正在背景處理…",
   "resource.videoFailed": "新增影片失敗，請稍後再試",
   "resource.notesAdded": "已加入 {{amount}} 份筆記",
   "resource.notesExist": "所選筆記都已在資料裡",
