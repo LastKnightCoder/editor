@@ -5,6 +5,10 @@ import { useMemoizedFn } from "ahooks";
 import { toast } from "@tau/ui";
 import RemoteAudioSelectModal from "@/components/RemoteAudioSelectModal";
 import TTSGenerateModal from "@/components/TTSGenerateModal";
+import OnlineAudioSelectModal, {
+  type OnlineAudioSelection,
+} from "@/components/OnlineAudioSelectModal";
+import { buildOnlineAudioMeta } from "@/types/online-audio";
 import { Board as Board } from "@tau/whiteboard";
 import { AudioUtil } from "@tau/whiteboard";
 
@@ -12,7 +16,7 @@ interface AudioSelectorModalProps {
   open: boolean;
   onClose: () => void;
   board: Board;
-  action?: string; // "local" | "url" | "tts"
+  action?: string; // "local" | "url" | "tts" | "source:<音频插件 ID>"
 }
 
 const AudioSelectorModal = ({ open, onClose, board, action }: AudioSelectorModalProps) => {
@@ -21,6 +25,7 @@ const AudioSelectorModal = ({ open, onClose, board, action }: AudioSelectorModal
   // Modal states for different actions
   const [urlModalOpen, setUrlModalOpen] = useState(false);
   const [ttsModalOpen, setTTSModalOpen] = useState(false);
+  const [sourceId, setSourceId] = useState<string | null>(null);
 
   // Trigger corresponding action based on action prop
   useEffect(() => {
@@ -36,12 +41,15 @@ const AudioSelectorModal = ({ open, onClose, board, action }: AudioSelectorModal
       case "tts":
         setTTSModalOpen(true);
         break;
+      default:
+        if (action?.startsWith("source:")) setSourceId(action.slice("source:".length));
     }
   }, [open, action]);
 
   const resetState = useMemoizedFn(() => {
     setUrlModalOpen(false);
     setTTSModalOpen(false);
+    setSourceId(null);
   });
 
   const handleClose = useMemoizedFn(() => {
@@ -80,6 +88,20 @@ const AudioSelectorModal = ({ open, onClose, board, action }: AudioSelectorModal
     }
   });
 
+  const handleOnlineConfirm = useMemoizedFn(async (result: OnlineAudioSelection) => {
+    try {
+      await AudioUtil.insertAudioFromMeta(
+        board,
+        buildOnlineAudioMeta(result.providerId, result.ref, result.title, result.cover),
+        result.url
+      );
+      handleClose();
+    } catch (error) {
+      console.error("添加插件音频失败:", error);
+      toast.error(whiteboardAvT("error.audio"));
+    }
+  });
+
   const handleTTSConfirm = useMemoizedFn(async (audioBlob: Blob, text: string) => {
     const toastId = toast.loading(() => whiteboardAvT("saving.audio"));
     try {
@@ -108,6 +130,15 @@ const AudioSelectorModal = ({ open, onClose, board, action }: AudioSelectorModal
 
       {/* TTS modal */}
       <TTSGenerateModal open={ttsModalOpen} onCancel={handleClose} onConfirm={handleTTSConfirm} />
+
+      {sourceId && (
+        <OnlineAudioSelectModal
+          providerId={sourceId}
+          open
+          onCancel={handleClose}
+          onConfirm={handleOnlineConfirm}
+        />
+      )}
     </>
   );
 };

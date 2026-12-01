@@ -1,7 +1,7 @@
 import { menuText } from "../menu-i18n";
 import { whiteboardFeedback } from "../feedback-i18n";
 import { mediaMenu, browserMediaInfo, type MediaCapabilities } from "../extensions/media";
-import { Music2, Link, Download, Upload, Mic } from "lucide-react";
+import { Music2, Link, Download, Upload, Mic, Podcast } from "lucide-react";
 import { v4 as getUuid } from "uuid";
 import { toast } from "@tau/ui";
 
@@ -105,6 +105,18 @@ export class AudioPlugin extends CommonPlugin implements IBoardPlugin {
               });
             },
           },
+          ...(this.media.audioSources?.() ?? []).map((source, index) => ({
+            key: `audio-source:${source.id}`,
+            label: source.label,
+            icon: <Podcast size={14} />,
+            priority: 4 + index,
+            onSelect: (ctx: ContextMenuContext) => {
+              ctx.board.emit("tau.modal.open", {
+                type: "audio",
+                action: `source:${source.id}`,
+              });
+            },
+          })),
         ],
         onSelect: () => {},
       });
@@ -131,24 +143,26 @@ export class AudioPlugin extends CommonPlugin implements IBoardPlugin {
         },
       });
 
-      items.push({
-        key: "download-audio",
-        ...menuText(context.board, "menus.media.downloadAudio"),
-        icon: <Download size={14} />,
-        priority: 51,
-        onSelect: async () => {
-          try {
-            await this.media.download?.(audioElement.src);
-            toast.success(whiteboardFeedback(context.board, "menus.media.audioDownloaded"));
-          } catch (error) {
-            // 用户取消下载不显示错误
-            if ((error as { message?: string })?.message !== "用户取消了下载") {
-              console.error("下载音频失败:", error);
-              toast.error(whiteboardFeedback(context.board, "menus.media.downloadAudioFailed"));
+      // 插件音频的 src 是来源页面，不是音频文件
+      if (!audioElement.metaInfo)
+        items.push({
+          key: "download-audio",
+          ...menuText(context.board, "menus.media.downloadAudio"),
+          icon: <Download size={14} />,
+          priority: 51,
+          onSelect: async () => {
+            try {
+              await this.media.download?.(audioElement.src);
+              toast.success(whiteboardFeedback(context.board, "menus.media.audioDownloaded"));
+            } catch (error) {
+              // 用户取消下载不显示错误
+              if ((error as { message?: string })?.message !== "用户取消了下载") {
+                console.error("下载音频失败:", error);
+                toast.error(whiteboardFeedback(context.board, "menus.media.downloadAudioFailed"));
+              }
             }
-          }
-        },
-      });
+          },
+        });
     }
 
     return mediaMenu(items, "audio", this.media);

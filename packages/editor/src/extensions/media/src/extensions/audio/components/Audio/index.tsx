@@ -82,6 +82,7 @@ const Audio = (props: IExtensionBaseProps<AudioElement>) => {
                 label={element.title}
                 labelSlot={titleSlot}
                 sourceText={element.isFromGenerate ? element.audioText : undefined}
+                metaInfo={element.metaInfo}
               />
             </div>
           ) : (

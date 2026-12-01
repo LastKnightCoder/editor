@@ -254,6 +254,11 @@ const DEVELOPER_GROUPS: DocGroup[] = [
         summary: "从视频网站或自建服务添加视频。",
       },
       {
+        slug: "providers/audio",
+        title: "音频来源",
+        summary: "从播客平台或音频网站添加音频。",
+      },
+      {
         slug: "providers/publish",
         title: "博客发布",
         summary: "把 Tau 生成的博客站点发布到你接入的目标。",

@@ -36,7 +36,14 @@ import {
 } from "@tau/whiteboard/extensions";
 import { IResourceService } from "@tau/shared/host-services";
 import { IDownloadService, IMediaInfoService } from "@tau/shared/media-services";
-import { desktopMedia, desktopMediaActions, desktopMediaImage, desktopVideoSources } from "./media";
+import {
+  desktopAudioSources,
+  desktopMedia,
+  desktopMediaActions,
+  desktopMediaImage,
+  desktopVideoSources,
+  resolveDesktopOnlineAudio,
+} from "./media";
 import { uploadResource } from "@/hooks/useUploadResource";
 import { downloadFile } from "@/utils/download";
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -293,7 +300,9 @@ export const DesktopWhiteboard = forwardRef<WhiteboardRef, DesktopWhiteboardProp
           const path = await resolve(url);
           return (await toLocalMediaPreviewUrl(path)).url;
         },
+        resolveOnlineAudio: resolveDesktopOnlineAudio,
         actions: desktopMediaActions,
+        audioSources: desktopAudioSources,
         Tool: AudioTool,
         layers: [selectorLayer("audio", AudioSelectorModal)],
       }),

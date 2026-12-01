@@ -677,15 +677,17 @@ export function createAudioExtension(
   options: MediaFactoryOptions = {},
   Tool: ComponentType<WhiteboardToolProps> = urlTool("audio")
 ) {
-  const { actions, layers = [] } = options;
+  const { actions, audioSources, layers = [] } = options;
   const media = lazyMediaCapabilities(actions);
   return builtin(
     "tau.audio",
     (_board, api) => {
-      const plugin = new AudioPlugin(media(api)),
+      const plugin = new AudioPlugin({ ...media(api), audioSources }),
         render = plugin.render.bind(plugin);
       plugin.render = (board, props) => (
-        <MediaExtensionContext value={{ resolveUrl: options.resolveUrl }}>
+        <MediaExtensionContext
+          value={{ resolveUrl: options.resolveUrl, resolveOnlineAudio: options.resolveOnlineAudio }}
+        >
           {render(board, props)}
         </MediaExtensionContext>
       );

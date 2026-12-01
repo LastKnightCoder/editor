@@ -1,8 +1,6 @@
 import { VideoHostFailure } from "../../../shared/video-host-failure";
 import type {
-  Disposable,
   JsonValue,
-  PluginContext,
   VideoInstance,
   VideoPlaybackSource,
   VideoProviderDefinition,
@@ -11,16 +9,8 @@ import type {
   VideoCaptions,
 } from "@tau/plugins";
 import { copyJson } from "@tau/plugins/host";
-import type {
-  VideoProvidersState,
-  VideoRendererRequest,
-  VideoRendererResults,
-} from "../../../shared/video-renderer";
-
-interface Registration {
-  context: PluginContext;
-  definition: VideoProviderDefinition;
-}
+import { MediaProviderRegistry } from "./media-provider-registry";
+import type { VideoRendererRequest, VideoRendererResults } from "../../../shared/video-renderer";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -123,93 +113,16 @@ function validateCaptions(value: VideoCaptions | null): VideoCaptions | null {
 }
 
 /** 视频提供方只在主窗口渲染进程执行，每次调用按当前插件配置创建实例。 */
-export class RendererVideoRegistry {
-  private readonly registrations = new Map<string, Registration>();
-  private readonly listeners = new Set<() => void>();
-  private ready = false;
-
-  constructor(private readonly readConfig: (pluginId: string) => JsonValue) {}
-
-  onChange(listener: () => void) {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+export class RendererVideoRegistry extends MediaProviderRegistry<
+  VideoProviderDefinition,
+  VideoInstance
+> {
+  constructor(private readonly readConfig: (pluginId: string) => JsonValue) {
+    super("视频");
   }
 
-  private notify() {
-    for (const listener of this.listeners) {
-      try {
-        listener();
-      } catch (error) {
-        console.error("视频提供方变更通知失败", error);
-      }
-    }
-  }
-
-  state(): VideoProvidersState {
-    return {
-      ready: this.ready,
-      providers: [...this.registrations.values()].map(({ definition }) => ({
-        id: definition.id,
-        name: definition.name,
-      })),
-    };
-  }
-
-  /** 首次插件激活完成后调用，此后缺少的提供方视为未安装或未启用。 */
-  markReady() {
-    if (this.ready) return;
-    this.ready = true;
-    this.notify();
-  }
-
-  register(context: PluginContext, definition: VideoProviderDefinition): Disposable {
-    if (this.registrations.has(context.pluginId)) throw new VideoHostFailure("providerDuplicate");
-    const registration = { context, definition };
-    this.registrations.set(context.pluginId, registration);
-    this.notify();
-    return {
-      dispose: () => {
-        if (this.registrations.get(context.pluginId) !== registration) return;
-        this.registrations.delete(context.pluginId);
-        this.notify();
-      },
-    };
-  }
-
-  private instance(pluginId: string): {
-    instance: VideoInstance;
-    signal: AbortSignal;
-  } {
-    const registration = this.registrations.get(pluginId);
-    if (!registration || registration.context.signal.aborted)
-      throw new VideoHostFailure("providerMissing", { pluginId });
-    return {
-      instance: registration.definition.create(copyJson(this.readConfig(pluginId) ?? {})),
-      signal: registration.context.signal,
-    };
-  }
-
-  /** 插件停用或调用方取消时立即结束，迟到的插件结果被丢弃。 */
-  private async run<T>(
-    pluginId: string,
-    callSignal: AbortSignal | undefined,
-    execute: (instance: VideoInstance, signal: AbortSignal) => T | Promise<T>
-  ): Promise<T> {
-    const { instance, signal: lifetime } = this.instance(pluginId);
-    const signal = AbortSignal.any([lifetime, ...(callSignal ? [callSignal] : [])]);
-    signal.throwIfAborted();
-    let onAbort = () => {};
-    const aborted = new Promise<never>((_resolve, reject) => {
-      onAbort = () => reject(new VideoHostFailure("providerStopped", {}, { name: "AbortError" }));
-      signal.addEventListener("abort", onAbort, { once: true });
-    });
-    try {
-      return await Promise.race([aborted, Promise.resolve().then(() => execute(instance, signal))]);
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-    }
+  protected create(pluginId: string, definition: VideoProviderDefinition) {
+    return definition.create(copyJson(this.readConfig(pluginId) ?? {}));
   }
 
   async execute<K extends VideoRendererRequest["kind"]>(
@@ -219,18 +132,7 @@ export class RendererVideoRegistry {
   async execute(request: VideoRendererRequest, signal?: AbortSignal): Promise<unknown> {
     switch (request.kind) {
       case "match":
-        if (request.pluginId)
-          return this.instance(request.pluginId).instance.matches(request.url)
-            ? request.pluginId
-            : null;
-        for (const pluginId of this.registrations.keys()) {
-          try {
-            if (this.instance(pluginId).instance.matches(request.url)) return pluginId;
-          } catch (error) {
-            console.error(`视频插件 ${pluginId} 识别链接失败`, error);
-          }
-        }
-        return null;
+        return this.match(request.url, request.pluginId);
       case "resolve":
         return validateResolved(
           await this.run(request.pluginId, signal, (instance, scoped) =>

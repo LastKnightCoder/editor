@@ -28,7 +28,7 @@ vi.mock("@/components/LocalVideo", () => ({
     return components.Video;
   },
 }));
-vi.mock("@/components/LocalAudio", () => ({
+vi.mock("@/components/DesktopAudio", () => ({
   get default() {
     return components.Audio;
   },

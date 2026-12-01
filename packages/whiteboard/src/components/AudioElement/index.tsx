@@ -96,20 +96,25 @@ const AudioElementComponent = memo((props: AudioElementProps) => {
   const { t } = useNodeI18n();
   const { element, onResize, onResizeStart, onResizeEnd } = props;
 
-  const { id, x, y, width, src, title, resizable = true } = element;
+  const { id, x, y, width, src, title, metaInfo, resizable = true } = element;
   const height = AUDIO_CARD_HEIGHT;
 
   const { isDark } = useTheme();
   const accentColor = "var(--tau-accent)";
   const board = useBoard();
-  const { resolveUrl } = useMediaExtension();
+  const { resolveUrl, resolveOnlineAudio } = useMediaExtension();
   const [playbackUrl, setPlaybackUrl] = useState<string>();
+  // 元素更新可能换新对象，按内容判断插件音频是否变化，避免重复取源
+  const metaKey = metaInfo ? JSON.stringify(metaInfo) : "";
   useEffect(() => {
     let active = true;
     setPlaybackUrl(undefined);
-    const value = src.startsWith("tau-collab-")
-      ? (resolveUrl?.(src) ?? Promise.reject(new Error("资源未在本机提供")))
-      : Promise.resolve(src);
+    const value = metaKey
+      ? (resolveOnlineAudio?.(JSON.parse(metaKey)) ??
+        Promise.reject(new Error("宿主不支持插件音频")))
+      : src.startsWith("tau-collab-")
+        ? (resolveUrl?.(src) ?? Promise.reject(new Error("资源未在本机提供")))
+        : Promise.resolve(src);
     void value
       .then(url => {
         if (active) setPlaybackUrl(url);
@@ -118,7 +123,7 @@ const AudioElementComponent = memo((props: AudioElementProps) => {
     return () => {
       active = false;
     };
-  }, [src, resolveUrl]);
+  }, [src, metaKey, resolveUrl, resolveOnlineAudio]);
   const { isSelected } = useSelectState(id);
   const sketch = useSketch(element);
 

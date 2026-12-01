@@ -16,7 +16,7 @@ import { createPluginBackend } from "./backend";
 import { rendererTTSRegistry } from "./tts-registry";
 import { rendererImagesRegistry } from "./images-registry";
 import { rendererEmbeddingsRegistry } from "./embeddings-registry";
-import { rendererVideoRegistry } from "./video-bridge";
+import { rendererAudioRegistry, rendererVideoRegistry } from "./video-bridge";
 import { rendererPublishRegistry } from "./publish-registry";
 import { rendererUploadRegistry } from "./upload-registry";
 import { desktopPluginChat } from "./chat";
@@ -278,6 +278,7 @@ export class DesktopPluginRuntime {
       images: rendererImagesRegistry,
       embeddings: rendererEmbeddingsRegistry,
       video: rendererVideoRegistry,
+      audio: rendererAudioRegistry,
       publish: rendererPublishRegistry,
       upload: {
         register: (context, definition) => rendererUploadRegistry.register(context, definition),

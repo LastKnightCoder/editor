@@ -68,6 +68,7 @@ const buildMediaElement = (mediaType: MediaType, payload: MediaInsertPayload): A
     type: "audio",
     src: payload.src,
     title: payload.title,
+    ...(payload.metaInfo ? { metaInfo: payload.metaInfo } : {}),
     children: [{ type: "formatted", text: "" }],
   } as AudioElement;
 };

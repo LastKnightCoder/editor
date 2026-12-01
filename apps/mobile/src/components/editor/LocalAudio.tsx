@@ -8,10 +8,12 @@ import { TranscriptionStatus } from "../../features/cards/recording/Transcriptio
 
 type LocalAudioProps = AudioPlayerProps & {
   src: string;
+  /** 桌面音频插件的元数据；手机暂不接音频插件，不透传到播放器 */
+  metaInfo?: unknown;
 };
 
 const LocalAudio = forwardRef<HTMLAudioElement, LocalAudioProps>(
-  ({ src, onError, ...restProps }, ref) => {
+  ({ src, onError, metaInfo: _metaInfo, ...restProps }, ref) => {
     const resolveResource = useOptionalService(IResourceService)?.remoteResourceToLocal;
     const [resolvedSrc, setResolvedSrc] = useState(src);
 

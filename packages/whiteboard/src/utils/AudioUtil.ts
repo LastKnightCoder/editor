@@ -1,7 +1,7 @@
 import type { MediaCapabilities } from "../extensions/media";
 import { v4 as getUuid } from "uuid";
 
-import { Board, Operation, AudioElement } from "../types";
+import { Board, Operation, AudioElement, OnlineAudioMeta } from "../types";
 import { AUDIO_CARD_HEIGHT, AUDIO_DEFAULT_WIDTH } from "../constants/audio";
 
 export class AudioUtil {
@@ -187,6 +187,32 @@ export class AudioUtil {
 
     if (!canSubmit()) return;
 
+    board.apply(ops);
+  }
+
+  /** 插入音频插件提供的音频：src 记来源页面链接，播放地址由宿主经插件获取。 */
+  static async insertAudioFromMeta(board: Board, meta: OnlineAudioMeta, pageUrl: string) {
+    const canSubmit = board.captureSubmission();
+    if (!canSubmit()) return;
+    const { minX, minY, width, height } = board.viewPort;
+    const ops: Operation[] = [
+      {
+        type: "insert_node",
+        path: [board.children.length],
+        node: {
+          id: getUuid(),
+          type: "audio",
+          src: pageUrl,
+          x: minX + width / 2 - AUDIO_DEFAULT_WIDTH / 2,
+          y: minY + height / 2 - AUDIO_CARD_HEIGHT / 2,
+          width: AUDIO_DEFAULT_WIDTH,
+          height: AUDIO_CARD_HEIGHT,
+          title: meta.title,
+          metaInfo: meta,
+        } as AudioElement,
+      },
+    ];
+    if (!canSubmit()) return;
     board.apply(ops);
   }
 }

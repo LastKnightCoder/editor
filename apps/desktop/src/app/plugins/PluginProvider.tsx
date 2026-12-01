@@ -40,7 +40,12 @@ import { connectCollaborationImageStorage } from "@/services/collaboration-image
 import { connectTTSRenderer } from "./tts-bridge";
 import { connectImagesRenderer } from "./images-bridge";
 import { connectEmbeddingsRenderer } from "./embeddings-bridge";
-import { connectVideoRenderer, rendererVideoRegistry } from "./video-bridge";
+import {
+  connectAudioRenderer,
+  connectVideoRenderer,
+  rendererAudioRegistry,
+  rendererVideoRegistry,
+} from "./video-bridge";
 import { connectPublishRenderer } from "./publish-bridge";
 import { registerPluginMCP } from "@/tools/pluginMCP";
 import { declareContentPluginResources } from "./element-resources";
@@ -49,6 +54,11 @@ import { connectPluginWindowEnvironment } from "./windows";
 import { beginAgentExtensions } from "@/services/agent-extensions";
 
 const restartRequired = new Set<string>();
+
+const markMediaReady = () => {
+  rendererVideoRegistry.markReady();
+  rendererAudioRegistry.markReady();
+};
 let pendingCleanup: Promise<void> = Promise.resolve();
 
 function mergeRetainedData(
@@ -95,6 +105,7 @@ export function DesktopPluginProvider({ children }: { children: ReactNode }) {
   useEffect(connectImagesRenderer, []);
   useEffect(connectEmbeddingsRenderer, []);
   useEffect(connectVideoRenderer, []);
+  useEffect(connectAudioRenderer, []);
   useEffect(connectPublishRenderer, []);
   const { navigator } = usePage();
   const workspaceId = useSettingStore(state => state.setting.database.active);
@@ -205,8 +216,8 @@ export function DesktopPluginProvider({ children }: { children: ReactNode }) {
           void local
             .refresh()
             .catch(() => undefined)
-            .finally(() => rendererVideoRegistry.markReady());
-        } else rendererVideoRegistry.markReady();
+            .finally(markMediaReady);
+        } else markMediaReady();
         startup.complete();
       })
       .catch(error => {

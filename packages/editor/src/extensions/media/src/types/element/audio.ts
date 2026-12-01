@@ -10,5 +10,7 @@ export interface AudioElement {
   uuid?: string;
   isFromGenerate?: boolean;
   audioText?: string;
+  /** 音频插件提供的音频：type 为提供方插件 ID，其余字段由提供方解释，编辑器只透传 */
+  metaInfo?: { type?: string } & Record<string, unknown>;
   children: Descendant[];
 }

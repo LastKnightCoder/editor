@@ -1,0 +1,18 @@
+{
+  "title": "加入 {{provider}} 音訊",
+  "hint": "貼上單集或音訊頁面連結",
+  "back": "返回",
+  "confirm": "確認加入",
+  "cancel": "取消",
+  "loading": "正在解析…",
+  "analyze": "解析連結",
+  "url": "音訊連結",
+  "failure.empty": "請輸入音訊連結",
+  "failure.invalid": "請輸入有效的音訊連結",
+  "failure.otherProvider": "此連結屬於「{{provider}}」，請從對應入口加入",
+  "failure.unsupported": "「{{provider}}」無法識別此連結",
+  "failure.resolve": "解析失敗，請稍後重試",
+  "playback.preparing": "正在取得音訊…",
+  "playback.failed": "音訊載入失敗：{{reason}}",
+  "playback.retry": "重試"
+}

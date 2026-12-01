@@ -10,7 +10,7 @@ import { selectFile, readTextFile, getHomeDir, convertFileSrc } from "@/commands
 // Slot 组件
 import LocalImage from "@/components/LocalImage";
 import LocalVideo from "@/components/LocalVideo";
-import LocalAudio from "@/components/LocalAudio";
+import DesktopAudio from "@/components/DesktopAudio";
 
 import { remoteResourceToLocal } from "@/utils";
 
@@ -80,6 +80,6 @@ export const desktopEditorSlots: EditorSlots = {
     return LocalVideo;
   },
   get Audio() {
-    return LocalAudio;
+    return DesktopAudio;
   },
 };

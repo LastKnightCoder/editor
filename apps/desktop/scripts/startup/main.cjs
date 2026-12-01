@@ -116,6 +116,8 @@ for (const channel of [
   "plugin-local:video-connect",
   "collaboration:owner-image-connect",
   "plugin-local:video-publish",
+  "plugin-local:audio-connect",
+  "plugin-local:audio-publish",
   "plugin-local:sync-release-window",
   "plugin-local:publish-release-window",
   "plugin-local:upload-release",
@@ -123,6 +125,7 @@ for (const channel of [
   "plugin-local:images-release",
   "plugin-local:embeddings-release",
   "plugin-local:video-release",
+  "plugin-local:audio-release",
   "collaboration:owner-image-release",
 ])
   ipcMain.handle(channel, () => undefined);

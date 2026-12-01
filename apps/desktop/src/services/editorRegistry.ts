@@ -27,6 +27,7 @@ import {
   getDesktopVideoInsertSources,
 } from "@/editor-providers/videoProviders";
 import { ttsInsertSource } from "@/editor-providers/TtsPanel";
+import { getDesktopAudioInsertSources } from "@/editor-providers/audioProviders";
 import { aiImageEditAction, aiImageInsertSource } from "@/editor-providers/AIImagePanel";
 import { openWebInDock } from "@/features/web/openInDock";
 import { desktopFetch } from "@/commands/fetch";
@@ -61,10 +62,11 @@ export const desktopEditorServices: ServiceRegistration = register => {
   // 勾选项里的 #项目 / 日期胶囊读写待办项目
   register(IDocTaskGroups, desktopDocTaskGroups);
 
-  // 媒体内容源（视频插件 / 远程直链的渲染与插入入口）；视频插件入口随启停增减
+  // 媒体内容源（视频 / 音频插件与远程直链的渲染与插入入口）；插件入口随启停增减
   register(IVideoContentProviders, desktopVideoContentProviders);
   register(IMediaInsertSources, () => [
     ...getDesktopVideoInsertSources(),
+    ...getDesktopAudioInsertSources(),
     ttsInsertSource,
     aiImageInsertSource,
   ]);

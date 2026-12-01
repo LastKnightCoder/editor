@@ -52,7 +52,7 @@ import { pluginUploadRelay } from "../services/plugin-upload";
 import { pluginTTSRelay } from "../services/plugin-tts";
 import { pluginImagesRelay } from "../services/plugin-images";
 import { pluginEmbeddingsRelay } from "../services/plugin-embeddings";
-import { pluginVideoRelay } from "../services/plugin-video";
+import { pluginAudioRelay, pluginVideoRelay } from "../services/plugin-video";
 import {
   pluginPublishSessions,
   acceptPublishRendererReply,
@@ -68,6 +68,7 @@ import type {
   VideoRendererReply,
   VideoRendererRequest,
 } from "../../../shared/video-renderer";
+import type { AudioRendererRequest } from "../../../shared/audio-renderer";
 import type { TTSRendererRequest, TTSRendererReply } from "../../../shared/tts-renderer";
 import type { UploadRequest, UploadRendererReply } from "../../../shared/upload-renderer";
 import {
@@ -376,31 +377,36 @@ export default {
         await userSetting.updateVideoPlugin(pluginId, copyJson(config));
       }
     );
-    ipcMain.handle("plugin-local:video-connect", (event, session: string) => {
-      if (!getMainWindows().some(window => window.webContents.id === event.sender.id))
-        throw new Error("视频插件只能由主窗口执行");
-      pluginVideoRelay.connect(event.sender, session);
-    });
-    ipcMain.handle("plugin-local:video-release", (event, session: string) =>
-      pluginVideoRelay.release(event.sender.id, session)
-    );
-    ipcMain.handle(
-      "plugin-local:video-publish",
-      (event, session: string, state: VideoProvidersState) =>
-        pluginVideoRelay.publish(event.sender.id, session, state)
-    );
-    ipcMain.handle("plugin-local:video-providers", () => pluginVideoRelay.providers());
-    ipcMain.handle(
-      "plugin-local:video-request",
-      (event, id: string, request: VideoRendererRequest) =>
-        pluginVideoRelay.requestResponse(event.sender, id, request)
-    );
-    ipcMain.handle("plugin-local:video-reply", (event, reply: VideoRendererReply) =>
-      pluginVideoRelay.reply(event.sender.id, reply)
-    );
-    ipcMain.handle("plugin-local:video-cancel", (event, id: string) =>
-      pluginVideoRelay.cancel(event.sender.id, id)
-    );
+    for (const [channel, relay, name] of [
+      ["video", pluginVideoRelay, "视频"],
+      ["audio", pluginAudioRelay, "音频"],
+    ] as const) {
+      ipcMain.handle(`plugin-local:${channel}-connect`, (event, session: string) => {
+        if (!getMainWindows().some(window => window.webContents.id === event.sender.id))
+          throw new Error(`${name}插件只能由主窗口执行`);
+        relay.connect(event.sender, session);
+      });
+      ipcMain.handle(`plugin-local:${channel}-release`, (event, session: string) =>
+        relay.release(event.sender.id, session)
+      );
+      ipcMain.handle(
+        `plugin-local:${channel}-publish`,
+        (event, session: string, state: VideoProvidersState) =>
+          relay.publish(event.sender.id, session, state)
+      );
+      ipcMain.handle(`plugin-local:${channel}-providers`, () => relay.providers());
+      ipcMain.handle(
+        `plugin-local:${channel}-request`,
+        (event, id: string, request: VideoRendererRequest & AudioRendererRequest) =>
+          relay.requestResponse(event.sender, id, request)
+      );
+      ipcMain.handle(`plugin-local:${channel}-reply`, (event, reply: VideoRendererReply) =>
+        relay.reply(event.sender.id, reply)
+      );
+      ipcMain.handle(`plugin-local:${channel}-cancel`, (event, id: string) =>
+        relay.cancel(event.sender.id, id)
+      );
+    }
     ipcMain.handle(
       "plugin-local:tts-config",
       async (
