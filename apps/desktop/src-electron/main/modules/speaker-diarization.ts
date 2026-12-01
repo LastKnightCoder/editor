@@ -1,4 +1,5 @@
 import { ipcMain } from "electron";
+import { libraryRequestHandler } from "../services/library-storage/request";
 import {
   diarizationStatus,
   diarize,
@@ -7,18 +8,20 @@ import {
 } from "../services/speaker-diarization";
 
 const running = new Map<string, AbortController>();
+const registerLibraryHandler: typeof ipcMain.handle = (channel, handler) =>
+  ipcMain.handle(channel, libraryRequestHandler(handler));
 
 export default {
   init() {
-    ipcMain.handle("speaker-diarization:status", () => diarizationStatus());
-    ipcMain.handle("speaker-diarization:install", event =>
+    registerLibraryHandler("speaker-diarization:status", () => diarizationStatus());
+    registerLibraryHandler("speaker-diarization:install", event =>
       installDiarization((received, total) => {
         if (!event.sender.isDestroyed())
           event.sender.send("speaker-diarization:progress", { received, total });
       })
     );
-    ipcMain.handle("speaker-diarization:remove", () => removeDiarization());
-    ipcMain.handle(
+    registerLibraryHandler("speaker-diarization:remove", () => removeDiarization());
+    registerLibraryHandler(
       "speaker-diarization:run",
       async (event, requestId: string, audioPath: string, numSpeakers?: number) => {
         const controller = new AbortController();

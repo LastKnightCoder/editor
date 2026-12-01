@@ -58,38 +58,49 @@ export async function diarizationStatus(): Promise<DiarizationStatus> {
   return { supported: true, installed: !!info?.isFile(), bytes: b.bytes };
 }
 
-let installing: Promise<void> | null = null;
+const installing = new Map<string, Promise<void>>();
 
-/** 下载、校验、解压运行包；并发调用共用一次安装 */
+/** 下载、校验、解压运行包；同一目录的并发调用共用一次安装 */
 export function installDiarization(onProgress?: (received: number, total: number) => void) {
   const b = bundle();
   if (!b) return Promise.reject(new Error("当前系统不支持说话人区分"));
-  installing ??= (async () => {
+  return modelStorage.use("transcription", () => {
     const target = path.join(modelStorage.runtimeDirectory(), runtimeId(b));
-    await fs.ensureDir(path.dirname(target));
-    const staging = await fs.mkdtemp(target + "-");
-    try {
-      const archive = path.join(staging, "runtime.tar.gz");
-      await streamToFile(b.url, archive, { onBytes: received => onProgress?.(received, b.bytes) });
-      const hash = createHash("sha256");
-      for await (const chunk of createReadStream(archive)) hash.update(chunk);
-      if ((await fs.stat(archive)).size !== b.bytes || hash.digest("hex") !== b.sha256)
-        throw new Error("说话人模型校验失败，请重新下载");
-      const unpacked = path.join(staging, "unpacked");
-      await fs.mkdir(unpacked);
-      // Windows 10 起系统自带 bsdtar，可直接解 tar.gz
-      const tar = windows
-        ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
-        : "/usr/bin/tar";
-      await execute(tar, ["-xzf", archive, "-C", unpacked], { windowsHide: true });
-      await modelStorage.installRuntime(runtimeId(b), unpacked);
-    } finally {
-      await fs.remove(staging);
-    }
-  })().finally(() => {
-    installing = null;
+    const active = installing.get(target);
+    if (active) return active;
+    const task = installBundle(b, target, onProgress).finally(() => {
+      installing.delete(target);
+    });
+    installing.set(target, task);
+    return task;
   });
-  return installing;
+}
+
+async function installBundle(
+  b: Bundle,
+  target: string,
+  onProgress?: (received: number, total: number) => void
+) {
+  await fs.ensureDir(path.dirname(target));
+  const staging = await fs.mkdtemp(target + "-");
+  try {
+    const archive = path.join(staging, "runtime.tar.gz");
+    await streamToFile(b.url, archive, { onBytes: received => onProgress?.(received, b.bytes) });
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(archive)) hash.update(chunk);
+    if ((await fs.stat(archive)).size !== b.bytes || hash.digest("hex") !== b.sha256)
+      throw new Error("说话人模型校验失败，请重新下载");
+    const unpacked = path.join(staging, "unpacked");
+    await fs.mkdir(unpacked);
+    // Windows 10 起系统自带 bsdtar，可直接解 tar.gz
+    const tar = windows
+      ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+      : "/usr/bin/tar";
+    await execute(tar, ["-xzf", archive, "-C", unpacked], { windowsHide: true });
+    await modelStorage.installRuntime(runtimeId(b), unpacked);
+  } finally {
+    await fs.remove(staging);
+  }
 }
 
 export async function removeDiarization() {
@@ -107,13 +118,22 @@ export function parseTurns(output: string): SpeakerTurn[] {
 }
 
 /** 对一个音频文件做说话人分离；numSpeakers 不传时按阈值自动判断人数 */
-export async function diarize(
+export function diarize(
   audioPath: string,
   options: { numSpeakers?: number; signal?: AbortSignal } = {}
+): Promise<SpeakerTurn[]> {
+  return modelStorage.use("transcription", () => diarizeAtDirectory(audioPath, options));
+}
+
+async function diarizeAtDirectory(
+  audioPath: string,
+  options: { numSpeakers?: number; signal?: AbortSignal }
 ): Promise<SpeakerTurn[]> {
   const b = bundle();
   if (!b) throw new Error("当前系统不支持说话人区分");
   const id = runtimeId(b);
+  const executable = modelStorage.runtimeFile(id, EXECUTABLE);
+  const runtime = path.dirname(path.dirname(executable));
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tau-diarize-"));
   try {
     const wav = path.join(dir, "input.wav");
@@ -125,8 +145,8 @@ export async function diarize(
     );
     const threads = Math.max(1, Math.min(4, os.cpus().length - 1));
     const args = [
-      `--segmentation.pyannote-model=${modelStorage.runtimeFile(id, "models/segmentation.int8.onnx")}`,
-      `--embedding.model=${modelStorage.runtimeFile(id, "models/embedding.onnx")}`,
+      `--segmentation.pyannote-model=${path.join(runtime, "models/segmentation.int8.onnx")}`,
+      `--embedding.model=${path.join(runtime, "models/embedding.onnx")}`,
       `--segmentation.num-threads=${threads}`,
       `--embedding.num-threads=${threads}`,
       options.numSpeakers && options.numSpeakers > 0
@@ -135,7 +155,7 @@ export async function diarize(
       wav,
     ];
     const output = await new Promise<string>((resolve, reject) => {
-      const child = spawn(modelStorage.runtimeFile(id, EXECUTABLE), args, {
+      const child = spawn(executable, args, {
         windowsHide: true,
         signal: options.signal,
       });

@@ -18,5 +18,9 @@ export function runtimeExecutable(id: string): string | undefined {
   if (whisper) return whisper.executable;
   if (/^qwen-(?:cpu|gpu)-[a-f\d]{64}$/.test(id)) return "audiocpp_cli.exe";
   if (/^qwen-mlx-[a-f\d]{64}$/.test(id)) return "python/bin/python3.12";
+  if (/^speaker-diarization-[a-f\d]{64}$/.test(id))
+    return (
+      "bin/sherpa-onnx-offline-speaker-diarization" + (process.platform === "win32" ? ".exe" : "")
+    );
   return undefined;
 }

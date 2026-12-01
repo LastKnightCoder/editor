@@ -244,7 +244,7 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
   {
     name: "speaker-diarization",
     layer: InitLayer.BACKGROUND,
-    dependencies: ["logger"],
+    dependencies: ["logger", "database"],
     init: async () => speakerDiarizationModule.init(),
   },
   {
