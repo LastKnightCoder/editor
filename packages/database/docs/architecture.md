@@ -24,25 +24,34 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 - `ColumnDef`：id/title/type/config/width/hidden/isPrimary/validation；`config` 由插件自定义。
 - `RowData`：`{ id, [columnId]: CellValue }`；CellValue 形态由插件决定（date 为 `{start,end}`，select 为 optionId，multi-select 为 `Array<{id,name,color}>` 等）。
 - `TableViewConfig`（@tau/shared）：columnOrder/columnWidths/rowOrder/groupBy/sorts/filters（FilterGroup 条件树）/footer（表尾汇总：单列聚合或以各列汇总为叶子的组合表达式）+ galleryConfig（封面类型/图片列）、calendarConfig（日期列）、kanbanConfig（分组列/列顺序）。
-- Props 要点：`data/columns/views/activeViewId/viewConfig` 必填；`extensions` 声明式扩展集合（必须引用稳定，变更即报错）；`config` 控制增删行列开关；`onDataChange`（仅用户操作触发）/`onViewConfigChange`；视图 CRUD 回调（onCreateView 等）；行回调（onRowDetailOpen/onRowAdd/onRowDelete/onRowCleanup/onDetachedRowPatch）；`theme/readonly/bare/className`。
-- `DatabaseRef`：`deleteRow/addRow/updateRow/getRows`、`dispatch(command, source?)`（外部变更入口：`rows.apply` 差量 / `rows.receive` 确认快照 / `column.configure` / `column.resize` / `view.receive` / `view.remove` / `views.reorder`）、`setQuery(query)`（会话查询，不写入视图配置）。
+- Props 要点：`data/columns/views/activeViewId/viewConfig` 必填；`extensions` 声明式扩展集合（必须引用稳定，变更即报错）；`relations` 关联宿主（见「关联与引用」）；`config` 控制增删行列开关；`onDataChange`（仅用户操作触发）/`onViewConfigChange`；视图 CRUD 回调（onCreateView 等）；行回调（onRowDetailOpen/onRowAdd/onRowDelete/onRowCleanup/onDetachedRowPatch）；`theme/readonly/bare/className`。
+- `DatabaseRef`：`deleteRow/addRow/updateRow/getRows/getColumns`、`openRowDetail(rowId)`（按当前视图的详情形态打开某行）、`dispatch(command, source?)`（外部变更入口：`rows.apply` 差量 / `rows.receive` 确认快照 / `dataset.receive` / `related.receive` 关联快照 / `column.configure` / `column.resize` / `view.receive` / `view.remove` / `views.reorder`）、`setQuery(query)`（会话查询，不写入视图配置）。
 
 ## 状态管理与数据流
 
 - 初始化 `createDatabaseStore`：合并列宽（viewConfig.columnWidths ‖ col.width ‖ 200）、行/列顺序回落初始数据序、filters 深拷贝。
 - 用户编辑：store 写入前 `commitHistory`（最多 50 条，redo 栈遇新操作截断）；Database.tsx 订阅 store 按 `lastChange`（source 为 "user"）触发 onDataChange/onViewConfigChange。
 - 外部更新：必须经 `ref.dispatch(command, "external")`——改 props 不会覆盖本地编辑；桌面适配在 tableId 数据变化时以 `rows.receive` 接回确认快照（保留其他本地草稿）。
-- 查询投影：store 的 `commit` 只在数据/视图/查询变化时经 `core/projection.ts` 的 `projectDatabase` 重算一次，管线为：公式派生 → filters → search → sorts → rowOrder 合并 → groupBy；四种视图、键盘导航与拖拽共用投影结果。
+- 查询投影：store 的 `commit` 只在数据/视图/查询变化时经 `core/projection.ts` 的 `projectDatabase` 重算一次，管线为：关联标题与引用派生 → 公式派生 → filters → search → sorts → rowOrder 合并 → groupBy；四种视图、键盘导航与拖拽共用投影结果。
 - 行/列生命周期：删列是纯数据操作（正文引用由主进程按差集维护并延迟回收，无插件清理钩子）；删行经宿主 `onRowCleanup`（删除前行快照）；新增正文一律 `createPendingContent`（ref 0 + 待回收登记），保存进表时由主进程差集 retain。
 
 ## 插件体系（CellPlugin）
 
-- `CellPlugin`：type/name/Icon/Renderer（必需）/Editor（可选，editable）/beforeSave/afterLoad（格式归一化）/getGroupKey/sort/filters（可按列给出）/search/valueType/toScalar/formatScalar（参与汇总与公式的值口径，未声明 valueType 只能计数）/capabilities（date/singleOption/boolean/images 字段能力声明）。
+- `CellPlugin`：type/name/Icon/Renderer（必需）/Editor（可选，editable）/DetailRenderer（可选，行详情里替代单元格渲染与编辑）/beforeSave/afterLoad（格式归一化）/getGroupKey/sort/filters（可按列给出）/search/valueType/toScalar/formatScalar（参与汇总与公式的值口径，未声明 valueType 只能计数）/capabilities（date/singleOption/boolean/images 字段能力声明）。
 - 注册：`PluginManager.registerPlugin` 遇重复 type 报错，显式替换用 replacePlugin；内置插件与扩展贡献（fieldTypes/fieldOverrides）在装配扩展时统一注册。字段插件无 onMount/onUnmount，实例级启停由扩展 activate() 承担。
 - 能力查询：视图与面板只经 `hasCapability(type, capability)` 判定（日历日期列、看板分组列、封面图片列），不按列类型名特判；搜索未实现时回落字符串包含。
-- 内置列类型：text / number / date（单/区间，兼容旧数据）/ select（看板依赖其 getGroupKey）/ multi-select / checkbox / link / star / progress / formula（表达式存 config，值只在投影派生 `{value, error?}`，可筛选/排序/搜索/分组）。
+- 内置列类型：text / number / date（单/区间，兼容旧数据）/ select（看板依赖其 getGroupKey）/ multi-select / checkbox / link / star / progress / formula（表达式存 config，值只在投影派生 `{value, error?}`，可筛选/排序/搜索/分组）/ relation / lookup（见「关联与引用」）。
 - 图片、附件与富文本字段不在包内：由桌面扩展 tau.desktop 经 fieldTypes/fieldOverrides 贡献，缺失插件的字段不可编辑并保留原值。
 - 主列保留字段类型与原始值，表格沿用字段 Renderer 并附加详情入口。画廊、日历和详情标题经 `PluginManager.getCellText` 读取字段 model 的 `toText`，未提供 model 时转为字符串；展示不改写行值或视图配置。
+
+## 关联与引用
+
+- relation 列的值是目标表行 id 数组，config 为 `RelationColumnConfig`（targetTableId、limit、双向时的 reverseColumnId；新建双向列时带 reverseTitle，由宿主写路径建好反向列后换成 reverseColumnId）。lookup 列 config 为 `LookupColumnConfig`（relationColumnId、targetColumnId、op：show 或 9 个汇总算子），值不落库。
+- 包内不读取其他表：宿主经 `relations`（`DatabaseRelationHost`）提供 `related` 快照（selfId、目标表的列与行、已确认删除的目标）以及 listTargets / openRow / openTable / createRow / patchRow。`related` 变化经 `related.receive` 进入 store 并重新投影，不进撤销与保存。
+- `core/relations.ts` 的 `deriveRelatedRows` 在公式之前派生：关联列的目标行标题写在派生行的隐藏键上（只供搜索、筛选、排序、分组），lookup 列写成 `{ values, value, error? }`。目标表的公式列先派生再被引用；自关联读实例内的最新行；lookup 不能引用另一个 lookup。派生结果按列定义、关联快照（自关联时加全部行）缓存。
+- 列失效（目标表已删除、关联列或目标字段不存在）由 `relationColumnIssue` 判定：表头换成警示样式，关联的数据库已删除时视图上方给出说明与删除此列。
+- 没有宿主的实例不提供关联与引用类型；引用要先有关联列。行详情里关联字段显示为关联行列表，点击后在同一个详情里叠开目标行的字段（经宿主 patchRow 写回），可逐层返回或在原表中打开。
+- 双向同步、反向列维护与删行清理属于宿主写路径，桌面实现见 `apps/desktop/src-electron/main/modules/tables/data-table-relations.ts`。
 
 ## 视图系统
 
@@ -89,7 +98,7 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 ## 关键调用链
 
 - 入口事件流：Database.tsx → 视图组件回调 → store commit → lastChange → onDataChange/onViewConfigChange。
-- 投影管线：projectDatabase（公式 → filters → search → sorts → rowOrder → groupBy）→ 各视图按 projection.rowIds/groups 渲染。
+- 投影管线：projectDatabase（关联与引用 → 公式 → filters → search → sorts → rowOrder → groupBy）→ 各视图按 projection.rowIds/groups 渲染。
 - 视图创建：ViewTabs → handleCreateView（registry createConfig 追加专属配置）→ onCreateView → view.receive → set*Config。
 - 行详情：RowDetailModal → 属性实时写回（卸载后经 DatabaseWriteContext 的 commitRowPatch）→ 正文插槽 flush() → 宿主 createPendingContent + onRowChange 回写 detailContentId。
 - 列宽：useColumnResize → store.resizeColumn → columnWidths + viewConfig。

@@ -25,7 +25,7 @@ import Database, { type DatabaseRef } from "@tau/database";
 
 ## 字段 model 子入口（`@tau/database/model`）
 
-字段的纯数据部分与 React 组件分文件（D-137）：`defineFieldModel` 声明 `DatabaseFieldModel`（`toText` 值转纯文本、可选 `contentRefs` 正文引用、`resources` 文件资源声明、`valueType` / `toScalar`），内置十个字段经 `builtInFieldModels` 提供；根入口的 CellPlugin 从同一份 model 组装纯成员，行为不变。主进程与 MCP 等非 UI 消费方只依赖该子入口。子入口的运行时依赖闭包不可达 React / DOM 与 UI、状态库（type-only 导入不计入），由 `scripts/check-database-boundaries.mjs` 守护；新增成员时保持 model 文件零 `.tsx`、零 UI 导入。
+字段的纯数据部分与 React 组件分文件（D-137）：`defineFieldModel` 声明 `DatabaseFieldModel`（`toText` 值转纯文本、可选 `contentRefs` 正文引用、`resources` 文件资源声明、`valueType` / `toScalar`），内置字段经 `builtInFieldModels` 提供（relation 的 toText 输出行 id，需要标题的消费方先按目标表换成标题）；根入口的 CellPlugin 从同一份 model 组装纯成员，行为不变。主进程与 MCP 等非 UI 消费方只依赖该子入口。子入口的运行时依赖闭包不可达 React / DOM 与 UI、状态库（type-only 导入不计入），由 `scripts/check-database-boundaries.mjs` 守护；新增成员时保持 model 文件零 `.tsx`、零 UI 导入。
 
 字段还可声明 `ConfigPanel`（列配置编辑面板，受控组件，ColumnEditModal 在类型区下方渲染；未声明的字段保存时不改动 config）与可选 `validateConfig` 保存前最终校验；面板需要更宽弹窗时在组件上挂 `dialogWidth` 静态属性（如公式构造器 880）。
 
@@ -136,6 +136,25 @@ const timelineViewDefinition: DatabaseViewDefinition<TimelineOptions> = {
 字段插件可选声明 `valueType`（number / text / boolean / date，可按列给出）、`toScalar`（存储值 → 参与运算的标量，空为 null）与 `formatScalar`（数值汇总的展示文本），以参与表尾汇总与公式。未声明 `valueType` 的字段只能计数。汇总与公式引擎在 `core/formula`，只经这三个成员读取字段，不认识具体插件。`filters` 也可按列给出，读取统一经 `PluginManager.getFilterDefinitions(column)`。
 
 内置 `formula` 字段：表达式存 `config`（`FormulaColumnConfig`），值只在投影中派生（`{ value, error? }`），不写入行数据；可筛选、排序、搜索、分组。表尾除单列汇总外支持以各列汇总为叶子的组合表达式（`FooterSpec` 的 `expr` 形态）。
+
+内置 `relation` 与 `lookup` 字段需要宿主经 `relations`（`DatabaseRelationHost`）提供目标表快照和跨表动作；没有宿主的实例不提供这两种类型。宿主负责写路径上的双向同步与删行清理，包内只派生与展示：
+
+```tsx
+const relations: DatabaseRelationHost = {
+  related: {
+    selfId: 12,
+    tables: new Map([[7, { id: 7, title: "作者", columns, rows }]]),
+    missing: new Set(),
+  },
+  listTargets: async () => [{ id: 7, title: "作者", rowCount: 6 }],
+  openRow: (targetId, rowId) => openDatabase(targetId, rowId),
+  createRow: async (targetId, title) => insertRow(targetId, title), // 返回新行 id
+  patchRow: async (targetId, rowId, patch, expected) => patchRow(targetId, rowId, patch, expected),
+};
+<Database relations={relations} {...props} />;
+```
+
+`related` 引用变化即重新投影；其余成员缺省时对应入口不出现。
 
 `slots` 按实例提供以下能力：
 
