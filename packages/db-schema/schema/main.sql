@@ -232,6 +232,26 @@ CREATE TABLE IF NOT EXISTS video_notes (
         description TEXT DEFAULT '',
         transcript TEXT DEFAULT ''
       , transcript_segments TEXT DEFAULT '', transcript_word_segments TEXT DEFAULT '', summary TEXT DEFAULT '', highlights TEXT DEFAULT '[]', insights TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS audio_note_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        create_time INTEGER NOT NULL,
+        update_time INTEGER NOT NULL,
+        source_id INTEGER NOT NULL,
+        content_id INTEGER NOT NULL,
+        title TEXT NOT NULL DEFAULT ''
+      );
+CREATE TABLE IF NOT EXISTS audio_note_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        create_time INTEGER NOT NULL,
+        update_time INTEGER NOT NULL,
+        meta_info TEXT NOT NULL,
+        duration_ms INTEGER,
+        transcript TEXT DEFAULT '',
+        transcript_segments TEXT DEFAULT '',
+        transcript_word_segments TEXT DEFAULT '',
+        speakers TEXT DEFAULT '',
+        insights TEXT DEFAULT ''
+      );
 
 CREATE TABLE IF NOT EXISTS content_contract_definitions (
   hash TEXT PRIMARY KEY NOT NULL,
@@ -1833,6 +1853,7 @@ CREATE INDEX IF NOT EXISTS idx_diary_entries_create_time ON diary_entries(create
 CREATE INDEX IF NOT EXISTS idx_diary_segments_diary_id ON diary_segments(diary_id);
 CREATE INDEX IF NOT EXISTS idx_diary_segments_create_time ON diary_segments(create_time);
 CREATE INDEX IF NOT EXISTS idx_video_note_item_video ON video_note_item(video_note_id);
+CREATE INDEX IF NOT EXISTS idx_audio_note_entries_source ON audio_note_entries(source_id);
 CREATE INDEX IF NOT EXISTS idx_chat_group_parent_id ON chat_group(parent_id);
 CREATE INDEX IF NOT EXISTS idx_chat_group_order_index ON chat_group(order_index);
 CREATE INDEX IF NOT EXISTS idx_chat_session_scope ON chat_session(scope, domain_ref);
@@ -2000,6 +2021,12 @@ AFTER DELETE ON video_notes
 BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'video-note' AND local_id = OLD.id AND retired_at IS NULL;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_entity_identity_audio_note_sources_delete
+AFTER DELETE ON audio_note_sources
+BEGIN
+  UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
+  WHERE entity_kind = 'audio-note' AND local_id = OLD.id AND retired_at IS NULL;
 END;
 
 -- 旧端可读旧日期与分钟；只改墙钟字段而留下旧 UTC 时刻会产生矛盾。

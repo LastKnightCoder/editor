@@ -12,6 +12,7 @@ const ITEM_TYPE_MESSAGES: Record<EProjectItemType, ExportMessageKey> = {
   [EProjectItemType.Document]: "item.document",
   [EProjectItemType.Whiteboard]: "item.whiteboard",
   [EProjectItemType.VideoNote]: "item.video",
+  [EProjectItemType.AudioNote]: "item.audio",
   [EProjectItemType.WebView]: "item.webview",
   [EProjectItemType.TableView]: "item.table",
   [EProjectItemType.Pdf]: "item.pdf",

@@ -159,6 +159,11 @@ export class ContentRetention {
           .prepare("SELECT content_id FROM video_note_item WHERE video_note_id=?")
           .all(id) as { content_id: number }[])
           add("content", row.content_id);
+      } else if (kind === "audio-note") {
+        for (const row of db
+          .prepare("SELECT content_id FROM audio_note_entries WHERE source_id=?")
+          .all(id) as { content_id: number }[])
+          add("content", row.content_id);
       } else if (kind === "whiteboard") {
         const row = db
           .prepare("SELECT white_board_content_ids FROM white_boards WHERE id=?")

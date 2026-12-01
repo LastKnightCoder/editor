@@ -285,7 +285,7 @@ export function prepareCanonicalContentTitle(
 }
 
 export function findContentTitle(db: Database.Database, contentId: number) {
-  for (const table of ["articles", "project_item", "video_note_item"]) {
+  for (const table of ["articles", "project_item", "video_note_item", "audio_note_entries"]) {
     const row = db
       .prepare(`SELECT title FROM ${table} WHERE content_id=? ORDER BY id LIMIT 1`)
       .get(contentId) as { title: string } | undefined;
@@ -301,6 +301,7 @@ export function projectContentTitle(db: Database.Database, contentId: number, ti
       ["articles", "article", "articleId"],
       ["project_item", "project-item", "projectItemId"],
       ["video_note_item", "video-note-item", "videoNoteItemId"],
+      ["audio_note_entries", "audio-note-item", "audioNoteItemId"],
     ]) {
       const rows = db
         .prepare(`SELECT id FROM ${table} WHERE content_id=? AND title<>?`)

@@ -53,6 +53,12 @@ BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'video-note' AND local_id = OLD.id AND retired_at IS NULL;
 END;
+CREATE TRIGGER IF NOT EXISTS trg_entity_identity_audio_note_sources_delete
+AFTER DELETE ON audio_note_sources
+BEGIN
+  UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
+  WHERE entity_kind = 'audio-note' AND local_id = OLD.id AND retired_at IS NULL;
+END;
 
 -- 旧端可读旧日期与分钟；只改墙钟字段而留下旧 UTC 时刻会产生矛盾。
 CREATE TRIGGER IF NOT EXISTS calendar_time_legacy_edit BEFORE UPDATE ON calendar_event

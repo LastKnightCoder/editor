@@ -740,6 +740,32 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `highlights`               | `TEXT DEFAULT '[]'`   |
 | `insights`                 | `TEXT DEFAULT ''`     |
 
+### `audio_note_entries`
+
+| 字段          | SQLite 定义                |
+| ------------- | -------------------------- |
+| `id`          | `INTEGER PRIMARY KEY`      |
+| `create_time` | `INTEGER NOT NULL`         |
+| `update_time` | `INTEGER NOT NULL`         |
+| `source_id`   | `INTEGER NOT NULL`         |
+| `content_id`  | `INTEGER NOT NULL`         |
+| `title`       | `TEXT NOT NULL DEFAULT ''` |
+
+### `audio_note_sources`
+
+| 字段                       | SQLite 定义           |
+| -------------------------- | --------------------- |
+| `id`                       | `INTEGER PRIMARY KEY` |
+| `create_time`              | `INTEGER NOT NULL`    |
+| `update_time`              | `INTEGER NOT NULL`    |
+| `meta_info`                | `TEXT NOT NULL`       |
+| `duration_ms`              | `INTEGER`             |
+| `transcript`               | `TEXT DEFAULT ''`     |
+| `transcript_segments`      | `TEXT DEFAULT ''`     |
+| `transcript_word_segments` | `TEXT DEFAULT ''`     |
+| `speakers`                 | `TEXT DEFAULT ''`     |
+| `insights`                 | `TEXT DEFAULT ''`     |
+
 ### `chat_group`
 
 | 字段          | SQLite 定义           |

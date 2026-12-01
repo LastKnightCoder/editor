@@ -95,10 +95,18 @@ flowchart LR
 
 ### 数据
 
-新增两张表（只新增表，按手册可不提主库版本；以手册检查结果为准）：
+新增两张表（只新增表，主库版本不变）：
 
 ```sql
-CREATE TABLE IF NOT EXISTS audio_notes (
+CREATE TABLE IF NOT EXISTS audio_note_entries (   -- 每篇笔记一行
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  create_time INTEGER NOT NULL,
+  update_time INTEGER NOT NULL,
+  source_id INTEGER NOT NULL,                     -- audio_note_sources.id
+  content_id INTEGER NOT NULL,
+  title TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS audio_note_sources (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   create_time INTEGER NOT NULL,
   update_time INTEGER NOT NULL,
@@ -110,16 +118,10 @@ CREATE TABLE IF NOT EXISTS audio_notes (
   speakers TEXT DEFAULT '',               -- {"S1":"周老师"}，只存改过的名字
   insights TEXT DEFAULT ''                -- 同视频笔记：{version, transcriptHash, chapters}
 );
-CREATE TABLE IF NOT EXISTS audio_note_item (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  create_time INTEGER NOT NULL,
-  update_time INTEGER NOT NULL,
-  audio_note_id INTEGER NOT NULL,
-  content_id INTEGER NOT NULL,
-  title TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS idx_audio_note_item_audio ON audio_note_item(audio_note_id);
+CREATE INDEX IF NOT EXISTS idx_audio_note_entries_source ON audio_note_entries(source_id);
 ```
+
+表名不用 `audio_notes` / `audio_note_item`：这两个名字属于 2026-09 退役的旧音频笔记，登记在 `packages/db-schema/src/legacy-tables.json` 防复活；旧库里可能还留着旧结构的同名表，`CREATE TABLE IF NOT EXISTS` 会跳过建表、留下不兼容的列。实体 kind 与项目条目类型仍叫 `audio-note`，`row-id-high-water.sql` 把旧操作日志与身份里的 `audio-note` 编号计入新表序列，新编号不会与旧记录重合。
 
 视频表里的 `description`、`summary`、`highlights` 不带过来（音频笔记没有对应界面）。
 
@@ -131,7 +133,7 @@ type AudioMetaInfo =
   | OnlineAudioMetaInfo; // { type: 插件 ID, title, cover, ...ref }
 ```
 
-- 实体 kind `audio-note`：`content-identities.ts` 登记、`content-identity.ts` 映射到表、删除退役触发器、`row-id-high-water.sql` 登记。
+- 实体 kind `audio-note`：`content-identities.ts` 登记、`content-identity.ts` 映射到 `audio_note_sources`、删除退役触发器、`row-id-high-water.sql` 登记。
 - 项目条目类型 `EProjectItemType.AudioNote = "audio-note"`，`ref_id` 指向 `audio_notes.id`。
 - 录音文件写进资料库资源目录。删除条目不直接删文件：资源盘点会扫描所有表里的字符串引用，`meta_info` 里的录音路径随条目删除自然失去引用，由现有的未引用资源清理处理，与视频相同。插件音频缓存不在资料库资源目录，需在 `resource-inventory` 里照 `references.onlineVideo` 加一条在线音频登记。
 - 同一提交更新 `check-schema-parity.mjs` 常量与 `packages/ai/src/skills/internal/database-schema.md`。
@@ -360,7 +362,8 @@ stateDiagram-v2
 每批可独立提交与验收，前一批不依赖后一批。
 
 - [x] **1 共用部件抽取**：`components/MediaNote/` 下的 `TranscriptColumn`、`MediaNotesStage`、`noteMarkers` 与通用词典；视频笔记的 `MaterialColumn` / `NotesStage` 改为薄包装（播放器、笔记条目、时间戳与截帧工具），行为不变。对话面板与转录 hook 留到第 3 批随音频接入时再抽。
-- [ ] **2 数据与条目**：两张表、实体 kind、IPC、项目条目类型与入口（本地 / 远程）、`AudioNoteView`、`WaveformStrip` 与主进程峰值、多篇笔记、时间戳 / 书签 / 摘当前句、刻度、删除级联、外围接入点（主进程与渲染两组）。
+- [x] **2a 数据与主进程**：两张表、实体 kind、主进程表与 IPC、渲染端命令、项目条目类型 `AudioNote`、删除项目条目级联、正文保留闭包与标题同步、写入事件、导出树类型名。
+- [ ] **2b 条目与页面**：入口（本地 / 远程）、`AudioNoteView`、`WaveformStrip` 与主进程峰值、多篇笔记、时间戳 / 书签 / 摘当前句、刻度、其余渲染端接入点（图标、更多菜单、路由、上下文标签）。
 - [ ] **3 转录、章节与对话**：抽出 `MediaNoteChatPanel` 与 `useMediaNoteTranscription`；本地转录、AI 断句、导入字幕、章节、对话 scope 与两个工具、检索索引。
 - [ ] **4 在线来源**：`online-audio-cache`、插件来源入口、来源状态与恢复、缓存设置项。
 - [ ] **5 录音**：录音会话、分片写盘、封装、恢复、权限与设备、标题栏指示、结束后自动转录。

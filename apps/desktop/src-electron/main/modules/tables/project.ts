@@ -37,6 +37,7 @@ import {
 import CardTable from "./card";
 import ArticleTable from "./article";
 import VideoNoteTable from "./video-note";
+import AudioNoteTable from "./audio-note";
 import WhiteboardContentTable from "./white-board-content";
 import {
   collectProjectItemSubtreeIds,
@@ -489,6 +490,9 @@ export default class ProjectTable {
   private static cleanupDeletedItem(db: Database.Database, item: ProjectItem): void {
     if (item.projectItemType === EProjectItemType.VideoNote) {
       VideoNoteTable.deleteVideoNote(db, item.refId);
+    }
+    if (item.projectItemType === EProjectItemType.AudioNote) {
+      AudioNoteTable.remove(db, item.refId);
     }
     if (item.projectItemType === EProjectItemType.Whiteboard && item.whiteboardContentId) {
       WhiteboardContentTable.deleteWhiteboard(db, item.whiteboardContentId);

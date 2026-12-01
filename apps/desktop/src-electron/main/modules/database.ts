@@ -37,6 +37,8 @@ import FtsTable from "./tables/fts";
 import VideoNoteTable from "./tables/video-note";
 import VideoSourceTable from "./tables/video-source";
 import VideoNoteItemTable from "./tables/video-note-item";
+import AudioNoteTable from "./tables/audio-note";
+import AudioNoteItemTable from "./tables/audio-note-item";
 import ContentTable, { CONTENT_RELEASE_GRACE_MS } from "./tables/content";
 import ContentLinkTable from "./tables/content-link";
 import ComposeBoardTable from "./tables/compose-board";
@@ -376,6 +378,8 @@ class DatabaseModule implements Module {
       VideoNoteItemTable,
       VideoNoteTable,
       VideoSourceTable,
+      AudioNoteItemTable,
+      AudioNoteTable,
       ContentLinkTable,
       ComposeBoardTable,
       EntitySearchTable,

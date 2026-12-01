@@ -22,6 +22,7 @@ export * from "./fts";
 export * from "./video-notes";
 export * from "./video-note-item";
 export * from "./video-note-index";
+export * from "./audio-notes";
 export * from "./entity";
 export * from "./content";
 export * from "./resource-sync";
