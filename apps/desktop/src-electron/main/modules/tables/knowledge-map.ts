@@ -1,8 +1,9 @@
 /**
  * 知识地图表：读取计算输入、读写离线结果。
  *
- * 节点是「我的思考」中成形的观点：卡片、未删文章、项目里非引用型且有正文的文档（07 §2.1）。
- * 共用一份正文的身份只出一个节点（卡片 > 文章 > 项目文档）。节点以 "kind:id" 为键。
+ * 节点是「我的思考」中成形的观点：卡片、未删文章、有正文的项目文档。
+ * 共用一份正文的身份只出一个代表节点（卡片 > 文章 > 项目文档），同时合并其项目归属与项目树结构边。
+ * 节点以 "kind:id" 为键。
  *
  * 计算本身（向量近邻 + 主题划分 + 布局）不在这里做——见 knowledge-map-builder，它在 worker 线程里跑，
  * 本表只负责 IO。读输入必须在主线程：better-sqlite3 连接不能跨线程共享。
@@ -50,7 +51,8 @@ export interface MapEntity {
   createdAt: number;
   /** 文章、项目文档的标题；卡片没有标题列，展示时取 AI 标题或正文首行 */
   title: string;
-  projectId: number | null;
+  /** 所属的全部项目 id（去重保序，含共用同一正文的项目文档） */
+  projectIds: number[];
 }
 
 const parseJson = <T>(raw: unknown, fallback: T, field: string): T => {
@@ -61,6 +63,15 @@ const parseJson = <T>(raw: unknown, fallback: T, field: string): T => {
     reportStoredJsonFailure(field, error);
     return fallback;
   }
+};
+
+const parsePositiveIds = (raw: unknown, field: string): number[] => {
+  const ids: number[] = [];
+  for (const value of parseJson<unknown[]>(raw, [], field)) {
+    const id = Number(value);
+    if (Number.isSafeInteger(id) && id > 0 && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
 };
 
 const stringTags = (raw: unknown) =>
@@ -133,8 +144,7 @@ export default class KnowledgeMapTable {
          SELECT 'project-item', p.id, p.content_id, p.tags, MAX(p.update_time, COALESCE(ct.update_time, 0)),
                 p.create_time, p.title, p.projects
          FROM project_item p JOIN content_snapshots ct ON ct.id = p.content_id
-         WHERE p.project_item_type = 'document' AND ct.count > 0
-           AND (p.ref_type IS NULL OR p.ref_type NOT IN ('card', 'article', 'content'))`
+         WHERE p.project_item_type = 'document' AND ct.count > 0`
       )
       .all() as Array<{
       kind: EntityRefKind;
@@ -147,19 +157,30 @@ export default class KnowledgeMapTable {
       projects: string | null;
     }>;
     rows.sort((a, b) => ENTITY_REF_PRIORITY[a.kind] - ENTITY_REF_PRIORITY[b.kind] || a.id - b.id);
-    const byContent = new Set<number>();
+    const byContent = new Map<number, MapEntity>();
     const entities: MapEntity[] = [];
     for (const row of rows) {
+      const projectIds = parsePositiveIds(row.projects, "knowledge-map.projects");
       if (row.contentId) {
-        if (byContent.has(row.contentId)) continue;
-        byContent.add(row.contentId);
+        const existing = byContent.get(row.contentId);
+        if (existing) {
+          for (const projectId of projectIds) {
+            if (!existing.projectIds.includes(projectId)) existing.projectIds.push(projectId);
+          }
+          if (row.updateTime > existing.updateTime) existing.updateTime = row.updateTime;
+          if (existing.tags.length === 0 && row.kind === "project-item") {
+            const path = paths.get(row.id);
+            if (path) existing.tags = [path];
+          }
+          continue;
+        }
       }
       let tags = stringTags(row.tags);
       if (tags.length === 0 && row.kind === "project-item") {
         const path = paths.get(row.id);
         if (path) tags = [path];
       }
-      entities.push({
+      const entity: MapEntity = {
         key: `${row.kind}:${row.id}`,
         kind: row.kind,
         id: row.id,
@@ -168,9 +189,10 @@ export default class KnowledgeMapTable {
         updateTime: row.updateTime,
         createdAt: row.createdAt,
         title: row.title ?? "",
-        projectId:
-          Number(parseJson<unknown[]>(row.projects, [], "knowledge-map.projects")[0]) || null,
-      });
+        projectIds,
+      };
+      if (row.contentId) byContent.set(row.contentId, entity);
+      entities.push(entity);
     }
     return entities.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   }
@@ -193,30 +215,38 @@ export default class KnowledgeMapTable {
       links[to].add(from);
     }
     // 项目文档树：子文档连到最近的、在地图上的祖先（中间隔着空文档时跨过去）。
-    // 这是用户亲手搭的结构，比语义近邻更可靠地说明「它们属于同一处」
-    const parentOf = new Map(
-      (
-        mainDb.prepare("SELECT id, parents FROM project_item").all() as Array<{
-          id: number;
-          parents: string | null;
-        }>
-      ).map(row => [
-        row.id,
-        Number(parseJson<unknown[]>(row.parents, [], "knowledge-map.parents")[0]) || 0,
-      ])
-    );
-    for (const [from, entity] of entities.entries()) {
-      if (entity.kind !== "project-item") continue;
-      const seen = new Set([entity.id]);
-      let ancestor = parentOf.get(entity.id) ?? 0;
-      while (ancestor && !seen.has(ancestor)) {
-        const to = indexOfKey.get(`project-item:${ancestor}`);
-        if (to !== undefined) {
-          links[from].add(to);
-          break;
-        }
+    // 同时经 contentId 映射到被卡片/文章代表的共用正文节点，保留项目树结构关系。
+    const projectItems = mainDb
+      .prepare("SELECT id, content_id AS contentId, parents FROM project_item")
+      .all() as Array<{
+      id: number;
+      contentId: number | null;
+      parents: string | null;
+    }>;
+    const parentsOf = new Map<number, number[]>();
+    const entityIndexOfProjectItem = new Map<number, number>();
+    for (const row of projectItems) {
+      parentsOf.set(row.id, parsePositiveIds(row.parents, "knowledge-map.parents"));
+      const entityIndex =
+        indexOfKey.get(`project-item:${row.id}`) ??
+        (row.contentId ? indexOfContent.get(row.contentId) : undefined);
+      if (entityIndex !== undefined) entityIndexOfProjectItem.set(row.id, entityIndex);
+    }
+    for (const [itemId, from] of entityIndexOfProjectItem) {
+      const seen = new Set([itemId]);
+      const queue = [...(parentsOf.get(itemId) ?? [])];
+      while (queue.length > 0) {
+        const ancestor = queue.shift();
+        if (ancestor === undefined || seen.has(ancestor)) continue;
         seen.add(ancestor);
-        ancestor = parentOf.get(ancestor) ?? 0;
+        const to = entityIndexOfProjectItem.get(ancestor);
+        if (to !== undefined) {
+          if (to !== from) links[from].add(to);
+          continue;
+        }
+        for (const parent of parentsOf.get(ancestor) ?? []) {
+          if (!seen.has(parent)) queue.push(parent);
+        }
       }
     }
     // 正文里的内联引用（迭代 1 的引用索引，覆盖全部类型）
@@ -305,8 +335,10 @@ export default class KnowledgeMapTable {
       createdAt: entity.createdAt,
       tags: entity.tags,
       links: [...links[index]].map(target => entities[target].key),
-      projectId: entity.projectId,
-      projectTitle: entity.projectId ? (projectTitles.get(entity.projectId) ?? null) : null,
+      projects: entity.projectIds.flatMap(id => {
+        const title = projectTitles.get(id);
+        return title !== undefined ? [{ id, title }] : [];
+      }),
     }));
   }
 

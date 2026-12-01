@@ -196,7 +196,13 @@ export async function reviewProject(
   const row = KnowledgeAiInsightsTable.getProject(ctx.mainDb, projectId);
   const docs = tree.items.filter(item => item.depth <= MAX_DEPTH).slice(0, DOC_LIMIT);
   const docNo = new Map(docs.map((item, index) => [item.id, index + 1]));
-  const projectKeys = new Set(tree.items.map(itemKey));
+  const keyByContentId = new Map<number, string>();
+  for (const entity of ctx.byKey.values()) {
+    if (entity.contentId) keyByContentId.set(entity.contentId, entity.key);
+  }
+  const resolveItemKey = (item: TreeItem) =>
+    (item.contentId ? keyByContentId.get(item.contentId) : undefined) ?? itemKey(item);
+  const projectKeys = new Set(tree.items.map(resolveItemKey));
   const outsideKeys = new Set<string>();
   for (const key of projectKeys) {
     for (const other of ctx.links.get(key) ?? []) {
@@ -218,7 +224,13 @@ export async function reviewProject(
         ).flatMap(other => {
           const otherTree = projectTree(ctx.mainDb, other.id);
           return otherTree && otherTree.items.length >= HOME_MIN_DOCS
-            ? [{ projectId: other.id, title: other.title, keys: otherTree.items.map(itemKey) }]
+            ? [
+                {
+                  projectId: other.id,
+                  title: other.title,
+                  keys: otherTree.items.map(resolveItemKey),
+                },
+              ]
             : [];
         })
       : [];
@@ -228,7 +240,7 @@ export async function reviewProject(
     {
       kind: "project",
       review: kind,
-      items: tree.items.map(item => ({ key: itemKey(item), root: item.root })),
+      items: tree.items.map(item => ({ key: resolveItemKey(item), root: item.root })),
       outside: [...outsideKeys],
       knownKeys: [...ctx.byKey.keys()],
       links: candidateLinks(ctx),

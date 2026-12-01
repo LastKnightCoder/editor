@@ -42,10 +42,16 @@ export function MapItemDrawer({
   const retained = useRetainedValue(preview);
   const current = retained?.item;
   const Icon = current ? KIND_ICON[current.kind] : Layers;
+  const projectLabel = current
+    ? current.projects
+        .map(project => project.title)
+        .filter(Boolean)
+        .join(" / ")
+    : "";
   const subtitle = current
     ? [
         mapKindLabel(current.kind, t),
-        current.projectTitle,
+        projectLabel,
         new Intl.DateTimeFormat(locale, { year: "numeric", month: "long", day: "numeric" }).format(
           current.createdAt
         ),

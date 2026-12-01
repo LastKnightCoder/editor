@@ -63,14 +63,16 @@ export function KnowledgeMapView() {
   const projects = useMemo(() => {
     const byId = new Map<number, { id: number; title: string; count: number }>();
     for (const item of items) {
-      if (item.projectId === null || !item.projectTitle) continue;
-      const entry = byId.get(item.projectId) ?? {
-        id: item.projectId,
-        title: item.projectTitle,
-        count: 0,
-      };
-      entry.count += 1;
-      byId.set(item.projectId, entry);
+      for (const project of item.projects) {
+        if (!project.title) continue;
+        const entry = byId.get(project.id) ?? {
+          id: project.id,
+          title: project.title,
+          count: 0,
+        };
+        entry.count += 1;
+        byId.set(project.id, entry);
+      }
     }
     return [...byId.values()].sort((a, b) => b.count - a.count);
   }, [items]);

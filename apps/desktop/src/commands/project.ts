@@ -149,10 +149,11 @@ export const createSharedProjectItemFromContent = async (params: {
   const payload: CreateProjectItem = {
     title: params.title,
     content: [],
+    contentId: params.sourceContentId,
     count: 0,
     children: [],
-    refType: "content",
-    refId: params.sourceContentId,
+    refType: "",
+    refId: 0,
     whiteboardContentId: 0,
     projectItemType: EProjectItemType.Document,
   };

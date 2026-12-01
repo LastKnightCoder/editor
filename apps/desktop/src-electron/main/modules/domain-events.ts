@@ -16,6 +16,7 @@ import databaseModule from "./database";
 import { broadcastDatabaseChange, onDatabaseChangeBroadcast } from "./database-notifications";
 import EntitySearchTable from "./tables/entity-search";
 import { PLUGIN_CHAT_SCOPES_SQL } from "./tables/plugin-data-readonly";
+import { NON_ENTITY_REF_PROJECT_ITEM_SQL } from "./tables/plugin-ref-kinds";
 import { contentOrigin, currentPluginOrigin } from "./domain-event-origin";
 import type { DomainEventMessage, DomainEventRecord } from "@/types/domain-events";
 
@@ -115,7 +116,7 @@ CREATE TEMP TRIGGER IF NOT EXISTS tau_de_tags_${table} AFTER UPDATE OF tags ON m
     name: "items",
     table: "project_item",
     entity: "document",
-    visible: row => `(${row}.ref_type IS NULL OR ${row}.ref_type = '')`,
+    visible: row => NON_ENTITY_REF_PROJECT_ITEM_SQL(row),
   }),
   rowTriggers({
     name: "boards",

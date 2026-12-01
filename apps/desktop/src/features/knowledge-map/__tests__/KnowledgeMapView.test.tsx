@@ -6,11 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KnowledgeMapItem } from "@/knowledge-map/types";
 import { countByKind, filterHits, indexOfKey, toGraphItems } from "../model";
 
-const item = (
-  key: string,
-  links: string[] = [],
-  projectId: number | null = null
-): KnowledgeMapItem => {
+const item = (key: string, links: string[] = [], projectIds: number[] = []): KnowledgeMapItem => {
   const [kind, id] = key.split(":");
   return {
     key,
@@ -21,15 +17,14 @@ const item = (
     createdAt: Number(id),
     tags: [],
     links,
-    projectId,
-    projectTitle: projectId ? `项目${projectId}` : null,
+    projects: projectIds.map(projectId => ({ id: projectId, title: `项目${projectId}` })),
   };
 };
 
 const ITEMS = [
   item("article:3", ["card:1", "card:404"]),
-  item("card:1", ["project-item:5"]),
-  item("project-item:5", [], 9),
+  item("card:1", ["project-item:5"], [9, 12]),
+  item("project-item:5", [], [9]),
 ];
 
 describe("知识地图纯函数", () => {
@@ -43,11 +38,13 @@ describe("知识地图纯函数", () => {
     expect(graph[0]).toMatchObject({ label: "标题3", contentId: 30 });
   });
 
-  it("没有筛选时为 null；类型与项目叠加筛选", () => {
+  it("没有筛选时为 null；类型与多项目归属叠加筛选", () => {
     expect(filterHits(ITEMS, { kind: null, projectId: null })).toBeNull();
     expect(filterHits(ITEMS, { kind: "card", projectId: null })).toEqual([1]);
-    expect(filterHits(ITEMS, { kind: null, projectId: 9 })).toEqual([2]);
-    expect(filterHits(ITEMS, { kind: "card", projectId: 9 })).toEqual([]);
+    expect(filterHits(ITEMS, { kind: null, projectId: 9 })).toEqual([1, 2]);
+    expect(filterHits(ITEMS, { kind: null, projectId: 12 })).toEqual([1]);
+    expect(filterHits(ITEMS, { kind: "card", projectId: 9 })).toEqual([1]);
+    expect(filterHits(ITEMS, { kind: "article", projectId: 9 })).toEqual([]);
   });
 
   it("按类型计数；focus 键转下标", () => {

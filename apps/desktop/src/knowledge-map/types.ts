@@ -37,6 +37,11 @@ export interface KnowledgeMap {
   computedAt: number;
 }
 
+export interface KnowledgeMapProjectRef {
+  id: number;
+  title: string;
+}
+
 /** 地图上一个节点的展示信息：主进程随地图一起返回，渲染层不再分别拉各类列表 */
 export interface KnowledgeMapItem {
   key: string;
@@ -46,11 +51,10 @@ export interface KnowledgeMapItem {
   title: string;
   createdAt: number;
   tags: string[];
-  /** 显式边（卡片双向链接 + 正文内联引用），以节点键表示 */
+  /** 显式边（卡片双向链接 + 正文内联引用 + 项目文档树），以节点键表示 */
   links: string[];
-  /** 项目文档所在项目（筛选用） */
-  projectId: number | null;
-  projectTitle: string | null;
+  /** 所属项目（去重保序，含共用同一正文的项目文档归属） */
+  projects: KnowledgeMapProjectRef[];
 }
 
 /** 计算输入：节点的最小必要信息（不含正文，正文已经在向量里了） */

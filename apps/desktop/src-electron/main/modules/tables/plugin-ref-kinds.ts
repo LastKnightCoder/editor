@@ -25,6 +25,15 @@ export const NUMERIC_KINDS: Record<string, { sql: string; search: EntityKind }> 
   },
 };
 
+/**
+ * 非实体引用型项目文档的 SQL 判定：普通文档以及历史写入 ref_type='content' 的共享正文文档均视为正规项目文档，
+ * 仅排除指向卡片 / 文章 / 白板 / 数据表等其它顶层实体的引用入口。
+ */
+export const NON_ENTITY_REF_PROJECT_ITEM_SQL = (alias?: string) => {
+  const column = alias ? `${alias}.ref_type` : "ref_type";
+  return `(${column} IS NULL OR ${column} IN ('', 'content'))`;
+};
+
 /** 外部材料（引用 ID 为「类型:ID」）各自的创建时间查询 */
 export const MATERIAL_SQL: Record<string, string> = {
   excerpt: "SELECT create_time FROM excerpt WHERE id = ? AND is_deleted = 0",

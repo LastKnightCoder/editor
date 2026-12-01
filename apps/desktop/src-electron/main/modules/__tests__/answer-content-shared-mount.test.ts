@@ -37,7 +37,7 @@ describe("共享 contentId 挂载", () => {
     db.close();
   });
 
-  it("项目文档共享挂载应复用原 contentId 并增加引用计数", () => {
+  it("项目文档共享挂载应复用原 contentId、增加引用计数，并按普通文档归一化 ref_type", () => {
     const project = ProjectTable.createProject(db, {
       title: "共享项目",
       desc: [],
@@ -63,10 +63,27 @@ describe("共享 contentId 挂载", () => {
 
     expect(item).not.toBeNull();
     expect(item?.contentId).toBe(contentId);
-    expect(item?.refType).toBe("content");
-    expect(item?.refId).toBe(contentId);
+    expect(item?.refType).toBe("");
+    expect(item?.refId).toBe(0);
 
     const content = ContentTable.getContentById(db, contentId);
     expect(content?.refCount).toBe(2);
+
+    const [, directItem] = ProjectTable.addRootProjectItem(db, project.id, {
+      title: "直接传 contentId 共享文档",
+      content: [],
+      contentId,
+      count: 0,
+      children: [],
+      refType: "",
+      refId: 0,
+      whiteboardContentId: 0,
+      projectItemType: EProjectItemType.Document,
+    });
+
+    expect(directItem?.contentId).toBe(contentId);
+    expect(directItem?.refType).toBe("");
+    expect(directItem?.refId).toBe(0);
+    expect(ContentTable.getContentById(db, contentId)?.refCount).toBe(3);
   });
 });
