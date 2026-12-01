@@ -46,9 +46,12 @@ interface AddResourceModalProps {
   onSuccess: () => void;
   /** 已有资料：挑选笔记时把已加入的置灰 */
   resources?: VLResource[];
+  /** 打开时落在哪个来源页签，默认文件 */
+  initialTab?: AddResourceTab;
 }
 
-type TabType = "file" | "url" | "video" | "note";
+export type AddResourceTab = "file" | "url" | "video" | "note";
+type TabType = AddResourceTab;
 type ProcessingStep = "idle" | "fetching" | "extracting" | "saving" | "done";
 type VideoPhase = "idle" | "adding" | "done";
 
@@ -141,7 +144,15 @@ const extractTitleFromHtml = (html: string): string | null => {
 
 const AddResourceModal = memo((props: AddResourceModalProps) => {
   useNotebookI18n();
-  const { open, projectId, mainDbName, onClose, onSuccess, resources = [] } = props;
+  const {
+    open,
+    projectId,
+    mainDbName,
+    onClose,
+    onSuccess,
+    resources = [],
+    initialTab = "file",
+  } = props;
 
   // Tab 状态
   const [activeTab, setActiveTab] = useState<TabType>("file");
@@ -185,7 +196,7 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
 
   // 重置状态
   const resetState = useMemoizedFn(() => {
-    setActiveTab("file");
+    setActiveTab(initialTab);
     setUploading(false);
     setUploadedFiles([]);
     setUrl("");

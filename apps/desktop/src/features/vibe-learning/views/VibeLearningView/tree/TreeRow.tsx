@@ -4,7 +4,7 @@ import { notebookTranslator, useNotebookI18n } from "@/features/vibe-learning/i1
  * 槽位常驻占宽，悬停不改变行内布局。
  */
 
-import { forwardRef, type ReactNode } from "react";
+import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { ContextMenu, Menu, cn } from "@tau/ui";
 const t = notebookTranslator.t;
@@ -77,7 +77,31 @@ export const TreeRow = forwardRef<HTMLDivElement, TreeRowProps>(
 
 TreeRow.displayName = "TreeRow";
 
-/** 组头：折叠箭头 + 组名 + 数量，右侧动作（＋） */
+/** 空组里的动作行：尺寸同 TreeRow、墨色淡一档，避免被认成已有条目 */
+export const TreeActionRow = forwardRef<
+  HTMLButtonElement,
+  ButtonHTMLAttributes<HTMLButtonElement> & { icon: ReactNode; label: string }
+>(({ icon, label, className, ...rest }, ref) => (
+  <button
+    ref={ref}
+    type="button"
+    {...rest}
+    className={cn(
+      "text-tau-meta text-ink-3 hover:bg-hover hover:text-ink-1 group flex h-[30px] w-full items-center gap-2 rounded-[7px] pl-2 pr-1 text-left outline-none",
+      "focus-visible:shadow-[var(--tau-focus-ring)]",
+      className
+    )}
+  >
+    <span className="text-ink-3 group-hover:text-ink-2 grid shrink-0 place-items-center">
+      {icon}
+    </span>
+    <span className="min-w-0 flex-1 truncate">{label}</span>
+  </button>
+));
+
+TreeActionRow.displayName = "TreeActionRow";
+
+/** 组头：折叠箭头 + 组名 + 数量（为 0 不显示），右侧动作（＋） */
 export function TreeGroupHeader({
   title,
   count,
@@ -108,7 +132,7 @@ export function TreeGroupHeader({
           strokeWidth={1.75}
         />
         {title}
-        <span className="text-ink-3 font-normal tabular-nums">{count}</span>
+        {count > 0 && <span className="text-ink-3 font-normal tabular-nums">{count}</span>}
       </button>
       {action}
     </div>

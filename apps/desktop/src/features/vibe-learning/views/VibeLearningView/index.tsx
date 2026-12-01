@@ -24,7 +24,7 @@ import type { VLNote, VLResource } from "@/types/vibe-learning";
 
 import ChatPanel from "./ChatPanel";
 import useChatSessionStore from "@/stores/useChatSessionStore";
-import AddResourceModal from "./AddResourceModal";
+import AddResourceModal, { type AddResourceTab } from "./AddResourceModal";
 import GenerationHost, { type GenerationHostRef, type TaskStarted } from "./generate";
 import type { GenerateAppKey } from "./appMeta";
 import { ResourceGroup } from "./tree/ResourceGroup";
@@ -63,7 +63,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
   const [resources, setResources] = useState<VLResource[]>([]);
   const [notes, setNotes] = useState<VLNote[]>([]);
   const [loading, setLoading] = useState(true);
-  const [addOpen, setAddOpen] = useState(false);
+  const [addTab, setAddTab] = useState<AddResourceTab | null>(null);
   /** 新建笔记保存后拿到的实体（列表刷新前也能继续编辑同一篇） */
   const [draftNote, setDraftNote] = useState<VLNote | null>(null);
   /** 每次显式打开（或需要强制重载）+1：阅读区据此重挂；新建笔记首存不变，编辑不中断 */
@@ -302,7 +302,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
               resources={resources}
               activeResourceId={openedResource?.id ?? null}
               onOpen={openResource}
-              onAdd={() => setAddOpen(true)}
+              onAdd={tab => setAddTab(tab ?? "file")}
               onResourcesChange={refreshResources}
               onDeleted={id => opened?.kind === "resource" && opened.id === id && setOpened(null)}
             />
@@ -311,6 +311,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
               projectId={projectId}
               mainDbName={mainDbName}
               notes={notes}
+              hasResources={resources.length > 0}
               activeNoteId={openedNote?.id ?? null}
               onOpenNote={openNote}
               onCreateNote={() => {
@@ -446,10 +447,11 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
       </div>
 
       <AddResourceModal
-        open={addOpen}
+        open={addTab !== null}
+        initialTab={addTab ?? "file"}
         projectId={projectId}
         mainDbName={mainDbName}
-        onClose={() => setAddOpen(false)}
+        onClose={() => setAddTab(null)}
         onSuccess={refreshResources}
         resources={resources}
       />
