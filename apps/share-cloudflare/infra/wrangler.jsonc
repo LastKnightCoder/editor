@@ -1,0 +1,43 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "tau-share",
+  "main": "../api/index.ts",
+  "compatibility_date": "2026-10-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  // 除 Vite 带哈希的静态资源外都先进 Worker：/api/* 走路由，HTML 由 Worker 统一加 CSP。
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/*", "!/assets/*"],
+  },
+  "triggers": { "crons": ["*/30 * * * *"] },
+  "vars": {
+    "PUBLIC_ORIGIN": "http://localhost:8787",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tau-share",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+    {
+      "binding": "CENTER_DB",
+      "database_name": "plugin-portal",
+      "database_id": "00000000-0000-0000-0000-000000000001",
+    },
+  ],
+  "r2_buckets": [
+    { "binding": "OBJECTS", "bucket_name": "tau-share-objects" },
+    { "binding": "CENTER_RELEASES", "bucket_name": "tau-plugin-releases" },
+  ],
+  "ratelimits": [
+    { "name": "DEVICE_LIMITER", "namespace_id": "1201", "simple": { "limit": 10, "period": 60 } },
+    { "name": "REPORT_LIMITER", "namespace_id": "1202", "simple": { "limit": 5, "period": 60 } },
+    { "name": "PAIRING_LIMITER", "namespace_id": "1203", "simple": { "limit": 10, "period": 60 } },
+    // 阅读页一次打开会并发读取正文、图片与插件文件，额度按单页数十个请求留余量。
+    { "name": "READ_LIMITER", "namespace_id": "1204", "simple": { "limit": 300, "period": 60 } },
+  ],
+}

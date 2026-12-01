@@ -1,4 +1,8 @@
 {
   "video.desktopOnly": "該影片請在桌面端播放",
-  "projectCard.empty": "沒有子文件"
+  "projectCard.empty": "沒有子文件",
+  "placeholder.loading": "正在載入「{{name}}」…",
+  "placeholder.failed": "「{{name}}」暫時沒能載入",
+  "placeholder.retry": "重試",
+  "placeholder.missing": "此內容無法在目前頁面顯示"
 }

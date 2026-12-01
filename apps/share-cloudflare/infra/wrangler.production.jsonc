@@ -1,0 +1,49 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "tau-share",
+  "account_id": "ba54fcb8459b528b75991a4de5e5d023",
+  "main": "../api/index.ts",
+  "compatibility_date": "2026-10-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "logs": { "enabled": true, "invocation_logs": false } },
+  "routes": [{ "pattern": "share.taunote.app", "custom_domain": true }],
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/*", "!/assets/*"],
+  },
+  "triggers": { "crons": ["*/30 * * * *"] },
+  "vars": {
+    "PUBLIC_ORIGIN": "https://share.taunote.app",
+    "TOTAL_STORAGE_CAP_BYTES": "5000000000",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tau-share",
+      // TODO：执行 `wrangler d1 create tau-share` 后填写返回的 database_id。
+      "database_id": "TODO-tau-share-database-id",
+      "migrations_dir": "migrations",
+    },
+    {
+      // 插件中心库，只读使用。
+      "binding": "CENTER_DB",
+      "database_name": "plugin-portal",
+      "database_id": "dabf8820-d2bc-47ab-984d-dc4f0c2ae0bd",
+    },
+  ],
+  "r2_buckets": [
+    { "binding": "OBJECTS", "bucket_name": "tau-share-objects" },
+    { "binding": "CENTER_RELEASES", "bucket_name": "tau-plugin-releases" },
+  ],
+  "ratelimits": [
+    { "name": "DEVICE_LIMITER", "namespace_id": "1201", "simple": { "limit": 10, "period": 60 } },
+    { "name": "REPORT_LIMITER", "namespace_id": "1202", "simple": { "limit": 5, "period": 60 } },
+    { "name": "PAIRING_LIMITER", "namespace_id": "1203", "simple": { "limit": 10, "period": 60 } },
+    // 阅读页一次打开会并发读取正文、图片与插件文件，额度按单页数十个请求留余量。
+    { "name": "READ_LIMITER", "namespace_id": "1204", "simple": { "limit": 300, "period": 60 } },
+  ],
+}

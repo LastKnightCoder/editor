@@ -1,4 +1,8 @@
 {
   "video.desktopOnly": "This video plays in the desktop app",
-  "projectCard.empty": "No subdocuments"
+  "projectCard.empty": "No subdocuments",
+  "placeholder.loading": "Loading “{{name}}”…",
+  "placeholder.failed": "“{{name}}” couldn't load",
+  "placeholder.retry": "Retry",
+  "placeholder.missing": "This content can't be shown on this page"
 }
