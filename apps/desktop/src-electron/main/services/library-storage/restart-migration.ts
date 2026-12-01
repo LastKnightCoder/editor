@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type {
+  LibraryMoveActivity,
   LibraryMoveSnapshot,
   LibraryMoveState,
   MoveLibraryRequest,
@@ -17,7 +18,8 @@ interface Dependencies {
   registry: LibraryRegistry;
   create(
     progress: (phase: LibraryMoveState["phase"], copied: number, total: number) => void,
-    request: MoveLibraryRequest
+    request: MoveLibraryRequest,
+    activity: (value: LibraryMoveActivity | undefined) => void
   ): Pick<LibraryMigration, "move">;
   restartStrictly(arm: () => Promise<void>, request: MoveLibraryRequest): Promise<void>;
 }
@@ -245,11 +247,16 @@ export class RestartLibraryMigration {
       try {
         if (state.status === "running") state.interrupted = true;
         state.status = "running";
+        delete state.activity;
         await this.save();
         const migration = this.deps.create(
           (phase, copiedBytes, totalBytes) =>
             Object.assign(state, { phase, copiedBytes, totalBytes }),
-          state.request
+          state.request,
+          activity => {
+            if (activity) state.activity = activity;
+            else delete state.activity;
+          }
         );
         const result = await migration.move(state.request);
         await this.finished(state, result);
@@ -261,6 +268,7 @@ export class RestartLibraryMigration {
           stack: error instanceof Error ? (error.stack ?? error.message) : String(error),
         });
         state.status = "failed";
+        delete state.activity;
         state.error = error instanceof Error ? error.message : String(error);
         if (error instanceof LibraryStorageError) state.errorCode = error.code;
         else delete state.errorCode;
@@ -301,6 +309,7 @@ export class RestartLibraryMigration {
   private async finished(state: LibraryMoveState, result: MovedLibrary): Promise<void> {
     state.status = "complete";
     state.phase = "complete";
+    delete state.activity;
     state.locationChanged = true;
     delete state.error;
     delete state.errorCode;

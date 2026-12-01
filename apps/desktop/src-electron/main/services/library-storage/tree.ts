@@ -84,26 +84,40 @@ export async function collectLibraryTree(root: string): Promise<LibraryTree> {
   return tree;
 }
 
-export async function fingerprintLibraryTree(root: string): Promise<LibraryTree> {
+export async function fingerprintLibraryTree(
+  root: string,
+  report?: (hashedBytes: number, totalBytes: number) => void
+): Promise<LibraryTree> {
   const directory = await rootDirectory(root);
   const tree = await collectLibraryTree(directory);
+  const total = tree.files.reduce((sum, file) => sum + file.size, 0);
+  let hashed = 0;
+  report?.(0, total);
   for (const file of tree.files) {
     const filename = await assertRealFile(directory, file.relative);
-    file.digest = await hashFile(filename);
+    file.digest = await hashFile(filename, undefined, bytes => {
+      hashed += bytes;
+      report?.(hashed, total);
+    });
     if (identity(await fs.lstat(filename)) !== file.identity)
       throw new LibraryStorageError("source-changed", "计算摘要期间文件发生变化");
   }
   return tree;
 }
 
-async function hashFile(filename: string, bytes?: number): Promise<string> {
+/** 读取进度回调收到的是本次新读入的字节数，调用方可跨多个文件累加。 */
+export type HashedBytes = (bytes: number) => void;
+
+async function hashFile(filename: string, bytes?: number, onBytes?: HashedBytes): Promise<string> {
   const hash = createHash("sha256");
   if (bytes !== 0)
     for await (const chunk of createReadStream(
       filename,
       bytes === undefined ? {} : { end: bytes - 1 }
-    ))
+    ) as AsyncIterable<Buffer>) {
       hash.update(chunk);
+      onBytes?.(chunk.length);
+    }
   return hash.digest("hex");
 }
 
@@ -119,7 +133,8 @@ export async function verifyLibraryTree(
   root: string,
   expected: LibraryTree,
   requireSourceIdentity = false,
-  ignoredEmptyDirectories: readonly string[] = []
+  ignoredEmptyDirectories: readonly string[] = [],
+  onBytes?: HashedBytes
 ): Promise<void> {
   const directory = await rootDirectory(root);
   validateTreePaths(directory, expected);
@@ -150,7 +165,7 @@ export async function verifyLibraryTree(
     )
       throw new LibraryStorageError("source-changed", "目录中的文件发生变化");
     const filename = await assertRealFile(directory, file.relative);
-    if (original.digest && (await hashFile(filename)) !== original.digest)
+    if (original.digest && (await hashFile(filename, undefined, onBytes)) !== original.digest)
       throw new LibraryStorageError("source-changed", "文件内容校验不一致");
     if (identity(await fs.lstat(filename)) !== file.identity)
       throw new LibraryStorageError("source-changed", "校验期间文件发生变化");
@@ -158,14 +173,18 @@ export async function verifyLibraryTree(
 }
 
 /** 共享源目录允许其他库的文件存在，但选中文件必须仍是同一份字节。 */
-export async function verifyLibrarySelection(root: string, expected: LibraryTree): Promise<void> {
+export async function verifyLibrarySelection(
+  root: string,
+  expected: LibraryTree,
+  onBytes?: HashedBytes
+): Promise<void> {
   const directory = await rootDirectory(root);
   validateTreePaths(directory, expected);
   for (const file of expected.files) {
     const filename = await assertRealFile(directory, file.relative);
     if (
       identity(await fs.lstat(filename)) !== file.identity ||
-      (file.digest && (await hashFile(filename)) !== file.digest)
+      (file.digest && (await hashFile(filename, undefined, onBytes)) !== file.digest)
     )
       throw new LibraryStorageError("source-changed", "共享源中属于本库的文件发生变化");
     if (identity(await fs.lstat(filename)) !== file.identity)
@@ -224,7 +243,12 @@ export async function copyLibraryTree(
   targetRoot: string,
   original: LibraryTree,
   report?: (copiedBytes: number, totalBytes: number) => void,
-  options: { sourceSelection?: boolean; preserveRootPermissions?: boolean } = {}
+  options: {
+    sourceSelection?: boolean;
+    preserveRootPermissions?: boolean;
+    /** 复制结束后源与副本各再读一遍全量字节。 */
+    verifying?: HashedBytes;
+  } = {}
 ): Promise<LibraryTree> {
   const source = await rootDirectory(sourceRoot);
   const target = await rootDirectory(targetRoot);
@@ -322,9 +346,9 @@ export async function copyLibraryTree(
       ...copied.directories.filter(Boolean).reverse(),
       ...((options.preserveRootPermissions ?? !options.sourceSelection) ? [""] : []),
     ]);
-    if (options.sourceSelection) await verifyLibrarySelection(source, copied);
-    else await verifyLibraryTree(source, copied, true);
-    await verifyLibraryTree(target, copied);
+    if (options.sourceSelection) await verifyLibrarySelection(source, copied, options.verifying);
+    else await verifyLibraryTree(source, copied, true, [], options.verifying);
+    await verifyLibraryTree(target, copied, false, [], options.verifying);
     return copied;
   } catch (error) {
     console.error("[LibraryStorage] 复制或逐文件校验失败", {

@@ -18,18 +18,27 @@ export function LibraryMigrationStartup({ operation }: { operation: LibraryMoveS
   const labels = Array.from({ length: MOVE_STEP_COUNT }, (_, index) =>
     t(`startup.step${index}` as "startup.step0")
   );
-  const known = step === 1 && operation.totalBytes > 0;
-  const percent = known
-    ? Math.min(100, Math.floor((operation.copiedBytes / operation.totalBytes) * 100))
-    : 0;
-  const headline = known
-    ? t("startup.copying", {
-        copied: formatBytes(operation.copiedBytes),
-        total: formatBytes(operation.totalBytes),
-      })
+  const { activity } = operation;
+  const [done, total] = activity
+    ? [activity.doneBytes, activity.totalBytes]
     : step === 1
-      ? t("startup.copyingUnknown")
-      : t("startup.current", { step: labels[step] });
+      ? [operation.copiedBytes, operation.totalBytes]
+      : [0, 0];
+  const known = total > 0;
+  const percent = known ? Math.min(100, Math.floor((done / total) * 100)) : 0;
+  const amount = { done: formatBytes(done), total: formatBytes(total) };
+  const headline = activity
+    ? known
+      ? t("startup.activityProgress", {
+          activity: t(`startup.activity.${activity.kind}`),
+          ...amount,
+        })
+      : t("startup.activityPending", { activity: t(`startup.activity.${activity.kind}`) })
+    : known
+      ? t("startup.copying", { copied: amount.done, total: amount.total })
+      : step === 1
+        ? t("startup.copyingUnknown")
+        : t("startup.current", { step: labels[step] });
   const switched = moveSwitched(operation.phase);
 
   return (

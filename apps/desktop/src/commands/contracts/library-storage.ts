@@ -56,6 +56,12 @@ export const libraryMovePhases = [
   "committed",
   "complete",
 ] as const;
+/** 迁移中正在做的具体工作；total 为 0 表示总量未知。只用于显示，不参与续跑。 */
+export interface LibraryMoveActivity {
+  kind: "scan" | "copy" | "verify" | "state" | "models" | "runtimes" | "paths" | "finish";
+  doneBytes: number;
+  totalBytes: number;
+}
 export interface LibraryMoveState {
   request: MoveLibraryRequest;
   sourceRoot: string;
@@ -68,6 +74,7 @@ export interface LibraryMoveState {
   errorCode?: LibraryStorageErrorCode;
   /** 上次启动执行到一半被中断，本次从记录的步骤继续。 */
   interrupted?: boolean;
+  activity?: LibraryMoveActivity;
   retainedSource: string[];
   retainedCandidates: string[];
 }

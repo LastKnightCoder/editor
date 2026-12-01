@@ -45,7 +45,7 @@ async function prepareVideoIdentities(request: MoveLibraryRequest): Promise<void
 export const libraryMigrations = new RestartLibraryMigration({
   directory,
   registry: libraryRegistry,
-  create(progress, request) {
+  create(progress, request, activity) {
     return {
       async move(input) {
         const { LibraryMigration } = await import("./migration");
@@ -95,6 +95,7 @@ export const libraryMigrations = new RestartLibraryMigration({
             },
           },
           progress,
+          activity,
         }).move(input);
       },
     };

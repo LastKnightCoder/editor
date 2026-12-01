@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { LibraryLocation } from "@/commands/contracts/library-storage";
+import type { LibraryLocation, LibraryMoveActivity } from "@/commands/contracts/library-storage";
 import type { LibraryDatabaseFiles } from "./database-files";
 import type { LibraryRegistry } from "./registry";
 import { isMissingFile, LibraryStorageError } from "./error";
@@ -13,6 +13,7 @@ import {
   fingerprintLibraryTree,
   verifyLibraryTree,
   verifyLibrarySelection,
+  type HashedBytes,
   type LibraryTree,
 } from "./tree";
 import { readMigrationJob, saveMigrationJob, type LibraryMigrationJob } from "./migration-journal";
@@ -44,12 +45,36 @@ interface MigrationDependencies {
   exclusive(library: LibraryLocation): Promise<() => Promise<void>>;
   adaptCandidate(library: LibraryLocation, candidate: string, target: string): Promise<void>;
   progress?(phase: LibraryMigrationJob["phase"], copiedBytes: number, totalBytes: number): void;
+  activity?(value: LibraryMoveActivity | undefined): void;
 }
+
+const treeBytes = (tree?: LibraryTree) =>
+  tree?.files.reduce((sum, file) => sum + file.size, 0) ?? 0;
+const modelBytes = (models?: LibraryMigrationJob["models"]) =>
+  (models ?? []).reduce((sum, model) => sum + treeBytes(model.original), 0);
 
 export class LibraryMigration {
   private readonly running = new Set<string>();
 
   constructor(private readonly deps: MigrationDependencies) {}
+
+  private activity(kind: LibraryMoveActivity["kind"], doneBytes = 0, totalBytes = 0): void {
+    try {
+      this.deps.activity?.({ kind, doneBytes: Math.min(doneBytes, totalBytes), totalBytes });
+    } catch (error) {
+      console.warn("[LibraryStorage] 迁移进度通知失败", error);
+    }
+  }
+
+  /** 跨多次读取累加字节，供一组校验共用一条进度。 */
+  private meter(kind: LibraryMoveActivity["kind"], totalBytes: number): HashedBytes {
+    let done = 0;
+    this.activity(kind, 0, totalBytes);
+    return bytes => {
+      done += bytes;
+      this.activity(kind, done, totalBytes);
+    };
+  }
 
   private async save(filename: string, job: LibraryMigrationJob): Promise<void> {
     await saveMigrationJob(filename, job);
@@ -206,6 +231,7 @@ export class LibraryMigration {
       };
       await this.save(filename, job);
       console.info("[LibraryStorage] 开始生成迁移清单", { operationId: job.id });
+      this.activity("scan");
       const tree = await this.collectSource(location);
       console.info("[LibraryStorage] 迁移清单已生成", {
         operationId: job.id,
@@ -213,6 +239,8 @@ export class LibraryMigration {
         totalBytes: tree.files.reduce((sum, file) => sum + file.size, 0),
       });
       let loggedPercent = -10;
+      const verifying = this.meter("verify", treeBytes(tree) * 2);
+      this.activity("copy", 0, treeBytes(tree));
       job.original = await copyLibraryTree(
         location.root,
         staging,
@@ -229,8 +257,13 @@ export class LibraryMigration {
             });
           }
           this.deps.progress?.("copying", bytes, total);
+          this.activity("copy", bytes, total);
         },
-        { sourceSelection: true, preserveRootPermissions: location.layout === "directory" }
+        {
+          sourceSelection: true,
+          preserveRootPermissions: location.layout === "directory",
+          verifying,
+        }
       );
       job.phase = "copied";
       await this.save(filename, job);
@@ -238,24 +271,28 @@ export class LibraryMigration {
     if (job.phase === "copied") {
       if (!job.original) throw new LibraryStorageError("invalid-registry", "迁移缺少复制校验清单");
       console.info("[LibraryStorage] 开始校验源与复制副本", { operationId: job.id });
-      await this.verifySource(job.source, job.original, job.models, job.runtimes);
-      await this.verifyCandidate(job.staging, job.original, job.source);
+      const verifying = this.meter("verify", modelBytes(job.models) + treeBytes(job.original) * 2);
+      await this.verifySource(job.source, job.original, job.models, job.runtimes, verifying);
+      await this.verifyCandidate(job.staging, job.original, job.source, verifying);
       job.phase = "adapting";
       await this.save(filename, job);
       if (job.source.layout === "legacy") {
         const { adaptLegacyLibraryCandidate } = await import("./legacy-inventory");
         console.info("[LibraryStorage] 开始提取本库状态", { operationId: job.id });
+        this.activity("state");
         await adaptLegacyLibraryCandidate(job.source, job.staging, this.deps.legacyInventory);
         console.info("[LibraryStorage] 开始复制模型与运行包", { operationId: job.id });
         job.models = await this.copyLegacyDefaultModels(job.source, job.staging);
         const runtimes = new RuntimeAssets(this.deps.registry);
         let loggedRuntimePercent = -10;
+        this.activity("runtimes");
         const prepared = await runtimes.prepare(
           job.source,
           this.deps.registry.modelDirectoryForLocation(job.source, "transcription"),
           path.join(job.staging, "models"),
           "use",
           (phase, copiedBytes, totalBytes) => {
+            if (phase === "copying") this.activity("runtimes", copiedBytes, totalBytes);
             const percent = totalBytes ? Math.floor((copiedBytes * 100) / totalBytes) : 100;
             if (
               phase === "verifying" ||
@@ -276,10 +313,13 @@ export class LibraryMigration {
         job.runtimes = prepared.sources;
       }
       console.info("[LibraryStorage] 开始适配本机路径", { operationId: job.id });
+      this.activity("paths");
       await this.deps.adaptCandidate(job.source, job.staging, target);
       console.info("[LibraryStorage] 开始校验适配副本", { operationId: job.id });
       await this.verifyDatabase(job.staging, job.source);
-      job.installed = await fingerprintLibraryTree(job.staging);
+      job.installed = await fingerprintLibraryTree(job.staging, (hashed, total) =>
+        this.activity("verify", hashed, total)
+      );
       job.phase = "ready";
       await this.save(filename, job);
     }
@@ -288,13 +328,14 @@ export class LibraryMigration {
 
     if (job.phase === "ready") {
       console.info("[LibraryStorage] 开始发布候选目录", { operationId: job.id });
-      await this.verifySource(job.source, job.original, job.models, job.runtimes);
+      const verifying = this.publishMeter(job);
+      await this.verifySource(job.source, job.original, job.models, job.runtimes, verifying);
       const staging = await fs.lstat(job.staging).catch(error => {
         if (isMissingFile(error)) return null;
         throw error;
       });
       if (staging) {
-        await this.verifyCandidate(job.staging, job.installed, job.source);
+        await this.verifyCandidate(job.staging, job.installed, job.source, verifying);
         await this.verifyDatabase(job.staging, job.source);
         await this.requireEmptyTarget(target);
         await this.deps.registry.validateTarget(target, location.id);
@@ -305,7 +346,7 @@ export class LibraryMigration {
         }
         await fs.rename(job.staging, target);
       } else {
-        await this.verifyCandidate(target, job.installed, job.source);
+        await this.verifyCandidate(target, job.installed, job.source, verifying);
         await this.verifyDatabase(target, job.source);
       }
       job.phase = "published";
@@ -313,8 +354,9 @@ export class LibraryMigration {
     }
     if (!committed) {
       console.info("[LibraryStorage] 开始校验并切换登记", { operationId: job.id });
-      await this.verifySource(job.source, job.original, job.models, job.runtimes);
-      await this.verifyCandidate(target, job.installed, job.source);
+      const verifying = this.publishMeter(job);
+      await this.verifySource(job.source, job.original, job.models, job.runtimes, verifying);
+      await this.verifyCandidate(target, job.installed, job.source, verifying);
       await this.verifyDatabase(target, job.source);
       await this.deps.beforeCommit?.(job.source, target);
       location = await this.deps.registry.commitMove(
@@ -327,6 +369,7 @@ export class LibraryMigration {
       await this.save(filename, job);
     }
     console.info("[LibraryStorage] 开始校验新位置并收尾", { operationId: job.id });
+    this.activity("finish");
     await this.verifyDatabase(target, location);
     job.retainedSource =
       job.source.layout === "legacy"
@@ -376,16 +419,26 @@ export class LibraryMigration {
     return inventory.tree;
   }
 
+  /** 发布与切换前各重读一遍源、模型和候选副本。 */
+  private publishMeter(job: LibraryMigrationJob): HashedBytes {
+    return this.meter(
+      "verify",
+      modelBytes(job.models) + treeBytes(job.original) + treeBytes(job.installed)
+    );
+  }
+
   private verifyCandidate(
     root: string,
     expected: LibraryTree,
-    location: LibraryLocation
+    location: LibraryLocation,
+    onBytes?: HashedBytes
   ): Promise<void> {
     return verifyLibraryTree(
       root,
       expected,
       false,
-      this.deps.sourceLockDirectories?.(location, root) ?? []
+      this.deps.sourceLockDirectories?.(location, root) ?? [],
+      onBytes
     );
   }
 
@@ -393,7 +446,8 @@ export class LibraryMigration {
     location: LibraryLocation,
     expected: LibraryTree,
     models?: LibraryMigrationJob["models"],
-    runtimes?: RuntimeSourceReceipt[]
+    runtimes?: RuntimeSourceReceipt[],
+    onBytes?: HashedBytes
   ): Promise<void> {
     const currentLocation = this.deps.registry.location(location.name, location.locationId);
     for (const kind of ["transcription", "embedding"] as const)
@@ -410,7 +464,7 @@ export class LibraryMigration {
           throw new LibraryStorageError("source-changed", "旧运行包来源已改变，请重新复制");
         });
     for (const model of models ?? []) {
-      if (model.original) await verifyLibraryTree(model.source, model.original, true);
+      if (model.original) await verifyLibraryTree(model.source, model.original, true, [], onBytes);
       else if (
         await fs.lstat(model.source).catch(error => {
           if (isMissingFile(error)) return null;
@@ -420,7 +474,7 @@ export class LibraryMigration {
         throw new LibraryStorageError("source-changed", "原模型目录在迁移期间发生变化，请重试");
     }
     this.deps.assertExclusive?.(location);
-    await verifyLibrarySelection(location.root, expected);
+    await verifyLibrarySelection(location.root, expected, onBytes);
     const current = await this.collectSource(location);
     if (
       JSON.stringify(current.directories) !== JSON.stringify(expected.directories) ||
@@ -434,7 +488,12 @@ export class LibraryMigration {
     location: LibraryLocation,
     candidate: string
   ): Promise<NonNullable<LibraryMigrationJob["models"]>> {
-    const models: NonNullable<LibraryMigrationJob["models"]> = [];
+    const planned: Array<{
+      source: string;
+      relative: NonNullable<LibraryMigrationJob["models"]>[number]["relative"];
+      original?: LibraryTree;
+    }> = [];
+    this.activity("models");
     for (const kind of ["transcription", "embedding"] as const) {
       if (location.modelDirectories[kind]) continue;
       const source = this.deps.registry.modelDirectory(location.name, kind, location.locationId);
@@ -443,14 +502,34 @@ export class LibraryMigration {
         if (isMissingFile(error)) return null;
         throw error;
       });
-      if (!exists) {
+      planned.push({
+        source,
+        relative,
+        original: exists ? await collectLibraryTree(source) : undefined,
+      });
+    }
+    const total = planned.reduce((sum, model) => sum + treeBytes(model.original), 0);
+    let copiedBefore = 0;
+    const models: NonNullable<LibraryMigrationJob["models"]> = [];
+    for (const { source, relative, original } of planned) {
+      if (!original) {
         models.push({ source, relative });
         continue;
       }
-      const original = await collectLibraryTree(source);
       const target = path.join(candidate, relative);
       await fs.mkdir(target, { mode: 0o700 });
-      models.push({ source, relative, original: await copyLibraryTree(source, target, original) });
+      const base = copiedBefore;
+      const verifying = this.meter("verify", treeBytes(original) * 2);
+      this.activity("models", base, total);
+      const copied = await copyLibraryTree(
+        source,
+        target,
+        original,
+        bytes => this.activity("models", base + bytes, total),
+        { verifying }
+      );
+      copiedBefore += treeBytes(original);
+      models.push({ source, relative, original: copied });
     }
     return models;
   }
