@@ -4,13 +4,11 @@
   "reader.copyLink": "复制链接",
   "reader.linkCopied": "链接已复制",
   "reader.copyFailed": "没能复制，请手动复制地址栏中的链接",
-  "reader.published": "{{date}}发布",
   "reader.preparing": "正在准备正文",
   "reader.contentFailed": "正文暂时没能显示",
   "reader.contentFailedHint": "可能是网络问题，请重新加载页面。",
   "reader.reload": "重新加载",
-  "footer.sharedWith": "用 Tau 笔记分享",
-  "footer.report": "举报",
+  "reader.report": "举报",
   "placeholder.missing": "此内容无法在分享页显示",
   "placeholder.missingHint": "作者没有随分享发布显示这部分内容所需的插件。",
   "placeholder.missingInline": "无法显示的内容",
@@ -45,5 +43,6 @@
   "report.gone": "这条分享已不存在",
   "placeholder.omittedMedia": "文件未随分享发布",
   "placeholder.omittedPlugin": "此内容未随分享发布",
-  "reader.readingTime": "约 {{count}} 分钟"
+  "reader.themeLight": "切换到浅色",
+  "reader.themeDark": "切换到深色"
 }

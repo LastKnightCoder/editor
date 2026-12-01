@@ -1,9 +1,9 @@
 import { Component, useState, type ReactNode } from "react";
 import { ContentRenderer, type DataResult } from "@tau/blog";
-import { Button, toast } from "@tau/ui";
+import { IconButton, Tooltip, toast } from "@tau/ui";
 import { locale, t } from "./i18n";
-import { CalendarIcon, ClockIcon, FlagIcon, LinkIcon } from "./icons";
-import { readingMinutes } from "./reading-time";
+import { FlagIcon, LinkIcon, MoonIcon, SunIcon } from "./icons";
+import { useShareTheme } from "./theme";
 import { SharePlaceholder } from "./Placeholder";
 import { ReportDialog } from "./ReportDialog";
 
@@ -34,11 +34,6 @@ export function shareTitle(result: DataResult): string {
   return "title" in content && content.title ? content.title : "";
 }
 
-const formatDate = (time: number) =>
-  new Intl.DateTimeFormat(locale, { year: "numeric", month: "long", day: "numeric" }).format(
-    new Date(time)
-  );
-
 async function copyLink() {
   try {
     await navigator.clipboard.writeText(location.href);
@@ -60,43 +55,49 @@ function Preparing() {
   );
 }
 
+function ToolButton({
+  label,
+  onClick,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip content={label} placement="bottom">
+      <IconButton aria-label={label} onClick={onClick}>
+        {children}
+      </IconButton>
+    </Tooltip>
+  );
+}
+
 export function ReaderPage({ shareId, result }: { shareId: string; result: DataResult }) {
   const [reporting, setReporting] = useState(false);
+  const mode = useShareTheme(state => state.mode);
+  const setAppearance = useShareTheme(state => state.setAppearance);
   const title = shareTitle(result);
-  const publishTime = result.data.meta.publishTime;
-  const content = result.data.content;
-  const minutes = readingMinutes("content" in content ? content.content : []);
+  const dark = mode === "dark";
   return (
     <div className="share-reader">
       <header className="share-top">
-        <span className="share-crumb">{title || t("reader.untitled")}</span>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => void copyLink()}
-          aria-label={t("reader.copyLink")}
+        <ToolButton
+          label={t(dark ? "reader.themeLight" : "reader.themeDark")}
+          onClick={() => setAppearance(dark ? "light" : "dark")}
         >
-          <LinkIcon width={14} height={14} />
-          <span className="share-copy-label">{t("reader.copyLink")}</span>
-        </Button>
+          {dark ? <SunIcon width={16} height={16} /> : <MoonIcon width={16} height={16} />}
+        </ToolButton>
+        <ToolButton label={t("reader.copyLink")} onClick={() => void copyLink()}>
+          <LinkIcon width={16} height={16} />
+        </ToolButton>
+        <ToolButton label={t("reader.report")} onClick={() => setReporting(true)}>
+          <FlagIcon width={16} height={16} />
+        </ToolButton>
       </header>
       <main>
         <article className="share-paper">
           {title ? <h1 className="share-title">{title}</h1> : null}
-          {publishTime ? (
-            <div className="share-meta">
-              <span>
-                <CalendarIcon width={13} height={13} />
-                <time dateTime={new Date(publishTime).toISOString()}>
-                  {t("reader.published", { date: formatDate(publishTime) })}
-                </time>
-              </span>
-              <span>
-                <ClockIcon width={13} height={13} />
-                {t("reader.readingTime", { count: String(minutes) })}
-              </span>
-            </div>
-          ) : null}
           <div className="share-prose">
             <ContentBoundary key={result.dataUrl}>
               <ContentRenderer
@@ -110,14 +111,6 @@ export function ReaderPage({ shareId, result }: { shareId: string; result: DataR
           </div>
         </article>
       </main>
-      <footer className="share-foot">
-        <span>{t("footer.sharedWith")}</span>
-        <span className="share-foot-spacer" />
-        <button type="button" className="share-foot-link" onClick={() => setReporting(true)}>
-          <FlagIcon width={13} height={13} />
-          {t("footer.report")}
-        </button>
-      </footer>
       <ReportDialog shareId={shareId} open={reporting} onOpenChange={setReporting} />
     </div>
   );

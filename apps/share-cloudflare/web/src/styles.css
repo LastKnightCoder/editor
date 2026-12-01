@@ -1,5 +1,7 @@
 /* 正文渲染样式（编辑器组件 + @tau/themes token + @tau/ui 组件类）；颜色一律取 --tau-*。 */
 @import "@tau/blog/styles.css";
+/* @tau/blog 只带组件与工具类，不含 preflight；缺了它按钮会露出浏览器原生边框和底色 */
+@import "tailwindcss/preflight.css" layer(base);
 
 @custom-variant dark (.dark &);
 
@@ -28,20 +30,12 @@ button {
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-end;
+  gap: 2px;
   height: 48px;
   padding: 0 20px;
   background: color-mix(in srgb, var(--tau-bg-page) 88%, transparent);
   backdrop-filter: blur(8px);
-}
-.share-crumb {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 12.5px;
-  color: var(--tau-ink-3);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .share-paper {
   max-width: 760px;
@@ -53,24 +47,11 @@ button {
   box-shadow: var(--tau-shadow-paper, var(--tau-shadow-card));
 }
 .share-title {
-  margin: 0 0 10px;
+  margin: 0 0 28px;
   font-size: 30px;
   line-height: 1.3;
   letter-spacing: 0.01em;
   overflow-wrap: anywhere;
-}
-.share-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-bottom: 28px;
-  font-size: 12.5px;
-  color: var(--tau-ink-3);
-}
-.share-meta span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
 }
 .share-prose {
   font-size: 15.5px;
@@ -80,34 +61,6 @@ button {
 /* 图片加载占位与元素提示沿用编辑器的 --ed-bg-sunken；分享页改为浅一档的表面色，不铺深色底 */
 .share-prose .tau-editor {
   --ed-bg-sunken: var(--tau-bg-surface-hover);
-}
-
-.share-foot {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  max-width: 760px;
-  margin: 0 auto 40px;
-  padding: 0 8px;
-  font-size: 12px;
-  color: var(--tau-ink-3);
-}
-.share-foot-spacer {
-  flex: 1;
-}
-.share-foot-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 4px;
-  border: 0;
-  border-radius: var(--tau-radius-sm);
-  background: none;
-  color: var(--tau-ink-3);
-  cursor: pointer;
-}
-.share-foot-link:hover {
-  color: var(--tau-ink-1);
 }
 
 /* 准备正文时的骨架 */
@@ -232,9 +185,6 @@ button {
   .share-top {
     padding: 0 14px;
   }
-  .share-copy-label {
-    display: none;
-  }
   .share-paper {
     margin: 0;
     padding: 22px 20px 30px;
@@ -242,12 +192,8 @@ button {
     box-shadow: none;
   }
   .share-title {
+    margin-bottom: 20px;
     font-size: 23px;
-  }
-  .share-foot {
-    margin: 0;
-    padding: 16px 20px 32px;
-    background: var(--tau-bg-surface);
   }
 }
 

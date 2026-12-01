@@ -4,13 +4,11 @@
   "reader.copyLink": "複製連結",
   "reader.linkCopied": "連結已複製",
   "reader.copyFailed": "沒能複製，請手動複製網址列中的連結",
-  "reader.published": "{{date}}發布",
   "reader.preparing": "正在準備正文",
   "reader.contentFailed": "正文暫時沒能顯示",
   "reader.contentFailedHint": "可能是網路問題，請重新載入頁面。",
   "reader.reload": "重新載入",
-  "footer.sharedWith": "用 Tau 筆記分享",
-  "footer.report": "檢舉",
+  "reader.report": "檢舉",
   "placeholder.missing": "此內容無法在分享頁顯示",
   "placeholder.missingHint": "作者沒有隨分享發布顯示這部分內容所需的外掛。",
   "placeholder.missingInline": "無法顯示的內容",
@@ -45,5 +43,6 @@
   "report.gone": "這則分享已不存在",
   "placeholder.omittedMedia": "檔案未隨分享發布",
   "placeholder.omittedPlugin": "此內容未隨分享發布",
-  "reader.readingTime": "約 {{count}} 分鐘"
+  "reader.themeLight": "切換到淺色",
+  "reader.themeDark": "切換到深色"
 }

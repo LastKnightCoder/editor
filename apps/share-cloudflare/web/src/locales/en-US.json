@@ -4,13 +4,11 @@
   "reader.copyLink": "Copy link",
   "reader.linkCopied": "Link copied",
   "reader.copyFailed": "Couldn't copy. Copy the link from the address bar instead.",
-  "reader.published": "Published {{date}}",
   "reader.preparing": "Preparing content",
   "reader.contentFailed": "The content couldn't be shown",
   "reader.contentFailedHint": "This may be a network problem. Reload the page to try again.",
   "reader.reload": "Reload",
-  "footer.sharedWith": "Shared with Tau Notes",
-  "footer.report": "Report",
+  "reader.report": "Report",
   "placeholder.missing": "This content can't be shown on the share page",
   "placeholder.missingHint": "The author didn't include the plugin needed to show this part.",
   "placeholder.missingInline": "Unavailable content",
@@ -45,5 +43,6 @@
   "report.gone": "This share no longer exists",
   "placeholder.omittedMedia": "File not included in this share",
   "placeholder.omittedPlugin": "Content not included in this share",
-  "reader.readingTime": "{{count}} min read"
+  "reader.themeLight": "Switch to light mode",
+  "reader.themeDark": "Switch to dark mode"
 }
