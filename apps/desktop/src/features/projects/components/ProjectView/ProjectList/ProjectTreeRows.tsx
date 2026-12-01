@@ -201,7 +201,7 @@ export const ProjectTreeRows = memo(function ProjectTreeRows({
               }}
             >
               <div
-                className="grid overflow-hidden transition-[grid-template-rows] motion-reduce:transition-none"
+                className="grid grid-cols-1 overflow-hidden transition-[grid-template-rows] motion-reduce:transition-none"
                 style={{
                   gridTemplateRows:
                     animation.collapsed(row.key) || retention.hidden.has(row.key) ? "0fr" : "1fr",
