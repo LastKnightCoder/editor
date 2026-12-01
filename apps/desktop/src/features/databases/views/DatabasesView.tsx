@@ -4,7 +4,7 @@
  */
 
 import { useMemo, useState } from "react";
-import { Radio, Table } from "lucide-react";
+import { FileUp, Radio, Table } from "lucide-react";
 import { Menu } from "@tau/ui";
 import { usePage } from "@/page/PageProvider";
 import { EntityCockpit } from "@/features/shared/cockpit/EntityCockpit";
@@ -12,6 +12,7 @@ import type { CockpitCopy, CockpitItem, CockpitVisual } from "@/features/shared/
 import { useDatabasesSnapshot, useDatabaseMutations } from "../queries";
 import { useDatabasesI18n } from "../i18n";
 import { CreateDatabaseDialog } from "../CreateDatabaseDialog";
+import { ImportDatabaseFromFile } from "../ImportDatabaseFromFile";
 
 /* 模块色沿用原 projectTypeMeta 的数据表格紫罗兰（数据色，不进主题词表） */
 const VISUAL: CockpitVisual = {
@@ -57,7 +58,12 @@ export function DatabasesView() {
     [items, t]
   );
 
+  const openCreated = (created: { id: number }) =>
+    navigator.push("database-detail", { id: created.id });
+
   return (
+    <ImportDatabaseFromFile onCreated={openCreated}>
+      {pickFile => (
     <>
       <EntityCockpit
         prefsKey="databases"
@@ -82,14 +88,22 @@ export function DatabasesView() {
                 <span className="text-ink-3 text-[11.5px]">{t("view.menu.live.hint")}</span>
               </span>
             </Menu.Item>
+            <Menu.Item icon={<FileUp />} onSelect={pickFile}>
+              <span className="flex flex-col">
+                {t("view.menu.file.title")}
+                <span className="text-ink-3 text-[11.5px]">{t("view.menu.file.hint")}</span>
+              </span>
+            </Menu.Item>
           </>
         )}
       />
       <CreateDatabaseDialog
         open={creating}
         onClose={() => setCreating(false)}
-        onCreated={created => navigator.push("database-detail", { id: created.id })}
+        onCreated={openCreated}
       />
     </>
+      )}
+    </ImportDatabaseFromFile>
   );
 }

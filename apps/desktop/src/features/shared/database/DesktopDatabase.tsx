@@ -1,5 +1,10 @@
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Database, { type DatabaseProps, type DatabaseRef } from "@tau/database";
+import Database, {
+  type DatabaseDataTransferHost,
+  type DatabaseProps,
+  type DatabaseRef,
+} from "@tau/database";
+import { pickTableFile, readDroppedTableFile, saveTableExport } from "@/commands/data-table-io";
 import { toast } from "@tau/ui";
 import { patchDataTableRow } from "@/commands/data-table";
 import { getDatabaseConnection } from "@/services/command-context";
@@ -16,6 +21,8 @@ const rowCommands = { patchDataTableRow };
 
 export interface DesktopDatabaseProps extends DatabaseProps {
   tableId?: number;
+  /** 导出文件名与导入对话框里用的数据库名 */
+  exportTitle?: string;
   /** 调用方传入的 extensions 必须引用稳定（模块级常量或 useMemo）：Database 实例生命周期内变更会抛错 */
   extensions?: DatabaseProps["extensions"];
 }
@@ -24,6 +31,7 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
   (
     {
       tableId,
+      exportTitle,
       extensions,
       onRowCleanup,
       onDataChange,
@@ -149,6 +157,17 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
       },
       [isCurrent, onUpdateView]
     );
+    const dataTransfer = useMemo<DatabaseDataTransferHost>(
+      () => ({
+        title: exportTitle,
+        pickFile: pickTableFile,
+        readDroppedFile: readDroppedTableFile,
+        saveExport: async request => {
+          await saveTableExport(request);
+        },
+      }),
+      [exportTitle]
+    );
     return (
       <Database
         key={connectionId}
@@ -159,6 +178,7 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
         onUpdateView={onUpdateView ? updateView : undefined}
         ref={attachRef}
         extensions={combinedExtensions}
+        dataTransfer={dataTransfer}
         relations={relations}
         onDataChange={saveData}
         onViewConfigChange={saveView}

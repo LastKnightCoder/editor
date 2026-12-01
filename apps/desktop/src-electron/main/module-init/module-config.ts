@@ -6,6 +6,7 @@ import settingModule from "../modules/setting";
 import resourceModule from "../modules/resource";
 import fileModule from "../modules/file";
 import extraModule from "../modules/extra";
+import dataTableIoModule from "../modules/data-table-io";
 import fetchModule from "../modules/fetch";
 import pluginLocalModule from "../modules/plugin-local";
 import { registerPluginSecrets } from "../modules/plugin-secrets";
@@ -165,6 +166,12 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
     layer: InitLayer.BACKGROUND,
     dependencies: ["logger"],
     init: () => extraModule.init(),
+  },
+  {
+    name: "data-table-io",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger"],
+    init: () => dataTableIoModule.init(),
   },
   { name: "fetch", layer: InitLayer.BACKGROUND, dependencies: [], init: () => fetchModule.init() },
   {

@@ -85,8 +85,11 @@ export function toCsv(headers: readonly string[], rows: readonly ExportCell[][])
 }
 
 /** 制表符文本（Excel / Numbers 复制出来的格式）：引号包裹的格子可含换行与制表符 */
-export function parseTsv(text: string): string[][] {
-  const input = text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+export const parseTsv = (text: string) => parseDelimited(text, "\t");
+
+/** 分隔符文本（CSV / TSV，RFC 4180）：引号包裹的格子可含分隔符、换行与 "" 转义；兼容 BOM 与 CRLF */
+export function parseDelimited(text: string, delimiter: string): string[][] {
+  const input = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/\n$/, "");
   if (!input) return [];
   const rows: string[][] = [];
   let row: string[] = [];
@@ -101,7 +104,7 @@ export function parseTsv(text: string): string[][] {
       } else if (char === '"') quoted = false;
       else field += char;
     } else if (char === '"' && field === "") quoted = true;
-    else if (char === "\t") {
+    else if (char === delimiter) {
       row.push(field);
       field = "";
     } else if (char === "\n") {

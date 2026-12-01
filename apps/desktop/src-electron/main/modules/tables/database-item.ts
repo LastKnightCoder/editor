@@ -12,6 +12,44 @@ import { getNextModuleEntityId } from "./module-entity-id";
  * 明细仍是 data_tables / data_table_views，通过 data_table_id 指向，
  * data_tables.ref_count 的持有者由 project 换成了这里。
  */
+/** 导入建库的行数上限，与渲染进程的导入上限一致 */
+const INITIAL_ROW_LIMIT = 50_000;
+/** 导入建库只接受普通字段：关联、引用与公式需要另行配置 */
+const INITIAL_COLUMN_TYPES = new Set([
+  "text",
+  "number",
+  "select",
+  "multiSelect",
+  "date",
+  "checkbox",
+  "link",
+  "star",
+]);
+
+function checkInitialData(data: NonNullable<CreateDatabaseItem["initialData"]>) {
+  const { columns, rows } = data;
+  if (!Array.isArray(columns) || !columns.length || !Array.isArray(rows))
+    throw new Error("导入的数据为空");
+  if (rows.length > INITIAL_ROW_LIMIT) throw new Error(`一次最多导入 ${INITIAL_ROW_LIMIT} 行`);
+  const ids = new Set<string>();
+  for (const column of columns) {
+    if (typeof column?.id !== "string" || !column.id || ids.has(column.id))
+      throw new Error("导入的列标识无效");
+    if (typeof column.title !== "string" || !INITIAL_COLUMN_TYPES.has(column.type))
+      throw new Error(`不支持导入为「${String(column.type)}」类型的列`);
+    ids.add(column.id);
+  }
+  if (columns.filter(column => column.isPrimary).length !== 1)
+    throw new Error("导入的表需要一个主列");
+  const rowIds = new Set<string>();
+  for (const row of rows) {
+    if (typeof row?.id !== "string" || !row.id || rowIds.has(row.id))
+      throw new Error("导入的行标识无效");
+    rowIds.add(row.id);
+  }
+  return { columns, rows };
+}
+
 export default class DatabaseItemTable {
   static getListenEvents() {
     return {
@@ -79,21 +117,24 @@ export default class DatabaseItemTable {
         width: 200,
         isPrimary: true,
       };
+      const initialData = item.initialData ? checkInitialData(item.initialData) : null;
       const dataTable = DataTableTable.create(db, {
         columns: item.query
           ? []
-          : item.initialTable
-            ? item.initialTable.headers.map((title, index) => ({
-                id:
-                  item.initialTable?.columnIds?.[index] ??
-                  (index === 0 ? defaultColumn.id : uuidv4()),
-                title,
-                type: "text",
-                width: 200,
-                ...(index === 0 ? { isPrimary: true } : {}),
-              }))
-            : [defaultColumn],
-        rows: [],
+          : initialData
+            ? initialData.columns
+            : item.initialTable
+              ? item.initialTable.headers.map((title, index) => ({
+                  id:
+                    item.initialTable?.columnIds?.[index] ??
+                    (index === 0 ? defaultColumn.id : uuidv4()),
+                  title,
+                  type: "text",
+                  width: 200,
+                  ...(index === 0 ? { isPrimary: true } : {}),
+                }))
+              : [defaultColumn],
+        rows: initialData?.rows ?? [],
       });
       if (item.initialTable) {
         DataTableTable.update(db, {
