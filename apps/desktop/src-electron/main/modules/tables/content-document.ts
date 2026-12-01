@@ -91,7 +91,7 @@ export function inspectStoredContent(content: ContentNode[], contracts: ContentC
     const optional = CONTENT_ENTITY_OPTIONAL_SLOTS[contract.type];
     if (optional && contract.owner === optional.owner) {
       const target = node[optional.field];
-      if (isContentEntityReference(target) && target.kind === optional.kind)
+      if (isContentEntityReference(target) && optional.kinds.includes(target.kind))
         relations.push({ nodeId: node.collabId, slot: optional.slot, target });
     }
     node.children.forEach(child => visit(child, false, depth + 1));

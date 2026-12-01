@@ -55,7 +55,7 @@ export function collectWhiteboardRelations(
       typeof node.collabId === "string"
     ) {
       const target = node[optional.field];
-      if (isContentEntityReference(target) && target.kind === optional.kind)
+      if (isContentEntityReference(target) && optional.kinds.includes(target.kind))
         relations.push({ rootId, nodeId: node.collabId, slot: optional.slot, target });
     }
     node.children?.forEach(child => bodyNode(rootId, child));

@@ -268,14 +268,21 @@ fn relations(content: &Value, contracts: &Value) -> Result<Vec<Relation>, String
                 token(&reference["entityId"])?.to_owned(),
             ));
         }
-        let optional = match (contract["owner"].as_str(), contract["type"].as_str()) {
-            (Some("host.video-timestamp"), Some("video-timestamp"))
-            | (Some("host.video-screenshot"), Some("video-screenshot")) => Some("video-note"),
-            _ => None,
-        };
-        if let Some(kind) = optional {
+        // 时间戳的来源可以是视频笔记或音频笔记，截图只来自视频
+        let optional: Option<&[&str]> =
+            match (contract["owner"].as_str(), contract["type"].as_str()) {
+                (Some("host.video-timestamp"), Some("video-timestamp")) => {
+                    Some(&["video-note", "audio-note"])
+                }
+                (Some("host.video-screenshot"), Some("video-screenshot")) => Some(&["video-note"]),
+                _ => None,
+            };
+        if let Some(kinds) = optional {
             let reference = &node["source"];
-            if reference["kind"] == kind {
+            if let Some(kind) = reference["kind"]
+                .as_str()
+                .filter(|kind| kinds.contains(kind))
+            {
                 if let (Ok(source), Ok(entity)) =
                     (token(&reference["sourceId"]), token(&reference["entityId"]))
                 {
@@ -488,6 +495,7 @@ pub(super) fn write(
             ("whiteboard", "white_boards"),
             ("content", "contents"),
             ("video-note", "video_notes"),
+            ("audio-note", "audio_note_sources"),
         ] {
             let mut rows = tx
                 .prepare(&format!("SELECT id,create_time FROM {table}"))

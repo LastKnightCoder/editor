@@ -42,6 +42,7 @@ const KIND_LABEL: &[(&str, &str)] = &[
     ("flashcard", "闪卡"),
     ("vl-project", "Notebook"),
     ("video-note-item", "视频笔记"),
+    ("audio-note-item", "音频笔记"),
 ];
 
 fn kind_label(kind: &str) -> String {
@@ -829,6 +830,7 @@ fn parse_lineage_node(kind: &str, id: &str) -> Option<(String, String)> {
             | "flashcard"
             | "vl-project"
             | "video-note-item"
+            | "audio-note-item"
     ) {
         return Some((kind.to_string(), numeric.to_string()));
     }
@@ -1097,6 +1099,29 @@ fn resolve_lineage_node(conn: &Connection, kind: &str, node_id: &str) -> Option<
                 },
             })
         }
+        "audio-note-item" => {
+            let row = conn
+                .query_row(
+                    "SELECT n.title, (SELECT i.title FROM project_item i
+                       WHERE i.project_item_type = 'audio-note' AND i.ref_id = n.source_id
+                       ORDER BY i.id LIMIT 1)
+                     FROM audio_note_entries n WHERE n.id = ?1",
+                    params![numeric],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                )
+                .ok()?;
+            Some(ResolvedNode {
+                title: if row.0.trim().is_empty() {
+                    "未命名笔记".to_string()
+                } else {
+                    row.0
+                },
+                meta: match row.1.filter(|title| !title.trim().is_empty()) {
+                    Some(audio) => format!("音频笔记 · {audio}"),
+                    None => "音频笔记".to_string(),
+                },
+            })
+        }
         "flashcard" => {
             let row = conn
                 .query_row(
@@ -1280,17 +1305,19 @@ fn notebook_projections_of(conn: &Connection, content_ids: &[i64]) -> Vec<Contex
         .collect()
 }
 
-/** 与我共用正文的视频笔记（视频笔记「添加为卡片 / 文章 / 项目文档」是投影） */
-fn video_note_projections_of(
+/** 与我共用正文的视频 / 音频笔记（「添加为卡片 / 文章 / 项目文档」是投影） */
+fn media_note_projections_of(
     conn: &Connection,
     content_ids: &[i64],
+    table: &str,
+    kind: &str,
 ) -> Vec<ContextLineageItemData> {
     if content_ids.is_empty() {
         return vec![];
     }
     let marks = vec!["?"; content_ids.len()].join(",");
     let sql = format!(
-        "SELECT id, create_time FROM video_note_item WHERE content_id IN ({marks})
+        "SELECT id, create_time FROM {table} WHERE content_id IN ({marks})
          ORDER BY create_time DESC LIMIT {CONTEXT_LIMIT}"
     );
     let Ok(rows) = conn.prepare(&sql).and_then(|mut stmt| {
@@ -1303,10 +1330,10 @@ fn video_note_projections_of(
     };
     rows.into_iter()
         .filter_map(|(id, create_time)| {
-            let resolved = resolve_lineage_node(conn, "video-note-item", &id.to_string())?;
+            let resolved = resolve_lineage_node(conn, kind, &id.to_string())?;
             Some(to_lineage_item(
                 LineageEdgeRow {
-                    kind: "video-note-item".to_string(),
+                    kind: kind.to_string(),
                     node_id: id.to_string(),
                     relation: "derived".to_string(),
                     create_time,
@@ -1479,7 +1506,18 @@ pub fn entity_context_get(
     let sources = sources_of(&conn, &identities);
     let derived = derived_of(&conn, &identities, &content_ids);
     let mut notebook_projections = notebook_projections_of(&conn, &content_ids);
-    notebook_projections.extend(video_note_projections_of(&conn, &content_ids));
+    notebook_projections.extend(media_note_projections_of(
+        &conn,
+        &content_ids,
+        "video_note_item",
+        "video-note-item",
+    ));
+    notebook_projections.extend(media_note_projections_of(
+        &conn,
+        &content_ids,
+        "audio_note_entries",
+        "audio-note-item",
+    ));
     let usages = usages_of(&conn, &content_ids);
     let ai_meta = ai_meta_summary_of(&conn, &content_ids);
     let inline_sources = inline_link_sources(&conn, &content_ids);
