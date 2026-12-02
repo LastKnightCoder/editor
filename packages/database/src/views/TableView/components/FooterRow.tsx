@@ -207,9 +207,7 @@ const FooterCell: React.FC<{
 
     const radio = (definition: DatabaseAggregateDefinition) => (
       <Menu.RadioItem key={definition.op} value={definition.op}>
-        {isBuiltinOp(definition.op)
-          ? t(`formula.agg.${definition.op}` as const)
-          : definition.label}
+        {isBuiltinOp(definition.op) ? t(`formula.agg.${definition.op}` as const) : definition.label}
       </Menu.RadioItem>
     );
 
@@ -254,7 +252,9 @@ const FooterCell: React.FC<{
                 {extension.length > 0 && <Menu.Separator />}
                 {extension.map(radio)}
                 <Menu.Separator />
-                <Menu.RadioItem value={FORMULA_OPTION}>{t("table.footer.formulaOption")}</Menu.RadioItem>
+                <Menu.RadioItem value={FORMULA_OPTION}>
+                  {t("table.footer.formulaOption")}
+                </Menu.RadioItem>
               </Menu.RadioGroup>
             </Menu>
             <FooterFormulaDialog
@@ -298,7 +298,7 @@ const FooterRow: React.FC<FooterRowProps> = memo(
 
     return (
       <div className="group/footer border-line-1 bg-surface sticky bottom-0 z-10 flex w-full min-w-max flex-row border-t">
-        <div className="border-line-2 box-border h-9 w-[50px] min-w-[50px] border-r" />
+        <div className="border-line-2 box-border h-9 w-[52px] min-w-[52px] border-r" />
         {columnOrder.map(columnId => {
           const column = columns.find(col => col.id === columnId);
           if (!column) return null;

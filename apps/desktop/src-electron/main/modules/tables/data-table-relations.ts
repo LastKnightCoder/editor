@@ -252,3 +252,131 @@ export function removeRowReferences(
   }
   return dirty;
 }
+
+interface RowReferenceChange {
+  sourceId: number;
+  rowId: string;
+  columnId: string;
+  config: string;
+  before: string[];
+  after: string[];
+}
+
+export function collectRowReferenceChanges(
+  db: Database.Database,
+  owner: number,
+  removedIds: readonly string[],
+  includeSelf = false
+): RowReferenceChange[] {
+  if (!removedIds.length) return [];
+  const removed = new Set(removedIds);
+  const candidates = db
+    .prepare(
+      "SELECT DISTINCT t.id FROM data_tables t, json_each(t.columns) c WHERE t.ref_count > 0 AND json_extract(c.value, '$.type') = 'relation' AND json_extract(c.value, '$.config.targetTableId') = ?"
+    )
+    .all(owner) as Array<{ id: number }>;
+  const changes: RowReferenceChange[] = [];
+  for (const { id } of candidates) {
+    if (!includeSelf && id === owner) continue;
+    const source = loadTarget(db, id);
+    if (!source) continue;
+    for (const column of source.columns) {
+      if (!isRelation(column) || targetIdOf(column) !== owner) continue;
+      for (const row of source.rows) {
+        const before = idsOf(row[column.id]);
+        const after = before.filter(id => !removed.has(id));
+        if (before.length === after.length) continue;
+        changes.push({
+          sourceId: id,
+          rowId: row.id,
+          columnId: column.id,
+          config: JSON.stringify(column.config),
+          before,
+          after,
+        });
+      }
+    }
+  }
+  return changes;
+}
+
+export function serializeRowReferenceUndo(
+  db: Database.Database,
+  owner: number,
+  changes: RowReferenceChange[]
+): string | undefined {
+  if (!changes.length) return undefined;
+  const sources = new Map<number, ReturnType<typeof loadTarget>>();
+  return JSON.stringify({
+    owner,
+    changes: changes.map(change => {
+      if (!sources.has(change.sourceId))
+        sources.set(change.sourceId, loadTarget(db, change.sourceId));
+      const row = sources.get(change.sourceId)?.rows.find(row => row.id === change.rowId);
+      return { ...change, after: idsOf(row?.[change.columnId]) };
+    }),
+  });
+}
+
+const stringIds = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(item => typeof item === "string");
+
+function isRowReferenceChange(value: unknown): value is RowReferenceChange {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.sourceId === "number" &&
+    Number.isSafeInteger(item.sourceId) &&
+    item.sourceId > 0 &&
+    typeof item.rowId === "string" &&
+    typeof item.columnId === "string" &&
+    typeof item.config === "string" &&
+    stringIds(item.before) &&
+    stringIds(item.after)
+  );
+}
+
+export function restoreRowReferences(
+  db: Database.Database,
+  owner: number,
+  insertedIds: readonly string[],
+  receipt: string
+): Set<number> {
+  const parsed: unknown = JSON.parse(receipt);
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    !("owner" in parsed) ||
+    parsed.owner !== owner ||
+    !("changes" in parsed) ||
+    !Array.isArray(parsed.changes)
+  )
+    throw new Error("DATA_TABLE_CONFLICT: 撤销关联凭据无效");
+  const inserted = new Set(insertedIds);
+  const dirty = new Map<number, TableData>();
+  for (const raw of parsed.changes as unknown[]) {
+    if (!isRowReferenceChange(raw) || raw.sourceId === owner)
+      throw new Error("DATA_TABLE_CONFLICT: 撤销关联凭据无效");
+    const removed = raw.before.filter((id: string) => !raw.after.includes(id));
+    if (!removed.some((id: string) => inserted.has(id))) continue;
+    const source = dirty.get(raw.sourceId) ?? loadTarget(db, raw.sourceId);
+    const column = source?.columns.find(column => column.id === raw.columnId);
+    const row = source?.rows.find(row => row.id === raw.rowId);
+    if (
+      !source ||
+      !isRelation(column) ||
+      targetIdOf(column) !== owner ||
+      JSON.stringify(column.config) !== raw.config ||
+      !row ||
+      JSON.stringify(idsOf(row[column.id])) !== JSON.stringify(raw.after)
+    )
+      throw new Error("DATA_TABLE_CONFLICT: 被清理的关联已发生变化，未执行撤销");
+    const restored = raw.before.filter((id: string) => raw.after.includes(id) || inserted.has(id));
+    source.rows = source.rows.map(item =>
+      item.id === row.id ? { ...item, [column.id]: restored } : item
+    );
+    dirty.set(raw.sourceId, source);
+  }
+  for (const [id, source] of dirty) writeTable(db, id, source, false);
+  return new Set(dirty.keys());
+}

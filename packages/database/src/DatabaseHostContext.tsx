@@ -66,7 +66,15 @@ export interface DatabaseImageProps {
   onLoadError?: () => void;
 }
 
+export interface RowDeleteImpact {
+  bodyCount: number;
+  relationRowCount: number;
+  relationTables: string[];
+  details?: string[];
+}
+
 export interface DatabaseSlots {
+  getRowDeleteImpact?: (rowIds: readonly string[]) => Promise<RowDeleteImpact>;
   RowDetailBody?: ComponentType<RowDetailBodyProps>;
   /** 派生结果移除行时保留已打开的详情，源对象的存活由宿主正文插槽核对。 */
   retainRowDetail?: boolean;
@@ -76,6 +84,13 @@ export interface DatabaseSlots {
   coverGradient?: (rowId: string) => string;
   /** hook 插槽：在组件内调用，取得把消息交给模型并返回回答文本的函数（失败时抛错），返回 undefined 时公式构造器不显示 AI 输入框。插槽在实例内必须稳定 */
   useFormulaAssist?: () => ((messages: FormulaAssistMessage[]) => Promise<string>) | undefined;
+  /** 复制行时由宿主克隆私有持久化字段（如行内正文、富文本单元格正文）；返回 null 表示克隆失败并中止 */
+  prepareDuplicateRow?: (
+    sourceRow: RowData,
+    columns: readonly ColumnDef[]
+  ) => Promise<Partial<RowData> | null>;
+  /** 判定该行是否附带宿主正文，用于批量删除影响提示 */
+  hasRowBody?: (row: RowData) => boolean;
 }
 
 export interface FormulaAssistMessage {

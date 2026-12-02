@@ -23,6 +23,7 @@ export interface UseEditDatabaseDeps {
     rows: DatabaseRowChanges;
     columns?: ColumnDef[];
     expectedColumns?: ColumnDef[];
+    restore?: string;
   }) => Promise<DataTable | null>;
   getDataTableDetail: (
     tableId: DataTableTarget
@@ -116,6 +117,7 @@ export function useEditDatabase(
         ? await deps.updateDataTableChanges({
             id: tableId,
             rows: change.rows,
+            ...(change.restore ? { restore: change.restore } : {}),
             ...(change.columnsChanged
               ? { columns: data.columns, expectedColumns: change.expectedColumns ?? table.columns }
               : {}),

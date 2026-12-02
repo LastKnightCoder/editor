@@ -26,5 +26,7 @@ export {
   type RelatedTable,
   type RelatedTables,
 } from "../core/relations";
+export { diffRows } from "../core/changes";
+export { DatabaseSaveError, revertRejectedData } from "../core/reconcile";
 export type { RawCell } from "../core/cells";
 export { toCsv, parseDelimited, type ExportCell } from "../core/clipboard";

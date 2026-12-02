@@ -274,7 +274,20 @@ export function useDesktopRelations(
           rows: { upsert: [row], remove: [], inserted: [row.id] },
         });
         if (!result || !isCurrent() || !epoch.active || epoch !== lifetime.current) return null;
-        await loadTargets([targetId]);
+        reads.current.set(targetId, (reads.current.get(targetId) ?? 0) + 1);
+        setSnapshot(previous => {
+          const tables = new Map(previous.binding === commands ? previous.tables : []);
+          const missing = new Set(previous.binding === commands ? previous.missing : []);
+          tables.set(targetId, {
+            id: targetId,
+            title: tables.get(targetId)?.title ?? "",
+            columns: result.columns,
+            rows: result.rows,
+          });
+          missing.delete(targetId);
+          return { binding: commands, tables, missing };
+        });
+        await loadTargets([targetId]).catch(reportReadFailure);
         return isCurrent() && epoch.active && epoch === lifetime.current ? row.id : null;
       },
       patchRow: async (targetId, rowId, patch, expected) => {

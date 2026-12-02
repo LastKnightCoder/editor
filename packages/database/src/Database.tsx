@@ -13,6 +13,7 @@ import { useThemeStore } from "@tau/themes/react";
 import { DatabaseHostContext } from "./DatabaseHostContext";
 import { RelationContext } from "./RelationHostContext";
 import { emptyRelated } from "./core/relations";
+import { DatabaseSaveError } from "./core/reconcile";
 import { DatabaseWriteContext } from "./DatabaseWriteContext";
 import { DatabaseFocusContext } from "./DatabaseFocusContext";
 
@@ -79,6 +80,9 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
       extensions = emptyExtensions,
       relations,
       dataTransfer,
+      prepareDuplicateRow,
+      hasRowBody,
+      getRowDeleteImpact,
       onRowCleanup,
       onDetachedRowPatch,
       onDataChange,
@@ -207,42 +211,62 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
     const [confirmDeleteViewId, setConfirmDeleteViewId] = useState<number | null>(null);
 
     // 暴露 ref 方法
-    useImperativeHandle(ref, () => ({
-      dispatch: (command, source) => store.getState().dispatch(command, source),
-      setQuery: query => store.getState().setQuery(query),
-      deleteRow: (rowId: string) => {
-        store.getState().deleteRow(rowId);
-      },
-      addRow: (rowData?: Partial<RowData>) => {
-        store.getState().addRow(rowData);
-      },
-      updateRow: (rowId: string, data: Partial<RowData>) => {
-        if (!store.getState().rows.some(row => row.id === rowId)) return;
-        store.getState().dispatch({
-          type: "rows.apply",
-          changes: { upsert: [{ ...data, id: rowId }], remove: [] },
-        });
-        store.getState().commitHistory();
-      },
-      getRows: () => {
-        return store.getState().rows;
-      },
-      getColumns: () => store.getState().columns,
-      subscribeData: listener =>
-        store.subscribe((state, previous) => {
-          if (state.columns !== previous.columns || state.rows !== previous.rows)
-            listener({ columns: state.columns, rows: state.rows });
-        }),
-      openRowDetail: rowId => store.getState().requestRowDetail(rowId),
-    }));
+    useImperativeHandle(
+      ref,
+      () => ({
+        dispatch: (command, source) => store.getState().dispatch(command, source),
+        setQuery: query => store.getState().setQuery(query),
+        deleteRow: (rowId: string) => {
+          store.getState().deleteRow(rowId);
+        },
+        addRow: (rowData?: Partial<RowData>) => {
+          store.getState().addRow(rowData);
+        },
+        updateRow: (rowId: string, data: Partial<RowData>) => {
+          if (!store.getState().rows.some(row => row.id === rowId)) return;
+          store.getState().dispatch({
+            type: "rows.apply",
+            changes: { upsert: [{ ...data, id: rowId }], remove: [] },
+          });
+          store.getState().commitHistory();
+        },
+        getRows: () => {
+          return store.getState().rows;
+        },
+        getColumns: () => store.getState().columns,
+        subscribeData: listener =>
+          store.subscribe((state, previous) => {
+            if (state.columns !== previous.columns || state.rows !== previous.rows)
+              listener({ columns: state.columns, rows: state.rows });
+          }),
+        openRowDetail: rowId => store.getState().requestRowDetail(rowId),
+      }),
+      [store]
+    );
 
     useEffect(() => {
       subscriptionActive.current = true;
       const unsubscribe = store.subscribe((state, prevState) => {
         const change = state.lastChange;
         if (!change || change === prevState.lastChange || change.source !== "user") return;
-        if (change.dataChanged)
-          onDataChange?.({ columns: state.columns, rows: state.rows }, change);
+        if (change.dataChanged) {
+          const submitted = { columns: state.columns, rows: state.rows };
+          const reject = (error: unknown) => {
+            if (error instanceof DatabaseSaveError)
+              store.getState().rejectChange({ ...change, before: error.before }, error.submitted);
+            else store.getState().rejectChange(change, submitted);
+            console.error(
+              "保存数据库变更失败:",
+              error instanceof DatabaseSaveError ? error.cause : error
+            );
+          };
+          try {
+            const result = onDataChange?.(submitted, change);
+            if (result) void Promise.resolve(result).catch(reject);
+          } catch (error) {
+            queueMicrotask(() => reject(error));
+          }
+        }
         if (change.viewChanged) onViewConfigChange?.(state.viewConfig);
       });
 
@@ -261,8 +285,14 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
         store.getState().moveCellSelection(direction, extend);
       },
       e => {
-        const { selectedCell, editingCell, columns } = store.getState();
-        if (selectedCell && !editingCell && !readonly) {
+        const { selectedCell, selectionAnchor, editingCell, columns } = store.getState();
+        // 多格选区不进入单格编辑（单列多格的 Enter 交给 TableView 打开快捷改值）
+        const isMultiRange =
+          selectionAnchor &&
+          selectedCell &&
+          (selectionAnchor.rowId !== selectedCell.rowId ||
+            selectionAnchor.columnId !== selectedCell.columnId);
+        if (selectedCell && !isMultiRange && !editingCell && !readonly) {
           const column = columns.find(col => col.id === selectedCell.columnId);
           if (!column) return;
           const plugin = pluginMgr.getPlugin(column.type);
@@ -449,10 +479,23 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
       bare,
     ]);
 
+    const hostSlots = useMemo(
+      () =>
+        prepareDuplicateRow || hasRowBody || getRowDeleteImpact
+          ? {
+              ...slots,
+              ...(prepareDuplicateRow ? { prepareDuplicateRow } : {}),
+              ...(hasRowBody ? { hasRowBody } : {}),
+              ...(getRowDeleteImpact ? { getRowDeleteImpact } : {}),
+            }
+          : slots,
+      [slots, prepareDuplicateRow, hasRowBody, getRowDeleteImpact]
+    );
+
     return (
       <DataTransferHostContext.Provider value={dataTransfer ?? null}>
         <RelationContext.Provider value={relationContext}>
-          <DatabaseHostContext.Provider value={slots}>
+          <DatabaseHostContext.Provider value={hostSlots}>
             <DatabaseFocusContext.Provider value={restoreFocus}>
               <DatabaseWriteContext.Provider value={commitRowPatch}>
                 <DatabaseContext.Provider value={store}>

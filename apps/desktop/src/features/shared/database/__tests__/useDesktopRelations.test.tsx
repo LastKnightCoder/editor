@@ -14,13 +14,14 @@ import {
 const transport = vi.hoisted(() => ({
   read: vi.fn(),
   patch: vi.fn(),
+  update: vi.fn(),
   list: vi.fn(),
   changed: new Set<(event: unknown, message: { databaseName: string; tableId: number }) => void>(),
 }));
 vi.mock("@/commands/data-table", () => ({
   getDataTableById: transport.read,
   patchDataTableRow: transport.patch,
-  updateDataTableChanges: vi.fn(),
+  updateDataTableChanges: transport.update,
 }));
 vi.mock("@/commands/database-item", () => ({ listDatabaseItems: transport.list }));
 vi.mock("@/electron", () => ({
@@ -88,6 +89,7 @@ async function changed(id: number) {
 beforeEach(() => {
   transport.read.mockReset();
   transport.patch.mockReset();
+  transport.update.mockReset();
   transport.changed.clear();
   rememberDatabaseConnection({ databaseName: "a.db", connectionId: "before" });
   writes.current = { pending: 0, epoch: 0 };
@@ -193,4 +195,25 @@ it("刷新读取期间启动保存时丢弃旧读取，保留本地列和行修�
   await act(async () => complete?.(table(1, "旧结果", columns)));
   expect(store.getState().columns.map(column => column.id)).toContain("local");
   expect(store.getState().rows[0].title).toBe("草稿");
+});
+
+it("关联行已创建后刷新失败仍返回创建结果，避免重试重复创建", async () => {
+  await render();
+  const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  transport.update.mockImplementation(async input => {
+    const target = tables.get(2);
+    if (!target) throw new Error("目标表不存在");
+    const updated = { ...target, rows: [...target.rows, ...input.rows.upsert] };
+    tables.set(2, updated);
+    transport.read.mockRejectedValue(new Error("refresh unavailable"));
+    return updated;
+  });
+  let created: string | null | undefined;
+  await act(async () => {
+    created = await latest?.createRow?.(2, "新增");
+  });
+  const result = latest?.related.tables.get(2)?.rows.find(row => row.id === created);
+  expect(result?.title).toBe("新增");
+  expect(tables.get(2)?.rows.filter(row => row.title === "新增")).toEqual([result]);
+  report.mockRestore();
 });

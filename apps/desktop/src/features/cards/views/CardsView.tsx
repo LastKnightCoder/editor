@@ -94,8 +94,6 @@ export function CardsView() {
   const [exportingImage, setExportingImage] = useState<ContentSessionTarget | null>(null);
   const [exportingEpub, setExportingEpub] = useState<ICard | null>(null);
   const [exportingPdf, setExportingPdf] = useState<ICard | null>(null);
-  /** 数据库视图删除确认桥：其 onDeleteCard 约定 Promise resolve 即删行、reject 即取消 */
-  const deleteBridge = useRef<{ resolve(): void; reject(error: Error): void } | null>(null);
 
   /* sorted = 排序全集（表格 allCards），filtered = 标签过滤结果 */
   const sorted = useMemo(() => sortCards(feed.cards), [feed.cards]);
@@ -124,14 +122,10 @@ export function CardsView() {
   );
   usePageBreadcrumb("cards", breadcrumbNode);
 
-  /* 数据库视图删除确认桥：确认 / 取消结果由 ConfirmDialog 回调经 bridge 推进 */
-  const handleDatabaseDelete = (cardId: number) =>
-    new Promise<void>((resolve, reject) => {
-      const card = feed.cards.find(item => item.id === cardId);
-      if (!card) return reject(new Error("card not found"));
-      setPendingDelete(card);
-      deleteBridge.current = { resolve, reject };
-    });
+  const handleDatabaseDelete = async (cardId: number) => {
+    await mutations.remove.mutateAsync(cardId);
+    if (previewCardId === cardId) setPreviewCardId(null);
+  };
 
   /* 导出 / 演示需要全文：经单卡详情键按需取（与弹窗共用缓存），列表预览块不承载全文 */
   const requireFullCard = async (card: ICard): Promise<ICard | null> => {
@@ -364,8 +358,6 @@ export function CardsView() {
         onOpenChange={open => {
           if (open) return;
           setPendingDelete(null);
-          deleteBridge.current?.reject(new Error("取消删除卡片"));
-          deleteBridge.current = null;
         }}
         title={t("action.delete")}
         description={
@@ -385,14 +377,11 @@ export function CardsView() {
             await mutations.remove.mutateAsync(pendingDelete.id);
             /* 删除的是正在预览的卡片时直接收起预览（不走关闭落盘，卡片已不存在） */
             if (previewCardId === pendingDelete.id) setPreviewCardId(null);
-            deleteBridge.current?.resolve();
             toast.success(t("delete.success"));
           } catch {
-            deleteBridge.current?.reject(new Error("删除卡片失败"));
             toast.error(t("delete.failed"));
           } finally {
             setPendingDelete(null);
-            deleteBridge.current = null;
           }
         }}
       />

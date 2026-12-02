@@ -5,12 +5,19 @@ import type { DatabaseExtension, DatabaseProps } from "@tau/database";
 import { defineDatabaseExtension } from "@tau/database";
 import { DesktopDatabase } from "../DesktopDatabase";
 import { desktopDatabaseExtension } from "../desktopExtension";
+import { rememberDatabaseConnection } from "@/services/command-context";
 
 const mocks = vi.hoisted(() => ({
   active: "a",
   props: null as DatabaseProps | null,
   deleteContent: vi.fn(async () => 1),
   patchRow: vi.fn(async () => true),
+  getContent: vi.fn(async (id: number) => ({
+    content: [{ type: "paragraph", children: [{ text: String(id) }] }],
+    count: 1,
+    contracts: {},
+  })),
+  createPending: vi.fn(async (): Promise<number | null> => 71),
 }));
 vi.mock("@tau/database", () => ({
   LinkPlugin: { type: "link" },
@@ -23,10 +30,15 @@ vi.mock("@tau/database", () => ({
 vi.mock("@/stores/useSettingStore", () => ({
   default: { getState: () => ({ setting: { database: { active: mocks.active } } }) },
 }));
-vi.mock("@/commands/content", () => ({ deleteContent: mocks.deleteContent }));
+vi.mock("@/commands/content", () => ({
+  deleteContent: mocks.deleteContent,
+  getContentById: mocks.getContent,
+  createPendingContent: mocks.createPending,
+}));
 vi.mock("@/commands/data-table", () => ({
   patchDataTableRow: mocks.patchRow,
   getDataTableById: vi.fn(async () => null),
+  getDataTableDetail: vi.fn(async () => ({ table: null, views: [] })),
   updateDataTableChanges: vi.fn(async () => null),
 }));
 vi.mock("@/components/LocalImage", () => ({ default: () => null }));
@@ -183,3 +195,99 @@ it("扩展集经稳定合并传入：桌面扩展在前、调用方扩展跟随�
     host.remove();
   }
 });
+
+const withCloneHost = async (
+  run: (prepare: NonNullable<DatabaseProps["prepareDuplicateRow"]>) => Promise<void>
+) => {
+  mocks.active = "a";
+  mocks.getContent.mockClear();
+  mocks.createPending.mockReset();
+  let nextId = 100;
+  mocks.createPending.mockImplementation(async () => ++nextId);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <DesktopDatabase
+          columns={[]}
+          data={[]}
+          views={[]}
+          activeViewId={1}
+          viewConfig={{ columnOrder: [], rowOrder: [], sorts: [], filters: null }}
+        />
+      )
+    );
+    const prepare = mocks.props?.prepareDuplicateRow;
+    if (!prepare) throw new Error("桌面宿主未提供复制能力");
+    await run(prepare);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+};
+
+it("复制行的正文和每个富文本条目分别创建独立的 pending 正文", async () => {
+  await withCloneHost(async prepare => {
+    const source = {
+      id: "row",
+      detailContentId: 17,
+      notes: [
+        { id: "first", contentId: 42 },
+        { id: "second", contentId: 43 },
+      ],
+    };
+    const result = await prepare(source, [{ id: "notes", title: "笔记", type: "rich-text" }]);
+    expect(result?.detailContentId).toBe(101);
+    expect(result?.notes).toEqual([
+      { id: expect.any(String), contentId: 102 },
+      { id: expect.any(String), contentId: 103 },
+    ]);
+    expect(result?.notes).not.toEqual(source.notes);
+    expect(mocks.getContent.mock.calls.map(([id]) => id)).toEqual([17, 42, 43]);
+    expect(mocks.createPending).toHaveBeenNthCalledWith(
+      1,
+      [{ type: "paragraph", children: [{ text: "17" }] }],
+      1,
+      {}
+    );
+    expect(source.notes.map(item => item.contentId)).toEqual([42, 43]);
+  });
+});
+
+it("正文克隆中途失败时返回失败，不回退到共享原始正文引用", async () => {
+  await withCloneHost(async prepare => {
+    mocks.createPending.mockResolvedValueOnce(101).mockResolvedValueOnce(null);
+    const result = await prepare(
+      { id: "r", detailContentId: 17, notes: [{ id: "n", contentId: 42 }] },
+      [{ id: "notes", title: "笔记", type: "rich-text" }]
+    );
+    expect(result).toBeNull();
+    expect(mocks.createPending).toHaveBeenCalledTimes(2);
+  });
+});
+
+it.each(["switch", "reconnect"])(
+  "克隆等待期间 %s 后丢弃旧结果，空正文行也不能绕过连接检查",
+  async change => {
+    await withCloneHost(async prepare => {
+      let finish: (id: number) => void = () => undefined;
+      mocks.createPending.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            finish = resolve;
+          })
+      );
+      const pending = prepare({ id: "r", detailContentId: 17 }, []);
+      await act(async () => {
+        await Promise.resolve();
+        if (change === "switch") mocks.active = "b";
+        else rememberDatabaseConnection({ databaseName: "a", connectionId: "clone-reconnected" });
+        finish(101);
+      });
+      expect(await pending).toBeNull();
+      expect(await prepare({ id: "empty" }, [])).toBeNull();
+    });
+  }
+);

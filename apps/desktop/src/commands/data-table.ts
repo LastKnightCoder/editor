@@ -48,9 +48,16 @@ export const updateDataTableChanges = async (
 };
 
 export const getDataTableDetail = async (
-  id: DataTableTarget
-): Promise<{ table: DataTable | null; views: DataTableView[] }> => {
-  return invoke("data-table:get-detail", id);
+  id: DataTableTarget,
+  removedIds?: string[]
+): Promise<{
+  table: DataTable | null;
+  views: DataTableView[];
+  deleteImpact?: import("@/types/data-table-commands").DataTableDeleteImpact;
+}> => {
+  return removedIds
+    ? invoke("data-table:get-detail", id, removedIds)
+    : invoke("data-table:get-detail", id);
 };
 
 export const setActiveDataTableView = async (

@@ -19,9 +19,34 @@ import PluginManager from "./PluginManager";
 import { emptyQuery, projectDatabase, type DatabaseProjection } from "./core/projection";
 import { emptyRelated, isDerivedFieldType, type RelatedTables } from "./core/relations";
 import type { CellChanges } from "./core/cellChanges";
+import type { FillMode, FillTarget } from "./core/fill";
+import type { CellRange } from "./core/selection";
 import type { ImportUndo } from "./core/importPlan";
 import type { CellInput } from "./core/cells";
 import { revertImportedOptions } from "./plugins/SelectPlugin/textOptions";
+
+export interface LastFillState {
+  source: CellRange;
+  target: FillTarget;
+  mode: FillMode;
+  modes: FillMode[];
+  sourceSnapshot: Map<string, CellValue>;
+  historyRevision: number;
+}
+
+export interface BatchFeedback {
+  kind: "duplicated" | "deleted";
+  count: number;
+  hiddenCount?: number;
+  nonce: number;
+}
+
+export interface ApplyCellChangesOptions {
+  /** 将新增行紧贴插入此行之后（按 viewConfig.rowOrder）；缺省追加末尾 */
+  insertAfterRowId?: string;
+  /** 仅在历史修订仍匹配时替换当前快照，不增加撤销步数 */
+  replaceHistory?: number;
+}
 
 export interface PasteResult {
   written: number;
@@ -50,7 +75,7 @@ export interface ImportResult {
   reverted?: boolean;
 }
 import { applyRowChanges, diffRows } from "./core/changes";
-import { reconcileDataset } from "./core/reconcile";
+import { reconcileDataset, revertRejectedData } from "./core/reconcile";
 import { syncSelfRelationRows } from "./core/relation-write";
 import { cloneViewOptions, setViewOptions } from "./core/viewOptions";
 import { ViewRegistry } from "./views/ViewRegistry";
@@ -94,6 +119,8 @@ interface TableState {
   /** 撤销历史（含创建时的基线快照），只覆盖行与列数据 */
   history: TableSnapshot[];
   historyIndex: number;
+  historyRevision: number;
+  rejectChange(change: DatabaseChange, submitted: { columns: ColumnDef[]; rows: RowData[] }): void;
 
   updateCellValue: (rowId: string, columnId: string, value: CellValue) => void;
   /** 批量修改单元格（受控命令 API 使用）：一次 produce、一次 commitHistory */
@@ -107,8 +134,21 @@ interface TableState {
   /** 区域选区的锚点；为 null 时选区就是 selectedCell 一格 */
   selectionAnchor: CellCoord | null;
   selectRange: (anchor: CellCoord, focus: CellCoord) => void;
-  /** 一次批量写入（粘贴、清空、导入）：一次提交、一步撤销 */
-  applyCellChanges: (changes: CellChanges) => void;
+  /** 一次批量写入（粘贴、清空、导入、填充、复制行）：一次提交、一步撤销 */
+  applyCellChanges: (changes: CellChanges, options?: ApplyCellChangesOptions) => void;
+  /** 多行勾选态（与单元格选区互斥） */
+  checkedRowIds: string[];
+  lastCheckedRowId: string | null;
+  toggleRowChecked: (rowId: string, extend?: boolean) => void;
+  toggleAllRowsChecked: () => void;
+  setCheckedRowIds: (rowIds: readonly string[]) => void;
+  clearCheckedRows: () => void;
+  /** 最近一次拖拽填充上下文，供右下角「填充选项」原地重算；任意其他编辑或选区变化时清空 */
+  lastFill: LastFillState | null;
+  setLastFill: (fill: LastFillState | null) => void;
+  /** 批量复制/删除后的一次性提示（支持撤销与筛选隐藏提示） */
+  batchFeedback: BatchFeedback | null;
+  setBatchFeedback: (feedback: BatchFeedback | null) => void;
   /** 粘贴或导入后转换不了、已留空的格子，下一次编辑前标出 */
   cellMarks: CellCoord[];
   setCellMarks: (marks: CellCoord[]) => void;
@@ -168,8 +208,10 @@ const HISTORY_LIMIT = 50;
 const createSnapshot = (
   state: Pick<TableState, "columns" | "rows"> & {
     viewConfig: Pick<TableViewConfig, "columnOrder" | "rowOrder">;
-  }
+  },
+  operation: object = {}
 ): TableSnapshot => ({
+  operation,
   columns: JSON.parse(JSON.stringify(state.columns)),
   rows: JSON.parse(JSON.stringify(state.rows)),
   columnOrder: [...state.viewConfig.columnOrder],
@@ -247,10 +289,15 @@ export const createDatabaseStore = (
     viewConfig,
   });
   return create<TableState>((setState, get) => {
+    const navigations = new WeakMap<
+      object,
+      { history: TableSnapshot[]; from: number; to: number }
+    >();
     const commit = (
       update: Parameters<typeof setState>[0],
       source: DatabaseChange["source"] = "user",
-      preserveHistory = false
+      preserveHistory = false,
+      historyChange?: DatabaseChange["history"]
     ) => {
       const before = get();
       let patch = typeof update === "function" ? update(before) : update;
@@ -309,12 +356,30 @@ export const createDatabaseStore = (
         dataChanged && source === "external" && !preserveHistory
           ? { history: [createSnapshot(next)], historyIndex: 0 }
           : undefined;
+      const visibleRowIds = new Set(projection.rowIds);
+      const checkedRowIds =
+        switchedView || (dataChanged && source === "external")
+          ? []
+          : next.checkedRowIds.filter(id => visibleRowIds.has(id));
+      const lastCheckedRowId =
+        checkedRowIds.length && next.lastCheckedRowId && visibleRowIds.has(next.lastCheckedRowId)
+          ? next.lastCheckedRowId
+          : null;
+      const contextChanged =
+        switchedView || dataChanged || viewChanged || next.query !== before.query;
+      const lastFill = contextChanged ? null : next.lastFill;
       setState({
         ...patch,
         ...(externalReset ?? {}),
         views: next.views,
         projection,
         cellRevealRequest,
+        checkedRowIds,
+        lastCheckedRowId,
+        lastFill,
+        batchFeedback: contextChanged ? null : next.batchFeedback,
+        historyRevision:
+          dataChanged && source === "external" ? before.historyRevision + 1 : next.historyRevision,
         selectedCell: switchedView ? null : validCell(next.selectedCell),
         editingCell: switchedView ? null : validCell(next.editingCell),
         selectionAnchor: switchedView ? null : validCell(next.selectionAnchor),
@@ -324,6 +389,12 @@ export const createDatabaseStore = (
           dataChanged || viewChanged
             ? {
                 source,
+                ...(source === "user" && dataChanged
+                  ? {
+                      history: historyChange ?? { entry: {}, direction: "forward" as const },
+                      before: { columns: before.columns, rows: before.rows },
+                    }
+                  : {}),
                 dataChanged,
                 viewChanged,
                 columnsChanged: next.columns !== before.columns,
@@ -334,7 +405,11 @@ export const createDatabaseStore = (
       });
     };
     const set = (update: Parameters<typeof setState>[0]) => commit(update);
-    const restoreSnapshot = (snapshot: TableSnapshot, historyIndex: number) => {
+    const restoreSnapshot = (
+      snapshot: TableSnapshot,
+      historyIndex: number,
+      historyChange?: DatabaseChange["history"]
+    ) => {
       commit(
         produce<TableState>(state => {
           // 列宽属视图配置：恢复的列保留当前列宽，缺 width 记录的按快照值补齐
@@ -368,7 +443,9 @@ export const createDatabaseStore = (
             state.viewConfig = { ...state.viewConfig, columnOrder, rowOrder };
           state.historyIndex = historyIndex;
         }),
-        "user"
+        "user",
+        false,
+        historyChange
       );
     };
     return {
@@ -549,6 +626,7 @@ export const createDatabaseStore = (
 
       history: [baselineSnapshot],
       historyIndex: 0,
+      historyRevision: 0,
 
       updateCellValue: (rowId, columnId, value) => {
         set(
@@ -633,17 +711,94 @@ export const createDatabaseStore = (
         });
       },
       selectionAnchor: null,
+      checkedRowIds: [],
+      lastCheckedRowId: null,
+      lastFill: null,
+      batchFeedback: null,
       cellMarks: [],
       pasteResult: null,
       pendingPaste: null,
       importResult: null,
       setClipboardState: patch => setState(patch),
       setCellMarks: marks => setState({ cellMarks: marks }),
+      setLastFill: fill => setState({ lastFill: fill }),
+      setBatchFeedback: feedback => setState({ batchFeedback: feedback }),
+      toggleRowChecked: (rowId, extend = false) => {
+        const { projection, checkedRowIds, lastCheckedRowId } = get();
+        if (!projection.rowIds.includes(rowId)) return;
+        let next: string[];
+        if (extend && lastCheckedRowId && projection.rowIds.includes(lastCheckedRowId)) {
+          const from = projection.rowIds.indexOf(lastCheckedRowId);
+          const to = projection.rowIds.indexOf(rowId);
+          const [start, end] = from <= to ? [from, to] : [to, from];
+          const merged = new Set(checkedRowIds);
+          for (let i = start; i <= end; i++) merged.add(projection.rowIds[i]);
+          next = projection.rowIds.filter(id => merged.has(id));
+        } else {
+          const exists = checkedRowIds.includes(rowId);
+          next = exists
+            ? checkedRowIds.filter(id => id !== rowId)
+            : projection.rowIds.filter(id => id === rowId || checkedRowIds.includes(id));
+        }
+        setState({
+          checkedRowIds: next,
+          lastCheckedRowId: next.length ? rowId : null,
+          ...(next.length
+            ? {
+                selectedCell: null,
+                selectionAnchor: null,
+                editingCell: null,
+                lastFill: null,
+              }
+            : {}),
+        });
+      },
+      toggleAllRowsChecked: () => {
+        const { projection, checkedRowIds } = get();
+        const allChecked =
+          projection.rowIds.length > 0 && checkedRowIds.length === projection.rowIds.length;
+        const next = allChecked ? [] : [...projection.rowIds];
+        setState({
+          checkedRowIds: next,
+          lastCheckedRowId: next.length ? next[next.length - 1] : null,
+          ...(next.length
+            ? {
+                selectedCell: null,
+                selectionAnchor: null,
+                editingCell: null,
+                lastFill: null,
+              }
+            : {}),
+        });
+      },
+      setCheckedRowIds: rowIds => {
+        const visible = new Set(get().projection.rowIds);
+        const setIds = new Set(rowIds.filter(id => visible.has(id)));
+        const next = get().projection.rowIds.filter(id => setIds.has(id));
+        setState({
+          checkedRowIds: next,
+          lastCheckedRowId: next.length ? next[next.length - 1] : null,
+          ...(next.length
+            ? {
+                selectedCell: null,
+                selectionAnchor: null,
+                editingCell: null,
+                lastFill: null,
+              }
+            : {}),
+        });
+      },
+      clearCheckedRows: () => {
+        setState({ checkedRowIds: [], lastCheckedRowId: null });
+      },
       selectCell: (rowId, columnId, extend = false) => {
         const { selectedCell, selectionAnchor } = get();
         set({
           selectedCell: { rowId, columnId },
           selectionAnchor: extend ? (selectionAnchor ?? selectedCell) : null,
+          checkedRowIds: [],
+          lastCheckedRowId: null,
+          lastFill: null,
           cellRevealRequest: null,
           editingCell: null,
         });
@@ -652,11 +807,19 @@ export const createDatabaseStore = (
         set({
           selectionAnchor: anchor,
           selectedCell: focus,
+          checkedRowIds: [],
+          lastCheckedRowId: null,
+          lastFill: null,
           editingCell: null,
           cellRevealRequest: null,
         });
       },
-      applyCellChanges: changes => {
+      applyCellChanges: (changes, options) => {
+        if (
+          options?.replaceHistory !== undefined &&
+          options.replaceHistory !== get().historyRevision
+        )
+          return;
         if (
           !changes.addColumns.length &&
           !changes.insertRows.length &&
@@ -664,7 +827,11 @@ export const createDatabaseStore = (
           !Object.keys(changes.columnConfigs).length
         )
           return;
-        set(
+        const operation =
+          options?.replaceHistory !== undefined
+            ? get().history[get().historyIndex]?.operation
+            : undefined;
+        commit(
           produce<TableState>(state => {
             for (const [columnId, config] of Object.entries(changes.columnConfigs)) {
               const column = state.columns.find(item => item.id === columnId);
@@ -680,13 +847,40 @@ export const createDatabaseStore = (
               const position = index.get(rowId);
               if (position !== undefined) state.rows[position][columnId] = value;
             }
-            for (const row of changes.insertRows) {
-              state.rows.push(row);
-              state.viewConfig.rowOrder.push(row.id);
+            if (changes.insertRows.length) {
+              const newIds = changes.insertRows.map(row => row.id);
+              const existingIds = new Set(state.rows.map(row => row.id));
+              const normalizedOrder = [
+                ...new Set([...state.viewConfig.rowOrder, ...state.rows.map(row => row.id)]),
+              ].filter(id => existingIds.has(id));
+              for (const row of changes.insertRows) state.rows.push(row);
+              const anchorIdx = options?.insertAfterRowId
+                ? normalizedOrder.indexOf(options.insertAfterRowId)
+                : -1;
+              if (anchorIdx >= 0) {
+                normalizedOrder.splice(anchorIdx + 1, 0, ...newIds);
+              } else {
+                normalizedOrder.push(...newIds);
+              }
+              state.viewConfig.rowOrder = normalizedOrder;
             }
-          })
+          }),
+          "user",
+          false,
+          operation ? { entry: operation, direction: "forward", replace: true } : undefined
         );
-        get().commitHistory();
+        if (options?.replaceHistory !== undefined) {
+          const snapshot = createSnapshot(get(), operation);
+          setState(state => {
+            const next = [...state.history];
+            if (state.historyIndex >= 0 && state.historyIndex < next.length) {
+              next[state.historyIndex] = snapshot;
+            }
+            return { history: next };
+          });
+        } else {
+          get().commitHistory();
+        }
       },
       revertImport: undo => {
         const inserted = new Set(undo.insertedRowIds);
@@ -739,6 +933,9 @@ export const createDatabaseStore = (
         set({
           selectedCell: { rowId, columnId },
           editingCell: { rowId, columnId },
+          checkedRowIds: [],
+          lastCheckedRowId: null,
+          lastFill: null,
         });
       },
 
@@ -747,11 +944,130 @@ export const createDatabaseStore = (
       },
 
       clearCellSelection: () => {
-        set({ selectedCell: null, editingCell: null, cellRevealRequest: null });
+        set({
+          selectedCell: null,
+          selectionAnchor: null,
+          editingCell: null,
+          lastFill: null,
+          cellRevealRequest: null,
+        });
+      },
+
+      rejectChange: (change, submitted) => {
+        if (!change.before) return;
+        const state = get();
+        const before = change.before;
+        const rebase = (data: { columns: ColumnDef[]; rows: RowData[] }) => {
+          const reverted = revertRejectedData(submitted, data, before);
+          return {
+            ...reverted,
+            rows: syncSelfRelationRows(
+              data.rows,
+              reverted.rows,
+              reverted.columns,
+              state.related.selfId
+            ),
+          };
+        };
+        const failed = state.history.findIndex(
+          snapshot => snapshot.operation === change.history?.entry
+        );
+        const navigation = change.history ? navigations.get(change.history) : undefined;
+        const next = rebase(state);
+        let history = navigation
+          ? state.history
+          : state.history.map(snapshot => ({ ...snapshot, ...rebase(snapshot) }));
+        let historyIndex = state.historyIndex;
+        if (navigation) {
+          if (
+            state.history.length === navigation.history.length &&
+            state.history.every(
+              (snapshot, index) => snapshot.operation === navigation.history[index].operation
+            ) &&
+            state.historyIndex === navigation.to
+          ) {
+            historyIndex = navigation.from;
+          } else {
+            const original = new Set(navigation.history.map(snapshot => snapshot.operation));
+            const branch = state.history.findIndex(snapshot => !original.has(snapshot.operation));
+            if (
+              branch > 0 &&
+              state.history[branch - 1].operation === navigation.history[navigation.to].operation
+            ) {
+              const prefix = state.history.slice(0, branch);
+              const tail = state.history
+                .slice(branch)
+                .map(snapshot => ({ ...snapshot, ...rebase(snapshot) }));
+              if (navigation.from > navigation.to) {
+                const position = Math.min(state.historyIndex + 1, prefix.length);
+                const restored = {
+                  ...navigation.history[navigation.from],
+                  ...rebase(prefix[position - 1]),
+                };
+                history = [
+                  ...prefix.slice(0, position),
+                  restored,
+                  ...prefix.slice(position).map(snapshot => ({ ...snapshot, ...rebase(snapshot) })),
+                  ...tail,
+                ];
+                historyIndex =
+                  state.historyIndex < branch
+                    ? position
+                    : prefix.length + 1 + state.historyIndex - branch;
+              } else {
+                prefix.pop();
+                if (!prefix.length)
+                  prefix.push({
+                    ...navigation.history[navigation.from],
+                    columns: before.columns,
+                    rows: before.rows,
+                  });
+                history = [...prefix, ...tail];
+                historyIndex =
+                  state.historyIndex < branch
+                    ? Math.min(state.historyIndex, prefix.length - 1)
+                    : prefix.length + state.historyIndex - branch;
+              }
+              const overflow = Math.max(0, history.length - HISTORY_LIMIT);
+              history = history.slice(overflow);
+              historyIndex = Math.max(0, historyIndex - overflow);
+            } else {
+              history = state.history.map(snapshot => ({ ...snapshot, ...rebase(snapshot) }));
+            }
+          }
+        } else if (failed > 0 && !change.history?.replace) {
+          history.splice(failed, 1);
+          if (historyIndex >= failed) historyIndex--;
+        }
+        const position = history[historyIndex];
+        commit(
+          {
+            ...next,
+            history,
+            historyIndex,
+            viewConfig: {
+              ...state.viewConfig,
+              rowOrder: reconcileOrder(
+                state.viewConfig.rowOrder,
+                next.rows.map(row => row.id),
+                position?.rowOrder ?? before.rows.map(row => row.id)
+              ),
+              columnOrder: reconcileOrder(
+                state.viewConfig.columnOrder,
+                next.columns.map(column => column.id),
+                position?.columnOrder ?? before.columns.map(column => column.id)
+              ),
+            },
+            lastFill: null,
+            batchFeedback: null,
+          },
+          "external",
+          true
+        );
       },
 
       commitHistory: () => {
-        const snapshot = createSnapshot(get());
+        const snapshot = createSnapshot(get(), get().lastChange?.history?.entry);
         setState(state => {
           const history =
             state.historyIndex < state.history.length - 1
@@ -759,20 +1075,46 @@ export const createDatabaseStore = (
               : state.history;
           let next = [...history, snapshot];
           if (next.length > HISTORY_LIMIT) next = next.slice(next.length - HISTORY_LIMIT);
-          return { history: next, historyIndex: next.length - 1 };
+          return {
+            history: next,
+            historyIndex: next.length - 1,
+            historyRevision: state.historyRevision + 1,
+            lastFill: null,
+            batchFeedback: null,
+          };
         });
       },
 
       undo: () => {
         const { history, historyIndex } = get();
         if (historyIndex <= 0) return;
-        restoreSnapshot(history[historyIndex - 1], historyIndex - 1);
+        setState(state => ({
+          lastFill: null,
+          batchFeedback: null,
+          historyRevision: state.historyRevision + 1,
+        }));
+        const navigation = {
+          entry: history[historyIndex].operation ?? {},
+          direction: "backward" as const,
+        };
+        navigations.set(navigation, { history, from: historyIndex, to: historyIndex - 1 });
+        restoreSnapshot(history[historyIndex - 1], historyIndex - 1, navigation);
       },
 
       redo: () => {
         const { history, historyIndex } = get();
         if (historyIndex >= history.length - 1) return;
-        restoreSnapshot(history[historyIndex + 1], historyIndex + 1);
+        setState(state => ({
+          lastFill: null,
+          batchFeedback: null,
+          historyRevision: state.historyRevision + 1,
+        }));
+        const navigation = {
+          entry: history[historyIndex + 1].operation ?? {},
+          direction: "forward" as const,
+        };
+        navigations.set(navigation, { history, from: historyIndex, to: historyIndex + 1 });
+        restoreSnapshot(history[historyIndex + 1], historyIndex + 1, navigation);
       },
 
       addRow: (rowData = {}) => {
@@ -990,6 +1332,7 @@ export const createDatabaseStore = (
         set({
           selectedCell: { rowId: newRowId, columnId: newColumnId },
           selectionAnchor: extend ? (selectionAnchor ?? selectedCell) : null,
+          lastFill: null,
           cellRevealRequest: null,
         });
       },

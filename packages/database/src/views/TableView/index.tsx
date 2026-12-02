@@ -1,23 +1,54 @@
-import React, { useRef, memo, useState, useMemo, useEffect, useLayoutEffect } from "react";
+import React, {
+  useRef,
+  memo,
+  useState,
+  useMemo,
+  useEffect,
+  useLayoutEffect,
+  useContext,
+} from "react";
 import { useClickAway, useMemoizedFn } from "ahooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ColumnDef, ColumnCellValue, CellValue, CellCoord, RowData } from "../../types";
 import { useDatabaseStore, useRowDetail } from "../../hooks";
+import { DatabaseContext } from "../../DatabaseContext";
+import { DatabaseFocusContext } from "../../DatabaseFocusContext";
+import { useDatabaseSlots, type RowDeleteImpact } from "../../DatabaseHostContext";
 import ColumnHeader from "./components/ColumnHeader";
 import ColumnEditModal from "./components/ColumnEditModal";
 import RowDetailModal from "../../components/RowDetailModal";
 import Row from "./components/Row";
 import FooterRow from "./components/FooterRow";
 import SelectionStatus from "./components/SelectionStatus";
-import { Plus } from "lucide-react";
-import { Tooltip, ConfirmDialog } from "@tau/ui";
+import BatchActionBar from "./components/BatchActionBar";
+import BatchEditPopover from "./components/BatchEditPopover";
+import FillOptionsButton from "./components/FillOptionsPopover";
+import { useFillPointer, type FillPointer } from "./useFillPointer";
+import { Check, Minus, Plus } from "lucide-react";
+import { Tooltip, ConfirmDialog, Button, isEditableTarget, toast, cn } from "@tau/ui";
 import { builtInAggregateRegistry } from "../../core/formula";
-import { relationColumnIssue } from "../../core/relations";
-import { rangeBetween } from "../../core/selection";
+import { RELATION_TYPE, relationColumnIssue, relationConfigOf } from "../../core/relations";
+import { rangeBetween, type CellRange } from "../../core/selection";
+import { acceptsCellText } from "../../core/cells";
+import { emptyCellChanges } from "../../core/cellChanges";
+import {
+  canFillColumn,
+  combinedFillRange,
+  planFill,
+  resolveAutoFillDown,
+  resolveFillTarget,
+  snapshotRangeValues,
+  type FillMode,
+  type FillTarget,
+} from "../../core/fill";
+import { editableColumnsOf, planBatchEdit, type BatchEditAction } from "../../core/batchEdit";
+import { cloneRowsForDuplicate } from "../../core/duplicate";
 import type { DatabaseViewComponentProps } from "../types";
 import { useDatabaseI18n } from "../../i18n";
 
 type TableViewProps = DatabaseViewComponentProps;
+
+type FillDragState = { source: CellRange; pointer: CellCoord | null; altKey: boolean };
 
 const emptyOnCellChange = () => {
   // no-op
@@ -41,16 +72,20 @@ const TableView: React.FC<TableViewProps> = memo(
     config,
   }) => {
     const { t } = useDatabaseI18n();
+    const storeApi = useContext(DatabaseContext);
+    const restoreFocus = useContext(DatabaseFocusContext);
+    const slots = useDatabaseSlots();
     const {
       selectedCell,
       editingCell,
       columns: storeColumns,
+      rows: storeRows,
       columnWidths,
       selectCell,
       startEditing,
       stopEditing,
       addRow,
-      deleteRow,
+      deleteRows,
       addColumn,
       editColumn,
       updateCellValue,
@@ -58,18 +93,31 @@ const TableView: React.FC<TableViewProps> = memo(
       moveColumn,
       moveRow,
       clearCellSelection,
+      applyCellChanges,
+      undo,
+      historyRevision,
+      checkedRowIds,
+      toggleRowChecked,
+      toggleAllRowsChecked,
+      setCheckedRowIds,
+      clearCheckedRows,
+      lastFill,
+      setLastFill,
+      batchFeedback,
+      setBatchFeedback,
       footer,
       setFooter,
     } = useDatabaseStore(state => ({
       selectedCell: state.selectedCell,
       editingCell: state.editingCell,
       columns: state.columns,
+      rows: state.rows,
       columnWidths: state.columnWidths,
       selectCell: state.selectCell,
       startEditing: state.startEditing,
       stopEditing: state.stopEditing,
       addRow: state.addRow,
-      deleteRow: state.deleteRow,
+      deleteRows: state.deleteRows,
       addColumn: state.addColumn,
       editColumn: state.editColumn,
       updateCellValue: state.updateCellValue,
@@ -77,21 +125,79 @@ const TableView: React.FC<TableViewProps> = memo(
       moveColumn: state.moveColumn,
       moveRow: state.moveRow,
       clearCellSelection: state.clearCellSelection,
+      applyCellChanges: state.applyCellChanges,
+      undo: state.undo,
+      historyRevision: state.historyRevision,
+      checkedRowIds: state.checkedRowIds,
+      toggleRowChecked: state.toggleRowChecked,
+      toggleAllRowsChecked: state.toggleAllRowsChecked,
+      setCheckedRowIds: state.setCheckedRowIds,
+      clearCheckedRows: state.clearCheckedRows,
+      lastFill: state.lastFill,
+      setLastFill: state.setLastFill,
+      batchFeedback: state.batchFeedback,
+      setBatchFeedback: state.setBatchFeedback,
       footer: state.viewConfig.footer,
       setFooter: state.setFooter,
     }));
 
-    const [confirmDeleteRowId, setConfirmDeleteRowId] = useState<string | null>(null);
+    const [confirmDeleteRowIds, setConfirmDeleteRowIds] = useState<string[] | null>(null);
+    const [duplicating, setDuplicating] = useState(false);
+    const duplicateBusy = useRef(false);
+    const lifetime = useRef(0);
+    useEffect(
+      () => () => {
+        lifetime.current++;
+      },
+      []
+    );
+    const [batchEditState, setBatchEditState] = useState<{
+      mode: "rows" | "cells";
+      anchor: HTMLElement | null;
+      fixedColumn?: ColumnDef;
+    } | null>(null);
+    const [fillDrag, renderFillDrag] = useState<FillDragState | null>(null);
+    const fillDragRef = useRef<FillDragState | null>(null);
+    const setFillDrag = useMemoizedFn((update: React.SetStateAction<FillDragState | null>) => {
+      const next = typeof update === "function" ? update(fillDragRef.current) : update;
+      fillDragRef.current = next;
+      if (!next) fillPointer.current = null;
+      renderFillDrag(next);
+    });
 
+    const viewRootRef = useRef<HTMLDivElement>(null);
     const scrollParentRef = useRef<HTMLDivElement>(null);
+    const tableAreaRef = useRef<HTMLDivElement>(null);
     const tableBodyRef = useRef<HTMLDivElement>(null);
+    const fillPointer = useRef<FillPointer | null>(null);
+    const previousBatchEdit = useRef(batchEditState);
 
-    useClickAway(() => {
-      if (editingCell) {
+    useLayoutEffect(() => {
+      const closed = previousBatchEdit.current;
+      previousBatchEdit.current = batchEditState;
+      if (batchEditState || !closed) return;
+      const active = document.activeElement;
+      if (active !== document.body && active?.isConnected) return;
+      const fallback =
+        viewRootRef.current?.closest<HTMLElement>("[tabindex]") ?? viewRootRef.current;
+      (closed.anchor?.isConnected ? closed.anchor : fallback)?.focus({ preventScroll: true });
+    }, [batchEditState]);
+
+    useLayoutEffect(
+      () => () => {
+        if (previousBatchEdit.current) queueMicrotask(() => restoreFocus?.());
+      },
+      [restoreFocus]
+    );
+
+    useClickAway(event => {
+      if (editingCell || batchEditState || fillDrag) return;
+      const target = event.target as HTMLElement | null;
+      // 点击浮层 / 菜单 / 对话框时不清除选区
+      if (target?.closest('[role="dialog"], [role="menu"], [data-radix-popper-content-wrapper]'))
         return;
-      }
       clearCellSelection();
-    }, tableBodyRef);
+    }, tableAreaRef);
 
     const onColumnChange = useMemoizedFn((column: ColumnDef) => {
       editColumn(column.id, column);
@@ -109,9 +215,23 @@ const TableView: React.FC<TableViewProps> = memo(
       moveRow(rowId, targetId);
     });
 
+    const allowAddColumn = config?.allowAddColumn ?? true;
+    const allowDeleteColumn = config?.allowDeleteColumn ?? true;
+    const allowAddRow = !readonly && config?.allowAddRow !== false;
+    const allowDeleteRow = !readonly && config?.allowDeleteRow !== false;
+    const deleteAllowed = useRef(allowDeleteRow);
+    deleteAllowed.current = allowDeleteRow;
+    const canDuplicateRows = allowAddRow && !onRowAdd;
+    const duplicateAllowed = useRef(canDuplicateRows);
+    duplicateAllowed.current = canDuplicateRows;
+    const canCheckRows = !readonly;
+    const hasEditableColumns = useMemo(
+      () => editableColumnsOf(storeColumns, pluginManager).length > 0,
+      [storeColumns, pluginManager]
+    );
+
     const handleAddRow = useMemoizedFn(() => {
       if (onRowAdd) {
-        // 如果提供了自定义回调，调用它而不是默认行为
         onRowAdd();
       } else {
         addRow();
@@ -119,15 +239,8 @@ const TableView: React.FC<TableViewProps> = memo(
     });
 
     const handleDeleteRow = useMemoizedFn((rowId: string) => {
-      if (onRowDelete) {
-        onRowDelete(rowId);
-      } else {
-        setConfirmDeleteRowId(rowId);
-      }
+      if (allowDeleteRow) setConfirmDeleteRowIds([rowId]);
     });
-
-    const allowAddColumn = config?.allowAddColumn ?? true;
-    const allowDeleteColumn = config?.allowDeleteColumn ?? true;
 
     const handleAddColumn = useMemoizedFn(() => {
       if (!allowAddColumn) return;
@@ -180,6 +293,8 @@ const TableView: React.FC<TableViewProps> = memo(
     const selectionAnchor = useDatabaseStore(state => state.selectionAnchor);
     const selectRange = useDatabaseStore(state => state.selectRange);
     const cellMarks = useDatabaseStore(state => state.cellMarks);
+    const related = useDatabaseStore(state => state.related);
+
     const range = useMemo(
       () => rangeBetween(projection, selectionAnchor, selectedCell),
       [projection, selectionAnchor, selectedCell]
@@ -191,6 +306,8 @@ const TableView: React.FC<TableViewProps> = memo(
       () => new Set(cellMarks.map(mark => `${mark.rowId}:${mark.columnId}`)),
       [cellMarks]
     );
+    const checkedRowSet = useMemo(() => new Set(checkedRowIds), [checkedRowIds]);
+
     const dragAnchor = useRef<CellCoord | null>(null);
     const handleCellPointerDown = useMemoizedFn(
       (rowId: string, columnId: string, extend: boolean) => {
@@ -204,25 +321,432 @@ const TableView: React.FC<TableViewProps> = memo(
       }
     );
     const handleCellPointerEnter = useMemoizedFn((rowId: string, columnId: string) => {
+      if (fillDrag) {
+        setFillDrag(prev => (prev ? { ...prev, pointer: { rowId, columnId } } : null));
+        return;
+      }
       if (dragAnchor.current) selectRange(dragAnchor.current, { rowId, columnId });
     });
     useEffect(() => {
-      const release = () => (dragAnchor.current = null);
+      const release = () => {
+        dragAnchor.current = null;
+      };
       window.addEventListener("mouseup", release);
       return () => window.removeEventListener("mouseup", release);
     }, []);
-    const handleSelectRow = useMemoizedFn((rowId: string, extend: boolean) => {
-      const ids = projection.columnIds;
-      if (!ids.length) return;
-      const anchorRow = extend && selectionAnchor ? selectionAnchor.rowId : rowId;
-      selectRange({ rowId: anchorRow, columnId: ids[0] }, { rowId, columnId: ids[ids.length - 1] });
-    });
+
     const handleSelectColumn = useMemoizedFn((columnId: string) => {
       const ids = projection.rowIds;
       if (!ids.length) return;
       selectRange({ rowId: ids[0], columnId }, { rowId: ids[ids.length - 1], columnId });
     });
-    const related = useDatabaseStore(state => state.related);
+
+    /* ---------- 填充柄计算与提交 ---------- */
+    const fillHandleCell = useMemo<CellCoord | null>(() => {
+      if (readonly || editingCell || !range || checkedRowIds.length > 0) return null;
+      const hasFillable = range.columnIds.some(columnId => {
+        const col = storeColumns.find(c => c.id === columnId);
+        return col ? canFillColumn(col, pluginManager) : false;
+      });
+      if (!hasFillable) return null;
+      return {
+        rowId: range.rowIds[range.rowIds.length - 1],
+        columnId: range.columnIds[range.columnIds.length - 1],
+      };
+    }, [readonly, editingCell, range, checkedRowIds.length, storeColumns, pluginManager]);
+
+    const activeFillPlan = useMemo(() => {
+      if (!fillDrag || !fillDrag.pointer) return null;
+      const target = resolveFillTarget(projection, fillDrag.source, fillDrag.pointer);
+      if (!target) return null;
+      return planFill(
+        { columns: storeColumns, rows: storeRows, plugins: pluginManager, related },
+        fillDrag.source,
+        target,
+        { altSeries: fillDrag.altKey }
+      );
+    }, [fillDrag, projection, storeColumns, storeRows, pluginManager, related]);
+
+    const commitFill = useMemoizedFn((source: CellRange, target: FillTarget, altSeries = false) => {
+      if (readonly) return;
+      const sourceSnapshot = snapshotRangeValues(storeRows, source);
+      const plan = planFill(
+        { columns: storeColumns, rows: storeRows, plugins: pluginManager, related },
+        source,
+        target,
+        { altSeries, sourceSnapshot }
+      );
+      if (!plan.changes.patches.length) return;
+      applyCellChanges(plan.changes);
+      const expanded = combinedFillRange(projection, source, target);
+      if (expanded.rowIds.length && expanded.columnIds.length) {
+        selectRange(
+          { rowId: expanded.rowIds[0], columnId: expanded.columnIds[0] },
+          {
+            rowId: expanded.rowIds[expanded.rowIds.length - 1],
+            columnId: expanded.columnIds[expanded.columnIds.length - 1],
+          }
+        );
+      }
+      if (plan.modes.length > 1) {
+        const nextHistoryRevision = storeApi?.getState().historyRevision ?? historyRevision + 1;
+        setLastFill({
+          source,
+          target,
+          mode: plan.mode,
+          modes: plan.modes,
+          sourceSnapshot,
+          historyRevision: nextHistoryRevision,
+        });
+      }
+    });
+
+    const handleFillHandleMouseDown = useMemoizedFn((event: React.MouseEvent) => {
+      if (readonly || !range) return;
+      setLastFill(null);
+      fillPointer.current = { x: event.clientX, y: event.clientY, altKey: event.altKey };
+      setFillDrag({ source: range, pointer: null, altKey: event.altKey });
+    });
+
+    const handleFillHandleDoubleClick = useMemoizedFn(() => {
+      if (readonly || !range) return;
+      const target = resolveAutoFillDown(projection, range, projection.groups);
+      if (!target) return;
+      commitFill(range, target, false);
+    });
+
+    useEffect(() => {
+      if (!fillDrag) return;
+      const onMouseUp = () => {
+        const current = fillDragRef.current;
+        setFillDrag(null);
+        if (current?.pointer) {
+          const target = resolveFillTarget(projection, current.source, current.pointer);
+          if (target) commitFill(current.source, target, current.altKey);
+        }
+      };
+      const onKey = (event: KeyboardEvent) => {
+        if (event.defaultPrevented || event.isComposing) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setFillDrag(null);
+          return;
+        }
+        if (event.key === "Alt") {
+          if (fillPointer.current) fillPointer.current.altKey = event.altKey;
+          setFillDrag(prev => (prev ? { ...prev, altKey: event.altKey } : null));
+        }
+      };
+      const cancel = () => setFillDrag(null);
+      window.addEventListener("mouseup", onMouseUp);
+      window.addEventListener("blur", cancel);
+      window.addEventListener("keydown", onKey);
+      window.addEventListener("keyup", onKey);
+      return () => {
+        window.removeEventListener("mouseup", onMouseUp);
+        window.removeEventListener("blur", cancel);
+        window.removeEventListener("keydown", onKey);
+        window.removeEventListener("keyup", onKey);
+      };
+    }, [fillDrag, projection, commitFill, setFillDrag]);
+
+    const handleSelectFillMode = useMemoizedFn((nextMode: FillMode) => {
+      if (readonly || !lastFill || lastFill.historyRevision !== historyRevision) {
+        setLastFill(null);
+        return;
+      }
+      const plan = planFill(
+        { columns: storeColumns, rows: storeRows, plugins: pluginManager, related },
+        lastFill.source,
+        lastFill.target,
+        { mode: nextMode, sourceSnapshot: lastFill.sourceSnapshot }
+      );
+      if (!plan.changes.patches.length) return;
+      applyCellChanges(plan.changes, { replaceHistory: lastFill.historyRevision });
+      setLastFill({ ...lastFill, mode: nextMode });
+    });
+
+    /* ---------- 批量改值 / 复制行 / 批量删除 ---------- */
+    const handleApplyBatchEdit = useMemoizedFn((column: ColumnDef, action: BatchEditAction) => {
+      if (readonly) return;
+      const currentColumn = storeColumns.find(item => item.id === column.id);
+      if (!currentColumn || currentColumn !== column) return;
+      const targetRowIds =
+        batchEditState?.mode === "cells" ? (multiRange?.rowIds ?? []) : checkedRowIds;
+      if (!targetRowIds.length) return;
+      const changes = planBatchEdit(
+        { rows: storeRows, plugins: pluginManager },
+        targetRowIds,
+        column,
+        action
+      );
+      if (!changes.patches.length) return;
+      applyCellChanges(changes);
+    });
+
+    const handleDuplicateRows = useMemoizedFn(async (sourceRowIds: readonly string[]) => {
+      if (!canDuplicateRows || duplicateBusy.current || !sourceRowIds.length || !storeApi) return;
+      const epoch = lifetime.current;
+      const viewId = storeApi.getState().activeViewId;
+      const viewConfig = storeApi.getState().viewConfig;
+      const query = storeApi.getState().query;
+      const wanted = new Set(sourceRowIds);
+      const orderedIds = projection.rowIds.filter(id => wanted.has(id));
+      const rowMap = new Map(storeRows.map(row => [row.id, row]));
+      const sourceRows = orderedIds
+        .map(id => rowMap.get(id))
+        .filter((row): row is RowData => Boolean(row));
+      if (!sourceRows.length) return;
+
+      let hostPatches: (Partial<RowData> | undefined)[] | undefined;
+
+      const isCurrent = () => {
+        const current = storeApi.getState();
+        return (
+          lifetime.current === epoch &&
+          duplicateAllowed.current &&
+          current.activeViewId === viewId &&
+          current.viewConfig === viewConfig &&
+          current.query === query &&
+          current.columns === storeColumns &&
+          sourceRows.every(row => current.rows.find(item => item.id === row.id) === row)
+        );
+      };
+      const canCommit = () => {
+        if (isCurrent()) return true;
+        if (lifetime.current === epoch) toast.error(t("batch.duplicateFailed"));
+        return false;
+      };
+      duplicateBusy.current = true;
+      setDuplicating(true);
+      try {
+        if (slots.prepareDuplicateRow) {
+          hostPatches = [];
+          for (const row of sourceRows) {
+            const patch = await slots.prepareDuplicateRow(row, storeColumns);
+            if (patch === null) {
+              if (lifetime.current === epoch) toast.error(t("batch.duplicateFailed"));
+              return;
+            }
+            hostPatches.push(patch);
+            if (!canCommit()) return;
+          }
+        }
+        if (!canCommit()) return;
+        const newRows = cloneRowsForDuplicate(sourceRows, storeColumns, pluginManager, hostPatches);
+        const changes = emptyCellChanges();
+        changes.insertRows.push(...newRows);
+        const anchorId = orderedIds[orderedIds.length - 1];
+        applyCellChanges(changes, { insertAfterRowId: anchorId });
+
+        const nextRowIds = storeApi?.getState().projection.rowIds ?? [];
+        const visibleSet = new Set(nextRowIds);
+        const visibleNewIds = newRows.map(row => row.id).filter(id => visibleSet.has(id));
+        const hiddenCount = newRows.length - visibleNewIds.length;
+        if (visibleNewIds.length) {
+          setCheckedRowIds(visibleNewIds);
+        } else {
+          clearCheckedRows();
+        }
+        setBatchFeedback({
+          kind: "duplicated",
+          count: newRows.length,
+          hiddenCount: hiddenCount > 0 ? hiddenCount : undefined,
+          nonce: Date.now(),
+        });
+      } catch (error) {
+        console.error("复制行克隆宿主数据失败:", error);
+        if (lifetime.current === epoch) toast.error(t("batch.duplicateFailed"));
+      } finally {
+        duplicateBusy.current = false;
+        if (lifetime.current === epoch) setDuplicating(false);
+      }
+    });
+
+    const localDeleteImpact = useMemo(() => {
+      if (!confirmDeleteRowIds?.length) return null;
+      const targetSet = new Set(confirmDeleteRowIds);
+      const targets = storeRows.filter(row => targetSet.has(row.id));
+      const bodyCount = slots.hasRowBody ? targets.filter(slots.hasRowBody).length : 0;
+      const bidirectionalCols = storeColumns.filter(
+        col => col.type === RELATION_TYPE && Boolean(relationConfigOf(col).reverseColumnId)
+      );
+      const relatedRowIds = new Set<string>();
+      const tableTitles = new Set<string>();
+      for (const col of bidirectionalCols) {
+        const targetId = relationConfigOf(col).targetTableId;
+        const targetTitle =
+          typeof targetId === "number" ? related.tables.get(targetId)?.title : undefined;
+        for (const row of targets) {
+          const val = row[col.id];
+          if (Array.isArray(val) && val.length > 0) {
+            relatedRowIds.add(row.id);
+            if (targetTitle) tableTitles.add(targetTitle);
+          }
+        }
+      }
+      return {
+        count: confirmDeleteRowIds.length,
+        bodyCount,
+        relationRowCount: relatedRowIds.size,
+        relationTables: [...tableTitles],
+      };
+    }, [confirmDeleteRowIds, storeRows, storeColumns, related, slots.hasRowBody]);
+
+    const [impactRequest, setImpactRequest] = useState(0);
+    const [hostDeleteImpact, setHostDeleteImpact] = useState<{
+      ids: string[];
+      result: RowDeleteImpact | null;
+      failed: boolean;
+    } | null>(null);
+    const readDeleteImpact = slots.getRowDeleteImpact;
+    useEffect(() => {
+      if (!confirmDeleteRowIds || !readDeleteImpact) return;
+      let active = true;
+      const ids = confirmDeleteRowIds;
+      setHostDeleteImpact({ ids, result: null, failed: false });
+      void readDeleteImpact(ids).then(
+        result => {
+          if (active) setHostDeleteImpact({ ids, result, failed: false });
+        },
+        error => {
+          console.error("读取删除影响失败:", error);
+          if (active) setHostDeleteImpact({ ids, result: null, failed: true });
+        }
+      );
+      return () => {
+        active = false;
+      };
+    }, [confirmDeleteRowIds, readDeleteImpact, storeRows, storeColumns, impactRequest]);
+    const deleteImpact: (RowDeleteImpact & { count: number }) | null = slots.getRowDeleteImpact
+      ? hostDeleteImpact?.ids === confirmDeleteRowIds && hostDeleteImpact.result
+        ? { ...hostDeleteImpact.result, count: confirmDeleteRowIds?.length ?? 0 }
+        : null
+      : localDeleteImpact;
+
+    const handleConfirmDelete = useMemoizedFn(async () => {
+      const ids = confirmDeleteRowIds;
+      if (!ids?.length || !allowDeleteRow || (slots.getRowDeleteImpact && !deleteImpact)) return;
+      const epoch = lifetime.current;
+      if (onRowDelete) {
+        for (const [index, id] of ids.entries()) {
+          try {
+            if (lifetime.current !== epoch) return;
+            if (!deleteAllowed.current) {
+              const remaining = ids.slice(index);
+              setConfirmDeleteRowIds(remaining);
+              setCheckedRowIds(remaining);
+              return;
+            }
+            await onRowDelete(id);
+            if (lifetime.current !== epoch) return;
+          } catch (error) {
+            const remaining = ids.slice(index);
+            setConfirmDeleteRowIds(remaining);
+            setCheckedRowIds(remaining);
+            console.error("批量删除行失败:", error);
+            toast.error(t("batch.delete.failed", { count: remaining.length }));
+            throw error;
+          }
+        }
+        clearCheckedRows();
+        setConfirmDeleteRowIds(null);
+        return;
+      }
+      deleteRows(ids);
+      clearCheckedRows();
+      setConfirmDeleteRowIds(null);
+      setBatchFeedback({ kind: "deleted", count: ids.length, nonce: Date.now() });
+    });
+
+    /* ---------- 快捷键：⌘D 复制行 / 勾选态 ⌫ 删除 / Esc / 单列多格 Enter ---------- */
+    useEffect(() => {
+      const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.defaultPrevented || event.isComposing) return;
+        const root = viewRootRef.current?.closest("[tabindex]") ?? viewRootRef.current;
+        const active = document.activeElement;
+        if (!root || !active || !root.contains(active)) return;
+        if (isEditableTarget(event.target) || isEditableTarget(active)) return;
+        if (editingCell) return;
+
+        // ⌘D / Ctrl+D 复制行
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "d") {
+          if (!canDuplicateRows) return;
+          const targetIds = checkedRowIds.length
+            ? checkedRowIds
+            : range?.rowIds.length
+              ? range.rowIds
+              : [];
+          if (!targetIds.length) return;
+          event.preventDefault();
+          void handleDuplicateRows(targetIds);
+          return;
+        }
+
+        // 勾选态 ⌫ / Delete 批量删除
+        if (
+          (event.key === "Backspace" || event.key === "Delete") &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          checkedRowIds.length > 0 &&
+          allowDeleteRow
+        ) {
+          event.preventDefault();
+          setConfirmDeleteRowIds([...checkedRowIds]);
+          return;
+        }
+
+        // Esc 取消勾选
+        if (event.key === "Escape" && checkedRowIds.length > 0 && !batchEditState) {
+          event.preventDefault();
+          clearCheckedRows();
+          return;
+        }
+
+        // 单列多格选区按 Enter 打开快捷改值
+        if (
+          event.key === "Enter" &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !readonly &&
+          multiRange &&
+          multiRange.columnIds.length === 1 &&
+          multiRange.rowIds.length > 1
+        ) {
+          const col = storeColumns.find(c => c.id === multiRange.columnIds[0]);
+          if (!col || !acceptsCellText(col, pluginManager)) return;
+          const lastRowId = multiRange.rowIds[multiRange.rowIds.length - 1];
+          const anchorEl = tableBodyRef.current?.querySelector<HTMLElement>(
+            `[data-cell="${CSS.escape(`${lastRowId}:${col.id}`)}"]`
+          );
+          event.preventDefault();
+          setBatchEditState({
+            mode: "cells",
+            anchor: anchorEl ?? tableBodyRef.current,
+            fixedColumn: col,
+          });
+        }
+      };
+
+      document.addEventListener("keydown", handleKeyDown);
+      return () => document.removeEventListener("keydown", handleKeyDown);
+    }, [
+      editingCell,
+      canDuplicateRows,
+      checkedRowIds,
+      range,
+      allowDeleteRow,
+      batchEditState,
+      readonly,
+      multiRange,
+      storeColumns,
+      pluginManager,
+      handleDuplicateRows,
+      clearCheckedRows,
+    ]);
+
     const { groups: groupedRows, grouped: isGrouped, columnIds: visibleColumnOrder } = projection;
 
     const searchActive = useDatabaseStore(state => state.query.searchResults !== null);
@@ -275,7 +799,7 @@ const TableView: React.FC<TableViewProps> = memo(
 
     const totalMinWidth = useMemo(() => {
       const colsWidth = visibleColumnOrder.reduce((sum, id) => sum + (columnWidths[id] || 200), 0);
-      return 50 + colsWidth + 40;
+      return 52 + colsWidth + 40;
     }, [visibleColumnOrder, columnWidths]);
 
     const rowVirtualizer = useVirtualizer({
@@ -285,9 +809,60 @@ const TableView: React.FC<TableViewProps> = memo(
       overscan: 10,
     });
 
+    useFillPointer(Boolean(fillDrag), scrollParentRef, fillPointer, pointer => {
+      const body = tableBodyRef.current;
+      if (!body || !fillDrag || !visibleColumnOrder.length) return;
+      const rect = body.getBoundingClientRect();
+      const offset = Math.max(0, Math.min(rowVirtualizer.getTotalSize() - 1, pointer.y - rect.top));
+      const virtualRow = rowVirtualizer.getVirtualItemForOffset(offset);
+      if (!virtualRow) return;
+      let index = virtualRow.index;
+      if (flatItems[index]?.type === "header") {
+        const step = offset >= virtualRow.start + virtualRow.size / 2 ? 1 : -1;
+        while (flatItems[index]?.type === "header") index += step;
+      }
+      const item = flatItems[index];
+      if (!item || item.type !== "row") return;
+      let x = pointer.x - rect.left - 52;
+      let columnId = visibleColumnOrder[visibleColumnOrder.length - 1];
+      for (const id of visibleColumnOrder) {
+        if (x < (columnWidths[id] || 200)) {
+          columnId = id;
+          break;
+        }
+        x -= columnWidths[id] || 200;
+      }
+      setFillDrag(previous => {
+        if (
+          !previous ||
+          (previous.pointer?.rowId === item.row.id &&
+            previous.pointer.columnId === columnId &&
+            previous.altKey === pointer.altKey)
+        )
+          return previous;
+        return { ...previous, pointer: { rowId: item.row.id, columnId }, altKey: pointer.altKey };
+      });
+    });
+
+    useEffect(() => {
+      if ((readonly || !range) && fillDragRef.current) setFillDrag(null);
+      if (readonly) setLastFill(null);
+    }, [readonly, range, setFillDrag, setLastFill]);
+
     const reveal = useDatabaseStore(state => state.cellRevealRequest);
     const located = useRef<number | null>(null);
     const virtualItems = rowVirtualizer.getVirtualItems();
+    useEffect(() => {
+      if (!batchEditState) return;
+      if (
+        readonly ||
+        (batchEditState.mode === "cells" ? !multiRange : !checkedRowIds.length) ||
+        (batchEditState.anchor && !batchEditState.anchor.isConnected) ||
+        (batchEditState.fixedColumn && !storeColumns.includes(batchEditState.fixedColumn))
+      )
+        setBatchEditState(null);
+    }, [batchEditState, readonly, multiRange, checkedRowIds.length, storeColumns, virtualItems]);
+
     useLayoutEffect(() => {
       if (!reveal) {
         located.current = null;
@@ -325,10 +900,93 @@ const TableView: React.FC<TableViewProps> = memo(
       };
     }, []);
 
+    /* ---------- 定位填充光标提示与「填充选项」按钮 ---------- */
+    const cellRectInBody = useMemoizedFn((rowId: string, columnId: string) => {
+      const body = tableBodyRef.current;
+      if (!body) return null;
+      const cell = body.querySelector<HTMLElement>(
+        `[data-cell="${CSS.escape(`${rowId}:${columnId}`)}"]`
+      );
+      if (!cell) return null;
+      const br = body.getBoundingClientRect();
+      const cr = cell.getBoundingClientRect();
+      return {
+        left: cr.left - br.left,
+        right: cr.right - br.left,
+        top: cr.top - br.top,
+        bottom: cr.bottom - br.top,
+      };
+    });
+
+    const fillTipPos = useMemo(() => {
+      if (!activeFillPlan) return null;
+      const { rowIds, columnIds } = activeFillPlan.target.range;
+      if (!rowIds.length || !columnIds.length) return null;
+      const rect = cellRectInBody(rowIds[rowIds.length - 1], columnIds[columnIds.length - 1]);
+      if (!rect) return null;
+      return { left: rect.right + 8, top: Math.max(4, rect.bottom - 28) };
+    }, [activeFillPlan, cellRectInBody, virtualItems]);
+
+    const fillOptionsPos = useMemo(() => {
+      if (!lastFill || lastFill.modes.length <= 1 || lastFill.historyRevision !== historyRevision)
+        return null;
+      const expanded = combinedFillRange(projection, lastFill.source, lastFill.target);
+      const lastRowId = expanded.rowIds[expanded.rowIds.length - 1];
+      const lastColId = expanded.columnIds[expanded.columnIds.length - 1];
+      if (!lastRowId || !lastColId) return null;
+      const rect = cellRectInBody(lastRowId, lastColId);
+      if (!rect) return null;
+      return { left: rect.right + 8, top: Math.max(4, rect.bottom - 24) };
+    }, [lastFill, historyRevision, projection, cellRectInBody, virtualItems]);
+
+    const anyRowChecked = checkedRowIds.length > 0;
+    const allRowsChecked =
+      projection.rowIds.length > 0 && checkedRowIds.length === projection.rowIds.length;
+    const someRowsChecked = anyRowChecked && !allRowsChecked;
+
     const renderHeader = useMemoizedFn(() => (
       <div className="border-line-1 bg-surface sticky top-0 z-10 box-border flex w-full flex-col border-b">
         <div className="flex w-full min-w-max flex-row">
-          <div className="border-line-2 box-border h-10 w-[50px] min-w-[50px] border-r"></div>
+          <div className="group/hdr-idx border-line-2 box-border flex h-10 w-[52px] min-w-[52px] items-center justify-center border-r px-1 select-none">
+            <div className="text-ink-3 text-tau-sm flex items-center gap-0.5 tabular-nums">
+              {/* 与数据行手柄槽位等宽，保证表头全选框与每行复选框垂直对齐 */}
+              <span className="size-[18px] shrink-0" aria-hidden="true" />
+              {canCheckRows ? (
+                <button
+                  type="button"
+                  aria-label={t("table.selectAllRows")}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => toggleAllRowsChecked()}
+                  className="relative grid size-5 cursor-pointer place-items-center"
+                >
+                  <span
+                    className={cn(
+                      "transition-opacity",
+                      anyRowChecked ? "opacity-0" : "group-hover/hdr-idx:opacity-0"
+                    )}
+                  >
+                    #
+                  </span>
+                  <span
+                    className={cn(
+                      "absolute grid size-[15px] place-items-center rounded-[4px] transition-opacity",
+                      anyRowChecked
+                        ? "opacity-100"
+                        : "opacity-0 group-hover/hdr-idx:opacity-100 focus-visible:opacity-100",
+                      allRowsChecked || someRowsChecked
+                        ? "bg-accent text-ink-inverse"
+                        : "bg-surface ring-line-1 hover:ring-ink-3 ring-[1.5px] ring-inset"
+                    )}
+                  >
+                    {allRowsChecked && <Check className="size-2.5" strokeWidth={2.8} />}
+                    {someRowsChecked && <Minus className="size-2.5" strokeWidth={2.8} />}
+                  </span>
+                </button>
+              ) : (
+                <span className="grid size-5 place-items-center">#</span>
+              )}
+            </div>
+          </div>
           {visibleColumnOrder.map(columnId => {
             const column = storeColumns.find(col => col.id === columnId);
             if (!column) return null;
@@ -390,14 +1048,24 @@ const TableView: React.FC<TableViewProps> = memo(
       }
     );
 
+    const singleEditableColumn = useMemo(() => {
+      if (readonly || !multiRange || multiRange.columnIds.length !== 1) return null;
+      const col = storeColumns.find(c => c.id === multiRange.columnIds[0]);
+      return col && acceptsCellText(col, pluginManager) ? col : null;
+    }, [readonly, multiRange, storeColumns, pluginManager]);
+
     return (
-      <div className="flex h-full min-h-0 w-full flex-1 flex-col">
+      <div ref={viewRootRef} className="relative flex h-full min-h-0 w-full flex-1 flex-col">
         {/* 滚动条内缩同 FadeScroll：4px 细条 + 右侧 6px 透明边；不接 edge fade，免得渐隐吸顶表头 */}
         <div
           className="min-h-0 w-full flex-1 overflow-auto border-r-[6px] border-r-transparent [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-[2px] [&::-webkit-scrollbar-track:horizontal]:mx-2.5 [&::-webkit-scrollbar-track:vertical]:my-2.5"
           ref={scrollParentRef}
         >
-          <div className="flex w-full flex-col pb-10" style={{ minWidth: `${totalMinWidth}px` }}>
+          <div
+            ref={tableAreaRef}
+            className="flex w-full flex-col pb-16"
+            style={{ minWidth: `${totalMinWidth}px` }}
+          >
             {renderHeader()}
 
             <div
@@ -407,6 +1075,7 @@ const TableView: React.FC<TableViewProps> = memo(
                 height: `${rowVirtualizer.getTotalSize()}px`,
               }}
               ref={tableBodyRef}
+              tabIndex={-1}
             >
               {virtualItems.map(virtualRow => {
                 const item = flatItems[virtualRow.index];
@@ -457,7 +1126,10 @@ const TableView: React.FC<TableViewProps> = memo(
                       onStopEditing={stopEditing}
                       onCellChange={handleCellChange}
                       onColumnChange={onColumnChange}
-                      deleteRow={handleDeleteRow}
+                      deleteRow={allowDeleteRow ? handleDeleteRow : undefined}
+                      onDuplicateRow={
+                        canDuplicateRows ? rowId => void handleDuplicateRows([rowId]) : undefined
+                      }
                       moveRow={projection.canReorder ? handleMoveRow : undefined}
                       reorderDisabledReason={reorderDisabledReason}
                       theme={theme}
@@ -466,14 +1138,55 @@ const TableView: React.FC<TableViewProps> = memo(
                       commands={commands}
                       range={multiRange}
                       marks={markKeys}
+                      isChecked={checkedRowSet.has(actualRow.id)}
+                      anyRowChecked={anyRowChecked}
+                      canCheckRows={canCheckRows}
+                      onToggleRowCheck={toggleRowChecked}
+                      fillHandleCell={fillHandleCell}
+                      fillPreviewRange={activeFillPlan?.target.range ?? null}
+                      fillPreviewValues={activeFillPlan?.preview ?? null}
+                      fillPreviewConfigs={activeFillPlan?.changes.columnConfigs}
+                      onFillHandleMouseDown={handleFillHandleMouseDown}
+                      onFillHandleDoubleClick={handleFillHandleDoubleClick}
                       onCellPointerDown={handleCellPointerDown}
                       onCellPointerEnter={handleCellPointerEnter}
-                      onSelectRow={handleSelectRow}
                     />
                   </div>
                 );
               })}
+
+              {activeFillPlan && fillTipPos && (
+                <div
+                  style={{ left: `${fillTipPos.left}px`, top: `${fillTipPos.top}px` }}
+                  className="bg-ink-1 text-ink-inverse pointer-events-none absolute z-30 inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-[11.5px] whitespace-nowrap shadow-[var(--tau-shadow-float)]"
+                >
+                  {activeFillPlan.mode !== "copy" && (
+                    <span className="opacity-75">{t(`fill.mode.${activeFillPlan.mode}`)} ·</span>
+                  )}
+                  <span>
+                    {t("fill.tip.count", { count: activeFillPlan.changes.patches.length })}
+                  </span>
+                  {activeFillPlan.skipped > 0 && (
+                    <span className="opacity-75">
+                      · {t("fill.tip.skipped", { count: activeFillPlan.skipped })}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {!readonly &&
+                lastFill &&
+                lastFill.historyRevision === historyRevision &&
+                !fillDrag && (
+                  <FillOptionsButton
+                    position={fillOptionsPos}
+                    mode={lastFill.mode}
+                    modes={lastFill.modes}
+                    onSelectMode={handleSelectFillMode}
+                  />
+                )}
             </div>
+
             <FooterRow
               columns={storeColumns}
               columnOrder={visibleColumnOrder}
@@ -485,11 +1198,26 @@ const TableView: React.FC<TableViewProps> = memo(
               readonly={readonly && !config?.allowViewEditing}
               onChange={setFooter}
             />
-            <SelectionStatus range={multiRange} pluginManager={pluginManager} />
+            <SelectionStatus
+              range={multiRange}
+              pluginManager={pluginManager}
+              readonly={readonly}
+              onQuickBatchEdit={
+                singleEditableColumn
+                  ? anchorEl =>
+                      setBatchEditState({
+                        mode: "cells",
+                        anchor: anchorEl,
+                        fixedColumn: singleEditableColumn,
+                      })
+                  : undefined
+              }
+            />
           </div>
         </div>
+
         {!readonly && config?.allowAddRow !== false && (
-          <div className="sticky bottom-0 z-20">
+          <div className="sticky bottom-0 z-10">
             <div className="relative box-border flex h-12 items-center gap-[10px]">
               <button
                 className="text-ink-2 hover:bg-hover hover:text-ink-1 rounded-tau-sm text-tau-sm flex cursor-pointer items-center gap-1.5 p-2 transition-colors"
@@ -502,6 +1230,52 @@ const TableView: React.FC<TableViewProps> = memo(
             </div>
           </div>
         )}
+
+        {!readonly && (
+          <BatchActionBar
+            checkedCount={checkedRowIds.length}
+            feedback={batchFeedback}
+            editOpen={batchEditState?.mode === "rows"}
+            canEdit={hasEditableColumns}
+            canDuplicate={canDuplicateRows}
+            canDelete={allowDeleteRow}
+            duplicating={duplicating}
+            onToggleEdit={anchorEl =>
+              setBatchEditState(prev =>
+                prev?.mode === "rows" ? null : { mode: "rows", anchor: anchorEl }
+              )
+            }
+            onDuplicate={() => void handleDuplicateRows(checkedRowIds)}
+            onDelete={() => setConfirmDeleteRowIds([...checkedRowIds])}
+            onClearSelection={() => {
+              setBatchEditState(null);
+              clearCheckedRows();
+            }}
+            onUndo={undo}
+            onDismissFeedback={() => setBatchFeedback(null)}
+          />
+        )}
+
+        <BatchEditPopover
+          open={batchEditState !== null}
+          onOpenChange={open => {
+            if (!open) setBatchEditState(null);
+          }}
+          anchor={batchEditState?.anchor ?? null}
+          placement={batchEditState?.mode === "cells" ? "top-start" : "top"}
+          columns={storeColumns}
+          pluginManager={pluginManager}
+          theme={theme}
+          fixedColumn={batchEditState?.fixedColumn ?? null}
+          targetCount={
+            batchEditState?.mode === "cells"
+              ? (multiRange?.rowIds.length ?? 0)
+              : checkedRowIds.length
+          }
+          targetKind={batchEditState?.mode === "cells" ? "cells" : "rows"}
+          onApply={handleApplyBatchEdit}
+        />
+
         {columnEditOpen && (
           <ColumnEditModal
             open={columnEditOpen}
@@ -521,21 +1295,68 @@ const TableView: React.FC<TableViewProps> = memo(
             pluginManager={pluginManager}
           />
         )}
+
         <ConfirmDialog
-          open={confirmDeleteRowId !== null}
+          open={confirmDeleteRowIds !== null && confirmDeleteRowIds.length > 0}
           onOpenChange={open => {
-            if (!open) setConfirmDeleteRowId(null);
+            if (!open) setConfirmDeleteRowIds(null);
           }}
-          title={t("table.deleteRowTitle")}
-          impact={t("table.deleteRowImpact")}
+          title={
+            deleteImpact && deleteImpact.count > 1
+              ? t("batch.delete.title", { count: deleteImpact.count })
+              : t("table.deleteRowTitle")
+          }
+          description={
+            slots.getRowDeleteImpact && !deleteImpact ? (
+              hostDeleteImpact?.ids === confirmDeleteRowIds && hostDeleteImpact.failed ? (
+                <span>
+                  {t("batch.delete.checkFailed")}{" "}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setImpactRequest(value => value + 1)}
+                  >
+                    {t("batch.delete.retry")}
+                  </Button>
+                </span>
+              ) : (
+                t("batch.delete.checking")
+              )
+            ) : undefined
+          }
+          impact={
+            deleteImpact
+              ? [
+                  onRowDelete
+                    ? t("batch.delete.descriptionExternal", { count: deleteImpact.count })
+                    : t("batch.delete.description", { count: deleteImpact.count }),
+                  deleteImpact.bodyCount > 0
+                    ? t("batch.delete.impactBody", { count: deleteImpact.bodyCount })
+                    : "",
+                  deleteImpact.relationRowCount > 0 && deleteImpact.relationTables.length > 0
+                    ? t("batch.delete.impactRelation", {
+                        count: deleteImpact.relationRowCount,
+                        tables: deleteImpact.relationTables
+                          .map(title => title || t("relation.targetFallback"))
+                          .join("、"),
+                      })
+                    : "",
+                  ...(deleteImpact.details ?? []),
+                ]
+                  .filter(Boolean)
+                  .join("\n")
+              : t("table.deleteRowImpact")
+          }
           danger
-          confirmText={t("common.delete")}
-          onConfirm={() => {
-            const rowId = confirmDeleteRowId;
-            if (!rowId) return;
-            deleteRow(rowId);
-          }}
+          confirmText={
+            deleteImpact && deleteImpact.count > 1
+              ? t("batch.delete.confirm", { count: deleteImpact.count })
+              : t("common.delete")
+          }
+          onConfirm={handleConfirmDelete}
+          confirmDisabled={!allowDeleteRow || Boolean(slots.getRowDeleteImpact && !deleteImpact)}
         />
+
         {detailRowId && (
           <RowDetailModal
             rowId={detailRowId}
@@ -543,7 +1364,7 @@ const TableView: React.FC<TableViewProps> = memo(
             pluginManager={pluginManager}
             theme={theme}
             onClose={closeRowDetail}
-            onDeleteRow={config?.allowDeleteRow !== false ? handleDeleteRow : undefined}
+            onDeleteRow={allowDeleteRow ? handleDeleteRow : undefined}
             onAddColumn={handleAddColumn}
             readonly={readonly}
             allowDeleteColumn={allowDeleteColumn}

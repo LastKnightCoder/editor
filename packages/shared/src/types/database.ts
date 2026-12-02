@@ -36,6 +36,8 @@ export interface DataTable {
 export interface DatabaseData {
   columns: ColumnDef[];
   rows: RowData[];
+  /** 宿主返回的撤销凭据，公共包不解析其内容。 */
+  undoReceipt?: string;
 }
 
 export interface DatabaseRowChanges {
@@ -46,6 +48,7 @@ export interface DatabaseRowChanges {
 }
 
 export interface DatabaseDataChange {
+  restore?: string;
   rows: DatabaseRowChanges;
   columnsChanged?: boolean;
   expectedColumns?: ColumnDef[];

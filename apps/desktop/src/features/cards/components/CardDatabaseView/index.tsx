@@ -3,6 +3,9 @@ import { DesktopDatabase as Database } from "@/features/shared/database/DesktopD
 import { memo, useMemo, useRef, useEffect } from "react";
 import { useMemoizedFn } from "ahooks";
 import { toast } from "@tau/ui";
+import { getVideoDeleteImpact } from "@/commands/video-source";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+import { videoNoteShareTranslator } from "@/features/video-note-share/i18n";
 import {
   DatabaseRef,
   ColumnDef,
@@ -27,6 +30,7 @@ const cardDatabaseExtension = defineDatabaseExtension({
   create: () => ({ fieldTypes: [CardLinksPlugin] }),
 });
 const cardDatabaseExtensions = [cardDatabaseExtension] as const;
+const deleteCommands = { getVideoDeleteImpact };
 import { DateValue } from "@tau/database";
 import useTheme from "@/hooks/useTheme";
 import type { CardMetadataPatch } from "@/types/card";
@@ -63,6 +67,38 @@ function CardDatabaseViewInstance(props: CardDatabaseViewProps) {
     bare,
   } = props;
   const { isDark } = useTheme();
+  const { commands: scopedDelete } = useDatabaseCommands(deleteCommands, databaseName);
+  const readDeleteImpact = useMemoizedFn(async (ids: readonly string[]) => {
+    const chosen = new Set(ids);
+    const selected = cards.filter(card => chosen.has(String(card.id)));
+    const impacts = await Promise.all(
+      [...new Set(selected.map(card => card.contentId))].map(id =>
+        scopedDelete.getVideoDeleteImpact({ kind: "content", id })
+      )
+    );
+    const total = impacts.reduce(
+      (sum, impact) => ({
+        retainedContents: sum.retainedContents + impact.retainedContents,
+        sharedNotes: sum.sharedNotes + impact.sharedNotes,
+        references: sum.references + impact.references,
+      }),
+      { retainedContents: 0, sharedNotes: 0, references: 0 }
+    );
+    return {
+      bodyCount: selected.length,
+      relationRowCount: 0,
+      relationTables: [],
+      details: [
+        total.retainedContents ? videoNoteShareTranslator.t("delete.videoKeepsBody") : "",
+        total.sharedNotes
+          ? videoNoteShareTranslator.t("delete.sharedNotes", { count: total.sharedNotes })
+          : "",
+        total.references
+          ? videoNoteShareTranslator.t("delete.videoReferences", { count: total.references })
+          : "",
+      ].filter(Boolean),
+    };
+  });
 
   const databaseRef = useRef<DatabaseRef>(null);
   const receivedViews = useRef<DataTableView[]>([]);
@@ -487,16 +523,11 @@ function CardDatabaseViewInstance(props: CardDatabaseViewProps) {
 
   const handleRowDelete = useMemoizedFn(async (rowId: string) => {
     const cardId = Number(rowId);
-    onDeleteCard(cardId)
-      .then(() => {
-        databaseRef.current?.dispatch(
-          { type: "rows.apply", changes: { upsert: [], remove: [rowId] } },
-          "external"
-        );
-      })
-      .catch(error => {
-        console.error("Failed to delete card:", error);
-      });
+    await onDeleteCard(cardId);
+    databaseRef.current?.dispatch(
+      { type: "rows.apply", changes: { upsert: [], remove: [rowId] } },
+      "external"
+    );
   });
 
   const validActiveViewId = useMemo(() => {
@@ -527,6 +558,7 @@ function CardDatabaseViewInstance(props: CardDatabaseViewProps) {
         onViewConfigChange={handleViewConfigChange}
         onRowAdd={handleRowAdd}
         onRowDelete={handleRowDelete}
+        getRowDeleteImpact={readDeleteImpact}
         onCreateView={handleCreateView}
         onDeleteView={handleDeleteView}
         onRenameView={handleRenameView}

@@ -25,8 +25,15 @@ export interface PatchDataTableRow {
 }
 
 export interface ApplyDataTableChanges {
+  restore?: string;
   id: DataTableTarget;
   rows: DatabaseRowChanges;
   columns?: ColumnDef[];
   expectedColumns?: ColumnDef[];
+}
+
+export interface DataTableDeleteImpact {
+  bodyCount: number;
+  relationRowCount: number;
+  relationTables: string[];
 }

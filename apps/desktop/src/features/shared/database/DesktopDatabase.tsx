@@ -1,12 +1,23 @@
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { v4 as uuid } from "uuid";
 import Database, {
+  type ColumnDef,
+  type DatabaseData,
   type DatabaseDataTransferHost,
   type DatabaseProps,
   type DatabaseRef,
+  type RowData,
 } from "@tau/database";
 import { pickTableFile, readDroppedTableFile, saveTableExport } from "@/commands/data-table-io";
 import { toast } from "@tau/ui";
-import { patchDataTableRow } from "@/commands/data-table";
+import {
+  DatabaseSaveError,
+  diffRows,
+  revertRejectedData,
+  syncSelfRelationRows,
+} from "@tau/database/model";
+import { patchDataTableRow, getDataTableDetail } from "@/commands/data-table";
+import { createPendingContent, getContentById } from "@/commands/content";
 import { getDatabaseConnection } from "@/services/command-context";
 import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
 import useSettingStore from "@/stores/useSettingStore";
@@ -17,7 +28,7 @@ import { subscribeRowOpenIntent, takeRowOpenIntent } from "./rowOpenIntent";
 import { sharedDatabaseTranslator } from "./i18n";
 
 const desktopOnlyExtensions: NonNullable<DatabaseProps["extensions"]> = [desktopDatabaseExtension];
-const rowCommands = { patchDataTableRow };
+const rowCommands = { patchDataTableRow, getDataTableDetail, getContentById, createPendingContent };
 
 export interface DesktopDatabaseProps extends DatabaseProps {
   tableId?: number;
@@ -37,6 +48,8 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
       onDataChange,
       onViewConfigChange,
       onDetachedRowPatch,
+      getRowDeleteImpact: readRowDeleteImpact,
+      hasRowBody: rowHasBody,
       views,
       onCreateView,
       onRenameView,
@@ -50,6 +63,13 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
     const instance = useRef<DatabaseRef>(null);
     const writes = useMemo(() => ({ current: { pending: 0, epoch: 0 } }), [connectionId]);
     const saveQueue = useMemo(() => ({ current: Promise.resolve() }), [connectionId]);
+    const persistence = useMemo(
+      () => ({
+        failures: [] as Array<{ submitted: DatabaseData; before: DatabaseData }>,
+        receipts: new WeakMap<object, { forward?: string; backward?: string }>(),
+      }),
+      [connectionId]
+    );
     const [settled, setSettled] = useState(0);
     const attachRef = useCallback(
       (value: DatabaseRef | null) => {
@@ -93,39 +113,95 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
       (data, change) => {
         if (!isCurrent()) return;
         const database = instance.current;
+        const failureIndex = persistence.failures.length;
+        let submitted = data;
+        let before = change.before;
         writes.current.pending++;
         writes.current.epoch++;
         const saved = saveQueue.current.then(async () => {
           if (!isCurrent()) return;
-          const confirmed = await onDataChange?.(data, change);
-          if (confirmed && isCurrent() && database === instance.current)
-            database?.dispatch(
-              { type: "dataset.reconcile", ...confirmed, submitted: data },
-              "external"
-            );
+          for (const rejected of persistence.failures.slice(failureIndex)) {
+            submitted = revertRejectedData(rejected.submitted, submitted, rejected.before);
+            if (before) before = revertRejectedData(rejected.submitted, before, rejected.before);
+          }
+          if (tableId !== undefined) {
+            submitted = {
+              ...submitted,
+              rows: syncSelfRelationRows(
+                submitted.rows,
+                submitted.rows,
+                submitted.columns,
+                tableId
+              ),
+            };
+            if (before)
+              before = {
+                ...before,
+                rows: syncSelfRelationRows(before.rows, before.rows, before.columns, tableId),
+              };
+          }
+          const history = change.history;
+          const receipt = history ? persistence.receipts.get(history.entry) : undefined;
+          const restore = history?.direction === "backward" ? receipt?.forward : receipt?.backward;
+          const effective = before
+            ? {
+                ...change,
+                before,
+                rows: diffRows(before.rows, submitted.rows),
+                columnsChanged:
+                  JSON.stringify(before.columns) !== JSON.stringify(submitted.columns),
+                expectedColumns: before.columns,
+              }
+            : change;
+          if (
+            before &&
+            !effective.rows.upsert.length &&
+            !effective.rows.remove.length &&
+            !effective.columnsChanged
+          )
+            return;
+          const confirmed = await onDataChange?.(submitted, {
+            ...effective,
+            ...(restore ? { restore } : {}),
+          });
+          if (confirmed && isCurrent() && database === instance.current) {
+            if (history && confirmed.undoReceipt)
+              persistence.receipts.set(history.entry, {
+                ...receipt,
+                [history.direction]: confirmed.undoReceipt,
+              });
+            database?.dispatch({ type: "dataset.reconcile", ...confirmed, submitted }, "external");
+          }
           return confirmed;
         });
         const complete = saved
           .catch(error => {
             console.error("保存数据库失败:", error);
-            if (!isCurrent()) return;
-            const message = error instanceof Error ? error.message : "";
-            toast.error(
-              message.startsWith("DATA_TABLE_CONFLICT:")
-                ? sharedDatabaseTranslator.t("editor.saveConflict")
-                : message.startsWith("RELATION_LIMIT:")
-                  ? sharedDatabaseTranslator.t("editor.relationLimit")
-                  : message || sharedDatabaseTranslator.t("editor.saveFailed")
-            );
+            if (before) persistence.failures.push({ submitted, before });
+            if (isCurrent()) {
+              const message = error instanceof Error ? error.message : "";
+              toast.error(
+                message.startsWith("DATA_TABLE_CONFLICT:")
+                  ? sharedDatabaseTranslator.t("editor.saveConflict")
+                  : message.startsWith("RELATION_LIMIT:")
+                    ? sharedDatabaseTranslator.t("editor.relationLimit")
+                    : message || sharedDatabaseTranslator.t("editor.saveFailed")
+              );
+            }
+            throw before ? new DatabaseSaveError(error, before, submitted) : error;
           })
           .finally(() => {
             writes.current.pending--;
+            if (!writes.current.pending) persistence.failures.length = 0;
             if (isCurrent()) setSettled(value => value + 1);
           });
-        saveQueue.current = complete.then(() => undefined);
+        saveQueue.current = complete.then(
+          () => undefined,
+          () => undefined
+        );
         return complete;
       },
-      [isCurrent, onDataChange, writes, saveQueue]
+      [isCurrent, onDataChange, writes, saveQueue, persistence, tableId]
     );
     const saveView = useCallback<NonNullable<DatabaseProps["onViewConfigChange"]>>(
       config => {
@@ -168,6 +244,78 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
       }),
       [exportTitle]
     );
+    const cloneContent = useCallback(
+      async (contentId: number): Promise<number | null> => {
+        if (!isCurrent()) return null;
+        const doc = await commands.getContentById(contentId);
+        if (!doc || !isCurrent()) return null;
+        const cloned = await commands.createPendingContent(doc.content, doc.count, doc.contracts);
+        return isCurrent() ? cloned : null;
+      },
+      [commands, isCurrent]
+    );
+    const prepareDuplicateRow = useCallback(
+      async (
+        sourceRow: RowData,
+        columns: readonly ColumnDef[]
+      ): Promise<Partial<RowData> | null> => {
+        if (!isCurrent()) return null;
+        const patch: Partial<RowData> = {};
+        const detailId = sourceRow.detailContentId;
+        if (typeof detailId === "number" && Number.isInteger(detailId) && detailId > 0) {
+          const cloned = await cloneContent(detailId);
+          if (!cloned) return null;
+          patch.detailContentId = cloned;
+        }
+        for (const column of columns) {
+          if (column.type !== "rich-text") continue;
+          const items = sourceRow[column.id];
+          if (!Array.isArray(items) || !items.length) continue;
+          const clonedItems = [];
+          for (const item of items) {
+            if (
+              item &&
+              typeof item === "object" &&
+              typeof (item as { contentId?: unknown }).contentId === "number" &&
+              (item as { contentId: number }).contentId > 0
+            ) {
+              const cloned = await cloneContent((item as { contentId: number }).contentId);
+              if (!cloned) return null;
+              clonedItems.push({
+                ...(item as Record<string, unknown>),
+                id: uuid(),
+                contentId: cloned,
+              });
+            } else {
+              clonedItems.push(item);
+            }
+          }
+          patch[column.id] = clonedItems;
+        }
+        return isCurrent() ? patch : null;
+      },
+      [cloneContent, isCurrent]
+    );
+    const getRowDeleteImpact = useCallback<NonNullable<DatabaseProps["getRowDeleteImpact"]>>(
+      async ids => {
+        if (!isCurrent()) throw new Error("DATABASE_CONNECTION_CHANGED");
+        const impact = readRowDeleteImpact
+          ? await readRowDeleteImpact(ids)
+          : tableId
+            ? (await commands.getDataTableDetail(tableId, [...ids])).deleteImpact
+            : undefined;
+        if (!impact || !isCurrent()) throw new Error("DATABASE_CONNECTION_CHANGED");
+        return impact;
+      },
+      [isCurrent, readRowDeleteImpact, tableId, commands]
+    );
+    const hasRowBody = useCallback(
+      (row: RowData) =>
+        rowHasBody
+          ? rowHasBody(row)
+          : typeof row.detailContentId === "number" && row.detailContentId > 0,
+      [rowHasBody]
+    );
     return (
       <Database
         key={connectionId}
@@ -179,6 +327,9 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
         ref={attachRef}
         extensions={combinedExtensions}
         dataTransfer={dataTransfer}
+        prepareDuplicateRow={prepareDuplicateRow}
+        hasRowBody={hasRowBody}
+        getRowDeleteImpact={readRowDeleteImpact || tableId ? getRowDeleteImpact : undefined}
         relations={relations}
         onDataChange={saveData}
         onViewConfigChange={saveView}

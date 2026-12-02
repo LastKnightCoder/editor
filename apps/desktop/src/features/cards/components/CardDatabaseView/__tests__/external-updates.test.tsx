@@ -10,6 +10,7 @@ import { type ICard } from "@/types/card";
 
 const mocks = vi.hoisted(() => ({
   store: undefined as DatabaseStoreType | undefined,
+  props: undefined as DatabaseProps | undefined,
   updateView: vi.fn(),
 }));
 vi.mock("@/commands", () => ({ deleteContent: vi.fn(), updateCard: vi.fn() }));
@@ -21,6 +22,7 @@ vi.mock("@tau/database", async importOriginal => {
   return {
     ...actual,
     default: forwardRef<DatabaseRef, DatabaseProps>(function Probe(props, ref) {
+      mocks.props = props;
       const [store] = useState(() => {
         const manager = new actual.PluginManager();
         manager.registerPlugins(actual.plugins.builtInPlugins as never);
@@ -41,6 +43,7 @@ vi.mock("@tau/database", async importOriginal => {
             dispatch: (command, source) => store.getState().dispatch(command, source),
             setQuery: query => store.getState().setQuery(query),
             getRows: () => store.getState().rows,
+            getColumns: () => store.getState().columns,
           }) as DatabaseRef,
         [store]
       );
@@ -148,4 +151,53 @@ it("卡片宿主通过增量操作接入新增、筛选和删除", async () => {
   );
   expect(mocks.store!.getState().rows.map(row => row.id)).toEqual(["2"]);
   expect(callbacks.onUpdateCard).not.toHaveBeenCalled();
+});
+
+it("卡片删除等待真实结果，失败不移除行且可重试", async () => {
+  const card: ICard = {
+    id: 1,
+    contentId: 1,
+    content: [],
+    count: 0,
+    tags: [],
+    linkCount: 0,
+    isTop: false,
+    create_time: 0,
+    update_time: 0,
+  };
+  let reject!: (error: Error) => void;
+  const onDeleteCard = vi.fn(
+    () =>
+      new Promise<void>((_resolve, fail) => {
+        reject = fail;
+      })
+  );
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <CardDatabaseView
+          databaseName="a"
+          cards={[card]}
+          onCardClick={vi.fn()}
+          onOpenCreateCard={vi.fn()}
+          onDeleteCard={onDeleteCard}
+          onUpdateCard={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+  );
+  const onRowDelete = mocks.props?.onRowDelete;
+  const store = mocks.store;
+  if (!onRowDelete || !store) throw new Error("卡片数据库尚未挂载");
+  const pending = onRowDelete("1");
+  const rejected = expect(pending).rejects.toThrow("删除失败");
+  expect(store.getState().rows.map(row => row.id)).toEqual(["1"]);
+  await act(async () => {
+    reject(new Error("删除失败"));
+    await rejected;
+  });
+  expect(store.getState().rows.map(row => row.id)).toEqual(["1"]);
+  onDeleteCard.mockImplementation(async () => undefined);
+  await act(async () => onRowDelete("1"));
+  expect(store.getState().rows).toEqual([]);
 });

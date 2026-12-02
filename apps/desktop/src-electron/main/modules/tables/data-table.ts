@@ -19,7 +19,14 @@ import { dataFieldModels } from "./field-models";
 import DataTableQueryTable from "./data-table-query";
 import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
 import { basename } from "node:path";
-import { removeRowReferences, syncRelationWrite, type TableData } from "./data-table-relations";
+import {
+  collectRowReferenceChanges,
+  serializeRowReferenceUndo,
+  restoreRowReferences,
+  removeRowReferences,
+  syncRelationWrite,
+  type TableData,
+} from "./data-table-relations";
 import {
   assertTableChanges,
   assertTableReplacement,
@@ -163,9 +170,11 @@ export default class DataTableTable {
 
   static getDetail(
     db: Database.Database,
-    target: DataTableTarget
+    target: DataTableTarget,
+    requestedRemovedIds?: string[] | CommandContext
   ): {
     table: DataTable | null;
+    deleteImpact?: import("@/types/data-table-commands").DataTableDeleteImpact;
     views: ReturnType<typeof DataTableViewTable.listByTableId>;
   } {
     const id = ContentIdentityTable.requireTarget(db, "data-table", target);
@@ -174,7 +183,36 @@ export default class DataTableTable {
       return { table: null, views: [] };
     }
     const views = DataTableViewTable.listByTableId(db, id);
-    return { table, views };
+    const removedIds = Array.isArray(requestedRemovedIds) ? requestedRemovedIds : undefined;
+    const removed = new Set(removedIds);
+    const references = removedIds ? collectRowReferenceChanges(db, id, removedIds, true) : [];
+    const relationIds = new Set(
+      references.flatMap(change => change.before.filter(rowId => removed.has(rowId)))
+    );
+    const titles = [...new Set(references.map(change => change.sourceId))].map(sourceId => {
+      const item = db
+        .prepare("SELECT title FROM database_item WHERE data_table_id = ? LIMIT 1")
+        .get(sourceId) as { title: string } | undefined;
+      return item?.title ?? "";
+    });
+    return {
+      table,
+      views,
+      ...(removedIds
+        ? {
+            deleteImpact: {
+              bodyCount: table.rows.filter(
+                row =>
+                  removed.has(row.id) &&
+                  typeof row.detailContentId === "number" &&
+                  row.detailContentId > 0
+              ).length,
+              relationRowCount: relationIds.size,
+              relationTables: titles,
+            },
+          }
+        : {}),
+    };
   }
 
   static create(db: Database.Database, table: CreateDataTable): DataTable {
@@ -358,7 +396,7 @@ export default class DataTableTable {
     db: Database.Database,
     request: ApplyDataTableChanges,
     ctx: CommandContext = fallbackCommandContext
-  ): DataTable | null {
+  ): (DataTable & { undoReceipt?: string }) | null {
     let related = new Set<number>();
     const result = db.transaction(() => {
       const input = {
@@ -398,7 +436,18 @@ export default class DataTableTable {
         if (inserted.has(id) && !removed.has(id)) rows.push(row);
       }
       const next = { columns, rows };
+      const referenceChanges = collectRowReferenceChanges(db, table.id, [...removed]);
+      const restored = input.restore
+        ? restoreRowReferences(
+            db,
+            table.id,
+            rows.filter(row => !table.rows.some(old => old.id === row.id)).map(row => row.id),
+            input.restore
+          )
+        : new Set<number>();
       related = this.applyRelations(db, table.id, table, next);
+      for (const id of restored) related.add(id);
+      const undo = serializeRowReferenceUndo(db, table.id, referenceChanges);
       const now = Date.now();
       db.prepare("UPDATE data_tables SET columns = ?, rows = ?, update_time = ? WHERE id = ?").run(
         JSON.stringify(next.columns),
@@ -410,7 +459,8 @@ export default class DataTableTable {
       this.syncContentRefs(db, table, next);
       DataTableViewTable.syncViewsWithTable(db, table.id, next.columns, next.rows);
       Operation.insertOperation(db, "data-table", "update", table.id, now);
-      return this.getById(db, table.id);
+      const saved = this.getById(db, table.id);
+      return saved ? { ...saved, ...(undo ? { undoReceipt: undo } : {}) } : null;
     })();
     // 协作正文的标题须在本地事务提交后再发布
     if (result) this.broadcastChanged(db, ctx, [result.id, ...related]);

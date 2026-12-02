@@ -1,7 +1,7 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
 import { ArrowUpRight, Check, Plus } from "lucide-react";
-import { cn } from "@tau/ui";
+import { cn, toast } from "@tau/ui";
 import type { ColumnDef, RowData } from "../../types";
 import { relationConfigOf } from "../../core/relations";
 import { useRelationContext } from "../../RelationHostContext";
@@ -18,6 +18,8 @@ interface RelationPickerProps {
   onChange(ids: string[]): void;
   /** 「只关联一行」选中后、Esc 时调用 */
   onClose(): void;
+  /** 批量编辑时单选完成保留面板，Esc 仍关闭所属浮层 */
+  onEscape?(): void;
 }
 
 /** 关联选择：已选胶囊、搜索与目标行列表在同一块，点击或回车切换选中 */
@@ -26,6 +28,7 @@ export const RelationPicker: React.FC<RelationPickerProps> = ({
   value,
   onChange,
   onClose,
+  onEscape,
 }) => {
   const { t } = useDatabaseI18n();
   const { host } = useRelationContext();
@@ -35,6 +38,27 @@ export const RelationPicker: React.FC<RelationPickerProps> = ({
   const [active, setActive] = useState(0);
   const [creating, setCreating] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const session = useRef<object>({});
+  const pendingCreate = useRef<object | null>(null);
+  const selectionKey = JSON.stringify(value);
+  const current = useRef({ column, selectionKey });
+  if (current.current.column !== column || current.current.selectionKey !== selectionKey) {
+    current.current = { column, selectionKey };
+    session.current = {};
+    pendingCreate.current = null;
+  }
+  useLayoutEffect(
+    () => () => {
+      session.current = {};
+      pendingCreate.current = null;
+    },
+    []
+  );
+  useEffect(() => {
+    setQuery("");
+    setActive(0);
+  }, [column]);
+  useEffect(() => setCreating(false), [column, selectionKey]);
   const selected = new Set(value);
   const tableTitle = target.table?.title || t("relation.targetFallback");
 
@@ -54,31 +78,56 @@ export const RelationPicker: React.FC<RelationPickerProps> = ({
   );
   const optionCount = canCreate ? 1 : visible.length;
 
+  const changeSelection = useMemoizedFn((ids: string[]) => {
+    session.current = {};
+    pendingCreate.current = null;
+    setCreating(false);
+    onChange(ids);
+  });
+
   const toggle = useMemoizedFn((row: RowData) => {
     if (single) {
-      onChange(selected.has(row.id) ? [] : [row.id]);
+      changeSelection(selected.has(row.id) ? [] : [row.id]);
       if (!selected.has(row.id)) onClose();
       return;
     }
-    onChange(selected.has(row.id) ? value.filter(id => id !== row.id) : [...value, row.id]);
+    changeSelection(selected.has(row.id) ? value.filter(id => id !== row.id) : [...value, row.id]);
   });
 
   const create = useMemoizedFn(async () => {
-    if (!host?.createRow || target.targetId === undefined || creating) return;
+    if (!host?.createRow || target.targetId === undefined || pendingCreate.current) return;
+    const epoch = session.current;
+    const request = {};
+    pendingCreate.current = request;
     setCreating(true);
     try {
       const id = await host.createRow(target.targetId, query.trim());
-      if (!id) return;
+      if (session.current !== epoch) return;
+      if (!id) {
+        toast.error(t("relation.saveFailed"));
+        return;
+      }
       onChange(single ? [id] : [...value, id]);
       setQuery("");
       if (single) onClose();
+    } catch (error) {
+      if (session.current === epoch) {
+        console.error("新建关联行失败:", error);
+        toast.error(t("relation.saveFailed"));
+      }
     } finally {
-      setCreating(false);
+      if (pendingCreate.current === request) {
+        pendingCreate.current = null;
+        setCreating(false);
+      }
     }
   });
 
   const handleKeyDown = useMemoizedFn((event: React.KeyboardEvent) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      event.stopPropagation();
+      return;
+    }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!optionCount) return;
@@ -94,9 +143,9 @@ export const RelationPicker: React.FC<RelationPickerProps> = ({
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      (onEscape ?? onClose)();
     } else if (event.key === "Backspace" && !query && value.length) {
-      onChange(value.slice(0, -1));
+      changeSelection(value.slice(0, -1));
     }
   });
 
@@ -109,14 +158,14 @@ export const RelationPicker: React.FC<RelationPickerProps> = ({
   });
 
   return (
-    <div className="flex w-[340px] flex-col" onKeyDown={handleKeyDown}>
+    <div className="flex w-[340px] flex-col" onKeyDown={handleKeyDown} aria-busy={creating}>
       <div className="border-line-1 flex min-h-9 flex-wrap items-center gap-1 border-b px-2 py-1.5">
         {selectedRows.map(row => (
           <RelationChip
             key={row.id}
             title={target.titleOf(row) || t("common.unnamed")}
             removeLabel={t("relation.remove")}
-            onRemove={() => onChange(value.filter(id => id !== row.id))}
+            onRemove={() => changeSelection(value.filter(id => id !== row.id))}
           />
         ))}
         <input
@@ -144,6 +193,7 @@ export const RelationPicker: React.FC<RelationPickerProps> = ({
         {canCreate ? (
           <button
             type="button"
+            disabled={creating}
             data-index={0}
             className="text-accent-text bg-hover flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left"
             onMouseDown={event => event.preventDefault()}

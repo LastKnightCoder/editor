@@ -353,4 +353,31 @@ describe("数据表关联的写入维护", () => {
     expect(cell(books, "b1", "author")).toEqual([]);
     expect(cell(unrelated.id, "n", "ref")).toEqual(["a1"]);
   });
+
+  it("删除影响读取真实单向入链与正文，普通详情调用仍保持兼容", () => {
+    const target = DataTableTable.create(db, {
+      columns: [TITLE],
+      rows: [{ id: "a", detailContentId: 41 }, { id: "b" }],
+    });
+    const source = DataTableTable.create(db, {
+      columns: [
+        TITLE,
+        { id: "ref", title: "引用", type: "relation", config: { targetTableId: target.id } },
+      ],
+      rows: [
+        { id: "s1", ref: ["a"] },
+        { id: "s2", ref: ["a"] },
+      ],
+    });
+    db.prepare(
+      "INSERT INTO database_item (id, create_time, update_time, title, desc, archived, pinned, data_table_id) VALUES (?, 0, 0, ?, '[]', 0, 0, ?)"
+    ).run(1, "来源表", source.id);
+    expect(DataTableTable.getDetail(db, target.id).deleteImpact).toBeUndefined();
+    expect(DataTableTable.getDetail(db, target.id, ["a", "b"]).deleteImpact).toEqual({
+      bodyCount: 1,
+      relationRowCount: 1,
+      relationTables: ["来源表"],
+    });
+    expect(read(source.id).rows.map(row => row.ref)).toEqual([["a"], ["a"]]);
+  });
 });

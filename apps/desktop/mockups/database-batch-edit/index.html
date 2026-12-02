@@ -1,0 +1,1155 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库 · 批量编辑、填充柄与复制行</title>
+<style>
+  /* tokens：取自 packages/themes/src/tokens.css 暖纸主题 */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-faint: hsla(22,58%,42%,.06); --accent-text: #a05236;
+    --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e3e0;
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6;
+    --star: #e9a21b;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 16px 40px -12px rgba(120,100,70,.38);
+    --scrim: rgba(67,57,44,.16);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-faint: hsla(22,62%,65%,.08); --accent-text: hsl(22 66% 70%);
+    --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #34201a;
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917;
+    --star: #e0a33a;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+    --scrim: rgba(0,0,0,.38);
+  }
+  :root {
+    --ease: cubic-bezier(.22,1,.36,1);
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* ---------- mock 外壳（不属于方案） ---------- */
+  .ctrl { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sub { font-size: 12px; color: var(--ink-3); }
+  .ctrl .sp { flex: 1; }
+  .ctrl .mode { height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .ctrl .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .layout { display: grid; grid-template-columns: 236px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 12px 10px 4px; font-size: 12px; color: var(--ink-3); }
+  .rail .grp:first-child { padding-top: 2px; }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 14px; }
+  .stage { padding: 24px 36px 96px; min-width: 0; }
+  .screen { display: none; } .screen.on { display: block; }
+  details.note { margin-bottom: 20px; max-width: 1080px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 10px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计说明 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 14px 32px; }
+  details.note li { margin: 4px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+
+  /* 演示切换条（属于 mock 切换器） */
+  .demo-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; max-width: 1080px; }
+  .demo-bar .lbl { font-size: 12px; color: var(--ink-3); margin-right: 4px; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--bg-hover); gap: 2px; }
+  .seg button { height: 26px; padding: 0 11px; border-radius: 7px; font-size: 12.5px; color: var(--ink-2); }
+  .seg button:hover { color: var(--ink-1); }
+  .seg button.on { background: var(--bg-surface); color: var(--ink-1); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .demo-hint { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+
+  /* ---------- 数据库页 ---------- */
+  .page { position: relative; max-width: 1080px; padding: 28px 32px 32px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .page + .page { margin-top: 22px; }
+  .page-cap { font-size: 12px; color: var(--ink-3); margin-bottom: 10px; max-width: 1080px; }
+  .page h2 { font-size: 22px; font-weight: 600; letter-spacing: .01em; }
+  .page .desc { color: var(--ink-3); margin-top: 2px; }
+  .tb { display: flex; align-items: center; height: 38px; margin-top: 14px; border-bottom: 1px solid var(--line-1); }
+  .tabs { display: flex; gap: 20px; height: 100%; padding-left: 4px; }
+  .bm { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 100%; color: var(--ink-3); }
+  .bm.on { color: var(--ink-1); font-weight: 500; }
+  .bm.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--ink-1); }
+  .tools { margin-left: auto; display: flex; gap: 2px; }
+  .tool { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--ink-2); opacity: .55; }
+  .tool:hover { opacity: 1; background: var(--bg-hover); }
+
+  /* ---------- 表格 ---------- */
+  .grid { display: grid; position: relative; user-select: none; }
+  .th { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px; color: var(--ink-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; border-bottom: 1px solid var(--line-1); border-right: 1px solid var(--line-2); position: relative; }
+  .th:last-child { border-right: 0; }
+  .th svg.i { width: 14px; height: 14px; }
+  .th.idx { justify-content: center; padding: 0 4px; }
+  .th.sel { color: var(--accent-text); background: var(--accent-soft); }
+  .th.add { justify-content: center; border-right: 0; }
+  .th.ro { color: var(--ink-3); }
+  .th .ro-badge { font-size: 10.5px; color: var(--ink-3); opacity: .75; margin-left: auto; }
+
+  .td { display: flex; align-items: center; gap: 5px; height: 38px; padding: 0 8px; min-width: 0; overflow: hidden; white-space: nowrap; border-bottom: 1px solid var(--line-2); border-right: 1px solid var(--line-2); position: relative; }
+  .td:last-child { border-right: 0; }
+  .td.idx { justify-content: center; gap: 2px; padding: 0 4px; color: var(--ink-3); font: 12px var(--mono); font-variant-numeric: tabular-nums; }
+  .td.num { justify-content: flex-end; font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .td.muted { color: var(--ink-3); }
+  .td.ro { color: var(--ink-2); }
+  .td.sel { background: var(--accent-soft); }
+  .td.idx.sel { color: var(--accent-text); background: var(--accent-soft); }
+  .td.row-sel { background: var(--bg-selected); }
+  .td.row-hover { background: var(--bg-hover); }
+  .td.flash { background: color-mix(in srgb, var(--t1) 15%, transparent); }
+  .td.newrow { background: color-mix(in srgb, var(--t1) 11%, transparent); }
+  .td.skip { color: var(--ink-3); background: repeating-linear-gradient(135deg, transparent 0 6px, var(--bg-hover) 6px 8px); }
+  .td.ghost { background: var(--accent-faint); }
+  .td.ghost > * { opacity: .62; }
+  .td.ghost-text { background: var(--accent-faint); color: var(--ink-2); }
+
+  /* 行首槽位：手柄 + 行号/复选框，固定槽位不抖动 */
+  .idx-cell { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; gap: 2px; }
+  .grip { display: grid; place-items: center; width: 16px; height: 22px; border-radius: 5px; color: var(--ink-3); opacity: 0; transition: opacity .12s var(--ease); }
+  .grip.vis, .td.row-hover .grip { opacity: 1; }
+  .grip.active { opacity: 1; background: var(--bg-hover); color: var(--ink-1); }
+  .grip svg.i { width: 13px; height: 13px; }
+
+  .cb-slot { display: grid; place-items: center; width: 20px; height: 20px; cursor: pointer; }
+  .cb { display: grid; place-items: center; width: 15px; height: 15px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--line-1); background: var(--bg-surface); transition: background .12s var(--ease), box-shadow .12s var(--ease); }
+  .cb:hover { box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+  .cb.on, .cb.indet { background: var(--accent); box-shadow: none; color: var(--ink-inverse); }
+  .cb svg.i { width: 11px; height: 11px; stroke-width: 2.6; }
+
+  /* 字段值样式 */
+  .tag { display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 8px; border-radius: 99px; font-size: 12px; white-space: nowrap; flex: none; background: var(--cs); color: var(--c); }
+  .tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .s-done { --c: var(--t1); --cs: var(--t1s); }
+  .s-doing { --c: var(--t2); --cs: var(--t2s); }
+  .s-want { --c: var(--t3); --cs: var(--t3s); }
+  .s-jp { --c: var(--t4); --cs: var(--t4s); }
+  .chip { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; background: var(--cs); color: var(--c); white-space: nowrap; flex: none; }
+  .stars { display: flex; gap: 1px; color: var(--star); }
+  .stars svg.i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+  .stars .off { color: var(--line-1); }
+  .rc { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 7px; border-radius: 6px; font-size: 12px; color: var(--ink-1); background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); white-space: nowrap; flex: none; }
+
+  /* ---------- 选区边框 & 填充柄 ---------- */
+  .range { position: absolute; z-index: 4; pointer-events: none; border: 2px solid var(--accent); border-radius: 3px; }
+  .range .handle { position: absolute; right: -5px; bottom: -5px; width: 8px; height: 8px; background: var(--accent); border: 1.5px solid var(--bg-surface); border-radius: 1.5px; pointer-events: auto; cursor: crosshair; }
+  .range .handle.dragging { box-shadow: 0 0 0 3px var(--accent-soft); }
+  .fill-preview { position: absolute; z-index: 3; pointer-events: none; border: 1.5px dashed var(--accent); border-radius: 3px; }
+  .fill-cursor-tip { position: absolute; z-index: 12; pointer-events: none; display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 7px; background: var(--ink-1); color: var(--ink-inverse); font-size: 11.5px; white-space: nowrap; box-shadow: var(--shadow-float); }
+  .fill-cursor-tip .mono { font-family: var(--mono); }
+  .fill-cursor-tip .dim { opacity: .65; }
+
+  /* 填充后小选项按钮（自动填充选项） */
+  .fill-opt-btn { position: absolute; z-index: 16; display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 7px; border-radius: 7px; background: var(--bg-surface); color: var(--ink-2); border: 1px solid var(--line-1); box-shadow: var(--shadow-card); font-size: 11.5px; }
+  .fill-opt-btn:hover, .fill-opt-btn.on { color: var(--ink-1); border-color: var(--accent); }
+  .fill-opt-btn svg.i { width: 12px; height: 12px; }
+
+  /* ---------- 底部状态行 & 批量操作条 ---------- */
+  .add-row-bar { display: flex; align-items: center; height: 40px; padding-left: 4px; color: var(--ink-2); font-size: 12.5px; }
+  .add-row-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 7px; color: var(--ink-2); }
+  .add-row-btn:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  .statusline { display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 10px; margin-top: 6px; color: var(--ink-3); font-size: 12px; }
+  .statusline b { color: var(--ink-1); font-weight: 500; font-family: var(--mono); font-size: 12px; }
+  .statusline .sp { flex: 1; }
+  .kbd { font: 11px var(--mono); padding: 1px 5px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line-1); color: var(--ink-2); }
+  .status-action { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 7px; background: var(--accent-soft); color: var(--accent-text); font-weight: 500; font-size: 12px; }
+  .status-action:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+  .status-action svg.i { width: 13px; height: 13px; }
+
+  /* 常驻不透明底部悬浮批量操作条 */
+  .batchbar { position: absolute; z-index: 18; left: 50%; transform: translateX(-50%); bottom: 22px; display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 8px 0 14px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); font-size: 12.5px; white-space: nowrap; }
+  .batchbar .cnt { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-1); font-weight: 500; padding-right: 4px; }
+  .batchbar .cnt .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .batchbar .sepv { width: 1px; height: 18px; background: var(--line-1); margin: 0 2px; }
+  .batchbar .act { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; color: var(--ink-1); }
+  .batchbar .act:hover, .batchbar .act.on { background: var(--bg-hover); }
+  .batchbar .act.on { box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent-text); }
+  .batchbar .act.danger { color: var(--danger); }
+  .batchbar .act.danger:hover { background: var(--danger-soft); }
+  .batchbar .act svg.i { width: 14px; height: 14px; }
+  .batchbar .act .k { font: 11px var(--mono); color: var(--ink-3); margin-left: 2px; }
+  .batchbar .close { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--ink-3); }
+  .batchbar .close:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  /* 结果提示条（与 database-io 一致） */
+  .resultbar { position: absolute; z-index: 15; left: 50%; transform: translateX(-50%); bottom: 22px; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); font-size: 12.5px; white-space: nowrap; }
+  .resultbar .ok { color: var(--t1); font-weight: 600; }
+  .resultbar .sepv { width: 1px; height: 16px; background: var(--line-1); }
+  .resultbar .btn { height: 26px; padding: 0 9px; font-size: 12px; }
+
+  /* ---------- 浮层 / 菜单 / 批量改值面板 ---------- */
+  .float { position: absolute; z-index: 24; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); }
+  .menu { width: 210px; padding: 5px; }
+  .menu .mi { display: flex; align-items: center; gap: 8px; width: 100%; height: 31px; padding: 0 9px; border-radius: 7px; text-align: left; font-size: 12.5px; color: var(--ink-1); }
+  .menu .mi:hover, .menu .mi.on { background: var(--bg-hover); }
+  .menu .mi svg.i { width: 14px; height: 14px; color: var(--ink-2); }
+  .menu .mi .k { margin-left: auto; font: 11px var(--mono); color: var(--ink-3); }
+  .menu .mi .ck { margin-left: auto; color: var(--accent-text); width: 14px; height: 14px; }
+  .menu .mi .sub { font-size: 11.5px; color: var(--ink-3); margin-left: auto; }
+  .menu .mi.danger { color: var(--danger); }
+  .menu .mi.danger svg.i { color: var(--danger); }
+  .menu .sep { height: 1px; background: var(--line-1); margin: 4px 6px; }
+  .menu .cap { padding: 4px 9px 3px; font-size: 11.5px; color: var(--ink-3); }
+
+  /* 批量改值浮层 */
+  .pop { width: 348px; padding: 14px 16px 14px; }
+  .pop-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .pop-h h4 { font-size: 13.5px; font-weight: 600; }
+  .pop-h .meta { font-size: 12px; color: var(--ink-3); }
+  .fl { display: block; margin: 11px 0 5px; font-size: 12px; color: var(--ink-2); font-weight: 500; }
+  .fl:first-of-type { margin-top: 0; }
+  .inp { display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); font-size: 13px; }
+  .inp.focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .inp .chev { margin-left: auto; width: 13px; height: 13px; color: var(--ink-3); }
+  .inp input { width: 100%; height: 100%; background: transparent; }
+  .inp .unit { color: var(--ink-3); font-size: 12px; }
+  .opt-list { display: flex; flex-direction: column; gap: 3px; padding: 4px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--line-1); background: var(--bg-surface); }
+  .opt-row { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 6px; text-align: left; }
+  .opt-row:hover { background: var(--bg-hover); }
+  .opt-row.on { background: var(--accent-soft); }
+  .opt-row .ck { margin-left: auto; color: var(--accent-text); width: 14px; height: 14px; }
+  .mode-pills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; border-radius: 8px; background: var(--bg-hover); margin-bottom: 8px; }
+  .mode-pills button { height: 26px; border-radius: 6px; font-size: 12px; color: var(--ink-2); }
+  .mode-pills button.on { background: var(--bg-surface); color: var(--ink-1); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .clear-row { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-2); font-size: 12px; color: var(--ink-2); }
+  .clear-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
+  .clear-toggle:hover { color: var(--ink-1); }
+  .pop-summary { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: var(--bg-hover); color: var(--ink-2); font-size: 12px; }
+  .pop-summary b { color: var(--ink-1); font-weight: 500; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 32px; padding: 0 13px; border-radius: 8px; color: var(--ink-2); font-size: 12.5px; }
+  .btn:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .btn.outline { box-shadow: inset 0 0 0 1px var(--line-1); color: var(--ink-1); }
+  .btn.primary { background: var(--accent); color: var(--ink-inverse); font-weight: 500; }
+  .btn.primary:hover { filter: brightness(1.04); }
+  .btn.danger { background: var(--danger); color: var(--ink-inverse); font-weight: 500; }
+  .btn.danger:hover { filter: brightness(1.04); }
+
+  /* 确认弹窗（应用内 ConfirmDialog） */
+  .scrim { position: absolute; inset: 0; border-radius: 14px; background: var(--scrim); z-index: 25; }
+  .dialog { position: absolute; z-index: 30; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 420px; padding: 20px 22px 18px; border-radius: 14px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); }
+  .dialog h3 { font-size: 15.5px; font-weight: 600; color: var(--ink-1); }
+  .dialog p { margin-top: 8px; font-size: 13px; color: var(--ink-2); line-height: 1.6; }
+  .dialog .impact { margin-top: 10px; padding: 9px 11px; border-radius: 9px; background: var(--bg-hover); font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 4px; }
+  .dialog .impact li { list-style: none; display: flex; align-items: flex-start; gap: 6px; }
+  .dialog .impact .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); margin-top: 7px; flex: none; }
+  .dialog .impact b { color: var(--ink-1); font-weight: 500; }
+
+  /* 筛选隐藏提示条 */
+  .banner { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 12px; border-radius: 9px; background: var(--warn-soft); color: var(--warn); font-size: 12.5px; }
+  .banner b { color: var(--ink-1); font-weight: 500; }
+  .banner .acts { margin-left: auto; display: flex; gap: 4px; }
+  .banner .acts .btn { height: 26px; padding: 0 9px; font-size: 12px; color: var(--ink-1); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></symbol>
+  <symbol id="i-num" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"/></symbol>
+  <symbol id="i-select" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-multi" viewBox="0 0 24 24"><rect x="3" y="5" width="7" height="5" rx="1.5"/><rect x="14" y="5" width="7" height="5" rx="1.5"/><rect x="3" y="14" width="11" height="5" rx="1.5"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
+  <symbol id="i-date" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></symbol>
+  <symbol id="i-fx" viewBox="0 0 24 24"><path d="M10 5c-2 0-3 1-3 3v11M5 11h6M14 11l6 8M20 11l-6 8"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 24 24"><path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+  <symbol id="i-dup" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+  <symbol id="i-fill" viewBox="0 0 24 24"><path d="M12 4v12M7 12l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17.5v.01"/></symbol>
+</svg>
+
+<div class="ctrl">
+  <h1>数据库 · 批次 2（填充柄 / 批量操作 / 复制行）</h1>
+  <span class="sub">交互与样式评审稿</span>
+  <span class="sp"></span>
+  <button class="mode" id="mode">切到深色</button>
+</div>
+
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">填充柄</div>
+    <button data-s="s1" class="on"><span class="n">1</span>拖动预览与序列</button>
+    <button data-s="s2"><span class="n">2</span>填充完成与选项</button>
+    <div class="grp">多行选择与批量操作</div>
+    <button data-s="s3"><span class="n">3</span>多行勾选与操作条</button>
+    <button data-s="s4"><span class="n">4</span>批量改值（多行）</button>
+    <button data-s="s5"><span class="n">5</span>单列多格快捷改值</button>
+    <button data-s="s6"><span class="n">6</span>批量删除确认</button>
+    <div class="grp">复制行</div>
+    <button data-s="s7"><span class="n">7</span>单行与多行复制</button>
+  </nav>
+
+  <main class="stage">
+    <!-- ==================== 1. 填充柄：拖动预览与序列 ==================== -->
+    <section class="screen on" id="s1">
+      <details class="note" open><summary>填充柄：选区右下角拖拽预览</summary><ul>
+        <li>单格选区和多格选区的右下角都有一个 <b>8×8 陶土橙方块</b>（<code>cursor: crosshair</code>）；只读视图或整块选区均为公式/引用列时不显示。</li>
+        <li>拖出时锁定单一轴向（向下/向上，或向右/向左）：源选区保持 <b>2px 实线框</b>，目标区画 <b>1.5px 虚线框 + 极浅暖底</b>，格子里直接用淡墨预览即将写入的值，光标旁跟一枚小标签提示模式与末值。</li>
+        <li><b>默认规则</b>：单格数字/文本/单选/多选/评分/关联默认<b>复制相同值</b>；<b>连续 2 格及以上等差数字</b>自动按步长递增（如 100, 200 → 300, 400）；<b>单个日期</b>默认按天 +1 递增（2 个日期按间隔递增）；按住 <span class="kbd">⌥</span> 拖单格数字可直接 +1 递增。</li>
+        <li><b>双击填充柄</b>：自动向下填充到当前视图最后一行（有分组时填到当前分组末行）。拖回源选区内取消本次预览，不会误清空原数据。</li>
+      </ul></details>
+
+      <div class="demo-bar">
+        <span class="lbl">场景切换：</span>
+        <div class="seg" id="s1-tabs">
+          <button class="on" data-demo="num">数字等差递增（2 格源）</button>
+          <button data-demo="date">日期按天递增（1 格源）</button>
+          <button data-demo="copy">多列混合复制（含跳过公式）</button>
+        </div>
+        <span class="demo-hint">点击上方标签对比不同字段的拖动预览</span>
+      </div>
+
+      <div class="page" id="s1-page" style="min-height:430px"></div>
+    </section>
+
+    <!-- ==================== 2. 填充柄：完成与自动填充选项 ==================== -->
+    <section class="screen" id="s2">
+      <details class="note" open><summary>填充完成：原地切换「复制 / 递增」与只读列跳过</summary><ul>
+        <li>松手后一次提交写入（<b>一步撤销</b>），新写入的格子短暂浅绿高亮，选区自动扩展覆盖「源 + 填充结果」。</li>
+        <li>当本次填充存在多种合理方式时（数字或日期），在结果选区右下角紧贴浮出一枚轻量小按钮「填充选项」；点开可以<b>原地重算</b>（例如把单格数字的「复制相同值」切为「按序列递增 +1」，或把日期从「按天」切为「复制同一天 / 按周 / 按月」），重算替换同一步撤销记录，下一次点击别处或编辑时自动收起。</li>
+        <li>横向/多列填充跨过公式或引用列时，只读列格子以斜纹轻标并<b>保持原值不变</b>，与复制粘贴的只读边界一致。</li>
+      </ul></details>
+
+      <div class="demo-bar">
+        <span class="lbl">点击右下角「填充选项」体验原地切换：</span>
+        <div class="seg" id="s2-tabs">
+          <button class="on" data-demo="num">单格数字填充后</button>
+          <button data-demo="date">单格日期填充后</button>
+        </div>
+        <span class="demo-hint">在菜单中点击选项，表格内容会实时重算</span>
+      </div>
+
+      <div class="page" id="s2-page" style="min-height:460px"></div>
+    </section>
+
+    <!-- ==================== 3. 多行勾选与底部批量操作条 ==================== -->
+    <section class="screen" id="s3">
+      <details class="note" open><summary>多行勾选：固定槽位复选框 + 底部批量操作条</summary><ul>
+        <li><b>默认安静</b>：未勾选任何行时，最左列照常显示行号（1, 2, 3…）；悬停某行时，行号在<b>同一固定槽位</b>切为复选框，左侧手柄照旧，宽度与布局零抖动。</li>
+        <li><b>进入多选</b>：一旦勾选 ≥1 行，全部行统一展示复选框，表头 <code>#</code> 变为全选/半选框；支持<b>不连续单点勾选</b>与 <span class="kbd">Shift</span> 连续勾选，已选行整行铺浅 accent 底。</li>
+        <li><b>与单元格选区互斥</b>：勾选行时清除单元格矩形框与填充柄；框选单元格时清除行勾选。这样 <span class="kbd">⌫</span> 的语义永远明确——格子选区清空值，行勾选删除整行。</li>
+        <li><b>批量操作条</b>：底部居中浮出常驻不透明工具条（同数据进出结果条语言）：展示已选行数，提供 <b>批量改值</b>、<b>复制行</b>、<b>删除</b> 与 <b>× / Esc 取消选择</b>。</li>
+      </ul></details>
+
+      <div class="demo-bar">
+        <span class="lbl">可交互演示：</span>
+        <span class="demo-hint" style="margin-left:0">直接点击左侧表头或任意行的复选框，观察全选/半选态与底部批量操作条变化</span>
+      </div>
+
+      <div class="page" id="s3-page" style="min-height:460px"></div>
+    </section>
+
+    <!-- ==================== 4. 批量改值（勾选多行） ==================== -->
+    <section class="screen" id="s4">
+      <details class="note" open><summary>批量改值：按列复用真实编辑器，多选/关联支持追加与移除</summary><ul>
+        <li>点击批量操作条的「批量改值」，在操作条正上方弹出面板：先选目标列（<b>只列可编辑列</b>，自动过滤公式、引用和只读列），再按列类型直接复用对应编辑器。</li>
+        <li><b>单值列</b>（文本、数字、单选、日期、评分、复选框、链接）：设置统一的新值，或勾选「清空这一列的值」。</li>
+        <li><b>多值列</b>（多选、关联）：额外提供 <b>替换为 / 追加 / 移除</b> 三态分段切换——给 10 本书统一追加「2026精读」标签而保留各自原有标签，是最常见的批量编辑场景。</li>
+        <li>点击「应用到 N 行」产生<b>一步撤销</b>，改动的格子短浅绿高亮；<b>行勾选保持不退</b>，方便紧接着改第二个字段（如改完「状态」再改「评分」），按 <span class="kbd">Esc</span> 退出。</li>
+      </ul></details>
+
+      <div class="demo-bar">
+        <span class="lbl">切换不同列类型预览：</span>
+        <div class="seg" id="s4-tabs">
+          <button class="on" data-col="status">单选 · 状态</button>
+          <button data-col="tags">多选 · 标签（追加/移除）</button>
+          <button data-col="pages">数字 · 页数</button>
+          <button data-col="clear">清空该列</button>
+        </div>
+        <span class="demo-hint">在浮层里点选项或「应用到 3 行」可直接预览写入效果</span>
+      </div>
+
+      <div class="page" id="s4-page" style="min-height:580px"></div>
+    </section>
+
+    <!-- ==================== 5. 单列多格快捷改值 ==================== -->
+    <section class="screen" id="s5">
+      <details class="note" open><summary>单列多格选区：免选列，直接统一改值</summary><ul>
+        <li>当用户在表格里框选了<b>同一可编辑列的多行格子</b>（或点击表头选中整列）时，底部仍保持轻量的选区状态行，不强行跳出整行操作条。</li>
+        <li>状态行右侧自然多出一枚「统一改这 N 格…」按钮（同时支持直接按 <span class="kbd">Enter</span> 唤出）；点开直接进入该列的值选择器，<b>省去「选择哪一列」这一步</b>。</li>
+        <li>跨多列框选时不出现此按钮（多列统一赋值没有明确目标类型），只保留复制、粘贴、清空与填充柄。</li>
+      </ul></details>
+
+      <div class="page" id="s5-page" style="min-height:480px"></div>
+    </section>
+
+    <!-- ==================== 6. 批量删除确认 ==================== -->
+    <section class="screen" id="s6">
+      <details class="note" open><summary>批量删除：应用内确认弹窗 + 跨表关联影响提示 + 一步撤销</summary><ul>
+        <li>点批量操作条的「删除」或在行勾选态按 <span class="kbd">⌫</span>，打开应用内 <code>ConfirmDialog</code>（不使用系统弹窗）。</li>
+        <li>弹窗直白列出真实影响：删除行数、包含行内正文的条数、被其他表双向/单向关联时对方关联会同步清理。</li>
+        <li>确认后走现有的 <code>deleteRows</code> 一次性提交（<b>一步撤销</b>），行勾选清空，底部轻提示「已删除 3 行 · 撤销」。</li>
+      </ul></details>
+
+      <div class="page-cap">确认弹窗</div>
+      <div class="page" id="s6-page-confirm" style="min-height:430px"></div>
+
+      <div class="page-cap" style="margin-top:22px">删除之后</div>
+      <div class="page" id="s6-page-after" style="min-height:340px"></div>
+    </section>
+
+    <!-- ==================== 7. 单行与多行复制 ==================== -->
+    <section class="screen" id="s7">
+      <details class="note" open><summary>复制行：行菜单与批量操作双入口，正文深拷贝，双向关联同步</summary><ul>
+        <li><b>单行入口</b>：悬停行首手柄点开行菜单，在「删除」上方增加 <b>复制行</b>（<span class="kbd">⌘D</span>）；选中某格或某行时直接按 <span class="kbd">⌘D</span> 也可快速复制当前行。</li>
+        <li><b>多行入口</b>：勾选多行后点底部批量操作条的 <b>复制行</b>（或 <span class="kbd">⌘D</span>）。</li>
+        <li><b>插入位置</b>：手动排序下，单行副本紧插在原行正下方；多行复制按原序紧插在最后一条选中行之后，并<b>自动勾选新副本行</b>，方便紧接着批量改日期或标题。若当前视图开了排序/筛选，按视图规则落位；如副本被当前筛选条件隐藏，上方出轻提示「已复制 N 行，当前筛选下不可见」并提供「撤销」。</li>
+        <li><b>副本数据规则</b>：普通字段原样复制（主列不强行追加「副本」后缀，避免弄脏书名/标题）；<b>行内正文独立深拷贝</b>一份新内容，改副本不影响原行；<b>双向关联</b>同步在对方表追加新副本行；公式与引用自动重算。整次复制为<b>一步撤销</b>。</li>
+      </ul></details>
+
+      <div class="page-cap">单行复制：行操作菜单（悬停行首手柄点击）</div>
+      <div class="page" id="s7-page-single" style="min-height:400px"></div>
+
+      <div class="page-cap" style="margin-top:22px">多行复制结果：副本插入后浅绿高亮并自动选中，可直接继续批量改值</div>
+      <div class="page" id="s7-page-multi" style="min-height:480px"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+const ST = { done: "读完", doing: "在读", want: "想读" };
+const STC = { done: "s-done", doing: "s-doing", want: "s-want" };
+const TAGC = { "文学": "s-done", "科幻": "s-doing", "社科": "s-want", "方法论": "s-jp", "2026精读": "s-jp" };
+
+const COLS = [
+  { id: "idx", t: "idx", w: "52px" },
+  { id: "title", t: "text", n: "书名", w: "162px", ic: "text" },
+  { id: "tags", t: "multi", n: "标签", w: "148px", ic: "multi" },
+  { id: "status", t: "select", n: "状态", w: "92px", ic: "select" },
+  { id: "rating", t: "star", n: "评分", w: "102px", ic: "star" },
+  { id: "pages", t: "num", n: "页数", w: "78px", ic: "num" },
+  { id: "date", t: "date", n: "读完日期", w: "112px", ic: "date" },
+  { id: "calc", t: "fx", n: "预计小时", w: "96px", ic: "fx", ro: true },
+  { id: "add", t: "add", w: "1fr" },
+];
+
+const BASE_ROWS = [
+  { id: "r1", title: "挪威的森林", tags: ["文学"], status: "done", rating: 4, pages: 100, date: "2026-04-01", calc: "3.3 h" },
+  { id: "r2", title: "海边的卡夫卡", tags: ["文学"], status: "doing", rating: 0, pages: 200, date: "", calc: "6.7 h" },
+  { id: "r3", title: "百年孤独", tags: ["文学", "社科"], status: "done", rating: 5, pages: 360, date: "2026-02-03", calc: "12.0 h" },
+  { id: "r4", title: "深度工作", tags: ["方法论"], status: "want", rating: 0, pages: 296, date: "", calc: "9.9 h" },
+  { id: "r5", title: "三体", tags: ["科幻"], status: "done", rating: 5, pages: 302, date: "2026-03-20", calc: "10.1 h" },
+  { id: "r6", title: "长安的荔枝", tags: ["文学"], status: "want", rating: 0, pages: 218, date: "", calc: "7.3 h" },
+];
+
+const svg = (id, cls = "") => `<svg class="i${cls ? " " + cls : ""}"><use href="#i-${id}"/></svg>`;
+const starsHtml = n => n ? `<span class="stars">${[1,2,3,4,5].map(i => `<svg class="i${i > n ? " off" : ""}"><use href="#i-star"/></svg>`).join("")}</span>` : "";
+
+function cellValHtml(col, val) {
+  if (val === null || val === undefined || val === "") return "";
+  switch (col.t) {
+    case "text": return val;
+    case "select": return `<span class="tag ${STC[val]}">${ST[val]}</span>`;
+    case "multi": return (val || []).map(v => `<span class="chip ${TAGC[v] || "s-done"}">${v}</span>`).join("");
+    case "star": return starsHtml(val);
+    case "num": return String(val);
+    case "date": return val;
+    case "fx": return val;
+    default: return "";
+  }
+}
+
+function tableShellHtml(title = "书单", desc = "读过、在读和想读的书") {
+  return `<h2>${title}</h2><div class="desc">${desc}</div>
+    <div class="tb">
+      <div class="tabs"><span class="bm on">全部书</span><span class="bm">在读</span><span class="bm">书架</span></div>
+      <div class="tools"><span class="tool">${svg("search")}</span><span class="tool">${svg("filter")}</span><span class="tool">${svg("sort")}</span><span class="tool">${svg("more")}</span></div>
+    </div>`;
+}
+
+function buildGrid(opts) {
+  const {
+    rows = BASE_ROWS,
+    sel = null,         // [r1, c1, r2, c2]
+    preview = null,     // [r1, c1, r2, c2]
+    ghostValues = {},   // "r,c" -> raw value
+    flashCells = new Set(),
+    newRowIds = new Set(),
+    skipCells = new Set(),
+    checkedRowIds = new Set(),
+    hoverRowId = null,
+    activeGripRowId = null,
+    rowCheckMode = false,
+    interactiveCheck = false,
+    showHandle = true,
+    handleDragging = false,
+  } = opts;
+
+  const anyChecked = rowCheckMode || checkedRowIds.size > 0;
+  const allChecked = rows.length > 0 && checkedRowIds.size === rows.length;
+  const indet = checkedRowIds.size > 0 && !allChecked;
+
+  const inRect = (rect, r, c) => rect && r >= rect[0] && r <= rect[2] && c >= rect[1] && c <= rect[3];
+
+  const head = COLS.map((col, ci) => {
+    if (col.t === "idx") {
+      if (anyChecked) {
+        const cls = allChecked ? "on" : indet ? "indet" : "";
+        const icon = allChecked ? svg("check") : indet ? svg("minus") : "";
+        return `<div class="th idx"><div class="idx-cell"><span class="grip" aria-hidden="true"></span><button type="button" class="cb-slot" data-check-all aria-label="全选"><span class="cb ${cls}">${icon}</span></button></div></div>`;
+      }
+      return `<div class="th idx"><div class="idx-cell"><span class="grip" aria-hidden="true"></span><span class="cb-slot">#</span></div></div>`;
+    }
+    if (col.t === "add") return `<div class="th add">${svg("plus")}</div>`;
+    const isColSel = sel && ci >= sel[1] && ci <= sel[3];
+    return `<div class="th${isColSel ? " sel" : ""}${col.ro ? " ro" : ""}" data-c="${ci}">${svg(col.ic)}<span>${col.n}</span></div>`;
+  }).join("");
+
+  const body = rows.map((row, ri) => {
+    const isChecked = checkedRowIds.has(row.id);
+    const isHover = hoverRowId === row.id;
+    const isNewRow = newRowIds.has(row.id);
+    return COLS.map((col, ci) => {
+      if (col.t === "idx") {
+        const cls = ["td", "idx"];
+        if (sel && ri >= sel[0] && ri <= sel[2]) cls.push("sel");
+        if (isChecked) cls.push("row-sel");
+        else if (isHover) cls.push("row-hover");
+        else if (isNewRow) cls.push("newrow");
+        const gripActive = activeGripRowId === row.id;
+        const showCb = anyChecked || isHover;
+        const cbOrNum = showCb
+          ? `<button type="button" class="cb-slot" data-check-row="${row.id}" aria-label="选择第 ${ri + 1} 行"><span class="cb${isChecked ? " on" : ""}">${isChecked ? svg("check") : ""}</span></button>`
+          : `<span class="cb-slot" ${interactiveCheck ? `data-check-row="${row.id}"` : ""}>${ri + 1}</span>`;
+        return `<div class="${cls.join(" ")}" data-r="${ri}" data-c="0">
+          <div class="idx-cell">
+            <span class="grip${gripActive ? " active" : isHover ? " vis" : ""}" data-grip="${row.id}">${svg("grip")}</span>
+            ${cbOrNum}
+          </div>
+        </div>`;
+      }
+      if (col.t === "add") {
+        const cls = ["td"];
+        if (isChecked) cls.push("row-sel");
+        else if (isHover) cls.push("row-hover");
+        else if (isNewRow) cls.push("newrow");
+        return `<div class="${cls.join(" ")}"></div>`;
+      }
+
+      const key = `${ri},${ci}`;
+      const cls = ["td"];
+      if (col.t === "num" || col.t === "fx") cls.push("num");
+      if (col.ro) cls.push("ro");
+      if (isChecked) cls.push("row-sel");
+      else if (isHover) cls.push("row-hover");
+
+      const isSkip = skipCells.has(key);
+      const isGhost = key in ghostValues;
+      const isFlash = flashCells.has(key);
+      if (isSkip) cls.push("skip");
+      else if (isGhost) cls.push(col.t === "text" || col.t === "num" || col.t === "date" ? "ghost-text" : "ghost");
+      else if (isFlash) cls.push("flash");
+      else if (isNewRow && !isChecked) cls.push("newrow");
+      else if (inRect(sel, ri, ci)) cls.push("sel");
+
+      const displayVal = isGhost ? ghostValues[key] : row[col.id];
+      return `<div class="${cls.join(" ")}" data-r="${ri}" data-c="${ci}">${cellValHtml(col, displayVal)}</div>`;
+    }).join("");
+  }).join("");
+
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  grid.style.gridTemplateColumns = COLS.map(c => c.w).join(" ");
+  grid.innerHTML = head + body;
+  grid._overlay = { sel, preview, showHandle, handleDragging };
+  return grid;
+}
+
+function attachOverlays(page) {
+  const grid = page.querySelector(".grid");
+  if (!grid || !grid._overlay) return;
+  grid.querySelectorAll(".range, .fill-preview").forEach(el => el.remove());
+  const { sel, preview, showHandle, handleDragging } = grid._overlay;
+  const gr = grid.getBoundingClientRect();
+  if (!gr.width) return;
+
+  const boxOf = ([r1, c1, r2, c2]) => {
+    const a = grid.querySelector(`.td[data-r="${r1}"][data-c="${c1}"]`);
+    const b = grid.querySelector(`.td[data-r="${r2}"][data-c="${c2}"]`);
+    if (!a || !b) return null;
+    const ar = a.getBoundingClientRect(), br = b.getBoundingClientRect();
+    return { left: ar.left - gr.left, top: ar.top - gr.top, width: br.right - ar.left, height: br.bottom - ar.top };
+  };
+
+  if (preview) {
+    const rect = boxOf(preview);
+    if (rect) {
+      const pv = Object.assign(document.createElement("div"), { className: "fill-preview" });
+      Object.assign(pv.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+      grid.append(pv);
+    }
+  }
+  if (sel) {
+    const rect = boxOf(sel);
+    if (rect) {
+      const box = Object.assign(document.createElement("div"), {
+        className: "range",
+        innerHTML: showHandle ? `<span class="handle${handleDragging ? " dragging" : ""}"></span>` : "",
+      });
+      Object.assign(box.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+      grid.append(box);
+    }
+  }
+
+  // 定位光标提示 / 填充选项按钮 / 锚定菜单
+  page.querySelectorAll("[data-pin-cell]").forEach(el => {
+    const [r, c] = el.dataset.pinCell.split(",").map(Number);
+    const cell = grid.querySelector(`.td[data-r="${r}"][data-c="${c}"]`);
+    if (!cell) return;
+    const pr = page.getBoundingClientRect(), cr = cell.getBoundingClientRect();
+    const dx = Number(el.dataset.dx || 0), dy = Number(el.dataset.dy || 0);
+    el.style.left = `${cr.right - pr.left + dx}px`;
+    el.style.top = `${cr.bottom - pr.top + dy}px`;
+  });
+  page.querySelectorAll("[data-pin-grip]").forEach(el => {
+    const grip = grid.querySelector(`[data-grip="${el.dataset.pinGrip}"]`);
+    if (!grip) return;
+    const pr = page.getBoundingClientRect(), gr2 = grip.getBoundingClientRect();
+    el.style.left = `${gr2.left - pr.left}px`;
+    el.style.top = `${gr2.bottom - pr.top + 4}px`;
+  });
+}
+
+/* ==================== Screen 1: 填充柄拖动预览 ==================== */
+let s1Demo = "num";
+function renderS1() {
+  const page = document.getElementById("s1-page");
+  page.innerHTML = tableShellHtml();
+  let grid, tipHtml = "", pin = "";
+  if (s1Demo === "num") {
+    const rows = BASE_ROWS.map((r, i) => i >= 2 && i <= 4 ? { ...r, pages: "" } : r);
+    grid = buildGrid({
+      rows,
+      sel: [0, 5, 1, 5],
+      preview: [0, 5, 4, 5],
+      ghostValues: { "2,5": 300, "3,5": 400, "4,5": 500 },
+      handleDragging: true,
+    });
+    pin = "4,5";
+    tipHtml = `<span class="fill-cursor-tip" data-pin-cell="${pin}" data-dx="8" data-dy="-28"><span class="dim">序列 +100 →</span><span class="mono">500</span></span>`;
+  } else if (s1Demo === "date") {
+    const rows = BASE_ROWS.map((r, i) => i >= 1 && i <= 3 ? { ...r, date: "" } : r);
+    grid = buildGrid({
+      rows,
+      sel: [0, 6, 0, 6],
+      preview: [0, 6, 3, 6],
+      ghostValues: { "1,6": "2026-04-02", "2,6": "2026-04-03", "3,6": "2026-04-04" },
+      handleDragging: true,
+    });
+    pin = "3,6";
+    tipHtml = `<span class="fill-cursor-tip" data-pin-cell="${pin}" data-dx="8" data-dy="-28"><span class="dim">按天 +1 →</span><span class="mono">2026-04-04</span></span>`;
+  } else {
+    grid = buildGrid({
+      rows: BASE_ROWS,
+      sel: [0, 3, 0, 7],
+      preview: [0, 3, 3, 7],
+      ghostValues: {
+        "1,3": "done", "1,4": 4, "1,5": 100, "1,6": "2026-04-02",
+        "2,3": "done", "2,4": 4, "2,5": 100, "2,6": "2026-04-03",
+        "3,3": "done", "3,4": 4, "3,5": 100, "3,6": "2026-04-04",
+      },
+      skipCells: new Set(["1,7", "2,7", "3,7"]),
+      handleDragging: true,
+    });
+    pin = "3,6";
+    tipHtml = `<span class="fill-cursor-tip" data-pin-cell="${pin}" data-dx="-36" data-dy="8"><span>填充 12 格</span><span class="dim">· 跳过 3 格公式</span></span>`;
+  }
+  page.append(grid);
+  const addBar = document.createElement("div");
+  addBar.className = "add-row-bar";
+  addBar.innerHTML = `<button class="add-row-btn">${svg("plus")}新增一行</button>`;
+  page.append(addBar);
+  page.insertAdjacentHTML("beforeend", tipHtml);
+  attachOverlays(page);
+}
+document.getElementById("s1-tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-demo]");
+  if (!b) return;
+  s1Demo = b.dataset.demo;
+  document.querySelectorAll("#s1-tabs button").forEach(x => x.classList.toggle("on", x === b));
+  renderS1();
+});
+
+/* ==================== Screen 2: 填充完成与填充选项 ==================== */
+let s2Demo = "num";
+let s2ModeNum = "copy";   // copy | series
+let s2ModeDate = "day";   // day | copy | week | month
+let s2MenuOpen = true;
+
+function renderS2() {
+  const page = document.getElementById("s2-page");
+  page.innerHTML = tableShellHtml();
+  const rows = BASE_ROWS.map(r => ({ ...r }));
+  let sel, flashCells, pinCell, menuItems;
+
+  if (s2Demo === "num") {
+    const vals = s2ModeNum === "copy" ? [100, 100, 100] : [101, 102, 103];
+    [1, 2, 3].forEach((ri, idx) => { rows[ri].pages = vals[idx]; });
+    sel = [0, 5, 3, 5];
+    flashCells = new Set(["1,5", "2,5", "3,5"]);
+    pinCell = "3,5";
+    menuItems = [
+      { id: "copy", label: "复制相同值", sub: "100, 100, 100", on: s2ModeNum === "copy" },
+      { id: "series", label: "按序列递增", sub: "101, 102, 103", on: s2ModeNum === "series" },
+    ];
+  } else {
+    const map = {
+      day: ["2026-04-02", "2026-04-03", "2026-04-04"],
+      copy: ["2026-04-01", "2026-04-01", "2026-04-01"],
+      week: ["2026-04-08", "2026-04-15", "2026-04-22"],
+      month: ["2026-05-01", "2026-06-01", "2026-07-01"],
+    };
+    [1, 2, 3].forEach((ri, idx) => { rows[ri].date = map[s2ModeDate][idx]; });
+    sel = [0, 6, 3, 6];
+    flashCells = new Set(["1,6", "2,6", "3,6"]);
+    pinCell = "3,6";
+    menuItems = [
+      { id: "day", label: "按天递增", sub: "+1 天", on: s2ModeDate === "day" },
+      { id: "copy", label: "复制同一天", sub: "04-01", on: s2ModeDate === "copy" },
+      { id: "week", label: "按周递增", sub: "+7 天", on: s2ModeDate === "week" },
+      { id: "month", label: "按月递增", sub: "每月 1 日", on: s2ModeDate === "month" },
+    ];
+  }
+
+  const grid = buildGrid({ rows, sel, flashCells });
+  page.append(grid);
+  const line = document.createElement("div");
+  line.className = "statusline";
+  line.innerHTML = `<span>已选 <b>4</b> 行 × <b>1</b> 列</span><span class="sp"></span><span><span class="kbd">⌘Z</span> 撤销本次填充</span>`;
+  page.append(line);
+
+  page.insertAdjacentHTML("beforeend", `
+    <button type="button" class="fill-opt-btn${s2MenuOpen ? " on" : ""}" id="s2-opt-btn" data-pin-cell="${pinCell}" data-dx="8" data-dy="-22">
+      ${svg("fill")}<span>填充选项</span>${svg("chev")}
+    </button>
+    ${s2MenuOpen ? `
+      <div class="float menu" data-pin-cell="${pinCell}" data-dx="8" data-dy="6" style="width:228px">
+        <div class="cap">填充方式（原地重算）</div>
+        ${menuItems.map(m => `
+          <button type="button" class="mi${m.on ? " on" : ""}" data-s2-opt="${m.id}">
+            <span>${m.label}</span>
+            <span class="sub">${m.sub}</span>
+            ${m.on ? svg("check", "ck") : `<span style="width:14px"></span>`}
+          </button>`).join("")}
+      </div>` : ""}
+  `);
+  attachOverlays(page);
+}
+document.getElementById("s2-tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-demo]");
+  if (!b) return;
+  s2Demo = b.dataset.demo;
+  s2MenuOpen = true;
+  document.querySelectorAll("#s2-tabs button").forEach(x => x.classList.toggle("on", x === b));
+  renderS2();
+});
+document.getElementById("s2-page").addEventListener("click", e => {
+  if (e.target.closest("#s2-opt-btn")) { s2MenuOpen = !s2MenuOpen; renderS2(); return; }
+  const item = e.target.closest("[data-s2-opt]");
+  if (item) {
+    if (s2Demo === "num") s2ModeNum = item.dataset.s2Opt;
+    else s2ModeDate = item.dataset.s2Opt;
+    renderS2();
+  }
+});
+
+/* ==================== Screen 3: 多行勾选与底部批量操作条 ==================== */
+const s3Checked = new Set(["r1", "r3", "r5"]);
+function renderS3() {
+  const page = document.getElementById("s3-page");
+  page.innerHTML = tableShellHtml();
+  const grid = buildGrid({
+    rows: BASE_ROWS,
+    checkedRowIds: s3Checked,
+    hoverRowId: s3Checked.size === 0 ? "r2" : null,
+    interactiveCheck: true,
+    showHandle: false,
+  });
+  page.append(grid);
+  const addBar = document.createElement("div");
+  addBar.className = "add-row-bar";
+  addBar.innerHTML = `<button class="add-row-btn">${svg("plus")}新增一行</button>`;
+  page.append(addBar);
+
+  if (s3Checked.size > 0) {
+    page.insertAdjacentHTML("beforeend", `
+      <div class="batchbar">
+        <span class="cnt"><span class="dot"></span>已选 ${s3Checked.size} 行</span>
+        <span class="sepv"></span>
+        <button type="button" class="act" data-s3-jump="s4">${svg("edit")}<span>批量改值</span></button>
+        <button type="button" class="act" data-s3-jump="s7">${svg("dup")}<span>复制行</span><span class="k">⌘D</span></button>
+        <button type="button" class="act danger" data-s3-jump="s6">${svg("trash")}<span>删除</span><span class="k">⌫</span></button>
+        <span class="sepv"></span>
+        <button type="button" class="close" data-s3-clear title="取消选择 (Esc)">${svg("x")}</button>
+      </div>
+    `);
+  }
+}
+document.getElementById("s3-page").addEventListener("click", e => {
+  if (e.target.closest("[data-check-all]")) {
+    if (s3Checked.size === BASE_ROWS.length) s3Checked.clear();
+    else BASE_ROWS.forEach(r => s3Checked.add(r.id));
+    renderS3();
+    return;
+  }
+  const rowBtn = e.target.closest("[data-check-row]");
+  if (rowBtn) {
+    const id = rowBtn.dataset.checkRow;
+    if (s3Checked.has(id)) s3Checked.delete(id); else s3Checked.add(id);
+    renderS3();
+    return;
+  }
+  if (e.target.closest("[data-s3-clear]")) {
+    s3Checked.clear();
+    renderS3();
+    return;
+  }
+  const jump = e.target.closest("[data-s3-jump]");
+  if (jump) show(jump.dataset.s3Jump);
+});
+
+/* ==================== Screen 4: 批量改值（多行） ==================== */
+let s4Col = "status";       // status | tags | pages | clear
+let s4StatusVal = "done";
+let s4TagMode = "add";      // replace | add | remove
+let s4TagVal = "2026精读";
+let s4PagesVal = "320";
+let s4Applied = false;
+
+function renderS4() {
+  const page = document.getElementById("s4-page");
+  page.innerHTML = tableShellHtml();
+  const checked = new Set(["r2", "r4", "r6"]);
+  const rows = BASE_ROWS.map(r => ({ ...r, tags: [...r.tags] }));
+  const flashCells = new Set();
+
+  if (s4Applied) {
+    rows.forEach((r, ri) => {
+      if (!checked.has(r.id)) return;
+      if (s4Col === "status") { r.status = s4StatusVal; flashCells.add(`${ri},3`); }
+      else if (s4Col === "tags") {
+        if (s4TagMode === "add" && !r.tags.includes(s4TagVal)) r.tags.push(s4TagVal);
+        else if (s4TagMode === "replace") r.tags = [s4TagVal];
+        else if (s4TagMode === "remove") r.tags = r.tags.filter(t => t !== "文学");
+        flashCells.add(`${ri},2`);
+      } else if (s4Col === "pages") { r.pages = Number(s4PagesVal) || 320; flashCells.add(`${ri},5`); }
+      else if (s4Col === "clear") { r.rating = 0; flashCells.add(`${ri},4`); }
+    });
+  }
+
+  const grid = buildGrid({ rows, checkedRowIds: checked, flashCells, showHandle: false });
+  page.append(grid);
+
+  let colLabel = "状态", colIc = "select", editorHtml = "", sumHtml = "", ctaLabel = "应用到 3 行";
+  if (s4Col === "status") {
+    colLabel = "状态"; colIc = "select";
+    editorHtml = `
+      <label class="fl">新值</label>
+      <div class="opt-list">
+        ${["done", "doing", "want"].map(k => `
+          <button type="button" class="opt-row${s4StatusVal === k ? " on" : ""}" data-s4-status="${k}">
+            <span class="tag ${STC[k]}">${ST[k]}</span>
+            ${s4StatusVal === k ? svg("check", "ck") : ""}
+          </button>`).join("")}
+      </div>`;
+    sumHtml = `将把 3 行的<b>「状态」</b>设为<b>「${ST[s4StatusVal]}」</b>`;
+  } else if (s4Col === "tags") {
+    colLabel = "标签"; colIc = "multi";
+    const modeName = { replace: "替换为", add: "追加", remove: "移除" }[s4TagMode];
+    const picked = s4TagMode === "remove" ? "文学" : s4TagVal;
+    editorHtml = `
+      <label class="fl">修改方式</label>
+      <div class="mode-pills">
+        <button type="button" class="${s4TagMode === "replace" ? "on" : ""}" data-s4-tagmode="replace">替换为</button>
+        <button type="button" class="${s4TagMode === "add" ? "on" : ""}" data-s4-tagmode="add">追加标签</button>
+        <button type="button" class="${s4TagMode === "remove" ? "on" : ""}" data-s4-tagmode="remove">移除标签</button>
+      </div>
+      <div class="opt-list">
+        ${["2026精读", "文学", "方法论", "科幻"].map(t => `
+          <button type="button" class="opt-row${picked === t ? " on" : ""}" data-s4-tag="${t}">
+            <span class="chip ${TAGC[t]}">${t}</span>
+            ${picked === t ? svg("check", "ck") : ""}
+          </button>`).join("")}
+      </div>`;
+    sumHtml = s4TagMode === "add"
+      ? `将在 3 行的<b>「标签」</b>中追加<b>「${picked}」</b>，保留各自原有标签`
+      : s4TagMode === "replace"
+        ? `将把 3 行的<b>「标签」</b>全部替换为<b>「${picked}」</b>`
+        : `将从 3 行的<b>「标签」</b>中移除<b>「${picked}」</b>（不含该标签的行不变）`;
+  } else if (s4Col === "pages") {
+    colLabel = "页数"; colIc = "num";
+    editorHtml = `
+      <label class="fl">新值</label>
+      <div class="inp focus"><input type="text" value="${s4PagesVal}" id="s4-num-inp" /><span class="unit">页</span></div>`;
+    sumHtml = `将把 3 行的<b>「页数」</b>设为 <b>${s4PagesVal}</b>`;
+  } else {
+    colLabel = "评分"; colIc = "star";
+    editorHtml = `
+      <div class="pop-summary" style="margin-top:8px;background:var(--warn-soft);color:var(--warn)">
+        将清空这 3 行的<b>「评分」</b>，原值可通过 <span class="kbd">⌘Z</span> 恢复。
+      </div>`;
+    sumHtml = "";
+    ctaLabel = "清空 3 格";
+  }
+
+  page.insertAdjacentHTML("beforeend", `
+    <div class="float pop" style="left:50%;transform:translateX(-50%);bottom:74px">
+      <div class="pop-h"><h4>批量改值</h4><span class="meta">已选 3 行</span></div>
+      <label class="fl">要修改的列</label>
+      <div class="inp">${svg(colIc)}<span>${colLabel}</span><span style="margin-left:auto;font-size:11.5px;color:var(--ink-3)">不含公式/引用</span>${svg("chev", "chev")}</div>
+      ${editorHtml}
+      ${s4Col !== "clear" ? `
+        <div class="clear-row">
+          <button type="button" class="clear-toggle" data-s4-switch-clear>
+            <span class="cb"></span><span>改为清空这一列的值</span>
+          </button>
+        </div>` : `
+        <div class="clear-row">
+          <button type="button" class="clear-toggle" data-s4-switch-normal>
+            <span class="cb on">${svg("check")}</span><span>清空这一列的值</span>
+          </button>
+        </div>`}
+      ${sumHtml ? `<div class="pop-summary">${sumHtml}</div>` : ""}
+      <div class="actions">
+        ${s4Applied ? `<button type="button" class="btn" data-s4-reset>${svg("undo")}还原演示</button>` : `<button type="button" class="btn">取消</button>`}
+        <button type="button" class="btn primary" data-s4-apply>${ctaLabel}</button>
+      </div>
+    </div>
+
+    <div class="batchbar">
+      <span class="cnt"><span class="dot"></span>已选 3 行</span>
+      <span class="sepv"></span>
+      <button type="button" class="act on">${svg("edit")}<span>批量改值</span></button>
+      <button type="button" class="act">${svg("dup")}<span>复制行</span><span class="k">⌘D</span></button>
+      <button type="button" class="act danger">${svg("trash")}<span>删除</span><span class="k">⌫</span></button>
+      <span class="sepv"></span>
+      <button type="button" class="close">${svg("x")}</button>
+    </div>
+  `);
+}
+document.getElementById("s4-tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-col]");
+  if (!b) return;
+  s4Col = b.dataset.col;
+  s4Applied = false;
+  document.querySelectorAll("#s4-tabs button").forEach(x => x.classList.toggle("on", x === b));
+  renderS4();
+});
+document.getElementById("s4-page").addEventListener("click", e => {
+  const st = e.target.closest("[data-s4-status]");
+  if (st) { s4StatusVal = st.dataset.s4Status; s4Applied = false; renderS4(); return; }
+  const tm = e.target.closest("[data-s4-tagmode]");
+  if (tm) { s4TagMode = tm.dataset.s4Tagmode; s4Applied = false; renderS4(); return; }
+  const tg = e.target.closest("[data-s4-tag]");
+  if (tg) { s4TagVal = tg.dataset.s4Tag; s4Applied = false; renderS4(); return; }
+  if (e.target.closest("[data-s4-switch-clear]")) {
+    s4Col = "clear"; s4Applied = false;
+    document.querySelectorAll("#s4-tabs button").forEach(x => x.classList.toggle("on", x.dataset.col === "clear"));
+    renderS4(); return;
+  }
+  if (e.target.closest("[data-s4-switch-normal]")) {
+    s4Col = "status"; s4Applied = false;
+    document.querySelectorAll("#s4-tabs button").forEach(x => x.classList.toggle("on", x.dataset.col === "status"));
+    renderS4(); return;
+  }
+  if (e.target.closest("[data-s4-apply]")) { s4Applied = true; renderS4(); return; }
+  if (e.target.closest("[data-s4-reset]")) { s4Applied = false; renderS4(); return; }
+});
+document.getElementById("s4-page").addEventListener("input", e => {
+  if (e.target.id === "s4-num-inp") { s4PagesVal = e.target.value; }
+});
+
+/* ==================== Screen 5: 单列多格快捷改值 ==================== */
+let s5Pick = "doing";
+function renderS5() {
+  const page = document.getElementById("s5-page");
+  page.innerHTML = tableShellHtml();
+  const grid = buildGrid({ rows: BASE_ROWS, sel: [1, 3, 4, 3] });
+  page.append(grid);
+  const line = document.createElement("div");
+  line.className = "statusline";
+  line.innerHTML = `
+    <span>已选 <b>4</b> 行 × <b>1</b> 列</span>
+    <span class="sp"></span>
+    <button type="button" class="status-action">${svg("edit")}统一改这 4 格…</button>
+    <span><span class="kbd">⌘C</span> 复制</span>
+    <span><span class="kbd">⌫</span> 清空</span>`;
+  page.append(line);
+
+  page.insertAdjacentHTML("beforeend", `
+    <div class="float pop" style="width:276px" data-pin-cell="4,3" data-dx="10" data-dy="-154">
+      <div class="pop-h"><h4>统一改「状态」</h4><span class="meta">4 格</span></div>
+      <div class="opt-list">
+        ${["done", "doing", "want"].map(k => `
+          <button type="button" class="opt-row${s5Pick === k ? " on" : ""}" data-s5-val="${k}">
+            <span class="tag ${STC[k]}">${ST[k]}</span>
+            ${s5Pick === k ? svg("check", "ck") : ""}
+          </button>`).join("")}
+      </div>
+      <div class="actions" style="margin-top:10px">
+        <button type="button" class="btn">取消</button>
+        <button type="button" class="btn primary">应用到 4 格</button>
+      </div>
+    </div>
+  `);
+  attachOverlays(page);
+}
+document.getElementById("s5-page").addEventListener("click", e => {
+  const b = e.target.closest("[data-s5-val]");
+  if (b) { s5Pick = b.dataset.s5Val; renderS5(); }
+});
+
+/* ==================== Screen 6: 批量删除确认 ==================== */
+function renderS6() {
+  const p1 = document.getElementById("s6-page-confirm");
+  p1.innerHTML = tableShellHtml();
+  p1.append(buildGrid({ rows: BASE_ROWS, checkedRowIds: new Set(["r1", "r3", "r5"]), showHandle: false }));
+  p1.insertAdjacentHTML("beforeend", `
+    <div class="scrim"></div>
+    <div class="dialog">
+      <h3>删除选中的 3 行？</h3>
+      <p>这 3 行将从「书单」移除，可通过 <span class="kbd">⌘Z</span> 一步撤销。</p>
+      <ul class="impact">
+        <li><span class="dot"></span><span>其中 <b>2 行</b> 含有行内正文，将随行一起移除。</span></li>
+        <li><span class="dot"></span><span>其中 <b>2 行</b> 被「作者」库关联，对方表中的对应关联将同步清除。</span></li>
+      </ul>
+      <div class="actions" style="margin-top:16px">
+        <button type="button" class="btn outline">取消</button>
+        <button type="button" class="btn danger">删除 3 行</button>
+      </div>
+    </div>
+  `);
+
+  const p2 = document.getElementById("s6-page-after");
+  p2.innerHTML = tableShellHtml();
+  p2.append(buildGrid({ rows: BASE_ROWS.filter(r => !["r1", "r3", "r5"].includes(r.id)), showHandle: false }));
+  p2.insertAdjacentHTML("beforeend", `
+    <div class="resultbar">
+      <span class="ok">✓</span>
+      <span>已删除 3 行</span>
+      <span class="sepv"></span>
+      <button type="button" class="btn">${svg("undo")}撤销</button>
+    </div>
+  `);
+}
+
+/* ==================== Screen 7: 单行与多行复制 ==================== */
+function renderS7() {
+  const p1 = document.getElementById("s7-page-single");
+  p1.innerHTML = tableShellHtml();
+  p1.append(buildGrid({
+    rows: BASE_ROWS.slice(0, 5),
+    hoverRowId: "r2",
+    activeGripRowId: "r2",
+    showHandle: false,
+  }));
+  p1.insertAdjacentHTML("beforeend", `
+    <div class="float menu" data-pin-grip="r2" style="width:196px">
+      <button type="button" class="mi on">${svg("dup")}<span>复制行</span><span class="k">⌘D</span></button>
+      <div class="sep"></div>
+      <button type="button" class="mi danger">${svg("trash")}<span>删除</span></button>
+    </div>
+  `);
+  attachOverlays(p1);
+
+  const p2 = document.getElementById("s7-page-multi");
+  p2.innerHTML = tableShellHtml();
+  const dupRows = [
+    BASE_ROWS[0],
+    BASE_ROWS[1],
+    BASE_ROWS[2],
+    { ...BASE_ROWS[0], id: "r1_copy" },
+    { ...BASE_ROWS[2], id: "r3_copy" },
+    BASE_ROWS[3],
+  ];
+  p2.append(buildGrid({
+    rows: dupRows,
+    checkedRowIds: new Set(["r1_copy", "r3_copy"]),
+    newRowIds: new Set(["r1_copy", "r3_copy"]),
+    showHandle: false,
+  }));
+  p2.insertAdjacentHTML("beforeend", `
+    <div class="batchbar">
+      <span class="cnt"><span style="color:var(--t1);font-weight:600">✓</span>已复制 2 行</span>
+      <button type="button" class="act" style="color:var(--accent-text)">${svg("undo")}<span>撤销</span></button>
+      <span class="sepv"></span>
+      <button type="button" class="act">${svg("edit")}<span>批量改值</span></button>
+      <button type="button" class="act">${svg("dup")}<span>复制行</span><span class="k">⌘D</span></button>
+      <button type="button" class="act danger">${svg("trash")}<span>删除</span><span class="k">⌫</span></button>
+      <span class="sepv"></span>
+      <button type="button" class="close" title="取消选择 (Esc)">${svg("x")}</button>
+    </div>
+  `);
+}
+
+/* ==================== 导航与主题切换 ==================== */
+function renderScreen(id) {
+  if (id === "s1") renderS1();
+  else if (id === "s2") renderS2();
+  else if (id === "s3") renderS3();
+  else if (id === "s4") renderS4();
+  else if (id === "s5") renderS5();
+  else if (id === "s6") renderS6();
+  else if (id === "s7") renderS7();
+}
+
+function show(id) {
+  const target = document.getElementById(id) ? id : "s1";
+  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === target));
+  document.querySelectorAll("#rail button").forEach(b => b.classList.toggle("on", b.dataset.s === target));
+  renderScreen(target);
+  history.replaceState(null, "", `#${target}`);
+}
+
+document.getElementById("rail").addEventListener("click", e => {
+  const b = e.target.closest("button[data-s]");
+  if (b) show(b.dataset.s);
+});
+
+const modeBtn = document.getElementById("mode");
+modeBtn.addEventListener("click", () => {
+  const dark = document.documentElement.dataset.mode === "dark";
+  document.documentElement.dataset.mode = dark ? "light" : "dark";
+  modeBtn.textContent = dark ? "切到深色" : "切到浅色";
+  const cur = document.querySelector(".screen.on");
+  if (cur) renderScreen(cur.id);
+});
+
+window.addEventListener("resize", () => {
+  const cur = document.querySelector(".screen.on");
+  if (cur) renderScreen(cur.id);
+});
+
+show(location.hash.slice(1) || "s1");
+</script>
+</body>
+</html>

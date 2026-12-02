@@ -101,13 +101,20 @@ export function PasteResultBar({ onShowMark }: { onShowMark: () => void }) {
   const result = useDatabaseStore(state => state.pasteResult);
   const undo = useDatabaseStore(state => state.undo);
   const lastChange = useDatabaseStore(state => state.lastChange);
+  const hasCheckedRows = useDatabaseStore(state => state.checkedRowIds.length > 0);
   const [shown, setShown] = useState<{ nonce: number; change: unknown } | null>(null);
   useEffect(() => {
-    if (!result) return;
+    if (!result) {
+      setShown(null);
+      return;
+    }
     setShown({ nonce: result.nonce, change: undefined });
     const timer = window.setTimeout(() => setShown(null), RESULT_MS);
     return () => window.clearTimeout(timer);
   }, [result]);
+  useEffect(() => {
+    if (hasCheckedRows && result) setShown(null);
+  }, [hasCheckedRows, result]);
   // 粘贴本身产生的那次变更之后，再有数据变更就收起
   useEffect(() => {
     setShown(current => {
@@ -116,7 +123,7 @@ export function PasteResultBar({ onShowMark }: { onShowMark: () => void }) {
       return current.change === lastChange ? current : null;
     });
   }, [lastChange]);
-  if (!result || shown?.nonce !== result.nonce) return null;
+  if (hasCheckedRows || !result || shown?.nonce !== result.nonce) return null;
   const added = [
     result.newRows ? t("paste.result.newRows", { count: result.newRows }) : "",
     result.newColumns ? t("paste.result.newColumns", { count: result.newColumns }) : "",

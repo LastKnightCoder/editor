@@ -2,7 +2,7 @@
 
 目标：补上数据库相对专业多维表格缺少的字段、数据进出、批量编辑与视图能力，并改进表格的分组、行操作和建列交互。第一项是关联与引用。
 
-设计稿：关联与引用在 `apps/desktop/mockups/database-relation/`，数字格式在 `apps/desktop/mockups/database-number-format/`，数据进出（选区、复制粘贴、导入导出）在 `apps/desktop/mockups/database-io/`。用 `python3 -m http.server 8872 --bind 127.0.0.1 -d <目录>` 启动后打开 `http://127.0.0.1:8872/`。左栏按状态排列，每屏顶部的「设计说明」写该屏规则，右上角切换浅色 / 深色。
+设计稿：关联与引用在 `apps/desktop/mockups/database-relation/`，数字格式在 `apps/desktop/mockups/database-number-format/`，数据进出（选区、复制粘贴、导入导出）在 `apps/desktop/mockups/database-io/`，批量编辑（填充柄、多行操作、复制行）在 `apps/desktop/mockups/database-batch-edit/`。用 `python3 -m http.server 8872 --bind 127.0.0.1 -d <目录>` 启动后打开 `http://127.0.0.1:8872/`。左栏按状态排列，每屏顶部的「设计说明」写该屏规则，右上角切换浅色 / 深色。
 
 ## 现状
 
@@ -27,15 +27,15 @@
 
 ## 分批
 
-| 批次 | 内容                                                                      | 状态                                                 |
-| ---- | ------------------------------------------------------------------------- | ---------------------------------------------------- |
-| 1    | 关联与引用（本篇下文）                                                    | 待验收                                               |
-| 2    | 单元格选区、复制粘贴（与 Excel / 网页表格互通）、填充柄、批量操作、复制行 | 选区与复制粘贴待验收，填充柄、批量操作、复制行待设计 |
-| 3    | CSV / Excel 导入新数据库与导入到已有表、导出                              | 待验收                                               |
-| 4    | 系统字段（创建时间、修改时间、自动编号）、数字格式、默认值与字段描述      | 数字格式待验收，其余待设计                           |
-| 5    | 分组表头（计数、折叠、组内添加、组小计）、行操作补全、表头内联建列        | 待设计                                               |
-| 6    | 时间线视图、日历周视图、看板按多选与复选框分组                            | 待设计                                               |
-| 7    | 条件格式、冻结列、行高与换行                                              | 待设计                                               |
+| 批次 | 内容                                                                      | 状态                       |
+| ---- | ------------------------------------------------------------------------- | -------------------------- |
+| 1    | 关联与引用（本篇下文）                                                    | 待验收                     |
+| 2    | 单元格选区、复制粘贴（与 Excel / 网页表格互通）、填充柄、批量操作、复制行 | 待验收                     |
+| 3    | CSV / Excel 导入新数据库与导入到已有表、导出                              | 待验收                     |
+| 4    | 系统字段（创建时间、修改时间、自动编号）、数字格式、默认值与字段描述      | 数字格式待验收，其余待设计 |
+| 5    | 分组表头（计数、折叠、组内添加、组小计）、行操作补全、表头内联建列        | 待设计                     |
+| 6    | 时间线视图、日历周视图、看板按多选与复选框分组                            | 待设计                     |
+| 7    | 条件格式、冻结列、行高与换行                                              | 待设计                     |
 
 每批开工前单独确认范围；批次之间无依赖的可以并行。
 
@@ -175,6 +175,101 @@ number 列  config = { format?: "number" | "currency" | "percent", precision?, t
 
 验证：`core/__tests__/dataTransfer.test.ts`（剪贴板与 CSV 解析、文本转值边界、粘贴与导入规划、复制后粘回保持原值）、`modules/__tests__/data-table-io.test.ts`（.xlsx 写出读回保留类型、CSV 引号与 BOM）。
 
+## 批量编辑、填充柄与复制行（批次 2 剩余）
+
+设计稿：`apps/desktop/mockups/database-batch-edit/index.html`（已确认；表头 `#` / 全选框与行复选框共用双槽位布局，垂直对齐）。
+
+### 用户可见结果
+
+- **填充柄**：单格与多格选区右下角出现 8×8 填充柄；锁定单轴拖动时显示虚线预览框、目标格淡墨预览值与光标序列提示，双击填充柄向下填满当前视图或分组。数字/日期填充完成后，右下角浮出轻量「填充选项」按钮支持原地切「复制相同值 / 按序列递增 / 按周 / 按月」，重算替换同一步撤销。
+- **多行勾选与批量操作**：未勾选时行首只显示行号，悬停或进入勾选态在固定槽位切为复选框（表头 `#` 变为全选/半选框），支持不连续勾选与 Shift 连选；底部居中浮出常驻不透明操作条（批量改值 / 复制行 / 删除 / 取消）。
+- **批量改值**：多行操作条点「批量改值」向上展开面板，只列可编辑列并复用真实字段编辑器，单值列支持统一赋值或清空，多选与关联列额外提供「替换为 / 追加 / 移除」；应用后保持勾选，方便连续改下一列。框选同一可编辑列的多格时，底部状态行直接给「统一改这 N 格…」（或按 Enter），省去选列一步。
+- **批量删除**：点「删除」或勾选态按 `⌫` 弹出应用内确认框，列出删除行数、含行内正文条数及双向关联同步清理影响，确认后一步撤销。
+- **复制行**：行手柄菜单补「复制行 `⌘D`」，多行勾选态也可在操作条点「复制行」或按 `⌘D`；单行紧插原行正下方，多行按原序紧插最后选中行之后并自动勾选新副本，同一底条合并提示「已复制 N 行 · 撤销」与后续批量动作。
+
+### 决策（已确认，按设计稿实现）
+
+1. **格子选区与行勾选互斥**：框选单元格按 `⌫` 永远只清空格子值；勾选行复选框按 `⌫` 才触发删除整行，避免误删。
+2. **填充柄默认行为**：单格数字默认复制，连续 2 格及以上等差数字自动按步长递增，单格日期默认按天 `+1`（2 个日期按间隔递增），按住 `⌥` 拖单格数字可直接 `+1`；不符合预期时点右下角「填充选项」原地重算，拖回源选区内取消预览不误清空。
+3. **复制行数据规则**：主列原样复制（不追加「的副本」后缀）；行内正文与富文本单元格正文深拷贝独立一份，改副本不影响原行；双向关联同步写进对方表；公式与引用自动重算。
+4. **不改 Schema、不新增主进程表或新 IPC 通道**：复用 `applyCellChanges`、`deleteRows`、`TableSnapshot` 撤销栈，以及主进程 `DataTableTable.applyChanges` 的双向关联与正文引用差集维护。
+
+### 模块与接口
+
+| 模块                                                                                                              | 职责                                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/database/src/core/fill.ts`                                                                              | 纯函数：`resolveFillTarget`（单轴锁定，拖回源内返回 null）、`resolveAutoFillDown`（双击填至视图/分组末行）、`availableFillModes`、`planFill`（生成 `CellChanges`、预览值与跳过数，跳过只读/公式/引用列，关联遵守 `limit: "one"`）                                                                                                                 |
+| `packages/database/src/core/batchEdit.ts`                                                                         | 纯函数：`editableColumnsOf`（过滤只读/派生/缺失插件列）、`planBatchEdit`（`set` / `clear` / `append` / `remove`，其中 `append`/`remove` 仅面向 `multiSelect` 与多行 `relation`）                                                                                                                                                                  |
+| `packages/database/src/core/duplicate.ts`                                                                         | 纯函数：`cloneRowsForDuplicate`（生成新 `row.id`、深拷贝普通字段、跳过派生列、清空含 `contentRefs` 字段并合并宿主返回的深拷贝补丁）                                                                                                                                                                                                               |
+| `packages/database/src/DatabaseStore.ts`                                                                          | 新增 `checkedRowIds`、`lastCheckedRowId`、`lastFill`、`batchFeedback`；与 `selectedCell`/`selectionAnchor` 严格互斥并在视图切换/外部更新/数据过滤后自动收敛；扩展 `applyCellChanges(changes, { insertAfterRowId?, replaceHistory? })` 支持指定位插入行序与填充模式按独立历史修订号校验后原地替换当前撤销快照                                      |
+| `packages/database/src/DatabaseHostContext.tsx` & `apps/desktop/src/features/shared/database/DesktopDatabase.tsx` | `DatabaseSlots` 与 `DatabaseProps` 新增可选 `prepareDuplicateRow` 与 `hasRowBody`，隔离持久化实体字段（包内不感知 `detailContentId`）；桌面端基于当前 `databaseName`/`connectionId` 调 `getContentById` + `createPendingContent` 深拷贝行内正文与富文本单元格正文（ref_count 0，随 `applyChanges` 差集自动 `retain`，撤销自动 `releaseDeferred`） |
+| `TableView/index.tsx`、`Row.tsx`、`Cell.tsx`、`SelectionStatus.tsx`                                               | 表头与行共享 `52px` 双槽位对齐（`16px` 手柄位 + `20px` 行号/复选框位）；行菜单补「复制行」；选区右下角填充柄、拖拽虚线预览、淡墨预览值与「填充选项」按钮；单列多格选区在状态行提供「统一改这 N 格…」                                                                                                                                              |
+| `TableView/components/BatchActionBar.tsx`、`BatchEditPopover.tsx`                                                 | 常驻不透明底部批量操作条（合并复制反馈与撤销，不叠双条）；向上弹出的批量改值面板（按列复用字段编辑器，单列多格入口复用并隐藏选列框）                                                                                                                                                                                                              |
+| `hooks/useKeyboardNavigation.ts`、`hooks/useCellClipboard.ts`                                                     | 接入 `⌘D`（复制行）、勾选态 `⌫`（批量删行确认）、`Esc`（退出勾选/取消填充预览）、单列多格 `Enter`（打开快捷改值）                                                                                                                                                                                                                                 |
+
+### 主流程
+
+#### 填充柄拖拽与原地重算
+
+```mermaid
+flowchart TD
+  A[按下填充柄并拖动] --> B[resolveFillTarget 锁定单轴]
+  B -->|回到源选区内| C[清空预览]
+  B -->|进入目标格| D[planFill 计算预览值与默认模式]
+  D --> E[渲染虚线框 + 目标格淡墨预览 + 光标提示]
+  E --> F[松手]
+  F --> G[applyCellChanges 一次提交并记录 lastFill]
+  G --> H{存在多种可选模式?}
+  H -->|否| I[结束]
+  H -->|是| J[选区右下角显示「填充选项」按钮]
+  J -->|用户切换模式| K[基于源快照重算 planFill]
+  K --> L[applyCellChanges 校验 historyRevision 后替换当前撤销]
+  J -->|任意编辑或选区变化| M[清空 lastFill 并收起]
+```
+
+#### 复制行（含正文深拷贝与双向关联）
+
+```text
+async function duplicateRows(sourceRowIds):
+  if readonly || !allowAddRow || hasCustomOnRowAdd: return
+  rows = 按当前投影顺序取出 sourceRowIds 对应的真实行
+  source = 记录源行、列、视图与实例生命周期
+  if slots.prepareDuplicateRow:
+    hostPatches = 逐行 await slots.prepareDuplicateRow(row, columns)（加忙态防重复触发）
+    if 任一失败 || 源快照失效 || 实例已卸载: 中止，不生成共享正文引用的行
+  newRows = cloneRowsForDuplicate(rows, columns, plugins, hostPatches)
+  anchorId = sourceRowIds 在当前投影中的最后一行
+  store.applyCellChanges({ insertRows: newRows, ... }, { insertAfterRowId: anchorId })
+  // 主进程 applyChanges 同一事务：retain 新正文 + 同步双向关联反向列
+  hiddenCount = newRows 中未出现在更新后 projection.rowIds 的行数
+  store.setCheckedRowIds(visibleNewRowIds)
+  store.setBatchFeedback({ kind: "duplicated", count: newRows.length, hiddenCount })
+```
+
+#### 批量删除与影响说明
+
+```text
+function openBatchDelete(rowIds):
+  bodyCount = 选中行中 detailContentId > 0 的行数
+  relationTargets = 从本地带 reverseColumnId 的关联列与 related 汇总双向关联表名和受影响行数
+  打开应用内 ConfirmDialog 展示 bodyCount 与 relationTargets
+  确认后:
+    if onRowDelete（自定义宿主，如卡片视图）:
+      逐行 await onRowDelete(id)（弹窗不承诺 ⌘Z 撤销）
+    else:
+      store.deleteRows(rowIds)   // 一步撤销；主进程事务清理关联引用 + 正文延迟回收
+      store.clearCheckedRows()
+      store.setBatchFeedback({ kind: "deleted", count: rowIds.length })
+```
+
+### 边界
+
+- **自定义行生命周期宿主（如 `CardDatabaseView`）**：传入 `onRowAdd` 时隐藏「复制行」；传入 `onRowDelete` 时批量删除逐行调用回调且确认框不提示可 `⌘Z` 撤销；填充柄与批量改值均走 `applyCellChanges`，正常可用。
+- **正文克隆失败**：不静默共享 `contentId`，直接中止并提示重试；中途已创建的 pending 正文（ref_count 0）由开库回收自动清理。无 `prepareDuplicateRow` 能力的非桌面宿主不共享宿主正文引用，缺失插件的字段在副本中留空。
+- **筛选 / 排序 / 分组视图下复制行**：新行按视图规则落位；若不满足当前筛选导致不可见，给出明确提示条（「已复制 N 行，当前筛选下不可见」+ 撤销）。
+- **只读与未知插件列**：填充柄与批量改值均跳过公式、引用、只读及缺失插件列，保留原值。
+- **双向关联同步**：填充柄、批量改值（含追加/移除）、复制行与批量删行全部经 `applyCellChanges` / `deleteRows` 落盘，主进程 `data-table-relations.ts` 同一事务维护反向列。
+
 ## 进度
 
 - [x] 现状盘点与分批
@@ -186,10 +281,14 @@ number 列  config = { format?: "number" | "currency" | "percent", precision?, t
 - [x] 数据进出决策确认
 - [x] 数据进出实现：选区与复制粘贴、导入到表、导入为新数据库、导出（CSV / Excel）、拖入文件、使用文档
 - [ ] 数据进出用户视觉验收
+- [x] 批次 2 剩余（填充柄 / 批量操作 / 复制行）设计稿评审与决策确认
+- [x] 批次 2 剩余技术方案确认与实现（纯函数核心、Store、桌面正文克隆宿主、TableView 交互与测试、使用文档）
+- [ ] 批次 2 剩余用户视觉验收
 
 ## 验证
 
 - 写路径契约：`data-table-relations.test.ts` 覆盖反向列创建、双向增删、删行清理（含单向关联）、删列降为单向、格子过滤与截断、自关联。
 - 派生：`packages/database/src/core/__tests__/relations.test.ts` 覆盖平均跳过空值与已删行、目标删除、自关联读最新行、公式引用引用列。
 - 数字格式：`field-model.test.ts` 覆盖货币负号、百分比浮点、舍入为 0 的负数；`NumberPlugin/__tests__/ConfigPanel.test.ts` 覆盖改百分比时何时换算；`undo-order.test.ts` 覆盖格式与换算同一步撤销。
+- 批量编辑、填充柄与复制行（实现后验证）：`core/__tests__/fill.test.ts`（数字复制 vs 等差递增、负步长、日期按天/周/月与月末边界、跳过只读列、关联 `limit: "one"`、拖回源内取消、模式切换替换栈顶撤销）、`core/__tests__/batchEdit.test.ts`（设值/清空、多选与关联替换/追加去重/移除、只读过滤）、`core/__tests__/duplicate.test.ts`（深拷贝、跳过派生列、正文 id 替换、`rowOrder` 紧贴插入与撤销复原）。
 - 界面由用户视觉验收。

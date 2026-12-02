@@ -32,6 +32,7 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 - 初始化 `createDatabaseStore`：合并列宽（viewConfig.columnWidths ‖ col.width ‖ 200）、行/列顺序回落初始数据序、filters 深拷贝。
 - 用户编辑：store 更新行列数据后 `commitHistory`（最多 50 条，redo 栈遇新操作截断）；Database.tsx 订阅 store 按 `lastChange`（source 为 "user"）触发 onDataChange/onViewConfigChange。
 - 外部更新：必须经 `ref.dispatch(command, "external")`——改 props 不会覆盖本地编辑；桌面适配以 `dataset.reconcile` 合并列与行，确认基线之外的新本地修改保持不变；保存确认按 submitted 校正已有撤销快照，真正的外部变更重建撤销基线。行字段差量携带 expected，列变化携带 expectedColumns，供宿主拒绝过期覆盖。
+- 保存与失败：用户数据变更携带修改前的数据和稳定的历史操作身份；宿主拒绝保存时，实例回退该差量与对应历史，保留随后独立编辑。桌面宿主串行保存，并从后续排队差量中剔除已拒绝的修改；保存确认仅发给发起操作的同一实例与连接。
 - 查询投影：store 的 `commit` 只在数据/视图/查询变化时经 `core/projection.ts` 的 `projectDatabase` 重算一次，管线为：关联标题与引用派生 → 公式派生 → filters → search → sorts → rowOrder 合并 → groupBy；四种视图、键盘导航与拖拽共用投影结果。
 - 行/列生命周期：删列是纯数据操作（正文引用由主进程按差集维护并延迟回收，无插件清理钩子）；删行经宿主 `onRowCleanup`（删除前行快照）；新增正文一律 `createPendingContent`（ref 0 + 待回收登记），保存进表时由主进程差集 retain。
 
@@ -51,12 +52,14 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 - `core/relations.ts` 的 `deriveRelatedRows` 在公式之前派生：关联列的目标行标题写在派生行的隐藏键上（只供搜索、筛选、排序、分组），lookup 列写成 `{ values, value, error? }`。引用与其依赖的公式按实际字段依赖求值，循环依赖返回稳定错误码；自关联读实例内的最新行；lookup 不能直接引用另一个 lookup。派生结果按列定义、关联快照缓存，依赖本表（含间接依赖）时同时以全部行失效缓存。
 - 列失效（目标表已删除、关联列或目标字段不存在）由 `relationColumnIssue` 返回错误码、展示层翻译：表头换成警示样式，关联的数据库已删除时视图上方给出说明与删除此列。
 - 没有宿主的实例不提供关联与引用类型；引用要先有关联列。行详情里关联字段显示为关联行列表，点击后在同一个详情里叠开目标行的字段（经宿主 patchRow 写回），可逐层返回或在原表中打开。
-- 自关联的本地反向差量在生成保存事件前同步，进入同一撤销步。双向同步、反向列维护与删行清理属于宿主写路径；两端单行约束冲突整笔拒绝，撤销恢复关联列时重新建立双方指针。桌面实现见 `apps/desktop/src-electron/main/modules/tables/data-table-relations.ts`。
+- 自关联的本地反向差量在生成保存事件前同步，进入同一撤销步。双向同步、反向列维护与删行清理属于宿主写路径；两端单行约束冲突整笔拒绝，撤销恢复关联列时重新建立双方指针。桌面实现见 `apps/desktop/src-electron/main/modules/tables/data-table-relations.ts`。 删行确认的正文与入链影响由宿主 `getRowDeleteImpact` 读取，读取失败可重试且不能确认删除。主进程删除行时返回不透明的跨表入链撤销凭据，桌面宿主按历史操作保存并在对应的撤销／重做请求中回传 `restore`；主进程在同一事务内校验关联字段配置和被清理后的格子值，再恢复入链，外部变更冲突整笔拒绝，不覆盖他人修改。凭据不持久化，公共包不解析桌面字段与凭据内容。
 
 ## 选区、复制粘贴与导入导出
 
-- 选区：store 的 `selectedCell` 是当前格，`selectionAnchor` 是区域的另一端（null 时只选这一格）；`core/selection.ts` 按投影的行序与列序求矩形。拖选、Shift 点击、Shift + 方向键、点行号 / 表头选整行整列、⌘A 全选；视图切换或任一端离开投影时锚点失效。
-- 批量写入统一为 `CellChanges`（新列、已有列的新配置、格子补丁、新行），经 `applyCellChanges` 一次提交、一步撤销。粘贴、⌫ 清空与导入都走它；转换不了的格子记在 `cellMarks`，下一次用户编辑时清除。定位可见问题格时由表格虚拟列表先挂载再滚动；视图外的问题格打开所在行的详情，保持当前视图的数据范围。
+- 选区：store 的 `selectedCell` 是当前格，`selectionAnchor` 是区域的另一端（null 时只选这一格）；`core/selection.ts` 按投影的行序与列序求矩形。拖选、Shift 点击、Shift + 方向键、点表头选整列、⌘A 全选；视图切换或任一端离开投影时锚点失效。
+- 多行勾选与批量操作：store 的 `checkedRowIds` 与单元格选区严格互斥（勾选行清除格子选区，框选格子清除行勾选），视图切换或外部更新时清空，投影过滤后自动收敛。表头与数据行共享 `52px` 双槽位对齐（手柄位 + 行号/复选框位）；勾选态底部渲染常驻不透明 `BatchActionBar`（批量改值 / 复制行 / 删除 / 取消），`BatchEditPopover` 按 `core/batchEdit.ts` 复用字段编辑器，多选与多行关联支持替换 / 追加 / 移除，单列多格选区也可经状态行或 Enter 直接触发免选列改值；勾选态 `⌫` 走应用内确认框后调 `deleteRows` 一步撤销；自定义 `onRowDelete` 宿主逐行等待完成，失败保留未完成行供重试，不承诺本地撤销。
+- 填充柄与复制行：单格与多格选区右下角渲染填充柄，`core/fill.ts` 支持单轴拖拽预览、双击向下填满当前视图/分组、自动跳过只读/公式/引用/含 `contentRefs` 字段，并在数字/日期填充完成后提供「填充选项」以 `applyCellChanges(..., { replaceHistory: historyRevision })` 原地切换模式且不新增撤销步；历史修订号独立递增，其他编辑使填充上下文失效。复制行经 `core/duplicate.ts` 生成新行并通过 `applyCellChanges(..., { insertAfterRowId })` 紧贴插在原行后；宿主经可选插槽 `prepareDuplicateRow`（桌面端深拷贝行内正文与富文本单元格正文）与 `hasRowBody` 隔离持久化实体字段，包内不感知 `detailContentId`；缺失插件的字段在副本中留空，避免复制无法识别的正文引用。
+- 批量写入统一为 `CellChanges`（新列、已有列的新配置、格子补丁、新行），经 `applyCellChanges` 一次提交、一步撤销。粘贴、⌫ 清空、填充、批量改值、复制行与导入都走它；转换不了的格子记在 `cellMarks`，下一次用户编辑时清除。定位可见问题格时由表格虚拟列表先挂载再滚动；视图外的问题格打开所在行的详情，保持当前视图的数据范围。
 - 文本转值由字段 model 声明：`fromText(text, column)` 接收保留首尾空白的非空文本，返回值或 undefined，`withTextOptions(texts, column)` 在写入前补齐配置（单选、多选新建选项）。关联按目标行标题匹配、匹配不到留空，不在目标表新建行；只读列、公式、引用与未声明 `fromText` 的字段不接受文本写入；清空独立判断可写性，不依赖文本转换能力。表格文件里已带类型的数字、布尔与日期先按类型直取。
 - 复制写制表符文本与 HTML 表格，外部表示中日期为本地绝对日期、选项与关联为名字；HTML 同时携带字段类型、必要配置及原值，Tau 内部粘贴保留日期范围和关联行身份，跨类型或外部粘贴按文本转换。HTML 表格展开跨行、跨列合并；富格式剪贴板写入失败时降级到纯文本。剪贴板比剩余列宽时先问新建列（类型按内容推断）还是截断。
 - 导入导出：文件的选择、读取与保存由宿主经 `dataTransfer`（`DatabaseDataTransferHost`）提供，包内收到的是按工作表分好的格子（`ImportFile`）。导入到已有表由 `planImport` 生成 `CellChanges` 与撤销信息，重名按目标字段转换后的值匹配新增、更新（空值不覆盖）或跳过；撤销导入按前后差量恢复格子与选项配置，保留后续手工改值、配置修改及仍被使用的新选项；导入为新数据库用 `buildImportedTable` 推断每列类型，独立组件 `ImportNewDatabaseDialog` 不依赖 Database 实例。导出取派生并按字段读取规则归一化后的值，CSV 由 `toCsv` 生成（UTF-8 带 BOM），文本空白原样保留。桌面文件宿主支持 UTF-8、GB18030/GBK 与带 BOM 的 UTF-16 文本；Excel 完整加载前流式校验每表 20 万行、整本展开 100 万格、解压 128 MB 的读取限额（含隐藏表），导入规划上限为 5 万行；无缓存结果的公式明确报错。

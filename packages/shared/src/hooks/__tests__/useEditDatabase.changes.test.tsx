@@ -40,12 +40,17 @@ it("宿主提供差量能力时不发送整表旧 rows，也不覆盖活动视�
     const changes = {
       rows: { upsert: [{ id: "r", title: "新标题" }], remove: [] },
       columnsChanged: false,
+      restore: "宿主提供的不透明关联撤销凭据",
     };
     await act(async () => {
       await result!.onDataChange!(data, changes);
     });
     expect(updateDataTable).not.toHaveBeenCalled();
-    expect(updateDataTableChanges).toHaveBeenCalledExactlyOnceWith({ id: 1, rows: changes.rows });
+    expect(updateDataTableChanges).toHaveBeenCalledExactlyOnceWith({
+      id: 1,
+      rows: changes.rows,
+      restore: changes.restore,
+    });
     expect(result!.table!.rows[0].detailContentId).toBe(71);
     expect(result!.table!.activeViewId).toBe(8);
   } finally {

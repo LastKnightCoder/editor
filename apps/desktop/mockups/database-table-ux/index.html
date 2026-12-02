@@ -1,0 +1,976 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库 · 批次 5（分组表头 / 行操作 / 表头内联建列）</title>
+<style>
+  /* tokens：取自 packages/themes/src/tokens.css 暖纸主题 */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-faint: hsla(22,58%,42%,.06); --accent-text: #a05236;
+    --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e3e0;
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6;
+    --star: #e9a21b;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 16px 40px -12px rgba(120,100,70,.38);
+    --scrim: rgba(67,57,44,.16);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-faint: hsla(22,62%,65%,.08); --accent-text: hsl(22 66% 70%);
+    --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #34201a;
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917;
+    --star: #e0a33a;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+    --scrim: rgba(0,0,0,.38);
+  }
+  :root {
+    --ease: cubic-bezier(.22,1,.36,1);
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* ---------- mock 外壳（不属于方案） ---------- */
+  .ctrl { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sub { font-size: 12px; color: var(--ink-3); }
+  .ctrl .sp { flex: 1; }
+  .ctrl .mode { height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .ctrl .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .layout { display: grid; grid-template-columns: 236px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 12px 10px 4px; font-size: 12px; color: var(--ink-3); }
+  .rail .grp:first-child { padding-top: 2px; }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 14px; }
+  .stage { padding: 24px 36px 96px; min-width: 0; }
+  .screen { display: none; } .screen.on { display: block; }
+  details.note { margin-bottom: 20px; max-width: 1080px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 10px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计说明 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 14px 32px; }
+  details.note li { margin: 4px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+
+  .demo-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; max-width: 1080px; }
+  .demo-bar .lbl { font-size: 12px; color: var(--ink-3); margin-right: 4px; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--bg-hover); gap: 2px; }
+  .seg button { height: 26px; padding: 0 11px; border-radius: 7px; font-size: 12.5px; color: var(--ink-2); }
+  .seg button:hover { color: var(--ink-1); }
+  .seg button.on { background: var(--bg-surface); color: var(--ink-1); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .demo-hint { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+
+  /* ---------- 数据库页 ---------- */
+  .page { position: relative; max-width: 1080px; padding: 28px 32px 32px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .page-cap { font-size: 12px; color: var(--ink-3); margin-bottom: 10px; max-width: 1080px; }
+  .page h2 { font-size: 22px; font-weight: 600; letter-spacing: .01em; }
+  .page .desc { color: var(--ink-3); margin-top: 2px; }
+  .tb { display: flex; align-items: center; height: 38px; margin-top: 14px; border-bottom: 1px solid var(--line-1); }
+  .tabs { display: flex; gap: 20px; height: 100%; padding-left: 4px; }
+  .bm { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 100%; color: var(--ink-3); }
+  .bm.on { color: var(--ink-1); font-weight: 500; }
+  .bm.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--ink-1); }
+  .tools { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+  .tool-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 7px; font-size: 12px; color: var(--accent-text); background: var(--accent-soft); font-weight: 500; }
+  .tool-chip svg.i { width: 13px; height: 13px; }
+  .tool { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--ink-2); opacity: .55; }
+  .tool:hover { opacity: 1; background: var(--bg-hover); }
+
+  /* ---------- 表格 ---------- */
+  .tbl { width: 100%; user-select: none; }
+  .row { display: grid; align-items: stretch; }
+  .row.hdr { border-bottom: 1px solid var(--line-1); }
+  .row.data { border-bottom: 1px solid var(--line-2); transition: background .14s var(--ease); }
+  .row.data:hover, .row.data.hover { background: var(--bg-hover); }
+  .row.data.newrow { background: color-mix(in srgb, var(--t1) 12%, transparent); }
+  .row.ftr { border-top: 1px solid var(--line-1); color: var(--ink-3); font-size: 12px; }
+
+  .th, .td, .tf { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 0 9px; border-right: 1px solid var(--line-2); position: relative; overflow: hidden; white-space: nowrap; }
+  .th:last-child, .td:last-child, .tf:last-child { border-right: 0; }
+  .th { height: 36px; color: var(--ink-3); font-size: 12.5px; }
+  .th svg.i { width: 14px; height: 14px; }
+  .th.idx, .td.idx, .tf.idx { justify-content: center; padding: 0 4px; }
+  .th.add { justify-content: center; padding: 0; cursor: pointer; }
+  .th.add .add-btn { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 99px; color: var(--ink-3); transition: background .12s, color .12s; }
+  .th.add:hover .add-btn, .th.add.on .add-btn { background: var(--accent-soft); color: var(--accent-text); }
+  .th.newcol { background: color-mix(in srgb, var(--t1) 12%, transparent); color: var(--ink-1); }
+  .th .col-more { margin-left: auto; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; color: var(--ink-3); opacity: 0; }
+  .th:hover .col-more, .th.menu-open .col-more { opacity: 1; }
+  .th.menu-open .col-more { background: var(--bg-hover); color: var(--ink-1); }
+
+  .td { height: 39px; }
+  .td.newcol { background: color-mix(in srgb, var(--t1) 7%, transparent); }
+  .td.num, .tf.num { justify-content: flex-end; font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .tf { height: 34px; }
+  .tf .sum-lbl { color: var(--ink-3); font-family: var(--font); font-size: 11.5px; margin-right: 2px; }
+  .tf .sum-val { color: var(--ink-1); font-weight: 500; }
+
+  /* 行首双槽位（延续批次 2 的 52px 对齐） */
+  .idx-cell { display: flex; align-items: center; justify-content: center; gap: 2px; color: var(--ink-3); font: 12px var(--mono); font-variant-numeric: tabular-nums; }
+  .grip { display: grid; place-items: center; width: 18px; height: 22px; border-radius: 5px; color: var(--ink-3); opacity: 0; transition: opacity .12s; }
+  .row.data:hover .grip, .row.data.hover .grip, .grip.active { opacity: 1; }
+  .grip.active { background: var(--bg-hover); color: var(--ink-1); }
+  .grip svg.i { width: 13px; height: 13px; }
+  .num-slot { display: grid; place-items: center; width: 20px; height: 20px; }
+
+  /* 首列：标题 + 正文标志 + 悬停「打开」胶囊 */
+  .primary-wrap { display: flex; align-items: center; gap: 6px; width: 100%; height: 100%; position: relative; }
+  .primary-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-1); }
+  .body-dot { display: inline-flex; align-items: center; color: var(--ink-3); flex: none; opacity: .75; }
+  .body-dot svg.i { width: 12px; height: 12px; }
+  .open-pill { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--bg-surface); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1), 0 1px 2px rgba(0,0,0,.05); font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .12s var(--ease), color .12s; }
+  .open-pill svg.i { width: 12.5px; height: 12.5px; }
+  .row.data:hover .open-pill, .row.data.hover .open-pill { opacity: 1; pointer-events: auto; }
+  .open-pill:hover { color: var(--ink-1); box-shadow: inset 0 0 0 1px var(--ink-3), 0 1px 2px rgba(0,0,0,.08); }
+
+  /* ---------- 分组表头（纯纸底 + 留白分层，不铺灰/米黄横带） ---------- */
+  .row.group-hdr { background: var(--bg-surface); border-bottom: 1px solid var(--line-1); }
+  .row.group-hdr.spaced { margin-top: 16px; }
+  .row.group-hdr.collapsed { border-bottom-color: var(--line-2); }
+  .gh-lead { grid-column: 1 / 4; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px 0 8px; min-width: 0; }
+  .gh-toggle { display: inline-flex; align-items: center; gap: 7px; min-width: 0; cursor: pointer; padding: 3px 6px 3px 2px; border-radius: 7px; transition: background .12s; }
+  .gh-toggle:hover { background: var(--bg-hover); }
+  .gh-chev { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; color: var(--ink-3); transition: transform .16s var(--ease), color .12s; }
+  .gh-chev.closed { transform: rotate(-90deg); }
+  .gh-toggle:hover .gh-chev { color: var(--ink-1); }
+  .gh-chev svg.i { width: 13px; height: 13px; }
+  .gh-count { font: 12px var(--mono); color: var(--ink-3); font-variant-numeric: tabular-nums; flex: none; padding-left: 1px; }
+  .gh-add { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--ink-3); opacity: 0; transition: opacity .12s, background .12s, color .12s; flex: none; }
+  .row.group-hdr:hover .gh-add, .gh-add.vis { opacity: 1; }
+  .gh-add:hover { background: var(--accent-soft); color: var(--accent-text); }
+  .gh-add svg.i { width: 13.5px; height: 13.5px; }
+  .gh-more { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--ink-3); opacity: 0; transition: opacity .12s, background .12s, color .12s; flex: none; }
+  .row.group-hdr:hover .gh-more, .gh-more.vis { opacity: 1; }
+  .gh-more:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .gh-more svg.i { width: 13.5px; height: 13.5px; }
+  .gh-empty { color: var(--ink-3); font-style: italic; font-size: 12.5px; }
+  .gh-date { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; color: var(--ink-1); font-size: 13px; }
+  .gh-date svg.i { width: 13.5px; height: 13.5px; color: var(--ink-3); }
+
+  /* 分组表头右侧：按列对齐的组小计 */
+  .gh-cell { display: flex; align-items: center; justify-content: flex-end; gap: 4px; height: 40px; padding: 0 9px; font: 12px var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
+  .gh-cell .sub-lbl { font-family: var(--font); font-size: 11px; color: var(--ink-3); }
+
+  /* 组内底部轻添加（可选参考） */
+  .add-row-bar { display: flex; align-items: center; height: 40px; padding-left: 6px; }
+  .add-row-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 7px; color: var(--ink-2); font-size: 12.5px; }
+  .add-row-btn:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  /* 字段值样式 */
+  .tag { display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 8px; border-radius: 99px; font-size: 12px; white-space: nowrap; flex: none; background: var(--cs); color: var(--c); }
+  .tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .s-done { --c: var(--t1); --cs: var(--t1s); }
+  .s-doing { --c: var(--t2); --cs: var(--t2s); }
+  .s-want { --c: var(--t3); --cs: var(--t3s); }
+  .s-jp { --c: var(--t4); --cs: var(--t4s); }
+  .stars { display: flex; gap: 1px; color: var(--star); }
+  .stars svg.i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+  .stars .off { color: var(--line-1); }
+  .kbd { font: 11px var(--mono); padding: 1px 5px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line-1); color: var(--ink-2); }
+
+  /* ---------- 浮层与菜单 ---------- */
+  .float { position: absolute; z-index: 24; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); }
+  .menu { width: 216px; padding: 5px; }
+  .menu .mi { display: flex; align-items: center; gap: 8px; width: 100%; height: 31px; padding: 0 9px; border-radius: 7px; text-align: left; font-size: 12.5px; color: var(--ink-1); }
+  .menu .mi:hover, .menu .mi.on { background: var(--bg-hover); }
+  .menu .mi svg.i { width: 14px; height: 14px; color: var(--ink-2); }
+  .menu .mi .k { margin-left: auto; font: 11px var(--mono); color: var(--ink-3); }
+  .menu .mi.dis { color: var(--ink-3); cursor: default; }
+  .menu .mi.dis:hover { background: none; }
+  .menu .mi.dis svg.i { color: var(--ink-3); opacity: .7; }
+  .menu .mi.danger { color: var(--danger); }
+  .menu .mi.danger svg.i { color: var(--danger); }
+  .menu .sep { height: 1px; background: var(--line-1); margin: 4px 6px; }
+  .menu .cap { padding: 4px 9px 2px; font-size: 11.5px; color: var(--ink-3); }
+  .menu .hint-row { padding: 4px 9px 5px; font-size: 11.5px; color: var(--ink-3); line-height: 1.45; }
+
+  /* ---------- 内联建列浮层 ---------- */
+  .col-pop { width: 320px; padding: 12px; }
+  .col-pop .name-inp { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--bg-surface); box-shadow: inset 0 0 0 1.5px var(--accent); margin-bottom: 10px; }
+  .col-pop .name-inp input { width: 100%; font-size: 13px; color: var(--ink-1); }
+  .col-pop .name-inp input::placeholder { color: var(--ink-3); }
+  .col-pop .sec-lbl { font-size: 11.5px; color: var(--ink-3); margin: 8px 0 5px 2px; }
+  .col-pop .sec-lbl:first-of-type { margin-top: 2px; }
+  .type-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .type-btn { display: flex; align-items: center; gap: 7px; height: 31px; padding: 0 9px; border-radius: 7px; font-size: 12.5px; color: var(--ink-1); text-align: left; transition: background .12s, color .12s; }
+  .type-btn:hover { background: var(--bg-hover); }
+  .type-btn.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+  .type-btn svg.i { width: 14px; height: 14px; color: var(--ink-2); }
+  .type-btn.on svg.i { color: var(--accent-text); }
+  .type-btn .cfg-tag { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+  .type-btn.dis { color: var(--ink-3); opacity: .6; cursor: not-allowed; }
+  .type-btn.dis:hover { background: none; }
+  .col-pop .pop-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line-1); }
+  .col-pop .more-link { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-2); padding: 4px 6px; border-radius: 6px; }
+  .col-pop .more-link:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  /* ---------- 新版列编辑弹窗（类型网格重排） ---------- */
+  .scrim { position: absolute; inset: 0; border-radius: 14px; background: var(--scrim); z-index: 25; }
+  .modal { position: absolute; z-index: 30; left: 50%; top: 34px; transform: translateX(-50%); width: 540px; padding: 20px 22px 18px; border-radius: 14px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); }
+  .modal h3 { font-size: 15px; font-weight: 600; margin-bottom: 14px; }
+  .fl { display: block; margin: 13px 0 6px; font-size: 12px; color: var(--ink-2); font-weight: 500; }
+  .fl:first-of-type { margin-top: 0; }
+  .inp { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); font-size: 13px; }
+  .inp.focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .inp .chev { margin-left: auto; width: 13px; height: 13px; color: var(--ink-3); }
+  .modal-types { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .mty { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); font-size: 12.5px; transition: background .12s, color .12s; }
+  .mty:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .mty svg.i { width: 14px; height: 14px; }
+  .mty.on { color: var(--accent-text); background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 500; }
+  .cfg-box { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-1); }
+  .fmt-pills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .fmt-pill { display: flex; flex-direction: column; padding: 8px 10px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--line-1); text-align: left; }
+  .fmt-pill.on { box-shadow: inset 0 0 0 1.5px var(--accent); background: var(--accent-faint); }
+  .fmt-pill .h { font-size: 12.5px; font-weight: 500; color: var(--ink-1); }
+  .fmt-pill .d { font: 11.5px var(--mono); color: var(--ink-3); margin-top: 2px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .switch-row { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; }
+  .switch-row .h { font-size: 12.5px; font-weight: 500; }
+  .switch-row .d { font-size: 12px; color: var(--ink-3); }
+  .sw { width: 32px; height: 18px; border-radius: 99px; background: var(--accent); position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 16px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg-surface); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 32px; padding: 0 14px; border-radius: 8px; color: var(--ink-2); font-size: 12.5px; }
+  .btn:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .btn.outline { box-shadow: inset 0 0 0 1px var(--line-1); color: var(--ink-1); }
+  .btn.primary { background: var(--accent); color: var(--ink-inverse); font-weight: 500; }
+
+  .toast-pill { position: absolute; z-index: 30; left: 50%; transform: translateX(-50%); bottom: 20px; display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 11px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); font-size: 12.5px; white-space: nowrap; }
+  .toast-pill .ok { color: var(--t1); font-weight: 600; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></symbol>
+  <symbol id="i-num" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"/></symbol>
+  <symbol id="i-select" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-multi" viewBox="0 0 24 24"><rect x="3" y="5" width="7" height="5" rx="1.5"/><rect x="14" y="5" width="7" height="5" rx="1.5"/><rect x="3" y="14" width="11" height="5" rx="1.5"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
+  <symbol id="i-date" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></symbol>
+  <symbol id="i-checkbox" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-progress" viewBox="0 0 24 24"><rect x="3" y="9" width="18" height="6" rx="3"/><path d="M6 12h7"/></symbol>
+  <symbol id="i-url" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5L6 19"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="m21 11-9.2 9.2a4.5 4.5 0 0 1-6.4-6.4l9.2-9.2a3 3 0 0 1 4.2 4.2l-9.2 9.2a1.5 1.5 0 0 1-2.1-2.1L15 8"/></symbol>
+  <symbol id="i-fx" viewBox="0 0 24 24"><path d="M10 5c-2 0-3 1-3 3v11M5 11h6M14 11l6 8M20 11l-6 8"/></symbol>
+  <symbol id="i-rel" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></symbol>
+  <symbol id="i-lookup" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4-4M11 8v6M8 11h6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 24 24"><path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"/></symbol>
+  <symbol id="i-group" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h14"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V7M7 12l5-5 5 5M5 4h14"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v12M7 12l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-left-ins" viewBox="0 0 24 24"><path d="M19 12H7M12 7l-5 5 5 5M4 5v14"/></symbol>
+  <symbol id="i-right-ins" viewBox="0 0 24 24"><path d="M5 12h12M12 7l5 5-5 5M20 5v14"/></symbol>
+  <symbol id="i-dup" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="var(--bg-surface)"/><circle cx="15" cy="17" r="2.2" fill="var(--bg-surface)"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 24 24"><path d="m8 6 4 4 4-4M8 18l4-4 4 4"/></symbol>
+  <symbol id="i-unfold" viewBox="0 0 24 24"><path d="m8 9 4-4 4 4M8 15l4 4 4-4"/></symbol>
+</svg>
+
+<div class="ctrl">
+  <h1>数据库 · 批次 5（分组表头 / 行操作 / 表头内联建列）</h1>
+  <span class="sub">交互与样式评审稿</span>
+  <span class="sp"></span>
+  <button class="mode" id="mode">切到深色</button>
+</div>
+
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">分组表头</div>
+    <button data-s="s1" class="on"><span class="n">1</span>计数、折叠与组小计</button>
+    <button data-s="s2"><span class="n">2</span>按日期分组与全部折叠</button>
+    <div class="grp">行操作补全</div>
+    <button data-s="s3"><span class="n">3</span>首列「打开」与完整行菜单</button>
+    <div class="grp">表头内联建列</div>
+    <button data-s="s4"><span class="n">4</span>内联建列与左右插列</button>
+    <button data-s="s5"><span class="n">5</span>列编辑弹窗重排（类型网格）</button>
+  </nav>
+
+  <main class="stage">
+    <!-- ==================== 1. 分组表头：计数、折叠、组内添加、组小计 ==================== -->
+    <section class="screen on" id="s1">
+      <details class="note" open><summary>分组表头：纯纸底留白分层 + 折叠、行数、组内添加与列对齐组小计</summary><ul>
+        <li><b>纯纸底 + 留白分层</b>：分组头与正文行共用纸白底色（不铺灰/米黄横带），展开组之间靠 <b>16px 上方呼吸留白</b> + 清晰底线拉开层次；连续折叠的组紧凑排布，像目录一样利落。</li>
+        <li><b>左侧信息（横向滚动时吸左）</b>：折叠箭头 + 分组值（复用列真实 Renderer，空值标斜体「未分组」）+ <b>行数计数</b>；悬停分组头在计数右侧出现 <b>+</b>（组内添加行）与 <b>⋯</b>（折叠/展开全部组）。</li>
+        <li><b>组内添加</b>：点击 <b>+</b> 直接在当前组末尾插一行，自动预填该组字段值（如在「在读」组点 + 自动填「在读」；折叠态点 + 自动展开并聚焦新行主列）。按公式/引用等不可写列分组时不出现 +。</li>
+        <li><b>组小计自动对齐表尾汇总</b>：不另做一套独立汇总配置——只要表尾给「评分」配了平均、「页数」配了求和，每个分组头在<b>对应列正上方</b>自动展示本组实时小计（沿用货币/百分比等数字格式）。表尾没配汇总时，分组头右侧保持干净。</li>
+        <li>折叠态记录在当前视图配置里；折叠后组小计依然可见，整张表可当分组汇总表看。</li>
+      </ul></details>
+
+      <div class="demo-bar">
+        <span class="lbl">可交互演示：</span>
+        <span class="demo-hint" style="margin-left:0">点任意分组头折叠/展开、悬停点 <b>+</b> 体验组内添加、点 <b>⋯</b> 切换全部折叠/展开</span>
+      </div>
+
+      <div class="page" id="s1-page" style="min-height:520px"></div>
+    </section>
+
+    <!-- ==================== 2. 按日期分组与全部折叠汇总视图 ==================== -->
+    <section class="screen" id="s2">
+      <details class="note" open><summary>按日期分组 & 全部折叠：秒变分组汇总视图</summary><ul>
+        <li>按日期列（按日 / 按周 / 按月）分组时，分组头直接展示清晰日期标题（如「2026 年 3 月」），空日期归到末尾的「未分组」。</li>
+        <li>在「2026 年 3 月」这类按月日期组点 <b>+</b> 添加行时，新行日期默认落在该月 1 日（按周为该周周一，按日为当天）；在「未分组」点 <b>+</b> 留空。</li>
+        <li>右键或点组头 <b>⋯</b> 执行「全部折叠」后，各组压缩为单行小计，最底部表尾行给出全部行的总计。</li>
+      </ul></details>
+
+      <div class="demo-bar">
+        <span class="lbl">视图形态：</span>
+        <div class="seg" id="s2-tabs">
+          <button class="on" data-mode="mixed">部分折叠</button>
+          <button data-mode="collapsed">全部折叠（汇总视角）</button>
+        </div>
+        <span class="demo-hint">对比展开/全部折叠时组小计与表尾总计的层次</span>
+      </div>
+
+      <div class="page" id="s2-page" style="min-height:420px"></div>
+    </section>
+
+    <!-- ==================== 3. 行操作补全 ==================== -->
+    <section class="screen" id="s3">
+      <details class="note" open><summary>行操作补全：首列「打开」胶囊 + 完整行菜单（手柄 / 右键通用）</summary><ul>
+        <li><b>首列入口更易发现</b>：有行内正文的条目在标题旁留一枚极轻的淡墨正文小图标；<b>悬停整行任意位置</b>时，主列右侧绝对定位叠出带名字的 <b>打开</b> 胶囊（不挤动文字、路过别处不乱跳）。</li>
+        <li><b>完整行菜单</b>：点击行首手柄或<b>右键点击行内任意单元格</b>呼出同一份菜单：<b>打开详情</b>、<b>在上方插入行</b>、<b>在下方插入行</b>、<b>复制行 ⌘D</b>、分隔线 + <b>删除</b>。</li>
+        <li><b>排序/搜索生效时</b>：「在上方/下方插入行」禁用并附一行轻提示「当前按排序规则展示」，避免用户误以为插在了固定位置；「打开详情」「复制行」「删除」正常可用。</li>
+        <li>只读表（如查询数据库）仅展示「打开详情」。</li>
+      </ul></details>
+
+      <div class="demo-bar">
+        <span class="lbl">菜单状态：</span>
+        <div class="seg" id="s3-tabs">
+          <button class="on" data-mode="normal">默认手动排序</button>
+          <button data-mode="sorted">已应用排序规则时</button>
+        </div>
+        <span class="demo-hint">查看悬停首列「打开」胶囊与行菜单在两种状态下的表现</span>
+      </div>
+
+      <div class="page" id="s3-page" style="min-height:430px"></div>
+    </section>
+
+    <!-- ==================== 4. 表头内联建列与左右插列 ==================== -->
+    <section class="screen" id="s4">
+      <details class="note" open><summary>表头内联建列：简单类型 1 步秒建，支持任意列左/右插入</summary><ul>
+        <li>点表头最右的 <b>+</b> 不再直接弹大弹窗，而是锚定浮出紧凑的<b>内联建列面板</b>：顶部列名输入框自动聚焦（留空时按类型自动命名，不预填碍事的「列名」二字），下方分组展示类型网格。</li>
+        <li><b>一步秒建</b>：点击任意普通类型（文本、数字、单选、多选、日期、复选框、评分、进度、链接、富文本、图片、附件）或输入列名后按 <span class="kbd">Enter</span>，<b>立刻建列</b>并浅绿短高亮，无需二次点保存。</li>
+        <li><b>需配置的类型</b>：点击「公式 / 关联 / 引用」（带「配置 ›」轻标记），或点击底部「先配置格式或选项…」，会<b>带着已填列名与类型</b>无缝进入列编辑弹窗。没有关联列时「引用」置灰并提示原因。</li>
+        <li><b>任意位置插列</b>：列头「⋯」菜单补上<b>在左侧插入列</b>与<b>在右侧插入列</b>，复用同一个内联浮层，建完直接插在该列旁边。</li>
+      </ul></details>
+
+      <div class="demo-bar">
+        <span class="lbl">呼出入口：</span>
+        <div class="seg" id="s4-tabs">
+          <button class="on" data-mode="end">表头末尾「+」建列</button>
+          <button data-mode="mid">列头「⋯」在右侧插入列</button>
+        </div>
+        <span class="demo-hint">在浮层里输入列名并点任意普通类型，可直接试着建出一列</span>
+      </div>
+
+      <div class="page" id="s4-page" style="min-height:560px"></div>
+    </section>
+
+    <!-- ==================== 5. 列编辑弹窗重排（类型网格） ==================== -->
+    <section class="screen" id="s5">
+      <details class="note" open><summary>列编辑弹窗重排：类型网格取代下拉，去掉冗余列宽框</summary><ul>
+        <li>把原弹窗的「列类型」长下拉框改为 <b>4 列可视化类型网格</b>（图标 + 类型名，选中为陶土橙浅底 + 描边），扫一眼就能选中，同时补齐批次 1 遗留的弹窗重排。</li>
+        <li>去掉弹窗里几乎没人手输的「列宽度」数字框（列宽直接拖表头竖线调整），让弹窗专注在<b>列名称 + 类型网格 + 该类型的专属配置</b>。</li>
+        <li>从内联建列点击「关联 / 公式 / 引用」或「先配置格式或选项…」切进来时，已输入的列名与类型自动带入，下方直接展开对应配置区。</li>
+      </ul></details>
+
+      <div class="demo-bar">
+        <span class="lbl">弹窗配置区预览：</span>
+        <div class="seg" id="s5-tabs">
+          <button class="on" data-mode="number">数字 · 格式配置</button>
+          <button data-mode="relation">关联 · 目标库配置</button>
+        </div>
+        <span class="demo-hint">对比从内联浮层切进弹窗后的紧凑布局</span>
+      </div>
+
+      <div class="page" id="s5-page" style="min-height:590px"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+const ST = { done: "读完", doing: "在读", want: "想读" };
+const STC = { done: "s-done", doing: "s-doing", want: "s-want" };
+const svg = (id, cls = "") => `<svg class="i${cls ? " " + cls : ""}"><use href="#i-${id}"/></svg>`;
+const starsHtml = n => n ? `<span class="stars">${[1,2,3,4,5].map(i => `<svg class="i${i > n ? " off" : ""}"><use href="#i-star"/></svg>`).join("")}</span>` : "";
+
+const BASE_COLS = [
+  { id: "idx", t: "idx", w: "52px" },
+  { id: "title", t: "text", n: "书名", w: "220px", ic: "text", primary: true },
+  { id: "author", t: "text", n: "作者", w: "140px", ic: "text" },
+  { id: "status", t: "select", n: "状态", w: "98px", ic: "select" },
+  { id: "rating", t: "star", n: "评分", w: "112px", ic: "star", sumType: "avg" },
+  { id: "pages", t: "num", n: "页数", w: "94px", ic: "num", sumType: "sum" },
+  { id: "date", t: "date", n: "读完日期", w: "118px", ic: "date" },
+  { id: "add", t: "add", w: "1fr" },
+];
+
+const INITIAL_ROWS = [
+  { id: "r1", title: "挪威的森林", author: "村上春树", status: "done", rating: 4, pages: 384, date: "2026-03-12", hasBody: true },
+  { id: "r2", title: "百年孤独", author: "加西亚·马尔克斯", status: "done", rating: 5, pages: 360, date: "2026-03-03", hasBody: true },
+  { id: "r3", title: "三体", author: "刘慈欣", status: "done", rating: 5, pages: 302, date: "2026-02-22", hasBody: false },
+  { id: "r4", title: "海边的卡夫卡", author: "村上春树", status: "doing", rating: 4, pages: 512, date: "2026-02-10", hasBody: true },
+  { id: "r5", title: "长安的荔枝", author: "马伯庸", status: "doing", rating: 0, pages: 218, date: "", hasBody: false },
+  { id: "r6", title: "深度工作", author: "卡尔·纽波特", status: "want", rating: 0, pages: 296, date: "", hasBody: false },
+  { id: "r7", title: "置身事内", author: "兰小欢", status: "want", rating: 0, pages: 342, date: "", hasBody: true },
+  { id: "r8", title: "未分类书稿笔记", author: "", status: "", rating: 0, pages: 120, date: "", hasBody: false },
+];
+
+function pageTopHtml(opts = {}) {
+  const { groupLabel = "", sortLabel = "" } = opts;
+  return `<h2>书单</h2><div class="desc">读过、在读和想读的书</div>
+    <div class="tb">
+      <div class="tabs"><span class="bm on">全部书</span><span class="bm">在读</span><span class="bm">书架</span></div>
+      <div class="tools">
+        ${groupLabel ? `<span class="tool-chip">${svg("group")}${groupLabel}</span>` : ""}
+        ${sortLabel ? `<span class="tool-chip">${svg("sort")}${sortLabel}</span>` : ""}
+        <span class="tool">${svg("search")}</span>
+        <span class="tool">${svg("filter")}</span>
+        ${!sortLabel ? `<span class="tool">${svg("sort")}</span>` : ""}
+        <span class="tool">${svg("more")}</span>
+      </div>
+    </div>`;
+}
+
+function fmtSummary(col, rows) {
+  if (col.sumType === "sum") {
+    const total = rows.reduce((acc, r) => acc + (Number(r.pages) || 0), 0);
+    return { lbl: "求和", val: total.toLocaleString("en-US") };
+  }
+  if (col.sumType === "avg") {
+    const vals = rows.map(r => r.rating).filter(v => v > 0);
+    if (!vals.length) return { lbl: "平均", val: "—" };
+    const avg = (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1);
+    return { lbl: "平均", val: avg };
+  }
+  return null;
+}
+
+function renderDataRow(cols, row, idx, opts = {}) {
+  const { hoverId = null, activeGripId = null, newRowId = null, newColId = null } = opts;
+  const isHover = hoverId === row.id;
+  const isNew = newRowId === row.id;
+  const tpl = cols.map(c => c.w).join(" ");
+  const cells = cols.map(c => {
+    if (c.t === "idx") {
+      return `<div class="td idx"><div class="idx-cell"><span class="grip${activeGripId === row.id ? " active" : ""}" data-grip="${row.id}">${svg("grip")}</span><span class="num-slot">${idx}</span></div></div>`;
+    }
+    if (c.t === "add") return `<div class="td"></div>`;
+    const extra = newColId === c.id ? " newcol" : "";
+    if (c.primary) {
+      return `<div class="td${extra}"><div class="primary-wrap">
+        <span class="primary-text">${row.title || '<span style="color:var(--ink-3)">无标题</span>'}</span>
+        ${row.hasBody ? `<span class="body-dot" title="含行内正文">${svg("doc")}</span>` : ""}
+        <button type="button" class="open-pill">${svg("panel")}<span>打开</span></button>
+      </div></div>`;
+    }
+    if (c.t === "select") return `<div class="td${extra}">${row[c.id] ? `<span class="tag ${STC[row[c.id]]}">${ST[row[c.id]]}</span>` : ""}</div>`;
+    if (c.t === "star") return `<div class="td${extra}">${starsHtml(row[c.id])}</div>`;
+    if (c.t === "num") return `<div class="td num${extra}">${row[c.id] ?? ""}</div>`;
+    if (c.t === "checkbox") return `<div class="td${extra}"><span style="width:15px;height:15px;border-radius:4px;box-shadow:inset 0 0 0 1.5px var(--line-1);display:inline-block"></span></div>`;
+    return `<div class="td${extra}">${row[c.id] ?? ""}</div>`;
+  }).join("");
+  return `<div class="row data${isHover ? " hover" : ""}${isNew ? " newrow" : ""}" style="grid-template-columns:${tpl}">${cells}</div>`;
+}
+
+function renderHeaderRow(cols, opts = {}) {
+  const { addActive = false, menuColId = null, newColId = null } = opts;
+  const tpl = cols.map(c => c.w).join(" ");
+  return `<div class="row hdr" style="grid-template-columns:${tpl}">${cols.map(c => {
+    if (c.t === "idx") return `<div class="th idx"><div class="idx-cell"><span class="grip" aria-hidden="true"></span><span class="num-slot">#</span></div></div>`;
+    if (c.t === "add") return `<div class="th add${addActive ? " on" : ""}" data-add-col><span class="add-btn">${svg("plus")}</span></div>`;
+    const isMenu = menuColId === c.id;
+    const isNew = newColId === c.id;
+    return `<div class="th${isMenu ? " menu-open" : ""}${isNew ? " newcol" : ""}" data-col="${c.id}">${svg(c.ic)}<span>${c.n}</span><span class="col-more" data-col-more="${c.id}">${svg("more")}</span></div>`;
+  }).join("")}</div>`;
+}
+
+function renderFooterRow(cols, rows) {
+  const tpl = cols.map(c => c.w).join(" ");
+  return `<div class="row ftr" style="grid-template-columns:${tpl}">${cols.map(c => {
+    if (c.t === "idx") return `<div class="tf idx"></div>`;
+    if (c.t === "add") return `<div class="tf"></div>`;
+    const s = fmtSummary(c, rows);
+    if (!s) return `<div class="tf"></div>`;
+    return `<div class="tf num"><span class="sum-lbl">${s.lbl}</span><span class="sum-val">${s.val}</span></div>`;
+  }).join("")}</div>`;
+}
+
+/* ==================== Screen 1: 分组表头（计数、折叠、组内添加、组小计） ==================== */
+let s1Rows = INITIAL_ROWS.map(r => ({ ...r }));
+const s1Collapsed = new Set(["want"]);
+let s1GroupMenuKey = null;
+let s1NewRowId = null;
+
+function renderS1() {
+  const page = document.getElementById("s1-page");
+  const groups = [
+    { key: "done", labelHtml: `<span class="tag s-done">读完</span>` },
+    { key: "doing", labelHtml: `<span class="tag s-doing">在读</span>` },
+    { key: "want", labelHtml: `<span class="tag s-want">想读</span>` },
+    { key: "", labelHtml: `<span class="gh-empty">未分组</span>` },
+  ].map(g => ({ ...g, rows: s1Rows.filter(r => r.status === g.key) }));
+
+  const tpl = BASE_COLS.map(c => c.w).join(" ");
+  let seq = 0;
+  let prevExpanded = false;
+  const bodyHtml = groups.map((g, gi) => {
+    const closed = s1Collapsed.has(g.key);
+    const spaced = gi > 0 && prevExpanded;
+    prevExpanded = !closed;
+    const subCells = BASE_COLS.slice(3).map(c => {
+      if (c.t === "add") return `<div class="gh-cell"></div>`;
+      const s = fmtSummary(c, g.rows);
+      if (!s) return `<div class="gh-cell"></div>`;
+      return `<div class="gh-cell"><span class="sub-lbl">${s.lbl}</span><span>${s.val}</span></div>`;
+    }).join("");
+    const hdr = `<div class="row group-hdr${spaced ? " spaced" : ""}${closed ? " collapsed" : ""}" style="grid-template-columns:${tpl}">
+      <div class="gh-lead">
+        <button type="button" class="gh-toggle" data-toggle-grp="${g.key}">
+          <span class="gh-chev${closed ? " closed" : ""}">${svg("chev")}</span>
+          ${g.labelHtml}
+          <span class="gh-count">${g.rows.length}</span>
+        </button>
+        <button type="button" class="gh-add${g.key === "done" ? " vis" : ""}" data-add-grp="${g.key}" title="在此组中添加行">${svg("plus")}</button>
+        <button type="button" class="gh-more${s1GroupMenuKey === g.key ? " vis" : ""}" data-menu-grp="${g.key}" title="分组操作">${svg("more")}</button>
+      </div>
+      ${subCells}
+    </div>`;
+    if (closed) return hdr;
+    return hdr + g.rows.map(r => renderDataRow(BASE_COLS, r, ++seq, { newRowId: s1NewRowId })).join("");
+  }).join("");
+
+  page.innerHTML = `${pageTopHtml({ groupLabel: "按状态分组" })}
+    <div class="tbl">
+      ${renderHeaderRow(BASE_COLS)}
+      ${bodyHtml}
+      ${renderFooterRow(BASE_COLS, s1Rows)}
+    </div>
+    <div class="add-row-bar"><button type="button" class="add-row-btn">${svg("plus")}添加行</button></div>
+    ${s1GroupMenuKey !== null ? `
+      <div class="float menu" data-pin-gmenu="${s1GroupMenuKey}" style="width:184px">
+        <button type="button" class="mi" data-s1-act="collapse-all">${svg("fold")}<span>折叠全部组</span></button>
+        <button type="button" class="mi" data-s1-act="expand-all">${svg("unfold")}<span>展开全部组</span></button>
+      </div>` : ""}`;
+
+  if (s1GroupMenuKey !== null) {
+    const btn = page.querySelector(`[data-menu-grp="${s1GroupMenuKey}"]`);
+    const menu = page.querySelector(`[data-pin-gmenu]`);
+    if (btn && menu) {
+      const pr = page.getBoundingClientRect(), br = btn.getBoundingClientRect();
+      menu.style.left = `${br.left - pr.left}px`;
+      menu.style.top = `${br.bottom - pr.top + 4}px`;
+    }
+  }
+}
+
+document.getElementById("s1-page").addEventListener("click", e => {
+  const toggle = e.target.closest("[data-toggle-grp]");
+  if (toggle) {
+    const k = toggle.dataset.toggleGrp;
+    if (s1Collapsed.has(k)) s1Collapsed.delete(k); else s1Collapsed.add(k);
+    s1GroupMenuKey = null;
+    renderS1();
+    return;
+  }
+  const add = e.target.closest("[data-add-grp]");
+  if (add) {
+    const k = add.dataset.addGrp;
+    const id = `new_${Date.now()}`;
+    s1Rows.push({ id, title: k ? `新书（自动填入「${ST[k]}」）` : "新书", author: "", status: k, rating: 0, pages: 0, date: "", hasBody: false });
+    s1Collapsed.delete(k);
+    s1NewRowId = id;
+    s1GroupMenuKey = null;
+    renderS1();
+    return;
+  }
+  const mbtn = e.target.closest("[data-menu-grp]");
+  if (mbtn) {
+    const k = mbtn.dataset.menuGrp;
+    s1GroupMenuKey = s1GroupMenuKey === k ? null : k;
+    renderS1();
+    return;
+  }
+  const act = e.target.closest("[data-s1-act]");
+  if (act) {
+    if (act.dataset.s1Act === "collapse-all") ["done", "doing", "want", ""].forEach(k => s1Collapsed.add(k));
+    else s1Collapsed.clear();
+    s1GroupMenuKey = null;
+    renderS1();
+    return;
+  }
+  if (s1GroupMenuKey !== null) { s1GroupMenuKey = null; renderS1(); }
+});
+
+/* ==================== Screen 2: 按日期分组与全部折叠 ==================== */
+let s2Mode = "mixed";
+function renderS2() {
+  const page = document.getElementById("s2-page");
+  const groups = [
+    { key: "2026-03", labelHtml: `<span class="gh-date">${svg("date")}2026 年 3 月</span>`, rows: INITIAL_ROWS.filter(r => r.date.startsWith("2026-03")) },
+    { key: "2026-02", labelHtml: `<span class="gh-date">${svg("date")}2026 年 2 月</span>`, rows: INITIAL_ROWS.filter(r => r.date.startsWith("2026-02")) },
+    { key: "", labelHtml: `<span class="gh-empty">未分组</span>`, rows: INITIAL_ROWS.filter(r => !r.date) },
+  ];
+  const tpl = BASE_COLS.map(c => c.w).join(" ");
+  let seq = 0;
+  let prevExpanded = false;
+  const bodyHtml = groups.map((g, gi) => {
+    const closed = s2Mode === "collapsed" || (s2Mode === "mixed" && g.key !== "2026-03");
+    const spaced = gi > 0 && prevExpanded;
+    prevExpanded = !closed;
+    const subCells = BASE_COLS.slice(3).map(c => {
+      if (c.t === "add") return `<div class="gh-cell"></div>`;
+      const s = fmtSummary(c, g.rows);
+      if (!s) return `<div class="gh-cell"></div>`;
+      return `<div class="gh-cell"><span class="sub-lbl">${s.lbl}</span><span>${s.val}</span></div>`;
+    }).join("");
+    const hdr = `<div class="row group-hdr${spaced ? " spaced" : ""}${closed ? " collapsed" : ""}" style="grid-template-columns:${tpl}">
+      <div class="gh-lead">
+        <span class="gh-toggle">
+          <span class="gh-chev${closed ? " closed" : ""}">${svg("chev")}</span>
+          ${g.labelHtml}
+          <span class="gh-count">${g.rows.length}</span>
+        </span>
+        <span class="gh-add" title="在此月添加行">${svg("plus")}</span>
+      </div>
+      ${subCells}
+    </div>`;
+    if (closed) return hdr;
+    return hdr + g.rows.map(r => renderDataRow(BASE_COLS, r, ++seq)).join("");
+  }).join("");
+
+  page.innerHTML = `${pageTopHtml({ groupLabel: "读完日期 · 按月" })}
+    <div class="tbl">
+      ${renderHeaderRow(BASE_COLS)}
+      ${bodyHtml}
+      ${renderFooterRow(BASE_COLS, INITIAL_ROWS)}
+    </div>`;
+}
+document.getElementById("s2-tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-mode]");
+  if (!b) return;
+  s2Mode = b.dataset.mode;
+  document.querySelectorAll("#s2-tabs button").forEach(x => x.classList.toggle("on", x === b));
+  renderS2();
+});
+
+/* ==================== Screen 3: 行操作补全 ==================== */
+let s3Mode = "normal";
+function renderS3() {
+  const page = document.getElementById("s3-page");
+  const rows = INITIAL_ROWS.slice(0, 6);
+  const sorted = s3Mode === "sorted";
+  page.innerHTML = `${pageTopHtml({ sortLabel: sorted ? "页数 降序" : "" })}
+    <div class="tbl">
+      ${renderHeaderRow(BASE_COLS)}
+      ${rows.map((r, i) => renderDataRow(BASE_COLS, r, i + 1, { hoverId: "r2", activeGripId: "r2" })).join("")}
+    </div>
+    <div class="add-row-bar"><button type="button" class="add-row-btn">${svg("plus")}添加行</button></div>
+    <div class="float menu" id="s3-menu" style="width:214px">
+      <button type="button" class="mi on">${svg("panel")}<span>打开详情</span><span class="k">Space</span></button>
+      <div class="sep"></div>
+      <button type="button" class="mi${sorted ? " dis" : ""}">${svg("up")}<span>在上方插入行</span></button>
+      <button type="button" class="mi${sorted ? " dis" : ""}">${svg("down")}<span>在下方插入行</span></button>
+      ${sorted ? `<div class="hint-row">当前已按排序规则展示，新增行将自动归位</div>` : ""}
+      <button type="button" class="mi">${svg("dup")}<span>复制行</span><span class="k">⌘D</span></button>
+      <div class="sep"></div>
+      <button type="button" class="mi danger">${svg("trash")}<span>删除</span></button>
+    </div>`;
+
+  const grip = page.querySelector('[data-grip="r2"]');
+  const menu = document.getElementById("s3-menu");
+  if (grip && menu) {
+    const pr = page.getBoundingClientRect(), gr = grip.getBoundingClientRect();
+    menu.style.left = `${gr.left - pr.left}px`;
+    menu.style.top = `${gr.bottom - pr.top + 4}px`;
+  }
+}
+document.getElementById("s3-tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-mode]");
+  if (!b) return;
+  s3Mode = b.dataset.mode;
+  document.querySelectorAll("#s3-tabs button").forEach(x => x.classList.toggle("on", x === b));
+  renderS3();
+});
+
+/* ==================== Screen 4: 表头内联建列与左右插列 ==================== */
+let s4Mode = "end";
+let s4Cols = BASE_COLS.slice(0, 6).concat([{ id: "add", t: "add", w: "1fr" }]);
+let s4NewColId = null;
+let s4DraftName = "";
+let s4Toast = "";
+
+const TYPE_GROUPS = [
+  {
+    title: "常用",
+    items: [
+      { id: "text", n: "文本", ic: "text" },
+      { id: "num", n: "数字", ic: "num" },
+      { id: "select", n: "单选", ic: "select" },
+      { id: "multi", n: "多选", ic: "multi" },
+      { id: "date", n: "日期", ic: "date" },
+      { id: "checkbox", n: "复选框", ic: "checkbox" },
+      { id: "star", n: "评分", ic: "star" },
+      { id: "progress", n: "进度", ic: "progress" },
+      { id: "url", n: "链接", ic: "url" },
+    ],
+  },
+  {
+    title: "媒体与内容",
+    items: [
+      { id: "doc", n: "富文本", ic: "doc" },
+      { id: "img", n: "图片", ic: "img" },
+      { id: "file", n: "附件", ic: "file" },
+    ],
+  },
+  {
+    title: "计算与关联",
+    items: [
+      { id: "fx", n: "公式", ic: "fx", cfg: true },
+      { id: "rel", n: "关联", ic: "rel", cfg: true },
+      { id: "lookup", n: "引用", ic: "lookup", cfg: true, dis: true },
+    ],
+  },
+];
+
+function renderS4() {
+  const page = document.getElementById("s4-page");
+  const rows = INITIAL_ROWS.slice(0, 6);
+  const cols = s4Cols;
+  page.innerHTML = `${pageTopHtml()}
+    <div class="tbl">
+      ${renderHeaderRow(cols, { addActive: s4Mode === "end", menuColId: s4Mode === "mid" ? "status" : null, newColId: s4NewColId })}
+      ${rows.map((r, i) => renderDataRow(cols, r, i + 1, { newColId: s4NewColId })).join("")}
+    </div>
+    <div class="add-row-bar"><button type="button" class="add-row-btn">${svg("plus")}添加行</button></div>
+
+    ${s4Mode === "mid" ? `
+      <div class="float menu" id="s4-col-menu" style="width:196px">
+        <button type="button" class="mi">${svg("sliders")}<span>编辑列</span></button>
+        <div class="sep"></div>
+        <button type="button" class="mi">${svg("left-ins")}<span>在左侧插入列</span></button>
+        <button type="button" class="mi on">${svg("right-ins")}<span>在右侧插入列</span></button>
+        <div class="sep"></div>
+        <button type="button" class="mi danger">${svg("trash")}<span>删除列</span></button>
+      </div>` : ""}
+
+    <div class="float col-pop" id="s4-pop">
+      <div class="name-inp">
+        <input type="text" id="s4-name-inp" value="${s4DraftName}" placeholder="列名称（留空按类型命名）" />
+      </div>
+      ${TYPE_GROUPS.map(g => `
+        <div class="sec-lbl">${g.title}</div>
+        <div class="type-grid">
+          ${g.items.map(it => `
+            <button type="button" class="type-btn${it.id === "text" ? " on" : ""}${it.dis ? " dis" : ""}" data-pick-type="${it.id}" data-pick-name="${it.n}" data-pick-ic="${it.ic}" ${it.cfg ? 'data-need-cfg="1"' : ""} ${it.dis ? 'title="需先有一列关联列"' : ""}>
+              ${svg(it.ic)}<span>${it.n}</span>
+              ${it.cfg ? `<span class="cfg-tag">${it.dis ? "需关联" : "配置 ›"}</span>` : ""}
+            </button>`).join("")}
+        </div>`).join("")}
+      <div class="pop-foot">
+        <button type="button" class="more-link" data-open-modal>${svg("sliders")}<span>先配置格式或选项…</span></button>
+        <span style="font-size:11.5px;color:var(--ink-3)"><span class="kbd">Enter</span> 创建</span>
+      </div>
+    </div>
+    ${s4Toast ? `<div class="toast-pill"><span class="ok">✓</span><span>${s4Toast}</span></div>` : ""}`;
+
+  const pop = document.getElementById("s4-pop");
+  const pr = page.getBoundingClientRect();
+  if (s4Mode === "end") {
+    const addBtn = page.querySelector("[data-add-col]");
+    if (addBtn && pop) {
+      const ar = addBtn.getBoundingClientRect();
+      pop.style.left = `${Math.max(24, Math.min(ar.left - pr.left - 240, pr.width - 344))}px`;
+      pop.style.top = `${ar.bottom - pr.top + 6}px`;
+    }
+  } else {
+    const colHdr = page.querySelector('[data-col="status"]');
+    const colMenu = document.getElementById("s4-col-menu");
+    if (colHdr && colMenu && pop) {
+      const hr = colHdr.getBoundingClientRect();
+      colMenu.style.left = `${hr.left - pr.left}px`;
+      colMenu.style.top = `${hr.bottom - pr.top + 6}px`;
+      pop.style.left = `${hr.left - pr.left + 206}px`;
+      pop.style.top = `${hr.bottom - pr.top + 6}px`;
+    }
+  }
+}
+
+document.getElementById("s4-tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-mode]");
+  if (!b) return;
+  s4Mode = b.dataset.mode;
+  s4Toast = "";
+  document.querySelectorAll("#s4-tabs button").forEach(x => x.classList.toggle("on", x === b));
+  renderS4();
+});
+document.getElementById("s4-page").addEventListener("input", e => {
+  if (e.target.id === "s4-name-inp") s4DraftName = e.target.value;
+});
+document.getElementById("s4-page").addEventListener("click", e => {
+  if (e.target.closest("[data-open-modal]")) { show("s5"); return; }
+  const btn = e.target.closest("[data-pick-type]");
+  if (!btn || btn.classList.contains("dis")) return;
+  if (btn.dataset.needCfg) { show("s5"); return; }
+  const name = s4DraftName.trim() || btn.dataset.pickName;
+  const newId = `c_${Date.now()}`;
+  const colDef = { id: newId, t: btn.dataset.pickType, n: name, w: "108px", ic: btn.dataset.pickIc };
+  const base = BASE_COLS.slice(0, 6);
+  if (s4Mode === "mid") {
+    const idx = base.findIndex(c => c.id === "status");
+    base.splice(idx + 1, 0, colDef);
+  } else {
+    base.push(colDef);
+  }
+  s4Cols = base.concat([{ id: "add", t: "add", w: "1fr" }]);
+  s4NewColId = newId;
+  s4DraftName = "";
+  s4Toast = `已${s4Mode === "mid" ? "在「状态」右侧插入" : "新增"}列「${name}」（${btn.dataset.pickName}）`;
+  renderS4();
+});
+
+/* ==================== Screen 5: 列编辑弹窗重排（类型网格） ==================== */
+let s5Mode = "number";
+const MODAL_TYPES = [
+  { id: "text", n: "文本", ic: "text" },
+  { id: "number", n: "数字", ic: "num" },
+  { id: "select", n: "单选", ic: "select" },
+  { id: "multi", n: "多选", ic: "multi" },
+  { id: "date", n: "日期", ic: "date" },
+  { id: "checkbox", n: "复选框", ic: "checkbox" },
+  { id: "star", n: "评分", ic: "star" },
+  { id: "progress", n: "进度", ic: "progress" },
+  { id: "url", n: "链接", ic: "url" },
+  { id: "doc", n: "富文本", ic: "doc" },
+  { id: "fx", n: "公式", ic: "fx" },
+  { id: "relation", n: "关联", ic: "rel" },
+];
+
+function renderS5() {
+  const page = document.getElementById("s5-page");
+  const rows = INITIAL_ROWS.slice(0, 6);
+  const isNum = s5Mode === "number";
+  page.innerHTML = `${pageTopHtml()}
+    <div class="tbl">
+      ${renderHeaderRow(BASE_COLS)}
+      ${rows.map((r, i) => renderDataRow(BASE_COLS, r, i + 1)).join("")}
+    </div>
+    <div class="scrim"></div>
+    <div class="modal">
+      <h3>${isNum ? "新建列" : "新建关联列"}</h3>
+      <label class="fl">列名称</label>
+      <div class="inp focus">${isNum ? "单价" : "作者库"}</div>
+      <label class="fl">列类型</label>
+      <div class="modal-types">
+        ${MODAL_TYPES.map(mt => `<button type="button" class="mty${mt.id === s5Mode ? " on" : ""}" data-s5-ty="${mt.id}">${svg(mt.ic)}<span>${mt.n}</span></button>`).join("")}
+      </div>
+      <div class="cfg-box">
+        ${isNum ? `
+          <label class="fl" style="margin-top:0">数字格式</label>
+          <div class="fmt-pills">
+            <div class="fmt-pill"><span class="h">数字</span><span class="d">1,234.56</span></div>
+            <div class="fmt-pill on"><span class="h">货币</span><span class="d">¥ 58.00</span></div>
+            <div class="fmt-pill"><span class="h">百分比</span><span class="d">80%</span></div>
+          </div>
+          <div class="two">
+            <div><label class="fl" style="margin-top:0">币种</label><div class="inp">¥ 人民币 (CNY)${svg("chev", "chev")}</div></div>
+            <div><label class="fl" style="margin-top:0">小数位</label><div class="inp">2 位小数${svg("chev", "chev")}</div></div>
+          </div>` : `
+          <label class="fl" style="margin-top:0">关联到</label>
+          <div class="inp">${svg("rel")}<span>作者</span><span style="margin-left:auto;font-size:12px;color:var(--ink-3)">42 行</span>${svg("chev", "chev")}</div>
+          <div class="switch-row">
+            <div><div class="h">在「作者」中也显示</div><div class="d">双向同步，对方库新增列「书单」</div></div>
+            <span class="sw"></span>
+          </div>`}
+      </div>
+      <div class="actions">
+        <button type="button" class="btn">取消</button>
+        <button type="button" class="btn primary">创建列</button>
+      </div>
+    </div>`;
+}
+document.getElementById("s5-tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-mode]");
+  if (!b) return;
+  s5Mode = b.dataset.mode;
+  document.querySelectorAll("#s5-tabs button").forEach(x => x.classList.toggle("on", x === b));
+  renderS5();
+});
+document.getElementById("s5-page").addEventListener("click", e => {
+  const b = e.target.closest("[data-s5-ty]");
+  if (!b) return;
+  if (b.dataset.s5Ty === "number" || b.dataset.s5Ty === "relation") {
+    s5Mode = b.dataset.s5Ty;
+    document.querySelectorAll("#s5-tabs button").forEach(x => x.classList.toggle("on", x.dataset.mode === s5Mode));
+    renderS5();
+  }
+});
+
+/* ==================== 导航与主题切换 ==================== */
+function renderScreen(id) {
+  if (id === "s1") renderS1();
+  else if (id === "s2") renderS2();
+  else if (id === "s3") renderS3();
+  else if (id === "s4") renderS4();
+  else if (id === "s5") renderS5();
+}
+
+function show(id) {
+  const target = document.getElementById(id) ? id : "s1";
+  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === target));
+  document.querySelectorAll("#rail button").forEach(b => b.classList.toggle("on", b.dataset.s === target));
+  renderScreen(target);
+  history.replaceState(null, "", `#${target}`);
+}
+
+document.getElementById("rail").addEventListener("click", e => {
+  const b = e.target.closest("button[data-s]");
+  if (b) show(b.dataset.s);
+});
+
+const modeBtn = document.getElementById("mode");
+modeBtn.addEventListener("click", () => {
+  const dark = document.documentElement.dataset.mode === "dark";
+  document.documentElement.dataset.mode = dark ? "light" : "dark";
+  modeBtn.textContent = dark ? "切到深色" : "切到浅色";
+  const cur = document.querySelector(".screen.on");
+  if (cur) renderScreen(cur.id);
+});
+
+window.addEventListener("resize", () => {
+  const cur = document.querySelector(".screen.on");
+  if (cur) renderScreen(cur.id);
+});
+
+show(location.hash.slice(1) || "s1");
+</script>
+</body>
+</html>

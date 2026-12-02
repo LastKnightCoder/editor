@@ -1,7 +1,7 @@
 import React, { memo, useRef } from "react";
 import { useDrag, useDrop, DropTargetMonitor, DragSourceMonitor } from "react-dnd";
 import classnames from "classnames";
-import { GripVertical } from "lucide-react";
+import { Check, Copy, GripVertical } from "lucide-react";
 import { Menu } from "@tau/ui";
 
 import { ColumnDef, RowData, CellCoord, CellValue } from "../../../types";
@@ -40,7 +40,8 @@ interface RowProps {
   moveRow?: (rowId: string, targetId: string) => void;
   /** 不可拖拽排序时的原因（只读 / 搜索 / 已应用排序），用于手柄悬停提示 */
   reorderDisabledReason?: string;
-  deleteRow: (rowId: string) => void;
+  deleteRow?: (rowId: string) => void;
+  onDuplicateRow?: (rowId: string) => void;
   onOpenRowDetail?: (row: RowData) => void;
   /** 扩展命令运行时；扩展项排在「删除」之前，二者之间有分隔线 */
   commands?: DatabaseCommandsRuntime;
@@ -48,9 +49,20 @@ interface RowProps {
   range?: CellRange | null;
   /** 粘贴或导入后没能转换的格子，键为 rowId:columnId */
   marks?: ReadonlySet<string>;
+  /** 多行勾选态 */
+  isChecked?: boolean;
+  anyRowChecked?: boolean;
+  canCheckRows?: boolean;
+  onToggleRowCheck?: (rowId: string, extend: boolean) => void;
+  /** 填充柄落点（选区右下角格子坐标） */
+  fillHandleCell?: CellCoord | null;
+  fillPreviewRange?: CellRange | null;
+  fillPreviewValues?: ReadonlyMap<string, CellValue> | null;
+  fillPreviewConfigs?: Readonly<Record<string, unknown>>;
+  onFillHandleMouseDown?: (event: React.MouseEvent) => void;
+  onFillHandleDoubleClick?: (event: React.MouseEvent) => void;
   onCellPointerDown?: (rowId: string, columnId: string, extend: boolean) => void;
   onCellPointerEnter?: (rowId: string, columnId: string) => void;
-  onSelectRow?: (rowId: string, extend: boolean) => void;
 }
 
 const Row: React.FC<RowProps> = memo(
@@ -74,13 +86,23 @@ const Row: React.FC<RowProps> = memo(
     reorderDisabledReason,
     theme,
     deleteRow,
+    onDuplicateRow,
     onOpenRowDetail,
     commands,
     range,
     marks,
+    isChecked = false,
+    anyRowChecked = false,
+    canCheckRows = true,
+    onToggleRowCheck,
+    fillHandleCell,
+    fillPreviewRange,
+    fillPreviewValues,
+    fillPreviewConfigs,
+    onFillHandleMouseDown,
+    onFillHandleDoubleClick,
     onCellPointerDown,
     onCellPointerEnter,
-    onSelectRow,
   }) => {
     const ref = useRef<HTMLDivElement>(null);
     const handleRef = useRef<HTMLDivElement>(null);
@@ -134,23 +156,27 @@ const Row: React.FC<RowProps> = memo(
       ? visibleCommands(commands.definitions, "row", { api: commands.api, rowId: row.id })
       : [];
 
+    const inCellRange = Boolean(range?.rowIds.includes(row.id));
+
     return (
       <div
         ref={ref}
         className={classnames(
-          "border-line-2 hover:bg-hover flex h-10 w-full min-w-max flex-row border-b",
-          "ease-tau-out transition-colors duration-[160ms]"
+          "group/row border-line-2 flex h-10 w-full min-w-max flex-row border-b",
+          "ease-tau-out transition-colors duration-[160ms]",
+          isChecked ? "bg-selected" : "hover:bg-hover"
         )}
       >
         <div
           ref={handleRef}
           title={canDragRow ? t("table.dragToReorder") : reorderDisabledReason}
           className={classnames(
-            "group/row border-line-2 relative box-border flex w-[50px] min-w-[50px] select-none flex-col items-center justify-center border-r",
-            canDragRow ? "cursor-grab" : "cursor-default"
+            "border-line-2 relative box-border flex w-[52px] min-w-[52px] select-none items-center justify-center border-r px-1",
+            canDragRow ? "cursor-grab" : "cursor-default",
+            inCellRange && !isChecked && "bg-accent-soft"
           )}
         >
-          <div className="text-ink-3 text-tau-sm flex items-center gap-1 py-2 tabular-nums">
+          <div className="text-ink-3 text-tau-sm flex items-center gap-0.5 tabular-nums">
             <Menu
               align="start"
               trigger={
@@ -161,9 +187,9 @@ const Row: React.FC<RowProps> = memo(
                       ? t("table.dragToReorderMenu")
                       : (reorderDisabledReason ?? t("table.rowActions"))
                   }
-                  className="text-ink-3 hover:text-ink-1 grid size-[18px] cursor-pointer place-items-center rounded-[5px] opacity-0 transition-opacity focus-visible:opacity-100 group-hover/row:opacity-100"
+                  className="text-ink-3 hover:text-ink-1 grid size-[18px] cursor-pointer place-items-center rounded-[5px] opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
                 >
-                  <GripVertical className="size-4" strokeWidth={1.75} />
+                  <GripVertical className="size-3.5" strokeWidth={1.75} />
                 </button>
               }
             >
@@ -173,22 +199,73 @@ const Row: React.FC<RowProps> = memo(
                   <Menu.Separator />
                 </>
               )}
-              <Menu.Item danger onSelect={() => deleteRow(row.id)}>
-                {t("common.delete")}
-              </Menu.Item>
-            </Menu>
-            <span
-              className={classnames(
-                "cursor-pointer rounded px-0.5",
-                range?.rowIds.includes(row.id) && "text-accent-text"
+              {onDuplicateRow && (
+                <>
+                  <Menu.Item onSelect={() => onDuplicateRow(row.id)}>
+                    <span className="flex w-full items-center gap-2">
+                      <Copy className="text-ink-2 size-3.5" strokeWidth={1.75} />
+                      <span>{t("table.duplicateRow")}</span>
+                      <span className="text-ink-3 ml-auto font-mono text-[11px]">⌘D</span>
+                    </span>
+                  </Menu.Item>
+                  <Menu.Separator />
+                </>
               )}
-              onMouseDown={event => {
-                event.preventDefault();
-                onSelectRow?.(row.id, event.shiftKey);
-              }}
-            >
-              {rowIndex}
-            </span>
+              {!readonly && deleteRow && (
+                <Menu.Item danger onSelect={() => deleteRow(row.id)}>
+                  {t("common.delete")}
+                </Menu.Item>
+              )}
+            </Menu>
+
+            {canCheckRows ? (
+              <button
+                type="button"
+                aria-label={t("table.selectRow", { index: rowIndex })}
+                aria-pressed={isChecked}
+                onMouseDown={event => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
+                onClick={event => {
+                  event.stopPropagation();
+                  onToggleRowCheck?.(row.id, event.shiftKey);
+                }}
+                className="relative grid size-5 cursor-pointer place-items-center"
+              >
+                <span
+                  className={classnames(
+                    "transition-opacity",
+                    anyRowChecked ? "opacity-0" : "group-hover/row:opacity-0",
+                    inCellRange && "text-accent-text"
+                  )}
+                >
+                  {rowIndex}
+                </span>
+                <span
+                  className={classnames(
+                    "absolute grid size-[15px] place-items-center rounded-[4px] transition-opacity",
+                    anyRowChecked
+                      ? "opacity-100"
+                      : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100",
+                    isChecked
+                      ? "bg-accent text-ink-inverse"
+                      : "bg-surface ring-line-1 hover:ring-ink-3 ring-[1.5px] ring-inset"
+                  )}
+                >
+                  {isChecked && <Check className="size-2.5" strokeWidth={2.8} />}
+                </span>
+              </button>
+            ) : (
+              <span
+                className={classnames(
+                  "grid size-5 place-items-center",
+                  inCellRange && "text-accent-text"
+                )}
+              >
+                {rowIndex}
+              </span>
+            )}
           </div>
         </div>
 
@@ -203,12 +280,28 @@ const Row: React.FC<RowProps> = memo(
             ? pluginManager.transformAfterLoad(column.type, row[columnId], column.config)
             : row[columnId];
 
+          const cellKey = `${row.id}:${columnId}`;
+          const previewEdges = fillPreviewRange
+            ? edgesOf(fillPreviewRange, row.id, columnId)
+            : null;
+          const hasPreview = Boolean(previewEdges && fillPreviewValues?.has(cellKey));
+          const previewRaw = hasPreview ? fillPreviewValues?.get(cellKey) : undefined;
+          const previewColumn =
+            hasPreview && fillPreviewConfigs && columnId in fillPreviewConfigs
+              ? { ...column, config: fillPreviewConfigs[columnId] }
+              : column;
+          const previewValue =
+            hasPreview && plugin
+              ? pluginManager.transformAfterLoad(column.type, previewRaw, previewColumn.config)
+              : previewRaw;
+          const fillSkipped = Boolean(previewEdges && !hasPreview);
+
           return (
             <Cell
               key={`${row.id}-${columnId}`}
               rowId={row.id}
               columnId={columnId}
-              column={column}
+              column={previewColumn}
               value={renderedValue}
               width={columnWidths[columnId] || 200}
               isSelected={isSelected}
@@ -225,7 +318,19 @@ const Row: React.FC<RowProps> = memo(
               row={row}
               onOpenRowDetail={onOpenRowDetail}
               edges={range ? edgesOf(range, row.id, columnId) : null}
-              marked={marks?.has(`${row.id}:${columnId}`) ?? false}
+              marked={marks?.has(cellKey) ?? false}
+              showFillHandle={Boolean(
+                fillHandleCell &&
+                fillHandleCell.rowId === row.id &&
+                fillHandleCell.columnId === columnId &&
+                !isEditing
+              )}
+              fillPreviewEdges={previewEdges}
+              hasFillPreview={hasPreview}
+              fillPreviewValue={previewValue}
+              fillSkipped={fillSkipped}
+              onFillHandleMouseDown={onFillHandleMouseDown}
+              onFillHandleDoubleClick={onFillHandleDoubleClick}
               onPointerDown={onCellPointerDown}
               onPointerEnter={onCellPointerEnter}
             />

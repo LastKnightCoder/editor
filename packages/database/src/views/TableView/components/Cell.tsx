@@ -31,6 +31,17 @@ interface CellProps {
   edges?: RangeEdges | null;
   /** 粘贴或导入后没能转换、已留空 */
   marked?: boolean;
+  /** 是否在右下角渲染填充柄（当前选区的右下角格子） */
+  showFillHandle?: boolean;
+  /** 拖拽填充预览外沿；非空时画虚线框 */
+  fillPreviewEdges?: RangeEdges | null;
+  /** 拖拽填充时该格即将写入的淡墨预览值 */
+  hasFillPreview?: boolean;
+  fillPreviewValue?: CellValue;
+  /** 拖拽填充跨过只读列时该格的斜纹跳过标记 */
+  fillSkipped?: boolean;
+  onFillHandleMouseDown?: (event: React.MouseEvent) => void;
+  onFillHandleDoubleClick?: (event: React.MouseEvent) => void;
   onPointerDown?: (rowId: string, columnId: string, extend: boolean) => void;
   onPointerEnter?: (rowId: string, columnId: string) => void;
 }
@@ -126,6 +137,13 @@ const Cell: React.FC<CellProps> = memo(
     onOpenRowDetail,
     edges,
     marked,
+    showFillHandle,
+    fillPreviewEdges,
+    hasFillPreview,
+    fillPreviewValue,
+    fillSkipped,
+    onFillHandleMouseDown,
+    onFillHandleDoubleClick,
     onPointerDown,
     onPointerEnter,
   }) => {
@@ -235,9 +253,14 @@ const Cell: React.FC<CellProps> = memo(
       );
     }
 
+    const displayValue = hasFillPreview ? fillPreviewValue : value;
+
     return (
       <div
-        className={classNames("relative h-10 overflow-hidden p-0")}
+        className={classNames(
+          "relative h-10 p-0",
+          showFillHandle ? "z-[4] overflow-visible" : "overflow-hidden"
+        )}
         style={cellStyle}
         // 表格格子标记：字段渲染器据此只在表格里调整对齐（如数字右对齐），行详情与卡片不受影响
         data-table-cell
@@ -246,6 +269,7 @@ const Cell: React.FC<CellProps> = memo(
         onMouseDown={handleMouseDown}
         onMouseEnter={handleMouseEnter}
         data-cell={`${rowId}:${columnId}`}
+        tabIndex={-1}
       >
         {edges && (
           <div
@@ -258,33 +282,71 @@ const Cell: React.FC<CellProps> = memo(
             )}
           />
         )}
-        {isSelected && !edges ? (
-          <div className="border-accent pointer-events-none absolute top-0 left-0 box-border h-full w-full border-2" />
-        ) : (
-          <div className="border-line-2 absolute top-0 right-0 h-full border-r" />
+        {fillPreviewEdges && (
+          <div
+            className={classNames(
+              "border-accent pointer-events-none absolute inset-0 z-[2] box-border border-dashed",
+              fillSkipped
+                ? "bg-[repeating-linear-gradient(135deg,transparent_0_6px,var(--tau-bg-hover)_6px_8px)]"
+                : "bg-accent-soft/50",
+              fillPreviewEdges.top && "border-t-[1.5px]",
+              fillPreviewEdges.bottom && "border-b-[1.5px]",
+              fillPreviewEdges.left && "border-l-[1.5px]",
+              fillPreviewEdges.right && "border-r-[1.5px]"
+            )}
+          />
         )}
-        {marked && <div className="bg-warn pointer-events-none absolute right-1 bottom-0 left-1 h-0.5 rounded-full" />}
-        {column.isPrimary && row && plugin && plugin.type !== "unsupported" ? (
-          <PrimaryColumnRenderer
-            value={value}
-            plugin={plugin}
-            column={column}
-            theme={theme}
-            readonly={isColumnReadonly}
-            onCellValueChange={handleValueChange}
-            row={row}
-            onOpenDetail={onOpenRowDetail}
+        {isSelected && !edges ? (
+          <div className="border-accent pointer-events-none absolute top-0 left-0 z-[2] box-border h-full w-full border-2" />
+        ) : (
+          <div className="border-line-2 pointer-events-none absolute top-0 right-0 h-full border-r" />
+        )}
+        {marked && (
+          <div className="bg-warn pointer-events-none absolute right-1 bottom-0 left-1 h-0.5 rounded-full" />
+        )}
+        <div
+          className={classNames("h-full w-full overflow-hidden", hasFillPreview && "opacity-60")}
+        >
+          {column.isPrimary && row && plugin && plugin.type !== "unsupported" ? (
+            <PrimaryColumnRenderer
+              value={displayValue}
+              plugin={plugin}
+              column={column}
+              theme={theme}
+              readonly={isColumnReadonly}
+              onCellValueChange={handleValueChange}
+              row={row}
+              onOpenDetail={onOpenRowDetail}
+            />
+          ) : plugin ? (
+            <MemoizedRenderer
+              plugin={plugin}
+              value={displayValue}
+              column={column}
+              theme={theme}
+              readonly={isColumnReadonly}
+              onCellValueChange={handleValueChange}
+            />
+          ) : null}
+        </div>
+        {showFillHandle && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="fill-handle"
+            onMouseDown={event => {
+              event.stopPropagation();
+              event.preventDefault();
+              onFillHandleMouseDown?.(event);
+            }}
+            onDoubleClick={event => {
+              event.stopPropagation();
+              event.preventDefault();
+              onFillHandleDoubleClick?.(event);
+            }}
+            className="bg-accent border-surface absolute right-[-4px] bottom-[-4px] z-[6] size-2 cursor-crosshair rounded-[1.5px] border-[1.5px] p-0"
           />
-        ) : plugin ? (
-          <MemoizedRenderer
-            plugin={plugin}
-            value={value}
-            column={column}
-            theme={theme}
-            readonly={isColumnReadonly}
-            onCellValueChange={handleValueChange}
-          />
-        ) : null}
+        )}
       </div>
     );
   }

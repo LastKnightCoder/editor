@@ -23,7 +23,7 @@ import type {
 } from "@tau/shared/database-types";
 import type { Scalar, ValueType } from "./core/formula/types";
 import type { SELECT_COLORS } from "./constants";
-import type { DatabaseImage } from "./DatabaseHostContext";
+import type { DatabaseImage, RowDeleteImpact } from "./DatabaseHostContext";
 import type { DatabaseExtension } from "./extensions";
 import type { DatabaseFieldModel } from "./model/field-model";
 import type { RelatedTables } from "./core/relations";
@@ -62,6 +62,8 @@ export interface RowData {
 export interface DatabaseData {
   columns: ColumnDef[];
   rows: RowData[];
+  /** 宿主返回的撤销凭据，公共包不解析其内容。 */
+  undoReceipt?: string;
 }
 
 /**
@@ -115,7 +117,16 @@ export type DatabaseCommand =
   | { type: "view.remove"; id: number }
   | { type: "views.reorder"; ids: number[] };
 
+export interface DatabaseHistoryChange {
+  entry: object;
+  direction: "forward" | "backward";
+  replace?: boolean;
+}
+
 export interface DatabaseChange {
+  history?: DatabaseHistoryChange;
+  before?: DatabaseData;
+  restore?: string;
   source: "user" | "external";
   rows: RowChanges;
   dataChanged: boolean;
@@ -148,6 +159,14 @@ export interface DatabaseProps {
   relations?: DatabaseRelationHost;
   /** 导入导出的宿主能力：选择、读取与保存文件；缺省时只能复制视图 */
   dataTransfer?: DatabaseDataTransferHost;
+  /** 复制行时由宿主克隆私有持久化字段（如正文）；返回 null 表示失败并中止本次复制 */
+  prepareDuplicateRow?: (
+    sourceRow: RowData,
+    columns: readonly ColumnDef[]
+  ) => Promise<Partial<RowData> | null>;
+  /** 判定该行是否附带宿主正文，用于批量删除影响提示 */
+  hasRowBody?: (row: RowData) => boolean;
+  getRowDeleteImpact?: (rowIds: readonly string[]) => Promise<RowDeleteImpact>;
   onRowCleanup?: (row: RowData) => void | Promise<void>;
   onDetachedRowPatch?: (
     rowId: string,
@@ -313,6 +332,7 @@ export interface CellPlugin<T> {
 
 /** 撤销快照只覆盖数据（行与列）；视图配置不进撤销。 */
 export interface TableSnapshot {
+  operation?: object;
   columns: ColumnDef[];
   rows: RowData[];
   /** 仅用于把恢复的行列放回原位，不回滚视图顺序 */
