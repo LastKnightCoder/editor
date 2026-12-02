@@ -61,7 +61,8 @@ describe("问题管理插件", () => {
     runtimes.push(runtime);
     registerPluginPackage(
       runtime.host,
-      pluginArtifact("tau.questions"),
+      pluginArtifact("tau.questions").manifest,
+      async () => pluginArtifact("tau.questions"),
       async () => sharedPluginModules
     );
     await runtime.host.enable("tau.questions");

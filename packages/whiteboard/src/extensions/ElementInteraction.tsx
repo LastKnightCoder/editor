@@ -7,6 +7,8 @@ import { useSelectState } from "../hooks/useSelectState";
 import { useDropArrow } from "../hooks/useDropArrow";
 import { PointUtil } from "../utils/PointUtil";
 import { EHandlerPosition } from "../types/resize";
+import type { Point } from "../types/point";
+import type Board from "../Board";
 import ResizeCircle from "../components/ResizeCircle";
 import ArrowConnectPointGroup from "../components/ArrowConnectPointGroup";
 import ArrowDropConnectPoint from "../components/ArrowDropConnectPoint";
@@ -19,12 +21,54 @@ import {
 
 /** 内部适配器仅复用矩形算法；作者只能声明交互选项，拿不到此实例。 */
 export class ElementInteraction extends CommonPlugin {
-  constructor(readonly name: string) {
+  constructor(
+    readonly name: string,
+    private readonly tiltOf: (element: CommonElement) => number = () => 0
+  ) {
     super();
   }
   start = this.onResizeStart;
-  resize = this.onResize;
   end = this.onResizeEnd;
+  /** 倾斜元素在自身方向上缩放：指针转回局部坐标，算出新框后平移，让对侧手柄在画布上不动。 */
+  resize = (
+    board: Board,
+    element: CommonElement,
+    position: EHandlerPosition,
+    startPoint: Point,
+    endPoint: Point,
+    isPreserveRatio = false,
+    isAdsorb = false
+  ) => {
+    const origin = this.originResizeElement;
+    const degrees = origin ? this.tiltOf(origin) : 0;
+    if (!origin || (!degrees && !isPreserveRatio))
+      return this.onResize(
+        board,
+        element,
+        position,
+        startPoint,
+        endPoint,
+        isPreserveRatio,
+        isAdsorb
+      );
+    const box = CommonPlugin.rotatedResizeBox(
+      origin,
+      position,
+      startPoint,
+      endPoint,
+      isPreserveRatio,
+      degrees
+    );
+    // 吸附参考线按轴对齐计算，倾斜时不适用
+    return this.applyResizedBBox(
+      board,
+      element,
+      box,
+      position,
+      isPreserveRatio,
+      !degrees && isAdsorb
+    );
+  };
 }
 const corners = new Set([
   EHandlerPosition.TopLeft,

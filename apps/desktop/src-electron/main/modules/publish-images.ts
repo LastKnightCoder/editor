@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { extname, isAbsolute, join, relative, resolve, win32 } from "node:path";
-import { fileURLToPath } from "node:url";
+import { extname, isAbsolute, relative } from "node:path";
 import {
   BUILTIN_CONTENT_RESOURCES,
   mapContentResources,
@@ -9,7 +8,7 @@ import {
   type ContentResourceDeclarations,
 } from "@tau/db-schema/content-resources";
 import type { ContentRef, PublishedData } from "@tau/plugins/publish-data";
-import { normalizeLocalResourcePath } from "@tau/shared/resource-path";
+import { resolveLibraryResourcePath, type LibraryResourceContext } from "@tau/shared/resource-path";
 import type { IPublishFile, PublishImageWarning } from "@/types/publish";
 import PathUtil from "../utils/PathUtil";
 import { isServableStaticPath } from "./server-access";
@@ -28,25 +27,29 @@ const IMAGE_EXTENSIONS = new Set([
   ".apng",
 ]);
 
-function localImagePath(source: string): string | null {
+export function localImagePath(source: string, input?: LibraryResourceContext): string | null {
+  const context = input ?? {
+    directory: PathUtil.getAppDir(),
+    home: PathUtil.getHomeDir(),
+    locationId: "legacy",
+  };
   if (/^(?:data:|\/\/)/i.test(source)) return null;
   if (/^https?:/i.test(source)) {
     const url = new URL(source);
     if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return null;
-    if (url.port !== "24678" || !isServableStaticPath(url.pathname))
-      throw new Error("本机服务地址无法用于网站，请重新插入本地图片");
-    const path = resolve(PathUtil.getAppDir(), `.${decodeURIComponent(url.pathname)}`);
-    const local = relative(PathUtil.getAppDir(), path);
-    if (local.startsWith("..") || isAbsolute(local)) throw new Error("本机图片地址超出资源目录");
+    if (url.port !== "24678") throw new Error("本机服务地址无法用于网站，请重新插入本地图片");
+    const path = resolveLibraryResourcePath(source, context);
+    const local = relative(context.directory, path);
+    if (
+      local.startsWith("..") ||
+      isAbsolute(local) ||
+      !isServableStaticPath("/" + local.replace(/\\/g, "/"))
+    )
+      throw new Error("本机图片地址超出资源目录");
     return path;
   }
   if (/^blob:/i.test(source)) throw new Error("临时图片地址无法用于网站，请重新插入图片");
-  let value = normalizeLocalResourcePath(source);
-  if (/^file:/i.test(value)) value = fileURLToPath(value);
-  else if (value.startsWith("ltoh:///")) value = value.slice("ltoh:///".length);
-  else if (/^[a-z][a-z\d+.-]*:/i.test(value) && !win32.isAbsolute(value))
-    throw new Error("图片地址无法解析为本地文件");
-  if (value.startsWith("~/")) value = join(PathUtil.getHomeDir(), value.slice(2));
+  const value = resolveLibraryResourcePath(source, context);
   if (!isAbsolute(value)) throw new Error("图片路径在当前设备无法定位，请重新选择图片");
   return value;
 }
@@ -59,7 +62,7 @@ function imageFailure(error: unknown): string {
   return error instanceof Error ? error.message : "本地图片读取失败";
 }
 
-function readLocalImage(path: string): Buffer {
+export function readLocalImage(path: string): Buffer {
   try {
     return readFileSync(path);
   } catch (error) {
@@ -84,7 +87,8 @@ export class PublishImages {
 
   constructor(
     private readonly basePath: string,
-    declarations: ContentResourceDeclarations = {}
+    declarations: ContentResourceDeclarations = {},
+    private readonly resourceContext?: LibraryResourceContext
   ) {
     this.declarations = mergeContentResources(declarations, BUILTIN_CONTENT_RESOURCES);
   }
@@ -111,7 +115,7 @@ export class PublishImages {
       let result = this.sources.get(source);
       if (!result) {
         try {
-          const localPath = localImagePath(source);
+          const localPath = localImagePath(source, this.resourceContext);
           if (localPath === null) return undefined;
           const extension = extname(localPath)
             .toLowerCase()

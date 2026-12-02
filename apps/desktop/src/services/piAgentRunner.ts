@@ -1,6 +1,6 @@
 /**
  * 一次性 pi 会话运行器（带工具路径的统一底座）：创建 inMemory 会话（含工具桥清单与
- * 历史灌入）→ prompt → 事件流回调 → agent_settled 后 dispose。生成编排（vibe_learning）、
+ * 历史灌入）→ prompt → 事件流回调 → 原生调用完成后 dispose。生成编排（vibe_learning）、
  * 行内助手、子代理调研等非主聊天带工具场景全部经此。
  * 事件为 pi 原生 AgentSessionEvent；消费方用 services/piChatEvents 的 reducer 或自行归约。
  */
@@ -25,6 +25,7 @@ import {
   initPiToolBridge,
   registerPiToolSessionContext,
   unregisterPiToolSessionContext,
+  type PiToolSessionContext,
 } from "@/services/piToolBridge";
 
 export interface PiAgentRunOptions {
@@ -80,140 +81,118 @@ export function runPiAgent(
   options: PiAgentRunOptions,
   onEvent?: (event: AgentSessionEvent) => void
 ): PiAgentRunHandle {
-  initPiToolBridge();
+  const bridgeReady = initPiToolBridge();
   options = { ...options, databaseName: options.databaseName ?? getChatDatabase() };
   const sessionId = crypto.randomUUID();
   let settled = false;
   let aborted = false;
+  let creationAttempted = false;
+  let unsubscribe: (() => void) | undefined;
+  let lastAssistantText = "";
 
-  const result = (async (): Promise<PiAgentRunResult> => {
-    try {
-      const { system } = toPiChatMessages(options.messages);
-      const lastMessage = options.messages.at(-1);
-      if (!lastMessage || lastMessage.role !== ("user" as never)) {
-        return {
-          ok: false,
-          error: "runPiAgent 需要最后一条消息为 user",
-          lastAssistantText: "",
-          aborted: false,
-        };
-      }
-      // 历史灌入排除最后一条 user（其文本作为 prompt 单独发送）
-      const initialMessages = options.messages.slice(0, -1);
-      const tools = options.hostToolsOnly
-        ? []
-        : getToolRegistryAgentTools({
-            includeBuiltinSkillTools: true,
-            toolScope: options.toolScope,
-          }).filter(tool => !options.excludeToolNames?.includes(tool.name));
-      const customTools = buildToolSpecs(options, tools);
-      const thinkingLevel = options.thinking;
-
-      const created = await piSessionCreate(sessionId, {
-        scope: options.conversationKey ?? `one-shot:${sessionId}`,
-        cwd: options.cwd ?? "",
-        hostToolsOnly: options.hostToolsOnly,
-        modelRef: { providerId: options.provider.id, modelId: options.model.id },
-        ...(system !== undefined ? { systemPrompt: system } : {}),
-        persist: false,
-        interactive: false,
-        source: {
-          ...options.source,
-          ...(options.databaseName
-            ? { library: options.source?.library ?? options.databaseName }
-            : {}),
-        },
-        ...(customTools.length > 0 ? { customTools } : {}),
-        ...(thinkingLevel ? { thinkingLevel } : {}),
-        ...(initialMessages.length > 0 ? { initialMessages } : {}),
-      });
-      if (!created.ok) {
-        return { ok: false, error: created.error, lastAssistantText: "", aborted: false };
-      }
-
-      registerPiToolSessionContext(sessionId, {
-        databaseName: options.databaseName,
-        sessionTools: tools
-          .filter(
-            tool =>
-              !options.additionalTools?.some(additional => additional.function.name === tool.name)
-          )
-          .map(tool => ({ ...tool, executor: tool.execute })),
-        ...(options.conversationKey ? { conversationKey: options.conversationKey } : {}),
-        ...(options.toolContext ? { toolContext: options.toolContext } : {}),
-        ...(options.additionalTools && options.executeAdditionalTool
-          ? {
-              executeToolCall: async (payload, signal) => {
-                const names = new Set(
-                  (options.additionalTools ?? []).map(tool => tool.function.name)
-                );
-                if (!names.has(payload.toolName)) return null;
-                const executed = await options.executeAdditionalTool?.({
-                  toolName: payload.toolName,
-                  args: payload.args,
-                  signal,
-                });
-                return executed ?? null;
-              },
-            }
-          : {}),
-      });
-
-      const contentItems = Array.isArray(lastMessage.content)
-        ? lastMessage.content
-        : [{ type: "text" as const, text: lastMessage.content as string }];
-      const { promptText, images } = await buildPiPromptPayload(contentItems, {
-        resolveRemoteFile: remoteResourceToLocal,
-      });
-      if (aborted) {
-        unregisterPiToolSessionContext(sessionId);
-        await piSessionDispose(sessionId);
-        return { ok: false, lastAssistantText: "", aborted: true };
-      }
-
-      let lastAssistantText = "";
-      const unsubscribe = onPiSessionEvent(sessionId, event => {
-        if (event.type === "message_end" && event.message.role === "assistant") {
-          const message = event.message as unknown as {
-            content: Array<{ type: string; text?: string }>;
-          };
-          const text = message.content
-            .filter(block => block.type === "text")
-            .map(block => block.text ?? "")
-            .join("\n\n");
-          if (text) lastAssistantText = text;
-        }
-        if (event.type === "agent_settled") settled = true;
-        onEvent?.(event);
-      });
-
-      const prompted = await piSessionPrompt(sessionId, promptText, images);
-      if (!prompted.ok) {
-        unsubscribe();
-        unregisterPiToolSessionContext(sessionId);
-        await piSessionDispose(sessionId);
-        return { ok: false, error: prompted.error, lastAssistantText: "", aborted: false };
-      }
-
-      // prompt resolve 只代表提交；等待 agent_settled
-      await new Promise<void>(resolve => {
-        const check = () => (settled ? resolve() : setTimeout(check, 50));
-        check();
-      });
-      unsubscribe();
-      unregisterPiToolSessionContext(sessionId);
-      await piSessionDispose(sessionId);
-      return { ok: true, lastAssistantText, aborted };
-    } catch (error) {
-      unregisterPiToolSessionContext(sessionId);
-      void piSessionDispose(sessionId);
+  const execute = async (): Promise<PiAgentRunResult> => {
+    const { system } = toPiChatMessages(options.messages);
+    const lastMessage = options.messages.at(-1);
+    if (!lastMessage || lastMessage.role !== ("user" as never)) {
       return {
         ok: false,
-        error: error instanceof Error ? error.message : String(error),
+        error: "runPiAgent 需要最后一条消息为 user",
         lastAssistantText: "",
+        aborted: false,
+      };
+    }
+    // 历史灌入排除最后一条 user（其文本作为 prompt 单独发送）
+    const initialMessages = options.messages.slice(0, -1);
+    const key = options.conversationKey ?? `one-shot:${sessionId}`;
+    const assembly = createToolAssembly(options, key, system);
+    const toolSetId = registerPiToolSessionContext(sessionId, assembly.context);
+    const thinkingLevel = options.thinking;
+    await bridgeReady;
+    if (aborted) return { ok: false, lastAssistantText, aborted };
+    creationAttempted = true;
+    const created = await piSessionCreate(sessionId, {
+      scope: key,
+      ...(toolSetId ? { toolSetId } : {}),
+      ...(options.databaseName ? { databaseName: options.databaseName } : {}),
+      cwd: options.cwd ?? "",
+      hostToolsOnly: options.hostToolsOnly,
+      modelRef: { providerId: options.provider.id, modelId: options.model.id },
+      ...(system !== undefined ? { systemPrompt: system } : {}),
+      persist: false,
+      interactive: false,
+      source: {
+        ...options.source,
+        ...(options.databaseName
+          ? { library: options.source?.library ?? options.databaseName }
+          : {}),
+      },
+      ...(assembly.specs.length > 0
+        ? { customTools: assembly.specs, activeToolNames: assembly.activeToolNames }
+        : {}),
+      ...(thinkingLevel ? { thinkingLevel } : {}),
+      ...(initialMessages.length > 0 ? { initialMessages } : {}),
+    });
+    if (!created.ok) {
+      return { ok: false, error: created.error, lastAssistantText, aborted };
+    }
+    if (aborted) return { ok: false, lastAssistantText, aborted };
+
+    const contentItems = Array.isArray(lastMessage.content)
+      ? lastMessage.content
+      : [{ type: "text" as const, text: lastMessage.content as string }];
+    const { promptText, images } = await buildPiPromptPayload(contentItems, {
+      resolveRemoteFile: remoteResourceToLocal,
+    });
+    if (aborted) {
+      return { ok: false, lastAssistantText, aborted };
+    }
+
+    unsubscribe = onPiSessionEvent(sessionId, event => {
+      if (event.type === "message_end" && event.message.role === "assistant") {
+        const message = event.message as unknown as {
+          content: Array<{ type: string; text?: string }>;
+        };
+        const text = message.content
+          .filter(block => block.type === "text")
+          .map(block => block.text ?? "")
+          .join("\n\n");
+        if (text) lastAssistantText = text;
+      }
+      if (event.type === "agent_settled") settled = true;
+      onEvent?.(event);
+    });
+
+    const prompted = await piSessionPrompt(sessionId, promptText, images);
+    if (!prompted.ok) {
+      return { ok: false, error: prompted.error, lastAssistantText, aborted };
+    }
+    return { ok: true, lastAssistantText, aborted };
+  };
+  const result = (async (): Promise<PiAgentRunResult> => {
+    let outcome: PiAgentRunResult;
+    try {
+      outcome = await execute();
+    } catch (error) {
+      outcome = {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        lastAssistantText,
         aborted,
       };
     }
+    settled = true;
+    unsubscribe?.();
+    unregisterPiToolSessionContext(sessionId);
+    if (creationAttempted) {
+      try {
+        const closed = await piSessionDispose(sessionId);
+        if (!closed.ok) throw new Error(closed.error ?? "一次性会话未确认关闭");
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        return { ...outcome, ok: false, error: [outcome.error, reason].filter(Boolean).join("；") };
+      }
+    }
+    return outcome;
   })();
 
   return {
@@ -221,9 +200,104 @@ export function runPiAgent(
     abort: () => {
       if (!settled) {
         aborted = true;
-        void piSessionAbort(sessionId);
+        if (creationAttempted)
+          void piSessionAbort(sessionId).catch(error => console.warn("一次性会话取消失败", error));
       }
     },
+  };
+}
+
+type PiAgentToolOptions = Pick<
+  PiAgentRunOptions,
+  | "databaseName"
+  | "toolScope"
+  | "excludeToolNames"
+  | "toolContext"
+  | "cwd"
+  | "hostToolsOnly"
+  | "additionalTools"
+  | "executeAdditionalTool"
+>;
+function createToolAssembly(
+  options: PiAgentToolOptions,
+  key: string,
+  systemPrompt?: string
+): {
+  context: PiToolSessionContext;
+  specs: PiHostToolSpec[];
+  activeToolNames: string[];
+  systemPrompt?: string;
+} {
+  const tools = options.hostToolsOnly
+    ? []
+    : getToolRegistryAgentTools({
+        databaseName: options.databaseName,
+        includeBuiltinSkillTools: true,
+        toolScope: options.toolScope,
+      }).filter(tool => !options.excludeToolNames?.includes(tool.name));
+  const specs = buildToolSpecs(options, tools);
+  const activeToolNames = specs.map(tool => tool.name);
+  const additionalNames = new Set(options.additionalTools?.map(tool => tool.function.name));
+  const executeAdditional = options.executeAdditionalTool;
+  const context: PiToolSessionContext = {
+    databaseName: options.databaseName,
+    conversationKey: key,
+    toolScope: options.toolScope,
+    sessionTools: tools
+      .filter(tool => !additionalNames.has(tool.name))
+      .map(tool => ({ ...tool, executor: tool.execute })),
+    configuration: {
+      specs,
+      activeToolNames,
+      ...(systemPrompt === undefined ? {} : { systemPrompt }),
+    },
+    ...(options.toolContext || options.cwd
+      ? { toolContext: { ...options.toolContext, ...(options.cwd ? { cwd: options.cwd } : {}) } }
+      : {}),
+    ...(executeAdditional
+      ? {
+          executeToolCall: async (payload, signal) => {
+            if (!additionalNames.has(payload.toolName)) return null;
+            const result = await executeAdditional({
+              toolName: payload.toolName,
+              args: payload.args,
+              signal,
+            });
+            signal.throwIfAborted();
+            return result;
+          },
+        }
+      : {}),
+    async prepare(target, signal) {
+      signal.throwIfAborted();
+      const same =
+        target.conversationKey === key &&
+        target.context.workspaceId.replace(/\.db$/, "") ===
+          options.databaseName?.replace(/\.db$/, "");
+      return createToolAssembly(
+        {
+          ...options,
+          databaseName: target.databaseConnection?.databaseName ?? target.context.workspaceId,
+          cwd: target.cwd,
+          ...(same
+            ? {}
+            : {
+                toolScope: undefined,
+                toolContext: undefined,
+                additionalTools: undefined,
+                executeAdditionalTool: undefined,
+              }),
+        },
+        target.conversationKey,
+        same ? systemPrompt : ""
+      );
+    },
+  };
+  return {
+    context,
+    specs,
+    activeToolNames,
+    ...(systemPrompt === undefined ? {} : { systemPrompt }),
   };
 }
 

@@ -1,11 +1,12 @@
 import { CellPlugin } from "../../types";
 import Renderer from "./components/Renderer";
 import Editor from "./components/Editor";
-import { numberFieldModel, numberText, type NumberColumnConfig } from "./model";
+import { numberFieldModel, numberText } from "./model";
 import { parseNumber } from "./utils/numberUtils";
+import NumberConfigPanel, { validateNumberConfig, type NumberConfigDraft } from "./ConfigPanel";
 import { Hash } from "lucide-react";
 
-const NumberPlugin: CellPlugin<NumberColumnConfig> = {
+const NumberPlugin: CellPlugin<NumberConfigDraft> = {
   type: numberFieldModel.type,
   model: numberFieldModel,
   name: "数字",
@@ -15,6 +16,8 @@ const NumberPlugin: CellPlugin<NumberColumnConfig> = {
   Renderer,
   Editor,
   Icon: ({ className }) => <Hash className={className} />,
+  ConfigPanel: NumberConfigPanel,
+  validateConfig: validateNumberConfig,
 
   beforeSave: value => {
     if (value === null || value === undefined) return null;

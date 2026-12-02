@@ -1,6 +1,6 @@
 import { ParsedQuery, SearchAdapter, SearchCandidate } from "./types";
 import { calculateLexicalScore } from "./retriever";
-import videoNoteIndexDBManager from "../video-note-index-db";
+import videoNoteIndexDBManager, { type TranscriptIndexDBManager } from "../video-note-index-db";
 
 export interface VideoNoteSearchPayload extends Record<string, unknown> {
   videoNoteId: number;
@@ -21,10 +21,9 @@ export interface VideoNoteAdapterContext {
   } | null;
 }
 
-export function createVideoNoteAdapter(): SearchAdapter<
-  VideoNoteSearchPayload,
-  VideoNoteAdapterContext
-> {
+export function createVideoNoteAdapter(
+  manager: TranscriptIndexDBManager = videoNoteIndexDBManager
+): SearchAdapter<VideoNoteSearchPayload, VideoNoteAdapterContext> {
   return {
     name: "video-note-adapter",
     canUseVector(context) {
@@ -45,7 +44,7 @@ export function createVideoNoteAdapter(): SearchAdapter<
           .filter(Boolean),
         isEmpty: !queryText.trim(),
       };
-      const ftsResults = queryFTS(context, queryText, limit);
+      const ftsResults = queryFTS(manager, context, queryText, limit);
       return ftsResults.map(result => mapFTSRowToCandidate(result, query, context.videoNoteId));
     },
     async searchVec(
@@ -60,7 +59,7 @@ export function createVideoNoteAdapter(): SearchAdapter<
       if (!queryEmbedding || queryEmbedding.length === 0) {
         return [];
       }
-      const vecResults = videoNoteIndexDBManager.searchVec(
+      const vecResults = manager.searchVec(
         context.mainDbName,
         context.videoNoteId,
         queryEmbedding,
@@ -99,6 +98,7 @@ export function createVideoNoteAdapter(): SearchAdapter<
 }
 
 function queryFTS(
+  manager: TranscriptIndexDBManager,
   context: VideoNoteAdapterContext,
   queryText: string,
   limit: number
@@ -113,12 +113,7 @@ function queryFTS(
   if (!ftsQuery) {
     return [];
   }
-  return videoNoteIndexDBManager.searchFTS(
-    context.mainDbName,
-    context.videoNoteId,
-    ftsQuery,
-    limit
-  );
+  return manager.searchFTS(context.mainDbName, context.videoNoteId, ftsQuery, limit);
 }
 
 function buildFTSQuery(queryText: string): string {

@@ -98,6 +98,7 @@
   "item.document": "Document",
   "item.whiteboard": "Whiteboard",
   "item.video": "Video note",
+  "item.audio": "Audio note",
   "item.webview": "Web page",
   "item.table": "Data table",
   "item.pdf": "PDF",

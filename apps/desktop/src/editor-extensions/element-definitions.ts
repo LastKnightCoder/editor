@@ -47,6 +47,21 @@ export const summaryTimestampElementDefinition = {
   isVoid: true,
 } as const satisfies ElementContractDefinition;
 
+export const videoTimestampElementDefinition = {
+  type: "video-timestamp",
+  dataVersion: 1,
+  kind: "inline",
+  isVoid: true,
+} as const satisfies ElementContractDefinition;
+
+export const videoScreenshotElementDefinition = {
+  type: "video-screenshot",
+  dataVersion: 1,
+  resources: BUILTIN_CONTENT_RESOURCES["video-screenshot"],
+  kind: "block",
+  isVoid: true,
+} as const satisfies ElementContractDefinition;
+
 export const whiteboardElementDefinition = {
   type: "whiteboard",
   dataVersion: 1,
@@ -83,6 +98,8 @@ export const hostElementGroups = [
   { id: "host.file-attachment", elements: [fileAttachmentElementDefinition] },
   { id: "host.skill-ref", elements: [skillRefElementDefinition] },
   { id: "host.summary-timestamp", elements: [summaryTimestampElementDefinition] },
+  { id: "host.video-timestamp", elements: [videoTimestampElementDefinition] },
+  { id: "host.video-screenshot", elements: [videoScreenshotElementDefinition] },
   { id: "host.whiteboard", elements: [whiteboardElementDefinition] },
   { id: "host.database", elements: [databaseElementDefinition] },
   { id: "host.query-database", elements: [queryDatabaseElementDefinition] },

@@ -18,6 +18,7 @@ export * from "./statistic";
 export * from "./search";
 export * from "./video-note";
 export * from "./video-note-item";
+export * from "./audio-note";
 export * from "./sync";
 export * from "./entity";
 export * from "./content";

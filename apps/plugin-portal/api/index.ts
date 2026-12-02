@@ -11,7 +11,7 @@ import { visitorRoute } from "./visitors";
 import { communityRoute } from "./community";
 import { moderationRoute } from "./moderation";
 import { pluginModerationRoute } from "./plugin-moderation";
-import { appFeedbackModerationRoute, appFeedbackRoute, cleanAppFeedback } from "./app-feedback";
+import { appFeedbackRoute, cleanAppFeedback } from "./app-feedback";
 import { ciRoute } from "./ci";
 import { cleanDownloadReceipts } from "./download-statistics";
 
@@ -51,7 +51,6 @@ export async function handle(
           // 插件管理先于评论管理匹配：后者对一切未命中的 /v1/moderation/* 直接回 404。
           response =
             (await pluginModerationRoute(request, env, session.publisher_id, path)) ??
-            (await appFeedbackModerationRoute(request, env, session.publisher_id, path)) ??
             (await moderationRoute(request, env, session.publisher_id, path)) ??
             (await uploadRoute(request, env, session.publisher_id, path)) ??
             (await feedbackRoute(request, env, session.publisher_id, path)) ??

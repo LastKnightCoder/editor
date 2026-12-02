@@ -37,6 +37,8 @@ import {
   type WhiteboardUnshareMode,
 } from "./unshare";
 import { registerWhiteboardDocumentIpc } from "./ipc";
+import { dirname, resolve } from "node:path";
+import { LibraryWhiteboardHost } from "./library-host";
 type WhiteboardDrainScope = DocumentDrainScope & {
   documentId?: string;
   databaseAlias?: string;
@@ -47,6 +49,14 @@ const inDrainDatabase = (scope: WhiteboardDrainScope, name: string) =>
 /** 排空时窗口未及回执（不可达、超时、被并发操作取消）；会话本身完好，稍后重试即可。 */
 class DrainInterrupted extends Error {}
 export class WhiteboardDocumentsModule {
+  private readonly stops: Array<() => void> = [];
+  private directory?: string;
+  get stateStore(): CollaborationLocalStore {
+    return this.store;
+  }
+  private owns(db: Database.Database): boolean {
+    return !this.directory || (!db.memory && resolve(dirname(db.name)) === resolve(this.directory));
+  }
   async remoteClient() {
     const { default: modules } = await import("../../module-init/ModuleInitManager");
     const ready = await modules.initModule("collaboration");
@@ -352,10 +362,14 @@ export class WhiteboardDocumentsModule {
     return owner;
   }
 
-  async init(): Promise<void> {
-    const journal = new WhiteboardJournal(
-      join(PathUtil.getAppDir(), "whiteboard-documents", "journal.db")
-    );
+  async init(
+    directory?: string,
+    registerIpc = true,
+    resourceContext?: import("@tau/shared/resource-path").LibraryResourceContext
+  ): Promise<void> {
+    this.directory = directory;
+    const root = directory ?? PathUtil.getAppDir();
+    const journal = new WhiteboardJournal(join(root, "whiteboard-documents", "journal.db"));
     this.journal = journal;
     const projected = (databaseName: string, documentId: string, bodyOnly = false) => {
       for (const window of BrowserWindow.getAllWindows())
@@ -368,7 +382,10 @@ export class WhiteboardDocumentsModule {
     };
     this.sessions = new WhiteboardDocumentSessions(
       journal,
-      name => databaseModule.getDatabase(name),
+      name => {
+        const db = databaseModule.getDatabase(name);
+        return db && this.owns(db) ? db : undefined;
+      },
       (owner, event) => {
         const window = BrowserWindow.fromId(owner);
         if (window && !window.isDestroyed())
@@ -395,8 +412,10 @@ export class WhiteboardDocumentsModule {
       undefined,
       name => databaseModule.replicaIncludes(name, "whiteboard_documents")
     );
-    const { store, assets } = openWhiteboardState(PathUtil.getAppDir(), async url =>
-      (await this.remoteClient()).identity(url)
+    const { store, assets } = openWhiteboardState(
+      root,
+      async url => (await this.remoteClient()).identity(url),
+      resourceContext
     );
     this.store = store;
     this.assets = assets;
@@ -430,59 +449,69 @@ export class WhiteboardDocumentsModule {
             });
         }
     });
-    registerWhiteboardDocumentIpc(this, store, projected);
-    registerDurableDocuments({
-      has: scope =>
-        this.views(scope).length > 0 ||
-        [...this.preparing].some(
-          entry =>
-            (scope.windowId === undefined || scope.windowId === entry.owner) &&
-            inDrainDatabase(scope, entry.databaseName)
-        ),
-      prepare: scope => this.drain(scope),
-    });
-    registerDurableEntityHolds((db, kind, localId) => {
-      const name = [...databaseModule.databases].find(([, value]) => value === db)?.[0];
-      if (!name) return true;
-      // 尚未打开的新文档也可能携带隐藏节点，建立历史持有前不能放行回收。
-      const documents = db
-        .prepare("SELECT document_id,source_id,baseline_id,epoch FROM whiteboard_documents")
-        .all() as { document_id: string; source_id: string; baseline_id: string; epoch: number }[];
-      if (
-        documents.some(
-          document =>
-            !journal.contains({
-              databaseName: name,
-              documentId: document.document_id,
-              sourceId: document.source_id,
-              baselineId: document.baseline_id,
-              epoch: document.epoch,
-            })
+    if (registerIpc) registerWhiteboardDocumentIpc(this, store, projected);
+    this.stops.push(
+      registerDurableDocuments({
+        has: scope =>
+          this.views(scope).length > 0 ||
+          [...this.preparing].some(
+            entry =>
+              (scope.windowId === undefined || scope.windowId === entry.owner) &&
+              inDrainDatabase(scope, entry.databaseName)
+          ),
+        prepare: scope => this.drain(scope),
+      })
+    );
+    this.stops.push(
+      registerDurableEntityHolds((db, kind, localId) => {
+        if (!this.owns(db)) return false;
+        const name = [...databaseModule.databases].find(([, value]) => value === db)?.[0];
+        if (!name) return true;
+        // 尚未打开的新文档也可能携带隐藏节点，建立历史持有前不能放行回收。
+        const documents = db
+          .prepare("SELECT document_id,source_id,baseline_id,epoch FROM whiteboard_documents")
+          .all() as {
+          document_id: string;
+          source_id: string;
+          baseline_id: string;
+          epoch: number;
+        }[];
+        if (
+          documents.some(
+            document =>
+              !journal.contains({
+                databaseName: name,
+                documentId: document.document_id,
+                sourceId: document.source_id,
+                baselineId: document.baseline_id,
+                epoch: document.epoch,
+              })
+          )
         )
-      )
-        return true;
-      const holds = journal.holds(name);
-      if (kind === "content")
+          return true;
+        const holds = journal.holds(name);
+        if (kind === "content")
+          return holds.some(
+            ref =>
+              [
+                "data-table",
+                "project-item",
+                "card",
+                "article",
+                "diary-moment",
+                "whiteboard",
+                "video-note",
+              ].includes(ref.kind) ||
+              (ref.kind === "content" && ContentIdentityTable.resolve(db, ref) === localId)
+          );
         return holds.some(
-          ref =>
-            [
-              "data-table",
-              "project-item",
-              "card",
-              "article",
-              "diary-moment",
-              "whiteboard",
-              "video-note",
-            ].includes(ref.kind) ||
-            (ref.kind === "content" && ContentIdentityTable.resolve(db, ref) === localId)
+          ref => ref.kind === kind && ContentIdentityTable.resolve(db, ref) === localId
         );
-      return holds.some(
-        ref => ref.kind === kind && ContentIdentityTable.resolve(db, ref) === localId
-      );
-    });
+      })
+    );
     const collect = (name: string) => {
       const db = databaseModule.getDatabase(name);
-      if (!db?.open) return;
+      if (!db?.open || !this.owns(db)) return;
       try {
         if (this.collectPendingDocuments(db, Date.now(), CONTENT_RELEASE_GRACE_MS))
           WhiteboardContentTable.collectPendingReleases(db, {
@@ -493,9 +522,11 @@ export class WhiteboardDocumentsModule {
         console.error("白板文档回收未完成，保留原材料", error);
       }
     };
-    databaseModule.onDatabaseConnected((name, reason) => {
-      if (reason !== "sync_upload_reconnect") collect(name);
-    });
+    this.stops.push(
+      databaseModule.onDatabaseConnected((name, reason) => {
+        if (reason !== "sync_upload_reconnect") collect(name);
+      })
+    );
     for (const name of databaseModule.databases.keys()) collect(name);
     const watch = (window: BrowserWindow) => {
       const release = () => {
@@ -510,7 +541,18 @@ export class WhiteboardDocumentsModule {
       });
     };
     BrowserWindow.getAllWindows().forEach(watch);
-    app.on("browser-window-created", (_event, window) => watch(window));
+    const created = (_event: unknown, window: BrowserWindow) => watch(window);
+    app.on("browser-window-created", created);
+    this.stops.push(() => app.off("browser-window-created", created));
+  }
+
+  shutdown(): void {
+    for (const stop of this.stops.splice(0)) stop();
+    this.sessions?.dispose();
+    for (const realtime of this.realtime.values()) realtime.dispose();
+    this.realtime.clear();
+    if (this.store?.db.open) this.store.db.close();
+    if (this.journal?.db.open) this.journal.close();
   }
   /** 本机差异补交到房间；已在确认状态中时不提交。 */
   async pushLocal(session: DocumentSyncSession, local: Uint8Array): Promise<void> {
@@ -893,5 +935,5 @@ export class WhiteboardDocumentsModule {
     }
   }
 }
-const whiteboardDocumentsModule = new WhiteboardDocumentsModule();
+const whiteboardDocumentsModule = new LibraryWhiteboardHost(() => new WhiteboardDocumentsModule());
 export default whiteboardDocumentsModule;

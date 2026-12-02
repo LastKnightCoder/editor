@@ -33,6 +33,10 @@ class ModuleInitManager {
 
   /** BackendWebSocketServer 实例 */
   private backendServer: BackendWebSocketServer | null = null;
+  private storageReady: Promise<void> = Promise.resolve();
+  setStorageReady(task: Promise<void>): void {
+    this.storageReady = task;
+  }
 
   private constructor() {
     // 初始化模块配置映射
@@ -95,6 +99,7 @@ class ModuleInitManager {
    * 初始化 BACKGROUND 层模块（后台，窗口创建后）
    */
   async initBackground(): Promise<void> {
+    await this.storageReady;
     const backgroundModules = MODULE_CONFIGS.filter(c => c.layer === InitLayer.BACKGROUND);
     log.info(`[ModuleInitManager] 开始初始化 BACKGROUND 层模块，共 ${backgroundModules.length} 个`);
 
@@ -147,6 +152,8 @@ class ModuleInitManager {
       log.warn(`[ModuleInitManager] 请求初始化的模块不存在: ${moduleName}`);
       return { success: false, error: `模块 ${moduleName} 不存在` };
     }
+
+    if (config.layer !== InitLayer.IMMEDIATE) await this.storageReady;
 
     return this.initModuleInternal(config);
   }

@@ -68,5 +68,6 @@
   "document.create": "新建文档",
   "add.current": "（加入当前层级）",
   "open.editor": "打开编辑",
-  "time.yesterday": "昨天 {{time}}"
+  "time.yesterday": "昨天 {{time}}",
+  "type.audio-note": "音频笔记"
 }

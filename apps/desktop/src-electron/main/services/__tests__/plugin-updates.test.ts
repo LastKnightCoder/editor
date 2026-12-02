@@ -9,9 +9,54 @@ import { PluginUpdates } from "../plugin-updates";
 import type { LocalPluginSource } from "@/types/plugin-local";
 import { discoverPlugins } from "../plugin-discovery";
 import { readTemplatePackage } from "../template-package";
+import { VERSION } from "@earendil-works/pi-coding-agent";
 
 const roots: string[] = [];
 const id = "test.update";
+it("Pi 不匹配的 Agent 更新在替换前拒绝，保留已安装版本和资源", async () => {
+  const s = await setup();
+  const updates = new PluginUpdates(s.directory, "0.68.1");
+  const create = async (version: string, pi: string) => {
+    const files = {
+      "main.js": "module.exports.default = {};",
+      "runtime.mjs": "throw new Error('不应执行');",
+    };
+    const manifest = {
+      id,
+      name: "Pi 兼容",
+      version,
+      formatVersion: 4,
+      apiVersion: 1,
+      kind: "plugin",
+      platform: "portable",
+      profile: "agent-v1",
+      format: "cjs",
+      main: "main.js",
+      targets: { desktop: { minAppVersion: "0.68.1" } },
+      agent: { apiVersion: 1, runtime: "node", modules: ["runtime.mjs"], engines: { pi } },
+      integrity: Object.fromEntries(
+        Object.entries(files).map(([name, text]) => [
+          name,
+          createHash("sha256").update(text).digest("hex"),
+        ])
+      ),
+    };
+    const archive = new AdmZip();
+    for (const [name, text] of Object.entries({
+      ...files,
+      "manifest.json": JSON.stringify(manifest),
+    }))
+      archive.addFile(`${id}/${name}`, Buffer.from(text));
+    const file = path.join(s.root, version + ".zip");
+    await writeFile(file, archive.toBuffer());
+    return file;
+  };
+  await updates.stageZip(await create("1.0.0", VERSION));
+  await updates.apply(id, async () => true);
+  await expect(updates.stageZip(await create("1.1.0", "999.0.0"))).rejects.toThrow("999.0.0");
+  expect(await s.version()).toBe("1.0.0");
+  expect(await readFile(path.join(s.directory, id, "runtime.mjs"), "utf8")).toContain("不应执行");
+});
 it("纯静态模板沿用安装、更新与恢复事务，扫描不登记代码入口", async () => {
   const s = await setup();
   const packageZip = (version: string, bad = false) => {
@@ -38,7 +83,7 @@ it("纯静态模板沿用安装、更新与恢复事务，扫描不登记代码�
   await s.restart();
   const entry = (await discoverPlugins(s.directory, "0.58.0")).entries[0];
   expect(entry.template?.id).toBe(id);
-  expect(entry.artifact).toBeUndefined();
+  expect(entry.manifest).toBeUndefined();
   expect(entry.error).toBeUndefined();
   expect(
     (await readTemplatePackage(path.join(s.directory, id), "0.58.0")).files.map(f => f.path)
@@ -214,7 +259,7 @@ it("直接解压的不兼容包在扫描时明确拒绝，旧包未声明仍可�
   await mkdir(s.directory, { recursive: true });
   archive.extractAllTo(s.directory);
   const result = await discoverPlugins(s.directory, "0.57.2");
-  expect(result.entries[0].artifact).toBeUndefined();
+  expect(result.entries[0].manifest).toBeUndefined();
   expect(result.entries[0].error).toContain("客户端版本低于插件要求");
 });
 
@@ -304,7 +349,7 @@ it.each(["center", "zip"])("%s 安装允许额外普通文件，保存但不执�
   expect(await readFile(path.join(s.directory, id, "README.md"), "utf8")).toBe("# 更新测试");
   expect(await readFile(path.join(s.directory, id, "THIRD_PARTY_NOTICES.md"), "utf8")).toBe("x");
   expect(await readFile(path.join(s.directory, id, "docs/notes.txt"), "utf8")).toBe("附带说明");
-  expect((await discoverPlugins(s.directory, "0.58.0")).entries[0].artifact).toBeDefined();
+  expect((await discoverPlugins(s.directory, "0.58.0")).entries[0].manifest?.id).toBe(id);
 });
 
 it.each([

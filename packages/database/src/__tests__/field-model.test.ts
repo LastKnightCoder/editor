@@ -98,6 +98,21 @@ describe("内置字段 toText", () => {
     expect(model.toText("12", column("number"))).toBe("");
   });
 
+  it("number 格式：货币负号在符号前，百分比按小数存且消掉浮点尾巴，舍入为 0 的负数不带负号", () => {
+    const model = modelOf("number");
+    const cny = { format: "currency", currency: "CNY", precision: 2, thousandSeparator: true };
+    expect(model.toText(-1800, column("number", cny))).toBe("-¥1,800.00");
+    expect(model.toText(1500, column("number", { format: "currency", currency: "JPY" }))).toBe(
+      "¥1500"
+    );
+    expect(model.toText(0.07, column("number", { format: "percent" }))).toBe("7%");
+    expect(model.toText(0.125, column("number", { format: "percent" }))).toBe("12.50%");
+    expect(model.toText(-0.001, column("number", { precision: 2 }))).toBe("0.00");
+    // 单位只属于数字格式，切到百分比后保留在配置里但不显示
+    expect(model.toText(0.5, column("number", { format: "percent", suffix: "kg" }))).toBe("50%");
+    expect(model.toText(14.2, column("number", { suffix: "m²" }))).toBe("14.20m²");
+  });
+
   it("select：输出选项名称，找不到选项输出原值", () => {
     const model = modelOf("select");
     const options = [

@@ -9,10 +9,11 @@ export {
   OptionGrid,
   Seg,
   SketchPopover,
+  ElementTextField,
   sketch,
   SketchPaths,
 } from "@tau/whiteboard/author";
-export type { SketchPath, Vec } from "@tau/whiteboard/author";
+export type { SketchPath, Vec, ElementTextFieldProps } from "@tau/whiteboard/author";
 export type {
   SchematicShape,
   SchematicFill,

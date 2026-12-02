@@ -4,6 +4,8 @@ import type { Point } from "./point";
 export interface MindNodeElement {
   id: string;
   type: string;
+  /** 只在中心主题上生效：锁定整张导图 */
+  locked?: boolean;
   x: number;
   y: number;
   width: number;

@@ -5,15 +5,29 @@ import { compressImage } from "@/commands/file";
 import { uploadPluginResource } from "@/commands/plugin-local";
 import { copyFileToLocal } from "@/utils/resouce";
 import { splitUploadName, uniqueUploadName } from "@/services/resource-upload";
+import { captureLibraryFiles } from "@/services/library-files";
+import type { LibraryFileContext } from "@/commands/contracts/library-storage";
 
-export const uploadResource = async (file: File, signal?: AbortSignal): Promise<string> => {
+export const uploadResource = async (
+  file: File,
+  signal?: AbortSignal,
+  input?: LibraryFileContext,
+  options: { compress?: boolean } = {}
+): Promise<string> => {
   signal?.throwIfAborted();
   // 固定本次目标与配置，压缩期间切换设置不会把文件发往另一个存储。
   const { imageBed } = useSettingStore.getState().setting;
+  const local =
+    imageBed.active === EImageBed.Local
+      ? input
+        ? { context: input }
+        : await captureLibraryFiles()
+      : undefined;
   const pluginId = imageBed.plugin?.id;
   const config = copyJson(pluginId ? (imageBed.plugin?.configurations[pluginId] ?? {}) : {});
   let processedFile = file;
   if (
+    options.compress !== false &&
     imageBed.enableCompression &&
     ["image/png", "image/jpeg", "image/jpg"].includes(file.type.toLowerCase())
   ) {
@@ -31,7 +45,7 @@ export const uploadResource = async (file: File, signal?: AbortSignal): Promise<
   const name = uniqueUploadName(processedFile.name);
   signal?.throwIfAborted();
   if (imageBed.active === EImageBed.Local) {
-    const path = await copyFileToLocal(processedFile, name);
+    const path = await copyFileToLocal(processedFile, name, local?.context);
     signal?.throwIfAborted();
     return path;
   }

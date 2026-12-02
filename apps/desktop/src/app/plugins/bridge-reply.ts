@@ -3,7 +3,7 @@
  * 因此不经过 `@/electron` 的失败留痕；回执送不到时主进程侧的等待方不会有任何结果。
  */
 export async function deliverPluginReply(
-  kind: "sync" | "images" | "tts" | "video" | "embeddings" | "publish" | "upload",
+  kind: "sync" | "images" | "tts" | "video" | "audio" | "embeddings" | "publish" | "upload",
   requestId: string,
   reply: unknown
 ): Promise<void> {

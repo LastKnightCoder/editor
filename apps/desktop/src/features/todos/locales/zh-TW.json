@@ -144,6 +144,8 @@
   "drawer.focus": "專注",
   "drawer.delete": "刪除（可復原）",
   "drawer.taskTitle": "待辦標題",
+  "drawer.occurrence": "這一次：{{date}}",
+  "drawer.occurrenceCheck": "完成 {{date}} 這一次",
   "field.inheritGroup": "· 跟隨父待辦",
   "field.chooseGroup": "選擇專案",
   "field.moveGroup": "移至專案",

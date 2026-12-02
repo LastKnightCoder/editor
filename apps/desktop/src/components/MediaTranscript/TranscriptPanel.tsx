@@ -1,6 +1,6 @@
 import { useReadingI18n } from "../reading.i18n";
 import { Fragment } from "react";
-import { NotebookPen } from "lucide-react";
+import { NotebookPen, Pencil } from "lucide-react";
 import { cn } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
 import { formatTime } from "./useTranscriptSync";
@@ -9,6 +9,7 @@ interface TranscriptSegment {
   text: string;
   start: number;
   end: number;
+  speakerId?: string;
 }
 
 /** 章节段头：起点毫秒 + 标题 */
@@ -31,6 +32,12 @@ interface TranscriptPanelProps {
   innerClassName?: string;
   /** 滚动视口的附加类（如纸面内视口内缩：tau-sheet-scroll、渐隐尺寸） */
   className?: string;
+  /** 区分了说话人时：换人处出名字行，点名字改名 */
+  speakers?: {
+    nameOf: (speakerId: string) => string;
+    onRename: (speakerId: string) => void;
+  };
+  edit?: { label: string; onEdit: (segment: TranscriptSegment) => void };
 }
 
 /** 每句所属章节下标（章节按 start 升序） */
@@ -52,6 +59,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   quotedIndexes,
   innerClassName = "mx-auto max-w-[760px] px-6 pb-10 pt-2",
   className,
+  speakers,
+  edit,
 }) => {
   const { t } = useReadingI18n();
   if (!segments || segments.length === 0) {
@@ -74,6 +83,11 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             owners && chapters && owners[index] !== owners[index - 1]
               ? chapters[owners[index]]
               : null;
+          const speakerId = segment.speakerId;
+          const speakerChanged =
+            !!speakers &&
+            !!speakerId &&
+            (!!chapter || speakerId !== segments[index - 1]?.speakerId);
           return (
             <Fragment key={index}>
               {chapter && (
@@ -84,6 +98,16 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                   <span className="min-w-0 truncate">{chapter.title}</span>
                 </div>
               )}
+              {speakerChanged && speakerId && (
+                <button
+                  type="button"
+                  onClick={() => speakers.onRename(speakerId)}
+                  className="text-tau-sm text-ink-2 hover:text-ink-1 flex cursor-pointer items-center gap-1.5 self-start pt-2.5 pr-3 pb-0.5 pl-[80px] font-medium"
+                >
+                  <span aria-hidden className="bg-accent-text size-1.5 rounded-full" />
+                  {speakers.nameOf(speakerId)}
+                </button>
+              )}
               <div
                 ref={el => {
                   if (el) segmentRefsMap.current.set(index, el);
@@ -91,7 +115,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 }}
                 data-segment-index={index}
                 className={cn(
-                  "grid cursor-pointer grid-cols-[56px_1fr] gap-3 rounded-[8px] px-3 py-1.5 transition-colors",
+                  "group grid cursor-pointer gap-3 rounded-[8px] px-3 py-1.5 transition-colors",
+                  edit ? "grid-cols-[56px_1fr_24px]" : "grid-cols-[56px_1fr]",
                   current ? "bg-selected" : "hover:bg-hover"
                 )}
                 onClick={() => {
@@ -114,7 +139,10 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                     current ? "text-ink-1" : "text-ink-2"
                   )}
                 >
-                  <span className={cn(quoted && "bg-accent-soft rounded-[3px]")}>
+                  <span
+                    data-transcript-text
+                    className={cn(quoted && "bg-accent-soft rounded-[3px]")}
+                  >
                     {segment.text}
                   </span>
                   {quoted && (
@@ -126,6 +154,20 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                     </span>
                   )}
                 </span>
+                {edit && (
+                  <button
+                    type="button"
+                    aria-label={edit.label}
+                    title={edit.label}
+                    className="text-ink-3 hover:bg-hover hover:text-ink-1 rounded-tau-sm invisible grid size-6 place-items-center group-hover:visible focus:visible"
+                    onClick={event => {
+                      event.stopPropagation();
+                      edit.onEdit(segment);
+                    }}
+                  >
+                    <Pencil className="size-3.5" strokeWidth={1.75} />
+                  </button>
+                )}
               </div>
             </Fragment>
           );

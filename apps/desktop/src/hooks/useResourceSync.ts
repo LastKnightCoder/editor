@@ -11,6 +11,15 @@ import {
 import type { IResourceSyncProgress, ResourceSyncOptions } from "@/types";
 import useSettingStore, { ESync } from "@/stores/useSettingStore";
 import { useBackendWebsocketStore } from "@/stores/useBackendWebsocketStore";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+
+const resourceCommands = {
+  cancelResourceSync,
+  getResourceSyncSnapshot,
+  refreshResourceSyncStatuses,
+  retryFailedResourceSync,
+  startResourceSync,
+};
 
 const emptyProgress: IResourceSyncProgress = {
   totalFiles: 0,
@@ -29,6 +38,8 @@ type Action = "sync" | "retry" | "refresh";
 export default function useResourceSync() {
   const client = useBackendWebsocketStore(state => state.client);
   const sync = useSettingStore(state => state.setting.sync);
+  const databaseName = useSettingStore(state => state.setting.database.active);
+  const { commands, connectionId } = useDatabaseCommands(resourceCommands, databaseName);
   const id = sync.active === ESync.Plugin ? sync.plugin?.id : undefined;
   const config = id ? sync.plugin?.configurations[id] : undefined;
   // 查询按配置实例隔离，避免把服务密钥写入查询键。
@@ -42,16 +53,24 @@ export default function useResourceSync() {
     }),
     [id, config]
   );
+  const identity = JSON.stringify([databaseName, connectionId, queryId]);
   const lock = useRef(false);
   const [action, setAction] = useState<Action | null>(null);
   const [stopping, setStopping] = useState(false);
+  const latest = useRef(identity);
+  latest.current = identity;
+  useEffect(() => {
+    lock.current = false;
+    setAction(null);
+    setStopping(false);
+  }, [identity]);
   const { data, refetch, error } = useQuery({
-    queryKey: ["settings", "resource-sync", queryId],
+    queryKey: ["settings", "resource-sync", databaseName, connectionId, queryId],
     gcTime: 0,
     enabled: !!options,
     queryFn: () => {
       if (!options) throw new SyncOperationError("RESOURCE_SYNC_CONFIG_MISSING", "同步配置不完整");
-      return getResourceSyncSnapshot(options);
+      return commands.getResourceSyncSnapshot(options);
     },
     refetchInterval: query => {
       const phase = query.state.data?.progress.status;
@@ -65,25 +84,32 @@ export default function useResourceSync() {
   // 其他窗口启动或结束时唤醒此页；传输中按固定频率合并读取进度和文件状态。
   useEffect(() => {
     if (!client || !options) return;
-    const onProgress = () => {
+    const onProgress = (payload: unknown) => {
+      if (
+        payload &&
+        typeof payload === "object" &&
+        "databaseName" in payload &&
+        String(payload.databaseName).replace(/\.db$/, "") !== databaseName.replace(/\.db$/, "")
+      )
+        return;
       void refetch();
     };
     client.registerNotificationHandler("resource-sync:progress-update", onProgress);
     return () => client.unregisterNotificationHandler("resource-sync:progress-update", onProgress);
-  }, [client, options, refetch]);
+  }, [client, options, refetch, databaseName]);
 
   const run = async (next: Action, fileName?: string) => {
-    if (!options || lock.current) return;
+    if (!options || lock.current || latest.current !== identity) return;
     lock.current = true;
     setAction(next);
     setStopping(false);
     try {
       if (next === "refresh") {
-        await refreshResourceSyncStatuses(options);
+        await commands.refreshResourceSyncStatuses(options);
       } else {
         const result = await (next === "retry"
-          ? retryFailedResourceSync(options, fileName)
-          : startResourceSync(options));
+          ? commands.retryFailedResourceSync(options, fileName)
+          : commands.startResourceSync(options));
         if (!result.ok && !result.cancelled)
           throw new SyncOperationError(
             "RESOURCE_SYNC_FAILED",
@@ -95,9 +121,11 @@ export default function useResourceSync() {
       try {
         await refetch({ throwOnError: true });
       } finally {
-        lock.current = false;
-        setAction(null);
-        setStopping(false);
+        if (latest.current === identity) {
+          lock.current = false;
+          setAction(null);
+          setStopping(false);
+        }
       }
     }
   };
@@ -105,7 +133,7 @@ export default function useResourceSync() {
   const cancel = async () => {
     setStopping(true);
     try {
-      const result = await cancelResourceSync();
+      const result = await commands.cancelResourceSync();
       if (!result.ok)
         throw new SyncOperationError(
           "RESOURCE_SYNC_STOP_FAILED",
@@ -113,7 +141,7 @@ export default function useResourceSync() {
           result.message ? { reason: result.message } : undefined
         );
     } catch (error) {
-      setStopping(false);
+      if (latest.current === identity) setStopping(false);
       throw error;
     }
   };

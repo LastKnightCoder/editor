@@ -1,4 +1,5 @@
 {
   "failure.http": "Video download failed: HTTP {{status}}",
-  "failure.arguments": "A video URL and local path are required"
+  "failure.arguments": "A video URL and local path are required",
+  "failure.not-video": "The URL did not return a video file. Use a direct video URL or add it through the matching video source plugin."
 }

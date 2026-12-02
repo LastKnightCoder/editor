@@ -2,7 +2,7 @@ import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createEditor } from "slate";
 import type { EditorRef } from "@tau/editor";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useContentViewport } from "@/hooks/useContentViewport";
 import { definePage } from "../definePage";
 import { createPageSchema, paramNumber } from "../core/paramsSchema";
@@ -40,7 +40,14 @@ function DocumentPage() {
       active = false;
     };
   }, [element, id, onLoadError, onReady]);
-  return <div ref={setElement} role={failed ? "alert" : "document"} data-document-id={id} />;
+  return (
+    <div
+      ref={setElement}
+      role={failed ? "alert" : "document"}
+      data-document-id={id}
+      data-morph-key="viewport-document"
+    />
+  );
 }
 
 const schema = createPageSchema({ id: paramNumber() });
@@ -52,7 +59,12 @@ definePage({
   params: schema.schema,
   component: DocumentPage,
 });
-definePage({ key: "viewport-other", label: "其他页面", params: {}, component: () => <div /> });
+definePage({
+  key: "viewport-other",
+  label: "其他页面",
+  params: {},
+  component: () => <div data-morph-key="viewport-document" />,
+});
 
 function Host() {
   const { state, navigator } = usePage();
@@ -108,6 +120,65 @@ it("返回先保持上一页，正文就绪后在交接展示前恢复位置", a
   scroller(1).scrollTop = 1100;
   await act(async () => loads.get(1)?.ready());
   expect(scroller(1).scrollTop).toBe(1100);
+});
+
+it("正文需要动画帧恢复时先结束原生捕获，随后交接展示且保留阅读位置", async () => {
+  // 原生捕获期间暂停 rAF，等待正文就绪会让准备和捕获互相等待。
+  scroller(1).scrollTop = 900;
+  await act(async () => api.push("viewport-other"));
+  scroller(1).scrollTop = 0;
+  delayed = true;
+  const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
+  const geometry = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+    width: 100,
+    height: 80,
+    top: 10,
+    left: 10,
+    bottom: 90,
+    right: 110,
+  } as DOMRect);
+  const motion = vi
+    .spyOn(window, "matchMedia")
+    .mockReturnValue({ matches: false } as MediaQueryList);
+  let captured = false;
+  let skipped = false;
+  Object.defineProperty(document, "startViewTransition", {
+    configurable: true,
+    value: (update: () => void | Promise<void>) => {
+      const finished = Promise.resolve()
+        .then(update)
+        .then(() => {
+          captured = true;
+        });
+      return {
+        ready: finished,
+        finished,
+        skipTransition: () => {
+          skipped = true;
+        },
+      };
+    },
+  });
+  vi.useFakeTimers();
+  try {
+    await act(async () => api.back());
+    expect(captured).toBe(true);
+    expect(skipped).toBe(true);
+    expect(shown()).toBe("viewport-other");
+    await act(async () => {
+      requestAnimationFrame(() => loads.get(1)?.ready());
+      await vi.advanceTimersToNextFrame();
+    });
+    expect(shown()).toBe("viewport-document");
+    expect(scroller(1).scrollTop).toBe(900);
+    expect(host.querySelector("[data-page-preparing]")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    geometry.mockRestore();
+    motion.mockRestore();
+    if (original) Object.defineProperty(document, "startViewTransition", original);
+    else Reflect.deleteProperty(document, "startViewTransition");
+  }
 });
 
 it("正文尚未就绪时再次导航，保留原位置供下次返回而不记录 Loading 的零值", async () => {

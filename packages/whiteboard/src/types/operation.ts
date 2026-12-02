@@ -37,6 +37,7 @@ export type SetNodeOperation = {
 
 export type SetSelectionOperation = {
   type: "set_selection";
+  preserveEnteredGroup?: boolean;
   properties: Partial<Selection>;
   newProperties: Partial<Selection>;
 };

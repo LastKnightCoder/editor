@@ -6,9 +6,37 @@ use super::pomodoro_common::{
 };
 use super::pomodoro_types::{
     ArchivePomodoroPresetPayload, CreatePomodoroPresetPayload, DeletePomodoroPresetPayload,
-    PomodoroPreset, ReorderPomodoroPresetsPayload, UpdatePomodoroPresetPayload,
+    PomodoroCyclePatch, PomodoroPreset, ReorderPomodoroPresetsPayload, UpdatePomodoroPresetPayload,
 };
 use crate::database::schema;
+
+const MAX_ROUNDS: i64 = 12;
+const MAX_BREAK_MIN: i64 = 120;
+
+/// 循环设置入库前校正（与桌面端同口径）：正计时没有到点，不能循环
+fn normalize_cycle(
+    mode: &str,
+    patch: &PomodoroCyclePatch,
+    fallback: (i64, i64, i64, bool),
+) -> (i64, i64, i64, bool) {
+    let rounds = if mode == "countdown" {
+        patch.rounds.unwrap_or(fallback.0).clamp(1, MAX_ROUNDS)
+    } else {
+        1
+    };
+    (
+        rounds,
+        patch
+            .break_min
+            .unwrap_or(fallback.1)
+            .clamp(1, MAX_BREAK_MIN),
+        patch
+            .long_break_min
+            .unwrap_or(fallback.2)
+            .clamp(0, MAX_BREAK_MIN),
+        patch.auto_advance.unwrap_or(fallback.3),
+    )
+}
 // ── 预设命令 ──
 
 #[tauri::command]
@@ -54,10 +82,23 @@ pub fn pomodoro_create_preset(
             |row| row.get(0),
         )
         .map_err(|e| format_db_error("POMODORO_QUERY_FAILED", "max sort order", e))?;
+    let (rounds, break_min, long_break_min, auto_advance) =
+        normalize_cycle(&payload.mode, &payload.cycle, (1, 5, 15, true));
     conn.execute(
-        "INSERT INTO pomodoro_presets (name, mode, duration_min, sort_order, archived, create_time, update_time) \
-         VALUES (?1, ?2, ?3, ?4, 0, ?5, ?5)",
-        params![name, payload.mode, duration_min, max_order + 1, now],
+        "INSERT INTO pomodoro_presets (name, mode, duration_min, rounds, break_min, long_break_min, \
+         auto_advance, sort_order, archived, create_time, update_time) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?9)",
+        params![
+            name,
+            payload.mode,
+            duration_min,
+            rounds,
+            break_min,
+            long_break_min,
+            auto_advance as i64,
+            max_order + 1,
+            now
+        ],
     )
     .map_err(|e| format_db_error("POMODORO_CREATE_FAILED", "insert preset", e))?;
     let id = conn.last_insert_rowid();
@@ -91,10 +132,31 @@ pub fn pomodoro_update_preset(
         .duration_min
         .map(|v| v.max(1))
         .unwrap_or(existing.duration_min);
+    let (rounds, break_min, long_break_min, auto_advance) = normalize_cycle(
+        &mode,
+        &payload.cycle,
+        (
+            existing.rounds,
+            existing.break_min,
+            existing.long_break_min,
+            existing.auto_advance,
+        ),
+    );
     let now = now_millis();
     conn.execute(
-        "UPDATE pomodoro_presets SET name = ?1, mode = ?2, duration_min = ?3, update_time = ?4 WHERE id = ?5",
-        params![name, mode, duration_min, now, payload.id],
+        "UPDATE pomodoro_presets SET name = ?1, mode = ?2, duration_min = ?3, rounds = ?4, \
+         break_min = ?5, long_break_min = ?6, auto_advance = ?7, update_time = ?8 WHERE id = ?9",
+        params![
+            name,
+            mode,
+            duration_min,
+            rounds,
+            break_min,
+            long_break_min,
+            auto_advance as i64,
+            now,
+            payload.id
+        ],
     )
     .map_err(|e| format_db_error("POMODORO_UPDATE_FAILED", "update preset", e))?;
     query_preset_by_id(&conn, payload.id)?

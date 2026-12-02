@@ -1,3 +1,4 @@
+import { parseDateText } from "../../core/textValues";
 import { defineFieldModel } from "../../model/field-model";
 import type { CellValue, ColumnDef } from "../../types";
 import { describeDate } from "./utils/dateUtils";
@@ -16,5 +17,15 @@ export const dateFieldModel = defineFieldModel<DatePluginConfig>({
   toScalar: value => {
     const start = (value as DateValue | null)?.start;
     return typeof start === "number" && Number.isFinite(start) ? start : null;
+  },
+  fromText: (text, column) => {
+    const parsed = parseDateText(text);
+    if (!parsed) return undefined;
+    // 不含时间的列只保留日期，带时间的文本落到当天零点
+    const day = new Date(parsed.time);
+    const start = column.config?.showTime
+      ? parsed.time
+      : new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+    return { start, end: null };
   },
 });

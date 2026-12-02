@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<title>文章 · 空态</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  body { overflow: auto; height: auto; padding: 28px 0 60px; }
+  .opt { width: 1100px; margin: 0 auto 36px; }
+  .opt > h2 { margin: 0 0 4px; font-size: 15px; color: #3b3328; }
+  .opt > p { margin: 0 0 12px; font-size: 12.5px; color: #5b5144; max-width: 90ch; }
+  .paper { height: 560px; background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-card); display: flex; flex-direction: column; overflow: hidden; }
+  .head { flex: none; display: flex; align-items: center; gap: 12px; height: 40px; margin: 20px 32px 12px; }
+  .head h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+  .head .sp { flex: 1; }
+  .srch { display: flex; align-items: center; gap: 7px; width: 220px; height: 30px; padding: 0 10px; border-radius: 9px; background: var(--hover); color: var(--ink-3); font-size: 12.5px; }
+  .btn.sec { border: 1px solid var(--line-1); color: var(--ink-1); }
+  svg.lucide { width: 15px; height: 15px; stroke-width: 1.75; }
+  .body { flex: 1; min-height: 0; padding: 4px 32px 24px; }
+
+  /* A 创刊号：沿用月段 + 网格结构，首格是「待写的卡」 */
+  .mh { display: flex; align-items: baseline; gap: 12px; padding: 2px 2px 13px; }
+  .mh .l { font-size: 16px; font-weight: 600; } .mh .s { font-size: 11.5px; color: var(--ink-3); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .slot { border: 1.5px dashed var(--line-2); border-radius: var(--r-md); overflow: hidden; display: flex; flex-direction: column; cursor: pointer; transition: border-color .2s, background .2s; }
+  .slot:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 35%, transparent); }
+  .slot .cv { aspect-ratio: 13/8; display: grid; place-items: center; color: var(--ink-3); border-bottom: 1.5px dashed var(--line-2); position: relative; }
+  .slot:hover .cv { color: var(--accent); }
+  .slot .cv svg.lucide { width: 26px; height: 26px; stroke-width: 1.5; }
+  .slot .bd { padding: 12px 14px 12px; }
+  .slot .t { font-size: 14.5px; font-weight: 600; color: var(--ink-1); }
+  .slot .d { margin-top: 4px; font-size: 12.5px; color: var(--ink-2); line-height: 1.6; }
+  .slot .k { margin-top: 10px; font-size: 11px; color: var(--ink-3); }
+  .slot.solid .cv { background: linear-gradient(140deg, #f3e3d3, #e7c3a4); color: #9a5b33; border-bottom-style: solid; border-color: transparent; }
+  .lines { position: absolute; inset: 22px 26px; display: flex; flex-direction: column; justify-content: center; gap: 9px; }
+  .lines i { display: block; height: 1px; background: rgba(154,91,51,.22); }
+  .caret { position: absolute; left: 26px; top: 50%; width: 1.5px; height: 18px; margin-top: -9px; background: #9a5b33; animation: blink 1.1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .drop { margin-top: 18px; font-size: 12px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; }
+
+  /* B 一张待写的纸：居中排版，三种开始方式成行 */
+  .center { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .sheet { width: 168px; height: 112px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-lift); position: relative; transform: rotate(-2deg); margin-bottom: 26px; }
+  .sheet::before { content: ""; position: absolute; inset: 6px -8px -6px 8px; border-radius: 10px; border: 1px solid var(--line-1); background: var(--surface); z-index: -1; transform: rotate(4deg); }
+  .sheet .ttl { position: absolute; left: 18px; top: 22px; width: 70px; height: 7px; border-radius: 4px; background: var(--accent); opacity: .55; }
+  .sheet .ln { position: absolute; left: 18px; height: 4px; border-radius: 3px; background: var(--line-2); }
+  .ed { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink-1); }
+  .ed-s { margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+  .ways { margin-top: 22px; width: 400px; display: flex; flex-direction: column; gap: 6px; }
+  .way { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: var(--r-md); border: 1px solid var(--line-1); cursor: pointer; }
+  .way:hover { background: var(--hover); }
+  .way .ic { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--hover); color: var(--ink-2); flex: none; }
+  .way.main .ic { background: var(--accent-soft); color: var(--accent-text); }
+  .way .t { font-size: 13.5px; font-weight: 500; } .way .d { font-size: 12px; color: var(--ink-3); }
+  .way .go { margin-left: auto; color: var(--ink-3); }
+  .way.main { border-color: color-mix(in srgb, var(--accent) 40%, var(--line-1)); }
+
+  /* C 筛选无结果（三个方向共用） */
+  .nores { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+  .nores .q { font-size: 15px; font-weight: 600; } .nores .q mark { background: var(--accent-soft); color: var(--accent-text); padding: 0 4px; border-radius: 4px; }
+  .nores .h { font-size: 12.5px; color: var(--ink-3); }
+  .nores .row { margin-top: 10px; display: flex; gap: 8px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const head = q => `<div class="head"><h1>文章</h1><span class="sp"></span>
+  <div class="srch"><i data-lucide="search"></i>${q || "搜索标题"}</div>
+  <button class="btn"><i data-lucide="layout-grid"></i></button>
+  <button class="btn sec"><i data-lucide="import"></i>导入</button>
+  <button class="btn primary"><i data-lucide="plus"></i>新建</button></div>`;
+
+const A = `${head()}<div class="body">
+  <div class="mh"><span class="l">2026 年 12 月</span><span class="s">还没有文章</span></div>
+  <div class="grid">
+    <div class="slot solid"><div class="cv"><div class="lines"><i></i><i></i><i></i><i></i></div><span class="caret"></span></div>
+      <div class="bd"><div class="t">写第一篇</div><div class="d">打开一张空白的纸，标题和正文都从这里开始。</div><div class="k">本月第一篇会出现在这里</div></div></div>
+    <div class="slot"><div class="cv"><i data-lucide="panels-left-right"></i></div>
+      <div class="bd"><div class="t">在创作模式里写</div><div class="d">左边白板理思路，右边边看边写。</div></div></div>
+    <div class="slot"><div class="cv"><i data-lucide="file-down"></i></div>
+      <div class="bd"><div class="t">导入 Markdown</div><div class="d">把本地的 Markdown 文件搬进来。</div></div></div>
+  </div>
+  <div class="drop"><i data-lucide="mouse-pointer-2"></i>也可以把 Markdown 文件直接拖到这张纸上</div>
+</div>`;
+
+const B = `${head()}<div class="body"><div class="center">
+  <div class="sheet"><span class="ttl"></span>
+    <span class="ln" style="top:44px;width:130px"></span><span class="ln" style="top:56px;width:118px"></span>
+    <span class="ln" style="top:68px;width:126px"></span><span class="ln" style="top:80px;width:72px"></span></div>
+  <div class="ed">还没有文章</div>
+  <div class="ed-s">挑一种方式开始，写下的每一篇都会按月收在这里</div>
+  <div class="ways">
+    <div class="way main"><span class="ic"><i data-lucide="file-text"></i></span><div><div class="t">空白文章</div><div class="d">直接开始写</div></div><i class="go" data-lucide="arrow-right"></i></div>
+    <div class="way"><span class="ic"><i data-lucide="panels-left-right"></i></span><div><div class="t">创作模式</div><div class="d">左边白板、右边写作</div></div><i class="go" data-lucide="arrow-right"></i></div>
+    <div class="way"><span class="ic"><i data-lucide="import"></i></span><div><div class="t">导入 Markdown</div><div class="d">选择文件，或直接拖到这里</div></div><i class="go" data-lucide="arrow-right"></i></div>
+  </div>
+</div></div>`;
+
+const C = `${head("周报")}<div class="body"><div class="nores">
+  <div class="q">标题里没有「<mark>周报</mark>」</div>
+  <div class="h">搜索只匹配标题</div>
+  <div class="row"><button class="btn sec">清除搜索</button><button class="btn sec">查看全部文章</button></div>
+</div></div>`;
+
+const opts = [
+  ["A · 创刊号（推荐）", "沿用网格的月段结构：月头写当前月份，首格是一张「待写的卡」，和真实卡片同尺寸同比例，暖色封面上一行闪烁光标；另两格是创作模式和导入。有了第一篇，它就落在这个位置，空态和有数据时版面不跳。虚线格只在空态出现，不造假数据。列表排布下同样显示这一组。", A],
+  ["B · 一张待写的纸", "居中排版：一叠纸的线稿 + 标题 + 三种开始方式成行（图标、名字、一句说明），主方式用 accent 描边。比现在多了层次和「怎么开始」的说明，但仍是居中空态，宽屏下中间一块、四周留白。", B],
+  ["筛选无结果（A/B 共用）", "把查询词标出来，说明搜索范围和当前标签，按情况给「清除搜索」/「查看全部文章」两个出口，替代现在笼统的「没有符合条件的文章」。", C],
+];
+document.getElementById("root").innerHTML = opts.map(([h, p, html]) =>
+  `<section class="opt"><h2>${h}</h2><p>${p}</p><div class="paper">${html}</div></section>`).join("");
+lucide.createIcons();
+</script>
+</body>
+</html>

@@ -8,7 +8,6 @@ vi.mock("electron");
 // 与 todo-calendar-consistency 同款：切断 tables → database 模块的循环依赖链
 vi.mock("../video-note-index-queue");
 
-import MAIN_SCHEMA_SQL from "../../../../../../packages/db-schema/schema/main.sql?raw";
 import CalendarTable from "../tables/calendar";
 import CalendarEventTable from "../tables/calendar-event";
 import TodoGroupTable from "../tables/todo-group";
@@ -17,16 +16,10 @@ import TodoCalendarSyncTable from "../tables/todo-calendar-sync";
 import TodoCalendarMappingTable from "../tables/todo-calendar-mapping";
 import TodoNoteLinkTable from "../tables/todo-note-link";
 import ContentTable from "../tables/content";
+import ItemReminderTable from "../tables/item-reminder";
 import { must } from "../../test-support";
-
-function createTestDatabase() {
-  const db = new Database(":memory:");
-  db.exec(MAIN_SCHEMA_SQL);
-  TodoGroupTable.ensureSystemGroups(db);
-  (TodoCalendarSyncTable as unknown as { cachedCalendars: unknown }).cachedCalendars = null;
-  TodoCalendarSyncTable.ensureTodoCalendars(db);
-  return db;
-}
+import { createTestDatabase } from "./todo-schedule-fixture";
+import { executeDatabaseCommand } from "../database-command";
 
 const DAY = new Date(2026, 9, 5).getTime();
 const NOW = new Date(2026, 9, 5, 12, 0).getTime();
@@ -240,5 +233,350 @@ describe("安排（calendar_event.todo_item_id）", () => {
     });
     expect(item.type).toBe("normal");
     expect(event).toMatchObject({ todoItemId: item.id, title: "读论文", startTime: 600 });
+  });
+
+  /** 普通日程：带备注、提醒，按东京时区记录 9:00–10:00 */
+  const plainEvent = () => {
+    const contentId = ContentTable.createContent(db, {
+      content: [{ type: "paragraph", children: [{ type: "formatted", text: "议程" }] }] as never,
+    });
+    const event = CalendarEventTable.createEvent(
+      db,
+      {
+        calendarId,
+        title: "周会",
+        detailContentId: contentId,
+        startDate: DAY,
+        endDate: null,
+        startTime: 540,
+        endTime: 600,
+        color: null,
+        allDay: false,
+      },
+      { startTimeZone: "Asia/Tokyo", endTimeZone: "Asia/Tokyo" }
+    );
+    ItemReminderTable.replace(db, "event", event.id, [600_000, 3_600_000]);
+    return { event, contentId };
+  };
+  const rawEvent = (id: number) =>
+    db.prepare("SELECT * FROM calendar_event WHERE id = ?").get(id) as Record<string, unknown>;
+
+  it("日程转为待办：备注移交给待办、提醒与时区记录清掉，墙上时间不变", () => {
+    const { event, contentId } = plainEvent();
+    const { item, event: converted } = TodoItemTable.convertEventToTodo(db, {
+      eventId: event.id,
+      groupId,
+    });
+    expect(item).toMatchObject({ title: "周会", type: "normal", descriptionContentId: contentId });
+    expect(converted).toMatchObject({
+      todoItemId: item.id,
+      detailContentId: 0,
+      startDate: event.startDate,
+      startTime: event.startTime,
+      endTime: event.endTime,
+    });
+    expect(rawEvent(event.id).start_time_zone).toBeNull();
+    expect(ItemReminderTable.list(db, "event", event.id)).toEqual([]);
+    // 正文只换了归属，引用计数不变
+    expect(ContentTable.getContentById(db, contentId)?.refCount).toBe(1);
+  });
+
+  it("撤销转为待办：日程原样还原，待办删除且正文不随待办删掉", () => {
+    const { event, contentId } = plainEvent();
+    const before = rawEvent(event.id);
+    const { item, undo } = TodoItemTable.convertEventToTodo(db, { eventId: event.id, groupId });
+    TodoItemTable.undoConvertEventToTodo(db, undo);
+    const after = rawEvent(event.id);
+    for (const key of [
+      "todo_item_id",
+      "detail_content_id",
+      "start_date",
+      "end_date",
+      "start_time",
+      "end_time",
+      "start_utc_ms",
+      "end_utc_ms",
+      "start_time_zone",
+      "end_time_zone",
+    ])
+      expect(after[key]).toEqual(before[key]);
+    expect(ItemReminderTable.list(db, "event", event.id)).toEqual([600_000, 3_600_000]);
+    expect(db.prepare("SELECT 1 FROM todo_item WHERE id = ?").get(item.id)).toBeUndefined();
+    expect(ContentTable.getContentById(db, contentId)?.refCount).toBe(1);
+  });
+
+  it("已关联待办或在系统日历里的日程不能转；解除关联后待办保留、日程留下", () => {
+    const item = TodoItemTable.createItem(db, { groupId, title: "写报告" });
+    const linked = schedule(item.id, 540, 600);
+    expect(() => TodoItemTable.convertEventToTodo(db, { eventId: linked.id, groupId })).toThrow(
+      /ALREADY_TODO/
+    );
+    const deadline = TodoItemTable.createItem(db, {
+      groupId,
+      title: "交稿",
+      type: "deadline",
+      dueAt: DAY,
+    });
+    const mirror = must(
+      TodoCalendarMappingTable.getMappingsByTodoId(db, { todoItemId: deadline.id })[0],
+      "deadline mirror"
+    );
+    expect(() =>
+      TodoItemTable.convertEventToTodo(db, { eventId: mirror.calendarEventId, groupId })
+    ).toThrow();
+
+    TodoItemTable.unlinkSchedule(db, { eventId: linked.id });
+    expect(linkOf(linked.id)?.todo_item_id).toBeNull();
+    expect(db.prepare("SELECT 1 FROM todo_item WHERE id = ?").get(item.id)).toBeTruthy();
+  });
+
+  it.each(["时间", "子任务", "描述", "额外安排"] as const)(
+    "转换后修改%s时拒绝过期撤销并保留修改",
+    change => {
+      const { event } = plainEvent();
+      const converted = TodoItemTable.convertEventToTodo(db, { eventId: event.id, groupId });
+      let childId: number | undefined;
+      let extraId: number | undefined;
+      if (change === "时间")
+        CalendarEventTable.updateEvent(db, { ...converted.event, startTime: 660, endTime: 720 });
+      if (change === "子任务")
+        childId = TodoItemTable.createItem(db, {
+          groupId,
+          parentId: converted.item.id,
+          title: "新增子任务",
+        }).id;
+      if (change === "描述")
+        ContentTable.updateContent(db, Number(converted.item.descriptionContentId), {
+          content: [{ type: "paragraph", children: [{ type: "formatted", text: "修改后的正文" }] }],
+        });
+      if (change === "额外安排") extraId = schedule(converted.item.id, 780, 840).id;
+      expect(() =>
+        executeDatabaseCommand(db, () => TodoItemTable.undoConvertEventToTodo(db, converted.undo))
+      ).toThrow(/UNDO_STALE/);
+      expect(TodoItemTable.getItemById(db, converted.item.id).title).toBe("周会");
+      expect(CalendarEventTable.getEventById(db, event.id).todoItemId).toBe(converted.item.id);
+      if (change === "时间")
+        expect(CalendarEventTable.getEventById(db, event.id).startTime).toBe(660);
+      if (childId != null)
+        expect(TodoItemTable.getItemById(db, childId).parentId).toBe(converted.item.id);
+      if (change === "描述")
+        expect(
+          JSON.stringify(TodoItemTable.getItemById(db, converted.item.id).descriptionContent)
+        ).toContain("修改后的正文");
+      if (extraId != null)
+        expect(CalendarEventTable.getEventById(db, extraId).todoItemId).toBe(converted.item.id);
+    }
+  );
+
+  it("撤销不接受渲染端伪造的正文和时区恢复字段", () => {
+    const { event, contentId } = plainEvent();
+    const other = plainEvent();
+    const converted = TodoItemTable.convertEventToTodo(db, { eventId: event.id, groupId });
+    const forged = {
+      ...converted.undo,
+      restore: { detailContentId: other.contentId, startTimeZone: "invalid" },
+    };
+    expect(() =>
+      Reflect.apply(TodoItemTable.undoConvertEventToTodo, TodoItemTable, [
+        db,
+        { eventId: event.id, todoItemId: converted.item.id, restore: forged.restore },
+      ])
+    ).toThrow(/UNDO_STALE/);
+    const restored = TodoItemTable.undoConvertEventToTodo(db, forged);
+    expect(restored.detailContentId).toBe(contentId);
+    CalendarEventTable.deleteEvent(db, other.event.id);
+    expect(ContentTable.getContentById(db, contentId)?.refCount).toBe(1);
+    expect(ContentTable.getContentById(db, other.contentId)).toBeNull();
+  });
+
+  it("撤销凭据不能跨连接使用或重复重放", () => {
+    const { event, contentId } = plainEvent();
+    const { undo } = TodoItemTable.convertEventToTodo(db, { eventId: event.id, groupId });
+    const other = createTestDatabase();
+    try {
+      expect(() => TodoItemTable.undoConvertEventToTodo(other, undo)).toThrow(/UNDO_STALE/);
+    } finally {
+      other.close();
+    }
+    TodoItemTable.undoConvertEventToTodo(db, undo);
+    expect(() => TodoItemTable.undoConvertEventToTodo(db, undo)).toThrow(/UNDO_STALE/);
+    expect(ContentTable.getContentById(db, contentId)?.refCount).toBe(1);
+  });
+
+  it("撤销事务回滚后可用同一凭据重试，正文不丢失", () => {
+    const { event, contentId } = plainEvent();
+    const { item, undo } = TodoItemTable.convertEventToTodo(db, { eventId: event.id, groupId });
+    expect(() =>
+      executeDatabaseCommand(db, () => {
+        TodoItemTable.undoConvertEventToTodo(db, undo);
+        throw new Error("后续写入失败");
+      })
+    ).toThrow("后续写入失败");
+    expect(CalendarEventTable.getEventById(db, event.id).todoItemId).toBe(item.id);
+    expect(TodoItemTable.getItemById(db, item.id).descriptionContentId).toBe(contentId);
+    executeDatabaseCommand(db, () => TodoItemTable.undoConvertEventToTodo(db, undo));
+    expect(CalendarEventTable.getEventById(db, event.id).detailContentId).toBe(contentId);
+  });
+
+  it("过期凭据被拒绝时保留日程、待办和正文", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    try {
+      const { event, contentId } = plainEvent();
+      const result = TodoItemTable.convertEventToTodo(db, { eventId: event.id, groupId });
+      vi.setSystemTime(NOW + 24 * 60 * 60_000);
+      expect(() => TodoItemTable.undoConvertEventToTodo(db, result.undo)).toThrow(/UNDO_STALE/);
+      expect(CalendarEventTable.getEventById(db, event.id).todoItemId).toBe(result.item.id);
+      expect(TodoItemTable.getItemById(db, result.item.id).descriptionContentId).toBe(contentId);
+      expect(ContentTable.getContentById(db, contentId)?.refCount).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([true, false])("撤销已经开始的新建安排也删除事件，全天=%s", allDay => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    try {
+      const schedule = allDay
+        ? { startDate: DAY, allDay: true as const }
+        : { startDate: DAY, startTime: 540, endTime: 600 };
+      const created = executeDatabaseCommand(db, () =>
+        TodoItemTable.createWithSchedule(db, {
+          groupId,
+          title: "撤销新建",
+          description: "描述",
+          schedule,
+        })
+      );
+      executeDatabaseCommand(db, () => TodoItemTable.undoCreateWithSchedule(db, created.undo));
+      expect(
+        db.prepare("SELECT id FROM calendar_event WHERE id=?").get(created.event.id)
+      ).toBeUndefined();
+      expect(
+        db.prepare("SELECT id FROM todo_item WHERE id=?").get(created.item.id)
+      ).toBeUndefined();
+      expect(ContentTable.getContentById(db, Number(created.item.descriptionContentId))).toBeNull();
+      expect(() => TodoItemTable.undoCreateWithSchedule(db, created.undo)).toThrow(/UNDO_STALE/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("新建失败时回滚待办与描述，原事件转换失败也不丢备注", () => {
+    const { event, contentId } = plainEvent();
+    const before = TodoItemTable.listItems(db, { groupId }).length;
+    expect(() =>
+      executeDatabaseCommand(db, () =>
+        TodoItemTable.createWithSchedule(db, {
+          groupId,
+          title: "无效",
+          description: "临时描述",
+          schedule: { startDate: DAY, startTime: 600, endTime: 540 },
+        })
+      )
+    ).toThrow(/INVALID_SCHEDULE/);
+    expect(TodoItemTable.listItems(db, { groupId })).toHaveLength(before);
+    expect(() =>
+      executeDatabaseCommand(db, () => {
+        TodoItemTable.convertEventToTodo(db, { eventId: event.id, groupId });
+        throw new Error("事务失败");
+      })
+    ).toThrow("事务失败");
+    expect(CalendarEventTable.getEventById(db, event.id).detailContentId).toBe(contentId);
+    expect(ItemReminderTable.list(db, "event", event.id)).toEqual([600_000, 3_600_000]);
+    expect(ContentTable.getContentById(db, contentId)?.refCount).toBe(1);
+  });
+
+  it("主进程统一识别文档待办安排，拒绝转换且保留原关联", () => {
+    const { event, contentId } = plainEvent();
+    db.prepare("INSERT INTO doc_task_calendar_link VALUES (?,?,?,?,?,?,?)").run(
+      event.id,
+      contentId,
+      ContentTable.getContentById(db, contentId)?.createTime,
+      "task",
+      null,
+      null,
+      NOW
+    );
+    expect(TodoItemTable.getEventConversionBlock(db, { eventId: event.id })).toBe("linked");
+    expect(() => TodoItemTable.convertEventToTodo(db, { eventId: event.id, groupId })).toThrow(
+      /EVENT_CONVERSION_BLOCKED/
+    );
+    expect(CalendarEventTable.getEventById(db, event.id).detailContentId).toBe(contentId);
+  });
+
+  it.each([false, true])("跨天日程不能转换，全天=%s", allDay => {
+    const { event, contentId } = plainEvent();
+    CalendarEventTable.updateEvent(db, {
+      ...event,
+      allDay,
+      endDate: new Date(2026, 9, 6).getTime(),
+      startTime: allDay ? null : 1380,
+      endTime: allDay ? null : 60,
+    });
+    expect(TodoItemTable.getEventConversionBlock(db, { eventId: event.id })).toBe("crossDay");
+    expect(() => TodoItemTable.convertEventToTodo(db, { eventId: event.id, groupId })).toThrow(
+      /crossDay/
+    );
+    expect(CalendarEventTable.getEventById(db, event.id).detailContentId).toBe(contentId);
+  });
+
+  it("拒绝无法按墙上时间表达的逆序区间，不生成负时长安排", () => {
+    const { event } = plainEvent();
+    db.prepare(
+      "UPDATE calendar_event SET start_time=105,end_time=75,start_utc_ms=NULL,end_utc_ms=NULL WHERE id=?"
+    ).run(event.id);
+    expect(TodoItemTable.getEventConversionBlock(db, { eventId: event.id })).toBe("invalidTime");
+    expect(() => TodoItemTable.convertEventToTodo(db, { eventId: event.id, groupId })).toThrow(
+      /invalidTime/
+    );
+  });
+
+  it("已有安排不能通过编辑或通用创建入口绕过单日限制", () => {
+    const item = TodoItemTable.createItem(db, { groupId, title: "安排" });
+    const linked = schedule(item.id, 540, 600);
+    const nextDay = new Date(2026, 9, 6).getTime();
+    expect(() =>
+      CalendarEventTable.updateEvent(db, {
+        ...linked,
+        todoItemId: null,
+        endDate: nextDay,
+        endTime: 60,
+      })
+    ).toThrow(/INVALID_SCHEDULE/);
+    expect(CalendarEventTable.getEventById(db, linked.id)).toMatchObject({
+      todoItemId: item.id,
+      startTime: 540,
+      endTime: 600,
+      endDate: DAY,
+    });
+    expect(() =>
+      CalendarEventTable.createEvent(db, {
+        calendarId,
+        title: "跨天",
+        detailContentId: 0,
+        startDate: DAY,
+        endDate: nextDay,
+        startTime: 1380,
+        endTime: 60,
+        allDay: false,
+        color: null,
+        todoItemId: item.id,
+      })
+    ).toThrow(/INVALID_SCHEDULE/);
+  });
+
+  it("撤销后旧抽屉快照不能清掉恢复的备注", () => {
+    const { event, contentId } = plainEvent();
+    const converted = TodoItemTable.convertEventToTodo(db, { eventId: event.id, groupId });
+    TodoItemTable.undoConvertEventToTodo(db, converted.undo);
+    expect(() =>
+      CalendarEventTable.updateEvent(db, {
+        ...converted.event,
+        expectedTodoItemId: converted.item.id,
+      })
+    ).toThrow(/EVENT_CHANGED/);
+    expect(CalendarEventTable.getEventById(db, event.id).detailContentId).toBe(contentId);
   });
 });

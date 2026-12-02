@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { ContentNode } from "@tau/collaboration";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import { getContentLength } from "@/utils/helper.ts";
@@ -122,7 +122,7 @@ export async function repairContentForOpen(
       return false;
     throw new Error("正文在修复期间已变化，请重试");
   }
-  const directory = join(PathUtil.getAppDir(), "content-repairs");
+  const directory = join(db.memory ? PathUtil.getAppDir() : dirname(db.name), "content-repairs");
   const databaseFile = basename(db.name, ".db").replaceAll(":", "_");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   writeFileSync(

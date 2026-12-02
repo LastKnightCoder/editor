@@ -11,7 +11,12 @@ import ContentTable from "../../tables/content";
 import { TaskAssistantEngine, readTask } from "../engine";
 import { readCalendarEvent } from "../calendar";
 import { revision } from "../common";
-import { taskKey, type AssistantTask, type TaskRef } from "@tau/shared/task-assistant";
+import {
+  taskKey,
+  type AssistantCalendarEvent,
+  type AssistantTask,
+  type TaskRef,
+} from "@tau/shared/task-assistant";
 import { queryTasks } from "../query";
 import TodoItemTable from "../../tables/todo-item";
 import { must } from "../../../test-support";
@@ -47,6 +52,137 @@ describe("助理任务业务命令", () => {
     expect(result.status).toBe("succeeded");
     return { result, task: result.result as AssistantTask };
   };
+  it.each([
+    ["event", false],
+    ["event", true],
+    ["todo", false],
+    ["todo", true],
+  ] as const)("旧快照的 %s 撤销兼容空地点，但保护后续地点编辑（%s）", (kind, edited) => {
+    const { task } = create();
+    const created = engine.execute(
+      "create_calendar_event",
+      {
+        requestId: "schedule",
+        calendarId,
+        start: "2026-12-04T09:00:00+08:00",
+        end: "2026-12-04T10:00:00+08:00",
+        allDay: false,
+        ...(kind === "todo"
+          ? { taskRef: task.taskRef, revision: task.revision }
+          : { title: "评审" }),
+      },
+      "batch"
+    );
+    expect(created.status).toBe("succeeded");
+    const event = created.result as AssistantCalendarEvent;
+    const changed =
+      kind === "todo"
+        ? engine.execute(
+            "update_todo",
+            {
+              requestId: "rename",
+              taskRef: task.taskRef,
+              revision: readTask(db, task.taskRef).revision,
+              patch: { title: "改名" },
+            },
+            "batch"
+          )
+        : engine.execute(
+            "update_calendar_event",
+            {
+              eventId: event.eventId,
+              createdAt: event.createdAt,
+              revision: event.revision,
+              requestId: "rename",
+              patch: { title: "改名" },
+            },
+            "batch"
+          );
+    expect(changed.status).toBe("succeeded");
+    const snapshot = db
+      .prepare("SELECT before_json,after_json FROM task_assistant_operation WHERE id=?")
+      .get(changed.operationId) as { before_json: string; after_json: string };
+    // 升级前持久化的快照没有地点列，不能把补出的 NULL 当成用户修改。
+    const legacy = (value: string) => {
+      const state = JSON.parse(value) as { rows: { calendar_event?: Record<string, unknown>[] } };
+      for (const row of state.rows.calendar_event ?? []) delete row.location;
+      return JSON.stringify(state);
+    };
+    db.prepare("UPDATE task_assistant_operation SET before_json=?,after_json=? WHERE id=?").run(
+      legacy(snapshot.before_json),
+      legacy(snapshot.after_json),
+      changed.operationId
+    );
+    if (edited)
+      db.prepare("UPDATE calendar_event SET location='市图书馆' WHERE id=?").run(event.eventId);
+    const undone = engine.execute(
+      "undo_task_operation",
+      { requestId: "undo", operationId: changed.operationId },
+      "batch"
+    );
+    if (edited) {
+      expect(undone).toMatchObject({ status: "failed", error: { code: "UNDO_CONFLICT" } });
+      expect(readCalendarEvent(db, event.eventId)).toMatchObject({
+        title: "改名",
+        location: "市图书馆",
+      });
+    } else {
+      expect(undone.status).toBe("succeeded");
+      expect(readCalendarEvent(db, event.eventId).title).toBe(kind === "todo" ? "写方案" : "评审");
+      expect(
+        db.prepare("SELECT location FROM calendar_event WHERE id=?").get(event.eventId)
+      ).toEqual({
+        location: null,
+      });
+    }
+  });
+
+  it("地点按 Unicode 字符保存，改时间和省略地点的更新保留原值，清除可撤销", () => {
+    const location = `${"馆".repeat(499)}😀`;
+    const created = engine.execute(
+      "create_calendar_event",
+      {
+        requestId: "located",
+        title: "评审",
+        calendarId,
+        start: "2026-12-04T09:00:00+08:00",
+        end: "2026-12-04T10:00:00+08:00",
+        allDay: false,
+        location,
+      },
+      "batch"
+    );
+    expect(created.status).toBe("succeeded");
+    const event = created.result as AssistantCalendarEvent;
+    expect(event.location).toBe(location);
+    const stored = CalendarEventTable.getEventById(db, event.eventId);
+    const { location: omitted, ...withoutLocation } = stored;
+    expect(omitted).toBe(location);
+    CalendarEventTable.updateEvent(db, { ...withoutLocation, startTime: 600, endTime: 660 });
+    const moved = readCalendarEvent(db, event.eventId);
+    expect(moved.location).toBe(location);
+    const cleared = engine.execute(
+      "update_calendar_event",
+      {
+        eventId: moved.eventId,
+        createdAt: moved.createdAt,
+        revision: moved.revision,
+        requestId: "clear-location",
+        patch: { location: null },
+      },
+      "batch"
+    );
+    expect(cleared.status).toBe("succeeded");
+    expect(readCalendarEvent(db, event.eventId).location).toBeUndefined();
+    expect(
+      engine.execute(
+        "undo_task_operation",
+        { requestId: "undo-location", operationId: cleared.operationId },
+        "batch"
+      ).status
+    ).toBe("succeeded");
+    expect(readCalendarEvent(db, event.eventId).location).toBe(location);
+  });
   it("插件与待办详情共享优先级和标签，旧版本不能覆盖用户的修改", () => {
     const saved = engine.execute(
       "create_todo",

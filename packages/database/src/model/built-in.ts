@@ -8,8 +8,10 @@ import { linkFieldModel } from "../plugins/LinkPlugin/model";
 import { starFieldModel } from "../plugins/StarPlugin/model";
 import { progressFieldModel } from "../plugins/ProgressPlugin/model";
 import { formulaFieldModel } from "../plugins/FormulaPlugin/model";
+import { relationFieldModel } from "../plugins/RelationPlugin/model";
+import { lookupFieldModel } from "../plugins/LookupPlugin/model";
 
-/** 10 个内置字段的 model：type 集合与 plugins 的 builtInPlugins 一致（单测守护） */
+/** 内置字段的 model：type 集合与 plugins 的 builtInPlugins 一致（单测守护） */
 export const builtInFieldModels = [
   textFieldModel,
   numberFieldModel,
@@ -21,4 +23,6 @@ export const builtInFieldModels = [
   starFieldModel,
   progressFieldModel,
   formulaFieldModel,
+  relationFieldModel,
+  lookupFieldModel,
 ];

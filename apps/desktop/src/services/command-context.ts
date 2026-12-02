@@ -4,6 +4,7 @@ import type { DatabaseReadReceipt } from "../../shared/database-reads";
 export interface CommandScope {
   databaseName?: string;
   connectionId?: string;
+  locationId?: string;
   signal?: AbortSignal;
   onDatabaseRead?: (receipt: DatabaseReadReceipt) => void;
 }
@@ -28,6 +29,10 @@ export function updateDatabaseConnection(connection: DatabaseConnection): void {
 
 export function getDatabaseConnection(databaseName: string): DatabaseConnection | undefined {
   return connections.get(databaseKey(databaseName));
+}
+
+export function getWindowDatabaseConnection(): DatabaseConnection | undefined {
+  return connected;
 }
 
 export function subscribeDatabaseConnections(listener: () => void): () => void {

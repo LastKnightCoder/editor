@@ -1,6 +1,7 @@
 import { v4 as uuid } from "uuid";
-import { convertFileSrc, getHomeDir, isDirectory } from "@/commands";
+import { convertFileSrc, isDirectory } from "@/commands";
 import { copyFileToLocal } from "@/utils/resouce";
+import { captureLibraryFiles } from "@/services/library-files";
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const imageExtensions: Record<string, string> = {
@@ -49,13 +50,13 @@ export async function prepareChatAttachment(
     throw new ChatAttachmentError("attachment.tooLarge", "文件需小于或等于 50 MB");
 
   const id = uuid();
+  const { context } = await captureLibraryFiles();
   let path = window.electron?.getPathForFile?.(file);
   if (path) {
     if (await isDirectory(path))
       throw new ChatAttachmentError("attachment.directory", "请选择文件，暂不支持文件夹");
   } else if (source === "paste" && imageExtension) {
-    path = await copyFileToLocal(file, `${id}.${imageExtension}`);
-    if (path.startsWith("~/")) path = (await getHomeDir()) + path.slice(1);
+    path = await copyFileToLocal(file, `${id}.${imageExtension}`, context);
   } else {
     throw new ChatAttachmentError(
       "attachment.path",
@@ -65,7 +66,13 @@ export async function prepareChatAttachment(
   }
 
   if (asImage) {
-    return { type: "image", id, name: file.name, path, previewUrl: await convertFileSrc(path) };
+    return {
+      type: "image",
+      id,
+      name: file.name,
+      path,
+      previewUrl: await convertFileSrc(path, context),
+    };
   }
   return { type: "file", id, name: file.name, path };
 }

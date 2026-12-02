@@ -1,6 +1,12 @@
 import React, { memo } from "react";
 import { CellValue, ColumnDef } from "../../../types";
-import { formatNumber, parseNumber } from "../utils/numberUtils";
+import {
+  inputToPercent,
+  numberAffixes,
+  parseNumber,
+  percentToInput,
+  type NumberFormatConfig,
+} from "../utils/numberUtils";
 import { EditText } from "@tau/ui";
 import { useMemoizedFn, useUnmount } from "ahooks";
 
@@ -11,19 +17,19 @@ interface NumberEditorProps {
   onFinishEdit: (restoreFocus?: boolean) => void;
 }
 
+/** 编辑显示原值（不带千分位、不按小数位截断）；符号与单位是输入框两侧的固定文字；百分比按百分数输入 */
 const NumberEditor: React.FC<NumberEditorProps> = memo(
   ({ value, column, onCellValueChange, onFinishEdit }) => {
-    const config = column.config as {
-      precision?: number;
-      min?: number;
-      max?: number;
-    };
+    const config = (column.config ?? {}) as NumberFormatConfig;
+    const isPercent = config.format === "percent";
+    const { prefix, suffix } = numberAffixes(config);
 
-    const initialValue = value !== null && value !== undefined ? String(value) : "";
+    const initialValue =
+      typeof value === "number" ? String(isPercent ? percentToInput(value) : value) : "";
 
-    const handleChange = useMemoizedFn((value: string) => {
-      const parsedNumber = parseNumber(formatNumber(value, config));
-      onCellValueChange(parsedNumber);
+    const handleChange = useMemoizedFn((text: string) => {
+      const parsed = parseNumber(text);
+      onCellValueChange(parsed !== null && isPercent ? inputToPercent(parsed) : parsed);
     });
 
     useUnmount(() => {
@@ -31,17 +37,19 @@ const NumberEditor: React.FC<NumberEditorProps> = memo(
     });
 
     return (
-      <div className="relative h-full w-full">
+      <div className="relative flex h-full w-full items-center gap-0.5 px-2 tabular-nums [[data-table-cell]_&]:justify-end">
+        {prefix && <span className="text-ink-3 shrink-0">{prefix}</span>}
         <EditText
           defaultFocus={true}
-          defaultValue={formatNumber(initialValue, config)}
+          defaultValue={initialValue}
           contentEditable={true}
           onChange={handleChange}
           onBlur={onFinishEdit}
           onPressEnter={() => onFinishEdit(true)}
-          className="flex h-full w-full items-center px-2 py-2"
+          className="flex h-full min-w-0 flex-1 items-center py-2 [[data-table-cell]_&]:flex-initial [[data-table-cell]_&]:text-right"
           isSlateEditor
         />
+        {suffix && <span className="text-ink-3 shrink-0">{suffix}</span>}
       </div>
     );
   }

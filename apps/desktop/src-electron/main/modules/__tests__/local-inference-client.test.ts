@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InferenceClient } from "../local-inference/client";
 import type { InferenceInput, InferenceRequest } from "../local-inference/protocol";
 import { must } from "../../test-support";
+import { perfDiagnostics } from "../perf-record";
 
 const electron = vi.hoisted(() => ({ fork: vi.fn(), once: vi.fn() }));
 vi.mock("electron", () => ({
@@ -12,6 +13,7 @@ vi.mock("electron", () => ({
 }));
 
 class FakeProcess extends EventEmitter {
+  pid = 12345;
   postMessage = vi.fn();
   kill = vi.fn();
   ready() {
@@ -52,6 +54,60 @@ afterEach(() => {
 });
 
 describe("本地推理子进程调度", () => {
+  it("原生阶段与请求共享任务身份，迟到回收诊断仍保留且不混入正文", async () => {
+    const pending = client.request(input("private-body"), "interactive");
+    child.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    const request = must(child.postMessage.mock.lastCall, "推理请求")[0] as InferenceRequest;
+    child.complete();
+    await pending;
+    child.emit("message", {
+      kind: "diagnostic",
+      id: request.id,
+      event: {
+        t: Date.now(),
+        kind: "stage",
+        label: "inference.context-recycle",
+        operationId: request.trace?.operationId,
+        context: { backend: "cpu", body: "private-body" },
+        values: { tokenCount: 480, body: "private-body" },
+      },
+    });
+    const event = perfDiagnostics
+      .snapshot()
+      .events.findLast(row => row.label === "inference.context-recycle");
+    expect(event).toMatchObject({
+      operationId: request.trace?.operationId,
+      source: { pid: child.pid, service: "local-inference" },
+      context: { backend: "cpu" },
+      values: { tokenCount: 480 },
+    });
+    expect(JSON.stringify(event)).not.toContain("private-body");
+  });
+  it("未加载时卸载不创建子进程，已加载时等待释放应答后可重新加载", async () => {
+    await client.unload();
+    expect(electron.fork).not.toHaveBeenCalled();
+    const first = client.request(input("迁移前"), "interactive");
+    child.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    child.complete();
+    await first;
+    const unloading = client.unload();
+    let released = false;
+    void unloading.then(() => {
+      released = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(released).toBe(false);
+    const request = must(child.postMessage.mock.lastCall, "卸载请求")[0] as InferenceRequest;
+    child.emit("message", { kind: "result", id: request.id, result: { kind: "unload" } });
+    await unloading;
+    const next = client.request(input("迁移后"), "interactive");
+    await vi.advanceTimersByTimeAsync(0);
+    child.complete();
+    await expect(next).resolves.toMatchObject({ kind: "embed" });
+  });
+
   it("等待握手且只派发一条任务，查询在当前文本结束后优先执行", async () => {
     const first = client.request(input("重建一"), "background");
     expect(child.postMessage).not.toHaveBeenCalled();

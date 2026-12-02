@@ -17,10 +17,15 @@ import {
   Clock,
   History,
   ListTodo,
+  MapPin,
   MoreHorizontal,
   Pencil,
   Trash2,
+  Video,
 } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { toast } from "../../components/toast";
+import { isLocationLink, locationUrl } from "./location";
 import { isEditorContentEmpty } from "../cards/editorContentUtils";
 import { useEdgeFade } from "../../hooks/useScrollState";
 import { eventColorValue } from "./constants";
@@ -104,6 +109,7 @@ export function CalendarEventDetailPage({
       ? translate(calendarTitle === "截止任务" ? "source.todoDeadline" : "source.todoRecurring")
       : calendarTitle;
   const hasDetail = !isEditorContentEmpty(event.detailContent);
+  const location = event.location?.trim();
   const crossDay = event.endDate !== null && event.endDate !== event.startDate;
   const timeMain = crossDay
     ? `${formatDateTimeLine(event.startDate, event.startTime, event.allDay, { locale, t: translate })} – ${formatDateTimeLine(
@@ -192,6 +198,32 @@ export function CalendarEventDetailPage({
                 </span>
               </span>
             </div>
+            {location && (
+              <div className="flex items-center gap-[13px] border-b border-[var(--tau-line-2)] py-3.5 last:border-b-0">
+                <span className="bg-page text-ink-2 grid h-[34px] w-[34px] flex-none place-items-center rounded-[11px]">
+                  {isLocationLink(location) ? (
+                    <Video size={17} strokeWidth={2} />
+                  ) : (
+                    <MapPin size={17} strokeWidth={2} />
+                  )}
+                </span>
+                <span className="text-ink-1 min-w-0 flex-1 text-[13.5px] font-bold break-words select-text">
+                  {location}
+                </span>
+                <button
+                  type="button"
+                  className="text-accent flex flex-none items-center gap-0.5 text-[13px] font-extrabold"
+                  onClick={() =>
+                    void openUrl(locationUrl(location)).catch(() =>
+                      toast({ type: "error", text: translate("event.openLocationFailed") })
+                    )
+                  }
+                >
+                  {translate(isLocationLink(location) ? "event.openLink" : "event.navigate")}
+                  <ChevronRight size={15} strokeWidth={2.6} />
+                </button>
+              </div>
+            )}
           </div>
 
           {isPomodoroEvent || isTodoEvent ? (

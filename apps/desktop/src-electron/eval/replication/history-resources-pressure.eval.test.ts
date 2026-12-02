@@ -16,6 +16,11 @@ vi.mock("../../main/modules/database", () => ({
   default: {
     databases: host.databases,
     getDatabase: (name: string) => host.databases.get(name),
+    replicaResourceContext: (name: string) => {
+      const db = host.databases.get(name);
+      if (!db) throw new Error("resource database missing");
+      return { directory: dirname(db.name), home: dirname(host.directory), locationId: name };
+    },
     replicaIncludes: (name: string, table: string) =>
       host.databases.has(name) &&
       ["resource_blobs", "content_document_states", "content_history_resources"].includes(table),
@@ -34,7 +39,7 @@ vi.mock("../../main/modules/database", () => ({
 vi.mock("../../main/utils/PathUtil", () => ({ default: { getAppDir: () => host.directory } }));
 vi.mock("../../main/modules/video-note-index-queue");
 import * as Y from "yjs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";

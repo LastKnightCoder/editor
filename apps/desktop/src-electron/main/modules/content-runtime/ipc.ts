@@ -24,15 +24,14 @@ import {
 import type { CollaborationIpcContext, RuntimeSession } from "../collaboration/types";
 import { validateContentContractsSync } from "@tau/db-schema/content-contracts-node";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
-import { isVideoFile } from "../collaboration/asset-service";
 import { saveSourceInput } from "./recovery";
 import { contentRevision } from "../collaboration/content-sessions";
 import { localContentHistoryId } from "../collaboration/session-identity";
-import type { CollaborationImageFile } from "../../../../shared/collaboration-image-storage";
 import { prepareReplicaResourceReference } from "./resource-preparation";
 import { RESOURCE_REFERENCE_PREFIX } from "@tau/db-schema/replication";
 import { HistoryResourceSets } from "./history-resources";
 import { mapContractDocumentResources } from "@tau/collaboration";
+import type { LibraryIpcRegistration } from "../../services/library-storage/ipc-router";
 
 type Commands = Omit<typeof localContentCommands, "openContent">;
 export type ContentIpcContext = Pick<
@@ -583,36 +582,17 @@ export function registerContentIpc(
     check();
     return { session, check };
   };
-  handle("uploadSharedResource", async (event, viewId: string, file: CollaborationImageFile) => {
-    const { session, check } = resourceView(event, viewId);
-    if (!(file.bytes instanceof Uint8Array)) throw new Error("文件数据无效");
-    if (session.info.mode === "local" || (session.info.role !== "editor" && !isVideoFile(file)))
-      throw new Error("作者图片必须使用自己的存储配置");
-    if (!isVideoFile(file) && file.bytes.byteLength > 25 * 1024 * 1024)
-      throw new Error("文件超过 25 MB");
-    const reference = isVideoFile(file)
-      ? await context.assets.keepLocalFile(session.info.id, file)
-      : await context.assets.enqueue(session.info.id, file);
-    check();
-    if (context.assets.hasPending(session.info.id)) {
-      session.provider?.detach();
-      session.info.pending = true;
-      context.changed(session);
-      void context.flushResources?.();
-    }
-    return reference;
-  });
   handle("prepareResource", async (event, viewId: string, reference: string) => {
     const { session, check } = resourceView(event, viewId);
     if (typeof reference !== "string" || !reference) throw new Error("上传未返回资源地址");
     if (session.info.mode === "local")
       return prepareReplicaResourceReference(context, session, reference, check);
-    if (session.info.role !== "owner") throw new Error("成员图片必须先上传到协作服务器");
-    const prepared = await context.assets.shareReference(
+    if (session.info.role !== "owner" && session.info.role !== "editor")
+      throw new Error("当前成员没有编辑权限");
+    const prepared = await context.assets.prepareReference(
       session.info.serverUrl,
       session.info.id,
       reference,
-      "",
       true
     );
     check();
@@ -653,15 +633,16 @@ export function registerContentIpc(
 export function registerLocalContentIpc(
   context: ContentIpcContext & {
     openContent: OpenContentHandler;
-  }
+  },
+  registration: LibraryIpcRegistration = ipcMain
 ): () => void {
   const channels: string[] = [];
   const register: typeof ipcMain.handle = (channel, handler) => {
-    ipcMain.handle(channel, handler);
+    registration.handle(channel, handler);
     channels.push(channel);
   };
   const remove = () => {
-    for (const channel of channels) ipcMain.removeHandler(channel);
+    for (const channel of channels) registration.removeHandler(channel);
   };
   try {
     register(localContentCommands.openContent.channel, context.openContent);

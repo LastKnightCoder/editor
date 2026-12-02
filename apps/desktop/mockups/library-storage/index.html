@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>数据库存储位置与迁移 · 设计方案总览</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<style>
+body { background: var(--page); }
+.doc { max-width: 980px; margin: 0 auto; padding: 28px 32px 80px; }
+.doc h1 { font-size: 24px; margin: 8px 0 4px; }
+.doc h2 { font-size: 17px; margin: 36px 0 10px; padding-top: 14px; border-top: 1px solid var(--line-1); }
+.doc h3 { font-size: 14px; margin: 18px 0 6px; }
+.doc p, .doc li { color: var(--ink-2); }
+.doc b { color: var(--ink-1); }
+.doc table { width: 100%; border-collapse: collapse; font-size: 12.5px; background: var(--surface); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow-card); margin: 8px 0; }
+.doc th, .doc td { text-align: left; padding: 7px 10px; border-top: 1px solid var(--line-1); vertical-align: top; }
+.doc th { background: var(--hover); color: var(--ink-1); font-weight: 600; border-top: 0; }
+.doc td { color: var(--ink-2); }
+.doc code { font-family: var(--mono); font-size: 12px; background: var(--hover); padding: 0 4px; border-radius: 4px; color: var(--ink-1); }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 14px 0; }
+.cards a { display: block; padding: 14px 16px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-card); color: var(--ink-1); text-decoration: none; }
+.cards a:hover { box-shadow: var(--shadow-lift); }
+.cards a span { display: block; color: var(--ink-3); font-size: 12px; margin-top: 4px; }
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 4px; font-size: 12.5px; }
+.flow .n { padding: 4px 10px; border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-card); color: var(--ink-1); }
+.flow .n.ok { background: var(--ok-soft); color: var(--ok); }
+.flow .n.bad { background: var(--danger-soft); color: var(--danger); }
+.flow .n.warn { background: var(--warn-soft); color: var(--warn); }
+.flow .n.acc { background: var(--accent-soft); color: var(--accent-text); }
+.flow .ar { color: var(--ink-3); }
+.flow .lb { color: var(--ink-3); font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div class="mock-bar" id="bar"></div>
+<div class="doc">
+<h1>数据库存储位置与迁移 · 界面与交互方案</h1>
+<p>覆盖首次建库、设置里的数据库管理、更改位置、启动迁移、迁移结果、位置不可用和模型目录七块。这是待确认的方案，实现代码尚未改动。样板页右上角「说明 N」展开每个场景的规则，「标注 A」显示关键标注。</p>
+<div class="cards">
+  <a href="create.html">首次建库<span>已填写、空表单、重名、目标已有内容、位置不可用、创建中、创建失败</span></a>
+  <a href="settings.html">设置 · 数据库<span>日常、更多菜单、移出列表、新建、保留文件、两种失败横幅、窄窗口</span></a>
+  <a href="move.html">更改位置<span>可以开始、未选位置、目标冲突、与原位置重叠、任务未结束、正在保存</span></a>
+  <a href="startup.html">启动迁移<span>四步进度、已知/未知总量、已切换、中断后继续、完整演示</span></a>
+  <a href="result.html">迁移结果<span>成功、有保留文件、未切换失败、空间不足、已切换收尾失败</span></a>
+  <a href="offline.html">位置不可用<span>找不到文件夹、重新定位选错、早期版本库、登记读取失败</span></a>
+  <a href="model.html">模型目录<span>跟随数据库、单独位置、恢复跟随确认、正在使用</span></a>
+</div>
+
+<h2>① 范围</h2>
+<p>只重做界面和交互，数据安全逻辑保持现状。<b>不做</b>：暂停、取消、后台迁移、删除数据。界面上不出现事务、位置代次、候选目录、资源扫描这类内部概念。</p>
+
+<h2>② 主流程</h2>
+<div class="flow"><span class="n">设置 · 本地数据库</span><span class="ar">→</span><span class="n">更改位置…</span><span class="ar">→</span><span class="n">选择放在哪里</span><span class="ar">→</span><span class="n acc">保存并重启</span><span class="ar">→</span><span class="n">启动迁移页</span><span class="ar">→</span><span class="n ok">进入应用 · 结果提示</span></div>
+<h3>失败的两种结局</h3>
+<div class="flow"><span class="lb">未切换（locationChanged = false）</span><span class="n bad">仍在使用原位置</span><span class="ar">→</span><span class="n">重试 / 改迁到其他位置</span></div>
+<div class="flow"><span class="lb">已切换（locationChanged = true）</span><span class="n warn">已在使用新位置</span><span class="ar">→</span><span class="n">完成剩余步骤</span><span class="lb">不提供回到原位置</span></div>
+
+<h2>③ 内部阶段与界面步骤</h2>
+<table><tr><th style="width:40%">内部阶段</th><th>界面步骤</th><th style="width:30%">进度</th></tr>
+<tr><td><code>checking</code></td><td>① 检查迁移记录和新位置</td><td>不定进度</td></tr>
+<tr><td><code>copying</code> <code>copied</code></td><td>② 复制并校验文件</td><td>totalBytes &gt; 0 时显示字节与百分比</td></tr>
+<tr><td><code>adapting</code> <code>ready</code></td><td>③ 整理资源和模型</td><td>不定进度</td></tr>
+<tr><td><code>published</code> <code>restarting</code> <code>committed</code></td><td>④ 切换到新位置</td><td>不定进度；说明改为「已切换」</td></tr>
+</table>
+
+<h2>④ 错误码与界面去向</h2>
+<table><tr><th style="width:22%">错误码</th><th>出现在</th><th style="width:40%">界面处理</th></tr>
+<tr><td><code>invalid-name</code></td><td>建库</td><td>名称下方就地提示</td></tr>
+<tr><td><code>conflict</code></td><td>建库、更改位置</td><td>不覆盖；换名称或换位置</td></tr>
+<tr><td><code>invalid-path</code> <code>unavailable</code></td><td>建库、更改位置、启动</td><td>路径下方提示；启动时进「位置不可用」页</td></tr>
+<tr><td><code>busy</code></td><td>更改位置</td><td>留在弹窗，等任务结束再点</td></tr>
+<tr><td><code>no-space</code></td><td>复制中</td><td>未切换失败；写清差额，换位置或重试</td></tr>
+<tr><td><code>source-changed</code> <code>io</code></td><td>迁移中</td><td>按 locationChanged 分到两种失败</td></tr>
+<tr><td><code>identity-mismatch</code></td><td>重新定位</td><td>说明选错了，不改任何登记</td></tr>
+<tr><td><code>invalid-registry</code></td><td>启动</td><td>不当作新用户：只给重试和打开已有</td></tr>
+</table>
+
+<h2>⑤ 关键取舍</h2>
+<ul>
+<li>建库和迁移都只让用户选<b>放在哪里</b>，最终文件夹 = 位置 \ 库名，实时显示并加粗最后一段。</li>
+<li>其他数据库只能「移出列表」，文件保留；没有删除入口。</li>
+<li>原位置保留的共用文件默认折叠，只说明原因，不建议删除。</li>
+<li>模型「恢复跟随」不会搬模型，所以加一次确认。</li>
+<li>位置不可用页里「仍要进入应用」弱化为文字链接。</li>
+</ul>
+</div>
+<script type="module">
+import { PLANS } from "./shared.js";
+document.getElementById("bar").innerHTML = `<b>数据库存储</b>${PLANS.map(([f, t]) => `<a href="${f}" class="${f === "index.html" ? "on" : ""}">${t}</a>`).join(" · ")}<span class="sp"></span><button class="mb-btn" id="tg-mode">深浅</button>`;
+document.getElementById("tg-mode").onclick = () => {
+  const h = document.documentElement;
+  h.dataset.mode = h.dataset.mode === "dark" ? "light" : "dark";
+};
+</script>
+</body>
+</html>

@@ -1,7 +1,15 @@
 import { QUERY_SOURCES, isQuerySource } from "../catalog";
 import { collectQueryData, executeQuery, parseQuery } from "../dsl";
 import { validateQueryResult } from "../result";
-import type { QueryContext, QueryReader, QueryRecord, QuerySource, QueryValue } from "../types";
+import { legacyQueryDetail } from "../detail";
+import type {
+  QueryContext,
+  QueryDetailTarget,
+  QueryReader,
+  QueryRecord,
+  QuerySource,
+  QueryValue,
+} from "../types";
 
 const context: QueryContext = {
   now: Date.parse("2026-11-26T09:00:00+08:00"),
@@ -113,14 +121,24 @@ export async function verifyQueryExamples(markdown: string): Promise<string[]> {
   const errors: string[] = [];
   for (const empty of [false, true]) {
     const read = reader(empty);
+    const details = new WeakMap<object, QueryDetailTarget | null>();
     const data = Object.fromEntries(
       Object.keys(QUERY_SOURCES).map(source => {
         if (!isQuerySource(source)) throw new Error("来源无效");
         return [
           source,
           {
-            collect: async (options: Record<string, QueryValue> = {}) =>
-              (await collectQueryData(read, source, options)).items,
+            collect: async (options: Record<string, QueryValue> = {}) => {
+              const page = await collectQueryData(read, source, options);
+              for (const row of page.items)
+                details.set(
+                  row,
+                  Object.hasOwn(row, "source")
+                    ? legacyQueryDetail([{ key: "source", title: "来源", type: "entity" }], row)
+                    : null
+                );
+              return page.items;
+            },
           },
         ];
       })
@@ -132,7 +150,10 @@ export async function verifyQueryExamples(markdown: string): Promise<string[]> {
         else {
           const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor;
           validateQueryResult(
-            await new AsyncFunction("data", "ctx", '"use strict";\n' + block.code)(data, context)
+            await new AsyncFunction("data", "ctx", '"use strict";\n' + block.code)(data, {
+              ...context,
+              detail: (row: object) => details.get(row) ?? null,
+            })
           );
         }
       } catch (error) {

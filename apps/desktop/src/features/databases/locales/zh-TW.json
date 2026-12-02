@@ -37,5 +37,12 @@
   "create.hint.calendar": "日程、開始、結束、全天",
   "create.hint.diary": "日期、標籤、字數",
   "create.hint.whiteboards": "標題、標籤、頁數",
-  "create.failed": "建立失敗"
+  "create.failed": "建立失敗",
+  "view.menu.file.title": "從檔案匯入",
+  "view.menu.file.hint": "CSV 或 Excel，匯入前確認每欄的類型",
+  "view.import.dropTitle": "放開以匯入為新資料庫",
+  "view.import.dropHint": "下一步確認每欄的類型",
+  "view.import.unsupported": "只能匯入 CSV、TSV 或 Excel（.xlsx）檔案",
+  "view.import.readFailed": "無法讀取這個檔案",
+  "view.import.createFailed": "無法建立資料庫，請重試"
 }

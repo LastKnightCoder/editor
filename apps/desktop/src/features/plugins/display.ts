@@ -1,12 +1,15 @@
 import type { PluginInfo } from "@tau/plugins/host";
 import type { PluginContributionKind } from "@tau/plugins/host";
-import type { PluginSystemAccess, PluginCategory } from "@tau/plugins/package";
+import type { PluginSystemAccess } from "@tau/plugins/package";
 import type { PluginSourceKind, StaticPackageKind, InstalledPlugin, VersionNote } from "./model";
-import { pluginTranslator, type PluginMessageKey } from "./i18n";
+import { pluginMessages, pluginTranslator, type PluginMessageKey } from "./i18n";
 const t = pluginTranslator.t;
 
 /** 详情页的显示顺序与文案，按实际注册的稳定类型统计。 */
 export const CONTRIBUTION_LABELS: Record<PluginContributionKind, string> = {
+  get importer() {
+    return t("contribution.importer");
+  },
   get page() {
     return t("contribution.page");
   },
@@ -43,6 +46,9 @@ export const CONTRIBUTION_LABELS: Record<PluginContributionKind, string> = {
   get video() {
     return t("contribution.video");
   },
+  get audio() {
+    return t("contribution.audio");
+  },
   get publish() {
     return t("contribution.publish");
   },
@@ -78,6 +84,15 @@ export const CONTRIBUTION_LABELS: Record<PluginContributionKind, string> = {
   },
   get "notebook-output"() {
     return t("contribution.notebook-output");
+  },
+  get "agent-extension-provider"() {
+    return t("contribution.agent-extension-provider");
+  },
+};
+/** 用户不熟悉的贡献类型附一句说明。 */
+export const CONTRIBUTION_HINTS: Partial<Record<PluginContributionKind, string>> = {
+  get "agent-extension-provider"() {
+    return t("contribution.agent-extension-provider.hint");
   },
 };
 export const SYSTEM_ACCESS_LABELS: Record<PluginSystemAccess, string> = {
@@ -138,8 +153,11 @@ export const STATIC_PACKAGE_LABELS: Record<StaticPackageKind, { kind: string; st
   },
 };
 
-export function categoryLabel(id: PluginCategory): string {
-  return t(`category.${id}` as PluginMessageKey);
+export function categoryLabel(id: string): string {
+  const key = `category.${id}`;
+  return Object.hasOwn(pluginMessages.resources[pluginMessages.fallbackLocale], key)
+    ? t(key as PluginMessageKey)
+    : id;
 }
 export function installedPluginError(plugin: InstalledPlugin): string | undefined {
   return plugin.errorCode === "cleanup-unconfirmed" ? t("error.cleanupUnconfirmed") : plugin.error;

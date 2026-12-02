@@ -64,6 +64,7 @@ import {
 import { SettingsGroup, SettingsNote } from "../components/SettingsGroup";
 import { StatusChip } from "../components/StatusChip";
 import { EmbeddingActiveGroup } from "./EmbeddingActiveGroup";
+import { ModelDirectoryRow } from "../components/ModelDirectoryRow";
 
 const DOWNLOAD_SOURCE_OPTIONS = [
   { value: "modelscope", label: "ModelScope" },
@@ -112,6 +113,7 @@ export function EmbeddingSection() {
     runtime?.listSettings().filter(item => item.definition.target === "embeddings") ?? [];
 
   /* ── 本地模型列表（getEmbeddingModels 实读 + 下载进度） ── */
+  const modelsRequest = useRef(0);
   const [localModels, setLocalModels] = useState<EmbeddingModelInfo[]>([]);
   const [localLoadError, setLocalLoadError] = useState<string | { code: "modelsLoadFailed" }>("");
   const localLoadMessage =
@@ -206,8 +208,10 @@ export function EmbeddingSection() {
   };
 
   const loadLocalModels = useCallback(async () => {
+    const request = ++modelsRequest.current;
     try {
       const result = await getEmbeddingModels();
+      if (request !== modelsRequest.current) return;
       if (result.success && result.data) {
         setLocalModels(result.data);
         setLocalLoadError("");
@@ -216,6 +220,7 @@ export function EmbeddingSection() {
         setLocalLoadError(result.error || { code: "modelsLoadFailed" });
       }
     } catch (error) {
+      if (request !== modelsRequest.current) return;
       setLocalModels([]);
       setLocalLoadError(error instanceof Error ? error.message : String(error));
     }
@@ -337,6 +342,15 @@ export function EmbeddingSection() {
         }
         description={embeddingText("ui.runsOfflineOnThisDeviceWithoutAPI")}
       >
+        <ModelDirectoryRow
+          kind="embedding"
+          currentModel={activeModel?.model}
+          disabled={downloadingModel !== null}
+          onRefresh={() => {
+            setHealthInfo(null);
+            void loadLocalModels();
+          }}
+        />
         {localLoadError ? (
           <div className="text-tau-meta text-ink-2 flex items-center gap-2 px-3 py-3">
             <span className="text-danger">

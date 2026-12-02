@@ -44,7 +44,7 @@ const SEARCH_SQL: Record<RowKind, (kw: boolean) => string> = {
     ORDER BY a.update_time DESC LIMIT @limit`,
   project_item:
     kw => `SELECT p.id, p.update_time AS t FROM project_item p LEFT JOIN content_snapshots ct ON ct.id = p.content_id
-    WHERE p.content_id IS NOT NULL ${kw ? "AND (p.title LIKE @kw OR ct.content LIKE @kw)" : ""}
+    WHERE p.project_item_type = 'document' AND p.content_id > 0 ${kw ? "AND (p.title LIKE @kw OR ct.content LIKE @kw)" : ""}
     ORDER BY p.update_time DESC LIMIT @limit`,
   project:
     kw => `SELECT id, update_time AS t FROM project WHERE archived = 0 ${kw ? "AND title LIKE @kw" : ""}
@@ -101,6 +101,7 @@ const CHAT_SCOPE_LABEL: Record<string, string> = {
   "main-chat": "对话",
   "pdf-chat": "PDF 对话",
   "video-note-chat": "视频笔记对话",
+  "audio-note-chat": "音频笔记对话",
   "vibe-learning-chat": "Notebook 对话",
 };
 

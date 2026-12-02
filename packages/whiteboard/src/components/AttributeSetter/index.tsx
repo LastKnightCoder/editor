@@ -3,8 +3,18 @@ import { useRef, useSyncExternalStore } from "react";
 import { useBoard, useSelection, usePresentationState } from "../../hooks";
 import { BoardElement, Operation, FrameElement, type Selection } from "../../types";
 import { SelectionContext } from "../../context";
-import { BoardUtil, FrameUtil, PathUtil } from "../../utils";
+import {
+  BoardUtil,
+  FrameUtil,
+  PathUtil,
+  commitElementChanges,
+  getArrangeTargets,
+  isLockedOnBoard,
+} from "../../utils";
+import { ChromeGap } from "../../chrome";
+import { LockButton, LockedBar, MoreMenuButton } from "./EditActions";
 import FloatingAttrBar from "./FloatingAttrBar";
+import { TiltSetter } from "./TiltSetter";
 
 const AttributeSetterContent = ({ suspended = false }: { suspended?: boolean }) => {
   const selection = useSelection();
@@ -39,38 +49,7 @@ const AttributeSetterContent = ({ suspended = false }: { suspended?: boolean }) 
 
   const onMultiElementsChange = useMemoizedFn((newElements: BoardElement[]) => {
     if (!selection || suspended) return;
-
-    const ops: Operation[] = [];
-    const selectedElements = selection.selectedElements;
-    const notChangedElements = selectedElements.filter(
-      el => !newElements.map(el => el.id).includes(el.id)
-    );
-
-    const capService = board.capabilityService;
-
-    newElements.forEach(newElement => {
-      const path = PathUtil.getPathByElement(board, newElement);
-      if (!path) return;
-
-      const currentElement = PathUtil.getElementByPath(board, path);
-      if (!currentElement) return;
-
-      // 容器（Frame/Column）与 RootOnly 元素（mind-node 根）移动时，
-      // 子元素需要随容器一起平移：用子树平移 ops，避免 set_node 写入 children。
-      ops.push(...capService.buildElementMoveOps(currentElement, newElement, path));
-    });
-
-    ops.push({
-      type: "set_selection",
-      properties: selection,
-      newProperties: {
-        ...selection,
-        selectedElements: [...notChangedElements, ...newElements],
-      },
-    });
-    if (ops.length > 0) {
-      board.apply(ops);
-    }
+    commitElementChanges(board, newElements);
   });
 
   if (isPresentationMode) return null;
@@ -87,12 +66,18 @@ const AttributeSetterContent = ({ suspended = false }: { suspended?: boolean }) 
     return null;
   }
 
-  const noArrowElements = validElements.filter(el => el.type !== "arrow");
+  if (validElements.length > 0 && validElements.every(element => isLockedOnBoard(board, element))) {
+    return (
+      <FloatingAttrBar elements={validElements}>
+        <LockedBar />
+        <MoreMenuButton elements={validElements} />
+      </FloatingAttrBar>
+    );
+  }
 
-  // 多选对齐时剔除任何容器（Frame/Column/MindNode 等）的内部元素，
+  // 多选对齐时剔除连线、锁定元素与容器（Frame/Column/MindNode 等）的内部元素，
   // 避免内部元素被独立平移破坏容器布局；容器自身移动已通过子树平移携带子元素。
-  const containerDescendantIds = BoardUtil.getContainerDescendantIds(board);
-  const alignElements = noArrowElements.filter(el => !containerDescendantIds.has(el.id));
+  const alignElements = getArrangeTargets(board, validElements);
 
   // 多选元素的情况：对齐 / 均分只作用于可对齐元素，笔触作用于全部选中元素（含连线）
   if (validElements.length > 1) {
@@ -105,6 +90,7 @@ const AttributeSetterContent = ({ suspended = false }: { suspended?: boolean }) 
           sketchTargets={validElements}
           onChange={onMultiElementsChange}
         />
+        <MoreMenuButton elements={validElements} />
       </FloatingAttrBar>
     );
   }
@@ -114,14 +100,17 @@ const AttributeSetterContent = ({ suspended = false }: { suspended?: boolean }) 
     const element = validElements[0];
 
     const Component = inspectors[element.type];
+    const tiltMax = board.extensions?.getElementDefinition(element.type)?.interaction?.tilt?.max;
 
-    if (Component) {
-      return (
-        <FloatingAttrBar elements={[element]}>
-          <Component onChange={onElementChange} element={element} />
-        </FloatingAttrBar>
-      );
-    }
+    return (
+      <FloatingAttrBar elements={[element]}>
+        {Component && <Component onChange={onElementChange} element={element} />}
+        {tiltMax && <TiltSetter element={element} max={tiltMax} onChange={onElementChange} />}
+        {(Component || tiltMax) && <ChromeGap />}
+        <LockButton />
+        <MoreMenuButton elements={[element]} />
+      </FloatingAttrBar>
+    );
   }
 
   return null;

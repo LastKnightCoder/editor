@@ -42,11 +42,13 @@ export interface DatabaseRowChanges {
   upsert: RowData[];
   remove: string[];
   inserted?: string[];
+  expected?: RowData[];
 }
 
 export interface DatabaseDataChange {
   rows: DatabaseRowChanges;
   columnsChanged?: boolean;
+  expectedColumns?: ColumnDef[];
 }
 
 // ============ View Types ============
@@ -118,6 +120,28 @@ export type AggregateOp =
  * 扩展可贡献带命名空间的表尾算子；主进程对该值只校验字符串、原样保留。
  */
 export type FooterSpec = { kind: "aggregate"; op: string } | { kind: "expr"; expr: FormulaExpr };
+
+// ============ Relation Types ============
+
+/** 关联列：单元格值为目标表行 id 数组（按用户选择顺序） */
+export interface RelationColumnConfig {
+  targetTableId: number;
+  limit: "one" | "many";
+  /** 双向关联时对方表中的反向列；两列互相记录 */
+  reverseColumnId?: string;
+  /** 新建双向关联时对方列的标题；写路径建好反向列后改为记录 reverseColumnId */
+  reverseTitle?: string;
+}
+
+/** 引用列的取值方式：show 原样列出目标字段的值，其余与表尾汇总一致 */
+export type LookupOp = "show" | AggregateOp;
+
+/** 引用列：经本表的关联列读取目标表某个字段；值不落库，读取时计算 */
+export interface LookupColumnConfig {
+  relationColumnId: string;
+  targetColumnId: string;
+  op: LookupOp;
+}
 
 // ============ Formula Types ============
 
@@ -229,7 +253,10 @@ export interface DatabaseHookResult {
   table: DataTable | null;
   views: DataTableView[];
   activeViewId: number | null;
-  onDataChange?: (data: DatabaseData, change?: DatabaseDataChange) => Promise<void> | void;
+  onDataChange?: (
+    data: DatabaseData,
+    change?: DatabaseDataChange
+  ) => Promise<DatabaseData | void> | DatabaseData | void;
   onViewConfigChange?: (config: TableViewConfig) => Promise<void> | void;
   onActiveViewIdChange?: (viewId: number | null) => Promise<void> | void;
   onCreateView?: (view: CreateDataTableView) => Promise<DataTableView | null>;

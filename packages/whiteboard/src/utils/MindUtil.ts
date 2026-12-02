@@ -696,7 +696,9 @@ export class MindUtil {
       visibleMindNodes.push({ node, layout });
       visibleChildren(node).forEach(child => collectVisibleNodes(child, layout));
     };
-    roots.forEach(root => collectVisibleNodes(root, getMindLayout(root)));
+    roots
+      .filter(root => !root.locked)
+      .forEach(root => collectVisibleNodes(root, getMindLayout(root)));
 
     let nearestTarget: MindDragTarget | null = null;
     const dragCenterPoint = {

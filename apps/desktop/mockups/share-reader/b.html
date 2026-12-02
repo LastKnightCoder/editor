@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>分享阅读页 · B 桌上一页</title>
+    <link rel="stylesheet" href="shared.css" />
+    <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+    <style>
+      /* 页面底上放一张纸；工具贴在纸的右缘外侧，随滚动停在原位 */
+      .desk {
+        display: flex;
+        justify-content: center;
+        gap: 12px;
+        padding: 56px 24px 72px;
+      }
+      .sheet {
+        flex: 0 1 760px;
+        min-width: 0;
+        box-sizing: border-box;
+        padding: 72px 80px 88px;
+        border-radius: 18px;
+        background: var(--surface);
+        box-shadow: var(--shadow-card);
+      }
+      .rail {
+        position: sticky;
+        top: 56px;
+        align-self: flex-start;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        width: 32px;
+      }
+      /* 左侧占位与右侧工具同宽，纸面保持居中 */
+      .desk::before {
+        content: "";
+        flex: 0 0 32px;
+      }
+      .title {
+        margin: 0 0 36px;
+        font-size: 32px;
+        line-height: 1.35;
+        font-weight: 700;
+        text-wrap: balance;
+      }
+
+      @container (max-width: 640px) {
+        .desk {
+          display: block;
+          padding: 0;
+        }
+        .desk::before {
+          display: none;
+        }
+        .sheet {
+          padding: 60px 22px 64px;
+          border-radius: 0;
+          box-shadow: none;
+        }
+        .title {
+          font-size: 26px;
+          margin-bottom: 26px;
+        }
+        /* 手机：工具收成右上角一排，叠在纸上 */
+        .rail {
+          position: absolute;
+          top: 8px;
+          right: 6px;
+          z-index: 10;
+          flex-direction: row;
+          width: auto;
+        }
+        .stage {
+          background: var(--surface);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="stage">
+      <div class="fade-scroll">
+        <div class="desk">
+          <article class="sheet">
+            <h1 class="title" data-title></h1>
+            <div class="prose" data-content></div>
+          </article>
+          <div class="rail">
+            <button class="ib tip-left" data-action="theme"></button>
+            <button
+              class="ib tip-left"
+              data-action="copy"
+              data-tip="复制链接"
+              aria-label="复制链接"
+            >
+              <i data-lucide="link"></i>
+            </button>
+            <button class="ib tip-left" data-action="report" data-tip="举报" aria-label="举报">
+              <i data-lucide="flag"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module">
+      import { mount } from "./shared.js";
+      mount();
+    </script>
+  </body>
+</html>

@@ -290,7 +290,27 @@ CREATE TABLE IF NOT EXISTS video_notes (
         meta_info TEXT NOT NULL,
         description TEXT DEFAULT '',
         transcript TEXT DEFAULT ''
-      , transcript_segments TEXT DEFAULT '', transcript_word_segments TEXT DEFAULT '', summary TEXT DEFAULT '', highlights TEXT DEFAULT '[]', insights TEXT DEFAULT '');
+      , transcript_segments TEXT DEFAULT '', transcript_word_segments TEXT DEFAULT '', summary TEXT DEFAULT '', highlights TEXT DEFAULT '[]', insights TEXT DEFAULT '', speakers TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS audio_note_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        create_time INTEGER NOT NULL,
+        update_time INTEGER NOT NULL,
+        source_id INTEGER NOT NULL,
+        content_id INTEGER NOT NULL,
+        title TEXT NOT NULL DEFAULT ''
+      );
+CREATE TABLE IF NOT EXISTS audio_note_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        create_time INTEGER NOT NULL,
+        update_time INTEGER NOT NULL,
+        meta_info TEXT NOT NULL,
+        duration_ms INTEGER,
+        transcript TEXT DEFAULT '',
+        transcript_segments TEXT DEFAULT '',
+        transcript_word_segments TEXT DEFAULT '',
+        speakers TEXT DEFAULT '',
+        insights TEXT DEFAULT ''
+      );
 
 CREATE TABLE IF NOT EXISTS content_contract_definitions (
   hash TEXT PRIMARY KEY NOT NULL,
@@ -424,6 +444,7 @@ CREATE TABLE IF NOT EXISTS content_history_versions (
   target_id TEXT REFERENCES content_history_versions(id) DEFERRABLE INITIALLY DEFERRED,
   checkpoint INTEGER NOT NULL CHECK (checkpoint IN (0,1)),
   metadata TEXT NOT NULL,
+  payload_codec TEXT NOT NULL DEFAULT 'raw' CHECK(payload_codec IN ('raw','gzip-v1') AND (payload_codec='raw' OR length(state)>=54)),
   state BLOB CHECK (length(state) BETWEEN 1 AND 8388608),
   retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0,1)),
   UNIQUE (document_id,version_key),
@@ -444,6 +465,15 @@ CREATE TABLE IF NOT EXISTS content_document_history_receipts (
 CREATE TABLE IF NOT EXISTS content_history_resources (
   version_id TEXT NOT NULL PRIMARY KEY REFERENCES content_history_versions(id) ON DELETE CASCADE,
   data TEXT NOT NULL CHECK(json_valid(data))
+);
+
+CREATE TABLE IF NOT EXISTS content_import_origins (
+  content_id INTEGER PRIMARY KEY REFERENCES contents(id) ON DELETE CASCADE,
+  importer_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  created_at INTEGER,
+  updated_at INTEGER,
+  properties TEXT NOT NULL DEFAULT '{}'
 );
 
 -- 已建立来源基线的白板文档；页表只存投影，完整二进制用于从库快照恢复同一 CRDT。
@@ -790,7 +820,7 @@ CREATE TABLE IF NOT EXISTS pomodoro_presets (
         archived INTEGER NOT NULL DEFAULT 0,
         create_time INTEGER NOT NULL,
         update_time INTEGER NOT NULL
-      );
+      , rounds INTEGER NOT NULL DEFAULT 1, break_min INTEGER NOT NULL DEFAULT 5, long_break_min INTEGER NOT NULL DEFAULT 15, auto_advance INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS pomodoro_sessions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         preset_id INTEGER NOT NULL,
@@ -807,7 +837,7 @@ CREATE TABLE IF NOT EXISTS pomodoro_sessions (
         bound_event_id INTEGER,
         bound_todo_id INTEGER,
           bound_title TEXT,
-          calendar_plan TEXT
+          calendar_plan TEXT, cycle_id INTEGER, cycle_round INTEGER
       );
 CREATE TABLE IF NOT EXISTS pomodoro_calendar_mapping (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -853,7 +883,8 @@ CREATE TABLE IF NOT EXISTS calendar_event (
         start_utc_ms INTEGER,
         end_utc_ms INTEGER,
         start_time_zone TEXT,
-        end_time_zone TEXT
+        end_time_zone TEXT,
+        location TEXT
       );
 CREATE TABLE IF NOT EXISTS weread_notebook (
         book_id TEXT PRIMARY KEY NOT NULL,
@@ -1252,7 +1283,7 @@ BEGIN
   INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'todo','todo:'||t.id||':'||t.create_time,'upsert' FROM todo_item t WHERE t.id IN (WITH RECURSIVE affected(id) AS (SELECT NEW.todo_item_id WHERE NEW.todo_item_id IS NOT NULL UNION SELECT todo_item_id FROM todo_calendar_mapping WHERE calendar_event_id=NEW.id UNION SELECT p.parent_id FROM todo_item p JOIN affected a ON p.id=a.id WHERE p.parent_id IS NOT NULL) SELECT id FROM affected);
 END;
 
-CREATE TRIGGER IF NOT EXISTS dc_calendar_event_update AFTER UPDATE ON calendar_event WHEN OLD.id IS NOT NEW.id OR OLD.create_time IS NOT NEW.create_time OR OLD.calendar_id IS NOT NEW.calendar_id OR OLD.title IS NOT NEW.title OR OLD.detail_content_id IS NOT NEW.detail_content_id OR OLD.start_date IS NOT NEW.start_date OR OLD.end_date IS NOT NEW.end_date OR OLD.start_time IS NOT NEW.start_time OR OLD.end_time IS NOT NEW.end_time OR OLD.color IS NOT NEW.color OR OLD.all_day IS NOT NEW.all_day OR OLD.todo_item_id IS NOT NEW.todo_item_id
+CREATE TRIGGER IF NOT EXISTS dc_calendar_event_update AFTER UPDATE ON calendar_event WHEN OLD.id IS NOT NEW.id OR OLD.create_time IS NOT NEW.create_time OR OLD.calendar_id IS NOT NEW.calendar_id OR OLD.title IS NOT NEW.title OR OLD.detail_content_id IS NOT NEW.detail_content_id OR OLD.start_date IS NOT NEW.start_date OR OLD.end_date IS NOT NEW.end_date OR OLD.start_time IS NOT NEW.start_time OR OLD.end_time IS NOT NEW.end_time OR OLD.color IS NOT NEW.color OR OLD.all_day IS NOT NEW.all_day OR OLD.todo_item_id IS NOT NEW.todo_item_id OR OLD.location IS NOT NEW.location
 BEGIN
   INSERT INTO data_change_log(domain,entity_id,operation) SELECT 'event',OLD.id||':'||OLD.create_time,'delete' WHERE OLD.id IS NOT NEW.id OR OLD.create_time IS NOT NEW.create_time;
   INSERT INTO data_change_log(domain,entity_id,operation,action) SELECT 'event',NEW.id||':'||NEW.create_time,'upsert',CASE WHEN OLD.id IS NOT NEW.id OR OLD.create_time IS NOT NEW.create_time THEN 'created' ELSE 'updated' END;
@@ -1265,8 +1296,8 @@ CREATE TRIGGER IF NOT EXISTS dc_calendar_event_zone_update
 AFTER UPDATE OF start_utc_ms,end_utc_ms,start_time_zone,end_time_zone ON calendar_event
 WHEN (OLD.start_utc_ms,OLD.end_utc_ms,OLD.start_time_zone,OLD.end_time_zone)
   IS NOT (NEW.start_utc_ms,NEW.end_utc_ms,NEW.start_time_zone,NEW.end_time_zone)
- AND (OLD.id,OLD.create_time,OLD.calendar_id,OLD.title,OLD.detail_content_id,OLD.start_date,OLD.end_date,OLD.start_time,OLD.end_time,OLD.color,OLD.all_day,OLD.todo_item_id)
-  IS (NEW.id,NEW.create_time,NEW.calendar_id,NEW.title,NEW.detail_content_id,NEW.start_date,NEW.end_date,NEW.start_time,NEW.end_time,NEW.color,NEW.all_day,NEW.todo_item_id)
+ AND (OLD.id,OLD.create_time,OLD.calendar_id,OLD.title,OLD.detail_content_id,OLD.start_date,OLD.end_date,OLD.start_time,OLD.end_time,OLD.color,OLD.all_day,OLD.todo_item_id,OLD.location)
+  IS (NEW.id,NEW.create_time,NEW.calendar_id,NEW.title,NEW.detail_content_id,NEW.start_date,NEW.end_date,NEW.start_time,NEW.end_time,NEW.color,NEW.all_day,NEW.todo_item_id,NEW.location)
 BEGIN
   INSERT INTO data_change_log(domain,entity_id,operation,action) VALUES('event',NEW.id||':'||NEW.create_time,'upsert','updated');
 END;
@@ -1581,7 +1612,11 @@ WHERE NOT json_valid(p.content) OR json_type(CASE WHEN json_valid(p.content) THE
 OR EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(p.content) THEN p.content ELSE '[]' END) j
 WHERE j.type='object' AND CASE WHEN j.type='object' THEN json_extract(j.value,'$.type') END='check-list-item'
 AND (CASE WHEN j.type='object' THEN json_type(j.value,'$.taskId') END IS NOT 'text' OR CASE WHEN j.type='object' THEN length(json_extract(j.value,'$.taskId')) END=0))
-OR EXISTS(SELECT 1 FROM document_task_projection_candidates t WHERE t.content_id=p.content_id AND t.part_key=p.part_key GROUP BY task_id HAVING COUNT(*)>1);
+OR EXISTS(SELECT 1 FROM json_tree(CASE WHEN json_valid(p.content) THEN p.content ELSE '[]' END) j
+WHERE j.type='object' AND CASE WHEN j.type='object' THEN json_extract(j.value,'$.type') END='check-list-item'
+AND CASE WHEN j.type='object' THEN json_type(j.value,'$.taskId') END='text'
+AND CASE WHEN j.type='object' THEN length(json_extract(j.value,'$.taskId')) END>0
+GROUP BY CAST(json_extract(j.value,'$.taskId') AS TEXT) HAVING COUNT(*)>1);
 CREATE VIEW IF NOT EXISTS document_task_source_contents AS
 SELECT content_id FROM cards WHERE content_id IS NOT NULL
 UNION ALL SELECT content_id FROM articles WHERE is_delete=0 AND content_id IS NOT NULL
@@ -2074,7 +2109,8 @@ CREATE TABLE IF NOT EXISTS calendar_event_records (
   start_utc_ms INTEGER,
   end_utc_ms INTEGER,
   start_time_zone TEXT,
-  end_time_zone TEXT
+  end_time_zone TEXT,
+  location TEXT
 );
 CREATE TABLE IF NOT EXISTS calendar_event_origins (
   calendar_event_id INTEGER PRIMARY KEY NOT NULL,
@@ -2089,15 +2125,15 @@ BEGIN
   VALUES(NEW.id,CASE WHEN EXISTS(SELECT 1 FROM todo_calendar_mapping WHERE calendar_event_id=NEW.id)
     OR EXISTS(SELECT 1 FROM pomodoro_calendar_mapping WHERE calendar_event_id=NEW.id) THEN 'legacy' ELSE 'manual' END);
   INSERT INTO calendar_event_records
-    (id,create_time,update_time,calendar_id,title,detail_content_id,start_date,end_date,start_time,end_time,color,all_day,todo_item_id,start_utc_ms,end_utc_ms,start_time_zone,end_time_zone)
-  SELECT NEW.id,NEW.create_time,NEW.update_time,NEW.calendar_id,NEW.title,NEW.detail_content_id,NEW.start_date,NEW.end_date,NEW.start_time,NEW.end_time,NEW.color,NEW.all_day,NEW.todo_item_id,NEW.start_utc_ms,NEW.end_utc_ms,NEW.start_time_zone,NEW.end_time_zone
+    (id,create_time,update_time,calendar_id,title,detail_content_id,start_date,end_date,start_time,end_time,color,all_day,todo_item_id,start_utc_ms,end_utc_ms,start_time_zone,end_time_zone,location)
+  SELECT NEW.id,NEW.create_time,NEW.update_time,NEW.calendar_id,NEW.title,NEW.detail_content_id,NEW.start_date,NEW.end_date,NEW.start_time,NEW.end_time,NEW.color,NEW.all_day,NEW.todo_item_id,NEW.start_utc_ms,NEW.end_utc_ms,NEW.start_time_zone,NEW.end_time_zone,NEW.location
   WHERE (SELECT kind FROM calendar_event_origins WHERE calendar_event_id=NEW.id) IN ('manual','pomodoro','legacy')
   ON CONFLICT(id) DO UPDATE SET
     create_time=excluded.create_time,update_time=excluded.update_time,calendar_id=excluded.calendar_id,title=excluded.title,
     detail_content_id=excluded.detail_content_id,start_date=excluded.start_date,end_date=excluded.end_date,
     start_time=excluded.start_time,end_time=excluded.end_time,color=excluded.color,all_day=excluded.all_day,
     todo_item_id=excluded.todo_item_id,start_utc_ms=excluded.start_utc_ms,end_utc_ms=excluded.end_utc_ms,
-    start_time_zone=excluded.start_time_zone,end_time_zone=excluded.end_time_zone
+    start_time_zone=excluded.start_time_zone,end_time_zone=excluded.end_time_zone,location=excluded.location
   WHERE calendar_event_records.create_time IS NOT excluded.create_time OR calendar_event_records.update_time IS NOT excluded.update_time
     OR calendar_event_records.calendar_id IS NOT excluded.calendar_id OR calendar_event_records.title IS NOT excluded.title
     OR calendar_event_records.detail_content_id IS NOT excluded.detail_content_id OR calendar_event_records.start_date IS NOT excluded.start_date
@@ -2105,7 +2141,7 @@ BEGIN
     OR calendar_event_records.end_time IS NOT excluded.end_time OR calendar_event_records.color IS NOT excluded.color
     OR calendar_event_records.all_day IS NOT excluded.all_day OR calendar_event_records.todo_item_id IS NOT excluded.todo_item_id
     OR calendar_event_records.start_utc_ms IS NOT excluded.start_utc_ms OR calendar_event_records.end_utc_ms IS NOT excluded.end_utc_ms
-    OR calendar_event_records.start_time_zone IS NOT excluded.start_time_zone OR calendar_event_records.end_time_zone IS NOT excluded.end_time_zone;
+    OR calendar_event_records.start_time_zone IS NOT excluded.start_time_zone OR calendar_event_records.end_time_zone IS NOT excluded.end_time_zone OR calendar_event_records.location IS NOT excluded.location;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_calendar_records_update
 AFTER UPDATE ON calendar_event
@@ -2120,13 +2156,13 @@ BEGIN
     detail_content_id=NEW.detail_content_id,start_date=NEW.start_date,end_date=NEW.end_date,
     start_time=NEW.start_time,end_time=NEW.end_time,color=NEW.color,all_day=NEW.all_day,
     todo_item_id=NEW.todo_item_id,start_utc_ms=NEW.start_utc_ms,end_utc_ms=NEW.end_utc_ms,
-    start_time_zone=NEW.start_time_zone,end_time_zone=NEW.end_time_zone
+    start_time_zone=NEW.start_time_zone,end_time_zone=NEW.end_time_zone,location=NEW.location
   WHERE id=NEW.id AND (create_time IS NOT NEW.create_time OR update_time IS NOT NEW.update_time
     OR calendar_id IS NOT NEW.calendar_id OR title IS NOT NEW.title OR detail_content_id IS NOT NEW.detail_content_id
     OR start_date IS NOT NEW.start_date OR end_date IS NOT NEW.end_date OR start_time IS NOT NEW.start_time
     OR end_time IS NOT NEW.end_time OR color IS NOT NEW.color OR all_day IS NOT NEW.all_day
     OR todo_item_id IS NOT NEW.todo_item_id OR start_utc_ms IS NOT NEW.start_utc_ms OR end_utc_ms IS NOT NEW.end_utc_ms
-    OR start_time_zone IS NOT NEW.start_time_zone OR end_time_zone IS NOT NEW.end_time_zone);
+    OR start_time_zone IS NOT NEW.start_time_zone OR end_time_zone IS NOT NEW.end_time_zone OR location IS NOT NEW.location);
 END;
 CREATE TRIGGER IF NOT EXISTS trg_calendar_records_plan_metadata
 AFTER UPDATE ON calendar_event
@@ -2136,9 +2172,9 @@ BEGIN
   SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM calendar_event_records WHERE id=NEW.id)
     THEN RAISE(ABORT,'calendar canonical record missing; preserve input and recover') END;
   UPDATE calendar_event_records SET create_time=NEW.create_time,update_time=NEW.update_time,calendar_id=NEW.calendar_id,
-    title=NEW.title,detail_content_id=NEW.detail_content_id,color=NEW.color,todo_item_id=NEW.todo_item_id
+    title=NEW.title,detail_content_id=NEW.detail_content_id,color=NEW.color,todo_item_id=NEW.todo_item_id,location=NEW.location
     WHERE id=NEW.id AND (create_time IS NOT NEW.create_time OR update_time IS NOT NEW.update_time OR calendar_id IS NOT NEW.calendar_id
-      OR title IS NOT NEW.title OR detail_content_id IS NOT NEW.detail_content_id OR color IS NOT NEW.color OR todo_item_id IS NOT NEW.todo_item_id);
+      OR title IS NOT NEW.title OR detail_content_id IS NOT NEW.detail_content_id OR color IS NOT NEW.color OR todo_item_id IS NOT NEW.todo_item_id OR location IS NOT NEW.location);
 END;
 CREATE TRIGGER IF NOT EXISTS trg_calendar_records_plan_time_guard
 BEFORE UPDATE ON calendar_event
@@ -2373,6 +2409,7 @@ CREATE INDEX IF NOT EXISTS idx_diary_entries_create_time ON diary_entries(create
 CREATE INDEX IF NOT EXISTS idx_diary_segments_diary_id ON diary_segments(diary_id);
 CREATE INDEX IF NOT EXISTS idx_diary_segments_create_time ON diary_segments(create_time);
 CREATE INDEX IF NOT EXISTS idx_video_note_item_video ON video_note_item(video_note_id);
+CREATE INDEX IF NOT EXISTS idx_audio_note_entries_source ON audio_note_entries(source_id);
 CREATE INDEX IF NOT EXISTS idx_chat_group_parent_id ON chat_group(parent_id);
 CREATE INDEX IF NOT EXISTS idx_chat_group_order_index ON chat_group(order_index);
 CREATE INDEX IF NOT EXISTS idx_chat_session_scope ON chat_session(scope, domain_ref);
@@ -2446,6 +2483,7 @@ CREATE INDEX IF NOT EXISTS idx_calendar_event_range_start ON calendar_event(COAL
 CREATE INDEX IF NOT EXISTS idx_calendar_event_range_end ON calendar_event(COALESCE(end_utc_ms,start_utc_ms,end_date,start_date));
 CREATE INDEX IF NOT EXISTS idx_calendar_event_todo_item ON calendar_event(todo_item_id);
 CREATE INDEX IF NOT EXISTS idx_calendar_event_detail_content ON calendar_event(detail_content_id);
+CREATE INDEX IF NOT EXISTS idx_calendar_event_location ON calendar_event(update_time) WHERE location IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_weread_notebook_title ON weread_notebook(title);
 CREATE INDEX IF NOT EXISTS idx_weread_notebook_reading_status ON weread_notebook(reading_status);
 CREATE INDEX IF NOT EXISTS idx_weread_notebook_last_read_date ON weread_notebook(last_read_date);
@@ -2470,6 +2508,7 @@ CREATE INDEX IF NOT EXISTS idx_flashcard_reviews_time ON flashcard_reviews(revie
 CREATE INDEX IF NOT EXISTS idx_cards_content_id ON cards(content_id);
 CREATE INDEX IF NOT EXISTS idx_articles_content_id ON articles(content_id);
 CREATE INDEX IF NOT EXISTS idx_project_item_content_id ON project_item(content_id);
+CREATE INDEX IF NOT EXISTS idx_project_item_ref ON project_item(ref_type, ref_id);
 CREATE INDEX IF NOT EXISTS idx_diary_segments_content_id ON diary_segments(content_id);
 CREATE INDEX IF NOT EXISTS idx_knowledge_ai_insights_scope ON knowledge_ai_insights(scope, project_id);
 -- 正文显式连接：成对唯一 + 反向查（正向由成对唯一索引前缀覆盖）
@@ -2480,6 +2519,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_compose_boards_page ON compose_boards(page
 -- 日期区间内按类型和目标去重，覆盖索引避免回读活动载荷。
 CREATE INDEX IF NOT EXISTS idx_operation_time ON operation(operation_time, operation_content_type, operation_id);
 CREATE INDEX IF NOT EXISTS idx_operation_daily_counts_end ON operation_daily_counts(end_ms, start_ms);
+
+CREATE INDEX IF NOT EXISTS idx_content_history_cold ON content_history_versions(json_extract(metadata,'$.time'),document_id,sequence) WHERE payload_codec='raw' AND state IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_content_history_recent ON content_history_versions(document_id,json_extract(metadata,'$.time') DESC,version_key DESC) WHERE retired=0 AND json_extract(metadata,'$.kind')!='baseline';
 
 CREATE INDEX IF NOT EXISTS idx_diary_entries_content_id ON diary_entries(content_id);
 
@@ -2547,6 +2589,12 @@ BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'video-note' AND local_id = OLD.id AND retired_at IS NULL;
 END;
+CREATE TRIGGER IF NOT EXISTS trg_entity_identity_audio_note_sources_delete
+AFTER DELETE ON audio_note_sources
+BEGIN
+  UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
+  WHERE entity_kind = 'audio-note' AND local_id = OLD.id AND retired_at IS NULL;
+END;
 
 -- 旧端可读旧日期与分钟；只改墙钟字段而留下旧 UTC 时刻会产生矛盾。
 CREATE TRIGGER IF NOT EXISTS calendar_time_legacy_edit BEFORE UPDATE ON calendar_event
@@ -2554,4 +2602,438 @@ WHEN OLD.start_utc_ms IS NOT NULL AND NEW.start_utc_ms IS OLD.start_utc_ms AND N
  AND (NEW.start_date IS NOT OLD.start_date OR COALESCE(NEW.end_date,NEW.start_date) IS NOT COALESCE(OLD.end_date,OLD.start_date) OR NEW.start_time IS NOT OLD.start_time OR NEW.end_time IS NOT OLD.end_time OR NEW.all_day IS NOT OLD.all_day)
 BEGIN
   SELECT RAISE(ABORT,'该日程包含时区，请升级 Tau 后再修改时间。');
+END;
+
+-- 依赖表与触发器就绪后，合并旧标签并安装同一正文、同一白板的持续同步规则。
+CREATE TEMP TABLE IF NOT EXISTS tau_linked_tag_merge (
+  kind TEXT NOT NULL, entity_id INTEGER NOT NULL, tags TEXT NOT NULL,
+  PRIMARY KEY(kind, entity_id)
+) WITHOUT ROWID;
+DELETE FROM tau_linked_tag_merge;
+INSERT INTO tau_linked_tag_merge
+SELECT 'content', g.content_id, (SELECT json_group_array(tag) FROM (
+    SELECT tag FROM (
+      SELECT 0 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM cards o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = g.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 1 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM articles o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = g.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 2 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM project_item o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = g.content_id AND o.project_item_type = 'document' AND j.type = 'text'
+    ) GROUP BY tag ORDER BY MIN(owner_kind), MIN(owner_id), MIN(position)
+  ))
+FROM (SELECT content_id FROM (SELECT content_id FROM cards WHERE content_id > 0 UNION ALL SELECT content_id FROM articles WHERE content_id > 0 UNION ALL SELECT content_id FROM project_item WHERE content_id > 0 AND project_item_type = 'document') GROUP BY content_id HAVING COUNT(*) > 1) g
+WHERE NOT EXISTS (SELECT 1 FROM migration_meta WHERE key = 'linked_tags_v1');
+INSERT INTO tau_linked_tag_merge
+SELECT 'whiteboard', b.id, (SELECT json_group_array(tag) FROM (
+    SELECT tag FROM (
+      SELECT 0 AS owner_kind, b.id AS owner_id, j.key AS position, j.value AS tag
+      FROM white_boards b, json_each(CASE WHEN json_valid(b.tags) THEN CASE WHEN json_type(b.tags) = 'array' THEN b.tags ELSE '[]' END ELSE '[]' END) j WHERE b.id = b.id AND j.type = 'text'
+      UNION ALL
+      SELECT 1, p.id, j.key, j.value FROM project_item p, json_each(CASE WHEN json_valid(p.tags) THEN CASE WHEN json_type(p.tags) = 'array' THEN p.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE p.ref_type = 'white-board' AND p.ref_id = b.id AND p.project_item_type = 'white-board' AND j.type = 'text'
+    ) GROUP BY tag ORDER BY MIN(owner_kind), MIN(owner_id), MIN(position)
+  )) FROM white_boards b
+WHERE EXISTS (SELECT 1 FROM project_item p WHERE p.ref_type = 'white-board' AND p.ref_id = b.id AND p.project_item_type = 'white-board')
+  AND NOT EXISTS (SELECT 1 FROM migration_meta WHERE key = 'linked_tags_v1');
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), id, 'card', 'update' FROM cards
+    WHERE content_id > 0 AND EXISTS (SELECT 1 FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = cards.content_id) AND CASE WHEN json_valid(COALESCE(tags, '[]')) THEN json_type(COALESCE(tags, '[]')) = 'array' ELSE 0 END AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = cards.content_id);
+  UPDATE cards SET tags = (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = cards.content_id), update_time = MAX(update_time, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+    WHERE content_id > 0 AND EXISTS (SELECT 1 FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = cards.content_id) AND CASE WHEN json_valid(COALESCE(tags, '[]')) THEN json_type(COALESCE(tags, '[]')) = 'array' ELSE 0 END AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = cards.content_id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), id, 'article', 'update' FROM articles
+    WHERE content_id > 0 AND EXISTS (SELECT 1 FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = articles.content_id) AND CASE WHEN json_valid(COALESCE(tags, '[]')) THEN json_type(COALESCE(tags, '[]')) = 'array' ELSE 0 END AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = articles.content_id);
+  UPDATE articles SET tags = (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = articles.content_id), update_time = MAX(update_time, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+    WHERE content_id > 0 AND EXISTS (SELECT 1 FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = articles.content_id) AND CASE WHEN json_valid(COALESCE(tags, '[]')) THEN json_type(COALESCE(tags, '[]')) = 'array' ELSE 0 END AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = articles.content_id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), id, 'project-item', 'update' FROM project_item
+    WHERE content_id > 0 AND project_item_type = 'document' AND EXISTS (SELECT 1 FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = project_item.content_id) AND CASE WHEN json_valid(COALESCE(tags, '[]')) THEN json_type(COALESCE(tags, '[]')) = 'array' ELSE 0 END AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = project_item.content_id);
+  UPDATE project_item SET tags = (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = project_item.content_id), update_time = MAX(update_time, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+    WHERE content_id > 0 AND project_item_type = 'document' AND EXISTS (SELECT 1 FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = project_item.content_id) AND CASE WHEN json_valid(COALESCE(tags, '[]')) THEN json_type(COALESCE(tags, '[]')) = 'array' ELSE 0 END AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'content' AND m.entity_id = project_item.content_id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), id, 'whiteboard', 'update' FROM white_boards
+    WHERE 1 AND EXISTS (SELECT 1 FROM tau_linked_tag_merge m WHERE m.kind = 'whiteboard' AND m.entity_id = white_boards.id) AND CASE WHEN json_valid(COALESCE(tags, '[]')) THEN json_type(COALESCE(tags, '[]')) = 'array' ELSE 0 END AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'whiteboard' AND m.entity_id = white_boards.id);
+  UPDATE white_boards SET tags = (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'whiteboard' AND m.entity_id = white_boards.id), update_time = MAX(update_time, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+    WHERE 1 AND EXISTS (SELECT 1 FROM tau_linked_tag_merge m WHERE m.kind = 'whiteboard' AND m.entity_id = white_boards.id) AND CASE WHEN json_valid(COALESCE(tags, '[]')) THEN json_type(COALESCE(tags, '[]')) = 'array' ELSE 0 END AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'whiteboard' AND m.entity_id = white_boards.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), id, 'project-item', 'update' FROM project_item
+    WHERE ref_type = 'white-board' AND project_item_type = 'white-board' AND EXISTS (SELECT 1 FROM tau_linked_tag_merge m WHERE m.kind = 'whiteboard' AND m.entity_id = project_item.ref_id) AND CASE WHEN json_valid(COALESCE(tags, '[]')) THEN json_type(COALESCE(tags, '[]')) = 'array' ELSE 0 END AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'whiteboard' AND m.entity_id = project_item.ref_id);
+  UPDATE project_item SET tags = (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'whiteboard' AND m.entity_id = project_item.ref_id), update_time = MAX(update_time, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+    WHERE ref_type = 'white-board' AND project_item_type = 'white-board' AND EXISTS (SELECT 1 FROM tau_linked_tag_merge m WHERE m.kind = 'whiteboard' AND m.entity_id = project_item.ref_id) AND CASE WHEN json_valid(COALESCE(tags, '[]')) THEN json_type(COALESCE(tags, '[]')) = 'array' ELSE 0 END AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM tau_linked_tag_merge m WHERE m.kind = 'whiteboard' AND m.entity_id = project_item.ref_id);
+INSERT OR IGNORE INTO migration_meta(key, value) VALUES ('linked_tags_v1', '1');
+DROP TABLE tau_linked_tag_merge;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_cards_update
+AFTER UPDATE OF tags ON cards
+WHEN NEW.content_id > 0 AND OLD.content_id IS NEW.content_id
+  AND COALESCE(OLD.tags, '[]') IS NOT COALESCE(NEW.tags, '[]')
+BEGIN
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'card', 'update' FROM cards
+    WHERE content_id = NEW.content_id AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  UPDATE cards SET tags = COALESCE(NEW.tags, '[]'), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'article', 'update' FROM articles
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  UPDATE articles SET tags = COALESCE(NEW.tags, '[]'), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  UPDATE project_item SET tags = COALESCE(NEW.tags, '[]'), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+END;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_cards_insert
+AFTER INSERT ON cards
+WHEN NEW.content_id > 0
+  AND (SELECT COUNT(*) FROM (SELECT content_id FROM cards WHERE content_id > 0 UNION ALL SELECT content_id FROM articles WHERE content_id > 0 UNION ALL SELECT content_id FROM project_item WHERE content_id > 0 AND project_item_type = 'document') WHERE content_id = NEW.content_id) > 1
+BEGIN
+  UPDATE cards SET tags = (SELECT json_group_array(tag) FROM (
+    SELECT tag FROM (
+      SELECT 0 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM cards o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 1 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM articles o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 2 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM project_item o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND o.project_item_type = 'document' AND j.type = 'text'
+    ) GROUP BY tag ORDER BY MIN(owner_kind), MIN(owner_id), MIN(position)
+  )) WHERE id = NEW.id;
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'card', 'update' FROM cards
+    WHERE content_id = NEW.content_id AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id);
+  UPDATE cards SET tags = (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'article', 'update' FROM articles
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id);
+  UPDATE articles SET tags = (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id);
+  UPDATE project_item SET tags = (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_cards_identity
+AFTER UPDATE OF content_id ON cards
+WHEN NEW.content_id > 0 AND (OLD.content_id IS NOT NEW.content_id)
+  AND (SELECT COUNT(*) FROM (SELECT content_id FROM cards WHERE content_id > 0 UNION ALL SELECT content_id FROM articles WHERE content_id > 0 UNION ALL SELECT content_id FROM project_item WHERE content_id > 0 AND project_item_type = 'document') WHERE content_id = NEW.content_id) > 1
+BEGIN
+  UPDATE cards SET tags = (SELECT json_group_array(tag) FROM (
+    SELECT tag FROM (
+      SELECT 0 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM cards o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 1 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM articles o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 2 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM project_item o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND o.project_item_type = 'document' AND j.type = 'text'
+    ) GROUP BY tag ORDER BY MIN(owner_kind), MIN(owner_id), MIN(position)
+  )) WHERE id = NEW.id;
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'card', 'update' FROM cards
+    WHERE content_id = NEW.content_id AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id);
+  UPDATE cards SET tags = (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'article', 'update' FROM articles
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id);
+  UPDATE articles SET tags = (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id);
+  UPDATE project_item SET tags = (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM cards WHERE id = NEW.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_articles_update
+AFTER UPDATE OF tags ON articles
+WHEN NEW.content_id > 0 AND OLD.content_id IS NEW.content_id
+  AND COALESCE(OLD.tags, '[]') IS NOT COALESCE(NEW.tags, '[]')
+BEGIN
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'article', 'update' FROM articles
+    WHERE content_id = NEW.content_id AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  UPDATE articles SET tags = COALESCE(NEW.tags, '[]'), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'card', 'update' FROM cards
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  UPDATE cards SET tags = COALESCE(NEW.tags, '[]'), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  UPDATE project_item SET tags = COALESCE(NEW.tags, '[]'), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+END;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_articles_insert
+AFTER INSERT ON articles
+WHEN NEW.content_id > 0
+  AND (SELECT COUNT(*) FROM (SELECT content_id FROM cards WHERE content_id > 0 UNION ALL SELECT content_id FROM articles WHERE content_id > 0 UNION ALL SELECT content_id FROM project_item WHERE content_id > 0 AND project_item_type = 'document') WHERE content_id = NEW.content_id) > 1
+BEGIN
+  UPDATE articles SET tags = (SELECT json_group_array(tag) FROM (
+    SELECT tag FROM (
+      SELECT 0 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM cards o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 1 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM articles o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 2 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM project_item o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND o.project_item_type = 'document' AND j.type = 'text'
+    ) GROUP BY tag ORDER BY MIN(owner_kind), MIN(owner_id), MIN(position)
+  )) WHERE id = NEW.id;
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'article', 'update' FROM articles
+    WHERE content_id = NEW.content_id AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id);
+  UPDATE articles SET tags = (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'card', 'update' FROM cards
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id);
+  UPDATE cards SET tags = (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id);
+  UPDATE project_item SET tags = (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_articles_identity
+AFTER UPDATE OF content_id ON articles
+WHEN NEW.content_id > 0 AND (OLD.content_id IS NOT NEW.content_id)
+  AND (SELECT COUNT(*) FROM (SELECT content_id FROM cards WHERE content_id > 0 UNION ALL SELECT content_id FROM articles WHERE content_id > 0 UNION ALL SELECT content_id FROM project_item WHERE content_id > 0 AND project_item_type = 'document') WHERE content_id = NEW.content_id) > 1
+BEGIN
+  UPDATE articles SET tags = (SELECT json_group_array(tag) FROM (
+    SELECT tag FROM (
+      SELECT 0 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM cards o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 1 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM articles o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 2 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM project_item o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND o.project_item_type = 'document' AND j.type = 'text'
+    ) GROUP BY tag ORDER BY MIN(owner_kind), MIN(owner_id), MIN(position)
+  )) WHERE id = NEW.id;
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'article', 'update' FROM articles
+    WHERE content_id = NEW.content_id AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id);
+  UPDATE articles SET tags = (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'card', 'update' FROM cards
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id);
+  UPDATE cards SET tags = (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id);
+  UPDATE project_item SET tags = (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM articles WHERE id = NEW.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_project_item_update
+AFTER UPDATE OF tags ON project_item
+WHEN NEW.content_id > 0 AND OLD.content_id IS NEW.content_id AND NEW.project_item_type = 'document'
+  AND COALESCE(OLD.tags, '[]') IS NOT COALESCE(NEW.tags, '[]')
+BEGIN
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  UPDATE project_item SET tags = COALESCE(NEW.tags, '[]'), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'card', 'update' FROM cards
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  UPDATE cards SET tags = COALESCE(NEW.tags, '[]'), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'article', 'update' FROM articles
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  UPDATE articles SET tags = COALESCE(NEW.tags, '[]'), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+END;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_project_item_insert
+AFTER INSERT ON project_item
+WHEN NEW.content_id > 0 AND NEW.project_item_type = 'document'
+  AND (SELECT COUNT(*) FROM (SELECT content_id FROM cards WHERE content_id > 0 UNION ALL SELECT content_id FROM articles WHERE content_id > 0 UNION ALL SELECT content_id FROM project_item WHERE content_id > 0 AND project_item_type = 'document') WHERE content_id = NEW.content_id) > 1
+BEGIN
+  UPDATE project_item SET tags = (SELECT json_group_array(tag) FROM (
+    SELECT tag FROM (
+      SELECT 0 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM cards o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 1 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM articles o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 2 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM project_item o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND o.project_item_type = 'document' AND j.type = 'text'
+    ) GROUP BY tag ORDER BY MIN(owner_kind), MIN(owner_id), MIN(position)
+  )) WHERE id = NEW.id;
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id);
+  UPDATE project_item SET tags = (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'card', 'update' FROM cards
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id);
+  UPDATE cards SET tags = (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'article', 'update' FROM articles
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id);
+  UPDATE articles SET tags = (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_project_item_identity
+AFTER UPDATE OF content_id, project_item_type ON project_item
+WHEN NEW.content_id > 0 AND NEW.project_item_type = 'document' AND (OLD.content_id IS NOT NEW.content_id OR OLD.project_item_type IS NOT NEW.project_item_type)
+  AND (SELECT COUNT(*) FROM (SELECT content_id FROM cards WHERE content_id > 0 UNION ALL SELECT content_id FROM articles WHERE content_id > 0 UNION ALL SELECT content_id FROM project_item WHERE content_id > 0 AND project_item_type = 'document') WHERE content_id = NEW.content_id) > 1
+BEGIN
+  UPDATE project_item SET tags = (SELECT json_group_array(tag) FROM (
+    SELECT tag FROM (
+      SELECT 0 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM cards o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 1 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM articles o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND j.type = 'text'
+      UNION ALL
+      SELECT 2 AS owner_kind, o.id AS owner_id, j.key AS position, j.value AS tag
+      FROM project_item o, json_each(CASE WHEN json_valid(o.tags) THEN CASE WHEN json_type(o.tags) = 'array' THEN o.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE o.content_id = NEW.content_id AND o.project_item_type = 'document' AND j.type = 'text'
+    ) GROUP BY tag ORDER BY MIN(owner_kind), MIN(owner_id), MIN(position)
+  )) WHERE id = NEW.id;
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id);
+  UPDATE project_item SET tags = (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND project_item_type = 'document' AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'card', 'update' FROM cards
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id);
+  UPDATE cards SET tags = (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'article', 'update' FROM articles
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id);
+  UPDATE articles SET tags = (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE content_id = NEW.content_id AND COALESCE(tags, '[]') IS NOT (SELECT COALESCE(tags, '[]') FROM project_item WHERE id = NEW.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_white_boards_update
+AFTER UPDATE OF tags ON white_boards
+WHEN COALESCE(OLD.tags, '[]') IS NOT COALESCE(NEW.tags, '[]')
+BEGIN
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE ref_type = 'white-board' AND ref_id = NEW.id AND project_item_type = 'white-board' AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  UPDATE project_item SET tags = COALESCE(NEW.tags, '[]'), update_time = MAX(update_time, NEW.update_time)
+    WHERE ref_type = 'white-board' AND ref_id = NEW.id AND project_item_type = 'white-board' AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+END;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_board_item_update
+AFTER UPDATE OF tags ON project_item
+WHEN NEW.ref_type = 'white-board' AND NEW.project_item_type = 'white-board'
+  AND OLD.ref_type IS NEW.ref_type AND OLD.ref_id IS NEW.ref_id
+  AND COALESCE(OLD.tags, '[]') IS NOT COALESCE(NEW.tags, '[]')
+  AND EXISTS (SELECT 1 FROM white_boards WHERE id = NEW.ref_id)
+BEGIN
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE ref_type = 'white-board' AND ref_id = NEW.ref_id AND project_item_type = 'white-board' AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  UPDATE project_item SET tags = COALESCE(NEW.tags, '[]'), update_time = MAX(update_time, NEW.update_time)
+    WHERE ref_type = 'white-board' AND ref_id = NEW.ref_id AND project_item_type = 'white-board' AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'whiteboard', 'update' FROM white_boards
+    WHERE id = NEW.ref_id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+  UPDATE white_boards SET tags = COALESCE(NEW.tags, '[]'), update_time = MAX(update_time, NEW.update_time)
+    WHERE id = NEW.ref_id AND COALESCE(tags, '[]') IS NOT COALESCE(NEW.tags, '[]');
+END;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_board_item_insert
+AFTER INSERT ON project_item
+WHEN NEW.ref_type = 'white-board' AND NEW.project_item_type = 'white-board'
+  AND EXISTS (SELECT 1 FROM white_boards WHERE id = NEW.ref_id)
+BEGIN
+  UPDATE project_item SET tags = (SELECT json_group_array(tag) FROM (
+    SELECT tag FROM (
+      SELECT 0 AS owner_kind, b.id AS owner_id, j.key AS position, j.value AS tag
+      FROM white_boards b, json_each(CASE WHEN json_valid(b.tags) THEN CASE WHEN json_type(b.tags) = 'array' THEN b.tags ELSE '[]' END ELSE '[]' END) j WHERE b.id = NEW.ref_id AND j.type = 'text'
+      UNION ALL
+      SELECT 1, p.id, j.key, j.value FROM project_item p, json_each(CASE WHEN json_valid(p.tags) THEN CASE WHEN json_type(p.tags) = 'array' THEN p.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE p.ref_type = 'white-board' AND p.ref_id = NEW.ref_id AND p.project_item_type = 'white-board' AND j.type = 'text'
+    ) GROUP BY tag ORDER BY MIN(owner_kind), MIN(owner_id), MIN(position)
+  )) WHERE id = NEW.id;
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE ref_type = 'white-board' AND ref_id = NEW.ref_id AND project_item_type = 'white-board' AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM project_item WHERE id = NEW.id);
+  UPDATE project_item SET tags = (SELECT tags FROM project_item WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE ref_type = 'white-board' AND ref_id = NEW.ref_id AND project_item_type = 'white-board' AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM project_item WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'whiteboard', 'update' FROM white_boards
+    WHERE id = NEW.ref_id AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM project_item WHERE id = NEW.id);
+  UPDATE white_boards SET tags = (SELECT tags FROM project_item WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE id = NEW.ref_id AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM project_item WHERE id = NEW.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS linked_tags_board_item_identity
+AFTER UPDATE OF ref_type, ref_id, project_item_type ON project_item
+WHEN NEW.ref_type = 'white-board' AND NEW.project_item_type = 'white-board' AND (OLD.ref_type IS NOT NEW.ref_type OR OLD.ref_id IS NOT NEW.ref_id OR OLD.project_item_type IS NOT NEW.project_item_type)
+  AND EXISTS (SELECT 1 FROM white_boards WHERE id = NEW.ref_id)
+BEGIN
+  UPDATE project_item SET tags = (SELECT json_group_array(tag) FROM (
+    SELECT tag FROM (
+      SELECT 0 AS owner_kind, b.id AS owner_id, j.key AS position, j.value AS tag
+      FROM white_boards b, json_each(CASE WHEN json_valid(b.tags) THEN CASE WHEN json_type(b.tags) = 'array' THEN b.tags ELSE '[]' END ELSE '[]' END) j WHERE b.id = NEW.ref_id AND j.type = 'text'
+      UNION ALL
+      SELECT 1, p.id, j.key, j.value FROM project_item p, json_each(CASE WHEN json_valid(p.tags) THEN CASE WHEN json_type(p.tags) = 'array' THEN p.tags ELSE '[]' END ELSE '[]' END) j
+      WHERE p.ref_type = 'white-board' AND p.ref_id = NEW.ref_id AND p.project_item_type = 'white-board' AND j.type = 'text'
+    ) GROUP BY tag ORDER BY MIN(owner_kind), MIN(owner_id), MIN(position)
+  )) WHERE id = NEW.id;
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'project-item', 'update' FROM project_item
+    WHERE ref_type = 'white-board' AND ref_id = NEW.ref_id AND project_item_type = 'white-board' AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM project_item WHERE id = NEW.id);
+  UPDATE project_item SET tags = (SELECT tags FROM project_item WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE ref_type = 'white-board' AND ref_id = NEW.ref_id AND project_item_type = 'white-board' AND id <> NEW.id AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM project_item WHERE id = NEW.id);
+  INSERT INTO operation(operation_time, operation_id, operation_content_type, operation_action)
+    SELECT NEW.update_time, id, 'whiteboard', 'update' FROM white_boards
+    WHERE id = NEW.ref_id AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM project_item WHERE id = NEW.id);
+  UPDATE white_boards SET tags = (SELECT tags FROM project_item WHERE id = NEW.id), update_time = MAX(update_time, NEW.update_time)
+    WHERE id = NEW.ref_id AND COALESCE(tags, '[]') IS NOT (SELECT tags FROM project_item WHERE id = NEW.id);
 END;

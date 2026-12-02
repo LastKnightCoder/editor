@@ -5,5 +5,5 @@ WITH RECURSIVE chain(id,previous_id,checkpoint,depth,visited) AS (
     ON p.id=c.previous_id AND p.document_id=?1
   WHERE c.checkpoint=0 AND instr(c.visited,','||hex(p.id)||',')=0
 )
-SELECT v.state,v.checkpoint,v.version_key,json_extract(v.previous_id,'$[1]') AS previous_key FROM chain JOIN content_history_versions v
+SELECT v.state,v.checkpoint,v.version_key,json_extract(v.previous_id,'$[1]') AS previous_key,v.payload_codec FROM chain JOIN content_history_versions v
   ON v.id=chain.id ORDER BY chain.depth DESC;

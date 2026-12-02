@@ -11,8 +11,8 @@ fn fixture() -> (Connection, HistoryResourceScope) {
       INSERT INTO library_identity VALUES(1,'library','base',NULL,1);
       INSERT INTO contents(id,create_time,update_time,content,count,ref_count)VALUES(7,1,1,'[]',0,1);
       INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision)VALUES(7,'document',4,'[]','revision');
-      INSERT INTO content_history_versions VALUES('[\"document\",\"原始😀\"]','document',0,'原始😀',NULL,NULL,1,'{\"kind\":\"baseline\"}',x'0102',0);
-      INSERT INTO content_history_versions VALUES('[\"document\",\"edit\"]','document',1,'edit','[\"document\",\"原始😀\"]',NULL,0,'{\"kind\":\"edit\",\"sealed\":true}',x'0304',0);").unwrap();
+      INSERT INTO content_history_versions(id,document_id,sequence,version_key,previous_id,target_id,checkpoint,metadata,state,retired) VALUES('[\"document\",\"原始😀\"]','document',0,'原始😀',NULL,NULL,1,'{\"kind\":\"baseline\"}',x'0102',0);
+      INSERT INTO content_history_versions(id,document_id,sequence,version_key,previous_id,target_id,checkpoint,metadata,state,retired) VALUES('[\"document\",\"edit\"]','document',1,'edit','[\"document\",\"原始😀\"]',NULL,0,'{\"kind\":\"edit\",\"sealed\":true}',x'0304',0);").unwrap();
     (
         db,
         HistoryResourceScope {
@@ -44,6 +44,55 @@ fn request(db: &Connection, scope: &HistoryResourceScope, id: &str) -> HistoryRe
             })
             .collect(),
     }
+}
+#[test]
+fn compression_keeps_resource_proofs_and_logical_replay_budget_and_rejects_corruption() {
+    let (mut db, scope) = fixture();
+    let raw = vec![b'x'; 8192];
+    db.execute(
+        "UPDATE content_history_versions SET state=?1 WHERE sequence=0",
+        [&raw],
+    )
+    .unwrap();
+    let id = read_candidate(&mut db, &scope).unwrap().chain[0].id.clone();
+    let original = request(&db, &scope, &id);
+    let encoded = crate::history_payload::encode(&raw).unwrap().unwrap();
+    db.execute(
+        "UPDATE content_history_versions SET state=?1,payload_codec='gzip-v1' WHERE id=?2",
+        params![encoded, id],
+    )
+    .unwrap();
+    let decoded = read_candidate(&mut db, &scope).unwrap();
+    assert_eq!(decoded.chain[0].state_length, raw.len());
+    assert_eq!(
+        decoded.chain[0].state.as_deref(),
+        Some(STANDARD.encode(&raw).as_str())
+    );
+    assert_eq!(
+        decoded.chain[0].payload_hash().unwrap(),
+        original.value.payload_hash
+    );
+    commit(&mut db, &original).unwrap();
+    commit(&mut db, &original).unwrap();
+    let mut broken = encoded.clone();
+    broken[4] ^= 0xff;
+    db.execute(
+        "UPDATE content_history_versions SET state=?1 WHERE id=?2",
+        params![broken, id],
+    )
+    .unwrap();
+    assert!(version_candidate(&db, &scope, &id)
+        .unwrap_err()
+        .contains("HISTORY_PAYLOAD_INVALID"));
+    assert_eq!(
+        db.query_row(
+            "SELECT state FROM content_history_versions WHERE id=?1",
+            [&id],
+            |row| row.get::<_, Vec<u8>>(0)
+        )
+        .unwrap(),
+        broken
+    );
 }
 #[test]
 fn exact_chain_is_committed_once_and_ancestor_changes_cannot_confirm_old_computation() {

@@ -22,6 +22,9 @@ import { cardMorphKey } from "../morph";
 
 const ROW_HEIGHT = 56;
 const HEAD_HEIGHT = 32;
+/** 列头分隔线与首行之间的留白，避免首行悬停底色贴线 */
+const HEAD_GAP = 6;
+const ROWS_TOP = HEAD_HEIGHT + HEAD_GAP;
 const COLS =
   "grid grid-cols-[minmax(240px,1fr)_minmax(120px,200px)_52px_64px_80px_96px_56px] items-center gap-4";
 
@@ -52,7 +55,7 @@ export function CardListView({
     count: rows.length,
     getScrollElement: () => scrollEl,
     estimateSize: () => ROW_HEIGHT,
-    scrollMargin: HEAD_HEIGHT,
+    scrollMargin: ROWS_TOP,
     overscan: 10,
     getItemKey: index => rows[index].id,
   });
@@ -86,13 +89,15 @@ export function CardListView({
         {head("created", t("column.created"))}
         <span />
       </div>
-      <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+      <div
+        style={{ height: virtualizer.getTotalSize(), marginTop: HEAD_GAP, position: "relative" }}
+      >
         {virtualizer.getVirtualItems().map(item => (
           <CardListRow
             key={item.key}
             card={rows[item.index]}
             actions={actions}
-            offset={item.start - HEAD_HEIGHT}
+            offset={item.start - ROWS_TOP}
           />
         ))}
       </div>

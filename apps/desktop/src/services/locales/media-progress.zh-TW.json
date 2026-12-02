@@ -28,5 +28,6 @@
   "loader.video": "影片",
   "loader.audio": "音訊",
   "loader.track": "下載",
-  "loader.fromFailed": "{{source}} 影片載入失敗"
+  "loader.fromFailed": "{{source}} 影片載入失敗",
+  "loader.playable": "下載完成後即可播放"
 }

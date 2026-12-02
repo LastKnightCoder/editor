@@ -32,6 +32,7 @@ import { normalizeEntityRefKind, type EntityRef } from "@/entity/ref";
 import type { EntityCandidate, EntityKind } from "@/types";
 import { resolvePluginContentTarget } from "./content-target";
 import { toContentSource } from "./data";
+import { selectFile } from "@/commands/file";
 import { assertPluginUserActivation } from "./user-activation";
 
 /** 插件类型 → 宿主选择器的实体类型；材料一类对应划线、PDF 标注与剪藏 */
@@ -266,6 +267,23 @@ export function createDesktopApp(databaseName: string): AppAdapter {
           useSettingStore.getState().setting.database.active === databaseName
       );
     },
+    async pickLocalPaths(context, options) {
+      assertPluginUserActivation();
+      context.signal.throwIfAborted();
+      const properties = [options.type === "directory" ? "openDirectory" : "openFile"];
+      if (options.multiple) properties.push("multiSelections");
+      const paths = await selectFile({
+        properties,
+        filters: options.filters,
+        title: options.title,
+      }).catch(error => {
+        // 主进程把取消当作错误抛出
+        if (error instanceof Error && error.message.includes("User canceled")) return null;
+        throw error;
+      });
+      context.signal.throwIfAborted();
+      return paths ?? [];
+    },
     pick(context, plugin, options) {
       assertPluginUserActivation();
       context.signal.throwIfAborted();
@@ -321,6 +339,21 @@ export function createDesktopApp(databaseName: string): AppAdapter {
           throw new Error("只有卡片、文章与项目文档能在独立窗口打开");
         const { openEditorWindow } = await import("@/commands/window");
         return openEditorWindow({ kind, databaseName, id: Number(ref.id) });
+      }
+      if (placement === "dock" && kind) {
+        const { isDockContentKind, openContentInDock } =
+          await import("@/features/content-dock/openInDock");
+        if (!isDockContentKind(kind)) throw new Error("这类内容不能在右栏打开");
+        context.signal.throwIfAborted();
+        return openContentInDock(
+          { kind, id: Number(ref.id) },
+          {
+            ...(at && { at }),
+            available: () =>
+              !context.signal.aborted &&
+              useSettingStore.getState().setting.database.active === databaseName,
+          }
+        );
       }
       if (kind)
         return at

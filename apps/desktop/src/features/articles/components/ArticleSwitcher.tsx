@@ -31,6 +31,7 @@ import { ARTICLE_PAGE_SIZE, bucketByMonths, useArticleFeed, useArticleMutations 
 import { formatSwitcherDate } from "../format";
 import { ArticleMonthLabel } from "./ArticleMonthLabel";
 import { exportContentAsWord, exportContentAsMarkdown } from "@/services/content-transfer";
+import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 
 type ExportState =
   | { kind: "image"; article: Pick<IArticle, "id" | "contentId" | "title"> }
@@ -54,6 +55,9 @@ export function ArticleSwitcher({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [pendingDelete, setPendingDelete] = useState<ArticlePageItem | null>(null);
+  const videoDelete = useVideoDeleteImpact(
+    pendingDelete?.contentId ? { kind: "content", id: pendingDelete.contentId } : null
+  );
   const [exportState, setExportState] = useState<ExportState | null>(null);
 
   const feed = useArticleFeed({
@@ -269,6 +273,7 @@ export function ArticleSwitcher({
           <Popover.Footer>
             <span className="text-tau-sm text-ink-2">
               {t("delete.question", { title: pendingDelete.title || `#${pendingDelete.id}` })}
+              {videoDelete.description}
             </span>
             <button
               type="button"
@@ -280,6 +285,7 @@ export function ArticleSwitcher({
             <button
               type="button"
               onClick={() => void handleDelete(pendingDelete)}
+              disabled={!videoDelete.ready}
               className="text-tau-sm rounded-tau-sm bg-danger text-ink-inverse px-2.5 py-1 font-medium hover:opacity-90"
             >
               {t("delete.confirm")}

@@ -22,6 +22,8 @@ export interface TranscriptSegment {
   text: string;
   start: number; // milliseconds
   end: number; // milliseconds
+  /** 区分了说话人时的编号（S1、S2…） */
+  speakerId?: string;
 }
 
 export interface VideoNoteHighlight {
@@ -71,4 +73,6 @@ export interface VideoNote {
   summary?: string; // 视频总结（Markdown 格式）
   highlights?: VideoNoteHighlight[]; // AI 高亮片段
   insights?: VideoNoteInsights;
+  /** 说话人编号 → 改过的名字；没改过的不在里面 */
+  speakers?: Record<string, string>;
 }

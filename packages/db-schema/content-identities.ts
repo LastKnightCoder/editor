@@ -8,6 +8,7 @@ export const CONTENT_ENTITY_KINDS = [
   "whiteboard",
   "content",
   "video-note",
+  "audio-note",
   "pdf",
 ] as const;
 export type ContentEntityKind = (typeof CONTENT_ENTITY_KINDS)[number];
@@ -38,3 +39,28 @@ export const CONTENT_ENTITY_NODE_CONTRACTS: Readonly<
   database: { owner: "host.database", kind: "data-table" },
   "project-card-list": { owner: "host.project-card-list", kind: "project-item" },
 });
+
+/** 内置节点的可选引用槽：字段有效时登记关系（只供统计与提示，不计持有），缺失或无效时不登记。 */
+export const CONTENT_ENTITY_OPTIONAL_SLOTS: Readonly<
+  Record<
+    string,
+    { owner: string; kinds: readonly ContentEntityKind[]; field: string; slot: string }
+  >
+> = Object.freeze({
+  // 时间戳与截图的来源：视频笔记或音频笔记共用同一节点与关系槽
+  "video-timestamp": {
+    owner: "host.video-timestamp",
+    kinds: ["video-note", "audio-note"],
+    field: "source",
+    slot: "videoSource",
+  },
+  "video-screenshot": {
+    owner: "host.video-screenshot",
+    kinds: ["video-note"],
+    field: "source",
+    slot: "videoSource",
+  },
+});
+
+/** 视频引用的关系槽名：回收闭包不沿它追溯依赖 */
+export const VIDEO_SOURCE_RELATION_SLOT = "videoSource";

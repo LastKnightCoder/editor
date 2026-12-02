@@ -34,8 +34,30 @@ export type { ConversationTreeNode };
 export const DISPLAY_ENTRY_TYPE = "desktop-display";
 export const LEAF_ENTRY_TYPE = "desktop-leaf";
 
-/** 展示 entry 的载荷：按文本认领对应的用户消息（插话的用户消息不紧挨着写入，不能靠位置） */
+/** 会话树上的编辑操作，定位沿用原生 entry 身份。 */
+export type SessionEdit =
+  | { kind: "rewind"; entryId: string }
+  | { kind: "fork"; entryId: string }
+  | { kind: "switch"; entryId: string }
+  | { kind: "omit"; entryIds: string[] };
+
+/** 调用方负责刷新宿主上下文。 */
+export function applySessionEdit(manager: SessionManager, edit: SessionEdit): void {
+  if (edit.kind === "rewind") rewindToBeforeEntry(manager, edit.entryId);
+  else if (edit.kind === "fork") forkAfterEntry(manager, edit.entryId);
+  else if (edit.kind === "switch") switchToVersion(manager, edit.entryId);
+  else if (edit.entryIds.length > 0) omitEntries(manager, edit.entryIds);
+}
+
+/** 没有宿主开着这个文件时：直接打开文件改。 */
+export function applySessionEditToFile(file: string, edit: SessionEdit): void {
+  if (!existsSync(file)) throw new Error("对话还没有保存下来，暂时不能修改历史");
+  applySessionEdit(SessionManager.open(file), edit);
+}
+
+/** 展示 entry 的载荷；旧历史没有 inputId 时仍按原来的模型文本恢复。 */
 export interface DesktopDisplayData {
+  inputId?: string;
   /** 发给模型的用户消息文本（与 pi user message 的 text 块拼接后逐字相同） */
   modelText: string;
   /** 桌面展示内容（MessageContent 形状，含 file/mention/skills） */

@@ -64,7 +64,6 @@ vi.mock("@/components/AutoUpdateChecker", () => ({ default: () => null }));
 vi.mock("@/pages", () => ({}));
 
 import AppShell from "../AppShell";
-import { useWebDockStore } from "@/features/web/openInDock";
 import { useShellStore } from "../shellStore";
 import { connectDatabaseByName } from "@/commands/database";
 import useSettingStore from "@/stores/useSettingStore";
@@ -124,8 +123,9 @@ it("切换库时释放旧网页与返回目标，再连接新库", async () => {
   useSettingStore.setState({ inited: true });
   await act(async () => root.render(<AppShell />));
   useShellStore.getState().showAssist("chat");
-  useShellStore.getState().showAssistOver("web");
-  useWebDockStore.setState({ request: { id: 1, url: "https://example.org/old" } });
+  await useShellStore
+    .getState()
+    .pushAssist([{ view: "web", params: { url: "https://example.org/old" } }]);
   await act(async () => {
     useSettingStore.setState(state => ({
       setting: {
@@ -134,8 +134,7 @@ it("切换库时释放旧网页与返回目标，再连接新库", async () => {
       },
     }));
   });
-  expect(useWebDockStore.getState().request).toBeNull();
-  expect(useShellStore.getState()).toMatchObject({ assistView: "chat", assistCovered: null });
+  expect(useShellStore.getState().assistStack.map(entry => entry.view)).toEqual(["chat"]);
   expect(connectDatabaseByName).toHaveBeenNthCalledWith(2, "other.db");
   expect(container.textContent).toContain("页面已就绪");
   expect(useGlobalStateStore.getState().databaseStatus["other.db"]).toBe("ready");

@@ -4,6 +4,7 @@ import type { TablePolicy } from "../../replication";
 export const contentHistoryReplicationPolicy = {
   identity: "natural",
   columnScopes: { sequence: "projection" },
+  codecGroups: [{ columns: ["state", "payload_codec"], codec: "history-payload@1" }],
   atomicGroups: [
     [
       "document_id",
@@ -13,6 +14,7 @@ export const contentHistoryReplicationPolicy = {
       "checkpoint",
       "metadata",
       "state",
+      "payload_codec",
       "retired",
     ],
   ],
@@ -30,6 +32,6 @@ export default {
   content_document_history_receipts: { policy: { scope: "local" } },
   content_history_versions: {
     policy: contentHistoryReplicationPolicy,
-    pending: ["全部历史准备、发布水位和移动运行时尚未完成接线"],
+    pending: ["全部历史准备、发布水位、退役与资源依据协同转换及移动运行时尚未完成接线"],
   },
 } satisfies MainReplicationDeclarations;

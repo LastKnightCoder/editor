@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<title>Notebook · 资料底部快捷生成 · 方案</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  body { margin: 0; background: var(--page); color: var(--ink-1); font: 14px/1.6 -apple-system, "PingFang SC", system-ui, sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 32px 28px 80px; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .lead { color: var(--ink-2); margin: 0 0 8px; }
+  .lead b { color: var(--ink-1); }
+  .bar-top { display: flex; gap: 8px; align-items: center; margin-bottom: 24px; }
+  .bar-top button { border: 1px solid var(--line-1); background: var(--surface); color: var(--ink-1); border-radius: 8px; padding: 4px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 28px; }
+  .card h2 { font-size: 15px; margin: 0 0 2px; display: flex; gap: 8px; align-items: baseline; }
+  .card h2 .tag { font-size: 11px; font-weight: 500; color: var(--accent-text); background: var(--accent-soft); padding: 1px 7px; border-radius: 99px; }
+  .card p.note { margin: 0 0 10px; color: var(--ink-2); font-size: 13px; }
+
+  /* 资料栏示意 */
+  .pane { position: relative; height: 340px; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow-card); overflow: hidden; display: flex; flex-direction: column; }
+  .pane .head { height: 44px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px; font-size: 13px; }
+  .pane .head .src { color: var(--ink-3); font-size: 12px; }
+  .pane .body { flex: 1; overflow: hidden; padding: 4px 28px 0; font-size: 13.5px; color: var(--ink-1); }
+  .pane .body code { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; background: var(--code-bg); border: 1px solid var(--line-1); border-radius: 5px; padding: 0 5px; }
+  .pane .tip { margin: 10px 0; padding: 10px 14px; border-left: 3px solid var(--ok); background: var(--ok-soft); border-radius: 6px; }
+  .pane .tip b { display: block; margin-bottom: 2px; }
+  .ico { width: 15px; height: 15px; stroke-width: 1.75; flex: none; }
+
+  /* 通用按钮 */
+  .chip { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 8px; border: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .chip:hover { background: var(--hover); color: var(--ink-1); }
+  .chip.icon { width: 28px; padding: 0; justify-content: center; }
+
+  /* A 悬浮胶囊 */
+  .a-fade { position: absolute; left: 0; right: 0; bottom: 0; height: 96px; background: linear-gradient(to bottom, transparent, var(--surface) 62%); pointer-events: none; }
+  .a-dock { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--surface); border: 1px solid var(--line-1); border-radius: 12px; box-shadow: var(--shadow-lift); }
+  .a-dock .lead-in { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px 0 8px; color: var(--accent-text); font-size: 12.5px; font-weight: 500; }
+  .a-dock .sep { width: 1px; height: 16px; background: var(--line-1); margin: 0 4px; }
+
+  /* B 贴底工具条 */
+  .b-bar { flex: none; display: flex; align-items: center; gap: 2px; height: 46px; padding: 0 12px 0 20px; border-top: 1px solid var(--line-2); background: var(--surface); }
+  .b-bar .label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: 12.5px; margin-right: auto; }
+
+  /* C 单按钮展开 */
+  .c-btn { position: absolute; right: 18px; bottom: 16px; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px 0 12px; border-radius: 99px; border: 1px solid var(--line-1); background: var(--surface); box-shadow: var(--shadow-lift); color: var(--ink-1); font: inherit; font-size: 13px; cursor: pointer; }
+  .c-btn .ico { color: var(--accent); }
+  .c-pop { position: absolute; right: 18px; bottom: 58px; width: 228px; padding: 6px; background: var(--surface); border: 1px solid var(--line-1); border-radius: 12px; box-shadow: var(--shadow-float); }
+  .c-pop .cap { padding: 4px 8px 6px; font-size: 12px; color: var(--ink-3); }
+  .c-pop .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .c-pop .it { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px; border-radius: 8px; border: 1px solid var(--line-1); font-size: 13px; color: var(--ink-1); cursor: pointer; }
+  .c-pop .it:hover { background: var(--hover); }
+  .c-pop .it .ico { color: var(--ink-2); }
+  .c-pop .more { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 7px 8px; border-radius: 8px; font-size: 13px; color: var(--ink-2); }
+  .c-pop .more:hover { background: var(--hover); }
+  .c-pop .more .r { margin-left: auto; color: var(--ink-3); }
+
+  /* 现状 */
+  .o-row { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; justify-content: center; align-items: center; gap: 4px; }
+  .o-row .lbl { color: var(--ink-3); font-size: 12.5px; margin-right: 4px; }
+
+  .why { margin-top: 36px; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow-card); padding: 18px 22px; font-size: 13.5px; }
+  .why h3 { margin: 0 0 8px; font-size: 14px; }
+  .why ul { margin: 0; padding-left: 18px; color: var(--ink-2); }
+  .why li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Notebook · 资料底部快捷生成</h1>
+  <p class="lead">现状的问题：一排 ghost 按钮直接压在正文上，<b>没有底、没有边界</b>，正文从按钮后面透出来；「基于这份资料」灰字像一个禁用按钮；五个入口同权重平铺，读的时候一直在视野里抢注意力。</p>
+  <div class="bar-top">
+    <button onclick="document.documentElement.dataset.theme='cream'">浅色</button>
+    <button onclick="document.documentElement.dataset.theme='cocoa'">深色</button>
+  </div>
+
+  <div class="grid">
+    <!-- 现状 -->
+    <div class="card">
+      <h2>现状</h2>
+      <p class="note">参照用。</p>
+      <div class="pane">
+        <div class="head"><i data-lucide="file-pen-line" class="ico"></i>变量声明.md <span class="src">来自笔记</span></div>
+        <div class="body" data-body></div>
+        <div class="o-row">
+          <span class="lbl">基于这份资料</span>
+          <button class="chip"><i data-lucide="list" class="ico"></i>学习大纲</button>
+          <button class="chip"><i data-lucide="highlighter" class="ico"></i>重点提炼</button>
+          <button class="chip"><i data-lucide="network" class="ico"></i>思维导图</button>
+          <button class="chip"><i data-lucide="circle-help" class="ico"></i>测验</button>
+          <button class="chip icon"><i data-lucide="ellipsis" class="ico"></i></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- A -->
+    <div class="card">
+      <h2>A · 悬浮胶囊 <span class="tag">推荐</span></h2>
+      <p class="note">同色底 + line-1 描边 + 轻阴影，正文在上方渐隐收尾。前缀改成带 ✦ 的 accent 小字「生成」，用竖线和入口分开，一眼看出是一组 AI 动作。</p>
+      <div class="pane">
+        <div class="head"><i data-lucide="file-pen-line" class="ico"></i>变量声明.md <span class="src">来自笔记</span></div>
+        <div class="body" data-body></div>
+        <div class="a-fade"></div>
+        <div class="a-dock">
+          <span class="lead-in"><i data-lucide="sparkles" class="ico"></i>生成</span>
+          <span class="sep"></span>
+          <button class="chip"><i data-lucide="list" class="ico"></i>学习大纲</button>
+          <button class="chip"><i data-lucide="highlighter" class="ico"></i>重点提炼</button>
+          <button class="chip"><i data-lucide="network" class="ico"></i>思维导图</button>
+          <button class="chip"><i data-lucide="circle-help" class="ico"></i>测验</button>
+          <button class="chip icon"><i data-lucide="ellipsis" class="ico"></i></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- B -->
+    <div class="card">
+      <h2>B · 贴底工具条</h2>
+      <p class="note">像编辑器状态栏一样占一条独立的行，顶部一道淡分隔线。正文永远不被遮挡；代价是多占 46px 高度，存在感比 A 更「固定」。</p>
+      <div class="pane">
+        <div class="head"><i data-lucide="file-pen-line" class="ico"></i>变量声明.md <span class="src">来自笔记</span></div>
+        <div class="body" data-body></div>
+        <div class="b-bar">
+          <span class="label"><i data-lucide="sparkles" class="ico"></i>基于这份资料生成</span>
+          <button class="chip"><i data-lucide="list" class="ico"></i>学习大纲</button>
+          <button class="chip"><i data-lucide="highlighter" class="ico"></i>重点提炼</button>
+          <button class="chip"><i data-lucide="network" class="ico"></i>思维导图</button>
+          <button class="chip"><i data-lucide="circle-help" class="ico"></i>测验</button>
+          <button class="chip icon"><i data-lucide="ellipsis" class="ico"></i></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- C -->
+    <div class="card">
+      <h2>C · 收成一个按钮</h2>
+      <p class="note">阅读时只剩右下角一个「✦ 生成」，点开是 2×2 常用卡片 + 「更多」。最安静，但常用动作多一次点击。图中为展开态。</p>
+      <div class="pane">
+        <div class="head"><i data-lucide="file-pen-line" class="ico"></i>变量声明.md <span class="src">来自笔记</span></div>
+        <div class="body" data-body></div>
+        <div class="c-pop">
+          <div class="cap">基于这份资料生成</div>
+          <div class="grid2">
+            <div class="it"><i data-lucide="list" class="ico"></i>学习大纲</div>
+            <div class="it"><i data-lucide="highlighter" class="ico"></i>重点提炼</div>
+            <div class="it"><i data-lucide="network" class="ico"></i>思维导图</div>
+            <div class="it"><i data-lucide="circle-help" class="ico"></i>测验</div>
+          </div>
+          <div class="more"><i data-lucide="layout-grid" class="ico"></i>更多生成方式<i data-lucide="chevron-right" class="ico r"></i></div>
+        </div>
+        <button class="c-btn"><i data-lucide="sparkles" class="ico"></i>生成</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="why">
+    <h3>共同的改动</h3>
+    <ul>
+      <li>按钮必须有底：同色 surface + line-1 描边（不用 sunken 铺底），正文不再从后面透出。</li>
+      <li>「基于这份资料」从灰色说明文字改为带 ✦ 图标的组标题，和入口之间有明确分隔，不再像一个禁用按钮。</li>
+      <li>「⋯」更多菜单保持不变：其余内置生成方式 + 插件提供的产物。</li>
+      <li>A 需要给正文滚动区底部留出约 64px 内边距，滚到底时最后一段不会被胶囊盖住。</li>
+    </ul>
+  </div>
+</div>
+<script>
+  const text = `<p>变量声明，使用 <code>let</code> 声明类型，默认是不可变的。要使得变量可变，应当在 <code>let</code> 后加上 <code>mut</code>。</p>
+  <p>使用 <code>let</code> 声明变量后，后续可以继续声明，后续的声明会覆盖前面的声明（这个行为称为隐藏 shadow）。相比于可变变量，重新声明变量的类型可以与之前不同。</p>
+  <div class="tip"><b>技巧</b>建议只有在类型不同但不想重新想一个变量名的时候，才重新声明变量。如果变量类型相同，你没注意到前面已经声明过了，又声明了一个同名的变量，但是含义和值与之前的不同，语法上不会报错，但逻辑上可能存在问题。</div>
+  <p>如果变量类型相同，可以直接将变量声明为可变的，后面直接赋值就行了。</p>`;
+  document.querySelectorAll("[data-body]").forEach(el => (el.innerHTML = text));
+  lucide.createIcons();
+</script>
+</body>
+</html>

@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>反馈回复通道 · 设计稿</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<style>
+  [data-mode="light"] {
+    --page: #f3eee2; --surface: #fffdf9; --surface-hover: #f6f3ef; --track: #e0d6c3;
+    --hover: rgba(67,57,44,.05); --press: rgba(67,57,44,.09); --selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inv: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-text: #a05236;
+    --ok: #61795f; --ok-soft: #e5ede2; --warn: #a38c4d; --warn-soft: #f6efd6;
+    --danger: #b0564d; --info: #5c7d99; --info-soft: #e2ebf3;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 16px 40px -12px rgba(120,100,70,.4);
+    --stage: #e8e1d1;
+  }
+  [data-mode="dark"] {
+    --page: #221d16; --surface: #2e2820; --surface-hover: #39332b; --track: #463d31;
+    --hover: rgba(236,226,208,.06); --press: rgba(236,226,208,.11); --selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inv: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-text: hsl(22 66% 70%);
+    --ok: #8cab87; --ok-soft: #243023; --warn: #c4a458; --warn-soft: #302917;
+    --danger: #d97e66; --info: #83aecf; --info-soft: #1e2a35;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+    --stage: #15110c;
+  }
+  :root { --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; --ease: cubic-bezier(.22,1,.36,1); }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--stage); color: var(--ink-1); padding: 36px 3vw 90px;
+    font: 13px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  textarea { font: inherit; color: inherit; }
+  svg.lucide { width: 1em; height: 1em; stroke-width: 1.75; flex: none; }
+  .mono { font-family: var(--mono); font-size: 11.5px; }
+  .muted { color: var(--ink-3); } .ink2 { color: var(--ink-2); }
+  .row { display: flex; align-items: center; gap: 8px; } .grow { flex: 1; min-width: 0; }
+  .trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* 说明区 */
+  .wrap { max-width: 1240px; margin: 0 auto; }
+  .intro h1 { font-size: 22px; font-weight: 600; }
+  .intro > p { color: var(--ink-2); margin-top: 6px; max-width: 110ch; font-size: 13.5px; }
+  .intro h3 { font-size: 14.5px; font-weight: 600; margin: 20px 0 6px; }
+  .intro ul { color: var(--ink-2); margin-left: 18px; font-size: 13px; max-width: 120ch; }
+  .intro li { margin-top: 3px; } .intro b { color: var(--ink-1); font-weight: 600; }
+  .map { border-collapse: collapse; font-size: 12.5px; margin-top: 4px; }
+  .map th, .map td { text-align: left; padding: 6px 22px 6px 0; border-bottom: 1px solid var(--line-1); }
+  .map th { color: var(--ink-3); font-weight: 500; } .map td { color: var(--ink-2); }
+
+  .toolbar { position: sticky; top: 0; z-index: 50; background: var(--stage); padding: 10px 0; margin-top: 26px;
+    display: flex; gap: 20px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-2); }
+  .pills { display: flex; gap: 4px; align-items: center; }
+  .pills > span { margin-right: 4px; color: var(--ink-3); }
+  .pills button { padding: 4px 12px; border-radius: 99px; background: var(--hover); }
+  .pills button:hover { background: var(--press); }
+  .pills button.on { background: var(--ink-1); color: var(--ink-inv); }
+
+  section.scene { margin-top: 30px; }
+  section.scene > h2 { font-size: 15px; font-weight: 600; }
+  section.scene > p.cap { color: var(--ink-2); font-size: 12.5px; margin: 3px 0 14px; max-width: 120ch; }
+  .stage-row { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
+  .side-note { flex: 1; min-width: 260px; font-size: 12.5px; color: var(--ink-2); }
+  .side-note h4 { font-size: 13px; color: var(--ink-1); font-weight: 600; margin: 12px 0 4px; }
+  .side-note h4:first-child { margin-top: 0; }
+  .side-note ul { margin-left: 16px; } .side-note li { margin-top: 2px; }
+  /* 通用组件 */
+  .btn { height: 28px; padding: 0 11px; border-radius: 8px; display: inline-flex; align-items: center; gap: 6px;
+    background: var(--surface); border: 1px solid var(--line-1); font-size: 12.5px; color: var(--ink-1); transition: background .15s; }
+  .btn:hover { background: var(--surface-hover); }
+  .btn.primary { background: var(--accent); border-color: transparent; color: var(--ink-inv); }
+  .btn.primary:hover { filter: brightness(.95); }
+  .btn.ghost { background: none; border-color: transparent; color: var(--ink-2); }
+  .btn.ghost:hover { background: var(--hover); }
+  .btn.sm { height: 24px; padding: 0 8px; font-size: 12px; }
+  .btn[disabled] { opacity: .45; pointer-events: none; }
+  .ibtn { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: var(--ink-2); }
+  .ibtn:hover { background: var(--hover); color: var(--ink-1); }
+  .tag { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 99px; font-size: 11.5px; white-space: nowrap; }
+  .tag i.dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .tag.received { background: var(--hover); color: var(--ink-2); }
+  .tag.doing { background: var(--info-soft); color: var(--info); }
+  .tag.waiting_user { background: var(--warn-soft); color: var(--warn); }
+  .tag.done { background: var(--ok-soft); color: var(--ok); }
+  .tag.ignored { background: var(--hover); color: var(--ink-3); }
+  .tag.kind { background: var(--accent-soft); color: var(--accent-text); }
+  .badge { min-width: 16px; height: 16px; padding: 0 5px; border-radius: 99px; background: var(--accent); color: var(--ink-inv);
+    font-size: 10.5px; font-weight: 600; display: inline-grid; place-items: center; line-height: 1; }
+  .reddot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+
+  /* 桌面：反馈小窗 */
+  .win { width: 440px; height: 620px; border-radius: 12px; overflow: hidden; background: var(--surface);
+    box-shadow: var(--shadow-float); border: 1px solid var(--line-1); display: flex; flex-direction: column; flex: none; }
+  .win-bar { height: 40px; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 14px; flex: none; }
+  .win-bar .lights { display: flex; gap: 6px; margin-left: 6px; }
+  .win-bar .lights i { width: 10px; height: 10px; border-radius: 50%; background: var(--track); }
+  .seg { display: flex; background: var(--hover); padding: 2px; border-radius: 8px; gap: 2px; }
+  .seg button { height: 24px; padding: 0 10px; border-radius: 6px; font-size: 12.5px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
+  .seg button.on { background: var(--surface); color: var(--ink-1); box-shadow: 0 1px 2px rgba(0,0,0,.08); font-weight: 500; }
+  .win-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .scroll { flex: 1; min-height: 0; overflow-y: auto; }
+
+  .fb-list { padding: 4px 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+  .fb-group { font-size: 11.5px; color: var(--ink-3); padding: 10px 8px 4px; }
+  .fb-item { text-align: left; display: flex; gap: 10px; padding: 10px 10px; border-radius: 10px; width: 100%; transition: background .15s; }
+  .fb-item:hover { background: var(--hover); }
+  .fb-item .body { flex: 1; min-width: 0; }
+  .fb-item .msg { color: var(--ink-1); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .fb-item .meta { font-size: 11.5px; color: var(--ink-3); margin-top: 4px; display: flex; align-items: center; gap: 8px; }
+  .fb-item .latest { font-size: 12px; color: var(--ink-2); margin-top: 6px; padding-left: 9px; border-left: 2px solid var(--accent); }
+  .fb-item.unread .msg { font-weight: 500; }
+  .fb-item .lead { width: 7px; padding-top: 7px; }
+
+  .thread-head { display: flex; align-items: center; gap: 6px; padding: 2px 12px 8px 8px; border-bottom: 1px solid var(--line-1); flex: none; }
+  .thread { padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
+  .origin { background: var(--page); border-radius: 10px; padding: 10px 12px; }
+  .origin .msg { white-space: pre-wrap; color: var(--ink-1); }
+  .origin .meta { font-size: 11.5px; color: var(--ink-3); margin-top: 6px; display: flex; gap: 10px; align-items: center; }
+  .event { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink-3); }
+  .event::before, .event::after { content: ""; flex: 1; height: 1px; background: var(--line-1); }
+  .bubble { max-width: 86%; }
+  .bubble .who { font-size: 11.5px; color: var(--ink-3); margin-bottom: 3px; display: flex; gap: 8px; align-items: center; }
+  .bubble .txt { padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; }
+  .bubble.staff .txt { background: var(--accent-soft); color: var(--ink-1); border-top-left-radius: 4px; }
+  .bubble.user { align-self: flex-end; }
+  .bubble.user .who { justify-content: flex-end; }
+  .bubble.user .txt { background: var(--page); border-top-right-radius: 4px; }
+  .ask { border: 1px solid var(--warn); background: var(--warn-soft); color: var(--ink-1); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; display: flex; gap: 8px; }
+  .ask svg { color: var(--warn); margin-top: 3px; }
+  .composer { border-top: 1px solid var(--line-1); padding: 10px 14px 12px; flex: none; display: flex; flex-direction: column; gap: 8px; }
+  .composer textarea { width: 100%; min-height: 62px; resize: none; border: 1px solid var(--line-1); background: var(--page);
+    border-radius: 9px; padding: 8px 10px; outline: none; }
+  .composer textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .composer .hint { font-size: 11.5px; color: var(--ink-3); }
+  .closed { padding: 12px 16px 14px; border-top: 1px solid var(--line-1); font-size: 12px; color: var(--ink-3); flex: none; display: flex; align-items: center; gap: 8px; }
+  .empty { flex: 1; display: grid; place-items: center; text-align: center; color: var(--ink-3); font-size: 12.5px; padding: 30px; }
+  .empty .ico { width: 42px; height: 42px; border-radius: 50%; background: var(--hover); display: grid; place-items: center; margin: 0 auto 10px; font-size: 18px; }
+  .done-card { margin: 0 auto; text-align: center; }
+
+  /* 桌面：侧栏入口与系统通知 */
+  .mini { display: flex; flex-direction: column; gap: 16px; }
+  .sidebar-frag { width: 220px; background: var(--page); border-radius: 12px; padding: 8px; box-shadow: var(--shadow-card); }
+  .nav { height: 30px; display: flex; align-items: center; gap: 9px; padding: 0 9px; border-radius: 8px; color: var(--ink-2); font-size: 13px; }
+  .nav.hl { background: var(--hover); color: var(--ink-1); }
+  .toast { width: 340px; background: var(--surface); border-radius: 12px; padding: 12px 14px; box-shadow: var(--shadow-float); border: 1px solid var(--line-1); display: flex; gap: 10px; }
+  .toast .app { width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: var(--ink-inv); display: grid; place-items: center; font-weight: 700; flex: none; }
+  .toast b { font-weight: 600; } .toast p { font-size: 12.5px; color: var(--ink-2); margin-top: 1px; }
+  .frag-cap { font-size: 11.5px; color: var(--ink-3); margin-bottom: 6px; }
+
+  /* 门户：工作台「用户反馈」双栏 */
+  .portal { width: 100%; max-width: 1240px; height: 660px; border-radius: 14px; overflow: hidden; background: var(--page);
+    box-shadow: var(--shadow-float); border: 1px solid var(--line-1); display: grid; grid-template-columns: 340px 1fr; }
+  .p-list { border-right: 1px solid var(--line-1); display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
+  .p-filter { padding: 12px 12px 8px; display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line-1); }
+  .p-filter button { height: 24px; padding: 0 9px; border-radius: 99px; font-size: 12px; color: var(--ink-2); background: var(--hover); display: flex; gap: 5px; align-items: center; }
+  .p-filter button.on { background: var(--ink-1); color: var(--ink-inv); }
+  .p-filter .n { font-family: var(--mono); font-size: 10.5px; opacity: .7; }
+  .p-item { padding: 10px 14px; border-bottom: 1px solid var(--line-2); cursor: pointer; }
+  .p-item:hover { background: var(--hover); }
+  .p-item.sel { background: var(--selected); }
+  .p-item .msg { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--ink-1); }
+  .p-item .meta { display: flex; gap: 6px; align-items: center; margin-top: 5px; font-size: 11.5px; color: var(--ink-3); }
+  .p-item .new-reply { color: var(--accent-text); display: inline-flex; gap: 4px; align-items: center; font-weight: 500; }
+  .p-detail { display: flex; flex-direction: column; min-height: 0; }
+  .p-head { padding: 14px 20px 12px; display: flex; gap: 8px; align-items: center; border-bottom: 1px solid var(--line-1); flex-wrap: wrap; }
+  .p-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px; display: grid; grid-template-columns: 1fr 260px; gap: 18px; align-content: start; }
+  .panel { background: var(--surface); border-radius: 10px; padding: 10px 12px; box-shadow: var(--shadow-card); }
+  .panel h5 { font-size: 12px; color: var(--ink-3); font-weight: 500; display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .panel dl { display: grid; grid-template-columns: 60px 1fr; gap: 2px 10px; font-size: 12px; }
+  .panel dt { color: var(--ink-3); } .panel dd { font-family: var(--mono); font-size: 11.5px; }
+  .vis { font-size: 11.5px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; }
+  .p-thread { display: flex; flex-direction: column; gap: 12px; }
+  .p-composer { border-top: 1px solid var(--line-1); background: var(--surface); padding: 12px 20px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .p-composer textarea { width: 100%; min-height: 64px; resize: none; border: 1px solid var(--line-1); background: var(--page); border-radius: 9px; padding: 8px 10px; outline: none; }
+  .p-composer textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .split { display: inline-flex; }
+  .p-composer .note-line { font-size: 11.5px; color: var(--ink-3); }
+
+  /* 移动端 */
+  .phone { width: 340px; height: 680px; border-radius: 36px; background: var(--page); border: 8px solid #2a241c; overflow: hidden;
+    display: flex; flex-direction: column; box-shadow: var(--shadow-float); flex: none; }
+  .ph-status { height: 30px; display: flex; justify-content: space-between; align-items: center; padding: 0 22px; font-size: 12px; font-weight: 600; flex: none; }
+  .ph-nav { height: 44px; display: flex; align-items: center; gap: 4px; padding: 0 8px; flex: none; }
+  .ph-nav h3 { flex: 1; text-align: center; font-size: 15px; font-weight: 600; margin-right: 32px; }
+  .ph-seg { margin: 4px 16px 10px; display: flex; background: var(--hover); border-radius: 9px; padding: 2px; flex: none; }
+  .ph-seg button { flex: 1; height: 30px; border-radius: 7px; font-size: 13px; color: var(--ink-2); display: flex; gap: 6px; justify-content: center; align-items: center; }
+  .ph-seg button.on { background: var(--surface); color: var(--ink-1); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .ph-card { margin: 0 14px 10px; background: var(--surface); border-radius: 14px; padding: 12px 14px; box-shadow: var(--shadow-card); }
+  .ph-card .msg { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ph-card .meta { display: flex; gap: 8px; align-items: center; font-size: 11.5px; color: var(--ink-3); margin-top: 6px; }
+  .ph-card .latest { font-size: 12.5px; color: var(--ink-2); margin-top: 8px; padding-left: 9px; border-left: 2px solid var(--accent); }
+  .ph-settings { margin: 0 14px; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow-card); overflow: hidden; }
+  .ph-row { height: 48px; display: flex; align-items: center; gap: 12px; padding: 0 14px; border-bottom: 1px solid var(--line-2); font-size: 14px; }
+  .ph-row:last-child { border-bottom: 0; }
+  .ph-row .chev { color: var(--ink-3); margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .ph-composer { border-top: 1px solid var(--line-1); background: var(--surface); padding: 8px 10px 16px; display: flex; gap: 8px; align-items: flex-end; flex: none; }
+  .ph-composer textarea { flex: 1; min-height: 38px; max-height: 90px; resize: none; border: 1px solid var(--line-1); background: var(--page); border-radius: 19px; padding: 8px 14px; outline: none; }
+  .ph-att { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: var(--surface); border-top: 1px solid var(--line-1); flex: none; }
+  .ph-att .thumb { width: 44px; height: 44px; }
+  .ph-plus { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); background: var(--hover); flex: none; font-size: 17px; }
+
+  /* 回复附件 */
+  .req-line { margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--line-1); font-size: 12px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 99px; background: var(--surface); border: 1px solid var(--line-1); font-size: 11.5px; color: var(--ink-1); }
+  .chip.on { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
+  .att-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; justify-content: flex-end; }
+  .bubble.staff .att-row { justify-content: flex-start; }
+  .thumb { width: 64px; height: 48px; border-radius: 8px; background: var(--track); display: grid; place-items: center; color: var(--ink-3); position: relative; flex: none; }
+  .thumb.filled { background: linear-gradient(135deg, var(--track), var(--surface-hover)); }
+  .thumb .x { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; background: var(--ink-1); color: var(--ink-inv); display: grid; place-items: center; font-size: 11px; }
+  .file { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--page); border: 1px solid var(--line-1); font-size: 12px; }
+  .att-box { border: 1px solid var(--line-1); border-radius: 9px; padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .att-shots { display: flex; gap: 8px; }
+  .add-shot { width: 64px; height: 48px; border-radius: 8px; border: 1px dashed var(--line-1); color: var(--ink-2); display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 10.5px; gap: 2px; }
+  .add-shot:hover { background: var(--hover); }
+  .add-shot.sm { width: 44px; height: 44px; font-size: 15px; }
+  .chk { display: flex; align-items: center; gap: 7px; font-size: 12.5px; cursor: pointer; }
+  .chk input { accent-color: var(--accent); }
+  .pop-anchor { position: relative; display: inline-flex; }
+  .pop { position: absolute; bottom: calc(100% + 8px); right: 0; width: 250px; background: var(--surface); border: 1px solid var(--line-1); border-radius: 12px; box-shadow: var(--shadow-float); padding: 12px; display: flex; flex-direction: column; gap: 7px; z-index: 5; }
+  .pop-t { font-size: 12px; color: var(--ink-3); }
+  .pop-hint { font-size: 11.5px; color: var(--ink-3); }
+  .btn.on-btn { background: var(--selected); }
+  .ph-send { width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--ink-inv); display: grid; place-items: center; flex: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="intro">
+    <h1>反馈回复通道</h1>
+    <p>反馈从此能收到回复：管理员在门户工作台回复、请求补充或告知已修复，客户端在「我的反馈」里看到并可以接着补充。不实时推送，客户端在有未结束反馈时定期拉取。协议见 <span class="mono">apps/plugin-portal/docs/协议.md</span>「回复与对外状态（0016）」。</p>
+    <h3>反馈者看到的状态</h3>
+    <table class="map">
+      <tr><th>管理员设置的内部状态</th><th>反馈者看到</th><th>反馈者会收到提醒吗</th></tr>
+      <tr><td>新反馈</td><td><span class="tag received"><i class="dot"></i>已收到</span></td><td>否</td></tr>
+      <tr><td>处理中</td><td><span class="tag doing"><i class="dot"></i>处理中</span></td><td>否，只更新标签</td></tr>
+      <tr><td>等待补充</td><td><span class="tag waiting_user"><i class="dot"></i>需要你补充</span></td><td>是，系统通知 + 红点</td></tr>
+      <tr><td>已解决</td><td><span class="tag done"><i class="dot"></i>已处理</span></td><td>是，系统通知 + 红点</td></tr>
+      <tr><td>忽略</td><td>保持忽略前的样子</td><td>否，反馈者察觉不到</td></tr>
+    </table>
+    <ul style="margin-top:10px">
+      <li>管理员的每条回复都会带红点；只是改内部备注或标为忽略，客户端什么都看不到。</li>
+      <li>反馈者在「需要你补充」时回复，反馈自动回到管理员的「新反馈」队列。</li>
+      <li>用户回复可以附带截图和日志，规格与首次提交相同（最多 3 张截图、普通日志与性能日志各一份）。带附件的回复计入每天 5 次的提交额度。</li>
+      <li>管理员「请求补充」时可以勾选需要截图、普通日志或性能日志，用户的回复框会自动展开对应项。管理员回复只有文字。</li>
+    </ul>
+  </div>
+
+  <div class="toolbar">
+    <div class="pills" id="pill-mode"><span>外观</span><button data-v="light" class="on">浅色</button><button data-v="dark">深色</button></div>
+    <div class="pills" id="pill-case"><span>演示进度</span>
+      <button data-v="received">刚提交</button>
+      <button data-v="waiting" class="on">管理员请求补充</button>
+      <button data-v="replied">用户已补充</button>
+      <button data-v="done">已修复并告知</button>
+    </div>
+  </div>
+
+  <section class="scene">
+    <h2>桌面 · 反馈窗口</h2>
+    <p class="cap">沿用现有的置顶反馈小窗，标题栏改成「发送反馈 / 我的反馈」两个分段。有未读回复时，侧栏「反馈」入口和分段上都显示数字；点系统通知直接打开这条反馈的对话。</p>
+    <div class="stage-row">
+      <div class="win" id="desk-win"></div>
+      <div class="mini">
+        <div>
+          <div class="frag-cap">侧栏入口（有未读时显示数字）</div>
+          <div class="sidebar-frag" id="desk-side"></div>
+        </div>
+        <div>
+          <div class="frag-cap">系统通知（只在请求补充与已处理时弹）</div>
+          <div id="desk-toast"></div>
+        </div>
+        <div class="side-note">
+          <h4>交互</h4>
+          <ul>
+            <li>列表按「待你回复 / 进行中 / 已结束」分组，待你回复置顶。</li>
+            <li>打开对话即标为已读，未读状态只存本机。</li>
+            <li>已处理的反馈仍可回复（比如说「还是不行」），回复后状态回到已收到。</li>
+            <li>拉取失败不打扰用户，只在「我的反馈」底部显示上次更新时间。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="scene">
+    <h2>门户 · 工作台「用户反馈」</h2>
+    <p class="cap">在现有详情页下方加回复线程和回复框。内部备注挪到右侧栏，明确标出「只有管理员可见」，和回复框分开，避免误发。列表里用户新回复的条目带标记，「等待补充」成为新的筛选状态。</p>
+    <div class="portal" id="portal"></div>
+  </section>
+
+  <section class="scene">
+    <h2>移动端 · 设置 › 反馈</h2>
+    <p class="cap">移动端反馈在设置页里，同样分成「发送反馈 / 我的反馈」。回到前台且距上次拉取超过 1 小时才拉，有新回复时设置入口显示红点并发本地通知。</p>
+    <div class="stage-row">
+      <div class="phone" id="ph-list"></div>
+      <div class="phone" id="ph-thread"></div>
+      <div class="side-note">
+        <h4>和桌面的区别</h4>
+        <ul>
+          <li>回复框贴底，跟随键盘抬起；左侧 + 号添加截图或附带日志，开发者请求过的项自动出现在回复框上方。</li>
+          <li>没有系统托盘，提醒走本地通知；用户关闭通知时只保留红点。</li>
+          <li>入口红点显示在「设置」标签与「反馈」行上。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</div>
+<script>
+const ic = (name, extra = "") => `<i data-lucide="${name}" ${extra}></i>`;
+const STATUS = { received: "已收到", doing: "处理中", waiting_user: "需要你补充", done: "已处理" };
+const INTERNAL = { new: "新反馈", doing: "处理中", waiting_user: "等待补充", done: "已解决", ignored: "忽略" };
+const tag = (s, label) => `<span class="tag ${s}"><i class="dot"></i>${label ?? STATUS[s]}</span>`;
+
+const ORIGIN = "导出 PDF 时，表格里的中文全部变成方框。只有带合并单元格的表格会这样，普通表格正常。";
+const R_ASK = { author: "staff", body: "谢谢反馈！能告诉一下导出时选的是哪个字体吗？方便的话截一张导出设置的图，再附上日志。", at: "11月27日 14:20", requests: ["image", "log"] };
+const R_USER = { author: "user", body: "字体选的是「思源宋体」，第一行合并了 3 列。换成系统默认字体就正常。", at: "11月27日 20:05",
+  attachments: [{ kind: "image", name: "导出设置" }, { kind: "log", size: "218 KB" }] };
+const REQ_LABEL = { image: "截图", log: "普通日志", perf: "性能日志" };
+const REQ_ICON = { image: "image", log: "scroll-text", perf: "activity" };
+const openRequests = c => (c.pub === "waiting_user" ? c.replies.findLast(r => r.author === "staff")?.requests ?? [] : []);
+let portalAsk = false;
+let askPick = { image: true, log: true, perf: false };
+const R_DONE = { author: "staff", body: "找到原因了：合并单元格走了另一条字体回退路径。已在 1.8.3 修复，更新后再导出试试，还有问题直接在这里回复我。", at: "11月29日 10:12" };
+
+const CASES = {
+  received: { pub: "received", internal: "new", replies: [], unread: 0, events: [] },
+  waiting:  { pub: "waiting_user", internal: "waiting_user", replies: [R_ASK], unread: 1, events: [[0, "状态变为「需要你补充」"]] },
+  replied:  { pub: "received", internal: "new", replies: [R_ASK, R_USER], unread: 0, events: [[0, "状态变为「需要你补充」"], [1, "已补充，回到「已收到」"]] },
+  done:     { pub: "done", internal: "done", replies: [R_ASK, R_USER, R_DONE], unread: 1, events: [[0, "状态变为「需要你补充」"], [1, "已补充，回到「已收到」"], [2, "状态变为「已处理」"]] },
+};
+const OTHERS = [
+  { msg: "希望白板能支持按住空格拖动画布，和其他设计工具一致。", kind: "功能建议", pub: "doing", at: "11月20日", latest: null },
+  { msg: "同步偶尔卡在 99%，重启后恢复。", kind: "遇到问题", pub: "done", at: "10月31日", latest: "已在 1.8.0 修复同步队列卡住的问题，感谢！" },
+];
+
+let caseKey = "waiting", deskView = "list", phoneView = "thread";
+const cur = () => CASES[caseKey];
+
+function threadHtml(c, { who = "me" } = {}) {
+  const staffName = who === "me" ? "开发者" : "你（管理员）";
+  const userName = who === "me" ? "你" : "反馈者";
+  let html = `<div class="origin"><div class="msg">${ORIGIN}</div>
+    <div class="meta"><span>${ic("bug")} 遇到问题</span><span>11月27日 09:41</span><span>${ic("image")} 2 张截图</span></div></div>`;
+  c.replies.forEach((r, i) => {
+    const req = r.requests?.length
+      ? `<div class="req-line">${ic("paperclip")} ${who === "me" ? "希望你附带" : "请对方附带"}：${r.requests.map(k => `<span class="chip">${ic(REQ_ICON[k])}${REQ_LABEL[k]}</span>`).join("")}</div>` : "";
+    const att = r.attachments?.length ? `<div class="att-row">${r.attachments.map(a => a.kind === "image"
+      ? `<div class="thumb" title="${a.name}">${ic("image")}</div>`
+      : `<span class="file">${ic(REQ_ICON[a.kind])}${REQ_LABEL[a.kind]}<span class="mono muted">${a.size}</span>${who === "me" ? "" : ic("download")}</span>`).join("")}</div>` : "";
+    html += `<div class="bubble ${r.author}"><div class="who">${r.author === "staff" ? staffName : userName}<span>${r.at}</span></div><div class="txt">${r.body}${req}</div>${att}</div>`;
+    const ev = c.events.find(e => e[0] === i);
+    if (ev) html += `<div class="event">${ev[1]}</div>`;
+  });
+  if (!c.replies.length) html += `<div class="event">已收到，我们会逐条看</div>`;
+  return html;
+}
+
+function myItems(c) {
+  const last = c.replies[c.replies.length - 1];
+  return [
+    { id: "main", msg: ORIGIN, kind: "遇到问题", pub: c.pub, at: "11月27日", unread: c.unread > 0,
+      latest: last ? (last.author === "staff" ? last.body : "你：" + last.body) : null },
+    ...OTHERS,
+  ];
+}
+
+function groupOf(pub) { return pub === "waiting_user" ? 0 : pub === "done" ? 2 : 1; }
+const GROUPS = ["待你回复", "进行中", "已结束"];
+
+function renderDesk() {
+  const c = cur();
+  const seg = `<div class="seg"><button data-dv="compose">发送反馈</button><button data-dv="list" class="on">我的反馈${c.unread ? ` <span class="badge">${c.unread}</span>` : ""}</button></div>`;
+  const bar = `<div class="win-bar">${seg}<span class="grow"></span><button class="ibtn">${ic("pin")}</button><div class="lights"><i></i><i></i><i></i></div></div>`;
+  let body;
+  if (deskView === "list") {
+    const items = myItems(c);
+    let list = "";
+    [0, 1, 2].forEach(g => {
+      const inG = items.filter(it => groupOf(it.pub) === g);
+      if (!inG.length) return;
+      list += `<div class="fb-group">${GROUPS[g]}</div>`;
+      inG.forEach(it => {
+        list += `<button class="fb-item ${it.unread ? "unread" : ""}" data-open="${it.id ?? ""}">
+          <span class="lead">${it.unread ? '<span class="reddot"></span>' : ""}</span>
+          <span class="body"><span class="msg">${it.msg}</span>
+          ${it.latest ? `<span class="latest trunc" style="display:block">${it.latest}</span>` : ""}
+          <span class="meta">${tag(it.pub)}<span>${it.kind}</span><span>${it.at}</span></span></span></button>`;
+      });
+    });
+    body = `<div class="scroll"><div class="fb-list">${list}</div></div>
+      <div class="closed">${ic("refresh-cw")}<span>上次更新 10:12</span></div>`;
+  } else {
+    const head = `<div class="thread-head"><button class="ibtn" data-dv="list">${ic("chevron-left")}</button>
+      <span class="grow trunc" style="font-weight:500">导出 PDF 时表格中文变方框</span>${tag(c.pub)}</div>`;
+    const reqs = openRequests(c);
+    const ask = c.pub === "waiting_user"
+      ? `<div class="ask">${ic("message-circle-question")}<span>请按开发者的回复补充信息，回复后会回到处理队列。</span></div>` : "";
+    const expanded = reqs.length > 0;
+    const attach = expanded
+      ? `<div class="att-box">
+          ${reqs.includes("image") ? `<div class="att-shots"><div class="thumb filled">${ic("image")}<button class="x">${ic("x")}</button></div>
+            <button class="add-shot">${ic("app-window")}<span>截取窗口</span></button><button class="add-shot">${ic("image-plus")}<span>选择图片</span></button></div>` : ""}
+          <label class="chk"><input type="checkbox" ${reqs.includes("log") ? "checked" : ""}> 普通日志 <span class="muted">· 本次与上次运行</span></label>
+          <label class="chk"><input type="checkbox" ${reqs.includes("perf") ? "checked" : ""}> 性能日志 <span class="muted">· 近 1 小时的卡顿诊断数据</span></label>
+          <p class="hint">也可以直接粘贴截图。截图可以标注打码，日志压缩后上传，只有开发者能看到。</p></div>`
+      : "";
+    const tools = expanded ? "" : `<button class="btn ghost sm">${ic("image-plus")} 添加截图</button><button class="btn ghost sm">${ic("scroll-text")} 附带日志</button>`;
+    const composer = `<div class="composer">${ask}
+      <textarea placeholder="${c.pub === "done" ? "还有问题？直接在这里回复" : "补充信息…"}"></textarea>${attach}
+      <div class="row">${tools}<span class="grow"></span><button class="btn primary sm">${ic("send")} 回复</button></div></div>`;
+    body = `${head}<div class="scroll"><div class="thread">${threadHtml(c)}</div></div>${composer}`;
+  }
+  document.getElementById("desk-win").innerHTML = bar + `<div class="win-body">${body}</div>`;
+  document.getElementById("desk-side").innerHTML = `
+    <div class="nav">${ic("settings")} 设置</div>
+    <div class="nav hl">${ic("message-square-heart")} 反馈<span class="grow"></span>${c.unread ? `<span class="badge">${c.unread}</span>` : ""}</div>`;
+  const toast = caseKey === "waiting"
+    ? { t: "开发者需要你补充信息", d: "导出 PDF 时表格中文变方框 · 点击查看并回复" }
+    : caseKey === "done" ? { t: "你的反馈已处理", d: "导出 PDF 时表格中文变方框 · 已在 1.8.3 修复" } : null;
+  document.getElementById("desk-toast").innerHTML = toast
+    ? `<div class="toast"><div class="app">τ</div><div><b>${toast.t}</b><p>${toast.d}</p></div></div>`
+    : `<div class="muted" style="font-size:12px">这一步不弹通知</div>`;
+}
+
+function renderPortal() {
+  const c = cur();
+  const counts = { new: c.internal === "new" ? 4 : 3, doing: 2, waiting_user: c.internal === "waiting_user" ? 1 : 0, done: c.internal === "done" ? 13 : 12, ignored: 5 };
+  const filters = ["new", "doing", "waiting_user", "done", "ignored", "all"].map(k =>
+    `<button class="${k === "all" ? "on" : ""}">${k === "all" ? "全部" : INTERNAL[k]}${k === "all" ? "" : ` <span class="n">${counts[k]}</span>`}</button>`).join("");
+  const last = c.replies[c.replies.length - 1];
+  const userNew = last?.author === "user";
+  const items = [
+    { sel: true, msg: ORIGIN, st: c.internal, kind: "遇到问题", at: "11月27日", extra: userNew ? `<span class="new-reply">${ic("corner-down-right")}用户有新回复</span>` : (c.replies.length ? `<span>${ic("messages-square")} ${c.replies.length}</span>` : "") },
+    { msg: "希望白板能支持按住空格拖动画布，和其他设计工具一致。", st: "doing", kind: "功能建议", at: "11月20日", extra: "" },
+    { msg: "打开很大的 PDF 时风扇狂转，CPU 占用一直在 90% 以上。", st: "new", kind: "遇到问题", at: "11月28日", extra: `<span>${ic("scroll-text")} 日志</span>` },
+    { msg: "能不能加一个按标签筛选卡片的快捷键？", st: "ignored", kind: "功能建议", at: "11月18日", extra: "" },
+  ];
+  const list = items.map(it => `<div class="p-item ${it.sel ? "sel" : ""}"><div class="msg">${it.msg}</div>
+    <div class="meta">${tag(it.st === "new" ? "received" : it.st, INTERNAL[it.st])}<span>${it.kind}</span><span>${it.at}</span>${it.extra}</div></div>`).join("");
+
+  const steps = {
+    new: [["circle-dashed", "标为处理中"], ["archive", "忽略", "ghost"]],
+    doing: [["archive", "忽略", "ghost"]],
+    waiting_user: [["circle-dashed", "标为处理中"], ["archive", "忽略", "ghost"]],
+    done: [["rotate-ccw", "重新打开"]],
+  }[c.internal].map(([i, l, v]) => `<button class="btn sm ${v ?? ""}">${ic(i)} ${l}</button>`).join("");
+
+  const detail = `<div class="p-head">${tag("received", "遇到问题").replace("received", "kind")}${tag(c.internal === "new" ? "received" : c.internal, INTERNAL[c.internal])}
+      <span class="muted">11月27日 09:41</span><span class="mono muted">a3f9c2e1</span><span class="grow"></span>${steps}</div>
+    <div class="p-scroll">
+      <div class="p-thread">
+        ${threadHtml(c, { who: "admin" })}
+        <div class="row" style="gap:10px">
+          <div style="flex:1;height:96px;border-radius:9px;background:var(--track)"></div>
+          <div style="flex:1;height:96px;border-radius:9px;background:var(--track)"></div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div class="panel"><h5>${ic("eye")} 反馈者看到</h5>${tag(c.pub)}
+          <p class="muted" style="font-size:11.5px;margin-top:6px">标为忽略不会改变这里，反馈者看不到。</p></div>
+        <div class="panel"><h5>${ic("monitor-smartphone")} 环境</h5><dl>
+          <dt>版本</dt><dd>1.8.2</dd><dt>系统</dt><dd>Windows 11</dd><dt>页面</dt><dd>documents</dd></dl></div>
+        <div class="panel"><h5>${ic("notebook-pen")} 内部备注 · 只有管理员可见</h5>
+          <p style="font-size:12px" class="ink2">合并单元格走 cellFallback，没带 CJK 字体。</p></div>
+      </div>
+    </div>
+    <div class="p-composer">
+      <textarea placeholder="回复反馈者…（对方会在客户端「我的反馈」里看到）"></textarea>
+      <div class="row">
+        <span class="vis">${ic("info")} 对方下次打开应用或定期检查时收到</span><span class="grow"></span>
+        <button class="btn sm ghost">仅回复</button>
+        <span class="pop-anchor">
+          <button class="btn sm ${portalAsk ? "on-btn" : ""}" data-ask>${ic("message-circle-question")} 请求补充 ${ic("chevron-down")}</button>
+          ${portalAsk ? `<div class="pop">
+            <p class="pop-t">希望对方附带（可不选）</p>
+            ${["image", "log", "perf"].map(k => `<label class="chk"><input type="checkbox" data-pick="${k}" ${askPick[k] ? "checked" : ""}> ${ic(REQ_ICON[k])} ${REQ_LABEL[k]}</label>`).join("")}
+            <p class="pop-hint">对方的回复框会自动展开这些项。状态改为「等待补充」。</p>
+            <div class="row" style="justify-content:flex-end;margin-top:6px"><button class="btn sm ghost" data-ask>取消</button><button class="btn sm primary">${ic("send")} 发送并请求</button></div>
+          </div>` : ""}
+        </span>
+        <button class="btn sm primary">${ic("check")} 已修复并告知</button>
+      </div>
+    </div>`;
+  document.getElementById("portal").innerHTML =
+    `<div class="p-list"><div class="p-filter">${filters}</div><div class="scroll">${list}</div></div><div class="p-detail">${detail}</div>`;
+}
+
+function renderPhone() {
+  const c = cur();
+  const reqs = openRequests(c);
+  const status = `<div class="ph-status"><span>10:12</span><span>${ic("wifi")} ${ic("battery-full")}</span></div>`;
+  const seg = `<div class="ph-seg"><button>发送反馈</button><button class="on">我的反馈${c.unread ? ` <span class="badge">${c.unread}</span>` : ""}</button></div>`;
+  const cards = myItems(c).map(it => `<div class="ph-card"><div class="row" style="align-items:flex-start">
+      <div class="msg grow" style="${it.unread ? "font-weight:500" : ""}">${it.msg}</div>${it.unread ? '<span class="reddot" style="margin-top:7px"></span>' : ""}</div>
+      ${it.latest ? `<div class="latest trunc">${it.latest}</div>` : ""}
+      <div class="meta">${tag(it.pub)}<span>${it.kind}</span><span>${it.at}</span></div></div>`).join("");
+  document.getElementById("ph-list").innerHTML = `${status}
+    <div class="ph-nav"><button class="ibtn">${ic("chevron-left")}</button><h3>反馈</h3></div>${seg}
+    <div class="scroll" style="padding-top:2px">${cards}
+    <p class="muted" style="text-align:center;font-size:11.5px;margin:6px 0 16px">上次更新 10:12</p></div>`;
+  document.getElementById("ph-thread").innerHTML = `${status}
+    <div class="ph-nav"><button class="ibtn">${ic("chevron-left")}</button><h3 style="margin-right:0">反馈详情</h3>${tag(c.pub)}</div>
+    <div class="scroll"><div class="thread" style="padding:8px 14px 14px">${threadHtml(c)}</div></div>
+    ${c.pub === "waiting_user" ? `<div class="ask" style="margin:0 10px 8px">${ic("message-circle-question")}<span>请按开发者的回复补充信息</span></div>` : ""}
+    ${reqs.length ? `<div class="ph-att">
+      ${reqs.includes("image") ? `<div class="thumb filled">${ic("image")}<button class="x">${ic("x")}</button></div><button class="add-shot sm">${ic("image-plus")}</button>` : ""}
+      ${reqs.includes("log") ? `<span class="chip on">${ic("scroll-text")}附带日志 ${ic("check")}</span>` : ""}</div>` : ""}
+    <div class="ph-composer"><button class="ph-plus">${ic("plus")}</button><textarea placeholder="补充信息…"></textarea><button class="ph-send">${ic("arrow-up")}</button></div>`;
+}
+
+function render() { renderDesk(); renderPortal(); renderPhone(); lucide.createIcons(); }
+
+document.getElementById("pill-mode").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  document.documentElement.dataset.mode = b.dataset.v;
+  e.currentTarget.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+});
+document.getElementById("pill-case").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  caseKey = b.dataset.v;
+  e.currentTarget.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  render();
+});
+document.getElementById("portal").addEventListener("click", e => {
+  const pick = e.target.closest("[data-pick]");
+  if (pick) { askPick[pick.dataset.pick] = pick.checked; return; }
+  if (e.target.closest("[data-ask]")) { portalAsk = !portalAsk; render(); }
+});
+document.getElementById("desk-win").addEventListener("click", e => {
+  const b = e.target.closest("[data-dv],[data-open]"); if (!b) return;
+  if (b.dataset.open === "main") { deskView = "thread"; CASES[caseKey].unread = 0; }
+  else if (b.dataset.dv === "list") deskView = "list";
+  else if (b.dataset.dv === "thread") deskView = "thread";
+  else return;
+  render();
+});
+render();
+</script>
+</body>
+</html>

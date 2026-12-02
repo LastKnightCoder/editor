@@ -1,4 +1,6 @@
 {
+  "ui.translateTranscriptsToInterfaceLanguage": "AI 优化时转为界面语言",
+  "ui.translateTranscriptsToInterfaceLanguageHint": "开启后，AI 将转录内容整理为当前界面语言；关闭后保留原语言。原始语音识别不受影响。",
   "ui.modelscopeRecommendedInChina": "ModelScope（国内推荐）",
   "ui.huggingfaceInternational": "HuggingFace（国际）",
   "ui.voiceSettingsView": "语音视图",
@@ -11,7 +13,6 @@
   "ui.transcriptionProgramDownloaded": "转录程序下载成功",
   "message.deleted": "{{name}} 已删除",
   "message.couldNotDelete": "删除失败：{{error}}",
-  "message.couldNotOpenFolder": "打开目录失败：{{error}}",
   "ui.defaultTranscriptionSettings": "默认转录设置",
   "ui.splitLongVideos": "长视频分段转录",
   "ui.splitVideosLongerThan30MinutesInto": "超过 30 分钟的视频拆分为多段并行转录",
@@ -31,9 +32,6 @@
   "ui.tauDownloadsTheRuntimeForThisDevice": "首次使用会下载适用于本机的 Tau 运行包，无需手动安装 Python",
   "ui.downloadSource": "下载源",
   "ui.modelDownloadSource": "模型下载源",
-  "ui.modelFolder": "模型目录",
-  "ui.openModelFolder": "打开模型目录",
-  "ui.refreshModels": "刷新模型列表",
   "ui.loadingModelList": "正在加载模型列表…",
   "ui.noModelsAvailable": "暂无可用模型",
   "ui.deleteTranscriptionProgram": "删除转录程序",
@@ -74,5 +72,13 @@
   "ui.optionalForExampleKeepEnglishAbbreviationsUp": "可选，例如保留英文缩写；最多 1000 字",
   "download.preparing": "准备下载…",
   "feedback.nativeSelected": "已改用系统识别",
-  "feedback.serviceSelected": "已切换识别服务"
+  "feedback.serviceSelected": "已切换识别服务",
+  "speakers.title": "说话人",
+  "speakers.auto": "转录后区分说话人",
+  "speakers.autoHint": "音频、视频笔记在本机转录完成后，按声音把每句归给说话人；会议、访谈、课堂提问用得上。平台字幕或导入的字幕可在 ⋯ › 区分说话人 手动区分。在本机运行，不上传音视频",
+  "speakers.model": "说话人模型",
+  "speakers.modelHint": "区分说话人用的程序与模型",
+  "speakers.remove": "删除",
+  "speakers.downloadFailed": "说话人模型下载失败，请重试",
+  "speakers.removeFailed": "删除失败"
 }

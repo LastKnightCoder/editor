@@ -8,20 +8,24 @@ import {
   useImperativeHandle,
 } from "react";
 import { useCreation, useMemoizedFn } from "ahooks";
-import { ConfirmDialog, cn, isEditableTarget } from "@tau/ui";
+import { ConfirmDialog, cn, isEditableTarget, toast } from "@tau/ui";
 import { useThemeStore } from "@tau/themes/react";
 import { DatabaseHostContext } from "./DatabaseHostContext";
+import { RelationContext } from "./RelationHostContext";
+import { emptyRelated } from "./core/relations";
 import { DatabaseWriteContext } from "./DatabaseWriteContext";
 import { DatabaseFocusContext } from "./DatabaseFocusContext";
 
 import {
   CellPlugin,
+  ColumnDef,
   DatabaseProps,
   RowData,
   DatabaseViewType,
   DatabaseQuery,
   DatabaseCommand,
   DatabaseChange,
+  DatabaseData,
 } from "./types";
 import { createDatabaseStore } from "./DatabaseStore";
 import { builtInPlugins } from "./plugins";
@@ -31,6 +35,13 @@ import { useColumnResize, useKeyboardNavigation, useUndoRedoShortcut } from "./h
 import { DatabaseContext } from "./DatabaseContext";
 import { ViewRegistryContext } from "./views/ViewRegistryContext";
 import MissingView from "./components/MissingView";
+import RelationIssueBanner from "./components/RelationIssueBanner";
+import ImportResultBanner from "./components/ImportResultBanner";
+import { PasteOverflowPrompt, PasteResultBar } from "./components/PasteFeedback";
+import { useCellClipboard } from "./hooks/useCellClipboard";
+import DataMenu from "./components/DataTransfer/DataMenu";
+import ImportDialog from "./components/DataTransfer/ImportDialog";
+import { DataTransferHostContext, type ImportFile } from "./DataTransferHostContext";
 import ViewTabs from "./ViewTabs";
 import { useDatabaseI18n } from "./i18n";
 
@@ -41,6 +52,10 @@ export interface DatabaseRef {
   addRow: (rowData?: Partial<RowData>) => void;
   updateRow: (rowId: string, data: Partial<RowData>) => void;
   getRows: () => RowData[];
+  getColumns: () => ColumnDef[];
+  subscribeData: (listener: (data: DatabaseData) => void) => () => void;
+  /** 打开某行的详情（当前视图的详情形态）；行不存在时忽略 */
+  openRowDetail: (rowId: string) => void;
   dispatch: (command: DatabaseCommand, source?: DatabaseChange["source"]) => void;
   setQuery: (query: Partial<DatabaseQuery>) => void;
 }
@@ -62,6 +77,8 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
       views,
       config,
       extensions = emptyExtensions,
+      relations,
+      dataTransfer,
       onRowCleanup,
       onDetachedRowPatch,
       onDataChange,
@@ -128,6 +145,15 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
         definitions: commandDefinitions,
       }),
       [store, pluginMgr, commandDefinitions]
+    );
+
+    const relatedSnapshot = relations?.related ?? emptyRelated;
+    useEffect(() => {
+      store.getState().dispatch({ type: "related.receive", related: relatedSnapshot }, "external");
+    }, [store, relatedSnapshot]);
+    const relationContext = useMemo(
+      () => ({ host: relations ?? null, pluginManager: pluginMgr }),
+      [relations, pluginMgr]
     );
 
     const systemTheme = useThemeStore(state => state.mode);
@@ -201,6 +227,13 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
       getRows: () => {
         return store.getState().rows;
       },
+      getColumns: () => store.getState().columns,
+      subscribeData: listener =>
+        store.subscribe((state, previous) => {
+          if (state.columns !== previous.columns || state.rows !== previous.rows)
+            listener({ columns: state.columns, rows: state.rows });
+        }),
+      openRowDetail: rowId => store.getState().requestRowDetail(rowId),
     }));
 
     useEffect(() => {
@@ -224,8 +257,8 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
     });
 
     useKeyboardNavigation(
-      direction => {
-        store.getState().moveCellSelection(direction);
+      (direction, extend) => {
+        store.getState().moveCellSelection(direction, extend);
       },
       e => {
         const { selectedCell, editingCell, columns } = store.getState();
@@ -241,8 +274,45 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
           }
         }
       },
-      rootRef
+      rootRef,
+      e => {
+        const { selectedCell, editingCell } = store.getState();
+        if (!selectedCell || editingCell || readonly) return;
+        e.preventDefault();
+        clipboard.clearSelection();
+      }
     );
+
+    const clipboard = useCellClipboard({
+      store,
+      plugins: pluginMgr,
+      rootRef,
+      readonly: !!readonly,
+      config,
+    });
+    // ⌘A：焦点在表格上（不在输入框里）时选中当前视图的全部格子
+    useEffect(() => {
+      const handle = (event: KeyboardEvent) => {
+        if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "a") return;
+        const active = document.activeElement;
+        if (!rootRef.current || !active || !rootRef.current.contains(active)) return;
+        if (isEditableTarget(event.target) || isEditableTarget(active)) return;
+        if (!store.getState().selectedCell) return;
+        event.preventDefault();
+        clipboard.selectAll();
+      };
+      document.addEventListener("keydown", handle);
+      return () => document.removeEventListener("keydown", handle);
+    }, [store, clipboard]);
+    const [importFile, setImportFile] = useState<ImportFile | null>(null);
+    const [dragging, setDragging] = useState(false);
+    const canDropFile =
+      Boolean(dataTransfer?.readDroppedFile) && !readonly && config?.allowAddRow !== false;
+    const showFirstMark = useMemoizedFn(() => {
+      const [first] = store.getState().cellMarks;
+      if (!first) return;
+      store.getState().requestCellReveal(first);
+    });
 
     useUndoRedoShortcut(
       () => store.getState().undo(),
@@ -380,64 +450,132 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
     ]);
 
     return (
-      <DatabaseHostContext.Provider value={slots}>
-        <DatabaseFocusContext.Provider value={restoreFocus}>
-          <DatabaseWriteContext.Provider value={commitRowPatch}>
-            <DatabaseContext.Provider value={store}>
-              <ViewRegistryContext.Provider value={viewRegistry}>
-                <div
-                  ref={rootRef}
-                  tabIndex={-1}
-                  onPointerDownCapture={event => {
-                    if (
-                      event.target instanceof Node &&
-                      rootRef.current?.contains(event.target) &&
-                      !isEditableTarget(event.target)
-                    ) {
-                      rootRef.current.focus({ preventScroll: true });
-                    }
-                  }}
-                  className={cn(
-                    "relative flex h-full w-full flex-col overflow-hidden",
-                    !bare && "bg-surface border-line-1 shadow-card rounded-tau-md border",
-                    className,
-                    {
-                      "cursor-col-resize select-none": isResizing,
-                    }
-                  )}
-                >
-                  <div className="shrink-0">
-                    <ViewTabs
-                      pluginManager={pluginMgr}
-                      viewRegistry={viewRegistry}
-                      onCreateView={handleCreateView}
-                      onDeleteView={handleDeleteView}
-                      onActiveViewIdChange={onActiveViewIdChange}
-                      onRenameView={handleRenameView}
-                      onUpdateView={handleUpdateView}
-                      onReorderViews={handleReorderViews}
-                      theme={finalTheme}
-                      bare={bare}
-                      toolbar={toolbar}
-                    />
-                  </div>
-                  <div className="flex min-h-0 w-full flex-1 flex-col">{View}</div>
-                  <ConfirmDialog
-                    open={confirmDeleteViewId !== null}
-                    onOpenChange={open => {
-                      if (!open) setConfirmDeleteViewId(null);
-                    }}
-                    title={t("view.deleteTitle")}
-                    danger
-                    confirmText={t("common.delete")}
-                    onConfirm={() => handleConfirmDeleteView()}
-                  />
-                </div>
-              </ViewRegistryContext.Provider>
-            </DatabaseContext.Provider>
-          </DatabaseWriteContext.Provider>
-        </DatabaseFocusContext.Provider>
-      </DatabaseHostContext.Provider>
+      <DataTransferHostContext.Provider value={dataTransfer ?? null}>
+        <RelationContext.Provider value={relationContext}>
+          <DatabaseHostContext.Provider value={slots}>
+            <DatabaseFocusContext.Provider value={restoreFocus}>
+              <DatabaseWriteContext.Provider value={commitRowPatch}>
+                <DatabaseContext.Provider value={store}>
+                  <ViewRegistryContext.Provider value={viewRegistry}>
+                    <div
+                      ref={rootRef}
+                      tabIndex={-1}
+                      onDragOver={event => {
+                        if (!canDropFile || !event.dataTransfer.types.includes("Files")) return;
+                        event.preventDefault();
+                        setDragging(true);
+                      }}
+                      onDragLeave={event => {
+                        if (!rootRef.current?.contains(event.relatedTarget as Node | null))
+                          setDragging(false);
+                      }}
+                      onDrop={event => {
+                        if (!canDropFile || !event.dataTransfer.files.length) return;
+                        event.preventDefault();
+                        setDragging(false);
+                        const [dropped] = Array.from(event.dataTransfer.files);
+                        void dataTransfer
+                          ?.readDroppedFile?.(dropped)
+                          .then(file => {
+                            if (file) setImportFile(file);
+                            else toast.error(t("import.unsupported"));
+                          })
+                          .catch(error => {
+                            console.error("读取拖入的文件失败:", error);
+                            toast.error(
+                              error instanceof Error ? error.message : t("import.readFailed")
+                            );
+                          });
+                      }}
+                      onPointerDownCapture={event => {
+                        if (
+                          event.target instanceof Node &&
+                          rootRef.current?.contains(event.target) &&
+                          !isEditableTarget(event.target)
+                        ) {
+                          rootRef.current.focus({ preventScroll: true });
+                        }
+                      }}
+                      className={cn(
+                        "relative flex h-full w-full flex-col overflow-hidden",
+                        !bare && "bg-surface border-line-1 shadow-card rounded-tau-md border",
+                        className,
+                        {
+                          "cursor-col-resize select-none": isResizing,
+                        }
+                      )}
+                    >
+                      <div className="shrink-0">
+                        <ViewTabs
+                          pluginManager={pluginMgr}
+                          viewRegistry={viewRegistry}
+                          onCreateView={handleCreateView}
+                          onDeleteView={handleDeleteView}
+                          onActiveViewIdChange={onActiveViewIdChange}
+                          onRenameView={handleRenameView}
+                          onUpdateView={handleUpdateView}
+                          onReorderViews={handleReorderViews}
+                          theme={finalTheme}
+                          bare={bare}
+                          toolbar={toolbar}
+                          dataMenu={
+                            <DataMenu
+                              pluginManager={pluginMgr}
+                              readonly={!!readonly}
+                              allowImport={config?.allowAddRow !== false}
+                              onImport={setImportFile}
+                            />
+                          }
+                        />
+                      </div>
+                      <RelationIssueBanner readonly={!!readonly} />
+                      <ImportResultBanner readonly={!!readonly} />
+                      <PasteOverflowPrompt
+                        rootRef={rootRef}
+                        onResolve={clipboard.resolvePendingPaste}
+                      />
+                      <PasteResultBar onShowMark={showFirstMark} />
+                      {dragging && (
+                        <div className="border-accent bg-surface/95 pointer-events-none absolute inset-3 z-40 grid place-items-center rounded-xl border-[1.5px] border-dashed">
+                          <div className="text-center">
+                            <div className="text-ink-1 font-medium">
+                              {t("import.drop.title", {
+                                table: dataTransfer?.title || t("export.defaultName"),
+                              })}
+                            </div>
+                            <div className="text-ink-3 text-tau-meta mt-1">
+                              {t("import.drop.hint")}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                      {importFile && (
+                        <ImportDialog
+                          file={importFile}
+                          tableTitle={dataTransfer?.title || t("export.defaultName")}
+                          pluginManager={pluginMgr}
+                          onClose={() => setImportFile(null)}
+                        />
+                      )}
+                      <div className="flex min-h-0 w-full flex-1 flex-col">{View}</div>
+                      <ConfirmDialog
+                        open={confirmDeleteViewId !== null}
+                        onOpenChange={open => {
+                          if (!open) setConfirmDeleteViewId(null);
+                        }}
+                        title={t("view.deleteTitle")}
+                        danger
+                        confirmText={t("common.delete")}
+                        onConfirm={() => handleConfirmDeleteView()}
+                      />
+                    </div>
+                  </ViewRegistryContext.Provider>
+                </DatabaseContext.Provider>
+              </DatabaseWriteContext.Provider>
+            </DatabaseFocusContext.Provider>
+          </DatabaseHostContext.Provider>
+        </RelationContext.Provider>
+      </DataTransferHostContext.Provider>
     );
   }
 );

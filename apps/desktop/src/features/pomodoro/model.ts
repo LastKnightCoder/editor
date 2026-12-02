@@ -1,5 +1,5 @@
 /**
- * 番茄专注纯函数：计时推导、时间格式、按日 / 时段聚合、连续天数、提前结束判定。
+ * 番茄专注纯函数：计时推导、时间格式、按日 / 时段聚合、连续天数、提前结束判定、循环阶段视图。
  * 无 React、无命令调用，页面 / 小窗 / 沉浸窗共用；单测见 __tests__/model.test.ts。
  */
 
@@ -178,5 +178,27 @@ export function endedSession(last: PomodoroSession, endedAt: number): EndedSessi
     expectedMs: last.expectedMs,
     pauseCount: last.pauseCount,
     saved: focusMs >= MIN_RECORD_MS,
+  };
+}
+
+/* ---------- 循环 ---------- */
+
+export interface CyclePhaseView {
+  /** 休息（含长休息）或停住等休息：界面换成 ok 绿 */
+  resting: boolean;
+  waiting: boolean;
+  /** 已完成的专注轮数 */
+  done: number;
+}
+
+export function cycleView(session: PomodoroSession): CyclePhaseView | null {
+  const cycle = session.cycle;
+  if (!cycle) return null;
+  const waiting = !!cycle.waiting;
+  const focusFinished = cycle.phase !== "focus" || waiting;
+  return {
+    resting: cycle.phase !== "focus" || (waiting && cycle.waiting?.next !== "focus"),
+    waiting,
+    done: focusFinished ? cycle.round : cycle.round - 1,
   };
 }

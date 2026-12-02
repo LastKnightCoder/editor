@@ -9,6 +9,8 @@ export type ArrowConnectPointData = {
     connectId: string;
     point: Point;
   }>;
+  /** 元素倾斜角（度）；connectPoints 已是画布坐标，自定义吸附据此在元素方向上求交点 */
+  rotation?: number;
 };
 
 export type CandidateConnectPointData = {
@@ -90,7 +92,8 @@ export class ArrowConnectTracker {
               height: number;
             },
             mouse,
-            zoom
+            zoom,
+            item.rotation
           );
           if (!candidate) return null;
           return {

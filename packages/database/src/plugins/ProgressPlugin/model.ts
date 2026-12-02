@@ -1,3 +1,4 @@
+import { parseProgressText } from "../../core/textValues";
 import { defineFieldModel } from "../../model/field-model";
 import type { CellValue } from "../../types";
 import type { ProgressValue } from "./types";
@@ -18,4 +19,5 @@ export const progressFieldModel = defineFieldModel<null>({
     return ratio === null ? "" : formatProgressRatio(ratio);
   },
   toScalar: ratioOf,
+  fromText: text => parseProgressText(text),
 });

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<title>白板视频抽屉 · 统一到视频笔记页</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<link rel="stylesheet" href="vn.css?v=1" />
+<link rel="stylesheet" href="../audio-note/an.css?v=1" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  .wb { position: relative; display: flex; width: 100%; height: 100%; min-height: 760px; background: var(--page); overflow: hidden; }
+  .wb-canvas { flex: 1; position: relative; background-image: radial-gradient(var(--line-1) 1px, transparent 1px); background-size: 22px 22px; }
+  .wb-tools { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; gap: 4px; padding: 6px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-float); }
+  .wb-tools .ib svg.lucide { width: 16px; height: 16px; }
+  .wb-video { position: absolute; left: 90px; top: 150px; width: 520px; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 2px var(--accent), var(--shadow-float); }
+  .wb-video svg { display: block; width: 100%; }
+  .wb-video .bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #14161c; color: #e9e4d8; font: 11px/1 var(--mono); }
+  .wb-video .bar i.line { flex: 1; height: 3px; border-radius: 2px; background: #3a3f4b; position: relative; }
+  .wb-video .bar i.line::after { content: ""; position: absolute; inset: 0 60% 0 0; background: var(--accent); border-radius: 2px; }
+  .wb-video .tag { position: absolute; left: 0; top: -26px; font-size: 12px; color: var(--ink-2); }
+  .wb-sticky { position: absolute; left: 680px; top: 190px; width: 170px; padding: 12px 14px; border-radius: 6px; background: #f6e7b8; color: #5b4a2c; font-size: 13px; line-height: 1.5; box-shadow: var(--shadow-card); }
+  .wb-sticky.b { top: 330px; left: 720px; background: #dfe9d4; color: #3d5233; }
+  .dw { width: 440px; flex: none; position: relative; display: flex; flex-direction: column; background: var(--surface); box-shadow: var(--shadow-float); }
+  .dw .x { position: absolute; top: 11px; right: 10px; z-index: 5; }
+  .dw .vn-head { padding-right: 48px; }
+  .dw-top { height: 48%; min-height: 240px; flex: none; display: flex; flex-direction: column; box-shadow: inset 0 -1px 0 var(--line-2); }
+  .dw-bot { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .dw-chat { position: absolute; inset: 52px 0 0 0; z-index: 4; display: flex; flex-direction: column; background: var(--surface); box-shadow: var(--shadow-float); }
+  .dw-tabs { display: flex; gap: 4px; padding: 8px 12px; box-shadow: inset 0 -1px 0 var(--line-2); }
+  .dw-tabs button { height: 28px; padding: 0 12px; border-radius: 8px; border: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: 13px; }
+  .dw-tabs button.on { background: var(--selected); color: var(--accent-text); }
+  .old-note { padding: 10px 16px; font-size: 12px; color: var(--ink-3); }
+  .dw .vn-nhead .tool .lb { display: none; }
+</style>
+</head>
+<body>
+<div class="mock-note">
+  <h3>白板视频抽屉：改用视频笔记页的同一套界面</h3>
+  画面仍在画布上播放，抽屉里不再放播放器；排布照白板音频抽屉：<b>上半转录、下半笔记</b>，对话 <span class="k">⌘J</span> 或头部按钮从上面盖出来。
+  <ul>
+    <li>和现在比：三个标签（转录 / 对话 / 笔记）一次只能看一个，改后转录和笔记同屏，划一句「摘到笔记」能直接看到落在哪。</li>
+    <li>笔记栏、多篇笔记、时间戳 / 截帧、「在别处使用」、AI 导出电子书、区分说话人都和项目视频页一致；时间戳、截帧、转录跟随控制的是画布上那个视频。</li>
+    <li>头部 ⋯ 里去掉「挂载字幕」（字幕挂在抽屉自己的播放器上，抽屉里没有播放器）。</li>
+    <li class="con">－ 抽屉窄（默认 440），笔记只有下半屏；觉得挤可以拖宽抽屉，转录区高度固定为抽屉的一半。</li>
+  </ul>
+</div>
+<div class="stage"><div class="win" id="win"></div></div>
+<script type="module" src="whiteboard-drawer.js?v=1"></script>
+</body>
+</html>

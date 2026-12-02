@@ -12,5 +12,8 @@
   "command.play": "Play video",
   "command.pause": "Pause video",
   "source.providerMissing": "Install and enable the “{{provider}}” plugin in Plugin Center",
-  "tools.transcript": "Video note transcript"
+  "tools.transcript": "Video note transcript",
+  "tools.audioTranscript": "Audio note transcript",
+  "insert.failed": "Could not insert into the note. Please try again.",
+  "insert.screenshotUnavailable": "Could not capture the current frame. Wait for the video to load and try again."
 }

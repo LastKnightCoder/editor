@@ -1,7 +1,9 @@
 import { EventEmitter } from "events";
 import { ipcMain, BrowserWindow } from "electron";
+import { runLibraryRequest } from "../../services/library-storage/request";
+import { libraryExecution, libraryRegistry } from "../../services/library-storage/host";
 import log from "electron-log";
-import vibeLearningMediaCache from "../vibe-learning-media-cache";
+import { libraryMediaCache } from "../library-media-cache";
 import type { Module } from "../../types/module";
 import type { TaskProgress, VLSearchResult } from "@/types/vibe-learning";
 import {
@@ -142,8 +144,10 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
       return this.getResourceStatuses(resourceIds);
     });
 
-    ipcMain.handle("vl-check-markdown-exists", async (_event, relativePath: string) => {
-      return this.checkMarkdownExists(relativePath);
+    ipcMain.handle("vl-check-markdown-exists", async (event, relativePath: string) => {
+      return runLibraryRequest(event, () =>
+        this.checkMarkdownExists(relativePath, libraryExecution.paths().location.name)
+      );
     });
 
     ipcMain.handle("vl-search-content", async (_event, params) => {
@@ -173,13 +177,15 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
       return true;
     });
 
-    ipcMain.handle("vl-clear-media-processing-cache", async () => {
-      const result = await vibeLearningMediaCache.clearAll();
-      log.info(
-        `[VibeLearningIndexQueue] Cleared media processing cache: files=${result.removedFiles}, bytes=${result.removedBytes}`
-      );
-      return result;
-    });
+    ipcMain.handle("vl-clear-media-processing-cache", async event =>
+      runLibraryRequest(event, async () => {
+        const result = await libraryMediaCache(libraryExecution.paths().location.name).clearAll();
+        log.info(
+          `[VibeLearningIndexQueue] Cleared media processing cache: files=${result.removedFiles}, bytes=${result.removedBytes}`
+        );
+        return result;
+      })
+    );
 
     // 读取 Markdown 完整内容
     ipcMain.handle(
@@ -273,19 +279,23 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
     );
 
     // 监听状态变更并通知所有窗口
-    this.on("status-change", (resourceId: number, status: TaskStatus, error?: string) => {
-      const task = this.queue.find(task => task.resourceId === resourceId);
-      BrowserWindow.getAllWindows().forEach(win => {
-        if (!win.isDestroyed()) {
-          win.webContents.send("vibe-learning-status-change", {
-            ...(task ? resourceTaskStatus(task, status) : {}),
-            resourceId,
-            status,
-            error,
-          });
-        }
-      });
-    });
+    this.on(
+      "status-change",
+      (resourceId: number, status: TaskStatus, error?: string, needsAssets?: boolean) => {
+        const task = this.queue.find(task => task.resourceId === resourceId);
+        BrowserWindow.getAllWindows().forEach(win => {
+          if (!win.isDestroyed()) {
+            win.webContents.send("vibe-learning-status-change", {
+              ...(task ? resourceTaskStatus(task, status) : {}),
+              resourceId,
+              status,
+              error,
+              ...(needsAssets ? { needsAssets } : {}),
+            });
+          }
+        });
+      }
+    );
 
     log.info("[VibeLearningIndexQueue] Module initialized");
   }
@@ -375,8 +385,9 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
   /**
    * 处理单个任务
    */
-  processTask(task: IndexTask): Promise<void> {
-    return processTask(this, task);
+  async processTask(task: IndexTask): Promise<void> {
+    const location = libraryRegistry.location(task.mainDbName);
+    return libraryExecution.run(location.name, location.locationId, () => processTask(this, task));
   }
 
   processMaterialResource(
@@ -460,8 +471,8 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
     return createEmbeddingOnly(this, mainDbName, projectId, resourceId, content, task);
   }
 
-  checkMarkdownExists(relativePath: string): Promise<boolean> {
-    return checkMarkdownExists(relativePath);
+  checkMarkdownExists(relativePath: string, mainDbName: string): Promise<boolean> {
+    return checkMarkdownExists(relativePath, mainDbName);
   }
 
   deleteResourceComplete(params: {

@@ -1,14 +1,23 @@
-import type { BreakdownRow, Overview, QueryMeta, TrendRow } from "../contracts";
-import { dayStart, fail, json, shanghaiDay, type Env } from "./platform";
+import type {
+  AdminResult,
+  AnalyticsQuery,
+  BreakdownRow,
+  Overview,
+  QueryMeta,
+  TrendRow,
+} from "../contracts";
+import { dayStart, fail, HttpError, shanghaiDay, type Env } from "./platform";
 
-export function queryWindow(url: URL): QueryMeta {
-  const to = url.searchParams.get("to") ?? shanghaiDay();
+const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+
+export function queryWindow(query: AnalyticsQuery): QueryMeta {
+  const to = text(query.to) ?? shanghaiDay();
   const validDay = (day: string) =>
     /^\d{4}-\d{2}-\d{2}$/.test(day) &&
     Number.isFinite(dayStart(day)) &&
     shanghaiDay(dayStart(day)) === day;
   if (!validDay(to)) fail(400, "DATE_RANGE", "结束日期无效");
-  const from = url.searchParams.get("from") ?? shanghaiDay(dayStart(to) - 6 * 86400000);
+  const from = text(query.from) ?? shanghaiDay(dayStart(to) - 6 * 86400000);
   if (
     !validDay(from) ||
     !validDay(to) ||
@@ -18,8 +27,8 @@ export function queryWindow(url: URL): QueryMeta {
     from < shanghaiDay(Date.now() - 399 * 86400000)
   )
     fail(400, "DATE_RANGE", "请选择保留范围内最多90天的有效日期");
-  const product = url.searchParams.get("product") ?? "tau-desktop";
-  const environment = url.searchParams.get("environment") ?? "production";
+  const product = text(query.product) ?? "tau-desktop";
+  const environment = text(query.environment) ?? "production";
   if (product !== "tau-desktop" || !["production", "development"].includes(environment))
     fail(400, "SCOPE", "产品或环境无效");
   return {
@@ -95,20 +104,24 @@ export async function breakdown(
   return result.results.map(row => ({ ...row, label: row.key || "未知" }));
 }
 
-export async function queryRoute(request: Request, env: Env): Promise<Response> {
-  const url = new URL(request.url);
-  const meta = queryWindow(url);
-  switch (url.pathname) {
-    case "/v1/admin/overview":
-      return json(await overview(env, meta), meta);
-    case "/v1/admin/timeseries":
-      return json(await timeseries(env, meta), meta);
-    case "/v1/admin/breakdown":
-      return json(
-        await breakdown(env, meta, url.searchParams.get("dimension") ?? "versions"),
-        meta
-      );
-    default:
-      return fail(404, "NOT_FOUND", "接口不存在");
+/** 管理查询：校验筛选并把业务错误转成可跨服务绑定传递的结构化结果。 */
+export async function adminQuery<T>(
+  query: AnalyticsQuery,
+  run: (meta: QueryMeta) => Promise<T>
+): Promise<AdminResult<T>> {
+  try {
+    const meta = queryWindow(query ?? {});
+    return { data: await run(meta), meta };
+  } catch (error) {
+    if (error instanceof HttpError)
+      return { error: { status: error.status, code: error.code, message: error.message } };
+    console.error("analytics_admin_query_failed");
+    return {
+      error: {
+        status: 503,
+        code: "SERVICE_UNAVAILABLE",
+        message: "统计服务暂时不可用，请稍后重试",
+      },
+    };
   }
 }

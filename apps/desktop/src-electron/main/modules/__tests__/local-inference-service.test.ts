@@ -4,7 +4,10 @@ import localInference from "../local-inference";
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), exists: vi.fn() }));
 vi.mock("electron", () => ({ app: { getPath: () => "app-data" } }));
-vi.mock("node:fs", () => ({ default: { existsSync: mocks.exists } }));
+vi.mock("node:fs", async importOriginal => ({
+  ...(await importOriginal<typeof import("node:fs")>()),
+  default: { existsSync: mocks.exists },
+}));
 vi.mock("../local-inference/client", () => ({
   InferenceClient: class {
     request = mocks.request;

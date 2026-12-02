@@ -8,7 +8,7 @@ import type {
   PublishRendererReply,
 } from "../../../shared/publish-renderer";
 import PathUtil from "../utils/PathUtil";
-import { readPluginPackage } from "./plugin-package";
+import { getPluginPackageLoader } from "./plugin-package-loader";
 
 interface Session {
   owner: number;
@@ -214,7 +214,7 @@ function send(owner: number, request: PublishRendererRequest): Promise<unknown> 
 }
 export const pluginPublishSessions = new PluginPublishSessions(async id => {
   const directory = path.join(PathUtil.getAppDir(), "plugins");
-  const artifact = await readPluginPackage(path.join(directory, id), app.getVersion());
+  const artifact = await getPluginPackageLoader(directory, app.getVersion()).load(id);
   if (artifact.manifest.id !== id) throw new Error("发布插件身份无效");
   if (!(await readLocalPluginState(directory)).enabled[id]) throw new Error("发布插件尚未启用");
 }, send);

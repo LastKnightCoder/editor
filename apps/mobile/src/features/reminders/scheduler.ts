@@ -1,5 +1,6 @@
 /**
- * 提醒排期：从库里取即将到来的提醒，连同进行中的倒计时番茄，整体替换系统里的排期。
+ * 提醒排期：从库里取即将到来的提醒，连同进行中的倒计时番茄（循环番茄每个阶段一条），
+ * 整体替换系统里的排期。
  * 触发：启动、回到前台、影响提醒的写命令之后（合并抖动）。iOS 最多保留 64 条待送达通知，
  * 只排最近的 50 条；Android 不设系统上限，排 14 天内最多 200 条。
  */
@@ -11,7 +12,8 @@ import {
 } from "./notification.i18n";
 import { reminderBody, reminderDetail } from "@tau/shared/reminders";
 import * as tauri from "../../services/tauri";
-import { computeElapsedMs } from "../pomodoro/timer";
+import type { PomodoroSession } from "../../types";
+import { computeElapsedMs, upcomingPhaseEnds } from "../pomodoro/timer";
 import {
   isNativeNotifyAvailable,
   notifySchedule,
@@ -45,25 +47,58 @@ function toNotifyEntry(item: tauri.UpcomingReminder, now: number, locale: string
   };
 }
 
+/** 循环番茄的每个阶段到点都排一条：自动接续时排到整组结束，等确认时只排当前阶段 */
+function cycleEntries(session: PomodoroSession, now: number, locale: string) {
+  const cycle = session.cycle;
+  if (!cycle) return [];
+  const { t } = notificationSnapshot(locale);
+  const minutes = (ms: number) => Math.round(ms / 60_000);
+  return upcomingPhaseEnds(session, now).map((end): NotifyEntry => {
+    let title: string;
+    if (!end.to) title = t("pomodoro.cycleDone", { count: cycle.rounds });
+    else if (end.from !== "focus") title = t("pomodoro.focusNext", { round: end.to.round });
+    else
+      title = t(end.to.phase === "long-break" ? "pomodoro.longBreakNext" : "pomodoro.breakNext", {
+        round: end.round,
+        count: minutes(end.to.phase === "long-break" ? cycle.longBreakMs : cycle.breakMs),
+      });
+    const waiting = !cycle.autoAdvance && end.to;
+    return {
+      key: `pomodoro:${cycle.cycleId}:${end.at}`,
+      owner: `pomodoro:${cycle.cycleId}`,
+      kind: "pomodoro",
+      ownerId: cycle.cycleId,
+      title,
+      body: waiting ? t("pomodoro.tapToContinue") : "",
+      detail: "",
+      actions: "none",
+      at: end.at,
+    };
+  });
+}
+
 /** 进行中的倒计时番茄：到点时提醒（应用在后台时页面计时器不会走，靠系统通知） */
-async function pomodoroEntry(now: number, locale: string): Promise<NotifyEntry | null> {
+async function pomodoroEntries(now: number, locale: string): Promise<NotifyEntry[]> {
   const session = await tauri.pomodoroGetActiveSession();
-  if (!session || session.status !== "running" || !session.expectedMs) return null;
+  if (session?.cycle) return cycleEntries(session, now, locale);
+  if (!session || session.status !== "running" || !session.expectedMs) return [];
   const at = now + session.expectedMs - computeElapsedMs(session, now);
-  if (at <= now) return null;
+  if (at <= now) return [];
   const minutes = Math.round(session.expectedMs / 60_000);
   const { t } = notificationSnapshot(locale);
-  return {
-    key: `pomodoro:${session.id}`,
-    owner: `pomodoro:${session.id}`,
-    kind: "pomodoro",
-    ownerId: session.id,
-    title: t("pomodoro.title"),
-    body: t("pomodoro.body", { count: minutes }),
-    detail: "",
-    actions: "none",
-    at,
-  };
+  return [
+    {
+      key: `pomodoro:${session.id}`,
+      owner: `pomodoro:${session.id}`,
+      kind: "pomodoro",
+      ownerId: session.id,
+      title: t("pomodoro.title"),
+      body: t("pomodoro.body", { count: minutes }),
+      detail: "",
+      actions: "none",
+      at,
+    },
+  ];
 }
 
 let running: Promise<NotifyState | null> | null = null;
@@ -72,12 +107,16 @@ let again = false;
 async function run(): Promise<NotifyState | null> {
   const now = Date.now();
   const locale = mobileI18n.getSnapshot();
+  const limit = isIOS() ? 50 : 200;
   const [upcoming, pomodoro] = await Promise.all([
-    tauri.reminderUpcoming(now, now + WINDOW_MS, isIOS() ? 50 : 200),
-    pomodoroEntry(now, locale).catch(() => null),
+    tauri.reminderUpcoming(now, now + WINDOW_MS, limit),
+    pomodoroEntries(now, locale).catch(() => []),
   ]);
-  const items = upcoming.items.map(item => toNotifyEntry(item, now, locale));
-  if (pomodoro) items.unshift(pomodoro);
+  // 番茄阶段排在前面，iOS 名额不够时先挤掉最远的提醒
+  const items = [
+    ...pomodoro,
+    ...upcoming.items.map(item => toNotifyEntry(item, now, locale)),
+  ].slice(0, limit);
   const snoozeMinutes = readReminderSettings().snoozeMinutes;
   return notifySchedule(
     items.map(entry => ({ ...entry, ui: notificationEntryUi(entry, locale, snoozeMinutes) })),

@@ -1,5 +1,7 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
@@ -12,11 +14,94 @@ import {
 } from "@tau/db-schema/replication";
 import { standardReplicaCodecs } from "@tau/collaboration/replication";
 import { ReplicaStore } from "@tau/database-replication/store";
+import { WasmReplicaRuntime } from "@tau/database-replication/wasm";
 import { ReplicaDriver } from "../../main/modules/database-replication/driver";
 import { binding, namespace, exchange, visible } from "./fixture";
 import type { ReplicaCheckpoint } from "@tau/db-schema/replication";
 
 const stores: ReplicaStore[] = [];
+it("历史压缩不制造业务事件，交换和重开保留原件，损坏与伪造长度拒绝进入复制", async () => {
+  const raw = Buffer.from("原件与附件清单不能随物理压缩改变。".repeat(2000)),
+    header = Buffer.alloc(36);
+  header.writeUInt32LE(raw.length, 0);
+  createHash("sha256").update(raw).digest().copy(header, 4);
+  const encoded = Buffer.concat([header, gzipSync(raw)]),
+    codec = standardReplicaCodecs["history-payload@1"],
+    sql = [sqlValue(raw), sqlValue("raw")];
+  expect(codec.normalizeSql?.([sqlValue(encoded), sqlValue("gzip-v1")])).toEqual(sql);
+  // 原生编码允许多个 GZIP 成员，浏览器必须校验每个成员而不只校验最终原件。
+  const multi = Buffer.concat([
+    header,
+    gzipSync(raw.subarray(0, 1000)),
+    gzipSync(raw.subarray(1000)),
+  ]);
+  expect(codec.normalizeSql?.([sqlValue(multi), sqlValue("gzip-v1")])).toEqual(sql);
+  for (const index of [4, 36, encoded.length - 8, encoded.length - 4]) {
+    const damaged = Buffer.from(encoded);
+    damaged[index] ^= 0xff;
+    expect(() => codec.normalizeSql?.([sqlValue(damaged), sqlValue("gzip-v1")])).toThrow();
+  }
+  for (const size of [1, 8 * 1024 * 1024 + 1]) {
+    const forged = Buffer.from(encoded);
+    forged.writeUInt32LE(size, 0);
+    expect(() => codec.normalizeSql?.([sqlValue(forged), sqlValue("gzip-v1")])).toThrow();
+  }
+  expect(() => codec.normalizeSql?.([sqlValue(encoded), sqlValue("future")])).toThrow();
+  const directory = resolve(
+    "../../output/replica-business/history-compression-codec",
+    randomUUID()
+  );
+  mkdirSync(directory, { recursive: true });
+  const wasm = await WasmReplicaRuntime.create();
+  const make = async (actor: string, checkpoint?: ReplicaCheckpoint) => {
+    const driver =
+      actor === "right"
+        ? wasm.open()
+        : new ReplicaDriver({ nativeBinding: binding }, join(directory, actor + ".db"));
+    driver.db.exec(
+      "CREATE TABLE IF NOT EXISTS archive(id TEXT PRIMARY KEY NOT NULL,state BLOB,payload_codec TEXT NOT NULL DEFAULT 'raw')"
+    );
+    const store = await ReplicaStore.open(
+      driver,
+      { ...namespace, actor },
+      {
+        archive: {
+          codecGroups: [{ columns: ["state", "payload_codec"], codec: "history-payload@1" }],
+        },
+      },
+      checkpoint,
+      undefined,
+      standardReplicaCodecs
+    );
+    stores.push(store);
+    return store;
+  };
+  const left = await make("left"),
+    right = await make("right", left.checkpoint());
+  left.write(db => db.prepare("INSERT INTO archive(id,state)VALUES('version',?)").run(raw));
+  const events = left.frames();
+  left.write(db => db.prepare("UPDATE archive SET state=?,payload_codec='gzip-v1'").run(encoded));
+  expect(left.frames().map(bytes => createHash("sha256").update(bytes).digest("hex"))).toEqual(
+    events.map(bytes => createHash("sha256").update(bytes).digest("hex"))
+  );
+  await exchange(left, right);
+  expect(right.driver.db.prepare("SELECT state,payload_codec FROM archive").get()).toEqual({
+    state: raw,
+    payload_codec: "raw",
+  });
+  left.close();
+  stores.splice(stores.indexOf(left), 1);
+  const reopened = await make("left");
+  expect(reopened.frames()).toEqual(events);
+  expect(
+    codec.normalizeSql?.([
+      sqlValue(reopened.driver.db.prepare("SELECT state FROM archive").pluck().get() as Buffer),
+      sqlValue(
+        reopened.driver.db.prepare("SELECT payload_codec FROM archive").pluck().get() as string
+      ),
+    ])
+  ).toEqual(sql);
+});
 it("自然槽位首次并发增加从零计数，共同基线的已有次数只计一次，时间按最大整数合并", async () => {
   const make = async (actor: string, checkpoint?: ReplicaCheckpoint, initial = 0n) => {
     const driver = new ReplicaDriver({ nativeBinding: binding });

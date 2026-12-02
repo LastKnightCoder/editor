@@ -25,6 +25,7 @@
   "chat.questionTitle": "AI is waiting for your answer",
   "chat.subagentQuestionTitle": "\"{{agent}}\" asked a question",
   "chat.questionFallback": "Return to the conversation to reply",
+  "chat.nativeTitle": "A Pi extension is waiting for you",
   "chat.replyReadyTitle": "Reply ready",
   "chat.replyFailedTitle": "Chat request failed",
   "chat.subagentFailedTitle": "Subtask \"{{agent}}\" failed",
@@ -91,5 +92,7 @@
   "skill.doneBody": "Return to the window to review and save",
   "skill.failedTitle": "Skill generation failed",
   "error.targetUnavailable": "The target content was deleted or cannot be opened",
-  "notebook.untitledProduct": "Learning output"
+  "notebook.untitledProduct": "Learning output",
+  "action.download": "Download",
+  "notebook.assetsArrival": "Download the models Notebook sources need for transcription, then retry them"
 }

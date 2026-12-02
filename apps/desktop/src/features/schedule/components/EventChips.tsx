@@ -15,6 +15,7 @@ import type { Calendar, CalendarEvent } from "@/types";
 import { PLAN_OUTLINE, TONE, TONE_SOFT_BG, eventToneStyle, ledgerFill } from "../eventTone";
 import { eventEndMinutes, spanPercent, type FocusSpan, type LedgerPhase } from "../ledger";
 import { EventTitle, type EventDecor } from "./EventTitle";
+import { EventLocation } from "./EventLocation";
 
 interface ChipProps {
   event: CalendarEvent;
@@ -91,7 +92,7 @@ export function TimedChip({ event, calendars, decor, onClick, style, className }
       <i className="size-1.5 shrink-0 rounded-full bg-[var(--cal)]" />
       {event.startTime !== null && (
         // 窄格优先保标题：宽度不足 112px 时隐去时间
-        <span className="text-ink-3 font-tau-mono @[112px]:inline hidden shrink-0 text-[11px] tabular-nums">
+        <span className="text-ink-3 font-tau-mono hidden shrink-0 text-[11px] tabular-nums @[112px]:inline">
           {formatTime(event.startTime)}
         </span>
       )}
@@ -170,6 +171,10 @@ export function TimedBlock({
         <>
           <EventTitle event={event} decor={decor} className="font-medium" />
           <div className="text-ink-2 font-tau-mono text-[10.5px] tabular-nums">{range}</div>
+          {/* 短于 45 分钟的块放不下第三行，地点留给悬停与详情 */}
+          {eventEndMinutes(event) - (event.startTime ?? 0) >= 45 && (
+            <EventLocation event={event} className="text-ink-2 text-[11px]" />
+          )}
         </>
       )}
       {drag && (

@@ -14,40 +14,32 @@
 
 import { useArticlesI18n } from "../i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FileText, FolderInput, Import, PanelsLeftRight, Plus, Search, X } from "lucide-react";
+import { FileText, Import, PanelsLeftRight, Plus, Search, X } from "lucide-react";
 import { FadeScroll } from "@tau/ui";
 import { usePage, usePageParams } from "@/page/PageProvider";
 import { morph, queryActivePageMorph } from "@/page/morph";
 import { useScrollTopOnChange } from "@/hooks/useScrollTopOnChange";
 import { Button, ConfirmDialog, Input, Loading, Menu, Spinner, cn, toast } from "@tau/ui";
+import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 import useUploadResource from "@/hooks/useUploadResource";
 import useSettingStore from "@/stores/useSettingStore";
 import PresentationMode from "@/components/PresentationMode";
 import { isElectron } from "@/electron";
-import {
-  findOneArticle,
-  openArticleInNewWindow,
-  updateArticleBannerBg,
-  createArticle as createArticleCommand,
-} from "@/commands/article";
+import { findOneArticle, openArticleInNewWindow, updateArticleBannerBg } from "@/commands/article";
 import { getFileBaseName, readBinaryFile, selectFile } from "@/commands";
-import { getContentLength } from "@/utils";
 import type { Descendant } from "slate";
 import type { ArticlePageItem } from "@/types";
 import { LayoutMenu } from "@/features/shared/list/ListControls";
 import { ARTICLE_PAGE_SIZE, useArticleFeed, useArticleMutations, bucketByMonths } from "../queries";
 import { useArticlesPreferencesStore } from "../preferences";
 import { ArticleListRows } from "../components/ArticleListRows";
+import { ArticlesEmpty, ArticlesNoMatch } from "../components/ArticlesEmpty";
 import type { ArticleItemActions } from "../components/ArticleItemOps";
 import { ArticleCard } from "./ArticleCard";
 import { formatCompactCount } from "@/features/shared/list/format";
 import { ArticleMonthLabel } from "../components/ArticleMonthLabel";
 import { articleMorphKey } from "../morph";
-import {
-  exportContentAsWord,
-  exportContentAsMarkdown,
-  importMarkdownFiles,
-} from "@/services/content-transfer";
+import { exportContentAsWord, exportContentAsMarkdown } from "@/services/content-transfer";
 import { useTransferStore } from "@/app/transferStore";
 import { useImportDrop } from "@/features/transfer/useImportDrop";
 
@@ -83,7 +75,12 @@ export function ArticlesView() {
 
   /* 浮层状态：删除确认 / 演示模式；busy=工具栏动作、deleting=删除确认进行中 */
   const [pendingDelete, setPendingDelete] = useState<ArticlePageItem | null>(null);
-  const [presenting, setPresenting] = useState<{ content: Descendant[] } | null>(null);
+  const videoDelete = useVideoDeleteImpact(
+    pendingDelete?.contentId ? { kind: "content", id: pendingDelete.contentId } : null
+  );
+  const [presenting, setPresenting] = useState<{
+    content: Descendant[];
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -164,7 +161,10 @@ export function ArticlesView() {
       const paths = await selectFile({
         properties: ["openFile"],
         filters: [
-          { name: t("cover.imageType"), extensions: ["jpg", "jpeg", "png", "gif", "bmp", "webp"] },
+          {
+            name: t("cover.imageType"),
+            extensions: ["jpg", "jpeg", "png", "gif", "bmp", "webp"],
+          },
         ],
       });
       const path = Array.isArray(paths) ? paths[0] : paths;
@@ -206,30 +206,8 @@ export function ArticlesView() {
 
   const importDrop = useImportDrop("article");
   const handleImport = useCallback(async () => {
-    setBusy(true);
-    try {
-      const imported = await importMarkdownFiles(
-        ({ title, content, contracts }) =>
-          createArticleCommand({
-            title,
-            bannerBg: "",
-            bannerPosition: "center",
-            isTop: false,
-            isDelete: false,
-            author: "",
-            content,
-            contracts,
-            tags: [],
-            links: [],
-            count: getContentLength(content),
-          }),
-        { target: "article" }
-      );
-      if (imported > 0) feed.refresh();
-    } finally {
-      setBusy(false);
-    }
-  }, [feed]);
+    useTransferStore.getState().openImportWizard({ target: "article" });
+  }, []);
 
   const cardActions: ArticleItemActions = {
     onOpen: openDetail,
@@ -317,34 +295,17 @@ export function ArticlesView() {
           <LayoutMenu value={layout} onChange={next => updatePreferences({ layout: next })} />
           {/* 导入：带文字的次要按钮（同 Skill 页「关联目录 + 添加」），不用裸图标——
               下箭头落横线是通用的「下载 / 导出」语义，且裸图标夹在搜索框与主按钮之间分量不齐 */}
-          <Menu
-            align="end"
-            trigger={
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={Import}
-                disabled={busy}
-                title={t("import.title")}
-                className="shrink-0 whitespace-nowrap"
-              >
-                {t("import.action")}
-              </Button>
-            }
+          <Button
+            onClick={() => void handleImport()}
+            variant="secondary"
+            size="sm"
+            icon={Import}
+            disabled={busy}
+            title={t("import.title")}
+            className="shrink-0 whitespace-nowrap"
           >
-            <Menu.Item
-              icon={<FileText className="size-[15px] shrink-0" strokeWidth={1.75} />}
-              onSelect={() => void handleImport()}
-            >
-              {t("import.files")}
-            </Menu.Item>
-            <Menu.Item
-              icon={<FolderInput className="size-[15px] shrink-0" strokeWidth={1.75} />}
-              onSelect={() => useTransferStore.getState().openImportWizard({ target: "article" })}
-            >
-              {t("import.folder")}
-            </Menu.Item>
-          </Menu>
+            {t("import.action")}
+          </Button>
           <Menu
             align="end"
             trigger={
@@ -376,91 +337,65 @@ export function ArticlesView() {
 
         {/* 滚动区：FadeScroll（右侧 6px 透明边 + pr-[26px] = 左侧 pl-8），离纸底 16px；
             网格 pt-1 给首行卡片 hover 的 lift 阴影留出绘制空间；列表不留 pt，列头贴顶吸附 */}
-        <FadeScroll
-          scrollRef={setScrollEl}
-          topFade={!listLayout}
-          className={cn("mb-4 min-h-0 flex-1 pb-2 pl-8 pr-[26px]", !listLayout && "pt-1")}
-        >
-          {listLayout && feed.total > 0 && (
-            <ArticleListRows
-              items={feed.items}
-              sort={listSort}
-              onSortChange={next => updatePreferences({ listSort: next })}
-              actions={cardActions}
+        {feed.total === 0 ? (
+          filtering ? (
+            <ArticlesNoMatch
+              query={query}
+              tag={tag}
+              onClearSearch={() => setSearch("")}
+              onShowAll={() => {
+                setSearch("");
+                navigator.push("articles", { id: "" });
+              }}
             />
-          )}
+          ) : (
+            <ArticlesEmpty
+              disabled={busy}
+              onCreate={() => void handleCreate()}
+              onCompose={() => void handleCreate(true)}
+              onImport={() => void handleImport()}
+            />
+          )
+        ) : (
+          <FadeScroll
+            scrollRef={setScrollEl}
+            topFade={!listLayout}
+            className={cn("mb-4 min-h-0 flex-1 pb-2 pl-8 pr-[26px]", !listLayout && "pt-1")}
+          >
+            {listLayout && (
+              <ArticleListRows
+                items={feed.items}
+                sort={listSort}
+                onSortChange={next => updatePreferences({ listSort: next })}
+                actions={cardActions}
+              />
+            )}
 
-          {/* 置顶段 */}
-          {!listLayout && tops.length > 0 && (
-            <MonthSection label={t("section.pinned")} count={tops.length} words={sumWords(tops)}>
-              {tops.map(article => (
-                <ArticleCard key={article.id} article={article} {...cardActions} />
-              ))}
-            </MonthSection>
-          )}
-
-          {/* 月分段（段内统一竖卡） */}
-          {!listLayout &&
-            months.map(month => (
-              <MonthSection
-                key={month.key}
-                label={<ArticleMonthLabel year={month.year} month={month.month} />}
-                count={month.items.length}
-                words={month.words}
-              >
-                {month.items.map(article => (
+            {/* 置顶段 */}
+            {!listLayout && tops.length > 0 && (
+              <MonthSection label={t("section.pinned")} count={tops.length} words={sumWords(tops)}>
+                {tops.map(article => (
                   <ArticleCard key={article.id} article={article} {...cardActions} />
                 ))}
               </MonthSection>
-            ))}
+            )}
 
-          {/* 空态：筛选无结果 / 还没有文章 */}
-          {feed.total === 0 &&
-            (filtering ? (
-              <div className="flex flex-col items-center gap-2 px-0 py-20 text-center">
-                <p className="text-ink-2 text-[15px] font-medium">{t("empty.filtered")}</p>
-                <p className="text-ink-3 text-[12.5px]">
-                  {query ? t("empty.query", { query }) : t("empty.tag")}
-                </p>
-                <Button
-                  className="mt-3"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setSearch("");
-                    if (tag) navigator.push("articles", { id: "" });
-                  }}
+            {/* 月分段（段内统一竖卡） */}
+            {!listLayout &&
+              months.map(month => (
+                <MonthSection
+                  key={month.key}
+                  label={<ArticleMonthLabel year={month.year} month={month.month} />}
+                  count={month.items.length}
+                  words={month.words}
                 >
-                  {t("filter.clear")}
-                </Button>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center gap-2 px-0 py-20 text-center">
-                <p className="text-ink-2 text-[15px] font-medium">{t("empty.title")}</p>
-                <p className="text-ink-3 text-[12.5px]">{t("empty.hint")}</p>
-                <div className="mt-3 flex gap-2">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    icon={Plus}
-                    onClick={() => void handleCreate()}
-                  >
-                    {t("create.article")}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void handleImport()}
-                  >
-                    {t("import.markdown")}
-                  </Button>
-                </div>
-              </div>
-            ))}
+                  {month.items.map(article => (
+                    <ArticleCard key={article.id} article={article} {...cardActions} />
+                  ))}
+                </MonthSection>
+              ))}
 
-          {/* 无限滚动指示 */}
-          {feed.total > 0 && (
+            {/* 无限滚动指示 */}
             <div className="text-ink-3 mt-4 flex min-h-[56px] items-center justify-center gap-2.5 text-[12px]">
               {feed.loadingMore ? (
                 <>
@@ -475,12 +410,15 @@ export function ArticlesView() {
                 )
               ) : (
                 <span className="tabular-nums">
-                  {t("loaded", { count: feed.total, amount: feed.total.toLocaleString(locale) })}
+                  {t("loaded", {
+                    count: feed.total,
+                    amount: feed.total.toLocaleString(locale),
+                  })}
                 </span>
               )}
             </div>
-          )}
-        </FadeScroll>
+          </FadeScroll>
+        )}
       </div>
 
       {/* 删除确认 */}
@@ -493,7 +431,13 @@ export function ArticlesView() {
         context={
           pendingDelete ? pendingDelete.title || t("fallback", { id: pendingDelete.id }) : undefined
         }
-        description={t("delete.description")}
+        description={
+          <>
+            {t("delete.description")}
+            {videoDelete.description}
+          </>
+        }
+        confirmDisabled={!videoDelete.ready}
         impact={t("delete.impact")}
         danger
         confirmText={t("delete.confirm")}

@@ -79,7 +79,7 @@ describe("pi-workspace", () => {
     const info = await readWorkspaceInfo(nested, appDir);
     expect(info.path).toBe(nested);
     expect(info.isAppDir).toBe(false);
-    expect(info.git?.root).toBe(repo);
+    expect(info.git?.root && realpathSync(info.git.root)).toBe(realpathSync(repo));
     expect(info.git?.branch).toBe("main");
     expect(info.git?.head).toMatch(/^[0-9a-f]{4,}$/);
   });

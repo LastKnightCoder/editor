@@ -30,11 +30,15 @@ pub(crate) fn parse_preset_row(row: &rusqlite::Row) -> Result<PomodoroPreset, ru
         archived: row.get::<_, i64>(5)? != 0,
         create_time: row.get(6)?,
         update_time: row.get(7)?,
+        rounds: row.get(8)?,
+        break_min: row.get(9)?,
+        long_break_min: row.get(10)?,
+        auto_advance: row.get::<_, i64>(11)? != 0,
     })
 }
 
-pub(crate) const PRESET_COLUMNS: &str =
-    "id, name, mode, duration_min, sort_order, archived, create_time, update_time";
+pub(crate) const PRESET_COLUMNS: &str = "id, name, mode, duration_min, sort_order, archived, \
+     create_time, update_time, rounds, break_min, long_break_min, auto_advance";
 
 pub(crate) fn parse_session_row(row: &rusqlite::Row) -> Result<PomodoroSession, rusqlite::Error> {
     let pauses_raw: Option<String> = row.get(8)?;
@@ -54,12 +58,15 @@ pub(crate) fn parse_session_row(row: &rusqlite::Row) -> Result<PomodoroSession, 
         status: row.get(9)?,
         create_time: row.get(10)?,
         update_time: row.get(11)?,
+        cycle_id: row.get(12)?,
+        cycle_round: row.get(13)?,
+        cycle: None,
     })
 }
 
 pub(crate) const SESSION_COLUMNS: &str =
     "id, preset_id, start_time, end_time, expected_ms, focus_ms, \
-     pause_total_ms, pause_count, pauses, status, create_time, update_time";
+     pause_total_ms, pause_count, pauses, status, create_time, update_time, cycle_id, cycle_round";
 
 pub(crate) fn query_preset_by_id(
     conn: &Connection,

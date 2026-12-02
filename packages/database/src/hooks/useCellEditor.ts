@@ -5,13 +5,18 @@ import { validateCellValue } from "./useValidation";
 
 function useCellEditor(
   initialValue: CellValue,
-  onSave: (value: CellValue) => void,
-  validation?: ValidationRule
+  onSave: (value: CellValue, original: CellValue) => boolean | void | Promise<boolean | void>,
+  validation?: ValidationRule,
+  storedValue: CellValue = initialValue
 ) {
   const [isEditing, setIsEditing] = useState(false);
   const [draftValue, setDraftValue] = useState<CellValue>(initialValue);
   // 编辑器常在同一事件里先回调新值、再结束编辑，保存必须读到同一拍的最新草稿
   const latestDraftRef = useRef<CellValue>(initialValue);
+  const editingBase = useRef({ display: initialValue, stored: storedValue });
+  const currentValue = useRef({ display: initialValue, stored: storedValue });
+  currentValue.current = { display: initialValue, stored: storedValue };
+  const saving = useRef(false);
 
   const updateDraft = (value: CellValue) => {
     latestDraftRef.current = value;
@@ -19,15 +24,26 @@ function useCellEditor(
   };
 
   const startEditing = useMemoizedFn(() => {
+    editingBase.current = { display: initialValue, stored: storedValue };
     setIsEditing(true);
     updateDraft(initialValue);
   });
 
-  const handleSave = useMemoizedFn(() => {
-    if (latestDraftRef.current !== initialValue) {
-      onSave(latestDraftRef.current);
+  const handleSave = useMemoizedFn(async () => {
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      if (JSON.stringify(latestDraftRef.current) !== JSON.stringify(editingBase.current.display)) {
+        const applied = await onSave(latestDraftRef.current, editingBase.current.stored);
+        if (applied === false) {
+          editingBase.current = currentValue.current;
+          return;
+        }
+      }
+      setIsEditing(false);
+    } finally {
+      saving.current = false;
     }
-    setIsEditing(false);
   });
 
   const handleCancel = useMemoizedFn(() => {

@@ -1,5 +1,46 @@
 # 更新记录
 
+## 0.71.0
+
+- 日程支持读写 `location`，可填写地点或会议链接；更新时省略保留原值，传入 null 或空字符串清除。写入前检查 `context.data.calendar.supportsLocations`，用法见随包的 `docs/task-data.md`。
+
+## 0.70.0
+
+- 白板新增 `ElementTextField`：在自己的元素上直接输入 `collaboration.textFields` 里的文字，按字符与协作者合并，输入法、撤销重做和只读由宿主处理，不必再手写输入框绑定。需要 Tau 桌面端 0.71.0 或更新版本。见随包的 `docs/whiteboard.md`。
+- 白板元素可声明 `interaction.tilt: { max }`，小角度倾斜：角度存在 `rotation`，选框、缩放、点击、框选和箭头连接点跟着倾斜，属性栏自动出现「倾斜」。需要 Tau 桌面端 0.71.0 或更新版本。见随包的 `docs/whiteboard.md`。
+
+## 0.69.0
+
+- 视频来源的 `resolve` 可在返回值里附带 `list`（合集、分 P、播放列表），用户就能在添加弹窗里点「选择多个」勾选多集一次添加，每一集仍是一条独立的视频。需要 Tau 桌面端 0.71.0 或更新版本，旧版本会忽略这个字段。见随包的 `docs/providers/video.md`。
+
+## 0.68.0
+
+- 新增 `context.audio.register`：接入播客平台等在线音频来源，实现 `matches`、`resolve`、`getPlayback` 三个方法。编辑器的「音频」菜单和白板工具栏、右键菜单的「音频」会按插件出现添加入口，播放器每次通过 `getPlayback` 取地址在线播放。需要 Tau 桌面端 0.71.0 或更新版本，移动端暂不提供。见随包的 `docs/providers/audio.md`。
+- 插件分类新增 `audio`。
+
+## 0.67.0
+
+- 导入诊断新增可选的 `skipped` 标志，独立于严重级别表达未迁入的条目；检查与结果保留一致的跳过分类。
+
+- 导入文档可携带父来源身份及原始日期 / 属性；来源支持可选的受控归档枚举与 SQLite 逐行读取。
+- 新建与修复深层正文时按调用时快照处理，重复子树的输出数据彼此隔离，避免在每层重复复制整棵子树。
+
+- Tau 桌面端 0.70.0 起，主窗口新增 `context.importers.register(defineImporter(...))`，支持流式来源读取、生成附件、文档互链与表格行；宿主统一管理预览、写入与撤销。随包指南见 `docs/importers.md`。移动端和辅助窗口不提供该接口。
+
+## 0.66.0
+
+- 新增桌面 Agent 扩展接口：普通插件入口登记提供方，在独立会话进程中装配运行模块、不可变资源快照与原生 Pi 扩展。支持版本化领域服务、二进制资源、输入提交/取消和子 Agent 快照继承。见随包的 `docs/agents.md`。
+- Pi 原生模块通过 `agent.engines.pi` 声明支持范围；公开接口类型使用功能名称，协议版本保留在契约字段中。Agent 扩展与本机路径选择需要 Tau 桌面端 0.70.0 或更新版本。
+
+- 新增 `context.app.pickLocalPaths`：在用户操作后打开系统的文件或文件夹选择对话框，返回绝对路径，取消时为空数组。仅桌面可用，见随包的 `docs/references.md`。
+
+## 0.65.0
+
+- `context.app.open(ref, { placement: "dock" })` 可在右侧停靠栏打开卡片、文章、项目文档和日记，并通过 `at.block` 定位正文；主对话仍可在停靠栏打开。见随包的 `docs/references.md`。
+- 发布数据的 `PublishSettings.appearance` 新增 `codeBlock`，提供代码块默认换行与行号设置；单块设置优先。见随包的 `docs/site-data.md`。
+- Markdown 输入识别 Tau Markdown，保留节点身份、插件数据契约和未知属性；普通 Markdown 导出保持原有行为。正文完整搬运仍可使用 `nodes` 与 `contracts`。见随包的 `docs/document-body.md` 与 `docs/services.md`。
+- 随包声明同步表格行底色等正文结构，配套作者模板使用 UI 0.8.0，补充 `TimeField`、浮层避让、跟随锚点、确认框关闭后回调与设置行定位的用法。
+
 ## 0.64.0
 
 - 通知新增 `isOnSurface` 同步回调。Tau 桌面端 0.68.0 起，在窗口聚焦、任务结果可见且没有设置浮层覆盖时抑制默认通知；离页时显示应用内卡片，失焦时显示独立通知窗口。查看动作关闭设置浮层，切库后拒绝打开旧库目标。接口仍仅限桌面，移动端无需为此升级。

@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS pomodoro_presets (
         archived INTEGER NOT NULL DEFAULT 0,
         create_time INTEGER NOT NULL,
         update_time INTEGER NOT NULL
-      );
+      , rounds INTEGER NOT NULL DEFAULT 1, break_min INTEGER NOT NULL DEFAULT 5, long_break_min INTEGER NOT NULL DEFAULT 15, auto_advance INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS pomodoro_sessions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         preset_id INTEGER NOT NULL,
@@ -110,7 +110,7 @@ CREATE TABLE IF NOT EXISTS pomodoro_sessions (
         bound_event_id INTEGER,
         bound_todo_id INTEGER,
           bound_title TEXT,
-          calendar_plan TEXT
+          calendar_plan TEXT, cycle_id INTEGER, cycle_round INTEGER
       );
 CREATE TABLE IF NOT EXISTS pomodoro_calendar_mapping (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,7 +156,8 @@ CREATE TABLE IF NOT EXISTS calendar_event (
         start_utc_ms INTEGER,
         end_utc_ms INTEGER,
         start_time_zone TEXT,
-        end_time_zone TEXT
+        end_time_zone TEXT,
+        location TEXT
       );
 CREATE TABLE IF NOT EXISTS weread_notebook (
         book_id TEXT PRIMARY KEY NOT NULL,

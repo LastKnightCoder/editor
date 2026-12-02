@@ -25,6 +25,12 @@ export type DatabaseItemSummary = DatabaseItem & {
 export type CreateDatabaseItem = Pick<DatabaseItem, "title"> &
   Partial<Pick<DatabaseItem, "desc" | "archived" | "pinned">> & {
     query?: import("@tau/shared/query-database").QueryDefinition;
+    initialTable?: { headers: string[]; rows: string[][]; columnIds?: string[] };
+    /** 从文件导入的新数据库：已按类型转换好的列与行 */
+    initialData?: {
+      columns: import("@tau/shared/database-types").ColumnDef[];
+      rows: import("@tau/shared/database-types").RowData[];
+    };
   };
 
 export type UpdateDatabaseItem = Pick<DatabaseItem, "id" | "title"> &

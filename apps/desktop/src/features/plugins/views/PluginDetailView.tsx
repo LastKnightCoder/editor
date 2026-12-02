@@ -1,5 +1,10 @@
 import { versionNote, installedPluginError } from "../display";
-import { CONTRIBUTION_LABELS, STATE_LABELS, STATIC_PACKAGE_LABELS } from "../display";
+import {
+  CONTRIBUTION_HINTS,
+  CONTRIBUTION_LABELS,
+  STATE_LABELS,
+  STATIC_PACKAGE_LABELS,
+} from "../display";
 import { pluginTranslator, usePluginI18n } from "@/features/plugins/i18n";
 import { SETTINGS_SECTIONS } from "@/features/settings/sections";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -649,9 +654,16 @@ function Aside({
           {contributions.length ? (
             <ul className="text-tau-meta flex flex-col gap-1.5">
               {contributions.map(({ kind, count, label }) => (
-                <li key={kind} className="flex items-center justify-between gap-2">
-                  <span>{label}</span>
-                  <span className="text-ink-3 tabular-nums">{count}</span>
+                <li key={kind} className="flex flex-col gap-0.5">
+                  <span className="flex items-center justify-between gap-2">
+                    <span>{label}</span>
+                    {count > 1 && <span className="text-ink-3 tabular-nums">{count}</span>}
+                  </span>
+                  {CONTRIBUTION_HINTS[kind as keyof typeof CONTRIBUTION_HINTS] && (
+                    <span className="text-ink-3 leading-normal">
+                      {CONTRIBUTION_HINTS[kind as keyof typeof CONTRIBUTION_HINTS]}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>

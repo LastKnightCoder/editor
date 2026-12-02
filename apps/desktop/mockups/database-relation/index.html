@@ -1,0 +1,623 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库 · 关联与引用</title>
+<style>
+  /* tokens：取自 packages/themes/src/tokens.css 暖纸主题 */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-text: #a05236;
+    --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e3e0;
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6;
+    --star: #e9a21b;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 16px 40px -12px rgba(120,100,70,.4);
+    --scrim: rgba(67,57,44,.16);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-text: hsl(22 66% 70%);
+    --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #34201a;
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917;
+    --star: #e0a33a;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+    --scrim: rgba(0,0,0,.35);
+  }
+  :root { --ease: cubic-bezier(.22,1,.36,1); --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif; --mono: ui-monospace, Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  /* ---------- mock 外壳（不属于方案） ---------- */
+  .ctrl { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sp { flex: 1; }
+  .ctrl .mode { height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .ctrl .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .layout { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 10px 10px 4px; font-size: 12px; color: var(--ink-3); }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 14px; }
+  .stage { padding: 24px 36px 80px; min-width: 0; }
+  .screen { display: none; } .screen.on { display: block; }
+  details.note { margin-bottom: 22px; max-width: 1080px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 10px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计说明 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 14px 32px; } details.note li { margin: 3px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+
+  /* ---------- 数据库页 ---------- */
+  .page { position: relative; max-width: 1080px; padding: 28px 32px 32px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .page h2 { font-size: 22px; font-weight: 600; letter-spacing: .01em; }
+  .page .desc { color: var(--ink-3); margin-top: 2px; }
+  .tb { display: flex; align-items: center; height: 38px; margin-top: 14px; border-bottom: 1px solid var(--line-1); }
+  .tabs { display: flex; gap: 20px; height: 100%; padding-left: 4px; }
+  .bm { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 100%; color: var(--ink-3); }
+  .bm.on { color: var(--ink-1); font-weight: 500; }
+  .bm.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--ink-1); }
+  .tools { margin-left: auto; display: flex; gap: 2px; }
+  .tool { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--ink-2); opacity: .55; }
+  .tool:hover { opacity: 1; background: var(--bg-hover); }
+
+  .grid { display: grid; }
+  .th { display: flex; align-items: center; gap: 6px; height: 35px; padding: 0 8px; color: var(--ink-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; border-bottom: 1px solid var(--line-1); position: relative; }
+  .th svg.i { width: 14px; height: 14px; }
+  .th.idx, .td.idx { justify-content: center; }
+  .th.warn { color: var(--warn); }
+  .td { display: flex; align-items: center; gap: 4px; height: 37px; padding: 0 8px; min-width: 0; overflow: hidden; white-space: nowrap; border-bottom: 1px solid var(--line-2); }
+  .td.idx { color: var(--ink-3); font: 12px var(--mono); }
+  .td.num { justify-content: flex-end; font-family: var(--mono); font-size: 12.5px; }
+  .td.muted { color: var(--ink-3); }
+  .td.focus { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 3px; }
+  .td.dead { color: var(--ink-3); }
+  .row-hover > .td { background: var(--bg-hover); }
+  .add-col { color: var(--ink-3); }
+
+  /* 关联行胶囊：与表面同色 + line-1 描边，不铺底色 */
+  .rc { display: inline-flex; align-items: center; gap: 3px; height: 22px; max-width: 100%; padding: 0 7px; border-radius: 6px; font-size: 12.5px; color: var(--ink-1); background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+  .rc .go { width: 12px; height: 12px; color: var(--ink-3); opacity: 0; }
+  .rc.hover { box-shadow: inset 0 0 0 1px var(--ink-3); }
+  .rc.hover .go { opacity: 1; }
+  .rc.gone { color: var(--ink-3); text-decoration: line-through; }
+  .more-n { font: 11.5px var(--mono); color: var(--ink-3); padding: 0 2px; }
+  .cell-add { display: grid; place-items: center; width: 22px; height: 22px; margin-left: auto; border-radius: 6px; color: var(--ink-2); background: var(--bg-hover); flex: none; }
+  .cell-add svg.i { width: 13px; height: 13px; }
+
+  .tag { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 99px; font-size: 12px; white-space: nowrap; flex: none; background: var(--cs); color: var(--c); }
+  .tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .s-done { --c: var(--t1); --cs: var(--t1s); } .s-doing { --c: var(--t2); --cs: var(--t2s); } .s-want { --c: var(--t3); --cs: var(--t3s); }
+  .s-jp { --c: var(--t4); --cs: var(--t4s); } .s-co { --c: var(--t1); --cs: var(--t1s); } .s-us { --c: var(--t2); --cs: var(--t2s); } .s-cn { --c: var(--t3); --cs: var(--t3s); } .s-uk { --c: var(--t4); --cs: var(--t4s); }
+  .stars { display: flex; gap: 1px; color: var(--star); }
+  .stars svg.i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+  .stars .off { color: var(--line-1); }
+  /* ---------- 浮层 ---------- */
+  .float { position: absolute; z-index: 20; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); }
+  .tip { position: absolute; z-index: 20; padding: 7px 10px; border-radius: 8px; background: var(--ink-1); color: var(--ink-inverse); font-size: 12px; line-height: 1.5; white-space: nowrap; }
+  .tip em { font-style: normal; opacity: .65; }
+
+  /* 关联选择 */
+  .picker { width: 340px; padding: 6px; }
+  .picker .q { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 36px; padding: 5px 8px; border-bottom: 1px solid var(--line-1); margin: -6px -6px 6px; }
+  .picker .q .rc { padding-right: 3px; }
+  .picker .q .rc .x { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; color: var(--ink-3); }
+  .picker .q .rc .x svg.i { width: 11px; height: 11px; }
+  .picker .q input { flex: 1; min-width: 80px; height: 24px; font-size: 13px; }
+  .picker .q input::placeholder { color: var(--ink-3); }
+  .picker .cap { display: flex; justify-content: space-between; padding: 4px 8px; font-size: 12px; color: var(--ink-3); }
+  .opt { display: flex; align-items: center; gap: 9px; width: 100%; height: 36px; padding: 0 8px; border-radius: 8px; text-align: left; }
+  .opt.active { background: var(--bg-hover); }
+  .opt .ck { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--line-1); color: var(--ink-inverse); flex: none; }
+  .opt .ck svg.i { width: 11px; height: 11px; stroke-width: 2.5; }
+  .opt.sel .ck { background: var(--accent); box-shadow: none; }
+  .opt .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .opt .sub { color: var(--ink-3); font-size: 12px; }
+  .opt.create { color: var(--accent-text); }
+  .opt.create svg.i { width: 14px; height: 14px; }
+  .picker .foot { display: flex; align-items: center; gap: 10px; margin: 6px -6px -6px; padding: 7px 12px; border-top: 1px solid var(--line-1); font-size: 11.5px; color: var(--ink-3); }
+  .picker .foot kbd { font: 11px var(--mono); }
+  .picker .foot .open { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; color: var(--ink-2); }
+  .picker .foot .open svg.i { width: 12px; height: 12px; }
+
+  /* 列编辑弹窗 */
+  .scrim { position: absolute; inset: 0; border-radius: 14px; background: var(--scrim); }
+  .modal { position: absolute; z-index: 30; left: 50%; top: 40px; transform: translateX(-50%); width: 560px; padding: 20px 22px 18px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-float); }
+  .modal h3 { font-size: 15px; font-weight: 600; margin-bottom: 14px; }
+  .fl { display: block; margin: 14px 0 6px; font-size: 12px; color: var(--ink-2); font-weight: 500; }
+  .fl:first-of-type { margin-top: 0; }
+  .inp { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .inp.focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .inp .chev { margin-left: auto; width: 13px; height: 13px; color: var(--ink-3); }
+  .types { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .ty { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); font-size: 12.5px; }
+  .ty svg.i { width: 14px; height: 14px; }
+  .ty.on { color: var(--accent-text); background: var(--accent-soft); box-shadow: inset 0 0 0 1px transparent; font-weight: 500; }
+  .cfg { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-1); }
+  .radio { display: flex; align-items: flex-start; gap: 10px; padding: 9px 10px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--line-1); }
+  .radio + .radio { margin-top: 6px; }
+  .radio .dot { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-1); flex: none; }
+  .radio.on { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .radio.on .dot { box-shadow: inset 0 0 0 5px var(--accent); }
+  .radio .h { font-weight: 500; } .radio .d { font-size: 12px; color: var(--ink-3); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .switch-row { display: flex; align-items: center; gap: 10px; }
+  .switch-row .txt { flex: 1; } .switch-row .d { font-size: 12px; color: var(--ink-3); }
+  .sw { width: 32px; height: 18px; border-radius: 99px; background: var(--line-1); position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg-surface); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+  .sw.on { background: var(--accent); } .sw.on::after { left: 16px; }
+  .say { margin-top: 14px; padding: 10px 12px; border-radius: 9px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  .say b { color: var(--ink-1); font-weight: 500; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .btn { height: 32px; padding: 0 14px; border-radius: 8px; color: var(--ink-2); }
+  .btn:hover { background: var(--bg-hover); }
+  .btn.primary { background: var(--accent); color: var(--ink-inverse); font-weight: 500; }
+  /* 引用句式构造：每个槽位是可点的下拉胶囊 */
+  .sentence { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 6px; line-height: 30px; font-size: 13.5px; }
+  .slot { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px 0 10px; border-radius: 8px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); font-weight: 500; }
+  .slot svg.i { width: 13px; height: 13px; color: var(--ink-3); }
+  .slot.open { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .menu { width: 210px; padding: 5px; }
+  .menu .mi { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 9px; border-radius: 7px; text-align: left; font-weight: 400; font-size: 13px; color: var(--ink-1); }
+  .menu .mi.on { background: var(--bg-hover); }
+  .menu .mi .r { margin-left: auto; color: var(--ink-3); font-size: 12px; }
+  .menu .mi .ck { margin-left: auto; color: var(--accent-text); width: 14px; height: 14px; }
+  .menu .mi.dis { color: var(--ink-3); }
+  .menu .mi.danger { color: var(--danger); }
+  .menu .sep { height: 1px; background: var(--line-1); margin: 4px 6px; }
+  .menu .cap { padding: 4px 9px 2px; font-size: 11.5px; color: var(--ink-3); }
+  .pv { margin-top: 12px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--line-1); overflow: hidden; }
+  .pv .r { display: grid; grid-template-columns: 1fr 1.6fr 90px; align-items: center; height: 32px; padding: 0 12px; font-size: 12.5px; border-top: 1px solid var(--line-2); }
+  .pv .r:first-child { border-top: 0; color: var(--ink-3); font-size: 12px; height: 28px; }
+  .pv .r .v { text-align: right; font-family: var(--mono); }
+  .pv .r .src { color: var(--ink-3); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+  /* 行详情抽屉 */
+  .with-drawer { display: grid; grid-template-columns: 1fr 440px; gap: 0; max-width: 1080px; border-radius: 14px; overflow: hidden; box-shadow: var(--shadow-card); background: var(--bg-surface); }
+  .with-drawer .page { box-shadow: none; border-radius: 0; opacity: .45; }
+  .drawer { border-left: 1px solid var(--line-1); padding: 14px 22px 24px; background: var(--bg-surface); min-height: 600px; }
+  .dh { display: flex; align-items: center; gap: 6px; height: 30px; color: var(--ink-3); font-size: 12.5px; }
+  .dh .crumb { display: inline-flex; align-items: center; gap: 2px; height: 26px; padding: 0 8px 0 4px; border-radius: 7px; color: var(--ink-2); }
+  .dh .crumb:hover { background: var(--bg-hover); }
+  .dh .sp { flex: 1; }
+  .dh .ib { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--ink-2); }
+  .drawer h4 { margin: 14px 0 12px; font-size: 20px; font-weight: 600; }
+  .props { display: grid; grid-template-columns: 96px 1fr; row-gap: 2px; font-size: 13px; }
+  .props .k { display: flex; align-items: flex-start; gap: 6px; padding-top: 7px; color: var(--ink-3); }
+  .props .k svg.i { width: 14px; height: 14px; margin-top: 3px; }
+  .props .v { min-height: 34px; padding: 5px 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .props .v.num { font-family: var(--mono); }
+  .props .v.empty { color: var(--ink-3); }
+  .rel-list { display: flex; flex-direction: column; width: 100%; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--line-1); overflow: hidden; }
+  .rel-item { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 11px; border-top: 1px solid var(--line-2); }
+  .rel-item:first-child { border-top: 0; }
+  .rel-item .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rel-item.hover { background: var(--bg-hover); }
+  .rel-item .x { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; color: var(--ink-3); opacity: 0; }
+  .rel-item.hover .x { opacity: 1; }
+  .rel-add { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 11px; color: var(--ink-3); border-top: 1px solid var(--line-2); font-size: 12.5px; }
+  .rel-add svg.i { width: 13px; height: 13px; }
+  .body-ph { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line-1); color: var(--ink-2); font-size: 14px; line-height: 1.8; }
+
+  /* 异常提示条 */
+  .banner { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 8px 12px; border-radius: 9px; background: var(--warn-soft); color: var(--warn); font-size: 12.5px; }
+  .banner b { color: var(--ink-1); font-weight: 500; }
+
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></symbol>
+  <symbol id="i-num" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"/></symbol>
+  <symbol id="i-select" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
+  <symbol id="i-date" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+  <symbol id="i-checkbox" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-url" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="i-fx" viewBox="0 0 24 24"><path d="M14 4h-2a3 3 0 0 0-3 3v13M6 11h7M15 11l5 7M20 11l-5 7"/></symbol>
+  <symbol id="i-rel" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="6" rx="1.5"/><rect x="13" y="14" width="8" height="6" rx="1.5"/><path d="M7 10v4a3 3 0 0 0 3 3h3"/></symbol>
+  <symbol id="i-lookup" viewBox="0 0 24 24"><path d="M4 5h9M4 10h6"/><path d="M14 9v6a3 3 0 0 0 3 3h3"/><path d="m18 15 3 3-3 3"/></symbol>
+  <symbol id="i-go" viewBox="0 0 24 24"><path d="M8 16 16 8M9 8h7v7"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4-4"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 24 24"><path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 10h16M10 10v10"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M5 9h14l-4-4M19 15H5l4 4"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17.5v.01"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></symbol>
+</svg>
+
+<div class="ctrl">
+  <h1>数据库 · 关联与引用</h1>
+  <span class="sp"></span>
+  <button class="mode" id="mode">切到深色</button>
+</div>
+
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">在表格里</div>
+    <button data-s="s1" class="on"><span class="n">1</span>关联列</button>
+    <button data-s="s2"><span class="n">2</span>对方表与引用列</button>
+    <button data-s="s3"><span class="n">3</span>选择关联行</button>
+    <div class="grp">建列</div>
+    <button data-s="s4"><span class="n">4</span>新建关联列</button>
+    <button data-s="s5"><span class="n">5</span>新建引用列</button>
+    <div class="grp">行详情</div>
+    <button data-s="s6"><span class="n">6</span>详情中的关联</button>
+    <button data-s="s7"><span class="n">7</span>叠开关联行</button>
+    <div class="grp">异常</div>
+    <button data-s="s8"><span class="n">8</span>目标失效</button>
+  </nav>
+
+  <main class="stage">
+<section class="screen on" id="s1">
+  <details class="note" open><summary>书单里的「作者」关联列</summary><ul>
+    <li>关联格子里每个关联行是一枚<b>行胶囊</b>：表面同色 + 细描边，文字取目标行的首列标题。不铺底色，和单选的彩色标签区分开。</li>
+    <li>悬停胶囊：描边加深一档并出现 ↗，点击在侧边打开那一行的详情（目标库的行详情），不跳走当前页面。</li>
+    <li>悬停格子：右端出现「+」，点击或按回车打开关联选择；格子放不下时末尾显示「+N」，完整列表在选择弹层或行详情里看。</li>
+    <li>表头图标区分类型：关联是两个相连的方块，引用是带箭头的折线。看板、画廊卡片上的关联属性同样显示为行胶囊。</li>
+  </ul></details>
+  <div class="page" data-table="books" data-hover-row="6" data-chip-hover="0,0" data-focus="6,2"></div>
+</section>
+
+<section class="screen" id="s2">
+  <details class="note" open><summary>作者库：反向关联列与三种引用</summary><ul>
+    <li>「书单」是建关联列时自动加的<b>反向列</b>，和书单里的「作者」互为两端，任意一边改动另一边同时更新。</li>
+    <li>引用列只读，格子悬停不出编辑手柄；值随书单变化即时重算。表头悬停显示来源：<b>书单 → 评分 · 平均</b>。</li>
+    <li>汇总方式为「原样显示」时，引用列沿用目标字段自己的渲染（如「阅读状态」显示彩色标签），重复值保留；去重请选「去重」。</li>
+    <li>计数、平均等数值结果右对齐、等宽数字；没有可计算的值时留空（如两位作者的「好兆头」还没评分）。</li>
+    <li>引用列可以参与排序、筛选、分组、表尾汇总和公式；它本身不能再被另一个引用列引用。</li>
+  </ul></details>
+  <div class="page" data-table="authors" data-tip-col="5"></div>
+</section>
+
+<section class="screen" id="s3">
+  <details class="note" open><summary>在格子里选择关联行</summary><ul>
+    <li>弹层贴着格子下沿展开：顶部是已选的行胶囊和搜索框，同一行里删、找、加，不分两块。</li>
+    <li>列表按目标库的默认顺序，每行给标题和一项辅助信息（目标库第二个可见字段），同名时也能认出是哪一个。</li>
+    <li>点击或回车切换选中，弹层不关闭，方便连选；「只关联一行」的列选中即关闭。</li>
+    <li>搜不到时只剩一项「新建『石黑』并关联」：在目标库新增一行（首列填搜索词）并直接关联，不离开当前表。</li>
+    <li>右下「打开作者库」打开目标数据库页面。</li>
+  </ul></details>
+  <div class="page" data-table="books" data-focus="6,2" style="min-height:640px">
+    <div class="float picker" data-anchor="focus">
+      <div class="q">
+        <span class="rc">尼尔·盖曼<button class="x"><svg class="i"><use href="#i-x"/></svg></button></span>
+        <span class="rc">特里·普拉切特<button class="x"><svg class="i"><use href="#i-x"/></svg></button></span>
+        <input placeholder="搜索作者…">
+      </div>
+      <div class="cap"><span>作者 · 6 行</span><span>已选 2</span></div>
+      <button class="opt"><span class="ck"><svg class="i"><use href="#i-check"/></svg></span><span class="t">村上春树</span><span class="sub">日本</span></button>
+      <button class="opt"><span class="ck"><svg class="i"><use href="#i-check"/></svg></span><span class="t">加西亚·马尔克斯</span><span class="sub">哥伦比亚</span></button>
+      <button class="opt active"><span class="ck"><svg class="i"><use href="#i-check"/></svg></span><span class="t">卡尔·纽波特</span><span class="sub">美国</span></button>
+      <button class="opt"><span class="ck"><svg class="i"><use href="#i-check"/></svg></span><span class="t">刘慈欣</span><span class="sub">中国</span></button>
+      <button class="opt sel"><span class="ck"><svg class="i"><use href="#i-check"/></svg></span><span class="t">尼尔·盖曼</span><span class="sub">英国</span></button>
+      <button class="opt sel"><span class="ck"><svg class="i"><use href="#i-check"/></svg></span><span class="t">特里·普拉切特</span><span class="sub">英国</span></button>
+      <div class="foot"><span><kbd>↑↓</kbd> 移动</span><span><kbd>↵</kbd> 选中</span><span><kbd>esc</kbd> 关闭</span>
+        <a class="open">打开作者库<svg class="i"><use href="#i-go"/></svg></a></div>
+    </div>
+    <div class="float picker" data-anchor="focus" data-dx="356">
+      <div class="q"><input value="石黑"></div>
+      <div class="cap"><span>没有匹配的作者</span></div>
+      <button class="opt create active"><svg class="i"><use href="#i-plus"/></svg><span class="t">新建「石黑」并关联</span></button>
+      <div class="foot"><span><kbd>↵</kbd> 新建</span><a class="open">打开作者库<svg class="i"><use href="#i-go"/></svg></a></div>
+    </div>
+  </div>
+</section>
+<section class="screen" id="s4">
+  <details class="note" open><summary>新建关联列</summary><ul>
+    <li>列类型里新增「关联」「引用」两项，排在公式后；没有任何关联列时「引用」置灰，悬停说明「先添加一个关联列」。</li>
+    <li>「关联到」下拉列出数据库列表里的数据库（含本表，用于前置任务这类自关联），每项带行数；选中后列标题若还是默认值，自动填成目标库名。</li>
+    <li>数量用两张单选卡，不用分段控件；默认「可关联多行」。</li>
+    <li>「在作者中也显示」默认开：对方库多一列，列名默认取本库名，可改。关掉即单向关联，对方库不变。</li>
+    <li>底部一句话复述结果，随选项实时改写。已创建的关联列可改数量和反向列名，不能改目标库（换目标请新建列）。</li>
+  </ul></details>
+  <div class="page" data-table="books" style="min-height:680px">
+    <div class="scrim"></div>
+    <div class="modal">
+      <h3>新建列</h3>
+      <label class="fl">列标题</label>
+      <div class="inp">作者</div>
+      <label class="fl">列类型</label>
+      <div class="types">
+        <span class="ty"><svg class="i"><use href="#i-text"/></svg>文本</span><span class="ty"><svg class="i"><use href="#i-num"/></svg>数字</span><span class="ty"><svg class="i"><use href="#i-select"/></svg>单选</span><span class="ty"><svg class="i"><use href="#i-date"/></svg>日期</span><span class="ty"><svg class="i"><use href="#i-checkbox"/></svg>复选框</span>
+        <span class="ty"><svg class="i"><use href="#i-star"/></svg>评分</span><span class="ty"><svg class="i"><use href="#i-url"/></svg>链接</span><span class="ty"><svg class="i"><use href="#i-fx"/></svg>公式</span><span class="ty on"><svg class="i"><use href="#i-rel"/></svg>关联</span><span class="ty"><svg class="i"><use href="#i-lookup"/></svg>引用</span>
+      </div>
+      <div class="cfg">
+        <label class="fl">关联到</label>
+        <div class="inp focus" style="position:relative"><svg class="i" style="color:var(--ink-3)"><use href="#i-db"/></svg>作者<svg class="i chev"><use href="#i-chev"/></svg>
+          <div class="float menu" style="top:-6px;left:calc(100% + 30px);width:230px">
+            <div class="cap">数据库</div>
+            <button class="mi on"><svg class="i"><use href="#i-db"/></svg>作者<span class="r">6 行</span><svg class="i ck" style="margin-left:8px"><use href="#i-check"/></svg></button>
+            <button class="mi"><svg class="i"><use href="#i-db"/></svg>观影记录<span class="r">42 行</span></button>
+            <button class="mi"><svg class="i"><use href="#i-db"/></svg>学习计划<span class="r">18 行</span></button>
+            <div class="sep"></div>
+            <button class="mi"><svg class="i"><use href="#i-db"/></svg>书单（本表）<span class="r">7 行</span></button>
+          </div>
+        </div>
+        <label class="fl">每格可以关联</label>
+        <div class="two">
+          <div class="radio on"><span class="dot"></span><div><div class="h">多行</div><div class="d">一本书可以有几位作者</div></div></div>
+          <div class="radio"><span class="dot"></span><div><div class="h">只关联一行</div><div class="d">选中即关闭选择</div></div></div>
+        </div>
+        <label class="fl">双向</label>
+        <div class="switch-row"><div class="txt">在「作者」中也显示<div class="d">作者库会多出一列，两边同步</div></div><span class="sw on"></span></div>
+        <div class="inp" style="margin-top:8px"><span style="color:var(--ink-3)">对方列名</span>书单</div>
+      </div>
+      <div class="say">书单的每一行可以关联<b>多位作者</b>；作者库会多出一列<b>「书单」</b>，列出关联到这位作者的书。</div>
+      <div class="actions"><button class="btn">取消</button><button class="btn primary">创建</button></div>
+    </div>
+  </div>
+</section>
+
+<section class="screen" id="s5">
+  <details class="note" open><summary>新建引用列</summary><ul>
+    <li>配置写成一句话：<b>从 [关联列] 关联的行里，取 [字段]，[汇总方式]</b>。每个槽位是下拉胶囊，和公式构造器同一套读法。</li>
+    <li>关联列只列本表的关联列；字段列出目标库的全部字段（引用列除外）；汇总方式按字段值类型过滤，不适用的项置灰并在右侧写原因。</li>
+    <li>「原样显示」排第一，等于查找引用；其余 8 项与表尾汇总一致（计数、非空、去重、求和、平均、中位数、最小值、最大值）。</li>
+    <li>下方预览本表前 5 行的真实计算结果，右边列出参与计算的关联行，便于核对。</li>
+    <li>列标题仍是默认值时，按选择自动生成，如「书单 · 评分 · 平均」；用户改过就不再覆盖。</li>
+  </ul></details>
+  <div class="page" data-table="authors" style="min-height:700px">
+    <div class="scrim"></div>
+    <div class="modal">
+      <h3>新建列</h3>
+      <label class="fl">列标题</label>
+      <div class="inp">平均评分</div>
+      <label class="fl">列类型</label>
+      <div class="types">
+        <span class="ty"><svg class="i"><use href="#i-text"/></svg>文本</span><span class="ty"><svg class="i"><use href="#i-num"/></svg>数字</span><span class="ty"><svg class="i"><use href="#i-select"/></svg>单选</span><span class="ty"><svg class="i"><use href="#i-date"/></svg>日期</span><span class="ty"><svg class="i"><use href="#i-checkbox"/></svg>复选框</span>
+        <span class="ty"><svg class="i"><use href="#i-star"/></svg>评分</span><span class="ty"><svg class="i"><use href="#i-url"/></svg>链接</span><span class="ty"><svg class="i"><use href="#i-fx"/></svg>公式</span><span class="ty"><svg class="i"><use href="#i-rel"/></svg>关联</span><span class="ty on"><svg class="i"><use href="#i-lookup"/></svg>引用</span>
+      </div>
+      <div class="cfg">
+        <div class="sentence">从
+          <span class="slot"><svg class="i"><use href="#i-rel"/></svg>书单<svg class="i"><use href="#i-chev"/></svg></span>关联的行里，取
+          <span class="slot"><svg class="i"><use href="#i-star"/></svg>评分<svg class="i"><use href="#i-chev"/></svg></span>，
+          <span class="slot open">平均<svg class="i"><use href="#i-chev"/></svg>
+            <div class="float menu" style="top:-8px;left:calc(100% + 12px)">
+              <button class="mi">原样显示</button>
+              <div class="sep"></div>
+              <button class="mi">计数</button><button class="mi">非空</button><button class="mi">去重</button>
+              <div class="sep"></div>
+              <button class="mi">求和</button><button class="mi on">平均<svg class="i ck"><use href="#i-check"/></svg></button><button class="mi">中位数</button><button class="mi">最小值</button><button class="mi">最大值</button>
+            </div>
+          </span>
+        </div>
+        <div class="pv">
+          <div class="r"><span>姓名</span><span>参与计算</span><span class="v">平均评分</span></div>
+          <div class="r"><span>村上春树</span><span class="src">挪威的森林 4 · 海边的卡夫卡 未评</span><span class="v">4.0</span></div>
+          <div class="r"><span>加西亚·马尔克斯</span><span class="src">百年孤独 5 · 霍乱时期的爱情 未评</span><span class="v">5.0</span></div>
+          <div class="r"><span>卡尔·纽波特</span><span class="src">深度工作 4</span><span class="v">4.0</span></div>
+          <div class="r"><span>刘慈欣</span><span class="src">三体 5</span><span class="v">5.0</span></div>
+          <div class="r"><span>尼尔·盖曼</span><span class="src">好兆头 未评</span><span class="v" style="color:var(--ink-3)">空</span></div>
+        </div>
+      </div>
+      <div class="say">平均评分 = 每位作者的书单中，<b>评分的平均值</b>；没有评分的书不计入。</div>
+      <div class="actions"><button class="btn">取消</button><button class="btn primary">创建</button></div>
+    </div>
+  </div>
+</section>
+<section class="screen" id="s6">
+  <details class="note" open><summary>行详情里的关联字段</summary><ul>
+    <li>关联字段在详情里展开成<b>关联行列表</b>：每行是标题 + 目标库的前两个属性（这里是状态和评分），比胶囊多给一层信息。</li>
+    <li>悬停一行出现「×」移除关联；点行本身在详情内叠开它，见下一屏。列表末尾「关联书单」打开同一个选择弹层。</li>
+    <li>引用字段跟在下面，只读，键名前是引用图标；值的格式与表格一致。</li>
+    <li>关联行超过 8 条时折叠为前 8 条 +「还有 N 条」，点击展开，不在详情里分页。</li>
+  </ul></details>
+  <div class="with-drawer">
+    <div class="page" data-table="authors" data-hover-row="0"></div>
+    <aside class="drawer">
+      <div class="dh"><span>作者</span><span class="sp"></span>
+        <button class="ib" title="上一条（K）"><svg class="i"><use href="#i-up"/></svg></button><button class="ib" title="下一条（J）" style="transform:rotate(180deg)"><svg class="i"><use href="#i-up"/></svg></button><button class="ib"><svg class="i"><use href="#i-more"/></svg></button><button class="ib"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <h4>村上春树</h4>
+      <div class="props">
+        <div class="k"><svg class="i"><use href="#i-select"/></svg>国籍</div><div class="v"><span class="tag s-jp">日本</span></div>
+        <div class="k"><svg class="i"><use href="#i-rel"/></svg>书单</div>
+        <div class="v"><div class="rel-list">
+          <div class="rel-item hover"><span class="t">挪威的森林</span><span class="tag s-done">读完</span><span class="stars" data-n="4"></span><button class="x"><svg class="i" style="width:12px;height:12px"><use href="#i-x"/></svg></button></div>
+          <div class="rel-item"><span class="t">海边的卡夫卡</span><span class="tag s-doing">在读</span><span class="stars" data-n="0"></span><button class="x"><svg class="i" style="width:12px;height:12px"><use href="#i-x"/></svg></button></div>
+          <div class="rel-add"><svg class="i"><use href="#i-plus"/></svg>关联书单</div>
+        </div></div>
+        <div class="k"><svg class="i"><use href="#i-lookup"/></svg>本数</div><div class="v num">2</div>
+        <div class="k"><svg class="i"><use href="#i-lookup"/></svg>平均评分</div><div class="v num">4.0</div>
+        <div class="k"><svg class="i"><use href="#i-lookup"/></svg>阅读状态</div><div class="v"><span class="tag s-done">读完</span><span class="tag s-doing">在读</span></div>
+      </div>
+      <div class="body-ph">喜欢他写日常里的孤独感。下一本想读《刺杀骑士团长》，先放进书单的「想读」。</div>
+    </aside>
+  </div>
+</section>
+
+<section class="screen" id="s7">
+  <details class="note" open><summary>在详情内叠开关联行</summary><ul>
+    <li>点关联行后，同一个抽屉换成那一行的详情，左上出现<b>返回胶囊「‹ 村上春树」</b>；可以继续往下叠，返回逐层退回。</li>
+    <li>叠开的是目标库的行，字段和正文都可编辑，保存走目标库自己的写入；抽屉头部写明「来自 书单」。</li>
+    <li>K / J 只在最底层（当前表）的行之间切换；叠开时隐藏，避免分不清在切哪张表。</li>
+    <li>右上「↗」打开书单数据库并定位到这一行。Esc 先退一层，退到底层再关闭抽屉。</li>
+  </ul></details>
+  <div class="with-drawer">
+    <div class="page" data-table="authors" data-hover-row="0"></div>
+    <aside class="drawer">
+      <div class="dh"><button class="crumb"><svg class="i"><use href="#i-left"/></svg>村上春树</button><span>来自 书单</span><span class="sp"></span>
+        <button class="ib" title="在书单中打开"><svg class="i"><use href="#i-go"/></svg></button><button class="ib"><svg class="i"><use href="#i-more"/></svg></button><button class="ib"><svg class="i"><use href="#i-x"/></svg></button></div>
+      <h4>挪威的森林</h4>
+      <div class="props">
+        <div class="k"><svg class="i"><use href="#i-rel"/></svg>作者</div><div class="v"><span class="rc">村上春树</span></div>
+        <div class="k"><svg class="i"><use href="#i-select"/></svg>状态</div><div class="v"><span class="tag s-done">读完</span></div>
+        <div class="k"><svg class="i"><use href="#i-star"/></svg>评分</div><div class="v"><span class="stars" data-n="4"></span></div>
+        <div class="k"><svg class="i"><use href="#i-num"/></svg>页数</div><div class="v num">384</div>
+      </div>
+      <div class="body-ph">渡边和直子在山里疗养院的那几章最好。读完那周反复听了《Norwegian Wood》。</div>
+    </aside>
+  </div>
+</section>
+
+<section class="screen" id="s8">
+  <details class="note" open><summary>目标数据库或字段失效</summary><ul>
+    <li><b>目标数据库被删除</b>：关联列保留，表头换成警示色图标，悬停说明原因；格子里的胶囊变灰、不可点击，不可编辑。表头菜单提供「删除此列」。归档的数据库不算失效，照常显示和编辑。</li>
+    <li>页面顶部给一条提示，写清是哪一列、为什么，和「删除此列」动作；只出现在有失效列的表里。</li>
+    <li><b>引用的字段被删除或改了类型</b>：引用列表头同样显示警示图标，格子留空；表头菜单第一项是「重新选择字段」，打开引用配置。</li>
+    <li>关联行被删除不会进入这种状态：删行时同一事务里清除所有指向它的关联。</li>
+  </ul></details>
+  <div class="page" data-table="books" data-dead="2" style="min-height:430px">
+    <div class="banner"><svg class="i"><use href="#i-warn"/></svg><span><b>「作者」</b>关联的数据库已删除，这一列只能查看。</span><span style="flex:1"></span><button class="btn" style="height:26px;padding:0 10px;color:var(--ink-1)">删除此列</button></div>
+  </div>
+  <div style="height:20px"></div>
+  <div class="page" data-table="authors" data-missing="5" style="min-height:430px">
+    <div class="float menu" data-anchor="th" data-col="5" style="width:200px">
+      <button class="mi on"><svg class="i"><use href="#i-lookup"/></svg>重新选择字段</button>
+      <button class="mi"><svg class="i"><use href="#i-text"/></svg>重命名</button>
+      <div class="sep"></div>
+      <button class="mi danger"><svg class="i"><use href="#i-x"/></svg>删除此列</button>
+    </div>
+  </div>
+</section>
+  </main>
+</div>
+<script>
+const ST = { done: "读完", doing: "在读", want: "想读" };
+const NAT = { jp: "日本", co: "哥伦比亚", us: "美国", cn: "中国", uk: "英国" };
+const TABLES = {
+  books: {
+    title: "书单", desc: "读过、在读和想读的书", tabs: ["全部书", "在读", "书架"],
+    cols: [
+      { t: "idx", w: "40px" }, { t: "text", n: "书名", w: "190px" }, { t: "rel", n: "作者", w: "250px" },
+      { t: "select", n: "状态", w: "100px", map: ST, cls: "s-" }, { t: "star", n: "评分", w: "110px" },
+      { t: "num", n: "页数", w: "80px" }, { t: "add", w: "1fr" },
+    ],
+    rows: [
+      ["挪威的森林", ["村上春树"], "done", 4, 384],
+      ["海边的卡夫卡", ["村上春树"], "doing", 0, 512],
+      ["百年孤独", ["加西亚·马尔克斯"], "done", 5, 360],
+      ["霍乱时期的爱情", ["加西亚·马尔克斯"], "want", 0, 401],
+      ["深度工作", ["卡尔·纽波特"], "done", 4, 296],
+      ["三体", ["刘慈欣"], "done", 5, 302],
+      ["好兆头", ["尼尔·盖曼", "特里·普拉切特"], "doing", 0, 412],
+    ],
+  },
+  authors: {
+    title: "作者", desc: "书单里出现的作者", tabs: ["全部作者"],
+    cols: [
+      { t: "idx", w: "40px" }, { t: "text", n: "姓名", w: "140px" },
+      { t: "select", n: "国籍", w: "96px", map: NAT, cls: "s-" }, { t: "rel", n: "书单", w: "220px" },
+      { t: "lnum", n: "本数", w: "64px", src: "书单 → 书名 · 计数" },
+      { t: "lnum", n: "平均评分", w: "84px", src: "书单 → 评分 · 平均" },
+      { t: "ltags", n: "阅读状态", w: "130px", src: "书单 → 状态 · 原样显示", map: ST, cls: "s-" },
+      { t: "add", w: "1fr" },
+    ],
+    rows: [
+      ["村上春树", "jp", ["挪威的森林", "海边的卡夫卡"], "2", "4.0", ["done", "doing"]],
+      ["加西亚·马尔克斯", "co", ["百年孤独", "霍乱时期的爱情"], "2", "5.0", ["done", "want"]],
+      ["卡尔·纽波特", "us", ["深度工作"], "1", "4.0", ["done"]],
+      ["刘慈欣", "cn", ["三体"], "1", "5.0", ["done"]],
+      ["尼尔·盖曼", "uk", ["好兆头"], "1", "", ["doing"]],
+      ["特里·普拉切特", "uk", ["好兆头"], "1", "", ["doing"]],
+    ],
+  },
+};
+const ICON = { text: "text", rel: "rel", select: "select", star: "star", num: "num", lnum: "lookup", ltags: "lookup" };
+const svg = (id, extra = "") => `<svg class="i"${extra}><use href="#i-${id}"/></svg>`;
+const stars = n => n ? `<span class="stars">${[1, 2, 3, 4, 5].map(i => `<svg class="i${i > n ? " off" : ""}"><use href="#i-star"/></svg>`).join("")}</span>` : "";
+function cell(col, v, o) {
+  const { dead, missing, chipHover } = o;
+  if (missing) return `<div class="td"></div>`;
+  switch (col.t) {
+    case "text": return `<div class="td">${v}</div>`;
+    case "rel": return `<div class="td${dead ? " dead" : ""}">${v.map((x, i) => `<span class="rc${dead ? " gone" : ""}${chipHover === i ? " hover" : ""}">${x}${dead ? "" : svg("go", ' style="width:12px;height:12px"').replace('class="i"', 'class="i go"')}</span>`).join("")}${o.focus ? `<span class="cell-add">${svg("plus")}</span>` : ""}</div>`;
+    case "select": return `<div class="td"><span class="tag ${col.cls}${v}">${col.map[v]}</span></div>`;
+    case "star": return `<div class="td">${stars(v)}</div>`;
+    case "num": return `<div class="td num">${v}</div>`;
+    case "lnum": return `<div class="td num">${v}</div>`;
+    case "ltags": return `<div class="td">${v.map(x => `<span class="tag ${col.cls}${x}">${col.map[x]}</span>`).join("")}</div>`;
+  }
+}
+function render(page) {
+  const T = TABLES[page.dataset.table];
+  const d = page.dataset;
+  const [fr, fc] = (d.focus || "-1,-1").split(",").map(Number);
+  const [hr, hi] = (d.chipHover || "-1,-1").split(",").map(Number);
+  const dead = Number(d.dead ?? -1), missing = Number(d.missing ?? -1), hover = Number(d.hoverRow ?? -1);
+  const tpl = T.cols.map(c => c.w).join(" ");
+  const head = T.cols.map((c, i) => {
+    if (c.t === "idx") return `<div class="th idx">#</div>`;
+    if (c.t === "add") return `<div class="th add-col">${svg("plus")}</div>`;
+    const warn = i === dead || i === missing;
+    return `<div class="th${warn ? " warn" : ""}" data-c="${i}">${svg(warn ? "warn" : ICON[c.t])}${c.n}</div>`;
+  }).join("");
+  const body = T.rows.map((r, ri) => `<div class="tr${ri === hover ? " row-hover" : ""}" style="display:contents">${T.cols.map((c, ci) => {
+    if (c.t === "idx") return `<div class="td idx">${ri + 1}</div>`;
+    if (c.t === "add") return `<div class="td"></div>`;
+    let html = cell(c, r[ci - 1], { dead: ci === dead, missing: ci === missing, chipHover: ri === hr && c.t === "rel" ? hi : -1, focus: ri === fr && ci === fc });
+    if (ri === fr && ci === fc) html = html.replace('class="td', 'class="td focus');
+    return html;
+  }).join("")}</div>`).join("");
+  const top = document.createElement("div");
+  top.innerHTML = `<h2>${T.title}</h2><div class="desc">${T.desc}</div>
+    <div class="tb"><div class="tabs">${T.tabs.map((t, i) => `<span class="bm${i ? "" : " on"}">${t}</span>`).join("")}</div>
+    <div class="tools"><span class="tool">${svg("search")}</span><span class="tool">${svg("filter")}</span><span class="tool">${svg("sort")}</span><span class="tool">${svg("more")}</span></div></div>`;
+  const grid = document.createElement("div");
+  grid.className = "grid"; grid.style.gridTemplateColumns = tpl; grid.innerHTML = head + body;
+  const banner = page.querySelector(".banner");
+  page.prepend(...top.childNodes);
+  page.querySelector(".tb").after(...(banner ? [banner, grid] : [grid]));
+}
+function place(page, anchor, el, dx = 0, append = false) {
+  if (!anchor) return;
+  if (append) page.append(el);
+  const pr = page.getBoundingClientRect(), ar = anchor.getBoundingClientRect();
+  el.style.top = `${ar.bottom - pr.top + 4}px`;
+  el.style.left = `${ar.left - pr.left + dx}px`;
+}
+function layout(screen) {
+  screen.querySelectorAll(".page[data-table]").forEach(page => {
+    page.querySelectorAll(".float[data-anchor]").forEach(el => {
+      const a = el.dataset.anchor === "focus" ? page.querySelector(".td.focus") : page.querySelector(`.th[data-c="${el.dataset.col}"]`);
+      place(page, a, el, Number(el.dataset.dx || 0));
+    });
+    page.querySelectorAll(".tip").forEach(t => t.remove());
+    const d = page.dataset, T = TABLES[d.table];
+    [d.tipCol, d.dead].filter(x => x != null).map(Number).forEach(c => {
+      const tip = Object.assign(document.createElement("div"), { className: "tip" });
+      tip.innerHTML = c === Number(d.dead) ? `关联的数据库「${T.cols[c].n}」已删除` : `引用 <em>·</em> ${T.cols[c].src}`;
+      place(page, page.querySelector(`.th[data-c="${c}"]`), tip, 0, true);
+    });
+  });
+}
+document.querySelectorAll(".page[data-table]").forEach(render);
+document.querySelectorAll(".stars[data-n]").forEach(s => s.outerHTML = stars(Number(s.dataset.n)) || `<span class="stars"></span>`);
+const show = id => {
+  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id));
+  document.querySelectorAll("#rail button").forEach(b => b.classList.toggle("on", b.dataset.s === id));
+  layout(document.getElementById(id));
+  history.replaceState(null, "", `#${id}`);
+};
+document.getElementById("rail").addEventListener("click", e => { const b = e.target.closest("button[data-s]"); if (b) show(b.dataset.s); });
+const modeBtn = document.getElementById("mode");
+modeBtn.addEventListener("click", () => {
+  const dark = document.documentElement.dataset.mode === "dark";
+  document.documentElement.dataset.mode = dark ? "light" : "dark";
+  modeBtn.textContent = dark ? "切到深色" : "切到浅色";
+});
+show(location.hash.slice(1) || "s1");
+</script>
+</body>
+</html>

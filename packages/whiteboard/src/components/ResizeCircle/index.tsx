@@ -1,9 +1,10 @@
-import { useRef, memo } from "react";
+import { useContext, useRef, memo } from "react";
 import { useMemoizedFn } from "ahooks";
 
 import { EHandlerPosition, Point } from "../../types";
 import { PointUtil } from "../../utils";
 import { useResize } from "../../hooks";
+import { ElementLockedContext } from "../../context";
 
 interface ResizeCircleProps {
   position: EHandlerPosition;
@@ -39,6 +40,7 @@ const ResizeCircle = memo((props: ResizeCircleProps) => {
   } = props;
 
   const ref = useRef<SVGGElement>(null);
+  const locked = useContext(ElementLockedContext);
 
   const handleOnResize = useMemoizedFn(
     (startPoint: Point, endPoint: Point, isPreserveRatio?: boolean, isAdsorb?: boolean) => {
@@ -56,6 +58,8 @@ const ResizeCircle = memo((props: ResizeCircleProps) => {
     onResize: handleOnResize,
     onResizeEnd: handleOnResizeEnd,
   });
+
+  if (locked) return null;
 
   return (
     <g

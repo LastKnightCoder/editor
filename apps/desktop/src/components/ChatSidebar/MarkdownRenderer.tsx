@@ -24,6 +24,7 @@ import { remarkDocumentReference } from "@tau/shared";
 import remarkPdfCitation from "@/utils/remark-pdf-citation";
 import { getRefTypeLabel } from "@/utils";
 import { openContent, openEntity } from "@/services/open-content";
+import { isDockContentKind, openContentInDock } from "@/features/content-dock/openInDock";
 import { normalizeEntityRefKind } from "@/entity/ref";
 import { openMaterial } from "@/services/open-material";
 import { isMaterialKind } from "@/entity/material";
@@ -55,17 +56,23 @@ const REF_ICONS: Record<string, LucideIcon> = {
   "web-clip": Globe,
 };
 
-/** 文档引用在新壳层内打开（卡片 / 文章 / 项目文档 / 日记；外部材料打开到原处）；不支持时 toast 说明 */
+/**
+ * 文档引用：卡片 / 文章 / 项目文档 / 日记在右栏打开（对话不离开视线），外部材料打开到原处，
+ * 其余正文实体打开页面；不支持时 toast 说明
+ */
 async function openReference(id: number, type: string, block?: number) {
   try {
     const kind = normalizeEntityRefKind(type);
     const blockIndex = Number.isSafeInteger(block) ? block : undefined;
+    const at =
+      locatesSection(type) && blockIndex !== undefined && blockIndex >= 0
+        ? { block: blockIndex }
+        : undefined;
     if (isMaterialKind(type)) {
-      if (locatesSection(type) && blockIndex !== undefined && blockIndex >= 0)
-        await openMaterial({ kind: type, id }, { block: blockIndex });
+      if (at) await openMaterial({ kind: type, id }, at);
       else await openMaterial({ kind: type, id });
-    } else if (kind && locatesSection(type) && blockIndex !== undefined && blockIndex >= 0)
-      await openEntity({ kind, id }, { at: { block: blockIndex } });
+    } else if (kind && isDockContentKind(kind)) await openContentInDock({ kind, id }, { at });
+    else if (kind && at) await openEntity({ kind, id }, { at });
     else await openContent(type, id);
   } catch (error) {
     toast.error(error instanceof Error ? error.message : "无法打开引用内容");

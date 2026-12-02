@@ -16,7 +16,7 @@
 | [overview](./overview.md)             | 窗口组成、目录职责、跨包依赖                        |
 | [page-protocol](./page-protocol.md)   | Page 身份与参数、导航、阅读恢复、DeepLink、文档视图 |
 | [ui-interaction](./ui-interaction.md) | 壳层区域、键盘与返回、辅助栏、Portal、焦点与形变    |
-| [data-baseline](./data-baseline.md)   | 开库与编号、连接隔离、正文格式、业务写入、导入导出  |
+| [data-baseline](./data-baseline.md)   | 库目录与迁移、开库与编号、连接隔离、正文与导入导出  |
 | [plugins](./plugins.md)               | 桌面插件装配、内容与后台进程、服务、业务授权、发布  |
 | [whiteboard](./whiteboard.md)         | 画布装配、文档会话、保存屏障、Agent 写入与引用      |
 | [main-process](./main-process.md)     | 模块就绪、通知、索引与推理进程、构建产物边界        |

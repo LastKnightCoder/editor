@@ -1,6 +1,6 @@
-import type { CSSProperties, RefObject } from "react";
+import type { CSSProperties } from "react";
 import { MEMBER_INK, memberColor } from "@tau/collaboration";
-import { effectiveZoom, isOwnDevice, toContainerSpace } from "./cursorOverlay";
+import { toContainerSpace } from "./cursorOverlay";
 
 const LABEL_MAX_WIDTH = 160;
 const DEFAULT_COLOR = "oklch(0.62 0.11 185)";
@@ -51,17 +51,16 @@ export interface CursorOverlayData {
 
 export function CursorOverlay({
   cursors,
-  containerRef,
-  localUserId,
+  containerWidth,
+  containerHeight,
+  zoom,
 }: {
   cursors: readonly CursorOverlayData[];
-  containerRef: RefObject<HTMLDivElement | null>;
-  localUserId?: string;
+  containerWidth: number;
+  containerHeight: number;
+  zoom: number;
 }) {
-  const container = containerRef.current;
-  const containerWidth = container?.clientWidth || LABEL_MAX_WIDTH;
-  const containerHeight = container?.clientHeight || 0;
-  const zoom = effectiveZoom(container);
+  if (!cursors.length) return null;
   return (
     <div
       aria-hidden
@@ -75,9 +74,8 @@ export function CursorOverlay({
       {cursors
         .filter(
           cursor =>
-            !isOwnDevice(cursor.data?.id, localUserId) &&
-            ((cursor.caretPosition && cursor.caretPosition.height > 0) ||
-              cursor.selectionRects.length > 0)
+            (cursor.caretPosition && cursor.caretPosition.height > 0) ||
+            cursor.selectionRects.length > 0
         )
         .map(({ clientId, data, caretPosition: rawCaret, selectionRects: rawRects }) => {
           const caretPosition = rawCaret && toContainerSpace(rawCaret, zoom);
@@ -115,7 +113,7 @@ export function CursorOverlay({
                       position: "absolute",
                       ...getLabelPlacementStyle(
                         cursor.caretPosition,
-                        containerWidth,
+                        containerWidth || LABEL_MAX_WIDTH,
                         containerHeight
                       ),
                       padding: "3px 8px",

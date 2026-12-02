@@ -2,7 +2,7 @@ import { listDatabaseItems } from "@/commands/database-item";
 import { getDataTableDetail } from "@/commands/data-table";
 import { getAllProjectItems } from "@/commands/project";
 import { bindDatabaseCommands } from "@/services/command-context";
-import { builtInFieldModels, tableToMarkdown } from "@tau/database/model";
+import { builtInFieldModels, tableToMarkdown, tableRowTitles } from "@tau/database/model";
 import { desktopFieldModels } from "@/features/shared/database/desktopFieldModels";
 import type { DataTable, ProjectItem } from "@/types";
 import type { ToolParameterSchema } from "@/types";
@@ -39,6 +39,50 @@ async function loadTableSizes(
     })
   );
   return new Map(entries);
+}
+
+/**
+ * 关联格子只存目标行 id：导出前按目标表把 id 换成行标题，列按文本导出。
+ * 目标表读不到时保留原值（model 会输出 id）。
+ */
+async function resolveRelationCells(
+  scoped: { getDataTableDetail: typeof getDataTableDetail },
+  table: Pick<DataTable, "columns" | "rows">
+): Promise<Pick<DataTable, "columns" | "rows">> {
+  const relations = table.columns.filter(column => column.type === "relation");
+  if (!relations.length) return table;
+  const targets = await loadTableSizes(
+    scoped,
+    [
+      ...new Set(
+        relations.map(column => (column.config as { targetTableId?: number })?.targetTableId)
+      ),
+    ].filter((id): id is number => typeof id === "number")
+  );
+  const titleMaps = new Map(
+    relations.map(column => {
+      const target = targets.get((column.config as { targetTableId?: number })?.targetTableId ?? 0);
+      const titles = target ? tableRowTitles(target, dataFieldModels) : new Map<string, string>();
+      return [column.id, target ? titles : null] as const;
+    })
+  );
+  return {
+    columns: table.columns.map(column =>
+      titleMaps.get(column.id) ? { ...column, type: "text", config: undefined } : column
+    ),
+    rows: table.rows.map(row => {
+      const next = { ...row };
+      for (const [columnId, titles] of titleMaps) {
+        if (!titles) continue;
+        const ids = Array.isArray(row[columnId]) ? (row[columnId] as unknown[]) : [];
+        next[columnId] = ids
+          .map(id => (typeof id === "string" ? titles.get(id) : undefined))
+          .filter(Boolean)
+          .join("、");
+      }
+      return next;
+    }),
+  };
 }
 
 /** 数据表的可读标题：先匹配数据库页面条目，再匹配 refType=data-table 的项目条目 */
@@ -190,9 +234,11 @@ export const dataTableToolsProvider: MCPProviderDefinition = {
         ]);
 
         const maxRows = clampMaxRows(args.maxRows);
+        const columns = table.columns.filter(column => column.type !== "lookup");
+        const readable = await resolveRelationCells(scoped, { columns, rows: table.rows });
         const result = tableToMarkdown({
-          columns: table.columns,
-          rows: table.rows,
+          columns: readable.columns,
+          rows: readable.rows,
           columnOrder: view?.config?.columnOrder,
           rowOrder: view?.config?.rowOrder,
           models: dataFieldModels,
@@ -205,7 +251,7 @@ export const dataTableToolsProvider: MCPProviderDefinition = {
               tableId,
               title: titleOfTable(databaseItems, projectItems, tableId),
               view: view ? { id: view.id, name: view.name, type: view.type } : null,
-              columns: table.columns.map(column => ({ title: column.title, type: column.type })),
+              columns: columns.map(column => ({ title: column.title, type: column.type })),
               totalRows: result.totalRows,
               truncated: result.truncated,
               note: result.truncated

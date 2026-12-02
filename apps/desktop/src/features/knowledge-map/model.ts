@@ -36,7 +36,11 @@ export function filterHits(items: KnowledgeMapItem[], filter: MapFilter): number
   const hits: number[] = [];
   items.forEach((item, index) => {
     if (filter.kind !== null && item.kind !== filter.kind) return;
-    if (filter.projectId !== null && item.projectId !== filter.projectId) return;
+    if (
+      filter.projectId !== null &&
+      !item.projects.some(project => project.id === filter.projectId)
+    )
+      return;
     hits.push(index);
   });
   return hits;

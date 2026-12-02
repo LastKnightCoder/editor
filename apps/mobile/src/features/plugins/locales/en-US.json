@@ -216,6 +216,7 @@
   "category.skill": "Skills",
   "category.voice": "Speech",
   "category.video": "Video",
+  "category.audio": "Audio",
   "permission.cards:read": "Read cards",
   "permission.cards:write": "Create and modify cards",
   "permission.cards:delete": "Delete cards",

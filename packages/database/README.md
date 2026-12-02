@@ -25,9 +25,9 @@ import Database, { type DatabaseRef } from "@tau/database";
 
 ## 字段 model 子入口（`@tau/database/model`）
 
-字段的纯数据部分与 React 组件分文件（D-137）：`defineFieldModel` 声明 `DatabaseFieldModel`（`toText` 值转纯文本、可选 `contentRefs` 正文引用、`resources` 文件资源声明、`valueType` / `toScalar`），内置十个字段经 `builtInFieldModels` 提供；根入口的 CellPlugin 从同一份 model 组装纯成员，行为不变。主进程与 MCP 等非 UI 消费方只依赖该子入口。子入口的运行时依赖闭包不可达 React / DOM 与 UI、状态库（type-only 导入不计入），由 `scripts/check-database-boundaries.mjs` 守护；新增成员时保持 model 文件零 `.tsx`、零 UI 导入。
+字段的纯数据部分与 React 组件分文件（D-137）：`defineFieldModel` 声明 `DatabaseFieldModel`（`toText` 值转纯文本、可选 `contentRefs` 正文引用、`resources` 文件资源声明、`valueType` / `toScalar`），内置字段经 `builtInFieldModels` 提供（relation 的 toText 输出行 id，需要标题的消费方先按目标表换成标题）；根入口的 CellPlugin 从同一份 model 组装纯成员，行为不变。主进程与 MCP 等非 UI 消费方只依赖该子入口。子入口的运行时依赖闭包不可达 React / DOM 与 UI、状态库（type-only 导入不计入），由 `scripts/check-database-boundaries.mjs` 守护；新增成员时保持 model 文件零 `.tsx`、零 UI 导入。
 
-字段还可声明 `ConfigPanel`（列配置编辑面板，受控组件，ColumnEditModal 在类型区下方渲染；未声明的字段保存时不改动 config）与可选 `validateConfig` 保存前最终校验；面板需要更宽弹窗时在组件上挂 `dialogWidth` 静态属性（如公式构造器 880）。
+字段还可声明 `ConfigPanel`（列配置编辑面板，受控组件，ColumnEditModal 在类型区下方渲染；未声明的字段保存时不改动 config）与可选 `validateConfig` 保存前最终校验（可同时返回 `cellValues`，即随配置一起改的本列单元格值，如数字列改成百分比时 80 → 0.8，与列修改同一步撤销）；面板需要更宽弹窗时在组件上挂 `dialogWidth` 静态属性（如公式构造器 880）。
 
 文件资源沿用 `@tau/db-schema/content-resources` 的静态声明和解析器，路径以 `{ value: 单元格值 }` 为根，例如图片字段 `resources: [{ path: "value[].url", kind: "image" }]`；不增加资源枚举回调。
 
@@ -49,11 +49,11 @@ import Database, { type DatabaseRef } from "@tau/database";
 ## 数据与状态
 
 - data、columns、views、activeViewId、viewConfig 提供实例初始状态，重渲染不覆盖本地编辑。
-- 用户编辑经 onDataChange/onViewConfigChange 通知宿主持久化；会话查询不写入视图配置。
-- 外部确认更新经 `ref.dispatch(command, "external")`，不触发保存回调；使用 rows.apply 提交字段差量，rows.receive 提交确认快照。
+- 用户编辑经 onDataChange/onViewConfigChange 通知宿主持久化；行差量携带被修改字段的 expected 原值，列变化携带 expectedColumns，宿主在事务内拒绝过期覆盖。onDataChange 可返回已保存的列与行，供宿主确认回写；会话查询不写入视图配置。
+- 外部确认更新经 `ref.dispatch(command, "external")`，不触发保存回调；使用 rows.apply 提交字段差量，rows.receive 提交行快照；持久化表使用 dataset.reconcile 合并确认的列与行，保留读取期间的本地修改。保存确认携带 submitted（该次提交的数据），保留并校正撤销历史；真正的外部变更仍重建撤销基线。
 - 查询经 `ref.setQuery()` 接入；四种视图、键盘与拖拽共用内部 projection。
 - 键盘仅作用于事件目标所在实例，输入、输入法组合及导航组合键让行。
-- Cmd/Ctrl+Z 撤销、Shift+Cmd/Ctrl+Z 或 Ctrl+Y 重做，只覆盖行与列数据（经 user 变更落库，视图配置不回滚）；外部确认更新到达时撤销栈以新数据重建基线。
+- Cmd/Ctrl+Z 撤销、Shift+Cmd/Ctrl+Z 或 Ctrl+Y 重做，只覆盖行与列数据（经 user 变更落库，视图配置不回滚）；真正的外部数据变更到达时撤销栈以新数据重建基线。
 - 行详情的卸载草稿和异步正文经 onDetachedRowPatch 提交行标识、字段补丁与原行预期值；父级订阅退出后不再调用整表 onDataChange。宿主检查最新目标并返回是否应用，缺少该能力或目标删除时拒绝提交。宿主只按实体身份建立实例，不按活动视图重挂载。
 - 表格视图底部有表尾汇总行，配置存 `viewConfig.footer`（列 id → `{ kind: "aggregate", op }`），按视图持久化；汇总输入是投影后（筛选后）的行。宿主持久化视图配置时须保留 `footer` 键。
 - 通用字段、查询配置经 shared 的纯类型入口复用；本包不消费持久化模型，也不访问 SQLite、Electron 或业务页面。插槽接收的行字段是不透明数据，不读取业务标识。
@@ -137,9 +137,42 @@ const timelineViewDefinition: DatabaseViewDefinition<TimelineOptions> = {
 
 内置 `formula` 字段：表达式存 `config`（`FormulaColumnConfig`），值只在投影中派生（`{ value, error? }`），不写入行数据；可筛选、排序、搜索、分组。表尾除单列汇总外支持以各列汇总为叶子的组合表达式（`FooterSpec` 的 `expr` 形态）。
 
+内置 `relation` 与 `lookup` 字段需要宿主经 `relations`（`DatabaseRelationHost`）提供目标表快照和跨表动作；没有宿主的实例不提供这两种类型。宿主负责写路径上的双向同步与删行清理，包内只派生与展示：
+
+```tsx
+const relations: DatabaseRelationHost = {
+  related: {
+    selfId: 12,
+    tables: new Map([[7, { id: 7, title: "作者", columns, rows }]]),
+    missing: new Set(),
+  },
+  listTargets: async () => [{ id: 7, title: "作者", rowCount: 6 }],
+  openRow: (targetId, rowId) => openDatabase(targetId, rowId),
+  createRow: async (targetId, title) => insertRow(targetId, title), // 返回新行 id
+  patchRow: async (targetId, rowId, patch, expected) => patchRow(targetId, rowId, patch, expected),
+};
+<Database relations={relations} {...props} />;
+```
+
+`related` 引用变化即重新投影；其余成员缺省时对应入口不出现。
+
+导入导出经 `dataTransfer`（`DatabaseDataTransferHost`）接入：宿主负责选择、读取与保存文件，包内负责对应列、类型转换、写入与生成导出内容。成员缺省时对应菜单项不出现，「复制整个视图」总是可用：
+
+```tsx
+const dataTransfer: DatabaseDataTransferHost = {
+  title: "书单", // 导入对话框与导出文件名用
+  pickFile: async () => readSheets(await chooseFile()), // 返回 ImportFile，取消为 null
+  readDroppedFile: async file => readSheets(file), // 不支持的文件返回 null
+  saveExport: async ({ format, fileName, headers, rows }) => save(format, fileName, headers, rows),
+};
+<Database dataTransfer={dataTransfer} {...props} />;
+```
+
+字段 model 可选声明 `fromText` 与 `withTextOptions`，以接受粘贴与导入；未声明的字段在粘贴与导入时跳过。宿主需提供目标的关联依赖快照，供继续叠开与跨表公式求值；自关联写入在本地同步反向差量，保存确认不清空本次撤销。关联和引用的异常以稳定错误码返回，由展示层翻译。
+
 `slots` 按实例提供以下能力：
 
-- RowDetailBody：接收 row、readonly、onRowChange 和 isRowPresent，ref 暴露异步 flush；关闭与切换行前等待 flush。卸载补存由宿主正文组件负责。异步创建后必须再次检查所属行，不得用迟到结果重建行。
+- RowDetailBody：接收 row、readonly、onRowChange、isRowPresent，以及宿主声明 rowDetail 后的 leadSlot 与 onSaveFailureChange，ref 暴露异步 flush；关闭与切换行前等待 flush。rowDetail 选项见 [架构说明](./docs/architecture.md#行详情与富文本)。卸载补存由宿主正文组件负责。异步创建后必须再次检查所属行，不得用迟到结果重建行。
 - GalleryCover：接收行、列和画廊封面配置，提供正文或资源预览。
 - Image：提供图片地址解析与加载错误回调；缺省使用浏览器 img。
 - coverGradient：按行身份提供封面空态背景；缺省消费主题语义底色。

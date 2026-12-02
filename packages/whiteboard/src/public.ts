@@ -122,6 +122,11 @@ export const AudioUtil = {
     InternalAudio.insertAudio(file, resolveBoardAccess(api), media),
   insertAudioFromUrl: (url: string, api: WhiteboardAPI) =>
     InternalAudio.insertAudioFromUrl(url, resolveBoardAccess(api)),
+  insertAudioFromMeta: (
+    api: WhiteboardAPI,
+    meta: Parameters<typeof InternalAudio.insertAudioFromMeta>[1],
+    pageUrl: string
+  ) => InternalAudio.insertAudioFromMeta(resolveBoardAccess(api), meta, pageUrl),
   insertAudioFromTTS: (blob: Blob, text: string, api: WhiteboardAPI, media: MediaCapabilities) =>
     InternalAudio.insertAudioFromTTS(blob, text, resolveBoardAccess(api), media),
 };

@@ -21,10 +21,11 @@ import type { PluginBackendSnapshot } from "@/types/plugin-backend";
 import PathUtil from "../utils/PathUtil";
 import databaseModule from "./database";
 import { getPluginRegistry } from "../services/plugin-workspaces";
-import { readPluginPackage } from "../services/plugin-package";
+import { getPluginPackageLoader } from "../services/plugin-package-loader";
 import { getPluginPermissionStore } from "./plugin-permissions";
 import { PluginBackendManager, type BackendDescriptor } from "../services/plugin-backend/manager";
 import { runBackendTool } from "../services/plugin-backend/tools";
+import { backendEnvironment } from "../services/plugin-backend/environment";
 import { terminateBackendChild } from "../services/plugin-backend/terminate";
 import { discoverPlugins } from "../services/plugin-discovery";
 import {
@@ -101,29 +102,34 @@ export const pluginBackends = new PluginBackendManager({
     retryTimers.set(descriptor.key, timer);
   },
   spawn(descriptor) {
-    const env: Record<string, string> = {};
-    for (const key of [
-      "PATH",
-      "HOME",
-      "USERPROFILE",
-      "SystemRoot",
-      "WINDIR",
-      "TEMP",
-      "TMP",
-      "TMPDIR",
-      "LANG",
-      "LC_ALL",
-    ]) {
-      const value = process.env[key];
-      if (value !== undefined) env[key] = value;
-    }
-    return utilityProcess.fork(path.join(__dirname, "plugin-backend-worker.js"), [], {
+    const env = backendEnvironment();
+    const child = utilityProcess.fork(path.join(__dirname, "plugin-backend-worker.js"), [], {
       cwd: descriptor.cwd,
       env,
       execArgv: [],
-      stdio: "ignore",
+      stdio: "pipe",
       serviceName: `Tau Plugin ${descriptor.manifest.id}`,
     });
+    const fields = {
+      pluginId: descriptor.manifest.id,
+      revision: descriptor.digest,
+      workspaceId: descriptor.workspaceId,
+    };
+    child.stdout?.on("data", (data: Buffer) =>
+      console.info(
+        "[plugin-backend:stdout]",
+        { ...fields, pid: child.pid },
+        data.toString().trimEnd()
+      )
+    );
+    child.stderr?.on("data", (data: Buffer) =>
+      console.warn(
+        "[plugin-backend:stderr]",
+        { ...fields, pid: child.pid },
+        data.toString().trimEnd()
+      )
+    );
+    return child;
   },
   authorized: backendAllowed,
 });
@@ -244,7 +250,7 @@ async function activateAutomaticPass() {
   const scan = await discoverPlugins(root(), app.getVersion());
   for (const entry of scan.entries) {
     if (paused || revision !== workspaceRevision) return;
-    const backend = entry.artifact?.manifest.backend;
+    const backend = entry.manifest?.backend;
     if (!backend || !state.enabled[entry.id] || backend.activation === "on-demand") continue;
     if (backend.scope === "workspace" && !activeWorkspace) continue;
     try {
@@ -293,7 +299,7 @@ async function changeWorkspace(name: string | null) {
 async function descriptorFor(id: string, workspaceId: string): Promise<BackendDescriptor> {
   assertLocalId(id);
   const directory = await realpath(path.join(root(), id));
-  const artifact = await readPluginPackage(directory, app.getVersion());
+  const artifact = await getPluginPackageLoader(root(), app.getVersion()).load(id);
   const { manifest } = artifact;
   if (manifest.id !== id || !manifest.backend) throw new Error("插件未声明后台");
   const target = await realpath(path.join(directory, manifest.backend.entry));
@@ -614,9 +620,15 @@ export default {
         }
       }
     );
-    ipcMain.handle("plugin-backend:state", (event, token: string) =>
-      pluginBackends.state(ownedSession(event, token).descriptor.key)
-    );
+    ipcMain.handle("plugin-backend:state", (event, token: string) => {
+      const { descriptor } = ownedSession(event, token);
+      // 按需后台未运行时，未授权与普通停止要区分开，插件据此引导用户授权。
+      return getPluginPermissionStore()
+        .backendGranted(descriptor.manifest.id, scopeOf(descriptor), descriptor.digest)
+        .then(granted =>
+          granted ? pluginBackends.state(descriptor.key) : { state: "blocked" as const }
+        );
+    });
     ipcMain.handle("plugin-backend:disconnect", (event, token: string) => {
       ownedSession(event, token);
       closeSession(token);

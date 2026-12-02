@@ -73,5 +73,6 @@
   "word.count_one": "{{amount}} character",
   "word.count_other": "{{amount}} characters",
   "child.count_one": "{{amount}} child item",
-  "child.count_other": "{{amount}} child items"
+  "child.count_other": "{{amount}} child items",
+  "type.audio-note": "Audio note"
 }

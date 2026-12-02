@@ -21,6 +21,7 @@ import {
   type TemplateI18nResources,
 } from "@tau/plugins/template";
 import { readTemplatePackage } from "./template-package";
+import { assertPluginCompatibility } from "@tau/plugins/host";
 
 const MAX_CONCURRENT_INTEGRITY_READS = 8;
 let sharedIntegrityCache: PluginPackageIntegrityCache | undefined;
@@ -65,6 +66,29 @@ export function readDesktopDistributionManifest(value: unknown) {
   return validateDistributionManifest(value);
 }
 
+export async function readDistributionManifest(directory: string, clientVersion = client.version) {
+  const read = packageReader(await realpath(directory));
+  const manifest = readDesktopDistributionManifest(
+    JSON.parse((await read("manifest.json")).toString("utf8"))
+  );
+  if (isTemplateManifest(manifest)) assertPluginCompatibility(manifest, clientVersion);
+  else if (isSkillPackageManifest(manifest))
+    assertSkillPackageCompatibility(manifest, { platform: "desktop", appVersion: clientVersion });
+  else {
+    const application = readDesktopPluginManifest(manifest);
+    assertDesktopPluginCompatibility(application, clientVersion);
+    return application;
+  }
+  return manifest;
+}
+
+export interface PluginPackageReadMetrics {
+  files: number;
+  bytes: number;
+  readMs: number;
+  hashMs: number;
+}
+
 /** 读取包内文件只经此函数：解析真实路径后必须仍在包目录内，且是普通文件。 */
 interface PackageFileLocation {
   path: string;
@@ -79,14 +103,14 @@ function packageReader(root: string): PackageReader {
   const inspect = async (relative: string): Promise<PackageFileLocation> => {
     const target = await realpath(path.resolve(root, relative));
     const contained = path.relative(root, target);
+    const info = await stat(target);
     if (
       !contained ||
       contained.startsWith(".." + path.sep) ||
       path.isAbsolute(contained) ||
-      !(await stat(target)).isFile()
+      !info.isFile()
     )
       throw new Error("插件文件必须位于插件目录内");
-    const info = await stat(target);
     return {
       path: target,
       fingerprint: {
@@ -113,7 +137,8 @@ async function readVerifiedFiles(
   read: (relative: string) => Promise<Buffer>,
   integrity: Record<string, string>,
   retainedFiles: readonly string[] = [],
-  cache?: PluginPackageIntegrityCache
+  cache?: PluginPackageIntegrityCache,
+  metrics?: PluginPackageReadMetrics
 ) {
   const files = new Map<string, Buffer>();
   const names = Object.keys(integrity);
@@ -130,20 +155,29 @@ async function readVerifiedFiles(
         const location = await (read as PackageReader).inspect(name);
         let content: Buffer | undefined;
         if (!cache?.has(location.path, integrity[name], location.fingerprint)) {
-          content = await read(name);
+          const started = performance.now();
+          content = await readFile(location.path);
+          if (metrics) {
+            metrics.files++;
+            metrics.bytes += content.byteLength;
+            metrics.readMs += performance.now() - started;
+          }
           const afterRead = await (read as PackageReader).inspect(name);
           if (
             location.path !== afterRead.path ||
             JSON.stringify(location.fingerprint) !== JSON.stringify(afterRead.fingerprint)
           )
             throw new Error("插件产物在校验期间发生变化");
-          if (createHash("sha256").update(content).digest("hex") !== integrity[name])
+          const hashStarted = performance.now();
+          const digest = createHash("sha256").update(content).digest("hex");
+          if (metrics) metrics.hashMs += performance.now() - hashStarted;
+          if (digest !== integrity[name])
             throw new Error("插件产物不完整或已变化，请完成构建后刷新列表");
           cache?.set(afterRead.path, integrity[name], afterRead.fingerprint);
         }
         if (retained.has(name)) {
           if (!content) {
-            content = await read(name);
+            content = await readFile(location.path);
             const afterRead = await (read as PackageReader).inspect(name);
             if (
               location.path !== afterRead.path ||
@@ -186,7 +220,8 @@ async function readSkillPackage(
 export async function readPluginPackage(
   directory: string,
   clientVersion = client.version,
-  cache?: PluginPackageIntegrityCache
+  cache?: PluginPackageIntegrityCache,
+  metrics?: PluginPackageReadMetrics
 ): Promise<DevelopmentPluginPackage> {
   cache ??= sharedIntegrityCache;
   const read = packageReader(await realpath(directory));
@@ -201,7 +236,8 @@ export async function readPluginPackage(
       ...(manifest.styles ? [manifest.styles] : []),
       ...(manifest.backend ? [manifest.backend.entry] : []),
     ],
-    cache
+    cache,
+    metrics
   );
   const codeFile = files.get(manifest.main);
   if (!codeFile) throw new Error(`插件入口文件缺失：${manifest.main}`);
@@ -217,4 +253,19 @@ export async function readPluginPackage(
   if ((await read("manifest.json")).toString("utf8") !== manifestText)
     throw new Error("插件构建仍在变化，请构建完成后重试");
   return { manifest, code, css };
+}
+
+export async function verifyPluginPackage(
+  directory: string,
+  manifest: DevelopmentPluginPackage["manifest"],
+  cache: PluginPackageIntegrityCache
+) {
+  const read = packageReader(await realpath(directory));
+  const expected = JSON.stringify(manifest);
+  const before = (await read("manifest.json")).toString("utf8");
+  if (JSON.stringify(readDesktopPluginManifest(JSON.parse(before))) !== expected)
+    throw new Error("插件包已变化，请刷新后重试");
+  await readVerifiedFiles(read, manifest.integrity, [], cache);
+  if ((await read("manifest.json")).toString("utf8") !== before)
+    throw new Error("插件构建仍在变化，请构建完成后重试");
 }

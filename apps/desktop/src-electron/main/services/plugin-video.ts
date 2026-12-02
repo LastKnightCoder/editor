@@ -13,6 +13,7 @@ import type {
   VideoRendererRequest,
   VideoRendererResults,
 } from "../../../shared/video-renderer";
+import type { AudioRendererRequest, AudioRendererResults } from "../../../shared/audio-renderer";
 
 /** 主进程自身发起的调用（如学习资源索引队列）没有调用窗口。 */
 const MAIN_CALLER = -1;
@@ -30,8 +31,13 @@ interface Pending {
   reject(error: Error): void;
 }
 
-/** 只在调用方与主窗口渲染宿主之间转发，不加载插件代码。 */
-export class PluginVideoRelay {
+/** 只在调用方与主窗口渲染宿主之间转发，不加载插件代码；视频与音频提供方各用一路通道。 */
+export class PluginMediaRelay<
+  Request extends { kind: string },
+  Results extends Record<Request["kind"], unknown>,
+> {
+  constructor(private readonly channel: "video" | "audio") {}
+
   private readonly hosts = new Map<number, Host>();
   private readonly pending = new Map<string, Pending>();
   private readonly watched = new WeakSet<WebContents>();
@@ -66,9 +72,9 @@ export class PluginVideoRelay {
     for (const window of BrowserWindow.getAllWindows()) {
       try {
         if (window.isDestroyed() || window.webContents.isDestroyed()) continue;
-        window.webContents.send("plugin-video:providers", providers);
+        window.webContents.send(`plugin-${this.channel}:providers`, providers);
       } catch (error) {
-        log.warn("视频插件状态通知失败:", error);
+        log.warn(`${this.channel} 插件状态通知失败:`, error);
       }
     }
   }
@@ -101,13 +107,16 @@ export class PluginVideoRelay {
   private notifyCancel(host: Host, requestId: string) {
     try {
       if (!host.contents.isDestroyed())
-        host.contents.send("plugin-video:cancel", { requestId, hostSession: host.session });
+        host.contents.send(`plugin-${this.channel}:cancel`, {
+          requestId,
+          hostSession: host.session,
+        });
     } catch {
       /* 渲染进程退出的竞态不能阻塞本地请求回收。 */
     }
   }
 
-  request(caller: WebContents | null, requestId: string, request: VideoRendererRequest) {
+  request(caller: WebContents | null, requestId: string, request: Request) {
     const host = this.hostFor(caller);
     if (!host || host.contents.isDestroyed())
       return Promise.reject(new VideoHostFailure("hostUnavailable"));
@@ -118,7 +127,7 @@ export class PluginVideoRelay {
     return new Promise<unknown>((resolve, reject) => {
       this.pending.set(requestId, { caller: caller?.id ?? MAIN_CALLER, host, resolve, reject });
       try {
-        host.contents.send("plugin-video:request", {
+        host.contents.send(`plugin-${this.channel}:request`, {
           requestId,
           hostSession: host.session,
           request,
@@ -155,7 +164,7 @@ export class PluginVideoRelay {
   requestResponse(
     caller: WebContents | null,
     requestId: string,
-    request: VideoRendererRequest
+    request: Request
   ): Promise<VideoHostResponse<unknown>> {
     return this.request(caller, requestId, request).then(
       value => ({ ok: true as const, value }),
@@ -164,20 +173,29 @@ export class PluginVideoRelay {
   }
 
   /** 主进程内部调用入口，取消信号同步转发给渲染宿主。 */
-  async call<K extends VideoRendererRequest["kind"]>(
-    request: Extract<VideoRendererRequest, { kind: K }>,
+  async call<K extends Request["kind"]>(
+    request: Extract<Request, { kind: K }>,
     signal?: AbortSignal
-  ): Promise<VideoRendererResults[K]> {
+  ): Promise<Results[K]> {
     signal?.throwIfAborted();
     const requestId = randomUUID();
     const cancel = () => this.cancel(MAIN_CALLER, requestId);
     signal?.addEventListener("abort", cancel, { once: true });
     try {
-      return (await this.request(null, requestId, request)) as VideoRendererResults[K];
+      return (await this.request(null, requestId, request)) as Results[K];
     } finally {
       signal?.removeEventListener("abort", cancel);
     }
   }
 }
 
+export class PluginVideoRelay extends PluginMediaRelay<VideoRendererRequest, VideoRendererResults> {
+  constructor() {
+    super("video");
+  }
+}
+
 export const pluginVideoRelay = new PluginVideoRelay();
+export const pluginAudioRelay = new PluginMediaRelay<AudioRendererRequest, AudioRendererResults>(
+  "audio"
+);

@@ -47,7 +47,8 @@ export class ProjectItemOwnership {
 
   addRoot(projectId: number, input: CreateProjectItem): [Project, ProjectItem | null] {
     return this.store.transaction(() => {
-      const itemId = this.store.insertItem(input, this.acquireContent(input), {
+      const contentId = this.acquireContent(input);
+      const itemId = this.store.insertItem(this.normalizePersistedRef(input), contentId, {
         parents: [],
         projects: [projectId],
       });
@@ -60,16 +61,21 @@ export class ProjectItemOwnership {
 
   addChild(
     parentId: number,
-    input: CreateProjectItem
+    input: CreateProjectItem,
+    beforeId?: number
   ): [ProjectItem | null, ProjectItem | null] | null {
     return this.store.transaction(() => {
       const parent = this.store.readItem(parentId);
       if (!parent) return null;
-      const itemId = this.store.insertItem(input, this.acquireContent(input), {
+      const index =
+        beforeId === undefined ? parent.children.length : parent.children.indexOf(beforeId);
+      if (index < 0) throw new Error("子项插入位置已变化");
+      const contentId = this.acquireContent(input);
+      const itemId = this.store.insertItem(this.normalizePersistedRef(input), contentId, {
         parents: [parentId],
         projects: parent.projects,
       });
-      parent.children = [...new Set([...parent.children, itemId])];
+      parent.children.splice(index, 0, itemId);
       const updatedParent = this.store.writeDirectoryItem(parent);
       if (!updatedParent) throw new Error("父项目条目已变化");
       return [updatedParent, this.store.readItem(itemId)];
@@ -150,10 +156,17 @@ export class ProjectItemOwnership {
     });
   }
 
+  /** 仅共享正文的挂载按普通项目文档落库，避免把 ref_type='content' 误判为实体引用入口 */
+  private normalizePersistedRef(input: CreateProjectItem): CreateProjectItem {
+    return input.refType === "content" ? { ...input, refType: "", refId: 0 } : input;
+  }
+
   private acquireContent(input: CreateProjectItem): number {
     if (input.contentId) {
-      this.store.addReference(input.contentId);
-      return input.contentId;
+      const contentId = this.store.findReferencedContent("content", input.contentId);
+      if (contentId === undefined) return 0;
+      this.store.addReference(contentId);
+      return contentId;
     }
     const { refType, refId } = input;
     if (refId && (refType === "content" || refType === "card" || refType === "article")) {

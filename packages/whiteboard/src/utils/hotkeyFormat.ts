@@ -10,7 +10,7 @@ export type HotkeyPlatform = "mac" | "other";
  */
 
 /** 内部键码通道的主键（event.code 形态，shift+数字等布局漂移组合专用） */
-const CODE_MAIN = /^(?:Digit[0-9]|Key[A-Z]|Arrow(?:Left|Right|Up|Down))$/;
+const CODE_MAIN = /^(?:Digit[0-9]|Key[A-Z]|Arrow(?:Left|Right|Up|Down)|Bracket(?:Left|Right))$/;
 
 interface HotkeyParts {
   mod: boolean;
@@ -98,6 +98,8 @@ function codeMainLabel(code: string, platform: HotkeyPlatform): string {
     return code.slice("Arrow".length);
   }
   if (code.startsWith("Digit")) return code.slice("Digit".length);
+  if (code === "BracketLeft") return "[";
+  if (code === "BracketRight") return "]";
   return code.startsWith("Key") ? code.slice("Key".length) : code;
 }
 

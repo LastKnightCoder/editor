@@ -7,9 +7,12 @@ import type {
   PomodoroSession,
 } from "@/types";
 import { useBackendWebsocketStore } from "@/stores/useBackendWebsocketStore";
-import type { BackgroundSoundType } from "@/types/pomodoro";
+import type {
+  BackgroundSoundType,
+  PomodoroCueSettings,
+  PomodoroCycleSettings,
+} from "@/types/pomodoro";
 import type { PomodoroNoteRequest, PomodoroNotePage } from "@tau/db-schema/pomodoro";
-
 export function listPomodoroNotes(params: PomodoroNoteRequest): Promise<PomodoroNotePage> {
   return invoke("pomodoro:list-notes", params);
 }
@@ -18,20 +21,24 @@ export const listPomodoroPresets = async (): Promise<PomodoroPreset[]> => {
   return invoke("pomodoro:list-presets");
 };
 
-export const createPomodoroPreset = async (payload: {
-  name: string;
-  mode: "countdown" | "countup";
-  durationMin?: number;
-}): Promise<PomodoroPreset> => {
+export const createPomodoroPreset = async (
+  payload: {
+    name: string;
+    mode: "countdown" | "countup";
+    durationMin?: number;
+  } & Partial<PomodoroCycleSettings>
+): Promise<PomodoroPreset> => {
   return invoke("pomodoro:create-preset", payload);
 };
 
-export const updatePomodoroPreset = async (payload: {
-  id: number;
-  name?: string;
-  mode?: "countdown" | "countup";
-  durationMin?: number;
-}): Promise<PomodoroPreset> => {
+export const updatePomodoroPreset = async (
+  payload: {
+    id: number;
+    name?: string;
+    mode?: "countdown" | "countup";
+    durationMin?: number;
+  } & Partial<PomodoroCycleSettings>
+): Promise<PomodoroPreset> => {
   return invoke("pomodoro:update-preset", payload);
 };
 
@@ -137,6 +144,35 @@ export const getPomodoroEventBindings = async (
   calendarEventIds: number[]
 ): Promise<Record<number, PomodoroEventBinding>> => {
   return invoke("pomodoro:get-event-bindings", { calendarEventIds });
+};
+
+/** 循环休息中（或到点等确认时）跳过休息，直接开始下一轮专注；长休息跳过即结束整组 */
+export const skipPomodoroBreak = async (): Promise<PomodoroSession | null> => {
+  const client = useBackendWebsocketStore.getState().client;
+  if (!client) throw new Error("Client not initialized");
+  return (await client.sendRequest("pomodoro:skip-break", null)) as PomodoroSession | null;
+};
+
+/** 「等我确认」停住时开始下一阶段 */
+export const advancePomodoroPhase = async (): Promise<PomodoroSession | null> => {
+  const client = useBackendWebsocketStore.getState().client;
+  if (!client) throw new Error("Client not initialized");
+  return (await client.sendRequest("pomodoro:advance", null)) as PomodoroSession | null;
+};
+
+export const getPomodoroCue = async (): Promise<PomodoroCueSettings> => {
+  const client = useBackendWebsocketStore.getState().client;
+  if (!client) throw new Error("Client not initialized");
+  return (await client.sendRequest("pomodoro:get-cue", null)) as PomodoroCueSettings;
+};
+
+/** 改提示音设置；preview 为 true 时立即试听一次 */
+export const setPomodoroCue = async (
+  params: Partial<PomodoroCueSettings> & { preview?: boolean }
+): Promise<PomodoroCueSettings> => {
+  const client = useBackendWebsocketStore.getState().client;
+  if (!client) throw new Error("Client not initialized");
+  return (await client.sendRequest("pomodoro:set-cue", params)) as PomodoroCueSettings;
 };
 
 export const getBackgroundSound = async (): Promise<{

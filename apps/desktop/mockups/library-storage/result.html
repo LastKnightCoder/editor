@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>数据库存储 · 迁移结果</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<link rel="stylesheet" href="library.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { mount, ic, anno, esc, pathHtml, appWin, sheet, LIB, TARGET, RETAINED } from "./shared.js";
+
+const SCENES = [
+  ["done", "1 成功"],
+  ["retained", "2 成功，有保留"],
+  ["before", "3 未切换失败"],
+  ["nospace", "4 未切换 · 空间不足"],
+  ["after", "5 已切换收尾失败"],
+];
+
+const NOTES = {
+  done: `<h3>成功</h3><ul><li>迁移结束后正常进入应用：底部提示结果，点「查看」打开结果弹窗</li></ul>`,
+  retained: `<h3>成功，有保留</h3><ul><li>原位置留下了共用文件或之前未完成迁移的副本</li><li>列出路径并说明原因，不提供删除</li></ul>`,
+  before: `<h3>未切换失败</h3><ul><li>status = failed 且 locationChanged = false</li><li>仍在使用原位置，可「保存并重启重试」或改迁到其他位置</li></ul>`,
+  nospace: `<h3>未切换 · 空间不足</h3><ul><li>复制时才能得知空间不足（no-space）</li><li>写清差额，给换位置和重试两种处理</li></ul>`,
+  after: `<h3>已切换收尾失败</h3><ul><li>status = failed 且 locationChanged = true</li><li>已在使用新位置，只能完成剩余步骤</li><li>原路径只作展示，不带任何打开或使用的按钮</li></ul>`,
+};
+
+function resultSheet(k) {
+  const is = (...ids) => ids.includes(k);
+  const ok = is("done", "retained"), before = is("before", "nospace");
+  const title = ok ? "位置已更改" : before ? "迁移没有完成" : "还有收尾步骤没完成";
+  const head = ok
+    ? `<div class="result-h"><span class="av ok">${ic("check")}</span><div><b>「${esc(LIB.name)}」现在使用新位置</b><p>所有文件已复制并校验通过。</p></div></div>`
+    : before
+    ? `<div class="result-h"><span class="av danger">${ic("circle-alert")}</span><div><b>${is("nospace") ? "新位置空间不足" : "文件在复制期间发生了变化"}</b><p>${is("nospace")
+        ? "F:\\ 剩余 5.1 GB，迁移需要约 8.6 GB。腾出空间后重试，或改迁到其他磁盘。"
+        : "校验没有通过，迁移已停止。通常是有文件正在被写入，重试即可。"}</p>
+        <div class="err-raw">${is("nospace") ? "no-space · 目标磁盘剩余空间不足" : "source-changed · 资源归属清单在迁移期间改变，请重试"}</div></div></div>`
+    : `<div class="result-h"><span class="av warn">${ic("triangle-alert")}</span><div><b>核对新位置时无法访问部分文件</b><p>请确认 F:\\ 已连接，然后完成剩余步骤。</p><div class="err-raw">io · 核对新位置失败</div></div></div>`;
+  const status = ok ? "" : before
+    ? `<div class="banner info">${ic("shield-check")}<div class="bd"><b>仍在使用原位置</b>，数据都在 <span class="mono">${esc(LIB.root)}</span>，没有任何改动，可以照常使用。</div></div>`
+    : `<div class="banner warn">${ic("triangle-alert")}<div class="bd"><b>已在使用新位置，可以正常使用。</b>完成剩余步骤只处理没做完的部分，不会切回原位置。原位置的文件已不是当前数据，请不要再打开它们。</div></div>`;
+  const using = `<span class="tag accent">正在使用</span>`;
+  const route = `<div class="blk"><div class="route">
+      <div class="rp"><span>原来</span><div class="rr"><div class="path">${pathHtml(LIB.root)}</div>${before ? using : ""}</div></div>
+      <div class="rp"><span class="acc">新位置</span><div class="rr"><div class="path">${pathHtml(TARGET)}</div>${before ? "" : using}</div></div></div></div>`;
+  const kept = is("retained") ? `<div class="blk"><div class="h">原位置保留的文件</div>
+      <p>早期版本中几个数据库共用的文件，其他数据库可能还在使用，所以没有删除；「${esc(LIB.name)}」已不再读取它们。</p>
+      <div class="route" style="margin-top:6px;padding:8px 14px"><ul class="paths" style="margin:0">${RETAINED.map(p => `<li>${esc(p)}</li>`).join("")}</ul></div>
+      <p style="margin-top:10px">之前没完成的那次迁移留下的副本也保留着，没有被覆盖：</p>
+      <div class="route" style="margin-top:6px;padding:8px 14px"><ul class="paths" style="margin:0"><li>F:\\.tau-library-move-3f2a…</li></ul></div>
+      <p style="margin-top:8px">这里不提供删除，以后在「同步 › 本地数据库」里也能看到这份清单。</p></div>` : "";
+  const retry = ok ? "" : `<div class="blk"><ul class="facts"><li class="mut">${ic("info")}<span>${before
+      ? "重试同样会保存所有窗口并重启，已校验过的文件不会重复复制。"
+      : "完成剩余步骤需要保存所有窗口并重启。"}</span></li></ul></div>`;
+  const foot = ok
+    ? `<button class="btn">${ic("folder-open")}打开新位置</button><button class="btn primary" data-href="settings.html#${is("retained") ? "retained" : "normal"}">完成</button>`
+    : before
+    ? `<button class="btn ghost" data-href="settings.html#failBefore">稍后</button><button class="btn" data-href="move.html#ready">改迁到其他位置…</button><button class="btn primary" data-href="startup.html#resumed">${ic("rotate-ccw")}保存并重启重试</button>`
+    : `<button class="btn ghost" data-href="settings.html#failAfter">稍后</button><button class="btn primary" data-href="startup.html#switching">${ic("rotate-ccw")}保存并重启完成</button>`;
+  return sheet({ title, sub: esc(LIB.name), body: head + status + route + kept + retry, foot, closeAct: "closed" });
+}
+
+function toast(k) {
+  const t = k === "done" ? ["circle-check", `「${LIB.name}」已迁到新位置`, TARGET]
+    : k === "retained" ? ["circle-check", `「${LIB.name}」已迁到新位置`, `原位置保留了 ${RETAINED.length} 项共用文件`]
+    : k === "after" ? ["triangle-alert", "已在使用新位置", "收尾步骤没完成，需要再重启一次"]
+    : ["circle-alert", "迁移没有完成", "仍在使用原位置，可以重试"];
+  return `<div class="toast">${ic(t[0])}<b>${t[1]}</b><span style="opacity:.7">${esc(t[2])}</span><button class="btn sm" data-act="closed">查看</button></div>`;
+}
+
+mount({
+  file: "result.html",
+  title: "数据库存储",
+  scenes: SCENES,
+  render: (k, ui) => ({
+    html: appWin(ui.closed ? toast(k) : resultSheet(k))
+      + (!ui.closed ? "" : anno("迁移结束后正常进入应用，结果用底部提示告知；点「查看」看详情", "left:520px;top:690px"))
+      + (!ui.closed && k === "after" ? anno("已切换：原路径只展示，没有任何使用它的按钮", "left:880px;top:330px") : ""),
+    note: NOTES[k],
+  }),
+});
+</script>
+</body>
+</html>

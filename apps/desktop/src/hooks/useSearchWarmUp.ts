@@ -4,6 +4,7 @@ import useEmbeddingConfig from "@/hooks/useEmbeddingConfig";
 import useGlobalStateStore from "@/stores/useGlobalStateStore";
 import useSettingStore from "@/stores/useSettingStore";
 import { searchContent } from "@/utils/search";
+import { beginPerfOperation, runWithPerfTrace } from "@/utils/perf-trace";
 
 const SEARCH_WARMUP_QUERY = "__tau_search_warmup__";
 
@@ -43,6 +44,10 @@ const useSearchWarmUp = () => {
     warmingKeysRef.current.add(warmupKey);
 
     let cancelled = false;
+    const operation = beginPerfOperation("search.warmup", {
+      task: "search-warmup",
+      reason: "startup-warmup",
+    });
 
     const warmup = async () => {
       try {
@@ -59,7 +64,8 @@ const useSearchWarmUp = () => {
           if (downloaded && !cancelled) {
             const result = await embeddingModelHealth(
               modelInfo.model,
-              modelInfo.devicePolicy || "auto"
+              modelInfo.devicePolicy || "auto",
+              operation.trace
             );
 
             if (!cancelled && !result.success) {
@@ -74,19 +80,23 @@ const useSearchWarmUp = () => {
           return;
         }
 
-        await searchContent({
-          query: SEARCH_WARMUP_QUERY,
-          limit: 1,
-          ...(embeddingModelInfo ? { modelInfo: embeddingModelInfo } : {}),
-        });
+        await runWithPerfTrace(operation.trace, () =>
+          searchContent({
+            query: SEARCH_WARMUP_QUERY,
+            limit: 1,
+            ...(embeddingModelInfo ? { modelInfo: embeddingModelInfo } : {}),
+          })
+        );
         if (!cancelled) {
           warmedKeysRef.current.add(warmupKey);
         }
       } catch (error) {
         if (!cancelled) {
+          operation.end("error");
           console.warn("[SearchWarmUp] 预热异常:", error);
         }
       } finally {
+        operation.end(cancelled ? "cancelled" : "ok");
         warmingKeysRef.current.delete(warmupKey);
       }
     };

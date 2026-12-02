@@ -25,6 +25,7 @@ export { leaveDocument } from "./document-membership";
 export * from "./document-installation";
 export * from "./document-write-queue";
 export * from "./whiteboard-types";
+export * from "./whiteboard-editing";
 export * from "./whiteboard-model";
 export * from "./whiteboard-relations";
 export { inactiveMindRelationIds } from "./whiteboard-mind-relations";

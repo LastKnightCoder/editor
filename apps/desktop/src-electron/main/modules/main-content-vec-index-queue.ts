@@ -10,7 +10,12 @@ import { CHAT_PROMPT_TYPE } from "./chat-prompt-key";
 import type { ContentSection } from "@/entity/sections";
 import { listContentIndexCandidates, type IndexCandidate } from "./index-candidates";
 import { IndexContentClient } from "./index-content-client";
-import { recordStage } from "./perf-record";
+import {
+  recordStage,
+  beginMainPerfOperation,
+  measureMainPerfStage,
+  recordPerf,
+} from "./perf-record";
 import { MAIN_CHUNK_BUILD_KEY, mainEmbeddingFingerprint } from "@/entity/chunk-version";
 import type { IndexType } from "@/types";
 import type { ChatPromptIndexType } from "@/types/search";
@@ -217,6 +222,7 @@ class MainContentVecIndexQueue implements Module {
     this.emptyRevisions.set(mainDb, emptyRevisions);
     const alive = new Set<string>();
     const startedAt = performance.now();
+    recordPerf({ t: Date.now(), kind: "stage-start", label: "vec-index:collect" });
     try {
       await this.forEachCandidate(
         mainDb,
@@ -301,7 +307,32 @@ class MainContentVecIndexQueue implements Module {
 
   async reconcileByPolicy(params: ReconcileByPolicyParams): Promise<MainContentReconcileResult> {
     const generation = ++this.generation;
-    return this.enqueue(() => this.runReconcile(generation, params));
+    const operation = beginMainPerfOperation("vec-index.reconcile", {
+      task: "vec-index",
+      reason: params.reason,
+      provider: params.embeddingConfig.provider,
+      model: params.embeddingConfig.model,
+      pluginId: params.embeddingConfig.pluginId,
+      devicePolicy: params.embeddingConfig.devicePolicy,
+    });
+    const queuedAt = performance.now();
+    try {
+      const result = await this.enqueue(() =>
+        operation.run(() => {
+          recordStage("vec-index.queue", performance.now() - queuedAt);
+          return this.runReconcile(generation, params);
+        })
+      );
+      operation.end(result.stale ? "cancelled" : result.failed ? "error" : "ok", {
+        queued: result.queued,
+        indexed: result.indexed,
+        failed: result.failed,
+      });
+      return result;
+    } catch (error) {
+      operation.end("error");
+      throw error;
+    }
   }
 
   private async enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -321,9 +352,8 @@ class MainContentVecIndexQueue implements Module {
     generation: number,
     params: ReconcileByPolicyParams
   ): Promise<MainContentReconcileResult> {
-    const ensureResult = await databaseModule.ensureIndexDatabaseReady(
-      params.mainDbName,
-      `vec:${params.reason}`
+    const ensureResult = await measureMainPerfStage("vec-index.database-ready", () =>
+      databaseModule.ensureIndexDatabaseReady(params.mainDbName, `vec:${params.reason}`)
     );
     if (!ensureResult) {
       log.warn(

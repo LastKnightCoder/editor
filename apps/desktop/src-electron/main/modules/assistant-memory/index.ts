@@ -1,5 +1,6 @@
 import { mkdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { libraryRegistry } from "../../services/library-storage/host";
 import { app, BrowserWindow, ipcMain } from "electron";
 import log from "electron-log";
 import type Database from "better-sqlite3";
@@ -17,7 +18,6 @@ import type {
   MemoryDebugPush,
   MemoryDebugSnapshot,
 } from "@/types/assistant-memory-debug";
-import PathUtil from "../../utils/PathUtil";
 import { resolveEmbeddingConfig, type ResolvedEmbeddingConfig } from "../../utils/embedding-config";
 import { onContentWritten } from "../content-events";
 import databaseModule from "../database";
@@ -365,9 +365,13 @@ class AssistantMemoryModule {
           : (entry, contentChanged) => debug?.changed(contentChanged, entry),
         allowed,
         busy: memoryForegroundBusy,
-        ready: config => localInference.isEmbeddingModelReady({ modelName: config.model }),
+        ready: config =>
+          localInference.isEmbeddingModelReady({
+            modelName: config.model,
+            modelDir: libraryRegistry.modelDirectory(name, "embedding"),
+          }),
         embed: (config, texts, interactive, signal) =>
-          embeddingService.embedTexts(config, texts, { interactive, signal }),
+          embeddingService.embedTexts(config, texts, { interactive, signal, databaseName: name }),
       });
       const retrieval = new MemoryRetrieval({ store, sources, vectors });
       const worker = new MemoryWorker({
@@ -668,7 +672,7 @@ function openLibraryStore(db: Database.Database, name: string): MemoryStore {
   const raw = db.prepare("SELECT source_id FROM library_identity WHERE id=1").pluck().get();
   const identity = typeof raw === "string" ? raw : "";
   const birth = String(statSync(db.name).birthtimeMs);
-  const directory = join(PathUtil.getAppDir(), "assistant-memory");
+  const directory = join(dirname(db.name), "assistant-memory");
   mkdirSync(directory, { recursive: true });
   return openMemoryStoreForLibrary(directory, name, identity, birth);
 }

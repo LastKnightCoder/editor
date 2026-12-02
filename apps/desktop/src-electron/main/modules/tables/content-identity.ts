@@ -23,6 +23,7 @@ const tables: Record<ContentEntityKind, string> = {
   whiteboard: "white_boards",
   content: "contents",
   "video-note": "video_notes",
+  "audio-note": "audio_note_sources",
   pdf: "pdfs",
 };
 

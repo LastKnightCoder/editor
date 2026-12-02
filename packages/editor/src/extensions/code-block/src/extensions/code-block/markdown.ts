@@ -13,25 +13,37 @@ import { normalizeCodeBlockFilename } from "./utils/filename.ts";
 const MAGIC_MOVE_META_PREFIX = "smm=";
 const TITLE_META_REGEX = /(?:^|\s)title="([^"]*)"/;
 const WRAP_META_TOKEN = "wrap";
+const NO_WRAP_META_TOKEN = "noWrap";
+const LINE_NUMBERS_META_TOKEN = "lineNumbers";
 const NO_LINE_NUMBERS_META_TOKEN = "noLineNumbers";
 
 interface DisplayMeta {
   filename?: string;
-  wrap: boolean;
-  lineNumbers?: false;
+  /** 没有对应标记的项不出现，导入后留给默认值 */
+  wrap?: boolean;
+  lineNumbers?: boolean;
   /** 去掉 title 后的其余 meta，避免文件名里的 `{1}`、`smm=` 被误认 */
   rest: string;
 }
 
+const readMetaFlag = (tokens: string[], on: string, off: string): boolean | undefined => {
+  if (tokens.includes(on)) return true;
+  if (tokens.includes(off)) return false;
+  return undefined;
+};
+
+const metaFlagToken = (value: boolean | undefined, on: string, off: string) =>
+  value === true ? on : value === false ? off : "";
+
 const parseDisplayMeta = (meta: unknown): DisplayMeta => {
-  if (typeof meta !== "string" || !meta.trim()) return { wrap: false, rest: "" };
+  if (typeof meta !== "string" || !meta.trim()) return { rest: "" };
   const titleMatch = meta.match(TITLE_META_REGEX);
   const rest = titleMatch ? meta.replace(titleMatch[0], " ") : meta;
   const tokens = rest.split(/\s+/);
   return {
     filename: normalizeCodeBlockFilename(titleMatch?.[1]),
-    wrap: tokens.includes(WRAP_META_TOKEN),
-    ...(tokens.includes(NO_LINE_NUMBERS_META_TOKEN) ? { lineNumbers: false as const } : {}),
+    wrap: readMetaFlag(tokens, WRAP_META_TOKEN, NO_WRAP_META_TOKEN),
+    lineNumbers: readMetaFlag(tokens, LINE_NUMBERS_META_TOKEN, NO_LINE_NUMBERS_META_TOKEN),
     rest,
   };
 };
@@ -40,10 +52,18 @@ const createDisplayMeta = (element: CodeBlockElement): string[] => {
   const filename = normalizeCodeBlockFilename(element.filename);
   return [
     filename ? `title="${filename}"` : "",
-    element.wrap === true ? WRAP_META_TOKEN : "",
-    element.lineNumbers === false ? NO_LINE_NUMBERS_META_TOKEN : "",
+    metaFlagToken(element.wrap, WRAP_META_TOKEN, NO_WRAP_META_TOKEN),
+    metaFlagToken(element.lineNumbers, LINE_NUMBERS_META_TOKEN, NO_LINE_NUMBERS_META_TOKEN),
   ];
 };
+
+const displayPropsOf = ({
+  wrap,
+  lineNumbers,
+}: DisplayMeta): Pick<CodeBlockElement, "wrap" | "lineNumbers"> => ({
+  ...(wrap === undefined ? {} : { wrap }),
+  ...(lineNumbers === undefined ? {} : { lineNumbers }),
+});
 
 interface MagicMoveStep {
   id: string;
@@ -213,7 +233,8 @@ export const codeBlockCodec: MarkdownCodec = {
   importNode: node => {
     if (node.type !== "code") return null;
     const source = node.value ?? "";
-    const { rest: meta, filename, wrap, lineNumbers } = parseDisplayMeta(node.meta);
+    const display = parseDisplayMeta(node.meta);
+    const { rest: meta, filename } = display;
     const magicMove = parseMagicMoveMeta(meta);
     let highlightLines = parseHighlightMeta(meta);
     if (magicMove) {
@@ -237,8 +258,7 @@ export const codeBlockCodec: MarkdownCodec = {
       ...(magicMove ? { magicMove } : {}),
       ...(highlightLines ? { highlightLines } : {}),
       ...(filename ? { filename } : {}),
-      ...(wrap ? { wrap } : {}),
-      ...(lineNumbers === false ? { lineNumbers } : {}),
+      ...displayPropsOf(display),
       children: [{ type: "formatted", text: "" }],
     } as Descendant;
   },
@@ -346,8 +366,7 @@ export const codeBlockV2Codec: MarkdownCodec = {
       language: normalizeCodeBlockLanguageDisplayName(node.lang),
       uuid: uuid(),
       ...(display.filename ? { filename: display.filename } : {}),
-      ...(display.wrap ? { wrap: true } : {}),
-      ...(display.lineNumbers === false ? { lineNumbers: false } : {}),
+      ...displayPropsOf(display),
       children: steps,
     } as CodeBlockV2Element;
   },

@@ -34,7 +34,7 @@ it("普通格式 3 插件无需静态贡献标记即可直接启停，登记时�
   });
   const modules = vi.fn(async () => value.modules);
   try {
-    registerPluginPackage(host, value.artifact, modules);
+    registerPluginPackage(host, value.artifact.manifest, async () => value.artifact, modules);
     expect(modules).not.toHaveBeenCalled();
     await host.enable(value.artifact.manifest.id);
     expect(value.activate).toHaveBeenCalledOnce();
@@ -53,7 +53,12 @@ it("首次启用从实际定义识别正文贡献并要求重启，不创建或�
     storage: createMemoryStorage(),
   });
   try {
-    registerPluginPackage(host, value.artifact, async () => value.modules);
+    registerPluginPackage(
+      host,
+      value.artifact.manifest,
+      async () => value.artifact,
+      async () => value.modules
+    );
     await expect(host.enable(value.artifact.manifest.id)).rejects.toThrow("重启");
     expect(value.instance).not.toHaveBeenCalled();
     expect(contentPluginDiscovered(value.artifact)).toBe(true);

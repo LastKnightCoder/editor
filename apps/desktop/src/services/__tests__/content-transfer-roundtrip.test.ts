@@ -3,7 +3,7 @@ import { Blob as FileBlob, File as NodeFile } from "node:buffer";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { Descendant } from "slate";
 import MAIN_SCHEMA_SQL from "../../../../../packages/db-schema/schema/main.sql?raw";
@@ -29,12 +29,39 @@ const bridge = vi.hoisted(() => {
       if (state.handlers.has(channel))
         return state.handlers.get(channel)!({ sender: bridgeSender }, ...args);
       switch (channel) {
+        case "collaboration:state":
+          return {
+            serverUrl: "https://collab.test",
+            nickname: "fixture",
+            sessions: [],
+            requests: [],
+            whiteboards: [],
+          };
         case "resolve-path":
           return path.resolve(first);
         case "resolve-path-from":
           return path.resolve(first, args[1] as string);
-        case "read-binary-file":
-          return new Uint8Array(await fs.readFile(first));
+        case "library-storage:context": {
+          const scope = args[0] as { databaseName?: string; locationId?: string } | undefined;
+          const location = libraryRegistry.location(
+            scope?.databaseName ?? state.active,
+            scope?.locationId
+          );
+          return {
+            ...resourceContextForLocation(location),
+            databaseName: location.name,
+            connectionId: `roundtrip-${location.name}`,
+          };
+        }
+        case "read-binary-file": {
+          const scope = args.at(-1) as { toolDatabaseName?: string } | undefined;
+          const location = libraryRegistry.location(scope?.toolDatabaseName ?? state.active);
+          return new Uint8Array(
+            await fs.readFile(
+              resolveLibraryResourcePath(first, resourceContextForLocation(location))
+            )
+          );
+        }
         case "write-binary-file":
           if (state.denyResourceWrite) throw new Error("模拟资源写入失败");
           await fs.writeFile(first, args[1] as Uint8Array);
@@ -59,7 +86,7 @@ const bridge = vi.hoisted(() => {
         case "get-home-dir":
           return state.directory;
         case "get-app-dir":
-          return path.join(state.directory, state.active.replace(/\.db$/, ""));
+          return path.join(state.directory, "public");
         case "path-exists":
           return (await import("node:fs")).existsSync(first);
         case "create-dir":
@@ -78,11 +105,15 @@ const bridge = vi.hoisted(() => {
         ...CardTable.getListenEvents(),
         ...ArticleTable.getListenEvents(),
         ...ContentTable.getListenEvents(),
+        ...ContentImportTable.getListenEvents(),
       };
       const handler = handlers[channel];
       if (!handler) throw new Error(`未桥接的命令：${channel}`);
       const ctx = { broadcastOthers: () => {}, broadcastAll: () => {} };
-      return executeDatabaseCommand(db, handler, ...([db, ...args, ctx] as never[]));
+      const location = libraryRegistry.location(scope?.toolDatabaseName ?? state.active);
+      return libraryExecution.run(location.name, location.locationId, () =>
+        executeDatabaseCommand(db, handler, ...([db, ...args, ctx] as never[]))
+      );
     },
     on: () => () => {},
     off: () => {},
@@ -96,9 +127,19 @@ vi.mock("electron", () => ({
   ipcMain: {
     handle: (key: string, fn: (...args: unknown[]) => unknown) => bridge.handlers.set(key, fn),
   },
-  app: { getPath: () => bridge.directory },
+  app: { getPath: () => join(bridge.directory, "profile") },
 }));
 vi.mock("../../../src-electron/main/modules/video-note-index-queue");
+vi.mock("../../../src-electron/main/services/library-storage/request", async () => {
+  const { libraryRegistry, libraryExecution } =
+    await import("../../../src-electron/main/services/library-storage/host");
+  return {
+    runLibraryRequest: (_event: unknown, task: () => unknown) => {
+      const location = libraryRegistry.location(bridge.active);
+      return libraryExecution.run(location.name, location.locationId, task);
+    },
+  };
+});
 vi.mock("../../../src-electron/main/services/content-execution", () => ({
   contentExecutor: {
     execute: async (request: unknown) => {
@@ -126,7 +167,16 @@ import { useImportHistoryStore } from "@/stores/useImportHistoryStore";
 import CardTable from "../../../src-electron/main/modules/tables/card";
 import ArticleTable from "../../../src-electron/main/modules/tables/article";
 import ContentTable from "../../../src-electron/main/modules/tables/content";
+import ContentImportTable from "../../../src-electron/main/modules/tables/content-import";
 import { executeDatabaseCommand } from "../../../src-electron/main/modules/database-command";
+import { importHistory } from "../../../src-electron/main/services/import-history";
+import {
+  libraryRegistry,
+  libraryExecution,
+} from "../../../src-electron/main/services/library-storage/host";
+import { resourceContextForLocation } from "../../../src-electron/main/services/library-storage/resource-context";
+import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
+import { randomUUID } from "node:crypto";
 const bridgeSender = new EventEmitter();
 const text = (value: string) => ({ type: "formatted", text: value });
 const paragraph = (...children: unknown[]) => ({ type: "paragraph", children });
@@ -146,9 +196,7 @@ const selectLibrary = (name: string) => {
 beforeAll(async () => {
   registerImportWorkspaces();
   vi.spyOn(PathUtil, "getHomeDir").mockImplementation(() => bridge.directory);
-  vi.spyOn(PathUtil, "getAppDir").mockImplementation(() =>
-    join(bridge.directory, bridge.active.replace(/\.db$/, ""))
-  );
+  vi.spyOn(PathUtil, "getAppDir").mockImplementation(() => join(bridge.directory, "public"));
   await useDynamicExtensionsStore.getState().initExtensions();
 }, 30_000);
 beforeEach(async () => {
@@ -158,16 +206,32 @@ beforeEach(async () => {
   bridge.archive = "";
   bridge.denyResourceWrite = false;
   for (const name of ["source.db", "destination.db"]) {
-    const db = new Database(join(bridge.directory, name));
+    const directory = join(bridge.directory, name.replace(/\.db$/, ""));
+    await mkdir(directory);
+    const db = new Database(join(directory, name));
     bridge.databases.set(name, db);
     db.exec(MAIN_SCHEMA_SQL);
-    await mkdir(join(bridge.directory, name.replace(/\.db$/, "")));
+    const sourceId = ContentImportTable.identity(db);
+    await writeFile(
+      join(directory, "library.json"),
+      JSON.stringify({
+        format: "tau-library",
+        version: 1,
+        id: randomUUID(),
+        name,
+        sourceId,
+      })
+    );
+    await libraryRegistry.registerDirectory(directory);
   }
   selectLibrary("source.db");
 });
 afterEach(async () => {
   useImportHistoryStore.setState({ records: [] });
-  for (const db of bridge.databases.values()) db.close();
+  for (const db of bridge.databases.values()) {
+    importHistory(db).close();
+    db.close();
+  }
   bridge.databases.clear();
   vi.unstubAllGlobals();
   await rm(bridge.directory, { recursive: true, force: true });
@@ -256,12 +320,15 @@ it("正式 Markdown 导出和批量导入在独立库保留正文、契约和资
     refCount: 1,
     content: [
       { type: "paragraph", children: [{ text: "随包正文包外卡片" }] },
-      { type: "image", url: expect.stringContaining("~/destination/resources/") },
+      { type: "image", url: expect.stringContaining("~/.editor/resources/") },
       { type: "historical-code", tauContract: retired.id, source: "保留自旧版插件的正文" },
     ],
   });
   const importedImage = copied!.content[1] as { url: string };
-  const destinationImage = resolve(bridge.directory, importedImage.url.slice(2));
+  const destinationImage = resolveLibraryResourcePath(
+    importedImage.url,
+    resourceContextForLocation(libraryRegistry.location("destination.db"))
+  );
   const destinationBytes = await readFile(destinationImage);
   expect(destinationBytes).toEqual(image);
   const sourceContractIds = original!.contracts!;
@@ -276,9 +343,14 @@ it("正式 Markdown 导出和批量导入在独立库保留正文、契约和资
   expect(destinationDb.prepare("SELECT document_id FROM content_documents").get()).not.toEqual(
     sourceDocument
   );
+  await plan.source.close();
 
+  const retryPlan = await scanImport(bridge.archive);
   bridge.denyResourceWrite = true;
-  const failedAsset = await executeImport(plan, options);
+  const failedAsset = await executeImport(retryPlan, {
+    ...options,
+    selected: new Set(retryPlan.docs.map(doc => doc.key)),
+  });
   expect(failedAsset.result).toMatchObject({
     docCount: 1,
     assetCount: 0,
@@ -293,7 +365,7 @@ it("正式 Markdown 导出和批量导入在独立库保留正文、契约和资
     url: asset.location.path,
   });
   expect(await readFile(destinationImage)).toEqual(image);
-  await plan.source.close();
+  await retryPlan.source.close();
   selectLibrary("source.db");
   expect(await getContentById(card.contentId)).toEqual(original);
   expect(await readFile(sourceImage)).toEqual(image);

@@ -4,6 +4,7 @@ import {
   useContentTransferI18n,
 } from "@/services/content-transfer.i18n";
 import { exportContentAsWord } from "@/services/content-transfer";
+import { notifyAppQuittingReady } from "@/commands/extra";
 /**
  * Markdown 文件窗口（路由 /markdown-window?filePath= | rootPath=）：编辑磁盘上的文件 / 文件夹。
  * 主进程 windows/markdown-window.ts 负责开窗；无参数时为欢迎页。
@@ -36,13 +37,12 @@ import {
   X,
 } from "lucide-react";
 import type { Descendant } from "slate";
-import { IconButton, Menu, Popover, ToastHost, cn, initScrollbarAutoHide, toast } from "@tau/ui";
+import { IconButton, Menu, ToastHost, cn, initScrollbarAutoHide, toast } from "@tau/ui";
 import { AuxWindowTitlebar } from "@/app/AuxWindowTitlebar";
 import { ThemeToggle } from "@/app/Titlebar";
 import { useThemeRuntime } from "@/app/useThemeRuntime";
 import EpubExportModal from "@/components/EpubExportModal";
 import { PdfExportModal } from "@/components/PdfExportModal";
-import { ContentOutline } from "@/components/ContentOutline";
 import {
   addRecentProject,
   closeWindow,
@@ -260,7 +260,11 @@ export default function MarkdownWindowPage() {
       closingRef.current = true;
       void flush().finally(() => void closeWindow());
     };
-    const onQuitting = () => void flush();
+    const onQuitting = () =>
+      void flush().then(
+        () => notifyAppQuittingReady(),
+        error => notifyAppQuittingReady(error instanceof Error ? error.message : String(error))
+      );
     window.addEventListener("beforeunload", onBeforeUnload);
     on("app:quitting", onQuitting);
     return () => {
@@ -287,6 +291,7 @@ export default function MarkdownWindowPage() {
   const outline = isMarkdown ? status.outline : undefined;
   const outlineFits = outlineFitsInPageMargin(sheetWidth, pageMargin);
   const outlineAsColumn = Boolean(prefs.outlineOpen && outlineFits && outline);
+  const outlineAsRail = Boolean(prefs.outlineOpen && !outlineFits && outline);
 
   const outlineButton = (
     <IconButton
@@ -459,6 +464,7 @@ export default function MarkdownWindowPage() {
           ref={setViewHandle}
           path={activePath}
           outlineColumn={outlineAsColumn}
+          outlineRail={outlineAsRail}
           onStatus={setStatus}
           onOpenMarkdown={path => void openFile(path)}
           onSaveAs={text => void saveAs(text)}
@@ -484,6 +490,7 @@ export default function MarkdownWindowPage() {
     activePath,
     category,
     outlineAsColumn,
+    outlineAsRail,
     openFolder,
     openFileDialog,
     newFile,
@@ -544,24 +551,7 @@ export default function MarkdownWindowPage() {
         }
         actions={
           <>
-            {outline &&
-              (prefs.outlineOpen && !outlineAsColumn && outline.headers.length > 0 ? (
-                <Popover
-                  placement="bottom-end"
-                  arrow={false}
-                  className="w-[240px] p-2"
-                  trigger={outlineButton}
-                >
-                  <ContentOutline
-                    headers={outline.headers}
-                    scrollEl={outline.scrollEl}
-                    resolveAnchor={outline.resolveAnchor}
-                    className="w-full"
-                  />
-                </Popover>
-              ) : (
-                outlineButton
-              ))}
+            {outline && outlineButton}
             <ThemeToggle />
             {moreMenu}
           </>

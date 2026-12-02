@@ -1,4 +1,5 @@
 import log from "electron-log";
+import { installAgentRuntimePackageIpc } from "./agent-runtime/package-ipc";
 import { installDesktopPluginMetrics } from "../../../shared/content-metrics";
 import { portableDevelopmentArtifacts } from "../services/plugin-portable-development";
 import {
@@ -23,10 +24,10 @@ import { PluginUpdates } from "../services/plugin-updates";
 import {
   isSkillPackage,
   isTemplatePackage,
-  readPluginPackage,
   setPluginPackageIntegrityCache,
 } from "../services/plugin-package";
-import { PluginPackageIntegrityCache } from "../services/plugin-package-integrity-cache";
+import { getPluginPackageLoader } from "../services/plugin-package-loader";
+import { pluginWindowPackageKey } from "../../../shared/plugin-window-values";
 import { PluginContentStartup } from "../services/plugin-content-startup";
 import type {
   ContentPluginInspection,
@@ -46,13 +47,12 @@ import {
 import userSetting from "./user-setting";
 import { getPluginPermissionStore } from "./plugin-permissions";
 import { getMainWindows } from "../windows/main-window";
-import { pluginWindowPackageKey } from "../../../shared/plugin-window-values";
 import { configurePluginWindowPackages, revokePluginWindows } from "../windows/plugin-window-ipc";
 import { pluginUploadRelay } from "../services/plugin-upload";
 import { pluginTTSRelay } from "../services/plugin-tts";
 import { pluginImagesRelay } from "../services/plugin-images";
 import { pluginEmbeddingsRelay } from "../services/plugin-embeddings";
-import { pluginVideoRelay } from "../services/plugin-video";
+import { pluginAudioRelay, pluginVideoRelay } from "../services/plugin-video";
 import {
   pluginPublishSessions,
   acceptPublishRendererReply,
@@ -68,6 +68,7 @@ import type {
   VideoRendererReply,
   VideoRendererRequest,
 } from "../../../shared/video-renderer";
+import type { AudioRendererRequest } from "../../../shared/audio-renderer";
 import type { TTSRendererRequest, TTSRendererReply } from "../../../shared/tts-renderer";
 import type { UploadRequest, UploadRendererReply } from "../../../shared/upload-renderer";
 import {
@@ -91,7 +92,8 @@ const protectPluginTasks = <T>(id: string, action: () => Promise<T>) =>
 export default {
   name: "plugin-local",
   async init() {
-    const packageIntegrityCache = new PluginPackageIntegrityCache();
+    const packages = getPluginPackageLoader(directory(), app.getVersion());
+    const packageIntegrityCache = packages.integrityCache;
     setPluginPackageIntegrityCache(packageIntegrityCache);
     const updates = new PluginUpdates(directory(), app.getVersion(), {
       ...(app.isPackaged ? { portableCenterOrigin: API_ORIGIN } : {}),
@@ -104,11 +106,7 @@ export default {
       const maintenance = updateState ?? (await updates.list());
       if (maintenance.some(item => item.id === id && item.blocked))
         throw new Error("插件更新尚未恢复");
-      const artifact = await readPluginPackage(
-        path.join(directory(), id),
-        app.getVersion(),
-        packageIntegrityCache
-      );
+      const artifact = await packages.load(id);
       if (artifact.manifest.platform === "portable" && app.isPackaged) {
         const source = (await updates.sources([id]))[id];
         assertDesktopPackageSource(artifact.manifest, source, API_ORIGIN, app.isPackaged);
@@ -133,7 +131,7 @@ export default {
     });
     const initial = await measureStartup(
       "package-discovery",
-      () => discoverPlugins(directory(), app.getVersion(), packageIntegrityCache),
+      () => discoverPlugins(directory(), app.getVersion()),
       result => result.entries.length
     );
     const updateState = await measureStartup("update-state", () => updates.list());
@@ -142,16 +140,11 @@ export default {
       () => updates.sources(initial.entries.map(entry => entry.id)),
       result => Object.keys(result).length
     );
-    const initialArtifacts = new Map(
-      initial.entries.flatMap(entry =>
-        entry.artifact ? [[entry.id, entry.artifact] as const] : []
-      )
-    );
+    const initialEntries = new Map(initial.entries.map(entry => [entry.id, entry]));
     const contentPluginEntries = initial.entries.filter(
       entry =>
-        entry.artifact &&
-        (entry.artifact.manifest.platform === "portable" ||
-          isContentPlugin(entry.artifact.manifest))
+        entry.manifest &&
+        (entry.manifest.platform === "portable" || isContentPlugin(entry.manifest))
     );
     const contentPluginIds = contentPluginEntries
       .filter(entry => preferences.enabled(entry.id, false))
@@ -161,8 +154,12 @@ export default {
       async id => {
         if (updateState.some(item => item.id === id && item.blocked))
           throw new Error("插件更新尚未恢复");
-        const artifact = initialArtifacts.get(id);
-        if (!artifact || artifact.manifest.id !== id) throw new Error("内容插件身份或声明无效");
+        const entry = initialEntries.get(id);
+        if (!entry?.manifest || entry.manifest.id !== id) throw new Error("内容插件身份或声明无效");
+        const artifact = await packages.load(
+          id,
+          await pluginWindowPackageKey({ manifest: entry.manifest })
+        );
         if (artifact.manifest.platform === "portable" && app.isPackaged) {
           const source = initialSources[id];
           assertDesktopPackageSource(artifact.manifest, source, API_ORIGIN, app.isPackaged);
@@ -224,11 +221,11 @@ export default {
       )
     );
     const validContentPluginEntries = contentPluginEntries.filter(entry => {
-      if (!entry.artifact || updateState.some(item => item.id === entry.id && item.blocked))
+      if (!entry.manifest || updateState.some(item => item.id === entry.id && item.blocked))
         return false;
       try {
         assertDesktopPackageSource(
-          entry.artifact.manifest,
+          entry.manifest,
           initialSources[entry.id],
           API_ORIGIN,
           app.isPackaged
@@ -250,6 +247,7 @@ export default {
       ),
     };
     ipcMain.handle("plugin-local:content-startup", () => startupSnapshot);
+    installAgentRuntimePackageIpc(directory());
     if (!app.isPackaged)
       ipcMain.handle("plugin-local:portable-development", () => portableDevelopmentArtifacts());
     const broadcast = (channel: string) => {
@@ -270,8 +268,8 @@ export default {
     ) => {
       let fresh = false;
       const applied = await pluginPublishSessions.protect(installed.id, () =>
-        protectPluginBackendChange(installed.id, () =>
-          updates.apply(installed.id, async (artifact, replacing) => {
+        protectPluginBackendChange(installed.id, async () => {
+          const applied = await updates.apply(installed.id, async (artifact, replacing) => {
             if (await contentStartup.uses(installed.id)) return false;
             // 模板与 Skill 包不参与启停，安装后立即可用。
             fresh = !replacing && !isTemplatePackage(artifact) && !isSkillPackage(artifact);
@@ -283,11 +281,15 @@ export default {
               preferences.enabled(installed.id, false);
             if (!deferred) await stopPluginBackend(installed.id);
             return !deferred;
-          })
-        )
+          });
+          if (applied) packages.invalidate(installed.id);
+          return applied;
+        })
       );
       // 内容插件的启动快照不含新包，先以停用落盘，再写入启用意图，由重启加载。
-      if (applied) revokePluginWindows(installed.id);
+      if (applied) {
+        revokePluginWindows(installed.id);
+      }
       if (applied && fresh && enableOnInstall) {
         await protectPluginTasks(installed.id, () => preferences.set(installed.id, true));
         void activatePluginBackends().catch(() => undefined);
@@ -306,10 +308,7 @@ export default {
         config: import("@tau/plugins").JsonValue,
         modelId: string
       ) => {
-        const artifact = await readPluginPackage(
-          path.join(directory(), pluginId),
-          app.getVersion()
-        );
+        const artifact = await packages.load(pluginId);
         if (artifact.manifest.id !== pluginId) throw new Error("插件身份无效");
         await userSetting.updateImagePlugin(instanceId, pluginId, copyJson(config), modelId);
       }
@@ -344,10 +343,7 @@ export default {
     ipcMain.handle(
       "plugin-local:embeddings-config",
       async (_event, pluginId: string, config: import("@tau/plugins").JsonValue) => {
-        const artifact = await readPluginPackage(
-          path.join(directory(), pluginId),
-          app.getVersion()
-        );
+        const artifact = await packages.load(pluginId);
         if (artifact.manifest.id !== pluginId) throw new Error("插件身份无效");
         await userSetting.updateEmbeddingPlugin(pluginId, copyJson(config));
       }
@@ -376,39 +372,41 @@ export default {
     ipcMain.handle(
       "plugin-local:video-config",
       async (_event, pluginId: string, config: import("@tau/plugins").JsonValue) => {
-        const artifact = await readPluginPackage(
-          path.join(directory(), pluginId),
-          app.getVersion()
-        );
+        const artifact = await packages.load(pluginId);
         if (artifact.manifest.id !== pluginId) throw new Error("插件身份无效");
         await userSetting.updateVideoPlugin(pluginId, copyJson(config));
       }
     );
-    ipcMain.handle("plugin-local:video-connect", (event, session: string) => {
-      if (!getMainWindows().some(window => window.webContents.id === event.sender.id))
-        throw new Error("视频插件只能由主窗口执行");
-      pluginVideoRelay.connect(event.sender, session);
-    });
-    ipcMain.handle("plugin-local:video-release", (event, session: string) =>
-      pluginVideoRelay.release(event.sender.id, session)
-    );
-    ipcMain.handle(
-      "plugin-local:video-publish",
-      (event, session: string, state: VideoProvidersState) =>
-        pluginVideoRelay.publish(event.sender.id, session, state)
-    );
-    ipcMain.handle("plugin-local:video-providers", () => pluginVideoRelay.providers());
-    ipcMain.handle(
-      "plugin-local:video-request",
-      (event, id: string, request: VideoRendererRequest) =>
-        pluginVideoRelay.requestResponse(event.sender, id, request)
-    );
-    ipcMain.handle("plugin-local:video-reply", (event, reply: VideoRendererReply) =>
-      pluginVideoRelay.reply(event.sender.id, reply)
-    );
-    ipcMain.handle("plugin-local:video-cancel", (event, id: string) =>
-      pluginVideoRelay.cancel(event.sender.id, id)
-    );
+    for (const [channel, relay, name] of [
+      ["video", pluginVideoRelay, "视频"],
+      ["audio", pluginAudioRelay, "音频"],
+    ] as const) {
+      ipcMain.handle(`plugin-local:${channel}-connect`, (event, session: string) => {
+        if (!getMainWindows().some(window => window.webContents.id === event.sender.id))
+          throw new Error(`${name}插件只能由主窗口执行`);
+        relay.connect(event.sender, session);
+      });
+      ipcMain.handle(`plugin-local:${channel}-release`, (event, session: string) =>
+        relay.release(event.sender.id, session)
+      );
+      ipcMain.handle(
+        `plugin-local:${channel}-publish`,
+        (event, session: string, state: VideoProvidersState) =>
+          relay.publish(event.sender.id, session, state)
+      );
+      ipcMain.handle(`plugin-local:${channel}-providers`, () => relay.providers());
+      ipcMain.handle(
+        `plugin-local:${channel}-request`,
+        (event, id: string, request: VideoRendererRequest & AudioRendererRequest) =>
+          relay.requestResponse(event.sender, id, request)
+      );
+      ipcMain.handle(`plugin-local:${channel}-reply`, (event, reply: VideoRendererReply) =>
+        relay.reply(event.sender.id, reply)
+      );
+      ipcMain.handle(`plugin-local:${channel}-cancel`, (event, id: string) =>
+        relay.cancel(event.sender.id, id)
+      );
+    }
     ipcMain.handle(
       "plugin-local:tts-config",
       async (
@@ -418,10 +416,7 @@ export default {
         config: import("@tau/plugins").JsonValue,
         models: readonly { id: string; label?: string }[]
       ) => {
-        const artifact = await readPluginPackage(
-          path.join(directory(), pluginId),
-          app.getVersion()
-        );
+        const artifact = await packages.load(pluginId);
         if (artifact.manifest.id !== pluginId) throw new Error("插件身份无效");
         await userSetting.updateTTSPlugin(instanceId, pluginId, copyJson(config), models);
       }
@@ -466,9 +461,7 @@ export default {
       pluginUploadRelay.cancel(event.sender.id, requestId)
     );
     ipcMain.handle("plugin-local:set-enabled", async (_event, id: string, enabled: boolean) => {
-      const artifact = enabled
-        ? await readManagedPackage(id)
-        : await readPluginPackage(path.join(directory(), id), app.getVersion());
+      const artifact = enabled ? await readManagedPackage(id) : await packages.load(id);
       if (artifact.manifest.id !== id) throw new Error("插件身份无效");
       await protectPluginTasks(id, () => preferences.set(id, enabled));
       if (!enabled) {
@@ -481,9 +474,22 @@ export default {
       "plugin-local:workspace",
       async (_event, name: string) => (await getPluginRegistry().open(name)).id
     );
+    ipcMain.handle("plugin-local:load", async (_event, id: string, expectedPackageKey: string) => {
+      if (typeof expectedPackageKey !== "string" || !/^[a-f0-9]{64}$/.test(expectedPackageKey))
+        throw new Error("插件包身份无效");
+      if (!preferences.enabled(id, false)) throw new Error("插件未启用");
+      const maintenance = await updates.list();
+      if (maintenance.some(item => item.id === id && item.blocked))
+        throw new Error("插件更新尚未恢复");
+      const artifact = await packages.load(id, expectedPackageKey);
+      const source = (await updates.sources([id]))[id];
+      assertDesktopPackageSource(artifact.manifest, source, API_ORIGIN, app.isPackaged);
+      if (!preferences.enabled(id, false)) throw new Error("插件未启用");
+      return artifact;
+    });
     ipcMain.handle("plugin-local:scan", async () => {
       const maintenance = await updates.list();
-      const result = await discoverPlugins(directory(), app.getVersion(), packageIntegrityCache);
+      const result = await discoverPlugins(directory(), app.getVersion());
       const sources = await updates.sources(result.entries.map(entry => entry.id));
       return {
         ...result,
@@ -496,10 +502,10 @@ export default {
             source: sources[entry.id],
             enabled: preferences.enabled(entry.id, false),
           };
-          if (entry.artifact) {
+          if (entry.manifest) {
             try {
               assertDesktopPackageSource(
-                entry.artifact.manifest,
+                entry.manifest,
                 sources[entry.id],
                 API_ORIGIN,
                 app.isPackaged
@@ -507,13 +513,13 @@ export default {
             } catch (error) {
               return {
                 ...sourced,
-                artifact: undefined,
+                manifest: undefined,
                 error: error instanceof Error ? error.message : String(error),
               };
             }
           }
           return blocked
-            ? { ...sourced, artifact: undefined, error: blocked.error ?? "更新尚未恢复，暂不加载" }
+            ? { ...sourced, manifest: undefined, error: blocked.error ?? "更新尚未恢复，暂不加载" }
             : sourced;
         }),
       };
@@ -544,7 +550,7 @@ export default {
     ipcMain.handle(
       "plugin-local:publish-config",
       async (_event, id: string, config: import("@tau/plugins").JsonValue) => {
-        const artifact = await readPluginPackage(path.join(directory(), id), app.getVersion());
+        const artifact = await packages.load(id);
         if (artifact.manifest.id !== id) throw new Error("插件身份无效");
         await userSetting.updatePublishPlugin(id, copyJson(config));
       }
@@ -563,7 +569,7 @@ export default {
     ipcMain.handle(
       "plugin-local:sync-config",
       async (_event, id: string, config: import("@tau/plugins").JsonValue) => {
-        const artifact = await readPluginPackage(path.join(directory(), id), app.getVersion());
+        const artifact = await packages.load(id);
         if (artifact.manifest.id !== id) throw new Error("插件身份无效");
         await userSetting.updateProviderPlugin("sync", id, copyJson(config));
       }
@@ -571,7 +577,7 @@ export default {
     ipcMain.handle(
       "plugin-local:upload-config",
       async (_event, id: string, config: import("@tau/plugins").JsonValue) => {
-        const artifact = await readPluginPackage(path.join(directory(), id), app.getVersion());
+        const artifact = await packages.load(id);
         if (artifact.manifest.id !== id) throw new Error("插件身份无效");
         await userSetting.updateProviderPlugin("imageBed", id, copyJson(config));
       }
@@ -618,6 +624,7 @@ export default {
           async () => {
             await stopPluginBackend(id);
             await updates.uninstall(id);
+            packages.invalidate(id);
             revokePluginWindows(id);
             await preferences.forget(id);
             await getPluginPermissionStore().forget(id);

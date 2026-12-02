@@ -12,7 +12,6 @@ import type { RuntimeSession } from "../collaboration/types";
 import type { PreparedSharedReplacement } from "../collaboration/shared-content-replacement";
 import type { CollaborationLocalStore } from "../collaboration/local-store";
 import { contentRevision } from "../collaboration/content-sessions";
-import { localSessionId } from "../collaboration/session-identity";
 import databaseModule from "../database";
 import type { ScopedWriteOptions } from "./agent/suggestion-service";
 import {
@@ -122,6 +121,9 @@ export async function openSharedContent(
     const { default: modules } = await import("../../module-init/ModuleInitManager");
     const ready = await modules.initModule("collaboration");
     if (!ready.success) throw new Error("COLLABORATION_UNAVAILABLE: " + ready.error);
+    await (
+      await import("../collaboration")
+    ).default.forLibrary(runtime.databaseForEvent(event).name);
   }
   check();
   if (!runtime.sharing) throw new Error("COLLABORATION_UNAVAILABLE: 共享服务尚未就绪");
@@ -183,7 +185,7 @@ export function restoreDemotion(
   const head = repository.head();
   if (
     !head ||
-    id !== localSessionId(db.name, source.contentId, head.createdAt) ||
+    id !== runtime.sessionId(db, source.contentId, head.createdAt) ||
     head.createdAt !== source.contentCreatedAt ||
     !head.librarySourceId ||
     head.librarySourceId !== source.librarySourceId ||

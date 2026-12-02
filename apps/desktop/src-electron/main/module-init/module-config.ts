@@ -6,6 +6,7 @@ import settingModule from "../modules/setting";
 import resourceModule from "../modules/resource";
 import fileModule from "../modules/file";
 import extraModule from "../modules/extra";
+import dataTableIoModule from "../modules/data-table-io";
 import fetchModule from "../modules/fetch";
 import pluginLocalModule from "../modules/plugin-local";
 import { registerPluginSecrets } from "../modules/plugin-secrets";
@@ -29,8 +30,13 @@ import skillModule from "../modules/skill";
 import onlineVideoCacheModule from "../modules/online-video-cache";
 import remoteVideoCacheModule from "../modules/remote-video-cache";
 import remoteAudioCacheModule from "../modules/remote-audio-cache";
+import audioPeaksModule from "../modules/audio-peaks";
+import onlineAudioCacheModule from "../modules/online-audio-cache";
+import audioRecordingModule from "../modules/audio-recording";
+import speakerDiarizationModule from "../modules/speaker-diarization";
 import remoteImageCacheModule from "../modules/remote-image-cache";
 import publishModule from "../modules/publish";
+import publicShareModule from "../modules/public-share";
 import { initNotificationLocale } from "../modules/notification-locale";
 import todoReminderModule from "../modules/todo-reminder";
 import holidayServiceModule from "../modules/holiday-service";
@@ -41,8 +47,8 @@ import markitdownModule from "../modules/markitdown";
 import embeddingModelManager from "../modules/embedding-model-manager";
 import vibeLearningDBManager from "../modules/vibe-learning-db";
 import vibeLearningIndexQueue from "../modules/vibe-learning-index-queue";
-import videoNoteIndexDBManager from "../modules/video-note-index-db";
-import videoNoteIndexQueue from "../modules/video-note-index-queue";
+import videoNoteIndexDBManager, { audioNoteIndexDBManager } from "../modules/video-note-index-db";
+import videoNoteIndexQueue, { audioNoteIndexQueue } from "../modules/video-note-index-queue";
 import mainContentFtsIndexQueue from "../modules/main-content-fts-index-queue";
 import domainEventsModule from "../modules/domain-events";
 import mainContentVecIndexQueue from "../modules/main-content-vec-index-queue";
@@ -161,6 +167,12 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
     dependencies: ["logger"],
     init: () => extraModule.init(),
   },
+  {
+    name: "data-table-io",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger"],
+    init: () => dataTableIoModule.init(),
+  },
   { name: "fetch", layer: InitLayer.BACKGROUND, dependencies: [], init: () => fetchModule.init() },
   {
     name: "plugin-local",
@@ -216,6 +228,30 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
     layer: InitLayer.BACKGROUND,
     dependencies: ["logger", "resource"],
     init: () => remoteAudioCacheModule.init(),
+  },
+  {
+    name: "online-audio-cache",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger", "resource"],
+    init: async () => onlineAudioCacheModule.init(),
+  },
+  {
+    name: "audio-recording",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger", "database"],
+    init: async () => audioRecordingModule.init(),
+  },
+  {
+    name: "speaker-diarization",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger", "database"],
+    init: async () => speakerDiarizationModule.init(),
+  },
+  {
+    name: "audio-peaks",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger"],
+    init: async () => audioPeaksModule.init(),
   },
   {
     name: "remote-image-cache",
@@ -329,6 +365,12 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
       publishModule.init();
     },
   },
+  {
+    name: "public-share",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger", "database"],
+    init: () => publicShareModule.init(),
+  },
 
   // 功能模块
   {
@@ -374,6 +416,18 @@ export const MODULE_CONFIGS: ModuleConfig[] = [
     layer: InitLayer.BACKGROUND,
     dependencies: ["logger", "database", "video-note-index-db"],
     init: () => videoNoteIndexQueue.init(),
+  },
+  {
+    name: "audio-note-index-db",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger", "database"],
+    init: () => audioNoteIndexDBManager.init(),
+  },
+  {
+    name: "audio-note-index-queue",
+    layer: InitLayer.BACKGROUND,
+    dependencies: ["logger", "database", "audio-note-index-db"],
+    init: () => audioNoteIndexQueue.init(),
   },
   {
     name: "knowledge-map-builder",

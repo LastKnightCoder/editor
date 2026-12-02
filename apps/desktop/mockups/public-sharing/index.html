@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>公开分享 · 设计稿</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="sharing.css" />
+<style>
+  .cards { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); margin-top: 22px; }
+  .cards a { display: block; padding: 16px 18px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-card); color: var(--ink-1); text-decoration: none; }
+  .cards a:hover { box-shadow: var(--shadow-lift); }
+  .cards b { font-size: 14px; } .cards p { margin: 4px 0 0; color: var(--ink-2); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <header><h1>公开分享 · 设计稿</h1><p>依据 docs/tasks/public-sharing/README.md。三个界面：客户端发布与管理、公开阅读页、运营后台。暖纸主题 token，明暗可切换；参数数值为占位。</p></header>
+  <div class="cards">
+    <a href="client.html"><b>客户端</b><p>入口、发布/更新面板的 9 种状态、分享管理列表与其他状态、设备关联与空间合并。</p></a>
+    <a href="reader.html"><b>公开阅读页</b><p>桌面与手机宽度、插件与资源的局部占位、举报浮层、4 种无法查看的状态页。</p></a>
+    <a href="admin.html"><b>运营后台</b><p>按链接检索与三段状态、受控预览、停止公开/恢复许可/封禁空间、举报队列、处置记录、限流参数。</p></a>
+  </div>
+</div>
+</body>
+</html>

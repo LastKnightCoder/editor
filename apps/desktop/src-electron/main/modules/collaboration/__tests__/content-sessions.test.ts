@@ -37,6 +37,7 @@ import { SqliteContentProjection } from "../../content-runtime/sqlite-content-pr
 import { setDocTaskReminders } from "../../doc-tasks/query";
 import { remindersDigest } from "@tau/shared/reminders";
 import ContentTable from "../../tables/content";
+import VideoNoteItemTable from "../../tables/video-note-item";
 import { createTaskIdPatcher } from "@tau/editor/extensions/list/task-ids";
 import MAIN_SCHEMA_SQL from "../../../../../../../packages/db-schema/schema/main.sql?raw";
 import { must } from "../../../test-support";
@@ -149,6 +150,51 @@ async function nodeRuntime() {
 }
 
 describe("本机内容会话", () => {
+  it("清空视频笔记标题同步会话与其他正文入口，后续投影不会恢复旧标题", async () => {
+    const db = database();
+    const session = await runtime();
+    registerContentSession(db, 7, session);
+    db.exec(
+      "INSERT INTO video_notes(id,create_time,update_time,meta_info) VALUES(1,1,1,'{}'); INSERT INTO video_note_item(id,create_time,update_time,video_note_id,content_id,title) VALUES(1,1,1,1,7,'标题'); INSERT INTO articles(id,create_time,update_time,content_id,title) VALUES(1,1,1,7,'标题')"
+    );
+    const events: string[] = [];
+    VideoNoteItemTable.update(
+      db,
+      { id: 1, title: "" },
+      {
+        broadcastAll: channel => {
+          events.push(channel);
+        },
+        broadcastOthers: () => undefined,
+      }
+    );
+    expect(session.doc.getText("title").toString()).toBe("");
+    projectContentTitle(db, 7, session.doc.getText("title").toString());
+    expect(VideoNoteItemTable.getById(db, 1)?.title).toBe("");
+    expect(db.prepare("SELECT title FROM articles WHERE id=1").get()).toEqual({ title: "" });
+    expect(events).toContain("video-note-item:updated");
+    expect(events).toContain("article:updated");
+  });
+
+  it("标题投影失败时回滚视频笔记与文章，不向会话发布或广播未提交标题", async () => {
+    const db = database();
+    const session = await runtime();
+    registerContentSession(db, 7, session);
+    db.exec(
+      "INSERT INTO video_notes(id,create_time,update_time,meta_info) VALUES(1,1,1,'{}'); INSERT INTO video_note_item(id,create_time,update_time,video_note_id,content_id,title) VALUES(1,1,1,1,7,'标题'); INSERT INTO articles(id,create_time,update_time,content_id,title) VALUES(1,1,1,7,'标题'); CREATE TRIGGER reject_article_title BEFORE UPDATE OF title ON articles BEGIN SELECT RAISE(ABORT, 'title rejected'); END"
+    );
+    const broadcast = vi.fn();
+    expect(() =>
+      VideoNoteItemTable.update(
+        db,
+        { id: 1, title: "新标题" },
+        { broadcastAll: broadcast, broadcastOthers: broadcast }
+      )
+    ).toThrow("title rejected");
+    expect(VideoNoteItemTable.getById(db, 1)?.title).toBe("标题");
+    expect(session.doc.getText("title").toString()).toBe("标题");
+    expect(broadcast).not.toHaveBeenCalled();
+  });
   it("新格式经实际读取、宿主补丁和主库投影保存，重复投影不产生写入", async () => {
     const db = database();
     const { session, contracts } = await nodeRuntime();
@@ -458,14 +504,18 @@ describe("本机内容会话", () => {
     db.exec(
       "INSERT INTO articles(id,title,create_time,update_time,content_id,tags,banner_bg) VALUES (1,'文章',1,1,7,'[\"标签\"]','cover'); INSERT INTO project_item(id,title,create_time,update_time,content_id) VALUES (2,'项目',1,1,7); INSERT INTO project_item(id,title,create_time,update_time,content_id,tags) VALUES (3,'知识库',1,1,7,'[\"知识库标签\"]'); INSERT INTO cards(id,create_time,update_time,content_id,tags) VALUES (4,1,1,7,'[\"卡片标签\"]');"
     );
+    const metadata = ["articles", "project_item", "cards"].map(table =>
+      db.prepare(`SELECT tags FROM ${table} ORDER BY id`).all()
+    );
     expect(projectContentTitle(db, 7, "统一标题")).toHaveLength(3);
     for (const table of ["articles", "project_item"])
       expect(db.prepare(`SELECT title FROM ${table}`).get()).toEqual({ title: "统一标题" });
-    expect(db.prepare("SELECT tags,banner_bg FROM articles").get()).toEqual({
-      tags: '["标签"]',
-      banner_bg: "cover",
-    });
-    expect(db.prepare("SELECT tags FROM cards").get()).toEqual({ tags: '["卡片标签"]' });
+    expect(db.prepare("SELECT banner_bg FROM articles").get()).toEqual({ banner_bg: "cover" });
+    expect(
+      ["articles", "project_item", "cards"].map(table =>
+        db.prepare(`SELECT tags FROM ${table} ORDER BY id`).all()
+      )
+    ).toEqual(metadata);
     expect(projectContentTitle(db, 7, "统一标题")).toHaveLength(0);
   });
 

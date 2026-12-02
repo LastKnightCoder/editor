@@ -2,6 +2,7 @@ import { act, createRef, useContext } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import Database, { type DatabaseRef } from "../Database";
+import { createDatabaseStore } from "../DatabaseStore";
 import type { DatabaseStoreType } from "../DatabaseContext";
 import type { DatabaseProps } from "../types";
 
@@ -233,4 +234,89 @@ it("搜索范围按相关性呈现，清空后恢复内部行序和分组", asyn
   await act(async () => ref.current!.setQuery({ searchResults: null, grouping: "view" }));
   expect(host.textContent).toBe("2,1");
   expect(mocks.store!.getState().viewConfig).toBe(before);
+});
+
+it("旧快照合并保留读取期间新增的列和修改的行", () => {
+  const columns = [{ id: "title", title: "名称", type: "text" }];
+  const initial = [{ id: "r", title: "初始", remote: 0 }];
+  const store = createDatabaseStore(columns, initial);
+  store.getState().addColumn({ id: "local", title: "本地列", type: "text" });
+  store.getState().updateCellValue("r", "title", "新草稿");
+  store
+    .getState()
+    .dispatch(
+      { type: "dataset.reconcile", columns, rows: [{ id: "r", title: "初始", remote: 1 }] },
+      "external"
+    );
+  expect(store.getState().columns.map(c => c.id)).toContain("local");
+  expect(store.getState().rows[0]).toMatchObject({ title: "新草稿", remote: 1 });
+});
+
+it("自关联的确认回写保留撤销与重做，两端随同恢复", () => {
+  const columns = [
+    {
+      id: "forward",
+      title: "前置",
+      type: "relation",
+      config: { targetTableId: 1, reverseColumnId: "back" },
+    },
+    {
+      id: "back",
+      title: "后续",
+      type: "relation",
+      config: { targetTableId: 1, reverseColumnId: "forward" },
+    },
+  ];
+  const initial = [
+    { id: "a", forward: [], back: [] },
+    { id: "b", forward: [], back: [] },
+  ];
+  const store = createDatabaseStore(columns, initial);
+  store
+    .getState()
+    .dispatch(
+      { type: "related.receive", related: { selfId: 1, tables: new Map(), missing: new Set() } },
+      "external"
+    );
+  store.getState().updateCellValue("b", "forward", ["a"]);
+  const submitted = { columns: store.getState().columns, rows: store.getState().rows };
+  expect(submitted.rows.find(r => r.id === "a")?.back).toEqual(["b"]);
+  store.getState().dispatch({ type: "dataset.reconcile", ...submitted, submitted }, "external");
+  store.getState().undo();
+  expect(store.getState().rows.find(r => r.id === "a")?.back).toEqual([]);
+  expect(store.getState().rows.find(r => r.id === "b")?.forward).toEqual([]);
+  store.getState().redo();
+  expect(store.getState().rows.find(r => r.id === "a")?.back).toEqual(["b"]);
+});
+
+it("较早保存的确认不覆盖后续列配置，反向身份随确认进入撤销快照", () => {
+  const store = createDatabaseStore([{ id: "title", title: "名称", type: "text" }], [{ id: "r" }]);
+  store.getState().addColumn({
+    id: "rel",
+    title: "关联",
+    type: "relation",
+    config: { targetTableId: 2, limit: "many", reverseTitle: "反向" },
+  });
+  const submitted = { columns: store.getState().columns, rows: store.getState().rows };
+  store.getState().editColumn("rel", { title: "改名" });
+  const confirmed = {
+    columns: submitted.columns.map(c =>
+      c.id === "rel"
+        ? { ...c, config: { targetTableId: 2, limit: "many", reverseColumnId: "reverse" } }
+        : c
+    ),
+    rows: submitted.rows,
+  };
+  store.getState().dispatch({ type: "dataset.reconcile", ...confirmed, submitted }, "external");
+  expect(store.getState().columns.find(c => c.id === "rel")).toMatchObject({
+    title: "改名",
+    config: { reverseColumnId: "reverse" },
+  });
+  store.getState().undo();
+  expect(store.getState().columns.find(c => c.id === "rel")).toMatchObject({
+    title: "关联",
+    config: { reverseColumnId: "reverse" },
+  });
+  store.getState().undo();
+  expect(store.getState().columns.some(c => c.id === "rel")).toBe(false);
 });

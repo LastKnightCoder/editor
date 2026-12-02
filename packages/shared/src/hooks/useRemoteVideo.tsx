@@ -23,6 +23,12 @@ export interface UseRemoteVideoResult {
   streamProgress: RemoteVideoStreamProgress | null;
   /** 失败后重新取源 */
   retry: () => void;
+  needsDownload: boolean;
+  cached: boolean;
+}
+
+interface RemoteVideoOptions {
+  autoDownload?: boolean;
 }
 
 // Platform-agnostic progress type
@@ -60,14 +66,25 @@ const errorMessage = (error: unknown, presentation: ErrorPresentation) =>
   (error instanceof Error ? error.message : presentation.t("error.fallback"));
 
 // Base hook with explicit dependencies
-export function useRemoteVideo(src?: string, deps?: UseRemoteVideoDeps): UseRemoteVideoResult {
+export function useRemoteVideo(
+  src?: string,
+  deps?: UseRemoteVideoDeps,
+  options: RemoteVideoOptions = {}
+): UseRemoteVideoResult {
   const { t } = useRemoteVideoI18n();
   const presentation = useRef<ErrorPresentation>({ t, deps });
   presentation.current = { t, deps };
-  const [videoUrl, setVideoUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<{ cause: unknown } | null>(null);
-  const [streamProgress, setStreamProgress] = useState<RemoteVideoStreamProgress | null>(null);
+  const { autoDownload = true } = options;
+  const empty = (source: string | undefined) => ({
+    source,
+    videoUrl: null as string | null,
+    loading: !!source,
+    error: null as { cause: unknown } | null,
+    streamProgress: null as RemoteVideoStreamProgress | null,
+    needsDownload: false,
+    cached: false,
+  });
+  const [state, setState] = useState(() => empty(src));
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt(value => value + 1), []);
 
@@ -78,10 +95,35 @@ export function useRemoteVideo(src?: string, deps?: UseRemoteVideoDeps): UseRemo
     }
 
     if (!src) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setState(empty(src));
+    const patch = (value: Partial<typeof state>) => {
+      if (!cancelled)
+        setState(current => (current.source === src ? { ...current, ...value } : current));
+    };
+    const complete = (videoUrl: string, fileSize: number, cached: boolean) => {
+      patch({
+        videoUrl,
+        loading: false,
+        error: null,
+        cached: true,
+        needsDownload: false,
+        streamProgress: {
+          downloaded: fileSize,
+          total: fileSize,
+          stage: "completed",
+          percent: 100,
+          code: cached ? "video.remote.cached" : "video.remote.completed",
+          params: { fileSize },
+        },
+      });
+      timer = setTimeout(() => patch({ streamProgress: null }), 2000);
+    };
 
     // Only handle remote URLs
     if (!deps.isRemoteUrl(src)) {
-      setVideoUrl(src);
+      patch({ videoUrl: src, loading: false });
       return;
     }
 
@@ -90,95 +132,74 @@ export function useRemoteVideo(src?: string, deps?: UseRemoteVideoDeps): UseRemo
         // Check if already cached
         const cacheStatus = await deps.getCacheStatus(src);
 
+        if (cancelled) return;
         if (cacheStatus?.cached && cacheStatus.localPath) {
-          console.log("[useRemoteVideo] Video already cached:", cacheStatus.localPath);
-          setVideoUrl(cacheStatus.localPath);
-          setStreamProgress({
-            downloaded: cacheStatus.fileSize || 0,
-            total: cacheStatus.fileSize || 0,
-            stage: "completed",
-            message: `Using cached file (${((cacheStatus.fileSize || 0) / 1024 / 1024).toFixed(2)}MB)`,
-            code: "video.remote.cached",
-            params: { fileSize: cacheStatus.fileSize || 0 },
-            percent: 100,
-          });
-
-          setTimeout(() => {
-            setStreamProgress(null);
-          }, 2000);
-
+          complete(cacheStatus.localPath, cacheStatus.fileSize || 0, true);
+          return;
+        }
+        if (!autoDownload) {
+          patch({ loading: false, needsDownload: true });
           return;
         }
 
         // Not cached, start download
-        setLoading(true);
-        setError(null);
-        setStreamProgress({
-          downloaded: 0,
-          total: 0,
-          stage: "downloading",
-          message: "Starting video download...",
-          code: "video.remote.start",
-          percent: 0,
+        patch({
+          loading: true,
+          error: null,
+          streamProgress: {
+            downloaded: 0,
+            total: 0,
+            stage: "downloading",
+            message: "Starting video download...",
+            code: "video.remote.start",
+            percent: 0,
+          },
         });
 
         // Cache the video with progress
         const result = await deps.cacheVideo({ url: src }, progress => {
-          setStreamProgress({
-            downloaded: progress.downloaded || 0,
-            total: progress.total || 0,
-            stage: progress.stage as "downloading" | "completed" | "error",
-            message: progress.message,
-            code: progress.code,
-            params: progress.params,
-            fraction: progress.fraction,
-            percent: progress.progress,
+          patch({
+            streamProgress: {
+              downloaded: progress.downloaded || 0,
+              total: progress.total || 0,
+              stage: progress.stage as "downloading" | "completed" | "error",
+              message: progress.message,
+              code: progress.code,
+              params: progress.params,
+              fraction: progress.fraction,
+              percent: progress.progress,
+            },
           });
         });
-
-        setVideoUrl(result.localUrl);
-
-        setStreamProgress({
-          downloaded: result.fileSize,
-          total: result.fileSize,
-          stage: "completed",
-          code: result.cached ? "video.remote.cached" : "video.remote.completed",
-          params: { fileSize: result.fileSize },
-          message: result.cached
-            ? `Using cached file (${(result.fileSize / 1024 / 1024).toFixed(2)}MB)`
-            : `Download completed (${(result.fileSize / 1024 / 1024).toFixed(2)}MB)`,
-          percent: 100,
-        });
-
-        setTimeout(() => {
-          setStreamProgress(null);
-        }, 2000);
+        if (!cancelled) complete(result.localUrl, result.fileSize, result.cached);
       } catch (err) {
+        if (cancelled) return;
         console.error("Failed to process remote video:", err);
-        setError({ cause: err });
+        patch({ error: { cause: err }, videoUrl: src });
         deps.showError(
           presentation.current.t("error.notice", { error: errorMessage(err, presentation.current) })
         );
-
-        // Fallback to original URL on error
-        setVideoUrl(src);
       } finally {
-        setLoading(false);
+        patch({ loading: false });
       }
     };
 
     processVideo();
 
     return () => {
-      setStreamProgress(null);
+      cancelled = true;
+      clearTimeout(timer);
     };
-  }, [src, deps, attempt]);
+  }, [src, deps, attempt, autoDownload]);
 
+  const current = state.source === src ? state : empty(src);
   return {
-    videoUrl,
-    loading,
-    error: error ? errorMessage(error.cause, presentation.current) : null,
-    streamProgress,
+    videoUrl: current.videoUrl,
+    loading: current.loading,
+    streamProgress: current.streamProgress,
+    needsDownload: current.needsDownload,
+    cached: current.cached,
+    error: current.error ? errorMessage(current.error.cause, presentation.current) : null,
     retry,
   };
 }
@@ -187,12 +208,15 @@ export function useRemoteVideo(src?: string, deps?: UseRemoteVideoDeps): UseRemo
 const RemoteVideoDepsContext = createContext<UseRemoteVideoDeps | null>(null);
 
 // Convenience hook that gets deps from context
-export function useRemoteVideoWithContext(src?: string): UseRemoteVideoResult {
+export function useRemoteVideoWithContext(
+  src?: string,
+  options?: RemoteVideoOptions
+): UseRemoteVideoResult {
   const deps = useContext(RemoteVideoDepsContext);
   if (!deps) {
     throw new Error("useRemoteVideoWithContext must be used within RemoteVideoDepsProvider");
   }
-  return useRemoteVideo(src, deps);
+  return useRemoteVideo(src, deps, options);
 }
 
 // Provider component

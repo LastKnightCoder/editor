@@ -16,11 +16,16 @@
   "event.calendarRequired": "请先创建一个日历",
   "event.added": "已添加到 {{date}} · {{calendar}}",
   "event.failed": "添加失败",
-  "event.placeholder": "快速添加：明天 3 点 评审 #工作",
+  "event.placeholder": "添加日程：试试「明天 3 点 评审 @会议室 #工作」或「周五 10:00-11:30 牙医」",
   "todo.noGroup": "先新建一个项目，再添加任务",
   "todo.placeholder": "添加任务：试试「明天 17:00 交周报 !高 @评审 #项目」或「每周一、四 周会」",
   "todo.enter": "回车添加",
   "todo.parsed": "识别为",
   "todo.title": "标题：{{title}}",
-  "todo.empty": "（空）"
+  "todo.empty": "（空）",
+  "event.noCalendar": "先新建一个日历，再添加日程",
+  "event.calendar": "选择日历（也可以在输入里写 #日历）",
+  "event.open": "打开",
+  "event.titleMissing": "还没写标题",
+  "event.jump": "回车后跳到 {{date}}"
 }

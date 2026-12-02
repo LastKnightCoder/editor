@@ -1,7 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rusqlite::{
-    functions::FunctionFlags, params, Connection, OptionalExtension, TransactionBehavior,
-};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use std::path::Path;
 use tauri::AppHandle;
@@ -64,7 +62,7 @@ fn capture_inner(
     preview: Option<i64>,
     publication: Option<&crate::history_preparation::HistoryPreparationPayload>,
 ) -> Result<bool, String> {
-    let encoded_backup = {
+    {
         let cache = Connection::open(cache_path).map_err(|e| e.to_string())?;
         let columns = cache
             .prepare("PRAGMA table_info(library_history_backup)")
@@ -110,22 +108,6 @@ fn capture_inner(
             }
             tx.commit().map_err(|e| e.to_string())?;
         }
-        columns.iter().any(|(name, _)| name == "payload_codec")
-    };
-    if encoded_backup {
-        db.create_scalar_function(
-            "tau_history_payload",
-            2,
-            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-            |context| {
-                let codec = context.get::<String>(0)?;
-                let bytes = context.get::<Vec<u8>>(1)?;
-                crate::database::legacy_history_payload::decode(&codec, &bytes).map_err(|error| {
-                    rusqlite::Error::UserFunctionError(Box::new(std::io::Error::other(error)))
-                })
-            },
-        )
-        .map_err(|e| e.to_string())?;
     }
     db.execute(
         "ATTACH DATABASE ? AS history_cache",
@@ -147,27 +129,25 @@ fn capture_inner(
         let capture = (|| -> rusqlite::Result<()> {
             tx.execute_batch(archive_sql!("documents"))?;
             tx.execute(archive_sql!("select-documents"), [document])?;
-            tx.execute_batch(&if encoded_backup {archive_sql!("recover").replace("b.state","CASE WHEN b.state IS NULL THEN NULL ELSE tau_history_payload(b.payload_codec,b.state) END")} else {archive_sql!("recover").to_owned()})?;
+            crate::history_payload::prepare_backup(&tx)?;
+            tx.execute_batch(archive_sql!("recover"))?;
             for input in [archive_sql!("closed-input"), archive_sql!("mobile-input")] {
                 tx.execute_batch(input)?;
                 tx.execute_batch(archive_sql!("resolve-versions"))?;
                 tx.execute_batch(archive_sql!("capture"))?;
+                for document in selected_documents(&tx)? {
+                    crate::history_retention::hydrate(&tx, &document)?;
+                }
                 tx.execute_batch("DROP VIEW temp.history_payload; DROP VIEW temp.history_input; DROP VIEW temp.history_raw")?;
             }
             if document.is_none() || preview.is_some() || publication.is_some() {
                 tx.execute(archive_sql!("fix-versions"), [preview])?;
             }
+            for document in selected_documents(&tx)? {
+                crate::history_retention::retain_document(&tx, &document)?;
+            }
             if replacing {
-                tx.execute_batch(&if encoded_backup {
-                    archive_sql!("preserve")
-                        .replace(
-                            "metadata,state,retired)",
-                            "metadata,state,retired,payload_codec)",
-                        )
-                        .replace("v.state,v.retired", "v.state,v.retired,'raw'")
-                } else {
-                    archive_sql!("preserve").to_owned()
-                })?;
+                tx.execute_batch(archive_sql!("preserve"))?;
             }
             if document.is_none() || preview.is_some() || publication.is_some() {
                 tx.execute("UPDATE history_cache.local_content_history AS e SET metadata=json_set(metadata,'$.sealed',json('true'))
@@ -194,6 +174,11 @@ fn capture_inner(
         (Err(error), _) | (_, Err(error)) => Err(error),
         (Ok(prepared), Ok(())) => Ok(prepared),
     }
+}
+
+fn selected_documents(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare("SELECT d.document_id FROM temp.history_documents d WHERE EXISTS(SELECT 1 FROM content_history_versions v WHERE v.document_id=d.document_id)")?
+        .query_map([],|r|r.get(0))?.collect()
 }
 
 pub(crate) fn read(
@@ -296,6 +281,16 @@ pub(crate) fn read_versions(
     };
     let (raw, previous,key,undone):(String,Option<i64>,String,bool)=db.query_row("SELECT metadata,previous_sequence,version_key,undone FROM temp.history_version_entries WHERE document_id=? AND sequence=?",params![document,sequence],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(|e|e.to_string())?;
     let entry: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let updates = read_updates(db, document, sequence)?;
+    let previous_updates = previous
+        .map(|seq| read_updates(db, document, seq))
+        .transpose()?;
+    Ok(
+        json!({"entry":entry,"updates":updates,"previousSequence":previous,"previousUpdates":previous_updates,"versionKey":key,"undone":undone}),
+    )
+}
+
+fn read_updates(db: &Connection, document: &str, sequence: i64) -> Result<Vec<String>, String> {
     let mut stmt = db
         .prepare(archive_sql!("read"))
         .map_err(|e| e.to_string())?;
@@ -307,14 +302,14 @@ pub(crate) fn read_versions(
         if updates.is_empty() && !row.get::<_, bool>(1).map_err(|e| e.to_string())? {
             return Err("历史版本缺少起点".into());
         }
-        updates.push(STANDARD.encode(row.get::<_, Vec<u8>>(0).map_err(|e| e.to_string())?));
+        let payload = row.get::<_, Vec<u8>>(0).map_err(|e| e.to_string())?;
+        let codec = row.get::<_, String>(4).map_err(|e| e.to_string())?;
+        updates.push(STANDARD.encode(crate::history_payload::decode(&codec, &payload)?));
     }
     if updates.is_empty() {
         return Err("历史版本缺少数据".into());
     }
-    Ok(
-        json!({"entry":entry,"updates":updates,"previousSequence":previous,"versionKey":key,"undone":undone}),
-    )
+    Ok(updates)
 }
 
 #[cfg(test)]

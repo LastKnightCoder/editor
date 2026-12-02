@@ -89,6 +89,41 @@ describe("data_table_pending_releases 物理回收（D-136 追记）", () => {
     expect(tablePendingAt(table.id)).toBeUndefined();
   });
 
+  it("逐行释放与复活仍按单元格和行正文的重复次数对账", () => {
+    const first = pendingContent(),
+      second = pendingContent();
+    const table = DataTableTable.create(db, {
+      columns: [RICH_TEXT_COLUMN],
+      rows: [
+        { id: "r1", rt: cell(first), detailContentId: second },
+        { id: "r2", rt: cell(first), detailContentId: first },
+      ],
+    });
+    expect([refCount(first), refCount(second)]).toEqual([3, 1]);
+    DataTableTable.remove(db, table.id);
+    expect([refCount(first), refCount(second)]).toEqual([0, 0]);
+    DataTableTable.incrementRefCount(db, table.id);
+    expect([refCount(first), refCount(second)]).toEqual([3, 1]);
+    expect(contentPendingAt(first)).toBeUndefined();
+    expect(contentPendingAt(second)).toBeUndefined();
+  });
+
+  it("纯文本列的大表仍持有行正文，重复释放与复活不遗漏行引用", () => {
+    const content = pendingContent();
+    const table = DataTableTable.create(db, {
+      columns: [{ id: "name", title: "Name", type: "text" }],
+      rows: [
+        { id: "r1", name: "文本", detailContentId: content },
+        { id: "r2", name: "其它", detailContentId: content },
+      ],
+    });
+    expect(refCount(content)).toBe(2);
+    DataTableTable.remove(db, table.id);
+    expect(refCount(content)).toBe(0);
+    DataTableTable.incrementRefCount(db, table.id);
+    expect(refCount(content)).toBe(2);
+  });
+
   it("到期且无任何引用：删除表与视图、清除登记，正文引用不再变化", () => {
     const { tableId, contentId } = releasedTable();
     expect(refCount(contentId)).toBe(0);

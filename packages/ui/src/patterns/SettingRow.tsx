@@ -12,11 +12,14 @@ export const ROW_DIVIDER =
   "relative [&+&]:before:border-line-2 [&+&]:before:absolute [&+&]:before:inset-x-3 [&+&]:before:top-0 [&+&]:before:border-t";
 
 export function SettingRow({
+  id,
   title,
   description,
   children,
   className,
 }: {
+  /** 供外部定位到这一行（如从提示跳进设置时滚动并提示） */
+  id?: string;
   title: ReactNode;
   description?: ReactNode;
   children?: ReactNode;
@@ -24,6 +27,7 @@ export function SettingRow({
 }) {
   return (
     <div
+      id={id}
       className={clsx(
         "rounded-tau-sm flex min-h-14 items-center gap-4 px-3 py-[11px]",
         ROW_DIVIDER,
@@ -31,7 +35,7 @@ export function SettingRow({
       )}
     >
       <div className="min-w-0 flex-1">
-        <div className="text-tau-body-lg text-ink-1 font-medium leading-snug">{title}</div>
+        <div className="text-tau-body-lg text-ink-1 leading-snug font-medium">{title}</div>
         {description && (
           <div className="text-tau-meta text-ink-2 mt-0.5 leading-normal">{description}</div>
         )}

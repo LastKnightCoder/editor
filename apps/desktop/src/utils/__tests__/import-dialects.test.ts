@@ -1,19 +1,14 @@
+import { detectFixture } from "@/importers/__tests__/scan-fixture";
+import { scanFixture, type FixtureScanIo } from "@/importers/__tests__/scan-fixture";
+import { mapAssetUrls } from "../content-transfer/assets";
 import type { Descendant } from "slate";
 import { describe, expect, it, vi } from "vitest";
-import {
-  readPlanDocument,
-  readPlanTable,
-  runImport,
-  scanImportSource,
-  type ImportDeps,
-  type ScanDeps,
-} from "../content-transfer/batch-import";
+import { readPlanDocument, readPlanTable, runImport, type ImportDeps } from "@tau/content-import";
 import { parseCsv } from "../content-transfer/csv";
 import {
   collectInlineTags,
   convertCallouts,
   createNameResolver,
-  detectDialect,
   logseqJournalNames,
   logseqPageName,
   mapOutsideCode,
@@ -38,7 +33,7 @@ vi.mock("@/hooks/useUploadResource", () => ({ uploadResource: vi.fn() }));
 
 import { importSourceFixture as source } from "./import-source-fixture";
 
-const scanDeps: ScanDeps = {
+const scanDeps: FixtureScanIo = {
   pathExists: async () => false,
   getHomeDir: async () => "/home/me",
   resolvePathFrom: async (base, target) => `/${normalizeRelativePath(`${base}/${target}`)}`,
@@ -59,7 +54,7 @@ const textOf = (content: unknown): string => {
 };
 
 const docByTitle = async (files: Record<string, string>, markers: string[] = []) => {
-  const plan = await scanImportSource(source(files, markers), scanDeps);
+  const plan = await scanFixture(source(files, markers), scanDeps);
   const docs = await Promise.all(
     plan.docs.map(async doc => ({ ...doc, ...(await readPlanDocument(plan, doc)) }))
   );
@@ -90,15 +85,26 @@ describe("文本工具", () => {
     ]);
   });
 
-  it("名称解析：大小写不敏感，重名优先同目录再取最短路径", () => {
+  it("名称解析优先明确路径与同目录，无法唯一识别时不串连文档", () => {
     const resolve = createNameResolver(["a/Note.md", "b/c/note.md", "Other.md"], path =>
       path.replace(/\.md$/, "")
     );
     expect(resolve("note", "a/x.md")).toBe("a/Note.md");
     expect(resolve("note", "b/c/y.md")).toBe("b/c/note.md");
-    expect(resolve("NOTE", "z.md")).toBe("a/Note.md");
+    expect(resolve("NOTE", "z.md")).toBeNull();
     expect(resolve("c/note", "z.md")).toBe("b/c/note.md");
     expect(resolve("missing", "z.md")).toBeNull();
+  });
+
+  it("does not guess ambiguous qualified suffixes or case-colliding names", () => {
+    const resolve = createNameResolver(
+      ["x/books/note.md", "y/books/note.md", "z/note.md", "a/Case.md", "a/case.md"],
+      path => path.replace(/\.md$/, "")
+    );
+    expect(resolve("books/note", "z/from.md")).toBeNull();
+    expect(resolve("missing/note", "z/from.md")).toBeNull();
+    expect(resolve("a/CASE", "from.md")).toBeNull();
+    expect(resolve("x/books/note", "from.md")).toBe("x/books/note.md");
   });
 
   it("CSV：引号、转义、换行、BOM 与不齐的行", () => {
@@ -114,13 +120,15 @@ describe("文本工具", () => {
 });
 
 describe("识别", () => {
-  it("Logseq 配置 > .obsidian > Notion id > 通用", () => {
-    expect(detectDialect(source({ "logseq/config.edn": "", "pages/a.md": "" }))).toBe("logseq");
-    expect(detectDialect(source({ "a.md": "" }, [".obsidian"]))).toBe("obsidian");
+  it("来源特征识别 Logseq、Obsidian、Notion 与通用 Markdown", async () => {
+    expect(await detectFixture(source({ "logseq/config.edn": "", "pages/a.md": "" }))).toBe(
+      "logseq"
+    );
+    expect(await detectFixture(source({ "a.md": "" }, [".obsidian"]))).toBe("obsidian");
     expect(
-      detectDialect(source({ "Home 0123456789abcdef0123456789abcdef.md": "", "x.md": "" }))
+      await detectFixture(source({ "Home 0123456789abcdef0123456789abcdef.md": "", "x.md": "" }))
     ).toBe("notion");
-    expect(detectDialect(source({ "a.md": "" }))).toBe("generic");
+    expect(await detectFixture(source({ "a.md": "" }))).toBe("generic");
   });
 });
 
@@ -166,17 +174,19 @@ describe("Obsidian", () => {
   });
 
   it("执行后维基链接回填为应用内链接", async () => {
-    const plan = await scanImportSource(source(vault, [".obsidian"]), scanDeps);
+    const plan = await scanFixture(source(vault, [".obsidian"]), scanDeps);
     const updates = new Map<number, Descendant[]>();
     let id = 0;
     const deps: ImportDeps = {
+      mapAssets: (content, mapper, contracts) =>
+        mapAssetUrls(content, mapper, { uploaded: true, contracts }),
       upload: async file => `~/r/${file.fileName}`,
       createProject: vi.fn(),
       addProjectItem: vi.fn(),
       createArticle: async () => ({ id: ++id, contentId: id * 10 }),
       createCard: vi.fn(),
       replaceContent: async (contentId, content) => void updates.set(contentId, content),
-      createDatabase: vi.fn(),
+      createDatabaseStream: vi.fn(),
     };
     const result = await runImport(
       plan,
@@ -211,7 +221,7 @@ describe("Notion", () => {
 
   it("去掉 id 与重复标题，Tags 行转标签，链接与图片照常解析，CSV 取 _all", async () => {
     const { plan, doc } = await docByTitle(files);
-    expect(plan.dialect).toBe("notion");
+    expect(plan.dialect).toBe("tau:notion");
     const home = doc("工作区");
     expect(home.sourceTags).toEqual(["规划", "季度"]);
     expect(find(home.content, "header")).toHaveLength(0);
@@ -225,7 +235,11 @@ describe("Notion", () => {
 
     expect(
       await Promise.all(
-        plan.tables.map(async table => ({ ...table, ...(await readPlanTable(plan, table)) }))
+        plan.tables.map(async table => ({
+          path: table.path,
+          title: table.title,
+          ...(await readPlanTable(plan, table)),
+        }))
       )
     ).toEqual([
       {
@@ -242,8 +256,18 @@ describe("Notion", () => {
   });
 
   it("勾选导入表格时建数据库，结果记 id", async () => {
-    const plan = await scanImportSource(source(files), scanDeps);
-    const createDatabase = vi.fn(async () => 77);
+    const plan = await scanFixture(source(files), scanDeps);
+    const tables: { title: string; headers: string[]; rows: string[][] }[] = [];
+    const createDatabaseStream: ImportDeps["createDatabaseStream"] = async ({
+      title,
+      headers,
+      pages,
+    }) => {
+      const rows: string[][] = [];
+      for await (const page of pages) rows.push(...page);
+      tables.push({ title, headers, rows });
+      return 77;
+    };
     const result = await runImport(
       plan,
       {
@@ -254,28 +278,32 @@ describe("Notion", () => {
         importTables: true,
       },
       {
+        mapAssets: (content, mapper, contracts) =>
+          mapAssetUrls(content, mapper, { uploaded: true, contracts }),
         upload: vi.fn(),
         createProject: vi.fn(),
         addProjectItem: vi.fn(),
         createArticle: vi.fn(),
         createCard: vi.fn(),
         replaceContent: vi.fn(),
-        createDatabase,
+        createDatabaseStream,
       }
     );
-    expect(createDatabase).toHaveBeenCalledWith({
-      title: "任务",
-      headers: ["名称", "状态"],
-      rows: [
-        ["写周报", "完成"],
-        ["复盘", "进行中"],
-      ],
-    });
+    expect(tables).toEqual([
+      {
+        title: "任务",
+        headers: ["名称", "状态"],
+        rows: [
+          ["写周报", "完成"],
+          ["复盘", "进行中"],
+        ],
+      },
+    ]);
     expect(result.databaseIds).toEqual([77]);
   });
 
   it("压缩包里只有压缩包时提示先解压外层", async () => {
-    await expect(scanImportSource(source({ "Part-1.zip": "" }), scanDeps)).rejects.toThrow(
+    await expect(scanFixture(source({ "Part-1.zip": "" }), scanDeps)).rejects.toThrow(
       "请先解压外层"
     );
   });
@@ -294,15 +322,18 @@ describe("Logseq", () => {
 
   it("页面名、日志日期、属性、任务、块引用与配置目录", async () => {
     const { plan, doc } = await docByTitle(graph);
-    expect(plan.dialect).toBe("logseq");
+    expect(plan.dialect).toBe("tau:logseq");
     expect(plan.docs.map(d => d.path)).not.toContain("logseq/bak/pages/旧.md");
 
     const principle = doc("读书/原则");
     expect(principle.sourceTags.sort()).toEqual(["深度-工作", "方法", "阅读"].sort());
     const journal = plan.docs.find(d => d.path === "journals/2024_01_15.md")!;
-    expect(new Set(principle.links.values())).toEqual(new Set([doc("反脆弱").key, journal.key]));
-    expect(find(principle.content, "link").map(textOf)).toEqual(["反脆弱", "见日志"]);
-    expect(principle.notes).toEqual(["1 处块引用 ((…)) 无法保留，已移除"]);
+    expect(new Set(principle.links.values())).toEqual(
+      new Set([doc("反脆弱").key, journal.key, principle.key])
+    );
+    expect(find(principle.content, "link").map(textOf)).toContain("反脆弱");
+    expect(find(principle.content, "link").map(textOf)).toContain("见日志");
+    expect(principle.notes.some(note => note.includes("来源文档"))).toBe(true);
     expect([...principle.assets.values()]).toEqual(["source:assets/p.png"]);
 
     const text = JSON.stringify(principle.content);

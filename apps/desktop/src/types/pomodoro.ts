@@ -7,7 +7,7 @@ export type BackgroundSoundType =
   | "autumn"
   | "tide"
   | "summer"
-  | "wind-chime"
+  | "cafe"
   | "bonfire"
   | "rain";
 
@@ -16,10 +16,46 @@ export interface PomodoroPreset {
   name: string;
   mode: PomodoroMode;
   durationMin: number;
+  /** 循环轮数；1 = 单次番茄。正计时恒为 1 */
+  rounds: number;
+  /** 每轮专注后的休息分钟 */
+  breakMin: number;
+  /** 最后一轮专注后的长休息分钟；0 = 直接结束 */
+  longBreakMin: number;
+  /** 阶段到点自动开始下一阶段；false 时停住等确认 */
+  autoAdvance: boolean;
   sortOrder: number;
   archived: boolean;
   createTime: number;
   updateTime: number;
+}
+
+/** 预设里与循环相关的可编辑字段 */
+export type PomodoroCycleSettings = Pick<
+  PomodoroPreset,
+  "rounds" | "breakMin" | "longBreakMin" | "autoAdvance"
+>;
+
+export type PomodoroPhase = "focus" | "break" | "long-break";
+
+/** 循环预设运行中的阶段；单次番茄没有这一项 */
+export interface PomodoroCycleState {
+  /** 组 id：整组开始时刻，同组记录共享 */
+  cycleId: number;
+  rounds: number;
+  /** 当前第几轮，从 1 开始 */
+  round: number;
+  phase: PomodoroPhase;
+  /** 到点后停住等确认：确认后进入 next */
+  waiting?: { next: PomodoroPhase };
+}
+
+/** 阶段提示音 */
+export type PomodoroCueSound = null | "woodblock" | "chime" | "bell" | "drop" | "tap";
+
+export interface PomodoroCueSettings {
+  sound: PomodoroCueSound;
+  volume: number;
 }
 
 export type PomodoroStatus = "running" | "paused" | "completed" | "stopped" | "aborted";
@@ -48,6 +84,11 @@ export interface PomodoroSession {
   boundTodoId?: number;
   /** 绑定对象标题快照：日历标题与展示的兜底 */
   boundTitle?: string;
+  /** 落库记录：所属循环组与轮次；单次番茄为空 */
+  cycleId?: number;
+  cycleRound?: number;
+  /** 活动会话：循环阶段（不落库） */
+  cycle?: PomodoroCycleState;
 }
 
 /** 番茄的绑定对象：一条日历事件或一条待办 */
@@ -74,6 +115,16 @@ export interface PomodoroAudioState {
   volume: number;
 }
 
+/** 一次提示音：seq 自增，播放端据此判断是否是新的一次 */
+export interface PomodoroCuePlayback {
+  seq: number;
+  sound: Exclude<PomodoroCueSound, null>;
+  volume: number;
+  times: number;
+}
+
 export interface PomodoroAudioPlayback extends PomodoroAudioState {
   positionMs: number;
+  /** 最近一次提示音；播放端只响 seq 比上次大的 */
+  cue: PomodoroCuePlayback | null;
 }

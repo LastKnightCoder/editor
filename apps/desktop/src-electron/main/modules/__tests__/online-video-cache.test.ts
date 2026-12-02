@@ -1,8 +1,9 @@
 import { VideoHostFailure } from "../../../../shared/video-host-failure";
 // @vitest-environment node
 import { EventEmitter } from "node:events";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { VideoCacheFailure } from "../../../../shared/video-cache-failure";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,10 +12,12 @@ import { must } from "../../test-support";
 
 const state = vi.hoisted(() => ({
   dir: "",
+  historicalRoots: [] as string[],
   call: vi.fn(),
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   listeners: new Set<(event: unknown, data: unknown) => void>(),
   sender: null as unknown,
+  readRoot: (): string => "",
 }));
 vi.mock("electron", () => ({
   ipcMain: {
@@ -38,6 +41,20 @@ vi.mock("@/electron", () => ({
 }));
 vi.mock("electron-log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
 vi.mock("../../utils/PathUtil", () => ({ default: { getAppDir: () => state.dir } }));
+vi.mock("../../services/library-storage/host", () => ({
+  libraryExecution: {
+    paths: () => ({
+      location: {
+        root: state.readRoot(),
+        locationId: "fixture",
+        historicalRoots: state.historicalRoots,
+      },
+    }),
+  },
+}));
+vi.mock("../../services/library-storage/request", () => ({
+  libraryRequestHandler: (handler: unknown) => handler,
+}));
 vi.mock("../../utils/FfmpegService", () => ({ default: {} }));
 vi.mock("../../utils/YtDlpService", () => ({
   default: {},
@@ -49,6 +66,7 @@ const cache = await import("../online-video-cache");
 
 const target = { providerId: "test.video", ref: { id: "1" }, title: "视频" };
 const bytes = new Uint8Array([1, 2, 3, 4]);
+const libraryScope = new AsyncLocalStorage<string>();
 
 function respond(request: { kind: string }) {
   if (request.kind === "cacheKey") return Promise.resolve("video-1");
@@ -62,6 +80,8 @@ function respond(request: { kind: string }) {
 
 beforeEach(async () => {
   state.dir = await mkdtemp(join(tmpdir(), "tau-online-video-"));
+  state.readRoot = () => libraryScope.getStore() ?? state.dir;
+  state.historicalRoots = [];
   state.handlers.clear();
   state.listeners.clear();
   state.sender = Object.assign(new EventEmitter(), {
@@ -132,6 +152,65 @@ it("同一视频的并发请求共用一次下载；只有全部调用方取消�
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+it("不同库缓存同一视频时不共用下载和路径，A等待期间B独立完成", async () => {
+  const first = state.dir,
+    second = join(state.dir, "separate-library");
+  await mkdir(second);
+  let release!: () => void;
+  const paused = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let firstStarted!: () => void;
+  const started = new Promise<void>(resolve => {
+    firstStarted = resolve;
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      if (libraryScope.getStore() === first) {
+        firstStarted();
+        await paused;
+      }
+      return new Response(bytes);
+    })
+  );
+  const pendingA = libraryScope.run(first, () => cache.ensureOnlineVideo(target));
+  await started;
+  const resultB = await libraryScope.run(second, () => cache.ensureOnlineVideo(target));
+  release();
+  const resultA = await pendingA;
+  expect(resultA.localPath).not.toBe(resultB.localPath);
+  expect(resultA.localPath.startsWith(join(first, "online-video-cache"))).toBe(true);
+  expect(resultB.localPath.startsWith(join(second, "online-video-cache"))).toBe(true);
+  expect(new Uint8Array(await readFile(resultA.localPath))).toEqual(bytes);
+  expect(new Uint8Array(await readFile(resultB.localPath))).toEqual(bytes);
+  expect(
+    await libraryScope.run(first, () => cache.getOnlineVideoCacheStatus(target))
+  ).toMatchObject({ cached: true });
+  expect(
+    await libraryScope.run(second, () => cache.getOnlineVideoCacheStatus(target))
+  ).toMatchObject({ cached: true });
+});
+
+it("损坏索引不会被新缓存覆盖，越出库目录的索引路径不能读取或删除", async () => {
+  const indexPath = join(state.dir, "online-video-cache.json");
+  await writeFile(indexPath, "{damaged");
+  await expect(cache.ensureOnlineVideo(target)).rejects.toThrow();
+  expect(await readFile(indexPath, "utf8")).toBe("{damaged");
+  const external = join(state.dir, "user-original.mp4");
+  await writeFile(external, bytes);
+  const id = await cache.onlineVideoCacheId(target);
+  const raw = JSON.stringify({ [id]: { providerId: target.providerId, localPath: external } });
+  await writeFile(indexPath, raw);
+  await expect(cache.getOnlineVideoCacheStatus(target)).rejects.toThrow(/不属于/);
+  await cache.init();
+  const handler = state.handlers.get("online-video-cache:delete");
+  if (!handler) throw new Error("missing delete handler");
+  await expect(handler({ sender: state.sender }, id)).rejects.toThrow(/不属于/);
+  expect(new Uint8Array(await readFile(external))).toEqual(bytes);
+  expect(await readFile(indexPath, "utf8")).toBe(raw);
+});
+
 it("唯一的调用方取消时中止下载，不留下缓存文件与索引", async () => {
   vi.stubGlobal(
     "fetch",
@@ -158,7 +237,7 @@ it("唯一的调用方取消时中止下载，不留下缓存文件与索引", a
   expect(existsSync(join(state.dir, "online-video-cache"))).toBe(true);
 });
 
-it("HTTP 失败时报告状态码；初始化清除平台缓存退役前的目录", async () => {
+it("HTTP 失败时报告状态码；注册能力不会删除未确认归属的旧缓存", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => new Response("no", { status: 403 }))
@@ -167,8 +246,8 @@ it("HTTP 失败时报告状态码；初始化清除平台缓存退役前的目�
   await mkdir(join(state.dir, "bilibili-cache"));
   await writeFile(join(state.dir, "youtube-cache-config.json"), "{}");
   await cache.init();
-  await expect(stat(join(state.dir, "bilibili-cache"))).rejects.toThrow();
-  await expect(stat(join(state.dir, "youtube-cache-config.json"))).rejects.toThrow();
+  expect((await stat(join(state.dir, "bilibili-cache"))).isDirectory()).toBe(true);
+  expect(await readFile(join(state.dir, "youtube-cache-config.json"), "utf8")).toBe("{}");
 });
 
 it("已知缓存身份/HTTP失败经真实IPC结构化传输，未知provider仍拒绝且监听清理", async () => {
@@ -261,4 +340,26 @@ it("重复请求返回已知失败后仍保留原任务，原owner可以取消�
   await aborted;
   expect(sourceSignal.aborted).toBe(true);
   expect((state.sender as EventEmitter).listenerCount("destroyed")).toBe(0);
+});
+
+it("整库重新定位后离线命中原有视频缓存，不重新取流", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(bytes))
+  );
+  const first = await cache.ensureOnlineVideo(target);
+  const previous = state.dir;
+  const moved = previous + "-relocated";
+  await rename(previous, moved);
+  state.dir = moved;
+  state.historicalRoots = [previous];
+  const fetcher = vi.fn(async () => {
+    throw new Error("offline");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const cached = await cache.ensureOnlineVideo(target);
+  expect(cached.cached).toBe(true);
+  expect(cached.localPath).toBe(moved + first.localPath.slice(previous.length));
+  expect(new Uint8Array(await readFile(cached.localPath))).toEqual(bytes);
+  expect(fetcher).not.toHaveBeenCalled();
 });

@@ -42,5 +42,6 @@
   "menus.media.exportFailed": "Could not export whiteboard",
   "menus.media.importFailed": "Could not import whiteboard",
   "menus.media.importBudget": "The whiteboard package exceeds import limits",
-  "menus.media.importTarget": "The import target has changed"
+  "menus.media.importTarget": "The import target has changed",
+  "menus.media.openAudioNote": "Open audio note"
 }

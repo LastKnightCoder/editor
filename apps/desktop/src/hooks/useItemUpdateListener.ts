@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import useSettingStore from "@/stores/useSettingStore";
 import { getCardById, findOneArticle, getProjectItemById, getContentById } from "@/commands";
 import {
@@ -7,75 +8,131 @@ import {
   defaultProjectItemEventBus,
   defaultContentEventBus,
 } from "@/utils";
-import { currentCommandScope } from "@/services/command-context";
+import { currentCommandScope, type CommandScope } from "@/services/command-context";
 import { on, off } from "@/electron";
 import { useCreation } from "ahooks";
 import type { IpcRendererEvent } from "electron";
 
 // 辅助窗口也会收到广播，只有已连上同一资料库的窗口才能回读实体。
-function receivesUpdate(databaseName: string) {
+function receivesUpdate(databaseName: string, expected?: CommandScope) {
   const name = databaseName.replace(/\.db$/, "");
+  const scope = currentCommandScope();
   return (
-    currentCommandScope()?.databaseName?.replace(/\.db$/, "") === name &&
+    scope?.databaseName?.replace(/\.db$/, "") === name &&
+    (!expected || (scope?.connectionId === expected.connectionId && !expected.signal?.aborted)) &&
     useSettingStore.getState().setting.database.active.replace(/\.db$/, "") === name
   );
 }
 
 export const useItemUpdateListener = () => {
+  const client = useQueryClient();
   const cardEventBus = useCreation(() => defaultCardEventBus.createEditor(), []);
   const articleEventBus = useCreation(() => defaultArticleEventBus.createEditor(), []);
   const projectItemEventBus = useCreation(() => defaultProjectItemEventBus.createEditor(), []);
   const contentEventBus = useCreation(() => defaultContentEventBus.createEditor(), []);
 
   useEffect(() => {
+    let disposed = false;
+    let sequence = 0;
+    const pending = new Map<string, number>();
+    const readUpdate = async <T>(
+      key: string,
+      databaseName: string,
+      read: () => Promise<T | null>,
+      publish: (entity: T) => void
+    ) => {
+      if (!receivesUpdate(databaseName)) return;
+      const scope = currentCommandScope();
+      const ticket = ++sequence;
+      pending.set(key, ticket);
+      try {
+        const entity = await read();
+        if (
+          !disposed &&
+          pending.get(key) === ticket &&
+          receivesUpdate(databaseName, scope) &&
+          entity
+        ) {
+          publish(entity);
+        }
+      } catch (error) {
+        if (!disposed && pending.get(key) === ticket && receivesUpdate(databaseName, scope))
+          console.error("回读实体更新失败:", error);
+      } finally {
+        if (pending.get(key) === ticket) pending.delete(key);
+      }
+    };
     const handleCardUpdated = async (
       _e: IpcRendererEvent,
       data: { cardId: number; databaseName: string }
     ) => {
-      if (!receivesUpdate(data.databaseName)) return;
-      const card = await getCardById(data.cardId);
-      cardEventBus.publishCardEvent("card:updated", card);
+      await readUpdate(
+        `card:${data.cardId}`,
+        data.databaseName,
+        () => getCardById(data.cardId),
+        card => cardEventBus.publishCardEvent("card:updated", card)
+      );
     };
 
     const handleArticleUpdated = async (
       _e: IpcRendererEvent,
       data: { articleId: number; databaseName: string }
     ) => {
-      if (!receivesUpdate(data.databaseName)) return;
-      const article = await findOneArticle(data.articleId);
-      if (!article) return;
-      articleEventBus.publishArticleEvent("article:updated", article);
+      await readUpdate(
+        `article:${data.articleId}`,
+        data.databaseName,
+        () => findOneArticle(data.articleId),
+        article => articleEventBus.publishArticleEvent("article:updated", article)
+      );
     };
 
     const handleProjectItemUpdated = async (
       _e: IpcRendererEvent,
       data: { projectItemId: number; databaseName: string }
     ) => {
-      if (!receivesUpdate(data.databaseName)) return;
-      const projectItem = await getProjectItemById(data.projectItemId);
-      if (!projectItem) return;
-      projectItemEventBus.publishProjectItemEvent("project-item:updated", projectItem);
+      await readUpdate(
+        `project-item:${data.projectItemId}`,
+        data.databaseName,
+        () => getProjectItemById(data.projectItemId),
+        projectItem =>
+          projectItemEventBus.publishProjectItemEvent("project-item:updated", projectItem)
+      );
     };
 
     const handleContentUpdated = async (
       _e: IpcRendererEvent,
       data: { contentId: number; databaseName: string }
     ) => {
-      if (!receivesUpdate(data.databaseName)) return;
-      const content = await getContentById(data.contentId);
-      if (!content) return;
-      contentEventBus.publishContentEvent("content:updated", content);
+      await readUpdate(
+        `content:${data.contentId}`,
+        data.databaseName,
+        () => getContentById(data.contentId),
+        content => contentEventBus.publishContentEvent("content:updated", content)
+      );
     };
 
+    const handleWhiteboardUpdated = (
+      _e: IpcRendererEvent,
+      data: { whiteboardId: number; databaseName: string }
+    ) => {
+      if (!receivesUpdate(data.databaseName)) return;
+      void client.invalidateQueries({ queryKey: ["whiteboards"] });
+      void client.invalidateQueries({ queryKey: ["projects", "ref-white-boards"] });
+    };
+
+    on("whiteboard:updated", handleWhiteboardUpdated);
     on("card:updated", handleCardUpdated);
     on("article:updated", handleArticleUpdated);
     on("project-item:updated", handleProjectItemUpdated);
     on("content:updated", handleContentUpdated);
     return () => {
+      disposed = true;
+      pending.clear();
+      off("whiteboard:updated", handleWhiteboardUpdated);
       off("card:updated", handleCardUpdated);
       off("article:updated", handleArticleUpdated);
       off("project-item:updated", handleProjectItemUpdated);
       off("content:updated", handleContentUpdated);
     };
-  }, [cardEventBus, articleEventBus, projectItemEventBus, contentEventBus]);
+  }, [client, cardEventBus, articleEventBus, projectItemEventBus, contentEventBus]);
 };

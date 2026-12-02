@@ -4,6 +4,8 @@
 
 import {
   FileText,
+  Clapperboard,
+  AudioLines,
   FlaskConical,
   FolderKanban,
   Globe,
@@ -39,6 +41,8 @@ export const LINEAGE_KIND_META: Record<LineageNodeKind, { label: string; icon: L
   "web-clip": { label: "解析文档", icon: Globe },
   flashcard: { label: "闪卡", icon: Repeat },
   "vl-project": { label: "Notebook", icon: FlaskConical },
+  "video-note-item": { label: "视频笔记", icon: Clapperboard },
+  "audio-note-item": { label: "音频笔记", icon: AudioLines },
 };
 
 export const USAGE_KIND_ICON: Record<ContextUsage["kind"], LucideIcon> = {

@@ -1,31 +1,19 @@
 /**
- * 在右栏打开网页：主窗口里的 http(s) 链接进右栏（临时盖住当前视图，关闭即回到它），
+ * 在右栏打开网页：主窗口里的 http(s) 链接压进右栏历史栈（盖住当前视图，返回即回到它），
  * 其余情况（独立窗口、非网页协议）交给系统浏览器。
  */
 
 import { useEffect } from "react";
-import { create } from "zustand";
 import { toast } from "@tau/ui";
-import { useAssistOwnerStore } from "@/app/assistOwner";
-import { PLUGIN_DOCK_ID } from "@/app/pluginDock";
-import { getAssistView } from "@/app/assistViews";
+import { pushAssistOverCurrent } from "@/app/assistOpen";
 import { useShellStore } from "@/app/shellStore";
-import { getPageNavigation } from "@/services/page-navigation";
 import { openExternal } from "@/commands";
 import { isMainWindow } from "@/utils/window-role";
 import { isWebUrl } from "../../../shared/web-dock";
 
-interface WebDockRequest {
+export interface WebDockParams {
   url: string;
-  coveredPageChat?: symbol;
-  /** 同一网址重复打开也要重新加载 */
-  id: number;
 }
-
-export const useWebDockStore = create<{ request: WebDockRequest | null }>(() => ({
-  request: null,
-}));
-let nextRequestId = 0;
 
 /** macOS 的 Ctrl + 主键单击产生 contextmenu，其他桌面平台产生 click。 */
 export function useExternalWebLinkClick() {
@@ -49,8 +37,7 @@ export function useExternalWebLinkClick() {
 }
 
 export function clearWebDock() {
-  useShellStore.getState().closeAssist("web");
-  useWebDockStore.setState({ request: null });
+  useShellStore.getState().removeAssist(entry => entry.view === "web");
 }
 
 export async function openWebInDock(url: string) {
@@ -62,22 +49,7 @@ export async function openWebInDock(url: string) {
 export async function openDockWebPage(url: string, available = () => true) {
   if (!isMainWindow() || !isWebUrl(url)) throw new Error("网页右栏仅支持主窗口中的 HTTP(S) 地址");
   if (!available()) throw new Error("网页打开请求已失效");
-  const shell = useShellStore.getState();
-  const key = getPageNavigation().navigator.current()?.key;
-  const owner = key && useAssistOwnerStore.getState().owners[key];
-  const coveredPageChat =
-    shell.assistView === "web"
-      ? useWebDockStore.getState().request?.coveredPageChat
-      : shell.assistView !== PLUGIN_DOCK_ID && owner && owner.isChatOpen()
-        ? owner.instance
-        : undefined;
-  const show = () =>
-    useWebDockStore.setState({ request: { url, id: ++nextRequestId, coveredPageChat } });
-  const currentView = getAssistView(shell.assistView);
-  if (currentView?.hiddenOn?.({ key, ownsChat: !!owner })) {
-    show();
-    shell.showAssist("web");
-  } else if (!(await shell.showAssistOver("web", available, show))) {
+  const params: WebDockParams = { url };
+  if (!(await pushAssistOverCurrent({ view: "web", params }, available)))
     throw new Error("已取消打开网页");
-  }
 }

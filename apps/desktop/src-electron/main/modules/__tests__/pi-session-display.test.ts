@@ -1,7 +1,7 @@
 /**
  * 展示 entry 的落盘与投影：JSONL 里的用户消息是**发给模型的那一版**（文件附件是
  * 「请用 read 工具读取」提示），界面要显示的是文件卡片等原始形态。prompt 时登记展示形态，
- * 主进程在用户消息落盘后紧跟着写一条 custom entry；重开对话时投影按模型文本认领它。
+ * 主进程在用户消息落盘后紧跟着写一条 custom entry；重开对话时按输入身份认领它。
  *
  * 用真实 pi 会话（faux provider）跑完整条链：prompt → 落盘 → 重开投影。
  */
@@ -125,8 +125,12 @@ describe("展示 entry", () => {
     const { faux, session, sessionDir, writer } = await setup();
     faux.setResponses([fauxAssistantMessage([fauxText("我看看")])]);
 
-    writer.expect({ modelText: fileModelText, content: fileDisplay, clientId: "local-1" });
-    await session.prompt(fileModelText, { expandPromptTemplates: false });
+    writer.expect("file-input", {
+      modelText: fileModelText,
+      content: fileDisplay,
+      clientId: "local-1",
+    });
+    await session.prompt(fileModelText, { inputId: "file-input", expandPromptTemplates: false });
     await settleWrites();
 
     const file = session.sessionFile as string;
@@ -141,17 +145,27 @@ describe("展示 entry", () => {
     expect(contextTexts).toEqual([fileModelText]);
   });
 
-  it("按模型文本认领：先后登记的两条消息各自对上自己的展示形态", async () => {
+  it("重复模型文本按输入身份认领各自的展示形态", async () => {
     const { faux, session, sessionDir, writer } = await setup();
     faux.setResponses([
       fauxAssistantMessage([fauxText("第一答")]),
       fauxAssistantMessage([fauxText("第二答")]),
     ]);
 
-    writer.expect({ modelText: "第一问", content: [{ type: "text", text: "第一问（原话）" }] });
-    await session.prompt("第一问", { expandPromptTemplates: false });
-    writer.expect({ modelText: "第二问", content: [{ type: "text", text: "第二问（原话）" }] });
-    await session.prompt("第二问", { expandPromptTemplates: false });
+    writer.expect("second", {
+      modelText: "同样的模型文本",
+      content: [{ type: "text", text: "第二问（原话）" }],
+    });
+    writer.expect("first", {
+      modelText: "同样的模型文本",
+      content: [{ type: "text", text: "第一问（原话）" }],
+    });
+    await session.prompt("同样的模型文本", { inputId: "first", expandPromptTemplates: false });
+    writer.expect("second", {
+      modelText: "同样的模型文本",
+      content: [{ type: "text", text: "第二问（原话）" }],
+    });
+    await session.prompt("同样的模型文本", { inputId: "second", expandPromptTemplates: false });
     await settleWrites();
 
     expect(userTexts(reopen(session.sessionFile as string, sessionDir))).toEqual([
@@ -176,8 +190,8 @@ describe("展示 entry", () => {
       modelText: "没发出去的",
       content: [{ type: "text" as const, text: "废稿" }],
     };
-    writer.expect(abandoned);
-    writer.discard(abandoned);
+    writer.expect("abandoned", abandoned);
+    writer.discard("abandoned");
     await session.prompt("没发出去的", { expandPromptTemplates: false });
     await settleWrites();
 

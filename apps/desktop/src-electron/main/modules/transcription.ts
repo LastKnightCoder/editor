@@ -1,11 +1,14 @@
+import { libraryRequestHandler } from "../services/library-storage/request";
+import { modelStorage } from "../services/model-storage";
 import type { TranscriptionProgress } from "../../../shared/media-progress";
 import { ipcMain, app } from "electron";
 import path from "path";
 import { randomUUID } from "node:crypto";
-import { ASRError, throwIfASRAborted } from "@tau/asr";
+import { ASRError, throwIfASRAborted, type ASRErrorCode } from "@tau/asr";
 import { LocalTranscriptionService } from "../services/local-transcription";
 import { createLocalFileASR, localASRAudioFile } from "../services/asr-whisper";
 import { ASRTaskRegistry } from "../services/asr-tasks";
+import { readTranscriptionLocale } from "../services/transcription-settings";
 import database from "./database";
 import fs from "fs-extra";
 import { Module } from "../types/module";
@@ -44,10 +47,10 @@ class TranscriptionModule implements Module {
   async init() {
     database.onDatabaseChange(() => this.tasks.cancelAll());
     app.on("quit", () => this.tasks.cancelAll());
-    ipcMain.handle("transcription-cancel", (event, id: string) =>
+    registerLibraryHandler("transcription-cancel", (event, id: string) =>
       this.tasks.cancel(event.sender.id, id)
     );
-    ipcMain.handle(
+    registerLibraryHandler(
       "transcribe-audio",
       async (event, audioPath: string, options: TranscriptionOptions, taskId: string) => {
         try {
@@ -78,7 +81,7 @@ class TranscriptionModule implements Module {
     );
 
     // 获取可用模型列表
-    ipcMain.handle("transcription-get-models", async () => {
+    registerLibraryHandler("transcription-get-models", async () => {
       const downloadedModels = await this.service.getDownloadedModels();
       return AVAILABLE_MODELS.map(model => ({
         ...model,
@@ -87,72 +90,78 @@ class TranscriptionModule implements Module {
     });
 
     // 检查模型是否已下载
-    ipcMain.handle("transcription-check-model", async (_event, modelName: string) => {
+    registerLibraryHandler("transcription-check-model", async (_event, modelName: string) => {
       return this.service.isModelDownloaded(modelName);
     });
 
     // 获取已下载的模型
-    ipcMain.handle("transcription-get-downloaded-models", async () => {
+    registerLibraryHandler("transcription-get-downloaded-models", async () => {
       return this.service.getDownloadedModels();
     });
 
     // 获取模型目录
-    ipcMain.handle("transcription-get-models-dir", () => {
+    registerLibraryHandler("transcription-get-models-dir", () => {
       return this.service.getModelsDir();
     });
 
     // 打开模型目录
-    ipcMain.handle("transcription-open-models-dir", async () => {
+    registerLibraryHandler("transcription-open-models-dir", async () => {
       await this.service.openModelsDir();
     });
 
     // 从视频中提取音频
-    ipcMain.handle("transcription-extract-audio-from-video", async (event, videoPath: string) => {
-      try {
-        // 验证视频文件存在
-        if (!(await fs.pathExists(videoPath))) {
+    registerLibraryHandler(
+      "transcription-extract-audio-from-video",
+      async (event, videoPath: string) => {
+        try {
+          // 验证视频文件存在
+          if (!(await fs.pathExists(videoPath))) {
+            return {
+              success: false,
+              error: `Video file not found: ${videoPath}`,
+            };
+          }
+
+          // 生成临时音频文件路径
+          const outputPath = path.join(app.getPath("temp"), `audio-${Date.now()}.mp3`);
+
+          // 提取音频
+          await MediaUtil.extractAudioFromVideo(videoPath, outputPath, progress => {
+            event.sender.send("transcription-extract-audio-progress", {
+              progress,
+            });
+          });
+
+          return { success: true, audioPath: outputPath };
+        } catch (error) {
+          console.error("[Transcription] Extract audio error:", error);
           return {
             success: false,
-            error: `Video file not found: ${videoPath}`,
+            error: error instanceof Error ? error.message : String(error),
           };
         }
-
-        // 生成临时音频文件路径
-        const outputPath = path.join(app.getPath("temp"), `audio-${Date.now()}.mp3`);
-
-        // 提取音频
-        await MediaUtil.extractAudioFromVideo(videoPath, outputPath, progress => {
-          event.sender.send("transcription-extract-audio-progress", {
-            progress,
-          });
-        });
-
-        return { success: true, audioPath: outputPath };
-      } catch (error) {
-        console.error("[Transcription] Extract audio error:", error);
-        return {
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        };
       }
-    });
+    );
 
     // 获取音频时长
-    ipcMain.handle("transcription-get-audio-duration", async (_event, audioPath: string) => {
-      try {
-        const duration = await MediaUtil.getMediaDuration(audioPath);
-        return { success: true, duration };
-      } catch (error) {
-        console.error("[Transcription] Get duration error:", error);
-        return {
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        };
+    registerLibraryHandler(
+      "transcription-get-audio-duration",
+      async (_event, audioPath: string) => {
+        try {
+          const duration = await MediaUtil.getMediaDuration(audioPath);
+          return { success: true, duration };
+        } catch (error) {
+          console.error("[Transcription] Get duration error:", error);
+          return {
+            success: false,
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
       }
-    });
+    );
 
     // 检查是否需要分段转录
-    ipcMain.handle("transcription-should-segment", async (_event, audioPath: string) => {
+    registerLibraryHandler("transcription-should-segment", async (_event, audioPath: string) => {
       try {
         const result = await this.queueManager.shouldSegmentAudio(audioPath);
         return { success: true, ...result };
@@ -165,32 +174,39 @@ class TranscriptionModule implements Module {
       }
     });
 
-    ipcMain.handle(
+    registerLibraryHandler(
       "transcription-transcribe-segmented",
       async (event, audioPath: string, options: TranscriptionOptions, taskId: string) => {
         try {
-          const data = await this.tasks.run(event.sender, taskId, async signal => {
-            const progress = (progress: TranscriptionProgress) => {
-              if (!signal.aborted && !event.sender.isDestroyed())
-                event.sender.send("transcription-progress", { ...progress, taskId });
-            };
-            const { shouldSegment, duration } = await this.queueManager.shouldSegmentAudio(
-              audioPath,
-              signal
-            );
-            throwIfASRAborted(signal);
-            if (!shouldSegment) return this.runFile(audioPath, options, signal, progress, taskId);
-            const segments = await this.queueManager.createSegments(audioPath, duration);
-            return this.queueManager.processQueue(
-              audioPath,
-              segments,
-              options,
-              (segmentPath, segmentOptions, segmentSignal) =>
-                this.runFile(segmentPath, segmentOptions, segmentSignal),
-              progress,
-              signal
-            );
-          });
+          const data = await modelStorage.use("transcription", () =>
+            this.tasks.run(event.sender, taskId, async signal => {
+              const settings =
+                options.engine === "qwen"
+                  ? options
+                  : { ...options, outputLocale: await readTranscriptionLocale() };
+              const progress = (progress: TranscriptionProgress) => {
+                if (!signal.aborted && !event.sender.isDestroyed())
+                  event.sender.send("transcription-progress", { ...progress, taskId });
+              };
+              const { shouldSegment, duration } = await this.queueManager.shouldSegmentAudio(
+                audioPath,
+                signal
+              );
+              throwIfASRAborted(signal);
+              if (!shouldSegment)
+                return this.runFile(audioPath, settings, signal, progress, taskId);
+              const segments = await this.queueManager.createSegments(audioPath, duration);
+              return this.queueManager.processQueue(
+                audioPath,
+                segments,
+                settings,
+                (segmentPath, segmentOptions, segmentSignal) =>
+                  this.runFile(segmentPath, segmentOptions, segmentSignal),
+                progress,
+                signal
+              );
+            })
+          );
           return { success: true, data };
         } catch (error) {
           // 用户取消属预期路径
@@ -268,6 +284,7 @@ class TranscriptionModule implements Module {
     success: boolean;
     data?: TranscriptionResult;
     error?: string;
+    errorCode?: ASRErrorCode;
   }> {
     try {
       const result = await this.runFile(
@@ -282,9 +299,13 @@ class TranscriptionModule implements Module {
       return {
         success: false,
         error: error instanceof Error ? error.message : String(error),
+        errorCode: error instanceof ASRError ? error.code : "internal",
       };
     }
   }
 }
 
 export default new TranscriptionModule();
+
+const registerLibraryHandler: typeof ipcMain.handle = (channel, handler) =>
+  ipcMain.handle(channel, libraryRequestHandler(handler));

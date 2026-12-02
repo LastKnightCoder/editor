@@ -42,5 +42,6 @@
   "menus.media.exportFailed": "白板导出失败",
   "menus.media.importFailed": "白板导入失败",
   "menus.media.importBudget": "白板包超过导入预算",
-  "menus.media.importTarget": "导入目标已变化"
+  "menus.media.importTarget": "导入目标已变化",
+  "menus.media.openAudioNote": "打开音频笔记"
 }

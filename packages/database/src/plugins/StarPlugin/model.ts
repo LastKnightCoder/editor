@@ -1,3 +1,4 @@
+import { parseStarText } from "../../core/textValues";
 import { defineFieldModel } from "../../model/field-model";
 
 export interface StarConfig {
@@ -11,4 +12,6 @@ export const starFieldModel = defineFieldModel<StarConfig>({
   // 0 星即未评分，不参与平均，也不产出文本
   toText: value => (typeof value === "number" && value > 0 ? String(value) : ""),
   toScalar: value => (typeof value === "number" && value > 0 ? value : null),
+  fromText: (text, column) =>
+    parseStarText(text, column.config?.max ?? 5, column.config?.step ?? 0.5),
 });

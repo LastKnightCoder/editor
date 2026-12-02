@@ -12,6 +12,7 @@ import { pomoText, pomoValue, usePomodoroI18n, pomoFormat } from "../i18n";
 import { useState, type DragEvent } from "react";
 import {
   Archive,
+  Coffee,
   Expand,
   Music,
   Pause,
@@ -19,17 +20,19 @@ import {
   PictureInPicture2,
   Play,
   Plus,
+  SkipForward,
   Square,
 } from "lucide-react";
-import { ConfirmDialog, ContextMenu, IconButton, Menu, Tooltip, cn, toast } from "@tau/ui";
+import { Button, ConfirmDialog, ContextMenu, IconButton, Menu, Tooltip, cn, toast } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
 import { isElectron } from "@/electron";
 import { openPomodoroImmersiveWindow, openPomodoroMiniWindow } from "@/commands/window";
 import type { PomodoroBindTarget, PomodoroPreset, PomodoroSession } from "@/types";
-import { formatClock, formatHM, type SessionTiming } from "../model";
+import { cycleView, formatClock, formatHM, type SessionTiming } from "../model";
 import { pomodoroActions } from "../timerStore";
 import { BindPicker, type BindChoice } from "./BindPicker";
 import { PresetDot } from "./PomodoroBits";
+import { RoundTicks } from "./CycleBits";
 import { SoundPopover } from "./SoundPopover";
 
 export function FocusRail({
@@ -69,7 +72,13 @@ export function FocusRail({
   return (
     <aside className="flex min-h-0 min-w-0 flex-col pt-3 pr-4 pb-4 pl-6">
       {live ? (
-        <Player key={session.startTime} session={session} timing={timing} presetName={presetName} />
+        <Player
+          key={session.cycle?.cycleId ?? session.startTime}
+          session={session}
+          timing={timing}
+          preset={presets.find(p => p.id === session.presetId) ?? null}
+          presetName={presetName}
+        />
       ) : (
         <div className="mb-2 px-2.5">
           <h2 className="text-tau-title font-semibold">{pomoText("ui.startFocusSession")}</h2>
@@ -296,29 +305,106 @@ function sessionTarget(session: PomodoroSession): PomodoroBindTarget {
 function Player({
   session,
   timing,
+  preset,
   presetName,
 }: {
   session: PomodoroSession;
   timing: SessionTiming;
+  /** 循环会话用来推算下一阶段时长；预设被删时为 null */
+  preset: PomodoroPreset | null;
   presetName: string;
 }) {
   usePomodoroI18n();
 
   const [confirming, setConfirming] = useState(false);
   const countdown = timing.remainMs !== undefined;
+  const cycle = session.cycle;
+  const view = cycleView(session);
+  const resting = !!view?.resting;
+  const inFocus = !cycle || (cycle.phase === "focus" && !cycle.waiting);
 
   const stop = () => {
-    if (timing.willDiscard) return setConfirming(true);
+    if (inFocus && timing.willDiscard) return setConfirming(true);
     void pomodoroActions.stop();
   };
+  const skip = () =>
+    void pomodoroActions.skipBreak().catch(() => toast.error(pomoText("cycle.couldNotSkip")));
+  const advance = () =>
+    void pomodoroActions.advance().catch(() => toast.error(pomoText("cycle.couldNotAdvance")));
+
+  if (cycle && view?.waiting) {
+    const next = cycle.waiting?.next ?? "focus";
+    const nextMinutes =
+      next === "focus"
+        ? (preset?.durationMin ?? 0)
+        : next === "break"
+          ? (preset?.breakMin ?? 0)
+          : (preset?.longBreakMin ?? 0);
+    return (
+      <section className="border-line-1 relative flex-none overflow-hidden rounded-[18px] border px-5 pt-4 pb-4">
+        <div className="flex items-center gap-[7px] font-semibold">
+          <PresetDot presetId={session.presetId} />
+          <span className="min-w-0 truncate">{session.boundTitle ?? presetName}</span>
+          <span className="text-ok text-tau-sm ml-auto flex-none font-medium">
+            {cycle.phase === "focus"
+              ? pomoText("cycle.roundDone", { round: pomoValue(cycle.round) })
+              : pomoText("cycle.breakOver")}
+          </span>
+        </div>
+        <div className="mt-2.5 text-[26px] leading-tight font-medium tracking-[-0.02em]">
+          {next === "focus" ? pomoText("cycle.timeToFocus") : pomoText("cycle.timeToBreak")}
+        </div>
+        <div className="text-ink-2 text-tau-meta mt-0.5">
+          {pomoText(next === "focus" ? "cycle.nextFocus" : "cycle.nextBreak", {
+            minutes: pomoValue(nextMinutes),
+          })}
+        </div>
+        <div className="text-ink-2 text-tau-sm mt-2 flex items-center tabular-nums">
+          <RoundTicks rounds={cycle.rounds} done={view.done} className="mr-1.5" />
+          {pomoText("cycle.doneOf", {
+            round: pomoValue(view.done),
+            rounds: pomoValue(cycle.rounds),
+          })}
+        </div>
+        <div className="mt-3.5 flex items-center gap-1">
+          {next !== "focus" && (
+            <Button variant="ghost" size="sm" onClick={skip}>
+              {pomoText("cycle.skipBreak")}
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={stop}>
+            {pomoText("ui.end")}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            className={cn("ml-auto", next !== "focus" && "bg-ok hover:bg-ok")}
+            onClick={advance}
+          >
+            {next === "focus" ? pomoText("cycle.startFocus") : pomoText("cycle.startBreak")}
+          </Button>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="border-line-1 relative flex-none overflow-hidden rounded-[18px] border px-5 pt-4 pb-4">
       <div className="flex items-center gap-[7px] font-semibold">
-        <PresetDot presetId={session.presetId} />
+        {resting ? (
+          <Coffee className="text-ok size-4 flex-none" strokeWidth={1.75} />
+        ) : (
+          <PresetDot presetId={session.presetId} />
+        )}
         {/* 有关联时主标题是关联对象，预设名降为副文字 */}
-        <span className="min-w-0 truncate">{session.boundTitle ?? presetName}</span>
-        {session.boundTitle && (
+        <span className="min-w-0 truncate">
+          {resting
+            ? cycle?.phase === "long-break"
+              ? pomoText("cycle.longBreakTitle")
+              : pomoText("cycle.breakTitle")
+            : (session.boundTitle ?? presetName)}
+        </span>
+        {(resting || session.boundTitle) && (
           <span className="text-ink-3 text-tau-sm min-w-[3em] shrink truncate font-normal">
             {presetName}
           </span>
@@ -326,14 +412,16 @@ function Player({
         <span
           className={cn(
             "text-tau-sm ml-auto flex-none font-medium",
-            timing.paused ? "text-warn" : "text-accent-text"
+            timing.paused ? "text-warn" : resting ? "text-ok" : "text-accent-text"
           )}
         >
           {timing.paused
             ? pomoText("state.paused")
-            : countdown
-              ? pomoText("state.remaining")
-              : pomoText("state.elapsed")}
+            : cycle
+              ? pomoText(resting ? "cycle.stateBreak" : "cycle.stateFocus")
+              : countdown
+                ? pomoText("state.remaining")
+                : pomoText("state.elapsed")}
           {session.pauseCount > 0 && (
             <span className="text-ink-3 font-normal">
               {" "}
@@ -342,33 +430,73 @@ function Player({
           )}
         </span>
       </div>
-      <div className="mt-2 text-[44px] leading-none font-medium tracking-[-0.03em] tabular-nums">
+      <div
+        className={cn(
+          "mt-2 text-[44px] leading-none font-medium tracking-[-0.03em] tabular-nums",
+          timing.paused && "text-ink-2"
+        )}
+      >
         {formatClock(timing.displayMs)}
       </div>
       {/* 栏窄：只放起止时间一行，暂停次数移到状态标签后，避免折行 */}
-      <div className="text-ink-2 text-tau-sm mt-2 truncate whitespace-nowrap tabular-nums">
-        {formatHM(session.startTime)} {pomoText("ui.start")}
-        {timing.endsAt != null &&
-          pomoText("status.endArrow", { time: pomoValue(formatHM(timing.endsAt)) })}
-      </div>
+      {cycle && view ? (
+        <div className="text-ink-2 text-tau-sm mt-2 flex items-center truncate whitespace-nowrap tabular-nums">
+          <RoundTicks
+            rounds={cycle.rounds}
+            done={view.done}
+            progress={resting ? undefined : timing.progress}
+            resting={resting}
+            className="mr-1.5"
+          />
+          {resting
+            ? pomoText("cycle.doneOf", {
+                round: pomoValue(view.done),
+                rounds: pomoValue(cycle.rounds),
+              })
+            : pomoText("cycle.roundOf", {
+                round: pomoValue(cycle.round),
+                rounds: pomoValue(cycle.rounds),
+              })}
+          {timing.endsAt != null && (
+            <span className="truncate">
+              {" · "}
+              {resting && cycle.phase === "break"
+                ? pomoText("cycle.nextRoundAt", { time: pomoValue(formatHM(timing.endsAt)) })
+                : pomoText("cycle.endAt", { time: pomoValue(formatHM(timing.endsAt)) })}
+            </span>
+          )}
+        </div>
+      ) : (
+        <div className="text-ink-2 text-tau-sm mt-2 truncate whitespace-nowrap tabular-nums">
+          {formatHM(session.startTime)} {pomoText("ui.start")}
+          {timing.endsAt != null &&
+            pomoText("status.endArrow", { time: pomoValue(formatHM(timing.endsAt)) })}
+        </div>
+      )}
 
-      <BindPicker
-        value={
-          session.boundTitle ? { target: sessionTarget(session), title: session.boundTitle } : null
-        }
-        onChange={choice =>
-          void pomodoroActions
-            .bind(choice?.target ?? null)
-            .catch(() => toast.error(pomoText("ui.couldNotLink")))
-        }
-        className="-mx-2 mt-1.5 w-[calc(100%+16px)]"
-      />
+      {resting ? (
+        <p className="text-ink-3 text-tau-meta mt-2.5">{pomoText("cycle.breakHint")}</p>
+      ) : (
+        <BindPicker
+          value={
+            session.boundTitle
+              ? { target: sessionTarget(session), title: session.boundTitle }
+              : null
+          }
+          onChange={choice =>
+            void pomodoroActions
+              .bind(choice?.target ?? null)
+              .catch(() => toast.error(pomoText("ui.couldNotLink")))
+          }
+          className="-mx-2 mt-1.5 w-[calc(100%+16px)]"
+        />
+      )}
 
       <div className="bg-track mt-3 h-[3px] overflow-hidden rounded-full">
         <div
           className={cn(
             "h-full rounded-full transition-[width] duration-1000 ease-linear",
-            timing.paused ? "bg-warn" : "bg-accent"
+            timing.paused ? "bg-warn" : resting ? "bg-ok" : "bg-accent"
           )}
           style={{ width: `${timing.progress * 100}%` }}
         />
@@ -397,10 +525,7 @@ function Player({
         )}
         <SoundPopover
           trigger={
-            <IconButton
-              aria-label={pomoText("ui.backgroundSound")}
-              title={pomoText("ui.backgroundSound")}
-            >
+            <IconButton aria-label={pomoText("ui.sound")} title={pomoText("ui.sound")}>
               <Music className="size-4" strokeWidth={1.75} />
             </IconButton>
           }
@@ -410,6 +535,12 @@ function Player({
             <Square className="size-4" strokeWidth={1.75} />
           </IconButton>
         </Tooltip>
+        {resting && (
+          <Button variant="ghost" size="sm" className="ml-1" onClick={skip}>
+            <SkipForward className="size-3.5" strokeWidth={1.75} />
+            {pomoText("cycle.skipBreak")}
+          </Button>
+        )}
         <button
           type="button"
           aria-label={timing.paused ? pomoText("ui.resume") : pomoText("ui.pause")}
@@ -419,7 +550,7 @@ function Player({
           onClick={() => void pomodoroActions.toggle()}
           className={cn(
             "text-ink-inverse ml-auto grid size-[42px] flex-none place-items-center rounded-full transition-colors duration-150",
-            timing.paused ? "bg-warn" : "bg-accent hover:bg-accent-hover"
+            timing.paused ? "bg-warn" : resting ? "bg-ok" : "bg-accent hover:bg-accent-hover"
           )}
         >
           {timing.paused ? (
@@ -432,7 +563,7 @@ function Player({
 
       {/* 确认期间计时照走；越过 5 分钟后点「仍然结束」即正常记录 */}
       <ConfirmDialog
-        open={confirming}
+        open={confirming && inFocus}
         onOpenChange={setConfirming}
         title={pomoText("ui.endThisFocusSession")}
         description={pomoText("ui.thisSessionIsUnder5MinutesAndWillNot")}

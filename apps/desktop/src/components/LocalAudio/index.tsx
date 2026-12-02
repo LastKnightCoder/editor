@@ -8,11 +8,13 @@ import { AudioPlayer, type AudioPlayerProps } from "@tau/shared";
 
 type LocalAudioProps = AudioPlayerProps & {
   src: string;
+  /** 远程地址是否后台缓存；不传按设置。临时直链（插件音频）必须传 false，否则按会过期的地址重复缓存 */
+  autoCacheRemote?: boolean;
 };
 
 const LocalAudio = memo(
   forwardRef<HTMLAudioElement, LocalAudioProps>((props, ref) => {
-    const { src, onError, ...rest } = props;
+    const { src, onError, autoCacheRemote, ...rest } = props;
     const [previewUrl, setPreviewUrl] = useState<string>("");
     // 解析出的本地文件路径：波形直接经 IPC 读文件（ltoh:// 协议不支持 fetch）
     const [localFilePath, setLocalFilePath] = useState<string | null>(null);
@@ -22,7 +24,8 @@ const LocalAudio = memo(
     const [streamFailed, setStreamFailed] = useState(false);
     const innerRef = useRef<HTMLAudioElement>(null);
     const resolveIdRef = useRef(0);
-    const autoCacheRemoteAudio = useSettingStore(state => state.setting.misc.audio.autoCacheRemote);
+    const autoCacheSetting = useSettingStore(state => state.setting.misc.audio.autoCacheRemote);
+    const autoCacheRemoteAudio = autoCacheRemote ?? autoCacheSetting;
 
     const applyLocalFile = useCallback(async (path: string) => {
       const { url } = await toLocalMediaPreviewUrl(path);

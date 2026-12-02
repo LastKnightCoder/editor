@@ -28,7 +28,13 @@ import {
   readTodoDrag,
   useScheduleTodo,
 } from "../../todoDrop";
-import { absorbFocus, eventPhase, isMarker, type FocusSpan } from "../../ledger";
+import {
+  absorbFocus,
+  eventMinutesOnDay,
+  eventPhaseOnDay,
+  isMarker,
+  type FocusSpan,
+} from "../../ledger";
 import { isEditableEvent, toneStyle } from "../../eventTone";
 import { useTimeSlotDrag } from "@/hooks/useTimeSlotDrag";
 import { useEventOverlap } from "@/hooks/useEventOverlap";
@@ -383,7 +389,16 @@ function WeekDayColumn({
 }) {
   useScheduleI18n();
 
-  const positions = useEventOverlap(events);
+  const dayStart = getDateStart(day.getTime());
+  const clipped = useMemo(
+    () =>
+      events.flatMap(event => {
+        const bounds = eventMinutesOnDay(event, dayStart);
+        return bounds ? [{ ...event, startTime: bounds.start, endTime: bounds.end }] : [];
+      }),
+    [events, dayStart]
+  );
+  const positions = useEventOverlap(clipped);
   const { isDragging, selectedRange, handlers } = useTimeSlotDrag({
     onSelect,
     cellHeight: CELL_HEIGHT,
@@ -391,7 +406,7 @@ function WeekDayColumn({
   });
   const today = isToday(day.getTime());
   // 分钟精度，随 nowMinutes 的 tick 推进
-  const nowMs = getDateStart(Date.now()) + nowMinutes * 60_000;
+  const nowMs = Math.floor(Date.now() / 60_000) * 60_000;
   // 待办拖入的落点预览
   const [dropAt, setDropAt] = useState<number | null>(null);
   const dropMinute = (e: DragEvent<HTMLDivElement>) =>
@@ -440,9 +455,10 @@ function WeekDayColumn({
       {today && <NowLine minutes={nowMinutes} />}
 
       {events.map(event => {
+        const bounds = eventMinutesOnDay(event, dayStart);
+        if (!bounds) return null;
         const position = positions.get(event.id);
-        const start = event.startTime ?? 0;
-        const end = event.endTime ?? start + 60;
+        const { start, end } = bounds;
         const height = Math.max(minutesToPx(end - start) - 2, 20);
         return (
           <TimedBlock
@@ -454,7 +470,7 @@ function WeekDayColumn({
               if (!consumeClick()) onOpen(event, anchor);
             }}
             compact={height < 36}
-            phase={eventPhase(event, nowMs)}
+            phase={eventPhaseOnDay(event, dayStart, nowMs)}
             focus={focus.get(event.id)}
             focusTone={focusTone}
             drag={

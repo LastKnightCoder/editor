@@ -258,15 +258,24 @@ export function AttrAction({
   icon,
   onClick,
   disabled,
+  kbd,
 }: {
   label: string;
   icon: ReactNode;
   onClick: () => void;
   disabled?: boolean;
+  /** 快捷键提示，显示在悬停提示里 */
+  kbd?: string;
 }) {
   const { side } = useContext(AttrBarContext);
   return (
-    <ChromeButton label={label} tooltipPlacement={side} onClick={onClick} disabled={disabled}>
+    <ChromeButton
+      label={label}
+      kbd={kbd}
+      tooltipPlacement={side}
+      onClick={onClick}
+      disabled={disabled}
+    >
       {icon}
     </ChromeButton>
   );

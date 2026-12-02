@@ -8,6 +8,9 @@ import {
   type AppFeedbackResult,
   type FeedbackCommandFailure,
   type AppFeedbackSubmitInput,
+  type AppFeedbackMineItem,
+  type AppFeedbackReplyInput,
+  type AppFeedbackReplyResult,
 } from "@/types/app-feedback";
 
 /**
@@ -237,6 +240,67 @@ export async function readFeedbackResponse(response: Response): Promise<AppFeedb
       ? { code: "FEEDBACK_SERVICE_UNAVAILABLE", params: { status: response.status } }
       : {}),
   };
+}
+
+export function validateReply(input: AppFeedbackReplyInput) {
+  const body = input.body.trim();
+  if (body.length > APP_FEEDBACK_LIMITS.reply)
+    throw new FeedbackCommandError(
+      "FEEDBACK_REPLY_INVALID",
+      `回复需要不超过 ${APP_FEEDBACK_LIMITS.reply} 字`,
+      { max: APP_FEEDBACK_LIMITS.reply }
+    );
+  if (!body && !input.images.length && !input.logs.app && !input.logs.perf)
+    throw new FeedbackCommandError("FEEDBACK_REPLY_EMPTY", "回复需要文字或附件");
+  validateInput({
+    ...input,
+    kind: "other",
+    message: body || "-",
+    includeContext: false,
+    theme: null,
+  });
+  return { body };
+}
+
+/** 回复与反馈共用附件字段，只有 meta 不同 */
+export function encodeReply(
+  parts: Omit<FeedbackRequestParts, "meta"> & {
+    meta: { body: string; clientRequestId: string };
+  }
+) {
+  return encodeFeedback(parts as unknown as FeedbackRequestParts);
+}
+
+async function failureOf(response: Response): Promise<Extract<AppFeedbackResult, { ok: false }>> {
+  const result = await readFeedbackResponse(response);
+  return result.ok
+    ? {
+        ok: false,
+        reason: "server",
+        message: `反馈服务暂时不可用（${response.status}）`,
+        code: "FEEDBACK_SERVICE_UNAVAILABLE",
+        params: { status: response.status },
+      }
+    : result;
+}
+
+export async function readReplyResponse(response: Response): Promise<AppFeedbackReplyResult> {
+  if (!response.ok) return failureOf(response);
+  const body = (await response.json().catch(() => null)) as { data?: AppFeedbackMineItem } | null;
+  if (typeof body?.data?.id === "string") return { ok: true, item: body.data };
+  return failureOf(new Response(null, { status: 502 }));
+}
+
+export async function readInboxResponse(
+  response: Response
+): Promise<{ items: AppFeedbackMineItem[]; serverTime: string } | null> {
+  if (!response.ok) return null;
+  const body = (await response.json().catch(() => null)) as {
+    data?: { items?: unknown; serverTime?: unknown };
+  } | null;
+  const data = body?.data;
+  if (!Array.isArray(data?.items) || typeof data.serverTime !== "string") return null;
+  return { items: data.items as AppFeedbackMineItem[], serverTime: data.serverTime };
 }
 
 export async function feedbackResult<T>(

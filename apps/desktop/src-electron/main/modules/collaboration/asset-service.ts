@@ -1,10 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { existsSync, realpathSync, rmSync } from "node:fs";
-import { basename, extname, join, sep } from "node:path";
-import { localResourcePath } from "./local-resource-path";
+import { createReadStream, existsSync, realpathSync, rmSync } from "node:fs";
+import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { mapContractDocumentResources } from "@tau/collaboration";
+import os from "node:os";
 import log from "electron-log";
+import {
+  resolveLibraryResourcePath,
+  toLibraryResourceReference,
+  type LibraryResourceContext,
+} from "@tau/shared/resource-path";
 import {
   ASSET_PREFIX,
   LOCAL_ASSET_PREFIX,
@@ -12,6 +17,8 @@ import {
   isSafeResource,
   isVideoResource,
   imageMimeFromBytes,
+  WHITEBOARD_FILE_LIMITS,
+  type WhiteboardResourceRange,
   type DeviceIdentity,
   type SharedContent,
 } from "@tau/collaboration";
@@ -23,6 +30,7 @@ import {
 import { type ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import type { CollaborationLocalStore } from "./local-store";
 import type { CollaborationImageFile } from "../../../../shared/collaboration-image-storage";
+import { readFileSlice } from "../../services/chunked-sync";
 
 export interface ResourceRow {
   id: string;
@@ -102,11 +110,20 @@ export class CollaborationAssetService {
   constructor(
     private store: CollaborationLocalStore,
     private appDirectory: string,
-    private identity: (url: string) => Promise<DeviceIdentity>
+    private identity: (url: string) => Promise<DeviceIdentity>,
+    private resourceContext?: LibraryResourceContext
   ) {}
 
   private localPath(value: string): string | null {
-    return localResourcePath(value, this.appDirectory);
+    const local = resolveLibraryResourcePath(
+      value,
+      this.resourceContext ?? {
+        directory: this.appDirectory,
+        home: os.homedir(),
+        locationId: "legacy",
+      }
+    );
+    return isAbsolute(local) ? resolve(local) : null;
   }
 
   private record(resource: ResourceRow) {
@@ -232,9 +249,11 @@ export class CollaborationAssetService {
   }
 
   private async upload(url: string, resource: ResourceRow) {
-    this.assertUploadPath(resource.path, resource.document_id);
+    const filename = this.localPath(resource.path);
+    if (!filename) throw new Error("待上传资源不是可读取的本机文件");
+    this.assertUploadPath(filename, resource.document_id);
     const identity = await this.identity(url);
-    const bytes = await readFile(resource.path);
+    const bytes = await readFile(filename);
     if (bytes.byteLength > MAX_BYTES) throw new Error("资源超过 25 MB");
     const form = new FormData();
     form.append("file", new Blob([bytes], { type: resource.mime }), resource.name);
@@ -250,7 +269,7 @@ export class CollaborationAssetService {
     if (!response.ok) throw new Error("资源上传失败，请检查网络和资源配额");
     const uploaded = (await response.json()) as { id: string };
     if (uploaded.id !== resource.id) throw new Error("服务器资源标识不匹配");
-    this.record({ ...resource, uploaded: UPLOADED });
+    this.record({ ...resource, path: filename, uploaded: UPLOADED });
   }
 
   /**
@@ -313,11 +332,48 @@ export class CollaborationAssetService {
     for (const resource of resources) await this.upload(url, resource);
   }
 
-  /** 资源引用解析为本机文件路径；仅本机引用只在记录它的设备上可解析 */
-  async readTransferFile(url: string, documentId: string, reference: string) {
+  /** 存储位置由用户选择，本机文件只登记引用；协作上传失败仍保留本机资源。 */
+  async prepareReference(
+    url: string,
+    documentId: string,
+    reference: string,
+    deferUpload = false
+  ): Promise<string> {
+    if (/^https?:\/\//i.test(reference) && isSafeResource(reference)) return reference;
+    const path = this.localPath(reference);
+    if (!path || !(await stat(path)).isFile()) throw new Error("资源地址无效");
+    this.assertUploadPath(path, documentId);
+    if (deferUpload && !(await isUploadableFile(path)))
+      return this.keepLocalReference(documentId, reference);
+    if (url) {
+      try {
+        return await this.shareReference(url, documentId, reference, "", deferUpload);
+      } catch (error) {
+        log.warn("[AssetService] 协作附件上传失败，保留仅本机资源", error);
+      }
+    }
+    return this.keepLocalReference(documentId, reference);
+  }
+
+  async copyReference(
+    sourceUrl: string,
+    sourceDocumentId: string,
+    targetUrl: string,
+    targetDocumentId: string,
+    reference: string
+  ) {
+    const path = await this.resolveReference(sourceUrl, sourceDocumentId, reference);
+    const saved =
+      this.ownerImageReference(sourceDocumentId, reference) ??
+      (this.isPersistentReference(path) ? path : await this.persist(path));
+    return this.prepareReference(targetUrl, targetDocumentId, saved);
+  }
+
+  /** 导出预算由调用方指定，与协作服务器的附件配额分开。 */
+  async readTransferFile(url: string, documentId: string, reference: string, maxBytes?: number) {
     const path = await this.resolveReference(url, documentId, reference);
     const info = await stat(path);
-    if (info.size > MAX_BYTES) throw new Error("资源超过导入导出预算");
+    if (maxBytes !== undefined && info.size > maxBytes) throw new Error("资源超过导出预算");
     const row = this.store.db
       .prepare("SELECT name,mime FROM resources WHERE id=? AND document_id=?")
       .get(reference.slice(reference.indexOf(":") + 1), documentId) as
@@ -333,6 +389,60 @@ export class CollaborationAssetService {
         "application/octet-stream",
       bytes,
     };
+  }
+  private async transferFileInfo(url: string, documentId: string, reference: string) {
+    const path = await this.resolveReference(url, documentId, reference),
+      info = await stat(path);
+    if (!info.isFile() || info.size > WHITEBOARD_FILE_LIMITS.asset)
+      throw new Error("资源超过 1 GiB 导出预算或不是文件");
+    const row = this.store.db
+      .prepare("SELECT name,mime FROM resources WHERE id=? AND document_id=?")
+      .get(reference.slice(reference.indexOf(":") + 1), documentId) as
+      | { name: string; mime: string }
+      | undefined;
+    const header = await readFileSlice(path, 0, Math.min(info.size, 32));
+    return {
+      path,
+      name: row?.name || basename(path),
+      mime:
+        imageMimeFromBytes(header) ||
+        row?.mime ||
+        EXTENSION_MIMES[extname(path).toLowerCase()] ||
+        "application/octet-stream",
+      size: info.size,
+      version: createHash("sha256")
+        .update(JSON.stringify([path, info.size, info.ino, info.mtimeMs, info.ctimeMs]))
+        .digest("hex"),
+    };
+  }
+  async inspectTransferFile(url: string, documentId: string, reference: string) {
+    const { name, mime, size, version } = await this.transferFileInfo(url, documentId, reference);
+    return { name, mime, size, version };
+  }
+  async readTransferChunk(
+    url: string,
+    documentId: string,
+    reference: string,
+    range: WhiteboardResourceRange
+  ) {
+    if (
+      !range ||
+      !Number.isSafeInteger(range.offset) ||
+      range.offset < 0 ||
+      !Number.isSafeInteger(range.length) ||
+      range.length < 0 ||
+      range.length > WHITEBOARD_FILE_LIMITS.chunk ||
+      typeof range.version !== "string"
+    )
+      throw new Error("资源分块范围无效");
+    const file = await this.transferFileInfo(url, documentId, reference);
+    if (file.version !== range.version || range.offset + range.length > file.size)
+      throw new Error("导出期间资源已变化或分块越界");
+    const bytes = await readFileSlice(file.path, range.offset, range.length);
+    const after = await this.transferFileInfo(url, documentId, reference);
+    if (after.version !== range.version || bytes.length !== range.length)
+      throw new Error("导出期间资源已变化");
+    return Uint8Array.from(bytes);
   }
   async resolveReference(url: string, documentId: string, reference: string) {
     if (reference.startsWith(ASSET_PREFIX))
@@ -383,7 +493,8 @@ export class CollaborationAssetService {
     const cached = this.store.db
       .prepare("SELECT * FROM resources WHERE id=? AND document_id=?")
       .get(assetId, documentId) as ResourceRow | undefined;
-    if (cached && existsSync(cached.path)) return cached.path;
+    const cachedPath = cached && this.localPath(cached.path);
+    if (cachedPath && existsSync(cachedPath)) return cachedPath;
     const identity = await this.identity(url);
     const response = await fetch(`${url}/v1/documents/${documentId}/assets/${assetId}`, {
       headers: { Authorization: `Bearer ${identity.id}:${identity.secret}` },
@@ -448,7 +559,8 @@ export class CollaborationAssetService {
     if (isLocalAssetReference(reference)) {
       const row = this.localRow(documentId, reference);
       if (!row) return reference;
-      return row.path.startsWith(this.cacheDirectory + sep) ? this.persist(row.path) : row.path;
+      const local = this.localPath(row.path);
+      return local?.startsWith(this.cacheDirectory + sep) ? this.persist(local) : row.path;
     }
     if (!reference.startsWith(ASSET_PREFIX)) return reference;
     const saved = this.ownerImageReference(documentId, reference);
@@ -507,13 +619,13 @@ export class CollaborationAssetService {
   private async persist(cached: string) {
     const directory = join(this.appDirectory, "resources", "collaboration");
     await mkdir(directory, { recursive: true });
-    const bytes = await readFile(cached);
-    const hash = createHash("sha256").update(bytes).digest("hex");
-    const target = join(directory, hash + extname(cached));
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(cached)) hash.update(chunk);
+    const target = join(directory, hash.digest("hex") + extname(cached));
     if (!existsSync(target)) {
       await copyFile(cached, target);
     }
-    return target;
+    return toLibraryResourceReference(target, this.appDirectory);
   }
 
   async localize(

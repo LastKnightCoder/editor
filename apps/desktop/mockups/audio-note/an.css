@@ -1,0 +1,363 @@
+/* 音频笔记样板间 · 在视频笔记样式（../video-note/vn.css）上只加音频专属部分 */
+
+/* ── 波形条：横贯条目区，替代视频画面 ── */
+.an-strip {
+  flex: none;
+  margin: 0 16px 10px;
+  padding: 10px 14px 6px;
+  background: var(--surface);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
+}
+.an-chaps {
+  position: relative;
+  height: 18px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.an-chaps span {
+  position: absolute;
+  top: 0;
+  padding-left: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: inset 1px 0 0 var(--line-1);
+}
+.an-chaps span.on {
+  color: var(--ink-1);
+  font-weight: 500;
+  box-shadow: inset 1px 0 0 var(--accent);
+}
+.an-wave {
+  position: relative;
+  height: 64px;
+  cursor: pointer;
+}
+.an-wave .bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.an-wave .bars i {
+  flex: 1;
+  min-width: 1px;
+  border-radius: 2px;
+  background: var(--line-1);
+}
+.an-wave .bars.played i {
+  background: var(--accent);
+}
+.an-wave .bars.played {
+  clip-path: inset(0 calc(100% - var(--p)) 0 0);
+}
+.an-wave .chap-gap {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--surface);
+}
+.an-wave .head {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--ink-1);
+}
+
+/* 录音中：已录部分是实时波形，未录部分只留基线 */
+.an-wave.rec .bars i {
+  background: var(--danger);
+  opacity: 0.85;
+}
+.an-wave.rec .base {
+  position: absolute;
+  top: 50%;
+  height: 1px;
+  right: 0;
+  border-top: 1px dashed var(--line-1);
+}
+.an-wave.rec .head {
+  background: var(--danger);
+}
+
+/* 刻度条：波形下沿一行，复用视频笔记的 vn-mark */
+.an-marks {
+  position: relative;
+  height: 16px;
+}
+.an-marks .vn-mark {
+  top: 2px;
+}
+.vn-mark.flag::before {
+  width: 0;
+  height: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  border-left: 4.5px solid transparent;
+  border-right: 4.5px solid transparent;
+  border-bottom: 8px solid var(--accent-text);
+}
+.vn-mark.flag:hover::before {
+  background: none;
+  border-bottom-color: var(--accent);
+}
+
+.an-ctl {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+}
+.an-ctl .play {
+  width: 32px;
+  height: 32px;
+  margin: 0 6px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--ink-inv);
+  flex: none;
+}
+.an-ctl .play svg.lucide {
+  width: 15px;
+  height: 15px;
+}
+.an-ctl .play.rec {
+  background: var(--danger);
+}
+.an-ctl .tc {
+  font: 12px var(--mono);
+  color: var(--ink-2);
+  margin-left: 8px;
+  white-space: nowrap;
+}
+.an-ctl .tc em {
+  font-style: normal;
+  color: var(--ink-3);
+}
+.an-ctl .chap {
+  flex: 1;
+  min-width: 0;
+  margin-left: 12px;
+  font-size: 12px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.an-ctl .chip {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.an-ctl .chip.mono {
+  font: 11.5px var(--mono);
+}
+.an-ctl .chip:hover {
+  background: var(--hover);
+}
+.an-ctl .chip.on {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.an-ctl .chip svg.lucide {
+  width: 13px;
+  height: 13px;
+}
+.an-ctl .skip {
+  position: relative;
+}
+.an-ctl .skip em {
+  position: absolute;
+  font: 600 7.5px var(--mono);
+  font-style: normal;
+  left: 50%;
+  top: 52%;
+  transform: translate(-50%, -50%);
+}
+.an-ctl .live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--danger);
+  font-weight: 500;
+}
+.an-ctl .live::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.an-ctl .dev {
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-left: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.an-ctl .dev svg.lucide {
+  width: 13px;
+  height: 13px;
+}
+.an-ctl .stop {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-1);
+  box-shadow: inset 0 0 0 1px var(--line-1);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.an-ctl .stop svg.lucide {
+  width: 12px;
+  height: 12px;
+  color: var(--danger);
+  fill: var(--danger);
+}
+
+/* ── 转录：按说话人分轮，换人时出名字行 ── */
+.an-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px 2px 68px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.an-who i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c);
+}
+.an-who .ed {
+  font-weight: 400;
+  color: var(--ink-3);
+  font-size: 11px;
+  margin-left: 2px;
+}
+.vn-seg.alt > span:last-child {
+  color: var(--ink-1);
+}
+
+/* 刚开始录、还没出转录时左栏的状态 */
+.an-recnote {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 0 40px;
+  text-align: center;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.an-recnote svg.lucide {
+  width: 22px;
+  height: 22px;
+  color: var(--ink-3);
+}
+.an-recnote .s {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* 笔记里的书签：只有时间，没有文字 */
+.vn-doc .flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: 11px var(--mono);
+  vertical-align: 1px;
+}
+.vn-doc .flag svg.lucide {
+  width: 10px;
+  height: 10px;
+}
+.vn-doc .who {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  margin-left: 4px;
+}
+
+/* 添加入口菜单（总览页示意） */
+.an-menu {
+  width: 260px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  font-size: 13px;
+}
+.an-menu .it {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--ink-1);
+}
+.an-menu .it.on {
+  background: var(--hover);
+}
+.an-menu .it svg.lucide {
+  width: 15px;
+  height: 15px;
+  color: var(--ink-2);
+}
+.an-menu .it .s {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+.an-menu .dv {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--line-2);
+}
+.an-menu .gt {
+  padding: 6px 10px 2px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+/* B：波形条收进左栏顶部，和视频笔记播放器同位 */
+.an-strip.narrow {
+  margin: 0 14px 8px 16px;
+}
+.an-strip.narrow .an-chaps span:not(.on) {
+  color: transparent;
+}
+.an-strip.narrow .an-wave {
+  height: 56px;
+}

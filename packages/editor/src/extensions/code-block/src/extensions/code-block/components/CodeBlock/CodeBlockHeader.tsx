@@ -1,6 +1,14 @@
 import { useEditorI18n } from "../../../../../../../i18n";
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, Copy, MoreHorizontal, Plus } from "lucide-react";
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  MoreHorizontal,
+  Plus,
+  WrapText,
+} from "lucide-react";
 
 import { ToolbarIconButton } from "@tau/editor/api";
 import { cn } from "@tau/ui";
@@ -140,6 +148,31 @@ const StepNavigator = ({ steps, readOnly }: { steps: CodeBlockStepNav; readOnly:
   );
 };
 
+/** 开启态常显，块处于换行状态不用悬停也看得见 */
+const WrapButton = ({
+  active,
+  unavailable,
+  onToggle,
+}: {
+  active: boolean;
+  /** 分步演示中自动换行不生效 */
+  unavailable: boolean;
+  onToggle: () => void;
+}) => {
+  const { t } = useEditorI18n();
+  return (
+    <span className={cn("inline-flex", active ? "opacity-100" : REVEAL_ON_HOVER)}>
+      <ToolbarIconButton
+        icon={WrapText}
+        title={t(unavailable ? "code.wrapUnavailable" : active ? "code.disableWrap" : "code.wrap")}
+        active={active}
+        disabled={unavailable}
+        onClick={onToggle}
+      />
+    </span>
+  );
+};
+
 const MoreButton = ({ onOpenMenu }: { onOpenMenu: (anchor: DOMRect) => void }) => {
   const { t } = useEditorI18n();
   const anchorRef = useRef<HTMLSpanElement | null>(null);
@@ -169,6 +202,9 @@ interface CodeBlockHeaderProps {
   steps: CodeBlockStepNav | null;
   copied: boolean;
   onCopy: () => void;
+  wrap: boolean;
+  /** 只读时不提供 */
+  onToggleWrap?: () => void;
   onOpenMenu?: (anchor: DOMRect) => void;
 }
 
@@ -183,6 +219,8 @@ const CodeBlockHeader = ({
   steps,
   copied,
   onCopy,
+  wrap,
+  onToggleWrap,
   onOpenMenu,
 }: CodeBlockHeaderProps) => {
   const { t } = useEditorI18n();
@@ -232,6 +270,9 @@ const CodeBlockHeader = ({
         )}
         {t(copied ? "code.copied" : "code.copy")}
       </button>
+      {onToggleWrap && (
+        <WrapButton active={wrap} unavailable={steps !== null} onToggle={onToggleWrap} />
+      )}
       {onOpenMenu && <MoreButton onOpenMenu={onOpenMenu} />}
     </div>
   );

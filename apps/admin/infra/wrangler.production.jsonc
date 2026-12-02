@@ -1,0 +1,35 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "tau-admin",
+  "account_id": "ba54fcb8459b528b75991a4de5e5d023",
+  "main": "../api/index.ts",
+  "compatibility_date": "2026-10-18",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "admin.taunote.app", "custom_domain": true }],
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/v1/*"],
+  },
+  "triggers": { "crons": ["23 4 * * *"] },
+  "vars": {
+    "ADMIN_ORIGIN": "https://admin.taunote.app",
+    // 白名单：GitHub 数字 id，逗号分隔；与插件门户 REVIEWER_GITHUB_IDS 为同一账号
+    "ADMIN_GITHUB_IDS": "29890094",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tau-admin",
+      "database_id": "2c40e360-46aa-4604-a654-e32437cb3dbf",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "services": [
+    { "binding": "SHARE", "service": "tau-share", "entrypoint": "AdminApi" },
+    { "binding": "ANALYTICS", "service": "tau-analytics", "entrypoint": "AdminApi" },
+    { "binding": "FEEDBACK", "service": "tau-plugin-portal-api", "entrypoint": "AdminApi" },
+  ],
+}

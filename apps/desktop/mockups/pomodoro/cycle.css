@@ -1,0 +1,647 @@
+/* 循环番茄设计稿专用样式；基底取 shared.css */
+body {
+  overflow: auto;
+  min-width: 0;
+  padding: 36px 6vw 90px;
+}
+header {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+header h1 {
+  font-size: 22px;
+  font-weight: 600;
+}
+header p {
+  color: var(--ink-2);
+  margin-top: 6px;
+  max-width: 86ch;
+}
+header .ctl {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex: none;
+}
+h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 48px 0 4px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+h2 small {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.sub {
+  color: var(--ink-2);
+  max-width: 86ch;
+  margin-bottom: 18px;
+}
+ul.tight {
+  padding-left: 20px;
+  color: var(--ink-2);
+  max-width: 90ch;
+}
+ul.tight li + li {
+  margin-top: 4px;
+}
+ul.tight b {
+  color: var(--ink-1);
+  font-weight: 600;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  align-items: flex-start;
+}
+.cell {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.lab {
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+.lab b {
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.stage {
+  background: var(--bg-page);
+  border-radius: 18px;
+  padding: 22px;
+  box-shadow: inset 0 0 0 1px var(--line-1);
+}
+
+/* 静态展开的弹层 */
+.pop.static {
+  position: static;
+  opacity: 1;
+  transform: none;
+  width: 344px;
+}
+.input {
+  height: 28px;
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+  padding: 0 9px;
+  background: var(--bg-surface);
+  width: 100%;
+}
+.pair {
+  display: inline-flex;
+  gap: 4px;
+}
+.pair button {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line-1);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pair button:hover:not(.on) {
+  border-color: var(--ink-3);
+  color: var(--ink-1);
+}
+.pair button.on {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.field .hint {
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-left: 6px;
+  font-weight: 400;
+}
+.split {
+  height: 1px;
+  background: var(--line-2);
+  margin: 14px -14px;
+}
+.ibtn:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* 节奏预览条：专注 accent、休息 ok，宽度按时长 */
+.rhythm {
+  margin-top: 14px;
+}
+.rhythm .bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+}
+.rhythm .bar i {
+  border-radius: 3px;
+  background: var(--accent);
+  min-width: 3px;
+}
+.rhythm .bar i.b {
+  background: color-mix(in srgb, var(--ok) 55%, transparent);
+}
+.rhythm .meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--ink-2);
+  margin-top: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.rhythm .meta span:last-child {
+  color: var(--ink-3);
+}
+
+/* 左栏片段：预设列表 */
+.rail {
+  width: 300px;
+  background: var(--bg-surface);
+  border-radius: 18px;
+  box-shadow: var(--shadow-card);
+  padding: 14px 10px 10px;
+}
+.rail-head {
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 10px;
+}
+.rail-head h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.rail-head .ibtn {
+  margin-left: auto;
+}
+.rail-head + p {
+  font-size: 12px;
+  color: var(--ink-3);
+  padding: 0 10px;
+  margin-bottom: 8px;
+}
+.prow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-weight: 500;
+  font-size: 13.5px;
+}
+.prow:hover {
+  background: var(--bg-hover);
+}
+.prow .n {
+  flex: 1;
+}
+.prow .m {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.prow kbd {
+  margin-left: 6px;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+/* 播放器：与 FocusRail Player 同构 */
+.player {
+  width: 300px;
+  background: var(--bg-surface);
+  border-radius: 18px;
+  border: 1px solid var(--line-1);
+  padding: 16px 20px;
+}
+.p-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+}
+.p-head .pn {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+.p-head .st {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent-text);
+}
+.player.brk .p-head .st {
+  color: var(--ok);
+}
+.player.paused .p-head .st {
+  color: var(--warn);
+}
+.p-time {
+  margin-top: 8px;
+  font-size: 44px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.player.paused .p-time {
+  color: var(--ink-2);
+}
+.p-sub {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.p-bind {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.p-prog {
+  margin-top: 12px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--bg-track);
+  overflow: hidden;
+}
+.p-prog i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+}
+.player.brk .p-prog i {
+  background: var(--ok);
+}
+.player.paused .p-prog i {
+  background: var(--warn);
+}
+.p-ctrl {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.pbtn {
+  margin-left: auto;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--ink-inverse);
+  display: grid;
+  place-items: center;
+}
+.player.brk .pbtn {
+  background: var(--ok);
+}
+.player.paused .pbtn {
+  background: var(--warn);
+}
+.p-done {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.p-done b {
+  font-size: 26px;
+  font-weight: 500;
+  color: var(--ink-1);
+  letter-spacing: -0.02em;
+  display: block;
+  margin-bottom: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 轮次刻度：每轮一格，已完成实心、当前按进度、未到空槽 */
+.rounds {
+  display: inline-flex;
+  gap: 3px;
+  vertical-align: middle;
+  margin: 0 6px 1px 0;
+}
+.rounds i {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-track);
+  position: relative;
+  overflow: hidden;
+}
+.rounds i.d {
+  background: var(--accent);
+}
+.rounds i.c::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--p, 50%);
+  background: var(--accent);
+}
+.rounds.brk i.c::after {
+  background: var(--ok);
+}
+
+/* 声音弹层 */
+.sgrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.sgrid button {
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid var(--line-1);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.sgrid button.on {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.sgrid button.try {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.sect {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+}
+.sect span {
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.vol {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.vol .t {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) 0 var(--v), var(--bg-track) var(--v));
+  position: relative;
+}
+.vol .t::after {
+  content: "";
+  position: absolute;
+  left: var(--v);
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 2px var(--bg-surface);
+}
+
+/* 通知卡（与通知方案 A 卡栈同形） */
+.note {
+  width: 340px;
+  background: var(--bg-surface);
+  border-radius: 14px;
+  box-shadow: var(--shadow-float);
+  padding: 12px 14px;
+  display: flex;
+  gap: 11px;
+}
+.note .ic {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  flex: none;
+}
+.note.brk .ic {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.note .tt {
+  font-weight: 600;
+  font-size: 13px;
+}
+.note .bd {
+  font-size: 12px;
+  color: var(--ink-2);
+  margin-top: 1px;
+}
+.note .acts {
+  display: flex;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+/* 小窗 */
+.desk {
+  border-radius: 16px;
+  padding: 26px;
+  display: flex;
+  gap: 26px;
+  flex-wrap: wrap;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      color-mix(in srgb, var(--ink-1) 4%, transparent) 0 1px,
+      transparent 1px 22px
+    ),
+    var(--bg-track);
+}
+.mini {
+  width: 260px;
+  height: 118px;
+  background: var(--bg-surface);
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px var(--line-1),
+    var(--shadow-card);
+  position: relative;
+  overflow: hidden;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+}
+.mini .mt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.mini .mt .st {
+  margin-left: auto;
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.mini.brk .mt .st {
+  color: var(--ok);
+}
+.mini .mc {
+  font-size: 36px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  margin-top: auto;
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: flex-end;
+}
+.mini .mc .rounds {
+  margin: 0 0 6px auto;
+}
+.mini .ln {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--bg-track);
+}
+.mini .ln i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.mini.brk .ln i {
+  background: var(--ok);
+}
+
+/* 流程图与表格 */
+.flow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: var(--bg-surface);
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+  padding: 18px 20px;
+  font-size: 12.5px;
+}
+.flow .n {
+  padding: 6px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line-1);
+  white-space: nowrap;
+}
+.flow .n.f {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: transparent;
+  font-weight: 500;
+}
+.flow .n.b {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: transparent;
+  font-weight: 500;
+}
+.flow .a {
+  color: var(--ink-3);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.flow .a::after {
+  content: "→";
+  color: var(--ink-3);
+  font-size: 14px;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  max-width: 1080px;
+  background: var(--bg-surface);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+  font-size: 13px;
+}
+th,
+td {
+  text-align: left;
+  padding: 9px 14px;
+  vertical-align: top;
+}
+th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: var(--bg-hover);
+}
+td {
+  color: var(--ink-2);
+  border-top: 1px solid var(--line-2);
+}
+td:first-child {
+  color: var(--ink-1);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.q {
+  max-width: 1080px;
+  display: grid;
+  gap: 10px;
+}
+.q > div {
+  background: var(--bg-surface);
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
+  padding: 12px 16px;
+}
+.q b {
+  font-weight: 600;
+}
+.q p {
+  color: var(--ink-2);
+  margin-top: 3px;
+}
+.q .rec {
+  font-size: 11.5px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-weight: 500;
+  margin-left: 6px;
+}

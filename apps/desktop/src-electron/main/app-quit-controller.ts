@@ -15,6 +15,9 @@ import { disposePluginWindows } from "./windows/plugin-window-ipc";
 import { contentExecutor } from "./services/content-execution";
 import { markSessionEnded } from "./modules/logger";
 import { insightCandidateScheduler } from "./modules/topic-insights-candidate-client";
+import { prepareDurableDocuments } from "./modules/durable-document-lifecycle";
+import { arePluginBackendsPaused } from "./modules/plugin-backend";
+import PiSessionHost from "./modules/pi-session-host";
 
 // 主进程广播该事件后，渲染进程完成收尾（自动同步等）并通过 app:quitting-ready 回执
 const QUITTING_CHANNEL = "app:quitting";
@@ -27,7 +30,7 @@ const FORCE_EXIT_TIMEOUT_MS = 15000;
 let nativeQuitAllowed = false;
 let quitTask: Promise<void> | undefined;
 let controllerDeps: QuitControllerDeps | undefined;
-const windowReadyResolvers = new Map<number, () => void>();
+const windowReadyResolvers = new Map<number, (error?: string) => void>();
 
 interface QuitControllerDeps {
   getTrayManager: () => { destroyTray: () => void } | undefined;
@@ -40,9 +43,10 @@ interface QuitControllerDeps {
 export function setupQuitController(deps: QuitControllerDeps): void {
   controllerDeps = deps;
   registerDocumentExitIpc();
-  ipcMain.handle(READY_CHANNEL, event => {
+  ipcMain.handle(READY_CHANNEL, (event, error?: string) => {
     const window = BrowserWindow.fromWebContents(event.sender);
-    if (window) windowReadyResolvers.get(window.id)?.();
+    if (window)
+      windowReadyResolvers.get(window.id)?.(typeof error === "string" ? error : undefined);
   });
 
   app.on("before-quit", event => {
@@ -62,6 +66,77 @@ export function requestAppQuit(installUpdate?: () => void): Promise<void> {
   setAppQuitting(true);
   log.info(installUpdate ? "请求更新退出，等待文档确认保存" : "请求退出，等待文档确认保存");
   quitTask = runControlledQuit(controllerDeps, installUpdate).finally(() => {
+    if (!isAppQuitting()) quitTask = undefined;
+  });
+  return quitTask;
+}
+
+/** 迁移交接没有强制放行路径；任何保存、关停或交接写盘失败都恢复当前应用。 */
+export function requestAppMaintenanceRestart(
+  arm: () => Promise<void>,
+  quiesce: () => Promise<() => void>
+): Promise<void> {
+  if (quitTask) return Promise.reject(new Error("应用正在退出或准备迁移，请稍后重试"));
+  if (!controllerDeps) return Promise.reject(new Error("退出控制器尚未初始化"));
+  setAppQuitting(true);
+  const task = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(new Error("等待资料保存超时，迁移未交接")),
+      FORCE_EXIT_TIMEOUT_MS
+    );
+    let drain: Awaited<ReturnType<typeof prepareDurableDocuments>> | undefined;
+    let resumeInsights: (() => void) | undefined;
+    let resumeWork: (() => void) | undefined;
+    const pluginsWerePaused = arePluginBackendsPaused();
+    try {
+      drain = await prepareDurableDocuments({
+        reason: "quit",
+        replace: true,
+        signal: controller.signal,
+      });
+      const windows = BrowserWindow.getAllWindows().filter(
+        win => !win.isDestroyed() && !win.webContents.isDestroyed() && !isContentRuntimeWindow(win)
+      );
+      const ready = windows.map(win => waitForWindowReady(win, true));
+      const completion = Promise.all(ready);
+      for (const win of windows) {
+        try {
+          win.webContents.send(QUITTING_CHANNEL);
+        } catch {
+          windowReadyResolvers.get(win.id)?.("窗口无法确认保存，迁移未交接");
+        }
+      }
+      await completion;
+      controller.signal.throwIfAborted();
+      clearTimeout(timer);
+      resumeInsights = await insightCandidateScheduler.pause();
+      await setPluginBackendsPaused(true);
+      controller.signal.throwIfAborted();
+      resumeWork = await quiesce();
+      controller.signal.throwIfAborted();
+      await arm();
+      // 武装后不再等待业务回调；下一进程在任何资料库服务打开前接手。
+      app.relaunch();
+      drain.commit();
+      nativeQuitAllowed = true;
+      for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.destroy();
+      app.exit(0);
+    } catch (error) {
+      drain?.rollback();
+      resumeWork?.();
+      resumeInsights?.();
+      if (!pluginsWerePaused)
+        await setPluginBackendsPaused(false).catch(resumeError =>
+          log.error("恢复插件后台失败", resumeError)
+        );
+      setAppQuitting(false);
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+  quitTask = task.finally(() => {
     if (!isAppQuitting()) quitTask = undefined;
   });
   return quitTask;
@@ -145,6 +220,7 @@ async function runControlledQuit(
       }
     }
     await Promise.all(ready);
+    await PiSessionHost.shutdown();
     await insightCandidateScheduler.pause();
 
     pluginBackends.beginDrain();
@@ -166,19 +242,24 @@ async function runControlledQuit(
   }
 }
 
-function waitForWindowReady(win: BrowserWindow): Promise<void> {
-  return new Promise(resolve => {
+function waitForWindowReady(win: BrowserWindow, strict = false): Promise<void> {
+  return new Promise((resolve, reject) => {
     let settled = false;
-    const finish = () => {
+    const finish = (error?: string) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      win.removeListener("closed", finish);
+      win.removeListener("closed", onClosed);
       windowReadyResolvers.delete(win.id);
-      resolve();
+      if (strict && error) reject(new Error(error));
+      else resolve();
     };
-    const timer = setTimeout(finish, WINDOW_READY_TIMEOUT_MS);
-    win.once("closed", finish);
+    const onClosed = () => finish(strict ? "窗口在保存确认前关闭，迁移未交接" : undefined);
+    const timer = setTimeout(
+      () => finish(strict ? "等待窗口保存确认超时，迁移未交接" : undefined),
+      WINDOW_READY_TIMEOUT_MS
+    );
+    win.once("closed", onClosed);
     windowReadyResolvers.set(win.id, finish);
   });
 }

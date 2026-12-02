@@ -339,6 +339,7 @@
   "usage.feature.subagent": "子代理调研",
   "usage.feature.pdfChat": "PDF 对话",
   "usage.feature.videoNoteChat": "视频笔记对话",
+  "usage.feature.audioNoteChat": "音频笔记对话",
   "usage.feature.vibeLearningChat": "Vibe Learning 对话",
   "usage.feature.browserChat": "浏览器扩展对话",
   "usage.feature.unknown": "未标注",

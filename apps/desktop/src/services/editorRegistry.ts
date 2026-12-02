@@ -17,6 +17,7 @@ import {
   IVideoContentProviders,
 } from "@tau/editor/extensions/media/services";
 import { IHighlightStyle } from "@tau/editor/extensions/text-formatting";
+import { ICodeBlockDisplay } from "@tau/editor/extensions/code-block";
 import { IRuntimeStyleCompiler } from "@tau/shared/runtime-style";
 import { desktopRuntimeStyleCompiler } from "./tailwindRuntime";
 import { IOverlayBackDismiss } from "@tau/editor/api";
@@ -26,6 +27,7 @@ import {
   getDesktopVideoInsertSources,
 } from "@/editor-providers/videoProviders";
 import { ttsInsertSource } from "@/editor-providers/TtsPanel";
+import { getDesktopAudioInsertSources } from "@/editor-providers/audioProviders";
 import { aiImageEditAction, aiImageInsertSource } from "@/editor-providers/AIImagePanel";
 import { openWebInDock } from "@/features/web/openInDock";
 import { desktopFetch } from "@/commands/fetch";
@@ -60,10 +62,11 @@ export const desktopEditorServices: ServiceRegistration = register => {
   // 勾选项里的 #项目 / 日期胶囊读写待办项目
   register(IDocTaskGroups, desktopDocTaskGroups);
 
-  // 媒体内容源（视频插件 / 远程直链的渲染与插入入口）；视频插件入口随启停增减
+  // 媒体内容源（视频 / 音频插件与远程直链的渲染与插入入口）；插件入口随启停增减
   register(IVideoContentProviders, desktopVideoContentProviders);
   register(IMediaInsertSources, () => [
     ...getDesktopVideoInsertSources(),
+    ...getDesktopAudioInsertSources(),
     ttsInsertSource,
     aiImageInsertSource,
   ]);
@@ -72,6 +75,12 @@ export const desktopEditorServices: ServiceRegistration = register => {
   // 背景高亮笔触随外观设置切换，已打开的正文即时重绘
   register(IHighlightStyle, {
     get: () => useSettingStore.getState().setting.appearance?.highlight?.style,
+    subscribe: listener => useSettingStore.subscribe(listener),
+  });
+
+  // 代码块的默认显示随外观设置切换，已打开的正文即时刷新
+  register(ICodeBlockDisplay, {
+    get: () => useSettingStore.getState().setting.appearance?.codeBlock,
     subscribe: listener => useSettingStore.subscribe(listener),
   });
 };

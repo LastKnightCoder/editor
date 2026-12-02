@@ -18,7 +18,9 @@ interface EventRow {
   created_at: string;
 }
 export function boundary(url: URL, scope: string) {
-  const cursor = url.searchParams.get("cursor");
+  return cursorBoundary(url.searchParams.get("cursor"), scope);
+}
+export function cursorBoundary(cursor: string | null | undefined, scope: string) {
   if (!cursor) return null;
   try {
     const value = JSON.parse(atob(cursor));

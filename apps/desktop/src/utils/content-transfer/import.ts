@@ -4,14 +4,7 @@
  */
 
 import type { Descendant } from "slate";
-import {
-  getDirectoryName,
-  getFileBaseName,
-  getHomeDir,
-  readBinaryFile,
-  readTextFile,
-  resolvePathFrom,
-} from "@/commands/file";
+import { getHomeDir, readBinaryFile, resolvePathFrom } from "@/commands/file";
 import { uploadResource } from "@/hooks/useUploadResource";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import {
@@ -24,10 +17,7 @@ import {
 } from "./assets";
 
 export interface ImportIo {
-  readTextFile: (path: string) => Promise<string>;
   readBinaryFile: (path: string) => Promise<Uint8Array>;
-  getDirectoryName: (path: string) => Promise<string>;
-  getFileBaseName: (path: string, noExtension?: boolean) => Promise<string>;
   getHomeDir: () => Promise<string>;
   resolvePathFrom: (baseDir: string, target: string) => Promise<string>;
   /** 上传到当前资源存储，返回写进正文的地址；失败返回 null */
@@ -35,24 +25,11 @@ export interface ImportIo {
 }
 
 const defaultImportIo: ImportIo = {
-  readTextFile,
   readBinaryFile,
-  getDirectoryName,
-  getFileBaseName,
   getHomeDir,
   resolvePathFrom,
   upload: uploadResource,
 };
-
-export interface ImportedMarkdown {
-  contracts: ContentContractDictionary;
-  /** 文件名（不含扩展名），作为文章 / 文档标题 */
-  title: string;
-  content: Descendant[];
-  /** 成功入库的资源数 */
-  assetCount: number;
-  warnings: string[];
-}
 
 const tryDecode = (value: string) => {
   try {
@@ -142,30 +119,5 @@ export const ingestLocalAssets = async (
       : content,
     assetCount: uploaded.size,
     warnings,
-  };
-};
-
-/** 读取并解析一个 Markdown 文件，连同其引用的本机资源一起入库 */
-export const readMarkdownForImport = async (
-  path: string,
-  io: ImportIo = defaultImportIo
-): Promise<ImportedMarkdown> => {
-  const markdown = await io.readTextFile(path);
-  const processor = await (await import("@/services/editorKit")).prepareContentMarkdown({});
-  const parsed = await processor.importDocument(markdown, ["yaml"]);
-  const baseDir = await io.getDirectoryName(path);
-  const { content, assetCount, warnings } = await ingestLocalAssets(
-    parsed.content,
-    baseDir,
-    io,
-    parsed.contracts
-  );
-  const title = await io.getFileBaseName(path, true);
-  return {
-    title,
-    content,
-    contracts: parsed.contracts,
-    assetCount,
-    warnings: warnings.map(warning => `${title}：${warning}`),
   };
 };

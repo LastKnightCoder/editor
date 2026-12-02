@@ -9,6 +9,8 @@ import { EDragPosition, IDragItem } from "@/hooks/useDragAndDrop";
 import {
   Project,
   ProjectItem,
+  ProjectTreeItem,
+  ProjectItemMetadataPatch,
   ProjectOpenState,
   ProjectDocumentMutation,
   ProjectDocumentMutationResult,
@@ -58,6 +60,15 @@ export const updateProjectItem = async (item: UpdateProjectItem): Promise<Projec
   return await invoke("update-project-item", item);
 };
 
+export const updateProjectItemMetadata = (
+  patch: ProjectItemMetadataPatch
+): Promise<ProjectItem | null> =>
+  invoke("project-item:update-metadata", {
+    id: patch.id,
+    ...(patch.title === undefined ? {} : { title: patch.title }),
+    ...(patch.tags === undefined ? {} : { tags: patch.tags }),
+  });
+
 export const getProjectItemById = async (id: ContentEntityTarget): Promise<ProjectItem | null> => {
   return await invoke("get-project-item", id);
 };
@@ -71,6 +82,9 @@ export const getProjectItemChildren = (
 export const getProjectItemsByIds = async (ids: number[]): Promise<ProjectItem[]> => {
   return await invoke("get-project-items-by-ids", ids);
 };
+
+export const getProjectTree = (projectId: number): Promise<ProjectTreeItem[]> =>
+  invoke("project:tree", projectId);
 
 export const getProjectItemByRef = async (
   refType: string,
@@ -108,7 +122,8 @@ export const addRootProjectItem = async (
 
 export const addChildProjectItem = async (
   parentProjectItemId: number,
-  projectItem: CreateProjectItem
+  projectItem: CreateProjectItem,
+  beforeId?: number
 ): Promise<[ProjectItem | null, ProjectItem | null]> => {
   const command = bindDatabaseCommands({ invoke }, currentCommandScope());
   if (
@@ -122,7 +137,7 @@ export const addChildProjectItem = async (
         await import("@/services/editorKit")
       ).prepareNewContent(projectItem.content, projectItem.contracts)),
     };
-  return await command.invoke("add-child-project-item", parentProjectItemId, projectItem);
+  return await command.invoke("add-child-project-item", parentProjectItemId, projectItem, beforeId);
 };
 
 export const createSharedProjectItemFromContent = async (params: {
@@ -134,10 +149,11 @@ export const createSharedProjectItemFromContent = async (params: {
   const payload: CreateProjectItem = {
     title: params.title,
     content: [],
+    contentId: params.sourceContentId,
     count: 0,
     children: [],
-    refType: "content",
-    refId: params.sourceContentId,
+    refType: "",
+    refId: 0,
     whiteboardContentId: 0,
     projectItemType: EProjectItemType.Document,
   };

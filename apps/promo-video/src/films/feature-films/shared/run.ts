@@ -12,14 +12,14 @@ export type Step =
   | { click: string; as?: string }
   /** 鼠标移到 data-hit 为该名字的元素上停一下（hold 帧）：菜单项的高亮跟着它走；as 把到位的帧号记成状态时刻 */
   | { hover: string; as?: string; hold?: number }
-  /** 按键：每个字符一枚键帽，最后一枚是触发键（如 "⌘⇧T"）；paste 在触发那一帧把整段文字贴进某个输入框；clear 是全选后替换前的清空；sound 换掉触发键的音色，false 整组按键不出声 */
-  | { keys: string; as?: string; paste?: { input: string; text: string }; clear?: string; sound?: Sfx["kind"] | false }
+  /** 按键：每个字符一枚键帽，最后一枚是触发键（如 "⌘⇧T"）；paste 在触发那一帧把整段文字贴进某个输入框；clear 是全选后替换前的清空；sound 换掉触发键的音色，false 整组按键不出声；after 是触发后停顿的帧数（缺省 PACE.afterKeys） */
+  | { keys: string; as?: string; paste?: { input: string; text: string }; clear?: string; sound?: Sfx["kind"] | false; after?: number }
   /** 划选：按住 data-hit 为 select-from:<名字> 的位置，拖到 select-to:<名字>，中间用 PACE.drag 帧 */
   | { drag: string; as?: string }
   /** 在此刻响一声（刻度弹出、截帧后的快门回声） */
   | { sfx: Sfx["kind"] }
-  /** 往某个输入框打字：ASCII 逐字、中文按输入法上屏（2～3 字一组）；之后用 text(输入框) 取进度 */
-  | { type: string; input: string; as?: string }
+  /** 往某个输入框打字：ASCII 逐字、中文按输入法上屏（2～3 字一组）；之后用 text(输入框) 取进度。pace 是打字快慢的倍数（缺省 1，越小越快） */
+  | { type: string; input: string; as?: string; pace?: number }
   /** 记一个状态时刻（解析完成、回答开始…），场景用 mark(名字) 取帧号；hold 是之后停顿的帧数 */
   | { mark: string; hold?: number }
   /** 圈出画面上刚发生变化的地方（data-hit 为该名字的元素），四周压淡，停 hold 帧让人看清 */
@@ -115,7 +115,7 @@ export function runSteps(steps: Step[], start: number): Replay {
       if (step.clear) commit(typingOf(step.clear), "");
       if (step.paste) commit(typingOf(step.paste.input), step.paste.text);
       if (step.as) replay.marks[step.as] = t;
-      t += PACE.afterKeys;
+      t += step.after ?? PACE.afterKeys;
     } else if ("drag" in step) {
       t += PACE.cursor;
       stop(t, `select-from:${step.drag}`);
@@ -132,7 +132,7 @@ export function runSteps(steps: Step[], start: number): Replay {
       const typing = typingOf(step.input);
       let text = typing.commits[typing.commits.length - 1].text;
       for (const unit of units(step.type)) {
-        t += Math.round((unit.ime ? PACE.ime : PACE.ascii) * jitter(n++));
+        t += Math.round((unit.ime ? PACE.ime : PACE.ascii) * jitter(n++) * (step.pace ?? 1));
         text += unit.text;
         commit(typing, text);
         replay.sfx.push({ t, kind: "key" });

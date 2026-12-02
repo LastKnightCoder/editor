@@ -16,6 +16,7 @@ import {
   type HistoryResourceSet,
 } from "@tau/db-schema/replication";
 import { createHash } from "node:crypto";
+import { decodeHistoryPayload } from "../history-payload";
 
 const verified = new Map<string, { value: HistoryResourceSet; bytes: number }>();
 let verifiedBytes = 0;
@@ -43,7 +44,10 @@ function version(row: ReplicaSqlRow): HistoryResourceVersion {
     target_id: optional("target_id"),
     checkpoint: integer("checkpoint"),
     metadata: text(row, "metadata"),
-    state: bytes.kind === "blob" ? (nativeValue(bytes) as Uint8Array) : null,
+    state:
+      bytes.kind === "blob"
+        ? decodeHistoryPayload(text(row, "payload_codec"), nativeValue(bytes) as Uint8Array)
+        : null,
     retired: integer("retired"),
   };
 }

@@ -1,4 +1,4 @@
-import { act, useSyncExternalStore } from "react";
+import { act, StrictMode, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { desktopI18n, desktopLocaleSource } from "@/app/i18n/runtime";
@@ -106,4 +106,68 @@ it("解析挂起与清晰度选择期间换语不取消请求或重置，提交�
     cover: "https://raw.example/封面",
     ref,
   });
+});
+
+it("Shift 连选包含中间项，键盘可以切换指定视频且不重复切换长按事件", async () => {
+  const unexpectedAction = () => {
+    throw new Error("选择阶段不应提交或关闭");
+  };
+  wire.call.mockImplementation(async request =>
+    request.kind === "match"
+      ? "raw-provider"
+      : {
+          title: "第一集",
+          variants: [{ label: "默认", ref: { id: 0 } }],
+          list: {
+            title: "课程",
+            label: "合集",
+            items: Array.from({ length: 6 }, (_, index) => ({
+              title: `第 ${index} 集`,
+              url: `https://video.test/${index}`,
+            })),
+          },
+        }
+  );
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () =>
+    root?.render(
+      <StrictMode>
+        <OnlineVideoSelectModal
+          open
+          providerId="raw-provider"
+          initialUrl="https://video.test/list"
+          onConfirm={unexpectedAction}
+          onCancel={unexpectedAction}
+          batch={{ start: async () => unexpectedAction(), finish: unexpectedAction }}
+        />
+      </StrictMode>
+    )
+  );
+  const input = document.querySelector<HTMLInputElement>('input[type="url"]');
+  if (!input) throw new Error("missing URL input");
+  await act(async () =>
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+  );
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="checkbox"]')];
+  await act(async () => rows[1].click());
+  await act(async () =>
+    rows[4].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }))
+  );
+  expect(
+    rows.flatMap((row, index) => (row.getAttribute("aria-checked") === "true" ? [index] : []))
+  ).toEqual([1, 2, 3, 4]);
+  expect(rows[5].tabIndex).toBeGreaterThanOrEqual(0);
+  await act(async () => {
+    rows[5].focus();
+    rows[5].dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    rows[5].dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, repeat: true }));
+  });
+  expect(document.activeElement).toBe(rows[5]);
+  expect(rows[5].getAttribute("aria-checked")).toBe("true");
+  await act(async () =>
+    rows[5].dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+  );
+  expect(rows[5].getAttribute("aria-checked")).toBe("false");
 });

@@ -1,4 +1,8 @@
 {
   "video.desktopOnly": "该视频请在桌面端播放",
-  "projectCard.empty": "暂无子文档"
+  "projectCard.empty": "暂无子文档",
+  "placeholder.loading": "正在加载「{{name}}」…",
+  "placeholder.failed": "「{{name}}」暂时没能加载",
+  "placeholder.retry": "重试",
+  "placeholder.missing": "此内容无法在当前页面显示"
 }

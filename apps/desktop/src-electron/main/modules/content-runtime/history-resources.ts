@@ -6,6 +6,7 @@ import {
   sqlValue,
 } from "@tau/db-schema/replication";
 import type { HistoryResourceVersion } from "@tau/collaboration";
+import { decodeHistoryPayload } from "../history-payload";
 import {
   expectedHistoryResourceValue,
   historyResourcePayloadHash,
@@ -19,11 +20,17 @@ interface Version extends HistoryResourceVersion {
 export class HistoryResourceSets {
   constructor(private readonly db: Database.Database) {}
   private read(id: string): Version | undefined {
-    return this.db
+    const row = this.db
       .prepare(
-        "SELECT id,document_id,sequence,version_key,previous_id,target_id,checkpoint,metadata,state,retired FROM content_history_versions WHERE id=?"
+        "SELECT id,document_id,sequence,version_key,previous_id,target_id,checkpoint,metadata,state,payload_codec,retired FROM content_history_versions WHERE id=?"
       )
-      .get(id) as Version | undefined;
+      .get(id) as (Version & { payload_codec: string }) | undefined;
+    return (
+      row && {
+        ...row,
+        state: row.state === null ? null : decodeHistoryPayload(row.payload_codec, row.state),
+      }
+    );
   }
   private expected(version: Version): HistoryResourceSet {
     return expectedHistoryResourceValue(version, (table, key) => {

@@ -245,3 +245,19 @@ describe("统一查询投影", () => {
     });
   });
 });
+
+it("定位视图外的问题格打开行详情，可见格交给虚拟列表且不改变视图范围", () => {
+  const { store } = fixture();
+  store.getState().setFilters(filter("group", "X"));
+  const view = store.getState().viewConfig;
+  const query = store.getState().query;
+  store.getState().requestCellReveal({ rowId: "a", columnId: "score" });
+  expect(store.getState().detailRequest).toMatchObject({ rowId: "a" });
+  expect(store.getState().projection.rowIds).toEqual(["b", "d"]);
+  store.getState().requestCellReveal({ rowId: "b", columnId: "score" });
+  expect(store.getState().cellRevealRequest).toMatchObject({ rowId: "b", columnId: "score" });
+  expect(store.getState().selectedCell).toEqual({ rowId: "b", columnId: "score" });
+  expect(store.getState().projection.rowIds).toEqual(["b", "d"]);
+  expect(store.getState().viewConfig).toEqual(view);
+  expect(store.getState().query).toEqual(query);
+});

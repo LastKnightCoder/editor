@@ -74,8 +74,8 @@ describe("internal-skills/database-schema.md 与主库 schema 对账", () => {
 
   it("识别同一行尾部新增字段，避免漏读导致假通过", () => {
     const changed = mainSchemaSql.replace(
-      "insights TEXT DEFAULT '');",
-      "insights TEXT DEFAULT '', drift_probe TEXT);"
+      "speakers TEXT DEFAULT '');",
+      "speakers TEXT DEFAULT '', drift_probe TEXT);"
     );
     const columns = parseSchemaTables(changed).get("video_notes") ?? [];
     expect(columns).toContain("drift_probe");

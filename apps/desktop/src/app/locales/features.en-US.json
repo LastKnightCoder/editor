@@ -31,6 +31,7 @@
   "description.skills": "Skills available in conversations",
   "description.mcp": "External tools available in conversations",
   "description.collaboration": "Invite others to edit content together in real time",
+  "description.public-share": "Publish a single note as a link anyone can open",
   "description.publish": "Publish content as a static website",
   "onboard.enter_one": "Enter Tau · Enable {{amount}} feature",
   "onboard.enter_other": "Enter Tau · Enable {{amount}} features"

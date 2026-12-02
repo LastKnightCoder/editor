@@ -184,6 +184,26 @@ export function PomodoroView() {
     seenSeq.current = lastResult.seq;
     if (Date.now() - lastResult.endedAt > 10_000) return;
     const name = presets.byId.get(lastResult.presetId)?.name ?? pomoText("ui.focus2");
+    if (lastResult.cycle) {
+      const { completed, rounds } = lastResult.cycle;
+      if (completed === 0) toast.info(pomoText("ui.lessThan5MinutesThisSessionWasNotRecorded"));
+      else if (completed >= rounds)
+        toast.success(
+          pomoText("feedback.cycleCompleted", {
+            name: pomoValue(name),
+            count: pomoValue(completed),
+          })
+        );
+      else
+        toast.info(
+          pomoText("feedback.cycleEnded", {
+            name: pomoValue(name),
+            count: pomoValue(completed),
+            rounds: pomoValue(rounds),
+          })
+        );
+      return;
+    }
     if (!lastResult.saved) toast.info(pomoText("ui.lessThan5MinutesThisSessionWasNotRecorded"));
     else if (isEarlyStop(lastResult))
       toast.info(

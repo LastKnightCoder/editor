@@ -2,16 +2,22 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { WINDOWS_JOB_SCRIPT } from "./windows-job";
 import { POSIX_TOOL_GUARDIAN } from "./posix-tool-guardian";
-import type { BackendProcessResult } from "@tau/plugins/backend";
+import { backendEnvironment } from "./environment";
+import type { BackendProcessResult, BackendProcessOptions } from "@tau/plugins/backend";
+import { parseBackendProcessOptions } from "@tau/plugins/backend-protocol";
 import type { BackendDescriptor } from "./manager";
 
 /** 外部工具由宿主持有，插件进程死循环或崩溃仍能回收工具进程组。 */
 export function runBackendTool(
-  descriptor: BackendDescriptor,
+  descriptor: Pick<BackendDescriptor, "cwd"> & {
+    manifest: Pick<BackendDescriptor["manifest"], "backend">;
+  },
   toolId: string,
   args: string[],
-  signal: AbortSignal
+  signal: AbortSignal,
+  options?: BackendProcessOptions
 ): Promise<BackendProcessResult> {
+  const execution = parseBackendProcessOptions(options ?? {});
   const tool = descriptor.manifest.backend?.tools?.find(tool => tool.id === toolId);
   if (!tool || !descriptor.manifest.backend?.systemAccess.includes("process"))
     return Promise.reject(new Error("插件未声明此外部工具"));
@@ -23,28 +29,12 @@ export function runBackendTool(
     return Promise.reject(new Error("外部工具参数无效"));
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const env = {} as NodeJS.ProcessEnv;
-    for (const key of [
-      "PATH",
-      "HOME",
-      "TMPDIR",
-      "LANG",
-      "LC_ALL",
-      "SystemRoot",
-      "WINDIR",
-      "TEMP",
-      "TMP",
-      "USERPROFILE",
-    ] as const) {
-      const value = process.env[key];
-      if (value !== undefined) env[key] = value;
-    }
+    const env = backendEnvironment();
     const windows = process.platform === "win32";
+    for (const [key, value] of Object.entries(execution.env ?? {}))
+      env[windows ? key.toUpperCase() : key] = value;
     const command = windows
-      ? path.join(
-          process.env.SystemRoot || "C:\\Windows",
-          "System32/WindowsPowerShell/v1.0/powershell.exe"
-        )
+      ? path.join(env.SYSTEMROOT || "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe")
       : process.execPath;
     if (!windows) env.ELECTRON_RUN_AS_NODE = "1";
     const parameters = windows
@@ -75,6 +65,7 @@ export function runBackendTool(
         args: [...(tool.args ?? []), ...args],
         cwd: descriptor.cwd,
         parentId: process.pid,
+        ...(windows ? { env } : {}),
       })
     );
     let toolPid: number | undefined;
@@ -104,10 +95,13 @@ export function runBackendTool(
       failure = new Error("外部工具已取消");
       terminate();
     };
-    const timer = setTimeout(() => {
-      failure = new Error("外部工具执行超时");
-      terminate();
-    }, 30_000);
+    const timer =
+      execution.timeoutMs === 0
+        ? undefined
+        : setTimeout(() => {
+            failure = new Error("外部工具执行超时");
+            terminate();
+          }, execution.timeoutMs ?? 30_000);
     const collect = (target: Buffer[]) => (chunk: Buffer) => {
       total += chunk.length;
       if (total > 512 * 1024) {

@@ -224,6 +224,7 @@ pub(super) fn needs_main_initialization(conn: &Connection) -> Result<bool, Strin
         || super::query_database_migration::needs_upgrade(conn)?
         || super::contract_storage::needs_upgrade(conn)?
         || calendar_records::needs_bootstrap(conn)?
+        || crate::history_payload::needs_upgrade(conn)?
     {
         return Ok(true);
     }
@@ -392,6 +393,7 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
                 ("end_utc_ms", "INTEGER"),
                 ("start_time_zone", "TEXT"),
                 ("end_time_zone", "TEXT"),
+                ("location", "TEXT"),
             ] {
                 if !columns.iter().any(|col| col == name) {
                     tx.execute_batch(&format!(
@@ -400,6 +402,17 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
                     .map_err(|e| e.to_string())?;
                 }
             }
+        }
+        let record_columns: Vec<String> = tx
+            .prepare("PRAGMA table_info(calendar_event_records)")
+            .map_err(|e| e.to_string())?
+            .query_map([], |row| row.get(1))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        if !record_columns.is_empty() && !record_columns.iter().any(|name| name == "location") {
+            tx.execute_batch("ALTER TABLE calendar_event_records ADD COLUMN location TEXT")
+                .map_err(|e| e.to_string())?;
         }
         let todo_columns: Vec<String> = tx
             .prepare("PRAGMA table_info(todo_item)")
@@ -469,6 +482,38 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
                 }
             }
         }
+        for (table, additions) in [
+            (
+                "pomodoro_presets",
+                vec![
+                    ("rounds", "INTEGER NOT NULL DEFAULT 1"),
+                    ("break_min", "INTEGER NOT NULL DEFAULT 5"),
+                    ("long_break_min", "INTEGER NOT NULL DEFAULT 15"),
+                    ("auto_advance", "INTEGER NOT NULL DEFAULT 1"),
+                ],
+            ),
+            (
+                "pomodoro_sessions",
+                vec![("cycle_id", "INTEGER"), ("cycle_round", "INTEGER")],
+            ),
+            ("video_notes", vec![("speakers", "TEXT DEFAULT ''")]),
+        ] {
+            let columns: Vec<String> = tx
+                .prepare(&format!("PRAGMA table_info({table})"))
+                .map_err(|e| e.to_string())?
+                .query_map([], |r| r.get(1))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            if !columns.is_empty() {
+                for (name, kind) in additions {
+                    if !columns.iter().any(|column| column == name) {
+                        tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {kind}"))
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+            }
+        }
         let log_exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='data_change_log')",[],|r|r.get(0)).map_err(|e|e.to_string())?;
         if log_exists {
             let names = tx
@@ -507,6 +552,7 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
             "dc_todo_item_meta_update",
             "dc_calendar_event_insert",
             "dc_calendar_event_update",
+            "dc_calendar_event_zone_update",
             "dc_todo_group_insert",
             "dc_todo_group_update",
             "dc_calendar_insert",
@@ -525,6 +571,9 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
         }
         super::contract_storage::upgrade(&tx)?;
+        crate::history_payload::upgrade(&tx)?;
+        tx.execute_batch("DROP VIEW IF EXISTS document_task_invalid_parts")
+            .map_err(|e| e.to_string())?;
         tx.execute_batch(MAIN_SCHEMA_SQL)
             .map_err(|e| format!("DB_SCHEMA_MIGRATION_FAILED: Failed to apply main schema: {e}"))?;
         calendar_records::bootstrap(&tx, calendar_bootstrap, now_millis())?;

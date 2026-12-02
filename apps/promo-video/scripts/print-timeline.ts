@@ -1,10 +1,13 @@
 // 打印一支功能片的回放时间轴（章节卡、回放起止、状态时刻），写分镜和抽帧自检时换算帧号用：
-//   pnpm timeline video-notes | video-notes-promo
+//   pnpm timeline video-notes | video-notes-promo | notebook-promo | whiteboard-promo | database-promo
 export {};
 
 const films: Record<string, () => Promise<{ chapters: unknown[]; ending?: unknown }>> = {
   "video-notes": () => import("../src/films/feature-films/video-notes/script.ts").then(m => ({ chapters: m.CHAPTERS })),
   "video-notes-promo": () => import("../src/films/feature-films/video-notes/promo-script.ts").then(m => ({ chapters: m.PROMO_CHAPTERS, ending: m.PROMO_ENDING_AT })),
+  "notebook-promo": () => import("../src/films/feature-films/notebook/script.ts").then(m => ({ chapters: m.NB_CHAPTERS, ending: m.NB_ENDING_AT })),
+  "database-promo": () => import("../src/films/feature-films/database/script.ts").then(m => ({ chapters: m.DB_CHAPTERS, ending: m.DB_ENDING_AT })),
+  "whiteboard-promo": () => import("../src/films/feature-films/whiteboard/script.ts").then(m => ({ chapters: m.WB_CHAPTERS, ending: m.WB_ENDING_AT })),
 };
 const { layout } = await import("../src/films/feature-films/shared/timeline.ts");
 const film = process.argv[2] ?? "video-notes";

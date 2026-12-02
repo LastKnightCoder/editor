@@ -16,6 +16,11 @@ vi.mock("../../main/modules/database", () => ({
   default: {
     databases: host.databases,
     getDatabase: (name: string) => host.databases.get(name),
+    replicaResourceContext: (name: string) => {
+      const db = host.databases.get(name);
+      if (!db) throw new Error("resource database missing");
+      return { directory: dirname(db.name), home: dirname(host.directory), locationId: name };
+    },
     replicaIncludes: (name: string, table: string) =>
       host.databases.has(name) &&
       ["resource_blobs", "content_document_states", "content_history_resources"].includes(table),
@@ -34,7 +39,7 @@ vi.mock("../../main/modules/database", () => ({
 vi.mock("../../main/utils/PathUtil", () => ({ default: { getAppDir: () => host.directory } }));
 vi.mock("../../main/modules/video-note-index-queue");
 import Database from "better-sqlite3";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { readNodeDocument } from "@tau/collaboration";
@@ -256,6 +261,41 @@ it("导入、连接或业务事务失败时不创建半份正文，未准备的�
   inputLeaf.text = "调用方后来修改";
   const fixed = await prepared;
   expect(JSON.stringify(fixed.content)).not.toContain("调用方后来修改");
+});
+
+it("两个库的同名托管附件按发起连接解析，活动库改变不串库，旧位置预览拒绝导入", async () => {
+  const path = pathFor("resource-library-isolation"),
+    left = await peer(path, "left", noNetwork),
+    right = await peer(path, "right", noNetwork);
+  const filename = "same.png",
+    leftBytes = Buffer.from("left original"),
+    rightBytes = Buffer.from("right original");
+  writeFileSync(join(left.directory, "resources", filename), leftBytes);
+  writeFileSync(join(right.directory, "resources", filename), rightBytes);
+  host.directory = right.directory;
+  const leftInput = await prepareReplicaContentInput(
+    left.db,
+    await input("~/.editor/resources/" + filename)
+  );
+  host.directory = left.directory;
+  const rightInput = await prepareReplicaContentInput(
+    right.db,
+    await input("http://localhost:24678/libraries/right/resources/" + filename)
+  );
+  const leftRef = String(leftInput.content[0]?.url),
+    rightRef = String(rightInput.content[0]?.url);
+  expect(leftRef).not.toBe(rightRef);
+  const leftFile = await left.files.resolve(leftRef),
+    rightFile = await right.files.resolve(rightRef);
+  if (!leftFile || !rightFile) throw new Error("isolated resource missing");
+  expect(readFileSync(leftFile)).toEqual(leftBytes);
+  expect(readFileSync(rightFile)).toEqual(rightBytes);
+  await expect(
+    prepareReplicaContentInput(
+      left.db,
+      await input("http://localhost:24678/libraries/right/resources/" + filename)
+    )
+  ).rejects.toThrow("所属数据库或位置已更改");
 });
 
 it("冷写准备期间另一笔提交或打开编辑器会拒绝旧候选，嵌套资源按准确契约导入", async () => {

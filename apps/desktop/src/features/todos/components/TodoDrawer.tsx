@@ -5,7 +5,7 @@ import { dayWord, monthDay } from "@/utils/date-format";
  * 内容：标题（即改即存）→ 项目 / 父任务路径 → 属性 → 打卡 → 子任务 → 关联材料 → 描述 → 时间脚注。
  */
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, CornerUpLeft, Trash2 } from "lucide-react";
 import { Drawer, IconButton, useRetainedValue } from "@tau/ui";
 import { useOverlayDismiss } from "@/page/PageProvider";
@@ -35,6 +35,9 @@ export function TodoDrawer({
   onOpen,
   onToggle,
   onDelete,
+  occurrenceDay,
+  headerActions,
+  children,
 }: {
   entry: TodoEntry | null;
   snapshot: TodoSnapshot;
@@ -45,6 +48,12 @@ export function TodoDrawer({
   onOpen(entry: TodoEntry): void;
   onToggle(entry: TodoEntry): void;
   onDelete(entry: TodoEntry): void;
+  /** 周期任务的具体某一次（当天 0 点）：勾选与完成态都只针对这一天，缺省为今天 */
+  occurrenceDay?: number;
+  /** 头部操作区前追加的宿主控件（如查询结果的上一条 / 下一条） */
+  headerActions?: ReactNode;
+  /** 正文末尾追加的宿主区块 */
+  children?: ReactNode;
 }) {
   const { locale } = useTodosI18n();
   const open = entry !== null;
@@ -55,7 +64,14 @@ export function TodoDrawer({
   const group = current ? groups.find(g => g.id === current.groupId) : undefined;
   const parent = current?.parentId != null ? snapshot.byId.get(current.parentId) : undefined;
   const recurring = current?.type === "recurring";
-  const checked = current ? (recurring ? doneToday(current, now) : current.isCompleted) : false;
+  const checkDay = occurrenceDay ?? now;
+  const checked = current
+    ? recurring
+      ? doneToday(current, checkDay)
+      : current.isCompleted
+    : false;
+  const occurrenceLabel =
+    recurring && occurrenceDay !== undefined ? monthDay(occurrenceDay, locale) : undefined;
   const tagSuggestions = useMemo(
     () =>
       countTags(
@@ -91,7 +107,13 @@ export function TodoDrawer({
               recurring={recurring}
               overdue={isOverdue(current, now)}
               label={
-                recurring ? t("habit.today") : checked ? t("common.uncheck") : t("common.complete")
+                occurrenceLabel
+                  ? t("drawer.occurrenceCheck", { date: occurrenceLabel })
+                  : recurring
+                    ? t("habit.today")
+                    : checked
+                      ? t("common.uncheck")
+                      : t("common.complete")
               }
               onToggle={() => onToggle(current)}
             />
@@ -117,9 +139,11 @@ export function TodoDrawer({
           )}
         </span>
       }
+      meta={occurrenceLabel && t("drawer.occurrence", { date: occurrenceLabel })}
       actions={
         current && (
           <>
+            {headerActions}
             {!current.isCompleted && (
               <FocusStartButton
                 target={{ kind: "todo", todoId: current.id }}
@@ -169,6 +193,7 @@ export function TodoDrawer({
                 time: hm(current.completedAt),
               })}
           </p>
+          {children}
         </Fragment>
       )}
     </Drawer>

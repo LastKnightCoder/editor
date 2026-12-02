@@ -7,6 +7,9 @@ import { IResourceService } from "@tau/shared/host-services";
 import type { Board } from "@tau/whiteboard";
 import type { MediaCapabilities, VideoSourceEntry } from "@tau/whiteboard/extensions";
 import { getVideoProviders } from "@/commands/plugin-video";
+import { callPluginAudio, getAudioProviders } from "@/commands/plugin-audio";
+import { onlineAudioRef } from "@/types/online-audio";
+import type { OnlineAudioMeta } from "@tau/whiteboard";
 import { uploadResource } from "@/hooks/useUploadResource";
 import { downloadFile } from "@/utils/download";
 import { getImageInfo, getVideoInfo } from "@/utils";
@@ -36,6 +39,14 @@ export const desktopMediaActions = [
 /** 每个启用的视频插件一个添加入口 */
 export const desktopVideoSources = (): VideoSourceEntry[] =>
   getVideoProviders().providers.map(provider => ({ id: provider.id, label: provider.name }));
+
+/** 每个启用的音频插件一个添加入口 */
+export const desktopAudioSources = (): VideoSourceEntry[] =>
+  getAudioProviders().providers.map(provider => ({ id: provider.id, label: provider.name }));
+
+/** 插件音频的播放地址每次经提供方获取 */
+export const resolveDesktopOnlineAudio = async (meta: OnlineAudioMeta) =>
+  (await callPluginAudio({ kind: "playback", pluginId: meta.type, ref: onlineAudioRef(meta) })).url;
 
 /** 图片渲染组件（本地资源解析等桌面能力） */
 function DesktopMediaImage(props: ComponentProps<typeof LocalImage>) {

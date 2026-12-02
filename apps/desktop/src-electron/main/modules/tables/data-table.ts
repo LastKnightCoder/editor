@@ -19,6 +19,12 @@ import { dataFieldModels } from "./field-models";
 import DataTableQueryTable from "./data-table-query";
 import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
 import { basename } from "node:path";
+import { removeRowReferences, syncRelationWrite, type TableData } from "./data-table-relations";
+import {
+  assertTableChanges,
+  assertTableReplacement,
+  retainReverseColumns,
+} from "./data-table-conflicts";
 
 export default class DataTableTable {
   static getListenEvents() {
@@ -51,6 +57,45 @@ export default class DataTableTable {
     return refs;
   }
 
+  /** Release/restore ownership without materializing a large imported table in JavaScript. */
+  private static storedContentRefs(db: Database.Database, id: number): Map<number, number> {
+    const stored = db.prepare("SELECT columns FROM data_tables WHERE id=?").get(id) as
+      | { columns: string }
+      | undefined;
+    const columns = JSON.parse(stored?.columns || "[]") as DataTable["columns"];
+    const counted = columns.filter(column =>
+      dataFieldModels.some(model => model.type === column.type && model.contentRefs)
+    );
+    const refs = new Map<number, number>();
+    if (!counted.length) {
+      const rows = db
+        .prepare(`SELECT json_extract(j.value,'$.detailContentId')*1.0 AS id,count(*) AS n
+        FROM data_tables t,json_each(t.rows) j WHERE t.id=? AND json_type(j.value,'$.detailContentId') IN ('integer','real')
+        AND json_extract(j.value,'$.detailContentId')>0 AND round(json_extract(j.value,'$.detailContentId'))=json_extract(j.value,'$.detailContentId')
+        GROUP BY json_extract(j.value,'$.detailContentId')`)
+        .iterate(id) as Iterable<{ id: number; n: number }>;
+      for (const row of rows) refs.set(row.id, row.n);
+      return refs;
+    }
+    const rows = db
+      .prepare("SELECT j.value FROM data_tables t,json_each(t.rows) j WHERE t.id=?")
+      .iterate(id) as Iterable<{ value: string }>;
+    for (const row of rows) {
+      const current = this.collectTableRefs({ columns: counted, rows: [JSON.parse(row.value)] });
+      for (const [contentId, count] of current)
+        refs.set(contentId, (refs.get(contentId) ?? 0) + count);
+    }
+    return refs;
+  }
+
+  private static changeStoredContentRefs(db: Database.Database, id: number, retain: boolean) {
+    const refs = this.storedContentRefs(db, id);
+    for (const [contentId, count] of refs)
+      for (let index = 0; index < count; index++)
+        if (retain) ContentTable.retain(db, contentId);
+        else ContentTable.releaseDeferred(db, contentId);
+  }
+
   /**
    * 同一事务内按「写入前 vs 写入后」的正文引用差集同步：新增 retain（撤销待回收），
    * 减少 releaseDeferred（归零只登记不硬删）。调用方须保证表存活（ref_count > 0），
@@ -66,6 +111,32 @@ export default class DataTableTable {
     const { retain, release } = diffContentRefs(beforeRefs ?? new Map(), afterRefs ?? new Map());
     retain.forEach(contentId => ContentTable.retain(db, contentId));
     release.forEach(contentId => ContentTable.releaseDeferred(db, contentId));
+  }
+
+  /**
+   * 关联维护：同一事务内同步双向关联、建反向列，并清除指向已删行的引用。
+   * 直接改写 after；返回被连带改写的其他表，写入提交后逐一广播。
+   */
+  private static applyRelations(
+    db: Database.Database,
+    id: number,
+    before: TableData | null,
+    after: TableData
+  ): Set<number> {
+    const touched = syncRelationWrite(db, id, before, after);
+    const kept = new Set(after.rows.map(row => row.id));
+    const removed = (before?.rows ?? []).map(row => row.id).filter(rowId => !kept.has(rowId));
+    for (const other of removeRowReferences(db, id, removed, after)) touched.add(other);
+    return touched;
+  }
+
+  private static broadcastChanged(
+    db: Database.Database,
+    ctx: CommandContext,
+    ids: Iterable<number>
+  ) {
+    for (const tableId of ids)
+      ctx.broadcastAll("query-database:changed", { databaseName: basename(db.name), tableId });
   }
 
   static parse(row: Record<string, unknown>): DataTable {
@@ -176,6 +247,7 @@ export default class DataTableTable {
     request: UpdateDataTable,
     ctx: CommandContext = fallbackCommandContext
   ): DataTable | null {
+    let related = new Set<number>();
     const updated = db.transaction(() => {
       const table = {
         ...request,
@@ -194,10 +266,17 @@ export default class DataTableTable {
     `);
       const now = Date.now();
       const before = this.getById(db, table.id);
+      if (before) assertTableReplacement(before, request);
+      const next = { columns: table.columns || [], rows: table.rows || [] };
+      if (before) next.columns = retainReverseColumns(before.columns, next.columns);
+      if (before && (before.refCount ?? 0) > 0)
+        related = this.applyRelations(db, table.id, before, next);
+      table.columns = next.columns;
+      table.rows = next.rows;
       stmt.run(
         now,
-        JSON.stringify(table.columns || []),
-        JSON.stringify(table.rows || []),
+        JSON.stringify(table.columns),
+        JSON.stringify(table.rows),
         table.activeViewId ?? null,
         table.id
       );
@@ -215,11 +294,7 @@ export default class DataTableTable {
 
       return this.getById(db, table.id);
     })();
-    if (updated)
-      ctx.broadcastAll("query-database:changed", {
-        databaseName: basename(db.name),
-        tableId: updated.id,
-      });
+    if (updated) this.broadcastChanged(db, ctx, [updated.id, ...related]);
     return updated;
   }
 
@@ -228,6 +303,7 @@ export default class DataTableTable {
     request: PatchDataTableRow,
     ctx: CommandContext = fallbackCommandContext
   ): boolean {
+    let related = new Set<number>();
     const patched = db.transaction(() => {
       const input = {
         ...request,
@@ -253,23 +329,28 @@ export default class DataTableTable {
         if (JSON.stringify(actual) !== JSON.stringify(expected)) return false;
       }
       const patch = Object.fromEntries(fields.map(field => [field, input.patch[field]]));
-      const rows = table.rows.map(item => (item.id === input.rowId ? { ...item, ...patch } : item));
+      const next = {
+        columns: table.columns,
+        rows: table.rows.map(item => (item.id === input.rowId ? { ...item, ...patch } : item)),
+      };
+      related = this.applyRelations(db, table.id, table, next);
+      const { columns, rows } = next;
       const now = Date.now();
-      db.prepare("UPDATE data_tables SET rows = ?, update_time = ? WHERE id = ?").run(
+      db.prepare("UPDATE data_tables SET columns = ?, rows = ?, update_time = ? WHERE id = ?").run(
+        JSON.stringify(columns),
         JSON.stringify(rows),
         now,
         table.id
       );
       Operation.insertOperation(db, "data-table", "update", table.id, now);
       // 补丁可能改 detailContentId 或 rich-text 单元格：同一事务内按差集同步引用（D-136）
-      this.syncContentRefs(db, table, { columns: table.columns, rows });
+      this.syncContentRefs(db, table, { columns, rows });
       return true;
     })();
-    if (patched)
-      ctx.broadcastAll("query-database:changed", {
-        databaseName: basename(db.name),
-        tableId: request.tableId,
-      });
+    if (patched) {
+      const tableId = ContentIdentityTable.requireTarget(db, "data-table", request.tableId);
+      this.broadcastChanged(db, ctx, [tableId, ...related]);
+    }
     return patched;
   }
 
@@ -278,6 +359,7 @@ export default class DataTableTable {
     request: ApplyDataTableChanges,
     ctx: CommandContext = fallbackCommandContext
   ): DataTable | null {
+    let related = new Set<number>();
     const result = db.transaction(() => {
       const input = {
         ...request,
@@ -286,10 +368,13 @@ export default class DataTableTable {
       const table = this.getById(db, input.id);
       if (!table || (table.refCount ?? 0) <= 0) return null;
       DataTableQueryTable.assertWritable(db, table.id);
+      assertTableChanges(table, input);
       const removed = new Set(input.rows.remove);
       const inserted = new Set(input.rows.inserted ?? []);
       const patches = new Map(input.rows.upsert.map(row => [row.id, row]));
-      const columns = input.columns ?? table.columns;
+      const columns = input.columns
+        ? retainReverseColumns(table.columns, input.columns)
+        : table.columns;
       const removedColumns = table.columns.filter(
         column => !columns.some(next => next.id === column.id)
       );
@@ -312,25 +397,23 @@ export default class DataTableTable {
       for (const [id, row] of patches) {
         if (inserted.has(id) && !removed.has(id)) rows.push(row);
       }
+      const next = { columns, rows };
+      related = this.applyRelations(db, table.id, table, next);
       const now = Date.now();
       db.prepare("UPDATE data_tables SET columns = ?, rows = ?, update_time = ? WHERE id = ?").run(
-        JSON.stringify(columns),
-        JSON.stringify(rows),
+        JSON.stringify(next.columns),
+        JSON.stringify(next.rows),
         now,
         table.id
       );
       // 删除行 / 删除列的正文引用随差集进入延迟回收，撤销重加即恢复（D-136）
-      this.syncContentRefs(db, table, { columns, rows });
-      DataTableViewTable.syncViewsWithTable(db, table.id, columns, rows);
+      this.syncContentRefs(db, table, next);
+      DataTableViewTable.syncViewsWithTable(db, table.id, next.columns, next.rows);
       Operation.insertOperation(db, "data-table", "update", table.id, now);
       return this.getById(db, table.id);
     })();
     // 协作正文的标题须在本地事务提交后再发布
-    if (result)
-      ctx.broadcastAll("query-database:changed", {
-        databaseName: basename(db.name),
-        tableId: result.id,
-      });
+    if (result) this.broadcastChanged(db, ctx, [result.id, ...related]);
     return result;
   }
 
@@ -339,7 +422,9 @@ export default class DataTableTable {
     // incrementRefCount 复活，因此不硬删任何正文；引用由 >0 变 0 时才把当前
     // 全部引用交给延迟回收并登记表待回收（D-136）
     return db.transaction(() => {
-      const table = this.getById(db, id);
+      const table = db.prepare("SELECT ref_count FROM data_tables WHERE id=?").get(id) as
+        | { ref_count: number }
+        | undefined;
       const stmt = db.prepare(`
         UPDATE data_tables SET ref_count = MAX(ref_count - 1, 0) WHERE id = ?
       `);
@@ -347,8 +432,8 @@ export default class DataTableTable {
 
       Operation.insertOperation(db, "data-table", "delete", id, Date.now());
 
-      if (table && (table.refCount ?? 0) > 0 && (table.refCount ?? 0) - 1 <= 0) {
-        this.syncContentRefs(db, table, null);
+      if (table && table.ref_count === 1) {
+        this.changeStoredContentRefs(db, id, false);
         db.prepare(
           "INSERT OR IGNORE INTO data_table_pending_releases (table_id, released_at) VALUES (?, ?)"
         ).run(id, Date.now());
@@ -361,7 +446,9 @@ export default class DataTableTable {
   static incrementRefCount(db: Database.Database, id: number): number {
     // 读-改-写同事务：撤销/粘贴让已删除的表复活（0 变 1）时重新持有全部引用（D-136）
     return db.transaction(() => {
-      const table = this.getById(db, id);
+      const table = db.prepare("SELECT ref_count FROM data_tables WHERE id=?").get(id) as
+        | { ref_count: number }
+        | undefined;
       const stmt = db.prepare(`
         UPDATE data_tables SET ref_count = ref_count + 1 WHERE id = ?
       `);
@@ -371,8 +458,8 @@ export default class DataTableTable {
         const updateTimeStmt = db.prepare(`UPDATE data_tables SET update_time = ? WHERE id = ?`);
         updateTimeStmt.run(Date.now(), id);
         // 只在恰好由 0 变 1 时复活：负计数（存量数据）加一后仍是已删除表，由回收对账归正
-        if (table && (table.refCount ?? 0) === 0) {
-          this.syncContentRefs(db, null, table);
+        if (table?.ref_count === 0) {
+          this.changeStoredContentRefs(db, id, true);
           db.prepare("DELETE FROM data_table_pending_releases WHERE table_id = ?").run(id);
         }
       }
@@ -463,7 +550,9 @@ export default class DataTableTable {
       try {
         // better-sqlite3 事务可嵌套（自动降级为 savepoint），外层已有事务时也能安全调用
         collected += db.transaction(() => {
-          const table = this.getById(db, id);
+          const table = db.prepare("SELECT ref_count FROM data_tables WHERE id=?").get(id) as
+            | { ref_count: number }
+            | undefined;
           if (!table) {
             db.prepare("DELETE FROM data_table_pending_releases WHERE table_id = ?").run(id);
             return 0;
@@ -488,7 +577,7 @@ export default class DataTableTable {
 
           if (refs > 0) {
             db.prepare("UPDATE data_tables SET ref_count = ? WHERE id = ?").run(refs, id);
-            if ((table.refCount ?? 0) === 0) this.syncContentRefs(db, null, table);
+            if (table.ref_count === 0) this.changeStoredContentRefs(db, id, true);
             db.prepare("DELETE FROM data_table_pending_releases WHERE table_id = ?").run(id);
             console.warn(`[data-table] 表计数漂移，按实际引用复活: tableId=${id}, refs=${refs}`);
             return 0;

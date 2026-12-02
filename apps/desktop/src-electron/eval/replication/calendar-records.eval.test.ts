@@ -123,7 +123,17 @@ it("用户日程沿规范记录增量更新，自动标记在两端各自生成�
   left.store.write(db =>
     db.prepare("UPDATE todo_item SET title='record-task changed',update_time=22").run()
   );
+  left.db.prepare("UPDATE calendar_event SET location='市图书馆' WHERE id=?").run(created.id);
   await exchangeCalendarRecords(left, right);
+  expect(
+    right.db.prepare("SELECT location FROM calendar_event WHERE id=?").pluck().get(rightManual.id)
+  ).toBe("市图书馆");
+  expect(
+    right.db
+      .prepare("SELECT location FROM calendar_event_records WHERE id=?")
+      .pluck()
+      .get(rightManual.id)
+  ).toBe("市图书馆");
   const frames = right.store.frames();
   marker(right);
   expect(right.store.frames()).toEqual(frames);

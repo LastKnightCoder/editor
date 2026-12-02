@@ -1,0 +1,23 @@
+{
+  "kind.local": "本機檔案",
+  "kind.remote": "網路影片",
+  "kind.online": "{{provider}}",
+  "unknownVideo": "未知影片",
+  "status.deleted": "來源影片已刪除",
+  "status.localMissing": "找不到影片檔案",
+  "status.pluginMissing": "需要啟用「{{provider}}」外掛",
+  "status.unlinked": "沒有記錄來源影片",
+  "preview": "預覽",
+  "openInVideo": "在影片頁開啟",
+  "aria.timestamp": "{{video}} {{time}}",
+  "aria.timestampUnlinked": "影片時間 {{time}}",
+  "shot.source": "{{time}} · {{video}}",
+  "shot.missing": "截圖檔案遺失 · {{time}}",
+  "shot.recapture": "重新擷取",
+  "shot.captionPlaceholder": "新增說明",
+  "shot.viewInVideo": "在影片中檢視 {{time}}",
+  "unknownAudio": "未知音訊",
+  "kind.remoteAudio": "網路音訊",
+  "kind.recording": "錄音",
+  "openInAudio": "在音訊頁開啟"
+}

@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS content_history_versions (
   target_id TEXT REFERENCES content_history_versions(id) DEFERRABLE INITIALLY DEFERRED,
   checkpoint INTEGER NOT NULL CHECK (checkpoint IN (0,1)),
   metadata TEXT NOT NULL,
+  payload_codec TEXT NOT NULL DEFAULT 'raw' CHECK(payload_codec IN ('raw','gzip-v1') AND (payload_codec='raw' OR length(state)>=54)),
   state BLOB CHECK (length(state) BETWEEN 1 AND 8388608),
   retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0,1)),
   UNIQUE (document_id,version_key),

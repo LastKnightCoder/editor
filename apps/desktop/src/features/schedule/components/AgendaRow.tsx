@@ -10,6 +10,7 @@ import { clampText, richTextPlainText } from "@tau/shared/rich-text-text";
 import type { Calendar, CalendarEvent } from "@/types";
 import { TONE, eventToneStyle } from "../eventTone";
 import { EventTitle, type EventDecor } from "./EventTitle";
+import { EventLocation } from "./EventLocation";
 
 export function eventTimeLabel(event: CalendarEvent) {
   if (event.allDay || event.startTime === null) return scheduleText("time.allDay");
@@ -53,6 +54,7 @@ export function AgendaRow({
       <i className="mt-[6px] size-2 rounded-[3px] bg-[var(--cal)]" />
       <div className="min-w-0">
         <EventTitle event={event} decor={decor} className="text-tau-body font-medium" />
+        <EventLocation event={event} className="text-ink-3 text-tau-meta mt-0.5" />
         {excerpt && <p className="text-ink-3 text-tau-meta mt-0.5 line-clamp-2">{excerpt}</p>}
       </div>
       <span className="text-ink-3 text-tau-sm pt-px">{calendar?.title}</span>

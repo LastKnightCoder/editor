@@ -16,6 +16,7 @@ import databaseModule from "./database";
 import { broadcastDatabaseChange, onDatabaseChangeBroadcast } from "./database-notifications";
 import EntitySearchTable from "./tables/entity-search";
 import { PLUGIN_CHAT_SCOPES_SQL } from "./tables/plugin-data-readonly";
+import { NON_ENTITY_REF_PROJECT_ITEM_SQL } from "./tables/plugin-ref-kinds";
 import { contentOrigin, currentPluginOrigin } from "./domain-event-origin";
 import type { DomainEventMessage, DomainEventRecord } from "@/types/domain-events";
 
@@ -92,6 +93,19 @@ function rowTriggers(spec: RowTriggers): string {
  */
 const TRIGGERS_SQL = [
   rowTriggers({ name: "cards", table: "cards", entity: "card" }),
+  ...(
+    [
+      ["cards", "card"],
+      ["articles", "article"],
+      ["project_item", "project-item"],
+      ["white_boards", "whiteboard"],
+    ] as const
+  ).map(
+    ([table, owner]) => `
+CREATE TEMP TRIGGER IF NOT EXISTS tau_de_tags_${table} AFTER UPDATE OF tags ON main.${table}
+  WHEN COALESCE(OLD.tags, '[]') IS NOT COALESCE(NEW.tags, '[]')
+  BEGIN SELECT ${FUNCTION_NAME}('tag-owner', NEW.id, 'updated', '${owner}'); END;`
+  ),
   rowTriggers({
     name: "articles",
     table: "articles",
@@ -102,7 +116,7 @@ const TRIGGERS_SQL = [
     name: "items",
     table: "project_item",
     entity: "document",
-    visible: row => `(${row}.ref_type IS NULL OR ${row}.ref_type = '')`,
+    visible: row => NON_ENTITY_REF_PROJECT_ITEM_SQL(row),
   }),
   rowTriggers({
     name: "boards",
@@ -210,6 +224,7 @@ const changeKey = (entity: string, id: number | string, owner?: string) =>
 
 interface Pending {
   entities: Map<string, Change>;
+  tagOwners: Map<string, { owner: string; id: number }>;
   /** 正文 ID → 写入它的插件（没有为 undefined） */
   contents: Map<number, string | undefined>;
   reset: boolean;
@@ -356,6 +371,11 @@ class DomainEventsModule implements Module {
     owned: Pick<Change, "owner" | "kind" | "pluginId">
   ) {
     if (!action) return;
+    if (entity === "tag-owner") {
+      if (owned.owner && typeof id === "number")
+        pending.tagOwners.set(`${owned.owner}:${id}`, { owner: owned.owner, id });
+      return;
+    }
     // 同一项在窗口内被多方修改时，以最后一次写入的来源为准
     if (entity === "content") {
       if (typeof id === "number") pending.contents.set(id, owned.pluginId);
@@ -409,6 +429,7 @@ class DomainEventsModule implements Module {
     if (!pending) {
       pending = {
         entities: new Map(),
+        tagOwners: new Map(),
         contents: new Map(),
         reset: false,
         since: Date.now(),
@@ -490,6 +511,18 @@ class DomainEventsModule implements Module {
         const next = this.queue(dbName);
         if (next.timer) clearTimeout(next.timer);
         next.timer = setTimeout(() => this.flush(dbName, next), 0);
+      }
+      for (const [owner, table, field] of [
+        ["card", "cards", "cardId"],
+        ["article", "articles", "articleId"],
+        ["project-item", "project_item", "projectItemId"],
+        ["whiteboard", "white_boards", "whiteboardId"],
+      ]) {
+        const exists = db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`);
+        for (const change of pending.tagOwners.values()) {
+          if (change.owner === owner && exists.get(change.id))
+            broadcastDatabaseChange(`${owner}:updated`, dbName, { [field]: change.id });
+        }
       }
       if (!events.length) return;
       traceChanges(dbName, events);

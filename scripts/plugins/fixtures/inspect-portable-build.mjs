@@ -48,6 +48,7 @@ for (const [file, hash] of Object.entries(parsed.integrity))
 const targets = [];
 for (const platform of ["desktop", "android", "ios"]) {
   const target = parsed.targets[platform];
+  if (!target) continue;
   const environment = {
     platform,
     input: { coarsePointer: platform !== "desktop", finePointer: platform === "desktop" },
@@ -64,10 +65,12 @@ for (const platform of ["desktop", "android", "ios"]) {
   targets.push(platform);
 }
 const project = await realpath(process.cwd());
+const sandbox = await realpath(process.env.TAU_AUTHOR_SANDBOX_ROOT ?? project);
+assert(project === sandbox || project.startsWith(sandbox + path.sep));
 const installed = {};
 for (const name of ["@tau/plugins", "@tau/ui", "react", "react-dom", "typescript", "esbuild"]) {
   const location = await realpath(path.join("node_modules", name));
-  assert(location.startsWith(project + path.sep), `${name} 不得解析到作者目录之外`);
+  assert(location.startsWith(sandbox + path.sep), `${name} 不得解析到独立作者环境之外`);
   const metadata = JSON.parse(await readFile(path.join(location, "package.json"), "utf8"));
   installed[name] = metadata.version;
   assert(!JSON.stringify(metadata.dependencies ?? {}).includes("workspace:"));

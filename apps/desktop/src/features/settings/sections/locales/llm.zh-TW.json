@@ -350,6 +350,7 @@
   "usage.feature.videoHighlights": "視頻要點",
   "usage.feature.videoInsights": "視頻洞察",
   "usage.feature.videoNoteChat": "視頻筆記對話",
+  "usage.feature.audioNoteChat": "音訊筆記對話",
   "usage.feature.videoSummary": "視頻總結",
   "usage.feature.webClip": "網頁剪藏",
   "usage.generated": "生成·{{name}}",

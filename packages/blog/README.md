@@ -38,7 +38,9 @@ void main();
 | `hrefFor(target)`     | 站内链接目标对应的页面地址；不传或返回空时链接只显示文字                                                                              |
 | `renderLink(props)`   | 自定义站内链接的展示，如悬停预览。props 为 `identity`、`target`、`href`、`title`、`text`、`children`，`children` 必须放进返回的元素里 |
 | `onOutline(headings)` | 正文就绪后回调顶层标题 `{ level, title }[]`，供目录使用                                                                               |
-| `fallback`            | 插件和样式准备完成前显示的内容；默认不显示                                                                                            |
+| `fallback`            | 正文可以显示前的内容；默认不显示                                                                                                      |
+| `progressive`         | 开启后正文样式就绪即显示正文，内容插件各自加载，未加载完的块先显示加载中占位；默认关闭，等全部插件就绪后整篇一次显示                  |
+| `renderPlaceholder`   | 自定义插件块的局部占位，`state` 为 `loading`（加载中）、`failed`（失败，带 `retry`）或 `missing`（未随正文发布）；不传时显示默认说明  |
 | `className` / `style` | 正文容器的样式                                                                                                                        |
 
 加载失败交给调用方的 React 错误边界。正文、预览和引用答案可以同时挂载多个渲染器，各自维护状态，卸载时清理插件样式。`hrefFor`、`renderLink` 请传稳定的引用，避免每次渲染都重建链接。

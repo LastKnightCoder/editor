@@ -278,6 +278,7 @@ class PdfIndexQueue implements Module {
             toEmbeddingTarget(embeddingConfig),
             chunks.map(chunk => chunk.content),
             {
+              databaseName: params.mainDbName,
               onProgress: current => {
                 this.updateProgress(taskKey, {
                   currentStage: "embedding",
@@ -801,7 +802,7 @@ class PdfIndexQueue implements Module {
                   const embeddings = await embeddingService.embedTexts(
                     toEmbeddingTarget(embeddingConfig),
                     [queryText],
-                    { interactive: true }
+                    { interactive: true, databaseName: params.mainDbName }
                   );
                   return embeddings[0] || null;
                 },

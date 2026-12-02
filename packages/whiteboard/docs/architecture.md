@@ -143,13 +143,23 @@ Board（数据内核：Operation / undo / 事件总线；阶段 A 未改动，�
 
 演示序列和帧有独立身份、删除标记与位置引用。帧目标集合是一次选择意图，按整体竞争；不同帧独立更新。播放按文档页顺序定位第一个仍有目标的页面，只显示该页可见目标；空帧不改变视口。保存顺序引用不随撤销物理删除；公共历史对竞争导致无法还原的属性保守保留，一次 undo/redo 只处理当前步骤，不继续撤销较早的文字。
 
-无损传输读取当前投影，重新分配页面、元素、正文及演示身份；普通 data、未知版本与固定外部引用保真。只有精确匹配的宿主契约才能解释内部连线/分组。候选分段执行受原命令预算约束，最终以一次增量进入历史，并转交初始化保护范围；初始化载荷不会随创建撤销消失。资源权限与字节读取由宿主完成，失败不部分写入目标。
+无损传输读取当前投影，重新分配页面、元素、正文及演示身份；普通 data、未知版本与固定外部引用保真。只有精确匹配的宿主契约才能解释 data 中的内部连线/分组；宿主保留外壳分组按通用元数据处理。候选分段执行受原命令预算约束，最终以一次增量进入历史，并转交初始化保护范围；初始化载荷不会随创建撤销消失。资源权限与字节读取由宿主完成，失败不部分写入目标。
+
+### 可编辑文件包
+
+`exportFile` 生成 `.tau-board.zip`，包含当前 transfer 数据 `board.json`、带格式身份与版本的 `manifest.json` 和 `assets/` 原始文件；ZIP 编解码仅在文件操作时加载。资源按不透明引用去重，清单记录引用到包内路径、原始名称、MIME 和字节数的映射，公网 URL 和外部实体仍保留引用。白板数据上限 32 MiB，清单上限 4 MiB，单个附件上限 1 GiB、合计 4 GiB，文件数至多 4096；预算由 `WHITEBOARD_FILE_LIMITS` 声明，与协作服务器附件配额分开。
+
+宿主为文件导出提供大小和有界读取函数，资源以至多 1 MiB 的块进入 ZIP。`importFile` 识别 ZIP 和已有 JSON 包，先检查路径、重复项、资源清单、解压大小与 CRC，再预检完整候选；资源按目标文档重新登记后重写引用，最后一次提交页面。文件恢复不复用源文档资源，也不重新压缩图片。读取、存储、候选校验失败或目标失效均不提交页面；已保存的附件沿用宿主资源生命周期，不回滚或删除现有资源。
 
 ## 三、数据模型
 
 ### 3.1 BoardElement 与能力
 
-- `types/board.ts` 定义 `BoardElement` 通用字段：`id/type/name/groupId/children` 与能力控制 `resizable/autoHeight`。
+- `types/board.ts` 定义 `BoardElement` 通用字段：`id/type/name/groupId/children`、能力控制 `resizable/autoHeight`，以及通用编辑字段 `locked/flipX/flipY`。这些字段登记在协作公共字段表（`collaboration/builtins.ts` 的 `common`），数据字段名单不参与契约摘要，新增字段不改变 contractId 与 dataVersion；旧版本客户端照常打开，只是不解释新字段。
+- 作者元素的公共编辑字段通过外壳 `style` 的 `host.whiteboard.groupId/locked/flipX/flipY` 保留键持久化，不进入插件 `data/schema`。每个键独立合并；空值清除对应画布投影字段，撤销恢复原值。传输对该命名空间的分组与内置 `data.groupId` 统一重映射，不解释作者私有数据。
+- 旋转与翻转：内置元素复用几何字段 `rotation`（度，绕中心），可旋转类型见 `utils/tilt.ts` 的 `ROTATABLE_TYPES`（画框、分栏、导图节点、连线不旋转），读取统一经 `builtinRotation`。`Board.renderPluginElement` 给旋转元素外包一层绕中心旋转的 `<g>`，元素自己画的选中框、缩放手柄与连接点随之转动；`CommonPlugin` 的 `getRotation`、`getBounds`（外接矩形）、`isHit`（指针转回局部坐标）、`getArrowBindPoint`（局部连接点再转出）与框选按角度换算，作者元素的倾斜沿用自己的同套算法。缩放在元素自身方向上计算（`CommonPlugin.rotatedResizeBox`，对角锚点在画布上不动），旋转时不做轴对齐吸附。翻转写 `flipX` / `flipY`，只对 `FLIPPABLE_TYPES`（形状、图片、手写）生效：形状只镜像轮廓、文字不镜像，图片镜像画面，手写镜像笔迹并在命中时镜像回去。示意图在内部图元上附加 `transform`，作者图元类型不变。
+- 旋转手柄 `components/SelectionRotateHandle` 画在选区上方：单选沿元素自身方向，多选与整组画外接框；拖动复用 `startResize` 手势（预览写 `x/y/rotation`，松手合成一步撤销），⇧ 按 15° 步进，否则在直角附近 4° 内吸附。可旋转时浮动属性条多让出一段位置给手柄。有序容器的成员只支持单个原地旋转或翻转，不参与多选位置变换。
+- `groupId` 对所有可组合元素通用：点选组内任一元素由 `expandSelectionByGroup` 扩成整组；连线、画框、分栏与导图节点不参与组合，组成员须同一父级，组合时已有组合并成新组、不嵌套。`locked` 是防误操作标记：删除、剪切、全选与排列命令跳过锁定元素，选中全部锁定元素时属性条只显示解锁；受控 API 与 AI 写入不受限。
 - 富文本外观优先读取 `variant/tone`；没有时由旧版 `background/topColor` 只读换算（这两个字段随画布投影，不改写存量数据），都没有时使用透明样式。设置样式时不删除未知字段。渲染、尺寸测量与缩略图使用同一解析函数。脑图的旧主题 ID 读取时映射到当前 `MIND_PALETTES` 配色，未登记值回落默认配色。
 - 脑图布局存在根节点的 `layout` 字段（缺省 `mind`，未登记值按 `mind` 排布），策略位于 `utils/mind-layout/`：每种布局给出排布、父子连线、折叠按钮位置、方向键语义与拖拽落点。`level` 与三级以下的 `direction` 继承是数据规范，与布局无关；单向布局不改写 `direction`，切回 `mind` 恢复原左右分配。单向布局下左右两个折叠标记合一读写。悬停布局卡片的预览坐标只进 `mindThemePreviewStore`，不写文档。拖拽预览与松手提交使用同一目标布局；升级和拖拽（同树换父、跨树、拖出、整图合并）通过 `move_node` 保留节点与正文身份，移动后再对同一结构生成布局与区间补丁。本机根拖动的合并提交补记预览前的属性，撤销同时恢复结构与拖前坐标。
 - 脑图概要是带 `summaryRange { startId, endId }` 的子节点，外框是父节点上的 `boundaries[]`；区间只认非概要兄弟，双向布局下只在起点同侧连成一组。布局只排非概要兄弟（外框首尾留出内边距），概要随后贴在区间外侧的括号尖外；方向键、拖拽插入位置与大纲导出都跳过概要。删除先把端点向区间内收缩，整段删光时外框移除、概要节点连带删除；布局前的 `reconcileRanges` 兜住并发删除与跨文档粘贴造成的端点失效（端点退化为另一端，两端都失效时概要退回普通子节点）。同一区间再次添加概要时复用已有节点与正文；并发生成的重复概要按当前兄弟顺序保留首个概要，其余投影为普通节点，保留身份与正文并避免重叠。不同区间的概要在基础布局后用空间索引检查可见正文，以整棵概要子树向外侧避让；按父级复用范围查询批次，括号向避让后的正文补连线。外框写入由 codec 的 `recordProperties` 分类为记录差异，投影与导入导出仍是 `boundaries[]`；独立外框与同一外框的不同字段可以并发合并，记录存储与删除规则见[协作模型](/packages/collaboration/README.md#白板纯数据模型)。复制、粘贴与迁移导入同步重映射区间 id；transfer 转投影保留原 id，同批多子树统一分配副本身份。包围盒查询的缓存仅在同一批几何计算中有效，每个可见子树至多计算一次；同父节点的区间查询共享按方向分组的兄弟索引。布局放置概要与渲染概要/外框各自创建查询批次，坐标和折叠变化后的下一批重新计算。
@@ -198,7 +208,7 @@ Board（数据内核：Operation / undo / 事件总线；阶段 A 未改动，�
 - 事件处理：鼠标/键盘/指针/粘贴/拖拽/滚轮等（Board 层按顺序分发）。
 - 几何能力：`isHit`、`moveElement`、`getBounds`、`getArrowBindPoint`、`isElementSelected`。
 - 渲染：`render(board,{element,children}) => ReactElement`。
-- 菜单：`getContextMenu(context)` 返回 `PluginContextMenuItem[]`，按 `priority` 排序。
+- 菜单：`getContextMenu(context)` 返回 `PluginContextMenuItem[]`，先按分区 `section` 再按 `priority` 排序。
 - 能力声明：`getCapabilities()`。
 
 ### 4.2 内置元素策略（由 `extensions/builtins.tsx` 与桌面装配组合）
@@ -229,19 +239,24 @@ Board 在各事件入口通过 `bindHandler(eventName)` 收集插件实现的 ha
 
 Board 的私有监听容器按事件保存有序注册集合，并按回调建立索引；移除监听只访问该回调的注册项，批量卸载不会反复扫描其它元素的监听。重复注册保持插入顺序，off 移除同一回调的全部注册；emit 使用分发开始时的快照，监听中的增删只影响后续通知。once 在回调执行前移除自身，重入通知不会再次触发；单个监听失败不阻断其它监听，销毁清空全部注册。
 
-事件总线分三层：**内核事件**（`extensions/events.ts` 的 `WhiteboardKernelEvents`，共 13 个：change、value:change、selection:change、viewport:change、sketch:change、readonly:change、element:change、element:insert、element:remove、element:move、element:move-end、element:flash、active-tool:change）只有内核能发，扩展只能经 `api.on` 监听，数据类事件（value/selection/viewport/element:change/insert/remove）的载荷替换为冻结快照，`element:flash` 的公开触发入口是 `api.flashElement(id)`；**扩展事件**形如 `<命名空间>.<名称>`，扩展只能 emit 自己命名空间（扩展 id 第一段）下的事件，任何扩展都可以监听，`tau.*` 归内置扩展；**内部事件**带 `internal:` 前缀（creation-preview-change、create-gesture-start、create-gesture-cancel、context-menu），只在包内使用，订阅与发出都在运行时抛错。会触发界面操作的事件统一为 `tau.*` 扩展事件（如 `tau.modal.open`），驼峰旧名不保留。
+事件总线分三层：**内核事件**（以 `extensions/events.ts` 的 `WhiteboardKernelEvents` 为准）只有内核能发，扩展只能经 `api.on` 监听，数据类事件（value/selection/viewport/element:change/insert/remove）的载荷替换为冻结快照，`element:flash` 的公开触发入口是 `api.flashElement(id)`；**扩展事件**形如 `<命名空间>.<名称>`，扩展只能 emit 自己命名空间（扩展 id 第一段）下的事件，任何扩展都可以监听，`tau.*` 归内置扩展；**内部事件**带 `internal:` 前缀（creation-preview-change、create-gesture-start、create-gesture-cancel、context-menu），只在包内使用，订阅与发出都在运行时抛错。会触发界面操作的事件统一为 `tau.*` 扩展事件（如 `tau.modal.open`），驼峰旧名不保留。
+
+选区删除在提交前发出 `element:delete-request`，载荷只有冻结的目标 ID 和 `defer()`。宿主可用返回的单次续操作确认或取消删除；确认时重新定位目标并复核原提交守卫，失活、只读或目标替换后旧确认不能复活。未延迟的删除保持同步；延迟删除成功后由内核清空选区。
 
 ### 4.4 右键菜单扩展
 
 - 插件实现 `getContextMenu` 返回菜单项，Board 聚合排序后交给 `ContextMenuLayer`；右键浮层经包内 `internal:context-menu` 事件打开。
+- 分区固定为 `MENU_SECTIONS`（`types/board.ts`）：clipboard（剪切 / 复制 / 粘贴 / 创建副本）→ style（复制 / 粘贴样式）→ arrange（「排列」子菜单：层级、对齐、匹配尺寸）→ structure（组合、锁定、移动到画板页）→ element（未声明分区的类型专属条目）→ output（导出、删除）。分区之间画分隔线；子菜单内用 `subgroup` 分组。通用分区由 `plugins/editMenu.ts` 的 `buildEditMenu` 生成，条目以显式目标 ID 执行已注册命令，置灰状态取相同目标的 `isCommandEnabled`，不可用原因 `disabledReason` 显示在快捷键位置。
+- 浮动属性条最右的「⋯」（`AttributeSetter/EditActions.tsx`）以选区为目标发出同一 `internal:context-menu`，与右键是同一份菜单。
 - 菜单项可 emit `tau.modal.open` 扩展事件，对应扩展的界面层（如导出、媒体 URL 弹窗）监听后弹出选择器（图片/视频/音频/Webview/白板）。文档不走弹窗：`/`、工具栏、右键与从文档卡连接点拖到空白处都发 `tau.document.insert`（`DOCUMENT_INSERT_EVENT`），宿主就地打开检索，选定后调 `placeDocuments` 一次提交插入、连线与选中（`keepSelection` 时不改选中）。
 
 ### 4.5 快捷键仲裁
 
-- 快捷键是扩展贡献：`hotkeys: [{ key, command }]`（is-hotkey 键串，按 event.key 匹配）；内置的 shift+数字组合因键盘布局间 event.key 漂移走包内键码通道（按 event.code 匹配，仅内置扩展可用，`extensions/hotkeys.ts` 的 InternalContributions.hotkeyCodes）。
+- 快捷键是扩展贡献：`hotkeys: [{ key, command }]`（is-hotkey 键串，按 event.key 匹配）；内置的 shift+数字与 ⌥ 组合（mac 上 ⌥ 会改写 event.key）走包内键码通道（按 event.code 匹配，可带 `mod` / `alt` / `shift`，仅内置扩展可用，`extensions/hotkeys.ts` 的 InternalContributions.hotkeyCodes）。
 - 仲裁在扩展运行时（`extensions/runtime.tsx` 的 onKeyDown）：按「tau 优先 + 装配顺序」收集全部键匹配条目，第一条 enabled 的命令拦截（preventDefault + stopPropagation）并执行；命令 enabled 不满足时不拦截按键，全部不可用则放行给后续事件链。输入法组合、编辑上下文、元素编辑中与演示态整体不响应——撤销/全选因此在编辑态让位给正文编辑器（编辑器自带 slate-history）。
 - 宿主保留键不可声明（装配即拒绝）：mod+k / mod+p（命令面板）、mod+j（停靠栏）、mod+shift+j（快捷对话）、alt+left / alt+right（前进后退）、escape（浮层退场）。
 - 内置清单见 `extensions/interactionCommands.ts`（tau.interaction）：撤销 mod+z、重做 mod+shift+z 与 mod+y、全选 mod+a、删除 delete/backspace、缩放 mod+= / mod+-、全览 mod+o / z、shift+1 全部 / shift+2 选中 / shift+0 复位缩放；回车打开文档（enter → `tau.document.open`）、空格速览（space → `tau.document.peek`，按住文档卡 250ms 也发同一事件）、PDF 卡翻页（`[` / `]` → `tau.document.page-prev` / `page-next`，发 `tau.document.turn-page`）、`/` 放入文档（→ `tau.document.insert-at-pointer`）与 R 长出相关（→ `tau.document.related`，发 `tau.document.related` 事件）在 `tau.document` 扩展，后两者装配了文档工具才登记。
+- 通用编辑命令在 `extensions/editingCommands.ts`，随 tau.interaction 装配：组合 mod+g、取消组合 mod+shift+g、锁定 / 解锁 mod+shift+l、复制样式 mod+alt+c、粘贴样式 mod+alt+v、上移 / 下移一层 mod+] / mod+[、移至顶层 / 底层 mod+alt+] / mod+alt+[、对齐与匹配尺寸（无快捷键）、工具切换单键 v h t r o a f p m（`tau.tool.*`）；R 复用最近的形状创建参数，O 选择圆形。创建副本 mod+d（`tau.clipboard.duplicate`）在 tau.clipboard，选区含导图节点时不可用，交给导图自己的复制分支。单键与选中对象的同键命令按 enabled 让位：桌面装配中 tau.document 先于 tau.interaction，选中文档卡时 R 仍是「相关」。
 - 快捷键显示文字只有一个来源：`api.getShortcut(commandId)`（`utils/hotkeyFormat.ts` 的 formatHotkey + detectHotkeyPlatform 按平台格式化）。
 - 遗留：思维导图节点键盘导航仍靠 document 监听器抢先注册 + stopImmediatePropagation 阻断后续监听（`useMindNodeKeyboardNavigation`）；方向键移动与演示翻页是模式内交互，留在交互层。
 
@@ -289,9 +304,16 @@ Board 的私有监听容器按事件保存有序注册集合，并按回调建�
 
 ### 6.2 移动与吸附（交互内核 DraggingState）
 
+- 锁定：画布上的锁定判断用 `isLockedOnBoard`（导图节点跟随所在导图的中心主题）。`SelectingState` 按下处最上层是锁定元素时按空白处开始框选，没移动就松手才选中它；框选结果去掉锁定元素。`DraggingState` 的移动集合去掉锁定元素，`KeyboardMoveState` 同样跳过。Board 渲染每个元素时提供 `ElementLockedContext`，`ResizeCircle` 据此不画缩放手柄；形状、文本与导图节点的文字编辑入口检查锁定；`MindPlugin.claimPointerGesture` 对锁定的导图不开启拖拽，导图键盘只保留无修饰的方向键。
+- Alt 拖出副本：按下时按着 Alt 的拖动照常预览原元素，松手时先回退预览（值模式手动写回原位置，文档模式由取消手势回退），再以落点位移与容器位置执行 `tau.clipboard.duplicate`（载荷 `{ elementIds, offset, destinations }`）；容器收纳与复制同一步撤销。文档模式的创建副本是异步导入，不能在拖动中途生成。
+- 进入组：`Board.enteredGroupId` 是本机状态，不进文档与历史。画布容器在捕获阶段把双击交给 `Board.enterGroupAt`：命中组内元素且未进入该组时进入并只选中它，元素自己的双击（编辑文字、展开文档）要等进入后再双击。`expandSelectionByGroup` 对已进入的组不扩展；`SelectingState` 点到组外时退出，`Esc` 退出并选回整组；`GroupSelectionBounds` 进入期间画出组范围。
+- 临时抓手：`Board.onKeyDown` 在扩展快捷键与交互内核都不处理空格时，记下当前工具与参数并切到 `tau.hand`；`onKeyUp` 与窗口失焦时切回（期间工具被别处改掉则不切回）。
+- 等距测距线（`ReferenceLines` 的 `GapGuide`）在线旁标出间距，按缩放换算字号。
+
 ### 6.2 移动与吸附（能力系统 + SnapManager）
 
-- 判断命中元素并决定是否移动选中集（Frame 子元素容器移动时跳过避免双移；整体回放到全部运动元素含箭头；Alt 跳过吸附；结束 board.snap.end()）。
+- 判断命中元素并决定是否移动选中集（Frame 子元素容器移动时跳过避免双移；整体回放到全部运动元素含箭头；拖动中按住 ⌘ / Ctrl 跳过吸附；结束 board.snap.end()）。
+- 副本收纳通过容器的纯 `layoutChildren` 与 `releaseChild` 能力计算排版和独立编辑属性，再与插入同批提交；文档导入把容器归属并入同一模型事务。
 - **能力声明**：插件通过 `getCapabilities` 返回 `IElementCapabilities`，`CapabilityService` 查询：
   - `shouldParticipateInRefLines`：是否参与参考线显示/吸附。
   - `shouldElementSnap` & `getSnapCapability(type)`：吸附行为，支持 `SnapBehavior.RootOnly`（如 mind-node root）。
@@ -305,7 +327,7 @@ Board 的私有监听容器按事件保存有序注册集合，并按回调建�
   - 候选：首次调用时拍快照——视口内、参与参考线、排除运动元素及其子孙；视口变化时重拍。
   - 网格：网格可见时（`board.snap.setGridSize`）改为对网格取整，不画参考线，与对象吸附二选一。
   - 生命周期：交互结束调用 `board.snap.end()`；另有窗口级 pointerup/pointercancel/blur 兜底清空，参考线不会残留。
-- **按键控制**：Alt 关闭吸附。
+- **按键控制**：拖动中按 ⌘ / Ctrl 关闭吸附，缩放时按 Alt 关闭吸附。
 
 ---
 
@@ -318,7 +340,7 @@ Board 的私有监听容器按事件保存有序注册集合，并按回调建�
 
 ### 6.4 复制/粘贴/拖拽
 
-- Copy/Cut/Paste 通过 `CopyPastePlugin`，监听按实例根节点仲裁；粘贴时克隆选中元素并偏移。复制时 `application/json` 总是白板 JSON，`text/plain` 先取元素类型的 `clipboard.copyText`，没有时也写白板 JSON。粘贴时只选中一个元素且不在编辑文字，先交给该类型的 `clipboard.pasteInto`，未处理再走白板 JSON 与文本框粘贴。
+- Copy/Cut/Paste 通过 `CopyPastePlugin`，监听按实例根节点仲裁；粘贴时克隆选中元素并偏移。菜单粘贴读取剪贴板 MIME 数据并进入同一 ingest 链，保留白板结构和媒体。创建副本独立平移子树，复制内部连线并重绑端点，排除外连线，副本不锁定；连续复制按源与副本的包围盒位移排列，不复制演示序列。复制时 `application/json` 总是白板 JSON，`text/plain` 先取元素类型的 `clipboard.copyText`，没有时也写白板 JSON。粘贴时只选中一个元素且不在编辑文字，先交给该类型的 `clipboard.pasteInto`，未处理再走白板 JSON 与文本框粘贴。
 - `FileDragDropPlugin` 处理外部文件（图片/视频/音频/白板）拖拽导入，调用对应插件插入。
 
 ### 6.5 编辑与富文本

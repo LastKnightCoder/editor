@@ -22,12 +22,14 @@ export interface WhiteboardDocumentBinding {
   ): void;
   cancelStroke?(id: string): void;
   exportFile?(ids?: readonly string[]): Promise<Blob>;
+  importFile?(file: Blob, allPages?: boolean): Promise<readonly string[]>;
   exportTransfer?(
     ids?: readonly string[]
   ): import("@tau/collaboration/whiteboard-types").WhiteboardTransfer;
   importTransfer?(
     bundle: import("@tau/collaboration/whiteboard-types").WhiteboardTransfer,
-    allPages?: boolean
+    allPages?: boolean,
+    destinations?: readonly import("./utils/ElementDropUtil").ElementDropDestination[]
   ): Promise<readonly string[]>;
   linkEntity?(
     elementId: string,

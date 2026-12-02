@@ -3,7 +3,6 @@ import type { Descendant } from "slate";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import type { ContentNode } from "@tau/collaboration";
 import databaseModule from "../database";
-import PathUtil from "../../utils/PathUtil";
 import { contentExecutor } from "../../services/content-execution";
 import { ContentDocumentTable } from "../tables/content-document";
 import { localResourcePath } from "../collaboration/local-resource-path";
@@ -18,13 +17,14 @@ export async function prepareReplicaContentInput<
   if (db.inTransaction) throw new Error("正文资源准备不能持有业务写锁");
   const name = [...databaseModule.databases].find(([, connection]) => connection === db)?.[0];
   if (!name) throw new Error("正文资源所属资料库未连接");
-  const applicationDirectory = PathUtil.getAppDir();
+  const context = databaseModule.replicaResourceContext(name);
   const check = () => {
     checkScope();
     if (
       !db.open ||
       databaseModule.getDatabase(name) !== db ||
-      PathUtil.getAppDir() !== applicationDirectory
+      databaseModule.replicaResourceContext(name).locationId !== context.locationId ||
+      databaseModule.replicaResourceContext(name).directory !== context.directory
     )
       throw new Error("资源准备期间资料库来源已变化，原正文保留");
   };
@@ -51,7 +51,7 @@ export async function prepareReplicaContentInput<
       prepareLibraryResourceReference(
         { db, name },
         reference,
-        value => localResourcePath(value, applicationDirectory),
+        value => localResourcePath(value, context),
         check,
         field
       )

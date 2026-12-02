@@ -12,6 +12,7 @@ import type {
   QueryColumn,
   QueryColumnType,
   QueryContext,
+  QueryDetailTarget,
   QueryReadPage,
   QueryReader,
   QueryRecord,
@@ -21,6 +22,7 @@ import type {
 } from "./types";
 import { QUERY_LIMITS } from "./types";
 import { validateQueryResult } from "./result";
+import { readQueryDetailTarget } from "./detail";
 
 interface Selection {
   expression: Expression;
@@ -124,11 +126,16 @@ export async function collectQueryData(
   const cursors = new Set<string>();
   let cursor: string | undefined;
   let fields: QueryColumn[] | undefined;
+  const details: Record<string, QueryDetailTarget | null> = Object.create(null);
   do {
     const page = await reader({ source, options, ...(cursor ? { cursor } : {}) });
     if (!Array.isArray(page.items)) throw new Error("数据来源返回了无效结果");
     items.push(...page.items);
     fields ??= page.fields;
+    for (const item of page.items) {
+      if (page.details && Object.hasOwn(page.details, item.id))
+        details[item.id] = readQueryDetailTarget(page.details[item.id]);
+    }
     if (items.length > QUERY_LIMITS.readRows) throw new Error("读取的数据过多，请缩小查询范围");
     cursor = page.cursor;
     if (cursor) {
@@ -136,7 +143,7 @@ export async function collectQueryData(
       cursors.add(cursor);
     }
   } while (cursor);
-  return { items, fields };
+  return { items, fields, details };
 }
 
 function readOptions(plan: QueryPlan, context: QueryContext): Record<string, QueryValue> {
@@ -287,6 +294,14 @@ export async function executeQuery(
   });
   return validateQueryResult({
     columns,
-    rows: output.slice(0, plan.limit).map(({ input, values }) => ({ id: input.id, values })),
+    rows: output.slice(0, plan.limit).map(({ input, values }) => ({
+      id: input.id,
+      values,
+      ...(plan.groupBy || aggregate
+        ? { detail: null }
+        : page.details && Object.hasOwn(page.details, input.id)
+          ? { detail: page.details[input.id] }
+          : {}),
+    })),
   });
 }

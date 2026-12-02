@@ -1,5 +1,5 @@
 /**
- * 新建日程弹窗（tau Dialog）：表单见 useEventForm。已有日程的查看 / 编辑走右侧 EventDrawer。
+ * 新建日程 / 待办弹窗（tau Dialog）：表单见 useEventForm。已有日程的查看 / 编辑走右侧 EventDrawer。
  */
 
 import { scheduleText, useScheduleI18n } from "../../i18n";
@@ -22,7 +22,13 @@ const EventDialog = () => {
         onOpenChange={next => {
           if (!next) close();
         }}
-        title={form.isNew ? scheduleText("event.create") : scheduleText("event.edit")}
+        title={
+          form.asTodo
+            ? scheduleText("entry.createTodo")
+            : form.isNew
+              ? scheduleText("event.create")
+              : scheduleText("event.edit")
+        }
         context={form.calendarTitle}
         locked={form.saving}
         width={600}
@@ -50,7 +56,7 @@ const EventDialog = () => {
               disabled={!form.canSave}
               onClick={form.save}
             >
-              {scheduleText("action.save")}
+              {form.asTodo ? scheduleText("entry.createTodo") : scheduleText("action.save")}
             </Button>
           </>
         }

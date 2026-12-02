@@ -19,7 +19,6 @@ import { ContentIdentityTable } from "../tables/content-identity";
 import { bindingMatches } from "./content-repository";
 import { getContentLength } from "@/utils/helper";
 import { unregisterContentSession } from "./content-sessions";
-import { localSessionId } from "./session-identity";
 import type { RuntimeSession } from "./types";
 import type { CollaborationManager } from "./index";
 
@@ -106,7 +105,7 @@ export async function demoteSession(manager: CollaborationManager, session: Runt
   const serverUrl = session.info.serverUrl;
   const previousId = session.info.id;
   if (session.doc.getMap("meta").get("version") === NODE_DOCUMENT_VERSION) {
-    const nextId = localSessionId(db.name, source.contentId, source.contentCreatedAt);
+    const nextId = manager.content.sessionId(db, source.contentId, source.contentCreatedAt);
     const body = manager.localRuntime;
     const target = { db, name: source.databaseName };
     if (!bindingMatches(db, source, previousId, serverUrl)) {

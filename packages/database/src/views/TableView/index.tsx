@@ -1,16 +1,19 @@
-import React, { useRef, memo, useState, useMemo, useEffect } from "react";
+import React, { useRef, memo, useState, useMemo, useEffect, useLayoutEffect } from "react";
 import { useClickAway, useMemoizedFn } from "ahooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ColumnDef, CellValue, RowData } from "../../types";
+import { ColumnDef, ColumnCellValue, CellValue, CellCoord, RowData } from "../../types";
 import { useDatabaseStore, useRowDetail } from "../../hooks";
 import ColumnHeader from "./components/ColumnHeader";
 import ColumnEditModal from "./components/ColumnEditModal";
 import RowDetailModal from "../../components/RowDetailModal";
 import Row from "./components/Row";
 import FooterRow from "./components/FooterRow";
+import SelectionStatus from "./components/SelectionStatus";
 import { Plus } from "lucide-react";
 import { Tooltip, ConfirmDialog } from "@tau/ui";
 import { builtInAggregateRegistry } from "../../core/formula";
+import { relationColumnIssue } from "../../core/relations";
+import { rangeBetween } from "../../core/selection";
 import type { DatabaseViewComponentProps } from "../types";
 import { useDatabaseI18n } from "../../i18n";
 
@@ -137,20 +140,22 @@ const TableView: React.FC<TableViewProps> = memo(
       setColumnEditOpen(true);
     });
 
-    const handleSaveColumn = useMemoizedFn((columnData: Partial<ColumnDef>) => {
-      if (editingColumnId) {
-        editColumn(editingColumnId, columnData);
-      } else {
-        if (!allowAddColumn) return;
-        addColumn({
-          title: columnData.title || `列 ${storeColumns.length + 1}`,
-          type: columnData.type || "text",
-          ...columnData,
-        });
+    const handleSaveColumn = useMemoizedFn(
+      (columnData: Partial<ColumnDef>, cellValues?: ColumnCellValue[]) => {
+        if (editingColumnId) {
+          editColumn(editingColumnId, columnData, cellValues);
+        } else {
+          if (!allowAddColumn) return;
+          addColumn({
+            title: columnData.title || `列 ${storeColumns.length + 1}`,
+            type: columnData.type || "text",
+            ...columnData,
+          });
+        }
+        setColumnEditOpen(false);
+        setEditingColumnId(null);
       }
-      setColumnEditOpen(false);
-      setEditingColumnId(null);
-    });
+    );
 
     const handleCellChange = useMemoizedFn((rowId: string, columnId: string, value: CellValue) => {
       const column = storeColumns.find(c => c.id === columnId);
@@ -172,6 +177,52 @@ const TableView: React.FC<TableViewProps> = memo(
     });
 
     const projection = useDatabaseStore(state => state.projection);
+    const selectionAnchor = useDatabaseStore(state => state.selectionAnchor);
+    const selectRange = useDatabaseStore(state => state.selectRange);
+    const cellMarks = useDatabaseStore(state => state.cellMarks);
+    const range = useMemo(
+      () => rangeBetween(projection, selectionAnchor, selectedCell),
+      [projection, selectionAnchor, selectedCell]
+    );
+    // 只选中一格时沿用单格描边，不画区域
+    const multiRange =
+      range && (range.rowIds.length > 1 || range.columnIds.length > 1) ? range : null;
+    const markKeys = useMemo(
+      () => new Set(cellMarks.map(mark => `${mark.rowId}:${mark.columnId}`)),
+      [cellMarks]
+    );
+    const dragAnchor = useRef<CellCoord | null>(null);
+    const handleCellPointerDown = useMemoizedFn(
+      (rowId: string, columnId: string, extend: boolean) => {
+        if (extend) {
+          selectCell(rowId, columnId, true);
+          dragAnchor.current = null;
+          return;
+        }
+        dragAnchor.current = { rowId, columnId };
+        selectCell(rowId, columnId);
+      }
+    );
+    const handleCellPointerEnter = useMemoizedFn((rowId: string, columnId: string) => {
+      if (dragAnchor.current) selectRange(dragAnchor.current, { rowId, columnId });
+    });
+    useEffect(() => {
+      const release = () => (dragAnchor.current = null);
+      window.addEventListener("mouseup", release);
+      return () => window.removeEventListener("mouseup", release);
+    }, []);
+    const handleSelectRow = useMemoizedFn((rowId: string, extend: boolean) => {
+      const ids = projection.columnIds;
+      if (!ids.length) return;
+      const anchorRow = extend && selectionAnchor ? selectionAnchor.rowId : rowId;
+      selectRange({ rowId: anchorRow, columnId: ids[0] }, { rowId, columnId: ids[ids.length - 1] });
+    });
+    const handleSelectColumn = useMemoizedFn((columnId: string) => {
+      const ids = projection.rowIds;
+      if (!ids.length) return;
+      selectRange({ rowId: ids[0], columnId }, { rowId: ids[ids.length - 1], columnId });
+    });
+    const related = useDatabaseStore(state => state.related);
     const { groups: groupedRows, grouped: isGrouped, columnIds: visibleColumnOrder } = projection;
 
     const searchActive = useDatabaseStore(state => state.query.searchResults !== null);
@@ -234,6 +285,30 @@ const TableView: React.FC<TableViewProps> = memo(
       overscan: 10,
     });
 
+    const reveal = useDatabaseStore(state => state.cellRevealRequest);
+    const located = useRef<number | null>(null);
+    const virtualItems = rowVirtualizer.getVirtualItems();
+    useLayoutEffect(() => {
+      if (!reveal) {
+        located.current = null;
+        return;
+      }
+      const index = flatItems.findIndex(
+        item => item.type === "row" && item.row.id === reveal.rowId
+      );
+      if (index >= 0) rowVirtualizer.scrollToIndex(index, { align: "auto" });
+    }, [reveal, flatItems, rowVirtualizer]);
+    useLayoutEffect(() => {
+      if (!reveal || located.current === reveal.nonce) return;
+      const cell = scrollParentRef.current?.querySelector<HTMLElement>(
+        `[data-cell="${CSS.escape(`${reveal.rowId}:${reveal.columnId}`)}"]`
+      );
+      if (cell) {
+        cell.scrollIntoView({ block: "nearest", inline: "nearest" });
+        located.current = reveal.nonce;
+      }
+    }, [reveal, virtualItems]);
+
     useEffect(() => {
       const scrollElement = scrollParentRef.current;
       if (!scrollElement) return;
@@ -271,6 +346,12 @@ const TableView: React.FC<TableViewProps> = memo(
                 readonly={readonly && !config?.allowViewEditing}
                 allowDeleteColumn={allowDeleteColumn}
                 commands={commands}
+                issue={(() => {
+                  const issue = relationColumnIssue(column, storeColumns, related, pluginManager);
+                  return issue ? t(`relation.issue.${issue}`) : null;
+                })()}
+                onSelect={handleSelectColumn}
+                inRange={Boolean(multiRange?.columnIds.includes(columnId))}
               />
             );
           })}
@@ -327,7 +408,7 @@ const TableView: React.FC<TableViewProps> = memo(
               }}
               ref={tableBodyRef}
             >
-              {rowVirtualizer.getVirtualItems().map(virtualRow => {
+              {virtualItems.map(virtualRow => {
                 const item = flatItems[virtualRow.index];
                 if (!item) return null;
                 if (item.type === "header") {
@@ -383,6 +464,11 @@ const TableView: React.FC<TableViewProps> = memo(
                       readonly={readonly}
                       onOpenRowDetail={openRowDetail}
                       commands={commands}
+                      range={multiRange}
+                      marks={markKeys}
+                      onCellPointerDown={handleCellPointerDown}
+                      onCellPointerEnter={handleCellPointerEnter}
+                      onSelectRow={handleSelectRow}
                     />
                   </div>
                 );
@@ -399,6 +485,7 @@ const TableView: React.FC<TableViewProps> = memo(
               readonly={readonly && !config?.allowViewEditing}
               onChange={setFooter}
             />
+            <SelectionStatus range={multiRange} pluginManager={pluginManager} />
           </div>
         </div>
         {!readonly && config?.allowAddRow !== false && (

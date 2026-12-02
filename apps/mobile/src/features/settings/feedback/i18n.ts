@@ -54,6 +54,7 @@ const ISSUE_KEYS: Readonly<Record<string, FeedbackMessageKey>> = {
   "image-type": "error.imageType",
   "image-count": "error.maxImages",
   "message-length": "error.messageLength",
+  "reply-length": "error.replyLength",
   "image-size": "error.imageLimit",
   "log-size": "error.logLimit",
 };

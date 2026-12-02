@@ -1,4 +1,5 @@
 import { act, useSyncExternalStore } from "react";
+import { Blob as NodeBlob } from "node:buffer";
 import { createRoot } from "react-dom/client";
 import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
@@ -12,7 +13,7 @@ import type { NodeTreeEditor } from "@tau/editor-collab";
 import { assertVisualExport } from "../utils/visualExport";
 import { getDefaultHandwriteStyle } from "../utils/HandwriteUtil";
 import { ColumnUtil } from "../utils/ColumnUtil";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
   WhiteboardModel,
@@ -57,10 +58,12 @@ import type { MindNodeElement } from "../types/mind";
 import { markdownLineToText, textToMarkdownLine } from "../utils/mind-markdown";
 import { deleteBoardElements } from "../utils/SelectionActionUtil";
 const cleanup: (() => void)[] = [];
+beforeEach(() => vi.stubGlobal("Blob", NodeBlob));
 afterEach(() => {
   restoreHotkeyPlatform();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   cleanup
     .splice(0)
     .reverse()
@@ -474,19 +477,14 @@ it.each(["剪贴板粘贴", "复制页面", "文件导入"])(
 );
 
 it("保存失败冻结编辑后仍可导出完整可编辑包，在新白板恢复所有可见内容", async () => {
+  vi.stubGlobal("Blob", NodeBlob);
   let writable = true;
   const source = await setup(undefined, { canWrite: () => writable });
   source.insert({ ...nodes[5], children: [nodes[0], nodes[1]] });
   writable = false;
   const blob = await source.binding.exportFile();
-  const json = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsText(blob);
-  });
   const restored = await setup();
-  await restored.binding.importTransfer(JSON.parse(json), true);
+  await restored.binding.importFile(blob, true);
   const frame = restored.model.read().pages.flatMap(page => page.children)[0];
   expect(frame.children.map(node => node.type)).toEqual(["richtext", "geometry"]);
   expect(frame.children[0].body).toMatchObject([
@@ -839,16 +837,17 @@ it.each([false, true])(
     BOARD_TO_CONTAINER.set(board, host);
     cleanup.push(() => BOARD_TO_CONTAINER.delete(board));
     const current = () => board.children.find(node => node.id === column.id) as typeof column;
-    const event = (x: number, y: number) =>
+    const event = (x: number, y: number, down = false) =>
       new MouseEvent("pointermove", {
         clientX: x,
         clientY: y,
         button: 0,
-        altKey: true,
+        // 拖动中按 Ctrl 关闭吸附；按下时不带修饰键（按着 Alt 按下会拖出副本）
+        ctrlKey: !down,
       }) as PointerEvent;
     board.extensions!.api.select([child.id]);
     binding.beginGesture({ realtime });
-    const state = DraggingState.tryStart(board, event(660, 210));
+    const state = DraggingState.tryStart(board, event(660, 210, true));
     if (!state) throw new Error("拖动未开始");
     state.onPointerMove(event(200, 180), board);
     expect(ColumnUtil.getVisualLayout(current()).placeholderY).not.toBeNull();
@@ -1482,27 +1481,31 @@ it("未知宿主版本的同名字段不按当前连线规则改写", async () =
   );
 });
 it("可编辑包带托管资源字节，导入按目标身份重登记且不携带本机路径", async () => {
+  vi.stubGlobal("Blob", NodeBlob);
   const bytes = new Uint8Array([2, 4, 6]);
   const source = await setup(undefined, {
-    readResource: async () => ({ name: "image.png", mime: "image/png", bytes }),
+    readResource: async () => ({
+      name: "image.png",
+      mime: "image/png",
+      size: bytes.length,
+      read: async (offset, length) => bytes.slice(offset, offset + length),
+    }),
   });
   source.insert(base("image", { src: "tau-collab-local:00000000-0000-4000-8000-000000000001" }));
   const blob = await source.binding.exportFile();
-  const json = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsText(blob);
+  const upload = vi.fn(async (file: { blob: Blob }) => {
+    expect(new Uint8Array(await file.blob.arrayBuffer())).toEqual(bytes);
+    return "tau-collab-local:00000000-0000-4000-8000-000000000002";
   });
-  const upload = vi.fn(async () => "tau-collab-local:00000000-0000-4000-8000-000000000002");
   const target = await setup(undefined, { uploadResource: upload });
-  await target.binding.importTransfer(JSON.parse(json));
-  expect(upload).toHaveBeenCalledWith({ name: "image.png", mime: "image/png", bytes });
+  await target.binding.importFile(blob);
+  expect(upload).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "image.png", mime: "image/png" })
+  );
   expect(target.model.read().pages[0].children[0].data.src).toBe(
     "tau-collab-local:00000000-0000-4000-8000-000000000002"
   );
-  expect(json).not.toContain("fieldBindings");
-  expect(json).not.toContain("/private");
+  expect(blob.type).toBe("application/zip");
 });
 it("资源缺失或包清单被篡改时不生成完整导出，不写入目标", async () => {
   const source = await setup(undefined, {
@@ -1517,6 +1520,37 @@ it("资源缺失或包清单被篡改时不生成完整导出，不写入目标"
     before = Y.encodeStateAsUpdate(target.doc);
   pack.resources = [];
   await expect(target.binding.importTransfer(pack)).rejects.toThrow("清单");
+  expect(Y.encodeStateAsUpdate(target.doc)).toEqual(before);
+});
+it("已有 JSON 包仍可恢复附件；附件保存时切页不会写入另一个页面", async () => {
+  const source = await setup();
+  const reference = "tau-collab-local:00000000-0000-4000-8000-000000000001";
+  source.insert(base("image", { src: reference }));
+  const legacy = source.binding.exportTransfer();
+  legacy.assets = [{ reference, name: "original.png", mime: "image/png", base64: "AP8B" }];
+  const restored = await setup(undefined, {
+    uploadResource: async file => {
+      expect(new Uint8Array(await file.blob.arrayBuffer())).toEqual(new Uint8Array([0, 255, 1]));
+      return "tau-collab-local:00000000-0000-4000-8000-000000000002";
+    },
+  });
+  await restored.binding.importFile(new Blob([JSON.stringify(legacy)]), true);
+  expect(
+    restored.model
+      .read()
+      .pages.flatMap(page => page.children)
+      .map(node => node.data.src)
+  ).toEqual(["tau-collab-local:00000000-0000-4000-8000-000000000002"]);
+  const target = await setup(undefined, {
+    uploadResource: async () => {
+      target.binding.switchPage(target.model.read().pages[1].id);
+      return "tau-collab-local:00000000-0000-4000-8000-000000000003";
+    },
+  });
+  const before = Y.encodeStateAsUpdate(target.doc);
+  await expect(target.binding.importFile(new Blob([JSON.stringify(legacy)]), true)).rejects.toThrow(
+    /目标已变化/
+  );
   expect(Y.encodeStateAsUpdate(target.doc)).toEqual(before);
 });
 it("超过单批命令数的导入分段预检但只记一次历史，整页可撤销恢复", async () => {

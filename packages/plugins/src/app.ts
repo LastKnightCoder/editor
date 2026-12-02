@@ -88,6 +88,24 @@ export interface PluginPickOptions {
   title?: string;
 }
 
+export interface PluginLocalPathFilter {
+  /** 显示在系统对话框类型下拉中的名称 */
+  name: string;
+  /** 不带点的扩展名，如 ["png", "jpg"]；"*" 表示所有文件 */
+  extensions: string[];
+}
+
+export interface PluginLocalPathOptions {
+  /** file：选择文件；directory：选择文件夹 */
+  type: "file" | "directory";
+  /** 默认 false */
+  multiple?: boolean;
+  /** 对话框标题 */
+  title?: string;
+  /** 只对 file 生效，最多 20 组 */
+  filters?: PluginLocalPathFilter[];
+}
+
 export type PluginExportFormat = "markdown" | "image" | "pdf" | "epub";
 export const PLUGIN_EXPORT_FORMATS: readonly PluginExportFormat[] = [
   "markdown",
@@ -132,7 +150,7 @@ export interface PluginContentLocation {
 export interface PluginOpenOptions {
   /**
    * page（默认）：主窗口的页面；window：独立编辑窗口，只支持卡片、文章与项目文档，不能同时定位；
-   * dock：右侧停靠栏，只支持主对话。
+   * dock：右侧停靠栏，不离开当前页面，支持卡片、文章、项目文档、日记与主对话；返回回到停靠栏里之前的视图。
    */
   placement?: "page" | "window" | "dock";
   /** 打开后滚动并闪烁到的位置；只支持卡片、文章、项目文档、日记与插件内容 */
@@ -189,6 +207,11 @@ export interface PluginApp {
    * 用户亲手挑选即视为同意插件引用这些内容，不需要读取权限。只能在用户操作（点击、按键）后调用。
    */
   pick(options: PluginPickOptions): Promise<PluginPickedEntity[]>;
+  /**
+   * 打开系统的文件或文件夹选择对话框，返回用户选中的绝对路径；用户取消时返回空数组。
+   * 只返回路径，不读取文件内容。只能在用户操作后调用，仅桌面可用。
+   */
+  pickLocalPaths(options: PluginLocalPathOptions): Promise<string[]>;
   /**
    * 打开对应的页面：卡片详情、日记当天、待办详情、日程详情等。只能在用户操作后调用；内容已删除时抛错。
    * 打开位置与定位见 PluginOpenOptions，不支持的组合抛错。

@@ -75,7 +75,8 @@ export async function createIndex(
 
           const embeddings = await embeddingService.embedTexts(
             toEmbeddingTarget(embeddingConfig),
-            batchTexts
+            batchTexts,
+            { databaseName: mainDbName, task: "vibe-learning-index" }
           );
 
           for (let j = 0; j < batchChunks.length; j++) {
@@ -227,7 +228,8 @@ export async function createEmbeddingOnly(
 
         const embeddings = await embeddingService.embedTexts(
           toEmbeddingTarget(embeddingConfig),
-          batchChunks
+          batchChunks,
+          { databaseName: mainDbName, task: "vibe-learning-index" }
         );
 
         for (let j = 0; j < batchChunks.length; j++) {

@@ -36,6 +36,7 @@
   "nav.mcp": "MCP 服务器",
   "nav.group.sharing": "分享",
   "nav.collaboration": "协作",
+  "nav.public-share": "公开分享",
   "nav.publish": "发布",
   "nav.plugins": "插件",
   "nav.feedback": "反馈",
@@ -46,7 +47,7 @@
   "settings.group.ai": "AI 服务",
   "settings.group.system": "系统",
   "settings.appearance.label": "外观",
-  "settings.appearance.description": "语言、主题、字体与内容图片的默认呈现，改动即刻生效",
+  "settings.appearance.description": "语言、主题、字体、内容图片与代码块的默认呈现，改动即刻生效",
   "settings.features.label": "功能",
   "settings.features.description": "只留用得上的功能，侧栏会清爽很多。关掉的功能内容都在，打开就回来",
   "settings.sync.label": "同步",
@@ -99,6 +100,7 @@
   "settings.backHint": "返回 (Esc)",
   "page.articleDetail": "文章详情",
   "page.projectDetail": "项目详情",
+  "page.audioNoteDetail": "音频笔记",
   "page.plugin": "插件页面",
   "page.pluginWorkbench": "插件开发台",
   "page.pluginEntity": "插件内容",
@@ -122,5 +124,12 @@
   "nav.itemHide": "从侧栏隐藏「{{name}}」",
   "nav.itemHideWith": "从侧栏隐藏「{{name}}」，连同 {{dependents}}",
   "nav.itemHideToast": "已隐藏「{{name}}」，内容都还在",
-  "nav.itemManageFeatures": "管理侧栏功能…"
+  "nav.itemManageFeatures": "管理侧栏功能…",
+  "settings.arrivalBack": "返回",
+  "settings.resume": "继续",
+  "prerequisite.configure": "去配置",
+  "prerequisite.llmReason": "为这个功能选择一个模型",
+  "prerequisite.llmReady": "已选好模型",
+  "prerequisite.asrReason": "下载转录需要的模型",
+  "prerequisite.asrReady": "转录所需的模型已就绪"
 }

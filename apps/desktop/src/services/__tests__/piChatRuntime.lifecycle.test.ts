@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { ChatMessage } from "@/types";
 import { piChatRuntime, type PiChatRuntimeDeps } from "../piChatRuntime";
+import { receivePiSessionContext, forgetPiSessionContext } from "../piSessionContexts";
 import { usePiInteractionStore } from "../piInteractions";
 
 const mocks = vi.hoisted(() => ({
@@ -52,6 +53,41 @@ afterEach(() => {
 });
 
 describe("runtime 条目回收", () => {
+  it("原生切到另一条对话后旧聊天解除归约并保留原待发输入", () => {
+    const key = open("original-binding");
+    piChatRuntime.bindSession(key, "native-switching");
+    piChatRuntime.enqueueMessage(key, [{ type: "text", text: "留在原对话" }]);
+    piChatRuntime.addPendingSteer(key, {
+      text: "first",
+      content: [{ type: "text", text: "first" }],
+    });
+    piChatRuntime.addPendingSteer(key, {
+      text: "second",
+      content: [{ type: "text", text: "second" }],
+    });
+    receivePiSessionContext({
+      sessionId: "native-switching",
+      cwd: "target-cwd",
+      conversationKey: "main-chat:new-native-chat",
+      previousConversationKey: key,
+      context: {
+        runtimeId: "native-switching",
+        generation: "switch-process",
+        workspaceId: "target",
+        sessionId: "new-native-chat",
+        epoch: "new-open",
+        revision: "target-history",
+      },
+    });
+    expect(mocks.listeners.has("native-switching")).toBe(false);
+    expect(piChatRuntime.isStreaming(key)).toBe(false);
+    expect(piChatRuntime.dequeueMessage(key)).toBeUndefined();
+    piChatRuntime.resumeQueue(key);
+    expect(piChatRuntime.dequeueMessage(key)).toEqual([{ type: "text", text: "first" }]);
+    expect(piChatRuntime.dequeueMessage(key)).toEqual([{ type: "text", text: "second" }]);
+    expect(piChatRuntime.dequeueMessage(key)).toEqual([{ type: "text", text: "留在原对话" }]);
+    forgetPiSessionContext("native-switching", "switch-process");
+  });
   it("空闲条目超过上限按最近使用淘汰", () => {
     vi.useFakeTimers();
     const containers = ["a", "b", "c"].map((id, index) => {

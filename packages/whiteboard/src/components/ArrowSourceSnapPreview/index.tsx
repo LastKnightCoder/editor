@@ -46,7 +46,12 @@ const ArrowSourceSnapPreview = memo(() => {
       return;
     }
 
-    const candidate = getNearestCustomConnectCandidate(board.children, pointer, currentZoom);
+    const candidate = getNearestCustomConnectCandidate(
+      board.children,
+      pointer,
+      currentZoom,
+      element => board.getRotation(element)
+    );
     if (!candidate) {
       clearPreview();
       return;

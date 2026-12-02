@@ -59,8 +59,14 @@ export function createPomodoroFormatting(
             ? t("format.dayBeforeYesterday")
             : monthDay(ts);
     },
-    presetShort(preset: Pick<PomodoroPreset, "mode" | "durationMin">) {
-      return preset.mode === "countdown" ? `${number(preset.durationMin)}′` : t("format.countup");
+    presetShort(preset: Pick<PomodoroPreset, "mode" | "durationMin"> & { rounds?: number }) {
+      if (preset.mode !== "countdown") return t("format.countup");
+      return (preset.rounds ?? 1) > 1
+        ? t("format.cycleShort", {
+            minutes: number(preset.durationMin),
+            rounds: number(preset.rounds ?? 1),
+          })
+        : `${number(preset.durationMin)}′`;
     },
     quickLabel,
     windowLabel(window: DayWindow, key: QuickKey | null, now: number, earliest: number | null) {

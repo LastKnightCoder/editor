@@ -22,6 +22,11 @@ const DOC_GROUPS: DocGroup[] = [
         summary: "写下第一张卡片，再把它连进你的知识网。",
       },
       {
+        slug: "import",
+        title: "导入笔记",
+        summary: "从其他笔记软件迁入正文、目录、标签与附件。",
+      },
+      {
         slug: "paths",
         title: "选一条路线",
         summary: "按你想做的事，挑三四篇先读。",
@@ -112,6 +117,11 @@ const DOC_GROUPS: DocGroup[] = [
         summary: "左边看、右边记：跟着字幕读，划一句摘进笔记，按章节跳着看。",
       },
       {
+        slug: "audio-notes",
+        title: "音频笔记",
+        summary: "录下课堂和会议，边听边记：跟着转录读，打书签、摘原句，分出是谁在说。",
+      },
+      {
         slug: "notebook",
         title: "Notebook",
         summary: "围绕一组资料提问，把读懂的整理成大纲。",
@@ -132,14 +142,34 @@ const DOC_GROUPS: DocGroup[] = [
     title: "AI",
     items: [
       {
-        slug: "ai",
-        title: "AI 对话与洞见",
-        summary: "连接模型后，让 AI 读你的内容、替你动手、帮你查漏补缺。",
+        slug: "ai-setup",
+        title: "接入模型与服务",
+        summary: "添加模型服务商、分配给各项功能，并按需配置嵌入、语音与图片服务。",
       },
       {
-        slug: "skills-mcp",
-        title: "Skill 与 MCP",
-        summary: "把常用做法存成 Skill，接上 MCP 让 AI 用外部工具。",
+        slug: "ai",
+        title: "AI 对话",
+        summary: "让 AI 读你的内容、查资料、整理笔记、安排待办，或派子 Agent 分头处理任务。",
+      },
+      {
+        slug: "ai-writing",
+        title: "AI 写作辅助",
+        summary: "打字时实时续写、划词交给 Agent、逐条审阅改写建议，并按篇控制 AI 权限。",
+      },
+      {
+        slug: "ai-insights",
+        title: "AI 洞见与记忆",
+        summary: "把当前笔记与旧内容对照着读，找出呼应和矛盾；让助手记住你的背景与偏好。",
+      },
+      {
+        slug: "skills",
+        title: "Skill",
+        summary: "把常用的做法和输出格式存成 Skill，让 AI 按固定步骤帮你办事。",
+      },
+      {
+        slug: "mcp",
+        title: "MCP 服务器",
+        summary: "接上 MCP 让 AI 用外部工具，读写目录、查 GitHub 或操作浏览器。",
       },
     ],
   },
@@ -150,6 +180,11 @@ const DOC_GROUPS: DocGroup[] = [
         slug: "publish",
         title: "发布",
         summary: "把内容发布成自己的静态网站。",
+      },
+      {
+        slug: "public-share",
+        title: "公开分享",
+        summary: "把一篇笔记变成任何人都能打开的网页链接。",
       },
       {
         slug: "collaboration",

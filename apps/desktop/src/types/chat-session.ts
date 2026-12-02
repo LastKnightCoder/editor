@@ -5,7 +5,12 @@
 import type { AiSessionRow, AiSessionSource } from "@tau/ai/contracts";
 
 /** 五个聊天场景（scope）；domainRef 指向所属对象，主聊天为 null */
-export type ChatSessionScope = "main-chat" | "pdf-chat" | "video-note-chat" | "vibe-learning-chat";
+export type ChatSessionScope =
+  | "main-chat"
+  | "pdf-chat"
+  | "video-note-chat"
+  | "audio-note-chat"
+  | "vibe-learning-chat";
 
 export type ChatSessionRow = AiSessionRow;
 

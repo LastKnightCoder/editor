@@ -5,6 +5,7 @@ import {
   snapshotContributionText,
 } from "./contribution-i18n";
 import type { PluginHomePanelInput } from "./home";
+import type { ImporterDefinition } from "@tau/content-import";
 import type { PluginWindowDefinition } from "./windows";
 import {
   createI18nRuntime,
@@ -27,6 +28,7 @@ import {
   type CalendarDirectoryInput,
   type CalendarDirectoryPatch,
 } from "@tau/shared/task-assistant";
+import { MAX_EVENT_LOCATION_LENGTH } from "@tau/shared/calendar-utils";
 import {
   readTodoParentId,
   readTodoCompletionTime,
@@ -62,6 +64,15 @@ import {
   type PluginEnvironmentSource,
 } from "./environment";
 import type { PluginNavigationEntry } from "./navigation";
+import type {
+  AgentExtensionProvider,
+  AgentRuntimeModuleRef,
+  AgentPluginServiceDefinition,
+  AgentPluginServiceRef,
+} from "./agent";
+import { parseAgentPluginServiceRef } from "./agent-plugin-services";
+import { agentJson, AgentProtocolError, parseAgentOperation } from "./agent-protocol";
+import { parsePreparedAgentExtension } from "./agent-bundle";
 import type {
   Disposable,
   JsonValue,
@@ -129,6 +140,7 @@ import type { PluginWebSocket, PluginSocketOptions } from "./websocket";
 import type { ImageProviderDefinition } from "./images";
 import type { EmbeddingProviderDefinition } from "./embeddings";
 import type { VideoProviderDefinition } from "./video";
+import type { AudioProviderDefinition } from "./audio";
 import type { PublishProviderDefinition } from "./publish";
 export { assertLocalId, copyJson } from "./values";
 import {
@@ -241,6 +253,7 @@ import {
   type PluginOpenOptions,
   type PluginPickOptions,
   type PluginPickedEntity,
+  type PluginLocalPathOptions,
   type PluginEntityDescription,
 } from "./app";
 import type { PluginFlashcards } from "./flashcards";
@@ -354,6 +367,7 @@ export type ContentAccessOwner = ContentOwnerEntity | "calendar-event" | "todo";
 
 /** 宿主负责工作区绑定；参数已校验并复制，返回值由 PluginHost 再复制后交给插件。 */
 export interface ScheduleDataAdapter {
+  readonly supportsLocations?: boolean;
   readonly supportsTimeZones?: boolean;
   get(
     context: PluginContext,
@@ -681,6 +695,11 @@ export interface AppAdapter {
     plugin: PluginOwner,
     options: Required<PluginPickOptions>
   ): Promise<PluginPickedEntity[]>;
+  /** 系统选择对话框；取消返回空数组。不实现时插件调用会拒绝 */
+  pickLocalPaths?(
+    context: PluginContext,
+    options: Required<Omit<PluginLocalPathOptions, "title">> & { title?: string }
+  ): Promise<string[]>;
   open(
     context: PluginContext,
     ref: PluginEntityRef,
@@ -909,8 +928,9 @@ function readRunRequest(action: unknown, options: unknown): PluginAppRunRequest 
   return { action, ref: value.ref, format: value.format as PluginExportFormat };
 }
 
-/** 打开位置与定位按宿主能力限定：独立窗口只开正文实体、停靠栏只开对话、定位只对有正文的内容 */
+/** 打开位置与定位按宿主能力限定：独立窗口与停靠栏只开正文实体（停靠栏另开主对话），定位只对有正文的内容 */
 const WINDOW_KINDS = new Set<string>(["card", "article", "document"]);
+const DOCK_KINDS = new Set<string>(["card", "article", "document", "diary", "chat-session"]);
 const LOCATABLE_KINDS = new Set<string>(["card", "article", "document", "diary", "plugin-entity"]);
 
 function readOpenOptions(
@@ -924,8 +944,8 @@ function readOpenOptions(
     throw new Error("placement 无效");
   if (placement === "window" && !WINDOW_KINDS.has(ref.kind))
     throw new Error("只有卡片、文章与项目文档能在独立窗口打开");
-  if (placement === "dock" && ref.kind !== "chat-session")
-    throw new Error("只有对话能在停靠栏打开");
+  if (placement === "dock" && !DOCK_KINDS.has(ref.kind))
+    throw new Error("只有卡片、文章、项目文档、日记与对话能在停靠栏打开");
   if (at === undefined) return { placement };
   const block = (at as { block?: unknown } | null)?.block;
   if (!Number.isSafeInteger(block) || (block as number) < 0) throw new Error("at.block 无效");
@@ -1020,6 +1040,37 @@ function readText(value: unknown, name: string, max: number, allowEmpty = false)
   return value;
 }
 
+const MAX_PATH_FILTERS = 20;
+
+function readLocalPathOptions(
+  options: PluginLocalPathOptions
+): Required<Omit<PluginLocalPathOptions, "title">> & { title?: string } {
+  if (options?.type !== "file" && options?.type !== "directory") throw new Error("type 无效");
+  if (options.multiple !== undefined && typeof options.multiple !== "boolean")
+    throw new Error("multiple 无效");
+  const filters = options.filters ?? [];
+  if (!Array.isArray(filters) || filters.length > MAX_PATH_FILTERS) throw new Error("filters 无效");
+  return {
+    type: options.type,
+    multiple: options.multiple ?? false,
+    ...(options.title === undefined ? {} : { title: readText(options.title, "标题", 100) }),
+    filters:
+      options.type === "file"
+        ? filters.map(filter => {
+            const extensions = filter?.extensions;
+            if (
+              !Array.isArray(extensions) ||
+              !extensions.length ||
+              extensions.length > 50 ||
+              extensions.some(ext => typeof ext !== "string" || !/^(\*|[\w-]{1,20})$/.test(ext))
+            )
+              throw new Error("filters 无效");
+            return { name: readText(filter.name, "筛选名称", 100), extensions: [...extensions] };
+          })
+        : [],
+  };
+}
+
 function readTags(value: unknown): string[] {
   if (!Array.isArray(value) || value.length > 100) throw new Error("标签无效");
   return [...new Set(value.map(tag => readText(tag, "标签", 200).trim()))];
@@ -1038,6 +1089,7 @@ function readId(id: unknown): string {
 
 /** 字段规则：数字为非空字符串的最大长度，对象形式可允许空串；meta 为插件自有内容的 meta */
 type FieldRule =
+  | "event-location"
   | "parent-id"
   | "todo-priority"
   | "todo-tags"
@@ -1068,6 +1120,13 @@ function readFields<T>(
     }
     if (rule === "boolean") {
       if (typeof item !== "boolean") throw new Error(`${key} 无效`);
+      result[key] = item;
+    } else if (rule === "event-location") {
+      if (
+        item !== null &&
+        (typeof item !== "string" || Array.from(item).length > MAX_EVENT_LOCATION_LENGTH)
+      )
+        throw new Error("日程地点无效");
       result[key] = item;
     } else if (rule === "parent-id") result[key] = item === null ? null : readTodoParentId(item);
     else if (rule === "todo-priority") {
@@ -1210,6 +1269,7 @@ export type PluginContributionKind =
   | "images"
   | "embeddings"
   | "video"
+  | "audio"
   | "publish"
   | "mcp"
   | "chat"
@@ -1221,7 +1281,9 @@ export type PluginContributionKind =
   | "home"
   | "action"
   | "entity-panel"
-  | "notebook-output";
+  | "agent-extension-provider"
+  | "notebook-output"
+  | "importer";
 
 export interface PluginInfo {
   backend?: import("./package").PluginBackendManifest;
@@ -1269,7 +1331,9 @@ type StoredPluginMetadata = Omit<PluginMetadata, "i18n"> & {
 const isManifestI18n = (
   value: PluginMetadata["i18n"]
 ): value is import("./catalog-i18n").PluginManifestI18n =>
-  Boolean(value && typeof value === "object" && !("fallbackLocale" in value && "resources" in value));
+  Boolean(
+    value && typeof value === "object" && !("fallbackLocale" in value && "resources" in value)
+  );
 type WindowBinding = (
   context: PluginContext,
   definition: Omit<PluginDefinition, "windows"> & {
@@ -1287,6 +1351,7 @@ type DefinitionResolver = (signal: AbortSignal) => PluginDefinition | Promise<Pl
 
 interface Entry {
   metadata: StoredPluginMetadata;
+  packageManifest?: JsonValue;
   resolveDefinition: DefinitionResolver;
   bindWindows?: WindowBinding;
   state: PluginState;
@@ -1458,6 +1523,9 @@ export class PluginHost {
       video?: {
         register(context: PluginContext, definition: VideoProviderDefinition): Disposable;
       };
+      audio?: {
+        register(context: PluginContext, definition: AudioProviderDefinition): Disposable;
+      };
       sidebar?: SidebarAdapter;
       home?: HomeAdapter;
       actions?: ActionsAdapter;
@@ -1468,6 +1536,9 @@ export class PluginHost {
           owner: { readonly name: string }
         ): PluginTextDecorationHandle;
       };
+      importers?: {
+        register(context: PluginContext, definition: ImporterDefinition): Disposable;
+      };
       views?: ViewsAdapter;
       notebooks?: NotebooksAdapter;
       excerpts?: ExcerptsAdapter;
@@ -1476,6 +1547,23 @@ export class PluginHost {
       flashcards?: FlashcardsAdapter;
       mcp?: MCPAdapter;
       chat?: ChatAdapter;
+      agentExtensions?: {
+        expose?(
+          context: Pick<PluginContext, "pluginId" | "workspaceId" | "signal">,
+          reference: AgentPluginServiceRef,
+          definition: AgentPluginServiceDefinition
+        ): Disposable;
+        runtime?(
+          context: Pick<PluginContext, "pluginId" | "workspaceId" | "signal">,
+          manifest: JsonValue,
+          entry: string,
+          signal: AbortSignal
+        ): Disposable & { readonly ready: Promise<AgentRuntimeModuleRef> };
+        register(
+          context: Pick<PluginContext, "pluginId" | "workspaceId" | "signal">,
+          provider: AgentExtensionProvider
+        ): Disposable;
+      };
       permissions?: PermissionsAdapter;
       entities?: EntitiesAdapter;
       records?: RecordsAdapter;
@@ -1542,15 +1630,17 @@ export class PluginHost {
   registerDeferred(
     metadata: PluginMetadata,
     resolveDefinition: DefinitionResolver,
-    bindWindows?: WindowBinding
+    bindWindows?: WindowBinding,
+    packageManifest?: unknown
   ): void {
-    this.register(metadata, resolveDefinition, bindWindows);
+    this.register(metadata, resolveDefinition, bindWindows, packageManifest);
   }
 
   private register(
     definition: PluginMetadata,
     resolveDefinition: DefinitionResolver,
-    bindWindows?: WindowBinding
+    bindWindows?: WindowBinding,
+    packageManifest?: unknown
   ): void {
     this.assertOpen();
     assertLocalId(definition.id);
@@ -1558,6 +1648,7 @@ export class PluginHost {
     if (!definition.name.trim() || !definition.version.trim()) throw new Error("插件元信息不完整");
     if (this.entries.has(definition.id)) throw new Error(`插件已注册：${definition.id}`);
     this.entries.set(definition.id, {
+      ...(packageManifest === undefined ? {} : { packageManifest: agentJson(packageManifest) }),
       metadata: Object.freeze({
         id: definition.id,
         name: definition.name,
@@ -1569,9 +1660,7 @@ export class PluginHost {
           : {}),
         ...(definition.skills?.length ? { skills: Object.freeze([...definition.skills]) } : {}),
         ...(isManifestI18n(definition.i18n) ? { i18n: structuredClone(definition.i18n) } : {}),
-        ...(definition.locales?.length
-          ? { locales: Object.freeze([...definition.locales]) }
-          : {}),
+        ...(definition.locales?.length ? { locales: Object.freeze([...definition.locales]) } : {}),
       }),
       resolveDefinition,
       bindWindows,
@@ -1964,6 +2053,7 @@ export class PluginHost {
     context.images = this.buildImagesContext(deps);
     context.embeddings = this.buildEmbeddingsContext(deps);
     context.video = this.buildVideoContext(deps);
+    context.audio = this.buildAudioContext(deps);
     context.asr = this.buildASRContext(deps);
     context.websocket = this.buildWebSocketContext(deps);
     context.tts = this.buildTTSContext(deps);
@@ -1973,6 +2063,7 @@ export class PluginHost {
     context.signal = scope.signal;
     context.register = register;
     context.ai = this.buildAIContext(deps);
+    context.agentExtensions = this.buildAgentExtensionsContext(deps);
     context.chat = this.buildChatContext(deps);
     context.mcp = this.buildMCPContext(deps);
     context.services = bindPluginServices(this.options.services, scope.signal, () =>
@@ -2019,6 +2110,15 @@ export class PluginHost {
     context.views = this.buildViewsContext(deps);
     context.notebooks = this.buildNotebooksContext(deps);
     context.actions = this.buildActionsContext(deps);
+    const importers = this.options.importers;
+    if (importers) {
+      context.importers = Object.freeze({
+        register: (definition: ImporterDefinition) => {
+          this.assertActive(entry, activation);
+          return registerAs("importer", importers.register(context, definition));
+        },
+      });
+    }
     const decorations = this.options.textDecorations;
     if (decorations) {
       context.textDecorations = Object.freeze({
@@ -2233,6 +2333,194 @@ export class PluginHost {
     });
   }
 
+  private buildAgentExtensionsContext(deps: ContextDeps): PluginContext["agentExtensions"] {
+    const { context, entry, activation, register, registerAs } = deps;
+    const ids = new Set<string>();
+    const serviceIds = new Set<string>();
+    return Object.freeze({
+      expose: (definition: AgentPluginServiceDefinition) => {
+        this.assertActive(entry, activation);
+        const adapter = this.options.agentExtensions?.expose;
+        if (!adapter)
+          throw new AgentProtocolError("SERVICE_UNAVAILABLE", "当前宿主不支持插件服务暴露");
+        if (typeof definition.execute !== "function")
+          throw new AgentProtocolError("INVALID_SERVICE", "插件服务缺少执行器");
+        const reference = parseAgentPluginServiceRef({
+          kind: "tau.plugin-service.v1",
+          pluginId: context.pluginId,
+          workspaceId: context.workspaceId,
+          generation: crypto.randomUUID(),
+          method: {
+            domain: definition.domain,
+            method: definition.method,
+            payloadVersion: definition.payloadVersion,
+          },
+        });
+        const id = JSON.stringify([
+          reference.method.domain,
+          reference.method.method,
+          reference.method.payloadVersion.major,
+        ]);
+        if (serviceIds.has(id))
+          throw new AgentProtocolError("SERVICE_CONFLICT", "插件服务版本已注册");
+        serviceIds.add(id);
+        const local = new AbortController();
+        const signal = AbortSignal.any([context.signal, local.signal]);
+        let resource: Disposable | undefined;
+        const owned = register({
+          dispose: () => {
+            local.abort();
+            serviceIds.delete(id);
+            return resource?.dispose();
+          },
+        });
+        const execute = definition.execute.bind(definition);
+        const snapshot: AgentPluginServiceDefinition = {
+          ...reference.method,
+          execute: async (payload, call) => {
+            this.assertActive(entry, activation);
+            if (entry.state !== "active")
+              throw new AgentProtocolError("SERVICE_INACTIVE", "插件服务尚未激活");
+            const combined = AbortSignal.any([signal, call.signal]);
+            combined.throwIfAborted();
+            const result = await execute(agentJson(payload), {
+              ...call,
+              signal: combined,
+              report: async operation => {
+                combined.throwIfAborted();
+                await call.report(parseAgentOperation(operation));
+              },
+            });
+            this.assertActive(entry, activation);
+            combined.throwIfAborted();
+            return agentJson(result);
+          },
+        };
+        const commit = () => {
+          if (!signal.aborted)
+            resource = adapter(
+              { pluginId: context.pluginId, workspaceId: context.workspaceId, signal },
+              reference,
+              snapshot
+            );
+        };
+        if (entry.state === "active") {
+          try {
+            commit();
+          } catch (error) {
+            void owned.dispose();
+            throw error;
+          }
+        } else activation.onActivated.push(commit);
+        return Object.freeze({ reference, dispose: () => owned.dispose() });
+      },
+      runtime: async (path: string, options?: { readonly signal?: AbortSignal }) => {
+        this.assertActive(entry, activation);
+        const adapter = this.options.agentExtensions?.runtime;
+        if (!adapter || entry.packageManifest === undefined)
+          throw new AgentProtocolError("SERVICE_UNAVAILABLE", "当前插件没有可准备的运行模块包");
+        if (typeof path !== "string" || !path.trim())
+          throw new AgentProtocolError("INVALID_ARGUMENT", "运行模块入口无效");
+        const signal = options?.signal
+          ? AbortSignal.any([context.signal, options.signal])
+          : context.signal;
+        signal.throwIfAborted();
+        const preparation = adapter(
+          { pluginId: context.pluginId, workspaceId: context.workspaceId, signal: context.signal },
+          agentJson(entry.packageManifest),
+          path,
+          signal
+        );
+        const owned = register(preparation);
+        try {
+          const reference = await preparation.ready;
+          this.assertActive(entry, activation);
+          signal.throwIfAborted();
+          if (reference.pluginId !== context.pluginId || reference.entry !== path)
+            throw new AgentProtocolError("INVALID_MODULE_REFERENCE", "宿主返回了其他运行模块");
+          return Object.freeze({ ...reference });
+        } catch (error) {
+          await owned.dispose();
+          throw error;
+        }
+      },
+      register: (definition: AgentExtensionProvider) => {
+        this.assertActive(entry, activation);
+        const adapter = this.options.agentExtensions;
+        if (!adapter)
+          throw new AgentProtocolError("SERVICE_UNAVAILABLE", "当前宿主不支持 Agent 扩展提供方");
+        if (
+          typeof definition.id !== "string" ||
+          !definition.id.trim() ||
+          typeof definition.list !== "function" ||
+          typeof definition.prepare !== "function"
+        )
+          throw new AgentProtocolError("INVALID_PROVIDER", "Agent 扩展提供方定义无效");
+        const id = definition.id;
+        if (ids.has(id))
+          throw new AgentProtocolError("PROVIDER_CONFLICT", "Agent 扩展提供方已注册");
+        ids.add(id);
+        const local = new AbortController();
+        const signal = AbortSignal.any([context.signal, local.signal]);
+        let resource: Disposable | undefined;
+        const owned = registerAs("agent-extension-provider", {
+          dispose: () => {
+            local.abort();
+            ids.delete(id);
+            return resource?.dispose();
+          },
+        });
+        const active = () => {
+          this.assertActive(entry, activation);
+          signal.throwIfAborted();
+          if (entry.state !== "active")
+            throw new AgentProtocolError("PROVIDER_INACTIVE", "Agent 扩展插件尚未激活");
+        };
+        const list = definition.list.bind(definition);
+        const prepare = definition.prepare.bind(definition);
+        const snapshot: AgentExtensionProvider = {
+          id,
+          list: async call => {
+            active();
+            const combined = AbortSignal.any([signal, call.signal]);
+            combined.throwIfAborted();
+            const result = await list({ ...call, signal: combined });
+            active();
+            combined.throwIfAborted();
+            if (!Array.isArray(result))
+              throw new AgentProtocolError("INVALID_PROVIDER_RESULT", "Agent 扩展列表无效");
+            return result.map(parsePreparedAgentExtension);
+          },
+          prepare: async (request, call) => {
+            active();
+            const combined = AbortSignal.any([signal, call.signal]);
+            combined.throwIfAborted();
+            const result = await prepare(request, { ...call, signal: combined });
+            active();
+            combined.throwIfAborted();
+            return parsePreparedAgentExtension(result);
+          },
+        };
+        const commit = () => {
+          if (!signal.aborted)
+            resource = adapter.register(
+              { pluginId: context.pluginId, workspaceId: context.workspaceId, signal },
+              snapshot
+            );
+        };
+        if (entry.state === "active") {
+          try {
+            commit();
+          } catch (error) {
+            void owned.dispose();
+            throw error;
+          }
+        } else activation.onActivated.push(commit);
+        return owned;
+      },
+    });
+  }
+
   private buildPublishContext(deps: ContextDeps): PluginContext["publish"] {
     return Object.freeze({
       register: this.makeProviderRegister(deps, {
@@ -2296,6 +2584,25 @@ export class PluginHost {
               throw new Error(`视频提供方缺少 ${method} 方法`);
           if (instance.getCaptions !== undefined && typeof instance.getCaptions !== "function")
             throw new Error("视频提供方 getCaptions 必须是方法");
+          return instance;
+        },
+      }),
+    });
+  }
+
+  private buildAudioContext(deps: ContextDeps): PluginContext["audio"] {
+    return Object.freeze({
+      register: this.makeProviderRegister(deps, {
+        kind: "audio",
+        ownerError: "音频提供方必须属于当前插件",
+        unavailableError: "当前宿主不支持音频提供方",
+        notActiveError: "音频插件尚未激活",
+        adapter: this.options.audio,
+        invoke: create => {
+          const instance = create();
+          for (const method of ["matches", "resolve", "getPlayback"] as const)
+            if (typeof instance?.[method] !== "function")
+              throw new Error(`音频提供方缺少 ${method} 方法`);
           return instance;
         },
       }),
@@ -3476,6 +3783,7 @@ export class PluginHost {
     const { context, guard, dataAdapter, deliver } = deps;
     const crud = this.makeResourceCrud<CalendarWrite, PluginCalendarEvent>(deps, {
       createFields: {
+        location: "event-location",
         title: MAX_TITLE,
         start: 64,
         end: 64,
@@ -3488,6 +3796,7 @@ export class PluginHost {
       },
       createRequired: ["title", "start", "end", "allDay"],
       updateFields: {
+        location: "event-location",
         title: MAX_TITLE,
         start: 64,
         end: 64,
@@ -3503,6 +3812,8 @@ export class PluginHost {
         const fields =
           write.action === "create" ? write.input : write.action === "update" ? write.patch : {};
         const adapter = dataAdapter();
+        if ("location" in fields && !adapter.schedule?.supportsLocations)
+          throw new Error("请升级 Tau 后再写入日程地点");
         if (
           ("startTimeZone" in fields || "endTimeZone" in fields) &&
           !adapter.schedule?.supportsTimeZones
@@ -3519,6 +3830,7 @@ export class PluginHost {
       },
     });
     return Object.freeze({
+      supportsLocations: this.options.data?.schedule?.supportsLocations === true,
       supportsTimeZones: this.options.data?.schedule?.supportsTimeZones === true,
       ensureNotes: async (id: string, options: PluginWriteOptions) => {
         const expectedRevision = readRevision(options);
@@ -3670,6 +3982,14 @@ export class PluginHost {
         this.assertActive(entry, activation);
         if (!this.options.app) throw new Error("当前宿主不支持选择内容");
         return deliver<PluginPickedEntity[]>(await this.options.app.pick(context, owner, value));
+      },
+      pickLocalPaths: async (options: PluginLocalPathOptions) => {
+        const value = readLocalPathOptions(options);
+        this.assertActive(entry, activation);
+        if (!this.options.app?.pickLocalPaths) throw new Error("当前宿主不支持选择本机文件");
+        const paths = await this.options.app.pickLocalPaths(context, value);
+        this.assertActive(entry, activation);
+        return deliver<string[]>(paths.filter(path => typeof path === "string"));
       },
       openWeb: async (url: string) => {
         this.assertActive(entry, activation);

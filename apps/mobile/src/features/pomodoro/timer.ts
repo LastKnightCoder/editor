@@ -1,7 +1,8 @@
 // 番茄专注计时纯函数：elapsed/remain 推算与时间格式化。
 // 会话时间戳由后端持有（start/pauses），前端只做本地推算（tick 不发 IPC）。
 
-import type { PomodoroSession } from "../../types";
+import { nextPhase } from "@tau/shared/pomodoro-cycle";
+import type { PomodoroPhase, PomodoroSession } from "../../types";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -69,4 +70,39 @@ export function startOfWeek(offsetWeeks: number, now = new Date()): number {
 /** 一周内相对某基准时刻的天序号（0=周一 … 6=周日） */
 export function weekdayIndex(date: Date): number {
   return (date.getDay() + 6) % 7;
+}
+
+/** 一个阶段的到点：from 结束、接着进入 to（null = 整组结束） */
+export type PhaseEnd = {
+  at: number;
+  from: PomodoroPhase;
+  round: number;
+  to: { phase: PomodoroPhase; round: number } | null;
+};
+
+/**
+ * 进行中的循环接下来会到点的阶段：自动接续时排到整组结束，停住等确认时只到当前阶段。
+ * 暂停或已在等确认时没有到点。
+ */
+export function upcomingPhaseEnds(session: PomodoroSession, now: number): PhaseEnd[] {
+  const cycle = session.cycle;
+  if (!cycle || session.status !== "running" || cycle.waiting || !session.expectedMs) return [];
+  const ends: PhaseEnd[] = [];
+  let at = now + Math.max(0, session.expectedMs - computeElapsedMs(session, now));
+  let current = { phase: cycle.phase, round: cycle.round };
+  const settings = { longBreakMin: cycle.longBreakMs };
+  for (let guard = 0; guard < cycle.rounds * 2 + 1; guard++) {
+    const step = nextPhase(settings, { ...current, rounds: cycle.rounds });
+    const to = step.kind === "done" ? null : { phase: step.phase, round: step.round };
+    ends.push({ at, from: current.phase, round: current.round, to });
+    if (!to || !cycle.autoAdvance) break;
+    at +=
+      to.phase === "focus"
+        ? cycle.focusMs
+        : to.phase === "break"
+          ? cycle.breakMs
+          : cycle.longBreakMs;
+    current = to;
+  }
+  return ends;
 }

@@ -1,5 +1,4 @@
 import { useProjectsI18n } from "@/features/projects/i18n";
-import { ProjectReviewSlot } from "../../../../review/ProjectReviewContext";
 import { useState, useEffect, memo, useRef, useMemo } from "react";
 import classnames from "classnames";
 import { useCreation, useMemoizedFn } from "ahooks";
@@ -9,7 +8,7 @@ import {
   selectFile,
   getProjectItemById,
   getProjectItemsByIds,
-  updateProjectItem,
+  updateProjectItemMetadata,
   createEmptyVideoNote,
   createWhiteboardContent,
   addChildProjectItem,
@@ -43,19 +42,26 @@ import {
   createChildPdfStrategy,
   createProjectItemFromPdf,
 } from "../../shared/hooks/usePdfHandlers";
-import { VIDEO_PLUGIN_MENU_PREFIX, buildAddMenuItems } from "../../shared/constants/menuItems";
+import {
+  VIDEO_PLUGIN_MENU_PREFIX,
+  buildAddMenuItems,
+  projectContentLinkSource,
+} from "../../shared/constants/menuItems";
+import { useAudioNoteAdd } from "../../shared/useAudioNoteAdd";
+import { useAudioProviders } from "@/hooks/useAudioProviders";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
 import { renderMenuEntries } from "../../shared/menuEntries";
 import { ModalKey } from "../../shared/constants/modalKeys";
+import { LinkProjectContentDialog } from "../../shared/LinkProjectContentDialog";
 
 import SVG from "react-inlinesvg";
-import For from "@/components/For";
 import {
   CreateProjectItem,
   EProjectItemType,
   ICard,
   Whiteboard,
   type ProjectItem,
+  type ProjectTreeItem,
   IndexType,
   SearchResult,
 } from "@/types";
@@ -70,24 +76,29 @@ import {
   Plus,
   Globe,
   Video,
+  AudioLines,
   Table,
 } from "lucide-react";
-import { getContentLength, getEditorText, defaultProjectItemEventBus } from "@/utils";
+import { getEditorText, defaultProjectItemEventBus } from "@/utils";
 import whiteboardIcon from "@/assets/icons/white-board.svg";
 
 import { EditText, EditTextHandle } from "@tau/ui";
-import { useProjectContext } from "../../ProjectContext";
-import { usePage } from "@/page/PageProvider";
 import OnlineVideoSelectModal from "@/components/OnlineVideoSelectModal";
 import RemoteVideoSelectModal from "@/components/RemoteVideoSelectModal";
 import RemotePdfSelectModal from "@/components/RemotePdfSelectModal";
 import WebViewSelectModal, { type WebViewSelectResult } from "@/components/WebViewSelectModal";
 
 import { createProjectCardListExtension } from "@/editor-extensions";
-import useProjectItemMoreActions from "./useProjectItemMoreActions";
-import { toast, Tooltip, Menu } from "@tau/ui";
-import { importMarkdownFiles } from "@/services/content-transfer";
+import { useProjectItemActions } from "./ProjectItemActionsProvider";
+import { ProjectItemDialog } from "./ProjectItemDialog";
+import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+import { getDatabaseConnection } from "@/services/command-context";
 
+import { preparedProjectTreeItem } from "../projectTreeItem";
+import { toast, Tooltip, Menu } from "@tau/ui";
+import { useTransferStore } from "@/app/transferStore";
+
+const metadataCommands = { updateProjectItemMetadata };
 const NO_CHILDREN: number[] = [];
 
 const TOP_DROP_INDICATOR_CLASS = [
@@ -131,18 +142,6 @@ const INSIDE_DROP_INDICATOR_CLASS = [
   "bg-accent-soft",
 ].join(" ");
 
-// 引导线位于父级折叠箭头中轴(4px 内边距 + 1px 边框 + 8px 半宽 = 13px)偏左 5px 处,
-// 与子项背景左缘(缩进 12px)留出间隙,避免相贴
-const GUIDE_LINE_CLASS = [
-  "before:content-['']",
-  "before:absolute",
-  "before:left-[8px]",
-  "before:top-0",
-  "before:bottom-[4px]",
-  "before:w-px",
-  "before:transition-colors",
-].join(" ");
-
 // 层级色只分两档，更深层回到中性，避免与选中态的强调色争抢
 const getFolderToneClass = (depth: number) => {
   if (depth === 0) return "text-accent-text fill-accent-soft";
@@ -150,14 +149,17 @@ const getFolderToneClass = (depth: number) => {
   return "text-ink-2";
 };
 
-const getGuideToneClass = (depth: number, onActivePath: boolean) => {
-  if (onActivePath) return "before:bg-accent/40";
-  if (depth === 0) return "before:bg-accent/20";
-  if (depth === 1) return "before:bg-accent/10";
-  return "before:bg-line-1 group-hover/tree:before:bg-ink-3/25";
-};
-
 interface IProjectItemProps {
+  databaseName: string;
+  projectId: number;
+  projectItem: ProjectItem;
+  metadata: ProjectTreeItem;
+  mountKey: string;
+  isActive: boolean;
+  getActiveItemId: () => number | undefined;
+  onInteractionChange: (key: string, active: boolean) => void;
+  onProjectItemChange: (item: ProjectItem) => void;
+  onOpenItem: (id: number) => void;
   projectItemId: number;
   parentProjectItemId: number;
   isRoot?: boolean;
@@ -165,14 +167,21 @@ interface IProjectItemProps {
   parentChildren: number[];
   cards: ICard[];
   whiteboards: Whiteboard[];
-  /** 当前激活文档的祖先集合，用于高亮其所在分支的引导线 */
-  activeAncestorIds?: ReadonlySet<number>;
-  onOpenChange?: (open: boolean) => void;
   refreshProject?: () => void;
 }
 
 const ProjectItem = memo((props: IProjectItemProps) => {
   const {
+    databaseName,
+    projectId,
+    projectItem: preparedItem,
+    metadata,
+    mountKey,
+    isActive,
+    getActiveItemId,
+    onInteractionChange,
+    onProjectItemChange: setProjectItem,
+    onOpenItem,
     projectItemId,
     isRoot = false,
     parentProjectItemId,
@@ -180,10 +189,12 @@ const ProjectItem = memo((props: IProjectItemProps) => {
     parentChildren,
     cards,
     whiteboards,
-    activeAncestorIds,
-    onOpenChange,
     refreshProject,
   } = props;
+  const projectItem = useMemo(
+    () => preparedProjectTreeItem(metadata, preparedItem),
+    [metadata, preparedItem]
+  );
 
   const extensions = useCreation(() => {
     return [createProjectCardListExtension(projectItemId)];
@@ -193,9 +204,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
   const uploadResource = useUploadResource();
 
   const { t } = useProjectsI18n();
-  const { projectId, itemId } = useProjectContext();
-  const { navigator } = usePage();
-  const databaseName = useSettingStore.getState().setting.database.active;
+  const { commands, connectionId } = useDatabaseCommands(metadataCommands, databaseName);
   const hoverClass = "hover:bg-hover";
   const activeClass = "bg-accent-soft text-accent-text";
   const borderClass = "border-line-1";
@@ -204,7 +213,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
   const titleRef = useRef<EditTextHandle>(null);
   const titleAnchorRef = useRef<HTMLDivElement>(null);
   const [titleTruncated, setTitleTruncated] = useState(false);
-  const [projectItem, setProjectItem] = useState<ProjectItem>();
+  const [openMenus, setOpenMenus] = useState({ more: false, add: false });
   // 展开状态受控于域 store（值语义 = 是否展开，与持久层历史格式一致；树视图与
   // 思维导图共用）。定位脉冲由 ProjectList 的 batchReveal 统一写入，本组件只表达用户意图。
   // 订阅必须落在 open 值上（方法引用恒定，订阅它 store 更新不会触发重渲染，
@@ -247,12 +256,19 @@ const ProjectItem = memo((props: IProjectItemProps) => {
   );
 
   const { providers: videoProviders } = useVideoProviders();
-  const addMenuItems = useMemo(() => buildAddMenuItems(t, videoProviders), [videoProviders, t]);
+  const { providers: audioProviders } = useAudioProviders();
+  const addMenuItems = useMemo(
+    () => buildAddMenuItems(t, videoProviders, audioProviders),
+    [videoProviders, audioProviders, t]
+  );
+  const audioAdd = useAudioNoteAdd();
   const [videoSourceId, setVideoSourceId] = useState<string | null>(null);
-  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm } = useVideoHandlers({
-    closeModal,
-    strategy: videoStrategy,
-  });
+  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm, onlineVideoBatch } = useVideoHandlers(
+    {
+      closeModal,
+      strategy: videoStrategy,
+    }
+  );
 
   const { handleRemotePdfConfirm, handleSelectPdfConfirm } = usePdfHandlers({
     closeModal,
@@ -289,17 +305,8 @@ const ProjectItem = memo((props: IProjectItemProps) => {
 
   // 激活项是文件夹时展开自身并沿父链联动（itemId 为导航事件源，effect 合法）
   useEffect(() => {
-    if (itemId === projectItemId) {
-      setOpen(databaseName, projectItemId, true);
-      onOpenChange?.(true);
-    }
-  }, [itemId]);
-
-  const onChildOpenChange = useMemoizedFn((open: boolean) => {
-    if (open) {
-      setOpen(databaseName, projectItemId, true);
-    }
-  });
+    if (isActive) setOpen(databaseName, projectItemId, true);
+  }, [isActive, databaseName, projectItemId, setOpen]);
 
   const {
     selectCardModalOpen,
@@ -308,6 +315,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
     onOk: onCardOk,
     onCancel: onCardCancel,
   } = useAddRefCard(cards, projectId, projectItem);
+  const [linkSourceType, setLinkSourceType] = useState<"article" | "document" | null>(null);
   const {
     selectWhiteboardModalOpen,
     openSelectWhiteboardModal,
@@ -391,23 +399,8 @@ const ProjectItem = memo((props: IProjectItemProps) => {
   });
 
   useEffect(() => {
-    refresh(projectItemId);
-  }, [refresh, projectItemId]);
-
-  useEffect(() => {
-    const unsubscribe = projectItemEventBus.subscribeToProjectItemWithId(
-      "project-item:updated",
-      projectItemId,
-      data => {
-        setProjectItem(data.projectItem);
-        titleRef.current?.setValue(data.projectItem.title);
-      }
-    );
-
-    return () => {
-      unsubscribe();
-    };
-  }, [projectItemId, projectItemEventBus]);
+    if (!titleEditable && projectItem) titleRef.current?.setValue(projectItem.title);
+  }, [projectItem?.title, titleEditable]);
 
   const onDrop = useMemoizedFn(async (dragItem: IDragItem, dragPosition: EDragPosition) => {
     if (!projectItem || !projectId) return;
@@ -439,6 +432,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
       if (dragItem.isRoot || (dragPosition !== EDragPosition.Inside && isRoot)) {
         refreshProject?.();
       }
+      const itemId = getActiveItemId();
       if (
         itemId &&
         [dragItem.itemId, dragItem.parentId, projectItemId, parentProjectItemId].includes(itemId)
@@ -498,17 +492,27 @@ const ProjectItem = memo((props: IProjectItemProps) => {
   const { drag, drop, isDragging, dropContainerRef, dragPosition, isOver, canDrop } =
     useDragAndDrop(dragItem);
 
-  const childPaths = useMemo(
-    () => (projectItem?.children ?? NO_CHILDREN).map((_, index) => [...path, index]),
-    [projectItem, path]
-  );
+  const interacting =
+    titleEditable ||
+    isDragging ||
+    openMenus.more ||
+    openMenus.add ||
+    selectCardModalOpen ||
+    selectWhiteboardModalOpen ||
+    selectPdfModalOpen ||
+    Boolean(linkSourceType) ||
+    Object.values(modalStates).some(Boolean);
+  useEffect(() => {
+    onInteractionChange(mountKey, interacting);
+    return () => onInteractionChange(mountKey, false);
+  }, [mountKey, interacting, onInteractionChange]);
 
-  const { moreMenuItems, handleMoreMenuClick, moreActionModals } = useProjectItemMoreActions({
+  const { moreMenuItems, handleMoreMenuClick } = useProjectItemActions({
+    scopeId: mountKey,
     projectId,
     projectItem,
     parentProjectItemId,
     isRoot,
-    activeItemId: itemId,
     onProjectItemChange: setProjectItem,
     refreshProject,
     getTitleHandle: () => titleRef.current,
@@ -617,6 +621,16 @@ const ProjectItem = memo((props: IProjectItemProps) => {
         setProjectItem(parentProjectItem);
         projectItemEventBus.publishProjectItemEvent("project-item:updated", parentProjectItem);
       }
+    } else if (
+      await audioAdd.handle(key, async createProjectItem => {
+        const [parentProjectItem] = await addChildProjectItem(projectItemId, createProjectItem);
+        if (parentProjectItem) {
+          setProjectItem(parentProjectItem);
+          projectItemEventBus.publishProjectItemEvent("project-item:updated", parentProjectItem);
+        }
+      })
+    ) {
+      // 音频的本地 / 远程 / 插件入口
     } else if (key === "add-remote-video-note-project-item") {
       openModal(ModalKey.WebVideo);
     } else if (key.startsWith(VIDEO_PLUGIN_MENU_PREFIX)) {
@@ -668,32 +682,16 @@ const ProjectItem = memo((props: IProjectItemProps) => {
       openModal(ModalKey.RemotePdf);
     } else if (key === "link-pdf-project-item") {
       openSelectPdfModal();
+    } else if (projectContentLinkSource(key)) {
+      setLinkSourceType(projectContentLinkSource(key));
     } else if (key === "link-card-project-item") {
       openSelectCardModal();
     } else if (key === "link-white-board-project-item") {
       openSelectWhiteboardModal();
     } else if (key === "import-markdown") {
-      if (!projectItem) return;
-      await importMarkdownFiles(
-        async ({ title, content, contracts }) => {
-          const [parentProjectItem] = await addChildProjectItem(projectItemId, {
-            title,
-            content,
-            contracts,
-            children: [],
-            refType: "",
-            refId: 0,
-            projectItemType: EProjectItemType.Document,
-            count: getContentLength(content),
-            whiteboardContentId: 0,
-          });
-          if (parentProjectItem) {
-            setProjectItem(parentProjectItem);
-            projectItemEventBus.publishProjectItemEvent("project-item:updated", parentProjectItem);
-          }
-        },
-        { target: "project-item" }
-      );
+      useTransferStore
+        .getState()
+        .openImportWizard({ target: "project", projectId, parentItemId: projectItemId });
     }
   });
 
@@ -733,7 +731,6 @@ const ProjectItem = memo((props: IProjectItemProps) => {
 
   const depth = path.length - 1;
   const hasChildren = projectItem.children.length > 0;
-  const isActive = itemId === projectItem.id;
   const leafIconClass = classnames("size-4", isActive ? "text-accent-text" : "text-ink-3");
   const titleToneClass = isActive
     ? "text-accent-text font-semibold"
@@ -761,6 +758,8 @@ const ProjectItem = memo((props: IProjectItemProps) => {
         return <SVG src={whiteboardIcon} className={leafIconClass} />;
       case EProjectItemType.VideoNote:
         return <Video className={leafIconClass} strokeWidth={1.75} />;
+      case EProjectItemType.AudioNote:
+        return <AudioLines className={leafIconClass} strokeWidth={1.75} />;
       case EProjectItemType.WebView:
         return <Globe className={leafIconClass} strokeWidth={1.75} />;
       case EProjectItemType.TableView:
@@ -775,10 +774,12 @@ const ProjectItem = memo((props: IProjectItemProps) => {
   return (
     <>
       <div
+        data-project-tree-item={projectItemId}
         ref={node => {
           drag(node);
         }}
-        className={classnames("transition-opacity", {
+        style={{ paddingLeft: (path.length - 1) * 12 }}
+        className={classnames("relative transition-opacity", {
           "opacity-50": isDragging,
         })}
       >
@@ -799,11 +800,11 @@ const ProjectItem = memo((props: IProjectItemProps) => {
                 isOver && canDrop && dragPosition === EDragPosition.Inside,
             }
           )}
-          onClick={async () => {
-            const activeProjectItem = await getProjectItemById(projectItem.id);
-            if (!activeProjectItem) return;
-            navigator.push("project-detail", { id: projectId, itemId: projectItem.id });
-          }}
+          onClick={() => onOpenItem(projectItem.id)}
+          role="treeitem"
+          aria-selected={isActive}
+          aria-level={depth + 1}
+          aria-expanded={hasChildren ? folderOpen : undefined}
         >
           <div className="flex min-h-[30px] min-w-0 flex-1 items-center gap-[6px] overflow-hidden">
             {hasChildren ? (
@@ -883,19 +884,30 @@ const ProjectItem = memo((props: IProjectItemProps) => {
                       }
 
                       if (nextTitle !== projectItem.title) {
-                        updateProjectItem({
-                          ...projectItem,
-                          title: nextTitle,
-                        }).then(newProjectItem => {
-                          if (!newProjectItem) return;
-                          setProjectItem(newProjectItem);
-                          setTitleEditable(false);
-                          titleRef.current?.setContentEditable(false);
-                          projectItemEventBus.publishProjectItemEvent(
-                            "project-item:updated",
-                            newProjectItem
-                          );
-                        });
+                        commands
+                          .updateProjectItemMetadata({
+                            id: projectItem.id,
+                            title: nextTitle,
+                          })
+                          .then(newProjectItem => {
+                            if (
+                              !newProjectItem ||
+                              useSettingStore
+                                .getState()
+                                .setting.database.active.replace(/\.db$/, "") !==
+                                databaseName.replace(/\.db$/, "") ||
+                              (connectionId &&
+                                getDatabaseConnection(databaseName)?.connectionId !== connectionId)
+                            )
+                              return;
+                            setProjectItem(newProjectItem);
+                            setTitleEditable(false);
+                            titleRef.current?.setContentEditable(false);
+                            projectItemEventBus.publishProjectItemEvent(
+                              "project-item:updated",
+                              newProjectItem
+                            );
+                          });
                       }
                     }}
                   />
@@ -916,6 +928,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
           >
             <Menu
               align="end"
+              onOpenChange={more => setOpenMenus(current => ({ ...current, more }))}
               trigger={
                 <div className={actionButtonClass}>
                   <MoreHorizontal className="size-[14px]" strokeWidth={1.75} />
@@ -926,6 +939,7 @@ const ProjectItem = memo((props: IProjectItemProps) => {
             </Menu>
             <Menu
               align="end"
+              onOpenChange={add => setOpenMenus(current => ({ ...current, add }))}
               trigger={
                 <div className={actionButtonClass}>
                   <Plus className="size-[14px]" strokeWidth={1.75} />
@@ -936,90 +950,76 @@ const ProjectItem = memo((props: IProjectItemProps) => {
             </Menu>
           </div>
         </div>
-        <div
-          className={classnames(
-            "grid overflow-hidden transition-[grid-template-rows] duration-150",
-            {
-              // mt 让首个子项背景与父行背景隔开,与兄弟条目间距一致
-              "mt-[2px] grid-rows-[1fr]": folderOpen && hasChildren,
-              "my-0 grid-rows-[0fr]": !folderOpen || !hasChildren,
-            }
-          )}
-        >
-          <div
-            className={classnames(
-              "relative flex min-h-0 w-full min-w-0 flex-col gap-[2px] pl-[12px]",
-              GUIDE_LINE_CLASS,
-              getGuideToneClass(depth, activeAncestorIds?.has(projectItem.id) ?? false)
-            )}
-          >
-            <For
-              data={projectItem.children}
-              renderItem={(projectItemId, index) => (
-                <ProjectItem
-                  key={projectItemId}
-                  projectItemId={projectItemId}
-                  parentProjectItemId={projectItem.id}
-                  isRoot={false}
-                  path={childPaths[index]}
-                  parentChildren={projectItem.children}
-                  cards={cards}
-                  whiteboards={whiteboards}
-                  activeAncestorIds={activeAncestorIds}
-                  onOpenChange={onChildOpenChange}
-                  refreshProject={refreshProject}
-                />
-              )}
-            />
-          </div>
-        </div>
-        <ProjectReviewSlot itemId={projectItem.id} />
       </div>
-      <ContentSelectorModal
-        title={t("select.card")}
-        open={selectCardModalOpen}
-        onCancel={onCardCancel}
-        onSelect={handleCardSelect}
-        contentType="card"
-        multiple={false}
-        excludeIds={excludeCardIds}
-        initialContents={initialCardContents}
-        extensions={extensions}
-      />
-      <SelectWhiteboardModal
-        title={t("select.board")}
-        selectedWhiteboards={selectedWhiteboards}
-        onChange={onWhiteboardChange}
-        open={selectWhiteboardModalOpen}
-        allWhiteboards={whiteboards}
-        onCancel={onWhiteboardCancel}
-        onOk={handleOnSelectWhiteboardOk}
-        excludeWhiteboardIds={excludeWhiteboardIds}
-        multiple={multiple}
-      />
-      <SelectPdfDialog
-        open={selectPdfModalOpen}
-        onConfirm={onSelectPdfConfirm}
-        onCancel={onSelectPdfCancel}
-        excludeIds={excludePdfIds}
-      />
-      <RemoteVideoSelectModal
-        open={modalStates.webVideo}
-        onCancel={() => closeModal(ModalKey.WebVideo)}
-        onConfirm={handleRemoteVideoConfirm}
-      />
-      <RemotePdfSelectModal
-        open={modalStates.remotePdf}
-        onCancel={() => closeModal(ModalKey.RemotePdf)}
-        onConfirm={handleRemotePdfConfirm}
-      />
+      {linkSourceType && (
+        <LinkProjectContentDialog
+          key={`${databaseName}:${linkSourceType}`}
+          sourceType={linkSourceType}
+          databaseName={databaseName}
+          projectId={projectId}
+          parentId={projectItem.id}
+          onClose={() => setLinkSourceType(null)}
+          onLinked={() => refresh(projectItem.id)}
+        />
+      )}
+      <ProjectItemDialog open={selectCardModalOpen}>
+        <ContentSelectorModal
+          title={t("select.card")}
+          open={selectCardModalOpen}
+          onCancel={onCardCancel}
+          onSelect={handleCardSelect}
+          contentType="card"
+          multiple={false}
+          excludeIds={excludeCardIds}
+          initialContents={initialCardContents}
+          extensions={extensions}
+        />
+      </ProjectItemDialog>
+      <ProjectItemDialog open={selectWhiteboardModalOpen}>
+        <SelectWhiteboardModal
+          title={t("select.board")}
+          selectedWhiteboards={selectedWhiteboards}
+          onChange={onWhiteboardChange}
+          open={selectWhiteboardModalOpen}
+          allWhiteboards={whiteboards}
+          onCancel={onWhiteboardCancel}
+          onOk={handleOnSelectWhiteboardOk}
+          excludeWhiteboardIds={excludeWhiteboardIds}
+          multiple={multiple}
+        />
+      </ProjectItemDialog>
+      <ProjectItemDialog open={selectPdfModalOpen}>
+        <SelectPdfDialog
+          open={selectPdfModalOpen}
+          onConfirm={onSelectPdfConfirm}
+          onCancel={onSelectPdfCancel}
+          excludeIds={excludePdfIds}
+        />
+      </ProjectItemDialog>
+      <ProjectItemDialog open={modalStates.webVideo}>
+        <RemoteVideoSelectModal
+          open={modalStates.webVideo}
+          onCancel={() => closeModal(ModalKey.WebVideo)}
+          onConfirm={handleRemoteVideoConfirm}
+        />
+      </ProjectItemDialog>
+      <ProjectItemDialog open={modalStates.remotePdf}>
+        <RemotePdfSelectModal
+          open={modalStates.remotePdf}
+          onCancel={() => closeModal(ModalKey.RemotePdf)}
+          onConfirm={handleRemotePdfConfirm}
+        />
+      </ProjectItemDialog>
 
-      <WebViewSelectModal
-        open={modalStates.webview}
-        onCancel={() => closeModal(ModalKey.Webview)}
-        onSelectFile={handleSelectWebviewFile}
-        onConfirm={handleWebviewConfirm}
-      />
+      <ProjectItemDialog open={modalStates.webview}>
+        <WebViewSelectModal
+          open={modalStates.webview}
+          onCancel={() => closeModal(ModalKey.Webview)}
+          onSelectFile={handleSelectWebviewFile}
+          onConfirm={handleWebviewConfirm}
+        />
+      </ProjectItemDialog>
+      {audioAdd.modals}
 
       {videoSourceId && (
         <OnlineVideoSelectModal
@@ -1027,10 +1027,9 @@ const ProjectItem = memo((props: IProjectItemProps) => {
           open={modalStates.onlineVideo}
           onCancel={() => closeModal(ModalKey.OnlineVideo)}
           onConfirm={handleOnlineVideoConfirm}
+          batch={onlineVideoBatch}
         />
       )}
-
-      {moreActionModals}
     </>
   );
 });

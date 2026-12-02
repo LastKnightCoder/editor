@@ -46,7 +46,7 @@ const commitBoundaryTitle = (board: Board, rootId: string, boundaryId: string, t
   const root = BoardUtil.getElementById(board, rootId) as MindNodeElement | null;
   const path = root && PathUtil.getPathByElement(board, root);
   const next = root && MindUtil.updateBoundary(root, boundaryId, title.trim() || undefined);
-  if (!root || !path || !next) return;
+  if (!root || !path || !next || root.locked) return;
   const ops = BoardUtil.diffNode(root, next, path);
   BoardUtil.normalizeOperations(ops);
   board.apply(ops);
@@ -74,11 +74,12 @@ export function MindRanges({
 
   useEffect(() => {
     const handle = (boundaryId: string) => {
-      if (ids.split(",").includes(boundaryId)) setEditing(boundaryId);
+      if (!BoardUtil.getElementById(board, rootId)?.locked && ids.split(",").includes(boundaryId))
+        setEditing(boundaryId);
     };
     board.on(EDIT_BOUNDARY_EVENT, handle);
     return () => board.off(EDIT_BOUNDARY_EVENT, handle);
-  }, [board, ids]);
+  }, [board, ids, rootId]);
 
   if (!ranges.braces.length && !ranges.boundaries.length) return null;
 
@@ -87,7 +88,7 @@ export function MindRanges({
       {ranges.boundaries.map(({ id, startId, title, box }) => {
         const line = lineOf(startId);
         const startEditing = (e: React.MouseEvent) => {
-          if (board.readonly) return;
+          if (board.readonly || BoardUtil.getElementById(board, rootId)?.locked) return;
           e.stopPropagation();
           setEditing(id);
         };
@@ -116,6 +117,7 @@ export function MindRanges({
                 height={22}
               >
                 <input
+                  readOnly={BoardUtil.getElementById(board, rootId)?.locked === true}
                   autoFocus
                   defaultValue={title ?? ""}
                   placeholder={t("nodes.mind.boundaryTitle")}

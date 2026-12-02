@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { historyPayloadReplicaCodec } from "./replica-history-payload";
 import { tableReplicaCodec } from "./replica-table";
 export { tableReplicaCodec } from "./replica-table";
 import diff from "fast-diff";
@@ -508,6 +509,7 @@ export const setReplicaCodec: ReplicaValueCodec = {
 };
 
 export const standardReplicaCodecs: ReplicaCodecs = {
+  "history-payload@1": historyPayloadReplicaCodec,
   "data-table@1": tableReplicaCodec,
   "operation-subject@1": jsonValueReplicaCodec(validateOperationSubject),
   "operation-subject@2": immutableJsonValueReplicaCodec(validateOperationSubject),

@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>白板标签插件 · 设计稿</title>
+<style>
+  :root {
+    --tau-bg-page: #f3eee2; --tau-bg-surface: #fffdf9; --tau-bg-hover: rgba(67,57,44,.05);
+    --tau-bg-selected: rgba(217,119,87,.12); --tau-ink-1: #43392c; --tau-ink-2: #6a5c49; --tau-ink-3: #a89a85;
+    --tau-line-1: #e9e1d2; --tau-accent: hsl(22 58% 42%); --tau-accent-text: #a05236;
+    --tau-tag-1: #61795f; --tau-tag-1-soft: #e5ede2; --tau-tag-2: #5c7d99; --tau-tag-2-soft: #e2ebf3;
+    --tau-tag-3: #8a7aa6; --tau-tag-3-soft: #ebe6f3; --tau-tag-4: #a38c4d; --tau-tag-4-soft: #f6efd6;
+    --tau-tag-5: #b06a5e; --tau-tag-5-soft: #f6e3e0;
+    --tau-shadow-float: 0 16px 40px -12px rgba(120,100,70,.4);
+    --tau-shadow-lift: 0 1px 2px rgba(120,100,70,.06), 0 6px 16px -10px rgba(120,100,70,.22);
+    --hand: "Kalam", "LXGW WenKai", "Kaiti SC", cursive;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--tau-bg-page); color: var(--tau-ink-1);
+    font: 14px/1.6 -apple-system, "PingFang SC", sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 40px 32px 80px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 48px 0 6px; }
+  p.lead, p.note { color: var(--tau-ink-2); margin: 0 0 16px; }
+  .board { position: relative; background: var(--tau-bg-surface); border-radius: 14px;
+    box-shadow: 0 0 0 1px rgba(120,100,70,.07), 0 22px 44px -18px rgba(120,100,70,.45);
+    background-image: radial-gradient(var(--tau-line-1) 1.2px, transparent 1.2px);
+    background-size: 22px 22px; overflow: hidden; }
+  .board svg { display: block; }
+  .tag-text { font: 600 15px var(--hand); }
+  .bar { position: absolute; display: flex; gap: 2px; padding: 4px; background: var(--tau-bg-surface);
+    border-radius: 10px; box-shadow: var(--tau-shadow-float); }
+  .bar button { all: unset; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px;
+    border-radius: 7px; color: var(--tau-ink-2); font-size: 13px; cursor: default; }
+  .bar button:hover, .bar button.on { background: var(--tau-bg-hover); color: var(--tau-ink-1); }
+  .bar .sep { width: 1px; margin: 6px 2px; background: var(--tau-line-1); }
+  .dot { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid; }
+  .pop { position: absolute; padding: 12px; width: 268px; background: var(--tau-bg-surface);
+    border-radius: 12px; box-shadow: var(--tau-shadow-float); }
+  .pop .label { font-size: 12px; color: var(--tau-ink-3); margin: 0 0 8px; }
+  .presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .presets button { all: unset; height: 52px; border-radius: 8px; border: 1px solid var(--tau-line-1);
+    display: grid; place-items: center; font-size: 11px; color: var(--tau-ink-2); }
+  .presets button.on { border-color: var(--tau-accent); background: var(--tau-bg-selected); color: var(--tau-accent-text); }
+  .presets i { display: block; width: 26px; height: 10px; border-radius: 5px; background: var(--tau-tag-2-soft);
+    border: 1.5px solid var(--tau-tag-2); margin-bottom: 2px; }
+  .random { all: unset; margin-top: 8px; width: 100%; height: 34px; border-radius: 8px; border: 1px solid var(--tau-line-1);
+    display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--tau-ink-2); font-size: 13px; }
+  .swatches { display: flex; gap: 8px; }
+  .swatches span { width: 26px; height: 26px; border-radius: 50%; border: 2px solid; }
+  .swatches span.on { outline: 2px solid var(--tau-accent); outline-offset: 2px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .card { background: var(--tau-bg-surface); border-radius: 12px; padding: 16px;
+    box-shadow: var(--tau-shadow-lift); }
+  .card h3 { font-size: 14px; margin: 10px 0 2px; }
+  .card p { margin: 0; font-size: 13px; color: var(--tau-ink-2); }
+  .menu { position: absolute; width: 196px; padding: 6px; background: var(--tau-bg-surface);
+    border-radius: 12px; box-shadow: var(--tau-shadow-float); }
+  .menu .item { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 8px;
+    color: var(--tau-ink-2); font-size: 13px; }
+  .menu .item.on { background: var(--tau-bg-hover); color: var(--tau-ink-1); }
+  .menu .head { font-size: 12px; color: var(--tau-ink-3); padding: 4px 10px; }
+  .caret { animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+</style>
+</head>
+<body>
+<main>
+<h1>白板标签</h1>
+<p class="lead">点一下放一张写字的标签，带一点倾斜，像随手贴上去的。配色取主题 tag 色，换主题自动跟随。</p>
+
+<h2>1 · 选中一张标签</h2>
+<p class="note">选框和角点跟着元素一起倾斜，拖角点按倾斜后的方向缩放，对角不动。属性栏前半是插件自己的「形状、配色」，分隔线后是宿主通用项「画风、倾斜」：任何声明了倾斜的元素都长这样。</p>
+<div class="board" style="height:500px">
+  <svg id="s1" width="1116" height="500"></svg>
+  <div class="bar" style="left:540px; top:162px">
+    <button>▭ 胶囊</button>
+    <button><span class="dot" style="border-color:var(--tau-tag-3);background:var(--tau-tag-3-soft)"></span>藕紫</button>
+    <div class="sep"></div>
+    <button>✎ 画风</button>
+    <button class="on">⟋ -4°</button>
+  </div>
+  <div class="pop" style="left:812px; top:208px">
+    <!-- 宿主通用倾斜面板：档位按元素声明的 max 生成 -->
+    <div class="label">倾斜</div>
+    <div class="presets">
+      <button><i style="transform:rotate(-8deg)"></i>-8°</button>
+      <button class="on"><i style="transform:rotate(-4deg)"></i>-4°</button>
+      <button><i></i>0°</button>
+      <button><i style="transform:rotate(4deg)"></i>4°</button>
+      <button><i style="transform:rotate(8deg)"></i>8°</button>
+    </div>
+    <button class="random">⟳ 随手一点</button>
+  </div>
+</div>
+
+<h2>2 · 形状与配色</h2>
+<p class="note">三种形状共用一套配色：主题的 tag-1..5 加一档中性墨。实色只用在描边和文字，底色是 soft 档。</p>
+<div class="grid3">
+  <div class="card"><svg id="shape-pill" width="100%" height="150" viewBox="0 0 320 150"></svg>
+    <h3>胶囊</h3><p>最常用，给卡片、图片打一个状态或主题。</p></div>
+  <div class="card"><svg id="shape-hang" width="100%" height="150" viewBox="0 0 320 150"></svg>
+    <h3>吊牌</h3><p>左侧穿孔带一根细绳，适合挂在框架角上当分区名。</p></div>
+  <div class="card"><svg id="shape-tape" width="100%" height="150" viewBox="0 0 320 150"></svg>
+    <h3>胶带</h3><p>两端撕口、底色半透，压在内容上不挡下面的字。</p></div>
+</div>
+<div class="board" style="height:150px; margin-top:20px; background-image:none; display:flex; align-items:center; gap:28px; padding:0 28px">
+  <div>
+    <div class="label" style="font-size:12px;color:var(--tau-ink-3);margin-bottom:8px">配色（点开「配色」按钮）</div>
+    <div class="swatches">
+      <span style="border-color:var(--tau-ink-2);background:var(--tau-bg-surface)"></span>
+      <span style="border-color:var(--tau-tag-1);background:var(--tau-tag-1-soft)"></span>
+      <span style="border-color:var(--tau-tag-2);background:var(--tau-tag-2-soft)"></span>
+      <span class="on" style="border-color:var(--tau-tag-3);background:var(--tau-tag-3-soft)"></span>
+      <span style="border-color:var(--tau-tag-4);background:var(--tau-tag-4-soft)"></span>
+      <span style="border-color:var(--tau-tag-5);background:var(--tau-tag-5-soft)"></span>
+    </div>
+  </div>
+  <svg id="sketch-demo" width="560" height="110"></svg>
+</div>
+
+<h2>3 · 新建</h2>
+<p class="note">「扩展工具」菜单里点「标签」，在画布上点一下就放下并进入输入；不弹参数面板，形状和配色沿用上次。输完点空白处结束，空标签自动删掉。</p>
+<div class="board" style="height:300px">
+  <svg id="s3" width="1116" height="300"></svg>
+  <div class="menu" style="left:24px; top:24px">
+    <div class="head">扩展工具</div>
+    <div class="item">🧍 人物</div>
+    <div class="item on">🏷 标签</div>
+  </div>
+</div>
+
+<h2>4 · 选框跟着倾斜</h2>
+<p class="note">倾斜是宿主的通用能力：角度存在元素几何的 rotation 里，宿主负责旋转绘制、选框、缩放、点击和框选范围。插件按未倾斜的样子画，不用关心角度。</p>
+<div class="grid3" style="grid-template-columns:1fr 1fr">
+  <div class="card"><svg id="cmp-bad" width="100%" height="170" viewBox="0 0 480 170"></svg>
+    <h3>只转内容、选框不转</h3><p>角伸出选框 15px 左右，看起来像压线；不采用。</p></div>
+  <div class="card"><svg id="cmp-good" width="100%" height="170" viewBox="0 0 480 170"></svg>
+    <h3>选框与角点一起转（采用）</h3><p>选框贴合元素本身；改角度绕中心转，位置不跳；框选和吸附按倾斜后的外接范围算。</p></div>
+</div>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <filter id="lift" x="-20%" y="-40%" width="140%" height="180%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.4" flood-color="#786446" flood-opacity=".18" />
+    </filter>
+  </defs>
+</svg>
+<script>
+const ink = n => n === "ink" ? ["var(--tau-ink-2)", "var(--tau-bg-surface)"] : [`var(--tau-tag-${n})`, `var(--tau-tag-${n}-soft)`];
+const rad = d => d * Math.PI / 180;
+function rng(seed) { return () => ((seed = (seed * 16807) % 2147483647) / 2147483647); }
+function wobble(pts, seed, amp) {
+  const r = rng(seed);
+  return "M" + pts.map(([x, y]) => `${(x + (r() - .5) * amp).toFixed(1)} ${(y + (r() - .5) * amp).toFixed(1)}`).join(" L") + " Z";
+}
+function pillPts(w, h) {
+  const pts = [], r = h / 2;
+  for (let i = 0; i <= 12; i++) { const a = -Math.PI / 2 + Math.PI * i / 12; pts.push([w / 2 - r + r * Math.cos(a), r * Math.sin(a)]); }
+  for (let i = 0; i <= 12; i++) { const a = Math.PI / 2 + Math.PI * i / 12; pts.push([-w / 2 + r + r * Math.cos(a), r * Math.sin(a)]); }
+  return pts;
+}
+function body({ w, h, shape, tint, sketch }) {
+  const [c, soft] = ink(tint);
+  if (shape === "pill") {
+    if (sketch) {
+      const pts = pillPts(w, h);
+      return `<path d="${wobble(pts, 7, 2.2)}" fill="${soft}" stroke="none"/>
+        <path d="${wobble(pts, 11, 2.6)}" fill="none" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="${wobble(pts, 29, 3)}" fill="none" stroke="${c}" stroke-width="1" opacity=".6"/>`;
+    }
+    return `<rect x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" rx="${h / 2}" fill="${soft}" stroke="${c}" stroke-width="1.6"/>`;
+  }
+  if (shape === "hang") {
+    const n = h * .42, hx = -w / 2 + n + 6;
+    return `<path d="M${-w / 2 + n} ${-h / 2} L${w / 2 - 6} ${-h / 2} Q${w / 2} ${-h / 2} ${w / 2} ${-h / 2 + 6} L${w / 2} ${h / 2 - 6} Q${w / 2} ${h / 2} ${w / 2 - 6} ${h / 2} L${-w / 2 + n} ${h / 2} L${-w / 2} 0 Z"
+        fill="${soft}" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>
+      <circle cx="${hx}" cy="0" r="4" fill="var(--tau-bg-surface)" stroke="${c}" stroke-width="1.4"/>
+      <path d="M${hx} 0 C${hx - 18} -6 ${hx - 30} -22 ${hx - 46} -30" fill="none" stroke="var(--tau-ink-3)" stroke-width="1.3" stroke-linecap="round"/>`;
+  }
+  const z = 5, steps = Math.max(3, Math.round(h / 8));
+  let d = `M${-w / 2} ${-h / 2} L${w / 2} ${-h / 2}`;
+  for (let i = 1; i <= steps; i++) d += ` L${w / 2 - (i % 2 ? z : 0)} ${-h / 2 + h * i / steps}`;
+  d += ` L${-w / 2} ${h / 2}`;
+  for (let i = 1; i <= steps; i++) d += ` L${-w / 2 + (i % 2 ? z : 0)} ${h / 2 - h * i / steps}`;
+  return `<path d="${d} Z" fill="${c}" fill-opacity=".2"/>`;
+}
+function tag(o) {
+  const { cx, cy, tilt = 0, text, tint, shape, caret } = o;
+  const [c] = ink(tint);
+  const dx = shape === "hang" ? o.h * .24 : 0;
+  return `<g transform="translate(${cx} ${cy}) rotate(${tilt})" ${shape === "tape" ? "" : 'filter="url(#lift)"'}>
+    ${body(o)}
+    <text class="tag-text" x="${dx}" y="1" fill="${c}" text-anchor="middle" dominant-baseline="central">${text}${caret ? '<tspan class="caret" fill="var(--tau-accent)">|</tspan>' : ""}</text>
+  </g>`;
+}
+function selection(cx, cy, W, H, tilt = 0) {
+  const x = cx - W / 2, y = cy - H / 2, k = [[x, y], [x + W, y], [x, y + H], [x + W, y + H]];
+  return `<g transform="rotate(${tilt} ${cx} ${cy})"><rect x="${x}" y="${y}" width="${W}" height="${H}" fill="none" stroke="var(--tau-accent)" stroke-width="1.2"/>` +
+    k.map(([a, b]) => `<circle cx="${a}" cy="${b}" r="4.5" fill="var(--tau-bg-surface)" stroke="var(--tau-accent)" stroke-width="1.4"/>`).join("") + "</g>";
+}
+const card = (x, y, w, h, lines) => `<g filter="url(#lift)"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="var(--tau-bg-surface)" stroke="var(--tau-line-1)"/></g>
+  <text x="${x + 20}" y="${y + 36}" font-size="15" font-weight="600" fill="var(--tau-ink-1)">${lines[0]}</text>` +
+  lines.slice(1).map((l, i) => `<rect x="${x + 20}" y="${y + 56 + i * 20}" width="${l}" height="7" rx="3.5" fill="var(--tau-line-1)"/>`).join("");
+const $ = (id, html) => document.getElementById(id).innerHTML = html;
+
+// 1 · 选中
+$("s1", card(440, 220, 300, 200, ["间隔重复的三个误区", 240, 210, 250, 180, 120]) +
+  `<g filter="url(#lift)"><rect x="96" y="250" width="220" height="150" rx="6" fill="#e8dfcf"/></g>
+   <text x="206" y="330" text-anchor="middle" font-size="12" fill="var(--tau-ink-3)">图片</text>` +
+  tag({ cx: 190, cy: 120, w: 112, h: 38, tilt: -6, shape: "pill", tint: 5, text: "待验证" }) +
+  tag({ cx: 420, cy: 100, w: 120, h: 40, tilt: 5, shape: "hang", tint: 4, text: "灵感" }) +
+  tag({ cx: 890, cy: 110, w: 190, h: 36, tilt: -3, shape: "tape", tint: 2, text: "第二章 · 结构" }) +
+  tag({ cx: 270, cy: 262, w: 130, h: 36, tilt: 4, shape: "pill", tint: 1, text: "#读书笔记" }) +
+  tag({ cx: 960, cy: 400, w: 120, h: 36, tilt: 7, shape: "pill", tint: "ink", text: "下周讨论" }) +
+  tag({ cx: 720, cy: 250, w: 150, h: 40, tilt: -4, shape: "pill", tint: 3, text: "需要再查资料" }) +
+  selection(720, 250, 150, 40, -4));
+
+// 2 · 形状
+$("shape-pill", tag({ cx: 100, cy: 55, w: 112, h: 36, tilt: -5, shape: "pill", tint: 1, text: "已读完" }) +
+  tag({ cx: 220, cy: 95, w: 120, h: 36, tilt: 4, shape: "pill", tint: 5, text: "待验证" }));
+$("shape-hang", tag({ cx: 120, cy: 60, w: 130, h: 42, tilt: 6, shape: "hang", tint: 4, text: "灵感区" }) +
+  tag({ cx: 220, cy: 108, w: 120, h: 38, tilt: -4, shape: "hang", tint: 2, text: "参考" }));
+$("shape-tape", `<rect x="40" y="70" width="240" height="60" rx="8" fill="var(--tau-bg-surface)" stroke="var(--tau-line-1)"/>
+  <rect x="58" y="92" width="190" height="7" rx="3.5" fill="var(--tau-line-1)"/><rect x="58" y="108" width="150" height="7" rx="3.5" fill="var(--tau-line-1)"/>` +
+  tag({ cx: 150, cy: 70, w: 170, h: 34, tilt: -4, shape: "tape", tint: 3, text: "重点 · 复习" }));
+$("sketch-demo", `<text x="0" y="16" font-size="12" fill="var(--tau-ink-3)">页面开启手绘画风后</text>` +
+  tag({ cx: 90, cy: 66, w: 140, h: 38, tilt: -5, shape: "pill", tint: 2, text: "手绘胶囊", sketch: true }) +
+  tag({ cx: 270, cy: 66, w: 130, h: 38, tilt: 3, shape: "pill", tint: 5, text: "待验证", sketch: true }) +
+  tag({ cx: 440, cy: 66, w: 140, h: 38, tilt: -2, shape: "pill", tint: "ink", text: "下周讨论", sketch: true }));
+
+// 3 · 新建
+$("s3", `<g transform="translate(330 150)" stroke="var(--tau-ink-1)" stroke-width="1.4"><path d="M-10 0 H10 M0 -10 V10"/></g>
+  <rect x="268" y="176" width="124" height="26" rx="13" fill="var(--tau-ink-1)" opacity=".86"/>
+  <text x="330" y="193" text-anchor="middle" font-size="12" fill="var(--tau-bg-surface)">点击放置标签</text>
+  <text x="330" y="262" text-anchor="middle" font-size="13" fill="var(--tau-ink-2)">① 选工具，点画布</text>
+  <path d="M430 150 H520" stroke="var(--tau-ink-3)" stroke-dasharray="4 4"/>` +
+  tag({ cx: 640, cy: 150, w: 110, h: 38, tilt: -4, shape: "pill", tint: 3, text: "第一章", caret: true }) +
+  `<text x="640" y="262" text-anchor="middle" font-size="13" fill="var(--tau-ink-2)">② 放下即输入，宽度跟着字长</text>
+   <path d="M760 150 H850" stroke="var(--tau-ink-3)" stroke-dasharray="4 4"/>` +
+  tag({ cx: 960, cy: 150, w: 150, h: 38, tilt: -4, shape: "pill", tint: 3, text: "第一章 · 概念" }) +
+  `<text x="960" y="262" text-anchor="middle" font-size="13" fill="var(--tau-ink-2)">③ 点空白处结束；空的自动删</text>`);
+
+// 4 · 对比
+const bad = (cx, cy, w, h, t) => `<rect x="${cx - w / 2}" y="${cy - h / 2}" width="${w}" height="${h}" fill="none" stroke="var(--tau-accent)" stroke-width="1.2"/>`;
+$("cmp-bad", tag({ cx: 240, cy: 85, w: 220, h: 48, tilt: -8, shape: "pill", tint: 2, text: "选框不转" }) + bad(240, 85, 220, 48));
+$("cmp-good", tag({ cx: 240, cy: 85, w: 220, h: 48, tilt: -8, shape: "pill", tint: 2, text: "选框一起转" }) + selection(240, 85, 220, 48, -8));
+</script>
+</main>
+</body>
+</html>

@@ -16,6 +16,7 @@ export type RegistryAgentTool = Omit<ToolDefinition, "executor"> & {
 };
 
 export const getToolRegistryAgentTools = (options?: {
+  databaseName?: string;
   includeBuiltinSkillTools?: boolean;
   /** 对话的工具作用域：带上该作用域注册的页面专属工具（同名时覆盖全局） */
   toolScope?: string;
@@ -31,9 +32,16 @@ export const getToolRegistryAgentTools = (options?: {
     ...toolRegistry.getRegisteredTools().filter(tool => !scopedNames.has(tool.name)),
     ...scoped,
   ]
+    .filter(
+      tool =>
+        !options?.databaseName ||
+        !tool.databaseName ||
+        tool.databaseName.replace(/\.db$/, "") === options.databaseName.replace(/\.db$/, "")
+    )
     .filter(tool => options?.includeDisabled || tool.enabled)
     .filter(tool => options?.includeBuiltinSkillTools || !BUILTIN_SKILL_TOOL_NAMES.has(tool.name))
     .map(tool => ({
+      databaseName: tool.databaseName,
       name: tool.name,
       executionIdentity: tool.executionIdentity,
       description: tool.description,

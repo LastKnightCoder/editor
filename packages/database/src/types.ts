@@ -26,6 +26,9 @@ import type { SELECT_COLORS } from "./constants";
 import type { DatabaseImage } from "./DatabaseHostContext";
 import type { DatabaseExtension } from "./extensions";
 import type { DatabaseFieldModel } from "./model/field-model";
+import type { RelatedTables } from "./core/relations";
+import type { DatabaseRelationHost } from "./RelationHostContext";
+import type { DatabaseDataTransferHost } from "./DataTransferHostContext";
 import type PluginManager from "./PluginManager";
 
 // Re-export shared types
@@ -92,12 +95,20 @@ export interface RowChanges {
   upsert: RowData[];
   remove: string[];
   inserted?: string[];
+  expected?: RowData[];
 }
 
 export type DatabaseCommand =
   | { type: "rows.apply"; changes: RowChanges }
   | { type: "rows.receive"; rows: RowData[] }
   | { type: "dataset.receive"; columns: ColumnDef[]; rows: RowData[] }
+  | {
+      type: "dataset.reconcile";
+      columns: ColumnDef[];
+      rows: RowData[];
+      submitted?: DatabaseData;
+    }
+  | { type: "related.receive"; related: RelatedTables }
   | { type: "column.configure"; id: string; config: unknown }
   | { type: "column.resize"; id: string; width: number }
   | { type: "view.receive"; view: DatabaseView; activate?: boolean }
@@ -109,6 +120,7 @@ export interface DatabaseChange {
   rows: RowChanges;
   dataChanged: boolean;
   columnsChanged?: boolean;
+  expectedColumns?: ColumnDef[];
   viewChanged: boolean;
 }
 
@@ -132,13 +144,20 @@ export interface DatabaseProps {
   config?: DatabaseConfig;
   /** 声明式扩展集合；引用在实例生命周期内必须稳定，变更会抛错 */
   extensions?: readonly DatabaseExtension[];
+  /** 关联字段的宿主能力；缺省时关联列只显示已读到的数据，不提供跨表动作 */
+  relations?: DatabaseRelationHost;
+  /** 导入导出的宿主能力：选择、读取与保存文件；缺省时只能复制视图 */
+  dataTransfer?: DatabaseDataTransferHost;
   onRowCleanup?: (row: RowData) => void | Promise<void>;
   onDetachedRowPatch?: (
     rowId: string,
     patch: Partial<RowData>,
     previousRow: RowData
   ) => Promise<boolean>;
-  onDataChange?: (data: DatabaseData, change: DatabaseChange) => void;
+  onDataChange?: (
+    data: DatabaseData,
+    change: DatabaseChange
+  ) => DatabaseData | void | Promise<DatabaseData | void>;
   onViewConfigChange?: (config: TableViewConfig) => void;
   onActiveViewIdChange?: (viewId: number | null) => Promise<void>;
   onCreateView?: (view: CreateDatabaseView) => Promise<DatabaseView | null>;
@@ -197,6 +216,8 @@ export interface FieldConfigPanelProps<T> {
   /** 保存校验失败的错误文本，与 setError 配对；面板决定展示位置 */
   error: string | null;
   setError(message: string | null): void;
+  /** 按当前选择建议列名；弹窗只在新建且用户没改过列名时采用 */
+  onSuggestTitle?(title: string): void;
 }
 
 /** validateConfig 的上下文：与列配置校验所需的环境一致（正在编辑的列、全表与插件管理器） */
@@ -242,6 +263,14 @@ export interface CellPlugin<T> {
     readonly: boolean;
     autoOpen?: boolean;
   }>;
+  /** 行详情里的展示与编辑；声明后替代详情中的单元格渲染与点击进入编辑 */
+  DetailRenderer?: React.ComponentType<{
+    value: CellValue;
+    column: ColumnDef;
+    theme: "light" | "dark";
+    readonly: boolean;
+    onCellValueChange: (newValue: CellValue) => void;
+  }>;
   getGroupKey?: (row: RowData, column: ColumnDef, granularity?: GroupGranularity) => string;
   sort?: (params: {
     a: CellValue;
@@ -270,7 +299,14 @@ export interface CellPlugin<T> {
   validateConfig?(
     config: T | undefined,
     ctx: FieldConfigValidationContext
-  ): { ok: true; config: T } | { ok: false; message: string };
+  ):
+    | {
+        ok: true;
+        config: T;
+        /** 随配置一起写入的本列单元格新值（如改成百分比时把 80 换成 0.8），与配置同一步撤销 */
+        cellValues?: ColumnCellValue[];
+      }
+    | { ok: false; message: string };
 }
 
 // ValidationRule is imported from @tau/shared
@@ -298,6 +334,12 @@ export interface SelectOption {
   id: string;
   name: string;
   color: (typeof SELECT_COLORS)[number];
+}
+
+/** 某一行在当前列的新值 */
+export interface ColumnCellValue {
+  rowId: string;
+  value: CellValue;
 }
 
 export interface CellFilterDefinition<TColumnConfig> {

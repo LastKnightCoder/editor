@@ -1,4 +1,4 @@
-import { app } from "electron";
+import { modelStorage } from "../model-storage";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -20,15 +20,16 @@ function bundleFor(device: QwenDevice) {
   return device === "gpu" ? windowsGpuBundle : windowsBundle;
 }
 const executable = windows ? "audiocpp_cli.exe" : "python/bin/python3.12";
+const runtimeId = (device: QwenDevice) =>
+  (windows ? "qwen-" + device + "-" : "qwen-mlx-") + bundleFor(device).sha256;
 const runtimeDir = (device: QwenDevice) =>
-  path.join(
-    app.getPath("userData"),
-    "bin",
-    (windows ? "qwen-" + device + "-" : "qwen-mlx-") + bundleFor(device).sha256
-  );
+  path.join(modelStorage.runtimeDirectory(), runtimeId(device));
 export const qwenExecutable = (device: QwenDevice = "cpu") =>
-  path.join(runtimeDir(device), executable);
-export const qwenRuntimeReady = (device: QwenDevice) => fs.pathExists(qwenExecutable(device));
+  modelStorage.runtimeFile(runtimeId(device), executable);
+export const qwenRuntimeReady = async (device: QwenDevice) => {
+  const info = await fs.lstat(qwenExecutable(device)).catch(() => null);
+  return Boolean(info?.isFile() && !info.isSymbolicLink() && info.size > 0);
+};
 export const qwenSupported = () =>
   (windows && process.arch === "x64") ||
   (process.platform === "darwin" &&
@@ -54,7 +55,7 @@ export async function ensureQwenRuntime(
   if (!qwenSupported()) throw new Error(qwenPlatformRequirement);
   if (await qwenRuntimeReady(device)) return;
   signal.throwIfAborted();
-  const key = bundleFor(device).sha256;
+  const key = runtimeDir(device);
   let active = installations.get(key);
   if (!active || active.controller.signal.aborted) {
     const controller = new AbortController();
@@ -135,7 +136,7 @@ async function install(device: QwenDevice, signal: AbortSignal, progress: Progre
       );
     }
     signal.throwIfAborted();
-    await fs.move(unpacked, directory, { overwrite: true });
+    await modelStorage.installRuntime(runtimeId(device), unpacked);
   } finally {
     await fs.remove(staging);
   }

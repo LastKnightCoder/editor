@@ -1,0 +1,33 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "tau-admin",
+  "main": "../api/index.ts",
+  "compatibility_date": "2026-10-18",
+  "workers_dev": false,
+  "dev": { "port": 8790 },
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/v1/*"],
+  },
+  "triggers": { "crons": ["23 4 * * *"] },
+  "vars": {
+    // 本地经 Vite（localhost:5182）代理访问；OAuth 开发应用的回调填 http://localhost:5182/v1/auth/github/callback
+    "ADMIN_ORIGIN": "http://localhost:5182",
+    "ADMIN_GITHUB_IDS": "",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tau-admin",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "services": [
+    { "binding": "SHARE", "service": "tau-share", "entrypoint": "AdminApi" },
+    { "binding": "ANALYTICS", "service": "tau-analytics", "entrypoint": "AdminApi" },
+    { "binding": "FEEDBACK", "service": "tau-plugin-portal-api", "entrypoint": "AdminApi" },
+  ],
+}

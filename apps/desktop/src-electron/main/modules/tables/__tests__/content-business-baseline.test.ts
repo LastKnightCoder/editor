@@ -197,7 +197,7 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     expect(content[0].collabId).toBe("fixture-paragraph");
   });
 
-  it("项目文档派生卡片和文章共用正文，重复转换不重复持有，元数据独立", () => {
+  it("项目文档派生卡片和文章共用正文与标签，重复转换不重复持有", () => {
     const project = createProject("项目甲");
     const document = addDocument(project.id);
     const card = requireFixture(
@@ -226,8 +226,10 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     );
     expect(stored(document.contentId).ref_count).toBe(3);
 
-    CardTable.updateCard(db, { ...card, tags: ["卡片独有"], isTop: true });
-    ArticleTable.updateArticle(db, { ...article, tags: ["文章独有"] });
+    CardTable.updateCard(db, { ...card, tags: ["卡片处修改"], isTop: true });
+    expect(ArticleTable.getArticleById(db, article.id).tags).toEqual(["卡片处修改"]);
+    expect(ProjectTable.getProjectItem(db, document.id)?.tags).toEqual(["卡片处修改"]);
+    ArticleTable.updateArticle(db, { ...article, tags: ["文章处修改"] });
     replaceText(document.contentId, "共同正文已编辑🙂");
     const rows = db
       .prepare(
@@ -237,9 +239,9 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
       )
       .all() as { kind: string; content: string; tags: string }[];
     expect(rows.map(row => [row.kind, JSON.parse(row.tags)])).toEqual([
-      ["card", ["卡片独有"]],
-      ["article", ["文章独有"]],
-      ["project", ["项目标签"]],
+      ["card", ["文章处修改"]],
+      ["article", ["文章处修改"]],
+      ["project", ["文章处修改"]],
     ]);
     for (const row of rows)
       expect(JSON.parse(row.content)[0].children).toEqual([
@@ -355,75 +357,157 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     }
   });
 
-  it.each(["项目条目", "插件文章"] as const)("%s改名在主库提交后才写活跃正文标题", async kind => {
-    const isProject = kind === "项目条目";
-    const project = createProject("标题提交");
-    const item = addDocument(project.id);
-    const article = ArticleTable.buildArticleFromContent(db, item.contentId, "原始标题");
-    const row = isProject ? item : article;
-    const table = isProject ? "project_item" : "articles";
-    const body = requireFixture(ContentTable.getContentById(db, item.contentId), "正文");
-    const doc = new Doc();
-    const title = doc.getText("title");
-    title.insert(0, "原始标题");
-    const session = {
-      info: {
-        id: "committed-content-title",
-        mode: "local",
-        source: { contentCreatedAt: body.createTime },
-      },
-      doc,
-    } as unknown as RuntimeSession;
-    registerContentSession(db, item.contentId, session);
-    const readTitle = () => db.prepare(`SELECT title FROM ${table} WHERE id=?`).pluck().get(row.id);
-    const changes: { writing: boolean; stored: unknown }[] = [];
-    doc.on("update", () => changes.push({ writing: db.inTransaction, stored: readTitle() }));
-    const ctx = { broadcastOthers: vi.fn(), broadcastAll: vi.fn() };
-    const params = {
-      databaseName: db.name,
-      pluginId: "title-test",
-      entity: "article",
-      id: article.id,
-    } as const;
-    const rename = () =>
-      isProject
-        ? executeDatabaseCommand(
-            db,
-            ProjectTable.getListenEvents()["update-project-item"],
-            db,
-            { ...item, title: "新标题" },
-            ctx
-          )
-        : executeDatabaseCommand(
-            db,
-            PluginDataTable.getListenEvents()["plugin-data:update"],
-            db,
-            {
-              ...params,
-              expectedRevision: requireFixture(PluginDataTable.get(db, params), "文章").revision,
-              patch: { title: "新标题" },
-            },
-            ctx
-          );
-    try {
-      db.exec(`CREATE TEMP TRIGGER reject_title_operation BEFORE INSERT ON operation
+  it.each(["项目条目", "桌面文章", "插件文章", "Agent 文章"] as const)(
+    "%s改名在主库提交后才写活跃正文标题",
+    async kind => {
+      const isProject = kind === "项目条目";
+      const project = createProject("标题提交");
+      const item = addDocument(project.id);
+      const article = ArticleTable.buildArticleFromContent(db, item.contentId, "原始标题");
+      const row = isProject ? item : article;
+      const table = isProject ? "project_item" : "articles";
+      const body = requireFixture(ContentTable.getContentById(db, item.contentId), "正文");
+      const doc = new Doc();
+      const title = doc.getText("title");
+      title.insert(0, "原始标题");
+      const session = {
+        info: {
+          id: "committed-content-title",
+          mode: "local",
+          source: { contentCreatedAt: body.createTime },
+        },
+        doc,
+      } as unknown as RuntimeSession;
+      registerContentSession(db, item.contentId, session);
+      const readTitle = () =>
+        db.prepare(`SELECT title FROM ${table} WHERE id=?`).pluck().get(row.id);
+      const changes: { writing: boolean; stored: unknown }[] = [];
+      doc.on("update", () => changes.push({ writing: db.inTransaction, stored: readTitle() }));
+      const ctx = { broadcastOthers: vi.fn(), broadcastAll: vi.fn() };
+      const params = {
+        databaseName: db.name,
+        pluginId: "title-test",
+        entity: "article",
+        id: article.id,
+      } as const;
+      const rename = async () =>
+        isProject
+          ? executeDatabaseCommand(
+              db,
+              ProjectTable.getListenEvents()["update-project-item"],
+              db,
+              { ...item, title: "新标题" },
+              ctx
+            )
+          : kind === "桌面文章"
+            ? executeDatabaseCommand(
+                db,
+                ArticleTable.getListenEvents()["update-article"],
+                db,
+                { ...article, title: "新标题" },
+                ctx
+              )
+            : kind === "Agent 文章"
+              ? executeDatabaseCommand(
+                  db,
+                  ArticleTable.getListenEvents()["articles:patch-scoped"],
+                  db,
+                  { databaseName: db.name, id: article.id, patch: { title: "新标题" } },
+                  ctx
+                )
+              : executeDatabaseCommand(
+                  db,
+                  PluginDataTable.getListenEvents()["plugin-data:update"],
+                  db,
+                  {
+                    ...params,
+                    expectedRevision: requireFixture(PluginDataTable.get(db, params), "文章")
+                      .revision,
+                    patch: { title: "新标题" },
+                  },
+                  ctx
+                );
+      try {
+        db.exec(`CREATE TEMP TRIGGER reject_title_operation BEFORE INSERT ON operation
         WHEN NEW.operation_content_type = '${isProject ? "project-item" : "article"}'
           AND NEW.operation_action = 'update'
         BEGIN SELECT RAISE(ABORT, '标题流水写入失败'); END`);
-      await expect(rename()).rejects.toThrow("标题流水写入失败");
-      expect(readTitle()).toBe("原始标题");
-      expect(title.toString()).toBe("原始标题");
-      expect(changes).toEqual([]);
+        await expect(rename()).rejects.toThrow("标题流水写入失败");
+        expect(readTitle()).toBe("原始标题");
+        expect(title.toString()).toBe("原始标题");
+        expect(changes).toEqual([]);
 
-      db.exec("DROP TRIGGER reject_title_operation");
-      expect(await rename()).toMatchObject({ title: "新标题" });
-      expect(title.toString()).toBe("新标题");
-      expect(changes).toEqual([{ writing: false, stored: "新标题" }]);
-    } finally {
-      unregisterContentSession(session);
-      doc.destroy();
+        db.exec("DROP TRIGGER reject_title_operation");
+        expect(await rename()).toMatchObject({ title: "新标题" });
+        expect(title.toString()).toBe("新标题");
+        expect(changes).toEqual([{ writing: false, stored: "新标题" }]);
+        if (kind !== "插件文章") {
+          expect(ArticleTable.getArticleById(db, article.id).title).toBe("新标题");
+          expect(ProjectTable.getProjectItem(db, item.id)?.title).toBe("新标题");
+        }
+      } finally {
+        unregisterContentSession(session);
+        doc.destroy();
+      }
     }
-  });
+  );
+
+  it.each(["", "默认文章标题"])(
+    "新建文章从“%s”改名并添加标签后，正文投影和重读保留新标题",
+    async initialTitle => {
+      // 用户反馈：标题只写进文章行，正文会话投影会在后续编辑时把旧标题写回来。
+      const article = ArticleTable.createArticle(db, {
+        title: initialTitle,
+        content: content as Descendant[],
+        contracts,
+        count: 0,
+        author: "",
+        tags: [],
+        links: [],
+        bannerBg: "",
+        isTop: false,
+        isDelete: false,
+      });
+      const body = requireFixture(ContentTable.getContentById(db, article.contentId), "文章正文");
+      const doc = new Doc();
+      const title = doc.getText("title");
+      title.insert(0, initialTitle);
+      const session = {
+        info: {
+          id: "article-title-and-tags",
+          mode: "local",
+          source: { contentCreatedAt: body.createTime },
+        },
+        doc,
+      } as unknown as RuntimeSession;
+      registerContentSession(db, article.contentId, session);
+      try {
+        const renamed = await executeDatabaseCommand(
+          db,
+          ArticleTable.getListenEvents()["update-article"],
+          db,
+          { ...article, title: "输入的新标题" }
+        );
+        const tagged = await executeDatabaseCommand(
+          db,
+          ArticleTable.getListenEvents()["update-article"],
+          db,
+          { ...article, title: "输入的新标题", tags: ["新标签"] }
+        );
+        projectContentTitle(db, article.contentId, title.toString());
+        expect(renamed.title).toBe("输入的新标题");
+        expect(tagged).toMatchObject({ title: "输入的新标题", tags: ["新标签"] });
+        expect(title.toString()).toBe("输入的新标题");
+        expect(ArticleTable.getArticleById(db, article.id)).toMatchObject({
+          title: "输入的新标题",
+          tags: ["新标签"],
+        });
+      } finally {
+        unregisterContentSession(session);
+        doc.destroy();
+      }
+    }
+  );
 
   it("解除最后实际挂载时不被仅摘目录留下的旧父引用阻挡", () => {
     const project = createProject("保留模式");
@@ -621,19 +705,19 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     ).toEqual([]);
   });
 
-  it("现状观察：无会话时标题只改当前条目，正文标题投影才统一同正文标题", () => {
+  it("未打开正文会话时改名也同步同正文文章，后续标题投影保持一致", () => {
     const project = createProject("项目甲");
     const document = addDocument(project.id);
     const article = requireFixture(
       ArticleTable.createArticleFromProjectItem(db, document.id),
       "派生文章"
     );
-    ProjectTable.updateProjectItem(db, { ...document, title: "条目独立改名" });
+    ProjectTable.updateProjectItem(db, { ...document, title: "共同改名" });
     expect(db.prepare("SELECT title FROM articles WHERE id=?").get(article.id)).toEqual({
-      title: "原始标题",
+      title: "共同改名",
     });
     expect(db.prepare("SELECT title FROM project_item WHERE id=?").get(document.id)).toEqual({
-      title: "条目独立改名",
+      title: "共同改名",
     });
     const revision = stored(document.contentId).revision;
     projectContentTitle(db, document.contentId, "正文会话标题");

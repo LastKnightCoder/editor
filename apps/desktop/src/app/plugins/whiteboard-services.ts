@@ -1,6 +1,10 @@
 import { IResourceService } from "@tau/shared/host-services";
 import { IMediaInfoService, IDownloadService } from "@tau/shared/media-services";
-import { IWhiteboardAuthorPermission } from "@tau/whiteboard/extensions";
+import {
+  ElementFieldInput,
+  IElementTextField,
+  IWhiteboardAuthorPermission,
+} from "@tau/whiteboard/extensions";
 import { IPluginStorage, type WhiteboardAPI } from "@tau/plugins/whiteboard";
 import type { PluginDefinition, PluginStorage } from "@tau/plugins";
 import { createServiceRegistry, type ServiceRegistry } from "@tau/shared/service-registry";
@@ -49,6 +53,7 @@ export function createWhiteboardPluginServices(
       };
     return createServiceRegistry(register => {
       register(IPluginStorage, storage);
+      register(IElementTextField, { Input: ElementFieldInput });
       register(IWhiteboardAuthorPermission, {
         assertActive: () => {
           current();

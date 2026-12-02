@@ -41,6 +41,8 @@ export interface CalendarEvent {
   calendarTitle: string | null;
   calendarColor: string | null;
   isInSystemEvent: boolean;
+  /** 地点文字（也可能是会议链接） */
+  location?: string | null;
 }
 
 export interface CreateCalendarEventInput {
@@ -56,6 +58,8 @@ export interface CreateCalendarEventInput {
   endTime?: number | null;
   color?: string | null;
   allDay: boolean;
+  /** 更新时缺省 = 不改，null = 清除 */
+  location?: string | null;
 }
 
 export interface UpdateCalendarEventInput extends CreateCalendarEventInput {

@@ -7,6 +7,7 @@
  */
 import { registerAgentEditExecution } from "./agent-run-events";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { currentPiHostExecution, type PiHostToolDefinition } from "./pi-host-tool";
 import type {
   AssistantMessage,
   Message,
@@ -18,6 +19,8 @@ import type {
 } from "@earendil-works/pi-ai";
 import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import type { AgentExecutionStamp } from "@tau/plugins/agent";
+import { parseAgentExecutionStamp } from "@tau/plugins/agent-protocol";
 import type { PiHostToolCallResult, PiHostToolSpec, PiToolCallPayload } from "@/types/pi-session";
 import type { RequestMessage, ResponseMessage } from "@/types";
 import { Role } from "@/constants";
@@ -278,18 +281,18 @@ export interface PiToolCallTarget {
   send(channel: "pi-tool-call" | "pi-tool-cancel", payload: PiToolCallPayload): void;
 }
 
+interface PendingPiToolCall {
+  resolve(result: AgentToolResult): void;
+  reject(error: Error): void;
+  onUpdate?(partial: AgentToolResult): void;
+  cancel(): void;
+  executionId: string;
+  toolCallId: string;
+  finishers: Set<() => void>;
+}
+
 export class PiToolCallBridge {
-  private readonly pending = new Map<
-    string,
-    {
-      resolve: (result: AgentToolResult) => void;
-      reject: (error: Error) => void;
-      onUpdate?: (partial: AgentToolResult) => void;
-      cancel: () => void;
-      executionId: string;
-      finishers: Set<() => void>;
-    }
-  >();
+  private readonly pending = new Map<string, PendingPiToolCall>();
 
   constructor(
     private readonly sender: PiToolCallTarget,
@@ -301,7 +304,8 @@ export class PiToolCallBridge {
     executionId: string | undefined,
     cleanup: () => void
   ): void {
-    const pending = this.pending.get(toolCallId);
+    const pending =
+      executionId === undefined ? undefined : this.findPending(toolCallId, executionId);
     if (!pending || pending.executionId !== executionId) {
       cleanup();
       return;
@@ -309,14 +313,36 @@ export class PiToolCallBridge {
     pending.finishers.add(cleanup);
   }
 
-  public toToolDefinitions(specs: PiHostToolSpec[]): ToolDefinition[] {
+  private findPending(toolCallId: string, executionId?: string) {
+    if (executionId !== undefined) {
+      const pending = this.pending.get(executionId);
+      return pending?.toolCallId === toolCallId ? pending : undefined;
+    }
+    let found: PendingPiToolCall | undefined;
+    for (const pending of this.pending.values()) {
+      if (pending.toolCallId !== toolCallId) continue;
+      if (found) return undefined;
+      found = pending;
+    }
+    return found;
+  }
+
+  public toToolDefinitions(specs: PiHostToolSpec[], toolSetId?: string): PiHostToolDefinition[] {
     return specs.map(spec => ({
       name: spec.name,
       label: spec.name,
       description: spec.description,
       parameters: spec.parameters as ToolDefinition["parameters"],
       execute: (toolCallId, params, signal, onUpdate) =>
-        this.execute(spec.name, toolCallId, params, signal, onUpdate),
+        this.execute(
+          spec.name,
+          toolCallId,
+          params,
+          signal,
+          onUpdate,
+          currentPiHostExecution(),
+          toolSetId
+        ),
     }));
   }
 
@@ -325,16 +351,20 @@ export class PiToolCallBridge {
     toolCallId: string,
     params: unknown,
     signal: AbortSignal | undefined,
-    onUpdate: ((partial: AgentToolResult) => void) | undefined
+    onUpdate: ((partial: AgentToolResult) => void) | undefined,
+    execution?: AgentExecutionStamp,
+    toolSetId?: string
   ): Promise<AgentToolResult> {
     return new Promise<AgentToolResult>((resolve, reject) => {
       const executionId = randomUUID();
       const payload = {
+        ...(toolSetId ? { toolSetId } : {}),
         sessionId: this.sessionId,
         toolCallId,
         toolName,
         args: params,
         executionId,
+        ...(execution ? { execution: parseAgentExecutionStamp(execution) } : {}),
       };
       const finishers = new Set<() => void>();
       if (toolName === "apply_content_edit_operations")
@@ -353,6 +383,7 @@ export class PiToolCallBridge {
       const pendingEntry = {
         finishers,
         executionId,
+        toolCallId,
         resolve: (result: AgentToolResult) => {
           cleanup();
           resolve(result);
@@ -370,10 +401,10 @@ export class PiToolCallBridge {
         },
         ...(onUpdate ? { onUpdate } : {}),
       };
-      this.pending.set(toolCallId, pendingEntry);
+      this.pending.set(executionId, pendingEntry);
       const onAbort = () => {
-        if (!this.pending.has(toolCallId)) return;
-        this.pending.delete(toolCallId);
+        if (this.pending.get(executionId) !== pendingEntry) return;
+        this.pending.delete(executionId);
         try {
           pendingEntry.cancel();
         } finally {
@@ -388,7 +419,7 @@ export class PiToolCallBridge {
       try {
         this.sender.send("pi-tool-call", payload);
       } catch (error) {
-        this.pending.delete(toolCallId);
+        this.pending.delete(executionId);
         pendingEntry.reject(error instanceof Error ? error : new Error(String(error)));
       }
     });
@@ -400,7 +431,7 @@ export class PiToolCallBridge {
     partial: Record<string, unknown>,
     executionId?: string
   ): void {
-    const pending = this.pending.get(toolCallId);
+    const pending = this.findPending(toolCallId, executionId);
     if (!pending || (executionId !== undefined && pending.executionId !== executionId)) return;
     pending.onUpdate?.({
       content: [],
@@ -414,9 +445,9 @@ export class PiToolCallBridge {
     result: PiHostToolCallResult,
     executionId?: string
   ): void {
-    const pending = this.pending.get(toolCallId);
+    const pending = this.findPending(toolCallId, executionId);
     if (!pending || (executionId !== undefined && pending.executionId !== executionId)) return;
-    this.pending.delete(toolCallId);
+    this.pending.delete(pending.executionId);
     if (result.isError || result.metadata?.isError === true) {
       pending.reject(new Error(result.modelContent ?? result.content ?? "工具执行失败"));
       return;
@@ -429,16 +460,16 @@ export class PiToolCallBridge {
 
   /** 渲染端回传执行失败 */
   public handleError(toolCallId: string, errorMessage: string, executionId?: string): void {
-    const pending = this.pending.get(toolCallId);
+    const pending = this.findPending(toolCallId, executionId);
     if (!pending || (executionId !== undefined && pending.executionId !== executionId)) return;
-    this.pending.delete(toolCallId);
+    this.pending.delete(pending.executionId);
     pending.reject(new Error(`工具执行失败：${errorMessage}`));
   }
 
   /** 渲染进程销毁/会话释放时中止全部挂起 */
   public dispose(): void {
-    for (const [toolCallId, pending] of this.pending) {
-      this.pending.delete(toolCallId);
+    for (const [executionId, pending] of this.pending) {
+      this.pending.delete(executionId);
       try {
         pending.cancel();
       } finally {

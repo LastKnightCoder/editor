@@ -1,15 +1,11 @@
-import { whiteboardT } from "../i18n-runtime";
+import { unflipPoint } from "../utils/tilt";
 import { menuText } from "../menu-i18n";
-import { Gauge, Link2, Minus, PenLine, Plus, Sparkles, Ungroup } from "lucide-react";
-import { v4 as getUuid } from "uuid";
-import { toast } from "@tau/ui";
+import { Gauge, Minus, PenLine, Plus, Sparkles } from "lucide-react";
 import {
   Board,
-  BoardElement,
   ContextMenuContext,
   IBoardPlugin,
   IElementCapabilities,
-  Operation,
   PluginContextMenuItem,
 } from "../types";
 import { HANDWRITE_TOOL_ID } from "../constants/tools";
@@ -25,14 +21,8 @@ import {
   CanvasUtil,
   BoardUtil,
   PathUtil,
-  applyHandwriteGroupIdPatch,
-  collectHandwriteGroupMembers,
   denormalizeOutline,
-  expandSelectionByHandwriteGroup,
   getDefaultHandwriteStyle,
-  getSharedHandwriteGroupId,
-  isHandwriteElement,
-  isMergeableHandwriteSelection,
   outlineToSvgPath,
   rebuildHandwriteGeometry,
   saveHandwriteStyle,
@@ -110,41 +100,6 @@ export class HandwritePlugin extends CommonPlugin implements IBoardPlugin {
     saveHandwriteStyle(nextStyle);
   }
 
-  private updateHandwriteGroup(
-    board: Board,
-    targetElements: BoardElement[],
-    nextGroupId: string | null
-  ): number {
-    const handwriteElements = targetElements.filter(isHandwriteElement);
-    if (handwriteElements.length === 0) return 0;
-
-    const nextElements = applyHandwriteGroupIdPatch(handwriteElements, nextGroupId);
-
-    const operations: Operation[] = [];
-
-    nextElements.forEach((nextElement, index) => {
-      const currentElement = handwriteElements[index];
-      const path = PathUtil.getPathByElement(board, currentElement);
-      if (!path) return;
-
-      operations.push(...BoardUtil.diffNodePatchOnly(currentElement, nextElement, path));
-    });
-
-    if (operations.length === 0) return 0;
-
-    operations.push({
-      type: "set_selection",
-      properties: board.selection,
-      newProperties: {
-        selectArea: null,
-        selectedElements: expandSelectionByHandwriteGroup(board, nextElements),
-      },
-    });
-
-    board.apply(operations);
-    return nextElements.length;
-  }
-
   getContextMenu(context: ContextMenuContext): PluginContextMenuItem[] {
     const { targetElements } = context;
     const items: PluginContextMenuItem[] = [];
@@ -157,51 +112,6 @@ export class HandwritePlugin extends CommonPlugin implements IBoardPlugin {
         priority: 115,
         onSelect: (ctx: ContextMenuContext) => {
           ctx.board.setActiveTool(HANDWRITE_TOOL_ID);
-        },
-      });
-    }
-
-    if (isMergeableHandwriteSelection(targetElements)) {
-      items.push({
-        key: "handwrite-merge-group",
-        ...menuText(context.board, "menus.handwrite.merge"),
-        icon: <Link2 size={14} />,
-        priority: 117,
-        onSelect: (ctx: ContextMenuContext) => {
-          const mergedCount = this.updateHandwriteGroup(ctx.board, ctx.targetElements, getUuid());
-          if (mergedCount > 0) {
-            toast.success(whiteboardT(ctx.board, "menus.handwrite.merged", { count: mergedCount }));
-          }
-        },
-      });
-    }
-
-    const sharedGroupId = getSharedHandwriteGroupId(targetElements);
-    const sharedGroupMembers = sharedGroupId
-      ? collectHandwriteGroupMembers(context.board, sharedGroupId)
-      : [];
-    if (
-      targetElements.length > 0 &&
-      targetElements.every(isHandwriteElement) &&
-      sharedGroupId &&
-      sharedGroupMembers.length > 1
-    ) {
-      items.push({
-        key: "handwrite-split-group",
-        ...menuText(context.board, "menus.handwrite.split"),
-        icon: <Ungroup size={14} />,
-        priority: 118,
-        onSelect: (ctx: ContextMenuContext) => {
-          const targetGroupId = getSharedHandwriteGroupId(ctx.targetElements);
-          if (!targetGroupId) return;
-          const members = collectHandwriteGroupMembers(ctx.board, targetGroupId);
-          if (members.length < 2) return;
-          const splitCount = this.updateHandwriteGroup(ctx.board, members, null);
-          if (splitCount > 0) {
-            toast.success(
-              whiteboardT(ctx.board, "menus.handwrite.splitResult", { count: splitCount })
-            );
-          }
         },
       });
     }
@@ -259,6 +169,7 @@ export class HandwritePlugin extends CommonPlugin implements IBoardPlugin {
   }
 
   isHit(_board: Board, element: HandwriteElement, x: number, y: number) {
+    const local = unflipPoint(element, element, CommonPlugin.toLocal(element, x, y));
     const outlinePoints = denormalizeOutline(element.outline, {
       x: element.x,
       y: element.y,
@@ -268,7 +179,7 @@ export class HandwritePlugin extends CommonPlugin implements IBoardPlugin {
 
     const pathData = outlineToSvgPath(outlinePoints);
     if (pathData) {
-      const isInPath = CanvasUtil.isPointInPath(new Path2D(pathData), x, y);
+      const isInPath = CanvasUtil.isPointInPath(new Path2D(pathData), local.x, local.y);
       if (isInPath) {
         return true;
       }

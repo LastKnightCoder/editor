@@ -1,10 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  ProjectItem,
-  EProjectItemType,
-  WebLinkSourceType,
-  WebLink,
-} from "@/types";
+import { ProjectItem, EProjectItemType, WebLinkSourceType, WebLink } from "@/types";
 import { getWebLinkById } from "@/commands";
 
 interface ProjectWebLinkMeta {
@@ -14,17 +9,13 @@ interface ProjectWebLinkMeta {
   linkId?: number;
 }
 
-const useProjectWebLinkMeta = (
-  projectItem?: Partial<ProjectItem> | null,
-): ProjectWebLinkMeta => {
+const useProjectWebLinkMeta = (projectItem?: Partial<ProjectItem> | null): ProjectWebLinkMeta => {
   const linkId =
-    projectItem?.refType === "web-link" && projectItem.refId
-      ? projectItem.refId
-      : undefined;
+    projectItem?.refType === "web-link" && projectItem.refId ? projectItem.refId : undefined;
 
   const refreshToken =
     projectItem?.projectItemType === EProjectItemType.WebView
-      ? projectItem?.updateTime
+      ? (projectItem?.metadataUpdateTime ?? projectItem?.updateTime)
       : undefined;
 
   const [link, setLink] = useState<WebLink | null>(null);

@@ -5,6 +5,7 @@ import {
   type TaskRecurrenceRule,
   type TaskRef,
 } from "./contracts";
+import { MAX_EVENT_LOCATION_LENGTH } from "../utils/eventLocation";
 
 export interface TaskSchema {
   type?: string;
@@ -31,6 +32,11 @@ const object = (properties: Record<string, TaskSchema>, required: string[] = [])
   additionalProperties: false,
 });
 const text: TaskSchema = { type: "string", minLength: 1, maxLength: 2000 };
+const location: TaskSchema = {
+  type: "string",
+  maxLength: MAX_EVENT_LOCATION_LENGTH,
+  format: "event-location",
+};
 const id: TaskSchema = { type: "integer", minimum: 1 };
 const boolean: TaskSchema = { type: "boolean" };
 const nullable = (schema: TaskSchema): TaskSchema => ({ anyOf: [schema, { type: "null" }] });
@@ -189,6 +195,7 @@ export const TASK_WRITE_SCHEMAS = {
       ...schedule.properties,
       startTimeZone: text,
       endTimeZone: text,
+      location: nullable(location),
       reminderOffsets,
       notes: { type: "object", additionalProperties: true },
     },
@@ -205,6 +212,7 @@ export const TASK_WRITE_SCHEMAS = {
         startTimeZone: text,
         endTimeZone: text,
         calendarId: id,
+        location: nullable(location),
         reminderOffsets,
         ensureNotes: boolean,
       }),
@@ -407,7 +415,8 @@ export function validateTaskValue(schema: TaskSchema, value: unknown, path = "�
   if (typeof value === "string") {
     if (
       value.trim().length < (schema.minLength ?? 0) ||
-      value.length > (schema.maxLength ?? Infinity)
+      (schema.format === "event-location" ? Array.from(value).length : value.length) >
+        (schema.maxLength ?? Infinity)
     )
       fail("长度不合法");
     if (schema.enum && !schema.enum.includes(value)) fail("不在允许值中");

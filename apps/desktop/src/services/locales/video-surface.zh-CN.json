@@ -12,5 +12,8 @@
   "command.play": "播放视频",
   "command.pause": "暂停视频",
   "source.providerMissing": "需要在插件中心安装并启用「{{provider}}」插件",
-  "tools.transcript": "视频笔记转录"
+  "tools.transcript": "视频笔记转录",
+  "tools.audioTranscript": "音频笔记转录",
+  "insert.failed": "插入笔记失败，请重试",
+  "insert.screenshotUnavailable": "无法截取当前画面，请等待视频加载后重试"
 }

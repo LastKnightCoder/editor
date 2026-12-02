@@ -10,7 +10,7 @@ WITH aliases(kind, table_name) AS (VALUES
   ('pdf','pdfs'), ('pdf-annotation','pdf_annotations'), ('pdf-bookmark','pdf_bookmarks'),
   ('daily','daily_notes'), ('daily-note','daily_notes'),
   ('diary','diary_segments'), ('diary-moment','diary_segments'), ('diary-entry','diary_entries'),
-  ('video-note','video_notes'), ('web-clip','web_clip'), ('web-note','web_note'),
+  ('video-note','video_notes'), ('audio-note','audio_note_sources'), ('web-clip','web_clip'), ('web-note','web_note'),
   ('vl-note','vl_note'), ('vibe-learning-resource','vibe_learning_resources'),
   ('flashcard','flashcards'), ('flashcard-deck','flashcard_decks'),
   ('todo','todo_item'), ('calendar-event','calendar_event'),

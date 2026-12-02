@@ -6,8 +6,16 @@ export class CollaborationClient {
   private pendingIdentities = new Map<string, Promise<DeviceIdentity>>();
   private readonly responseDates = new Map<string, number>();
   constructor(private store: CollaborationLocalStore) {}
-  private get nickname() {
+  get nickname() {
     return this.store.get("nickname", "Tau 用户");
+  }
+  setNickname(nickname: string): void {
+    this.store.set("nickname", nickname);
+  }
+  hasIdentity(url: string): boolean {
+    return (
+      this.identities.has(url) || Boolean(this.store.get<string | null>(`identity:${url}`, null))
+    );
   }
   saveIdentity(url: string, identity: DeviceIdentity) {
     this.store.set(`identity:${url}`, JSON.stringify(identity));

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Board.tsx 的导入链会拉到依赖 Electron bridge 的模块，在无 bridge 的 jsdom 环境下会抛错。
 
@@ -8,7 +8,7 @@ vi.mock("../../components/ArrowElementComponent", () => ({
   default: () => null,
 }));
 
-import type Board from "../../Board";
+import Board from "../../Board";
 import { ArrowElement, EArrowLineType, EMarkerType, Point, Selection } from "../../types";
 import { ArrowUtil } from "../../utils";
 import { ArrowPlugin } from "../ArrowPlugin";
@@ -164,5 +164,88 @@ describe("ArrowPlugin.isElementSelected", () => {
     const result = plugin.isElementSelected(stubBoard, arrow, selectArea(30, -5, 70, 5));
 
     expect(result).toBe(true);
+  });
+});
+
+describe("倾斜元素绑定的正交线", () => {
+  const boards: Board[] = [];
+  afterEach(() => boards.splice(0).forEach(board => board.destroy()));
+  const setup = () => {
+    const source = {
+      id: "source",
+      type: "tilted",
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 40,
+      rotation: 30,
+    };
+    const arrow = createArrow(
+      [
+        { x: 50 + 50 * Math.cos(Math.PI / 6), y: 45 },
+        { x: 50, y: 200 },
+      ],
+      undefined,
+      {
+        lineType: EArrowLineType.ORTHOGONAL,
+        source: { marker: EMarkerType.None, bindId: source.id, connectId: "right" },
+      }
+    );
+    const board = new Board(
+      [source, arrow],
+      { minX: 0, minY: 0, width: 800, height: 600, zoom: 1 },
+      { selectedElements: [], selectArea: null }
+    );
+    board.addPlugin({ name: "tilted", getRotation: (_board, element) => element.rotation });
+    board.addPlugin(plugin);
+    boards.push(board);
+    return { board, arrow };
+  };
+
+  it("命中和导出的外框、框选均覆盖实际绘制的伸出段", () => {
+    const { board, arrow } = setup();
+    const path = ArrowUtil.getArrowPath({
+      lineType: arrow.lineType,
+      points: arrow.points,
+      sourceMarker: arrow.source.marker,
+      targetMarker: arrow.target.marker,
+      sourceConnectId: arrow.source.connectId,
+      sourceRotation: 30,
+    });
+    const vertices = [...path.matchAll(/[ML]\s+([-\d.]+)\s+([-\d.]+)/g)].map(match => ({
+      x: Number(match[1]),
+      y: Number(match[2]),
+    }));
+    expect(vertices.length).toBeGreaterThan(0);
+    const bounds = plugin.getBounds(board, arrow);
+    for (const point of vertices) {
+      expect(point.x).toBeGreaterThanOrEqual(bounds.minX);
+      expect(point.x).toBeLessThanOrEqual(bounds.maxX);
+      expect(point.y).toBeGreaterThanOrEqual(bounds.minY);
+      expect(point.y).toBeLessThanOrEqual(bounds.maxY);
+    }
+    const a = vertices[1],
+      b = vertices[2];
+    const x = (a.x + b.x) / 2,
+      y = (a.y + b.y) / 2;
+    expect(plugin.isElementSelected(board, arrow, selectArea(x - 1, y - 1, x + 1, y + 1))).toBe(
+      true
+    );
+  });
+
+  it("绑定元素角度变化或被删除后，几何查询不继续使用旧元素", () => {
+    const { board, arrow } = setup();
+    const tilted = plugin.getBounds(board, arrow);
+    board.apply({
+      type: "set_node",
+      path: [0],
+      properties: { rotation: 30 },
+      newProperties: { rotation: 0 },
+    });
+    expect(plugin.getBounds(board, arrow).maxX).toBeLessThan(tilted.maxX);
+    board.apply({ type: "remove_node", path: [0], node: board.children[0] });
+    expect(plugin.getBounds(board, arrow).maxX).toBe(
+      Math.max(...arrow.points.map(point => point.x))
+    );
   });
 });

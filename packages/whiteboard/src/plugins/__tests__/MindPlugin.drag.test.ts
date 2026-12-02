@@ -519,7 +519,7 @@ describe("MindPlugin 思维导图节点拖拽", () => {
     expect(board.children[0]).toMatchObject({ id: "root", x: 300, y: 100 });
   });
 
-  it("按住 Alt 拖拽根节点不吸附", () => {
+  it("拖动中按住 Ctrl 时根节点不吸附", () => {
     const child = createMindNode("child", { x: 136, y: 0, level: 2 });
     const root = createMindNode("root", { children: [child] });
     const geometry = {
@@ -534,7 +534,7 @@ describe("MindPlugin 思维导图节点拖拽", () => {
     const { board } = createBoard([root, geometry]);
 
     board.onPointerDown(pointerEvent(10, 20));
-    board.onGlobalPointerMove(pointerEvent(308, 116, 1, { altKey: true }));
+    board.onGlobalPointerMove(pointerEvent(308, 116, 1, { ctrlKey: true }));
     flushPointerMove();
 
     expect(board.children[0]).toMatchObject({ id: "root", x: 298, y: 96 });

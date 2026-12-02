@@ -1,6 +1,7 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { readPluginPackage } from "./plugin-package";
+import { getPluginPackageLoader } from "./plugin-package-loader";
+import client from "../../../package.json";
 import { assertLocalId } from "@tau/plugins/package";
 import type { PluginRenderContext, PublishedPluginRender } from "@tau/plugins/rendering";
 import type { DesktopPluginPackage as DevelopmentPluginPackage } from "../../../shared/plugin-package";
@@ -34,7 +35,7 @@ export async function readPublishPlugins(
     assertLocalId(selection.id);
     if (ids.has(selection.id)) throw new Error("发布插件重复");
     ids.add(selection.id);
-    const artifact = await readPluginPackage(path.join(root, selection.id));
+    const artifact = await getPluginPackageLoader(root, client.version).load(selection.id);
     if (
       artifact.manifest.id !== selection.id ||
       (artifact.manifest.formatVersion === 2 && !artifact.manifest.editor) ||

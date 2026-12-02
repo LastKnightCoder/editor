@@ -4,6 +4,11 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import ChatSessionTable from "../tables/chat-session";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, resolve, sep } from "node:path";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { adoptPiSessionCatalog } from "../pi-session-adoption";
 
 let nativeAvailable = true;
 try {
@@ -15,6 +20,18 @@ try {
 
 describe.skipIf(!nativeAvailable)("ChatSessionTable", () => {
   let db: Database.Database;
+  const directories: string[] = [];
+  const native = (id: string, directory?: string, parentSession?: string) => {
+    if (!directory) {
+      directory = mkdtempSync(resolve(tmpdir(), "tau-session-adoption-"));
+      directories.push(directory);
+    }
+    const manager = SessionManager.create(directory, directory, { id, parentSession });
+    manager.appendMessage({ role: "user", content: "native question", timestamp: 1 });
+    const sessionFile = manager.getSessionFile();
+    if (!sessionFile) throw new Error("Native test session is missing its file");
+    return { sessionId: manager.getSessionId(), sessionFile, sessionManager: manager };
+  };
 
   beforeEach(() => {
     db = new Database(":memory:");
@@ -38,7 +55,14 @@ describe.skipIf(!nativeAvailable)("ChatSessionTable", () => {
     `);
   });
 
-  afterEach(() => db.close());
+  afterEach(() => {
+    db.close();
+    for (const directory of directories.splice(0)) {
+      if (!resolve(directory).startsWith(resolve(tmpdir()) + sep))
+        throw new Error("Test cleanup escaped temporary directory");
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 
   const create = (id: string, extra: Record<string, unknown> = {}) =>
     ChatSessionTable.create(db, {
@@ -48,6 +72,72 @@ describe.skipIf(!nativeAvailable)("ChatSessionTable", () => {
       title: id,
       ...extra,
     });
+
+  it("采用已有原生文件时保留目标目录的用户元数据，并按真实投影更新消息数", () => {
+    const session = native("existing-native");
+    const original = create(session.sessionId, {
+      sessionFile:
+        process.platform === "win32"
+          ? basename(session.sessionFile).toUpperCase()
+          : basename(session.sessionFile),
+      scope: "pdf-chat",
+      domainRef: "pdf-target",
+      title: "用户保留的标题",
+      titleDirty: true,
+      groupId: 7,
+      orderNum: 3,
+      archived: true,
+      source: "mobile",
+    });
+    session.sessionManager.appendSessionInfo("native file title");
+    const result = adoptPiSessionCatalog(db, "target.db", session);
+    expect(result.row).toMatchObject({
+      id: original.id,
+      sessionFile: original.sessionFile,
+      title: original.title,
+      titleDirty: original.titleDirty,
+      scope: original.scope,
+      domainRef: original.domainRef,
+      source: original.source,
+      groupId: original.groupId,
+      orderNum: original.orderNum,
+      archived: original.archived,
+      cwd: session.sessionManager.getCwd(),
+      messageCount: 1,
+    });
+    expect(result.conversationKey).toBe(`target\u0000pdf-chat:${original.id}`);
+    expect(adoptPiSessionCatalog(db, "target", session).changed).toBe(false);
+  });
+
+  it("原生分叉只继承同库父文件的所属对象，跨库同名文件不能误认父会话", () => {
+    const parent = native("parent-native");
+    const original = create(parent.sessionId, {
+      sessionFile: basename(parent.sessionFile),
+      scope: "video-note-chat",
+      domainRef: "video-target",
+    });
+    const child = native("child-native", parent.sessionManager.getCwd(), parent.sessionFile);
+    expect(adoptPiSessionCatalog(db, "target", child).row).toMatchObject({
+      scope: original.scope,
+      domainRef: original.domainRef,
+    });
+    const foreign = native("foreign-native", undefined, parent.sessionFile);
+    expect(adoptPiSessionCatalog(db, "target", foreign).row).toMatchObject({
+      scope: "main-chat",
+      domainRef: null,
+    });
+    expect(ChatSessionTable.getById(db, original.id)).toEqual(original);
+  });
+
+  it("同身份指向不同原生文件时回滚采用，原目录不能被静默覆盖", () => {
+    const session = native("duplicate-native");
+    const original = create(session.sessionId, {
+      sessionFile: "original-file.jsonl",
+      title: "保留",
+    });
+    expect(() => adoptPiSessionCatalog(db, "target", session)).toThrow("不同会话文件");
+    expect(ChatSessionTable.getById(db, original.id)).toEqual(original);
+  });
 
   it("手机创建的会话保留来源，不伪装为桌面会话", () => {
     create("mobile-session", { source: "mobile" });

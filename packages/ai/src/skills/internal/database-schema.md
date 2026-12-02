@@ -4,6 +4,8 @@
 
 ## 规则
 
+- 卡片、文章、项目文档的相同非零 `content_id` 共用标签；白板与指向它的白板项目条目共用标签。关联时合并已有标签，后续标签替换、删除和清空同步到同组入口；独立正文不受影响。
+
 - 只查询当前主库；`sql_query` 只允许单条 SELECT/WITH/EXPLAIN 或受限结构 PRAGMA。
 - 独立分配的整数 `id` 统一使用 `AUTOINCREMENT`，下表主键定义按类型简写；`library_identity.id` 固定为 1，`content_id` 等从属主键不独立分配。
 - 优先显式列名、必要 JOIN、WHERE 和 LIMIT；默认最多返回 200 行。
@@ -23,7 +25,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `schema_meta`
 
-桌面与移动共用的数据库版本及结构指纹；应用只打开当前基线。复制安装由宿主事务控制，正文整篇替换的旧块清理只在来源写入执行，远端已规划的块变化同事务安装。
+桌面与移动共用的数据库版本及结构指纹；应用只打开当前基线。
 
 | 字段         | SQLite 定义                 |
 | ------------ | --------------------------- |
@@ -47,7 +49,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 当前正文的顶层块，单块编辑仅更新对应行；完整正文从 `content_snapshots` 视图读取。
 
-| 字段         | 类型                                                         |
+| 字段         | SQLite 定义                                                  |
 | ------------ | ------------------------------------------------------------ |
 | `content_id` | `INTEGER NOT NULL REFERENCES contents(id) ON DELETE CASCADE` |
 | `block_id`   | `TEXT NOT NULL`                                              |
@@ -59,7 +61,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 元素节点到顶层块的归属，支持按变更节点定位受影响正文块。
 
-| 字段         | 类型               |
+| 字段         | SQLite 定义        |
 | ------------ | ------------------ |
 | `content_id` | `INTEGER NOT NULL` |
 | `node_id`    | `TEXT NOT NULL`    |
@@ -69,7 +71,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 正文块字数所用的声明规则及当前整篇结构预算，保存为 JSON；规则变化时重算一次已有块的字数。
 
-| 字段         | 类型                                                            |
+| 字段         | SQLite 定义                                                     |
 | ------------ | --------------------------------------------------------------- |
 | `content_id` | `INTEGER PRIMARY KEY REFERENCES contents(id) ON DELETE CASCADE` |
 | `rules`      | `TEXT NOT NULL`                                                 |
@@ -101,38 +103,21 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `content_history_versions`
 
-随资料库同步的正文历史。版本身份稳定，回放和撤销按同一篇正文内的身份引用定位。
+随资料库同步的正文历史。版本身份稳定，回放和撤销按同一篇正文内的身份引用定位。每篇保留最近 100 条编辑记录；retired 版本仅作依赖或去重标记，不显示为恢复点。payload_codec 为 raw 或 gzip-v1，通过历史入口解码；已退役且无依赖的 payload 为空。
 
-| 字段          | SQLite 定义                                                                 |
-| ------------- | --------------------------------------------------------------------------- |
-| `id`          | `TEXT NOT NULL PRIMARY KEY`                                                 |
-| `document_id` | `TEXT NOT NULL REFERENCES content_documents(document_id) ON DELETE CASCADE` |
-| `sequence`    | `INTEGER NOT NULL DEFAULT -1`                                               |
-| `version_key` | `TEXT NOT NULL`                                                             |
-| `previous_id` | `TEXT REFERENCES content_history_versions(id)`                              |
-| `target_id`   | `TEXT REFERENCES content_history_versions(id)`                              |
-| `checkpoint`  | `INTEGER NOT NULL`                                                          |
-| `metadata`    | `TEXT NOT NULL`                                                             |
-| `state`       | `BLOB`                                                                      |
-| `retired`     | `INTEGER NOT NULL DEFAULT 0`                                                |
-
-### `content_document_history_receipts`
-
-本机归档已覆盖的正文检查点水位，不随资料库复制。
-
-| 字段         | SQLite 定义                                                                               |
-| ------------ | ----------------------------------------------------------------------------------------- |
-| `content_id` | `INTEGER NOT NULL PRIMARY KEY REFERENCES content_documents(content_id) ON DELETE CASCADE` |
-| `state_hash` | `TEXT NOT NULL`                                                                           |
-
-### `content_history_resources`
-
-封口历史版本的资源依赖与原载荷／回放状态摘要，无法证明来源的旧路径只保留摘要。
-
-| 字段         | SQLite 定义                                                                           |
-| ------------ | ------------------------------------------------------------------------------------- |
-| `version_id` | `TEXT NOT NULL PRIMARY KEY REFERENCES content_history_versions(id) ON DELETE CASCADE` |
-| `data`       | `TEXT NOT NULL CHECK(json_valid(data))`                                               |
+| 字段            | SQLite 定义                                                                                                            |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `id`            | `TEXT NOT NULL PRIMARY KEY`                                                                                            |
+| `document_id`   | `TEXT NOT NULL REFERENCES content_documents(document_id) ON DELETE CASCADE`                                            |
+| `sequence`      | `INTEGER NOT NULL DEFAULT -1 CHECK (sequence>=-1)`                                                                     |
+| `version_key`   | `TEXT NOT NULL`                                                                                                        |
+| `previous_id`   | `TEXT REFERENCES content_history_versions(id) DEFERRABLE INITIALLY DEFERRED`                                           |
+| `target_id`     | `TEXT REFERENCES content_history_versions(id) DEFERRABLE INITIALLY DEFERRED`                                           |
+| `checkpoint`    | `INTEGER NOT NULL CHECK (checkpoint IN (0,1))`                                                                         |
+| `metadata`      | `TEXT NOT NULL`                                                                                                        |
+| `payload_codec` | `TEXT NOT NULL DEFAULT 'raw' CHECK(payload_codec IN ('raw','gzip-v1') AND (payload_codec='raw' OR length(state)>=54))` |
+| `state`         | `BLOB CHECK (length(state) BETWEEN 1 AND 8388608)`                                                                     |
+| `retired`       | `INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0,1))`                                                                  |
 
 ### `content_contract_definitions`
 
@@ -145,7 +130,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `content_documents`
 
-正文的稳定身份、存储格式与不可变契约目录，与 `contents` 同归属；存储格式 4 为整篇快照、5 为分块，契约定义从共享表装载，正文协作协议仍为 2。`state_established` 为曾建立协同状态的宿主标记，不应手动重置；它不是二进制完整性校验。不要整列返回 `contract_ids`。
+正文的稳定身份、存储格式与不可变契约目录，与 `contents` 同归属；存储格式 4 为整篇快照、5 为分块，契约定义从共享表装载，正文协作协议仍为 2。不要整列返回 `contract_ids`。
 
 | 字段                     | SQLite 定义                                                     |
 | ------------------------ | --------------------------------------------------------------- |
@@ -158,20 +143,9 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `migration_operation_id` | `TEXT`                                                          |
 | `migration_receipt`      | `TEXT`                                                          |
 
-### `content_document_states`
-
-与主库投影同事务保存的完整正文协同检查点，包含原始结构身份与删除信息。`projection_revision` 只表示对应的可读投影；`state_hash` 包含标题、隐藏结构及删除变化。不要返回 `state` 二进制载荷。
-
-| 字段                  | SQLite 定义                                                                      |
-| --------------------- | -------------------------------------------------------------------------------- |
-| `content_id`          | `INTEGER PRIMARY KEY REFERENCES content_documents(content_id) ON DELETE CASCADE` |
-| `projection_revision` | `TEXT NOT NULL`                                                                  |
-| `state_hash`          | `TEXT NOT NULL`                                                                  |
-| `state`               | `BLOB NOT NULL`                                                                  |
-
 ### `entity_identities`
 
-库内实体稳定身份到本地记录的映射。同一对象可保留多个并发建立的稳定名称；名称各自保留退役状态，本机绑定按名称排序选取已有有效名称。支持正文、卡片、文章、日记片段、项目条目、白板、白板页、数据表与视频笔记；来源物理删除退役全部有效名称，复制安装使用收到的退役事实，数值主键和创建时间同时复用也不能继承原身份。
+库内实体稳定身份到本地记录的映射。支持正文、卡片、文章、日记片段、项目条目、白板、白板页、数据表与视频笔记；物理删除触发器退役身份，数值主键和创建时间同时复用也不能继承原身份。
 
 | 字段          | SQLite 定义        |
 | ------------- | ------------------ |
@@ -198,57 +172,57 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 助理业务操作的执行回执与撤销材料；不要将快照列整列返回模型。
 
-| 字段               | SQLite 定义                 |
-| ------------------ | --------------------------- |
-| `id`               | `TEXT PRIMARY KEY NOT NULL` |
-| `batch_id`         | `TEXT NOT NULL`             |
-| `request_id`       | `TEXT NOT NULL UNIQUE`      |
-| `tool_name`        | `TEXT NOT NULL`             |
-| `request_hash`     | `TEXT NOT NULL`             |
-| `request_json`     | `TEXT`                      |
-| `conversation_key` | `TEXT`                      |
-| `status`           | `TEXT NOT NULL`             |
-| `phase`            | `TEXT NOT NULL`             |
-| `before_json`      | `TEXT`                      |
-| `after_json`       | `TEXT`                      |
-| `result_json`      | `TEXT`                      |
-| `error_json`       | `TEXT`                      |
-| `create_time`      | `INTEGER NOT NULL`          |
-| `update_time`      | `INTEGER NOT NULL`          |
-| `undo_until`       | `INTEGER NOT NULL`          |
+| 字段               | SQLite 定义                                                                |
+| ------------------ | -------------------------------------------------------------------------- |
+| `id`               | `TEXT PRIMARY KEY NOT NULL`                                                |
+| `batch_id`         | `TEXT NOT NULL`                                                            |
+| `request_id`       | `TEXT NOT NULL UNIQUE`                                                     |
+| `tool_name`        | `TEXT NOT NULL`                                                            |
+| `request_hash`     | `TEXT NOT NULL`                                                            |
+| `request_json`     | `TEXT`                                                                     |
+| `conversation_key` | `TEXT`                                                                     |
+| `status`           | `TEXT NOT NULL CHECK(status IN ('pending','succeeded','failed','undone'))` |
+| `phase`            | `TEXT NOT NULL`                                                            |
+| `before_json`      | `TEXT`                                                                     |
+| `after_json`       | `TEXT`                                                                     |
+| `result_json`      | `TEXT`                                                                     |
+| `error_json`       | `TEXT`                                                                     |
+| `create_time`      | `INTEGER NOT NULL`                                                         |
+| `update_time`      | `INTEGER NOT NULL`                                                         |
+| `undo_until`       | `INTEGER NOT NULL`                                                         |
 
 ### `plugin_operations`
 
 插件对业务数据的可恢复操作（当前为删除）。`action` 为 `delete`；`entity` 为 `card` / `article` / `todo` / `event`；`payload` 为恢复所需的 JSON（卡片、文章是删除前的行快照，待办与日程是助理操作 ID），不要整列返回；`restored_time` 非空表示已恢复。写入新记录时清除超过 7 天的记录。
 
-| 字段            | SQLite 定义                |
-| --------------- | -------------------------- |
-| `id`            | `INTEGER PRIMARY KEY`      |
-| `plugin_id`     | `TEXT NOT NULL`            |
-| `action`        | `TEXT NOT NULL`            |
-| `entity`        | `TEXT NOT NULL`            |
-| `entity_id`     | `TEXT NOT NULL`            |
-| `title`         | `TEXT NOT NULL DEFAULT ''` |
-| `payload`       | `TEXT NOT NULL`            |
-| `create_time`   | `INTEGER NOT NULL`         |
-| `restored_time` | `INTEGER`                  |
+| 字段            | SQLite 定义                         |
+| --------------- | ----------------------------------- |
+| `id`            | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `plugin_id`     | `TEXT NOT NULL`                     |
+| `action`        | `TEXT NOT NULL`                     |
+| `entity`        | `TEXT NOT NULL`                     |
+| `entity_id`     | `TEXT NOT NULL`                     |
+| `title`         | `TEXT NOT NULL DEFAULT ''`          |
+| `payload`       | `TEXT NOT NULL`                     |
+| `create_time`   | `INTEGER NOT NULL`                  |
+| `restored_time` | `INTEGER`                           |
 
 ### `plugin_entities`
 
 插件自建的内容（如周记），每项持有一份 `contents` 正文。`(plugin_id, kind, key)` 唯一，`kind` 与 `key` 由插件定义；`meta` 为插件附带的 JSON；`orphaned_time` 是旧版本留下的标记。卸载默认保留数据，用户可在卸载时选择清除。
 
-| 字段            | SQLite 定义                  |
-| --------------- | ---------------------------- |
-| `id`            | `INTEGER PRIMARY KEY`        |
-| `plugin_id`     | `TEXT NOT NULL`              |
-| `kind`          | `TEXT NOT NULL`              |
-| `key`           | `TEXT NOT NULL`              |
-| `title`         | `TEXT NOT NULL DEFAULT ''`   |
-| `content_id`    | `INTEGER NOT NULL`           |
-| `meta`          | `TEXT NOT NULL DEFAULT '{}'` |
-| `create_time`   | `INTEGER NOT NULL`           |
-| `update_time`   | `INTEGER NOT NULL`           |
-| `orphaned_time` | `INTEGER`                    |
+| 字段            | SQLite 定义                         |
+| --------------- | ----------------------------------- |
+| `id`            | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `plugin_id`     | `TEXT NOT NULL`                     |
+| `kind`          | `TEXT NOT NULL`                     |
+| `key`           | `TEXT NOT NULL`                     |
+| `title`         | `TEXT NOT NULL DEFAULT ''`          |
+| `content_id`    | `INTEGER NOT NULL`                  |
+| `meta`          | `TEXT NOT NULL DEFAULT '{}'`        |
+| `create_time`   | `INTEGER NOT NULL`                  |
+| `update_time`   | `INTEGER NOT NULL`                  |
+| `orphaned_time` | `INTEGER`                           |
 
 ### `plugin_entity_kinds`
 
@@ -349,8 +323,6 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `todo_recurrence_history`
 
-`create_time` 是分段建立时间；`rule_create_time`／`rule_update_time` 保留当前规则对象的来源时间。旧分段没有证据时保持 NULL，不从同步时间或其他分段推造。
-
 | 字段               | SQLite 定义                 |
 | ------------------ | --------------------------- |
 | `series_id`        | `TEXT PRIMARY KEY NOT NULL` |
@@ -363,8 +335,6 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `rule_update_time` | `INTEGER`                   |
 
 ### `todo_occurrence_override`
-
-`state_json` 保存 completedAt、skipped、completionCreatedAt 和 scheduledAt；completionCreatedAt 是当前或最近一次完成／跳过记录的来源创建时间，不代表当前仍完成。创建时间未知时不填接收时间；取消后保留历史元数据，再次建立记录时写新时间。合并与接管边界见 [数据库增量复制](/docs/architecture/database-replication.md)。
 
 | 字段              | SQLite 定义        |
 | ----------------- | ------------------ |
@@ -383,37 +353,27 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `series_id`         | `TEXT NOT NULL`       |
 | `occurrence_date`   | `TEXT NOT NULL`       |
 
-### `todo_recurrence_projection_state`
-
-本机读取投影的接管回执；事实删除后仅清理已接管的旧规则／完成行，不据此删除未决遗留材料。
-
-| 字段              | SQLite 定义           |
-| ----------------- | --------------------- |
-| `todo_item_id`    | `INTEGER PRIMARY KEY` |
-| `todo_created_at` | `INTEGER NOT NULL`    |
-| `recurrence_id`   | `INTEGER`             |
-
 ### `item_reminder`
 
 待办与日程的提醒。`owner_type='todo'` 只存首个之外的追加提醒（首个在 `todo_item.remind_before`）；`owner_type='event'` 存日程的全部提醒。`offset_ms` 为基准时刻减提醒时刻（毫秒），全天日程以当天零点为基准。
 
-| 字段         | SQLite 定义        |
-| ------------ | ------------------ |
-| `owner_type` | `TEXT NOT NULL`    |
-| `owner_id`   | `INTEGER NOT NULL` |
-| `offset_ms`  | `INTEGER NOT NULL` |
+| 字段         | SQLite 定义                                           |
+| ------------ | ----------------------------------------------------- |
+| `owner_type` | `TEXT NOT NULL CHECK(owner_type IN ('todo','event'))` |
+| `owner_id`   | `INTEGER NOT NULL`                                    |
+| `offset_ms`  | `INTEGER NOT NULL`                                    |
 
 ### `data_change_log`
 
 业务变化身份日志，位于 52_data_changes 分片，先建日志再建保留边界。持久触发器与业务事务共同提交、回滚，覆盖独立及正文待办、日程、目录及提醒/备注投影/关联变化。只含身份，不含正文或凭据；序号由 SQLite 分配，不依赖时钟。索引 `idx_data_change_domain_seq(domain,seq)` 用于按请求域续读。
 
-| 字段        | SQLite 定义                         |
-| ----------- | ----------------------------------- |
-| `seq`       | `INTEGER PRIMARY KEY AUTOINCREMENT` |
-| `domain`    | `TEXT NOT NULL`                     |
-| `entity_id` | `TEXT NOT NULL`                     |
-| `operation` | `TEXT NOT NULL`                     |
-| `action`    | `TEXT`                              |
+| 字段        | SQLite 定义                                             |
+| ----------- | ------------------------------------------------------- |
+| `seq`       | `INTEGER PRIMARY KEY AUTOINCREMENT`                     |
+| `domain`    | `TEXT NOT NULL`                                         |
+| `entity_id` | `TEXT NOT NULL`                                         |
+| `operation` | `TEXT NOT NULL CHECK(operation IN ('upsert','delete'))` |
+| `action`    | `TEXT CHECK(action IN ('created','updated','deleted'))` |
 
 `operation` 为 upsert/delete；删除保留删除前身份。`action` 为 created/updated/deleted，用于对象通知；历史记录为空，不猜测补齐。日志有界裁剪，旧游标不能把缺失历史当作空结果。备注投影通过 `idx_calendar_event_detail_content(detail_content_id)` 定位所属日程，不扫描其他日程。
 
@@ -421,12 +381,12 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 单行 main 保存变更读取协议与已经裁剪的序号边界。清理日志与更新边界同事务；本机工作区代次和授权修订保存在主库同步范围之外，不写本表。
 
-| 字段               | SQLite 定义                       |
-| ------------------ | --------------------------------- |
-| `id`               | `TEXT PRIMARY KEY NOT NULL`       |
-| `protocol_version` | `INTEGER NOT NULL`                |
-| `pruned_through`   | `INTEGER NOT NULL DEFAULT 0`      |
-| `retention`        | `INTEGER NOT NULL DEFAULT 100000` |
+| 字段               | SQLite 定义                                          |
+| ------------------ | ---------------------------------------------------- |
+| `id`               | `TEXT PRIMARY KEY NOT NULL CHECK(id='main')`         |
+| `protocol_version` | `INTEGER NOT NULL`                                   |
+| `pruned_through`   | `INTEGER NOT NULL DEFAULT 0`                         |
+| `retention`        | `INTEGER NOT NULL DEFAULT 100000 CHECK(retention>0)` |
 
 ### `document_task_identities`
 
@@ -448,7 +408,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 | 字段               | SQLite 定义                                          |
 | ------------------ | ---------------------------------------------------- |
-| `id`               | `TEXT PRIMARY KEY NOT NULL`                          |
+| `id`               | `TEXT PRIMARY KEY NOT NULL CHECK(id='main')`         |
 | `version`          | `INTEGER NOT NULL`                                   |
 | `after_content_id` | `INTEGER NOT NULL DEFAULT 0`                         |
 | `ready`            | `INTEGER NOT NULL DEFAULT 0`                         |
@@ -456,7 +416,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `document_task_projection_errors`
 
-无法解析或身份重复时持久记录错误，保留旧任务身份，拒绝完成正文变化检查点；正文修复后捕获触发器清除对应错误。
+无法解析或身份重复时持久记录错误，保留旧任务身份，拒绝完成正文变化检查点；正文修复后捕获触发器清除对应错误。重复身份按当前正文片段的 JSON 检查，不扫描其他正文。
 
 | 字段         | SQLite 定义        |
 | ------------ | ------------------ |
@@ -470,14 +430,14 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 `content` 非空时承载整篇快照，为 NULL 时当前正文由 `content_document_blocks` 持有。读取正文使用 `content_snapshots`，不要把 NULL 当作空正文。
 
-| 字段          | SQLite 定义           |
-| ------------- | --------------------- |
-| `id`          | `INTEGER PRIMARY KEY` |
-| `create_time` | `INTEGER NOT NULL`    |
-| `update_time` | `INTEGER NOT NULL`    |
-| `content`     | `TEXT`                |
-| `count`       | `INTEGER DEFAULT 0`   |
-| `ref_count`   | `INTEGER DEFAULT 0`   |
+| 字段          | SQLite 定义                         |
+| ------------- | ----------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time` | `INTEGER NOT NULL`                  |
+| `update_time` | `INTEGER NOT NULL`                  |
+| `content`     | `TEXT`                              |
+| `count`       | `INTEGER DEFAULT 0`                 |
+| `ref_count`   | `INTEGER DEFAULT 0`                 |
 
 ### `content_ai_meta`
 
@@ -550,16 +510,16 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `white_board_contents`
 
-| 字段          | SQLite 定义                    |
-| ------------- | ------------------------------ |
-| `id`          | `INTEGER PRIMARY KEY NOT NULL` |
-| `create_time` | `INTEGER NOT NULL`             |
-| `update_time` | `INTEGER NOT NULL`             |
-| `name`        | `TEXT`                         |
-| `data`        | `TEXT`                         |
-| `ref_count`   | `INTEGER DEFAULT 0`            |
-| `img_url`     | `TEXT DEFAULT ''`              |
-| `page_key`    | `TEXT`                         |
+| 字段          | SQLite 定义                                  |
+| ------------- | -------------------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL` |
+| `create_time` | `INTEGER NOT NULL`                           |
+| `update_time` | `INTEGER NOT NULL`                           |
+| `name`        | `TEXT`                                       |
+| `data`        | `TEXT`                                       |
+| `ref_count`   | `INTEGER DEFAULT 0`                          |
+| `img_url`     | `TEXT DEFAULT ''`                            |
+| `page_key`    | `TEXT`                                       |
 
 ### `white_board_content_pending_releases`
 
@@ -572,45 +532,45 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `white_boards`
 
-| 字段                            | SQLite 定义                    |
-| ------------------------------- | ------------------------------ |
-| `id`                            | `INTEGER PRIMARY KEY NOT NULL` |
-| `create_time`                   | `INTEGER NOT NULL`             |
-| `update_time`                   | `INTEGER NOT NULL`             |
-| `tags`                          | `TEXT`                         |
-| `title`                         | `TEXT`                         |
-| `description`                   | `TEXT`                         |
-| `snapshot`                      | `TEXT`                         |
-| `white_board_content_ids`       | `TEXT DEFAULT '[]'`            |
-| `active_white_board_content_id` | `INTEGER DEFAULT NULL`         |
+| 字段                            | SQLite 定义                                  |
+| ------------------------------- | -------------------------------------------- |
+| `id`                            | `INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL` |
+| `create_time`                   | `INTEGER NOT NULL`                           |
+| `update_time`                   | `INTEGER NOT NULL`                           |
+| `tags`                          | `TEXT`                                       |
+| `title`                         | `TEXT`                                       |
+| `description`                   | `TEXT`                                       |
+| `snapshot`                      | `TEXT`                                       |
+| `white_board_content_ids`       | `TEXT DEFAULT '[]'`                          |
+| `active_white_board_content_id` | `INTEGER DEFAULT NULL`                       |
 
 ### `cards`
 
-| 字段          | SQLite 定义           |
-| ------------- | --------------------- |
-| `id`          | `INTEGER PRIMARY KEY` |
-| `create_time` | `INTEGER NOT NULL`    |
-| `update_time` | `INTEGER NOT NULL`    |
-| `tags`        | `TEXT`                |
-| `content_id`  | `INTEGER`             |
-| `is_top`      | `INTEGER DEFAULT 0`   |
+| 字段          | SQLite 定义                         |
+| ------------- | ----------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time` | `INTEGER NOT NULL`                  |
+| `update_time` | `INTEGER NOT NULL`                  |
+| `tags`        | `TEXT`                              |
+| `content_id`  | `INTEGER`                           |
+| `is_top`      | `INTEGER DEFAULT 0`                 |
 
 ### `articles`
 
-| 字段              | SQLite 定义             |
-| ----------------- | ----------------------- |
-| `id`              | `INTEGER PRIMARY KEY`   |
-| `title`           | `TEXT NOT NULL`         |
-| `author`          | `TEXT`                  |
-| `create_time`     | `INTEGER NOT NULL`      |
-| `update_time`     | `INTEGER NOT NULL`      |
-| `tags`            | `TEXT`                  |
-| `links`           | `TEXT`                  |
-| `banner_bg`       | `TEXT DEFAULT ''`       |
-| `is_top`          | `INTEGER DEFAULT 0`     |
-| `is_delete`       | `INTEGER DEFAULT 0`     |
-| `banner_position` | `TEXT DEFAULT 'center'` |
-| `content_id`      | `INTEGER`               |
+| 字段              | SQLite 定义                         |
+| ----------------- | ----------------------------------- |
+| `id`              | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `title`           | `TEXT NOT NULL`                     |
+| `author`          | `TEXT`                              |
+| `create_time`     | `INTEGER NOT NULL`                  |
+| `update_time`     | `INTEGER NOT NULL`                  |
+| `tags`            | `TEXT`                              |
+| `links`           | `TEXT`                              |
+| `banner_bg`       | `TEXT DEFAULT ''`                   |
+| `is_top`          | `INTEGER DEFAULT 0`                 |
+| `is_delete`       | `INTEGER DEFAULT 0`                 |
+| `banner_position` | `TEXT DEFAULT 'center'`             |
+| `content_id`      | `INTEGER`                           |
 
 ### `collaboration_bindings`
 
@@ -626,80 +586,80 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `pdfs`
 
-| 字段             | SQLite 定义              |
-| ---------------- | ------------------------ |
-| `id`             | `INTEGER PRIMARY KEY`    |
-| `create_time`    | `INTEGER NOT NULL`       |
-| `update_time`    | `INTEGER NOT NULL`       |
-| `tags`           | `TEXT`                   |
-| `content`        | `TEXT`                   |
-| `is_local`       | `INTEGER NOT NULL`       |
-| `category`       | `TEXT DEFAULT 'default'` |
-| `file_name`      | `TEXT`                   |
-| `file_path`      | `TEXT`                   |
-| `remote_url`     | `TEXT`                   |
-| `page_count`     | `INTEGER`                |
-| `last_open_time` | `INTEGER`                |
-| `last_page`      | `INTEGER`                |
+| 字段             | SQLite 定义                         |
+| ---------------- | ----------------------------------- |
+| `id`             | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`    | `INTEGER NOT NULL`                  |
+| `update_time`    | `INTEGER NOT NULL`                  |
+| `tags`           | `TEXT`                              |
+| `content`        | `TEXT`                              |
+| `is_local`       | `INTEGER NOT NULL`                  |
+| `category`       | `TEXT DEFAULT 'default'`            |
+| `file_name`      | `TEXT`                              |
+| `file_path`      | `TEXT`                              |
+| `remote_url`     | `TEXT`                              |
+| `page_count`     | `INTEGER`                           |
+| `last_open_time` | `INTEGER`                           |
+| `last_page`      | `INTEGER`                           |
 
 ### `pdf_annotations`
 
-| 字段                 | SQLite 定义           |
-| -------------------- | --------------------- |
-| `id`                 | `INTEGER PRIMARY KEY` |
-| `create_time`        | `INTEGER NOT NULL`    |
-| `update_time`        | `INTEGER NOT NULL`    |
-| `pdf_id`             | `INTEGER NOT NULL`    |
-| `page_num`           | `INTEGER NOT NULL`    |
-| `annotation_payload` | `TEXT NOT NULL`       |
-| `color`              | `TEXT`                |
-| `notes`              | `TEXT NOT NULL`       |
-| `type`               | `TEXT`                |
-| `area_data`          | `TEXT`                |
+| 字段                 | SQLite 定义                         |
+| -------------------- | ----------------------------------- |
+| `id`                 | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`        | `INTEGER NOT NULL`                  |
+| `update_time`        | `INTEGER NOT NULL`                  |
+| `pdf_id`             | `INTEGER NOT NULL`                  |
+| `page_num`           | `INTEGER NOT NULL`                  |
+| `annotation_payload` | `TEXT NOT NULL`                     |
+| `color`              | `TEXT`                              |
+| `notes`              | `TEXT NOT NULL`                     |
+| `type`               | `TEXT`                              |
+| `area_data`          | `TEXT`                              |
 
 ### `pdf_bookmarks`
 
-| 字段               | SQLite 定义           |
-| ------------------ | --------------------- |
-| `id`               | `INTEGER PRIMARY KEY` |
-| `create_time`      | `INTEGER NOT NULL`    |
-| `update_time`      | `INTEGER NOT NULL`    |
-| `pdf_id`           | `INTEGER NOT NULL`    |
-| `bookmark_payload` | `TEXT NOT NULL`       |
+| 字段               | SQLite 定义                         |
+| ------------------ | ----------------------------------- |
+| `id`               | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`      | `INTEGER NOT NULL`                  |
+| `update_time`      | `INTEGER NOT NULL`                  |
+| `pdf_id`           | `INTEGER NOT NULL`                  |
+| `bookmark_payload` | `TEXT NOT NULL`                     |
 
 ### `daily_notes`
 
-| 字段         | SQLite 定义           |
-| ------------ | --------------------- |
-| `id`         | `INTEGER PRIMARY KEY` |
-| `date`       | `TEXT NOT NULL`       |
-| `content_id` | `INTEGER`             |
+| 字段         | SQLite 定义                         |
+| ------------ | ----------------------------------- |
+| `id`         | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `date`       | `TEXT NOT NULL`                     |
+| `content_id` | `INTEGER`                           |
 
 ### `diary_entries`
 
-| 字段          | SQLite 定义                            |
-| ------------- | -------------------------------------- |
-| `id`          | `INTEGER PRIMARY KEY NOT NULL`         |
-| `type`        | `TEXT NOT NULL CHECK(type IN ('daily'` |
-| `date`        | `TEXT NOT NULL UNIQUE`                 |
-| `content_id`  | `INTEGER`                              |
-| `weather`     | `TEXT`                                 |
-| `mood`        | `TEXT`                                 |
-| `tags`        | `TEXT DEFAULT '[]'`                    |
-| `word_count`  | `INTEGER DEFAULT 0`                    |
-| `create_time` | `INTEGER NOT NULL`                     |
-| `update_time` | `INTEGER NOT NULL`                     |
+| 字段          | SQLite 定义                                                   |
+| ------------- | ------------------------------------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL`                  |
+| `type`        | `TEXT NOT NULL CHECK(type IN ('daily', 'weekly', 'monthly'))` |
+| `date`        | `TEXT NOT NULL UNIQUE`                                        |
+| `content_id`  | `INTEGER`                                                     |
+| `weather`     | `TEXT`                                                        |
+| `mood`        | `TEXT`                                                        |
+| `tags`        | `TEXT DEFAULT '[]'`                                           |
+| `word_count`  | `INTEGER DEFAULT 0`                                           |
+| `create_time` | `INTEGER NOT NULL`                                            |
+| `update_time` | `INTEGER NOT NULL`                                            |
 
 ### `diary_segments`
 
-| 字段          | SQLite 定义                    |
-| ------------- | ------------------------------ |
-| `id`          | `INTEGER PRIMARY KEY NOT NULL` |
-| `diary_id`    | `INTEGER NOT NULL`             |
-| `content_id`  | `INTEGER NOT NULL`             |
-| `tags`        | `TEXT DEFAULT '[]'`            |
-| `create_time` | `INTEGER NOT NULL`             |
-| `update_time` | `INTEGER NOT NULL`             |
+| 字段          | SQLite 定义                                  |
+| ------------- | -------------------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL` |
+| `diary_id`    | `INTEGER NOT NULL`                           |
+| `content_id`  | `INTEGER NOT NULL`                           |
+| `tags`        | `TEXT DEFAULT '[]'`                          |
+| `create_time` | `INTEGER NOT NULL`                           |
+| `update_time` | `INTEGER NOT NULL`                           |
 
 ### `diary_tag_settings`
 
@@ -734,16 +694,14 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `operation`
 
-| 字段                     | SQLite 定义           |
-| ------------------------ | --------------------- |
-| `id`                     | `INTEGER PRIMARY KEY` |
-| `operation_time`         | `INTEGER NOT NULL`    |
-| `operation_id`           | `INTEGER`             |
-| `operation_content_type` | `TEXT`                |
-| `operation_action`       | `TEXT`                |
-| `subject`                | `TEXT`                |
-
-`operation_id` 保留来源地址；`subject` 保存 entity／scope／legacy／unresolved 目标描述，引用读取使用已重映射的 entity target，不把旧地址连接到当前同号对象。旧行可为空，由复制准备分页保全来源类型和地址字节；`idx_operation_subject_pending` 只索引未准备行。
+| 字段                     | SQLite 定义                         |
+| ------------------------ | ----------------------------------- |
+| `id`                     | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `operation_time`         | `INTEGER NOT NULL`                  |
+| `operation_id`           | `INTEGER`                           |
+| `operation_content_type` | `TEXT`                              |
+| `operation_action`       | `TEXT`                              |
+| `subject`                | `TEXT`                              |
 
 ### `operation_daily_counts`
 
@@ -757,50 +715,77 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `statistic`
 
-| 字段             | SQLite 定义           |
-| ---------------- | --------------------- |
-| `id`             | `INTEGER PRIMARY KEY` |
-| `date`           | `TEXT NOT NULL`       |
-| `statistic_type` | `TEXT NOT NULL`       |
-| `content`        | `TEXT NOT NULL`       |
+| 字段             | SQLite 定义                         |
+| ---------------- | ----------------------------------- |
+| `id`             | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `date`           | `TEXT NOT NULL`                     |
+| `statistic_type` | `TEXT NOT NULL`                     |
+| `content`        | `TEXT NOT NULL`                     |
 
 ### `video_note_item`
 
-| 字段            | SQLite 定义                |
-| --------------- | -------------------------- |
-| `id`            | `INTEGER PRIMARY KEY`      |
-| `create_time`   | `INTEGER NOT NULL`         |
-| `update_time`   | `INTEGER NOT NULL`         |
-| `video_note_id` | `INTEGER NOT NULL`         |
-| `content_id`    | `INTEGER NOT NULL`         |
-| `title`         | `TEXT NOT NULL DEFAULT ''` |
+| 字段            | SQLite 定义                         |
+| --------------- | ----------------------------------- |
+| `id`            | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`   | `INTEGER NOT NULL`                  |
+| `update_time`   | `INTEGER NOT NULL`                  |
+| `video_note_id` | `INTEGER NOT NULL`                  |
+| `content_id`    | `INTEGER NOT NULL`                  |
+| `title`         | `TEXT NOT NULL DEFAULT ''`          |
 
 ### `video_notes`
 
-| 字段                       | SQLite 定义           |
-| -------------------------- | --------------------- |
-| `id`                       | `INTEGER PRIMARY KEY` |
-| `create_time`              | `INTEGER NOT NULL`    |
-| `update_time`              | `INTEGER NOT NULL`    |
-| `meta_info`                | `TEXT NOT NULL`       |
-| `description`              | `TEXT DEFAULT ''`     |
-| `transcript`               | `TEXT DEFAULT ''`     |
-| `transcript_segments`      | `TEXT DEFAULT ''`     |
-| `transcript_word_segments` | `TEXT DEFAULT ''`     |
-| `summary`                  | `TEXT DEFAULT ''`     |
-| `highlights`               | `TEXT DEFAULT '[]'`   |
-| `insights`                 | `TEXT DEFAULT ''`     |
+| 字段                       | SQLite 定义                         |
+| -------------------------- | ----------------------------------- |
+| `id`                       | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`              | `INTEGER NOT NULL`                  |
+| `update_time`              | `INTEGER NOT NULL`                  |
+| `meta_info`                | `TEXT NOT NULL`                     |
+| `description`              | `TEXT DEFAULT ''`                   |
+| `transcript`               | `TEXT DEFAULT ''`                   |
+| `transcript_segments`      | `TEXT DEFAULT ''`                   |
+| `transcript_word_segments` | `TEXT DEFAULT ''`                   |
+| `summary`                  | `TEXT DEFAULT ''`                   |
+| `highlights`               | `TEXT DEFAULT '[]'`                 |
+| `insights`                 | `TEXT DEFAULT ''`                   |
+| `speakers`                 | `TEXT DEFAULT ''`                   |
+
+### `audio_note_entries`
+
+| 字段          | SQLite 定义                         |
+| ------------- | ----------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time` | `INTEGER NOT NULL`                  |
+| `update_time` | `INTEGER NOT NULL`                  |
+| `source_id`   | `INTEGER NOT NULL`                  |
+| `content_id`  | `INTEGER NOT NULL`                  |
+| `title`       | `TEXT NOT NULL DEFAULT ''`          |
+
+### `audio_note_sources`
+
+| 字段                       | SQLite 定义                         |
+| -------------------------- | ----------------------------------- |
+| `id`                       | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`              | `INTEGER NOT NULL`                  |
+| `update_time`              | `INTEGER NOT NULL`                  |
+| `meta_info`                | `TEXT NOT NULL`                     |
+| `duration_ms`              | `INTEGER`                           |
+| `transcript`               | `TEXT DEFAULT ''`                   |
+| `transcript_segments`      | `TEXT DEFAULT ''`                   |
+| `transcript_word_segments` | `TEXT DEFAULT ''`                   |
+| `speakers`                 | `TEXT DEFAULT ''`                   |
+| `insights`                 | `TEXT DEFAULT ''`                   |
 
 ### `chat_group`
 
-| 字段          | SQLite 定义           |
-| ------------- | --------------------- |
-| `id`          | `INTEGER PRIMARY KEY` |
-| `name`        | `TEXT NOT NULL`       |
-| `parent_id`   | `INTEGER`             |
-| `order_index` | `INTEGER DEFAULT 0`   |
-| `create_time` | `INTEGER NOT NULL`    |
-| `update_time` | `INTEGER NOT NULL`    |
+| 字段          | SQLite 定义                         |
+| ------------- | ----------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `name`        | `TEXT NOT NULL`                     |
+| `parent_id`   | `INTEGER`                           |
+| `order_index` | `INTEGER DEFAULT 0`                 |
+| `create_time` | `INTEGER NOT NULL`                  |
+| `update_time` | `INTEGER NOT NULL`                  |
 
 ### `chat_session`
 
@@ -823,7 +808,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `content_links`
 
-正文之间的显式连接（无向边，以 `content_id` 与 `target_content_id` 为组合主键；`content_id` 恒为较小一侧）。连接绑定 `contents.id`，共用同一份正文的身份（卡片、文章、项目文档、日记及其投影）共享同一组连接。
+正文之间的显式连接（无向边，一行一条；`content_id` 恒为较小一侧）。连接绑定 `contents.id`，共用同一份正文的身份（卡片、文章、项目文档、日记及其投影）共享同一组连接。
 
 | 字段                | SQLite 定义        |
 | ------------------- | ------------------ |
@@ -833,30 +818,30 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `data_tables`
 
-| 字段             | SQLite 定义           |
-| ---------------- | --------------------- |
-| `id`             | `INTEGER PRIMARY KEY` |
-| `create_time`    | `INTEGER NOT NULL`    |
-| `update_time`    | `INTEGER NOT NULL`    |
-| `columns`        | `TEXT NOT NULL`       |
-| `rows`           | `TEXT NOT NULL`       |
-| `active_view_id` | `INTEGER`             |
-| `ref_count`      | `INTEGER DEFAULT 1`   |
+| 字段             | SQLite 定义                         |
+| ---------------- | ----------------------------------- |
+| `id`             | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`    | `INTEGER NOT NULL`                  |
+| `update_time`    | `INTEGER NOT NULL`                  |
+| `columns`        | `TEXT NOT NULL`                     |
+| `rows`           | `TEXT NOT NULL`                     |
+| `active_view_id` | `INTEGER`                           |
+| `ref_count`      | `INTEGER DEFAULT 1`                 |
 
 ### `data_table_views`
 
 数据表视图。`config` 为 JSON：公共键（columnOrder / rowOrder / columnWidths / groupBy / sorts / filters / footer）在顶层，视图专属配置在 `viewOptions`（键为视图 type：gallery / calendar / kanban…，值由该视图解释）；查询时不要整列返回。
 
-| 字段          | SQLite 定义           |
-| ------------- | --------------------- |
-| `id`          | `INTEGER PRIMARY KEY` |
-| `table_id`    | `INTEGER NOT NULL`    |
-| `name`        | `TEXT NOT NULL`       |
-| `type`        | `TEXT NOT NULL`       |
-| `config`      | `TEXT NOT NULL`       |
-| `sort_order`  | `INTEGER NOT NULL`    |
-| `create_time` | `INTEGER NOT NULL`    |
-| `update_time` | `INTEGER NOT NULL`    |
+| 字段          | SQLite 定义                         |
+| ------------- | ----------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `table_id`    | `INTEGER NOT NULL`                  |
+| `name`        | `TEXT NOT NULL`                     |
+| `type`        | `TEXT NOT NULL`                     |
+| `config`      | `TEXT NOT NULL`                     |
+| `sort_order`  | `INTEGER NOT NULL`                  |
+| `create_time` | `INTEGER NOT NULL`                  |
+| `update_time` | `INTEGER NOT NULL`                  |
 
 ### `data_table_pending_releases`
 
@@ -880,52 +865,52 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `database_item`
 
-| 字段             | SQLite 定义                  |
-| ---------------- | ---------------------------- |
-| `id`             | `INTEGER PRIMARY KEY`        |
-| `create_time`    | `INTEGER NOT NULL`           |
-| `update_time`    | `INTEGER NOT NULL`           |
-| `title`          | `TEXT NOT NULL`              |
-| `desc`           | `TEXT`                       |
-| `archived`       | `INTEGER DEFAULT 0`          |
-| `pinned`         | `INTEGER DEFAULT 0`          |
-| `data_table_id`  | `INTEGER NOT NULL DEFAULT 0` |
-| `last_open_time` | `INTEGER`                    |
+| 字段             | SQLite 定义                         |
+| ---------------- | ----------------------------------- |
+| `id`             | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`    | `INTEGER NOT NULL`                  |
+| `update_time`    | `INTEGER NOT NULL`                  |
+| `title`          | `TEXT NOT NULL`                     |
+| `desc`           | `TEXT`                              |
+| `archived`       | `INTEGER DEFAULT 0`                 |
+| `pinned`         | `INTEGER DEFAULT 0`                 |
+| `data_table_id`  | `INTEGER NOT NULL DEFAULT 0`        |
+| `last_open_time` | `INTEGER`                           |
 
 ### `project`
 
-| 字段                | SQLite 定义                    |
-| ------------------- | ------------------------------ |
-| `id`                | `INTEGER PRIMARY KEY`          |
-| `create_time`       | `INTEGER NOT NULL`             |
-| `update_time`       | `INTEGER NOT NULL`             |
-| `title`             | `TEXT NOT NULL`                |
-| `desc`              | `TEXT`                         |
-| `children`          | `TEXT`                         |
-| `archived`          | `INTEGER DEFAULT 0`            |
-| `pinned`            | `INTEGER DEFAULT 0`            |
-| `project_type`      | `TEXT DEFAULT 'document-tree'` |
-| `data_table_id`     | `INTEGER DEFAULT 0`            |
-| `last_open_time`    | `INTEGER`                      |
-| `last_open_item_id` | `INTEGER`                      |
+| 字段                | SQLite 定义                         |
+| ------------------- | ----------------------------------- |
+| `id`                | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`       | `INTEGER NOT NULL`                  |
+| `update_time`       | `INTEGER NOT NULL`                  |
+| `title`             | `TEXT NOT NULL`                     |
+| `desc`              | `TEXT`                              |
+| `children`          | `TEXT`                              |
+| `archived`          | `INTEGER DEFAULT 0`                 |
+| `pinned`            | `INTEGER DEFAULT 0`                 |
+| `project_type`      | `TEXT DEFAULT 'document-tree'`      |
+| `data_table_id`     | `INTEGER DEFAULT 0`                 |
+| `last_open_time`    | `INTEGER`                           |
+| `last_open_item_id` | `INTEGER`                           |
 
 ### `project_item`
 
-| 字段                     | SQLite 定义                  |
-| ------------------------ | ---------------------------- |
-| `id`                     | `INTEGER PRIMARY KEY`        |
-| `create_time`            | `INTEGER NOT NULL`           |
-| `update_time`            | `INTEGER NOT NULL`           |
-| `title`                  | `TEXT NOT NULL`              |
-| `children`               | `TEXT`                       |
-| `parents`                | `TEXT`                       |
-| `projects`               | `TEXT`                       |
-| `ref_type`               | `TEXT`                       |
-| `ref_id`                 | `INTEGER`                    |
-| `project_item_type`      | `TEXT DEFAULT 'document'`    |
-| `content_id`             | `INTEGER`                    |
-| `white_board_content_id` | `INTEGER`                    |
-| `tags`                   | `TEXT NOT NULL DEFAULT '[]'` |
+| 字段                     | SQLite 定义                         |
+| ------------------------ | ----------------------------------- |
+| `id`                     | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`            | `INTEGER NOT NULL`                  |
+| `update_time`            | `INTEGER NOT NULL`                  |
+| `title`                  | `TEXT NOT NULL`                     |
+| `children`               | `TEXT`                              |
+| `parents`                | `TEXT`                              |
+| `projects`               | `TEXT`                              |
+| `ref_type`               | `TEXT`                              |
+| `ref_id`                 | `INTEGER`                           |
+| `project_item_type`      | `TEXT DEFAULT 'document'`           |
+| `content_id`             | `INTEGER`                           |
+| `white_board_content_id` | `INTEGER`                           |
+| `tags`                   | `TEXT NOT NULL DEFAULT '[]'`        |
 
 ### `migration_meta`
 
@@ -934,52 +919,38 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `key`   | `TEXT PRIMARY KEY NOT NULL` |
 | `value` | `TEXT NOT NULL`             |
 
-### `resource_blobs`
-
-| 字段       | SQLite 定义                                                                               |
-| ---------- | ----------------------------------------------------------------------------------------- |
-| `id`       | `TEXT PRIMARY KEY NOT NULL CHECK(length(id)=64)`                                          |
-| `manifest` | `TEXT NOT NULL CHECK(json_valid(manifest) AND json_extract(manifest,'$.rootHash') IS id)` |
-
-### `resource_local_files`
-
-| 字段        | SQLite 定义                                                                 |
-| ----------- | --------------------------------------------------------------------------- |
-| `blob_id`   | `TEXT PRIMARY KEY NOT NULL REFERENCES resource_blobs(id) ON DELETE CASCADE` |
-| `file_path` | `TEXT NOT NULL`                                                             |
-
 ### `web_link`
 
-| 字段          | SQLite 定义                                    |
-| ------------- | ---------------------------------------------- |
-| `id`          | `INTEGER PRIMARY KEY`                          |
-| `create_time` | `INTEGER NOT NULL`                             |
-| `update_time` | `INTEGER NOT NULL`                             |
-| `title`       | `TEXT NOT NULL`                                |
-| `url`         | `TEXT NOT NULL`                                |
-| `source_type` | `TEXT NOT NULL CHECK(source_type IN ('remote'` |
+| 字段          | SQLite 定义                                               |
+| ------------- | --------------------------------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT`                       |
+| `create_time` | `INTEGER NOT NULL`                                        |
+| `update_time` | `INTEGER NOT NULL`                                        |
+| `title`       | `TEXT NOT NULL`                                           |
+| `url`         | `TEXT NOT NULL`                                           |
+| `source_type` | `TEXT NOT NULL CHECK(source_type IN ('remote', 'local'))` |
 
 ### `web_clip`
 
-| 字段          | SQLite 定义           |
-| ------------- | --------------------- |
-| `id`          | `INTEGER PRIMARY KEY` |
-| `create_time` | `INTEGER NOT NULL`    |
-| `update_time` | `INTEGER NOT NULL`    |
-| `content_id`  | `INTEGER NOT NULL`    |
-| `url`         | `TEXT NOT NULL`       |
-| `title`       | `TEXT NOT NULL`       |
+| 字段          | SQLite 定义                         |
+| ------------- | ----------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time` | `INTEGER NOT NULL`                  |
+| `update_time` | `INTEGER NOT NULL`                  |
+| `content_id`  | `INTEGER NOT NULL`                  |
+| `url`         | `TEXT NOT NULL`                     |
+| `title`       | `TEXT NOT NULL`                     |
 
 ### `web_note`
 
-| 字段              | SQLite 定义           |
-| ----------------- | --------------------- |
-| `id`              | `INTEGER PRIMARY KEY` |
-| `create_time`     | `INTEGER NOT NULL`    |
-| `update_time`     | `INTEGER NOT NULL`    |
-| `project_item_id` | `INTEGER NOT NULL`    |
-| `content_id`      | `INTEGER NOT NULL`    |
-| `title`           | `TEXT NOT NULL`       |
+| 字段              | SQLite 定义                         |
+| ----------------- | ----------------------------------- |
+| `id`              | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`     | `INTEGER NOT NULL`                  |
+| `update_time`     | `INTEGER NOT NULL`                  |
+| `project_item_id` | `INTEGER NOT NULL`                  |
+| `content_id`      | `INTEGER NOT NULL`                  |
+| `title`           | `TEXT NOT NULL`                     |
 
 ### `web_view_preference`
 
@@ -1014,74 +985,74 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `publish_selections`
 
-| 字段           | SQLite 定义           |
-| -------------- | --------------------- |
-| `id`           | `INTEGER PRIMARY KEY` |
-| `content_type` | `TEXT NOT NULL`       |
-| `content_id`   | `INTEGER NOT NULL`    |
-| `parent_path`  | `TEXT DEFAULT ''`     |
-| `selected`     | `INTEGER DEFAULT 1`   |
-| `update_time`  | `INTEGER NOT NULL`    |
+| 字段           | SQLite 定义                         |
+| -------------- | ----------------------------------- |
+| `id`           | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `content_type` | `TEXT NOT NULL`                     |
+| `content_id`   | `INTEGER NOT NULL`                  |
+| `parent_path`  | `TEXT DEFAULT ''`                   |
+| `selected`     | `INTEGER DEFAULT 1`                 |
+| `update_time`  | `INTEGER NOT NULL`                  |
 
 ### `publish_history`
 
-| 字段           | SQLite 定义            |
-| -------------- | ---------------------- |
-| `id`           | `INTEGER PRIMARY KEY`  |
-| `file_path`    | `TEXT NOT NULL UNIQUE` |
-| `content_hash` | `TEXT NOT NULL`        |
-| `source_type`  | `TEXT`                 |
-| `source_id`    | `INTEGER`              |
-| `publish_time` | `INTEGER NOT NULL`     |
+| 字段           | SQLite 定义                         |
+| -------------- | ----------------------------------- |
+| `id`           | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `file_path`    | `TEXT NOT NULL UNIQUE`              |
+| `content_hash` | `TEXT NOT NULL`                     |
+| `source_type`  | `TEXT`                              |
+| `source_id`    | `INTEGER`                           |
+| `publish_time` | `INTEGER NOT NULL`                  |
 
 ### `transcriptions`
 
-| 字段                   | SQLite 定义           |
-| ---------------------- | --------------------- |
-| `id`                   | `INTEGER PRIMARY KEY` |
-| `source_type`          | `TEXT NOT NULL`       |
-| `source_id`            | `INTEGER`             |
-| `source_path`          | `TEXT NOT NULL`       |
-| `create_time`          | `INTEGER NOT NULL`    |
-| `update_time`          | `INTEGER NOT NULL`    |
-| `text`                 | `TEXT NOT NULL`       |
-| `language`             | `TEXT NOT NULL`       |
-| `language_probability` | `REAL NOT NULL`       |
-| `duration`             | `REAL NOT NULL`       |
-| `processing_time`      | `REAL NOT NULL`       |
-| `model_size`           | `TEXT NOT NULL`       |
-| `segments`             | `TEXT NOT NULL`       |
-| `word_segments`        | `TEXT`                |
-| `ref_count`            | `INTEGER DEFAULT 1`   |
+| 字段                   | SQLite 定义                         |
+| ---------------------- | ----------------------------------- |
+| `id`                   | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `source_type`          | `TEXT NOT NULL`                     |
+| `source_id`            | `INTEGER`                           |
+| `source_path`          | `TEXT NOT NULL`                     |
+| `create_time`          | `INTEGER NOT NULL`                  |
+| `update_time`          | `INTEGER NOT NULL`                  |
+| `text`                 | `TEXT NOT NULL`                     |
+| `language`             | `TEXT NOT NULL`                     |
+| `language_probability` | `REAL NOT NULL`                     |
+| `duration`             | `REAL NOT NULL`                     |
+| `processing_time`      | `REAL NOT NULL`                     |
+| `model_size`           | `TEXT NOT NULL`                     |
+| `segments`             | `TEXT NOT NULL`                     |
+| `word_segments`        | `TEXT`                              |
+| `ref_count`            | `INTEGER DEFAULT 1`                 |
 
 ### `todo_group`
 
-| 字段          | SQLite 定义                                          |
-| ------------- | ---------------------------------------------------- |
-| `id`          | `INTEGER PRIMARY KEY`                                |
-| `title`       | `TEXT NOT NULL`                                      |
-| `color`       | `TEXT`                                               |
-| `sort_index`  | `INTEGER NOT NULL DEFAULT 0`                         |
-| `is_archived` | `INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0` |
-| `create_time` | `INTEGER NOT NULL`                                   |
-| `update_time` | `INTEGER NOT NULL`                                   |
-| `is_system`   | `INTEGER NOT NULL DEFAULT 0`                         |
-| `system_type` | `TEXT`                                               |
+| 字段          | SQLite 定义                                              |
+| ------------- | -------------------------------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT`                      |
+| `title`       | `TEXT NOT NULL`                                          |
+| `color`       | `TEXT`                                                   |
+| `sort_index`  | `INTEGER NOT NULL DEFAULT 0`                             |
+| `is_archived` | `INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0,1))` |
+| `create_time` | `INTEGER NOT NULL`                                       |
+| `update_time` | `INTEGER NOT NULL`                                       |
+| `is_system`   | `INTEGER NOT NULL DEFAULT 0`                             |
+| `system_type` | `TEXT`                                                   |
 
 ### `todo_item`
 
 | 字段                     | SQLite 定义                                                                      |
 | ------------------------ | -------------------------------------------------------------------------------- |
-| `id`                     | `INTEGER PRIMARY KEY`                                                            |
+| `id`                     | `INTEGER PRIMARY KEY AUTOINCREMENT`                                              |
 | `group_id`               | `INTEGER NOT NULL`                                                               |
 | `parent_id`              | `INTEGER`                                                                        |
 | `title`                  | `TEXT NOT NULL`                                                                  |
 | `description_content_id` | `INTEGER`                                                                        |
-| `is_completed`           | `INTEGER NOT NULL DEFAULT 0 CHECK(is_completed IN (0`                            |
+| `is_completed`           | `INTEGER NOT NULL DEFAULT 0 CHECK(is_completed IN (0,1))`                        |
 | `due_at`                 | `INTEGER`                                                                        |
 | `completed_at`           | `INTEGER`                                                                        |
 | `sort_index`             | `INTEGER NOT NULL DEFAULT 0`                                                     |
-| `is_archived`            | `INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0`                             |
+| `is_archived`            | `INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0,1))`                         |
 | `create_time`            | `INTEGER NOT NULL`                                                               |
 | `update_time`            | `INTEGER NOT NULL`                                                               |
 | `type`                   | `TEXT NOT NULL DEFAULT 'normal'`                                                 |
@@ -1089,62 +1060,62 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `remind_before`          | `INTEGER`                                                                        |
 | `priority`               | `TEXT NOT NULL DEFAULT 'none' CHECK(priority IN ('none','low','medium','high'))` |
 | `tags`                   | `TEXT NOT NULL DEFAULT '[]'`                                                     |
-| `document_task_origin`   | `TEXT`                                                                          |
+| `document_task_origin`   | `TEXT`                                                                           |
 
 ### `todo_note_link`
 
-| 字段          | SQLite 定义                  |
-| ------------- | ---------------------------- |
-| `id`          | `INTEGER PRIMARY KEY`        |
-| `todo_id`     | `INTEGER NOT NULL`           |
-| `content_id`  | `INTEGER NOT NULL`           |
-| `title`       | `TEXT`                       |
-| `type`        | `TEXT`                       |
-| `sort_index`  | `INTEGER NOT NULL DEFAULT 0` |
-| `create_time` | `INTEGER NOT NULL`           |
-| `update_time` | `INTEGER NOT NULL`           |
-| `document_task_origin` | `TEXT`               |
+| 字段                   | SQLite 定义                         |
+| ---------------------- | ----------------------------------- |
+| `id`                   | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `todo_id`              | `INTEGER NOT NULL`                  |
+| `content_id`           | `INTEGER NOT NULL`                  |
+| `title`                | `TEXT`                              |
+| `type`                 | `TEXT`                              |
+| `sort_index`           | `INTEGER NOT NULL DEFAULT 0`        |
+| `create_time`          | `INTEGER NOT NULL`                  |
+| `update_time`          | `INTEGER NOT NULL`                  |
+| `document_task_origin` | `TEXT`                              |
 
 ### `todo_recurrence`
 
-| 字段               | SQLite 定义                  |
-| ------------------ | ---------------------------- |
-| `id`               | `INTEGER PRIMARY KEY`        |
-| `todo_item_id`     | `INTEGER NOT NULL UNIQUE`    |
-| `type`             | `TEXT NOT NULL`              |
-| `interval`         | `INTEGER NOT NULL DEFAULT 1` |
-| `weekdays`         | `TEXT`                       |
-| `month_day`        | `INTEGER`                    |
-| `year_month`       | `INTEGER`                    |
-| `year_day`         | `INTEGER`                    |
-| `exclude_holidays` | `INTEGER NOT NULL DEFAULT 0` |
-| `start_date`       | `INTEGER NOT NULL`           |
-| `end_date`         | `INTEGER`                    |
-| `create_time`      | `INTEGER NOT NULL`           |
-| `update_time`      | `INTEGER NOT NULL`           |
-| `max_occurrences`  | `INTEGER`                    |
+| 字段               | SQLite 定义                         |
+| ------------------ | ----------------------------------- |
+| `id`               | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `todo_item_id`     | `INTEGER NOT NULL UNIQUE`           |
+| `type`             | `TEXT NOT NULL`                     |
+| `interval`         | `INTEGER NOT NULL DEFAULT 1`        |
+| `weekdays`         | `TEXT`                              |
+| `month_day`        | `INTEGER`                           |
+| `year_month`       | `INTEGER`                           |
+| `year_day`         | `INTEGER`                           |
+| `exclude_holidays` | `INTEGER NOT NULL DEFAULT 0`        |
+| `start_date`       | `INTEGER NOT NULL`                  |
+| `end_date`         | `INTEGER`                           |
+| `create_time`      | `INTEGER NOT NULL`                  |
+| `update_time`      | `INTEGER NOT NULL`                  |
+| `max_occurrences`  | `INTEGER`                           |
 
 ### `todo_recurrence_completion`
 
-| 字段             | SQLite 定义                  |
-| ---------------- | ---------------------------- |
-| `id`             | `INTEGER PRIMARY KEY`        |
-| `recurrence_id`  | `INTEGER NOT NULL`           |
-| `scheduled_date` | `INTEGER NOT NULL`           |
-| `completed_at`   | `INTEGER`                    |
-| `skipped`        | `INTEGER NOT NULL DEFAULT 0` |
-| `create_time`    | `INTEGER NOT NULL`           |
+| 字段             | SQLite 定义                         |
+| ---------------- | ----------------------------------- |
+| `id`             | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `recurrence_id`  | `INTEGER NOT NULL`                  |
+| `scheduled_date` | `INTEGER NOT NULL`                  |
+| `completed_at`   | `INTEGER`                           |
+| `skipped`        | `INTEGER NOT NULL DEFAULT 0`        |
+| `create_time`    | `INTEGER NOT NULL`                  |
 
 ### `todo_calendar_mapping`
 
-| 字段                | SQLite 定义           |
-| ------------------- | --------------------- |
-| `id`                | `INTEGER PRIMARY KEY` |
-| `todo_item_id`      | `INTEGER NOT NULL`    |
-| `calendar_event_id` | `INTEGER NOT NULL`    |
-| `sync_type`         | `TEXT NOT NULL`       |
-| `recurrence_date`   | `INTEGER`             |
-| `create_time`       | `INTEGER NOT NULL`    |
+| 字段                | SQLite 定义                         |
+| ------------------- | ----------------------------------- |
+| `id`                | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `todo_item_id`      | `INTEGER NOT NULL`                  |
+| `calendar_event_id` | `INTEGER NOT NULL`                  |
+| `sync_type`         | `TEXT NOT NULL`                     |
+| `recurrence_date`   | `INTEGER`                           |
+| `create_time`       | `INTEGER NOT NULL`                  |
 
 ### `doc_task_settings`
 
@@ -1152,7 +1123,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 | 字段           | SQLite 定义                                            |
 | -------------- | ------------------------------------------------------ |
-| `id`           | `INTEGER PRIMARY KEY`                                  |
+| `id`           | `INTEGER PRIMARY KEY AUTOINCREMENT`                    |
 | `content_id`   | `INTEGER NOT NULL`                                     |
 | `task_id`      | `TEXT NOT NULL DEFAULT ''`                             |
 | `kind`         | `TEXT NOT NULL CHECK(kind IN ('excluded','promoted'))` |
@@ -1171,100 +1142,107 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `pomodoro_presets`
 
-| 字段           | SQLite 定义                   |
-| -------------- | ----------------------------- |
-| `id`           | `INTEGER PRIMARY KEY`         |
-| `name`         | `TEXT NOT NULL`               |
-| `mode`         | `TEXT NOT NULL`               |
-| `duration_min` | `INTEGER NOT NULL DEFAULT 25` |
-| `sort_order`   | `INTEGER NOT NULL DEFAULT 0`  |
-| `archived`     | `INTEGER NOT NULL DEFAULT 0`  |
-| `create_time`  | `INTEGER NOT NULL`            |
-| `update_time`  | `INTEGER NOT NULL`            |
+| 字段             | SQLite 定义                         |
+| ---------------- | ----------------------------------- |
+| `id`             | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `name`           | `TEXT NOT NULL`                     |
+| `mode`           | `TEXT NOT NULL`                     |
+| `duration_min`   | `INTEGER NOT NULL DEFAULT 25`       |
+| `sort_order`     | `INTEGER NOT NULL DEFAULT 0`        |
+| `archived`       | `INTEGER NOT NULL DEFAULT 0`        |
+| `create_time`    | `INTEGER NOT NULL`                  |
+| `update_time`    | `INTEGER NOT NULL`                  |
+| `rounds`         | `INTEGER NOT NULL DEFAULT 1`        |
+| `break_min`      | `INTEGER NOT NULL DEFAULT 5`        |
+| `long_break_min` | `INTEGER NOT NULL DEFAULT 15`       |
+| `auto_advance`   | `INTEGER NOT NULL DEFAULT 1`        |
 
 ### `pomodoro_sessions`
 
-| 字段             | SQLite 定义                  |
-| ---------------- | ---------------------------- |
-| `id`             | `INTEGER PRIMARY KEY`        |
-| `preset_id`      | `INTEGER NOT NULL`           |
-| `start_time`     | `INTEGER NOT NULL`           |
-| `end_time`       | `INTEGER`                    |
-| `expected_ms`    | `INTEGER`                    |
-| `focus_ms`       | `INTEGER NOT NULL DEFAULT 0` |
-| `pause_total_ms` | `INTEGER NOT NULL DEFAULT 0` |
-| `pause_count`    | `INTEGER NOT NULL DEFAULT 0` |
-| `pauses`         | `TEXT NOT NULL DEFAULT '[]'` |
-| `status`         | `TEXT NOT NULL`              |
-| `create_time`    | `INTEGER NOT NULL`           |
-| `update_time`    | `INTEGER NOT NULL`           |
-| `bound_event_id` | `INTEGER`                    |
-| `bound_todo_id`  | `INTEGER`                    |
-| `bound_title`    | `TEXT`                       |
-| `calendar_plan`  | `TEXT`                       |
+| 字段             | SQLite 定义                         |
+| ---------------- | ----------------------------------- |
+| `id`             | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `preset_id`      | `INTEGER NOT NULL`                  |
+| `start_time`     | `INTEGER NOT NULL`                  |
+| `end_time`       | `INTEGER`                           |
+| `expected_ms`    | `INTEGER`                           |
+| `focus_ms`       | `INTEGER NOT NULL DEFAULT 0`        |
+| `pause_total_ms` | `INTEGER NOT NULL DEFAULT 0`        |
+| `pause_count`    | `INTEGER NOT NULL DEFAULT 0`        |
+| `pauses`         | `TEXT NOT NULL DEFAULT '[]'`        |
+| `status`         | `TEXT NOT NULL`                     |
+| `create_time`    | `INTEGER NOT NULL`                  |
+| `update_time`    | `INTEGER NOT NULL`                  |
+| `bound_event_id` | `INTEGER`                           |
+| `bound_todo_id`  | `INTEGER`                           |
+| `bound_title`    | `TEXT`                              |
+| `calendar_plan`  | `TEXT`                              |
+| `cycle_id`       | `INTEGER`                           |
+| `cycle_round`    | `INTEGER`                           |
 
 ### `pomodoro_calendar_mapping`
 
-| 字段                  | SQLite 定义           |
-| --------------------- | --------------------- |
-| `id`                  | `INTEGER PRIMARY KEY` |
-| `pomodoro_session_id` | `INTEGER NOT NULL`    |
-| `calendar_event_id`   | `INTEGER NOT NULL`    |
-| `create_time`         | `INTEGER NOT NULL`    |
+| 字段                  | SQLite 定义                         |
+| --------------------- | ----------------------------------- |
+| `id`                  | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `pomodoro_session_id` | `INTEGER NOT NULL`                  |
+| `calendar_event_id`   | `INTEGER NOT NULL`                  |
+| `create_time`         | `INTEGER NOT NULL`                  |
 
 ### `calendar_group`
 
-| 字段              | SQLite 定义            |
-| ----------------- | ---------------------- |
-| `id`              | `INTEGER PRIMARY KEY`  |
-| `name`            | `TEXT NOT NULL`        |
-| `is_system`       | `INTEGER DEFAULT 0`    |
-| `order_index`     | `INTEGER DEFAULT 0`    |
-| `create_time`     | `INTEGER NOT NULL`     |
-| `update_time`     | `INTEGER NOT NULL`     |
-| `parent_group_id` | `INTEGER DEFAULT NULL` |
-| `system_key`      | `TEXT`                 |
+| 字段              | SQLite 定义                         |
+| ----------------- | ----------------------------------- |
+| `id`              | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `name`            | `TEXT NOT NULL`                     |
+| `is_system`       | `INTEGER DEFAULT 0`                 |
+| `order_index`     | `INTEGER DEFAULT 0`                 |
+| `create_time`     | `INTEGER NOT NULL`                  |
+| `update_time`     | `INTEGER NOT NULL`                  |
+| `parent_group_id` | `INTEGER DEFAULT NULL`              |
+| `system_key`      | `TEXT`                              |
 
 ### `calendar`
 
-| 字段                     | SQLite 定义            |
-| ------------------------ | ---------------------- |
-| `id`                     | `INTEGER PRIMARY KEY`  |
-| `create_time`            | `INTEGER NOT NULL`     |
-| `update_time`            | `INTEGER NOT NULL`     |
-| `title`                  | `TEXT NOT NULL`        |
-| `color`                  | `TEXT NOT NULL`        |
-| `description_content_id` | `INTEGER DEFAULT 0`    |
-| `archived`               | `INTEGER DEFAULT 0`    |
-| `pinned`                 | `INTEGER DEFAULT 0`    |
-| `visible`                | `INTEGER DEFAULT 1`    |
-| `order_index`            | `INTEGER DEFAULT 0`    |
-| `group_id`               | `INTEGER DEFAULT NULL` |
-| `system_key`             | `TEXT`                 |
+| 字段                     | SQLite 定义                         |
+| ------------------------ | ----------------------------------- |
+| `id`                     | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`            | `INTEGER NOT NULL`                  |
+| `update_time`            | `INTEGER NOT NULL`                  |
+| `title`                  | `TEXT NOT NULL`                     |
+| `color`                  | `TEXT NOT NULL`                     |
+| `description_content_id` | `INTEGER DEFAULT 0`                 |
+| `archived`               | `INTEGER DEFAULT 0`                 |
+| `pinned`                 | `INTEGER DEFAULT 0`                 |
+| `visible`                | `INTEGER DEFAULT 1`                 |
+| `order_index`            | `INTEGER DEFAULT 0`                 |
+| `group_id`               | `INTEGER DEFAULT NULL`              |
+| `system_key`             | `TEXT`                              |
 
 ### `calendar_event`
 
-| 字段                | SQLite 定义           |
-| ------------------- | --------------------- |
-| `id`                | `INTEGER PRIMARY KEY` |
-| `create_time`       | `INTEGER NOT NULL`    |
-| `update_time`       | `INTEGER NOT NULL`    |
-| `calendar_id`       | `INTEGER NOT NULL`    |
-| `title`             | `TEXT NOT NULL`       |
-| `detail_content_id` | `INTEGER DEFAULT 0`   |
-| `start_date`        | `INTEGER NOT NULL`    |
-| `end_date`          | `INTEGER`             |
-| `start_time`        | `INTEGER`             |
-| `end_time`          | `INTEGER`             |
-| `color`             | `TEXT`                |
-| `all_day`           | `INTEGER DEFAULT 0`   |
-| `todo_item_id`      | `INTEGER`             |
-| `start_utc_ms`      | `INTEGER`             |
-| `end_utc_ms`        | `INTEGER`             |
-| `start_time_zone`   | `TEXT`                |
-| `end_time_zone`     | `TEXT`                |
+| 字段                | SQLite 定义                         |
+| ------------------- | ----------------------------------- |
+| `id`                | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`       | `INTEGER NOT NULL`                  |
+| `update_time`       | `INTEGER NOT NULL`                  |
+| `calendar_id`       | `INTEGER NOT NULL`                  |
+| `title`             | `TEXT NOT NULL`                     |
+| `detail_content_id` | `INTEGER DEFAULT 0`                 |
+| `start_date`        | `INTEGER NOT NULL`                  |
+| `end_date`          | `INTEGER`                           |
+| `start_time`        | `INTEGER`                           |
+| `end_time`          | `INTEGER`                           |
+| `color`             | `TEXT`                              |
+| `all_day`           | `INTEGER DEFAULT 0`                 |
+| `todo_item_id`      | `INTEGER`                           |
+| `start_utc_ms`      | `INTEGER`                           |
+| `end_utc_ms`        | `INTEGER`                           |
+| `start_time_zone`   | `TEXT`                              |
+| `end_time_zone`     | `TEXT`                              |
+| `location`          | `TEXT`                              |
 
-独立定时日程的 UTC 毫秒与原始 IANA 时区按起止分别保存。历史行为空，按原日期和分钟读取；全天日程按日期读取。
+独立定时日程的 UTC 毫秒与原始 IANA 时区按起止分别保存。历史行为空，按原日期和分钟读取；全天日程按日期读取。`location` 是用户填写的地点文字（也可能是会议链接），没有填为空。
 
 ### `weread_notebook`
 
@@ -1319,7 +1297,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `excerpt`
 
-摘录：外部来源的划线，一条一行，由提供方写入——`source_type` 为 `web`（浏览器插件网页划线）或插件 ID（如 `weread`）；`is_deleted = 1` 表示源端已删除（保留原文）。展示查询使用同字段的 `excerpt_display` 视图：网页的 `source_title` 优先取 `web_page` 当前显示名，`update_time` 包含页面修订；原行保留来源快照。展示用提供方名称（`excerpt_provider.label`）· `source_title` · `location`；`anchor` 是提供方私有定位。
+摘录：外部来源的划线，一条一行，由提供方写入——`source_type` 为 `web`（浏览器插件网页划线）或插件 ID（如 `weread`）；`is_deleted = 1` 表示源端已删除（保留原文）。展示用提供方名称（`excerpt_provider.label`）· `source_title` · `location`；`anchor` 是提供方私有定位。网页来源的 `source_title` 是页面显示名（见 `web_page`）。
 
 | 字段           | SQLite 定义                         |
 | -------------- | ----------------------------------- |
@@ -1351,7 +1329,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `web_page`
 
-浏览器伴读标注过或存过笔记的网页，按页一行；`url` 同 `excerpt.source_key`。显示名 = `custom_title`（用户起的名）否则 `page_title`（网页标题）。来源改名仍更新摘录行的快照，读取统一使用 `excerpt_display` 取得当前显示名。
+浏览器伴读标注过或存过笔记的网页，按页一行；`url` 同 `excerpt.source_key`。显示名 = `custom_title`（用户起的名）否则 `page_title`（网页标题），并写进该页摘录的 `source_title`。
 
 | 字段           | SQLite 定义                 |
 | -------------- | --------------------------- |
@@ -1364,68 +1342,68 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `flashcard_decks`
 
-| 字段          | SQLite 定义              |
-| ------------- | ------------------------ |
-| `id`          | `INTEGER PRIMARY KEY`    |
-| `name`        | `TEXT NOT NULL`          |
-| `description` | `TEXT DEFAULT ''`        |
-| `cover_color` | `TEXT DEFAULT '#2563eb'` |
-| `emoji`       | `TEXT DEFAULT '🧠'`      |
-| `sort_order`  | `INTEGER DEFAULT 0`      |
-| `meta`        | `TEXT`                   |
-| `create_time` | `INTEGER NOT NULL`       |
-| `update_time` | `INTEGER NOT NULL`       |
+| 字段          | SQLite 定义                         |
+| ------------- | ----------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `name`        | `TEXT NOT NULL`                     |
+| `description` | `TEXT DEFAULT ''`                   |
+| `cover_color` | `TEXT DEFAULT '#2563eb'`            |
+| `emoji`       | `TEXT DEFAULT '🧠'`                 |
+| `sort_order`  | `INTEGER DEFAULT 0`                 |
+| `meta`        | `TEXT`                              |
+| `create_time` | `INTEGER NOT NULL`                  |
+| `update_time` | `INTEGER NOT NULL`                  |
 
 ### `flashcards`
 
-| 字段                | SQLite 定义               |
-| ------------------- | ------------------------- |
-| `id`                | `INTEGER PRIMARY KEY`     |
-| `deck_id`           | `INTEGER NOT NULL`        |
-| `type`              | `TEXT NOT NULL`           |
-| `prompt`            | `TEXT NOT NULL`           |
-| `detail`            | `TEXT DEFAULT ''`         |
-| `data`              | `TEXT NOT NULL`           |
-| `tags`              | `TEXT DEFAULT '[]'`       |
-| `difficulty`        | `TEXT DEFAULT 'standard'` |
-| `due_time`          | `INTEGER NOT NULL`        |
-| `last_review_time`  | `INTEGER`                 |
-| `review_count`      | `INTEGER DEFAULT 0`       |
-| `memory_stability`  | `REAL`                    |
-| `memory_difficulty` | `REAL`                    |
-| `status`            | `TEXT DEFAULT 'new'`      |
-| `reference_summary` | `TEXT`                    |
-| `create_time`       | `INTEGER NOT NULL`        |
-| `update_time`       | `INTEGER NOT NULL`        |
-| `schedule_seed`     | `TEXT`                    |
+| 字段                | SQLite 定义                                            |
+| ------------------- | ------------------------------------------------------ |
+| `id`                | `INTEGER PRIMARY KEY AUTOINCREMENT`                    |
+| `deck_id`           | `INTEGER NOT NULL`                                     |
+| `type`              | `TEXT NOT NULL`                                        |
+| `prompt`            | `TEXT NOT NULL`                                        |
+| `detail`            | `TEXT DEFAULT ''`                                      |
+| `data`              | `TEXT NOT NULL`                                        |
+| `tags`              | `TEXT DEFAULT '[]'`                                    |
+| `difficulty`        | `TEXT DEFAULT 'standard'`                              |
+| `due_time`          | `INTEGER NOT NULL`                                     |
+| `last_review_time`  | `INTEGER`                                              |
+| `review_count`      | `INTEGER DEFAULT 0`                                    |
+| `memory_stability`  | `REAL`                                                 |
+| `memory_difficulty` | `REAL`                                                 |
+| `status`            | `TEXT DEFAULT 'new'`                                   |
+| `reference_summary` | `TEXT`                                                 |
+| `create_time`       | `INTEGER NOT NULL`                                     |
+| `update_time`       | `INTEGER NOT NULL`                                     |
+| `schedule_seed`     | `TEXT`                                                 |
 | `suspended`         | `INTEGER NOT NULL DEFAULT 0 CHECK(suspended IN (0,1))` |
 
 ### `flashcard_reviews`
 
-| 字段          | SQLite 定义               |
-| ------------- | ------------------------- |
-| `id`          | `INTEGER PRIMARY KEY`     |
-| `card_id`     | `INTEGER NOT NULL`        |
-| `deck_id`     | `INTEGER NOT NULL`        |
-| `rating`      | `TEXT NOT NULL`           |
-| `review_time` | `INTEGER NOT NULL`        |
-| `interval`    | `INTEGER NOT NULL`        |
-| `stability`   | `REAL NOT NULL DEFAULT 0` |
-| `difficulty`  | `REAL NOT NULL DEFAULT 0` |
-| `notes`       | `TEXT`                    |
-| `schedule_version` | `INTEGER`               |
+| 字段               | SQLite 定义                         |
+| ------------------ | ----------------------------------- |
+| `id`               | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `card_id`          | `INTEGER NOT NULL`                  |
+| `deck_id`          | `INTEGER NOT NULL`                  |
+| `rating`           | `TEXT NOT NULL`                     |
+| `review_time`      | `INTEGER NOT NULL`                  |
+| `interval`         | `INTEGER NOT NULL`                  |
+| `stability`        | `REAL NOT NULL DEFAULT 0`           |
+| `difficulty`       | `REAL NOT NULL DEFAULT 0`           |
+| `notes`            | `TEXT`                              |
+| `schedule_version` | `INTEGER`                           |
 
 ### `flashcard_references`
 
-| 字段          | SQLite 定义           |
-| ------------- | --------------------- |
-| `id`          | `INTEGER PRIMARY KEY` |
-| `card_id`     | `INTEGER NOT NULL`    |
-| `content_id`  | `INTEGER NOT NULL`    |
-| `ref_type`    | `TEXT NOT NULL`       |
-| `title`       | `TEXT NOT NULL`       |
-| `create_time` | `INTEGER NOT NULL`    |
-| `update_time` | `INTEGER NOT NULL`    |
+| 字段          | SQLite 定义                         |
+| ------------- | ----------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `card_id`     | `INTEGER NOT NULL`                  |
+| `content_id`  | `INTEGER NOT NULL`                  |
+| `ref_type`    | `TEXT NOT NULL`                     |
+| `title`       | `TEXT NOT NULL`                     |
+| `create_time` | `INTEGER NOT NULL`                  |
+| `update_time` | `INTEGER NOT NULL`                  |
 
 ### `walk_visits`
 
@@ -1457,95 +1435,108 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `vibe_learning_project`
 
-| 字段                | SQLite 定义           |
-| ------------------- | --------------------- |
-| `id`                | `INTEGER PRIMARY KEY` |
-| `create_time`       | `INTEGER NOT NULL`    |
-| `update_time`       | `INTEGER NOT NULL`    |
-| `title`             | `TEXT NOT NULL`       |
-| `desc`              | `TEXT`                |
-| `archived`          | `INTEGER DEFAULT 0`   |
-| `pinned`            | `INTEGER DEFAULT 0`   |
-| `last_open_time`    | `INTEGER`             |
-| `last_open_kind`    | `TEXT`                |
-| `last_open_item_id` | `INTEGER`             |
+| 字段                | SQLite 定义                         |
+| ------------------- | ----------------------------------- |
+| `id`                | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`       | `INTEGER NOT NULL`                  |
+| `update_time`       | `INTEGER NOT NULL`                  |
+| `title`             | `TEXT NOT NULL`                     |
+| `desc`              | `TEXT`                              |
+| `archived`          | `INTEGER DEFAULT 0`                 |
+| `pinned`            | `INTEGER DEFAULT 0`                 |
+| `last_open_time`    | `INTEGER`                           |
+| `last_open_kind`    | `TEXT`                              |
+| `last_open_item_id` | `INTEGER`                           |
 
 ### `vibe_learning_resources`
 
 `source_type`：`local` / `remote` / `note`（已有笔记，`source_meta_info.contentId`）/ `material`（外部材料快照，`source_meta_info.refs` 为摘录 / PDF 标注 / 剪藏）；其他值为在线视频提供方插件 ID（如 `bilibili`、`youtube`），`source_meta_info` 是该插件的视频引用加 `title` / `thumbnail`。
 
-| 字段                  | SQLite 定义                  |
-| --------------------- | ---------------------------- |
-| `id`                  | `INTEGER PRIMARY KEY`        |
-| `project_id`          | `INTEGER NOT NULL`           |
-| `sort_index`          | `INTEGER NOT NULL DEFAULT 0` |
-| `create_time`         | `INTEGER NOT NULL`           |
-| `update_time`         | `INTEGER NOT NULL`           |
-| `name`                | `TEXT NOT NULL`              |
-| `original_path`       | `TEXT NOT NULL`              |
-| `markdown_path`       | `TEXT`                       |
-| `resource_type`       | `TEXT NOT NULL`              |
-| `file_size`           | `INTEGER`                    |
-| `duration`            | `INTEGER`                    |
-| `source_type`         | `TEXT`                       |
-| `source_meta_info`    | `TEXT`                       |
-| `transcript_segments` | `TEXT`                       |
+| 字段                  | SQLite 定义                         |
+| --------------------- | ----------------------------------- |
+| `id`                  | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `project_id`          | `INTEGER NOT NULL`                  |
+| `sort_index`          | `INTEGER NOT NULL DEFAULT 0`        |
+| `create_time`         | `INTEGER NOT NULL`                  |
+| `update_time`         | `INTEGER NOT NULL`                  |
+| `name`                | `TEXT NOT NULL`                     |
+| `original_path`       | `TEXT NOT NULL`                     |
+| `markdown_path`       | `TEXT`                              |
+| `resource_type`       | `TEXT NOT NULL`                     |
+| `file_size`           | `INTEGER`                           |
+| `duration`            | `INTEGER`                           |
+| `source_type`         | `TEXT`                              |
+| `source_meta_info`    | `TEXT`                              |
+| `transcript_segments` | `TEXT`                              |
 
 ### `vl_note`
 
-| 字段          | SQLite 定义                    |
-| ------------- | ------------------------------ |
-| `id`          | `INTEGER PRIMARY KEY`          |
-| `create_time` | `INTEGER NOT NULL`             |
-| `update_time` | `INTEGER NOT NULL`             |
-| `project_id`  | `INTEGER NOT NULL`             |
-| `content_id`  | `INTEGER NOT NULL`             |
-| `title`       | `TEXT NOT NULL`                |
-| `type`        | `TEXT NOT NULL DEFAULT 'note'` |
+| 字段          | SQLite 定义                         |
+| ------------- | ----------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time` | `INTEGER NOT NULL`                  |
+| `update_time` | `INTEGER NOT NULL`                  |
+| `project_id`  | `INTEGER NOT NULL`                  |
+| `content_id`  | `INTEGER NOT NULL`                  |
+| `title`       | `TEXT NOT NULL`                     |
+| `type`        | `TEXT NOT NULL DEFAULT 'note'`      |
 
 ### `vl_quiz_set`
 
-| 字段           | SQLite 定义           |
-| -------------- | --------------------- |
-| `id`           | `INTEGER PRIMARY KEY` |
-| `project_id`   | `INTEGER NOT NULL`    |
-| `name`         | `TEXT NOT NULL`       |
-| `description`  | `TEXT DEFAULT ''`     |
-| `emoji`        | `TEXT DEFAULT '📝'`   |
-| `resource_ids` | `TEXT DEFAULT '[]'`   |
-| `prompt`       | `TEXT`                |
-| `create_time`  | `INTEGER NOT NULL`    |
-| `update_time`  | `INTEGER NOT NULL`    |
+| 字段           | SQLite 定义                         |
+| -------------- | ----------------------------------- |
+| `id`           | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `project_id`   | `INTEGER NOT NULL`                  |
+| `name`         | `TEXT NOT NULL`                     |
+| `description`  | `TEXT DEFAULT ''`                   |
+| `emoji`        | `TEXT DEFAULT '📝'`                 |
+| `resource_ids` | `TEXT DEFAULT '[]'`                 |
+| `prompt`       | `TEXT`                              |
+| `create_time`  | `INTEGER NOT NULL`                  |
+| `update_time`  | `INTEGER NOT NULL`                  |
 
 ### `vl_quiz_item`
 
-| 字段          | SQLite 定义               |
-| ------------- | ------------------------- |
-| `id`          | `INTEGER PRIMARY KEY`     |
-| `quiz_set_id` | `INTEGER NOT NULL`        |
-| `type`        | `TEXT NOT NULL`           |
-| `prompt`      | `TEXT NOT NULL`           |
-| `detail`      | `TEXT DEFAULT '[]'`       |
-| `data`        | `TEXT NOT NULL`           |
-| `tags`        | `TEXT DEFAULT '[]'`       |
-| `difficulty`  | `TEXT DEFAULT 'standard'` |
-| `sort_order`  | `INTEGER DEFAULT 0`       |
-| `create_time` | `INTEGER NOT NULL`        |
-| `update_time` | `INTEGER NOT NULL`        |
+| 字段          | SQLite 定义                         |
+| ------------- | ----------------------------------- |
+| `id`          | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `quiz_set_id` | `INTEGER NOT NULL`                  |
+| `type`        | `TEXT NOT NULL`                     |
+| `prompt`      | `TEXT NOT NULL`                     |
+| `detail`      | `TEXT DEFAULT '[]'`                 |
+| `data`        | `TEXT NOT NULL`                     |
+| `tags`        | `TEXT DEFAULT '[]'`                 |
+| `difficulty`  | `TEXT DEFAULT 'standard'`           |
+| `sort_order`  | `INTEGER DEFAULT 0`                 |
+| `create_time` | `INTEGER NOT NULL`                  |
+| `update_time` | `INTEGER NOT NULL`                  |
 
 ### `vl_quiz_record`
 
-| 字段            | SQLite 定义           |
-| --------------- | --------------------- |
-| `id`            | `INTEGER PRIMARY KEY` |
-| `quiz_set_id`   | `INTEGER NOT NULL`    |
-| `project_id`    | `INTEGER NOT NULL`    |
-| `score`         | `REAL NOT NULL`       |
-| `correct_count` | `INTEGER NOT NULL`    |
-| `total_count`   | `INTEGER NOT NULL`    |
-| `answers`       | `TEXT NOT NULL`       |
-| `duration`      | `INTEGER NOT NULL`    |
-| `create_time`   | `INTEGER NOT NULL`    |
+| 字段            | SQLite 定义                         |
+| --------------- | ----------------------------------- |
+| `id`            | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `quiz_set_id`   | `INTEGER NOT NULL`                  |
+| `project_id`    | `INTEGER NOT NULL`                  |
+| `score`         | `REAL NOT NULL`                     |
+| `correct_count` | `INTEGER NOT NULL`                  |
+| `total_count`   | `INTEGER NOT NULL`                  |
+| `answers`       | `TEXT NOT NULL`                     |
+| `duration`      | `INTEGER NOT NULL`                  |
+| `create_time`   | `INTEGER NOT NULL`                  |
+
+### `content_import_origins`
+
+导入来源的原始时间与属性，和 Tau 的创建/修改时间分开保存；正文删除时级联清理。properties 是有预算的 JSON，不包含正文或资源字节。
+
+| 字段          | SQLite 定义                                                     |
+| ------------- | --------------------------------------------------------------- |
+| `content_id`  | `INTEGER PRIMARY KEY REFERENCES contents(id) ON DELETE CASCADE` |
+| `importer_id` | `TEXT NOT NULL`                                                 |
+| `source_id`   | `TEXT NOT NULL`                                                 |
+| `created_at`  | `INTEGER`                                                       |
+| `updated_at`  | `INTEGER`                                                       |
+| `properties`  | `TEXT NOT NULL DEFAULT '{}'`                                    |
 
 ### `whiteboard_documents`
 
@@ -1599,22 +1590,65 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 位于插件 schema 分片末尾，按 `(plugin_id, request_id)` 唯一；删除创建结果后保留失效回执，清除插件数据时删除。
 
-| 字段           | 类型                       | 含义                          |
-| -------------- | -------------------------- | ----------------------------- |
-| `plugin_id`    | TEXT NOT NULL              | 插件身份                      |
-| `request_id`   | TEXT NOT NULL              | 插件内稳定请求身份            |
-| `input_hash`   | TEXT NOT NULL              | 原始创建输入摘要              |
-| `entity`       | TEXT NOT NULL              | todo/event/todo-list/calendar |
-| `entity_id`    | INTEGER NOT NULL           | 创建结果编号                  |
-| `created_at`   | INTEGER NOT NULL           | 创建结果身份时间              |
-| `operation_id` | TEXT NOT NULL              | 原操作回执编号                |
-| `retired`      | INTEGER NOT NULL DEFAULT 0 | 删除或撤销后为 1              |
+| 字段           | SQLite 定义                                                              |
+| -------------- | ------------------------------------------------------------------------ |
+| `plugin_id`    | `TEXT NOT NULL`                                                          |
+| `request_id`   | `TEXT NOT NULL`                                                          |
+| `input_hash`   | `TEXT NOT NULL`                                                          |
+| `entity`       | `TEXT NOT NULL CHECK(entity IN ('todo','event','todo-list','calendar'))` |
+| `entity_id`    | `INTEGER NOT NULL`                                                       |
+| `created_at`   | `INTEGER NOT NULL`                                                       |
+| `operation_id` | `TEXT NOT NULL`                                                          |
+| `retired`      | `INTEGER NOT NULL DEFAULT 0`                                             |
 
 索引 `idx_plugin_create_target(entity, entity_id, created_at)` 用于删除结果时将原请求标记失效。
 
-### `replica_state`
+### `content_document_states`
 
-本机复制会话与共同检查点，宿主显式启用时初始化；不能作为用户事实同步或直接修改。
+| 字段                  | SQLite 定义                                                                      |
+| --------------------- | -------------------------------------------------------------------------------- |
+| `content_id`          | `INTEGER PRIMARY KEY REFERENCES content_documents(content_id) ON DELETE CASCADE` |
+| `projection_revision` | `TEXT NOT NULL`                                                                  |
+| `state_hash`          | `TEXT NOT NULL`                                                                  |
+| `state`               | `BLOB NOT NULL`                                                                  |
+
+### `content_document_history_receipts`
+
+| 字段         | SQLite 定义                                                                               |
+| ------------ | ----------------------------------------------------------------------------------------- |
+| `content_id` | `INTEGER NOT NULL PRIMARY KEY REFERENCES content_documents(content_id) ON DELETE CASCADE` |
+| `state_hash` | `TEXT NOT NULL`                                                                           |
+
+### `content_history_resources`
+
+| 字段         | SQLite 定义                                                                           |
+| ------------ | ------------------------------------------------------------------------------------- |
+| `version_id` | `TEXT NOT NULL PRIMARY KEY REFERENCES content_history_versions(id) ON DELETE CASCADE` |
+| `data`       | `TEXT NOT NULL CHECK(json_valid(data))`                                               |
+
+### `resource_blobs`
+
+| 字段       | SQLite 定义                                                                               |
+| ---------- | ----------------------------------------------------------------------------------------- |
+| `id`       | `TEXT PRIMARY KEY NOT NULL CHECK(length(id)=64)`                                          |
+| `manifest` | `TEXT NOT NULL CHECK(json_valid(manifest) AND json_extract(manifest,'$.rootHash') IS id)` |
+
+### `resource_local_files`
+
+| 字段        | SQLite 定义                                                                 |
+| ----------- | --------------------------------------------------------------------------- |
+| `blob_id`   | `TEXT PRIMARY KEY NOT NULL REFERENCES resource_blobs(id) ON DELETE CASCADE` |
+| `file_path` | `TEXT NOT NULL`                                                             |
+
+### `todo_recurrence_projection_state`
+
+| 字段              | SQLite 定义           |
+| ----------------- | --------------------- |
+| `todo_item_id`    | `INTEGER PRIMARY KEY` |
+| `todo_created_at` | `INTEGER NOT NULL`    |
+| `recurrence_id`   | `INTEGER`             |
+
+### `replica_state`
 
 | 字段            | SQLite 定义                                  |
 | --------------- | -------------------------------------------- |
@@ -1631,8 +1665,6 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `replica_identity`
 
-本机主键与跨设备身份映射；主键为 `(table_name,global_key,birth)`，`(table_name,local_key)` 唯一。
-
 | 字段         | SQLite 定义     |
 | ------------ | --------------- |
 | `table_name` | `TEXT NOT NULL` |
@@ -1641,8 +1673,6 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `local_key`  | `TEXT NOT NULL` |
 
 ### `replica_events`
-
-不可变逻辑事件与原始规范载荷；`(actor,sequence)` 唯一。同身份不同载荷标记 equivocated 并保留收件材料。
 
 | 字段          | SQLite 定义                                              |
 | ------------- | -------------------------------------------------------- |
@@ -1655,8 +1685,6 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `replica_inbox`
 
-本机耐久收件箱，保存不兼容与无效输入；收到不等于已经应用。
-
 | 字段          | SQLite 定义                                                                    |
 | ------------- | ------------------------------------------------------------------------------ |
 | `encoding_id` | `TEXT PRIMARY KEY NOT NULL`                                                    |
@@ -1667,15 +1695,11 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `replica_outbox`
 
-本机事件的耐久待发索引，载荷取自 replica_events；不随一次传输确认删除事件。
-
 | 字段       | SQLite 定义                                                                  |
 | ---------- | ---------------------------------------------------------------------------- |
 | `event_id` | `TEXT PRIMARY KEY NOT NULL REFERENCES replica_events(id) ON DELETE RESTRICT` |
 
 ### `replica_applications`
-
-规范重算后每个事件的应用状态；新输入可使暂定状态变化，不能把传输回执当成永久应用成功。
 
 | 字段       | SQLite 定义                                                                  |
 | ---------- | ---------------------------------------------------------------------------- |
@@ -1684,8 +1708,6 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `detail`   | `TEXT NOT NULL`                                                              |
 
 ### `replica_rows`
-
-按稳定行身份保存共同基线和本机物化版本，正常提交仅更新受影响行；materialized 为空表示沿用 baseline，两者不能同时为空。仅本机元数据，不作为用户事实复制。
 
 | 字段           | SQLite 定义                 |
 | -------------- | --------------------------- |
@@ -1698,16 +1720,12 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `replica_publications`
 
-已封存的事务发布组清单，成员逻辑事件保持原身份；组齐全后共同规划与最终约束校验。本机复制元数据，不作为用户事实复制。
-
 | 字段       | SQLite 定义                 |
 | ---------- | --------------------------- |
 | `id`       | `TEXT PRIMARY KEY NOT NULL` |
 | `manifest` | `TEXT NOT NULL`             |
 
 ### `replica_publication_members`
-
-首份封存清单的成员索引；事件在清单先到时可尚未收到，因此不外键到事件表。相互矛盾的规范清单另行保全，规划时隔离所有相连声明，不以首份清单决定赢家。
 
 | 字段             | SQLite 定义                                                            |
 | ---------------- | ---------------------------------------------------------------------- |
@@ -1716,16 +1734,12 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `replica_publication_pending`
 
-已捕获但尚未达到宿主发布前提的本机事件，和原业务修改同事务登记。封存后移出等待队列，原事件继续保留；`detail` 保存最近一次封存失败原因。
-
 | 字段       | SQLite 定义                                                                  |
 | ---------- | ---------------------------------------------------------------------------- |
 | `event_id` | `TEXT PRIMARY KEY NOT NULL REFERENCES replica_events(id) ON DELETE RESTRICT` |
 | `detail`   | `TEXT`                                                                       |
 
 ### `replica_publication_links`
-
-等待事件的稳定准备范围及逻辑依赖；共享范围或相互依赖的未发布事件先归并，再一起封存。复合主键为 `(event_id,kind,link_key)`。
 
 | 字段       | SQLite 定义                                                                        |
 | ---------- | ---------------------------------------------------------------------------------- |
@@ -1735,15 +1749,11 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `replica_publication_disputes`
 
-与首份清单身份或成员归属矛盾的规范发布声明。和原始收件片段同事务保全；合并规划将所有相连声明作为冲突隔离，原始片段继续转发，以便其他设备得到一致结果。
-
 | 字段       | SQLite 定义                 |
 | ---------- | --------------------------- |
 | `manifest` | `TEXT PRIMARY KEY NOT NULL` |
 
 ### `replica_install_context`
-
-本机原生 changeset 安装的事务内作用域。`active=1` 时，明确声明的来源事实副作用触发器不重复执行；通知与约束继续有效。安装前后必须为 0，与原生事务一起回滚，不参与跨设备事实复制。
 
 | 字段     | SQLite 定义                                        |
 | -------- | -------------------------------------------------- |
@@ -1752,41 +1762,33 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `replica_capture_state`
 
-本机原生事务捕获配置，绑定来源、代次、profile、actor 与物理事实表；结构改变或旧队列未转换时不得隐式换代，不作为网络事件。
-
-| 字段 | SQLite 定义 |
-| ---- | ----------- |
-| `id` | `TEXT PRIMARY KEY NOT NULL CHECK(id='main')` |
+| 字段            | SQLite 定义                                      |
+| --------------- | ------------------------------------------------ |
+| `id`            | `TEXT PRIMARY KEY NOT NULL CHECK(id='main')`     |
 | `configuration` | `TEXT NOT NULL CHECK(json_valid(configuration))` |
-| `schema_cookie` | `INTEGER NOT NULL CHECK(schema_cookie>=0)` |
+| `schema_cookie` | `INTEGER NOT NULL CHECK(schema_cookie>=0)`       |
 
 ### `replica_capture_batches`
 
-本机原始 changeset 批次，与业务事务同提交。锁外通用引擎转换前保留原件及摘要，不直接发送到其他设备。
-
-| 字段 | SQLite 定义 |
-| ---- | ----------- |
-| `id` | `INTEGER PRIMARY KEY AUTOINCREMENT` |
-| `transaction_id` | `TEXT NOT NULL UNIQUE` |
-| `configuration` | `TEXT NOT NULL CHECK(json_valid(configuration))` |
-| `byte_length` | `INTEGER NOT NULL CHECK(byte_length>=0)` |
-| `part_count` | `INTEGER NOT NULL CHECK(part_count>=0)` |
-| `payload_hash` | `TEXT NOT NULL CHECK(length(payload_hash)=64)` |
+| 字段             | SQLite 定义                                      |
+| ---------------- | ------------------------------------------------ |
+| `id`             | `INTEGER PRIMARY KEY AUTOINCREMENT`              |
+| `transaction_id` | `TEXT NOT NULL UNIQUE`                           |
+| `configuration`  | `TEXT NOT NULL CHECK(json_valid(configuration))` |
+| `byte_length`    | `INTEGER NOT NULL CHECK(byte_length>=0)`         |
+| `part_count`     | `INTEGER NOT NULL CHECK(part_count>=0)`          |
+| `payload_hash`   | `TEXT NOT NULL CHECK(length(payload_hash)=64)`   |
 
 ### `replica_capture_parts`
 
-原生捕获批次的有序原字节，每片最多 512 KiB；分片和批次失败随原业务一起回滚。
-
-| 字段 | SQLite 定义 |
-| ---- | ----------- |
+| 字段       | SQLite 定义                                                                 |
+| ---------- | --------------------------------------------------------------------------- |
 | `batch_id` | `INTEGER NOT NULL REFERENCES replica_capture_batches(id) ON DELETE CASCADE` |
-| `part` | `INTEGER NOT NULL CHECK(part>=0)` |
-| `bytes` | `BLOB NOT NULL CHECK(length(bytes) BETWEEN 1 AND 524288)` |
-| `sha256` | `TEXT NOT NULL CHECK(length(sha256)=64)` |
+| `part`     | `INTEGER NOT NULL CHECK(part>=0)`                                           |
+| `bytes`    | `BLOB NOT NULL CHECK(length(bytes) BETWEEN 1 AND 524288)`                   |
+| `sha256`   | `TEXT NOT NULL CHECK(length(sha256)=64)`                                    |
 
 ### `content_document_intents`
-
-标题／正文快照与协同检查点之间的本机耐久意图。`kind='initial'` 在从未建立状态的首笔修改中保留唯一初始化锚，此时 `base_hash` 是初始化引用而非二进制摘要；有检查点时使用其实际摘要。按 `sequence` 顺序转换，状态、历史与确认一起提交，未处理时不得覆盖或发布旧协同状态。只用于宿主恢复，不作为用户资料复制。
 
 | 字段         | SQLite 定义                                                                   |
 | ------------ | ----------------------------------------------------------------------------- |
@@ -1799,8 +1801,6 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `content_document_cache_receipts`
 
-本机缓存前缀已经包含在主库协同检查点中的回执，与检查点同事务提交。`cache_revision` 固定读取到的缓存快照、元数据和增量尾部，后续缓存写入不被旧回执确认。只用于本机后台准备，不复制到其他设备，也不确认未处理的输入草稿。
-
 | 字段             | SQLite 定义                                                                   |
 | ---------------- | ----------------------------------------------------------------------------- |
 | `content_id`     | `INTEGER NOT NULL REFERENCES content_documents(content_id) ON DELETE CASCADE` |
@@ -1808,11 +1808,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `cache_revision` | `TEXT NOT NULL`                                                               |
 | `state_hash`     | `TEXT NOT NULL`                                                               |
 
-复合主键：`(content_id, cache_id)`。
-
 ### `recovery_records`
-
-初次转换无法解释的原始行材料。`id` 是完整材料的 SHA-256，来源表、DDL、原主键与存储类型在材料头内；原编号不是接收方地址。材料不执行原 DDL，不自动删除。
 
 | 字段           | SQLite 定义                             |
 | -------------- | --------------------------------------- |
@@ -1826,19 +1822,13 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `recovery_record_parts`
 
-原材料按顺序保存的二进制分片；解析前校验连续性、总长和摘要，不能用缺片数据退出原活跃行。
-
 | 字段         | SQLite 定义                                                        |
 | ------------ | ------------------------------------------------------------------ |
 | `record_id`  | `TEXT NOT NULL REFERENCES recovery_records(id) ON DELETE RESTRICT` |
 | `part_index` | `INTEGER NOT NULL CHECK(part_index>=0)`                            |
 | `data`       | `BLOB NOT NULL`                                                    |
 
-复合主键：`(record_id, part_index)`。
-
 ### `calendar_event_records`
-
-用户安排与已完成番茄钟历史日程的规范字段副本，与既有日程读取编号共用分配池。来源 SQL 在同一事务维护；待办窗口标记不产生独立日程事实。旧来源未核验时保留副本与 legacy 回执，不自动切换复制配置。
 
 | 字段                | SQLite 定义                         |
 | ------------------- | ----------------------------------- |
@@ -1859,10 +1849,9 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `end_utc_ms`        | `INTEGER`                           |
 | `start_time_zone`   | `TEXT`                              |
 | `end_time_zone`     | `TEXT`                              |
+| `location`          | `TEXT`                              |
 
 ### `calendar_event_origins`
-
-本机日程来源回执。自动映射删除后仍保留原来源，防止缓存被后续更新晋升为事实；不作为跨设备用户资料复制。
 
 | 字段                | SQLite 定义                                                          |
 | ------------------- | -------------------------------------------------------------------- |
@@ -1870,8 +1859,6 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `kind`              | `TEXT NOT NULL CHECK(kind IN ('manual','todo','pomodoro','legacy'))` |
 
 ### `operation_recovery`
-
-无法直接作为普通增量发布的活动，其完整 SQLite 原件保存在通用恢复包；这里只保留可解释时间与统计主体，原地址不连接当前实体。
 
 | 字段             | SQLite 定义                                                                    |
 | ---------------- | ------------------------------------------------------------------------------ |

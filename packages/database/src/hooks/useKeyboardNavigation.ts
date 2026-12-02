@@ -6,9 +6,10 @@ import { Direction } from "../DatabaseStore";
 type DirectionString = "up" | "down" | "left" | "right";
 
 export const useKeyboardNavigation = (
-  onMove: (direction: DirectionString | Direction) => void,
+  onMove: (direction: DirectionString | Direction, extend: boolean) => void,
   onEdit: (e: KeyboardEvent) => void,
-  scope?: RefObject<HTMLElement | null>
+  scope?: RefObject<HTMLElement | null>,
+  onClear?: (e: KeyboardEvent) => void
 ) => {
   const handleKeyDown = useMemoizedFn((e: KeyboardEvent) => {
     if (
@@ -25,20 +26,24 @@ export const useKeyboardNavigation = (
 
     switch (e.key) {
       case "ArrowUp":
-        onMove("up");
+        onMove("up", e.shiftKey);
         break;
       case "ArrowDown":
-        onMove("down");
+        onMove("down", e.shiftKey);
         break;
       case "ArrowLeft":
-        onMove("left");
+        onMove("left", e.shiftKey);
         break;
       case "ArrowRight":
-        onMove("right");
+        onMove("right", e.shiftKey);
         break;
       case "Enter":
       case " ":
         onEdit(e);
+        break;
+      case "Backspace":
+      case "Delete":
+        onClear?.(e);
         break;
     }
   });

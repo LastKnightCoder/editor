@@ -7,6 +7,7 @@ import {
   readContentInitialState,
 } from "@tau/collaboration";
 import intentEntry from "@tau/db-schema/src/history-archive/intent-entry.sql?raw";
+import { decodeHistoryPayload } from "../history-payload";
 import type { ContentDocumentState } from "./content-document-state";
 import { canonicalContractJson } from "@tau/db-schema/content-contracts";
 
@@ -79,7 +80,7 @@ export class ContentDocumentIntents {
       if (!state.byteLength || state.byteLength > NODE_DOCUMENT_MAX_BYTES)
         throw new Error("正文意图历史超过容量限制");
       const old = db
-        .prepare(`SELECT json_extract(previous_id,'$[1]') AS previous_key,checkpoint,metadata,state FROM content_history_versions
+        .prepare(`SELECT json_extract(previous_id,'$[1]') AS previous_key,checkpoint,metadata,state,payload_codec FROM content_history_versions
         WHERE document_id=? AND version_key=?`)
         .get(documentId, key) as
         | {
@@ -87,13 +88,14 @@ export class ContentDocumentIntents {
             checkpoint: number;
             metadata: string;
             state: Buffer;
+            payload_codec: string;
           }
         | undefined;
       if (old) {
         if (
           old.previous_key !== previous ||
           !!old.checkpoint !== checkpoint ||
-          !old.state.equals(Buffer.from(state)) ||
+          !decodeHistoryPayload(old.payload_codec, old.state).equals(Buffer.from(state)) ||
           (previous !== null &&
             canonicalContractJson(JSON.parse(old.metadata)) !==
               canonicalContractJson(JSON.parse(metadata)))

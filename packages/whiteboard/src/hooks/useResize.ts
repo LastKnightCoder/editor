@@ -1,5 +1,6 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useContext, useEffect, useRef, type RefObject } from "react";
 import { useMemoizedFn } from "ahooks";
+import { ElementLockedContext } from "../context";
 import { useBoard } from "./useBoard";
 import type { ResizeCallbacks } from "../interactions/states/ResizingState";
 
@@ -10,6 +11,7 @@ interface IUseResize extends ResizeCallbacks {
 /** 手柄只发起手势；延续事件、历史和取消由交互内核统一负责。 */
 export const useResize = ({ ref, onResizeStart, onResize, onResizeEnd }: IUseResize) => {
   const board = useBoard();
+  const locked = useContext(ElementLockedContext);
   const cancel = useRef<(() => void) | undefined>(undefined);
   const start = useMemoizedFn(
     (...args: Parameters<NonNullable<ResizeCallbacks["onResizeStart"]>>) => onResizeStart?.(...args)
@@ -20,7 +22,7 @@ export const useResize = ({ ref, onResizeStart, onResize, onResizeEnd }: IUseRes
   );
   useEffect(() => {
     const handle = ref.current;
-    if (!handle) return;
+    if (!handle || locked) return;
     const down = (event: PointerEvent) => {
       const cleanup = board.interactions.startResize(event, {
         onResizeStart: start,
@@ -35,5 +37,5 @@ export const useResize = ({ ref, onResizeStart, onResize, onResizeEnd }: IUseRes
       cancel.current?.();
       cancel.current = undefined;
     };
-  }, [board, ref, start, move, end]);
+  }, [board, ref, start, move, end, locked]);
 };

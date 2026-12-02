@@ -1,0 +1,5 @@
+# 复制为同目录 .dev.vars；正式环境通过 wrangler secret put 配置。
+GITHUB_CLIENT_ID=replace-with-development-oauth-app-client-id
+GITHUB_CLIENT_SECRET=replace-with-development-oauth-app-client-secret
+# 本地白名单（覆盖 wrangler.jsonc 中的空值）
+ADMIN_GITHUB_IDS=

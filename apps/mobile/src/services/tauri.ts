@@ -50,6 +50,7 @@ import type {
   SyncVersionResponse,
   UploadTestResponse,
   PomodoroDailySummary,
+  PomodoroCycleSettings,
   PomodoroMode,
   PomodoroPreset,
   PomodoroSession,
@@ -893,20 +894,24 @@ export function pomodoroListPresets() {
   return trackedInvoke<PomodoroPreset[]>("pomodoro_list_presets");
 }
 
-export function pomodoroCreatePreset(payload: {
-  name: string;
-  mode: PomodoroMode;
-  durationMin?: number;
-}) {
+export function pomodoroCreatePreset(
+  payload: {
+    name: string;
+    mode: PomodoroMode;
+    durationMin?: number;
+  } & Partial<PomodoroCycleSettings>
+) {
   return trackedInvoke<PomodoroPreset>("pomodoro_create_preset", { payload });
 }
 
-export function pomodoroUpdatePreset(payload: {
-  id: number;
-  name?: string;
-  mode?: PomodoroMode;
-  durationMin?: number;
-}) {
+export function pomodoroUpdatePreset(
+  payload: {
+    id: number;
+    name?: string;
+    mode?: PomodoroMode;
+    durationMin?: number;
+  } & Partial<PomodoroCycleSettings>
+) {
   return trackedInvoke<PomodoroPreset>("pomodoro_update_preset", { payload });
 }
 
@@ -922,8 +927,11 @@ export function pomodoroDeletePreset(id: number) {
   return trackedInvoke<number>("pomodoro_delete_preset", { payload: { id } });
 }
 
+/** 读取活动会话；循环会话里已经到点的阶段会先结算（到点的专注随之落库） */
 export function pomodoroGetActiveSession() {
-  return trackedInvoke<PomodoroSession | null>("pomodoro_get_active_session");
+  return trackedInvoke<PomodoroSession | null>("pomodoro_get_active_session", {
+    timeZone: localTimeZone(),
+  });
 }
 
 export function pomodoroStartSession(presetId: number, expectedMs?: number) {
@@ -933,7 +941,23 @@ export function pomodoroStartSession(presetId: number, expectedMs?: number) {
 }
 
 export function pomodoroPauseSession() {
-  return trackedInvoke<PomodoroSession | null>("pomodoro_pause_session");
+  return trackedInvoke<PomodoroSession | null>("pomodoro_pause_session", {
+    timeZone: localTimeZone(),
+  });
+}
+
+/** 跳过休息：普通休息进下一轮专注，长休息直接收组（返回 null） */
+export function pomodoroSkipBreak() {
+  return trackedInvoke<PomodoroSession | null>("pomodoro_skip_break", {
+    timeZone: localTimeZone(),
+  });
+}
+
+/** 停住等确认时继续下一阶段 */
+export function pomodoroAdvancePhase() {
+  return trackedInvoke<PomodoroSession | null>("pomodoro_advance_phase", {
+    timeZone: localTimeZone(),
+  });
 }
 
 export function pomodoroResumeSession() {

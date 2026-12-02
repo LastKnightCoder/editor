@@ -16,6 +16,7 @@ import { countDownload, downloadWindow, pluginStatistics } from "./download-stat
 import { catalogData, type CatalogData } from "./catalog-data";
 import { purgeUploads } from "./uploads";
 import { requiresSystemReview } from "../contracts/execution";
+import { catalogCategories } from "./catalog-categories";
 
 export interface ReleaseRow {
   format_version?: number;
@@ -187,16 +188,17 @@ const searchText = (row: {
   })
     .join("\n")
     .toLowerCase();
-const releaseCategories = (row: { categories: string }) =>
-  parseList(row.categories).filter(isPluginCategory);
+const releaseCategories = (row: { categories: string }, appVersion: string) =>
+  catalogCategories(parseList(row.categories), { platform: "desktop", appVersion });
 
 /** 分类计数与目录同口径：取每个插件最高已发布版本的分类，并受 q 约束。 */
-function categoryCounts(versions: Map<string, CatalogRow[]>, query: string) {
+function categoryCounts(versions: Map<string, CatalogRow[]>, query: string, appVersion: string) {
   const counts: Partial<Record<PluginCategory, number>> = {};
   for (const group of versions.values()) {
     const row = group[0];
     if (query && !searchText(row).includes(query)) continue;
-    for (const category of releaseCategories(row)) counts[category] = (counts[category] ?? 0) + 1;
+    for (const category of releaseCategories(row, appVersion))
+      counts[category] = (counts[category] ?? 0) + 1;
   }
   return counts;
 }
@@ -273,7 +275,10 @@ async function catalog(env: Env, params: URLSearchParams): Promise<Catalog> {
   for (const [id, group] of versions) {
     // 保留 v1 的任一历史版本候选筛选与最高版本最终匹配语义。
     if (query && !group.some(row => searchText(row).includes(query))) continue;
-    if (category && !group.some(row => releaseCategories(row).includes(category as PluginCategory)))
+    if (
+      category &&
+      !group.some(row => releaseCategories(row, appVersion).includes(category as PluginCategory))
+    )
       continue;
     const total = data.totals.get(id) ?? 0,
       recent = data.recent.get(id) ?? 0;
@@ -319,7 +324,7 @@ async function catalog(env: Env, params: URLSearchParams): Promise<Catalog> {
           )
         )
       : null;
-  const counts = cursor ? null : categoryCounts(versions, query);
+  const counts = cursor ? null : categoryCounts(versions, query, appVersion);
   const items: CatalogEntry[] = [];
   for (const candidate of page) {
     const list = versions.get(candidate.plugin_id);
@@ -327,7 +332,7 @@ async function catalog(env: Env, params: URLSearchParams): Promise<Catalog> {
     list.sort((a, b) => comparePluginVersions(b.version, a.version));
     const latest = list[0];
     if (query && !searchText(latest).includes(query)) continue;
-    const categories = releaseCategories(latest);
+    const categories = releaseCategories(latest, appVersion);
     if (category && !categories.includes(category as PluginCategory)) continue;
     const compatible = list.find(
       row => comparePluginVersions(appVersion, row.min_app_version) >= 0

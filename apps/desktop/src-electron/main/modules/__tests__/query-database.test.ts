@@ -152,3 +152,31 @@ it("普通数据库分页保留全部行，将日期与选项投影为查询协�
   );
   expect(result.columns.map(column => column.type)).toEqual(["text", "date", "select"]);
 });
+
+it("关联标题按主列字段格式读取，查询 schema 不暴露未派生字段", async () => {
+  const target = DataTableTable.create(db, {
+    columns: [{ id: "num", title: "编号", type: "number", isPrimary: true }],
+    rows: [{ id: "a", num: 42 }],
+  });
+  const source = DataTableTable.create(db, {
+    columns: [
+      { id: "rel", title: "关联", type: "relation", config: { targetTableId: target.id } },
+      {
+        id: "lookup",
+        title: "引用",
+        type: "lookup",
+        config: { relationColumnId: "rel", targetColumnId: "num", op: "sum" },
+      },
+      { id: "formula", title: "公式", type: "formula" },
+    ],
+    rows: [{ id: "b", rel: ["a"] }],
+  });
+  const page = await DataTableQueryTable.read(db, {
+    source: "tables",
+    options: { tableId: source.id },
+  });
+  expect(page.items[0].rel).toEqual(["42"]);
+  expect(page.fields?.map(field => field.key)).not.toContain("lookup");
+  expect(page.fields?.map(field => field.key)).not.toContain("formula");
+  expect(Object.keys(page.items[0])).not.toContain("lookup");
+});

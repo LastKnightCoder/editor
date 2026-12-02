@@ -4,6 +4,12 @@ import fs from "node:fs/promises";
 import crypto from "node:crypto";
 import log from "electron-log";
 import PathUtil from "../utils/PathUtil";
+import { libraryExecution, libraryRemoteMap } from "../services/library-storage/host";
+import { resourceContextForLocation } from "../services/library-storage/resource-context";
+import { libraryRequestHandler } from "../services/library-storage/request";
+import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
+const registerLibraryHandler: typeof ipcMain.handle = (channel, handler) =>
+  ipcMain.handle(channel, libraryRequestHandler(handler));
 
 interface RemoteImageCacheEntry {
   id: string;
@@ -21,21 +27,20 @@ interface RemoteImageCacheConfig {
 }
 
 const CACHE_FILE = "remote-image-cache.json";
-const REMOTE_RESOURCE_MAP = "remote_local_map.json";
 
-const getCacheFilePath = () => path.join(PathUtil.getAppDir(), CACHE_FILE);
-const getResourceMapPath = () =>
-  path.join(PathUtil.getAppDir(), REMOTE_RESOURCE_MAP);
+const getCacheFilePath = () => path.join(libraryExecution.paths().location.root, CACHE_FILE);
 
 const resolveLocalPath = (target: string) => {
-  if (target.startsWith("~")) {
-    return path.join(PathUtil.getHomeDir(), target.slice(1));
-  }
-  return target;
+  const location = libraryExecution.paths().location;
+  return resolveLibraryResourcePath(target, {
+    directory: location.root,
+    home: PathUtil.getHomeDir(),
+    locationId: location.locationId,
+    historicalDirectories: location.historicalRoots,
+  });
 };
 
-const keyOf = (url: string) =>
-  crypto.createHash("md5").update(url).digest("hex");
+const keyOf = (url: string) => crypto.createHash("md5").update(url).digest("hex");
 
 const readConfig = async (): Promise<RemoteImageCacheConfig> => {
   try {
@@ -53,27 +58,19 @@ const writeConfig = async (config: RemoteImageCacheConfig) => {
   await fs.writeFile(filePath, JSON.stringify(config, null, 2), "utf-8");
 };
 
-const removeRemoteResourceMapping = async (url: string) => {
-  try {
-    const configPath = getResourceMapPath();
-    const text = await fs.readFile(configPath, "utf-8");
-    const map = JSON.parse(text) as Record<string, string>;
-    if (map[url]) {
-      delete map[url];
-      await fs.writeFile(configPath, JSON.stringify(map));
+const removeRemoteResourceMapping = (url: string, filename: string) =>
+  libraryRemoteMap.forget(
+    resourceContextForLocation(libraryExecution.paths().location),
+    url,
+    filename,
+    () => {
+      libraryExecution.paths();
     }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
-      log.warn(
-        "[RemoteImageCache] removeRemoteResourceMapping failed",
-        error instanceof Error ? error.message : error,
-      );
-    }
-  }
-};
+  );
 
 const ensureEntry = async (entry: RemoteImageCacheEntry) => {
   try {
+    entry.localPath = path.resolve(resolveLocalPath(entry.localPath));
     await fs.access(entry.localPath);
     return entry;
   } catch {
@@ -82,15 +79,11 @@ const ensureEntry = async (entry: RemoteImageCacheEntry) => {
 };
 
 const init = async () => {
-  ipcMain.handle(
+  registerLibraryHandler(
     "remote-image-cache:add",
     async (
       _event,
-      {
-        url,
-        localPath,
-        title,
-      }: { url: string; localPath: string; title?: string },
+      { url, localPath, title }: { url: string; localPath: string; title?: string }
     ) => {
       if (!url || !localPath) {
         throw new Error("url and localPath are required");
@@ -113,10 +106,10 @@ const init = async () => {
       };
       await writeConfig(config);
       return config.entries[id];
-    },
+    }
   );
 
-  ipcMain.handle("remote-image-cache:list", async () => {
+  registerLibraryHandler("remote-image-cache:list", async () => {
     const config = await readConfig();
     const result: RemoteImageCacheEntry[] = [];
     let changed = false;
@@ -126,7 +119,7 @@ const init = async () => {
         result.push(ensured);
       } else {
         delete config.entries[entry.id];
-        await removeRemoteResourceMapping(entry.url);
+        await removeRemoteResourceMapping(entry.url, entry.localPath);
         changed = true;
       }
     }
@@ -134,46 +127,42 @@ const init = async () => {
       await writeConfig(config);
     }
     return result.sort(
-      (a, b) =>
-        new Date(b.lastAccessed).getTime() - new Date(a.lastAccessed).getTime(),
+      (a, b) => new Date(b.lastAccessed).getTime() - new Date(a.lastAccessed).getTime()
     );
   });
 
-  ipcMain.handle(
-    "remote-image-cache:delete",
-    async (_event, { id }: { id: string }) => {
-      const config = await readConfig();
-      const entry = config.entries[id];
-      if (!entry) {
-        return false;
-      }
-      try {
-        await fs.unlink(entry.localPath);
-      } catch (error) {
-        log.warn(
-          "[RemoteImageCache] delete file failed",
-          error instanceof Error ? error.message : error,
-        );
-      }
-      delete config.entries[id];
-      await writeConfig(config);
-      await removeRemoteResourceMapping(entry.url);
-      return true;
-    },
-  );
+  registerLibraryHandler("remote-image-cache:delete", async (_event, { id }: { id: string }) => {
+    const config = await readConfig();
+    const entry = config.entries[id];
+    if (!entry) {
+      return false;
+    }
+    try {
+      await fs.unlink(resolveLocalPath(entry.localPath));
+    } catch (error) {
+      log.warn(
+        "[RemoteImageCache] delete file failed",
+        error instanceof Error ? error.message : error
+      );
+    }
+    delete config.entries[id];
+    await writeConfig(config);
+    await removeRemoteResourceMapping(entry.url, entry.localPath);
+    return true;
+  });
 
-  ipcMain.handle("remote-image-cache:clear", async () => {
+  registerLibraryHandler("remote-image-cache:clear", async () => {
     const config = await readConfig();
     for (const entry of Object.values(config.entries)) {
       try {
-        await fs.unlink(entry.localPath);
+        await fs.unlink(resolveLocalPath(entry.localPath));
       } catch (error) {
         log.warn(
           "[RemoteImageCache] clear unlink failed",
-          error instanceof Error ? error.message : error,
+          error instanceof Error ? error.message : error
         );
       }
-      await removeRemoteResourceMapping(entry.url);
+      await removeRemoteResourceMapping(entry.url, entry.localPath);
     }
     await writeConfig({ entries: {} });
   });

@@ -3,6 +3,15 @@ import type { PageSketch } from "../types/sketch";
 import type { Selection } from "../types/selection";
 import type { ViewPort } from "../types/viewport";
 
+export interface BoardDeletionContinuation {
+  commit(): boolean;
+  cancel(): void;
+}
+export interface BoardDeletionRequest {
+  readonly ids: readonly string[];
+  defer(): BoardDeletionContinuation;
+}
+
 /**
  * 白板内核事件表：事件名 → 监听器参数元组。
  * 内核事件只有内核代码能发（board.emit），扩展只能经 api.on 监听；
@@ -27,6 +36,7 @@ export interface WhiteboardKernelEvents {
   "element:insert": [elements: BoardElement[]];
   /** 元素移除 */
   "element:remove": [elements: BoardElement[]];
+  "element:delete-request": [request: BoardDeletionRequest];
   /** 元素拖动中（每帧） */
   "element:move": [elements: BoardElement[]];
   /** 元素拖动结束 */
@@ -50,6 +60,7 @@ export const KERNEL_EVENT_NAMES: readonly KernelEventName[] = [
   "element:change",
   "element:insert",
   "element:remove",
+  "element:delete-request",
   "element:move",
   "element:move-end",
   "element:flash",

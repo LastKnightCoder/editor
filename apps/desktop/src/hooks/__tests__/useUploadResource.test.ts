@@ -6,6 +6,15 @@ const mocks = vi.hoisted(() => ({ local: vi.fn(), remote: vi.fn(), compress: vi.
 vi.mock("@/utils/resouce", () => ({ copyFileToLocal: mocks.local }));
 vi.mock("@/commands/plugin-local", () => ({ uploadPluginResource: mocks.remote }));
 vi.mock("@/commands/file", () => ({ compressImage: mocks.compress }));
+vi.mock("@/commands/library-storage", () => ({
+  readLibraryFileContext: async () => ({
+    directory: "/library",
+    home: "/home",
+    locationId: "fixture-location",
+    databaseName: "fixture.db",
+    connectionId: "fixture-connection",
+  }),
+}));
 const initial = structuredClone(useSettingStore.getState().setting);
 const file = (name: string, type = "image/png") =>
   ({ name, type, arrayBuffer: async () => new Uint8Array([0, 255]).buffer }) as File;
@@ -20,6 +29,16 @@ it("默认本地保存不调用插件，保留无扩展名文件", async () => {
   await expect(uploadResource(file("image"))).resolves.toBe("~/resources/a.png");
   expect(mocks.remote).not.toHaveBeenCalled();
   expect(mocks.local.mock.calls[0][1]).toMatch(/^image_[\w-]+$/);
+});
+it("恢复文件包时保留原始图片，即使用户启用了图片压缩", async () => {
+  useSettingStore.setState({
+    setting: { ...initial, imageBed: { active: EImageBed.Local, enableCompression: true } },
+  });
+  const original = file("original.png");
+  await uploadResource(original, undefined, undefined, { compress: false });
+  const saved = mocks.local.mock.calls[0][0];
+  expect(saved.type).toBe("image/png");
+  expect(new Uint8Array(await saved.arrayBuffer())).toEqual(new Uint8Array([0, 255]));
 });
 it("选择插件固定配置与字节，失败不回退到本地", async () => {
   useSettingStore.setState({

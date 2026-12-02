@@ -8,11 +8,16 @@ import {
   MoveAndReorderPayload,
   TodoItemType,
   CalendarEvent,
+  TodoScheduleSlot,
+  TodoScheduleUndo,
+  EventConversionBlockReason,
 } from "@/types";
 import { removeTagFromList, renameTagInList, sameTags } from "@/utils/tags";
 import ContentTable from "./content";
 import TodoCalendarSyncTable from "./todo-calendar-sync";
 import CalendarEventTable from "./calendar-event";
+import CalendarTable from "./calendar";
+import Operation from "./operation";
 import TodoRecurrenceTable from "./todo-recurrence";
 import TodoNoteLinkTable from "./todo-note-link";
 import ItemReminderTable from "./item-reminder";
@@ -21,6 +26,9 @@ import { prepareTaskNodes } from "../content-task-patches";
 import { getNextTaskEntityId } from "./module-entity-id";
 import type { SqliteRow } from "../../types/table";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
+import { todoScheduleTimeBlock } from "./calendar-event-time";
+import { readTodoScheduleUndo, rememberTodoScheduleUndo } from "./todo-schedule-undo";
+import { localEventInstant } from "@tau/shared/calendar-utils";
 
 export default class TodoItemTable {
   static getListenEvents() {
@@ -31,6 +39,11 @@ export default class TodoItemTable {
         this.createItem(db, payload),
       "todo:create-item-relative": this.createItemRelative.bind(this),
       "todo:create-with-schedule": this.createWithSchedule.bind(this),
+      "todo:undo-create-with-schedule": this.undoCreateWithSchedule.bind(this),
+      "todo:get-event-conversion-block": this.getEventConversionBlock.bind(this),
+      "todo:convert-event": this.convertEventToTodo.bind(this),
+      "todo:undo-convert-event": this.undoConvertEventToTodo.bind(this),
+      "todo:unlink-schedule": this.unlinkSchedule.bind(this),
       "todo:update-item-type": this.changeItemType.bind(this),
       "todo:update-item": this.updateItem.bind(this),
       "todo:attach-description": this.attachDescription.bind(this),
@@ -93,26 +106,182 @@ export default class TodoItemTable {
     }>;
     for (const event of events) {
       db.prepare("DELETE FROM todo_schedule_occurrence WHERE calendar_event_id=?").run(event.id);
-      const startMs = event.start_date + (event.all_day ? 0 : (event.start_time ?? 0)) * 60_000;
+      const startMs = localEventInstant(
+        event.start_date,
+        event.all_day ? 0 : (event.start_time ?? 0)
+      );
       if (startMs > now) CalendarEventTable.deleteEvent(db, event.id);
       else db.prepare(`UPDATE calendar_event SET todo_item_id = NULL WHERE id = ?`).run(event.id);
     }
   }
 
-  /** 快速添加写了时段：建普通待办并同时把它安排进该时段（同一事务） */
+  /** 建普通待办并同时把它安排进该时段（同一事务）：快速添加写了时段、日程页新建待办 */
   static createWithSchedule(
     db: Database.Database,
-    payload: CreateTodoItem & {
-      schedule: { startDate: number; startTime: number; endTime: number };
-    }
-  ): { item: TodoItem; event: CalendarEvent } {
+    payload: CreateTodoItem & { schedule: TodoScheduleSlot }
+  ): { item: TodoItem; event: CalendarEvent; undo: TodoScheduleUndo } {
     const { schedule, ...item } = payload;
+    this.assertActiveGroup(db, item.groupId);
     const created = this.createItem(db, { ...item, type: "normal", startAt: null, dueAt: null });
     const event = CalendarEventTable.createEventForTodo(db, {
-      todoItemId: created.id,
       ...schedule,
+      todoItemId: created.id,
     });
-    return { item: created, event };
+    const token = rememberTodoScheduleUndo(db, {
+      kind: "create",
+      itemId: created.id,
+      eventId: event.id,
+    });
+    return { item: created, event, undo: { token } };
+  }
+
+  private static assertActiveGroup(db: Database.Database, groupId: number) {
+    if (!db.prepare("SELECT id FROM todo_group WHERE id=? AND is_archived=0").get(groupId))
+      throw new Error("GROUP_NOT_FOUND: 项目已删除或归档");
+  }
+
+  static undoCreateWithSchedule(db: Database.Database, { token }: TodoScheduleUndo): number {
+    const record = readTodoScheduleUndo(db, token, "create");
+    CalendarEventTable.deleteEvent(db, record.eventId);
+    this.deleteItemCascade(db, { id: record.itemId });
+    return record.eventId;
+  }
+
+  static getEventConversionBlock(
+    db: Database.Database,
+    { eventId }: { eventId: number }
+  ): EventConversionBlockReason | null {
+    const row = db.prepare("SELECT * FROM calendar_event WHERE id=?").get(eventId) as
+      | SqliteRow
+      | undefined;
+    if (!row) throw new Error("EVENT_NOT_FOUND: 日程已删除");
+    return this.eventConversionBlock(db, row);
+  }
+
+  private static eventConversionBlock(
+    db: Database.Database,
+    row: SqliteRow
+  ): EventConversionBlockReason | null {
+    const calendar = CalendarTable.getDirectoryItem(db, Number(row.calendar_id));
+    if (!calendar?.editable) return "system";
+    if (calendar.archived) return "archived";
+    if (
+      row.todo_item_id != null ||
+      db
+        .prepare(
+          "SELECT 1 FROM doc_task_calendar_link WHERE calendar_event_id=? UNION ALL SELECT 1 FROM todo_calendar_mapping WHERE calendar_event_id=? LIMIT 1"
+        )
+        .get(row.id, row.id)
+    )
+      return "linked";
+    return todoScheduleTimeBlock(CalendarEventTable.parseCalendarEvent(row));
+  }
+
+  /**
+   * 普通日程转为待办：新建普通待办（标题取日程、备注正文移交为待办描述），日程挂到它上面成为安排；
+   * 日程的提醒移除、时区记录清掉（安排按本机时间记录），恢复字段只留在当前主进程连接。
+   */
+  static convertEventToTodo(
+    db: Database.Database,
+    payload: { eventId: number; groupId: number; priority?: TodoPriority }
+  ): { item: TodoItem; event: CalendarEvent; undo: TodoScheduleUndo } {
+    const row = db.prepare("SELECT * FROM calendar_event WHERE id = ?").get(payload.eventId) as
+      | SqliteRow
+      | undefined;
+    if (!row) throw new Error("EVENT_NOT_FOUND: 日程已删除");
+    if (row.todo_item_id != null) throw new Error("ALREADY_TODO: 日程已关联待办");
+    const blocked = this.eventConversionBlock(db, row);
+    if (blocked) throw new Error(`EVENT_CONVERSION_BLOCKED: ${blocked}`);
+    this.assertActiveGroup(db, payload.groupId);
+    const reminders = ItemReminderTable.list(db, "event", payload.eventId);
+    // 时区化存储的日程：按本机当前时间落回墙上时间，再清掉时区列
+    const event = CalendarEventTable.parseCalendarEvent(row);
+    const created = this.createItem(db, {
+      groupId: payload.groupId,
+      title: event.title,
+      type: "normal",
+      priority: payload.priority,
+    });
+    if (row.detail_content_id)
+      db.prepare("UPDATE todo_item SET description_content_id = ? WHERE id = ?").run(
+        row.detail_content_id,
+        created.id
+      );
+    const now = Date.now();
+    db.prepare(
+      `UPDATE calendar_event SET todo_item_id = ?, detail_content_id = 0, start_date = ?, end_date = ?,
+         start_time = ?, end_time = ?, start_utc_ms = NULL, end_utc_ms = NULL, start_time_zone = NULL,
+         end_time_zone = NULL, update_time = ? WHERE id = ?`
+    ).run(
+      created.id,
+      event.startDate,
+      event.endDate,
+      event.startTime,
+      event.endTime,
+      now,
+      payload.eventId
+    );
+    ItemReminderTable.replace(db, "event", payload.eventId, []);
+    Operation.insertOperation(db, "calendar_event", "update", payload.eventId, now);
+    const token = rememberTodoScheduleUndo(db, {
+      kind: "convert",
+      itemId: created.id,
+      eventId: payload.eventId,
+      originalEvent: row,
+      originalReminders: reminders,
+    });
+    return {
+      item: this.getItemById(db, created.id),
+      event: CalendarEventTable.getEventById(db, payload.eventId),
+      undo: { token },
+    };
+  }
+
+  /** 撤销转为待办：日程还原备注、提醒与时区记录并解除关联，删掉转换时新建的待办 */
+  static undoConvertEventToTodo(db: Database.Database, payload: TodoScheduleUndo): CalendarEvent {
+    const record = readTodoScheduleUndo(db, payload.token, "convert");
+    const { eventId, itemId: todoItemId, originalEvent: restore } = record;
+    if (!restore) throw new Error("UNDO_STALE: 撤销记录已失效");
+    if (!CalendarTable.getDirectoryItem(db, Number(restore.calendar_id))?.writable)
+      throw new Error("UNDO_STALE: 日历已不可修改");
+    // 描述正文交还日程：先摘掉待办上的引用，删待办时不会连带删掉正文
+    db.prepare("UPDATE todo_item SET description_content_id = NULL WHERE id = ?").run(todoItemId);
+    const now = Date.now();
+    db.prepare(
+      `UPDATE calendar_event SET todo_item_id = NULL, detail_content_id = ?, start_date = ?, end_date = ?, start_time = ?, end_time = ?, start_utc_ms = ?, end_utc_ms = ?,
+         start_time_zone = ?, end_time_zone = ?, update_time = ? WHERE id = ?`
+    ).run(
+      restore.detail_content_id,
+      restore.start_date,
+      restore.end_date,
+      restore.start_time,
+      restore.end_time,
+      restore.start_utc_ms,
+      restore.end_utc_ms,
+      restore.start_time_zone,
+      restore.end_time_zone,
+      now,
+      eventId
+    );
+    ItemReminderTable.replace(db, "event", eventId, record.originalReminders ?? []);
+    Operation.insertOperation(db, "calendar_event", "update", eventId, now);
+    this.deleteItemCascade(db, { id: todoItemId });
+    return CalendarEventTable.getEventById(db, eventId);
+  }
+
+  /** 解除安排与待办的关联：日程留作普通日程（标题保留当前值），待办不受影响 */
+  static unlinkSchedule(db: Database.Database, payload: { eventId: number }): CalendarEvent {
+    const changes = db
+      .prepare(
+        "UPDATE calendar_event SET todo_item_id = NULL, update_time = ? WHERE id = ? AND todo_item_id IS NOT NULL"
+      )
+      .run(Date.now(), payload.eventId).changes;
+    if (!changes) throw new Error("NOT_LINKED: 日程未关联待办");
+    db.prepare("DELETE FROM todo_schedule_occurrence WHERE calendar_event_id=?").run(
+      payload.eventId
+    );
+    Operation.insertOperation(db, "calendar_event", "update", payload.eventId, Date.now());
+    return CalendarEventTable.getEventById(db, payload.eventId);
   }
 
   /**
@@ -271,7 +440,12 @@ export default class TodoItemTable {
       now,
       now
     );
-    const id = Number(res.lastInsertRowid);
+    const created = this.getItemById(db, Number(res.lastInsertRowid));
+    if (options.syncCalendar !== false) this.syncCalendar(db, created);
+    return created;
+  }
+
+  static getItemById(db: Database.Database, id: number): TodoItem {
     const row = db
       .prepare(
         `SELECT
@@ -281,10 +455,9 @@ export default class TodoItemTable {
         LEFT JOIN content_snapshots c ON ti.description_content_id = c.id
         WHERE ti.id = ?`
       )
-      .get(id) as SqliteRow;
-    const created = this.parse(row);
-    if (options.syncCalendar !== false) this.syncCalendar(db, created);
-    return created;
+      .get(id) as SqliteRow | undefined;
+    if (!row) throw new Error(`Todo ${id} not found`);
+    return this.parse(row);
   }
 
   static attachDescription(

@@ -4,17 +4,49 @@ use tauri::AppHandle;
 use super::pomodoro_common::{
     format_db_error, now_millis, query_preset_by_id, with_active, MIN_FOCUS_MS,
 };
+use super::pomodoro_cycle::{enter_phase, settle, skip_break, PhaseStep};
 use super::pomodoro_types::{
-    ActivePomodoro, PomodoroPauseSpan, PomodoroSession, StartPomodoroSessionPayload,
-    StopPomodoroSessionPayload,
+    ActivePomodoro, PomodoroCycleState, PomodoroPauseSpan, PomodoroPhase, PomodoroSession,
+    StartPomodoroSessionPayload, StopPomodoroSessionPayload,
 };
+use crate::database::calendar_time::CalendarTimeZone;
 use crate::database::schema;
+
+/// 把活动循环里已经到点的阶段结算到现在：到点的专注在同一事务里落库，成功后才推进槽位；
+/// 落库失败时槽位不变，下次调用重试，不会重复记。
+fn settle_active(
+    app: &AppHandle,
+    slot: &mut Option<ActivePomodoro>,
+    time_zone: CalendarTimeZone,
+) -> Result<(), String> {
+    let Some(active) = slot.as_ref() else {
+        return Ok(());
+    };
+    if active.session.cycle.is_none() {
+        return Ok(());
+    }
+    let (next, mut records) = settle(&active.session, now_millis());
+    if !records.is_empty() {
+        insert_finished_sessions(app, &mut records, time_zone)?;
+    }
+    match next {
+        Some(session) => slot.as_mut().unwrap().session = session,
+        None => *slot = None,
+    }
+    Ok(())
+}
 
 // ── 会话命令 ──
 
 #[tauri::command]
-pub fn pomodoro_get_active_session(app: AppHandle) -> Result<Option<PomodoroSession>, String> {
-    with_active(&app, |slot, _| Ok(slot.as_ref().map(|a| a.session.clone())))
+pub fn pomodoro_get_active_session(
+    app: AppHandle,
+    time_zone: CalendarTimeZone,
+) -> Result<Option<PomodoroSession>, String> {
+    with_active(&app, |slot, _| {
+        settle_active(&app, slot, time_zone)?;
+        Ok(slot.as_ref().map(|a| a.session.clone()))
+    })
 }
 
 #[tauri::command]
@@ -29,12 +61,28 @@ pub fn pomodoro_start_session(
         return Err("POMODORO_PRESET_ARCHIVED: 预设已归档".to_string());
     }
     let now = now_millis();
+    let expected_ms = payload.expected_ms.filter(|v| *v > 0);
+    let minute = 60_000;
+    // 倒计时且轮数 ≥ 2 才是循环；预设快照进会话，运行中改预设不影响这一组
+    let cycle = expected_ms
+        .filter(|_| preset.mode == "countdown" && preset.rounds > 1)
+        .map(|focus_ms| PomodoroCycleState {
+            cycle_id: now,
+            rounds: preset.rounds,
+            round: 1,
+            phase: PomodoroPhase::Focus,
+            focus_ms,
+            break_ms: preset.break_min * minute,
+            long_break_ms: preset.long_break_min * minute,
+            auto_advance: preset.auto_advance,
+            waiting: None,
+        });
     let session = PomodoroSession {
         id: now,
         preset_id: preset.id,
         start_time: now,
         end_time: None,
-        expected_ms: payload.expected_ms.filter(|v| *v > 0),
+        expected_ms,
         focus_ms: 0,
         pause_total_ms: 0,
         pause_count: 0,
@@ -42,6 +90,9 @@ pub fn pomodoro_start_session(
         status: "running".to_string(),
         create_time: now,
         update_time: now,
+        cycle_id: None,
+        cycle_round: None,
+        cycle,
     };
     // "无活动会话"检查与放入在同一临界区：并发 start 只有一个能成功
     with_active(&app, |slot, db_name| {
@@ -57,12 +108,21 @@ pub fn pomodoro_start_session(
 }
 
 #[tauri::command]
-pub fn pomodoro_pause_session(app: AppHandle) -> Result<Option<PomodoroSession>, String> {
+pub fn pomodoro_pause_session(
+    app: AppHandle,
+    time_zone: CalendarTimeZone,
+) -> Result<Option<PomodoroSession>, String> {
     with_active(&app, |slot, _| {
+        settle_active(&app, slot, time_zone)?;
         let Some(active) = slot.as_mut() else {
             return Err("POMODORO_NO_ACTIVE: 没有进行中的专注".to_string());
         };
-        if active.session.status != "running" {
+        let waiting = active
+            .session
+            .cycle
+            .as_ref()
+            .is_some_and(|c| c.waiting.is_some());
+        if active.session.status != "running" || waiting {
             return Err("POMODORO_NOT_RUNNING: 专注不在运行状态".to_string());
         }
         let now = now_millis();
@@ -109,13 +169,26 @@ pub fn pomodoro_resume_session(app: AppHandle) -> Result<Option<PomodoroSession>
 pub fn pomodoro_stop_session(
     app: AppHandle,
     payload: StopPomodoroSessionPayload,
-    time_zone: crate::database::calendar_time::CalendarTimeZone,
+    time_zone: CalendarTimeZone,
 ) -> Result<Option<PomodoroSession>, String> {
-    // 锁内取出会话，锁外落库；落库失败且槽位未被新会话占用时放回，避免误丢
-    let taken = with_active(&app, |slot, _| Ok(slot.take().map(|active| active.session)))?;
-    let Some(mut session) = taken else {
-        return Err("POMODORO_NO_ACTIVE: 没有进行中的专注".to_string());
+    // 锁内结算并取出会话，锁外落库；落库失败且槽位未被新会话占用时放回，避免误丢
+    let taken = with_active(&app, |slot, _| {
+        let had_session = slot.is_some();
+        settle_active(&app, slot, time_zone)?;
+        Ok((had_session, slot.take().map(|active| active.session)))
+    })?;
+    let mut session = match taken {
+        (_, Some(session)) => session,
+        // 结算时整组刚好走完：记录已落库，没有可结束的了
+        (true, None) => return Ok(None),
+        (false, None) => return Err("POMODORO_NO_ACTIVE: 没有进行中的专注".to_string()),
     };
+    // 休息中或停住等确认时结束只收组，没有要记的专注
+    if let Some(cycle) = &session.cycle {
+        if cycle.phase != PomodoroPhase::Focus || cycle.waiting.is_some() {
+            return Ok(None);
+        }
+    }
     let now = now_millis();
     if session.status == "paused" {
         if let Some(last) = session.pauses.last_mut() {
@@ -152,35 +225,110 @@ pub fn pomodoro_stop_session(
     }
     .to_string();
     session.update_time = now;
+    let live = session.clone();
+    session.cycle_id = live.cycle.as_ref().map(|c| c.cycle_id);
+    session.cycle_round = live.cycle.as_ref().map(|c| c.round);
+    session.cycle = None;
 
-    if let Err(error) = insert_finished_session(&app, &mut session, time_zone) {
+    let mut records = vec![session];
+    if let Err(error) = insert_finished_sessions(&app, &mut records, time_zone) {
         let _ = with_active(&app, |slot, db_name| {
             if slot.is_none() {
                 *slot = Some(ActivePomodoro {
                     db_name: db_name.to_string(),
-                    session: session.clone(),
+                    session: live,
                 });
             }
             Ok(())
         });
         return Err(error);
     }
-    Ok(Some(session))
+    Ok(records.pop())
 }
 
-fn insert_finished_session(
+/// 跳过休息：普通休息进下一轮专注，长休息直接收组
+#[tauri::command]
+pub fn pomodoro_skip_break(
+    app: AppHandle,
+    time_zone: CalendarTimeZone,
+) -> Result<Option<PomodoroSession>, String> {
+    with_active(&app, |slot, _| {
+        settle_active(&app, slot, time_zone)?;
+        let Some(active) = slot.as_mut() else {
+            return Err("POMODORO_NO_ACTIVE: 没有进行中的专注".to_string());
+        };
+        let step = active
+            .session
+            .cycle
+            .as_ref()
+            .and_then(skip_break)
+            .ok_or_else(|| "POMODORO_NOT_IN_BREAK: 当前不在休息".to_string())?;
+        match step {
+            PhaseStep::Done => *slot = None,
+            PhaseStep::Phase { phase, round } => {
+                enter_phase(&mut active.session, phase, round, now_millis())
+            }
+        }
+        Ok(slot.as_ref().map(|a| a.session.clone()))
+    })
+}
+
+/// 停住等确认时继续：进入待开始的阶段
+#[tauri::command]
+pub fn pomodoro_advance_phase(
+    app: AppHandle,
+    time_zone: CalendarTimeZone,
+) -> Result<Option<PomodoroSession>, String> {
+    with_active(&app, |slot, _| {
+        settle_active(&app, slot, time_zone)?;
+        let Some(active) = slot.as_mut() else {
+            return Err("POMODORO_NO_ACTIVE: 没有进行中的专注".to_string());
+        };
+        let Some(cycle) = active.session.cycle.as_ref() else {
+            return Err("POMODORO_NOT_WAITING: 没有待开始的阶段".to_string());
+        };
+        let Some(next) = cycle.waiting.as_ref().map(|w| w.next) else {
+            return Err("POMODORO_NOT_WAITING: 没有待开始的阶段".to_string());
+        };
+        // 停在专注结束后时 round 还是上一轮，进入专注要 +1
+        let round = if next == PomodoroPhase::Focus {
+            cycle.round + 1
+        } else {
+            cycle.round
+        };
+        enter_phase(&mut active.session, next, round, now_millis());
+        Ok(Some(active.session.clone()))
+    })
+}
+
+/// 已结束的专注落库（同一事务）：会话与日历联动一起提交，失败时整体回滚
+fn insert_finished_sessions(
     app: &AppHandle,
-    session: &mut PomodoroSession,
-    time_zone: crate::database::calendar_time::CalendarTimeZone,
+    sessions: &mut [PomodoroSession],
+    time_zone: CalendarTimeZone,
 ) -> Result<(), String> {
     let mut conn = schema::open_active_database(app)?;
     let tx = conn
         .transaction()
         .map_err(|e| format_db_error("POMODORO_STOP_FAILED", "begin transaction", e))?;
+    for session in sessions.iter_mut() {
+        insert_finished_session(&tx, session, time_zone)?;
+    }
+    tx.commit()
+        .map_err(|e| format_db_error("POMODORO_STOP_FAILED", "commit session", e))?;
+    Ok(())
+}
+
+fn insert_finished_session(
+    tx: &rusqlite::Transaction,
+    session: &mut PomodoroSession,
+    time_zone: CalendarTimeZone,
+) -> Result<(), String> {
     tx.execute(
         "INSERT INTO pomodoro_sessions \
-         (preset_id, start_time, end_time, expected_ms, focus_ms, pause_total_ms, pause_count, pauses, status, create_time, update_time) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         (preset_id, start_time, end_time, expected_ms, focus_ms, pause_total_ms, pause_count, pauses, status, \
+          create_time, update_time, cycle_id, cycle_round) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             session.preset_id,
             session.start_time,
@@ -194,26 +342,25 @@ fn insert_finished_session(
             session.status,
             session.create_time,
             session.update_time,
+            session.cycle_id,
+            session.cycle_round,
         ],
     )
     .map_err(|e| format_db_error("POMODORO_STOP_FAILED", "insert session", e))?;
     session.id = tx.last_insert_rowid();
-    // 会话与日历联动共同提交；失败时外层恢复活动会话，用户可以重试。
-    let preset_name = query_preset_by_id(&tx, session.preset_id)
+    let preset_name = query_preset_by_id(tx, session.preset_id)
         .ok()
         .flatten()
         .map(|preset| preset.name)
         .unwrap_or_else(|| "未知".to_string());
     let session_end = session.end_time.unwrap_or(session.start_time);
     crate::database::calendar::create_calendar_events_for_session(
-        &tx,
+        tx,
         session.id,
         &preset_name,
         session.start_time,
         session_end,
         time_zone,
     )?;
-    tx.commit()
-        .map_err(|e| format_db_error("POMODORO_STOP_FAILED", "commit session", e))?;
     Ok(())
 }

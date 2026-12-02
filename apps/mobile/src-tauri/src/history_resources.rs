@@ -113,11 +113,16 @@ pub(crate) fn scope(db: &Connection, request: &HistoryResourceScope) -> Result<(
 }
 
 fn read_version(db: &Connection, id: &str) -> Result<HistoryResourceVersion, String> {
-    db.query_row("SELECT id,document_id,version_key,previous_id,target_id,checkpoint,metadata,state,retired FROM content_history_versions WHERE id=?1",[id],|row| {
+    let (mut version, state, codec) = db.query_row("SELECT id,document_id,version_key,previous_id,target_id,checkpoint,metadata,state,retired,payload_codec FROM content_history_versions WHERE id=?1",[id],|row| {
         let state: Option<Vec<u8>> = row.get(7)?;
-        let state_length = state.as_ref().map_or(0, |bytes|bytes.len());
-        Ok(HistoryResourceVersion { id:row.get(0)?,document_id:row.get(1)?,version_key:row.get(2)?,previous_id:row.get(3)?,target_id:row.get(4)?,checkpoint:row.get(5)?,metadata:row.get(6)?,state:state.map(|bytes|STANDARD.encode(bytes)),retired:row.get(8)?,state_length })
-    }).map_err(|e|format!("CONTENT_HISTORY_CONFLICT: 原历史版本缺失: {e}"))
+        Ok((HistoryResourceVersion { id:row.get(0)?,document_id:row.get(1)?,version_key:row.get(2)?,previous_id:row.get(3)?,target_id:row.get(4)?,checkpoint:row.get(5)?,metadata:row.get(6)?,state:None,retired:row.get(8)?,state_length:0 }, state, row.get::<_, String>(9)?))
+    }).map_err(|e|format!("CONTENT_HISTORY_CONFLICT: 原历史版本缺失: {e}"))?;
+    if let Some(state) = state {
+        let raw = crate::history_payload::decode(&codec, &state)?;
+        version.state_length = raw.len();
+        version.state = Some(STANDARD.encode(raw));
+    }
+    Ok(version)
 }
 
 fn chain(db: &Connection, id: &str, document: &str) -> Result<Vec<HistoryResourceVersion>, String> {

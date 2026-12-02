@@ -3,6 +3,8 @@ import type { DevicePolicy } from "./local-inference";
 import type { EmbeddingProviderKind } from "@/types/embedding";
 import { pluginEmbeddingsRelay } from "../services/plugin-embeddings";
 import userSettingModule from "./user-setting";
+import { libraryRegistry } from "../services/library-storage/host";
+import { beginMainPerfOperation } from "./perf-record";
 
 /** 插件提供方缺省分批大小（提供方未声明 maxBatchSize 时使用） */
 const DEFAULT_PLUGIN_EMBEDDING_BATCH_SIZE = 32;
@@ -19,6 +21,8 @@ export interface EmbeddingTarget {
 }
 
 export interface EmbedTextsOptions {
+  databaseName?: string;
+  task?: string;
   /** 查询等用户在等结果的场景传 true，本地推理按 interactive 优先级插队 */
   interactive?: boolean;
   /** 批次完成后回调（进度展示用） */
@@ -36,12 +40,42 @@ class EmbeddingService {
     if (!texts.length) {
       return [];
     }
+    const operation = beginMainPerfOperation(
+      "embedding.batch",
+      {
+        ...(options?.task ? { task: options.task } : {}),
+        provider: target.provider,
+        pluginId: target.pluginId,
+        model: target.model,
+        devicePolicy: target.devicePolicy,
+        priority: options?.interactive ? "interactive" : "background",
+      },
+      { inputCount: texts.length }
+    );
+    try {
+      const result = await operation.run(() => this.embedBatch(target, texts, options));
+      operation.end("ok", { outputCount: result.length });
+      return result;
+    } catch (error) {
+      operation.end(options?.signal?.aborted ? "cancelled" : "error");
+      throw error;
+    }
+  }
+
+  private async embedBatch(
+    target: EmbeddingTarget,
+    texts: string[],
+    options?: EmbedTextsOptions
+  ): Promise<number[][]> {
     if (target.provider !== "local") {
       return this.embedViaPlugin(target, texts, options);
     }
-    // 本地推理不传 modelDir，localInference 缺省走 userData/embedding-models
+    // 本地推理统一解析本机模型目录，业务调用方只传模型身份。
     const result = await localInference.embedTexts(texts, {
       modelName: target.model,
+      ...(options?.databaseName
+        ? { modelDir: libraryRegistry.modelDirectory(options.databaseName, "embedding") }
+        : {}),
       batchSize: target.batchSize || 8,
       devicePolicy: target.devicePolicy || "auto",
       priority: options?.interactive ? "interactive" : "background",

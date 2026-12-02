@@ -1,5 +1,5 @@
 import { useWhiteboardI18n } from "../../i18n";
-import { memo, useMemo, RefObject } from "react";
+import { Fragment, memo, useMemo, RefObject } from "react";
 import type { ReactNode } from "react";
 import { Menu } from "@tau/ui";
 
@@ -15,6 +15,8 @@ export interface ContextMenuItem {
   description?: string;
   danger?: boolean;
   disabled?: boolean;
+  /** 分区：相邻条目分区不同时在中间画分隔线 */
+  section?: string;
   children?: ContextMenuItem[];
   onSelect?: () => void;
 }
@@ -34,23 +36,33 @@ interface ContextMenuLayerProps {
 }
 
 function renderItems(items: ContextMenuItem[]): ReactNode {
-  return items.filter(Boolean).map(item =>
-    item.children && item.children.length > 0 ? (
-      <Menu.Submenu key={item.key} label={item.label} icon={item.icon} disabled={item.disabled}>
-        {renderItems(item.children)}
-      </Menu.Submenu>
-    ) : (
-      <Menu.Item
-        key={item.key}
-        icon={item.icon}
-        kbd={item.shortcut}
-        danger={item.danger}
-        disabled={item.disabled}
-        onSelect={item.onSelect}
-      >
-        {item.label}
-      </Menu.Item>
-    )
+  return items.filter(Boolean).map((item, index, list) => {
+    const separated = index > 0 && list[index - 1].section !== item.section;
+    return (
+      <Fragment key={item.key}>
+        {separated && <Menu.Separator />}
+        {renderItem(item)}
+      </Fragment>
+    );
+  });
+}
+
+function renderItem(item: ContextMenuItem): ReactNode {
+  return item.children && item.children.length > 0 ? (
+    <Menu.Submenu key={item.key} label={item.label} icon={item.icon} disabled={item.disabled}>
+      {renderItems(item.children)}
+    </Menu.Submenu>
+  ) : (
+    <Menu.Item
+      key={item.key}
+      icon={item.icon}
+      kbd={item.description ?? item.shortcut}
+      danger={item.danger}
+      disabled={item.disabled}
+      onSelect={item.onSelect}
+    >
+      {item.label}
+    </Menu.Item>
   );
 }
 

@@ -1,3 +1,5 @@
+import { modelStorage } from "./model-storage";
+import { whisperRuntimeAssets } from "./transcription-runtime-catalog";
 import type { TranscriptionProgress } from "../../../shared/media-progress";
 import type { EngineOptions } from "../../../shared/local-transcription";
 import { app, shell } from "electron";
@@ -13,12 +15,16 @@ import {
   normalizeLanguageOption,
 } from "../utils/transcription-language";
 import { normalizeModelSize, whisperDtwPreset } from "../utils/transcription-model";
+import { readTranscriptionLocale } from "./transcription-settings";
+import { normalizeChineseTranscript } from "./transcription-script";
 
 // ==================== 类型定义 ====================
 
 export interface TranscriptionOptions extends EngineOptions {
   modelSize?: "tiny" | "base" | "small" | "medium" | "large-v1" | "large-v2" | "large-v3";
   language?: "auto" | string;
+  /** 本次识别的界面语言快照，分段任务复用。 */
+  outputLocale?: string;
   device?: "cpu" | "cuda";
   computeType?: "int8" | "int16" | "float16" | "float32";
   wordTimestamps?: boolean;
@@ -99,12 +105,16 @@ export const AVAILABLE_MODELS = [
 // ==================== 转录服务类 ====================
 
 export class TranscriptionService {
-  private modelsDir: string;
-  private programsDir: string;
-
-  constructor() {
-    this.modelsDir = path.join(app.getPath("userData"), "models");
-    this.programsDir = path.join(app.getPath("userData"), "bin");
+  private get modelsDir(): string {
+    return modelStorage.directory("transcription");
+  }
+  private runtimeFile(kind: "gpu" | "cpu"): string {
+    const asset = whisperRuntimeAssets[kind];
+    return modelStorage.runtimeFile(asset.id, asset.executable);
+  }
+  private async runtimeReady(filename: string): Promise<boolean> {
+    const info = await fs.lstat(filename).catch(() => null);
+    return Boolean(info?.isFile() && !info.isSymbolicLink() && info.size > 0);
   }
 
   // ==================== 预编译程序检测 ====================
@@ -186,14 +196,14 @@ export class TranscriptionService {
     if (process.platform !== "win32") return null;
 
     // Windows GPU 版本 (faster-whisper-xxl)
-    const gpuPath = path.join(this.programsDir, "Faster-Whisper-XXL", "faster-whisper-xxl.exe");
-    if (await fs.pathExists(gpuPath)) {
+    const gpuPath = this.runtimeFile("gpu");
+    if (await this.runtimeReady(gpuPath)) {
       return { path: gpuPath, device: "cuda" };
     }
 
     // Windows CPU 版本
-    const cpuPath = path.join(this.programsDir, "faster-whisper.exe");
-    if (await fs.pathExists(cpuPath)) {
+    const cpuPath = this.runtimeFile("cpu");
+    if (await this.runtimeReady(cpuPath)) {
       return { path: cpuPath, device: "cpu" };
     }
 
@@ -221,14 +231,14 @@ export class TranscriptionService {
   async getAvailableDevices(): Promise<Array<"cuda" | "cpu">> {
     const devices: Array<"cuda" | "cpu"> = [];
 
-    const gpuPath = path.join(this.programsDir, "Faster-Whisper-XXL", "faster-whisper-xxl.exe");
-    if (await fs.pathExists(gpuPath)) {
+    const gpuPath = this.runtimeFile("gpu");
+    if (await this.runtimeReady(gpuPath)) {
       devices.push("cuda");
       devices.push("cpu"); // GPU 版也支持 CPU
     }
 
-    const cpuPath = path.join(this.programsDir, "faster-whisper.exe");
-    if (await fs.pathExists(cpuPath)) {
+    const cpuPath = this.runtimeFile("cpu");
+    if (await this.runtimeReady(cpuPath)) {
       if (!devices.includes("cpu")) {
         devices.push("cpu");
       }
@@ -295,7 +305,7 @@ export class TranscriptionService {
 
     // 添加模型目录
     if (this.modelsDir) {
-      args.push("--model_dir", this.modelsDir);
+      args.push("--model_dir", options.modelDir ?? this.modelsDir);
     }
 
     // 添加音频文件路径
@@ -402,9 +412,21 @@ export class TranscriptionService {
     onProgress?: (progress: TranscriptionProgress) => void,
     signal = new AbortController().signal
   ): Promise<TranscriptionResult> {
+    return modelStorage.use("transcription", directory =>
+      this.transcribeAtDirectory(audioPath, { ...options, modelDir: directory }, onProgress, signal)
+    );
+  }
+
+  private async transcribeAtDirectory(
+    audioPath: string,
+    options: TranscriptionOptions = {},
+    onProgress?: (progress: TranscriptionProgress) => void,
+    signal = new AbortController().signal
+  ): Promise<TranscriptionResult> {
     throwIfASRAborted(signal);
     const source = await fs.stat(audioPath);
     if (!source.isFile()) throw new ASRError("invalid-input", "音频来源必须是文件");
+    const outputLocale = options.outputLocale ?? (await readTranscriptionLocale());
     const settings = {
       ...options,
       modelSize: normalizeModelSize(options.modelSize) as TranscriptionOptions["modelSize"],
@@ -413,8 +435,12 @@ export class TranscriptionService {
     throwIfASRAborted(signal);
     if (!program) throw new ASRError("needs-assets", "请先在设置中准备 Whisper 转录程序");
     const size = settings.modelSize || "base";
-    const modelPath = path.join(this.modelsDir, `whisper-cpp-${size}`, `ggml-${size}.bin`);
-    if (!(await this.isModelDownloaded(size))) {
+    const modelPath = path.join(
+      settings.modelDir ?? this.modelsDir,
+      `whisper-cpp-${size}`,
+      `ggml-${size}.bin`
+    );
+    if (!(await this.isModelDownloaded(size, settings.modelDir))) {
       const prefix = process.platform === "darwin" ? "whisper-cpp" : "faster-whisper";
       throw new ASRError("needs-assets", `请先在设置中下载 ${prefix}-${size} 模型`);
     }
@@ -531,11 +557,12 @@ export class TranscriptionService {
       } else if (normalized.language) {
         result.language = normalized.language;
       }
-      result.processingTime = (Date.now() - startedAt) / 1000;
+      const normalizedResult = await normalizeChineseTranscript(result, outputLocale);
+      normalizedResult.processingTime = (Date.now() - startedAt) / 1000;
       throwIfASRAborted(signal);
       if (recoveredExit)
         console.warn("[Transcription] 已校验并恢复 XXL 完成后的字幕，退出码 0xC0000409");
-      return result;
+      return normalizedResult;
     } finally {
       await fs.remove(temporary);
     }
@@ -544,12 +571,12 @@ export class TranscriptionService {
   /**
    * 检查模型是否已下载
    */
-  async isModelDownloaded(modelName: string): Promise<boolean> {
+  async isModelDownloaded(modelName: string, directory = this.modelsDir): Promise<boolean> {
     const size = normalizeModelSize(modelName);
     const modelPath =
       process.platform === "darwin"
-        ? path.join(this.modelsDir, `whisper-cpp-${size}`, `ggml-${size}.bin`)
-        : path.join(this.modelsDir, `faster-whisper-${size}`, "model.bin");
+        ? path.join(directory, `whisper-cpp-${size}`, `ggml-${size}.bin`)
+        : path.join(directory, `faster-whisper-${size}`, "model.bin");
     return fs.pathExists(modelPath);
   }
 
@@ -583,7 +610,10 @@ export class TranscriptionService {
    * 打开模型目录
    */
   async openModelsDir(): Promise<void> {
-    await fs.ensureDir(this.modelsDir);
-    shell.openPath(this.modelsDir);
+    await modelStorage.use("transcription", async directory => {
+      await fs.ensureDir(directory);
+      const error = await shell.openPath(directory);
+      if (error) throw new Error(error);
+    });
   }
 }

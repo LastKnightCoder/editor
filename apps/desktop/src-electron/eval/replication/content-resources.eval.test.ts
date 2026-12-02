@@ -16,6 +16,11 @@ vi.mock("../../main/modules/database", () => ({
   default: {
     databases: host.databases,
     getDatabase: (name: string) => host.databases.get(name),
+    replicaResourceContext: (name: string) => {
+      const db = host.databases.get(name);
+      if (!db) throw new Error("resource database missing");
+      return { directory: dirname(db.name), home: dirname(host.directory), locationId: name };
+    },
     replicaIncludes: (name: string, table: string) =>
       host.databases.has(name) &&
       (["resource_blobs", "content_document_states"].includes(table) ||
@@ -37,7 +42,7 @@ vi.mock("../../main/utils/PathUtil", () => ({ default: { getAppDir: () => host.d
 vi.mock("../../main/modules/video-note-index-queue");
 import Database from "better-sqlite3";
 import * as Y from "yjs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   copyFileSync,

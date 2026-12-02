@@ -1,4 +1,5 @@
 import { comparePluginVersions } from "@tau/plugins/package";
+import type { CenterVersion } from "@tau/plugins/center";
 import { fail, VISIBLE_PLUGIN, type Env } from "./platform";
 
 export interface Metadata {
@@ -8,7 +9,7 @@ export interface Metadata {
   format_version: 1 | 2 | 3 | 4;
   package_kind: "plugin" | "skills" | "template";
   distribution_platform: "desktop" | "portable";
-  profile: "web-v1" | "desktop-v1" | null;
+  profile: CenterVersion["profile"];
   targets_json: string;
   published_at: string;
   size: number;

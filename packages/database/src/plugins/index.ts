@@ -8,6 +8,8 @@ import LinkPlugin from "./LinkPlugin";
 import StarPlugin from "./StarPlugin";
 import ProgressPlugin from "./ProgressPlugin";
 import FormulaPlugin from "./FormulaPlugin";
+import RelationPlugin from "./RelationPlugin";
+import LookupPlugin from "./LookupPlugin";
 
 export const builtInPlugins = [
   TextPlugin,
@@ -20,6 +22,8 @@ export const builtInPlugins = [
   StarPlugin,
   ProgressPlugin,
   FormulaPlugin,
+  RelationPlugin,
+  LookupPlugin,
 ];
 
 export {
@@ -33,4 +37,6 @@ export {
   StarPlugin,
   ProgressPlugin,
   FormulaPlugin,
+  RelationPlugin,
+  LookupPlugin,
 };

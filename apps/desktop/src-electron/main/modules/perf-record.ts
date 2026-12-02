@@ -64,6 +64,43 @@ export function withPerfTrace<T>(
   return scope.run({ trace, source }, run);
 }
 
+export function beginMainPerfOperation(
+  label: string,
+  context: PerfContext = {},
+  values?: Record<string, number>
+) {
+  const parent = scope.getStore()?.trace;
+  const trace: PerfTrace = {
+    operationId: randomUUID(),
+    context: { ...parent?.context, ...context },
+  };
+  const started = performance.now();
+  let ended = false;
+  const emit = (input: Omit<PerfInput, "t">) =>
+    recordPerf(
+      {
+        ...input,
+        t: Date.now(),
+        operationId: trace.operationId,
+        parentId: parent?.operationId,
+        context: { ...trace.context, ...input.context },
+      },
+      mainSource
+    );
+  emit({ kind: "operation-start", label, values });
+  return {
+    trace,
+    run<T>(run: () => T): T {
+      return withPerfTrace(trace, mainSource, run);
+    },
+    end(status: PerfInput["status"] = "ok", values?: Record<string, number>) {
+      if (ended) return;
+      ended = true;
+      emit({ kind: "operation-end", label, status, values, ms: performance.now() - started });
+    },
+  };
+}
+
 export function recordIpcCall(channel: string, ms: number, ok: boolean, result?: unknown): void {
   if (rates.size < 256 || rates.has(channel)) rates.set(channel, (rates.get(channel) ?? 0) + 1);
   if (ms >= 100 || !ok)
@@ -108,6 +145,43 @@ export function recordStage(label: string, ms: number, count?: number) {
     ms,
     values: count === undefined ? {} : { count },
   });
+}
+
+export function measureMainPerfStage<T>(
+  label: string,
+  run: () => T,
+  values?: Record<string, number>
+): T {
+  const started = performance.now();
+  recordPerf({ t: Date.now(), kind: "stage-start", label, values });
+  const finish = (status: PerfInput["status"]) =>
+    recordPerf({
+      t: Date.now(),
+      kind: "stage",
+      label,
+      values,
+      status,
+      ms: performance.now() - started,
+    });
+  try {
+    const result = run();
+    if (result instanceof Promise)
+      return result.then(
+        value => {
+          finish("ok");
+          return value;
+        },
+        error => {
+          finish("error");
+          throw error;
+        }
+      ) as T;
+    finish("ok");
+    return result;
+  } catch (error) {
+    finish("error");
+    throw error;
+  }
 }
 
 export function recordSyncIo(label: string, bytes: number, ms: number): void {

@@ -1,0 +1,8 @@
+{
+  "layout": 1,
+  "sherpaOnnx": "2.0.3",
+  "sha256": "a75cae83447178334c4487a8753f159f8cc9780d84c9d4f8b7b24d864ea4ab97",
+  "bytes": 34844015,
+  "inputsSha256": "b689f232285efeb1c73f6f17e053df7e67af6cea9cec7cf1ed9894d0e6621745",
+  "url": "https://dl.taunote.app/runtimes/speaker-diarization/darwin-arm64/a75cae83447178334c4487a8753f159f8cc9780d84c9d4f8b7b24d864ea4ab97.tar.gz"
+}

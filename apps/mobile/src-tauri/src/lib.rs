@@ -10,14 +10,16 @@ mod content_history;
 mod data_change_scope;
 mod database;
 mod history_archive;
+mod history_compression;
+mod history_payload;
 mod history_preparation;
 mod history_resources;
-mod library_resources;
-mod replica_resource_files;
+mod history_retention;
 mod image_settings;
 mod incoming_file;
 #[cfg(target_os = "ios")]
 mod ios_input_accessory;
+mod library_resources;
 mod logger;
 mod mcp_settings;
 mod models;
@@ -35,6 +37,7 @@ mod provider_settings;
 mod reading_font;
 mod recording;
 mod remote_resource_cache;
+mod replica_resource_files;
 mod resource_upload;
 mod setting;
 mod sync;
@@ -116,6 +119,10 @@ pub fn run() {
             app_feedback::app_feedback_image_write,
             app_feedback::app_feedback_image_discard,
             app_feedback::app_feedback_submit,
+            app_feedback::app_feedback_inbox,
+            app_feedback::app_feedback_inbox_sync,
+            app_feedback::app_feedback_reply,
+            app_feedback::app_feedback_mark_seen,
             app_update::app_update_check,
             app_update::app_update_download,
             app_update::app_update_install,
@@ -305,6 +312,8 @@ pub fn run() {
             database::pomodoro_pause_session,
             database::pomodoro_resume_session,
             database::pomodoro_stop_session,
+            database::pomodoro_skip_break,
+            database::pomodoro_advance_phase,
             database::pomodoro_list_sessions,
             database::pomodoro_list_notes,
             database::pomodoro_update_session,

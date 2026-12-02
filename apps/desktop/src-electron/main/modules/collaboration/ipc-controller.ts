@@ -12,7 +12,10 @@ type CommandHandler<Key extends keyof Commands> = (
   ...args: Parameters<Commands[Key]["call"]>
 ) => Awaited<ReturnType<Commands[Key]["call"]>> | ReturnType<Commands[Key]["call"]>;
 
-export function registerCollaborationIpc(context: CollaborationIpcContext) {
+export function registerCollaborationIpc(
+  context: CollaborationIpcContext,
+  register: typeof ipcMain.handle = (channel, handler) => ipcMain.handle(channel, handler)
+) {
   registerContentIpc(
     {
       ...context,
@@ -24,10 +27,11 @@ export function registerCollaborationIpc(context: CollaborationIpcContext) {
         };
       },
     },
-    collaborationCommands
+    collaborationCommands,
+    register
   );
   const handle = <Key extends keyof Commands>(key: Key, fn: NoInfer<CommandHandler<Key>>) =>
-    ipcMain.handle(collaborationCommands[key].channel, fn);
+    register(collaborationCommands[key].channel, fn);
   handle("state", () => context.state());
   handle("ownerImageConnect", async (event, session: string) => {
     const { getMainWindows } = await import("../../windows");
@@ -46,7 +50,7 @@ export function registerCollaborationIpc(context: CollaborationIpcContext) {
     const nickname = typeof value === "string" ? value.trim() : "";
     if (!nickname || nickname.length > 40) throw new Error("昵称长度应为 1 至 40 个字符");
     const url = context.serverUrl();
-    context.store.set("nickname", nickname);
+    context.client.setNickname(nickname);
     const identity = await context.client.identity(url);
     await context.client.request(url, "/v1/devices/me", "PATCH", { nickname });
     context.client.saveIdentity(url, { ...identity, nickname });

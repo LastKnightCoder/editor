@@ -25,5 +25,8 @@
   "editor.toast.toCardFailed": "转为卡片失败",
   "upload.choose": "选择文件",
   "upload.cloud": "是否上传到云端",
-  "upload.hint": "支持选择多个文件，点击文件可打开所在位置"
+  "upload.hint": "支持选择多个文件，点击文件可打开所在位置",
+  "editor.saveConflict": "数据已被其他操作修改，请刷新后重试，当前修改尚未保存",
+  "editor.relationLimit": "目标关联字段只允许关联一行，请先移除已有的关联",
+  "editor.saveFailed": "保存失败，请重试"
 }

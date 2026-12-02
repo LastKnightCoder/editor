@@ -16,6 +16,7 @@ const mainSegments = [
   "main/11_content_contracts.sql",
   "main/13_content_blocks.sql",
   "main/14_content_history_versions.sql",
+  "main/15_content_import_origins.sql",
   "main/12_whiteboard_documents.sql",
   "main/20_content.sql",
   "main/30_project.sql",
@@ -34,6 +35,7 @@ const mainSegments = [
   "main/60_plugin.sql",
   "main/90_indexes.sql",
   "main/91_entity_identity_guards.sql",
+  "main/92_linked_tags.sql",
 ];
 
 const indexSegments = [

@@ -14,7 +14,9 @@ export type LineageNode =
   | { kind: "chat-session"; id: string }
   | { kind: "vl-note"; id: number }
   | { kind: "flashcard"; id: number }
-  | { kind: "vl-project"; id: number };
+  | { kind: "vl-project"; id: number }
+  | { kind: "video-note-item"; id: number }
+  | { kind: "audio-note-item"; id: number };
 
 export type LineageNodeKind = LineageNode["kind"];
 

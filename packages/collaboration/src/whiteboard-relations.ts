@@ -1,5 +1,6 @@
 import {
   CONTENT_ENTITY_NODE_CONTRACTS,
+  CONTENT_ENTITY_OPTIONAL_SLOTS,
   isContentEntityReference,
   type ContentEntityReference,
 } from "@tau/db-schema/content-identities";
@@ -44,6 +45,18 @@ export function collectWhiteboardRelations(
       )
         throw new Error("正文实体槽缺少稳定身份");
       relations.push({ rootId, nodeId: node.collabId, slot: "entityRef", target: node.entityRef });
+    }
+    const optional = contract && CONTENT_ENTITY_OPTIONAL_SLOTS[contract.type];
+    if (
+      !retained &&
+      optional &&
+      contract?.domain === "editor-node" &&
+      optional.owner === contract.owner &&
+      typeof node.collabId === "string"
+    ) {
+      const target = node[optional.field];
+      if (isContentEntityReference(target) && optional.kinds.includes(target.kind))
+        relations.push({ rootId, nodeId: node.collabId, slot: optional.slot, target });
     }
     node.children?.forEach(child => bodyNode(rootId, child));
   };

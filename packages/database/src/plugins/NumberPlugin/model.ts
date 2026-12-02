@@ -1,26 +1,25 @@
+import { parseNumberText } from "../../core/textValues";
 import { defineFieldModel } from "../../model/field-model";
 import type { CellValue, ColumnDef } from "../../types";
-import { formatNumber } from "./utils/numberUtils";
+import { formatNumber, type NumberFormatConfig } from "./utils/numberUtils";
 
-export interface NumberColumnConfig {
-  precision?: number;
-  thousandSeparator?: boolean;
-  prefix?: string;
-  suffix?: string;
-}
+export type NumberColumnConfig = NumberFormatConfig;
 
-/** 数字列的展示文本：沿用数字插件格式化，未配置小数位时整数不带小数、非整数保留两位 */
+/** 数字列的展示文本：按列的格式（数字 / 货币 / 百分比）显示，未配置小数位时整数不带小数、其他保留两位 */
 export function numberText(value: CellValue, column: ColumnDef): string {
   if (typeof value !== "number") return "";
-  const config = (column.config ?? {}) as Partial<NumberColumnConfig>;
-  return formatNumber(value, {
-    ...config,
-    precision: config.precision ?? (Number.isInteger(value) ? undefined : 2),
-  });
+  return formatNumber(value, (column.config ?? {}) as NumberColumnConfig);
 }
 
 export const numberFieldModel = defineFieldModel<NumberColumnConfig>({
   type: "number",
   valueType: "number",
   toText: numberText,
+  // 表格软件里的百分比会以「80%」复制出来，按百分比存的小数读回；不带 % 的数字原样存
+  fromText: text => {
+    const value = text.trim();
+    if (!value.endsWith("%")) return parseNumberText(value);
+    const percent = parseNumberText(value.slice(0, -1));
+    return percent === undefined ? undefined : Number((percent / 100).toPrecision(15));
+  },
 });

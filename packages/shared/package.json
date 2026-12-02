@@ -18,6 +18,8 @@
     "./query-database/client": "./src/query-database/client.ts",
     "./calendar-utils": "./calendar-utils.ts",
     "./reminders": "./reminders.ts",
+    "./pomodoro-cue-sounds": "./pomodoro-cue-sounds.ts",
+    "./pomodoro-cycle": "./pomodoro-cycle.ts",
     "./task-assistant": "./task-assistant.ts",
     "./fsrs-schedule": "./fsrs-schedule.ts",
     "./chat-renderers": "./chat-renderers.ts",

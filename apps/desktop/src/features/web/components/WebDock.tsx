@@ -1,7 +1,8 @@
 /**
- * 右栏网页：独立分区的 <webview>（不带应用 preload，主进程 web-dock-guest 强制沙箱与 http(s)），
- * 从打开到关闭始终是同一个实例，放大 / 收回只换外框尺寸，页内状态不丢。
- * 栏头：返回被盖住的视图、站内后退前进、标题与实际域名、在浏览器中打开、放大、关闭。
+ * 右栏网页：独立分区的 <webview>（不带应用 preload，主进程 web-dock-guest 强制沙箱与 http(s)）。
+ * 每个栈项一个实例：放大 / 收回只换外框尺寸，被盖住时保持挂载（数量与时长超限才收回），页内状态不丢；
+ * 当前地址与标题回写栈项，被收回后再回来按它重建。
+ * 栏头：返回栈里下面的视图、站内后退前进、标题与实际域名、在浏览器中打开、放大、关闭。
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -13,19 +14,18 @@ import {
   Lock,
   Maximize2,
   Minimize2,
-  PanelRightClose,
   RotateCw,
   WifiOff,
+  X,
 } from "lucide-react";
 import { Button, IconButton, cn, toast } from "@tau/ui";
 import type { AssistViewProps } from "@/app/assistViews";
-import { useAssistOwnerStore } from "@/app/assistOwner";
 import { useShellStore } from "@/app/shellStore";
 import { openExternal } from "@/commands";
 import { on, off } from "@/electron";
 import { useOverlayDismiss, usePage } from "@/page/PageProvider";
 import { WEB_DOCK_ESCAPE, WEB_DOCK_PARTITION } from "../../../../shared/web-dock";
-import { useWebDockStore } from "../openInDock";
+import type { WebDockParams } from "../openInDock";
 
 interface DockWebviewElement extends HTMLWebViewElement {
   loadURL(url: string): Promise<void>;
@@ -61,11 +61,10 @@ function hostOf(url: string) {
   }
 }
 
-export function WebDock({ open, onClose, covered }: AssistViewProps) {
-  const request = useWebDockStore(s => s.request);
+export function WebDock({ open, onClose, back, entry, update }: AssistViewProps) {
+  const request = entry.params as WebDockParams | undefined;
   const expanded = useShellStore(s => s.assistExpanded);
   const setExpanded = useShellStore(s => s.setAssistExpanded);
-  const hideAssist = useShellStore(s => s.hideAssist);
   const webview = useRef<DockWebviewElement | null>(null);
   const ready = useRef(false);
   const guestId = useRef<number | null>(null);
@@ -77,16 +76,24 @@ export function WebDock({ open, onClose, covered }: AssistViewProps) {
   const [history, setHistory] = useState({ back: false, forward: false });
 
   // 栏内再次打开链接：同一个网页实例换地址（首个地址由 src 装载）
-  const loadedRequest = useRef(request?.id);
+  const loadedRevision = useRef(entry.revision);
+  const nextUrl = request?.url;
   useEffect(() => {
-    if (!request || request.id === loadedRequest.current) return;
-    loadedRequest.current = request.id;
-    setUrl(request.url);
+    if (!nextUrl || entry.revision === loadedRevision.current) return;
+    loadedRevision.current = entry.revision;
+    setUrl(nextUrl);
     setTitle("");
     setFailure(null);
-    if (ready.current) void webview.current?.loadURL(request.url).catch(() => undefined);
-    else webview.current?.setAttribute("src", request.url);
-  }, [request]);
+    if (ready.current) void webview.current?.loadURL(nextUrl).catch(() => undefined);
+    else webview.current?.setAttribute("src", nextUrl);
+  }, [entry.revision, nextUrl]);
+
+  // 当前地址与标题回写栈项：返回按钮显示网页标题，收回后重建回到这一页
+  const updateEntry = useRef(update);
+  updateEntry.current = update;
+  useEffect(() => {
+    updateEntry.current({ params: { url } satisfies WebDockParams, label: title || hostOf(url) });
+  }, [url, title]);
 
   useEffect(() => {
     const el = webview.current;
@@ -146,11 +153,7 @@ export function WebDock({ open, onClose, covered }: AssistViewProps) {
   }, []);
 
   useOverlayDismiss(() => setExpanded(false), open && expanded);
-  const { dismissTopOverlay, state } = usePage();
-  const pageKey = state.back.at(-1)?.key;
-  const ownerInstance = useAssistOwnerStore(s => pageKey && s.owners[pageKey]?.instance);
-  const returnLabel =
-    ownerInstance && ownerInstance === request?.coveredPageChat ? "AI 对话" : covered?.label;
+  const { dismissTopOverlay } = usePage();
   useEffect(() => {
     if (!open) return;
     const onEscape = (_event: unknown, sourceId: number) => {
@@ -171,16 +174,16 @@ export function WebDock({ open, onClose, covered }: AssistViewProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-12 flex-none items-center gap-0.5 pr-2 pl-2">
-        {returnLabel && (
+        {back && (
           <Button
             variant="ghost"
             size="sm"
             icon={ChevronLeft}
-            title={`关闭网页，回到${returnLabel}`}
-            onClick={covered?.restore ?? onClose}
-            className="mr-1 flex-none px-2"
+            title={`返回${back.label}`}
+            onClick={back.go}
+            className="mr-1 max-w-[9rem] flex-none px-2"
           >
-            {returnLabel}
+            <span className="truncate">{back.label}</span>
           </Button>
         )}
         <IconButton
@@ -234,13 +237,8 @@ export function WebDock({ open, onClose, covered }: AssistViewProps) {
             <Maximize2 size={15} strokeWidth={1.75} />
           )}
         </IconButton>
-        <IconButton
-          title={covered ? "收起右栏" : "关闭网页"}
-          aria-label={covered ? "收起右栏" : "关闭网页"}
-          className="size-7"
-          onClick={covered ? hideAssist : onClose}
-        >
-          <PanelRightClose size={16} strokeWidth={1.75} />
+        <IconButton title="关闭右栏" aria-label="关闭右栏" className="size-7" onClick={onClose}>
+          <X size={16} strokeWidth={1.75} />
         </IconButton>
       </div>
       <div className="rounded-tau-md relative mx-2 mb-2 min-h-0 flex-1 overflow-hidden">

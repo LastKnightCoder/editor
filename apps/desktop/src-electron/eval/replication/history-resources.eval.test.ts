@@ -16,6 +16,11 @@ vi.mock("../../main/modules/database", () => ({
   default: {
     databases: host.databases,
     getDatabase: (name: string) => host.databases.get(name),
+    replicaResourceContext: (name: string) => {
+      const db = host.databases.get(name);
+      if (!db) throw new Error("resource database missing");
+      return { directory: dirname(db.name), home: dirname(host.directory), locationId: name };
+    },
     replicaIncludes: (name: string, table: string) =>
       host.databases.has(name) &&
       ["resource_blobs", "content_document_states", "content_history_resources"].includes(table),
@@ -36,7 +41,7 @@ vi.mock("../../main/modules/video-note-index-queue");
 import Database from "better-sqlite3";
 import type { IpcMainInvokeEvent, ipcMain } from "electron";
 import * as Y from "yjs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import {
@@ -53,6 +58,8 @@ import { contentResourceFixture } from "./content-resource-fixture";
 import { registerContentIpc } from "../../main/modules/content-runtime/ipc";
 import { HistoryResourceSets } from "../../main/modules/content-runtime/history-resources";
 import { LibraryHistory } from "../../main/modules/content-runtime/library-history";
+import { compressHistoryPayload } from "../../main/modules/history-payload";
+import { retainLibraryHistory } from "../../main/modules/content-runtime/history-retention";
 import { localContentHistoryId } from "../../main/modules/collaboration/session-identity";
 import type { RuntimeSession } from "../../main/modules/collaboration/types";
 import CardTable from "../../main/modules/tables/card";
@@ -177,7 +184,7 @@ it("同路径附件覆盖后各历史版本仍读到当时字节，迟到文件�
     bytesA = Buffer.from("第一版原图".repeat(10000)),
     bytesB = Buffer.from("第二版不同原图".repeat(12000));
   writeFileSync(file, bytesA);
-  await edit(left, session, file, "[A]");
+  await edit(left, session, file, "[A]".repeat(1000));
   const referenceA = String(readNodeDocument(session.doc).content[0]?.url);
   resourceReferenceId(referenceA);
   const first = (await api.list()).find(entry => entry.kind === "edit");
@@ -208,7 +215,22 @@ it("同路径附件覆盖后各历史版本仍读到当时字节，迟到文件�
   await prepared(left, card.contentId);
   for (const row of before) expect(archiveBytes(left)).toContainEqual(row);
   const sets = new HistoryResourceSets(left.db);
-  expect(sets.verify(firstId).resources).toEqual([resourceReferenceId(referenceA)]);
+  const proof = sets.verify(firstId),
+    frames = left.store.frames().map(hash),
+    state = left.db
+      .prepare("SELECT state FROM content_history_versions WHERE id=?")
+      .pluck()
+      .get(firstId) as Buffer,
+    compressed = await compressHistoryPayload(state);
+  if (!compressed) throw new Error("historical edit fixture should compress");
+  left.store.write(db =>
+    db
+      .prepare("UPDATE content_history_versions SET state=?,payload_codec='gzip-v1' WHERE id=?")
+      .run(compressed, firstId)
+  );
+  expect(left.store.frames().map(hash)).toEqual(frames);
+  expect(sets.verify(firstId)).toEqual(proof);
+  expect(proof.resources).toEqual([resourceReferenceId(referenceA)]);
   await left.sync.start();
   await right.sync.start();
   const opened = await right.runtime.open(
@@ -474,7 +496,7 @@ it("历史资源清单按持久缺口分页，重开后继续且最后一页前�
   const { session, card } = await create(side, "https://example.com/image.png"),
     localId = localContentHistoryId(session.info.source);
   if (!localId) throw new Error("local history identity missing");
-  for (let index = 0; index < 35; index++) {
+  for (let index = 0; index < 110; index++) {
     await edit(side, session, undefined, `[${index}]`);
     side.cache.history.seal(localId);
   }
@@ -501,9 +523,13 @@ it("历史资源清单按持久缺口分页，重开后继续且最后一页前�
   expect(await prepare()).toMatchObject({ status: "prepared", pending: true });
   expect(missing()).toBe(remaining - 16);
   expect(side.store.flushPublications().pending).toBe(true);
+  while (missing()) await prepare();
   expect(await prepare()).toMatchObject({ status: "prepared", pending: false });
   expect(missing()).toBe(0);
   expect(side.store.flushPublications().pending).toBe(false);
+  const original = archiveBytes(side);
+  expect(retainLibraryHistory(side.db)).toMatchObject({ deferred: true, processed: false });
+  expect(archiveBytes(side)).toEqual(original);
   for (const id of side.db
     .prepare("SELECT version_id FROM content_history_resources")
     .pluck()

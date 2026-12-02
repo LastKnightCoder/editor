@@ -22,6 +22,7 @@ import type { WhiteboardModel } from "./whiteboard-model";
 import type { WhiteboardElementSnapshot, WhiteboardModelCommand } from "./whiteboard-types";
 
 import type { TransferElement, WhiteboardTransfer } from "./whiteboard-types";
+import { WHITEBOARD_EDITING_STYLE_KEYS } from "./whiteboard-editing";
 export type { TransferElement, WhiteboardTransfer } from "./whiteboard-types";
 const flatten = (nodes: readonly TransferElement[]): TransferElement[] =>
   nodes.flatMap(node => [node, ...flatten(node.children)]);
@@ -290,6 +291,14 @@ export async function prepareWhiteboardTransfer(
     ids.set(node.id, options.baseline ? node.id : crypto.randomUUID());
   }
   const commands: WhiteboardModelCommand[] = [];
+  const copyGroup = (id: string) => {
+    let mapped = groups.get(id);
+    if (mapped === undefined) {
+      mapped = crypto.randomUUID();
+      groups.set(id, mapped);
+    }
+    return mapped;
+  };
   const scalarText = (type: "edit_title" | "edit_page_title", value: string, id?: string) => {
     for (const { offset, text } of textChunks(value)) {
       const edit = { offset, remove: 0, text };
@@ -328,12 +337,7 @@ export async function prepareWhiteboardTransfer(
     ) {
       data = { ...data };
       if (typeof data.groupId === "string") {
-        let mapped = groups.get(data.groupId);
-        if (mapped === undefined) {
-          mapped = crypto.randomUUID();
-          groups.set(data.groupId, mapped);
-        }
-        data.groupId = mapped;
+        data.groupId = copyGroup(data.groupId);
       }
       if (node.type === "mind-node") {
         const remap = (range: unknown) => {
@@ -392,7 +396,20 @@ export async function prepareWhiteboardTransfer(
     if (node.name !== undefined)
       commands.push({ type: "set_node", id, patch: { name: node.name } });
     for (const [key, value] of Object.entries(node.style))
-      commands.push({ type: "set_node", id, patch: { style: { [key]: value } } });
+      commands.push({
+        type: "set_node",
+        id,
+        patch: {
+          style: {
+            [key]:
+              !options.baseline &&
+              key === WHITEBOARD_EDITING_STYLE_KEYS.groupId &&
+              typeof value === "string"
+                ? copyGroup(value)
+                : value,
+          },
+        },
+      });
     node.children.forEach(child => create(child, { kind: "element", id }));
   };
   for (const page of bundle.pages) {

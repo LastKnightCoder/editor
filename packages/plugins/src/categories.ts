@@ -1,8 +1,4 @@
-import {
-  readManifestI18n,
-  readManifestLocales,
-  type PluginManifestI18n,
-} from "./catalog-i18n.ts";
+import { readManifestI18n, readManifestLocales, type PluginManifestI18n } from "./catalog-i18n.ts";
 
 /** 插件中心分类按扩展点划分，顺序即展示顺序；新增面向用户的扩展点时同步扩充。 */
 export const PLUGIN_CATEGORIES = [
@@ -16,6 +12,7 @@ export const PLUGIN_CATEGORIES = [
   { id: "skill", label: "Skill" },
   { id: "voice", label: "语音" },
   { id: "video", label: "视频" },
+  { id: "audio", label: "音频" },
   { id: "page", label: "页面" },
 ] as const;
 

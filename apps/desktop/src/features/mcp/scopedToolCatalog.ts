@@ -16,6 +16,7 @@ import {
   createReadPdfPageRangeTool,
 } from "@/tools/pdfSearchTool";
 import {
+  AUDIO_TOOL_TARGET,
   createGetVideoNoteTranscriptRangeTool,
   createVideoNoteSearchTool,
 } from "@/tools/videoNoteSearchTool";
@@ -54,6 +55,15 @@ export const SCOPED_TOOL_GROUPS: ScopedToolGroup[] = [
     tools: toToolSummaries([
       createVideoNoteSearchTool(0, ""),
       createGetVideoNoteTranscriptRangeTool(0),
+    ]),
+  },
+  {
+    id: "scoped-audio-note",
+    labelKey: "scope.audio.name",
+    descriptionKey: "scope.audio.description",
+    tools: toToolSummaries([
+      createVideoNoteSearchTool(0, "", AUDIO_TOOL_TARGET),
+      createGetVideoNoteTranscriptRangeTool(0, AUDIO_TOOL_TARGET),
     ]),
   },
   {

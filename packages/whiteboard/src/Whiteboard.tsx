@@ -376,6 +376,8 @@ const WhiteboardCanvas = forwardRef<WhiteboardRef, WhiteboardProps & { board: Bo
             shortcut: item.shortcut,
             danger: item.danger,
             disabled: item.disabled || isReadonly,
+            description: item.disabled ? item.disabledReason : undefined,
+            section: item.section ?? item.subgroup,
             children: item.children?.map(convertItem),
             onSelect: () => {
               item.onSelect({ ...context, board: boardInstance });
@@ -666,6 +668,7 @@ const WhiteboardCanvas = forwardRef<WhiteboardRef, WhiteboardProps & { board: Bo
     useEffect(() => {
       const handleWindowBlur = () => {
         clearPointerViewport();
+        board.releaseTemporaryHand();
         board.interactions.cancel();
         board.snap.end();
         board.emit("element:move-end");
@@ -866,6 +869,14 @@ const WhiteboardCanvas = forwardRef<WhiteboardRef, WhiteboardProps & { board: Bo
                         onContextMenu={handleContextMenu}
                         onClick={handleClick}
                         onDoubleClick={handleDblClick}
+                        onDoubleClickCapture={event => {
+                          if (
+                            ownsBoardEvent(board, event.nativeEvent) &&
+                            !isCanvasOverlayEvent(event) &&
+                            board.enterGroupAt(event.nativeEvent)
+                          )
+                            event.stopPropagation();
+                        }}
                         onPointerDownCapture={event => {
                           if (
                             ownsBoardEvent(board, event.nativeEvent) &&

@@ -1,7 +1,14 @@
 import React, { memo, useState, useMemo, useEffect, useRef } from "react";
 import { useMemoizedFn } from "ahooks";
 import { useDatabaseStore, useRowDetail } from "../../hooks";
-import { RowData, ColumnDef, CellValue, SelectOption, KanbanViewConfig } from "../../types";
+import {
+  RowData,
+  ColumnDef,
+  ColumnCellValue,
+  CellValue,
+  SelectOption,
+  KanbanViewConfig,
+} from "../../types";
 import { getViewOptions } from "../../core/viewOptions";
 import KanbanColumn from "./KanbanColumn";
 import RowDetailModal from "../../components/RowDetailModal";
@@ -173,20 +180,22 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
       setColumnEditOpen(true);
     });
 
-    const handleSaveColumn = useMemoizedFn((columnData: Partial<ColumnDef>) => {
-      if (editingColumnId) {
-        editColumn(editingColumnId, columnData);
-      } else {
-        if (!allowAddColumn) return;
-        addColumn({
-          title: columnData.title || `列 ${columns.length + 1}`,
-          type: columnData.type || "text",
-          ...columnData,
-        });
+    const handleSaveColumn = useMemoizedFn(
+      (columnData: Partial<ColumnDef>, cellValues?: ColumnCellValue[]) => {
+        if (editingColumnId) {
+          editColumn(editingColumnId, columnData, cellValues);
+        } else {
+          if (!allowAddColumn) return;
+          addColumn({
+            title: columnData.title || `列 ${columns.length + 1}`,
+            type: columnData.type || "text",
+            ...columnData,
+          });
+        }
+        setColumnEditOpen(false);
+        setEditingColumnId(null);
       }
-      setColumnEditOpen(false);
-      setEditingColumnId(null);
-    });
+    );
 
     if (!groupColumn || !pluginManager.hasCapability(groupColumn.type, "singleOption")) {
       return (

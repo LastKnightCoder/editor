@@ -1,5 +1,5 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
+import { withHostSystemPrompt } from "./pi-session-prompt-context";
 import { canRetryChatMessage } from "@/services/chatRetry";
 import type { PiPromptRetry } from "@/types/pi-session";
 import { transcriptOf } from "./pi-session-host-core";
@@ -13,7 +13,7 @@ export async function retryHostSession(
   systemPrompt: string,
   signal: AbortSignal
 ): Promise<boolean> {
-  if (session.isStreaming || session.isCompacting) {
+  if (session.isStreaming || session.isCompacting || session.isPreparingInput) {
     throw new Error("Agent is already processing");
   }
   const transcript = transcriptOf(session.sessionManager);
@@ -38,28 +38,11 @@ export async function retryHostSession(
   session.refreshContext();
 
   // 重试沿用原轮的系统提示与工具声明，避免用自定义消息重新生成提示。
-  const transformContext = session.agent.transformContext;
-  session.agent.transformContext = async (context, abortSignal) => {
-    const transformed = transformContext ? await transformContext(context, abortSignal) : context;
-    if (!systemPrompt) return transformed;
-    const current = getCurrentSystemMessage(transformed);
-    return [
-      {
-        role: "system",
-        content: systemPrompt,
-        ...(current?.toolsAdded ? { toolsAdded: current.toolsAdded } : {}),
-        timestamp: current?.timestamp ?? Date.now(),
-      },
-      ...transformed.filter(message => message.role !== "system"),
-    ];
-  };
-  try {
+  return withHostSystemPrompt(session, systemPrompt, async () => {
     await session.sendCustomMessage(
       { customType: "desktop-retry", content: "请重试上一条用户请求。", display: false },
       { triggerTurn: true }
     );
     return true;
-  } finally {
-    session.agent.transformContext = transformContext;
-  }
+  });
 }

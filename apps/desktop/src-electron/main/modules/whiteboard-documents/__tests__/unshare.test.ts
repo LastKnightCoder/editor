@@ -63,15 +63,21 @@ const read = (candidate: Uint8Array) => {
 it("结束共享时托管图片转存为本机引用；他人设备的本机文件取不到时保留原引用并计为缺失", async () => {
   const local = await sharedState();
   const assets = {
-    readTransferFile: vi.fn(async (url: string, documentId: string, reference: string) => {
-      if (reference !== HOSTED || url !== "https://collab.test" || documentId !== "room")
-        throw new Error("资源仅在分享者本机可用");
-      return { name: "a.png", mime: "image/png", bytes: new Uint8Array([1]) };
-    }),
-    keepLocalFile: vi.fn(async (documentId: string) => {
-      expect(documentId).toBe("local-doc");
-      return "tau-collab-local:33333333-3333-4333-8333-333333333333";
-    }),
+    copyReference: vi.fn(
+      async (
+        url: string,
+        documentId: string,
+        targetUrl: string,
+        targetId: string,
+        reference: string
+      ) => {
+        if (reference !== HOSTED || url !== "https://collab.test" || documentId !== "room")
+          throw new Error("资源仅在分享者本机可用");
+        expect(targetUrl).toBe("");
+        expect(targetId).toBe("local-doc");
+        return "tau-collab-local:33333333-3333-4333-8333-333333333333";
+      }
+    ),
   };
   const result = await prepareUnshareCandidate(
     {
@@ -97,10 +103,9 @@ it("结束共享时托管图片转存为本机引用；他人设备的本机文�
 it("仍有权限时托管图片下载失败则不结束共享；权限已失去时只用本机缓存并记录缺失", async () => {
   const local = await sharedState();
   const failing = {
-    readTransferFile: vi.fn(async () => {
+    copyReference: vi.fn(async () => {
       throw new Error("网络中断");
     }),
-    keepLocalFile: vi.fn(),
   };
   await expect(
     prepareUnshareCandidate(
@@ -124,8 +129,8 @@ it("仍有权限时托管图片下载失败则不结束共享；权限已失去�
     },
     failing as never
   );
-  expect(failing.readTransferFile).toHaveBeenLastCalledWith("", "room", FOREIGN);
-  expect(failing.readTransferFile).toHaveBeenCalledWith("", "room", HOSTED);
+  expect(failing.copyReference).toHaveBeenLastCalledWith("", "room", "", "local-doc", FOREIGN);
+  expect(failing.copyReference).toHaveBeenCalledWith("", "room", "", "local-doc", HOSTED);
   expect(detached.missing).toEqual([HOSTED, FOREIGN]);
   expect(read(detached.candidate).images).toEqual([HOSTED, FOREIGN]);
 });

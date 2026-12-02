@@ -22,7 +22,7 @@ Tau 的宣传视频工程（Remotion 4 + React 19 + Tailwind v4：React 写视�
 渲染用本机 Google Chrome（`remotion.config.ts`；自带的 chrome-headless-shell 在 macOS 26 上起不来）。Agent 跑渲染要关掉命令沙箱。
 
 ```bash
-pnpm studio                                   # Remotion Studio 预览、拖时间轴
+pnpm studio                                   # Remotion Studio 预览、拖时间轴（给用户看改动都用它，不出低清样片）
 pnpm check                                    # 类型检查
 pnpm frames 296 328                           # 曲内拍序号 → 产品片帧号
 pnpm timeline video-notes                     # 打印功能片的回放时间轴（章节卡、字幕、状态时刻的帧号）
@@ -30,7 +30,6 @@ pnpm stills Feature-VideoNotes out/frames/xx 0,600,1200 --scale=0.5   # 一次�
 pnpm grid Feature-VideoNotes out/frames/xx 600 1200 1800 2400         # 抽低清静帧拼成 4 列网格自检
 pnpm sfx video-notes                          # 从回放时间轴导出音效（tutorial 同理）；改了脚本要重跑
 bash scripts/compare-stills.sh out/frames/改前 out/frames/改后          # 改了共用组件后逐帧比对，确认旧片画面没变
-npx remotion render src/index.ts Product "out/产品片-段落-XX.mp4" --frames=7561-8520 --scale=0.35 --crf=30   # 只渲染一段
 npx remotion render src/index.ts Product "out/产品片.mp4" --codec=h264 --crf=17 --concurrency=4   # 1080p60 整片
 /tmp/beatenv/bin/python scripts/scan-glitches.py out/产品片.mp4   # 整片导出后扫渲染丢帧（整帧变黑、标签一闪），有输出就重渲
 ```
@@ -59,7 +58,13 @@ scripts/     sfx/（回放片的音效合成）、export-sfx.ts（按片导出�
 1. 用真实软件源码（`apps/desktop`、`packages/*`）核对界面，缺的页面加进 `app-kit/pages/`，在 `films/gallery/Gallery.tsx` 登记一帧核对。
 2. 时刻写成曲内拍序号放进 `timeline.ts`，文案进 `copy.ts`（新字要进 `PRODUCT_GLYPHS`，否则掉字）。
 3. 场景读绝对帧号（用 `During` 挂载，不用 `Sequence`）。有点按就上光标：点按坐标用 `Measure-*` 实测，路径用 `clickAt()` 拼。功能片不用这一套：写成步骤脚本，由 `films/feature-films/shared/run.ts` 回放，点按位置每帧实测（见 `交接-功能片.md` §7）。
-4. 抽静帧拼网格自检，只渲染这一段的低清样片。
+4. 抽静帧拼网格自检；给用户看就让他在 Studio 里预览，不渲染样片。只有用户要成片时才渲染（见下文「出成片」）。
+
+## 出成片
+
+1. `npx remotion render src/index.ts <CompositionId> "out/<片名>-终版-raw.mp4" --codec=h264 --crf=17 --concurrency=4`，放后台、日志写文件看进度（电脑休眠会卡死不报错）。
+2. `scan-glitches.py` 扫丢帧；有碎帧就单独 `remotion still` 那几帧，用 ffmpeg `overlay=enable='eq(n\,帧号)'` 换进去，不整片重渲。
+3. 测一遍响度，按与 -16 LUFS 的差值 `volume` + `alimiter`（峰值 -1.5 dBFS）拉，视频流直接拷贝，得到 `out/<片名>-终版.mp4`。
 
 ## 配乐与字体
 

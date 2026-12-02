@@ -48,7 +48,9 @@ pub fn open_active_database(app: &AppHandle) -> Result<ActiveConnection, String>
         }
     }
     let conn = open_database_by_name(app, &db_name)?;
+    let compression_name = db_name.clone();
     *guard = Some(CachedConnection { db_name, conn });
+    crate::history_compression::request(app.clone(), compression_name);
     Ok(ActiveConnection { _guard: guard })
 }
 

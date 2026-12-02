@@ -8,7 +8,7 @@ import { If } from "@tau/ui";
 import LocalVideo from "@/components/LocalVideo";
 import OnlineVideoLoader from "@/components/OnlineVideoLoader";
 import { useOnlineVideo } from "@/hooks/useOnlineVideo";
-import { isOnlineVideoType } from "@/types/online-video";
+import { type OnlineVideoMetaInfo, isOnlineVideoType } from "@/types/online-video";
 import { ResizeCircle as ResizeCircle } from "@tau/whiteboard";
 import { ArrowConnectPointGroup as ArrowConnectPointGroup } from "@tau/whiteboard";
 import { ArrowDropConnectPoint as ArrowDropConnectPoint } from "@tau/whiteboard";
@@ -27,6 +27,9 @@ import {
 } from "@tau/whiteboard";
 import useSettingStore from "@/stores/useSettingStore";
 import { shouldUseLocalVideoCache } from "@/utils/video";
+import { useVideoSourceStatus } from "@/editor-extensions/video-ref/queries";
+import { isVideoSourceRef } from "@/types/video-source";
+import { isLocalVideoMeta } from "@/types";
 
 interface VideoElementProps {
   element: VideoElement;
@@ -51,13 +54,29 @@ const VideoElementComponent = memo((props: VideoElementProps) => {
   const { t } = useVideoSurfaceI18n();
   const { element, onResize, onResizeStart, onResizeEnd } = props;
 
-  const { id, x, y, width, height, src, metaInfo, resizable = true } = element;
+  const {
+    id,
+    x,
+    y,
+    width,
+    height,
+    src: storedSrc,
+    metaInfo: storedMeta,
+    resizable = true,
+  } = element;
+  const source =
+    "entity" in element && isVideoSourceRef(element.entity) ? element.entity : undefined;
+  const resolved = useVideoSourceStatus(source);
+  const metaInfo = resolved.status?.state === "available" ? resolved.status.metaInfo : storedMeta;
+  const src = metaInfo && isLocalVideoMeta(metaInfo) ? metaInfo.filePath : storedSrc;
   const autoCacheRemoteVideo = useSettingStore(state => state.setting.misc.video.autoCacheRemote);
   const shouldUseLocalVideo = useMemo(
     () => src.startsWith("tau-collab-") || shouldUseLocalVideoCache(src, autoCacheRemoteVideo),
     [src, autoCacheRemoteVideo]
   );
-  const onlineMeta = isOnlineVideoType(metaInfo?.type) ? metaInfo : undefined;
+  const onlineMeta = isOnlineVideoType(metaInfo?.type)
+    ? (metaInfo as OnlineVideoMetaInfo)
+    : undefined;
   const online = useOnlineVideo(onlineMeta);
 
   const board = useBoard();
@@ -149,6 +168,8 @@ const VideoElementComponent = memo((props: VideoElementProps) => {
             <>
               <OnlineVideoLoader
                 providerId={String(onlineMeta?.type)}
+                cover={onlineMeta?.thumbnail}
+                coverKey={onlineMeta?.title ?? src}
                 loading={online.loading}
                 error={online.error}
                 streamProgress={online.streamProgress}

@@ -18,7 +18,9 @@ const state = vi.hoisted(() => ({
   shutdownLocalContent: vi.fn(),
   preserve: vi.fn(),
   durable: vi.fn(async () => ({ commit() {}, rollback() {} })),
+  shutdownAgents: vi.fn(async () => undefined),
 }));
+vi.mock("../modules/pi-session-host", () => ({ default: { shutdown: state.shutdownAgents } }));
 vi.mock("../modules/durable-document-lifecycle", () => ({
   prepareDurableDocuments: state.durable,
   preserveDurableDocuments: state.preserve,
@@ -80,15 +82,20 @@ vi.mock("../utils/PathUtil", () => ({ default: { getAppDir: () => "/tmp/tau-upda
 
 class Child extends EventEmitter {
   pid = 123;
-  kill = vi.fn(() => true);
+  kill = vi.fn(() => {
+    queueMicrotask(() => this.emit("exit", 0));
+    return true;
+  });
   postMessage(message: { type: string; generation: string; id?: string }) {
     queueMicrotask(() => {
       if (message.type === "init")
         this.emit("message", { type: "ready", generation: message.generation });
       if (message.type === "ping")
         this.emit("message", { type: "pong", generation: message.generation });
-      if (message.type === "stop")
+      if (message.type === "stop") {
         this.emit("message", { type: "stopped", generation: message.generation });
+        queueMicrotask(() => this.emit("exit", 0));
+      }
       if (message.type === "call") {
         state.order.push("rpc");
         this.emit("message", {
@@ -166,6 +173,9 @@ beforeEach(async () => {
   state.shutdownLocalContent.mockReset();
   state.preserve.mockReset();
   state.durable.mockReset().mockResolvedValue({ commit() {}, rollback() {} });
+  state.shutdownAgents.mockReset().mockImplementation(async () => {
+    state.order.push("agents-stopped");
+  });
   child = new Child();
   state.host = new PluginBackendManager({ authorized: async () => true, spawn: () => child });
   const drain = state.host.beginDrain.bind(state.host);
@@ -436,7 +446,7 @@ it.each([false, true])(
     await vi.waitFor(() => expect(state.exit).toHaveBeenCalledWith(0));
     expect(failure).toBeUndefined();
     expect(result).toBe("退出同步完成");
-    expect(state.order).toEqual(["rpc", "drain", "pause"]);
+    expect(state.order).toEqual(["rpc", "agents-stopped", "drain", "pause"]);
     expect(internal.webContents.send).not.toHaveBeenCalled();
     expect(child.kill).toHaveBeenCalled();
     await expect(

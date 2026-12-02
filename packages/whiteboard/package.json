@@ -24,6 +24,7 @@
     "bench:render": "cross-env WHITEBOARD_RENDER_BENCH=1 vitest run src/utils/benchmarks/render-profile.benchmark.test.tsx --reporter=verbose"
   },
   "dependencies": {
+    "@zip.js/zip.js": "^2.8.11",
     "@tau/editor": "workspace:*",
     "@tau/i18n": "workspace:*",
     "@tau/markdown": "workspace:*",

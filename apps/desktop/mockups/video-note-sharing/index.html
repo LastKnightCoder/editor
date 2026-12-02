@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<title>视频笔记共用正文 · 方案与决策</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<link rel="stylesheet" href="../video-note/vn.css?v=1" />
+<link rel="stylesheet" href="style.css?v=1" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  [data-theme] body { background: var(--page); }
+  .ov pre { background: var(--code-bg); border-radius: 10px; padding: 12px 14px; font: 12px/1.65 var(--mono); overflow: auto; color: var(--ink-1); }
+  .ov .chg td:first-child { white-space: nowrap; }
+  .ov .sk { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 10px 0 18px; }
+  .ov .sk > div { background: var(--surface); border-radius: var(--r-md); box-shadow: var(--shadow-card); padding: 14px 16px; position: relative; }
+  .ov .sk h4 { margin: 0 0 8px; font-size: 12.5px; color: var(--ink-3); font-weight: 500; }
+  .ov .sk .menu { position: static; box-shadow: none; width: 100%; }
+  .ov .sk p { margin: 0 0 8px; font-size: 13.5px; line-height: 1.85; }
+  .ov .sk .hc { position: static; width: 264px; box-shadow: var(--shadow-lift); }
+</style>
+</head>
+<body>
+<div class="ov">
+  <h1>视频笔记作为卡片、文章、项目文档使用</h1>
+  <p class="lead">
+    把<b>某一篇</b>视频笔记添加到卡片库、文章或项目里，几处共用同一篇正文。正文里的时间戳和截图带着来源视频的稳定身份，在任何文档里都能认出来源、预览、定位；来源出问题时只在需要时按真实原因提示，修好一次，所有引用一起恢复。
+    <br /><a href="app.html">进入可交互样板间 →</a>（三个场景 + 九种来源状态 + 窗口宽度）　完整方案：<code>docs/tasks/video-note-sharing/README.md</code>
+  </p>
+
+  <h2>相对你的初稿，我改了这些</h2>
+  <table class="chg">
+    <tr><th>初稿</th><th>改成</th><th>为什么</th></tr>
+    <tr><td>添加后跳到新页面（Notebook「转为」的做法）</td><td>留在视频页、播放不停；底部提示带「打开」；菜单同一行变「打开文章《…》」</td><td>添加通常发生在边看边记的时候，跳走会打断视频。「已有就打开」也就落在同一个菜单行里，不需要另做判断</td></tr>
+    <tr><td>共用说明作为首次提示 + 日常轻标记</td><td>说明常驻在 ⋯ 菜单组头；文章侧首次打开时顶部一行，「知道了」后只剩脉络「N 处关联」</td><td>菜单里那一行在用户做决定的那一刻出现，不需要记「是否首次」；文章里不再造新的标记，脉络本来就是表达「也出现在」的位置</td></tr>
+    <tr><td>截图单击跳播</td><td>截图按普通图片交互（单击选中、双击大图），定位改由图下的来源行 <span class="k">▶ 12:52 · 视频名</span> 负责</td><td>在普通文档里，单击图片跳视频会和选中、拖动、删除图片冲突；来源行同时回答了「这张图从哪来」</td></tr>
+    <tr><td>截图默认说明「视频截图 - mm:ss」</td><td>默认说明为空，时间与来源由来源行显示；旧数据里的这句只在显示时省略</td><td>时间已经在来源行里，默认说明只是重复</td></tr>
+    <tr><td>有同源播放器就地跳，否则 dock 预览</td><td>保留，并在右栏里加「本文中的这段视频」：列出本文对同一视频的全部引用，点一行同时定位视频和正文</td><td>看一个引用的人常常还想看下一个；这个列表是右栏给普通文档的主要增益，否则不如直接去视频页</td></tr>
+    <tr><td>多视频混排未提</td><td>文档引用 ≥ 2 个视频时，胶囊前加来源色点；悬停卡、右栏、脉络里用同一颜色</td><td>不悬停也能分清哪条来自哪个视频；只引用 1 个视频时不加，保持现状</td></tr>
+  </table>
+
+  <h2>草图</h2>
+  <div class="sk">
+    <div><h4>① 视频页 · 笔记 ⋯（已添加为文章后）</h4>
+      <div class="menu"><div class="mh">在别处使用</div><div class="mh hint">与这篇视频笔记共用正文，任一处修改都会同步</div>
+        <div class="mi"><i data-lucide="layers"></i>添加为卡片</div>
+        <div class="mi"><i data-lucide="file-text"></i><span class="ent">打开文章《反向传播笔记》</span><span class="meta">已添加</span></div>
+        <div class="mi"><i data-lucide="folder-plus"></i>添加到项目…</div>
+        <div class="line"></div><div class="mi danger"><i data-lucide="trash-2"></i>删除这篇笔记</div></div></div>
+    <div><h4>② 文章里 · 胶囊与悬停卡（多视频带色点）</h4>
+      <p>CS231n 用计算图讲的是同一件事 <span class="ts"><span class="dot" style="background:var(--info)"></span>30:30</span>，micrograd 里 <span class="ts"><span class="dot" style="background:var(--tag-3)"></span>52:05</span> 先做拓扑排序。</p>
+      <div class="hc"><div class="bd"><div class="t">CS231n 第 4 讲 · 神经网络与反向传播</div><div class="m"><i data-lucide="hard-drive"></i>本地文件 · 30:30</div><div class="st"><i data-lucide="file-question"></i>找不到视频文件</div></div>
+        <div class="acts"><button class="btn"><i data-lucide="panel-right"></i>预览<span class="k">↵</span></button><button class="btn"><i data-lucide="arrow-up-right"></i>在视频页打开</button></div></div></div>
+  </div>
+
+  <h2>数据：一个正文，引用带来源身份</h2>
+  <pre>video_note_item ─content_id─┐
+card ───────────content_id──┼──▶ contents (ref_count = 持有者数)  ── 正文里的节点：
+article ────────content_id──┤                                        video-timestamp  { time, previewUrl?, source?, origin? }
+project_item(ref=content) ──┘                                        video-screenshot { url, time, caption, source?, origin? }
+
+source = { sourceId, kind: "video-note", entityId }   ← entity_identities，稳定，不含路径与项目位置
+origin = { title, url? }                              ← 插入时的快照，来源删除后仍可显示名字、访问原链接
+content_entity_relations 记录 source（只统计「谁引用了这个视频」，不计持有）</pre>
+  <ul>
+    <li>复制、粘贴到别的文档，节点带着 source 走，仍指向原视频；一篇文档可以混排多个视频。</li>
+    <li>旧节点没有 source：正文只被一个视频笔记持有时，按它推断；推断不到显示「未关联来源」，只显示时间，不猜测。</li>
+    <li>两个节点的定义移到 <code>element-definitions</code>，普通编辑器与只读预览都能渲染；插入、截帧、控制当前播放器只在视频页注入。</li>
+  </ul>
+
+  <h2>来源不可用：只在右栏画面位置说明</h2>
+  <table>
+    <tr><th>状态</th><th>何时判定</th><th>动作</th><th>修复范围</th></tr>
+    <tr><td>加载中</td><td>插件解析 / 远程缓冲</td><td>—</td><td>—</td></tr>
+    <tr><td>本地文件找不到</td><td>打开预览时检查路径</td><td>重新选择文件…</td><td>改这个视频的 filePath，全部引用恢复</td></tr>
+    <tr><td>缓存已清理</td><td>远程地址、需要缓存而缓存不存在</td><td>下载并播放 / 在线播放</td><td>缓存属于来源，全部恢复</td></tr>
+    <tr><td>离线 · 请求失败</td><td>无网络 / 请求报错</td><td>重试（失败时更新原因与时间）</td><td>—</td></tr>
+    <tr><td>插件未启用 · 取源失败</td><td>VideoProviderMissing / 插件报错</td><td>前往插件中心 / 设置；启用后自动重新载入</td><td>全部恢复</td></tr>
+    <tr><td>来源已删除</td><td>身份解析不到</td><td>访问原链接（有就给）</td><td>不可恢复，文字时间截图保留</td></tr>
+    <tr><td>截图文件缺失</td><td>图片读取失败</td><td>图位占位；来源可用时「重新截取」</td><td>只替换这一张</td></tr>
+  </table>
+  <p>打开文档、悬停胶囊都不下载、不联网。悬停卡只写本地已知的问题（文件不存在、插件未启用、已删除、未关联），网络问题等真正预览时才说明。同一视频的多处失效引用不逐个提示。</p>
+
+  <h2>删除不同对象</h2>
+  <table>
+    <tr><th>操作</th><th>正文</th><th>文档里的引用</th><th>确认框多说一句</th></tr>
+    <tr><td>视频页删笔记（已被文章等使用）</td><td>保留</td><td>照常可预览</td><td>「这篇笔记也是文章《…》，移除后文章保留正文」，按钮「从视频中移除」</td></tr>
+    <tr><td>删文章 / 卡片 / 从项目移除</td><td>视频侧仍持有则保留</td><td>不变</td><td>「视频笔记仍保留这篇正文」</td></tr>
+    <tr><td>删整个视频</td><td>只属于视频的笔记删除；被别处使用的保留</td><td>「来源已删除」，保留文字时间截图</td><td>列出会保留的笔记数与引用此视频的文档数</td></tr>
+    <tr><td>本地文件丢失 / 缓存清理 / 插件停用</td><td>不变</td><td>预览时给恢复动作</td><td>不是删除，没有确认框</td></tr>
+  </table>
+
+  <h2>需要你拍板的三件事</h2>
+  <div class="dec">
+    <div class="q"><b>1. 标题统一吗？</b> 推荐统一：视频笔记标题加入文章 / 项目文档已有的标题同步。代价是视频页改笔记名会改掉文章名；不统一则同一篇正文在两处叫两个名字。</div>
+    <div class="q"><b>2. 截图单击还跳播吗？</b> 推荐不跳，向普通图片看齐，定位走图下来源行。视频页内部也一致，少一种例外。</div>
+    <div class="q"><b>3. 预览放右栏还是直接去视频页？</b> 推荐右栏（同源播放器在场时就地定位），留「在视频页打开」。直接跳页会离开正在写的文档。</div>
+  </div>
+</div>
+<script>lucide.createIcons();</script>
+</body>
+</html>

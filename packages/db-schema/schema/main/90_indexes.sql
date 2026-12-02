@@ -9,6 +9,7 @@ CREATE INDEX IF NOT EXISTS idx_diary_entries_create_time ON diary_entries(create
 CREATE INDEX IF NOT EXISTS idx_diary_segments_diary_id ON diary_segments(diary_id);
 CREATE INDEX IF NOT EXISTS idx_diary_segments_create_time ON diary_segments(create_time);
 CREATE INDEX IF NOT EXISTS idx_video_note_item_video ON video_note_item(video_note_id);
+CREATE INDEX IF NOT EXISTS idx_audio_note_entries_source ON audio_note_entries(source_id);
 CREATE INDEX IF NOT EXISTS idx_chat_group_parent_id ON chat_group(parent_id);
 CREATE INDEX IF NOT EXISTS idx_chat_group_order_index ON chat_group(order_index);
 CREATE INDEX IF NOT EXISTS idx_chat_session_scope ON chat_session(scope, domain_ref);
@@ -82,6 +83,7 @@ CREATE INDEX IF NOT EXISTS idx_calendar_event_range_start ON calendar_event(COAL
 CREATE INDEX IF NOT EXISTS idx_calendar_event_range_end ON calendar_event(COALESCE(end_utc_ms,start_utc_ms,end_date,start_date));
 CREATE INDEX IF NOT EXISTS idx_calendar_event_todo_item ON calendar_event(todo_item_id);
 CREATE INDEX IF NOT EXISTS idx_calendar_event_detail_content ON calendar_event(detail_content_id);
+CREATE INDEX IF NOT EXISTS idx_calendar_event_location ON calendar_event(update_time) WHERE location IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_weread_notebook_title ON weread_notebook(title);
 CREATE INDEX IF NOT EXISTS idx_weread_notebook_reading_status ON weread_notebook(reading_status);
 CREATE INDEX IF NOT EXISTS idx_weread_notebook_last_read_date ON weread_notebook(last_read_date);
@@ -106,6 +108,7 @@ CREATE INDEX IF NOT EXISTS idx_flashcard_reviews_time ON flashcard_reviews(revie
 CREATE INDEX IF NOT EXISTS idx_cards_content_id ON cards(content_id);
 CREATE INDEX IF NOT EXISTS idx_articles_content_id ON articles(content_id);
 CREATE INDEX IF NOT EXISTS idx_project_item_content_id ON project_item(content_id);
+CREATE INDEX IF NOT EXISTS idx_project_item_ref ON project_item(ref_type, ref_id);
 CREATE INDEX IF NOT EXISTS idx_diary_segments_content_id ON diary_segments(content_id);
 CREATE INDEX IF NOT EXISTS idx_knowledge_ai_insights_scope ON knowledge_ai_insights(scope, project_id);
 -- 正文显式连接：成对唯一 + 反向查（正向由成对唯一索引前缀覆盖）
@@ -116,5 +119,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_compose_boards_page ON compose_boards(page
 -- 日期区间内按类型和目标去重，覆盖索引避免回读活动载荷。
 CREATE INDEX IF NOT EXISTS idx_operation_time ON operation(operation_time, operation_content_type, operation_id);
 CREATE INDEX IF NOT EXISTS idx_operation_daily_counts_end ON operation_daily_counts(end_ms, start_ms);
+
+CREATE INDEX IF NOT EXISTS idx_content_history_cold ON content_history_versions(json_extract(metadata,'$.time'),document_id,sequence) WHERE payload_codec='raw' AND state IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_content_history_recent ON content_history_versions(document_id,json_extract(metadata,'$.time') DESC,version_key DESC) WHERE retired=0 AND json_extract(metadata,'$.kind')!='baseline';
 
 CREATE INDEX IF NOT EXISTS idx_diary_entries_content_id ON diary_entries(content_id);

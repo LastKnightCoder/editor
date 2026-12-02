@@ -12,7 +12,7 @@ import { emitTodoMutation, TODO_MUTATION_ACTIONS } from "@/mcp/todo/mutation";
 import { on } from "@/electron";
 import useDatabaseConnected from "@/hooks/useDatabaseConnected";
 import useSettingStore from "@/stores/useSettingStore";
-import { databaseQueryKey } from "@/services/command-context";
+import { databaseQueryKey, getDatabaseConnection } from "@/services/command-context";
 import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
 import { queryClient } from "@/queryClient";
 import {
@@ -36,9 +36,14 @@ import type {
   PomodoroEventBinding,
   TodoCalendarEventSource,
   TodoScheduleSummary,
+  TodoScheduleSlot,
+  TodoItem,
+  CreateTodoItem,
+  TodoScheduleUndo,
 } from "@/types";
 import { useScheduleStore } from "./uiStore";
 import { usePendingDeletes } from "./pendingDeleteStore";
+import { usePeekStore } from "./peekStore";
 import {
   buildCalendarKinds,
   buildCalendarRoles,
@@ -87,6 +92,20 @@ on("schedule:changed", (_event, { databaseName }: { databaseName: string }) => {
   void invalidateSchedule(queryClient, databaseName);
 });
 
+/** 日程页里对待办的增删改：待办页 / 待安排面板读待办快照，经待办变更事件统一失效 */
+function emitScheduleTodoMutation(
+  action: (typeof TODO_MUTATION_ACTIONS)[keyof typeof TODO_MUTATION_ACTIONS],
+  item: TodoItem
+) {
+  emitTodoMutation({
+    source: "schedule",
+    entityType: "item",
+    action,
+    entityId: item.id,
+    groupId: item.groupId,
+  });
+}
+
 const scheduleCommands = {
   ...calendarCommands,
   ...groupCommands,
@@ -97,12 +116,18 @@ const scheduleCommands = {
 
 export function useScheduleCommands() {
   const database = useSettingStore(state => state.setting.database.active);
+  const sessionRevision = useScheduleStore(state => state.sessionRevision);
   const { commands, connectionId } = useDatabaseCommands(scheduleCommands, database);
   const assertCurrentDatabase = useCallback(() => {
-    if (databaseId(useSettingStore.getState().setting.database.active) !== databaseId(database)) {
+    if (
+      sessionRevision !== useScheduleStore.getState().sessionRevision ||
+      databaseId(useSettingStore.getState().setting.database.active) !== databaseId(database)
+    ) {
       throw new ScheduleError("DATABASE_CHANGED", "数据库已切换，请重新打开日程操作");
     }
-  }, [database]);
+    if (connectionId && getDatabaseConnection(database)?.connectionId !== connectionId)
+      throw new ScheduleError("DATABASE_CHANGED", "数据库连接已更换，请重新打开日程操作");
+  }, [database, connectionId, sessionRevision]);
   return { database, commands, connectionId, assertCurrentDatabase };
 }
 
@@ -142,7 +167,13 @@ export function useCalendarCatalog(enabled = true) {
   };
 }
 
-function scheduleRange(view: CalendarViewType, date: number) {
+/** 可写入的用户日历（排除系统日历与已归档），首个为默认 */
+export function useWritableCalendars() {
+  const { calendars } = useCalendarCatalog();
+  return useMemo(() => calendars.filter(c => !c.isInSystemGroup && !c.archived), [calendars]);
+}
+
+export function scheduleRange(view: CalendarViewType, date: number) {
   if (view === "day") return { start: getDateStart(date), end: getDateEnd(date) };
   if (view === "week") return { start: getWeekStart(date), end: getWeekEnd(date) };
   const current = new Date(date);
@@ -220,6 +251,32 @@ export function useEventReminders(id: number, enabled = true) {
   return useQuery({
     queryKey: scheduleKeys.reminders(database, id, connectionId),
     queryFn: () => commands.getCalendarEventReminders(id),
+    enabled: connected && enabled && id > 0,
+    staleTime: 0,
+  });
+}
+
+/** 地点输入框的「最近用过」：随日程写入一起失效。 */
+export function useRecentEventLocations(enabled: boolean) {
+  const { database, commands, connectionId } = useScheduleCommands();
+  const connected = useDatabaseConnected();
+  return useQuery({
+    queryKey: databaseQueryKey(
+      [...scheduleKeys.root(database), "locations"] as const,
+      connectionId
+    ),
+    queryFn: () => commands.getRecentEventLocations(),
+    enabled: connected && enabled,
+  });
+}
+
+export function useEventConversionBlock(id: number, enabled: boolean) {
+  const { database, commands, connectionId } = useScheduleCommands();
+  const connected = useDatabaseConnected();
+  const zone = useSystemTimeZone();
+  return useQuery({
+    queryKey: [...scheduleKeys.detail(database, id, connectionId), "conversion", zone],
+    queryFn: () => commands.getEventConversionBlock(id),
     enabled: connected && enabled && id > 0,
     staleTime: 0,
   });
@@ -311,9 +368,66 @@ export function useScheduleMutations() {
         refresh();
         return result;
       },
+      /** 新建普通待办并安排进该时段（日程页新建弹窗的「待办」） */
+      async createTodoEvent(input: CreateTodoItem & { schedule: TodoScheduleSlot }) {
+        assertCurrentDatabase();
+        const result = await commands.createTodoWithSchedule(input);
+        assertCurrentDatabase();
+        emitScheduleTodoMutation(TODO_MUTATION_ACTIONS.CREATE_ITEM, result.item);
+        refresh();
+        return result;
+      },
+      /** 撤销新建待办：待办连同这次安排一起删掉 */
+      async deleteCreatedTodo(item: TodoItem, undo: TodoScheduleUndo) {
+        assertCurrentDatabase();
+        const request = usePeekStore.getState();
+        const eventId = await commands.undoCreateTodoWithSchedule(undo);
+        assertCurrentDatabase();
+        usePeekStore.getState().receive(request.revision, eventId, null);
+        emitScheduleTodoMutation(TODO_MUTATION_ACTIONS.DELETE_ITEM_CASCADE, item);
+        await refresh();
+      },
+      async convertEventToTodo(input: { eventId: number; groupId: number }) {
+        assertCurrentDatabase();
+        const request = usePeekStore.getState();
+        const result = await commands.convertEventToTodo(input);
+        assertCurrentDatabase();
+        usePeekStore.getState().receive(request.revision, input.eventId, result.event);
+        emitScheduleTodoMutation(TODO_MUTATION_ACTIONS.CREATE_ITEM, result.item);
+        refresh();
+        return result;
+      },
+      async undoConvertEventToTodo(input: { item: TodoItem; undo: TodoScheduleUndo }) {
+        assertCurrentDatabase();
+        const request = usePeekStore.getState();
+        const result = await commands.undoConvertEventToTodo(input.undo);
+        assertCurrentDatabase();
+        usePeekStore.getState().receive(request.revision, result.id, result);
+        emitScheduleTodoMutation(TODO_MUTATION_ACTIONS.DELETE_ITEM_CASCADE, input.item);
+        await refresh();
+        return result;
+      },
+      async unlinkTodoSchedule(eventId: number, todoItemId: number) {
+        assertCurrentDatabase();
+        const request = usePeekStore.getState();
+        const result = await commands.unlinkTodoSchedule(eventId);
+        assertCurrentDatabase();
+        usePeekStore.getState().receive(request.revision, eventId, result);
+        emitTodoMutation({
+          source: "schedule",
+          entityType: "item",
+          action: TODO_MUTATION_ACTIONS.UPDATE_ITEM,
+          entityId: todoItemId,
+        });
+        refresh();
+        return result;
+      },
       async updateEvent(input: UpdateCalendarEvent) {
         assertCurrentDatabase();
-        const result = await commands.updateCalendarEvent(input);
+        const result = await commands.updateCalendarEvent({
+          ...input,
+          expectedTodoItemId: input.todoItemId ?? null,
+        });
         refresh();
         return result;
       },

@@ -152,10 +152,14 @@ export const createContentEditProposal = async (params: CreateProposalParams) =>
   if (!prepared.success) return prepared;
   const { snapshot, source, editResult, scopedPlan } = prepared;
   const proposalId = createProposalId();
-  const proposalFilePath = await persistProposalCache(proposalId, {
-    markdown: editResult.markdown,
-    baseline: snapshot.editState?.identity,
-  });
+  const proposalFilePath = await persistProposalCache(
+    proposalId,
+    {
+      markdown: editResult.markdown,
+      baseline: snapshot.editState?.identity,
+    },
+    databaseName
+  );
   const timestamp = now();
 
   useContentEditReviewStore.getState().supersedePendingProposals({
@@ -249,7 +253,7 @@ export const applyContentEditProposal = async (params: ApplyProposalParams) => {
     };
   }
 
-  const cachePayload = await readProposalCache(proposal.proposalFilePath);
+  const cachePayload = await readProposalCache(proposal.proposalFilePath, proposal.databaseName);
   if (typeof cachePayload?.markdown !== "string") {
     useContentEditReviewStore.getState().updateProposal(proposal.proposalId, current => ({
       ...current,
@@ -304,11 +308,15 @@ export const applyContentEditProposal = async (params: ApplyProposalParams) => {
   }
 
   const checkpointId = createCheckpointId();
-  const checkpointFilePath = await persistCheckpointCache(checkpointId, {
-    content: snapshot.content,
-    markdown: snapshot.markdown,
-    hash: snapshot.hash,
-  });
+  const checkpointFilePath = await persistCheckpointCache(
+    checkpointId,
+    {
+      content: snapshot.content,
+      markdown: snapshot.markdown,
+      hash: snapshot.hash,
+    },
+    proposal.databaseName
+  );
   const checkpoint: ContentEditCheckpointRecord = {
     databaseName: proposal.databaseName,
     checkpointId,
@@ -422,7 +430,10 @@ export const restoreContentCheckpoint = async (params: RestoreCheckpointParams) 
     return finishRestore(checkpoint);
   }
 
-  const checkpointExists = await cacheFileExists(checkpoint.filePath);
+  const checkpointExists = await cacheFileExists(
+    checkpoint.filePath,
+    checkpoint.databaseName ? { databaseName: checkpoint.databaseName } : undefined
+  );
   if (!checkpointExists) {
     useContentEditReviewStore.getState().updateCheckpoint(checkpoint.checkpointId, current => ({
       ...current,
@@ -436,7 +447,7 @@ export const restoreContentCheckpoint = async (params: RestoreCheckpointParams) 
     };
   }
 
-  const checkpointPayload = await readCheckpointCache(checkpoint.filePath);
+  const checkpointPayload = await readCheckpointCache(checkpoint.filePath, checkpoint.databaseName);
   if (!checkpointPayload) {
     return {
       success: false as const,

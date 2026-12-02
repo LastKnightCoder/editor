@@ -15,7 +15,10 @@ import path from "path";
 import os from "os";
 import { v4 as uuidv4 } from "uuid";
 import sharp from "sharp";
-import { readTranscriptionSettings } from "../services/transcription-settings";
+import {
+  readTranscriptionOptimizationLocale,
+  readTranscriptionSettings,
+} from "../services/transcription-settings";
 import MediaUtil from "../utils/MediaUtil";
 import { transcriptionService, type TranscriptionOptions } from "./transcription";
 import {
@@ -488,6 +491,7 @@ class MarkItDownModule implements Module {
               ? transcribeResult.wordSegments
               : segments,
             language: transcribeResult.language || transcriptionLanguage,
+            outputLocale: await readTranscriptionOptimizationLocale(),
             llm: transcriptionLlm,
             feature: "transcriptionOptimization",
             complete: request => PiAiRuntimeModule.complete(request),

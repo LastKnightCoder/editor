@@ -46,7 +46,27 @@ export interface QueryColumn {
 
 export interface QueryResult {
   columns: QueryColumn[];
-  rows: { id: string; values: Record<string, QueryValue> }[];
+  rows: QueryRow[];
+}
+
+export type QueryEntityRef =
+  | {
+      kind: "card" | "article" | "document" | "diary" | "diary-moment";
+      id: string;
+      createdAt?: number;
+    }
+  | { kind: "table-row"; tableId: number; rowId: string; createdAt?: number };
+
+export type QueryDetailTarget =
+  | { kind: "entity"; ref: QueryEntityRef }
+  | { kind: "content"; ref: { contentId: number; createdAt: number } }
+  /** 任务：key 为任务身份（独立待办或正文勾选项），周期任务带 `@YYYY-MM-DD` 发生日期 */
+  | { kind: "task"; ref: { key: string } };
+
+export interface QueryRow {
+  id: string;
+  values: Record<string, QueryValue>;
+  detail?: QueryDetailTarget | null;
 }
 
 export interface QueryReadRequest {
@@ -58,6 +78,8 @@ export interface QueryReadPage {
   items: QueryRecord[];
   cursor?: string;
   fields?: QueryColumn[];
+  /** 来源身份独立于业务字段，普通表中名为 detail 的列仍是用户数据。 */
+  details?: Record<string, QueryDetailTarget | null>;
 }
 export interface QueryContext {
   now: number;

@@ -17,6 +17,7 @@ import {
   History,
   Import,
   Loader2,
+  MoreHorizontal,
   Pencil,
   PenLine,
   Play,
@@ -47,7 +48,7 @@ import {
 import QuizTestModal from "../generate/apps/QuizTestModal";
 import QuizEditModal from "../generate/apps/QuizEditModal";
 import { GENERATE_APPS, NOTE_ICONS, type GenerateAppKey } from "../appMeta";
-import { TreeGroupHeader, TreeRow } from "./TreeRow";
+import { TreeActionRow, TreeGroupHeader, TreeRow } from "./TreeRow";
 import { useNoteTask, usePluginOutputTask, useQuizTask, type VLTask } from "../tasks/store";
 const t = notebookTranslator.t;
 
@@ -64,6 +65,78 @@ function taskFlag(task: VLTask | undefined) {
   if (task.status === "failed") return <span className="text-danger">{t("common.failed")}</span>;
   if (task.status === "cancelled") return <span className="text-ink-3">{t("common.stopped")}</span>;
   return undefined;
+}
+
+/** 前几个内置生成方式直接成行，其余与插件输出收进「更多生成方式」 */
+const PINNED_APP_COUNT = 4;
+
+function EmptyOutputs({
+  hasResources,
+  outputs,
+  onGenerate,
+  onGenerateOutput,
+}: {
+  hasResources: boolean;
+  outputs: RegisteredPluginNotebookOutput[];
+  onGenerate: (key: GenerateAppKey) => void;
+  onGenerateOutput: (output: RegisteredPluginNotebookOutput) => void;
+}) {
+  useNotebookI18n();
+  if (!hasResources)
+    return (
+      <p className="text-tau-micro text-ink-3 m-0 truncate px-2 pt-0.5 pb-3">
+        {t("output.emptyHint")}
+      </p>
+    );
+  const pinned = GENERATE_APPS.slice(0, PINNED_APP_COUNT);
+  const rest = GENERATE_APPS.slice(PINNED_APP_COUNT);
+  return (
+    <div className="flex flex-col gap-px">
+      <p className="text-tau-micro text-ink-3 m-0 px-2 pb-1">{t("output.generateAll")}</p>
+      {pinned.map(app => (
+        <TreeActionRow
+          key={app.key}
+          icon={<app.icon className="size-[15px]" strokeWidth={1.75} />}
+          label={app.label}
+          onClick={() => onGenerate(app.key)}
+        />
+      ))}
+      {(rest.length > 0 || outputs.length > 0) && (
+        <Menu
+          align="start"
+          fit
+          trigger={
+            <TreeActionRow
+              icon={<MoreHorizontal className="size-[15px]" strokeWidth={1.75} />}
+              label={t("output.moreGenerate")}
+            />
+          }
+        >
+          {rest.map(app => (
+            <Menu.Item
+              key={app.key}
+              icon={<app.icon className="size-4" strokeWidth={1.75} />}
+              onSelect={() => onGenerate(app.key)}
+            >
+              {app.label}
+            </Menu.Item>
+          ))}
+          {outputs.map(output => {
+            const Icon = notebookOutputIcon(output);
+            return (
+              <Menu.Item
+                key={output.id}
+                icon={<Icon className="size-4" strokeWidth={1.75} />}
+                onSelect={() => onGenerateOutput(output)}
+              >
+                {output.definition.title}
+              </Menu.Item>
+            );
+          })}
+        </Menu>
+      )}
+    </div>
+  );
 }
 
 const spinner = (
@@ -84,6 +157,8 @@ interface OutputGroupProps {
   projectId: number;
   mainDbName: string;
   notes: VLNote[];
+  /** 没有资料时空态只给说明，生成方式要等资料进来 */
+  hasResources: boolean;
   activeNoteId: number | null;
   onOpenNote: (note: VLNote) => void;
   onCreateNote: () => void;
@@ -491,8 +566,12 @@ export const OutputGroup = forwardRef<OutputGroupRef, OutputGroupProps>(
         )}
         {open &&
           (items.length === 0 ? (
-            /* 一行够了：能生成什么由标题右侧的生成菜单逐项列着，不在此重复 */
-            <p className="text-tau-sm text-ink-3 m-0 px-3 pt-1 pb-3">{t("output.empty")}</p>
+            <EmptyOutputs
+              hasResources={props.hasResources}
+              outputs={outputs}
+              onGenerate={props.onGenerate}
+              onGenerateOutput={props.onGenerateOutput}
+            />
           ) : (
             <div className="flex flex-col gap-px">
               {items.map(item => {

@@ -21,7 +21,9 @@ export function mapKindLabel(kind: MapItemKind, t: MapTranslate): string {
 }
 export function mapPlaceLabel(item: KnowledgeMapItem, t: MapTranslate): string {
   const kind = mapKindLabel(item.kind, t);
-  return item.kind === "project-item" && item.projectTitle
-    ? `${kind} · ${item.projectTitle}`
-    : kind;
+  const project = item.projects
+    .map(entry => entry.title)
+    .filter(Boolean)
+    .join(" / ");
+  return project ? `${kind} · ${project}` : kind;
 }

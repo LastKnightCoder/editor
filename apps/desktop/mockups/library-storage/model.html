@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>数据库存储 · 模型目录</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<link rel="stylesheet" href="library.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { mount, ic, anno, esc, pathHtml, settingsWin, sheet, LIB, TARGET } from "./shared.js";
+
+const SCENES = [
+  ["follow", "1 跟随数据库"],
+  ["custom", "2 单独位置"],
+  ["reset", "3 恢复跟随确认"],
+  ["locked", "4 正在使用"],
+];
+
+const NOTES = {
+  follow: `<h3>跟随数据库</h3><ul><li>位于「语音 › 语音转录」本地模型区，复用现有 ModelDirectoryRow</li><li>标签写「跟随数据库」并带库名</li><li>说明迁库时一起搬、换库时改用那个库的模型</li><li>按钮叫「改用单独位置…」，进入现有更改位置流程</li></ul>`,
+  custom: `<h3>单独位置</h3><ul><li>标签为「单独位置」，说明数据库换位置时这里不动</li><li>「恢复跟随数据库」单独成行</li></ul>`,
+  reset: `<h3>恢复跟随确认</h3><ul><li>现有 reset(kind, "use") 不搬模型，所以加一个确认</li><li>原位置模型保留，可能需要重新下载</li></ul>`,
+  locked: `<h3>正在使用</h3><ul><li>沿用现有锁定提示：模型使用或下载中时不能更改位置</li></ul>`,
+};
+
+function page(k) {
+  const follow = k === "follow" || k === "locked";
+  const locked = k === "locked";
+  const dir = follow ? TARGET + "\\models" : "G:\\AI\\Whisper";
+  const loc = `<div class="lib">
+    <span class="av" style="background:var(--hover);color:var(--ink-2)">${ic("folder")}</span>
+    <div class="hd"><div class="lt">存放位置${follow ? `<span class="tag accent">跟随数据库「${esc(LIB.name)}」</span>` : `<span class="tag">单独位置</span>`}<span class="tag">仅本机</span></div>
+      <div class="path" title="${esc(dir)}">${pathHtml(dir)}</div></div>
+    <div class="acts"><button class="btn ghost">${ic("folder-open")}打开位置</button>
+      <button class="btn" ${locked ? "disabled" : ""}>${follow ? "改用单独位置…" : "更改位置…"}</button></div>
+    <div class="meta row"><span>已下载 3 个模型 · 8.4 GB</span><span>所在磁盘 · 剩余 120 GB</span></div>
+    <div class="scope">${follow
+      ? "数据库换位置时一起搬过去；切换到其他数据库时，改用那个数据库里的模型。"
+      : "所有数据库都从这里读取语音模型；数据库换位置时，这里保持不动。"}</div>
+    ${locked ? `<div class="line">${ic("lock")}<span>正在转录「产品周会.m4a」，模型使用中。转录结束后才能更改存放位置。</span></div>` : ""}
+  </div>
+  ${follow ? "" : `<div class="srow"><div class="t"><div>恢复跟随数据库</div><small>改回 <span class="mono">${esc(TARGET)}\\models</span>，G:\\AI\\Whisper 里的模型保留不动。</small></div>
+    <button class="btn" data-href="model.html#reset">${ic("link")}恢复跟随</button></div>`}`;
+  const models = [["Whisper large-v3", "3.1 GB · 推荐", "当前选用"], ["Qwen3-ASR 1.7B", "4.1 GB", "已下载"], ["时间对齐模型", "1.2 GB · 生成字幕时使用", "当前选用"]]
+    .map(([n, m, c]) => `<div class="item ${locked ? "locked" : ""}"><span class="av" style="background:var(--hover);color:var(--ink-2)">${ic("audio-lines")}</span>
+      <div class="nm"><b>${n}</b></div><div class="acts"><span class="tag ${c === "当前选用" ? "accent" : "ok"}">${c}</span></div><div class="meta">${m}</div></div>`).join("");
+  return `<h2>语音</h2><p class="sub">音视频转录与语音合成</p>
+    <div class="tabs"><span class="on">语音转录</span><span>语音合成</span><span>语音输入</span></div>
+    <div class="sec"><div class="sec-hd">本地模型 · 在本机离线转录，模型首次使用时下载</div>
+      <div class="list">${loc}</div></div>
+    <div class="sec"><div class="sec-hd">模型 · 按存放位置里的文件识别</div><div class="list">${models}</div></div>`;
+}
+
+const resetSheet = () => sheet({
+  title: "语音模型恢复跟随数据库？", sub: "只对这台电脑生效", width: 480, closeHref: "model.html#custom",
+  body: `<div class="blk"><div class="route">
+      <div class="rp"><span>现在</span><div class="path">${pathHtml("G:\\AI\\Whisper")}</div></div>
+      <div class="rp"><span class="acc">改为</span><div class="path">${pathHtml(TARGET + "\\models")}<span class="dl">数据库「${esc(LIB.name)}」里的模型文件夹</span></div></div></div></div>
+    <div class="blk"><ul class="facts"><li>${ic("check")}<span>原位置的模型不会移动或删除</span></li>
+      <li class="mut">${ic("info")}<span>数据库文件夹里没有的模型，下次使用前需要重新下载</span></li></ul></div>`,
+  foot: `<button class="btn" data-href="model.html#custom">取消</button><button class="btn primary" data-href="model.html#follow">恢复跟随</button>`,
+});
+
+mount({
+  file: "model.html",
+  title: "数据库存储",
+  scenes: SCENES,
+  render: k => ({
+    html: settingsWin("语音", page(k === "reset" ? "custom" : k), k === "reset" ? resetSheet() : "")
+      + (k === "follow" ? anno("默认跟随数据库，标签带库名", "left:560px;top:200px") : "")
+      + (k === "custom" ? anno("恢复跟随单独成行，确认后才生效", "left:900px;top:330px") : ""),
+    note: NOTES[k],
+  }),
+});
+</script>
+</body>
+</html>

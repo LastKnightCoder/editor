@@ -37,16 +37,22 @@ export class PluginContentStartup {
   private async load(ids: string[]): Promise<ContentStartupSnapshot> {
     const artifacts: DevelopmentPluginPackage[] = [];
     const errors: Record<string, string> = Object.create(null);
-    for (const id of new Set(ids)) {
+    const uniqueIds = [...new Set(ids)];
+    const read = async (id: string) => {
       try {
         assertLocalId(id);
         const artifact = await this.read(id);
-        if (!artifact) continue;
+        if (!artifact) return [];
         if (artifact.manifest.id !== id) throw new Error("插件目录与清单身份不一致");
-        artifacts.push(artifact);
+        return [artifact];
       } catch (error) {
         errors[id] = error instanceof Error ? error.message : String(error);
+        return [];
       }
+    };
+    for (let index = 0; index < uniqueIds.length; index += 4) {
+      const batch = await Promise.all(uniqueIds.slice(index, index + 4).map(read));
+      artifacts.push(...batch.flat());
     }
     if (!this.inspect) return { artifacts, errors };
     let inspection: ContentPluginInspectionBatch;

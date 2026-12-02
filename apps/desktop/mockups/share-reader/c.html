@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>分享阅读页 · C 底部胶囊</title>
+    <link rel="stylesheet" href="shared.css" />
+    <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+    <style>
+      /* 整张纸铺满；页面上方什么都没有，工具收成底部居中的一枚不透明胶囊 */
+      .stage {
+        background: var(--surface);
+      }
+      .fade-scroll {
+        --fade-bottom: 72px;
+      }
+      .column {
+        max-width: 660px;
+        margin: 0 auto;
+        padding: 88px 32px 140px;
+      }
+      .title {
+        margin: 0 0 12px;
+        font-size: 34px;
+        line-height: 1.35;
+        font-weight: 700;
+        text-wrap: balance;
+      }
+      /* 标题下给第一段一个稍大的引子字号，替代元信息行建立层次 */
+      .prose > p:first-child {
+        font-size: 18px;
+        line-height: 1.8;
+        color: var(--ink-2);
+        margin: 28px 0 36px;
+      }
+      .dock {
+        position: absolute;
+        left: 50%;
+        bottom: 22px;
+        z-index: 10;
+        transform: translateX(-50%);
+        display: flex;
+        gap: 2px;
+        padding: 4px;
+        border-radius: 14px;
+        background: var(--surface);
+        box-shadow:
+          var(--shadow-lift),
+          0 0 0 1px var(--line-1);
+      }
+      .dock .sep {
+        width: 1px;
+        margin: 7px 3px;
+        background: var(--line-1);
+      }
+      .dock .ib[data-tip]:hover::after {
+        top: auto;
+        bottom: calc(100% + 8px);
+        right: 50%;
+        transform: translateX(50%);
+      }
+
+      @container (max-width: 640px) {
+        .column {
+          padding: 56px 22px 120px;
+        }
+        .title {
+          font-size: 26px;
+        }
+        .prose > p:first-child {
+          font-size: 17px;
+          margin: 20px 0 28px;
+        }
+        .dock {
+          bottom: 18px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="stage">
+      <div class="fade-scroll">
+        <article class="column">
+          <h1 class="title" data-title></h1>
+          <div class="prose" data-content></div>
+        </article>
+      </div>
+      <div class="dock">
+        <button class="ib" data-action="theme"></button>
+        <button class="ib" data-action="copy" data-tip="复制链接" aria-label="复制链接">
+          <i data-lucide="link"></i>
+        </button>
+        <span class="sep"></span>
+        <button class="ib" data-action="report" data-tip="举报" aria-label="举报">
+          <i data-lucide="flag"></i>
+        </button>
+      </div>
+    </div>
+    <script type="module">
+      import { mount } from "./shared.js";
+      mount();
+    </script>
+  </body>
+</html>

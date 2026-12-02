@@ -5,6 +5,18 @@
   "pomodoro.completed": "番茄完成",
   "pomodoro.ended": "專注結束",
   "pomodoro.focusMinutes": "專注 {{minutes}} 分鐘",
+  "pomodoro.breakNext": "第 {{round}} 輪完成，休息 {{minutes}} 分鐘",
+  "pomodoro.longBreakNext": "最後一輪完成，長休息 {{minutes}} 分鐘",
+  "pomodoro.focusNext": "休息結束，開始第 {{round}} 輪",
+  "pomodoro.cycleDone": "本組完成：{{rounds}} 個番茄",
+  "pomodoro.skipBreak": "跳過休息",
+  "pomodoro.startBreak": "開始休息",
+  "pomodoro.startFocus": "開始專注",
   "companion.pairTitle": "{{browser}} 想連線到 Tau",
-  "companion.pairBody": "驗證碼 {{code}}，請在 Tau 中確認"
+  "companion.pairBody": "驗證碼 {{code}}，請在 Tau 中確認",
+  "feedback.source": "回饋",
+  "feedback.waiting_user.title": "開發者需要你補充資訊",
+  "feedback.done.title": "你的回饋已處理",
+  "feedback.clickReply": "點擊查看並回覆",
+  "feedback.clickView": "點擊查看"
 }

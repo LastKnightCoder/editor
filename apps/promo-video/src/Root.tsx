@@ -25,8 +25,32 @@ import { VIDEO_NOTES_DURATION, VideoNotesFilm } from "./films/feature-films/vide
 import { VIDEO_NOTES_GLYPHS } from "./films/feature-films/video-notes/script";
 import { VIDEO_NOTES_PROMO_DURATION, VideoNotesPromoFilm } from "./films/feature-films/video-notes/VideoNotesPromoFilm";
 import { PROMO_GLYPHS } from "./films/feature-films/video-notes/promo-script";
+import { NOTEBOOK_GLYPHS } from "./mock/notebook";
+import { NOTEBOOK_PROMO_DURATION, NotebookPromoFilm } from "./films/feature-films/notebook/NotebookPromoFilm";
+import { NB_GLYPHS } from "./films/feature-films/notebook/script";
+import { WHITEBOARD_GLYPHS, WHITEBOARD_HAND_TEXT } from "./mock/whiteboard";
+import { WHITEBOARD_PROMO_DURATION, WhiteboardPromoFilm } from "./films/feature-films/whiteboard/WhiteboardPromoFilm";
+import { WB_GLYPHS } from "./films/feature-films/whiteboard/script";
+import { DATABASE_GLYPHS } from "./mock/database";
+import { DATABASE_PROMO_DURATION, DatabasePromoFilm } from "./films/feature-films/database/DatabasePromoFilm";
+import { DB_GLYPHS } from "./films/feature-films/database/script";
 
-preloadFonts(GLYPHS + PRODUCT_GLYPHS + FEATURE_GLYPHS + TUTORIAL_GLYPHS + COVER_GLYPHS + VIDEO_NOTES_GLYPHS + PROMO_GLYPHS, BOARD_TEXT);
+preloadFonts(
+  GLYPHS +
+    PRODUCT_GLYPHS +
+    FEATURE_GLYPHS +
+    TUTORIAL_GLYPHS +
+    COVER_GLYPHS +
+    VIDEO_NOTES_GLYPHS +
+    PROMO_GLYPHS +
+    NOTEBOOK_GLYPHS +
+    NB_GLYPHS +
+    WHITEBOARD_GLYPHS +
+    WB_GLYPHS +
+    DATABASE_GLYPHS +
+    DB_GLYPHS,
+  BOARD_TEXT + WHITEBOARD_HAND_TEXT
+);
 
 const FEATURE_IDS: Record<Feature, string> = { editor: "Feature-Editor", compose: "Feature-Compose" };
 
@@ -39,6 +63,9 @@ export function Root() {
       ))}
       <Composition id="Feature-VideoNotes" component={VideoNotesFilm} durationInFrames={VIDEO_NOTES_DURATION} {...VIDEO} />
       <Composition id="Promo-VideoNotes" component={VideoNotesPromoFilm} durationInFrames={VIDEO_NOTES_PROMO_DURATION} {...VIDEO} />
+      <Composition id="Promo-Notebook" component={NotebookPromoFilm} durationInFrames={NOTEBOOK_PROMO_DURATION} {...VIDEO} />
+      <Composition id="Promo-Whiteboard" component={WhiteboardPromoFilm} durationInFrames={WHITEBOARD_PROMO_DURATION} {...VIDEO} />
+      <Composition id="Promo-Database" component={DatabasePromoFilm} durationInFrames={DATABASE_PROMO_DURATION} {...VIDEO} />
       <Composition id="Tutorial-Syntax" component={TutorialFilm} durationInFrames={TUTORIAL_DURATION} {...VIDEO} />
       {(Object.keys(COVER_SIZE) as CoverLayout[]).map(layout => (
         <Composition key={layout} id={`Cover-Bilibili-${layout}`} component={BilibiliCover} defaultProps={{ layout }} durationInFrames={1} fps={VIDEO.fps} {...COVER_SIZE[layout]} />
@@ -60,6 +87,17 @@ export function Root() {
           id={`Cover-Tutorial-${layout}`}
           component={BilibiliCover}
           defaultProps={{ layout, film: "tutorial" as const }}
+          durationInFrames={1}
+          fps={VIDEO.fps}
+          {...COVER_SIZE[layout]}
+        />
+      ))}
+      {(Object.keys(COVER_SIZE) as CoverLayout[]).map(layout => (
+        <Composition
+          key={layout}
+          id={`Cover-Whiteboard-${layout}`}
+          component={BilibiliCover}
+          defaultProps={{ layout, film: "whiteboard" as const }}
           durationInFrames={1}
           fps={VIDEO.fps}
           {...COVER_SIZE[layout]}

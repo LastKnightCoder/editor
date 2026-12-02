@@ -8,6 +8,8 @@ import Operation from "./operation";
 import VideoNoteItemTable from "./video-note-item";
 import ChatSessionTable from "./chat-session";
 import videoNoteIndexQueue from "../video-note-index-queue";
+import { editTranscriptSegment, updateSpeakerAssignments } from "./media-note-transcript";
+import type { SpeakerAssignmentsUpdate, TranscriptSegmentUpdate } from "@/types/media-note";
 
 interface VideoNoteRow {
   id: number;
@@ -21,6 +23,7 @@ interface VideoNoteRow {
   summary?: string;
   highlights?: string;
   insights?: string;
+  speakers?: string;
 }
 
 export default class VideoNoteTable {
@@ -37,6 +40,8 @@ export default class VideoNoteTable {
       "update-video-note-summary": this.updateSummary.bind(this),
       "update-video-note-highlights": this.updateHighlights.bind(this),
       "update-video-note-insights": this.updateInsights.bind(this),
+      "update-video-note-speaker-assignments": this.updateSpeakerAssignments.bind(this),
+      "edit-video-note-transcript-segment": this.editTranscriptSegment.bind(this),
     };
   }
 
@@ -79,6 +84,17 @@ export default class VideoNoteTable {
       }
     }
 
+    let speakers: Record<string, string> = {};
+    if (note.speakers) {
+      try {
+        const parsed: unknown = JSON.parse(note.speakers);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+          speakers = parsed as Record<string, string>;
+      } catch {
+        speakers = {};
+      }
+    }
+
     // 安全解析 meta_info，防止无效 JSON 导致崩溃
     let metaInfo: VideoNote["metaInfo"];
     try {
@@ -104,6 +120,7 @@ export default class VideoNoteTable {
       summary: note.summary || "",
       highlights,
       insights,
+      speakers,
     };
   }
 
@@ -247,6 +264,24 @@ export default class VideoNoteTable {
       UPDATE video_notes SET update_time = ?, insights = ? WHERE id = ?
     `);
     stmt.run(now, payload.insights ? JSON.stringify(payload.insights) : "", payload.id);
+    return this.getVideoNoteById(db, payload.id);
+  }
+
+  static updateSpeakerAssignments(
+    db: Database.Database,
+    payload: SpeakerAssignmentsUpdate
+  ): VideoNote | null {
+    if (!updateSpeakerAssignments(db, "video_notes", payload)) return null;
+    videoNoteIndexQueue.enqueueTask(basename(db.name), payload.id);
+    return this.getVideoNoteById(db, payload.id);
+  }
+
+  static editTranscriptSegment(
+    db: Database.Database,
+    payload: TranscriptSegmentUpdate
+  ): VideoNote | null {
+    if (!editTranscriptSegment(db, "video_notes", payload)) return null;
+    videoNoteIndexQueue.enqueueTask(basename(db.name), payload.id);
     return this.getVideoNoteById(db, payload.id);
   }
 

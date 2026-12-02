@@ -1,4 +1,18 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+  type Ref,
+} from "react";
+
+export interface UiDismissHandle {
+  dismiss(): void;
+}
 
 export type UiRegisterDismiss = (dismiss: () => void) => () => void;
 const HostDismissContext = createContext<UiRegisterDismiss | undefined>(undefined);
@@ -21,10 +35,12 @@ export function UiDismissBoundary({
   open,
   dismiss,
   children,
+  ref,
 }: {
   open: boolean;
   dismiss: () => void;
   children: ReactNode;
+  ref?: Ref<UiDismissHandle>;
 }) {
   const parent = useContext(HostDismissContext);
   const latest = useRef(dismiss);
@@ -39,13 +55,15 @@ export function UiDismissBoundary({
     },
     []
   );
+  const dismissTop = useCallback(() => {
+    const children = [...childrenStack.current];
+    if (children.length) children[children.length - 1]();
+    else latest.current();
+  }, []);
+  useImperativeHandle(ref, () => ({ dismiss: dismissTop }), [dismissTop]);
   useLayoutEffect(() => {
     if (!open) return;
-    return parent?.(() => {
-      const children = [...childrenStack.current];
-      if (children.length) children[children.length - 1]();
-      else latest.current();
-    });
-  }, [open, parent]);
+    return parent?.(dismissTop);
+  }, [open, parent, dismissTop]);
   return <HostDismissContext.Provider value={register}>{children}</HostDismissContext.Provider>;
 }

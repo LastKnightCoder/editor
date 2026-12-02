@@ -146,7 +146,7 @@ it.skipIf(!MAIN || !INDEX)(
           "TypeScript 卡片",
           item => item.kind === "card" && headOf(item.tags) === "TypeScript"
         ),
-        where("Docker 文档", item => /docker/i.test(item.projectTitle ?? "")),
+        where("Docker 文档", item => item.projects.some(project => /docker/i.test(project.title))),
         ...detail,
       ].join("\n")
     );

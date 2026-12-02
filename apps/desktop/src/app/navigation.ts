@@ -26,6 +26,7 @@ import {
   FolderKanban,
   Table,
   Send,
+  Earth,
   MessageCircle,
   Sparkles,
   Plug,
@@ -46,7 +47,8 @@ export type NavItemBadge =
   | "pomodoro-live"
   | "collab-requests"
   | "mcp-errors"
-  | "plugin-status";
+  | "plugin-status"
+  | "feedback-unread";
 /** 子项槽 key：所属页在栈顶时于条目下方展开的列表（渲染组件注册于 navSlots.tsx） */
 export type NavItemChildren =
   | "collaboration-sessions"
@@ -63,7 +65,7 @@ export interface NavItem<Icon = PluginSidebarIcon> {
   icon: Icon;
   /** 徽标数据源标识（review-due = 待复习闪卡数；pomodoro-live = 专注中的实时计时；
    *  collab-requests = 待审批的加入申请数；mcp-errors = 连接失败的 MCP 服务器数；
-   *  plugin-status = 等待授权的插件数 + 可更新的插件数） */
+   *  plugin-status = 等待授权的插件数 + 可更新的插件数；feedback-unread = 有新动态的反馈数） */
   badge?: NavItemBadge;
   /** 该页在栈顶时于条目下方展开的子项（collaboration-sessions = 共享内容列表，协作页；
    *  todo-groups = 待办项目；card-tags = 卡片标签树（限高滚动）；article-tags = 文章标签（限高滚动）；diary-tags = 日记标签频道；whiteboard-tags = 白板标签；chat-sessions = 置顶与最近 AI 会话） */
@@ -251,7 +253,7 @@ export const NAV_SECTIONS: NavSection<LucideIcon>[] = [
     ],
   },
   {
-    // 对外：实时协作 → 静态发布
+    // 对外：实时协作 → 单篇公开链接 → 静态站点
     id: SIDEBAR_GROUPS.sharing,
     collapseKey: "分享",
     get label() {
@@ -267,6 +269,13 @@ export const NAV_SECTIONS: NavSection<LucideIcon>[] = [
         badge: "collab-requests",
         children: "collaboration-sessions",
       }, // features/collaboration（共享内容作为子项嵌套在此入口下）
+      {
+        key: "public-share",
+        get label() {
+          return appTranslator.t("nav.public-share");
+        },
+        icon: Earth,
+      }, // features/public-share（单篇快照公开链接的管理页；关掉时文档菜单也不给发布入口）
       {
         key: "publish",
         get label() {
@@ -296,6 +305,7 @@ export const NAV_FOOTER: NavItem<LucideIcon>[] = [
     },
     icon: MessageSquareHeart,
     opensWindow: "feedback",
+    badge: "feedback-unread",
   },
   {
     key: "settings",

@@ -24,7 +24,11 @@ vi.mock("@/stores/useSettingStore", () => ({
   default: { getState: () => ({ setting: { database: { active: mocks.active } } }) },
 }));
 vi.mock("@/commands/content", () => ({ deleteContent: mocks.deleteContent }));
-vi.mock("@/commands/data-table", () => ({ patchDataTableRow: mocks.patchRow }));
+vi.mock("@/commands/data-table", () => ({
+  patchDataTableRow: mocks.patchRow,
+  getDataTableById: vi.fn(async () => null),
+  updateDataTableChanges: vi.fn(async () => null),
+}));
 vi.mock("@/components/LocalImage", () => ({ default: () => null }));
 vi.mock("../RowDetailBody", () => ({ RowDetailBody: () => null }));
 vi.mock("../useFormulaAssist", () => ({ useFormulaAssist: () => undefined }));

@@ -1,0 +1,23 @@
+{
+  "kind.local": "本地文件",
+  "kind.remote": "网络视频",
+  "kind.online": "{{provider}}",
+  "unknownVideo": "未知视频",
+  "status.deleted": "来源视频已删除",
+  "status.localMissing": "找不到视频文件",
+  "status.pluginMissing": "需要启用「{{provider}}」插件",
+  "status.unlinked": "没有记录来源视频",
+  "preview": "预览",
+  "openInVideo": "在视频页打开",
+  "aria.timestamp": "{{video}} {{time}}",
+  "aria.timestampUnlinked": "视频时间 {{time}}",
+  "shot.source": "{{time}} · {{video}}",
+  "shot.missing": "截图文件缺失 · {{time}}",
+  "shot.recapture": "重新截取",
+  "shot.captionPlaceholder": "添加说明",
+  "shot.viewInVideo": "在视频中查看 {{time}}",
+  "unknownAudio": "未知音频",
+  "kind.remoteAudio": "网络音频",
+  "kind.recording": "录音",
+  "openInAudio": "在音频页打开"
+}

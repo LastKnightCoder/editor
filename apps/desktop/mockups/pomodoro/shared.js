@@ -553,7 +553,7 @@
     ["autumn", "秋风"],
     ["tide", "潮汐"],
     ["summer", "夏夜"],
-    ["wind-chime", "风铃"],
+    ["cafe", "咖啡馆"],
     ["bonfire", "篝火"],
     ["rain", "大雨"],
   ];

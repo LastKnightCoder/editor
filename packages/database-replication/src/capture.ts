@@ -369,6 +369,20 @@ export function normalizeCapture(
             table.fields.find(field => field.id === id)?.columns.some(column => changed.has(column))
           )
         )
+        .filter(
+          group =>
+            !observed ||
+            group.some(id => {
+              const before = observed.fields[id]?.value,
+                value = fields[id],
+                definition = table.fields.find(field => field.id === id);
+              if (!before || !value) return true;
+              const merged = definition?.codec
+                ? codecs[definition.codec].merge(before, value)
+                : value;
+              return canonicalJson(before) !== canonicalJson(merged);
+            })
+        )
         .flat();
       fields = Object.fromEntries(Object.entries(fields).filter(([id]) => groups.includes(id)));
       if (!Object.keys(fields).length) continue;

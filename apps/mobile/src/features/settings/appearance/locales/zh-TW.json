@@ -15,5 +15,9 @@
   "image.radius": "圓角",
   "image.shadow": "陰影",
   "highlight.title": "背景螢光標記",
-  "highlight.hint": "筆觸只改變背景螢光標記的畫法，不改動文件內容。"
+  "highlight.hint": "筆觸只改變背景螢光標記的畫法，不改動文件內容。",
+  "codeBlock.title": "程式碼區塊",
+  "codeBlock.wrap": "自動換行",
+  "codeBlock.lineNumbers": "行號",
+  "codeBlock.hint": "未另行設定的程式碼區塊使用這裡的顯示方式。"
 }

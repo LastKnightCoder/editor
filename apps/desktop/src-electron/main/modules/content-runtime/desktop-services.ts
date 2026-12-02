@@ -8,13 +8,16 @@ import { SqliteContentProjection } from "./sqlite-content-projection";
 import { SqliteNodeSessionJournal } from "./sqlite-node-session-journal";
 import type { ContentRuntimeStorage } from ".";
 import { prepareReplicaCandidateResources } from "./resource-preparation";
+import type Database from "better-sqlite3";
 
 export function createDesktopContentServices(
   store: CollaborationLocalStore,
-  assets: CollaborationAssetService
+  assets: CollaborationAssetService,
+  sessionDatabaseName?: (db: Database.Database) => string
 ): ContentRuntimeStorage {
   const contentState = new ContentLocalState(store.db);
   return {
+    sessionDatabaseName,
     store,
     assets,
     contentState,

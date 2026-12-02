@@ -5,10 +5,9 @@ import { Network, House, ListTree, Plus } from "lucide-react";
 import { ChevronDown } from "lucide-react";
 import { WHITEBOARD_DOCUMENT_VERSION } from "@tau/whiteboard";
 import { DEFAULT_COLUMNS, DEFAULT_ROWS } from "@/constants";
-import ProjectItem from "./ProjectItem";
+import { ProjectTreeRows } from "./ProjectTreeRows";
 import { ProjectReviewContext } from "../../../review/ProjectReviewContext";
 import { If } from "@tau/ui";
-import For from "@/components/For";
 import { ResizableAndHideableSidebar as ResizeableAndHideableSidebar } from "@tau/ui";
 
 import {
@@ -31,10 +30,17 @@ import { useProjectItemModalStates } from "../shared/hooks/useProjectItemModalSt
 import { useWebLinkHandlers } from "../shared/hooks/useWebLinkHandlers";
 import { useVideoHandlers } from "../shared/hooks/useVideoHandlers";
 import { usePdfHandlers, createProjectItemFromPdf } from "../shared/hooks/usePdfHandlers";
-import { VIDEO_PLUGIN_MENU_PREFIX, buildAddMenuItems } from "../shared/constants/menuItems";
+import {
+  VIDEO_PLUGIN_MENU_PREFIX,
+  buildAddMenuItems,
+  projectContentLinkSource,
+} from "../shared/constants/menuItems";
+import { useAudioNoteAdd } from "../shared/useAudioNoteAdd";
+import { useAudioProviders } from "@/hooks/useAudioProviders";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
 import { renderMenuEntries } from "../shared/menuEntries";
 import { ModalKey } from "../shared/constants/modalKeys";
+import { LinkProjectContentDialog } from "../shared/LinkProjectContentDialog";
 import {
   getFileBaseName,
   selectFile,
@@ -53,7 +59,6 @@ import {
   useProjectRefCards,
   useProjectRefWhiteboards,
 } from "@/features/projects/queries";
-import { getContentLength } from "@/utils";
 import { collectAncestorItemIds, isSameNumberSet } from "@/utils/projectTree";
 import { importLocalPdf } from "../shared/utils/bookImport";
 import useSettingStore from "@/stores/useSettingStore";
@@ -70,7 +75,7 @@ import { usePage } from "@/page/PageProvider";
 import { selectTreeCollapsed, useProjectTreeStore } from "@/features/projects/projectTreeStore";
 import { useProjectTreeExpandedStore } from "@/features/projects/projectTreeExpandedStore";
 import { toast, Tooltip, Menu } from "@tau/ui";
-import { importMarkdownFiles } from "@/services/content-transfer";
+import { useTransferStore } from "@/app/transferStore";
 
 const Project = () => {
   const uploadResource = useUploadResource();
@@ -94,6 +99,7 @@ const Project = () => {
   const { whiteboards } = useProjectRefWhiteboards();
   const createPdf = useCreatePdfRecord();
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [linkSourceType, setLinkSourceType] = useState<"article" | "document" | null>(null);
   const [addingParentProjectItemId, setAddingParentProjectItemId] = useState<number | undefined>(
     undefined
   );
@@ -133,11 +139,16 @@ const Project = () => {
     void queryClient.invalidateQueries({ queryKey: ["projects", "detail", Number(id)] });
   });
 
-  const { treeData, loading: treeLoading, reload: reloadProjectTree } = useProjectTreeData(project);
-
-  // 顶层 path 缓存：本组件因侧栏拖宽、菜单开合等重渲染时，内联数组会击穿
-  // ProjectItem 的 memo，导致整棵树级联重渲染
-  const rootPaths = useMemo(() => (project?.children ?? []).map((_, index) => [index]), [project]);
+  const {
+    treeData,
+    loading: treeLoading,
+    error: treeError,
+    reload: reloadProjectTree,
+    updateItem,
+  } = useProjectTreeData(project);
+  const openItem = useMemoizedFn((itemId: number) => {
+    navigator.push("project-detail", { id: Number(id), itemId });
+  });
 
   // 定位脉冲：激活文档及其祖先一次性写入展开（覆盖此前的折叠意图）。
   // 引用稳定化使"集合变化"严格等价于"定位目标或祖先链变化"——
@@ -198,7 +209,11 @@ const Project = () => {
   }, []);
 
   const addProjectItemToTarget = useMemoizedFn(
-    async (createProjectItem: CreateProjectItem, parentProjectItemId?: number) => {
+    async (
+      createProjectItem: CreateProjectItem,
+      parentProjectItemId?: number,
+      beforeId?: number
+    ) => {
       if (!project) {
         throw new Error("项目尚未加载完成");
       }
@@ -207,7 +222,11 @@ const Project = () => {
         applyProject(result[0]);
         return result;
       }
-      const [, createdItem] = await addChildProjectItem(parentProjectItemId, createProjectItem);
+      const [, createdItem] = await addChildProjectItem(
+        parentProjectItemId,
+        createProjectItem,
+        beforeId
+      );
       const newProject = await getProjectById(project.id);
       applyProject(newProject);
       const parentProjectItem = await getProjectItemById(parentProjectItemId);
@@ -221,31 +240,44 @@ const Project = () => {
 
   const targetAwareAddStrategy = useMemo(
     () => ({
-      addProjectItem: async (createItem: CreateProjectItem) => {
+      addProjectItem: async (createItem: CreateProjectItem, options?: { quiet?: boolean }) => {
         if (!project) {
           toast.error(t("loading.project"));
-          return;
+          return null;
         }
         const [newProject, projectItem] = await addProjectItemToTarget(
           createItem,
           addingParentProjectItemId
         );
-        if (projectItem) {
+        if (projectItem && !options?.quiet) {
           navigator.push("project-detail", { id: newProject.id, itemId: projectItem.id });
         }
         setAddingParentProjectItemId(undefined);
+        return projectItem;
+      },
+      addChildItem: async (parentId: number, createItem: CreateProjectItem, beforeId?: number) => {
+        const [, created] = await addProjectItemToTarget(createItem, parentId, beforeId);
+        if (!created) throw new Error(t("video.createFailed"));
+        return created;
       },
     }),
     [addProjectItemToTarget, addingParentProjectItemId, navigator, project, t]
   );
 
   const { providers: videoProviders } = useVideoProviders();
-  const addMenuItems = useMemo(() => buildAddMenuItems(t, videoProviders), [videoProviders, t]);
+  const { providers: audioProviders } = useAudioProviders();
+  const addMenuItems = useMemo(
+    () => buildAddMenuItems(t, videoProviders, audioProviders),
+    [videoProviders, audioProviders, t]
+  );
+  const audioAdd = useAudioNoteAdd();
   const [videoSourceId, setVideoSourceId] = useState<string | null>(null);
-  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm } = useVideoHandlers({
-    closeModal,
-    strategy: targetAwareAddStrategy,
-  });
+  const { handleOnlineVideoConfirm, handleRemoteVideoConfirm, onlineVideoBatch } = useVideoHandlers(
+    {
+      closeModal,
+      strategy: targetAwareAddStrategy,
+    }
+  );
 
   const { handleRemotePdfConfirm, handleSelectPdfConfirm } = usePdfHandlers({
     closeModal,
@@ -505,6 +537,18 @@ const Project = () => {
       if (projectItem) {
         navigator.push("project-detail", { id: newProject.id, itemId: projectItem.id });
       }
+    } else if (
+      await audioAdd.handle(key, async createProjectItem => {
+        const [newProject, projectItem] = await addProjectItemToTarget(
+          createProjectItem,
+          parentProjectItemId
+        );
+        if (projectItem) {
+          navigator.push("project-detail", { id: newProject.id, itemId: projectItem.id });
+        }
+      })
+    ) {
+      // 音频的本地 / 远程 / 插件入口
     } else if (key === "add-remote-video-note-project-item") {
       setAddingParentProjectItemId(parentProjectItemId);
       openModal(ModalKey.WebVideo);
@@ -568,6 +612,9 @@ const Project = () => {
     } else if (key === "link-pdf-project-item") {
       setAddingParentProjectItemId(parentProjectItemId);
       openSelectPdfModal();
+    } else if (projectContentLinkSource(key)) {
+      setAddingParentProjectItemId(parentProjectItemId);
+      setLinkSourceType(projectContentLinkSource(key));
     } else if (key === "link-card-project-item") {
       setAddingParentProjectItemId(parentProjectItemId);
       openSelectCardModal();
@@ -575,28 +622,11 @@ const Project = () => {
       setAddingParentProjectItemId(parentProjectItemId);
       openSelectWhiteboardModal();
     } else if (key === "import-markdown") {
-      await importMarkdownFiles(
-        async ({ title, content, contracts }) => {
-          const [newProject, item] = await addProjectItemToTarget(
-            {
-              title,
-              content,
-              contracts,
-              children: [],
-              refType: "",
-              refId: 0,
-              projectItemType: EProjectItemType.Document,
-              count: getContentLength(content),
-              whiteboardContentId: 0,
-            },
-            parentProjectItemId
-          );
-          if (item) {
-            navigator.push("project-detail", { id: newProject.id, itemId: item.id });
-          }
-        },
-        { target: "project-item" }
-      );
+      useTransferStore.getState().openImportWizard({
+        target: "project",
+        projectId: project.id,
+        parentItemId: parentProjectItemId,
+      });
     }
   });
 
@@ -686,7 +716,12 @@ const Project = () => {
               </Menu>
             </div>
           </div>
-          <div className="group/tree flex min-h-0 flex-1 flex-col gap-[2px] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {treeError ? (
+              <button type="button" onClick={() => void reloadProjectTree()}>
+                {t("tree.loadFailed")} · {t("tree.retry")}
+              </button>
+            ) : null}
             {sidebarView === "mindmap" ? (
               treeLoading ? (
                 <div className="flex h-full items-center justify-center text-sm opacity-60">
@@ -716,26 +751,39 @@ const Project = () => {
                     {t("tree.empty")}
                   </div>
                 </If>
-                <For
-                  data={project.children}
-                  renderItem={(projectItemId, index) => (
-                    <ProjectItem
-                      projectItemId={projectItemId}
-                      isRoot
-                      key={projectItemId}
-                      path={rootPaths[index]}
-                      parentProjectItemId={project.id}
-                      parentChildren={project.children}
-                      cards={cards}
-                      whiteboards={whiteboards}
-                      activeAncestorIds={revealAncestorIds}
-                      refreshProject={refresh}
-                    />
-                  )}
+                <ProjectTreeRows
+                  projectId={project.id}
+                  databaseName={databaseName}
+                  treeData={treeData}
+                  activeItemId={itemId}
+                  activeAncestorIds={revealAncestorIds}
+                  onProjectItemChange={updateItem}
+                  onOpenItem={openItem}
+                  cards={cards}
+                  whiteboards={whiteboards}
+                  refreshProject={refresh}
+                  metadataError={Boolean(treeError)}
                 />
               </>
             )}
           </div>
+          {linkSourceType && (
+            <LinkProjectContentDialog
+              key={`${databaseName}:${linkSourceType}`}
+              sourceType={linkSourceType}
+              databaseName={databaseName}
+              projectId={Number(id)}
+              parentId={addingParentProjectItemId ?? 0}
+              onClose={() => {
+                setLinkSourceType(null);
+                setAddingParentProjectItemId(undefined);
+              }}
+              onLinked={() => {
+                refresh();
+                void reloadProjectTree();
+              }}
+            />
+          )}
           <ContentSelectorModal
             title={t("select.card")}
             open={selectCardModalOpen}
@@ -773,12 +821,14 @@ const Project = () => {
             onSelectFile={handleSelectWebviewFile}
             onConfirm={handleWebviewConfirm}
           />
+          {audioAdd.modals}
           {videoSourceId && (
             <OnlineVideoSelectModal
               providerId={videoSourceId}
               open={modalStates.onlineVideo}
               onCancel={() => closeModal(ModalKey.OnlineVideo)}
               onConfirm={handleOnlineVideoConfirm}
+              batch={onlineVideoBatch}
             />
           )}
 

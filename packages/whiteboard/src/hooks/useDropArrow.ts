@@ -4,6 +4,7 @@ import { ARROW_CONNECT_ID, ARROW_DROP_PROXIMITY_RADIUS } from "../constants";
 import { CommonPlugin, type CommonElement } from "../plugins/CommonPlugin";
 import { Point } from "../types";
 import { resolveConnectPointOwner } from "../utils/ConnectPointOwner";
+import { boxCenter, rotatePoint, tiltedBounds } from "../utils/tilt";
 import { useBoard } from "./useBoard";
 import { useBoardState } from "./useBoardState";
 
@@ -37,20 +38,38 @@ export const useDropArrow = (
     ];
   }, [container, element]);
 
+  // 连接点按未倾斜的框求出、画在倾斜组内；交给落点判定与箭头吸附的要换成画布坐标
+  const rotation = board.getRotation(element);
+  const { ownerBounds, worldConnectPoints } = useMemo(() => {
+    const box = { x, y, width, height };
+    if (!rotation) return { ownerBounds: box, worldConnectPoints: arrowConnectPoints };
+    const center = boxCenter(box);
+    const bounds = tiltedBounds(box, rotation);
+    return {
+      ownerBounds: {
+        x: bounds.minX,
+        y: bounds.minY,
+        width: bounds.maxX - bounds.minX,
+        height: bounds.maxY - bounds.minY,
+      },
+      worldConnectPoints: arrowConnectPoints.map(item => ({
+        ...item,
+        point: rotatePoint(item.point, center, rotation),
+      })),
+    };
+  }, [arrowConnectPoints, height, rotation, width, x, y]);
+
   useLayoutEffect(() => {
     if (!connectPointOwnerStore) return;
-    return connectPointOwnerStore.register(id, {
-      bounds: { x, y, width, height },
-      container,
-    });
-  }, [connectPointOwnerStore, container, height, id, width, x, y]);
+    return connectPointOwnerStore.register(id, { bounds: ownerBounds, container });
+  }, [connectPointOwnerStore, container, id, ownerBounds]);
 
   const handleArrowMove = useMemoizedFn((data: { currentPoint: Point }) => {
     const { currentPoint } = data;
     const ownerId = connectPointOwnerStore
       ? connectPointOwnerStore.resolveAt(currentPoint, ARROW_DROP_PROXIMITY_RADIUS)
       : resolveConnectPointOwner(
-          [[id, { bounds: { x, y, width, height }, container }]],
+          [[id, { bounds: ownerBounds, container }]],
           currentPoint,
           ARROW_DROP_PROXIMITY_RADIUS
         );
@@ -61,12 +80,13 @@ export const useDropArrow = (
     if (isDropTarget) {
       board.emit("tau.arrow.add-closing-elements", {
         element,
-        connectPoints: arrowConnectPoints,
+        connectPoints: worldConnectPoints,
+        rotation,
       });
     } else if (wasClosing) {
       board.emit("tau.arrow.remove-closing-elements", {
         element,
-        connectPoints: arrowConnectPoints,
+        connectPoints: worldConnectPoints,
       });
       setActiveConnectId("");
     }

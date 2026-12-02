@@ -5,6 +5,7 @@ import {
   CircleHelp,
   ChevronRight,
   Cloud,
+  Code as CodeIcon,
   Database,
   Folder,
   Highlighter,
@@ -22,6 +23,7 @@ import {
   Wifi,
   Bell,
 } from "lucide-react";
+import { CheckBubble } from "../../../components/CheckBubble";
 
 // 图标统一为「彩色圆角块」形态（34px 方块 + soft 底色）
 function IconTile({ className, children }: { className: string; children: ReactNode }) {
@@ -80,6 +82,14 @@ export function IconImage() {
   return (
     <IconTile className="bg-tag-1-soft text-tag-1">
       <ImageIcon size={17} strokeWidth={1.9} aria-hidden="true" />
+    </IconTile>
+  );
+}
+
+export function IconCode() {
+  return (
+    <IconTile className="bg-tag-3-soft text-tag-3">
+      <CodeIcon size={17} strokeWidth={1.9} aria-hidden="true" />
     </IconTile>
   );
 }
@@ -316,6 +326,30 @@ export function GroupRow(props: {
       className={className}
     >
       {props.children}
+    </div>
+  );
+}
+
+/** 单选组：标题 + 选项行，当前值行尾打勾；`renderPreview` 可在选项文字前给出该取值的示意 */
+export function PresetGroup(props: {
+  title: string;
+  options: Array<{ value: string; label: string }>;
+  active: string;
+  onSelect: (value: string) => void;
+  renderPreview?: (value: string) => ReactNode;
+}) {
+  return (
+    <div>
+      <p className="text-ink-2 mb-2 px-1 text-[13px] font-semibold">{props.title}</p>
+      <div className="setting-group">
+        {props.options.map(option => (
+          <GroupRow key={option.value} onClick={() => props.onSelect(option.value)}>
+            {props.renderPreview?.(option.value)}
+            <span className="text-ink-1 flex-1 text-[14.5px] font-medium">{option.label}</span>
+            {props.active === option.value && <CheckBubble />}
+          </GroupRow>
+        ))}
+      </div>
     </div>
   );
 }

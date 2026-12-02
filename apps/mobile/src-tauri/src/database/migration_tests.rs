@@ -1750,3 +1750,406 @@ fn calendar_time_upgrade_keeps_legacy_reads_and_guards_time_edits() {
         "ok"
     );
 }
+
+#[test]
+fn calendar_location_upgrade_preserves_old_events_and_rolls_back_before_retry() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE calendar_event(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,create_time INTEGER NOT NULL,update_time INTEGER NOT NULL,
+      calendar_id INTEGER NOT NULL,title TEXT NOT NULL,detail_content_id INTEGER DEFAULT 0,
+      start_date INTEGER NOT NULL,end_date INTEGER,start_time INTEGER,end_time INTEGER,color TEXT,
+      all_day INTEGER DEFAULT 0,todo_item_id INTEGER,start_utc_ms INTEGER,end_utc_ms INTEGER,
+      start_time_zone TEXT,end_time_zone TEXT);
+      INSERT INTO calendar_event(id,create_time,update_time,calendar_id,title,start_date,start_time,end_time)
+        VALUES(41,1,2,1,'旧日程',0,540,600);
+      CREATE TABLE schema_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL);
+      INSERT INTO schema_meta VALUES('main_schema_version','23',1),('main_schema_hash','old',1);
+      CREATE TRIGGER fail_location_upgrade BEFORE UPDATE ON schema_meta
+        WHEN NEW.key='main_schema_version' BEGIN SELECT RAISE(ABORT,'upgrade interrupted'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("upgrade interrupted"));
+    assert!(conn.prepare("SELECT location FROM calendar_event").is_err());
+    assert_eq!(
+        get_meta(&conn, "main_schema_version").unwrap().as_deref(),
+        Some("23")
+    );
+    conn.execute_batch("DROP TRIGGER fail_location_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let row: (String, i64, i64, Option<String>) = conn
+        .query_row(
+            "SELECT title,start_time,end_time,location FROM calendar_event WHERE id=41",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("旧日程".into(), 540, 600, None));
+    for update in [
+        "UPDATE calendar_event SET location='市图书馆' WHERE id=41",
+        "UPDATE calendar_event SET location='线上',start_utc_ms=32400000,end_utc_ms=36000000,start_time_zone='UTC',end_time_zone='UTC' WHERE id=41",
+    ] {
+        conn.execute_batch("DELETE FROM data_change_log").unwrap();
+        conn.execute_batch(update).unwrap();
+        let mut stmt = conn.prepare("SELECT domain,operation,action FROM data_change_log").unwrap();
+        let logs = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))
+            .unwrap().collect::<Result<Vec<_>,_>>().unwrap();
+        assert_eq!(logs, vec![("event".into(),"upsert".into(),"updated".into())]);
+    }
+    conn.execute_batch("UPDATE calendar_event SET title='旧端改名' WHERE id=41")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let row: (String, String) = conn
+        .query_row(
+            "SELECT title,location FROM calendar_event WHERE id=41",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("旧端改名".into(), "线上".into()));
+}
+
+#[test]
+fn linked_tags_upgrade_and_native_writes_preserve_shared_metadata() {
+    let rules = include_str!("../../../../../packages/db-schema/schema/main/92_linked_tags.sql");
+    let previous = MAIN_SCHEMA_SQL.replace(rules.trim(), "");
+    assert_ne!(previous, MAIN_SCHEMA_SQL);
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(&previous).unwrap();
+    conn.execute_batch(
+        "INSERT INTO contents(id,create_time,update_time,content,ref_count) VALUES(1,1,1,'[]',3);
+         INSERT INTO cards(id,create_time,update_time,content_id,tags) VALUES(1,1,1,1,'[\"卡片\"]');
+         INSERT INTO articles(id,title,create_time,update_time,content_id,tags) VALUES(1,'文章',1,1,1,'[\"文章\"]');
+         INSERT INTO project_item(id,title,create_time,update_time,content_id,tags,project_item_type) VALUES(1,'文档',1,1,1,'[\"文档\"]','document');
+         INSERT INTO white_boards(id,title,description,create_time,update_time,tags) VALUES(1,'白板','',1,1,'[\"白板\"]');
+         INSERT INTO project_item(id,title,create_time,update_time,content_id,tags,project_item_type,ref_type,ref_id) VALUES(2,'白板入口',1,1,0,'[\"项目\"]','white-board','white-board',1);",
+    ).unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let tags = |table: &str, id: i64| -> Vec<String> {
+        let raw: String = conn
+            .query_row(
+                &format!("SELECT tags FROM {table} WHERE id=?1"),
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        serde_json::from_str(&raw).unwrap()
+    };
+    let expected: std::collections::BTreeSet<String> = ["卡片", "文章", "文档"]
+        .iter()
+        .map(|tag| (*tag).to_owned())
+        .collect();
+    for table in ["cards", "articles", "project_item"] {
+        assert_eq!(
+            tags(table, 1)
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+            expected
+        );
+    }
+    for table in ["cards", "articles", "project_item"] {
+        conn.execute(
+            &format!("UPDATE {table} SET tags='[\"新标签\"]' WHERE id=1"),
+            [],
+        )
+        .unwrap();
+        for owner in ["cards", "articles", "project_item"] {
+            assert_eq!(tags(owner, 1), vec!["新标签"]);
+        }
+        conn.execute(&format!("UPDATE {table} SET tags='[]' WHERE id=1"), [])
+            .unwrap();
+        for owner in ["cards", "articles", "project_item"] {
+            assert!(tags(owner, 1).is_empty());
+        }
+    }
+    assert_eq!(tags("white_boards", 1), vec!["白板", "项目"]);
+    conn.execute("UPDATE project_item SET tags='[]' WHERE id=2", [])
+        .unwrap();
+    assert!(tags("white_boards", 1).is_empty());
+    conn.execute("UPDATE white_boards SET tags='[\"画布\"]' WHERE id=1", [])
+        .unwrap();
+    assert_eq!(tags("project_item", 2), vec!["画布"]);
+    conn.execute_batch("BEGIN;UPDATE cards SET tags='[\"回滚\"]' WHERE id=1;ROLLBACK;")
+        .unwrap();
+    assert!(tags("cards", 1).is_empty());
+    assert!(tags("articles", 1).is_empty());
+    let before: i64 = conn
+        .query_row("SELECT count(*) FROM operation", [], |row| row.get(0))
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let after: i64 = conn
+        .query_row("SELECT count(*) FROM operation", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(before, after);
+    let body: (String, i64) = conn
+        .query_row(
+            "SELECT content,ref_count FROM contents WHERE id=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(body, ("[]".to_owned(), 3));
+}
+
+#[test]
+#[ignore = "由显式历史压缩压测提供实际资料库的一致性副本"]
+fn actual_history_compression_exchange() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use sha2::{Digest, Sha256};
+    let directory = std::path::PathBuf::from(std::env::var("TAU_HISTORY_COMPRESSION_DIR").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert!(directory.starts_with(std::env::temp_dir().canonicalize().unwrap()));
+    assert!(directory
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("tau-history-compression-"));
+    let expected: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(directory.join("expected.json")).unwrap()).unwrap();
+    let versions = expected.as_array().unwrap();
+    let verify = |conn: &Connection| {
+        for version in versions {
+            let document = version["document"].as_str().unwrap();
+            let sequence = version["sequence"].as_i64().unwrap();
+            let (payload,codec,key,metadata):(Vec<u8>,String,String,String)=conn.query_row("SELECT state,payload_codec,version_key,metadata FROM content_history_versions WHERE document_id=?1 AND sequence=?2",params![document,sequence],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+            let decoded = crate::history_payload::decode(&codec, &payload).unwrap();
+            assert_eq!(
+                format!("{:x}", Sha256::digest(&decoded)),
+                version["hash"].as_str().unwrap()
+            );
+            assert_eq!(key, version["versionKey"].as_str().unwrap());
+            assert_eq!(metadata, version["metadata"].as_str().unwrap());
+            let read = crate::history_archive::read_versions(conn, document, None, Some(sequence))
+                .unwrap();
+            let chain: Vec<String> = read["updates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| {
+                    format!(
+                        "{:x}",
+                        Sha256::digest(STANDARD.decode(value.as_str().unwrap()).unwrap())
+                    )
+                })
+                .collect();
+            assert_eq!(serde_json::json!(chain), version["chain"]);
+        }
+        let check: String = conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(check, "ok");
+        let errors: i64 = conn
+            .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(errors, 0);
+    };
+    let desktop = Connection::open_with_flags(
+        directory.join("desktop.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    verify(&desktop);
+    drop(desktop);
+    let target = directory.join("mobile.db");
+    for suffix in ["", "-wal", "-shm"] {
+        let file = std::path::PathBuf::from(format!("{}{suffix}", target.to_string_lossy()));
+        if file.exists() {
+            std::fs::remove_file(file).unwrap();
+        }
+    }
+    std::fs::copy(directory.join("baseline.db"), &target).unwrap();
+    let conn = Connection::open(&target).unwrap();
+    ensure_main_schema(&conn).unwrap();
+    verify(&conn);
+    let source: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(directory.join("source.json")).unwrap()).unwrap();
+    let now = chrono::DateTime::parse_from_rfc3339(source["createdAt"].as_str().unwrap())
+        .unwrap()
+        .timestamp_millis();
+    let fresh = crate::history_compression::compress(&conn, now, 100000).unwrap();
+    assert_eq!(fresh.compressed, 0);
+    let started = std::time::Instant::now();
+    let result =
+        crate::history_compression::compress(&conn, now + 45 * 86_400_000, 100000).unwrap();
+    assert!(result.compressed > 0);
+    verify(&conn);
+    let repeated =
+        crate::history_compression::compress(&conn, now + 45 * 86_400_000, 100000).unwrap();
+    assert_eq!(repeated.compressed, 0);
+    std::fs::write(directory.join("native-report.json"),serde_json::to_vec_pretty(&serde_json::json!({"passed":true,"versions":versions.len(),"result":result,"elapsedMs":started.elapsed().as_millis(),"allPayloadBytes":true,"allReadChains":true,"integrity":true,"foreignKeys":true,"idempotent":true})).unwrap()).unwrap();
+    println!("HISTORY_COMPRESSION_EXCHANGE_OK");
+}
+
+#[test]
+#[ignore = "由显式条数保留压测提供实际资料库副本和真实 Yjs 更新"]
+fn actual_history_retention_exchange() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use sha2::{Digest, Sha256};
+    let root = std::path::PathBuf::from(std::env::var("TAU_HISTORY_RETENTION_DIR").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert!(root.starts_with(std::env::temp_dir().canonicalize().unwrap()));
+    assert!(root
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("tau-history-retention-"));
+    let expected: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("retention-expected.json")).unwrap())
+            .unwrap();
+    fn verify(conn: &Connection, expected: &serde_json::Value) {
+        for row in expected.as_array().unwrap() {
+            let value = crate::history_archive::read_versions(
+                conn,
+                row["document"].as_str().unwrap(),
+                None,
+                row["sequence"].as_i64(),
+            )
+            .unwrap();
+            assert_eq!(value["versionKey"], row["key"]);
+            assert_eq!(value["previousSequence"], row["previous"]);
+            for (updates, hashes) in [("updates", "chain"), ("previousUpdates", "previousChain")] {
+                let actual: Vec<String> = value[updates]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| {
+                        format!(
+                            "{:x}",
+                            Sha256::digest(STANDARD.decode(v.as_str().unwrap()).unwrap())
+                        )
+                    })
+                    .collect();
+                assert_eq!(serde_json::json!(actual), row[hashes]);
+            }
+        }
+        let check: String = conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(check, "ok");
+        assert!(!conn
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap());
+    }
+    std::fs::copy(root.join("baseline.db"), root.join("native-baseline.db")).unwrap();
+    let baseline = Connection::open(root.join("native-baseline.db")).unwrap();
+    ensure_main_schema(&baseline).unwrap();
+    let retired: i64 = baseline
+        .query_row(
+            "SELECT count(*) FROM content_history_versions WHERE retired=1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(retired, 0);
+    drop(baseline);
+
+    let target = root.join("native.db");
+    let cache_path = root.join("native-cache.db");
+    if cache_path.exists() {
+        std::fs::remove_file(&cache_path).unwrap();
+    }
+    std::fs::copy(root.join("prepared.db"), &target).unwrap();
+    let mut conn = Connection::open(&target).unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let cache = Connection::open(&cache_path).unwrap();
+    crate::content_history::prepare(&cache).unwrap();
+    drop(cache);
+    conn.execute(
+        "ATTACH DATABASE ?1 AS history_cache",
+        [cache_path.to_string_lossy().as_ref()],
+    )
+    .unwrap();
+    crate::history_payload::prepare_backup(&conn).unwrap();
+    conn.execute_batch("INSERT INTO history_cache.library_history_backup(cache_id,sequence,version_key,previous_key,target_key,checkpoint,metadata,state,payload_codec,retired)
+      SELECT json_array(l.source_id,v.document_id),v.sequence,v.version_key,json_extract(v.previous_id,'$[1]'),json_extract(v.target_id,'$[1]'),v.checkpoint,v.metadata,v.state,v.payload_codec,v.retired FROM content_history_versions v JOIN library_identity l ON l.id=1;
+      DETACH DATABASE history_cache;").unwrap();
+    let started = std::time::Instant::now();
+    let mut processed = 0;
+    while crate::history_retention::retain(&conn).unwrap() {
+        processed += 1;
+    }
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    verify(&conn, &expected);
+    crate::history_archive::capture(&mut conn, &cache_path, None, true, None).unwrap();
+    verify(&conn, &expected);
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+        .unwrap();
+    drop(conn);
+    std::fs::copy(root.join("prepared.db"), &target).unwrap();
+    let mut conn = Connection::open(&target).unwrap();
+    ensure_main_schema(&conn).unwrap();
+    crate::history_archive::capture(&mut conn, &cache_path, None, true, None).unwrap();
+    verify(&conn, &expected);
+
+    let input: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("phone-updates.json")).unwrap()).unwrap();
+    let cache = Connection::open(&cache_path).unwrap();
+    let metadata = serde_json::json!({"mode":"local","baselineId":"retention-phone","source":{"librarySourceId":input["sourceId"],"contentDocumentId":input["document"]}});
+    for (i, update) in input["updates"].as_array().unwrap().iter().enumerate() {
+        let write: crate::content_history::ContentHistoryWrite = serde_json::from_value(
+            serde_json::json!({"operationId":format!("retention-phone-{i}")}),
+        )
+        .unwrap();
+        crate::content_history::record(
+            &cache,
+            &metadata,
+            &STANDARD.decode(update.as_str().unwrap()).unwrap(),
+            i == 0,
+            Some(&write),
+        )
+        .unwrap();
+    }
+    let newest: i64 = conn
+        .query_row(
+            "SELECT max(json_extract(metadata,'$.time')) FROM content_history_versions",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    cache.execute("UPDATE local_content_history SET metadata=json_set(metadata,'$.time',?1+sequence) WHERE json_extract(metadata,'$.kind')!='baseline'",[newest+1]).unwrap();
+    drop(cache);
+    crate::history_archive::capture(&mut conn, &cache_path, None, true, None).unwrap();
+    let visible:i64=conn.query_row("SELECT count(*) FROM content_history_versions WHERE document_id=?1 AND retired=0 AND json_extract(metadata,'$.kind')!='baseline'",[input["document"].as_str().unwrap()],|r|r.get(0)).unwrap();
+    assert_eq!(visible, 100);
+    let phone:i64=conn.query_row("SELECT count(*) FROM content_history_versions WHERE retired=0 AND version_key LIKE 'op:retention-phone-%'",[],|r|r.get(0)).unwrap();
+    assert_eq!(phone, 3);
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+        .unwrap();
+    drop(conn);
+    std::fs::write(root.join("native-retention-report.json"),serde_json::to_vec_pretty(&serde_json::json!({"passed":true,"processed":processed,"elapsedMs":elapsed_ms,"retained":100,"chainAndPreviousHashes":true,"oldCache":true,"oldLibrary":true,"phoneEdits":phone})).unwrap()).unwrap();
+    println!("HISTORY_RETENTION_EXCHANGE_OK");
+}
+
+#[test]
+fn task_validation_view_upgrade_preserves_body_and_rejects_duplicate_ids() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP VIEW document_task_invalid_parts; CREATE VIEW document_task_invalid_parts AS SELECT id AS content_id,'' AS part_key,'outdated' AS reason FROM contents WHERE 0;").unwrap();
+    let body = r#"[{"type":"check-list-item","taskId":"a","children":[{"text":"待办"}]}]"#;
+    conn.execute("INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,10,20,?1,1,1)",[body]).unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let saved: String = conn
+        .query_row("SELECT content FROM contents WHERE id=1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(saved, body);
+    let duplicate =
+        r#"[{"type":"check-list-item","taskId":"a"},{"type":"check-list-item","taskId":"a"}]"#;
+    conn.execute("UPDATE contents SET content=?1 WHERE id=1", [duplicate])
+        .unwrap();
+    let errors: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM document_task_projection_errors WHERE content_id=1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(errors, 1);
+}

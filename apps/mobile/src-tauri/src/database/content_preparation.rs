@@ -228,7 +228,7 @@ mod tests {
     fn archived_resource_gaps_remain_discoverable_after_body_intents_are_confirmed() {
         let db = database();
         db.execute_batch("DELETE FROM content_document_intents;
-          INSERT INTO content_history_versions VALUES('[\"doc-7\",\"base\"]','doc-7',0,'base',NULL,NULL,1,'{\"kind\":\"baseline\"}',x'01',0);").unwrap();
+          INSERT INTO content_history_versions(id,document_id,sequence,version_key,previous_id,target_id,checkpoint,metadata,state,retired) VALUES('[\"doc-7\",\"base\"]','doc-7',0,'base',NULL,NULL,1,'{\"kind\":\"baseline\"}',x'01',0);").unwrap();
         let request = payload(&db);
         assert_eq!(read_page(&db, &request).unwrap().content_ids, [7]);
         db.execute(

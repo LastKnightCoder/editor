@@ -28,5 +28,6 @@
   "loader.video": "视频",
   "loader.audio": "音频",
   "loader.track": "下载",
-  "loader.fromFailed": "{{source}} 视频加载失败"
+  "loader.fromFailed": "{{source}} 视频加载失败",
+  "loader.playable": "下载完成后即可播放"
 }

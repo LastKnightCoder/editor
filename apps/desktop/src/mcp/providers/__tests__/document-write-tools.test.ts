@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import Database from "better-sqlite3";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import schema from "@tau/db-schema/schema/main.sql?raw";
@@ -36,11 +37,18 @@ let directory: string;
 let db: Database.Database;
 let registry: ToolRegistry;
 let calls: number;
+const commandContext = {
+  ...fallbackCommandContext,
+  broadcastAll: vi.fn(),
+  broadcastOthers: vi.fn(),
+};
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "tau-document-tools-"));
   db = new Database(join(directory, databaseName));
   db.pragma("journal_mode = WAL");
   db.exec(schema);
+  commandContext.broadcastAll.mockClear();
+  commandContext.broadcastOthers.mockClear();
   rememberDatabaseConnection({ databaseName, connectionId: "fixture" });
   const handlers = {
     ...CardTable.getListenEvents(),
@@ -48,10 +56,17 @@ beforeEach(() => {
     ...ProjectTable.getListenEvents(),
   };
   ipc.mockImplementation(async (event: keyof typeof handlers, request: unknown, scope: unknown) => {
-    expect(scope).toEqual({ toolDatabaseName: databaseName, toolDatabaseConnection: "fixture" });
-    return executeDatabaseCommand(db, () =>
-      Reflect.apply(handlers[event], undefined, [db, request, fallbackCommandContext])
-    );
+    expect(scope).toMatchObject({
+      toolDatabaseName: databaseName,
+      toolDatabaseConnection: "fixture",
+    });
+    return Reflect.apply(executeDatabaseCommand, undefined, [
+      db,
+      handlers[event],
+      db,
+      request,
+      commandContext,
+    ]);
   });
   vi.spyOn(console, "debug").mockImplementation(() => undefined);
   registry = new ToolRegistry();
@@ -73,6 +88,8 @@ async function run(name: string, args: object) {
     { databaseName }
   );
   if (!result || result.isParameterError) throw new Error(result?.content ?? "缺少工具结果");
+  // 真实 IPC 会让出事件循环，压力夹具也不能用纯微任务链阻塞测试进程通信。
+  if (process.env.TAU_DOCUMENT_TOOL_STRESS === "1" && calls % 64 === 0) await yieldTurn();
   return JSON.parse(result.content);
 }
 
@@ -88,15 +105,24 @@ const move = (
   targetProjectId: number,
   targetParentId: number,
   index?: number
-) =>
-  run("move_project_document", {
+) => {
+  const children = (
+    targetParentId
+      ? must(ProjectTable.getProjectItem(db, targetParentId)).children
+      : ProjectTable.getProject(db, targetProjectId).children
+  ).filter(id => id !== documentId);
+  const anchor = index === undefined ? undefined : children[index];
+  return run("move_project_document", {
     documentId,
+    documentTitle: must(ProjectTable.getProjectItem(db, documentId)).title,
     projectId,
     parentId,
     targetProjectId,
-    targetParentId,
-    index,
+    targetDocumentId: anchor ?? targetParentId,
+    placement: anchor === undefined ? "inside" : "before",
+    ...(anchor === undefined ? {} : { targetParentId }),
   });
+};
 const remove = (documentId: number, projectId: number, parentId: number) =>
   run("delete_project_document", { documentId, projectId, parentId });
 
@@ -108,10 +134,103 @@ const link = (
 ) => run("link_to_project", { sourceType, sourceId, projectId, parentId });
 
 function storedState() {
-  return ["project", "project_item", "content_documents", "contents", "operation"].map(table =>
-    db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()
+  return ["articles", "project", "project_item", "content_documents", "contents", "operation"].map(
+    table => db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()
   );
 }
+
+it("从文章或任一关联文档改名时，全部挂载同步且正文、标签和独立副本保留", async () => {
+  const a = project("资料"),
+    b = project("写作");
+  const parent = await create(a);
+  const article = await run("create_article", {
+    title: "原标题",
+    markdown: "保留这段正文",
+    tags: ["资料"],
+  });
+  const root = await link("article", article.articleId, a);
+  const child = await link("article", article.articleId, a, parent.documentId);
+  await link("document", root.documentId, b);
+  const independent = await create(b);
+  const originalArticle = ArticleTable.getArticleById(db, article.articleId);
+  const originalIndependent = ProjectTable.getProjectItem(db, independent.documentId);
+  const originalDocuments = [root, child].map(ref =>
+    must(ProjectTable.getProjectItem(db, ref.documentId))
+  );
+  const contentBefore = db.prepare("SELECT * FROM contents ORDER BY id").all();
+  const documentsBefore = db.prepare("SELECT * FROM content_documents ORDER BY content_id").all();
+
+  for (const [name, args, title] of [
+    ["update_article_title", { articleId: article.articleId }, "文章侧改名"],
+    ["update_project_document_title", { documentId: child.documentId }, "项目侧改名"],
+  ] as const) {
+    expect(await run(name, { ...args, title })).toMatchObject({
+      contentId: article.contentId,
+      title,
+    });
+    expect(ArticleTable.getArticleById(db, article.articleId)).toMatchObject({
+      title,
+      tags: originalArticle.tags,
+      contentId: originalArticle.contentId,
+      isTop: originalArticle.isTop,
+    });
+    for (const original of originalDocuments) {
+      expect(ProjectTable.getProjectItem(db, original.id)).toMatchObject({
+        title,
+        contentId: original.contentId,
+        tags: original.tags,
+        parents: original.parents,
+        projects: original.projects,
+        children: original.children,
+      });
+    }
+    for (const projectId of [a, b])
+      expect(
+        ProjectTable.getProjectTree(db, projectId).find(item => item.id === root.documentId)?.title
+      ).toBe(title);
+    expect(ProjectTable.getProjectItem(db, independent.documentId)).toEqual(originalIndependent);
+    expect(db.prepare("SELECT * FROM contents ORDER BY id").all()).toEqual(contentBefore);
+    expect(db.prepare("SELECT * FROM content_documents ORDER BY content_id").all()).toEqual(
+      documentsBefore
+    );
+    const saved = storedState();
+    await run(name, { ...args, title });
+    expect(storedState()).toEqual(saved);
+  }
+});
+
+it.each(["article", "project_document"] as const)(
+  "经 %s 工具改名时关联记录写入失败则全部回滚，重试后统一生效",
+  async kind => {
+    const projectId = project("事务");
+    const parent = await create(projectId);
+    const article = await run("create_article", { title: "原文章", markdown: "原正文" });
+    const root = await link("article", article.articleId, projectId);
+    const child = await link("article", article.articleId, projectId, parent.documentId);
+    const args =
+      kind === "article" ? { articleId: article.articleId } : { documentId: root.documentId };
+    const before = storedState();
+    commandContext.broadcastAll.mockClear();
+    commandContext.broadcastOthers.mockClear();
+    db.exec(`CREATE TEMP TRIGGER fail_title BEFORE UPDATE OF title ON project_item
+      WHEN NEW.id=${child.documentId} BEGIN SELECT RAISE(ABORT, '关联标题写入中断'); END`);
+    await expect(run(`update_${kind}_title`, { ...args, title: "新标题" })).rejects.toThrow(
+      "关联标题写入中断"
+    );
+    expect(storedState()).toEqual(before);
+    expect(commandContext.broadcastAll).not.toHaveBeenCalled();
+    expect(commandContext.broadcastOthers).not.toHaveBeenCalled();
+    db.exec("DROP TRIGGER fail_title");
+    await run(`update_${kind}_title`, { ...args, title: "新标题" });
+    expect(ArticleTable.getArticleById(db, article.articleId).title).toBe("新标题");
+    for (const ref of [root, child])
+      expect(ProjectTable.getProjectItem(db, ref.documentId)?.title).toBe("新标题");
+    expect(commandContext.broadcastAll.mock.calls).toContainEqual([
+      "article:updated",
+      { databaseName, articleId: article.articleId },
+    ]);
+  }
+);
 
 it("经工具新建的 Markdown 正文可读，删除实体只释放自己的正文持有", async () => {
   const projectId = project("持有者");
@@ -211,7 +330,18 @@ it("从两个项目访问同一父目录可重排，独立根挂载在移除父�
   const before = storedState();
   await expect(move(child.documentId, a, shared, b, 0)).rejects.toThrow("已挂载");
   await expect(move(shared, a, 0, b, 0)).rejects.toThrow("已挂载");
-  await expect(move(child.documentId, a, shared, a, 0, 99)).rejects.toThrow("序号");
+  await expect(
+    run("move_project_document", {
+      documentId: child.documentId,
+      documentTitle: "文档",
+      projectId: a,
+      parentId: shared,
+      targetProjectId: a,
+      targetDocumentId: sibling.documentId,
+      targetParentId: 0,
+      placement: "before",
+    })
+  ).rejects.toThrow("目标文档已不在指定父目录");
   expect(storedState()).toEqual(before);
   expect(await remove(child.documentId, a, shared)).toMatchObject({ stillMounted: true });
   expect(ProjectTable.getProjectItem(db, shared)?.children).toEqual([sibling.documentId]);
@@ -220,6 +350,118 @@ it("从两个项目访问同一父目录可重排，独立根挂载在移除父�
     parents: [],
     contentId: child.contentId,
   });
+});
+
+it("放到目标下方或上方时与目标同级，保留子树和正文，重复执行不再写入", async () => {
+  // 用户反馈从子目录移到价格表同级时，文档被错误放进目标内部或项目根部。
+  const projectId = project("产品知识");
+  const section = (await create(projectId)).documentId;
+  const price = (await create(projectId, section)).documentId;
+  const archive = (await create(projectId, price)).documentId;
+  const leaf = (await create(projectId, archive)).documentId;
+  const tail = (await create(projectId, section)).documentId;
+  const contents = db.prepare("SELECT * FROM contents ORDER BY id").all();
+  const place = (parentId: number, placement: "before" | "after") =>
+    run("move_project_document", {
+      projectId,
+      parentId,
+      documentId: archive,
+      documentTitle: "文档",
+      targetProjectId: projectId,
+      targetDocumentId: price,
+      placement,
+    });
+
+  expect(await place(price, "after")).toMatchObject({ parentId: section, index: 1 });
+  expect(ProjectTable.getProjectItem(db, section)?.children).toEqual([price, archive, tail]);
+  expect(ProjectTable.getProjectItem(db, price)?.children).toEqual([]);
+  expect(ProjectTable.getProjectItem(db, archive)?.children).toEqual([leaf]);
+  expect(ProjectTable.getProjectItem(db, archive)?.parents).toEqual([section]);
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([section]);
+  expect(await place(section, "before")).toMatchObject({ parentId: section, index: 0 });
+  expect(ProjectTable.getProjectItem(db, section)?.children).toEqual([archive, price, tail]);
+  const beforeRetry = storedState();
+  await place(section, "before");
+  expect(storedState()).toEqual(beforeRetry);
+  expect(db.prepare("SELECT * FROM contents ORDER BY id").all()).toEqual(contents);
+});
+
+it("同级条目前后移动按移除源条目后的目标位置计算，根目录与内部落点不混淆", async () => {
+  const projectId = project("顺序");
+  const a = (await create(projectId)).documentId;
+  const b = (await create(projectId)).documentId;
+  const c = (await create(projectId)).documentId;
+  const place = (documentId: number, targetDocumentId: number, placement: "before" | "after") =>
+    run("move_project_document", {
+      projectId,
+      parentId: 0,
+      documentId,
+      documentTitle: "文档",
+      targetProjectId: projectId,
+      targetDocumentId,
+      placement,
+    });
+  await place(a, b, "after");
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([b, a, c]);
+  await place(c, b, "before");
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([c, b, a]);
+  await place(c, a, "after");
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([b, a, c]);
+  await move(c, projectId, 0, projectId, a);
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([b, a]);
+  expect(ProjectTable.getProjectItem(db, a)?.children).toEqual([c]);
+  await move(c, projectId, a, projectId, 0);
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([b, a, c]);
+});
+
+it("目标有多处挂载时要求明确父目录，缺失、过期、自身和成环目标均不改写数据", async () => {
+  const projectId = project("多处挂载");
+  const otherProjectId = project("其他");
+  const branch = (await create(projectId)).documentId;
+  const anchor = (await create(projectId, branch)).documentId;
+  const source = (await create(projectId)).documentId;
+  const leaf = (await create(projectId, source)).documentId;
+  await link("document", anchor, projectId);
+  const args = {
+    projectId,
+    parentId: 0,
+    documentId: source,
+    documentTitle: "文档",
+    targetProjectId: projectId,
+    targetDocumentId: anchor,
+    placement: "after",
+  };
+  const original = storedState();
+  await expect(
+    run("move_project_document", { ...args, documentTitle: "其他文档" })
+  ).rejects.toThrow("源文档 ID 与标题不匹配");
+  await expect(run("move_project_document", args)).rejects.toThrow("多处挂载");
+  await expect(
+    run("move_project_document", { ...args, targetProjectId: otherProjectId })
+  ).rejects.toThrow("目标文档不在指定项目");
+  await expect(run("move_project_document", { ...args, targetDocumentId: 999999 })).rejects.toThrow(
+    "目标文档不存在"
+  );
+  await expect(run("move_project_document", { ...args, targetDocumentId: source })).rejects.toThrow(
+    "自身"
+  );
+  await expect(run("move_project_document", { ...args, targetDocumentId: leaf })).rejects.toThrow(
+    "不能移动"
+  );
+  await expect(run("move_project_document", { ...args, targetDocumentId: 0 })).rejects.toThrow(
+    "根目录只支持 inside"
+  );
+  await expect(
+    run("move_project_document", { ...args, placement: "inside", targetParentId: 0 })
+  ).rejects.toThrow("inside 不接受 targetParentId");
+  expect(storedState()).toEqual(original);
+
+  await run("move_project_document", { ...args, targetParentId: 0 });
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([branch, anchor, source]);
+  await run("move_project_document", { ...args, targetParentId: branch });
+  expect(ProjectTable.getProject(db, projectId).children).toEqual([branch, anchor]);
+  expect(ProjectTable.getProjectItem(db, branch)?.children).toEqual([anchor, source]);
+  expect(ProjectTable.getProjectItem(db, source)?.children).toEqual([leaf]);
 });
 
 it("同一正文的卡片和文章分别关联，同目录重试保留各自的位置", async () => {
@@ -249,6 +491,51 @@ it("同一正文的卡片和文章分别关联，同目录重试保留各自的�
   );
 });
 
+it.each(["article", "document"] as const)(
+  "已有 %s 可关联到根目录和子目录，保留原来源且重复关联不写库",
+  async sourceType => {
+    const original = project("原位置"),
+      target = project("目标");
+    const parent = await create(target);
+    const source =
+      sourceType === "article"
+        ? await run("create_article", {
+            title: "已有文章",
+            markdown: "原文章正文",
+            tags: ["来源标签"],
+          })
+        : await run("create_project_document", {
+            projectId: original,
+            title: "已有文档",
+            markdown: "原文档正文",
+            tags: ["来源标签"],
+          });
+    const sourceId = sourceType === "article" ? source.articleId : source.documentId;
+    const child = sourceType === "document" ? await create(original, sourceId) : null;
+    const rootLink = await link(sourceType, sourceId, target);
+    const childLink = await link(sourceType, sourceId, target, parent.documentId);
+    expect(rootLink.contentId).toBe(source.contentId);
+    expect(childLink.contentId).toBe(source.contentId);
+    expect(ProjectTable.getProjectItem(db, rootLink.documentId)?.tags).toEqual(["来源标签"]);
+    if (sourceType === "document") {
+      expect(rootLink.documentId).toBe(sourceId);
+      expect(childLink.documentId).toBe(sourceId);
+      expect(ProjectTable.getProject(db, original).children).toContain(sourceId);
+      expect(ProjectTable.getProjectItem(db, sourceId)?.children).toContain(child?.documentId);
+    } else expect(ArticleTable.getArticleById(db, sourceId).contentId).toBe(source.contentId);
+    const before = storedState();
+    expect(await link(sourceType, sourceId, target)).toMatchObject({
+      documentId: rootLink.documentId,
+      changed: false,
+    });
+    expect(await link(sourceType, sourceId, target, parent.documentId)).toMatchObject({
+      documentId: childLink.documentId,
+      changed: false,
+    });
+    expect(storedState()).toEqual(before);
+  }
+);
+
 it("关联前校验目标目录和来源，拒绝形成环并保留原挂载", async () => {
   const a = project("来源"),
     b = project("目标");
@@ -263,6 +550,210 @@ it("关联前校验目标目录和来源，拒绝形成环并保留原挂载", a
     await expect(link(kind, 999999, b)).rejects.toThrow("不存在");
   expect(storedState()).toEqual(before);
 });
+
+it.runIf(process.env.TAU_DOCUMENT_TOOL_STRESS === "1").each([17, 913])(
+  "标题压力：大量关联在混合改名、并发请求、失败重试与重开后保持一致（种子 %i）",
+  async seed => {
+    let state = seed;
+    const random = (limit: number) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return Math.floor((state / 2 ** 32) * limit);
+    };
+    const started = performance.now();
+    const projects = Array.from({ length: 6 }, (_, index) => project(`标题压力 ${index}`));
+    const roots = new Map(projects.map(id => [id, [] as number[]]));
+    const groups: { articleId: number; contentId: number; ids: number[]; title: string }[] = [];
+    const samples: Record<string, number[]> = { article: [], project_document: [] };
+    const capacity: Record<string, number[]> = {};
+    let injected = 0,
+      reopened = 0,
+      concurrent = 0,
+      noops = 0;
+    const sizes = [1, 10, 100, 1000, ...Array<number>(96).fill(12), ...Array<number>(40).fill(100)];
+    const insert = db.prepare(`INSERT INTO project_item
+      (create_time,update_time,title,content_id,children,parents,projects,ref_type,ref_id,project_item_type,tags)
+      VALUES(1,1,?,?,'[]','[]',?,'article',?,'document','[]')`);
+    for (const [index, size] of sizes.entries()) {
+      const title = `来源 ${index}`;
+      const article = await run("create_article", {
+        title,
+        markdown: index === 3 ? "完整正文🙂".repeat(16000) : `独立正文 ${index}`,
+      });
+      const ids = db.transaction(() => {
+        const ids: number[] = [];
+        for (let i = 0; i < size; i++) {
+          const projectId = projects[(index + i) % projects.length];
+          const id = Number(
+            insert.run(title, article.contentId, JSON.stringify([projectId]), article.articleId)
+              .lastInsertRowid
+          );
+          ids.push(id);
+          must(roots.get(projectId)).push(id);
+        }
+        db.prepare("UPDATE contents SET ref_count=? WHERE id=?").run(size + 1, article.contentId);
+        return ids;
+      })();
+      groups.push({
+        articleId: Number(article.articleId),
+        contentId: Number(article.contentId),
+        ids,
+        title,
+      });
+    }
+    db.transaction(() => {
+      for (const [id, children] of roots)
+        db.prepare("UPDATE project SET children=? WHERE id=?").run(JSON.stringify(children), id);
+    })();
+    for (const group of groups.slice(4, 20))
+      await link(
+        "document",
+        group.ids[0],
+        projects[(random(projects.length - 1) + 1 + groups.indexOf(group)) % projects.length]
+      );
+
+    const bodies = () =>
+      ["contents", "content_documents"].map(table =>
+        db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()
+      );
+    const metadata = () => [
+      db
+        .prepare("SELECT id,content_id,tags,is_top,banner_bg,is_delete FROM articles ORDER BY id")
+        .all(),
+      db
+        .prepare(
+          "SELECT id,content_id,tags,children,parents,projects,ref_type,ref_id,project_item_type FROM project_item ORDER BY id"
+        )
+        .all(),
+      db.prepare("SELECT * FROM project ORDER BY id").all(),
+    ];
+    const originalBodies = bodies(),
+      originalMetadata = metadata();
+    const audit = () => {
+      expect(db.prepare("SELECT id,title FROM articles ORDER BY id").all()).toEqual(
+        groups
+          .map(group => ({ id: group.articleId, title: group.title }))
+          .sort((a, b) => a.id - b.id)
+      );
+      expect(db.prepare("SELECT id,title FROM project_item ORDER BY id").all()).toEqual(
+        groups
+          .flatMap(group => group.ids.map(id => ({ id, title: group.title })))
+          .sort((a, b) => a.id - b.id)
+      );
+      expect(bodies()).toEqual(originalBodies);
+      expect(metadata()).toEqual(originalMetadata);
+    };
+    const rename = async (
+      group: (typeof groups)[number],
+      kind: "article" | "project_document",
+      title: string,
+      measure = true
+    ) => {
+      const before = performance.now();
+      const result = await run(`update_${kind}_title`, {
+        ...(kind === "article"
+          ? { articleId: group.articleId }
+          : { documentId: group.ids[random(group.ids.length)] }),
+        title,
+      });
+      const elapsed = performance.now() - before;
+      expect(result).toMatchObject({ title, contentId: group.contentId });
+      group.title = title;
+      if (measure) samples[kind].push(elapsed);
+      return elapsed;
+    };
+    for (let i = 0; i < 8; i++)
+      await rename(groups[4], i % 2 ? "article" : "project_document", `预热 ${i}`, false);
+    for (const group of groups.slice(0, 4)) {
+      const timings: number[] = [];
+      for (let i = 0; i < 12; i++)
+        timings.push(
+          await rename(
+            group,
+            i % 2 ? "article" : "project_document",
+            `容量 ${group.ids.length} / ${i}`
+          )
+        );
+      capacity[String(group.ids.length)] = timings;
+    }
+    for (let i = 0; i < 2000; i++) {
+      const group = groups[random(100)];
+      const kind = i % 2 ? "article" : "project_document";
+      if (i % 100 === 0) {
+        const before = storedState();
+        const rejected = `故障 ${seed} / ${i}`;
+        db.exec(`CREATE TEMP TRIGGER reject_title_stress BEFORE UPDATE OF title ON project_item
+          WHEN NEW.id=${group.ids.at(-1)} AND NEW.title='${rejected}'
+          BEGIN SELECT RAISE(ABORT, '标题压力注入故障'); END`);
+        await expect(rename(group, kind, rejected)).rejects.toThrow("标题压力注入故障");
+        db.exec("DROP TRIGGER reject_title_stress");
+        expect(storedState()).toEqual(before);
+        injected++;
+      }
+      await rename(group, kind, `改名 ${seed} / ${i} / 中英🙂 ' " & <>`);
+      if (i % 25 === 0) {
+        const before = db.prepare("SELECT total_changes()").pluck().get();
+        await rename(group, kind, group.title);
+        expect(db.prepare("SELECT total_changes()").pluck().get()).toBe(before);
+        noops++;
+      }
+      if (i % 32 === 0) {
+        const batch = Array.from({ length: 8 }, (_, j) => `并发 ${seed} / ${i} / ${j}`);
+        await Promise.all(
+          batch.map((title, j) => rename(group, j % 2 ? "article" : "project_document", title))
+        );
+        expect(group.title).toBe(batch.at(-1));
+        concurrent += batch.length;
+      }
+      if (i % 100 === 0) audit();
+      if (i % 500 === 499) {
+        db.close();
+        db = new Database(join(directory, databaseName));
+        db.pragma("journal_mode = WAL");
+        reopened++;
+        audit();
+      }
+    }
+    audit();
+    expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+    const summarize = (values: number[]) => {
+      const sorted = [...values].sort((a, b) => a - b);
+      const percentile = (fraction: number) =>
+        Number(sorted[Math.ceil(sorted.length * fraction) - 1].toFixed(2));
+      return {
+        samples: sorted.length,
+        p50Ms: percentile(0.5),
+        p95Ms: percentile(0.95),
+        maxMs: sorted.at(-1),
+      };
+    };
+    const report = {
+      seed,
+      groups: groups.length,
+      projectDocuments: sizes.reduce((sum, n) => sum + n, 0),
+      largeBodyUtf16Units: 16000 * "完整正文🙂".length,
+      calls,
+      injected,
+      reopened,
+      concurrent,
+      noops,
+      elapsedMs: Math.round(performance.now() - started),
+      latency: Object.fromEntries(
+        Object.entries(samples).map(([key, values]) => [key, summarize(values)])
+      ),
+      capacity: Object.fromEntries(
+        Object.entries(capacity).map(([key, values]) => [key, summarize(values)])
+      ),
+      scope:
+        "Production ToolRegistry/providers/main handlers with real SQLite WAL; IPC transport and broadcast delivery replaced by the test host; excludes UI and network latency.",
+    };
+    const reportDirectory = join(process.cwd(), "output/document-title-stress");
+    mkdirSync(reportDirectory, { recursive: true });
+    writeFileSync(join(reportDirectory, `seed-${seed}.json`), JSON.stringify(report, null, 2));
+    console.info(JSON.stringify(report));
+  },
+  180000
+);
 
 interface ItemRow {
   id: number;

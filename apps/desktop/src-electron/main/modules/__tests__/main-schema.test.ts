@@ -583,6 +583,30 @@ afterEach(() => {
 });
 const schema = () => db.prepare("SELECT type, name, sql FROM sqlite_master ORDER BY name").all();
 
+it("历史载荷升级在版本标记写入失败时整体回滚，不留下半个新布局", () => {
+  ensureMainSchema(db);
+  db.exec(
+    "INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,0,0,'[]',0,1);INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES(1,'old',4,'[]','original');"
+  );
+  db.exec(
+    "DROP TABLE content_history_resources;DROP INDEX idx_content_history_cold;DROP TABLE content_history_versions;CREATE TABLE content_history_versions(document_id TEXT,sequence INTEGER,version_key TEXT,previous_key TEXT,target_key TEXT,checkpoint INTEGER,metadata TEXT,state BLOB,PRIMARY KEY(document_id,sequence));INSERT INTO content_history_versions VALUES('old',0,'base',NULL,NULL,1,'{\"kind\":\"baseline\",\"time\":0}',x'0000');CREATE TRIGGER fail_history_upgrade BEFORE UPDATE ON schema_meta WHEN NEW.key='main_schema_version' BEGIN SELECT RAISE(ABORT,'version write failed'); END;"
+  );
+  const original = db.prepare("SELECT * FROM content_history_versions").all();
+  expect(() => ensureMainSchema(db)).toThrow("version write failed");
+  expect(db.prepare("SELECT * FROM content_history_versions").all()).toEqual(original);
+  expect(
+    (db.pragma("table_info(content_history_versions)") as { name: string }[]).some(
+      column => column.name === "state"
+    )
+  ).toBe(true);
+  db.exec("DROP TRIGGER fail_history_upgrade");
+  ensureMainSchema(db);
+  expect(db.prepare("SELECT state,payload_codec FROM content_history_versions").get()).toEqual({
+    state: Buffer.from([0, 0]),
+    payload_codec: "raw",
+  });
+});
+
 describe("主库当前基线", () => {
   it("首次状态标记升级保留检查点与未初始化正文，失败整体回滚且重复打开不重写", () => {
     db.exec(currentSchema);
@@ -659,6 +683,60 @@ describe("主库当前基线", () => {
     db.exec("DELETE FROM contents WHERE id=1");
     expect(db.prepare("SELECT content_id FROM content_document_states").all()).toEqual([]);
   });
+  it("地点升级在同一事务内补列并保留旧日程，失败可重试且只记录一次地点变更", () => {
+    db.exec(`
+      CREATE TABLE calendar_event (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,create_time INTEGER NOT NULL,update_time INTEGER NOT NULL,
+        calendar_id INTEGER NOT NULL,title TEXT NOT NULL,detail_content_id INTEGER DEFAULT 0,
+        start_date INTEGER NOT NULL,end_date INTEGER,start_time INTEGER,end_time INTEGER,color TEXT,
+        all_day INTEGER DEFAULT 0,todo_item_id INTEGER,start_utc_ms INTEGER,end_utc_ms INTEGER,
+        start_time_zone TEXT,end_time_zone TEXT
+      );
+      INSERT INTO calendar_event(id,create_time,update_time,calendar_id,title,start_date,start_time,end_time)
+        VALUES(41,1,2,1,'旧日程',0,540,600);
+      CREATE TABLE schema_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL);
+      INSERT INTO schema_meta VALUES('main_schema_version','23',1),('main_schema_hash','old',1);
+      CREATE TRIGGER fail_location_upgrade BEFORE UPDATE ON schema_meta
+        WHEN NEW.key='main_schema_version' BEGIN SELECT RAISE(ABORT,'upgrade interrupted'); END;
+    `);
+    const original = db.prepare("SELECT * FROM calendar_event").get() as Record<
+      string,
+      string | number | null
+    >;
+    expect(() => ensureMainSchema(db)).toThrow("upgrade interrupted");
+    expect(db.prepare("SELECT * FROM calendar_event").get()).toEqual(original);
+    expect(
+      db.prepare("SELECT value FROM schema_meta WHERE key='main_schema_version'").get()
+    ).toEqual({
+      value: "23",
+    });
+    db.exec("DROP TRIGGER fail_location_upgrade");
+    ensureMainSchema(db);
+    expect(db.prepare("SELECT * FROM calendar_event").get()).toEqual({
+      ...original,
+      location: null,
+    });
+    db.exec(
+      "DELETE FROM data_change_log;UPDATE calendar_event SET location='市图书馆' WHERE id=41"
+    );
+    expect(db.prepare("SELECT domain,operation,action FROM data_change_log").all()).toEqual([
+      { domain: "event", operation: "upsert", action: "updated" },
+    ]);
+    db.exec(`
+      DELETE FROM data_change_log;
+      UPDATE calendar_event SET location='线上',start_utc_ms=32400000,end_utc_ms=36000000,
+        start_time_zone='UTC',end_time_zone='UTC' WHERE id=41;
+    `);
+    expect(db.prepare("SELECT domain,operation,action FROM data_change_log").all()).toEqual([
+      { domain: "event", operation: "upsert", action: "updated" },
+    ]);
+    db.exec("UPDATE calendar_event SET title='旧端改名' WHERE id=41");
+    const saved = db.prepare("SELECT * FROM calendar_event").get();
+    ensureMainSchema(db);
+    expect(db.prepare("SELECT * FROM calendar_event").get()).toEqual(saved);
+    expect(saved).toMatchObject({ title: "旧端改名", location: "线上" });
+  });
+
   it("带时区的日程允许旧端打开和改名，拒绝只改旧时间字段", () => {
     ensureMainSchema(db);
     db.exec(`
@@ -1010,4 +1088,75 @@ it("升级替换既有捕获触发器，不把新建误报成修改", () => {
   expect(
     db.prepare("SELECT action FROM data_change_log WHERE domain='calendar' AND entity_id='1'").get()
   ).toEqual({ action: "created" });
+});
+
+it("updates the task validation view in place while preserving documents and task identities", () => {
+  db.exec(currentSchema);
+  db.exec(
+    "DROP VIEW document_task_invalid_parts; CREATE VIEW document_task_invalid_parts AS SELECT id AS content_id,'' AS part_key,'outdated' AS reason FROM contents WHERE 0;"
+  );
+  const task = (id: string) => ({
+    type: "check-list-item",
+    taskId: id,
+    children: [{ text: "待办" }],
+  });
+  db.prepare(
+    "INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,10,20,?,1,1)"
+  ).run(JSON.stringify([task("a")]));
+  const before = db.prepare("SELECT * FROM contents").all();
+  ensureMainSchema(db);
+  expect(db.prepare("SELECT * FROM contents").all()).toEqual(before);
+  expect(
+    db.prepare("SELECT task_id FROM document_task_identities WHERE content_id=1").all()
+  ).toEqual([{ task_id: "a" }]);
+  db.prepare("UPDATE contents SET content=? WHERE id=1").run(
+    JSON.stringify([task("a"), task("a")])
+  );
+  expect(
+    db.prepare("SELECT reason FROM document_task_projection_errors WHERE content_id=1").all()
+  ).toEqual([{ reason: "invalid task projection" }]);
+  db.prepare("UPDATE contents SET content=? WHERE id=1").run(
+    JSON.stringify([task("a"), task("b")])
+  );
+  expect(
+    db.prepare("SELECT reason FROM document_task_projection_errors WHERE content_id=1").all()
+  ).toEqual([]);
+  expect(
+    db
+      .prepare("SELECT task_id FROM document_task_identities WHERE content_id=1 ORDER BY task_id")
+      .all()
+  ).toEqual([{ task_id: "a" }, { task_id: "b" }]);
+});
+
+it("opens a library predating import provenance without rewriting its bodies and retains provenance across reopen", () => {
+  const directory = mkdtempSync(join(tmpdir(), "tau-import-origin-upgrade-"));
+  directories.push(directory);
+  const file = join(directory, "main.sqlite");
+  db.close();
+  db = new Database(file);
+  db.exec(currentSchema.replace(/CREATE TABLE IF NOT EXISTS content_import_origins[\s\S]*?;/, ""));
+  db.exec(
+    "INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(17,10,20,'[]',0,1); INSERT INTO articles(id,title,content_id,create_time,update_time) VALUES(21,'原文',17,10,20)"
+  );
+  const original = db.prepare("SELECT * FROM contents WHERE id=17").get();
+  db.close();
+  db = new Database(file);
+  ensureMainSchema(db);
+  expect(db.prepare("SELECT * FROM contents WHERE id=17").get()).toEqual(original);
+  db.prepare("INSERT INTO content_import_origins VALUES(17,'tau:bear','source',-1000,2000,?)").run(
+    JSON.stringify({ labels: ["来源标签"] })
+  );
+  db.close();
+  db = new Database(file);
+  ensureMainSchema(db);
+  expect(
+    db
+      .prepare(
+        "SELECT importer_id,created_at,properties FROM content_import_origins WHERE content_id=17"
+      )
+      .get()
+  ).toEqual({ importer_id: "tau:bear", created_at: -1000, properties: '{"labels":["来源标签"]}' });
+  expect(db.prepare("SELECT * FROM contents WHERE id=17").get()).toEqual(original);
+  db.exec("DELETE FROM articles WHERE id=21; DELETE FROM contents WHERE id=17");
+  expect(db.prepare("SELECT content_id FROM content_import_origins").all()).toEqual([]);
 });

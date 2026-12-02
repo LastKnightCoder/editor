@@ -36,6 +36,7 @@
   "nav.mcp": "MCP 伺服器",
   "nav.group.sharing": "分享",
   "nav.collaboration": "協作",
+  "nav.public-share": "公開分享",
   "nav.publish": "發佈",
   "nav.plugins": "外掛",
   "nav.feedback": "回饋",
@@ -46,7 +47,7 @@
   "settings.group.ai": "AI 服務",
   "settings.group.system": "系統",
   "settings.appearance.label": "外觀",
-  "settings.appearance.description": "語言、主題、字型與內容圖片的預設呈現，變更立即生效",
+  "settings.appearance.description": "語言、主題、字型、內容圖片與程式碼區塊的預設呈現，變更立即生效",
   "settings.features.label": "功能",
   "settings.features.description": "只保留用得上的功能，讓側欄更清爽。關閉功能不會刪除內容，重新開啟即可使用",
   "settings.sync.label": "同步",
@@ -99,6 +100,7 @@
   "settings.backHint": "返回 (Esc)",
   "page.articleDetail": "文章詳情",
   "page.projectDetail": "專案詳情",
+  "page.audioNoteDetail": "音訊筆記",
   "page.plugin": "外掛頁面",
   "page.pluginWorkbench": "外掛開發工具",
   "page.pluginEntity": "外掛內容",
@@ -122,5 +124,12 @@
   "nav.itemHide": "從側欄隱藏「{{name}}」",
   "nav.itemHideWith": "從側欄隱藏「{{name}}」，連同 {{dependents}}",
   "nav.itemHideToast": "已隱藏「{{name}}」，內容都還在",
-  "nav.itemManageFeatures": "管理側欄功能…"
+  "nav.itemManageFeatures": "管理側欄功能…",
+  "settings.arrivalBack": "返回",
+  "settings.resume": "繼續",
+  "prerequisite.configure": "去設定",
+  "prerequisite.llmReason": "為這個功能選擇一個模型",
+  "prerequisite.llmReady": "已選好模型",
+  "prerequisite.asrReason": "下載轉錄需要的模型",
+  "prerequisite.asrReady": "轉錄所需的模型已就緒"
 }

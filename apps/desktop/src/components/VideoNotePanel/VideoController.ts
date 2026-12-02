@@ -6,6 +6,12 @@ export interface VideoController {
   play: () => void;
 }
 
+/** 时间戳类扩展只需要的播放能力；音频没有画面，截帧返回 null */
+export type MediaController = Pick<
+  VideoController,
+  "captureVideoFrame" | "getCurrentTime" | "seekTo" | "pause" | "play"
+>;
+
 export class VideoController implements VideoController {
   constructor(
     private getVideoElement: () => HTMLVideoElement | null,

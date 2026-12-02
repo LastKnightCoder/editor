@@ -2,16 +2,11 @@
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "tau-analytics",
   "account_id": "ba54fcb8459b528b75991a4de5e5d023",
-  "main": "../api/index.ts",
+  "main": "../api/worker.ts",
   "compatibility_date": "2026-10-18",
   "workers_dev": false,
   "preview_urls": false,
   "routes": [{ "pattern": "analytics.taunote.app", "custom_domain": true }],
-  "assets": {
-    "directory": "../web/dist",
-    "binding": "ASSETS",
-    "run_worker_first": ["/v1/*", "/health"],
-  },
   "triggers": { "crons": ["17 * * * *"] },
   "vars": {
     "ALLOWED_ORIGINS": "https://taunote.app,https://www.taunote.app,https://tau-website-cvr.pages.dev",
@@ -28,7 +23,6 @@
   "r2_buckets": [{ "binding": "RELEASES", "bucket_name": "tau-release" }],
   "ratelimits": [
     { "name": "VERSION_LIMITER", "namespace_id": "1101", "simple": { "limit": 120, "period": 60 } },
-    { "name": "LOGIN_LIMITER", "namespace_id": "1102", "simple": { "limit": 10, "period": 60 } },
     { "name": "DOWNLOAD_LIMITER", "namespace_id": "1103", "simple": { "limit": 60, "period": 60 } },
   ],
 }

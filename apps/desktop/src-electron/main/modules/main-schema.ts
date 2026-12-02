@@ -1,4 +1,5 @@
 import { needsReceiptUpgrade, upgradeCreateReceipts } from "./main-plugin-receipts";
+import { needsHistoryPayloadUpgrade, upgradeHistoryPayload } from "./main-history-payload";
 import DocumentTaskIdentitiesTable from "./tables/document-task-identities";
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -44,6 +45,7 @@ export function ensureMainSchema(db: Database.Database): void {
   const queryDatabaseUpgrade = needsQueryDatabaseUpgrade(db);
   const contractStorageUpgrade = needsContentContractStorageUpgrade(db);
   const calendarRecordsBootstrap = needsCalendarRecordBootstrap(db);
+  const historyPayloadUpgrade = needsHistoryPayloadUpgrade(db);
   const hashChanged = meta.main_schema_hash !== schemaHash;
   const versionChanged = meta.main_schema_version !== String(MAIN_SCHEMA_VERSION);
   if (
@@ -52,6 +54,7 @@ export function ensureMainSchema(db: Database.Database): void {
     !queryDatabaseUpgrade &&
     !contractStorageUpgrade &&
     !calendarRecordsBootstrap &&
+    !historyPayloadUpgrade &&
     !hashChanged &&
     !versionChanged
   ) {
@@ -68,6 +71,7 @@ export function ensureMainSchema(db: Database.Database): void {
     queryDatabaseUpgrade && "query-databases",
     contractStorageUpgrade && "content-contracts",
     calendarRecordsBootstrap && "calendar-records",
+    historyPayloadUpgrade && "history-payload",
     hashChanged && "schema-hash",
     versionChanged && "version",
   ].filter(Boolean);
@@ -129,11 +133,20 @@ export function ensureMainSchema(db: Database.Database): void {
           ["end_utc_ms", "INTEGER"],
           ["start_time_zone", "TEXT"],
           ["end_time_zone", "TEXT"],
+          ["location", "TEXT"],
         ]) {
           if (!columns.some(column => column.name === name))
             db.exec(`ALTER TABLE calendar_event ADD COLUMN ${name} ${type}`);
         }
       }
+      const calendarRecordColumns = db.pragma("table_info(calendar_event_records)") as {
+        name: string;
+      }[];
+      if (
+        calendarRecordColumns.length &&
+        !calendarRecordColumns.some(column => column.name === "location")
+      )
+        db.exec("ALTER TABLE calendar_event_records ADD COLUMN location TEXT");
       if (tables.some(table => table.name === "todo_item")) {
         const columns = db.pragma("table_info(todo_item)") as { name: string }[];
         for (const [name, definition] of [
@@ -170,6 +183,32 @@ export function ensureMainSchema(db: Database.Database): void {
           for (const [name, type] of additions)
             if (!columns.some(column => column.name === name))
               db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+      }
+      for (const [table, columns] of [
+        [
+          "pomodoro_presets",
+          [
+            ["rounds", "INTEGER NOT NULL DEFAULT 1"],
+            ["break_min", "INTEGER NOT NULL DEFAULT 5"],
+            ["long_break_min", "INTEGER NOT NULL DEFAULT 15"],
+            ["auto_advance", "INTEGER NOT NULL DEFAULT 1"],
+          ],
+        ],
+        [
+          "pomodoro_sessions",
+          [
+            ["cycle_id", "INTEGER"],
+            ["cycle_round", "INTEGER"],
+          ],
+        ],
+        ["video_notes", [["speakers", "TEXT DEFAULT ''"]]],
+      ] as const) {
+        if (!tables.some(entry => entry.name === table)) continue;
+        const existing = db.pragma(`table_info(${table})`) as { name: string }[];
+        for (const [name, definition] of columns) {
+          if (!existing.some(column => column.name === name))
+            db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+        }
       }
       const logExists = db
         .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='data_change_log'")
@@ -212,6 +251,7 @@ export function ensureMainSchema(db: Database.Database): void {
         "dc_todo_item_meta_update",
         "dc_calendar_event_insert",
         "dc_calendar_event_update",
+        "dc_calendar_event_zone_update",
         "dc_todo_group_insert",
         "dc_todo_group_update",
         "dc_calendar_insert",
@@ -228,6 +268,8 @@ export function ensureMainSchema(db: Database.Database): void {
       ])
         db.exec(`DROP TRIGGER IF EXISTS ${trigger}`);
       upgradeContentContractStorage(db);
+      upgradeHistoryPayload(db);
+      db.exec("DROP VIEW IF EXISTS document_task_invalid_parts");
       db.exec(MAIN_SCHEMA_SQL);
       bootstrapCalendarRecords(db, calendarRecordsBootstrap);
       db.exec(`UPDATE content_documents SET state_established=1 WHERE state_established=0

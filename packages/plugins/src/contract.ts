@@ -5,6 +5,7 @@ import type { PluginPages } from "./pages";
 import type { PluginEnvironment } from "./environment";
 import type { PluginNavigation } from "./navigation";
 import type { PluginAI, PluginAIFeature } from "./ai";
+import type { PluginAgentExtensions } from "./agent";
 import type { WhiteboardExtension } from "./whiteboard";
 import type { PluginServices } from "./services";
 import type { PluginEditorExtension } from "./editor";
@@ -19,6 +20,7 @@ import type { PluginWebSocket } from "./websocket";
 import type { PluginImages } from "./images";
 import type { PluginEmbeddings } from "./embeddings";
 import type { PluginVideo } from "./video";
+import type { PluginAudio } from "./audio";
 import type { PluginPublish } from "./publish";
 import type { PluginSidebar } from "./sidebar";
 import type { PluginHome } from "./home";
@@ -40,6 +42,7 @@ import type { PluginTransactionRunner } from "./transaction";
 import type { PluginFlashcards } from "./flashcards";
 import type { PluginNotifications } from "./notifications";
 import type { PluginSpeech } from "./speech";
+import type { PluginImporters } from "./importers";
 
 import type { JsonValue } from "./json";
 export type { JsonValue } from "./json";
@@ -68,6 +71,8 @@ export interface PluginCommand {
 }
 
 export interface PluginContext {
+  /** Desktop 0.70.0+ main-window importers; absent on other hosts. */
+  readonly importers?: PluginImporters;
   readonly environment: PluginEnvironment;
   readonly i18n: Translator;
   readonly environmentChanges: {
@@ -93,6 +98,8 @@ export interface PluginContext {
   /** API 嵌入提供方：渲染进程内实现，主进程经 relay 调用 */
   readonly embeddings: PluginEmbeddings;
   readonly video: PluginVideo;
+  /** 在线音频来源（如播客平台）：渲染进程内实现，宿主按链接调用 */
+  readonly audio: PluginAudio;
   readonly publish: PluginPublish;
   readonly sidebar: PluginSidebar;
   /** 首页面板 */
@@ -109,6 +116,7 @@ export interface PluginContext {
   readonly fetch: typeof globalThis.fetch;
   readonly services: PluginServices;
   readonly ai: PluginAI;
+  readonly agentExtensions: PluginAgentExtensions;
   readonly mcp: PluginMCP;
   readonly chat: PluginChat;
   /** 业务数据权限的查询与申请；数据接口首次调用时也会自动申请 */

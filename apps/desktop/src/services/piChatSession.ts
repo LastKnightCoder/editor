@@ -13,6 +13,13 @@ import type { Skill } from "@/types";
 import type { RegisteredTool } from "@/tools/toolRegistry";
 import { getChatDatabase } from "./chatDatabase";
 import { normalizePiSystemPrompt } from "./piPromptPayload";
+import { piConversationKey } from "../../shared/pi-session-context";
+import {
+  subscribePiSessionContexts,
+  getPiSessionContext,
+  receivePiSessionContext,
+} from "./piSessionContexts";
+import { AgentProtocolError } from "@tau/plugins/agent-protocol";
 import {
   piSessionCreate,
   piSessionDispose,
@@ -27,9 +34,12 @@ import {
   initPiToolBridge,
   registerPiToolSessionContext,
   unregisterPiToolSessionContext,
+  type PiToolSessionContext,
+  releasePiToolSet,
 } from "@/services/piToolBridge";
 
 export interface EnsureChatSessionOptions {
+  extensions?: import("@tau/plugins/agent").PreparedAgentExtension[];
   databaseName?: string;
   chatScope: string;
   /** 对话 id = pi 会话 id（草稿首轮以它新建会话，之后从文件恢复） */
@@ -96,8 +106,7 @@ export const chatSessionKey = (
   chatScope: string,
   chatId: string,
   databaseName = getChatDatabase()
-): string =>
-  `${databaseName ? `${databaseName.replace(/\.db$/, "")}\u0000` : ""}${chatScope.split(":")[0]}:${chatId}`;
+): string => piConversationKey(databaseName, chatScope, chatId);
 
 /** 会话键 → 对话 id（= chat_session.id）；不是会话键时返回 null */
 export const chatIdFromSessionKey = (key: string): string | null => {
@@ -109,13 +118,30 @@ export const chatIdFromSessionKey = (key: string): string | null => {
 class PiChatSessionManager {
   private readonly sessions = new Map<string, ChatSessionDescriptor>();
   private readonly creating = new Map<string, Promise<EnsuredChatSession>>();
+  private readonly starting = new Map<string, string>();
+  constructor() {
+    subscribePiSessionContexts(change => {
+      for (const [key, descriptor] of this.sessions)
+        if (
+          descriptor.sessionId === change.sessionId &&
+          change.conversationKey &&
+          key !== change.conversationKey
+        )
+          this.sessions.delete(key);
+    });
+  }
 
   public resolveSessionId(
     chatScope: string,
     chatId: string,
     databaseName = getChatDatabase()
   ): string | undefined {
-    return this.sessions.get(chatSessionKey(chatScope, chatId, databaseName))?.sessionId;
+    const key = chatSessionKey(chatScope, chatId, databaseName);
+    return this.starting.get(key) ?? this.sessions.get(key)?.sessionId;
+  }
+
+  public resolveStartingConversationKey(sessionId: string): string | undefined {
+    return [...this.starting].find(([, id]) => id === sessionId)?.[0];
   }
 
   /**
@@ -133,6 +159,16 @@ class PiChatSessionManager {
     const { piSessionFindByScope } = await import("@/commands/piSession");
     const found = await piSessionFindByScope(key);
     if (!found.ok || !found.sessionId || !found.modelRef) return undefined;
+    if (found.context) {
+      if (
+        found.context.context.sessionId !== chatId ||
+        (databaseName &&
+          found.context.context.workspaceId.replace(/\.db$/, "") !==
+            databaseName.replace(/\.db$/, ""))
+      )
+        return undefined;
+      receivePiSessionContext(found.context);
+    }
     this.sessions.set(key, {
       sessionId: found.sessionId,
       providerId: found.modelRef.providerId,
@@ -141,19 +177,29 @@ class PiChatSessionManager {
       cwd: found.cwd ?? "",
       toolUniverse: found.toolSpecs?.map(piToolDefinitionKey).join("\u0000"),
     });
-    registerPiToolSessionContext(found.sessionId, {
-      databaseName,
-      sessionTools: getToolRegistryAgentTools({
-        includeBuiltinSkillTools: true,
-        includeDisabled: true,
+    registerPiToolSessionContext(
+      found.sessionId,
+      {
+        databaseName,
+        sessionTools: getToolRegistryAgentTools({
+          databaseName,
+          includeBuiltinSkillTools: true,
+          includeDisabled: true,
+          toolScope: found.toolScope,
+        })
+          .filter(tool =>
+            found.toolSpecs?.some(spec => piToolDefinitionKey(spec) === piToolDefinitionKey(tool))
+          )
+          .map(tool => ({ ...tool, executor: tool.execute })),
+        conversationKey: key,
         toolScope: found.toolScope,
-      })
-        .filter(tool =>
-          found.toolSpecs?.some(spec => piToolDefinitionKey(spec) === piToolDefinitionKey(tool))
-        )
-        .map(tool => ({ ...tool, executor: tool.execute })),
-      conversationKey: key,
-    });
+        prepare: createToolPreparation(
+          { databaseName, chatId, chatScope, cwd: found.cwd, toolScope: found.toolScope },
+          key
+        ),
+      },
+      found.toolSetId
+    );
     return found;
   }
 
@@ -252,12 +298,27 @@ class PiChatSessionManager {
     lifecycle?: { dispose?: boolean }
   ): Promise<EnsuredChatSession> {
     if (lifecycle?.dispose) await this.disposeByKey(key);
-    initPiToolBridge();
+    const bridgeReady = initPiToolBridge();
     // 宿主登记键（这一次打开）与 pi 会话 id（这条对话）是两回事：前者每次重建都换
     const sessionId = crypto.randomUUID();
     const loadout = prebuilt ?? buildToolLoadout(options);
     const customTools = loadout.specs;
+    const prepare = createToolPreparation(options, key);
+    const toolSetId = registerPiToolSessionContext(
+      sessionId,
+      toolSessionContext(options, loadout, key, prepare)
+    );
+    try {
+      if (bridgeReady) await bridgeReady;
+    } catch (error) {
+      if (toolSetId) releasePiToolSet(toolSetId);
+      throw error;
+    }
+    // session_start 可以等待终端作答，此时创建响应和首个原生上下文都尚未返回。
+    this.starting.set(key, sessionId);
     const outcome = await piSessionCreate(sessionId, {
+      ...(options.extensions === undefined ? {} : { extensions: options.extensions }),
+      ...(toolSetId ? { toolSetId } : {}),
       toolScope: options.toolScope,
       ...(options.databaseName ? { databaseName: options.databaseName } : {}),
       // scope 用会话键（`<scope前缀>:<chatId>`）：渲染层重载后 find-by-scope 靠它收养会话
@@ -273,21 +334,33 @@ class PiChatSessionManager {
       ...(options.persist === false ? { persist: false } : {}),
       ...(customTools.length > 0 ? { customTools, activeToolNames: loadout.activeToolNames } : {}),
       ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
-    });
+    })
+      .catch(error => {
+        if (toolSetId) releasePiToolSet(toolSetId);
+        throw error;
+      })
+      .finally(() => {
+        if (this.starting.get(key) === sessionId) this.starting.delete(key);
+      });
     if (!outcome.ok) {
+      if (toolSetId) releasePiToolSet(toolSetId);
       throw new Error(outcome.error ?? "pi 会话创建失败");
     }
-    registerPiToolSessionContext(sessionId, {
-      databaseName: options.databaseName,
-      sessionTools: loadout.tools,
-      toolScope: options.toolScope,
-      scopedTools: loadout.tools.filter(tool => tool.source === options.toolScope),
-      conversationKey: key,
-      // 子代理继承本会话的工具执行上下文。
-      ...(options.toolContext || options.cwd
-        ? { toolContext: { ...options.toolContext, ...(options.cwd ? { cwd: options.cwd } : {}) } }
-        : {}),
-    });
+    const binding = getPiSessionContext(sessionId) ?? outcome.context;
+    if (binding) {
+      receivePiSessionContext(binding);
+      if (
+        binding.context.sessionId !== options.chatId ||
+        (options.databaseName &&
+          binding.context.workspaceId.replace(/\.db$/, "") !==
+            options.databaseName.replace(/\.db$/, ""))
+      )
+        throw new AgentProtocolError(
+          "SESSION_REPLACED",
+          "会话在启动期间已被原生扩展切换",
+          "unknown"
+        );
+    }
     this.sessions.set(key, {
       sessionId,
       ...(outcome.sessionFile ? { sessionFile: outcome.sessionFile } : {}),
@@ -311,13 +384,107 @@ export interface ChatToolLoadout {
   universe: string;
 }
 
+type ChatToolOptions = Pick<
+  EnsureChatSessionOptions,
+  | "databaseName"
+  | "chatScope"
+  | "chatId"
+  | "cwd"
+  | "toolScope"
+  | "toolContext"
+  | "additionalTools"
+  | "executeAdditionalTool"
+  | "systemPrompt"
+>;
+
+function createToolPreparation(
+  options: Omit<ChatToolOptions, "systemPrompt"> & { systemPrompt?: string },
+  key: string
+): NonNullable<PiToolSessionContext["prepare"]> {
+  return async (target, signal) => {
+    signal.throwIfAborted();
+    const same =
+      target.chatScope === options.chatScope &&
+      target.context.workspaceId.replace(/\.db$/, "") ===
+        options.databaseName?.replace(/\.db$/, "");
+    const configured = {
+      ...options,
+      databaseName: target.databaseConnection?.databaseName ?? target.context.workspaceId,
+      chatId: target.context.sessionId,
+      chatScope: target.chatScope,
+      cwd: target.cwd,
+      toolScope: same ? options.toolScope : undefined,
+      toolContext: same ? options.toolContext : undefined,
+      additionalTools: same ? options.additionalTools : undefined,
+      executeAdditionalTool: same ? options.executeAdditionalTool : undefined,
+      systemPrompt: target.conversationKey === key ? options.systemPrompt : "",
+    };
+    const selected = buildToolLoadout(configured);
+    return {
+      context: toolSessionContext(
+        configured,
+        selected,
+        target.conversationKey,
+        createToolPreparation(configured, target.conversationKey)
+      ),
+      specs: selected.specs,
+      activeToolNames: selected.activeToolNames,
+      ...(configured.systemPrompt === undefined ? {} : { systemPrompt: configured.systemPrompt }),
+    };
+  };
+}
+
+function toolSessionContext(
+  options: Omit<ChatToolOptions, "systemPrompt"> & { systemPrompt?: string },
+  loadout: ChatToolLoadout,
+  key: string,
+  prepare: PiToolSessionContext["prepare"]
+): PiToolSessionContext {
+  const executeAdditional = options.executeAdditionalTool;
+  return {
+    databaseName: options.databaseName,
+    sessionTools: loadout.tools,
+    toolScope: options.toolScope,
+    configuration: {
+      specs: loadout.specs,
+      activeToolNames: loadout.activeToolNames,
+      ...(options.systemPrompt === undefined ? {} : { systemPrompt: options.systemPrompt }),
+    },
+    scopedTools: loadout.tools.filter(tool => tool.source === options.toolScope),
+    conversationKey: key,
+    prepare,
+    ...(options.toolContext || options.cwd
+      ? { toolContext: { ...options.toolContext, ...(options.cwd ? { cwd: options.cwd } : {}) } }
+      : {}),
+    ...(executeAdditional
+      ? {
+          executeToolCall: async (payload, signal) => {
+            const args = payload.args;
+            if (args !== undefined && (!args || typeof args !== "object" || Array.isArray(args)))
+              throw new Error("额外工具参数必须是对象");
+            const result = await executeAdditional(
+              payload.toolName,
+              (args ?? {}) as Record<string, unknown>,
+              { conversationKey: key }
+            );
+            signal.throwIfAborted();
+            return result;
+          },
+        }
+      : {}),
+  };
+}
+
 /**
  * 组装 pi 工具清单：注册表（含 scoped/skill/停用项）+ 额外工具覆盖同名。
  * **按名字排序**——工具定义渲染在请求最前，顺序变化会整条作废提示缓存，而注册表顺序
  * 取决于各 MCP 服务器异步连接完成的先后，必须在这里定死。
  */
-function buildToolLoadout(options: EnsureChatSessionOptions): ChatToolLoadout {
+function buildToolLoadout(
+  options: Pick<EnsureChatSessionOptions, "databaseName" | "toolScope" | "additionalTools">
+): ChatToolLoadout {
   const registryTools = getToolRegistryAgentTools({
+    databaseName: options.databaseName,
     includeBuiltinSkillTools: true,
     includeDisabled: true,
     ...(options.toolScope ? { toolScope: options.toolScope } : {}),

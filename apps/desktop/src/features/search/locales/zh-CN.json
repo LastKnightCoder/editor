@@ -34,7 +34,7 @@
   "command.capture-todo": "添加待办",
   "command.capture-event": "添加日程",
   "command.open-markdown": "打开 Markdown 文件 / 文件夹",
-  "command.import-batch": "批量导入文件夹 / 压缩包…",
+  "command.import-batch": "导入笔记…",
   "command.export-markdown": "导出为 Markdown 压缩包…",
   "command.export-perf-snapshot": "导出性能快照",
   "command.capture-feedback": "截取当前窗口并反馈",

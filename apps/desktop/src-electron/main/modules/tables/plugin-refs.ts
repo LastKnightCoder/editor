@@ -8,7 +8,7 @@ import type { NotebookPlan } from "@/types/vibe-learning";
 import { readDocumentTask } from "../task-assistant/documents";
 import EntitySearchTable from "./entity-search";
 import MaterialTable from "./material";
-import { MATERIAL_SQL, NUMERIC_KINDS } from "./plugin-ref-kinds";
+import { MATERIAL_SQL, NON_ENTITY_REF_PROJECT_ITEM_SQL, NUMERIC_KINDS } from "./plugin-ref-kinds";
 
 const MAX_REFS = 200;
 
@@ -23,7 +23,7 @@ const NOTE_SOURCES: Record<string, { sql: string; search: EntityKind; noteType: 
   },
   // 引用卡片 / 文章的条目正文归被引用的内容，不按项目文档带入
   document: {
-    sql: "SELECT content_id FROM project_item WHERE id = ? AND (ref_type IS NULL OR ref_type = '')",
+    sql: `SELECT content_id FROM project_item WHERE id = ? AND ${NON_ENTITY_REF_PROJECT_ITEM_SQL()}`,
     search: "project_item",
     noteType: "project-item",
   },

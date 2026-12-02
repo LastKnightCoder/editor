@@ -815,7 +815,7 @@ export async function runTopic(
   const prompt = buildTopicPrompt({
     topic: topic.label,
     total: topic.members.length,
-    inProjects: topic.members.filter(member => member.projectId != null).length,
+    inProjects: topic.members.filter(member => member.projectIds.length > 0).length,
     growth,
     rank: {
       position: ctx.topics.filter(other => other.members.length > topic.members.length).length + 1,

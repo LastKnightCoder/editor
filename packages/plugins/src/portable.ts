@@ -189,6 +189,7 @@ export function validatePortablePluginManifest(value: unknown): PortablePluginMa
   }
   if (item.formatVersion !== 3 || item.platform !== "portable" || item.profile !== "web-v1")
     throw new Error("跨端包格式或运行配置不兼容");
+  if (item.agent !== undefined) throw new Error("Agent 运行模块需要 agent-v1 运行配置");
   if (item.apiVersion !== 1 || item.format !== "cjs") throw new Error("插件 API 或入口格式不兼容");
   const metadata = readPluginMetadata(item);
   const main = readPluginFilePath(item.main, ".js");

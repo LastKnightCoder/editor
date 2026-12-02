@@ -5,9 +5,10 @@
 import { calendarColorLabel, formatDateTimeLine } from "./format";
 import { useCalendarI18n, calendarTranslator } from "./i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { truncateEventLocation } from "@tau/shared/calendar-utils";
 import { useMobileContentKit } from "../../services/editorKit";
 import { EditorKitPending } from "../../components/EditorKitPending";
-import { CalendarX2, Trash2 } from "lucide-react";
+import { CalendarX2, MapPin, Trash2 } from "lucide-react";
 import { Editor, type EditorRef } from "@tau/editor";
 import type { Descendant } from "slate";
 import {
@@ -56,6 +57,7 @@ interface EventDraft {
   startTime: number | null;
   endTime: number | null;
   color: string | null;
+  location: string;
   detailContentId: number;
   detailContent: Descendant[];
   /** 开始前毫秒数（全天以当天零点为基准） */
@@ -81,6 +83,7 @@ export function CalendarEventEditPage({
   const contentKit = useMobileContentKit("edit");
   const isDark = useThemeStore(s => s.mode === "dark");
   const editorRef = useRef<EditorRef | null>(null);
+  const locationComposing = useRef(false);
   const [pageContainer, setPageContainer] = useState<HTMLDivElement | null>(null);
   const toolbarController = useMobileEditorToolbarController({ editorRef });
   const originalTimes = useRef<Pick<
@@ -103,6 +106,7 @@ export function CalendarEventEditPage({
     startTime: DEFAULT_START_MINUTE,
     endTime: DEFAULT_END_MINUTE,
     color: null,
+    location: "",
     detailContentId: 0,
     detailContent: createEmptyEditorContent(),
     // 新建日程套用设置里的默认提醒（编辑态加载后被服务端数据覆盖）
@@ -153,6 +157,7 @@ export function CalendarEventEditPage({
           startTime: event.startTime,
           endTime: event.endTime,
           color: event.color,
+          location: event.location ?? "",
           detailContentId: event.detailContentId,
           detailContent,
           reminders,
@@ -249,6 +254,7 @@ export function CalendarEventEditPage({
         endTime: draft.allDay ? null : draft.endTime,
         color: draft.color,
         allDay: draft.allDay,
+        location: draft.location.trim() || null,
       };
       const saved = isEdit
         ? await tauri.calendarEventUpdate({ id: eventId, ...payload })
@@ -467,6 +473,31 @@ export function CalendarEventEditPage({
                 {translate("event.invalidTime")}
               </div>
             ) : null}
+          </div>
+
+          <div className="bg-surface shadow-card mx-[18px] mt-3 flex items-center gap-3 rounded-[20px] px-[18px] py-[15px]">
+            <MapPin size={17} strokeWidth={2} className="text-ink-3 flex-none" aria-hidden />
+            <input
+              value={draft.location}
+              onCompositionStart={() => {
+                locationComposing.current = true;
+              }}
+              onCompositionEnd={event => {
+                locationComposing.current = false;
+                setValue({ location: truncateEventLocation(event.currentTarget.value) });
+              }}
+              onChange={event =>
+                setValue({
+                  location: locationComposing.current
+                    ? event.target.value
+                    : truncateEventLocation(event.target.value),
+                })
+              }
+              placeholder={translate("event.locationPlaceholder")}
+              aria-label={translate("event.location")}
+              enterKeyHint="done"
+              className="text-ink-1 placeholder:text-ink-3 min-w-0 flex-1 border-none bg-transparent text-[14px] font-bold outline-none"
+            />
           </div>
 
           <div className="bg-surface shadow-card mx-[18px] mt-3 rounded-[20px] p-[18px]">

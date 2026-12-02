@@ -51,13 +51,19 @@ import {
   listOnlineVideoCache,
 } from "@/commands/online-video-cache";
 import { getVideoProviders } from "@/commands/plugin-video";
+import {
+  clearOnlineAudioCache,
+  deleteOnlineAudioCache,
+  listOnlineAudioCache,
+} from "@/commands/online-audio-cache";
+import { getAudioProviders } from "@/commands/plugin-audio";
 import { SettingsGroup } from "../components/SettingsGroup";
 
 type Media = "video" | "audio" | "image";
 type Source = "remote" | "online";
 type SourceFilter = "all" | Source;
 
-type BucketKey = "remoteVideo" | "onlineVideo" | "remoteAudio" | "remoteImage";
+type BucketKey = "remoteVideo" | "onlineVideo" | "remoteAudio" | "onlineAudio" | "remoteImage";
 
 /** 桶内条目（与桶无关的统一形状；remove 闭包持有各命令所需的删除键） */
 interface RawItem {
@@ -139,6 +145,26 @@ const BUCKETS: Bucket[] = [
         remove: () => deleteRemoteAudioCacheEntry(item.id),
       })),
     clear: clearRemoteAudioCache,
+  },
+  {
+    key: "onlineAudio",
+    media: "audio",
+    source: "online",
+    message: "bucket.onlineAudio",
+    list: async () => {
+      const { providers } = getAudioProviders();
+      return (await listOnlineAudioCache()).map(item => ({
+        id: item.id,
+        name: item.title || "",
+        nameMessage: item.title ? undefined : "item.untitledAudio",
+        subtitle:
+          providers.find(provider => provider.id === item.providerId)?.name ?? item.providerId,
+        fileSize: item.fileSize,
+        localPath: item.localPath,
+        remove: () => deleteOnlineAudioCache(item.id),
+      }));
+    },
+    clear: clearOnlineAudioCache,
   },
   {
     key: "remoteImage",

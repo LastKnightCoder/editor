@@ -4,7 +4,6 @@ import { isAbsolute, join, relative } from "node:path";
 import { isSafeResource } from "@tau/collaboration";
 import { RESOURCE_REFERENCE_PREFIX, resourceReferenceId } from "@tau/db-schema/replication";
 import databaseModule from "../database";
-import PathUtil from "../../utils/PathUtil";
 
 export async function prepareLibraryResourceReference(
   database: { name: string; db: Database.Database },
@@ -13,7 +12,18 @@ export async function prepareLibraryResourceReference(
   check: () => void,
   field = ""
 ): Promise<string> {
-  check();
+  const context = databaseModule.replicaResourceContext(database.name);
+  const assertCurrent = () => {
+    check();
+    const current = databaseModule.replicaResourceContext(database.name);
+    if (
+      databaseModule.getDatabase(database.name) !== database.db ||
+      current.locationId !== context.locationId ||
+      current.directory !== context.directory
+    )
+      throw new Error("资源准备期间资料库来源已变化，原正文保留");
+  };
+  assertCurrent();
   if (reference.startsWith(RESOURCE_REFERENCE_PREFIX)) {
     if (
       !database.db
@@ -30,8 +40,8 @@ export async function prepareLibraryResourceReference(
   }
   if (database.db.inTransaction) throw new Error("资源读取不能持有业务写锁");
   const actual = await realpath(path),
-    root = await realpath(join(PathUtil.getAppDir(), "resources"));
-  check();
+    root = await realpath(join(context.directory, "resources"));
+  assertCurrent();
   const within = relative(root, actual);
   if (
     !within ||
@@ -40,5 +50,5 @@ export async function prepareLibraryResourceReference(
     isAbsolute(within)
   )
     throw new Error("库外文件尚未导入托管资源，原引用保留");
-  return databaseModule.importReplicaResource(database.name, actual, check);
+  return databaseModule.importReplicaResource(database.name, actual, assertCurrent);
 }

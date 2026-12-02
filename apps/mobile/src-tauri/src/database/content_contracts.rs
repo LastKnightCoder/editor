@@ -206,7 +206,7 @@ pub(super) fn dictionary(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
-type Relation = (String, String, String, String);
+type Relation = (String, String, String, String, String);
 fn relations(content: &Value, contracts: &Value) -> Result<Vec<Relation>, String> {
     fn visit(
         node: &Value,
@@ -262,10 +262,39 @@ fn relations(content: &Value, contracts: &Value) -> Result<Vec<Relation>, String
             }
             result.push((
                 node_id.to_owned(),
+                "entityRef".to_owned(),
                 token(&reference["sourceId"])?.to_owned(),
                 kind.to_owned(),
                 token(&reference["entityId"])?.to_owned(),
             ));
+        }
+        // 时间戳的来源可以是视频笔记或音频笔记，截图只来自视频
+        let optional: Option<&[&str]> =
+            match (contract["owner"].as_str(), contract["type"].as_str()) {
+                (Some("host.video-timestamp"), Some("video-timestamp")) => {
+                    Some(&["video-note", "audio-note"])
+                }
+                (Some("host.video-screenshot"), Some("video-screenshot")) => Some(&["video-note"]),
+                _ => None,
+            };
+        if let Some(kinds) = optional {
+            let reference = &node["source"];
+            if let Some(kind) = reference["kind"]
+                .as_str()
+                .filter(|kind| kinds.contains(kind))
+            {
+                if let (Ok(source), Ok(entity)) =
+                    (token(&reference["sourceId"]), token(&reference["entityId"]))
+                {
+                    result.push((
+                        node_id.to_owned(),
+                        "videoSource".to_owned(),
+                        source.to_owned(),
+                        kind.to_owned(),
+                        entity.to_owned(),
+                    ));
+                }
+            }
         }
         for child in node["children"]
             .as_array()
@@ -354,6 +383,7 @@ pub(super) fn ensure_source(tx: &rusqlite::Connection, now: i64) -> Result<Optio
             ("whiteboard", "white_boards"),
             ("content", "contents"),
             ("video-note", "video_notes"),
+            ("audio-note", "audio_note_sources"),
         ] {
             let mut rows = tx
                 .prepare(&format!("SELECT id,create_time FROM {table}"))
@@ -482,7 +512,7 @@ pub(super) fn write(
             .entry(reference.map_err(|e| fail(&e.to_string()))?)
             .or_default() -= 1;
     }
-    for (_, source, kind, entity) in &next {
+    for (_, _, source, kind, entity) in &next {
         *deltas
             .entry((source.clone(), kind.clone(), entity.clone()))
             .or_default() += 1;
@@ -563,10 +593,10 @@ pub(super) fn write(
         [&document_id],
     )
     .map_err(|e| fail(&e.to_string()))?;
-    for (node, source, kind, entity) in next {
+    for (node, slot, source, kind, entity) in next {
         tx.execute(
-            "INSERT INTO content_entity_relations VALUES (?1,?2,'entityRef',?3,?4,?5)",
-            params![document_id, node, source, kind, entity],
+            "INSERT INTO content_entity_relations VALUES (?1,?2,?3,?4,?5,?6)",
+            params![document_id, node, slot, source, kind, entity],
         )
         .map_err(|e| fail(&e.to_string()))?;
     }

@@ -1,4 +1,5 @@
 {
   "failure.http": "影片下載失敗：HTTP {{status}}",
-  "failure.arguments": "缺少影片連結或本機路徑"
+  "failure.arguments": "缺少影片連結或本機路徑",
+  "failure.not-video": "連結回傳的不是影片檔案，請使用影片直連，或透過對應的影片來源外掛新增"
 }

@@ -19,7 +19,10 @@ export const whiteboardDirectoryReplicationPolicy = {
     white_board_content_ids: "projection",
     active_white_board_content_id: "local",
   },
-  triggerRoles: { trg_entity_identity_white_boards_delete: "fact" },
+  triggerRoles: {
+    trg_entity_identity_white_boards_delete: "fact",
+    linked_tags_white_boards_update: "fact",
+  },
 } satisfies TablePolicy;
 
 export const cardReplicationPolicy = {
@@ -38,6 +41,9 @@ export const cardReplicationPolicy = {
     dc_task_source_cards_update: "notification",
     dc_task_source_cards_delete: "notification",
     trg_entity_identity_cards_delete: "fact",
+    linked_tags_cards_insert: "fact",
+    linked_tags_cards_update: "fact",
+    linked_tags_cards_identity: "fact",
   },
 } satisfies TablePolicy;
 
@@ -61,6 +67,9 @@ export const articleReplicationPolicy = {
     trg_entity_identity_articles_delete: "fact",
     content_article_title_intent: "projection",
     content_article_initial_title_intent: "projection",
+    linked_tags_articles_insert: "fact",
+    linked_tags_articles_update: "fact",
+    linked_tags_articles_identity: "fact",
   },
 } satisfies TablePolicy;
 
@@ -163,4 +172,16 @@ export default {
   statistic: { pending: ["历史统计快照载荷与唯一性待核验"] },
   video_note_item: { pending: ["视频／正文引用与实体身份投影尚未接线"] },
   video_notes: { pending: ["媒体来源、转录与资源引用尚未接线"] },
+  audio_note_sources: {
+    pending: ["音频来源资源、转录／说话人合并及跨端实体身份尚未接线"],
+  },
+  audio_note_entries: {
+    policy: {
+      references: [
+        { columns: ["source_id"], targetTable: "audio_note_sources", targetColumns: ["id"] },
+        { columns: ["content_id"], targetTable: "contents", targetColumns: ["id"], retains: true },
+      ],
+    },
+    pending: ["音频笔记正文持有、删除与实体身份生命周期尚未接线"],
+  },
 } satisfies MainReplicationDeclarations;

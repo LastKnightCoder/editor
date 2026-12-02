@@ -89,7 +89,7 @@ it("读到本机数字 ID 后仍携带原稳定引用写入，切换来源时忽
   document.body.append(host);
   try {
     await act(async () => root.render(<Probe target={first} />));
-    let pending: Promise<void> | void;
+    let pending: ReturnType<NonNullable<DatabaseHookResult["onDataChange"]>> | undefined;
     act(() => {
       pending = result!.onDataChange!(
         { columns: [], rows: [] },

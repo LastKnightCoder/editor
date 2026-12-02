@@ -14,6 +14,7 @@ export {
 } from "./backend-manifest.ts";
 
 export { comparePluginVersions } from "./version.ts";
+export { readAgentPluginManifest, type AgentPluginManifest } from "./agent-manifest.ts";
 export { PLUGIN_CATEGORIES, isPluginCategory, type PluginCategory } from "./categories.ts";
 export {
   parseLocalizedReadmeFilename,
@@ -67,7 +68,8 @@ export interface LegacyPluginManifest {
 
 export type PluginManifest =
   | LegacyPluginManifest
-  | import("./unified.ts").UnifiedDesktopPluginManifest;
+  | import("./unified.ts").UnifiedDesktopPluginManifest
+  | import("./unified.ts").UnifiedAgentPluginManifest;
 
 /** 宿主内部传输的已读取产物，不属于作者运行时 API。 */
 export interface DevelopmentPluginPackage {
@@ -83,7 +85,8 @@ export function validatePluginManifest(value: unknown): PluginManifest {
   const item = value as Record<string, unknown>;
   if (item.formatVersion === 4) {
     const manifest = validateUnifiedPluginManifest(item);
-    if (manifest.profile !== "desktop-v1") throw new Error("插件未声明桌面后台运行配置");
+    if (manifest.profile !== "desktop-v1" && manifest.profile !== "agent-v1")
+      throw new Error("插件未声明桌面运行配置");
     return manifest;
   }
   if (

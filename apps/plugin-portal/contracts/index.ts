@@ -406,10 +406,37 @@ export const APP_FEEDBACK_LIMITS = {
   perVisitorDaily: 5,
   perIpDaily: 20,
   note: 4000,
+  reply: 2000,
+  /** 每条反馈里用户最多追加的回复数 */
+  userRepliesPerFeedback: 20,
+  /** 每个匿名身份每天（UTC）最多追加的回复数 */
+  userRepliesPerVisitorDaily: 20,
+  /** GET mine 单次最多返回的反馈条数 */
+  inboxItems: 50,
 } as const;
 export type AppFeedbackKind = "bug" | "idea" | "other";
-export type AppFeedbackStatus = "new" | "doing" | "done" | "ignored";
+/** 内部处理状态，只有管理员可见。 */
+export type AppFeedbackStatus = "new" | "doing" | "waiting_user" | "done" | "ignored";
+/**
+ * 反馈者看到的状态。由服务端单独存储：内部改为 new/doing/waiting_user/done 时同步为
+ * received/doing/waiting_user/done；改为 ignored 时保持原值，反馈者看不到任何变化。
+ */
+export type AppFeedbackPublicStatus = "received" | "doing" | "waiting_user" | "done";
+export type AppFeedbackReplyAuthor = "staff" | "user";
 export type AppFeedbackAttachmentKind = "image" | "log" | "perf";
+export interface AppFeedbackReply {
+  id: string;
+  author: AppFeedbackReplyAuthor;
+  /** staff 回复 1 至 2000 字；user 回复带附件时可为空串 */
+  body: string;
+  /** staff 请求补充时希望对方附带的内容，客户端据此展开回复框的对应部分；其余为空数组 */
+  requests: AppFeedbackAttachmentKind[];
+  /** 只有 user 回复会有；反馈者看到的是自己附件的元数据，内容只能经管理员接口读取 */
+  attachments: AppFeedbackAttachment[];
+  /** 写下 staff 回复的管理员 GitHub login；只在管理接口返回，旧回复为 null */
+  staffLogin?: string | null;
+  createdAt: string;
+}
 /** 用户可整体关闭；字段均为客户端自报，仅作排查参考。 */
 export interface AppFeedbackContext {
   appVersion?: string;
@@ -446,8 +473,11 @@ export interface AppFeedbackSummary {
   visitorId: string;
   appVersion: string | null;
   platform: string | null;
+  /** 首次提交与全部回复的附件合计 */
   imageCount: number;
   hasLogs: boolean;
+  /** 最近一条回复的作者；为 user 时列表标出「用户有新回复」 */
+  lastReplyAuthor: AppFeedbackReplyAuthor | null;
   createdAt: string;
 }
 export interface AppFeedbackDetail extends AppFeedbackSummary {
@@ -455,7 +485,12 @@ export interface AppFeedbackDetail extends AppFeedbackSummary {
   context: AppFeedbackContext | null;
   note: string;
   revision: number;
+  /** 只含首次提交的附件；回复的附件挂在各自的 reply 上 */
   attachments: AppFeedbackAttachment[];
+  publicStatus: AppFeedbackPublicStatus;
+  publicUpdatedAt: string;
+  /** 按 createdAt 正序 */
+  replies: AppFeedbackReply[];
   updatedAt: string;
 }
 export interface AppFeedbackFilter {
@@ -471,4 +506,84 @@ export interface AppFeedbackUpdate {
   status?: AppFeedbackStatus;
   note?: string;
   revision: number;
+}
+/** 管理员回复，可在同一事务里改状态（「请求补充」= waiting_user，「已修复并告知」= done）。 */
+export interface AppFeedbackStaffReplyInput {
+  body: string;
+  status?: AppFeedbackStatus;
+  /** 只在 status 为 waiting_user 时允许非空，元素不重复 */
+  requests?: AppFeedbackAttachmentKind[];
+  revision: number;
+  clientRequestId: string;
+}
+/**
+ * 反馈者追加回复：multipart 的 meta 字段，附件字段与提交相同（image 可重复、log、perf）。
+ * body 与附件至少有一项。
+ */
+export interface AppFeedbackUserReplyInput {
+  body: string;
+  clientRequestId: string;
+}
+/** 反馈者自己能看到的一条反馈：不含联系方式、环境、内部备注与内部状态。 */
+export interface AppFeedbackMineItem {
+  id: string;
+  kind: AppFeedbackKind;
+  message: string;
+  /** 首次提交附带的截图数 */
+  imageCount: number;
+  status: AppFeedbackPublicStatus;
+  replies: AppFeedbackReply[];
+  createdAt: string;
+  /** 只在对反馈者可见的变化时更新：管理员回复、对外状态变化、反馈者自己回复 */
+  publicUpdatedAt: string;
+}
+export interface AppFeedbackInbox {
+  items: AppFeedbackMineItem[];
+  /** 下次轮询作为 since 传回；取服务端时钟，客户端不用本机时间 */
+  serverTime: string;
+}
+
+// ── 管理接口（WorkerEntrypoint `AdminApi`，只经服务绑定调用，无公网路由） ──
+
+/** 统一管理后台核身后传入的管理员；服务端信任服务绑定来源，不再自行鉴权。 */
+export interface AdminActor {
+  githubId: string;
+  login: string;
+}
+export type AdminResult<T> =
+  | { data: T }
+  | { error: { status: number; code: ErrorCode; message: string } };
+export interface AppFeedbackListInput extends AppFeedbackFilter {
+  cursor?: string | null;
+}
+/** 附件内容以流返回，由调用方原样转发。 */
+export interface AppFeedbackAttachmentFile {
+  body: ReadableStream<Uint8Array>;
+  mime: string;
+  size: number;
+  /** 图片可内联查看；日志一律按下载处理 */
+  inline: boolean;
+  filename: string;
+}
+export interface FeedbackAdminApi {
+  listFeedback(
+    actor: AdminActor,
+    input: AppFeedbackListInput
+  ): Promise<AdminResult<AppFeedbackPage>>;
+  getFeedback(actor: AdminActor, id: string): Promise<AdminResult<AppFeedbackDetail>>;
+  updateFeedback(
+    actor: AdminActor,
+    id: string,
+    input: AppFeedbackUpdate
+  ): Promise<AdminResult<AppFeedbackDetail>>;
+  replyFeedback(
+    actor: AdminActor,
+    id: string,
+    input: AppFeedbackStaffReplyInput
+  ): Promise<AdminResult<AppFeedbackDetail>>;
+  getAttachment(
+    actor: AdminActor,
+    feedbackId: string,
+    attachmentId: string
+  ): Promise<AdminResult<AppFeedbackAttachmentFile>>;
 }

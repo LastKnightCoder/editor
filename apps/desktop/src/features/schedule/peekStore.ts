@@ -7,12 +7,21 @@ import type { CalendarEvent } from "@/types";
 
 interface PeekState {
   event: CalendarEvent | null;
+  revision: number;
   peek: (event: CalendarEvent) => void;
   close: () => void;
+  receive: (revision: number, eventId: number, event: CalendarEvent | null) => void;
 }
 
 export const usePeekStore = create<PeekState>(set => ({
   event: null,
-  peek: event => set({ event }),
-  close: () => set({ event: null }),
+  revision: 0,
+  peek: event => set(state => ({ event, revision: state.revision + 1 })),
+  close: () => set(state => ({ event: null, revision: state.revision + 1 })),
+  receive: (revision, eventId, event) =>
+    set(state =>
+      state.revision === revision && state.event?.id === eventId
+        ? { event, revision: state.revision + 1 }
+        : state
+    ),
 }));

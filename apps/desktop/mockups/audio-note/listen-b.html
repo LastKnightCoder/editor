@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<title>音频笔记 · 方案 B 波形在左栏</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<link rel="stylesheet" href="../video-note/vn.css?v=1" />
+<link rel="stylesheet" href="an.css?v=1" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div class="mock-note">
+  <h3>方案 B：波形在左栏顶部，和视频笔记同位</h3>
+  左栏是「波形条 + 转录」，右栏是笔记并且顶到条目头下方。版面和视频笔记 A 剧场完全一致，只是画面换成波形。
+  <ul>
+    <li>波形宽度约为 A 的一半；章节名只显示当前一章，其余章节只留分隔线，悬停看名字。</li>
+    <li>笔记刻度、书签、摘当前句、录音状态都和 A 相同；说话人区分是可选能力，页顶可开关对比。</li><li>「小宇宙单集」演示插件来源：标题栏显示节目名，可回原单集；音频已缓存到本机，转录与波形照常。</li>
+    <li class="pro">＋ 与视频笔记同一个版面，切换两种笔记不用重新找东西；笔记栏多出约 110px 高度。</li>
+    <li class="con">－ 波形窄，一小时以上的录音里每根柱代表的时间更长，停顿和段落不如 A 好认。</li>
+  </ul>
+</div>
+
+<div class="stage"><div class="win" id="win"></div></div>
+
+<script type="module">
+import { view, mount, shell, frameLayout, head, toggle, strip, recStrip, transcriptList, notesHead, noteDoc, chatCol, trEmpty, trBusy, trRec, SEGMENTS } from "./an.js?v=1";
+
+const STATES = [
+  ["listen", "边听边记"],
+  ["sel", "划词摘录"],
+  ["chat", "展开对话"],
+  ["rec", "录音中"],
+  ["online", "小宇宙单集"],
+  ["busy", "转录中"],
+  ["none", "未转录"],
+];
+
+mount("listen-b.html", STATES, s => {
+  const L = frameLayout(860);
+  const chat = s === "chat";
+  const rec = s === "rec";
+  const online = s === "online";
+  const dock = chat && L.w >= 1200;
+  const chatW = 340;
+  const avail = dock ? L.w - chatW : L.w;
+  const readW = Math.max(440, Math.min(700, Math.round(avail * 0.54)));
+  const n = Math.round((readW - 58) / 4.5);
+
+  const tr = rec ? trRec() : s === "none" ? trEmpty() : s === "busy" ? trBusy()
+    : `<div class="vn-scroll">${transcriptList({ sel: s === "sel" ? 6 : -1, online })}</div>`;
+  const trMeta = rec || s === "none" ? "" : s === "busy" ? "· 识别中" : `${view.speakers ? "· 2 位说话人 " : ""}· 按 AI 章节分组`;
+  const trTools = rec || s === "none" || s === "busy" ? "" :
+    `<button class="ib" title="在转录中查找（⌘F）"><i data-lucide="search"></i></button><button class="ib on" title="跟随播放滚动"><i data-lucide="locate-fixed"></i></button>`;
+
+  const read = `
+    <div class="vn-col fix br" style="width:${readW}px">
+      ${rec ? recStrip({ n, narrow: true }) : strip({ n, narrow: true, showMark: s === "sel" ? 2 : -1, chapters: s !== "none" && s !== "busy" })}
+      <div class="vn-sec" style="padding-left:24px"><b>转录</b><span>${trMeta}</span><span class="sp"></span>${trTools}</div>
+      ${tr}
+    </div>`;
+
+  const notes = `
+    <div class="vn-col grow vn-notes" style="position:relative">
+      ${notesHead({ rec })}
+      <div class="vn-scroll">${noteDoc({ typing: s !== "none", rec, online })}</div>
+      ${chat && !dock ? `<div class="vn-drawer" style="left:0">${chatCol()}</div>` : ""}
+    </div>`;
+  const chatDock = dock ? `<div class="vn-col fix bl" style="width:${chatW}px">${chatCol()}</div>` : "";
+  const state = rec ? "rec" : online ? "cache" : s === "none" ? "none" : s === "busy" ? "busy" : "ok";
+
+  return shell(L, `
+    ${head({ state, online, right: rec ? "" : toggle("message-circle", chat ? "收起对话" : "展开对话", chat, "⌘J") })}
+    <div class="vn-body">${read}${notes}${chatDock}</div>`);
+});
+</script>
+</body>
+</html>

@@ -7,6 +7,7 @@
 ## 插件页面与作者 API
 
 - 页面声明 `dockable: true` 后可在主窗口的用户操作中调用 `handle.open(params, { placement: "dock" })`。命令面板沿用 commands.register。右栏通过单个 plugin-page 视图承载，按启用代次 mountId 和 instanceId 保持组件身份；放大只改外框，同参数身份更新 props。停用、注销与切库回收目标（包括被网页盖住的来源）。插件上下文与守卫按展示位置隔离，网页覆盖期间 Activity 保留组件状态并暂停 effect。
+- `ctx.app.open(ref, { placement: "dock" })` 把卡片、文章、项目文档与日记压进右栏历史栈（`features/content-dock`），主对话仍进对话栏；校验在 `PluginHost.readOpenOptions`，白板、项目等整页内容与插件内容不进右栏。
 - `ctx.app.openWeb(url)` 在用户操作中打开主窗口 HTTP(S) 网页，使用宿主的网页右栏和原有浏览分区。显式右栏请求在独立窗口、移动端及浏览器预览拒绝。网页加载和工具栏由宿主负责。
 
 - 插件页面统一经 `features/plugins/pages/plugin-page.page.tsx` 承载，动态定义只在 `DesktopPluginRuntime` 登记，Page 栈机与双注册表不动。承载参数为 pluginId/pageId/instanceId + 标量参数 JSON；single 页每插件页面一实例，params 页默认按完整参数去重、可自定义 getId；`open()` 缺省传空参数，返回/前进保留栈条目自己的参数。
@@ -16,15 +17,35 @@
 - 生产装配：`DesktopPluginProvider` 不默认注册任何业务插件（主题切换示例只在测试夹具）；用户从插件中心安装，生产包禁用 ZIP 安装（开发模式保留）；官方插件与模板以 plugins/ 下的 Git submodule 维护独立 GitHub 历史，主仓库固定提交，安装到 `~/.editor/plugins`。开发构建的「插件开发台」（plugin-workbench.page）只提供已安装插件的调试命令，不承载动态编辑器实验。
 - 已启用状态：`plugin-local:set-enabled` 写主进程 `plugins/.enabled.json`（唯一写入者），窗口 localStorage 仅镜像，不反向导入；首次发现默认停用，旧 `.editor-enabled.json` 不读取；写入广播 `plugin-local:state-changed` 各窗口重读权威快照；SDK Node 入口 local-state 只读。普通页面插件即时启停，静态内容插件完整重启后生效；活跃内容插件须停用并重启后卸载，切库不改变编辑器快照。
 
+插件目录发现与包加载分离：`plugin-discovery` 只读取和验证清单兼容性，模板额外读取经摘要校验的界面词典，不遍历站点资源。`plugin-local:scan` 交付清单、启用状态、来源和维护状态；渲染宿主先登记元信息，在原有激活时机通过 `plugin-local:load` 请求代码快照。请求绑定清单摘要，主进程复验启用状态、来源、维护状态与包身份，包变化时明确拒绝，调用方刷新后重试。
+
+`PluginPackageLoader` 在主进程按插件身份共享已验证快照和并发加载任务；启动内容检查、窗口宿主、后台插件、同步与发布共用该入口。缓存限于当前进程，首次加载完整校验声明的文件，命中缓存仍复验文件指纹，变化后重新核验摘要；更新、回滚应用与卸载提交后使对应快照失效，在途旧代次不能交付。已生效的内容插件启动快照独立保留，继续遵循重启生效规则。加载诊断记录插件 ID、读取文件数与字节数、累计读取和哈希耗时及总耗时；并发文件的累计读取耗时不可与总耗时相加。
+
+安装、更新恢复与发布模板时保留完整包校验。模板列表只提供元信息与词典，实际发布通过 `readTemplatePackage` 取得经完整校验的站点字节快照，后续发布不再重读作者目录。
+
 应用根部注入响应式插件环境，DesktopPluginRuntime 的语义 navigation 入口复用真实侧栏模型；插件页通过 PortalScope/UiHostProvider 接浮层仲裁。显式开发目录、格式 3 装配及独立内容转换边界见[跨端插件宿主](/docs/architecture/plugin-portability.md)。
 
 插件环境的 connect 也提供窗口前后台生命周期，页面保活与应用恢复分开处理；事件、防抖与注销边界统一见[应用前后台生命周期](/docs/architecture/plugin-portability.md#应用前后台生命周期)。
 
 插件材料动作走 `material:resolve-ref` / `material:create-card`：按不透明稳定身份解析规范编号，正文准备完成后再在同一 SQLite 事务内复验材料快照、创建卡片并写谱系；结果由 PluginHost 统一提示。该写事件同时触发脉络与索引刷新，引用格式及跨端边界见[摘录与材料动作](/docs/architecture/plugin-portability.md#摘录与材料动作)。
 
-桌面固定中心安装接受格式 1/2/3/4，目录、详情、版本与下载使用 v2，宿主提供实际应用版本及 `web-v1`、`desktop-v1` 运行配置。包类型、平台和运行要求分别解析；格式版本只用于读取协议。Web 前端与本机后台保留各自模块访问范围，后台 API、作用域、启停、逐版本授权与系统审核沿用现有契约。
+桌面固定中心安装接受格式 1/2/3/4，目录、详情、版本与下载使用 v2，宿主提供实际应用版本及 `web-v1`、`desktop-v1`、`agent-v1` 运行配置。包类型、平台和运行要求分别解析；格式版本只用于读取协议。Web 前端与本机后台保留各自模块访问范围，后台 API、作用域、启停、逐版本授权与系统审核沿用现有契约。
 
 格式 3/4 从实际定义识别静态贡献；格式 2 保留 editor/whiteboard 声明校验。安装复用原事务、启停和启动快照，原始清单、文件及摘要不改写；下载前后复查精确发行版本，暂存、恢复与启动对账来源。正式构建忽略调试中心覆盖，所有 portable 包须来自固定中心。具体清单、最低版本及历史读取边界见[跨端插件架构](/docs/architecture/plugin-portability.md)。
+
+Agent 提供方通过普通插件的 `context.agentExtensions.register` 注册到工作区目录，整个插件激活成功后发布。停用取消准备中的候选并撤销发现，重新启用以新 generation 接管；提供方身份包含原插件与工作区。`context.agentExtensions.runtime` 按登记时包清单准备不可变代码引用；会话入口捕获资料库与提供方快照，由 PiSessionHost 在启动前取得模块租约并解析物理入口。list 描述当前资料库为新会话启用的已准备扩展，登记或 prepare 本身不启动会话。已运行实例及其托管子 Agent 分别持有原版本到真实进程退出，插件更新或卸载不替换在途代码。
+
+桌面插件 Provider 在子组件的启动副作用前登记 Agent 初始化等待，工作区身份、本地管理器和扫描任务均接入后才开放发现；失败与取消传回原调用。原生运行模块的宿主服务显式绑定完整会话代次，服务目录按物理会话创建并固定所属客户端，二进制资源存储由主进程共享，租约分别归运行时和会话作用域持有。编译、视频与 Git 继续调用现有执行器；公开方法和资源用法见[运行模块宿主服务](/plugins/tau-plugin-template/docs/agents.md#宿主服务)。
+
+浏览器回调服务的引用拥有者与调用会话分别定位：引用按原插件、工作区、方法版本和注册代次路由到原窗口中的实际目录，执行身份保留调用方当前逻辑会话。切库不把引用重新绑定到目标库同名实现；拥有者释放或被替换后明确失败。在途回调继续接收原 signal、独立进度与取消，不能采用已释放实例的迟到结果。
+
+格式 4 的 `agent-v1` profile 声明会话进程中的 Node 运行模块；agent.modules 与 agent.assets 纳入同一包的完整性清单和安装事务。纯 Web、原有后台与 Agent 模块的运行要求分别协商，桌面包不能依靠把模块藏进 Skill 文档获得执行入口。运行模块和原生绑定契约见 [插件包说明](/packages/plugins/README.md#agent-运行模块)。
+
+Tau Agent 包可用 agent.engines.pi 声明 semver 范围，安装事务与会话模块加载复用同一个判断。主进程的安装判断读取锁定的 Pi 依赖版本；清单约束随不可变模块租约传给容器，容器在 import 前按实际 SDK VERSION 复核。不匹配或缺少约束的 Pi 契约模块跳过并通过会话错误通道报告，其他模块继续装配，不删除安装和配置。原生 Pi 生态包不额外强制 peerDependencies 兼容门槛，作者用法见[声明 Pi 兼容范围](/plugins/tau-plugin-template/docs/agents.md#声明-pi-兼容范围)。
+
+Pi 包的安装和来源选择由普通插件提供，核心不识别生态包名。官方插件子仓库 `plugins/tau-plugin-pi-extensions` 使用已发布的精确版本 SDK、普通后台与 Pi 原生包管理器安装 npm、Git 和本地来源；本地资源先复制，成功且安装进程真正退出后才发布独立快照。安装队列按任务身份查询、取消和恢复，失败或取消不发布资源；任务记录存于插件存储，由随插件激活存在的核对者按身份查询后台并只应用一次，页面只负责展示。后台未获授权时 `plugin-backend:state` 返回 `blocked`，插件据此提示授权。新会话采用已启用来源，活动会话保持原快照；移除来源不删除可能被原生后台任务引用的缓存。
+
+后台停止以操作系统退出确认为完成条件，退出回执本身不释放在途外部工具。Windows 外部工具创建时加入 Job，父宿主或启动器退出回收整个进程树；原生 Unicode 环境块保留显式配置中的空字符串，命令发现使用生产环境中的 PATH/PATHEXT。
 
 ## 桌面插件窗口
 
@@ -48,7 +69,7 @@
 
 文件语音识别的公共契约与运行时在 [@tau/asr](/packages/asr/README.md)。`transcription` 仍是 BACKGROUND 模块：窗口文件与分段命令通过内置 `createLocalFileASR`，结果交回现有媒体流程；`whisper-engine.ts` 复用既有程序与模型目录，先由 ffmpeg 转为 16 kHz 单声道 PCM Int16 WAV，每次识别独占临时目录，进程正常退出且本次 SRT 可读才交付结果；Windows XXL 的特定退出阶段故障按下述完成证明恢复。词级结果保留原始对齐；旧媒体字段仅在宿主结果扩展 `sourceResult` 中保留，不把推断置信度或字幕末尾时刻当作公共 ASR 的测量值。
 
-本地文件转录设置按引擎保存 Whisper 型号与 Qwen3-ASR 型号。旧设置沿用 Whisper 和原有的词级、AI 断句偏好。视频笔记按任务快照执行「本次转录设置」，学习资料与文件导入在任务开始时读取默认设置。纯文字跳过对齐与 AI，字幕可组合自动或 AI 断句和逐词时间保留；AI 用到的词级时间仅在用户选择保留时随视频笔记保存。
+本地文件转录设置按引擎保存 Whisper 型号与 Qwen3-ASR 型号。旧设置沿用 Whisper 和原有的词级、AI 断句偏好。视频与音频笔记按任务快照执行「本次转录设置」（音频笔记另有说话人区分与人数），学习资料与文件导入在任务开始时读取默认设置。纯文字跳过对齐与 AI，字幕可组合自动或 AI 断句和逐词时间保留；AI 用到的词级时间仅在用户选择保留时随视频笔记保存。
 
 Qwen3-ASR 0.6B / 1.7B 按平台分发。Windows x64 可选 audio.cpp CPU 或 Vulkan GPU（默认 CPU），共用 Q8 GGUF 识别、对齐权重；macOS 14 及以上的 Apple Silicon 使用 MLX。首次使用时主进程从 Tau 发布域名下载完整运行包，经客户端内置的大小与 SHA-256 校验后解压，Windows 解压后执行程序版本检查，Mac 验证解释器与 Metal 可用再启用。同一版本由识别模型和对齐模型共用；Windows 的 CPU 和 GPU 包按各自摘要独立安装；设置和单次任务都可选择运行设备。选择 Qwen 时，设置与单次转录异步检测本机显卡。GPU 包安装前通过 Win32_VideoController 的名称、PCI 厂商、驱动状态与系统 Vulkan 加载器给出候选建议；安装后使用运行包的 Vulkan 枚举核实，并在每次 GPU 转录前重新枚举。界面和转录按相同顺序挑选硬件，优先独显、同类优先 NVIDIA。软件设备不参与转录。枚举失败或没有可用设备时建议 CPU，检测不会改写用户的设备选项或触发下载。Windows 运行包内含 x64 程序和 DLL，Mac 运行包内含 Python 与 MLX。两端均可离线推理。[运行包发布](/docs/guides/ops-client-build-install.md#qwen-运行包发布到-r2)。识别权重与共享 ForcedAligner 可从 ModelScope 或 Hugging Face 下载，两源使用同一权重 SHA-256，校验后发布。推理使用本地模型与临时 WAV；Qwen 字幕由对齐词聚合，纯文字任务只需识别模型。Windows 适配器将 16 kHz 采样点转换为毫秒，并结合原文标点聚合字幕；自动识别时原生 CLI 只导出正文，结果语言记作 und。语言检测未报告置信度时省略该值。
 
@@ -77,7 +98,8 @@ Mac helper 独立打包在 `bin/darwin/Tau Speech Helper.app`，macOS 26 上采�
 - 播客由 `tau.podcast` 插件提供。每期播客使用插件实体保存，关联原文的角色为 `source`，关联 Notebook 产物的角色为 `output`。
 - **Notebook 输出**（`context.notebooks.registerOutput`）：运行时登记在 `DesktopPluginRuntime.notebookOutputs`，`app/plugins/notebook-outputs.tsx` 提供列表与挂载插件组件的 `PluginNotebookSlot`；图标、选项与阅读组件接受函数及 React memo/forwardRef 组件，对象动作图标使用同一校验。Notebook 的 ＋ 菜单与资料页「基于这份资料」在内置应用之后列出插件输出；`GenerateDialog` 以 `kind: "plugin"` 承载，中间嵌插件 `options`。`tasks/runner.ts` 调插件 `prepare` 得到任务说明，校验产物属于该插件、类型一致后登记 Notebook 引用并建 `output` 关联，再以生成任务 `plugin`（`generation-orchestrator`，`vibe_learning` 来源：通用规则 + 资料清单 + 检索工具 + 插件的 `instructions`）用 `chat` 模型生成，正文交 `complete`，阶段与进度写回同一条任务；失败或停止先等待 `fail` 清理，再发布可重试状态。重新生成前检查实体是否仍存在：存在时复用任务说明，已删除时重新 `prepare`、建立关联并打开新实体。产物列表由主进程 `plugin-entities:notebook-outputs`（经 `output` 关联指向该 Notebook 的非孤儿实体）给出，插件停用时不列；阅读区 `PluginOutputStage` 渲染插件 `view`。列表尚未成功加载或仍为上一版本占位数据时保留阅读区选择，未成功的任务可在实体缺失时继续承载生成过程与重试。用量记在 `generation:plugin:<插件 ID>`。
 - **图片生成/编辑**：`context.images.register` 注册实例（生成与编辑至少实现一项，输出图片字节与实际 MIME）；`target: "images"` 配置视图接收 imageConfig。聊天/编辑器/白板共用 `services/image-generation.ts`；输入输出各最多 16 张、总字节各 ≤128 MiB，只收 PNG/JPEG/WebP；能力状态按配置与激活代次异步刷新，执行时复核；历史工具来源与结果键稳定，已生成图片无需插件即可展示。
-- **在线视频**：`context.video.register` 注册实例（`matches / resolve / cacheKey / getPlayback`，返回播放源描述——file 单流 / split 音视频分离 / extract 走宿主 yt-dlp，不传视频字节）。宿主无平台代码：主窗口 `app/plugins/video-registry.ts` 执行并归一化结果，下载/合并/缓存统一在主进程 `online-video-cache`（缓存身份 = 插件 ID + cacheKey 摘要，已缓存不向插件取流）。视频元数据 `metaInfo.type` 即插件 ID（`type/title/thumbnail` 宿主占用，其余字段归插件）；编辑器/白板/视频笔记/学习资料共用 `useOnlineVideo` 与 `OnlineVideoSelectModal`，添加入口按插件生成、弹窗只用该插件解析（链接属其他插件时提示改入口）。界面文案不出现「视频插件」统称：能用来源名用来源名，统称叫「在线视频」；移动端/博客/浏览器扩展只显示降级提示。
+- **在线视频**：`context.video.register` 注册实例（`matches / resolve / cacheKey / getPlayback`，返回播放源描述——file 单流 / split 音视频分离 / extract 走宿主 yt-dlp，不传视频字节）。宿主无平台代码：主窗口 `app/plugins/video-registry.ts` 执行并归一化结果（登记、就绪态与中止合并在与音频共用的 `media-provider-registry.ts`，主进程转发 `PluginMediaRelay` 按 `plugin-video:*` / `plugin-audio:*` 两路通道复用），下载/合并/缓存统一在主进程 `online-video-cache`（缓存身份 = 插件 ID + cacheKey 摘要，已缓存不向插件取流）。视频元数据 `metaInfo.type` 即插件 ID（`type/title/thumbnail` 宿主占用，其余字段归插件）；编辑器/白板/视频笔记/学习资料共用 `useOnlineVideo` 与 `OnlineVideoSelectModal`，添加入口按插件生成、弹窗只用该插件解析（链接属其他插件时提示改入口）。`resolve` 可附带 `list`（合集 / 分 P：条目只有标题与 url，`current` 省略表示链接指向列表本身），结构不合法时宿主只丢弃列表；入口给弹窗传 `batch`（`start` 一次后逐个写入、`finish` 收尾）才提供勾选，批量按列表顺序逐个 `resolve` 取默认清晰度，项目树挂在以列表命名的新文档下、编辑器结束后按序一次插入，白板与学习资料只添加单个。界面文案不出现「视频插件」统称：能用来源名用来源名，统称叫「在线视频」；移动端/博客/浏览器扩展只显示降级提示。
+- **在线音频**：`context.audio.register` 注册实例（`matches / resolve / getPlayback`，`getPlayback` 只返回 `{ url }` 的 http(s) 直链，不带请求头）。编辑器与白板每次显示由 `useOnlineAudio` / 白板 `resolveOnlineAudio` 取直链在线播放；直链会过期，`LocalAudio` 对它关闭远程自动缓存，已有音频笔记缓存时直接播本地文件，续播键用来源页面链接。音频笔记需要本地文件，由主进程 `online-audio-cache` 经 `pluginAudioRelay` 取直链下载缓存（插件接口不变）。音频元素 `src` 存来源页面链接、`metaInfo.type` 即插件 ID（`type/title/cover` 宿主占用），编辑器音频插槽 `DesktopAudio` 按 `metaInfo` 分流；白板插件音频不提供「下载音频」。添加入口与视频一致：编辑器音频菜单、白板工具栏与右键「音频」、项目树「添加音频」各按插件生成，共用 `OnlineAudioSelectModal`。
 - **嵌入**：`context.embeddings.register` 注册提供方（maxBatchSize 可选），主窗口经 `app/plugins/embeddings-bridge.ts` 连接并上报 provider 集合；主进程 `PluginEmbeddingsRelay`（`services/plugin-embeddings.ts`）无会话地转发一次性请求/应答，按 requestId 管理 pending，reply 校验宿主与 generation，abort/超时（TimeoutError）/宿主断开时向宿主发 cancel 并回收。嵌入调用由主进程发起（检索与索引），`embedding-service` 插件分支从 `embedding.plugins[pluginId].config` 取连接配置、按 maxBatchSize（缺省 32）顺序分批并逐批回调进度，整体做维度断言；编排器在插件未就绪时跳过 reconcile 且不落指纹，宿主从未就绪翻转为就绪时自动恢复，插件仍按量计费不参与自动空闲索引。
 
 ## 插件 MCP 与 AI 服务
@@ -134,7 +156,7 @@ MCP 本机设置只接受带 `transport` 的当前服务器结构，不将旧 `b
 
 **资源上传**：默认本地，远端由渲染进程插件经 `context.upload.register` 提供（设置分区 `target: "upload"` 挂「资源存储」）；宿主负责压缩、唯一命名与配置快照；独立编辑/Markdown 窗口经 plugin-local IPC 转发到已连接的主窗口渲染宿主（主进程不加载插件、不建隐藏窗口）；窗口关闭/导航/宿主释放/插件停用后拒绝在途结果。GitHub/OSS/S3 旧图床与 WebDAV 图床已退役；GitHub/S3 博客账号已迁到发布插件配置。
 
-普通正文及共享作者的 `collaborationKit` 先调用场景 `IResourceService.upload`，遵守压缩与图床设置。未共享时直接保留返回地址；作者共享时再经绑定的 `prepareResource` → `collaboration:prepare-resource` 转换：公网 URL 原样返回，本地图片按保存后的文件登记待上传资产。共享成员插图经 `collaboration:upload-shared-resource` 直接进入协作服务器，不读取成员的图床配置。共享视频不走图床，两种角色均经该视图绑定上传命令保存为仅本机资源；作者图片不能借该入口绕过自己的存储配置。两种服务器图片上传沿原资源队列补传，完成前暂停文档网络发送；上传前后复核视图归属、角色、会话与冻结状态，作者图床失败不触发协作转换。
+普通正文与共享正文的 `collaborationKit` 均先调用场景 `IResourceService.upload`，所有可编辑成员的媒体遵守各自的压缩与资源存储设置。未共享时直接保留返回地址；共享时再经绑定的 `prepareResource` → `collaboration:prepare-resource` 转换：公网 URL 原样返回，本机视频和超过协作附件配额的文件登记为仅本机引用，其余本地资源按保存后的文件登记待上传资产。服务器附件沿原资源队列补传，完成前暂停文档网络发送；上传前后复核视图归属、编辑权限、会话与冻结状态，所选存储失败不触发协作转换。共享正文的资源转换只传存储地址，不通过 IPC 重新传递完整文件。
 
 作者接收服务器图片时，主进程 `CollaborationAssetService.preserveOwnerImages` 下载后经 `services/collaboration-image-storage` 交给主窗口，渲染端复用 `uploadResource` 按作者当前的压缩和存储配置保存；作者自己已存到持久资源目录的图片不重复处理，`remote-resources` 与协作缓存不能充当完成凭据；本地完成地址须仍位于真实的 `resources` 目录，失效映射重新补存。同一资源的在途任务去重，成功地址按文档保存在本机协作库 `owner-images:<documentId>`，不发给成员；共享内容保留服务器资产，作者的正文读取、主库投影与结束共享使用保存后的路径或公网 URL。主窗口关闭、导航、重连代次变化与超时取消存储请求，失败保留服务器资源并重试；结束共享在服务器关闭前补收最终快照中的图片并等待作者存储成功，失败恢复可编辑状态。明确移除会话时清理地址映射，持久资源文件保留；单篇缓存重建保留资源队列与完成映射，整库缓存版本重建迁入可读取的资源记录和设置。带资源的 `discarded/` 备份建立 `resource-backup:<id>` 持有标记，替库释放及后续会话清理均保留其附件目录，不能只保留清单而删除文件；没有备份持有的会话仍按正常退出流程清理临时附件。
 
@@ -180,7 +202,7 @@ MCP 本机设置只接受带 `transport` 的当前服务器结构，不将旧 `b
 
 **正文输入**：SDK `PluginContentInput`（`markdown` / `nodes` / `copyOf`）由主进程 `resolvePluginContent` 统一解析——Markdown 经 `content-conversion`；`nodes` 用 `assertContentNodes` 复核后原样写入（未知节点原样保留，不做类型白名单）；`copyOf` 只接受卡片/文章/项目文档/插件实体持有的正文并深拷贝（有会话取会话内容）；文档待办 taskId 由 doc-tasks 索引写入后统一补齐。
 
-**关联与打开**：`context.app.pick` 写入 `usePluginPickerUi`，壳层 `PluginEntityPickerHost` 复用 `EntityPicker`（`entity:search`，候选带 createdAt 转成一致 ID）；`context.app.open` 先经 `plugin-refs:exists` 核对（待办、日程、正文待办同时核对创建时间）再按类型打开（正文待办经 `entity:locate` 带 `at: {taskId}`）；两者要求 `navigator.userActivation.isActive`，不需数据权限。引用类型含 `project` / `notebook` / `material`（划线/PDF 标注/剪藏）/ `chat-session` / `plugin-entity`；选择后先 `plugin-refs:grant` 登记到主库 `plugin_ref_grants`（编号复用时授权不落到新内容）；`context.app.describe` 只按已获准权限给标题，其余 denied 不透露是否存在。SDK `EntityRef` 视图在 `app/plugins/entity-ref-view.tsx`（同轮渲染合并一次 describe）；卸载清数据时在资料库清理事务中撤销授权。
+**关联与打开**：`context.app.pick` 写入 `usePluginPickerUi`，壳层 `PluginEntityPickerHost` 复用 `EntityPicker`（`entity:search`，候选带 createdAt 转成一致 ID）；`context.app.open` 先经 `plugin-refs:exists` 核对（待办、日程、正文待办同时核对创建时间）再按类型打开（正文待办经 `entity:locate` 带 `at: {taskId}`）；两者要求 `navigator.userActivation.isActive`，不需数据权限。`context.app.pickLocalPaths` 同样要求用户操作，经 `platform.fileDialog.selectFile` 打开系统对话框，只返回路径（取消为空数组），手机端不实现。引用类型含 `project` / `notebook` / `material`（划线/PDF 标注/剪藏）/ `chat-session` / `plugin-entity`；选择后先 `plugin-refs:grant` 登记到主库 `plugin_ref_grants`（编号复用时授权不落到新内容）；`context.app.describe` 只按已获准权限给标题，其余 denied 不透露是否存在。SDK `EntityRef` 视图在 `app/plugins/entity-ref-view.tsx`（同轮渲染合并一次 describe）；卸载清数据时在资料库清理事务中撤销授权。
 
 **正文组件与媒体**：SDK `ContentEditor` / `ContentPreview` 为占位，`app/plugins/content-components.tsx` 经 `configureContentComponents` 注入，重组件按需加载；`resolvePluginContentTarget` 由 ContentRef 得到正文 ID、所属实体与快照，编辑器交给桌面 `ContentEditor`，预览只读渲染前 N 块随 `content:updated` 重读。媒体组件（`useResource` / `MediaImage` 等）经 `configureMedia` 注入：解析与内置 Local* 共用 `utils/mediaSource.ts`（远程缓存策略按类型：图片音频取设置、视频始终缓存），上传取作用域 `IResourceService.upload`，只读编辑器返回 undefined；发布站由 `packages/blog` 的 media-runtime 并入（地址原样、不提供上传）。节点资源只看 `ElementSpec.resources` 声明（`@tau/db-schema/content-resources`），宿主不按字段名推断；内容插件的声明按库写 `plugin_element_resources`，协作投影补写文档 `resources` 映射，上传与校验只按文档携带的声明。插件块能力（`useElement` / `useMediaViewer` / `BlockToolbar*`）由 `@tau/plugins/source-editor-host` 注入编辑器 `elementRuntime`，`ElementSpec.frame` 由内核外框实现。
 
@@ -232,3 +254,7 @@ README 与更新日志按不可信文档处理：原始 HTML 和远程媒体不�
 | 编辑器扩展 | 节点、命令、热键和菜单通过静态 editorExtensions 声明，codec 与统计分别装配，不提供另一套运行期编辑器注册生命周期 |
 
 正文装饰只改变显示，不写原文；预览必须通过当前库的数据适配器和目标读取权限。表现样式由宿主主题维护，不由插件绕过正文读取边界。完整交互声明见 [编辑器交互](/plugins/tau-plugin-template/docs/editor-interactions.md)。
+
+## 导入器贡献
+
+主窗口通过 `app/plugins/importers.ts` 为 PluginHost 提供导入器适配，`context.importers.register` 绑定激活作用域并显示为 `importer` 贡献。格式解析通过受选中来源限制的会话进行，不持有业务创建与撤销端口。停用撤销注册并取消在途扫描，已完成计划与正文留给宿主；辅助窗口不装配此接口。协议与写入边界见[正文导入](/docs/architecture/content-import.md)。

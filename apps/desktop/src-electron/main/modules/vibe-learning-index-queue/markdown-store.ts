@@ -1,6 +1,6 @@
 import { promises as fs } from "fs";
 import { join, dirname } from "node:path";
-import PathUtil from "../../utils/PathUtil";
+import { libraryRegistry } from "../../services/library-storage/host";
 import databaseModule from "../database";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
 import { vibeLearningMarkdownDir } from "../vibe-learning-resource-read-utils";
@@ -16,7 +16,7 @@ export async function saveMarkdown(
   const safeBaseName = sanitizeFileName(baseName);
   const fileName = `${safeBaseName}-${resourceId}.md`;
   const relativePath = `${vibeLearningMarkdownDir(mainDbName, projectId)}/${fileName}`;
-  const absolutePath = getAbsoluteMarkdownPath(relativePath);
+  const absolutePath = getAbsoluteMarkdownPath(relativePath, mainDbName);
 
   // 确保目录存在
   await fs.mkdir(dirname(absolutePath), { recursive: true });
@@ -40,8 +40,8 @@ export function sanitizeFileName(fileName: string): string {
   return fileName.replace(/[<>:"/\\|?*]/g, "_").trim();
 }
 
-export function getAbsoluteMarkdownPath(relativePath: string): string {
-  const appDir = PathUtil.getAppDir();
+export function getAbsoluteMarkdownPath(relativePath: string, mainDbName: string): string {
+  const appDir = libraryRegistry.location(mainDbName).root;
   return join(appDir, relativePath);
 }
 
@@ -59,9 +59,12 @@ export async function updateResourceMarkdownPath(
   VibeLearningResourceTable.updateMarkdownPath(db, resourceId, markdownPath);
 }
 
-export async function checkMarkdownExists(relativePath: string): Promise<boolean> {
+export async function checkMarkdownExists(
+  relativePath: string,
+  mainDbName: string
+): Promise<boolean> {
   try {
-    const absolutePath = getAbsoluteMarkdownPath(relativePath);
+    const absolutePath = getAbsoluteMarkdownPath(relativePath, mainDbName);
     await fs.access(absolutePath);
     return true;
   } catch {

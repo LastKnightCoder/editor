@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>番茄专注 · 循环与提示音</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="cycle.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="skip" viewBox="0 0 24 24"><path d="M5 5l9 7-9 7zM18 5v14"/></symbol>
+  <symbol id="pip" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
+  <symbol id="bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/></symbol>
+  <symbol id="coffee" viewBox="0 0 24 24"><path d="M4 8h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 9h1.5a2.5 2.5 0 0 1 0 5H17M8 2v3M12 2v3"/></symbol>
+  <symbol id="vol" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="pencil" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4"/></symbol>
+  <symbol id="hour" viewBox="0 0 24 24"><path d="M6 3h12M6 21h12M7 3c0 5 10 7 10 12v6M17 3c0 5-10 7-10 12v6"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+</svg>
+
+<header>
+  <div>
+    <h1>番茄专注 · 循环与提示音</h1>
+    <p>用户反馈：希望能设置工作和休息时长、循环几轮，阶段结束时响一声提醒。本稿把「循环」做成倒计时预设的一个可选属性：预设决定节奏，开始后自动在专注和休息之间轮换；提示音是全局设置，和背景音放在同一个「声音」面板里。</p>
+  </div>
+  <div class="ctl"><button class="btn btn-secondary" id="th">切换明暗</button></div>
+</header>
+
+<h2>整体流程 <small>一轮 = 一次专注 + 一次休息；最后一轮专注后接长休息（可关）</small></h2>
+<div class="flow">
+  <span class="n">点 ▶ 开始「写作」</span><span class="a"></span>
+  <span class="n f">第 1 轮 · 专注 25′</span><span class="a">提示音 + 通知</span>
+  <span class="n b">休息 5′</span><span class="a">提示音</span>
+  <span class="n f">第 2 轮 · 专注 25′</span><span class="a">…</span>
+  <span class="n f">第 4 轮 · 专注 25′</span><span class="a">提示音</span>
+  <span class="n b">长休息 15′</span><span class="a">完成提示音</span>
+  <span class="n">本组完成：4 个番茄 · 1h 40m</span>
+</div>
+<ul class="tight" style="margin-top:14px">
+  <li><b>每个专注阶段记一条</b>，和今天的单次番茄完全一样进时间账本、日程、待办累计；休息不记账，账本里不出现休息色块。</li>
+  <li><b>阶段之间默认自动接续</b>（到点响提示音，直接进入下一阶段）。在预设里可以改成「等我确认」：到点停在原位，点一下才开始下一阶段。</li>
+  <li><b>休息期间可以「跳过休息」</b>，直接开始下一轮专注；「结束」随时结束整组，已完成的轮次照常保留。</li>
+  <li><b>不设循环的预设行为不变</b>：只专注一次，到点结束。正计时预设不能循环（没有到点）。</li>
+</ul>
+
+<h2>一、预设编辑 <small>沿用现有「新建预设」弹层，倒计时下面多一段「循环」</small></h2>
+<p class="sub">轮数为 1 时就是今天的单次番茄，休息相关的项收起不占位。轮数 ≥ 2 才展开休息、长休息与接续方式。底部的节奏条按真实时长画出整组安排，填完一眼能看到总共要多久、几点结束。</p>
+<div class="stage"><div class="row">
+  <div class="cell"><span class="lab">单次（轮数 1，默认）</span>
+    <div class="pop static">
+      <div class="pop-title"><svg class="icon"><use href="#plus"/></svg>新建预设</div>
+      <div class="field"><label>名称</label><input class="input" value="写作"></div>
+      <div class="field"><label>计时方式</label><div class="pair"><button class="on"><svg class="icon" style="width:14px"><use href="#hour"/></svg>倒计时</button><button><svg class="icon" style="width:14px"><use href="#up"/></svg>正计时</button></div></div>
+      <div class="field"><label>专注时长</label>
+        <div class="stepper"><button class="ibtn"><svg class="icon"><use href="#minus"/></svg></button><input class="input" value="25"><span class="unit">分钟</span><button class="ibtn"><svg class="icon"><use href="#plus"/></svg></button></div>
+        <div class="chips"><button class="chip">15</button><button class="chip on">25</button><button class="chip">30</button><button class="chip">45</button><button class="chip">50</button><button class="chip">60</button><button class="chip">90</button></div>
+      </div>
+      <div class="split"></div>
+      <div class="field"><label>循环 <span class="hint">专注完自动休息，再开始下一轮</span></label>
+        <div class="stepper"><button class="ibtn" disabled><svg class="icon"><use href="#minus"/></svg></button><input class="input" value="1"><span class="unit">轮</span><button class="ibtn"><svg class="icon"><use href="#plus"/></svg></button></div>
+      </div>
+      <div class="pop-foot"><button class="btn btn-ghost">取消</button><button class="btn btn-primary">创建</button></div>
+    </div>
+  </div>
+
+  <div class="cell"><span class="lab"><b>循环 4 轮（展开）</b></span>
+    <div class="pop static">
+      <div class="pop-title"><svg class="icon"><use href="#pencil"/></svg>编辑预设</div>
+      <div class="field"><label>名称</label><input class="input" value="写作"></div>
+      <div class="field"><label>专注时长</label>
+        <div class="stepper"><button class="ibtn"><svg class="icon"><use href="#minus"/></svg></button><input class="input" value="25"><span class="unit">分钟</span><button class="ibtn"><svg class="icon"><use href="#plus"/></svg></button></div>
+      </div>
+      <div class="split"></div>
+      <div class="field"><label>循环</label>
+        <div class="stepper"><button class="ibtn"><svg class="icon"><use href="#minus"/></svg></button><input class="input" value="4"><span class="unit">轮</span><button class="ibtn"><svg class="icon"><use href="#plus"/></svg></button></div>
+      </div>
+      <div class="field"><label>每轮休息</label>
+        <div class="stepper"><button class="ibtn"><svg class="icon"><use href="#minus"/></svg></button><input class="input" value="5"><span class="unit">分钟</span><button class="ibtn"><svg class="icon"><use href="#plus"/></svg></button></div>
+        <div class="chips"><button class="chip">3</button><button class="chip on">5</button><button class="chip">10</button><button class="chip">15</button></div>
+      </div>
+      <div class="field"><label>最后长休息 <span class="hint">0 = 不休息，直接结束</span></label>
+        <div class="stepper"><button class="ibtn"><svg class="icon"><use href="#minus"/></svg></button><input class="input" value="15"><span class="unit">分钟</span><button class="ibtn"><svg class="icon"><use href="#plus"/></svg></button></div>
+      </div>
+      <div class="field"><label>阶段结束后</label><div class="pair"><button class="on">自动开始下一阶段</button><button>等我确认</button></div></div>
+      <div class="rhythm">
+        <div class="bar"><i style="flex:25"></i><i class="b" style="flex:5"></i><i style="flex:25"></i><i class="b" style="flex:5"></i><i style="flex:25"></i><i class="b" style="flex:5"></i><i style="flex:25"></i><i class="b" style="flex:15"></i></div>
+        <div class="meta"><span>4 × 25′ 专注 · 共 2h 10m</span><span>现在开始约 16:40 结束</span></div>
+      </div>
+      <div class="pop-foot"><button class="btn btn-ghost">取消</button><button class="btn btn-primary">保存</button></div>
+    </div>
+  </div>
+
+  <div class="cell"><span class="lab">左栏预设行：循环预设的时长写成「25′ × 4」</span>
+    <div class="rail">
+      <div class="rail-head"><h3>开始专注</h3></div>
+      <p>悬停点 ▶ 或按数字键开始</p>
+      <div class="prow"><span class="dot" style="background:var(--tag-5)"></span><span class="n">写作</span><span class="m">25′ × 4</span><kbd>1</kbd></div>
+      <div class="prow"><span class="dot" style="background:var(--tag-2)"></span><span class="n">具体数学</span><span class="m">50′ × 2</span><kbd>2</kbd></div>
+      <div class="prow"><span class="dot" style="background:var(--tag-1)"></span><span class="n">读书</span><span class="m">正计时</span><kbd>3</kbd></div>
+      <div class="prow"><span class="dot" style="background:var(--tag-3)"></span><span class="n">快速整理</span><span class="m">15 分钟</span><kbd>4</kbd></div>
+    </div>
+  </div>
+</div></div>
+
+<h2>二、专注中的播放器 <small>结构不变，加轮次刻度；休息阶段换 ok 绿</small></h2>
+<p class="sub">轮次刻度放在起止时间那一行开头：每轮一格，已完成实心，当前一格按进度填。休息时状态字、进度线和主按钮换成 ok 绿，大字显示休息剩余，控件里「结束」旁边多一个「跳过休息」。「等我确认」模式下，阶段到点停在原位，主按钮直接写下一步要做什么。</p>
+<div class="stage"><div class="row">
+  <div class="cell"><span class="lab">第 2 轮专注中</span>
+    <div class="player">
+      <div class="p-head"><span class="dot" style="background:var(--tag-5)"></span>写第三章<span class="pn">写作</span><span class="st">专注 · 剩余</span></div>
+      <div class="p-time">14:32</div>
+      <div class="p-sub"><span class="rounds"><i class="d"></i><i class="c" style="--p:42%"></i><i></i><i></i></span>第 2 / 4 轮 · 14:50 起 → 15:15</div>
+      <div class="p-bind"><svg class="icon" style="width:14px"><use href="#link"/></svg>写第三章</div>
+      <div class="p-prog"><i style="width:42%"></i></div>
+      <div class="p-ctrl">
+        <button class="ibtn"><svg class="icon"><use href="#pip"/></svg></button>
+        <button class="ibtn"><svg class="icon"><use href="#expand"/></svg></button>
+        <button class="ibtn"><svg class="icon"><use href="#music"/></svg></button>
+        <button class="ibtn"><svg class="icon"><use href="#stop"/></svg></button>
+        <button class="pbtn"><svg class="icon" style="width:15px"><use href="#pause"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="cell"><span class="lab"><b>休息中</b></span>
+    <div class="player brk">
+      <div class="p-head"><svg class="icon" style="color:var(--ok)"><use href="#coffee"/></svg>休息一下<span class="pn">写作</span><span class="st">休息 · 剩余</span></div>
+      <div class="p-time">03:48</div>
+      <div class="p-sub"><span class="rounds brk"><i class="d"></i><i class="d"></i><i></i><i></i></span>2 / 4 轮已完成 · 下一轮 15:20</div>
+      <div class="p-bind" style="color:var(--ink-3)">离开屏幕，走动一下</div>
+      <div class="p-prog"><i style="width:24%"></i></div>
+      <div class="p-ctrl">
+        <button class="ibtn"><svg class="icon"><use href="#pip"/></svg></button>
+        <button class="ibtn"><svg class="icon"><use href="#expand"/></svg></button>
+        <button class="ibtn"><svg class="icon"><use href="#music"/></svg></button>
+        <button class="ibtn"><svg class="icon"><use href="#stop"/></svg></button>
+        <button class="btn btn-ghost" style="margin-left:4px"><svg class="icon"><use href="#skip"/></svg>跳过休息</button>
+        <button class="pbtn"><svg class="icon" style="width:15px"><use href="#pause"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="cell"><span class="lab">「等我确认」：专注到点后停住</span>
+    <div class="player brk">
+      <div class="p-head"><span class="dot" style="background:var(--tag-5)"></span>写第三章<span class="pn">写作</span><span class="st">第 2 轮完成</span></div>
+      <div class="p-done"><b>该休息了</b>接下来休息 5 分钟</div>
+      <div class="p-sub"><span class="rounds brk"><i class="d"></i><i class="d"></i><i></i><i></i></span>2 / 4 轮已完成</div>
+      <div class="p-prog"><i style="width:100%;background:var(--bg-track)"></i></div>
+      <div class="p-ctrl">
+        <button class="btn btn-ghost">跳过休息</button>
+        <button class="btn btn-ghost">结束</button>
+        <button class="btn btn-primary" style="margin-left:auto;background:var(--ok)">开始休息</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="cell"><span class="lab">整组完成</span>
+    <div class="player">
+      <div class="p-head"><span class="dot" style="background:var(--tag-5)"></span>写第三章<span class="pn">写作</span><span class="st" style="color:var(--ok)">本组完成</span></div>
+      <div class="p-done"><b>4 个番茄</b>专注 1h 40m · 14:00 – 16:10</div>
+      <div class="p-sub"><span class="rounds"><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i></span>已记入时间账本</div>
+      <div class="p-prog"><i style="width:100%"></i></div>
+      <div class="p-ctrl">
+        <button class="btn btn-ghost">完成</button>
+        <button class="btn btn-soft" style="margin-left:auto"><svg class="icon"><use href="#play"/></svg>再来一组</button>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<h2>三、小窗与侧栏 <small>小窗右下角放轮次刻度；侧栏徽标休息时显示绿色剩余</small></h2>
+<div class="desk">
+  <div class="cell"><span class="lab">小窗 · 专注</span>
+    <div class="mini"><div class="mt"><span class="dot" style="background:var(--tag-5)"></span>写第三章<span class="st">专注</span></div>
+      <div class="mc">14:32<span class="rounds"><i class="d"></i><i class="c" style="--p:42%"></i><i></i><i></i></span></div><div class="ln"><i style="width:42%"></i></div></div></div>
+  <div class="cell"><span class="lab">小窗 · 休息</span>
+    <div class="mini brk"><div class="mt"><svg class="icon" style="width:14px;color:var(--ok)"><use href="#coffee"/></svg>休息一下<span class="st">休息</span></div>
+      <div class="mc">03:48<span class="rounds brk"><i class="d"></i><i class="d"></i><i></i><i></i></span></div><div class="ln"><i style="width:24%"></i></div></div></div>
+  <div class="cell"><span class="lab">侧栏「番茄专注」徽标</span>
+    <div class="rail" style="width:220px;padding:8px">
+      <div class="prow" style="font-size:13px"><span class="n">番茄专注</span><span class="m" style="color:var(--accent-text)">14:32</span></div>
+      <div class="prow" style="font-size:13px"><span class="n">番茄专注</span><span class="m" style="color:var(--ok)"><svg class="icon" style="width:12px;vertical-align:-1px"><use href="#coffee"/></svg> 03:48</span></div>
+    </div></div>
+</div>
+<p class="sub" style="margin-top:10px">沉浸窗同理：大时钟下方加一行轮次刻度和「第 2 / 4 轮」，休息时数字换 ok 绿，底部多「跳过休息」。</p>
+
+<h2>四、提示音 <small>播放器上的「背景音」按钮改名「声音」，面板分上下两段</small></h2>
+<p class="sub">提示音是全局设置，不跟预设走：换一个预设不用重新选。上段是阶段提示音（点一下选中并试听一次），下段是原来的背景音。提示音响起时背景音自动压低 2 秒，免得被盖住。提示音在背景音窗口里播放，主窗口关掉也能响。</p>
+<div class="stage"><div class="row">
+  <div class="cell"><span class="lab">声音面板（专注中从播放器打开）</span>
+    <div class="pop static" style="width:320px">
+      <div class="pop-title"><svg class="icon"><use href="#music"/></svg>声音</div>
+      <div class="sect"><svg class="icon" style="width:14px;margin-right:6px"><use href="#bell"/></svg>阶段提示音<span>点一下试听</span></div>
+      <div class="sgrid">
+        <button>无</button><button class="on try"><svg class="icon" style="width:12px"><use href="#vol"/></svg>木鱼</button><button>风铃</button>
+        <button>钟声</button><button>水滴</button><button>轻敲</button>
+      </div>
+      <div class="vol" style="--v:70%"><svg class="icon" style="width:15px"><use href="#vol"/></svg><span class="t"></span><span class="num" style="width:34px;text-align:right">70%</span></div>
+      <div class="split"></div>
+      <div class="sect"><svg class="icon" style="width:14px;margin-right:6px"><use href="#music"/></svg>背景音</div>
+      <div class="sgrid">
+        <button>无</button><button class="on">小溪</button><button>小鸟</button><button>潮汐</button><button>篝火</button><button>大雨</button>
+      </div>
+      <div class="vol" style="--v:45%"><svg class="icon" style="width:15px"><use href="#vol"/></svg><span class="t"></span><span class="num" style="width:34px;text-align:right">45%</span></div>
+    </div>
+  </div>
+
+  <div class="cell"><span class="lab">阶段切换时的系统通知（Tau 不在前台时才弹）</span>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div class="note"><div class="ic"><svg class="icon"><use href="#coffee"/></svg></div><div>
+        <div class="tt">第 2 轮完成，休息 5 分钟</div><div class="bd">写第三章 · 15:20 开始第 3 轮</div>
+        <div class="acts"><button class="btn btn-secondary">跳过休息</button></div></div></div>
+      <div class="note brk"><div class="ic"><svg class="icon"><use href="#play"/></svg></div><div>
+        <div class="tt">休息结束，开始第 3 轮</div><div class="bd">写第三章 · 25 分钟，15:45 结束</div></div></div>
+      <div class="note"><div class="ic"><svg class="icon"><use href="#bell"/></svg></div><div>
+        <div class="tt">本组完成：4 个番茄</div><div class="bd">写作 · 专注 1h 40m</div>
+        <div class="acts"><button class="btn btn-secondary">再来一组</button></div></div></div>
+    </div>
+  </div>
+
+  <div class="cell" style="max-width:300px"><span class="lab">提示音的几种声型</span>
+    <table style="font-size:12.5px">
+      <tr><th>时刻</th><th>声音</th></tr>
+      <tr><td>专注结束</td><td>所选提示音响两下</td></tr>
+      <tr><td>休息结束</td><td>响一下</td></tr>
+      <tr><td>整组完成</td><td>响三下</td></tr>
+      <tr><td>结束前 1 分钟</td><td>不响（不打断专注）</td></tr>
+    </table>
+  </div>
+</div></div>
+
+<h2>五、数据与行为要点 <small>给实现参考，评审只需看结论</small></h2>
+<table>
+  <tr><th>项</th><th>做法</th></tr>
+  <tr><td>预设字段</td><td>倒计时预设新增 <code>rounds</code>（默认 1）、<code>breakMin</code>、<code>longBreakMin</code>、<code>autoAdvance</code>；老预设读出来就是 1 轮，行为不变</td></tr>
+  <tr><td>会话</td><td>主进程的活动会话多一个阶段：专注 / 休息 / 等待确认，以及「第几轮」。到点由主进程 tick 推进阶段，小窗、沉浸窗、主页面都只读这份状态</td></tr>
+  <tr><td>记账</td><td>每个专注阶段结束时落一条 session（同今天），带同一个组 id，便于详情里看出「这 4 个是一组」；休息不落库</td></tr>
+  <tr><td>暂停</td><td>专注和休息都能暂停；暂停只影响当前阶段</td></tr>
+  <tr><td>提前结束</td><td>专注阶段内点「结束」：当前这轮按今天规则处理（不足 5 分钟确认后丢弃），已完成的轮次不受影响</td></tr>
+  <tr><td>提示音</td><td>全局设置（声型 + 音量），存在番茄设置里；由已有的背景音窗口播放，所以主窗口关闭时也响</td></tr>
+</table>
+
+<h2>六、待你裁决</h2>
+<div class="q">
+  <div><b>1. 循环挂在预设上，还是开始时临时选？</b><span class="rec">推荐：预设上</span><p>挂在预设上：一次设好，▶ 和数字键照样一键开始。临时选需要开始前多一步，和现在「点 ▶ 就开始」冲突。</p></div>
+  <div><b>2. 阶段之间默认自动接续，还是默认等确认？</b><span class="rec">推荐：自动</span><p>自动更贴合「设好就不管」的诉求；等确认适合休息时容易被拖住的人，作为预设选项保留。</p></div>
+  <div><b>3. 要不要长休息？</b><span class="rec">推荐：要，默认 15 分钟可设 0</span><p>经典番茄法是 4 轮后长休息。只做「最后一轮之后」，不做「每 N 轮插一次」，以免设置项变多。</p></div>
+  <div><b>4. 提示音是否内置几种还是允许导入本地文件？</b><span class="rec">推荐：先内置 5 种</span><p>导入文件需要文件管理和格式兼容，等有人提再做。</p></div>
+  <div><b>5. 休息时间是否在账本里画出来？</b><span class="rec">推荐：不画</span><p>账本是「时间花在哪」，休息画进去会让色块变碎。组内的连续关系在当日详情里用一条细连线表示即可。</p></div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script>
+  const th = document.getElementById("th");
+  const saved = localStorage.getItem("pomo-mock-theme");
+  if (saved) document.documentElement.dataset.theme = saved;
+  th.onclick = () => {
+    const n = document.documentElement.dataset.theme === "cream" ? "cocoa" : "cream";
+    document.documentElement.dataset.theme = n;
+    localStorage.setItem("pomo-mock-theme", n);
+  };
+  document.querySelectorAll(".pair, .sgrid, .chips").forEach(g => g.addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    g.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  }));
+</script>
+
+
+
+</body>
+</html>

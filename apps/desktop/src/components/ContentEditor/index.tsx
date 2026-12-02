@@ -19,6 +19,7 @@ import {
 import { useContentLocation } from "./useContentLocation";
 import { useDocTaskContentStatus } from "@/hooks/useDocTasks";
 import { DocTaskReminderAccessContext } from "@/editor-extensions/doc-tasks/reminderMenu";
+import { VideoRefHostContext } from "@/editor-extensions/video-ref/context";
 import { DocTasksStatusBar } from "./DocTasksStatusBar";
 import { useScopedEditMarks } from "./ScopedEditMarks";
 import { createAgentCommentExtension, type AgentCommentTarget } from "./AgentCommentExtension";
@@ -95,6 +96,17 @@ const containsContract = (nodes: readonly Descendant[]): boolean =>
   nodes.some(
     node => "tauContract" in node || ("children" in node && containsContract(node.children))
   );
+
+function VideoRefHostProvider({
+  contentId,
+  children,
+}: {
+  contentId: number | undefined;
+  children: ReactNode;
+}) {
+  const value = useMemo(() => ({ contentId }), [contentId]);
+  return <VideoRefHostContext.Provider value={value}>{children}</VideoRefHostContext.Provider>;
+}
 
 function ReminderAccessProvider({
   contentId,
@@ -429,10 +441,11 @@ const ContentEditor = forwardRef<EditorRef, ContentEditorProps>(
         )}
       </DecorationViewContext.Provider>
     );
+    const hosted = <VideoRefHostProvider contentId={contentId}>{view}</VideoRefHostProvider>;
     return supportsDocTaskReminders && contentId ? (
-      <ReminderAccessProvider contentId={contentId}>{view}</ReminderAccessProvider>
+      <ReminderAccessProvider contentId={contentId}>{hosted}</ReminderAccessProvider>
     ) : (
-      view
+      hosted
     );
   }
 );

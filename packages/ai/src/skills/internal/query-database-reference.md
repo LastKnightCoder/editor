@@ -75,7 +75,7 @@ SORT date DESC
 
 `await data.来源.collect(options)` 自动读完分页，返回字段直接在记录上的对象数组，如 `card.title`。UI 查询参数位于 `ctx.params`，不会自动传给 collect；需要显式传入 `collect(ctx.params)` 或挑选需要的键。
 
-ctx 只有应依赖的 `params`、`now`、`today`、`timeZone`；当前页面或正文不会自动成为查询范围。读取 now/today 会触发随时间重算。DSL 函数不作为 JavaScript 全局函数提供，使用 JavaScript 原生计算方法。
+ctx 提供 `params`、`now`、`today`、`timeZone` 与 `detail(record)`；当前页面或正文不会自动成为查询范围。读取 now/today 会触发随时间重算。DSL 函数不作为 JavaScript 全局函数提供，使用 JavaScript 原生计算方法。
 
 必须返回：
 
@@ -90,6 +90,7 @@ return {
   rows: cards.map(card => ({
     id: card.id,
     values: { title: card.title, words: card.wordCount, source: card.source },
+    detail: ctx.detail(card),
   })),
 };
 ```
@@ -97,6 +98,9 @@ return {
 - columns 至少一列，key 唯一、非空且稳定，title 为文字，type 必须有效；key 不使用 **proto**/prototype/constructor。
 - rows[].id 是唯一、稳定的非空字符串。单来源沿用原记录 id；聚合行根据分组值生成，跨来源组合要避免 ID 冲突，不用数组下标或随机数。
 - values 的键对应列 key；未给出的单元格转 null，多余属性不会成为列。空结果返回完整 columns 与 rows:[]。
+- rows[].detail 与列独立：优先传 `ctx.detail(collect 返回的原记录)`，保留隐藏来源列后打开并编辑真实正文的能力。该函数不识别复制或自行构造的对象；汇总或没有明确正文的行传 null。普通 DSL 自动保留来源，分组与聚合不继承某一条正文。
+- 显式详情目标为 `{kind:"entity",ref:{kind:"card"|"article"|"document"|"diary"|"diary-moment",id:原始编号字符串,createdAt?:创建时间}}`、`{kind:"entity",ref:{kind:"table-row",tableId,rowId,createdAt?:表创建时间}}` 或 `{kind:"content",ref:{contentId,createdAt}}`。优先沿用读取结果，不猜编号或创建时间；不传 kit、组件、SQL 或文件路径。
+- 旧脚本省略 detail 时只从唯一、可识别的 entity 来源恢复详情；多个来源不自动选择，丢弃全部来源身份的脚本需补声明。查询字段只读，详情正文的编辑由宿主校验权限并接入原正文会话；脚本本身仍不能写库。
 - 只允许有限数字、文字、布尔值、null、数组与普通 JSON 对象；不用函数、Date 实例、Map、Set、循环引用或嵌套 undefined。
 - 列 key 绑定视图设置，修改标题保留 key；没有用户要求时不重命名既有列 key。
 

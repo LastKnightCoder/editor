@@ -60,12 +60,18 @@ import ContentCollaborationControl, {
   type ContentCollaborationControlHandle,
 } from "@/components/ContentCollaborationControl";
 import useContentShared from "@/hooks/useContentShared";
+import {
+  PublicShareMark,
+  usePublicShareDialog,
+  usePublicShareMenuLabel,
+} from "@/features/public-share/views/PublicShareEntry";
 import useFlashcardCreation from "@/features/flashcards/hooks/useFlashcardCreation";
 import { useFeatureEnabled } from "@/app/featureQueries";
 import useSettingStore from "@/stores/useSettingStore";
 import { openCardInNewWindow } from "@/commands/card";
 import { copyMarkdownToClipboard, copyWechatHtmlToClipboard, formatDate } from "@/utils";
 import { Button, ConfirmDialog, IconButton, Loading, Menu, cn, toast } from "@tau/ui";
+import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 import { PAGE_MARGIN_INLINE_STYLE } from "@/utils/pageMargin";
 import { useContentViewport } from "@/hooks/useContentViewport";
 import { loadCardTagSuggestions, useCardDetail, useCardsMutations } from "../queries";
@@ -104,6 +110,8 @@ export function CardDetailView() {
   const { onLoadError } = viewport;
   const collaborationRef = useRef<ContentCollaborationControlHandle>(null);
   const shared = useContentShared(card?.contentId);
+  const { open: openPublicShare, dialog: publicShareDialog } = usePublicShareDialog();
+  const publicShareMenu = usePublicShareMenuLabel({ kind: "card", id });
   /* 编辑历史页边注：与正文同纸的右栏，选中条目联动正文块标注（连接线画在纸面行容器内） */
   const paperRowRef = useRef<HTMLDivElement>(null);
   const history = useContentHistory({
@@ -115,6 +123,9 @@ export function CardDetailView() {
   const [immersive, setImmersive] = useState(false);
   const [editorRemountKey, setEditorRemountKey] = useState(0);
   const [pendingDelete, setPendingDelete] = useState(false);
+  const videoDelete = useVideoDeleteImpact(
+    pendingDelete && card?.contentId ? { kind: "content", id: card.contentId } : null
+  );
   const [addLinkOpen, setAddLinkOpen] = useState(false);
   const [exportKind, setExportKind] = useState<"image" | "epub" | "pdf" | null>(null);
 
@@ -182,9 +193,13 @@ export function CardDetailView() {
         <span className="text-ink-1 flex min-w-0 items-center gap-1.5 font-medium">
           <span className="max-w-[44ch] truncate">{cardTitle}</span>
         </span>
+        <PublicShareMark
+          target={{ kind: "card", id: card.id }}
+          onOpen={() => openPublicShare({ kind: "card", id: card.id })}
+        />
       </span>
     );
-  }, [card, cardTitle, navigator, t]);
+  }, [card, cardTitle, navigator, t, openPublicShare]);
   usePageBreadcrumb("card-detail", breadcrumbNode);
 
   useEffect(() => {
@@ -328,6 +343,19 @@ export function CardDetailView() {
                       >
                         {shared ? t("detail.members") : t("detail.startCollab")}
                       </Menu.Item>
+                      {isElectron && publicShareMenu && (
+                        <Menu.Item
+                          icon={
+                            <publicShareMenu.icon
+                              className="size-[15px] shrink-0"
+                              strokeWidth={1.75}
+                            />
+                          }
+                          onSelect={() => openPublicShare({ kind: "card", id: card.id })}
+                        >
+                          {publicShareMenu.label}
+                        </Menu.Item>
+                      )}
                       {window.electron && (
                         <Menu.Item
                           icon={<HistoryIcon className="size-[15px]" />}
@@ -515,12 +543,19 @@ export function CardDetailView() {
         excludeContentIds={[card.contentId]}
       />
 
+      {publicShareDialog}
       {/* 删除确认：确认后返回上一页 */}
       <ConfirmDialog
         open={pendingDelete}
         onOpenChange={setPendingDelete}
         title={t("action.delete")}
-        description={t("detail.deleteConfirm", { title: cardTitle })}
+        description={
+          <>
+            {t("detail.deleteConfirm", { title: cardTitle })}
+            {videoDelete.description}
+          </>
+        }
+        confirmDisabled={!videoDelete.ready}
         impact={t("delete.impact")}
         danger
         confirmText={t("delete.confirm")}

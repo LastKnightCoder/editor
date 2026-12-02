@@ -28,6 +28,11 @@ const DEVELOPER_GROUPS: DocGroup[] = [
         summary: "manifest、入口、生命周期和 context，所有能力的基础。",
       },
       {
+        slug: "importers",
+        title: "导入专用格式",
+        summary: "注册流式格式转换器，共用 Tau 的预览、资源与撤销流程。",
+      },
+      {
         slug: "portability",
         title: "多端适配",
         summary: "声明支持的平台、各平台可用的接口，以及适配手机屏幕。",
@@ -164,6 +169,11 @@ const DEVELOPER_GROUPS: DocGroup[] = [
     items: [
       { slug: "ai", title: "AI", summary: "调用用户在 Tau 中配置好的大模型。" },
       {
+        slug: "agents",
+        title: "Agent 运行模块",
+        summary: "登记 Agent 扩展，在原生会话中使用 Pi API、资源与宿主服务。",
+      },
+      {
         slug: "mcp",
         title: "MCP 工具",
         summary: "给 Tau 的 AI 助手提供可调用的工具。",
@@ -242,6 +252,11 @@ const DEVELOPER_GROUPS: DocGroup[] = [
         slug: "providers/video",
         title: "视频来源",
         summary: "从视频网站或自建服务添加视频。",
+      },
+      {
+        slug: "providers/audio",
+        title: "音频来源",
+        summary: "从播客平台或音频网站添加音频。",
       },
       {
         slug: "providers/publish",

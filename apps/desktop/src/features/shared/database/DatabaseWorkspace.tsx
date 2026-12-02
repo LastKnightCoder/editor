@@ -113,6 +113,7 @@ const DatabaseWorkspace = memo(
               query={table.query}
               reload={reload}
               tableId={table.id}
+              exportTitle={title}
               bare
               className="min-h-0 flex-1"
               key={table.id}

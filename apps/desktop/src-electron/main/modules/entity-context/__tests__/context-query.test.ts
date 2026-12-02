@@ -22,6 +22,10 @@ import MaterialTable from "../../tables/material";
 import VibeLearningProjectTable from "../../tables/vibe-learning-project";
 import VibeLearningResourceTable from "../../tables/vibe-learning-resource";
 import VLNoteTable from "../../tables/vl-note";
+import VideoNoteTable from "../../tables/video-note";
+import VideoNoteItemTable from "../../tables/video-note-item";
+import AudioNoteTable from "../../tables/audio-note";
+import AudioNoteItemTable from "../../tables/audio-note-item";
 import WhiteboardContentTable from "../../tables/white-board-content";
 import WhiteboardTable from "../../tables/whiteboard";
 import { CONTENT_AI_META_CHANGED_EVENT } from "../../tables/content-ai-meta";
@@ -102,6 +106,34 @@ afterEach(() => {
 });
 
 describe("getEntityContext", () => {
+  it("共用正文的视频笔记投影定位到对应笔记，不退回视频中上次选中的条目", () => {
+    const contentId = insertContent([p(text("shared note"))]);
+    const articleId = insertArticle("shared note", contentId);
+    const videoId = Number(
+      mainDb
+        .prepare("INSERT INTO video_notes(create_time,update_time,meta_info) VALUES(1,1,?)")
+        .run(JSON.stringify({ type: "local", filePath: "video.mp4" })).lastInsertRowid
+    );
+    const note = VideoNoteItemTable.create(mainDb, {
+      videoNoteId: videoId,
+      contentId,
+      title: "source note",
+    });
+    mainDb.exec(
+      `INSERT INTO project(id,create_time,update_time,title) VALUES(99,1,1,'project'); INSERT INTO project_item(id,create_time,update_time,title,project_item_type,ref_id,projects) VALUES(100,1,1,'video','video-note',${videoId},'[99]');`
+    );
+    const context = must(
+      getEntityContext(mainDb, indexDb, { kind: "article", id: articleId }),
+      "video note context"
+    );
+    expect(
+      context.notebookProjections.find(projection => projection.node.kind === "video-note-item")
+    ).toMatchObject({
+      node: { kind: "video-note-item", id: note.id },
+      title: note.title,
+      open: { page: "project-detail", id: 99, itemId: 100, videoNoteItemId: note.id },
+    });
+  });
   it("被引用与共用正文", async () => {
     const cardContent = insertContent([p(text("重排与重绘"))]);
     const cardId = insertCard(cardContent);
@@ -488,6 +520,10 @@ describe("CONTEXT_WRITE_EVENTS", () => {
         VibeLearningProjectTable,
         VibeLearningResourceTable,
         VLNoteTable,
+        VideoNoteTable,
+        VideoNoteItemTable,
+        AudioNoteTable,
+        AudioNoteItemTable,
         ExcerptTable,
         PdfTable,
         PluginDataTable,

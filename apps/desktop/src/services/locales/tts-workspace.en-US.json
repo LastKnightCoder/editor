@@ -7,9 +7,8 @@
   "action.cancel": "Cancel",
   "action.adding": "Adding…",
   "action.add": "Add audio",
-  "action.acknowledge": "Got it",
-  "config.missing": "No speech service configured",
-  "config.hint": "Configure a speech synthesis service in Settings before using this feature",
+  "config.missing": "No speech service selected yet",
+  "config.hint": "Generating audio needs a speech synthesis service",
   "voice.title": "Voice",
   "voice.loading": "Loading voices…",
   "voice.choose": "Choose a voice",
@@ -26,5 +25,7 @@
   "failure.add": "Could not add audio. Try again",
   "failure.upload": "Could not upload audio",
   "preview.hint_other": "{{number}} characters · Preview audio",
-  "preview.hint_one": "{{number}} character · Preview audio"
+  "preview.hint_one": "{{number}} character · Preview audio",
+  "action.configure": "Set up",
+  "config.arrival": "Choose a speech synthesis service"
 }

@@ -68,11 +68,16 @@ async function readLocalHistory(
     entry: () => version.entry,
     undone: () => version.undone,
     replay: (_id, requested) => {
-      const state = requested === sequence ? version : previous;
-      if (!state || state.entry.sequence !== requested) throw new Error("历史版本已失效");
+      const updates =
+        requested === sequence
+          ? version.updates
+          : requested === version.previousSequence
+            ? previous?.updates
+            : undefined;
+      if (!updates) throw new Error("历史版本已失效");
       const doc = new Y.Doc({ gc: false });
       try {
-        for (const update of state.updates) {
+        for (const update of updates) {
           Y.applyUpdate(doc, base64ToBytes(update));
           if (doc.store.pendingStructs || doc.store.pendingDs)
             throw new Error("历史版本缺少先行增量");

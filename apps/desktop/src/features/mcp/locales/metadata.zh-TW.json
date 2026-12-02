@@ -29,6 +29,8 @@
   "scope.pdf.description": "在 PDF 閱讀頁的對話中，AI 可檢索 PDF 原文、依頁讀取，並查看目錄、註記與書籤。",
   "scope.video.name": "影片筆記",
   "scope.video.description": "在影片筆記頁的對話中，AI 可搜尋轉錄內容並依時間範圍讀取原文。",
+  "scope.audio.name": "音訊筆記",
+  "scope.audio.description": "在音訊筆記頁的對話中，AI 可搜尋轉錄內容並依時間範圍讀取原文。",
   "scope.learning.name": "學習專案",
   "scope.learning.description": "在學習專案（Notebook）的對話中，AI 可檢索專案資料、產生學習內容並儲存為筆記。",
   "pi.name": "AI 基礎工具",

@@ -1,10 +1,5 @@
 import { Board, BoardElement } from "../types";
 
-interface HandwriteLikeElement extends BoardElement {
-  type: "handwrite";
-  groupId?: string;
-}
-
 export interface GroupSelectionBounds {
   groupId: string;
   minX: number;
@@ -30,12 +25,6 @@ const walkElements = (
       walkElements(element.children, visitor);
     }
   }
-};
-
-export const isHandwriteElement = (
-  element: BoardElement | null | undefined
-): element is HandwriteLikeElement => {
-  return !!element && element.type === "handwrite";
 };
 
 export const getElementGroupId = (element: BoardElement | null | undefined): string | null => {
@@ -143,8 +132,9 @@ export const isPointInAnySelectedGroupBounds = (
   return boundsCollection.some(bounds => isPointInGroupBounds(bounds, x, y, padding));
 };
 
+/** 点选扩成整组；已双击进入的组不扩展，以便单选组内成员 */
 export const expandSelectionByGroup = (
-  board: Pick<Board, "children">,
+  board: Pick<Board, "children"> & { enteredGroupId?: string | null },
   elements: BoardElement[]
 ): BoardElement[] => {
   if (elements.length === 0) return [];
@@ -155,7 +145,7 @@ export const expandSelectionByGroup = (
   for (const element of elements) {
     selectedMap.set(element.id, element);
     const groupId = getElementGroupId(element);
-    if (groupId) {
+    if (groupId && groupId !== board.enteredGroupId) {
       groupIds.add(groupId);
     }
   }
@@ -168,63 +158,4 @@ export const expandSelectionByGroup = (
   }
 
   return Array.from(selectedMap.values());
-};
-
-export const isMergeableHandwriteSelection = (elements: BoardElement[]) => {
-  return elements.length > 1 && elements.every(isHandwriteElement);
-};
-
-export const getSharedHandwriteGroupId = (elements: BoardElement[]): string | null => {
-  if (elements.length === 0 || !elements.every(isHandwriteElement)) {
-    return null;
-  }
-
-  const firstGroupId = normalizeGroupId(elements[0].groupId);
-  if (!firstGroupId) return null;
-
-  for (const element of elements) {
-    if (normalizeGroupId(element.groupId) !== firstGroupId) {
-      return null;
-    }
-  }
-
-  return firstGroupId;
-};
-
-export const collectHandwriteGroupMembers = (
-  board: Pick<Board, "children">,
-  groupId: string
-): HandwriteLikeElement[] => {
-  return collectGroupMembers(board, groupId).filter(isHandwriteElement);
-};
-
-export const expandSelectionByHandwriteGroup = (
-  board: Pick<Board, "children">,
-  elements: BoardElement[]
-): BoardElement[] => {
-  const handwriteElements = elements.filter(isHandwriteElement);
-  return expandSelectionByGroup(board, handwriteElements).filter(isHandwriteElement);
-};
-
-export const applyHandwriteGroupIdPatch = (
-  elements: BoardElement[],
-  nextGroupId: string | null
-): BoardElement[] => {
-  const normalizedNextGroupId = normalizeGroupId(nextGroupId ?? undefined);
-
-  return elements.map(element => {
-    if (!isHandwriteElement(element)) {
-      return element;
-    }
-
-    if (normalizedNextGroupId) {
-      return {
-        ...element,
-        groupId: normalizedNextGroupId,
-      };
-    }
-
-    const { groupId: _groupId, ...rest } = element;
-    return rest;
-  });
 };

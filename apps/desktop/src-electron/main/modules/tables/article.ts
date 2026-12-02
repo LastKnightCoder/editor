@@ -6,6 +6,7 @@ import { assertContentIsLocal, findCollaborationBinding } from "../collaboration
 import {
   canonicalContentTitle,
   prepareCanonicalContentTitle,
+  projectContentTitle,
 } from "../collaboration/content-sessions";
 import { ContentDocumentStateTable } from "./content-document-state";
 import {
@@ -47,7 +48,13 @@ function articlePageOrder(sort: unknown): string {
 export default class ArticleTable {
   static getListenEvents() {
     return {
-      "articles:patch-scoped": this.patchScopedArticle.bind(this),
+      "articles:patch-scoped": asynchronousDatabaseCommand(
+        async (
+          db: Database.Database,
+          request: ArticleDatabaseScope & { id: number; patch: ArticleMetadataPatch },
+          ctx: CommandContext
+        ) => this.patchScopedArticle(db, request, ctx)
+      ),
       "create-article": asynchronousDatabaseCommand(
         async (db: Database.Database, input: ICreateArticle) => {
           const article = await prepareReplicaContentInput(db, input);
@@ -55,7 +62,10 @@ export default class ArticleTable {
         }
       ),
       "create-article-from-project-item": this.createArticleFromProjectItem.bind(this),
-      "update-article": this.updateArticle.bind(this),
+      "update-article": asynchronousDatabaseCommand(
+        async (db: Database.Database, article: IUpdateArticle, ctx?: CommandContext) =>
+          this.updateArticle(db, article, ctx)
+      ),
       "delete-article": (db: Database.Database, articleId: number) =>
         this.deleteArticleById(db, articleId),
       "get-all-articles": this.getAllArticles.bind(this),
@@ -256,41 +266,68 @@ export default class ArticleTable {
       .prepare("SELECT is_top FROM articles WHERE id = ? AND is_delete = 0")
       .get(request.id) as { is_top: number } | undefined;
     if (!current) throw new Error("文章不存在或已删除");
-    const { tags, isTop, title, expectedTitle } = request.patch;
+    const { title, tags, isTop, expectedTitle } = request.patch;
     if (title !== undefined) {
-      const before = this.getArticleById(db, request.id);
-      if (expectedTitle !== undefined && before.title !== expectedTitle)
-        throw new Error("文章标题已变化，原输入保留，请重试");
-      const planned = prepareCanonicalContentTitle(db, before.contentId, title);
-      if (!title) planned.title = title;
-      const updated = db.transaction(() =>
-        this.writeArticleMetadata(
-          db,
-          {
-            ...before,
-            title,
-            tags: tags ?? before.tags,
-            isTop: isTop ?? before.isTop,
-          },
-          ctx,
-          planned.title ?? title
-        )
-      )();
-      planned.publish?.();
-      return updated;
+      const { saved, publishTitle, changed, related } = db.transaction(() => {
+        const article = this.getArticleById(db, request.id);
+        if (expectedTitle !== undefined && article.title !== expectedTitle)
+          throw new Error("文章标题已变化，原输入保留，请重试");
+        const planned = prepareCanonicalContentTitle(db, article.contentId, title);
+        const nextTitle = planned.title ?? title;
+        const nextTags = JSON.stringify(tags ?? article.tags);
+        const nextPinned = Number(isTop ?? article.isTop);
+        const now = Date.now();
+        const changed = db
+          .prepare(
+            "UPDATE articles SET update_time=?,title=?,tags=?,is_top=? WHERE id=? AND (title IS NOT ? OR tags IS NOT ? OR is_top IS NOT ?)"
+          )
+          .run(
+            now,
+            nextTitle,
+            nextTags,
+            nextPinned,
+            request.id,
+            nextTitle,
+            nextTags,
+            nextPinned
+          ).changes;
+        if (changed) Operation.insertOperation(db, "article", "update", request.id, now);
+        const related =
+          article.contentId > 0 ? projectContentTitle(db, article.contentId, nextTitle) : [];
+        return {
+          saved: this.getArticleById(db, request.id),
+          publishTitle: planned.publish,
+          changed,
+          related,
+        };
+      })();
+      publishTitle?.();
+      if (changed)
+        ctx.broadcastAll("article:updated", {
+          databaseName: basename(db.name),
+          articleId: request.id,
+        });
+      for (const entry of related)
+        ctx.broadcastAll(entry.channel, {
+          databaseName: basename(db.name),
+          [entry.field]: entry.id,
+        });
+      return saved;
     }
     if (tags === undefined) {
       if (isTop === undefined) throw new Error("请提供文章标签或置顶状态");
       return this.updateArticleIsTop(db, request.id, isTop, ctx);
     }
     const now = Date.now();
-    db.prepare("UPDATE articles SET update_time = ?, tags = ?, is_top = ? WHERE id = ?").run(
-      now,
-      JSON.stringify(tags),
-      Number(isTop ?? current.is_top),
-      request.id
-    );
-    Operation.insertOperation(db, "article", "update", request.id, now);
+    db.transaction(() => {
+      db.prepare("UPDATE articles SET update_time = ?, tags = ?, is_top = ? WHERE id = ?").run(
+        now,
+        JSON.stringify(tags),
+        Number(isTop ?? current.is_top),
+        request.id
+      );
+      Operation.insertOperation(db, "article", "update", request.id, now);
+    })();
     ctx.broadcastOthers("article:updated", {
       databaseName: basename(db.name),
       articleId: request.id,
@@ -303,7 +340,29 @@ export default class ArticleTable {
     article: IUpdateArticle,
     ctx: CommandContext = fallbackCommandContext
   ): IArticle {
-    return this.writeArticleMetadata(db, article, ctx);
+    const { saved, publishTitle, related } = db.transaction(() => {
+      const current = this.getArticleById(db, article.id);
+      const planned = prepareCanonicalContentTitle(db, current.contentId, article.title);
+      const saved = this.writeArticleMetadata(
+        db,
+        article,
+        { ...ctx, broadcastOthers: () => undefined },
+        planned.title
+      );
+      const related = projectContentTitle(db, current.contentId, saved.title);
+      return { saved, publishTitle: planned.publish, related };
+    })();
+    publishTitle?.();
+    ctx.broadcastOthers("article:updated", {
+      databaseName: basename(db.name),
+      articleId: article.id,
+    });
+    for (const entry of related)
+      ctx.broadcastAll(entry.channel, {
+        databaseName: basename(db.name),
+        [entry.field]: entry.id,
+      });
+    return saved;
   }
 
   static writeArticleMetadata(

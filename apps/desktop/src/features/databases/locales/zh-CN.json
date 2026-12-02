@@ -37,5 +37,12 @@
   "create.hint.calendar": "日程、开始、结束、全天",
   "create.hint.diary": "日期、标签、字数",
   "create.hint.whiteboards": "标题、标签、页数",
-  "create.failed": "创建失败"
+  "create.failed": "创建失败",
+  "view.menu.file.title": "从文件导入",
+  "view.menu.file.hint": "CSV 或 Excel，导入前确认每列的类型",
+  "view.import.dropTitle": "松开导入为新数据库",
+  "view.import.dropHint": "下一步确认每列的类型",
+  "view.import.unsupported": "只能导入 CSV、TSV 或 Excel（.xlsx）文件",
+  "view.import.readFailed": "没能读取这个文件",
+  "view.import.createFailed": "没能创建数据库，请重试"
 }

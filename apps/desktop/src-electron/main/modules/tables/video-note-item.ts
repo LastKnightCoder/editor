@@ -1,6 +1,12 @@
 import Database from "better-sqlite3";
 import { CreateVideoNoteItemPayload, UpdateVideoNoteItemPayload, VideoNoteItem } from "@/types";
+import { basename } from "node:path";
+import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
 import ContentTable from "./content";
+import {
+  prepareCanonicalContentTitle,
+  projectContentTitle,
+} from "../collaboration/content-sessions";
 
 export default class VideoNoteItemTable {
   static parse(row: Record<string, unknown>): VideoNoteItem {
@@ -39,17 +45,30 @@ export default class VideoNoteItemTable {
     return note;
   }
 
-  static update(db: Database.Database, payload: UpdateVideoNoteItemPayload): VideoNoteItem {
-    const existing = db.prepare(`SELECT * FROM video_note_item WHERE id = ?`).get(payload.id) as
-      Record<string, unknown> | undefined;
+  /** 改名即改正文标题：与共用这份正文的文章、项目文档同步，已打开的正文会话随之更新 */
+  static update(
+    db: Database.Database,
+    payload: UpdateVideoNoteItemPayload,
+    ctx: CommandContext = fallbackCommandContext
+  ): VideoNoteItem {
+    const existing = this.getById(db, payload.id);
     if (!existing) {
       throw new Error(`Video note item ${payload.id} not found`);
     }
-    const now = Date.now();
-    const stmt = db.prepare(`
-      UPDATE video_note_item SET title = ?, update_time = ? WHERE id = ?
-    `);
-    stmt.run(payload.title ?? (existing.title as string), now, payload.id);
+    const requested = payload.title ?? existing.title;
+    const { publish, changed } = db.transaction(() => {
+      const planned = prepareCanonicalContentTitle(db, existing.contentId, requested, {
+        allowEmpty: true,
+      });
+      const next = planned.title ?? requested;
+      return {
+        publish: planned.publish,
+        changed: projectContentTitle(db, existing.contentId, next),
+      };
+    })();
+    publish?.();
+    for (const entry of changed)
+      ctx.broadcastAll(entry.channel, { databaseName: basename(db.name), [entry.field]: entry.id });
     const note = this.getById(db, payload.id);
     if (!note) {
       throw new Error("Failed to update video note item");
@@ -59,7 +78,8 @@ export default class VideoNoteItemTable {
 
   static getById(db: Database.Database, id: number): VideoNoteItem | null {
     const row = db.prepare(`SELECT * FROM video_note_item WHERE id = ?`).get(id) as
-      Record<string, unknown> | undefined;
+      | Record<string, unknown>
+      | undefined;
     return row ? this.parse(row) : null;
   }
 

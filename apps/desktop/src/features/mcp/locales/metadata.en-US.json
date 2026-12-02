@@ -29,6 +29,8 @@
   "scope.pdf.description": "In PDF chats, AI can search the document, read pages, and inspect its outline, annotations, and bookmarks.",
   "scope.video.name": "Video notes",
   "scope.video.description": "In video note chats, AI can search transcripts and read passages by time range.",
+  "scope.audio.name": "Audio notes",
+  "scope.audio.description": "In audio note chats, AI can search transcripts and read passages by time range.",
   "scope.learning.name": "Learning projects",
   "scope.learning.description": "In learning project (Notebook) chats, AI can search project sources, generate learning material, and save it as notes.",
   "pi.name": "Core AI tools",

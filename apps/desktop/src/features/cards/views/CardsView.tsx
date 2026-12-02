@@ -18,7 +18,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePage, usePageBreadcrumb, usePageParams } from "@/page/PageProvider";
 import { morph, queryActivePageMorph } from "@/page/morph";
-import { FileText, FolderInput, Import, Layers, Plus, X } from "lucide-react";
+import { Import, Layers, Plus, X } from "lucide-react";
 import type { Descendant } from "slate";
 import type { ContentSessionTarget } from "@tau/collaboration";
 import "../cards.css";
@@ -31,8 +31,8 @@ import { ContentDocumentImageExportModal } from "@/components/ContentExportModal
 import EpubExportModal from "@/components/EpubExportModal";
 import { PdfExportModal } from "@/components/PdfExportModal";
 import { getScopedCard, openCardInNewWindow } from "@/commands/card";
-import { getContentLength } from "@/utils";
-import { Button, ConfirmDialog, Loading, Menu, toast } from "@tau/ui";
+import { Button, ConfirmDialog, Loading, toast } from "@tau/ui";
+import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 import {
   cardDetailKey,
   filterCards,
@@ -55,11 +55,7 @@ import {
   type CardsViewMode,
 } from "../preferences";
 import { cardTitle as titleOfCard } from "@/utils/card-title";
-import {
-  exportContentAsWord,
-  exportContentAsMarkdown,
-  importMarkdownFiles,
-} from "@/services/content-transfer";
+import { exportContentAsWord, exportContentAsMarkdown } from "@/services/content-transfer";
 import { useTransferStore } from "@/app/transferStore";
 import { useImportDrop } from "@/features/transfer/useImportDrop";
 
@@ -91,6 +87,9 @@ export function CardsView() {
   const previewRef = useRef<HTMLDivElement>(null);
   const [creating, setCreating] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<ICard | null>(null);
+  const videoDelete = useVideoDeleteImpact(
+    pendingDelete ? { kind: "content", id: pendingDelete.contentId } : null
+  );
   const [presenting, setPresenting] = useState<ICard | null>(null);
   const [exportingImage, setExportingImage] = useState<ContentSessionTarget | null>(null);
   const [exportingEpub, setExportingEpub] = useState<ICard | null>(null);
@@ -235,17 +234,7 @@ export function CardsView() {
   /* 导入与新建共用数据库作用域，切库后中止旧任务。 */
   const importDrop = useImportDrop("card");
   const handleImport = async () => {
-    await importMarkdownFiles(
-      ({ content, contracts }) =>
-        mutations.create.mutateAsync({
-          content,
-          contracts,
-          tags: [],
-          count: getContentLength(content),
-          isTop: false,
-        }),
-      { target: "card" }
-    );
+    useTransferStore.getState().openImportWizard({ target: "card" });
   };
 
   if (feed.loading) return <Loading />;
@@ -298,33 +287,16 @@ export function CardsView() {
               )}
           </span>
           {/* 导入：带文字的次要按钮（同文章页），不用「下载」语义的裸图标 */}
-          <Menu
-            align="end"
-            trigger={
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={Import}
-                title={t("import.title")}
-                className="shrink-0 whitespace-nowrap"
-              >
-                {t("import.action")}
-              </Button>
-            }
+          <Button
+            onClick={() => void handleImport()}
+            variant="secondary"
+            size="sm"
+            icon={Import}
+            title={t("import.title")}
+            className="shrink-0 whitespace-nowrap"
           >
-            <Menu.Item
-              icon={<FileText className="size-[15px] shrink-0" strokeWidth={1.75} />}
-              onSelect={() => void handleImport()}
-            >
-              {t("import.files")}
-            </Menu.Item>
-            <Menu.Item
-              icon={<FolderInput className="size-[15px] shrink-0" strokeWidth={1.75} />}
-              onSelect={() => useTransferStore.getState().openImportWizard({ target: "card" })}
-            >
-              {t("import.folder")}
-            </Menu.Item>
-          </Menu>
+            {t("import.action")}
+          </Button>
           <Button
             variant="primary"
             size="sm"
@@ -396,7 +368,13 @@ export function CardsView() {
           deleteBridge.current = null;
         }}
         title={t("action.delete")}
-        description={t("delete.description")}
+        description={
+          <>
+            {t("delete.description")}
+            {videoDelete.description}
+          </>
+        }
+        confirmDisabled={!videoDelete.ready}
         impact={t("delete.impact")}
         danger
         confirmText={t("delete.confirm")}

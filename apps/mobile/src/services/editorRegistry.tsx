@@ -34,6 +34,10 @@ import { IEditorInteraction, IOverlayBackDismiss } from "@tau/editor/api";
 import { MobileEditorOverlayDismiss } from "./editorOverlayDismiss";
 import { IRuntimeStyleCompiler } from "@tau/shared/runtime-style";
 import { IHighlightStyle } from "@tau/editor/extensions/text-formatting";
+import {
+  ICodeBlockDisplay,
+  type CodeBlockDisplayDefaults,
+} from "@tau/editor/extensions/code-block";
 import { mobileRuntimeStyleCompiler } from "./runtimeStyles";
 
 const UNSUPPORTED_REASON = "移动端不支持该功能";
@@ -118,6 +122,11 @@ export const mobileEditorServices: ServiceRegistration = register => {
   // 背景高亮笔触与桌面端共用 setting.json 的 appearance.highlight
   register(IHighlightStyle, {
     get: () => getMobileSettingByPath<string>("appearance.highlight.style"),
+    subscribe: subscribeMobileSettingSnapshot,
+  });
+  // 代码块的默认显示与桌面端共用 setting.json 的 appearance.codeBlock
+  register(ICodeBlockDisplay, {
+    get: () => getMobileSettingByPath<CodeBlockDisplayDefaults>("appearance.codeBlock"),
     subscribe: subscribeMobileSettingSnapshot,
   });
 };

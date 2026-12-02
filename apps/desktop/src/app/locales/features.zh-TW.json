@@ -32,5 +32,6 @@
   "description.skills": "對話里可調用的技能",
   "description.mcp": "對話里可調用的外部工具",
   "description.collaboration": "邀請別人實時編輯同一份內容",
+  "description.public-share": "把單篇筆記發佈成任何人都能開啟的連結",
   "description.publish": "把內容發佈成靜態網站"
 }

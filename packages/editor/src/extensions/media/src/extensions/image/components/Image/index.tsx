@@ -1,5 +1,5 @@
 import { useEditorI18n } from "../../../../../../../i18n";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
 import { Transforms } from "slate";
 import { RenderElementProps, useReadOnly, useSlateStatic } from "slate-react";
@@ -112,7 +112,18 @@ const Image: React.FC<React.PropsWithChildren<IImageProps>> = props => {
 
   const [pointerSelected, setIsSelected] = useState(false);
   const isSelected = touch ? touchSelection.selected : pointerSelected;
-  const [status, setStatus] = useState<LoadStatus>("loading");
+  const [loadState, setLoadState] = useState<{ url: string; status: LoadStatus }>({
+    url: displayUrl,
+    status: "loading",
+  });
+  const status = loadState.url === displayUrl ? loadState.status : "loading";
+  const setStatus = useMemoizedFn((next: LoadStatus) => {
+    setLoadState(current =>
+      current.url === displayUrl && current.status === next
+        ? current
+        : { url: displayUrl, status: next }
+    );
+  });
   const [reloadKey, setReloadKey] = useState(0);
   const [loadedSize, setLoadedSize] = useState<{ width: number; height: number } | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -164,10 +175,6 @@ const Image: React.FC<React.PropsWithChildren<IImageProps>> = props => {
       setProps({ previewUrl: url });
     }
   }, [url, previewUrl, readOnly, setProps]);
-
-  useEffect(() => {
-    setStatus("loading");
-  }, [displayUrl]);
 
   // ---- 选中 / 取消 ----
   useEffect(() => {
@@ -447,30 +454,17 @@ const Image: React.FC<React.PropsWithChildren<IImageProps>> = props => {
   ]);
 
   // ---- 尺寸 ----
-  const emScale = () => {
+  const emScale = useMemoizedFn(() => {
     const el = containerRef.current;
     return el ? (parseFloat(getComputedStyle(el).fontSize) || 16) / 16 : 1;
-  };
+  });
 
   const handleDisplayImageLoad = useMemoizedFn(() => {
     const img = displayImgRef.current;
-    if (!img) return;
-    setStatus("loaded");
+    if (!img?.naturalWidth || !img.naturalHeight) return;
+    if (status !== "loaded") setStatus("loaded");
     const size = { width: img.naturalWidth, height: img.naturalHeight };
-    setLoadedSize(size);
-    if (readOnly) return;
-    const patch: Partial<ImageElement> = {};
-    if (naturalWidth !== size.width || naturalHeight !== size.height) {
-      patch.naturalWidth = size.width;
-      patch.naturalHeight = size.height;
-    }
-    if (!width) {
-      const available = editorContentWidth(containerRef.current) || size.width;
-      const initial = Math.min(size.width / (window.devicePixelRatio || 1), available) / emScale();
-      patch.width = initial;
-      resize.setSize({ width: initial });
-    }
-    if (Object.keys(patch).length) setProps(patch);
+    if (loadedSize?.width !== size.width || loadedSize.height !== size.height) setLoadedSize(size);
   });
 
   const aspectWidth = naturalWidth ?? loadedSize?.width;
@@ -490,6 +484,45 @@ const Image: React.FC<React.PropsWithChildren<IImageProps>> = props => {
     symmetric: align === "center",
     snap: true,
   });
+  const setImageSize = resize.setSize;
+
+  const setDisplayImageRef = useMemoizedFn((img: HTMLImageElement | null) => {
+    displayImgRef.current = img;
+    if (img?.complete && img.naturalWidth > 0) handleDisplayImageLoad();
+  });
+
+  // 缓存加载与保活恢复不保证再派发 load，按真实图片状态补齐加载结果。
+  useLayoutEffect(() => {
+    const img = displayImgRef.current;
+    if (img?.complete && img.naturalWidth > 0) handleDisplayImageLoad();
+  }, [displayUrl, reloadKey, handleDisplayImageLoad]);
+
+  useEffect(() => {
+    if (readOnly || status !== "loaded" || !loadedSize) return;
+    const patch: Partial<ImageElement> = {};
+    if (naturalWidth !== loadedSize.width || naturalHeight !== loadedSize.height) {
+      patch.naturalWidth = loadedSize.width;
+      patch.naturalHeight = loadedSize.height;
+    }
+    if (!width) {
+      const available = editorContentWidth(containerRef.current) || loadedSize.width;
+      const initial =
+        Math.min(loadedSize.width / (window.devicePixelRatio || 1), available) / emScale();
+      patch.width = initial;
+      setImageSize({ width: initial });
+    }
+    if (Object.keys(patch).length) setProps(patch);
+  }, [
+    readOnly,
+    status,
+    loadedSize,
+    naturalWidth,
+    naturalHeight,
+    width,
+    emScale,
+    setImageSize,
+    setProps,
+  ]);
 
   const currentWidth = resize.size.width ?? width;
   const applyWidthPreset = (ratio: number) => {
@@ -596,8 +629,8 @@ const Image: React.FC<React.PropsWithChildren<IImageProps>> = props => {
           <div className="absolute inset-0 animate-pulse bg-[var(--ed-bg-sunken)]" />
         )}
         <ImageSlot
-          key={reloadKey}
-          ref={displayImgRef}
+          key={`${reloadKey}:${displayUrl}`}
+          ref={setDisplayImageRef}
           url={displayUrl}
           alt={alt}
           crossOrigin="anonymous"
@@ -651,6 +684,7 @@ const Image: React.FC<React.PropsWithChildren<IImageProps>> = props => {
 
       <div className="relative">
         <div
+          aria-busy={status === "loading"}
           className={cn(
             "relative overflow-hidden",
             readOnly ? "cursor-zoom-in" : isSelected ? "cursor-default" : "cursor-pointer",

@@ -1,11 +1,13 @@
 import { isManagedResource } from "@tau/collaboration";
-import { getHomeDir } from "@/commands";
 import { addRemoteImageCacheEntry } from "@/commands/remote-image-cache";
 import { addRemoteVideoCacheEntry } from "@/commands/remote-video-cache";
 import { addRemoteAudioCacheEntry } from "@/commands/remote-audio-cache";
 import { remoteResourceToLocal } from "@/utils";
 import { getCachedRemoteResource } from "@/utils/resouce";
 import { isLikelyVideoSource } from "@/utils/video";
+import { readLibraryFileContext } from "@/commands/library-storage";
+import type { LibraryFileContext } from "@/commands/contracts/library-storage";
+import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
 import {
   isDirectMediaUrl,
   resolveLocalMediaPath,
@@ -16,6 +18,7 @@ import {
 export type MediaSourceKind = "image" | "video" | "audio" | "file";
 
 export interface MediaSourceRequest {
+  library?: LibraryFileContext;
   kind: MediaSourceKind;
   /** 远程地址是否落地缓存（图片、音频取设置，视频始终缓存，文件不缓存） */
   autoCacheRemote: boolean;
@@ -40,23 +43,36 @@ export interface MediaSource {
 const remote = (url: string): MediaSource => ({ url, method: "remote" });
 const fallback = (url: string): MediaSource => ({ url, method: "remote", failed: true });
 
-async function fromLocalPath(path: string): Promise<MediaSource> {
-  const absolutePath = path.startsWith("~") ? `${await getHomeDir()}${path.slice(1)}` : path;
-  const { url, method } = await toLocalMediaPreviewUrl(absolutePath);
+async function fromLocalPath(path: string, library?: LibraryFileContext): Promise<MediaSource> {
+  const absolutePath = await resolveLocalMediaPath(path, library);
+  const { url, method } = await toLocalMediaPreviewUrl(absolutePath, library);
   return { url, method, localPath: absolutePath };
 }
 
-async function cacheRemoteImage(url: string, title?: string) {
-  const localPath = await remoteResourceToLocal(url);
-  await addRemoteImageCacheEntry({ url, localPath, title });
+async function cacheRemoteImage(url: string, title?: string, library?: LibraryFileContext) {
+  const localPath = await remoteResourceToLocal(url, undefined, library);
+  await bindDatabaseCommands({ addRemoteImageCacheEntry }, library).addRemoteImageCacheEntry({
+    url,
+    localPath,
+    title,
+  });
   return localPath;
 }
 
-async function cacheRemoteVideo(source: string, url: string, title?: string) {
-  const localPath = await remoteResourceToLocal(url);
+async function cacheRemoteVideo(
+  source: string,
+  url: string,
+  title?: string,
+  library?: LibraryFileContext
+) {
+  const localPath = await remoteResourceToLocal(url, undefined, library);
   if (source.startsWith("http") && isLikelyVideoSource(source)) {
     try {
-      await addRemoteVideoCacheEntry({ url: source, localPath, title });
+      await bindDatabaseCommands({ addRemoteVideoCacheEntry }, library).addRemoteVideoCacheEntry({
+        url: source,
+        localPath,
+        title,
+      });
     } catch (error) {
       console.error("记录远程视频缓存失败:", error);
     }
@@ -64,9 +80,12 @@ async function cacheRemoteVideo(source: string, url: string, title?: string) {
   return localPath;
 }
 
-async function cacheRemoteAudio(url: string) {
-  const localPath = await remoteResourceToLocal(url);
-  await addRemoteAudioCacheEntry({ url, localPath });
+async function cacheRemoteAudio(url: string, library?: LibraryFileContext) {
+  const localPath = await remoteResourceToLocal(url, undefined, library);
+  await bindDatabaseCommands({ addRemoteAudioCacheEntry }, library).addRemoteAudioCacheEntry({
+    url,
+    localPath,
+  });
   return localPath;
 }
 
@@ -79,15 +98,21 @@ async function resolveRemote(
     switch (request.kind) {
       case "image":
         if (!request.autoCacheRemote) return remote(url);
-        return await fromLocalPath(await cacheRemoteImage(url, request.title));
+        return await fromLocalPath(
+          await cacheRemoteImage(url, request.title, request.library),
+          request.library
+        );
       case "video":
-        return await fromLocalPath(await cacheRemoteVideo(source, url, request.title));
+        return await fromLocalPath(
+          await cacheRemoteVideo(source, url, request.title, request.library),
+          request.library
+        );
       case "audio": {
         if (!request.autoCacheRemote) return remote(url);
-        const cached = await getCachedRemoteResource(url);
-        if (cached) return await fromLocalPath(cached);
+        const cached = await getCachedRemoteResource(url, request.library);
+        if (cached) return await fromLocalPath(cached, request.library);
         // 大文件整段下载要等很久，先流式播放远程地址，缓存完成后供波形读取、下次直接走本地
-        const pendingLocalPath = cacheRemoteAudio(url).catch(error => {
+        const pendingLocalPath = cacheRemoteAudio(url, request.library).catch(error => {
           console.error("[LocalAudio] 后台缓存失败", error);
           return undefined;
         });
@@ -112,14 +137,16 @@ export async function resolveMediaSource(
   request: MediaSourceRequest
 ): Promise<MediaSource | undefined> {
   if (!source) return undefined;
+  const library = request.library ?? (await readLibraryFileContext().catch(() => undefined));
+  request = { ...request, library };
   if (request.resolveCollaborationResource && isManagedResource(source)) {
-    return await fromLocalPath(await request.resolveCollaborationResource(source));
+    return await fromLocalPath(await request.resolveCollaborationResource(source), library);
   }
   try {
-    const resolved = await resolveLocalMediaPath(source);
+    const resolved = await resolveLocalMediaPath(source, library);
     if (isDirectMediaUrl(resolved)) return { url: resolved, method: "direct" };
     if (resolved.startsWith("http")) return await resolveRemote(source, resolved, request);
-    return await fromLocalPath(resolved);
+    return await fromLocalPath(resolved, library);
   } catch (error) {
     console.error(error);
     return fallback(source);
@@ -134,7 +161,7 @@ const PREVIEW_CACHE_LIMIT = 500;
 const previewCache = new Map<string, string>();
 
 export const imagePreviewCacheKey = (url: string, autoCacheRemote: boolean) =>
-  `${autoCacheRemote ? 1 : 0}|${url}`;
+  `${currentCommandScope()?.databaseName ?? "external"}|${currentCommandScope()?.connectionId ?? ""}|${autoCacheRemote ? 1 : 0}|${url}`;
 
 export const imagePreviewCache = {
   get: (key: string) => previewCache.get(key),

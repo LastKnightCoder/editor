@@ -12,6 +12,7 @@ import { useWhiteboardI18n, whiteboardTranslator } from "../i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Presentation, Search, SearchX, X } from "lucide-react";
 import { Button, ConfirmDialog, Input, Loading, Segmented, toast } from "@tau/ui";
+import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 import { FadeScroll } from "@tau/ui";
 import { usePage, usePageParams } from "@/page/PageProvider";
 import {
@@ -295,6 +296,9 @@ function DeleteDialog({
   const { t } = useWhiteboardI18n();
   const [deleting, setDeleting] = useState(false);
   const refs = useWhiteboardRefs(open && item ? item.id : null);
+  const videoDelete = useVideoDeleteImpact(
+    open && item ? { kind: "whiteboard", id: item.id } : null
+  );
   const projects = refs.data ?? [];
   const shown = item;
 
@@ -304,6 +308,7 @@ function DeleteDialog({
       onOpenChange={next => !next && onClose()}
       title={t("remove.title")}
       context={shown ? displayTitle(shown, t) : undefined}
+      confirmDisabled={!videoDelete.ready}
       description={
         <div className="flex flex-col gap-2.5">
           <p>
@@ -312,6 +317,7 @@ function DeleteDialog({
               elements: shown?.elementCount ?? 0,
             })}
           </p>
+          {videoDelete.description}
           {refs.isPending && open ? (
             <p className="text-ink-3 text-tau-meta">{t("remove.checking")}</p>
           ) : projects.length > 0 ? (

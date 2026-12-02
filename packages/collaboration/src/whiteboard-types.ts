@@ -125,6 +125,25 @@ export type TransferElement = Omit<
   WhiteboardElementSnapshot,
   "children" | "fieldBindings" | "recoveryReason"
 > & { children: TransferElement[] };
+export const WHITEBOARD_FILE_LIMITS = {
+  data: 32 * 1024 * 1024,
+  manifest: 4 * 1024 * 1024,
+  asset: 1024 * 1024 * 1024,
+  assets: 4 * 1024 * 1024 * 1024,
+  entries: 4096,
+  chunk: 1024 * 1024,
+} as const;
+export interface WhiteboardResourceFile {
+  name: string;
+  mime: string;
+  size: number;
+  version: string;
+}
+export interface WhiteboardResourceRange {
+  offset: number;
+  length: number;
+  version: string;
+}
 export interface WhiteboardTransfer {
   assets?: { reference: string; name: string; mime: string; base64: string }[];
   format: "whiteboard-transfer-v1";

@@ -1,6 +1,7 @@
 import type { ColumnDef, RowData, FilterGroup, TableViewConfig, DatabaseQuery } from "../types";
 import type PluginManager from "../PluginManager";
 import { deriveFormulaRows } from "./formula/derive";
+import { deriveRelatedRows, emptyRelated, type RelatedTables } from "./relations";
 import { getViewOptions } from "./viewOptions";
 import type { DatabaseViewDefinition, RowGroup } from "../views/types";
 
@@ -22,16 +23,21 @@ export const emptyQuery: DatabaseQuery = {
   grouping: "view",
 };
 
-/** 展示与交互共用这一份投影；公式列先派生再参与筛选 / 搜索 / 排序 / 分组。不读取组件、数据库或宿主业务状态。 */
+/** 展示与交互共用这一份投影；关联标题、引用列与公式列先派生再参与筛选 / 搜索 / 排序 / 分组。不读取组件、数据库或宿主业务状态。 */
 export function projectDatabase(
   sourceRows: RowData[],
   columns: ColumnDef[],
   view: TableViewConfig,
   query: DatabaseQuery,
   plugins: PluginManager,
-  viewDefinition?: DatabaseViewDefinition
+  viewDefinition?: DatabaseViewDefinition,
+  related: RelatedTables = emptyRelated
 ): DatabaseProjection {
-  const rows = deriveFormulaRows(sourceRows, columns, plugins);
+  const rows = deriveFormulaRows(
+    deriveRelatedRows(sourceRows, columns, related, plugins),
+    columns,
+    plugins
+  );
   const columnMap = new Map(columns.map(column => [column.id, column]));
   const matches = (group: FilterGroup | null | undefined, row: RowData): boolean => {
     if (!group?.children?.length) return true;

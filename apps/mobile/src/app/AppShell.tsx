@@ -57,6 +57,7 @@ import { writeLastSyncTime } from "../features/settings/sync/syncState";
 import { IncomingFileHost } from "../features/markdownImport/IncomingFileHost";
 import { replaceLocalLibrary, setActiveDatabase } from "../services/database-runtime";
 import { ReminderHost } from "../features/reminders/ReminderHost";
+import { FeedbackInboxHost } from "../features/settings/feedback/FeedbackInboxHost";
 import { UpgradePromptSheet } from "../features/upgradePrompt/UpgradePromptSheet";
 import { CollaborationBackground } from "../features/collaboration/CollaborationBackground";
 import { LocalDatabaseBackground } from "./LocalDatabaseBackground";
@@ -513,6 +514,7 @@ function AppShellInner() {
                       <UpgradePromptSheet />
                       <IncomingFileHost />
                       <ReminderHost />
+                      <FeedbackInboxHost />
                       {import.meta.env.DEV && <RouterDevTools />}
                     </main>
                   </MobilePluginProvider>

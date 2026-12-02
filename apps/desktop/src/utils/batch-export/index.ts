@@ -6,6 +6,7 @@ import type { Descendant } from "slate";
 import { getProjectById } from "@/commands";
 import {
   EProjectItemType,
+  type ProjectItem,
   type BatchExportChapter,
   type BatchExportRule,
   type BatchExportScope,
@@ -82,7 +83,13 @@ export class MissingExportContentError extends Error {
 
 const UNTITLED_FILE_NAME = "未命名文档";
 
-const convertProjectNode = (node: ProjectTreeNode, depth: number): BatchExportTreeNode => {
+const convertProjectNode = (
+  node: ProjectTreeNode,
+  depth: number,
+  items: ReadonlyMap<number, ProjectItem>
+): BatchExportTreeNode => {
+  const item = items.get(node.item.id);
+  if (!item) throw new MissingExportContentError();
   const exportable = node.item.projectItemType === EProjectItemType.Document;
   return {
     id: node.item.id,
@@ -90,10 +97,10 @@ const convertProjectNode = (node: ProjectTreeNode, depth: number): BatchExportTr
     depth,
     itemType: node.item.projectItemType,
     exportable,
-    empty: exportable && isContentEmpty(node.item.content),
-    content: node.item.content || [],
+    empty: exportable && isContentEmpty(item.content),
+    content: item.content,
     contentId: node.item.contentId,
-    children: node.children.map(child => convertProjectNode(child, depth + 1)),
+    children: node.children.map(child => convertProjectNode(child, depth + 1, items)),
   };
 };
 
@@ -104,7 +111,7 @@ export const loadScopeTree = async (scope: BatchExportScope): Promise<BatchExpor
   const project = await getProjectById(scope.id);
   const itemMap = await loadProjectItemMap(project.children || []);
   const treeData = buildProjectTreeData(project, itemMap);
-  return treeData.nodes.map(node => convertProjectNode(node, 0));
+  return treeData.nodes.map(node => convertProjectNode(node, 0, itemMap));
 };
 
 /** 收集树中所有可导出条目的 id（DFS 顺序） */

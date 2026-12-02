@@ -39,5 +39,12 @@
   "create.hint.calendar": "Event, start, end, all-day",
   "create.hint.diary": "Date, tags, word count",
   "create.hint.whiteboards": "Title, tags, page count",
-  "create.failed": "Could not create"
+  "create.failed": "Could not create",
+  "view.menu.file.title": "Import from file",
+  "view.menu.file.hint": "CSV or Excel; confirm each column's type first",
+  "view.import.dropTitle": "Drop to import as a new database",
+  "view.import.dropHint": "Next you'll confirm each column's type",
+  "view.import.unsupported": "Only CSV, TSV and Excel (.xlsx) files can be imported",
+  "view.import.readFailed": "Couldn't read this file",
+  "view.import.createFailed": "Couldn't create the database. Please try again"
 }

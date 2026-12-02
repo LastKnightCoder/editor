@@ -339,6 +339,7 @@
   "usage.feature.subagent": "Subagent research",
   "usage.feature.pdfChat": "PDF chat",
   "usage.feature.videoNoteChat": "Video note chat",
+  "usage.feature.audioNoteChat": "Audio note chat",
   "usage.feature.vibeLearningChat": "Notebook chat",
   "usage.feature.browserChat": "Browser extension chat",
   "usage.feature.unknown": "Unspecified",

@@ -15,6 +15,7 @@ import { captureFeedback, applyFeedback, scheduleGesture } from "./gesture";
 import { compact } from "./commands";
 import { observeRemovals } from "./removals";
 import type { CanvasBinding } from "./binding";
+import { WHITEBOARD_EDITING_STYLE_KEYS } from "@tau/collaboration";
 
 const bodyValue = (node: Record<string, unknown>, path: string) =>
   path
@@ -517,7 +518,7 @@ export function patch(
       continue;
     }
     if (key === "style") {
-      shell.style = value as WhiteboardData;
+      shell.style = { ...shell.style, ...(value as WhiteboardData) };
       continue;
     }
     if (key === "data") {
@@ -530,6 +531,13 @@ export function patch(
         if (entry === undefined) unset.add(name);
         else data[name] = entry;
       }
+      continue;
+    }
+    const editingKey = Object.hasOwn(WHITEBOARD_EDITING_STYLE_KEYS, key)
+      ? WHITEBOARD_EDITING_STYLE_KEYS[key]
+      : undefined;
+    if (!codec && editingKey) {
+      shell.style = { ...shell.style, [editingKey]: (value ?? null) as WhiteboardData[string] };
       continue;
     }
     if (!currentContract || !codec?.dataProperties?.includes(key))

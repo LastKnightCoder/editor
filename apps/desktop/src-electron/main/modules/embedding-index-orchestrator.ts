@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain } from "electron";
+import { libraryRegistry } from "../services/library-storage/host";
 import log from "electron-log";
 import type Database from "better-sqlite3";
 import { Module } from "../types/module";
@@ -11,7 +12,7 @@ import mainContentVecIndexQueue, {
 } from "./main-content-vec-index-queue";
 import vibeLearningIndexQueue from "./vibe-learning-index-queue";
 import localInference from "./local-inference";
-import videoNoteIndexQueue from "./video-note-index-queue";
+import videoNoteIndexQueue, { audioNoteIndexQueue } from "./video-note-index-queue";
 import { pluginEmbeddingsRelay } from "../services/plugin-embeddings";
 import { resolveEmbeddingConfig, type ResolvedEmbeddingConfig } from "../utils/embedding-config";
 import {
@@ -40,7 +41,9 @@ const MAIN_CONTENT_WRITE_EVENTS = new Set([
   "create-article",
   "create-article-from-project-item",
   "update-article",
+  "articles:patch-scoped",
   "update-project-item",
+  "project-item:update-metadata",
   "project:mutate-document",
   "add-root-project-item",
   "add-child-project-item",
@@ -123,6 +126,7 @@ class EmbeddingIndexOrchestrator implements Module {
         mainContentVecIndexQueue.abortCurrentRun();
         vibeLearningIndexQueue.abortCurrentRun();
         videoNoteIndexQueue.abortCurrentRun();
+        audioNoteIndexQueue.abortCurrentRun();
       }
 
       this.enqueueReconcile({
@@ -196,7 +200,10 @@ class EmbeddingIndexOrchestrator implements Module {
     if (
       !resolvedConfig ||
       resolvedConfig.provider !== "local" ||
-      !localInference.isEmbeddingModelReady({ modelName: resolvedConfig.model })
+      !localInference.isEmbeddingModelReady({
+        modelName: resolvedConfig.model,
+        modelDir: libraryRegistry.modelDirectory(dbName, "embedding"),
+      })
     ) {
       return;
     }
@@ -267,7 +274,10 @@ class EmbeddingIndexOrchestrator implements Module {
       autoIndex: resolvedConfig?.provider === "local",
       providerReady: resolvedConfig
         ? resolvedConfig.provider === "local"
-          ? localInference.isEmbeddingModelReady({ modelName: resolvedConfig.model })
+          ? localInference.isEmbeddingModelReady({
+              modelName: resolvedConfig.model,
+              modelDir: libraryRegistry.modelDirectory(mainDbName, "embedding"),
+            })
           : pluginEmbeddingsRelay.isReady(resolvedConfig.pluginId ?? "")
         : false,
       stats,
@@ -293,7 +303,10 @@ class EmbeddingIndexOrchestrator implements Module {
     }
     if (
       resolvedConfig.provider === "local" &&
-      !localInference.isEmbeddingModelReady({ modelName: resolvedConfig.model })
+      !localInference.isEmbeddingModelReady({
+        modelName: resolvedConfig.model,
+        modelDir: libraryRegistry.modelDirectory(mainDbName, "embedding"),
+      })
     ) {
       return { started: false, error: "本地向量模型尚未下载" };
     }
@@ -318,12 +331,16 @@ class EmbeddingIndexOrchestrator implements Module {
     resolvedConfig: ResolvedEmbeddingConfig,
     reason: "manual" | "content_idle"
   ) {
+    if (!mainDbName || !databaseModule.getDatabase(mainDbName)) return;
     const ensureResult = await databaseModule.ensureIndexDatabaseReady(
       mainDbName,
       `embedding:${reason}`
     );
-    const indexDb = databaseModule.getIndexDatabase(mainDbName);
-    if (!ensureResult || !databaseModule.getDatabase(mainDbName) || !indexDb) {
+    const indexDb =
+      ensureResult && databaseModule.getDatabase(mainDbName)
+        ? databaseModule.getIndexDatabase(mainDbName)
+        : null;
+    if (!indexDb) {
       log.info(
         `[EmbeddingIndexOrchestrator] Skip ${reason} index, database not connected: ${mainDbName}`
       );
@@ -457,12 +474,16 @@ class EmbeddingIndexOrchestrator implements Module {
     setting: Record<string, unknown>,
     reason: MainContentReconcileReason
   ) {
+    if (!mainDbName || !databaseModule.getDatabase(mainDbName)) return;
     const ensureResult = await databaseModule.ensureIndexDatabaseReady(
       mainDbName,
       `embedding:${reason}`
     );
-    const indexDb = databaseModule.getIndexDatabase(mainDbName);
-    if (!ensureResult || !databaseModule.getDatabase(mainDbName) || !indexDb) {
+    const indexDb =
+      ensureResult && databaseModule.getDatabase(mainDbName)
+        ? databaseModule.getIndexDatabase(mainDbName)
+        : null;
+    if (!indexDb) {
       log.info(
         `[EmbeddingIndexOrchestrator] Skip reconcile, database not connected: ${mainDbName}`
       );
@@ -481,7 +502,10 @@ class EmbeddingIndexOrchestrator implements Module {
     // 下载完成后下一次 reconcile 会自动恢复重建），避免逐条任务报错
     if (
       resolvedConfig.provider === "local" &&
-      !localInference.isEmbeddingModelReady({ modelName: resolvedConfig.model })
+      !localInference.isEmbeddingModelReady({
+        modelName: resolvedConfig.model,
+        modelDir: libraryRegistry.modelDirectory(mainDbName, "embedding"),
+      })
     ) {
       log.warn(
         `[EmbeddingIndexOrchestrator] 本地向量模型未下载，跳过索引重建（${resolvedConfig.model}）；请在「设置 → 向量模型」下载，完成后将自动继续`
@@ -596,7 +620,16 @@ class EmbeddingIndexOrchestrator implements Module {
       reason,
     });
 
-    if (videoNoteResult.reinitOk || !videoNoteFingerprintChanged) {
+    // 音频笔记与视频笔记共用同一份转录索引指纹
+    const audioNoteResult = await audioNoteIndexQueue.handleEmbeddingSwitchByPolicy({
+      mainDbName,
+      dimensions: resolvedConfig.dimensions,
+      fingerprintChanged: videoNoteFingerprintChanged,
+      provider: resolvedConfig.provider,
+      reason,
+    });
+
+    if ((videoNoteResult.reinitOk && audioNoteResult.reinitOk) || !videoNoteFingerprintChanged) {
       this.setMetaValue(indexDb, VIDEO_NOTE_FINGERPRINT_KEY, resolvedConfig.fingerprint);
     }
 

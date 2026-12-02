@@ -36,6 +36,8 @@ export interface PomodoroSessionRow {
   bound_event_id: number | null;
   bound_todo_id: number | null;
   bound_title: string | null;
+  cycle_id: number | null;
+  cycle_round: number | null;
 }
 
 /** 会话上的绑定三列 */
@@ -61,6 +63,8 @@ const parse = (row: PomodoroSessionRow): PomodoroSession => ({
   boundEventId: row.bound_event_id ?? undefined,
   boundTodoId: row.bound_todo_id ?? undefined,
   boundTitle: row.bound_title ?? undefined,
+  cycleId: row.cycle_id ?? undefined,
+  cycleRound: row.cycle_round ?? undefined,
 });
 
 /** 番茄写入日历的标题：有绑定用绑定标题，否则用预设名 */
@@ -192,14 +196,16 @@ class PomodoroSessionTable {
       pauseCount: number;
       pauses: PauseSpan[];
       status: "completed" | "stopped";
+      cycleId?: number;
+      cycleRound?: number;
     } & PomodoroBinding
   ): PomodoroSession {
     const now = Date.now();
 
     // 直接插入完成的 session
     db.prepare(
-      `INSERT INTO pomodoro_sessions (preset_id, start_time, end_time, expected_ms, focus_ms, pause_total_ms, pause_count, pauses, status, create_time, update_time, bound_event_id, bound_todo_id, bound_title)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO pomodoro_sessions (preset_id, start_time, end_time, expected_ms, focus_ms, pause_total_ms, pause_count, pauses, status, create_time, update_time, bound_event_id, bound_todo_id, bound_title, cycle_id, cycle_round)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       session.presetId,
       session.startTime,
@@ -214,7 +220,9 @@ class PomodoroSessionTable {
       now,
       session.boundEventId ?? null,
       session.boundTodoId ?? null,
-      session.boundTitle ?? null
+      session.boundTitle ?? null,
+      session.cycleId ?? null,
+      session.cycleRound ?? null
     );
 
     const inserted = db.prepare(`SELECT last_insert_rowid() as id`).get() as {

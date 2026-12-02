@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>Pi 扩展 · 对话中的原生交互</title>
+<link rel="stylesheet" href="pi.css" />
+<link rel="stylesheet" href="ui.css" />
+<link rel="stylesheet" href="native.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { mount, ic, anno, rail, titlebar } from "./shared.js";
+
+const SCENES = [
+  ["s1", "1 等你选择"],
+  ["s2", "2 收起后"],
+  ["s3", "3 多个对话在等"],
+  ["s4", "4 在别的页面"],
+  ["s5", "5 主动打开"],
+  ["s6", "6 连接中/失败/已结束"],
+  ["s7", "7 窄窗口"],
+];
+
+const CHATS = [
+  ["发布前代码审查", true],
+  ["整理本周阅读笔记", true],
+  ["Tauri 迁移调研", false],
+  ["周报草稿", false],
+];
+const side = (on = 0, waits = [0, 1]) => `<aside class="side"><div class="h">对话</div>${CHATS.map(([t], i) =>
+  `<div class="c ${i === on ? "on" : ""}">${ic("message-square")}<span class="ell">${t}</span>${waits.includes(i) && i !== on ? '<span class="wd" title="等你回应"></span>' : ""}</div>`).join("")}</aside>`;
+
+const pill = (n, open = false) => `<button class="pill" data-act="pop">${'<span class="d"></span>'}${n > 1 ? `<b class="num">${n}</b> 个对话等你回应` : "等你回应"}${ic(open ? "chevron-up" : "chevron-down")}</button>`;
+const head = (title, { waiting = 0, pop = false, more = false } = {}) => `<div class="ch"><span class="t ell">${title}</span>${waiting ? pill(waiting, pop) : ""}<button class="ib">${ic("git-branch")}</button><button class="ib ${more ? "on" : ""}" data-act="more">${ic("ellipsis")}</button></div>`;
+
+const flow = (waiting = true) => `<div class="flow"><div class="flow-in">
+  <div class="msg-u">帮我审查这次发布要合入的改动，重点看安装流程。</div>
+  <div class="msg-a">好的，我先列出改动范围，然后按模块审查。</div>
+  <div class="tool">${ic("file-search")}读取了 14 个文件</div>
+  <div class="tool ${waiting ? "wait" : ""}">${ic(waiting ? "hand" : "check")}${waiting ? 'code-review-kit 需要你选择审查范围 · <a data-act="expand">回应</a>' : "code-review-kit：已选择「只看安装相关」"}</div>
+</div></div>`;
+
+const composer = (busy = true) => `<div class="comp"><div class="ph">${busy ? "回答进行中，可以继续输入…" : "输入消息…"}</div><div class="bt">${ic("paperclip")}${ic("at-sign")}<span class="sp"></span>${busy ? `<span class="stop" title="停止回答">${ic("square")}</span>` : `<span class="stop" style="background:var(--accent)">${ic("arrow-up")}</span>`}</div></div>`;
+
+const TERM_SELECT = `<span class="a">◆ code-review-kit</span>  <span class="d">选择审查范围</span>
+
+  <span class="sel"><span class="a">❯</span> 只看安装相关 <span class="d">(installer.ts, backend.ts, manager.ts)</span></span>
+    全部改动 <span class="d">(37 个文件)</span>
+    只看测试
+    自定义路径…
+
+<span class="d">↑↓ 选择 · Enter 确认 · Esc 取消</span>`;
+const TERM_IDLE = `<span class="d">pi 1.5 · claude-opus-5-5 · 4 个扩展已加载</span>
+
+<span class="o">✓</span> 读取了 14 个文件
+<span class="o">✓</span> code-review-kit：已选择「只看安装相关」
+  正在审查 installer.ts …
+
+<span class="a">›</span> <span class="cur"></span>`;
+
+function dock({ title = "发布前代码审查", sub = "code-review-kit · 等你选择", waiting = true, body = TERM_SELECT, h = 250, state = "", count = 1 } = {}) {
+  return `<div class="dock"><div class="grip" title="拖动调整高度"></div>
+    <div class="dock-hd"><span class="badge ${waiting ? "" : "idle"}">${ic(waiting ? "hand" : "terminal")}</span>
+      <div class="ti"><b class="ell">Pi 原生界面${count > 1 ? ` · <span class="num">1/${count}</span>` : ""}</b><span class="ell">${sub}</span></div>
+      ${count > 1 ? `<button class="btn sm ghost">${ic("chevron-left")}</button><button class="btn sm ghost">下一个 ${ic("chevron-right")}</button>` : ""}
+      ${waiting ? `<button class="btn sm ghost" title="向 Pi 发送 Esc，此交互按取消处理">${ic("x")}取消此交互</button>` : ""}
+      <button class="ib" title="收起（交互保持等待）">${ic("chevron-down")}</button></div>
+    <div class="term" style="height:${h}px">${body}${state}</div>
+    <div class="dock-ft">${waiting ? `<span><kbd>Esc</kbd> 交给 Pi（取消此交互）</span><span><kbd>Ctrl</kbd>+<kbd>\`</kbd> 收起 / 展开</span>` : `<span>按键直接发送给 Pi</span><span><kbd>Ctrl</kbd>+<kbd>\`</kbd> 收起</span>`}<span class="sp"></span><span>${title}</span></div></div>`;
+}
+
+const win = (inner, { narrow = false, crumb = "对话" } = {}) => `<div class="win ${narrow ? "narrow" : ""}">${titlebar(crumb)}${rail("chat")}<div class="main">${inner}</div></div>`;
+
+const R = {
+  s1: () => ({
+    html: win(side(0) + `<div class="chat">${head("发布前代码审查", { waiting: 1 })}${flow()}<div class="comp-wrap">${dock()}${composer()}</div></div>`)
+      + anno("停靠在输入框上方，属于当前对话；不是全局弹窗，不遮挡对话流", "left:520px;top:310px")
+      + anno("真实 xterm + InteractiveMode；配色从主题 token 派生（深浅各一套）", "left:620px;top:460px")
+      + anno("「取消此交互」= 发 Esc 给 Pi；「收起」= 只隐藏，交互继续等待", "left:860px;top:300px")
+      + anno("停止回答仍是输入框里的 ■，三者语义分开", "left:1000px;top:740px"),
+    note: `<h3>当前对话有原生交互在等</h3><ul><li><b>何时出现</b>：收到本对话的 ui_prompt_start 时自动展开；只在用户正停留在这个对话时自动展开，否则只标记（见场景 3/4）</li><li><b>焦点</b>：自动展开时不抢输入框焦点，除非输入框为空且用户近 2 秒内没有键入；点击终端区或按 Ctrl+\` 进入终端</li><li><b>Esc</b>：焦点在终端里时 Esc 交给 Pi（Pi 自己定义为取消）；不触发壳层关闭。焦点在外面时，Esc 按壳层 LIFO 先关别的浮层</li><li><b>结束</b>：收到 ui_prompt_end 后面板自动收起为空闲态并在 1.5 秒后隐藏</li></ul>`,
+  }),
+  s2: () => ({
+    html: win(side(0) + `<div class="chat">${head("发布前代码审查", { waiting: 1 })}${flow()}<div class="comp-wrap"><div class="strip">${ic("hand")}<span><b>code-review-kit</b> 等你选择审查范围</span><span class="sp"></span><button class="btn sm">展开回应</button></div>${composer()}</div></div>`)
+      + anno("收起后留一条等待条；对话流里的工具行也可点「回应」", "left:620px;top:640px")
+      + anno("顶栏胶囊：跨对话汇总入口（仿子 Agent 的「等你处理」）", "left:700px;top:84px"),
+    note: `<h3>收起</h3><p>收起不改变 Pi 状态，Agent 继续等待。三处都能回到交互：输入框上方等待条、对话流里的工具行、顶栏胶囊。</p><ul><li>停止回答（■）会结束本轮回答，Pi 自行收尾交互；面板随 ui_prompt_end 消失</li></ul>`,
+  }),
+  s3: ui => ({
+    html: win(side(0, [0, 1, 2]) + `<div class="chat">${head("发布前代码审查", { waiting: 3, pop: !ui.pop })}${flow()}<div class="comp-wrap">${dock({ count: 1 })}${composer()}</div>
+      ${!ui.pop ? `<div class="popover sess"><div class="h">等你回应</div>
+        <div class="r on"><span class="k">${ic("hand")}</span><div class="t"><div class="ell">发布前代码审查</div><div>code-review-kit · 选择 · 当前对话</div></div></div>
+        <div class="r"><span class="k">${ic("hand")}</span><div class="t"><div class="ell">整理本周阅读笔记</div><div>pi-web-access · 确认 · 2 分钟前</div></div>${ic("arrow-right", "muted")}</div>
+        <div class="r"><span class="k">${ic("hand")}</span><div class="t"><div class="ell">Tauri 迁移调研</div><div>my-prompts · 输入 · 6 分钟前</div></div>${ic("arrow-right", "muted")}</div></div>` : ""}</div>`)
+      + anno("每个对话的面板只显示它自己的交互；胶囊列出全部，点其他行=跳到那个对话并展开", "left:600px;top:250px")
+      + anno("侧栏对话行的琥珀点：该对话有交互在等", "left:70px;top:150px"),
+    note: `<h3>多个对话同时等待</h3><ul><li>归属：面板永远绑原对话（sessionId → 对话），不在 A 对话里显示 B 的终端</li><li>切换 = 跳转到那个对话，而不是在当前位置换内容，避免"在 A 的上下文里回答 B"</li><li>同一对话里多个交互排队（Pi 一次只有一个活动 prompt，嵌套时按栈），面板只显示当前那个</li><li>需要新数据：sessionId → 对话标题/资料库的反查；kind 与时间已在事件中</li></ul>`,
+  }),
+  s4: () => ({
+    html: win(`<div class="other"><h2 style="color:var(--ink-1);margin:0 0 16px">卡片</h2>${'<div class="blk"></div>'.repeat(10)}</div>
+      <div class="notice">${ic("hand")}<div class="bd"><div><b>整理本周阅读笔记</b> 等你确认</div><div>pi-web-access 想打开 3 个网页</div><div class="ac"><button class="btn sm primary">去回应</button><button class="btn sm ghost">稍后</button></div></div></div>`, { crumb: "卡片" })
+      + anno("不在对话页时：不弹终端，只给一张通知卡；「去回应」跳到对话并展开面板", "left:820px;top:560px"),
+    note: `<h3>在别的页面</h3><ul><li>不自动弹终端，避免抢走正在编辑的焦点</li><li>通知卡复用壳层 Notification；"稍后"只关卡片，交互继续等待，胶囊与侧栏点仍在</li><li>侧栏对话导航按钮也带计数点</li></ul>`,
+  }),
+  s5: ui => ({
+    html: win(side(0, []) + `<div class="chat">${head("发布前代码审查", { more: true })}${flow(false)}<div class="comp-wrap">${dock({ waiting: false, sub: "没有等待中的交互 · 可查看 Pi 的完整界面", body: TERM_IDLE, h: 200 })}${composer()}</div>
+      <div class="popover" style="right:16px;top:42px;width:230px"><button class="menu-i">${ic("download")}导出对话</button><button class="menu-i">${ic("terminal")}打开 Pi 原生界面</button><div class="menu-sep"></div><button class="menu-i">${ic("trash-2")}删除对话</button></div></div>`)
+      + anno("常驻终端按钮移入 ⋯ 菜单：只有 Pi 会话存在时才显示该项", "left:900px;top:130px"),
+    note: `<h3>主动打开</h3><p>没有交互在等时，也允许打开查看 Pi 的完整界面（扩展状态、自定义面板）。按键直接发给 Pi，所以面板头部不再显示"取消此交互"。</p><ul><li>晚打开：打开时请求整屏重绘（现有 resize redraw），内容完整</li><li>关闭面板只释放视图，不产生第二个会话写入者</li></ul>`,
+  }),
+  s6: ui => {
+    const k = ui.st || "connecting";
+    const states = {
+      connecting: `<div class="term-state"><div class="bx">${ic("loader", "spin")}<div>正在连接 Pi…</div></div></div>`,
+      failed: `<div class="term-state"><div class="bx" style="color:var(--danger)">${ic("plug-zap")}<div style="color:var(--ink-1)">连接不上 Pi 原生界面</div><div style="color:var(--ink-3);font-size:12px">对话本身不受影响。</div><div style="margin-top:10px"><button class="btn sm">重新连接</button></div></div></div>`,
+      exited: `<div class="term-state"><div class="bx">${ic("circle-stop", "muted")}<div>这个对话的 Pi 会话已结束</div><div style="color:var(--ink-3);font-size:12px">发送新消息时会重新开始。</div></div></div>`,
+      switched: `<div class="term-state"><div class="bx">${ic("library", "muted")}<div>已切换资料库，面板已关闭</div><div style="color:var(--ink-3);font-size:12px">原资料库的交互保持等待，切回后可继续回应。</div></div></div>`,
+    };
+    return {
+      html: win(side(0) + `<div class="chat">${head("发布前代码审查", { waiting: 1 })}${flow()}<div class="comp-wrap">
+        <div style="max-width:920px;margin:0 auto 8px;display:flex;gap:6px">${Object.entries({ connecting: "连接中", failed: "连接失败", exited: "会话已结束", switched: "切换资料库" }).map(([s, t]) => `<button class="btn sm ${s === k ? "primary" : ""}" data-act="st:${s}">${t}</button>`).join("")}</div>
+        ${dock({ state: states[k] })}${composer()}</div></div>`),
+      note: `<h3>异常与边界</h3><ul><li>连接中：覆盖层 + spinner，终端底下保留帧缓冲</li><li>失败：一句人话 + 重新连接，不展示进程或协议信息</li><li>会话退出（context-closed）：面板变为已结束，等待条/胶囊同步移除</li><li>切换资料库：面板关闭，状态不跨库显示（快照按资料库过滤）</li><li>重挂载：从 ui-prompts 快照恢复，按 sequence 去重，不重复写入</li><li>尺寸变化：拖动高度或窗口变化 → fit + resize，结束时请求一次重绘</li></ul>`,
+    };
+  },
+  s7: () => ({
+    html: win(`<div class="chat">${head("发布前代码审查", { waiting: 1 })}<div class="flow" style="flex:0 0 120px">${""}</div><div class="comp-wrap" style="padding:0 12px 12px">${dock({ h: 330 })}${composer()}</div></div>`, { narrow: true })
+      + anno("窄窗口：侧栏收起，面板与输入框同宽，高度可拖，最少保留 8 行", "left:300px;top:200px"),
+    note: `<h3>窄窗口</h3><ul><li>面板宽度跟随对话列，最小高度 8 行、最大不超过对话区 70%</li><li>宽度不足 60 列时 Pi 自行重排（真实 resize），不做缩放</li></ul>`,
+  }),
+};
+
+mount({ file: "native.html", title: "Pi 扩展", scenes: SCENES, render: (k, ui) => R[k](ui) });
+</script>
+</body>
+</html>

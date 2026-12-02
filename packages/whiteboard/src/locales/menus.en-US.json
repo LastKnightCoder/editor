@@ -22,14 +22,8 @@
   "menus.whiteboard.create": "Create whiteboard",
   "menus.whiteboard.reference": "Reference existing whiteboard",
   "menus.handwrite": "Freehand",
-  "menus.handwrite.merge": "Merge freehand elements",
-  "menus.handwrite.split": "Split freehand group",
   "menus.handwrite.shortcuts": "Freehand shortcuts",
   "menus.handwrite.wider": "Increase stroke width",
   "menus.handwrite.narrower": "Decrease stroke width",
-  "menus.handwrite.pressure": "Toggle simulated pressure",
-  "menus.handwrite.merged_one": "Merged {{count}} freehand element",
-  "menus.handwrite.merged_other": "Merged {{count}} freehand elements",
-  "menus.handwrite.splitResult_one": "Split {{count}} freehand element",
-  "menus.handwrite.splitResult_other": "Split {{count}} freehand elements"
+  "menus.handwrite.pressure": "Toggle simulated pressure"
 }

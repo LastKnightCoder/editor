@@ -3,6 +3,7 @@ import type { BoardElement, MindNodeElement, Operation, SetNodePatch } from "../
 import MindUtil from "../MindUtil";
 import PathUtil from "../PathUtil";
 import { isSketchableType } from "./resolve";
+import { isElementLocked } from "../ElementEditUtil";
 
 export { patchSketch } from "./patch";
 
@@ -15,7 +16,11 @@ export function getSketchTargets(board: Board, elements: BoardElement[]): BoardE
   elements.forEach(el => {
     const owner =
       el.type === "mind-node" ? (MindUtil.getRoot(board, el as MindNodeElement) ?? el) : el;
-    if (board.extensions?.supportsSketch(owner.type) ?? isSketchableType(owner.type))
+    if (
+      !isElementLocked(el) &&
+      !isElementLocked(owner) &&
+      (board.extensions?.supportsSketch(owner.type) ?? isSketchableType(owner.type))
+    )
       byId.set(owner.id, owner);
   });
   return [...byId.values()];
@@ -31,7 +36,7 @@ export function buildSketchOps(
   targets.forEach(target => {
     const path = PathUtil.getPathByElement(board, target);
     const current = path && PathUtil.getElementByPath(board, path);
-    if (!path || !current) return;
+    if (!path || !current || isElementLocked(current)) return;
     const patch = recipe(current);
     if (!patch) return;
     const properties = Object.fromEntries(Object.keys(patch).map(key => [key, current[key]]));

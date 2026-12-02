@@ -1,0 +1,42 @@
+diff --git a/dist/agent.d.ts b/dist/agent.d.ts
+index 0147d05470d36019e0db0bf236fa0046f384a9a3..be70bd3281313c0895c36957663d4887b4fb4426 100644
+--- a/dist/agent.d.ts
++++ b/dist/agent.d.ts
+@@ -103,6 +103,8 @@ export declare class Agent {
+     clearFollowUpQueue(): void;
+     /** Remove all queued steering and follow-up messages. */
+     clearAllQueues(): void;
++    /** Remove this exact queued message; false means it is no longer queued. */
++    removeQueuedMessage(message: AgentMessage): boolean;
+     /** Returns true when either queue still contains pending messages. */
+     hasQueuedMessages(): boolean;
+     /** Preview the messages selected for the next turn without consuming them. */
+diff --git a/dist/agent.js b/dist/agent.js
+index e34d91afe7aa539ffff9f886352b02f23a1a51ea..77d5587d988e96c079edf73ef03de74aee56a2e2 100644
+--- a/dist/agent.js
++++ b/dist/agent.js
+@@ -83,6 +83,11 @@ class PendingMessageQueue {
+     clear() {
+         this.messages = [];
+     }
++    remove(message) {
++        const previous = this.messages.length;
++        this.messages = this.messages.filter(candidate => candidate !== message);
++        return previous !== this.messages.length;
++    }
+ }
+ /**
+  * Stateful wrapper around the low-level agent loop.
+@@ -204,6 +209,12 @@ export class Agent {
+         this.clearSteeringQueue();
+         this.clearFollowUpQueue();
+     }
++    /** Remove this exact queued message without rebuilding other queued messages. */
++    removeQueuedMessage(message) {
++        const steering = this.steeringQueue.remove(message);
++        const followUp = this.followUpQueue.remove(message);
++        return steering || followUp;
++    }
+     /** Returns true when either queue still contains pending messages. */
+     hasQueuedMessages() {
+         return this.steeringQueue.hasItems() || this.followUpQueue.hasItems();

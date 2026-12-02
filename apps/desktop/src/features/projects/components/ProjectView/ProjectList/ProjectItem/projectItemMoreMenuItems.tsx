@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FileText,
   FileType,
+  Globe,
   Image as ImageIcon,
   Layers,
   MessageSquare,
@@ -49,7 +50,10 @@ export const getProjectItemMoreMenuItems = (
   /** 文档已共享：协作项改「协作成员」（打开成员 Popover） */
   shared = false,
   /** 闪卡复习关掉时不给制卡入口 */
-  flashcards = true
+  flashcards = true,
+  /** 公开分享关掉时不给发布入口 */
+  publicShare = true,
+  publicShareLabel = t("publicShare")
 ): MenuEntryList => {
   if (projectItem?.projectItemType === EProjectItemType.Document) {
     return [
@@ -73,6 +77,9 @@ export const getProjectItemMoreMenuItems = (
       shared
         ? { key: "collaboration", label: t("members"), icon: menuIcon(Users) }
         : { key: "collaboration", label: t("share"), icon: menuIcon(Share2) },
+      ...(isElectron && publicShare
+        ? [{ key: "public-share", label: publicShareLabel, icon: menuIcon(Globe) }]
+        : []),
       {
         key: "copy",
         label: t("copy"),
@@ -168,6 +175,19 @@ export const getProjectItemMoreMenuItems = (
       {
         key: "remove",
         label: t("delete.video"),
+      },
+      {
+        key: "edit-title",
+        label: t("edit.title"),
+      },
+    ];
+  }
+
+  if (projectItem?.projectItemType === EProjectItemType.AudioNote) {
+    return [
+      {
+        key: "remove",
+        label: t("delete.audio"),
       },
       {
         key: "edit-title",

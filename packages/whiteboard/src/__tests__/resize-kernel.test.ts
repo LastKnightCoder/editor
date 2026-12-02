@@ -7,6 +7,8 @@ import { EHandlerPosition } from "../types/resize";
 import type { BoardElement, Point } from "../types";
 import { BOARD_TO_CONTAINER } from "../constants/map";
 import { BoardUtil } from "../utils/BoardUtil";
+import { ElementInteraction } from "../extensions/ElementInteraction";
+import { boxCenter, rotatePoint } from "../utils/tilt";
 
 class Box extends CommonPlugin {
   name = "test.box";
@@ -54,6 +56,57 @@ const make = (children: BoardElement[] = [box()]) => {
   boards.push(board);
   return board;
 };
+
+it.each([0, 12])("等比缩放插件元素的上角和越过对角时，原固定角点保持不动（%d°）", rotation => {
+  const initial = { ...box(), height: 40, rotation };
+  for (const { position, start, end, fixed, nextCorner } of [
+    {
+      position: EHandlerPosition.TopLeft,
+      start: { x: 0, y: 0 },
+      end: { x: -20, y: -20 },
+      fixed: { x: 100, y: 40 },
+      nextCorner: "bottom-right",
+    },
+    {
+      position: EHandlerPosition.TopRight,
+      start: { x: 100, y: 0 },
+      end: { x: 120, y: -20 },
+      fixed: { x: 0, y: 40 },
+      nextCorner: "bottom-left",
+    },
+    {
+      position: EHandlerPosition.BottomRight,
+      start: { x: 100, y: 40 },
+      end: { x: -20, y: -20 },
+      fixed: { x: 0, y: 0 },
+      nextCorner: "bottom-right",
+    },
+  ] as const) {
+    const board = make([initial]);
+    const adapter = new ElementInteraction(initial.type, element => element.rotation);
+    adapter.start(initial);
+    const center = boxCenter(initial);
+    const before = rotatePoint(fixed, center, initial.rotation);
+    adapter.resize(
+      board,
+      initial,
+      position,
+      rotatePoint(start, center, initial.rotation),
+      rotatePoint(end, center, initial.rotation),
+      true
+    );
+    const resized = board.children[0] as CommonElement;
+    const corner = {
+      x: resized.x + (nextCorner === "bottom-right" ? resized.width : 0),
+      y: resized.y + resized.height,
+    };
+    const after = rotatePoint(corner, boxCenter(resized), initial.rotation);
+    expect(after.x).toBeCloseTo(before.x);
+    expect(after.y).toBeCloseTo(before.y);
+    expect(resized.width / resized.height).toBeCloseTo(initial.width / initial.height);
+    adapter.end(board);
+  }
+});
 let pointer = 0;
 const event = (type: string, x: number, y: number, pointerId: number) => {
   const value = new MouseEvent(type, {

@@ -7,7 +7,12 @@ import type { Descendant } from "slate";
 
 const state = vi.hoisted(() => {
   const invoke = vi.fn();
-  window.electron = { platform: "darwin", invoke, on: vi.fn() } as unknown as ElectronAPI;
+  window.electron = {
+    platform: "darwin",
+    invoke,
+    on: vi.fn(),
+    off: vi.fn(),
+  } as unknown as ElectronAPI;
   return {
     invoke,
     active: "a.db",
@@ -324,3 +329,40 @@ it.skipIf(process.env.TAU_DATABASE_RECONNECT_STRESS !== "1")(
   },
   120_000
 );
+
+it("旧连接的保存未返回时，新连接的编辑不等待旧保存队列", async () => {
+  let finishOld: (() => void) | undefined;
+  const saved: string[] = [];
+  const save: NonNullable<DatabaseProps["onDataChange"]> = async data => {
+    const title = String(data.rows[0].title);
+    saved.push(title);
+    if (title === "old")
+      await new Promise<void>(resolve => {
+        finishOld = resolve;
+      });
+    return data;
+  };
+  await mount(table(save));
+  const change = {
+    source: "user" as const,
+    rows: { upsert: [], remove: [] },
+    dataChanged: true,
+    viewChanged: false,
+  };
+  const pending = tableProps().onDataChange?.(
+    { columns: [], rows: [{ id: "row", title: "old" }] },
+    change
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  await replace();
+  await act(async () => {
+    await tableProps().onDataChange?.({ columns: [], rows: [{ id: "row", title: "new" }] }, change);
+  });
+  expect(saved).toEqual(["old", "new"]);
+  await act(async () => {
+    finishOld?.();
+    await pending;
+  });
+});

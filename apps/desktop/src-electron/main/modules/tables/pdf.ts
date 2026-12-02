@@ -10,11 +10,12 @@ import {
   EHighlightColor,
   PdfAnnotationType,
 } from "@/types";
-import PathUtil from "../../utils/PathUtil";
 import Operation from "./operation";
 import pdfIndexDBManager from "../pdf-index-db";
 import ChatSessionTable from "./chat-session";
 import type { SqliteRow } from "../../types/table";
+import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
+import os from "node:os";
 
 export default class PdfTable {
   static getListenEvents() {
@@ -146,10 +147,11 @@ export default class PdfTable {
   /** 缩略图按工作区数据库分目录：<编辑器目录>/pdf-thumbnails/<库名>/<id>.webp */
   static getThumbnailPath(db: Database.Database, id: number): string {
     const dbName = basename(db.name).replace(/\.db$/, "");
-    return join(PathUtil.getAppDir(), "pdf-thumbnails", dbName, `${id}.webp`);
+    return join(dirname(db.name), "pdf-thumbnails", dbName, `${id}.webp`);
   }
 
   static getPdfLibrary(db: Database.Database): PdfLibraryItem[] {
+    const context = { directory: dirname(db.name), home: os.homedir(), locationId: "local" };
     const rows = db
       .prepare(
         `SELECT p.*, (SELECT COUNT(*) FROM pdf_annotations a WHERE a.pdf_id = p.id) AS annotation_count
@@ -165,7 +167,9 @@ export default class PdfTable {
         thumbnailPath: thumbnailVersion === null ? null : thumbnailPath,
         thumbnailVersion,
         fileMissing:
-          Boolean(row.is_local) && (!row.file_path || !existsSync(row.file_path as string)),
+          Boolean(row.is_local) &&
+          (!row.file_path ||
+            !existsSync(resolveLibraryResourcePath(row.file_path as string, context))),
       };
     });
   }

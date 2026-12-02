@@ -93,6 +93,44 @@ describe("卡片标签批量改名 / 删除", () => {
 });
 
 describe("文章标签批量改名 / 删除", () => {
+  it("批量改名、删除和清空同步到共用正文的卡片与项目文档，其他正文保留", () => {
+    const contentId = Number(
+      db.prepare("INSERT INTO contents(create_time,update_time,content) VALUES(1,1,'[]')").run()
+        .lastInsertRowid
+    );
+    const c = addCard(["前端/CSS", "保留"]);
+    const a = addArticle([]);
+    db.prepare("UPDATE cards SET content_id=? WHERE id=?").run(contentId, c);
+    db.prepare("UPDATE articles SET content_id=? WHERE id=?").run(contentId, a);
+    const p = Number(
+      db
+        .prepare(
+          "INSERT INTO project_item(title,create_time,update_time,tags,content_id,project_item_type) VALUES('文档',1,1,'[]',?,'document')"
+        )
+        .run(contentId).lastInsertRowid
+    );
+    const other = addArticle(["前端/CSS"]);
+    CardTable.renameScopedTag(db, { ...scope, from: "前端", to: "工程" });
+    expect(articleTags(a)).toEqual(["工程/CSS", "保留"]);
+    expect(
+      JSON.parse(
+        (db.prepare("SELECT tags FROM project_item WHERE id=?").get(p) as { tags: string }).tags
+      )
+    ).toEqual(["工程/CSS", "保留"]);
+    expect(articleTags(other)).toEqual(["前端/CSS"]);
+    ArticleTable.renameScopedTag(db, { ...scope, from: "工程/CSS", to: "样式" });
+    expect(cardTags(c)).toEqual(["样式", "保留"]);
+    ArticleTable.removeScopedTag(db, { ...scope, tag: "样式" });
+    expect(cardTags(c)).toEqual(["保留"]);
+    ArticleTable.removeScopedTag(db, { ...scope, tag: "保留" });
+    expect(cardTags(c)).toEqual([]);
+    expect(
+      JSON.parse(
+        (db.prepare("SELECT tags FROM project_item WHERE id=?").get(p) as { tags: string }).tags
+      )
+    ).toEqual([]);
+  });
+
   it("文章标签不分层：改「读书」不动「读书/经济」，回收站里的文章不动", () => {
     const flat = addArticle(["读书", "读书/经济"]);
     const trashed = addArticle(["读书"], true);

@@ -23,6 +23,7 @@ import { useReleaseNotesStore } from "@/features/release-notes/releaseNotesStore
 import { SettingsGroup } from "../components/SettingsGroup";
 import { StatusChip } from "../components/StatusChip";
 import { BackgroundGroup } from "./BackgroundGroup";
+import { GraphicsGroup } from "./GraphicsGroup";
 
 export function AboutSection() {
   useAboutI18n();
@@ -132,6 +133,7 @@ export function AboutSection() {
       </SettingsGroup>
 
       <BackgroundGroup />
+      <GraphicsGroup />
       <SettingsGroup title={aboutTranslator.t("update.title")}>
         <SettingRow
           title={aboutTranslator.t("update.auto")}

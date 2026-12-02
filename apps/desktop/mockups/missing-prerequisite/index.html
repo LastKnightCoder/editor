@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>缺少前置条件时的提示与跳转 · 设计稿</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<style>
+  [data-mode="light"] {
+    --page: #f3eee2; --surface: #fffdf9; --surface-2: #f8f4ec; --track: #e0d6c3;
+    --hover: rgba(67,57,44,.05); --press: rgba(67,57,44,.09); --selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inv: #fff8ef;
+    --line-1: #e9e1d2; --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-text: #a05236;
+    --ok: #61795f; --ok-soft: #e5ede2; --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e4e0;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 16px 40px -12px rgba(120,100,70,.4); --stage: #e8e1d1;
+  }
+  [data-mode="dark"] {
+    --page: #221d16; --surface: #2e2820; --surface-2: #28231c; --track: #463d31;
+    --hover: rgba(236,226,208,.06); --press: rgba(236,226,208,.11); --selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inv: #241a10;
+    --line-1: #3a3227; --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-text: hsl(22 66% 70%);
+    --ok: #8cab87; --ok-soft: #243023; --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #3a2420;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65); --stage: #15110c;
+  }
+  :root { --mono: ui-monospace, "Cascadia Mono", Consolas, monospace; --ease: cubic-bezier(.22,1,.36,1); }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--stage); color: var(--ink-1); padding: 36px 3vw 90px;
+    font: 13px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  svg.lucide { width: 1em; height: 1em; stroke-width: 1.75; flex: none; }
+  .muted { color: var(--ink-3); } .ink2 { color: var(--ink-2); } .mono { font-family: var(--mono); font-size: 11.5px; }
+  .row { display: flex; align-items: center; gap: 8px; } .grow { flex: 1; min-width: 0; }
+  .wrap { max-width: 1240px; margin: 0 auto; }
+  .intro h1 { font-size: 22px; font-weight: 600; }
+  .intro > p { color: var(--ink-2); margin-top: 6px; max-width: 110ch; font-size: 13.5px; }
+  .intro h3 { font-size: 14.5px; font-weight: 600; margin: 22px 0 6px; }
+  .intro ul { color: var(--ink-2); margin-left: 18px; max-width: 120ch; } .intro li { margin-top: 3px; }
+  .intro b { color: var(--ink-1); font-weight: 600; }
+  .map { border-collapse: collapse; font-size: 12.5px; margin-top: 4px; width: 100%; }
+  .map th, .map td { text-align: left; padding: 7px 18px 7px 0; border-bottom: 1px solid var(--line-1); vertical-align: top; }
+  .map th { color: var(--ink-3); font-weight: 500; } .map td { color: var(--ink-2); }
+  .map td.old { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--track); }
+  .toolbar { position: sticky; top: 0; z-index: 50; background: var(--stage); padding: 10px 0; margin-top: 26px;
+    display: flex; gap: 20px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-2); }
+  .pills { display: flex; gap: 4px; align-items: center; } .pills > span { margin-right: 4px; color: var(--ink-3); }
+  .pill { padding: 3px 11px; border-radius: 999px; background: var(--hover); }
+  .pill[aria-pressed="true"] { background: var(--ink-1); color: var(--ink-inv); }
+  .scene { margin-top: 34px; }
+  .scene > h2 { font-size: 16px; font-weight: 600; }
+  .scene > p.lead { color: var(--ink-2); margin: 4px 0 14px; max-width: 110ch; }
+  .stage { background: var(--page); border-radius: 14px; padding: 28px; position: relative; overflow: hidden; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-items: start; }
+  .cap { font-size: 12px; color: var(--ink-3); margin-bottom: 8px; }
+  .note { font-size: 12.5px; color: var(--ink-2); margin-top: 12px; max-width: 100ch; }
+  .note b { color: var(--ink-1); font-weight: 600; }
+
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 8px;
+    background: var(--hover); color: var(--ink-1); font-size: 12.5px; white-space: nowrap; transition: background .15s; }
+  .btn:hover { background: var(--press); }
+  .btn.primary { background: var(--accent); color: #fff8ef; } .btn.primary:hover { filter: brightness(.95); }
+  .btn.sm { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
+  .btn.ghost { background: none; color: var(--accent-text); padding: 0 6px; } .btn.ghost:hover { background: var(--accent-soft); }
+  .btn[disabled] { opacity: .45; cursor: default; }
+
+  /* 对话框 */
+  .dialog { width: 460px; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow-float); }
+  .dialog header { padding: 18px 20px 4px; font-weight: 600; font-size: 14.5px; }
+  .dialog .body { padding: 8px 20px 4px; }
+  .dialog footer { padding: 14px 20px 18px; display: flex; justify-content: flex-end; gap: 8px; }
+  .field { display: flex; align-items: center; justify-content: space-between; padding: 9px 0; gap: 12px; }
+  .field .k { color: var(--ink-2); }
+  .select { height: 28px; padding: 0 10px; border-radius: 7px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-1);
+    display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; min-width: 170px; justify-content: space-between; }
+  .select .tag { font-size: 11px; color: var(--warn); }
+
+  /* 缺件块：对话框内联，中性底，只靠细边分层 */
+  .need { margin: 10px 0 6px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line-1); padding: 11px 14px; transition: box-shadow .3s; }
+  .need .t { font-weight: 500; display: flex; align-items: center; gap: 6px; color: var(--ink-1); }
+  .need .t svg { color: var(--ink-3); }
+  .need ul { list-style: none; margin-top: 6px; }
+  .need li { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 12.5px; color: var(--ink-2); }
+  .need li svg { color: var(--ink-3); }
+  .need li .sz { color: var(--ink-3); font-size: 11.5px; }
+  .need li .st { margin-left: auto; color: var(--ink-3); font-size: 11.5px; }
+  .need li.done .st, .need.ok .t svg { color: var(--ok); }
+  .need .acts { display: flex; gap: 4px; margin-top: 6px; align-items: center; }
+  .bar { height: 3px; border-radius: 2px; background: var(--line-1); overflow: hidden; width: 90px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
+
+  /* Toast：沿用现有胶囊，一行文字 + 一个文字动作（同「撤销」） */
+  .toast { display: inline-flex; align-items: center; gap: 10px; min-height: 36px; max-width: 420px; padding: 0 8px 0 15px;
+    border-radius: 999px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-1), var(--shadow-float); font-size: 13px; }
+  .toast > svg { color: var(--danger); width: 15px; height: 15px; stroke-width: 2; }
+  .toast.warn > svg { color: var(--warn); }
+  .toast .msg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 7px 0; }
+  .toast .act { flex: none; color: var(--accent-text); font-weight: 600; font-size: 12px; padding: 4px 7px; border-radius: 7px; }
+  .toast .act:hover { background: var(--accent-soft); }
+  .toast.old { padding-right: 15px; }
+  .stack { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+
+  /* 通知中心条目 */
+  .notice { width: 380px; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow-card); padding: 12px 14px; }
+  .notice .src { font-size: 11.5px; color: var(--ink-3); display: flex; gap: 6px; align-items: center; }
+  .notice .tt { font-weight: 600; margin-top: 4px; }
+  .notice .td { color: var(--ink-2); font-size: 12.5px; }
+  .notice .ta { display: flex; gap: 4px; margin: 6px 0 0 -7px; }
+  .link { color: var(--accent-text); font-weight: 600; font-size: 12px; padding: 4px 7px; border-radius: 7px; }
+  .link:hover { background: var(--accent-soft); }
+  .link.quiet { color: var(--ink-2); font-weight: 500; } .link.quiet:hover { background: var(--hover); }
+
+  /* 设置落点 */
+  .settings { display: grid; grid-template-columns: 180px 1fr; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow-float);
+    min-height: 470px; overflow: hidden; }
+  .snav { padding: 16px 10px; background: var(--surface-2); }
+  .snav div { padding: 6px 10px; border-radius: 7px; color: var(--ink-2); display: flex; gap: 8px; align-items: center; }
+  .snav div.on { background: var(--selected); color: var(--ink-1); font-weight: 500; }
+  .smain { padding: 18px 26px 22px; position: relative; }
+  .tabs { display: flex; gap: 18px; color: var(--ink-3); margin-bottom: 14px; }
+  .tabs span.on { color: var(--ink-1); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); padding-bottom: 4px; }
+  .from { display: flex; align-items: center; gap: 8px; padding: 0 0 12px; margin-bottom: 4px; color: var(--ink-2); font-size: 12.5px; }
+  .from svg.lead { color: var(--ink-3); }
+  .from .grow b { font-weight: 600; color: var(--ink-1); }
+  .from.ready svg.lead { color: var(--ok); }
+  .grp { margin-top: 12px; } .grp h4 { font-size: 12.5px; color: var(--ink-3); font-weight: 500; margin-bottom: 4px; }
+  .srow { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin: 0 -12px; border-radius: 10px; transition: background .6s var(--ease), box-shadow .6s var(--ease); }
+  .srow .nm { font-weight: 500; } .srow .ds { color: var(--ink-3); font-size: 12px; }
+  .srow .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--hover); color: var(--ink-2); }
+  .srow .badge.ok { background: var(--ok-soft); color: var(--ok); }
+  .srow.target { background: var(--hover); }
+  .srow.target.fade { background: transparent; }
+
+  .principles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 10px; }
+  .principles div { background: var(--surface); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow-card); }
+  .principles h4 { font-size: 13.5px; font-weight: 600; } .principles p { color: var(--ink-2); font-size: 12.5px; margin-top: 4px; }
+  .replay { position: absolute; top: 12px; right: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<section class="intro">
+  <h1>缺少前置条件时：说清缺什么，给一步可走的路</h1>
+  <p>现在很多提示只说「请先在设置中下载 small 模型」「请先配置对话模型」，用户得自己找设置在哪、哪个页签、哪一行。改成：提示里直接带动作，能就地解决的就地解决，解决不了的一键跳到设置里<b>那一行</b>，处理完能回到原来的事。</p>
+
+  <h3>三条规则</h3>
+  <div class="principles">
+    <div><h4>1 · 能就地解决就不跳走</h4><p>下载模型、装运行包这类不需要填表的事，在出问题的地方给「下载并继续」，下完自动接着做原来的事。</p></div>
+    <div><h4>2 · 要跳就跳到那一行</h4><p>需要填账号、选模型的，按钮叫「去配置」，打开设置后定位到具体分区、页签和行，并短暂高亮这一行。</p></div>
+    <div><h4>3 · 设置里告诉你为什么来、怎么回</h4><p>落点顶部一条回执：「为视频笔记转录准备」。条件满足后变成「已就绪 · 继续转录」，一键回去。</p></div>
+  </div>
+
+  <h3>会改到的提示（盘点自现有代码）</h3>
+  <table class="map">
+    <tr><th>场景</th><th>现在的提示</th><th>改后的动作</th><th>落点</th></tr>
+    <tr><td>视频笔记转录，模型/运行包未下载</td><td class="old">对话框里一行「需要下载」</td><td>对话框内列出缺件 + 「下载并开始转录」</td><td>就地（场景 A）</td></tr>
+    <tr><td>Whisper / Qwen 后台转录失败（学习资源、分段转录）</td><td class="old">请先在设置中下载 small 模型 / 请在语音转录设置下载 …</td><td>失败 toast 与通知带「去下载」</td><td>设置 › 语音 › 语音转录 › 对应模型行（场景 B、C）</td></tr>
+    <tr><td>转录断句 / 对话 / 闪卡 / 视频总结 / Notebook 未配模型</td><td class="old">请先在设置中配置 xx 模型</td><td>toast 带「去配置」</td><td>设置 › 大语言模型 › 功能分配 › 对应功能行（场景 D）</td></tr>
+    <tr><td>语音合成未配置</td><td class="old">请先在设置中配置语音合成服务</td><td>「去配置」</td><td>设置 › 语音 › 语音合成</td></tr>
+    <tr><td>图片生成 / 资源上传 / 发布模板未选插件</td><td class="old">请先在图片生成设置中选择并配置图片插件账号</td><td>「去配置」</td><td>对应设置分区的选择行</td></tr>
+    <tr><td>向量模型未下载</td><td class="old">请在「设置 → 向量模型」中下载后自动继续索引</td><td>「去下载」（已有跳转，补行定位）</td><td>设置 › 向量模型 › 模型行</td></tr>
+  </table>
+</section>
+
+<div class="toolbar">
+  <div class="pills"><span>主题</span>
+    <button class="pill" aria-pressed="true" data-mode-btn="light">浅色</button>
+    <button class="pill" aria-pressed="false" data-mode-btn="dark">深色</button>
+  </div>
+</div>
+
+<section class="scene">
+  <h2>A · 视频笔记点「转录」，模型还没下载</h2>
+  <p class="lead">缺件写清是什么、多大；主按钮直接变成「下载并开始转录」，下载完自动开始，不需要再点一次。也可以换一个已下载的模型。</p>
+  <div class="stage grid2">
+    <div>
+      <div class="cap">现在</div>
+      <div class="dialog" style="opacity:.85">
+        <header>本次转录设置</header>
+        <div class="body">
+          <div class="field"><span class="k">转录引擎</span><span class="select">Whisper<i data-lucide="chevron-down"></i></span></div>
+          <div class="field"><span class="k">识别模型</span><span class="select">small · 未下载<i data-lucide="chevron-down"></i></span></div>
+          <div class="field"><span class="k">需要下载<br><span class="muted" style="font-size:12px">Whisper small、faster-whisper GPU</span></span><button class="btn sm">下载所需资源</button></div>
+        </div>
+        <footer><button class="btn">取消</button><button class="btn primary" disabled>开始转录</button></footer>
+      </div>
+      <p class="note">用户看到灰掉的「开始转录」，不知道下载完还要再点；也不知道要下多大。</p>
+    </div>
+    <div>
+      <div class="cap">改后 <button class="btn sm ghost" id="a-replay"><i data-lucide="rotate-ccw"></i>重放</button></div>
+      <div class="dialog">
+        <header>本次转录设置</header>
+        <div class="body">
+          <div class="field"><span class="k">转录引擎</span><span class="select">Whisper<i data-lucide="chevron-down"></i></span></div>
+          <div class="field"><span class="k">识别模型</span><span class="select">small <span class="tag">未下载</span><i data-lucide="chevron-down"></i></span></div>
+          <div class="need" id="a-need">
+            <div class="t"><i data-lucide="download"></i><span id="a-title">开始前需要下载 2 项，共约 1.1 GB</span></div>
+            <ul>
+              <li data-i="0"><i data-lucide="cpu"></i>转录程序 · GPU 版<span class="sz">680 MB</span><span class="st">未下载</span></li>
+              <li data-i="1"><i data-lucide="audio-lines"></i>Whisper small 模型<span class="sz">466 MB</span><span class="st">未下载</span></li>
+            </ul>
+            <div class="acts" id="a-alt"><button class="link">改用已下载的 base 模型</button></div>
+          </div>
+        </div>
+        <footer><button class="btn">取消</button><button class="btn primary" id="a-go"><i data-lucide="download"></i>下载并开始转录</button></footer>
+      </div>
+      <p class="note">下载中按钮显示整体进度，可关闭对话框，下载与随后的转录转为后台任务，进度在视频笔记的转录区看得到。下载失败时这一项后面标「下载失败」，按钮回到「重试下载」。</p>
+    </div>
+  </div>
+</section>
+<section class="scene">
+  <h2>B · 后台转录失败：toast 只多一个文字动作</h2>
+  <p class="lead">沿用现有 toast 胶囊，和「撤销」同一种写法：一行说清缺什么，右侧一个文字动作。不加第二个按钮，不加正文行；点了动作就跳过去，不点照常自动消失。</p>
+  <div class="stage grid2">
+    <div>
+      <div class="cap">现在</div>
+      <div class="stack">
+        <div class="toast old"><i data-lucide="circle-x"></i><span class="msg">转录失败: 请先在设置中下载 whisper-small 模型</span></div>
+        <div class="toast old"><i data-lucide="circle-x"></i><span class="msg">转录失败: 请在语音转录设置下载 Qwen3-ASR-0.6B</span></div>
+        <div class="toast old"><i data-lucide="circle-x"></i><span class="msg">请先在设置中配置闪卡模型</span></div>
+      </div>
+      <div class="cap" style="margin-top:22px">参照 · 现有撤销 toast</div>
+      <div class="toast"><i data-lucide="circle-check" style="color:var(--ok)"></i><span class="msg">已删除 1 张闪卡</span><button class="act">撤销</button></div>
+    </div>
+    <div>
+      <div class="cap">改后 · toast</div>
+      <div class="stack">
+        <div class="toast"><i data-lucide="circle-x"></i><span class="msg">转录需要 Whisper small 模型</span><button class="act">去下载</button></div>
+        <div class="toast"><i data-lucide="circle-x"></i><span class="msg">Qwen 转录还缺模型和运行包</span><button class="act">去下载</button></div>
+        <div class="toast warn"><i data-lucide="circle-alert"></i><span class="msg">还没有为闪卡选择模型</span><button class="act">去配置</button></div>
+      </div>
+      <div class="cap" style="margin-top:22px">改后 · 通知中心（后台任务失败，常驻）</div>
+      <div class="notice"><div class="src"><i data-lucide="graduation-cap"></i>学习 · 资源处理</div>
+        <div class="tt">「第 3 讲 · 傅里叶变换」转录未完成</div>
+        <div class="td">需要 Whisper small 模型，下载后会自动接着处理。</div>
+        <div class="ta"><button class="link">去下载</button></div></div>
+    </div>
+  </div>
+  <p class="note">toast 一次只给一个动作。通知中心条目是常驻的，用同样的文字动作，同样只给一个。</p>
+</section>
+
+<section class="scene">
+  <h2>C · 跳到设置：落在那一行，并告诉你怎么回去 <button class="btn sm ghost" id="c-replay"><i data-lucide="rotate-ccw"></i>重放</button></h2>
+  <p class="lead">点「去下载」后打开设置 › 语音 › 语音转录，滚到目标模型行并用浅底提示约 1.5 秒后淡去。页签下一行淡墨小字说明来意，不加色块；下载完成后这行变成「已就绪」，旁边的文字动作变成「继续转录」。</p>
+  <div class="stage">
+    <div class="settings">
+      <div class="snav">
+        <div><i data-lucide="palette"></i>外观</div><div><i data-lucide="sparkles"></i>大语言模型</div>
+        <div><i data-lucide="database"></i>向量模型</div><div class="on"><i data-lucide="mic"></i>语音</div>
+        <div><i data-lucide="image"></i>图片生成</div><div><i data-lucide="refresh-cw"></i>同步</div>
+      </div>
+      <div class="smain">
+        <div class="tabs"><span class="on">语音转录</span><span>语音合成</span><span>语音输入</span></div>
+        <div class="from" id="c-from">
+          <i data-lucide="corner-down-right" class="lead"></i>
+          <div class="grow" id="c-from-text">为「第 3 讲 · 傅里叶变换」的转录准备：需要 <b>Whisper small</b></div>
+          <button class="link quiet" id="c-back">返回</button>
+        </div>
+        <div class="grp"><h4>转录程序</h4>
+          <div class="srow"><i data-lucide="cpu"></i><div class="grow"><div class="nm">faster-whisper · GPU 版</div><div class="ds">680 MB · 包含 CUDA 依赖</div></div><span class="badge ok">当前使用</span></div>
+        </div>
+        <div class="grp"><h4>识别模型</h4>
+          <div class="srow"><i data-lucide="audio-lines"></i><div class="grow"><div class="nm">base</div><div class="ds">142 MB</div></div><span class="badge ok">已下载</span></div>
+          <div class="srow target" id="c-target"><i data-lucide="audio-lines"></i><div class="grow"><div class="nm">small</div><div class="ds" id="c-ds">466 MB</div></div>
+            <div class="bar" id="c-bar" style="display:none"><i></i></div><button class="btn sm primary" id="c-dl">下载</button></div>
+          <div class="srow"><i data-lucide="audio-lines"></i><div class="grow"><div class="nm">medium</div><div class="ds">1.5 GB</div></div><button class="btn sm">下载</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="note">回执只在从提示跳进来时出现，关掉设置或手动切到别的分区就消失。「继续转录」关掉设置并重新发起原来的任务；来源已不在（比如删了那份资源）就只显示「已就绪」和「返回」。</p>
+</section>
+
+<section class="scene">
+  <h2>D · 缺模型配置：落到功能分配的那一行</h2>
+  <p class="lead">「请先配置 xx 模型」类提示统一跳到 大语言模型 › 功能分配，定位到对应功能并直接展开模型选择。没有任何提供商时，落点改成「提供商」页签，回执写「先添加一个模型提供商，再为闪卡选择模型」。</p>
+  <div class="stage">
+    <div class="settings" style="min-height:330px">
+      <div class="snav">
+        <div><i data-lucide="palette"></i>外观</div><div class="on"><i data-lucide="sparkles"></i>大语言模型</div>
+        <div><i data-lucide="database"></i>向量模型</div><div><i data-lucide="mic"></i>语音</div>
+      </div>
+      <div class="smain">
+        <div class="tabs"><span>提供商</span><span class="on">功能分配</span><span>权限</span><span>用量</span></div>
+        <div class="from"><i data-lucide="corner-down-right" class="lead"></i><div class="grow">为「闪卡生成」选择一个模型</div><button class="link quiet">返回</button></div>
+        <div class="srow"><div class="grow"><div class="nm">对话</div></div><span class="select">Claude Sonnet 5.5<i data-lucide="chevron-down"></i></span></div>
+        <div class="srow target"><div class="grow"><div class="nm">闪卡生成</div><div class="ds">从内容出题、评判问答题</div></div><span class="select">选择模型<i data-lucide="chevron-down"></i></span></div>
+        <div class="srow"><div class="grow"><div class="nm">转录断句优化</div></div><span class="select">GPT-5 mini<i data-lucide="chevron-down"></i></span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="scene">
+  <h2>实现方式（供评审）</h2>
+  <ul class="ink2" style="margin-left:18px; max-width:120ch">
+    <li><b>一处定义「缺什么 → 去哪」</b>：主进程报错已带 <span class="mono">ASRError("needs-assets")</span>，补上缺件清单（如 <span class="mono">{ kind: "asr-model", id: "whisper-small" }</span>）；LLM 类沿用现有功能分配 key。渲染端一个解析函数把它映射成提示文案 + 动作，所有调用点共用。</li>
+    <li><b>设置跳转带定位</b>：<span class="mono">openSettings</span> 扩展为接收 <span class="mono">{ section, tab, focus, from }</span>；各分区按 <span class="mono">focus</span> 滚动并高亮对应行，<span class="mono">from</span> 生成顶部回执与「继续」回调。现有 <span class="mono">openTTSSettings</span>、<span class="mono">openAIUsage</span> 这类专用方法并入同一入口。</li>
+    <li><b>Toast / 通知</b>：toast 已支持单个 action，扩为最多两个；通知中心条目已有 actions，直接复用。</li>
+  </ul>
+</section>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

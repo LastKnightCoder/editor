@@ -20,6 +20,7 @@ import ComposeBoardTable from "../tables/compose-board";
 import EntityLineageTable, { type LineageEdge } from "../tables/entity-lineage";
 import EntitySearchTable from "../tables/entity-search";
 import MaterialTable from "../tables/material";
+import { videoSourcePlace } from "../tables/video-source";
 
 /** 各分区最多返回的条数（与 context-query 一致） */
 const LIMIT = 50;
@@ -56,6 +57,7 @@ const CHAT_SCOPE: Record<string, { label: string; openable: boolean }> = {
   "main-chat": { label: "对话", openable: true },
   "pdf-chat": { label: "PDF 对话", openable: false },
   "video-note-chat": { label: "视频笔记对话", openable: false },
+  "audio-note-chat": { label: "音频笔记对话", openable: false },
   "vibe-learning-chat": { label: "Notebook 对话", openable: false },
 };
 
@@ -72,6 +74,8 @@ const KIND_LABEL: Record<LineageNode["kind"], string> = {
   "web-clip": "解析文档",
   flashcard: "闪卡",
   "vl-project": "Notebook",
+  "video-note-item": "视频笔记",
+  "audio-note-item": "音频笔记",
 };
 
 /**
@@ -86,7 +90,8 @@ function resolveNode(
   switch (node.kind) {
     case "chat-session": {
       const row = db.prepare(`SELECT title, scope FROM chat_session WHERE id = ?`).get(node.id) as
-        { title: string; scope: string } | undefined;
+        | { title: string; scope: string }
+        | undefined;
       if (!row) return null;
       const scope = CHAT_SCOPE[row.scope];
       return {
@@ -136,6 +141,87 @@ function resolveNode(
             open: { page: "vibe-learning-detail", id: node.id },
           }
         : null;
+    }
+    case "video-note-item": {
+      const row = db
+        .prepare(
+          `SELECT n.title, n.video_note_id, i.id AS item_id, i.title AS video_title, i.projects
+           FROM video_note_item n
+           LEFT JOIN project_item i ON i.project_item_type = 'video-note' AND i.ref_id = n.video_note_id
+           WHERE n.id = ? ORDER BY i.id LIMIT 1`
+        )
+        .get(node.id) as
+        | {
+            title: string;
+            video_note_id: number;
+            item_id: number | null;
+            video_title: string | null;
+            projects: string | null;
+          }
+        | undefined;
+      if (!row) return null;
+      const { place } = videoSourcePlace(db, row.video_note_id);
+      return {
+        title: row.title || "未命名笔记",
+        meta: row.video_title ? `视频笔记 · ${row.video_title}` : "视频笔记",
+        open:
+          place?.kind === "project"
+            ? {
+                page: "project-detail",
+                id: place.projectId,
+                itemId: place.itemId,
+                videoNoteItemId: node.id,
+                videoNoteId: row.video_note_id,
+              }
+            : place?.kind === "whiteboard"
+              ? {
+                  page: "whiteboard-detail",
+                  id: place.boardId,
+                  pageId: place.pageId,
+                  videoElementId: place.elementId,
+                  videoNoteItemId: node.id,
+                  videoNoteId: row.video_note_id,
+                }
+              : null,
+      };
+    }
+    case "audio-note-item": {
+      const row = db
+        .prepare(
+          `SELECT n.title, n.source_id, i.id AS item_id, i.title AS audio_title, i.projects
+           FROM audio_note_entries n
+           LEFT JOIN project_item i ON i.project_item_type = 'audio-note' AND i.ref_id = n.source_id
+           WHERE n.id = ? ORDER BY i.id LIMIT 1`
+        )
+        .get(node.id) as
+        | {
+            title: string;
+            source_id: number;
+            item_id: number | null;
+            audio_title: string | null;
+            projects: string | null;
+          }
+        | undefined;
+      if (!row) return null;
+      let projectId = 0;
+      try {
+        projectId = Number(JSON.parse(row.projects || "[]")[0]) || 0;
+      } catch {
+        projectId = 0;
+      }
+      return {
+        title: row.title || "未命名笔记",
+        meta: row.audio_title ? `音频笔记 · ${row.audio_title}` : "音频笔记",
+        open:
+          row.item_id && projectId
+            ? {
+                page: "project-detail",
+                id: projectId,
+                itemId: row.item_id,
+                audioNoteItemId: node.id,
+              }
+            : { page: "audio-note-detail", id: row.source_id, audioNoteItemId: node.id },
+      };
     }
     case "web-clip":
       return null;
@@ -269,6 +355,50 @@ export function notebookProjectionsOf(
     .all(...contentIds) as Array<{ id: number; create_time: number }>;
   return rows.flatMap(row => {
     const node: LineageNode = { kind: "vl-note", id: row.id };
+    const resolved = resolveNode(db, node, toEntity);
+    return resolved
+      ? [toItem({ node, relation: "derived", anchor: null, createTime: row.create_time }, resolved)]
+      : [];
+  });
+}
+
+/** 与我共用正文的视频笔记（视频笔记「添加为卡片 / 文章 / 项目文档」是投影） */
+export function videoNoteProjectionsOf(
+  db: Database.Database,
+  contentIds: number[],
+  toEntity: (ref: EntityRef) => ContextEntity | null
+): ContextLineageItem[] {
+  if (contentIds.length === 0) return [];
+  const rows = db
+    .prepare(
+      `SELECT id, create_time FROM video_note_item WHERE content_id IN (${marks(contentIds)})
+       ORDER BY create_time DESC LIMIT ${LIMIT}`
+    )
+    .all(...contentIds) as Array<{ id: number; create_time: number }>;
+  return rows.flatMap(row => {
+    const node: LineageNode = { kind: "video-note-item", id: row.id };
+    const resolved = resolveNode(db, node, toEntity);
+    return resolved
+      ? [toItem({ node, relation: "derived", anchor: null, createTime: row.create_time }, resolved)]
+      : [];
+  });
+}
+
+/** 与我共用正文的音频笔记（音频笔记「添加为卡片 / 文章 / 项目文档」是投影） */
+export function audioNoteProjectionsOf(
+  db: Database.Database,
+  contentIds: number[],
+  toEntity: (ref: EntityRef) => ContextEntity | null
+): ContextLineageItem[] {
+  if (contentIds.length === 0) return [];
+  const rows = db
+    .prepare(
+      `SELECT id, create_time FROM audio_note_entries WHERE content_id IN (${marks(contentIds)})
+       ORDER BY create_time DESC LIMIT ${LIMIT}`
+    )
+    .all(...contentIds) as Array<{ id: number; create_time: number }>;
+  return rows.flatMap(row => {
+    const node: LineageNode = { kind: "audio-note-item", id: row.id };
     const resolved = resolveNode(db, node, toEntity);
     return resolved
       ? [toItem({ node, relation: "derived", anchor: null, createTime: row.create_time }, resolved)]

@@ -1,4 +1,9 @@
 import { DesktopTextDecorations } from "./text-decorations";
+import { AgentExtensionDirectory } from "@tau/plugins/agent-providers";
+import { preparePluginAgentRuntime } from "@/commands/plugin-agent";
+import { bindAgentExtensions } from "@/services/agent-extensions";
+import { connectAgentServiceRenderer } from "./agent-services";
+import { desktopImporterAdapter } from "./importers";
 import { isMainWindow } from "@/utils/window-role";
 import { useShellStore } from "../shellStore";
 import { assertPluginUserActivation } from "./user-activation";
@@ -11,7 +16,7 @@ import { createPluginBackend } from "./backend";
 import { rendererTTSRegistry } from "./tts-registry";
 import { rendererImagesRegistry } from "./images-registry";
 import { rendererEmbeddingsRegistry } from "./embeddings-registry";
-import { rendererVideoRegistry } from "./video-bridge";
+import { rendererAudioRegistry, rendererVideoRegistry } from "./video-bridge";
 import { rendererPublishRegistry } from "./publish-registry";
 import { rendererUploadRegistry } from "./upload-registry";
 import { desktopPluginChat } from "./chat";
@@ -69,6 +74,7 @@ import type { Navigator } from "@/page/PageProvider";
 import { LocalPluginManager } from "./local-manager";
 import {
   scanLocalPlugins,
+  loadLocalPlugin,
   uninstallLocalPlugin,
   setLocalPluginEnabled,
 } from "@/commands/plugin-local";
@@ -166,6 +172,7 @@ export interface RegisteredPluginSettings {
 }
 
 export class DesktopPluginRuntime {
+  readonly agentExtensions = new AgentExtensionDirectory();
   readonly textDecorations: DesktopTextDecorations;
   readonly host: PluginHost;
   local?: LocalPluginManager;
@@ -197,6 +204,8 @@ export class DesktopPluginRuntime {
   private revision = 0;
   private disposed = false;
   private readonly unsubscribe: () => void;
+  private readonly agentRegistration: { dispose(): void };
+  private readonly agentServices: ReturnType<typeof connectAgentServiceRenderer>;
 
   constructor(
     private readonly options: {
@@ -235,8 +244,14 @@ export class DesktopPluginRuntime {
       restartRequired?: Set<string>;
     }
   ) {
+    this.agentServices = connectAgentServiceRenderer({
+      databaseName: options.workspaceName ?? options.workspaceId,
+      workspaceId: options.workspaceId,
+      services: options.services,
+    });
     this.textDecorations = new DesktopTextDecorations(options.permissions, options.data);
     this.host = new PluginHost({
+      importers: isMainWindow() ? desktopImporterAdapter : undefined,
       textDecorations: isMainWindow() ? this.textDecorations : undefined,
       materialActionFeedback: {
         success: label => {
@@ -249,6 +264,12 @@ export class DesktopPluginRuntime {
       workspaceId: options.workspaceId,
       environmentSource: options.environmentSource,
       backend: createPluginBackend,
+      agentExtensions: {
+        expose: (owner, reference, definition) =>
+          this.agentServices.directory.expose(owner, reference, definition),
+        register: (owner, provider) => this.agentExtensions.register(owner, provider),
+        runtime: preparePluginAgentRuntime,
+      },
       sync: rendererSyncRegistry,
       tts: rendererTTSRegistry,
       ttsSynthesis: desktopTTSSynthesis,
@@ -257,6 +278,7 @@ export class DesktopPluginRuntime {
       images: rendererImagesRegistry,
       embeddings: rendererEmbeddingsRegistry,
       video: rendererVideoRegistry,
+      audio: rendererAudioRegistry,
       publish: rendererPublishRegistry,
       upload: {
         register: (context, definition) => rendererUploadRegistry.register(context, definition),
@@ -340,6 +362,15 @@ export class DesktopPluginRuntime {
     });
     setPluginSkillGate(id => !this.disposed && this.host.getState(id) === "active");
     options.plugins.forEach(plugin => this.host.registerTrusted(plugin));
+    this.agentRegistration = bindAgentExtensions(
+      this.workspaceName,
+      options.workspaceId,
+      this.agentExtensions,
+      async () => {
+        await this.agentServices.ready;
+        await this.local?.agentSessionReady();
+      }
+    );
   }
 
   getRevision = () => this.revision;
@@ -387,6 +418,7 @@ export class DesktopPluginRuntime {
       this.host,
       this.options.plugins.map(plugin => plugin.id),
       scanLocalPlugins,
+      loadLocalPlugin,
       async () => (await import("./shared-modules")).sharedPluginModules,
       preferences,
       () => {
@@ -689,11 +721,16 @@ export class DesktopPluginRuntime {
   async dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.agentRegistration.dispose();
     this.local?.cancel();
     this.publish();
+    const errors: unknown[] = [];
     try {
       await this.host.dispose();
+    } catch (error) {
+      errors.push(error);
     } finally {
+      this.agentExtensions.dispose();
       this.pages.clear();
       this.settings.clear();
       this.sidebarGroups.clear();
@@ -705,7 +742,14 @@ export class DesktopPluginRuntime {
       this.unsubscribe();
       this.publish();
       this.listeners.clear();
+      try {
+        await this.agentServices.dispose();
+      } catch (error) {
+        errors.push(error);
+      }
     }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, "插件运行时清理失败");
   }
 
   /**

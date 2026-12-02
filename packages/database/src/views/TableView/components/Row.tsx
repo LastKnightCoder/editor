@@ -5,6 +5,7 @@ import { GripVertical } from "lucide-react";
 import { Menu } from "@tau/ui";
 
 import { ColumnDef, RowData, CellCoord, CellValue } from "../../../types";
+import { edgesOf, type CellRange } from "../../../core/selection";
 import type { DatabaseCommandsRuntime } from "../../../commands";
 import { visibleCommands } from "../../../commands";
 import Cell from "./Cell";
@@ -43,6 +44,13 @@ interface RowProps {
   onOpenRowDetail?: (row: RowData) => void;
   /** 扩展命令运行时；扩展项排在「删除」之前，二者之间有分隔线 */
   commands?: DatabaseCommandsRuntime;
+  /** 多格选区；只选中一格时为 null */
+  range?: CellRange | null;
+  /** 粘贴或导入后没能转换的格子，键为 rowId:columnId */
+  marks?: ReadonlySet<string>;
+  onCellPointerDown?: (rowId: string, columnId: string, extend: boolean) => void;
+  onCellPointerEnter?: (rowId: string, columnId: string) => void;
+  onSelectRow?: (rowId: string, extend: boolean) => void;
 }
 
 const Row: React.FC<RowProps> = memo(
@@ -68,6 +76,11 @@ const Row: React.FC<RowProps> = memo(
     deleteRow,
     onOpenRowDetail,
     commands,
+    range,
+    marks,
+    onCellPointerDown,
+    onCellPointerEnter,
+    onSelectRow,
   }) => {
     const ref = useRef<HTMLDivElement>(null);
     const handleRef = useRef<HTMLDivElement>(null);
@@ -148,7 +161,7 @@ const Row: React.FC<RowProps> = memo(
                       ? t("table.dragToReorderMenu")
                       : (reorderDisabledReason ?? t("table.rowActions"))
                   }
-                  className="text-ink-3 hover:text-ink-1 grid size-[18px] cursor-pointer place-items-center rounded-[5px] opacity-0 transition-opacity focus-visible:opacity-100 group-hover/row:opacity-100"
+                  className="text-ink-3 hover:text-ink-1 grid size-[18px] cursor-pointer place-items-center rounded-[5px] opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
                 >
                   <GripVertical className="size-4" strokeWidth={1.75} />
                 </button>
@@ -164,7 +177,18 @@ const Row: React.FC<RowProps> = memo(
                 {t("common.delete")}
               </Menu.Item>
             </Menu>
-            <span>{rowIndex}</span>
+            <span
+              className={classnames(
+                "cursor-pointer rounded px-0.5",
+                range?.rowIds.includes(row.id) && "text-accent-text"
+              )}
+              onMouseDown={event => {
+                event.preventDefault();
+                onSelectRow?.(row.id, event.shiftKey);
+              }}
+            >
+              {rowIndex}
+            </span>
           </div>
         </div>
 
@@ -200,6 +224,10 @@ const Row: React.FC<RowProps> = memo(
               readonly={readonly}
               row={row}
               onOpenRowDetail={onOpenRowDetail}
+              edges={range ? edgesOf(range, row.id, columnId) : null}
+              marked={marks?.has(`${row.id}:${columnId}`) ?? false}
+              onPointerDown={onCellPointerDown}
+              onPointerEnter={onCellPointerEnter}
             />
           );
         })}

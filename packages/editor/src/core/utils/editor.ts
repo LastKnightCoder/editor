@@ -96,17 +96,11 @@ export const replaceNode = (editor: Editor, node: Node, match: NodeMatch<Node>, 
     return;
   }
   Editor.withoutNormalizing(editor, () => {
-    Transforms.removeNodes(editor, {
+    Transforms.insertNodes(editor, node, {
       at: curEle[1],
+      ...options,
     });
-    try {
-      Transforms.insertNodes(editor, node, {
-        at: curEle[1],
-        ...options,
-      });
-    } catch (e) {
-      console.error("replaceNode error", e);
-    }
+    Transforms.removeNodes(editor, { at: Path.next(curEle[1]) });
   });
   return curEle[1];
 };

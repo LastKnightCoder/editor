@@ -100,7 +100,7 @@ describe("PdfTable.removePdf", () => {
 describe("PdfTable 缩略图", () => {
   const dbNamed = (changes: number) =>
     ({
-      name: join(tmpdir(), "notes.db"),
+      name: join(appDir.dir, "notes.db"),
       prepare: vi.fn(() => ({ run: () => ({ changes }), all: () => [], get: () => undefined })),
       transaction: vi.fn((fn: () => number) => fn),
     }) as any;

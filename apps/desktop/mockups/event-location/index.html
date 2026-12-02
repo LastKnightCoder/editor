@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>日程 · 地点</title>
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  :root {
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67, 57, 44, 0.05); --bg-press: rgba(67, 57, 44, 0.09); --bg-selected: rgba(217, 119, 87, 0.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85;
+    --line-1: #e9e1d2; --line-2: rgba(233, 225, 210, 0.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22, 58%, 42%, 0.12); --accent-text: #a05236;
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6;
+    --shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+    --shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.4);
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .dark {
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236, 226, 208, 0.06); --bg-press: rgba(236, 226, 208, 0.11); --bg-selected: hsla(22, 62%, 65%, 0.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768;
+    --line-1: #3a3227; --line-2: rgba(58, 50, 39, 0.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22, 62%, 65%, 0.16); --accent-text: hsl(22 66% 70%);
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+    --shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.65);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 14px/1.6 -apple-system, "PingFang SC", sans-serif; padding: 40px 48px 80px; transition: background .2s; }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 22px; margin-bottom: 6px; }
+  h2 { font-size: 16px; margin: 40px 0 6px; }
+  .lead, .pd { color: var(--ink-2); max-width: 820px; }
+  .pd { font-size: 13px; margin-bottom: 16px; }
+  .top { display: flex; align-items: center; justify-content: space-between; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line-1); background: var(--bg-surface); color: var(--ink-1); font-size: 13px; cursor: pointer; }
+  .btn:hover { background: var(--bg-surface-hover); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff8ef; }
+  .btn.ghost { border-color: transparent; background: none; color: var(--ink-2); }
+  .btn.ghost:hover { background: var(--bg-hover); }
+  .btn svg, .ic svg { width: 15px; height: 15px; stroke-width: 1.75; }
+  .row { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
+  .card { background: var(--bg-surface); border-radius: 12px; box-shadow: var(--shadow-card); }
+  .cap { font-size: 12px; color: var(--ink-3); margin-top: 10px; max-width: 420px; }
+
+  /* 表单 */
+  .form { width: 440px; padding: 18px 20px 16px; }
+  .title-in { font-size: 17px; font-weight: 600; border: 0; outline: 0; width: 100%; background: none; color: var(--ink-1); padding: 2px 0 12px; border-bottom: 1px solid var(--line-1); margin-bottom: 8px; }
+  .f { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+  .f .lab { width: 64px; display: flex; align-items: center; gap: 6px; color: var(--ink-3); font-size: 13px; flex-shrink: 0; }
+  .f .lab svg { width: 15px; height: 15px; stroke-width: 1.75; }
+  .f .val { flex: 1; min-width: 0; font-size: 13px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line-1); border-radius: 7px; font-family: var(--mono); font-size: 12.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .loc-in { position: relative; display: flex; align-items: center; height: 30px; border: 1px solid var(--line-1); border-radius: 7px; padding: 0 8px 0 10px; }
+  .loc-in.focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .loc-in input { flex: 1; border: 0; outline: 0; background: none; color: var(--ink-1); font-size: 13px; }
+  .loc-in input::placeholder { color: var(--ink-3); }
+  .loc-in .ic { color: var(--ink-3); display: inline-flex; padding: 3px; border-radius: 5px; cursor: pointer; }
+  .loc-in .ic:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .pop { position: absolute; left: -1px; right: -1px; top: 34px; z-index: 5; background: var(--bg-surface); border-radius: 9px; box-shadow: var(--shadow-float); border: 1px solid var(--line-1); padding: 4px; }
+  .pop .h { font-size: 11.5px; color: var(--ink-3); padding: 4px 8px 2px; }
+  .pop .it { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+  .pop .it:hover, .pop .it.on { background: var(--bg-hover); }
+  .pop .it svg { width: 14px; height: 14px; stroke-width: 1.75; color: var(--ink-3); flex-shrink: 0; }
+  .pop .it .n { color: var(--ink-3); font-size: 12px; margin-left: auto; }
+  .pop .it b { font-weight: 600; color: var(--accent-text); }
+  .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-1); }
+  .hl { outline: 2px dashed var(--accent); outline-offset: 3px; border-radius: 8px; }
+  /* 详情抽屉 */
+  .drawer { width: 360px; padding: 16px 18px; }
+  .drawer .t { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
+  .drawer .meta { font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); margin: 4px 0 0 16px; }
+  .drawer .meta span { font-family: -apple-system, "PingFang SC", sans-serif; }
+  .loc-line { display: flex; align-items: center; gap: 6px; margin: 10px 0 0 12px; padding: 6px 6px 6px 4px; border-radius: 8px; font-size: 13px; }
+  .loc-line > svg { width: 15px; height: 15px; stroke-width: 1.75; color: var(--ink-3); flex-shrink: 0; }
+  .loc-line .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .loc-line .acts { display: flex; gap: 2px; opacity: .0; transition: opacity .12s; }
+  .loc-line:hover { background: var(--bg-hover); }
+  .loc-line:hover .acts, .loc-line.show .acts { opacity: 1; }
+  .loc-line .acts .btn { height: 24px; padding: 0 6px; font-size: 12px; }
+  .loc-line a.txt { color: var(--accent-text); text-decoration: none; }
+  .sep { height: 1px; background: var(--line-1); margin: 14px 0 10px; }
+  .menu { width: 200px; padding: 4px; margin-top: 8px; }
+  .menu .it { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 13px; }
+  .menu .it svg { width: 15px; height: 15px; stroke-width: 1.75; color: var(--ink-2); }
+  .menu .it:hover { background: var(--bg-hover); }
+
+  /* 周视图 / 日程列表 */
+  .week { width: 560px; padding: 0; overflow: hidden; }
+  .week .hd { display: grid; grid-template-columns: 44px repeat(3, 1fr); border-bottom: 1px solid var(--line-1); font-size: 12px; color: var(--ink-2); }
+  .week .hd div { padding: 8px 8px; }
+  .week .bd { display: grid; grid-template-columns: 44px repeat(3, 1fr); position: relative; height: 330px; }
+  .week .hours div { height: 55px; font-family: var(--mono); font-size: 11px; color: var(--ink-3); text-align: right; padding-right: 6px; transform: translateY(-7px); }
+  .week .col { border-left: 1px solid var(--line-2); position: relative; background-image: linear-gradient(var(--line-2) 1px, transparent 1px); background-size: 100% 55px; }
+  .ev { position: absolute; left: 3px; right: 4px; border-radius: 6px; padding: 4px 7px; font-size: 12px; line-height: 1.35; overflow: hidden; border-left: 3px solid; }
+  .ev .tt { font-weight: 600; }
+  .ev .tm { font-family: var(--mono); font-size: 11px; opacity: .8; }
+  .ev .lc { display: flex; align-items: center; gap: 3px; font-size: 11.5px; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ev .lc svg { width: 11px; height: 11px; stroke-width: 2; flex-shrink: 0; }
+  .agenda { width: 440px; padding: 6px; }
+  .ag { display: flex; gap: 12px; padding: 8px 10px; border-radius: 8px; align-items: flex-start; }
+  .ag:hover { background: var(--bg-hover); }
+  .ag .tm { font-family: var(--mono); font-size: 12px; color: var(--ink-2); width: 88px; flex-shrink: 0; padding-top: 1px; }
+  .ag .bar { width: 3px; align-self: stretch; border-radius: 2px; }
+  .ag .tt { font-size: 13.5px; }
+  .ag .lc { display: flex; align-items: center; gap: 4px; color: var(--ink-3); font-size: 12px; }
+  .ag .lc svg { width: 12px; height: 12px; stroke-width: 1.75; }
+  .dayhd { font-size: 12px; color: var(--ink-3); padding: 8px 10px 2px; }
+
+  /* 快速添加 */
+  .qa { width: 440px; padding: 12px; }
+  .qa .in { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); font-size: 13.5px; }
+  .qa .in svg { width: 15px; height: 15px; color: var(--ink-3); }
+  .qa .in mark { background: var(--accent-soft); color: var(--accent-text); border-radius: 4px; padding: 0 2px; }
+  .qa .hints { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--ink-2); }
+  .qa .hints span { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--line-1); border-radius: 999px; }
+  .qa .hints svg { width: 12px; height: 12px; stroke-width: 1.75; color: var(--ink-3); }
+
+  /* 手机 */
+  .phone { width: 300px; height: 560px; border-radius: 34px; padding: 10px; background: #1d1912; box-shadow: var(--shadow-float); }
+  .phone .scr { width: 100%; height: 100%; border-radius: 26px; background: var(--bg-page); overflow: hidden; display: flex; flex-direction: column; }
+  .phone .nav { display: flex; align-items: center; justify-content: space-between; padding: 40px 16px 10px; font-size: 15px; font-weight: 600; }
+  .phone .nav svg { width: 20px; height: 20px; stroke-width: 1.75; color: var(--ink-2); }
+  .phone .blk { margin: 6px 12px; background: var(--bg-surface); border-radius: 12px; padding: 4px 14px; box-shadow: var(--shadow-card); }
+  .phone .r { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; border-bottom: 1px solid var(--line-2); }
+  .phone .r:last-child { border-bottom: 0; }
+  .phone .r svg { width: 17px; height: 17px; stroke-width: 1.75; color: var(--ink-3); flex-shrink: 0; }
+  .phone .r .s { color: var(--ink-3); font-size: 12px; }
+  .phone .r .go { margin-left: auto; color: var(--accent-text); font-size: 13px; display: inline-flex; align-items: center; gap: 2px; }
+  .phone .r .go svg { color: var(--accent-text); width: 14px; height: 14px; }
+  .phone .big { font-size: 19px; font-weight: 600; padding: 4px 16px 0; }
+
+  table { border-collapse: collapse; font-size: 13px; margin-top: 8px; max-width: 980px; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line-1); vertical-align: top; }
+  th { color: var(--ink-3); font-weight: 500; font-size: 12px; }
+  ol.q { padding-left: 20px; color: var(--ink-1); max-width: 860px; }
+  ol.q li { margin: 6px 0; }
+  ol.q li em { color: var(--ink-3); font-style: normal; font-size: 12.5px; display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>日程 · 地点</h1>
+    <button class="btn ghost" onclick="document.documentElement.classList.toggle('dark')"><i data-lucide="moon"></i>深浅色</button>
+  </div>
+  <p class="lead">日程多一个「地点」字段：一行文字，写什么都行（「市图书馆三楼」「公司 7 楼会议室」或一个会议链接）。不接地图服务、不存坐标，离线可用；需要导航时一键交给系统地图。</p>
+
+  <h2>1 · 新建 / 编辑</h2>
+  <p class="pd">地点紧跟在时间下面：「什么时候、在哪」是一组。聚焦后列出最近用过的地点（只从本机日程里统计），输入时按包含匹配过滤，回车选中。</p>
+  <div class="row">
+    <div>
+      <div class="card form">
+        <input class="title-in" value="还书，顺便借两本统计学">
+        <div class="f"><div class="lab"><i data-lucide="alarm-clock"></i>时间</div><div class="val"><span class="chip">12-02 09:00</span> <span style="color:var(--ink-3)">→</span> <span class="chip">10:00</span></div></div>
+        <div class="f hl"><div class="lab"><i data-lucide="map-pin"></i>地点</div>
+          <div class="val">
+            <div class="loc-in focus"><input value="图书" placeholder="添加地点或会议链接"><span class="ic"><i data-lucide="x"></i></span>
+              <div class="pop">
+                <div class="h">最近用过</div>
+                <div class="it on"><i data-lucide="history"></i>市<b>图书</b>馆 三楼<span class="n">6 次</span></div>
+                <div class="it"><i data-lucide="history"></i>学校<b>图书</b>馆<span class="n">2 次</span></div>
+                <div class="it"><i data-lucide="corner-down-left"></i>使用「图书」</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style="height:112px"></div>
+        <div class="f"><div class="lab"><i data-lucide="bell"></i>提醒</div><div class="val"><span class="chip">提前 30 分钟</span></div></div>
+        <div class="f"><div class="lab"><i data-lucide="calendar-days"></i>日历</div><div class="val"><span class="chip"><span class="dot" style="background:var(--t1)"></span>生活</span></div></div>
+        <div class="f"><div class="lab"><i data-lucide="notebook-text"></i>备注</div><div class="val" style="color:var(--ink-3)">添加备注…</div></div>
+        <div class="foot"><button class="btn">取消</button><button class="btn primary">保存</button></div>
+      </div>
+      <p class="cap">虚线框是新增部分。空的时候只显示占位「添加地点或会议链接」，不占额外高度。</p>
+    </div>
+    <div>
+      <div class="card form">
+        <input class="title-in" value="周会">
+        <div class="f"><div class="lab"><i data-lucide="alarm-clock"></i>时间</div><div class="val"><span class="chip">12-02 14:00</span> <span style="color:var(--ink-3)">→</span> <span class="chip">15:00</span></div></div>
+        <div class="f hl"><div class="lab"><i data-lucide="video"></i>地点</div>
+          <div class="val"><div class="loc-in"><input value="https://meeting.tencent.com/dm/8Kq2x" style="color:var(--accent-text)"><span class="ic"><i data-lucide="x"></i></span></div></div>
+        </div>
+        <div class="f"><div class="lab"><i data-lucide="calendar-days"></i>日历</div><div class="val"><span class="chip"><span class="dot" style="background:var(--t2)"></span>工作</span></div></div>
+        <div class="foot"><button class="btn">取消</button><button class="btn primary">保存</button></div>
+      </div>
+      <p class="cap">填的是网址时，图标换成视频，文字按链接显示。这只是展示上的区分，存的仍是同一个字段。</p>
+    </div>
+  </div>
+
+  <h2>2 · 查看详情</h2>
+  <p class="pd">详情抽屉在「时间 · 日历」下面多一行地点。悬停出现「复制」和「地图」；网址则是「打开」。地图默认走系统地图（macOS 是「地图」App），⋯ 里可以改用高德或百度网页版。</p>
+  <div class="row">
+    <div>
+      <div class="card drawer">
+        <div class="t"><span class="dot" style="background:var(--t1)"></span>还书，顺便借两本统计学</div>
+        <div class="meta">12-02 周三 09:00–10:00<span> · 生活</span></div>
+        <div class="loc-line hl show"><i data-lucide="map-pin"></i><span class="txt">市图书馆 三楼</span>
+          <span class="acts"><button class="btn ghost"><i data-lucide="copy"></i></button><button class="btn ghost"><i data-lucide="navigation"></i>地图</button></span>
+        </div>
+        <div class="sep"></div>
+        <div style="font-size:13px;color:var(--ink-2)">记得带借书证；《统计学习方法》在 B 区。</div>
+      </div>
+      <div class="card menu">
+        <div class="it"><i data-lucide="map"></i>在「地图」中打开</div>
+        <div class="it"><i data-lucide="globe"></i>在高德地图网页打开</div>
+        <div class="it"><i data-lucide="globe"></i>在百度地图网页打开</div>
+      </div>
+      <p class="cap">「地图」按钮右侧的下拉（这里平铺画出）。选过一次就记住，下次直接用。</p>
+    </div>
+    <div>
+      <div class="card drawer">
+        <div class="t"><span class="dot" style="background:var(--t2)"></span>周会</div>
+        <div class="meta">12-02 周三 14:00–15:00<span> · 工作</span></div>
+        <div class="loc-line hl show"><i data-lucide="video"></i><a class="txt" href="#">meeting.tencent.com/dm/8Kq2x</a>
+          <span class="acts"><button class="btn ghost"><i data-lucide="copy"></i></button><button class="btn ghost"><i data-lucide="external-link"></i>打开</button></span>
+        </div>
+      </div>
+      <p class="cap">网址只显示域名和路径，点击用默认浏览器打开。</p>
+    </div>
+  </div>
+  <h2>3 · 在日历里怎么露出</h2>
+  <p class="pd">周 / 日视图：块够高（≥ 45 分钟）才在时间下面加一行地点，短块不显示，避免挤掉标题。月视图格子太小，不显示。日程列表每行在标题下放灰色小字。</p>
+  <div class="row">
+    <div>
+      <div class="card week">
+        <div class="hd"><div></div><div>周二 12-01</div><div style="color:var(--accent-text);font-weight:600">周三 12-02</div><div>周四 12-03</div></div>
+        <div class="bd">
+          <div class="hours"><div>08</div><div>09</div><div>10</div><div>11</div><div>12</div><div>13</div></div>
+          <div class="col">
+            <div class="ev" style="top:55px;height:52px;background:var(--t3s);border-color:var(--t3);color:var(--t3)"><div class="tt">写周报</div><div class="tm">09:00–10:00</div></div>
+          </div>
+          <div class="col">
+            <div class="ev hl" style="top:55px;height:52px;background:var(--t1s);border-color:var(--t1);color:var(--t1)"><div class="tt">还书，借统计学</div><div class="tm">09:00–10:00</div><div class="lc"><i data-lucide="map-pin"></i>市图书馆 三楼</div></div>
+            <div class="ev" style="top:165px;height:26px;background:var(--t2s);border-color:var(--t2);color:var(--t2)"><div class="tt">取快递 <span class="tm">11:00</span></div></div>
+            <div class="ev hl" style="top:220px;height:105px;background:var(--t4s);border-color:var(--t4);color:var(--t4)"><div class="tt">和小林吃饭</div><div class="tm">12:00–14:00</div><div class="lc"><i data-lucide="map-pin"></i>南门 · 外婆家</div></div>
+          </div>
+          <div class="col">
+            <div class="ev" style="top:110px;height:80px;background:var(--t2s);border-color:var(--t2);color:var(--t2)"><div class="tt">牙医复诊</div><div class="tm">10:00–11:30</div><div class="lc"><i data-lucide="map-pin"></i>口腔医院 2 号楼</div></div>
+          </div>
+        </div>
+      </div>
+      <p class="cap">「取快递」只有 30 分钟，填了地点也不显示，悬停卡片里能看到。</p>
+    </div>
+    <div>
+      <div class="card agenda">
+        <div class="dayhd">明天 · 12-02 周三</div>
+        <div class="ag"><div class="tm">09:00–10:00</div><div class="bar" style="background:var(--t1)"></div><div><div class="tt">还书，顺便借两本统计学</div><div class="lc"><i data-lucide="map-pin"></i>市图书馆 三楼</div></div></div>
+        <div class="ag"><div class="tm">11:00–11:30</div><div class="bar" style="background:var(--t2)"></div><div><div class="tt">取快递</div><div class="lc"><i data-lucide="map-pin"></i>小区北门驿站</div></div></div>
+        <div class="ag"><div class="tm">12:00–14:00</div><div class="bar" style="background:var(--t4)"></div><div><div class="tt">和小林吃饭</div><div class="lc"><i data-lucide="map-pin"></i>南门 · 外婆家</div></div></div>
+        <div class="ag"><div class="tm">14:00–15:00</div><div class="bar" style="background:var(--t2)"></div><div><div class="tt">周会</div><div class="lc"><i data-lucide="video"></i>meeting.tencent.com</div></div></div>
+      </div>
+      <p class="cap">日程列表最适合「明天几点去哪做什么」的回看，地点在这里每条都显示。</p>
+    </div>
+  </div>
+
+  <h2>4 · 快速添加</h2>
+  <p class="pd">右栏快速添加多认一个 <code>@地点</code>：<code>@</code> 后面到下一个空格为止。和已有的 <code>#日历</code> 写法对称。</p>
+  <div class="card qa">
+    <div class="in"><i data-lucide="plus"></i><span><mark>明天 9点</mark> 还书 <mark>@市图书馆</mark> <mark>#生活</mark></span></div>
+    <div class="hints"><span><i data-lucide="calendar"></i>12-02 周三</span><span><i data-lucide="clock"></i>09:00–10:00</span><span><i data-lucide="map-pin"></i>市图书馆</span><span><i data-lucide="calendar-days"></i>生活</span></div>
+  </div>
+
+  <h2>5 · 手机</h2>
+  <p class="pd">日程详情页在时间下面加一行，右侧「导航」直接唤起系统地图（iOS 地图 / 安卓选择器）。编辑页同样在时间后面加一个输入行。</p>
+  <div class="row">
+    <div class="phone"><div class="scr">
+      <div class="nav"><i data-lucide="chevron-left"></i><span></span><i data-lucide="square-pen"></i></div>
+      <div class="big">还书，顺便借两本统计学</div>
+      <div class="blk" style="margin-top:14px">
+        <div class="r"><i data-lucide="alarm-clock"></i><div>12-02 周三<div class="s">09:00–10:00</div></div></div>
+        <div class="r hl"><i data-lucide="map-pin"></i><div>市图书馆 三楼</div><span class="go">导航<i data-lucide="chevron-right"></i></span></div>
+        <div class="r"><i data-lucide="calendar-days"></i><div>生活</div></div>
+        <div class="r"><i data-lucide="bell"></i><div>提前 30 分钟</div></div>
+      </div>
+      <div class="blk"><div class="r" style="color:var(--ink-2);font-size:13px">记得带借书证；《统计学习方法》在 B 区。</div></div>
+    </div></div>
+    <div class="phone"><div class="scr">
+      <div class="nav"><span style="font-weight:400;color:var(--ink-2);font-size:14px">取消</span><span>编辑日程</span><span style="color:var(--accent-text);font-size:14px">保存</span></div>
+      <div class="blk" style="margin-top:8px"><div class="r" style="font-weight:600">还书，顺便借两本统计学</div></div>
+      <div class="blk">
+        <div class="r"><i data-lucide="alarm-clock"></i><div>12-02 09:00 → 10:00</div></div>
+        <div class="r hl"><i data-lucide="map-pin"></i><div>市图书馆 三楼</div></div>
+        <div class="r"><i data-lucide="calendar-days"></i><div>生活</div></div>
+      </div>
+      <div class="blk" style="padding:8px 14px"><div class="s" style="font-size:12px;color:var(--ink-3);margin-bottom:4px">最近用过</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:13px"><span class="chip" style="font-family:inherit">市图书馆 三楼</span><span class="chip" style="font-family:inherit">公司 7F</span><span class="chip" style="font-family:inherit">健身房</span></div>
+      </div>
+    </div></div>
+  </div>
+
+  <h2>先不做</h2>
+  <table>
+    <tr><th>能力</th><th>为什么先不做</th></tr>
+    <tr><td>地点搜索 / 自动补全真实地址</td><td>要接高德、百度等地图服务，需要密钥和联网，还会把地点发给第三方。和离线优先冲突，收益也不大：本来就知道去哪。</td></tr>
+    <tr><td>内嵌地图、坐标</td><td>同上；而且只存文字时，「三楼」「南门」这种口语地点写起来更自然。</td></tr>
+    <tr><td>按路程提前提醒</td><td>依赖坐标和实时路况，属于第二阶段。现有的「提前 N 分钟提醒」已经能覆盖。</td></tr>
+  </table>
+</div>
+<script>lucide.createIcons();</script>
+</body>
+</html>

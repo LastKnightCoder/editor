@@ -22,7 +22,16 @@ struct BannerArgs: Decodable {
   let enabled: Bool
 }
 
+/// 立即发出、不排期的通知（反馈回复）
+struct PostArgs: Decodable {
+  let key: String
+  let owner: String?
+  let title: String
+  let body: String?
+}
+
 private let idPrefix = "tau.reminder."
+private let feedbackPrefix = "tau.feedback."
 private let actionsKey = "tau.local-notify.actions"
 private let snoozeKey = "tau.local-notify.snooze-minutes"
 private let categoriesKey = "tau.local-notify.category-snapshots"
@@ -101,6 +110,18 @@ class LocalNotifyPlugin: Plugin, UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    // 反馈回复不走前台的「应用内横幅」替代：应用在前台时照常弹系统通知
+    let presentAsSystem = {
+      if #available(iOS 14.0, *) {
+        completionHandler([.banner, .list, .sound])
+      } else {
+        completionHandler([.alert, .sound])
+      }
+    }
+    if notification.request.identifier.hasPrefix(feedbackPrefix) {
+      presentAsSystem()
+      return
+    }
     guard notification.request.identifier.hasPrefix(idPrefix),
       let entry = ReminderEntry.from(notification.request.content.userInfo["entry"])
     else {
@@ -115,11 +136,7 @@ class LocalNotifyPlugin: Plugin, UNUserNotificationCenterDelegate {
       completionHandler([])
       return
     }
-    if #available(iOS 14.0, *) {
-      completionHandler([.banner, .list, .sound])
-    } else {
-      completionHandler([.alert, .sound])
-    }
+    presentAsSystem()
   }
 
   func userNotificationCenter(
@@ -128,6 +145,16 @@ class LocalNotifyPlugin: Plugin, UNUserNotificationCenterDelegate {
   ) {
     defer { completionHandler() }
     let request = response.notification.request
+    if request.identifier.hasPrefix(feedbackPrefix),
+      response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+      let key = request.content.userInfo["feedbackKey"] as? String
+    {
+      queue([
+        "action": "tap", "key": key,
+        "owner": request.content.userInfo["feedbackOwner"] as? String ?? key,
+      ])
+      return
+    }
     guard request.identifier.hasPrefix(idPrefix),
       let entry = ReminderEntry.from(request.content.userInfo["entry"])
     else { return }
@@ -228,6 +255,22 @@ class LocalNotifyPlugin: Plugin, UNUserNotificationCenterDelegate {
 
   @objc public func setForegroundBanner(_ invoke: Invoke) throws {
     foregroundBanner = try invoke.parseArgs(BannerArgs.self).enabled
+    invoke.resolve()
+  }
+
+  /// 立即发一条不排期的通知：点开把 tap 动作入队交给前端，owner 默认取 key 的前缀
+  @objc public func post(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(PostArgs.self)
+    let content = UNMutableNotificationContent()
+    content.title = args.title
+    content.body = args.body ?? ""
+    content.sound = .default
+    content.userInfo = [
+      "feedbackKey": args.key,
+      "feedbackOwner": args.owner ?? String(args.key.split(separator: ":").first ?? ""),
+    ]
+    center.add(UNNotificationRequest(
+      identifier: feedbackPrefix + args.key, content: content, trigger: nil))
     invoke.resolve()
   }
 

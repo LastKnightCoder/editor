@@ -27,6 +27,7 @@ const FEATURES = [
   "subagent",
   "pdfChat",
   "videoNoteChat",
+  "audioNoteChat",
   "vibeLearningChat",
   "browserChat",
   "unknown",

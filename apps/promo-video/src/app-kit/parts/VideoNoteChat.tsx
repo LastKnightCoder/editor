@@ -6,8 +6,11 @@
  */
 import type { ReactNode } from "react";
 import clsx from "clsx";
-import { ArrowUp, Brain, ChevronDown, PanelRightClose, Plus, ShieldCheck, SquarePen, X } from "lucide-react";
-import { IconButton } from "@tau/ui";
+import { ArrowUp, Brain, ChevronDown, Loader2, PanelRightClose, Plus, ShieldCheck, SquarePen, X } from "lucide-react";
+import { Button, IconButton } from "@tau/ui";
+import { useCurrentFrame } from "remotion";
+import { OUTPUT_ICON, OUTPUT_LABEL } from "./NotebookStage";
+import type { OutputKind } from "../../mock/notebook";
 import { appear, ToolRow } from "./AssistDock";
 import { Pressed } from "./Dialog";
 import { CHAT, NOTE, type ChatExchange } from "../../mock/videonote";
@@ -50,10 +53,44 @@ export type ChatTurn = {
   tools: number[];
   /** 回答：0→1 映射到各段依次流出 */
   answer: number;
+  /** Notebook：vibe_learning_generate 完成后工具行换成产物卡（chat/ProductCard） */
+  product?: ProductCardState;
 };
 
+export type ProductCardState = { kind: OutputKind; title: string; status: string; running?: boolean; action: string; pressed?: boolean };
+
+function ProductCard({ card, style }: { card: ProductCardState; style?: React.CSSProperties }) {
+  const frame = useCurrentFrame();
+  const Icon = OUTPUT_ICON[card.kind];
+  return (
+    <div style={style} className="border-line-1 bg-surface rounded-tau-md my-2 w-full max-w-full min-w-0 overflow-hidden border">
+      <div className="flex items-center gap-3 px-3.5 py-3">
+        <span className="bg-hover text-ink-2 grid size-9 shrink-0 place-items-center rounded-[10px]">
+          <Icon className="size-4" strokeWidth={1.75} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="text-tau-body text-ink-1 truncate font-semibold">{card.title}</div>
+          <div className="text-tau-sm text-ink-3 mt-0.5 flex min-w-0 items-center gap-1.5">
+            {card.running && <Loader2 className="size-3 shrink-0" strokeWidth={2} style={{ transform: `rotate(${frame * 8}deg)` }} />}
+            <span className="truncate">
+              {OUTPUT_LABEL[card.kind]} · {card.status}
+            </span>
+          </div>
+        </div>
+        <span data-hit="product-open">
+          <Pressed on={!!card.pressed}>
+            <Button variant="secondary" size="sm">
+              {card.action}
+            </Button>
+          </Pressed>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function Turn({ turn, index }: { turn: ChatTurn; index: number }) {
-  const { exchange, user, tools, answer } = turn;
+  const { exchange, user, tools, answer, product } = turn;
   if (user <= 0) return null;
   const paragraphs = exchange.answer.length;
   return (
@@ -71,8 +108,13 @@ function Turn({ turn, index }: { turn: ChatTurn; index: number }) {
       </div>
       {tools.some(t => t > 0) && (
         <div className="text-tau-body-lg text-ink-1 flex w-full min-w-0 flex-col items-start pt-3">
-          <div data-hit={`chat-tools:${index}`} className="my-1.5 flex flex-col gap-0.5">
-            {exchange.tools.map((tool, i) => (tools[i] ?? 0) > 0 && <ToolRow key={tool.name} name={tool.name} done={tools[i] >= 1} note={tool.note} style={appear(Math.min(1, tools[i] * 4))} />)}
+          <div data-hit={`chat-tools:${index}`} className={clsx("my-1.5 flex flex-col gap-0.5", product && "w-full")}>
+            {exchange.tools.map((tool, i) => {
+              const t = tools[i] ?? 0;
+              if (t <= 0) return null;
+              if (product && t >= 1 && tool.name === "vibe_learning_generate") return <ProductCard key={i} card={product} />;
+              return <ToolRow key={i} name={tool.name} done={t >= 1} note={tool.note} style={appear(Math.min(1, t * 4))} />;
+            })}
           </div>
           {answer > 0 && (
             <div data-hit={`chat-answer:${index}`} className="w-full">
@@ -103,7 +145,13 @@ export function VideoNoteChat({
   pressedAsk,
   pressedSend,
   pressedPrompt,
+  variant = "video",
+  docked = true,
 }: {
+  /** notebook：没有空态提示（ChatPanel 不传 emptyState）、没有收起按钮，不 compact（消息与输入区 px-8） */
+  variant?: "video" | "notebook";
+  /** notebook 停靠在右栏时外框 px-3，居中时 px-5 */
+  docked?: boolean;
   /** 已发出的各轮；一轮都没有时是空态（建议提问） */
   turns?: ChatTurn[];
   /** 从字幕带进来、还没发出的原句（秒 + 文字） */
@@ -118,8 +166,9 @@ export function VideoNoteChat({
 }) {
   const sent = turns.filter(turn => turn.user > 0);
   const empty = sent.length === 0;
+  const notebook = variant === "notebook";
   return (
-    <div className="box-border flex h-full min-h-0 min-w-0 flex-col px-3 pb-3">
+    <div className={clsx("box-border flex h-full min-h-0 min-w-0 flex-col pb-3", docked ? "px-3" : "px-5")}>
       <div className="flex h-[52px] shrink-0 items-center gap-1">
         <div className="min-w-0 flex-1">
           <span className="hover:bg-hover aria-expanded:bg-hover text-tau-body text-ink-1 ease-tau-out -ml-1 flex max-w-full min-w-0 items-center gap-1 rounded-[8px] px-1.5 py-1 font-semibold">
@@ -130,14 +179,16 @@ export function VideoNoteChat({
         <IconButton className="size-7">
           <SquarePen size={15} strokeWidth={1.75} />
         </IconButton>
-        <IconButton className="size-7">
-          <PanelRightClose size={15} strokeWidth={1.75} />
-        </IconButton>
+        {!notebook && (
+          <IconButton className="size-7">
+            <PanelRightClose size={15} strokeWidth={1.75} />
+          </IconButton>
+        )}
       </div>
 
       {/* 消息贴着底边往上长：新内容总在输入框上方（真实对话跟随到底部） */}
-      <div className="relative flex min-h-0 flex-1 flex-col justify-end overflow-hidden pr-2.5 pl-5">
-        {empty ? (
+      <div className={clsx("relative flex min-h-0 flex-1 flex-col justify-end overflow-hidden", notebook ? "pr-[22px] pl-8" : "pr-2.5 pl-5")}>
+        {empty && notebook ? null : empty ? (
           <div className="flex h-full flex-col items-center justify-center px-6 pb-10 text-center">
             <h2 className="text-tau-title text-ink-1 font-semibold">问问这个视频</h2>
             <div className="mt-4 flex w-full max-w-[320px] flex-col gap-2">
@@ -161,7 +212,7 @@ export function VideoNoteChat({
         )}
       </div>
 
-      <div className="box-border flex-none px-5 pt-2 pb-3">
+      <div className={clsx("box-border flex-none pt-2", notebook ? "px-8 pb-5" : "px-5 pb-3")}>
         <div className="border-line-1 bg-surface ease-tau-out focus-within:border-accent relative rounded-[16px] border pt-3 pr-2.5 pb-2.5 pl-3.5 focus-within:shadow-[var(--tau-focus-ring)]">
           {quote && quoteAt > 0 && (
             <div className="mb-2 flex flex-col gap-1.5" style={{ opacity: quoteAt, transform: `translateY(${(1 - quoteAt) * 4}px)` }}>

@@ -2,6 +2,8 @@ import { app, BrowserWindow, type Event, type IpcMainInvokeEvent } from "electro
 import type * as Y from "yjs";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
+import { requestHistoryCompression } from "./history-compression";
+import { localSessionId } from "../collaboration/session-identity";
 import type {
   CollaborationSession,
   ContentNode,
@@ -26,6 +28,7 @@ import { preserveSessionCheckpoints } from "./drain";
 import type { CollaborationLocalStore } from "../collaboration/local-store";
 import type { CollaborationAssetService } from "../collaboration/asset-service";
 import type { ContentLocalState } from "../collaboration/content-local-state";
+import type { LibraryIpcRegistration } from "../../services/library-storage/ipc-router";
 import type { NodeSessionUpdates } from "../collaboration/node-session-updates";
 import type { ContentRetention } from "../collaboration/content-retention";
 import { contentSession } from "../collaboration/content-sessions";
@@ -81,6 +84,9 @@ import type {
 export type ContentDatabase = { db: Database.Database; name: string };
 
 export interface ContentRuntimeStorage {
+  databaseForEvent?(): ContentDatabase;
+  sessionDatabaseName?(db: Database.Database): string;
+  ownsDatabase?(db: Database.Database): boolean;
   store: CollaborationLocalStore;
   assets: CollaborationAssetService;
   contentState: ContentLocalState;
@@ -162,6 +168,10 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
 
   get assets() {
     return this.storage.assets;
+  }
+
+  sessionId(db: Database.Database, contentId: number, createdAt: number): string {
+    return localSessionId(this.storage.sessionDatabaseName?.(db) ?? db.name, contentId, createdAt);
   }
 
   get contentState() {
@@ -342,10 +352,13 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
     return this.contentUpdates().apply(...args);
   }
 
-  startLocal(): void {
+  startLocal(registration?: LibraryIpcRegistration): void {
     const { store, contentState, assets, nodeUpdates } = this.storage;
     this.initDurability(true);
+    for (const db of databaseModule.databases.values()) requestHistoryCompression(db);
     this.stopDatabaseReconnect = databaseModule.onDatabaseConnected((name, reason) => {
+      const db = databaseModule.getDatabase(name);
+      if (db) requestHistoryCompression(db);
       if (reason !== "sync_download_reconnect") return;
       for (const session of this.frozenForDownload) {
         if (session.info.source?.databaseName !== name) continue;
@@ -353,31 +366,34 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
         if (this.sessions.get(session.info.id) === session) this.unfreeze(session);
       }
     });
-    this.stopLocalIpc = registerLocalContentIpc({
-      nodeUpdates,
-      store,
-      contentState,
-      assets,
-      views: this.views,
-      openContent: this.open.bind(this),
-      findSession: id => this.findSession(id) ?? this.sharing?.find(id),
-      requireSession: this.requireSession.bind(this),
-      databaseForEvent: this.databaseForEvent.bind(this),
-      checkLocalSubscribe: (event, windowId, session) => {
-        const { db, name } = this.databaseForEvent(event);
-        this.lifecycle.assertOpen({ databaseName: name, windowId });
-        if (
-          session &&
-          (!session.info.source || contentSession(db, session.info.source.contentId) !== session)
-        )
-          throw new Error("内容不属于当前数据库，请重新打开内容");
+    this.stopLocalIpc = registerLocalContentIpc(
+      {
+        nodeUpdates,
+        store,
+        contentState,
+        assets,
+        views: this.views,
+        openContent: this.open.bind(this),
+        findSession: id => this.findSession(id) ?? this.sharing?.find(id),
+        requireSession: this.requireSession.bind(this),
+        databaseForEvent: this.databaseForEvent.bind(this),
+        checkLocalSubscribe: (event, windowId, session) => {
+          const { db, name } = this.databaseForEvent(event);
+          this.lifecycle.assertOpen({ databaseName: name, windowId });
+          if (
+            session &&
+            (!session.info.source || contentSession(db, session.info.source.contentId) !== session)
+          )
+            throw new Error("内容不属于当前数据库，请重新打开内容");
+        },
+        changed: this.changed.bind(this),
+        removeView: this.removeView.bind(this),
+        acknowledgeFreeze: this.acknowledgeFreeze.bind(this),
+        presenceSnapshot: session => this.agent.presenceSnapshot(session),
+        user: () => ({ id: this.store.get("localDeviceId", "local"), nickname: "本机" }),
       },
-      changed: this.changed.bind(this),
-      removeView: this.removeView.bind(this),
-      acknowledgeFreeze: this.acknowledgeFreeze.bind(this),
-      presenceSnapshot: session => this.agent.presenceSnapshot(session),
-      user: () => ({ id: this.store.get("localDeviceId", "local"), nickname: "本机" }),
-    });
+      registration
+    );
     for (const window of BrowserWindow.getAllWindows()) this.registerWindow(window);
     const register = (_event: Event, window: BrowserWindow) => this.registerWindow(window);
     app.on("browser-window-created", register);
@@ -388,6 +404,7 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
   initDurability(protectUntilSharingReady = false) {
     const { retention } = this.storage;
     this.stopContentRetention = registerDurableEntityHolds((db, kind, id) => {
+      if (this.storage.ownsDatabase && !this.storage.ownsDatabase(db)) return false;
       const workspaceId = [...databaseModule.databases].find(([, value]) => value === db)?.[0];
       return (
         workspaceId === undefined ||
@@ -558,6 +575,7 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
         throw new Error("资料库连接已变化，请重新打开正文");
       return event;
     }
+    if (this.storage.databaseForEvent) return this.storage.databaseForEvent();
     const window = BrowserWindow.fromWebContents(event.sender);
     const name = window && databaseModule.windowToDatabase.get(window.id);
     const db = name ? databaseModule.getDatabase(name) : undefined;
@@ -568,6 +586,7 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
   findLocalSource(documentId: string, serverUrl: string) {
     for (const [name, db] of databaseModule.databases) {
       if (!db.open) continue;
+      if (this.storage.ownsDatabase && !this.storage.ownsDatabase(db)) continue;
       const source = restoreContentBinding(db, name, documentId, serverUrl);
       if (source) return source;
     }

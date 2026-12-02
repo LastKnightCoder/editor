@@ -56,15 +56,15 @@ fn compressed_backup_keeps_original_bytes_and_empty_retired_markers() {
     .unwrap();
     db.execute_batch("INSERT INTO library_identity(id,source_id,baseline_id,create_time)VALUES(1,'library','original',0);INSERT INTO contents(id,create_time,update_time,content,count,ref_count)VALUES(1,1,1,'[]',0,1);INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision)VALUES(1,'article',4,'[]','body');").unwrap();
     capture(&mut db, &path, None, true, None).unwrap();
-    assert_eq!(
-        db.query_row(
-            "SELECT state FROM content_history_versions WHERE version_key='old'",
+    let (state, codec) = db
+        .query_row(
+            "SELECT state,payload_codec FROM content_history_versions WHERE version_key='old'",
             [],
-            |row| row.get::<_, Vec<u8>>(0)
+            |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, String>(1)?)),
         )
-        .unwrap(),
-        raw
-    );
+        .unwrap();
+    assert_eq!(crate::history_payload::decode(&codec, &state).unwrap(), raw);
+    assert_eq!(state, payload);
     assert_eq!(
         cache
             .query_row(

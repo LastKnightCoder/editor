@@ -103,3 +103,12 @@
 [submodule "plugins/tau-plugin-fakelink"]
 	path = plugins/tau-plugin-fakelink
 	url = https://github.com/LastKnightCoder/tau-plugin-fakelink.git
+[submodule "plugins/tau-plugin-pi-extensions"]
+	path = plugins/tau-plugin-pi-extensions
+	url = https://github.com/LastKnightCoder/tau-plugin-pi-extensions.git
+[submodule "plugins/tau-plugin-xiaoyuzhou"]
+	path = plugins/tau-plugin-xiaoyuzhou
+	url = https://github.com/LastKnightCoder/tau-plugin-xiaoyuzhou.git
+[submodule "plugins/tau-plugin-tag"]
+	path = plugins/tau-plugin-tag
+	url = https://github.com/LastKnightCoder/tau-plugin-tag.git

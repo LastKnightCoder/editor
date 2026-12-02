@@ -13,6 +13,12 @@ const clampTodoPanelWidth = (width: number) =>
     ? Math.min(TODO_PANEL_MAX_WIDTH, Math.max(TODO_PANEL_MIN_WIDTH, Math.round(width)))
     : TODO_PANEL_DEFAULT_WIDTH;
 
+/** 新建弹窗建的是普通日程还是待办（记住上次的选择） */
+export type NewEntryKind = "event" | "todo";
+
+/** 「地图」按钮打开地点用的地图；null = 按平台默认 */
+export type MapProvider = "apple" | "amap" | "baidu";
+
 interface SchedulePreferences {
   currentView: CalendarViewType;
   showSystemSection: boolean;
@@ -22,6 +28,12 @@ interface SchedulePreferences {
   /** 「待安排」面板（纸内右侧常驻栏） */
   showTodoPanel: boolean;
   todoPanelWidth: number;
+  newEntryKind: NewEntryKind;
+  /** 日程页上次新建待办用的项目 */
+  lastTodoGroupId: number | null;
+  /** 顶部快速添加上次落到的日历 */
+  lastQuickAddCalendarId: number | null;
+  mapProvider: MapProvider | null;
 }
 
 const defaults: SchedulePreferences = {
@@ -32,6 +44,10 @@ const defaults: SchedulePreferences = {
   showDayPanel: false,
   showTodoPanel: false,
   todoPanelWidth: TODO_PANEL_DEFAULT_WIDTH,
+  newEntryKind: "event",
+  lastTodoGroupId: null,
+  lastQuickAddCalendarId: null,
+  mapProvider: null,
 };
 
 export function sanitizeSchedulePreferences(value: unknown): SchedulePreferences {
@@ -61,10 +77,27 @@ export function sanitizeSchedulePreferences(value: unknown): SchedulePreferences
       typeof source.todoPanelWidth === "number"
         ? clampTodoPanelWidth(source.todoPanelWidth)
         : defaults.todoPanelWidth,
+    newEntryKind: source.newEntryKind === "todo" ? "todo" : "event",
+    lastTodoGroupId:
+      typeof source.lastTodoGroupId === "number" && Number.isInteger(source.lastTodoGroupId)
+        ? source.lastTodoGroupId
+        : null,
+    lastQuickAddCalendarId:
+      typeof source.lastQuickAddCalendarId === "number" &&
+      Number.isInteger(source.lastQuickAddCalendarId)
+        ? source.lastQuickAddCalendarId
+        : null,
+    mapProvider:
+      source.mapProvider === "apple" ||
+      source.mapProvider === "amap" ||
+      source.mapProvider === "baidu"
+        ? source.mapProvider
+        : null,
   };
 }
 
 interface ScheduleState extends SchedulePreferences {
+  sessionRevision: number;
   currentDate: number;
   editingEvent: CalendarEvent | null;
   mergeModeEnabled: boolean;
@@ -81,6 +114,10 @@ interface ScheduleState extends SchedulePreferences {
   setShowDayPanel(show: boolean): void;
   setShowTodoPanel(show: boolean): void;
   setTodoPanelWidth(width: number): void;
+  setNewEntryKind(kind: NewEntryKind): void;
+  setLastTodoGroupId(id: number): void;
+  setLastQuickAddCalendarId(id: number): void;
+  setMapProvider(provider: MapProvider): void;
   toggleMergeMode(): void;
   toggleCalendarForMerge(id: number): void;
   resetSession(): void;
@@ -98,6 +135,7 @@ export const useScheduleStore = create<ScheduleState>()(
       };
       return {
         ...defaults,
+        sessionRevision: 0,
         currentDate: Date.now(),
         editingEvent: null,
         mergeModeEnabled: false,
@@ -115,6 +153,10 @@ export const useScheduleStore = create<ScheduleState>()(
         setShowDayPanel: showDayPanel => set({ showDayPanel }),
         setShowTodoPanel: showTodoPanel => set({ showTodoPanel }),
         setTodoPanelWidth: width => set({ todoPanelWidth: clampTodoPanelWidth(width) }),
+        setNewEntryKind: newEntryKind => set({ newEntryKind }),
+        setLastTodoGroupId: lastTodoGroupId => set({ lastTodoGroupId }),
+        setLastQuickAddCalendarId: lastQuickAddCalendarId => set({ lastQuickAddCalendarId }),
+        setMapProvider: mapProvider => set({ mapProvider }),
         toggleMergeMode: () =>
           set(state => ({
             mergeModeEnabled: !state.mergeModeEnabled,
@@ -127,12 +169,13 @@ export const useScheduleStore = create<ScheduleState>()(
               : [...state.selectedCalendarsForMerge, id],
           })),
         resetSession: () =>
-          set({
+          set(state => ({
+            sessionRevision: state.sessionRevision + 1,
             currentDate: Date.now(),
             editingEvent: null,
             mergeModeEnabled: false,
             selectedCalendarsForMerge: [],
-          }),
+          })),
       };
     },
     {
@@ -147,6 +190,7 @@ export const useScheduleStore = create<ScheduleState>()(
 useSettingStore.subscribe((state, previous) => {
   if (state.setting.database.active !== previous.setting.database.active) {
     useScheduleStore.getState().resetSession();
+    useScheduleStore.setState({ lastTodoGroupId: null, lastQuickAddCalendarId: null });
     usePeekStore.getState().close();
   }
 });

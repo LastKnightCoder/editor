@@ -16,6 +16,7 @@ import { ChevronRight } from "lucide-react";
 import { ConfirmDialog, Input, Loading, Menu, toast } from "@tau/ui";
 import { usePage, usePageBreadcrumb, usePageParams } from "@/page/PageProvider";
 import { BoardCanvas, type BoardCanvasHandle } from "../components/BoardCanvas";
+import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 import { SheetBar } from "../components/SheetBar";
 import { OutlineToggle } from "../components/OutlineToggle";
 import { ShelfToggle } from "../components/ShelfToggle";
@@ -63,6 +64,9 @@ function Detail({ id, page, trailParam }: { id: number; page?: number; trailPara
   const [newPageName, setNewPageName] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; name: string } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const videoDelete = useVideoDeleteImpact(
+    deleteOpen && deleteTarget ? { kind: "whiteboard-page", id: deleteTarget.id } : null
+  );
   const [deleting, setDeleting] = useState(false);
   const [presenting, setPresenting] = useState(false);
   const [dockWidth, setDockWidth] = useState(0);
@@ -332,7 +336,13 @@ function Detail({ id, page, trailParam }: { id: number; page?: number; trailPara
         onOpenChange={next => !next && setDeleteOpen(false)}
         title={chromeT("chrome.page.delete")}
         context={deleteTarget?.name || chromeT("chrome.unnamed")}
-        description={chromeT("chrome.page.deleteDescription")}
+        description={
+          <>
+            {chromeT("chrome.page.deleteDescription")}
+            {videoDelete.description}
+          </>
+        }
+        confirmDisabled={!videoDelete.ready}
         impact={chromeT(board.documentId ? "chrome.page.undoable" : "chrome.page.irreversible")}
         danger
         confirmText={chromeT("chrome.delete")}

@@ -66,8 +66,10 @@ export function readCalendarEvent(db: Database.Database, id: number): AssistantC
         ...(row.end_time_zone ? { endTimeZone: String(row.end_time_zone) } : {}),
       }
     : {};
+  const location = typeof row.location === "string" && row.location ? row.location : null;
   return {
     ...zones,
+    ...(location ? { location } : {}),
     reminderOffsets: reminders,
     ...(notes ? { notes: { contentId: notes.id, createdAt: notes.createTime } } : {}),
     eventId: id,
@@ -76,6 +78,7 @@ export function readCalendarEvent(db: Database.Database, id: number): AssistantC
       title: row.title,
       calendarId: row.calendar_id,
       ...zones,
+      ...(location ? { location } : {}),
       start: start.toISOString(),
       end: end.toISOString(),
       allDay: !!row.all_day,
@@ -113,6 +116,7 @@ export function createEvent(
     calendarId?: number;
     startTimeZone?: string;
     endTimeZone?: string;
+    location?: string | null;
     start: string;
     end: string;
     allDay: boolean;
@@ -137,6 +141,7 @@ export function createEvent(
       detailContentId: notes ? ContentTable.createContent(db, notes) : 0,
       color: null,
       todoItemId: input.taskRef?.kind === "todo" ? input.taskRef.todoId : null,
+      location: input.location ?? null,
     },
     input.taskRef
       ? false
@@ -202,6 +207,7 @@ export function mutateEvent(
       ...stored,
       title: next.title,
       calendarId: next.calendarId,
+      ...(patch.location !== undefined ? { location: patch.location as string | null } : {}),
       ...(["start", "end", "allDay"].some(key => patch[key] !== undefined)
         ? parseSchedule(next, !previous.taskRef)
         : {}),

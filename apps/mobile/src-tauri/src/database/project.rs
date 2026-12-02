@@ -198,6 +198,85 @@ mod project_model_tests {
         assert_eq!(load_item_children(&conn, 10).unwrap(), Vec::<i64>::new());
     }
     #[test]
+    fn media_note_removal_preserves_other_project_and_shared_body() {
+        for (kind, source, entries, owner) in [
+            (
+                "audio-note",
+                "audio_note_sources",
+                "audio_note_entries",
+                "source_id",
+            ),
+            (
+                "video-note",
+                "video_notes",
+                "video_note_item",
+                "video_note_id",
+            ),
+        ] {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(include_str!(
+                "../../../../../packages/db-schema/schema/main.sql"
+            ))
+            .unwrap();
+            conn.execute_batch("INSERT INTO project(id,title,children,create_time,update_time) VALUES(1,'甲','[10]',1,1),(2,'乙','[10,20]',1,1);
+                INSERT INTO project_item(id,title,children,parents,projects,project_item_type,ref_id,create_time,update_time) VALUES(10,'媒体','[]','[]','[1,2]','document',1,1,1);
+                INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(100,1,1,'[]',0,2);
+                INSERT INTO project_item(id,title,children,parents,projects,project_item_type,content_id,create_time,update_time) VALUES(20,'共用正文','[]','[]','[2]','document',100,1,1);").unwrap();
+            conn.execute(
+                "UPDATE project_item SET project_item_type=?1 WHERE id=10",
+                [kind],
+            )
+            .unwrap();
+            conn.execute(&format!("INSERT INTO {source}(id,create_time,update_time,meta_info) VALUES(1,1,1,'{{}}')"), []).unwrap();
+            conn.execute(&format!("INSERT INTO {entries}(create_time,update_time,{owner},content_id,title) VALUES(1,1,1,100,'笔记')"), []).unwrap();
+            conn.execute("INSERT INTO chat_session(id,scope,domain_ref,session_file,create_time,update_time) VALUES('conversation',?1,'1','conversation.jsonl',1,1)", [format!("{kind}-chat")]).unwrap();
+            let mut cleanup = MediaCleanup::default();
+            assert_eq!(
+                detach_or_delete_subtree(&conn, None, 10, 1, &mut cleanup).unwrap(),
+                0
+            );
+            assert_eq!(
+                conn.query_row(&format!("SELECT COUNT(*) FROM {source}"), [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                1
+            );
+            assert_eq!(
+                detach_or_delete_subtree(&conn, None, 10, 2, &mut cleanup).unwrap(),
+                1
+            );
+            assert_eq!(
+                conn.query_row(&format!("SELECT COUNT(*) FROM {source}"), [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+            assert_eq!(
+                conn.query_row(&format!("SELECT COUNT(*) FROM {entries}"), [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+            assert_eq!(
+                conn.query_row("SELECT ref_count FROM contents WHERE id=100", [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                1
+            );
+            assert_eq!(
+                conn.query_row(
+                    "SELECT COUNT(*) FROM chat_session WHERE id='conversation'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                0
+            );
+            assert_eq!(cleanup.sessions, vec!["conversation.jsonl"]);
+        }
+    }
+
+    #[test]
     fn detail_count_and_id_sequence_remain_compatible_with_desktop() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(include_str!(
@@ -406,12 +485,102 @@ fn collect_subtree(tx: &Connection, root_ids: &[i64]) -> Result<Vec<i64>, String
     Ok(order)
 }
 
+#[derive(Default)]
+struct MediaCleanup {
+    sessions: Vec<String>,
+    indexes: Vec<(String, i64)>,
+}
+
+impl MediaCleanup {
+    fn collect(&mut self, tx: &Connection, kind: &str, id: i64) -> Result<(), String> {
+        let (source, entries, owner) = match kind {
+            "audio-note" => ("audio_note_sources", "audio_note_entries", "source_id"),
+            "video-note" => ("video_notes", "video_note_item", "video_note_id"),
+            _ => return Ok(()),
+        };
+        let contents = tx
+            .prepare(&format!(
+                "SELECT content_id FROM {entries} WHERE {owner}=?1"
+            ))
+            .and_then(|mut stmt| {
+                stmt.query_map([id], |row| row.get::<_, i64>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(|e| e.to_string())?;
+        let scope = format!("{kind}-chat");
+        let sessions = tx
+            .prepare("SELECT session_file FROM chat_session WHERE scope=?1 AND domain_ref=?2")
+            .and_then(|mut stmt| {
+                stmt.query_map(params![scope, id.to_string()], |row| {
+                    row.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(|e| e.to_string())?;
+        for file in &sessions {
+            crate::ai::store::safe_file(file)?;
+        }
+        tx.execute(&format!("DELETE FROM {entries} WHERE {owner}=?1"), [id])
+            .map_err(|e| e.to_string())?;
+        for content in contents {
+            release_content_reference(tx, content)?;
+        }
+        tx.execute(
+            "DELETE FROM chat_session WHERE scope=?1 AND domain_ref=?2",
+            params![scope, id.to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(&format!("DELETE FROM {source} WHERE id=?1"), [id])
+            .map_err(|e| e.to_string())?;
+        write_operation(tx, kind, "delete", id, now_millis())?;
+        self.sessions.extend(sessions);
+        self.indexes.push((kind.to_owned(), id));
+        Ok(())
+    }
+
+    fn remove_files(self, app: &AppHandle, database: &str) -> Result<(), String> {
+        if self.sessions.is_empty() && self.indexes.is_empty() {
+            return Ok(());
+        }
+        let root = crate::setting::resolve_app_dir(app)?;
+        let sessions = crate::ai::store::session_dir(&root, database)?;
+        let normalized = crate::setting::normalize_database_name(database)?;
+        let base = normalized.strip_suffix(".db").unwrap_or(&normalized);
+        let mut paths: Vec<_> = self
+            .sessions
+            .into_iter()
+            .map(|file| sessions.join(file))
+            .collect();
+        for (kind, id) in self.indexes {
+            for extension in ["db", "db-wal", "db-shm"] {
+                paths.push(
+                    root.join("index")
+                        .join(base)
+                        .join(format!("{base}-{kind}-{id}.{extension}")),
+                );
+            }
+        }
+        for path in paths {
+            if let Err(error) = std::fs::remove_file(&path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    crate::logger::warn(format!(
+                        "媒体笔记文件清理失败: {}: {error}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// 删除子树：被其他项目/库外父节点引用的项只做脱离，其余连同 contents 一并删除
 fn detach_or_delete_subtree(
     tx: &Connection,
     root_parent: Option<i64>,
     root_id: i64,
     owner_project_id: i64,
+    media: &mut MediaCleanup,
 ) -> Result<i64, String> {
     let subtree = collect_subtree(tx, &[root_id])?;
     let in_subtree = |id: i64| subtree.contains(&id);
@@ -426,19 +595,21 @@ fn detach_or_delete_subtree(
     for id in subtree.iter().rev().copied() {
         let row = tx
             .query_row(
-                "SELECT parents, projects, content_id FROM project_item WHERE id = ?1 LIMIT 1",
+                "SELECT parents, projects, content_id, project_item_type, ref_id FROM project_item WHERE id = ?1 LIMIT 1",
                 params![id],
                 |row| {
                     Ok((
                         parse_id_array(row.get::<_, Option<String>>(0)?),
                         parse_id_array(row.get::<_, Option<String>>(1)?),
                         row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                        row.get::<_, Option<i64>>(4)?.unwrap_or(0),
                     ))
                 },
             )
             .optional()
             .map_err(|e| db_err("PROJECT_DELETE_FAILED", "query item refs", e))?;
-        let Some((parents, projects, content_id)) = row else {
+        let Some((parents, projects, content_id, kind, ref_id)) = row else {
             continue;
         };
         // 子树外的父节点或其他项目仍在引用：从该节点移除指向子树内的父子关系与本项目引用，保留节点
@@ -465,6 +636,14 @@ fn detach_or_delete_subtree(
         tx.execute("DELETE FROM project_item WHERE id = ?1", params![id])
             .map_err(|e| db_err("PROJECT_DELETE_FAILED", "delete item", e))?;
         write_operation(tx, "project-item", "delete", id, now)?;
+        if matches!(kind.as_str(), "audio-note" | "video-note") {
+            let retained: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM project_item WHERE project_item_type=?1 AND ref_id=?2)",
+                params![kind, ref_id], |row| row.get(0)).map_err(|e| e.to_string())?;
+            if !retained {
+                media.collect(tx, &kind, ref_id)?;
+            }
+        }
         if let Some(content_id) = content_id {
             release_content_reference(tx, content_id)?;
         }
@@ -674,14 +853,18 @@ pub fn project_delete(app: AppHandle, payload: ProjectIdPayload) -> Result<i64, 
     let root_ids = parse_id_array(children_raw);
     let now = now_millis();
     let mut deleted = 0i64;
+    let mut media = MediaCleanup::default();
     for root_id in root_ids {
-        deleted += detach_or_delete_subtree(&tx, None, root_id, payload.id)?;
+        deleted += detach_or_delete_subtree(&tx, None, root_id, payload.id, &mut media)?;
     }
     tx.execute("DELETE FROM project WHERE id = ?1", params![payload.id])
         .map_err(|e| db_err("PROJECT_DELETE_FAILED", "delete project", e))?;
     write_operation(&tx, "project", "delete", payload.id, now)?;
     tx.commit()
         .map_err(|e| db_err("PROJECT_DELETE_FAILED", "commit transaction", e))?;
+    if let Err(error) = media.remove_files(&app, conn.database_name()) {
+        crate::logger::warn(format!("媒体笔记文件清理失败: {error}"));
+    }
     trigger_reconcile(&app);
     Ok(deleted)
 }
@@ -822,9 +1005,13 @@ pub fn project_item_delete(app: AppHandle, payload: ProjectIdPayload) -> Result<
     let (parents, projects) = row;
     let owner_project = projects.first().copied().unwrap_or(0);
     let parent_id = parents.first().copied();
-    let deleted = detach_or_delete_subtree(&tx, parent_id, payload.id, owner_project)?;
+    let mut media = MediaCleanup::default();
+    let deleted = detach_or_delete_subtree(&tx, parent_id, payload.id, owner_project, &mut media)?;
     tx.commit()
         .map_err(|e| db_err("PROJECT_ITEM_DELETE_FAILED", "commit transaction", e))?;
+    if let Err(error) = media.remove_files(&app, conn.database_name()) {
+        crate::logger::warn(format!("媒体笔记文件清理失败: {error}"));
+    }
     trigger_reconcile(&app);
     Ok(deleted)
 }

@@ -29,6 +29,8 @@ export interface PublishSettings {
     image?: { borderRadius?: string; shadow?: string | boolean };
     /** 背景高亮笔触（flat / chisel / swipe / grain），缺省为平涂 */
     highlight?: { style?: string };
+    /** 代码块未单独设置时的显示方式，缺省为不自动换行、显示行号 */
+    codeBlock?: { wrap?: boolean; lineNumbers?: boolean };
   };
 }
 /** 站点级数据只在清单中出现一次，各内容文件不重复携带。 */

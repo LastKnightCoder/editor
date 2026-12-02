@@ -1,7 +1,15 @@
 import type { Translator } from "@tau/i18n";
 import type { MobileProjectsKey } from "./i18n";
 // 项目节点的八种类型：图标 + 语义色
-import { FileText, Globe, FileDown, Clapperboard, Presentation, Table2 } from "lucide-react";
+import {
+  AudioLines,
+  FileText,
+  Globe,
+  FileDown,
+  Clapperboard,
+  Presentation,
+  Table2,
+} from "lucide-react";
 import type { ProjectItem } from "../../types";
 
 export type ProjectItemTypeMeta = {
@@ -23,6 +31,11 @@ const TYPE_META: Record<
   "video-note": {
     labelKey: "type.video-note",
     icon: Clapperboard,
+    className: "bg-tag-3-soft text-tag-3",
+  },
+  "audio-note": {
+    labelKey: "type.audio-note",
+    icon: AudioLines,
     className: "bg-tag-3-soft text-tag-3",
   },
   "web-view": { labelKey: "type.web-view", icon: Globe, className: "bg-tag-4-soft text-tag-4" },
@@ -52,9 +65,12 @@ export function projectItemTypeMeta(
 export function addableItemTypes(
   t: Translator<MobileProjectsKey>["t"]
 ): Array<{ type: string; meta: ProjectItemTypeMeta; soon: boolean }> {
-  return Object.entries(TYPE_META).map(([type, { labelKey, ...meta }]) => ({
-    type,
-    meta: { ...meta, label: t(labelKey) },
-    soon: type !== "document",
-  }));
+  // 音频笔记只在桌面上新建与打开，手机上只认出类型
+  return Object.entries(TYPE_META)
+    .filter(([type]) => type !== "audio-note")
+    .map(([type, { labelKey, ...meta }]) => ({
+      type,
+      meta: { ...meta, label: t(labelKey) },
+      soon: type !== "document",
+    }));
 }

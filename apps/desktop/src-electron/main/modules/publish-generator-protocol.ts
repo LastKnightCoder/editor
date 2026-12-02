@@ -16,6 +16,7 @@ import type { ISiteMeta, PublishDataSource, PublishSelectionInput } from "./publ
 import type { PublishPluginSnapshot } from "../services/plugin-publish";
 
 export interface PublishGeneratorRequest {
+  resourceContext?: import("@tau/shared/resource-path").LibraryResourceContext;
   template: import("../services/template-package").TemplatePackage;
   selections: PublishSelectionInput[];
   site: ISiteMeta;

@@ -25,5 +25,8 @@
   "editor.toast.toCardFailed": "Could not convert to card",
   "upload.choose": "Choose files",
   "upload.cloud": "Upload to cloud",
-  "upload.hint": "Select multiple files; click a file to reveal its location"
+  "upload.hint": "Select multiple files; click a file to reveal its location",
+  "editor.saveConflict": "This data changed elsewhere. Refresh and try again; your changes have not been saved.",
+  "editor.relationLimit": "The target field allows only one linked row. Remove the existing link first.",
+  "editor.saveFailed": "Could not save. Please try again."
 }

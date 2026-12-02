@@ -1,12 +1,12 @@
 # 主库复制范围与一次性整理草案
 
-阅读入口：[任务总览](README.md)。本清单基于通用复制实现前的 113 张非系统表，并补入主库正文协同检查点；不包含视图、索引、虚拟索引、独立本机日志库和外部文件。当前主库共 142 张表，新增的复制元数据（含本机原生捕获配置／批次／分片）、本机正文意图／缓存确认、周期投影回执及日程来源回执不属于用户事实；`recovery_records`／`recovery_record_parts` 原始恢复材料参与复制，原编号只作来源证据，`operation_recovery` 保存原始活动包的时间及统计主体。资源清单 `resource_blobs` 参与复制，本机就绪路径 `resource_local_files` 留本机，资源字节仍是独立文件。用户日程的规范记录另存于 `calendar_event_records`，其正式权威切换保持 pending。定义见 [复制架构](/docs/architecture/database-replication.md) 与 [正文存储](/docs/architecture/content-storage.md#标题与冷写意图)。模拟始终使用隔离副本，原资料库未写入。
+阅读入口：[任务总览](README.md)。本清单基于通用复制实现前的 113 张非系统表，并补入主库正文协同检查点；不包含视图、索引、虚拟索引、独立本机日志库和外部文件。当前主库共 145 张表，新增的复制元数据（含本机原生捕获配置／批次／分片）、本机正文意图／缓存确认、周期投影回执及日程来源回执不属于用户事实；`recovery_records`／`recovery_record_parts` 原始恢复材料参与复制，原编号只作来源证据，`operation_recovery` 保存原始活动包的时间及统计主体。资源清单 `resource_blobs` 参与复制，本机就绪路径 `resource_local_files` 留本机，资源字节仍是独立文件。用户日程的规范记录另存于 `calendar_event_records`，其正式权威切换保持 pending。定义见 [复制架构](/docs/architecture/database-replication.md) 与 [正文存储](/docs/architecture/content-storage.md#标题与冷写意图)。模拟始终使用隔离副本，原资料库未写入。
 
 这是覆盖全部表名的方案盘点，不是已经可编译的完整字段 profile。B2 仍需把每列、UNIQUE、CHECK、JSON／多态引用、触发器和所有实际生产者落实为同源声明与迁移；未核验项必须阻止正式启用，不能因为表在文档里出现就当作接线完成。
 
 代码声明已开始落在对应 SQL 旁的 `.replication.ts`，由 schema 构建自动收集。待办／日历首批声明覆盖目录、父子树、正文引用、重复规则、完成槽位、历史分段／例外、日历时间与提醒多态拥有者；系统目录采用可选槽位，未统一的旧周期身份、投影权威及全部生产者保持 pending。表级盘点不等于全库接线完成，实际审计保存在 `output/replica-business/main-policy-readiness.json`，启用门禁拒绝不完整清单。新增未分类表、声明对应表消失与空扫描的行为验证通过，不能把门禁本身当作同步功能已完成。
 
-当前审计为142张表全部已有范围声明或明确阻塞原因，未分类和missing为零，87条pending。漫步足迹／牌堆已声明类型化目标、并发计数、单调时间／屏蔽与完整快照；数据库列表已声明表持有和共享编号域，助理保留引用明确留本机，操作历史仍等待载荷／执行权分型。这里的表名盘点完成不等于字段、生产者及全库产品接管完成。插件隐式引用、学习来源资源与内联富文本、闪卡旧排期起点、正文任务旧来源、规范日程权威、原始活动发布水位、全部拥有者／生产者和旧日志迁移继续有pending；启用门禁保持关闭，不能用pending数下降或表名覆盖率代替真实业务完成。实际逐项依据保存在同一审计输出，不在本文复制第二份阻塞清单。
+当前审计为145张表全部已有范围声明或明确阻塞原因，未分类和missing为零，90条pending。master 新增的音频来源、音频笔记和导入来源已进入相邻声明；来源资源、隐式属性及生命周期仍显式阻塞。漫步足迹／牌堆已声明类型化目标、并发计数、单调时间／屏蔽与完整快照；数据库列表已声明表持有和共享编号域，助理保留引用明确留本机，操作历史仍等待载荷／执行权分型。这里的表名盘点完成不等于字段、生产者及全库产品接管完成。插件隐式引用、学习来源资源与内联富文本、闪卡旧排期起点、正文任务旧来源、规范日程权威、原始活动发布水位、全部拥有者／生产者和旧日志迁移继续有pending；启用门禁保持关闭，不能用pending数下降或表名覆盖率代替真实业务完成。实际逐项依据保存在同一审计输出，不在本文复制第二份阻塞清单。
 
 ## 范围标记
 
@@ -55,13 +55,13 @@
 | `data_table_queries`                   | M    | 用户查询定义为事实；本机 revision 重新对齐，解析实际引用而非替换 SQL 字符串数字                                                        |
 | `data_table_views`                     | F    | 表引用、用户视图、配置与排序；配置中的列／行引用需类型化                                                                               |
 | `data_tables`                          | M    | 列／行以共用表格类型合并生命期、单元格和顺序；正文／行详情路径已声明并按稳定身份持有；active_view 留本机、资源／视图及其余目标尚待接管 |
-| `database_item`                        | F    | 共用project编号池及data_table_id持有引用已声明；完整内联描述、查询／视图与全部动态表生命周期仍pending                                     |
+| `database_item`                        | F    | 共用project编号池及data_table_id持有引用已声明；完整内联描述、查询／视图与全部动态表生命周期仍pending                                  |
 | `diary_entries`                        | M    | 日期、天气、心情、标签和正文为事实；word_count 派生；日期／类型的逻辑唯一关系需声明                                                    |
 | `diary_segments`                       | F    | 日记／正文引用与标签，段落身份跨端稳定                                                                                                 |
 | `diary_tag_settings`                   | F    | 用户标签颜色与排序；自然键重命名按语义迁移                                                                                             |
-| `doc_task_calendar_link`               | M    | 日程自然身份与正文编号／出生时间引用、task／series快照已声明；规范日程权威与完整系列准备仍pending                                         |
-| `doc_task_group_names`                 | F    | 自然名称键和分组／出生复合弱引用已声明；旧孤立目标与全部正文分组token准备仍pending                                                        |
-| `doc_task_settings`                    | F    | 正文／task／kind逻辑槽位、允许退役待办及原子回执已声明；转出实体／原文关联稳定来源去重，旧来源与日历副作用仍pending                     |
+| `doc_task_calendar_link`               | M    | 日程自然身份与正文编号／出生时间引用、task／series快照已声明；规范日程权威与完整系列准备仍pending                                      |
+| `doc_task_group_names`                 | F    | 自然名称键和分组／出生复合弱引用已声明；旧孤立目标与全部正文分组token准备仍pending                                                     |
+| `doc_task_settings`                    | F    | 正文／task／kind逻辑槽位、允许退役待办及原子回执已声明；转出实体／原文关联稳定来源去重，旧来源与日历副作用仍pending                    |
 | `document_history_entries`             | M    | 尚未归档的既有冷写历史必须保全，转入稳定历史链后才确认清理；本机 sequence 不是共享身份                                                 |
 | `document_history_payloads`            | M    | 与 entries 配套的真实载荷；完整性确认前不删除，不制造重复历史                                                                          |
 | `document_task_identities`             | M    | 当前读取身份留本机，正文task_id随权威结构传播；旧part／task来源及本机地址须先核验保全，不能先清空重建                                  |
@@ -71,10 +71,10 @@
 | `entity_lineage`                       | F    | 类型化来源／目标及关系为逻辑键，端点弱引用、删除不级联；完整旧目标出生证据和全部类型接管仍pending                                      |
 | `excerpt`                              | F    | 摘录／备注／锚点／来源和软删除；外部来源键按类型保留                                                                                   |
 | `excerpt_provider`                     | F    | 已保存的来源标签元信息，未知来源仍可读，不以本机是否安装扩展丢弃                                                                       |
-| `flashcard_decks`                      | F    | 牌组配置与排序、meta整值原子边界已声明，meta完整来源引用仍pending                                                                         |
-| `flashcard_references`                 | F    | 闪卡／正文持有引用、类型与标题原子快照已声明，全部拥有者与资源生命周期仍pending                                                           |
-| `flashcard_reviews`                    | F    | 稳定评分身份及当时结果原子保存；版本1参与共享排期，旧评分保留；撤销允许删除当前行，原事件留底，旧起点／全部入口仍pending                 |
-| `flashcards`                           | M    | 题型／题面／解析／答案／难度原子组、标签集合、共同排期起点及暂停为事实；排期／摘要由共享FSRS投影，复杂资源及旧起点准备仍pending           |
+| `flashcard_decks`                      | F    | 牌组配置与排序、meta整值原子边界已声明，meta完整来源引用仍pending                                                                      |
+| `flashcard_references`                 | F    | 闪卡／正文持有引用、类型与标题原子快照已声明，全部拥有者与资源生命周期仍pending                                                        |
+| `flashcard_reviews`                    | F    | 稳定评分身份及当时结果原子保存；版本1参与共享排期，旧评分保留；撤销允许删除当前行，原事件留底，旧起点／全部入口仍pending               |
+| `flashcards`                           | M    | 题型／题面／解析／答案／难度原子组、标签集合、共同排期起点及暂停为事实；排期／摘要由共享FSRS投影，复杂资源及旧起点准备仍pending        |
 | `home_panel_layout`                    | F    | 用户面板顺序与隐藏参与同步，不误当本机布局尺寸                                                                                         |
 | `item_reminder`                        | F    | owner 类型化引用 + offset 的成员键，删除后允许按集合规则重新添加                                                                       |
 | `knowledge_ai_insights`                | F    | AI 生成产物与来源／成员／模型保留；members／parent／project 引用需声明                                                                 |
@@ -107,8 +107,8 @@
 | `resource_local_files`                 | L    | 本机完整校验后的就绪路径，不作为其他端已就绪的依据                                                                                     |
 | `schema_meta`                          | L    | 本机实际结构元信息；通过 app 迁移更新，不由复制包当作 DDL 写入                                                                         |
 | `statistic`                            | F    | 历史日统计快照可能无法由今天的数据恢复，保留记录，不当作可清空缓存                                                                     |
-| `task_assistant_content_pin`           | L    | 同库出生匹配pin计入正文持有，本机保留不传播；远端删除／完整回收与历史保全接管仍pending                                                      |
-| `task_assistant_operation`             | M    | 完整SQLite快照与任务身份、幂等及运行中恢复权须分型，已登记明确pending，不能直接复制整行在对端恢复执行                                     |
+| `task_assistant_content_pin`           | L    | 同库出生匹配pin计入正文持有，本机保留不传播；远端删除／完整回收与历史保全接管仍pending                                                 |
+| `task_assistant_operation`             | M    | 完整SQLite快照与任务身份、幂等及运行中恢复权须分型，已登记明确pending，不能直接复制整行在对端恢复执行                                  |
 | `todo_calendar_mapping`                | F    | 待办／日程关联及 sync_type 为事实，重复日实例键规范化；副作用不能再创建一次                                                            |
 | `todo_group`                           | F    | 分组、排序、归档与系统组逻辑身份                                                                                                       |
 | `todo_item`                            | F    | 组／父／正文槽位引用；完成与时间原子组；优先级、标签、排序等使用通用类型                                                               |
@@ -119,16 +119,16 @@
 | `todo_recurrence_history`              | F    | 稳定 series 与生效日期的规则历史，保留原始规则和所属待办生命期                                                                         |
 | `todo_schedule_occurrence`             | M    | 来源 series／日期与日程的关联；从最终重复规则生成的部分由同源投影处理，不独立双向增生                                                  |
 | `transcriptions`                       | M    | 文本、分段、词级时间、语言和模型为事实；源路径规范化；ref_count 派生                                                                   |
-| `vibe_learning_project`                | F    | 学习项目共用project编号池，最近时间／类型／稳定对象引用原子更新；内联描述、完整编号域／会话与磁盘材料仍pending                            |
-| `vibe_learning_resources`              | M    | 学习项目引用、来源／转录快照原子更新，markdown_path留本机；其余来源JSON与原文件资源化仍pending                                           |
+| `vibe_learning_project`                | F    | 学习项目共用project编号池，最近时间／类型／稳定对象引用原子更新；内联描述、完整编号域／会话与磁盘材料仍pending                         |
+| `vibe_learning_resources`              | M    | 学习项目引用、来源／转录快照原子更新，markdown_path留本机；其余来源JSON与原文件资源化仍pending                                         |
 | `video_note_item`                      | F    | 视频笔记／正文引用与标题，稳定条目身份                                                                                                 |
 | `video_notes`                          | F    | 元信息、说明、转录、摘要、亮点与洞察均为保存资料；AI 产物不是随意丢弃的缓存                                                            |
-| `vl_note`                              | F    | 项目引用、正文持有和笔记类型已声明，完整正文／历史资源和全部生产者仍pending                                                              |
-| `vl_quiz_item`                         | F    | 题集引用、题型／题面／解析／答案／难度原子组、标签集合已声明；富文本与data内资源／实体仍pending                                         |
-| `vl_quiz_record`                       | F    | 结果与answers原子保存，itemId按弱稳定引用保留已删除题目地址；来源允许删记录，userAnswer复杂载荷仍pending                                  |
-| `vl_quiz_set`                          | F    | 项目引用、资源列表弱稳定引用与生成提示已声明；资源全部类型和级联删除发布边界仍pending                                                    |
-| `walk_daily_decks`                     | F    | 自然日期键、items内弱稳定实体目标已声明，牌堆／游标／更新时间整体裁决；旧出生证据和完整类型／移动读取仍pending                             |
-| `walk_visits`                          | F    | 多态弱稳定目标、从零首次贡献计数、最大整数浏览时间与屏蔽已声明，旧目标出生证据及全部实体接管仍pending                                     |
+| `vl_note`                              | F    | 项目引用、正文持有和笔记类型已声明，完整正文／历史资源和全部生产者仍pending                                                            |
+| `vl_quiz_item`                         | F    | 题集引用、题型／题面／解析／答案／难度原子组、标签集合已声明；富文本与data内资源／实体仍pending                                        |
+| `vl_quiz_record`                       | F    | 结果与answers原子保存，itemId按弱稳定引用保留已删除题目地址；来源允许删记录，userAnswer复杂载荷仍pending                               |
+| `vl_quiz_set`                          | F    | 项目引用、资源列表弱稳定引用与生成提示已声明；资源全部类型和级联删除发布边界仍pending                                                  |
+| `walk_daily_decks`                     | F    | 自然日期键、items内弱稳定实体目标已声明，牌堆／游标／更新时间整体裁决；旧出生证据和完整类型／移动读取仍pending                         |
+| `walk_visits`                          | F    | 多态弱稳定目标、从零首次贡献计数、最大整数浏览时间与屏蔽已声明，旧目标出生证据及全部实体接管仍pending                                  |
 | `web_clip`                             | F    | 正文持有及URL为原子对，标题可独立更新；完整网页拥有者与删除时正文释放仍pending                                                         |
 | `web_link`                             | F    | 用户链接与来源类型                                                                                                                     |
 | `web_note`                             | F    | 项目条目／正文引用与用户笔记                                                                                                           |

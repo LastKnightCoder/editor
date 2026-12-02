@@ -7,20 +7,21 @@ import tables3 from "../schema/main/11_contract_definitions.replication";
 import tables4 from "../schema/main/12_whiteboard_documents.replication";
 import tables5 from "../schema/main/13_content_blocks.replication";
 import tables6 from "../schema/main/14_content_history_versions.replication";
-import tables7 from "../schema/main/20_content.replication";
-import tables8 from "../schema/main/30_project.replication";
-import tables9 from "../schema/main/31_module_split.replication";
-import tables10 from "../schema/main/40_resource.replication";
-import tables11 from "../schema/main/50_learning.replication";
-import tables12 from "../schema/main/51_task_assistant.replication";
-import tables13 from "../schema/main/52_data_changes.replication";
-import tables14 from "../schema/main/53_document_task_changes.replication";
-import tables15 from "../schema/main/54_replication.replication";
-import tables16 from "../schema/main/55_content_intents.replication";
-import tables17 from "../schema/main/57_recovery_records.replication";
-import tables18 from "../schema/main/58_calendar_event_records.replication";
-import tables19 from "../schema/main/59_operation_recovery.replication";
-import tables20 from "../schema/main/60_plugin.replication";
+import tables7 from "../schema/main/15_content_import_origins.replication";
+import tables8 from "../schema/main/20_content.replication";
+import tables9 from "../schema/main/30_project.replication";
+import tables10 from "../schema/main/31_module_split.replication";
+import tables11 from "../schema/main/40_resource.replication";
+import tables12 from "../schema/main/50_learning.replication";
+import tables13 from "../schema/main/51_task_assistant.replication";
+import tables14 from "../schema/main/52_data_changes.replication";
+import tables15 from "../schema/main/53_document_task_changes.replication";
+import tables16 from "../schema/main/54_replication.replication";
+import tables17 from "../schema/main/55_content_intents.replication";
+import tables18 from "../schema/main/57_recovery_records.replication";
+import tables19 from "../schema/main/58_calendar_event_records.replication";
+import tables20 from "../schema/main/59_operation_recovery.replication";
+import tables21 from "../schema/main/60_plugin.replication";
 
 export const mainReplicationSources = [
   { source: "main/00_meta.sql", tables: tables0 },
@@ -30,18 +31,19 @@ export const mainReplicationSources = [
   { source: "main/12_whiteboard_documents.sql", tables: tables4 },
   { source: "main/13_content_blocks.sql", tables: tables5 },
   { source: "main/14_content_history_versions.sql", tables: tables6 },
-  { source: "main/20_content.sql", tables: tables7 },
-  { source: "main/30_project.sql", tables: tables8 },
-  { source: "main/31_module_split.sql", tables: tables9 },
-  { source: "main/40_resource.sql", tables: tables10 },
-  { source: "main/50_learning.sql", tables: tables11 },
-  { source: "main/51_task_assistant.sql", tables: tables12 },
-  { source: "main/52_data_changes.sql", tables: tables13 },
-  { source: "main/53_document_task_changes.sql", tables: tables14 },
-  { source: "main/54_replication.sql", tables: tables15 },
-  { source: "main/55_content_intents.sql", tables: tables16 },
-  { source: "main/57_recovery_records.sql", tables: tables17 },
-  { source: "main/58_calendar_event_records.sql", tables: tables18 },
-  { source: "main/59_operation_recovery.sql", tables: tables19 },
-  { source: "main/60_plugin.sql", tables: tables20 },
+  { source: "main/15_content_import_origins.sql", tables: tables7 },
+  { source: "main/20_content.sql", tables: tables8 },
+  { source: "main/30_project.sql", tables: tables9 },
+  { source: "main/31_module_split.sql", tables: tables10 },
+  { source: "main/40_resource.sql", tables: tables11 },
+  { source: "main/50_learning.sql", tables: tables12 },
+  { source: "main/51_task_assistant.sql", tables: tables13 },
+  { source: "main/52_data_changes.sql", tables: tables14 },
+  { source: "main/53_document_task_changes.sql", tables: tables15 },
+  { source: "main/54_replication.sql", tables: tables16 },
+  { source: "main/55_content_intents.sql", tables: tables17 },
+  { source: "main/57_recovery_records.sql", tables: tables18 },
+  { source: "main/58_calendar_event_records.sql", tables: tables19 },
+  { source: "main/59_operation_recovery.sql", tables: tables20 },
+  { source: "main/60_plugin.sql", tables: tables21 },
 ] as const satisfies readonly MainReplicationSource[];

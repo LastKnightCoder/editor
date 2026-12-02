@@ -25,6 +25,7 @@ import type {
   PluginOperationRecord,
 } from "@/types/plugin-data";
 import { contentTitle, contentTitles } from "./content-ai-meta";
+import { NON_ENTITY_REF_PROJECT_ITEM_SQL } from "./plugin-ref-kinds";
 import EntitySearchTable from "./entity-search";
 import PluginEntityTable from "./plugin-entity";
 import CardTable from "./card";
@@ -95,7 +96,7 @@ const BASE_SQL: Record<PluginDataEntity, string> = {
       ct.create_time AS content_created, IFNULL(ct.count, 0) AS word_count,
       p.project_item_type AS kind, p.projects
     FROM project_item p LEFT JOIN content_snapshots ct ON ct.id = p.content_id
-    WHERE p.ref_type IS NULL OR p.ref_type = ''`,
+    WHERE ${NON_ENTITY_REF_PROJECT_ITEM_SQL("p")}`,
   // 白板与项目没有正文：画板内容不开放，项目文档另见 document
   whiteboard: `SELECT w.id, w.create_time AS created, w.update_time AS revision,
       w.update_time AS updated, w.tags, 0 AS pinned, w.title, NULL AS content_id,

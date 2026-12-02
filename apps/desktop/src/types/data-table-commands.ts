@@ -14,6 +14,7 @@ export interface UpdateDataTable {
   rows?: RowData[];
   activeViewId?: number | null;
   height?: number;
+  expected?: { columns: ColumnDef[]; rows: RowData[] };
 }
 
 export interface PatchDataTableRow {
@@ -27,4 +28,5 @@ export interface ApplyDataTableChanges {
   id: DataTableTarget;
   rows: DatabaseRowChanges;
   columns?: ColumnDef[];
+  expectedColumns?: ColumnDef[];
 }

@@ -9,7 +9,17 @@ import {
  */
 
 import { useEffect, useRef, useState } from "react";
-import { FolderOpen, Pencil, Plus, RotateCw, Trash2 } from "lucide-react";
+import {
+  Clapperboard,
+  FileText,
+  FolderOpen,
+  Globe,
+  NotebookPen,
+  Pencil,
+  Plus,
+  RotateCw,
+  Trash2,
+} from "lucide-react";
 import { useMemoizedFn } from "ahooks";
 import { useDrag, useDrop } from "react-dnd";
 import { ConfirmDialog, IconButton, Menu, Tooltip, cn, toast } from "@tau/ui";
@@ -23,9 +33,17 @@ import {
   reorderVLResources,
 } from "@/commands/vibe-learning";
 import EditTitleModal, { type EditTitleResult } from "@/components/EditTitleModal";
-import { TreeGroupHeader, TreeRow } from "./TreeRow";
+import { TreeActionRow, TreeGroupHeader, TreeRow } from "./TreeRow";
 import { isDocument, openResourceExternally, resourceIcon } from "../resourceKinds";
+import type { AddResourceTab } from "../AddResourceModal";
 const t = notebookTranslator.t;
+
+const ADD_SOURCES: { tab: AddResourceTab; icon: typeof FileText; label: NotebookMessageKey }[] = [
+  { tab: "file", icon: FileText, label: "resource.addFile" },
+  { tab: "url", icon: Globe, label: "resource.addWeb" },
+  { tab: "video", icon: Clapperboard, label: "resource.addVideo" },
+  { tab: "note", icon: NotebookPen, label: "resource.addNote" },
+];
 
 type DropPlace = "before" | "after";
 type DragItem = { id: number };
@@ -170,7 +188,7 @@ interface ResourceGroupProps {
   resources: VLResource[];
   activeResourceId: number | null;
   onOpen: (resource: VLResource) => void;
-  onAdd: () => void;
+  onAdd: (tab?: AddResourceTab) => void;
   onResourcesChange: () => void | Promise<void>;
   /** 资源被删除（阅读区若正打开它要关掉） */
   onDeleted: (resourceId: number) => void;
@@ -325,7 +343,7 @@ export function ResourceGroup(props: ResourceGroupProps) {
             <IconButton
               className="size-[24px]"
               aria-label={t("resource.addTitle")}
-              onClick={props.onAdd}
+              onClick={() => props.onAdd()}
             >
               <Plus className="size-[15px]" strokeWidth={1.75} />
             </IconButton>
@@ -334,16 +352,16 @@ export function ResourceGroup(props: ResourceGroupProps) {
       />
       {open &&
         (ordered.length === 0 ? (
-          /* 空态只留动作一行：分组标题的计数已经说明「空」，支持的资料类型由
-             添加弹窗交代（AddResourceModal），侧栏这窄一栏不重复铺开 */
-          <div className="text-tau-sm px-3 pt-1 pb-3">
-            <button
-              type="button"
-              onClick={props.onAdd}
-              className="text-accent-text hover:underline"
-            >
-              {t("resource.addFirst")}
-            </button>
+          /* 空态把添加弹窗的来源摊成行，点哪行就落在哪个页签 */
+          <div className="flex flex-col gap-px">
+            {ADD_SOURCES.map(source => (
+              <TreeActionRow
+                key={source.tab}
+                icon={<source.icon className="size-[15px]" strokeWidth={1.75} />}
+                label={t(source.label)}
+                onClick={() => props.onAdd(source.tab)}
+              />
+            ))}
           </div>
         ) : (
           <div className="flex flex-col gap-px">

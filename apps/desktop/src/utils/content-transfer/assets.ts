@@ -55,8 +55,14 @@ const mapNode = (
 ): unknown => {
   if (!node || typeof node !== "object") return node;
   let record = node as SlateRecord;
-  // 附件的本机副本与 isLocal 标记一起换，不按字段逐个改写
-  if (record.type === "file-attachment" && !record.tauContract)
+  const contract =
+    typeof record.tauContract === "string" ? options.contracts?.[record.tauContract] : undefined;
+  // 宿主附件的活动路径和上传状态一并改写，其他拥有者仍按各自契约处理。
+  if (
+    record.type === "file-attachment" &&
+    (!record.tauContract ||
+      (contract?.owner === "host.file-attachment" && contract.dataVersion === 1))
+  )
     record = mapAttachment(record, mapper, options);
   else if (typeof record.type === "string")
     record = mapNodeResources(

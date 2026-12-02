@@ -5,6 +5,8 @@ export type {
   WhiteboardKernelEvents,
   KernelEventName,
   ExtensionEventName,
+  BoardDeletionRequest,
+  BoardDeletionContinuation,
 } from "./extensions/events";
 export { KERNEL_EVENT_NAMES } from "./extensions/events";
 export {

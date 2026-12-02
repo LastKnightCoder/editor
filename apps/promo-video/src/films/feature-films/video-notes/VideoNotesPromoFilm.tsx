@@ -8,7 +8,7 @@ import { Soundtrack } from "../../../kit/Soundtrack";
 import { CHAT } from "../../../mock/videonote";
 import { FeatureFrame } from "../shared/FeatureFrame";
 import { layout, type Timeline } from "../shared/timeline.ts";
-import { beatsSince, MUSIC_CLIPS } from "./beats.ts";
+import { beatsSince, MUSIC_CLIPS } from "../shared/beats.ts";
 import { PROMO_CHAPTERS, PROMO_ENDING, PROMO_ENDING_AT, PROMO_INTRO, PROMO_INTRO_AT, PROMO_TAGS, PROMO_WINDOW_FROM } from "./promo-script.ts";
 import { createScenes } from "./scenes";
 

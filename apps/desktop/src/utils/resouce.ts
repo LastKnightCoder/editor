@@ -1,55 +1,16 @@
-import {
-  getEditorDir,
-  createDir,
-  pathExists,
-  writeBinaryFile,
-  writeTextFile,
-  readTextFile,
-  getFileBaseName,
-  getSep,
-  desktopFetch,
-  getHomeDir,
-  generateCacheKey,
-} from "@/commands";
-import { normalizeLocalResourcePath } from "@tau/shared/resource-path";
+import { getFileBaseName, desktopFetch, generateCacheKey } from "@/commands";
+import { captureLibraryFiles } from "@/services/library-files";
+import type { LibraryFileContext } from "@/commands/contracts/library-storage";
+import * as fileCommands from "@/commands/file";
+import { bindDatabaseCommands } from "@/services/command-context";
+import { resolveLibraryResourcePath, toLibraryResourceReference } from "@tau/shared/resource-path";
+import { getRemoteResourceMapping, rememberRemoteResource } from "@/commands/library-storage";
+import { v4 as uuid } from "uuid";
+import { isLocalMediaPath, resolveLocalMediaPath } from "./localMediaPath";
+import { writeBlobToLocalFile } from "@/services/chunkedSync";
 
-// 将远程资源下载到本地
-// 先查看是否已经下载过，如果没有则下载
-// 下载记录保存到文件中
-const REMOTE_RESOURCE_CONFIG_NAME = "remote_local_map.json";
 const REMOTE_RESOURCE_PATH = "remote-resources";
 const LOCAL_RESOURCE_PATH = "resources";
-
-interface RemoteResourceConfigContext {
-  sep: string;
-  configDirPath: string;
-  configPath: string;
-  config: Record<string, string>;
-}
-
-const ensureRemoteResourceConfig = async (): Promise<RemoteResourceConfigContext> => {
-  const sep = await getSep();
-  const configDirPath = await getEditorDir();
-  const configPath = configDirPath + sep + REMOTE_RESOURCE_CONFIG_NAME;
-  if (!(await pathExists(configPath))) {
-    await writeTextFile(configPath, JSON.stringify({}));
-  }
-
-  let config: Record<string, string> = {};
-  try {
-    const content = await readTextFile(configPath);
-    config = content ? (JSON.parse(content) as Record<string, string>) : {};
-  } catch (e) {
-    console.error("解析远程资源缓存配置失败:", e);
-    config = {};
-  }
-
-  return { sep, configDirPath, configPath, config };
-};
-
-const saveRemoteResourceConfig = async (configPath: string, config: Record<string, string>) => {
-  await writeTextFile(configPath, JSON.stringify(config));
-};
 
 const getFileExtension = async (url: string): Promise<string> => {
   let pathname = url;
@@ -70,13 +31,24 @@ const getFileExtension = async (url: string): Promise<string> => {
 };
 
 /** 查询远程资源的本地缓存路径，未缓存或缓存文件已丢失返回 null（不触发下载） */
-export const getCachedRemoteResource = async (url: string): Promise<string | null> => {
-  const { config } = await ensureRemoteResourceConfig();
-  const cached = config[url];
-  return cached && (await pathExists(cached)) ? cached : null;
+export const getCachedRemoteResource = async (
+  url: string,
+  input?: LibraryFileContext
+): Promise<string | null> => {
+  const context = input ?? (await captureLibraryFiles()).context;
+  return bindDatabaseCommands({ getRemoteResourceMapping }, context).getRemoteResourceMapping(url);
 };
 
-export const remoteResourceToLocal = async (url: string, fileName?: string) => {
+export const remoteResourceToLocal = async (
+  url: string,
+  fileName?: string,
+  input?: LibraryFileContext
+) => {
+  if (isLocalMediaPath(url.trim())) return resolveLocalMediaPath(url, input);
+  const context = input ?? (await captureLibraryFiles()).context;
+  const resolved = resolveLibraryResourcePath(url, context);
+  if (isLocalMediaPath(resolved)) return resolveLocalMediaPath(resolved, context);
+  const { pathExists, createDir, writeBinaryFile } = bindDatabaseCommands(fileCommands, context);
   if (!fileName) {
     fileName = await getFileBaseName(url);
     // 微信公众号图片，需要特殊处理
@@ -93,15 +65,10 @@ export const remoteResourceToLocal = async (url: string, fileName?: string) => {
     }
   }
 
-  const { sep, configDirPath, configPath, config: configObj } = await ensureRemoteResourceConfig();
-
-  if (configObj[url]) {
-    if (!(await pathExists(configObj[url]))) {
-      delete configObj[url];
-    } else {
-      return configObj[url];
-    }
-  }
+  const cached = await getCachedRemoteResource(url, context);
+  if (cached) return cached;
+  const sep = await bindDatabaseCommands(fileCommands, context).getSep();
+  const configDirPath = context.directory;
 
   const resourceDirPath = configDirPath + sep + REMOTE_RESOURCE_PATH;
   if (!(await pathExists(resourceDirPath))) {
@@ -128,25 +95,34 @@ export const remoteResourceToLocal = async (url: string, fileName?: string) => {
   const cacheKey = await generateCacheKey(url);
   const resourcePath = resourceDirPath + sep + cacheKey + (ext ? "." + ext : "");
   await writeBinaryFile(resourcePath, new Uint8Array(remoteContent));
-  configObj[url] = resourcePath;
-  await saveRemoteResourceConfig(configPath, configObj);
+  await bindDatabaseCommands({ rememberRemoteResource }, context).rememberRemoteResource(
+    url,
+    resourcePath
+  );
   return resourcePath;
 };
 
-export const copyFileToLocal = async (file: File, fileName = file.name) => {
-  const editorPath = await getEditorDir();
+export const copyFileToLocal = async (
+  file: File,
+  fileName = file.name,
+  input?: LibraryFileContext
+) => {
+  const captured = input
+    ? { context: input, commands: bindDatabaseCommands(fileCommands, input) }
+    : await captureLibraryFiles();
+  const {
+    context,
+    commands: { getSep, createDir, pathExists },
+  } = captured;
+  const editorPath = context.directory;
   const sep = await getSep();
   const resourceDirPath = editorPath + sep + LOCAL_RESOURCE_PATH;
   if (!(await pathExists(resourceDirPath))) {
     await createDir(resourceDirPath);
   }
-  const cacheKey = await generateCacheKey(fileName);
+  const cacheKey = uuid();
   const ext = await getFileExtension(fileName);
   const resourcePath = resourceDirPath + sep + cacheKey + (ext ? "." + ext : "");
-  await writeBinaryFile(resourcePath, new Uint8Array(await file.arrayBuffer()));
-  const homeDir = normalizeLocalResourcePath(await getHomeDir()).replace(/\/+$/, "");
-  const normalizedPath = normalizeLocalResourcePath(resourcePath);
-  return normalizedPath.startsWith(`${homeDir}/`)
-    ? `~${normalizedPath.slice(homeDir.length)}`
-    : normalizedPath;
+  await writeBlobToLocalFile(resourcePath, file, context);
+  return toLibraryResourceReference(resourcePath, context.directory);
 };

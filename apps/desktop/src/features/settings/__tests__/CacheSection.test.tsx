@@ -19,6 +19,9 @@ const cmd = vi.hoisted(() => ({
   listRemoteImageCache: vi.fn(),
   deleteRemoteImageCacheEntry: vi.fn(),
   clearRemoteImageCache: vi.fn(),
+  listOnlineAudioCache: vi.fn(),
+  deleteOnlineAudioCache: vi.fn(),
+  clearOnlineAudioCache: vi.fn(),
 }));
 
 vi.mock("@/commands", () => ({ convertFileSrc: async (p: string) => `file://${p}` }));
@@ -29,6 +32,10 @@ vi.mock("@/commands/plugin-video", () => ({
 }));
 vi.mock("@/commands/remote-audio-cache", () => cmd);
 vi.mock("@/commands/remote-image-cache", () => cmd);
+vi.mock("@/commands/online-audio-cache", () => cmd);
+vi.mock("@/commands/plugin-audio", () => ({
+  getAudioProviders: () => ({ ready: true, providers: [] }),
+}));
 
 const MB = 1024 * 1024;
 const entry = (extra: Record<string, unknown>) => ({
@@ -72,6 +79,7 @@ beforeEach(() => {
     entry({ id: "a1", url: "https://a.com/p.mp3", fileName: "podcast.mp3", fileSize: MB }),
   ]);
   cmd.listRemoteImageCache.mockResolvedValue([]);
+  cmd.listOnlineAudioCache.mockResolvedValue([]);
   cmd.deleteOnlineVideoCache.mockResolvedValue(true);
   container = document.createElement("div");
   document.body.appendChild(container);

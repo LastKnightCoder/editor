@@ -5,9 +5,9 @@ import { readLocalPluginState } from "@tau/plugins/local-state";
 import type { JsonValue, SyncProvider } from "@tau/plugins/sync";
 import type { SyncRendererRequest, SyncRendererReply } from "../../../shared/sync-renderer";
 import PathUtil from "../utils/PathUtil";
-import { readPluginPackage } from "./plugin-package";
 import { PluginReplicaProvider } from "../modules/database-replication/plugin-provider";
 import { libraryObjectRoot } from "@tau/database-replication/transport";
+import { getPluginPackageLoader } from "./plugin-package-loader";
 
 interface Session {
   pluginId: string;
@@ -165,7 +165,7 @@ function sendToRenderer(owner: number, request: SyncRendererRequest): Promise<un
 }
 export const pluginSyncSessions = new PluginSyncSessions(async pluginId => {
   const directory = path.join(PathUtil.getAppDir(), "plugins");
-  const artifact = await readPluginPackage(path.join(directory, pluginId), app.getVersion());
+  const artifact = await getPluginPackageLoader(directory, app.getVersion()).load(pluginId);
   if (artifact.manifest.id !== pluginId) throw new Error("插件身份无效");
   if (!(await readLocalPluginState(directory)).enabled[pluginId])
     throw new Error("同步插件尚未启用");

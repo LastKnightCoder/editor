@@ -5,7 +5,7 @@ import {
   KanbanViewConfig,
   TableViewConfig,
 } from "../../types";
-import { FORMULA_TYPE } from "../../core/formula";
+import { isDerivedFieldType } from "../../core/relations";
 import type PluginManager from "../../PluginManager";
 
 export const DEFAULT_KANBAN_TEMPLATE: KanbanCardTemplate = "task";
@@ -23,12 +23,12 @@ const isOptionColumn = (column: ColumnDef): boolean =>
 
 /**
  * 卡片可内联展示的字段判定：插件声明了 model.toText（值有纯文本口径）。
- * 公式列的值只在投影中派生、不落 store 行，维持排除（与 DatabaseStore 的公式列特判同语义）。
+ * 公式与引用列的值只在投影中派生、不落 store 行，维持排除（与 DatabaseStore 的派生列特判同语义）。
  */
 export const createCardFieldPredicate =
   (pluginManager: PluginManager) =>
   (column: ColumnDef): boolean =>
-    Boolean(pluginManager.getModel(column.type)) && column.type !== FORMULA_TYPE;
+    Boolean(pluginManager.getModel(column.type)) && !isDerivedFieldType(column.type);
 
 export interface ResolveKanbanCardDisplayParams {
   columns: ColumnDef[];

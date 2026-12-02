@@ -10,7 +10,12 @@ import { ipcMain, type WebContents } from "electron";
 import ffmpeg from "fluent-ffmpeg";
 import log from "electron-log";
 import type { VideoPlaybackSource, VideoRef, VideoStream } from "@tau/plugins";
-import PathUtil from "../utils/PathUtil";
+import { libraryExecution } from "../services/library-storage/host";
+import { libraryRequestHandler } from "../services/library-storage/request";
+import { resourceContextForLocation } from "../services/library-storage/resource-context";
+import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
+import { containsPath, writeJsonAtomically } from "../services/library-storage/files";
+import { isMissingFile } from "../services/library-storage/error";
 import FfmpegService from "../utils/FfmpegService";
 import YtDlpService, { createYtDlpDownloadFailure } from "../utils/YtDlpService";
 import { pluginVideoRelay } from "../services/plugin-video";
@@ -21,13 +26,6 @@ import type {
 
 const CACHE_DIR = "online-video-cache";
 const INDEX_FILE = "online-video-cache.json";
-/** 平台缓存退役前的目录与索引，缓存可重建，初始化时直接清除。 */
-const LEGACY_CACHE = [
-  "bilibili-cache",
-  "bilibili-cache-config.json",
-  "youtube-cache",
-  "youtube-cache-config.json",
-];
 const PROGRESS_INTERVAL = 150;
 
 export interface OnlineVideoTarget {
@@ -38,6 +36,7 @@ export interface OnlineVideoTarget {
 
 interface CacheEntry {
   providerId: string;
+  ref?: VideoRef;
   title: string;
   localPath: string;
   fileSize: number;
@@ -48,31 +47,67 @@ interface CacheEntry {
 type CacheIndex = Record<string, CacheEntry>;
 type Progress = Omit<OnlineVideoCacheProgress, "requestId">;
 
-const appDir = () => PathUtil.getAppDir();
+const appDir = () => libraryExecution.paths().location.root;
 const cacheDir = () => path.join(appDir(), CACHE_DIR);
-const indexPath = () => path.join(appDir(), INDEX_FILE);
+const registerLibraryHandler: typeof ipcMain.handle = (channel, handler) =>
+  ipcMain.handle(channel, libraryRequestHandler(handler));
 
-let indexChain: Promise<unknown> = Promise.resolve();
+const indexChains = new Map<string, Promise<unknown>>();
 /** 索引读改写串行执行，避免并发缓存互相覆盖。 */
 function withIndex<T>(update: (index: CacheIndex) => T | Promise<T>): Promise<T> {
-  const run = indexChain.then(async () => {
+  const root = appDir();
+  const indexPath = path.join(root, INDEX_FILE);
+  const run = (indexChains.get(root) ?? Promise.resolve()).then(async () => {
+    if (appDir() !== root) throw new Error("视频缓存所属库位置已经改变");
     let index: CacheIndex = {};
     try {
-      index = JSON.parse(await fs.readFile(indexPath(), "utf-8")) as CacheIndex;
-    } catch {
-      /* 索引缺失或损坏时按空缓存处理。 */
+      const raw: unknown = JSON.parse(await fs.readFile(indexPath, "utf-8"));
+      if (!raw || typeof raw !== "object" || Array.isArray(raw))
+        throw new Error("视频缓存索引损坏，已保留原文件");
+      index = raw as CacheIndex;
+    } catch (error) {
+      if (!isMissingFile(error)) throw error;
     }
     const before = JSON.stringify(index);
     const result = await update(index);
-    if (JSON.stringify(index) !== before)
-      await fs.writeFile(indexPath(), JSON.stringify(index, null, 2));
+    if (JSON.stringify(index) !== before) {
+      if (appDir() !== root) throw new Error("视频缓存所属库位置已经改变");
+      await writeJsonAtomically(indexPath, index);
+    }
     return result;
   });
-  indexChain = run.catch(() => undefined);
+  const settled = run.catch(() => undefined);
+  indexChains.set(root, settled);
+  void settled.finally(() => {
+    if (indexChains.get(root) === settled) indexChains.delete(root);
+  });
   return run;
 }
 
-async function cacheId(target: OnlineVideoTarget, signal?: AbortSignal) {
+async function availableCacheFile(filename: string): Promise<string> {
+  const base = cacheDir();
+  filename = path.resolve(
+    resolveLibraryResourcePath(
+      filename,
+      resourceContextForLocation(libraryExecution.paths().location)
+    )
+  );
+  if (!containsPath(base, filename)) throw new Error("视频缓存文件不属于当前资料库");
+  const [actual, directory] = await Promise.all([fs.realpath(filename), fs.realpath(base)]);
+  if (!containsPath(directory, actual) || !(await fs.stat(actual)).isFile())
+    throw new Error("视频缓存文件越出当前资料库或不是普通文件");
+  return actual;
+}
+
+async function removeCacheFile(filename: string): Promise<void> {
+  try {
+    await fs.rm(await availableCacheFile(filename), { force: true });
+  } catch (error) {
+    if (!isMissingFile(error)) throw error;
+  }
+}
+
+export async function onlineVideoCacheId(target: OnlineVideoTarget, signal?: AbortSignal) {
   const key = await pluginVideoRelay.call(
     { kind: "cacheKey", pluginId: target.providerId, ref: target.ref },
     signal
@@ -86,10 +121,13 @@ async function readCached(id: string): Promise<OnlineVideoCacheResult | null> {
     const entry = index[id];
     if (!entry) return null;
     try {
-      const stat = await fs.stat(entry.localPath);
+      const filename = await availableCacheFile(entry.localPath);
+      const stat = await fs.stat(filename);
+      entry.localPath = filename;
       entry.lastAccessed = new Date().toISOString();
       return { localPath: entry.localPath, fileSize: stat.size, cached: true };
-    } catch {
+    } catch (error) {
+      if (!isMissingFile(error)) throw error;
       delete index[id];
       return null;
     }
@@ -97,7 +135,7 @@ async function readCached(id: string): Promise<OnlineVideoCacheResult | null> {
 }
 
 export async function getOnlineVideoCacheStatus(target: OnlineVideoTarget, signal?: AbortSignal) {
-  return readCached(await cacheId(target, signal));
+  return readCached(await onlineVideoCacheId(target, signal));
 }
 
 function throttle(report: (progress: Progress) => void) {
@@ -266,10 +304,12 @@ export async function ensureOnlineVideo(
   target: OnlineVideoTarget,
   options: { signal?: AbortSignal; onProgress?: (progress: Progress) => void } = {}
 ): Promise<OnlineVideoCacheResult> {
-  const id = await cacheId(target, options.signal);
+  const directory = appDir();
+  const id = await onlineVideoCacheId(target, options.signal);
   const cached = await readCached(id);
   if (cached) return cached;
-  let flight = flights.get(id);
+  const flightKey = directory + "\0" + id;
+  let flight = flights.get(flightKey);
   if (!flight) {
     const controller = new AbortController();
     const listeners = new Set<(progress: Progress) => void>();
@@ -285,6 +325,7 @@ export async function ensureOnlineVideo(
       await withIndex(index => {
         index[id] = {
           providerId: target.providerId,
+          ref: target.ref,
           title: target.title ?? "",
           localPath,
           fileSize: size,
@@ -294,11 +335,11 @@ export async function ensureOnlineVideo(
       });
       report({ stage: "completed", message: "视频已就绪", code: "video.ready" }, true);
       return { localPath, fileSize: size, cached: false };
-    })().finally(() => flights.delete(id));
+    })().finally(() => flights.delete(flightKey));
     // 全部等待方都已离开时下载被中止，失败不再有人接收。
     promise.catch(() => undefined);
     flight = { promise, listeners, controller, waiters: 0 };
-    flights.set(id, flight);
+    flights.set(flightKey, flight);
   }
   const current = flight;
   const listener = options.onProgress;
@@ -339,7 +380,7 @@ const deleteCache = (id: string) =>
   withIndex(async index => {
     const entry = index[id];
     if (!entry) return false;
-    await fs.rm(entry.localPath, { force: true });
+    await removeCacheFile(entry.localPath);
     delete index[id];
     return true;
   });
@@ -347,37 +388,32 @@ const deleteCache = (id: string) =>
 async function clearCache() {
   await withIndex(async index => {
     for (const [id, entry] of Object.entries(index)) {
-      await fs.rm(entry.localPath, { force: true }).catch(() => undefined);
+      await removeCacheFile(entry.localPath);
       delete index[id];
     }
   });
 }
 
 const requests = new Map<string, { owner: number; controller: AbortController }>();
+const requestKey = (owner: number, requestId: string) => `${appDir()}\0${owner}\0${requestId}`;
 
 function send(sender: WebContents, progress: OnlineVideoCacheProgress) {
   if (!sender.isDestroyed()) sender.send("online-video-cache:progress", progress);
 }
 
 export async function init() {
-  await Promise.all(
-    LEGACY_CACHE.map(name =>
-      fs.rm(path.join(appDir(), name), { recursive: true, force: true }).catch(error => {
-        log.warn(`[OnlineVideoCache] 清除旧缓存失败：${name}`, error);
-      })
-    )
-  );
-  ipcMain.handle(
+  registerLibraryHandler(
     "online-video-cache:ensure",
     async (
       event,
       requestId: string,
       target: OnlineVideoTarget
     ): Promise<VideoCacheResponse<OnlineVideoCacheResult>> => {
+      const key = requestKey(event.sender.id, requestId);
       try {
-        if (requests.has(requestId)) throw new VideoCacheFailure("duplicate");
+        if (requests.has(key)) throw new VideoCacheFailure("duplicate");
         const controller = new AbortController();
-        requests.set(requestId, { owner: event.sender.id, controller });
+        requests.set(key, { owner: event.sender.id, controller });
         const release = () => controller.abort();
         event.sender.once("destroyed", release);
         try {
@@ -389,7 +425,7 @@ export async function init() {
             }),
           };
         } finally {
-          requests.delete(requestId);
+          requests.delete(key);
           event.sender.off("destroyed", release);
         }
       } catch (error) {
@@ -399,11 +435,11 @@ export async function init() {
       }
     }
   );
-  ipcMain.handle("online-video-cache:cancel", (event, requestId: string) => {
-    const request = requests.get(requestId);
+  registerLibraryHandler("online-video-cache:cancel", (event, requestId: string) => {
+    const request = requests.get(requestKey(event.sender.id, requestId));
     if (request?.owner === event.sender.id) request.controller.abort();
   });
-  ipcMain.handle(
+  registerLibraryHandler(
     "online-video-cache:status",
     async (
       _event,
@@ -418,9 +454,9 @@ export async function init() {
       }
     }
   );
-  ipcMain.handle("online-video-cache:list", () => listCache());
-  ipcMain.handle("online-video-cache:delete", (_event, id: string) => deleteCache(id));
-  ipcMain.handle("online-video-cache:clear", () => clearCache());
+  registerLibraryHandler("online-video-cache:list", () => listCache());
+  registerLibraryHandler("online-video-cache:delete", (_event, id: string) => deleteCache(id));
+  registerLibraryHandler("online-video-cache:clear", () => clearCache());
   ipcMain.handle("video-extractor:probe", (_event, url: string, proxy?: string) =>
     YtDlpService.probe(url, proxy)
   );

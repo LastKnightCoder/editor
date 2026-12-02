@@ -115,18 +115,18 @@ pub(super) fn commit(
         )
         .map_err(|e| fail(&e.to_string()))?;
     for version in value.versions {
-        let existing: Option<(Option<String>, bool, String, Vec<u8>)> = tx.query_row(
-            "SELECT json_extract(previous_id,'$[1]'),checkpoint,metadata,state FROM content_history_versions WHERE document_id=?1 AND version_key=?2",
-            params![document, version.key], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))
+        let existing: Option<(Option<String>, bool, String, Vec<u8>, String)> = tx.query_row(
+            "SELECT json_extract(previous_id,'$[1]'),checkpoint,metadata,state,payload_codec FROM content_history_versions WHERE document_id=?1 AND version_key=?2",
+            params![document, version.key], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))
             .optional().map_err(|e| fail(&e.to_string()))?;
-        if let Some((previous, checkpoint, metadata, state)) = existing {
+        if let Some((previous, checkpoint, metadata, state, codec)) = existing {
             let old: Value =
                 serde_json::from_str(&metadata).map_err(|_| fail("已存历史元数据无效"))?;
             let expected: Value =
                 serde_json::from_str(&version.metadata).map_err(|_| fail("意图历史元数据无效"))?;
             if previous != version.previous
                 || checkpoint != version.checkpoint
-                || state != version.state
+                || crate::history_payload::decode(&codec, &state)? != version.state
                 || (version.previous.is_some() && old != expected)
             {
                 return Err(fail("同一正文历史身份对应不同记录"));

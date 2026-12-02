@@ -1,3 +1,4 @@
+import { ensureNewContentTaskIds } from "@/utils/content-task-ids";
 import { pluginDocumentNoticeExtension } from "../features/plugins/documentNotice";
 /**
  * Desktop 的 EditorKit：**按场景**一个，不是一个应用一份（docs/editor-refactor ER-016）。
@@ -161,7 +162,9 @@ export async function prepareNewContent(
   contracts?: import("@tau/db-schema/content-contracts").ContentContractDictionary
 ) {
   const catalog = await desktopContentPlugins.prepareEditorContracts(getContentKit().extensions);
-  return catalog.createDocument(content, contracts);
+  const document = await catalog.createDocument(content, contracts);
+  ensureNewContentTaskIds(document.content);
+  return document;
 }
 
 let elementGroups: readonly ElementContractGroup[] | null = null;

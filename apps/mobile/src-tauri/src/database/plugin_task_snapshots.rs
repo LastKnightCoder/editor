@@ -643,6 +643,7 @@ fn normalize(value: &Value) -> Result<Value, String> {
                     "end_utc_ms",
                     "start_time_zone",
                     "end_time_zone",
+                    "location",
                 ] {
                     if normalized[key].is_null() {
                         normalized

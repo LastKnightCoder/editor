@@ -80,6 +80,7 @@ const item = (
   options: {
     title?: string;
     projectId?: number;
+    projectIds?: number[];
     parent?: number;
     tags?: string[];
     type?: string;
@@ -98,7 +99,7 @@ const item = (
         options.title ?? "文档",
         contentId,
         JSON.stringify(options.parent ? [options.parent] : []),
-        JSON.stringify(options.projectId ? [options.projectId] : []),
+        JSON.stringify(options.projectIds ?? (options.projectId ? [options.projectId] : [])),
         options.type ?? "document",
         options.refType ?? null,
         JSON.stringify(options.tags ?? [])
@@ -194,18 +195,66 @@ describe("KnowledgeMapTable：读写", () => {
 });
 
 describe("KnowledgeMapTable.listEntities：节点范围与命名", () => {
-  it("卡片、未删文章、非引用型且有正文的项目文档；共用正文只出一个节点", () => {
+  it("卡片、未删文章、有正文的项目文档；共用正文只出一个节点并继承全部项目归属", () => {
     const shared = content();
     const cardId = card(shared, ["JavaScript/Symbol"]);
     const pid = project("前端体系");
-    item(shared, { projectId: pid, refType: "card" }); // 引用型：不出
+    const extraPid = project("B站视频");
+    item(shared, { projectId: pid, refType: "card" }); // 与卡片共用正文：并入卡片项目归属
+    item(shared, { projectId: extraPid, refType: "content" }); // 历史 ref_type='content' 同正文挂载
+    const videoOnlyDocId = item(content(), {
+      projectId: extraPid,
+      title: "仅挂载项目的视频笔记",
+      refType: "content",
+    });
     const articleId = article(content(), ["渲染"]);
     article(content(), [], 1); // 软删：不出
     const docId = item(content(), { projectId: pid, title: "浏览器" });
     item(content([], 0), { projectId: pid }); // 空正文：不出
     item(content(), { projectId: pid, type: "white-board" }); // 非文档：不出
-    const keys = KnowledgeMapTable.listEntities(mainDb).map(e => e.key);
-    expect(keys).toEqual([`article:${articleId}`, `card:${cardId}`, `project-item:${docId}`]);
+
+    const entities = KnowledgeMapTable.listEntities(mainDb);
+    expect(entities.map(e => e.key)).toEqual([
+      `article:${articleId}`,
+      `card:${cardId}`,
+      `project-item:${videoOnlyDocId}`,
+      `project-item:${docId}`,
+    ]);
+    const cardEntity = entities.find(e => e.key === `card:${cardId}`);
+    expect(cardEntity?.projectIds).toEqual([pid, extraPid]);
+
+    const items = KnowledgeMapTable.listItems(mainDb, indexDb);
+    expect(items.find(e => e.key === `card:${cardId}`)?.projects).toEqual([
+      { id: pid, title: "前端体系" },
+      { id: extraPid, title: "B站视频" },
+    ]);
+    expect(items.find(e => e.key === `project-item:${videoOnlyDocId}`)?.projects).toEqual([
+      { id: extraPid, title: "B站视频" },
+    ]);
+  });
+
+  it("无标签卡片共用项目文档正文时，去重后沿用项目路径标签并保留项目树连边", () => {
+    const pid = project("B站视频");
+    const rootContent = content();
+    const rootCardId = card(rootContent, []);
+    const rootDocId = item(rootContent, { projectId: pid, title: "总览", refType: "content" });
+    const childContent = content();
+    const childCardId = card(childContent, []);
+    item(childContent, {
+      projectId: pid,
+      title: "细节",
+      parent: rootDocId,
+      refType: "content",
+    });
+
+    const entities = KnowledgeMapTable.listEntities(mainDb);
+    expect(entities.find(e => e.key === `card:${rootCardId}`)?.tags).toEqual(["B站视频/总览"]);
+    expect(entities.find(e => e.key === `card:${childCardId}`)?.tags).toEqual(["B站视频/总览"]);
+
+    const { nodes } = KnowledgeMapTable.readInputs(mainDb, indexDb);
+    const byKey = new Map(nodes.map(n => [n.key, n]));
+    const rootIndex = must(byKey.get(`card:${rootCardId}`), "root card").id;
+    expect(must(byKey.get(`card:${childCardId}`), "child card").links).toEqual([rootIndex]);
   });
 
   it("项目文档有 tag 用 tag，没有则用「项目名 / 顶层文档」", () => {

@@ -43,6 +43,8 @@ export interface AudioSlotProps {
   labelSlot?: ReactNode;
   /** 生成该音频的原文（文本转语音），播放器据此显示「文本生成」标记与原文展开 */
   sourceText?: string;
+  /** 音频插件提供的音频元数据；宿主据此经插件取播放地址，src 此时是来源页面链接 */
+  metaInfo?: { type?: string } & Record<string, unknown>;
   className?: string;
   ref?: Ref<HTMLAudioElement>;
 }

@@ -58,6 +58,8 @@ function result(initial: number): DataResult {
   };
 }
 afterEach(() => vi.unstubAllGlobals());
+/** 在 act 内让出一轮，等待中的读取、摘要与状态更新得以推进；外层 vi.waitFor 负责重试。 */
+const flush = () => act(async () => {});
 
 it("渲染协议 1 加载原始格式 3 清单，只求值正文而不激活插件", async () => {
   setup();
@@ -68,7 +70,9 @@ it("渲染协议 1 加载原始格式 3 清单，只求值正文而不激活插�
   expect(prepared.extensions[0].elements?.[0].type).toBe("example.widget");
   expect(prepared.styles).toContain(css);
   dependency.nodeTypes = ["other.node"];
-  await expect(prepareContent(content, new AbortController().signal)).rejects.toThrow("节点归属");
+  const mismatched = await prepareContent(content, new AbortController().signal);
+  expect(mismatched.extensions).toEqual([]);
+  expect(String(mismatched.failures[0].error)).toContain("节点归属");
 });
 
 it("格式 3 内容包必须实际提供编辑器贡献", async () => {
@@ -86,9 +90,8 @@ it("格式 3 内容包必须实际提供编辑器贡献", async () => {
     "fetch",
     vi.fn(async (url: URL) => new Response(url.pathname.endsWith(".css") ? css : withoutEditor))
   );
-  await expect(prepareContent(content, new AbortController().signal)).rejects.toThrow(
-    "缺少编辑器贡献"
-  );
+  const prepared = await prepareContent(content, new AbortController().signal);
+  expect(String(prepared.failures[0].error)).toContain("缺少编辑器贡献");
 });
 const paragraph = (...children: ContentNode[]): ContentNode => ({
   type: "paragraph",
@@ -173,7 +176,7 @@ it("项目文档列表使用共用卡片布局，标题、摘要与卡片整体�
       )
     );
     await vi.waitFor(async () => {
-      await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+      await flush();
       expect(container.querySelector("a")?.getAttribute("href")).toBe("/notes/projects/12/34");
     });
     const card = container.querySelector("a")!;
@@ -201,6 +204,8 @@ it("公开参数承载正文、语言、路由与语义插槽，不暴露编辑�
     | "renderLink"
     | "onOutline"
     | "fallback"
+    | "progressive"
+    | "renderPlaceholder"
     | "className"
     | "style"
   >();
@@ -244,7 +249,7 @@ it.each(["父节点源码", "步骤源码"])("只读正文显示代码块的%s",
     await act(async () => root.render(<ContentRenderer content={content} />));
     await vi.waitFor(
       async () => {
-        await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+        await flush();
         expect(container.querySelector(".code-block-shiki-layer")?.textContent).toContain(
           "CanvasText"
         );
@@ -259,7 +264,7 @@ it.each(["父节点源码", "步骤源码"])("只读正文显示代码块的%s",
   }
 });
 
-it("准备界面由调用方提供，加载错误交给模板错误边界", async () => {
+it("准备界面由调用方提供，正文伴生样式加载错误交给模板错误边界", async () => {
   setup();
   class Boundary extends Component<{ children: ReactNode }, { error: unknown }> {
     state = { error: undefined as unknown };
@@ -287,6 +292,7 @@ it("准备界面由调用方提供，加载错误交给模板错误边界", asyn
     );
     expect(container.textContent).toBe("作者的等待界面");
     const broken = result(2);
+    broken.data.contentStyles = [{ href: "content.css", integrity: hash("正文样式") }];
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("摘要不符"))
@@ -299,7 +305,7 @@ it("准备界面由调用方提供，加载错误交给模板错误边界", asyn
       )
     );
     await vi.waitFor(async () => {
-      await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+      await flush();
       expect(caught).toHaveBeenCalled();
     });
     expect(container.textContent).toContain("资源摘要不匹配");
@@ -330,6 +336,115 @@ it("贡献保持原样，重复节点或插件声明拒绝接入", async () => {
   ).toBe(true);
   data.data.pluginRenderers!.push(data.data.pluginRenderers![0]);
   await expect(prepareContent(data, new AbortController().signal)).rejects.toThrow("重复");
+});
+
+it("单个插件读取失败只让它的节点显示可重试占位，其余正文与插件照常渲染", async () => {
+  setup();
+  const content = result(3);
+  const widget = content.data.pluginRenderers![0];
+  content.data.pluginRenderers!.push({
+    ...widget,
+    entry: "broken.js",
+    styles: undefined,
+    nodeTypes: ["example.broken"],
+    manifest: {
+      ...widget.manifest,
+      id: "example.broken",
+      name: "坏插件",
+      styles: undefined,
+    },
+  });
+  if ("content" in content.data.content)
+    content.data.content.content = [
+      paragraph({ type: "formatted", text: "普通正文" }),
+      {
+        type: "example.widget",
+        initial: 3,
+        children: [{ type: "formatted", text: "" }],
+      },
+      { type: "example.broken", children: [{ type: "formatted", text: "" }] },
+    ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: URL) =>
+      url.pathname.endsWith("broken.js")
+        ? new Response("", { status: 503 })
+        : new Response(url.pathname.endsWith(".css") ? css : code)
+    )
+  );
+  const placeholders = vi.fn((props: { state: string; plugin?: { id: string } }) => (
+    <em>{`${props.state}:${props.plugin?.id}`}</em>
+  ));
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(<ContentRenderer content={content} renderPlaceholder={placeholders} />)
+    );
+    await vi.waitFor(async () => {
+      await flush();
+      expect(container.querySelector("em")?.textContent).toBe("failed:example.broken");
+    });
+    expect(container.textContent).toContain("普通正文");
+    expect(container.querySelector("button")?.textContent).toBe("3");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+it("渐进模式下插件未加载完时正文先显示，对应块为加载中占位，加载完成后换成真实渲染", async () => {
+  setup();
+  const content = result(3);
+  if ("content" in content.data.content)
+    content.data.content.content = [
+      paragraph({ type: "formatted", text: "普通正文" }),
+      { type: "example.widget", initial: 3, children: [{ type: "formatted", text: "" }] },
+    ];
+  let release!: () => void;
+  const entry = new Promise<Response>(resolve => (release = () => resolve(new Response(code))));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: URL) =>
+      url.pathname.endsWith("widget.js") ? entry : Promise.resolve(new Response(css))
+    )
+  );
+  const placeholders = (props: { state: string; plugin?: { id: string } }) => (
+    <em>{`${props.state}:${props.plugin?.id}`}</em>
+  );
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <ContentRenderer
+          content={content}
+          progressive
+          fallback={<span>准备中</span>}
+          renderPlaceholder={placeholders}
+        />
+      )
+    );
+    await vi.waitFor(async () => {
+      await flush();
+      expect(container.querySelector("em")?.textContent).toBe("loading:example.widget");
+    });
+    expect(container.textContent).toContain("普通正文");
+    expect(container.textContent).not.toContain("准备中");
+    expect(container.querySelector("button")).toBeNull();
+    release();
+    await vi.waitFor(async () => {
+      await flush();
+      expect(container.querySelector("button")?.textContent).toBe("3");
+    });
+    expect(container.querySelector("em")).toBeNull();
+    expect(container.textContent).toContain("普通正文");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
 });
 
 it("插件 CSS 和正文伴生 CSS 分别保留原文，不改写选择器或动画名称", async () => {
@@ -420,7 +535,7 @@ it("并列正文和预览状态独立，CSS 原样加载并随实例卸载清理
       )
     );
     await vi.waitFor(async () => {
-      await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+      await flush();
       expect([...container.querySelectorAll("button")].map(node => node.textContent)).toEqual([
         "7",
         "19",
@@ -446,7 +561,7 @@ it("并列正文和预览状态独立，CSS 原样加载并随实例卸载清理
     expect(container.querySelectorAll("style")).toHaveLength(1);
     await act(async () => root.render(<ContentRenderer content={second} />));
     await vi.waitFor(async () => {
-      await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+      await flush();
       expect(container.querySelector("button")?.textContent).toBe("19");
     });
     expect(container.querySelectorAll("style")).toHaveLength(1);
@@ -483,7 +598,7 @@ it("链接预览里嵌套的渲染器不继承父正文的内容插件", async (
       )
     );
     await vi.waitFor(async () => {
-      await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+      await flush();
       expect(container.querySelectorAll("[data-tau-content]")).toHaveLength(2);
     });
     const nested = container.querySelector("[data-tau-content] [data-tau-content]")!;
@@ -520,7 +635,7 @@ it("站内链接按本文链接表解析，模板只给地址；未发布只显�
       )
     );
     await vi.waitFor(async () => {
-      await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+      await flush();
       expect(container.textContent).toContain("未发布");
     });
     expect(
@@ -552,7 +667,7 @@ it("目录取正文顶层标题，发布设置随数据生效", async () => {
       root.render(<ContentRenderer content={content} onOutline={value => (headings = value)} />)
     );
     await vi.waitFor(async () => {
-      await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+      await flush();
       expect(headings).toEqual([{ level: 2, title: "第一节" }]);
     });
   } finally {
@@ -588,7 +703,7 @@ module.exports.default=sdk.definePlugin({id:'example.widget',name:'示例',versi
   try {
     await act(async () => root.render(<ContentRenderer content={content} />));
     await vi.waitFor(async () => {
-      await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+      await flush();
       expect(container.querySelector("figure img")?.getAttribute("src")).toBe(url);
     });
     expect(container.querySelector("figure")?.dataset).toMatchObject({

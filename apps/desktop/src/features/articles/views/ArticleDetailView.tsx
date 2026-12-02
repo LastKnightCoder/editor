@@ -30,7 +30,6 @@ import {
   FileType,
   FileText,
   Image as ImageIcon,
-  ListTree,
   Maximize2,
   MessageSquare,
   Copy,
@@ -61,6 +60,11 @@ import ContentCollaborationControl, {
   type ContentCollaborationControlHandle,
 } from "@/components/ContentCollaborationControl";
 import useContentShared from "@/hooks/useContentShared";
+import {
+  PublicShareMark,
+  usePublicShareDialog,
+  usePublicShareMenuLabel,
+} from "@/features/public-share/views/PublicShareEntry";
 import useEditArticle from "@/hooks/useEditArticle";
 import useFlashcardCreation from "@/features/flashcards/hooks/useFlashcardCreation";
 import { useFeatureEnabled } from "@/app/featureQueries";
@@ -74,7 +78,8 @@ import {
   defaultArticleEventBus,
 } from "@/utils";
 import AddTag from "@/components/AddTag";
-import { ConfirmDialog, IconButton, Loading, Menu, Popover, cn, toast } from "@tau/ui";
+import { ConfirmDialog, IconButton, Loading, Menu, cn, toast } from "@tau/ui";
+import { useVideoDeleteImpact } from "@/features/video-note-share/components/VideoDeleteImpact";
 import { usePageMarginOutlineFits } from "@/hooks/usePageMargin";
 import { useContentViewport } from "@/hooks/useContentViewport";
 import { SYMMETRIC_PAGE_GRID_STYLE } from "@/utils/pageMargin";
@@ -85,6 +90,7 @@ import { ArticleSwitcher } from "../components/ArticleSwitcher";
 import { articleMorphKey } from "../morph";
 import {
   ContentOutline,
+  ContentOutlineRail,
   extractContentHeaders,
   resolveEditorHeaderAnchor,
   type OutlineHeader,
@@ -137,6 +143,8 @@ export function ArticleDetailView() {
   const editorRef = useRef<EditorRef>(null);
   const collaborationRef = useRef<ContentCollaborationControlHandle>(null);
   const shared = useContentShared(editingArticle?.contentId);
+  const { open: openPublicShare, dialog: publicShareDialog } = usePublicShareDialog(saveArticle);
+  const publicShareMenu = usePublicShareMenuLabel({ kind: "article", id });
   const getEditor = useCallback(() => editorRef.current?.getEditor(), []);
   /* 编辑历史页边注：与正文同纸的右栏，选中条目联动正文块标注（连接线画在纸面行容器内） */
   const paperRowRef = useRef<HTMLDivElement>(null);
@@ -156,6 +164,11 @@ export function ArticleDetailView() {
   useComposeInsightSync(composeSession, composing, insights);
   useComposeWriting(composeSession, { active: composing, content: editingArticle?.content });
   const [pendingDelete, setPendingDelete] = useState(false);
+  const videoDelete = useVideoDeleteImpact(
+    pendingDelete && editingArticle?.contentId
+      ? { kind: "content", id: editingArticle.contentId }
+      : null
+  );
   const [deleting, setDeleting] = useState(false);
   const { remove } = useArticleMutations();
   const uploadResource = useUploadResource();
@@ -299,11 +312,15 @@ export function ArticleDetailView() {
           onOpenArticle={articleId => navigator.push("article-detail", { id: articleId })}
           onDeleteCurrent={() => navigator.back()}
         />
+        <PublicShareMark
+          target={{ kind: "article", id: editingArticle.id }}
+          onOpen={() => openPublicShare({ kind: "article", id: editingArticle.id })}
+        />
       </span>
     );
     // navigator 引用稳定（dispatch 闭包）；回调闭包随 editingArticle 更新
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingArticle, navigator, t]);
+  }, [editingArticle, navigator, t, openPublicShare]);
   usePageBreadcrumb("article-detail", breadcrumbNode);
 
   /* 元信息行右侧 ⋯ 菜单（结构对齐卡片详情）：场景（高频）与协作在前，复制/导出居中，
@@ -365,6 +382,14 @@ export function ArticleDetailView() {
         >
           {t(shared ? "menu.members" : "menu.share")}
         </Menu.Item>
+        {isElectron && publicShareMenu && (
+          <Menu.Item
+            icon={<publicShareMenu.icon className="size-[15px] shrink-0" strokeWidth={1.75} />}
+            onSelect={() => openPublicShare({ kind: "article", id: editingArticle.id })}
+          >
+            {publicShareMenu.label}
+          </Menu.Item>
+        )}
         {isElectron && (
           <Menu.Item icon={<HistoryIcon className="size-[15px]" />} onSelect={() => history.open()}>
             {t("menu.history")}
@@ -464,7 +489,7 @@ export function ArticleDetailView() {
     );
     // 菜单回调闭包随 editingArticle/数据库名更新
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingArticle, databaseName, shared, t]);
+  }, [editingArticle, databaseName, shared, t, openPublicShare, publicShareMenu]);
 
   if (loadError) throw loadError;
   if (!editingArticle) {
@@ -473,7 +498,7 @@ export function ArticleDetailView() {
 
   const headers = extractContentHeaders(editingArticle.content);
   const showInlineOutline = !composing && headers.length > 0 && outlineFits;
-  const showPopoverOutline = !composing && headers.length > 0 && !outlineFits;
+  const showOutlineRail = !composing && headers.length > 0 && !outlineFits;
 
   const setComposing = (next: boolean) =>
     navigator.push("article-detail", {
@@ -515,6 +540,14 @@ export function ArticleDetailView() {
                 scrollRef={setScrollEl}
                 className="@container min-h-0 min-w-0 flex-1 border-r-[3px]"
               >
+                {showOutlineRail && (
+                  <ContentOutlineRail
+                    headers={headers}
+                    scrollEl={scrollEl}
+                    resolveAnchor={resolveAnchor}
+                    top={16}
+                  />
+                )}
                 <ArticleHero
                   article={editingArticle}
                   onTitleChange={title => {
@@ -558,29 +591,6 @@ export function ArticleDetailView() {
                           sourceTitle: editingArticle.title,
                         }}
                       />
-                      {showPopoverOutline && (
-                        <Popover
-                          placement="bottom-end"
-                          arrow={false}
-                          className="w-[240px] p-2"
-                          trigger={
-                            <IconButton
-                              title={t("menu.outline")}
-                              aria-label={t("menu.outline")}
-                              className="size-[30px]"
-                            >
-                              <ListTree className="size-4" />
-                            </IconButton>
-                          }
-                        >
-                          <ContentOutline
-                            headers={headers}
-                            scrollEl={scrollEl}
-                            resolveAnchor={resolveAnchor}
-                            className="w-full"
-                          />
-                        </Popover>
-                      )}
                       <IconButton
                         title={t("menu.history")}
                         aria-label={t("menu.history")}
@@ -685,13 +695,21 @@ export function ArticleDetailView() {
           title={editingArticle.title || `文章 #${editingArticle.id}`}
         />
 
+        {publicShareDialog}
+
         {/* 删除确认：确认后返回上一页 */}
         <ConfirmDialog
           open={pendingDelete}
           onOpenChange={setPendingDelete}
           title={t("action.delete")}
           context={editingArticle.title || t("fallback", { id: editingArticle.id })}
-          description={t("delete.description")}
+          description={
+            <>
+              {t("delete.description")}
+              {videoDelete.description}
+            </>
+          }
+          confirmDisabled={!videoDelete.ready}
           impact={t("delete.impact")}
           danger
           confirmText={t("delete.confirm")}

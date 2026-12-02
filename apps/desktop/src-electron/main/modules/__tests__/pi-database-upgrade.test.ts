@@ -1,6 +1,6 @@
 import MAIN_SCHEMA_SQL from "@tau/db-schema/schema/main.sql?raw";
 import { beforeAll, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -26,6 +26,7 @@ vi.mock("electron", () => ({
     getAppPath: () => paths.root,
     isPackaged: false,
     on: vi.fn(),
+    off: vi.fn(),
     whenReady: async () => {},
   },
   BrowserWindow: {
@@ -35,6 +36,7 @@ vi.mock("electron", () => ({
   },
   ipcMain: {
     handle: (name: string, handler: (...args: any[]) => any) => paths.handlers.set(name, handler),
+    removeHandler: (name: string) => paths.handlers.delete(name),
     on: vi.fn(),
   },
   protocol: {},
@@ -48,11 +50,26 @@ beforeAll(async () => {
   await import("../database");
   await import("../main-content-index-db");
 }, 30000);
+async function registerLibraries(names: string[]) {
+  for (const name of names) {
+    const filename = join(paths.root, name.endsWith(".db") ? name : name + ".db");
+    if (!existsSync(filename)) new Database(filename).close();
+  }
+  const { libraryRegistry } = await import("../../services/library-storage/host");
+  await libraryRegistry.registerLegacy(names);
+  const { initLocalContent } = await import("../content-runtime/composition");
+  initLocalContent();
+}
+async function closeLibraryRuntimes() {
+  (await import("../content-runtime/composition")).shutdownLocalContent();
+  (await import("../whiteboard-documents")).default.shutdown();
+}
 it("真实数据库 IPC 按会话库执行，checkpoint 被占用时拒绝关闭", async () => {
   const { default: database } = await import("../database");
   const a = new Database(join(paths.root, "a.db"), { timeout: 1 });
   const b = new Database(join(paths.root, "b.db"));
   for (const db of [a, b]) db.exec(MAIN_SCHEMA_SQL);
+  await registerLibraries(["a", "b"]);
   const legacy = a
     .prepare(
       "INSERT INTO operation(operation_time,operation_id,operation_content_type,operation_action)VALUES(1,42,'legacy-no-owner','update')"
@@ -96,19 +113,30 @@ it("真实数据库 IPC 按会话库执行，checkpoint 被占用时拒绝关闭
     reader.close();
     reader = undefined;
     expect(database.forceCheckpoint("a")).toBe(true);
+    const pendingIndex = database.ensureIndexDatabaseReady("a", "temporarily-closed");
+    database.databases.delete("a");
+    try {
+      expect(await pendingIndex).toBeNull();
+    } finally {
+      database.databases.set("a", a);
+    }
+    expect(await database.ensureIndexDatabaseReady("a", "reconnected")).not.toBeNull();
   } finally {
     reader?.close();
+    await (await import("../main-content-index-db")).default.closeDatabase("a");
     a.close();
     b.close();
     database.databases.clear();
     database.windowToDatabase.clear();
     paths.handlers.clear();
+    await closeLibraryRuntimes();
     rmSync(paths.root, { recursive: true, force: true });
   }
 });
 
 it("覆盖拒绝其他窗口及重载后迟到的旧请求，重连不切换活动库", async () => {
   paths.root = mkdtempSync(join(tmpdir(), "database-overwrite-"));
+  await registerLibraries(["A.db", "B.db", "candidate.db"]);
   const { default: database } = await import("../database");
   const { default: indexManager } = await import("../main-content-index-db");
   await database.init();
@@ -172,6 +200,7 @@ it("覆盖拒绝其他窗口及重载后迟到的旧请求，重连不切换活�
     database.databases.clear();
     database.windowToDatabase.clear();
     paths.handlers.clear();
+    await closeLibraryRuntimes();
     rmSync(paths.root, { recursive: true, force: true });
   }
 });
@@ -184,6 +213,7 @@ it.each(["connect", "download"])("%s：版本标记缺失不阻止开库且保�
     "CREATE TABLE chat_message(id INTEGER PRIMARY KEY, create_time INTEGER, update_time INTEGER, messages TEXT)"
   );
   legacy.close();
+  await registerLibraries(["data.db"]);
   const { default: database } = await import("../database");
   const { default: indexManager } = await import("../main-content-index-db");
   await database.init();
@@ -198,7 +228,7 @@ it.each(["connect", "download"])("%s：版本标记缺失不阻止开库且保�
   try {
     await Promise.all([connect(), connect()]);
     expect(open).toHaveBeenCalledTimes(1);
-    expect(database.databases.has("data")).toBe(true);
+    expect(database.getDatabase("data")?.open).toBe(true);
     // 开库补齐标记，不删除已有业务表。
     const verify = new Database(file);
     try {
@@ -213,12 +243,14 @@ it.each(["connect", "download"])("%s：版本标记缺失不阻止开库且保�
     database.databases.clear();
     database.windowToDatabase.clear();
     paths.handlers.clear();
+    await closeLibraryRuntimes();
     rmSync(paths.root, { recursive: true, force: true });
   }
 });
 
 it("同内容覆盖复用向量，原始字段变化后只补变化条目", async () => {
   paths.root = mkdtempSync(join(tmpdir(), "database-download-index-"));
+  await registerLibraries(["data.db"]);
   const { default: database } = await import("../database");
   const { default: indexManager } = await import("../main-content-index-db");
   const { default: queue } = await import("../main-content-vec-index-queue");
@@ -329,6 +361,7 @@ it("同内容覆盖复用向量，原始字段变化后只补变化条目", asyn
     if (main.open) main.close();
     await indexManager.closeDatabase("data.db");
     database.databases.delete("data.db");
+    await closeLibraryRuntimes();
     rmSync(paths.root, { recursive: true, force: true });
   }
 });
@@ -337,6 +370,7 @@ it.skipIf(process.env.TAU_DATABASE_RECONNECT_STRESS !== "1")(
   "真实 SQLite 连续覆盖向全部窗口发布新连接，并发读写拒绝所有旧连接",
   async () => {
     paths.root = mkdtempSync(join(tmpdir(), "database-reconnect-stress-"));
+    await registerLibraries(["A.db", "B.db", "candidate.db"]);
     const { default: database } = await import("../database");
     const { default: indexManager } = await import("../main-content-index-db");
     await database.init();
@@ -372,6 +406,7 @@ it.skipIf(process.env.TAU_DATABASE_RECONNECT_STRESS !== "1")(
       }));
       for (let round = 0; round < rounds; round++) {
         oldScopes.push({ toolDatabaseName: "A.db", toolDatabaseConnection: current.connectionId });
+        new Database(join(paths.root, "candidate.db")).close();
         const candidate = database.openDatabase("candidate.db", "normal");
         candidate
           .prepare("INSERT INTO calendar(create_time,update_time,title,color) VALUES(1,1,?,'blue')")
@@ -427,6 +462,7 @@ it.skipIf(process.env.TAU_DATABASE_RECONNECT_STRESS !== "1")(
       database.databases.clear();
       database.windowToDatabase.clear();
       paths.handlers.clear();
+      await closeLibraryRuntimes();
       rmSync(paths.root, { recursive: true, force: true });
     }
   },

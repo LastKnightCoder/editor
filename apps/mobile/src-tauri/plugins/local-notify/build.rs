@@ -7,6 +7,7 @@ const COMMANDS: &[&str] = &[
     "cancel_owner",
     "take_actions",
     "set_foreground_banner",
+    "post",
     "register_listener",
     "remove_listener",
 ];

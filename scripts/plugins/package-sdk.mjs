@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { cp, mkdir, readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { resolveCommand } from "./spawn-command.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const isWorkspaceSource = source => {
@@ -60,6 +61,18 @@ try {
   const unifiedEntry = path.join(root, "packages/plugins/src/unified.ts");
   const portableEntry = path.join(root, "packages/plugins/src/portable.ts");
   const backendEntry = path.join(root, "packages/plugins/src/backend.ts");
+  const agentEntries = Object.fromEntries(
+    [
+      "agent",
+      "agent-pi",
+      "agent-services",
+      "agent-plugin-services",
+      "agent-submissions",
+      "agent-protocol",
+      "agent-blobs",
+      "agent-blob-client",
+    ].map(name => [name, path.join(root, `packages/plugins/src/${name}.ts`)])
+  );
   const graph = ts.createProgram(
     [
       ...entries,
@@ -73,6 +86,7 @@ try {
       portableEntry,
       unifiedEntry,
       backendEntry,
+      ...Object.values(agentEntries),
     ],
     options
   );
@@ -137,7 +151,13 @@ try {
         : (declarations.get(source) ??
           (source.endsWith(".d.ts") ? await readFile(source, "utf8") : undefined));
       if (!text) throw new Error(`缺少声明产物：${source}`);
-      const file = ts.createSourceFile(source, text, ts.ScriptTarget.Latest, true);
+      const file = ts.createSourceFile(
+        targetOf(source),
+        text,
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TS
+      );
       const edits = [];
       const pending = [];
       function visit(node) {
@@ -208,6 +228,7 @@ try {
       await copyDeclaration(publishEntry);
       await copyDeclaration(clientEntry);
       await copyDeclaration(artifactsEntry);
+      for (const entry of Object.values(agentEntries)) await copyDeclaration(entry);
       await writeFile(path.join(directory, "publish-data.js"), "export {};\n");
       await build({
         absWorkingDir: root,
@@ -217,6 +238,7 @@ try {
           package: packageEntry,
           portable: portableEntry,
           unified: unifiedEntry,
+          ...agentEntries,
         },
         outdir: directory,
         bundle: true,
@@ -252,6 +274,12 @@ try {
                   "./portable": { types: "./" + targetOf(portableEntry), default: "./portable.js" },
                   "./unified": { types: "./" + targetOf(unifiedEntry), default: "./unified.js" },
                   "./backend": { types: "./" + targetOf(backendEntry), default: "./runtime.js" },
+                  ...Object.fromEntries(
+                    Object.entries(agentEntries).map(([name, entry]) => [
+                      "./" + name,
+                      { types: "./" + targetOf(entry), default: `./${name}.js` },
+                    ])
+                  ),
                   "./sync": { types: "./" + targetOf(syncEntry), default: "./runtime.js" },
                   "./publish-data": {
                     types: "./" + targetOf(publishEntry),
@@ -300,18 +328,13 @@ try {
         await readFile(path.join(root, "packages/themes/src/tailwind.css"))
       );
     }
-    const npmCli =
-      process.platform === "win32"
-        ? path.join(path.dirname(process.execPath), "node_modules/npm/bin/npm-cli.js")
-        : undefined;
-    execFileSync(
-      npmCli ? process.execPath : "npm",
-      [...(npmCli ? [npmCli] : []), "pack", "--ignore-scripts", "--pack-destination", output],
-      {
-        cwd: directory,
-        stdio: "pipe",
-      }
-    );
+    const [npmExecutable, npmArgs] = resolveCommand("npm", [
+      "pack",
+      "--ignore-scripts",
+      "--pack-destination",
+      output,
+    ]);
+    execFileSync(npmExecutable, npmArgs, { cwd: directory, stdio: "pipe" });
     console.log(
       `@tau/${name}: ${visited.size} 个声明文件，${Object.keys(dependencies).length} 个公开类型依赖`
     );

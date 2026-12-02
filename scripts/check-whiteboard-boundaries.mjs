@@ -261,6 +261,8 @@ const authorFiles = new Set([
   "extensions/versions.ts",
   "extensions/context.ts",
   "extensions/authorHooks.ts",
+  "extensions/ElementTextField.tsx",
+  "extensions/elementTextFieldService.ts",
   "extensions/events.ts",
   "extensions/standard-schema.ts",
   "types/element.ts",

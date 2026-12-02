@@ -1,9 +1,12 @@
 import { invoke } from "@/electron";
 import { withModule } from "@/commands/module-init";
+import { bindDatabaseCommands } from "@/services/command-context";
+import type { LibraryFileContext } from "@/commands/contracts/library-storage";
 function fileCall<T>(channel: string, ...args: unknown[]): Promise<T> {
   return withModule("file", () => invoke<T>(channel, ...args));
 }
 import {
+  CHUNK_BYTES,
   uploadChunkedFile,
   downloadChunkedFile,
   type ChunkDownloadOptions,
@@ -72,3 +75,25 @@ export const syncFileSize = (filePath: string) => fileCall<number>("sync:file-si
 
 export const copySyncFile = (source: string, target: string) =>
   fileCall<void>("sync:file-copy", source, target);
+
+export async function writeBlobToLocalFile(
+  target: string,
+  blob: Blob,
+  context: LibraryFileContext
+) {
+  const call = bindDatabaseCommands({ invoke }, context).invoke;
+  await withModule("file", async () => {
+    try {
+      await call("sync:file-write", target, 0, new Uint8Array());
+      for (let offset = 0; offset < blob.size; offset += CHUNK_BYTES) {
+        const bytes = new Uint8Array(await blob.slice(offset, offset + CHUNK_BYTES).arrayBuffer());
+        await call("sync:file-write", target, offset, bytes);
+      }
+    } catch (error) {
+      await call("remove-file", target).catch(cleanup =>
+        console.warn("资源暂存文件清理失败", cleanup)
+      );
+      throw error;
+    }
+  });
+}

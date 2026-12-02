@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import {
   isQuerySource,
   readQueryDefinition,
+  legacyQueryDetail,
   type QueryColumnType,
   type QueryDefinition,
   type QueryReadPage,
@@ -11,11 +12,14 @@ import {
   type QueryValue,
 } from "@tau/shared/query-database";
 import type { ColumnDef } from "@tau/shared/database-types";
+import { isDerivedFieldType, tableRowTitles } from "@tau/database/model";
+import { dataFieldModels } from "./field-models";
 import PluginDataTable from "./plugin-data";
 import PluginReadonlyTable from "./plugin-data-readonly";
 import type { PluginDataEntity, PluginReadonlyEntity } from "@/types/plugin-data";
 import { basename } from "node:path";
 import { readProjectDocuments, readQueryDiary } from "../query-database-sources";
+import { readQueryDetail } from "../query-database-detail";
 import { asynchronousDatabaseCommand } from "../database-command";
 import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
 import Operation from "./operation";
@@ -45,6 +49,10 @@ export default class DataTableQueryTable {
         async (db: Database.Database, request: QueryReadRequest) => this.read(db, request)
       ),
       "data-table-query:update": this.update.bind(this),
+      "data-table-query:detail": (
+        db: Database.Database,
+        target: Parameters<typeof readQueryDetail>[1]
+      ) => readQueryDetail(db, target),
     };
   }
   static get(db: Database.Database, tableId: number) {
@@ -95,6 +103,25 @@ export default class DataTableQueryTable {
     db: Database.Database,
     request: QueryReadRequest
   ): QueryReadPage | Promise<QueryReadPage> {
+    const attachDetails = (page: QueryReadPage): QueryReadPage => {
+      if (page.details) return page;
+      return {
+        ...page,
+        details: Object.fromEntries(
+          page.items.map(item => [
+            item.id,
+            legacyQueryDetail([{ key: "source", title: "来源", type: "entity" }], item),
+          ])
+        ),
+      };
+    };
+    const page = this.readPage(db, request);
+    return page instanceof Promise ? page.then(attachDetails) : attachDetails(page);
+  }
+  private static readPage(
+    db: Database.Database,
+    request: QueryReadRequest
+  ): QueryReadPage | Promise<QueryReadPage> {
     if (!isQuerySource(request?.source)) throw new Error("未知的数据来源");
     if (
       request.cursor !== undefined &&
@@ -126,6 +153,12 @@ export default class DataTableQueryTable {
               wordCount: record.wordCount,
             },
           ],
+          details: {
+            [`${record.contentId}:${record.createdAt}`]: {
+              kind: "content",
+              ref: { contentId: record.contentId, createdAt: record.createdAt },
+            },
+          },
         };
       });
     }
@@ -213,10 +246,12 @@ export default class DataTableQueryTable {
       const tableId = numeric(options.tableId, "tableId");
       if (this.get(db, tableId)) throw new Error("当前仅支持读取普通数据库");
       const record = db
-        .prepare("SELECT columns,rows FROM data_tables WHERE id=? AND ref_count>0")
-        .get(tableId) as { columns: string; rows: string } | undefined;
+        .prepare("SELECT columns,rows,create_time FROM data_tables WHERE id=? AND ref_count>0")
+        .get(tableId) as { columns: string; rows: string; create_time: number } | undefined;
       if (!record) throw new Error("数据库不存在");
-      const columns = JSON.parse(record.columns) as ColumnDef[];
+      const columns = (JSON.parse(record.columns) as ColumnDef[]).filter(
+        column => !isDerivedFieldType(column.type)
+      );
       const rows = JSON.parse(record.rows) as QueryRecord[];
       const offset = request.cursor ? numeric(request.cursor, "游标") : 0;
       const typeMap: Record<string, QueryColumnType> = {
@@ -226,8 +261,35 @@ export default class DataTableQueryTable {
         date: "date",
         select: "select",
         multiSelect: "multiSelect",
+        // 关联按目标行标题列出，查询里可按名字筛选
+        relation: "multiSelect",
+      };
+      const titleCache = new Map<number, Map<string, string>>();
+      const relationTitles = (targetId: number) => {
+        const cached = titleCache.get(targetId);
+        if (cached) return cached;
+        const target = db
+          .prepare("SELECT columns,rows FROM data_tables WHERE id=? AND ref_count>0")
+          .get(targetId) as { columns: string; rows: string } | undefined;
+        const targetColumns = JSON.parse(target?.columns || "[]") as ColumnDef[];
+        const titles = tableRowTitles(
+          { columns: targetColumns, rows: JSON.parse(target?.rows || "[]") },
+          dataFieldModels
+        );
+        titleCache.set(targetId, titles);
+        return titles;
       };
       const readCell = (column: ColumnDef, value: QueryValue): QueryValue => {
+        if (column.type === "relation") {
+          const targetId = (column.config as { targetTableId?: unknown } | undefined)
+            ?.targetTableId;
+          if (typeof targetId !== "number" || !Array.isArray(value)) return [];
+          const titles = relationTitles(targetId);
+          return value.flatMap(id => {
+            const title = typeof id === "string" ? titles.get(id) : undefined;
+            return title ? [title] : [];
+          });
+        }
         if (column.type === "date" && value && typeof value === "object" && !Array.isArray(value))
           return value.start ?? null;
         if (column.type === "select" || column.type === "multiSelect") {
@@ -239,6 +301,20 @@ export default class DataTableQueryTable {
         return value;
       };
       return {
+        details: Object.fromEntries(
+          rows.slice(offset, offset + 200).map(row => [
+            String(row.id),
+            {
+              kind: "entity",
+              ref: {
+                kind: "table-row",
+                tableId,
+                rowId: String(row.id),
+                createdAt: record.create_time,
+              },
+            },
+          ])
+        ),
         items: rows.slice(offset, offset + 200).map(row => ({
           id: String(row.id),
           ...Object.fromEntries(

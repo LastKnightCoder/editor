@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>公开分享 · 阅读页设计稿</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="sharing.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  /* 浏览器外壳 */
+  .browser { background: var(--surface); border-radius: 12px; box-shadow: var(--shadow-card); overflow: hidden; }
+  .browser .chrome { height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 12px; box-shadow: inset 0 -1px 0 var(--line-2); }
+  .browser .chrome .dots { display: flex; gap: 6px; } .browser .chrome .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-1); }
+  .browser .chrome .addr { flex: 1; max-width: 420px; margin: 0 auto; height: 22px; border-radius: 6px; border: 1px solid var(--line-1); font: 11.5px var(--mono); color: var(--ink-2); display: flex; align-items: center; gap: 6px; padding: 0 8px; }
+  .viewport { background: var(--page); height: 720px; overflow: auto; }
+  .viewport.phone { height: 700px; }
+
+  /* 阅读页本体：纸面居中，正文 680 */
+  .rd-top { height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 20px; position: sticky; top: 0; background: color-mix(in srgb, var(--page) 88%, transparent); backdrop-filter: blur(8px); z-index: 2; }
+  .rd-top .crumb { flex: 1; min-width: 0; font-size: 12.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .paper { max-width: 760px; margin: 8px auto 40px; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow-card); padding: 48px 56px 40px; }
+  .paper h1 { font-size: 30px; line-height: 1.3; margin: 0 0 10px; letter-spacing: .01em; }
+  .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--ink-3); margin-bottom: 28px; }
+  .meta span { display: inline-flex; align-items: center; gap: 5px; }
+  .prose { font-size: 15.5px; line-height: 1.85; color: var(--ink-1); }
+  .prose h2 { font-size: 20px; margin: 30px 0 10px; }
+  .prose p { margin: 0 0 14px; }
+  .prose blockquote { margin: 0 0 14px; padding: 2px 0 2px 14px; box-shadow: inset 3px 0 0 var(--line-1); color: var(--ink-2); }
+  .fig { margin: 18px 0; } .fig .img { aspect-ratio: 16/8; border-radius: 10px; border: 1px solid var(--line-1); background: linear-gradient(160deg, color-mix(in srgb, var(--info) 18%, var(--surface)), color-mix(in srgb, var(--accent) 14%, var(--surface))); position: relative; overflow: hidden; }
+  .fig .img svg.chart { position: absolute; inset: 14% 6% 10%; width: 88%; height: 76%; }
+  .fig figcaption { font-size: 12.5px; color: var(--ink-3); text-align: center; margin-top: 6px; }
+  .fig .img.loading { background: var(--surface-hover); }
+  .math { text-align: center; font-family: "Times New Roman", serif; font-size: 19px; font-style: italic; margin: 18px 0; color: var(--ink-1); }
+
+  /* 插件块 */
+  .pblk { margin: 18px 0; border: 1px solid var(--line-1); border-radius: 12px; overflow: hidden; }
+  .pblk .bar2 { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px 0 12px; font-size: 12px; color: var(--ink-3); box-shadow: inset 0 -1px 0 var(--line-2); }
+  .pblk .bar2 .sp { flex: 1; }
+  .mm { height: 220px; position: relative; }
+  .mm .n { position: absolute; transform: translate(-50%, -50%); padding: 4px 12px; border-radius: 99px; border: 1px solid var(--line-1); background: var(--surface); font-size: 12.5px; white-space: nowrap; }
+  .mm .n.root { border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  .mm svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .ph-blk { margin: 18px 0; border: 1px dashed var(--line-1); border-radius: 12px; padding: 16px 18px; display: flex; gap: 12px; align-items: flex-start; color: var(--ink-2); font-size: 13px; }
+  .ph-blk .i { color: var(--ink-3); margin-top: 2px; }
+  .ph-blk b { display: block; color: var(--ink-1); font-weight: 500; }
+  .skel { height: 140px; border-radius: 12px; border: 1px solid var(--line-1); margin: 18px 0; display: grid; place-items: center; color: var(--ink-3); font-size: 12.5px; }
+  .rd-foot { max-width: 760px; margin: 0 auto 40px; display: flex; gap: 14px; padding: 0 8px; font-size: 12px; color: var(--ink-3); }
+  .rd-foot a { color: var(--ink-3); text-decoration: none; } .rd-foot a:hover { color: var(--ink-1); }
+
+  /* 手机 */
+  .phone-wrap { width: 390px; margin: 0 auto; }
+  .phone .rd-top { padding: 0 14px; }
+  .phone .paper { margin: 0; border-radius: 0; box-shadow: none; padding: 22px 20px 30px; }
+  .phone .paper h1 { font-size: 23px; }
+  .phone .prose { font-size: 15.5px; }
+  .phone .mm { height: 180px; }
+
+  /* 状态页 */
+  .status { height: 340px; display: grid; place-items: center; text-align: center; background: var(--page); }
+  .status .i { width: 30px; height: 30px; color: var(--ink-3); margin-bottom: 10px; }
+  .status h4 { margin: 0 0 6px; font-size: 17px; }
+  .status p { margin: 0 auto; max-width: 340px; color: var(--ink-2); font-size: 13px; }
+  .status .home { margin-top: 18px; font-size: 12px; color: var(--ink-3); }
+</style>
+</head>
+<body>
+<div class="sheet">
+<header>
+  <h1>公开分享 · 阅读页</h1>
+  <p>share.taunote.app/&lt;shareId&gt;。只读展示发布时的快照，正文排版与插件交互保留；图片独立加载，插件不可用只影响所在块。页面不显示资料库名、本机路径或任何管理入口。</p>
+</header>
+<nav class="toolbar-top">
+  <a href="client.html">客户端</a><a class="on" href="reader.html">公开阅读页</a><a href="admin.html">运营后台</a>
+  <span style="flex:1"></span>
+  <button onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'cream' ? 'cocoa' : 'cream'">切换明暗（跟随访客系统）</button>
+</nav>
+
+<section class="part">
+  <h2>1 · 桌面宽度 <small>正文 760 纸面居中；同一页里展示几种块状态</small></h2>
+  <p class="note">顶部只有标题缩略和「复制链接」；思维导图可拖动、折叠，状态只留在访客本地。自定义插件未上传或加载失败时，该块显示占位，其余正文照常。作者选择不包含的本地文件同样显示占位。页脚有「举报」，带上分享 ID 进入运营后台的待处理列表。</p>
+  <div class="browser">
+    <div class="chrome"><div class="dots"><i></i><i></i><i></i></div><div class="addr"><i data-lucide="lock" class="i s"></i>share.taunote.app/k7Qm2vXa</div></div>
+    <div class="viewport">
+      <div class="rd-top"><span class="crumb">《置身事内》读书笔记</span><button class="btn sm ghost"><i data-lucide="link" class="i s"></i>复制链接</button></div>
+      <article class="paper">
+        <h1>《置身事内》读书笔记</h1>
+        <div class="meta"><span><i data-lucide="calendar" class="i s"></i>2026 年 11 月 28 日发布</span><span><i data-lucide="clock" class="i s"></i>约 12 分钟</span></div>
+        <div class="prose">
+          <p>这本书把地方政府放在经济发展的中心位置来讲。读完最深的印象是：土地、财政与基建三件事，在中国是一套连在一起的机制，单看任何一件都会误判。</p>
+          <h2>一、土地财政</h2>
+          <p>分税制改革后，地方财政收入占比下降，但支出责任没有同步下降。缺口靠什么补？答案是土地出让。</p>
+          <figure class="fig"><div class="img"><svg class="chart" viewBox="0 0 300 100" preserveAspectRatio="none"><polyline fill="none" stroke="var(--accent)" stroke-width="2" points="0,90 30,84 60,78 90,70 120,58 150,52 180,40 210,30 240,22 270,26 300,38" /><polyline fill="none" stroke="var(--info)" stroke-width="2" stroke-dasharray="4 3" points="0,92 50,88 100,80 150,72 200,66 250,60 300,58" /></svg></div><figcaption>图 1　土地出让收入与地方本级税收走势</figcaption></figure>
+          <blockquote>土地出让收入不是税，却比很多税更像地方政府的「第二财政」。</blockquote>
+          <div class="pblk">
+            <div class="bar2"><i data-lucide="git-fork" class="i s"></i>思维导图<span class="sp"></span><span class="ib" title="适应宽度"><i data-lucide="maximize-2"></i></span><span class="ib" title="全屏"><i data-lucide="expand"></i></span></div>
+            <div class="mm">
+              <svg viewBox="0 0 680 220" preserveAspectRatio="none"><g fill="none" stroke="var(--line-1)" stroke-width="1.5"><path d="M340 110 C 260 110, 240 50, 170 50" /><path d="M340 110 C 260 110, 240 170, 170 170" /><path d="M340 110 C 420 110, 440 50, 510 50" /><path d="M340 110 C 420 110, 440 170, 510 170" /></g></svg>
+              <span class="n root" style="left:50%;top:50%">地方政府的三件事</span>
+              <span class="n" style="left:25%;top:23%">土地出让</span><span class="n" style="left:25%;top:77%">城投平台</span>
+              <span class="n" style="left:75%;top:23%">招商引资 ▸</span><span class="n" style="left:75%;top:77%">基础设施</span>
+            </div>
+          </div>
+          <p>用公式粗略表示地方可支配财力：</p>
+          <div class="math">F = T<sub>local</sub> + R<sub>transfer</sub> + L<sub>land</sub> + D<sub>debt</sub></div>
+          <h2>二、城投与债务</h2>
+          <div class="ph-blk"><i data-lucide="puzzle" class="i"></i><div><b>此内容无法在分享页显示</b>这里原本是「课堂时间轴」插件的内容，作者没有随分享发布这个插件。</div></div>
+          <div class="ph-blk"><i data-lucide="film" class="i"></i><div><b>视频未随分享发布</b>课堂录像.mp4</div></div>
+          <div class="skel"><span><i data-lucide="loader" class="i s"></i> 正在加载「Typst 排版」…</span></div>
+          <div class="ph-blk"><i data-lucide="refresh-ccw" class="i"></i><div><b>「数学图形」暂时没能加载</b>可能是网络问题。<a class="link">重试</a></div></div>
+          <figure class="fig"><div class="img loading"></div><figcaption>图 2　城投债规模（图片加载中，占位保持比例，不跳动）</figcaption></figure>
+        </div>
+      </article>
+      <footer class="rd-foot"><span>用 Tau 笔记分享</span><span style="flex:1"></span><a href="#"><i data-lucide="flag" class="i s"></i> 举报</a></footer>
+    </div>
+  </div>
+</section>
+<section class="part">
+  <h2>2 · 手机宽度 <small>纸面去掉外框铺满，插件块保持可交互</small></h2>
+  <div class="grid">
+    <div class="phone-wrap">
+      <div class="browser phone">
+        <div class="chrome"><div class="addr" style="max-width:none"><i data-lucide="lock" class="i s"></i>share.taunote.app/k7Qm2vXa</div></div>
+        <div class="viewport phone">
+          <div class="rd-top"><span class="crumb">《置身事内》读书笔记</span><span class="ib"><i data-lucide="link"></i></span></div>
+          <article class="paper">
+            <h1>《置身事内》读书笔记</h1>
+            <div class="meta"><span>2026 年 11 月 28 日发布</span><span>约 12 分钟</span></div>
+            <div class="prose">
+              <p>这本书把地方政府放在经济发展的中心位置来讲。土地、财政与基建三件事是一套连在一起的机制。</p>
+              <figure class="fig"><div class="img"><svg class="chart" viewBox="0 0 300 100" preserveAspectRatio="none"><polyline fill="none" stroke="var(--accent)" stroke-width="2" points="0,90 40,82 80,74 120,58 160,48 200,32 240,22 300,36" /></svg></div><figcaption>图 1　土地出让收入走势</figcaption></figure>
+              <div class="pblk"><div class="bar2"><i data-lucide="git-fork" class="i s"></i>思维导图<span class="sp"></span><span class="ib"><i data-lucide="expand"></i></span></div>
+                <div class="mm"><svg viewBox="0 0 350 180" preserveAspectRatio="none"><g fill="none" stroke="var(--line-1)" stroke-width="1.5"><path d="M175 90 C 130 90, 120 40, 80 40" /><path d="M175 90 C 130 90, 120 140, 80 140" /><path d="M175 90 C 220 90, 230 40, 270 40" /></g></svg><span class="n root" style="left:50%;top:50%">三件事</span><span class="n" style="left:22%;top:22%">土地</span><span class="n" style="left:22%;top:78%">城投</span><span class="n" style="left:78%;top:22%">招商 ▸</span></div>
+              </div>
+              <div class="ph-blk"><i data-lucide="puzzle" class="i"></i><div><b>此内容无法在分享页显示</b>作者没有随分享发布所需插件。</div></div>
+            </div>
+          </article>
+          <footer class="rd-foot" style="padding:0 20px"><span>用 Tau 笔记分享</span><span style="flex:1"></span><a href="#">举报</a></footer>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="cap"><b>举报</b> 页脚点开的应用内浮层，不需要登录</p>
+      <div class="backdrop"><div class="dialog" style="max-width:400px">
+        <div class="hd"><h3>举报这条分享</h3><span class="ib"><i data-lucide="x"></i></span></div>
+        <div class="bd">
+          <div class="opt on"><i class="radio"></i><div><b>侵犯版权或他人权利</b></div></div>
+          <div class="opt"><i class="radio"></i><div><b>违法或有害内容</b></div></div>
+          <div class="opt"><i class="radio"></i><div><b>垃圾信息或诈骗</b></div></div>
+          <div class="opt"><i class="radio"></i><div><b>其他</b></div></div>
+          <label class="lbl">补充说明（可选）</label><textarea class="field" placeholder="例如原作品链接"></textarea>
+          <label class="lbl">联系邮箱（可选，用于回复处理结果）</label><input class="field" />
+        </div>
+        <div class="ft"><span class="sp"></span><button class="btn ghost">取消</button><button class="btn primary">提交</button></div>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<section class="part">
+  <h2>3 · 无法查看时 <small>只说明结果，不显示原文、标题、作者信息或错误栈</small></h2>
+  <p class="note">作者取消和平台停用分开表达。状态页不带标题，避免已停用内容通过页面标题或社交卡片继续传播；分享卡片（og）同样只返回通用文案。</p>
+  <div class="grid">
+    <div><p class="cap"><b>链接不存在</b> 404</p><div class="win status"><div><i data-lucide="link-2-off"></i><h4>找不到这条分享</h4><p>链接可能输入有误。</p><div class="home">share.taunote.app</div></div></div></div>
+    <div><p class="cap"><b>作者已取消分享</b> 410</p><div class="win status"><div><i data-lucide="eye-off"></i><h4>这条分享已被作者取消</h4><p>内容不再公开。</p><div class="home">share.taunote.app</div></div></div></div>
+    <div><p class="cap"><b>平台停止公开</b> 451 / 403</p><div class="win status"><div><i data-lucide="shield-alert"></i><h4>此内容已停止公开</h4><p>这条分享不符合公开分享的使用规则，已被平台停止公开。</p><div class="home">share.taunote.app</div></div></div></div>
+    <div><p class="cap"><b>服务暂不可用</b> 503</p><div class="win status"><div><i data-lucide="cloud-off"></i><h4>暂时无法打开</h4><p>分享服务出现问题，请稍后再试。</p><button class="btn" style="margin-top:14px">重新加载</button></div></div></div>
+  </div>
+</section>
+</div>
+<script>lucide.createIcons();</script>
+</body>
+</html>

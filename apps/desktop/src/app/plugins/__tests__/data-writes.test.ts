@@ -110,6 +110,55 @@ describe("插件写入适配", () => {
     expect(conversationKey).toBe("plugin:weekly");
   });
 
+  it("日程地点在插件查询和写入结果中保留，清除字段传到业务命令", async () => {
+    const event = {
+      eventId: 7,
+      createdAt: 10,
+      revision: "r1",
+      title: "评审",
+      start: "2026-12-04",
+      end: "2026-12-05",
+      allDay: true,
+      calendarId: 1,
+      writable: true,
+      location: "https://meet.example.com/room#work",
+    };
+    electron.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === "task-assistant:read") return { items: [event] };
+      if (channel === "task-assistant:preflight") return args[1];
+      if (channel === "task-assistant:write")
+        return { requestId: "x", status: "succeeded", result: event };
+      throw new Error(`未预期的调用 ${channel}`);
+    });
+    const data = createDesktopData(DATABASE);
+    const page = await data.calendar(context, { view: "stored", limit: 50 });
+    expect(page.items[0]).toMatchObject({ id: "7:10", location: event.location });
+    const created = await data.writeCalendar(context, {
+      action: "create",
+      input: {
+        title: event.title,
+        start: event.start,
+        end: event.end,
+        allDay: event.allDay,
+        location: event.location,
+      },
+    });
+    expect(created).toMatchObject({ id: "7:10", location: event.location });
+    await data.writeCalendar(context, {
+      action: "update",
+      id: "7:10",
+      expectedRevision: "r1",
+      patch: { location: null },
+    });
+    const writes = electron.invoke.mock.calls.filter(
+      ([channel]) => channel === "task-assistant:write"
+    );
+    expect(writes.map(([, name, input]) => [name, input])).toEqual([
+      ["create_calendar_event", expect.objectContaining({ location: event.location })],
+      ["update_calendar_event", expect.objectContaining({ eventId: 7, patch: { location: null } })],
+    ]);
+  });
+
   it("正文身份含实例样式后缀时仍读取原任务并保留不透明身份", async () => {
     const taskRef = {
       kind: "document" as const,

@@ -4,14 +4,16 @@
  */
 
 import { create } from "zustand";
-import type { ImportTarget } from "@/utils/content-transfer/batch-import";
+import type { ImportTarget } from "@tau/content-import";
 import type { ExportScope } from "@/services/markdown-export";
 
 export interface ImportWizardRequest {
+  projectId?: number;
+  parentItemId?: number;
   /** 锁定导入目标（从卡片 / 文章页进入）；缺省由用户选择 */
   target?: ImportTarget;
-  /** 已知来源（拖入）时跳过选择 */
-  sourcePath?: string;
+  /** 已知来源（拖入的文件夹 / ZIP，或多个文件）时跳过选择 */
+  sourcePath?: string | readonly string[];
 }
 
 export interface MarkdownExportRequest {

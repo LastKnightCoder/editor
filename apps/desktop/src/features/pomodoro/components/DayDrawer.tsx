@@ -1,7 +1,7 @@
 import { pomoText, pomoValue, usePomodoroI18n, pomoFormat } from "../i18n";
 /**
  * 当天明细抽屉（非模态 Drawer，盖在账本右侧；不压暗账本，可边看边点其他天，Esc 经页面浮层仲裁关闭）：
- * 选中日的记录行 + 按预设分布。行尾时长可点修改；右键菜单改时长 / 删除
+ * 选中日的记录行 + 按预设分布。同一循环组的相邻记录在预设点之间画细连线。行尾时长可点修改；右键菜单改时长 / 删除
  * （删除立即从视图消失，Toast 撤销，稍后才落库）。
  */
 
@@ -111,10 +111,12 @@ export function DayDrawer({
           </span>
         </div>
       )}
-      {sessions.map(s => (
+      {sessions.map((s, i) => (
         <SessionRow
           key={s.id}
           session={s}
+          linkUp={s.cycleId != null && sessions[i - 1]?.cycleId === s.cycleId}
+          linkDown={s.cycleId != null && sessions[i + 1]?.cycleId === s.cycleId}
           name={s.boundTitle ? `${nameOf(s.presetId)} · ${s.boundTitle}` : nameOf(s.presetId)}
           exists={presetsById.has(s.presetId)}
           onEditFocus={onEditFocus}
@@ -159,10 +161,15 @@ export function SessionRow({
   session,
   name,
   exists,
+  linkUp,
+  linkDown,
   onEditFocus,
   onDelete,
 }: {
   session: PomodoroSession;
+  /** 与上 / 下一行同属一个循环组：在预设点上下画连线 */
+  linkUp?: boolean;
+  linkDown?: boolean;
   name: string;
   exists: boolean;
   onEditFocus(session: PomodoroSession, anchor: HTMLElement): void;
@@ -198,7 +205,15 @@ export function SessionRow({
             {formatHM(session.startTime)}
             <span className="text-ink-3">–{formatHM(session.endTime ?? session.startTime)}</span>
           </span>
-          <PresetDot presetId={session.presetId} exists={exists} />
+          <span className="relative grid flex-none place-items-center self-stretch">
+            {linkUp && (
+              <i className="bg-line-1 absolute top-0 bottom-1/2 left-1/2 mb-1.5 w-px -translate-x-1/2" />
+            )}
+            {linkDown && (
+              <i className="bg-line-1 absolute top-1/2 bottom-0 left-1/2 mt-1.5 w-px -translate-x-1/2" />
+            )}
+            <PresetDot presetId={session.presetId} exists={exists} />
+          </span>
           {/* min-w-0：名字随空间截断，整行不溢出——溢出量随时长文本变化会让各行右缘错位 */}
           <span
             title={name}

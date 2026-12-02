@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<title>数据库存储 · 位置不可用</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<link rel="stylesheet" href="library.css" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  /* 新建表单直接摊在页面上：一张纸面卡，不弹窗 */
+  .fresh { background: var(--surface); box-shadow: var(--shadow-card); border-radius: 14px; padding: 18px 18px 16px; margin-top: 4px; }
+  .fresh .fsec:first-child { margin-top: 0; }
+  .fresh .ffoot { margin-top: 16px; }
+  .gone { margin-top: 10px; font-size: 12.5px; color: var(--ink-3); display: flex; gap: 6px; align-items: flex-start; }
+  .gone svg.lucide { width: 14px; height: 14px; margin-top: 2px; flex: none; }
+  /* 本机其他库：一行按钮，不再单独占一张选项卡 */
+  .others { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; font-size: 13px; color: var(--ink-2); }
+  .others .btn svg.lucide { width: 14px; height: 14px; }
+  /* 「文件其实还在？」折叠段 */
+  .fold { margin-top: 22px; border-top: 1px solid var(--line-1); padding-top: 12px; }
+  .fold > button { all: unset; cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); font-weight: 600; }
+  .fold > button:hover { color: var(--ink-1); }
+  .fold > button svg.lucide { width: 14px; height: 14px; transition: transform .15s; }
+  .fold.open > button svg.lucide { transform: rotate(90deg); }
+  .fold .fold-sub { font-size: 12.5px; color: var(--ink-3); margin: 2px 0 0 20px; }
+  .fold .fold-body { margin: 10px 0 0; }
+  .fold .acts { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { mount, ic, anno, esc, pathHtml, gateWin, LIB, OTHERS } from "./shared.js";
+
+const SCENES = [
+  ["deleted", "1 文件夹被删（默认）"],
+  ["found", "2 展开「文件还在？」"],
+  ["mismatch", "3 重新定位选错了"],
+  ["busy", "4 正在创建"],
+  ["drive", "5 整块磁盘不在"],
+  ["legacy", "6 早期版本库"],
+  ["catalog", "7 登记读取失败"],
+];
+
+const NOTES = {
+  deleted: `<h3>文件夹被删（默认）</h3><ul>
+    <li>判定：库文件夹不存在，但它的上级文件夹 <code>E:\\TauData</code> 还在 → 多半是用户自己删的，新建放第一位</li>
+    <li>新建表单直接摊在页面上，名称和位置预填原来的值，点一下「创建并打开」就能继续用</li>
+    <li>允许与原库同名：新库创建成功后，原来那条登记自动移出列表（文件本来就不在了）</li>
+    <li>本机其他库收成一行按钮；「打开已有…」放在表单左侧</li>
+    <li>重试 / 重新定位折叠进「文件其实还在？」，不跟新建抢位置</li></ul>`,
+  found: `<h3>展开「文件还在？」</h3><ul><li>给真的只是移走或换了盘的人：重试、重新定位</li><li>重新定位走现有身份校验</li></ul>`,
+  mismatch: `<h3>重新定位选错了</h3><ul><li>relocate 返回 identity-mismatch，错误就地显示在折叠段里</li><li>没有更改任何登记</li></ul>`,
+  busy: `<h3>正在创建</h3><ul><li>表单只读，其他按钮不可用</li><li>失败时停在本页，沿用 CreateLibraryForm 的失败提示与重试</li></ul>`,
+  drive: `<h3>整块磁盘不在</h3><ul>
+    <li>判定：上级文件夹也不存在（典型是 <code>E:\\</code> 盘符或 <code>/Volumes/xxx</code> 不在）→ 多半是移动硬盘没接</li>
+    <li>顺序反过来：重试为主按钮；新建收进折叠段「不再需要它了？」</li>
+    <li>新建位置默认改成本机默认位置，因为原来的盘不可写</li></ul>`,
+  legacy: `<h3>早期版本库</h3><ul><li>单个 .db 文件的库不能重新定位，折叠段里只剩重试</li><li>上级是应用目录，总是存在 → 走「被删」版式</li></ul>`,
+  catalog: `<h3>登记读取失败</h3><ul><li>与本次改动无关，保持原样</li></ul>`,
+};
+
+const OTHER = OTHERS[0];
+const othersRow = (busy = false) => `<div class="others">本机还有
+  <button class="btn sm" ${busy ? "disabled" : ""}>${ic("database")}${esc(OTHER.name)}</button>
+  <button class="btn sm" ${busy ? "disabled" : ""}>${ic("database")}${esc(OTHERS[1].name)}</button>
+  <span>可以直接切换过去。</span></div>`;
+
+function freshForm({ parent, busy = false, inFold = false }) {
+  const name = LIB.name;
+  return `<div class="${inFold ? "fold-body" : "fresh"}">
+    <div class="fsec"><div class="fh">数据库名称</div>
+      <label class="input focus"><input value="${esc(name)}" spellcheck="false" ${busy ? "readonly" : ""}></label></div>
+    <div class="fsec"><div class="fh">存储位置</div>
+      <div class="route">
+        <div class="rp"><span>放在</span><div class="rr"><div class="path">${esc(parent)}</div>
+          <button class="btn sm" ${busy ? "disabled" : ""}>${ic("folder-open")}更改…</button></div></div>
+        <div class="rp"><span class="acc">将创建</span><div class="path">${pathHtml(parent + "\\" + name)}<span class="dl">新的空数据库，原来的内容不会出现在这里</span></div></div>
+      </div></div>
+    <div class="ffoot">
+      <button class="btn ghost" ${busy ? "disabled" : ""}>${ic("folder-search")}打开已有数据库…</button>
+      <span class="sp"></span>
+      <button class="btn primary" data-act="create" ${busy ? "disabled" : ""}>${busy ? ic("loader-circle", "spin") + "正在创建…" : "创建并打开"}</button>
+    </div>
+    <p class="gone">${ic("info")}<span>原来的「${esc(name)}」会移出数据库列表。以后找回了文件夹，用「打开已有数据库…」就能重新加入。</span></p>
+  </div>`;
+}
+
+const lastSeen = where =>
+  `<div class="route"><div class="rp"><span>上次在</span><div class="rr"><div class="path">${pathHtml(where)}</div><span class="tag warn">找不到</span></div></div></div>`;
+
+const mismatchBanner = () =>
+  `<div class="banner danger" style="margin:10px 0 0">${ic("circle-alert")}<div class="bd"><b>所选文件夹不是「${esc(LIB.name)}」。</b>它可能是另一个数据库，或是不同来源的副本。为避免用错数据，没有更改位置。<div class="err-raw">identity-mismatch · 所选目录不是原数据库的同一来源，未更改位置</div></div></div>`;
+
+function stillThere(k, ui, legacy, where) {
+  const open = k === "found" || k === "mismatch" || ui.fold;
+  return `<div class="fold ${open ? "open" : ""}">
+    <button data-act="fold">${ic("chevron-right")}文件其实还在？</button>
+    <p class="fold-sub">移动硬盘没接上，或者文件夹${legacy ? "被改了名" : "换了位置"}</p>
+    ${open ? `<div class="fold-body">${lastSeen(where)}
+      ${k === "mismatch" ? mismatchBanner() : ""}
+      <div class="acts">
+        <button class="btn">${ic("rotate-ccw")}接上磁盘后重试</button>
+        ${legacy ? "" : `<button class="btn" data-href="offline.html#mismatch">${ic("folder-search")}重新定位…</button>`}
+      </div>
+      ${legacy ? `<p class="fnote">早期版本的数据库是单个文件，不能重新定位，只能恢复原文件后重试。</p>` : ""}</div>` : ""}
+  </div>`;
+}
+
+const opt = (icon, title, desc, btn) =>
+  `<div class="opt"><span class="av">${ic(icon)}</span><div><b>${title}</b><small>${desc}</small></div>${btn}</div>`;
+
+function body(k, ui) {
+  if (k === "catalog") return `<div class="gate"><div class="gcol">
+    <h1>无法读取数据库列表</h1>
+    <p class="lead">这台电脑记录数据库位置的文件暂时读不出来。已有数据库不会被覆盖，也不会新建空的数据库。</p>
+    <div class="err-raw" style="margin-top:8px">invalid-registry · 原数据库清单无法确认，已保留原配置</div>
+    <div class="fsec opts">
+      ${opt("rotate-ccw", "重试", "如果数据盘刚刚断开，接上后重试。", `<button class="btn primary">重试</button>`)}
+      ${opt("folder-search", "打开已有数据库", "直接选择数据库文件夹打开。", `<button class="btn">选择文件夹…</button>`)}
+    </div></div></div>`;
+
+  if (k === "drive") {
+    const open = ui.fold;
+    return `<div class="gate"><div class="gcol">
+      <h1>「${esc(LIB.name)}」所在的磁盘没有连接</h1>
+      <p class="lead">E: 盘现在不在这台电脑上。接上之后重试就能继续用，数据不会丢。</p>
+      <div class="fsec">${lastSeen(LIB.root)}</div>
+      <div class="ffoot" style="margin-top:14px">
+        <button class="btn ghost">${ic("folder-search")}文件夹换了位置…</button>
+        <span class="sp"></span>
+        <button class="btn primary">${ic("rotate-ccw")}接上后重试</button>
+      </div>
+      ${othersRow()}
+      <div class="fold ${open ? "open" : ""}">
+        <button data-act="fold">${ic("chevron-right")}不再需要它了？</button>
+        <p class="fold-sub">新建一个数据库，或打开其他已有的</p>
+        ${open ? freshForm({ parent: "C:\\Users\\me\\Documents\\Tau", inFold: true }) : ""}
+      </div>
+      <p style="margin:18px 0 0"><button class="linkish">仍要进入应用</button></p>
+    </div></div>`;
+  }
+
+  const legacy = k === "legacy";
+  const busy = k === "busy";
+  const where = legacy ? "C:\\Users\\me\\.editor\\工作资料.db" : LIB.root;
+  const parent = legacy ? "C:\\Users\\me\\Documents\\Tau" : "E:\\TauData";
+  return `<div class="gate"><div class="gcol">
+    <h1>找不到「${esc(LIB.name)}」了</h1>
+    <p class="lead">${legacy ? "数据库文件" : "文件夹"}已经不在原来的位置。如果是你删掉了它，新建一个数据库就能接着用。</p>
+    ${freshForm({ parent, busy })}
+    ${othersRow(busy)}
+    ${stillThere(k, ui, legacy, where)}
+    <p style="margin:18px 0 0"><button class="linkish" ${busy ? "disabled" : ""}>仍要进入应用</button></p>
+  </div></div>`;
+}
+
+mount({
+  file: "offline.html",
+  title: "数据库存储",
+  scenes: SCENES,
+  render: (k, ui, { go }) => {
+    if (ui.create && k !== "busy") {
+      ui.create = false;
+      setTimeout(() => go("busy"));
+    }
+    return {
+      html: gateWin("Tau", body(k, ui))
+        + (k === "deleted" ? anno("名称、位置预填原值；同名可直接建", "left:900px;top:210px")
+          + anno("原登记建成后自动移出列表", "left:900px;top:430px")
+          + anno("重试 / 重新定位折叠在这里", "left:900px;top:560px") : "")
+        + (k === "drive" ? anno("上级文件夹也不在 → 判定为磁盘没接，重试为主", "left:900px;top:240px") : ""),
+      note: NOTES[k],
+    };
+  },
+});
+</script>
+</body>
+</html>

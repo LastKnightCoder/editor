@@ -89,6 +89,7 @@ it("切换语言保留代码文件名草稿与光标，只在原提交动作后�
             steps={null}
             copied={false}
             onCopy={vi.fn()}
+            wrap={false}
           />
         </I18nRuntimeProvider>
       )

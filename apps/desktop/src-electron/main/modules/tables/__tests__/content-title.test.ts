@@ -95,6 +95,19 @@ describe("卡片标题：AI 标题 → 正文开头", () => {
     });
   });
 
+  it("项目文档选择只返回可关联的正文文档，排除白板等资源入口和无正文记录", () => {
+    const insert = db.prepare(
+      "INSERT INTO project_item(title,create_time,update_time,content_id,project_item_type,projects) VALUES('候选',1,1,?,?,'[]')"
+    );
+    const documentId = Number(insert.run(plain.contentId, "document").lastInsertRowid);
+    insert.run(0, "white-board");
+    insert.run(plain.contentId, "pdf");
+    insert.run(0, "document");
+    expect(
+      EntitySearchTable.search(db, { kind: "project_item", keyword: "" }).map(item => item.id)
+    ).toEqual([documentId]);
+  });
+
   it("知识地图卡片节点标题", () => {
     const indexDb = new Database(":memory:");
     indexDb.exec(indexSchema);

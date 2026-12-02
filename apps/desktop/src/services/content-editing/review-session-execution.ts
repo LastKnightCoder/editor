@@ -24,7 +24,10 @@ export const createPendingContentEditReview = async (params: {
     conversationKey: params.proposal.conversationKey,
   });
 
-  const proposalCache = await readProposalCache(params.proposal.proposalFilePath);
+  const proposalCache = await readProposalCache(
+    params.proposal.proposalFilePath,
+    params.proposal.databaseName
+  );
   const proposedMarkdown = proposalCache?.markdown;
   const payload = buildRendererPayload({
     proposal: params.proposal,
@@ -174,7 +177,7 @@ export const autoApplyContentEditProposal = async (
   executionId?: string,
   requireDirectPermission?: boolean
 ) => {
-  const proposalCache = await readProposalCache(proposal.proposalFilePath);
+  const proposalCache = await readProposalCache(proposal.proposalFilePath, proposal.databaseName);
   const applyResult = await applyContentEditProposal({
     proposalId: proposal.proposalId,
     signal,

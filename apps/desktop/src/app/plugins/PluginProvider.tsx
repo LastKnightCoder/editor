@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { createBrowserStorage } from "@tau/plugins/host";
 import { desktopPluginEnvironment } from "./environment";
 import { usePage } from "@/page/PageProvider";
@@ -40,14 +40,25 @@ import { connectCollaborationImageStorage } from "@/services/collaboration-image
 import { connectTTSRenderer } from "./tts-bridge";
 import { connectImagesRenderer } from "./images-bridge";
 import { connectEmbeddingsRenderer } from "./embeddings-bridge";
-import { connectVideoRenderer, rendererVideoRegistry } from "./video-bridge";
+import {
+  connectAudioRenderer,
+  connectVideoRenderer,
+  rendererAudioRegistry,
+  rendererVideoRegistry,
+} from "./video-bridge";
 import { connectPublishRenderer } from "./publish-bridge";
 import { registerPluginMCP } from "@/tools/pluginMCP";
 import { declareContentPluginResources } from "./element-resources";
 import { bindPackageWindows } from "./package-loader";
 import { connectPluginWindowEnvironment } from "./windows";
+import { beginAgentExtensions } from "@/services/agent-extensions";
 
 const restartRequired = new Set<string>();
+
+const markMediaReady = () => {
+  rendererVideoRegistry.markReady();
+  rendererAudioRegistry.markReady();
+};
 let pendingCleanup: Promise<void> = Promise.resolve();
 
 function mergeRetainedData(
@@ -94,6 +105,7 @@ export function DesktopPluginProvider({ children }: { children: ReactNode }) {
   useEffect(connectImagesRenderer, []);
   useEffect(connectEmbeddingsRenderer, []);
   useEffect(connectVideoRenderer, []);
+  useEffect(connectAudioRenderer, []);
   useEffect(connectPublishRenderer, []);
   const { navigator } = usePage();
   const workspaceId = useSettingStore(state => state.setting.database.active);
@@ -109,7 +121,8 @@ export function DesktopPluginProvider({ children }: { children: ReactNode }) {
       console.warn("插件节点的资源声明未保存", error)
     );
   }, [workspaceId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const startup = beginAgentExtensions(workspaceId);
     let current: DesktopPluginRuntime | undefined;
     let cancelled = false;
     const onLocalState = () => {
@@ -203,14 +216,17 @@ export function DesktopPluginProvider({ children }: { children: ReactNode }) {
           void local
             .refresh()
             .catch(() => undefined)
-            .finally(() => rendererVideoRegistry.markReady());
-        } else rendererVideoRegistry.markReady();
+            .finally(markMediaReady);
+        } else markMediaReady();
+        startup.complete();
       })
       .catch(error => {
+        startup.fail(error);
         if (!cancelled) setError(error instanceof Error ? error.message : "插件初始化失败");
       });
     return () => {
       cancelled = true;
+      startup.dispose();
       if (isElectron) off("plugin-local:state-changed", onLocalState);
       pendingCleanup = Promise.allSettled([
         previousCleanup,

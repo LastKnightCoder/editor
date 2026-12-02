@@ -1,5 +1,6 @@
 import { useProjectsI18n } from "@/features/projects/i18n";
 import ProjectList from "./ProjectList";
+import { ProjectItemActionsProvider } from "./ProjectList/ProjectItem/ProjectItemActionsProvider";
 import EditProjectView from "./EditProjectView";
 import { Button } from "@tau/ui";
 import ProjectContext, { type ProjectDocumentAction } from "./ProjectContext";
@@ -101,26 +102,28 @@ const ProjectView = ({ projectId, itemId, openReview = false }: ProjectViewProps
         clearDocumentAction,
       }}
     >
-      <div className="h-full px-4 pt-1 pb-4">
-        <div
-          ref={containerRef}
-          className="tau-sheet bg-surface shadow-card rounded-tau-lg relative flex h-full overflow-hidden"
-        >
-          <ProjectReviewContext.Provider value={review.tree}>
-            <div className="h-full overflow-hidden">
-              <ProjectList />
-            </div>
-          </ProjectReviewContext.Provider>
+      <ProjectItemActionsProvider>
+        <div className="h-full px-4 pt-1 pb-4">
+          <div
+            ref={containerRef}
+            className="tau-sheet bg-surface shadow-card rounded-tau-lg relative flex h-full overflow-hidden"
+          >
+            <ProjectReviewContext.Provider value={review.tree}>
+              <div className="h-full overflow-hidden">
+                <ProjectList />
+              </div>
+            </ProjectReviewContext.Provider>
 
-          <div className="flex h-full flex-1 flex-col overflow-hidden">
-            {review.report}
-            <div className="w-full flex-1 overflow-hidden">
-              <EditProjectView />
+            <div className="flex h-full flex-1 flex-col overflow-hidden">
+              {review.report}
+              <div className="w-full flex-1 overflow-hidden">
+                <EditProjectView />
+              </div>
             </div>
+            {review.popover}
           </div>
-          {review.popover}
         </div>
-      </div>
+      </ProjectItemActionsProvider>
     </ProjectContext.Provider>
   );
 };

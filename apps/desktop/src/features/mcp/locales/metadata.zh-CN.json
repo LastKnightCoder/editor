@@ -29,6 +29,8 @@
   "scope.pdf.description": "在 PDF 阅读页的对话中，AI 可检索 PDF 原文、按页读取，并查看目录、批注与书签。",
   "scope.video.name": "视频笔记",
   "scope.video.description": "在视频笔记页的对话中，AI 可搜索转录内容并按时间段读取原文。",
+  "scope.audio.name": "音频笔记",
+  "scope.audio.description": "在音频笔记页的对话中，AI 可搜索转录内容并按时间段读取原文。",
   "scope.learning.name": "学习项目",
   "scope.learning.description": "在学习项目（Notebook）的对话中，AI 可检索项目资料、生成学习内容并保存为笔记。",
   "pi.name": "AI 基础工具",
