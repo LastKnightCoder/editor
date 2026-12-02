@@ -231,6 +231,13 @@ export class ColumnPlugin extends CommonPlugin implements IBoardPlugin {
       refLine: {
         participatesInRefLines: true,
       },
+      search: {
+        getSearchText: element => (element as ColumnElement).title,
+        reveal: container => {
+          const column = container as ColumnElement;
+          return column.collapsed ? ColumnUtil.layoutColumn({ ...column, collapsed: false }) : null;
+        },
+      },
     };
   }
 

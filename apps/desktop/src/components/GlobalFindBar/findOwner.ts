@@ -4,20 +4,30 @@
  * 没有接管者才打开页内文本查找。保活隐藏的页面 effect 已清理，注册随之撤销。
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
+
+export interface FindSearchOptions {
+  caseSensitive?: boolean;
+}
 
 export interface FindResults {
   count: number;
   reveal(index: number, scroll: boolean): void | (() => void);
+  onClose?(index: number): void;
+  getMatchKey?(index: number): string | undefined;
 }
 
 export interface FindSource {
-  search(query: string): FindResults;
+  search(query: string, options?: FindSearchOptions): FindResults;
   subscribe(listener: () => void): () => void;
 }
 
-type FindOwner = { open: () => void } | { source: FindSource };
+type FindOwner = ({ open: () => void } | { source: FindSource }) & {
+  priority: number;
+  order: number;
+};
 const owners: FindOwner[] = [];
+let nextOrder = 0;
 const listeners = new Set<() => void>();
 
 function register(owner: FindOwner) {
@@ -33,27 +43,64 @@ function register(owner: FindOwner) {
 export function useFindOwner(open: () => void, active = true) {
   const openRef = useRef(open);
   openRef.current = open;
+  const registration = useMemo(
+    () => ({
+      active,
+      open: () => openRef.current(),
+      priority: 1,
+      order: ++nextOrder,
+    }),
+    [active]
+  );
   useEffect(() => {
-    if (!active) return;
-    return register({ open: () => openRef.current() });
-  }, [active]);
+    if (!registration.active) return;
+    return register(registration);
+  }, [registration]);
+}
+
+export function getFindOwner(): FindOwner | null {
+  return owners.reduce<FindOwner | null>(
+    (top, owner) =>
+      !top ||
+      owner.priority > top.priority ||
+      (owner.priority === top.priority && owner.order > top.order)
+        ? owner
+        : top,
+    null
+  );
 }
 
 /** 交给接管者打开查找；没有接管者返回 false */
 export function openOwnedFind(): boolean {
-  const owner = owners[owners.length - 1];
+  const owner = getFindOwner();
   if (!owner || !("open" in owner)) return false;
   owner.open();
   return true;
 }
 
 /** 复用全局查找条，由当前页面提供命中和定位。 */
-export function useFindSource(source: FindSource) {
-  useEffect(() => register({ source }), [source]);
+export function useFindSource(
+  source: FindSource,
+  active = true,
+  layer: "page" | "overlay" = "page"
+) {
+  const registration = useMemo(
+    () => ({
+      source,
+      active,
+      priority: layer === "overlay" ? 1 : 0,
+      order: ++nextOrder,
+    }),
+    [source, active, layer]
+  );
+  useEffect(() => {
+    if (!registration.active) return;
+    return register(registration);
+  }, [registration]);
 }
 
 export function getFindSource(): FindSource | null {
-  const owner = owners.at(-1);
+  const owner = getFindOwner();
   return owner && "source" in owner ? owner.source : null;
 }
 

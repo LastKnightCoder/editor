@@ -96,6 +96,12 @@ export class RichTextPlugin extends CommonPlugin {
           );
         },
       },
+      search: {
+        getSearchText: (element, ctx) => {
+          const richText = element as RichTextElement;
+          return [ctx.extractRichText(ctx.getRichTextContent(richText)), richText.contentTitle];
+        },
+      },
     };
   }
 

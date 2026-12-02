@@ -113,6 +113,9 @@ export class DocumentPlugin extends CommonPlugin implements IBoardPlugin {
       },
       movement: { behavior: MovementBehavior.Normal },
       refLine: { participatesInRefLines: true },
+      search: {
+        getSearchText: element => (element as DocumentElement).title,
+      },
     };
   }
 

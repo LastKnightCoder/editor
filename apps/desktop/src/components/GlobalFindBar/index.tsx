@@ -8,8 +8,9 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
-import { getFindSource, openOwnedFind, subscribeFindSource, type FindResults } from "./findOwner";
-import { clearFindHighlights, showFindHighlights } from "./highlights";
+import { getFindOwner, openOwnedFind, subscribeFindSource, type FindResults } from "./findOwner";
+import { clearFindHighlights } from "./highlights";
+import { createDomFindSource } from "./domFind";
 import "./highlights.css";
 
 const styles = {
@@ -25,12 +26,6 @@ const styles = {
   divider: "bg-line-1 mx-1 h-4 w-px flex-none",
 };
 
-interface SearchTextNode {
-  node: Text;
-  start: number;
-  end: number;
-}
-
 interface SearchState {
   results: FindResults | null;
   currentIndex: number;
@@ -40,90 +35,18 @@ const EMPTY_STATE: SearchState = { results: null, currentIndex: 0 };
 const noFindSource = () => null;
 const noFindSubscription = () => () => undefined;
 
-const isSearchUiNode = (node: Node) =>
-  node instanceof HTMLElement && Boolean(node.closest(`[data-global-find-ui="true"]`));
-
-const collectTextNodes = (root: Node): SearchTextNode[] => {
-  const result: SearchTextNode[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: node => {
-      if (isSearchUiNode(node.parentNode || node)) {
-        return NodeFilter.FILTER_REJECT;
-      }
-
-      const parent = node.parentElement;
-      if (!parent || parent.closest("script, style, noscript, template")) {
-        return NodeFilter.FILTER_REJECT;
-      }
-
-      if (!node.textContent) {
-        return NodeFilter.FILTER_REJECT;
-      }
-
-      return NodeFilter.FILTER_ACCEPT;
-    },
-  });
-
-  let offset = 0;
-  let node: Node | null;
-  while ((node = walker.nextNode())) {
-    const textNode = node as Text;
-    const text = textNode.textContent || "";
-    result.push({ node: textNode, start: offset, end: offset + text.length });
-    offset += text.length;
-  }
-
-  return result;
-};
-
-const createRange = (nodes: SearchTextNode[], start: number, end: number): Range | null => {
-  const startNode = nodes.find(item => start >= item.start && start < item.end);
-  const endNode = nodes.find(item => end > item.start && end <= item.end);
-  if (!startNode || !endNode) return null;
-
-  const range = document.createRange();
-  range.setStart(startNode.node, start - startNode.start);
-  range.setEnd(endNode.node, end - endNode.start);
-  return range;
-};
-
-const searchDocument = (query: string): FindResults => {
-  const normalizedQuery = query.toLocaleLowerCase();
-  const nodes = collectTextNodes(document.body);
-  const fullText = nodes
-    .map(item => item.node.textContent || "")
-    .join("")
-    .toLocaleLowerCase();
-  const matches: Range[] = [];
-  let start = fullText.indexOf(normalizedQuery);
-  while (start !== -1) {
-    const range = createRange(nodes, start, start + normalizedQuery.length);
-    if (range) matches.push(range);
-    start = fullText.indexOf(normalizedQuery, start + normalizedQuery.length);
-  }
-
-  return {
-    count: matches.length,
-    reveal(index, scroll) {
-      const current = matches[index];
-      showFindHighlights(current, matches);
-      if (scroll)
-        current?.startContainer.parentElement?.scrollIntoView?.({
-          block: "center",
-          inline: "nearest",
-          behavior: "smooth",
-        });
-    },
-  };
-};
+const documentFind = createDomFindSource(() => document.body);
 
 const GlobalFindBar = () => {
   const [open, setOpen] = useState(false);
-  const source = useSyncExternalStore(
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const owner = useSyncExternalStore(
     open ? subscribeFindSource : noFindSubscription,
-    open ? getFindSource : noFindSource,
+    open ? getFindOwner : noFindSource,
     noFindSource
   );
+  const source = owner && "source" in owner ? owner.source : null;
+  const owned = Boolean(owner && "open" in owner);
   const [query, setQuery] = useState("");
   const [searchState, setSearchState] = useState<SearchState>(EMPTY_STATE);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -155,17 +78,30 @@ const GlobalFindBar = () => {
   const updateSearch = useCallback(
     (nextQuery: string, scroll: boolean) => {
       const trimmed = nextQuery.trim();
-      const results = trimmed ? (source?.search(trimmed) ?? searchDocument(trimmed)) : null;
-      const currentIndex = Math.min(
+      const results = trimmed
+        ? (source?.search(trimmed, { caseSensitive }) ??
+          documentFind.search(trimmed, { caseSensitive }))
+        : null;
+      let currentIndex = Math.min(
         searchStateRef.current.currentIndex,
         Math.max(0, (results?.count ?? 0) - 1)
       );
+      const previous = searchStateRef.current;
+      const key = previous.results?.getMatchKey?.(previous.currentIndex);
+      if (!scroll && key && results?.getMatchKey) {
+        for (let index = 0; index < results.count; index++) {
+          if (results.getMatchKey(index) === key) {
+            currentIndex = index;
+            break;
+          }
+        }
+      }
       const nextState = { results, currentIndex };
       searchStateRef.current = nextState;
       setSearchState(nextState);
-      showMatch(nextState, scroll);
+      showMatch(nextState, scroll || Boolean(!previous.results?.count && results?.count));
     },
-    [showMatch, source]
+    [caseSensitive, showMatch, source]
   );
 
   const focusInput = useCallback(() => {
@@ -184,13 +120,26 @@ const GlobalFindBar = () => {
   }, [focusInput, open]);
 
   const closeFindBar = useCallback(() => {
+    const closing = searchStateRef.current;
     clearMatch();
+    if (closing.results?.count) {
+      closing.results.onClose?.(closing.currentIndex);
+    }
     searchStateRef.current = EMPTY_STATE;
     setSearchState(EMPTY_STATE);
     setQuery("");
     setOpen(false);
     requestAnimationFrame(() => previousFocusRef.current?.focus({ preventScroll: true }));
   }, [clearMatch]);
+
+  useEffect(() => {
+    if (!open || !owned) return;
+    clearMatch();
+    searchStateRef.current = EMPTY_STATE;
+    setSearchState(EMPTY_STATE);
+    setQuery("");
+    setOpen(false);
+  }, [clearMatch, open, owned]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -214,12 +163,12 @@ const GlobalFindBar = () => {
   }, [closeFindBar, open, openFindBar]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || owned) return;
     updateSearch(query, true);
-  }, [open, query, updateSearch]);
+  }, [open, owned, query, updateSearch]);
 
   useEffect(() => {
-    if (!open || !query.trim()) return;
+    if (!open || owned || !query.trim()) return;
     if (source) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const stop = source.subscribe(() => {
@@ -248,7 +197,7 @@ const GlobalFindBar = () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [open, query, source, updateSearch]);
+  }, [open, owned, query, source, updateSearch]);
 
   useEffect(() => clearMatch, [clearMatch]);
 
@@ -305,6 +254,23 @@ const GlobalFindBar = () => {
       >
         {resultLabel}
       </span>
+      <button
+        type="button"
+        className={
+          caseSensitive
+            ? `${styles.iconButton} bg-accent-soft text-accent-text hover:bg-accent-soft hover:text-accent-text text-[11px] font-semibold`
+            : `${styles.iconButton} text-[11px] font-medium`
+        }
+        onClick={() => {
+          setCaseSensitive(prev => !prev);
+          inputRef.current?.focus();
+        }}
+        aria-pressed={caseSensitive}
+        aria-label="区分大小写"
+        title="区分大小写"
+      >
+        Aa
+      </button>
       <button
         type="button"
         className={styles.iconButton}

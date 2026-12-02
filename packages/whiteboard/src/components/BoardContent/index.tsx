@@ -7,6 +7,7 @@ import SelectArea from "../SelectArea";
 import GroupSelectionBounds from "../GroupSelectionBounds";
 import SelectionRotateHandle from "../SelectionRotateHandle";
 import ReferenceLines from "../ReferenceLines";
+import FindHighlightLayer from "../FindHighlightLayer";
 import { ArrowMarkerSvg } from "../ArrowMarkers";
 import ArrowCustomConnectOverlay from "../ArrowCustomConnectOverlay";
 import MindDragOverlay from "../MindDragOverlay";
@@ -228,6 +229,7 @@ const BoardContent = memo(
             <g data-export-ignore="true">
               <ReferenceLines board={board} zoom={zoom} />
             </g>
+            <FindHighlightLayer board={board} zoom={zoom} />
           </>
         )}
       </ArrowMarkerSvg>

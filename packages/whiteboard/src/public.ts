@@ -15,6 +15,18 @@ import type { MediaCapabilities } from "./extensions/media";
 import { FrameUtil as InternalFrame } from "./utils/FrameUtil";
 import { PointUtil as InternalPoint } from "./utils/PointUtil";
 import { MindUtil as InternalMind } from "./utils/MindUtil";
+import {
+  createBoardFindController,
+  type BoardFindOptions,
+  type BoardFindResults,
+  type BoardFindSource,
+} from "./utils/find";
+
+export type { BoardFindOptions, BoardFindResults, BoardFindSource };
+
+export function createBoardFindSource(api: WhiteboardAPI): BoardFindSource {
+  return createBoardFindController(resolveBoardAccess(api));
+}
 
 export const FrameUtil = { createFrame: InternalFrame.createFrame.bind(InternalFrame) };
 export const PointUtil = {

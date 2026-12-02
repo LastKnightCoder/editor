@@ -183,6 +183,7 @@
 | 回到 100%    | <kbd>⇧0</kbd>                                                                                                                                                                   |
 | 撤销 / 重做  | <kbd>⌘Z</kbd> / <kbd>⌘⇧Z</kbd>                                                                                                                                                  |
 | 删除         | <kbd>Delete</kbd> 或 <kbd>Backspace</kbd>                                                                                                                                       |
+| 画布内查找   | <kbd>⌘F</kbd>（Windows 上为 <kbd>Ctrl+F</kbd>），在当前页按文字查找并逐处高亮跳转，可切换「区分大小写」；命中折叠的分栏或导图分支时自动展开                                     |
 | 切换工具     | <kbd>V</kbd> 指针、<kbd>H</kbd> 抓手、<kbd>T</kbd> 内容框、<kbd>R</kbd> 矩形、<kbd>O</kbd> 圆形、<kbd>A</kbd> 箭头、<kbd>F</kbd> 画框、<kbd>P</kbd> 手写、<kbd>M</kbd> 思维导图 |
 
 放大白板后也可以用双指轻滑来微调位置。同样的滑动，在屏幕上平移的距离相同。

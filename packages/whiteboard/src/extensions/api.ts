@@ -118,6 +118,8 @@ export interface WhiteboardElementDefinition<TData = unknown> {
     icon?: ComponentType<{ className?: string; size?: number; strokeWidth?: number }>;
     getName?(element: ElementParam<TData>): string;
   };
+  /** 画布内查找（⌘F）提取的纯文本；缺省时兜底使用 presentation.getName */
+  searchText?(element: ElementParam<TData>): string | readonly string[];
   interaction?: {
     resize?: { handles?: "corners" | "all"; preserveAspectRatio?: boolean };
     connect?: "rect";

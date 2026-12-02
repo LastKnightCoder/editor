@@ -53,6 +53,9 @@ export class AudioPlugin extends CommonPlugin implements IBoardPlugin {
           return AUDIO_CARD_HEIGHT;
         },
       },
+      search: {
+        getSearchText: element => (element as AudioElement).title,
+      },
     };
   }
 

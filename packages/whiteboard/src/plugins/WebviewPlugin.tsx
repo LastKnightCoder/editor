@@ -4,6 +4,7 @@ import CommonPlugin, { CommonElement } from "./CommonPlugin";
 import {
   Board,
   IBoardPlugin,
+  IElementCapabilities,
   WebviewElement,
   ContextMenuContext,
   PluginContextMenuItem,
@@ -17,6 +18,14 @@ export class WebviewPlugin extends CommonPlugin implements IBoardPlugin {
 
   constructor() {
     super();
+  }
+
+  getCapabilities(): IElementCapabilities {
+    return {
+      search: {
+        getSearchText: element => (element as WebviewElement).url,
+      },
+    };
   }
 
   getContextMenu(context: ContextMenuContext): PluginContextMenuItem[] {

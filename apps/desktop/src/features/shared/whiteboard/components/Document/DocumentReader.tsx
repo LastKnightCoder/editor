@@ -11,7 +11,9 @@ import {
   documentKindLabel,
   useDocumentReaderI18n,
 } from "../../reader.i18n";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useFindSource } from "@/components/GlobalFindBar/findOwner";
+import { createDomFindSource } from "@/components/GlobalFindBar/domFind";
 import { useMemoizedFn, useThrottleFn, useUnmount } from "ahooks";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Descendant } from "slate";
@@ -264,6 +266,15 @@ function Reader({ board, element, source, mode, onSwitch, onModeChange, onClosed
   const sheetRef = useRef<HTMLDivElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  const findSource = useMemo(
+    () =>
+      createDomFindSource(
+        () => frameRef.current,
+        () => layerRef.current
+      ),
+    []
+  );
+  useFindSource(findSource, !source.pdf, "overlay");
   const scrollRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const [layer, setLayer] = useState<{ width: number; height: number } | null>(null);

@@ -123,6 +123,7 @@
 | 全览 / 回到原来的视角 | <kbd>Z</kbd>                      | <kbd>Z</kbd>                              |
 | 适应全部 / 适应选中   | <kbd>⇧1</kbd> / <kbd>⇧2</kbd>     | <kbd>Shift+1</kbd> / <kbd>Shift+2</kbd>   |
 | 缩放到 100%           | <kbd>⇧0</kbd>                     | <kbd>Shift+0</kbd>                        |
+| 画布内查找            | <kbd>⌘F</kbd>                     | <kbd>Ctrl+F</kbd>                         |
 
 按一次 <kbd>Z</kbd> 看整张白板，再按一次回到刚才的位置，适合在细节和全局之间来回切换。
 

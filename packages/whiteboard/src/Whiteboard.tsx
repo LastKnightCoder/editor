@@ -9,6 +9,7 @@ import React, {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useCallback,
   useRef,
   useState,
   useSyncExternalStore,
@@ -22,6 +23,11 @@ import { createServiceRegistry, type ServiceRegistry } from "@tau/shared/service
 
 import Board from "./Board";
 import { viewportCellStart } from "./utils/ViewportUtil";
+import {
+  FIND_VIEW_EVENT,
+  getBoardFindViewChildren,
+  getBoardFindViewRevision,
+} from "./utils/findViewState";
 
 import {
   BoardContext,
@@ -391,13 +397,28 @@ const WhiteboardCanvas = forwardRef<WhiteboardRef, WhiteboardProps & { board: Bo
 
     // 获取画板数据
     const canvasSnapshot = useCanvasSnapshot(board);
+    useSyncExternalStore(
+      useCallback(
+        listener => {
+          board.on(FIND_VIEW_EVENT, listener);
+          return () => {
+            board.off(FIND_VIEW_EVENT, listener);
+          };
+        },
+        [board]
+      ),
+      () => getBoardFindViewRevision(board)
+    );
     const deferredChildren = useDeferredValue(canvasSnapshot.children);
     const rebasingFrame = useSyncExternalStore(
       board.framePresentation.subscribe,
       board.framePresentation.isRebasing
     );
     const { viewPort, selection } = canvasSnapshot;
-    const children = rebasingFrame ? deferredChildren : canvasSnapshot.children;
+    const children = getBoardFindViewChildren(
+      board,
+      rebasingFrame ? deferredChildren : canvasSnapshot.children
+    );
     const { zoom } = viewPort;
     useLayoutEffect(() => {
       const surface = cameraRef.current;

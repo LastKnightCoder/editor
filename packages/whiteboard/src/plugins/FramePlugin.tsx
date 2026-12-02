@@ -193,6 +193,9 @@ export class FramePlugin extends CommonPlugin implements IBoardPlugin {
       refLine: {
         participatesInRefLines: true,
       },
+      search: {
+        getSearchText: element => (element as FrameElement).title,
+      },
     };
   }
 

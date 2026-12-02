@@ -17,3 +17,18 @@
 [data-whiteboard-stage][data-frame-drag]::after {
   cursor: move;
 }
+
+::highlight(tau-global-find) {
+  background-color: color-mix(in srgb, var(--tau-accent) 22%, transparent);
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-color: color-mix(in srgb, var(--tau-accent) 72%, transparent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+
+::highlight(tau-global-find-current) {
+  background-color: var(--tau-accent);
+  color: var(--tau-ink-inverse);
+}

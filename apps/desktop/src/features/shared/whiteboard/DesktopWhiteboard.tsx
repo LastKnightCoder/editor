@@ -4,11 +4,14 @@ import { IEditorSlots } from "@tau/editor/extensions/media/services";
 import { createAssetMedia } from "@/components/CollaborationUI/AssetMedia";
 import type { EditorKit } from "@tau/editor";
 import type { ResourceService } from "@tau/shared/host-services";
-import { useBoard } from "@tau/whiteboard";
+import { createBoardFindSource, useBoard } from "@tau/whiteboard";
+import { useFindSource } from "@/components/GlobalFindBar/findOwner";
 import { getWhiteboardDocument } from "@tau/whiteboard/collaboration";
 import { toLocalMediaPreviewUrl } from "@/utils/localMediaPath";
 import { promptAppUpgrade } from "@/app/upgradePromptStore";
 import { desktopContentMetrics } from "../../../../shared/content-metrics";
+import { createWhiteboardSearchText } from "./searchText";
+import { readNodeDocument } from "@tau/collaboration";
 import {
   createArrowExtension,
   createGeometryExtension,
@@ -46,7 +49,17 @@ import {
 } from "./media";
 import { uploadResource } from "@/hooks/useUploadResource";
 import { downloadFile } from "@/utils/download";
-import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  forwardRef,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useDesktopPlugins } from "@/app/plugins/context";
 import { createWhiteboardPluginServices } from "@/app/plugins/whiteboard-services";
 import Whiteboard from "@tau/whiteboard";
@@ -54,6 +67,7 @@ import {
   type WhiteboardProps,
   type WhiteboardRef,
   type WhiteboardExtension,
+  type BoardElement,
   defineWhiteboardExtension,
 } from "@tau/whiteboard";
 import type { Descendant } from "slate";
@@ -159,8 +173,101 @@ export type DesktopWhiteboardProps = Omit<WhiteboardProps, "extensions" | "servi
   extensions?: readonly WhiteboardExtension[];
   onDockWidthChange?(width: number): void;
   documentResources?: import("@tau/shared/host-services").ResourceService;
+  /** 独立白板页面开启 ⌘F 画布内查找；嵌入正文的小白板不接管全局查找 */
+  enableFind?: boolean;
 };
+
+type SearchText = ReturnType<typeof createWhiteboardSearchText>;
+const FindActiveContext = createContext<{ active: boolean; text: SearchText } | null>(null);
+
+function FindContentObserver({
+  id,
+  contentId,
+  text,
+}: {
+  id: string;
+  contentId: number;
+  text: SearchText;
+}) {
+  const { article, binding } = useContentDocument(contentId, undefined, { readonlyPreview: true });
+  useEffect(() => {
+    const sync = () => {
+      const content =
+        binding && !binding.doc.isDestroyed
+          ? readNodeDocument(binding.doc).content
+          : article?.content;
+      if (content) text.set(id, content as Descendant[]);
+      else text.remove(id);
+    };
+    sync();
+    binding?.doc.on("update", sync);
+    return () => {
+      binding?.doc.off("update", sync);
+      text.remove(id);
+    };
+  }, [article, binding, id, text]);
+  return null;
+}
+
+function FindReferencedContents({ text }: { text: SearchText }) {
+  const api = useBoard();
+  const children = useSyncExternalStore(api.subscribe, () => api.children);
+  const references: { id: string; contentId: number }[] = [];
+  const visit = (nodes: BoardElement[]) => {
+    for (const node of nodes) {
+      if (node.type === "richtext" && typeof node.contentId === "number")
+        references.push({ id: node.id, contentId: node.contentId });
+      if (node.children) visit(node.children);
+    }
+  };
+  visit(children);
+  return references.map(reference => (
+    <FindContentObserver
+      key={`${reference.id}:${reference.contentId}`}
+      {...reference}
+      text={text}
+    />
+  ));
+}
+
+function WhiteboardFindLayer() {
+  const api = useBoard();
+  const context = useContext(FindActiveContext);
+  const [searching, setSearching] = useState(false);
+  const source = useMemo(() => {
+    const base = createBoardFindSource(api);
+    return {
+      ...base,
+      subscribe(listener: () => void) {
+        setSearching(true);
+        const stop = base.subscribe(listener);
+        return () => {
+          stop();
+          setSearching(false);
+        };
+      },
+    };
+  }, [api]);
+  useFindSource(source, Boolean(context?.active));
+  return searching && context?.active ? <FindReferencedContents text={context.text} /> : null;
+}
+
 export const DesktopWhiteboard = forwardRef<WhiteboardRef, DesktopWhiteboardProps>((props, ref) => {
+  const { enableFind, onPresentationModeChange, ...whiteboardProps } = props;
+  const [presenting, setPresenting] = useState(false);
+  const findActive = Boolean(enableFind && !presenting);
+  const searchText = useMemo(createWhiteboardSearchText, []);
+  const findContext = useMemo(
+    () => ({ active: findActive, text: searchText }),
+    [findActive, searchText]
+  );
+  const handlePresentationModeChange = useCallback(
+    (next: boolean) => {
+      setPresenting(next);
+      onPresentationModeChange?.(next);
+    },
+    [onPresentationModeChange]
+  );
   const { t } = useWhiteboardChromeI18n();
   const [databaseName] = useState(() => useSettingStore.getState().setting.database.active);
   const connectionId = useDatabaseConnectionId(databaseName);
@@ -190,6 +297,17 @@ export const DesktopWhiteboard = forwardRef<WhiteboardRef, DesktopWhiteboardProp
       register =>
         register(IWhiteboardRichText, {
           countWords: desktopContentMetrics.count,
+          extractText: content =>
+            desktopContentMetrics.extractText(content, getContentKit().assembly.elementKinds),
+          getSearchContent: searchText.get,
+          subscribeSearchText: listener => {
+            const stopText = searchText.subscribe(listener);
+            const stopPlugins = desktopContentPlugins.subscribe(listener);
+            return () => {
+              stopText();
+              stopPlugins();
+            };
+          },
           Editor: DesktopEditor,
           Observer: ContentSnapshotObserver,
           kit: (contentId?: number) =>
@@ -229,7 +347,7 @@ export const DesktopWhiteboard = forwardRef<WhiteboardRef, DesktopWhiteboardProp
       register => register(IMediaInfoService, desktopMedia),
       register => register(IDownloadService, { download: url => downloadFile(url) })
     );
-  }, [databaseName, isCurrent, isConnectionValid, props.document]);
+  }, [databaseName, isCurrent, isConnectionValid, props.document, searchText]);
   const extensionServices = useMemo(
     () =>
       createWhiteboardPluginServices(services, desktopContentPlugins.list(), pluginId => {
@@ -332,29 +450,48 @@ export const DesktopWhiteboard = forwardRef<WhiteboardRef, DesktopWhiteboardProp
           layers: [{ id: "tau.desktop-notes.panels", position: "outside", component: NoteLayers }],
         }),
       }),
+      ...(enableFind
+        ? [
+            defineWhiteboardExtension({
+              id: "tau.desktop-find",
+              create: () => ({
+                layers: [
+                  {
+                    id: "tau.desktop-find.source",
+                    position: "outside",
+                    component: WhiteboardFindLayer,
+                  },
+                ],
+              }),
+            }),
+          ]
+        : []),
       ...additionalExtensions,
       ...desktopContentPlugins.whiteboardExtensions,
     ];
-  }, [additionalExtensions, services, props.document]);
+  }, [additionalExtensions, enableFind, services, props.document]);
   return (
-    <Whiteboard
-      {...props}
-      readonly={props.readonly || replaced}
-      onUpgradeApp={
-        props.onUpgradeApp ?? (() => promptAppUpgrade({ reason: "whiteboard-readonly" }))
-      }
-      onChange={value => {
-        if (isCurrent()) props.onChange?.(value);
-      }}
-      statusBarEnd={
-        replaced ? <span role="status">{t("chrome.databaseChanged")}</span> : props.statusBarEnd
-      }
-      ref={ref}
-      extensions={extensions}
-      services={services}
-      extensionServices={extensionServices}
-      outline={props.outline ?? dock}
-    />
+    <FindActiveContext value={findContext}>
+      <Whiteboard
+        {...whiteboardProps}
+        onPresentationModeChange={handlePresentationModeChange}
+        readonly={props.readonly || replaced}
+        onUpgradeApp={
+          props.onUpgradeApp ?? (() => promptAppUpgrade({ reason: "whiteboard-readonly" }))
+        }
+        onChange={value => {
+          if (isCurrent()) props.onChange?.(value);
+        }}
+        statusBarEnd={
+          replaced ? <span role="status">{t("chrome.databaseChanged")}</span> : props.statusBarEnd
+        }
+        ref={ref}
+        extensions={extensions}
+        services={services}
+        extensionServices={extensionServices}
+        outline={props.outline ?? dock}
+      />
+    </FindActiveContext>
   );
 });
 DesktopWhiteboard.displayName = "DesktopWhiteboard";

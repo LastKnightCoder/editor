@@ -7,6 +7,11 @@ import type { WhiteboardProps, WhiteboardRef } from "@tau/whiteboard";
 import { IWhiteboardRichText } from "@tau/whiteboard/extensions";
 import { IResourceService } from "@tau/shared/host-services";
 import { DesktopWhiteboard } from "../DesktopWhiteboard";
+import { createEditorKit } from "@tau/editor";
+import { getContentKit } from "@/services/editorKit";
+import { desktopContentPlugins } from "../../../../../shared/content-plugins";
+import type { Descendant } from "slate";
+import { defineEditorExtension } from "@tau/plugins";
 
 const mocks = vi.hoisted(() => {
   const invoke = vi.fn();
@@ -111,7 +116,10 @@ it("真实桌面适配器只挂载一次包组件，并传递 ref、初始值和
     expect(props.extensions.map(extension => extension.id)).toEqual(
       expect.arrayContaining(["tau.document", "tau.richtext", "tau.image", "tau.desktop-notes"])
     );
-    const api = { tryGetService: () => undefined } as unknown as WhiteboardAPI;
+    const api = {
+      tryGetService: () => undefined,
+      onActiveToolChange: () => () => undefined,
+    } as unknown as WhiteboardAPI;
     const contributions = props.extensions.flatMap(extension => extension.create(api).layers ?? []);
     expect(contributions.some(layer => layer.id === "tau.document.reader")).toBe(true);
     expect(contributions.some(layer => layer.id === "tau.desktop-notes.panels")).toBe(true);
@@ -225,3 +233,68 @@ it.skipIf(process.env.TAU_DATABASE_RECONNECT_STRESS !== "1")(
   },
   120_000
 );
+
+it("自定义节点的 kind 与私有文本字段随插件安装和卸载同步更新", async () => {
+  const original = desktopContentPlugins.list();
+  vi.mocked(getContentKit).mockImplementation(() =>
+    createEditorKit({ extensions: desktopContentPlugins.extensions })
+  );
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const content = [
+    {
+      type: "paragraph",
+      children: [
+        { type: "formatted", text: "注意" },
+        { type: "review.custom-inline", value: "力", children: [{ type: "formatted", text: "" }] },
+        { type: "formatted", text: "残留" },
+      ],
+    },
+  ] as Descendant[];
+  let stop: (() => void) | undefined;
+  try {
+    await act(async () => root.render(<DesktopWhiteboard initData={[]} />));
+    const service = richText().props?.services?.tryGet(IWhiteboardRichText);
+    const extract = service?.extractText;
+    if (!service || !extract) throw new Error("缺少富文本宿主服务");
+    const observed: string[] = [];
+    stop = service.subscribeSearchText?.(() => observed.push(extract(content)));
+    expect(service.extractText?.(content)).toBe("注意\n残留");
+    desktopContentPlugins.install([
+      ...original,
+      {
+        id: "review.custom",
+        name: "Custom",
+        version: "1.0.0",
+        apiVersion: 1,
+        create: () => ({ activate: () => undefined }),
+        editorExtensions: [
+          defineEditorExtension({
+            id: "review.custom",
+            elements: [
+              {
+                type: "review.custom-inline",
+                dataVersion: 1,
+                kind: "inline",
+                isVoid: true,
+                render: () => null,
+              },
+            ],
+          }),
+        ],
+        editorMetrics: [{ type: "review.custom-inline", textFields: ["value"] }],
+      },
+    ]);
+    expect(service.extractText?.(content)).toBe("注意力残留");
+    desktopContentPlugins.install(original);
+    expect(service.extractText?.(content)).toBe("注意\n残留");
+    expect(observed).toEqual(["注意力残留", "注意\n残留"]);
+  } finally {
+    stop?.();
+    desktopContentPlugins.install(original);
+    await act(async () => root.unmount());
+    host.remove();
+    vi.mocked(getContentKit).mockReset();
+  }
+});

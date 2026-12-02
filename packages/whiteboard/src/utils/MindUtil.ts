@@ -963,6 +963,47 @@ export class MindUtil {
     return this.setFolded(root, nodeId, visibleChildren(node).length > 0);
   }
 
+  /** 展开从根节点到目标节点路径上的所有折叠祖先；若路径本就全部可见返回 null */
+  static revealNode(root: MindNodeElement, targetId: string): MindNodeElement | null {
+    const chain: MindNodeElement[] = [];
+    const locate = (node: MindNodeElement): boolean => {
+      chain.push(node);
+      if (node.id === targetId) return true;
+      for (const child of node.children) {
+        if (locate(child)) return true;
+      }
+      chain.pop();
+      return false;
+    };
+    if (!locate(root) || chain.length <= 1) return null;
+
+    const layout = getMindLayout(root);
+    let changed = false;
+    const next = produce(root, draft => {
+      let current: MindNodeElement | undefined = draft;
+      for (let i = 0; i < chain.length - 1 && current; i++) {
+        const nextChildId = chain[i + 1].id;
+        const child: MindNodeElement | undefined = current.children.find(
+          item => item.id === nextChildId
+        );
+        if (!child) break;
+        const side: MindSide = child.direction === "left" ? "left" : "right";
+        if (this.isFolded(layout, current, side)) {
+          changed = true;
+          if (layout.sides.length > 1) {
+            if (side === "left") current.isLeftFold = false;
+            else current.isRightFold = false;
+          } else {
+            current.isLeftFold = false;
+            current.isRightFold = false;
+          }
+        }
+        current = child;
+      }
+    });
+    return changed ? this.layout(next) : null;
+  }
+
   /** 展开节点及其下所有层级 */
   static expandAll(root: MindNodeElement, nodeId: string) {
     return this.layout(

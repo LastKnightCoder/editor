@@ -1,7 +1,13 @@
 import { menuText } from "../menu-i18n";
 import { geometryMenuText } from "../tool-i18n";
 import { Shapes } from "lucide-react";
-import { Board, ContextMenuContext, PluginContextMenuItem, SketchFillStyle } from "../types";
+import {
+  Board,
+  ContextMenuContext,
+  IElementCapabilities,
+  PluginContextMenuItem,
+  SketchFillStyle,
+} from "../types";
 import { GEOMETRY_TOOL_ID } from "../constants/tools";
 import Geometry from "../components/Geometry";
 import { CommonPlugin, CommonElement } from "./CommonPlugin";
@@ -35,6 +41,15 @@ export class GeometryPlugin extends CommonPlugin {
 
   constructor() {
     super();
+  }
+
+  getCapabilities(): IElementCapabilities {
+    return {
+      search: {
+        getSearchText: (element, ctx) =>
+          ctx.extractRichText((element as GeometryElement).text?.content),
+      },
+    };
   }
 
   getContextMenu(context: ContextMenuContext): PluginContextMenuItem[] {

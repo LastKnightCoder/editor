@@ -330,6 +330,28 @@ export interface IClipboardCapability {
   ) => boolean;
 }
 
+/**
+ * 画布内查找的文本提取上下文
+ */
+export interface SearchTextContext {
+  extractRichText(content: readonly unknown[] | undefined): string;
+  getRichTextContent(element: BoardElement): readonly unknown[] | undefined;
+}
+
+/**
+ * 画布内查找能力接口：元素只声明可检索文本与折叠显形，匹配与跳转由内核统一负责
+ */
+export interface ISearchCapability {
+  /** 返回元素可检索的文本片段（纯函数） */
+  getSearchText?(
+    element: BoardElement,
+    context: SearchTextContext
+  ): string | readonly (string | null | undefined)[] | null | undefined;
+
+  /** 返回展开目标路径后的容器；没有变化时返回 null。 */
+  reveal?(container: BoardElement, descendantId: string): BoardElement | null;
+}
+
 // =============================================================================
 // 能力聚合接口
 // =============================================================================
@@ -355,6 +377,8 @@ export interface IElementCapabilities {
   measurement?: IMeasurementCapability;
   /** 剪贴板能力 */
   clipboard?: IClipboardCapability;
+  /** 查找能力 */
+  search?: ISearchCapability;
 }
 
 // =============================================================================

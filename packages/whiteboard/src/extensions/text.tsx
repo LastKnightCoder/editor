@@ -4,46 +4,25 @@ import {
   useContext,
   useSyncExternalStore,
   type ComponentType,
-  type ComponentPropsWithRef,
 } from "react";
 import { Editor, createEditorKit, type EditorKit } from "@tau/editor";
 import { textFormattingExtension } from "@tau/editor/extensions/text-formatting";
 import link from "@tau/editor/extensions/link";
 import { BoardContext } from "../context";
-import { createServiceId } from "@tau/shared/service-contract";
 import type { Descendant } from "slate";
+import { createContentMetrics } from "@tau/db-schema/content-metrics";
+import {
+  IWhiteboardRichText,
+  type WhiteboardRichTextService,
+  type WhiteboardTextEditorProps,
+} from "./text-service";
 
-export type WhiteboardTextEditorProps = ComponentPropsWithRef<typeof Editor> & {
-  contentId?: number;
-  editingContext?: { entityType: string; entityId: string };
-};
-
-/** 宿主提供的白板富文本能力：编辑器组件、测量 kit 与正文持久化。 */
-export interface WhiteboardRichTextService {
-  /** 与宿主正文保存使用同一套扩展统计规则。 */
-  countWords?(content: readonly Descendant[]): number;
-  /** 必有：宿主提供的正文编辑器，或兜底实现 */
-  Editor: ComponentType<WhiteboardTextEditorProps>;
-  /** 测量与只读渲染共用 */
-  kit(contentId?: number): EditorKit;
-  /** 正文持久化：有它才能创建独立正文 */
-  content?: {
-    create(content: Descendant[], length: number, refCount?: number): Promise<number | null>;
-    update(id: number, content: Descendant[]): Promise<unknown>;
-    release(id: number): Promise<unknown>;
-    retain(id: number): Promise<unknown>;
-    unretain(id: number): Promise<unknown>;
-  };
-  Observer?: ComponentType<{ contentId: number; onChange(value: Descendant[]): void }>;
-  importMarkdown?(text: string): Descendant[];
-}
-
-export const IWhiteboardRichText =
-  createServiceId<WhiteboardRichTextService>("tau.whiteboard.richText");
+export { IWhiteboardRichText, type WhiteboardRichTextService, type WhiteboardTextEditorProps };
 
 /** 正文扩展私有的绑定，画布内核不读取正文身份或 Kit。 */
 export interface TextExtensionOptions {
   countWords?(content: readonly Descendant[]): number;
+  extractText?(content: readonly Descendant[]): string;
   kit(contentId?: number): EditorKit;
   Editor?: ComponentType<WhiteboardTextEditorProps>;
   Observer?: ComponentType<{ contentId: number; onChange(value: Descendant[]): void }>;
@@ -57,6 +36,7 @@ export interface TextExtensionOptions {
 }
 
 let basicKit: EditorKit | undefined;
+const textMetrics = createContentMetrics();
 const getBasicKit = () =>
   (basicKit ??= createEditorKit({ extensions: [textFormattingExtension, link] }));
 
@@ -70,6 +50,7 @@ export function createEmbeddedRichTextService(): WhiteboardRichTextService {
   return {
     Editor: EmbeddedTextEditor,
     kit: getBasicKit,
+    extractText: content => textMetrics.extractText(content, getBasicKit().assembly.elementKinds),
   };
 }
 
@@ -87,6 +68,7 @@ export function textOptionsFromService(
 ): TextExtensionOptions {
   return {
     countWords: service.countWords,
+    extractText: service.extractText,
     kit: contentId => service.kit(contentId),
     Editor: service.Editor,
     Observer: service.Observer,

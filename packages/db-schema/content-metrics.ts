@@ -152,8 +152,76 @@ export function createContentMetrics(initialRules: readonly ContentMetricRule[] 
     content.forEach(visit);
     return total;
   };
+  const extractText = (
+    content: readonly unknown[],
+    elementKinds?: ReadonlyMap<string, "block" | "inline">
+  ): string => {
+    const blocks: string[] = [];
+    let inlineBuf = "";
+    const flushInline = () => {
+      if (inlineBuf) {
+        blocks.push(inlineBuf);
+        inlineBuf = "";
+      }
+    };
+    const active = new Set<object>();
+    const visit = (value: unknown) => {
+      if (!record(value)) return;
+      if (active.has(value)) throw new Error("字数统计发现循环子树");
+      active.add(value);
+      try {
+        if (typeof value.text === "string" && !Array.isArray(value.children)) {
+          inlineBuf += value.text;
+          return;
+        }
+        const children = Array.isArray(value.children) ? value.children : null;
+        const inline = elementKinds?.get(String(value.type ?? "")) === "inline";
+        const isBlockContainer = !inline;
+        if (isBlockContainer) flushInline();
+        const rule = byType.get(String(value.type ?? ""));
+        for (const path of rule?.textFields ?? [])
+          for (const text of valuesAt(value, path))
+            if (typeof text === "string" && text) {
+              if (inline) inlineBuf += text;
+              else {
+                flushInline();
+                blocks.push(text);
+              }
+            }
+        if (children) children.forEach(visit);
+        if (isBlockContainer) flushInline();
+        for (const source of rule?.additionalChildren ?? []) {
+          if (source.when && value[source.when] !== true) continue;
+          const children = valuesAt(value, source.path).flatMap(item =>
+            Array.isArray(item) ? item : [item]
+          );
+          for (const child of children.slice(source.skip ?? 0)) {
+            if (
+              source.exclude &&
+              record(child) &&
+              child[source.exclude.field] === value[source.exclude.equalsField]
+            )
+              continue;
+            if (!inline) flushInline();
+            if (source.childrenPath)
+              valuesAt(child, source.childrenPath)
+                .flatMap(item => (Array.isArray(item) ? item : [item]))
+                .forEach(visit);
+            else visit(child);
+            if (!inline) flushInline();
+          }
+        }
+      } finally {
+        active.delete(value);
+      }
+    };
+    content.forEach(visit);
+    flushInline();
+    return blocks.join("\n");
+  };
   return {
     count,
+    extractText,
     get revision() {
       return revision;
     },

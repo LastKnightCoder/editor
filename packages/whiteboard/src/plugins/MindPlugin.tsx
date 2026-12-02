@@ -222,6 +222,17 @@ export class MindPlugin implements IBoardPlugin {
         pasteInto: (board, target, clipboard) =>
           this.pasteInto(board, target as MindNodeElement, clipboard),
       },
+      search: {
+        getSearchText: (element, ctx) => {
+          const node = element as MindNodeElement;
+          const boundaries = node.boundaries?.map(boundary => boundary.title) ?? [];
+          return [ctx.extractRichText(node.text), ...boundaries];
+        },
+        reveal: (container, descendantId) => {
+          const root = container as MindNodeElement;
+          return MindUtil.isRoot(root) ? MindUtil.revealNode(root, descendantId) : null;
+        },
+      },
     };
   }
 

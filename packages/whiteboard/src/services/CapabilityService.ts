@@ -9,6 +9,8 @@ import {
   type IRenderCapability,
   type IMeasurementCapability,
   type IClipboardCapability,
+  type ISearchCapability,
+  type SearchTextContext,
   type ContainerDragFeedback,
   SnapBehavior,
   ContainmentBehavior,
@@ -534,6 +536,31 @@ export class CapabilityService {
   ): { x: number; y: number; width: number; height: number } | null {
     const caps = this.getContainmentCapability(container.type);
     return caps.calculateBounds?.(this.board, container) ?? null;
+  }
+
+  // ===========================================================================
+  // 便捷查询方法 - 查找相关
+  // ===========================================================================
+
+  getSearchCapability(elementType: string): ISearchCapability {
+    return this.getCapabilities(elementType).search ?? {};
+  }
+
+  /** 获取元素可检索的文本片段（过滤空串） */
+  getElementSearchTexts(element: BoardElement, context: SearchTextContext): string[] {
+    const raw = this.getSearchCapability(element.type).getSearchText?.(element, context);
+    if (!raw) return [];
+    const list = typeof raw === "string" ? [raw] : raw;
+    const texts: string[] = [];
+    for (const item of list) {
+      if (typeof item === "string" && item.length > 0) texts.push(item);
+    }
+    return texts;
+  }
+
+  /** 计算展开隐藏目标后代后的容器。 */
+  revealDescendant(container: BoardElement, descendantId: string): BoardElement | null {
+    return this.getSearchCapability(container.type).reveal?.(container, descendantId) ?? null;
   }
 }
 

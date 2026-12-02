@@ -119,6 +119,7 @@ export class ExtensionAssembly {
   readonly ingestSources: readonly IngestSource[];
   /** 本装配能渲染的元素类型（按扩展顺序） */
   readonly elementTypes: readonly string[];
+  readonly elementKinds: ReadonlyMap<string, ElementSpec["kind"]>;
   /** 元素类型 → 资源字段声明 */
   readonly resources: ContentResourceDeclarations;
   /** 元素类型 → 行为列表：该类型自己的在前，其他扩展经 behaviorsFor 挂上来的按扩展顺序在后 */
@@ -183,6 +184,13 @@ export class ExtensionAssembly {
     }
     this.pluginGroups = pluginGroups;
     this.plugins = pluginGroups.flatMap(group => group.plugins);
+    this.elementKinds = new Map(
+      this.extensions.flatMap(extension =>
+        (extension.elements ?? [])
+          .filter(element => this.owners.get(element.type) === extension)
+          .map(element => [element.type, element.kind] as const)
+      )
+    );
     this.commandHotkeys = [
       ...commandHotkeys.filter(entry => !entry.hotkey.fallback),
       ...commandHotkeys.filter(entry => entry.hotkey.fallback),

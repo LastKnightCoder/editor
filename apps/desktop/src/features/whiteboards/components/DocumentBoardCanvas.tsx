@@ -313,6 +313,7 @@ function BoundDocumentCanvas({
           readonly={readonly}
           className="h-full w-full"
           showSidebar={standalone}
+          enableFind={standalone}
           extensions={extensions}
           onPresentationModeChange={onPresentationModeChange}
           onDockWidthChange={onDockWidthChange}

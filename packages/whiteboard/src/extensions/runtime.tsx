@@ -134,6 +134,7 @@ export class ExtensionRuntime {
   readonly entries: { id: string; api: WhiteboardAPI; value: WhiteboardContributions }[] = [];
   readonly api: WhiteboardAPI;
   private readonly board: Board;
+  private readonly hostServices: ServiceRegistry;
   private cleanups: (() => void)[] = [];
   private active = false;
   private disposed = false;
@@ -158,6 +159,12 @@ export class ExtensionRuntime {
     string,
     { owner: string; run: PluginContextMenuItem["onSelect"] }
   >();
+
+  tryGetHostService<T>(
+    id: import("@tau/shared/service-contract").ServiceIdentifier<T>
+  ): T | undefined {
+    return this.hostServices.tryGet(id);
+  }
 
   getRejectedExtensions(): readonly WhiteboardExtensionError[] {
     return this.rejectedErrors;
@@ -219,6 +226,7 @@ export class ExtensionRuntime {
   ) {
     if (!Array.isArray(extensions)) throw new TypeError("白板扩展集合必须是数组");
     this.board = board;
+    this.hostServices = services;
     const clone = <T,>(value: T): T => structuredClone(value);
     const readSnapshot = createSnapshotReader();
     let source = board.getSnapshot();
@@ -807,15 +815,42 @@ export class ExtensionRuntime {
         // 声明了 containment 才提供能力：第三方元素只能声明子元素一侧，
         // 版本不兼容（占位渲染）时收纳能力不随渲染降级
         const containmentSpec = element.containment;
-        const declaredCapabilities: IElementCapabilities | undefined = containmentSpec
-          ? {
-              containment: {
-                asContainer: ContainmentBehavior.None,
-                canBeContained: containmentSpec.canBeContained ?? true,
-                joins: containmentSpec.joins,
-              },
-            }
-          : undefined;
+        const hasSearch = Boolean(element.searchText || element.presentation?.getName);
+        const declaredCapabilities: IElementCapabilities | undefined =
+          containmentSpec || hasSearch
+            ? {
+                ...(containmentSpec
+                  ? {
+                      containment: {
+                        asContainer: ContainmentBehavior.None,
+                        canBeContained: containmentSpec.canBeContained ?? true,
+                        joins: containmentSpec.joins,
+                      },
+                    }
+                  : {}),
+                ...(hasSearch
+                  ? {
+                      search: {
+                        getSearchText: node => {
+                          if (!isVersionCompatible(node)) return [];
+                          const currentDef = resolved(node)?.element ?? element;
+                          const reader = currentDef.searchText ?? currentDef.presentation?.getName;
+                          if (!reader) return [];
+                          try {
+                            const result = reader(readSnapshot(node));
+                            return typeof result === "string" || Array.isArray(result)
+                              ? result
+                              : [];
+                          } catch (error) {
+                            console.error("白板元素查找文本提取失败", error);
+                            return [];
+                          }
+                        },
+                      },
+                    }
+                  : {}),
+              }
+            : undefined;
         // 版本不兼容（数据比扩展新，或版本不匹配停在旧版本）时按占位渲染，不调用作者实现
         plugins.push({
           name: element.type,

@@ -65,6 +65,12 @@ export class ExcerptPlugin extends CommonPlugin implements IBoardPlugin {
       },
       movement: { behavior: MovementBehavior.Normal },
       refLine: { participatesInRefLines: true },
+      search: {
+        getSearchText: element => {
+          const excerpt = element as ExcerptElement;
+          return [excerpt.quote, excerpt.note, excerpt.sourceTitle];
+        },
+      },
     };
   }
 

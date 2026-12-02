@@ -25,9 +25,9 @@
 ### P1 常用元素与工具
 
 - 便签：白板最常用的元素，现在只能用形状加文字代替。
+- **画布内查找（⌘F）**：本轮新增方案，见下文「方案：画布内查找（⌘F）」，设计稿见 [find-mockup.html](./find-mockup.html)。
 - 橡皮擦：手写只能整笔删除，不能擦掉一部分。
 - 快速连出下一个：选中形状，点四周的 + 或按 ⌘ 加方向键，在该方向新建同类形状并连线。现在只有文档卡能拉出新卡。
-- 画布内查找：⌘F 搜文字、逐个跳转。元素树只能按元素定位。
 - 图片裁剪。
 
 ### P2 视定位再定
@@ -201,6 +201,50 @@
 3. 旋转与翻转：渲染、旋转手柄、命中、连接点、示意图。
 4. 使用文档与架构文档。
 
+## 方案：画布内查找（⌘F）
+
+设计稿：[find-mockup.html](./find-mockup.html)（含交互搜索、折叠自动展开与架构数据流）
+
+### 核心分层
+
+内核统一管「匹配、排序、高亮、镜头跳转」，元素/插件只声明两件极薄的纯事实——「身上有哪些字」和「折叠时怎么让后代显形」。不把匹配和镜头控制下放到各个插件，也不在内核硬编码 `switch (element.type)`。
+
+1. **内建能力：`IElementCapabilities.search`**（`packages/whiteboard/src/types/capabilities.ts`）
+   - `getSearchText?(element, context): string | readonly string[]`：纯函数，返回元素可检索的文本片段。
+     - `richtext`：通过 `context.getRichTextContent(element)` 读取板内或宿主关联正文，再提取文本，加上 `element.contentTitle`。
+     - `geometry`：`context.extractRichText(element.text?.content)`。
+     - `mind-node`：节点正文 `context.extractRichText(element.text)`，加上所属外框标题（`boundaries`）与联系线标签（`relations`）。
+     - `arrow`：线上文字标签。
+     - `frame` / `column` / `document` / `audio`：标题字段。
+     - `excerpt`：摘录原文与笔记。
+     - `image`：图片说明；`webview`：网址。
+   - `reveal?(container, descendantId): BoardElement | null`（可选）：仅会折叠隐藏子元素的容器插件实现；返回展开后的容器，由内核提交或投影为只读本地视图。
+     - `ColumnPlugin`：若 `collapsed` 为真则展开分栏。
+     - `MindPlugin`：沿路径展开折叠的祖先节点（含 `isLeftFold` / `isRightFold` 方向折叠）。
+     - 其余元素不实现。
+2. **第三方作者插件：`WhiteboardElementDefinition.searchText`**（`packages/whiteboard/src/extensions/api.ts`）
+   - 缺省兜底：自动复用已有的 `presentation.getName(element)`，现有插件零改动即可被搜到。
+   - 可选扩展：多文本字段的作者元素声明纯函数 `searchText?(element): string | readonly string[]`，不暴露视口、选区与跳转细节。
+3. **富文本纯文本提取：复用 `ContentMetricRule`，不走 `toMarkdown`**
+   - 不使用 `toMarkdown`：Markdown 序列化会引入 `**`/`##`/`[text](url)`/`|---|` 等语法噪声，跨加粗边界的中文词（如 `注意**力**残留`）会被打断，且白板核心不加载全套编辑器导出器（受 `check-whiteboard-boundaries.mjs` 约束）。
+   - 不直接沿用 `richTextPlainText`：它仅遍历 `.text` 并用空格拼接叶子，既会漏掉公式（`tex`）、代码块（`code`）、Mermaid/PlantUML、折叠列表（`allContent`）及第三方编辑器插件的专用字段，也会把同一段落内带格式的相邻叶子拆出空格导致中文词匹配断裂。
+   - 方案：在 `packages/db-schema/content-metrics.ts` 的 `createContentMetrics` 新增 `extractText(content, elementKinds): string`，与字数统计共享同一份 `ContentMetricRule`（含桌面宿主注册的编辑器插件规则）；行内与块级读取当前 Kit 从内置和自定义节点声明装配的 `kind`，同一块内相邻行内内容直接拼接，块之间用 `\n` 分隔；插件目录变化时同步更新并重搜。经现有 `IWhiteboardRichText` 服务随 `countWords` 一并注入，无宿主注入时退化为无规则基础遍历。
+
+### 交互与跳转规格
+
+- **入口复用与仲裁**：桌面端直接经现有的 `GlobalFindBar`（`apps/desktop/src/components/GlobalFindBar/findOwner.ts` 的 `useFindSource`）接入 `⌘F` / `Ctrl+F`，不另造第二套查找条；当白板上双击展开了文档阅读器或 PDF 浮层时，沿用已有的 LIFO 接管机制自然让位，关闭浮层后回到白板查找。
+- **实时匹配与排序**：输入即时计算，遍历整棵元素树（包含画框、分栏与折叠的导图分支），按命中处保留元素、文本段身份和字符偏移，整体按元素在画布上的空间阅读顺序排序（按包围盒 y 分行、同行按 x 从左到右），再按元素内出现顺序排列；提供「区分大小写」切换、`Enter` 下一个、`⇧Enter` 上一个（循环）。
+- **双层高亮（精确文字高亮 + 外框兜底）**：
+  - **字级高亮（主层）**：复用与 `GlobalFindBar` 相同的 CSS Custom Highlight API（`CSS.highlights` + `::highlight(tau-global-find)` / `::highlight(tau-global-find-current)`）——其余命中显示淡陶土底 + 实底细下划线，当前命中显示实心陶土橙底 + 反色文字。通过 `TreeWalker` 在已挂载元素 DOM 内跨 `Text` 节点构造 `Range`，**零 DOM 改动、不干扰 Slate 编辑与选区、不抢查找框焦点**，跨加粗/高亮的词以及第三方插件文字都能自动标亮。
+  - **外框高亮（兜底层）**：画布叠层同时为命中元素画淡描边、当前命中元素画 `--tau-accent` 强调框，覆盖三种纯 DOM 高亮看不见的场景：低缩放骨架简化态（`< 0.3` 未挂载正文）、刚从折叠态展开、以及公式 LaTeX 源码与渲染字面不一致的命中（如搜 `\frac`）。
+- **统一跳转（`jumpToMatch`）**：
+  1. 沿命中元素的祖先链由外向内调用容器的 `reveal`（展开折叠分栏或折叠导图分支），等待布局更新后取最新包围盒。
+  2. 调用 `ViewPortTransforms.centerElements` 将目标带到可视区中心；若当前缩放低于可读下限（如 `0.6`，高于 `0.3` 简化渲染阈值），自动抬到至少 `0.6` 以挂载完整正文并看清文字，保留用户放大视角不强行缩回。
+  3. 等待镜头完成和正文 DOM 挂载，触发 `flashElement` 并刷新 `CSS.highlights`：把当前这一处命中标成实心陶土橙；若位于带内部滚动条的内容框内，顺手对目标 `Range` 做局部 `scrollIntoView({ block: "nearest" })`。
+  4. 跳转全程**不把焦点从查找输入框抢走**；按 `Esc` 收起查找条时清理高亮并顺手选中当前停住的元素。
+- **搜索范围边界**：
+  - 文档卡只搜卡面标题（摘录卡搜原文与笔记），不穿透扫整篇关联文章或 PDF 全文。
+
 ## 决策
 
 - 设计稿按当前版本实现。
@@ -220,7 +264,8 @@
 - [x] 第 2 批：锁定元素不可拖动 / 缩放 / 编辑文字、在锁定元素上拖动改为框选、锁定导图（锁在中心主题）、双击进入组、Alt 拖出副本、拖动中按 ⌘ 关吸附、等间距数字、按住空格临时抓手
 - [x] 第 3 批：内置元素旋转（渲染、包围盒、命中、连接点、旋转后缩放）、旋转手柄与多选外框、翻转渲染与 ⇧H / ⇧V 命令、「排列」菜单的翻转项、示意图旋转与翻转、缩放关闭吸附统一为 ⌘ / Ctrl
 - [x] 官网使用文档（`apps/website/content/docs/whiteboard.md`）：组合、锁定、创建副本、复制样式、排列、统一菜单、工具单键与空格抓手；第 3 批再补旋转与翻转
-- [ ] P1、P2 逐项立项
+- [x] P1：画布内查找（⌘F）评审与实现
+- [ ] P1 其余项与 P2 逐项立项
 
 已知缺口与待验收：
 

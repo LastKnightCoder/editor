@@ -47,6 +47,9 @@ export class ArrowPlugin implements IBoardPlugin {
         // 箭头本身不能被其他箭头连接
         connectable: false,
       },
+      search: {
+        getSearchText: (element, ctx) => ctx.extractRichText((element as ArrowElement).description),
+      },
     };
   }
 

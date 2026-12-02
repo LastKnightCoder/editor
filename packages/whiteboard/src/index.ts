@@ -53,7 +53,9 @@ export {
   MindUtil,
   placeDocuments,
   placeExcerpt,
+  createBoardFindSource,
 } from "./public";
+export type { BoardFindOptions, BoardFindResults, BoardFindSource } from "./public";
 export { default as MindThemeUtil } from "./utils/MindThemeUtil";
 export type { MindMode, MindNodeVisual } from "./utils/MindThemeUtil";
 export { useWhiteboardAPI as useBoard } from "./extensions/context";

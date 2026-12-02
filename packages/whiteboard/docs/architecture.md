@@ -348,6 +348,12 @@ Board 的私有监听容器按事件保存有序注册集合，并按回调建�
 - RichText/MindNode 等插件在进入编辑态时会把元素 id 写入 `board.isEditingElements`，删除/移动等操作会被阻止。
 - 属性面板 `AttributeSetter` 通过上下文读取选中元素并更新其属性。
 
+### 6.5a 画布内查找
+
+`createBoardFindSource` 将元素能力适配为宿主查找源。元素的 `search.getSearchText` 只提供文本事实，`search.reveal` 是返回展开后容器的纯函数；内核统一匹配、空间排序、显形、镜头和高亮。可编辑画布提交展开变化，只读画布使用实例内视图投影，原文档、协作与撤销历史保持不变，关闭查找后目标仍可见。
+
+富文本经 `IWhiteboardRichText` 提取，文本字段沿用 `ContentMetricRule`，行内与块级边界读取当前 EditorKit 从节点声明装配的 `elementKinds`。宿主提供关联正文的最新快照与变更订阅，核心不加载编辑器或导出实现。命中保留文本段身份和字符偏移，只有能明确映射的 DOM 文本才创建字级高亮，其余使用元素外框。定位保持可读缩放，镜头完成与异步正文挂载后补齐框内滚动；取消定位会释放 DOM 观察。
+
 ### 6.5b 连接点归属仲裁
 
 （`utils/ConnectPointOwner.ts`，store 经 `BoardStateContext.connectPointOwnerStore` 下发）：同一时刻只有一个元素显示悬停连接点、只有一个元素成为拖动箭头的落点目标（选中元素的连接点常显，不受仲裁）。

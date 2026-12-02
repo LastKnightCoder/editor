@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createContentMetrics } from "@tau/db-schema/content-metrics";
 import { editorMetricRules } from "../../../content-metrics";
+import { createEditorKit } from "../kit/EditorKit";
+import styledText from "../../extensions/styled-text/src";
+import kbd from "../../extensions/kbd/src";
+import { inlineMathExtension } from "../../extensions/math/src";
 const getContentLength = createContentMetrics(editorMetricRules).count;
 import wordCases from "../../../../db-schema/fixtures/editor-word-count.json";
 
@@ -123,4 +127,55 @@ it("非法或重复规则不能替换已生效的快照", () => {
     expect(() => metrics.setRules(rules)).toThrow();
   expect(metrics.count([{ type: "source", source: "正文" }])).toBe(2);
   expect(metrics.revision).toBe(0);
+});
+
+describe("extractText", () => {
+  const extractText = createContentMetrics(editorMetricRules).extractText;
+
+  it("节点声明为行内时跨格式、按键和公式连续匹配，块之间仍保留边界", () => {
+    const kit = createEditorKit({ extensions: [styledText, kbd, inlineMathExtension] });
+    const text = extractText(
+      [
+        {
+          type: "paragraph",
+          children: [
+            { text: "注意" },
+            { type: "styled-text", children: [{ text: "力" }] },
+            { type: "kbd", children: [{ text: "残留" }] },
+            { type: "inline-math", tex: "x", children: [{ text: "" }] },
+            { text: "结束" },
+          ],
+        },
+        { type: "paragraph", children: [{ text: "下一段" }] },
+      ],
+      kit.assembly.elementKinds
+    );
+    expect(text).toBe("注意力残留x结束\n下一段");
+  });
+
+  it("同行带格式叶子直接拼接不插多余空格，块级与公式/代码/折叠子树分段落输出", () => {
+    const text = extractText([
+      {
+        type: "paragraph",
+        children: [{ text: "注意" }, { text: "力", bold: true }, { text: "残留" }],
+      },
+      { type: "block-math", tex: "softmax(QK^T)", children: [{ text: "" }] },
+      { type: "code-block", code: "const focus = 90;", children: [{ text: "" }] },
+      {
+        type: "list-item",
+        isFold: true,
+        children: [{ type: "paragraph", children: [{ text: "主项" }] }],
+        allContent: [
+          { type: "paragraph", children: [{ text: "旧快照" }] },
+          { type: "paragraph", children: [{ text: "隐藏子项" }] },
+        ],
+      },
+    ]);
+    expect(text).toContain("注意力残留");
+    expect(text).toContain("softmax(QK^T)");
+    expect(text).toContain("const focus = 90;");
+    expect(text).toContain("主项");
+    expect(text).toContain("隐藏子项");
+    expect(text).not.toContain("旧快照");
+  });
 });

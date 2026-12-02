@@ -1,0 +1,817 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>白板画布内查找（⌘F）· 设计稿</title>
+<style>
+  :root,
+  [data-theme="paper"][data-mode="light"] {
+    color-scheme: light;
+    --tau-bg-page: #f3eee2;
+    --tau-bg-surface: #fffdf9;
+    --tau-bg-surface-hover: #f6f3ef;
+    --tau-bg-hover: rgba(67, 57, 44, 0.05);
+    --tau-bg-press: rgba(67, 57, 44, 0.09);
+    --tau-bg-selected: rgba(217, 119, 87, 0.12);
+    --tau-ink-1: #43392c;
+    --tau-ink-2: #6a5c49;
+    --tau-ink-3: #a89a85;
+    --tau-line-1: #e9e1d2;
+    --tau-line-2: rgba(233, 225, 210, 0.55);
+    --tau-edge: rgba(67, 57, 44, 0.11);
+    --tau-accent: hsl(22 58% 42%);
+    --tau-accent-soft: hsla(22, 58%, 42%, 0.13);
+    --tau-accent-text: #a05236;
+    --tau-tag-1: #61795f; --tau-tag-1-soft: #e5ede2;
+    --tau-tag-2: #5c7d99; --tau-tag-2-soft: #e2ebf3;
+    --tau-tag-3: #8a7aa6; --tau-tag-3-soft: #ebe6f3;
+    --tau-tag-4: #a38c4d; --tau-tag-4-soft: #f6efd6;
+    --tau-tag-5: #b06a5e; --tau-tag-5-soft: #f6e3e0;
+    --tau-shadow-lift: 0 1px 2px rgba(120, 100, 70, 0.06), 0 6px 16px -10px rgba(120, 100, 70, 0.22);
+    --tau-shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.36);
+    --tau-shadow-paper: 0 0 0 1px rgba(120, 100, 70, 0.07), 0 2px 4px -1px rgba(120, 100, 70, 0.12), 0 22px 44px -18px rgba(120, 100, 70, 0.42);
+    --canvas-bg: #faf6ee;
+    --canvas-dot: #dfd5c3;
+    --hit-soft: rgba(163, 140, 77, 0.18);
+    --hit-stroke: rgba(163, 140, 77, 0.72);
+    --tau-ink-inverse: #fff8ef;
+    --find-bg-mix: 22%;
+    --find-line-mix: 72%;
+  }
+
+  [data-theme="paper"][data-mode="dark"] {
+    color-scheme: dark;
+    --tau-bg-page: #221d16;
+    --tau-bg-surface: #2e2820;
+    --tau-bg-surface-hover: #39332b;
+    --tau-bg-hover: rgba(236, 226, 208, 0.06);
+    --tau-bg-press: rgba(236, 226, 208, 0.11);
+    --tau-bg-selected: hsla(22, 62%, 65%, 0.2);
+    --tau-ink-1: #ece2d0;
+    --tau-ink-2: #a89a85;
+    --tau-ink-3: #857768;
+    --tau-line-1: #3a3227;
+    --tau-line-2: rgba(58, 50, 39, 0.55);
+    --tau-edge: rgba(236, 226, 208, 0.12);
+    --tau-accent: hsl(22 62% 65%);
+    --tau-accent-soft: hsla(22, 62%, 65%, 0.18);
+    --tau-accent-text: #e08d6d;
+    --tau-tag-1: #85a482; --tau-tag-1-soft: #293328;
+    --tau-tag-2: #7fa2be; --tau-tag-2-soft: #26313a;
+    --tau-tag-3: #a799c4; --tau-tag-3-soft: #312c3b;
+    --tau-tag-4: #c4ac6b; --tau-tag-4-soft: #383222;
+    --tau-tag-5: #cc8578; --tau-tag-5-soft: #3b2926;
+    --tau-shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 16px -10px rgba(0, 0, 0, 0.55);
+    --tau-shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.72);
+    --tau-shadow-paper: 0 0 0 1px rgba(236, 226, 208, 0.08), 0 22px 44px -18px rgba(0, 0, 0, 0.72);
+    --canvas-bg: #27221a;
+    --canvas-dot: #3a3228;
+    --hit-soft: rgba(196, 172, 107, 0.22);
+    --hit-stroke: rgba(196, 172, 107, 0.78);
+    --tau-ink-inverse: #241a10;
+    --find-bg-mix: 28%;
+    --find-line-mix: 85%;
+  }
+
+  /* 复用桌面端 GlobalFindBar 同源的 CSS Custom Highlight API 两档文字高亮 */
+  ::highlight(tau-board-find) {
+    background-color: color-mix(in srgb, var(--tau-accent) var(--find-bg-mix), transparent);
+    color: inherit;
+    text-decoration-line: underline;
+    text-decoration-style: solid;
+    text-decoration-color: color-mix(in srgb, var(--tau-accent) var(--find-line-mix), transparent);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 2px;
+  }
+  ::highlight(tau-board-find-current) {
+    background-color: var(--tau-accent);
+    color: var(--tau-ink-inverse);
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--tau-bg-page);
+    color: var(--tau-ink-1);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+    transition: background 180ms ease, color 180ms ease;
+  }
+  main { max-width: 1180px; margin: 0 auto; padding: 36px 32px 96px; }
+  .topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
+  h1 { font-size: 22px; font-weight: 650; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 16px; font-weight: 600; margin: 48px 0 6px; display: flex; align-items: center; gap: 8px; }
+  h3 { font-size: 13.5px; font-weight: 600; margin: 0 0 4px; }
+  p.lead, p.note { color: var(--tau-ink-2); margin: 0 0 16px; max-width: 860px; }
+
+  .pill-btn {
+    all: unset; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 32px; padding: 0 12px; border-radius: 8px;
+    background: var(--tau-bg-surface); color: var(--tau-ink-2);
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-lift);
+    font-size: 12.5px; font-weight: 500;
+  }
+  .pill-btn:hover { background: var(--tau-bg-surface-hover); color: var(--tau-ink-1); }
+
+  .badge {
+    display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
+    border-radius: 5px; font-size: 11.5px; font-weight: 500;
+    background: var(--tau-accent-soft); color: var(--tau-accent-text);
+  }
+  .badge.muted { background: var(--tau-bg-hover); color: var(--tau-ink-2); }
+
+  .quick-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+  .quick-bar span.lbl { font-size: 12.5px; color: var(--tau-ink-3); }
+  .chip {
+    all: unset; cursor: pointer;
+    height: 26px; padding: 0 10px; border-radius: 7px;
+    background: var(--tau-bg-surface); color: var(--tau-ink-2);
+    box-shadow: 0 0 0 1px var(--tau-line-1);
+    font-size: 12px; transition: background 140ms, color 140ms;
+  }
+  .chip:hover { background: var(--tau-bg-surface-hover); color: var(--tau-ink-1); }
+  .chip.on { background: var(--tau-accent-soft); color: var(--tau-accent-text); box-shadow: 0 0 0 1px var(--tau-accent); }
+
+  /* 画布舞台 */
+  .board {
+    position: relative;
+    background: var(--canvas-bg);
+    border-radius: 14px;
+    box-shadow: var(--tau-shadow-paper);
+    background-image: radial-gradient(var(--canvas-dot) 1.2px, transparent 1.2px);
+    background-size: 22px 22px;
+    overflow: hidden;
+  }
+
+  /* 顶部居中工具栏（示意占位，确认查找条不遮挡它） */
+  .toolbar-mini {
+    position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+    display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px;
+    background: var(--tau-bg-surface); border-radius: 10px;
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-lift);
+    font-size: 12px; color: var(--tau-ink-3); z-index: 4;
+  }
+  .toolbar-mini span { padding: 3px 6px; border-radius: 6px; }
+  .toolbar-mini span.on { background: var(--tau-accent-soft); color: var(--tau-accent-text); font-weight: 500; }
+
+  /* 右上角画布查找浮条（核心新组件） */
+  .find-bar {
+    position: absolute; top: 14px; right: 16px; z-index: 10;
+    display: flex; align-items: center; gap: 4px;
+    height: 38px; padding: 4px 6px 4px 10px;
+    background: var(--tau-bg-surface);
+    border-radius: 11px;
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-float);
+  }
+  .find-bar.closed { display: none; }
+  .find-bar .icon-search { color: var(--tau-ink-3); flex: none; }
+  .find-bar input {
+    border: none; outline: none; background: transparent;
+    color: var(--tau-ink-1); font: 13px/1.4 inherit;
+    width: 170px;
+  }
+  .find-bar input::placeholder { color: var(--tau-ink-3); }
+  .find-count {
+    font-size: 12px; font-variant-numeric: tabular-nums;
+    color: var(--tau-ink-3); padding: 0 6px; white-space: nowrap;
+  }
+  .find-count.empty { color: var(--tau-tag-5); }
+  .find-sep { width: 1px; height: 16px; background: var(--tau-line-1); margin: 0 2px; }
+  .find-btn {
+    all: unset; cursor: pointer;
+    display: inline-grid; place-items: center;
+    height: 26px; min-width: 26px; padding: 0 5px; border-radius: 6px;
+    color: var(--tau-ink-2); font-size: 11.5px; font-weight: 550;
+  }
+  .find-btn:hover { background: var(--tau-bg-hover); color: var(--tau-ink-1); }
+  .find-btn.active { background: var(--tau-accent-soft); color: var(--tau-accent-text); }
+  .find-btn:disabled { opacity: 0.35; cursor: default; }
+
+  /* 画布内各类元素 */
+  .node {
+    position: absolute;
+    border-radius: 8px;
+    transition: box-shadow 180ms ease, outline-color 180ms ease, transform 220ms ease;
+  }
+  .node.match {
+    outline: 2px solid var(--hit-stroke);
+    outline-offset: 3px;
+  }
+  .node.current {
+    outline: 2.5px solid var(--tau-accent);
+    outline-offset: 4px;
+    box-shadow: 0 0 0 6px var(--tau-accent-soft), var(--tau-shadow-lift) !important;
+  }
+  @keyframes flashPulse {
+    0% { box-shadow: 0 0 0 0 var(--tau-accent-soft); }
+    45% { box-shadow: 0 0 0 11px var(--tau-accent-soft); }
+    100% { box-shadow: 0 0 0 6px var(--tau-accent-soft); }
+  }
+  .node.flash { animation: flashPulse 520ms ease-out; }
+
+  .node-tag {
+    position: absolute; top: -22px; left: 0;
+    font-size: 10.5px; color: var(--tau-ink-3); white-space: nowrap;
+  }
+  .node.current .node-tag { color: var(--tau-accent-text); font-weight: 600; }
+
+  /* 内容框 */
+  .card-box {
+    background: var(--tau-bg-surface);
+    box-shadow: inset 0 0 0 1px var(--tau-edge);
+    padding: 12px 14px;
+    border-top: 3px solid var(--tau-tag-2);
+  }
+  .card-box h4 { margin: 0 0 5px; font-size: 13.5px; }
+  .card-box p { margin: 0 0 7px; font-size: 12.5px; color: var(--tau-ink-2); }
+  .math-pill {
+    padding: 5px 8px; border-radius: 5px; background: var(--tau-bg-hover);
+    font: 500 12px/1.5 "Times New Roman", Georgia, serif; text-align: center;
+  }
+
+  /* 形状 */
+  .shape-box {
+    background: var(--tau-tag-4-soft);
+    border: 1.5px solid var(--tau-tag-4);
+    display: grid; place-items: center; text-align: center;
+    padding: 8px 12px; font-size: 12.5px; font-weight: 550;
+  }
+
+  /* 摘录卡 */
+  .excerpt-box {
+    background: var(--tau-bg-surface);
+    box-shadow: inset 0 0 0 1px var(--tau-edge);
+    padding: 10px 12px;
+  }
+  .excerpt-quote {
+    border-left: 2.5px solid var(--tau-tag-3);
+    padding-left: 8px; font-size: 12px; color: var(--tau-ink-2); margin-bottom: 6px;
+  }
+  .excerpt-note { font-size: 12px; color: var(--tau-ink-1); }
+  .excerpt-src { margin-top: 6px; font-size: 10.5px; color: var(--tau-ink-3); }
+
+  /* 第三方作者元素：标签插件 */
+  .plugin-tag {
+    background: var(--tau-tag-5-soft);
+    border: 1.5px solid var(--tau-tag-5);
+    color: var(--tau-tag-5);
+    border-radius: 999px;
+    padding: 5px 14px;
+    font-size: 12.5px; font-weight: 600;
+    transform: rotate(-3deg);
+  }
+
+  /* 思维导图（含可折叠分支） */
+  .mind-node {
+    background: var(--tau-bg-surface);
+    border: 1.5px solid var(--tau-line-1);
+    padding: 6px 12px; border-radius: 8px;
+    font-size: 12.5px; font-weight: 550;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .mind-root { background: var(--tau-tag-1-soft); border-color: var(--tau-tag-1); }
+  .fold-badge {
+    display: inline-grid; place-items: center;
+    min-width: 18px; height: 18px; padding: 0 4px; border-radius: 999px;
+    background: var(--tau-tag-1); color: #fffdf9; font-size: 10.5px; font-weight: 600;
+    cursor: pointer;
+  }
+  .hidden-by-fold { opacity: 0; pointer-events: none; transform: translateX(-10px); }
+
+  /* 分栏（含折叠态） */
+  .column-box {
+    background: var(--tau-bg-surface);
+    box-shadow: inset 0 0 0 1px var(--tau-edge);
+    border-top: 3px solid var(--tau-tag-3);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .column-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .column-child {
+    margin-top: 8px; padding: 8px 10px; border-radius: 6px;
+    background: var(--canvas-bg);
+    box-shadow: inset 0 0 0 1px var(--tau-line-1);
+    font-size: 12px;
+  }
+  .column-collapsed-hint {
+    margin-top: 6px; font-size: 11.5px; color: var(--tau-ink-3);
+  }
+
+  /* 状态胶囊 */
+  .toast-pill {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+    display: inline-flex; align-items: center; gap: 8px;
+    height: 30px; padding: 0 12px; border-radius: 9px;
+    background: var(--tau-bg-surface); color: var(--tau-ink-2);
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-lift);
+    font-size: 12px; z-index: 6; white-space: nowrap;
+  }
+  .toast-pill strong { color: var(--tau-accent-text); font-weight: 600; }
+
+  /* 两列/三列卡片 */
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .panel {
+    background: var(--tau-bg-surface); border-radius: 13px; padding: 16px 18px;
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-lift);
+  }
+  .panel p { margin: 4px 0 0; font-size: 13px; color: var(--tau-ink-2); }
+
+  /* 架构数据流 */
+  .arch-grid {
+    display: grid; grid-template-columns: 1.05fr 36px 1fr 36px 1.05fr;
+    align-items: center; gap: 0; margin-top: 14px;
+  }
+  .arch-box {
+    background: var(--tau-bg-surface); border-radius: 12px; padding: 16px;
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-lift);
+  }
+  .arch-box .eyebrow { font-size: 11.5px; color: var(--tau-accent-text); font-weight: 600; margin-bottom: 6px; }
+  .arch-box ul { margin: 8px 0 0; padding-left: 16px; font-size: 12.5px; color: var(--tau-ink-2); }
+  .arch-box li { margin-bottom: 4px; }
+  .arch-arrow { text-align: center; color: var(--tau-ink-3); font-size: 18px; }
+  code {
+    font: 500 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: var(--tau-bg-hover); padding: 1px 5px; border-radius: 4px; color: var(--tau-ink-1);
+  }
+  .kbd {
+    display: inline-flex; padding: 0 5px; border-radius: 4px;
+    background: var(--tau-bg-hover); color: var(--tau-ink-2);
+    font: 500 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <div>
+      <h1>白板画布内查找（⌘F）· 设计稿</h1>
+      <p class="lead">复用桌面端 <code>GlobalFindBar</code> 的 <code>useFindSource</code> 与 <strong>CSS Custom Highlight API</strong>：外层用元素描边标位，内层对命中文字直接刷两档高亮（其余命中淡陶土底 + 下划线，当前命中实心陶土橙 + 反色字），零 DOM 改动且不抢焦点。</p>
+    </div>
+    <button class="pill-btn" id="themeToggle" type="button">☀ 浅色暖纸 / 切换深色</button>
+  </div>
+
+  <!-- ===================== 1. 全景交互原型 ===================== -->
+  <h2>1 · 交互原型：在右上角输入关键词，体验命中高亮、折叠自动展开与回车连跳 <span class="badge">真实可搜</span></h2>
+  <p class="note">试试下面几个典型关键词：<code>注意力</code>（跨加粗词 + 多个元素）、<code>softmax</code>（内容框内的 LaTeX 公式字段）、<code>阻塞</code>（藏在<strong>折叠导图分支</strong>里，跳到它会自动展开）、<code>复盘</code>（藏在<strong>折叠分栏</strong>里）、<code>待复核</code>（第三方标签插件元素）。</p>
+
+  <div class="quick-bar">
+    <span class="lbl">快速试搜：</span>
+    <button class="chip on" data-q="注意力">注意力（跨加粗 + 多元素）</button>
+    <button class="chip" data-q="softmax">softmax（公式 tex 字段）</button>
+    <button class="chip" data-q="阻塞">阻塞（折叠导图自动展开）</button>
+    <button class="chip" data-q="复盘">复盘（折叠分栏自动展开）</button>
+    <button class="chip" data-q="待复核">待复核（第三方插件元素）</button>
+    <button class="chip" data-q="不存在的词">无结果态</button>
+    <button class="chip" id="resetFoldBtn" type="button" style="margin-left:auto;">↻ 重新折叠导图与分栏</button>
+  </div>
+
+  <div class="board" id="stage" style="height: 520px;">
+    <div class="toolbar-mini">
+      <span class="on">指针</span><span>内容框</span><span>形状</span><span>箭头</span><span>思维导图</span><span>分栏</span>
+    </div>
+
+    <!-- 右上角暖纸查找浮条 -->
+    <div class="find-bar" id="findBar">
+      <svg class="icon-search" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+      </svg>
+      <input id="findInput" type="text" value="注意力" placeholder="在当前页查找…" autocomplete="off" />
+      <span class="find-count" id="findCount">1 / 3</span>
+      <span class="find-sep"></span>
+      <button class="find-btn" id="caseBtn" type="button" title="区分大小写">Aa</button>
+      <button class="find-btn" id="prevBtn" type="button" title="上一个 (⇧Enter)">↑</button>
+      <button class="find-btn" id="nextBtn" type="button" title="下一个 (Enter)">↓</button>
+      <button class="find-btn" id="closeBtn" type="button" title="关闭 (Esc)">✕</button>
+    </div>
+
+    <!-- 连线 SVG 层 -->
+    <svg width="1116" height="520" style="position:absolute; inset:0; pointer-events:none;">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="var(--tau-ink-2)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </marker>
+      </defs>
+      <!-- 内容框 → 形状 -->
+      <path d="M 358 168 L 430 168" fill="none" stroke="var(--tau-ink-2)" stroke-width="1.5" marker-end="url(#arr)"/>
+      <!-- 导图分支线 -->
+      <path d="M 156 392 C 190 392, 190 356, 224 356" fill="none" stroke="var(--tau-tag-1)" stroke-width="1.6"/>
+      <path id="mindEdge2" d="M 156 392 C 190 392, 190 430, 224 430" fill="none" stroke="var(--tau-tag-1)" stroke-width="1.6"/>
+      <path id="mindEdgeSub" d="M 358 430 C 388 430, 388 430, 418 430" fill="none" stroke="var(--tau-tag-1)" stroke-width="1.6" style="opacity:0; transition:opacity 180ms;"/>
+    </svg>
+
+    <!-- 1. 内容框（含跨加粗词 + 同卡双命中 + LaTeX 公式） -->
+    <div class="node card-box" id="el-rt" style="left: 36px; top: 88px; width: 322px;">
+      <span class="node-tag">内容框 · 复用 ContentMetricRule.extractText</span>
+      <h4>缩放点积与注意力效率</h4>
+      <p>频繁切消息会留下「注意<strong>力</strong>残留」，导致深度工作打折。</p>
+      <div class="math-pill">Attention(Q,K,V) = softmax(QKᵀ / √d<sub>k</sub>)V</div>
+    </div>
+
+    <!-- 2. 流程图形状 -->
+    <div class="node shape-box" id="el-shape" style="left: 432px; top: 136px; width: 158px; height: 64px;">
+      <span class="node-tag">形状</span>
+      保护上午注意力时段
+    </div>
+
+    <!-- 3. 摘录卡（原文 + 笔记双字段） -->
+    <div class="node excerpt-box" id="el-excerpt" style="left: 632px; top: 88px; width: 256px;">
+      <span class="node-tag">摘录卡 · 原文 + 笔记</span>
+      <div class="excerpt-quote">「每次切换到浮浅任务，注意力都会有一部分滞留在上一件事上。」</div>
+      <div class="excerpt-note">笔记：把邮件和 IM 收拢到固定窗口回复。</div>
+      <div class="excerpt-src">深度工作.pdf · 第 42 页</div>
+    </div>
+
+    <!-- 4. 第三方作者插件：标签元素 -->
+    <div class="node plugin-tag" id="el-plugin" style="left: 924px; top: 120px;">
+      <span class="node-tag" style="transform:rotate(3deg); top:-26px;">标签插件 · searchText / getName</span>
+      待复核 · P1
+    </div>
+
+    <!-- 5. 思维导图（带折叠分支，藏着「阻塞」） -->
+    <div class="node mind-node mind-root" id="el-mind-root" style="left: 36px; top: 374px;">
+      <span class="node-tag">思维导图 · 含折叠分支</span>
+      深度工作推进
+    </div>
+    <div class="node mind-node" id="el-mind-1" style="left: 224px; top: 338px;">
+      固定专注仪式
+    </div>
+    <div class="node mind-node" id="el-mind-2" style="left: 224px; top: 412px;">
+      常见阻碍
+      <span class="fold-badge" id="mindFoldBadge" title="点击展开/折叠分支">+1</span>
+    </div>
+    <div class="node mind-node hidden-by-fold" id="el-mind-hidden" style="left: 418px; top: 412px;">
+      <span class="node-tag">已自动展开（MindPlugin.reveal）</span>
+      外部消息阻塞深度思考
+    </div>
+
+    <!-- 6. 分栏（默认折叠，里面藏着「周度复盘」） -->
+    <div class="node column-box" id="el-col" style="left: 660px; top: 276px; width: 320px;">
+      <span class="node-tag">分栏 · ColumnPlugin.reveal</span>
+      <div class="column-head" id="colHead">
+        <span>本周行动列</span>
+        <span style="font-size:11.5px; color:var(--tau-ink-3);" id="colToggleLabel">已折叠 · 1 项 ▸</span>
+      </div>
+      <div class="column-collapsed-hint" id="colHint">已折叠（搜「复盘」跳转时自动展开）</div>
+      <div class="node column-child" id="el-col-child" style="position:relative; display:none;">
+        周五 17:00 做一次周度复盘，核对深度时段占比。
+      </div>
+    </div>
+
+    <div class="toast-pill" id="statusPill">
+      焦点保持在查找框 · <span class="kbd">Enter</span> 下一个 · <span class="kbd">⇧Enter</span> 上一个 · <span class="kbd">Esc</span> 关闭并选中当前项
+    </div>
+  </div>
+
+  <!-- ===================== 2. 关键交互与边界说明 ===================== -->
+  <h2>2 · 关键边界与状态处理</h2>
+  <div class="grid3">
+    <div class="panel">
+      <h3>为什么不用 toMarkdown / richTextPlainText？</h3>
+      <p><code>toMarkdown</code> 会把 <code>注意<strong>力</strong>残留</code> 变成 <code>注意**力**残留</code>，导致搜「注意力残留」失败；<code>richTextPlainText</code> 用空格拼叶子，也会把中文词拆断且漏掉公式 <code>tex</code> 和代码 <code>code</code>。复用 <code>ContentMetricRule.extractText</code> 一次解决三件事。</p>
+    </div>
+    <div class="panel">
+      <h3>折叠容器自动显形（reveal）</h3>
+      <p>遍历树时不跳过折叠分支。命中折叠导图节点或折叠分栏里的卡片时，跳转到该条之前沿祖先链调用 <code>reveal</code> 展开，再按最新包围盒把镜头居中，避免飞过去看到一片空。</p>
+    </div>
+    <div class="panel">
+      <h3>双层高亮：字级 CSS.highlights + 外框兜底</h3>
+      <p>复用桌面端 <code>GlobalFindBar</code> 同款 <code>CSS.highlights</code>：跨 <code>&lt;strong&gt;</code> 加粗节点也能精准刷亮匹配文字（其余淡陶土底 + 下划线，当前实心陶土橙 + 反色字），零 DOM 侵入不干扰 Slate；低缩放骨架态或公式源码命中时由元素外框兜底。</p>
+    </div>
+  </div>
+
+  <!-- ===================== 3. 架构分层一览 ===================== -->
+  <h2>3 · 架构数据流（零新规范，复用现有契约）</h2>
+  <div class="arch-grid">
+    <div class="arch-box">
+      <div class="eyebrow">1 · 富文本提取（已有单一事实源）</div>
+      <h3><code>ContentMetricRule.extractText</code></h3>
+      <ul>
+        <li>与字数统计共用一份规则（含第三方编辑器插件）</li>
+        <li>行内叶子直接拼接，不插多余空格</li>
+        <li>提取公式 <code>tex</code>、代码 <code>code</code>、流程图、折叠列表</li>
+        <li>经 <code>IWhiteboardRichText</code> 注入白板，不破边界守护</li>
+      </ul>
+    </div>
+    <div class="arch-arrow">→</div>
+    <div class="arch-box">
+      <div class="eyebrow">2 · 元素能力层（极薄声明）</div>
+      <h3><code>capabilities.search</code></h3>
+      <ul>
+        <li>内置插件声明 <code>getSearchText(el)</code></li>
+        <li>仅 <code>MindPlugin</code> / <code>ColumnPlugin</code> 实现 <code>reveal()</code></li>
+        <li>作者插件默认兜底 <code>presentation.getName</code></li>
+        <li>可选声明 <code>definition.searchText(el)</code></li>
+      </ul>
+    </div>
+    <div class="arch-arrow">→</div>
+    <div class="arch-box">
+      <div class="eyebrow">3 · 白板内核 + GlobalFindBar 统一调度</div>
+      <h3><code>FindSource + CSS.highlights</code></h3>
+      <ul>
+        <li>经 <code>useFindSource</code> 复用桌面统一 <code>⌘F</code> 浮条</li>
+        <li>按命中处逐处跳转（空间序 + 卡内出现序）</li>
+        <li><code>reveal</code> → <code>centerElements</code> → <code>CSS.highlights</code> 字级标亮</li>
+        <li>元素外框兜底骨架态 / 源码字段，不抢查找框焦点</li>
+      </ul>
+    </div>
+  </div>
+</main>
+
+<script>
+  // 明暗暖纸切换
+  const html = document.documentElement;
+  const themeToggle = document.getElementById("themeToggle");
+  themeToggle.addEventListener("click", () => {
+    const dark = html.dataset.mode === "dark";
+    html.dataset.mode = dark ? "light" : "dark";
+    themeToggle.textContent = dark ? "☀ 浅色暖纸 / 切换深色" : "☾ 深色烛光 / 切换浅色";
+  });
+
+  // 折叠状态
+  let mindExpanded = false;
+  let colExpanded = false;
+
+  const mindHidden = document.getElementById("el-mind-hidden");
+  const mindEdgeSub = document.getElementById("mindEdgeSub");
+  const mindFoldBadge = document.getElementById("mindFoldBadge");
+  const colHint = document.getElementById("colHint");
+  const colChild = document.getElementById("el-col-child");
+  const colToggleLabel = document.getElementById("colToggleLabel");
+
+  function syncFolds() {
+    mindHidden.classList.toggle("hidden-by-fold", !mindExpanded);
+    mindEdgeSub.style.opacity = mindExpanded ? "1" : "0";
+    mindFoldBadge.textContent = mindExpanded ? "−" : "+1";
+
+    colHint.style.display = colExpanded ? "none" : "block";
+    colChild.style.display = colExpanded ? "block" : "none";
+    colToggleLabel.textContent = colExpanded ? "已展开 ▾" : "已折叠 · 1 项 ▸";
+  }
+
+  mindFoldBadge.addEventListener("click", () => { mindExpanded = !mindExpanded; syncFolds(); });
+  document.getElementById("colHead").addEventListener("click", () => { colExpanded = !colExpanded; syncFolds(); });
+
+  // 模拟内核统一索引（每个节点只暴露纯文本 + 可选 reveal）
+  const ITEMS = [
+    {
+      id: "el-rt",
+      label: "内容框（含公式与跨加粗正文）",
+      text: "缩放点积与注意力效率\n频繁切消息会留下「注意力残留」，导致深度工作打折。\nAttention(Q,K,V) = softmax(QK^T / sqrt(d_k))V",
+    },
+    {
+      id: "el-shape",
+      label: "形状",
+      text: "保护上午注意力时段",
+    },
+    {
+      id: "el-excerpt",
+      label: "摘录卡（原文 + 笔记）",
+      text: "每次切换到浮浅任务，注意力都会有一部分滞留在上一件事上。\n把邮件和 IM 收拢到固定窗口回复。\n深度工作.pdf",
+    },
+    {
+      id: "el-plugin",
+      label: "标签插件（作者元素）",
+      text: "待复核 · P1",
+    },
+    {
+      id: "el-mind-root",
+      label: "思维导图中心主题",
+      text: "深度工作推进",
+    },
+    {
+      id: "el-mind-1",
+      label: "思维导图节点",
+      text: "固定专注仪式",
+    },
+    {
+      id: "el-mind-2",
+      label: "思维导图节点",
+      text: "常见阻碍",
+    },
+    {
+      id: "el-mind-hidden",
+      label: "折叠导图子节点",
+      text: "外部消息阻塞深度思考",
+      reveal: () => {
+        if (!mindExpanded) {
+          mindExpanded = true;
+          syncFolds();
+          return "已自动展开折叠导图分支（MindPlugin.reveal）";
+        }
+        return null;
+      },
+    },
+    {
+      id: "el-col-child",
+      label: "折叠分栏内的内容框",
+      text: "周五 17:00 做一次周度复盘，核对深度时段占比。",
+      reveal: () => {
+        if (!colExpanded) {
+          colExpanded = true;
+          syncFolds();
+          return "已自动展开折叠分栏（ColumnPlugin.reveal）";
+        }
+        return null;
+      },
+    },
+  ];
+
+  // 复刻桌面端 GlobalFindBar 的跨 Text 节点 Range 构造 + CSS.highlights 渲染
+  function collectElementRanges(el, query, isCaseSensitive) {
+    if (!el || !query) return [];
+    const nodes = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode: node => {
+        const parent = node.parentElement;
+        if (!parent || parent.closest(".node-tag, .fold-badge")) return NodeFilter.FILTER_REJECT;
+        if (!node.textContent) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    let offset = 0;
+    let cur;
+    while ((cur = walker.nextNode())) {
+      const len = cur.textContent.length;
+      nodes.push({ node: cur, start: offset, end: offset + len });
+      offset += len;
+    }
+    const rawText = nodes.map(n => n.node.textContent).join("");
+    const hay = isCaseSensitive ? rawText : rawText.toLowerCase();
+    const needle = isCaseSensitive ? query : query.toLowerCase();
+    const ranges = [];
+    let pos = hay.indexOf(needle);
+    while (pos !== -1) {
+      const endPos = pos + needle.length;
+      const startNode = nodes.find(n => pos >= n.start && pos < n.end);
+      const endNode = nodes.find(n => endPos > n.start && endPos <= n.end);
+      if (startNode && endNode) {
+        const r = document.createRange();
+        r.setStart(startNode.node, pos - startNode.start);
+        r.setEnd(endNode.node, endPos - endNode.start);
+        ranges.push(r);
+      }
+      pos = hay.indexOf(needle, endPos);
+    }
+    return ranges;
+  }
+
+  function paintTextHighlights(query) {
+    if (!window.CSS?.highlights || typeof window.Highlight !== "function") return;
+    window.CSS.highlights.delete("tau-board-find");
+    window.CSS.highlights.delete("tau-board-find-current");
+    if (!query || matches.length === 0) return;
+
+    const allRanges = [];
+    let currentRange = null;
+    const seenEl = new Set();
+    matches.forEach((m, idx) => {
+      if (seenEl.has(m.item.id)) return;
+      seenEl.add(m.item.id);
+      const el = document.getElementById(m.item.id);
+      if (el.classList.contains("hidden-by-fold") || el.style.display === "none") return;
+      const elRanges = collectElementRanges(el, query, caseSensitive);
+      elRanges.forEach((r, occIdx) => {
+        allRanges.push(r);
+        if (matches[cursor]?.item.id === m.item.id && matches[cursor]?.occ === occIdx) {
+          currentRange = r;
+        }
+      });
+    });
+
+    const others = currentRange ? allRanges.filter(r => r !== currentRange) : allRanges;
+    if (others.length) window.CSS.highlights.set("tau-board-find", new Highlight(...others));
+    if (currentRange) window.CSS.highlights.set("tau-board-find-current", new Highlight(currentRange));
+  }
+
+  const input = document.getElementById("findInput");
+  const countEl = document.getElementById("findCount");
+  const caseBtn = document.getElementById("caseBtn");
+  const prevBtn = document.getElementById("prevBtn");
+  const nextBtn = document.getElementById("nextBtn");
+  const statusPill = document.getElementById("statusPill");
+
+  let caseSensitive = false;
+  let matches = [];
+  let cursor = -1;
+
+  function renderHighlights(flashCurrent = false, revealNote = null) {
+    ITEMS.forEach(item => {
+      const el = document.getElementById(item.id);
+      el.classList.remove("match", "current", "flash");
+    });
+    const currentItemId = matches[cursor]?.item.id;
+    matches.forEach(m => {
+      const el = document.getElementById(m.item.id);
+      el.classList.add("match");
+      if (m.item.id === currentItemId) {
+        el.classList.add("current");
+        if (flashCurrent) {
+          void el.offsetWidth;
+          el.classList.add("flash");
+        }
+      }
+    });
+
+    const q = input.value.trim();
+    paintTextHighlights(q);
+
+    if (!q) {
+      countEl.textContent = "";
+      countEl.classList.remove("empty");
+    } else if (matches.length === 0) {
+      countEl.textContent = "0 / 0";
+      countEl.classList.add("empty");
+      statusPill.innerHTML = `未找到包含「<strong>${q.replace(/</g, "&lt;")}</strong>」的元素`;
+    } else {
+      countEl.textContent = `${cursor + 1} / ${matches.length}`;
+      countEl.classList.remove("empty");
+      const cur = matches[cursor];
+      statusPill.innerHTML = revealNote
+        ? `<strong>${revealNote}</strong> · 已定位到「${cur.item.label}」第 ${cur.occ + 1} 处`
+        : `当前定位：<strong>${cur.item.label}</strong>（第 ${cur.occ + 1} 处命中）· <span class="kbd">Enter</span> 跳下一处`;
+    }
+    prevBtn.disabled = matches.length === 0;
+    nextBtn.disabled = matches.length === 0;
+  }
+
+  function jumpTo(nextIndex) {
+    if (matches.length === 0) return renderHighlights();
+    cursor = (nextIndex + matches.length) % matches.length;
+    const note = matches[cursor].item.reveal?.() ?? null;
+    renderHighlights(true, note);
+  }
+
+  function runSearch(autoJump = true) {
+    const raw = input.value.trim();
+    if (!raw) {
+      matches = [];
+      cursor = -1;
+      statusPill.innerHTML = `焦点保持在查找框 · <span class="kbd">Enter</span> 下一处 · <span class="kbd">⇧Enter</span> 上一处 · <span class="kbd">Esc</span> 关闭并选中当前项`;
+      return renderHighlights();
+    }
+    const needle = caseSensitive ? raw : raw.toLowerCase();
+    matches = [];
+    ITEMS.forEach(item => {
+      const hay = caseSensitive ? item.text : item.text.toLowerCase();
+      let pos = hay.indexOf(needle);
+      let occ = 0;
+      while (pos !== -1) {
+        matches.push({ item, occ });
+        occ++;
+        pos = hay.indexOf(needle, pos + needle.length);
+      }
+    });
+    cursor = matches.length > 0 ? 0 : -1;
+    if (autoJump && cursor >= 0) jumpTo(0);
+    else renderHighlights();
+  }
+
+  input.addEventListener("input", () => {
+    document.querySelectorAll(".chip[data-q]").forEach(c => c.classList.toggle("on", c.dataset.q === input.value));
+    runSearch(true);
+  });
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      jumpTo(e.shiftKey ? cursor - 1 : cursor + 1);
+    }
+  });
+  prevBtn.addEventListener("click", () => { jumpTo(cursor - 1); input.focus(); });
+  nextBtn.addEventListener("click", () => { jumpTo(cursor + 1); input.focus(); });
+  caseBtn.addEventListener("click", () => {
+    caseSensitive = !caseSensitive;
+    caseBtn.classList.toggle("active", caseSensitive);
+    runSearch(true);
+    input.focus();
+  });
+  document.getElementById("closeBtn").addEventListener("click", () => {
+    input.value = "";
+    runSearch(false);
+  });
+  document.querySelectorAll(".chip[data-q]").forEach(chip => {
+    chip.addEventListener("click", () => {
+      document.querySelectorAll(".chip[data-q]").forEach(c => c.classList.remove("on"));
+      chip.classList.add("on");
+      input.value = chip.dataset.q;
+      runSearch(true);
+      input.focus();
+    });
+  });
+  document.getElementById("resetFoldBtn").addEventListener("click", () => {
+    mindExpanded = false;
+    colExpanded = false;
+    syncFolds();
+    statusPill.innerHTML = `已重新折叠导图分支与分栏，可再试搜「<strong>阻塞</strong>」或「<strong>复盘</strong>」`;
+  });
+
+  syncFolds();
+  runSearch(false);
+  renderHighlights(false);
+</script>
+</body>
+</html>

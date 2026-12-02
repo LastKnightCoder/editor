@@ -1,16 +1,31 @@
-import { act } from "react";
+import { act, Activity } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GlobalFindBar from ".";
-import { type FindSource, useFindOwner, useFindSource } from "./findOwner";
+import { createDomFindSource } from "./domFind";
+import {
+  type FindSource,
+  useFindOwner,
+  useFindSource,
+  openOwnedFind,
+  getFindSource,
+} from "./findOwner";
 
 function FindOwner({ open, active = true }: { open: () => void; active?: boolean }) {
   useFindOwner(open, active);
   return null;
 }
 
-function ModelFindSource({ source }: { source: FindSource }) {
-  useFindSource(source);
+function ModelFindSource({
+  source,
+  active = true,
+  layer = "page",
+}: {
+  source: FindSource;
+  active?: boolean;
+  layer?: "page" | "overlay";
+}) {
+  useFindSource(source, active, layer);
   return null;
 }
 
@@ -30,6 +45,12 @@ const openFindBar = () => {
     })
   );
 };
+
+function getSearchInput() {
+  const input = document.body.querySelector<HTMLInputElement>('input[aria-label="搜索当前窗口"]');
+  if (!input) throw new Error("查找框尚未打开");
+  return input;
+}
 
 describe("GlobalFindBar", () => {
   let container: HTMLDivElement;
@@ -197,5 +218,182 @@ describe("GlobalFindBar", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("支持区分大小写切换，关闭时将当前命中序号通知给 onClose", async () => {
+    const onClose = vi.fn();
+    const reveal = vi.fn();
+    const search = vi.fn((query: string, options?: { caseSensitive?: boolean }) => ({
+      count: options?.caseSensitive && query === "abc" ? 1 : 2,
+      reveal,
+      onClose,
+    }));
+    act(() =>
+      root.render(
+        <>
+          <GlobalFindBar />
+          <ModelFindSource source={{ search, subscribe: () => () => undefined }} />
+        </>
+      )
+    );
+    act(openFindBar);
+    const input = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="搜索当前窗口"]'
+    )!;
+    act(() => setInputValue(input, "abc"));
+    await act(async () => Promise.resolve());
+    expect(search).toHaveBeenLastCalledWith("abc", { caseSensitive: false });
+    expect(document.body.textContent).toContain("1 / 2");
+
+    const caseBtn = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="区分大小写"]'
+    )!;
+    act(() => caseBtn.click());
+    await act(async () => Promise.resolve());
+    expect(caseBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(search).toHaveBeenLastCalledWith("abc", { caseSensitive: true });
+    expect(document.body.textContent).toContain("1 / 1");
+
+    act(() =>
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    );
+    expect(onClose).toHaveBeenCalledWith(0);
+  });
+
+  it("文章阅读浮层只搜索自身正文，关闭后恢复白板源", async () => {
+    const paper = document.createElement("section");
+    paper.innerHTML = "<p>主世界</p>";
+    document.body.appendChild(paper);
+    const board = {
+      search: () => ({ count: 3, reveal: () => undefined }),
+      subscribe: () => () => undefined,
+    };
+    const reader = createDomFindSource(() => paper);
+    const render = (reading: boolean) => (
+      <>
+        <GlobalFindBar />
+        <ModelFindSource source={board} />
+        <ModelFindSource source={reader} active={reading} layer="overlay" />
+      </>
+    );
+    act(() => root.render(render(false)));
+    act(openFindBar);
+    const input = getSearchInput();
+    act(() => setInputValue(input, "主世界"));
+    expect(document.body.textContent).toContain("1 / 3");
+    act(() => root.render(render(true)));
+    const result = getFindSource()?.search("主世界");
+    expect(result?.count).toBe(1);
+    result?.reveal(0, false);
+    const current = highlights.get("tau-global-find-current") as { ranges: Range[] };
+    expect(paper.contains(current.ranges[0].startContainer)).toBe(true);
+    act(() => root.render(render(false)));
+    expect(getFindSource()).toBe(board);
+  });
+
+  it("PDF 与文章浮层在 Activity 恢复后保持接管顺序", async () => {
+    const pdf = vi.fn();
+    const board: FindSource = {
+      search: () => ({ count: 0, reveal: () => undefined }),
+      subscribe: () => () => undefined,
+    };
+    const article = createDomFindSource(() => container);
+    const render = (mode: "visible" | "hidden", reading: boolean) => (
+      <>
+        <GlobalFindBar />
+        <Activity mode={mode}>
+          <div>
+            <ModelFindSource source={article} active={reading} layer="overlay" />
+            <FindOwner open={pdf} active={reading} />
+            <ModelFindSource source={board} />
+          </div>
+        </Activity>
+      </>
+    );
+    await act(async () => root.render(render("visible", false)));
+    await act(async () => root.render(render("visible", true)));
+    expect(openOwnedFind()).toBe(true);
+    await act(async () => root.render(render("hidden", true)));
+    expect(getFindSource()).toBeNull();
+    await act(async () => root.render(render("visible", true)));
+    expect(openOwnedFind()).toBe(true);
+    expect(getFindSource()).toBeNull();
+    await act(async () => root.render(render("visible", false)));
+    expect(getFindSource()).toBe(board);
+  });
+
+  it("PDF 接管时释放已有白板查找，不触发关闭落选或恢复旧焦点", async () => {
+    const onClose = vi.fn();
+    const board: FindSource = {
+      search: () => ({ count: 1, reveal: () => undefined, onClose }),
+      subscribe: () => () => undefined,
+    };
+    const render = (reading: boolean) => (
+      <>
+        <GlobalFindBar />
+        <ModelFindSource source={board} />
+        <FindOwner open={() => undefined} active={reading} />
+      </>
+    );
+    act(() => root.render(render(false)));
+    act(openFindBar);
+    const input = getSearchInput();
+    act(() => setInputValue(input, "主世界"));
+    act(() => root.render(render(true)));
+    expect(document.body.querySelector('input[aria-label="搜索当前窗口"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(highlights.size).toBe(0);
+  });
+
+  it("异步结果首次到达时定位，重新排序后仍停在同一个命中身份", async () => {
+    vi.useFakeTimers();
+    let listener: (() => void) | undefined;
+    let keys: string[] = [];
+    const shown: { key: string; scroll: boolean }[] = [];
+    const board: FindSource = {
+      search: () => {
+        const current = [...keys];
+        return {
+          count: current.length,
+          getMatchKey: index => current[index],
+          reveal: (index, scroll) => {
+            shown.push({ key: current[index], scroll });
+          },
+        };
+      },
+      subscribe: next => {
+        listener = next;
+        return () => {
+          listener = undefined;
+        };
+      },
+    };
+    act(() =>
+      root.render(
+        <>
+          <GlobalFindBar />
+          <ModelFindSource source={board} />
+        </>
+      )
+    );
+    act(openFindBar);
+    const input = getSearchInput();
+    act(() => setInputValue(input, "主世界"));
+    await act(async () => vi.advanceTimersByTimeAsync(32));
+    expect(shown).toEqual([]);
+    keys = ["a", "b"];
+    await act(async () => {
+      listener?.();
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(shown.at(-1)).toEqual({ key: "a", scroll: true });
+    keys = ["b", "a"];
+    await act(async () => {
+      listener?.();
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(shown.at(-1)).toEqual({ key: "a", scroll: false });
+    expect(document.body.textContent).toContain("2 / 2");
+    vi.useRealTimers();
   });
 });

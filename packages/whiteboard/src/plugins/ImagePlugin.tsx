@@ -72,6 +72,9 @@ export class ImagePlugin extends CommonPlugin implements IBoardPlugin {
           );
         },
       },
+      search: {
+        getSearchText: element => (element as ImageElement).description,
+      },
     };
   }
 
