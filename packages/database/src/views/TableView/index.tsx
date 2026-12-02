@@ -116,6 +116,9 @@ const TableView: React.FC<TableViewProps> = memo(
       viewConfig,
       setViewOptions,
       requestCellReveal,
+      toggleColumnHidden,
+      columnActionRequest,
+      clearColumnActionRequest,
     } = useDatabaseStore(state => ({
       selectedCell: state.selectedCell,
       editingCell: state.editingCell,
@@ -151,6 +154,9 @@ const TableView: React.FC<TableViewProps> = memo(
       viewConfig: state.viewConfig,
       setViewOptions: state.setViewOptions,
       requestCellReveal: state.requestCellReveal,
+      toggleColumnHidden: state.toggleColumnHidden,
+      columnActionRequest: state.columnActionRequest,
+      clearColumnActionRequest: state.clearColumnActionRequest,
     }));
 
     const [confirmDeleteRowIds, setConfirmDeleteRowIds] = useState<string[] | null>(null);
@@ -299,6 +305,24 @@ const TableView: React.FC<TableViewProps> = memo(
       setColumnEditOpen(true);
     });
 
+    useEffect(() => {
+      if (!columnActionRequest) return;
+      clearColumnActionRequest();
+      if (readonly) return;
+      if (columnActionRequest.kind === "edit") {
+        handleEditColumn(columnActionRequest.columnId);
+      } else if (columnActionRequest.kind === "create" && allowAddColumn) {
+        handleAddColumn();
+      }
+    }, [
+      columnActionRequest,
+      clearColumnActionRequest,
+      readonly,
+      allowAddColumn,
+      handleEditColumn,
+      handleAddColumn,
+    ]);
+
     const handleSaveColumn = useMemoizedFn(
       (columnData: Partial<ColumnDef>, cellValues?: ColumnCellValue[]) => {
         if (editingColumnId) {
@@ -315,8 +339,6 @@ const TableView: React.FC<TableViewProps> = memo(
           );
         }
         setColumnEditOpen(false);
-        setEditingColumnId(null);
-        setColumnModalInitial(null);
       }
     );
 
@@ -1144,12 +1166,14 @@ const TableView: React.FC<TableViewProps> = memo(
                 onResizeStart={startResize}
                 moveColumn={handleMoveColumn}
                 onEdit={readonly ? undefined : handleEditColumn}
-                onDelete={handleDeleteColumn}
+                onDelete={readonly ? undefined : handleDeleteColumn}
+                onHide={!readonly || config?.allowViewEditing ? toggleColumnHidden : undefined}
                 pluginManager={pluginManager}
                 theme={theme}
                 readonly={readonly && !config?.allowViewEditing}
+                allowEditColumn={!readonly}
                 allowAddColumn={!readonly && allowAddColumn}
-                allowDeleteColumn={allowDeleteColumn}
+                allowDeleteColumn={!readonly && allowDeleteColumn}
                 onInsertLeft={!readonly && allowAddColumn ? handleInsertColumnLeft : undefined}
                 onInsertRight={!readonly && allowAddColumn ? handleInsertColumnRight : undefined}
                 commands={commands}
@@ -1468,31 +1492,31 @@ const TableView: React.FC<TableViewProps> = memo(
           }}
         />
 
-        {columnEditOpen && (
-          <ColumnEditModal
-            open={columnEditOpen}
-            column={
-              editingColumnId
-                ? (() => {
-                    const found = storeColumns.find(c => c.id === editingColumnId);
-                    if (!found) return null;
-                    const width = columnWidths[editingColumnId] || found.width || 200;
-                    return { ...found, width } as ColumnDef;
-                  })()
-                : null
-            }
-            initialTitle={columnModalInitial?.title}
-            initialType={columnModalInitial?.type}
-            initialTitleTouched={columnModalInitial?.titleTouched}
-            onCancel={() => {
-              setColumnEditOpen(false);
-              setColumnModalInitial(null);
-            }}
-            onSave={handleSaveColumn}
-            theme={theme}
-            pluginManager={pluginManager}
-          />
-        )}
+        <ColumnEditModal
+          open={columnEditOpen}
+          column={
+            editingColumnId
+              ? (() => {
+                  const found = storeColumns.find(c => c.id === editingColumnId);
+                  if (!found) return null;
+                  const width = columnWidths[editingColumnId] || found.width || 200;
+                  return { ...found, width } as ColumnDef;
+                })()
+              : null
+          }
+          initialTitle={columnModalInitial?.title}
+          initialType={columnModalInitial?.type}
+          initialTitleTouched={columnModalInitial?.titleTouched}
+          onCancel={() => setColumnEditOpen(false)}
+          onAfterClose={() => {
+            setEditingColumnId(null);
+            setColumnModalInitial(null);
+            restoreFocus?.();
+          }}
+          onSave={handleSaveColumn}
+          theme={theme}
+          pluginManager={pluginManager}
+        />
 
         <ConfirmDialog
           open={confirmDeleteRowIds !== null && confirmDeleteRowIds.length > 0}

@@ -100,7 +100,7 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
     const rootRef = useRef<HTMLDivElement>(null);
     const restoreFocus = useMemoizedFn(() => {
       const active = document.activeElement;
-      if (active === document.body || !active?.isConnected) {
+      if (active === document.body || !active?.isConnected || active.closest("[inert]")) {
         rootRef.current?.focus({ preventScroll: true });
       }
     });
@@ -560,6 +560,9 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
                           onReorderViews={handleReorderViews}
                           theme={finalTheme}
                           bare={bare}
+                          readonly={!!readonly}
+                          allowViewEditing={Boolean(config?.allowViewEditing)}
+                          allowAddColumn={config?.allowAddColumn !== false}
                           toolbar={toolbar}
                           dataMenu={
                             <DataMenu

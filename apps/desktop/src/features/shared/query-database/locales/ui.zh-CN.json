@@ -72,7 +72,6 @@
   "detail.taskGone": "这项任务已不存在",
   "detail.taskGoneHint": "它可能已被删除、转为独立待办，或原文里已没有这一项。",
   "detail.openInTodos": "在待办中打开",
-  "columns.show": "显示列",
   "source.start": "从来源开始",
   "source.cards": "卡片",
   "source.articles": "文章",

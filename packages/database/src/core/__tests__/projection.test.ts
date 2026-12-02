@@ -375,3 +375,35 @@ it("定位视图外的问题格打开行详情，可见格交给虚拟列表且�
   expect(store.getState().viewConfig).toEqual(view);
   expect(store.getState().query).toEqual(query);
 });
+
+it("按视图显隐列保护主列、收敛选区并在删列与重排时保持一致", () => {
+  const { store } = fixture();
+  store.getState().editColumn("name", { isPrimary: true });
+
+  // 尝试隐藏主列被忽略，隐藏普通列生效且清除落在该列上的选区
+  store.getState().selectCell("a", "score");
+  store.getState().toggleColumnHidden("name");
+  expect(store.getState().projection.columnIds).toContain("name");
+  expect(store.getState().viewConfig.hiddenColumnIds).toBeUndefined();
+
+  store.getState().toggleColumnHidden("score");
+  expect(store.getState().viewConfig.hiddenColumnIds).toEqual(["score"]);
+  expect(store.getState().projection.columnIds).toEqual(["name", "group"]);
+  expect(store.getState().selectedCell).toBeNull();
+
+  // 全部隐藏仅保留主列；删除隐藏列不影响当前显示列
+  store.getState().setHiddenColumnIds(["name", "score", "group", "missing"]);
+  expect(store.getState().viewConfig.hiddenColumnIds).toEqual(["score", "group"]);
+  expect(store.getState().projection.columnIds).toEqual(["name"]);
+
+  store.getState().deleteColumn("score");
+  expect(store.getState().projection.columnIds).toEqual(["name"]);
+
+  // 恢复显示后精准重排（允许主列参与排序）
+  store.getState().setHiddenColumnIds([]);
+  expect(store.getState().projection.columnIds).toEqual(["name", "group"]);
+  store.getState().reorderColumn("group", "name", "before");
+  expect(store.getState().projection.columnIds).toEqual(["group", "name"]);
+  store.getState().reorderColumn("group", "name", "after");
+  expect(store.getState().projection.columnIds).toEqual(["name", "group"]);
+});

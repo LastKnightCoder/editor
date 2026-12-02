@@ -17,6 +17,7 @@ interface ColumnEditModalProps {
   initialType?: string;
   initialTitleTouched?: boolean;
   onCancel: () => void;
+  onAfterClose?: () => void;
   /** cellValues：配置面板要求随保存一起改的本列单元格值 */
   onSave: (column: Partial<ColumnDef>, cellValues?: ColumnCellValue[]) => void;
   theme: "light" | "dark";
@@ -32,6 +33,7 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
   initialType,
   initialTitleTouched,
   onCancel,
+  onAfterClose,
   onSave,
   pluginManager,
 }) => {
@@ -142,6 +144,7 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
   return (
     <Dialog
       open={open}
+      onAfterClose={onAfterClose}
       onOpenChange={next => {
         if (!next) onCancel();
       }}

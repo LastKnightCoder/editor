@@ -1,6 +1,12 @@
 import React, { memo, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
-import { ArrowLeftToLine, ArrowRightToLine, MoreHorizontal, TriangleAlert } from "lucide-react";
+import {
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  EyeOff,
+  MoreHorizontal,
+  TriangleAlert,
+} from "lucide-react";
 import { Menu, ConfirmDialog } from "@tau/ui";
 
 import { useDrag, useDrop, DropTargetMonitor, DragSourceMonitor } from "react-dnd";
@@ -25,6 +31,8 @@ interface ColumnHeaderProps {
   theme: "light" | "dark";
   readonly: boolean;
   onDelete?: (columnId: string) => void;
+  onHide?: (columnId: string) => void;
+  allowEditColumn?: boolean;
   allowAddColumn?: boolean;
   allowDeleteColumn?: boolean; // 是否允许删除列，默认 true
   onInsertLeft?: (columnId: string, anchor: HTMLElement | null) => void;
@@ -57,6 +65,8 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
     pluginManager,
     readonly,
     onDelete,
+    onHide,
+    allowEditColumn = true,
     allowAddColumn = true,
     allowDeleteColumn = true,
     onInsertLeft,
@@ -75,7 +85,7 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
     });
 
     const onDoubleClick = useMemoizedFn((e: React.MouseEvent) => {
-      if (readonly) return;
+      if (!showEdit) return;
       e.preventDefault();
       e.stopPropagation();
       onEdit?.(column.id);
@@ -129,7 +139,14 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
           columnId: column.id,
         })
       : [];
-    const showDelete = !column.isPrimary && allowDeleteColumn;
+    const showEdit = !readonly && !column.readonly && allowEditColumn;
+    const showInsert =
+      !readonly && !column.readonly && allowAddColumn && Boolean(onInsertLeft || onInsertRight);
+    const showHide = !readonly && !column.isPrimary && Boolean(onHide);
+    const showCommands =
+      !readonly && !column.readonly && columnCommands.length > 0 && Boolean(commands);
+    const showDelete = !readonly && !column.readonly && !column.isPrimary && allowDeleteColumn;
+    const hasMenu = showEdit || showInsert || showHide || showCommands || showDelete;
 
     // 列标题样式
     const headerStyle = {
@@ -174,7 +191,7 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
               {column.title}
             </span>
           </div>
-          {!readonly && !column.readonly && (
+          {hasMenu && (
             <Menu
               align="end"
               trigger={
@@ -188,17 +205,19 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
                 </button>
               }
             >
-              <Menu.Item
-                onSelect={() => {
-                  if (readonly) return;
-                  onEdit?.(column.id);
-                }}
-              >
-                {t("common.edit")}
-              </Menu.Item>
-              {allowAddColumn && (onInsertLeft || onInsertRight) && (
+              {showEdit && (
+                <Menu.Item
+                  onSelect={() => {
+                    if (readonly) return;
+                    onEdit?.(column.id);
+                  }}
+                >
+                  {t("common.edit")}
+                </Menu.Item>
+              )}
+              {showInsert && (
                 <>
-                  <Menu.Separator />
+                  {showEdit && <Menu.Separator />}
                   {onInsertLeft && (
                     <Menu.Item onSelect={() => onInsertLeft(column.id, ref.current)}>
                       <span className="flex items-center gap-2">
@@ -217,27 +236,40 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
                   )}
                 </>
               )}
-              {columnCommands.length > 0 && commands && (
+              {showHide && (
                 <>
-                  <Menu.Separator />
+                  {(showEdit || showInsert) && <Menu.Separator />}
+                  <Menu.Item onSelect={() => onHide?.(column.id)}>
+                    <span className="flex items-center gap-2">
+                      <EyeOff className="text-ink-2 size-3.5" strokeWidth={1.75} />
+                      <span>{t("table.column.hide")}</span>
+                    </span>
+                  </Menu.Item>
+                </>
+              )}
+              {showCommands && commands && (
+                <>
+                  {(showEdit || showInsert || showHide) && <Menu.Separator />}
                   <CommandMenuItems
                     items={columnCommands}
                     api={commands.api}
                     columnId={column.id}
                   />
-                  {showDelete && <Menu.Separator />}
                 </>
               )}
               {showDelete && (
-                <Menu.Item
-                  danger
-                  onSelect={() => {
-                    if (readonly) return;
-                    setConfirmDelete(true);
-                  }}
-                >
-                  {t("common.delete")}
-                </Menu.Item>
+                <>
+                  {(showEdit || showInsert || showHide || showCommands) && <Menu.Separator />}
+                  <Menu.Item
+                    danger
+                    onSelect={() => {
+                      if (readonly) return;
+                      setConfirmDelete(true);
+                    }}
+                  >
+                    {t("common.delete")}
+                  </Menu.Item>
+                </>
               )}
             </Menu>
           )}

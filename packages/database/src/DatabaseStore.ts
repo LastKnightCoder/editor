@@ -118,6 +118,13 @@ interface TableState {
   requestRowDetail(rowId: string): void;
   /** 视图处理完请求后清除，切换视图时不会重复打开 */
   clearRowDetailRequest(): void;
+  /** 工具栏字段面板请求打开编辑列或新建列弹窗 */
+  columnActionRequest:
+    | { kind: "edit"; columnId: string; nonce: number }
+    | { kind: "create"; nonce: number }
+    | null;
+  requestColumnAction(action: { kind: "edit"; columnId: string } | { kind: "create" }): void;
+  clearColumnActionRequest(): void;
   /** 定位可见问题格；视图外的格子通过行详情查看 */
   cellRevealRequest: (CellCoord & { nonce: number }) | null;
   requestCellReveal(cell: CellCoord): void;
@@ -138,6 +145,9 @@ interface TableState {
   updateCells: (patches: readonly { rowId: string; columnId: string; value: CellValue }[]) => void;
   resizeColumn: (columnId: string, width: number) => void;
   moveColumn: (columnId: string, targetId: string) => void;
+  reorderColumn: (columnId: string, targetId: string, position: "before" | "after") => void;
+  setHiddenColumnIds: (hiddenColumnIds: readonly string[]) => void;
+  toggleColumnHidden: (columnId: string) => void;
   moveRow: (rowId: string, targetId: string) => void;
 
   /** extend 为 true 时保留锚点，选中锚点到这一格的区域 */
@@ -404,6 +414,7 @@ export const createDatabaseStore = (
         selectedCell: switchedView ? null : validCell(next.selectedCell),
         editingCell: switchedView ? null : validCell(next.editingCell),
         selectionAnchor: switchedView ? null : validCell(next.selectionAnchor),
+        ...(switchedView ? { columnActionRequest: null } : {}),
         // 粘贴或导入的问题标记只保留到下一次编辑
         ...(dataChanged && source === "user" && before.cellMarks.length ? { cellMarks: [] } : {}),
         lastChange:
@@ -488,6 +499,15 @@ export const createDatabaseStore = (
           detailRequest: { rowId, nonce: (state.detailRequest?.nonce ?? 0) + 1 },
         })),
       clearRowDetailRequest: () => setState({ detailRequest: null }),
+      columnActionRequest: null,
+      requestColumnAction: action =>
+        setState(state => ({
+          columnActionRequest: {
+            ...action,
+            nonce: (state.columnActionRequest?.nonce ?? 0) + 1,
+          },
+        })),
+      clearColumnActionRequest: () => setState({ columnActionRequest: null }),
       projection: projectDatabase(
         initialRows,
         initialColumns,
@@ -712,6 +732,69 @@ export const createDatabaseStore = (
             state.viewConfig.columnOrder = nextOrder;
           })
         );
+      },
+
+      reorderColumn: (columnId, targetId, position) => {
+        if (columnId === targetId) return;
+        const { viewConfig, columns } = get();
+        const validIds = new Set(columns.map(column => column.id));
+        const order = [
+          ...new Set([...viewConfig.columnOrder, ...columns.map(column => column.id)]),
+        ].filter(id => validIds.has(id));
+        if (!order.includes(columnId) || !order.includes(targetId)) return;
+        const nextOrder = order.filter(id => id !== columnId);
+        const targetIndex = nextOrder.indexOf(targetId);
+        if (targetIndex < 0) return;
+        nextOrder.splice(position === "after" ? targetIndex + 1 : targetIndex, 0, columnId);
+        if (
+          nextOrder.length === order.length &&
+          nextOrder.every((id, index) => id === order[index])
+        ) {
+          return;
+        }
+        set(
+          produce<TableState>(state => {
+            state.viewConfig.columnOrder = nextOrder;
+          })
+        );
+      },
+
+      setHiddenColumnIds: hiddenColumnIds => {
+        const { columns, viewConfig } = get();
+        const columnMap = new Map(columns.map(column => [column.id, column]));
+        const current = viewConfig.hiddenColumnIds ?? [];
+        // 暂缺列保留显隐偏好，删列撤销或实时刷新恢复该列时继续生效。
+        const normalized = [
+          ...new Set([
+            ...hiddenColumnIds.filter(id => {
+              const column = columnMap.get(id);
+              return column !== undefined && !column.isPrimary;
+            }),
+            ...current.filter(id => !columnMap.has(id)),
+          ]),
+        ];
+        if (
+          normalized.length === current.length &&
+          normalized.every((id, index) => id === current[index])
+        ) {
+          return;
+        }
+        set(
+          produce<TableState>(state => {
+            state.viewConfig.hiddenColumnIds = normalized.length ? normalized : undefined;
+          })
+        );
+      },
+
+      toggleColumnHidden: columnId => {
+        const { columns, viewConfig } = get();
+        const target = columns.find(column => column.id === columnId);
+        if (!target || target.isPrimary) return;
+        const current = viewConfig.hiddenColumnIds ?? [];
+        const next = current.includes(columnId)
+          ? current.filter(id => id !== columnId)
+          : [...current, columnId];
+        get().setHiddenColumnIds(next);
       },
 
       cellRevealRequest: null,

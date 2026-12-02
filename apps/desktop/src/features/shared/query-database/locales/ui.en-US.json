@@ -72,7 +72,6 @@
   "detail.taskGone": "This task no longer exists",
   "detail.taskGoneHint": "It may have been deleted, promoted to a standalone to-do, or removed from the source.",
   "detail.openInTodos": "Open in To-dos",
-  "columns.show": "Show columns",
   "source.start": "Start from a source",
   "source.cards": "cards",
   "source.articles": "articles",

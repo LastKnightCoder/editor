@@ -144,7 +144,11 @@ export function projectDatabase(
   const columnIds = [...new Set([...view.columnOrder, ...columns.map(column => column.id)])].filter(
     id => {
       const column = columnMap.get(id);
-      return column !== undefined && !column.hidden && !view.hiddenColumnIds?.includes(id);
+      return (
+        column !== undefined &&
+        !column.hidden &&
+        (Boolean(column.isPrimary) || !view.hiddenColumnIds?.includes(id))
+      );
     }
   );
   return {

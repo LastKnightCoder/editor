@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownUp,
+  Eye,
   Filter,
   Layers,
   MoreHorizontal,
@@ -20,6 +21,7 @@ import GroupPanel from "./GroupPanel";
 import SortPanel from "./SortPanel";
 import PluginManager from "./PluginManager";
 import FilterPanel from "./FilterPanel";
+import FieldsPanel, { countHiddenViewColumns } from "./FieldsPanel";
 import { countFilterConditions } from "./core/filterTree";
 import ViewTypeSelectModal from "./ViewTypeSelectModal";
 import ViewEditPanel from "./ViewEditPanel";
@@ -53,6 +55,9 @@ interface ViewTabsProps {
   theme: "light" | "dark";
   /** 铺在页面纸上：左右内距对齐纸内其它行（px-8） */
   bare?: boolean;
+  readonly?: boolean;
+  allowViewEditing?: boolean;
+  allowAddColumn?: boolean;
   toolbar?: DatabaseToolbarOptions;
   /** 工具栏最右的「⋯」：导入、导出与复制视图 */
   dataMenu?: React.ReactNode;
@@ -377,6 +382,9 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
     onReorderViews,
     theme,
     bare = false,
+    readonly = false,
+    allowViewEditing = false,
+    allowAddColumn = true,
     toolbar,
     dataMenu,
   }) => {
@@ -390,6 +398,10 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
       setSorts,
       setFilters,
       setActiveViewId,
+      toggleColumnHidden,
+      setHiddenColumnIds,
+      reorderColumn,
+      requestColumnAction,
       searchKeyword,
       setQuery,
     } = useDatabaseStore(state => ({
@@ -401,12 +413,17 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
       setSorts: state.setSorts,
       setFilters: state.setFilters,
       setActiveViewId: state.setActiveViewId,
+      toggleColumnHidden: state.toggleColumnHidden,
+      setHiddenColumnIds: state.setHiddenColumnIds,
+      reorderColumn: state.reorderColumn,
+      requestColumnAction: state.requestColumnAction,
       searchKeyword: state.query.text,
       setQuery: state.setQuery,
     }));
     const [showGrouping, setShowGrouping] = useState(false);
     const [showSorting, setShowSorting] = useState(false);
     const [showFilter, setShowFilter] = useState(false);
+    const [showFields, setShowFields] = useState(false);
     const [showViewTypeSelect, setShowViewTypeSelect] = useState(false);
 
     // 切换视图时清空搜索词并收起搜索框（不跨视图保留）
@@ -415,26 +432,41 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
       if (previousViewIdRef.current !== activeViewId) {
         previousViewIdRef.current = activeViewId;
         if (searchKeyword !== "") setQuery({ text: "" });
+        setShowFields(false);
       }
     }, [activeViewId, searchKeyword, setQuery]);
 
     const filterButtonRef = useRef<HTMLButtonElement>(null);
     const sortButtonRef = useRef<HTMLButtonElement>(null);
     const groupButtonRef = useRef<HTMLButtonElement>(null);
+    const fieldsButtonRef = useRef<HTMLButtonElement>(null);
     const mergedButtonRef = useRef<HTMLButtonElement>(null);
-    // 视图栏窄时筛选 / 排序 / 分组并成一个按钮，面板锚到实际点击的那个按钮
+    // 视图栏窄时筛选 / 排序 / 分组 / 字段并成一个按钮，面板锚到实际点击的那个按钮
     const [panelAnchor, setPanelAnchor] = useState<HTMLElement | null>(null);
     const openPanel = (anchor: HTMLElement | null, open: (value: boolean) => void) => {
       setPanelAnchor(anchor);
       open(true);
     };
 
+    const activeView = views.find(view => view.id === activeViewId);
+    const isTableView = !activeView || activeView.type === "table";
+    const canEditView = !readonly || allowViewEditing;
+    const showFieldsTool = isTableView && canEditView && columns.length > 0;
+    const hiddenColumnCount = useMemo(
+      () => (showFieldsTool ? countHiddenViewColumns(columns, viewConfig.hiddenColumnIds) : 0),
+      [showFieldsTool, columns, viewConfig.hiddenColumnIds]
+    );
+
     const filterCount = useMemo(
       () => countFilterConditions(viewConfig.filters),
       [viewConfig.filters]
     );
     const sortCount = viewConfig.sorts?.length ?? 0;
-    const mergedCount = filterCount + sortCount + (viewConfig.groupBy !== null ? 1 : 0);
+    const mergedCount =
+      filterCount +
+      sortCount +
+      (viewConfig.groupBy !== null ? 1 : 0) +
+      (hiddenColumnCount > 0 ? 1 : 0);
 
     const orderedIds = useMemo(() => views.map(view => view.id), [views]);
     const orderedIdsRef = useRef<number[]>(orderedIds);
@@ -628,6 +660,21 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
                 : openPanel(groupButtonRef.current, setShowGrouping)
             }
           />
+          {showFieldsTool && (
+            <ToolbarPill
+              active={hiddenColumnCount > 0}
+              count={hiddenColumnCount}
+              label={t("view.fields")}
+              icon={Eye}
+              buttonRef={fieldsButtonRef}
+              className="hidden @min-[720px]/db-toolbar:flex"
+              onClick={() =>
+                showFields
+                  ? setShowFields(false)
+                  : openPanel(fieldsButtonRef.current, setShowFields)
+              }
+            />
+          )}
           <Menu
             align="end"
             trigger={
@@ -669,6 +716,20 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
                 {t(`view.${id}` as const)}
               </Menu.Item>
             ))}
+            {showFieldsTool && (
+              <>
+                <Menu.Separator />
+                <Menu.Item
+                  icon={<Eye />}
+                  kbd={hiddenColumnCount ? String(hiddenColumnCount) : undefined}
+                  onSelect={() =>
+                    requestAnimationFrame(() => openPanel(mergedButtonRef.current, setShowFields))
+                  }
+                >
+                  {t("view.fields")}
+                </Menu.Item>
+              </>
+            )}
           </Menu>
           <Popover
             anchor={panelAnchor}
@@ -685,6 +746,42 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
               onSubmit={groupBy => setGroupBy(groupBy)}
             />
           </Popover>
+          {showFieldsTool && (
+            <Popover
+              anchor={panelAnchor}
+              open={showFields}
+              onOpenChange={setShowFields}
+              placement="bottom-end"
+              arrow={false}
+            >
+              <FieldsPanel
+                columns={columns}
+                viewConfig={viewConfig}
+                pluginManager={pluginManager}
+                readonly={readonly}
+                allowAddColumn={allowAddColumn}
+                onToggleHidden={toggleColumnHidden}
+                onSetHiddenColumnIds={setHiddenColumnIds}
+                onReorderColumn={reorderColumn}
+                onEditColumn={
+                  readonly
+                    ? undefined
+                    : columnId => {
+                        setShowFields(false);
+                        requestColumnAction({ kind: "edit", columnId });
+                      }
+                }
+                onAddColumn={
+                  !readonly && allowAddColumn
+                    ? () => {
+                        setShowFields(false);
+                        requestColumnAction({ kind: "create" });
+                      }
+                    : undefined
+                }
+              />
+            </Popover>
+          )}
           {dataMenu}
         </div>
         <ViewTypeSelectModal

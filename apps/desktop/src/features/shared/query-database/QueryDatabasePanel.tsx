@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { ChevronUp, Eye, MoreHorizontal, Plus } from "lucide-react";
+import { ChevronUp, MoreHorizontal, Plus } from "lucide-react";
 import Database, {
   defineDatabaseExtension,
   RowDetailCloseContext,
@@ -21,7 +21,7 @@ import Database, {
 } from "@tau/database";
 import type { FilterNode } from "@tau/shared/database-types";
 import { defineFieldModel } from "@tau/database/model";
-import { Button, Checkbox, Menu, Popover, Tooltip, cn, toast } from "@tau/ui";
+import { Button, Menu, Tooltip, cn, toast } from "@tau/ui";
 import { useThemeStore } from "@tau/themes/react";
 import { ShikiOverlayEditor } from "@tau/editor-source-view/overlay";
 import {
@@ -536,10 +536,6 @@ export function QueryDatabasePanel({
     </>
   );
 
-  const columnsMenu = (
-    <ColumnsMenu data={data.columns} view={activeView} onChange={applyViewConfig} />
-  );
-
   const empty =
     state.result && !state.result.rows.length && !hasProblem ? (
       <div
@@ -624,13 +620,12 @@ export function QueryDatabasePanel({
                   ),
                   extra: (
                     <>
-                      {columnsMenu}
                       {statusPill}
                       {toggle}
                     </>
                   ),
                 }
-              : { extra: columnsMenu }
+              : undefined
           }
         />
       </QueryDetailContext.Provider>
@@ -679,73 +674,6 @@ export function QueryDatabasePanel({
       )}
       {table}
     </div>
-  );
-}
-
-function ColumnsMenu({
-  data,
-  view,
-  onChange,
-}: {
-  data: { id: string; title: string }[];
-  view?: QueryPresentation["views"][number];
-  onChange(config: QueryPresentation["views"][number]["config"]): void;
-}) {
-  const { t } = useQueryUiI18n();
-  const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  if (!view || !data.length) return null;
-  const hidden = view.config.hiddenColumnIds ?? [];
-  return (
-    <>
-      <Tooltip content={t("columns.show")}>
-        <button
-          ref={button}
-          type="button"
-          aria-label={t("columns.show")}
-          aria-pressed={hidden.length > 0}
-          onClick={() => setOpen(value => !value)}
-          className={cn(
-            "ease-tau-out flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 whitespace-nowrap transition-[background-color,color] duration-[160ms] @min-[560px]/db-toolbar:px-2.5",
-            hidden.length
-              ? "bg-accent-soft text-accent-text"
-              : "text-ink-3 hover:bg-hover hover:text-ink-1"
-          )}
-        >
-          <Eye className="size-[13px]" strokeWidth={1.75} />
-          <span className="text-tau-meta hidden @min-[560px]/db-toolbar:inline">
-            {t("columns.show")}
-          </span>
-          {hidden.length > 0 && (
-            <span className="text-[10.5px] font-bold tabular-nums">{hidden.length}</span>
-          )}
-        </button>
-      </Tooltip>
-      <Popover
-        anchor={button.current}
-        open={open}
-        onOpenChange={setOpen}
-        placement="bottom-end"
-        arrow={false}
-      >
-        <div className="flex min-w-44 flex-col gap-2 p-3">
-          {data.map(column => (
-            <label key={column.id} className="text-tau-sm flex items-center gap-2">
-              <Checkbox
-                checked={!hidden.includes(column.id)}
-                onChange={event => {
-                  const next = new Set(hidden);
-                  if (event.target.checked) next.delete(column.id);
-                  else next.add(column.id);
-                  onChange({ ...view.config, hiddenColumnIds: [...next] });
-                }}
-              />
-              <span>{column.title}</span>
-            </label>
-          ))}
-        </div>
-      </Popover>
-    </>
   );
 }
 
