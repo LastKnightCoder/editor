@@ -268,7 +268,9 @@ const ImageElementComponent = memo((props: ImageElementProps) => {
           }}
           onPointerDown={stopPropagation}
           onPointerUp={stopPropagation}
-          onWheel={stopPropagation}
+          onWheel={e => {
+            if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+          }}
           onDoubleClick={stopPropagation}
         >
           <div

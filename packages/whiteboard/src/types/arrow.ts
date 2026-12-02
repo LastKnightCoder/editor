@@ -1,6 +1,7 @@
 import { BoardElement } from "./board";
 import { Point } from "./point";
 import { Descendant } from "slate";
+import type { OrthogonalRouteContext } from "../utils/orthogonalRouter";
 
 export enum EArrowLineType {
   STRAIGHT = "straight",
@@ -62,4 +63,6 @@ export interface GetArrowPathParams {
   /** 端点所绑元素的倾斜角（度）；正交线据此让首末段垂直于倾斜的边 */
   sourceRotation?: number;
   targetRotation?: number;
+  /** 正交线避障上下文（起止元素与走廊内障碍包围盒） */
+  routeContext?: OrthogonalRouteContext;
 }

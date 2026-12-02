@@ -201,7 +201,7 @@ describe("白板文本滚轮仲裁", () => {
     expect(board.viewPort.zoom).toBe(initial.zoom);
   });
 
-  it("平移与缩放不会互相节流，被限频的缩放仍阻止默认行为", async () => {
+  it("平移与连续缩放互不阻塞，短时间内的连续缩放持续生效且阻止默认行为", async () => {
     vi.spyOn(Date, "now").mockReturnValue(1000);
     const canvas = host.querySelector<HTMLElement>("[data-whiteboard-root]")!;
     const initialZoom = board.viewPort.zoom;
@@ -209,15 +209,19 @@ describe("白板文本滚轮仲裁", () => {
       wheel(canvas, 4);
       wheel(canvas, -30, true);
     });
-    expect(board.viewPort.zoom).toBeCloseTo(initialZoom * 1.1);
-    const afterZoom = { ...board.viewPort };
+    expect(board.viewPort.zoom).toBeGreaterThan(initialZoom);
+    const afterFirstZoom = board.viewPort.zoom;
     await act(async () => {
       expect(wheel(canvas, -30, true).defaultPrevented).toBe(true);
+    });
+    expect(board.viewPort.zoom).toBeGreaterThan(afterFirstZoom);
+    const afterSecondZoom = { ...board.viewPort };
+    await act(async () => {
       wheel(canvas, -4, false, -3);
     });
-    expect(board.viewPort.zoom).toBe(afterZoom.zoom);
-    expect((board.viewPort.minX - afterZoom.minX) * afterZoom.zoom).toBeCloseTo(-3);
-    expect((board.viewPort.minY - afterZoom.minY) * afterZoom.zoom).toBeCloseTo(-4);
+    expect(board.viewPort.zoom).toBe(afterSecondZoom.zoom);
+    expect((board.viewPort.minX - afterSecondZoom.minX) * afterSecondZoom.zoom).toBeCloseTo(-3);
+    expect((board.viewPort.minY - afterSecondZoom.minY) * afterSecondZoom.zoom).toBeCloseTo(-4);
   });
 
   it("多轮滑动与重渲染后仍持续更新画布视口", async () => {

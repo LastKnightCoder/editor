@@ -3,6 +3,36 @@ import { isCanvasOverlayEvent } from "./events";
 const scrollAreas = new WeakSet<HTMLElement>();
 const GESTURE_IDLE_MS = 200;
 
+/** 鼠标 ⌘/Ctrl + 滚轮与触控板双指捏合（Chromium 派发 ctrlKey）均视为画布缩放手势 */
+export function isWheelZoomGesture(event: Pick<WheelEvent, "ctrlKey" | "metaKey">): boolean {
+  return Boolean(event.ctrlKey || event.metaKey);
+}
+
+/** 按滚轮/捏合增量计算连续指数缩放倍率：触控板微增量 60fps 丝滑跟手，鼠标刻度自然响应 */
+export function computeWheelZoom(
+  currentZoom: number,
+  event: Pick<WheelEvent, "deltaY" | "deltaMode" | "ctrlKey" | "metaKey">,
+  minZoom: number,
+  maxZoom: number
+): number {
+  if (event.deltaY === 0) return currentZoom;
+  const pixelDelta =
+    event.deltaMode === 1
+      ? event.deltaY * 16
+      : event.deltaMode === 2
+        ? event.deltaY * 120
+        : event.deltaY;
+  // 触控板双指捏合：ctrlKey && !metaKey && 像素模式 && 连续小增量
+  const isTrackpadPinch =
+    event.ctrlKey && !event.metaKey && event.deltaMode === 0 && Math.abs(pixelDelta) < 50;
+  const clampedDelta = isTrackpadPinch
+    ? Math.max(-50, Math.min(50, pixelDelta))
+    : Math.max(-120, Math.min(120, pixelDelta));
+  const sensitivity = isTrackpadPinch ? 0.01 : 0.0014;
+  const nextZoom = currentZoom * Math.exp(-clampedDelta * sensitivity);
+  return Math.max(minZoom, Math.min(maxZoom, nextZoom));
+}
+
 export function getWheelPixelDelta(event: WheelEvent, viewport: HTMLElement) {
   const unitX = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientWidth : 1;
   const unitY = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
@@ -29,7 +59,7 @@ export function createWheelGestureHandler(
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("[data-whiteboard-root]") !== container) return;
 
-    if (event.ctrlKey) {
+    if (isWheelZoomGesture(event)) {
       lastTime = -Infinity;
       owner = null;
       onCanvasWheel(event);

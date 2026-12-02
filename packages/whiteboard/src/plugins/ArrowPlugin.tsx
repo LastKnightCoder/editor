@@ -236,7 +236,18 @@ export class ArrowPlugin implements IBoardPlugin {
       targetCustomOffset: element.target.customOffset,
       midPoint,
       ...(lineType === EArrowLineType.ORTHOGONAL
-        ? ArrowUtil.getBoundRotations(board, id => BoardUtil.getElementById(board, id), element)
+        ? {
+            ...ArrowUtil.getBoundRotations(
+              board,
+              id => BoardUtil.getElementById(board, id),
+              element
+            ),
+            routeContext: ArrowUtil.getOrthogonalRouteContext(
+              board,
+              id => BoardUtil.getElementById(board, id),
+              element
+            ),
+          }
         : {}),
     });
 
@@ -287,6 +298,11 @@ export class ArrowPlugin implements IBoardPlugin {
       id => BoardUtil.getElementById(board, id),
       element
     );
+    const routeContext = ArrowUtil.getOrthogonalRouteContext(
+      board,
+      id => BoardUtil.getElementById(board, id),
+      element
+    );
     return ArrowUtil.getOrthogonalPoints(
       points[0],
       points[1],
@@ -295,7 +311,8 @@ export class ArrowPlugin implements IBoardPlugin {
       source.customOffset,
       target.customOffset,
       sourceRotation,
-      targetRotation
+      targetRotation,
+      routeContext
     );
   }
 

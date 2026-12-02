@@ -239,7 +239,7 @@ const Frame = memo(
               e.stopPropagation();
             }}
             onWheel={e => {
-              e.stopPropagation();
+              if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
             }}
             onDoubleClick={e => {
               e.stopPropagation();

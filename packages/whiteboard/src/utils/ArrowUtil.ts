@@ -5,14 +5,21 @@ import {
   GetArrowPathParams,
   CustomOffset,
   type ArrowElement,
+  type Board,
   type BoardElement,
+  type ElementBounds,
 } from "../types";
 import { ARROW_SIZE, ARROW_CONNECT_ID } from "../constants";
 import { getConnectEdgeOrientation } from "./ConnectPointUtil";
 import { rotatePoint } from "./tilt";
+import { routeOrthogonalPath, type OrthogonalRouteContext } from "./orthogonalRouter";
 
 /** 倾斜端点先沿边缘法线伸出的长度（画布坐标） */
 const TILTED_EDGE_STUB = 20;
+/** 正交线收集障碍物的走廊外扩半径与数量上限，保证大白板拖动流畅 */
+const ORTHO_CORRIDOR_PADDING = 320;
+const ORTHO_MAX_OBSTACLES = 40;
+const NON_OBSTACLE_TYPES = new Set(["arrow", "frame", "column", "handwrite"]);
 
 /** 连接点所在边的外法线（元素自身方向）；中心或无法判定的自定义点返回 null */
 function edgeNormal(connectId?: string, customOffset?: CustomOffset): Point | null {
@@ -44,6 +51,90 @@ function extendAlongEdge(
 }
 
 export class ArrowUtil {
+  /** 收集正交线避障所需的起止元素与走廊内非容器障碍包围盒 */
+  static getOrthogonalRouteContext(
+    board: Pick<Board, "children" | "getBounds" | "capabilityService">,
+    find: (id: string) => BoardElement | null | undefined,
+    arrow: Pick<ArrowElement, "id" | "points" | "source" | "target">
+  ): OrthogonalRouteContext {
+    const sourceEl = arrow.source.bindId ? find(arrow.source.bindId) : null;
+    const targetEl = arrow.target.bindId ? find(arrow.target.bindId) : null;
+    const sourceBounds = sourceEl ? board.getBounds(sourceEl) : null;
+    const targetBounds = targetEl ? board.getBounds(targetEl) : null;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const pt of arrow.points) {
+      minX = Math.min(minX, pt.x);
+      minY = Math.min(minY, pt.y);
+      maxX = Math.max(maxX, pt.x);
+      maxY = Math.max(maxY, pt.y);
+    }
+    for (const b of [sourceBounds, targetBounds]) {
+      if (!b) continue;
+      minX = Math.min(minX, b.minX);
+      minY = Math.min(minY, b.minY);
+      maxX = Math.max(maxX, b.maxX);
+      maxY = Math.max(maxY, b.maxY);
+    }
+    if (!Number.isFinite(minX)) {
+      return { sourceBounds, targetBounds, obstacles: [] };
+    }
+
+    const searchMinX = minX - ORTHO_CORRIDOR_PADDING;
+    const searchMinY = minY - ORTHO_CORRIDOR_PADDING;
+    const searchMaxX = maxX + ORTHO_CORRIDOR_PADDING;
+    const searchMaxY = maxY + ORTHO_CORRIDOR_PADDING;
+    const midX = (minX + maxX) / 2;
+    const midY = (minY + maxY) / 2;
+
+    const candidates: Array<{ bounds: ElementBounds; dist: number }> = [];
+    const excludedIds = new Set<string>([arrow.id]);
+    if (arrow.source.bindId) excludedIds.add(arrow.source.bindId);
+    if (arrow.target.bindId) excludedIds.add(arrow.target.bindId);
+
+    const visit = (nodes: readonly BoardElement[]) => {
+      for (const node of nodes) {
+        if (Array.isArray(node.children) && node.children.length > 0) {
+          const visibleChildren = board.capabilityService.getVisibleChildren(node, node.children);
+          if (visibleChildren.length > 0) visit(visibleChildren);
+        }
+        if (excludedIds.has(node.id) || NON_OBSTACLE_TYPES.has(node.type)) continue;
+        const bounds = board.getBounds(node);
+        if (!bounds) continue;
+        if (
+          bounds.maxX < searchMinX ||
+          bounds.minX > searchMaxX ||
+          bounds.maxY < searchMinY ||
+          bounds.minY > searchMaxY
+        ) {
+          continue;
+        }
+        const cx = (bounds.minX + bounds.maxX) / 2;
+        const cy = (bounds.minY + bounds.maxY) / 2;
+        candidates.push({ bounds, dist: Math.hypot(cx - midX, cy - midY) });
+      }
+    };
+
+    visit(board.children);
+    candidates.sort((a, b) => a.dist - b.dist);
+    const obstacles = candidates.slice(0, ORTHO_MAX_OBSTACLES).map(item => item.bounds);
+    return { sourceBounds, targetBounds, obstacles };
+  }
+
+  /** 正交线避障上下文的轻量签名：用于判断走廊内障碍几何是否变化 */
+  static getOrthogonalRouteSignature(context?: OrthogonalRouteContext): string {
+    if (!context) return "";
+    const fmt = (b?: ElementBounds | null) =>
+      b
+        ? `${Math.round(b.minX)},${Math.round(b.minY)},${Math.round(b.maxX)},${Math.round(b.maxY)}`
+        : "";
+    const obs = context.obstacles?.map(b => fmt(b)).join(";") ?? "";
+    return `${fmt(context.sourceBounds)}|${fmt(context.targetBounds)}|${obs}`;
+  }
+
   /** 箭头两端所绑元素的倾斜角（度），未绑定或未倾斜为 0 */
   static getBoundRotations(
     board: { getRotation(element: BoardElement): number },
@@ -123,7 +214,8 @@ export class ArrowUtil {
     sourceCustomOffset?: CustomOffset,
     targetCustomOffset?: CustomOffset,
     sourceRotation = 0,
-    targetRotation = 0
+    targetRotation = 0,
+    routeContext?: OrthogonalRouteContext
   ): Point[] => {
     const start = sourceRotation
       ? extendAlongEdge(startPoint, sourceConnectId, sourceCustomOffset, sourceRotation)
@@ -131,7 +223,7 @@ export class ArrowUtil {
     const end = targetRotation
       ? extendAlongEdge(endPoint, targetConnectId, targetCustomOffset, targetRotation)
       : endPoint;
-    const points = ArrowUtil.getAxisOrthogonalPoints(
+    const axisFallback = ArrowUtil.getAxisOrthogonalPoints(
       start,
       end,
       sourceConnectId,
@@ -139,6 +231,16 @@ export class ArrowUtil {
       sourceCustomOffset,
       targetCustomOffset
     );
+    const points = routeContext
+      ? routeOrthogonalPath({
+          startPoint: start,
+          endPoint: end,
+          sourceNormal: sourceRotation ? null : edgeNormal(sourceConnectId, sourceCustomOffset),
+          targetNormal: targetRotation ? null : edgeNormal(targetConnectId, targetCustomOffset),
+          fallbackPoints: axisFallback,
+          context: routeContext,
+        })
+      : axisFallback;
     if (start !== startPoint) points.unshift({ ...startPoint });
     if (end !== endPoint) points.push({ ...endPoint });
     return points;
@@ -377,7 +479,8 @@ export class ArrowUtil {
           arrow.sourceCustomOffset,
           arrow.targetCustomOffset,
           arrow.sourceRotation,
-          arrow.targetRotation
+          arrow.targetRotation,
+          arrow.routeContext
         );
 
         return orthogonalPoints.reduce((path, point, index) => {

@@ -313,7 +313,9 @@ const Column = memo(
           <div
             className="group/column-head pointer-events-auto relative flex h-full cursor-move flex-col items-center justify-center"
             style={{ padding: `0 ${padding + 20}px` }}
-            onWheel={e => e.stopPropagation()}
+            onWheel={e => {
+              if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+            }}
             onDoubleClick={e => {
               e.stopPropagation();
               if (element.locked || board.readonly) return;

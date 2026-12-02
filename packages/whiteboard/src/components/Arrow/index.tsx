@@ -3,6 +3,7 @@ import { memo, useRef, useEffect } from "react";
 import { EMarkerType, Point, EArrowLineType, CustomOffset, ResolvedSketch } from "../../types";
 import { useArrowMarkers } from "../ArrowMarkers/useArrowMarkers";
 import { ArrowUtil } from "../../utils";
+import type { OrthogonalRouteContext } from "../../utils/orthogonalRouter";
 import SketchArrow from "./SketchArrow";
 
 interface ArrowProps {
@@ -25,6 +26,7 @@ interface ArrowProps {
   midPoint?: Point;
   sourceRotation?: number;
   targetRotation?: number;
+  routeContext?: OrthogonalRouteContext;
 }
 
 const Arrow = memo((props: ArrowProps) => {

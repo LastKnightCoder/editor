@@ -1,7 +1,7 @@
 import { IBoardPlugin, Board } from "../types";
 import { BOARD_TO_CONTAINER, MIN_ZOOM, MAX_ZOOM } from "../constants";
 import { ViewPortTransforms } from "../transforms";
-import { getWheelPixelDelta } from "../utils/wheelGesture";
+import { computeWheelZoom, getWheelPixelDelta, isWheelZoomGesture } from "../utils/wheelGesture";
 
 /**
  * 视口的滚轮缩放/平移与右键菜单默认行为：
@@ -11,8 +11,6 @@ import { getWheelPixelDelta } from "../utils/wheelGesture";
  */
 export class ViewPortPlugin implements IBoardPlugin {
   name = "viewport-plugin";
-
-  private lastZoomTime = -Infinity;
 
   onContextMenu(e: MouseEvent) {
     e.preventDefault();
@@ -40,24 +38,14 @@ export class ViewPortPlugin implements IBoardPlugin {
     // 阻止默认行为
     e.preventDefault();
 
-    if (e.ctrlKey) {
+    if (isWheelZoomGesture(e)) {
       if (e.deltaY === 0) return;
-      // 仅对固定步长缩放限频；触摸板平移必须保留每次增量。
-      const now = Date.now();
-      if (now - this.lastZoomTime < 100) return;
-      this.lastZoomTime = now;
 
-      // 得到当前鼠标在board中的坐标
+      // 保持指针下方的画布坐标不动，连续指数缩放以适配 60fps 触控板捏合与 ⌘/Ctrl 滚轮
       const boardX = x - containerRect.left;
       const boardY = y - containerRect.top;
-      // 判断滚轮方向
-      if (e.deltaY < 0) {
-        // 放大
-        const newZoom = Math.min(board.viewPort.zoom * 1.1, MAX_ZOOM);
-        ViewPortTransforms.updateZoom(board, newZoom, [boardX, boardY]);
-      } else if (e.deltaY > 0) {
-        // 缩小
-        const newZoom = Math.max(board.viewPort.zoom / 1.1, MIN_ZOOM);
+      const newZoom = computeWheelZoom(board.viewPort.zoom, e, MIN_ZOOM, MAX_ZOOM);
+      if (newZoom !== board.viewPort.zoom) {
         ViewPortTransforms.updateZoom(board, newZoom, [boardX, boardY]);
       }
     } else {

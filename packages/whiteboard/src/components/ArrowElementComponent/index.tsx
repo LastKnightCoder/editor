@@ -154,11 +154,49 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
 
   const displayColor = getArrowDisplayColor(element, isDark);
   const relationOpacity = mindRelationOpacity(board, element);
-  // 只有正交线按端点倾斜调整首末段；其余线型不读，避免每次渲染查找绑定元素
+  // 正交线在走廊内有障碍物移动时同步重算避障路径（仅在走廊签名变化时触发重渲）
+  const [routeRevision, setRouteRevision] = useState(0);
+  const routeSigRef = useRef("");
+  const elementRef = useRef(element);
+  elementRef.current = element;
+  useEffect(() => {
+    if (lineType !== EArrowLineType.ORTHOGONAL) return;
+    const check = () => {
+      const nextCtx = ArrowUtil.getOrthogonalRouteContext(
+        board,
+        id => BoardUtil.getElementById(board, id),
+        elementRef.current
+      );
+      const sig = ArrowUtil.getOrthogonalRouteSignature(nextCtx);
+      if (sig !== routeSigRef.current) {
+        routeSigRef.current = sig;
+        setRouteRevision(prev => prev + 1);
+      }
+    };
+    board.on("change", check);
+    return () => {
+      board.off("change", check);
+    };
+  }, [board, lineType]);
+
+  // 只有正交线按端点倾斜与避障上下文调整路径；其余线型不读，避免每次渲染查找元素
   const { sourceRotation, targetRotation } =
     lineType === EArrowLineType.ORTHOGONAL
       ? ArrowUtil.getBoundRotations(board, id => BoardUtil.getElementById(board, id), element)
       : { sourceRotation: 0, targetRotation: 0 };
+  const routeContext = useMemo(() => {
+    if (lineType !== EArrowLineType.ORTHOGONAL) return undefined;
+    const ctx = ArrowUtil.getOrthogonalRouteContext(
+      board,
+      id => BoardUtil.getElementById(board, id),
+      element
+    );
+    routeSigRef.current = ArrowUtil.getOrthogonalRouteSignature(ctx);
+    return ctx;
+    // routeRevision 驱动走廊障碍变化后重算
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [board, element, lineType, routeRevision]);
+
   const labelPath = useMemo(() => {
     return ArrowUtil.getArrowPath({
       lineType,
@@ -172,8 +210,10 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
       midPoint,
       sourceRotation,
       targetRotation,
+      routeContext,
     });
   }, [
+    routeContext,
     sourceRotation,
     targetRotation,
     lineType,
@@ -541,6 +581,7 @@ const ArrowElementComponent = memo((props: ArrowElementProps) => {
         midPoint={midPoint}
         sourceRotation={sourceRotation}
         targetRotation={targetRotation}
+        routeContext={routeContext}
       />
       {shouldRenderDescription && displayAnchor && (
         <foreignObject

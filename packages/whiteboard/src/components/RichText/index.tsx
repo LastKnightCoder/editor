@@ -433,7 +433,7 @@ const Richtext = (props: RichTextProps) => {
     if (!editorEl) return;
     const unregister = registerWheelScrollArea(editorEl);
     const stopWheelPropagation = (event: WheelEvent) => {
-      if (!event.ctrlKey) event.stopPropagation();
+      if (!event.ctrlKey && !event.metaKey) event.stopPropagation();
     };
     editorEl.addEventListener("wheel", stopWheelPropagation, { passive: true });
     return () => {
