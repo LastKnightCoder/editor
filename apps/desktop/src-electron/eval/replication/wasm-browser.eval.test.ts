@@ -33,10 +33,14 @@ it.runIf(process.env.TAU_WASM_BROWSER === "1")(
         },
       });
     const schema = `${metadata};CREATE TABLE library_identity(id INTEGER PRIMARY KEY,source_id TEXT NOT NULL);INSERT INTO library_identity VALUES(1,'library');CREATE TABLE schema_meta(key TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL);INSERT INTO schema_meta VALUES('local_generation','generation');CREATE TABLE browser_facts(id INTEGER PRIMARY KEY AUTOINCREMENT,label TEXT NOT NULL,score INTEGER NOT NULL,note TEXT NOT NULL,bytes BLOB,wide INTEGER);CREATE TABLE browser_refs(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER NOT NULL REFERENCES browser_facts(id));`;
+    const ownedSchema =
+      schema +
+      "CREATE TABLE browser_owned(owner INTEGER PRIMARY KEY REFERENCES browser_facts(id) ON DELETE CASCADE,native_note TEXT NOT NULL DEFAULT '',remote_note TEXT NOT NULL DEFAULT '');";
     const file = join(directory, "main.db"),
       db = new Database(file);
-    db.exec(schema);
+    db.exec(ownedSchema);
     db.exec("INSERT INTO browser_facts(label,score,note)VALUES('initial',0,'initial')");
+    db.exec("INSERT INTO browser_owned(owner)VALUES(1)");
     db.exec(
       "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1024) INSERT INTO browser_facts(label,score,note,bytes,wide) SELECT 'baseline-'||i,i,'paged checkpoint',x'BEEF',9007199254740993 FROM n"
     );
@@ -57,7 +61,7 @@ it.runIf(process.env.TAU_WASM_BROWSER === "1")(
       epoch: "browser",
       actor: "native-browser",
       profileHash: baseline.profile.hash,
-      tables: ["browser_facts", "browser_refs"],
+      tables: baseline.profile.tables.map(table => table.name),
     };
     const state = db.prepare("SELECT * FROM replica_state").get() as Record<string, unknown>;
     db.exec("DELETE FROM replica_state");
@@ -150,7 +154,7 @@ it.runIf(process.env.TAU_WASM_BROWSER === "1")(
       const fixture: BrowserReplicaFixture = {
         configuration,
         policies,
-        schema,
+        schema: ownedSchema,
         relayToken: relay.token,
       };
       const result = await page.evaluate(value => window.runReplicationBrowser(value), fixture);

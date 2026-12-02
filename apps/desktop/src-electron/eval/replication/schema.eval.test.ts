@@ -212,9 +212,13 @@ it("catalog 使用普通数字或大整数读取时得到相同约束，依附�
     database.defaultSafeIntegers();
     const precise = readReplicationCatalog(database);
     const policy = { child: { identity: "natural" as const } };
-    expect((await compileReplicationProfile(regular, policy, digest)).hash).toBe(
-      (await compileReplicationProfile(precise, policy, digest)).hash
-    );
+    const explicit = await compileReplicationProfile(regular, policy, digest);
+    expect((await compileReplicationProfile(regular, {}, digest)).hash).toBe(explicit.hash);
+    expect((await compileReplicationProfile(precise, {}, digest)).hash).toBe(explicit.hash);
+    database.exec("CREATE TABLE independent(id INTEGER PRIMARY KEY,label TEXT)");
+    await expect(
+      compileReplicationProfile(readReplicationCatalog(database), {}, digest)
+    ).rejects.toThrow("复制分配器未声明: independent");
   } finally {
     database.close();
   }

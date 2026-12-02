@@ -14,6 +14,77 @@ import { canonicalJson, encodeReplicaCheckpoint } from "@tau/db-schema/replicati
 const owned: ReplicaStore[] = [];
 const directories: string[] = [];
 
+it("新附属表仅凭主键外键关系参与同步，同号创建与字段并发保持正确归属，级联删除不复活", async () => {
+  const sql =
+    "CREATE TABLE owners(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE);CREATE TABLE details(owner INTEGER PRIMARY KEY REFERENCES owners(id) ON DELETE CASCADE,note TEXT NOT NULL DEFAULT '',flag INTEGER NOT NULL DEFAULT 0);CREATE TABLE extras(owner INTEGER PRIMARY KEY REFERENCES details(owner) ON DELETE CASCADE,label TEXT NOT NULL)";
+  const open = async (actor: string, checkpoint?: ReplicaCheckpoint) => {
+    const driver = new ReplicaDriver({}, ":memory:");
+    driver.db.exec(sql);
+    try {
+      const store = await ReplicaStore.open(
+        driver,
+        { source: "inferred-owned-key", epoch: "epoch", actor },
+        {},
+        checkpoint
+      );
+      owned.push(store);
+      return store;
+    } catch (error) {
+      driver.close();
+      throw error;
+    }
+  };
+  const left = await open("a");
+  left.write(db =>
+    db.exec(
+      "INSERT INTO owners VALUES(1,'shared');INSERT INTO details(owner,note)VALUES(1,'before');INSERT INTO extras VALUES(1,'original')"
+    )
+  );
+  const right = await open("b", left.checkpoint()),
+    oracle = await open("oracle", left.checkpoint());
+  await exchange(left, right);
+  await exchange(left, oracle);
+  const create = (store: ReplicaStore, name: string) =>
+    store.write(db => {
+      const id = db.prepare("INSERT INTO owners(name)VALUES(?)").run(name).lastInsertRowid;
+      db.prepare("INSERT INTO details(owner,note)VALUES(?,?)").run(id, name + " detail");
+      db.prepare("INSERT INTO extras(owner,label)VALUES(?,?)").run(id, name + " extra");
+      return id;
+    });
+  expect(create(left, "left")).toBe(create(right, "right"));
+  left.write(db => db.exec("UPDATE details SET note='left edit' WHERE owner=1"));
+  right.write(db => db.exec("UPDATE details SET flag=1 WHERE owner=1"));
+  const read = (store: ReplicaStore) =>
+    store.driver.db
+      .prepare(
+        "SELECT o.name,d.note,d.flag,e.label FROM owners o JOIN details d ON d.owner=o.id JOIN extras e ON e.owner=d.owner ORDER BY o.name"
+      )
+      .all();
+  for (const source of [right, left])
+    for (const target of [left, right, oracle])
+      if (source !== target) {
+        await exchange(source, target, true);
+        await exchange(source, target, true);
+      }
+  for (const store of [left, right, oracle])
+    expect(read(store)).toEqual([
+      { name: "left", note: "left detail", flag: 0n, label: "left extra" },
+      { name: "right", note: "right detail", flag: 0n, label: "right extra" },
+      { name: "shared", note: "left edit", flag: 1n, label: "original" },
+    ]);
+  right.write(db => db.exec("UPDATE details SET note='offline stale' WHERE owner=1"));
+  left.write(db => db.exec("DELETE FROM owners WHERE id=1"));
+  for (const source of [right, left])
+    for (const target of [left, right, oracle])
+      if (source !== target) await exchange(source, target, true);
+  for (const store of [left, right, oracle]) {
+    expect(read(store).map(row => (row as { name: string }).name)).toEqual(["left", "right"]);
+    expect(canonicalJson(store.logicalRows())).toBe(canonicalJson(left.logicalRows()));
+    expect(store.outcomes().every(outcome => outcome.status === "applied")).toBe(true);
+    expect(store.driver.db.pragma("foreign_key_check")).toEqual([]);
+  }
+});
+
 it("文本列保存整数目标引用时遵循SQLite亲和性，宽整数和两端同号对象重映射后可继续对账", async () => {
   const sql =
     "CREATE TABLE objects(id INTEGER PRIMARY KEY AUTOINCREMENT,label TEXT NOT NULL);CREATE TABLE text_refs(id INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT NOT NULL);";

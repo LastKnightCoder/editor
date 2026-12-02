@@ -115,7 +115,7 @@ export async function runReplicationBrowser(fixture: BrowserReplicaFixture) {
       await native({
         action: "business",
         kind: "transaction",
-        sql: `UPDATE browser_facts SET label='原生正文😀-${round}',score=score+1 WHERE id=1;INSERT INTO browser_facts(label,score,note,bytes,wide)VALUES('新增-${round}',${round},'original',x'00FF01',9007199254740993);INSERT INTO browser_refs(owner)VALUES(last_insert_rowid());`,
+        sql: `UPDATE browser_facts SET label='原生正文😀-${round}',score=score+1 WHERE id=1;INSERT INTO browser_facts(label,score,note,bytes,wide)VALUES('新增-${round}',${round},'original',x'00FF01',9007199254740993);INSERT INTO browser_refs(owner)VALUES(last_insert_rowid());INSERT INTO browser_owned(owner,native_note)SELECT owner,'native-owned-${round}' FROM browser_refs WHERE id=last_insert_rowid();`,
       });
       writes++;
       if (round % 8 === 3) {
@@ -266,12 +266,21 @@ export async function runReplicationBrowser(fixture: BrowserReplicaFixture) {
       await native({
         action: "business",
         kind: "transaction",
-        sql: `UPDATE browser_facts SET label='native-live-${round}',score=score+1 WHERE id=1;`,
+        sql: `UPDATE browser_facts SET label='native-live-${round}',score=score+1 WHERE id=1;UPDATE browser_owned SET native_note='native-live-${round}' WHERE owner IN(SELECT id FROM browser_facts WHERE bytes IS NULL);`,
       });
       const known = new Set(receiver.frames().map(frame => Buffer.from(frame).toString("base64")));
       receiver.write(db => {
         db.prepare("UPDATE browser_facts SET note=? WHERE bytes IS NULL").run(
           `remote-live-${round}`
+        );
+        const updated = db
+          .prepare(
+            "UPDATE browser_owned SET remote_note=? WHERE owner IN(SELECT id FROM browser_facts WHERE bytes IS NULL)"
+          )
+          .run(`remote-live-${round}`);
+        assert(
+          Number(updated.changes) === 1,
+          "remote workload did not update exactly its own parent metadata"
         );
         const inserted = db
           .prepare(
@@ -279,6 +288,10 @@ export async function runReplicationBrowser(fixture: BrowserReplicaFixture) {
           )
           .run(`remote-created-${round}`, round);
         db.prepare("INSERT INTO browser_refs(owner)VALUES(?)").run(inserted.lastInsertRowid);
+        db.prepare("INSERT INTO browser_owned(owner,remote_note)VALUES(?,?)").run(
+          inserted.lastInsertRowid,
+          `remote-owned-${round}`
+        );
         if (round % 4 === 3) {
           db.prepare(
             "DELETE FROM browser_refs WHERE owner IN(SELECT id FROM browser_facts WHERE label=?)"
@@ -389,6 +402,39 @@ export async function runReplicationBrowser(fixture: BrowserReplicaFixture) {
       )[0]?.total === 24n,
       "remote create/delete transactions lost their lifecycle"
     );
+    const ownedCommon = await mobile.endpoint.rows(
+      "SELECT d.native_note,d.remote_note FROM browser_owned d JOIN browser_facts f ON f.id=d.owner WHERE f.bytes IS NULL"
+    );
+    assert(
+      ownedCommon.length === 1 &&
+        ownedCommon[0]?.native_note === "native-live-31" &&
+        ownedCommon[0]?.remote_note === "remote-live-31",
+      "inferred primary-key owner lost independent concurrent fields"
+    );
+    const nativeOwned = await mobile.endpoint.rows(
+      "SELECT f.label,d.native_note FROM browser_facts f JOIN browser_owned d ON d.owner=f.id WHERE f.label LIKE '新增-%'"
+    );
+    assert(
+      nativeOwned.length === 32 &&
+        nativeOwned.every(
+          row =>
+            typeof row.label === "string" &&
+            row.native_note === `native-owned-${row.label.slice(3)}`
+        ),
+      "native captured owned keys lost their original parents"
+    );
+    const remoteOwned = await mobile.endpoint.rows(
+      "SELECT f.label,d.remote_note FROM browser_facts f JOIN browser_owned d ON d.owner=f.id WHERE f.label LIKE 'remote-created-%'"
+    );
+    assert(
+      remoteOwned.length === 24 &&
+        remoteOwned.every(
+          row =>
+            typeof row.label === "string" &&
+            row.remote_note === `remote-owned-${row.label.slice("remote-created-".length)}`
+        ),
+      "remote owned keys or cascading deletions diverged"
+    );
     const receive = {
       rounds: 32,
       faults: receiveFaults,
@@ -398,6 +444,11 @@ export async function runReplicationBrowser(fixture: BrowserReplicaFixture) {
       elapsedMs: performance.now() - receiveRoundStart,
       diagnostics: await mobile.diagnostics(),
       nativeHttpAndFullReplayEqual: true,
+      inferredOwnedKeys: {
+        common: ownedCommon[0],
+        nativeRows: nativeOwned.length,
+        remoteRows: remoteOwned.length,
+      },
     };
     for (const sync of syncs.splice(0).reverse()) await sync.stop();
     let releaseRead: (() => void) | undefined, reachedRead: (() => void) | undefined;

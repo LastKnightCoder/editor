@@ -181,15 +181,19 @@ export async function compileReplicationProfile(
           throw new Error(`只能为本机或投影列声明默认值: ${table.name}.${column}`);
       if (new Set(table.columns.map(column => column.name)).size !== table.columns.length)
         throw new Error(`复制列重复: ${table.name}`);
-      const identity =
-        policy.identity ??
-        (primaryKey.length === 1 &&
-        table.columns.find(column => column.name === primaryKey[0])?.type.toUpperCase() ===
-          "INTEGER"
-          ? "allocated"
-          : "natural");
       const address = table.columns.find(column => column.name === primaryKey[0]);
       const integerAddress = address?.type.toUpperCase() === "INTEGER";
+      const inheritedKey =
+        !policy.allocator &&
+        !/\bAUTOINCREMENT\b/i.test(table.sql) &&
+        table.foreignKeys.some(
+          reference =>
+            reference.targetTable !== table.name &&
+            canonicalJson(reference.columns) === canonicalJson(primaryKey)
+        );
+      const identity =
+        policy.identity ??
+        (primaryKey.length === 1 && integerAddress && !inheritedKey ? "allocated" : "natural");
       if (
         identity !== "natural" &&
         (primaryKey.length !== 1 ||

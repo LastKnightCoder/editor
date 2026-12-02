@@ -105,9 +105,11 @@ it("WASM与Node共用复制引擎交换并发字段、乱序引用与删除并�
   const runtime = await WasmReplicaRuntime.create(),
     driver = runtime.open();
   const schema =
-    "CREATE TABLE facts(id INTEGER PRIMARY KEY AUTOINCREMENT,label TEXT NOT NULL,note TEXT NOT NULL);CREATE TABLE refs(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER NOT NULL REFERENCES facts(id));";
+    "CREATE TABLE facts(id INTEGER PRIMARY KEY AUTOINCREMENT,label TEXT NOT NULL,note TEXT NOT NULL);CREATE TABLE refs(id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER NOT NULL REFERENCES facts(id));CREATE TABLE details(owner INTEGER PRIMARY KEY REFERENCES facts(id) ON DELETE CASCADE,note TEXT NOT NULL,flag INTEGER NOT NULL DEFAULT 0);";
   driver.db.exec(schema);
-  driver.db.exec("INSERT INTO facts(label,note)VALUES('original','original')");
+  driver.db.exec(
+    "INSERT INTO facts(label,note)VALUES('original','original');INSERT INTO details VALUES(1,'original',0)"
+  );
   const left = await ReplicaStore.open(driver, { source: "wasm", epoch: "epoch", actor: "left" });
   const nodeDriver = new ReplicaDriver({});
   nodeDriver.db.exec(schema);
@@ -118,12 +120,15 @@ it("WASM与Node共用复制引擎交换并发字段、乱序引用与删除并�
     left.checkpoint()
   );
   try {
-    left.write(db => db.prepare("UPDATE facts SET label='left edit'").run());
-    right.write(db => db.prepare("UPDATE facts SET note='right edit'").run());
+    left.write(db =>
+      db.exec("UPDATE facts SET label='left edit';UPDATE details SET note='left detail'")
+    );
+    right.write(db => db.exec("UPDATE facts SET note='right edit';UPDATE details SET flag=1"));
     left.write(db => {
       db.prepare("INSERT INTO facts(label,note)VALUES('created','created')").run();
       const id = db.prepare("SELECT id FROM facts WHERE label='created'").pluck().get();
       db.prepare("INSERT INTO refs(owner)VALUES(?)").run(id);
+      db.prepare("INSERT INTO details(owner,note)VALUES(?,'created detail')").run(id);
     });
     for (const frame of [...left.frames()].reverse()) await right.receive(frame);
     right.reconcile();
@@ -136,8 +141,17 @@ it("WASM与Node共用复制引擎交换并发字段、乱序引用与删除并�
     expect(
       left.driver.db.prepare("SELECT label,note FROM facts WHERE note='right edit'").get()
     ).toEqual({ label: "left edit", note: "right edit" });
+    expect(
+      left.driver.db
+        .prepare(
+          "SELECT d.note,d.flag FROM details d JOIN facts f ON f.id=d.owner WHERE f.note='right edit'"
+        )
+        .get()
+    ).toEqual({ note: "left detail", flag: 1n });
     right.write(db =>
-      db.prepare("UPDATE facts SET note='late deleted input' WHERE label='created'").run()
+      db.exec(
+        "UPDATE details SET note='stale detail' WHERE owner IN(SELECT id FROM facts WHERE label='created');UPDATE facts SET note='late deleted input' WHERE label='created'"
+      )
     );
     left.write(db => {
       db.prepare(
@@ -161,6 +175,12 @@ it("WASM与Node共用复制引擎交换并发字段、乱序引用与删除并�
     });
     try {
       expect(canonicalJson(reopened.logicalRows())).toBe(canonicalJson(right.logicalRows()));
+      expect(
+        reopened.driver.db
+          .prepare("SELECT d.note FROM details d JOIN facts f ON f.id=d.owner ORDER BY f.id")
+          .pluck()
+          .all()
+      ).toEqual(["left detail"]);
     } finally {
       reopened.close();
     }
