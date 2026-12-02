@@ -5,6 +5,7 @@ import schema from "@tau/db-schema/schema/main.sql?raw";
 vi.mock("electron");
 
 import DataTableViewTable from "../data-table-view";
+import type { FilterGroup } from "@tau/shared/database-types";
 
 describe("数据表视图配置白名单（viewOptions / columnWidths）", () => {
   let db: Database.Database;
@@ -22,6 +23,50 @@ describe("数据表视图配置白名单（viewOptions / columnWidths）", () =>
       order: 1,
       config: config as never,
     });
+
+  it("嵌套日期条件经过创建、更新与同步后无损回读", () => {
+    const filters: FilterGroup = {
+      id: "root",
+      type: "group",
+      logic: "and",
+      children: [
+        {
+          id: "nested",
+          type: "group",
+          logic: "or",
+          children: [
+            {
+              id: "preset",
+              type: "condition",
+              fieldId: "date",
+              operator: "是",
+              value: { kind: "relative", preset: "today" },
+            },
+            {
+              id: "rolling",
+              type: "condition",
+              fieldId: "date",
+              operator: "不早于",
+              value: { kind: "relative", direction: "past", amount: 14, unit: "day" },
+            },
+            {
+              id: "exact",
+              type: "condition",
+              fieldId: "date",
+              operator: "结束日期不晚于",
+              value: { start: 1796169600000, end: null },
+            },
+          ],
+        },
+      ],
+    };
+    const view = createView({ filters });
+    expect(DataTableViewTable.getById(db, view.id)?.config.filters).toEqual(filters);
+    const updated: FilterGroup = { ...filters, logic: "or" };
+    DataTableViewTable.update(db, { ...view, config: { ...view.config, filters: updated } });
+    DataTableViewTable.syncViewsWithTable(db, view.tableId, [], []);
+    expect(DataTableViewTable.getById(db, view.id)?.config.filters).toEqual(updated);
+  });
 
   it("viewOptions 按视图类型原样保留嵌套结构，未知视图类型子键也保留", () => {
     const viewOptions = {

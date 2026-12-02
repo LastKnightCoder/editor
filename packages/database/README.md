@@ -29,6 +29,8 @@ import Database, { type DatabaseRef } from "@tau/database";
 
 字段还可声明 `ConfigPanel`（列配置编辑面板，受控组件，ColumnEditModal 在类型区下方渲染；未声明的字段保存时不改动 config）与可选 `validateConfig` 保存前最终校验（可同时返回 `cellValues`，即随配置一起改的本列单元格值，如数字列改成百分比时 80 → 0.8，与列修改同一步撤销）；面板需要更宽弹窗时在组件上挂 `dialogWidth` 静态属性（如公式构造器 880）。
 
+筛选定义可通过 `filters(column, context)` 读取当前列集合、关联快照和插件管理器；投影与筛选面板传入相同上下文。定义可指定 `ValueEditor`、词典键 `labelKey`，以及仅供历史条件展示和求值的 `hidden` 规则。日期引用按来源日期规则逐值判断，任一来源满足即命中，原样多值显示及文本运算口径保留。
+
 文件资源沿用 `@tau/db-schema/content-resources` 的静态声明和解析器，路径以 `{ value: 单元格值 }` 为根，例如图片字段 `resources: [{ path: "value[].url", kind: "image" }]`；不增加资源枚举回调。
 
 字段配置按当前结构直接读写：Database 初始化保留输入配置，外部 `column.configure` 原样应用配置；配置相同时不提交，避免宿主刷新清空撤销栈。字段 model 不声明历史配置升级器。 日期以 `{ start, end }` 范围保存；早期单个时间戳读作同一天的范围，时间戳和 Date 输入在保存入口归一化。

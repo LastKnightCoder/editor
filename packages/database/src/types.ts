@@ -1,5 +1,5 @@
 import type React from "react";
-import type { DatabaseT } from "./i18n";
+import type { DatabaseMessageKey, DatabaseT } from "./i18n";
 import type {
   ColumnDef as SharedColumnDef,
   CellValue as SharedCellValue,
@@ -305,8 +305,10 @@ export interface CellPlugin<T> {
   editable?: boolean;
   beforeSave?: (value: CellValue, config: T) => CellValue;
   afterLoad?: (value: CellValue, config: T) => CellValue;
-  /** 可按列决定（如公式列按结果类型给出不同操作符）；读取经 PluginManager.getFilters */
-  filters?: CellFilterDefinition<T>[] | ((column: ColumnDef<T>) => CellFilterDefinition<T>[]);
+  /** 可按列决定（如公式列按结果类型给出不同操作符）；读取经 PluginManager.getFilterDefinitions */
+  filters?:
+    | CellFilterDefinition<T>[]
+    | ((column: ColumnDef<T>, context?: CellFilterContext) => CellFilterDefinition<T>[]);
   search?: (searchValue: string, cellValue: CellValue, column: ColumnDef, row: RowData) => boolean;
   /** 参与汇总与公式时的值类型（可按列决定，如公式列取其结果类型）；不声明则该字段只能计数 */
   valueType?: ValueType | ((column: ColumnDef<T>) => ValueType | undefined);
@@ -364,11 +366,29 @@ export interface ColumnCellValue {
   value: CellValue;
 }
 
+export interface CellFilterValueEditorProps<TColumnConfig = unknown> {
+  column: ColumnDef<TColumnConfig>;
+  operator: string | null;
+  value: CellValue | null;
+  onChange: (value: CellValue | null) => void;
+  theme: "light" | "dark";
+}
+
+export interface CellFilterContext {
+  columns: readonly ColumnDef[];
+  related: RelatedTables;
+  plugins: PluginManager;
+}
+
 export interface CellFilterDefinition<TColumnConfig> {
   operator: string;
   label?: string;
+  labelKey?: DatabaseMessageKey;
+  /** 历史条件仍可展示与求值，但不再出现在新增操作符菜单中。 */
+  hidden?: boolean;
   requiresValue?: boolean;
   getInitialValue?: (column: ColumnDef<TColumnConfig>) => CellValue | null;
+  ValueEditor?: React.FC<CellFilterValueEditorProps<TColumnConfig>>;
   filter: (
     filterValue: CellValue | null,
     row: RowData,

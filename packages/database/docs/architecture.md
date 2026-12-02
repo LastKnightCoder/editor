@@ -33,12 +33,14 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 - 用户编辑：store 更新行列数据后 `commitHistory`（最多 50 条，redo 栈遇新操作截断）；Database.tsx 订阅 store 按 `lastChange`（source 为 "user"）触发 onDataChange/onViewConfigChange。
 - 外部更新：必须经 `ref.dispatch(command, "external")`——改 props 不会覆盖本地编辑；桌面适配以 `dataset.reconcile` 合并列与行，确认基线之外的新本地修改保持不变；保存确认按 submitted 校正已有撤销快照，真正的外部变更重建撤销基线。行字段差量携带 expected，列变化携带 expectedColumns，供宿主拒绝过期覆盖。
 - 保存与失败：用户数据变更携带修改前的数据和稳定的历史操作身份；宿主拒绝保存时，实例回退该差量与对应历史，保留随后独立编辑。桌面宿主串行保存，并从后续排队差量中剔除已拒绝的修改；保存确认仅发给发起操作的同一实例与连接。
-- 查询投影：store 的 `commit` 只在数据/视图/查询变化时经 `core/projection.ts` 的 `projectDatabase` 重算一次，管线为：关联标题与引用派生 → 公式派生 → filters → search → sorts → rowOrder 合并 → groupBy；四种视图、键盘导航与拖拽共用投影结果。表格折叠组从 `projection.rows/rowIds` 中省略，选区、勾选与填充只消费该可见行序；`projection.allRows` 和各组的 `rows` 保留完整筛选结果，供表尾、组小计与整表导出使用。通用分组键包含字段 id、类型、日期分组依据与粒度，并区分空值和同名文本；Store 按未筛选的分组身份清理失效折叠键，定位折叠组内的格子会先展开该组。
+- 查询投影：store 的 `commit` 在数据/视图/查询变化时经 `core/projection.ts` 的 `projectDatabase` 重算一次，管线为：关联标题与引用派生 → 公式派生 → filters → search → sorts → rowOrder 合并 → groupBy；四种视图、键盘导航与拖拽共用投影结果。表格折叠组从 `projection.rows/rowIds` 中省略，选区、勾选与填充只消费该可见行序；`projection.allRows` 和各组的 `rows` 保留完整筛选结果，供表尾、组小计与整表导出使用。通用分组键包含字段 id、类型、日期分组依据与粒度，并区分空值和同名文本；Store 按未筛选的分组身份清理失效折叠键，定位折叠组内的格子会先展开该组。
+- 日期筛选：日期列与日期公式按宿主本地自然日求值，周一为自然周起点，滚动窗口包含今天；区间列的整段「是」按重叠判定。视图或会话查询包含相对日期时，本地午夜、前台唤醒及保活恢复会静默刷新投影，清理填充等临时交互状态，不写入保存事件或撤销历史。
 - 行/列生命周期：删列是纯数据操作（正文引用由主进程按差集维护并延迟回收，无插件清理钩子）；删行经宿主 `onRowCleanup`（删除前行快照）；新增正文一律 `createPendingContent`（ref 0 + 待回收登记），保存进表时由主进程差集 retain。
 
 ## 插件体系（CellPlugin）
 
-- `CellPlugin`：type/name/Icon/Renderer（必需）/Editor（可选，editable）/DetailRenderer（可选，行详情里替代单元格渲染与编辑）/beforeSave/afterLoad（格式归一化）/getGroupKey/sort/filters（可按列给出）/search/valueType/toScalar/formatScalar（参与汇总与公式的值口径，未声明 valueType 只能计数）/capabilities（date/singleOption/boolean/images 字段能力声明）。
+- `CellPlugin`：type/name/Icon/Renderer（必需）/Editor（可选，editable）/DetailRenderer（可选，行详情里替代单元格渲染与编辑）/beforeSave/afterLoad（格式归一化）/getGroupKey/sort/filters（按列及可选的当前列集合、关联快照、插件管理器上下文给出）/search/valueType/toScalar/formatScalar（参与汇总与公式的值口径，未声明 valueType 只能计数）/capabilities（date/singleOption/boolean/images 字段能力声明）。
+- 筛选定义：`ValueEditor` 提供条件值编辑器，`labelKey` 在渲染层翻译操作符，协议值不随语言改变；`hidden` 规则继续服务历史条件，不出现在新增菜单。投影按列解析一次规则，面板与投影使用同一份筛选上下文。
 - 注册：`PluginManager.registerPlugin` 遇重复 type 报错，显式替换用 replacePlugin；内置插件与扩展贡献（fieldTypes/fieldOverrides）在装配扩展时统一注册。字段插件无 onMount/onUnmount，实例级启停由扩展 activate() 承担。
 - 能力查询：视图与面板只经 `hasCapability(type, capability)` 判定（日历日期列、看板分组列、封面图片列），不按列类型名特判；搜索未实现时回落字符串包含。
 - 内置列类型：text / number / date（单/区间，兼容旧数据）/ select（看板依赖其 getGroupKey）/ multi-select / checkbox / link / star / progress / formula（表达式存 config，值只在投影派生 `{value, error?}`，可筛选/排序/搜索/分组）/ relation / lookup（见「关联与引用」）。
@@ -50,6 +52,7 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 - relation 列的值是目标表行 id 数组，config 为 `RelationColumnConfig`（targetTableId、limit、双向时的 reverseColumnId；新建双向列时带 reverseTitle，由宿主写路径建好反向列后换成 reverseColumnId）。lookup 列 config 为 `LookupColumnConfig`（relationColumnId、targetColumnId、op：show 或 9 个汇总算子），值不落库。
 - 包内不读取其他表：宿主经 `relations`（`DatabaseRelationHost`）提供 `related` 快照（selfId、目标表的列与行、已确认删除的目标）以及 listTargets / openRow / openTable / createRow / patchRow。`related` 变化经 `related.receive` 进入 store 并重新投影，不进撤销与保存。
 - `core/relations.ts` 的 `deriveRelatedRows` 在公式之前派生：关联列的目标行标题写在派生行的隐藏键上（只供搜索、筛选、排序、分组），lookup 列写成 `{ values, value, error? }`。引用与其依赖的公式按实际字段依赖求值，循环依赖返回稳定错误码；自关联读实例内的最新行；lookup 不能直接引用另一个 lookup。派生结果按列定义、关联快照缓存，依赖本表（含间接依赖）时同时以全部行失效缓存。
+- 日期引用筛选读取目标日期字段（含日期公式）的规则，对每个来源原值求值，任一来源满足即命中；空值条件仍判断整个引用结果。原样显示的文本标量与历史文本筛选保持原语义；目标暂未加载或失效时，已有日期比较条件不命中行。
 - 列失效（目标表已删除、关联列或目标字段不存在）由 `relationColumnIssue` 返回错误码、展示层翻译：表头换成警示样式，关联的数据库已删除时视图上方给出说明与删除此列。
 - 没有宿主的实例不提供关联与引用类型；引用要先有关联列。行详情里关联字段显示为关联行列表，点击后在同一个详情里叠开目标行的字段（经宿主 patchRow 写回），可逐层返回或在原表中打开。
 - 自关联的本地反向差量在生成保存事件前同步，进入同一撤销步。双向同步、反向列维护与删行清理属于宿主写路径；两端单行约束冲突整笔拒绝，撤销恢复关联列时重新建立双方指针。桌面实现见 `apps/desktop/src-electron/main/modules/tables/data-table-relations.ts`。 删行确认的正文与入链影响由宿主 `getRowDeleteImpact` 读取，读取失败可重试且不能确认删除。主进程删除行时返回不透明的跨表入链撤销凭据，桌面宿主按历史操作保存并在对应的撤销／重做请求中回传 `restore`；主进程在同一事务内校验关联字段配置和被清理后的格子值，再恢复入链，外部变更冲突整笔拒绝，不覆盖他人修改。凭据不持久化，公共包不解析桌面字段与凭据内容。

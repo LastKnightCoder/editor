@@ -4,6 +4,7 @@ import { ChevronDown, Plus, X } from "lucide-react";
 import { produce } from "immer";
 
 import type {
+  CellFilterDefinition,
   CellValue,
   ColumnDef,
   FilterCondition,
@@ -15,6 +16,7 @@ import PluginManager from "./PluginManager";
 import SimpleDropdown from "./SimpleDropdown";
 import ColumnIcon from "./ColumnIcon";
 import { countFilterConditions } from "./core/filterTree";
+import { emptyRelated, type RelatedTables } from "./core/relations";
 import { useDatabaseI18n } from "./i18n";
 import { Button, cn } from "@tau/ui";
 
@@ -22,6 +24,7 @@ interface FilterPanelProps {
   columns: ColumnDef[];
   filters: FilterGroup | null;
   pluginManager: PluginManager;
+  related?: RelatedTables;
   onChange: (filters: FilterGroup | null) => void;
   onClose?: () => void;
   theme: "light" | "dark";
@@ -41,11 +44,17 @@ const createEmptyGroup = (): FilterGroup => ({
 });
 
 const FilterPanel: React.FC<FilterPanelProps> = memo(
-  ({ columns, filters, pluginManager, onChange, onClose, theme }) => {
+  ({ columns, filters, pluginManager, related = emptyRelated, onChange, onClose, theme }) => {
     const { t } = useDatabaseI18n();
+    const getDefinitions = (column: ColumnDef) =>
+      pluginManager.getFilterDefinitions(column, { columns, related });
+    const definitionLabel = (definition: CellFilterDefinition<unknown>) =>
+      definition.labelKey ? t(definition.labelKey) : (definition.label ?? definition.operator);
     const filterableColumns = useMemo(() => {
-      return columns.filter(column => pluginManager.getFilterDefinitions(column).length);
-    }, [columns, pluginManager]);
+      return columns.filter(column =>
+        pluginManager.getFilterDefinitions(column, { columns, related }).some(item => !item.hidden)
+      );
+    }, [columns, pluginManager, related]);
 
     const [localFilters, setLocalFilters] = useState<FilterGroup>(() => {
       const cloned = cloneFilterGroup(filters);
@@ -59,8 +68,8 @@ const FilterPanel: React.FC<FilterPanelProps> = memo(
     }, [filters]);
 
     const createCondition = (column: ColumnDef | undefined): FilterCondition => {
-      const definitions = column ? pluginManager.getFilterDefinitions(column) : [];
-      const firstDefinition = definitions[0];
+      const definitions = column ? getDefinitions(column) : [];
+      const firstDefinition = definitions.find(item => !item.hidden);
       return {
         id: uuidv4(),
         type: "condition",
@@ -122,12 +131,10 @@ const FilterPanel: React.FC<FilterPanelProps> = memo(
           if (!condition) return;
           condition.fieldId = fieldId;
           const column = columns.find(col => col.id === fieldId);
-          const definitions = column ? pluginManager.getFilterDefinitions(column) : [];
-          condition.operator = definitions[0]?.operator ?? null;
+          const definition = column ? getDefinitions(column).find(item => !item.hidden) : undefined;
+          condition.operator = definition?.operator ?? null;
           condition.value =
-            definitions[0]?.getInitialValue && column
-              ? definitions[0].getInitialValue(column)
-              : null;
+            definition?.getInitialValue && column ? definition.getInitialValue(column) : null;
         })
       );
     };
@@ -137,14 +144,22 @@ const FilterPanel: React.FC<FilterPanelProps> = memo(
         produce(prev, draft => {
           const condition = findConditionById(draft, conditionId);
           if (!condition) return;
+          const previousOperator = condition.operator;
           condition.operator = operator;
           const column = columns.find(col => col.id === condition.fieldId);
           if (!column) return;
-          const definitions = pluginManager.getFilterDefinitions(column);
+          const definitions = getDefinitions(column);
           const definition = definitions.find(item => item.operator === operator);
-          if (definition?.getInitialValue) {
+          const previousDefinition = definitions.find(item => item.operator === previousOperator);
+          const editorChanged = previousDefinition?.ValueEditor !== definition?.ValueEditor;
+          if (definition?.requiresValue === false) {
+            condition.value = null;
+          } else if (
+            (condition.value === null || condition.value === undefined || editorChanged) &&
+            definition?.getInitialValue
+          ) {
             condition.value = definition.getInitialValue(column);
-          } else if (!definition?.requiresValue) {
+          } else if (editorChanged) {
             condition.value = null;
           }
         })
@@ -221,15 +236,16 @@ const FilterPanel: React.FC<FilterPanelProps> = memo(
 
     const renderCondition = (condition: FilterCondition, group: FilterGroup) => {
       const column = columns.find(col => col.id === condition.fieldId) ?? null;
-      const definitions = column ? pluginManager.getFilterDefinitions(column) : [];
-      const requiresValue = definitions.find(
+      const definitions = column ? getDefinitions(column) : [];
+      const activeDefinition = definitions.find(
         definition => definition.operator === condition.operator
-      )?.requiresValue;
+      );
+      const requiresValue = activeDefinition?.requiresValue;
 
       return (
         <div
           key={condition.id}
-          className="group/cond hover:bg-hover ease-tau-out rounded-tau-sm flex min-h-8 items-center gap-1 px-1 py-1 transition-colors duration-[160ms]"
+          className="group/cond hover:bg-hover ease-tau-out rounded-tau-sm flex min-h-8 items-center gap-1 px-1 py-0.5 transition-colors duration-[160ms]"
         >
           <SimpleDropdown
             items={filterableColumns.map(col => ({
@@ -258,23 +274,28 @@ const FilterPanel: React.FC<FilterPanelProps> = memo(
             </div>
           </SimpleDropdown>
           <SimpleDropdown
-            items={definitions.map(def => ({
-              key: def.operator,
-              label: def.label ?? def.operator,
-            }))}
+            items={definitions
+              .filter(def => !def.hidden)
+              .map(def => ({
+                key: def.operator,
+                label: definitionLabel(def),
+              }))}
             onSelect={value => handleOperatorChange(condition.id, value)}
           >
-            <div className="text-ink-2 hover:bg-surface-hover text-tau-sm flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-[7px] px-2 transition-colors">
-              {definitions.find(d => d.operator === condition.operator)?.label ??
-                t("filter.operatorPlaceholder")}
+            <div className="text-ink-2 hover:bg-surface-hover text-tau-sm flex h-7 cursor-pointer items-center gap-1 rounded-[7px] px-2 whitespace-nowrap transition-colors">
+              {activeDefinition
+                ? definitionLabel(activeDefinition)
+                : t("filter.operatorPlaceholder")}
               <ChevronDown className="text-ink-3 size-3 shrink-0 opacity-60" strokeWidth={2.25} />
             </div>
           </SimpleDropdown>
           {column && requiresValue !== false && (
-            <div className="min-w-0 flex-[1.2]">
+            <div className="min-w-0 flex-[1.5]">
               <FilterValueEditor
                 key={`${condition.id}-${column.id}-${column.type}`}
                 column={column}
+                operator={condition.operator}
+                definition={activeDefinition}
                 value={condition.value ?? null}
                 onChange={value => handleValueChange(condition.id, value)}
                 pluginManager={pluginManager}
@@ -295,7 +316,7 @@ const FilterPanel: React.FC<FilterPanelProps> = memo(
     };
 
     return (
-      <div className="text-ink-1 max-h-[520px] w-[384px] overflow-y-auto p-2.5">
+      <div className="text-ink-1 max-h-[520px] w-[448px] overflow-y-auto p-2.5">
         <div className="flex flex-col gap-2">
           <div className="flex items-baseline gap-2 px-1">
             <span className="text-tau-meta text-ink-1 font-semibold">{t("filter.title")}</span>
@@ -433,6 +454,8 @@ const normalizeFilters = (group: FilterGroup): FilterGroup | null => {
 
 interface FilterValueEditorProps {
   column: ColumnDef;
+  operator: string | null;
+  definition?: CellFilterDefinition<unknown>;
   value: CellValue | null;
   onChange: (value: CellValue | null) => void;
   pluginManager: PluginManager;
@@ -440,13 +463,26 @@ interface FilterValueEditorProps {
 }
 
 const FilterValueEditor: React.FC<FilterValueEditorProps> = memo(
-  ({ column, value, onChange, pluginManager, theme }) => {
+  ({ column, operator, definition, value, onChange, pluginManager, theme }) => {
     const { t } = useDatabaseI18n();
     const plugin = pluginManager.getPlugin(column.type);
 
     const handleChange = (nextValue: CellValue) => {
       onChange(nextValue ?? null);
     };
+
+    if (definition?.ValueEditor) {
+      const CustomValueEditor = definition.ValueEditor;
+      return (
+        <CustomValueEditor
+          column={column}
+          operator={operator}
+          value={value ?? null}
+          onChange={onChange}
+          theme={theme}
+        />
+      );
+    }
 
     if (plugin?.Editor) {
       const EditorComponent = plugin.Editor;

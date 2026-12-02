@@ -1,8 +1,14 @@
 import type { CellFilterDefinition, CellPlugin, CellValue, ColumnDef } from "../../types";
 import { isFormulaCell, type Scalar, type ValueType } from "../../core/formula";
+import {
+  DEFAULT_RELATIVE_DATE_VALUE,
+  matchDateTimestamp,
+  type DateCompareOp,
+} from "../../core/dateFilter";
 import TextEditor from "../TextPlugin/components/Editor";
 import NumberEditor from "../NumberPlugin/components/Editor";
 import DatePlugin from "../DatePlugin";
+import DateFilterValueEditor from "../DatePlugin/components/DateFilterValueEditor";
 
 /**
  * 派生标量字段（公式、引用）共用的筛选、排序与筛选值输入：
@@ -39,11 +45,18 @@ const emptyRules = [rule("为空", isEmpty, false), rule("不为空", cell => !i
 const numberIs =
   (test: (a: number, b: number) => boolean) => (cell: Scalar, filterValue: CellValue) =>
     typeof cell === "number" && typeof filterValue === "number" && test(cell, filterValue);
-const dateIs =
-  (test: (a: number, b: number) => boolean) => (cell: Scalar, filterValue: CellValue) => {
-    const start = (filterValue as { start?: unknown } | null)?.start;
-    return typeof cell === "number" && typeof start === "number" && test(cell, start);
-  };
+const dateRule = (operator: string, op: DateCompareOp): CellFilterDefinition<unknown> => ({
+  operator,
+  label: operator,
+  labelKey: `filter.date.operator.${op}`,
+  requiresValue: true,
+  getInitialValue: () => DEFAULT_RELATIVE_DATE_VALUE,
+  ValueEditor: DateFilterValueEditor,
+  filter: (filterValue, row, column) => {
+    const cell = derivedScalarOf(row[column.id]);
+    return typeof cell === "number" && matchDateTimestamp(cell, op, filterValue);
+  },
+});
 const textOf = (value: CellValue) => (typeof value === "string" ? value.trim() : "");
 
 export const SCALAR_FILTERS: Record<ValueType, CellFilterDefinition<unknown>[]> = {
@@ -82,15 +95,18 @@ export const SCALAR_FILTERS: Record<ValueType, CellFilterDefinition<unknown>[]> 
   ],
   boolean: [rule("是", cell => cell === true, false), rule("否", cell => cell !== true, false)],
   date: [
-    rule(
-      "不早于",
-      dateIs((a, b) => a >= b)
-    ),
-    rule(
-      "不晚于",
-      dateIs((a, b) => a <= b)
-    ),
-    ...emptyRules,
+    dateRule("是", "is"),
+    dateRule("早于", "before"),
+    dateRule("晚于", "after"),
+    dateRule("不早于", "onOrAfter"),
+    dateRule("不晚于", "onOrBefore"),
+    ...emptyRules.map(definition => ({
+      ...definition,
+      labelKey:
+        definition.operator === "为空"
+          ? ("filter.date.operator.empty" as const)
+          : ("filter.date.operator.notEmpty" as const),
+    })),
   ],
 };
 

@@ -1,8 +1,14 @@
 import { CornerDownRight } from "lucide-react";
 import type { LookupColumnConfig } from "@tau/shared/database-types";
-import type { CellPlugin } from "../../types";
+import type { CellFilterDefinition, CellPlugin, ColumnDef } from "../../types";
 import { formatScalar } from "../../core/formula";
-import { lookupValueType } from "../../core/relations";
+import {
+  isLookupCell,
+  lookupConfigOf,
+  lookupValueType,
+  relationConfigOf,
+  RELATION_TYPE,
+} from "../../core/relations";
 import { lookupFieldModel } from "./model";
 import Renderer from "./Renderer";
 import LookupConfigPanel, { validateLookupConfig } from "./ConfigPanel";
@@ -30,7 +36,71 @@ const LookupPlugin: CellPlugin<LookupColumnConfig> = {
   valueType: lookupFieldModel.valueType,
   toScalar: lookupFieldModel.toScalar,
   beforeSave: () => undefined,
-  filters: column => SCALAR_FILTERS[lookupValueType(column)],
+  filters: (column, context) => {
+    const scalarRules = SCALAR_FILTERS[lookupValueType(column)];
+    if (!context) return scalarRules;
+    const { columns, related, plugins } = context;
+    const config = lookupConfigOf(column);
+    const relation = columns.find(
+      item => item.id === config.relationColumnId && item.type === RELATION_TYPE
+    );
+    const targetId = relation ? relationConfigOf(relation).targetTableId : undefined;
+    const targetColumns =
+      typeof targetId !== "number" || related.missing.has(targetId)
+        ? undefined
+        : targetId === related.selfId
+          ? columns
+          : related.tables.get(targetId)?.columns;
+    const target = targetColumns?.find(item => item.id === config.targetColumnId);
+    const dateTarget =
+      (config.op ?? "show") === "show" && target && plugins.getValueType(target) === "date"
+        ? target
+        : undefined;
+    // 目标尚未加载或已失效时，存量日期条件仍有规则，不能被投影当作无条件放行。
+    const ruleColumn: ColumnDef = dateTarget ?? {
+      id: column.id,
+      title: column.title,
+      type: "date",
+      config: { isRange: true },
+    };
+    const dateRules = plugins
+      .getFilterDefinitions(ruleColumn, { columns: targetColumns ?? [], related })
+      .filter(rule => rule.requiresValue !== false)
+      .map(rule => {
+        const initialValue = rule.getInitialValue;
+        return {
+          ...rule,
+          hidden: !dateTarget || rule.hidden,
+          getInitialValue: initialValue ? () => initialValue(ruleColumn) : undefined,
+          filter: (filterValue, row) => {
+            const cell = row[column.id];
+            if (!dateTarget || !isLookupCell(cell) || cell.error) return false;
+            return cell.values.some(value =>
+              rule.filter(
+                filterValue,
+                {
+                  id: row.id,
+                  [dateTarget.id]: plugins.transformAfterLoad(
+                    dateTarget.type,
+                    value,
+                    dateTarget.config
+                  ),
+                },
+                dateTarget
+              )
+            );
+          },
+        } satisfies CellFilterDefinition<unknown>;
+      });
+    if (!dateTarget) return [...scalarRules, ...dateRules];
+    return [
+      ...dateRules,
+      ...SCALAR_FILTERS.date.filter(rule => rule.requiresValue === false),
+      ...scalarRules
+        .filter(rule => rule.requiresValue !== false)
+        .map(rule => ({ ...rule, hidden: true })),
+    ];
+  },
   sort: ({ a, b, direction }) => compareScalars(derivedScalarOf(a), derivedScalarOf(b), direction),
   search: (searchValue, cellValue, column) =>
     Boolean(searchValue) &&

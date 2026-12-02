@@ -13,6 +13,8 @@ import { useThemeStore } from "@tau/themes/react";
 import { DatabaseHostContext } from "./DatabaseHostContext";
 import { RelationContext } from "./RelationHostContext";
 import { emptyRelated } from "./core/relations";
+import { hasRelativeDateFilter } from "./core/dateFilter";
+import { useLocalDay } from "./hooks/useLocalDay";
 import { DatabaseSaveError } from "./core/reconcile";
 import { DatabaseWriteContext } from "./DatabaseWriteContext";
 import { DatabaseFocusContext } from "./DatabaseFocusContext";
@@ -139,6 +141,19 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
         ),
       []
     );
+
+    const hasDynamicDateFilter = store(
+      state =>
+        hasRelativeDateFilter(state.viewConfig.filters) ||
+        hasRelativeDateFilter(state.query.filters)
+    );
+    const localDay = useLocalDay(hasDynamicDateFilter);
+    const projectionDay = useRef(localDay);
+    useEffect(() => {
+      if (!hasDynamicDateFilter || projectionDay.current === localDay) return;
+      projectionDay.current = localDay;
+      store.getState().refreshProjection();
+    }, [hasDynamicDateFilter, localDay, store]);
 
     // 扩展命令的受控 API：readonly 跟随 prop，写方法在只读实例直接返回
     const readonlyRef = useRef(!!readonly);

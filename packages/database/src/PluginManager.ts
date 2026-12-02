@@ -1,5 +1,6 @@
 import {
   CellFilterDefinition,
+  CellFilterContext,
   CellPlugin,
   CellValue,
   ColumnDef,
@@ -77,9 +78,16 @@ export class PluginManager {
   }
 
   /** 某列可用的筛选操作符；插件可按列给出（如公式列按结果类型） */
-  getFilterDefinitions(column: ColumnDef): CellFilterDefinition<unknown>[] {
+  getFilterDefinitions(
+    column: ColumnDef,
+    context?: Omit<CellFilterContext, "plugins">
+  ): CellFilterDefinition<unknown>[] {
     const filters = this.getPlugin(column.type)?.filters;
-    return (typeof filters === "function" ? filters(column) : filters) ?? [];
+    return (
+      (typeof filters === "function"
+        ? filters(column, context ? { ...context, plugins: this } : undefined)
+        : filters) ?? []
+    );
   }
 
   executeSearch(

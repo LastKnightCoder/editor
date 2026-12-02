@@ -395,6 +395,7 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
       viewConfig,
       setGroupBy,
       columns,
+      related,
       setSorts,
       setFilters,
       setActiveViewId,
@@ -410,6 +411,7 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
       viewConfig: state.viewConfig,
       setGroupBy: state.setGroupBy,
       columns: state.columns,
+      related: state.related,
       setSorts: state.setSorts,
       setFilters: state.setFilters,
       setActiveViewId: state.setActiveViewId,
@@ -611,10 +613,11 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
             onOpenChange={setShowFilter}
             placement="bottom-end"
             arrow={false}
-            className="max-w-[420px]"
+            className="max-w-[472px]"
           >
             <FilterPanel
               columns={columns}
+              related={related}
               filters={viewConfig.filters ?? null}
               pluginManager={pluginManager}
               onChange={nextFilters => setFilters(nextFilters)}

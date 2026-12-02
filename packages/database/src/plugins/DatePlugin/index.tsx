@@ -1,10 +1,17 @@
-import { CellPlugin, GroupGranularity } from "../../types";
+import { CellFilterDefinition, CellPlugin, GroupGranularity } from "../../types";
 import Renderer from "./components/Renderer";
 import Editor from "./components/Editor";
+import DateFilterValueEditor from "./components/DateFilterValueEditor";
 import DateConfigPanel from "./ConfigPanel";
 import { CalendarDays } from "lucide-react";
 import { startOfWeek } from "@tau/shared/calendar-utils";
 import { dateFieldModel } from "./model";
+import {
+  DEFAULT_RELATIVE_DATE_VALUE,
+  matchDateRange,
+  matchDateTimestamp,
+  type DateCompareOp,
+} from "../../core/dateFilter";
 
 // 日期插件配置类型
 export interface DatePluginConfig {
@@ -169,219 +176,81 @@ const DatePlugin: CellPlugin<DatePluginConfig> = {
       String(dateValue.end ?? "").includes(searchValue)
     );
   },
-  filters: [
-    // 单值模式筛选（对 start 字段）
-    {
-      operator: "是",
-      label: "是",
+  filters: column => {
+    const isRange = Boolean(column.config?.isRange);
+
+    const makeRule = (
+      operator: string,
+      op: DateCompareOp,
+      target: "whole" | "start" | "end"
+    ): CellFilterDefinition<DatePluginConfig> => ({
+      operator,
+      label: operator,
+      labelKey:
+        target === "whole" ? `filter.date.operator.${op}` : `filter.date.operator.${target}.${op}`,
+      hidden: target !== "whole" && !isRange,
       requiresValue: true,
-      filter: (filterValue, row, column) => {
-        const cellValue = row[column.id] as DateValue;
+      getInitialValue: () => DEFAULT_RELATIVE_DATE_VALUE,
+      ValueEditor: DateFilterValueEditor,
+      filter: (filterValue, row, col) => {
+        const cellValue = row[col.id] as DateValue | null | undefined;
         if (!cellValue || typeof cellValue !== "object") return false;
-
-        const filterDate = filterValue as DateValue;
-        if (!filterDate || typeof filterDate !== "object") return false;
-
-        const cellStart = cellValue.start;
-        const filterStart = filterDate.start;
-
-        if (typeof cellStart !== "number" || typeof filterStart !== "number") {
-          return false;
-        }
-
-        return cellStart === filterStart;
+        if (target === "start") return matchDateTimestamp(cellValue.start, op, filterValue);
+        if (target === "end") return matchDateTimestamp(cellValue.end, op, filterValue);
+        return isRange
+          ? matchDateRange(cellValue.start, cellValue.end, op, filterValue)
+          : matchDateTimestamp(cellValue.start, op, filterValue);
       },
-    },
-    {
-      operator: "不早于",
-      label: "不早于",
-      requiresValue: true,
-      filter: (filterValue, row, column) => {
-        const cellValue = row[column.id] as DateValue;
-        if (!cellValue || typeof cellValue !== "object") return false;
+    });
 
-        const filterDate = filterValue as DateValue;
-        if (!filterDate || typeof filterDate !== "object") return false;
+    const base: CellFilterDefinition<DatePluginConfig>[] = [
+      makeRule("是", "is", "whole"),
+      makeRule("早于", "before", "whole"),
+      makeRule("晚于", "after", "whole"),
+      makeRule("不早于", "onOrAfter", "whole"),
+      makeRule("不晚于", "onOrBefore", "whole"),
+    ];
 
-        const cellStart = cellValue.start;
-        const filterStart = filterDate.start;
+    const rangeRules: CellFilterDefinition<DatePluginConfig>[] = [
+      makeRule("开始日期是", "is", "start"),
+      makeRule("开始日期早于", "before", "start"),
+      makeRule("开始日期晚于", "after", "start"),
+      makeRule("开始日期不早于", "onOrAfter", "start"),
+      makeRule("开始日期不晚于", "onOrBefore", "start"),
+      makeRule("结束日期是", "is", "end"),
+      makeRule("结束日期早于", "before", "end"),
+      makeRule("结束日期晚于", "after", "end"),
+      makeRule("结束日期不早于", "onOrAfter", "end"),
+      makeRule("结束日期不晚于", "onOrBefore", "end"),
+    ];
 
-        if (typeof cellStart !== "number" || typeof filterStart !== "number") {
-          return false;
-        }
-
-        return cellStart >= filterStart;
+    const emptyRules: CellFilterDefinition<DatePluginConfig>[] = [
+      {
+        operator: "为空",
+        label: "为空",
+        labelKey: "filter.date.operator.empty",
+        requiresValue: false,
+        filter: (_filterValue, row, col) => {
+          const cellValue = row[col.id] as DateValue | null | undefined;
+          if (!cellValue || typeof cellValue !== "object") return true;
+          return cellValue.start === null && cellValue.end === null;
+        },
       },
-    },
-    {
-      operator: "不晚于",
-      label: "不晚于",
-      requiresValue: true,
-      filter: (filterValue, row, column) => {
-        const cellValue = row[column.id] as DateValue;
-        if (!cellValue || typeof cellValue !== "object") return false;
-
-        const filterDate = filterValue as DateValue;
-        if (!filterDate || typeof filterDate !== "object") return false;
-
-        const cellStart = cellValue.start;
-        const filterStart = filterDate.start;
-
-        if (typeof cellStart !== "number" || typeof filterStart !== "number") {
-          return false;
-        }
-
-        return cellStart <= filterStart;
+      {
+        operator: "不为空",
+        label: "不为空",
+        labelKey: "filter.date.operator.notEmpty",
+        requiresValue: false,
+        filter: (_filterValue, row, col) => {
+          const cellValue = row[col.id] as DateValue | null | undefined;
+          if (!cellValue || typeof cellValue !== "object") return false;
+          return cellValue.start !== null || cellValue.end !== null;
+        },
       },
-    },
-    // 范围模式筛选（对 start 字段）
-    {
-      operator: "开始日期是",
-      label: "开始日期是",
-      requiresValue: true,
-      filter: (filterValue, row, column) => {
-        const cellValue = row[column.id] as DateValue;
-        if (!cellValue || typeof cellValue !== "object") return false;
+    ];
 
-        const filterDate = filterValue as DateValue;
-        if (!filterDate || typeof filterDate !== "object") return false;
-
-        const cellStart = cellValue.start;
-        const filterStart = filterDate.start;
-
-        if (typeof cellStart !== "number" || typeof filterStart !== "number") {
-          return false;
-        }
-
-        return cellStart === filterStart;
-      },
-    },
-    {
-      operator: "开始日期不早于",
-      label: "开始日期不早于",
-      requiresValue: true,
-      filter: (filterValue, row, column) => {
-        const cellValue = row[column.id] as DateValue;
-        if (!cellValue || typeof cellValue !== "object") return false;
-
-        const filterDate = filterValue as DateValue;
-        if (!filterDate || typeof filterDate !== "object") return false;
-
-        const cellStart = cellValue.start;
-        const filterStart = filterDate.start;
-
-        if (typeof cellStart !== "number" || typeof filterStart !== "number") {
-          return false;
-        }
-
-        return cellStart >= filterStart;
-      },
-    },
-    {
-      operator: "开始日期不晚于",
-      label: "开始日期不晚于",
-      requiresValue: true,
-      filter: (filterValue, row, column) => {
-        const cellValue = row[column.id] as DateValue;
-        if (!cellValue || typeof cellValue !== "object") return false;
-
-        const filterDate = filterValue as DateValue;
-        if (!filterDate || typeof filterDate !== "object") return false;
-
-        const cellStart = cellValue.start;
-        const filterStart = filterDate.start;
-
-        if (typeof cellStart !== "number" || typeof filterStart !== "number") {
-          return false;
-        }
-
-        return cellStart <= filterStart;
-      },
-    },
-    // 范围模式筛选（对 end 字段）
-    {
-      operator: "结束日期是",
-      label: "结束日期是",
-      requiresValue: true,
-      filter: (filterValue, row, column) => {
-        const cellValue = row[column.id] as DateValue;
-        if (!cellValue || typeof cellValue !== "object") return false;
-
-        const filterDate = filterValue as DateValue;
-        if (!filterDate || typeof filterDate !== "object") return false;
-
-        const cellEnd = cellValue.end;
-        const filterStart = filterDate.start;
-
-        if (typeof cellEnd !== "number" || typeof filterStart !== "number") {
-          return false;
-        }
-
-        return cellEnd === filterStart;
-      },
-    },
-    {
-      operator: "结束日期不早于",
-      label: "结束日期不早于",
-      requiresValue: true,
-      filter: (filterValue, row, column) => {
-        const cellValue = row[column.id] as DateValue;
-        if (!cellValue || typeof cellValue !== "object") return false;
-
-        const filterDate = filterValue as DateValue;
-        if (!filterDate || typeof filterDate !== "object") return false;
-
-        const cellEnd = cellValue.end;
-        const filterStart = filterDate.start;
-
-        if (typeof cellEnd !== "number" || typeof filterStart !== "number") {
-          return false;
-        }
-
-        return cellEnd >= filterStart;
-      },
-    },
-    {
-      operator: "结束日期不晚于",
-      label: "结束日期不晚于",
-      requiresValue: true,
-      filter: (filterValue, row, column) => {
-        const cellValue = row[column.id] as DateValue;
-        if (!cellValue || typeof cellValue !== "object") return false;
-
-        const filterDate = filterValue as DateValue;
-        if (!filterDate || typeof filterDate !== "object") return false;
-
-        const cellEnd = cellValue.end;
-        const filterStart = filterDate.start;
-
-        if (typeof cellEnd !== "number" || typeof filterStart !== "number") {
-          return false;
-        }
-
-        return cellEnd <= filterStart;
-      },
-    },
-    // 空值筛选
-    {
-      operator: "为空",
-      label: "为空",
-      filter: (_filterValue, row, column) => {
-        const cellValue = row[column.id] as DateValue;
-        if (!cellValue || typeof cellValue !== "object") return true;
-        return cellValue.start === null && cellValue.end === null;
-      },
-    },
-    {
-      operator: "不为空",
-      label: "不为空",
-      filter: (_filterValue, row, column) => {
-        const cellValue = row[column.id] as DateValue;
-        if (!cellValue || typeof cellValue !== "object") return false;
-        return cellValue.start !== null || cellValue.end !== null;
-      },
-    },
-  ],
+    return [...base, ...rangeRules, ...emptyRules];
+  },
 };
 
 export default DatePlugin;

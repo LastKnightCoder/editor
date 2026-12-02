@@ -129,6 +129,7 @@ interface TableState {
   cellRevealRequest: (CellCoord & { nonce: number }) | null;
   requestCellReveal(cell: CellCoord): void;
   projection: DatabaseProjection;
+  refreshProjection(): void;
   lastChange: DatabaseChange | null;
   setQuery(query: Partial<DatabaseQuery>): void;
   /** 外部（source="external"）数据变更会清空撤销/重做栈并以当前数据重建基线 */
@@ -516,6 +517,44 @@ export const createDatabaseStore = (
         plugins,
         viewRegistry.get(initialViews?.find(view => view.id === activeViewId)?.type ?? "")
       ),
+      refreshProjection: () => {
+        const current = get();
+        const viewType = current.views.find(view => view.id === current.activeViewId)?.type;
+        const projection = projectDatabase(
+          current.rows,
+          current.columns,
+          current.viewConfig,
+          current.query,
+          plugins,
+          viewRegistry.get(viewType ?? ""),
+          current.related
+        );
+        const validCell = (cell: CellCoord | null) =>
+          cell &&
+          projection.rowIds.includes(cell.rowId) &&
+          projection.columnIds.includes(cell.columnId)
+            ? cell
+            : null;
+        const visibleRowIds = new Set(projection.rowIds);
+        const checkedRowIds = current.checkedRowIds.filter(id => visibleRowIds.has(id));
+        const lastCheckedRowId =
+          checkedRowIds.length &&
+          current.lastCheckedRowId &&
+          visibleRowIds.has(current.lastCheckedRowId)
+            ? current.lastCheckedRowId
+            : null;
+        setState({
+          projection,
+          checkedRowIds,
+          lastCheckedRowId,
+          lastFill: null,
+          batchFeedback: null,
+          cellRevealRequest: null,
+          selectedCell: validCell(current.selectedCell),
+          editingCell: validCell(current.editingCell),
+          selectionAnchor: validCell(current.selectionAnchor),
+        });
+      },
       lastChange: null,
       setQuery: query => set(state => ({ query: { ...state.query, ...query } })),
       /** 外部（source="external"）数据变更不进撤销历史：到达时清空撤销/重做栈，以当前数据重建基线。 */

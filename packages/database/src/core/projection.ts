@@ -1,4 +1,11 @@
-import type { ColumnDef, RowData, FilterGroup, TableViewConfig, DatabaseQuery } from "../types";
+import type {
+  CellFilterDefinition,
+  ColumnDef,
+  RowData,
+  FilterGroup,
+  TableViewConfig,
+  DatabaseQuery,
+} from "../types";
 import type PluginManager from "../PluginManager";
 import { deriveFormulaRows } from "./formula/derive";
 import { deriveRelatedRows, emptyRelated, type RelatedTables } from "./relations";
@@ -44,15 +51,19 @@ export function projectDatabase(
     plugins
   );
   const columnMap = new Map(columns.map(column => [column.id, column]));
+  const filterDefinitions = new Map<string, CellFilterDefinition<unknown>[]>();
   const matches = (group: FilterGroup | null | undefined, row: RowData): boolean => {
     if (!group?.children?.length) return true;
     const checks = group.children.map(condition => {
       if (condition.type === "group") return matches(condition, row);
       const column = condition.fieldId ? columnMap.get(condition.fieldId) : undefined;
       if (!column || !condition.operator) return true;
-      const rule = plugins
-        .getFilterDefinitions(column)
-        .find(rule => rule.operator === condition.operator);
+      let definitions = filterDefinitions.get(column.id);
+      if (!definitions) {
+        definitions = plugins.getFilterDefinitions(column, { columns, related });
+        filterDefinitions.set(column.id, definitions);
+      }
+      const rule = definitions.find(rule => rule.operator === condition.operator);
       if (!rule) return true;
       try {
         return rule.filter(condition.value ?? null, row, column);
