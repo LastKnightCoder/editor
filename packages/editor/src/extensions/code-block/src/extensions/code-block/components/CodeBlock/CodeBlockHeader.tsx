@@ -148,7 +148,32 @@ const StepNavigator = ({ steps, readOnly }: { steps: CodeBlockStepNav; readOnly:
   );
 };
 
-/** 开启态常显，块处于换行状态不用悬停也看得见 */
+/** 与 Lucide WrapText 同网格的不换行图标：中行向右延展，用形态区分开关态而不高亮 */
+const UnwrapText = ({
+  size = "1em",
+  strokeWidth = 1.9,
+}: {
+  size?: string | number;
+  strokeWidth?: number;
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={strokeWidth}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <line x1="3" x2="14" y1="6" y2="6" />
+    <line x1="3" x2="21" y1="12" y2="12" />
+    <polyline points="17 8 21 12 17 16" />
+    <line x1="3" x2="14" y1="18" y2="18" />
+  </svg>
+);
+
 const WrapButton = ({
   active,
   unavailable,
@@ -161,11 +186,10 @@ const WrapButton = ({
 }) => {
   const { t } = useEditorI18n();
   return (
-    <span className={cn("inline-flex", active ? "opacity-100" : REVEAL_ON_HOVER)}>
+    <span className={cn("inline-flex", REVEAL_ON_HOVER)}>
       <ToolbarIconButton
-        icon={WrapText}
+        icon={active && !unavailable ? UnwrapText : WrapText}
         title={t(unavailable ? "code.wrapUnavailable" : active ? "code.disableWrap" : "code.wrap")}
-        active={active}
         disabled={unavailable}
         onClick={onToggle}
       />

@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { cn } from "@tau/ui";
-import type { LucideIcon } from "lucide-react";
+
+export type ToolbarIcon = ComponentType<{ size?: string | number; strokeWidth?: number }>;
 
 /**
  * 块右上角的悬浮操作条（代码块、源码预览块共用）：浅色实底 + 描边 + 浮起投影，随主题。
@@ -39,7 +40,7 @@ export const ToolbarIconButton = ({
   active,
   className,
 }: {
-  icon: LucideIcon;
+  icon: ToolbarIcon;
   title: string;
   onClick?: () => void;
   disabled?: boolean;
