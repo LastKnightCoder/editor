@@ -9,7 +9,7 @@ import { EditText, EditTextHandle } from "@tau/ui";
 import MindMap from "@/components/MindMap";
 import type { MindMapNodeActionContext } from "@/components/MindMap";
 import { MindMapNodeData } from "@/components/MindMap/types";
-import { EProjectItemType, ICard, Project, Whiteboard } from "@/types";
+import { EProjectItemType, Project, Whiteboard } from "@/types";
 import { EDragPosition, IDragItem, type as sidebarDragType } from "@/hooks/useDragAndDrop";
 import { usePage } from "@/page/PageProvider";
 import { updateProjectItemMetadata } from "@/commands";
@@ -40,7 +40,6 @@ interface ProjectMindMapViewProps {
   treeData: ProjectTreeData;
   activeItemId?: number;
   databaseName: string;
-  cards: ICard[];
   whiteboards: Whiteboard[];
   addMenuItems: MenuEntryList;
   onAddMenuClick: (key: string, parentProjectItemId?: number) => void;
@@ -382,7 +381,6 @@ const ProjectMindMapView = (props: ProjectMindMapViewProps) => {
     treeData,
     activeItemId,
     databaseName,
-    cards,
     whiteboards,
     addMenuItems,
     onAddMenuClick,
@@ -392,7 +390,6 @@ const ProjectMindMapView = (props: ProjectMindMapViewProps) => {
     initialZoom,
     onViewportChange,
   } = props;
-  void cards;
   void whiteboards;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [dropPlacement, setDropPlacement] = useState<MindMapDropPlacement | null>(null);

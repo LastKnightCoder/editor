@@ -87,7 +87,6 @@ describe("思维导图文档树导航", () => {
           project={project}
           treeData={buildProjectTreeData(project, new Map(items.map(item => [item.id, item])))}
           databaseName="test"
-          cards={[]}
           whiteboards={[]}
           addMenuItems={[]}
           onAddMenuClick={vi.fn()}

@@ -159,7 +159,7 @@ it.runIf(process.env.TAU_PROJECT_TREE_STRESS === "1")(
       document.body.append(host);
       root = createRoot(host);
       const durations: number[] = [];
-      const references = { cards: [], whiteboards: [] };
+      const references = { whiteboards: [] };
       const render = (activeItemId?: number) =>
         root!.render(
           <QueryClientProvider client={client}>
@@ -175,7 +175,6 @@ it.runIf(process.env.TAU_PROJECT_TREE_STRESS === "1")(
                       databaseName="stress"
                       treeData={treeData}
                       activeItemId={activeItemId}
-                      cards={references.cards}
                       whiteboards={references.whiteboards}
                       onProjectItemChange={onProjectItemChange}
                       onOpenItem={onOpenItem}

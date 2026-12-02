@@ -18,8 +18,8 @@ import {
   deleteProject,
   recordProjectOpen,
 } from "@/commands/project";
-import { getAllCards, getAllWhiteboards } from "@/commands";
-import type { ICard, Whiteboard } from "@/types";
+import { getAllWhiteboards } from "@/commands";
+import type { Whiteboard } from "@/types";
 import type { Project, ProjectOpenState, UpdateProject } from "@/types/project";
 import type { ProjectPageItem } from "./types";
 
@@ -140,22 +140,9 @@ export function useProjectDetail(id: number): {
   return { project: query.data ?? null, loading: query.isPending };
 }
 
-/* 详情侧关联数据源：文档树「关联卡片/白板」弹窗的全量轻表。
+/* 详情侧关联数据源：文档树「关联白板」弹窗的全量轻表。
  * 空值兜底用模块级常量：?? [] 每次渲染新建引用会击穿下游 useMemo deps 链 */
-const EMPTY_CARDS: ICard[] = [];
 const EMPTY_WHITEBOARDS: Whiteboard[] = [];
-
-export function useProjectRefCards(): {
-  cards: ICard[];
-} {
-  const query = useQuery({
-    queryKey: ["projects", "ref-cards"],
-    queryFn: getAllCards,
-    staleTime: 60_000,
-    refetchOnWindowFocus: true,
-  });
-  return { cards: query.data ?? EMPTY_CARDS };
-}
 
 export function useProjectRefWhiteboards(): {
   whiteboards: Whiteboard[];

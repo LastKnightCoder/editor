@@ -10,20 +10,10 @@ import { ProjectReviewContext } from "../../../review/ProjectReviewContext";
 import { If } from "@tau/ui";
 import { ResizableAndHideableSidebar as ResizeableAndHideableSidebar } from "@tau/ui";
 
-import {
-  CreateProjectItem,
-  EProjectItemType,
-  ICard,
-  Project as IProject,
-  Whiteboard,
-  IndexType,
-  SearchResult,
-} from "@/types";
+import { CreateProjectItem, EProjectItemType, Project as IProject, Whiteboard } from "@/types";
 import { useLocalStorageState, useMemoizedFn } from "ahooks";
 import useUploadResource from "@/hooks/useUploadResource";
-import ContentSelectorModal from "@/components/ContentSelectorModal";
 import SelectWhiteboardModal from "@/components/SelectWhiteboardModal";
-import useAddRefCard from "./ProjectItem/useAddRefCard.ts";
 import useAddRefWhiteboard from "./useAddRefWhiteboard.ts";
 import useAddRefPdf from "./ProjectItem/useAddRefPdf";
 import { useProjectItemModalStates } from "../shared/hooks/useProjectItemModalStates";
@@ -31,9 +21,9 @@ import { useWebLinkHandlers } from "../shared/hooks/useWebLinkHandlers";
 import { useVideoHandlers } from "../shared/hooks/useVideoHandlers";
 import { usePdfHandlers, createProjectItemFromPdf } from "../shared/hooks/usePdfHandlers";
 import {
+  LINK_DOCUMENT_MENU_KEY,
   VIDEO_PLUGIN_MENU_PREFIX,
   buildAddMenuItems,
-  projectContentLinkSource,
 } from "../shared/constants/menuItems";
 import { useAudioNoteAdd } from "../shared/useAudioNoteAdd";
 import { useAudioProviders } from "@/hooks/useAudioProviders";
@@ -56,10 +46,8 @@ import {
 import {
   useProjectDetail,
   useProjectsList,
-  useProjectRefCards,
   useProjectRefWhiteboards,
 } from "@/features/projects/queries";
-import { collectAncestorItemIds, isSameNumberSet } from "@/utils/projectTree";
 import { importLocalPdf } from "../shared/utils/bookImport";
 import useSettingStore from "@/stores/useSettingStore";
 import OnlineVideoSelectModal from "@/components/OnlineVideoSelectModal";
@@ -70,10 +58,10 @@ import { SelectPdfDialog } from "@/features/pdfs/components/SelectPdfDialog";
 import { useCreatePdfRecord } from "@/features/pdfs/queries";
 import ProjectMindMapView from "./ProjectMindMapView";
 import { useProjectTreeData } from "./useProjectTreeData";
+import { useProjectTreeReveal } from "./useProjectTreeReveal";
 import { useProjectContext } from "../ProjectContext";
 import { usePage } from "@/page/PageProvider";
 import { selectTreeCollapsed, useProjectTreeStore } from "@/features/projects/projectTreeStore";
-import { useProjectTreeExpandedStore } from "@/features/projects/projectTreeExpandedStore";
 import { toast, Tooltip, Menu } from "@tau/ui";
 import { useTransferStore } from "@/app/transferStore";
 
@@ -95,11 +83,10 @@ const Project = () => {
   const queryClient = useQueryClient();
   const { project } = useProjectDetail(Number(id));
   const { projects: allProjects } = useProjectsList();
-  const { cards } = useProjectRefCards();
   const { whiteboards } = useProjectRefWhiteboards();
   const createPdf = useCreatePdfRecord();
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
-  const [linkSourceType, setLinkSourceType] = useState<"article" | "document" | null>(null);
+  const [linkDialogParentId, setLinkDialogParentId] = useState<number | null>(null);
   const [addingParentProjectItemId, setAddingParentProjectItemId] = useState<number | undefined>(
     undefined
   );
@@ -150,25 +137,11 @@ const Project = () => {
     navigator.push("project-detail", { id: Number(id), itemId });
   });
 
-  // 定位脉冲：激活文档及其祖先一次性写入展开（覆盖此前的折叠意图）。
-  // 引用稳定化使"集合变化"严格等价于"定位目标或祖先链变化"——
-  // 树数据刷新（reload/条目更新）不重触发，不打扰用户手动折叠的祖先
-  const batchReveal = useProjectTreeExpandedStore(state => state.batchReveal);
-  const computedRevealIds = useMemo(() => {
-    if (itemId == null) return undefined;
-    return collectAncestorItemIds(treeData, itemId);
-  }, [itemId, treeData]);
-  const revealRef = useRef<Set<number> | undefined>(undefined);
-  const revealAncestorIds =
-    computedRevealIds && revealRef.current && isSameNumberSet(computedRevealIds, revealRef.current)
-      ? revealRef.current
-      : computedRevealIds;
-  revealRef.current = revealAncestorIds;
-  useEffect(() => {
-    if (revealAncestorIds && revealAncestorIds.size > 0 && itemId != null) {
-      batchReveal(databaseName, [...revealAncestorIds, itemId]);
-    }
-  }, [revealAncestorIds, itemId, databaseName, batchReveal]);
+  const { revealAncestorIds, revealLinkedItem } = useProjectTreeReveal(
+    databaseName,
+    itemId,
+    treeData
+  );
 
   const saveMindMapViewport = useMemoizedFn(
     (viewport: { pan: { x: number; y: number }; zoom: number }) => {
@@ -319,63 +292,6 @@ const Project = () => {
       toast.error(t("web.failed"));
     }
   });
-
-  const {
-    onOk: onCardOk,
-    onCancel: onCardCancel,
-    selectCardModalOpen,
-    openSelectCardModal,
-    excludeCardIds,
-  } = useAddRefCard(cards, Number(id));
-
-  const initialCardContents = useMemo(() => {
-    return cards.map(card => ({
-      id: card.id,
-      contentId: card.contentId,
-      type: "card" as IndexType,
-      title: "",
-      content: card.content,
-      source: "fts" as "fts" | "vec-document",
-      updateTime: card.update_time,
-    }));
-  }, [cards]);
-
-  const handleCardSelect = async (selectedResults: SearchResult | SearchResult[]) => {
-    const results = Array.isArray(selectedResults) ? selectedResults : [selectedResults];
-    const selectedCardIds = results.map(result => result.id);
-    const newSelectedCards = selectedCardIds
-      .map(id => cards.find(card => card.id === id))
-      .filter((card): card is ICard => !!card);
-
-    if (addingParentProjectItemId && newSelectedCards[0]) {
-      if (!project) return;
-      const selectCard = newSelectedCards[0];
-      const [, item] = await addProjectItemToTarget(
-        {
-          title: "新文档",
-          content: selectCard.content,
-          children: [],
-          refType: "card",
-          refId: selectCard.id,
-          projectItemType: EProjectItemType.Document,
-          count: 0,
-          whiteboardContentId: 0,
-        },
-        addingParentProjectItemId
-      );
-      if (item) {
-        navigator.push("project-detail", { id: project.id, itemId: item.id });
-      }
-      setAddingParentProjectItemId(undefined);
-      onCardCancel();
-      return;
-    }
-
-    const res = await onCardOk(newSelectedCards);
-    if (res && res[0]) {
-      applyProject(res[0] as IProject);
-    }
-  };
 
   const {
     selectedWhiteboards,
@@ -612,12 +528,8 @@ const Project = () => {
     } else if (key === "link-pdf-project-item") {
       setAddingParentProjectItemId(parentProjectItemId);
       openSelectPdfModal();
-    } else if (projectContentLinkSource(key)) {
-      setAddingParentProjectItemId(parentProjectItemId);
-      setLinkSourceType(projectContentLinkSource(key));
-    } else if (key === "link-card-project-item") {
-      setAddingParentProjectItemId(parentProjectItemId);
-      openSelectCardModal();
+    } else if (key === LINK_DOCUMENT_MENU_KEY) {
+      setLinkDialogParentId(parentProjectItemId ?? 0);
     } else if (key === "link-white-board-project-item") {
       setAddingParentProjectItemId(parentProjectItemId);
       openSelectWhiteboardModal();
@@ -733,7 +645,6 @@ const Project = () => {
                   treeData={treeData}
                   activeItemId={itemId}
                   databaseName={databaseName}
-                  cards={cards}
                   whiteboards={whiteboards}
                   addMenuItems={addMenuItems}
                   onAddMenuClick={handleAddMenuClick}
@@ -759,7 +670,7 @@ const Project = () => {
                   activeAncestorIds={revealAncestorIds}
                   onProjectItemChange={updateItem}
                   onOpenItem={openItem}
-                  cards={cards}
+                  onLinkDocument={setLinkDialogParentId}
                   whiteboards={whiteboards}
                   refreshProject={refresh}
                   metadataError={Boolean(treeError)}
@@ -767,33 +678,28 @@ const Project = () => {
               </>
             )}
           </div>
-          {linkSourceType && (
+          {linkDialogParentId !== null && (
             <LinkProjectContentDialog
-              key={`${databaseName}:${linkSourceType}`}
-              sourceType={linkSourceType}
+              key={`${databaseName}:${linkDialogParentId}`}
               databaseName={databaseName}
               projectId={Number(id)}
-              parentId={addingParentProjectItemId ?? 0}
-              onClose={() => {
-                setLinkSourceType(null);
-                setAddingParentProjectItemId(undefined);
+              parentId={linkDialogParentId}
+              treeData={treeData}
+              onClose={() => setLinkDialogParentId(null)}
+              onLinked={linkedIds => {
+                refresh();
+                void reloadProjectTree();
+                if (linkedIds.length > 0) {
+                  revealLinkedItem(linkDialogParentId, linkedIds[0]);
+                  openItem(linkedIds[0]);
+                }
               }}
-              onLinked={() => {
+              onPartialLinked={() => {
                 refresh();
                 void reloadProjectTree();
               }}
             />
           )}
-          <ContentSelectorModal
-            title={t("select.card")}
-            open={selectCardModalOpen}
-            onCancel={onCardCancel}
-            onSelect={handleCardSelect}
-            contentType="card"
-            multiple={false}
-            excludeIds={excludeCardIds}
-            initialContents={initialCardContents}
-          />
           <SelectWhiteboardModal
             title={t("select.board")}
             selectedWhiteboards={selectedWhiteboards}

@@ -1,7 +1,7 @@
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useMemoizedFn } from "ahooks";
-import type { ICard, ProjectItem, Whiteboard } from "@/types";
+import type { ProjectItem, Whiteboard } from "@/types";
 import type { ProjectTreeData } from "@/utils/projectTree";
 import {
   openEntryKey,
@@ -25,10 +25,10 @@ interface ProjectTreeRowsProps {
   treeData: ProjectTreeData;
   activeItemId?: number;
   activeAncestorIds?: ReadonlySet<number>;
-  cards: ICard[];
   whiteboards: Whiteboard[];
   onProjectItemChange: (item: ProjectItem) => void;
   onOpenItem: (id: number) => void;
+  onLinkDocument?: (parentProjectItemId: number) => void;
   refreshProject: () => void;
   metadataError?: boolean;
 }
@@ -39,10 +39,10 @@ export const ProjectTreeRows = memo(function ProjectTreeRows({
   treeData,
   activeItemId,
   activeAncestorIds,
-  cards,
   whiteboards,
   onProjectItemChange,
   onOpenItem,
+  onLinkDocument,
   refreshProject,
   metadataError,
 }: ProjectTreeRowsProps) {
@@ -257,7 +257,7 @@ export const ProjectTreeRows = memo(function ProjectTreeRows({
                         isActive={node.item.id === activeItemId}
                         onProjectItemChange={onProjectItemChange}
                         onOpenItem={onOpenItem}
-                        cards={cards}
+                        onLinkDocument={onLinkDocument}
                         whiteboards={whiteboards}
                         refreshProject={refreshProject}
                         onInteractionChange={onInteractionChange}

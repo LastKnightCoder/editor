@@ -6,7 +6,6 @@ import useUploadResource from "@/hooks/useUploadResource";
 import {
   getFileBaseName,
   selectFile,
-  getProjectItemById,
   getProjectItemsByIds,
   updateProjectItemMetadata,
   createEmptyVideoNote,
@@ -22,7 +21,6 @@ import SelectWhiteboardModal from "@/components/SelectWhiteboardModal";
 import { SelectPdfDialog } from "@/features/pdfs/components/SelectPdfDialog";
 import { useCreatePdfRecord } from "@/features/pdfs/queries";
 import { WHITEBOARD_DOCUMENT_VERSION } from "@tau/whiteboard";
-import ContentSelectorModal from "@/components/ContentSelectorModal";
 import { useDraggingStore } from "@/stores/useDraggingStore";
 import useSettingStore from "@/stores/useSettingStore";
 import {
@@ -31,7 +29,6 @@ import {
   readPersistedOpen,
 } from "@/features/projects/projectTreeExpandedStore";
 import useDragAndDrop, { EDragPosition, IDragItem } from "@/hooks/useDragAndDrop";
-import useAddRefCard from "./useAddRefCard";
 import useAddRefWhiteboard from "../useAddRefWhiteboard";
 import useAddRefPdf from "./useAddRefPdf";
 import { useProjectItemModalStates } from "../../shared/hooks/useProjectItemModalStates";
@@ -43,27 +40,23 @@ import {
   createProjectItemFromPdf,
 } from "../../shared/hooks/usePdfHandlers";
 import {
+  LINK_DOCUMENT_MENU_KEY,
   VIDEO_PLUGIN_MENU_PREFIX,
   buildAddMenuItems,
-  projectContentLinkSource,
 } from "../../shared/constants/menuItems";
 import { useAudioNoteAdd } from "../../shared/useAudioNoteAdd";
 import { useAudioProviders } from "@/hooks/useAudioProviders";
 import { useVideoProviders } from "@/hooks/useVideoProviders";
 import { renderMenuEntries } from "../../shared/menuEntries";
 import { ModalKey } from "../../shared/constants/modalKeys";
-import { LinkProjectContentDialog } from "../../shared/LinkProjectContentDialog";
 
 import SVG from "react-inlinesvg";
 import {
   CreateProjectItem,
   EProjectItemType,
-  ICard,
   Whiteboard,
   type ProjectItem,
   type ProjectTreeItem,
-  IndexType,
-  SearchResult,
 } from "@/types";
 import { importLocalPdf } from "../../shared/utils/bookImport";
 import {
@@ -88,7 +81,6 @@ import RemoteVideoSelectModal from "@/components/RemoteVideoSelectModal";
 import RemotePdfSelectModal from "@/components/RemotePdfSelectModal";
 import WebViewSelectModal, { type WebViewSelectResult } from "@/components/WebViewSelectModal";
 
-import { createProjectCardListExtension } from "@/editor-extensions";
 import { useProjectItemActions } from "./ProjectItemActionsProvider";
 import { ProjectItemDialog } from "./ProjectItemDialog";
 import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
@@ -160,12 +152,12 @@ interface IProjectItemProps {
   onInteractionChange: (key: string, active: boolean) => void;
   onProjectItemChange: (item: ProjectItem) => void;
   onOpenItem: (id: number) => void;
+  onLinkDocument?: (parentProjectItemId: number) => void;
   projectItemId: number;
   parentProjectItemId: number;
   isRoot?: boolean;
   path: number[];
   parentChildren: number[];
-  cards: ICard[];
   whiteboards: Whiteboard[];
   refreshProject?: () => void;
 }
@@ -182,12 +174,12 @@ const ProjectItem = memo((props: IProjectItemProps) => {
     onInteractionChange,
     onProjectItemChange: setProjectItem,
     onOpenItem,
+    onLinkDocument,
     projectItemId,
     isRoot = false,
     parentProjectItemId,
     path,
     parentChildren,
-    cards,
     whiteboards,
     refreshProject,
   } = props;
@@ -195,10 +187,6 @@ const ProjectItem = memo((props: IProjectItemProps) => {
     () => preparedProjectTreeItem(metadata, preparedItem),
     [metadata, preparedItem]
   );
-
-  const extensions = useCreation(() => {
-    return [createProjectCardListExtension(projectItemId)];
-  }, [projectItemId]);
 
   const projectItemEventBus = useCreation(() => defaultProjectItemEventBus.createEditor(), []);
   const uploadResource = useUploadResource();
@@ -309,14 +297,6 @@ const ProjectItem = memo((props: IProjectItemProps) => {
   }, [isActive, databaseName, projectItemId, setOpen]);
 
   const {
-    selectCardModalOpen,
-    openSelectCardModal,
-    excludeCardIds,
-    onOk: onCardOk,
-    onCancel: onCardCancel,
-  } = useAddRefCard(cards, projectId, projectItem);
-  const [linkSourceType, setLinkSourceType] = useState<"article" | "document" | null>(null);
-  const {
     selectWhiteboardModalOpen,
     openSelectWhiteboardModal,
     selectedWhiteboards,
@@ -388,14 +368,6 @@ const ProjectItem = memo((props: IProjectItemProps) => {
       console.error("添加网页失败:", error);
       toast.error(t("web.failed"));
     }
-  });
-
-  const refresh = useMemoizedFn(projectItemId => {
-    getProjectItemById(projectItemId).then(projectItem => {
-      if (projectItem) {
-        setProjectItem(projectItem);
-      }
-    });
   });
 
   useEffect(() => {
@@ -497,10 +469,8 @@ const ProjectItem = memo((props: IProjectItemProps) => {
     isDragging ||
     openMenus.more ||
     openMenus.add ||
-    selectCardModalOpen ||
     selectWhiteboardModalOpen ||
     selectPdfModalOpen ||
-    Boolean(linkSourceType) ||
     Object.values(modalStates).some(Boolean);
   useEffect(() => {
     onInteractionChange(mountKey, interacting);
@@ -682,10 +652,8 @@ const ProjectItem = memo((props: IProjectItemProps) => {
       openModal(ModalKey.RemotePdf);
     } else if (key === "link-pdf-project-item") {
       openSelectPdfModal();
-    } else if (projectContentLinkSource(key)) {
-      setLinkSourceType(projectContentLinkSource(key));
-    } else if (key === "link-card-project-item") {
-      openSelectCardModal();
+    } else if (key === LINK_DOCUMENT_MENU_KEY) {
+      onLinkDocument?.(projectItem.id);
     } else if (key === "link-white-board-project-item") {
       openSelectWhiteboardModal();
     } else if (key === "import-markdown") {
@@ -694,38 +662,6 @@ const ProjectItem = memo((props: IProjectItemProps) => {
         .openImportWizard({ target: "project", projectId, parentItemId: projectItemId });
     }
   });
-
-  const initialCardContents = useMemo(() => {
-    return cards.map(card => ({
-      id: card.id,
-      contentId: card.contentId,
-      type: "card" as IndexType,
-      title: "",
-      content: card.content,
-      source: "fts" as "fts" | "vec-document",
-      updateTime: card.update_time,
-    }));
-  }, [cards]);
-
-  const handleCardSelect = async (selectedResults: SearchResult | SearchResult[]) => {
-    const results = Array.isArray(selectedResults) ? selectedResults : [selectedResults];
-    const selectedCardIds = results.map(result => result.id);
-    const newSelectedCards = selectedCardIds
-      .map(id => cards.find(card => card.id === id))
-      .filter((card): card is ICard => !!card);
-
-    const res = await onCardOk(newSelectedCards);
-    if (res) {
-      const [parentProjectItem] = res;
-      if (parentProjectItem) {
-        setProjectItem(parentProjectItem as ProjectItem);
-        projectItemEventBus.publishProjectItemEvent(
-          "project-item:updated",
-          parentProjectItem as ProjectItem
-        );
-      }
-    }
-  };
 
   if (!projectItem) return null;
 
@@ -951,30 +887,6 @@ const ProjectItem = memo((props: IProjectItemProps) => {
           </div>
         </div>
       </div>
-      {linkSourceType && (
-        <LinkProjectContentDialog
-          key={`${databaseName}:${linkSourceType}`}
-          sourceType={linkSourceType}
-          databaseName={databaseName}
-          projectId={projectId}
-          parentId={projectItem.id}
-          onClose={() => setLinkSourceType(null)}
-          onLinked={() => refresh(projectItem.id)}
-        />
-      )}
-      <ProjectItemDialog open={selectCardModalOpen}>
-        <ContentSelectorModal
-          title={t("select.card")}
-          open={selectCardModalOpen}
-          onCancel={onCardCancel}
-          onSelect={handleCardSelect}
-          contentType="card"
-          multiple={false}
-          excludeIds={excludeCardIds}
-          initialContents={initialCardContents}
-          extensions={extensions}
-        />
-      </ProjectItemDialog>
       <ProjectItemDialog open={selectWhiteboardModalOpen}>
         <SelectWhiteboardModal
           title={t("select.board")}

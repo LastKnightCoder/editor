@@ -7,7 +7,7 @@ import { entityDisplayTime } from "./format";
  * - 多种类型时首项为「全部」（各类型合并按最近更新），默认选中
  * - 选项（含「全部」）不超过 5 个用分段，更多时改为按钮 + 菜单（分段放不下）
  * - 多选（默认）：勾选跨类型累积，底部「已选 N 项」+ 确认；单选：点行即确认
- * - isLinked 判定的项置灰并标「已关联」，不可再选
+ * - isLinked 判定的项置灰并标「已关联」，从勾选中移除且不可再选
  * - 键盘：焦点留在搜索框，↑↓ 移动、⏎ 勾选（单选即确认）、⌘/Ctrl+⏎ 确认
  * - onConfirm 抛错时弹窗保持打开（失败提示由调用方给出）
  */
@@ -114,16 +114,25 @@ export function EntityPicker({
 
   useEffect(() => setActive(0), [kind, debounced]);
 
+  useEffect(() => {
+    if (!isLinked) return;
+    setPicked(previous => {
+      const remaining = [...previous].filter(([, candidate]) => !isLinked(candidate));
+      return remaining.length === previous.size ? previous : new Map(remaining);
+    });
+  }, [isLinked]);
+
   /* 键盘移动后把活动行滚入视野 */
   useEffect(() => {
     listEl?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active, listEl]);
 
   const confirm = async (targets: EntityCandidate[]) => {
-    if (!targets.length) return;
+    const pending = targets.filter(candidate => !isLinked?.(candidate));
+    if (!pending.length || saving) return;
     setSaving(true);
     try {
-      await onConfirm(targets);
+      await onConfirm(pending);
       onClose();
     } catch {
       // 失败提示由调用方给出，弹窗保持打开以便重试
