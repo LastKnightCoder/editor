@@ -119,6 +119,9 @@ pub(super) fn read_page(
     let sql = if payload.pending_only {
         "SELECT content_id FROM (SELECT DISTINCT i.content_id FROM content_document_intents i
          WHERE i.content_id>?1 AND NOT EXISTS(SELECT 1 FROM collaboration_bindings b WHERE b.content_id=i.content_id)
+         UNION SELECT d.content_id FROM content_documents d JOIN content_document_states s USING(content_id) LEFT JOIN content_document_history_receipts h USING(content_id)
+         WHERE d.content_id>?1 AND s.projection_revision=d.revision AND h.state_hash IS NOT s.state_hash
+         AND NOT EXISTS(SELECT 1 FROM collaboration_bindings b WHERE b.content_id=d.content_id)
          UNION SELECT d.content_id FROM content_documents d JOIN content_history_versions v ON v.document_id=d.document_id LEFT JOIN content_history_resources r ON r.version_id=v.id
          WHERE d.content_id>?1 AND r.version_id IS NULL AND NOT EXISTS(SELECT 1 FROM collaboration_bindings b WHERE b.content_id=d.content_id))
          ORDER BY content_id LIMIT ?2"
@@ -222,6 +225,36 @@ mod tests {
         assert_eq!(read_page(&db, &request).unwrap().content_ids, [7, 27]);
         request.pending_only = false;
         assert_eq!(read_page(&db, &request).unwrap().content_ids, [7, 27, 42]);
+    }
+
+    #[test]
+    fn saved_heads_waiting_for_history_remain_in_the_bounded_preparation_sweep() {
+        let db = database();
+        db.execute_batch("DELETE FROM content_document_intents;
+          INSERT INTO content_document_states(content_id,projection_revision,state_hash,state) VALUES(7,'original','saved-7',x'01'),(11,'original','saved-11',x'01'),(27,'original','saved-27',x'01');
+          INSERT INTO content_document_history_receipts VALUES(7,'older-7'),(11,'saved-11');").unwrap();
+        let mut request = payload(&db);
+        let first = read_page(&db, &request).unwrap();
+        assert_eq!(first.content_ids, [7]);
+        assert!(first.has_more);
+        request.after = first.after;
+        assert_eq!(read_page(&db, &request).unwrap().content_ids, [27]);
+
+        db.execute(
+            "UPDATE content_document_history_receipts SET state_hash='saved-7' WHERE content_id=7",
+            [],
+        )
+        .unwrap();
+        request.after = 0;
+        assert_eq!(read_page(&db, &request).unwrap().content_ids, [27]);
+        db.execute("INSERT INTO collaboration_bindings(content_id,content_created_at,server_url,document_id) VALUES(27,1,'http://shared','room')", []).unwrap();
+        assert!(read_page(&db, &request).unwrap().content_ids.is_empty());
+        db.execute(
+            "UPDATE content_document_states SET state_hash='newer-11' WHERE content_id=11",
+            [],
+        )
+        .unwrap();
+        assert_eq!(read_page(&db, &request).unwrap().content_ids, [11]);
     }
 
     #[test]
