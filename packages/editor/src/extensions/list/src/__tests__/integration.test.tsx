@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Editor as SlateEditor, Node, Transforms, type Descendant } from "slate";
@@ -17,6 +19,13 @@ const paragraph = (text: string) => ({
   type: "paragraph" as const,
   children: [{ type: "formatted" as const, text }],
 });
+
+function isVisible(element: HTMLElement) {
+  for (let current: HTMLElement | null = element; current; current = current.parentElement) {
+    if (getComputedStyle(current).display === "none") return false;
+  }
+  return true;
+}
 
 async function mount(value: Descendant[], readonly = false) {
   const dismissals = new Set<() => void>();
@@ -161,6 +170,78 @@ it("列表折叠保留图标与内容，Slate DOM 引用有效，只读不改文
     await reader.dispose();
   }
 });
+
+it.each(["bulleted-list", "numbered-list"] as const)(
+  "%s 点击折叠区隐藏下级内容，展开恢复内容且不把光标放进控件",
+  async type => {
+    // 段落有拖拽外框，旧规则只匹配直属 Slate 节点，导致状态改变后内容仍可见。
+    const style = document.createElement("style");
+    style.textContent = readFileSync(resolve(__dirname, "../../styles.css"), "utf8");
+    document.head.appendChild(style);
+    const value: Descendant[] = [
+      {
+        type,
+        children: [
+          {
+            type: "list-item",
+            children: [
+              paragraph("正文"),
+              paragraph("详情"),
+              {
+                type,
+                children: [{ type: "list-item", children: [paragraph("下级内容")] }],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+    try {
+      for (const readonly of [false, true]) {
+        const view = await mount(structuredClone(value), readonly);
+        try {
+          const firstLine = ReactEditor.toDOMNode(view.editor, Node.get(view.editor, [0, 0, 0]));
+          const detail = ReactEditor.toDOMNode(view.editor, Node.get(view.editor, [0, 0, 1]));
+          const nested = ReactEditor.toDOMNode(view.editor, Node.get(view.editor, [0, 0, 2, 0, 0]));
+          const control = view.host.querySelector("[data-list-fold-reveal]")?.parentElement;
+          if (!control) throw new Error("列表折叠控件未挂载");
+          expect(control.closest("[contenteditable]")?.getAttribute("contenteditable")).toBe(
+            "false"
+          );
+          if (!readonly) {
+            await act(async () =>
+              Transforms.select(view.editor, SlateEditor.end(view.editor, [0, 0, 1]))
+            );
+          }
+          const selection = view.editor.selection;
+          const before = JSON.stringify(view.editor.children);
+          const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+          await act(async () => {
+            control.dispatchEvent(down);
+          });
+          expect(down.defaultPrevented).toBe(true);
+          expect(view.editor.selection).toEqual(selection);
+          expect([firstLine, detail, nested].map(isVisible)).toEqual([true, true, true]);
+          await act(async () => control.click());
+          expect([firstLine, detail, nested].map(isVisible)).toEqual([true, false, false]);
+          if (!readonly) {
+            expect(view.editor.selection).toEqual({
+              anchor: SlateEditor.end(view.editor, [0, 0, 0]),
+              focus: SlateEditor.end(view.editor, [0, 0, 0]),
+            });
+          }
+          await act(async () => control.click());
+          expect([firstLine, detail, nested].map(isVisible)).toEqual([true, true, true]);
+          expect(JSON.stringify(view.editor.children)).toBe(before);
+        } finally {
+          await view.dispose();
+        }
+      }
+    } finally {
+      style.remove();
+    }
+  }
+);
 
 it("任务勾选可编辑时写入，只读时不改数据或显示勾选标记", async () => {
   const value: Descendant[] = [

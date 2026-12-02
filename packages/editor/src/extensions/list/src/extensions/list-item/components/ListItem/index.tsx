@@ -67,17 +67,22 @@ const ListItem = (props: IListItemProps) => {
     }
   }, [children]);
 
-  const handleOnClick = () => {
-    const path = getCommandElementPath(editor, { element });
-    if (!path || !element.children.length) return;
-    const focus = editor.selection?.focus.path;
-    if (
-      !isFold &&
-      focus &&
-      path.every((index, at) => focus[at] === index) &&
-      focus[path.length] > 0
-    )
-      Transforms.select(editor, Editor.end(editor, [...path, 0]));
+  const handleOnClick = (event: React.MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!isFold && element.children.length < 2) return;
+    if (!readonly) {
+      const path = getCommandElementPath(editor, { element });
+      if (!path) return;
+      const focus = editor.selection?.focus.path;
+      if (
+        !isFold &&
+        focus &&
+        path.every((index, at) => focus[at] === index) &&
+        focus[path.length] > 0
+      )
+        Transforms.select(editor, Editor.end(editor, [...path, 0]));
+    }
     view.update({ isFold: !isFold });
   };
 
@@ -201,7 +206,16 @@ const ListItem = (props: IListItemProps) => {
           )}
         </Popover>
       )}
-      <div className="absolute top-[0.9em] -left-[2em] h-full w-[0.625em]">
+      <div
+        contentEditable={false}
+        data-list-fold-control
+        className="absolute top-[0.9em] -left-[2em] h-[0.625em] w-[0.625em]"
+        onMouseDown={event => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onClick={handleOnClick}
+      >
         {/* 折叠三角：可折叠时在列表项悬停时出现 */}
         <div
           contentEditable={false}
@@ -211,16 +225,9 @@ const ListItem = (props: IListItemProps) => {
             (isFold || foldAble) && "cursor-pointer"
           )}
           data-list-fold-reveal={isFold || foldAble || undefined}
-          onClick={handleOnClick}
         />
       </div>
-      <div
-        className={
-          isFold ? "[&>[data-slate-node=element]~[data-slate-node=element]]:hidden" : undefined
-        }
-      >
-        {children}
-      </div>
+      <div data-list-content>{children}</div>
     </li>
   );
 };
