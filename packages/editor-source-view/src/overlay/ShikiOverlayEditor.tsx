@@ -79,6 +79,8 @@ interface ShikiOverlayEditorProps {
   lineNumbers?: boolean;
   /** 自动换行；调用方保证不与 magic-move 同时开启（token 为 inline-block，折行对不齐） */
   wrap?: boolean;
+  /** 覆盖叠层字号（CSS font-size 值，缺省由 .ed-code-overlay 决定） */
+  fontSize?: string;
   /** 需要短暂标出的行（0 起），配合 changedLinesVisible 淡入淡出 */
   changedLines?: ReadonlySet<number> | null;
   changedLinesVisible?: boolean;
@@ -184,6 +186,7 @@ const ShikiOverlayEditor: React.FC<ShikiOverlayEditorProps> = ({
   highlightLines,
   lineNumbers = false,
   wrap = false,
+  fontSize,
   changedLines = null,
   changedLinesVisible = false,
   onLineNumberClick,
@@ -329,7 +332,7 @@ const ShikiOverlayEditor: React.FC<ShikiOverlayEditorProps> = ({
 
   useLayoutEffect(() => {
     if (needsLineLayout) measureLineLayout();
-  }, [needsLineLayout, measureLineLayout, value, wrap, lineNumbers, isDark]);
+  }, [needsLineLayout, measureLineLayout, value, wrap, lineNumbers, isDark, fontSize]);
 
   useEffect(() => {
     onLineTopsChange?.(lineLayout.map(box => box.top));
@@ -379,13 +382,27 @@ const ShikiOverlayEditor: React.FC<ShikiOverlayEditorProps> = ({
 
   useLayoutEffect(() => {
     syncHeight();
-  }, [measureContent, isDark, syncHeight, wrap, lineNumbers]);
+  }, [measureContent, isDark, syncHeight, wrap, lineNumbers, fontSize]);
 
   useEffect(() => {
-    // 换行时宽度变化会同时影响内容高度与逻辑行的位置。
+    // 宽度变化（换行重排）或从隐藏态恢复可见时重测高度与逻辑行位置。
     const root = rootRef.current;
-    if (!wrap || !root || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
+    if (!root || typeof ResizeObserver === "undefined") return;
+    let lastWidth = root.getBoundingClientRect().width;
+    const observer = new ResizeObserver(entries => {
+      const entry = entries?.[0];
+      if (!entry) {
+        if (!wrap) return;
+        syncHeight();
+        if (needsLineLayout) measureLineLayout();
+        return;
+      }
+      const width = entry.contentRect.width;
+      if (width === lastWidth) return;
+      const wasHidden = lastWidth === 0;
+      lastWidth = width;
+      if (width === 0) return;
+      if (!wrap && !wasHidden) return;
       syncHeight();
       if (needsLineLayout) measureLineLayout();
     });
@@ -640,6 +657,7 @@ const ShikiOverlayEditor: React.FC<ShikiOverlayEditorProps> = ({
         {
           height: `${displayHeight ?? editorHeight}px`,
           "--ed-code-gutter-digits": Math.max(String(lines.length).length, 2),
+          ...(fontSize ? { "--ed-code-font-size": fontSize } : undefined),
         } as React.CSSProperties
       }
     >

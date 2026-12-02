@@ -7,7 +7,7 @@ import {
   type HighlightStyle,
 } from "@tau/editor/extensions/text-formatting/types";
 import {
-  DEFAULT_CODE_BLOCK_DISPLAY,
+  resolveCodeBlockDisplayDefaults,
   type CodeBlockDisplayDefaults,
 } from "@tau/editor/extensions/code-block/types";
 import type { PublishSettings } from "@tau/plugins/publish-data";
@@ -50,10 +50,7 @@ export function buildPublishAppearanceSettings(
       highlight: {
         style: isHighlightStyle(highlightStyle) ? highlightStyle : "flat",
       },
-      codeBlock: {
-        wrap: codeBlockSettings?.wrap ?? DEFAULT_CODE_BLOCK_DISPLAY.wrap,
-        lineNumbers: codeBlockSettings?.lineNumbers ?? DEFAULT_CODE_BLOCK_DISPLAY.lineNumbers,
-      },
+      codeBlock: resolveCodeBlockDisplayDefaults(codeBlockSettings),
     },
   };
 }

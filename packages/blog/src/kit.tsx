@@ -7,6 +7,7 @@ import { createImageExtensions, type ImageAppearanceConfig } from "@tau/editor/e
 import { IHighlightStyle, isHighlightStyle } from "@tau/editor/extensions/text-formatting";
 import {
   ICodeBlockDisplay,
+  isCodeBlockFontSize,
   type CodeBlockDisplayDefaults,
 } from "@tau/editor/extensions/code-block";
 import {
@@ -51,11 +52,13 @@ export function publishedKit(settings?: PublishSettings): EditorKit {
   const appearance = (settings?.appearance?.image ?? {}) as ImageAppearanceConfig;
   const rawHighlightStyle = settings?.appearance?.highlight?.style;
   const highlightStyle = isHighlightStyle(rawHighlightStyle) ? rawHighlightStyle : "flat";
+  const rawCodeBlockFontSize = settings?.appearance?.codeBlock?.fontSize;
   const codeBlockDisplay: CodeBlockDisplayDefaults = {
     wrap: booleanSetting(settings?.appearance?.codeBlock?.wrap),
     lineNumbers: booleanSetting(settings?.appearance?.codeBlock?.lineNumbers),
+    fontSize: isCodeBlockFontSize(rawCodeBlockFontSize) ? rawCodeBlockFontSize : undefined,
   };
-  const key = `${appearance.borderRadius ?? ""}|${String(appearance.shadow ?? "")}|${highlightStyle}|${codeBlockDisplay.wrap ?? ""}|${codeBlockDisplay.lineNumbers ?? ""}`;
+  const key = `${appearance.borderRadius ?? ""}|${String(appearance.shadow ?? "")}|${highlightStyle}|${codeBlockDisplay.wrap ?? ""}|${codeBlockDisplay.lineNumbers ?? ""}|${codeBlockDisplay.fontSize ?? ""}`;
   let kit = kits.get(key);
   if (!kit) {
     kit = createEditorKit({

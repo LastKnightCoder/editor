@@ -21,6 +21,7 @@ import {
 import {
   resolveCodeBlockDisplayDefaults,
   type CodeBlockDisplayDefaults,
+  type CodeBlockFontSize,
 } from "@tau/editor/extensions/code-block/types";
 import {
   HIGHLIGHT_STYLES,
@@ -60,6 +61,12 @@ const SHADOW_OPTIONS: Array<{ value: ImageShadowPreset; label: AppearanceKey }> 
   { value: "sm", label: "shadow.sm" },
   { value: "md", label: "shadow.md" },
   { value: "lg", label: "shadow.lg" },
+];
+
+const CODE_BLOCK_FONT_SIZE_OPTIONS: Array<{ value: CodeBlockFontSize; label: AppearanceKey }> = [
+  { value: "sm", label: "codeBlock.fontSize.sm" },
+  { value: "md", label: "codeBlock.fontSize.md" },
+  { value: "lg", label: "codeBlock.fontSize.lg" },
 ];
 
 const APPEARANCE_OPTIONS: Array<{ value: Appearance; caption: AppearanceKey }> = [
@@ -330,6 +337,21 @@ export function AppearanceSection() {
       </SettingsGroup>
 
       <SettingsGroup title={t("codeBlock.title")} description={t("codeBlock.description")}>
+        <SettingRow
+          title={t("codeBlock.fontSize")}
+          description={t("codeBlock.fontSizeDescription")}
+        >
+          <Select
+            aria-label={t("codeBlock.fontSizeLabel")}
+            className="w-[150px]"
+            value={codeBlock.fontSize}
+            options={CODE_BLOCK_FONT_SIZE_OPTIONS.map(option => ({
+              value: option.value,
+              label: t(option.label),
+            }))}
+            onValueChange={v => updateCodeBlock({ fontSize: v as CodeBlockFontSize })}
+          />
+        </SettingRow>
         <SettingRow title={t("codeBlock.wrap")}>
           <Switch
             aria-label={t("codeBlock.wrapLabel")}

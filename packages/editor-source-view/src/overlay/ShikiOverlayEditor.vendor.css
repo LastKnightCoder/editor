@@ -9,7 +9,7 @@
 
 .ed-code-overlay {
   position: relative;
-  font-size: 0.8em;
+  font-size: var(--ed-code-font-size, 0.9em);
   line-height: 1.8;
   font-family: var(--ed-font-mono);
 }

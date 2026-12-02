@@ -17,6 +17,7 @@
   "highlight.title": "背景高亮",
   "highlight.hint": "笔触只改变背景高亮的画法，不改动文档内容。",
   "codeBlock.title": "代码块",
+  "codeBlock.fontSize": "字号",
   "codeBlock.wrap": "自动换行",
   "codeBlock.lineNumbers": "行号",
   "codeBlock.hint": "未单独设置的代码块使用这里的显示方式。"

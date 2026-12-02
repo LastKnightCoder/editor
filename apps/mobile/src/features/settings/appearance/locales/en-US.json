@@ -17,6 +17,7 @@
   "highlight.title": "Highlight style",
   "highlight.hint": "The brush style changes how highlights look without changing document content.",
   "codeBlock.title": "Code blocks",
+  "codeBlock.fontSize": "Font size",
   "codeBlock.wrap": "Wrap lines",
   "codeBlock.lineNumbers": "Line numbers",
   "codeBlock.hint": "Code blocks without their own settings use the options here."

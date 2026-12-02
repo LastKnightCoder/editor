@@ -138,7 +138,7 @@ export function OverviewSection(props: OverviewSectionProps) {
   const codeBlockDisplay = resolveCodeBlockDisplayDefaults(
     syncSettings.safeSetting?.appearance?.codeBlock
   );
-  const codeBlockAppearanceValue = `${t(codeBlockDisplay.wrap ? "codeBlock.wrap.on" : "codeBlock.wrap.off")} · ${t(codeBlockDisplay.lineNumbers ? "codeBlock.lineNumbers.on" : "codeBlock.lineNumbers.off")}`;
+  const codeBlockAppearanceValue = `${t(`codeBlock.fontSize.${codeBlockDisplay.fontSize}`)} · ${t(codeBlockDisplay.wrap ? "codeBlock.wrap.on" : "codeBlock.wrap.off")} · ${t(codeBlockDisplay.lineNumbers ? "codeBlock.lineNumbers.on" : "codeBlock.lineNumbers.off")}`;
 
   return (
     <div className="space-y-4">

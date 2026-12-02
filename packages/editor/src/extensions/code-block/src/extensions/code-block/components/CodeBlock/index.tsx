@@ -14,6 +14,7 @@ import type { HighlighterCore } from "shiki/core";
 import { ChevronDown } from "lucide-react";
 
 import {
+  CODE_BLOCK_FONT_SIZE_VALUES,
   resolveCodeBlockDisplay,
   type CodeBlockElement,
   type CodeBlockV2Element,
@@ -825,6 +826,7 @@ const CodeBlock: React.FC<React.PropsWithChildren<ICodeBlockProps>> = ({
                 highlightLines={currentStepHighlightLines}
                 lineNumbers={display.lineNumbers}
                 wrap={display.wrap && !hasMagicMove}
+                fontSize={CODE_BLOCK_FONT_SIZE_VALUES[display.fontSize]}
                 changedLines={changedLines}
                 changedLinesVisible={changedLinesVisible}
                 onLineNumberClick={readOnly ? undefined : handleLineNumberClick}

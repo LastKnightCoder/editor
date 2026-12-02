@@ -47,22 +47,38 @@ export interface CodeBlockElement {
   children: Descendant[];
 }
 
+/** 代码块相对正文的字号档位 */
+export type CodeBlockFontSize = "sm" | "md" | "lg";
+
+/** 代码块字号档位对应的相对字号（基于编辑器正文字号） */
+export const CODE_BLOCK_FONT_SIZE_VALUES: Record<CodeBlockFontSize, string> = {
+  sm: "0.8em",
+  md: "0.9em",
+  lg: "1em",
+};
+
+export const isCodeBlockFontSize = (value: unknown): value is CodeBlockFontSize =>
+  value === "sm" || value === "md" || value === "lg";
+
 /** 代码块未单独设置时跟随的显示默认值；缺省项回落到 DEFAULT_CODE_BLOCK_DISPLAY */
 export interface CodeBlockDisplayDefaults {
   wrap?: boolean;
   lineNumbers?: boolean;
+  fontSize?: CodeBlockFontSize;
 }
 
 /** 各项都有确定值的显示方式 */
 export interface CodeBlockDisplay {
   wrap: boolean;
   lineNumbers: boolean;
+  fontSize: CodeBlockFontSize;
 }
 
 /** 宿主没有提供默认值时的显示方式 */
 export const DEFAULT_CODE_BLOCK_DISPLAY: CodeBlockDisplay = {
   wrap: false,
   lineNumbers: true,
+  fontSize: "md",
 };
 
 export const resolveCodeBlockDisplayDefaults = (
@@ -70,6 +86,9 @@ export const resolveCodeBlockDisplayDefaults = (
 ): CodeBlockDisplay => ({
   wrap: defaults?.wrap ?? DEFAULT_CODE_BLOCK_DISPLAY.wrap,
   lineNumbers: defaults?.lineNumbers ?? DEFAULT_CODE_BLOCK_DISPLAY.lineNumbers,
+  fontSize: isCodeBlockFontSize(defaults?.fontSize)
+    ? defaults.fontSize
+    : DEFAULT_CODE_BLOCK_DISPLAY.fontSize,
 });
 
 /** 单独设置优先，未设置的项跟随默认值 */
@@ -81,5 +100,6 @@ export const resolveCodeBlockDisplay = (
   return {
     wrap: element.wrap ?? resolved.wrap,
     lineNumbers: element.lineNumbers ?? resolved.lineNumbers,
+    fontSize: resolved.fontSize,
   };
 };

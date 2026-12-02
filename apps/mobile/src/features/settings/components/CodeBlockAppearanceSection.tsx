@@ -1,15 +1,20 @@
-// 代码块默认显示（v2 模板）：自动换行 / 行号两组单选，点选即时写入并落盘。
+// 代码块默认显示（v2 模板）：字号 / 自动换行 / 行号三组单选，点选即时写入并落盘。
 // 作为 BottomSheet 内容使用（与图片渲染一致的即时生效交互）。
 // 设置写入 setting.json 的 appearance.codeBlock（与桌面同构），编辑器经设置桥读取生效，
 // 单个代码块自己的设置仍优先于该全局默认。
 
-import { resolveCodeBlockDisplayDefaults } from "@tau/editor/extensions/code-block/types";
+import {
+  resolveCodeBlockDisplayDefaults,
+  type CodeBlockDisplayDefaults,
+  type CodeBlockFontSize,
+} from "@tau/editor/extensions/code-block/types";
 import { useAppContext } from "../../../app/AppContext";
 import { PresetGroup } from "./ui";
 import { useSettingsShellI18n } from "../shell.i18n";
 import { useAppearanceI18n } from "../appearance/i18n";
 
 const CHOICES = ["on", "off"] as const;
+const FONT_SIZES: readonly CodeBlockFontSize[] = ["sm", "md", "lg"];
 
 export function CodeBlockAppearanceSection() {
   const { t } = useAppearanceI18n();
@@ -19,7 +24,7 @@ export function CodeBlockAppearanceSection() {
     app.syncSettings.safeSetting?.appearance?.codeBlock
   );
 
-  const update = (patch: { wrap?: boolean; lineNumbers?: boolean }) => {
+  const update = (patch: Partial<CodeBlockDisplayDefaults>) => {
     app.syncSettings.updateSetting(
       prev => ({
         ...prev,
@@ -38,6 +43,15 @@ export function CodeBlockAppearanceSection() {
 
   return (
     <div className="space-y-4">
+      <PresetGroup
+        title={t("codeBlock.fontSize")}
+        options={FONT_SIZES.map(value => ({
+          value,
+          label: shellT(`codeBlock.fontSize.${value}`),
+        }))}
+        active={display.fontSize}
+        onSelect={value => update({ fontSize: value as CodeBlockFontSize })}
+      />
       <PresetGroup
         title={t("codeBlock.wrap")}
         options={choiceOptions("wrap")}

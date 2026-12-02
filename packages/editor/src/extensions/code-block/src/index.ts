@@ -7,7 +7,9 @@ export type {
   CodeBlockMagicMove,
   CodeBlockMagicMoveStep,
   CodeBlockDisplayDefaults,
+  CodeBlockFontSize,
 } from "./types";
+export { CODE_BLOCK_FONT_SIZE_VALUES, isCodeBlockFontSize } from "./types";
 export { insertCodeBlock } from "./insert";
 
 export { codeBlockV2Extension, codeStepElement } from "./extensions/code-block";
