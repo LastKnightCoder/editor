@@ -148,10 +148,10 @@ const ListItem = (props: IListItemProps) => {
       data-multiline={isMultiline ? "true" : "false"}
       data-has-icon={hasIcon ? "true" : "false"}
       className={cn(
-        "ed-list-item relative border-l border-solid border-l-transparent pl-[0.5em]",
-        // 内容超过一行时，从第一行底部起画左侧竖线
+        "ed-list-item relative",
+        // 内容超过一行时，从第一行底部起画左侧竖线（中心对齐 -0.875em 的标记中线）
         isMultiline &&
-          "after:absolute after:-left-[0.85em] after:bottom-[0.5em] after:top-[var(--first-line-height,1.5em)] after:w-[0.08em] after:bg-[var(--ed-border)] after:content-['']"
+          "after:absolute after:-left-[0.915em] after:bottom-[0.5em] after:top-[var(--first-line-height,1.5em)] after:w-[0.08em] after:bg-[var(--ed-border)] after:content-['']"
       )}
       {...attributes}
       ref={mergeRefs(attributes.ref, listItemRef)}
@@ -167,7 +167,7 @@ const ListItem = (props: IListItemProps) => {
             <div
               contentEditable={false}
               className={cn(
-                "absolute -left-[1.3em] top-[0.2em] z-[1] flex h-[1.4em] w-[1.4em] items-center justify-center rounded-[6px] transition-opacity duration-200 ease-in-out",
+                "absolute -left-[1.575em] top-[0.2em] z-[1] flex h-[1.4em] w-[1.4em] items-center justify-center rounded-[6px] transition-opacity duration-200 ease-in-out",
                 !readonly && "cursor-pointer opacity-85 hover:opacity-100 active:opacity-70"
               )}
               onClick={handleBulletClick}
@@ -209,7 +209,10 @@ const ListItem = (props: IListItemProps) => {
       <div
         contentEditable={false}
         data-list-fold-control
-        className="absolute top-[0.9em] -left-[2em] h-[0.625em] w-[0.625em]"
+        className={cn(
+          "absolute top-[0.9em] h-[0.625em] w-[0.625em]",
+          isBulletedList ? "-left-[1.95em]" : "-left-[2.05em]"
+        )}
         onMouseDown={event => {
           event.preventDefault();
           event.stopPropagation();

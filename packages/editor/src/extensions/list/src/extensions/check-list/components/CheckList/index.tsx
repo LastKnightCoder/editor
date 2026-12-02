@@ -11,7 +11,7 @@ const CheckList: React.FC<PropsWithChildren<ICheckListProps>> = props => {
   const { attributes, children } = props;
 
   return (
-    <ul className="m-0 ps-[0.75em] [&_[data-check-list-item]]:mb-[1.25em]" {...attributes}>
+    <ul className="m-0 ps-0 [&_[data-check-list-item]]:mb-[1.25em]" {...attributes}>
       {children}
     </ul>
   );
