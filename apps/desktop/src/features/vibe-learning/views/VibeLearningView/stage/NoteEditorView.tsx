@@ -25,6 +25,7 @@ import { captureBlobWithSnapdom } from "@/utils/snapdom-export";
 
 import { EditorRef } from "@tau/editor";
 import Editor from "@/components/ContentEditor";
+import { EditorBottomSpace } from "@/components/EditorBottomSpace";
 import { ErrorBoundary } from "@tau/ui";
 import MindMapRenderer from "@/components/ChatSidebar/MindMapRenderer";
 import { VLNote } from "@/types/vibe-learning";
@@ -839,7 +840,9 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
       >
         <div
           className={
-            isMindMap || isPPT || isReport ? "h-full" : "mx-auto max-w-[760px] px-10 pt-2 pb-16"
+            isMindMap || isPPT || isReport
+              ? "h-full"
+              : "mx-auto flex min-h-full max-w-[760px] flex-col px-10 pt-2"
           }
         >
           <ErrorBoundary>
@@ -907,15 +910,18 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
                 )}
               </div>
             ) : (
-              <Editor
-                contentId={contentId || undefined}
-                key={currentNote?.id || "new"}
-                ref={editorRef}
-                initValue={content}
-                onChange={handleContentChange}
-                readonly={false}
-                editingContext={{ entityType: "vl-note", entityId: currentNote?.id }}
-              />
+              <>
+                <Editor
+                  contentId={contentId || undefined}
+                  key={currentNote?.id || "new"}
+                  ref={editorRef}
+                  initValue={content}
+                  onChange={handleContentChange}
+                  readonly={false}
+                  editingContext={{ entityType: "vl-note", entityId: currentNote?.id }}
+                />
+                <EditorBottomSpace editorRef={editorRef} grow />
+              </>
             )}
           </ErrorBoundary>
         </div>

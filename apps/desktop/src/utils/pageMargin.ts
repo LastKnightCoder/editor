@@ -75,3 +75,17 @@ export const SYMMETRIC_PAGE_GRID_STYLE: CSSProperties = {
 export const PAGE_MARGIN_INLINE_STYLE: CSSProperties = {
   paddingInline: PAGE_MARGIN_CSS,
 };
+
+/** 编辑态底部过滚留白：占视口 40%（最小 180px，大屏封顶 420px），避免写到文末挤在底边 */
+export const EDITOR_BOTTOM_SPACE_CLASS = "h-[clamp(180px,40vh,420px)]";
+
+/** 编辑态可伸缩底部留白（配合 flex-col min-h-full）：短文吃满余高不溢滚，长文保底 40vh */
+export const EDITOR_BOTTOM_SPACE_GROW_CLASS = "min-h-[clamp(180px,40vh,420px)] flex-1";
+
+/** 打字机模式底部留白：留出半屏余量，文末也能停在视线中线 */
+export const EDITOR_TYPEWRITER_BOTTOM_SPACE_CLASS = "h-[50vh]";
+export const EDITOR_TYPEWRITER_BOTTOM_SPACE_GROW_CLASS = "min-h-[50vh] flex-1";
+
+/** 只读 / 阅读态底部轻留白：避开底部 24px 渐隐边缘，同时不空出半屏造成未加载错觉 */
+export const READER_BOTTOM_SPACE_CLASS = "pb-[clamp(72px,12vh,96px)]";
+export const READER_BOTTOM_SPACER_CLASS = "h-[clamp(72px,12vh,96px)]";

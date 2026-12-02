@@ -47,6 +47,7 @@ import type { EditorRef } from "@tau/editor";
 import { usePage, usePageBreadcrumb, usePageParams } from "@/page/PageProvider";
 import { isElectron } from "@/electron";
 import ContentEditor from "@/components/ContentEditor";
+import { EditorBottomSpace } from "@/components/EditorBottomSpace";
 import { HistoryPanel, composeEditorMarks, useContentHistory } from "@/components/ContentHistory";
 import { History as HistoryIcon } from "lucide-react";
 import { ErrorBoundary } from "@tau/ui";
@@ -608,7 +609,7 @@ export function ArticleDetailView() {
                   }
                 />
 
-                <div className="grid items-start pt-8 pb-10" style={SYMMETRIC_PAGE_GRID_STYLE}>
+                <div className="grid items-start pt-8" style={SYMMETRIC_PAGE_GRID_STYLE}>
                   <article className="col-start-2 min-w-0">
                     {insights.report && <div className="mb-6">{insights.report}</div>}
                     <PluginEntityPanels
@@ -650,6 +651,7 @@ export function ArticleDetailView() {
                         )
                       }
                     />
+                    <EditorBottomSpace editorRef={editorRef} />
                   </article>
 
                   {showInlineOutline && (

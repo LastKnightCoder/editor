@@ -46,6 +46,7 @@ import type { EditorRef } from "@tau/editor";
 import { usePage, usePageBreadcrumb, usePageParams } from "@/page/PageProvider";
 import { isElectron } from "@/electron";
 import ContentEditor from "@/components/ContentEditor";
+import { EditorBottomSpace } from "@/components/EditorBottomSpace";
 import { HistoryPanel, composeEditorMarks, useContentHistory } from "@/components/ContentHistory";
 import { History as HistoryIcon } from "lucide-react";
 import { ErrorBoundary } from "@tau/ui";
@@ -241,8 +242,8 @@ export function CardDetailView() {
       >
         <div ref={paperRowRef} className="relative flex min-h-0 flex-1">
           <FadeScroll scrollRef={setScrollEl} className="@container my-4 min-h-0 min-w-0 flex-1">
-            <div className="w-full pt-6 pb-8" style={PAGE_MARGIN_INLINE_STYLE}>
-              <article className="min-w-0">
+            <div className="flex min-h-full w-full flex-col pt-6" style={PAGE_MARGIN_INLINE_STYLE}>
+              <article className="flex min-w-0 flex-1 flex-col">
                 {/* 卡头 meta：时间 · ⋯ 菜单（时间右侧）；置顶操作在列表页承担
                 （详情页不做） */}
                 <div className="mb-5 flex items-center gap-2.5">
@@ -528,6 +529,7 @@ export function CardDetailView() {
                     });
                   }}
                 />
+                <EditorBottomSpace editorRef={editorRef} grow />
               </article>
             </div>
           </FadeScroll>

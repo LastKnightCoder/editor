@@ -39,6 +39,7 @@ import {
 } from "@/components/ContentOutline";
 import { getContentLength, importFromMarkdown } from "@/utils";
 import { SYMMETRIC_PAGE_GRID_STYLE } from "@/utils/pageMargin";
+import { EditorBottomSpace } from "@/components/EditorBottomSpace";
 import { FileStatusBar } from "../FileChrome";
 import { useTextFileSession } from "../useTextFileSession";
 import type { FileViewStatus, MarkdownViewHandle } from "../types";
@@ -498,9 +499,14 @@ export const MarkdownFileView = forwardRef<
           />
         )}
         <div className="grid min-h-full" style={SYMMETRIC_PAGE_GRID_STYLE}>
-          <div className="col-start-2 min-w-0 pt-8 pb-24">
+          <div className="col-start-2 flex min-w-0 flex-col pt-8">
             {sourceView}
             {richView}
+            <EditorBottomSpace
+              editorRef={editorRef}
+              readonly={sourceMode || !!snapshot.error}
+              grow={!sourceMode}
+            />
           </div>
           {outlineAsColumn && (
             <div className="col-start-3 min-w-0 pt-8 pr-4 pl-6">

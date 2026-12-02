@@ -7,6 +7,7 @@
 import { ExternalLink, FileText, FolderKanban, Layers } from "lucide-react";
 import { Button, Drawer, useRetainedValue } from "@tau/ui";
 import ContentEditor from "@/components/ContentEditor";
+import { READER_BOTTOM_SPACE_CLASS } from "@/utils/pageMargin";
 import { ErrorBoundary } from "@tau/ui";
 import { serializeEntityLocation } from "@/entity/locate";
 import type { KnowledgeMapItem } from "@/knowledge-map/types";
@@ -87,7 +88,7 @@ export function MapItemDrawer({
         )
       }
       className="z-30"
-      bodyClassName="text-tau-body"
+      bodyClassName={`text-tau-body ${READER_BOTTOM_SPACE_CLASS}`}
     >
       {current && (
         <ErrorBoundary>

@@ -21,6 +21,7 @@ import type { Descendant } from "slate";
 import type { EditorRef } from "@tau/editor";
 import { Button, ConfirmDialog, IconButton, Loading, Menu, Tooltip, cn, toast } from "@tau/ui";
 import Editor from "@/components/ContentEditor";
+import { EditorBottomSpace } from "@/components/EditorBottomSpace";
 import { prepareContentContracts } from "@/services/editorKit";
 import { PAGE_MARGIN_INLINE_STYLE } from "@/utils/pageMargin";
 import { createContent, getContentById } from "@/commands";
@@ -377,7 +378,7 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
       </div>
 
       <div className="@container min-h-0 flex-1 overflow-auto">
-        <div className="w-full pt-2 pb-16" style={PAGE_MARGIN_INLINE_STYLE}>
+        <div className="flex min-h-full w-full flex-col pt-2" style={PAGE_MARGIN_INLINE_STYLE}>
           <input
             type="text"
             value={titleDraft}
@@ -393,20 +394,23 @@ function MediaNotesStageInner<Item extends MediaNoteItem>(
             className="text-tau-title-lg text-ink-1 placeholder:text-ink-3 mb-3 w-full border-none bg-transparent p-0 font-semibold outline-none"
           />
           {initValue ? (
-            <Editor
-              key={`media-note-item-${active.id}`}
-              contentId={active.contentId}
-              ref={editorRef}
-              initValue={initValue}
-              extensions={extensions}
-              readonly={false}
-              editingContext={{ entityType: "project-item", entityId: ownerId }}
-              onChange={value => {
-                contentsRef.current.set(active.id, value);
-                reportMarkersSoon();
-              }}
-              placeHolder={t(`note.placeholder.${media}`)}
-            />
+            <>
+              <Editor
+                key={`media-note-item-${active.id}`}
+                contentId={active.contentId}
+                ref={editorRef}
+                initValue={initValue}
+                extensions={extensions}
+                readonly={false}
+                editingContext={{ entityType: "project-item", entityId: ownerId }}
+                onChange={value => {
+                  contentsRef.current.set(active.id, value);
+                  reportMarkersSoon();
+                }}
+                placeHolder={t(`note.placeholder.${media}`)}
+              />
+              <EditorBottomSpace editorRef={editorRef} grow />
+            </>
           ) : (
             <Loading minHeight={120} />
           )}

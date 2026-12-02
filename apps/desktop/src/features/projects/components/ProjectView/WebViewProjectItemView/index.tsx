@@ -55,6 +55,7 @@ import { Editor as LocalEditor, type EditorRef } from "@tau/editor";
 import { getContentKit } from "@/services/editorKit";
 import { useLocalEditorDocument } from "@/hooks/useLocalEditorDocument";
 import Editor from "@/components/ContentEditor";
+import { EditorBottomSpace } from "@/components/EditorBottomSpace";
 import { usePageParams } from "@/page/PageProvider";
 import {
   ContentOutline,
@@ -191,6 +192,7 @@ const WebViewProjectItemView = (props: WebViewProjectItemViewProps) => {
   const [editTitleModalOpen, setEditTitleModalOpen] = useState(false);
   const [creatingDocument, setCreatingDocument] = useState(false);
   const [notes, setNotes] = useState<WebNote[]>([]);
+  const railNoteEditorRef = useRef<EditorRef>(null);
   const [activeNoteId, setActiveNoteId] = useState<number | null>(null);
   const [preferredNoteContentId, setPreferredNoteContentId] = useState<number | null>(null);
   const [renamingNote, setRenamingNote] = useState<WebNote | null>(null);
@@ -847,7 +849,7 @@ const WebViewProjectItemView = (props: WebViewProjectItemViewProps) => {
           scrollRef={setEditorContainer}
           className="tau-sheet-scroll @container/web-clip-editor h-full w-full [--edge-fade-bottom-size:24px] [--edge-fade-top-size:24px]"
         >
-          <div className="mx-auto flex w-full items-start justify-center gap-6 px-5 py-5">
+          <div className="mx-auto flex w-full items-start justify-center gap-6 px-5 pt-5">
             <div className="relative max-w-[720px] min-w-0 flex-1">
               {isAnyClipping && (
                 <div className="border-line-1 bg-hover text-ink-1 mx-20 mb-4 flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm">
@@ -878,6 +880,11 @@ const WebViewProjectItemView = (props: WebViewProjectItemViewProps) => {
                 onInit={editorInstance => {
                   slateEditorRef.current = editorInstance as CustomEditor;
                 }}
+              />
+              <EditorBottomSpace
+                editorRef={editorRef}
+                readonly={isAnyClipping || clipCompleting}
+                className="mx-20 w-auto"
               />
             </div>
             {showComments && (
@@ -933,13 +940,17 @@ const WebViewProjectItemView = (props: WebViewProjectItemViewProps) => {
       );
     }
     return (
-      <FadeScroll className="h-full py-3">
-        <Editor
-          contentId={activeNote.contentId}
-          className="mx-8"
-          key={`${projectItemId}-note-${activeNote.id}`}
-          readonly={false}
-        />
+      <FadeScroll className="h-full pt-3">
+        <div className="flex min-h-full flex-col">
+          <Editor
+            ref={railNoteEditorRef}
+            contentId={activeNote.contentId}
+            className="mx-8"
+            key={`${projectItemId}-note-${activeNote.id}`}
+            readonly={false}
+          />
+          <EditorBottomSpace editorRef={railNoteEditorRef} grow />
+        </div>
       </FadeScroll>
     );
   };

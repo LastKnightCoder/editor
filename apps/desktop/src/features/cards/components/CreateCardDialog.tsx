@@ -115,6 +115,7 @@ export function CreateCardDialog({ open, onClose, onCreated, initial }: CreateCa
       title={t("create")}
       locked={saving}
       width={720}
+      height={460}
       footer={
         <>
           <Button
@@ -134,32 +135,40 @@ export function CreateCardDialog({ open, onClose, onCreated, initial }: CreateCa
         </>
       }
     >
-      <DialogBody>
-        <div className="flex flex-col gap-3">
-          <ErrorBoundary>
-            <ContentEditor
-              key={editorRevision}
-              ref={editorRef}
-              initValue={content}
-              contracts={contracts}
-              readonly={false}
-              placeHolder={t("create.placeholder")}
-              onChange={setContent}
-              className="min-h-[260px]"
-            />
-          </ErrorBoundary>
-          <AddTag
-            tags={tags}
-            loadSuggestions={loadCardTagSuggestions}
-            addTag={tag => setTags([...new Set([...tags, tag])])}
-            removeTag={tag => setTags(tags.filter(t => t !== tag))}
-            editTag={(oldTag, newTag) => {
-              if (!newTag || newTag === oldTag) return;
-              setTags(tags.map(tag => (tag === oldTag ? newTag : tag)));
-            }}
+      <DialogBody className="flex flex-1 flex-col pt-3 pb-0">
+        <ErrorBoundary>
+          <ContentEditor
+            key={editorRevision}
+            ref={editorRef}
+            initValue={content}
+            contracts={contracts}
+            readonly={false}
+            placeHolder={t("create.placeholder")}
+            onChange={setContent}
           />
-        </div>
+        </ErrorBoundary>
+        <div
+          aria-hidden="true"
+          className="min-h-12 flex-1 cursor-text"
+          onMouseDown={event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            editorRef.current?.focus();
+          }}
+        />
       </DialogBody>
+      <div className="shrink-0 px-6 pt-3 pb-[18px]">
+        <AddTag
+          tags={tags}
+          loadSuggestions={loadCardTagSuggestions}
+          addTag={tag => setTags([...new Set([...tags, tag])])}
+          removeTag={tag => setTags(tags.filter(t => t !== tag))}
+          editTag={(oldTag, newTag) => {
+            if (!newTag || newTag === oldTag) return;
+            setTags(tags.map(tag => (tag === oldTag ? newTag : tag)));
+          }}
+        />
+      </div>
     </Dialog>
   );
 }

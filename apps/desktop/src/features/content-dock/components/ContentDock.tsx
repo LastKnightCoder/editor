@@ -22,6 +22,7 @@ import { useShellStore } from "@/app/shellStore";
 import AddTag from "@/components/AddTag";
 import { CollaborativeTitleField } from "@/components/CollaborativeTitle";
 import ContentEditor from "@/components/ContentEditor";
+import { EditorBottomSpace } from "@/components/EditorBottomSpace";
 import { parseEntityLocation } from "@/entity/locate";
 import useCollaborationDocument from "@/hooks/useCollaborationDocument";
 import useContentSession from "@/hooks/useContentSession";
@@ -185,7 +186,7 @@ function DockDocument({
 
   return (
     <div ref={setScrollEl} className={cn(FADE_SCROLL_CLASS, "min-h-0 flex-1")}>
-      <div className="flex min-h-full flex-col px-6 pt-2 pb-8">
+      <div className="flex min-h-full flex-col px-6 pt-2">
         {driver.hasTitle && (
           <CollaborativeTitleField
             binding={collab.binding}
@@ -201,7 +202,7 @@ function DockDocument({
           />
         )}
         <div
-          className="min-h-[120px] flex-1 cursor-text"
+          className="min-h-[120px] cursor-text"
           onMouseDown={event => {
             if (event.target !== event.currentTarget) return;
             event.preventDefault();
@@ -234,6 +235,7 @@ function DockDocument({
             }
           />
         )}
+        <EditorBottomSpace editorRef={editorRef} grow />
       </div>
     </div>
   );

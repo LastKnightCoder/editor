@@ -10,6 +10,7 @@ import useEdit from "./useEdit";
 import { defaultProjectItemEventBus } from "@/utils";
 import { EditorRef } from "@tau/editor";
 import Editor from "@/components/ContentEditor";
+import { EditorBottomSpace } from "@/components/EditorBottomSpace";
 import { HistoryPanel, composeEditorMarks, useContentHistory } from "@/components/ContentHistory";
 import { History as HistoryIcon } from "lucide-react";
 import AddTag from "@/components/AddTag";
@@ -447,6 +448,7 @@ const EditProjectItem = (props: { projectItemId: number }) => {
                       setProjectItem(current => (current ? { ...current, tags } : current))
                     }
                   />
+                  <EditorBottomSpace editorRef={editorRef} />
                 </article>
                 {showInlineOutline && (
                   <div

@@ -11,7 +11,17 @@ import {
   documentKindLabel,
   useDocumentReaderI18n,
 } from "../../reader.i18n";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import type { EditorRef } from "@tau/editor";
+import { EditorBottomSpace } from "@/components/EditorBottomSpace";
 import { useFindSource } from "@/components/GlobalFindBar/findOwner";
 import { createDomFindSource } from "@/components/GlobalFindBar/domFind";
 import { useMemoizedFn, useThrottleFn, useUnmount } from "ahooks";
@@ -141,7 +151,15 @@ function HeaderButton({
 const MOMENT_SYNC_WAIT = 800;
 
 /** 正文编辑器：正文经文档会话落库；碎碎念另外节流同步片段的字数与时间 */
-function DocumentEditor({ source, readonly }: { source: DocumentSource; readonly: boolean }) {
+function DocumentEditor({
+  source,
+  readonly,
+  editorRef,
+}: {
+  source: DocumentSource;
+  readonly: boolean;
+  editorRef: RefObject<EditorRef | null>;
+}) {
   const client = useQueryClient();
   const { moment } = source;
   const unsaved = useRef<Descendant[] | null>(null);
@@ -169,6 +187,7 @@ function DocumentEditor({ source, readonly }: { source: DocumentSource; readonly
 
   return (
     <ContentEditor
+      ref={editorRef}
       contentId={source.contentId}
       kit={getContentKit()}
       initValue={source.content}
@@ -276,6 +295,7 @@ function Reader({ board, element, source, mode, onSwitch, onModeChange, onClosed
   );
   useFindSource(findSource, !source.pdf, "overlay");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<EditorRef>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const [layer, setLayer] = useState<{ width: number; height: number } | null>(null);
   const phase = useRef<"opening" | "open" | "closing">("opening");
@@ -623,13 +643,21 @@ function Reader({ board, element, source, mode, onSwitch, onModeChange, onClosed
                 </div>
               ) : (
                 <FadeScroll scrollRef={scrollRef} className="min-h-0 flex-1 overscroll-contain">
-                  <DocumentPaper source={source} fill>
-                    {opened ? (
-                      <DocumentEditor key={source.contentId} source={source} readonly={readonly} />
-                    ) : (
-                      <Loading minHeight={160} />
-                    )}
-                  </DocumentPaper>
+                  <div className="flex min-h-full flex-col">
+                    <DocumentPaper source={source} fill className="pb-0">
+                      {opened ? (
+                        <DocumentEditor
+                          key={source.contentId}
+                          source={source}
+                          readonly={readonly}
+                          editorRef={editorRef}
+                        />
+                      ) : (
+                        <Loading minHeight={160} />
+                      )}
+                    </DocumentPaper>
+                    <EditorBottomSpace editorRef={editorRef} readonly={readonly} grow={!readonly} />
+                  </div>
                 </FadeScroll>
               )}
               <ReaderLinkBar element={element} onSwitch={switchTo} />

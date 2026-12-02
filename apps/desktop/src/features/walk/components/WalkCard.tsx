@@ -93,7 +93,7 @@ export function WalkCard({
                 contentId={item.contentId}
                 onReady={() => setReadyKey(stepKey)}
                 readonly
-                className="overflow-hidden py-0.5"
+                className="overflow-hidden pt-0.5 pb-12"
               />
             )
           )}

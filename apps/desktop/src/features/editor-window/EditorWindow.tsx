@@ -31,6 +31,7 @@ import {
 import type { EditorRef } from "@tau/editor";
 import { IconButton, Menu, cn, toast, useEdgeFade, FADE_SCROLL_CLASS } from "@tau/ui";
 import ContentEditor from "@/components/ContentEditor";
+import { EditorBottomSpace } from "@/components/EditorBottomSpace";
 import { ErrorBoundary } from "@tau/ui";
 import { CollaborativeTitleField } from "@/components/CollaborativeTitle";
 import ContentCollaborationControl, {
@@ -401,7 +402,7 @@ export function EditorWindow({
           {/* 严格对称三列：左留白 | 居中正文 | 右留白；右留白足够宽时大纲落在第 3 列 */}
           <div className="grid min-h-full" style={SYMMETRIC_PAGE_GRID_STYLE}>
             {/* 纵向 flex：正文区撑满余高，标签行内容短时贴纸面底部、内容长时跟在正文末 */}
-            <div className="col-start-2 flex min-w-0 flex-col pt-8 pb-8">
+            <div className="col-start-2 flex min-w-0 flex-col pt-8">
               {driver.hasTitle && (
                 <CollaborativeTitleField
                   binding={collab.binding}
@@ -431,7 +432,7 @@ export function EditorWindow({
               {/* 点正文下方空白处落到正文末尾 */}
               <div
                 ref={setEditorEl}
-                className="min-h-[120px] flex-1 cursor-text"
+                className="min-h-[120px] cursor-text"
                 onMouseDown={event => {
                   if (event.target !== event.currentTarget) return;
                   event.preventDefault();
@@ -468,6 +469,7 @@ export function EditorWindow({
                   }
                 />
               )}
+              <EditorBottomSpace editorRef={editorRef} typewriter={typewriter} grow />
             </div>
             {outlineAsColumn && !focusMode && (
               <div className="col-start-3 min-w-0 pt-8 pr-4 pl-6">
