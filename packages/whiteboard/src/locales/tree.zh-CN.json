@@ -16,7 +16,7 @@
   "tree.delete": "删除",
   "tree.type.geometry": "图形",
   "tree.type.arrow": "箭头",
-  "tree.type.richtext": "文本",
+  "tree.type.richtext": "内容框",
   "tree.type.document": "文档",
   "tree.type.excerpt": "摘录",
   "tree.type.image": "图片",

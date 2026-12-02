@@ -3,7 +3,7 @@ import { useWhiteboardI18n } from "../i18n";
 import { useWhiteboardUiI18n } from "../ui-i18n";
 import { useEffect, useState, type ComponentType } from "react";
 import {
-  Type,
+  SquareMenu,
   Image,
   Video,
   AudioLines,
@@ -99,6 +99,7 @@ import {
 import { createInteractionContributions } from "./interactionCommands";
 import { createEditingContributions } from "./editingCommands";
 import { PointUtil } from "../utils/PointUtil";
+import RichTextTool from "../components/Toolbar/RichText";
 import GeometryTool from "../components/Toolbar/Geometry";
 import ArrowTool from "../components/Toolbar/Arrow";
 import HandwriteTool from "../components/Toolbar/Handwrite";
@@ -357,10 +358,11 @@ export function createRichTextExtension(options: RichTextFactoryOptions = {}) {
         {
           id: RICHTEXT_TOOL_ID,
           element: "richtext",
-          order: 2,
-          group: "base",
-          label: "文本",
-          icon: Type,
+          order: 5,
+          group: "drawing",
+          label: "内容框",
+          icon: SquareMenu,
+          component: RichTextTool,
         },
       ],
       inspectors: { richtext: textInspector(RichTextSetter, text(api)) },

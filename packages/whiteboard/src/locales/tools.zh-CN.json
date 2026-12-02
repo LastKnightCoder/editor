@@ -1,7 +1,7 @@
 {
   "toolbar.select": "选择",
   "toolbar.hand": "抓手",
-  "toolbar.text": "文本",
+  "toolbar.text": "内容框",
   "toolbar.geometry": "形状",
   "toolbar.arrow": "箭头",
   "toolbar.handwrite": "手写",
@@ -21,7 +21,8 @@
   "hint.snap": "Shift 吸附 45°",
   "hint.handwrite": "按住拖动书写",
   "hint.stay": "画笔会保持选中",
-  "hint.text": "点击空白处写字",
+  "hint.text": "点击空白处创建内容框",
+  "hint.textSlash": "输入 / 插入公式、媒体",
   "hint.frame": "拖拽生成框架",
   "hint.frameContents": "框内元素会收入框架",
   "hint.aspect": "Shift 等比",

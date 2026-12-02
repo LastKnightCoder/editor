@@ -1,7 +1,7 @@
 {
   "toolbar.select": "Select",
   "toolbar.hand": "Pan",
-  "toolbar.text": "Text",
+  "toolbar.text": "Content box",
   "toolbar.geometry": "Shapes",
   "toolbar.arrow": "Arrow",
   "toolbar.handwrite": "Freehand",
@@ -21,7 +21,8 @@
   "hint.snap": "Shift: snap to 45°",
   "hint.handwrite": "Press and drag to draw",
   "hint.stay": "The pen stays selected",
-  "hint.text": "Click a blank area to type",
+  "hint.text": "Click a blank area to add a content box",
+  "hint.textSlash": "Type / for math and media",
   "hint.frame": "Drag to create a frame",
   "hint.frameContents": "Elements inside will join the frame",
   "hint.aspect": "Shift: keep proportions",

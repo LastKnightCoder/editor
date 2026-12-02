@@ -2,8 +2,8 @@ import { useDebounceFn, useMemoizedFn } from "ahooks";
 import { useLayoutEffect, useMemo } from "react";
 import { TextBoxPadding, toCssPadding } from "../../../constants/text-style";
 
-/** 空内容时的最小宽度 */
-const EMPTY_MIN_WIDTH = 160;
+/** 空内容时的最小宽度（完整容纳单行占位提示） */
+const EMPTY_MIN_WIDTH = 280;
 
 interface UseHandleResizeProps {
   handleOnEditorSizeChange: (width: number, height: number) => void;

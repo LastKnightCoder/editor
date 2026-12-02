@@ -1,4 +1,10 @@
-import { DEFAULT_RICHTEXT_STYLE, TEXT_TONES, TextStyle, TextTone, TextVariant } from "../constants";
+import {
+  NEW_RICHTEXT_DEFAULT_STYLE,
+  TEXT_TONES,
+  TextStyle,
+  TextTone,
+  TextVariant,
+} from "../constants";
 
 const VARIANTS: TextVariant[] = ["none", "plain", "band", "tinted"];
 
@@ -24,4 +30,4 @@ class TextStyleStore {
   }
 }
 
-export const RichTextUtil = new TextStyleStore("whiteboard-richtext", DEFAULT_RICHTEXT_STYLE);
+export const RichTextUtil = new TextStyleStore("whiteboard-richtext", NEW_RICHTEXT_DEFAULT_STYLE);

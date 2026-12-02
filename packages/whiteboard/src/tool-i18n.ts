@@ -51,7 +51,11 @@ export function toolLabel(id: string, original: string, t: Translate): string {
 export function geometryLabel(type: string, original: string, t: Translate): string {
   return shapeLabels[type] ? t(shapeLabels[type]) : original;
 }
-export function geometryMenuText(board: Board, type: string, original: string): MenuText | { label: string } {
+export function geometryMenuText(
+  board: Board,
+  type: string,
+  original: string
+): MenuText | { label: string } {
   const key = shapeLabels[type];
   return key ? menuText(board, key) : { label: original };
 }
@@ -79,7 +83,7 @@ export function createHint(
     case HANDWRITE_TOOL_ID:
       return [t("hint.handwrite"), t("hint.stay")];
     case RICHTEXT_TOOL_ID:
-      return [t("hint.text")];
+      return [t("hint.text"), t("hint.textSlash")];
     case MIND_TOOL_ID:
       return [t("hint.mind")];
     case FRAME_TOOL_ID:

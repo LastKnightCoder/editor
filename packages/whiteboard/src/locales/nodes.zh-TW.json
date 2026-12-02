@@ -19,6 +19,7 @@
   "nodes.mind.selectNote": "選擇筆記",
   "nodes.field.title": "標題",
   "nodes.richtextFailed": "初始化文字內容失敗",
+  "nodes.richtext.placeholder": "輸入內容，或輸入 / 插入公式、表格、影片…",
   "nodes.host.document": "文件內容需要宿主支援",
   "nodes.host.webview": "網頁內容需要宿主支援",
   "nodes.host.video": "請在桌面應用程式中查看此影片",

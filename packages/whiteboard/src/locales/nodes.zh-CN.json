@@ -19,6 +19,7 @@
   "nodes.mind.selectNote": "选择笔记",
   "nodes.field.title": "标题",
   "nodes.richtextFailed": "初始化富文本内容失败",
+  "nodes.richtext.placeholder": "输入内容，或键入 / 插入公式、表格、视频…",
   "nodes.host.document": "文档内容需要宿主支持",
   "nodes.host.webview": "网页内容需要宿主支持",
   "nodes.host.video": "该视频请在桌面端查看",

@@ -40,6 +40,8 @@ export const TEXT_COLORS = {
 } as const;
 
 export const DEFAULT_RICHTEXT_STYLE: TextStyle = { variant: "none" };
+/** 首次新建内容框的默认外观；不改动无样式字段的存量历史元素 */
+export const NEW_RICHTEXT_DEFAULT_STYLE: TextStyle = { variant: "plain" };
 
 export interface TextBoxPadding {
   top: number;

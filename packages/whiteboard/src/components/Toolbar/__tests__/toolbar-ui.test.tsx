@@ -314,7 +314,7 @@ describe("「扩展工具」入口", () => {
   });
 });
 
-it("箭头只展开模式菜单，选中后主按钮能从绘图工具切回该模式", async () => {
+it("箭头只展开模式菜单，选中后主按钮能从绘图工具切回该模式；内容框作为独立工具直接激活", async () => {
   const { board, host } = await mountBoard([
     createInteractionExtension(),
     createRichTextExtension(),
@@ -325,30 +325,31 @@ it("箭头只展开模式菜单，选中后主按钮能从绘图工具切回该�
   await act(async () => arrow.click());
   expect(board.activeTool).toBe(SELECT_TOOL_ID);
   const menu = document.querySelector('[role="menu"][data-open="true"]');
-  const textMode = [...(menu?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])].find(
-    item => item.textContent === "文本"
+  const handMode = [...(menu?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])].find(
+    item => item.textContent === "抓手"
   );
-  if (!textMode) throw new Error("缺少文本模式选项");
-  await act(async () => textMode.click());
-  expect(board.activeTool).toBe(RICHTEXT_TOOL_ID);
+  if (!handMode) throw new Error("缺少抓手模式选项");
+  await act(async () => handMode.click());
+  expect(board.activeTool).toBe(HAND_TOOL_ID);
   expect(arrow.getAttribute("aria-expanded")).toBe("false");
 
   await act(async () => {
     board.setActiveTool(GEOMETRY_TOOL_ID);
   });
-  const main = host.querySelector<HTMLButtonElement>('button[aria-label="文本"]');
-  if (!main) throw new Error("主按钮未保留文本模式");
+  const main = host.querySelector<HTMLButtonElement>('button[aria-label="抓手"]');
+  if (!main) throw new Error("主按钮未保留抓手模式");
   expect(main.getAttribute("aria-pressed")).toBe("false");
   await act(async () => main.click());
-  expect(board.activeTool).toBe(RICHTEXT_TOOL_ID);
+  expect(board.activeTool).toBe(HAND_TOOL_ID);
   await act(async () => main.click());
-  expect(board.activeTool).toBe(RICHTEXT_TOOL_ID);
+  expect(board.activeTool).toBe(HAND_TOOL_ID);
 
-  await act(async () => {
-    board.setActiveTool(HAND_TOOL_ID);
-  });
-  expect(main.getAttribute("aria-label")).toBe("抓手");
-  expect(main.getAttribute("aria-pressed")).toBe("true");
+  const contentBox = host.querySelector<HTMLButtonElement>('button[aria-label="内容框"]');
+  if (!contentBox) throw new Error("缺少独立内容框按钮");
+  expect(contentBox.getAttribute("aria-pressed")).toBe("false");
+  await act(async () => contentBox.click());
+  expect(board.activeTool).toBe(RICHTEXT_TOOL_ID);
+  expect(contentBox.getAttribute("aria-pressed")).toBe("true");
 });
 
 describe("滑动激活指示块", () => {

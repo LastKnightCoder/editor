@@ -26,6 +26,7 @@
   "nodes.mind.selectNote": "Select note",
   "nodes.field.title": "Title",
   "nodes.richtextFailed": "Could not initialize text content",
+  "nodes.richtext.placeholder": "Type here, or press / for math, tables, video…",
   "nodes.host.document": "This host does not support document content",
   "nodes.host.webview": "This host does not support web content",
   "nodes.host.video": "Open this video in the desktop app",

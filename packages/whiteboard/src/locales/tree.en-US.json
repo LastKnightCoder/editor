@@ -16,7 +16,7 @@
   "tree.delete": "Delete",
   "tree.type.geometry": "Shape",
   "tree.type.arrow": "Arrow",
-  "tree.type.richtext": "Text",
+  "tree.type.richtext": "Content box",
   "tree.type.document": "Document",
   "tree.type.excerpt": "Excerpt",
   "tree.type.image": "Image",

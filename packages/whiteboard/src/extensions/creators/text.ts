@@ -10,11 +10,12 @@ import {
 } from "../../utils/RichTextContentUtil";
 import type { TextExtensionOptions } from "../text";
 
-/** 旧 insertRichText 的默认尺寸（画布单位） */
-export const RICHTEXT_CREATE_DEFAULT_SIZE = [180, 72] as const;
+/** 新建内容框的默认尺寸与自动扩宽上限（画布单位） */
+export const RICHTEXT_CREATE_DEFAULT_SIZE = [280, 56] as const;
+export const RICHTEXT_CREATE_MAX_WIDTH = 420;
 
 /**
- * 旧 insertRichText 的元素构造（纯函数，双击创建与创建手势共用）：
+ * 内容框元素构造（纯函数，双击创建与创建手势共用）：
  * 文档白板使用板内正文；独立正文先建后插，建不出来时由 RichText 在聚焦时补建。
  */
 export async function buildRichTextElement(
@@ -31,7 +32,7 @@ export async function buildRichTextElement(
     y,
     width: RICHTEXT_CREATE_DEFAULT_SIZE[0],
     height: RICHTEXT_CREATE_DEFAULT_SIZE[1],
-    maxWidth: 300,
+    maxWidth: RICHTEXT_CREATE_MAX_WIDTH,
     maxHeight: 1000,
     readonly: false,
     resized: false,

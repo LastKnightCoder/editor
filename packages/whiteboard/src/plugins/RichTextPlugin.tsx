@@ -3,7 +3,7 @@ import { builtinRotation } from "../utils/tilt";
 import { embeddedTextOptions, type TextExtensionOptions } from "../extensions/text";
 import { DOMSizeMeasurer } from "../extensions/DOMSizeMeasurer";
 import { Descendant } from "slate";
-import { Type, CreditCard, FileText, FolderOpen } from "lucide-react";
+import { SquareMenu, CreditCard, FileText, FolderOpen } from "lucide-react";
 
 import {
   Board,
@@ -108,7 +108,7 @@ export class RichTextPlugin extends CommonPlugin {
       items.push({
         key: "create-text",
         ...menuText(context.board, "menus.text"),
-        icon: <Type size={14} />,
+        icon: <SquareMenu size={14} />,
         priority: 120,
         onSelect: (ctx: ContextMenuContext) => {
           ctx.board.setActiveTool(RICHTEXT_TOOL_ID);

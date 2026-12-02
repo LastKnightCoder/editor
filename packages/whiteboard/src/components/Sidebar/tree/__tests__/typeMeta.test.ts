@@ -16,7 +16,7 @@ describe("elementLabel", () => {
     expect(elementLabel(el({ type: "richtext", content: para("  缩放点积\n注意力 ") }), t)).toBe(
       "缩放点积 注意力"
     );
-    expect(elementLabel(el({ type: "richtext", content: para("") }), t)).toBe("文本");
+    expect(elementLabel(el({ type: "richtext", content: para("") }), t)).toBe("内容框");
   });
 
   it("手动命名优先；创建时的默认名让位给内容", () => {

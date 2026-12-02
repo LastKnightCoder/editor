@@ -24,7 +24,7 @@ import {
   Network,
   PenLine,
   Shapes,
-  Type,
+  SquareMenu,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@tau/ui";
@@ -91,10 +91,10 @@ const INITIAL_ARROWS: Arrow[] = [{ id: "a-c", from: "a", to: "c" }];
 
 const TOOLS: { icon: LucideIcon; label: string; group: number }[] = [
   { icon: MousePointer2, label: "选择", group: 0 },
+  { icon: SquareMenu, label: "内容框", group: 1 },
   { icon: Shapes, label: "形状", group: 1 },
   { icon: ArrowUpRight, label: "箭头", group: 1 },
   { icon: PenLine, label: "手写", group: 1 },
-  { icon: Type, label: "文本", group: 1 },
   { icon: Network, label: "思维导图", group: 1 },
   { icon: ImageIcon, label: "图片", group: 2 },
   { icon: Video, label: "视频", group: 2 },

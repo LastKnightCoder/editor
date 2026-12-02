@@ -593,7 +593,7 @@ export class CopyPastePlugin implements IBoardPlugin {
         : this.buildPlainTextContent(text);
 
     const { minX, minY, width, height } = board.viewPort;
-    const pastedRichTextMaxWidth = 300;
+    const pastedRichTextMaxWidth = 420;
     const element: BoardElement = {
       id: getUuid(),
       type: "richtext",

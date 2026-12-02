@@ -1,0 +1,821 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>白板富内容框 · 包装与发现性设计稿</title>
+<style>
+  :root,
+  [data-theme="paper"][data-mode="light"] {
+    color-scheme: light;
+    --tau-bg-page: #f3eee2;
+    --tau-bg-surface: #fffdf9;
+    --tau-bg-surface-hover: #f6f3ef;
+    --tau-bg-sunken: #e7dbc8;
+    --tau-bg-hover: rgba(67, 57, 44, 0.05);
+    --tau-bg-press: rgba(67, 57, 44, 0.09);
+    --tau-bg-selected: rgba(217, 119, 87, 0.12);
+    --tau-ink-1: #43392c;
+    --tau-ink-2: #6a5c49;
+    --tau-ink-3: #a89a85;
+    --tau-ink-inverse: #fff8ef;
+    --tau-line-1: #e9e1d2;
+    --tau-line-2: rgba(233, 225, 210, 0.55);
+    --tau-edge: rgba(67, 57, 44, 0.11);
+    --tau-accent: hsl(22 58% 42%);
+    --tau-accent-soft: hsla(22, 58%, 42%, 0.12);
+    --tau-accent-text: #a05236;
+    --tau-tag-1: #61795f; --tau-tag-1-soft: #e5ede2;
+    --tau-tag-2: #5c7d99; --tau-tag-2-soft: #e2ebf3;
+    --tau-tag-3: #8a7aa6; --tau-tag-3-soft: #ebe6f3;
+    --tau-tag-4: #a38c4d; --tau-tag-4-soft: #f6efd6;
+    --tau-tag-5: #b06a5e; --tau-tag-5-soft: #f6e3e0;
+    --tau-shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+    --tau-shadow-lift: 0 1px 2px rgba(120, 100, 70, 0.06), 0 6px 16px -10px rgba(120, 100, 70, 0.22);
+    --tau-shadow-float: 0 16px 40px -12px rgba(120, 100, 70, 0.36);
+    --tau-shadow-paper: 0 0 0 1px rgba(120, 100, 70, 0.07), 0 2px 4px -1px rgba(120, 100, 70, 0.12), 0 22px 44px -18px rgba(120, 100, 70, 0.42);
+    --canvas-bg: #faf6ee;
+    --canvas-dot: #dfd5c3;
+  }
+
+  [data-theme="paper"][data-mode="dark"] {
+    color-scheme: dark;
+    --tau-bg-page: #221d16;
+    --tau-bg-surface: #2e2820;
+    --tau-bg-surface-hover: #39332b;
+    --tau-bg-sunken: #100d08;
+    --tau-bg-hover: rgba(236, 226, 208, 0.06);
+    --tau-bg-press: rgba(236, 226, 208, 0.11);
+    --tau-bg-selected: hsla(22, 62%, 65%, 0.2);
+    --tau-ink-1: #ece2d0;
+    --tau-ink-2: #a89a85;
+    --tau-ink-3: #857768;
+    --tau-ink-inverse: #241a10;
+    --tau-line-1: #3a3227;
+    --tau-line-2: rgba(58, 50, 39, 0.55);
+    --tau-edge: rgba(236, 226, 208, 0.12);
+    --tau-accent: hsl(22 62% 65%);
+    --tau-accent-soft: hsla(22, 62%, 65%, 0.16);
+    --tau-accent-text: #e08d6d;
+    --tau-tag-1: #85a482; --tau-tag-1-soft: #293328;
+    --tau-tag-2: #7fa2be; --tau-tag-2-soft: #26313a;
+    --tau-tag-3: #a799c4; --tau-tag-3-soft: #312c3b;
+    --tau-tag-4: #c4ac6b; --tau-tag-4-soft: #383222;
+    --tau-tag-5: #cc8578; --tau-tag-5-soft: #3b2926;
+    --tau-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+    --tau-shadow-lift: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 16px -10px rgba(0, 0, 0, 0.55);
+    --tau-shadow-float: 0 16px 40px -12px rgba(0, 0, 0, 0.7);
+    --tau-shadow-paper: 0 0 0 1px rgba(236, 226, 208, 0.08), 0 22px 44px -18px rgba(0, 0, 0, 0.72);
+    --canvas-bg: #27221a;
+    --canvas-dot: #3a3228;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--tau-bg-page);
+    color: var(--tau-ink-1);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+    transition: background 180ms ease, color 180ms ease;
+  }
+
+  main { max-width: 1180px; margin: 0 auto; padding: 36px 32px 96px; }
+
+  .topbar {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+    margin-bottom: 8px;
+  }
+  h1 { font-size: 22px; font-weight: 650; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 16px; font-weight: 600; margin: 52px 0 6px; display: flex; align-items: center; gap: 8px; }
+  h3 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+  p.lead { color: var(--tau-ink-2); margin: 0 0 24px; max-width: 780px; }
+  p.note { color: var(--tau-ink-2); margin: 0 0 16px; max-width: 820px; }
+
+  .pill-btn {
+    all: unset;
+    cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 32px; padding: 0 12px; border-radius: 8px;
+    background: var(--tau-bg-surface);
+    color: var(--tau-ink-2);
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-lift);
+    font-size: 12.5px; font-weight: 500;
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .pill-btn:hover { background: var(--tau-bg-surface-hover); color: var(--tau-ink-1); }
+
+  .badge {
+    display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
+    border-radius: 5px; font-size: 11.5px; font-weight: 500;
+    background: var(--tau-accent-soft); color: var(--tau-accent-text);
+  }
+  .badge.muted { background: var(--tau-bg-hover); color: var(--tau-ink-2); }
+
+  /* 画布舞台 */
+  .board {
+    position: relative;
+    background: var(--canvas-bg);
+    border-radius: 14px;
+    box-shadow: var(--tau-shadow-paper);
+    background-image: radial-gradient(var(--canvas-dot) 1.2px, transparent 1.2px);
+    background-size: 22px 22px;
+    overflow: hidden;
+  }
+
+  /* 顶部悬浮工具栏（复刻 packages/whiteboard/src/components/Toolbar） */
+  .chrome-bar {
+    position: absolute;
+    display: inline-flex; align-items: center; gap: 2px;
+    padding: 4px;
+    background: var(--tau-bg-surface);
+    border-radius: 11px;
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-float);
+    z-index: 5;
+  }
+  .chrome-bar .gap { width: 1px; height: 18px; margin: 0 4px; background: var(--tau-line-1); }
+  .tool-btn {
+    all: unset;
+    cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    height: 30px; min-width: 30px; padding: 0 7px;
+    border-radius: 7px;
+    color: var(--tau-ink-2);
+    font-size: 12.5px;
+    transition: background 140ms ease, color 140ms ease;
+    position: relative;
+  }
+  .tool-btn:hover { background: var(--tau-bg-hover); color: var(--tau-ink-1); }
+  .tool-btn.active { background: var(--tau-accent-soft); color: var(--tau-accent-text); font-weight: 500; }
+  .tool-btn svg { width: 15px; height: 15px; stroke-width: 1.75; }
+  .split { display: inline-flex; align-items: center; border-radius: 7px; }
+  .split.active { background: var(--tau-accent-soft); }
+  .split.active .tool-btn { background: transparent; color: var(--tau-accent-text); }
+  .split .caret-btn { min-width: 18px; padding: 0 3px; }
+
+  /* 底部创建提示胶囊（复刻 CreateToolHint） */
+  .create-hint {
+    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+    display: inline-flex; align-items: center; gap: 8px;
+    height: 32px; padding: 0 12px;
+    background: var(--tau-bg-surface);
+    color: var(--tau-ink-3);
+    border-radius: 10px;
+    font-size: 12px;
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-lift);
+    white-space: nowrap;
+  }
+  .create-hint strong { color: var(--tau-ink-1); font-weight: 500; }
+  .create-hint .dot { width: 3px; height: 3px; border-radius: 50%; background: var(--tau-ink-3); opacity: 0.7; }
+  .kbd {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 1px 5px; border-radius: 4px;
+    background: var(--tau-bg-hover);
+    color: var(--tau-ink-2);
+    font: 500 10.5px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  /* 两列对比网格 */
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .panel {
+    background: var(--tau-bg-surface);
+    border-radius: 14px;
+    padding: 18px 20px 20px;
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-lift);
+  }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 12px;
+  }
+  .panel-desc { color: var(--tau-ink-2); font-size: 13px; margin: 0 0 14px; }
+
+  /* 富文本卡片节点（复刻 packages/whiteboard/src/constants/text-style.ts） */
+  .rt-box {
+    position: absolute;
+    border-radius: 6px;
+    padding: 12px 16px;
+    color: var(--tau-ink-1);
+    transition: background 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+  }
+  .rt-box.none {
+    background: transparent;
+    box-shadow: none;
+  }
+  .rt-box.none.focus-ring {
+    box-shadow: inset 0 0 0 1px rgba(160, 82, 54, 0.35);
+    background: rgba(255, 253, 249, 0.35);
+  }
+  [data-mode="dark"] .rt-box.none.focus-ring {
+    background: rgba(46, 40, 32, 0.35);
+  }
+  .rt-box.plain {
+    background: var(--tau-bg-surface);
+    box-shadow: inset 0 0 0 1px var(--tau-edge);
+  }
+  .rt-box.band-blue {
+    background: var(--tau-bg-surface);
+    box-shadow: inset 0 0 0 1px var(--tau-edge);
+    padding-top: 15px;
+    overflow: hidden;
+  }
+  .rt-box.band-blue::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px;
+    background: var(--tau-tag-2);
+  }
+  .rt-box.band-amber {
+    background: var(--tau-bg-surface);
+    box-shadow: inset 0 0 0 1px var(--tau-edge);
+    padding-top: 15px;
+    overflow: hidden;
+  }
+  .rt-box.band-amber::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px;
+    background: var(--tau-tag-4);
+  }
+  .rt-box.tinted-green {
+    background: var(--tau-tag-1-soft);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tau-tag-1) 24%, transparent);
+  }
+  .rt-box.tinted-purple {
+    background: var(--tau-tag-3-soft);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tau-tag-3) 24%, transparent);
+  }
+  .rt-box.selected {
+    outline: 1.5px solid var(--tau-accent);
+    outline-offset: 0px;
+  }
+
+  /* 连接点（四边小圆点） */
+  .port {
+    position: absolute; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--tau-bg-surface);
+    border: 1.5px solid var(--tau-accent);
+    opacity: 0; transition: opacity 140ms ease;
+    pointer-events: none;
+  }
+  .rt-box.selected .port,
+  .rt-box:hover .port { opacity: 1; }
+  .port.top { left: 50%; top: -11px; transform: translateX(-50%); }
+  .port.bottom { left: 50%; bottom: -11px; transform: translateX(-50%); }
+  .port.left { left: -11px; top: 50%; transform: translateY(-50%); }
+  .port.right { right: -11px; top: 50%; transform: translateY(-50%); }
+
+  /* 闪烁光标与占位字 */
+  .caret {
+    display: inline-block; width: 1.5px; height: 15px;
+    background: var(--tau-accent);
+    vertical-align: -2px; margin-right: 2px;
+    animation: blink 1s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+  .ph { color: var(--tau-ink-3); font-size: 13.5px; }
+  .ph .slash-chip {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 0 5px; margin: 0 2px; border-radius: 4px;
+    background: var(--tau-bg-hover); color: var(--tau-ink-2);
+    font: 600 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  /* 斜杠菜单浮层 */
+  .slash-menu {
+    position: absolute;
+    width: 236px; padding: 6px;
+    background: var(--tau-bg-surface);
+    border-radius: 10px;
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-float);
+    z-index: 8;
+  }
+  .slash-head {
+    font-size: 11px; color: var(--tau-ink-3);
+    padding: 4px 8px 3px;
+  }
+  .slash-item {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 30px; padding: 0 8px; border-radius: 6px;
+    font-size: 12.5px; color: var(--tau-ink-2);
+  }
+  .slash-item.on { background: var(--tau-bg-hover); color: var(--tau-ink-1); font-weight: 500; }
+  .slash-item .left { display: inline-flex; align-items: center; gap: 8px; }
+  .slash-item .ic {
+    width: 18px; height: 18px; border-radius: 4px;
+    display: inline-grid; place-items: center;
+    background: var(--tau-bg-hover); color: var(--tau-ink-2);
+    font-size: 11px; font-weight: 600;
+  }
+  .slash-item .tag { font-size: 11px; color: var(--tau-ink-3); }
+
+  /* 卡片内真实富内容排版 */
+  .rt-title { font-size: 14.5px; font-weight: 650; margin: 0 0 6px; line-height: 1.4; }
+  .rt-p { font-size: 13px; color: var(--tau-ink-2); margin: 0 0 8px; line-height: 1.55; }
+  .rt-math {
+    margin: 8px 0; padding: 8px 12px; border-radius: 6px;
+    background: var(--tau-bg-hover);
+    text-align: center;
+    font: 500 13px/1.6 "Times New Roman", "Cambria Math", Georgia, serif;
+    color: var(--tau-ink-1);
+    letter-spacing: 0.01em;
+  }
+  .rt-table {
+    width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px;
+  }
+  .rt-table th, .rt-table td {
+    border: 1px solid var(--tau-line-1); padding: 4px 8px; text-align: left;
+  }
+  .rt-table th { background: var(--tau-bg-hover); color: var(--tau-ink-2); font-weight: 550; }
+  .rt-video {
+    border-radius: 7px; overflow: hidden;
+    border: 1px solid var(--tau-line-1);
+    margin: 6px 0 8px;
+    background: var(--tau-bg-sunken);
+  }
+  .rt-video-screen {
+    position: relative; height: 118px;
+    background: linear-gradient(135deg, #4b4135 0%, #312921 100%);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff8ef;
+  }
+  .play-btn {
+    width: 36px; height: 36px; border-radius: 50%;
+    background: rgba(255, 248, 239, 0.9); color: #43392c;
+    display: grid; place-items: center;
+    font-size: 13px; padding-left: 2px;
+  }
+  .rt-video-bar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 10px;
+    background: var(--tau-bg-surface);
+    border-top: 1px solid var(--tau-line-1);
+    font-size: 11.5px; color: var(--tau-ink-2);
+  }
+  .progress-track { flex: 1; height: 3px; border-radius: 2px; background: var(--tau-line-1); overflow: hidden; }
+  .progress-fill { width: 38%; height: 100%; background: var(--tau-accent); }
+  .rt-check {
+    display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; margin: 5px 0;
+    color: var(--tau-ink-1);
+  }
+  .rt-check input { accent-color: var(--tau-accent); margin-top: 3px; cursor: pointer; }
+  .rt-check.done span { text-decoration: line-through; color: var(--tau-ink-3); }
+  .rt-link-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 7px; border-radius: 5px;
+    background: var(--tau-bg-surface);
+    border: 1px solid var(--tau-line-1);
+    font-size: 11.5px; color: var(--tau-ink-2);
+    margin-top: 6px;
+  }
+  .hl {
+    background: var(--tau-tag-4-soft); color: var(--tau-ink-1);
+    padding: 0 3px; border-radius: 3px;
+  }
+
+  /* 浮动属性条（复刻 RichTextSetter） */
+  .attr-bar {
+    position: absolute;
+    display: inline-flex; align-items: center; gap: 2px;
+    padding: 4px;
+    background: var(--tau-bg-surface);
+    border-radius: 10px;
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-float);
+    z-index: 7;
+  }
+  .attr-btn {
+    all: unset; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 28px; padding: 0 8px; border-radius: 6px;
+    font-size: 12px; color: var(--tau-ink-2);
+  }
+  .attr-btn:hover, .attr-btn.on { background: var(--tau-bg-hover); color: var(--tau-ink-1); }
+  .swatch {
+    width: 14px; height: 14px; border-radius: 4px;
+    border: 1px solid var(--tau-line-1); display: inline-block;
+  }
+  .swatch.none {
+    background: repeating-conic-gradient(var(--tau-line-1) 0% 25%, transparent 0% 50%) 50% / 8px 8px;
+  }
+  .swatch.plain { background: var(--tau-bg-surface); }
+  .swatch.band-blue { background: linear-gradient(var(--tau-tag-2) 0 32%, var(--tau-bg-surface) 32%); }
+  .swatch.tinted-green { background: var(--tau-tag-1-soft); border-color: var(--tau-tag-1); }
+
+  /* 样式选择微缩弹层 */
+  .style-picker {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    margin-top: 12px;
+  }
+  .style-opt {
+    all: unset; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 28px; padding: 0 9px; border-radius: 7px;
+    border: 1px solid var(--tau-line-1);
+    background: var(--tau-bg-surface);
+    color: var(--tau-ink-2); font-size: 12px;
+  }
+  .style-opt:hover { background: var(--tau-bg-hover); color: var(--tau-ink-1); }
+  .style-opt.on {
+    border-color: var(--tau-accent);
+    background: var(--tau-accent-soft);
+    color: var(--tau-accent-text); font-weight: 500;
+  }
+
+  /* 变更清单表 */
+  .summary-table {
+    width: 100%; border-collapse: collapse; margin-top: 14px;
+    background: var(--tau-bg-surface);
+    border-radius: 12px; overflow: hidden;
+    box-shadow: 0 0 0 1px var(--tau-line-1), var(--tau-shadow-lift);
+  }
+  .summary-table th, .summary-table td {
+    padding: 11px 14px; text-align: left; border-bottom: 1px solid var(--tau-line-2);
+    font-size: 13px; vertical-align: top;
+  }
+  .summary-table th { font-size: 12px; color: var(--tau-ink-3); font-weight: 550; background: var(--tau-bg-hover); }
+  .summary-table tr:last-child td { border-bottom: none; }
+  code {
+    font: 500 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: var(--tau-bg-hover); padding: 1px 5px; border-radius: 4px;
+    color: var(--tau-ink-1);
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <div>
+      <h1>白板富内容框 · 包装与发现性设计稿</h1>
+      <p class="lead">底层编辑器能力已经齐全（公式、表格、视频、代码、数据库视图、任意连线吸附）。本次不做新元素类型，只把已有能力从「像纯文本框」包装成「看得懂的富内容卡片」，同步补齐官网演示与文档。</p>
+    </div>
+    <button class="pill-btn" id="themeToggle" type="button">☀ 浅色暖纸 / 切换深色</button>
+  </div>
+
+  <!-- ===================== 1. 全景示范（也是官网交互演示升级方向） ===================== -->
+  <h2>1 · 目标观感：一张白板直接混排文字、公式、视频与清单，并任意连线 <span class="badge">含交互，可点卡片与切换外观</span></h2>
+  <p class="note">白板里每一张卡都是现有的 <code>richtext</code> 节点：左上加色带做概念推导、右上用白卡嵌视频记笔记、右下用柔色做实践清单。点击任意卡片看四边吸附连接点与属性条，也可以直接体验把选中的卡在「透明 / 白卡 / 色带 / 柔色」之间切换。</p>
+
+  <div class="board" id="heroBoard" style="height: 515px;">
+    <!-- 顶部工具栏（展示方案 2：把「内容框 / 文本」放到一级显眼位置） -->
+    <div class="chrome-bar" style="top: 14px; left: 50%; transform: translateX(-50%);">
+      <div class="split active" title="指针模式（选择 / 抓手）">
+        <button class="tool-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m4 4 7 16 2.5-6.5L20 11z"/></svg>
+        </button>
+        <button class="tool-btn caret-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      </div>
+      <div class="gap"></div>
+      <button class="tool-btn" type="button" title="内容框 / 文本 (T)" style="color:var(--tau-accent-text); font-weight:550;">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9h10M7 13h7M7 17h4"/></svg>
+        <span>内容框</span>
+      </button>
+      <button class="tool-btn" type="button" title="形状">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+      </button>
+      <button class="tool-btn" type="button" title="箭头">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M7 17 17 7M9 7h8v8"/></svg>
+      </button>
+      <button class="tool-btn" type="button" title="手写">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+      </button>
+      <button class="tool-btn" type="button" title="思维导图">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="9" width="6" height="6" rx="1.5"/><rect x="16" y="4" width="6" height="5" rx="1.5"/><rect x="16" y="15" width="6" height="5" rx="1.5"/><path d="M8 12h4m0 0V6.5h4M12 12v5.5h4"/></svg>
+      </button>
+      <div class="gap"></div>
+      <button class="tool-btn" type="button" title="图片"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m21 15-5-5L5 20"/></svg></button>
+      <button class="tool-btn" type="button" title="视频"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="6" width="14" height="12" rx="2"/><path d="m17 10 4-2v8l-4-2z"/></svg></button>
+      <button class="tool-btn" type="button" title="网页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></button>
+      <div class="gap"></div>
+      <button class="tool-btn" type="button" title="文档"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></button>
+      <button class="tool-btn" type="button" title="画框"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M6 3v18M18 3v18M3 6h18M3 18h18"/></svg></button>
+    </div>
+
+    <!-- 选中卡片上方浮动属性条 -->
+    <div class="attr-bar" id="heroAttrBar" style="left: 118px; top: 68px;">
+      <button class="attr-btn on" data-style="band-blue" type="button"><span class="swatch band-blue"></span>色带</button>
+      <button class="attr-btn" data-style="plain" type="button"><span class="swatch plain"></span>白卡</button>
+      <button class="attr-btn" data-style="tinted-green" type="button"><span class="swatch tinted-green"></span>柔色</button>
+      <button class="attr-btn" data-style="none" type="button"><span class="swatch none"></span>透明</button>
+      <div class="gap" style="width:1px;height:16px;background:var(--tau-line-1);margin:0 3px;"></div>
+      <button class="attr-btn" type="button">适应高度</button>
+      <button class="attr-btn" type="button">适应宽度</button>
+    </div>
+
+    <!-- 连线 SVG 层 -->
+    <svg width="1116" height="515" style="position:absolute; inset:0; pointer-events:none;">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="var(--tau-ink-2)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </marker>
+      </defs>
+      <!-- 左卡 → 右上卡 -->
+      <path d="M 454 198 C 510 198, 520 175, 578 175" fill="none" stroke="var(--tau-ink-2)" stroke-width="1.6" marker-end="url(#arr)"/>
+      <rect x="480" y="168" width="68" height="22" rx="6" fill="var(--canvas-bg)" stroke="var(--tau-line-1)"/>
+      <text x="514" y="183" text-anchor="middle" font-size="11.5" fill="var(--tau-ink-2)">直观讲解</text>
+
+      <!-- 左卡 → 右下卡 -->
+      <path d="M 454 340 C 518 340, 528 388, 608 388" fill="none" stroke="var(--tau-ink-2)" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arr)"/>
+      <rect x="486" y="348" width="76" height="22" rx="6" fill="var(--canvas-bg)" stroke="var(--tau-line-1)"/>
+      <text x="524" y="363" text-anchor="middle" font-size="11.5" fill="var(--tau-ink-2)">代码落地</text>
+
+      <!-- 右上卡 → 右下卡 -->
+      <path d="M 790 296 L 790 328" fill="none" stroke="var(--tau-ink-2)" stroke-width="1.6" marker-end="url(#arr)"/>
+    </svg>
+
+    <!-- 卡 1：文字 + 公式 + 表格 -->
+    <div class="rt-box band-blue selected" id="card1" style="left: 44px; top: 112px; width: 410px; cursor: pointer;">
+      <span class="port top"></span><span class="port bottom"></span><span class="port left"></span><span class="port right"></span>
+      <div class="rt-title">缩放点积注意力（Scaled Dot-Product）</div>
+      <p class="rt-p">当维度 <code style="font-size:11.5px;">d_k</code> 较大时，点积方差线性增长，除以 <code style="font-size:11.5px;">√d_k</code> 防止 softmax 进入梯度饱和区。</p>
+      <div class="rt-math">Attention(Q, K, V) = softmax( QKᵀ / √d<sub>k</sub> ) · V</div>
+      <table class="rt-table">
+        <thead><tr><th>矩阵</th><th>维度</th><th>直觉含义</th></tr></thead>
+        <tbody>
+          <tr><td>Query / Key</td><td>(n, d<sub>k</sub>)</td><td>当前词去匹配上下文的查询与索引</td></tr>
+          <tr><td>Value</td><td>(n, d<sub>v</sub>)</td><td>匹配后按权重汇总的内容向量</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 卡 2：视频 + 时间戳笔记 -->
+    <div class="rt-box plain" id="card2" style="left: 582px; top: 82px; width: 420px; cursor: pointer;">
+      <span class="port top"></span><span class="port bottom"></span><span class="port left"></span><span class="port right"></span>
+      <div class="rt-title">3Blue1Brown · 注意力机制可视化</div>
+      <div class="rt-video">
+        <div class="rt-video-screen">
+          <div class="play-btn">▶</div>
+          <span style="position:absolute; right:10px; bottom:8px; font-size:11px; opacity:.8;">14:28</span>
+        </div>
+        <div class="rt-video-bar">
+          <span>05:24</span>
+          <div class="progress-track"><div class="progress-fill"></div></div>
+          <span>1.25x</span>
+        </div>
+      </div>
+      <p class="rt-p" style="margin-bottom:0;"><span class="hl">05:24 关键直觉</span>：可以把 Q/K 矩阵乘法看成「每个词向其他词广播自己的问题」。</p>
+    </div>
+
+    <!-- 卡 3：任务清单 + 卡片引用 -->
+    <div class="rt-box tinted-green" id="card3" style="left: 612px; top: 332px; width: 390px; cursor: pointer;">
+      <span class="port top"></span><span class="port bottom"></span><span class="port left"></span><span class="port right"></span>
+      <div class="rt-title">复现与对照笔记</div>
+      <label class="rt-check done"><input type="checkbox" checked /><span>手写单头注意力前向传播并核对掩码维度</span></label>
+      <label class="rt-check"><input type="checkbox" /><span>对比去掉 √d_k 前后 softmax 熵的变化</span></label>
+      <div class="rt-link-chip">📄 关联卡片 · Transformer 位置编码笔记</div>
+    </div>
+
+    <div class="create-hint">
+      <strong>双击空白</strong>新建内容框
+      <span class="dot"></span>
+      <span>输入 <span class="kbd">/</span> 插入公式、表格、视频、代码块</span>
+      <span class="dot"></span>
+      <span>悬停边缘圆点拖出连线</span>
+    </div>
+  </div>
+
+  <!-- ===================== 2. 触点 A：空框占位与斜杠菜单发现性 ===================== -->
+  <h2>2 · 触点 A：新建空框的「零打扰能力提示」</h2>
+  <p class="note">遵循暖纸交互约定：不加常驻按钮、不弹窗、不铺教程。只在空框聚焦时给一行淡墨占位提示，一输入即消失；底部创建胶囊提示也同步说出 <code>/</code> 能力。</p>
+
+  <div class="grid2">
+    <div class="panel">
+      <div class="panel-head">
+        <h3>现状（为什么用户以为只是普通文本框）</h3>
+        <span class="badge muted">Before</span>
+      </div>
+      <p class="panel-desc">双击画布后只有一根孤独的光标，透明无底，底部提示写「点击空白处写字」，看不出任何富媒体能力。</p>
+      <div class="board" style="height: 240px;">
+        <div class="rt-box none" style="left: 48px; top: 56px; width: 220px;">
+          <span class="caret"></span>
+        </div>
+        <div class="create-hint">
+          <strong>点击空白处写字</strong>
+          <span class="dot"></span>
+          <span class="kbd">Esc</span> 退出
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h3>改造后（聚焦即见占位提示，敲 / 展开完整块菜单）</h3>
+        <span class="badge">After</span>
+      </div>
+      <p class="panel-desc">占位提示直说「输入内容，或键入 <code>/</code> 插入公式、表格、媒体…」。点击下面按钮可预览敲下 <code>/</code> 后的真实承接。</p>
+      <div class="board" style="height: 240px;">
+        <div class="rt-box plain" id="demoEmptyBox" style="left: 42px; top: 38px; width: 390px; min-height: 52px;">
+          <span id="emptyBeforeSlash"><span class="caret"></span><span class="ph">输入内容，或键入 <span class="slash-chip">/</span> 插入公式、表格、视频…</span></span>
+          <span id="emptyWithSlash" style="display:none; font-size:13.5px;">/<span class="caret"></span></span>
+        </div>
+
+        <div class="slash-menu" id="slashPreview" style="left: 58px; top: 82px; display: none;">
+          <div class="slash-head">常用块</div>
+          <div class="slash-item on"><span class="left"><span class="ic">∑</span>数学公式（LaTeX）</span><span class="tag">$$</span></div>
+          <div class="slash-item"><span class="left"><span class="ic">▦</span>表格</span><span class="tag">/表格</span></div>
+          <div class="slash-item"><span class="left"><span class="ic">▶</span>视频 / 音频 / 图片</span><span class="tag">/媒体</span></div>
+          <div class="slash-item"><span class="left"><span class="ic">⌸</span>数据库视图</span><span class="tag">/数据库</span></div>
+          <div class="slash-item"><span class="left"><span class="ic">&lt;/&gt;</span>代码块 / 流程图</span><span class="tag">```</span></div>
+        </div>
+
+        <div style="position:absolute; right:14px; top:14px;">
+          <button class="pill-btn" id="toggleSlash" type="button" style="height:28px;font-size:12px;">模拟键入 /</button>
+        </div>
+
+        <div class="create-hint">
+          <strong>点击空白处创建内容框</strong>
+          <span class="dot"></span>
+          <span>输入 <span class="kbd">/</span> 插入公式、媒体</span>
+          <span class="dot"></span>
+          <span class="kbd">Esc</span> 退出
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 3. 触点 B：首次默认样式与最大宽（待你二选一） ===================== -->
+  <h2>3 · 触点 B：新建框的首次默认形态（待你拍板）</h2>
+  <p class="note">已有 <code>RichTextUtil.save()</code> 会记住用户上次选过的底板样式。这里要决定的是<strong>首次默认</strong>长什么样，以及未手动拖宽时自动扩宽的上限（当前 <code>maxWidth: 300</code> 放公式和表格偏窄，建议放到 <code>420</code>）。</p>
+
+  <div class="grid2">
+    <div class="panel">
+      <div class="panel-head">
+        <h3>方案 B1：首次默认「纸面白卡」+ 宽 420px</h3>
+        <span class="badge">推荐</span>
+      </div>
+      <p class="panel-desc">一创建就是一张带发丝线的暖纸卡片（<code>variant: "plain"</code>），天然符合「白板上的内容框/窗口」直觉；想写裸字标注的用户在属性条点一次「透明」即可切回并记住。</p>
+      <div class="board" style="height: 210px;">
+        <div class="rt-box plain" style="left: 36px; top: 34px; width: 420px;">
+          <div class="rt-title" style="font-size:13.5px;">实验记录 · 温度对反应速率的影响</div>
+          <div class="rt-math" style="margin:6px 0; padding:6px 10px; font-size:12.5px;">k = A · exp( −E<sub>a</sub> / RT )</div>
+          <p class="rt-p" style="margin:0; font-size:12.5px;">420px 宽度刚好让行内公式、两三列表格和内嵌视频都舒展不拥挤。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h3>方案 B2：保持首次默认「透明裸字」</h3>
+        <span class="badge muted">最保守</span>
+      </div>
+      <p class="panel-desc">保留 <code>variant: "none"</code> 给习惯在流程图旁写标签的用户；仅在空态聚焦时显示极轻的临时轮廓与 <code>/</code> 占位提示，需要边框时由用户去属性条切换「白卡 / 色带 / 柔色」。</p>
+      <div class="board" style="height: 210px;">
+        <div class="rt-box none focus-ring" style="left: 36px; top: 34px; width: 320px;">
+          <span class="caret"></span><span class="ph">输入内容，或键入 <span class="slash-chip">/</span> 插入公式、表格…</span>
+        </div>
+        <div class="rt-box none" style="left: 36px; top: 112px; width: 320px;">
+          <p class="rt-p" style="margin:0; color:var(--tau-ink-1);">失焦后仍是无边框文字，最适合给形状和箭头加注释。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 4. 触点 C：工具栏入口（待你二选一） ===================== -->
+  <h2>4 · 触点 C：工具栏里的「文本 / 内容框」放哪（待你拍板）</h2>
+  <p class="note">当前 <code>文本</code> 在最左「指针模式」下拉里（和选择、抓手叠在一起），默认看不到。以下是两种布局对比：</p>
+
+  <div class="grid2">
+    <div class="panel">
+      <div class="panel-head">
+        <h3>方案 C1：从「指针模式」独立出来，放到第一顺位</h3>
+        <span class="badge">推荐 · 最直觉</span>
+      </div>
+      <p class="panel-desc">最左分体按钮只管导航（选择 <code>V</code> / 抓手 <code>H</code>）；把「内容框 / 文本 <code>T</code>」放在画图区第一位，让用户一眼看到可以直接往画布放富内容卡片。</p>
+      <div class="board" style="height: 120px;">
+        <div class="chrome-bar" style="top: 38px; left: 50%; transform: translateX(-50%);">
+          <div class="split">
+            <button class="tool-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m4 4 7 16 2.5-6.5L20 11z"/></svg></button>
+            <button class="tool-btn caret-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m6 9 6 6 6-6"/></svg></button>
+          </div>
+          <div class="gap"></div>
+          <button class="tool-btn active" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9h10M7 13h7"/></svg>
+          </button>
+          <button class="tool-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg></button>
+          <button class="tool-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M7 17 17 7M9 7h8v8"/></svg></button>
+          <button class="tool-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+          <button class="tool-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="9" width="6" height="6" rx="1.5"/><rect x="16" y="4" width="6" height="5" rx="1.5"/><rect x="16" y="15" width="6" height="5" rx="1.5"/><path d="M8 12h4m0 0V6.5h4M12 12v5.5h4"/></svg></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h3>方案 C2：保持原工具栏位置不动</h3>
+        <span class="badge muted">零肌肉记忆变动</span>
+      </div>
+      <p class="panel-desc">不改动顶部工具栏结构，<code>文本</code> 继续留在最左分体下拉内；只靠双击画布的占位提示、底部胶囊文案和官网文档来传递能力。</p>
+      <div class="board" style="height: 120px;">
+        <div class="chrome-bar" style="top: 38px; left: 50%; transform: translateX(-50%);">
+          <div class="split active">
+            <button class="tool-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m4 4 7 16 2.5-6.5L20 11z"/></svg></button>
+            <button class="tool-btn caret-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m6 9 6 6 6-6"/></svg></button>
+          </div>
+          <div class="gap"></div>
+          <button class="tool-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg></button>
+          <button class="tool-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M7 17 17 7M9 7h8v8"/></svg></button>
+          <button class="tool-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+          <button class="tool-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="9" width="6" height="6" rx="1.5"/><rect x="16" y="4" width="6" height="5" rx="1.5"/><rect x="16" y="15" width="6" height="5" rx="1.5"/><path d="M8 12h4m0 0V6.5h4M12 12v5.5h4"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 5. 落地改动清单 ===================== -->
+  <h2>5 · 预计代码与文档改动面（克制、零数据结构迁移）</h2>
+  <table class="summary-table">
+    <thead>
+      <tr><th style="width:200px;">改动项</th><th>涉及位置</th><th>说明</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>空框占位提示</strong></td>
+        <td><code>packages/whiteboard/src/components/RichText/index.tsx</code> + locales</td>
+        <td>仅在聚焦且非只读时向 <code>RichTextEditor</code> 传入 <code>placeHolder</code>（中/英/繁三语）</td>
+      </tr>
+      <tr>
+        <td><strong>创建模式底部提示</strong></td>
+        <td><code>packages/whiteboard/src/locales/tools.*.json</code></td>
+        <td>由「点击空白处写字」改为提示可输入 <code>/</code> 插入公式与多媒体</td>
+      </tr>
+      <tr>
+        <td><strong>默认底板与扩宽上限</strong></td>
+        <td><code>text-style.ts</code> / <code>creators/text.ts</code>（按方案 B1/B2 决定）</td>
+        <td>纯默认值调整，不改动已有白板数据格式，老白板中已有元素完全不受影响</td>
+      </tr>
+      <tr>
+        <td><strong>工具栏分组与图标</strong></td>
+        <td><code>packages/whiteboard/src/extensions/builtins.tsx</code>（按方案 C1/C2 决定）</td>
+        <td>若选 C1，将 <code>RICHTEXT_TOOL_ID</code> 从 <code>base</code> 移至 <code>drawing</code> 首位，并补独立工具按钮组件</td>
+      </tr>
+      <tr>
+        <td><strong>官网文档与演示</strong></td>
+        <td><code>apps/website/content/docs/whiteboard.md</code> + <code>showcase/knowledge/</code></td>
+        <td>写清白板内容框内支持 <code>/</code> 混排公式/表格/视频/数据库，并增加一张富内容卡片连线示范</td>
+      </tr>
+    </tbody>
+  </table>
+</main>
+
+<script>
+  // 明暗暖纸切换
+  const html = document.documentElement;
+  const themeToggle = document.getElementById("themeToggle");
+  themeToggle.addEventListener("click", () => {
+    const dark = html.dataset.mode === "dark";
+    html.dataset.mode = dark ? "light" : "dark";
+    themeToggle.textContent = dark ? "☀ 浅色暖纸 / 切换深色" : "☾ 深色烛光 / 切换浅色";
+  });
+
+  // 全景图：点击卡片选中 + 属性条实时切换底板样式
+  const cards = ["card1", "card2", "card3"].map(id => document.getElementById(id));
+  const attrBar = document.getElementById("heroAttrBar");
+  const styleButtons = [...attrBar.querySelectorAll("[data-style]")];
+  let activeCard = cards[0];
+
+  const getStyle = el => ["band-blue", "plain", "tinted-green", "none"].find(c => el.classList.contains(c)) || "plain";
+  function syncAttrBar() {
+    const rect = activeCard.getBoundingClientRect();
+    const boardRect = document.getElementById("heroBoard").getBoundingClientRect();
+    const left = Math.max(16, Math.min(boardRect.width - 360, rect.left - boardRect.left + 40));
+    const top = Math.max(58, rect.top - boardRect.top - 44);
+    attrBar.style.left = left + "px";
+    attrBar.style.top = top + "px";
+    const cur = getStyle(activeCard);
+    styleButtons.forEach(btn => btn.classList.toggle("on", btn.dataset.style === cur));
+  }
+
+  cards.forEach(card => {
+    card.addEventListener("click", e => {
+      if (e.target.tagName === "INPUT") return;
+      cards.forEach(c => c.classList.remove("selected"));
+      card.classList.add("selected");
+      activeCard = card;
+      syncAttrBar();
+    });
+  });
+
+  styleButtons.forEach(btn => {
+    btn.addEventListener("click", () => {
+      ["band-blue", "plain", "tinted-green", "none"].forEach(c => activeCard.classList.remove(c));
+      activeCard.classList.add(btn.dataset.style);
+      syncAttrBar();
+    });
+  });
+
+  // 触点 A：模拟键入 /
+  const toggleSlash = document.getElementById("toggleSlash");
+  const emptyBefore = document.getElementById("emptyBeforeSlash");
+  const emptyWith = document.getElementById("emptyWithSlash");
+  const slashMenu = document.getElementById("slashPreview");
+  let slashOpen = false;
+  toggleSlash.addEventListener("click", () => {
+    slashOpen = !slashOpen;
+    emptyBefore.style.display = slashOpen ? "none" : "inline";
+    emptyWith.style.display = slashOpen ? "inline" : "none";
+    slashMenu.style.display = slashOpen ? "block" : "none";
+    toggleSlash.textContent = slashOpen ? "恢复空框占位" : "模拟键入 /";
+  });
+
+  // 任务复选框交互
+  document.querySelectorAll(".rt-check input").forEach(cb => {
+    cb.addEventListener("change", () => cb.closest(".rt-check").classList.toggle("done", cb.checked));
+  });
+</script>
+</body>
+</html>

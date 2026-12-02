@@ -11,7 +11,7 @@ import {
   Presentation,
   FileText,
   Shapes,
-  Type,
+  SquareMenu,
   Video,
   Box,
   Quote,
@@ -30,7 +30,7 @@ const snapshot = createSnapshotReader();
 const META: Record<string, { label: string; icon: LucideIcon }> = {
   geometry: { label: "图形", icon: Shapes },
   arrow: { label: "箭头", icon: ArrowUpRight },
-  richtext: { label: "文本", icon: Type },
+  richtext: { label: "内容框", icon: SquareMenu },
   document: { label: "文档", icon: FileText },
   excerpt: { label: "摘录", icon: Quote },
   image: { label: "图片", icon: Image },
