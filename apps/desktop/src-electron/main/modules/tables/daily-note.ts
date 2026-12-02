@@ -6,12 +6,20 @@ import ContentTable from "./content";
 import { replaceColdContent } from "./content-replacement";
 import { getContentLength } from "@/utils/helper.ts";
 import type { SqliteRow } from "../../types/table";
+import { asynchronousDatabaseCommand } from "../database-command";
+import { prepareReplicaContentInput } from "../content-runtime/resource-input";
 
 export default class DailyNoteTable {
   static getListenEvents() {
     return {
-      "create-daily-note": this.createDailyNote.bind(this),
-      "update-daily-note": this.updateDailyNote.bind(this),
+      "create-daily-note": asynchronousDatabaseCommand(
+        async (db: Database.Database, input: Omit<DailyNote, "id">) =>
+          this.createDailyNote(db, await prepareReplicaContentInput(db, input))
+      ),
+      "update-daily-note": asynchronousDatabaseCommand(
+        async (db: Database.Database, input: Omit<DailyNote, "date">, ctx?: CommandContext) =>
+          this.updateDailyNote(db, await prepareReplicaContentInput(db, input), ctx)
+      ),
       "delete-daily-note": this.deleteDailyNote.bind(this),
       "get-daily-note-by-id": this.getDailyNoteById.bind(this),
       "get-daily-note-by-date": this.getDailyNoteByDate.bind(this),
@@ -29,23 +37,25 @@ export default class DailyNoteTable {
   }
 
   static createDailyNote(db: Database.Database, note: Omit<DailyNote, "id">): DailyNote {
-    // 创建content记录
-    const contentId = ContentTable.createContent(db, {
-      content: note.content,
-      contracts: note.contracts,
-      count: getContentLength(note.content),
-    });
+    return db.transaction(() => {
+      // 创建content记录
+      const contentId = ContentTable.createContent(db, {
+        content: note.content,
+        contracts: note.contracts,
+        count: getContentLength(note.content),
+      });
 
-    // 创建daily_note记录
-    const stmt = db.prepare(`
+      // 创建daily_note记录
+      const stmt = db.prepare(`
       INSERT INTO daily_notes (content_id, date)
       VALUES (?, ?)
     `);
-    const res = stmt.run(contentId, note.date);
+      const res = stmt.run(contentId, note.date);
 
-    Operation.insertOperation(db, "daily-note", "insert", res.lastInsertRowid, Date.now());
+      Operation.insertOperation(db, "daily-note", "insert", res.lastInsertRowid, Date.now());
 
-    return this.getDailyNoteById(db, Number(res.lastInsertRowid));
+      return this.getDailyNoteById(db, Number(res.lastInsertRowid));
+    })();
   }
 
   static updateDailyNote(
@@ -53,53 +63,59 @@ export default class DailyNoteTable {
     note: Omit<DailyNote, "date">,
     ctx: CommandContext = fallbackCommandContext
   ): DailyNote {
-    // 获取现有记录
-    const existingNote = this.getDailyNoteById(db, note.id);
+    return db.transaction(() => {
+      // 获取现有记录
+      const existingNote = this.getDailyNoteById(db, note.id);
 
-    if (existingNote.contentId) {
-      // 更新现有content记录
-      replaceColdContent(
-        db,
-        existingNote.contentId,
-        {
+      if (existingNote.contentId) {
+        // 更新现有content记录
+        replaceColdContent(
+          db,
+          existingNote.contentId,
+          {
+            content: note.content,
+            contracts: note.contracts,
+            count: getContentLength(note.content),
+          },
+          ctx
+        );
+      } else {
+        // 创建新的content记录
+        const contentId = ContentTable.createContent(db, {
           content: note.content,
           contracts: note.contracts,
           count: getContentLength(note.content),
-        },
-        ctx
-      );
-    } else {
-      // 创建新的content记录
-      const contentId = ContentTable.createContent(db, {
-        content: note.content,
-        contracts: note.contracts,
-        count: getContentLength(note.content),
-      });
+        });
 
-      // 更新daily_note的content_id
-      const updateContentIdStmt = db.prepare("UPDATE daily_notes SET content_id = ? WHERE id = ?");
-      updateContentIdStmt.run(contentId, note.id);
-    }
+        // 更新daily_note的content_id
+        const updateContentIdStmt = db.prepare(
+          "UPDATE daily_notes SET content_id = ? WHERE id = ?"
+        );
+        updateContentIdStmt.run(contentId, note.id);
+      }
 
-    // 记录操作
-    Operation.insertOperation(db, "daily-note", "update", note.id, Date.now());
+      // 记录操作
+      Operation.insertOperation(db, "daily-note", "update", note.id, Date.now());
 
-    return this.getDailyNoteById(db, note.id);
+      return this.getDailyNoteById(db, note.id);
+    })();
   }
 
   static deleteDailyNote(db: Database.Database, id: number): number {
-    // 获取日记信息，以获取contentId
-    const noteInfo = this.getDailyNoteById(db, id);
+    return db.transaction(() => {
+      // 获取日记信息，以获取contentId
+      const noteInfo = this.getDailyNoteById(db, id);
 
-    if (noteInfo && noteInfo.contentId) {
-      // 删除关联的content记录（减少引用计数）
-      ContentTable.deleteContent(db, noteInfo.contentId);
-    }
+      if (noteInfo && noteInfo.contentId) {
+        // 删除关联的content记录（减少引用计数）
+        ContentTable.deleteContent(db, noteInfo.contentId);
+      }
 
-    // 删除daily_note记录
-    const stmt = db.prepare("DELETE FROM daily_notes WHERE id = ?");
-    Operation.insertOperation(db, "daily-note", "delete", id, Date.now());
-    return stmt.run(id).changes;
+      // 删除daily_note记录
+      const stmt = db.prepare("DELETE FROM daily_notes WHERE id = ?");
+      Operation.insertOperation(db, "daily-note", "delete", id, Date.now());
+      return stmt.run(id).changes;
+    })();
   }
 
   static getDailyNoteById(db: Database.Database, id: number): DailyNote {

@@ -1,4 +1,4 @@
-import { Buffer } from "./bytes";
+import { Buffer, decodeUtf8 } from "./bytes";
 import type Database from "better-sqlite3";
 import {
   canonicalJson,
@@ -32,6 +32,7 @@ import { replicaCascadeTables } from "./cascade-install";
 import { readReplicaBacklog, replicaBacklogSql, type ReplicaBacklog } from "./backlog";
 import { allocatorSequences, applyAllocatorSequences } from "./allocator-sequences";
 import type { CapturedSourceCommit } from "./captured-source";
+import { replicaRowsPageSql } from "./rows";
 
 export interface PlannedReplicaEffects {
   publish(): void;
@@ -317,21 +318,15 @@ export class PlannedReplicaEndpoint {
       pages: (async function* () {
         let after: string | undefined;
         for (;;) {
-          const cursor =
-            after === undefined
-              ? ""
-              : `AND row_key>CAST(X'${Buffer.from(after).toString("hex")}' AS TEXT)`;
-          const values = await queryRows(
-            `SELECT row_key,baseline FROM replica_rows WHERE baseline IS NOT NULL ${cursor} ORDER BY row_key LIMIT 500`
-          );
+          const values = await queryRows(replicaRowsPageSql("baseline", 500, after));
           if (!values.length) return;
           const last = values.at(-1)?.row_key;
           if (typeof last !== "string") throw new Error("手机基线分页游标无效");
           after = last;
           yield readLogicalRows(
             values.map(value => {
-              if (!(value.baseline instanceof Uint8Array)) throw new Error("手机基线分页损坏");
-              return JSON.parse(Buffer.from(value.baseline).toString());
+              if (!(value.payload instanceof Uint8Array)) throw new Error("手机基线分页损坏");
+              return JSON.parse(decodeUtf8(value.payload));
             }),
             profile
           );

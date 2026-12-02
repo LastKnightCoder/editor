@@ -288,6 +288,13 @@ pub fn diary_list_entries(
     payload: Option<DiaryListPayload>,
 ) -> Result<Vec<DiaryEntry>, String> {
     let conn = schema::open_active_database(&app)?;
+    list_entries(&conn, payload)
+}
+
+fn list_entries(
+    conn: &rusqlite::Connection,
+    payload: Option<DiaryListPayload>,
+) -> Result<Vec<DiaryEntry>, String> {
     let list_type = payload
         .as_ref()
         .and_then(|p| p.diary_type.as_deref())
@@ -308,7 +315,7 @@ pub fn diary_list_entries(
               d.word_count, d.create_time, d.update_time, c.content
             FROM diary_entries d
             LEFT JOIN content_snapshots c ON c.id = d.content_id
-            WHERE d.type = ?1
+            WHERE d.type = ?1 AND (d.content_id IS NOT NULL OR EXISTS(SELECT 1 FROM diary_segments s WHERE s.diary_id=d.id))
             ORDER BY d.date DESC
             LIMIT ?2 OFFSET ?3
             ",
@@ -322,6 +329,7 @@ pub fn diary_list_entries(
               d.word_count, d.create_time, d.update_time, c.content
             FROM diary_entries d
             LEFT JOIN content_snapshots c ON c.id = d.content_id
+            WHERE d.content_id IS NOT NULL OR EXISTS(SELECT 1 FROM diary_segments s WHERE s.diary_id=d.id)
             ORDER BY d.date DESC
             LIMIT ?1 OFFSET ?2
             ",
@@ -351,7 +359,7 @@ pub fn diary_list_entries(
     }
     items
         .into_iter()
-        .map(|entry| hydrate_entry(&conn, entry))
+        .map(|entry| hydrate_entry(conn, entry))
         .collect()
 }
 
@@ -507,7 +515,7 @@ pub(super) fn upsert_entry(
         now,
     )?;
     tx.execute("INSERT INTO diary_segments(diary_id,content_id,create_time,update_time) VALUES(?1,?2,?3,?3)", params![entry_id,content_id,now]).map_err(|e| e.to_string())?;
-    sync_word_counts(&tx)?;
+    sync_word_count(&tx, entry_id)?;
 
     tx.commit()
         .map_err(|e| format_db_error("DIARY_UPSERT_FAILED", "commit transaction", e))?;
@@ -561,8 +569,13 @@ pub(super) fn delete_entry(conn: &mut rusqlite::Connection, entry_id: i64) -> Re
     Ok(changes as i64)
 }
 
-fn sync_word_counts(conn: &rusqlite::Connection) -> Result<(), String> {
-    conn.execute_batch("UPDATE diary_entries SET word_count=COALESCE((SELECT SUM(c.count) FROM diary_segments s JOIN content_snapshots c ON c.id=s.content_id WHERE s.diary_id=diary_entries.id),0);").map_err(|e| e.to_string())
+fn sync_word_count(conn: &rusqlite::Connection, id: i64) -> Result<(), String> {
+    conn.execute(
+        include_str!("../../../../../packages/db-schema/src/diary/word-count.sql"),
+        rusqlite::named_params! {"@id":id},
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub(super) fn touch_content_diaries(
@@ -589,8 +602,7 @@ pub fn diary_delete_segment(
     delete_segment(&mut conn, payload.diary_id, payload.segment_id)
 }
 
-/// 删除片段；返回 `None` 表示该日记已无片段、entry 被一并删除。
-/// 片段删光后 entry 只是空壳，留着会让信息流出现「0 条 · 0 字」的空分组。
+/// 空日期分组由读取侧隐藏，不能据本机最后一个片段删除其他副本仍引用的拥有者。
 fn delete_segment(
     conn: &mut rusqlite::Connection,
     diary_id: i64,
@@ -604,6 +616,11 @@ fn delete_segment(
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE diary_entries SET content_id=NULL WHERE id=?1 AND content_id=?2",
+        params![diary_id, content_id],
+    )
+    .map_err(|e| e.to_string())?;
     tx.execute(
         "DELETE FROM diary_segments WHERE id=?1 AND diary_id=?2",
         params![segment_id, diary_id],
@@ -619,20 +636,7 @@ fn delete_segment(
         )
         .map_err(|e| e.to_string())?;
     if remaining == 0 {
-        let legacy_content_id: Option<i64> = tx
-            .query_row(
-                "SELECT content_id FROM diary_entries WHERE id=?1",
-                [diary_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .flatten();
-        tx.execute("DELETE FROM diary_entries WHERE id=?1", [diary_id])
-            .map_err(|e| e.to_string())?;
-        if legacy_content_id != Some(content_id) {
-            super::common::release_content_reference(&tx, legacy_content_id.unwrap_or(0))?;
-        }
+        sync_word_count(&tx, diary_id)?;
         tx.commit().map_err(|e| e.to_string())?;
         return Ok(None);
     }
@@ -642,7 +646,7 @@ fn delete_segment(
         params![now_millis(), diary_id],
     )
     .map_err(|e| e.to_string())?;
-    sync_word_counts(&tx)?;
+    sync_word_count(&tx, diary_id)?;
     tx.commit().map_err(|e| e.to_string())?;
     query_entry_by_id(conn, diary_id).map(Some)
 }
@@ -757,7 +761,8 @@ pub(super) fn upsert_tag_setting(
     let name = normalize_tag_name(name)?;
     let color = normalize_tag_color(color)?;
     let now = now_millis();
-    let tx=crate::database::capture::transaction(&conn).map_err(|e|format_db_error("DIARY_TAG_SAVE_FAILED","begin transaction",e))?;
+    let tx = crate::database::capture::transaction(&conn)
+        .map_err(|e| format_db_error("DIARY_TAG_SAVE_FAILED", "begin transaction", e))?;
     tx.execute(
         "INSERT INTO diary_tag_settings(name,color,sort,create_time,update_time)
          VALUES(?1,?2,COALESCE((SELECT MAX(sort) FROM diary_tag_settings),-1)+1,?3,?3)
@@ -765,7 +770,8 @@ pub(super) fn upsert_tag_setting(
         params![name, color, now],
     )
     .map_err(|e| format_db_error("DIARY_TAG_SAVE_FAILED", "upsert diary tag setting", e))?;
-    tx.commit().map_err(|e|format_db_error("DIARY_TAG_SAVE_FAILED","commit transaction",e))?;
+    tx.commit()
+        .map_err(|e| format_db_error("DIARY_TAG_SAVE_FAILED", "commit transaction", e))?;
     query_tag_settings(conn)
 }
 
@@ -1047,7 +1053,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_last_segment_removes_empty_entry() {
+    fn deleting_last_segment_hides_the_empty_date_without_deleting_its_owner() {
         let mut conn = database();
         let entry = upsert_entry(&mut conn, payload("only", None, false)).unwrap();
         assert_eq!(entry.segments.len(), 1);
@@ -1056,14 +1062,15 @@ mod tests {
         let removed = delete_segment(&mut conn, entry.id, entry.segments[0].id).unwrap();
 
         assert!(removed.is_none());
+        assert!(list_entries(&conn, None).unwrap().is_empty());
         assert_eq!(
             conn.query_row(
-                "SELECT COUNT(*) FROM diary_entries WHERE id=?1",
+                "SELECT date FROM diary_entries WHERE id=?1",
                 [entry.id],
-                |r| r.get::<_, i64>(0)
+                |r| r.get::<_, String>(0)
             )
             .unwrap(),
-            0
+            entry.date
         );
         assert_eq!(
             conn.query_row(
@@ -1073,6 +1080,12 @@ mod tests {
             )
             .unwrap(),
             0
+        );
+        let added = upsert_entry(&mut conn, payload("new segment", None, true)).unwrap();
+        assert_eq!(added.id, entry.id);
+        assert_eq!(
+            list_entries(&conn, None).unwrap()[0].segments[0].content_id,
+            added.segments[0].content_id
         );
     }
 

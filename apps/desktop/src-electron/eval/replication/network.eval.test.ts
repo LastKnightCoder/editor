@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { AutomaticReplicaSync, bytesHash } from "@tau/database-replication/transport";
-import { readReplicaCheckpoint } from "@tau/database-replication/checkpoint-transfer";
+import {
+  readReplicaCheckpoint,
+  publishReplicaCheckpoint,
+} from "@tau/database-replication/checkpoint-transfer";
 import {
   LoopbackReplicaProvider,
   startLocalReplicaRelay,
@@ -20,6 +23,58 @@ import metadata from "@tau/db-schema/schema/main/54_replication.sql?raw";
 import { schema } from "./fixture";
 import { openRustReplicaPeer } from "./rust-peer-fixture";
 import { NativeReplicaEndpoint } from "../../main/modules/database-replication/native-endpoint";
+
+it.runIf(process.env.TAU_CHECKPOINT_BYTES === "1")(
+  "少量大二进制检查点按字节拆分，来源分页变化不改变不可变清单且完整保留原件",
+  async () => {
+    const originals = Array.from({ length: 5 }, (_, index) => ({
+      wide: index + 1,
+      bytes: Buffer.alloc(2 * 1024 * 1024, index + 11),
+    }));
+    const source = await peer(undefined, ":memory:", "binary-source", {
+      initialize(db) {
+        const insert = db.prepare("INSERT INTO opaque(bits,wide)VALUES(?,?)");
+        db.transaction(() => {
+          for (const row of originals) insert.run(row.bytes, row.wide);
+        })();
+      },
+    });
+    stores.push(source);
+    const objects = new Map<string, Uint8Array>();
+    const provider = {
+      async get(name: string) {
+        return objects.get(name);
+      },
+      async putImmutable(name: string, bytes: Uint8Array) {
+        const known = objects.get(name);
+        if (known && bytesHash(known) !== bytesHash(bytes)) throw new Error("不可变检查点内容改变");
+        objects.set(name, Uint8Array.from(bytes));
+      },
+      async list() {
+        return { names: [...objects.keys()] };
+      },
+    };
+    const checkpoint = source.checkpoint(),
+      prefix = "large-checkpoint/";
+    await publishReplicaCheckpoint(provider, prefix, {
+      header: { ...checkpoint, rows: [] },
+      rowCount: checkpoint.rows.length,
+      pages: (async function* () {
+        yield checkpoint.rows;
+      })(),
+    });
+    await publishReplicaCheckpoint(provider, prefix, source.checkpointSource());
+    const joined = await peer(await readReplicaCheckpoint(provider, prefix, source.profile));
+    stores.push(joined);
+    const actual = joined.driver.db.prepare("SELECT bits,wide FROM opaque ORDER BY wide").all() as {
+      bits: Buffer;
+      wide: bigint;
+    }[];
+    expect(actual.map(row => ({ wide: Number(row.wide), hash: bytesHash(row.bits) }))).toEqual(
+      originals.map(row => ({ wide: row.wide, hash: bytesHash(row.bytes) }))
+    );
+  }
+);
 
 it("自动通道如实报告准备等待，继续独立数据并从晚封存位置补传正文", async () => {
   const extra =

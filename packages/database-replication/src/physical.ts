@@ -468,9 +468,36 @@ export function validateImplicitReferences(
   db: Database.Database,
   profile: ReplicationProfile
 ): void {
+  if (!db.inTransaction) return db.transaction(() => validateImplicitReferences(db, profile))();
   validateReplicaHierarchies(db, profile);
   validateReplicaSlotKeys(db, profile);
   validateReplicaUniqueKeys(db, profile);
+  const targets = new Map<string, Database.Statement>(),
+    relations = new Map<string, Database.Statement>(),
+    verified = new Map<string, number>();
+  // 只在本次一致快照内复用存在性，下一笔核验必须重新读取目标。
+  let retained = 0;
+  const exists = (key: string, read: () => unknown): boolean => {
+    const known = verified.get(key);
+    if (known !== undefined) {
+      verified.delete(key);
+      verified.set(key, known);
+      return true;
+    }
+    if (!read()) return false;
+    const bytes = key.length * 2 + 64;
+    if (bytes <= 2 * 1024 * 1024) {
+      verified.set(key, bytes);
+      retained += bytes;
+      while (retained > 2 * 1024 * 1024) {
+        const first = verified.entries().next().value;
+        if (!first) break;
+        verified.delete(first[0]);
+        retained -= first[1];
+      }
+    }
+    return true;
+  };
   for (const table of profile.tables)
     for (const field of table.fields) {
       if (!field.jsonReferences) continue;
@@ -485,23 +512,37 @@ export function validateImplicitReferences(
           const target = replicationTable(profile, definition.targetTable),
             key = target.primaryKey[0];
           if (!key) throw new Error("JSON 引用目标主键缺失");
+          let targetExists = targets.get(target.name);
+          if (definition.required !== false && !targetExists) {
+            targetExists = db.prepare(
+              `SELECT 1 FROM ${quoteIdentifier(target.name)} WHERE ${quoteIdentifier(key)} IS ?`
+            );
+            targets.set(target.name, targetExists);
+          }
           if (
             definition.required !== false &&
-            !db
-              .prepare(
-                `SELECT 1 FROM ${quoteIdentifier(target.name)} WHERE ${quoteIdentifier(key)} IS ?`
-              )
-              .get(typeof value === "number" ? BigInt(value) : value)
+            !exists(canonicalJson(["target", target.name, key, typeof value, value]), () =>
+              targetExists?.get(typeof value === "number" ? BigInt(value) : value)
+            )
           )
             throw new Error(`JSON 复制引用目标不存在: ${table.name}.${field.id}`);
           const relation = definition.relation;
+          const relationKey =
+            relation && canonicalJson([relation.table, relation.owner, relation.target]);
+          let relationExists = relationKey ? relations.get(relationKey) : undefined;
+          if (relation && relationKey && !relationExists) {
+            relationExists = db.prepare(
+              `SELECT 1 FROM ${quoteIdentifier(relation.table)} WHERE ${quoteIdentifier(relation.owner)} IS ? AND ${quoteIdentifier(relation.target)} IS ? LIMIT 1`
+            );
+            relations.set(relationKey, relationExists);
+          }
           if (
             relation &&
-            !db
-              .prepare(
-                `SELECT 1 FROM ${quoteIdentifier(relation.table)} WHERE ${quoteIdentifier(relation.owner)} IS ? AND ${quoteIdentifier(relation.target)} IS ? LIMIT 1`
-              )
-              .get(row.owner, typeof value === "number" ? BigInt(value) : value)
+            !exists(
+              canonicalJson(["relation", relationKey, sqlValue(row.owner), typeof value, value]),
+              () =>
+                relationExists?.get(row.owner, typeof value === "number" ? BigInt(value) : value)
+            )
           )
             throw new Error(`JSON 复制引用不属于当前拥有者: ${table.name}.${field.id}`);
           return { table: target.name, key: "validation", birth: "validation" };

@@ -34,9 +34,16 @@ function normalized(values: readonly SqlValue[]): readonly SqlValue[] {
     throw new Error("历史压缩载荷的列或编码无效");
   if (state.kind === "null") return [state, sqlValue("raw")];
   const bytes = nativeValue(state);
+  if (!(bytes instanceof Uint8Array)) throw new Error("历史压缩载荷不是二进制");
+  const decoded = decodeReplicaHistoryPayload(codec.value, bytes);
+  return codec.value === "raw" ? [state, codec] : [sqlValue(decoded), sqlValue("raw")];
+}
+
+export function decodeReplicaHistoryPayload(codec: string, bytes: Uint8Array): Uint8Array {
   if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > MAX_BYTES)
     throw new Error("历史压缩载荷超过预算");
-  if (codec.value === "raw") return [state, codec];
+  if (codec === "raw") return bytes;
+  if (codec !== "gzip-v1") throw new Error("历史压缩载荷编码无效");
   if (bytes.length < HEADER_BYTES + 18) throw new Error("历史压缩载荷头不完整");
   const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     size = header.getUint32(0, true);
@@ -71,7 +78,7 @@ function normalized(values: readonly SqlValue[]): readonly SqlValue[] {
     !sha256(output).every((value, index) => value === bytes[index + 4])
   )
     throw new Error("历史压缩原件摘要或长度不符");
-  return [sqlValue(output), sqlValue("raw")];
+  return output;
 }
 const register = jsonValueReplicaCodec();
 function inner(value: FieldValue): FieldValue {

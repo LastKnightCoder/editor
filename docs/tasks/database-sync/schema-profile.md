@@ -48,7 +48,7 @@
 | `content_links`                        | F    | 用户正文关联；补显式 PK，使用全局端点规范化无向边，再转本机端点顺序                                                                    |
 | `content_pending_releases`             | L    | 本机延迟释放工作，不把本机待 GC 变成全球用户删除                                                                                       |
 | `contents`                             | M    | 创建／更新时间与正文归属保留；content 为投影；count、ref_count 从事实维护；可复制 Yjs 状态另按现有结构补齐                             |
-| `daily_notes`                          | F    | 日期逻辑键 + 正文槽位，双端同日首次新建不能成为两篇互不相关文档                                                                        |
+| `daily_notes`                          | F    | 保留现有独立记录身份和正文持有，不按同日擅自去重；遗留用途及完整历史／资源接管仍pending                                                |
 | `data_change_log`                      | L    | 本机订阅游标／通知，接收成功后产生自己的变化记录，不复制来源 seq                                                                       |
 | `data_change_state`                    | L    | 本机通知清理水位与保留配置，不作共享业务事实                                                                                           |
 | `data_table_pending_releases`          | L    | 本机延迟释放；不作为表格全局墓碑                                                                                                       |
@@ -56,8 +56,8 @@
 | `data_table_views`                     | F    | 表引用、用户视图、配置与排序；配置中的列／行引用需类型化                                                                               |
 | `data_tables`                          | M    | 列／行以共用表格类型合并生命期、单元格和顺序；正文／行详情路径已声明并按稳定身份持有；active_view 留本机、资源／视图及其余目标尚待接管 |
 | `database_item`                        | F    | 共用project编号池及data_table_id持有引用已声明；完整内联描述、查询／视图与全部动态表生命周期仍pending                                  |
-| `diary_entries`                        | M    | 日期、天气、心情、标签和正文为事实；word_count 派生；日期／类型的逻辑唯一关系需声明                                                    |
-| `diary_segments`                       | F    | 日记／正文引用与标签，段落身份跨端稳定                                                                                                 |
+| `diary_entries`                        | M    | 日期自然身份、类型／日期原子组及word_count投影已声明；兼容正文别名不重复持有，遗留未分段正文与天气／心情图片仍pending                  |
+| `diary_segments`                       | F    | 独立片段身份、日记／正文持有及原子引用已声明；空日期保留以接纳离线追加，全部生产者与历史／资源仍pending                                |
 | `diary_tag_settings`                   | F    | 用户标签颜色与排序；自然键重命名按语义迁移                                                                                             |
 | `doc_task_calendar_link`               | M    | 日程自然身份与正文编号／出生时间引用、task／series快照已声明；规范日程权威与完整系列准备仍pending                                      |
 | `doc_task_group_names`                 | F    | 自然名称键和分组／出生复合弱引用已声明；旧孤立目标与全部正文分组token准备仍pending                                                     |

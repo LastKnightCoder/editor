@@ -40,6 +40,8 @@ export interface VersionedField {
 export interface ReplicaValueCodec {
   readonly rowValidation?: {
     readonly reads: readonly string[];
+    /** 仅适用于结果完全取决于 row 与 read 的同步纯校验。 */
+    readonly cacheable?: true;
     validate(row: ReplicaSqlRow, read: ReplicaSqlRead): void;
   };
   fromSql(

@@ -77,6 +77,39 @@ export const audioSourceReplicationPolicy = {
   triggerRoles: { trg_entity_identity_audio_note_sources_delete: "fact" },
 } satisfies TablePolicy;
 
+export const dailyNoteReplicationPolicy = {
+  references: [
+    { columns: ["content_id"], targetTable: "contents", targetColumns: ["id"], retains: true },
+  ],
+} satisfies TablePolicy;
+export const diaryEntryReplicationPolicy = {
+  identity: "keyed",
+  identityKey: ["date"],
+  references: [
+    { columns: ["content_id"], targetTable: "contents", targetColumns: ["id"], retains: true },
+  ],
+  columnScopes: { word_count: "projection" },
+  atomicGroups: [["type", "date"]],
+  triggerRoles: {
+    dc_task_source_diary_entries_insert: "notification",
+    dc_task_source_diary_entries_update: "notification",
+    dc_task_source_diary_entries_delete: "notification",
+  },
+} satisfies TablePolicy;
+export const diarySegmentReplicationPolicy = {
+  references: [
+    { columns: ["diary_id"], targetTable: "diary_entries", targetColumns: ["id"] },
+    { columns: ["content_id"], targetTable: "contents", targetColumns: ["id"], retains: true },
+  ],
+  atomicGroups: [["diary_id", "content_id"]],
+  triggerRoles: {
+    dc_task_source_diary_segments_insert: "notification",
+    dc_task_source_diary_segments_update: "notification",
+    dc_task_source_diary_segments_delete: "notification",
+    trg_entity_identity_diary_segments_delete: "fact",
+  },
+} satisfies TablePolicy;
+
 export default {
   white_board_contents: {
     policy: whiteboardPageReplicationPolicy,
@@ -139,9 +172,18 @@ export default {
   pdfs: { pending: ["托管资源与本机路径映射尚未接线"] },
   pdf_annotations: { pending: ["PDF 引用与批注载荷合并待核验"] },
   pdf_bookmarks: { pending: ["PDF 引用与书签载荷待核验"] },
-  daily_notes: { pending: ["日期逻辑身份与确定正文槽位尚未接线"] },
-  diary_entries: { pending: ["日期逻辑身份、正文槽位及字数投影尚未接线"] },
-  diary_segments: { pending: ["日记／正文引用及实体身份投影尚未接线"] },
+  daily_notes: {
+    policy: dailyNoteReplicationPolicy,
+    pending: ["旧同日多记录的使用语义、完整正文历史和资源准备尚未接管"],
+  },
+  diary_entries: {
+    policy: diaryEntryReplicationPolicy,
+    pending: ["未分段旧正文准备、天气／心情图片资源及全库生命周期尚未接管"],
+  },
+  diary_segments: {
+    policy: diarySegmentReplicationPolicy,
+    pending: ["完整历史资源、全部正文生产者与普通移动宿主尚未装配"],
+  },
   diary_tag_settings: { policy: {} },
   home_panel_layout: { policy: {} },
   workspace_preferences: { pending: ["不同偏好键的集合／寄存器类型尚未分型"] },

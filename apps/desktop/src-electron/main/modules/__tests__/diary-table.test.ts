@@ -49,6 +49,97 @@ describe("DiaryTable", () => {
     db?.close();
   });
 
+  it("建段失败时整篇创建回滚，不留下日期分组、正文或操作记录", () => {
+    const before = ["contents", "diary_entries", "diary_segments", "operation"].map(table =>
+      db.prepare(`SELECT * FROM ${table}`).all()
+    );
+    db.exec(
+      "CREATE TEMP TRIGGER reject_diary_segment BEFORE INSERT ON diary_segments BEGIN SELECT RAISE(ABORT,'diary-segment-failure');END"
+    );
+    expect(() =>
+      DiaryTable.createDiaryEntry(db, {
+        type: "daily",
+        date: "2026-12-02",
+        weather: null,
+        mood: null,
+        segments: [paragraph("原文")],
+      })
+    ).toThrow("diary-segment-failure");
+    expect(
+      ["contents", "diary_entries", "diary_segments", "operation"].map(table =>
+        db.prepare(`SELECT * FROM ${table}`).all()
+      )
+    ).toEqual(before);
+  });
+
+  it("提交阶段的外键失败不广播成功，也不留下正文与片段", async () => {
+    const broadcastAll = vi.fn(),
+      events = DiaryTable.getListenEvents();
+    db.pragma("defer_foreign_keys=ON");
+    await expect(
+      events["create-diary-segment"](db, { diaryId: 999, content: paragraph("原文") }, {
+        broadcastAll,
+      } as unknown as Parameters<typeof DiaryTable.updateDiarySegment>[2])
+    ).rejects.toThrow("FOREIGN KEY");
+    expect(broadcastAll).not.toHaveBeenCalled();
+    expect(db.prepare("SELECT * FROM contents").all()).toEqual([]);
+    expect(db.prepare("SELECT * FROM diary_segments").all()).toEqual([]);
+  });
+
+  it("没有资源准备要求的普通创建命令不凭空加入空契约", async () => {
+    const entry = await DiaryTable.getListenEvents()["create-diary-entry"](db, {
+      type: "daily",
+      date: "2026-12-02",
+      weather: null,
+      mood: null,
+      content: paragraph("原文"),
+    });
+    expect(ContentTable.getContentById(db, entry.segments[0].contentId)?.content[0]).toMatchObject({
+      children: [{ text: "原文" }],
+    });
+  });
+
+  it("删除后段失败时前段与原正文仍完整保留，重试能一次删除", () => {
+    const entry = DiaryTable.createDiaryEntry(db, {
+      type: "daily",
+      date: "2026-12-02",
+      weather: null,
+      mood: null,
+      segments: [paragraph("甲"), paragraph("乙")],
+    });
+    const tables = ["contents", "diary_entries", "diary_segments", "operation"],
+      before = tables.map(table => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all());
+    db.exec(
+      `CREATE TEMP TRIGGER reject_diary_delete BEFORE DELETE ON diary_segments WHEN OLD.id=${entry.segments[1].id} BEGIN SELECT RAISE(ABORT,'diary-delete-failure');END`
+    );
+    expect(() => DiaryTable.deleteDiaryEntry(db, entry.id)).toThrow("diary-delete-failure");
+    expect(tables.map(table => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all())).toEqual(
+      before
+    );
+    db.exec("DROP TRIGGER reject_diary_delete");
+    expect(DiaryTable.deleteDiaryEntry(db, entry.id)).toBe(1);
+    expect(DiaryTable.getAllDiaryEntries(db)).toEqual([]);
+  });
+
+  it("最后片段移除后列表和热力数据为空，日期身份留给后续追加", () => {
+    const entry = DiaryTable.createDiaryMoment(db, {
+      date: "2026-12-02",
+      content: paragraph("原片段"),
+    });
+    DiaryTable.deleteDiarySegment(db, entry.id);
+    expect(DiaryTable.getAllDiaryEntries(db)).toEqual([]);
+    expect(DiaryTable.getDiaryHeatmapData(db, 2026, 12)).toEqual([]);
+    expect(DiaryTable.getDiaryEntryByDate(db, "2026-12-02")?.id).toBe(entry.diaryId);
+    const next = DiaryTable.createDiaryMoment(db, {
+      date: "2026-12-02",
+      content: paragraph("后续片段"),
+    });
+    expect(next.diaryId).toBe(entry.diaryId);
+    expect(DiaryTable.getDiaryHeatmapData(db, 2026, 12).map(row => row.date)).toEqual([
+      "2026-12-02",
+    ]);
+  });
+
   it("新建日记、碎碎念及每日笔记保留原版本契约和未知字段", async () => {
     const { id, contract } = await prepareContentContract("plugin.fixture", {
       type: "fixture-source",
@@ -316,14 +407,14 @@ describe("DiaryTable", () => {
     expect(DiaryTable.getDiaryEntryById(db, first.diaryId).segments).toHaveLength(2);
   });
 
-  it("日记写命令通知全部窗口，读命令与无 ctx 调用不广播", () => {
+  it("日记写命令通知全部窗口，读命令与无 ctx 调用不广播", async () => {
     const broadcastAll = vi.fn();
     const ctx = { broadcastAll } as unknown as Parameters<typeof DiaryTable.updateDiarySegment>[2];
     const events = DiaryTable.getListenEvents() as Record<string, (...args: unknown[]) => unknown>;
 
-    events["create-diary-moment"](db, { date: "2026-09-25", content: paragraph("x") }, ctx);
+    await events["create-diary-moment"](db, { date: "2026-09-25", content: paragraph("x") }, ctx);
     events["get-all-diary-segments-flat"](db, ctx);
-    events["create-diary-moment"](db, { date: "2026-09-25", content: paragraph("y") });
+    await events["create-diary-moment"](db, { date: "2026-09-25", content: paragraph("y") });
 
     expect(broadcastAll).toHaveBeenCalledTimes(1);
     expect(broadcastAll).toHaveBeenCalledWith("diary:changed", { databaseName: ":memory:" });

@@ -4,11 +4,16 @@ import {
   canonicalJson,
   referenceKey,
   valueReferences,
+  decodeReplicaCheckpoint,
+  replicationTable,
   type LogicalRow,
   type ReplicaEvent,
   type ReplicaPublicationGroup,
   type RowReference,
+  type ReplicationProfile,
+  type SqlValue,
 } from "@tau/db-schema/replication";
+import { ReplicaRows } from "./rows";
 
 export interface ReplicaPublicationPolicy {
   scopes(
@@ -46,6 +51,45 @@ export function referencedPublicationScopes(
         for (const reference of valueReferences(field.value)) queue.push(reference.target);
   }
   return [...scopes].sort();
+}
+
+/** 在已核验物化事实的发布事务中，确认字段贡献均已接收或封存，不把初始基线当发布凭据。 */
+export function isReplicaFieldPublished(
+  db: Database.Database,
+  profile: ReplicationProfile,
+  table: string,
+  key: readonly SqlValue[],
+  column: string
+): boolean {
+  if (!db.inTransaction) throw new Error("字段发布依据必须在同一事务快照中读取");
+  const field = replicationTable(profile, table).fields.find(field =>
+    field.columns.includes(column)
+  );
+  if (!field) throw new Error("发布依据字段未纳入复制");
+  const rows = new ReplicaRows(db, profile),
+    binding = rows.binding(table, key),
+    row = binding && rows.current(binding.ref),
+    value = row && !row.deleted ? row.fields[field.id] : undefined;
+  if (!value) return false;
+  const state = db
+    .prepare("SELECT actor_id,checkpoint FROM replica_state WHERE id='main'")
+    .get() as { actor_id: string; checkpoint: Uint8Array } | undefined;
+  if (!state) return false;
+  const checkpoint = decodeReplicaCheckpoint(state.checkpoint, profile),
+    events = [...new Set([value.event, ...(value.sources ?? [])])].filter(
+      id => id !== checkpoint.id
+    );
+  if (!events.length) return false;
+  const accepted = db.prepare(
+      "SELECT e.actor FROM replica_events e JOIN replica_applications a ON a.event_id=e.id WHERE e.id=? AND a.status='applied'"
+    ),
+    pending = db.prepare("SELECT 1 FROM replica_publication_pending WHERE event_id=?"),
+    sealed = db.prepare("SELECT 1 FROM replica_publication_members WHERE event_id=?");
+  return events.every(id => {
+    if (pending.get(id)) return false;
+    const event = accepted.get(id) as { actor: string } | undefined;
+    return Boolean(event && (event.actor !== state.actor_id || sealed.get(id)));
+  });
 }
 
 export interface PublicationFlushResult {

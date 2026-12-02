@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { historyPayloadReplicaCodec } from "./replica-history-payload";
+import { createHistoryResourceAdmission } from "./replica-history-resources";
 import { tableReplicaCodec } from "./replica-table";
 export { tableReplicaCodec } from "./replica-table";
 import diff from "fast-diff";
@@ -29,6 +30,7 @@ import {
   sqlValue,
   resourceReferenceId,
   RESOURCE_REFERENCE_PREFIX,
+  validateHistoryResourceSet,
 } from "@tau/db-schema/replication";
 import { readPomodoroCalendarPlan } from "@tau/db-schema/pomodoro";
 import { validateOperationSubject } from "@tau/db-schema/src/operation-subject";
@@ -510,6 +512,10 @@ export const setReplicaCodec: ReplicaValueCodec = {
 
 export const standardReplicaCodecs: ReplicaCodecs = {
   "history-payload@1": historyPayloadReplicaCodec,
+  "history-resources@1": {
+    ...immutableJsonValueReplicaCodec(validateHistoryResourceSet),
+    rowValidation: createHistoryResourceAdmission().historyResourceRowValidation,
+  },
   "data-table@1": tableReplicaCodec,
   "operation-subject@1": jsonValueReplicaCodec(validateOperationSubject),
   "operation-subject@2": immutableJsonValueReplicaCodec(validateOperationSubject),

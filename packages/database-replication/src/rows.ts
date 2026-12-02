@@ -1,4 +1,4 @@
-import { Buffer } from "./bytes";
+import { Buffer, encodeUtf8, decodeUtf8 } from "./bytes";
 import type Database from "better-sqlite3";
 import {
   canonicalJson,
@@ -19,6 +19,37 @@ import type { IdentityBinding } from "./physical";
 
 export const ROW_STORAGE_FORMAT = Buffer.from("replica-rows-v1");
 
+/** 先读取长度再取载荷，行数相同的大历史页不能突破原生传输预算。 */
+export function replicaRowsPageSql(
+  projection: "baseline" | "COALESCE(materialized,baseline)",
+  size: number,
+  after?: string
+): string {
+  if (
+    !["baseline", "COALESCE(materialized,baseline)"].includes(projection) ||
+    !Number.isSafeInteger(size) ||
+    size < 1 ||
+    size > 1000 ||
+    (after !== undefined && typeof after !== "string")
+  )
+    throw new Error("复制分页参数无效");
+  const bytes =
+      projection === "baseline"
+        ? "length(baseline)"
+        : "COALESCE(length(materialized),length(baseline))",
+    cursor =
+      after === undefined
+        ? ""
+        : `AND row_key>CAST(X'${Buffer.from(after).toString("hex")}' AS TEXT)`;
+  return `WITH candidates AS MATERIALIZED (
+    SELECT row_key,${bytes} AS bytes FROM replica_rows WHERE ${projection} IS NOT NULL ${cursor} ORDER BY row_key LIMIT ${size}
+  ), bounded AS (
+    SELECT row_key,SUM(bytes+1) OVER(ORDER BY row_key) AS bytes FROM candidates
+  ) SELECT row_key,${projection} AS payload FROM replica_rows WHERE row_key IN (
+    SELECT row_key FROM bounded WHERE bytes<=${4 * 1024 * 1024 - 1} OR row_key=(SELECT MIN(row_key) FROM candidates)
+  ) ORDER BY row_key`;
+}
+
 /** 逻辑版本按行耐久保存，普通写入不重写全库状态大对象。 */
 export class ReplicaRows {
   constructor(
@@ -26,7 +57,7 @@ export class ReplicaRows {
     readonly profile: ReplicationProfile
   ) {}
   private decode(bytes: Buffer): LogicalRow {
-    const row = readLogicalRows([JSON.parse(bytes.toString())], this.profile)[0];
+    const row = readLogicalRows([JSON.parse(decodeUtf8(bytes))], this.profile)[0];
     if (!row) throw new Error("复制行状态丢失");
     return row;
   }
@@ -67,15 +98,9 @@ export class ReplicaRows {
     size: number
   ): Generator<LogicalRow[]> {
     if (!Number.isSafeInteger(size) || size < 1 || size > 1000) throw new Error("复制分页大小无效");
-    const first = this.db.prepare(
-      `SELECT row_key,${projection} AS payload FROM replica_rows WHERE ${projection} IS NOT NULL ORDER BY row_key LIMIT ?`
-    );
-    const next = this.db.prepare(
-      `SELECT row_key,${projection} AS payload FROM replica_rows WHERE ${projection} IS NOT NULL AND row_key>? ORDER BY row_key LIMIT ?`
-    );
     let after: string | undefined;
     for (;;) {
-      const page = (after === undefined ? first.all(size) : next.all(after, size)) as {
+      const page = this.db.prepare(replicaRowsPageSql(projection, size, after)).all() as {
         row_key: string;
         payload: Buffer;
       }[];
@@ -92,7 +117,7 @@ export class ReplicaRows {
     let count = 0;
     for (const row of rows) {
       const key = referenceKey(row.ref),
-        bytes = Buffer.from(canonicalJson(row));
+        bytes = encodeUtf8(canonicalJson(row));
       const known = find.get(key) as Buffer | undefined;
       if (known) {
         if (!known.equals(bytes)) throw new Error("重复的检查点行内容不同，保留已接纳数据");
@@ -281,7 +306,7 @@ export class ReplicaRows {
         row.ref.table,
         row.ref.key,
         row.ref.birth,
-        Buffer.from(canonicalJson(row))
+        encodeUtf8(canonicalJson(row))
       );
   }
   save(rows: readonly LogicalRow[]): void {
@@ -294,7 +319,7 @@ export class ReplicaRows {
         row.ref.table,
         row.ref.key,
         row.ref.birth,
-        Buffer.from(canonicalJson(row))
+        encodeUtf8(canonicalJson(row))
       );
   }
   replace(rows: readonly LogicalRow[], scope?: ReadonlySet<string>): void {

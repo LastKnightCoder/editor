@@ -11,6 +11,7 @@ import type { ReplicaProjector } from "../projections";
 import { retainedReferenceCount, readCodecRetentions } from "./retained-references";
 import { withReplicaInstallScope } from "../install-scope";
 import { historyReplicaProjection } from "./history-projection";
+import { diaryContentProjection } from "./diary-content-projection";
 
 /** 只有完整协同结构是正文事实；格式、摘要和可读正文在原提交中派生。 */
 export function contentReplicaProjection(
@@ -34,6 +35,7 @@ export function contentReplicaProjection(
     : undefined;
   const hasArticles = profile.tables.some(table => table.name === "articles");
   const history = historyReplicaProjection(db, profile);
+  const diary = diaryContentProjection(db, profile);
   const projectionDatabase = new Proxy(db, {
     get(target, key) {
       if (key === "prepare") return (sql: string) => target.prepare(sql).safeIntegers(false);
@@ -79,6 +81,7 @@ export function contentReplicaProjection(
     "content_entity_relations",
     ...(hasArticles ? ["articles"] : []),
     ...history.tables,
+    ...(diary?.tables ?? []),
   ];
   const sources = (changes: readonly CapturedRow[] | undefined) => {
     if (changes === undefined)
@@ -122,13 +125,16 @@ export function contentReplicaProjection(
       let changed = false;
       const retentions = readCodecRetentions(db, profile, "contents"),
         affected = new Set(sources(changes));
+      const diaryTargets = diary?.targets(changes);
+      for (const id of diaryTargets?.contents ?? []) affected.add(id);
       if (changes?.some(change => retentions.tables.has(change.table)))
         for (const id of retentions.addresses) affected.add(id);
       for (const contentId of affected) {
         const references =
           referenceCount(contentId) +
           (retentions.counts.get(contentId) ?? 0) +
-          Number(localPins?.get(contentId) ?? 0n);
+          Number(localPins?.get(contentId) ?? 0n) -
+          (diary?.aliases(contentId) ?? 0);
         if (!Number.isSafeInteger(references) || references < 0)
           throw new Error("正文持有计数无效");
         changed =
@@ -211,6 +217,7 @@ export function contentReplicaProjection(
         }
       }
       const historyTables = history.apply(changes);
+      if (diary && diaryTargets) changed = diary.apply(diaryTargets.ids) || changed;
       return changed ? tables : historyTables;
     },
   };

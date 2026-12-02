@@ -51,6 +51,13 @@ import {
 } from "@tau/database-replication/main/content-contract-store";
 import type { SqliteRow } from "../../types/table";
 
+function hasLibraryReplica(db: Database.Database): boolean {
+  return Boolean(
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='replica_state'").get() &&
+    db.prepare("SELECT 1 FROM replica_state LIMIT 1").get()
+  );
+}
+
 /** 引用归零后延迟回收的宽限期：窗口内撤销重新引用即可救回正文（D-136） */
 export const CONTENT_RELEASE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -447,6 +454,10 @@ export default class ContentTable {
   }
 
   private static releaseContent(db: Database.Database, contentId: number): number {
+    if (hasLibraryReplica(db)) {
+      releaseContentDeferred(db, contentId);
+      return 0;
+    }
     // 先减少引用计数
     const decrementStmt = db.prepare("UPDATE contents SET ref_count = ref_count - 1 WHERE id = ?");
     decrementStmt.run(contentId);
@@ -523,6 +534,8 @@ export default class ContentTable {
     db: Database.Database,
     options: { now: number; graceMs: number }
   ): number {
+    // 本机宽限期不能证明离线副本已放弃持有；跨副本回收水位就绪前保全原件。
+    if (hasLibraryReplica(db)) return 0;
     const dueRows = db
       .prepare("SELECT content_id FROM content_pending_releases WHERE released_at <= ?")
       .all(options.now - options.graceMs) as Array<{ content_id: number }>;

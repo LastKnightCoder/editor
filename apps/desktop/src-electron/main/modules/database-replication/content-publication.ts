@@ -1,7 +1,10 @@
 import type Database from "better-sqlite3";
-import { readSqlValue, type ReplicationProfile } from "@tau/db-schema/replication";
+import { readSqlValue, sqlValue, type ReplicationProfile } from "@tau/db-schema/replication";
 import type { ReplicaPublicationPolicy } from "@tau/database-replication/publication-queue";
-import { referencedPublicationScopes } from "@tau/database-replication/publication-queue";
+import {
+  referencedPublicationScopes,
+  isReplicaFieldPublished,
+} from "@tau/database-replication/publication-queue";
 import { ContentDocumentStateTable } from "../tables/content-document-state";
 import * as Y from "yjs";
 import { collectNodeDocumentResources, isSafeResource } from "@tau/collaboration";
@@ -94,6 +97,15 @@ export function contentPublicationPolicy(
         Boolean(content.pending)
       )
         return false;
+      if (
+        histories &&
+        database
+          .prepare(`SELECT 1 FROM content_history_versions v JOIN content_documents d USING(document_id)
+          WHERE d.content_id=? AND json_extract(v.metadata,'$.kind')='edit'
+          AND json_extract(v.metadata,'$.sealed') IS NOT 1 LIMIT 1`)
+          .get(contentId)
+      )
+        return false;
       const checkpoint = ContentDocumentStateTable.read(database, contentId);
       return Boolean(
         checkpoint &&
@@ -106,12 +118,20 @@ export function contentPublicationPolicy(
             .get(contentId)) &&
         checkpoint.projectionRevision === content.revision &&
         (!histories ||
+          (profile &&
+            isReplicaFieldPublished(
+              database,
+              profile,
+              "content_document_states",
+              [sqlValue(BigInt(contentId))],
+              "state"
+            )) ||
           database
             .prepare(`
-        SELECT 1 FROM content_document_history_receipts h JOIN content_documents d USING(content_id)
-        WHERE h.content_id=? AND h.state_hash=? AND NOT EXISTS(SELECT 1 FROM content_history_versions v
-          WHERE v.document_id=d.document_id AND json_extract(v.metadata,'$.kind')='edit' AND json_extract(v.metadata,'$.sealed') IS NOT 1)`)
-            .get(contentId, checkpoint.hash))
+        SELECT 1 FROM content_documents d WHERE d.content_id=?
+        AND (EXISTS(SELECT 1 FROM content_document_history_receipts h WHERE h.content_id=d.content_id AND h.state_hash=?)
+          ${historyResources ? "OR EXISTS(SELECT 1 FROM content_history_versions v JOIN content_history_resources r ON r.version_id=v.id WHERE v.document_id=d.document_id AND json_extract(r.data,'$.stateHash')=?)" : ""})`)
+            .get(contentId, checkpoint.hash, ...(historyResources ? [checkpoint.hash] : [])))
       );
     },
     receivable(scope) {

@@ -65,6 +65,7 @@ import { NativeReplicaEndpoint } from "../../main/modules/database-replication/n
 import { binding } from "./fixture";
 import schema from "@tau/db-schema/schema/main.sql?raw";
 import type { ReplicaObjectProvider } from "@tau/database-replication/transport";
+import { mobileReplicaCodecs } from "../../../../mobile/src/services/replica-codecs";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -199,7 +200,7 @@ it("格式正确但绑定错误的历史清单在桌面和真实Rust安装前整
       { ...namespace, actor: "native" },
       noteValidationPolicies(readReplicationCatalog(left.db), true, true),
       seed,
-      desktopReplicaCodecs,
+      mobileReplicaCodecs,
       { projector: contentReplicaProjection, publicationPolicy: contentPublicationPolicy }
     );
   try {

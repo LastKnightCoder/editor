@@ -10,16 +10,53 @@ import {
   decodeReplicaEvent,
   readSqlValue,
   sqlValue,
+  nativeValue,
   readText,
 } from "@tau/db-schema/replication";
 import { standardReplicaCodecs } from "@tau/collaboration/replication";
 import { ReplicaStore } from "@tau/database-replication/store";
 import { WasmReplicaRuntime } from "@tau/database-replication/wasm";
+import { encodeUtf8, decodeUtf8 } from "@tau/database-replication/bytes";
 import { ReplicaDriver } from "../../main/modules/database-replication/driver";
 import { binding, namespace, exchange, visible } from "./fixture";
 import type { ReplicaCheckpoint } from "@tau/db-schema/replication";
 
 const stores: ReplicaStore[] = [];
+it("共享UTF8编解码保留BOM和子视图，损坏字节的替代规则与原生Buffer一致", () => {
+  const text = "\ufeff中文😀\0line\n",
+    encoded = encodeUtf8(text),
+    padded = new Uint8Array(encoded.length + 2);
+  padded.set(encoded, 1);
+  expect(Uint8Array.from(encoded)).toEqual(Uint8Array.from(Buffer.from(text)));
+  expect(decodeUtf8(padded.subarray(1, padded.length - 1))).toBe(text);
+  expect(decodeUtf8(new Uint8Array())).toBe("");
+  for (const bytes of [
+    [0xc0, 0xaf],
+    [0xe0, 0x80, 0x80],
+    [0xe1, 0x80],
+    [0xf4, 0x90, 0x80, 0x80],
+  ])
+    expect(decodeUtf8(Uint8Array.from(bytes))).toBe(Buffer.from(bytes).toString("utf8"));
+});
+it("二进制规范编码与原生十六进制一致，子视图不包含外围字节且全部字节能往返", () => {
+  const original = Uint8Array.from({ length: 256 }, (_, index) => index),
+    padded = new Uint8Array(258);
+  padded[0] = 123;
+  padded.set(original, 1);
+  padded[257] = 234;
+  for (const value of [new Uint8Array(), original, padded.subarray(1, 257)]) {
+    const encoded = sqlValue(value);
+    expect(encoded.kind).toBe("blob");
+    if (encoded.kind !== "blob") throw new Error("binary value was not encoded as blob");
+    expect(encoded.value).toBe(Buffer.from(value).toString("hex"));
+    expect(nativeValue(readSqlValue(encoded))).toEqual(value);
+  }
+  const encoded = sqlValue(original),
+    decoded = nativeValue(encoded);
+  if (!(decoded instanceof Uint8Array)) throw new Error("binary value did not decode as bytes");
+  decoded.fill(99);
+  expect(nativeValue(encoded)).toEqual(original);
+});
 it("历史压缩不制造业务事件，交换和重开保留原件，损坏与伪造长度拒绝进入复制", async () => {
   const raw = Buffer.from("原件与附件清单不能随物理压缩改变。".repeat(2000)),
     header = Buffer.alloc(36);

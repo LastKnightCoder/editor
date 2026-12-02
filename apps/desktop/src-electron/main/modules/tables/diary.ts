@@ -12,6 +12,8 @@ import { getContentLength } from "@/utils/helper.ts";
 import { getMarkdownText, mapContentSnapshots } from "../../services/content-conversion";
 import { reportStoredJsonFailure } from "../../utils/stored-json";
 import log from "electron-log";
+import { prepareReplicaContentInput } from "../content-runtime/resource-input";
+import wordCountSql from "@tau/db-schema/src/diary/word-count.sql?raw";
 
 // weather/mood 反序列化后的结构（与前端 WeatherMood 对齐）
 interface WeatherMoodValue {
@@ -152,11 +154,53 @@ export default class DiaryTable {
   }
 
   static getListenEvents() {
-    const write = <A extends unknown[], R>(fn: (db: Database.Database, ...args: A) => R) =>
-      this.broadcasting(fn.bind(this));
+    const transactional = <A extends unknown[], R>(fn: (db: Database.Database, ...args: A) => R) =>
+      this.broadcasting((db: Database.Database, ...args: A) =>
+        db.transaction(() => fn.call(this, db, ...args))()
+      );
+    const write = <A extends unknown[], R>(fn: (db: Database.Database, ...args: A) => R) => {
+      const apply = transactional(fn);
+      return asynchronousDatabaseCommand(async (db: Database.Database, ...args: A) =>
+        apply(db, ...args)
+      );
+    };
+    const preparedWrite = <T, R>(
+      fn: (db: Database.Database, input: T, ctx?: CommandContext) => R,
+      prepare: (db: Database.Database, input: T) => Promise<T>
+    ) => {
+      const apply = transactional(fn);
+      return asynchronousDatabaseCommand(
+        async (db: Database.Database, input: T, ctx?: CommandContext) => {
+          const prepared = await prepare(db, input);
+          return apply(db, prepared, ctx);
+        }
+      );
+    };
+    const prepareEntry = async (
+      db: Database.Database,
+      input: CreateDiaryEntryPayload
+    ): Promise<CreateDiaryEntryPayload> => {
+      const segments: { content: Descendant[]; contracts?: ContentContractDictionary }[] = [];
+      for (const content of input.segments ?? [input.content ?? []])
+        segments.push(
+          await prepareReplicaContentInput(db, { content, contracts: input.contracts })
+        );
+      const contracts: ContentContractDictionary = Object.create(null);
+      for (const segment of segments)
+        if (segment.contracts) Object.assign(contracts, segment.contracts);
+      return {
+        ...input,
+        segments: segments.map(item => item.content),
+        contracts: segments.some(segment => segment.contracts !== undefined)
+          ? contracts
+          : input.contracts,
+      };
+    };
     return {
-      "create-diary-entry": write(this.createDiaryEntry),
-      "update-diary-entry": write(this.updateDiaryEntry),
+      "create-diary-entry": preparedWrite(this.createDiaryEntry, prepareEntry),
+      "update-diary-entry": preparedWrite(this.updateDiaryEntry, (db, input) =>
+        input.content === undefined ? Promise.resolve(input) : prepareReplicaContentInput(db, input)
+      ),
       "delete-diary-entry": write(this.deleteDiaryEntry),
       "get-diary-entry-by-id": this.getDiaryEntryById.bind(this),
       "get-diary-entry-by-date": this.getDiaryEntryByDate.bind(this),
@@ -170,11 +214,13 @@ export default class DiaryTable {
       ),
       // Segment-level CRUD
       "get-diary-segments": this.getDiarySegments.bind(this),
-      "create-diary-segment": write(this.createDiarySegment),
-      "update-diary-segment": write(this.updateDiarySegment),
+      "create-diary-segment": preparedWrite(this.createDiarySegment, prepareReplicaContentInput),
+      "update-diary-segment": preparedWrite(this.updateDiarySegment, (db, input) =>
+        input.content === undefined ? Promise.resolve(input) : prepareReplicaContentInput(db, input)
+      ),
       "delete-diary-segment": write(this.deleteDiarySegment),
       // 碎碎念一步发布：确保当天 entry + 建段 + 段级标签（D-044）
-      "create-diary-moment": write(this.createDiaryMoment),
+      "create-diary-moment": preparedWrite(this.createDiaryMoment, prepareReplicaContentInput),
       // 朋友圈流 + 标签设置
       "get-all-diary-segments-flat": this.getAllDiarySegmentsFlat.bind(this),
       "get-diary-moment": this.getDiaryMoment.bind(this),
@@ -305,109 +351,116 @@ export default class DiaryTable {
   // ---- Diary CRUD ----
 
   static createDiaryEntry(db: Database.Database, entry: CreateDiaryEntryPayload): DiaryEntry {
-    const now = Date.now();
+    return db.transaction(() => {
+      const now = Date.now();
 
-    // 新建 diary_entries 行（content_id 不再使用，置 null）
-    const stmt = db.prepare(`
+      // 新建 diary_entries 行（content_id 不再使用，置 null）
+      const stmt = db.prepare(`
       INSERT INTO diary_entries (type, date, content_id, weather, mood, tags, word_count, create_time, update_time)
       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)
     `);
 
-    // content 单段创建入口与 segments 多段入口共用同一段建段逻辑
-    const segmentsContent: Descendant[][] = entry.segments ? entry.segments : [entry.content ?? []];
+      // content 单段创建入口与 segments 多段入口共用同一段建段逻辑
+      const segmentsContent: Descendant[][] = entry.segments
+        ? entry.segments
+        : [entry.content ?? []];
 
-    const totalWordCount = segmentsContent.reduce((sum, c) => sum + getContentLength(c || []), 0);
+      const totalWordCount = segmentsContent.reduce((sum, c) => sum + getContentLength(c || []), 0);
 
-    const res = stmt.run(
-      entry.type,
-      entry.date,
-      entry.weather,
-      entry.mood,
-      entry.tags ?? "[]",
-      totalWordCount,
-      now,
-      now
-    );
+      const res = stmt.run(
+        entry.type,
+        entry.date,
+        entry.weather,
+        entry.mood,
+        entry.tags ?? "[]",
+        totalWordCount,
+        now,
+        now
+      );
 
-    const diaryId = Number(res.lastInsertRowid);
+      const diaryId = Number(res.lastInsertRowid);
 
-    // 为每段建 content + segment 行
-    const insertSegment = db.prepare(`
+      // 为每段建 content + segment 行
+      const insertSegment = db.prepare(`
       INSERT INTO diary_segments (diary_id, content_id, create_time, update_time)
       VALUES (?, ?, ?, ?)
     `);
-    segmentsContent.forEach(segContent => {
-      const contentId = ContentTable.createContent(db, {
-        content: segContent || [],
-        contracts: entry.contracts,
-        count: getContentLength(segContent || []),
+      segmentsContent.forEach(segContent => {
+        const contentId = ContentTable.createContent(db, {
+          content: segContent || [],
+          contracts: entry.contracts,
+          count: getContentLength(segContent || []),
+        });
+        insertSegment.run(diaryId, contentId, now, now);
       });
-      insertSegment.run(diaryId, contentId, now, now);
-    });
 
-    Operation.insertOperation(db, "diary-entry", "insert", diaryId, now);
+      Operation.insertOperation(db, "diary-entry", "insert", diaryId, now);
 
-    return this.getDiaryEntryById(db, diaryId);
+      return this.getDiaryEntryById(db, diaryId);
+    })();
   }
 
   static updateDiaryEntry(
     db: Database.Database,
-    entry: Partial<DiaryEntry> & { id: number },
+    entry: Partial<DiaryEntry> & { id: number; contracts?: ContentContractDictionary },
     ctx: CommandContext = fallbackCommandContext
   ): DiaryEntry {
-    const now = Date.now();
-    const existingEntry = this.getDiaryEntryById(db, entry.id);
+    return db.transaction(() => {
+      const now = Date.now();
+      const existingEntry = this.getDiaryEntryById(db, entry.id);
 
-    if (!existingEntry) {
-      throw new Error(`Diary entry with id ${entry.id} not found`);
-    }
+      if (!existingEntry) {
+        throw new Error(`Diary entry with id ${entry.id} not found`);
+      }
 
-    // 兼容旧调用方：整体 content 更新只覆盖首个 segment，不再隐式拆分多段。
-    if (entry.content !== undefined) {
-      this.updateFirstSegmentContent(db, entry.id, entry.content, ctx);
-    }
+      // 兼容旧调用方：整体 content 更新只覆盖首个 segment，不再隐式拆分多段。
+      if (entry.content !== undefined) {
+        this.updateFirstSegmentContent(db, entry.id, entry.content, ctx, entry.contracts);
+      }
 
-    // weather/mood/tags 更新
-    const updateFields: string[] = [];
-    const updateValues: unknown[] = [];
+      // weather/mood/tags 更新
+      const updateFields: string[] = [];
+      const updateValues: unknown[] = [];
 
-    if (entry.weather !== undefined) {
-      updateFields.push("weather = ?");
-      updateValues.push(entry.weather);
-    }
+      if (entry.weather !== undefined) {
+        updateFields.push("weather = ?");
+        updateValues.push(entry.weather);
+      }
 
-    if (entry.mood !== undefined) {
-      updateFields.push("mood = ?");
-      updateValues.push(entry.mood);
-    }
+      if (entry.mood !== undefined) {
+        updateFields.push("mood = ?");
+        updateValues.push(entry.mood);
+      }
 
-    if (entry.tags !== undefined) {
-      updateFields.push("tags = ?");
-      updateValues.push(entry.tags);
-    }
+      if (entry.tags !== undefined) {
+        updateFields.push("tags = ?");
+        updateValues.push(entry.tags);
+      }
 
-    updateFields.push("update_time = ?");
-    updateValues.push(now);
-    updateValues.push(entry.id);
+      updateFields.push("update_time = ?");
+      updateValues.push(now);
+      updateValues.push(entry.id);
 
-    db.prepare(`UPDATE diary_entries SET ${updateFields.join(", ")} WHERE id = ?`).run(
-      ...updateValues
-    );
+      db.prepare(`UPDATE diary_entries SET ${updateFields.join(", ")} WHERE id = ?`).run(
+        ...updateValues
+      );
 
-    if (entry.content !== undefined) {
-      this.syncDiaryWordCount(db, entry.id);
-    }
+      if (entry.content !== undefined) {
+        this.syncDiaryWordCount(db, entry.id);
+      }
 
-    Operation.insertOperation(db, "diary-entry", "update", entry.id, now);
+      Operation.insertOperation(db, "diary-entry", "update", entry.id, now);
 
-    return this.getDiaryEntryById(db, entry.id);
+      return this.getDiaryEntryById(db, entry.id);
+    })();
   }
 
   private static updateFirstSegmentContent(
     db: Database.Database,
     diaryId: number,
     content: Descendant[],
-    ctx: CommandContext = fallbackCommandContext
+    ctx: CommandContext = fallbackCommandContext,
+    contracts?: ContentContractDictionary
   ) {
     const [firstSegment] = this.getDiarySegmentsByDiaryId(db, diaryId);
     const now = Date.now();
@@ -417,6 +470,7 @@ export default class DiaryTable {
         firstSegment.contentId,
         {
           content,
+          contracts,
           count: getContentLength(content),
         },
         ctx
@@ -430,6 +484,7 @@ export default class DiaryTable {
 
     const contentId = ContentTable.createContent(db, {
       content,
+      contracts,
       count: getContentLength(content),
     });
     db.prepare(
@@ -438,18 +493,20 @@ export default class DiaryTable {
   }
 
   static deleteDiaryEntry(db: Database.Database, id: number): number {
-    const entry = this.getDiaryEntryById(db, id);
+    return db.transaction(() => {
+      const entry = this.getDiaryEntryById(db, id);
 
-    // 先删 segment 行解除外键，再递减对应 content 引用计数
-    if (entry) {
-      for (const segment of entry.segments) {
-        this.deleteSegmentInternal(db, segment.id);
+      // 先删 segment 行解除外键，再递减对应 content 引用计数
+      if (entry) {
+        for (const segment of entry.segments) {
+          this.deleteSegmentInternal(db, segment.id);
+        }
       }
-    }
 
-    const stmt = db.prepare("DELETE FROM diary_entries WHERE id = ?");
-    Operation.insertOperation(db, "diary-entry", "delete", id, Date.now());
-    return stmt.run(id).changes;
+      const stmt = db.prepare("DELETE FROM diary_entries WHERE id = ?");
+      Operation.insertOperation(db, "diary-entry", "delete", id, Date.now());
+      return stmt.run(id).changes;
+    })();
   }
 
   static getDiaryEntryById(db: Database.Database, id: number): DiaryEntry {
@@ -484,7 +541,7 @@ export default class DiaryTable {
   ): DiaryEntry[] {
     const stmt = db.prepare(`
       SELECT d.* FROM diary_entries d
-      WHERE d.type = ?
+      WHERE d.type = ? AND (d.content_id IS NOT NULL OR EXISTS(SELECT 1 FROM diary_segments s WHERE s.diary_id=d.id))
       ORDER BY d.date DESC
     `);
     const entries = stmt.all(type) as RawDiaryEntryRow[];
@@ -499,7 +556,7 @@ export default class DiaryTable {
   ): DiaryEntry[] {
     let query = `
       SELECT d.* FROM diary_entries d
-      WHERE d.date >= ? AND d.date <= ?
+      WHERE d.date >= ? AND d.date <= ? AND (d.content_id IS NOT NULL OR EXISTS(SELECT 1 FROM diary_segments s WHERE s.diary_id=d.id))
     `;
     const params: unknown[] = [startDate, endDate];
 
@@ -518,6 +575,7 @@ export default class DiaryTable {
   static getAllDiaryEntries(db: Database.Database): DiaryEntry[] {
     const stmt = db.prepare(`
       SELECT d.* FROM diary_entries d
+      WHERE d.content_id IS NOT NULL OR EXISTS(SELECT 1 FROM diary_segments s WHERE s.diary_id=d.id)
       ORDER BY d.date DESC
     `);
     const entries = stmt.all() as RawDiaryEntryRow[];
@@ -540,6 +598,7 @@ export default class DiaryTable {
       LEFT JOIN diary_segments s ON s.diary_id = d.id
       LEFT JOIN content_snapshots c ON s.content_id = c.id
       WHERE d.type = 'daily' AND d.date >= ? AND d.date < ?
+        AND (d.content_id IS NOT NULL OR EXISTS(SELECT 1 FROM diary_segments visible WHERE visible.diary_id=d.id))
       GROUP BY d.id, d.date
       ORDER BY d.date
     `);
@@ -560,7 +619,7 @@ export default class DiaryTable {
     const placeholders = dates.map(() => "?").join(",");
     let sql = `
       SELECT de.* FROM diary_entries de
-      WHERE de.date IN (${placeholders})
+      WHERE de.date IN (${placeholders}) AND (de.content_id IS NOT NULL OR EXISTS(SELECT 1 FROM diary_segments s WHERE s.diary_id=de.id))
     `;
 
     const params: unknown[] = [...dates];
@@ -672,31 +731,33 @@ export default class DiaryTable {
     db: Database.Database,
     params: { diaryId: number; content: Descendant[]; contracts?: ContentContractDictionary }
   ): DiarySegment {
-    const { diaryId, content } = params;
-    const now = Date.now();
-    const contentId = ContentTable.createContent(db, {
-      content: content || [],
-      contracts: params.contracts,
-      count: getContentLength(content || []),
-    });
+    return db.transaction(() => {
+      const { diaryId, content } = params;
+      const now = Date.now();
+      const contentId = ContentTable.createContent(db, {
+        content: content || [],
+        contracts: params.contracts,
+        count: getContentLength(content || []),
+      });
 
-    const res = db
-      .prepare(
-        `INSERT INTO diary_segments (diary_id, content_id, create_time, update_time) VALUES (?, ?, ?, ?)`
-      )
-      .run(diaryId, contentId, now, now);
+      const res = db
+        .prepare(
+          `INSERT INTO diary_segments (diary_id, content_id, create_time, update_time) VALUES (?, ?, ?, ?)`
+        )
+        .run(diaryId, contentId, now, now);
 
-    // 同步 diary_entries.word_count
-    this.syncDiaryWordCount(db, diaryId);
-    // bump update_time，让 FTS/vec reconcile 队列检测到内容变更
-    db.prepare(`UPDATE diary_entries SET update_time = ? WHERE id = ?`).run(now, diaryId);
-    Operation.insertOperation(db, "diary-entry", "update", diaryId, now);
+      // 同步 diary_entries.word_count
+      this.syncDiaryWordCount(db, diaryId);
+      // bump update_time，让 FTS/vec reconcile 队列检测到内容变更
+      db.prepare(`UPDATE diary_entries SET update_time = ? WHERE id = ?`).run(now, diaryId);
+      Operation.insertOperation(db, "diary-entry", "update", diaryId, now);
 
-    const created = this.getDiarySegmentById(db, Number(res.lastInsertRowid));
-    if (!created) {
-      throw new Error(`Failed to load created diary segment ${res.lastInsertRowid}`);
-    }
-    return created;
+      const created = this.getDiarySegmentById(db, Number(res.lastInsertRowid));
+      if (!created) {
+        throw new Error(`Failed to load created diary segment ${res.lastInsertRowid}`);
+      }
+      return created;
+    })();
   }
 
   /**
@@ -749,58 +810,68 @@ export default class DiaryTable {
 
   static updateDiarySegment(
     db: Database.Database,
-    params: { segmentId: number; content?: Descendant[]; tags?: string[] },
+    params: {
+      segmentId: number;
+      content?: Descendant[];
+      tags?: string[];
+      contracts?: ContentContractDictionary;
+    },
     ctx: CommandContext = fallbackCommandContext
   ): DiarySegment | null {
-    const { segmentId, content, tags } = params;
-    const seg = this.getDiarySegmentById(db, segmentId);
-    if (!seg) return null;
+    return db.transaction(() => {
+      const { segmentId, content, tags } = params;
+      const seg = this.getDiarySegmentById(db, segmentId);
+      if (!seg) return null;
 
-    // 内容挂协作会话时由会话负责写入（经投影落库），这里只维护 segment 元数据
-    if (content !== undefined && !contentSession(db, seg.contentId)) {
-      replaceColdContent(
-        db,
-        seg.contentId,
-        {
-          content,
-          count: getContentLength(content),
-        },
-        ctx
-      );
-    }
+      // 内容挂协作会话时由会话负责写入（经投影落库），这里只维护 segment 元数据
+      if (content !== undefined && !contentSession(db, seg.contentId)) {
+        replaceColdContent(
+          db,
+          seg.contentId,
+          {
+            content,
+            contracts: params.contracts,
+            count: getContentLength(content),
+          },
+          ctx
+        );
+      }
 
-    const now = Date.now();
-    // 标签与片段绑定：tags 传入时整体覆盖该 segment 的标签（normalize：去空/去重）
-    if (tags !== undefined) {
-      const normalized = [...new Set(tags.map(tag => tag.trim()).filter(Boolean))];
-      db.prepare(`UPDATE diary_segments SET tags = ? WHERE id = ?`).run(
-        JSON.stringify(normalized),
-        segmentId
-      );
-    }
-    db.prepare(`UPDATE diary_segments SET update_time = ? WHERE id = ?`).run(now, segmentId);
-    db.prepare(`UPDATE diary_entries SET update_time = ? WHERE id = ?`).run(now, seg.diaryId);
+      const now = Date.now();
+      // 标签与片段绑定：tags 传入时整体覆盖该 segment 的标签（normalize：去空/去重）
+      if (tags !== undefined) {
+        const normalized = [...new Set(tags.map(tag => tag.trim()).filter(Boolean))];
+        db.prepare(`UPDATE diary_segments SET tags = ? WHERE id = ?`).run(
+          JSON.stringify(normalized),
+          segmentId
+        );
+      }
+      db.prepare(`UPDATE diary_segments SET update_time = ? WHERE id = ?`).run(now, segmentId);
+      db.prepare(`UPDATE diary_entries SET update_time = ? WHERE id = ?`).run(now, seg.diaryId);
 
-    if (content !== undefined) {
-      this.syncDiaryWordCount(db, seg.diaryId);
-    }
-    Operation.insertOperation(db, "diary-entry", "update", seg.diaryId, now);
+      if (content !== undefined) {
+        this.syncDiaryWordCount(db, seg.diaryId);
+      }
+      Operation.insertOperation(db, "diary-entry", "update", seg.diaryId, now);
 
-    return this.getDiarySegmentById(db, segmentId);
+      return this.getDiarySegmentById(db, segmentId);
+    })();
   }
 
   static deleteDiarySegment(db: Database.Database, segmentId: number): number {
-    const seg = this.getDiarySegmentById(db, segmentId);
-    if (!seg) return 0;
+    return db.transaction(() => {
+      const seg = this.getDiarySegmentById(db, segmentId);
+      if (!seg) return 0;
 
-    const now = Date.now();
-    this.deleteSegmentInternal(db, segmentId);
-    this.syncDiaryWordCount(db, seg.diaryId);
-    // bump update_time，让 FTS/vec reconcile 队列检测到内容变更
-    db.prepare(`UPDATE diary_entries SET update_time = ? WHERE id = ?`).run(now, seg.diaryId);
+      const now = Date.now();
+      this.deleteSegmentInternal(db, segmentId);
+      this.syncDiaryWordCount(db, seg.diaryId);
+      // bump update_time，让 FTS/vec reconcile 队列检测到内容变更
+      db.prepare(`UPDATE diary_entries SET update_time = ? WHERE id = ?`).run(now, seg.diaryId);
 
-    Operation.insertOperation(db, "diary-entry", "update", seg.diaryId, now);
-    return 1;
+      Operation.insertOperation(db, "diary-entry", "update", seg.diaryId, now);
+      return 1;
+    })();
   }
 
   // ---- Segment 内部工具 ----
@@ -834,15 +905,7 @@ export default class DiaryTable {
   }
 
   private static syncDiaryWordCount(db: Database.Database, diaryId: number) {
-    const result = db
-      .prepare(
-        `SELECT COALESCE(SUM(c.count), 0) as total
-         FROM diary_segments s
-         LEFT JOIN content_snapshots c ON s.content_id = c.id
-         WHERE s.diary_id = ?`
-      )
-      .get(diaryId) as { total: number };
-    db.prepare(`UPDATE diary_entries SET word_count = ? WHERE id = ?`).run(result.total, diaryId);
+    db.prepare(wordCountSql).run({ id: diaryId });
   }
 
   // ---- 朋友圈流：扁平 segment + 标签设置 ----

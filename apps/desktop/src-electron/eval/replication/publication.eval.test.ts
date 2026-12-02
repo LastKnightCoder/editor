@@ -15,7 +15,10 @@ import {
 } from "@tau/db-schema/replication";
 import type { ReplicaStore } from "@tau/database-replication/store";
 import { peer, visible, policies } from "./fixture";
-import { referencedPublicationScopes } from "@tau/database-replication/publication-queue";
+import {
+  referencedPublicationScopes,
+  isReplicaFieldPublished,
+} from "@tau/database-replication/publication-queue";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -82,6 +85,38 @@ function text(row: LogicalRow, field: string) {
     throw new Error("测试记录缺少文本字段");
   return nativeValue(value.values[0]);
 }
+
+it("字段发布依据区分未证明基线、等待的本机贡献、封存与已接收事实", async () => {
+  const source = await queued(),
+    target = await queued(source.checkpoint(), ":memory:", "received-device");
+  const published = (store: ReplicaStore) =>
+    store.driver.db.transaction(() => {
+      const id = store.driver.db
+        .prepare("SELECT id FROM notes WHERE title='original'")
+        .pluck()
+        .get();
+      if (typeof id !== "bigint") throw new Error("发布依据测试记录缺少本机地址");
+      return isReplicaFieldPublished(
+        store.driver.db,
+        store.profile,
+        "notes",
+        [sqlValue(id)],
+        "body"
+      );
+    })();
+  expect(published(source)).toBe(false);
+  expect(published(target)).toBe(false);
+  source.write(db => db.exec("UPDATE notes SET body='prepared-state' WHERE id=7"));
+  expect(published(source)).toBe(false);
+  ready(source, noteScope(source, 7));
+  expect(published(source)).toBe(true);
+  for (const bytes of source.frames()) await target.receive(bytes);
+  target.reconcile();
+  expect(published(target)).toBe(true);
+  target.write(db => db.exec("UPDATE notes SET body='not-archived-state' WHERE title='original'"));
+  expect(published(target)).toBe(false);
+  expect(published(source)).toBe(true);
+});
 
 it("实际事务自动留下等待事件，新普通引用表沿声明归组，独立记录继续发送", async () => {
   const source = await queued(),

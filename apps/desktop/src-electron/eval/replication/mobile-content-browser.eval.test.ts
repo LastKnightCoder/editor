@@ -36,7 +36,15 @@ const logical = (db: Database.Database) =>
     .prepare(
       "SELECT row_key,COALESCE(materialized,baseline) value FROM replica_rows ORDER BY row_key"
     )
-    .all();
+    .all() as { row_key: string; value: Buffer }[];
+function expectLogicalEqual(actual: Database.Database, expected: Database.Database) {
+  const left = logical(actual),
+    right = logical(expected);
+  expect(left.map(row => row.row_key)).toEqual(right.map(row => row.row_key));
+  // 二进制仍比较全部字节，避免通用对象比较器逐属性遍历数千万个字节。
+  for (const [index, row] of left.entries())
+    expect(row.value.equals(right[index].value), `logical row: ${row.row_key}`).toBe(true);
+}
 function state(db: Database.Database, documentId: string) {
   const row = db
     .prepare(
@@ -87,6 +95,12 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
       sourceHash = hash(readFileSync(sourceFile));
     const directory = resolve("../../output/replica-business/mobile-content-browser", randomUUID());
     mkdirSync(directory, { recursive: true });
+    const startedAt = Date.now(),
+      progress = (stage: string, details: Record<string, unknown> = {}) =>
+        writeFileSync(
+          join(directory, "progress.json"),
+          JSON.stringify({ stage, elapsedMs: Date.now() - startedAt, ...details }, null, 2)
+        );
     const original = new Database(sourceFile, { readonly: true, fileMustExist: true }),
       file = join(directory, "main.db");
     await original.backup(file);
@@ -94,6 +108,10 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
     const db = new Database(file);
     ensureMainSchema(db);
     db.pragma("foreign_keys=ON");
+    const archivedBaselineVersions = Number(
+      db.prepare("SELECT count(*) FROM content_history_versions").pluck().get()
+    );
+    progress("source-open", { archivedBaselineVersions });
     const candidates = db
       .prepare(
         "SELECT document_id FROM content_documents ORDER BY length((SELECT state FROM content_document_states WHERE content_id=content_documents.content_id)),document_id"
@@ -134,7 +152,7 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
     expect(
       db.prepare("SELECT content FROM contents WHERE id=?").pluck().get(first.content_id)
     ).toBeNull();
-    const policies = noteValidationPolicies(readReplicationCatalog(db), false, true);
+    const policies = noteValidationPolicies(readReplicationCatalog(db), true, true);
     const captureTables = [
       ...new Set([
         ...Object.entries(policies)
@@ -260,6 +278,7 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
       };
       desktop = await create("desktop");
       full = await create("full");
+      progress("replicas-open");
       const peer = desktop;
       sync = new AutomaticReplicaSync(
         peer,
@@ -267,6 +286,7 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
         1,
         600000
       );
+      progress("checkpoint-publish");
       await sync.start();
       await server.listen();
       const address = server.httpServer?.address();
@@ -280,11 +300,13 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(`http://127.0.0.1:${address.port}/validation/replication/business.html`);
       await page.waitForFunction(() => Boolean(window.mobileBusiness), {}, { timeout: 30000 });
+      progress("worker-open");
       await page.evaluate(input => window.mobileBusiness.open(input), {
         scope: { database: "library", configuration },
         options: { policies, maxBatches: 31, projections: ["content"] as const },
         relayToken: relay.token,
       });
+      progress("worker-ready");
       const flush = async () => {
         await page.evaluate(() => window.mobileBusiness.flush());
         await sync?.flush();
@@ -462,20 +484,28 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
             value.doc.destroy();
           }
         }
-        expect(logical(db)).toEqual(logical(peer.driver.db));
+        expectLogicalEqual(db, peer.driver.db);
         expect(tasks(db)).toEqual(tasks(peer.driver.db));
         if (round % 4 === 3 && round !== 7) {
           await port.request({ action: "reopen" });
           reopens++;
           await flush();
         }
+        progress("round-complete", {
+          round,
+          writes,
+          faults,
+          reopens,
+          diagnostics: await page.evaluate(() => window.mobileBusiness.diagnostics()),
+        });
       }
+      progress("full-replay", { writes, faults, reopens });
       for (const frame of [...peer.frames()].reverse()) {
         await full.receive(frame);
         await full.receive(frame);
       }
       full.reconcile();
-      expect(logical(db)).toEqual(logical(full.driver.db));
+      expectLogicalEqual(db, full.driver.db);
       expect(tasks(db)).toEqual(tasks(full.driver.db));
       expect(db.prepare("SELECT count(*) FROM replica_capture_batches").pluck().get()).toBe(0);
       for (const connection of [db, peer.driver.db, full.driver.db]) {
@@ -505,6 +535,8 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
         contractsAndDocumentTasksEqual: true,
         initialBlockStorageUsed: true,
         remoteBlockResetVerified: true,
+        historyProfileIncluded: true,
+        archivedBaselineVersions,
         fullObjectiveComplete: false,
       };
       writeFileSync(join(directory, "summary.json"), JSON.stringify(report, null, 2));
@@ -512,6 +544,7 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
         resolve("../../output/replica-business/mobile-content-browser-latest.json"),
         JSON.stringify(report, null, 2)
       );
+      progress("complete", { writes, faults, reopens });
     } finally {
       await sync?.stop();
       await browser?.close();

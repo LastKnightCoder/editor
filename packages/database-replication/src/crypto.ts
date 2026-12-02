@@ -1,5 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2.js";
-import { Buffer } from "./bytes";
+import { Buffer, encodeUtf8 } from "./bytes";
 
 export const randomUUID = () => globalThis.crypto.randomUUID();
 export function createHash(algorithm: "sha256") {
@@ -7,7 +7,7 @@ export function createHash(algorithm: "sha256") {
   const hash = sha256.create();
   return {
     update(value: string | Uint8Array) {
-      hash.update(Uint8Array.from(typeof value === "string" ? Buffer.from(value) : value));
+      hash.update(Uint8Array.from(typeof value === "string" ? encodeUtf8(value) : value));
       return this;
     },
     digest(encoding: "hex"): string {

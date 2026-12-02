@@ -8,13 +8,175 @@ import {
   decodeReplicaEvent,
   sqlValue,
   nativeValue,
+  compileReplicationProfile,
+  type ReplicaValueCodec,
 } from "@tau/db-schema/replication";
+import { standardReplicaCodecs } from "@tau/collaboration/replication";
+import { readReplicationCatalog } from "@tau/database-replication/catalog";
+import { CodecRowAdmissions } from "@tau/database-replication/codec-admissions";
+import { createHash } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import { peer, exchange, visible, binding, policies } from "./fixture";
 import type { ReplicaStore } from "@tau/database-replication/store";
 import { ReplicaDriver } from "../../main/modules/database-replication/driver";
 
 const stores: ReplicaStore[] = [];
 const directories: string[] = [];
+
+it("纯准入复用仍复核二进制与缺失依赖，回滚和替换校验器不能沿用旧依据", async () => {
+  const driver = new ReplicaDriver({ nativeBinding: binding }),
+    db = driver.db;
+  try {
+    db.exec(
+      "CREATE TABLE originals(id TEXT PRIMARY KEY NOT NULL,bytes BLOB NOT NULL);CREATE TABLE receipts(id TEXT PRIMARY KEY NOT NULL,target TEXT NOT NULL,expected TEXT NOT NULL);INSERT INTO originals VALUES('source',X'0001');INSERT INTO receipts VALUES('receipt','source','\"0001\"')"
+    );
+    const profile = await compileReplicationProfile(
+      readReplicationCatalog(db),
+      { receipts: { codecs: { expected: "json-value@1" } } },
+      async bytes => createHash("sha256").update(bytes).digest("hex")
+    );
+    const rule: NonNullable<ReplicaValueCodec["rowValidation"]> = {
+      cacheable: true,
+      reads: ["originals"],
+      validate(row, read) {
+        const original = read("originals", [row.target]),
+          blocker = read("originals", [sqlValue("blocked")]);
+        if (
+          row.expected?.kind !== "text" ||
+          original?.bytes.kind !== "blob" ||
+          original.bytes.value !== JSON.parse(row.expected.value) ||
+          blocker
+        )
+          throw new Error("原件或缺失依赖已经改变");
+      },
+    };
+    const codecs = {
+      "json-value@1": { ...standardReplicaCodecs["json-value@1"], rowValidation: rule },
+    };
+    const make = (validation = rule) =>
+      new CodecRowAdmissions(
+        db,
+        profile,
+        validation === rule
+          ? codecs
+          : {
+              "json-value@1": {
+                ...standardReplicaCodecs["json-value@1"],
+                rowValidation: validation,
+              },
+            }
+      );
+    const admissions = make();
+    admissions.prepare()();
+    const equivalent = await compileReplicationProfile(
+      readReplicationCatalog(db),
+      { receipts: { codecs: { expected: "json-value@1" } } },
+      async bytes => createHash("sha256").update(bytes).digest("hex")
+    );
+    const other = driver.fork(db.serialize());
+    try {
+      const isolated = new CodecRowAdmissions(other.db, equivalent, codecs);
+      isolated.prepare()();
+      other.db.exec("UPDATE originals SET bytes=X'0004' WHERE id='source'");
+      expect(() => isolated.prepare([{ table: "originals", key: [sqlValue("source")] }])).toThrow(
+        "原件或缺失依赖已经改变"
+      );
+      expect(() => new CodecRowAdmissions(other.db, equivalent, codecs).prepare()).toThrow(
+        "原件或缺失依赖已经改变"
+      );
+      expect(() => admissions.prepare()()).not.toThrow();
+    } finally {
+      other.close();
+    }
+    expect(() => make().prepare()()).not.toThrow();
+    expect(() =>
+      db.transaction(() => {
+        db.exec("UPDATE originals SET bytes=X'0002' WHERE id='source'");
+        expect(() =>
+          admissions.prepare([{ table: "originals", key: [sqlValue("source")] }])
+        ).toThrow("原件或缺失依赖已经改变");
+        expect(() => make().prepare()).toThrow("原件或缺失依赖已经改变");
+        throw new Error("rollback");
+      })()
+    ).toThrow("rollback");
+    expect(() => admissions.prepare()()).not.toThrow();
+    db.exec("INSERT INTO originals VALUES('blocked',X'00')");
+    expect(() => admissions.prepare([{ table: "originals", key: [sqlValue("blocked")] }])).toThrow(
+      "原件或缺失依赖已经改变"
+    );
+    db.exec("DELETE FROM originals WHERE id='blocked';UPDATE receipts SET expected='\"0003\"'");
+    expect(() => make().prepare()).toThrow("原件或缺失依赖已经改变");
+    db.exec("UPDATE receipts SET expected='\"0001\"'");
+    expect(() => make().prepare()()).not.toThrow();
+    expect(() =>
+      make({
+        ...rule,
+        validate() {
+          throw new Error("新校验规则");
+        },
+      }).prepare()
+    ).toThrow("新校验规则");
+    expect(db.prepare("SELECT bytes FROM originals").pluck().get()).toEqual(Buffer.from([0, 1]));
+  } finally {
+    driver.close();
+  }
+});
+
+it("未声明纯校验的规则每次读取当前外部条件，异步校验不能冒充事务内通过", async () => {
+  const driver = new ReplicaDriver({ nativeBinding: binding }),
+    db = driver.db;
+  try {
+    db.exec(
+      "CREATE TABLE facts(id TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL);INSERT INTO facts VALUES('one','1')"
+    );
+    const profile = await compileReplicationProfile(
+      readReplicationCatalog(db),
+      { facts: { codecs: { value: "json-value@1" } } },
+      async bytes => createHash("sha256").update(bytes).digest("hex")
+    );
+    let permitted = true;
+    const rule: NonNullable<ReplicaValueCodec["rowValidation"]> = {
+      reads: [],
+      validate() {
+        if (!permitted) throw new Error("当前不允许接纳");
+      },
+    };
+    const codecs = {
+      "json-value@1": { ...standardReplicaCodecs["json-value@1"], rowValidation: rule },
+    };
+    const make = (validation = rule) =>
+      new CodecRowAdmissions(
+        db,
+        profile,
+        validation === rule
+          ? codecs
+          : {
+              "json-value@1": {
+                ...standardReplicaCodecs["json-value@1"],
+                rowValidation: validation,
+              },
+            }
+      );
+    const original = make();
+    original.prepare()();
+    permitted = false;
+    expect(() => make().prepare()).toThrow("当前不允许接纳");
+    expect(() => make({ reads: [], async validate() {} }).prepare()).toThrow(
+      "存储类型校验必须同步完成"
+    );
+    expect(() =>
+      make({
+        reads: [],
+        async validate() {
+          throw new Error("late validation rejection");
+        },
+      }).prepare()
+    ).toThrow("存储类型校验必须同步完成");
+    await setImmediate();
+  } finally {
+    driver.close();
+  }
+});
 
 it("候选耗尽本机编号后回滚预留，后续独立事务仍可使用剩余编号", async () => {
   const initial = await peer(undefined, ":memory:", "seed", {
