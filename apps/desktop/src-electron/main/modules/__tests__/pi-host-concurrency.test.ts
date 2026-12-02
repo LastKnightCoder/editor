@@ -269,10 +269,6 @@ it("旧位置的原生回调不能借重新定位接管新目录", async () => {
   mocks.assemble.mockResolvedValue(hosted);
   const created = await Host.create(client, { ...request("first"), databaseName: "stale" });
   expect(created.ok, created.error).toBe(true);
-  const moved = join(mocks.root, "libraries", "stale-moved");
-  renameSync(location.root, moved);
-  await libraryRegistry.commitMove(location.name, location.locationId, moved, randomUUID(), true);
-  hosted.sessionFile = join(moved, "sessions", "stale", "chat.jsonl");
   const options = must(mocks.assemble.mock.calls.at(-1), "runtime allocation")[0] as {
     onCheckpoint(
       view: ReturnType<typeof session>,
@@ -280,20 +276,25 @@ it("旧位置的原生回调不能借重新定位接管新目录", async () => {
       phase: "transitioning"
     ): void;
   };
-  expect(() =>
-    options.onCheckpoint(
-      hosted,
-      {
-        runtimeId: "runtime",
-        generation: "generation",
-        workspaceId: "stale",
-        sessionId: "chat",
-        epoch: "epoch",
-        revision: "revision",
-      },
-      "transitioning"
-    )
-  ).toThrowError(expect.objectContaining({ code: "stale-location" }));
+  const context: AgentControlContext = {
+    runtimeId: "runtime",
+    generation: "generation",
+    workspaceId: "stale",
+    sessionId: "chat",
+    epoch: "epoch",
+    revision: "revision",
+  };
+  options.onCheckpoint(hosted, context, "transitioning");
+  const moved = join(mocks.root, "libraries", "stale-moved");
+  renameSync(location.root, moved);
+  await libraryRegistry.commitMove(location.name, location.locationId, moved, randomUUID(), true);
+  expect(() => options.onCheckpoint(hosted, context, "transitioning")).toThrowError(
+    expect.objectContaining({ code: "stale-location" })
+  );
+  hosted.sessionFile = join(moved, "sessions", "stale", "chat.jsonl");
+  expect(() => options.onCheckpoint(hosted, context, "transitioning")).toThrowError(
+    expect.objectContaining({ code: "stale-location" })
+  );
   expect((await Host.prompt("first", "继续")).ok).toBe(false);
   expect(hosted.prompt).not.toHaveBeenCalled();
 });

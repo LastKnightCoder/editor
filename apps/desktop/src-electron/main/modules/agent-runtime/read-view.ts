@@ -146,20 +146,23 @@ export class PiSessionReadView {
           : []
       ),
     getHeader: () => (this.checkpoint ? structuredClone(this.checkpoint.history.header) : null),
-    getSessionId: () => this.current.sessionId,
-    getSessionFile: () => this.current.sessionFile,
-    getCwd: () => this.current.cwd,
-    getLeafId: () => this.current.history.leafId,
+    getSessionId: () => this.requireCheckpoint().sessionId,
+    getSessionFile: () => this.requireCheckpoint().sessionFile,
+    getCwd: () => this.requireCheckpoint().cwd,
+    getLeafId: () => this.requireCheckpoint().history.leafId,
   };
 
-  get current(): PiSessionCheckpoint {
+  private requireCheckpoint(): PiSessionCheckpoint {
     if (!this.checkpoint) throw new AgentProtocolError("SESSION_STARTING", "会话投影尚未就绪");
-    return structuredClone(this.checkpoint);
+    return this.checkpoint;
+  }
+
+  get current(): PiSessionCheckpoint {
+    return structuredClone(this.requireCheckpoint());
   }
 
   get status(): Omit<PiSessionCheckpoint, "history"> {
-    if (!this.checkpoint) throw new AgentProtocolError("SESSION_STARTING", "会话投影尚未就绪");
-    const { history: _history, ...status } = this.checkpoint;
+    const { history: _history, ...status } = this.requireCheckpoint();
     return structuredClone(status);
   }
 
@@ -185,17 +188,30 @@ export class PiSessionReadView {
           next.history.baseId)
     )
       throw new AgentProtocolError("PROJECTION_CONFLICT", "会话投影基线不一致");
-    const entries = next.history.reset
-      ? next.history.entries
-      : [...this.entries.slice(0, next.history.baseSize), ...next.history.entries];
-    if (next.history.leafId !== null && !entries.some(entry => entry.id === next.history.leafId))
+    const historyChanged =
+      next.history.reset ||
+      next.history.baseSize !== this.entries.length ||
+      next.history.entries.length > 0;
+    // 边界解析已复制新增记录；流式状态更新复用已接纳的历史。
+    const entries = !historyChanged
+      ? this.entries
+      : next.history.reset
+        ? next.history.entries
+        : [...this.entries.slice(0, next.history.baseSize), ...next.history.entries];
+    if (
+      next.history.leafId !== null &&
+      !(historyChanged
+        ? entries.some(entry => entry.id === next.history.leafId)
+        : this.manager?.getEntry(next.history.leafId))
+    )
       throw new AgentProtocolError("PROJECTION_CONFLICT", "会话投影缺少叶子记录");
-    this.entries = structuredClone(entries);
-    if (next.history.reset || next.history.entries.length)
-      this.manager = SessionManager.inMemory(next.cwd, { id: next.sessionId }, [
-        next.history.header,
-        ...this.entries,
-      ]);
+    const manager = historyChanged
+      ? SessionManager.inMemory(next.cwd, { id: next.sessionId }, [next.history.header, ...entries])
+      : this.manager;
+    if (next.history.leafId === null) manager?.resetLeaf();
+    else manager?.branch(next.history.leafId);
+    this.entries = entries;
+    this.manager = manager;
     if (!same) this.streamingMessage = undefined;
     this.checkpoint = next;
     return true;

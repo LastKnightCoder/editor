@@ -34,6 +34,7 @@
     "test:perf-cpu": "cross-env TAU_PERF_BENCH=1 node scripts/verify-perf-cpu.mjs",
     "perf:symbolicate": "node scripts/perf-symbolicate.mjs",
     "bench:perf-diagnostics": "cross-env TAU_PERF_BENCH=1 node scripts/bench-perf-diagnostics.mjs",
+    "bench:pi-session": "cross-env TAU_PERF_BENCH=1 node scripts/bench-pi-session.mjs",
     "bench:project-tree": "cross-env TAU_PROJECT_TREE_STRESS=1 node scripts/bench-project-tree.mjs",
     "build:native-speech": "node scripts/build-native-speech.mjs",
     "preview:ppt": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/preview-ppt-templates.mjs",

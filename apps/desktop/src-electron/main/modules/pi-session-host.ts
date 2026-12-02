@@ -1410,15 +1410,23 @@ class PiSessionHostModule {
           const next = { ...context, file: view.sessionFile };
           if (hosted.resourceContext)
             libraryRegistry.location(hosted.databaseName, hosted.resourceContext.locationId);
-          const library =
-            PiSessionHostModule.libraryForSessionFile(view.sessionFile) ??
-            (hosted.resourceContext ? context.workspaceId : undefined);
-          const nextResourceContext = library
-            ? resourceContextForLocation(libraryRegistry.location(library))
-            : undefined;
+          const previous = hosted.runtimeContext;
+          if (
+            !previous ||
+            previous.workspaceId !== context.workspaceId ||
+            previous.sessionId !== context.sessionId ||
+            previous.epoch !== context.epoch ||
+            previous.file !== next.file
+          ) {
+            const library =
+              PiSessionHostModule.libraryForSessionFile(next.file) ??
+              (hosted.resourceContext ? context.workspaceId : undefined);
+            hosted.resourceContext = library
+              ? resourceContextForLocation(libraryRegistry.location(library))
+              : undefined;
+          }
           hosted.runtimeContext = next;
           hosted.databaseName = context.workspaceId;
-          hosted.resourceContext = nextResourceContext;
           if (
             systemPromptRef.memoryDatabase &&
             systemPromptRef.memoryDatabase !== context.workspaceId
