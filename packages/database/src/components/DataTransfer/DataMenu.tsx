@@ -33,7 +33,7 @@ const DataMenu = ({
   const viewName = useDatabaseStore(
     state => state.views.find(view => view.id === state.activeViewId)?.name
   );
-  const rowCount = useDatabaseStore(state => state.projection.rows.length);
+  const rowCount = useDatabaseStore(state => state.projection.allRows.length);
   const totalRows = useDatabaseStore(state => state.rows.length);
   const visibleColumns = useDatabaseStore(state => state.projection.columnIds.length);
   const buttonRef = useRef<HTMLButtonElement>(null);

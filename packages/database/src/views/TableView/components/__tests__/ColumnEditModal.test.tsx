@@ -6,7 +6,7 @@ import PluginManager from "../../../../PluginManager";
 import { builtInPlugins } from "../../../../plugins";
 import { createDatabaseStore } from "../../../../DatabaseStore";
 import { DatabaseContext } from "../../../../DatabaseContext";
-import type { CellPlugin, ColumnDef, RowData } from "../../../../types";
+import type { CellPlugin, ColumnDef, ColumnCellValue, RowData } from "../../../../types";
 
 let root: Root | undefined;
 let host: HTMLDivElement;
@@ -36,12 +36,15 @@ const renderModal = (options: {
   columns?: ColumnDef[];
   rows?: RowData[];
   pluginManager?: PluginManager;
+  initialTitle?: string;
+  initialType?: string;
+  initialTitleTouched?: boolean;
 }) => {
   const pluginManager = options.pluginManager ?? buildPluginManager();
   const columns = options.columns ?? [];
   const rows = options.rows ?? [];
   const store = createDatabaseStore(columns, rows, undefined, undefined, undefined, pluginManager);
-  const onSave = vi.fn<(column: Partial<ColumnDef>) => void>();
+  const onSave = vi.fn<(column: Partial<ColumnDef>, cellValues?: ColumnCellValue[]) => void>();
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -51,6 +54,9 @@ const renderModal = (options: {
         <ColumnEditModal
           open
           column={options.column ?? null}
+          initialTitle={options.initialTitle ?? "列名"}
+          initialType={options.initialType}
+          initialTitleTouched={options.initialTitleTouched}
           onCancel={() => {}}
           onSave={onSave}
           theme="light"
@@ -83,19 +89,12 @@ const bodyButton = (text: string) =>
 const bodyText = (text: string) =>
   Array.from(document.body.querySelectorAll("*")).find(el => el.textContent?.trim() === text);
 
-/** 列类型选择：弹窗主体内第一个 combobox 是类型下拉 */
 const pickType = async (label: string) => {
-  const trigger = document.body.querySelector('button[role="combobox"]');
-  expect(trigger).toBeTruthy();
-  click(trigger!);
-  let option: Element | undefined;
-  await act(async () => {
-    option = Array.from(document.body.querySelectorAll('[role="option"]')).find(el =>
-      el.textContent?.includes(label)
-    );
-  });
-  expect(option).toBeTruthy();
-  click(option!);
+  const option = Array.from(document.body.querySelectorAll('[role="radio"]')).find(
+    el => el.textContent?.trim() === label
+  );
+  if (!option) throw new Error(`找不到字段类型 ${label}`);
+  await act(async () => click(option));
 };
 
 const clickSave = () => {
@@ -105,6 +104,71 @@ const clickSave = () => {
 };
 
 describe("ColumnEditModal（字段声明配置面板）", () => {
+  it("再次点击已选类型保留新增选项草稿，保存后不丢选项", async () => {
+    const column: ColumnDef = {
+      id: "s",
+      title: "状态",
+      type: "select",
+      width: 137,
+      config: { options: [{ id: "old", name: "原选项", color: "blue" }] },
+    };
+    const onSave = renderModal({ column });
+    const input = document.body.querySelector<HTMLInputElement>(
+      'input[placeholder="输入后按回车新增"]'
+    );
+    if (!input) throw new Error("缺少选项输入框");
+    typeInto(input, "新选项");
+    await act(async () =>
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+      )
+    );
+    await pickType("单选");
+    clickSave();
+    const saved = onSave.mock.calls[0][0];
+    expect(
+      (saved.config as { options: { name: string }[] }).options.map(option => option.name)
+    ).toEqual(["原选项", "新选项"]);
+    expect(saved.width).toBe(137);
+  });
+
+  it.each([false, true])("配置面板建议名称只替换自动名称且会避重，用户已改名=%s", touched => {
+    const pluginManager = buildPluginManager();
+    pluginManager.registerPlugin({
+      type: "acme.configurable",
+      name: "配置字段",
+      Renderer: () => null,
+      ConfigPanel: ({ onSuggestTitle }) => (
+        <button onClick={() => onSuggestTitle?.("People")}>选择目标</button>
+      ),
+    });
+    const onSave = renderModal({
+      pluginManager,
+      initialTitle: touched ? "My title" : "配置字段",
+      initialType: "acme.configurable",
+      initialTitleTouched: touched,
+      columns: [{ id: "existing", type: "text", title: "People" }],
+    });
+    const target = bodyButton("选择目标");
+    if (!target) throw new Error("缺少配置动作");
+    click(target);
+    clickSave();
+    expect(onSave.mock.calls[0][0].title).toBe(touched ? "My title" : "People 2");
+  });
+
+  it("数字格式草稿重复选类型后仍生效，百分比换算与配置一起提交", async () => {
+    const column: ColumnDef = { id: "n", title: "比例", type: "number", width: 173 };
+    const onSave = renderModal({ column, columns: [column], rows: [{ id: "r", n: 80 }] });
+    const percent = [...document.querySelectorAll("button[aria-pressed]")].find(button =>
+      button.textContent?.includes("百分比")
+    );
+    if (!percent) throw new Error("缺少百分比格式入口");
+    click(percent);
+    await pickType("数字");
+    clickSave();
+    expect(onSave.mock.calls[0][0]).toMatchObject({ width: 173, config: { format: "percent" } });
+    expect(onSave.mock.calls[0][1]).toEqual([{ rowId: "r", value: 0.8 }]);
+  });
   it("新建 select：切类型后落默认 config { options: [] }", async () => {
     const onSave = renderModal({});
     await pickType("单选");
@@ -113,7 +177,6 @@ describe("ColumnEditModal（字段声明配置面板）", () => {
       {
         title: "列名",
         type: "select",
-        width: 200,
         config: { options: [] },
       },
       undefined
@@ -128,7 +191,6 @@ describe("ColumnEditModal（字段声明配置面板）", () => {
       {
         title: "列名",
         type: "multiSelect",
-        width: 200,
         config: { options: [] },
       },
       undefined
@@ -143,7 +205,6 @@ describe("ColumnEditModal（字段声明配置面板）", () => {
       {
         title: "列名",
         type: "date",
-        width: 200,
         config: { showTime: false, isRange: false, sortField: "start", groupField: "start" },
       },
       undefined
@@ -154,7 +215,7 @@ describe("ColumnEditModal（字段声明配置面板）", () => {
     const onSave = renderModal({});
     clickSave();
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onSave.mock.calls[0][0]).toEqual({ title: "列名", type: "text", width: 200 });
+    expect(onSave.mock.calls[0][0]).toEqual({ title: "列名", type: "text" });
   });
 
   it("编辑 select：回填已有选项，回车新增、点 × 删除后保存", () => {

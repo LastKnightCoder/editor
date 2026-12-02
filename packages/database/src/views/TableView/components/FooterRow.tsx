@@ -23,6 +23,7 @@ import {
 } from "../../../components/FormulaBuilder/model";
 
 interface FooterRowProps {
+  formulaContext?: FormulaContext;
   columns: ColumnDef[];
   columnOrder: string[];
   columnWidths: Record<string, number>;
@@ -280,6 +281,7 @@ const FooterCell: React.FC<{
 /** 表尾汇总行：吸底、随列横向滚动；未配置的格悬停才显示「汇总」入口 */
 const FooterRow: React.FC<FooterRowProps> = memo(
   ({
+    formulaContext,
     columns,
     columnOrder,
     columnWidths,
@@ -291,8 +293,8 @@ const FooterRow: React.FC<FooterRowProps> = memo(
     onChange,
   }) => {
     const ctx = useMemo(
-      () => createFormulaContext(columns, pluginManager),
-      [columns, pluginManager]
+      () => formulaContext ?? createFormulaContext(columns, pluginManager),
+      [formulaContext, columns, pluginManager]
     );
     if (readonly && !footer) return null;
 

@@ -18,6 +18,8 @@ import ColumnHeader from "./components/ColumnHeader";
 import ColumnEditModal from "./components/ColumnEditModal";
 import RowDetailModal from "../../components/RowDetailModal";
 import Row from "./components/Row";
+import GroupHeaderRow from "./components/GroupHeaderRow";
+import InlineColumnCreator from "./components/InlineColumnCreator";
 import FooterRow from "./components/FooterRow";
 import SelectionStatus from "./components/SelectionStatus";
 import BatchActionBar from "./components/BatchActionBar";
@@ -26,11 +28,19 @@ import FillOptionsButton from "./components/FillOptionsPopover";
 import { useFillPointer, type FillPointer } from "./useFillPointer";
 import { Check, Minus, Plus } from "lucide-react";
 import { Tooltip, ConfirmDialog, Button, isEditableTarget, toast, cn } from "@tau/ui";
-import { builtInAggregateRegistry } from "../../core/formula";
+import { builtInAggregateRegistry, createFormulaContext } from "../../core/formula";
 import { RELATION_TYPE, relationColumnIssue, relationConfigOf } from "../../core/relations";
 import { rangeBetween, type CellRange } from "../../core/selection";
 import { acceptsCellText } from "../../core/cells";
 import { emptyCellChanges } from "../../core/cellChanges";
+import { getViewOptions } from "../../core/viewOptions";
+import {
+  TABLE_ROW_HEIGHT,
+  buildTableVirtualItems,
+  canAddRowInGroup,
+  groupInitialCellValue,
+} from "../../core/tableGroups";
+import type { InsertColumnAnchor } from "../../DatabaseStore";
 import {
   canFillColumn,
   combinedFillRange,
@@ -43,16 +53,12 @@ import {
 } from "../../core/fill";
 import { editableColumnsOf, planBatchEdit, type BatchEditAction } from "../../core/batchEdit";
 import { cloneRowsForDuplicate } from "../../core/duplicate";
-import type { DatabaseViewComponentProps } from "../types";
+import type { DatabaseViewComponentProps, RowGroup } from "../types";
 import { useDatabaseI18n } from "../../i18n";
 
 type TableViewProps = DatabaseViewComponentProps;
 
 type FillDragState = { source: CellRange; pointer: CellCoord | null; altKey: boolean };
-
-const emptyOnCellChange = () => {
-  // no-op
-};
 
 const emptyStartResize = () => {
   // no-op
@@ -107,6 +113,9 @@ const TableView: React.FC<TableViewProps> = memo(
       setBatchFeedback,
       footer,
       setFooter,
+      viewConfig,
+      setViewOptions,
+      requestCellReveal,
     } = useDatabaseStore(state => ({
       selectedCell: state.selectedCell,
       editingCell: state.editingCell,
@@ -139,6 +148,9 @@ const TableView: React.FC<TableViewProps> = memo(
       setBatchFeedback: state.setBatchFeedback,
       footer: state.viewConfig.footer,
       setFooter: state.setFooter,
+      viewConfig: state.viewConfig,
+      setViewOptions: state.setViewOptions,
+      requestCellReveal: state.requestCellReveal,
     }));
 
     const [confirmDeleteRowIds, setConfirmDeleteRowIds] = useState<string[] | null>(null);
@@ -205,6 +217,17 @@ const TableView: React.FC<TableViewProps> = memo(
 
     const [columnEditOpen, setColumnEditOpen] = useState(false);
     const [editingColumnId, setEditingColumnId] = useState<string | null>(null);
+    const [columnModalInitial, setColumnModalInitial] = useState<{
+      title?: string;
+      type?: string;
+      titleTouched?: boolean;
+      insert?: InsertColumnAnchor;
+    } | null>(null);
+    const [inlineColumnState, setInlineColumnState] = useState<{
+      anchor: HTMLElement | null;
+      insert?: InsertColumnAnchor;
+    } | null>(null);
+    const addColumnBtnRef = useRef<HTMLButtonElement>(null);
     const { detailRowId, openRowDetail, closeRowDetail } = useRowDetail(onRowDetailOpen);
 
     const handleMoveColumn = useMemoizedFn((columnId: string, targetId: string) => {
@@ -243,13 +266,36 @@ const TableView: React.FC<TableViewProps> = memo(
     });
 
     const handleAddColumn = useMemoizedFn(() => {
-      if (!allowAddColumn) return;
+      if (!allowAddColumn || readonly) return;
       setEditingColumnId(null);
+      setColumnModalInitial(null);
       setColumnEditOpen(true);
     });
 
+    const handleOpenInlineColumn = useMemoizedFn(
+      (anchor: HTMLElement | null, insert?: InsertColumnAnchor) => {
+        if (!allowAddColumn || readonly) return;
+        setInlineColumnState({ anchor, insert });
+      }
+    );
+
+    const handleQuickCreateColumn = useMemoizedFn((payload: { title: string; type: string }) => {
+      if (!allowAddColumn || readonly) return;
+      addColumn({ title: payload.title, type: payload.type }, inlineColumnState?.insert);
+    });
+
+    const handleInsertColumnLeft = useMemoizedFn((columnId: string, anchor: HTMLElement | null) => {
+      handleOpenInlineColumn(anchor, { beforeColumnId: columnId });
+    });
+    const handleInsertColumnRight = useMemoizedFn(
+      (columnId: string, anchor: HTMLElement | null) => {
+        handleOpenInlineColumn(anchor, { afterColumnId: columnId });
+      }
+    );
+
     const handleEditColumn = useMemoizedFn((columnId: string) => {
       setEditingColumnId(columnId);
+      setColumnModalInitial(null);
       setColumnEditOpen(true);
     });
 
@@ -259,14 +305,18 @@ const TableView: React.FC<TableViewProps> = memo(
           editColumn(editingColumnId, columnData, cellValues);
         } else {
           if (!allowAddColumn) return;
-          addColumn({
-            title: columnData.title || `列 ${storeColumns.length + 1}`,
-            type: columnData.type || "text",
-            ...columnData,
-          });
+          addColumn(
+            {
+              title: columnData.title || `列 ${storeColumns.length + 1}`,
+              type: columnData.type || "text",
+              ...columnData,
+            },
+            columnModalInitial?.insert
+          );
         }
         setColumnEditOpen(false);
         setEditingColumnId(null);
+        setColumnModalInitial(null);
       }
     );
 
@@ -309,6 +359,13 @@ const TableView: React.FC<TableViewProps> = memo(
     const checkedRowSet = useMemo(() => new Set(checkedRowIds), [checkedRowIds]);
 
     const dragAnchor = useRef<CellCoord | null>(null);
+    const previousProjection = useRef(projection);
+    useLayoutEffect(() => {
+      if (previousProjection.current === projection) return;
+      previousProjection.current = projection;
+      dragAnchor.current = null;
+      if (fillDragRef.current) setFillDrag(null);
+    }, [projection, setFillDrag]);
     const handleCellPointerDown = useMemoizedFn(
       (rowId: string, columnId: string, extend: boolean) => {
         if (extend) {
@@ -563,6 +620,10 @@ const TableView: React.FC<TableViewProps> = memo(
       }
     });
 
+    const handleDuplicateRow = useMemoizedFn((rowId: string) => {
+      void handleDuplicateRows([rowId]);
+    });
+
     const localDeleteImpact = useMemo(() => {
       if (!confirmDeleteRowIds?.length) return null;
       const targetSet = new Set(confirmDeleteRowIds);
@@ -749,7 +810,109 @@ const TableView: React.FC<TableViewProps> = memo(
 
     const { groups: groupedRows, grouped: isGrouped, columnIds: visibleColumnOrder } = projection;
 
-    const searchActive = useDatabaseStore(state => state.query.searchResults !== null);
+    /* ---------- 分组折叠态（持久化在 viewOptions.table.collapsedGroups） ---------- */
+    const tableOptions = useMemo(
+      () => getViewOptions<{ collapsedGroups?: string[] }>(viewConfig, "table") ?? {},
+      [viewConfig]
+    );
+    const collapsedGroupSet = projection.collapsedGroups;
+    const collapsedGroups = useMemo(() => [...collapsedGroupSet], [collapsedGroupSet]);
+
+    const setCollapsedGroups = useMemoizedFn((next: string[]) => {
+      setViewOptions("table", { ...tableOptions, collapsedGroups: next });
+    });
+
+    const handleToggleGroupCollapse = useMemoizedFn((groupKey: string) => {
+      const next = collapsedGroupSet.has(groupKey)
+        ? collapsedGroups.filter(key => key !== groupKey)
+        : [...collapsedGroups, groupKey];
+      setCollapsedGroups(next);
+    });
+
+    const handleCollapseAllGroups = useMemoizedFn(() => {
+      const allKeys = groupedRows
+        .filter(group => group.key !== "__all__" && group.column)
+        .map(group => group.key);
+      setCollapsedGroups(allKeys);
+    });
+
+    const handleExpandAllGroups = useMemoizedFn(() => {
+      setCollapsedGroups([]);
+    });
+
+    const handleAddRowInGroup = useMemoizedFn((group: RowGroup) => {
+      if (
+        !allowAddRow ||
+        config?.allowAddRowInGroup === false ||
+        !group.column ||
+        !canAddRowInGroup(group.column, pluginManager)
+      )
+        return;
+      const initialVal = groupInitialCellValue(
+        group.column,
+        group,
+        viewConfig.groupBy?.granularity ?? "month",
+        pluginManager
+      );
+      if (initialVal === undefined) return;
+      if (collapsedGroupSet.has(group.key)) {
+        setCollapsedGroups(collapsedGroups.filter(key => key !== group.key));
+      }
+      const rowData: Partial<RowData> = { [group.column.id]: initialVal };
+      if (onRowAdd) {
+        onRowAdd(rowData);
+        return;
+      }
+      const lastRow = group.rows[group.rows.length - 1];
+      const newId = addRow(rowData, lastRow ? { afterRowId: lastRow.id } : undefined);
+      const primaryColId = storeColumns.find(col => col.isPrimary)?.id ?? visibleColumnOrder[0];
+      if (primaryColId) {
+        if (!storeApi?.getState().projection.rowIds.includes(newId))
+          toast.info(t("table.row.addedOutsideView"));
+        requestCellReveal({ rowId: newId, columnId: primaryColId });
+      }
+    });
+
+    const groupingAllowsInsert =
+      !isGrouped ||
+      (config?.allowAddRowInGroup !== false &&
+        groupedRows.every(group => !group.column || canAddRowInGroup(group.column, pluginManager)));
+    const canInsertPositionalRow =
+      allowAddRow && !onRowAdd && projection.canReorder && groupingAllowsInsert;
+    const positionalRowData = (rowId: string): Partial<RowData> => {
+      const group = groupedRows.find(item => item.rows.some(row => row.id === rowId));
+      if (!isGrouped || !group?.column) return {};
+      return {
+        [group.column.id]:
+          groupInitialCellValue(
+            group.column,
+            group,
+            viewConfig.groupBy?.granularity,
+            pluginManager
+          ) ?? null,
+      };
+    };
+    const revealInsertedRow = (rowId: string) => {
+      const primaryColId = storeColumns.find(col => col.isPrimary)?.id ?? visibleColumnOrder[0];
+      if (!primaryColId) return;
+      if (!storeApi?.getState().projection.rowIds.includes(rowId))
+        toast.info(t("table.row.addedOutsideView"));
+      requestCellReveal({ rowId, columnId: primaryColId });
+    };
+    const handleInsertRowAbove = useMemoizedFn((rowId: string) => {
+      if (!canInsertPositionalRow) return;
+      const newId = addRow(positionalRowData(rowId), { beforeRowId: rowId });
+      revealInsertedRow(newId);
+    });
+    const handleInsertRowBelow = useMemoizedFn((rowId: string) => {
+      if (!canInsertPositionalRow) return;
+      const newId = addRow(positionalRowData(rowId), { afterRowId: rowId });
+      revealInsertedRow(newId);
+    });
+
+    const searchActive = useDatabaseStore(
+      state => state.query.searchResults !== null || Boolean(state.query.text.trim())
+    );
     const sortCount = useDatabaseStore(state => state.viewConfig.sorts.length);
     // 排序/搜索/只读时投影禁用手动排序（canReorder），手柄需给出原因而非假装可拖
     const reorderDisabledReason = readonly
@@ -760,54 +923,37 @@ const TableView: React.FC<TableViewProps> = memo(
           ? t("table.reorderDisabled.sorted")
           : undefined;
 
-    const flatItems = useMemo(() => {
-      const items: Array<
-        | {
-            type: "header";
-            key: string;
-            column: ColumnDef;
-            columnValue: CellValue;
-          }
-        | { type: "row"; row: RowData }
-      > = [];
-      groupedRows.forEach(group => {
-        if (isGrouped && group.key !== "__all__" && group.column) {
-          items.push({
-            type: "header",
-            key: group.key,
-            column: group.column,
-            columnValue: group.rows[0][group.column.id],
-          });
-        }
-        group.rows.forEach(row => {
-          items.push({ type: "row", row });
-        });
-      });
-      return items;
-    }, [groupedRows, isGrouped]);
+    const flatItems = useMemo(
+      () => buildTableVirtualItems(groupedRows, isGrouped, collapsedGroupSet),
+      [groupedRows, isGrouped, collapsedGroupSet]
+    );
 
-    const rowIndexMap = useMemo(() => {
-      const map = new Map<string, number>();
-      let index = 0;
-      flatItems.forEach(row => {
-        if (row.type === "row") {
-          map.set(row.row.id, ++index);
-        }
-      });
-      return map;
-    }, [flatItems]);
+    const formulaContext = useMemo(
+      () => createFormulaContext(storeColumns, pluginManager),
+      [storeColumns, pluginManager]
+    );
 
     const totalMinWidth = useMemo(() => {
       const colsWidth = visibleColumnOrder.reduce((sum, id) => sum + (columnWidths[id] || 200), 0);
       return 52 + colsWidth + 40;
     }, [visibleColumnOrder, columnWidths]);
 
+    const getVirtualItemKey = useMemo(
+      () => (index: number) => flatItems[index]?.key ?? index,
+      [flatItems]
+    );
     const rowVirtualizer = useVirtualizer({
       count: flatItems.length,
       getScrollElement: () => scrollParentRef.current,
-      estimateSize: () => 40,
+      estimateSize: index => flatItems[index]?.height ?? TABLE_ROW_HEIGHT,
+      getItemKey: getVirtualItemKey,
       overscan: 10,
     });
+
+    // 分组折叠态或分组结构变化时重算异构项偏移，保持零 DOM 测量开销
+    useLayoutEffect(() => {
+      rowVirtualizer.measure();
+    }, [flatItems, rowVirtualizer]);
 
     useFillPointer(Boolean(fillDrag), scrollParentRef, fillPointer, pointer => {
       const body = tableBodyRef.current;
@@ -817,9 +963,9 @@ const TableView: React.FC<TableViewProps> = memo(
       const virtualRow = rowVirtualizer.getVirtualItemForOffset(offset);
       if (!virtualRow) return;
       let index = virtualRow.index;
-      if (flatItems[index]?.type === "header") {
+      if (flatItems[index]?.type === "group-header") {
         const step = offset >= virtualRow.start + virtualRow.size / 2 ? 1 : -1;
-        while (flatItems[index]?.type === "header") index += step;
+        while (flatItems[index]?.type === "group-header") index += step;
       }
       const item = flatItems[index];
       if (!item || item.type !== "row") return;
@@ -850,7 +996,7 @@ const TableView: React.FC<TableViewProps> = memo(
     }, [readonly, range, setFillDrag, setLastFill]);
 
     const reveal = useDatabaseStore(state => state.cellRevealRequest);
-    const located = useRef<number | null>(null);
+    const located = useRef<typeof reveal>(null);
     const virtualItems = rowVirtualizer.getVirtualItems();
     useEffect(() => {
       if (!batchEditState) return;
@@ -874,13 +1020,13 @@ const TableView: React.FC<TableViewProps> = memo(
       if (index >= 0) rowVirtualizer.scrollToIndex(index, { align: "auto" });
     }, [reveal, flatItems, rowVirtualizer]);
     useLayoutEffect(() => {
-      if (!reveal || located.current === reveal.nonce) return;
+      if (!reveal || located.current === reveal) return;
       const cell = scrollParentRef.current?.querySelector<HTMLElement>(
         `[data-cell="${CSS.escape(`${reveal.rowId}:${reveal.columnId}`)}"]`
       );
       if (cell) {
         cell.scrollIntoView({ block: "nearest", inline: "nearest" });
-        located.current = reveal.nonce;
+        located.current = reveal;
       }
     }, [reveal, virtualItems]);
 
@@ -1002,7 +1148,10 @@ const TableView: React.FC<TableViewProps> = memo(
                 pluginManager={pluginManager}
                 theme={theme}
                 readonly={readonly && !config?.allowViewEditing}
+                allowAddColumn={!readonly && allowAddColumn}
                 allowDeleteColumn={allowDeleteColumn}
+                onInsertLeft={!readonly && allowAddColumn ? handleInsertColumnLeft : undefined}
+                onInsertRight={!readonly && allowAddColumn ? handleInsertColumnRight : undefined}
                 commands={commands}
                 issue={(() => {
                   const issue = relationColumnIssue(column, storeColumns, related, pluginManager);
@@ -1013,12 +1162,18 @@ const TableView: React.FC<TableViewProps> = memo(
               />
             );
           })}
-          {allowAddColumn && (
+          {!readonly && allowAddColumn && (
             <div className="flex w-[40px] min-w-[40px] items-center justify-center">
               <Tooltip content={t("table.newColumn")}>
                 <button
-                  className="text-ink-3 hover:bg-hover hover:text-ink-1 grid h-6 w-6 cursor-pointer place-items-center rounded-full border-0"
-                  onClick={handleAddColumn}
+                  ref={addColumnBtnRef}
+                  className={cn(
+                    "grid h-6 w-6 cursor-pointer place-items-center rounded-full border-0 transition-colors",
+                    inlineColumnState && !inlineColumnState.insert
+                      ? "bg-accent-soft text-accent-text"
+                      : "text-ink-3 hover:bg-hover hover:text-ink-1"
+                  )}
+                  onClick={() => handleOpenInlineColumn(addColumnBtnRef.current)}
                   type="button"
                 >
                   <Plus className="size-4" strokeWidth={1.75} />
@@ -1030,23 +1185,7 @@ const TableView: React.FC<TableViewProps> = memo(
       </div>
     ));
 
-    const renderGroupHeader = useMemoizedFn(
-      (item: { type: "header"; key: string; column: ColumnDef; columnValue: CellValue }) => {
-        const Renderer = pluginManager.getPlugin(item.column.type)?.Renderer;
-        if (!Renderer) return null;
-        return (
-          <div className="border-line-2 h-10 border-b">
-            <Renderer
-              value={item.columnValue}
-              column={item.column}
-              theme={theme}
-              readonly
-              onCellValueChange={emptyOnCellChange}
-            />
-          </div>
-        );
-      }
-    );
+    const resolvedAggregateRegistry = aggregateRegistry ?? builtInAggregateRegistry;
 
     const singleEditableColumn = useMemo(() => {
       if (readonly || !multiRange || multiRange.columnIds.length !== 1) return null;
@@ -1060,6 +1199,7 @@ const TableView: React.FC<TableViewProps> = memo(
         <div
           className="min-h-0 w-full flex-1 overflow-auto border-r-[6px] border-r-transparent [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-[2px] [&::-webkit-scrollbar-track:horizontal]:mx-2.5 [&::-webkit-scrollbar-track:vertical]:my-2.5"
           ref={scrollParentRef}
+          data-table-scroll
         >
           <div
             ref={tableAreaRef}
@@ -1075,12 +1215,13 @@ const TableView: React.FC<TableViewProps> = memo(
                 height: `${rowVirtualizer.getTotalSize()}px`,
               }}
               ref={tableBodyRef}
+              data-table-body
               tabIndex={-1}
             >
               {virtualItems.map(virtualRow => {
                 const item = flatItems[virtualRow.index];
                 if (!item) return null;
-                if (item.type === "header") {
+                if (item.type === "group-header") {
                   return (
                     <div
                       key={virtualRow.key}
@@ -1093,7 +1234,30 @@ const TableView: React.FC<TableViewProps> = memo(
                         transform: `translateY(${virtualRow.start}px)`,
                       }}
                     >
-                      {renderGroupHeader(item)}
+                      <GroupHeaderRow
+                        group={item.group}
+                        column={item.column}
+                        columnValue={item.columnValue}
+                        collapsed={item.collapsed}
+                        spaced={item.spaced}
+                        columns={storeColumns}
+                        columnOrder={visibleColumnOrder}
+                        columnWidths={columnWidths}
+                        footer={footer}
+                        formulaContext={formulaContext}
+                        aggregateRegistry={resolvedAggregateRegistry}
+                        pluginManager={pluginManager}
+                        theme={theme}
+                        canAddRow={
+                          allowAddRow &&
+                          config?.allowAddRowInGroup !== false &&
+                          canAddRowInGroup(item.column, pluginManager)
+                        }
+                        onToggleCollapse={handleToggleGroupCollapse}
+                        onCollapseAll={handleCollapseAllGroups}
+                        onExpandAll={handleExpandAllGroups}
+                        onAddRowInGroup={handleAddRowInGroup}
+                      />
                     </div>
                   );
                 }
@@ -1113,7 +1277,7 @@ const TableView: React.FC<TableViewProps> = memo(
                   >
                     <Row
                       row={actualRow}
-                      rowIndex={rowIndexMap.get(actualRow.id) ?? virtualRow.index + 1}
+                      rowIndex={item.rowIndex}
                       columns={storeColumns}
                       columnOrder={visibleColumnOrder}
                       columnWidths={columnWidths}
@@ -1127,8 +1291,17 @@ const TableView: React.FC<TableViewProps> = memo(
                       onCellChange={handleCellChange}
                       onColumnChange={onColumnChange}
                       deleteRow={allowDeleteRow ? handleDeleteRow : undefined}
-                      onDuplicateRow={
-                        canDuplicateRows ? rowId => void handleDuplicateRows([rowId]) : undefined
+                      onDuplicateRow={canDuplicateRows ? handleDuplicateRow : undefined}
+                      onInsertRowAbove={canInsertPositionalRow ? handleInsertRowAbove : undefined}
+                      onInsertRowBelow={canInsertPositionalRow ? handleInsertRowBelow : undefined}
+                      insertDisabledReason={
+                        allowAddRow && !onRowAdd
+                          ? !projection.canReorder
+                            ? t("table.row.insertDisabledSorted")
+                            : !groupingAllowsInsert
+                              ? t("table.row.insertDisabledGrouped")
+                              : undefined
+                          : undefined
                       }
                       moveRow={projection.canReorder ? handleMoveRow : undefined}
                       reorderDisabledReason={reorderDisabledReason}
@@ -1191,7 +1364,8 @@ const TableView: React.FC<TableViewProps> = memo(
               columns={storeColumns}
               columnOrder={visibleColumnOrder}
               columnWidths={columnWidths}
-              rows={projection.rows}
+              rows={projection.allRows}
+              formulaContext={formulaContext}
               footer={footer}
               pluginManager={pluginManager}
               aggregateRegistry={aggregateRegistry ?? builtInAggregateRegistry}
@@ -1276,6 +1450,24 @@ const TableView: React.FC<TableViewProps> = memo(
           onApply={handleApplyBatchEdit}
         />
 
+        <InlineColumnCreator
+          open={inlineColumnState !== null}
+          onOpenChange={open => {
+            if (!open) setInlineColumnState(null);
+          }}
+          anchor={inlineColumnState?.anchor ?? null}
+          columns={storeColumns}
+          pluginManager={pluginManager}
+          onQuickCreate={handleQuickCreateColumn}
+          onOpenFullModal={({ title, type, titleTouched }) => {
+            const insert = inlineColumnState?.insert;
+            setInlineColumnState(null);
+            setEditingColumnId(null);
+            setColumnModalInitial({ title, type, titleTouched, insert });
+            setColumnEditOpen(true);
+          }}
+        />
+
         {columnEditOpen && (
           <ColumnEditModal
             open={columnEditOpen}
@@ -1289,7 +1481,13 @@ const TableView: React.FC<TableViewProps> = memo(
                   })()
                 : null
             }
-            onCancel={() => setColumnEditOpen(false)}
+            initialTitle={columnModalInitial?.title}
+            initialType={columnModalInitial?.type}
+            initialTitleTouched={columnModalInitial?.titleTouched}
+            onCancel={() => {
+              setColumnEditOpen(false);
+              setColumnModalInitial(null);
+            }}
             onSave={handleSaveColumn}
             theme={theme}
             pluginManager={pluginManager}

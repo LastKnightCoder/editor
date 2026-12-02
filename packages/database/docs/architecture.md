@@ -22,9 +22,9 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 ## 数据模型与对外 API
 
 - `ColumnDef`：id/title/type/config/width/hidden/isPrimary/validation；`config` 由插件自定义。
-- `RowData`：`{ id, [columnId]: CellValue }`；CellValue 形态由插件决定（date 为 `{start,end}`，select 为 optionId，multi-select 为 `Array<{id,name,color}>` 等）。
+- `RowData`：`{ id, [columnId]: CellValue }`；CellValue 形态由插件决定（date 为 `{start,end}`，select 为 optionId，multiSelect 为 optionId 数组 等）。
 - `TableViewConfig`（@tau/shared）：columnOrder/columnWidths/rowOrder/groupBy/sorts/filters（FilterGroup 条件树）/footer（表尾汇总：单列聚合或以各列汇总为叶子的组合表达式）+ galleryConfig（封面类型/图片列）、calendarConfig（日期列）、kanbanConfig（分组列/列顺序）。
-- Props 要点：`dataTransfer` 导入导出的宿主能力（见「选区、复制粘贴与导入导出」）；`data/columns/views/activeViewId/viewConfig` 必填；`extensions` 声明式扩展集合（必须引用稳定，变更即报错）；`relations` 关联宿主（见「关联与引用」）；`config` 控制增删行列开关；`onDataChange`（仅用户操作触发）/`onViewConfigChange`；视图 CRUD 回调（onCreateView 等）；行回调（onRowDetailOpen/onRowAdd/onRowDelete/onRowCleanup/onDetachedRowPatch）；`theme/readonly/bare/className`。
+- Props 要点：`dataTransfer` 导入导出的宿主能力（见「选区、复制粘贴与导入导出」）；`data/columns/views/activeViewId/viewConfig` 必填；`extensions` 声明式扩展集合（必须引用稳定，变更即报错）；`relations` 关联宿主（见「关联与引用」）；`config` 控制增删行列开关（`allowAddRowInGroup` 可单独关闭无法消费默认值的宿主组内新增）；`onDataChange`（仅用户操作触发）/`onViewConfigChange`；视图 CRUD 回调（onCreateView 等）；行回调（onRowDetailOpen/onRowAdd/onRowDelete/onRowCleanup/onDetachedRowPatch）；`theme/readonly/bare/className`。
 - `DatabaseRef`：`deleteRow/addRow/updateRow/getRows/getColumns`、`subscribeData(listener)`（订阅实例列与行的变化）、`openRowDetail(rowId)`（按当前视图的详情形态打开某行）、`dispatch(command, source?)`（外部变更入口：`rows.apply` 差量 / `rows.receive` 确认快照 / `dataset.receive`（整体替换，如只读查询结果）/ `dataset.reconcile`（三方合并持久化表快照，submitted 标识保存确认）/ `related.receive` 关联快照 / `column.configure` / `column.resize` / `view.receive` / `view.remove` / `views.reorder`）、`setQuery(query)`（会话查询，不写入视图配置）。
 
 ## 状态管理与数据流
@@ -33,7 +33,7 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 - 用户编辑：store 更新行列数据后 `commitHistory`（最多 50 条，redo 栈遇新操作截断）；Database.tsx 订阅 store 按 `lastChange`（source 为 "user"）触发 onDataChange/onViewConfigChange。
 - 外部更新：必须经 `ref.dispatch(command, "external")`——改 props 不会覆盖本地编辑；桌面适配以 `dataset.reconcile` 合并列与行，确认基线之外的新本地修改保持不变；保存确认按 submitted 校正已有撤销快照，真正的外部变更重建撤销基线。行字段差量携带 expected，列变化携带 expectedColumns，供宿主拒绝过期覆盖。
 - 保存与失败：用户数据变更携带修改前的数据和稳定的历史操作身份；宿主拒绝保存时，实例回退该差量与对应历史，保留随后独立编辑。桌面宿主串行保存，并从后续排队差量中剔除已拒绝的修改；保存确认仅发给发起操作的同一实例与连接。
-- 查询投影：store 的 `commit` 只在数据/视图/查询变化时经 `core/projection.ts` 的 `projectDatabase` 重算一次，管线为：关联标题与引用派生 → 公式派生 → filters → search → sorts → rowOrder 合并 → groupBy；四种视图、键盘导航与拖拽共用投影结果。
+- 查询投影：store 的 `commit` 只在数据/视图/查询变化时经 `core/projection.ts` 的 `projectDatabase` 重算一次，管线为：关联标题与引用派生 → 公式派生 → filters → search → sorts → rowOrder 合并 → groupBy；四种视图、键盘导航与拖拽共用投影结果。表格折叠组从 `projection.rows/rowIds` 中省略，选区、勾选与填充只消费该可见行序；`projection.allRows` 和各组的 `rows` 保留完整筛选结果，供表尾、组小计与整表导出使用。通用分组键包含字段 id、类型、日期分组依据与粒度，并区分空值和同名文本；Store 按未筛选的分组身份清理失效折叠键，定位折叠组内的格子会先展开该组。
 - 行/列生命周期：删列是纯数据操作（正文引用由主进程按差集维护并延迟回收，无插件清理钩子）；删行经宿主 `onRowCleanup`（删除前行快照）；新增正文一律 `createPendingContent`（ref 0 + 待回收登记），保存进表时由主进程差集 retain。
 
 ## 插件体系（CellPlugin）
@@ -66,7 +66,7 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 
 ## 视图系统
 
-- **表格**：列拖拽/列宽调整（最小 50）/虚拟滚动（estimateSize=40，overscan 10）/行拖拽/单元格编辑与键盘导航/行详情/列编辑弹窗/表尾汇总行（配置存 viewConfig.footer，汇总输入是投影后的行）；主列不可删。
+- **表格**：列拖拽/列宽调整（最小 50）/异构虚拟滚动（`core/tableGroups.ts` 生成 `group-header` 与 `row` 确定高度项，展开组后留 `16px` 顶间距，折叠组直接省略其全部行，折叠键存 `viewOptions.table.collapsedGroups`）/分组头 `GroupHeaderRow`（纯纸底、吸左控制区含计数/折叠/组内添加/全部折叠展开，仅对可视挂载组按 `viewConfig.footer` 记忆化计算所有可见列的组小计；有小计时控制区与小计在同一内容高度内分层占位，小计沿列宽横向滚动）/行拖拽与上下精确插行（继承可写分组值；排序、搜索或不可写分组下禁用位置插行；被筛选隐藏的新行打开详情并提示）/行首手柄与行右键共享统一菜单（打开详情、上下插行、复制行、删除）/首列正文标识与整行悬停「打开」胶囊/表头 `+` 与列头左右插列走 `InlineColumnCreator`（普通类型一步直建，必填配置类型带入列名切进 4 列类型网格的 `ColumnEditModal`）/表尾汇总行（配置存 `viewConfig.footer`，汇总输入是投影后的行）；主列不可删。
 - **画廊**：响应式列数（ResizeObserver，最小 320px，1~6 列）+ 以卡片行为虚拟项；分组头用插件 Renderer + 计数；分组下新增行继承分组字段值；封面正文/资源预览由宿主 GalleryCover 插槽提供。
 - **日历**：依赖声明 capabilities.date 的日期列（isRange 决定 endDate）；行映射为事件（title 取主列）；点击日期/拖拽区间创建行。
 - **看板**：依赖声明 capabilities.singleOption 的单选列；分组键 optionId，未设置/未知归「未分类」；列顺序 kanbanConfig.columnOrder 持久化；行拖拽更新 rowOrder 与分组字段。

@@ -3,6 +3,10 @@ import { createDatabaseStore } from "../../DatabaseStore";
 import PluginManager from "../../PluginManager";
 import { builtInViewRegistry } from "../../views/builtInViewRegistry";
 import type { CellPlugin, ColumnDef, FilterGroup, RowData, TableViewConfig } from "../../types";
+import { rangeBetween } from "../selection";
+import { resolveAutoFillDown, resolveFillTarget } from "../fill";
+import { groupInitialCellValue } from "../tableGroups";
+import { exportData } from "../../components/DataTransfer/exportRows";
 
 function fixture() {
   const plugins = new PluginManager();
@@ -58,6 +62,115 @@ const filter = (fieldId: string, value: string): FilterGroup => ({
 });
 
 describe("统一查询投影", () => {
+  it("折叠组只退出交互行序，汇总和导出仍保留完整筛选结果", () => {
+    const { store, plugins } = fixture();
+    store.getState().setGroupBy({ id: "g", fieldId: "group" });
+    const x = store.getState().projection.groups.find(group => group.label === "X");
+    if (!x) throw new Error("缺少 X 组");
+    store.getState().setCheckedRowIds(["a", "b"]);
+    store.getState().setViewOptions("table", { collapsedGroups: [x.key] });
+    expect(store.getState().checkedRowIds).toEqual(["a"]);
+    expect(store.getState().projection.allRows.map(row => row.id)).toEqual(["b", "d", "a", "c"]);
+    expect(store.getState().projection.rowIds).toEqual(["a", "c"]);
+    const projection = store.getState().projection;
+    const source = { rowIds: ["a"], columnIds: ["score"] };
+    expect(
+      rangeBetween(projection, { rowId: "a", columnId: "score" }, { rowId: "c", columnId: "score" })
+    ).toEqual({ rowIds: ["a", "c"], columnIds: ["score"] });
+    expect(
+      resolveFillTarget(projection, source, { rowId: "c", columnId: "score" })?.range.rowIds
+    ).toEqual(["c"]);
+    expect(resolveAutoFillDown(projection, source, projection.groups)?.range.rowIds).toEqual(["c"]);
+    store.getState().selectCell("a", "score");
+    store.getState().moveCellSelection("down");
+    expect(store.getState().selectedCell?.rowId).toBe("c");
+    store.getState().toggleAllRowsChecked();
+    expect(store.getState().checkedRowIds).toEqual(["a", "c"]);
+    expect(exportData(store, plugins, "view", true).rows).toHaveLength(4);
+    store.getState().requestCellReveal({ rowId: "b", columnId: "score" });
+    expect(store.getState().projection.rowIds).toEqual(["b", "d", "a", "c"]);
+    expect(store.getState().cellRevealRequest).toMatchObject({ rowId: "b", columnId: "score" });
+    expect(store.getState().detailRequest).toBeNull();
+  });
+
+  it("折叠选区端点后清除失效状态，组身份不跨字段或视图复用，删除组清理折叠键", () => {
+    const { store } = fixture();
+    store.getState().setGroupBy({ id: "g", fieldId: "group" });
+    const x = store.getState().projection.groups.find(group => group.label === "X");
+    if (!x) throw new Error("缺少 X 组");
+    store.getState().selectCell("b", "score");
+    store.getState().startEditing("b", "score");
+    store.getState().setViewOptions("table", { collapsedGroups: [x.key], keep: "other-option" });
+    expect(store.getState().selectedCell).toBeNull();
+    expect(store.getState().editingCell).toBeNull();
+    store.getState().setFilters(filter("group", "Y"));
+    expect(store.getState().viewConfig.viewOptions?.table).toMatchObject({
+      collapsedGroups: [x.key],
+    });
+    store.getState().setFilters(null);
+    const config = store.getState().viewConfig;
+    store.getState().dispatch(
+      {
+        type: "view.receive",
+        view: { id: 8, name: "Gallery", type: "gallery", order: 0, config },
+        activate: true,
+      },
+      "external"
+    );
+    expect(store.getState().projection.rowIds).toContain("b");
+    store.getState().dispatch(
+      {
+        type: "view.receive",
+        view: { id: 9, name: "Table", type: "table", order: 1, config },
+        activate: true,
+      },
+      "external"
+    );
+    expect(store.getState().projection.rowIds).not.toContain("b");
+    store.getState().deleteRows(["b", "d"]);
+    expect(store.getState().viewConfig.viewOptions?.table).toMatchObject({
+      collapsedGroups: [],
+      keep: "other-option",
+    });
+    store.getState().undo();
+    store.getState().setViewOptions("table", { collapsedGroups: [x.key] });
+    store.getState().setGroupBy({ id: "g2", fieldId: "name" });
+    expect(store.getState().projection.rowIds).toContain("b");
+    expect(store.getState().viewConfig.viewOptions?.table).toMatchObject({ collapsedGroups: [] });
+  });
+
+  it("真实空值与空值同名文本分别分组，新增默认值保留文本", () => {
+    const { store } = fixture();
+    const column = store.getState().columns.find(item => item.id === "group");
+    if (!column) throw new Error("缺少分组字段");
+    store.getState().dispatch(
+      {
+        type: "dataset.receive",
+        columns: store.getState().columns,
+        rows: [
+          { id: "empty", group: null },
+          { id: "literal-null", group: "null" },
+          { id: "literal-undefined", group: "undefined" },
+          { id: "literal-label", group: "未分组" },
+        ],
+      },
+      "external"
+    );
+    store.getState().setGroupBy({ id: "g", fieldId: "group" });
+    const groups = store.getState().projection.groups;
+    expect(
+      Object.fromEntries(groups.map(group => [group.rows[0].id, group.rows.map(row => row.id)]))
+    ).toEqual({
+      "literal-null": ["literal-null"],
+      "literal-undefined": ["literal-undefined"],
+      "literal-label": ["literal-label"],
+      empty: ["empty"],
+    });
+    expect(groups.at(-1)?.empty).toBe(true);
+    const literal = groups.find(group => group.rows[0].id === "literal-null");
+    if (!literal) throw new Error("缺少文本 null 组");
+    expect(groupInitialCellValue(column, literal)).toBe("null");
+  });
   it("隐藏列不改变拖拽目标身份，列重排后键盘使用新的可见列序", () => {
     const { store } = fixture();
     store.getState().moveColumn("name", "score");
@@ -165,13 +278,14 @@ describe("统一查询投影", () => {
       "external"
     );
     expect(store.getState().projection.grouped).toBe(true);
-    expect(store.getState().projection.groups.map(group => group.key)).toEqual(["X", "Y"]);
+    expect(store.getState().projection.groups.map(group => group.label)).toEqual(["X", "Y"]);
   });
 
   it("过滤、文本搜索、排序、隐藏列与键盘消费同一结果", () => {
     const { store } = fixture();
     store.getState().setFilters(filter("group", "Y"));
     store.getState().setQuery({ text: "ap" });
+    expect(store.getState().projection.canReorder).toBe(false);
     store
       .getState()
       .setSorts([{ id: "score-sort", fieldId: "score", direction: "asc", priority: 0 }]);

@@ -1,6 +1,6 @@
 import React, { memo, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
-import { MoreHorizontal, TriangleAlert } from "lucide-react";
+import { ArrowLeftToLine, ArrowRightToLine, MoreHorizontal, TriangleAlert } from "lucide-react";
 import { Menu, ConfirmDialog } from "@tau/ui";
 
 import { useDrag, useDrop, DropTargetMonitor, DragSourceMonitor } from "react-dnd";
@@ -25,7 +25,10 @@ interface ColumnHeaderProps {
   theme: "light" | "dark";
   readonly: boolean;
   onDelete?: (columnId: string) => void;
+  allowAddColumn?: boolean;
   allowDeleteColumn?: boolean; // 是否允许删除列，默认 true
+  onInsertLeft?: (columnId: string, anchor: HTMLElement | null) => void;
+  onInsertRight?: (columnId: string, anchor: HTMLElement | null) => void;
   /** 扩展命令运行时；扩展项排在「编辑」之后、「删除」之前，与内置项之间有分隔线 */
   commands?: DatabaseCommandsRuntime;
   /** 整列失效的原因（如关联的数据库已删除）；表头换成警示样式 */
@@ -54,7 +57,10 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
     pluginManager,
     readonly,
     onDelete,
+    allowAddColumn = true,
     allowDeleteColumn = true,
+    onInsertLeft,
+    onInsertRight,
     commands,
   }) => {
     const ref = useRef<HTMLDivElement>(null);
@@ -190,6 +196,27 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
               >
                 {t("common.edit")}
               </Menu.Item>
+              {allowAddColumn && (onInsertLeft || onInsertRight) && (
+                <>
+                  <Menu.Separator />
+                  {onInsertLeft && (
+                    <Menu.Item onSelect={() => onInsertLeft(column.id, ref.current)}>
+                      <span className="flex items-center gap-2">
+                        <ArrowLeftToLine className="text-ink-2 size-3.5" strokeWidth={1.75} />
+                        <span>{t("table.column.insertLeft")}</span>
+                      </span>
+                    </Menu.Item>
+                  )}
+                  {onInsertRight && (
+                    <Menu.Item onSelect={() => onInsertRight(column.id, ref.current)}>
+                      <span className="flex items-center gap-2">
+                        <ArrowRightToLine className="text-ink-2 size-3.5" strokeWidth={1.75} />
+                        <span>{t("table.column.insertRight")}</span>
+                      </span>
+                    </Menu.Item>
+                  )}
+                </>
+              )}
               {columnCommands.length > 0 && commands && (
                 <>
                   <Menu.Separator />

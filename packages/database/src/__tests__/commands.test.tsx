@@ -398,7 +398,13 @@ describe("扩展命令菜单注入", () => {
     );
     const trigger = host.querySelectorAll('button[title="列操作"]')[1];
     click(trigger);
-    expect(menuLabels()).toEqual(["编辑", "整理排序", "删除"]);
-    expect(separatorCount()).toBe(2);
+    const labels = menuLabels();
+    expect(labels).toContain("整理排序");
+    expect(labels.indexOf("整理排序")).toBeGreaterThan(labels.indexOf("编辑"));
+    expect(labels.indexOf("整理排序")).toBeLessThan(labels.indexOf("删除"));
+    const command = Array.from(
+      document.querySelectorAll('[role="menu"][data-open="true"] [data-menu-item]')
+    ).find(item => (item as HTMLElement).dataset.label === "整理排序");
+    expect(command?.nextElementSibling?.getAttribute("role")).toBe("separator");
   });
 });

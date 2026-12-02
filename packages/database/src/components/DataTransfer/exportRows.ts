@@ -34,7 +34,7 @@ function exportSelection(
   const columns = ids
     .map(id => state.columns.find(column => column.id === id))
     .filter(column => column !== undefined);
-  return { rows: projection.rows, columns };
+  return { rows: projection.allRows, columns };
 }
 
 export function exportData(

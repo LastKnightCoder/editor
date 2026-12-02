@@ -1,8 +1,16 @@
 import React, { memo, useRef } from "react";
 import { useDrag, useDrop, DropTargetMonitor, DragSourceMonitor } from "react-dnd";
 import classnames from "classnames";
-import { Check, Copy, GripVertical } from "lucide-react";
-import { Menu } from "@tau/ui";
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  Check,
+  Copy,
+  GripVertical,
+  PanelRight,
+  Trash2,
+} from "lucide-react";
+import { ContextMenu, Menu } from "@tau/ui";
 
 import { ColumnDef, RowData, CellCoord, CellValue } from "../../../types";
 import { edgesOf, type CellRange } from "../../../core/selection";
@@ -42,6 +50,10 @@ interface RowProps {
   reorderDisabledReason?: string;
   deleteRow?: (rowId: string) => void;
   onDuplicateRow?: (rowId: string) => void;
+  onInsertRowAbove?: (rowId: string) => void;
+  onInsertRowBelow?: (rowId: string) => void;
+  /** 允许增行但因排序/搜索无法指定位置时展示原因 */
+  insertDisabledReason?: string;
   onOpenRowDetail?: (row: RowData) => void;
   /** 扩展命令运行时；扩展项排在「删除」之前，二者之间有分隔线 */
   commands?: DatabaseCommandsRuntime;
@@ -87,6 +99,9 @@ const Row: React.FC<RowProps> = memo(
     theme,
     deleteRow,
     onDuplicateRow,
+    onInsertRowAbove,
+    onInsertRowBelow,
+    insertDisabledReason,
     onOpenRowDetail,
     commands,
     range,
@@ -157,8 +172,85 @@ const Row: React.FC<RowProps> = memo(
       : [];
 
     const inCellRange = Boolean(range?.rowIds.includes(row.id));
+    const isRowEditing = editingCell?.rowId === row.id;
+    const hasInsertActions = Boolean(onInsertRowAbove || onInsertRowBelow || insertDisabledReason);
+    const hasWriteActions = Boolean(
+      hasInsertActions || onDuplicateRow || rowCommands.length > 0 || (!readonly && deleteRow)
+    );
+    const hasAnyMenuAction = Boolean(onOpenRowDetail || hasWriteActions);
 
-    return (
+    const rowMenuContent = hasAnyMenuAction ? (
+      <>
+        {onOpenRowDetail && (
+          <Menu.Item onSelect={() => onOpenRowDetail(row)}>
+            <span className="flex w-full items-center gap-2">
+              <PanelRight className="text-ink-2 size-3.5" strokeWidth={1.75} />
+              <span>{t("table.row.openDetail")}</span>
+            </span>
+          </Menu.Item>
+        )}
+        {onOpenRowDetail && hasWriteActions && <Menu.Separator />}
+        {hasInsertActions && (
+          <>
+            <Menu.Item
+              disabled={!onInsertRowAbove}
+              onSelect={() => {
+                if (onInsertRowAbove) onInsertRowAbove(row.id);
+              }}
+            >
+              <span className="flex w-full items-center gap-2">
+                <ArrowUpToLine className="text-ink-2 size-3.5" strokeWidth={1.75} />
+                <span>{t("table.row.insertAbove")}</span>
+              </span>
+            </Menu.Item>
+            <Menu.Item
+              disabled={!onInsertRowBelow}
+              onSelect={() => {
+                if (onInsertRowBelow) onInsertRowBelow(row.id);
+              }}
+            >
+              <span className="flex w-full items-center gap-2">
+                <ArrowDownToLine className="text-ink-2 size-3.5" strokeWidth={1.75} />
+                <span>{t("table.row.insertBelow")}</span>
+              </span>
+            </Menu.Item>
+            {insertDisabledReason && !onInsertRowAbove && !onInsertRowBelow && (
+              <div className="text-ink-3 px-2.5 py-1 text-[11.5px] leading-snug">
+                {insertDisabledReason}
+              </div>
+            )}
+          </>
+        )}
+        {onDuplicateRow && (
+          <Menu.Item onSelect={() => onDuplicateRow(row.id)}>
+            <span className="flex w-full items-center gap-2">
+              <Copy className="text-ink-2 size-3.5" strokeWidth={1.75} />
+              <span>{t("table.duplicateRow")}</span>
+              <span className="text-ink-3 ml-auto font-mono text-[11px]">⌘D</span>
+            </span>
+          </Menu.Item>
+        )}
+        {rowCommands.length > 0 && commands && (
+          <>
+            {(hasInsertActions || onDuplicateRow) && <Menu.Separator />}
+            <CommandMenuItems items={rowCommands} api={commands.api} rowId={row.id} />
+          </>
+        )}
+        {!readonly && deleteRow && (
+          <>
+            {(hasInsertActions || onDuplicateRow || rowCommands.length > 0) && <Menu.Separator />}
+            <Menu.Item danger onSelect={() => deleteRow(row.id)}>
+              <span className="flex w-full items-center gap-2">
+                <Trash2 className="size-3.5" strokeWidth={1.75} />
+                <span>{t("common.delete")}</span>
+              </span>
+            </Menu.Item>
+          </>
+        )}
+      </>
+    ) : null;
+
+    const rowNode = (
       <div
         ref={ref}
         className={classnames(
@@ -177,46 +269,28 @@ const Row: React.FC<RowProps> = memo(
           )}
         >
           <div className="text-ink-3 text-tau-sm flex items-center gap-0.5 tabular-nums">
-            <Menu
-              align="start"
-              trigger={
-                <button
-                  type="button"
-                  title={
-                    canDragRow
-                      ? t("table.dragToReorderMenu")
-                      : (reorderDisabledReason ?? t("table.rowActions"))
-                  }
-                  className="text-ink-3 hover:text-ink-1 grid size-[18px] cursor-pointer place-items-center rounded-[5px] opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
-                >
-                  <GripVertical className="size-3.5" strokeWidth={1.75} />
-                </button>
-              }
-            >
-              {rowCommands.length > 0 && commands && (
-                <>
-                  <CommandMenuItems items={rowCommands} api={commands.api} rowId={row.id} />
-                  <Menu.Separator />
-                </>
-              )}
-              {onDuplicateRow && (
-                <>
-                  <Menu.Item onSelect={() => onDuplicateRow(row.id)}>
-                    <span className="flex w-full items-center gap-2">
-                      <Copy className="text-ink-2 size-3.5" strokeWidth={1.75} />
-                      <span>{t("table.duplicateRow")}</span>
-                      <span className="text-ink-3 ml-auto font-mono text-[11px]">⌘D</span>
-                    </span>
-                  </Menu.Item>
-                  <Menu.Separator />
-                </>
-              )}
-              {!readonly && deleteRow && (
-                <Menu.Item danger onSelect={() => deleteRow(row.id)}>
-                  {t("common.delete")}
-                </Menu.Item>
-              )}
-            </Menu>
+            {rowMenuContent ? (
+              <Menu
+                align="start"
+                trigger={
+                  <button
+                    type="button"
+                    title={
+                      canDragRow
+                        ? t("table.dragToReorderMenu")
+                        : (reorderDisabledReason ?? t("table.rowActions"))
+                    }
+                    className="text-ink-3 hover:text-ink-1 grid size-[18px] cursor-pointer place-items-center rounded-[5px] opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
+                  >
+                    <GripVertical className="size-3.5" strokeWidth={1.75} />
+                  </button>
+                }
+              >
+                {rowMenuContent}
+              </Menu>
+            ) : (
+              <span className="size-[18px]" aria-hidden="true" />
+            )}
 
             {canCheckRows ? (
               <button
@@ -338,6 +412,11 @@ const Row: React.FC<RowProps> = memo(
         })}
       </div>
     );
+
+    if (rowMenuContent && !isRowEditing) {
+      return <ContextMenu content={rowMenuContent}>{rowNode}</ContextMenu>;
+    }
+    return rowNode;
   }
 );
 

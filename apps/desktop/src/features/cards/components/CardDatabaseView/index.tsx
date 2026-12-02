@@ -552,6 +552,7 @@ function CardDatabaseViewInstance(props: CardDatabaseViewProps) {
         config={{
           allowAddColumn: false,
           allowDeleteColumn: false,
+          allowAddRowInGroup: false,
         }}
         extensions={cardDatabaseExtensions}
         onDataChange={handleDataChange}

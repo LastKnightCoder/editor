@@ -1,15 +1,21 @@
 import React, { useContext, useEffect, useState } from "react";
+import { useMemoizedFn } from "ahooks";
 import type { ColumnCellValue, ColumnDef } from "../../../types";
 import PluginManager from "../../../PluginManager";
-import { Button, Dialog, DialogBody, Input, Select } from "@tau/ui";
+import { Button, Dialog, DialogBody, Input, cn } from "@tau/ui";
 import { useDatabaseStore } from "../../../hooks";
 import { useDatabaseI18n, pluginDisplayName } from "../../../i18n";
 import { RelationContext } from "../../../RelationHostContext";
 import { LOOKUP_TYPE, RELATION_TYPE } from "../../../core/relations";
+import { nextUniqueColumnTitle } from "../../../core/tableGroups";
 
 interface ColumnEditModalProps {
   open: boolean;
   column: ColumnDef | null;
+  /** 从内联建列切入完整弹窗时带入的初始列名与类型 */
+  initialTitle?: string;
+  initialType?: string;
+  initialTitleTouched?: boolean;
   onCancel: () => void;
   /** cellValues：配置面板要求随保存一起改的本列单元格值 */
   onSave: (column: Partial<ColumnDef>, cellValues?: ColumnCellValue[]) => void;
@@ -22,14 +28,16 @@ const labelClass = "text-tau-meta font-medium text-ink-2";
 const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
   open,
   column,
+  initialTitle,
+  initialType,
+  initialTitleTouched,
   onCancel,
   onSave,
   pluginManager,
 }) => {
   const { t } = useDatabaseI18n();
-  const [title, setTitle] = useState("列名");
+  const [title, setTitle] = useState("");
   const [type, setType] = useState("text");
-  const [width, setWidth] = useState(200);
   const [draftConfig, setDraftConfig] = useState<unknown>(undefined);
   const [titleError, setTitleError] = useState("");
   const [configError, setConfigError] = useState<string | null>(null);
@@ -50,43 +58,49 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
         (plugin.type !== RELATION_TYPE && plugin.type !== LOOKUP_TYPE) ||
         plugin.type === column?.type
     );
-  const pluginOptions = plugins.map(plugin => ({
-    label: pluginDisplayName(t, plugin.type, plugin.name),
-    value: plugin.type,
-    disabled: plugin.type === LOOKUP_TYPE && !hasRelation && column?.type !== LOOKUP_TYPE,
-  }));
 
   const plugin = pluginManager.getPlugin(type);
   const ConfigPanel = plugin?.ConfigPanel;
 
-  useEffect(() => {
+  const resetDraft = useMemoizedFn(() => {
     if (open) {
       if (column) {
         setTitle(column.title);
         setType(column.type);
-        setWidth(column.width ?? 200);
         setDraftConfig(column.config);
+        setTitleTouched(false);
       } else {
-        setTitle("列名");
-        setType("text");
-        setWidth(200);
+        setTitle(initialTitle ?? "");
+        setType(initialType ?? "text");
         setDraftConfig(undefined);
+        setTitleTouched(initialTitleTouched ?? Boolean(initialTitle?.trim()));
       }
       setTitleError("");
       setConfigError(null);
-      setTitleTouched(false);
     }
-  }, [open, column?.id]);
+  });
+  // 同一列的外部更新不覆盖正在编辑的草稿，只在新会话或切列时重置。
+  useEffect(() => {
+    resetDraft();
+  }, [open, column?.id, initialTitle, initialType, initialTitleTouched, resetDraft]);
 
   /** 配置面板按选择给出的列名：只在新建且用户没改过列名时采用 */
   const suggestTitle = (suggested: string) => {
-    if (!column && !titleTouched && suggested.trim()) setTitle(suggested);
+    if (!column && !titleTouched && suggested.trim())
+      setTitle(nextUniqueColumnTitle(suggested, columns));
   };
 
   /** 切换类型时草稿配置回原列配置（切回原类型）或清空（换成其它类型） */
   const handleTypeChange = (next: string) => {
+    if (next === type) return;
     setType(next);
     setDraftConfig(next === column?.type ? column.config : undefined);
+    setConfigError(null);
+    if (!column && !titleTouched) {
+      const nextPlugin = pluginManager.getPlugin(next);
+      if (nextPlugin)
+        setTitle(nextUniqueColumnTitle(pluginDisplayName(t, next, nextPlugin.name), columns));
+    }
   };
 
   const handleOk = () => {
@@ -94,9 +108,6 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
       setTitleError(t("table.columnModal.titleRequired"));
       return;
     }
-
-    const rawWidth = typeof width === "number" ? width : Number(width);
-    const normalizedWidth = Math.max(50, Math.min(500, Number.isFinite(rawWidth) ? rawWidth : 200));
 
     let config = draftConfig;
     let cellValues: ColumnCellValue[] | undefined;
@@ -117,14 +128,16 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
     }
 
     const payload: Partial<ColumnDef> = {
-      title,
+      title: title.trim(),
       type,
-      width: normalizedWidth,
+      ...(column?.width ? { width: column.width } : {}),
       ...(ConfigPanel ? { config } : {}),
     };
 
     onSave(payload, cellValues);
   };
+
+  const dialogWidth = Math.max(ConfigPanel?.dialogWidth ?? 520, 520);
 
   return (
     <Dialog
@@ -133,7 +146,7 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
         if (!next) onCancel();
       }}
       title={column ? t("table.columnModal.editTitle") : t("table.columnModal.createTitle")}
-      width={ConfigPanel?.dialogWidth ?? 400}
+      width={dialogWidth}
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={onCancel}>
@@ -163,45 +176,64 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
             {titleError && <p className="text-danger text-tau-sm">{titleError}</p>}
           </div>
 
-          {/* 列类型 */}
+          {/* 列类型网格：4 列可视化选择取代下拉 */}
           <div className="flex flex-col gap-1.5">
             <span className={labelClass}>{t("table.columnModal.typeLabel")}</span>
-            <Select
-              value={type}
-              onValueChange={handleTypeChange}
-              options={pluginOptions}
-              className="w-full"
-            />
-          </div>
-
-          {/* 列宽度 */}
-          <div className="flex flex-col gap-1.5">
-            <span className={labelClass}>{t("table.columnModal.widthLabel")}</span>
-            <input
-              type="number"
-              min={50}
-              max={500}
-              value={width}
-              onChange={e => setWidth(Number(e.target.value))}
-              className="border-line-1 bg-surface text-ink-1 placeholder:text-ink-3 focus:border-accent rounded-tau-sm text-tau-body w-full [appearance:textfield] border px-3 py-2 outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-              placeholder="200"
-            />
+            <div
+              className="grid grid-cols-4 gap-1.5"
+              role="radiogroup"
+              aria-label={t("table.columnModal.typeLabel")}
+            >
+              {plugins.map(item => {
+                const Icon = item.Icon;
+                const active = item.type === type;
+                const disabled =
+                  item.type === LOOKUP_TYPE && !hasRelation && column?.type !== LOOKUP_TYPE;
+                return (
+                  <button
+                    key={item.type}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={disabled}
+                    onClick={() => handleTypeChange(item.type)}
+                    className={cn(
+                      "flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-left text-[12.5px] ring-inset transition-colors",
+                      disabled
+                        ? "text-ink-3 ring-line-1 cursor-not-allowed opacity-50 ring-1"
+                        : active
+                          ? "bg-accent-soft text-accent-text ring-accent cursor-pointer font-medium ring-[1.5px]"
+                          : "text-ink-2 ring-line-1 hover:bg-hover hover:text-ink-1 cursor-pointer ring-1"
+                    )}
+                  >
+                    {Icon && (
+                      <span className="inline-flex shrink-0 items-center [&_svg]:size-3.5">
+                        <Icon />
+                      </span>
+                    )}
+                    <span className="truncate">{pluginDisplayName(t, item.type, item.name)}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* 字段配置：由字段插件声明，未声明的类型不显示也不改动 config */}
           {ConfigPanel && (
-            <ConfigPanel
-              config={draftConfig as never}
-              onChange={setDraftConfig}
-              column={column as never}
-              columns={columns}
-              rows={rows}
-              pluginManager={pluginManager}
-              title={title}
-              error={configError}
-              setError={setConfigError}
-              onSuggestTitle={suggestTitle}
-            />
+            <div className="border-line-1 border-t pt-3.5">
+              <ConfigPanel
+                config={draftConfig as never}
+                onChange={setDraftConfig}
+                column={column as never}
+                columns={columns}
+                rows={rows}
+                pluginManager={pluginManager}
+                title={title}
+                onSuggestTitle={suggestTitle}
+                error={configError}
+                setError={setConfigError}
+              />
+            </div>
           )}
         </div>
       </DialogBody>

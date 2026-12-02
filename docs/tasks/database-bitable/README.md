@@ -2,7 +2,7 @@
 
 目标：补上数据库相对专业多维表格缺少的字段、数据进出、批量编辑与视图能力，并改进表格的分组、行操作和建列交互。第一项是关联与引用。
 
-设计稿：关联与引用在 `apps/desktop/mockups/database-relation/`，数字格式在 `apps/desktop/mockups/database-number-format/`，数据进出（选区、复制粘贴、导入导出）在 `apps/desktop/mockups/database-io/`，批量编辑（填充柄、多行操作、复制行）在 `apps/desktop/mockups/database-batch-edit/`。用 `python3 -m http.server 8872 --bind 127.0.0.1 -d <目录>` 启动后打开 `http://127.0.0.1:8872/`。左栏按状态排列，每屏顶部的「设计说明」写该屏规则，右上角切换浅色 / 深色。
+设计稿：关联与引用在 `apps/desktop/mockups/database-relation/`，数字格式在 `apps/desktop/mockups/database-number-format/`，数据进出（选区、复制粘贴、导入导出）在 `apps/desktop/mockups/database-io/`，批量编辑（填充柄、多行操作、复制行）在 `apps/desktop/mockups/database-batch-edit/`，表格高频交互（分组表头、行操作、表头内联建列）在 `apps/desktop/mockups/database-table-ux/`。用 `python3 -m http.server 8872 --bind 127.0.0.1 -d <目录>` 启动后打开 `http://127.0.0.1:8872/`。左栏按状态排列，每屏顶部的「设计说明」写该屏规则，右上角切换浅色 / 深色。
 
 ## 现状
 
@@ -33,7 +33,7 @@
 | 2    | 单元格选区、复制粘贴（与 Excel / 网页表格互通）、填充柄、批量操作、复制行 | 待验收                     |
 | 3    | CSV / Excel 导入新数据库与导入到已有表、导出                              | 待验收                     |
 | 4    | 系统字段（创建时间、修改时间、自动编号）、数字格式、默认值与字段描述      | 数字格式待验收，其余待设计 |
-| 5    | 分组表头（计数、折叠、组内添加、组小计）、行操作补全、表头内联建列        | 待设计                     |
+| 5    | 分组表头（计数、折叠、组内添加、组小计）、行操作补全、表头内联建列        | 待验收                     |
 | 6    | 时间线视图、日历周视图、看板按多选与复选框分组                            | 待设计                     |
 | 7    | 条件格式、冻结列、行高与换行                                              | 待设计                     |
 
@@ -270,6 +270,43 @@ function openBatchDelete(rowIds):
 - **只读与未知插件列**：填充柄与批量改值均跳过公式、引用、只读及缺失插件列，保留原值。
 - **双向关联同步**：填充柄、批量改值（含追加/移除）、复制行与批量删行全部经 `applyCellChanges` / `deleteRows` 落盘，主进程 `data-table-relations.ts` 同一事务维护反向列。
 
+## 分组表头、行操作与表头内联建列（批次 5）
+
+设计稿：`apps/desktop/mockups/database-table-ux/index.html`（已确认；分组表头改为纯纸底 + 展开组 16px 上留白分层，不铺灰/米黄横带）。
+
+### 用户可见结果
+
+- **分组表头增强**：纯纸白底色 + 组间留白与细底线分层；左侧（吸左）展示折叠箭头、分组值（空值标斜体「未分组」，日期分组按粒度显示清晰日/周/月标题）、淡墨等宽行数计数，悬停计数旁出现 **+**（组内添加行，自动预填分组字段值）与 **⋯**（折叠全部 / 展开全部）；组小计自动跟随表尾汇总（`viewConfig.footer`），在对应列对齐展示本组实时小计，折叠后仍可见；配置小计时在同一 40px 内容区内分开占用控制区与小计高度，避免首列汇总丢失和吸左标题遮挡。
+- **行操作补全**：有行内正文的条目在首列标题旁展示淡墨正文小图标；悬停整行任意位置时，首列右侧叠出带名字的「打开」胶囊。点击行首手柄或右键行内非编辑单元格呼出统一行菜单：**打开详情**、**在上方插入行**、**在下方插入行**、**复制行 `⌘D`**、**删除**（排序/搜索生效时禁用上下插入并给出原因；只读表仅留「打开详情」）。
+- **表头内联建列与弹窗重排**：点表头 `+` 锚定浮出紧凑内联建列面板（顶部自动聚焦列名输入框，下方分类类型网格），点击普通类型或回车 1 步秒建列；点击必填配置类型（公式 / 关联 / 引用）或「先配置格式或选项…」带入列名无缝切进新版列编辑弹窗。列头 `⋯` 菜单同步补「在左侧插入列 / 在右侧插入列」。`ColumnEditModal` 用 4 列可视化类型网格取代旧下拉框，并移除冗余「列宽度」数字框。
+
+### 决策（已确认，按设计稿实现）
+
+1. **分组表头纯纸底留白分层**：与正文行同底色（`bg-surface`），展开组后下一组上方留 `16px` 呼吸间距，连续折叠组紧凑排布，不铺灰/米黄条带。
+2. **组小计跟随表尾汇总**：不另建独立的分组小计配置，读取 `viewConfig.footer` 自动在每组表头对应列对齐计算与格式化；表尾无汇总时分组头右侧留空。
+3. **行菜单与右键统一**：右键行内非编辑单元格呼出与行首手柄相同的完整菜单；整行悬停首列即叠出「打开」胶囊。
+4. **内联建列分层**：无需必填配置的类型（文本、数字、单选、多选、日期、复选框、评分、进度、链接、富文本、图片、附件）1 步直接建列；有必填配置的类型（公式、关联、引用）自动带入列名切进编辑弹窗。
+5. **列编辑弹窗重排**：4 列类型网格取代下拉框，移除「列宽度」输入框（列宽直接拖表头竖线调）。
+
+### 模块、虚拟列表扩展与性能设计
+
+| 模块                                                                                                 | 职责                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/database/src/core/tableGroups.ts`                                                          | 纯函数：`buildTableVirtualItems(groups, isGrouped, collapsedKeys)` 生成异构虚拟项（`group-header` \| `row`）并给确定高度（普通行 `40px`、首组/紧邻折叠组的分组头 `40px`、展开组后的分组头 `56px` 含 `16px` 上留白），折叠组省略其全部行；`groupInitialCellValue(column, group, granularity)` 推导组内新增行的默认字段值（日期按日/周周一/月 1 日归一化，空组留空，派生/只读列返回不可写）；`core/grouping.ts` 生成包含字段与日期口径的分组身份，明确区分空值与同名文本 |
+| `packages/database/src/DatabaseStore.ts`                                                             | 新增 `addRow(rowData, anchor?: { beforeRowId?: string; afterRowId?: string })`（支持在指定行正上方/下方插行并一步撤销）；`addColumn(column, insert?: { beforeColumnId?: string; afterColumnId?: string })` 支持在任意列左/右插列并一步撤销；折叠状态随视图存 `viewOptions.table.collapsedGroups`（经现有 `setViewOptions("table", ...)` 持久化）                                                                                                                       |
+| `packages/database/src/views/TableView/components/GroupHeaderRow.tsx`                                | 独立分组头组件（`React.memo`）：纯纸底 + 可选 `16px` 顶留白、吸左控制区（折叠箭头 / 分组值 / 计数 / 悬停 `+` 与 `⋯` 全部折叠展开）+ 按列对齐的组小计槽；小计只对当前可视区挂载的分组头按 `[group.rows, footer, columns]` 记忆化求值，复用 `evaluateFooter` 与列 `formatScalar`，避免万行表滚动/选格重算                                                                                                                                                                |
+| `packages/database/src/views/TableView/components/InlineColumnCreator.tsx`                           | 锚定在 `+` 或列头的内联建列浮层：自动聚焦名称框（留空按类型自动避重命名）、分组类型网格、回车/点普通类型一步建列、点公式/关联/引用或「先配置格式或选项…」切进 `ColumnEditModal`                                                                                                                                                                                                                                                                                        |
+| `packages/database/src/views/TableView/components/ColumnEditModal.tsx`、`ColumnHeader.tsx`           | 弹窗改为 4 列类型网格、移除列宽数字框、支持外部带入初始 `initialTitle` / `initialType` / `initialTitleTouched`，插列锚点由 TableView 保存并在提交时传给 Store；列头 `⋯` 菜单新增「在左侧插入列 / 在右侧插入列」                                                                                                                                                                                                                                                        |
+| `packages/database/src/plugins/TextPlugin/PrimaryColumnRenderer.tsx`、`TableView/components/Row.tsx` | 首列含正文行显示淡墨正文小图标，整行悬停右侧绝对定位叠出「打开」胶囊；行手柄菜单与行右键菜单共用完整菜单项（打开详情 / 在上方插入行 / 在下方插入行 / 复制行 / 删除）                                                                                                                                                                                                                                                                                                   |
+| `packages/database/src/views/TableView/index.tsx`                                                    | 改用 `buildTableVirtualItems` + 异构确定高度 `estimateSize: index => virtualList[index].height`（零 DOM `ResizeObserver` 测量开销），虚拟项按组/行身份提供稳定 key，虚拟项结构变化时调用 `rowVirtualizer.measure()`；单份 `FormulaContext` 供 `FooterRow` 与可见 `GroupHeaderRow` 共享                                                                                                                                                                                 |
+
+### 边界
+
+- **性能防退化**：单滚动容器 + `@tanstack/react-virtual` 异构确定高度（单项高度 O(1)，仅结构变化重建列表，不挂动态 DOM 测量）；折叠组直接不进虚拟列表及交互行序，完整筛选结果仍用于汇总与导出；`FormulaContext` 按 `[columns, pluginManager]` 记忆化且仅可视区挂载的分组头在配置了 `footer` 时才计算小计。
+- **自定义宿主与只读视图**：传入 `onRowAdd` 时，组内 `+` 调用 `onRowAdd({ [groupCol.id]: defaultVal })`，不强行操控内部 `rowOrder`；无法消费默认值的宿主配置 `allowAddRowInGroup: false`（卡片数据库），保留普通新增入口；排序/搜索生效时禁用行菜单「在上方/下方插入行」并给出提示；只读表隐藏组内 `+`、隐藏上下插入/复制/删除与内联建列，保留折叠/展开、组小计与「打开详情」。
+- **派生列分组**：按公式/引用或只读列分组时，不显示组内 `+`，禁用上下位置插行并说明原因（分组值无法反写）。可写组上下插行继承组字段值；新行被筛选或搜索隐藏时提示并打开详情。
+- **分组内新增行且组处于折叠态**：自动展开该组，插在组末（或顶部），并聚焦/滚动定位到新行主列。分组身份绑定字段、类型与日期口径，失效折叠键由 Store 清理；reveal 请求先展开目标组再定位。
+
 ## 进度
 
 - [x] 现状盘点与分批
@@ -284,6 +321,9 @@ function openBatchDelete(rowIds):
 - [x] 批次 2 剩余（填充柄 / 批量操作 / 复制行）设计稿评审与决策确认
 - [x] 批次 2 剩余技术方案确认与实现（纯函数核心、Store、桌面正文克隆宿主、TableView 交互与测试、使用文档）
 - [ ] 批次 2 剩余用户视觉验收
+- [x] 批次 5（分组表头 / 行操作 / 表头内联建列）设计稿评审与决策确认
+- [x] 批次 5 技术方案实现（异构虚拟项与分组头、行操作与右键菜单、内联建列与弹窗重排、文档与测试）
+- [ ] 批次 5 用户视觉验收
 
 ## 验证
 
@@ -291,4 +331,5 @@ function openBatchDelete(rowIds):
 - 派生：`packages/database/src/core/__tests__/relations.test.ts` 覆盖平均跳过空值与已删行、目标删除、自关联读最新行、公式引用引用列。
 - 数字格式：`field-model.test.ts` 覆盖货币负号、百分比浮点、舍入为 0 的负数；`NumberPlugin/__tests__/ConfigPanel.test.ts` 覆盖改百分比时何时换算；`undo-order.test.ts` 覆盖格式与换算同一步撤销。
 - 批量编辑、填充柄与复制行（实现后验证）：`core/__tests__/fill.test.ts`（数字复制 vs 等差递增、负步长、日期按天/周/月与月末边界、跳过只读列、关联 `limit: "one"`、拖回源内取消、模式切换替换栈顶撤销）、`core/__tests__/batchEdit.test.ts`（设值/清空、多选与关联替换/追加去重/移除、只读过滤）、`core/__tests__/duplicate.test.ts`（深拷贝、跳过派生列、正文 id 替换、`rowOrder` 紧贴插入与撤销复原）。
+- 分组表头、行操作与内联建列（实现后验证）：`core/__tests__/tableGroups.test.ts`（异构虚拟项高度与折叠省略、连续折叠组紧凑高度、组内新增行默认值推导含日/周/月与空组与派生列过滤、上下插行与左右插列顺序及一步撤销）；`core/__tests__/projection.test.ts` 覆盖折叠后的导航、选区、填充、勾选、导出、定位与键清理；`views/TableView/__tests__/grouped-interactions.test.tsx` 以真实虚拟器验证等数量重新分组、组内插行和宿主能力；列编辑与内联建列现有/新增交互测试覆盖草稿、名称来源、输入法和还焦。
 - 界面由用户视觉验收。

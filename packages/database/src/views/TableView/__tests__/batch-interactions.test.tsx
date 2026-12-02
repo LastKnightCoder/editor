@@ -33,6 +33,7 @@ vi.mock("@tanstack/react-virtual", () => ({
       getVirtualItemForOffset: (offset: number) =>
         items[Math.max(0, Math.min(count - 1, Math.floor(offset / 40)))],
       scrollToIndex: () => undefined,
+      measure: () => undefined,
     };
   },
 }));
@@ -325,8 +326,8 @@ it.each([false, true])("填充拖出可视区时自动滚动并越过分组头�
     store.getState().selectCell("r0", "n");
   });
   const cell = findElement('[data-cell="r0:n"]', host);
-  const body = requireValue(cell.parentElement?.parentElement?.parentElement);
-  const scroll = requireValue(body.parentElement?.parentElement);
+  const body = requireValue(cell.closest<HTMLElement>("[data-table-body]"));
+  const scroll = requireValue(body.closest<HTMLElement>("[data-table-scroll]"));
   Object.defineProperties(scroll, {
     clientHeight: { value: 200 },
     scrollHeight: { value: 1040 },

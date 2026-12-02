@@ -41,6 +41,16 @@ export interface BatchFeedback {
   nonce: number;
 }
 
+export interface InsertRowAnchor {
+  beforeRowId?: string;
+  afterRowId?: string;
+}
+
+export interface InsertColumnAnchor {
+  beforeColumnId?: string;
+  afterColumnId?: string;
+}
+
 export interface ApplyCellChangesOptions {
   /** 将新增行紧贴插入此行之后（按 viewConfig.rowOrder）；缺省追加末尾 */
   insertAfterRowId?: string;
@@ -77,8 +87,9 @@ export interface ImportResult {
 import { applyRowChanges, diffRows } from "./core/changes";
 import { reconcileDataset, revertRejectedData } from "./core/reconcile";
 import { syncSelfRelationRows } from "./core/relation-write";
-import { cloneViewOptions, setViewOptions } from "./core/viewOptions";
+import { cloneViewOptions, getViewOptions, setViewOptions } from "./core/viewOptions";
 import { ViewRegistry } from "./views/ViewRegistry";
+import { pruneCollapsedTableGroups } from "./core/grouping";
 
 export enum Direction {
   UP = "up",
@@ -172,11 +183,11 @@ interface TableState {
   undo: () => void;
   redo: () => void;
 
-  addRow: (row?: Partial<RowData>) => void;
+  addRow: (row?: Partial<RowData>, anchor?: InsertRowAnchor) => string;
   deleteRow: (rowId: string) => void;
   /** 批量删除行（受控命令 API 使用）：每行触发 onRowCleanup，一次 produce、一次 commitHistory */
   deleteRows: (rowIds: readonly string[]) => void;
-  addColumn: (column: Partial<ColumnDef>) => void;
+  addColumn: (column: Partial<ColumnDef>, anchor?: InsertColumnAnchor) => string;
   deleteColumn: (columnId: string) => void;
   /** 编辑列属性；cellValues 为随配置一起改的本列单元格值，与列修改同一步撤销 */
   editColumn: (
@@ -313,22 +324,11 @@ export const createDatabaseStore = (
         };
       const next = { ...before, ...patch };
       const dataChanged = next.rows !== before.rows || next.columns !== before.columns;
-      const viewChanged = next.viewConfig !== before.viewConfig;
-      if (viewChanged)
-        next.views = next.views.map(view =>
-          view.id === next.activeViewId ? { ...view, config: next.viewConfig } : view
-        );
+      let viewChanged = next.viewConfig !== before.viewConfig;
       const viewType = next.views.find(view => view.id === next.activeViewId)?.type;
       const previousViewType = before.views.find(view => view.id === before.activeViewId)?.type;
       const switchedView =
         next.activeViewId !== before.activeViewId || viewType !== previousViewType;
-      const cellRevealRequest =
-        switchedView ||
-        viewChanged ||
-        (dataChanged && source === "user") ||
-        next.query !== before.query
-          ? null
-          : next.cellRevealRequest;
       const projection =
         dataChanged ||
         viewChanged ||
@@ -345,6 +345,27 @@ export const createDatabaseStore = (
               next.related
             )
           : before.projection;
+      if (dataChanged || viewChanged || switchedView || next.related !== before.related) {
+        if (!viewType || viewType === "table") {
+          const normalized = pruneCollapsedTableGroups(next.viewConfig, projection.groupKeys);
+          if (normalized !== next.viewConfig) {
+            next.viewConfig = normalized;
+            patch = { ...patch, viewConfig: normalized };
+            viewChanged = true;
+          }
+        }
+      }
+      if (viewChanged)
+        next.views = next.views.map(view =>
+          view.id === next.activeViewId ? { ...view, config: next.viewConfig } : view
+        );
+      const cellRevealRequest =
+        switchedView ||
+        viewChanged ||
+        (dataChanged && source === "user") ||
+        next.query !== before.query
+          ? null
+          : next.cellRevealRequest;
       const validCell = (cell: CellCoord | null) =>
         cell &&
         projection.rowIds.includes(cell.rowId) &&
@@ -695,7 +716,21 @@ export const createDatabaseStore = (
 
       cellRevealRequest: null,
       requestCellReveal: cell => {
-        const state = get();
+        let state = get();
+        const group = state.projection.columnIds.includes(cell.columnId)
+          ? state.projection.groups.find(
+              item =>
+                state.projection.collapsedGroups.has(item.key) &&
+                item.rows.some(row => row.id === cell.rowId)
+            )
+          : undefined;
+        if (group) {
+          state.setViewOptions("table", {
+            ...getViewOptions<Record<string, unknown>>(state.viewConfig, "table"),
+            collapsedGroups: [...state.projection.collapsedGroups].filter(key => key !== group.key),
+          });
+          state = get();
+        }
         if (
           !state.projection.rowIds.includes(cell.rowId) ||
           !state.projection.columnIds.includes(cell.columnId)
@@ -1117,28 +1152,45 @@ export const createDatabaseStore = (
         restoreSnapshot(history[historyIndex + 1], historyIndex + 1, navigation);
       },
 
-      addRow: (rowData = {}) => {
-        const newId = uuidv4();
+      addRow: (rowData = {}, anchor) => {
+        const newId = rowData.id || uuidv4();
 
         set(
           produce<TableState>(state => {
             const newRow: RowData = {
-              id: rowData.id || newId,
+              id: newId,
               ...rowData,
             };
 
             state.columns.forEach((column: ColumnDef) => {
-              if (!(column.id in newRow)) {
+              if (!isDerivedFieldType(column.type) && !(column.id in newRow)) {
                 newRow[column.id] = null;
               }
             });
 
+            const existingIds = new Set(state.rows.map(r => r.id));
+            const normalizedOrder = [
+              ...new Set([...state.viewConfig.rowOrder, ...state.rows.map(r => r.id)]),
+            ].filter(id => existingIds.has(id));
+
             state.rows.push(newRow);
-            state.viewConfig.rowOrder = [...state.viewConfig.rowOrder, newRow.id];
+            if (anchor?.beforeRowId) {
+              const idx = normalizedOrder.indexOf(anchor.beforeRowId);
+              if (idx >= 0) normalizedOrder.splice(idx, 0, newRow.id);
+              else normalizedOrder.push(newRow.id);
+            } else if (anchor?.afterRowId) {
+              const idx = normalizedOrder.indexOf(anchor.afterRowId);
+              if (idx >= 0) normalizedOrder.splice(idx + 1, 0, newRow.id);
+              else normalizedOrder.push(newRow.id);
+            } else {
+              normalizedOrder.push(newRow.id);
+            }
+            state.viewConfig.rowOrder = normalizedOrder;
           })
         );
 
         get().commitHistory();
+        return newId;
       },
 
       deleteRow: rowId => {
@@ -1189,7 +1241,7 @@ export const createDatabaseStore = (
         get().commitHistory();
       },
 
-      addColumn: columnData => {
+      addColumn: (columnData, anchor) => {
         const columnId = columnData.id || uuidv4();
 
         set(
@@ -1200,8 +1252,24 @@ export const createDatabaseStore = (
               type: columnData.type || "text",
               ...columnData,
             };
+            const existingIds = new Set(state.columns.map(col => col.id));
+            const normalizedOrder = [
+              ...new Set([...state.viewConfig.columnOrder, ...state.columns.map(col => col.id)]),
+            ].filter(id => existingIds.has(id));
+
             state.columns.push(newColumn);
-            state.viewConfig.columnOrder = [...state.viewConfig.columnOrder, columnId];
+            if (anchor?.beforeColumnId) {
+              const idx = normalizedOrder.indexOf(anchor.beforeColumnId);
+              if (idx >= 0) normalizedOrder.splice(idx, 0, columnId);
+              else normalizedOrder.push(columnId);
+            } else if (anchor?.afterColumnId) {
+              const idx = normalizedOrder.indexOf(anchor.afterColumnId);
+              if (idx >= 0) normalizedOrder.splice(idx + 1, 0, columnId);
+              else normalizedOrder.push(columnId);
+            } else {
+              normalizedOrder.push(columnId);
+            }
+            state.viewConfig.columnOrder = normalizedOrder;
             state.columnWidths[columnId] = columnData.width || 200;
 
             // 公式与引用列的值只在投影里派生，存储行不留该列
@@ -1212,6 +1280,7 @@ export const createDatabaseStore = (
           })
         );
         get().commitHistory();
+        return columnId;
       },
 
       deleteColumn: columnId => {

@@ -65,6 +65,7 @@ export interface ViewGroupingContext<TOptions = unknown> {
 export interface RowGroup {
   key: string;
   label: string;
+  empty?: boolean;
   rows: RowData[];
   column: ColumnDef | null;
   value?: CellValue;

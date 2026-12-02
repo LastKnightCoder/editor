@@ -140,6 +140,8 @@ export interface DatabaseConfig {
   allowAddColumn?: boolean;
   allowDeleteColumn?: boolean;
   allowAddRow?: boolean;
+  /** 宿主新增入口无法接收分组默认值时关闭组内新增，普通新增不受影响。 */
+  allowAddRowInGroup?: boolean;
   allowDeleteRow?: boolean;
   /** 数据只读时仍允许列宽、列序与表尾等展示配置。 */
   allowViewEditing?: boolean;

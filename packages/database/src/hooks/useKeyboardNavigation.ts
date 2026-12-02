@@ -19,6 +19,8 @@ export const useKeyboardNavigation = (
       e.metaKey ||
       e.ctrlKey ||
       isEditableTarget(e.target) ||
+      (e.target instanceof Element &&
+        e.target.closest('button, a[href], [role="button"], [role="menu"], [role="dialog"]')) ||
       (scope && (!(e.target instanceof Node) || !scope.current?.contains(e.target)))
     ) {
       return;

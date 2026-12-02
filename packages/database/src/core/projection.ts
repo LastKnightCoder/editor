@@ -4,16 +4,21 @@ import { deriveFormulaRows } from "./formula/derive";
 import { deriveRelatedRows, emptyRelated, type RelatedTables } from "./relations";
 import { getViewOptions } from "./viewOptions";
 import type { DatabaseViewDefinition, RowGroup } from "../views/types";
+import { collapsedTableGroups, rowGroupIdentity } from "./grouping";
 
 export type { RowGroup };
 
 export interface DatabaseProjection {
+  /** 筛选、排序与分组后的全部行，包含折叠组；供汇总与导出使用。 */
+  allRows: RowData[];
   rows: RowData[];
   rowIds: string[];
   columnIds: string[];
   groups: RowGroup[];
   grouped: boolean;
   canReorder: boolean;
+  groupKeys: ReadonlySet<string>;
+  collapsedGroups: ReadonlySet<string>;
 }
 
 export const emptyQuery: DatabaseQuery = {
@@ -108,20 +113,34 @@ export function projectDatabase(
     });
   } else if (groupColumn) {
     const granularity = view.groupBy?.granularity;
-    const buckets = new Map<string, RowData[]>();
+    const buckets = new Map<string, RowGroup>();
     for (const row of ordered) {
-      const key =
-        plugins.getPlugin(groupColumn.type)?.getGroupKey?.(row, groupColumn, granularity) ||
-        "未分组";
-      const bucket = buckets.get(key);
-      if (bucket) bucket.push(row);
-      else buckets.set(key, [row]);
+      const identity = rowGroupIdentity(row, groupColumn, plugins, granularity);
+      const bucket = buckets.get(identity.key);
+      if (bucket) bucket.rows.push(row);
+      else buckets.set(identity.key, { ...identity, rows: [row], column: groupColumn });
     }
-    groups = [...buckets]
-      .sort(([a], [b]) => (a === "未分组" ? 1 : b === "未分组" ? -1 : a.localeCompare(b, "zh-CN")))
-      .map(([key, rows]) => ({ key, label: key, rows, column: groupColumn }));
+    groups = [...buckets.values()].sort((a, b) =>
+      a.empty !== b.empty ? (a.empty ? 1 : -1) : a.label.localeCompare(b.label, "zh-CN")
+    );
   }
-  const projectedRows = groups.flatMap(group => group.rows);
+  const table = !viewDefinition || viewDefinition.type === "table";
+  const configuredGroupColumn = columnMap.get(view.groupBy?.fieldId ?? "");
+  const groupKeys = new Set(
+    table && configuredGroupColumn
+      ? rows.map(
+          row =>
+            rowGroupIdentity(row, configuredGroupColumn, plugins, view.groupBy?.granularity).key
+        )
+      : []
+  );
+  const collapsedGroups = new Set(
+    table ? collapsedTableGroups(view).filter(key => groupKeys.has(key)) : []
+  );
+  const allRows = groups.flatMap(group => group.rows);
+  const projectedRows = collapsedGroups.size
+    ? groups.flatMap(group => (collapsedGroups.has(group.key) ? [] : group.rows))
+    : allRows;
   const columnIds = [...new Set([...view.columnOrder, ...columns.map(column => column.id)])].filter(
     id => {
       const column = columnMap.get(id);
@@ -129,11 +148,14 @@ export function projectDatabase(
     }
   );
   return {
+    allRows,
     rows: projectedRows,
     rowIds: projectedRows.map(row => row.id),
     columnIds,
     groups,
     grouped: typeof grouping === "function" || grouping === "view" || Boolean(groupColumn),
-    canReorder: query.searchResults === null && rules.length === 0,
+    canReorder: query.searchResults === null && !text && rules.length === 0,
+    groupKeys,
+    collapsedGroups,
   };
 }
