@@ -66,7 +66,7 @@ it.runIf(process.env.TAU_MOBILE_HISTORY_RESOURCE_PRESSURE === "1")(
       child = spawn(
         process.execPath,
         [
-          resolve("../../output/run-mobile-history-resources-native.mjs"),
+          resolve("../mobile/scripts/run-native-validation.mjs"),
           "test",
           "--manifest-path",
           "apps/mobile/src-tauri/Cargo.toml",

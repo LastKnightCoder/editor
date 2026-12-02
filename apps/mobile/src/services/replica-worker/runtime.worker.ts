@@ -2,6 +2,7 @@ import { mobileReplicaCodecs } from "../replica-codecs";
 import { calendarRecordProjection } from "@tau/database-replication/main/calendar-record-projection";
 import { mobileContentReplicaProjection } from "../replica-content-projection";
 import { flashcardReplicaProjection } from "@tau/database-replication/main/flashcard-projection";
+import { createContentPublicationPolicy } from "@tau/database-replication/main/content-publication";
 import type { LogicalRow } from "@tau/db-schema/replication";
 import { createMobileReplicaEndpoint } from "../replica-endpoint";
 import type { ReplicaInvoke } from "../replica-capture";
@@ -73,6 +74,9 @@ async function call(request: WorkerReplicaCall): Promise<unknown> {
         storeOptions: {
           eventWindow: options.eventWindow,
           projector,
+          publicationPolicy: options.projections?.includes("content")
+            ? createContentPublicationPolicy()
+            : undefined,
         },
       },
       () => undefined,

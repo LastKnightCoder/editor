@@ -9,7 +9,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { build, createServer } from "vite";
 import { chromium } from "@playwright/test";
-import { NodeTree, readNodeDocument, type ContentNode } from "@tau/collaboration";
+import {
+  NodeTree,
+  readNodeDocument,
+  readDocumentIdentity,
+  collectNodeDocumentResources,
+  type ContentNode,
+} from "@tau/collaboration";
 import { prepareContentContract } from "@tau/db-schema/content-contracts";
 import schema from "@tau/db-schema/schema/main.sql?raw";
 import { ReplicaStore } from "@tau/database-replication/store";
@@ -23,6 +29,13 @@ import { getContentLength } from "@/utils/helper";
 import { noteValidationPolicies } from "../../main/modules/database-replication/content-validation";
 import { contentReplicaProjection } from "../../main/modules/database-replication/content-projection";
 import { desktopReplicaCodecs } from "../../main/modules/database-replication/codecs";
+import { contentPublicationPolicy } from "../../main/modules/database-replication/content-publication";
+import { managedReplicaDatabase } from "../../main/modules/database-replication/managed";
+import { CollaborationLocalStore } from "../../main/modules/collaboration/local-store";
+import { captureLibraryHistory } from "../../main/modules/content-runtime/library-history";
+import { HistoryResourceSets } from "../../main/modules/content-runtime/history-resources";
+import { sqliteDocumentHistory } from "../../main/modules/content-runtime/closed-content-history";
+import { ordinary } from "./table-reference-fixture";
 import {
   LoopbackReplicaProvider,
   startLocalReplicaRelay,
@@ -162,6 +175,8 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
         "content_document_intent_log",
         "content_document_initial_states",
         "content_document_projection_receipts",
+        "content_document_cache_receipts",
+        "content_document_history_receipts",
       ]),
     ]
       .filter(
@@ -178,7 +193,7 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
       undefined,
       undefined,
       desktopReplicaCodecs,
-      { projector: contentReplicaProjection }
+      { projector: contentReplicaProjection, publicationPolicy: contentPublicationPolicy }
     );
     const checkpoint = sourceStore.checkpoint(),
       configuration = {
@@ -203,6 +218,7 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
       full: ReplicaStore | undefined,
       sync: AutomaticReplicaSync | undefined,
       browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+    let desktopHistory: CollaborationLocalStore | undefined;
     const relay = await startLocalReplicaRelay({ database: join(directory, "relay.db") });
     const site = join(directory, "site");
     await build({
@@ -273,13 +289,58 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
           checkpoint,
           undefined,
           desktopReplicaCodecs,
-          { projector: contentReplicaProjection, eventWindow: actor === "full" ? false : undefined }
+          {
+            projector: contentReplicaProjection,
+            publicationPolicy: contentPublicationPolicy,
+            eventWindow: actor === "full" ? false : undefined,
+          }
         );
       };
       desktop = await create("desktop");
       full = await create("full");
+      desktopHistory = new CollaborationLocalStore(directory, "desktop-history.db");
       progress("replicas-open");
       const peer = desktop;
+      const desktopDatabase = ordinary(managedReplicaDatabase(peer)),
+        desktopOperations: string[] = [],
+        nativeOperations: string[] = [],
+        nativeOperationStates: { operationId: string; documentId: string; stateHash: string }[] =
+          [];
+      const commitDesktopEdit = (value: ReturnType<typeof opened>) => {
+        if (!desktopHistory) throw new Error("desktop history cache unavailable");
+        const document = value.doc.getMap("meta").get("documentId") as string;
+        const before = new Y.Doc({ gc: false });
+        Y.applyUpdate(before, value.row.state);
+        try {
+          const operationId = randomUUID(),
+            after = Buffer.from(Y.encodeStateAsUpdate(value.doc));
+          peer.write(() => {
+            sqliteDocumentHistory(desktopDatabase).append(document, {
+              operationId,
+              actor: { actorId: "desktop", actorName: "本机", source: "桌面编辑" },
+              previousRevision: hash(value.row.state),
+              revision: hash(after),
+              update: Y.encodeStateAsUpdate(value.doc, Y.encodeStateVector(before)),
+              before: () => value.row.state,
+              after: () => after,
+              mergeable: false,
+            });
+            desktopDatabase
+              .prepare("UPDATE content_document_states SET state=? WHERE content_id=?")
+              .run(after, value.row.content_id);
+          });
+          desktopOperations.push(operationId);
+          const current = state(desktopDatabase, document);
+          captureLibraryHistory(desktopDatabase, desktopHistory, document, false, undefined, {
+            contentId: current.content_id,
+            stateHash: current.state_hash,
+          });
+          if (!new HistoryResourceSets(desktopDatabase).prepare(document))
+            throw new Error("desktop history preparation page remained pending");
+        } finally {
+          before.destroy();
+        }
+      };
       sync = new AutomaticReplicaSync(
         peer,
         new LoopbackReplicaProvider(relay.url, relay.token),
@@ -330,14 +391,7 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
           "纯远端分块接收 ",
           "initial-remote-edit"
         );
-        peer.write(connection =>
-          connection
-            .prepare("UPDATE content_document_states SET state=? WHERE content_id=?")
-            .run(
-              Buffer.from(Y.encodeStateAsUpdate(initialRemote.doc)),
-              initialRemote.row.content_id
-            )
-        );
+        commitDesktopEdit(initialRemote);
       } finally {
         initialRemote.tree.dispose();
         initialRemote.doc.destroy();
@@ -359,6 +413,46 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
           remote = opened(peer.driver.db, documentId);
         const detail = ContentDocumentTable.read(db, native.row.content_id);
         if (!detail) throw new Error("native projection absent");
+        const cacheId = `local:library:${documentId}:generation`;
+        let cached = await port.request<{
+          metadata: Record<string, unknown>;
+          state: string;
+          updates: string[];
+          revision: string;
+        } | null>({ action: "readHistoryCache", id: cacheId });
+        if (!cached) {
+          const identity = readDocumentIdentity(native.doc),
+            metadata = {
+              id: cacheId,
+              mode: "local",
+              pending: false,
+              baselineId: identity.baselineId,
+              epoch: identity.epoch,
+              source: {
+                databaseName: "library",
+                generation: "generation",
+                librarySourceId: "library",
+                contentDocumentId: documentId,
+                contentId: native.row.content_id,
+                contentCreatedAt: db
+                  .prepare("SELECT create_time FROM contents WHERE id=?")
+                  .pluck()
+                  .get(native.row.content_id),
+              },
+            };
+          await port.request({
+            action: "writeHistoryCache",
+            snapshot: true,
+            payload: {
+              documentId: cacheId,
+              metadata,
+              state: native.row.state.toString("base64"),
+              resources: collectNodeDocumentResources(native.doc),
+            },
+          });
+          cached = await port.request({ action: "readHistoryCache", id: cacheId });
+        }
+        if (!cached) throw new Error("native cache baseline absent");
         let payload: Record<string, unknown>;
         try {
           await native.tree.installContracts(
@@ -389,6 +483,30 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
           if (round >= 4) native.tree.removeNode(`task-node-${round - 4}`, "remove-task");
           const snapshot = readNodeDocument(native.doc),
             bytes = Buffer.from(Y.encodeStateAsUpdate(native.doc));
+          const cachedDocument = new Y.Doc({ gc: false }),
+            operationId = randomUUID();
+          let cacheRevision: string;
+          try {
+            Y.applyUpdate(cachedDocument, Buffer.from(cached.state, "base64"));
+            for (const update of cached.updates)
+              Y.applyUpdate(cachedDocument, Buffer.from(update, "base64"));
+            cacheRevision = await port.request<string>({
+              action: "writeHistoryCache",
+              payload: {
+                documentId: cacheId,
+                metadata: { ...cached.metadata, pending: true },
+                state: Buffer.from(
+                  Y.encodeStateAsUpdate(native.doc, Y.encodeStateVector(cachedDocument))
+                ).toString("base64"),
+                resources: collectNodeDocumentResources(native.doc),
+                history: { operationId },
+              },
+            });
+          } finally {
+            cachedDocument.destroy();
+          }
+          nativeOperations.push(operationId);
+          nativeOperationStates.push({ operationId, documentId, stateHash: hash(bytes) });
           payload = {
             contentId: native.row.content_id,
             content: snapshot.content,
@@ -404,6 +522,7 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
               state: bytes.toString("base64"),
               hash: hash(bytes),
               expectedHash: native.row.state_hash,
+              cacheReceipt: { cacheId, cacheRevision },
             },
           };
           const other = remote.tree
@@ -414,11 +533,7 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
           if (!other) throw new Error("desktop editable paragraph absent");
           remote.tree.insertText(String(other.collabId), 0, `电脑-${round} `, "desktop-edit");
           remote.doc.getText("title").insert(0, `标题-${round} `);
-          peer.write(connection =>
-            connection
-              .prepare("UPDATE content_document_states SET state=? WHERE content_id=?")
-              .run(Buffer.from(Y.encodeStateAsUpdate(remote.doc)), remote.row.content_id)
-          );
+          commitDesktopEdit(remote);
         } finally {
           native.tree.dispose();
           native.doc.destroy();
@@ -515,6 +630,46 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
       expect(hash(readFileSync(sourceFile))).toBe(sourceHash);
       expect(errors).toEqual([]);
       const diagnostics = await page.evaluate(() => window.mobileBusiness.diagnostics());
+      const nativeHistory = new Database(join(directory, "history-cache.db"), {
+        readonly: true,
+        fileMustExist: true,
+      });
+      try {
+        expect(
+          nativeHistory
+            .prepare(
+              "SELECT operation_id FROM local_content_history WHERE json_extract(metadata,'$.kind')!='baseline' ORDER BY operation_id"
+            )
+            .pluck()
+            .all()
+        ).toEqual([...nativeOperations].sort());
+      } finally {
+        nativeHistory.close();
+      }
+      expect(nativeOperations.length).toBe(writes);
+      const expectedOperations = [...new Set([...desktopOperations, ...nativeOperations])];
+      for (const connection of [db, peer.driver.db, full.driver.db])
+        for (const operation of expectedOperations)
+          expect(
+            Number(
+              connection
+                .prepare(
+                  "SELECT count(*) FROM content_history_versions v JOIN content_history_resources r ON r.version_id=v.id WHERE json_extract(v.metadata,'$.operationId')=? OR json_extract(v.metadata,'$.groupOperationId')=?"
+                )
+                .pluck()
+                .get(operation, operation)
+            )
+          ).toBe(1);
+      for (const connection of [db, peer.driver.db, full.driver.db])
+        for (const expected of nativeOperationStates)
+          expect(
+            connection
+              .prepare(
+                "SELECT json_extract(r.data,'$.stateHash') FROM content_history_versions v JOIN content_history_resources r ON r.version_id=v.id WHERE v.document_id=? AND json_extract(v.metadata,'$.operationId')=?"
+              )
+              .pluck()
+              .get(expected.documentId, expected.operationId)
+          ).toBe(expected.stateHash);
       await page.evaluate(() => window.mobileBusiness.close());
       await db.backup(join(directory, "final-native.db"));
       const report = {
@@ -537,6 +692,10 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
         remoteBlockResetVerified: true,
         historyProfileIncluded: true,
         archivedBaselineVersions,
+        desktopOperations,
+        nativeOperations,
+        nativeOperationStates,
+        allExpectedHistoryOperationsPrepared: true,
         fullObjectiveComplete: false,
       };
       writeFileSync(join(directory, "summary.json"), JSON.stringify(report, null, 2));
@@ -553,6 +712,7 @@ it.runIf(process.env.TAU_MOBILE_CONTENT_BROWSER === "1")(
       await port.close();
       desktop?.close();
       full?.close();
+      if (desktopHistory?.db.open) desktopHistory.db.close();
       if (db.open) db.close();
     }
   },

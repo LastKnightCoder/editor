@@ -655,7 +655,10 @@ fn read_cache_or_discard(
     }
 }
 
-fn read_cache(connection: &mut rusqlite::Connection, document_id: &str) -> Result<Value, String> {
+pub(crate) fn read_cache(
+    connection: &mut rusqlite::Connection,
+    document_id: &str,
+) -> Result<Value, String> {
     use base64::Engine;
     use rusqlite::OptionalExtension;
     let document_id = document_id.to_string();
@@ -1018,7 +1021,7 @@ pub fn collab_cache_snapshot(app: AppHandle, payload: SessionCacheWrite) -> Resu
     let mut conn = session_store(&app)?;
     write_cache_snapshot(&mut conn, payload)
 }
-fn write_cache_snapshot(
+pub(crate) fn write_cache_snapshot(
     conn: &mut rusqlite::Connection,
     payload: SessionCacheWrite,
 ) -> Result<String, String> {
@@ -1106,7 +1109,7 @@ pub(crate) fn write_cache_history_update(
     // 主库依据持锁至缓存事务结束，后到历史变化不能穿过确认窗口。
     write_cache_update(cache, payload)
 }
-fn write_cache_update(
+pub(crate) fn write_cache_update(
     conn: &mut rusqlite::Connection,
     payload: SessionCacheWrite,
 ) -> Result<String, String> {

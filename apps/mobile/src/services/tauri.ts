@@ -1,4 +1,5 @@
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
+import type { ContentCacheReceipt } from "./content-history-preparation";
 import type { PomodoroNoteRequest, PomodoroNotePage } from "@tau/db-schema/pomodoro";
 import {
   normalizeContentStateRead,
@@ -346,48 +347,15 @@ export async function prepareContentHistory(
   detail: ContentDetailResponse
 ) {
   assertContentWriteContext(context);
-  if (!detail.documentId || !detail.librarySourceId || !detail.revision || !detail.stateHash)
-    throw new Error("CONTENT_STATE_CONFLICT: 历史准备缺少已提交正文状态");
-  const { prepareHistoryCachePrefix } = await import("./content-history-preparation");
-  const cachePrefix = await prepareHistoryCachePrefix(detail, context, {
+  const { prepareContentHistoryWithAccess } = await import("./content-history-preparation");
+  return prepareContentHistoryWithAccess(detail, context, {
     readState: () => readContentState(detail, context),
     readCache: id => collabReadCache(id, { preserveCorrupt: true }),
+    prepare: payload => trackedInvoke("prepare_content_history", { payload }),
+    readResources: payload => trackedInvoke("read_content_history_resources", { payload }),
+    commitResources: payload => trackedInvoke("commit_content_history_resources", { payload }),
     check: () => assertContentWriteContext(context),
   });
-  const result = await trackedInvoke<{
-    phase: "prepared" | "pending" | "migration-required";
-    prepared: boolean;
-  }>("prepare_content_history", {
-    payload: {
-      expectedDatabaseName: context.database,
-      expectedGeneration: context.generation,
-      contentId: detail.contentId,
-      expectedCreatedAt: detail.createTime,
-      expectedSourceId: detail.librarySourceId,
-      expectedDocumentId: detail.documentId,
-      expectedRevision: detail.revision,
-      expectedStateHash: detail.stateHash,
-      cachePrefix,
-    },
-  });
-  assertContentWriteContext(context);
-  if (!result.prepared) return result;
-  const { prepareHistoryResources } = await import("./content-history-resources");
-  const scope = {
-    expectedDatabaseName: context.database,
-    expectedGeneration: context.generation,
-    contentId: detail.contentId,
-    expectedCreatedAt: detail.createTime,
-    expectedSourceId: detail.librarySourceId,
-    expectedDocumentId: detail.documentId,
-  };
-  const ready = await prepareHistoryResources({
-    read: () => trackedInvoke("read_content_history_resources", { payload: scope }),
-    commit: value =>
-      trackedInvoke("commit_content_history_resources", { payload: { scope, ...value } }),
-    check: () => assertContentWriteContext(context),
-  });
-  return ready ? result : { phase: "pending" as const, prepared: false };
 }
 
 export async function prepareLibraryResource(
@@ -1336,11 +1304,6 @@ export type CachedContentSession = import("@tau/collaboration").CollaborationSes
   resources?: string[];
 };
 export type CachedInputDraft = import("@tau/collaboration").ContentInputDraft & { viewId: string };
-
-export interface ContentCacheReceipt {
-  cacheId: string;
-  cacheRevision: string;
-}
 
 export interface LocalCachePreparationEntry {
   cacheId: string;

@@ -15,6 +15,7 @@ import { auditMainReplicationCatalog } from "@tau/db-schema/main-replication";
 import { canonicalJson, type ReplicaCheckpoint } from "@tau/db-schema/replication";
 import { readReplicationCatalog } from "@tau/database-replication/catalog";
 import { ReplicaStore } from "@tau/database-replication/store";
+import { createContentPublicationPolicy } from "@tau/database-replication/main/content-publication";
 import { ReplicaDriver } from "../../main/modules/database-replication/driver";
 import { managedReplicaDatabase } from "../../main/modules/database-replication/managed";
 import { noteValidationPolicies } from "../../main/modules/database-replication/content-validation";
@@ -56,6 +57,7 @@ async function peer(
     resources?: boolean;
     history?: boolean;
     fullReplay?: boolean;
+    portablePublication?: boolean;
     control?: { fail: boolean };
   } = {}
 ) {
@@ -93,7 +95,9 @@ async function peer(
     undefined,
     desktopReplicaCodecs,
     {
-      publicationPolicy: contentPublicationPolicy,
+      publicationPolicy: options.portablePublication
+        ? createContentPublicationPolicy()
+        : contentPublicationPolicy,
       eventWindow: options.fullReplay ? false : undefined,
       projector(db, profile) {
         const projection = contentReplicaProjection(db, profile);
@@ -435,6 +439,7 @@ it.each([false, true])(
         file: join(directory, "right.db"),
         history: true,
         resources,
+        portablePublication: true,
       });
     const created = DiaryTable.createDiaryMoment(left.db, {
         date: "2026-12-02",
@@ -540,13 +545,13 @@ it.each([false, true])(
 it.runIf(process.env.TAU_DIARY_STRESS === "1")(
   "实际资料副本上三端同日分组、片段并发、编辑与释放经故障重开后与完整重放一致",
   async () => {
-    const material = JSON.parse(
+    const sourceMaterial = JSON.parse(
       readFileSync(
         resolve("../../output/replica-business/mobile-resource-input-latest.json"),
         "utf8"
       )
     ) as { directory: string };
-    const sourceFile = join(material.directory, "main.db"),
+    const sourceFile = join(sourceMaterial.directory, "main.db"),
       sourceHash = hash(readFileSync(sourceFile));
     const directory = resolve("../../output/replica-business/diary-pressure", randomUUID());
     mkdirSync(directory, { recursive: true });

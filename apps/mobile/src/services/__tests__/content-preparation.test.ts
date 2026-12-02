@@ -17,16 +17,15 @@ import { registerContentWriter } from "../contentWriteCoordinator";
 import { localContentCacheId } from "../load-local-content";
 import { localContentNative } from "./content-state-native";
 import type { ContentDetailResponse } from "../../types";
-import type {
-  CachedContentSession,
-  ContentCacheReceipt,
-  LocalCachePreparationEntry,
-} from "../tauri";
+import type { CachedContentSession, LocalCachePreparationEntry } from "../tauri";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { LocalDatabaseBackground } from "../../app/LocalDatabaseBackground";
 import { writeFileSync } from "node:fs";
-import { prepareHistoryCachePrefix } from "../content-history-preparation";
+import {
+  prepareHistoryCachePrefix,
+  type ContentCacheReceipt,
+} from "../content-history-preparation";
 
 const native = localContentNative();
 type Cache = {

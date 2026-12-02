@@ -41,7 +41,8 @@
     "./main/retained-references": "./src/main/retained-references.ts",
     "./main/content-document": "./src/main/content-document.ts",
     "./main/content-projection": "./src/main/content-projection.ts",
-    "./main/content-contracts": "./src/main/content-contracts.ts"
+    "./main/content-contracts": "./src/main/content-contracts.ts",
+    "./main/content-publication": "./src/main/content-publication.ts"
   },
   "scripts": {
     "check": "tsc --noEmit"

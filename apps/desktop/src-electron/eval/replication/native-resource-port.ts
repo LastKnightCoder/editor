@@ -41,7 +41,7 @@ export function nativeResourcePort(
   const child = spawn(
     process.execPath,
     [
-      resolve("../../output/run-mobile-history-resources-native.mjs"),
+      resolve("../mobile/scripts/run-native-validation.mjs"),
       "test",
       "--manifest-path",
       "apps/mobile/src-tauri/Cargo.toml",

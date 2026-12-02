@@ -9,6 +9,7 @@ import {
   prepareHistoryResources,
   type HistoryResourceCandidate,
 } from "../content-history-resources";
+import { prepareContentHistoryWithAccess } from "../content-history-preparation";
 
 const digest = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 async function sample() {
@@ -161,4 +162,79 @@ it("提交丢确认后从持久缺口继续，换代和未封口版本不会继�
     })
   ).rejects.toThrow("DATABASE_REPLACED");
   expect(writes).toBe(1);
+});
+
+it("已归档正文仍等待资源依据，重试后才报告历史准备完成", async () => {
+  const f = await sample(),
+    detail = {
+      contentId: 7,
+      createTime: 1,
+      documentId: "doc",
+      librarySourceId: "source",
+      revision: "revision",
+      stateHash: digest(f.after),
+    },
+    context = { database: "library", generation: "generation" };
+  let available = false,
+    saved: Awaited<ReturnType<typeof calculateHistoryResourceCandidate>> | undefined;
+  const access = {
+    readState: async () => null,
+    readCache: async () => null,
+    prepare: async () => ({ phase: "prepared" as const, prepared: true }),
+    readResources: async (): Promise<HistoryResourceCandidate> =>
+      saved
+        ? { phase: "prepared", ready: true, chain: [] }
+        : available
+          ? f.candidate
+          : { phase: "pending", ready: false, chain: [] },
+    commitResources: async (value: NonNullable<typeof saved>) => {
+      saved = value;
+    },
+    check: () => undefined,
+  };
+  expect(await prepareContentHistoryWithAccess(detail, context, access)).toEqual({
+    phase: "pending",
+    prepared: false,
+  });
+  available = true;
+  expect(await prepareContentHistoryWithAccess(detail, context, access)).toEqual({
+    phase: "prepared",
+    prepared: true,
+  });
+  expect(saved?.value.stateHash).toBe(digest(f.after));
+  expect(saved?.value.resources).toEqual([f.stable]);
+  expect(saved?.value.unresolved).toEqual([digest(f.legacy)]);
+});
+
+it("归档等待期间换库后不读取或提交旧库资源依据", async () => {
+  let active = true;
+  const unavailable = async (): Promise<never> => {
+    throw new Error("旧库资源端口不应继续执行");
+  };
+  await expect(
+    prepareContentHistoryWithAccess(
+      {
+        contentId: 7,
+        createTime: 1,
+        documentId: "doc",
+        librarySourceId: "source",
+        revision: "revision",
+        stateHash: "committed",
+      },
+      { database: "library", generation: "generation" },
+      {
+        readState: async () => null,
+        readCache: async () => null,
+        prepare: async () => {
+          active = false;
+          return { phase: "prepared", prepared: true };
+        },
+        readResources: unavailable,
+        commitResources: unavailable,
+        check: () => {
+          if (!active) throw new Error("DATABASE_REPLACED");
+        },
+      }
+    )
+  ).rejects.toThrow("DATABASE_REPLACED");
 });

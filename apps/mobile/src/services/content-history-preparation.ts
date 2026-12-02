@@ -1,9 +1,11 @@
 import * as Y from "yjs";
 import { base64ToBytes, readDocumentIdentity, validateNodeDocument } from "@tau/collaboration";
-import type { ContentDetailResponse } from "../types";
-import type { ContentWriteContext } from "./content-write-context";
-import type { ContentDocumentStateResponse } from "./content-document-state";
-import type { ContentCacheReceipt } from "./tauri";
+import {
+  prepareHistoryResources,
+  type HistoryResourceCandidate,
+  type ScopedHistoryResourceCommit,
+  type HistoryResourceScope,
+} from "./content-history-resources";
 
 interface CachePrefix {
   revision: string;
@@ -21,12 +23,91 @@ interface CachePrefix {
   };
 }
 
+export interface ContentCacheReceipt {
+  cacheId: string;
+  cacheRevision: string;
+}
+
+export interface HistoryPreparationHead {
+  contentId: number;
+  createTime: number;
+  documentId?: string | null;
+  librarySourceId?: string | null;
+  revision?: string | null;
+  stateHash?: string | null;
+}
+export interface HistoryPreparationState {
+  state: string;
+  hash: string;
+  projectionRevision: string;
+  initial?: unknown;
+  intents?: readonly unknown[];
+}
+interface HistoryPreparationContext {
+  readonly database: string;
+  readonly generation: string;
+}
+
+export interface ContentHistoryPreparationResult {
+  phase: "prepared" | "pending" | "migration-required";
+  prepared: boolean;
+}
+export interface ContentHistoryPreparationPayload extends HistoryResourceScope {
+  expectedRevision: string;
+  expectedStateHash: string;
+  cachePrefix?: ContentCacheReceipt;
+}
+
+export async function prepareContentHistoryWithAccess(
+  detail: HistoryPreparationHead,
+  context: HistoryPreparationContext,
+  access: {
+    readState(): Promise<HistoryPreparationState | null>;
+    readCache(id: string): Promise<CachePrefix | null>;
+    prepare(payload: ContentHistoryPreparationPayload): Promise<ContentHistoryPreparationResult>;
+    readResources(scope: HistoryResourceScope): Promise<HistoryResourceCandidate>;
+    commitResources(payload: ScopedHistoryResourceCommit): Promise<unknown>;
+    check(): void;
+  }
+): Promise<ContentHistoryPreparationResult> {
+  access.check();
+  if (!detail.documentId || !detail.librarySourceId || !detail.revision || !detail.stateHash)
+    throw new Error("CONTENT_STATE_CONFLICT: 历史准备缺少已提交正文状态");
+  const scope: HistoryResourceScope = {
+    expectedDatabaseName: context.database,
+    expectedGeneration: context.generation,
+    contentId: detail.contentId,
+    expectedCreatedAt: detail.createTime,
+    expectedSourceId: detail.librarySourceId,
+    expectedDocumentId: detail.documentId,
+  };
+  const expectedRevision = detail.revision,
+    expectedStateHash = detail.stateHash;
+  const cachePrefix = await prepareHistoryCachePrefix(detail, context, access);
+  access.check();
+  const result = await access.prepare({
+    ...scope,
+    expectedRevision,
+    expectedStateHash,
+    cachePrefix,
+  });
+  access.check();
+  if (!result.prepared) return result;
+  const ready = await prepareHistoryResources({
+    read: () => access.readResources(scope),
+    commit: value => access.commitResources({ scope, ...value }).then(() => undefined),
+    check: () => access.check(),
+  });
+  access.check();
+  return ready ? result : { phase: "pending", prepared: false };
+}
+
 /** 完整编码包含删除信息；只有主库覆盖本轮耐久缓存才提交准确前缀。 */
 export async function prepareHistoryCachePrefix(
-  detail: ContentDetailResponse,
-  context: ContentWriteContext,
+  detail: HistoryPreparationHead,
+  context: HistoryPreparationContext,
   access: {
-    readState(): Promise<ContentDocumentStateResponse | null>;
+    readState(): Promise<HistoryPreparationState | null>;
     readCache(id: string): Promise<CachePrefix | null>;
     check(): void;
   }

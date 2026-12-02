@@ -607,18 +607,43 @@ fn native_capture_ports() {
                 &db,
                 input["id"].as_i64().ok_or("content id missing")?,
             ),
-            "prepareHistory" => {
+            "preparationPage" => {
+                let payload: super::super::content_preparation::ContentPreparationPagePayload =
+                    serde_json::from_value(input["payload"].clone()).map_err(|e| e.to_string())?;
+                if payload.expected_database_name != "library" {
+                    return Err("DATABASE_REPLACED: preparation fixture scope changed".into());
+                }
+                serde_json::to_value(super::super::content_preparation::read_page(&db, &payload)?)
+                    .map_err(|e| e.to_string())
+            }
+            "prepareHistory" | "readHistoryCache" | "writeHistoryCache" => {
                 let cache = path
                     .parent()
                     .ok_or("fixture root missing")?
                     .join("history-cache.db");
-                let connection = Connection::open(&cache).map_err(|e| e.to_string())?;
+                let mut connection = Connection::open(&cache).map_err(|e| e.to_string())?;
                 connection
                     .execute_batch(include_str!(
                         "../../../../../packages/db-schema/schema/collaboration.sql"
                     ))
                     .map_err(|e| e.to_string())?;
                 crate::content_history::prepare(&connection).map_err(|e| e.to_string())?;
+                if input["action"] == "readHistoryCache" {
+                    return crate::collaboration::read_cache(
+                        &mut connection,
+                        input["id"].as_str().ok_or("cache id missing")?,
+                    );
+                }
+                if input["action"] == "writeHistoryCache" {
+                    let payload = serde_json::from_value(input["payload"].clone())
+                        .map_err(|e| e.to_string())?;
+                    let revision = if input["snapshot"] == true {
+                        crate::collaboration::write_cache_snapshot(&mut connection, payload)?
+                    } else {
+                        crate::collaboration::write_cache_update(&mut connection, payload)?
+                    };
+                    return Ok(json!(revision));
+                }
                 drop(connection);
                 let payload =
                     serde_json::from_value(input["payload"].clone()).map_err(|e| e.to_string())?;
