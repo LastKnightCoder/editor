@@ -4,7 +4,7 @@
  * 插件回调出错只弹通知，不影响侧栏。
  */
 
-import { Fragment, useState, useSyncExternalStore, type DragEvent } from "react";
+import { Fragment, useState, useSyncExternalStore, type DragEvent, type PointerEvent } from "react";
 import { Plus } from "lucide-react";
 import { ContextMenu, Menu } from "@tau/ui";
 import type { PluginSidebarChild } from "@tau/plugins";
@@ -14,6 +14,7 @@ import { appNotify } from "@/services/notifications/notify";
 import { TONE_DOT } from "@/utils/groupTone";
 import { isNavItemActive, type NavItem } from "./navigation";
 import { NavItemButton } from "./NavItemButton";
+import { NavItemMenu } from "./NavItemMenu";
 import { PLUGIN_PAGE_KEY, type PluginSidebarSnapshot } from "./plugins/runtime";
 
 type PluginNavItem = PluginSidebarSnapshot["items"][number];
@@ -56,10 +57,17 @@ export function PluginNavEntry({
   item,
   current,
   collapsed,
+  dragging = false,
+  dragSlot = false,
+  onPointerDown,
 }: {
   item: NavItem;
   current: CurrentPage;
   collapsed: boolean;
+  /** 侧栏拖拽排序期间临时收起子项 */
+  dragging?: boolean;
+  dragSlot?: boolean;
+  onPointerDown?: (event: PointerEvent<HTMLButtonElement>) => void;
 }) {
   const { t } = usePluginI18n();
   const plugin = item.plugin as PluginNavItem;
@@ -70,6 +78,7 @@ export function PluginNavEntry({
   const selected = page ? state.children.find(child => containsParams(page, child)) : undefined;
   const expanded =
     !collapsed &&
+    !dragging &&
     (active || Boolean(selected)) &&
     (state.children.length > 0 || state.action !== null);
 
@@ -100,21 +109,25 @@ export function PluginNavEntry({
   const action = state.action;
   const ActionIcon = action?.icon;
   return (
-    <div>
-      <NavItemButton
-        item={item}
-        collapsed={collapsed}
-        active={active || Boolean(selected)}
-        hasActiveChild={expanded && Boolean(selected)}
-        badge={
-          !collapsed && state.badge > 0 ? (
-            <span className="text-ink-3 ml-auto shrink-0 text-[11px] tabular-nums">
-              {state.badge}
-            </span>
-          ) : null
-        }
-        onClick={() => open(plugin.open)}
-      />
+    <div data-sidebar-item={item.key}>
+      <NavItemMenu item={item} onOpen={() => open(plugin.open)}>
+        <NavItemButton
+          item={item}
+          collapsed={collapsed}
+          active={active || Boolean(selected)}
+          hasActiveChild={expanded && Boolean(selected)}
+          dragSlot={dragSlot}
+          onPointerDown={onPointerDown}
+          badge={
+            !collapsed && state.badge > 0 ? (
+              <span className="text-ink-3 ml-auto shrink-0 text-[11px] tabular-nums">
+                {state.badge}
+              </span>
+            ) : null
+          }
+          onClick={() => open(plugin.open)}
+        />
+      </NavItemMenu>
       {expanded && (
         <div className="mt-0.5 mb-1 space-y-px" role="group" aria-label={item.label}>
           {state.children.map(child => {

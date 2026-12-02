@@ -5,6 +5,7 @@
   "preset.ai": "AI assistant",
   "settings.title": "Common combinations",
   "settings.description": "Select multiple combinations, as on first launch. Deselecting one only hides features not needed by other selected combinations.",
+  "settings.resetOrder": "Reset sidebar order",
   "settings.parentOff": "Depends on {{parent}} and is hidden with it",
   "settings.parent": "Depends on {{parent}} · {{description}}",
   "list.separator": ", ",

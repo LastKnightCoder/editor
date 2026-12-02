@@ -5,6 +5,7 @@
   "preset.ai": "AI 助手",
   "settings.title": "常用組合",
   "settings.description": "和首次啓動時的選項相同，可以多選；取消一組只關掉其他已選組合用不到的功能",
+  "settings.resetOrder": "恢復預設順序",
   "settings.parentOff": "依附於{{parent}}，已隨它收起",
   "settings.parent": "依附於{{parent}} · {{description}}",
   "list.separator": "、",

@@ -6,8 +6,9 @@
 import { useFeatureI18n } from "@/app/features.i18n";
 import { Check } from "lucide-react";
 import clsx from "clsx";
-import { Panel, SettingRow, Switch } from "@tau/ui";
+import { Button, Panel, SettingRow, Switch } from "@tau/ui";
 import { useFeatures } from "@/app/featureQueries";
+import { useShellStore } from "@/app/shellStore";
 import {
   ALWAYS_ON_FEATURES,
   FEATURE_PRESETS,
@@ -17,19 +18,34 @@ import {
   togglePreset,
 } from "@/app/features";
 import { NAV_SECTIONS } from "@/app/navigation";
+import { applySidebarOrder } from "@/app/sidebarOrder";
 import { FEATURE_DESCRIPTION_KEYS, PRESET_ICONS } from "@/app/featureCopy";
 import { SettingsGroup } from "../components/SettingsGroup";
 
 export function FeaturesSection() {
   const { t } = useFeatureI18n();
+  const order = useShellStore(s => s.sidebarOrder);
+  const setOrder = useShellStore(s => s.setSidebarOrder);
+  const sections = applySidebarOrder(NAV_SECTIONS, order);
   const labels = new Map(
-    NAV_SECTIONS.flatMap(section => section.items.map(item => [item.key, item.label] as const))
+    sections.flatMap(section => section.items.map(item => [item.key, item.label] as const))
   );
   const { disabled, isEnabled, setDisabled } = useFeatures();
 
   return (
     <>
-      <SettingsGroup title={t("settings.title")} description={t("settings.description")} bare>
+      <SettingsGroup
+        title={t("settings.title")}
+        description={t("settings.description")}
+        action={
+          order ? (
+            <Button size="sm" variant="ghost" onClick={() => setOrder(null)}>
+              {t("settings.resetOrder")}
+            </Button>
+          ) : undefined
+        }
+        bare
+      >
         <div className="grid grid-cols-4 gap-2">
           {FEATURE_PRESETS.map(preset => {
             const checked = isPresetChecked(preset, disabled);
@@ -70,16 +86,27 @@ export function FeaturesSection() {
         </div>
       </SettingsGroup>
 
-      {NAV_SECTIONS.map(section => {
+      {sections.map(section => {
         const items = section.items.filter(item => !ALWAYS_ON_FEATURES.has(item.key));
         if (!items.length) return null;
         return (
           <SettingsGroup key={section.id} title={section.label} bare>
             <Panel pad="none" className="rounded-[14px] p-1.5">
-              {items.map(item => {
+              {items.map((item, index) => {
                 const parent = featureParent(item.key);
                 const parentLabel = parent ? labels.get(parent) : undefined;
                 const parentOff = parent ? !isEnabled(parent) : false;
+                // 仅在子项紧随父项连续出现时缩进，避免用户把子项排到父项上方后视觉错位
+                let indentUnderParent = false;
+                if (parent) {
+                  for (let prev = index - 1; prev >= 0; prev--) {
+                    if (items[prev].key === parent) {
+                      indentUnderParent = true;
+                      break;
+                    }
+                    if (featureParent(items[prev].key) !== parent) break;
+                  }
+                }
                 const Icon = item.icon;
                 const descriptionKey = FEATURE_DESCRIPTION_KEYS[item.key];
                 const detail = descriptionKey ? t(descriptionKey) : "";
@@ -91,7 +118,7 @@ export function FeaturesSection() {
                 return (
                   <SettingRow
                     key={item.key}
-                    className={clsx(parent && "pl-12", parentOff && "opacity-55")}
+                    className={clsx(indentUnderParent && "pl-12", parentOff && "opacity-55")}
                     title={
                       <span className="flex items-center gap-2.5">
                         <Icon

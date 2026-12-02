@@ -125,6 +125,7 @@
   "nav.itemHideWith": "Hide {{name}} from the sidebar, along with {{dependents}}",
   "nav.itemHideToast": "Hidden {{name}} — your content is safe",
   "nav.itemManageFeatures": "Manage sidebar features…",
+  "nav.resetOrder": "Reset sidebar order",
   "settings.arrivalBack": "Back",
   "settings.resume": "Continue",
   "prerequisite.configure": "Set up",

@@ -4,7 +4,7 @@ import { useAppI18n } from "@/app/i18n/react";
  * 收起态由 shellStore 驱动条件类；拖宽时由 AppShell 传 resizing 关宽度过渡；Mac 信号灯由 isMac 条件渲染。
  */
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { ChevronDown, ChevronsLeft } from "lucide-react";
 import clsx from "clsx";
 import { isMac } from "@/platform";
@@ -17,8 +17,10 @@ import { NAV_FOOTER, composeNavSections, type NavItem } from "./navigation";
 import { useDesktopPlugins } from "./plugins/context";
 import { NAV_CHILDREN_SLOTS, useNavChildrenContent } from "./navSlots";
 import { NavItemButton } from "./NavItemButton";
-import { NavItemMenu } from "./NavItemMenu";
+import { NavItemMenu, NavSectionMenu } from "./NavItemMenu";
 import { useFeatures } from "./featureQueries";
+import { reorderSidebarGroup, reorderSidebarItem } from "./sidebarOrder";
+import { useSidebarReorder } from "./useSidebarReorder";
 import { PluginNavEntry } from "./PluginNavEntry";
 import { MacTrafficLights } from "./WindowControls";
 import { useFullScreen } from "./useFullScreen";
@@ -30,7 +32,10 @@ export function Sidebar({ resizing }: { resizing: boolean }) {
   const { navigator, state } = usePage();
   const plugins = useDesktopPlugins();
   const { isEnabled } = useFeatures();
-  const sections = composeNavSections(plugins?.listSidebar(), isEnabled);
+  const order = useShellStore(s => s.sidebarOrder);
+  const setOrder = useShellStore(s => s.setSidebarOrder);
+  const pluginSnapshot = plugins?.listSidebar();
+  const sections = composeNavSections(pluginSnapshot, isEnabled, order);
   const collapsed = useShellStore(s => s.sidebarCollapsed);
   const toggle = useShellStore(s => s.toggleSidebar);
   const navSectionCollapsed = useShellStore(s => s.navSectionCollapsed);
@@ -46,12 +51,37 @@ export function Sidebar({ resizing }: { resizing: boolean }) {
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   useEdgeFade(scrollEl);
 
+  const handleReorderItem = useCallback(
+    (groupId: string, visibleKeys: string[], fromIndex: number, toIndex: number) => {
+      const allSections = composeNavSections(pluginSnapshot, () => true);
+      setOrder(reorderSidebarItem(allSections, order, groupId, visibleKeys, fromIndex, toIndex));
+    },
+    [order, pluginSnapshot, setOrder]
+  );
+
+  const handleReorderGroup = useCallback(
+    (visibleGroupIds: string[], fromIndex: number, toIndex: number) => {
+      const allSections = composeNavSections(pluginSnapshot, () => true);
+      setOrder(reorderSidebarGroup(allSections, order, visibleGroupIds, fromIndex, toIndex));
+    },
+    [order, pluginSnapshot, setOrder]
+  );
+
+  const { activeDrag, startDrag } = useSidebarReorder({
+    scrollEl,
+    disabled: collapsed || resizing,
+    onReorderItem: handleReorderItem,
+    onReorderGroup: handleReorderGroup,
+  });
+  const isDragging = activeDrag !== null;
+
   const current = state.back[state.back.length - 1];
   const currentKey = current?.key;
-  // 子项只在所属页位于栈顶、且槽内有内容时展开（侧栏收起为图标列时不展开）
+  // 子项只在所属页位于栈顶、槽内有内容且未处于拖拽排序时展开（侧栏收起为图标列时不展开）
   const childrenContent = useNavChildrenContent();
   const shouldExpandChildren = (item: NavItem) =>
     !collapsed &&
+    !isDragging &&
     item.key === currentKey &&
     (item.children ? childrenContent[item.children] : false);
 
@@ -127,36 +157,53 @@ export function Sidebar({ resizing }: { resizing: boolean }) {
           // grid-rows 0fr↔1fr 过渡；侧栏收起态（图标列）无组头，强制展开不受影响
           const collapseKey = section.collapseKey ?? section.label;
           const folded = !collapsed && (navSectionCollapsed[collapseKey] ?? false);
+          const isGroupSlot = activeDrag?.kind === "group" && activeDrag.id === section.id;
+          const isOtherGroupDimmed =
+            activeDrag?.kind === "item" && activeDrag.groupId !== section.id;
           return (
             <div
               key={section.id}
+              data-sidebar-group={section.id}
               // 首组收起态无 mt：与头部的间距由头部 pb 承担，避免 mt 堆叠出大空隙
-              className={clsx(collapsed && sectionIndex === 0 ? "mt-0" : "mt-3")}
+              className={clsx(
+                "rounded-[10px]",
+                collapsed && sectionIndex === 0 ? "mt-0" : "mt-3",
+                isGroupSlot &&
+                  "bg-accent-soft outline-accent outline-[1.5px] -outline-offset-[1.5px] outline-dashed [&>*]:opacity-15",
+                isOtherGroupDimmed && "opacity-45 transition-opacity duration-[150ms]"
+              )}
             >
               {!collapsed && (
-                <button
-                  type="button"
-                  className={clsx(
-                    "ease-tau-out rounded-tau-sm text-tau-tiny flex w-full items-center gap-1 px-2.5 pb-1.5 transition-colors duration-[160ms]",
-                    onBackdrop ? "text-ink-2 hover:text-ink-1" : "text-ink-3 hover:text-ink-2"
-                  )}
-                  onClick={() => toggleNavSection(collapseKey)}
-                  aria-expanded={!folded}
-                  title={t(folded ? "shell.expandGroup" : "shell.collapseGroup", {
-                    name: section.label,
-                  })}
+                <NavSectionMenu
+                  label={section.label}
+                  folded={folded}
+                  onToggle={() => toggleNavSection(collapseKey)}
                 >
-                  <ChevronDown
-                    size="1em"
-                    strokeWidth={1.75}
+                  <button
+                    type="button"
                     className={clsx(
-                      "ease-tau-out shrink-0 transition-transform duration-[200ms]",
-                      folded && "-rotate-90"
+                      "ease-tau-out rounded-tau-sm text-tau-tiny flex w-full items-center gap-1 px-2.5 pb-1.5 transition-colors duration-[160ms] select-none",
+                      onBackdrop ? "text-ink-2 hover:text-ink-1" : "text-ink-3 hover:text-ink-2"
                     )}
-                  />
-                  {section.label}
-                  {folded && <span className="ml-auto tabular-nums">{section.items.length}</span>}
-                </button>
+                    onPointerDown={startDrag({ kind: "group", id: section.id })}
+                    onClick={() => toggleNavSection(collapseKey)}
+                    aria-expanded={!folded}
+                    title={t(folded ? "shell.expandGroup" : "shell.collapseGroup", {
+                      name: section.label,
+                    })}
+                  >
+                    <ChevronDown
+                      size="1em"
+                      strokeWidth={1.75}
+                      className={clsx(
+                        "ease-tau-out shrink-0 transition-transform duration-[200ms]",
+                        folded && "-rotate-90"
+                      )}
+                    />
+                    {section.label}
+                    {folded && <span className="ml-auto tabular-nums">{section.items.length}</span>}
+                  </button>
+                </NavSectionMenu>
               )}
               <div
                 className={clsx(
@@ -167,6 +214,12 @@ export function Sidebar({ resizing }: { resizing: boolean }) {
                 {/* space-y 行距：选中/hover 色块不再相贴（同菜单 2px 行距口径） */}
                 <div className="min-h-0 space-y-0.5 overflow-hidden">
                   {section.items.map(item => {
+                    const isItemSlot = activeDrag?.kind === "item" && activeDrag.id === item.key;
+                    const onItemPointerDown = startDrag({
+                      kind: "item",
+                      id: item.key,
+                      groupId: section.id,
+                    });
                     if (item.plugin)
                       return (
                         <PluginNavEntry
@@ -174,6 +227,9 @@ export function Sidebar({ resizing }: { resizing: boolean }) {
                           item={item}
                           current={current}
                           collapsed={collapsed}
+                          dragging={isDragging}
+                          dragSlot={isItemSlot}
+                          onPointerDown={onItemPointerDown}
                         />
                       );
                     const slot = item.children ? NAV_CHILDREN_SLOTS[item.children] : undefined;
@@ -189,7 +245,7 @@ export function Sidebar({ resizing }: { resizing: boolean }) {
                           : undefined
                       );
                     return (
-                      <div key={item.key}>
+                      <div key={item.key} data-sidebar-item={item.key}>
                         <NavItemMenu item={item} onOpen={open}>
                           <NavItemButton
                             item={item}
@@ -198,14 +254,18 @@ export function Sidebar({ resizing }: { resizing: boolean }) {
                             hasActiveChild={
                               expanded && Boolean(slot?.selected(current?.params ?? {}))
                             }
+                            dragSlot={isItemSlot}
+                            onPointerDown={onItemPointerDown}
                             onClick={open}
                           />
                         </NavItemMenu>
                         {ChildrenSlot && expanded && (
-                          <ChildrenSlot
-                            selectedId={current?.params.id as string | undefined}
-                            onSelect={id => navigator.push(item.key, { id })}
-                          />
+                          <div data-sidebar-children>
+                            <ChildrenSlot
+                              selectedId={current?.params.id as string | undefined}
+                              onSelect={id => navigator.push(item.key, { id })}
+                            />
+                          </div>
                         )}
                       </div>
                     );

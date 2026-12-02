@@ -40,6 +40,7 @@ import {
 import { SIDEBAR_GROUPS, type PluginSidebarIcon } from "@tau/plugins";
 import type { PluginSidebarSnapshot } from "./plugins/runtime";
 import { ALWAYS_ON_FEATURES } from "./features";
+import { applySidebarOrder, type SidebarOrder } from "./sidebarOrder";
 
 /** 徽标槽 key（渲染组件注册于 navSlots.tsx） */
 export type NavItemBadge =
@@ -332,13 +333,13 @@ export function enabledNavSections(isEnabled: (key: string) => boolean): NavSect
 
 export function composeNavSections(
   snapshot?: PluginSidebarSnapshot,
-  isEnabled: (key: string) => boolean = () => true
+  isEnabled: (key: string) => boolean = () => true,
+  order?: SidebarOrder | null
 ): NavSection[] {
-  const builtins = enabledNavSections(isEnabled);
-  if (!snapshot) return builtins;
-  const sections: NavSection[] = builtins.map(section => ({
+  if (!snapshot) return applySidebarOrder(enabledNavSections(isEnabled), order);
+  const sections: NavSection[] = NAV_SECTIONS.map(section => ({
     ...section,
-    items: [...section.items],
+    items: section.items.filter(item => isEnabled(item.key)),
   }));
   for (const group of snapshot.groups) {
     sections.push({
@@ -364,7 +365,10 @@ export function composeNavSections(
       plugin: item,
     });
   }
-  return sections.filter(section => section.items.length > 0);
+  return applySidebarOrder(
+    sections.filter(section => section.items.length > 0),
+    order
+  );
 }
 
 export function isNavItemActive(

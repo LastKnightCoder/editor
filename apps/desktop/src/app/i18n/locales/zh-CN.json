@@ -125,6 +125,7 @@
   "nav.itemHideWith": "从侧栏隐藏「{{name}}」，连同 {{dependents}}",
   "nav.itemHideToast": "已隐藏「{{name}}」，内容都还在",
   "nav.itemManageFeatures": "管理侧栏功能…",
+  "nav.resetOrder": "恢复默认顺序",
   "settings.arrivalBack": "返回",
   "settings.resume": "继续",
   "prerequisite.configure": "去配置",

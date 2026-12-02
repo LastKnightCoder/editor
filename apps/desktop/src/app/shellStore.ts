@@ -5,6 +5,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { normalizeSidebarOrder, type SidebarOrder } from "./sidebarOrder";
 
 import {
   backTo,
@@ -39,6 +40,9 @@ interface ShellState {
   sidebarWidth: number;
   /** 导航组折叠态（key = 组 label；空对象 = 全展开） */
   navSectionCollapsed: Record<string, boolean>;
+  /** 桌面端本机排序，所有资料库共用。 */
+  sidebarOrder: SidebarOrder | null;
+  setSidebarOrder(order: SidebarOrder | null): void;
   toggleSidebar(): void;
   setSidebarCollapsed(collapsed: boolean): void;
   setSidebarWidth(w: number): void;
@@ -142,6 +146,9 @@ export const useShellStore = create<ShellState>()(
         sidebarCollapsed: false,
         sidebarWidth: 218,
         navSectionCollapsed: {},
+        sidebarOrder: null,
+        setSidebarOrder: order =>
+          set({ sidebarOrder: order === null ? null : normalizeSidebarOrder(order) }),
         ...derive([]),
         assistExpanded: false,
         assistWidth: ASSIST_DEFAULT_W,
@@ -232,6 +239,7 @@ export const useShellStore = create<ShellState>()(
         sidebarCollapsed: state.sidebarCollapsed,
         sidebarWidth: state.sidebarWidth,
         navSectionCollapsed: state.navSectionCollapsed,
+        ...(state.sidebarOrder ? { sidebarOrder: state.sidebarOrder } : {}),
         sidebarAutoCollapsed: state.sidebarAutoCollapsed,
         assistWidth: state.assistWidth,
         assistView: state.assistStack.some(entry => entry.view === "chat") ? "chat" : null,
@@ -239,11 +247,20 @@ export const useShellStore = create<ShellState>()(
       // 持久化只记对话是否开着，恢复时重建成只有对话的栈
       merge: (persisted, current) => {
         const restored = (persisted ?? {}) as Partial<ShellState>;
+        let sidebarOrder: SidebarOrder | null = null;
+        if (restored.sidebarOrder != null) {
+          try {
+            sidebarOrder = normalizeSidebarOrder(restored.sidebarOrder);
+          } catch (error) {
+            console.warn("[shell] 本机侧栏顺序无效，已使用默认顺序", error);
+          }
+        }
         return {
           ...current,
           sidebarCollapsed: restored.sidebarCollapsed ?? current.sidebarCollapsed,
           sidebarWidth: restored.sidebarWidth ?? current.sidebarWidth,
           navSectionCollapsed: restored.navSectionCollapsed ?? current.navSectionCollapsed,
+          sidebarOrder,
           sidebarAutoCollapsed: restored.sidebarAutoCollapsed ?? current.sidebarAutoCollapsed,
           assistWidth: restored.assistWidth ?? current.assistWidth,
           ...derive(restored.assistView === "chat" ? [createEntry({ view: "chat" })] : []),

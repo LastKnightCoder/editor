@@ -12,6 +12,7 @@ import { Plug } from "lucide-react";
 import { createMemoryStorage } from "@tau/plugins/host";
 import { DesktopPluginRuntime } from "@/app/plugins/runtime";
 import { composeNavSections, isNavItemActive } from "@/app/navigation";
+import { reorderSidebarItem } from "@/app/sidebarOrder";
 import { PluginRuntimeContext } from "@/app/plugins/context";
 import { Sidebar } from "@/app/Sidebar";
 import { PageProvider, usePage } from "@/page/PageProvider";
@@ -81,6 +82,29 @@ afterEach(async () => {
 });
 
 describe("插件侧边栏", () => {
+  it("内置项全部隐藏时插件仍留在所属组，重排后重新开启内置项不改变插件顺序", async () => {
+    const runtime = makeRuntime();
+    const ctx = await activate(runtime, "order");
+    const page = ctx.pages.register(pageDefinition);
+    for (const id of ["one", "two"]) {
+      ctx.sidebar.registerItem({ id, title: id, group: SIDEBAR_GROUPS.learning, page });
+    }
+    const snapshot = runtime.listSidebar();
+    const hidden = composeNavSections(snapshot, key => key === "home");
+    const group = hidden.find(section => section.id === SIDEBAR_GROUPS.learning);
+    expect(group?.items.map(item => item.key)).toEqual(snapshot.items.map(item => item.id));
+    if (!group) throw new Error("插件所属分组丢失");
+    const keys = group.items.map(item => item.key);
+    const saved = reorderSidebarItem(composeNavSections(snapshot), null, group.id, keys, 1, 0);
+    for (const enabled of [(key: string) => key === "home", () => true]) {
+      const restored = composeNavSections(snapshot, enabled, saved).find(s => s.id === group.id);
+      expect(restored?.items.filter(item => item.plugin).map(item => item.key)).toEqual([
+        keys[1],
+        keys[0],
+      ]);
+    }
+  });
+
   it("已有分组、独立同名分组、缺失分组回落，空组不显示", async () => {
     const runtime = makeRuntime();
     const a = await activate(runtime, "author.a");
