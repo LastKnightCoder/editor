@@ -15,6 +15,7 @@ import type { ScopedHistoryResourceCommit } from "../../../services/content-hist
 import { captureContentWriteContext } from "../../../services/content-write-context";
 
 export interface HistoryApi {
+  subscribe?(changed: () => void, failed: (error: unknown) => void): () => void;
   list(before?: number): Promise<DocumentHistoryEntry[]>;
   preview(sequence: number, compare?: boolean): Promise<DocumentHistoryPreview>;
   apply(action: DocumentHistoryAction): Promise<unknown>;
@@ -56,7 +57,11 @@ async function readLocalHistory(
   const previous =
     version.entry.kind === "baseline"
       ? undefined
-      : await tauri.collabLocalHistoryVersion(id, version.previousSequence ?? sequence - 1);
+      : await tauri.collabLocalHistoryVersion(
+          id,
+          version.previousSequence ?? sequence - 1,
+          sequence
+        );
   check();
   const target = await verifyHistoryVersionResources(version, check),
     prior = previous && (await verifyHistoryVersionResources(previous, check));
@@ -137,6 +142,37 @@ export function localHistoryApi(
   };
   return {
     resolveResource,
+    subscribe(changed, failed) {
+      let closed = false,
+        stop: (() => void) | undefined;
+      void (async () => {
+        check();
+        const context = await captureContentWriteContext(resourceProof?.scope.expectedDatabaseName);
+        check();
+        const { subscribeReplicaCommits } = await import("../../../services/replica-notices");
+        if (closed) return;
+        const release = await subscribeReplicaCommits(context, () => {
+          if (closed) return;
+          try {
+            check();
+          } catch {
+            return;
+          }
+          changed();
+        });
+        if (closed) release();
+        else {
+          stop = release;
+          changed();
+        }
+      })().catch(error => {
+        if (!closed) failed(error);
+      });
+      return () => {
+        closed = true;
+        stop?.();
+      };
+    },
     list: async before => {
       await flush();
       check();

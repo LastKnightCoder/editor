@@ -10,6 +10,7 @@ export const noteValidationTables = [
   "content_document_states",
   "content_documents",
   "content_history_versions",
+  "content_history_retirements",
   "contents",
   "entity_identities",
   "library_identity",
@@ -41,7 +42,10 @@ export function noteValidationPolicies(
     catalog.map(table => [table.name, { scope: "local" }])
   );
   for (const name of noteValidationTables)
-    if (includeHistory || name !== "content_history_versions")
+    if (
+      includeHistory ||
+      !["content_history_versions", "content_history_retirements"].includes(name)
+    )
       policies[name] = audit.policies[name] ?? {};
   if (includeResources) {
     policies.resource_blobs = audit.policies.resource_blobs;

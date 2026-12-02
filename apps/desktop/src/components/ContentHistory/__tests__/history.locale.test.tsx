@@ -7,7 +7,27 @@ import { desktopLocaleSource } from "@/app/i18n/runtime";
 import { useContentHistory, type ContentHistoryController } from "../useContentHistory";
 import { HistoryPanel } from "../HistoryPanel";
 import { useHistoryI18n } from "../i18n";
-const native = vi.hoisted(() => ({ list: vi.fn(), preview: vi.fn(), apply: vi.fn(), mounts: 0 }));
+const native = vi.hoisted(() => ({
+  list: vi.fn(),
+  preview: vi.fn(),
+  apply: vi.fn(),
+  mounts: 0,
+  local: false,
+  listeners: new Map<string, (...args: unknown[]) => void>(),
+}));
+vi.mock("@/hooks/useContentSession", () => ({
+  default: () => ({
+    entry: { mode: "local", documentId: "document-raw" },
+    databaseName: "library.db",
+  }),
+}));
+vi.mock("@/electron", () => ({
+  on: (channel: string, listener: (...args: unknown[]) => void) =>
+    native.listeners.set(channel, listener),
+  off: (channel: string, listener: (...args: unknown[]) => void) => {
+    if (native.listeners.get(channel) === listener) native.listeners.delete(channel);
+  },
+}));
 vi.mock("@/commands/contracts/collaboration", () => {
   const api = {
     historyList: { call: native.list },
@@ -59,7 +79,10 @@ let controller: ContentHistoryController | undefined,
   words: ReturnType<typeof useHistoryI18n> | undefined;
 const getEditor = () => undefined;
 function Probe() {
-  controller = useContentHistory({ sharedDocumentId: "document-raw", getEditor });
+  controller = useContentHistory({
+    sharedDocumentId: native.local ? undefined : "document-raw",
+    getEditor,
+  });
   words = useHistoryI18n();
   return <HistoryPanel history={controller} containerRef={{ current: host }} />;
 }
@@ -82,6 +105,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   native.mounts = 0;
+  native.local = false;
+  native.listeners.clear();
   controller = undefined;
   words = undefined;
   native.list.mockReset().mockResolvedValue(rows);
@@ -117,6 +142,40 @@ async function mount() {
   await settle();
   await settle();
 }
+it("本库退役通知刷新列表并禁止使用失效预览，其他库提交不改当前历史", async () => {
+  native.local = true;
+  await mount();
+  const oldPreview = current().history.preview;
+  native.list.mockResolvedValue([rows[0]]);
+  native.preview.mockImplementation(async (_id, sequence) => {
+    if (sequence === 1) throw new Error("retired version");
+    return preview(sequence);
+  });
+  const deliver = native.listeners.get("database:replica-committed");
+  if (!deliver) throw new Error("history subscription missing");
+  await act(async () =>
+    deliver(undefined, {
+      databaseName: "other",
+      connectionId: "other",
+      tables: ["content_history_retirements"],
+    })
+  );
+  await settle();
+  expect(current().history.rows.map(row => row.sequence)).toEqual([2, 1]);
+  await act(async () =>
+    deliver(undefined, {
+      databaseName: "library.db",
+      connectionId: "current",
+      tables: ["content_history_retirements"],
+    })
+  );
+  await settle();
+  await settle();
+  expect(current().history.rows.map(row => row.sequence)).toEqual([2]);
+  expect(current().history.preview).toBe(oldPreview);
+  expect(current().history.canApply).toBe(false);
+  expect(current().history.error?.cause).toBeInstanceOf(Error);
+});
 it("历史作者筛选与全文查看换语不重查、不重建正文或改变原始记录", async () => {
   await mount();
   await act(async () => current().history.setFilterActor("old-author"));

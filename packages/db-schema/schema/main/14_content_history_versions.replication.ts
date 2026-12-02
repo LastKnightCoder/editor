@@ -20,7 +20,25 @@ export const contentHistoryReplicationPolicy = {
   ],
 } satisfies TablePolicy;
 
+export const historyRetirementReplicationPolicy = {
+  identity: "natural",
+  appendOnly: true,
+  references: [
+    {
+      columns: ["version_id"],
+      targetTable: "content_history_versions",
+      targetColumns: ["id"],
+      required: false,
+    },
+  ],
+  atomicGroups: [["document_id", "version_key"]],
+} satisfies TablePolicy;
+
 export default {
+  content_history_retirements: {
+    policy: historyRetirementReplicationPolicy,
+    pending: ["旧复制日志迁移、原件回收水位与完整生命周期尚未接管"],
+  },
   content_history_resources: {
     policy: {
       identity: "natural",
@@ -32,6 +50,6 @@ export default {
   content_document_history_receipts: { policy: { scope: "local" } },
   content_history_versions: {
     policy: contentHistoryReplicationPolicy,
-    pending: ["全部历史准备、发布水位、退役与资源依据协同转换及移动运行时尚未完成接线"],
+    pending: ["全部历史准备、发布水位、原件回收及移动运行时尚未完成接线"],
   },
 } satisfies MainReplicationDeclarations;

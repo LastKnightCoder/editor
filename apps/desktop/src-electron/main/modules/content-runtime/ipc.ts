@@ -93,7 +93,7 @@ export function registerContentIpc(
     if (!id) throw new Error("正文历史来源失效");
     return id;
   };
-  const libraryHistory = (session: RuntimeSession, preview?: number) => {
+  const libraryHistorySource = (session: RuntimeSession) => {
     const source = session.info.source;
     const db = source && databaseModule.getDatabase(source.databaseName);
     const id = source?.contentDocumentId;
@@ -107,8 +107,12 @@ export function registerContentIpc(
         .get(id, source.librarySourceId, source.contentId)
     )
       throw new Error("正文历史来源已变化");
+    return { db, id };
+  };
+  const libraryHistory = (session: RuntimeSession, preview?: number) => {
+    const { db, id } = libraryHistorySource(session);
     captureLibraryHistory(db, context.store, id, false, preview);
-    return { archive: new LibraryHistory(db), id };
+    return { archive: new LibraryHistory(db), id, db };
   };
   handle("historyList", (event, id, before) => {
     const session = historySession(event, id);
@@ -164,12 +168,11 @@ export function registerContentIpc(
         resources = sets.prepareVersion(version);
       let previousUnavailable = false;
       if (preview.canUndo) {
-        const previous = archive.previousSequence(documentId, sequence);
-        libraryHistory(session, previous);
+        const previous = archive.previousVersion(documentId, sequence);
+        libraryHistory(session, previous.sequence);
         previousUnavailable =
-          sets.prepareVersion(
-            JSON.stringify([documentId, archive.versionKey(documentId, previous)])
-          ).unresolved.length > 0;
+          sets.prepareVersion(JSON.stringify([documentId, previous.versionKey])).unresolved.length >
+          0;
       }
       let pending = 0;
       const check = () => {
@@ -229,9 +232,37 @@ export function registerContentIpc(
       await client.request(url, `${path}/apply`, "POST", action);
       return;
     }
-    const { archive, id: historyId } = libraryHistory(session);
-    const targetVersion = archive.versionKey(historyId, action.sequence);
+    const scope = libraryHistorySource(session);
     const localId = localHistoryId(session);
+    const saved = context.store.history.operation(localId, action.operationId);
+    if (saved) {
+      const version = scope.db
+        .prepare(
+          "SELECT version_key FROM content_history_versions WHERE document_id=? AND sequence=?"
+        )
+        .pluck()
+        .get(scope.id, action.sequence);
+      if (
+        saved.kind !== action.kind ||
+        saved.targetVersion !== version ||
+        (action.versionKey !== undefined && action.versionKey !== version)
+      )
+        throw new Error("同一历史操作不能更改");
+      return;
+    }
+    const { archive, id: historyId, db } = libraryHistory(session);
+    const targetVersion = archive.versionKey(historyId, action.sequence);
+    const confirmed = () => {
+      const record = context.store.history.operation(localId, action.operationId);
+      if (!record) return false;
+      if (
+        record.kind !== action.kind ||
+        record.targetVersion !== targetVersion ||
+        (action.versionKey !== undefined && action.versionKey !== targetVersion)
+      )
+        throw new Error("同一历史操作不能更改");
+      return true;
+    };
     const nativeTarget = context.store.db
       .prepare(`SELECT sequence FROM document_history_entries
       WHERE document_id=? AND operation_id=? AND (
@@ -252,12 +283,7 @@ export function registerContentIpc(
           targetVersion,
         },
         build: async () => {
-          const saved = context.store.history.operation(localId, action.operationId);
-          if (saved) {
-            if (saved.kind !== action.kind || saved.targetVersion !== targetVersion)
-              throw new Error("同一历史操作不能更改");
-            return null;
-          }
+          if (confirmed()) return null;
           // 在取得写队列后读取已提交的撤销目标；另一窗口可能刚刚撤销了同一版本。
           const latest = libraryHistory(session, action.sequence);
           if (
@@ -277,12 +303,11 @@ export function registerContentIpc(
             if (sets.prepareVersion(version).unresolved.length)
               throw new Error("该版本的部分附件没有可验证的历史副本，原正文保留");
             if (action.kind === "undo") {
-              const previous = latest.archive.previousSequence(historyId, action.sequence);
-              libraryHistory(session, previous);
+              const previous = latest.archive.previousVersion(historyId, action.sequence);
+              libraryHistory(session, previous.sequence);
               if (
-                sets.prepareVersion(
-                  JSON.stringify([historyId, latest.archive.versionKey(historyId, previous)])
-                ).unresolved.length
+                sets.prepareVersion(JSON.stringify([historyId, previous.versionKey])).unresolved
+                  .length
               )
                 throw new Error("前一版本的部分附件没有可验证的历史副本，原正文保留");
             }
@@ -302,6 +327,9 @@ export function registerContentIpc(
       () => {
         if (historySession(event, id) !== session || session.info.frozen || session.info.leaving)
           throw new Error("正文会话已变化");
+        if (libraryHistorySource(session).db !== db) throw new Error("正文历史来源已变化");
+        if (!confirmed() && archive.versionKey(historyId, action.sequence) !== targetVersion)
+          throw new Error("历史版本已变化");
       }
     );
     context.changed(session);

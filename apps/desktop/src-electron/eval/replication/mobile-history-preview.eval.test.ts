@@ -17,6 +17,7 @@ import { commitLocalHistoryUpdate } from "../../../../mobile/src/services/commit
 import { verifyHistoryVersionResources } from "../../../../mobile/src/features/collaboration/core/history-resources";
 import type { LocalHistoryResourceVersion } from "../../../../mobile/src/services/content-history-resources";
 import { nativeResourcePort } from "./native-resource-port";
+import { ensureMainSchema } from "../../main/modules/main-schema";
 const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 
 it.runIf(process.env.TAU_MOBILE_HISTORY_PREVIEW_PRESSURE === "1")(
@@ -45,6 +46,7 @@ it.runIf(process.env.TAU_MOBILE_HISTORY_PREVIEW_PRESSURE === "1")(
     cacheSource.close();
     const db = new Database(dbFile),
       cache = new Database(cacheFile);
+    ensureMainSchema(db);
     db.pragma("foreign_keys=ON");
     const before = db.prepare("SELECT * FROM content_history_versions ORDER BY id").all() as {
         id: string;
@@ -184,6 +186,31 @@ it.runIf(process.env.TAU_MOBILE_HISTORY_PREVIEW_PRESSURE === "1")(
               if (lost) {
                 lost = false;
                 acks++;
+                db.prepare(
+                  "INSERT OR IGNORE INTO content_history_retirements(version_id,document_id,version_key)VALUES(?,?,?)"
+                ).run(
+                  JSON.stringify([document.document_id, version.versionKey]),
+                  document.document_id,
+                  version.versionKey
+                );
+                await port.request({ action: "reopen" });
+                reopens++;
+                await expect(
+                  port.request({ action: "version", scope, sequence })
+                ).rejects.toThrow();
+                const attempted = payload(state, checkpoint);
+                await expect(
+                  port.request({
+                    action: "historyWrite",
+                    payload: {
+                      ...attempted,
+                      history: {
+                        ...attempted.history,
+                        operationId: action.operationId + "-retired",
+                      },
+                    },
+                  })
+                ).rejects.toThrow("已退役");
                 throw new Error("receipt lost");
               }
               return reply;

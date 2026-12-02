@@ -4,6 +4,36 @@ import { getQueryClient } from "../router/query/PageQueryProvider";
 import { publishReminderChange } from "../features/reminders/changes";
 import { assertContentWriteContext, type ContentWriteContext } from "./content-write-context";
 
+export async function subscribeReplicaCommits(
+  context: ContentWriteContext,
+  changed: () => void
+): Promise<() => void> {
+  let closed = false;
+  const stop = await listen<unknown>("database:replica-committed", ({ payload }) => {
+    if (closed || !payload || typeof payload !== "object") return;
+    const tables = Reflect.get(payload, "tables");
+    if (
+      Reflect.get(payload, "database") !== context.database ||
+      Reflect.get(payload, "generation") !== context.generation ||
+      !Array.isArray(tables) ||
+      !tables.length ||
+      tables.length > 256 ||
+      tables.some(table => typeof table !== "string")
+    )
+      return;
+    try {
+      assertContentWriteContext(context);
+    } catch {
+      return;
+    }
+    changed();
+  });
+  return () => {
+    closed = true;
+    stop();
+  };
+}
+
 /** 提交通知只在当前资料库后台刷新，进行中的查询完成后再补追一次较新的提交。 */
 export async function subscribeReplicaNotices(
   context: ContentWriteContext,
@@ -38,22 +68,7 @@ export async function subscribeReplicaNotices(
         if (dirty && active()) refresh();
       });
   };
-  const stop = await listen<unknown>("database:replica-committed", ({ payload }) => {
-    if (!payload || typeof payload !== "object") return;
-    const database = Reflect.get(payload, "database"),
-      generation = Reflect.get(payload, "generation"),
-      tables = Reflect.get(payload, "tables");
-    if (
-      database !== context.database ||
-      generation !== context.generation ||
-      !Array.isArray(tables) ||
-      !tables.length ||
-      tables.length > 256 ||
-      tables.some(table => typeof table !== "string")
-    )
-      return;
-    refresh();
-  });
+  const stop = await subscribeReplicaCommits(context, refresh);
   refresh();
   return () => {
     closed = true;

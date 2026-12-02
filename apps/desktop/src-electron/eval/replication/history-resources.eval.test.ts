@@ -266,17 +266,68 @@ it("同路径附件覆盖后各历史版本仍读到当时字节，迟到文件�
   expect(text(remoteDoc)).toContain("[右端保留]");
   expect(text(remoteDoc)).not.toContain("[B]");
   const restoring = await remoteApi.preview(remoteFirst.sequence);
-  await remoteApi.apply({
+  const restoreAction: DocumentHistoryAction = {
     kind: "restore",
     operationId: randomUUID(),
     sequence: remoteFirst.sequence,
     versionKey: remoteFirst.versionKey,
     expectedRevision: restoring.headRevision,
-  });
+  };
+  await remoteApi.apply(restoreAction);
   expect(remote.doc).toBe(remoteDoc);
   expect(readDocumentIdentity(remote.doc)).toEqual(identity);
   expect(String(readNodeDocument(remote.doc).content[0]?.url)).toBe(referenceA);
   await prepared(right, localContent(right, document));
+  const retire = (key: string) =>
+    right.store.write(db =>
+      db
+        .prepare(
+          "INSERT OR IGNORE INTO content_history_retirements(version_id,document_id,version_key)VALUES(?,?,?)"
+        )
+        .run(JSON.stringify([document, key]), document, key)
+    );
+  retire(String(remoteFirst.versionKey));
+  const acceptedState = Y.encodeStateAsUpdate(remote.doc),
+    acceptedFrames = right.store.frames().map(hash);
+  await remoteApi.apply(restoreAction);
+  expect(Y.encodeStateAsUpdate(remote.doc)).toEqual(acceptedState);
+  expect(right.store.frames().map(hash)).toEqual(acceptedFrames);
+  await expect(remoteApi.apply({ ...restoreAction, operationId: randomUUID() })).rejects.toThrow(
+    "历史版本不存在"
+  );
+  await edit(right, remote, undefined, "[C]");
+  const local = localContentHistoryId(remote.info.source);
+  if (!local) throw new Error("remote history scope missing");
+  const operation = right.cache.history.list(local)[0]?.operationId;
+  const inserted = (await remoteApi.list()).find(entry => entry.operationId === operation);
+  if (!inserted) throw new Error("new edit not archived");
+  const preceding = new LibraryHistory(right.db).previousVersion(document, inserted.sequence);
+  retire(preceding.versionKey);
+  expect((await remoteApi.preview(inserted.sequence)).canUndo).toBe(true);
+  await expect(remoteApi.preview(preceding.sequence)).rejects.toThrow("历史版本不存在");
+  await remoteApi.apply({
+    kind: "undo",
+    operationId: randomUUID(),
+    sequence: inserted.sequence,
+    versionKey: inserted.versionKey,
+  });
+  expect(text(remote.doc)).not.toContain("[C]");
+  expect(text(remote.doc)).toContain("[A]");
+  await prepared(right, localContent(right, document));
+  const stale = await remoteApi.preview(inserted.sequence),
+    rejectedOperation = randomUUID(),
+    beforeRace = Y.encodeStateAsUpdate(remote.doc);
+  const pending = remoteApi.apply({
+    kind: "restore",
+    operationId: rejectedOperation,
+    sequence: inserted.sequence,
+    versionKey: inserted.versionKey,
+    expectedRevision: stale.headRevision,
+  });
+  retire(String(inserted.versionKey));
+  await expect(pending).rejects.toThrow("历史版本不存在");
+  expect(Y.encodeStateAsUpdate(remote.doc)).toEqual(beforeRace);
+  expect(right.cache.history.operation(local, rejectedOperation)).toBeUndefined();
   for (let pass = 0; pass < 2; pass++) for (const side of [left, right]) await side.sync.flush();
   await left.runtime.refreshReplicaContent({ db: left.db, name: left.name });
   expect(session.doc).toBe(original);
@@ -487,14 +538,20 @@ it("附件导入、日志和清单事务失败不确认输入，换连接取消�
 it("历史资源清单按持久缺口分页，重开后继续且最后一页前不发布正文范围", async () => {
   const path = resolve("../../output/replica-business/history-resource-pagination", randomUUID());
   mkdirSync(path, { recursive: true });
-  const provider: ReplicaObjectProvider = {
-    get: async () => undefined,
-    putImmutable: async () => undefined,
-    list: async () => ({ names: [] }),
-  };
+  const relay = await startLocalReplicaRelay({ database: join(path, "relay.db") });
+  cleanup.push(() => relay.close());
+  const provider = new LoopbackReplicaProvider(relay.url, relay.token);
   let side = await peer(path, "pagination", provider);
-  const { session, card } = await create(side, "https://example.com/image.png"),
+  const checkpoint = side.store.checkpoint(),
+    right = await peer(path, "right", provider, checkpoint),
+    oracle = await peer(path, "oracle", provider, checkpoint, true);
+  const file = join(side.directory, "resources", "retained-history.bin"),
+    bytes = Buffer.from("retained original attachment".repeat(2048));
+  writeFileSync(file, bytes);
+  const { session, card } = await create(side, file),
     localId = localContentHistoryId(session.info.source);
+  const reference = String(readNodeDocument(session.doc).content[0]?.url);
+  resourceReferenceId(reference);
   if (!localId) throw new Error("local history identity missing");
   for (let index = 0; index < 110; index++) {
     await edit(side, session, undefined, `[${index}]`);
@@ -528,11 +585,91 @@ it("历史资源清单按持久缺口分页，重开后继续且最后一页前�
   expect(missing()).toBe(0);
   expect(side.store.flushPublications().pending).toBe(false);
   const original = archiveBytes(side);
-  expect(retainLibraryHistory(side.db)).toMatchObject({ deferred: true, processed: false });
+  expect(retainLibraryHistory(side.db)).toMatchObject({ deferred: false, processed: false });
   expect(archiveBytes(side)).toEqual(original);
+  const reader = new LibraryHistory(side.db);
+  expect(reader.list(documentId(side, card.contentId))).toHaveLength(50);
+  expect(
+    side.db.prepare("SELECT count(*) FROM content_history_retirements").pluck().get()
+  ).toBeGreaterThan(0);
   for (const id of side.db
     .prepare("SELECT version_id FROM content_history_resources")
     .pluck()
     .all() as string[])
     new HistoryResourceSets(side.db).verify(id);
-});
+  for (const target of [side, right, oracle]) await target.sync.start();
+  for (let round = 0; round < 2; round++)
+    for (const target of [side, right, oracle]) await target.sync.flush();
+  const markers = side.db
+    .prepare("SELECT * FROM content_history_retirements ORDER BY version_id")
+    .all();
+  const doc = documentId(side, card.contentId);
+  for (const target of [side, right, oracle]) {
+    expect(
+      target.db.prepare("SELECT * FROM content_history_retirements ORDER BY version_id").all()
+    ).toEqual(markers);
+    expect(canonicalJson(target.store.logicalRows())).toBe(canonicalJson(side.store.logicalRows()));
+    const reader = new LibraryHistory(target.db),
+      first = reader.list(doc),
+      second = reader.list(doc, first.at(-1)?.sequence);
+    expect([...first, ...second]).toHaveLength(100);
+    for (const row of [...first, ...second]) {
+      const replay = reader.replay(doc, row.sequence);
+      replay.destroy();
+    }
+    for (const id of target.db
+      .prepare("SELECT version_id FROM content_history_resources")
+      .pluck()
+      .all() as string[])
+      new HistoryResourceSets(target.db).verify(id);
+    const resolved = await target.files.resolve(reference);
+    if (!resolved) throw new Error("retained attachment missing");
+    expect(readFileSync(resolved)).toEqual(bytes);
+  }
+  expect(() => side.store.write(db => db.exec("DELETE FROM content_history_retirements"))).toThrow(
+    "只追加"
+  );
+  const oldFrames = side.store.frames();
+  CardTable.deleteCard(side.db, card.id);
+  for (let round = 0; round < 2; round++)
+    for (const target of [side, right, oracle]) await target.sync.flush();
+  for (const target of [side, right, oracle]) {
+    for (const frame of oldFrames) await target.store.receive(frame);
+    target.store.reconcile();
+    expect(target.db.prepare("SELECT id FROM content_history_versions").all()).toEqual([]);
+    expect(
+      target.db.prepare("SELECT * FROM content_history_retirements ORDER BY version_id").all()
+    ).toEqual(markers);
+    expect(target.store.outcomes().every(outcome => outcome.status === "applied")).toBe(true);
+  }
+  const late = await peer(path, "late", provider, side.store.checkpoint());
+  await late.sync.start();
+  await late.sync.flush();
+  expect(late.db.prepare("SELECT id FROM content_history_versions").all()).toEqual([]);
+  expect(
+    late.db.prepare("SELECT * FROM content_history_retirements ORDER BY version_id").all()
+  ).toEqual(markers);
+  expect(canonicalJson(late.store.logicalRows())).toBe(canonicalJson(side.store.logicalRows()));
+  const report = {
+    directory: path,
+    edits: 110,
+    actors: 4,
+    retirements: markers.length,
+    retainedVersions: 100,
+    originalResourcesVerified: true,
+    retirementBeforePublication: true,
+    reopen: true,
+    parentDeletion: true,
+    oldFramesDoNotRevive: true,
+    attachmentBytesEqual: true,
+    checkpointAfterParentDeletion: true,
+    immutableMarkers: true,
+    physicalReclamationComplete: false,
+    fullObjectiveComplete: false,
+  };
+  writeFileSync(join(path, "summary.json"), JSON.stringify(report, null, 2));
+  writeFileSync(
+    resolve("../../output/replica-business/history-retirement-resources-latest.json"),
+    JSON.stringify(report, null, 2)
+  );
+}, 120000);

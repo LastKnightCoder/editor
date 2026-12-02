@@ -5,4 +5,6 @@ SELECT v.document_id, v.sequence, v.version_key, p.sequence AS previous_sequence
 FROM content_history_versions v
 LEFT JOIN content_history_versions p ON p.id=v.previous_id
 LEFT JOIN content_history_versions t ON t.id=v.target_id AND t.retired=0
-WHERE v.sequence>=0 AND v.retired=0;
+  AND NOT EXISTS(SELECT 1 FROM content_history_retirements r WHERE r.version_id=t.id)
+WHERE v.sequence>=0 AND v.retired=0
+  AND NOT EXISTS(SELECT 1 FROM content_history_retirements r WHERE r.version_id=v.id);

@@ -246,6 +246,34 @@ it("恢复在日志故障后保留原正文，丢确认使用同一增量重试�
     f.dispose();
   }
 });
+
+it("保留版本的预览按所选版本授权读取已退役前序，不能直接选择该前序", async () => {
+  const f = await fixture(false);
+  try {
+    io.resolve.mockResolvedValue("/verified/file");
+    io.read.mockImplementation(async (_id, sequence, dependencyOf) => {
+      if (sequence === 0 && dependencyOf !== 1) throw new Error("retired history");
+      return f.version(sequence);
+    });
+    const before = Y.encodeStateAsUpdate(f.doc);
+    const api = localHistoryApi(
+      "cache",
+      f.doc,
+      check,
+      async () => undefined,
+      async () => undefined,
+      () => undefined,
+      check
+    );
+    const shown = await api.preview(1);
+    expect(JSON.stringify(shown.value.content)).toContain("edited original text");
+    expect(shown.canUndo).toBe(true);
+    await expect(api.preview(0)).rejects.toThrow("retired history");
+    expect(hash(Y.encodeStateAsUpdate(f.doc))).toBe(hash(before));
+  } finally {
+    f.dispose();
+  }
+});
 it("原生日志等待期间的独立输入与恢复增量共同保留，旧资源作用域结束后停止采用", async () => {
   const f = await fixture(false);
   try {

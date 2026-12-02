@@ -119,6 +119,14 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `state`         | `BLOB CHECK (length(state) BETWEEN 1 AND 8388608)`                                                                     |
 | `retired`       | `INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0,1))`                                                                  |
 
+### `content_history_retirements`
+
+| 字段          | SQLite 定义                 |
+| ------------- | --------------------------- |
+| `version_id`  | `TEXT NOT NULL PRIMARY KEY` |
+| `document_id` | `TEXT NOT NULL`             |
+| `version_key` | `TEXT NOT NULL`             |
+
 ### `content_contract_definitions`
 
 资料库内按稳定摘要共享的不可变契约定义，文档通过摘要数组关联；不要整列返回定义。

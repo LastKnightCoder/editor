@@ -260,7 +260,10 @@ mod tests {
             epoch: "epoch".into(),
             actor: "native".into(),
             profile_hash: "a".repeat(64),
-            tables: vec!["content_history_versions".into()],
+            tables: vec![
+                "content_history_retirements".into(),
+                "content_history_versions".into(),
+            ],
         };
         crate::database::capture::configure(&mut conn, &configuration).unwrap();
         conn.execute_batch("INSERT INTO replica_state VALUES('main','source','epoch','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','native',0,0,0,'{}','row-storage@1');CREATE TEMP TRIGGER fail_maintenance_capture BEFORE INSERT ON main.replica_capture_parts BEGIN SELECT RAISE(ABORT,'maintenance capture fault');END").unwrap();

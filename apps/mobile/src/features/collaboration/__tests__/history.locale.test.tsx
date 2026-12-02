@@ -52,18 +52,33 @@ function detail(sequence: number, compare = false): DocumentHistoryPreview {
 }
 let root: Root, host: HTMLDivElement, originalLocale: string;
 let words: ReturnType<typeof useHistoryI18n> | undefined;
-const native = { list: vi.fn(), preview: vi.fn(), apply: vi.fn() };
-const api: HistoryApi = { list: native.list, preview: native.preview, apply: native.apply };
+const native = {
+  list: vi.fn(),
+  preview: vi.fn(),
+  apply: vi.fn(),
+  changed: undefined as (() => void) | undefined,
+};
+const api: HistoryApi = {
+  list: native.list,
+  preview: native.preview,
+  apply: native.apply,
+  subscribe: changed => {
+    native.changed = changed;
+    return () => {
+      native.changed = undefined;
+    };
+  },
+};
 const close = vi.fn();
 function Probe() {
   words = useHistoryI18n();
   return <ContentHistorySheet api={api} onClose={close} />;
 }
-function label(key: "fullText" | "restore" | "confirm.restore") {
+function label(key: "fullText" | "restore" | "confirm.restore" | "older") {
   if (!words) throw new Error("历史界面未挂载");
   return words.t(key);
 }
-function button(key: "fullText" | "restore" | "confirm.restore") {
+function button(key: "fullText" | "restore" | "confirm.restore" | "older") {
   const found = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     item => item.textContent?.trim() === label(key)
   );
@@ -96,6 +111,47 @@ afterEach(async () => {
 async function mount() {
   await act(async () => root.render(<Probe />));
 }
+it("退役通知保留历史阅读状态并禁用失效版本的恢复操作", async () => {
+  await mount();
+  const select = document.querySelector("select");
+  if (!select) throw new Error("version selector missing");
+  await act(async () => {
+    select.value = "1";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  native.list.mockResolvedValue([rows[0]]);
+  native.preview.mockImplementation(async (sequence, compare) => {
+    if (sequence === 1) throw new Error("retired version");
+    return detail(sequence, compare);
+  });
+  await act(async () => native.changed?.());
+  expect(document.querySelectorAll("option")).toHaveLength(1);
+  expect(button("restore").disabled).toBe(true);
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+});
+it("退役刷新期间迟到的旧分页不能把已退役记录重新追加到列表", async () => {
+  let complete: ((rows: DocumentHistoryEntry[]) => void) | undefined,
+    retired = false;
+  const initial = Array.from({ length: 50 }, (_, index) => entry(100 - index));
+  native.list.mockImplementation(async (before?: number) => {
+    if (before !== undefined)
+      return new Promise<DocumentHistoryEntry[]>(resolve => {
+        complete = resolve;
+      });
+    return retired ? [entry(100)] : initial;
+  });
+  native.preview.mockImplementation(async (sequence, compare) => ({
+    ...detail(sequence, compare),
+    entry: entry(sequence),
+  }));
+  await mount();
+  await act(async () => button("older").click());
+  if (!complete) throw new Error("older page not started");
+  retired = true;
+  await act(async () => native.changed?.());
+  await act(async () => complete?.([entry(20)]));
+  expect([...document.querySelectorAll("option")].map(option => option.value)).toEqual(["100"]);
+});
 it("附件等待期间刷新就绪状态，历史正文和选中版本保留且完成后停止轮询", async () => {
   vi.useFakeTimers();
   let pending = true;

@@ -1050,7 +1050,10 @@ pub fn collab_cache_append(app: AppHandle, payload: SessionCacheWrite) -> Result
     let _lock = CACHE_WRITE_LOCK.lock().map_err(|_| "缓存保存锁不可用")?;
     let mut conn = session_store(&app)?;
     if payload.metadata["mode"] == "local"
-        && payload.history.as_ref().is_some_and(|write| write.is_action())
+        && payload
+            .history
+            .as_ref()
+            .is_some_and(|write| write.is_action())
     {
         let mut main = crate::database::open_active_database(&app)?;
         if payload.metadata["source"]["databaseName"] != main.database_name() {
@@ -1065,6 +1068,7 @@ pub(crate) fn write_cache_history_update(
     cache: &mut rusqlite::Connection,
     payload: SessionCacheWrite,
 ) -> Result<String, String> {
+    crate::content_history::prepare(cache).map_err(|e| e.to_string())?;
     let tx = main
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
@@ -1072,6 +1076,32 @@ pub(crate) fn write_cache_history_update(
         .history
         .as_ref()
         .ok_or("CONTENT_HISTORY_INVALID: 历史操作缺少依据")?;
+    let proof = write
+        .resource_proofs
+        .as_ref()
+        .and_then(|proofs| proofs.first())
+        .ok_or("HISTORY_RESOURCE_UNAVAILABLE: 历史操作缺少资源依据")?;
+    crate::history_resources::scope(&tx, &proof.scope)?;
+    let bytes = cache_bytes(&payload)?;
+    {
+        let receipt = cache
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        if crate::content_history::confirmed_action(
+            &receipt,
+            &payload.document_id,
+            &payload.metadata,
+            write,
+            &bytes,
+        )? {
+            if !cache_baseline(&receipt, &payload)? {
+                return Err("COLLAB_CACHE_MISSING: 本机快照尚未建立".into());
+            }
+            let revision = cache_revision(&receipt, &payload.document_id)?;
+            receipt.commit().map_err(|e| e.to_string())?;
+            return Ok(revision);
+        }
+    }
     crate::content_history::verify_resources(&tx, &payload.metadata, write)?;
     // 主库依据持锁至缓存事务结束，后到历史变化不能穿过确认窗口。
     write_cache_update(cache, payload)
@@ -1115,6 +1145,15 @@ fn write_cache_update(
     )
     .map_err(|e| e.to_string())?;
     confirm_input_drafts(&tx, &payload)?;
+    if let Some(write) = payload.history.as_ref() {
+        crate::content_history::confirm_action(
+            &tx,
+            &payload.document_id,
+            &payload.metadata,
+            write,
+            &bytes,
+        )?;
+    }
     let revision = cache_revision(&tx, &payload.document_id)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(revision)

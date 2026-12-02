@@ -2,6 +2,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tauri::AppHandle;
 
 #[derive(Deserialize)]
@@ -43,6 +44,58 @@ impl ContentHistoryWrite {
     }
 }
 
+fn action_fingerprint(
+    metadata: &Value,
+    write: &ContentHistoryWrite,
+    bytes: &[u8],
+) -> Result<String, String> {
+    let source = &metadata["source"];
+    let input = json!({"source":[source["databaseName"],source["generation"],source["librarySourceId"],
+        source["contentDocumentId"],source["contentId"],source["contentCreatedAt"]],"baseline":metadata["baselineId"],
+        "operationId":write.operation_id,"kind":write.kind,"target":write.target,
+        "targetVersion":write.target_version,"targetOperationId":write.target_operation_id,
+        "proofs":write.resource_proofs,"updateHash":format!("{:x}",Sha256::digest(bytes))});
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&input).map_err(|e| e.to_string())?)
+    ))
+}
+
+pub(crate) fn confirmed_action(
+    db: &Connection,
+    id: &str,
+    metadata: &Value,
+    write: &ContentHistoryWrite,
+    bytes: &[u8],
+) -> Result<bool, String> {
+    let baseline = metadata["baselineId"].as_str().ok_or("正文历史缺少基线")?;
+    let saved:Option<String>=db.query_row("SELECT fingerprint FROM local_history_action_receipts WHERE document_id=?1 AND baseline_id=?2 AND operation_id=?3",params![id,baseline,write.operation_id],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
+    let Some(saved) = saved else { return Ok(false) };
+    if saved != action_fingerprint(metadata, write, bytes)? {
+        return Err("CONTENT_HISTORY_CONFLICT: 同一历史操作包含不同输入".into());
+    }
+    Ok(true)
+}
+
+pub(crate) fn confirm_action(
+    db: &Connection,
+    id: &str,
+    metadata: &Value,
+    write: &ContentHistoryWrite,
+    bytes: &[u8],
+) -> Result<(), String> {
+    if !write.is_action() {
+        return Ok(());
+    }
+    let baseline = metadata["baselineId"].as_str().ok_or("正文历史缺少基线")?;
+    let fingerprint = action_fingerprint(metadata, write, bytes)?;
+    db.execute("INSERT OR IGNORE INTO local_history_action_receipts(document_id,baseline_id,operation_id,fingerprint)VALUES(?1,?2,?3,?4)",params![id,baseline,write.operation_id,fingerprint]).map_err(|e|e.to_string())?;
+    if !confirmed_action(db, id, metadata, write, bytes)? {
+        return Err("CONTENT_HISTORY_CONFLICT: 历史操作回执未持久保存".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn verify_resources(
     db: &Connection,
     metadata: &Value,
@@ -66,6 +119,13 @@ pub(crate) fn verify_resources(
     let target = proofs
         .first()
         .ok_or("CONTENT_HISTORY_INVALID: 缺少历史依据")?;
+    let available: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM content_history_versions v WHERE v.id=?1 AND v.retired=0 AND NOT EXISTS(SELECT 1 FROM content_history_retirements r WHERE r.version_id=v.id))",
+        [&target.version_id], |row| row.get(0)
+    ).map_err(|e|e.to_string())?;
+    if !available {
+        return Err("SCOPE_CONFLICT: 该历史版本已退役或不存在".into());
+    }
     for proof in proofs {
         let scope = &proof.scope;
         if metadata["source"]["databaseName"] != scope.expected_database_name
@@ -133,6 +193,10 @@ pub fn prepare(connection: &Connection) -> rusqlite::Result<()> {
            state BLOB NOT NULL,
            PRIMARY KEY(document_id, sequence),
            UNIQUE(document_id, operation_id)
+        );
+        CREATE TABLE IF NOT EXISTS local_history_action_receipts (
+          document_id TEXT NOT NULL,baseline_id TEXT NOT NULL,operation_id TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,PRIMARY KEY(document_id,baseline_id,operation_id)
         );",
     )
 }
@@ -362,6 +426,7 @@ pub fn collab_local_history(
     document_id: String,
     before: Option<i64>,
     sequence: Option<i64>,
+    dependency_of: Option<i64>,
 ) -> Result<Value, String> {
     let _lock = crate::collaboration::CACHE_WRITE_LOCK
         .lock()
@@ -375,5 +440,5 @@ pub fn collab_local_history(
         )
         .map_err(|error| error.to_string())?;
     let value = serde_json::from_str(&metadata).map_err(|error| error.to_string())?;
-    crate::history_archive::read(&app, &connection, &value, before, sequence)
+    crate::history_archive::read(&app, &connection, &value, before, sequence, dependency_of)
 }

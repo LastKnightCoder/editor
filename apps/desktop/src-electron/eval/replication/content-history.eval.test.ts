@@ -1,18 +1,24 @@
 // @vitest-environment node
 import { afterEach, expect, it } from "vitest";
 import Database from "better-sqlite3";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { gzipSync } from "node:zlib";
 import * as Y from "yjs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createTestDocument } from "@tau/collaboration/src/testing/node-document";
 import { NodeTree, readNodeDocument } from "@tau/collaboration";
 import MAIN_SQL from "@tau/db-schema/schema/main.sql?raw";
 import HISTORY_SQL from "@tau/db-schema/schema/main/14_content_history_versions.sql?raw";
-import { contentHistoryReplicationPolicy } from "@tau/db-schema/schema/main/14_content_history_versions.replication";
+import {
+  contentHistoryReplicationPolicy,
+  historyRetirementReplicationPolicy,
+} from "@tau/db-schema/schema/main/14_content_history_versions.replication";
+import { standardReplicaCodecs } from "@tau/collaboration/replication";
+import { decodeHistoryPayload } from "../../main/modules/history-payload";
+import { retainLibraryHistory } from "../../main/modules/content-runtime/history-retention";
 import type { ReplicaCheckpoint, TablePolicy } from "@tau/db-schema/replication";
 import { upgradeContentHistory } from "../../main/modules/main-content-history";
 import { ReplicaDriver } from "../../main/modules/database-replication/driver";
@@ -40,7 +46,12 @@ afterEach(() => {
   for (const directory of directories.splice(0))
     rmSync(directory, { recursive: true, force: true });
 });
-function directory() {
+function directory(preserve = false) {
+  if (preserve) {
+    const path = resolve("../../output/replica-business/history-retirement-pressure", randomUUID());
+    mkdirSync(path, { recursive: true });
+    return path;
+  }
   const path = mkdtempSync(join(tmpdir(), "tau-history-contract-"));
   directories.push(path);
   return path;
@@ -231,9 +242,11 @@ it("旧压缩备份恢复原版本且保留压缩原件，退役空载荷仍能�
       )
       .run(scope, payload);
     captureLibraryHistory(db, cache, undefined, true);
-    expect(
-      db.prepare("SELECT state FROM content_history_versions WHERE version_key='old'").pluck().get()
-    ).toEqual(raw);
+    const restored = db
+      .prepare("SELECT state,payload_codec FROM content_history_versions WHERE version_key='old'")
+      .get() as { state: Buffer; payload_codec: string };
+    expect(decodeHistoryPayload(restored.payload_codec, restored.state)).toEqual(raw);
+    expect(restored.state).toEqual(payload);
     expect(
       cache.db
         .prepare("SELECT state FROM library_history_backup WHERE version_key='old'")
@@ -249,8 +262,18 @@ it("旧压缩备份恢复原版本且保留压缩原件，退役空载荷仍能�
         .prepare("SELECT state,retired FROM library_history_backup WHERE version_key='marker'")
         .get()
     ).toEqual({ state: null, retired: 1 });
-    db.exec("DELETE FROM content_history_versions");
+    db.exec(
+      "INSERT INTO content_history_retirements SELECT id,document_id,version_key FROM content_history_versions WHERE version_key='old'"
+    );
+    captureLibraryHistory(db, cache, undefined, true);
+    db.exec("DELETE FROM content_history_versions;DELETE FROM content_history_retirements");
     captureLibraryHistory(db, cache);
+    expect(
+      db
+        .prepare("SELECT version_key FROM content_history_retirements WHERE version_key='old'")
+        .get()
+    ).toEqual({ version_key: "old" });
+    expect(new LibraryHistory(db).list("doc")).toEqual([]);
     expect(
       db
         .prepare("SELECT state,retired FROM content_history_versions WHERE version_key='marker'")
@@ -289,13 +312,14 @@ async function peer(checkpoint?: ReplicaCheckpoint, filename = ":memory:", fullR
     triggerRoles: triggers("content_documents"),
   };
   policies.content_history_versions = contentHistoryReplicationPolicy;
+  policies.content_history_retirements = historyRetirementReplicationPolicy;
   const store = await ReplicaStore.open(
     new ReplicaDriver({}, db),
     { source: "history-contract", epoch: "epoch", actor: filename },
     policies,
     checkpoint,
     undefined,
-    undefined,
+    standardReplicaCodecs,
     { eventWindow: fullReplay ? false : undefined, projector: historyReplicaProjection }
   );
   stores.push(store);
@@ -303,7 +327,7 @@ async function peer(checkpoint?: ReplicaCheckpoint, filename = ":memory:", fullR
   return store;
 }
 it("并发历史序号碰撞、乱序重复和重开后，来源作者与各分支正文仍逐版回放", async () => {
-  const path = directory(),
+  const path = directory(process.env.TAU_HISTORY_SYNC_STRESS === "1"),
     a = await peer(undefined, join(path, "a.db"));
   a.write(db =>
     db.exec(
@@ -440,6 +464,18 @@ it("并发历史序号碰撞、乱序重复和重开后，来源作者与各分�
           )
         ).toEqual({ conflict: false, invalid: false, incompatible: false, waiting: false });
       }
+    for (const store of [a, b, oracle]) {
+      const before = material(store.driver.db);
+      while (retainLibraryHistory(managedReplicaDatabase(store)).processed) {
+        /* 一轮只处理一篇正文。 */
+      }
+      expect(material(store.driver.db)).toEqual(before);
+    }
+    for (const target of [a, b, oracle]) {
+      for (const source of [a, b, oracle])
+        for (const frame of source.frames().reverse()) await target.receive(frame);
+      target.reconcile();
+    }
     for (const [index, store] of [a, b, oracle].entries()) {
       const archive = new LibraryHistory(store.driver.db);
       expect(
@@ -479,6 +515,7 @@ it("并发历史序号碰撞、乱序重复和重开后，来源作者与各分�
     for (const frame of a.frames().reverse()) await late.receive(frame);
     late.reconcile();
     expect(late.logicalRows()).toEqual(a.logicalRows());
+    let nativeVerified = false;
     if (process.env.TAU_REPLICA_MOBILE_PEER === "1") {
       const nativeDirectory = join(path, "native");
       const { mkdirSync } = await import("node:fs");
@@ -497,14 +534,16 @@ it("并发历史序号碰撞、乱序重复和重开后，来源作者与各分�
           policies[table.name] =
             table.name === "content_history_versions"
               ? contentHistoryReplicationPolicy
-              : { identity: table.identity, triggerRoles: table.triggerRoles };
+              : table.name === "content_history_retirements"
+                ? historyRetirementReplicationPolicy
+                : { identity: table.identity, triggerRoles: table.triggerRoles };
         phone = await NativeReplicaEndpoint.open(
           native.connection,
           { nativeBinding: binding },
           { source: "history-contract", epoch: "epoch", actor: "native" },
           policies,
           a.checkpoint(),
-          {},
+          standardReplicaCodecs,
           { projector: historyReplicaProjection }
         );
         for (const frame of a.frames().reverse()) {
@@ -512,16 +551,41 @@ it("并发历史序号碰撞、乱序重复和重开后，来源作者与各分�
           await phone.receive(frame);
         }
         await phone.reconcile();
+        const canonicalMaterial = (
+          rows: { version_key: string; state: string; payload_codec: string; metadata: string }[]
+        ) =>
+          rows.map(row => ({
+            version_key: row.version_key,
+            metadata: row.metadata,
+            hash: createHash("sha256")
+              .update(decodeHistoryPayload(row.payload_codec, Buffer.from(row.state, "hex")))
+              .digest("hex"),
+          }));
+        const sql =
+          "SELECT version_key,hex(state) AS state,payload_codec,metadata FROM content_history_versions ORDER BY version_key";
         expect(
-          await phone.rows(
-            "SELECT version_key,hex(state) AS state,metadata FROM content_history_versions ORDER BY version_key"
+          canonicalMaterial(
+            (await phone.rows(sql)) as {
+              version_key: string;
+              state: string;
+              payload_codec: string;
+              metadata: string;
+            }[]
           )
         ).toEqual(
-          a.driver.db
-            .prepare(
-              "SELECT version_key,hex(state) AS state,metadata FROM content_history_versions ORDER BY version_key"
-            )
-            .all()
+          canonicalMaterial(
+            a.driver.db.prepare(sql).all() as {
+              version_key: string;
+              state: string;
+              payload_codec: string;
+              metadata: string;
+            }[]
+          )
+        );
+        expect(
+          await phone.rows("SELECT * FROM content_history_retirements ORDER BY version_id")
+        ).toEqual(
+          a.driver.db.prepare("SELECT * FROM content_history_retirements ORDER BY version_id").all()
         );
         await phone.close();
         phone = undefined;
@@ -542,10 +606,56 @@ it("并发历史序号碰撞、乱序重复和重开后，来源作者与各分�
           }
         }
         nativeDb.close();
+        nativeVerified = true;
       } finally {
         await phone?.close();
         await native.close();
       }
+    }
+    if (process.env.TAU_HISTORY_SYNC_STRESS === "1") {
+      const visibleKeys = (store: ReplicaStore) =>
+        store.driver.db
+          .prepare(
+            "SELECT v.version_key FROM content_history_versions v WHERE v.document_id='doc' AND v.retired=0 AND NOT EXISTS(SELECT 1 FROM content_history_retirements r WHERE r.version_id=v.id) ORDER BY v.version_key"
+          )
+          .pluck()
+          .all();
+      const expectedVisible = Array.from(
+        { length: 100 },
+        (_, index) => `op:1:${index + 28}`
+      ).sort();
+      for (const store of [a, reopened, oracle, late]) {
+        expect(visibleKeys(store)).toEqual(expectedVisible);
+        expect(store.logicalRows()).toEqual(a.logicalRows());
+      }
+      const report = {
+        directory: path,
+        edits: expected.size,
+        versions: expected.size + 2,
+        retirements: Number(
+          a.driver.db.prepare("SELECT count(*) FROM content_history_retirements").pluck().get()
+        ),
+        nativeVerified,
+        expected: Object.fromEntries(expected),
+        expectedVisible,
+        scope:
+          "production SQLite archives and NodeTree/cache APIs; modeled concurrent business edits",
+        duplicates: true,
+        outOfOrder: true,
+        sourceAndReceiveRollback: true,
+        reopen: true,
+        lateCheckpoint: true,
+        allOriginalReplays: true,
+        immutableMarkers: true,
+        fullReplayEqual: true,
+        physicalReclamationComplete: false,
+        fullObjectiveComplete: false,
+      };
+      writeFileSync(join(path, "summary.json"), JSON.stringify(report, null, 2));
+      writeFileSync(
+        resolve("../../output/replica-business/history-retirement-pressure-latest.json"),
+        JSON.stringify(report, null, 2)
+      );
     }
   } finally {
     for (const archive of archives) archive.db.close();

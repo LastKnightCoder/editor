@@ -6,6 +6,7 @@ use tauri::AppHandle;
 
 pub(crate) const CAPTURE_TABLES: &[&str] = &[
     "content_history_versions",
+    "content_history_retirements",
     "content_history_resources",
     "content_document_history_receipts",
 ];
@@ -130,6 +131,8 @@ fn capture_inner(
             tx.execute_batch(archive_sql!("documents"))?;
             tx.execute(archive_sql!("select-documents"), [document])?;
             crate::history_payload::prepare_backup(&tx)?;
+            tx.execute_batch(archive_sql!("retirements-backup"))?;
+            tx.execute_batch(archive_sql!("recover-retirements"))?;
             tx.execute_batch(archive_sql!("recover"))?;
             for input in [archive_sql!("closed-input"), archive_sql!("mobile-input")] {
                 tx.execute_batch(input)?;
@@ -148,6 +151,7 @@ fn capture_inner(
             }
             if replacing {
                 tx.execute_batch(archive_sql!("preserve"))?;
+                tx.execute_batch(archive_sql!("preserve-retirements"))?;
             }
             if document.is_none() || preview.is_some() || publication.is_some() {
                 tx.execute("UPDATE history_cache.local_content_history AS e SET metadata=json_set(metadata,'$.sealed',json('true'))
@@ -187,6 +191,7 @@ pub(crate) fn read(
     session: &Value,
     before: Option<i64>,
     sequence: Option<i64>,
+    dependency_of: Option<i64>,
 ) -> Result<Value, String> {
     let source = &session["source"];
     let document = source["contentDocumentId"].as_str().ok_or("正文身份缺失")?;
@@ -223,7 +228,11 @@ pub(crate) fn read(
         sequence,
     )?;
     let tx = db.transaction().map_err(|e| e.to_string())?;
-    let mut result = read_versions(&tx, document, before, sequence)?;
+    let mut result = match (sequence, dependency_of) {
+        (Some(sequence), Some(selected)) => read_dependency(&tx, document, sequence, selected)?,
+        (None, Some(_)) => return Err("CONTENT_HISTORY_INVALID: 历史依赖缺少版本".into()),
+        _ => read_versions(&tx, document, before, sequence)?,
+    };
     if let Some(sequence) = sequence {
         let id: String = tx
             .query_row(
@@ -279,10 +288,29 @@ pub(crate) fn read_versions(
             .map(Value::Array)
             .map_err(|e| e.to_string());
     };
-    let (raw, previous,key,undone):(String,Option<i64>,String,bool)=db.query_row("SELECT metadata,previous_sequence,version_key,undone FROM temp.history_version_entries WHERE document_id=? AND sequence=?",params![document,sequence],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(|e|e.to_string())?;
+    read_version(db, document, sequence, None)
+}
+
+pub(crate) fn read_dependency(
+    db: &Connection,
+    document: &str,
+    sequence: i64,
+    selected: i64,
+) -> Result<Value, String> {
+    read_version(db, document, sequence, Some(selected))
+}
+
+fn read_version(
+    db: &Connection,
+    document: &str,
+    sequence: i64,
+    dependency: Option<i64>,
+) -> Result<Value, String> {
+    let (raw, previous,key,undone):(String,Option<i64>,String,bool)=db.query_row(archive_sql!("entry"),rusqlite::named_params!{"@document":document,"@sequence":sequence,"@dependency":dependency},|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(|e|e.to_string())?;
     let entry: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let updates = read_updates(db, document, sequence)?;
     let previous_updates = previous
+        .filter(|_| dependency.is_none())
         .map(|seq| read_updates(db, document, seq))
         .transpose()?;
     Ok(

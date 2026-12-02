@@ -1453,10 +1453,14 @@ export function collabLocalHistoryList(documentId: string, before?: number) {
     { documentId, before }
   );
 }
-export function collabLocalHistoryVersion(documentId: string, sequence: number) {
+export function collabLocalHistoryVersion(
+  documentId: string,
+  sequence: number,
+  dependencyOf?: number
+) {
   return trackedInvoke<import("./content-history-resources").LocalHistoryResourceVersion>(
     "collab_local_history",
-    { documentId, sequence }
+    { documentId, sequence, ...(dependencyOf === undefined ? {} : { dependencyOf }) }
   );
 }
 export function collabNodeViews(documentId: string) {

@@ -29,3 +29,11 @@ CREATE TABLE IF NOT EXISTS content_history_resources (
   version_id TEXT NOT NULL PRIMARY KEY REFERENCES content_history_versions(id) ON DELETE CASCADE,
   data TEXT NOT NULL CHECK(json_valid(data))
 );
+
+CREATE TABLE IF NOT EXISTS content_history_retirements (
+  version_id TEXT NOT NULL PRIMARY KEY,
+  document_id TEXT NOT NULL,
+  version_key TEXT NOT NULL,
+  CHECK(version_id=json_array(document_id,version_key))
+);
+CREATE INDEX IF NOT EXISTS idx_content_history_retirements_document ON content_history_retirements(document_id);

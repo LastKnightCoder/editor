@@ -95,6 +95,29 @@ fn compression_keeps_resource_proofs_and_logical_replay_budget_and_rejects_corru
     );
 }
 #[test]
+fn retired_predecessor_is_readable_only_through_a_visible_selected_version() {
+    let (db, _) = fixture();
+    db.execute("INSERT INTO content_history_retirements SELECT id,document_id,version_key FROM content_history_versions WHERE sequence=0",[]).unwrap();
+    let selected = crate::history_archive::read_versions(&db, "document", None, Some(1)).unwrap();
+    assert_eq!(selected["previousSequence"], json!(0));
+    assert!(crate::history_archive::read_versions(&db, "document", None, Some(0)).is_err());
+    let previous = crate::history_archive::read_dependency(&db, "document", 0, 1).unwrap();
+    assert_eq!(previous["updates"], json!([STANDARD.encode([1u8, 2])]));
+    assert_eq!(previous["previousUpdates"], serde_json::Value::Null);
+    assert!(crate::history_archive::read_dependency(&db, "document", 0, 0).is_err());
+    db.execute("INSERT INTO content_history_retirements SELECT id,document_id,version_key FROM content_history_versions WHERE sequence=1",[]).unwrap();
+    assert!(crate::history_archive::read_dependency(&db, "document", 0, 1).is_err());
+    assert_eq!(
+        db.query_row(
+            "SELECT hex(state) FROM content_history_versions WHERE sequence=0",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "0102"
+    );
+}
+#[test]
 fn exact_chain_is_committed_once_and_ancestor_changes_cannot_confirm_old_computation() {
     let (mut db, scope) = fixture();
     let next = read_candidate(&mut db, &scope).unwrap();
@@ -237,12 +260,21 @@ fn real_history_resource_native_ports() {
                     serde_json::from_value(input["scope"].clone()).unwrap();
                 let sequence = input["sequence"].as_i64().unwrap();
                 let tx = db.transaction().map_err(|e| e.to_string())?;
-                let mut value = crate::history_archive::read_versions(
-                    &tx,
-                    &scope.expected_document_id,
-                    None,
-                    Some(sequence),
-                )?;
+                let mut value = if let Some(selected) = input["dependencyOf"].as_i64() {
+                    crate::history_archive::read_dependency(
+                        &tx,
+                        &scope.expected_document_id,
+                        sequence,
+                        selected,
+                    )?
+                } else {
+                    crate::history_archive::read_versions(
+                        &tx,
+                        &scope.expected_document_id,
+                        None,
+                        Some(sequence),
+                    )?
+                };
                 let id = json!([scope.expected_document_id, value["versionKey"]]).to_string();
                 value["resourceCandidate"] =
                     serde_json::to_value(version_candidate(&tx, &scope, &id)?).unwrap();
@@ -368,6 +400,9 @@ fn history_action_basis_and_cache_commit_reject_races_and_rollback_without_adopt
     crate::content_history::record(&cache, &metadata, &[1], true, None).unwrap();
     let target = r#"["document","edit"]"#;
     let proof = request(&main, &scope, target);
+    cache
+        .execute_batch("DROP TABLE local_history_action_receipts")
+        .unwrap();
     let payload = |proofs: serde_json::Value| {
         serde_json::from_value::<crate::collaboration::SessionCacheWrite>(json!({"documentId":"cache","metadata":metadata,"resources":[],"references":[],"state":"Ag==","history":{"kind":"restore","operationId":"restore","targetVersion":"edit","targetOperationId":"edit","resourceProofs":proofs}})).unwrap()
     };
@@ -424,6 +459,34 @@ fn history_action_basis_and_cache_commit_reject_races_and_rollback_without_adopt
         payload(json!([proof])),
     )
     .unwrap();
+    main.execute("INSERT INTO content_history_retirements SELECT id,document_id,version_key FROM content_history_versions WHERE sequence=1",[]).unwrap();
+    let confirmed = crate::collaboration::write_cache_history_update(
+        &mut main,
+        &mut cache,
+        payload(json!([proof])),
+    )
+    .unwrap();
+    let late=serde_json::from_value(json!({"documentId":"cache","metadata":metadata,"resources":[],"references":[],"state":"Ag==","history":{"kind":"restore","operationId":"after-retirement","targetVersion":"edit","targetOperationId":"edit","resourceProofs":[proof]}})).unwrap();
+    assert!(
+        crate::collaboration::write_cache_history_update(&mut main, &mut cache, late)
+            .unwrap_err()
+            .contains("已退役")
+    );
+    let changed=serde_json::from_value(json!({"documentId":"cache","metadata":metadata,"resources":[],"references":[],"state":"Aw==","history":{"kind":"restore","operationId":"restore","targetVersion":"edit","targetOperationId":"edit","resourceProofs":[proof]}})).unwrap();
+    assert!(
+        crate::collaboration::write_cache_history_update(&mut main, &mut cache, changed)
+            .unwrap_err()
+            .contains("不同输入")
+    );
+    assert_eq!(
+        crate::collaboration::write_cache_history_update(
+            &mut main,
+            &mut cache,
+            payload(json!([proof]))
+        )
+        .unwrap(),
+        confirmed
+    );
     crate::collaboration::write_cache_history_update(
         &mut main,
         &mut cache,

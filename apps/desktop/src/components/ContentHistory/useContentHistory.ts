@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Editor as SlateEditor } from "slate";
 import { useOverlayDismiss } from "@/page/PageProvider";
@@ -12,6 +12,8 @@ import type {
 } from "@tau/collaboration";
 import { useHistoryMarks } from "./HistoryMarks";
 import type { HistoryIssue } from "./i18n";
+import { on, off } from "@/electron";
+import type { DatabaseReplicaNotice } from "../../../shared/database-reads";
 
 export interface UseContentHistoryOptions {
   contentId?: number;
@@ -63,12 +65,30 @@ export function useContentHistory({
   const [selected, setSelected] = useState<number>();
   const [confirming, setConfirming] = useState<DocumentHistoryAction>();
   const [filterActor, setFilterActor] = useState<string | undefined>();
-  const { entry, error: sessionError } = useContentSession(contentId, source);
+  const { entry, error: sessionError, databaseName } = useContentSession(contentId, source);
   const id = sharedDocumentId ?? entry?.documentId ?? "";
   const local = !sharedDocumentId && entry?.mode === "local";
   const api = local ? localContentCommands : collaborationCommands;
   const client = useQueryClient();
   const key = ["content-history", local, id] as const;
+  useEffect(() => {
+    if (!local || !isOpen || !id) return;
+    const changed = (_event: unknown, notice: DatabaseReplicaNotice) => {
+      if (notice.databaseName.replace(/\.db$/, "") !== databaseName.replace(/\.db$/, "")) return;
+      if (
+        notice.tables.some(table =>
+          [
+            "content_history_versions",
+            "content_history_retirements",
+            "content_history_resources",
+          ].includes(table)
+        )
+      )
+        void client.invalidateQueries({ queryKey: ["content-history", true, id] });
+    };
+    on("database:replica-committed", changed);
+    return () => off("database:replica-committed", changed);
+  }, [client, databaseName, id, isOpen, local]);
 
   const history = useInfiniteQuery({
     queryKey: key,
@@ -160,7 +180,7 @@ export function useContentHistory({
     },
     preview: detail,
     isPreviewPending: history.isPending || preview.isPending,
-    canApply: Boolean(detail) && !apply.isPending,
+    canApply: Boolean(detail) && !apply.isPending && !preview.isError && !preview.isFetching,
     confirming,
     beginConfirm,
     cancelConfirm: () => {

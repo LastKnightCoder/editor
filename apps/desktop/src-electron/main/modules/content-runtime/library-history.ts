@@ -2,6 +2,9 @@ import type Database from "better-sqlite3";
 import * as Y from "yjs";
 import { type DocumentHistoryEntry, type DocumentHistoryReader } from "@tau/collaboration";
 import backup from "@tau/db-schema/src/history-archive/backup.sql?raw";
+import retirementsBackup from "@tau/db-schema/src/history-archive/retirements-backup.sql?raw";
+import recoverRetirements from "@tau/db-schema/src/history-archive/recover-retirements.sql?raw";
+import preserveRetirements from "@tau/db-schema/src/history-archive/preserve-retirements.sql?raw";
 import { upgradeHistoryBackup } from "../main-history-payload";
 import { decodeHistoryPayload } from "../history-payload";
 import { requestHistoryCompression } from "./history-compression";
@@ -18,6 +21,7 @@ import entries from "@tau/db-schema/src/history-archive/entries.sql?raw";
 import resolveVersions from "@tau/db-schema/src/history-archive/resolve-versions.sql?raw";
 import listVersions from "@tau/db-schema/src/history-archive/list.sql?raw";
 import read from "@tau/db-schema/src/history-archive/read.sql?raw";
+import entrySql from "@tau/db-schema/src/history-archive/entry.sql?raw";
 import type { CollaborationLocalStore } from "../collaboration/local-store";
 import { prepareHistoryBackup } from "./history-backup";
 
@@ -47,6 +51,8 @@ export function captureLibraryHistory(
       db.prepare(selectDocuments.replaceAll("?1", "@id")).run({ id: id ?? null });
       db.exec(backup);
       upgradeHistoryBackup(db);
+      db.exec(retirementsBackup);
+      db.exec(recoverRetirements);
       db.exec(recover);
       const selectedDocuments = () =>
         db
@@ -79,7 +85,10 @@ export function captureLibraryHistory(
           `INSERT INTO content_document_history_receipts(content_id,state_hash)VALUES(?,?) ON CONFLICT(content_id) DO UPDATE SET state_hash=excluded.state_hash WHERE state_hash<>excluded.state_hash`
         ).run(publication.contentId, publication.stateHash);
       for (const { document_id } of selectedDocuments()) retainDocumentHistory(db, document_id);
-      if (replacing) db.exec(preserve);
+      if (replacing) {
+        db.exec(preserve);
+        db.exec(preserveRetirements);
+      }
       db.exec("DROP TABLE temp.history_documents");
     }).immediate();
   } finally {
@@ -92,10 +101,8 @@ export class LibraryHistory implements DocumentHistoryReader {
   constructor(private readonly db: Database.Database) {
     db.exec(entries.replace("CREATE TEMP VIEW", "CREATE TEMP VIEW IF NOT EXISTS"));
   }
-  private row(id: string, sequence: number) {
-    const row = this.db
-      .prepare("SELECT * FROM temp.history_version_entries WHERE document_id=? AND sequence=?")
-      .get(id, sequence) as
+  private row(id: string, sequence: number, dependency: number | null = null) {
+    const row = this.db.prepare(entrySql).get({ document: id, sequence, dependency }) as
       | { metadata: string; version_key: string; previous_sequence: number | null; undone: number }
       | undefined;
     if (!row) throw new Error("该历史版本不存在");
@@ -111,6 +118,10 @@ export class LibraryHistory implements DocumentHistoryReader {
     const previous = this.row(id, sequence).previous_sequence;
     if (previous === null) throw new Error("历史版本缺少前一条记录");
     return previous;
+  }
+  previousVersion(id: string, sequence: number) {
+    const previous = this.previousSequence(id, sequence);
+    return { sequence: previous, versionKey: this.row(id, previous, sequence).version_key };
   }
   undone(id: string, sequence: number) {
     return !!this.row(id, sequence).undone;

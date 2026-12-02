@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Loading } from "@tau/ui";
 import { Editor, type EditorDocument } from "@tau/editor";
 import { IResourceService } from "@tau/shared/host-services";
@@ -28,48 +28,76 @@ export function ContentHistorySheet({ api, onClose }: { api: HistoryApi; onClose
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<HistoryIssue>();
   const [more, setMore] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [previewFresh, setPreviewFresh] = useState(false);
+  const readRevision = useRef(0),
+    currentApi = useRef(api);
+  currentApi.current = api;
   const kit = useMobileContentKit("edit");
   const current = sequence ?? rows?.[0]?.sequence;
   const compare = action?.kind === "restore";
+  useEffect(
+    () =>
+      api.subscribe?.(
+        () => {
+          if (currentApi.current === api) {
+            readRevision.current++;
+            setRevision(value => value + 1);
+          }
+        },
+        failure => {
+          if (currentApi.current === api) setError({ cause: failure, fallback: "error.list" });
+        }
+      ),
+    [api]
+  );
 
   useEffect(() => {
     let active = true;
+    const stamp = readRevision.current;
     void api
       .list()
       .then(result => {
-        if (!active) return;
+        if (!active || stamp !== readRevision.current || currentApi.current !== api) return;
         setRows(result);
         setMore(result.length === 50);
       })
       .catch(failure => {
-        if (active) setError({ cause: failure, fallback: "error.list" });
+        if (active && stamp === readRevision.current && currentApi.current === api)
+          setError({ cause: failure, fallback: "error.list" });
       });
     return () => {
       active = false;
     };
-  }, [api]);
+  }, [api, revision]);
   useEffect(() => {
     if (current === undefined) return;
     let active = true;
+    const stamp = readRevision.current;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    const read = () =>
+    setPreviewFresh(false);
+    const read = () => {
+      if (!active || stamp !== readRevision.current || currentApi.current !== api) return;
       void api
         .preview(current, compare)
         .then(result => {
-          if (active) {
+          if (active && stamp === readRevision.current && currentApi.current === api) {
             setPreview(result);
+            setPreviewFresh(true);
             if (result.pendingResourceCount) retry = setTimeout(read, 1000);
           }
         })
         .catch(failure => {
-          if (active) setError({ cause: failure, fallback: "error.preview" });
+          if (active && stamp === readRevision.current && currentApi.current === api)
+            setError({ cause: failure, fallback: "error.preview" });
         });
+    };
     read();
     return () => {
       active = false;
       clearTimeout(retry);
     };
-  }, [api, current, compare]);
+  }, [api, current, compare, revision]);
   const detail = preview?.entry.sequence === current ? preview : undefined;
   const historyServices = useMemo<EditorDocument["services"]>(() => {
     const resolve = api.resolveResource;
@@ -101,16 +129,21 @@ export function ContentHistorySheet({ api, onClose }: { api: HistoryApi; onClose
     [detail, api, historyServices]
   );
   const older = async () => {
+    const stamp = readRevision.current;
     try {
       const result = await api.list(rows?.at(-1)?.sequence);
-      setRows(previous => [...(previous ?? []), ...result]);
+      if (stamp !== readRevision.current || currentApi.current !== api) return;
+      setRows(previous => [
+        ...new Map([...(previous ?? []), ...result].map(row => [row.sequence, row])).values(),
+      ]);
       setMore(result.length === 50);
     } catch (failure) {
-      setError({ cause: failure, fallback: "error.list" });
+      if (stamp === readRevision.current && currentApi.current === api)
+        setError({ cause: failure, fallback: "error.list" });
     }
   };
   const prepare = (kind: DocumentHistoryAction["kind"]) => {
-    if (!detail) return;
+    if (!detail || !previewFresh) return;
     setError(undefined);
     if (kind === "restore") {
       setFull(false);
@@ -125,7 +158,7 @@ export function ContentHistorySheet({ api, onClose }: { api: HistoryApi; onClose
     });
   };
   const apply = async () => {
-    if (!action || !detail || busy) return;
+    if (!action || !detail || busy || !previewFresh) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -249,7 +282,9 @@ export function ContentHistorySheet({ api, onClose }: { api: HistoryApi; onClose
                     </Button>
                     <Button
                       disabled={
-                        busy || (action.kind === "undo" ? !detail.canUndo : !detail.canRestore)
+                        busy ||
+                        !previewFresh ||
+                        (action.kind === "undo" ? !detail.canUndo : !detail.canRestore)
                       }
                       variant="primary"
                       onClick={() => void apply()}
@@ -259,9 +294,15 @@ export function ContentHistorySheet({ api, onClose }: { api: HistoryApi; onClose
                   </>
                 ) : (
                   <>
-                    {detail.canUndo && <Button onClick={() => prepare("undo")}>{t("undo")}</Button>}
+                    {detail.canUndo && (
+                      <Button disabled={!previewFresh || busy} onClick={() => prepare("undo")}>
+                        {t("undo")}
+                      </Button>
+                    )}
                     {detail.canRestore && (
-                      <Button onClick={() => prepare("restore")}>{t("restore")}</Button>
+                      <Button disabled={!previewFresh || busy} onClick={() => prepare("restore")}>
+                        {t("restore")}
+                      </Button>
                     )}
                   </>
                 )}
