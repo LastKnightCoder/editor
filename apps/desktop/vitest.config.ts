@@ -2,12 +2,6 @@ import { configDefaults, defineConfig } from "vitest/config";
 import { createRequire } from "node:module";
 import path from "path";
 
-// vitest 跑在 Node 上，而 desktop 的 better-sqlite3 已被 electron-rebuild 编为
-// Electron ABI；collaboration-server 的同名依赖由根 postinstall 保持 Node ABI，
-// 主进程侧测试（src-electron）统一解析到它
-const nodeSqlite = createRequire(
-  path.resolve(__dirname, "../collaboration-server/package.json")
-).resolve("better-sqlite3");
 const emojiPicker = createRequire(
   path.resolve(__dirname, "../../packages/editor/package.json")
 ).resolve("@emoji-mart/react");
@@ -17,8 +11,6 @@ export default defineConfig({
     environment: "jsdom",
     environmentMatchGlobs: [["src-electron/main/modules/__tests__/pi-*.test.ts", "node"]],
     setupFiles: ["./src/test-setup.ts"],
-    // 被 electron-rebuild 覆盖成 Electron ABI 时先恢复，否则主进程侧 sqlite 测试全部加载失败
-    globalSetup: ["../../scripts/ensure-node-sqlite.mjs"],
     // e2e spec 由 Playwright 独立执行（test:collaboration:e2e），vitest 不收集；
     // eval 评测脚本由 vitest.eval.config.ts 单独承载
     exclude: [...configDefaults.exclude, "e2e/**", "src-electron/eval/**"],
@@ -48,7 +40,6 @@ export default defineConfig({
       "@tau/shared": path.resolve(__dirname, "../../packages/shared"),
       "@tau/editor-collab": path.resolve(__dirname, "../../packages/editor-collab"),
       "@tau/db-schema": path.resolve(__dirname, "../../packages/db-schema"),
-      "better-sqlite3": nodeSqlite,
       "@emoji-mart/react": emojiPicker,
     },
   },

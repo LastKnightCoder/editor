@@ -1,7 +1,12 @@
 import * as Y from "yjs";
 import { createHash, randomUUID } from "node:crypto";
 import { Awareness, encodeAwarenessUpdate } from "y-protocols/awareness";
-import { NODE_DOCUMENT_VERSION, NodeTree, type CollaborationSession } from "@tau/collaboration";
+import {
+  NODE_DOCUMENT_VERSION,
+  NodeTree,
+  readNodeDocument,
+  type CollaborationSession,
+} from "@tau/collaboration";
 import {
   CONTENT_ENTITY_NODE_CONTRACTS,
   isContentEntityReference,
@@ -20,6 +25,8 @@ import { reportContentSaveIssue } from "../collaboration/persistence-diagnostics
 import type { RuntimeSession } from "../collaboration/types";
 import { localContentHistoryId } from "../collaboration/session-identity";
 import type { ContentSessionRuntime } from "./index";
+import { assertReplicaContentResources } from "./resource-input-guard";
+import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 
 export function findContent(
   runtime: ContentSessionRuntime,
@@ -53,7 +60,7 @@ export function restore(runtime: ContentSessionRuntime, info: CollaborationSessi
     store: runtime.store,
     dirty: true,
     projectionDirty: true,
-    projectionVersion: { content: 0, contracts: 0 },
+    projectionVersion: { content: 0, contracts: 0, state: 0 },
     projectionTree: new NodeTree(doc),
     projectionNodes: new Map(),
   };
@@ -80,6 +87,13 @@ export function restore(runtime: ContentSessionRuntime, info: CollaborationSessi
       onAccepted
     );
   session.persistNodeUpdate = (update, candidate) => {
+    const source = session.info.source,
+      db = source && databaseModule.getDatabase(source.databaseName);
+    if (db && session.info.mode === "local")
+      assertReplicaContentResources(db, {
+        content: readNodeDocument(candidate).content,
+        contracts: candidate.getMap("node-tree:contracts").toJSON() as ContentContractDictionary,
+      });
     const store = runtime.store;
     store.db.transaction(() => {
       store.append(session.info.id, update);
@@ -108,6 +122,7 @@ export function restore(runtime: ContentSessionRuntime, info: CollaborationSessi
       session.projectionDirty = true;
       const version = session.projectionVersion;
       if (!version) throw new Error("正文投影代次未初始化");
+      version.state++;
       const changes = contentProjectionChanges(doc, transaction);
       const treeChanges = session.projectionTree?.transactionChanges(transaction);
       if (changes.content) {

@@ -1,6 +1,7 @@
 CREATE TEMP VIEW history_raw AS
 SELECT d.document_id,e.sequence,e.checkpoint,e.metadata,e.document_id AS native_id,
-  CASE WHEN json_extract(e.metadata,'$.kind')='baseline' THEN 'base:'||e.revision ELSE 'op:'||COALESCE(json_extract(e.metadata,'$.groupOperationId'),e.operation_id) END AS native_key
+  CASE WHEN json_extract(e.metadata,'$.kind')='baseline' THEN 'observed-base:'||json_array(e.document_id,e.revision,e.metadata) ELSE 'op:'||COALESCE(json_extract(e.metadata,'$.groupOperationId'),e.operation_id) END AS native_key,
+  CASE WHEN json_extract(e.metadata,'$.kind')='baseline' THEN 'base:'||e.revision END AS legacy_key
 FROM temp.history_documents d JOIN main.document_history_entries e ON e.document_id=d.document_id;
 CREATE TEMP VIEW history_payload AS
 SELECT n.document_id,n.sequence,

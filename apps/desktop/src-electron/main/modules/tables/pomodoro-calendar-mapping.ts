@@ -71,19 +71,12 @@ export default class PomodoroCalendarMappingTable {
 
     const mappings: PomodoroCalendarMapping[] = [];
     for (const eventId of calendarEventIds) {
-      try {
-        const result = stmt.run(pomodoroSessionId, eventId, now);
-        const id = Number(result.lastInsertRowid);
-        const row = db
-          .prepare("SELECT * FROM pomodoro_calendar_mapping WHERE id = ?")
-          .get(id) as PomodoroCalendarMappingRow;
-        mappings.push(parse(row));
-      } catch (e) {
-        // 忽略重复插入错误
-        console.warn(
-          `Failed to create mapping for session ${pomodoroSessionId} and event ${eventId}`
-        );
-      }
+      const result = stmt.run(pomodoroSessionId, eventId, now);
+      const id = Number(result.lastInsertRowid);
+      const row = db
+        .prepare("SELECT * FROM pomodoro_calendar_mapping WHERE id = ?")
+        .get(id) as PomodoroCalendarMappingRow;
+      mappings.push(parse(row));
     }
 
     return mappings;

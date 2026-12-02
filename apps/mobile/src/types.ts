@@ -58,6 +58,9 @@ export interface ContentCardMeta {
 }
 
 export interface ContentDetailResponse {
+  documentTitle?: string | null;
+  stateIntent?: string | null;
+  stateHash?: string | null;
   librarySourceId?: string | null;
   contracts?: ContentContractDictionary | null;
   revision?: string | null;

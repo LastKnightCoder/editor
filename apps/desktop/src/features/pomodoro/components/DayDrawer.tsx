@@ -5,14 +5,17 @@ import { pomoText, pomoValue, usePomodoroI18n, pomoFormat } from "../i18n";
  * （删除立即从视图消失，Toast 撤销，稍后才落库）。
  */
 
-import { Fragment, useState } from "react";
-import { Clock, Trash2 } from "lucide-react";
+import { Fragment, lazy, Suspense, useState } from "react";
+import { Clock, FileText, Trash2 } from "lucide-react";
 import { ContextMenu, Drawer, Menu, cn, useRetainedValue } from "@tau/ui";
 import { useOverlayDismiss } from "@/page/PageProvider";
 import type { PomodoroPreset, PomodoroSession } from "@/types";
 import { formatDuration, formatHM, isEarlyStop, sumFocus, type SessionTiming } from "../model";
 import { EarlyTag, PresetDot } from "./PomodoroBits";
 import { presetDotClass } from "./presetTone";
+const SessionNotes = lazy(() =>
+  import("./SessionNotes").then(module => ({ default: module.SessionNotes }))
+);
 
 export function DayDrawer({
   dayStart,
@@ -168,6 +171,7 @@ export function SessionRow({
   usePomodoroI18n();
 
   const [durationEl, setDurationEl] = useState<HTMLButtonElement | null>(null);
+  const [showNotes, setShowNotes] = useState(false);
   const menu = (
     <>
       <Menu.Item
@@ -187,31 +191,54 @@ export function SessionRow({
     </>
   );
   return (
-    <ContextMenu content={menu}>
-      <div className="hover:bg-hover flex min-h-9 items-center gap-2 rounded-[9px] pr-1 pl-2.5">
-        <span className="text-ink-2 text-tau-meta min-w-[11.5ch] flex-none whitespace-nowrap tabular-nums">
-          {formatHM(session.startTime)}
-          <span className="text-ink-3">–{formatHM(session.endTime ?? session.startTime)}</span>
-        </span>
-        <PresetDot presetId={session.presetId} exists={exists} />
-        {/* min-w-0：名字随空间截断，整行不溢出——溢出量随时长文本变化会让各行右缘错位 */}
-        <span
-          title={name}
-          className={cn("min-w-0 truncate", exists ? "font-medium" : "text-ink-3")}
+    <div>
+      <ContextMenu content={menu}>
+        <div className="hover:bg-hover flex min-h-9 items-center gap-2 rounded-[9px] pr-1 pl-2.5">
+          <span className="text-ink-2 text-tau-meta min-w-[11.5ch] flex-none whitespace-nowrap tabular-nums">
+            {formatHM(session.startTime)}
+            <span className="text-ink-3">–{formatHM(session.endTime ?? session.startTime)}</span>
+          </span>
+          <PresetDot presetId={session.presetId} exists={exists} />
+          {/* min-w-0：名字随空间截断，整行不溢出——溢出量随时长文本变化会让各行右缘错位 */}
+          <span
+            title={name}
+            className={cn("min-w-0 truncate", exists ? "font-medium" : "text-ink-3")}
+          >
+            {name}
+          </span>
+          {isEarlyStop(session) && <EarlyTag />}
+          <button
+            type="button"
+            aria-label={pomoText("notes.open")}
+            aria-expanded={showNotes}
+            onClick={() => setShowNotes(value => !value)}
+            className="text-ink-2 hover:text-accent-text ml-auto flex h-7 shrink-0 items-center gap-1 rounded-[7px] px-1.5 outline-none focus-visible:shadow-[var(--tau-focus-ring)]"
+          >
+            <FileText className="size-[14px]" aria-hidden />
+            {pomoText("notes.label")}
+          </button>
+          <button
+            ref={setDurationEl}
+            type="button"
+            title={pomoText("ui.editFocusDuration")}
+            onClick={e => onEditFocus(session, e.currentTarget)}
+            className="text-tau-meta hover:text-accent-text h-6 flex-none rounded-[7px] px-1.5 font-medium tabular-nums transition-colors duration-150 outline-none focus-visible:shadow-[var(--tau-focus-ring)]"
+          >
+            {formatDuration(session.focusMs)}
+          </button>
+        </div>
+      </ContextMenu>
+      {showNotes && (
+        <Suspense
+          fallback={
+            <p role="status" className="text-ink-2 px-3 py-2">
+              {pomoText("notes.loading")}
+            </p>
+          }
         >
-          {name}
-        </span>
-        {isEarlyStop(session) && <EarlyTag />}
-        <button
-          ref={setDurationEl}
-          type="button"
-          title={pomoText("ui.editFocusDuration")}
-          onClick={e => onEditFocus(session, e.currentTarget)}
-          className="text-tau-meta hover:text-accent-text ml-auto h-6 flex-none rounded-[7px] px-1.5 font-medium tabular-nums transition-colors duration-150 outline-none focus-visible:shadow-[var(--tau-focus-ring)]"
-        >
-          {formatDuration(session.focusMs)}
-        </button>
-      </div>
-    </ContextMenu>
+          <SessionNotes key={session.id} sessionId={session.id} />
+        </Suspense>
+      )}
+    </div>
   );
 }

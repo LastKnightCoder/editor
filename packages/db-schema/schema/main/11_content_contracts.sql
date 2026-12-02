@@ -12,9 +12,23 @@ CREATE TABLE IF NOT EXISTS content_documents (
   format_version INTEGER NOT NULL,
   contract_ids TEXT NOT NULL,
   revision TEXT NOT NULL,
+  state_established INTEGER NOT NULL DEFAULT 0 CHECK(state_established IN (0,1)),
   migration_operation_id TEXT,
   migration_receipt TEXT
 );
+-- 与可读投影一起提交的完整协同结构，保留节点身份及删除信息。
+CREATE TABLE IF NOT EXISTS content_document_states (
+  content_id INTEGER PRIMARY KEY REFERENCES content_documents(content_id) ON DELETE CASCADE,
+  projection_revision TEXT NOT NULL,
+  state_hash TEXT NOT NULL,
+  state BLOB NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS content_document_state_established
+AFTER INSERT ON content_document_states
+BEGIN
+  UPDATE content_documents SET state_established=1
+  WHERE content_id=NEW.content_id AND state_established=0;
+END;
 CREATE TABLE IF NOT EXISTS entity_identities (
   entity_kind TEXT NOT NULL,
   entity_id TEXT NOT NULL,
@@ -32,7 +46,7 @@ CREATE TABLE IF NOT EXISTS content_entity_relations (
   entity_id TEXT NOT NULL,
   PRIMARY KEY(document_id, node_id, slot)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_entity_identities_active
+CREATE INDEX IF NOT EXISTS idx_entity_identities_active
   ON entity_identities(entity_kind, local_id) WHERE retired_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_content_entity_relations_target
   ON content_entity_relations(source_id, entity_kind, entity_id);

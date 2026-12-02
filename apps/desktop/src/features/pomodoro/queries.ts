@@ -201,7 +201,7 @@ export function usePomodoroMutations() {
         await deletePomodoroSession(id);
         await refreshSessions();
       },
-      /** 只能改专注时长：主进程按新时长重算结束时间与暂停段，并重建日历事件 */
+      /** 修改时长重排显示计划，历史日程和备注继续保留。 */
       async updateFocus(id: number, focusMs: number) {
         await updatePomodoroSession(id, focusMs);
         await refreshSessions();

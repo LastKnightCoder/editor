@@ -437,7 +437,7 @@ export function withNodeTree<T extends Editor>(
         }
       }
     }
-    const splitIdentity = crypto.randomUUID();
+    const splitIdentity = tree.createId();
     const textEdit = (() => {
       if (operation.type !== "insert_text" && operation.type !== "remove_text") return;
       const location = context(operation.path);

@@ -13,17 +13,19 @@ import { CHAT_SUMMARY_ANCHOR, type MemoryPart } from "./extraction";
 
 const CHUNK = 3600;
 const MIN_TIME = 0;
-const activityQuery = (filter = "") => `SELECT CAST(o.operation_id AS TEXT) || ':' ||
+const activityTarget = "CAST(json_extract(o.subject,'$.target') AS INTEGER)";
+const activityQuery = (filter = "") => `SELECT CAST(${activityTarget} AS TEXT) || ':' ||
       date(o.operation_time/1000,'unixepoch','localtime') AS id,
       MIN(o.operation_time) AS create_time,MAX(o.operation_time) AS update_time,
-      o.operation_id AS content_id,
+      ${activityTarget} AS content_id,
       COUNT(*) AS edit_count,
       CAST((MAX(o.operation_time) - MIN(o.operation_time)) / 60000 AS INTEGER) AS active_minutes
-    FROM operation o JOIN content_snapshots c ON c.id=o.operation_id AND c.ref_count>0
+    FROM operation o JOIN content_snapshots c ON c.id=${activityTarget} AND c.ref_count>0
     WHERE o.operation_content_type='content' AND o.operation_action='update'
+      AND json_extract(o.subject,'$.kind')='entity' AND json_extract(o.subject,'$.table')='contents'
       AND o.operation_time >= (CAST(strftime('%s','now') AS INTEGER)*1000-2592000000)
       ${filter}
-    GROUP BY o.operation_id,date(o.operation_time/1000,'unixepoch','localtime')`;
+    GROUP BY ${activityTarget},date(o.operation_time/1000,'unixepoch','localtime')`;
 const SOURCE_QUERIES: Record<MemorySourceKind, string> = {
   activity: activityQuery(),
   content: "SELECT id,create_time,update_time FROM content_snapshots WHERE ref_count>0",
@@ -186,7 +188,7 @@ export class LibraryMemorySources implements MemorySourcesPort {
       if (!Number.isFinite(start.getTime())) return null;
       const row = this.db
         .prepare(
-          activityQuery("AND o.operation_id=? AND o.operation_time>=? AND o.operation_time<?")
+          activityQuery(`AND ${activityTarget}=? AND o.operation_time>=? AND o.operation_time<?`)
         )
         .get(Number(match[1]), start.getTime(), end.getTime()) as SourceRow | undefined;
       return row ? { ...source, row, modifiedAt: row.update_time } : null;

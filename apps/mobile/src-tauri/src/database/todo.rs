@@ -92,6 +92,7 @@ pub struct TodoGroupStats {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateContentPayload {
+    pub resource_scope: Option<crate::library_resources::ResourceScope>,
     pub content: Value,
     pub contracts: Option<Value>,
     pub count: Option<i64>,
@@ -445,9 +446,13 @@ pub use todo_recurrence::*;
 #[tauri::command]
 pub fn create_content(app: AppHandle, payload: CreateContentPayload) -> Result<i64, String> {
     let mut conn = schema::open_active_database(&app)?;
-    let tx = conn
-        .transaction()
+    let name = conn.database_name().to_owned();
+    create_content_in(&mut conn, payload, &name)
+}
+pub(crate) fn create_content_in(conn: &mut rusqlite::Connection, payload: CreateContentPayload, name: &str) -> Result<i64, String> {
+    let tx = super::capture::transaction(conn)
         .map_err(|e| format_db_error("CONTENT_CREATE_FAILED", "begin transaction", e))?;
+    crate::library_resources::check_write_scope(&tx, name, payload.resource_scope.as_ref())?;
     let content = if payload.content.is_array() {
         payload.content
     } else {

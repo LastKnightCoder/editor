@@ -22,6 +22,7 @@ import TodoNoteLinkTable from "../tables/todo-note-link";
 import TodoCalendarSyncTable from "../tables/todo-calendar-sync";
 import { listTaskGroups, reindexDocTasks } from "./indexer";
 import { rememberGroupNames } from "./group-names";
+import { documentTaskOrigin } from "@tau/database-replication/main/document-task-origin";
 
 const NOTE_LINK_TYPE: Record<EntityRefKind, string> = {
   card: "card",
@@ -200,6 +201,11 @@ export function promoteDocTask(
         },
         { syncCalendar: false }
       );
+      const origin = documentTaskOrigin(mainDb, contentId, row.task_id);
+      if (origin !== null)
+        mainDb
+          .prepare("UPDATE todo_item SET document_task_origin=? WHERE id=?")
+          .run(origin, item.id);
       if (row.checked)
         mainDb
           .prepare(
@@ -224,12 +230,17 @@ export function promoteDocTask(
     build(root, null);
     const todoId = created.get(taskId);
     if (todoId === undefined) throw new Error(`任务转出失败：${taskId} 未创建`);
-    TodoNoteLinkTable.attachExisting(mainDb, {
+    const link = TodoNoteLinkTable.attachExisting(mainDb, {
       todoId,
       contentId,
       title: sourceTitle,
       type: ref ? NOTE_LINK_TYPE[ref.kind] : undefined,
     });
+    const origin = documentTaskOrigin(mainDb, contentId, taskId);
+    if (origin !== null)
+      mainDb
+        .prepare("UPDATE todo_note_link SET document_task_origin=? WHERE id=?")
+        .run(origin, link.id);
     return { ok: true, todoId };
   })();
 }

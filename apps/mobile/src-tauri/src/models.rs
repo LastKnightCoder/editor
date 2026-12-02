@@ -69,6 +69,10 @@ pub struct ContentCardMeta {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentDetailResponse {
+    pub document_title: Option<String>,
+    pub state_intent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_hash: Option<String>,
     pub library_source_id: Option<String>,
     pub contracts: Option<serde_json::Value>,
     pub revision: Option<String>,

@@ -23,7 +23,7 @@
     "prebuild": "pnpm -w check:desktop-startup && pnpm -w db:schema:prepare && pnpm -w docs:skill:build && node scripts/build-native-speech.mjs --universal",
     "build": "cross-env-shell NODE_OPTIONS='--max-old-space-size=8092' \"tsc && vite build --configLoader runner && node scripts/verify-renderer-startup.mjs && node scripts/run-electron-builder.mjs && node scripts/verify-native-runtime.mjs\"",
     "verify:native-runtime": "node scripts/verify-native-runtime.mjs",
-    "rebuild": "electron-rebuild -f -w better-sqlite3",
+    "rebuild": "node ../../scripts/ensure-desktop-sqlite.mjs --force",
     "bench:whiteboard-release": "node scripts/bench-whiteboard-release.mjs",
     "bench:whiteboard-quick": "node scripts/bench-whiteboard-interaction.mjs --quick",
     "bench:whiteboard-acceptance": "vite build --mode whiteboard-benchmark --configLoader runner && cross-env WHITEBOARD_COMPLEX=1 WHITEBOARD_RENDERER_HTML=output/whiteboard-acceptance/renderer/index.html playwright test e2e/whiteboard-pdf-pan.spec.ts --output=output/whiteboard-acceptance/results",
@@ -47,7 +47,7 @@
     "@silvia-odwyer/photon-node": "^0.3.4",
     "@tailwindcss/oxide": "^4.1.17",
     "@vscode/ripgrep": "^1.15.14",
-    "better-sqlite3": "^12.10.0",
+    "better-sqlite3": "13.2.0",
     "electron-updater": "^6.6.4",
     "font-list": "^1.5.1",
     "node-llama-cpp": "3.20.0",
@@ -59,7 +59,8 @@
     "turndown": "^7.2.4",
     "ws": "^8.18.3",
     "yauzl": "^3.4.0",
-    "@tau/i18n": "workspace:*"
+    "@tau/i18n": "workspace:*",
+    "@tau/database-replication": "workspace:*"
   },
   "optionalDependencies": {
     "@firecrawl/anydoc-darwin-arm64": "0.2.4",

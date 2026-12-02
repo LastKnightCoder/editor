@@ -13,7 +13,7 @@ BEGIN
 END;
 CREATE INDEX IF NOT EXISTS idx_data_change_domain_seq ON data_change_log(domain,seq);
 CREATE TABLE IF NOT EXISTS data_change_state (
-  id TEXT PRIMARY KEY CHECK(id='main'),
+  id TEXT PRIMARY KEY NOT NULL CHECK(id='main'),
   protocol_version INTEGER NOT NULL,
   pruned_through INTEGER NOT NULL DEFAULT 0,
   retention INTEGER NOT NULL DEFAULT 100000 CHECK(retention>0)

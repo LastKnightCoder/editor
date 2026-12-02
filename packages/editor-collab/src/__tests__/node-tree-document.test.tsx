@@ -15,8 +15,35 @@ import { NodeTree, validateNodeTree } from "@tau/collaboration";
 import { ElementContractCatalog } from "../../../plugins/src/editor-contracts";
 import { applyNodeTreeContent, createNodeTreeDocument } from "../nodeTreeDocument";
 import type { NodeTreeEditor } from "../withNodeTree";
+import { applyRemoteDocumentUpdate, holdRemoteDocumentUpdates } from "../remoteUpdates";
 
 describe("稳定节点文档与真实编辑器", () => {
+  it("多个视图组词期间先保留原输入结构，最后一个视图结束后合入远端且不重复应用", () => {
+    const local = new Y.Doc({ gc: false }),
+      remote = new Y.Doc({ gc: false });
+    local.getText("body").insert(0, "原文");
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(local));
+    const first = holdRemoteDocumentUpdates(local),
+      second = holdRemoteDocumentUpdates(local);
+    const vector = Y.encodeStateVector(remote);
+    remote.getText("body").insert(0, "远端-");
+    const update = Y.encodeStateAsUpdate(remote, vector);
+    applyRemoteDocumentUpdate(local, update, "ipc");
+    applyRemoteDocumentUpdate(local, update, "ipc");
+    expect(local.getText("body").toString()).toBe("原文");
+    local.getText("body").insert(2, "中文");
+    first();
+    first();
+    expect(local.getText("body").toString()).toBe("原文中文");
+    second();
+    second();
+    expect(local.getText("body").toString()).toBe("远端-原文中文");
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(local));
+    expect(remote.getText("body").toString()).toBe("远端-原文中文");
+    local.destroy();
+    remote.destroy();
+  });
+
   it("检查点恢复复用已删除的父子节点，支持同步和撤销重做", () => {
     const tree = new NodeTree(new Y.Doc({ gc: false }));
     const peer = new NodeTree(new Y.Doc({ gc: false }));

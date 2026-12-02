@@ -1,5 +1,5 @@
 import MAIN_SCHEMA_SQL from "@tau/db-schema/schema/main.sql?raw";
-import { expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,12 +42,23 @@ vi.mock("electron", () => ({
   nativeTheme: {},
   session: {},
 }));
-it("真实数据库 IPC 按会话库执行，checkpoint 被占用时拒绝关闭", async () => {
+// 完整宿主的冷加载属于夹具准备，避免超时后旧用例继续操作下一份临时资料库。
+beforeAll(async () => {
   paths.root = mkdtempSync(join(tmpdir(), "pi-database-binding-"));
+  await import("../database");
+  await import("../main-content-index-db");
+}, 30000);
+it("真实数据库 IPC 按会话库执行，checkpoint 被占用时拒绝关闭", async () => {
   const { default: database } = await import("../database");
   const a = new Database(join(paths.root, "a.db"), { timeout: 1 });
   const b = new Database(join(paths.root, "b.db"));
   for (const db of [a, b]) db.exec(MAIN_SCHEMA_SQL);
+  const legacy = a
+    .prepare(
+      "INSERT INTO operation(operation_time,operation_id,operation_content_type,operation_action)VALUES(1,42,'legacy-no-owner','update')"
+    )
+    .run().lastInsertRowid;
+  a.prepare("UPDATE operation SET subject=NULL WHERE id=?").run(legacy);
   a.pragma("journal_mode=WAL");
   a.pragma("wal_checkpoint(TRUNCATE)");
   database.databases.set("a", a);
@@ -67,6 +78,10 @@ it("真实数据库 IPC 按会话库执行，checkpoint 被占用时拒绝关闭
     await create({ sender: {} }, { content: [], count: 1 }, scope);
     expect(a.prepare("SELECT COUNT(*) AS n FROM contents").get()).toEqual({ n: 1 });
     expect(b.prepare("SELECT COUNT(*) AS n FROM contents").get()).toEqual({ n: 0 });
+    await vi.waitFor(() => {
+      const subject = a.prepare("SELECT subject FROM operation WHERE id=?").pluck().get(legacy);
+      expect(typeof subject === "string" ? JSON.parse(subject).kind : null).toBe("legacy");
+    });
     a.pragma("wal_checkpoint(TRUNCATE)");
     reader = new Database(join(paths.root, "a.db"));
     reader.exec("BEGIN");

@@ -15,7 +15,6 @@ import { useEffect, useMemo } from "react";
 import {
   createScopedCard,
   deleteScopedCard,
-  getScopedCard,
   getScopedCards,
   getScopedCardTagCounts,
   patchScopedCard,
@@ -34,6 +33,9 @@ import { defaultContentEventBus } from "@/utils/event-bus/content-event-bus";
 import { startOfWeek } from "@/utils/time";
 import { toast } from "@tau/ui";
 import { cardDetailKey, cardsKey, mergeCardIntoCache } from "./cache";
+import { cardCommands } from "@/commands/contracts/card";
+import { useDatabaseQuery } from "@/hooks/useDatabaseQuery";
+import { useDatabaseConnectionId } from "@/hooks/useDatabaseCommands";
 import type { CardFilter, CardTagNode, CardTimeGroup, CardTimeGroupKey } from "./types";
 
 export { cardDetailKey, cardsKey } from "./cache";
@@ -84,13 +86,18 @@ export function useCardsFeed(): {
   const databaseName = useSettingStore(state => state.setting.database.active);
   const ready = useGlobalStateStore(state => state.databaseStatus[databaseName] === "ready");
   const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey: cardsKey(databaseName),
-    queryFn: () => getScopedCards(databaseName),
-    enabled: Boolean(databaseName) && ready,
-    staleTime: 60_000,
-    refetchOnWindowFocus: true,
-  });
+  const connectionId = useDatabaseConnectionId(databaseName);
+  const query = useDatabaseQuery(
+    cardCommands,
+    { databaseName, connectionId },
+    {
+      queryKey: cardsKey(databaseName),
+      queryFn: commands => commands.getScoped.call({ databaseName }),
+      enabled: Boolean(databaseName) && ready,
+      staleTime: 60_000,
+      refetchOnWindowFocus: true,
+    }
+  );
   useEffect(() => {
     const editor = defaultCardEventBus.createEditor();
     /* 事件载荷即全量卡片（跨窗口经 useItemUpdateListener 按 id 回查），直接并入缓存 */
@@ -154,11 +161,16 @@ export function useCardTagTree(): CardTagNode[] {
 /** 单卡全量（含全文与播客）：预览弹窗与导出/演示按需取 */
 export function useCardDetail(id: number | null) {
   const databaseName = useSettingStore(state => state.setting.database.active);
-  return useQuery({
-    queryKey: cardDetailKey(databaseName, id),
-    queryFn: () => getScopedCard(databaseName, id ?? 0),
-    enabled: id != null && Boolean(databaseName),
-  });
+  const connectionId = useDatabaseConnectionId(databaseName);
+  return useDatabaseQuery(
+    cardCommands,
+    { databaseName, connectionId },
+    {
+      queryKey: cardDetailKey(databaseName, id),
+      queryFn: commands => commands.getScopedDetail.call({ databaseName, id: id ?? 0 }),
+      enabled: id != null && Boolean(databaseName),
+    }
+  );
 }
 
 /* ---------- 变更（单卡并入缓存，不整域失效） ---------- */

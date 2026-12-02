@@ -215,7 +215,7 @@ fn commit(
 ) -> Result<Value, String> {
     assert_lease(token, plugin)?;
     consume(token, plugin, ops)?;
-    let tx = conn.transaction().map_err(plugin_data::sql_error)?;
+    let tx = crate::database::capture::transaction(&conn).map_err(plugin_data::sql_error)?;
     let mut result = Value::Null;
     for op in ops {
         result = apply(&tx, plugin, op, zone, holidays)?;

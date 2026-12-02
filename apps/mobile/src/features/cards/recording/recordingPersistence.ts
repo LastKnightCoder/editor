@@ -1,7 +1,7 @@
 import { discardRecording } from "../../../services/recording";
 
 export type RecordingPersistence = {
-  prepareResource: (src: string) => string;
+  prepareResource: (src: string) => Promise<string>;
   flush: () => Promise<void>;
 };
 
@@ -12,7 +12,8 @@ export async function persistRecording<T>(
   src: string,
   write: (reference: string) => T
 ): Promise<T> {
-  const result = write(persistence.prepareResource(src));
+  const reference = await persistence.prepareResource(src);
+  const result = write(reference);
   await persistence.flush();
   await discardRecording(id);
   return result;

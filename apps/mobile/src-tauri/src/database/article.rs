@@ -54,6 +54,7 @@ pub struct ArticleListPayload {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateArticlePayload {
+    pub resource_scope: Option<crate::library_resources::ResourceScope>,
     pub title: String,
     pub author: Option<String>,
     pub content: Option<Value>,
@@ -200,6 +201,11 @@ pub fn article_create(
         return Err("ARTICLE_INVALID: title must not be empty".to_string());
     }
     let mut conn = schema::open_active_database(&app)?;
+    crate::library_resources::check_write_scope(
+        &conn,
+        conn.database_name(),
+        payload.resource_scope.as_ref(),
+    )?;
     let tx = conn
         .transaction()
         .map_err(|e| db_err("ARTICLE_CREATE_FAILED", "begin transaction", e))?;

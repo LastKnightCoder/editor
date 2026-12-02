@@ -3,7 +3,8 @@ import { pomoText, pomoValue, usePomodoroI18n, getPomodoroLocale, presetNameOf }
 // 行级操作：修正专注时长（BottomSheet 步进）/ 删除。
 
 import { useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileText, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { PomodoroNotes } from "./PomodoroNotes";
 import { PageHeader } from "../../components/PageHeader";
 import { ActionSheet } from "../../components/ActionSheet";
 import type { ActionSheetItem } from "../../components/ActionSheet";
@@ -66,6 +67,7 @@ function weekOffsetOf(dayStart: number, now = new Date()): number {
 type PomodoroHistoryPageProps = {
   onBack: () => void;
   onError: (error: unknown, fallback: string) => void;
+  onOpenEvent: (eventId: number) => void;
   /** 聚焦日（本地 00:00）：从某天日程详情进入时只看该日记录，null 为整周浏览 */
   focusDay?: number | null;
 };
@@ -73,6 +75,7 @@ type PomodoroHistoryPageProps = {
 export function PomodoroHistoryPage({
   onBack,
   onError,
+  onOpenEvent,
   focusDay = null,
 }: PomodoroHistoryPageProps) {
   usePomodoroI18n();
@@ -101,6 +104,7 @@ export function PomodoroHistoryPage({
   const sessionsQuery = usePomodoroSessions({ start: weekStart, end: weekEnd, limit: WEEK_LIMIT });
 
   const [moreSession, setMoreSession] = useState<PomodoroSession | null>(null);
+  const [notesSession, setNotesSession] = useState<PomodoroSession | null>(null);
   const [editSession, setEditSession] = useState<PomodoroSession | null>(null);
   const [editMinutes, setEditMinutes] = useState(25);
   const [deleteSession, setDeleteSession] = useState<PomodoroSession | null>(null);
@@ -128,6 +132,14 @@ export function PomodoroHistoryPage({
   );
 
   const moreItems = (session: PomodoroSession): ActionSheetItem[] => [
+    {
+      label: pomoText("notes.open"),
+      icon: <FileText size={16} />,
+      onClick: () => {
+        setMoreSession(null);
+        setNotesSession(session);
+      },
+    },
     {
       get label() {
         return pomoText("ui.correctFocusDuration");
@@ -361,6 +373,22 @@ export function PomodoroHistoryPage({
       />
 
       {/* 修正专注时长 */}
+      <BottomSheet
+        open={notesSession !== null}
+        title={pomoText("notes.open")}
+        onClose={() => setNotesSession(null)}
+      >
+        {notesSession && (
+          <PomodoroNotes
+            key={notesSession.id}
+            sessionId={notesSession.id}
+            onOpenEvent={eventId => {
+              setNotesSession(null);
+              onOpenEvent(eventId);
+            }}
+          />
+        )}
+      </BottomSheet>
       <BottomSheet
         open={editSession != null}
         title={pomoText("ui.correctFocusDuration")}

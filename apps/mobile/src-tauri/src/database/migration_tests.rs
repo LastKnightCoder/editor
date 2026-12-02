@@ -1,6 +1,1335 @@
 use super::*;
 
 #[test]
+fn flashcard_schedule_upgrade_preserves_legacy_state_and_rollback_without_seeding_history() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    db.execute_batch("ALTER TABLE flashcard_reviews DROP COLUMN schedule_version;ALTER TABLE flashcards DROP COLUMN suspended;ALTER TABLE flashcards DROP COLUMN schedule_seed;INSERT INTO flashcard_decks(id,name,create_time,update_time)VALUES(3,'old deck',1,2);INSERT INTO flashcards(id,deck_id,type,prompt,data,due_time,last_review_time,review_count,memory_stability,memory_difficulty,status,create_time,update_time)VALUES(7,3,'qa','[]','{}',1700100000000,1700000000000,9,5.25,4.5,'suspended',3,4);INSERT INTO flashcard_reviews(id,card_id,deck_id,rating,review_time,interval)VALUES(8,7,3,'easy',1600000000000,123);INSERT INTO schema_meta VALUES('main_schema_version','34',1);CREATE TRIGGER reject_flashcard_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'flashcard-upgrade-failure');END").unwrap();
+    assert!(ensure_main_schema(&db)
+        .unwrap_err()
+        .contains("flashcard-upgrade-failure"));
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM pragma_table_info('flashcards') WHERE name='schedule_seed'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    db.execute_batch("DROP TRIGGER reject_flashcard_upgrade")
+        .unwrap();
+    ensure_main_schema(&db).unwrap();
+    assert_eq!(db.query_row("SELECT review_count,due_time,memory_stability,status,schedule_seed,suspended FROM flashcards WHERE id=7",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,f64>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,i64>(5)?))).unwrap(),(9,1700100000000,5.25,"suspended".into(),None,0));
+    assert_eq!(
+        db.query_row(
+            "SELECT interval,schedule_version FROM flashcard_reviews WHERE id=8",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
+        )
+        .unwrap(),
+        (123, None)
+    );
+}
+
+#[test]
+fn document_task_origin_columns_upgrade_atomically_without_guessing_old_promotions() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(&MAIN_SCHEMA_SQL.replace(", document_task_origin TEXT", ""))
+        .unwrap();
+    db.execute_batch("INSERT INTO schema_meta VALUES('main_schema_version','33',1);INSERT INTO todo_group(id,title,create_time,update_time)VALUES(7,'original',1,2);INSERT INTO todo_item(id,group_id,title,create_time,update_time,tags)VALUES(41,7,'retained',3,4,'[\"original\"]');INSERT INTO todo_note_link(id,todo_id,content_id,title,create_time,update_time)VALUES(42,41,999,'retained note',5,6);INSERT INTO replica_inbox VALUES('queued',x'00FF',NULL,'received',NULL)").unwrap();
+    let exists = |table: &str| {
+        db.query_row(&format!("SELECT count(*) FROM pragma_table_info('{table}') WHERE name='document_task_origin'"),[],|r|r.get::<_,i64>(0)).unwrap()
+    };
+    assert_eq!((exists("todo_item"), exists("todo_note_link")), (0, 0));
+    db.execute_batch("CREATE TRIGGER reject_task_origin BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'task-origin-upgrade-failure');END").unwrap();
+    assert!(ensure_main_schema(&db)
+        .unwrap_err()
+        .contains("task-origin-upgrade-failure"));
+    assert_eq!((exists("todo_item"), exists("todo_note_link")), (0, 0));
+    assert_eq!(
+        db.query_row(
+            "SELECT value FROM schema_meta WHERE key='main_schema_version'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "33"
+    );
+    db.execute_batch("DROP TRIGGER reject_task_origin").unwrap();
+    ensure_main_schema(&db).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT id,group_id,title,tags,document_task_origin FROM todo_item",
+            [],
+            |r| Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?
+            ))
+        )
+        .unwrap(),
+        (41, 7, "retained".into(), "[\"original\"]".into(), None)
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT id,todo_id,content_id,title,document_task_origin FROM todo_note_link",
+            [],
+            |r| Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?
+            ))
+        )
+        .unwrap(),
+        (42, 41, 999, "retained note".into(), None)
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT payload FROM replica_inbox WHERE encoding_id='queued'",
+            [],
+            |r| r.get::<_, Vec<u8>>(0)
+        )
+        .unwrap(),
+        vec![0, 255]
+    );
+    let changes = db.total_changes();
+    ensure_main_schema(&db).unwrap();
+    assert_eq!(db.total_changes(), changes);
+}
+
+#[test]
+fn content_block_cleanup_upgrade_rolls_back_old_storage_and_keeps_source_cleanup_outside_installation(
+) {
+    let db = Connection::open_in_memory().unwrap();
+    let old=MAIN_SCHEMA_SQL.replace("\r\n","\n").replace("AND (SELECT active FROM replica_install_context WHERE id='main')=0\nBEGIN\n  DELETE FROM content_document_blocks","BEGIN\n  DELETE FROM content_document_blocks");
+    db.execute_batch(&old).unwrap();
+    db.execute_batch("INSERT INTO contents VALUES(991,1,1,NULL,0,1);INSERT INTO content_document_blocks VALUES(991,'block',0,'{}',0);INSERT INTO content_document_block_counts VALUES(991,'old-rules');CREATE TRIGGER reject_block_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'block-upgrade-failure');END").unwrap();
+    let trigger = || {
+        db.query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='content_document_blocks_reset'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    let original = trigger();
+    assert!(!original.contains("replica_install_context"));
+    assert!(ensure_main_schema(&db)
+        .unwrap_err()
+        .contains("block-upgrade-failure"));
+    assert_eq!(trigger(), original);
+    assert_eq!(
+        db.query_row(
+            "SELECT content FROM content_document_blocks WHERE content_id=991",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "{}"
+    );
+    db.execute_batch("DROP TRIGGER reject_block_upgrade")
+        .unwrap();
+    ensure_main_schema(&db).unwrap();
+    db.execute_batch("BEGIN;UPDATE replica_install_context SET active=1;UPDATE contents SET content='[]' WHERE id=991;UPDATE replica_install_context SET active=0;COMMIT").unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM content_document_blocks WHERE content_id=991",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    db.execute("UPDATE contents SET content='[]' WHERE id=991", [])
+        .unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM content_document_blocks WHERE content_id=991",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM content_document_block_counts WHERE content_id=991",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn native_capture_tables_upgrade_atomically_and_preserve_pending_replication_bytes() {
+    let db = Connection::open_in_memory().unwrap();
+    ensure_main_schema(&db).unwrap();
+    db.execute_batch("DROP TABLE replica_capture_parts;DROP TABLE replica_capture_batches;DROP TABLE replica_capture_state;DELETE FROM schema_meta WHERE key='main_schema_hash';
+      INSERT INTO contents(id,create_time,update_time,content,count,ref_count)VALUES(991,1,2,'original body',3,1);
+      INSERT INTO replica_state VALUES('main','source','epoch','old-profile','actor',1,1,1,x'CAFE',x'BEEF');
+      INSERT INTO replica_events(id,actor,sequence,lamport,payload)VALUES('actor#1','actor',1,1,x'00FF');INSERT INTO replica_outbox VALUES('actor#1');
+      INSERT INTO replica_inbox VALUES('pending-encoding',x'FEED',NULL,'received',NULL);
+      CREATE TRIGGER reject_capture_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'capture upgrade fault');END").unwrap();
+    assert!(ensure_main_schema(&db)
+        .unwrap_err()
+        .contains("capture upgrade fault"));
+    assert!(!db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='replica_capture_parts')",
+            [],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap());
+    assert_eq!(
+        db.query_row("SELECT content FROM contents WHERE id=991", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "original body"
+    );
+    db.execute_batch("DROP TRIGGER reject_capture_upgrade")
+        .unwrap();
+    ensure_main_schema(&db).unwrap();
+    let changes = db.total_changes();
+    ensure_main_schema(&db).unwrap();
+    assert_eq!(db.total_changes(), changes);
+    assert_eq!(db.query_row("SELECT hex(payload) FROM replica_events WHERE id='actor#1' AND EXISTS(SELECT 1 FROM replica_outbox WHERE event_id='actor#1')",[],|r|r.get::<_,String>(0)).unwrap(),"00FF");
+    assert_eq!(db.query_row("SELECT hex(payload) FROM replica_inbox WHERE encoding_id='pending-encoding' AND status='received'",[],|r|r.get::<_,String>(0)).unwrap(),"FEED");
+    assert_eq!(
+        db.query_row(
+            "SELECT hex(checkpoint)||':'||hex(materialized) FROM replica_state",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "CAFE:BEEF"
+    );
+    db.execute("INSERT INTO replica_capture_batches(transaction_id,configuration,byte_length,part_count,payload_hash)VALUES('one','{}',0,0,?1)",["a".repeat(64)]).unwrap();
+    let first = db.last_insert_rowid();
+    db.execute("DELETE FROM replica_capture_batches", [])
+        .unwrap();
+    db.execute("INSERT INTO replica_capture_batches(transaction_id,configuration,byte_length,part_count,payload_hash)VALUES('two','{}',0,0,?1)",["b".repeat(64)]).unwrap();
+    assert!(db.last_insert_rowid() > first);
+    assert_eq!(
+        db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+}
+
+#[test]
+fn historical_resource_upgrade_rolls_back_without_changing_archive_or_pending_events() {
+    let conn = Connection::open_in_memory().unwrap();
+    ensure_main_schema(&conn).unwrap();
+    conn.execute_batch("DROP TABLE content_history_resources;
+      DELETE FROM schema_meta WHERE key='main_schema_hash';
+      INSERT INTO contents(id,create_time,update_time,content,count,ref_count)VALUES(998,1,2,'historical owner',3,1);
+      INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision)VALUES(998,'history-resource',4,'[]','original');
+      INSERT INTO content_history_versions(id,document_id,sequence,version_key,checkpoint,metadata,state)VALUES(json_array('history-resource','base:original'),'history-resource',7,'base:original',1,'{\"kind\":\"baseline\",\"operationId\":\"original\"}',x'0102FF');
+      INSERT INTO replica_state VALUES('main','source','epoch','old-profile','actor',1,1,1,x'CAFE',x'BEEF');
+      INSERT INTO replica_events(id,actor,sequence,lamport,payload)VALUES('actor#1','actor',1,1,x'00FF');
+      INSERT INTO replica_outbox VALUES('actor#1');
+      CREATE TRIGGER fail_history_resource_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'history-resource-upgrade-interrupted');END;").unwrap();
+    let archive = || {
+        conn.query_row(
+            "SELECT id,sequence,metadata,hex(state) FROM content_history_versions",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    let original = archive();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("history-resource-upgrade-interrupted"));
+    assert!(conn
+        .prepare("SELECT * FROM content_history_resources")
+        .is_err());
+    assert_eq!(archive(), original);
+    conn.execute_batch("DROP TRIGGER fail_history_resource_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(archive(), original);
+    assert_eq!(conn.query_row("SELECT hex(payload) FROM replica_events WHERE id='actor#1' AND EXISTS(SELECT 1 FROM replica_outbox WHERE event_id='actor#1')",[],|row|row.get::<_,String>(0)).unwrap(),"00FF");
+    conn.execute("INSERT INTO content_history_resources VALUES(json_array('history-resource','base:original'),'{}')",[]).unwrap();
+    conn.execute("DELETE FROM contents WHERE id=998", [])
+        .unwrap();
+    assert!(!conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM content_history_resources)",
+            [],
+            |row| row.get::<_, bool>(0)
+        )
+        .unwrap());
+    assert_eq!(
+        conn.pragma_query_value(None, "integrity_check", |row| row.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+}
+
+#[test]
+fn resource_catalog_upgrade_preserves_original_rows_and_pending_replica_bytes() {
+    let conn = Connection::open_in_memory().unwrap();
+    ensure_main_schema(&conn).unwrap();
+    conn.execute_batch("DROP TABLE resource_local_files;DROP TABLE resource_blobs;
+      DELETE FROM schema_meta WHERE key='main_schema_hash';
+      INSERT INTO contents(id,create_time,update_time,content,count,ref_count)VALUES(998,1,2,'original resource owner',3,1);
+      INSERT INTO replica_state VALUES('main','source','epoch','old-profile','actor',1,1,1,x'CAFE',x'BEEF');
+      INSERT INTO replica_events(id,actor,sequence,lamport,payload)VALUES('actor#1','actor',1,1,x'00FF');
+      INSERT INTO replica_outbox VALUES('actor#1');
+      CREATE TRIGGER fail_resource_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'resource-upgrade-interrupted');END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("resource-upgrade-interrupted"));
+    assert!(conn.prepare("SELECT * FROM resource_blobs").is_err());
+    conn.execute_batch("DROP TRIGGER fail_resource_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(
+        conn.query_row("SELECT content FROM contents WHERE id=998", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap(),
+        "original resource owner"
+    );
+    assert_eq!(
+        conn.query_row(
+            "SELECT hex(payload) FROM replica_events WHERE id='actor#1'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "00FF"
+    );
+    assert_eq!(
+        conn.query_row(
+            "SELECT count(*) FROM replica_outbox WHERE event_id='actor#1'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM resource_blobs", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM resource_local_files", [], |row| row
+            .get::<_, i64>(
+            0
+        ))
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn title_install_scope_upgrade_preserves_source_intents_and_does_not_echo_received_titles() {
+    let conn = Connection::open_in_memory().unwrap();
+    let old = MAIN_SCHEMA_SQL.replace(
+        " AND COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0",
+        "",
+    );
+    conn.execute_batch(&old).unwrap();
+    conn.execute_batch("INSERT INTO library_identity VALUES(1,'library','baseline',NULL,1);
+      INSERT INTO contents(id,create_time,update_time,content,count,ref_count)VALUES(1,1,1,'[]',0,1);
+      INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision)VALUES(1,'document',4,'[]','original');
+      INSERT INTO articles(id,title,create_time,update_time,content_id)VALUES(1,'旧标题',1,1,1);
+      CREATE TRIGGER fail_title_install_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'title-install-upgrade-failure');END").unwrap();
+    let before: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='content_article_title_intent'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("title-install-upgrade-failure"));
+    let after: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='content_article_title_intent'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(before, after);
+    conn.execute_batch("DROP TRIGGER fail_title_install_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    conn.execute_batch("BEGIN IMMEDIATE;UPDATE replica_install_context SET active=1;UPDATE articles SET title='接收标题';UPDATE replica_install_context SET active=0;COMMIT").unwrap();
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM content_document_intents", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap(),
+        0
+    );
+    conn.execute_batch("UPDATE articles SET title='来源标题'")
+        .unwrap();
+    assert_eq!(conn.query_row("SELECT json_extract(payload,'$.after') FROM content_document_intents WHERE kind='title'",[],|row|row.get::<_,String>(0)).unwrap(),"来源标题");
+}
+
+#[test]
+fn entity_alias_upgrade_preserves_old_names_and_rolls_back_unique_index_on_failure() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP INDEX idx_entity_identities_active;
+      CREATE UNIQUE INDEX idx_entity_identities_active ON entity_identities(entity_kind,local_id) WHERE retired_at IS NULL;
+      INSERT INTO entity_identities VALUES('card','original',7,123,NULL);
+      CREATE TRIGGER reject_entity_alias_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'entity-alias-upgrade-failure'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("entity-alias-upgrade-failure"));
+    assert!(conn
+        .execute_batch("INSERT INTO entity_identities VALUES('card','alias',7,123,NULL)")
+        .is_err());
+    conn.execute_batch("DROP TRIGGER reject_entity_alias_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let original: (String, i64, i64, Option<i64>) = conn
+        .query_row(
+            "SELECT entity_id,local_id,created_at,retired_at FROM entity_identities",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(original, ("original".into(), 7, 123, None));
+    conn.execute_batch("INSERT INTO entity_identities VALUES('card','alias',7,123,NULL)")
+        .unwrap();
+    let changes = conn.total_changes();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(conn.total_changes(), changes);
+}
+
+#[test]
+fn excerpt_display_upgrade_retries_without_changing_original_excerpt_bytes() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP VIEW excerpt_display;
+      INSERT INTO excerpt(source_type,source_key,source_title,external_id,quote,note,create_time,update_time)
+        VALUES('web','https://example.com','来源快照','entry',CAST(x'61FF' AS TEXT),'原想法',1,2);
+      INSERT INTO web_page(url,host,page_title,custom_title,create_time,update_time)
+        VALUES('https://example.com','example.com','网站标题','用户名称',1,3);
+      CREATE TEMP TABLE original_excerpts AS SELECT * FROM excerpt;
+      CREATE TRIGGER reject_excerpt_view_upgrade BEFORE INSERT ON schema_meta
+        WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'excerpt-view-upgrade-failure'); END;")
+        .unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("excerpt-view-upgrade-failure"));
+    assert!(conn.prepare("SELECT * FROM excerpt_display").is_err());
+    conn.execute_batch("DROP TRIGGER reject_excerpt_view_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let display: (String, i64) = conn
+        .query_row(
+            "SELECT source_title,update_time FROM excerpt_display",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(display, ("用户名称".into(), 3));
+    let changes = conn.total_changes();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(conn.total_changes(), changes);
+    let changed: bool = conn.query_row("SELECT EXISTS(SELECT * FROM excerpt EXCEPT SELECT * FROM original_excerpts) OR EXISTS(SELECT * FROM original_excerpts EXCEPT SELECT * FROM excerpt)", [], |row| row.get(0)).unwrap();
+    assert!(!changed);
+}
+
+#[test]
+fn activity_recovery_storage_upgrade_rolls_back_without_changing_original_activity() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP TABLE operation_recovery;INSERT INTO operation(operation_time,operation_id,operation_content_type,operation_action)VALUES(1,42,CAST(x'61FF' AS TEXT),'update');CREATE TRIGGER reject_activity_recovery_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'activity-recovery-upgrade-failure');END").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("activity-recovery-upgrade-failure"));
+    assert!(conn.prepare("SELECT * FROM operation_recovery").is_err());
+    conn.execute_batch("DROP TRIGGER reject_activity_recovery_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT hex(operation_content_type) FROM operation",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "61FF"
+    );
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM operation_recovery", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+}
+
+#[test]
+fn operation_subject_upgrade_preserves_original_bytes_and_rolls_back_all_structure() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP TRIGGER trg_operation_subject;DROP INDEX idx_operation_subject_pending;DROP TRIGGER trg_operation_daily_update;ALTER TABLE operation DROP COLUMN subject;INSERT INTO operation(id,operation_time,operation_id,operation_content_type,operation_action)VALUES(9,100,9223372036854775800,CAST(x'61FF0062' AS TEXT),CAST(x'00FF' AS TEXT));CREATE TRIGGER reject_subject_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'subject-upgrade-failure'); END").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("subject-upgrade-failure"));
+    assert!(conn.prepare("SELECT subject FROM operation").is_err());
+    assert_eq!(conn.query_row("SELECT count(*) FROM sqlite_schema WHERE name IN ('trg_operation_subject','idx_operation_subject_pending')",[],|row|row.get::<_,i64>(0)).unwrap(),0);
+    conn.execute_batch("DROP TRIGGER reject_subject_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(conn.query_row("SELECT operation_id,hex(operation_content_type),hex(operation_action),subject FROM operation",[],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,Option<String>>(3)?))).unwrap(),(9223372036854775800,"61FF0062".into(),"00FF".into(),None));
+    conn.execute_batch("INSERT INTO operation(operation_time,operation_id,operation_content_type)VALUES(200,42,'todo')").unwrap();
+    assert_eq!(conn.query_row("SELECT json_extract(subject,'$.table'),json_extract(subject,'$.target') FROM operation WHERE operation_time=200",[],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?))).unwrap(),("todo_item".into(),"42".into()));
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+}
+
+#[test]
+fn operation_count_upgrade_preserves_raw_history_and_rolls_back_cache_shape_and_triggers() {
+    let conn = Connection::open_in_memory().unwrap();
+    let old = regex::Regex::new(r",\s*start_ms INTEGER,\s*end_ms INTEGER,\s*time_zone TEXT")
+        .unwrap()
+        .replace(MAIN_SCHEMA_SQL, "")
+        .to_string();
+    let old = regex::Regex::new(
+        r"(?s)CREATE TRIGGER IF NOT EXISTS trg_operation_daily_(?:insert|update|delete)\b.*?END;",
+    )
+    .unwrap()
+    .replace_all(&old, "")
+    .to_string();
+    let old = regex::Regex::new(r"CREATE INDEX IF NOT EXISTS idx_operation_daily_counts_end[^;]*;")
+        .unwrap()
+        .replace(&old, "")
+        .replace(
+            "ON operation(operation_time, operation_content_type, operation_id)",
+            "ON operation(operation_time, operation_id)",
+        );
+    conn.execute_batch(&old).unwrap();
+    conn.execute_batch("INSERT INTO operation(id,operation_time,operation_id,operation_content_type,operation_action)VALUES(7,100,9223372036854775800,CAST(x'61FF0062' AS TEXT),'update');INSERT INTO operation_daily_counts VALUES('old',777);CREATE TRIGGER fail_count_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'counts-upgrade-failure');END").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("counts-upgrade-failure"));
+    assert!(conn
+        .prepare("SELECT start_ms FROM operation_daily_counts")
+        .is_err());
+    assert_eq!(
+        conn.query_row("SELECT count FROM operation_daily_counts", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        777
+    );
+    conn.execute_batch("DROP TRIGGER fail_count_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let raw = conn
+        .query_row(
+            "SELECT id,operation_id,hex(operation_content_type) FROM operation",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(raw, (7, 9223372036854775800, "61FF0062".into()));
+    assert_eq!(
+        conn.query_row(
+            "SELECT count,start_ms,end_ms,time_zone FROM operation_daily_counts",
+            [],
+            |row| Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+                row.get::<_, Option<String>>(3)?
+            ))
+        )
+        .unwrap(),
+        (777, None, None, None)
+    );
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+    conn.execute_batch("INSERT INTO operation_daily_counts VALUES('dirty',1,0,200,'UTC')")
+        .unwrap();
+    {
+        let tx = conn.unchecked_transaction().unwrap();
+        tx.execute("UPDATE operation SET operation_time=150 WHERE id=7", [])
+            .unwrap();
+        assert_eq!(
+            tx.query_row(
+                "SELECT count(*) FROM operation_daily_counts WHERE date='dirty'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+    }
+    assert_eq!(
+        conn.query_row(
+            "SELECT count(*) FROM operation_daily_counts WHERE date='dirty'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    conn.execute(
+        "INSERT INTO operation(operation_time,operation_id)VALUES(150,2)",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT count(*) FROM operation_daily_counts WHERE date='dirty'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn pomodoro_timeline_upgrade_keeps_old_history_and_unknown_plans_null() {
+    let conn = Connection::open_in_memory().unwrap();
+    let pattern = regex::Regex::new(r",\s*calendar_plan TEXT\b").unwrap();
+    let old = pattern.replace(MAIN_SCHEMA_SQL, "");
+    assert_ne!(old, MAIN_SCHEMA_SQL);
+    conn.execute_batch(&old).unwrap();
+    conn.execute_batch("INSERT INTO pomodoro_sessions(id,preset_id,start_time,end_time,focus_ms,status,create_time,update_time)VALUES(1,1,100,500,400,'completed',10,20);CREATE TRIGGER reject_plan_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'plan-upgrade-failure');END").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("plan-upgrade-failure"));
+    assert!(conn
+        .prepare("SELECT calendar_plan FROM pomodoro_sessions")
+        .is_err());
+    conn.execute_batch("DROP TRIGGER reject_plan_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let row=conn.query_row("SELECT start_time,end_time,focus_ms,create_time,update_time,calendar_plan FROM pomodoro_sessions WHERE id=1",[],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?,row.get::<_,i64>(4)?,row.get::<_,Option<String>>(5)?))).unwrap();
+    assert_eq!(row, (100, 500, 400, 10, 20, None));
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+}
+
+#[test]
+fn pomodoro_v1_cache_upgrade_preserves_snapshot_and_rolls_back_storage_and_triggers() {
+    let conn = Connection::open_in_memory().unwrap();
+    ensure_main_schema(&conn).unwrap();
+    conn.execute_batch("INSERT INTO calendar_event(id,calendar_id,title,start_date,create_time,update_time)VALUES(10,40,CAST(x'61FF0062' AS TEXT),123,9223372036854775800,777);
+      INSERT INTO pomodoro_calendar_mapping(pomodoro_session_id,calendar_event_id,create_time)VALUES(20,10,700);
+      DELETE FROM calendar_event_records;
+      UPDATE schema_meta SET value='1' WHERE key='calendar_records_storage';
+      DROP TRIGGER trg_calendar_pomodoro_record_source;
+      CREATE TRIGGER trg_calendar_pomodoro_record_source AFTER INSERT ON pomodoro_calendar_mapping BEGIN DELETE FROM calendar_event_records WHERE id=NEW.calendar_event_id; END;
+      CREATE TRIGGER reject_pomo_storage BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'pomo-storage-failure'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("pomo-storage-failure"));
+    assert_eq!(
+        get_meta(&conn, "calendar_records_storage")
+            .unwrap()
+            .as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM calendar_event_records", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert!(conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='trg_calendar_pomodoro_record_source'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap()
+        .contains("DELETE FROM calendar_event_records"));
+    conn.execute_batch("DROP TRIGGER reject_pomo_storage")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let snapshot=conn.query_row("SELECT create_time,CAST(title AS BLOB),start_date,update_time FROM calendar_event_records WHERE id=10",[],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,Vec<u8>>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?))).unwrap();
+    assert_eq!(
+        snapshot,
+        (9223372036854775800, vec![97, 255, 0, 98], 123, 777)
+    );
+    assert_eq!(
+        get_meta(&conn, "calendar_records_storage")
+            .unwrap()
+            .as_deref(),
+        Some("2")
+    );
+    assert_eq!(
+        conn.query_row(
+            "SELECT kind FROM calendar_event_origins WHERE calendar_event_id=10",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "legacy"
+    );
+    conn.execute_batch("INSERT INTO calendar_event(id,calendar_id,title,start_date,create_time,update_time)VALUES(11,40,'new snapshot',456,1,2);INSERT INTO pomodoro_calendar_mapping(pomodoro_session_id,calendar_event_id,create_time)VALUES(21,11,3)").unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT title FROM calendar_event_records WHERE id=11",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "new snapshot"
+    );
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+    conn.execute_batch("DELETE FROM calendar_event_records WHERE id=11")
+        .unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("日程规范记录缺失"));
+}
+
+#[test]
+fn pomodoro_storage_does_not_reinterpret_an_existing_replica_log() {
+    let conn = Connection::open_in_memory().unwrap();
+    ensure_main_schema(&conn).unwrap();
+    conn.execute_batch("INSERT INTO replica_state VALUES('main','source','epoch','profile','actor',1,1,1,x'0102',x'0304');INSERT INTO replica_events(id,actor,sequence,lamport,payload)VALUES('actor#1','actor',1,1,x'05');INSERT INTO replica_outbox(event_id)VALUES('actor#1');UPDATE schema_meta SET value='1' WHERE key='calendar_records_storage'").unwrap();
+    let before = total_changes(&conn);
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("显式日志迁移"));
+    assert_eq!(total_changes(&conn), before);
+    assert_eq!(
+        conn.query_row(
+            "SELECT count(*) FROM replica_outbox WHERE event_id='actor#1'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn calendar_canonical_upgrade_preserves_bytes_and_refuses_cache_reseeding() {
+    let conn = Connection::open_in_memory().unwrap();
+    let records =
+        include_str!("../../../../../packages/db-schema/schema/main/58_calendar_event_records.sql")
+            .trim();
+    assert!(MAIN_SCHEMA_SQL.contains(records));
+    conn.execute_batch(&MAIN_SCHEMA_SQL.replacen(records, "", 1))
+        .unwrap();
+    conn.execute_batch("INSERT INTO calendar_event(id,calendar_id,title,start_date,create_time,update_time)VALUES(10,40,CAST(x'61FF0062' AS TEXT),123,9223372036854775800,777),(11,40,'legacy',456,2,3);
+      INSERT INTO todo_calendar_mapping(todo_item_id,calendar_event_id,sync_type,recurrence_date,create_time)VALUES(27,11,'recurring',456,5);
+      INSERT INTO calendar_group(id,name,is_system,create_time,update_time)VALUES(30,'system',1,1,1);
+      INSERT INTO calendar(id,title,color,group_id,create_time,update_time)VALUES(41,'orphan markers','red',30,1,1);
+      INSERT INTO calendar_event(id,calendar_id,title,start_date,create_time,update_time)VALUES(12,41,'old unlinked marker',0,1,1);
+      CREATE TRIGGER reject_calendar_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'calendar-upgrade-failure'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("calendar-upgrade-failure"));
+    assert!(conn
+        .prepare("SELECT * FROM calendar_event_records")
+        .is_err());
+    conn.execute_batch("DROP TRIGGER reject_calendar_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let row=conn.query_row("SELECT create_time,CAST(title AS BLOB),start_date,update_time FROM calendar_event_records WHERE id=10",[],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,Vec<u8>>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?))).unwrap();
+    assert_eq!(row, (9223372036854775800, vec![97, 255, 0, 98], 123, 777));
+    assert_eq!(
+        conn.query_row(
+            "SELECT kind FROM calendar_event_origins WHERE calendar_event_id=11",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "legacy"
+    );
+    assert_eq!(
+        conn.query_row(
+            "SELECT kind FROM calendar_event_origins WHERE calendar_event_id=12",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "legacy"
+    );
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+    conn.execute_batch("DROP TABLE calendar_event_records")
+        .unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("日程规范存储缺失"));
+    assert!(conn
+        .prepare("SELECT * FROM calendar_event_records")
+        .is_err());
+    assert_eq!(
+        conn.query_row(
+            "SELECT CAST(title AS BLOB) FROM calendar_event WHERE id=10",
+            [],
+            |row| row.get::<_, Vec<u8>>(0)
+        )
+        .unwrap(),
+        vec![97, 255, 0, 98]
+    );
+}
+
+#[test]
+fn recovery_storage_upgrade_keeps_legacy_rows_and_rolls_back_partial_storage() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP TABLE recovery_record_parts; DROP TABLE recovery_records;
+      INSERT INTO todo_recurrence(id,todo_item_id,type,start_date,create_time,update_time) VALUES(1,220,'daily',1764639344972,1764639361212,1764639361212);
+      CREATE TRIGGER reject_recovery_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'recovery-upgrade-failure'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("recovery-upgrade-failure"));
+    assert!(conn.prepare("SELECT * FROM recovery_records").is_err());
+    assert!(conn.prepare("SELECT * FROM recovery_record_parts").is_err());
+    conn.execute_batch("DROP TRIGGER reject_recovery_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(conn.query_row("SELECT todo_item_id||':'||start_date||':'||create_time||':'||update_time FROM todo_recurrence WHERE id=1", [], |row| row.get::<_, String>(0)).unwrap(), "220:1764639344972:1764639361212:1764639361212");
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM recovery_records", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    conn.execute("INSERT INTO recovery_records VALUES('packet','origin','todo:220','missing-owner','todo_recurrence',3,1)",[]).unwrap();
+    conn.execute(
+        "INSERT INTO recovery_record_parts VALUES('packet',0,x'00FF01')",
+        [],
+    )
+    .unwrap();
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+    assert_eq!(
+        conn.query_row(
+            "SELECT data FROM recovery_record_parts WHERE record_id='packet'",
+            [],
+            |row| row.get::<_, Vec<u8>>(0)
+        )
+        .unwrap(),
+        vec![0, 255, 1]
+    );
+}
+
+#[test]
+fn recurrence_rule_times_upgrade_keeps_unknown_metadata_null_and_rolls_back_columns() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("ALTER TABLE todo_recurrence_history DROP COLUMN rule_create_time;
+      ALTER TABLE todo_recurrence_history DROP COLUMN rule_update_time;
+      INSERT INTO todo_recurrence_history VALUES('legacy',220,7,'2026-01-01',NULL,13);
+      CREATE TRIGGER reject_rule_time_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'rule-time-upgrade-failure'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("rule-time-upgrade-failure"));
+    assert!(conn
+        .prepare("SELECT rule_create_time FROM todo_recurrence_history")
+        .is_err());
+    conn.execute_batch("DROP TRIGGER reject_rule_time_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let row=conn.query_row("SELECT series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time,rule_create_time,rule_update_time FROM todo_recurrence_history",[],|row|Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?,row.get::<_,String>(3)?,row.get::<_,Option<String>>(4)?,row.get::<_,i64>(5)?,row.get::<_,Option<i64>>(6)?,row.get::<_,Option<i64>>(7)?))).unwrap();
+    assert_eq!(
+        row,
+        (
+            "legacy".into(),
+            220,
+            7,
+            "2026-01-01".into(),
+            None,
+            13,
+            None,
+            None
+        )
+    );
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+}
+
+#[test]
+fn recurrence_projection_receipts_upgrade_without_adopting_or_dropping_legacy_rows() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP TABLE todo_recurrence_projection_state;
+      INSERT INTO todo_recurrence(id,todo_item_id,type,interval,start_date,create_time,update_time) VALUES(700,220,'daily',1,0,3,4);
+      CREATE TRIGGER reject_projection_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'projection-upgrade-failure'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("projection-upgrade-failure"));
+    assert!(conn
+        .prepare("SELECT * FROM todo_recurrence_projection_state")
+        .is_err());
+    conn.execute_batch("DROP TRIGGER reject_projection_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT count(*) FROM todo_recurrence_projection_state",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        conn.query_row("SELECT todo_item_id||':'||type||':'||create_time||':'||update_time FROM todo_recurrence WHERE id=700", [], |row| row.get::<_, String>(0))
+            .unwrap(),
+        "220:daily:3:4"
+    );
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+}
+
+#[test]
+fn system_slots_upgrade_keeps_original_addresses_preferences_and_duplicate_history() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("ALTER TABLE calendar_group DROP COLUMN system_key; ALTER TABLE calendar DROP COLUMN system_key;
+      INSERT INTO calendar_group(id,name,is_system,parent_group_id,create_time,update_time) VALUES(100,'系统日历',1,NULL,1,2),(102,'用户',0,NULL,1,2),(110,'待办清单',0,100,1,2),(111,'待办清单',0,100,1,2);
+      INSERT INTO calendar(id,title,color,group_id,visible,pinned,order_index,create_time,update_time) VALUES(120,'截止任务','purple',110,0,1,42,3,4),(121,'截止任务','red',110,1,0,0,3,4),(122,'周期任务','green',110,1,0,0,3,4),(123,'番茄钟','red',100,1,0,0,3,4),(124,'截止任务','blue',102,1,0,0,3,4);
+      CREATE TRIGGER reject_system_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'system-upgrade-failure'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("system-upgrade-failure"));
+    assert!(conn.prepare("SELECT system_key FROM calendar").is_err());
+    conn.execute_batch("DROP TRIGGER reject_system_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let keys = conn
+        .prepare("SELECT id,system_key FROM calendar ORDER BY id")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        keys,
+        vec![
+            (120, Some("todo:deadline".into())),
+            (121, None),
+            (122, Some("todo:recurring".into())),
+            (123, Some("pomodoro:calendar".into())),
+            (124, None)
+        ]
+    );
+    assert_eq!(conn.query_row("SELECT color||':'||visible||':'||pinned||':'||order_index||':'||create_time||':'||update_time FROM calendar WHERE id=120",[],|row|row.get::<_,String>(0)).unwrap(),"purple:0:1:42:3:4");
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM calendar_group", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        4
+    );
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+}
+
+#[test]
+fn adding_installation_scope_keeps_user_reminders_and_replaces_legacy_trigger_atomically() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP TRIGGER trg_item_reminder_todo_reset; DROP TRIGGER trg_item_reminder_todo_delete; DROP TRIGGER trg_item_reminder_event_delete; DROP TABLE replica_install_context;
+      CREATE TRIGGER trg_item_reminder_todo_reset AFTER UPDATE OF remind_before ON todo_item WHEN OLD.remind_before IS NOT NEW.remind_before BEGIN DELETE FROM item_reminder WHERE owner_type='todo' AND owner_id=NEW.id; END;
+      INSERT INTO todo_group(id,title,create_time,update_time) VALUES(1,'group',1,1);
+      INSERT INTO todo_item(id,group_id,title,create_time,update_time) VALUES(7,1,'task',2,2);
+      INSERT INTO item_reminder VALUES('todo',7,60000);
+      CREATE TRIGGER reject_install_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'install-upgrade-failure'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("install-upgrade-failure"));
+    assert_eq!(
+        conn.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name='replica_install_context'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    conn.execute_batch("DROP TRIGGER reject_install_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(
+        conn.query_row("SELECT offset_ms FROM item_reminder", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        60000
+    );
+    let sql: String = conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='trg_item_reminder_todo_reset'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(sql.contains("replica_install_context"));
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+    conn.execute("UPDATE todo_item SET remind_before=120000 WHERE id=7", [])
+        .unwrap();
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM item_reminder", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn adding_publication_disputes_preserves_sealed_claims_and_raw_evidence() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch(
+        "DROP TABLE replica_publication_disputes;
+      INSERT INTO replica_publications VALUES('group','sealed claim');
+      INSERT INTO replica_publication_members VALUES('actor#1','group');
+      INSERT INTO replica_inbox VALUES('encoding',X'00FF',NULL,'invalid','retained reason');
+      CREATE TRIGGER reject_dispute_upgrade BEFORE INSERT ON schema_meta
+        WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'dispute-upgrade-failure'); END;",
+    )
+    .unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("dispute-upgrade-failure"));
+    assert_eq!(
+        conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name='replica_publication_disputes'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    conn.execute_batch("DROP TRIGGER reject_dispute_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    conn.execute(
+        "INSERT INTO replica_publication_disputes VALUES('conflicting claim')",
+        [],
+    )
+    .unwrap();
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+    assert_eq!(
+        conn.query_row(
+            "SELECT manifest FROM replica_publications WHERE id='group'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "sealed claim"
+    );
+    assert_eq!(
+        conn.query_row(
+            "SELECT manifest FROM replica_publication_disputes",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "conflicting claim"
+    );
+    assert_eq!(
+        conn.query_row(
+            "SELECT payload FROM replica_inbox WHERE encoding_id='encoding'",
+            [],
+            |row| row.get::<_, Vec<u8>>(0)
+        )
+        .unwrap(),
+        vec![0, 255]
+    );
+}
+
+#[test]
+fn adding_publication_queue_keeps_original_events_and_recovery_links_across_upgrade() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "foreign_keys", true).unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP TABLE replica_publication_links; DROP TABLE replica_publication_pending;
+      INSERT INTO replica_events(id,actor,sequence,lamport,payload) VALUES('actor#1','actor',1,1,X'00FF');
+      INSERT INTO replica_outbox VALUES('actor#1');
+      CREATE TRIGGER reject_queue_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash'
+        BEGIN SELECT RAISE(ABORT,'queue-upgrade-failure'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("queue-upgrade-failure"));
+    assert_eq!(conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('replica_publication_pending','replica_publication_links')",[],|row|row.get::<_,i64>(0)).unwrap(),0);
+    conn.execute_batch("DROP TRIGGER reject_queue_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(
+        conn.query_row(
+            "SELECT payload FROM replica_events WHERE id='actor#1'",
+            [],
+            |row| row.get::<_, Vec<u8>>(0)
+        )
+        .unwrap(),
+        vec![0, 255]
+    );
+    assert_eq!(
+        conn.query_row("SELECT event_id FROM replica_outbox", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        "actor#1"
+    );
+    conn.execute_batch(
+        "INSERT INTO replica_publication_pending VALUES('actor#1','retained error');
+      INSERT INTO replica_publication_links VALUES('actor#1','scope','retained-scope');",
+    )
+    .unwrap();
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+    assert_eq!(
+        conn.query_row(
+            "SELECT link_key FROM replica_publication_links WHERE event_id='actor#1'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "retained-scope"
+    );
+    assert!(conn
+        .prepare("PRAGMA foreign_key_check")
+        .unwrap()
+        .query([])
+        .unwrap()
+        .next()
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn adding_publication_groups_preserves_existing_data_and_rolls_back_failed_upgrade() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP TABLE replica_publication_members; DROP TABLE replica_publications;
+      INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(7,1,2,'[]',0,1);
+      CREATE TRIGGER reject_publication_upgrade BEFORE INSERT ON schema_meta
+        WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'publication-upgrade-failure'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("publication-upgrade-failure"));
+    assert_eq!(conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('replica_publications','replica_publication_members')",[],|row|row.get::<_,i64>(0)).unwrap(),0);
+    conn.execute_batch("DROP TRIGGER reject_publication_upgrade")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(
+        conn.query_row("SELECT content FROM contents WHERE id=7", [], |row| row
+            .get::<_, String>(
+            0
+        ))
+        .unwrap(),
+        "[]"
+    );
+    conn.execute("INSERT INTO replica_publications VALUES('group','{\"id\":\"group\",\"events\":[\"actor#1\"]}')",[]).unwrap();
+    conn.execute(
+        "INSERT INTO replica_publication_members VALUES('actor#1','group')",
+        [],
+    )
+    .unwrap();
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+    assert_eq!(
+        conn.query_row(
+            "SELECT publication_id FROM replica_publication_members WHERE event_id='actor#1'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "group"
+    );
+}
+
+#[test]
+fn adding_cache_receipts_preserves_current_version_checkpoint_and_pending_intents() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP TABLE content_document_cache_receipts;
+      INSERT INTO library_identity VALUES(1,'source','base',NULL,1);
+      INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,1,2,'[]',0,1);
+      INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES(1,'stable',4,'[]','original');
+      INSERT INTO content_document_states VALUES(1,'original','retained',X'00FF');
+      INSERT INTO articles(id,title,create_time,update_time,content_id) VALUES(1,'原名',1,1,1);
+      UPDATE articles SET title='待转换',update_time=9;").unwrap();
+    let before: String = conn
+        .query_row("SELECT payload FROM content_document_intents", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(
+        conn.query_row("SELECT state FROM content_document_states", [], |row| row
+            .get::<_, Vec<
+            u8,
+        >>(
+            0
+        ))
+        .unwrap(),
+        vec![0, 255]
+    );
+    assert_eq!(
+        conn.query_row("SELECT payload FROM content_document_intents", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap(),
+        before
+    );
+    conn.execute(
+        "INSERT INTO content_document_cache_receipts VALUES(1,'cache','revision','retained')",
+        [],
+    )
+    .unwrap();
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+    assert_eq!(
+        conn.query_row(
+            "SELECT cache_revision FROM content_document_cache_receipts",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "revision"
+    );
+}
+
+#[test]
+fn established_state_upgrade_preserves_checkpoints_and_rolls_back_on_failure() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(MAIN_SCHEMA_SQL).unwrap();
+    conn.execute_batch("DROP TRIGGER content_document_state_established;
+      DROP TRIGGER content_initial_intent;
+      DROP TRIGGER content_article_title_intent; DROP TRIGGER content_project_title_intent;
+      ALTER TABLE content_documents DROP COLUMN state_established;
+      INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,1,2,'[]',0,1),(2,1,2,'[]',0,1);
+      INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision)
+        VALUES(1,'established',4,'[]','original'),(2,'not-established',4,'[]','original');
+      INSERT INTO content_document_states VALUES(1,'original','retained',X'00FF');
+      CREATE TRIGGER reject_witness_migration BEFORE INSERT ON schema_meta
+        WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'witness-migration-failure'); END;").unwrap();
+    assert!(ensure_main_schema(&conn)
+        .unwrap_err()
+        .contains("witness-migration-failure"));
+    let columns = conn
+        .prepare("PRAGMA table_info(content_documents)")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(1))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert!(!columns.iter().any(|column| column == "state_established"));
+    conn.execute_batch("DROP TRIGGER reject_witness_migration")
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    let flags = conn
+        .prepare("SELECT state_established FROM content_documents ORDER BY content_id")
+        .unwrap()
+        .query_map([], |row| row.get::<_, bool>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(flags, vec![true, false]);
+    assert_eq!(
+        conn.query_row(
+            "SELECT state FROM content_document_states WHERE content_id=1",
+            [],
+            |row| row.get::<_, Vec<u8>>(0)
+        )
+        .unwrap(),
+        vec![0, 255]
+    );
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+}
+
+#[test]
+fn title_intent_upgrade_preserves_pending_writes_and_records_write_time() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(&MAIN_SCHEMA_SQL.replace(",\u{0027}time\u{0027},NEW.update_time", ""))
+        .unwrap();
+    conn.execute_batch("INSERT INTO library_identity VALUES(1,'source','base',NULL,1);
+      INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,1,2,'[]',0,1);
+      INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES(1,'stable',4,'[]','original');
+      INSERT INTO content_document_states VALUES(1,'original','retained',X'00');
+      INSERT INTO articles(id,title,create_time,update_time,content_id) VALUES(1,'旧标题',1,1,1);
+      UPDATE articles SET title='升级前修改',update_time=10;").unwrap();
+    let before: String = conn
+        .query_row("SELECT payload FROM content_document_intents", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(
+        conn.query_row("SELECT payload FROM content_document_intents", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap(),
+        before
+    );
+    conn.execute_batch("UPDATE articles SET title='升级后修改',update_time=20")
+        .unwrap();
+    let next: String = conn
+        .query_row(
+            "SELECT payload FROM content_document_intents ORDER BY sequence DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&next).unwrap(),
+        serde_json::json!({"before":"升级前修改","after":"升级后修改","time":20})
+    );
+    let changes = total_changes(&conn);
+    ensure_main_schema(&conn).unwrap();
+    assert_eq!(total_changes(&conn), changes);
+}
+
+#[test]
 fn row_id_upgrade_preserves_data_and_deleted_high_water() {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(&MAIN_SCHEMA_SQL.replace(" AUTOINCREMENT", ""))

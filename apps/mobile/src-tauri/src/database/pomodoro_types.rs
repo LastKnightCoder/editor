@@ -116,6 +116,33 @@ pub struct UpdatePomodoroSessionPayload {
     pub focus_ms: i64,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PomodoroNoteRequest {
+    pub session_id: i64,
+    pub after: Option<i64>,
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PomodoroNote {
+    pub event_id: i64,
+    pub content_id: i64,
+    pub title: String,
+    pub start_date: i64,
+    pub start_time: Option<i64>,
+    pub end_time: Option<i64>,
+    pub hidden: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PomodoroNotePage {
+    pub items: Vec<PomodoroNote>,
+    pub next_after: Option<i64>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletePomodoroPresetPayload {

@@ -2,7 +2,7 @@
 
 ## 准备
 
-在仓库根目录运行 `pnpm install --frozen-lockfile`。Oxlint、Oxfmt 与规则插件的版本由根 package.json 和锁文件固定；Node.js 需满足工具要求（20.19+ 的 20.x，或 22.12+）。
+在仓库根目录运行 `pnpm install --frozen-lockfile`。Oxlint、Oxfmt 与规则插件的版本由根 package.json 和锁文件固定；Node.js 版本需满足根 [package.json](/package.json) 的 `engines.node` 要求。
 
 编辑器使用 Oxc 扩展并启用 Oxlint 与 Oxfmt，关闭同一工作区的 ESLint、Prettier 保存动作，避免重复检查和格式化。
 

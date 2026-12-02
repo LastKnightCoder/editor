@@ -22,6 +22,16 @@ export class ContentSessionLifecycle {
   private readonly openings = new Set<Opening>();
   private readonly drains = new Set<DocumentDrainScope>();
 
+  private generation = 0;
+
+  guard(scope: Scope): () => void {
+    const generation = this.generation;
+    return () => {
+      if (generation !== this.generation) throw new Error("正文运行时已关闭");
+      this.assertOpen(scope);
+    };
+  }
+
   assertOpen(scope: Scope): void {
     if ([...this.drains].some(drain => matchesDocumentScope(drain, scope)))
       throw new Error("正文正在保存并关闭，请稍后重试");
@@ -96,6 +106,7 @@ export class ContentSessionLifecycle {
   }
 
   clear(): void {
+    this.generation++;
     this.openings.clear();
     this.drains.clear();
   }

@@ -42,7 +42,7 @@ pub fn plugin_flashcards(
     Ok(result)
 }
 
-fn plugin_call(
+pub(super) fn plugin_call(
     conn: &mut rusqlite::Connection,
     method: &str,
     payload: serde_json::Value,
@@ -71,6 +71,66 @@ mod plugin_tests {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::database::migrator::ensure_main_schema(&conn).unwrap();
         conn
+    }
+
+    #[test]
+    fn extracted_review_command_keeps_native_capture_and_business_rollback_on_raw_connection() {
+        let mut db = database();
+        let deck = plugin_call(&mut db, "createDeck", json!({"name":"review capture"})).unwrap();
+        let card = plugin_call(
+            &mut db,
+            "createCard",
+            json!({"deckId":deck["id"],"type":"qa","prompt":[],"data":{"answer":"answer"}}),
+        )
+        .unwrap();
+        db.execute_batch("INSERT INTO library_identity VALUES(1,'source','base',NULL,1);INSERT INTO schema_meta VALUES('local_generation','generation',1)").unwrap();
+        crate::database::capture::configure(
+            &mut db,
+            &crate::database::capture::CaptureConfiguration {
+                source_id: "source".into(),
+                generation: "generation".into(),
+                epoch: "epoch".into(),
+                actor: "native".into(),
+                profile_hash: "a".repeat(64),
+                tables: vec![
+                    "flashcard_decks".into(),
+                    "flashcard_reviews".into(),
+                    "flashcards".into(),
+                ],
+            },
+        )
+        .unwrap();
+        db.execute_batch("CREATE TEMP TRIGGER fail_review_capture BEFORE INSERT ON main.replica_capture_parts BEGIN SELECT RAISE(ABORT,'review capture fault');END").unwrap();
+        let request = || {
+            serde_json::from_value(
+                json!({"cardId":card["id"],"deckId":deck["id"],"rating":"normal"}),
+            )
+            .unwrap()
+        };
+        assert!(submit_review(&mut db, request())
+            .unwrap_err()
+            .contains("review capture fault"));
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM flashcard_reviews", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            db.query_row("SELECT review_count FROM flashcards", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        db.execute_batch("DROP TRIGGER fail_review_capture")
+            .unwrap();
+        submit_review(&mut db, request()).unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM replica_capture_batches", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
     }
     fn deck(conn: &mut rusqlite::Connection) -> i64 {
         plugin_call(conn, "createDeck", json!({"name":"学习"})).unwrap()["id"]

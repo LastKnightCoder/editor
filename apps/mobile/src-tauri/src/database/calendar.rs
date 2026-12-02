@@ -6,6 +6,8 @@ mod calendar_calendars;
 mod calendar_events;
 #[path = "calendar_pomodoro.rs"]
 mod calendar_pomodoro;
+#[path = "calendar_pomodoro_plan.rs"]
+mod calendar_pomodoro_plan;
 #[path = "calendar_types.rs"]
 pub(super) mod calendar_types;
 
@@ -16,3 +18,6 @@ pub use calendar_events::*;
 pub(crate) use calendar_pomodoro::{
     create_calendar_events_for_session, delete_calendar_events_for_session,
 };
+#[cfg(test)]
+pub(crate) use calendar_pomodoro_plan::materialize_session_plan;
+pub(crate) use calendar_pomodoro_plan::replan_session_calendar;

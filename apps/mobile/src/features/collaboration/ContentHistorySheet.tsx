@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button, Loading } from "@tau/ui";
-import { Editor } from "@tau/editor";
+import { Editor, type EditorDocument } from "@tau/editor";
+import { IResourceService } from "@tau/shared/host-services";
 import type { Descendant } from "slate";
 import type {
   ContentNode,
@@ -50,19 +51,55 @@ export function ContentHistorySheet({ api, onClose }: { api: HistoryApi; onClose
   useEffect(() => {
     if (current === undefined) return;
     let active = true;
-    void api
-      .preview(current, compare)
-      .then(result => {
-        if (active) setPreview(result);
-      })
-      .catch(failure => {
-        if (active) setError({ cause: failure, fallback: "error.preview" });
-      });
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const read = () =>
+      void api
+        .preview(current, compare)
+        .then(result => {
+          if (active) {
+            setPreview(result);
+            if (result.pendingResourceCount) retry = setTimeout(read, 1000);
+          }
+        })
+        .catch(failure => {
+          if (active) setError({ cause: failure, fallback: "error.preview" });
+        });
+    read();
     return () => {
       active = false;
+      clearTimeout(retry);
     };
   }, [api, current, compare]);
   const detail = preview?.entry.sequence === current ? preview : undefined;
+  const historyServices = useMemo<EditorDocument["services"]>(() => {
+    const resolve = api.resolveResource;
+    if (!resolve) return;
+    const base = kit?.registry.get(IResourceService);
+    if (!base) return;
+    return register =>
+      register(IResourceService, {
+        ...base,
+        remoteResourceToLocal: async reference =>
+          reference.startsWith("tau-resource:")
+            ? resolve(reference)
+            : base.remoteResourceToLocal
+              ? base.remoteResourceToLocal(reference)
+              : reference,
+      });
+  }, [api.resolveResource, kit]);
+  const historyDocument = useMemo<EditorDocument | undefined>(
+    () =>
+      detail && api.resolveResource
+        ? {
+            lineage: `history:${detail.entry.versionKey ?? detail.entry.sequence}`,
+            history: "slate",
+            readonly: true,
+            initialValue: detail.value.content as Descendant[],
+            services: historyServices,
+          }
+        : undefined,
+    [detail, api, historyServices]
+  );
   const older = async () => {
     try {
       const result = await api.list(rows?.at(-1)?.sequence);
@@ -147,6 +184,12 @@ export function ContentHistorySheet({ api, onClose }: { api: HistoryApi; onClose
           {!detail && !error && <Loading />}
           {detail && (
             <>
+              {Boolean(detail.unavailableResourceCount) && (
+                <p role="status">{t("resources.unavailable")}</p>
+              )}
+              {Boolean(detail.pendingResourceCount) && (
+                <p role="status">{t("resources.pending")}</p>
+              )}
               <div className="flex gap-2">
                 <Button aria-pressed={!full} onClick={() => setFull(false)}>
                   {t("changes")}
@@ -165,6 +208,7 @@ export function ContentHistorySheet({ api, onClose }: { api: HistoryApi; onClose
                         key={current}
                         kit={kit}
                         readonly
+                        document={historyDocument}
                         initValue={detail.value.content as Descendant[]}
                       />
                     )}
@@ -203,7 +247,13 @@ export function ContentHistorySheet({ api, onClose }: { api: HistoryApi; onClose
                     >
                       {t("cancel")}
                     </Button>
-                    <Button disabled={busy} variant="primary" onClick={() => void apply()}>
+                    <Button
+                      disabled={
+                        busy || (action.kind === "undo" ? !detail.canUndo : !detail.canRestore)
+                      }
+                      variant="primary"
+                      onClick={() => void apply()}
+                    >
                       {action.kind === "undo" ? t("confirm.undo") : t("confirm.restore")}
                     </Button>
                   </>

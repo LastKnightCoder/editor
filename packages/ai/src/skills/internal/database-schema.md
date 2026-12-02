@@ -23,13 +23,13 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `schema_meta`
 
-桌面与移动共用的数据库版本及结构指纹；应用只打开当前基线。
+桌面与移动共用的数据库版本及结构指纹；应用只打开当前基线。复制安装由宿主事务控制，正文整篇替换的旧块清理只在来源写入执行，远端已规划的块变化同事务安装。
 
-| 字段         | SQLite 定义        |
-| ------------ | ------------------ |
-| `key`        | `TEXT PRIMARY KEY` |
-| `value`      | `TEXT NOT NULL`    |
-| `updated_at` | `INTEGER NOT NULL` |
+| 字段         | SQLite 定义                 |
+| ------------ | --------------------------- |
+| `key`        | `TEXT PRIMARY KEY NOT NULL` |
+| `value`      | `TEXT NOT NULL`             |
+| `updated_at` | `INTEGER NOT NULL`          |
 
 ### `library_identity`
 
@@ -103,16 +103,36 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 随资料库同步的正文历史。版本身份稳定，回放和撤销按同一篇正文内的身份引用定位。
 
-| 字段           | SQLite 定义                                                                 |
-| -------------- | --------------------------------------------------------------------------- |
-| `document_id`  | `TEXT NOT NULL REFERENCES content_documents(document_id) ON DELETE CASCADE` |
-| `sequence`     | `INTEGER NOT NULL`                                                          |
-| `version_key`  | `TEXT NOT NULL`                                                             |
-| `previous_key` | `TEXT`                                                                      |
-| `target_key`   | `TEXT`                                                                      |
-| `checkpoint`   | `INTEGER NOT NULL`                                                          |
-| `metadata`     | `TEXT NOT NULL`                                                             |
-| `state`        | `BLOB NOT NULL`                                                             |
+| 字段          | SQLite 定义                                                                 |
+| ------------- | --------------------------------------------------------------------------- |
+| `id`          | `TEXT NOT NULL PRIMARY KEY`                                                 |
+| `document_id` | `TEXT NOT NULL REFERENCES content_documents(document_id) ON DELETE CASCADE` |
+| `sequence`    | `INTEGER NOT NULL DEFAULT -1`                                               |
+| `version_key` | `TEXT NOT NULL`                                                             |
+| `previous_id` | `TEXT REFERENCES content_history_versions(id)`                              |
+| `target_id`   | `TEXT REFERENCES content_history_versions(id)`                              |
+| `checkpoint`  | `INTEGER NOT NULL`                                                          |
+| `metadata`    | `TEXT NOT NULL`                                                             |
+| `state`       | `BLOB`                                                                      |
+| `retired`     | `INTEGER NOT NULL DEFAULT 0`                                                |
+
+### `content_document_history_receipts`
+
+本机归档已覆盖的正文检查点水位，不随资料库复制。
+
+| 字段         | SQLite 定义                                                                               |
+| ------------ | ----------------------------------------------------------------------------------------- |
+| `content_id` | `INTEGER NOT NULL PRIMARY KEY REFERENCES content_documents(content_id) ON DELETE CASCADE` |
+| `state_hash` | `TEXT NOT NULL`                                                                           |
+
+### `content_history_resources`
+
+封口历史版本的资源依赖与原载荷／回放状态摘要，无法证明来源的旧路径只保留摘要。
+
+| 字段         | SQLite 定义                                                                           |
+| ------------ | ------------------------------------------------------------------------------------- |
+| `version_id` | `TEXT NOT NULL PRIMARY KEY REFERENCES content_history_versions(id) ON DELETE CASCADE` |
+| `data`       | `TEXT NOT NULL CHECK(json_valid(data))`                                               |
 
 ### `content_contract_definitions`
 
@@ -125,7 +145,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `content_documents`
 
-正文的稳定身份、存储格式与不可变契约目录，与 `contents` 同归属；存储格式 4 为整篇快照、5 为分块，契约定义从共享表装载，正文协作协议仍为 2。不要整列返回 `contract_ids`。
+正文的稳定身份、存储格式与不可变契约目录，与 `contents` 同归属；存储格式 4 为整篇快照、5 为分块，契约定义从共享表装载，正文协作协议仍为 2。`state_established` 为曾建立协同状态的宿主标记，不应手动重置；它不是二进制完整性校验。不要整列返回 `contract_ids`。
 
 | 字段                     | SQLite 定义                                                     |
 | ------------------------ | --------------------------------------------------------------- |
@@ -134,12 +154,24 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `format_version`         | `INTEGER NOT NULL`                                              |
 | `contract_ids`           | `TEXT NOT NULL`                                                 |
 | `revision`               | `TEXT NOT NULL`                                                 |
+| `state_established`      | `INTEGER NOT NULL DEFAULT 0 CHECK(state_established IN (0,1))`  |
 | `migration_operation_id` | `TEXT`                                                          |
 | `migration_receipt`      | `TEXT`                                                          |
 
+### `content_document_states`
+
+与主库投影同事务保存的完整正文协同检查点，包含原始结构身份与删除信息。`projection_revision` 只表示对应的可读投影；`state_hash` 包含标题、隐藏结构及删除变化。不要返回 `state` 二进制载荷。
+
+| 字段                  | SQLite 定义                                                                      |
+| --------------------- | -------------------------------------------------------------------------------- |
+| `content_id`          | `INTEGER PRIMARY KEY REFERENCES content_documents(content_id) ON DELETE CASCADE` |
+| `projection_revision` | `TEXT NOT NULL`                                                                  |
+| `state_hash`          | `TEXT NOT NULL`                                                                  |
+| `state`               | `BLOB NOT NULL`                                                                  |
+
 ### `entity_identities`
 
-库内实体稳定身份到本地记录的映射。支持正文、卡片、文章、日记片段、项目条目、白板、白板页、数据表与视频笔记；物理删除触发器退役身份，数值主键和创建时间同时复用也不能继承原身份。
+库内实体稳定身份到本地记录的映射。同一对象可保留多个并发建立的稳定名称；名称各自保留退役状态，本机绑定按名称排序选取已有有效名称。支持正文、卡片、文章、日记片段、项目条目、白板、白板页、数据表与视频笔记；来源物理删除退役全部有效名称，复制安装使用收到的退役事实，数值主键和创建时间同时复用也不能继承原身份。
 
 | 字段          | SQLite 定义        |
 | ------------- | ------------------ |
@@ -166,24 +198,24 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 助理业务操作的执行回执与撤销材料；不要将快照列整列返回模型。
 
-| 字段               | SQLite 定义            |
-| ------------------ | ---------------------- |
-| `id`               | `TEXT PRIMARY KEY`     |
-| `batch_id`         | `TEXT NOT NULL`        |
-| `request_id`       | `TEXT NOT NULL UNIQUE` |
-| `tool_name`        | `TEXT NOT NULL`        |
-| `request_hash`     | `TEXT NOT NULL`        |
-| `request_json`     | `TEXT`                 |
-| `conversation_key` | `TEXT`                 |
-| `status`           | `TEXT NOT NULL`        |
-| `phase`            | `TEXT NOT NULL`        |
-| `before_json`      | `TEXT`                 |
-| `after_json`       | `TEXT`                 |
-| `result_json`      | `TEXT`                 |
-| `error_json`       | `TEXT`                 |
-| `create_time`      | `INTEGER NOT NULL`     |
-| `update_time`      | `INTEGER NOT NULL`     |
-| `undo_until`       | `INTEGER NOT NULL`     |
+| 字段               | SQLite 定义                 |
+| ------------------ | --------------------------- |
+| `id`               | `TEXT PRIMARY KEY NOT NULL` |
+| `batch_id`         | `TEXT NOT NULL`             |
+| `request_id`       | `TEXT NOT NULL UNIQUE`      |
+| `tool_name`        | `TEXT NOT NULL`             |
+| `request_hash`     | `TEXT NOT NULL`             |
+| `request_json`     | `TEXT`                      |
+| `conversation_key` | `TEXT`                      |
+| `status`           | `TEXT NOT NULL`             |
+| `phase`            | `TEXT NOT NULL`             |
+| `before_json`      | `TEXT`                      |
+| `after_json`       | `TEXT`                      |
+| `result_json`      | `TEXT`                      |
+| `error_json`       | `TEXT`                      |
+| `create_time`      | `INTEGER NOT NULL`          |
+| `update_time`      | `INTEGER NOT NULL`          |
+| `undo_until`       | `INTEGER NOT NULL`          |
 
 ### `plugin_operations`
 
@@ -258,7 +290,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 | 字段            | SQLite 定义                  |
 | --------------- | ---------------------------- |
-| `id`            | `TEXT PRIMARY KEY`           |
+| `id`            | `TEXT PRIMARY KEY NOT NULL`  |
 | `plugin_id`     | `TEXT NOT NULL`              |
 | `from_id`       | `INTEGER NOT NULL`           |
 | `to_kind`       | `TEXT NOT NULL`              |
@@ -275,7 +307,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 | 字段            | SQLite 定义                  |
 | --------------- | ---------------------------- |
-| `id`            | `TEXT PRIMARY KEY`           |
+| `id`            | `TEXT PRIMARY KEY NOT NULL`  |
 | `plugin_id`     | `TEXT NOT NULL`              |
 | `collection`    | `TEXT NOT NULL`              |
 | `data`          | `TEXT NOT NULL DEFAULT '{}'` |
@@ -317,16 +349,22 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `todo_recurrence_history`
 
-| 字段              | SQLite 定义        |
-| ----------------- | ------------------ |
-| `series_id`       | `TEXT PRIMARY KEY` |
-| `todo_item_id`    | `INTEGER NOT NULL` |
-| `todo_created_at` | `INTEGER NOT NULL` |
-| `effective_date`  | `TEXT NOT NULL`    |
-| `rule_json`       | `TEXT`             |
-| `create_time`     | `INTEGER NOT NULL` |
+`create_time` 是分段建立时间；`rule_create_time`／`rule_update_time` 保留当前规则对象的来源时间。旧分段没有证据时保持 NULL，不从同步时间或其他分段推造。
+
+| 字段               | SQLite 定义                 |
+| ------------------ | --------------------------- |
+| `series_id`        | `TEXT PRIMARY KEY NOT NULL` |
+| `todo_item_id`     | `INTEGER NOT NULL`          |
+| `todo_created_at`  | `INTEGER NOT NULL`          |
+| `effective_date`   | `TEXT NOT NULL`             |
+| `rule_json`        | `TEXT`                      |
+| `create_time`      | `INTEGER NOT NULL`          |
+| `rule_create_time` | `INTEGER`                   |
+| `rule_update_time` | `INTEGER`                   |
 
 ### `todo_occurrence_override`
+
+`state_json` 保存 completedAt、skipped、completionCreatedAt 和 scheduledAt；completionCreatedAt 是当前或最近一次完成／跳过记录的来源创建时间，不代表当前仍完成。创建时间未知时不填接收时间；取消后保留历史元数据，再次建立记录时写新时间。合并与接管边界见 [数据库增量复制](/docs/architecture/database-replication.md)。
 
 | 字段              | SQLite 定义        |
 | ----------------- | ------------------ |
@@ -344,6 +382,16 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `calendar_event_id` | `INTEGER PRIMARY KEY` |
 | `series_id`         | `TEXT NOT NULL`       |
 | `occurrence_date`   | `TEXT NOT NULL`       |
+
+### `todo_recurrence_projection_state`
+
+本机读取投影的接管回执；事实删除后仅清理已接管的旧规则／完成行，不据此删除未决遗留材料。
+
+| 字段              | SQLite 定义           |
+| ----------------- | --------------------- |
+| `todo_item_id`    | `INTEGER PRIMARY KEY` |
+| `todo_created_at` | `INTEGER NOT NULL`    |
+| `recurrence_id`   | `INTEGER`             |
 
 ### `item_reminder`
 
@@ -375,7 +423,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 | 字段               | SQLite 定义                       |
 | ------------------ | --------------------------------- |
-| `id`               | `TEXT PRIMARY KEY`                |
+| `id`               | `TEXT PRIMARY KEY NOT NULL`       |
 | `protocol_version` | `INTEGER NOT NULL`                |
 | `pruned_through`   | `INTEGER NOT NULL DEFAULT 0`      |
 | `retention`        | `INTEGER NOT NULL DEFAULT 100000` |
@@ -400,7 +448,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 | 字段               | SQLite 定义                                          |
 | ------------------ | ---------------------------------------------------- |
-| `id`               | `TEXT PRIMARY KEY`                                   |
+| `id`               | `TEXT PRIMARY KEY NOT NULL`                          |
 | `version`          | `INTEGER NOT NULL`                                   |
 | `after_content_id` | `INTEGER NOT NULL DEFAULT 0`                         |
 | `ready`            | `INTEGER NOT NULL DEFAULT 0`                         |
@@ -511,6 +559,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `data`        | `TEXT`                         |
 | `ref_count`   | `INTEGER DEFAULT 0`            |
 | `img_url`     | `TEXT DEFAULT ''`              |
+| `page_key`    | `TEXT`                         |
 
 ### `white_board_content_pending_releases`
 
@@ -692,13 +741,19 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `operation_id`           | `INTEGER`             |
 | `operation_content_type` | `TEXT`                |
 | `operation_action`       | `TEXT`                |
+| `subject`                | `TEXT`                |
+
+`operation_id` 保留来源地址；`subject` 保存 entity／scope／legacy／unresolved 目标描述，引用读取使用已重映射的 entity target，不把旧地址连接到当前同号对象。旧行可为空，由复制准备分页保全来源类型和地址字节；`idx_operation_subject_pending` 只索引未准备行。
 
 ### `operation_daily_counts`
 
-| 字段    | SQLite 定义        |
-| ------- | ------------------ |
-| `date`  | `TEXT PRIMARY KEY` |
-| `count` | `INTEGER NOT NULL` |
+| 字段        | SQLite 定义                 |
+| ----------- | --------------------------- |
+| `date`      | `TEXT PRIMARY KEY NOT NULL` |
+| `count`     | `INTEGER NOT NULL`          |
+| `start_ms`  | `INTEGER`                   |
+| `end_ms`    | `INTEGER`                   |
+| `time_zone` | `TEXT`                      |
 
 ### `statistic`
 
@@ -751,7 +806,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 | 字段            | SQLite 定义                       |
 | --------------- | --------------------------------- |
-| `id`            | `TEXT PRIMARY KEY`                |
+| `id`            | `TEXT PRIMARY KEY NOT NULL`       |
 | `scope`         | `TEXT NOT NULL`                   |
 | `domain_ref`    | `TEXT`                            |
 | `session_file`  | `TEXT NOT NULL`                   |
@@ -768,7 +823,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `content_links`
 
-正文之间的显式连接（无向边，一行一条；`content_id` 恒为较小一侧）。连接绑定 `contents.id`，共用同一份正文的身份（卡片、文章、项目文档、日记及其投影）共享同一组连接。
+正文之间的显式连接（无向边，以 `content_id` 与 `target_content_id` 为组合主键；`content_id` 恒为较小一侧）。连接绑定 `contents.id`，共用同一份正文的身份（卡片、文章、项目文档、日记及其投影）共享同一组连接。
 
 | 字段                | SQLite 定义        |
 | ------------------- | ------------------ |
@@ -874,10 +929,24 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 ### `migration_meta`
 
-| 字段    | SQLite 定义        |
-| ------- | ------------------ |
-| `key`   | `TEXT PRIMARY KEY` |
-| `value` | `TEXT NOT NULL`    |
+| 字段    | SQLite 定义                 |
+| ------- | --------------------------- |
+| `key`   | `TEXT PRIMARY KEY NOT NULL` |
+| `value` | `TEXT NOT NULL`             |
+
+### `resource_blobs`
+
+| 字段       | SQLite 定义                                                                               |
+| ---------- | ----------------------------------------------------------------------------------------- |
+| `id`       | `TEXT PRIMARY KEY NOT NULL CHECK(length(id)=64)`                                          |
+| `manifest` | `TEXT NOT NULL CHECK(json_valid(manifest) AND json_extract(manifest,'$.rootHash') IS id)` |
+
+### `resource_local_files`
+
+| 字段        | SQLite 定义                                                                 |
+| ----------- | --------------------------------------------------------------------------- |
+| `blob_id`   | `TEXT PRIMARY KEY NOT NULL REFERENCES resource_blobs(id) ON DELETE CASCADE` |
+| `file_path` | `TEXT NOT NULL`                                                             |
 
 ### `web_link`
 
@@ -1020,6 +1089,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `remind_before`          | `INTEGER`                                                                        |
 | `priority`               | `TEXT NOT NULL DEFAULT 'none' CHECK(priority IN ('none','low','medium','high'))` |
 | `tags`                   | `TEXT NOT NULL DEFAULT '[]'`                                                     |
+| `document_task_origin`   | `TEXT`                                                                          |
 
 ### `todo_note_link`
 
@@ -1033,6 +1103,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `sort_index`  | `INTEGER NOT NULL DEFAULT 0` |
 | `create_time` | `INTEGER NOT NULL`           |
 | `update_time` | `INTEGER NOT NULL`           |
+| `document_task_origin` | `TEXT`               |
 
 ### `todo_recurrence`
 
@@ -1130,6 +1201,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `bound_event_id` | `INTEGER`                    |
 | `bound_todo_id`  | `INTEGER`                    |
 | `bound_title`    | `TEXT`                       |
+| `calendar_plan`  | `TEXT`                       |
 
 ### `pomodoro_calendar_mapping`
 
@@ -1151,6 +1223,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `create_time`     | `INTEGER NOT NULL`     |
 | `update_time`     | `INTEGER NOT NULL`     |
 | `parent_group_id` | `INTEGER DEFAULT NULL` |
+| `system_key`      | `TEXT`                 |
 
 ### `calendar`
 
@@ -1167,6 +1240,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `visible`                | `INTEGER DEFAULT 1`    |
 | `order_index`            | `INTEGER DEFAULT 0`    |
 | `group_id`               | `INTEGER DEFAULT NULL` |
+| `system_key`             | `TEXT`                 |
 
 ### `calendar_event`
 
@@ -1196,56 +1270,56 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 已停用：微信读书改为插件后不再读写，下一版本删除；划线以 `excerpt`（`source_type = 'weread'`）为准。
 
-| 字段                 | SQLite 定义         |
-| -------------------- | ------------------- |
-| `book_id`            | `TEXT PRIMARY KEY`  |
-| `title`              | `TEXT NOT NULL`     |
-| `author`             | `TEXT`              |
-| `cover`              | `TEXT`              |
-| `intro`              | `TEXT`              |
-| `category`           | `TEXT`              |
-| `publisher`          | `TEXT`              |
-| `isbn`               | `TEXT`              |
-| `total_words`        | `INTEGER`           |
-| `rating`             | `TEXT`              |
-| `book_type`          | `INTEGER`           |
-| `publish_time`       | `TEXT`              |
-| `note_count`         | `INTEGER DEFAULT 0` |
-| `review_count`       | `INTEGER DEFAULT 0` |
-| `bookmark_count`     | `INTEGER DEFAULT 0` |
-| `archive_name`       | `TEXT`              |
-| `last_read_date`     | `TEXT`              |
-| `url`                | `TEXT`              |
-| `pc_url`             | `TEXT`              |
-| `reading_progress`   | `REAL DEFAULT 0`    |
-| `reading_time`       | `INTEGER DEFAULT 0` |
-| `reading_book_date`  | `INTEGER DEFAULT 0` |
-| `finished_date`      | `INTEGER DEFAULT 0` |
-| `marked_status`      | `INTEGER DEFAULT 0` |
-| `total_read_day`     | `INTEGER DEFAULT 0` |
-| `continue_read_days` | `INTEGER DEFAULT 0` |
-| `reading_status`     | `INTEGER DEFAULT 0` |
-| `synckey_highlights` | `INTEGER`           |
-| `synckey_reviews`    | `INTEGER`           |
-| `synckey_progress`   | `INTEGER`           |
-| `chapter_highlights` | `TEXT`              |
-| `book_review`        | `TEXT`              |
-| `created_at`         | `INTEGER NOT NULL`  |
-| `updated_at`         | `INTEGER NOT NULL`  |
+| 字段                 | SQLite 定义                 |
+| -------------------- | --------------------------- |
+| `book_id`            | `TEXT PRIMARY KEY NOT NULL` |
+| `title`              | `TEXT NOT NULL`             |
+| `author`             | `TEXT`                      |
+| `cover`              | `TEXT`                      |
+| `intro`              | `TEXT`                      |
+| `category`           | `TEXT`                      |
+| `publisher`          | `TEXT`                      |
+| `isbn`               | `TEXT`                      |
+| `total_words`        | `INTEGER`                   |
+| `rating`             | `TEXT`                      |
+| `book_type`          | `INTEGER`                   |
+| `publish_time`       | `TEXT`                      |
+| `note_count`         | `INTEGER DEFAULT 0`         |
+| `review_count`       | `INTEGER DEFAULT 0`         |
+| `bookmark_count`     | `INTEGER DEFAULT 0`         |
+| `archive_name`       | `TEXT`                      |
+| `last_read_date`     | `TEXT`                      |
+| `url`                | `TEXT`                      |
+| `pc_url`             | `TEXT`                      |
+| `reading_progress`   | `REAL DEFAULT 0`            |
+| `reading_time`       | `INTEGER DEFAULT 0`         |
+| `reading_book_date`  | `INTEGER DEFAULT 0`         |
+| `finished_date`      | `INTEGER DEFAULT 0`         |
+| `marked_status`      | `INTEGER DEFAULT 0`         |
+| `total_read_day`     | `INTEGER DEFAULT 0`         |
+| `continue_read_days` | `INTEGER DEFAULT 0`         |
+| `reading_status`     | `INTEGER DEFAULT 0`         |
+| `synckey_highlights` | `INTEGER`                   |
+| `synckey_reviews`    | `INTEGER`                   |
+| `synckey_progress`   | `INTEGER`                   |
+| `chapter_highlights` | `TEXT`                      |
+| `book_review`        | `TEXT`                      |
+| `created_at`         | `INTEGER NOT NULL`          |
+| `updated_at`         | `INTEGER NOT NULL`          |
 
 ### `weread_config`
 
 已停用，同 `weread_notebook`。
 
-| 字段         | SQLite 定义        |
-| ------------ | ------------------ |
-| `key`        | `TEXT PRIMARY KEY` |
-| `value`      | `TEXT`             |
-| `updated_at` | `INTEGER NOT NULL` |
+| 字段         | SQLite 定义                 |
+| ------------ | --------------------------- |
+| `key`        | `TEXT PRIMARY KEY NOT NULL` |
+| `value`      | `TEXT`                      |
+| `updated_at` | `INTEGER NOT NULL`          |
 
 ### `excerpt`
 
-摘录：外部来源的划线，一条一行，由提供方写入——`source_type` 为 `web`（浏览器插件网页划线）或插件 ID（如 `weread`）；`is_deleted = 1` 表示源端已删除（保留原文）。展示用提供方名称（`excerpt_provider.label`）· `source_title` · `location`；`anchor` 是提供方私有定位。网页来源的 `source_title` 是页面显示名（见 `web_page`）。
+摘录：外部来源的划线，一条一行，由提供方写入——`source_type` 为 `web`（浏览器插件网页划线）或插件 ID（如 `weread`）；`is_deleted = 1` 表示源端已删除（保留原文）。展示查询使用同字段的 `excerpt_display` 视图：网页的 `source_title` 优先取 `web_page` 当前显示名，`update_time` 包含页面修订；原行保留来源快照。展示用提供方名称（`excerpt_provider.label`）· `source_title` · `location`；`anchor` 是提供方私有定位。
 
 | 字段           | SQLite 定义                         |
 | -------------- | ----------------------------------- |
@@ -1269,24 +1343,24 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 摘录提供方名称，按 `source_type` 一行；插件停用或卸载后仍用于显示来源。
 
-| 字段          | SQLite 定义        |
-| ------------- | ------------------ |
-| `source_type` | `TEXT PRIMARY KEY` |
-| `label`       | `TEXT NOT NULL`    |
-| `update_time` | `INTEGER NOT NULL` |
+| 字段          | SQLite 定义                 |
+| ------------- | --------------------------- |
+| `source_type` | `TEXT PRIMARY KEY NOT NULL` |
+| `label`       | `TEXT NOT NULL`             |
+| `update_time` | `INTEGER NOT NULL`          |
 
 ### `web_page`
 
-浏览器伴读标注过或存过笔记的网页，按页一行；`url` 同 `excerpt.source_key`。显示名 = `custom_title`（用户起的名）否则 `page_title`（网页标题），并写进该页摘录的 `source_title`。
+浏览器伴读标注过或存过笔记的网页，按页一行；`url` 同 `excerpt.source_key`。显示名 = `custom_title`（用户起的名）否则 `page_title`（网页标题）。来源改名仍更新摘录行的快照，读取统一使用 `excerpt_display` 取得当前显示名。
 
-| 字段           | SQLite 定义                |
-| -------------- | -------------------------- |
-| `url`          | `TEXT PRIMARY KEY`         |
-| `host`         | `TEXT NOT NULL`            |
-| `page_title`   | `TEXT NOT NULL DEFAULT ''` |
-| `custom_title` | `TEXT`                     |
-| `create_time`  | `INTEGER NOT NULL`         |
-| `update_time`  | `INTEGER NOT NULL`         |
+| 字段           | SQLite 定义                 |
+| -------------- | --------------------------- |
+| `url`          | `TEXT PRIMARY KEY NOT NULL` |
+| `host`         | `TEXT NOT NULL`             |
+| `page_title`   | `TEXT NOT NULL DEFAULT ''`  |
+| `custom_title` | `TEXT`                      |
+| `create_time`  | `INTEGER NOT NULL`          |
+| `update_time`  | `INTEGER NOT NULL`          |
 
 ### `flashcard_decks`
 
@@ -1323,6 +1397,8 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `reference_summary` | `TEXT`                    |
 | `create_time`       | `INTEGER NOT NULL`        |
 | `update_time`       | `INTEGER NOT NULL`        |
+| `schedule_seed`     | `TEXT`                    |
+| `suspended`         | `INTEGER NOT NULL DEFAULT 0 CHECK(suspended IN (0,1))` |
 
 ### `flashcard_reviews`
 
@@ -1337,6 +1413,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `stability`   | `REAL NOT NULL DEFAULT 0` |
 | `difficulty`  | `REAL NOT NULL DEFAULT 0` |
 | `notes`       | `TEXT`                    |
+| `schedule_version` | `INTEGER`               |
 
 ### `flashcard_references`
 
@@ -1476,7 +1553,7 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 
 | 字段               | SQLite 定义                                                     |
 | ------------------ | --------------------------------------------------------------- |
-| `document_id`      | `TEXT PRIMARY KEY`                                              |
+| `document_id`      | `TEXT PRIMARY KEY NOT NULL`                                     |
 | `source_id`        | `TEXT NOT NULL`                                                 |
 | `baseline_id`      | `TEXT NOT NULL`                                                 |
 | `epoch`            | `INTEGER NOT NULL CHECK(epoch >= 0)`                            |
@@ -1534,3 +1611,270 @@ SELECT e.id, e.title, e.start_date, c.title AS calendar_title FROM calendar_even
 | `retired`      | INTEGER NOT NULL DEFAULT 0 | 删除或撤销后为 1              |
 
 索引 `idx_plugin_create_target(entity, entity_id, created_at)` 用于删除结果时将原请求标记失效。
+
+### `replica_state`
+
+本机复制会话与共同检查点，宿主显式启用时初始化；不能作为用户事实同步或直接修改。
+
+| 字段            | SQLite 定义                                  |
+| --------------- | -------------------------------------------- |
+| `id`            | `TEXT PRIMARY KEY NOT NULL CHECK(id='main')` |
+| `source_id`     | `TEXT NOT NULL`                              |
+| `epoch`         | `TEXT NOT NULL`                              |
+| `profile_hash`  | `TEXT NOT NULL`                              |
+| `actor_id`      | `TEXT NOT NULL`                              |
+| `next_sequence` | `INTEGER NOT NULL CHECK(next_sequence>=0)`   |
+| `lamport`       | `INTEGER NOT NULL CHECK(lamport>=0)`         |
+| `revision`      | `INTEGER NOT NULL CHECK(revision>=0)`        |
+| `checkpoint`    | `BLOB NOT NULL`                              |
+| `materialized`  | `BLOB NOT NULL`                              |
+
+### `replica_identity`
+
+本机主键与跨设备身份映射；主键为 `(table_name,global_key,birth)`，`(table_name,local_key)` 唯一。
+
+| 字段         | SQLite 定义     |
+| ------------ | --------------- |
+| `table_name` | `TEXT NOT NULL` |
+| `global_key` | `TEXT NOT NULL` |
+| `birth`      | `TEXT NOT NULL` |
+| `local_key`  | `TEXT NOT NULL` |
+
+### `replica_events`
+
+不可变逻辑事件与原始规范载荷；`(actor,sequence)` 唯一。同身份不同载荷标记 equivocated 并保留收件材料。
+
+| 字段          | SQLite 定义                                              |
+| ------------- | -------------------------------------------------------- |
+| `id`          | `TEXT PRIMARY KEY NOT NULL`                              |
+| `actor`       | `TEXT NOT NULL`                                          |
+| `sequence`    | `INTEGER NOT NULL CHECK(sequence>0)`                     |
+| `lamport`     | `INTEGER NOT NULL CHECK(lamport>0)`                      |
+| `payload`     | `BLOB NOT NULL`                                          |
+| `equivocated` | `INTEGER NOT NULL DEFAULT 0 CHECK(equivocated IN (0,1))` |
+
+### `replica_inbox`
+
+本机耐久收件箱，保存不兼容与无效输入；收到不等于已经应用。
+
+| 字段          | SQLite 定义                                                                    |
+| ------------- | ------------------------------------------------------------------------------ |
+| `encoding_id` | `TEXT PRIMARY KEY NOT NULL`                                                    |
+| `payload`     | `BLOB NOT NULL`                                                                |
+| `event_id`    | `TEXT`                                                                         |
+| `status`      | `TEXT NOT NULL CHECK(status IN ('received','known','incompatible','invalid'))` |
+| `detail`      | `TEXT`                                                                         |
+
+### `replica_outbox`
+
+本机事件的耐久待发索引，载荷取自 replica_events；不随一次传输确认删除事件。
+
+| 字段       | SQLite 定义                                                                  |
+| ---------- | ---------------------------------------------------------------------------- |
+| `event_id` | `TEXT PRIMARY KEY NOT NULL REFERENCES replica_events(id) ON DELETE RESTRICT` |
+
+### `replica_applications`
+
+规范重算后每个事件的应用状态；新输入可使暂定状态变化，不能把传输回执当成永久应用成功。
+
+| 字段       | SQLite 定义                                                                  |
+| ---------- | ---------------------------------------------------------------------------- |
+| `event_id` | `TEXT PRIMARY KEY NOT NULL REFERENCES replica_events(id) ON DELETE RESTRICT` |
+| `status`   | `TEXT NOT NULL CHECK(status IN ('applied','waiting','conflict'))`            |
+| `detail`   | `TEXT NOT NULL`                                                              |
+
+### `replica_rows`
+
+按稳定行身份保存共同基线和本机物化版本，正常提交仅更新受影响行；materialized 为空表示沿用 baseline，两者不能同时为空。仅本机元数据，不作为用户事实复制。
+
+| 字段           | SQLite 定义                 |
+| -------------- | --------------------------- |
+| `row_key`      | `TEXT PRIMARY KEY NOT NULL` |
+| `table_name`   | `TEXT NOT NULL`             |
+| `global_key`   | `TEXT NOT NULL`             |
+| `birth`        | `TEXT NOT NULL`             |
+| `baseline`     | `BLOB`                      |
+| `materialized` | `BLOB`                      |
+
+### `replica_publications`
+
+已封存的事务发布组清单，成员逻辑事件保持原身份；组齐全后共同规划与最终约束校验。本机复制元数据，不作为用户事实复制。
+
+| 字段       | SQLite 定义                 |
+| ---------- | --------------------------- |
+| `id`       | `TEXT PRIMARY KEY NOT NULL` |
+| `manifest` | `TEXT NOT NULL`             |
+
+### `replica_publication_members`
+
+首份封存清单的成员索引；事件在清单先到时可尚未收到，因此不外键到事件表。相互矛盾的规范清单另行保全，规划时隔离所有相连声明，不以首份清单决定赢家。
+
+| 字段             | SQLite 定义                                                            |
+| ---------------- | ---------------------------------------------------------------------- |
+| `event_id`       | `TEXT PRIMARY KEY NOT NULL`                                            |
+| `publication_id` | `TEXT NOT NULL REFERENCES replica_publications(id) ON DELETE RESTRICT` |
+
+### `replica_publication_pending`
+
+已捕获但尚未达到宿主发布前提的本机事件，和原业务修改同事务登记。封存后移出等待队列，原事件继续保留；`detail` 保存最近一次封存失败原因。
+
+| 字段       | SQLite 定义                                                                  |
+| ---------- | ---------------------------------------------------------------------------- |
+| `event_id` | `TEXT PRIMARY KEY NOT NULL REFERENCES replica_events(id) ON DELETE RESTRICT` |
+| `detail`   | `TEXT`                                                                       |
+
+### `replica_publication_links`
+
+等待事件的稳定准备范围及逻辑依赖；共享范围或相互依赖的未发布事件先归并，再一起封存。复合主键为 `(event_id,kind,link_key)`。
+
+| 字段       | SQLite 定义                                                                        |
+| ---------- | ---------------------------------------------------------------------------------- |
+| `event_id` | `TEXT NOT NULL REFERENCES replica_publication_pending(event_id) ON DELETE CASCADE` |
+| `kind`     | `TEXT NOT NULL CHECK(kind IN ('scope','dependency'))`                              |
+| `link_key` | `TEXT NOT NULL`                                                                    |
+
+### `replica_publication_disputes`
+
+与首份清单身份或成员归属矛盾的规范发布声明。和原始收件片段同事务保全；合并规划将所有相连声明作为冲突隔离，原始片段继续转发，以便其他设备得到一致结果。
+
+| 字段       | SQLite 定义                 |
+| ---------- | --------------------------- |
+| `manifest` | `TEXT PRIMARY KEY NOT NULL` |
+
+### `replica_install_context`
+
+本机原生 changeset 安装的事务内作用域。`active=1` 时，明确声明的来源事实副作用触发器不重复执行；通知与约束继续有效。安装前后必须为 0，与原生事务一起回滚，不参与跨设备事实复制。
+
+| 字段     | SQLite 定义                                        |
+| -------- | -------------------------------------------------- |
+| `id`     | `TEXT PRIMARY KEY NOT NULL CHECK(id='main')`       |
+| `active` | `INTEGER NOT NULL DEFAULT 0 CHECK(active IN(0,1))` |
+
+### `replica_capture_state`
+
+本机原生事务捕获配置，绑定来源、代次、profile、actor 与物理事实表；结构改变或旧队列未转换时不得隐式换代，不作为网络事件。
+
+| 字段 | SQLite 定义 |
+| ---- | ----------- |
+| `id` | `TEXT PRIMARY KEY NOT NULL CHECK(id='main')` |
+| `configuration` | `TEXT NOT NULL CHECK(json_valid(configuration))` |
+| `schema_cookie` | `INTEGER NOT NULL CHECK(schema_cookie>=0)` |
+
+### `replica_capture_batches`
+
+本机原始 changeset 批次，与业务事务同提交。锁外通用引擎转换前保留原件及摘要，不直接发送到其他设备。
+
+| 字段 | SQLite 定义 |
+| ---- | ----------- |
+| `id` | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `transaction_id` | `TEXT NOT NULL UNIQUE` |
+| `configuration` | `TEXT NOT NULL CHECK(json_valid(configuration))` |
+| `byte_length` | `INTEGER NOT NULL CHECK(byte_length>=0)` |
+| `part_count` | `INTEGER NOT NULL CHECK(part_count>=0)` |
+| `payload_hash` | `TEXT NOT NULL CHECK(length(payload_hash)=64)` |
+
+### `replica_capture_parts`
+
+原生捕获批次的有序原字节，每片最多 512 KiB；分片和批次失败随原业务一起回滚。
+
+| 字段 | SQLite 定义 |
+| ---- | ----------- |
+| `batch_id` | `INTEGER NOT NULL REFERENCES replica_capture_batches(id) ON DELETE CASCADE` |
+| `part` | `INTEGER NOT NULL CHECK(part>=0)` |
+| `bytes` | `BLOB NOT NULL CHECK(length(bytes) BETWEEN 1 AND 524288)` |
+| `sha256` | `TEXT NOT NULL CHECK(length(sha256)=64)` |
+
+### `content_document_intents`
+
+标题／正文快照与协同检查点之间的本机耐久意图。`kind='initial'` 在从未建立状态的首笔修改中保留唯一初始化锚，此时 `base_hash` 是初始化引用而非二进制摘要；有检查点时使用其实际摘要。按 `sequence` 顺序转换，状态、历史与确认一起提交，未处理时不得覆盖或发布旧协同状态。只用于宿主恢复，不作为用户资料复制。
+
+| 字段         | SQLite 定义                                                                   |
+| ------------ | ----------------------------------------------------------------------------- |
+| `sequence`   | `INTEGER PRIMARY KEY AUTOINCREMENT`                                           |
+| `intent_id`  | `TEXT NOT NULL UNIQUE`                                                        |
+| `content_id` | `INTEGER NOT NULL REFERENCES content_documents(content_id) ON DELETE CASCADE` |
+| `base_hash`  | `TEXT NOT NULL`                                                               |
+| `kind`       | `TEXT NOT NULL`                                                               |
+| `payload`    | `TEXT NOT NULL`                                                               |
+
+### `content_document_cache_receipts`
+
+本机缓存前缀已经包含在主库协同检查点中的回执，与检查点同事务提交。`cache_revision` 固定读取到的缓存快照、元数据和增量尾部，后续缓存写入不被旧回执确认。只用于本机后台准备，不复制到其他设备，也不确认未处理的输入草稿。
+
+| 字段             | SQLite 定义                                                                   |
+| ---------------- | ----------------------------------------------------------------------------- |
+| `content_id`     | `INTEGER NOT NULL REFERENCES content_documents(content_id) ON DELETE CASCADE` |
+| `cache_id`       | `TEXT NOT NULL`                                                               |
+| `cache_revision` | `TEXT NOT NULL`                                                               |
+| `state_hash`     | `TEXT NOT NULL`                                                               |
+
+复合主键：`(content_id, cache_id)`。
+
+### `recovery_records`
+
+初次转换无法解释的原始行材料。`id` 是完整材料的 SHA-256，来源表、DDL、原主键与存储类型在材料头内；原编号不是接收方地址。材料不执行原 DDL，不自动删除。
+
+| 字段           | SQLite 定义                             |
+| -------------- | --------------------------------------- |
+| `id`           | `TEXT PRIMARY KEY NOT NULL`             |
+| `source_id`    | `TEXT NOT NULL`                         |
+| `component_id` | `TEXT NOT NULL`                         |
+| `reason_code`  | `TEXT NOT NULL`                         |
+| `table_name`   | `TEXT NOT NULL`                         |
+| `byte_length`  | `INTEGER NOT NULL CHECK(byte_length>0)` |
+| `part_count`   | `INTEGER NOT NULL CHECK(part_count>0)`  |
+
+### `recovery_record_parts`
+
+原材料按顺序保存的二进制分片；解析前校验连续性、总长和摘要，不能用缺片数据退出原活跃行。
+
+| 字段         | SQLite 定义                                                        |
+| ------------ | ------------------------------------------------------------------ |
+| `record_id`  | `TEXT NOT NULL REFERENCES recovery_records(id) ON DELETE RESTRICT` |
+| `part_index` | `INTEGER NOT NULL CHECK(part_index>=0)`                            |
+| `data`       | `BLOB NOT NULL`                                                    |
+
+复合主键：`(record_id, part_index)`。
+
+### `calendar_event_records`
+
+用户安排与已完成番茄钟历史日程的规范字段副本，与既有日程读取编号共用分配池。来源 SQL 在同一事务维护；待办窗口标记不产生独立日程事实。旧来源未核验时保留副本与 legacy 回执，不自动切换复制配置。
+
+| 字段                | SQLite 定义                         |
+| ------------------- | ----------------------------------- |
+| `id`                | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| `create_time`       | `INTEGER NOT NULL`                  |
+| `update_time`       | `INTEGER NOT NULL`                  |
+| `calendar_id`       | `INTEGER NOT NULL`                  |
+| `title`             | `TEXT NOT NULL`                     |
+| `detail_content_id` | `INTEGER DEFAULT 0`                 |
+| `start_date`        | `INTEGER NOT NULL`                  |
+| `end_date`          | `INTEGER`                           |
+| `start_time`        | `INTEGER`                           |
+| `end_time`          | `INTEGER`                           |
+| `color`             | `TEXT`                              |
+| `all_day`           | `INTEGER DEFAULT 0`                 |
+| `todo_item_id`      | `INTEGER`                           |
+| `start_utc_ms`      | `INTEGER`                           |
+| `end_utc_ms`        | `INTEGER`                           |
+| `start_time_zone`   | `TEXT`                              |
+| `end_time_zone`     | `TEXT`                              |
+
+### `calendar_event_origins`
+
+本机日程来源回执。自动映射删除后仍保留原来源，防止缓存被后续更新晋升为事实；不作为跨设备用户资料复制。
+
+| 字段                | SQLite 定义                                                          |
+| ------------------- | -------------------------------------------------------------------- |
+| `calendar_event_id` | `INTEGER PRIMARY KEY NOT NULL`                                       |
+| `kind`              | `TEXT NOT NULL CHECK(kind IN ('manual','todo','pomodoro','legacy'))` |
+
+### `operation_recovery`
+
+无法直接作为普通增量发布的活动，其完整 SQLite 原件保存在通用恢复包；这里只保留可解释时间与统计主体，原地址不连接当前实体。
+
+| 字段             | SQLite 定义                                                                    |
+| ---------------- | ------------------------------------------------------------------------------ |
+| `record_id`      | `TEXT PRIMARY KEY NOT NULL REFERENCES recovery_records(id) ON DELETE RESTRICT` |
+| `operation_time` | `INTEGER`                                                                      |
+| `subject`        | `TEXT NOT NULL`                                                                |

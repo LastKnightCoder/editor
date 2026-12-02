@@ -1,6 +1,6 @@
 -- 助理操作回执与撤销材料；请求身份在当前库内唯一。
 CREATE TABLE IF NOT EXISTS task_assistant_operation (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   batch_id TEXT NOT NULL,
   request_id TEXT NOT NULL UNIQUE,
   tool_name TEXT NOT NULL,
@@ -41,12 +41,14 @@ CREATE TABLE IF NOT EXISTS doc_task_calendar_link (
 CREATE INDEX IF NOT EXISTS idx_doc_task_calendar_source ON doc_task_calendar_link(content_id, task_id);
 
 CREATE TABLE IF NOT EXISTS todo_recurrence_history (
-  series_id TEXT PRIMARY KEY,
+  series_id TEXT PRIMARY KEY NOT NULL,
   todo_item_id INTEGER NOT NULL,
   todo_created_at INTEGER NOT NULL,
   effective_date TEXT NOT NULL,
   rule_json TEXT,
   create_time INTEGER NOT NULL,
+  rule_create_time INTEGER,
+  rule_update_time INTEGER,
   UNIQUE(todo_item_id, todo_created_at, effective_date)
 );
 CREATE INDEX IF NOT EXISTS idx_todo_recurrence_history_task ON todo_recurrence_history(todo_item_id, todo_created_at);
@@ -67,6 +69,13 @@ CREATE TABLE IF NOT EXISTS todo_schedule_occurrence (
   occurrence_date TEXT NOT NULL
 );
 
+-- 已接管的本机读取行，用于事实删除后的定向清理；未接管的遗留孤立行原样保全。
+CREATE TABLE IF NOT EXISTS todo_recurrence_projection_state (
+  todo_item_id INTEGER PRIMARY KEY,
+  todo_created_at INTEGER NOT NULL,
+  recurrence_id INTEGER
+);
+
 -- 提醒：owner_type = 'todo' 时只存首个之外的追加提醒（首个仍在 todo_item.remind_before），
 -- 'event' 时存日程的全部提醒；offset_ms = 基准时刻 - 提醒时刻（全天日程基准为当天零点）。
 CREATE TABLE IF NOT EXISTS item_reminder (
@@ -79,16 +88,19 @@ CREATE TABLE IF NOT EXISTS item_reminder (
 CREATE TRIGGER IF NOT EXISTS trg_item_reminder_todo_reset
 AFTER UPDATE OF remind_before ON todo_item
 WHEN OLD.remind_before IS NOT NEW.remind_before
+AND (SELECT active FROM replica_install_context WHERE id='main')=0
 BEGIN
   DELETE FROM item_reminder WHERE owner_type = 'todo' AND owner_id = NEW.id;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_item_reminder_todo_delete
 AFTER DELETE ON todo_item
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
 BEGIN
   DELETE FROM item_reminder WHERE owner_type = 'todo' AND owner_id = OLD.id;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_item_reminder_event_delete
 AFTER DELETE ON calendar_event
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
 BEGIN
   DELETE FROM item_reminder WHERE owner_type = 'event' AND owner_id = OLD.id;
 END;

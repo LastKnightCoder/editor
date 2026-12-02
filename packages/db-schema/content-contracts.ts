@@ -361,6 +361,18 @@ export function contentContractChecks(
   return Object.freeze(verified);
 }
 
+export function validateContentContractsWithDigest(
+  value: unknown,
+  digest: (canonical: string) => string
+): ContentContractDictionary {
+  const verified: Record<string, DataContract> = {};
+  for (const entry of contentContractChecks(value)) {
+    if (digest(entry.canonical) !== entry.id) throw new Error("契约内容与摘要不匹配");
+    verified[entry.id] = entry.contract;
+  }
+  return Object.freeze(verified);
+}
+
 export async function validateContentContracts(value: unknown): Promise<ContentContractDictionary> {
   const verified: Record<string, DataContract> = {};
   for (const entry of contentContractChecks(value)) {

@@ -58,6 +58,7 @@ pub struct DiaryGetPayload {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiaryUpsertPayload {
+    pub resource_scope: Option<crate::library_resources::ResourceScope>,
     pub contracts: Option<Value>,
     #[serde(rename = "type")]
     pub diary_type: String,
@@ -391,10 +392,15 @@ pub fn diary_upsert_entry(
     payload: DiaryUpsertPayload,
 ) -> Result<DiaryEntry, String> {
     let mut conn = schema::open_active_database(&app)?;
+    crate::library_resources::check_write_scope(
+        &conn,
+        conn.database_name(),
+        payload.resource_scope.as_ref(),
+    )?;
     upsert_entry(&mut conn, payload)
 }
 
-fn upsert_entry(
+pub(super) fn upsert_entry(
     conn: &mut rusqlite::Connection,
     payload: DiaryUpsertPayload,
 ) -> Result<DiaryEntry, String> {
@@ -417,8 +423,7 @@ fn upsert_entry(
     let word_count = payload.word_count;
     let now = now_millis();
 
-    let tx = conn
-        .transaction()
+    let tx = crate::database::capture::transaction(&conn)
         .map_err(|e| format_db_error("DIARY_UPSERT_FAILED", "begin transaction", e))?;
 
     let existing = tx
@@ -516,9 +521,8 @@ pub fn diary_delete_entry(app: AppHandle, payload: DiaryDeletePayload) -> Result
     delete_entry(&mut conn, payload.id)
 }
 
-fn delete_entry(conn: &mut rusqlite::Connection, entry_id: i64) -> Result<i64, String> {
-    let tx = conn
-        .transaction()
+pub(super) fn delete_entry(conn: &mut rusqlite::Connection, entry_id: i64) -> Result<i64, String> {
+    let tx = crate::database::capture::transaction(&conn)
         .map_err(|e| format_db_error("DIARY_DELETE_FAILED", "begin transaction", e))?;
 
     let content_id = tx
@@ -592,7 +596,7 @@ fn delete_segment(
     diary_id: i64,
     segment_id: i64,
 ) -> Result<Option<DiaryEntry>, String> {
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let tx = crate::database::capture::transaction(&conn).map_err(|e| e.to_string())?;
     let content_id: i64 = tx
         .query_row(
             "SELECT content_id FROM diary_segments WHERE id=?1 AND diary_id=?2",
@@ -745,7 +749,7 @@ pub fn diary_get_tag_settings(app: AppHandle) -> Result<Vec<DiaryTagSetting>, St
     query_tag_settings(&conn)
 }
 
-fn upsert_tag_setting(
+pub(super) fn upsert_tag_setting(
     conn: &mut rusqlite::Connection,
     name: &str,
     color: &str,
@@ -753,13 +757,15 @@ fn upsert_tag_setting(
     let name = normalize_tag_name(name)?;
     let color = normalize_tag_color(color)?;
     let now = now_millis();
-    conn.execute(
+    let tx=crate::database::capture::transaction(&conn).map_err(|e|format_db_error("DIARY_TAG_SAVE_FAILED","begin transaction",e))?;
+    tx.execute(
         "INSERT INTO diary_tag_settings(name,color,sort,create_time,update_time)
          VALUES(?1,?2,COALESCE((SELECT MAX(sort) FROM diary_tag_settings),-1)+1,?3,?3)
          ON CONFLICT(name) DO UPDATE SET color=excluded.color, update_time=excluded.update_time",
         params![name, color, now],
     )
     .map_err(|e| format_db_error("DIARY_TAG_SAVE_FAILED", "upsert diary tag setting", e))?;
+    tx.commit().map_err(|e|format_db_error("DIARY_TAG_SAVE_FAILED","commit transaction",e))?;
     query_tag_settings(conn)
 }
 
@@ -780,8 +786,7 @@ fn rename_tag_setting(
     let name = normalize_tag_name(name)?;
     let new_name = normalize_tag_name(new_name)?;
     let now = now_millis();
-    let tx = conn
-        .transaction()
+    let tx = crate::database::capture::transaction(&conn)
         .map_err(|e| format_db_error("DIARY_TAG_SAVE_FAILED", "begin transaction", e))?;
     if new_name != name {
         let exists = tx
@@ -832,8 +837,7 @@ fn delete_tag_setting(
     name: &str,
 ) -> Result<Vec<DiaryTagSetting>, String> {
     let name = name.trim().to_string();
-    let tx = conn
-        .transaction()
+    let tx = crate::database::capture::transaction(&conn)
         .map_err(|e| format_db_error("DIARY_TAG_DELETE_FAILED", "begin transaction", e))?;
     tx.execute(
         "DELETE FROM diary_tag_settings WHERE name=?1",
@@ -865,8 +869,7 @@ fn update_segment_tags(
 ) -> Result<DiaryEntry, String> {
     let serialized = normalize_diary_tags(tags)?;
     let now = now_millis();
-    let tx = conn
-        .transaction()
+    let tx = crate::database::capture::transaction(&conn)
         .map_err(|e| format_db_error("DIARY_TAG_SAVE_FAILED", "begin transaction", e))?;
     let diary_id: Option<i64> = tx
         .query_row(
@@ -926,6 +929,7 @@ mod tests {
             Sha256::digest(serde_json::to_string(&contract).unwrap().as_bytes())
         );
         DiaryUpsertPayload {
+            resource_scope: None,
             contracts: Some(json!({id.clone(): contract})),
             diary_type: "daily".into(),
             date: "2026-09-09".into(),

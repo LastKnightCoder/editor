@@ -56,7 +56,7 @@ it.each([false, true])(
     const selection = editor.selection;
     let saved: () => void = vi.fn();
     const persistence = {
-      prepareResource: vi.fn(() => reference),
+      prepareResource: vi.fn(async () => reference),
       flush: vi.fn(
         () =>
           new Promise<void>(resolve => {
@@ -109,7 +109,7 @@ it("正文保存失败保留找回旁注", async () => {
     documentTitle: "正文",
     onPermissionDenied: vi.fn(),
     persistence: {
-      prepareResource: () => reference,
+      prepareResource: async () => reference,
       flush: async () => {
         throw new Error("disk full");
       },
@@ -125,7 +125,7 @@ it("找回录音的正文保存失败也保留旁注", async () => {
   await expect(
     persistRecording(
       {
-        prepareResource: () => reference,
+        prepareResource: async () => reference,
         flush: async () => {
           throw new Error("disk full");
         },
@@ -136,5 +136,49 @@ it("找回录音的正文保存失败也保留旁注", async () => {
     )
   ).rejects.toThrow("disk full");
   expect(write).toHaveBeenCalledWith(reference);
+  expect(native.discardRecording).not.toHaveBeenCalled();
+});
+
+it("附件导入确认前不插入录音，失败保留找回旁注并能准确重试", async () => {
+  let accept: ((value: string) => void) | undefined;
+  const prepare = vi.fn(
+      () =>
+        new Promise<string>(resolve => {
+          accept = resolve;
+        })
+    ),
+    write = vi.fn(() => "node"),
+    flush = vi.fn(async () => undefined);
+  const pending = persistRecording(
+    { prepareResource: prepare, flush },
+    "recording-id",
+    "local.m4a",
+    write
+  );
+  await Promise.resolve();
+  expect(write).not.toHaveBeenCalled();
+  expect(flush).not.toHaveBeenCalled();
+  expect(native.discardRecording).not.toHaveBeenCalled();
+  if (!accept) throw new Error("import not started");
+  accept(reference);
+  expect(await pending).toBe("node");
+  expect(write).toHaveBeenCalledWith(reference);
+  expect(native.discardRecording).toHaveBeenCalledWith("recording-id");
+  native.discardRecording.mockClear();
+  write.mockClear();
+  await expect(
+    persistRecording(
+      {
+        prepareResource: async () => {
+          throw new Error("resource rollback");
+        },
+        flush,
+      },
+      "retry-recording",
+      "local.m4a",
+      write
+    )
+  ).rejects.toThrow("resource rollback");
+  expect(write).not.toHaveBeenCalled();
   expect(native.discardRecording).not.toHaveBeenCalled();
 });

@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import Database from "better-sqlite3";
 
 const mocks = vi.hoisted(() => ({
   mainDb: {},
@@ -41,10 +42,10 @@ vi.mock("@/utils/markdown.ts", () => ({
   getMarkdown: (nodes: unknown[]) => (nodes.length ? "正文" : ""),
 }));
 
-import { emitContentWritten } from "../content-events";
+import { emitContentWritten, bindContentWriteConnection } from "../content-events";
 import queue from "../main-content-fts-index-queue";
 
-const db = { name: "/data/alpha.db", memory: false };
+let db: Database.Database;
 const card = (id: number, content: unknown[]) => ({
   id,
   contentId: content.length ? 7 : 8,
@@ -55,6 +56,8 @@ const card = (id: number, content: unknown[]) => ({
 describe("正文写入后的全文增量索引", () => {
   beforeAll(() => queue.init());
   beforeEach(() => {
+    db = new Database(":memory:");
+    bindContentWriteConnection(db, "alpha.db");
     vi.useFakeTimers();
     mocks.rebuildState = "ready";
     mocks.indexContent.mockClear();
@@ -66,7 +69,10 @@ describe("正文写入后的全文增量索引", () => {
       content: id === 8 ? "" : "正文",
     }));
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    db.close();
+    vi.useRealTimers();
+  });
 
   it("索引只按正文身份获取文本，不接收或转传契约", async () => {
     mocks.locateAll.mockReturnValue(new Map([[7, [{ kind: "card", id: 3 }]]]));

@@ -37,6 +37,7 @@
     "prepare:tauri:cache": "node ./scripts/prepare-tauri-cache.mjs"
   },
   "dependencies": {
+    "@sqlite.org/sqlite-wasm": "3.54.1-build1",
     "@babel/parser": "7.29.7",
     "parse5": "7.3.0",
     "tailwindcss": "4.1.18",
@@ -75,7 +76,8 @@
     "@tau/asr": "workspace:*",
     "@tau/chat-ui": "workspace:*",
     "@tau/ai": "workspace:*",
-    "@tau/i18n": "workspace:*"
+    "@tau/i18n": "workspace:*",
+    "@tau/database-replication": "workspace:*"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",

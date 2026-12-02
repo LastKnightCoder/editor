@@ -2,7 +2,7 @@
   {
     "state": {},
     "patch": { "completed": true },
-    "expected": { "completedAt": "now", "skipped": false }
+    "expected": { "completedAt": "now", "skipped": false, "completionCreatedAt": "now" }
   },
   {
     "state": { "completedAt": 123, "skipped": false },
@@ -33,6 +33,26 @@
     "state": { "skipped": true },
     "patch": { "completed": true, "scheduledAt": "2026-12-02" },
     "expected": { "completedAt": "now", "skipped": false, "scheduledAt": "2026-12-02" }
+  },
+  {
+    "state": { "completedAt": 123, "skipped": false, "completionCreatedAt": 90 },
+    "patch": { "skipped": true },
+    "expected": { "completedAt": null, "skipped": true, "completionCreatedAt": 90 }
+  },
+  {
+    "state": { "completedAt": null, "skipped": false, "completionCreatedAt": 90 },
+    "patch": { "completed": true },
+    "expected": { "completedAt": "now", "skipped": false, "completionCreatedAt": "now" }
+  },
+  {
+    "state": { "completedAt": 123, "skipped": false, "completionCreatedAt": 90 },
+    "patch": { "completed": false, "skipped": false },
+    "expected": { "completedAt": null, "skipped": false, "completionCreatedAt": 90 }
+  },
+  {
+    "state": {},
+    "patch": { "skipped": true },
+    "expected": { "completedAt": null, "skipped": true, "completionCreatedAt": "now" }
   },
   { "state": {}, "patch": { "completed": true, "skipped": true }, "reject": true },
   { "state": {}, "patch": {}, "reject": true }

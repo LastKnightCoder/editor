@@ -1,0 +1,63 @@
+{
+  "name": "@tau/database-replication",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./backlog": "./src/backlog.ts",
+    "./capture": "./src/capture.ts",
+    "./captured-source": "./src/captured-source.ts",
+    "./cascade-install": "./src/cascade-install.ts",
+    "./catalog": "./src/catalog.ts",
+    "./checkpoint-transfer": "./src/checkpoint-transfer.ts",
+    "./chunked-blobs": "./src/chunked-blobs.ts",
+    "./codec-admissions": "./src/codec-admissions.ts",
+    "./constraint-planner": "./src/constraint-planner.ts",
+    "./event-window": "./src/event-window.ts",
+    "./fact-mirror": "./src/fact-mirror.ts",
+    "./frame-pages": "./src/frame-pages.ts",
+    "./hierarchy": "./src/hierarchy.ts",
+    "./inputs": "./src/inputs.ts",
+    "./install-scope": "./src/install-scope.ts",
+    "./physical": "./src/physical.ts",
+    "./projections": "./src/projections.ts",
+    "./publication-queue": "./src/publication-queue.ts",
+    "./rows": "./src/rows.ts",
+    "./slot-keys": "./src/slot-keys.ts",
+    "./store": "./src/store.ts",
+    "./transport": "./src/transport.ts",
+    "./unique-keys": "./src/unique-keys.ts",
+    "./driver": "./src/driver.ts",
+    "./bytes": "./src/bytes.ts",
+    "./wasm": "./src/wasm.ts",
+    "./http-provider": "./src/http-provider.ts",
+    "./planned-endpoint": "./src/planned-endpoint.ts",
+    "./main/calendar-record-projection": "./src/main/calendar-record-projection.ts",
+    "./main/pomodoro-calendar-plan": "./src/main/pomodoro-calendar-plan.ts",
+    "./main/document-task-origin": "./src/main/document-task-origin.ts",
+    "./main/flashcard-projection": "./src/main/flashcard-projection.ts",
+    "./main/content-contract-store": "./src/main/content-contract-store.ts",
+    "./main/history-projection": "./src/main/history-projection.ts",
+    "./main/retained-references": "./src/main/retained-references.ts",
+    "./main/content-document": "./src/main/content-document.ts",
+    "./main/content-projection": "./src/main/content-projection.ts",
+    "./main/content-contracts": "./src/main/content-contracts.ts"
+  },
+  "scripts": {
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@tau/shared": "workspace:*",
+    "@tau/collaboration": "workspace:*",
+    "yjs": "13.6.32",
+    "@tau/db-schema": "workspace:*",
+    "@noble/hashes": "2.4.0",
+    "buffer": "6.0.3",
+    "@sqlite.org/sqlite-wasm": "3.54.1-build1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^20.2.1",
+    "typescript": "7.0.2"
+  }
+}

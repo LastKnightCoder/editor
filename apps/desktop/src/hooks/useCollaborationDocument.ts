@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
 import {
-  isCollaborationResource,
+  isManagedResource,
   isVideoResource,
   readNodeDocument,
   NODE_DOCUMENT_VERSION,
@@ -11,7 +11,7 @@ import {
   type SharedContent,
   type ContentInputDraft,
 } from "@tau/collaboration";
-import type { ContentCollaborationBinding } from "@tau/editor-collab";
+import { applyRemoteDocumentUpdate, type ContentCollaborationBinding } from "@tau/editor-collab";
 import { useHooksFeedbackI18n } from "@/hooks/i18n";
 import { on, off } from "@/electron";
 import { collaborationCommands, localContentCommands } from "@/commands/contracts/collaboration";
@@ -153,7 +153,7 @@ export default function useCollaborationDocument(documentId?: string, mode?: "lo
     const onUpdate = (_event: unknown, payload: { documentId: string; update: Uint8Array }) => {
       if (payload.documentId !== id) return;
       if (!ready) updates.push(payload.update);
-      else Y.applyUpdate(doc, new Uint8Array(payload.update), IPC_ORIGIN);
+      else applyRemoteDocumentUpdate(doc, new Uint8Array(payload.update), IPC_ORIGIN);
     };
     const onAwareness = (_event: unknown, payload: { documentId: string; update: Uint8Array }) => {
       if (payload.documentId !== id) return;
@@ -173,14 +173,16 @@ export default function useCollaborationDocument(documentId?: string, mode?: "lo
           void commands.unsubscribe.call(viewId).catch(() => {});
           return;
         }
-        Y.applyUpdate(doc, new Uint8Array(snapshot.state), IPC_ORIGIN);
-        for (const update of updates) Y.applyUpdate(doc, new Uint8Array(update), IPC_ORIGIN);
+        applyRemoteDocumentUpdate(doc, new Uint8Array(snapshot.state), IPC_ORIGIN);
+        for (const update of updates)
+          applyRemoteDocumentUpdate(doc, new Uint8Array(update), IPC_ORIGIN);
         updates.length = 0;
         await validateNodeDocument(doc, snapshot.documentIdentity, undefined, {
           allowLocalResources: snapshot.session.mode === "local",
         });
         if (disposed) return;
-        for (const update of updates) Y.applyUpdate(doc, new Uint8Array(update), IPC_ORIGIN);
+        for (const update of updates)
+          applyRemoteDocumentUpdate(doc, new Uint8Array(update), IPC_ORIGIN);
         updates.length = 0;
         if (snapshot.awareness)
           applyAwarenessUpdate(awareness, new Uint8Array(snapshot.awareness), IPC_ORIGIN);
@@ -256,7 +258,7 @@ export default function useCollaborationDocument(documentId?: string, mode?: "lo
                 }),
           prepareResource,
           resolveResource: async url =>
-            isCollaborationResource(url) ? commands.resolveResource.call(id, url) : url,
+            isManagedResource(url) ? commands.resolveResource.call(id, url) : url,
         };
         setBinding(activeBinding);
         publish();

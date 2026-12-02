@@ -6,6 +6,8 @@ import type { JsonValue, SyncProvider } from "@tau/plugins/sync";
 import type { SyncRendererRequest, SyncRendererReply } from "../../../shared/sync-renderer";
 import PathUtil from "../utils/PathUtil";
 import { readPluginPackage } from "./plugin-package";
+import { PluginReplicaProvider } from "../modules/database-replication/plugin-provider";
+import { libraryObjectRoot } from "@tau/database-replication/transport";
 
 interface Session {
   pluginId: string;
@@ -29,6 +31,20 @@ export class PluginSyncSessions {
   }
   async hasTasks() {
     return this.busy;
+  }
+  async openReplica(
+    owner: number,
+    pluginId: string,
+    config: JsonValue,
+    namespace: { source: string; epoch: string }
+  ): Promise<PluginReplicaProvider> {
+    const root = libraryObjectRoot(namespace.source, namespace.epoch);
+    const session = await this.begin(owner, pluginId, config);
+    return new PluginReplicaProvider(
+      root,
+      (method, args) => this.call(owner, session, method, args),
+      () => this.end(owner, session)
+    );
   }
   async begin(owner: number, pluginId: string, config: JsonValue) {
     if (this.changing.has(pluginId)) throw new Error("插件状态正在修改，请稍后重试");
@@ -56,12 +72,15 @@ export class PluginSyncSessions {
     const session = this.sessions.get(id);
     if (!session || session.closing) throw new DOMException("同步任务已结束", "AbortError");
     if (session.owner !== owner) throw new Error("同步任务不属于当前窗口");
-    const operation = session.ready.then(() =>
-      this.send(owner, { kind: "call", session: id, method, args })
-    );
+    const operation = session.ready.then(() => {
+      if (this.sessions.get(id) !== session) throw new DOMException("同步窗口已关闭", "AbortError");
+      return this.send(owner, { kind: "call", session: id, method, args });
+    });
     session.pending.add(operation);
     try {
-      return await operation;
+      const result = await operation;
+      if (this.sessions.get(id) !== session) throw new DOMException("同步窗口已关闭", "AbortError");
+      return result;
     } finally {
       session.pending.delete(operation);
     }

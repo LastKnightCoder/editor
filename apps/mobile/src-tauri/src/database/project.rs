@@ -68,6 +68,7 @@ pub struct UpdateProjectPayload {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateProjectItemPayload {
+    pub resource_scope: Option<crate::library_resources::ResourceScope>,
     pub project_id: i64,
     pub parent_id: Option<i64>,
     pub title: String,
@@ -695,6 +696,11 @@ pub fn project_item_create(
         return Err("PROJECT_ITEM_INVALID: title must not be empty".to_string());
     }
     let mut conn = schema::open_active_database(&app)?;
+    crate::library_resources::check_write_scope(
+        &conn,
+        conn.database_name(),
+        payload.resource_scope.as_ref(),
+    )?;
     let tx = conn
         .transaction()
         .map_err(|e| db_err("PROJECT_ITEM_CREATE_FAILED", "begin transaction", e))?;

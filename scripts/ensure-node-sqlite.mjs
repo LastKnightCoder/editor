@@ -1,8 +1,6 @@
 // 保证 collaboration-server 的 better-sqlite3 是当前 Node 的 ABI。
-// desktop 的 electron-rebuild 会把仓库内所有 better-sqlite3 实例重编为 Electron ABI，
-// 安装时的一次性恢复可能因离线失败或被之后的 rebuild 覆盖，所以在用到前（服务端测试、
-// desktop 主进程测试、部署）先实际加载一次，加载失败才恢复。desktop 自身使用的是另一个
-// 版本实例（12.10.0 patch），恢复这里不影响 Electron 运行。
+// 旧构建或外部 rebuild 可能覆盖服务器二进制，使用前实际加载，失败才恢复。
+// 桌面使用独立 Node-API 复制端口，不借用服务器实例。
 import { execFileSync, execSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";

@@ -668,8 +668,27 @@ const Index = memo(
                   placeholder={placeHolder}
                   decorate={mergedDecorate}
                   onDOMBeforeInput={suggestion?.onBeforeInput}
-                  onCompositionStart={suggestion?.clear}
-                  onCompositionEnd={suggestion?.onCompositionEnd}
+                  onCompositionStart={event => {
+                    const selected = event.currentTarget.ownerDocument.getSelection();
+                    if (
+                      event.target === event.currentTarget &&
+                      selected?.anchorNode &&
+                      event.currentTarget.contains(selected.anchorNode)
+                    ) {
+                      const range = ReactEditor.toSlateRange(editor, selected, {
+                        exactMatch: false,
+                        suppressThrow: true,
+                      });
+                      if (range && (!editor.selection || !Range.equals(range, editor.selection)))
+                        Transforms.select(editor, range);
+                    }
+                    binding?.setComposing?.(editor, true);
+                    suggestion?.clear();
+                  }}
+                  onCompositionEnd={event => {
+                    suggestion?.onCompositionEnd(event);
+                    queueMicrotask(() => binding?.setComposing?.(editor, false));
+                  }}
                   onKeyDown={event => {
                     if (suggestion?.deferEscape(event)) return true;
                     registerHotKey(editor, event, finalHotkeys, commandDispatcher);

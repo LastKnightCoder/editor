@@ -17,6 +17,8 @@ import type { Descendant } from "slate";
 import * as tauri from "../services/tauri";
 import { parseInvokeError } from "../services/errors";
 import type { ContentDetailResponse } from "../types";
+import type { ContentCheckpointBinding } from "../services/local-content-checkpoint";
+import { contentProjectionsEqual } from "@tau/collaboration";
 import {
   EMPTY_EDITOR_CONTENT,
   getContentLength,
@@ -37,6 +39,7 @@ type UseEditContentOptions = {
   canWrite?: () => boolean;
   wait?: number;
   beforeSave?: () => Promise<void>;
+  checkpoint?: () => ContentCheckpointBinding | undefined;
   onSaved?: (detail: ContentDetailResponse) => void;
   onSaveError?: (error: unknown) => void;
   onContentSync?: (content: Descendant[]) => void;
@@ -59,6 +62,8 @@ type UseEditContentResult = {
   handleEditorContentChange: (content: Descendant[], contracts?: ContentContractDictionary) => void;
   flushNow: () => Promise<boolean>;
   retryLastFailed: () => Promise<boolean>;
+  handleStateChange: () => void;
+  acceptInitialized: (detail: ContentDetailResponse) => void;
 };
 
 export function useEditContent(
@@ -109,7 +114,10 @@ export function useEditContent(
 
       const normalized = normalizeEditorContent(requested);
       const nextSnapshot = JSON.stringify(normalized);
-      if (nextSnapshot === lastSavedSnapshotRef.current) {
+      if (
+        nextSnapshot === lastSavedSnapshotRef.current &&
+        !optionsRef.current?.checkpoint?.()?.dirty
+      ) {
         return true;
       }
 
@@ -117,24 +125,30 @@ export function useEditContent(
       setIssue(undefined);
       try {
         assertContentWriteContext(request.context);
-        options?.guard?.();
-        if (options?.canWrite?.() === false) throw new Error("当前正文不可编辑");
+        optionsRef.current?.guard?.();
+        if (optionsRef.current?.canWrite?.() === false) throw new Error("当前正文不可编辑");
         await options?.beforeSave?.();
         if (generation !== loadRequestSeqRef.current) return false;
         assertContentWriteContext(request.context);
-        options?.guard?.();
-        if (options?.canWrite?.() === false) throw new Error("当前正文不可编辑");
+        optionsRef.current?.guard?.();
+        if (optionsRef.current?.canWrite?.() === false) throw new Error("当前正文不可编辑");
         const count = getContentLength(normalized);
-        const updatedDetail = await (options?.transport?.save ?? tauri.updateContent)({
-          contentId,
-          writeContext: request.context,
-          content: normalized,
-          count,
-          contracts: metadataRef.current?.contracts ?? undefined,
-          expectedRevision: metadataRef.current?.revision ?? undefined,
-          expectedDocumentId: metadataRef.current?.documentId ?? undefined,
-          expectedSourceId: metadataRef.current?.librarySourceId ?? undefined,
-        });
+        const write = options?.transport?.save ?? tauri.updateContent;
+        const checkpoint = optionsRef.current?.checkpoint?.();
+        if (optionsRef.current?.checkpoint && !checkpoint)
+          throw new Error("CONTENT_SESSION_PENDING: 正文尚未就绪，输入已保留");
+        const updatedDetail = checkpoint
+          ? await checkpoint.save(write)
+          : await write({
+              contentId,
+              writeContext: request.context,
+              content: normalized,
+              count,
+              contracts: metadataRef.current?.contracts ?? undefined,
+              expectedRevision: metadataRef.current?.revision ?? undefined,
+              expectedDocumentId: metadataRef.current?.documentId ?? undefined,
+              expectedSourceId: metadataRef.current?.librarySourceId ?? undefined,
+            });
         assertContentWriteContext(request.context);
         options?.guard?.();
         const savedContent = normalizeEditorContent(updatedDetail.content);
@@ -148,10 +162,13 @@ export function useEditContent(
             ? { ...updatedDetail.contracts, ...metadataRef.current?.contracts }
             : undefined,
         };
-        const unchanged = JSON.stringify(latestContentRef.current) === nextSnapshot;
+        const unchanged = checkpoint
+          ? contentProjectionsEqual(latestContentRef.current, savedContent)
+          : JSON.stringify(latestContentRef.current) === nextSnapshot;
         if (unchanged) latestContentRef.current = savedContent;
         lastSavedSnapshotRef.current = JSON.stringify(savedContent);
         lastFailedContentRef.current = null;
+        if (checkpoint && unchanged && !checkpoint.dirty) latestRequestRef.current = null;
         publishContentUpdate({
           contentId,
           content: savedContent,
@@ -228,11 +245,48 @@ export function useEditContent(
     }
   );
 
+  const handleStateChange = useMemoizedFn(() => {
+    if (optionsRef.current?.canWrite?.() === false || optionsRef.current?.saveMode === false)
+      return;
+    const context = writeContextRef.current;
+    if (!context) return;
+    try {
+      assertContentWriteContext(context);
+      optionsRef.current?.guard?.();
+    } catch {
+      return;
+    }
+    const request = {
+      content: structuredClone(latestContentRef.current),
+      context,
+      sequence: loadRequestSeqRef.current,
+    };
+    latestRequestRef.current = request;
+    throttledSave(request);
+  });
+
+  const acceptInitialized = useMemoizedFn((detail: ContentDetailResponse) => {
+    if (detail.contentId !== contentId) return;
+    metadataRef.current = detail;
+    lastSavedSnapshotRef.current = JSON.stringify(normalizeEditorContent(detail.content));
+    optionsRef.current?.onSaved?.(detail);
+  });
+
   const flushNow = useMemoizedFn(async () => {
     cancelThrottledSave();
-    return latestRequestRef.current
+    if (!latestRequestRef.current && optionsRef.current?.checkpoint?.()?.dirty) {
+      const context = writeContextRef.current;
+      if (context)
+        latestRequestRef.current = {
+          content: structuredClone(latestContentRef.current),
+          context,
+          sequence: loadRequestSeqRef.current,
+        };
+    }
+    const saved = latestRequestRef.current
       ? await saveContent(latestRequestRef.current)
       : await writeTail.current;
+    return saved && !optionsRef.current?.checkpoint?.()?.dirty;
   });
 
   const retryLastFailed = useMemoizedFn(async () => {
@@ -256,8 +310,17 @@ export function useEditContent(
     )
       return;
     return registerContentWriter(documentIdentity.library, documentIdentity.document, {
+      receive: async detail => {
+        const checkpoint = optionsRef.current?.checkpoint?.();
+        if (!checkpoint) return false;
+        await checkpoint.receive(detail);
+        return true;
+      },
       flush: flushNow,
-      clean: () => JSON.stringify(latestContentRef.current) === lastSavedSnapshotRef.current,
+      clean: () =>
+        optionsRef.current?.checkpoint
+          ? optionsRef.current.checkpoint()?.dirty === false
+          : JSON.stringify(latestContentRef.current) === lastSavedSnapshotRef.current,
     });
   }, [documentIdentity, contentId, options?.saveMode, flushNow]);
 
@@ -266,10 +329,17 @@ export function useEditContent(
     const requestSeq = ++loadRequestSeqRef.current;
     const pendingRequest = latestRequestRef.current;
     const failedRequest = lastFailedContentRef.current;
+    const preserveSession =
+      !!optionsRef.current?.checkpoint &&
+      metadataRef.current?.contentId === contentId &&
+      replacementVersionRef.current === replacement.version &&
+      writeContextRef.current?.database === databaseName;
     cancelThrottledSave();
-    latestRequestRef.current = null;
-    lastFailedContentRef.current = null;
-    writeContextRef.current = undefined;
+    latestRequestRef.current =
+      preserveSession && pendingRequest ? { ...pendingRequest, sequence: requestSeq } : null;
+    lastFailedContentRef.current =
+      preserveSession && failedRequest ? { ...failedRequest, sequence: requestSeq } : null;
+    if (!preserveSession) writeContextRef.current = undefined;
     if (replacementVersionRef.current !== replacement.version) {
       replacementVersionRef.current = replacement.version;
       metadataRef.current = undefined;
@@ -296,7 +366,7 @@ export function useEditContent(
       return;
     }
 
-    setLoading(true);
+    if (!preserveSession) setLoading(true);
     setIssue(undefined);
     const current = optionsRef.current;
     Promise.resolve()
@@ -307,12 +377,21 @@ export function useEditContent(
         assertContentWriteContext(context);
         return { result, context };
       })
-      .then(({ result, context }) => {
+      .then(async ({ result, context }) => {
         if (loadRequestSeqRef.current !== requestSeq) {
           return;
         }
         current?.guard?.();
         writeContextRef.current = context;
+        if (preserveSession && current?.checkpoint) {
+          await current.checkpoint()?.receive(result);
+          if (loadRequestSeqRef.current !== requestSeq) return;
+          metadataRef.current = result;
+          lastSavedSnapshotRef.current = JSON.stringify(normalizeEditorContent(result.content));
+          onLoadedRef.current?.(result);
+          if (latestRequestRef.current) throttledSave(latestRequestRef.current);
+          return;
+        }
         const incoming = JSON.stringify(normalizeEditorContent(result.content));
         if (
           current?.transport &&
@@ -386,6 +465,34 @@ export function useEditContent(
       } catch {
         return;
       }
+      if (optionsRef.current?.checkpoint) {
+        if (
+          !metadata ||
+          (metadataRef.current?.librarySourceId &&
+            metadata.librarySourceId !== metadataRef.current.librarySourceId)
+        )
+          return;
+        const sequence = loadRequestSeqRef.current;
+        const checkpoint = optionsRef.current.checkpoint();
+        if (!checkpoint) {
+          metadataRef.current = metadata;
+          onLoadedRef.current?.(metadata);
+          return;
+        }
+        void checkpoint
+          .receive(metadata)
+          .then(() => {
+            if (sequence !== loadRequestSeqRef.current) return;
+            metadataRef.current = metadata;
+            lastSavedSnapshotRef.current = JSON.stringify(normalizeEditorContent(metadata.content));
+            setIssue(undefined);
+            onLoadedRef.current?.(metadata);
+          })
+          .catch(cause => {
+            if (sequence === loadRequestSeqRef.current) setIssue({ kind: "save-failed", cause });
+          });
+        return;
+      }
       if (
         JSON.stringify(latestContentRef.current) !== lastSavedSnapshotRef.current &&
         JSON.stringify(nextContent) !== JSON.stringify(latestContentRef.current)
@@ -421,5 +528,7 @@ export function useEditContent(
     handleEditorContentChange,
     flushNow,
     retryLastFailed,
+    handleStateChange,
+    acceptInitialized,
   };
 }

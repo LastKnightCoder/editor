@@ -17,6 +17,7 @@ const CALENDAR_SOURCE_MUTATIONS = new Set([
   "todo_delete_recurrence",
   "todo_delete_recurrence_by_item",
   "pomodoro_stop_session",
+  "pomodoro_update_session",
   "pomodoro_delete_session",
   "pomodoro_delete_sessions",
 ]);

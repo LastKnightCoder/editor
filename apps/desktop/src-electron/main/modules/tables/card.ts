@@ -12,6 +12,7 @@ import VecDocumentTable from "./vec-document";
 import ContentTable from "./content";
 import ProjectTable from "./project";
 import { CardContentOwnership } from "../content-ownership/card-content";
+import { prepareReplicaContentInput } from "../content-runtime/resource-input";
 
 import type { CardDatabaseScope, CardMetadataPatch } from "@/types/card";
 import { parseContentAiMeta } from "./content-ai-meta";
@@ -34,13 +35,26 @@ export default class CardTable {
     return {
       "cards:get-scoped": this.getScopedCards.bind(this),
       "cards:get-scoped-card": this.getScopedCard.bind(this),
-      "cards:create-scoped": this.createScopedCard.bind(this),
+      "cards:create-scoped": asynchronousDatabaseCommand(
+        async (db: Database.Database, input: CardDatabaseScope & { card: ICreateCard }) => {
+          this.assertDatabase(db, input);
+          const card = await prepareReplicaContentInput(db, input.card, () =>
+            this.assertDatabase(db, input)
+          );
+          return this.createScopedCard(db, { ...input, card });
+        }
+      ),
       "cards:patch-scoped": this.patchScopedCard.bind(this),
       "cards:remove-scoped": this.removeScopedCard.bind(this),
       "cards:tag-counts-scoped": this.getScopedTagCounts.bind(this),
       "cards:rename-tag-scoped": this.renameScopedTag.bind(this),
       "cards:remove-tag-scoped": this.removeScopedTag.bind(this),
-      "create-card": this.createCard.bind(this),
+      "create-card": asynchronousDatabaseCommand(
+        async (db: Database.Database, input: ICreateCard) => {
+          const card = await prepareReplicaContentInput(db, input);
+          return this.createCard(db, card);
+        }
+      ),
       "create-card-from-project-item": this.createCardFromProjectItem.bind(this),
       "update-card": this.updateCard.bind(this),
       "delete-card": (db: Database.Database, cardId: number) => this.deleteCard(db, cardId),

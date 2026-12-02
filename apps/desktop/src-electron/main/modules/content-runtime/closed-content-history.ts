@@ -3,13 +3,15 @@ import { createHash, randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import {
   DocumentHistoryStore,
-  NODE_DOCUMENT_VERSION,
   NodeTree,
+  applyContentTitleIntents,
   type DocumentHistoryActor,
 } from "@tau/collaboration";
 import { applyNodeTreeContent } from "@tau/editor-collab";
-import type { StoredContentDocument } from "../tables/content-document";
-import { findContentTitle } from "../collaboration/content-sessions";
+import type { StoredContentDocument } from "@tau/database-replication/main/content-document";
+import { findContentTitle, projectContentTitle } from "../collaboration/content-sessions";
+import { ContentDocumentStateTable } from "../tables/content-document-state";
+import { ContentDocumentIntents } from "../tables/content-document-intents";
 
 const revision = (state: Uint8Array) => createHash("sha256").update(state).digest("hex");
 
@@ -23,33 +25,6 @@ export function sqliteDocumentHistory(db: Database.Database): DocumentHistorySto
   });
 }
 
-function seed(content: StoredContentDocument, title: string): Y.Doc {
-  const doc = new Y.Doc({ gc: false });
-  const tree = new NodeTree(doc);
-  try {
-    doc.transact(() => {
-      const meta = doc.getMap("meta");
-      meta.set("documentId", content.documentId);
-      meta.set("baselineId", randomUUID());
-      meta.set("epoch", 0);
-      meta.set("version", NODE_DOCUMENT_VERSION);
-      meta.set("bannerBg", "");
-      meta.set("bannerPosition", "center");
-      doc.getText("title").insert(0, title);
-      for (const [id, contract] of Object.entries(content.contracts))
-        tree.contracts.set(id, contract);
-      for (const [index, block] of content.content.entries())
-        tree.insertNode(block, null, index, null, true);
-    });
-    return doc;
-  } catch (error) {
-    doc.destroy();
-    throw error;
-  } finally {
-    tree.dispose();
-  }
-}
-
 /** 调用方在提交主库快照的同一 SQLite 事务中记录。 */
 export function recordClosedContent(
   db: Database.Database,
@@ -61,16 +36,43 @@ export function recordClosedContent(
   if (before.revision === after.revision) return;
   const history = sqliteDocumentHistory(db);
   const id = before.documentId;
-  const head = history.head(id);
   const title = findContentTitle(db, contentId);
-  const doc =
-    head && history.entry(id, head.sequence).sourceRevision === before.revision
-      ? history.replay(id, head.sequence)
-      : seed(before, title);
+  const checkpoint = ContentDocumentStateTable.read(db, contentId);
+  const intents = ContentDocumentIntents.read(db, contentId);
+  if (!checkpoint || intents.some(intent => intent.kind !== "title")) {
+    const sourceId = db.prepare("SELECT source_id FROM library_identity WHERE id=1").pluck().get();
+    if (typeof sourceId !== "string") throw new Error("正文缺少资料库来源身份");
+    const initial = checkpoint ? undefined : ContentDocumentIntents.initial(db, contentId);
+    const projection = (content: StoredContentDocument) => ({
+      revision: content.revision,
+      content: content.content,
+      contracts: content.contracts,
+    });
+    db.prepare(`INSERT INTO content_document_intents(intent_id,content_id,base_hash,kind,payload)
+      VALUES(?,?,?,'snapshot',?)`).run(
+      randomUUID().replaceAll("-", ""),
+      contentId,
+      checkpoint?.hash ?? `initial:${JSON.stringify([sourceId, id])}`,
+      JSON.stringify({
+        before: projection(before),
+        after: projection(after),
+        time: Date.now(),
+        actor,
+        ...(!checkpoint && !initial
+          ? { initial: { sourceId, documentId: id, title, ...projection(before) } }
+          : {}),
+      })
+    );
+    return;
+  }
+  if (checkpoint && checkpoint.projectionRevision !== before.revision)
+    throw new Error("正文检查点落后于冷写基准，已保留原数据");
+  const doc = ContentDocumentStateTable.restore(checkpoint);
   const tree = new NodeTree(doc);
   try {
     const state = Y.encodeStateAsUpdate(doc),
       vector = Y.encodeStateVector(doc);
+    if (checkpoint) applyContentTitleIntents(doc, checkpoint.hash, intents);
     for (const [id, contract] of Object.entries(after.contracts))
       if (!tree.contracts.has(id)) tree.contracts.set(id, contract);
     applyNodeTreeContent(tree, after.content, {});
@@ -87,6 +89,16 @@ export function recordClosedContent(
       // 打开正文时按序号游标导入，已导入的记录不能再被合并改写
       mergeable: false,
     });
+    if (intents.length) {
+      projectContentTitle(db, contentId, doc.getText("title").toString());
+      ContentDocumentIntents.clear(db, contentId);
+    }
+    ContentDocumentStateTable.commit(
+      db,
+      contentId,
+      after.revision,
+      ContentDocumentStateTable.capture(doc)
+    );
   } finally {
     tree.dispose();
     doc.destroy();

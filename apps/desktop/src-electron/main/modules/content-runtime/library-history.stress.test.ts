@@ -37,7 +37,7 @@ it("两台电脑的旧历史在换库、旧客户端往返和写入中断后逐�
   try {
     db.exec(schema);
     db.exec(
-      "INSERT INTO library_identity(id,source_id,baseline_id,create_time) VALUES(1,'library','original',0); INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,1,1,'[]',0,1); INSERT INTO content_documents(content_id,document_id,format_version,contracts,revision) VALUES(1,'article',3,'{}','body');"
+      "INSERT INTO library_identity(id,source_id,baseline_id,create_time) VALUES(1,'library','original',0); INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,1,1,'[]',0,1); INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES(1,'article',4,'[]','body');"
     );
     db.pragma("wal_checkpoint(TRUNCATE)");
     copyFileSync(path, blank);
@@ -322,7 +322,7 @@ it("跨分片的基线可以回放，浏览列表继续合并，预览和上传�
   try {
     db.exec(schema);
     db.exec(
-      "INSERT INTO library_identity(id,source_id,baseline_id,create_time) VALUES(1,'large-library','original',0); INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,1,1,'[]',0,1); INSERT INTO content_documents(content_id,document_id,format_version,contracts,revision) VALUES(1,'large-text',3,'{}','head')"
+      "INSERT INTO library_identity(id,source_id,baseline_id,create_time) VALUES(1,'large-library','original',0); INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(1,1,1,'[]',0,1); INSERT INTO content_documents(content_id,document_id,format_version,contract_ids,revision) VALUES(1,'large-text',4,'[]','head')"
     );
     const edit = (name: string) => {
       const before = Y.encodeStateAsUpdate(doc),

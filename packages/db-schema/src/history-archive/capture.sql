@@ -10,10 +10,11 @@ WITH missing AS (
 ), heads AS MATERIALIZED (
   SELECT d.document_id,(SELECT MAX(v.sequence) FROM content_history_versions v WHERE v.document_id=d.document_id) AS seq FROM temp.history_documents d
 )
-INSERT INTO content_history_versions(document_id,sequence,version_key,previous_key,target_key,checkpoint,metadata,state)
-SELECT n.document_id,COALESCE(h.seq,-1)+n.ordinal,n.version_key,
-  CASE WHEN json_extract(n.metadata,'$.kind')!='baseline' THEN prev.version_key END,
-  COALESCE(json_extract(n.metadata,'$.targetVersion'),target.version_key),
+INSERT INTO content_history_versions(id,document_id,sequence,version_key,previous_id,target_id,checkpoint,metadata,state)
+SELECT json_array(n.document_id,n.version_key),n.document_id,COALESCE(h.seq,-1)+n.ordinal,n.version_key,
+  CASE WHEN json_extract(n.metadata,'$.kind')!='baseline' THEN json_array(n.document_id,prev.version_key) END,
+  CASE WHEN COALESCE(json_extract(n.metadata,'$.targetVersion'),target.version_key) IS NOT NULL
+    THEN json_array(n.document_id,COALESCE(json_extract(n.metadata,'$.targetVersion'),target.version_key)) END,
   n.checkpoint=n.sequence,n.metadata,p.state
 FROM missing n
 LEFT JOIN heads h USING(document_id)

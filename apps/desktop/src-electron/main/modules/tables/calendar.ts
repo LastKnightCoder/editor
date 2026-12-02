@@ -88,12 +88,16 @@ export default class CalendarTable {
     };
   }
 
-  private static insertCalendar(db: Database.Database, data: CreateCalendar): number {
+  private static insertCalendar(
+    db: Database.Database,
+    data: CreateCalendar,
+    systemKey?: string
+  ): number {
     const now = Date.now();
     const stmt = db.prepare(`
       INSERT INTO calendar
-      (create_time, update_time, title, color, description_content_id, archived, pinned, visible, order_index, group_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (create_time, update_time, title, color, description_content_id, archived, pinned, visible, order_index, group_id,system_key)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?)
     `);
 
     const res = stmt.run(
@@ -106,7 +110,8 @@ export default class CalendarTable {
       Number(data.pinned || false),
       Number(data.visible !== undefined ? data.visible : true),
       data.orderIndex || 0,
-      data.groupId ?? null
+      data.groupId ?? null,
+      systemKey ?? null
     );
 
     Operation.insertOperation(db, "calendar", "insert", res.lastInsertRowid, now);
@@ -116,6 +121,10 @@ export default class CalendarTable {
 
   static createCalendar(db: Database.Database, data: CreateCalendar): Calendar {
     return this.getCalendarById(db, this.insertCalendar(db, data));
+  }
+
+  static createSystemCalendar(db: Database.Database, data: CreateCalendar, key: string): Calendar {
+    return this.getCalendarById(db, this.insertCalendar(db, data, key));
   }
 
   static updateCalendar(db: Database.Database, data: UpdateCalendar): Calendar {

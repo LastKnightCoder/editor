@@ -1,4 +1,10 @@
-import { todoPriorities, TaskAssistantError, type TaskRef } from "./contracts";
+import {
+  normalizeTaskRecurrenceRule,
+  todoPriorities,
+  TaskAssistantError,
+  type TaskRecurrenceRule,
+  type TaskRef,
+} from "./contracts";
 
 export interface TaskSchema {
   type?: string;
@@ -418,6 +424,19 @@ export function validateTaskValue(schema: TaskSchema, value: unknown, path = "�
       if (new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day) fail("日期不存在");
     }
   }
+}
+
+export function readTaskRecurrenceRule(value: unknown): TaskRecurrenceRule | null {
+  if (value === null) return null;
+  const normalized =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? normalizeTaskRecurrenceRule(value as TaskRecurrenceRule)
+      : value;
+  validateTaskValue(rule, normalized, "重复规则");
+  const result = normalized as TaskRecurrenceRule;
+  if (result.endDate && result.endDate < result.startDate)
+    throw new TaskAssistantError("INVALID_ARGUMENT", "重复规则结束日期早于开始日期");
+  return result;
 }
 
 export function validateTaskTool(

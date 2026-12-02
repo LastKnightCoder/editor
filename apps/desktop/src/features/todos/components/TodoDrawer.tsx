@@ -5,7 +5,7 @@ import { dayWord, monthDay } from "@/utils/date-format";
  * 内容：标题（即改即存）→ 项目 / 父任务路径 → 属性 → 打卡 → 子任务 → 关联材料 → 描述 → 时间脚注。
  */
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, CornerUpLeft, Trash2 } from "lucide-react";
 import { Drawer, IconButton, useRetainedValue } from "@tau/ui";
 import { useOverlayDismiss } from "@/page/PageProvider";
@@ -151,7 +151,12 @@ export function TodoDrawer({
             onOpen={onOpen}
           />
           <NoteLinksSection entry={current} mutations={mutations} />
-          <DescriptionSection entry={current} mutations={mutations} />
+          <DescriptionSection
+            key={current.id}
+            entry={current}
+            mutations={mutations}
+            active={open}
+          />
           <p className="text-ink-3 mt-5 text-[11.5px] tabular-nums">
             {t("drawer.created", {
               date: monthDay(current.createTime, locale),
@@ -174,7 +179,12 @@ export function TodoDrawer({
 function TitleField({ entry, mutations }: { entry: TodoEntry; mutations: TodoMutations }) {
   useTodosI18n();
   const [title, setTitle] = useState(entry.title);
-  useEffect(() => setTitle(entry.title), [entry.title]);
+  const observedTitle = useRef(entry.title);
+  useEffect(() => {
+    const previous = observedTitle.current;
+    observedTitle.current = entry.title;
+    setTitle(current => (current === previous ? entry.title : current));
+  }, [entry.title]);
 
   const commitTitle = () => {
     const next = title.trim();

@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use crate::database::calendar_holidays::HolidayDays;
 use crate::database::calendar_time::CalendarTimeZone;
-use crate::database::common::{now_millis, write_operation};
+use crate::database::common::now_millis;
 
 #[cfg(test)]
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -392,7 +392,7 @@ fn upsert_calendar_group(tx: &Transaction<'_>) -> Result<i64, String> {
     let now = now_millis();
     let existing_system_group_id = tx
         .query_row(
-            "SELECT id FROM calendar_group WHERE is_system = 1 ORDER BY id ASC LIMIT 1",
+            "SELECT id FROM calendar_group WHERE system_key='calendar:system'",
             [],
             |row| row.get::<_, i64>(0),
         )
@@ -405,8 +405,8 @@ fn upsert_calendar_group(tx: &Transaction<'_>) -> Result<i64, String> {
         None => {
             tx.execute(
                 "
-                INSERT INTO calendar_group (name, is_system, order_index, create_time, update_time)
-                VALUES (?1, 1, 0, ?2, ?2)
+                INSERT INTO calendar_group (name, is_system, order_index, create_time, update_time,system_key)
+                VALUES (?1, 1, 0, ?2, ?2,'calendar:system')
                 ",
                 params!["系统日历", now],
             )
@@ -419,8 +419,8 @@ fn upsert_calendar_group(tx: &Transaction<'_>) -> Result<i64, String> {
 
     let existing = tx
         .query_row(
-            "SELECT id, is_system, parent_group_id FROM calendar_group WHERE name = ?1 LIMIT 1",
-            params![TODO_CALENDAR_GROUP_NAME],
+            "SELECT id, is_system, parent_group_id FROM calendar_group WHERE system_key='calendar:todos'",
+            [],
             |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
@@ -453,8 +453,8 @@ fn upsert_calendar_group(tx: &Transaction<'_>) -> Result<i64, String> {
 
     tx.execute(
         "
-        INSERT INTO calendar_group (name, is_system, parent_group_id, order_index, create_time, update_time)
-        VALUES (?1, 0, ?2, -1, ?3, ?3)
+        INSERT INTO calendar_group (name, is_system, parent_group_id, order_index, create_time, update_time,system_key)
+        VALUES (?1, 0, ?2, -1, ?3, ?3,'calendar:todos')
         ",
         params![TODO_CALENDAR_GROUP_NAME, system_group_id, now],
     )
@@ -468,12 +468,13 @@ fn upsert_calendar(
     title: &str,
     color: &str,
     order_index: i64,
+    system_key: &str,
 ) -> Result<i64, String> {
     let now = now_millis();
     let existing = tx
         .query_row(
-            "SELECT id FROM calendar WHERE group_id = ?1 AND title = ?2 LIMIT 1",
-            params![group_id, title],
+            "SELECT id FROM calendar WHERE system_key=?1",
+            params![system_key],
             |row| row.get::<_, i64>(0),
         )
         .optional()
@@ -488,10 +489,10 @@ fn upsert_calendar(
     tx.execute(
         "
         INSERT INTO calendar
-        (create_time, update_time, title, color, description_content_id, archived, pinned, visible, order_index, group_id)
-        VALUES (?1, ?1, ?2, ?3, 0, 0, 0, 1, ?4, ?5)
+        (create_time, update_time, title, color, description_content_id, archived, pinned, visible, order_index, group_id,system_key)
+        VALUES (?1, ?1, ?2, ?3, 0, 0, 0, 1, ?4, ?5,?6)
         ",
-        params![now, title, color, order_index, group_id],
+        params![now, title, color, order_index, group_id,system_key],
     )
     .map_err(|e| format!("TODO_CALENDAR_SYNC_FAILED: Failed to create todo calendar {title}: {e}"))?;
     Ok(tx.last_insert_rowid())
@@ -500,8 +501,8 @@ fn upsert_calendar(
 pub fn ensure_todo_calendars(tx: &Transaction<'_>) -> Result<TodoCalendars, String> {
     let group_id = upsert_calendar_group(tx)?;
     // 「计划任务」日历已退役（桌面开库时转换为用户日历里关联待办的事件），这里不再补建
-    let deadline = upsert_calendar(tx, group_id, "截止任务", "red", 0)?;
-    let recurring = upsert_calendar(tx, group_id, "周期任务", "green", 2)?;
+    let deadline = upsert_calendar(tx, group_id, "截止任务", "red", 0, "todo:deadline")?;
+    let recurring = upsert_calendar(tx, group_id, "周期任务", "green", 2, "todo:recurring")?;
     Ok(TodoCalendars {
         deadline,
         recurring,
@@ -531,8 +532,6 @@ fn create_calendar_event(tx: &Transaction<'_>, data: &CalendarEventData) -> Resu
     )
     .map_err(|e| format!("TODO_CALENDAR_SYNC_FAILED: Failed to create calendar event: {e}"))?;
     let event_id = tx.last_insert_rowid();
-    // 对齐桌面 CalendarEventTable.createEvent：待办物化同样写 operation，桌面热力图不缺移动端的写
-    write_operation(tx, "calendar_event", "insert", event_id, now)?;
     Ok(event_id)
 }
 
@@ -542,7 +541,6 @@ fn delete_calendar_event(tx: &Transaction<'_>, event_id: i64) -> Result<(), Stri
         params![event_id],
     )
     .map_err(|e| format!("TODO_CALENDAR_SYNC_FAILED: Failed to delete calendar event: {e}"))?;
-    write_operation(tx, "calendar_event", "delete", event_id, now_millis())?;
     Ok(())
 }
 
@@ -883,13 +881,13 @@ mod tests {
             CREATE TABLE calendar_group (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, is_system INTEGER,
                 order_index INTEGER, create_time INTEGER, update_time INTEGER,
-                parent_group_id INTEGER
+                parent_group_id INTEGER, system_key TEXT
             );
             CREATE TABLE calendar (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, color TEXT,
                 description_content_id INTEGER, archived INTEGER, pinned INTEGER,
                 visible INTEGER, order_index INTEGER, group_id INTEGER,
-                create_time INTEGER, update_time INTEGER
+                create_time INTEGER, update_time INTEGER, system_key TEXT
             );
             CREATE TABLE calendar_event (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, create_time INTEGER, update_time INTEGER,
@@ -928,6 +926,11 @@ mod tests {
             ))
             .unwrap();
         connection
+            .execute_batch(include_str!(
+                "../../../../../packages/db-schema/schema/main/54_replication.sql"
+            ))
+            .unwrap();
+        connection
     }
 
     fn insert_daily_recurring_todo(connection: &Connection, start_date: i64) -> i64 {
@@ -949,6 +952,41 @@ mod tests {
     }
 
     #[test]
+    fn marker_rebuild_and_removal_preserve_existing_activity() {
+        let mut connection = database();
+        insert_daily_recurring_todo(&connection, 0);
+        connection.execute("INSERT INTO operation(operation_time,operation_id,operation_content_type,operation_action)VALUES(1,999,'calendar_event','old-marker')", []).unwrap();
+        let day = 1757203200_000;
+        let tx = connection.transaction().unwrap();
+        sync_recurring_tasks_for_range(&tx, 1, day, day + 2 * DAY_MS, TZ_UTC8).unwrap();
+        tx.execute("UPDATE todo_item SET title='changed' WHERE id=1", [])
+            .unwrap();
+        sync_recurring_tasks_for_range(&tx, 1, day, day + 2 * DAY_MS, TZ_UTC8).unwrap();
+        remove_all_by_todo(&tx, 1).unwrap();
+        assert_eq!(
+            tx.query_row("SELECT count(*) FROM calendar_event", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            tx.query_row("SELECT count(*) FROM operation", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            tx.query_row("SELECT operation_action FROM operation", [], |row| row
+                .get::<_, String>(
+                0
+            ))
+            .unwrap(),
+            "old-marker"
+        );
+        tx.commit().unwrap();
+    }
+
+    #[test]
     fn assistant_reschedule_keeps_original_occurrence_identity() {
         use chrono::TimeZone;
         let mut connection = database();
@@ -960,7 +998,7 @@ mod tests {
         insert_daily_recurring_todo(&connection, start);
         connection
             .execute(
-                "INSERT INTO todo_recurrence_history VALUES('series',1,0,'2026-10-10',?1,1)",
+                "INSERT INTO todo_recurrence_history(series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time) VALUES('series',1,0,'2026-10-10',?1,1)",
                 [
                     serde_json::json!({"type":"daily","interval":1,"startDate":"2026-10-10"})
                         .to_string(),
@@ -1001,7 +1039,7 @@ mod tests {
         let tx = connection.transaction().unwrap();
         let calendars = ensure_todo_calendars(&tx).unwrap();
         tx.execute(
-            "UPDATE calendar SET color = 'purple', archived = 1, visible = 0,
+            "UPDATE calendar SET title='自定义周期名称',color = 'purple', archived = 1, visible = 0,
              pinned = 1, order_index = 42, update_time = 123 WHERE id = ?1",
             [calendars.recurring],
         )
@@ -1103,11 +1141,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(all_day, 0);
-        // 二次查询不产生新的写（operation 不增长：upsert 无变化不动库）
+        // 窗口投影不产生用户活动，重查也不增加活动。
         let operations: i64 = tx
             .query_row("SELECT COUNT(*) FROM operation", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(operations, 7);
+        assert_eq!(operations, 0);
     }
 
     #[test]

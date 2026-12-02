@@ -10,6 +10,10 @@ mod content_history;
 mod data_change_scope;
 mod database;
 mod history_archive;
+mod history_preparation;
+mod history_resources;
+mod library_resources;
+mod replica_resource_files;
 mod image_settings;
 mod incoming_file;
 #[cfg(target_os = "ios")]
@@ -203,6 +207,22 @@ pub fn run() {
             database::search_all_content,
             database::get_card_detail,
             database::get_content_detail,
+            database::read_content_state,
+            database::read_content_preparation_page,
+            database::capture_exchange::replica_capture_snapshot,
+            database::capture_exchange::replica_capture_observe,
+            database::capture_exchange::replica_capture_tail,
+            database::capture_exchange::replica_capture_inverse,
+            database::capture_exchange::replica_capture_commit,
+            database::replica_exchange::replica_endpoint,
+            history_preparation::prepare_content_history,
+            history_resources::read_content_history_resources,
+            history_resources::commit_content_history_resources,
+            library_resources::library_resource,
+            library_resources::plugin_library_resource,
+            database::prepare_operation_page,
+            database::prepare_operation_background_page,
+            database::prepare_pomodoro_columns_page,
             database::create_quick_card,
             database::database_generation,
             database::update_content,
@@ -286,6 +306,7 @@ pub fn run() {
             database::pomodoro_resume_session,
             database::pomodoro_stop_session,
             database::pomodoro_list_sessions,
+            database::pomodoro_list_notes,
             database::pomodoro_update_session,
             database::pomodoro_delete_session,
             database::pomodoro_delete_sessions,
@@ -350,6 +371,8 @@ pub fn run() {
             collaboration_assets::collab_resource,
             collaboration::collab_input_draft,
             collaboration::collab_cache_read,
+            collaboration::collab_local_cache_preparation_page,
+            collaboration::collab_cache_confirm_prepared,
             collaboration::collab_cache_discard,
             collaboration::collab_cache_snapshot,
             collaboration::collab_cache_append,
@@ -369,6 +392,7 @@ pub fn run() {
         .setup(|app| {
             // 最先打开日志文件，后续所有模块的启动输出才能落盘
             logger::init(app.handle());
+            history_preparation::start(app.handle().clone());
             #[cfg(target_os = "ios")]
             {
                 use tauri::Manager;

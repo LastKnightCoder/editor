@@ -31,6 +31,9 @@ function seed(db: Database.Database) {
   calendar.run(10, NOW, NOW, "番茄钟", 1);
   calendar.run(11, NOW, NOW, "计划任务", 2);
   calendar.run(20, NOW, NOW, "工作", null);
+  db.exec(
+    "UPDATE calendar_group SET system_key='calendar:system' WHERE id=1; UPDATE calendar SET system_key='pomodoro:calendar' WHERE id=10"
+  );
   db.prepare(
     `INSERT INTO pomodoro_presets (id, name, mode, duration_min, sort_order, archived, create_time, update_time)
      VALUES (1, '深度工作', 'countdown', 50, 0, 0, ?, ?)`

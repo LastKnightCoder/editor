@@ -33,6 +33,15 @@ import { WHITEBOARD_DOCUMENT_VERSION } from "@tau/whiteboard";
 import type { Whiteboard, WhiteboardPageHeader } from "@/types";
 import { toast } from "@tau/ui";
 import { normalizeTags, toItem, type WhiteboardItem } from "./model";
+import { useDatabaseConnectionId } from "@/hooks/useDatabaseCommands";
+import { useDatabaseQuery } from "@/hooks/useDatabaseQuery";
+
+const whiteboardReads = {
+  getAllWhiteboards,
+  getWhiteboardById,
+  getWhiteboardByContentId,
+  getWhiteboardPageHeader,
+};
 
 const hasBridge = typeof window !== "undefined" && Boolean(window.electron);
 const pendingProjectionRefresh = new Map<string, ReturnType<typeof setTimeout>>();
@@ -99,16 +108,22 @@ const contentKey = (database: string, id: number) => ["whiteboard-content", data
 
 /**
  * 全部白板（含各页摘要数据，列表接口原样返回）。写入口不止本页（项目条目、AI 工具、画布页），
- * 没有变更广播：本页写入后局部 patch 列表缓存，其余写入口主动失效，另开窗口回来时按焦点刷新。
+ * 本页写入后局部 patch 缓存；复制接收按实际读取依赖后台刷新，连接与页面保持。
  */
 export function useWhiteboards() {
   const database = useSettingStore(state => state.setting.database.active);
-  const query = useQuery({
-    queryKey: listKey(database),
-    queryFn: async () => (hasBridge ? (await getAllWhiteboards()).map(toItem) : []),
-    staleTime: 30_000,
-    refetchOnWindowFocus: true,
-  });
+  const connectionId = useDatabaseConnectionId(database);
+  const query = useDatabaseQuery(
+    whiteboardReads,
+    { databaseName: database, connectionId },
+    {
+      queryKey: listKey(database),
+      queryFn: async commands =>
+        hasBridge ? (await commands.getAllWhiteboards()).map(toItem) : [],
+      staleTime: 30_000,
+      refetchOnWindowFocus: true,
+    }
+  );
   return { items: query.data ?? null, loading: query.isPending };
 }
 
@@ -226,11 +241,16 @@ export function useWhiteboardMutations() {
 /** 一块白板及其页顺序（详情页的页签栏用；页内容各自经 useWhiteboardContent 读取）；传 null 不查询 */
 export function useWhiteboardDetail(id: number | null) {
   const database = useSettingStore(state => state.setting.database.active);
-  const query = useQuery({
-    queryKey: detailKey(database, id ?? -1),
-    queryFn: () => getWhiteboardById(id ?? -1, "preview"),
-    enabled: hasBridge && id !== null,
-  });
+  const connectionId = useDatabaseConnectionId(database);
+  const query = useDatabaseQuery(
+    whiteboardReads,
+    { databaseName: database, connectionId },
+    {
+      queryKey: detailKey(database, id ?? -1),
+      queryFn: commands => commands.getWhiteboardById(id ?? -1, "preview"),
+      enabled: hasBridge && id !== null,
+    }
+  );
   return { board: query.data ?? null, loading: query.isPending, error: query.isError };
 }
 
@@ -330,11 +350,17 @@ export function useWhiteboardRefs(id: number | null) {
 export function useWhiteboardOwner(contentId: number | null) {
   const database = useSettingStore(state => state.setting.database.active);
   const enabled = contentId !== null && hasBridge;
-  const query = useQuery({
-    queryKey: ["whiteboards", "owner", database, contentId],
-    queryFn: () => (contentId === null ? null : getWhiteboardByContentId(contentId)),
-    enabled,
-  });
+  const connectionId = useDatabaseConnectionId(database);
+  const query = useDatabaseQuery(
+    whiteboardReads,
+    { databaseName: database, connectionId },
+    {
+      queryKey: ["whiteboards", "owner", database, contentId],
+      queryFn: commands =>
+        contentId === null ? null : commands.getWhiteboardByContentId(contentId),
+      enabled,
+    }
+  );
   return { owner: query.data ?? null, loading: enabled && query.isPending };
 }
 
@@ -344,7 +370,12 @@ export function useWhiteboardContent(id: number) {
   const database = useSettingStore(state => state.setting.database.active);
   const queryClient = useQueryClient();
   const queryKey = contentKey(database, id);
-  const query = useQuery({ queryKey, queryFn: () => getWhiteboardPageHeader(id) });
+  const connectionId = useDatabaseConnectionId(database);
+  const query = useDatabaseQuery(
+    whiteboardReads,
+    { databaseName: database, connectionId },
+    { queryKey, queryFn: commands => commands.getWhiteboardPageHeader(id) }
+  );
   const save = useMutation({
     scope: { id: `whiteboard-content-${database}-${id}` },
     mutationFn: (content: Parameters<typeof updateWhiteboardContent>[0]) => {

@@ -92,7 +92,11 @@ export function useQuickCaptureController(deps: QuickCaptureControllerDeps) {
       const normalizedContent = structuredClone(normalizeEditorContent(contentRef.current));
       if (isEditorContentEmpty(normalizedContent)) return true;
       const contentKey = JSON.stringify(normalizedContent);
-      if (contentKey === lastSavedSnapshotRef.current && metadataRef.current) {
+      if (
+        contentKey === lastSavedSnapshotRef.current &&
+        metadataRef.current &&
+        !localDocument?.checkpoint?.dirty
+      ) {
         clearQuickCaptureDraft();
         return true;
       }
@@ -125,16 +129,9 @@ export function useQuickCaptureController(deps: QuickCaptureControllerDeps) {
         clearQuickCaptureDraft();
         return true;
       }
-      const metadata = metadataRef.current;
-      const updated = await tauri.updateContent({
-        contentId,
-        content: normalizedContent,
-        count: getContentLength(normalizedContent),
-        contracts: metadata.contracts ?? undefined,
-        expectedRevision: metadata.revision ?? undefined,
-        expectedDocumentId: metadata.documentId ?? undefined,
-        expectedSourceId: metadata.librarySourceId ?? undefined,
-      });
+      if (!localDocument?.checkpoint)
+        throw new Error("CONTENT_SESSION_PENDING: 正文尚未就绪，输入已保留");
+      const updated = await localDocument.checkpoint.save(tauri.updateContent);
       metadataRef.current = {
         ...updated,
         contracts: { ...updated.contracts, ...metadataRef.current.contracts },
@@ -163,7 +160,7 @@ export function useQuickCaptureController(deps: QuickCaptureControllerDeps) {
         allSucceeded = false;
       }
     } while (dirtyRef.current && --remainingRounds > 0);
-    return allSucceeded;
+    return allSucceeded && !dirtyRef.current && !localDocument?.checkpoint?.dirty;
   });
 
   const schedulePersist = useMemoizedFn(() => {
@@ -195,6 +192,14 @@ export function useQuickCaptureController(deps: QuickCaptureControllerDeps) {
     contentId: detail?.contentId,
     content: detail?.content ?? EMPTY_EDITOR_CONTENT,
     metadata: detail,
+    onInitialized: value => {
+      metadataRef.current = value;
+      setDetail(value);
+    },
+    onStateChange: () => {
+      dirtyRef.current = true;
+      schedulePersist();
+    },
     version: 0,
     onChange: handleContentChange,
   });

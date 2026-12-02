@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import TodoRecurrenceTable from "./todo-recurrence";
 import { TodoRecurrenceCompletion } from "@/types";
 import type { SqliteRow } from "../../types/table";
+import type { TaskOccurrenceState } from "@tau/shared/task-assistant";
 
 export default class TodoRecurrenceCompletionTable {
   private static originalDate(
@@ -43,14 +44,70 @@ export default class TodoRecurrenceCompletionTable {
     db: Database.Database,
     params: { recurrenceId: number; scheduledDate: number },
     completedAt: number | null,
-    skipped: boolean
-  ) {
+    skipped: boolean,
+    fallbackCreated?: number
+  ): number | undefined {
     const day = new Date(params.scheduledDate);
     const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+    const owner = db
+      .prepare(`SELECT r.todo_item_id,t.create_time AS todo_created_at,h.series_id,
+      (SELECT create_time FROM todo_recurrence_completion WHERE recurrence_id=r.id AND scheduled_date=?) AS completion_created_at,
+      EXISTS(SELECT 1 FROM todo_recurrence_projection_state p WHERE p.todo_item_id=t.id AND p.todo_created_at=t.create_time) AS adopted
+      FROM todo_recurrence r JOIN todo_item t ON t.id=r.todo_item_id
+      JOIN todo_recurrence_history h ON h.todo_item_id=t.id AND h.todo_created_at=t.create_time
+      WHERE r.id=? AND h.effective_date<=? ORDER BY h.effective_date DESC LIMIT 1`)
+      .get(params.scheduledDate, params.recurrenceId, date) as
+      | {
+          todo_item_id: number;
+          todo_created_at: number;
+          series_id: string;
+          completion_created_at: number | null;
+          adopted: number;
+        }
+      | undefined;
+    if (!owner) {
+      if (!db.prepare("SELECT 1 FROM todo_recurrence WHERE id=?").get(params.recurrenceId))
+        throw new Error("重复规则不存在或地址已变化，原资料保留");
+      return;
+    }
+    const key = [owner.todo_item_id, owner.todo_created_at, owner.series_id, date];
+    const previous = db
+      .prepare(
+        "SELECT state_json FROM todo_occurrence_override WHERE todo_item_id=? AND todo_created_at=? AND series_id=? AND occurrence_date=?"
+      )
+      .pluck()
+      .get(...key) as string | undefined;
+    const parsed: unknown = previous === undefined ? {} : JSON.parse(previous);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      throw new Error("周期发生状态无效，原资料保留");
+    const before = parsed as TaskOccurrenceState;
+    if (
+      before.completionCreatedAt !== undefined &&
+      !Number.isSafeInteger(before.completionCreatedAt)
+    )
+      throw new Error("完成记录创建时间无效，原资料保留");
+    const wasActive = before.completedAt != null || before.skipped === true;
+    const isActive = completedAt != null || skipped;
+    const legacyCreated = owner.adopted
+      ? undefined
+      : typeof owner.completion_created_at === "bigint"
+        ? Number(owner.completion_created_at)
+        : owner.completion_created_at;
+    const created =
+      previous === undefined
+        ? (legacyCreated ?? fallbackCreated)
+        : !wasActive && isActive
+          ? fallbackCreated
+          : (before.completionCreatedAt ??
+            (!owner.adopted ? (legacyCreated ?? undefined) : undefined));
+    if (created !== undefined && !Number.isSafeInteger(created))
+      throw new Error("完成记录创建时间无效，原资料保留");
+    const state: TaskOccurrenceState = { ...before, completedAt, skipped };
+    if (created !== undefined) state.completionCreatedAt = created;
     db.prepare(
-      `UPDATE todo_occurrence_override SET state_json=json_set(state_json,'$.completedAt',?,'$.skipped',json(?)),update_time=?
-      WHERE todo_item_id IN (SELECT todo_item_id FROM todo_recurrence WHERE id=?) AND occurrence_date=?`
-    ).run(completedAt, JSON.stringify(skipped), Date.now(), params.recurrenceId, date);
+      "INSERT INTO todo_occurrence_override VALUES(?,?,?,?,?,?) ON CONFLICT(todo_item_id,todo_created_at,series_id,occurrence_date) DO UPDATE SET state_json=excluded.state_json,update_time=excluded.update_time"
+    ).run(...key, JSON.stringify(state), Date.now());
+    return created;
   }
   static getListenEvents() {
     return {
@@ -151,26 +208,30 @@ export default class TodoRecurrenceCompletionTable {
     db: Database.Database,
     params: { recurrenceId: number; scheduledDate: number; originalOccurrence?: boolean }
   ): TodoRecurrenceCompletion {
-    params = this.originalDate(db, params);
-    const now = Date.now();
-    this.syncOverride(db, params, now, false);
+    return db
+      .transaction(() => {
+        params = this.originalDate(db, params);
+        const now = Date.now();
+        const created = this.syncOverride(db, params, now, false, now);
 
-    // 使用 upsert 逻辑
-    const existing = this.getCompletion(db, params);
+        // 使用 upsert 逻辑
+        const existing = this.getCompletion(db, params);
 
-    if (existing) {
-      db.prepare(
-        `UPDATE todo_recurrence_completion SET completed_at = ?, skipped = 0 WHERE id = ?`
-      ).run(now, existing.id);
-      return this.savedCompletion(db, params);
-    }
+        if (existing) {
+          db.prepare(
+            `UPDATE todo_recurrence_completion SET completed_at = ?, skipped = 0, create_time=? WHERE id = ?`
+          ).run(now, created ?? existing.createTime, existing.id);
+          return this.savedCompletion(db, params);
+        }
 
-    db.prepare(
-      `INSERT INTO todo_recurrence_completion (recurrence_id, scheduled_date, completed_at, skipped, create_time)
+        db.prepare(
+          `INSERT INTO todo_recurrence_completion (recurrence_id, scheduled_date, completed_at, skipped, create_time)
        VALUES (?, ?, ?, 0, ?)`
-    ).run(params.recurrenceId, params.scheduledDate, now, now);
+        ).run(params.recurrenceId, params.scheduledDate, now, created ?? now);
 
-    return this.savedCompletion(db, params);
+        return this.savedCompletion(db, params);
+      })
+      .immediate();
   }
 
   /** upsert 后回读；写读不一致按数据异常抛出 */
@@ -188,14 +249,18 @@ export default class TodoRecurrenceCompletionTable {
     db: Database.Database,
     params: { recurrenceId: number; scheduledDate: number; originalOccurrence?: boolean }
   ): number {
-    params = this.originalDate(db, params);
-    this.syncOverride(db, params, null, false);
-    const res = db
-      .prepare(
-        `DELETE FROM todo_recurrence_completion WHERE recurrence_id = ? AND scheduled_date = ?`
-      )
-      .run(params.recurrenceId, params.scheduledDate);
-    return res.changes;
+    return db
+      .transaction(() => {
+        params = this.originalDate(db, params);
+        this.syncOverride(db, params, null, false);
+        const res = db
+          .prepare(
+            `DELETE FROM todo_recurrence_completion WHERE recurrence_id = ? AND scheduled_date = ?`
+          )
+          .run(params.recurrenceId, params.scheduledDate);
+        return res.changes;
+      })
+      .immediate();
   }
 
   // 跳过周期任务
@@ -203,34 +268,48 @@ export default class TodoRecurrenceCompletionTable {
     db: Database.Database,
     params: { recurrenceId: number; scheduledDate: number; originalOccurrence?: boolean }
   ): TodoRecurrenceCompletion {
-    params = this.originalDate(db, params);
-    const now = Date.now();
-    this.syncOverride(db, params, null, true);
+    return db
+      .transaction(() => {
+        params = this.originalDate(db, params);
+        const now = Date.now();
+        const created = this.syncOverride(db, params, null, true, now);
 
-    // 使用 upsert 逻辑
-    const existing = this.getCompletion(db, params);
+        // 使用 upsert 逻辑
+        const existing = this.getCompletion(db, params);
 
-    if (existing) {
-      db.prepare(
-        `UPDATE todo_recurrence_completion SET skipped = 1, completed_at = NULL WHERE id = ?`
-      ).run(existing.id);
-      return this.savedCompletion(db, params);
-    }
+        if (existing) {
+          db.prepare(
+            `UPDATE todo_recurrence_completion SET skipped = 1, completed_at = NULL,create_time=? WHERE id = ?`
+          ).run(created ?? existing.createTime, existing.id);
+          return this.savedCompletion(db, params);
+        }
 
-    db.prepare(
-      `INSERT INTO todo_recurrence_completion (recurrence_id, scheduled_date, completed_at, skipped, create_time)
+        db.prepare(
+          `INSERT INTO todo_recurrence_completion (recurrence_id, scheduled_date, completed_at, skipped, create_time)
        VALUES (?, ?, NULL, 1, ?)`
-    ).run(params.recurrenceId, params.scheduledDate, now);
+        ).run(params.recurrenceId, params.scheduledDate, created ?? now);
 
-    return this.savedCompletion(db, params);
+        return this.savedCompletion(db, params);
+      })
+      .immediate();
   }
 
   // 删除周期任务的所有完成记录
   static deleteByRecurrenceId(db: Database.Database, params: { recurrenceId: number }): number {
-    const res = db
-      .prepare(`DELETE FROM todo_recurrence_completion WHERE recurrence_id = ?`)
-      .run(params.recurrenceId);
-    return res.changes;
+    return db
+      .transaction(() => {
+        const dates = db
+          .prepare("SELECT scheduled_date FROM todo_recurrence_completion WHERE recurrence_id=?")
+          .pluck()
+          .all(params.recurrenceId) as number[];
+        for (const scheduledDate of dates)
+          this.syncOverride(db, { recurrenceId: params.recurrenceId, scheduledDate }, null, false);
+        const res = db
+          .prepare(`DELETE FROM todo_recurrence_completion WHERE recurrence_id = ?`)
+          .run(params.recurrenceId);
+        return res.changes;
+      })
+      .immediate();
   }
 
   // 获取周期任务在指定日期范围内的完成统计

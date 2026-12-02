@@ -20,6 +20,7 @@ import { Descendant } from "slate";
 import { prepareTaskNodes } from "../content-task-patches";
 import { getNextTaskEntityId } from "./module-entity-id";
 import type { SqliteRow } from "../../types/table";
+import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 
 export default class TodoItemTable {
   static getListenEvents() {
@@ -32,6 +33,7 @@ export default class TodoItemTable {
       "todo:create-with-schedule": this.createWithSchedule.bind(this),
       "todo:update-item-type": this.changeItemType.bind(this),
       "todo:update-item": this.updateItem.bind(this),
+      "todo:attach-description": this.attachDescription.bind(this),
       "todo:toggle-complete-cascade": this.toggleCompleteCascade.bind(this),
       "todo:move-and-reorder": this.moveAndReorder.bind(this),
       "todo:archive-item": this.archiveItem.bind(this),
@@ -283,6 +285,24 @@ export default class TodoItemTable {
     const created = this.parse(row);
     if (options.syncCalendar !== false) this.syncCalendar(db, created);
     return created;
+  }
+
+  static attachDescription(
+    db: Database.Database,
+    payload: { id: number; content: Descendant[]; contracts: ContentContractDictionary }
+  ): TodoItem {
+    return db.transaction(() => {
+      const row = db
+        .prepare("SELECT description_content_id FROM todo_item WHERE id=?")
+        .get(payload.id) as { description_content_id: number | null } | undefined;
+      if (!row) throw new Error("todo_item not found");
+      if (row.description_content_id) throw new Error("TODO_DESCRIPTION_CONFLICT");
+      return ContentTable.createOwnedContent(
+        db,
+        { content: payload.content, contracts: payload.contracts },
+        contentId => this.updateItem(db, { id: payload.id, descriptionContentId: contentId })
+      );
+    })();
   }
 
   static changeItemType(

@@ -9,6 +9,7 @@ import { NodeTree, readNodeDocument, captureScopedTextEdit } from "@tau/collabor
 import { prepareContentContract } from "@tau/db-schema/content-contracts";
 import ContentTable from "../../tables/content";
 import { ContentDocumentTable } from "../../tables/content-document";
+import { ContentDocumentStateTable } from "../../tables/content-document-state";
 import { ContentDocumentBlocks } from "../../tables/content-document-blocks";
 import { registerAgentEditExecution } from "../../agent-run-events";
 import { NodeSessionUpdates } from "../node-session-updates";
@@ -459,6 +460,24 @@ function stressRandom(seed: number) {
 }
 
 // 显式开启压力场景，避免常规回归承担长文构建与持续保存的成本。
+function verifyCanonicalState(
+  db: Parameters<typeof ContentDocumentStateTable.read>[0],
+  doc: Y.Doc
+) {
+  const checkpoint = must(ContentDocumentStateTable.read(db, 7), "主库协同检查点");
+  expect(checkpoint.projectionRevision).toBe(
+    must(ContentDocumentTable.read(db, 7), "主库正文").revision
+  );
+  const recovered = ContentDocumentStateTable.restore(checkpoint);
+  try {
+    expect(Y.encodeStateAsUpdate(recovered)).toEqual(Y.encodeStateAsUpdate(doc));
+  } finally {
+    recovered.destroy();
+  }
+  expect(db.pragma("foreign_key_check")).toEqual([]);
+  expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
+}
+
 describe.runIf(process.env.TAU_CONTENT_STRESS === "1")("正文投影压力", () => {
   it("单个大块的大增量先按大小压缩，主库和缓存恢复保持一致", async () => {
     await measureStress("large-single-block", async () => {
@@ -507,6 +526,7 @@ describe.runIf(process.env.TAU_CONTENT_STRESS === "1")("正文投影压力", () 
         } finally {
           restored.doc.destroy();
         }
+        verifyCanonicalState(db, session.doc);
         return {
           singleBlockCharacters: original.length + addition.length,
           inputBytes: pending.bytes,
@@ -567,6 +587,7 @@ describe.runIf(process.env.TAU_CONTENT_STRESS === "1")("正文投影压力", () 
         } finally {
           loaded.doc.destroy();
         }
+        verifyCanonicalState(db, session.doc);
         return {
           autoFlushRounds: 20,
           inputs: 320,
@@ -655,6 +676,7 @@ describe.runIf(process.env.TAU_CONTENT_STRESS === "1")("正文投影压力", () 
             must(ContentTable.getContentById(db, 7), "ContentTable.getContentById(db, 7)")
               .updateTime
           ).toBeGreaterThan(100);
+          verifyCanonicalState(db, session.doc);
           return {
             characters: paragraphCount * paragraphLength,
             paragraphCount,
@@ -736,6 +758,7 @@ describe.runIf(process.env.TAU_CONTENT_STRESS === "1")("正文投影压力", () 
           expect(session.projectedVersion).toEqual(session.projectionVersion);
         };
         let recoveries = 0,
+          checkpointRecoveries = 0,
           saves = 0;
         try {
           for (let step = 0; step < 256; step++) {
@@ -789,12 +812,21 @@ describe.runIf(process.env.TAU_CONTENT_STRESS === "1")("正文投影压力", () 
               target.text = letters.join("");
             }
             if (step % 64 === 63) {
+              const checkpointOnly = step % 128 === 127;
+              if (checkpointOnly) {
+                await local.project(session);
+                verifyCanonicalState(db, session.doc);
+              }
               tree.dispose();
               store.compact(localId, session.doc);
               unregisterContentSession(session);
               session.awareness.destroy();
               session.doc.destroy();
               localSessions.delete(localId);
+              if (checkpointOnly) {
+                store.discard(localId, "压力验证主库协同检查点独立恢复");
+                checkpointRecoveries++;
+              }
               await local.open(event, { contentId: 7 });
               session = must(localSessions.get(localId), "localSessions.get(localId)");
               tree = new NodeTree(session.doc);
@@ -806,11 +838,13 @@ describe.runIf(process.env.TAU_CONTENT_STRESS === "1")("正文投影压力", () 
               saves++;
             }
           }
+          verifyCanonicalState(db, session.doc);
           return {
             seed,
             mutations: 256,
             saves,
             coldRecoveries: recoveries,
+            checkpointRecoveries,
             finalNodes: expected.length,
           };
         } finally {
@@ -892,6 +926,7 @@ describe.runIf(process.env.TAU_CONTENT_STRESS === "1")("正文投影压力", () 
           ).toBe(step % 2 === 0 ? true : undefined);
         }
         expect(session.projectedVersion).toEqual(session.projectionVersion);
+        verifyCanonicalState(db, session.doc);
         return { sourceEdits: 80, undos: 80, redos: 80, formatChanges: 80, saves: 320 };
       } finally {
         history.destroy();

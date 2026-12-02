@@ -1,4 +1,12 @@
 -- 资源域表
+CREATE TABLE IF NOT EXISTS resource_blobs (
+        id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=64),
+        manifest TEXT NOT NULL CHECK(json_valid(manifest) AND json_extract(manifest,'$.rootHash') IS id)
+      );
+CREATE TABLE IF NOT EXISTS resource_local_files (
+        blob_id TEXT PRIMARY KEY NOT NULL REFERENCES resource_blobs(id) ON DELETE CASCADE,
+        file_path TEXT NOT NULL
+      );
 CREATE TABLE IF NOT EXISTS web_link (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         create_time INTEGER NOT NULL,

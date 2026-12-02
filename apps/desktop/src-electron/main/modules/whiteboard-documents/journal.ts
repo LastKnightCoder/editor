@@ -307,6 +307,60 @@ export class WhiteboardJournal {
         .run(journalKey(document), document.revision);
     })();
   }
+  rebaseReplica(
+    previous: JournalDocument,
+    observed: WhiteboardCheckpoint,
+    update: Uint8Array,
+    state: Uint8Array,
+    holds: readonly ContentEntityReference[]
+  ): JournalDocument {
+    if (journalKey(previous) !== journalKey(observed)) throw new Error("复制白板日志来源已变化");
+    const revision = Math.max(previous.revision, observed.revision) + 1;
+    if (!Number.isSafeInteger(revision) || revision < 1) throw new Error("白板日志修订超出范围");
+    const next: JournalDocument = {
+      ...previous,
+      state,
+      revision,
+      hash: stateHash(state),
+      projectedRevision: observed.revision,
+      projectedHash: observed.hash,
+    };
+    this.db.transaction(() => {
+      const current = this.load(journalKey(previous));
+      if (
+        !current ||
+        current.revision !== previous.revision ||
+        current.hash !== previous.hash ||
+        current.projectedRevision !== previous.projectedRevision ||
+        current.projectedHash !== previous.projectedHash
+      )
+        throw new Error("白板复制日志修订冲突");
+      this.db
+        .prepare("INSERT INTO updates VALUES(?,?,?,?,?,?)")
+        .run(
+          journalKey(previous),
+          `replica:${previous.revision}:${observed.hash}`,
+          revision,
+          stateHash(update),
+          Buffer.from(update),
+          next.hash
+        );
+      this.db
+        .prepare(
+          "UPDATE documents SET state=?,revision=?,hash=?,projected_revision=?,projected_hash=? WHERE document_id=?"
+        )
+        .run(
+          Buffer.from(state),
+          revision,
+          next.hash,
+          observed.revision,
+          observed.hash,
+          journalKey(previous)
+        );
+      this.hold(journalKey(previous), holds);
+    })();
+    return next;
+  }
   private hold(documentId: string, references: readonly ContentEntityReference[]): void {
     const insert = this.db.prepare("INSERT OR IGNORE INTO holds VALUES(?,?,?,?)");
     for (const ref of references) insert.run(documentId, ref.sourceId, ref.kind, ref.entityId);

@@ -17,6 +17,7 @@ import {
 } from "@tau/collaboration";
 import { prepareContentContract } from "@tau/db-schema/content-contracts";
 import { withNodeTree } from "@tau/editor-collab";
+import { setCommandBroadcastSink } from "@tau/rpc";
 import ContentTable from "../../tables/content";
 import CardTable from "../../tables/card";
 import ArticleTable from "../../tables/article";
@@ -916,6 +917,15 @@ describe("桌面编辑投影与资产保全", () => {
     db.prepare(
       "INSERT INTO articles(title,content_id,create_time,update_time) VALUES ('正文',7,1,1)"
     ).run();
+    const delivered: { channel: string; title: unknown }[] = [];
+    setCommandBroadcastSink(channel => {
+      delivered.push({
+        channel,
+        title: db.prepare("SELECT title FROM articles WHERE content_id=7").pluck().get(),
+      });
+    });
+    cleanup.push(() => setCommandBroadcastSink(null));
+    session.doc.getText("title").insert(0, "待保存的正文标题");
     const ref = { kind: "document" as const, contentId: 7, createdAt: 1, taskId: "task" };
     const before = readTask(db, ref);
     const result = new TaskAssistantEngine(db).execute(
@@ -933,6 +943,7 @@ describe("桌面编辑投影与资产保全", () => {
     expect(tree.nodeSnapshot("task-title").children?.[0].text).toBe("修改后的任务");
     expect(session.doc.share.has("task-operation-receipts")).toBe(false);
     expect(store.get(`task-receipt:${localId}:${result.operationId}`, null)).not.toBeNull();
+    expect(delivered).toContainEqual({ channel: "article:updated", title: "待保存的正文标题" });
     await validateNodeDocument(session.doc);
     tree.dispose();
   });

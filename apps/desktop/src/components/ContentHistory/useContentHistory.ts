@@ -83,6 +83,7 @@ export function useContentHistory({
     queryKey: [...key, current],
     queryFn: () => api.historyPreview.call(id, current ?? 0),
     enabled: Boolean(id) && isOpen && current !== undefined,
+    refetchInterval: query => (query.state.data?.pendingResourceCount ? 1000 : false),
   });
   const apply = useMutation({
     mutationFn: (action: DocumentHistoryAction) => api.historyApply.call(id, action),

@@ -48,6 +48,7 @@ export interface RuntimeSession {
 export interface ContentProjectionVersion {
   content: number;
   contracts: number;
+  state: number;
 }
 
 export interface CollaborationIpcContext {

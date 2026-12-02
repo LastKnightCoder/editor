@@ -1,5 +1,8 @@
 {
   "title": "Edit history",
+  "resources.unavailable": "Some original attachments cannot be verified. Restoring this version is unavailable.",
+  "resources.pending": "Attachments are downloading. Text is available.",
+  "error.actionPending": "The previous history operation has not been confirmed. Retry it or reopen the document.",
   "empty": "No edit history yet",
   "loading": "Loading…",
   "older": "Load older entries",

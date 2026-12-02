@@ -1,6 +1,13 @@
 import * as Y from "yjs";
 import {
+  canonicalJson,
+  readReference,
+  readText,
+  type RowReference,
+} from "@tau/db-schema/replication";
+import {
   NODE_CONTRACT_PROPERTY,
+  canonicalContractJson,
   validateContentContracts,
   type ContentContractDictionary,
 } from "@tau/db-schema/content-contracts";
@@ -97,8 +104,95 @@ export async function createNodeDocument(
   contracts: ContentContractDictionary,
   options: NodeDocumentOptions = {}
 ): Promise<Y.Doc> {
+  return initializeNodeDocument(identity, content, contracts, options);
+}
+
+/** 完整初始输入相同才共享结构身份，返回后日常输入恢复独立客户端身份。 */
+export async function createInitialNodeDocument(
+  source: { sourceId: string; documentId: string; revision: string },
+  content: SharedContent,
+  contracts: ContentContractDictionary,
+  options: NodeDocumentOptions = {}
+): Promise<Y.Doc> {
+  if (
+    !identifier(source.sourceId) ||
+    !identifier(source.documentId) ||
+    !identifier(source.revision)
+  )
+    throw new CollaborationError("BASELINE_CONFLICT", "首次正文缺少稳定来源与修订", 409);
+  const input = {
+    source: { sourceId: source.sourceId, documentId: source.documentId, revision: source.revision },
+    content: {
+      title: content.title,
+      bannerBg: content.bannerBg,
+      bannerPosition: content.bannerPosition,
+      content: content.content,
+    },
+    contracts,
+  };
+  json(input.source);
+  json(contracts);
+  json({
+    title: content.title,
+    bannerBg: content.bannerBg,
+    bannerPosition: content.bannerPosition,
+  });
+  const inspect = (nodes: ContentNode[], depth: number) => {
+    if (!Array.isArray(nodes) || depth > NODE_TREE_LIMITS.depth)
+      fail("INVALID_DOCUMENT", "首次正文子树无效或超过层级限制");
+    for (const node of nodes) {
+      if (
+        !node ||
+        typeof node !== "object" ||
+        Array.isArray(node) ||
+        Object.getPrototypeOf(node) !== Object.prototype
+      )
+        fail("INVALID_DOCUMENT", "首次正文节点无效");
+      const { children, ...properties } = node;
+      json(properties);
+      if (children !== undefined) inspect(children, depth + 1);
+    }
+  };
+  inspect(content.content, 0);
+  const frozen = JSON.parse(canonicalContractJson(input)) as {
+      source: typeof source;
+      content: SharedContent;
+      contracts: ContentContractDictionary;
+    },
+    validation = { ...options };
+  const hash = Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(canonicalContractJson(["tau-initial-content@1", frozen]))
+      )
+    ),
+    byte => byte.toString(16).padStart(2, "0")
+  ).join("");
+  let sequence = 0;
+  return initializeNodeDocument(
+    { documentId: frozen.source.documentId, baselineId: `initial-content:1:${hash}`, epoch: 0 },
+    frozen.content,
+    frozen.contracts,
+    validation,
+    {
+      clientId: Number.parseInt(hash.slice(0, 13), 16),
+      nextId: () => `initial-${hash}-${sequence++}`,
+    }
+  );
+}
+
+async function initializeNodeDocument(
+  identity: NodeDocumentIdentity,
+  content: SharedContent,
+  contracts: ContentContractDictionary,
+  options: NodeDocumentOptions,
+  initialization?: { readonly clientId: number; readonly nextId: () => string }
+): Promise<Y.Doc> {
   const doc = new Y.Doc({ gc: false });
-  const tree = new NodeTree(doc);
+  const liveClientId = doc.clientID;
+  if (initialization) doc.clientID = initialization.clientId;
+  const tree = new NodeTree(doc, initialization ? { initializationId: initialization.nextId } : {});
   try {
     await tree.installContracts(contracts, null);
     doc.transact(() => {
@@ -114,6 +208,14 @@ export async function createNodeDocument(
       content.content.forEach((node, index) => tree.insertNode(node, null, index, null, true));
     }, null);
     await validateNodeDocument(doc, identity, undefined, options);
+    if (initialization) {
+      doc.clientID = liveClientId;
+      while (doc.store.clients.has(doc.clientID)) {
+        const fresh = new Y.Doc();
+        doc.clientID = fresh.clientID;
+        fresh.destroy();
+      }
+    }
     return doc;
   } catch (error) {
     doc.destroy();
@@ -121,6 +223,61 @@ export async function createNodeDocument(
   } finally {
     tree.dispose();
   }
+}
+
+/** 同一拥有者槽位只生成一份空白结构，返回后编辑恢复随机 clientID。 */
+export async function createKeyedNodeDocument(
+  owner: RowReference,
+  slot: string,
+  paragraphContractId: string,
+  contracts: ContentContractDictionary
+): Promise<Y.Doc> {
+  const reference = readReference(owner);
+  readText(slot);
+  if (slot.length > 256) throw new Error("正文槽位身份无效");
+  const paragraph = contracts[paragraphContractId];
+  if (
+    !paragraph ||
+    paragraph.domain !== "editor-node" ||
+    paragraph.type !== "paragraph" ||
+    paragraph.kind !== "block" ||
+    paragraph.isVoid
+  )
+    throw new Error("正文槽位需要段落契约");
+  const hashBytes = new Uint8Array(
+    await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(canonicalJson(["tau-owned-document@1", reference, slot]))
+    )
+  );
+  const hash = Array.from(hashBytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  let sequence = 0;
+  return initializeNodeDocument(
+    {
+      documentId: `slot:${hash}`,
+      baselineId: `slot-seed:1:${hash}:${paragraphContractId}`,
+      epoch: 0,
+    },
+    {
+      title: "",
+      bannerBg: "",
+      bannerPosition: "center",
+      content: [
+        {
+          type: "paragraph",
+          collabId: `slot-${hash}`,
+          tauContract: paragraphContractId,
+          children: [{ text: "" }],
+        },
+      ],
+    },
+    { [paragraphContractId]: paragraph },
+    {},
+    {
+      clientId: Number.parseInt(hash.slice(0, 8), 16) || 1,
+      nextId: () => `slot-${hash}-${sequence++}`,
+    }
+  );
 }
 
 /** 检查完整候选；调用方仍须在持久化事务内核对修订并安装。 */
@@ -208,6 +365,18 @@ export async function validateNodeTree(
   previous?: Y.Doc,
   options: NodeDocumentOptions = {}
 ): Promise<void> {
+  const dictionary = await validateContentContracts(doc.getMap("node-tree:contracts").toJSON());
+  validateNodeTreeWithContracts(doc, dictionary, rootId, previous, options);
+}
+
+/** 宿主已核验契约摘要时，在短提交事务中复用同一结构校验。 */
+export function validateNodeTreeWithContracts(
+  doc: Y.Doc,
+  dictionary: ContentContractDictionary,
+  rootId = "content",
+  previous?: Y.Doc,
+  options: NodeDocumentOptions = {}
+): void {
   const tree = new NodeTree(doc, { rootId }),
     old = previous && new NodeTree(previous, { rootId });
   try {
@@ -215,7 +384,8 @@ export async function validateNodeTree(
       if (map._start !== null) fail("INVALID_DOCUMENT", "文档映射不能混入序列内容");
     for (const contract of tree.contracts.values())
       if (contract instanceof Y.AbstractType) fail("INVALID_DOCUMENT", "契约必须是不可变 JSON");
-    const dictionary = await validateContentContracts(tree.contracts.toJSON());
+    if (!sharedValueEquals(tree.contracts.toJSON(), dictionary))
+      fail("IMMUTABLE_CONTRACT", "已核验契约与正文不一致");
     if (old)
       for (const [id, value] of old.contracts) {
         if (!sharedValueEquals(value, dictionary[id]))

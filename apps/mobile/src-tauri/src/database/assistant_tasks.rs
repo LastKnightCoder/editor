@@ -1,5 +1,5 @@
 use rusqlite::Transaction;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
@@ -37,10 +37,11 @@ pub(crate) fn recurrence_state(conn: &Connection, todo_id: i64) -> Result<Value,
         .map_err(|e| e.to_string())?;
     for row in rows {
         let (series, date, state) = row.map_err(|e| e.to_string())?;
-        states.insert(
-            format!("{series}/{date}"),
-            serde_json::from_str(&state).map_err(|e| e.to_string())?,
-        );
+        let value: Value = serde_json::from_str(&state).map_err(|e| e.to_string())?;
+        if !value.is_object() {
+            return Err("周期发生状态无效，原资料保留".into());
+        }
+        states.insert(format!("{series}/{date}"), value);
     }
     Ok(json!({"segments":segments,"occurrenceState":states}))
 }
@@ -78,12 +79,48 @@ pub(crate) fn sync_completion(
     date: i64,
     completed: Option<i64>,
     skipped: bool,
+    fallback_created: Option<i64>,
     zone: super::calendar_time::CalendarTimeZone,
-) -> Result<(), String> {
+) -> Result<Option<i64>, String> {
     let day = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()
         + chrono::Duration::days(zone.day(date));
-    conn.execute("UPDATE todo_occurrence_override SET state_json=json_set(state_json,'$.completedAt',?1,'$.skipped',json(?2)),update_time=?3 WHERE todo_item_id IN (SELECT todo_item_id FROM todo_recurrence WHERE id=?4) AND occurrence_date=?5",params![completed,if skipped {"true"} else {"false"},super::common::now_millis(),recurrence_id,day.format("%Y-%m-%d").to_string()]).map_err(|e|e.to_string())?;
-    Ok(())
+    let date_text = day.format("%Y-%m-%d").to_string();
+    let owner=conn.query_row("SELECT r.todo_item_id,t.create_time,h.series_id,CASE WHEN EXISTS(SELECT 1 FROM todo_recurrence_projection_state p WHERE p.todo_item_id=t.id AND p.todo_created_at=t.create_time) THEN NULL ELSE (SELECT create_time FROM todo_recurrence_completion WHERE recurrence_id=r.id AND scheduled_date=?1) END FROM todo_recurrence r JOIN todo_item t ON t.id=r.todo_item_id JOIN todo_recurrence_history h ON h.todo_item_id=t.id AND h.todo_created_at=t.create_time WHERE r.id=?2 AND h.effective_date<=?3 ORDER BY h.effective_date DESC LIMIT 1",params![date,recurrence_id,&date_text],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?,row.get::<_,String>(2)?,row.get::<_,Option<i64>>(3)?))).optional().map_err(|e|e.to_string())?;
+    let Some((todo, created, series, record_created)) = owner else {
+        return Ok(None);
+    };
+    let previous=conn.query_row("SELECT state_json FROM todo_occurrence_override WHERE todo_item_id=?1 AND todo_created_at=?2 AND series_id=?3 AND occurrence_date=?4",params![todo,created,&series,&date_text],|row|row.get::<_,String>(0)).optional().map_err(|e|e.to_string())?;
+    let had_previous = previous.is_some();
+    let mut state = previous
+        .map(|value| serde_json::from_str::<Value>(&value))
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or(json!({}));
+    if !state.is_object() {
+        return Err("周期发生状态无效，原资料保留".into());
+    }
+    let was_active = !state["completedAt"].is_null() || state["skipped"] == true;
+    let prior_created = state
+        .get("completionCreatedAt")
+        .map(|value| value.as_i64().ok_or("完成记录创建时间无效，原资料保留"))
+        .transpose()?;
+    let record_time = if !had_previous {
+        record_created.or(fallback_created)
+    } else if !was_active && (completed.is_some() || skipped) {
+        fallback_created
+    } else {
+        prior_created.or(record_created)
+    };
+    if record_time.is_some_and(|value| !(-9007199254740991..=9007199254740991).contains(&value)) {
+        return Err("完成记录创建时间无效，原资料保留".into());
+    }
+    state["completedAt"] = json!(completed);
+    state["skipped"] = json!(skipped);
+    if let Some(time) = record_time {
+        state["completionCreatedAt"] = json!(time);
+    }
+    conn.execute("INSERT INTO todo_occurrence_override VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(todo_item_id,todo_created_at,series_id,occurrence_date) DO UPDATE SET state_json=excluded.state_json,update_time=excluded.update_time",params![todo,created,series,date_text,state.to_string(),super::common::now_millis()]).map_err(|e|e.to_string())?;
+    Ok(record_time)
 }
 
 pub(crate) fn original_date(
@@ -153,19 +190,20 @@ pub(crate) fn stop_rule(
             |row| row.get::<_, i64>(0),
         )
         .map_err(|e| e.to_string())?;
-    let mut statement=conn.prepare("SELECT c.scheduled_date,c.completed_at,c.skipped FROM todo_recurrence_completion c JOIN todo_recurrence r ON r.id=c.recurrence_id WHERE r.todo_item_id=?1").map_err(|e|e.to_string())?;
+    let mut statement=conn.prepare("SELECT c.scheduled_date,c.completed_at,c.skipped,c.create_time FROM todo_recurrence_completion c JOIN todo_recurrence r ON r.id=c.recurrence_id WHERE r.todo_item_id=?1").map_err(|e|e.to_string())?;
     let records = statement
         .query_map([todo_id], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, Option<i64>>(1)?,
                 row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
             ))
         })
         .map_err(|e| e.to_string())?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
-    for (date, completed, skipped) in records {
+    for (date, completed, skipped, record_created) in records {
         let day = day_string(date);
         if let Some(segment) = segments.iter().rev().find(|entry| {
             entry["effectiveDate"]
@@ -173,13 +211,13 @@ pub(crate) fn stop_rule(
                 .is_some_and(|effective| effective <= day.as_str())
         }) {
             conn.execute(
-                "INSERT OR IGNORE INTO todo_occurrence_override VALUES(?1,?2,?3,?4,?5,?6)",
+                "INSERT INTO todo_occurrence_override VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(todo_item_id,todo_created_at,series_id,occurrence_date) DO UPDATE SET state_json=json_set(todo_occurrence_override.state_json,'$.completionCreatedAt',json_extract(excluded.state_json,'$.completionCreatedAt')) WHERE json_type(todo_occurrence_override.state_json,'$.completionCreatedAt') IS NULL",
                 params![
                     todo_id,
                     created,
                     segment["seriesId"].as_str(),
                     day,
-                    json!({"completedAt":completed,"skipped":skipped!=0}).to_string(),
+                    json!({"completedAt":completed,"skipped":skipped!=0,"completionCreatedAt":record_created}).to_string(),
                     now
                 ],
             )
@@ -192,7 +230,15 @@ pub(crate) fn stop_rule(
         .and_then(|entry| entry["seriesId"].as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    conn.execute("INSERT INTO todo_recurrence_history VALUES(?1,?2,?3,?4,NULL,?5) ON CONFLICT(todo_item_id,todo_created_at,effective_date) DO UPDATE SET rule_json=NULL",params![series,todo_id,created,today,now]).map_err(|e|e.to_string())?;
+    let rule_created = conn
+        .query_row(
+            "SELECT create_time FROM todo_recurrence WHERE todo_item_id=?1",
+            [todo_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    conn.execute("INSERT INTO todo_recurrence_history(series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time,rule_create_time,rule_update_time) VALUES(?1,?2,?3,?4,NULL,?5,?6,?5) ON CONFLICT(todo_item_id,todo_created_at,effective_date) DO UPDATE SET rule_json=NULL,rule_create_time=coalesce(todo_recurrence_history.rule_create_time,excluded.rule_create_time),rule_update_time=excluded.rule_update_time",params![series,todo_id,created,today,now,rule_created]).map_err(|e|e.to_string())?;
     Ok(())
 }
 
@@ -230,7 +276,7 @@ pub(crate) fn record_rule_change(
         .map(str::to_owned)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let rule = json!({"type":recurrence.r#type,"interval":recurrence.interval,"startDate":format(recurrence.start_date),"endDate":recurrence.end_date.map(format),"weekdays":recurrence.weekdays,"monthDay":recurrence.month_day,"yearMonth":recurrence.year_month,"yearDay":recurrence.year_day,"maxOccurrences":recurrence.max_occurrences,"excludeHolidays":recurrence.exclude_holidays});
-    conn.execute("INSERT INTO todo_recurrence_history SELECT ?1,id,create_time,?2,?3,?4 FROM todo_item WHERE id=?5 ON CONFLICT(todo_item_id,todo_created_at,effective_date) DO UPDATE SET rule_json=excluded.rule_json",params![series,date,rule.to_string(),now,recurrence.todo_item_id]).map_err(|e|e.to_string())?;
+    conn.execute("INSERT INTO todo_recurrence_history(series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time,rule_create_time,rule_update_time) SELECT ?1,id,create_time,?2,?3,?4,?6,?7 FROM todo_item WHERE id=?5 ON CONFLICT(todo_item_id,todo_created_at,effective_date) DO UPDATE SET rule_json=excluded.rule_json,rule_create_time=excluded.rule_create_time,rule_update_time=excluded.rule_update_time",params![series,date,rule.to_string(),now,recurrence.todo_item_id,recurrence.create_time,recurrence.update_time]).map_err(|e|e.to_string())?;
     Ok(())
 }
 

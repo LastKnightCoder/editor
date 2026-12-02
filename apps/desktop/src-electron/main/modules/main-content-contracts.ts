@@ -1,7 +1,10 @@
 import type Database from "better-sqlite3";
 import DEFINITIONS_SQL from "@tau/db-schema/schema/main/11_contract_definitions.sql?raw";
 import { validateContentContractsSync } from "@tau/db-schema/content-contracts-node";
-import { readContractDictionaries, storeContractDictionary } from "./content-contract-store";
+import {
+  readContractDictionaries,
+  storeContractDictionary,
+} from "@tau/database-replication/main/content-contract-store";
 import { upgradeWalkDecks } from "./random-walk-storage";
 
 export function needsContentContractStorageUpgrade(db: Database.Database): boolean {

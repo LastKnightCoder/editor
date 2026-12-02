@@ -91,10 +91,31 @@ afterEach(async () => {
   document.body.innerHTML = "";
   mobileLocaleSource.setLocale(originalLocale);
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 async function mount() {
   await act(async () => root.render(<Probe />));
 }
+it("附件等待期间刷新就绪状态，历史正文和选中版本保留且完成后停止轮询", async () => {
+  vi.useFakeTimers();
+  let pending = true;
+  native.preview.mockImplementation(async (sequence, compare) => ({
+    ...detail(sequence, compare),
+    pendingResourceCount: pending ? 1 : 0,
+  }));
+  await mount();
+  await act(async () => button("fullText").click());
+  const editor = document.querySelector('[data-testid="historical-body"]');
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(native.preview).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('[data-testid="historical-body"]')).toBe(editor);
+  pending = false;
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(native.preview).toHaveBeenCalledTimes(3);
+  expect(viewer.mounts).toBe(1);
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(native.preview).toHaveBeenCalledTimes(3);
+});
 it("历史全文与选中版本跨语言保留，既有正文不重读或重建", async () => {
   await mount();
   const select = document.querySelector<HTMLSelectElement>("select");

@@ -1,5 +1,8 @@
 {
   "title": "编辑历史",
+  "resources.unavailable": "部分原附件无法验证，暂不能恢复此版本。",
+  "resources.pending": "附件正在下载，文字可以正常查看。",
+  "error.actionPending": "上次历史操作尚未确认，请先重试或重新打开正文。",
   "empty": "暂无编辑记录",
   "loading": "载入中…",
   "older": "加载更早记录",

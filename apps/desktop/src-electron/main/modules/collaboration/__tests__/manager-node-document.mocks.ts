@@ -29,7 +29,11 @@ vi.mock("../../video-note-index-queue", () => ({
   default: { enqueueTask: vi.fn(), cleanupVideoNoteArtifacts: vi.fn() },
 }));
 vi.mock("../../database", () => ({
-  default: { ...host, getDatabase: (name: string) => host.databases.get(name) },
+  default: {
+    ...host,
+    getDatabase: (name: string) => host.databases.get(name),
+    replicaIncludes: () => false,
+  },
 }));
 vi.mock("../../../utils/PathUtil", () => ({ default: { getAppDir: () => host.dir } }));
 vi.mock("../dev-server", () => ({ getDevelopmentServerUrl: () => host.serverUrl }));

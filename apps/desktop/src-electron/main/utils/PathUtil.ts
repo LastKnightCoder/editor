@@ -1,11 +1,15 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { existsSync } from "node:fs";
 
 const APP_DIR = ".editor";
 
 class PathUtil {
   static getHomeDir(): string {
+    if (process.env.TAU_HOME_DIR) {
+      if (!isAbsolute(process.env.TAU_HOME_DIR)) throw new Error("TAU_HOME_DIR 必须是绝对路径");
+      return process.env.TAU_HOME_DIR;
+    }
     return process.env.HOME || homedir();
   }
 

@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS white_board_contents (
         name TEXT,
         data TEXT,
         ref_count INTEGER DEFAULT 0
-      , img_url TEXT DEFAULT '');
+      , img_url TEXT DEFAULT '', page_key TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_whiteboard_page_key ON white_board_contents(page_key) WHERE page_key IS NOT NULL;
 -- 引用归零的白板页：登记释放时间，超过宽限期且仍无引用时才删除，期间被重新引用（撤销、恢复）即撤销登记
 CREATE TABLE IF NOT EXISTS white_board_content_pending_releases (
   content_id INTEGER PRIMARY KEY,
@@ -190,12 +191,70 @@ CREATE TABLE IF NOT EXISTS operation (
             operation_time INTEGER NOT NULL,
             operation_id INTEGER,
             operation_content_type TEXT,
-            operation_action TEXT
+            operation_action TEXT,
+            subject TEXT
         );
 CREATE TABLE IF NOT EXISTS operation_daily_counts (
-            date TEXT PRIMARY KEY,
-            count INTEGER NOT NULL
+            date TEXT PRIMARY KEY NOT NULL,
+            count INTEGER NOT NULL,
+            start_ms INTEGER,
+            end_ms INTEGER,
+            time_zone TEXT
         );
+CREATE TRIGGER IF NOT EXISTS trg_operation_subject
+AFTER INSERT ON operation
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0 AND NEW.subject IS NULL
+BEGIN
+  INSERT OR IGNORE INTO schema_meta(key,value,updated_at)
+    VALUES('operation_subject_source',lower(hex(randomblob(16))),CAST(strftime('%s','now') AS INTEGER)*1000);
+  UPDATE operation SET subject=(
+    WITH target(name) AS (
+      SELECT CASE NEW.operation_content_type
+        WHEN 'content' THEN 'contents' WHEN 'card' THEN 'cards' WHEN 'article' THEN 'articles'
+        WHEN 'document' THEN 'project_item' WHEN 'document_item' THEN 'project_item' WHEN 'project-item' THEN 'project_item'
+        WHEN 'diary-entry' THEN 'diary_entries' WHEN 'diary-moment' THEN 'diary_segments'
+        WHEN 'daily' THEN 'daily_notes' WHEN 'daily-note' THEN 'daily_notes'
+        WHEN 'whiteboard' THEN 'white_boards' WHEN 'whiteboard-content' THEN 'white_board_contents'
+        WHEN 'data-table' THEN 'data_tables' WHEN 'data-table-view' THEN 'data_table_views'
+        WHEN 'database-item' THEN 'database_item' WHEN 'pdf' THEN 'pdfs'
+        WHEN 'video-note' THEN 'video_notes' WHEN 'video-note-item' THEN 'video_note_item'
+        WHEN 'web-note' THEN 'web_note' WHEN 'web-link' THEN 'web_link' WHEN 'web-clip' THEN 'web_clip'
+        WHEN 'todo' THEN 'todo_item' WHEN 'event' THEN 'calendar_event_records' WHEN 'calendar_event' THEN 'calendar_event_records'
+        WHEN 'pomodoro-session' THEN 'pomodoro_sessions' WHEN 'pomodoro-preset' THEN 'pomodoro_presets'
+        ELSE (SELECT name FROM sqlite_schema s WHERE s.type='table' AND s.name=NEW.operation_content_type
+          AND (SELECT count(*) FROM pragma_table_info(s.name) WHERE pk>0)=1) END
+    )
+    SELECT CASE
+      WHEN NEW.operation_id IS NULL OR NEW.operation_id=0 OR NEW.operation_id=''
+        THEN json_object('v',1,'kind','scope','key',json_array(typeof(NEW.operation_content_type),hex(CAST(NEW.operation_content_type AS BLOB)),typeof(NEW.operation_id),hex(CAST(NEW.operation_id AS BLOB))))
+      WHEN name IS NOT NULL AND typeof(NEW.operation_id) IN ('integer','text')
+        THEN json_object('v',1,'kind','entity','table',name,'target',CAST(NEW.operation_id AS TEXT))
+      ELSE json_object('v',1,'kind','unresolved','source',(SELECT value FROM schema_meta WHERE key='operation_subject_source'),
+        'key',json_array(typeof(NEW.operation_content_type),hex(CAST(NEW.operation_content_type AS BLOB)),typeof(NEW.operation_id),hex(CAST(NEW.operation_id AS BLOB))))
+    END FROM target
+  ) WHERE id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_operation_daily_insert
+AFTER INSERT ON operation
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+BEGIN
+  DELETE FROM operation_daily_counts WHERE end_ms>NEW.operation_time AND start_ms<=NEW.operation_time;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_operation_daily_delete
+AFTER DELETE ON operation
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+BEGIN
+  DELETE FROM operation_daily_counts WHERE end_ms>OLD.operation_time AND start_ms<=OLD.operation_time;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_operation_daily_update
+AFTER UPDATE OF operation_time,operation_id,operation_content_type,subject ON operation
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0 AND
+  (OLD.operation_time IS NOT NEW.operation_time OR OLD.operation_id IS NOT NEW.operation_id OR OLD.operation_content_type IS NOT NEW.operation_content_type OR OLD.subject IS NOT NEW.subject)
+BEGIN
+  DELETE FROM operation_daily_counts WHERE
+    (end_ms>OLD.operation_time AND start_ms<=OLD.operation_time) OR
+    (end_ms>NEW.operation_time AND start_ms<=NEW.operation_time);
+END;
 CREATE TABLE IF NOT EXISTS statistic (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         date TEXT NOT NULL,

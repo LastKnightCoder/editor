@@ -1,22 +1,16 @@
 import { matchingInputDrafts, nodeRetentions } from "../features/collaboration/core/retention";
 import * as Y from "yjs";
 import * as tauri from "../services/tauri";
+import { commitLocalHistoryUpdate } from "../services/commit-local-history";
 import {
   bytesToBase64,
-  base64ToBytes,
   canMergeHistoryEntry,
   readNodeDocument,
   validateNodeDocument,
-  type DocumentHistoryAction,
 } from "@tau/collaboration";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Descendant } from "slate";
-import {
-  createNodeDocument,
-  NodeTree,
-  isCollaborationResource,
-  type ContentNode,
-} from "@tau/collaboration";
+import { NodeTree, isCollaborationResource, type ContentNode } from "@tau/collaboration";
 import { createNodeTreeDocument } from "@tau/editor-collab";
 import { createValueDocument, type EditorDocument, type EditorKit } from "@tau/editor";
 import { mapNodeResources } from "@tau/db-schema/content-resources";
@@ -31,21 +25,32 @@ import { usePageResourceEffect } from "../router/PageResourceScope";
 import { flushRetiredLocalContent, retireLocalContent } from "../services/localContentRetirement";
 import { localHistoryApi, type HistoryApi } from "../features/collaboration/core/document-history";
 import {
+  loadLocalContent,
+  localContentCacheId,
+  projectLocalContent,
+} from "../services/load-local-content";
+import { captureContentWriteContext } from "../services/content-write-context";
+import {
+  LocalContentCheckpoint,
+  type ContentCheckpointBinding,
+  type LocalContentSaveTransport,
+} from "../services/local-content-checkpoint";
+import {
   localizeFragmentResources,
   registerContentResourceSource,
 } from "../features/collaboration/core/resources";
 
 import {
   activeDatabase,
-  databaseGeneration,
   databaseReplacementState,
   subscribeDatabaseReplacement,
 } from "../services/database-runtime";
 
 export type LocalContentDocument = EditorDocument & {
   flush(): Promise<void>;
-  prepareResource(path: string): string;
+  prepareResource(path: string): Promise<string>;
   editHistory?: HistoryApi;
+  checkpoint?: ContentCheckpointBinding;
 };
 
 export const contentLineage = (contentId?: number) => `content:${contentId ?? 0}`;
@@ -58,6 +63,12 @@ export default function useLocalContentDocument(options: {
   kit?: EditorKit;
   guard?: () => void;
   canWrite?: () => boolean;
+  storage?: {
+    load(contentId: number): Promise<ContentDetailResponse>;
+    save: LocalContentSaveTransport;
+  };
+  onInitialized?: (detail: ContentDetailResponse) => void;
+  onStateChange?: () => void;
   onChange: (value: Descendant[], contracts?: ContentContractDictionary) => void;
 }): LocalContentDocument | undefined {
   const latest = useRef(options);
@@ -89,12 +100,7 @@ export default function useLocalContentDocument(options: {
   };
   const writable = canWrite();
   const identity = (value: typeof options) =>
-    JSON.stringify([
-      value.contentId,
-      value.metadata?.librarySourceId,
-      value.metadata?.documentId,
-      value.version,
-    ]);
+    JSON.stringify([value.contentId, value.metadata?.librarySourceId, value.metadata?.documentId]);
   const key = identity(options);
   const revision = useSyncExternalStore(
     mobileContentPlugins.subscribe,
@@ -105,7 +111,8 @@ export default function useLocalContentDocument(options: {
     key: string;
     tree: NodeTree;
     paths: Map<string, string>;
-    prepareResource: (path: string) => string;
+    importResource: (path: string) => Promise<string>;
+    resolveResource: (reference: string) => Promise<string>;
     metadata: tauri.CachedContentSession;
     views: Record<string, Record<string, unknown>>;
     persist: (update?: Uint8Array) => Promise<void>;
@@ -114,6 +121,7 @@ export default function useLocalContentDocument(options: {
     >;
     flush: () => Promise<void>;
     history: HistoryApi;
+    checkpoint: LocalContentCheckpoint;
     map: (
       nodes: ContentNode[],
       transform: (url: string) => string,
@@ -144,6 +152,8 @@ export default function useLocalContentDocument(options: {
     let releaseResourceSource = () => {};
     let flush = async () => {};
     let retirementKey = "";
+    let checkpoint: LocalContentCheckpoint | undefined;
+    let ready = false;
     setStorageError(undefined);
     const paths = new Map<string, string>();
     const contracts = current.metadata.contracts;
@@ -160,7 +170,6 @@ export default function useLocalContentDocument(options: {
           children: map(node.children, transform, dictionary),
         };
       });
-    const content = structuredClone(current.content) as ContentNode[];
     void (async () => {
       assertActive();
       if (
@@ -169,115 +178,37 @@ export default function useLocalContentDocument(options: {
         !current.metadata.revision
       )
         throw new Error("正文来源身份尚未建立");
-      const generation = await databaseGeneration(databaseName);
-      if (cancelled) return;
-      assertActive();
-      const cacheId = `local:${current.metadata.librarySourceId}:${current.metadata.documentId}${generation ? `:${generation}` : ""}`;
+      const context = await captureContentWriteContext(databaseName);
+      const check = () => {
+        assertActive();
+        if (cancelled) throw new Error("CONTENT_SESSION_CHANGED: 正文视图已变化");
+      };
+      check();
+      const cacheId = localContentCacheId(current.metadata, context);
       retirementKey = JSON.stringify([databaseName, replacement.version, cacheId]);
       await flushRetiredLocalContent(retirementKey);
-      if (cancelled) return;
-      assertActive();
-      let cached = await tauri.collabReadCache(cacheId);
-      if (cancelled) return;
-      assertActive();
-      const prepareResource = (path: string) => path;
-      let doc: Y.Doc | undefined;
-      let metadata: tauri.CachedContentSession;
-      if (cached) {
-        const restored = cached;
-        try {
-          if (
-            restored.metadata.source?.librarySourceId !== current.metadata.librarySourceId ||
-            restored.metadata.source?.contentDocumentId !== current.metadata.documentId
-          )
-            throw new Error("本机缓存来源与正文不一致");
-          doc = new Y.Doc({ gc: false });
-          Y.applyUpdate(doc, base64ToBytes(restored.state));
-          for (const update of restored.updates) Y.applyUpdate(doc, base64ToBytes(update));
-          await validateNodeDocument(
-            doc,
-            {
-              documentId: restored.metadata.source.contentDocumentId!,
-              baselineId: restored.metadata.baselineId,
-              epoch: restored.metadata.epoch,
-            },
-            undefined,
-            { allowLocalResources: true }
-          );
-          const resourcePaths = new Map(Object.entries(restored.metadata.resourcePaths ?? {}));
-          const value = map(
-            readNodeDocument(doc).content,
-            reference => resourcePaths.get(reference) ?? reference,
-            doc.getMap("node-tree:contracts").toJSON() as ContentContractDictionary
-          );
-          if (
-            restored.metadata.source.projectionRevision !== current.metadata.revision &&
-            JSON.stringify(value) !== JSON.stringify(current.content)
-          )
-            throw new Error("主库正文已被其他入口更新");
-        } catch (failure) {
-          // 本机缓存可重建：读不出或与主库对不上时备份后按主库重建，不阻断编辑。
-          doc?.destroy();
-          doc = undefined;
-          if (cancelled) return;
-          assertActive();
-          await tauri.collabDiscardCache(
-            cacheId,
-            failure instanceof Error ? failure.message : "本机缓存不可读"
-          );
-          assertActive();
-          cached = null;
-        }
-      }
-      if (cached && doc) {
-        metadata = cached.metadata;
-        paths.clear();
-        for (const [reference, path] of Object.entries(metadata.resourcePaths ?? {})) {
-          paths.set(reference, path);
-        }
-        metadata.source!.projectionRevision = current.metadata.revision;
-      } else {
-        doc = await createNodeDocument(
-          { documentId: current.metadata.documentId, baselineId: crypto.randomUUID(), epoch: 0 },
-          { title: "", bannerBg: "", bannerPosition: "center", content },
-          contracts,
-          { allowLocalResources: true }
+      check();
+      const load = async () => {
+        check();
+        const detail = await (latest.current.storage?.load ?? tauri.getContentDetail)(
+          current.contentId!
         );
-        metadata = {
-          id: cacheId,
-          mode: "local",
-          title: "",
-          ownerId: "local",
-          role: "owner",
-          status: "active",
-          members: [],
-          updatedAt: Date.now(),
-          serverUrl: "",
-          connection: "connected",
-          pending: false,
-          leaving: false,
-          baselineId: String(doc.getMap("meta").get("baselineId")),
-          epoch: 0,
-          source: {
-            databaseName: current.metadata.librarySourceId,
-            librarySourceId: current.metadata.librarySourceId,
-            contentDocumentId: current.metadata.documentId,
-            contentId: current.contentId!,
-            contentCreatedAt: current.metadata.createTime,
-            projectionRevision: current.metadata.revision,
-          },
-        };
-      }
-      metadata.source!.generation = generation;
-      if (cancelled) {
-        doc.destroy();
-        return;
-      }
+        check();
+        return detail;
+      };
+      const { doc, metadata, cached, base, source } = await loadLocalContent({
+        source: current.metadata,
+        context,
+        cacheId,
+        check,
+        load,
+        project: projectLocalContent,
+      });
+      for (const [reference, path] of Object.entries(metadata.resourcePaths ?? {}))
+        paths.set(reference, path);
       let tail = Promise.resolve();
       const pendingUpdates: Uint8Array[] = [];
-      let historyAction:
-        | (DocumentHistoryAction & { targetVersion: string; targetOperationId: string })
-        | undefined;
+      const historicalOrigin = {};
 
       // 本次打开内最新一条编辑记录；重新打开正文时清空，即自动封口
       let historyHead:
@@ -297,22 +228,7 @@ export default function useLocalContentDocument(options: {
       try {
         metadata.resourcePaths = Object.fromEntries(paths);
         assertActive();
-        await tauri.collabWriteCache(
-          {
-            documentId: cacheId,
-            ...nodeRetentions(doc),
-            metadata,
-            state: bytesToBase64(Y.encodeStateAsUpdate(doc)),
-            expectedRevision: cached?.revision,
-            confirmedDrafts: matchingInputDrafts(doc, [...inputDrafts.values()]),
-          },
-          true
-        );
-        assertActive();
-        if (cancelled) {
-          doc.destroy();
-          return;
-        }
+        check();
         const persist = (update: Uint8Array = new Uint8Array()) => {
           if (update.byteLength) pendingUpdates.push(Uint8Array.from(update));
           tail = tail
@@ -320,7 +236,6 @@ export default function useLocalContentDocument(options: {
             .then(async () => {
               assertStorageActive();
               const updates = pendingUpdates.slice();
-              const action = historyAction;
               const observed = updates.length ? Y.snapshot(doc) : undefined;
               const drafts = [...inputDrafts.values()];
               const confirmedDrafts = matchingInputDrafts(doc, drafts);
@@ -329,7 +244,6 @@ export default function useLocalContentDocument(options: {
               const now = Date.now();
               let mergeHead =
                 updates.length &&
-                !action &&
                 historyHead &&
                 canMergeHistoryEntry(
                   {
@@ -343,7 +257,7 @@ export default function useLocalContentDocument(options: {
                   ? historyHead
                   : undefined;
               let mergedState = mergeHead && Y.mergeUpdates([mergeHead.state, merged]);
-              const operationId = action?.operationId ?? crypto.randomUUID();
+              const operationId = crypto.randomUUID();
               await validateNodeDocument(
                 doc,
                 {
@@ -376,9 +290,6 @@ export default function useLocalContentDocument(options: {
                     ? {
                         operationId,
                         checkpoint,
-                        kind: action?.kind,
-                        targetVersion: action?.targetVersion,
-                        targetOperationId: action?.targetOperationId,
                         mergeInto: mergeHead?.operationId,
                         strictGroup: true,
                         mergedState: mergedState && bytesToBase64(mergedState),
@@ -412,17 +323,15 @@ export default function useLocalContentDocument(options: {
               assertStorageActive();
               pendingUpdates.splice(0, updates.length);
               if (updates.length) {
-                historyHead =
-                  checkpoint || action
-                    ? undefined
-                    : {
-                        operationId,
-                        startTime: mergeHead?.startTime ?? now,
-                        time: now,
-                        state: mergedState ?? merged,
-                      };
+                historyHead = checkpoint
+                  ? undefined
+                  : {
+                      operationId,
+                      startTime: mergeHead?.startTime ?? now,
+                      time: now,
+                      state: mergedState ?? merged,
+                    };
               }
-              if (historyAction === action) historyAction = undefined;
               for (const draft of confirmedDrafts) {
                 const key = JSON.stringify([draft.viewId, draft.nodeId, draft.field]);
                 if (inputDrafts.get(key)?.sequence === draft.sequence) inputDrafts.delete(key);
@@ -439,9 +348,15 @@ export default function useLocalContentDocument(options: {
           });
           return tail;
         };
-        const update = (bytes: Uint8Array) => {
+        const update = (bytes: Uint8Array, origin: unknown) => {
+          if (origin === historicalOrigin) {
+            metadata.pending = true;
+            if (ready) latest.current.onStateChange?.();
+            return;
+          }
           metadata.pending = true;
           void persist(bytes).catch(() => {});
+          if (ready) latest.current.onStateChange?.();
         };
         doc.on("update", update);
         dispose = () => doc.off("update", update);
@@ -494,21 +409,89 @@ export default function useLocalContentDocument(options: {
           },
           flush,
           async (bytes, action) => {
-            const length = pendingUpdates.length;
-            historyAction = action;
-            Y.applyUpdate(doc, bytes, "content-history");
-            if (pendingUpdates.length === length) historyAction = undefined;
-            await flush();
+            tail = tail
+              .catch(() => undefined)
+              .then(async () => {
+                check();
+                await commitLocalHistoryUpdate(doc, bytes, {
+                  check,
+                  origin: historicalOrigin,
+                  write: async (state, checkpoint, candidate) =>
+                    tauri.collabWriteCache({
+                      documentId: cacheId,
+                      ...nodeRetentions(candidate),
+                      metadata: {
+                        ...metadata,
+                        title: candidate.getText("title").toString(),
+                        pending: true,
+                      },
+                      state,
+                      history: {
+                        operationId: action.operationId,
+                        kind: action.kind,
+                        targetVersion: action.targetVersion,
+                        targetOperationId: action.targetOperationId,
+                        resourceProofs: action.resourceProofs,
+                        strictGroup: true,
+                        checkpoint,
+                      },
+                    }),
+                });
+                historyHead = undefined;
+              });
+            await tail;
           },
           entry => {
             if (historyHead?.operationId === entry.operationId) historyHead = undefined;
-          }
+          },
+          check
         );
+        checkpoint = new LocalContentCheckpoint(doc, source, base, context, {
+          assertActive: check,
+          load,
+          read: detail => tauri.readContentState(detail, context),
+          flush,
+          paths,
+          initialMetadata: metadata,
+          hasDrafts: () => inputDrafts.size > 0,
+          observed: async (_detail, revision, pending) => {
+            assertStorageActive();
+            if (!metadata.source) throw new Error("正文日志来源缺失");
+            metadata.source.projectionRevision = revision;
+            metadata.pending = pending;
+            metadata.title = doc.getText("title").toString();
+            await persist();
+          },
+        });
+        if (canWrite()) {
+          const initialized = await checkpoint.save(
+            latest.current.storage?.save ?? tauri.updateContent
+          );
+          check();
+          latest.current.onInitialized?.(initialized);
+        } else await checkpoint.receive(source);
+        check();
+        ready = true;
         setLoaded({
           key,
           tree,
           paths,
-          prepareResource,
+          importResource: async reference => {
+            check();
+            const sourceId = metadata.source?.librarySourceId;
+            if (!sourceId) throw new Error("CONTENT_SOURCE_CONFLICT: 附件来源身份缺失");
+            const prepared = await tauri.prepareLibraryResource(context, sourceId, reference);
+            check();
+            return prepared;
+          },
+          resolveResource: async reference => {
+            check();
+            const sourceId = metadata.source?.librarySourceId;
+            if (!sourceId) throw new Error("CONTENT_SOURCE_CONFLICT: 附件来源身份缺失");
+            const path = await tauri.resolveLibraryResource(reference, { context, sourceId });
+            check();
+            return path;
+          },
           map,
           metadata,
           views,
@@ -516,6 +499,7 @@ export default function useLocalContentDocument(options: {
           preserveDraft,
           flush,
           history,
+          checkpoint,
         });
         const restored = map(
           readNodeDocument(doc).content,
@@ -527,6 +511,7 @@ export default function useLocalContentDocument(options: {
             tree.contracts.toJSON() as ContentContractDictionary
           );
       } catch (failure) {
+        checkpoint?.dispose();
         releaseResourceSource();
         dispose();
         tree?.dispose();
@@ -547,7 +532,9 @@ export default function useLocalContentDocument(options: {
       const session = tree;
       if (!session) return;
       retireLocalContent(retirementKey, async () => {
+        await checkpoint?.settle();
         await flush();
+        checkpoint?.dispose();
         releaseResourceSource();
         dispose();
         session.dispose();
@@ -581,7 +568,17 @@ export default function useLocalContentDocument(options: {
             assertActive();
             if (cancelled || loaded.key !== identity(latest.current) || !canWrite())
               throw new Error("粘贴目标已变化");
-            return loaded.map(result, loaded.prepareResource, contracts);
+            const { prepareLibraryContentResources } =
+              await import("../services/library-content-resources");
+            return (
+              await prepareLibraryContentResources(result, contracts, {
+                prepare: reference => loaded.importResource(reference),
+                check: () => {
+                  assertActive();
+                  if (cancelled || !canWrite()) throw new Error("粘贴目标已变化");
+                },
+              })
+            ).content;
           },
           lineage: contentLineage(options.contentId),
           versions: catalog,
@@ -605,10 +602,11 @@ export default function useLocalContentDocument(options: {
           ...source,
           flush: loaded.flush,
           editHistory: loaded.history,
+          checkpoint: loaded.checkpoint,
           prepareResource: path => {
             assertActive();
             if (cancelled || !canWrite()) throw new Error("当前正文不可编辑");
-            return loaded.prepareResource(path);
+            return loaded.importResource(path);
           },
           services: register => {
             source.services?.(register);
@@ -634,6 +632,7 @@ export default function useLocalContentDocument(options: {
             register(IResourceService, {
               ...resources,
               remoteResourceToLocal: async reference => {
+                if (reference.startsWith("tau-resource:")) return loaded.resolveResource(reference);
                 const path = loaded.paths.get(reference) ?? reference;
                 if (isCollaborationResource(path)) throw new Error("来源附件缺少本地映射");
                 return /^https?:\/\//i.test(path) && resources.remoteResourceToLocal
@@ -646,7 +645,7 @@ export default function useLocalContentDocument(options: {
                 const path = await resources.upload(file);
                 assertActive();
                 if (!canWrite()) throw new Error("当前正文不可编辑");
-                return loaded.prepareResource(path);
+                return loaded.importResource(path);
               },
             });
           },
@@ -662,19 +661,29 @@ export default function useLocalContentDocument(options: {
     };
   }, [loaded, key, revision, options.contentId, options.kit, storageError, writable]);
   useEffect(() => {
-    if (!loaded || loaded.key !== key || !options.metadata?.revision || !loaded.metadata.source)
-      return;
-    if (loaded.metadata.source.projectionRevision === options.metadata.revision) return;
-    loaded.metadata.source.projectionRevision = options.metadata.revision;
-    loaded.metadata.pending =
-      JSON.stringify(
-        loaded.map(
-          readNodeDocument(loaded.tree.doc).content,
-          reference => loaded.paths.get(reference) ?? reference
-        )
-      ) !== JSON.stringify(options.metadata.content);
-    void loaded.persist().catch(() => {});
-  }, [loaded, key, options.metadata?.revision]);
+    if (!loaded || loaded.key !== key || !options.metadata?.revision) return;
+    let cancelled = false;
+    void loaded.checkpoint.receive(options.metadata).catch(error => {
+      if (!cancelled) {
+        const message = error instanceof Error ? error.message : "正文状态无法接收，原输入已保留";
+        setStorageError(message);
+        toast.error(message);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    loaded,
+    key,
+    options.metadata?.revision,
+    options.metadata?.stateHash,
+    options.metadata?.stateIntent,
+    options.metadata?.documentTitle,
+  ]);
+  useEffect(() => {
+    if (prepared?.key === key && loaded?.checkpoint.dirty) latest.current.onStateChange?.();
+  }, [prepared, loaded, key]);
   const preview = useMemo(
     () =>
       options.contentId
@@ -700,7 +709,7 @@ export default function useLocalContentDocument(options: {
               }
             ),
             flush: async () => {},
-            prepareResource: (): string => {
+            prepareResource: async (): Promise<string> => {
               throw new Error("当前正文尚未就绪");
             },
           }

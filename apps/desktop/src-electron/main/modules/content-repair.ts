@@ -13,7 +13,9 @@ import { ContentIdentityTable } from "./tables/content-identity";
 import { emitContentWritten } from "./content-events";
 import { findCollaborationBinding } from "./collaboration-guard";
 import { isSupportedContentStorageVersion } from "@tau/db-schema";
-import { readContractDictionary } from "./content-contract-store";
+import { readContractDictionary } from "@tau/database-replication/main/content-contract-store";
+import { ContentDocumentStateTable } from "./tables/content-document-state";
+import { ContentDocumentIntents } from "./tables/content-document-intents";
 
 interface RawContent {
   content: string;
@@ -129,6 +131,8 @@ export async function repairContentForOpen(
     { mode: 0o600 }
   );
   db.transaction(() => {
+    ContentDocumentStateTable.read(db, contentId);
+    ContentDocumentIntents.assertSettled(db, contentId);
     if (!raw.document) ContentIdentityTable.establishBaseline(db);
     ContentDocumentTable.commit(
       db,

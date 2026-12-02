@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS plugin_kv (
 -- 插件记录（context.records）：插件内部的结构化数据，按插件与集合保存 JSON，随主库云同步；
 -- 卸载默认保留，用户选择清理时与该插件的实体一并删除
 CREATE TABLE IF NOT EXISTS plugin_records (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   plugin_id TEXT NOT NULL,
   collection TEXT NOT NULL,
   data TEXT NOT NULL DEFAULT '{}',
@@ -75,7 +75,7 @@ CREATE INDEX IF NOT EXISTS idx_plugin_records_created ON plugin_records(plugin_i
 -- to_kind / to_id 为插件引用的类型与 ID，to_created_at 为建立时目标的创建时间（编号被复用时判为已删除）。
 -- 来源实体删除时一并删除（快照随实体进「最近删除」），目标删除时保留
 CREATE TABLE IF NOT EXISTS plugin_links (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   plugin_id TEXT NOT NULL,
   from_id INTEGER NOT NULL,
   to_kind TEXT NOT NULL,

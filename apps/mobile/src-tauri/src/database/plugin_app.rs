@@ -434,7 +434,7 @@ pub(super) fn grant(
     if selections.len() > MAX_REFS {
         return Err("每次最多 200 项引用".into());
     }
-    let tx = conn.transaction().map_err(sql_error)?;
+    let tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
     let mut picked = vec![];
     for (reference, identity) in selections {
         let located =

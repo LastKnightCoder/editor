@@ -1,4 +1,8 @@
-import { ASSET_PREFIX, isLocalAssetReference } from "./protocol";
+import { ASSET_PREFIX, isLocalAssetReference, isCollaborationResource } from "./protocol";
+import { RESOURCE_REFERENCE_PREFIX } from "@tau/db-schema/replication";
+
+export const isManagedResource = (value: string | undefined): value is string =>
+  Boolean(value && (value.startsWith(RESOURCE_REFERENCE_PREFIX) || isCollaborationResource(value)));
 
 export function isVideoResource(name: string, mime: string): boolean {
   return mime.toLowerCase().startsWith("video/") || /\.(mp4|webm|mov|m4v|mkv|avi|ogv)$/i.test(name);
@@ -44,6 +48,9 @@ const httpUrl = (value: string): boolean => {
 };
 
 export function isSafeResource(value: string, field = ""): boolean {
+  if (value.startsWith(RESOURCE_REFERENCE_PREFIX)) {
+    return false;
+  }
   if (!value || value.startsWith(ASSET_PREFIX) || isLocalAssetReference(value)) return true;
   // bannerBg 可以是颜色或 CSS 渐变；带协议头的值（file:、https: 等）必须是 http(s)，
   // 其余情况只校验其中 url(...) 引用的地址。

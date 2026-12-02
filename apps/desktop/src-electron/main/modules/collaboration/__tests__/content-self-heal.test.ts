@@ -1,4 +1,4 @@
-import { storeContractDictionary } from "../../content-contract-store";
+import { storeContractDictionary } from "@tau/database-replication/main/content-contract-store";
 /** 打开正文时的自愈：主库里缺身份、缺契约或旧格式的正文备份原文后修复落库，而不是拒绝打开。 */
 import Database from "better-sqlite3";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";

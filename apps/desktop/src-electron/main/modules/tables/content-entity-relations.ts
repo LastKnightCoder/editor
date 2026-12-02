@@ -14,23 +14,27 @@ export function applyContentEntityRelations(
   added: readonly ContentEntityRelation[]
 ): void {
   db.transaction(() => {
-    const changes = new Map<string, { reference: ContentEntityReference; delta: number }>();
+    const changes = new Map<
+      string,
+      { reference: ContentEntityReference; id: number; delta: number }
+    >();
     for (const [relations, delta] of [
       [removed, -1],
       [added, 1],
     ] as const) {
       for (const { target } of relations) {
-        const key = JSON.stringify([target.sourceId, target.kind, target.entityId]);
-        const entry = changes.get(key) ?? { reference: target, delta: 0 };
+        if (target.kind !== "data-table" && target.kind !== "whiteboard-content") continue;
+        const id = ContentIdentityTable.resolve(db, target);
+        if (id === null) continue;
+        const key = JSON.stringify([target.kind, id]);
+        const entry = changes.get(key) ?? { reference: target, id, delta: 0 };
         entry.delta += delta;
         changes.set(key, entry);
       }
     }
-    for (const { reference, delta } of changes.values()) {
+    for (const { reference, id, delta } of changes.values()) {
       if (!delta || (reference.kind !== "data-table" && reference.kind !== "whiteboard-content"))
         continue;
-      const id = ContentIdentityTable.resolve(db, reference);
-      if (id === null) continue;
       const table = reference.kind === "data-table" ? "data_tables" : "white_board_contents";
       const count = (
         db.prepare(`SELECT coalesce(ref_count,0) AS count FROM ${table} WHERE id=?`).get(id) as {

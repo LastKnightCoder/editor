@@ -4,6 +4,19 @@ use sha1::{Digest, Sha1};
 #[path = "main_row_ids.rs"]
 mod row_ids;
 
+#[path = "main_replication_keys.rs"]
+mod replication_keys;
+
+#[path = "main_content_history.rs"]
+mod content_history;
+#[path = "whiteboard_page_keys.rs"]
+mod whiteboard_page_keys;
+use super::legacy_history_payload;
+use super::recovery_rows;
+
+#[path = "calendar_record_storage.rs"]
+mod calendar_records;
+
 const MAIN_SCHEMA_SQL: &str = include_str!("../../../../../packages/db-schema/schema/main.sql");
 const INDEX_SCHEMA_SQL: &str = include_str!("../../../../../packages/db-schema/schema/index.sql");
 const INDEX_VEC_TEMPLATE_SQL: &str =
@@ -210,6 +223,7 @@ pub(super) fn needs_main_initialization(conn: &Connection) -> Result<bool, Strin
         || needs_receipt_upgrade(conn)?
         || super::query_database_migration::needs_upgrade(conn)?
         || super::contract_storage::needs_upgrade(conn)?
+        || calendar_records::needs_bootstrap(conn)?
     {
         return Ok(true);
     }
@@ -229,7 +243,8 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("DB_SCHEMA_MIGRATION_FAILED: Failed to set main PRAGMA: {e}"))?;
 
-    if !needs_main_initialization(conn)? {
+    let calendar_bootstrap = calendar_records::needs_bootstrap(conn)?;
+    if !calendar_bootstrap && !needs_main_initialization(conn)? {
         return super::document_task_identities::prepare(conn);
     }
 
@@ -242,7 +257,128 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         let foreign_keys = row_ids::foreign_key_errors(&tx)?;
         row_ids::migrate(&tx, &tables)?;
+        content_history::migrate(&tx)?;
+        whiteboard_page_keys::migrate(&tx)?;
+        replication_keys::migrate(&tx, MAIN_SCHEMA_SQL)?;
+        let identity_index: Option<String> = tx.query_row("SELECT sql FROM sqlite_schema WHERE type='index' AND name='idx_entity_identities_active'", [], |row| row.get(0)).optional().map_err(|e| e.to_string())?;
+        if identity_index.is_some_and(|sql| sql.to_uppercase().contains("CREATE UNIQUE INDEX")) {
+            tx.execute_batch("DROP INDEX idx_entity_identities_active")
+                .map_err(|e| e.to_string())?;
+        }
+        for line in MAIN_SCHEMA_SQL.lines() {
+            if let Some(name) = line
+                .strip_prefix("CREATE TRIGGER IF NOT EXISTS trg_entity_identity_")
+                .and_then(|line| line.strip_suffix("_delete"))
+            {
+                if !name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                {
+                    return Err("实体身份触发器名称无效".into());
+                }
+                tx.execute_batch(&format!(
+                    "DROP TRIGGER IF EXISTS trg_entity_identity_{name}_delete"
+                ))
+                .map_err(|e| e.to_string())?;
+            }
+        }
         upgrade_create_receipts(&tx)?;
+        let operation_columns = tx
+            .prepare("PRAGMA table_info(operation)")
+            .map_err(|e| e.to_string())?
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+        if !operation_columns.is_empty()
+            && !operation_columns.iter().any(|column| column == "subject")
+        {
+            tx.execute_batch("ALTER TABLE operation ADD COLUMN subject TEXT")
+                .map_err(|e| e.to_string())?;
+        }
+        tx.execute_batch("DROP TRIGGER IF EXISTS trg_operation_subject")
+            .map_err(|e| e.to_string())?;
+        let operation_count_columns = tx
+            .prepare("PRAGMA table_info(operation_daily_counts)")
+            .map_err(|e| e.to_string())?
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+        if !operation_count_columns.is_empty() {
+            for (name, kind) in [
+                ("start_ms", "INTEGER"),
+                ("end_ms", "INTEGER"),
+                ("time_zone", "TEXT"),
+            ] {
+                if !operation_count_columns.iter().any(|column| column == name) {
+                    tx.execute_batch(&format!(
+                        "ALTER TABLE operation_daily_counts ADD COLUMN {name} {kind}"
+                    ))
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        tx.execute_batch("DROP INDEX IF EXISTS idx_operation_time;DROP TRIGGER IF EXISTS trg_operation_daily_insert;DROP TRIGGER IF EXISTS trg_operation_daily_update;DROP TRIGGER IF EXISTS trg_operation_daily_delete;").map_err(|e|e.to_string())?;
+        let recurrence_columns = tx
+            .prepare("PRAGMA table_info(todo_recurrence_history)")
+            .map_err(|e| e.to_string())?
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+        if !recurrence_columns.is_empty() {
+            for name in ["rule_create_time", "rule_update_time"] {
+                if !recurrence_columns.iter().any(|column| column == name) {
+                    tx.execute_batch(&format!(
+                        "ALTER TABLE todo_recurrence_history ADD COLUMN {name} INTEGER"
+                    ))
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        let pomodoro_columns = tx
+            .prepare("PRAGMA table_info(pomodoro_sessions)")
+            .map_err(|e| e.to_string())?
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+        if !pomodoro_columns.is_empty()
+            && !pomodoro_columns
+                .iter()
+                .any(|column| column == "calendar_plan")
+        {
+            tx.execute_batch("ALTER TABLE pomodoro_sessions ADD COLUMN calendar_plan TEXT")
+                .map_err(|e| e.to_string())?;
+        }
+        for table in ["calendar_group", "calendar"] {
+            let columns = tx
+                .prepare(&format!("PRAGMA table_info({table})"))
+                .map_err(|e| e.to_string())?
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(|e| e.to_string())?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(|e| e.to_string())?;
+            if !columns.is_empty() && !columns.iter().any(|column| column == "system_key") {
+                tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN system_key TEXT"))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        let document_columns = tx
+            .prepare("PRAGMA table_info(content_documents)")
+            .map_err(|e| e.to_string())?
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| e.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+        if !document_columns.is_empty()
+            && !document_columns
+                .iter()
+                .any(|column| column == "state_established")
+        {
+            tx.execute_batch("ALTER TABLE content_documents ADD COLUMN state_established INTEGER NOT NULL DEFAULT 0 CHECK(state_established IN (0,1))").map_err(|e|e.to_string())?;
+        }
         let columns: Vec<String> = tx
             .prepare("PRAGMA table_info(calendar_event)")
             .map_err(|e| e.to_string())?
@@ -279,12 +415,57 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
                     "TEXT NOT NULL DEFAULT 'none' CHECK(priority IN ('none','low','medium','high'))",
                 ),
                 ("tags", "TEXT NOT NULL DEFAULT '[]'"),
+                ("document_task_origin", "TEXT"),
             ] {
                 if !todo_columns.iter().any(|col| col == name) {
                     tx.execute_batch(&format!(
                         "ALTER TABLE todo_item ADD COLUMN {name} {definition}"
                     ))
                     .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        let note_columns: Vec<String> = tx
+            .prepare("PRAGMA table_info(todo_note_link)")
+            .map_err(|e| e.to_string())?
+            .query_map([], |r| r.get(1))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        if !note_columns.is_empty()
+            && !note_columns
+                .iter()
+                .any(|name| name == "document_task_origin")
+        {
+            tx.execute_batch("ALTER TABLE todo_note_link ADD COLUMN document_task_origin TEXT")
+                .map_err(|e| e.to_string())?;
+        }
+        for (table, additions) in [
+            (
+                "flashcards",
+                vec![
+                    ("schedule_seed", "TEXT"),
+                    (
+                        "suspended",
+                        "INTEGER NOT NULL DEFAULT 0 CHECK(suspended IN (0,1))",
+                    ),
+                ],
+            ),
+            ("flashcard_reviews", vec![("schedule_version", "INTEGER")]),
+        ] {
+            let columns: Vec<String> = tx
+                .prepare(&format!("PRAGMA table_info({table})"))
+                .map_err(|e| e.to_string())?
+                .query_map([], |r| r.get(1))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            if !columns.is_empty() {
+                for (name, kind) in additions {
+                    if !columns.iter().any(|column| column == name) {
+                        tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {kind}"))
+                            .map_err(|e| e.to_string())?;
+                    }
                 }
             }
         }
@@ -302,6 +483,21 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
             }
         }
         for trigger in [
+            "trg_item_reminder_todo_reset",
+            "trg_item_reminder_todo_delete",
+            "trg_item_reminder_event_delete",
+            "trg_calendar_records_insert",
+            "trg_calendar_records_update",
+            "trg_calendar_records_plan_metadata",
+            "trg_calendar_records_plan_time_guard",
+            "trg_calendar_pomodoro_record_source",
+            "trg_calendar_pomodoro_record_update",
+            "content_initial_intent",
+            "content_document_blocks_reset",
+            "content_article_initial_title_intent",
+            "content_project_initial_title_intent",
+            "content_article_title_intent",
+            "content_project_title_intent",
             "calendar_time_legacy_edit",
             "calendar_time_reader_version",
             "calendar_time_first_insert",
@@ -331,6 +527,9 @@ pub fn ensure_main_schema(conn: &Connection) -> Result<(), String> {
         super::contract_storage::upgrade(&tx)?;
         tx.execute_batch(MAIN_SCHEMA_SQL)
             .map_err(|e| format!("DB_SCHEMA_MIGRATION_FAILED: Failed to apply main schema: {e}"))?;
+        calendar_records::bootstrap(&tx, calendar_bootstrap, now_millis())?;
+        tx.execute_batch("UPDATE content_documents SET state_established=1 WHERE state_established=0
+            AND EXISTS(SELECT 1 FROM content_document_states s WHERE s.content_id=content_documents.content_id)").map_err(|e|e.to_string())?;
         super::query_database_migration::upgrade(&tx, now_millis())?;
         if projection_missing {
             tx.execute("UPDATE document_task_projection_state SET ready=0,after_content_id=0,epoch=lower(hex(randomblob(16))) WHERE id='main'",[]).map_err(|e|e.to_string())?;

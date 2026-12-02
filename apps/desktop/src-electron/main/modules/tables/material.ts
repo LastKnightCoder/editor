@@ -10,6 +10,7 @@ import { canonicalContractJson } from "@tau/db-schema/content-contracts";
 import type { ICreateCard } from "@/types";
 import EntityLineageTable from "./entity-lineage";
 import { asynchronousDatabaseCommand } from "../database-command";
+import { prepareReplicaContentInput } from "../content-runtime/resource-input";
 
 const TITLE_CHARS = 80;
 
@@ -107,11 +108,12 @@ export default class MaterialTable {
     card: ICreateCard
   ) {
     const { default: CardTable } = await import("./card");
+    const prepared = await prepareReplicaContentInput(db, card);
     return db.transaction(() => {
       const current = this.resolvePluginRef(db, ref);
       if (canonicalContractJson(current) !== canonicalContractJson(expected))
         throw new Error("材料已变化，请重新获取材料动作");
-      const created = CardTable.createCard(db, card);
+      const created = CardTable.createCard(db, prepared);
       EntityLineageTable.record(db, {
         src: current.ref,
         dst: { kind: "card", id: created.id },

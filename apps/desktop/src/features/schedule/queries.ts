@@ -2,6 +2,7 @@ import { useSystemTimeZone } from "@tau/shared/src/hooks/useSystemTimeZone";
 import { ScheduleError } from "./errors";
 import { useCallback, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useDatabaseQuery } from "@/hooks/useDatabaseQuery";
 import * as calendarCommands from "@/commands/calendar";
 import * as groupCommands from "@/commands/calendar-group";
 import * as todoCommands from "@/commands/todo";
@@ -113,22 +114,26 @@ const EMPTY_CATALOG: CalendarCatalog = { calendars: [], calendarGroups: [] };
 const EMPTY_EVENTS: CalendarEvent[] = [];
 
 export function useCalendarCatalog(enabled = true) {
-  const { database, commands, connectionId } = useScheduleCommands();
+  const { database, connectionId } = useScheduleCommands();
   const connected = useDatabaseConnected();
-  const query = useQuery({
-    queryKey: scheduleKeys.catalog(database, connectionId),
-    queryFn: async (): Promise<CalendarCatalog> => {
-      const [calendars, calendarGroups] = await Promise.all([
-        commands.getAllCalendars(),
-        commands.getAllCalendarGroups(),
-      ]);
-      return { calendars, calendarGroups };
-    },
-    enabled: enabled && connected,
-    staleTime: 30_000,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: true,
-  });
+  const query = useDatabaseQuery(
+    scheduleCommands,
+    { databaseName: database, connectionId },
+    {
+      queryKey: scheduleKeys.catalog(database, connectionId),
+      queryFn: async (commands): Promise<CalendarCatalog> => {
+        const [calendars, calendarGroups] = await Promise.all([
+          commands.getAllCalendars(),
+          commands.getAllCalendarGroups(),
+        ]);
+        return { calendars, calendarGroups };
+      },
+      enabled: enabled && connected,
+      staleTime: 30_000,
+      refetchOnMount: "always",
+      refetchOnWindowFocus: true,
+    }
+  );
   return {
     ...(query.data ?? EMPTY_CATALOG),
     loading: query.isPending,
@@ -146,7 +151,7 @@ function scheduleRange(view: CalendarViewType, date: number) {
 
 export function useCalendarEvents() {
   const timeZone = useSystemTimeZone();
-  const { database, commands, connectionId } = useScheduleCommands();
+  const { database, connectionId } = useScheduleCommands();
   const connected = useDatabaseConnected();
   const catalog = useCalendarCatalog();
   const currentView = useScheduleStore(state => state.currentView);
@@ -156,14 +161,18 @@ export function useCalendarEvents() {
     .map(calendar => calendar.id)
     .sort((a, b) => a - b);
   const { start, end } = scheduleRange(currentView, currentDate);
-  const query = useQuery({
-    queryKey: [...scheduleKeys.events(database, start, end, ids, connectionId), timeZone],
-    queryFn: () => commands.getEventsByDateRange(start, end, ids),
-    enabled: connected && !catalog.loading && ids.length > 0,
-    staleTime: 30_000,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: true,
-  });
+  const query = useDatabaseQuery(
+    scheduleCommands,
+    { databaseName: database, connectionId },
+    {
+      queryKey: [...scheduleKeys.events(database, start, end, ids, connectionId), timeZone],
+      queryFn: commands => commands.getEventsByDateRange(start, end, ids),
+      enabled: connected && !catalog.loading && ids.length > 0,
+      staleTime: 30_000,
+      refetchOnMount: "always",
+      refetchOnWindowFocus: true,
+    }
+  );
   // 延迟删除中的日程先从各视图隐藏
   const deleting = usePendingDeletes(state => state.ids);
   const visible = useMemo(
@@ -351,7 +360,7 @@ export function useCalendarKinds(): Map<number, EventSourceKind> {
 
 /** 当前可见日程里待办来源那部分的完成状态（eventId → source） */
 export function useTodoEventSources(events: CalendarEvent[]) {
-  const { database, commands, connectionId } = useScheduleCommands();
+  const { database, connectionId } = useScheduleCommands();
   const connected = useDatabaseConnected();
   const kinds = useCalendarKinds();
   const ids = useMemo(
@@ -362,12 +371,16 @@ export function useTodoEventSources(events: CalendarEvent[]) {
         .sort((a, b) => a - b),
     [events, kinds]
   );
-  const query = useQuery({
-    queryKey: [...scheduleKeys.sources(database, connectionId), ids],
-    queryFn: () => commands.getCalendarEventSources(ids),
-    enabled: connected && ids.length > 0,
-    staleTime: 30_000,
-  });
+  const query = useDatabaseQuery(
+    scheduleCommands,
+    { databaseName: database, connectionId },
+    {
+      queryKey: [...scheduleKeys.sources(database, connectionId), ids],
+      queryFn: commands => commands.getCalendarEventSources(ids),
+      enabled: connected && ids.length > 0,
+      staleTime: 30_000,
+    }
+  );
   return query.data ?? EMPTY_SOURCES;
 }
 
@@ -409,14 +422,18 @@ export function useToggleTodoEvent() {
 /** 某一天的日程（不依赖日程页视图状态，供番茄「专注于…」等域外入口用）；随 schedule:changed 失效 */
 export function useEventsOfDay(day: number, enabled = true): CalendarEvent[] {
   const timeZone = useSystemTimeZone();
-  const { database, commands, connectionId } = useScheduleCommands();
+  const { database, connectionId } = useScheduleCommands();
   const connected = useDatabaseConnected();
-  const query = useQuery({
-    queryKey: [...scheduleKeys.day(database, day, connectionId), timeZone],
-    queryFn: () => commands.getEventsForDay(day),
-    enabled: enabled && connected,
-    staleTime: 30_000,
-  });
+  const query = useDatabaseQuery(
+    scheduleCommands,
+    { databaseName: database, connectionId },
+    {
+      queryKey: [...scheduleKeys.day(database, day, connectionId), timeZone],
+      queryFn: commands => commands.getEventsForDay(day),
+      enabled: enabled && connected,
+      staleTime: 30_000,
+    }
+  );
   return query.data ?? EMPTY_EVENTS;
 }
 
@@ -424,7 +441,7 @@ const EMPTY_BINDINGS: Record<number, PomodoroEventBinding> = {};
 
 /** 可见日程里番茄事件所属会话的绑定（番茄事件 id → 绑定），用于把专注收进绑定事件 */
 export function usePomodoroBindings(events: CalendarEvent[]) {
-  const { database, commands, connectionId } = useScheduleCommands();
+  const { database, connectionId } = useScheduleCommands();
   const connected = useDatabaseConnected();
   const roles = useCalendarRoles();
   const ids = useMemo(
@@ -435,12 +452,16 @@ export function usePomodoroBindings(events: CalendarEvent[]) {
         .sort((a, b) => a - b),
     [events, roles]
   );
-  const query = useQuery({
-    queryKey: [...scheduleKeys.pomodoroBindings(database, connectionId), ids],
-    queryFn: () => commands.getPomodoroEventBindings(ids),
-    enabled: connected && ids.length > 0,
-    staleTime: 30_000,
-  });
+  const query = useDatabaseQuery(
+    scheduleCommands,
+    { databaseName: database, connectionId },
+    {
+      queryKey: [...scheduleKeys.pomodoroBindings(database, connectionId), ids],
+      queryFn: commands => commands.getPomodoroEventBindings(ids),
+      enabled: connected && ids.length > 0,
+      staleTime: 30_000,
+    }
+  );
   return query.data ?? EMPTY_BINDINGS;
 }
 
@@ -451,16 +472,20 @@ const EMPTY_SCHEDULES: Record<number, TodoScheduleSummary> = {};
  * 随 schedule:changed 失效。now 取分钟粒度，避免每次渲染都换查询键。
  */
 export function useTodoSchedules(todoIds: number[], enabled = true) {
-  const { database, commands, connectionId } = useScheduleCommands();
+  const { database, connectionId } = useScheduleCommands();
   const connected = useDatabaseConnected();
   const ids = useMemo(() => [...new Set(todoIds)].sort((a, b) => a - b), [todoIds]);
   const minute = Math.floor(Date.now() / 60_000);
-  const query = useQuery({
-    queryKey: [...scheduleKeys.todoSchedules(database, connectionId), ids, minute],
-    queryFn: () => commands.getTodoSchedules(ids, minute * 60_000),
-    enabled: enabled && connected && ids.length > 0,
-    staleTime: 30_000,
-    placeholderData: previous => previous,
-  });
+  const query = useDatabaseQuery(
+    scheduleCommands,
+    { databaseName: database, connectionId },
+    {
+      queryKey: [...scheduleKeys.todoSchedules(database, connectionId), ids, minute],
+      queryFn: commands => commands.getTodoSchedules(ids, minute * 60_000),
+      enabled: enabled && connected && ids.length > 0,
+      staleTime: 30_000,
+      placeholderData: previous => previous,
+    }
+  );
   return query.data ?? EMPTY_SCHEDULES;
 }

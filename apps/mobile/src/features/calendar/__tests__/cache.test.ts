@@ -17,6 +17,7 @@ describe("来源域写入失效日历缓存", () => {
     ["删除周期规则", () => tauri.todoDeleteRecurrence(1)],
     ["删除待办", () => tauri.todoDeleteItemCascade(1)],
     ["完成番茄钟", () => tauri.pomodoroStopSession()],
+    ["调整番茄时长", () => tauri.pomodoroUpdateSession(1, 45 * 60_000)],
     ["删除番茄记录", () => tauri.pomodoroDeleteSession(1)],
   ] as const)("%s 后已挂载的日历立即刷新", async (_name, mutate) => {
     const client = getQueryClient();
@@ -50,6 +51,11 @@ describe("来源域写入失效日历缓存", () => {
     await tauri.pomodoroStopSession();
     expect(invoke).toHaveBeenCalledWith("pomodoro_stop_session", {
       payload: { asComplete: true },
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    await tauri.pomodoroUpdateSession(7, 60_000);
+    expect(invoke).toHaveBeenCalledWith("pomodoro_update_session", {
+      payload: { sessionId: 7, focusMs: 60_000 },
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
   });

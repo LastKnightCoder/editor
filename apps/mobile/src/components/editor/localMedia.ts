@@ -4,6 +4,7 @@ import * as tauri from "../../services/tauri";
 import { base64ToUint8Array } from "../../utils/base64";
 import { logPerf } from "../../utils/perf";
 import { isCollaborationResource } from "@tau/collaboration";
+import { RESOURCE_REFERENCE_PREFIX } from "@tau/db-schema/replication";
 
 const KNOWN_DIRECT_SOURCE_PATTERN = /^(data:|blob:|asset:|tauri:|file:|http:\/\/asset\.localhost)/i;
 const isManagedMediaSource = (source: string): boolean => isCollaborationResource(source);
@@ -147,6 +148,12 @@ export async function resolveLocalMediaSource(
   const normalizedSource = source.trim();
   if (!normalizedSource) {
     return normalizedSource;
+  }
+  if (normalizedSource.startsWith(RESOURCE_REFERENCE_PREFIX)) {
+    const path = await (options.resolveResource ?? tauri.resolveLibraryResource)(normalizedSource);
+    if (path.startsWith(RESOURCE_REFERENCE_PREFIX) || isCollaborationResource(path))
+      throw new Error("RESOURCE_PENDING: 附件尚未完整接收");
+    return resolveLocalMediaSource(path, { thumbnail: options.thumbnail });
   }
   if (isManagedMediaSource(normalizedSource)) {
     if (!options.resolveResource) throw new Error("协作图片缺少所属文档会话");

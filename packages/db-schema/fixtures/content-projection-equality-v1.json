@@ -1,0 +1,80 @@
+[
+  {
+    "name": "默认文本类型及键序",
+    "previous": [{ "type": "paragraph", "collabId": "p", "children": [{ "text": "原文" }] }],
+    "next": [
+      {
+        "children": [{ "type": "formatted", "text": "原文" }],
+        "collabId": "p",
+        "type": "paragraph"
+      }
+    ],
+    "equal": true
+  },
+  {
+    "name": "空文本类型仍采用默认",
+    "previous": [{ "text": "原文", "type": null }],
+    "next": [{ "text": "原文" }],
+    "equal": true
+  },
+  {
+    "name": "实际文字变化",
+    "previous": [{ "text": "甲" }],
+    "next": [{ "text": "乙" }],
+    "equal": false
+  },
+  {
+    "name": "文字格式变化",
+    "previous": [{ "text": "甲", "bold": true }],
+    "next": [{ "text": "甲" }],
+    "equal": false
+  },
+  {
+    "name": "自定义文本类型不可丢弃",
+    "previous": [{ "text": "甲", "type": "source-text" }],
+    "next": [{ "text": "甲" }],
+    "equal": false
+  },
+  {
+    "name": "元素类型不是默认文本类型",
+    "previous": [{ "children": [{ "text": "甲" }] }],
+    "next": [{ "type": "paragraph", "children": [{ "text": "甲" }] }],
+    "equal": false
+  },
+  {
+    "name": "节点顺序仍有语义",
+    "previous": [
+      { "collabId": "a", "children": [] },
+      { "collabId": "b", "children": [] }
+    ],
+    "next": [
+      { "collabId": "b", "children": [] },
+      { "collabId": "a", "children": [] }
+    ],
+    "equal": false
+  },
+  {
+    "name": "业务属性内部不归一化文本",
+    "previous": [{ "children": [], "data": { "children": [{ "text": "甲" }] } }],
+    "next": [{ "children": [], "data": { "children": [{ "text": "甲", "type": "formatted" }] } }],
+    "equal": false
+  },
+  {
+    "name": "显式空属性保留语义",
+    "previous": [{ "text": "甲", "color": null }],
+    "next": [{ "text": "甲" }],
+    "equal": false
+  },
+  {
+    "name": "数值表示与对象键序",
+    "previous": [{ "text": "甲", "data": { "ratio": 2.0, "count": 1 } }],
+    "next": [{ "data": { "count": 1, "ratio": 2 }, "text": "甲" }],
+    "equal": true
+  },
+  {
+    "name": "不改变Unicode字符",
+    "previous": [{ "text": "é" }],
+    "next": [{ "text": "é" }],
+    "equal": false
+  }
+]

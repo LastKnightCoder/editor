@@ -22,6 +22,36 @@ vi.mock("../../user-setting", () => ({ default: {} }));
 afterEach(() => vi.restoreAllMocks());
 
 describe("个人记忆的真实资料来源", () => {
+  it("活动按已核验目标读取，旧原地址不连接到当前同号正文", () => {
+    const db = new Database(":memory:");
+    try {
+      db.exec(mainSchema);
+      db.exec(
+        "INSERT INTO contents(id,create_time,update_time,content,count,ref_count)VALUES(1,1,2,'[]',0,1),(9,1,2,'[]',0,1)"
+      );
+      const at = Date.now() - 1000;
+      const insert = db.prepare(
+        "INSERT INTO operation(operation_time,operation_id,operation_content_type,operation_action,subject)VALUES(?,1,'content','update',?)"
+      );
+      insert.run(at, JSON.stringify({ v: 1, kind: "entity", table: "contents", target: "9" }));
+      insert.run(
+        at,
+        JSON.stringify({
+          v: 1,
+          kind: "legacy",
+          source: "old",
+          key: ["text", "636F6E74656E74", "integer", "31"],
+        })
+      );
+      const sources = new LibraryMemorySources(db),
+        rows = sources.list("activity", "", 10);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].id).toMatch(/^9:/);
+      expect(sources.head({ kind: "activity", id: rows[0].id.replace(/^9:/, "1:") })).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
   it("只把真实更新流水按日聚合为编辑活动，不把新建和卡片知识当作用户经历", () => {
     const db = new Database(":memory:");
     const recorded: string[] = [];

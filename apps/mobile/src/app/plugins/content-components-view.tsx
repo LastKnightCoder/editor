@@ -198,7 +198,8 @@ function LocalBody(props: BodyProps) {
           contentRef,
           payload.content as Descendant[],
           payload.contracts ?? {},
-          payload.expectedRevision
+          payload.expectedRevision,
+          payload.snapshot
         );
       },
     }),
@@ -210,6 +211,7 @@ function LocalBody(props: BodyProps) {
     canWrite,
     saveMode: state.access?.writable ? "direct" : false,
     beforeSave: () => documentRef.current?.flush() ?? Promise.resolve(),
+    checkpoint: () => documentRef.current?.checkpoint,
     onLoaded: setMetadata,
     onSaved: setMetadata,
     refreshKey: state.snapshot.document.revision ?? undefined,
@@ -223,6 +225,9 @@ function LocalBody(props: BodyProps) {
     guard,
     canWrite,
     onChange: editing.handleEditorContentChange,
+    onStateChange: editing.handleStateChange,
+    onInitialized: editing.acceptInitialized,
+    storage: transport,
   });
   documentRef.current = document;
   const { flushNow } = editing;

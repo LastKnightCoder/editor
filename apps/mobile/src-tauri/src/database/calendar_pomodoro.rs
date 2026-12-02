@@ -1,11 +1,9 @@
-// 番茄钟 ⇄ 日历桥（对齐桌面 modules/pomodoro.ts 的 createCalendarEventForSession /
-// splitCrossDaySession / 会话删除清理）。被 pomodoro_active / pomodoro_history 在事务内调用，
-// 不暴露 Tauri command。两端一致性关键：纯移动端完成的会话必须落日历事件，
-// 否则整库同步到桌面后统计口径永久分叉（迁移方案 §5.4）。
+// 完成会话在同一事务创建历史日程与映射；接收安装不重复执行来源生成。
 
 use rusqlite::{params, OptionalExtension, Transaction};
 
 use crate::database::calendar_time::CalendarTimeZone;
+use crate::database::common::release_content_reference;
 use crate::database::common::{now_millis, write_operation};
 use crate::database::todo_calendar_sync::ensure_todo_calendars;
 
@@ -13,33 +11,49 @@ const POMODORO_CALENDAR_TITLE: &str = "番茄钟";
 const POMODORO_CALENDAR_COLOR: &str = "red";
 const DAY_END_MINUTE: i64 = 24 * 60 - 1;
 
-struct CalendarEventSegment {
-    start_date: i64,
+pub(super) struct CalendarEventSegment {
+    pub(super) start_date: i64,
     /// 对齐桌面 splitCrossDaySession：跨天段是单日事件，endDate = 当天；同日段为 None
-    end_date: Option<i64>,
-    start_time: i64,
-    end_time: i64,
+    pub(super) end_date: Option<i64>,
+    pub(super) start_time: i64,
+    pub(super) end_time: i64,
 }
 
 // 对齐桌面 splitCrossDaySession：按本地日界切段。
 // 同一天 → 单段 [startMin, endMin]；跨天 → 首段到 23:59、中间整天、尾段从 00:00。
-fn split_cross_day_session(
+pub(super) fn split_cross_day_session(
     start_time: i64,
     end_time: i64,
     time_zone: CalendarTimeZone,
-) -> Vec<CalendarEventSegment> {
+) -> Result<Vec<CalendarEventSegment>, String> {
+    use chrono::TimeZone;
+    if end_time < start_time
+        || end_time.abs_diff(start_time) > 4095 * 86_400_000
+        || time_zone
+            .0
+            .timestamp_millis_opt(start_time)
+            .single()
+            .is_none()
+        || time_zone
+            .0
+            .timestamp_millis_opt(end_time)
+            .single()
+            .is_none()
+    {
+        return Err("番茄钟时间范围无效或超过片段预算，原资料保留".into());
+    }
     let start_day = time_zone.day(start_time);
     let end_day = time_zone.day(end_time);
     let day_start = |day: i64| time_zone.day_start(day);
     let minute_of = |ts: i64, _day: i64| time_zone.minute(ts);
 
     if start_day == end_day {
-        return vec![CalendarEventSegment {
+        return Ok(vec![CalendarEventSegment {
             start_date: day_start(start_day),
             end_date: None,
             start_time: minute_of(start_time, start_day),
             end_time: minute_of(end_time, start_day),
-        }];
+        }]);
     }
 
     let mut segments = vec![CalendarEventSegment {
@@ -50,6 +64,10 @@ fn split_cross_day_session(
     }];
     let mut cursor = start_day + 1;
     while cursor < end_day {
+        if time_zone.day(day_start(cursor)) != cursor {
+            cursor += 1;
+            continue;
+        }
         segments.push(CalendarEventSegment {
             start_date: day_start(cursor),
             end_date: Some(day_start(cursor)),
@@ -64,7 +82,7 @@ fn split_cross_day_session(
         start_time: 0,
         end_time: minute_of(end_time, end_day),
     });
-    segments
+    Ok(segments)
 }
 
 // 系统分组下的「番茄钟」日历：不存在则创建（含系统分组 ensure，方案 §5.4；
@@ -77,8 +95,8 @@ fn ensure_pomodoro_calendar(tx: &Transaction<'_>) -> Result<i64, String> {
         .query_row(
             "SELECT c.id FROM calendar c \
              JOIN calendar_group g ON g.id = c.group_id \
-             WHERE c.title = ?1 AND g.is_system = 1 ORDER BY c.id ASC LIMIT 1",
-            params![POMODORO_CALENDAR_TITLE],
+             WHERE c.system_key='pomodoro:calendar' AND g.system_key='calendar:system'",
+            [],
             |row| row.get(0),
         )
         .optional()
@@ -89,7 +107,7 @@ fn ensure_pomodoro_calendar(tx: &Transaction<'_>) -> Result<i64, String> {
     // 系统分组：todo 侧 ensure 已保证存在；取 is_system=1 的第一个
     let system_group_id: i64 = tx
         .query_row(
-            "SELECT id FROM calendar_group WHERE is_system = 1 ORDER BY id ASC LIMIT 1",
+            "SELECT id FROM calendar_group WHERE system_key='calendar:system'",
             [],
             |row| row.get(0),
         )
@@ -99,8 +117,8 @@ fn ensure_pomodoro_calendar(tx: &Transaction<'_>) -> Result<i64, String> {
     tx.execute(
         "
         INSERT INTO calendar
-        (create_time, update_time, title, color, description_content_id, archived, pinned, visible, order_index, group_id)
-        VALUES (?1, ?1, ?2, ?3, 0, 0, 0, 1, 0, ?4)
+        (create_time, update_time, title, color, description_content_id, archived, pinned, visible, order_index, group_id,system_key)
+        VALUES (?1, ?1, ?2, ?3, 0, 0, 0, 1, 0, ?4,'pomodoro:calendar')
         ",
         params![now, POMODORO_CALENDAR_TITLE, POMODORO_CALENDAR_COLOR, system_group_id],
     )
@@ -118,10 +136,27 @@ pub fn create_calendar_events_for_session(
     session_end: i64,
     time_zone: CalendarTimeZone,
 ) -> Result<(), String> {
+    let canonical: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='calendar_event_records')",[],|row|row.get(0)).map_err(|e|e.to_string())?;
+    let table = if canonical {
+        "calendar_event_records"
+    } else {
+        "calendar_event"
+    };
+    let existing: (i64, i64) = tx.query_row(
+        &format!("SELECT count(*),coalesce(sum(NOT EXISTS(SELECT 1 FROM {table} e WHERE e.id=m.calendar_event_id)),0) FROM pomodoro_calendar_mapping m WHERE pomodoro_session_id=?1"),
+        params![session_id],
+        |row| Ok((row.get(0)?,row.get(1)?)),
+    ).map_err(|error|format!("POMODORO_CALENDAR_FAILED: {error}"))?;
+    if existing.1 > 0 {
+        return Err("POMODORO_CALENDAR_FAILED: 历史日程缺失，保留来源并恢复后再重试".into());
+    }
+    if existing.0 > 0 {
+        return Ok(());
+    }
     let calendar_id = ensure_pomodoro_calendar(tx)?;
     let now = now_millis();
     let title = format!("🍅 {preset_name}");
-    for segment in split_cross_day_session(session_start, session_end, time_zone) {
+    for segment in split_cross_day_session(session_start, session_end, time_zone)? {
         tx.execute(
             "
             INSERT INTO calendar_event
@@ -185,14 +220,40 @@ pub fn delete_calendar_events_for_session(
     }
     let now = now_millis();
     for event_id in event_ids {
-        // 番茄钟事件 detail_content_id 恒为 0，无内容清理；
-        // 系统日历事件不受用户写保护约束（这是系统自身的清理路径）
+        let canonical:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='calendar_event_records')",[],|row|row.get(0)).map_err(|e|e.to_string())?;
+        let content = if canonical {
+            tx.query_row(
+                "SELECT coalesce(detail_content_id,0) FROM calendar_event_records WHERE id=?1",
+                params![event_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(0)
+        } else {
+            0
+        };
+        if content > 0 {
+            release_content_reference(tx, content)?;
+        }
         write_operation(tx, "calendar_event", "delete", event_id, now)?;
         tx.execute(
             "DELETE FROM calendar_event WHERE id = ?1",
             params![event_id],
         )
         .map_err(|e| format!("POMODORO_CALENDAR_FAILED: Failed to delete event: {e}"))?;
+        if canonical {
+            tx.execute(
+                "DELETE FROM calendar_event_records WHERE id=?1",
+                params![event_id],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute(
+                "DELETE FROM calendar_event_origins WHERE calendar_event_id=?1",
+                params![event_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
@@ -200,6 +261,64 @@ pub fn delete_calendar_events_for_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deleting_a_session_releases_hidden_historical_notes_once_and_rolls_back_on_failure() {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::database::migrator::ensure_main_schema(&db).unwrap();
+        db.execute_batch("INSERT INTO calendar(id,title,color,create_time,update_time)VALUES(1,'history','red',1,1);INSERT INTO contents(id,content,ref_count,create_time,update_time)VALUES(5,'[]',1,1,1);INSERT INTO pomodoro_sessions(id,preset_id,start_time,end_time,status,create_time,update_time,calendar_plan)VALUES(1,1,0,100,'completed',1,1,'[]');INSERT INTO calendar_event(id,calendar_id,title,detail_content_id,start_date,create_time,update_time)VALUES(10,1,'retained label',5,0,1,1);INSERT INTO pomodoro_calendar_mapping(pomodoro_session_id,calendar_event_id,create_time)VALUES(1,10,1);UPDATE replica_install_context SET active=1 WHERE id='main';DELETE FROM calendar_event WHERE id=10;UPDATE replica_install_context SET active=0 WHERE id='main';CREATE TRIGGER fail_hidden_cleanup BEFORE DELETE ON calendar_event_records BEGIN SELECT RAISE(ABORT,'hidden-cleanup-failure');END").unwrap();
+        {
+            let tx = db.transaction().unwrap();
+            assert!(delete_calendar_events_for_session(&tx, 1)
+                .unwrap_err()
+                .contains("hidden-cleanup-failure"));
+        }
+        assert_eq!(
+            db.query_row("SELECT ref_count FROM contents WHERE id=5", [], |row| row
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM pomodoro_calendar_mapping",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        db.execute_batch("DROP TRIGGER fail_hidden_cleanup")
+            .unwrap();
+        let tx = db.transaction().unwrap();
+        delete_calendar_events_for_session(&tx, 1).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            db.query_row("SELECT ref_count FROM contents WHERE id=5", [], |row| row
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM calendar_event_records", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM content_pending_releases WHERE content_id=5",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+    }
     use rusqlite::Connection;
 
     const TZ_UTC8: CalendarTimeZone = CalendarTimeZone(chrono_tz::Asia::Shanghai);
@@ -212,13 +331,13 @@ mod tests {
             CREATE TABLE calendar_group (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, is_system INTEGER,
                 order_index INTEGER, create_time INTEGER, update_time INTEGER,
-                parent_group_id INTEGER
+                parent_group_id INTEGER, system_key TEXT
             );
             CREATE TABLE calendar (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, color TEXT,
                 description_content_id INTEGER, archived INTEGER, pinned INTEGER,
                 visible INTEGER, order_index INTEGER, group_id INTEGER,
-                create_time INTEGER, update_time INTEGER
+                create_time INTEGER, update_time INTEGER, system_key TEXT
             );
             CREATE TABLE calendar_event (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, create_time INTEGER, update_time INTEGER,
@@ -290,8 +409,20 @@ mod tests {
         // 本地 9/15 23:00 → 9/16 01:00（UTC 15:00 → 17:00）
         let start = 1757948400_000; // 2025-09-15T15:00:00Z
         let end = 1757955600_000; // 2025-09-15T17:00:00Z
-        let (connection, segments) =
+        let (mut connection, segments) =
             insert_session_event(connection, start, end, "熬夜赶工", TZ_UTC8);
+        let changes: i64 = connection
+            .query_row("SELECT total_changes()", [], |row| row.get(0))
+            .unwrap();
+        let tx = connection.transaction().unwrap();
+        create_calendar_events_for_session(&tx, 100, "改名后的预设", start, end, TZ_UTC8).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            connection
+                .query_row("SELECT total_changes()", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            changes
+        );
         assert_eq!(segments.len(), 2);
         let day15 = TZ_UTC8.day(start);
         let day16 = TZ_UTC8.day(end);

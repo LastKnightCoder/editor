@@ -14,6 +14,8 @@ import resolveVersions from "@tau/db-schema/src/history-archive/resolve-versions
 import listVersions from "@tau/db-schema/src/history-archive/list.sql?raw";
 import read from "@tau/db-schema/src/history-archive/read.sql?raw";
 import type { CollaborationLocalStore } from "../collaboration/local-store";
+import { prepareHistoryBackup } from "./history-backup";
+import { decodeLegacyHistoryPayload } from "../legacy-history-payload";
 
 // The cache is attached only while the synchronous transfer holds both SQLite write locks.
 export function captureLibraryHistory(
@@ -21,14 +23,38 @@ export function captureLibraryHistory(
   store: CollaborationLocalStore,
   id?: string,
   replacing = false,
-  preview?: number
+  preview?: number,
+  publication?: { contentId: number; stateHash: string }
 ) {
+  const encodedBackup = prepareHistoryBackup(store.db);
+  if (encodedBackup)
+    db.function("tau_history_payload", { deterministic: true }, (codec, bytes) => {
+      if (typeof codec !== "string" || !(bytes instanceof Uint8Array))
+        throw new Error("历史备份载荷无效");
+      return decodeLegacyHistoryPayload(codec, bytes);
+    });
   db.prepare("ATTACH DATABASE ? AS history_cache").run(store.db.name);
   try {
     db.transaction(() => {
+      if (
+        publication &&
+        !db
+          .prepare(`SELECT 1 FROM content_document_states s JOIN content_documents d USING(content_id)
+        WHERE s.content_id=? AND d.document_id=? AND s.state_hash=? AND s.projection_revision=d.revision
+        AND NOT EXISTS(SELECT 1 FROM content_document_intents i WHERE i.content_id=s.content_id)`)
+          .get(publication.contentId, id, publication.stateHash)
+      )
+        throw new Error("历史归档期间正文检查点已变化，原材料保留");
       db.exec(documents);
       db.prepare(selectDocuments.replaceAll("?1", "@id")).run({ id: id ?? null });
-      db.exec(recover);
+      db.exec(
+        encodedBackup
+          ? recover.replaceAll(
+              "b.state",
+              "CASE WHEN b.state IS NULL THEN NULL ELSE tau_history_payload(b.payload_codec,b.state) END"
+            )
+          : recover
+      );
       for (const input of [closedInput, desktopInput]) {
         db.exec(input);
         db.exec(resolveVersions);
@@ -37,21 +63,34 @@ export function captureLibraryHistory(
           "DROP VIEW temp.history_payload; DROP VIEW temp.history_input; DROP VIEW temp.history_raw"
         );
       }
-      if (!id || preview !== undefined)
+      if (!id || preview !== undefined || publication)
         db.prepare(`UPDATE history_cache.document_history_entries AS e SET metadata=json_set(metadata,'$.sealed',json('true'))
         WHERE document_id IN (SELECT cache_id FROM temp.history_documents) AND sequence=(
           SELECT MAX(sequence) FROM history_cache.document_history_entries WHERE document_id=e.document_id
         ) AND json_extract(metadata,'$.kind')='edit' AND json_extract(metadata,'$.sealed') IS NOT 1
         AND (@all OR EXISTS(SELECT 1 FROM content_history_versions v JOIN temp.history_documents d USING(document_id) WHERE d.cache_id=e.document_id AND v.sequence=@seq AND json_extract(v.metadata,'$.operationId')=e.operation_id))`).run(
-          { all: id ? 0 : 1, seq: preview ?? -1 }
+          { all: !id || publication ? 1 : 0, seq: preview ?? -1 }
         );
-      if (!id || preview !== undefined)
+      if (!id || preview !== undefined || publication)
         db.prepare(fixVersions.replaceAll("?1", "@seq")).run({ seq: preview ?? null });
-      if (replacing) db.exec(preserve);
+      if (publication)
+        db.prepare(`INSERT INTO content_document_history_receipts(content_id,state_hash)VALUES(?,?)
+          ON CONFLICT(content_id) DO UPDATE SET state_hash=excluded.state_hash WHERE state_hash<>excluded.state_hash`).run(
+          publication.contentId,
+          publication.stateHash
+        );
+      if (replacing)
+        db.exec(
+          encodedBackup
+            ? preserve
+                .replace("metadata,state,retired)", "metadata,state,retired,payload_codec)")
+                .replace("v.state,v.retired", "v.state,v.retired,'raw'")
+            : preserve
+        );
       db.exec("DROP TABLE temp.history_documents");
     }).immediate();
   } finally {
-    db.exec("DETACH DATABASE history_cache");
+    db.prepare("DETACH DATABASE history_cache").run();
   }
 }
 

@@ -36,7 +36,7 @@ describe("正文写入总线", () => {
     db.close();
   });
 
-  it("新建、修改、引用计数归零删除各发一次事件", () => {
+  it("新建、修改、引用计数归零删除各发一次事件", async () => {
     const id = ContentTable.createContent(db, { content: doc("a") });
     ContentTable.updateContent(db, id, { content: doc("b") });
     ContentTable.incrementRefCount(db, id);
@@ -46,7 +46,9 @@ describe("正文写入总线", () => {
       [id, "update"],
     ]);
     ContentTable.deleteContent(db, id);
-    expect(events.at(-1)).toMatchObject({ contentId: id, action: "delete", dbName: ":memory:" });
+    await vi.waitFor(() =>
+      expect(events.at(-1)).toMatchObject({ contentId: id, action: "delete", dbName: ":memory:" })
+    );
   });
 
   it("监听器抛错不影响写入与其他监听器", () => {

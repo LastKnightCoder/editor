@@ -1,4 +1,4 @@
-import { readContractDictionary } from "../../content-contract-store";
+import { readContractDictionary } from "@tau/database-replication/main/content-contract-store";
 // @vitest-environment node
 import Database from "better-sqlite3";
 import { Doc } from "yjs";
@@ -165,10 +165,10 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     operations: db.prepare("SELECT * FROM operation ORDER BY id").all(),
   });
 
-  it("三种业务入口独立创建正文，正文和节点身份不复用输入身份", () => {
+  it("三种业务入口独立创建正文，正文和节点身份不复用输入身份", async () => {
     const project = createProject("项目甲");
     const document = addDocument(project.id);
-    const card = createCard();
+    const card = await createCard();
     const article = executeDatabaseCommand(db, ArticleTable.createArticle.bind(ArticleTable), db, {
       title: "文章标题",
       author: "",
@@ -247,8 +247,8 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
       ]);
   });
 
-  it("按已有正文快照新建项目文档是独立复制，后续写入互不影响且拒绝旧修订", () => {
-    const source = createCard();
+  it("按已有正文快照新建项目文档是独立复制，后续写入互不影响且拒绝旧修订", async () => {
+    const source = await createCard();
     const original = stored(source.contentId);
     const project = createProject("副本项目");
     const copy = addDocument(project.id, { content: original.nodes as Descendant[] });
@@ -443,8 +443,8 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
 
   it.each(["根目录", "子目录"] as const)(
     "直接新增项目%s条目时，目录写入失败会回滚项目条目与正文持有",
-    directory => {
-      const card = createCard();
+    async directory => {
+      const card = await createCard();
       const project = createProject("目标项目");
       const parent = addDocument(project.id);
       const item = documentInput({ refType: "card", refId: card.id });
@@ -644,11 +644,11 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     expect(stored(document.contentId).ref_count).toBe(2);
   });
 
-  it("真实命令事务在卡片行写入失败时回滚已创建的正文、身份与操作记录", () => {
+  it("真实命令事务在卡片行写入失败时回滚已创建的正文、身份与操作记录", async () => {
     db.exec(`CREATE TRIGGER reject_card BEFORE INSERT ON cards BEGIN
       SELECT RAISE(ABORT, '基准注入：卡片写入失败');
     END`);
-    expect(createCard).toThrow("基准注入：卡片写入失败");
+    await expect(createCard()).rejects.toThrow("基准注入：卡片写入失败");
     for (const table of [
       "cards",
       "contents",
@@ -759,8 +759,8 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     ]);
   });
 
-  it("直接共用正文建立文章时，流水写入失败会回滚文章和正文持有", () => {
-    const card = createCard();
+  it("直接共用正文建立文章时，流水写入失败会回滚文章和正文持有", async () => {
+    const card = await createCard();
     const body = stored(card.contentId);
     const operations = db.prepare("SELECT * FROM operation ORDER BY id");
     const originalOperations = operations.all();
@@ -783,8 +783,8 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     expect(stored(card.contentId)).toEqual({ ...body, ref_count: 2 });
   });
 
-  it("直接删除文章时，释放正文失败会回滚文章、项目引用和流水", () => {
-    const card = createCard();
+  it("直接删除文章时，释放正文失败会回滚文章、项目引用和流水", async () => {
+    const card = await createCard();
     const article = ArticleTable.buildArticleFromContent(db, card.contentId, "共同持有");
     const project = createProject("保留引用的项目");
     const item = addDocument(project.id, { refType: "article", refId: article.id });
@@ -845,8 +845,8 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     expect(stored(document.contentId)).toEqual({ ...body, ref_count: 2 });
   });
 
-  it("直接删除卡片时，释放正文失败会回滚卡片、项目引用和流水", () => {
-    const card = createCard();
+  it("直接删除卡片时，释放正文失败会回滚卡片、项目引用和流水", async () => {
+    const card = await createCard();
     const project = createProject("保留引用的项目");
     const item = addDocument(project.id, { refType: "card", refId: card.id });
     const body = stored(card.contentId);
@@ -881,8 +881,8 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     expect(stored(card.contentId)).toEqual({ ...body, ref_count: 1 });
   });
 
-  it("直接删除共享卡片仍受协作保护，插件延迟释放保留待回收正文", () => {
-    const card = createCard();
+  it("直接删除共享卡片仍受协作保护，插件延迟释放保留待回收正文", async () => {
+    const card = await createCard();
     const body = stored(card.contentId);
     db.prepare(`INSERT INTO collaboration_bindings
       (content_id, content_created_at, server_url, document_id)
@@ -904,8 +904,8 @@ describe("正文业务基准 F4：独立创建、共用、复制与释放", () =
     expect(pending.all()).toEqual([{ content_id: card.contentId }]);
   });
 
-  it("基准判定器能识别正文缺字和正文持有计数损坏", () => {
-    const card = createCard();
+  it("基准判定器能识别正文缺字和正文持有计数损坏", async () => {
+    const card = await createCard();
     const assertFixture = () => {
       const value = stored(card.contentId);
       expect(value.nodes[0].children[0].text).toBe("共同正文中🙂");

@@ -1,14 +1,27 @@
-import { Activity, act, useState } from "react";
+import { Activity, act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
 import { Node, Transforms, type Descendant } from "slate";
 import * as Y from "yjs";
-import { base64ToBytes, bytesToBase64, NodeTree } from "@tau/collaboration";
+import {
+  base64ToBytes,
+  bytesToBase64,
+  NodeTree,
+  createNodeDocument,
+  type ContentNode,
+} from "@tau/collaboration";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Editor, createEditorKit } from "@tau/editor";
 import { IResourceService } from "@tau/shared/host-services";
 import type { NodeTreeEditor } from "@tau/editor-collab";
+import { localContentNative } from "../../services/__tests__/content-state-native";
+import {
+  ContentSaveSnapshot,
+  normalizeContentStateRead,
+} from "../../services/content-document-state";
+import { useEditContent } from "../useEditContent";
+const native = localContentNative();
 import { ElementContractCatalog } from "../../../../../packages/plugins/src/editor-contracts";
 import { PageHost, RouterProvider, definePage, getNavigator } from "../../router";
 import { clearPageDefinitionsForTest } from "../../router/registry";
@@ -17,12 +30,21 @@ import { PageResourceScope } from "../../router/PageResourceScope";
 import type { ContentDetailResponse } from "../../types";
 import type { CachedContentSession } from "../../services/tauri";
 import useLocalContentDocument, { type LocalContentDocument } from "../useLocalContentDocument";
+import { toast } from "../../components/toast";
 
-const io = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn(), prepare: vi.fn() }));
+const io = vi.hoisted(() => ({
+  read: vi.fn(),
+  write: vi.fn(),
+  prepare: vi.fn(),
+  discard: vi.fn(),
+}));
 vi.mock("../../services/tauri", () => ({
+  readContentState: (detail: ContentDetailResponse) => native.read(detail),
+  getContentDetail: (id: number) => native.load(id),
+  updateContent: (...args: Parameters<typeof native.save>) => native.save(...args),
   collabReadCache: io.read,
   collabWriteCache: io.write,
-  collabDiscardCache: vi.fn(),
+  collabDiscardCache: io.discard,
   collabInputDraft: vi.fn(),
   collabNodeViews: async () => ({}),
 }));
@@ -83,6 +105,7 @@ function Body() {
 }
 
 beforeEach(async () => {
+  native.reset();
   vi.clearAllMocks();
   failures.length = 0;
   document = undefined;
@@ -90,6 +113,7 @@ beforeEach(async () => {
   live = true;
   io.read.mockResolvedValue(null);
   io.write.mockResolvedValue("saved");
+  io.discard.mockResolvedValue(undefined);
   const catalog = await ElementContractCatalog.prepare(
     kit.extensions.map(extension => ({ owner: extension.id, elements: extension.elements ?? [] }))
   );
@@ -129,6 +153,224 @@ beforeEach(async () => {
   host = window.document.createElement("div");
   window.document.body.append(host);
   root = createTestRoot();
+});
+
+async function stageInitialState() {
+  const before = metadata;
+  if (!before.librarySourceId || !before.documentId || !before.revision || !before.contracts)
+    throw new Error("初始化夹具缺少来源");
+  const content = structuredClone(before.content),
+    node = content[0] as ContentNode;
+  if (!node.children?.[0]) throw new Error("初始化夹具缺少文本");
+  node.children[0].text = "原文后台";
+  const source = { sourceId: before.librarySourceId, documentId: before.documentId },
+    baseHash = `initial:${JSON.stringify([source.sourceId, source.documentId])}`;
+  const initial = {
+    id: "11111111111111111111111111111111",
+    baseHash,
+    kind: "initial",
+    payload: JSON.stringify({
+      ...source,
+      revision: before.revision,
+      title: null,
+      content: before.content,
+      contracts: before.contracts,
+    }),
+  };
+  const intent = {
+    id: "22222222222222222222222222222222",
+    baseHash,
+    kind: "snapshot",
+    payload: JSON.stringify({
+      before: { revision: before.revision, content: before.content, contracts: before.contracts },
+      after: { revision: "after", content, contracts: before.contracts },
+    }),
+  };
+  const state = await normalizeContentStateRead({ initial, intents: [intent] }, source);
+  if (!state) throw new Error("初始化夹具未产生真实状态");
+  metadata = {
+    ...before,
+    revision: "after",
+    content,
+    stateHash: undefined,
+    stateIntent: intent.id,
+  };
+  native.stageInitial(metadata, state);
+  return { before, state };
+}
+
+it("首次后台修改沿耐久起点完成实际 hook 初始化，后续输入保留同一个编辑器", async () => {
+  await stageInitialState();
+  await act(async () =>
+    root.render(
+      <DndProvider backend={HTML5Backend}>
+        <Body />
+      </DndProvider>
+    )
+  );
+  await vi.waitFor(() => expect(editor?.nodeTree).toBeDefined());
+  const current = editor,
+    doc = editor?.nodeTree.doc;
+  if (!current || !doc || !document?.checkpoint) throw new Error("初始化编辑器未就绪");
+  expect(Node.string(current.children[0])).toBe("原文后台");
+  expect((await native.read(await native.load(7)))?.initial).toBeUndefined();
+  await act(async () => {
+    Transforms.select(current, { path: [0, 0], offset: 0 });
+    Transforms.insertText(current, "本机");
+    await document?.checkpoint?.save(native.save);
+  });
+  expect(editor).toBe(current);
+  expect(editor?.nodeTree.doc).toBe(doc);
+  expect(Node.string(current.children[0])).toBe("本机原文后台");
+  expect(Node.string((await native.load(7)).content[0])).toBe("本机原文后台");
+});
+
+it("无法证明旧缓存与初始化锚同源时保留缓存和后端队列，不静默重建", async () => {
+  const { before, state } = await stageInitialState();
+  const doc = await createNodeDocument(
+    { documentId: "legacy", baselineId: "legacy", epoch: 0 },
+    { title: "", bannerBg: "", bannerPosition: "center", content: before.content as ContentNode[] },
+    before.contracts ?? {}
+  );
+  const tree = new NodeTree(doc);
+  try {
+    tree.insertText("p", 0, "旧缓存输入", {});
+  } finally {
+    tree.dispose();
+  }
+  let cache: unknown = {
+    metadata: {
+      id: "local:library:body",
+      mode: "local",
+      baselineId: "legacy",
+      epoch: 0,
+      pending: true,
+      source: {
+        librarySourceId: "library",
+        contentDocumentId: "body",
+        projectionRevision: before.revision,
+        contentId: 7,
+        contentCreatedAt: 1,
+      },
+    },
+    state: bytesToBase64(Y.encodeStateAsUpdate(doc)),
+    updates: [],
+    revision: "cache",
+    inputDrafts: [],
+  };
+  doc.destroy();
+  const original = structuredClone(cache);
+  io.read.mockImplementation(async () => structuredClone(cache));
+  io.discard.mockImplementation(async () => {
+    cache = null;
+  });
+  await act(async () =>
+    root.render(
+      <DndProvider backend={HTML5Backend}>
+        <Body />
+      </DndProvider>
+    )
+  );
+  await vi.waitFor(() => expect(toast.error).toHaveBeenCalled());
+  expect(cache).toEqual(original);
+  const latest = await native.load(7);
+  expect(latest.stateHash ?? undefined).toBeUndefined();
+  expect(latest.stateIntent).toBe(metadata.stateIntent);
+  expect(await native.read(latest)).toEqual(state);
+});
+
+it("后台接收合入原编辑器并保留光标、撤销和未保存输入，不进入加载态", async () => {
+  await native.read(metadata);
+  let refresh: (() => void) | undefined;
+  const loading: boolean[] = [];
+  function SyncedBody() {
+    const local = useRef<LocalContentDocument | undefined>(undefined);
+    const [detail, setDetail] = useState<ContentDetailResponse>();
+    const [version, setVersion] = useState(0);
+    refresh = () => setVersion(value => value + 1);
+    const state = useEditContent(7, {
+      wait: 60_000,
+      refreshKey: version,
+      checkpoint: () => local.current?.checkpoint,
+      onLoaded: setDetail,
+      onSaved: setDetail,
+    });
+    loading.push(state.loading);
+    const source = useLocalContentDocument({
+      contentId: 7,
+      content: state.content,
+      metadata: detail,
+      version: state.syncVersion,
+      kit,
+      onChange: state.handleEditorContentChange,
+      onInitialized: state.acceptInitialized,
+      onStateChange: state.handleStateChange,
+    });
+    local.current = source;
+    document = source;
+    return source ? (
+      <Editor
+        kit={kit}
+        document={source}
+        readonly={false}
+        onInit={value => {
+          editor = value as NodeTreeEditor;
+        }}
+      />
+    ) : null;
+  }
+  await mount(false);
+  definePage({
+    key: "syncedBody",
+    params: {},
+    component: SyncedBody,
+    transition: { preset: "none", enterMs: 0, exitMs: 0 },
+  });
+  await push("syncedBody");
+  await vi.waitFor(() => expect(editor?.nodeTree).toBeDefined());
+  const original = editor;
+  if (!original) throw new Error("编辑器未打开");
+  await act(async () => {
+    Transforms.insertText(original, "本机", { at: { path: [0, 0], offset: 0 } });
+    Transforms.select(original, { path: [0, 0], offset: 3 });
+  });
+  const selected = structuredClone(original.selection),
+    head = await native.load(7),
+    base = await native.read(head);
+  if (!base) throw new Error("缺少共同检查点");
+  const peer = new Y.Doc({ gc: false });
+  try {
+    Y.applyUpdate(peer, base64ToBytes(base.state));
+    const tree = new NodeTree(peer);
+    try {
+      tree.insertText("p", 2, "远端", {});
+    } finally {
+      tree.dispose();
+    }
+    const snapshot = ContentSaveSnapshot.capture(
+      peer,
+      head,
+      { database: "", generation: "", version: 0 },
+      { base }
+    );
+    await native.save({
+      ...(await snapshot.prepare()),
+      snapshot,
+      writeContext: snapshot.context,
+      count: 0,
+    });
+    loading.length = 0;
+    await act(async () => refresh?.());
+    await vi.waitFor(() => expect(Node.string(original)).toBe("本机原文远端"));
+    expect(editor).toBe(original);
+    expect(original.selection).toEqual(selected);
+    expect(loading.length).toBeGreaterThan(0);
+    expect(loading.every(value => !value)).toBe(true);
+    await act(async () => original.undo());
+    expect(Node.string(original)).toBe("原文远端");
+  } finally {
+    peer.destroy();
+  }
 });
 afterEach(async () => {
   await act(async () => root.unmount());

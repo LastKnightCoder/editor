@@ -3,6 +3,7 @@ import { useReadOnly } from "slate-react";
 import { configureMedia, type ResourceKind, type ResourceState } from "@tau/plugins/media";
 import { useOptionalService } from "@tau/editor";
 import { IResourceService } from "@tau/shared/host-services";
+import { RESOURCE_REFERENCE_PREFIX } from "@tau/db-schema/replication";
 import { IEditorSlots } from "@tau/editor/extensions/media/services";
 import useSettingStore from "@/stores/useSettingStore";
 import { remoteResourceToLocal } from "@/utils";
@@ -64,6 +65,11 @@ function useResource(url: string, { kind }: { kind: ResourceKind }): ResourceSta
     if (cacheKey) imagePreviewCache.delete(cacheKey);
     setAttempt(value => value + 1);
   }, [cacheKey]);
+  useEffect(() => {
+    if (state.status !== "error" || !url.startsWith(RESOURCE_REFERENCE_PREFIX)) return;
+    const timer = setTimeout(retry, 1000);
+    return () => clearTimeout(timer);
+  }, [state.status, url, retry]);
 
   return { ...state, retry };
 }

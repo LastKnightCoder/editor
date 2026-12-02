@@ -13,14 +13,5 @@ export const richTextFieldModel = defineFieldModel({
       .map(item => item?.title ?? "")
       .filter(Boolean)
       .join("、"),
-  contentRefs: value =>
-    itemsOf(value)
-      .map(item =>
-        typeof item?.contentId === "number" &&
-        Number.isInteger(item.contentId) &&
-        item.contentId > 0
-          ? item.contentId
-          : null
-      )
-      .filter((id): id is number => id !== null),
+  contentRefPaths: [["value", "*", "contentId"]],
 });

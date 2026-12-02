@@ -49,7 +49,18 @@ const checks = [
     code: `
       const Database = require(${JSON.stringify(packagePaths?.appAsar ?? "")} + "/node_modules/better-sqlite3");
       const db = new Database(":memory:");
-      db.prepare("select 1 as ok").get();
+      const assert = require("node:assert/strict");
+      const directory = require("node:path").dirname(require.resolve(${JSON.stringify(packagePaths?.appAsar ?? "")} + "/node_modules/better-sqlite3/package.json"));
+      const {cppdb} = require(directory + "/lib/util.js");
+      db.defaultSafeIntegers();
+      db.exec("CREATE TABLE native_replica_probe(id INTEGER PRIMARY KEY,value BLOB,wide INTEGER)");
+      db[cppdb].tauSync("start",["native_replica_probe"]);
+      db.prepare("INSERT INTO native_replica_probe VALUES(1,?,?)").run(Buffer.from([0,255]),9223372036854775806n);
+      const rows = db[cppdb].tauSync("inspect",db[cppdb].tauSync("take"));
+      db[cppdb].tauSync("stop");
+      assert.equal(rows.length,1);
+      assert.deepEqual(rows[0].newValues[1],Buffer.from([0,255]));
+      assert.equal(rows[0].newValues[2],9223372036854775806n);
       db.close();
       console.log("better-sqlite3=ok");
     `,

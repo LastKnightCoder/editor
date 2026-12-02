@@ -1,5 +1,7 @@
 {
   "title": "編輯歷史",
+  "resources.unavailable": "部分附件沒有可驗證的歷史副本，原版本已保留",
+  "resources.pending": "附件正在同步，收到後會更新預覽",
   "empty": "暫無編輯記錄",
   "loading": "載入中…",
   "older": "載入更早記錄",

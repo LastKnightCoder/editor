@@ -59,6 +59,7 @@ import { replaceLocalLibrary, setActiveDatabase } from "../services/database-run
 import { ReminderHost } from "../features/reminders/ReminderHost";
 import { UpgradePromptSheet } from "../features/upgradePrompt/UpgradePromptSheet";
 import { CollaborationBackground } from "../features/collaboration/CollaborationBackground";
+import { LocalDatabaseBackground } from "./LocalDatabaseBackground";
 import "../pages";
 
 const remoteVideoDeps: UseRemoteVideoDeps = {
@@ -501,6 +502,7 @@ function AppShellInner() {
                     database={bootstrap.databases?.activeDatabase ?? ""}
                   >
                     <CollaborationBackground />
+                    <LocalDatabaseBackground database={databaseName} />
                     <main className="bg-page min-h-dvh">
                       <PageHost rootContent={<HomeScreen />} />
                       {windowClass === "compact" ? <AppDock /> : <AppRail />}

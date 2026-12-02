@@ -37,11 +37,16 @@ import { type ContentNode } from "@tau/collaboration";
 import { createTaskIdPatcher } from "@tau/editor/extensions/list/task-ids";
 import { getNextTaskEntityId } from "./module-entity-id";
 import { ContentDocumentTable } from "./content-document";
-import { bindContentReplacement } from "./content-replacement";
+import { bindContentReplacement, replaceContent } from "./content-replacement";
+import { assertReplicaContentResources } from "../content-runtime/resource-input-guard";
+import { prepareReplicaContentInput } from "../content-runtime/resource-input";
 import { NODE_CONTRACT_PROPERTY } from "@tau/db-schema/content-contracts";
 import { isSupportedContentStorageVersion } from "@tau/db-schema";
 import { ContentCreation } from "../content-ownership/content-creation";
-import { readContractDictionaries, readContractDictionary } from "../content-contract-store";
+import {
+  readContractDictionaries,
+  readContractDictionary,
+} from "@tau/database-replication/main/content-contract-store";
 import type { SqliteRow } from "../../types/table";
 
 /** 引用归零后延迟回收的宽限期：窗口内撤销重新引用即可救回正文（D-136） */
@@ -63,8 +68,18 @@ export default class ContentTable {
   static getListenEvents() {
     return {
       "content:update": asynchronousDatabaseCommand(this.writeContent.bind(this)),
-      "content:create": this.createContent.bind(this),
-      "content:create-pending": this.createPendingContent.bind(this),
+      "content:create": asynchronousDatabaseCommand(
+        async (db: Database.Database, input: Partial<ICreateContent>) => {
+          const prepared = await prepareReplicaContentInput(db, input);
+          return this.createContent(db, prepared);
+        }
+      ),
+      "content:create-pending": asynchronousDatabaseCommand(
+        async (db: Database.Database, input: Partial<ICreateContent>) => {
+          const prepared = await prepareReplicaContentInput(db, input);
+          return this.createPendingContent(db, prepared);
+        }
+      ),
       "content:get-by-id": asynchronousDatabaseCommand(this.readContent.bind(this)),
       "content:delete": this.deleteContent.bind(this),
       "content:increment-ref-count": this.incrementRefCount.bind(this),
@@ -234,6 +249,7 @@ export default class ContentTable {
     { content, contracts }: Pick<ICreateContent, "content" | "contracts">,
     initialRefCount: 0 | 1
   ): number {
+    assertReplicaContentResources(db, { content, contracts });
     const count = getContentLength(content);
     const now = Date.now();
     const id = getNextTaskEntityId(db, "contents");
@@ -259,8 +275,7 @@ export default class ContentTable {
     value: Partial<IUpdateContent> & { content: Descendant[]; expectedRevision?: string },
     ctx: CommandContext = fallbackCommandContext
   ): Promise<IContent | null> {
-    const activeWrite = bindContentReplacement(db, ctx).replace(contentId, value);
-    if (activeWrite) await activeWrite;
+    await replaceContent(db, contentId, value, ctx);
     return this.getContentById(db, contentId);
   }
 

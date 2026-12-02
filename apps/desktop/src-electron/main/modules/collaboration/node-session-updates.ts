@@ -5,6 +5,7 @@ import {
   ScopedContentConflictError,
   DocumentWriteQueue,
   NODE_DOCUMENT_VERSION,
+  readDocumentIdentity,
   NodeTree,
   type DocumentHistoryWrite,
 } from "@tau/collaboration";
@@ -55,7 +56,12 @@ export class NodeSessionUpdates {
   private readonly authorityOrigins = new WeakMap<RuntimeSession, unknown>();
   constructor(
     private readonly journal: NodeSessionJournal,
-    private readonly drafts?: NodeSessionDrafts
+    private readonly drafts?: NodeSessionDrafts,
+    private readonly prepareCandidate?: (
+      session: RuntimeSession,
+      state: Uint8Array,
+      check: () => void
+    ) => Promise<Uint8Array | null>
   ) {}
 
   isApplyingAuthoritativeState(session: RuntimeSession, origin: unknown): boolean {
@@ -117,7 +123,7 @@ export class NodeSessionUpdates {
           build: () => Promise<Uint8Array | null>;
           commit?: () => void;
           authoritative?: true;
-          history?: HistoryMetadata;
+          history?: HistoryMetadata | false;
         },
     assertWritable: () => void,
     onAccepted?: () => void,
@@ -150,11 +156,7 @@ export class NodeSessionUpdates {
             const meta = session.doc.getMap("meta");
             if (meta.get("version") !== NODE_DOCUMENT_VERSION)
               throw new Error("正文协议已变化，请重新打开");
-            const identity = {
-              documentId: session.info.id,
-              baselineId: String(meta.get("baselineId")),
-              epoch: Number(meta.get("epoch")),
-            };
+            const identity = readDocumentIdentity(session.doc);
             const before = Y.encodeStateVector(session.doc),
               baseline = Y.encodeStateAsUpdate(session.doc);
             const bytes = scoped ? await scoped.build() : raw;
@@ -164,7 +166,7 @@ export class NodeSessionUpdates {
               if (!equal(baseline, Y.encodeStateAsUpdate(session.doc))) continue;
             }
             let accepted: Uint8Array | undefined;
-            const candidate = await applyNodeDocumentUpdate(
+            let candidate = await applyNodeDocumentUpdate(
               session.doc,
               bytes,
               identity,
@@ -176,6 +178,21 @@ export class NodeSessionUpdates {
               }
             );
             try {
+              if (this.prepareCandidate && !scoped?.authoritative) {
+                const prepared = await this.prepareCandidate(
+                  session,
+                  Y.encodeStateAsUpdate(candidate),
+                  assertWritable
+                );
+                if (prepared) {
+                  const original = candidate;
+                  candidate = await applyNodeDocumentUpdate(original, prepared, identity, {
+                    allowLocalResources: session.info.mode === "local",
+                  });
+                  original.destroy();
+                  accepted = Y.encodeStateAsUpdate(candidate, before);
+                }
+              }
               assertWritable();
               if (!equal(baseline, Y.encodeStateAsUpdate(session.doc))) continue;
               const candidateState = Y.encodeStateAsUpdate(candidate);
@@ -208,19 +225,20 @@ export class NodeSessionUpdates {
                 session.info.mode === "local"
                   ? localContentHistoryId(session.info.source)
                   : undefined;
-              const history = documentId
-                ? {
-                    documentId,
-                    write: {
-                      ...metadata,
-                      previousRevision: revisionOf(baseline),
-                      revision: revisionOf(candidateState),
-                      update: accepted ?? delta,
-                      before: () => baseline,
-                      after: () => candidateState,
-                    },
-                  }
-                : undefined;
+              const history =
+                documentId && metadata !== false
+                  ? {
+                      documentId,
+                      write: {
+                        ...metadata,
+                        previousRevision: revisionOf(baseline),
+                        revision: revisionOf(candidateState),
+                        update: accepted ?? delta,
+                        before: () => baseline,
+                        after: () => candidateState,
+                      },
+                    }
+                  : undefined;
               stage = "delta.journal";
               this.journal.commitUpdate(
                 session.info.id,

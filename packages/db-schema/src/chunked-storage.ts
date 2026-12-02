@@ -55,34 +55,53 @@ export async function decodeChunkManifest(
 ): Promise<ChunkManifest> {
   if (bytes.length > MANIFEST_BYTES) throw new Error("同步文件清单过大");
   const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  const manifest = readChunkManifest(value);
+  if ((await digest(rootPayload(manifest))) !== manifest.rootHash)
+    throw new Error("同步清单长度或校验值不匹配");
+  return manifest;
+}
+
+export function readChunkManifest(value: unknown): ChunkManifest {
+  if (!value || typeof value !== "object") throw new Error("同步文件清单格式无效");
+  const raw = value as Record<string, unknown>;
   if (
-    !value ||
-    value.format !== protocol.format ||
-    value.version !== protocol.version ||
-    !Number.isSafeInteger(value.size) ||
-    value.size < 0 ||
-    !sha(value.rootHash) ||
-    !Array.isArray(value.chunks)
+    raw.format !== protocol.format ||
+    raw.version !== protocol.version ||
+    !Number.isSafeInteger(raw.size) ||
+    Number(raw.size) < 0 ||
+    !sha(raw.rootHash) ||
+    !Array.isArray(raw.chunks)
   )
     throw new Error("同步文件清单格式无效");
-  assertFileName(value.name);
+  assertFileName(raw.name);
   let size = 0;
-  for (let index = 0; index < value.chunks.length; index++) {
-    const chunk = value.chunks[index];
+  const chunks: Chunk[] = [];
+  for (let index = 0; index < raw.chunks.length; index++) {
+    const input: unknown = raw.chunks[index];
+    if (!input || typeof input !== "object") throw new Error("同步分块描述无效");
+    const chunk = input as Record<string, unknown>;
     if (
       !chunk ||
       !Number.isSafeInteger(chunk.size) ||
-      chunk.size <= 0 ||
-      chunk.size > CHUNK_BYTES ||
-      (index < value.chunks.length - 1 && chunk.size !== CHUNK_BYTES) ||
+      Number(chunk.size) <= 0 ||
+      Number(chunk.size) > CHUNK_BYTES ||
+      (index < raw.chunks.length - 1 && chunk.size !== CHUNK_BYTES) ||
       !sha(chunk.sha256)
     )
       throw new Error("同步分块描述无效");
-    size += chunk.size;
+    size += Number(chunk.size);
+    if (!Number.isSafeInteger(size)) throw new Error("同步清单长度无效");
+    chunks.push({ size: Number(chunk.size), sha256: chunk.sha256 });
   }
-  if (size !== value.size || (await digest(rootPayload(value))) !== value.rootHash)
-    throw new Error("同步清单长度或校验值不匹配");
-  return value;
+  if (size !== raw.size) throw new Error("同步清单长度或校验值不匹配");
+  return {
+    format: protocol.format,
+    version: protocol.version,
+    name: raw.name,
+    size,
+    rootHash: raw.rootHash,
+    chunks,
+  };
 }
 export async function uploadChunkedFile(
   store: ObjectStorage,

@@ -1,4 +1,6 @@
 import { invoke } from "@/electron";
+import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
+import type { Descendant } from "slate";
 import {
   CalendarEvent,
   TodoGroup,
@@ -78,6 +80,15 @@ export const deleteTodoItemCascade = async (id: number): Promise<number> => {
 
 export const updateTodoItem = async (payload: UpdateTodoItem): Promise<TodoItem> => {
   return invoke("todo:update-item", payload);
+};
+
+export const attachTodoDescription = async (
+  id: number,
+  content: Descendant[]
+): Promise<TodoItem> => {
+  const command = bindDatabaseCommands({ invoke }, currentCommandScope());
+  const prepared = await (await import("@/services/editorKit")).prepareNewContent(content);
+  return command.invoke("todo:attach-description", { id, ...prepared });
 };
 
 export const changeTodoItemType = async (id: number, type: TodoItemType): Promise<TodoItem> => {

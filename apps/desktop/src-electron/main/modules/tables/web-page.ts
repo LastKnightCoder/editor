@@ -190,7 +190,7 @@ export default class WebPageTable {
     const filter = `WHERE ${where.join(" AND ")}`;
     const ids = db
       .prepare(
-        `SELECT id FROM excerpt ${filter} ORDER BY COALESCE(source_time, create_time) DESC, id DESC LIMIT ? OFFSET ?`
+        `SELECT id FROM excerpt_display ${filter} ORDER BY COALESCE(source_time, create_time) DESC, id DESC LIMIT ? OFFSET ?`
       )
       .all(...args, params.limit, params.offset) as { id: number }[];
     const byId = new Map(
@@ -200,7 +200,7 @@ export default class WebPageTable {
       ).map(row => [row.id, row])
     );
     const { total } = db
-      .prepare(`SELECT COUNT(*) AS total FROM excerpt ${filter}`)
+      .prepare(`SELECT COUNT(*) AS total FROM excerpt_display ${filter}`)
       .get(...args) as { total: number };
     return { items: ids.flatMap(({ id }) => byId.get(id) ?? []), total };
   }

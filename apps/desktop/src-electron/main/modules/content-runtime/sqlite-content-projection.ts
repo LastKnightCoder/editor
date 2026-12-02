@@ -1,42 +1,24 @@
 import type Database from "better-sqlite3";
 import isEqual from "lodash/isEqual";
-import type { CollaborationSession, ContentNode, SourceBinding } from "@tau/collaboration";
+import {
+  contentProjectionsEqual,
+  type CollaborationSession,
+  type SourceBinding,
+} from "@tau/collaboration";
 import { isSupportedContentStorageVersion } from "@tau/db-schema";
 import { findCollaborationBinding } from "../collaboration-guard";
 import { bindingMatches } from "../collaboration/content-repository";
 import { ContentDocumentTable } from "../tables/content-document";
 import { ContentDocumentBlocks } from "../tables/content-document-blocks";
 import { ContentIdentityTable } from "../tables/content-identity";
+import { ContentDocumentStateTable } from "../tables/content-document-state";
+import { projectContentTitle } from "../collaboration/content-sessions";
+import { ContentDocumentIntents } from "../tables/content-document-intents";
 import type {
   ContentProjectionHead,
   ContentProjectionStore,
   ContentProjectionWrite,
 } from "./content-projection";
-
-// 节点投影会补默认文本类型并重排对象键，这些差异不属于正文编辑。
-function contentProjectionsEqual(previous: ContentNode[], next: ContentNode[]): boolean {
-  if (previous === next) return true;
-  return (
-    previous.length === next.length &&
-    previous.every((node, index) => {
-      const candidate = next[index];
-      if (node === candidate) return true;
-      const text = !node.children && !candidate.children;
-      if (text && (node.type ?? "formatted") !== (candidate.type ?? "formatted")) return false;
-      const keys = Object.keys(node).filter(key => !text || key !== "type");
-      const nextKeys = Object.keys(candidate).filter(key => !text || key !== "type");
-      return (
-        keys.length === nextKeys.length &&
-        keys.every(key => {
-          if (!Object.hasOwn(candidate, key)) return false;
-          if (key === "children" && node.children && candidate.children)
-            return contentProjectionsEqual(node.children, candidate.children);
-          return isEqual(node[key], candidate[key]);
-        })
-      );
-    })
-  );
-}
 
 export class SqliteContentProjection implements ContentProjectionStore {
   constructor(
@@ -47,9 +29,11 @@ export class SqliteContentProjection implements ContentProjectionStore {
 
   readHead(): ContentProjectionHead {
     const { db, source, owner } = this;
+    ContentDocumentIntents.assertSettled(db, source.contentId);
     const row = db
       .prepare(`
-      SELECT c.create_time,d.document_id,d.format_version,d.revision
+      SELECT c.create_time,d.document_id,d.format_version,d.revision,
+        (SELECT state_hash FROM content_document_states WHERE content_id=c.id) AS state_hash
       FROM content_snapshots c LEFT JOIN content_documents d ON d.content_id=c.id WHERE c.id=?
     `)
       .get(source.contentId) as
@@ -58,6 +42,7 @@ export class SqliteContentProjection implements ContentProjectionStore {
           document_id: string | null;
           format_version: number | null;
           revision: string | null;
+          state_hash: string | null;
         }
       | undefined;
     if (!row || row.create_time !== source.contentCreatedAt) throw new Error("原内容关联已变化");
@@ -81,22 +66,38 @@ export class SqliteContentProjection implements ContentProjectionStore {
       documentId: row.document_id,
       revision: row.revision,
       formatVersion: row.format_version,
+      stateHash: row.state_hash ?? undefined,
     };
   }
 
-  commit(write: ContentProjectionWrite): { changed: boolean; writtenBlocks: number } {
+  commit(write: ContentProjectionWrite): ReturnType<ContentProjectionStore["commit"]> {
     const { db, source } = this;
     return db.transaction(() => {
       const head = this.readHead();
+      if (write.documentId !== head.documentId || write.expectedStateHash !== head.stateHash)
+        throw new Error("正文检查点已变化，原输入已保留");
       const { changed, writtenBlocks } =
         write.kind === "blocks"
           ? ContentDocumentBlocks.commit(db, source.contentId, write)
-          : { changed: this.commitSnapshot(write, head.documentId), writtenBlocks: 0 };
+          : {
+              changed:
+                write.kind === "snapshot" ? this.commitSnapshot(write, head.documentId) : false,
+              writtenBlocks: 0,
+            };
+      if (write.kind === "state" && write.expectedRevision !== head.revision)
+        throw new Error("正文投影修订冲突，已保留原缓存并暂停写入");
+      const saved = this.readHead();
+      const titles = projectContentTitle(db, source.contentId, write.title);
+      ContentDocumentIntents.clear(db, source.contentId);
+      if (write.checkpoint)
+        ContentDocumentStateTable.commit(db, source.contentId, saved.revision, write.checkpoint);
+      else if (this.owner.mode !== "local")
+        db.prepare("DELETE FROM content_document_states WHERE content_id=?").run(source.contentId);
       if (changed)
         db.prepare(
           "INSERT INTO operation(operation_time,operation_id,operation_content_type,operation_action) VALUES (?,?,'content','update')"
         ).run(Date.now(), source.contentId);
-      return { changed, writtenBlocks };
+      return { changed, writtenBlocks, titles };
     })();
   }
 
@@ -128,6 +129,7 @@ export class SqliteContentProjection implements ContentProjectionStore {
         expectedRevision: write.expectedRevision,
         count: write.count,
         preserveUpdateTime: !contentChanged,
+        projection: true,
       }
     );
     return contentChanged;

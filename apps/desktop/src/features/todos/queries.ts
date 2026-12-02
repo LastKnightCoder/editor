@@ -9,12 +9,18 @@
  */
 
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useDatabaseQuery } from "@/hooks/useDatabaseQuery";
+import { useDatabaseConnectionId } from "@/hooks/useDatabaseCommands";
+import { databaseQueryOptions } from "@/services/database-query";
+import { getDatabaseConnection } from "@/services/command-context";
+import useSettingStore from "@/stores/useSettingStore";
 import { queryClient as globalQueryClient } from "@/queryClient";
 import type { Descendant } from "slate";
 import {
   archiveTodoGroup,
   attachExistingNote,
+  attachTodoDescription,
   changeTodoItemType,
   completeRecurrence,
   createAndAttachNote,
@@ -46,8 +52,6 @@ import {
 import { splitTodoReminders, getReminderTranslator } from "@tau/shared/reminders";
 import { desktopI18n } from "@/app/i18n/runtime";
 import { toast } from "@tau/ui";
-import { createContent } from "@/commands/content";
-import { getContentLength } from "@/utils/helper";
 import { emitTodoMutation, TODO_MUTATION_ACTIONS } from "@/mcp/todo/mutation";
 import { subscribeTodoMutationEvent } from "@/mcp/todo/events";
 import type {
@@ -65,6 +69,14 @@ import type { OccurrenceMark, TodoEntry, TodoSnapshot } from "./types";
 const SNAPSHOT_KEY = ["todos", "snapshot"] as const;
 const SOURCE = "todos-page";
 const STALE_MS = 30_000;
+const snapshotCommands = {
+  listTodoGroups,
+  listArchivedTodoGroups,
+  listTodoItemsByType,
+  getRecurrencesByItemIds,
+  listTodoNotesByTodoIds,
+  getRecurrenceCompletionsByRecurrenceIds,
+};
 
 /* 任意来源的待办变更 → 失效重拉（首页待办卡同源数据一并失效） */
 subscribeTodoMutationEvent(() => {
@@ -81,22 +93,22 @@ async function chunked<T>(ids: number[], fetch: (part: number[]) => Promise<Reco
   return out;
 }
 
-async function fetchTodoSnapshot(): Promise<TodoSnapshot> {
+async function fetchTodoSnapshot(commands = snapshotCommands): Promise<TodoSnapshot> {
   const [groups, archivedGroups, items] = await Promise.all([
-    listTodoGroups(),
-    listArchivedTodoGroups(),
-    listTodoItemsByType("all"),
+    commands.listTodoGroups(),
+    commands.listArchivedTodoGroups(),
+    commands.listTodoItemsByType("all"),
   ]);
   const ids = items.map(item => item.id);
   const recurringIds = items.filter(item => item.type === "recurring").map(item => item.id);
   const [recurrences, notes] = await Promise.all([
-    chunked(recurringIds, getRecurrencesByItemIds),
-    chunked(ids, listTodoNotesByTodoIds),
+    chunked(recurringIds, commands.getRecurrencesByItemIds),
+    chunked(ids, commands.listTodoNotesByTodoIds),
   ]);
   const today = startOfDay(Date.now());
   const recurrenceIds = Object.values(recurrences).map(r => r.id);
   const completions = await chunked(recurrenceIds, part =>
-    getRecurrenceCompletionsByRecurrenceIds(part, today - 366 * DAY_MS, today + DAY_MS)
+    commands.getRecurrenceCompletionsByRecurrenceIds(part, today - 366 * DAY_MS, today + DAY_MS)
   );
 
   const childIds = new Map<number, number[]>();
@@ -148,20 +160,35 @@ async function fetchTodoSnapshot(): Promise<TodoSnapshot> {
 
 /** 非 React 场景（首页汇总）取快照：与待办页共享缓存，新鲜则不重复拉取 */
 export function ensureTodoSnapshot(): Promise<TodoSnapshot> {
-  return globalQueryClient.fetchQuery({
+  const connection = getDatabaseConnection(useSettingStore.getState().setting.database.active);
+  const options = {
     queryKey: SNAPSHOT_KEY,
-    queryFn: fetchTodoSnapshot,
+    queryFn: () => fetchTodoSnapshot(),
     staleTime: STALE_MS,
-  });
+  };
+  return globalQueryClient.fetchQuery(
+    connection
+      ? databaseQueryOptions(globalQueryClient, connection, snapshotCommands, {
+          ...options,
+          queryFn: commands => fetchTodoSnapshot(commands),
+        })
+      : options
+  );
 }
 
 export function useTodoSnapshot(): { snapshot: TodoSnapshot | undefined; loading: boolean } {
-  const query = useQuery({
-    queryKey: SNAPSHOT_KEY,
-    queryFn: fetchTodoSnapshot,
-    staleTime: STALE_MS,
-    refetchOnWindowFocus: true,
-  });
+  const databaseName = useSettingStore(state => state.setting.database.active);
+  const connectionId = useDatabaseConnectionId(databaseName);
+  const query = useDatabaseQuery(
+    snapshotCommands,
+    { databaseName, connectionId },
+    {
+      queryKey: SNAPSHOT_KEY,
+      queryFn: commands => fetchTodoSnapshot(commands),
+      staleTime: STALE_MS,
+      refetchOnWindowFocus: true,
+    }
+  );
 
   return { snapshot: query.data, loading: query.isPending };
 }
@@ -170,12 +197,18 @@ const NO_GROUPS: TodoGroup[] = [];
 
 /** 进行中项目列表（与待办页共享快照缓存）；enabled=false 时不拉取，命令面板打开时才用 */
 export function useTodoGroups(enabled = true): TodoGroup[] {
-  const query = useQuery({
-    queryKey: SNAPSHOT_KEY,
-    queryFn: fetchTodoSnapshot,
-    staleTime: STALE_MS,
-    enabled,
-  });
+  const databaseName = useSettingStore(state => state.setting.database.active);
+  const connectionId = useDatabaseConnectionId(databaseName);
+  const query = useDatabaseQuery(
+    snapshotCommands,
+    { databaseName, connectionId },
+    {
+      queryKey: SNAPSHOT_KEY,
+      queryFn: commands => fetchTodoSnapshot(commands),
+      staleTime: STALE_MS,
+      enabled,
+    }
+  );
   return query.data?.groups ?? NO_GROUPS;
 }
 
@@ -366,11 +399,10 @@ export function useTodoMutations() {
       });
     },
 
-    /** 描述首次写入时创建正文并挂到任务上，后续编辑由文档会话持久化。 */
+    /** 描述进入编辑前建立持久正文，后续输入由原文档会话保存。 */
     async attachDescription(entry: TodoEntry, content: Descendant[]) {
-      const contentId = await createContent(content, getContentLength(content));
-      if (!contentId) return;
-      await updateTodoItem({ id: entry.id, descriptionContentId: contentId });
+      const item = await attachTodoDescription(entry.id, content);
+      patchEntry(queryClient, entry.id, current => ({ ...current, ...item }));
       emit("item", TODO_MUTATION_ACTIONS.UPDATE_ITEM, {
         entityId: entry.id,
         groupId: entry.groupId,

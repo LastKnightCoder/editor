@@ -32,7 +32,8 @@ export class TextSegments {
     private readonly node: (id: string) => Y.Map<unknown>,
     private readonly content: (id: string) => Y.XmlText,
     private readonly owner: (id: string) => string,
-    private readonly mergeTarget: (id: string) => string | undefined
+    private readonly mergeTarget: (id: string) => string | undefined,
+    private readonly createId: () => string = () => crypto.randomUUID()
   ) {
     records.observeDeep(this.invalidateIndex);
   }
@@ -86,10 +87,9 @@ export class TextSegments {
     return flow;
   }
 
-  initialize(id: string): void {
+  initialize(id: string, token: string = this.createId()): void {
     this.invalidateIndex();
     this.node(id).set("flow", new Y.Array<FlowReference>());
-    const token = crypto.randomUUID();
     const record = new Y.Map<unknown>();
     record.set("source", id);
     record.set("base", { parent: id, token });
@@ -191,8 +191,8 @@ export class TextSegments {
   cut(segment: TextSegment, at: number, transaction: Y.Transaction): string {
     this.invalidateIndex();
     if (at < segment.start || at > segment.end) throw new Error("正文分界超出片段");
-    const id = crypto.randomUUID(),
-      token = crypto.randomUUID();
+    const id = this.createId(),
+      token = this.createId();
     const client = transaction.doc.clientID,
       clock = Y.getState(transaction.doc.store, client);
     const record = new Y.Map<unknown>();
@@ -209,7 +209,7 @@ export class TextSegments {
   }
 
   move(ids: readonly string[], parent: string): void {
-    const refs = ids.map(id => ({ segment: id, token: crypto.randomUUID() }));
+    const refs = ids.map(id => ({ segment: id, token: this.createId() }));
     this.flow(parent).push(refs);
     for (const ref of refs) {
       const record = this.records.get(ref.segment);
@@ -219,6 +219,6 @@ export class TextSegments {
   }
 
   merge(source: string, target: string): void {
-    this.flow(target).push([{ merge: source, token: crypto.randomUUID() }]);
+    this.flow(target).push([{ merge: source, token: this.createId() }]);
   }
 }

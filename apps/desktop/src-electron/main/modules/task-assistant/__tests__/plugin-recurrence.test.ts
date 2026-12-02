@@ -40,16 +40,18 @@ describe("插件重复与正文待办契约", () => {
       expected: Record<string, unknown>;
       reject?: boolean;
     }>;
+    expect(cases.length).toBeGreaterThan(0);
     for (const item of cases) {
       if (item.reject) expect(() => patchOccurrenceState(item.state, item.patch, 100)).toThrow();
       else {
         const result: Record<string, unknown> = {
           ...patchOccurrenceState(item.state, item.patch, 100),
         };
-        if (item.expected.completedAt === "now") {
-          expect(result.completedAt).toBe(100);
-          result.completedAt = "now";
-        }
+        for (const key of ["completedAt", "completionCreatedAt"])
+          if (item.expected[key] === "now") {
+            expect(result[key]).toBe(100);
+            result[key] = "now";
+          }
         expect(result).toEqual(item.expected);
       }
     }

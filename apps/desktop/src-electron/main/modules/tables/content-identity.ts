@@ -116,7 +116,7 @@ export class ContentIdentityTable {
     return db.transaction(() => {
       const existing = db
         .prepare(
-          "SELECT entity_id,created_at FROM entity_identities WHERE entity_kind=? AND local_id=? AND retired_at IS NULL"
+          "SELECT entity_id,created_at FROM entity_identities WHERE entity_kind=? AND local_id=? AND retired_at IS NULL ORDER BY entity_id LIMIT 1"
         )
         .get(kind, localId) as { entity_id: string; created_at: number } | undefined;
       if (existing?.created_at === createdAt)

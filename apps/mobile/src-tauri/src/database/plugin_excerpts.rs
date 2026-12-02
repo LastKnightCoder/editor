@@ -152,7 +152,7 @@ fn sync(
         return Err("同一条摘录不能同时写入与删除".into());
     }
     let removed: HashSet<_> = remove.iter().map(String::as_str).collect();
-    let tx = conn.transaction().map_err(plugin_data::sql_error)?;
+    let tx = crate::database::capture::transaction(&conn).map_err(plugin_data::sql_error)?;
     let existing = tx
         .prepare("SELECT * FROM excerpt WHERE source_type=?1 AND source_key=?2 ORDER BY id")
         .map_err(plugin_data::sql_error)?
@@ -252,7 +252,7 @@ fn resolve_ref(conn: &Connection, plugin: &str, value: &Value) -> Result<i64, St
 }
 
 fn material(conn: &Connection, id: i64, plugin: Option<&str>) -> Result<Value, String> {
-    let row = conn.query_row("SELECT e.*,COALESCE(p.label,e.source_type) AS provider_label FROM excerpt e LEFT JOIN excerpt_provider p ON p.source_type=e.source_type WHERE e.id=?1 AND (?2 IS NULL OR e.source_type=?2)",params![id,plugin],|row| {
+    let row = conn.query_row("SELECT e.*,COALESCE(p.label,e.source_type) AS provider_label FROM excerpt_display e LEFT JOIN excerpt_provider p ON p.source_type=e.source_type WHERE e.id=?1 AND (?2 IS NULL OR e.source_type=?2)",params![id,plugin],|row| {
         let value = entry(row)?;
         Ok(json!({"entry":value,"sourceType":row.get::<_,String>("source_type")?,"sourceKey":row.get::<_,String>("source_key")?,"title":row.get::<_,String>("source_title")?,"label":row.get::<_,String>("provider_label")?,"createdAt":row.get::<_,i64>("create_time")?,"updatedAt":row.get::<_,i64>("update_time")?}))
     }).optional().map_err(plugin_data::sql_error)?;
@@ -338,7 +338,7 @@ pub fn excerpt_open_target(
 }
 
 fn create_card(conn: &mut Connection, plugin: &str, request: &Value) -> Result<Value, String> {
-    let tx = conn.transaction().map_err(plugin_data::sql_error)?;
+    let tx = crate::database::capture::transaction(&conn).map_err(plugin_data::sql_error)?;
     let id = resolve_ref(&tx, plugin, &request["ref"])?;
     let current = material(&tx, id, Some(plugin))?;
     if current != request["expected"] {

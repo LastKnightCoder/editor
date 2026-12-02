@@ -493,12 +493,13 @@ pub fn todo_complete_recurrence(
         time_zone,
     )?;
     let now = now_millis();
-    super::super::assistant_tasks::sync_completion(
+    let completion_created = super::super::assistant_tasks::sync_completion(
         &tx,
         payload.recurrence_id,
         payload.scheduled_date,
         Some(now),
         false,
+        Some(now),
         time_zone,
     )?;
     let existing_id = tx
@@ -521,8 +522,8 @@ pub fn todo_complete_recurrence(
         })?;
     if let Some(id) = existing_id {
         tx.execute(
-            "UPDATE todo_recurrence_completion SET completed_at = ?1, skipped = 0 WHERE id = ?2",
-            params![now, id],
+            "UPDATE todo_recurrence_completion SET completed_at = ?1, skipped = 0,create_time=coalesce(?3,create_time) WHERE id = ?2",
+            params![now, id,completion_created],
         )
         .map_err(|e| format_db_error("TODO_RECURRENCE_COMPLETE_FAILED", "update completion", e))?;
     } else {
@@ -531,7 +532,7 @@ pub fn todo_complete_recurrence(
             INSERT INTO todo_recurrence_completion (recurrence_id, scheduled_date, completed_at, skipped, create_time)
             VALUES (?1, ?2, ?3, 0, ?4)
             ",
-            params![payload.recurrence_id, payload.scheduled_date, now, now],
+            params![payload.recurrence_id, payload.scheduled_date, now, completion_created.unwrap_or(now)],
         )
         .map_err(|e| format_db_error("TODO_RECURRENCE_COMPLETE_FAILED", "insert completion", e))?;
     }
@@ -576,12 +577,13 @@ pub fn todo_uncomplete_recurrence(
         payload.scheduled_date,
         time_zone,
     )?;
-    super::super::assistant_tasks::sync_completion(
+    let _ = super::super::assistant_tasks::sync_completion(
         &tx,
         payload.recurrence_id,
         payload.scheduled_date,
         None,
         false,
+        None,
         time_zone,
     )?;
     let changed = tx
@@ -611,12 +613,14 @@ pub fn todo_skip_recurrence(
         payload.scheduled_date,
         time_zone,
     )?;
-    super::super::assistant_tasks::sync_completion(
+    let now = now_millis();
+    let completion_created = super::super::assistant_tasks::sync_completion(
         &tx,
         payload.recurrence_id,
         payload.scheduled_date,
         None,
         true,
+        Some(now),
         time_zone,
     )?;
     let existing_id = tx
@@ -639,8 +643,8 @@ pub fn todo_skip_recurrence(
         })?;
     if let Some(id) = existing_id {
         tx.execute(
-            "UPDATE todo_recurrence_completion SET completed_at = NULL, skipped = 1 WHERE id = ?1",
-            params![id],
+            "UPDATE todo_recurrence_completion SET completed_at = NULL, skipped = 1,create_time=coalesce(?2,create_time) WHERE id = ?1",
+            params![id,completion_created],
         )
         .map_err(|e| {
             format_db_error(
@@ -650,13 +654,12 @@ pub fn todo_skip_recurrence(
             )
         })?;
     } else {
-        let now = now_millis();
         tx.execute(
             "
             INSERT INTO todo_recurrence_completion (recurrence_id, scheduled_date, completed_at, skipped, create_time)
             VALUES (?1, ?2, NULL, 1, ?3)
             ",
-            params![payload.recurrence_id, payload.scheduled_date, now],
+            params![payload.recurrence_id, payload.scheduled_date, completion_created.unwrap_or(now)],
         )
         .map_err(|e| format_db_error("TODO_RECURRENCE_COMPLETE_FAILED", "insert skipped completion", e))?;
     }

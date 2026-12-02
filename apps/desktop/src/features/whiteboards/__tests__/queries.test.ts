@@ -9,7 +9,12 @@ vi.mock("@/electron", () => ({
     events.addEventListener(channel, event => listener(event, (event as CustomEvent).detail));
   },
 }));
-vi.mock("@/commands", () => ({}));
+vi.mock("@/commands", () => ({
+  getAllWhiteboards: vi.fn(),
+  getWhiteboardById: vi.fn(),
+  getWhiteboardByContentId: vi.fn(),
+  getWhiteboardPageHeader: vi.fn(),
+}));
 vi.mock("@/hooks/useUploadResource", () => ({ default: vi.fn() }));
 vi.mock("@/stores/useSettingStore", () => ({ default: vi.fn() }));
 

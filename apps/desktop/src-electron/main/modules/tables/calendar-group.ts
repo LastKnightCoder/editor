@@ -60,7 +60,7 @@ export default class CalendarGroupTable {
 
   static getSystemGroup(db: Database.Database): CalendarGroup {
     // 尝试获取系统分组
-    const stmt = db.prepare("SELECT * FROM calendar_group WHERE is_system = 1");
+    const stmt = db.prepare("SELECT * FROM calendar_group WHERE system_key='calendar:system'");
     const row = stmt.get() as CalendarGroupRow | undefined;
 
     if (row) {
@@ -70,8 +70,8 @@ export default class CalendarGroupTable {
     // 如果不存在，创建系统分组
     const now = Date.now();
     const insertStmt = db.prepare(`
-      INSERT INTO calendar_group (name, is_system, order_index, create_time, update_time)
-      VALUES (?, 1, 0, ?, ?)
+      INSERT INTO calendar_group (name, is_system, order_index, create_time, update_time,system_key)
+      VALUES (?, 1, 0, ?, ?,'calendar:system')
     `);
 
     const res = insertStmt.run("系统日历", now, now);
@@ -82,11 +82,15 @@ export default class CalendarGroupTable {
     return parse(newRow);
   }
 
-  static createGroup(db: Database.Database, data: CreateCalendarGroup): CalendarGroup {
+  private static insertGroup(
+    db: Database.Database,
+    data: CreateCalendarGroup,
+    systemKey?: string
+  ): CalendarGroup {
     const now = Date.now();
     const stmt = db.prepare(`
-      INSERT INTO calendar_group (name, is_system, parent_group_id, order_index, create_time, update_time)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO calendar_group (name, is_system, parent_group_id, order_index, create_time, update_time,system_key)
+      VALUES (?, ?, ?, ?, ?, ?,?)
     `);
 
     const res = stmt.run(
@@ -95,10 +99,23 @@ export default class CalendarGroupTable {
       data.parentGroupId ?? null,
       data.orderIndex || 0,
       now,
-      now
+      now,
+      systemKey ?? null
     );
 
     return this.getGroupById(db, Number(res.lastInsertRowid));
+  }
+
+  static createGroup(db: Database.Database, data: CreateCalendarGroup): CalendarGroup {
+    return this.insertGroup(db, data);
+  }
+
+  static createSystemGroup(
+    db: Database.Database,
+    data: CreateCalendarGroup,
+    key: string
+  ): CalendarGroup {
+    return this.insertGroup(db, data, key);
   }
 
   static updateGroup(db: Database.Database, data: UpdateCalendarGroup): CalendarGroup {

@@ -283,6 +283,16 @@ function EntryDetail({
       <p className="text-tau-sm text-ink-3 tabular-nums">
         #{entry.sequence} · {historyEntryTime(entry, locale)}
       </p>
+      {Boolean(detail.unavailableResourceCount) && (
+        <p className="text-tau-sm text-ink-2 mt-2" role="status">
+          {t("resources.unavailable")}
+        </p>
+      )}
+      {Boolean(detail.pendingResourceCount) && (
+        <p className="text-tau-sm text-ink-2 mt-2" role="status">
+          {t("resources.pending")}
+        </p>
+      )}
 
       {detail.previousTitle !== detail.value.title && (
         <p className="text-tau-sm text-ink-2 mt-2">

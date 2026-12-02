@@ -9,6 +9,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CalendarEvent, PomodoroPreset, PomodoroSession } from "@/types";
 import { usePomodoroTimer } from "../timerStore";
 import { PomodoroView } from "../views/PomodoroView";
+import { SessionNotes } from "../components/SessionNotes";
+import useSettingStore from "@/stores/useSettingStore";
 
 const MIN = 60_000;
 const NOW = new Date(2026, 8, 24, 14, 20).getTime();
@@ -21,9 +23,11 @@ const mocks = vi.hoisted(() => ({
   pause: vi.fn(),
   resume: vi.fn(),
   events: [] as CalendarEvent[],
+  notes: vi.fn(),
 }));
 
 vi.mock("@/commands/pomodoro", () => ({
+  listPomodoroNotes: mocks.notes,
   listPomodoroPresets: () => Promise.resolve(mocks.presets),
   listPomodoroSessions: (params: { offset?: number; limit?: number } = {}) =>
     Promise.resolve(
@@ -125,10 +129,68 @@ beforeEach(() => {
   ];
   for (const fn of [mocks.start, mocks.stop, mocks.pause, mocks.resume]) fn.mockReset();
   mocks.start.mockResolvedValue(null);
+  mocks.notes.mockReset().mockResolvedValue({ items: [], nextAfter: null });
   usePomodoroTimer.setState({ session: null, lastResult: null, ready: true });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
+});
+
+it("备注后台刷新保留当前行与焦点，切库后旧响应不能显示在新库", async () => {
+  const note = {
+    eventId: 1,
+    contentId: 7,
+    title: "retained note",
+    startDate: NOW,
+    startTime: 600,
+    endTime: 630,
+    hidden: true,
+  };
+  mocks.notes.mockResolvedValue({ items: [note], nextAfter: null });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const setting = useSettingStore.getState().setting;
+  act(() =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <SessionNotes sessionId={11} />
+      </QueryClientProvider>
+    )
+  );
+  await flush();
+  const button = container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+  if (!button) throw new Error("备注入口没有返回实际记录");
+  button.focus();
+  let finish: ((value: { items: (typeof note)[]; nextAfter: null }) => void) | undefined;
+  mocks.notes.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      })
+  );
+  act(() => {
+    void client.invalidateQueries({ queryKey: ["pomodoro", "notes"] });
+  });
+  await flush();
+  expect(container.querySelector('button[aria-expanded="false"]')).toBe(button);
+  expect(document.activeElement).toBe(button);
+  expect(container.querySelector('[role="status"]')).toBeNull();
+  mocks.notes.mockResolvedValue({ items: [], nextAfter: null });
+  try {
+    act(() =>
+      useSettingStore.setState({
+        setting: { ...setting, database: { ...setting.database, active: "notes-other.db" } },
+      })
+    );
+    await flush();
+    expect(container.textContent).not.toContain(note.title);
+    if (!finish) throw new Error("旧库读取没有进入等待");
+    await act(async () => finish?.({ items: [note], nextAfter: null }));
+    await flush();
+    expect(container.textContent).not.toContain(note.title);
+  } finally {
+    act(() => useSettingStore.setState({ setting }));
+    client.clear();
+  }
 });
 afterEach(() => {
   act(() => root.unmount());

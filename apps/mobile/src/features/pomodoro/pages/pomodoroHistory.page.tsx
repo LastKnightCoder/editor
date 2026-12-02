@@ -24,6 +24,7 @@ function PomodoroHistoryScreen() {
       focusDay={params.day ?? null}
       onBack={() => navigator.goBack("ui")}
       onError={(error, fallback) => app.presentError(error, fallback)}
+      onOpenEvent={eventId => navigator.push("calendarEventDetail", { eventId })}
     />
   );
 }

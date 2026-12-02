@@ -142,8 +142,11 @@ pub(super) fn metadata_by_id(
     zone: CalendarTimeZone,
 ) -> Result<Value, String> {
     let mut result = assistant_tasks::recurrence_state(conn, id)?;
+    let adopted=conn.query_row("SELECT EXISTS(SELECT 1 FROM todo_recurrence_projection_state p JOIN todo_item t ON t.id=p.todo_item_id AND t.create_time=p.todo_created_at WHERE t.id=?1)",[id],|row|row.get::<_,bool>(0)).map_err(sql_error)?;
     if let Some(rule) =
-        snapshots::rows(conn, "todo_recurrence", "todo_item_id=?1", vec![id.into()])?.first()
+        snapshots::rows(conn, "todo_recurrence", "todo_item_id=?1", vec![id.into()])?
+            .first()
+            .filter(|_| !adopted)
     {
         let series = format!("recurrence:{}:{}", rule["id"], rule["create_time"]);
         if result["segments"].as_array().is_some_and(|v| v.is_empty()) {
@@ -194,7 +197,14 @@ pub(super) fn metadata_by_id(
                 .unwrap_or(&series);
             let key = format!("{series}/{date}");
             if result["occurrenceState"].get(&key).is_none() {
-                result["occurrenceState"][key] = json!({"completedAt":completion["completed_at"],"skipped":completion["skipped"]==1});
+                result["occurrenceState"][&key] = json!({"completedAt":completion["completed_at"],"skipped":completion["skipped"]==1});
+            }
+            if result["occurrenceState"][&key]
+                .get("completionCreatedAt")
+                .is_none()
+            {
+                result["occurrenceState"][key]["completionCreatedAt"] =
+                    completion["create_time"].clone();
             }
         }
     }
@@ -668,7 +678,7 @@ pub(super) fn query_calendar(
     }
     let size = limit(query)?;
     let (fingerprint, offset, virtual_offset) = cursor(query, zone, "calendar")?;
-    let tx = conn.transaction().map_err(sql_error)?;
+    let tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
     let calendars = todo_calendar_sync::ensure_todo_calendars(&tx)?;
     let mut stmt=tx.prepare("SELECT id FROM calendar_event WHERE COALESCE(start_utc_ms,start_date)<?2 AND COALESCE(end_utc_ms,start_utc_ms,end_date,start_date)>=?1 AND NOT EXISTS(SELECT 1 FROM todo_calendar_mapping m WHERE m.calendar_event_id=calendar_event.id AND m.sync_type='recurring') ORDER BY COALESCE(start_utc_ms,start_date+COALESCE(start_time,0)*60000),id LIMIT 2001 OFFSET ?3").map_err(sql_error)?;
     let ids = stmt
@@ -819,6 +829,11 @@ fn update_instance(
             state = super::plugin_task_recurrence::patch_state(&state, &input["patch"], zone)?;
         }
         "complete" => {
+            state = super::plugin_task_recurrence::patch_state(
+                &state,
+                &json!({"completed":input["completed"],"skipped":false}),
+                zone,
+            )?;
             state["completedAt"] = if input["completed"] == true {
                 json!(common::now_millis())
             } else {
@@ -827,8 +842,11 @@ fn update_instance(
             state["skipped"] = json!(false);
         }
         "delete" => {
-            state["skipped"] = json!(true);
-            state["completedAt"] = Value::Null;
+            state = super::plugin_task_recurrence::patch_state(
+                &state,
+                &json!({"skipped":true,"completed":false}),
+                zone,
+            )?;
         }
         "update" => {
             if input["patch"]
@@ -857,7 +875,11 @@ fn update_instance(
     .first()
     {
         if action != "update" {
-            tx.execute("INSERT INTO todo_recurrence_completion(recurrence_id,scheduled_date,completed_at,skipped,create_time) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(recurrence_id,scheduled_date) DO UPDATE SET completed_at=excluded.completed_at,skipped=excluded.skipped",params![rule["id"].as_i64(),zone.day_start(dates::day(date)?),state["completedAt"].as_i64(),state["skipped"]==true,common::now_millis()]).map_err(sql_error)?;
+            if state["completedAt"].is_null() && state["skipped"] != true {
+                tx.execute("DELETE FROM todo_recurrence_completion WHERE recurrence_id=?1 AND scheduled_date=?2",params![rule["id"].as_i64(),zone.day_start(dates::day(date)?)]).map_err(sql_error)?;
+            } else {
+                tx.execute("INSERT INTO todo_recurrence_completion(recurrence_id,scheduled_date,completed_at,skipped,create_time) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(recurrence_id,scheduled_date) DO UPDATE SET completed_at=excluded.completed_at,skipped=excluded.skipped,create_time=excluded.create_time",params![rule["id"].as_i64(),zone.day_start(dates::day(date)?),state["completedAt"].as_i64(),state["skipped"]==true,state["completionCreatedAt"].as_i64().unwrap_or(common::now_millis())]).map_err(sql_error)?;
+            }
         }
     }
     if action != "complete" {
@@ -897,7 +919,7 @@ pub(super) fn write_todo(
     {
         return super::plugin_document_tasks::write_local(conn, plugin, write, zone, holidays);
     }
-    let tx = conn.transaction().map_err(sql_error)?;
+    let tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
     let now = common::now_millis();
     if action == "create" {
         if let Some(result) =
@@ -1300,7 +1322,7 @@ pub(super) fn write_calendar(
     zone: CalendarTimeZone,
 ) -> Result<Value, String> {
     let action = write["action"].as_str().ok_or("日程动作无效")?;
-    let tx = conn.transaction().map_err(sql_error)?;
+    let tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
     let now = common::now_millis();
     if action == "create" {
         if let Some(result) =
@@ -1684,6 +1706,199 @@ pub async fn plugin_tasks_write(
 mod tests {
     use super::*;
     const ZONE: CalendarTimeZone = CalendarTimeZone(chrono_tz::Asia::Shanghai);
+    #[test]
+    fn legacy_completion_writes_keep_record_creation_and_new_lifetimes_get_new_creation() {
+        let db = database();
+        db.execute_batch("INSERT INTO todo_group(id,title,create_time,update_time) VALUES(1,'group',1,1);
+          INSERT INTO todo_item(id,group_id,title,type,create_time,update_time) VALUES(1,1,'task','recurring',7,7);
+          INSERT INTO todo_recurrence(id,todo_item_id,type,interval,start_date,create_time,update_time) VALUES(55,1,'daily',1,0,400,500);
+          INSERT INTO todo_recurrence_history(series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time) VALUES('initial',1,7,'1970-01-01','{\"type\":\"daily\",\"interval\":1,\"startDate\":\"1970-01-01\"}',7);
+          INSERT INTO todo_recurrence_completion(recurrence_id,scheduled_date,completed_at,create_time) VALUES(55,0,700,600);").unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        let created = super::super::assistant_tasks::sync_completion(
+            &tx,
+            55,
+            0,
+            Some(800),
+            false,
+            Some(900),
+            ZONE,
+        )
+        .unwrap();
+        assert_eq!(created, Some(600));
+        let state =
+            metadata_by_id(&tx, 1, ZONE).unwrap()["occurrenceState"]["initial/1970-01-01"].clone();
+        assert_eq!(state["completedAt"], 800);
+        assert_eq!(state["completionCreatedAt"], 600);
+        let _ = super::super::assistant_tasks::sync_completion(&tx, 55, 0, None, false, None, ZONE)
+            .unwrap();
+        tx.execute(
+            "DELETE FROM todo_recurrence_completion WHERE recurrence_id=55",
+            [],
+        )
+        .unwrap();
+        let created = super::super::assistant_tasks::sync_completion(
+            &tx,
+            55,
+            0,
+            None,
+            true,
+            Some(1000),
+            ZONE,
+        )
+        .unwrap();
+        assert_eq!(created, Some(1000));
+        tx.execute("INSERT INTO todo_recurrence_completion(recurrence_id,scheduled_date,skipped,create_time) VALUES(55,0,1,1000)",[]).unwrap();
+        tx.commit().unwrap();
+        let state =
+            metadata_by_id(&db, 1, ZONE).unwrap()["occurrenceState"]["initial/1970-01-01"].clone();
+        assert_eq!(state["completionCreatedAt"], 1000);
+        let same_record = super::super::plugin_task_recurrence::patch_state(
+            &state,
+            &json!({"completed":true,"skipped":false}),
+            ZONE,
+        )
+        .unwrap();
+        assert_eq!(same_record["completionCreatedAt"], 1000);
+        let inactive = super::super::plugin_task_recurrence::patch_state(
+            &same_record,
+            &json!({"completed":false,"skipped":false}),
+            ZONE,
+        )
+        .unwrap();
+        let renewed = super::super::plugin_task_recurrence::patch_state(
+            &inactive,
+            &json!({"completed":true}),
+            ZONE,
+        )
+        .unwrap();
+        assert!(renewed["completionCreatedAt"].as_i64().unwrap() > 1000);
+        db.execute(
+            "INSERT INTO todo_recurrence_projection_state VALUES(1,7,55)",
+            [],
+        )
+        .unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        tx.execute("DELETE FROM todo_recurrence_completion", [])
+            .unwrap();
+        assert_eq!(
+            super::super::assistant_tasks::sync_completion(
+                &tx,
+                55,
+                0,
+                Some(1100),
+                false,
+                Some(1200),
+                ZONE
+            )
+            .unwrap(),
+            Some(1000)
+        );
+        let _ = super::super::assistant_tasks::sync_completion(&tx, 55, 0, None, false, None, ZONE)
+            .unwrap();
+        tx.execute("INSERT INTO todo_recurrence_completion(recurrence_id,scheduled_date,completed_at,create_time) VALUES(55,0,1,1)",[]).unwrap();
+        assert_eq!(
+            metadata_by_id(&tx, 1, ZONE).unwrap()["occurrenceState"]["initial/1970-01-01"]
+                ["completionCreatedAt"],
+            1000
+        );
+        assert_eq!(
+            super::super::assistant_tasks::sync_completion(
+                &tx,
+                55,
+                0,
+                Some(900),
+                false,
+                Some(900),
+                ZONE
+            )
+            .unwrap(),
+            Some(900)
+        );
+        tx.commit().unwrap();
+        db.execute("UPDATE todo_occurrence_override SET state_json='[]'", [])
+            .unwrap();
+        assert!(metadata_by_id(&db, 1, ZONE).is_err());
+        assert_eq!(
+            db.query_row(
+                "SELECT state_json FROM todo_occurrence_override",
+                [],
+                |row| row.get::<_, String>(0)
+            )
+            .unwrap(),
+            "[]"
+        );
+    }
+
+    #[test]
+    fn native_rule_update_and_stop_keep_original_rule_creation_in_history() {
+        let db = database();
+        db.execute_batch("INSERT INTO todo_group(id,title,create_time,update_time) VALUES(1,'group',1,1);
+          INSERT INTO todo_item(id,group_id,title,type,create_time,update_time) VALUES(1,1,'task','recurring',7,7);
+          INSERT INTO todo_recurrence(id,todo_item_id,type,interval,start_date,create_time,update_time) VALUES(55,1,'daily',1,0,400,600);
+          INSERT INTO todo_recurrence_history(series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time) VALUES('initial',1,7,'1970-01-01','{\"type\":\"daily\",\"interval\":1,\"startDate\":\"1970-01-01\"}',7);").unwrap();
+        let recurrence = super::super::todo::TodoRecurrence {
+            id: 55,
+            todo_item_id: 1,
+            r#type: "daily".into(),
+            interval: 1,
+            weekdays: None,
+            month_day: None,
+            year_month: None,
+            year_day: None,
+            exclude_holidays: false,
+            start_date: 0,
+            end_date: None,
+            max_occurrences: None,
+            create_time: 400,
+            update_time: 600,
+        };
+        let tx = db.unchecked_transaction().unwrap();
+        super::super::assistant_tasks::record_rule_change(&tx, &recurrence, ZONE).unwrap();
+        let times=tx.query_row("SELECT rule_create_time,rule_update_time FROM todo_recurrence_history ORDER BY effective_date DESC LIMIT 1",[],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?))).unwrap();
+        assert_eq!(times, (400, 600));
+        super::super::assistant_tasks::stop_rule(&tx, 1, ZONE).unwrap();
+        tx.commit().unwrap();
+        let stopped=db.query_row("SELECT rule_json,rule_create_time,rule_update_time FROM todo_recurrence_history ORDER BY effective_date DESC LIMIT 1",[],|row|Ok((row.get::<_,Option<String>>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?))).unwrap();
+        assert_eq!((stopped.0, stopped.1), (None, 400));
+        assert!(stopped.2 > 600);
+    }
+
+    #[test]
+    fn extracting_legacy_baseline_keeps_rule_times_when_only_future_rule_changes() {
+        let db = database();
+        db.execute_batch("INSERT INTO todo_group(id,title,create_time,update_time) VALUES(1,'group',1,1);
+          INSERT INTO todo_item(id,group_id,title,type,create_time,update_time) VALUES(1,1,'task','recurring',7,7);
+          INSERT INTO todo_recurrence(id,todo_item_id,type,interval,start_date,create_time,update_time) VALUES(55,1,'daily',1,1767196800000,400,500);").unwrap();
+        let metadata = metadata_by_id(&db, 1, ZONE).unwrap();
+        let segments = super::super::plugin_task_recurrence::amend(
+            &metadata["segments"],
+            "9999-01-01",
+            &json!({"type":"monthly","interval":1,"startDate":"9999-01-01","monthDay":12}),
+        )
+        .unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        super::super::plugin_task_recurrence::store(
+            &tx,
+            &json!({"id":1,"create_time":7}),
+            &segments,
+            &metadata["occurrenceState"],
+            ZONE,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let baseline=db.query_row("SELECT rule_create_time,rule_update_time FROM todo_recurrence_history WHERE effective_date='2026-01-01'",[],|row|Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?))).unwrap();
+        assert_eq!(baseline, (400, 500));
+        let current = db
+            .query_row(
+                "SELECT create_time,update_time FROM todo_recurrence WHERE id=55",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .unwrap();
+        assert_eq!(current, (400, 500));
+    }
+
     fn database() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         super::super::migrator::ensure_main_schema(&db).unwrap();
@@ -1868,7 +2083,7 @@ mod tests {
             .unwrap();
         conn.execute("INSERT INTO todo_recurrence(todo_item_id,type,interval,start_date,create_time,update_time) VALUES(?1,'daily',1,?2,1,1)",params![id,start]).unwrap();
         conn.execute(
-            "INSERT INTO todo_recurrence_history VALUES('old',?1,?2,'2026-10-01',?3,1)",
+            "INSERT INTO todo_recurrence_history(series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time) VALUES('old',?1,?2,'2026-10-01',?3,1)",
             params![
                 id,
                 created,
@@ -1877,7 +2092,7 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO todo_recurrence_history VALUES('new',?1,?2,'2026-10-10',?3,1)",
+            "INSERT INTO todo_recurrence_history(series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time) VALUES('new',?1,?2,'2026-10-10',?3,1)",
             params![
                 id,
                 created,
@@ -2074,7 +2289,7 @@ mod tests {
         };
         let stop = dates::day_text(ZONE.day(common::now_millis()) - 1);
         conn.execute(
-            "INSERT OR REPLACE INTO todo_recurrence_history VALUES('stopped',?1,?2,?3,NULL,1)",
+            "INSERT OR REPLACE INTO todo_recurrence_history(series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time) VALUES('stopped',?1,?2,?3,NULL,1)",
             params![id, created, stop],
         )
         .unwrap();

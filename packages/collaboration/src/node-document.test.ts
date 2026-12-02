@@ -5,6 +5,7 @@ import { NodeTree } from "./node-tree";
 import {
   applyNodeDocumentUpdate,
   createNodeDocument,
+  createInitialNodeDocument,
   readNodeDocument,
   validateNodeDocument,
 } from "./node-document";
@@ -44,6 +45,73 @@ async function setup() {
 }
 
 describe("节点文档协议与增量准入", () => {
+  it("首次规范化保留模型允许的深层属性，并冻结等待期间的输入", async () => {
+    const f = await setup(),
+      content = readNodeDocument(f.doc),
+      contracts = f.doc.getMap("node-tree:contracts").toJSON();
+    let nested: unknown = "原值";
+    for (let depth = 0; depth < 62; depth++) nested = { child: nested };
+    content.content[0].pluginData = nested;
+    const standard = await createNodeDocument(identity, content, contracts);
+    let initial: Y.Doc | undefined;
+    try {
+      const pending = createInitialNodeDocument(
+        { sourceId: "library", documentId: "initial", revision: "observed" },
+        content,
+        contracts
+      );
+      content.title = "晚到标题";
+      content.content[0].pluginData = null;
+      initial = await pending;
+      expect(readNodeDocument(initial).title).toBe("测试");
+      expect(readNodeDocument(initial).content).toEqual(readNodeDocument(standard).content);
+    } finally {
+      initial?.destroy();
+      standard.destroy();
+      f.dispose();
+    }
+  });
+  it("完整首次输入相同的独立初始化可合并日后编辑，键序与宿主寻址不改变共同起点", async () => {
+    const f = await setup(),
+      content = readNodeDocument(f.doc),
+      contracts = f.doc.getMap("node-tree:contracts").toJSON();
+    const source = { sourceId: "library", documentId: "new-document", revision: "observed" };
+    const desktopSource = { ...source, route: "desktop-only" };
+    const left = await createInitialNodeDocument(desktopSource, content, contracts);
+    const peer = await createInitialNodeDocument(
+      source,
+      {
+        bannerPosition: content.bannerPosition,
+        content: content.content.map(node => ({
+          children: node.children,
+          tauContract: node.tauContract,
+          collabId: node.collabId,
+          type: node.type,
+        })),
+        title: content.title,
+        bannerBg: content.bannerBg,
+      },
+      contracts
+    );
+    const a = new NodeTree(left),
+      b = new NodeTree(peer);
+    try {
+      expect(Y.encodeStateAsUpdate(left)).toEqual(Y.encodeStateAsUpdate(peer));
+      expect(left.clientID).not.toBe(peer.clientID);
+      a.insertText("A", 0, "本机", {});
+      b.insertText("A", 2, "对方", {});
+      Y.applyUpdate(left, Y.encodeStateAsUpdate(peer));
+      Y.applyUpdate(peer, Y.encodeStateAsUpdate(left));
+      expect(readNodeDocument(left).content[0].children?.[0].text).toBe("本机甲乙对方");
+      expect(Y.encodeStateAsUpdate(left)).toEqual(Y.encodeStateAsUpdate(peer));
+    } finally {
+      a.dispose();
+      b.dispose();
+      left.destroy();
+      peer.destroy();
+      f.dispose();
+    }
+  });
   it("仅本机准入显式保留图片路径，同一文档及增量不能直接进入共享", async () => {
     const image = await prepareContentContract("tau.image", {
       type: "image",

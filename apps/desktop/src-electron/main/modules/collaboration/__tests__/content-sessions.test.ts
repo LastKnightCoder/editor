@@ -185,7 +185,11 @@ describe("本机内容会话", () => {
       must(session.info.source, "session.info.source"),
       session.info
     );
-    const snapshot = { kind: "snapshot", count: 12 } as const;
+    const snapshot = {
+      kind: "snapshot",
+      count: 12,
+      title: session.doc.getText("title").toString(),
+    } as const;
     expect(
       projection.commit({ ...snapshot, ...projected, expectedRevision: initial.revision }).changed
     ).toBe(true);
@@ -258,6 +262,7 @@ describe("本机内容会话", () => {
       projection.commit({
         kind: "snapshot",
         documentId: "body",
+        title: "",
         contracts: {},
         content: [],
         expectedRevision: "missing",

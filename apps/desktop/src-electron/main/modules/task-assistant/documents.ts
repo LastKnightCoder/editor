@@ -461,14 +461,22 @@ export function prepareDocumentEdit(
       if (input.action === "patch") {
         state = patchOccurrenceState(state, input.statePatch ?? {}, Date.now());
       } else if (action === "set_todo_completed") {
-        state.completedAt = input.completed ? Date.now() : null;
-        state.skipped = false;
+        const now = Date.now();
+        state = patchOccurrenceState(
+          state,
+          { completed: input.completed === true, skipped: false },
+          now
+        );
+        if (input.completed) state.completedAt = now;
       } else if (input.action === "reschedule") {
         if (!input.scheduledAt) fail("INVALID_ARGUMENT", "改期必须指定 scheduledAt");
         state.scheduledAt = input.scheduledAt;
       } else {
-        state.skipped = input.action === "skip";
-        state.completedAt = null;
+        state = patchOccurrenceState(
+          state,
+          { skipped: input.action === "skip", completed: false },
+          Date.now()
+        );
       }
       node.taskOccurrenceState = { ...node.taskOccurrenceState, [key]: state };
     } else {

@@ -3,7 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 pub(super) fn prepare(conn: &Connection) -> Result<(), String> {
     loop {
-        let tx = conn.unchecked_transaction().map_err(sql_error)?;
+        let tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
         let (ready, after): (bool, i64) = tx
             .query_row(
                 "SELECT ready,after_content_id FROM document_task_projection_state WHERE id='main'",

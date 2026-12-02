@@ -1,7 +1,7 @@
 import { pomoText, pomoValue, usePomodoroI18n } from "../i18n";
 /**
  * 修改专注时长（Popover，锚定记录行的时长按钮 / 账本色块）。
- * 接口只能改 focusMs：主进程随之重算结束时间与暂停段并重建日历事件，所以不提供撤销。
+ * 接口只能改 focusMs：主进程随之重算结束时间、暂停段与显示计划，保留日程历史和备注。
  */
 
 import { useEffect, useState } from "react";

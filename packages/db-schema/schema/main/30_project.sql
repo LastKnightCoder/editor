@@ -19,6 +19,6 @@ CREATE TABLE IF NOT EXISTS project_item (
             ref_id INTEGER
         , project_item_type TEXT DEFAULT 'document', content_id INTEGER, white_board_content_id INTEGER, tags TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS migration_meta (
-        key TEXT PRIMARY KEY,
+        key TEXT PRIMARY KEY NOT NULL,
         value TEXT NOT NULL
       );

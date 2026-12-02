@@ -112,7 +112,9 @@ export default class ExcerptTable {
     sourceType: string,
     externalIds: string[]
   ): Excerpt | null {
-    const lookup = db.prepare(`SELECT * FROM excerpt WHERE source_type = ? AND external_id = ?`);
+    const lookup = db.prepare(
+      `SELECT * FROM excerpt_display WHERE source_type = ? AND external_id = ?`
+    );
     for (const externalId of externalIds) {
       const row = lookup.get(sourceType, externalId) as ExcerptRow | undefined;
       if (row) return toExcerpt(row);
@@ -130,7 +132,7 @@ export default class ExcerptTable {
   static listWebPage(db: Database.Database, pageUrl: string): Excerpt[] {
     const rows = db
       .prepare(
-        `SELECT * FROM excerpt WHERE source_type = ? AND source_key = ? AND is_deleted = 0 ORDER BY id`
+        `SELECT * FROM excerpt_display WHERE source_type = ? AND source_key = ? AND is_deleted = 0 ORDER BY id`
       )
       .all(WEB_EXCERPT_SOURCE, pageUrl) as ExcerptRow[];
     return rows.map(toExcerpt);
@@ -181,11 +183,11 @@ export default class ExcerptTable {
     return db
       .prepare(
         `SELECT e.source_key AS key,
-           (SELECT source_title FROM excerpt t
+           (SELECT source_title FROM excerpt_display t
             WHERE t.source_type = e.source_type AND t.source_key = e.source_key
             ORDER BY is_deleted, update_time DESC, id DESC LIMIT 1) AS title,
            SUM(CASE WHEN e.is_deleted = 0 THEN 1 ELSE 0 END) AS count
-         FROM excerpt e WHERE e.source_type = ? GROUP BY e.source_key ORDER BY e.source_key`
+         FROM excerpt_display e WHERE e.source_type = ? GROUP BY e.source_key ORDER BY e.source_key`
       )
       .all(sourceType) as ExcerptSourceSummary[];
   }
@@ -198,7 +200,7 @@ export default class ExcerptTable {
     assertProviderSourceType(sourceType);
     if (typeof sourceKey !== "string" || !sourceKey) throw new Error("摘录来源无效");
     const rows = db
-      .prepare(`SELECT * FROM excerpt WHERE source_type = ? AND source_key = ? ORDER BY id`)
+      .prepare(`SELECT * FROM excerpt_display WHERE source_type = ? AND source_key = ? ORDER BY id`)
       .all(sourceType, sourceKey) as ExcerptRow[];
     return rows.map(toExcerpt);
   }
@@ -351,7 +353,7 @@ export default class ExcerptTable {
   static getByIds(db: Database.Database, ids: number[]): Excerpt[] {
     if (ids.length === 0) return [];
     const rows = db
-      .prepare(`SELECT * FROM excerpt WHERE id IN (${ids.map(() => "?").join(",")})`)
+      .prepare(`SELECT * FROM excerpt_display WHERE id IN (${ids.map(() => "?").join(",")})`)
       .all(...ids) as ExcerptRow[];
     return rows.map(toExcerpt);
   }
@@ -363,7 +365,7 @@ export default class ExcerptTable {
   /** 向量 / 全文索引的候选：未删除的全部摘录 */
   static listActive(db: Database.Database): Excerpt[] {
     const rows = db
-      .prepare(`SELECT * FROM excerpt WHERE is_deleted = 0 ORDER BY id`)
+      .prepare(`SELECT * FROM excerpt_display WHERE is_deleted = 0 ORDER BY id`)
       .all() as ExcerptRow[];
     return rows.map(toExcerpt);
   }

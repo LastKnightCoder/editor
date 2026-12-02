@@ -134,6 +134,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root?.unmount());
   host.remove();
+  vi.useRealTimers();
 });
 
 it("编辑器内使用当前 kit 的插槽、资源解析与上传，只读时不提供上传", async () => {
@@ -174,4 +175,24 @@ it("解析失败报告错误，retry 作废缓存后重新解析", async () => {
     src: "preview:retry.png",
     status: "ready",
   });
+});
+
+it("晚到的资料库附件自动重试并显示，离开组件后不继续查询", async () => {
+  vi.useFakeTimers();
+  const reference = `tau-resource:${"b".repeat(64)}`;
+  mocks.resolveMediaSource.mockRejectedValueOnce(new Error("pending"));
+  await render(<Probe url={reference} />);
+  expect(captured.resource?.status).toBe("error");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(captured.resource?.status).toBe("ready");
+  await render(<Probe url={`tau-resource:${"c".repeat(64)}`} />);
+  await act(async () => root?.unmount());
+  root = undefined;
+  const before = mocks.resolveMediaSource.mock.calls.length;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(mocks.resolveMediaSource.mock.calls.length).toBe(before);
 });

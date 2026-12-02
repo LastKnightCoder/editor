@@ -11,8 +11,8 @@
 import {
   keepPreviousData,
   useInfiniteQuery,
-  useQuery,
   useQueryClient,
+  type QueryFunctionContext,
 } from "@tanstack/react-query";
 import {
   getArticlePage,
@@ -29,6 +29,10 @@ import { DEFAULT_ARTICLE_CONTENT } from "@/constants";
 import { clampText, richTextPlainText } from "@tau/shared/rich-text-text";
 import type { ArticlePageItem, ArticlePageSort, IArticle } from "@/types";
 import type { ArticleMonthSection } from "./types";
+import { articleCommands } from "@/commands/contracts/article";
+import { useDatabaseConnectionId } from "@/hooks/useDatabaseCommands";
+import { useDatabaseQuery } from "@/hooks/useDatabaseQuery";
+import { databaseQueryFunction } from "@/services/database-query";
 
 /** 每页条数：网格卡高、列表行矮，列表一页要多取才填得满首屏 */
 export const ARTICLE_PAGE_SIZE = { grid: 12, list: 30 } as const;
@@ -89,10 +93,36 @@ export function useArticleFeed({
   loadMore(): void;
   refresh(): void;
 } {
+  const databaseName = useSettingStore(state => state.setting.database.active);
+  const connectionId = useDatabaseConnectionId(databaseName);
+  const client = useQueryClient();
+  const queryKey = [
+    "articles",
+    "feed",
+    databaseName,
+    connectionId,
+    tag,
+    keyword,
+    sort,
+    pageSize,
+  ] as const;
+  const readPage = (
+    commands: typeof articleCommands,
+    { pageParam }: QueryFunctionContext<typeof queryKey, number>
+  ) => commands.listPage.call(pageParam, pageSize, tag || undefined, keyword || undefined, sort);
   const query = useInfiniteQuery({
-    queryKey: ["articles", "feed", tag, keyword, sort, pageSize],
-    queryFn: ({ pageParam }) =>
-      getArticlePage(pageParam, pageSize, tag || undefined, keyword || undefined, sort),
+    queryKey,
+    queryFn: connectionId
+      ? databaseQueryFunction(
+          client,
+          { databaseName, connectionId },
+          articleCommands,
+          { queryKey },
+          readPage
+        )
+      : ({ pageParam }) =>
+          getArticlePage(pageParam, pageSize, tag || undefined, keyword || undefined, sort),
+    enabled: Boolean(databaseName),
     initialPageParam: 0,
     getNextPageParam: (lastPage, allPages) => {
       const loaded = allPages.reduce((sum, page) => sum + page.items.length, 0);
@@ -120,11 +150,17 @@ export function useArticleTagCounts(): {
   tags: { tag: string; count: number }[];
   loading: boolean;
 } {
-  const query = useQuery({
-    queryKey: ["articles", "tag-counts"],
-    queryFn: getArticleTagCounts,
-    staleTime: 5 * 60_000,
-  });
+  const databaseName = useSettingStore(state => state.setting.database.active);
+  const connectionId = useDatabaseConnectionId(databaseName);
+  const query = useDatabaseQuery(
+    articleCommands,
+    { databaseName, connectionId },
+    {
+      queryKey: ["articles", "tag-counts", databaseName, connectionId],
+      queryFn: commands => commands.tagCounts.call(),
+      staleTime: 5 * 60_000,
+    }
+  );
   return { tags: query.data ?? [], loading: query.isPending };
 }
 

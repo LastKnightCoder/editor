@@ -1,9 +1,19 @@
 import { basename } from "node:path";
-import { NODE_DOCUMENT_VERSION, readNodeDocument, type ContentNode } from "@tau/collaboration";
+import {
+  NODE_DOCUMENT_VERSION,
+  readNodeDocument,
+  readDocumentIdentity,
+  validateNodeDocument,
+  type ContentNode,
+} from "@tau/collaboration";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import databaseModule from "../database";
 import { findCollaborationBinding } from "../collaboration-guard";
-import { projectContentTitle } from "../collaboration/content-sessions";
+import type { projectContentTitle } from "../collaboration/content-sessions";
+import {
+  ContentDocumentStateTable,
+  type ContentDocumentState,
+} from "../tables/content-document-state";
 import {
   reportContentSaveComplete,
   reportContentSaveIssue,
@@ -13,17 +23,25 @@ import { desktopContentMetrics } from "../../../../shared/content-metrics";
 import { getContentLength } from "@/utils/helper";
 import type { RuntimeSession } from "../collaboration/types";
 import type { ContentSessionRuntime } from "./index";
+import { reconcileContentState } from "./reconcile-content-state";
+import { refreshReplicaSession } from "./replication";
+import { prepareReplicaSessionResources } from "./resource-preparation";
 
 export interface ContentProjectionHead {
   documentId: string;
   revision: string;
   formatVersion: number | null;
+  stateHash?: string;
 }
 
 export type ContentProjectionWrite = {
   documentId: string;
   contracts: ContentContractDictionary;
+  title: string;
+  checkpoint?: ContentDocumentState;
+  expectedStateHash?: string;
 } & (
+  | { kind: "state"; expectedRevision: string }
   | {
       kind: "blocks";
       expectedRevision: string;
@@ -43,7 +61,11 @@ export type ContentProjectionWrite = {
 
 export interface ContentProjectionStore {
   readHead(): ContentProjectionHead;
-  commit(write: ContentProjectionWrite): { changed: boolean; writtenBlocks: number };
+  commit(write: ContentProjectionWrite): {
+    changed: boolean;
+    writtenBlocks: number;
+    titles: ReturnType<typeof projectContentTitle>;
+  };
 }
 
 export function project(
@@ -104,10 +126,70 @@ export async function projectSession(
       return;
     }
     stage = "identity";
+    const repository = runtime.storage.source(database, source.databaseName, source.contentId);
+    if (local && repository.pendingIntents().length) {
+      const assertCurrent = () => {
+        checkScope?.();
+        if (
+          databaseModule.getDatabase(source.databaseName) !== database ||
+          runtime.sessions.get(session.info.id) !== session ||
+          session.info.source !== source ||
+          repository.shared()
+        )
+          throw new Error("正文在处理改名期间已变化，原输入已保留");
+      };
+      const titles = await reconcileContentState(repository, assertCurrent, async state => {
+        const original = ContentDocumentStateTable.restore(state);
+        try {
+          const expected = readDocumentIdentity(original),
+            actual = readDocumentIdentity(session.doc);
+          if (
+            actual.documentId !== expected.documentId ||
+            actual.baselineId !== expected.baselineId ||
+            actual.epoch !== expected.epoch
+          )
+            throw new Error("CONTENT_STATE_CONFLICT: 初始化锚与本机基线不同，原输入已保留");
+          await validateNodeDocument(session.doc, expected, undefined, {
+            allowLocalResources: true,
+          });
+          assertCurrent();
+        } finally {
+          original.destroy();
+        }
+      });
+      assertCurrent();
+      const checkpoint = repository.checkpoint();
+      if (!checkpoint) throw new Error("正文改名缺少原始检查点");
+      await runtime.contentUpdates().apply(session, checkpoint.state, assertCurrent);
+      assertCurrent();
+      source.projectionRevision = checkpoint.projectionRevision;
+      for (const entry of titles ?? [])
+        runtime.broadcast(entry.channel, {
+          databaseName: basename(database.name),
+          [entry.field]: entry.id,
+        });
+    }
     expectedRevision = source.projectionRevision;
     const projection = runtime.storage.projection(database, source, session.info);
-    const head = projection.readHead();
+    let head = projection.readHead();
+    if (
+      local &&
+      expectedRevision &&
+      expectedRevision !== head.revision &&
+      databaseModule.replicaIncludes(source.databaseName, "content_document_states")
+    ) {
+      await refreshReplicaSession(runtime, { db: database, name: source.databaseName }, session);
+      checkScope?.();
+      expectedRevision = source.projectionRevision;
+      head = projection.readHead();
+    }
     actualRevision = head.revision;
+    if (local)
+      await prepareReplicaSessionResources(runtime, session, () => {
+        checkScope?.();
+        if (databaseModule.getDatabase(source.databaseName) !== database)
+          throw new Error("资源准备期间资料库连接已变化");
+      });
     storageBefore = head.formatVersion;
     if (!local && expectedRevision && expectedRevision !== head.revision)
       throw new Error("共享正文投影修订已变化，原共享会话仍保留");
@@ -121,13 +203,26 @@ export async function projectSession(
             contracts: version.contracts !== confirmed.contracts,
           }
         : undefined;
+    const title = session.doc.getText("title").toString();
+    const checkpoint =
+      local && (!version || !confirmed || version.state !== confirmed.state)
+        ? ContentDocumentStateTable.capture(session.doc)
+        : undefined;
+    const contracts = session.doc
+      .getMap("node-tree:contracts")
+      .toJSON() as ContentContractDictionary;
+    const common = {
+      documentId: head.documentId,
+      contracts,
+      title,
+      checkpoint,
+      expectedStateHash: head.stateHash,
+    };
     if (changes && head.revision !== expectedRevision)
       throw new Error("正文投影修订冲突，已保留原缓存并暂停写入");
     let changed = false;
+    let titles: ReturnType<typeof projectContentTitle> = [];
     if (!changes || changes.content || changes.contracts) {
-      const contracts = session.doc
-        .getMap("node-tree:contracts")
-        .toJSON() as ContentContractDictionary;
       const tree = session.projectionTree;
       const incrementalScope =
         changes && confirmed && version && tree ? { changes, confirmed, version, tree } : undefined;
@@ -166,7 +261,7 @@ export async function projectSession(
           session.info.serverUrl,
           session.info.id,
           {
-            title: session.doc.getText("title").toString(),
+            title,
             bannerBg: String(meta.get("bannerBg")),
             bannerPosition: String(meta.get("bannerPosition")),
             content,
@@ -189,14 +284,13 @@ export async function projectSession(
       }
       stage = "commit";
       // 资源本地化期间，其他入口可能已提交并推进会话观察到的修订。
-      let result: { changed: boolean; writtenBlocks: number };
+      let result: ReturnType<ContentProjectionStore["commit"]>;
       if (incrementalScope) {
         if (!expectedRevision) throw new Error("增量投影缺少基准修订");
         result = projection.commit({
           kind: "blocks",
-          documentId: head.documentId,
+          ...common,
           expectedRevision,
-          contracts,
           blocks: content,
           order: structural ? content.map(node => String(node.collabId)) : undefined,
           count: blocks => getContentLength(blocks as import("slate").Descendant[]),
@@ -205,9 +299,8 @@ export async function projectSession(
       } else {
         result = projection.commit({
           kind: "snapshot",
-          documentId: head.documentId,
+          ...common,
           expectedRevision,
-          contracts,
           content,
           count: getContentLength(content as import("slate").Descendant[]),
           changes,
@@ -215,6 +308,16 @@ export async function projectSession(
       }
       changed = result.changed;
       writtenBlocks = result.writtenBlocks;
+      titles = result.titles;
+      committed = true;
+    } else {
+      path = "state";
+      stage = "commit";
+      titles = projection.commit({
+        ...common,
+        kind: "state",
+        expectedRevision: head.revision,
+      }).titles;
       committed = true;
     }
     stage = "acknowledge";
@@ -227,8 +330,7 @@ export async function projectSession(
         if (version && changedAt <= version.content) pendingNodes.delete(id);
     runtime.store.metadata(session.info);
     stage = "notify";
-    const title = session.doc.getText("title").toString();
-    for (const entry of projectContentTitle(database, source.contentId, title))
+    for (const entry of titles)
       runtime.broadcast(entry.channel, {
         databaseName: basename(database.name),
         [entry.field]: entry.id,
@@ -240,7 +342,7 @@ export async function projectSession(
       });
       emitContentWritten(database, source.contentId, "update");
     }
-    session.info.title = title;
+    session.info.title = session.doc.getText("title").toString();
     if ((local || session.info.error?.startsWith("正文缓存尚未保存：")) && session.info.error) {
       session.info.error = undefined;
       runtime.changed(session);
@@ -248,7 +350,8 @@ export async function projectSession(
     if (version && session.projectionVersion)
       session.projectionDirty =
         version.content !== session.projectionVersion.content ||
-        version.contracts !== session.projectionVersion.contracts;
+        version.contracts !== session.projectionVersion.contracts ||
+        version.state !== session.projectionVersion.state;
     reportContentSaveComplete(session, {
       path,
       changed,

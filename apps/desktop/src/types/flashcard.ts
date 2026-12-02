@@ -162,6 +162,7 @@ export interface FlashcardReviewPayload {
 export interface FlashcardUndoReviewPayload {
   cardId: number;
   reviewId: number;
+  scheduleToken?: string;
   previous: Pick<
     Flashcard,
     "memoryStability" | "memoryDifficulty" | "dueTime" | "lastReviewTime" | "reviewCount" | "status"

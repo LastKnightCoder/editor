@@ -1,4 +1,5 @@
 -- 主库索引
+CREATE INDEX IF NOT EXISTS idx_operation_subject_pending ON operation(id) WHERE subject IS NULL;
 CREATE INDEX IF NOT EXISTS idx_contents_update_time ON contents(update_time);
 CREATE INDEX IF NOT EXISTS idx_contents_create_time ON contents(create_time);
 CREATE INDEX IF NOT EXISTS idx_contents_ref_count ON contents(ref_count);
@@ -112,7 +113,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_content_links_pair ON content_links(conten
 CREATE INDEX IF NOT EXISTS idx_content_links_target ON content_links(target_content_id);
 -- 创作模式素材板：一页画布只属于一份正文
 CREATE UNIQUE INDEX IF NOT EXISTS idx_compose_boards_page ON compose_boards(page_id);
--- 首页热力图按年聚合操作流水（get-operation-daily-counts）；带 operation_id 形成覆盖索引，聚合免回表
-CREATE INDEX IF NOT EXISTS idx_operation_time ON operation(operation_time, operation_id);
+-- 日期区间内按类型和目标去重，覆盖索引避免回读活动载荷。
+CREATE INDEX IF NOT EXISTS idx_operation_time ON operation(operation_time, operation_content_type, operation_id);
+CREATE INDEX IF NOT EXISTS idx_operation_daily_counts_end ON operation_daily_counts(end_ms, start_ms);
 
 CREATE INDEX IF NOT EXISTS idx_diary_entries_content_id ON diary_entries(content_id);

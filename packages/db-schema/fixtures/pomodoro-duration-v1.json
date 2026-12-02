@@ -1,0 +1,99 @@
+[
+  {
+    "name": "请求时长穿过完整暂停",
+    "zone": "UTC",
+    "start": "2026-02-01T10:00:00Z",
+    "focusMinutes": 15,
+    "pauses": [{ "startMinutes": 10, "endMinutes": 20 }],
+    "endMinutes": 25,
+    "pauseMinutes": 10,
+    "segments": [{ "day": "2026-02-01T00:00:00Z", "endDate": false, "from": 600, "to": 625 }]
+  },
+  {
+    "name": "结束恰好在暂停开始处不计暂停",
+    "zone": "UTC",
+    "start": "2026-02-01T10:00:00Z",
+    "focusMinutes": 10,
+    "pauses": [{ "startMinutes": 10, "endMinutes": 20 }],
+    "endMinutes": 10,
+    "pauseMinutes": 0,
+    "segments": [{ "day": "2026-02-01T00:00:00Z", "endDate": false, "from": 600, "to": 610 }]
+  },
+  {
+    "name": "暂停补时后又遇下一次暂停",
+    "zone": "UTC",
+    "start": "2026-02-01T10:00:00Z",
+    "focusMinutes": 15,
+    "pauses": [
+      { "startMinutes": 23, "endMinutes": 30 },
+      { "startMinutes": 10, "endMinutes": 20 }
+    ],
+    "endMinutes": 32,
+    "pauseMinutes": 17,
+    "segments": [{ "day": "2026-02-01T00:00:00Z", "endDate": false, "from": 600, "to": 632 }]
+  },
+  {
+    "name": "Unix 零点是合法暂停结束值",
+    "zone": "UTC",
+    "start": "1969-12-31T23:00:00Z",
+    "focusMinutes": 30,
+    "pauses": [{ "startMinutes": 20, "endMinutes": 60 }],
+    "endMinutes": 70,
+    "pauseMinutes": 40,
+    "segments": [
+      { "day": "1969-12-31T00:00:00Z", "endDate": true, "from": 1380, "to": 1439 },
+      { "day": "1970-01-01T00:00:00Z", "endDate": true, "from": 0, "to": 10 }
+    ]
+  },
+  {
+    "name": "零时长保留历史并显示零长度片段",
+    "zone": "Asia/Shanghai",
+    "start": "2026-02-01T23:30:00+08:00",
+    "focusMinutes": 0,
+    "pauses": [],
+    "endMinutes": 0,
+    "pauseMinutes": 0,
+    "segments": [{ "day": "2026-02-01T00:00:00+08:00", "endDate": false, "from": 1410, "to": 1410 }]
+  },
+  {
+    "name": "春季夏令时的中间日只有二十三小时",
+    "zone": "America/New_York",
+    "start": "2026-03-07T23:30:00-05:00",
+    "focusMinutes": 1560,
+    "pauses": [],
+    "endMinutes": 1560,
+    "pauseMinutes": 0,
+    "segments": [
+      { "day": "2026-03-07T00:00:00-05:00", "endDate": true, "from": 1410, "to": 1439 },
+      { "day": "2026-03-08T00:00:00-05:00", "endDate": true, "from": 0, "to": 1439 },
+      { "day": "2026-03-09T00:00:00-04:00", "endDate": true, "from": 0, "to": 150 }
+    ]
+  },
+  {
+    "name": "秋季夏令时的中间日有二十五小时",
+    "zone": "America/New_York",
+    "start": "2026-10-31T23:30:00-04:00",
+    "focusMinutes": 1560,
+    "pauses": [],
+    "endMinutes": 1560,
+    "pauseMinutes": 0,
+    "segments": [
+      { "day": "2026-10-31T00:00:00-04:00", "endDate": true, "from": 1410, "to": 1439 },
+      { "day": "2026-11-01T00:00:00-04:00", "endDate": true, "from": 0, "to": 1439 },
+      { "day": "2026-11-02T00:00:00-05:00", "endDate": true, "from": 0, "to": 30 }
+    ]
+  },
+  {
+    "name": "跳过不存在的当地日期",
+    "zone": "Pacific/Apia",
+    "start": "2011-12-29T23:30:00-10:00",
+    "focusMinutes": 120,
+    "pauses": [],
+    "endMinutes": 120,
+    "pauseMinutes": 0,
+    "segments": [
+      { "day": "2011-12-29T00:00:00-10:00", "endDate": true, "from": 1410, "to": 1439 },
+      { "day": "2011-12-31T00:00:00+14:00", "endDate": true, "from": 0, "to": 90 }
+    ]
+  }
+]

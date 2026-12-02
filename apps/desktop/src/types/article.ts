@@ -27,7 +27,9 @@ export interface IArticle extends ICreateArticle {
   contentId: number;
 }
 
-export type ArticleMetadataPatch = Partial<Pick<IArticle, "tags" | "isTop">>;
+export type ArticleMetadataPatch = Partial<Pick<IArticle, "tags" | "isTop" | "title">> & {
+  expectedTitle?: string;
+};
 
 export interface ArticleDatabaseScope {
   databaseName: string;

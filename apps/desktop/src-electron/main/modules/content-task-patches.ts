@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { basename } from "node:path";
+import { fallbackCommandContext } from "@tau/rpc";
 // 走 core 子入口，避免编辑器根入口把 presets/扩展组件/渲染库拖进主进程 bundle
 import { createEditorKit } from "@tau/editor/core";
 import { checkList, checkListItem } from "@tau/editor/extensions/list";
@@ -14,6 +16,7 @@ import { ContentDocumentTable } from "./tables/content-document";
 import { replaceColdContent } from "./tables/content-replacement";
 import { contentSession, readLocalSessionContent } from "./collaboration/content-sessions";
 import { SqliteContentProjection } from "./content-runtime/sqlite-content-projection";
+import { ContentDocumentStateTable } from "./tables/content-document-state";
 import type { RuntimeSession } from "./collaboration/types";
 import type Database from "better-sqlite3";
 import * as Y from "yjs";
@@ -117,10 +120,15 @@ function projectTaskSession(
   const store = session.store;
   if (!store) return fail("CONTENT_BUSY", "正文持久化能力未就绪");
   const content = readLocalSessionContent(session).content;
-  new SqliteContentProjection(db, source, session.info).commit({
+  const projection = new SqliteContentProjection(db, source, session.info);
+  const result = projection.commit({
     kind: "snapshot",
     documentId: stored.documentId,
     contracts: session.doc.getMap("node-tree:contracts").toJSON() as ContentContractDictionary,
+    title: session.doc.getText("title").toString(),
+    checkpoint:
+      session.info.mode === "local" ? ContentDocumentStateTable.capture(session.doc) : undefined,
+    expectedStateHash: projection.readHead().stateHash,
     content,
     expectedRevision,
     count: getContentLength(content as Descendant[]),
@@ -129,6 +137,11 @@ function projectTaskSession(
   if (!committed) return fail("CONTENT_BUSY", "正文提交后读取失败");
   source.projectionRevision = committed.revision;
   store.metadata(session.info);
+  for (const entry of result.titles)
+    fallbackCommandContext.broadcastAll(entry.channel, {
+      databaseName: basename(db.name),
+      [entry.field]: entry.id,
+    });
   emitContentWritten(db, contentId, "update");
 }
 

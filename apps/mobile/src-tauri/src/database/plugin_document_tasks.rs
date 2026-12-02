@@ -695,7 +695,7 @@ pub(super) fn write_local(
     else {
         return Err("需要正文待办身份".into());
     };
-    let tx = conn.transaction().map_err(sql_error)?;
+    let tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
     super::collaboration::assert_content_local(&tx, content)?;
     prepare(&tx, write, zone, holidays)?;
     let events = tx
@@ -721,6 +721,7 @@ pub(super) fn write_local(
         doc["documentId"].as_str(),
         doc["librarySourceId"].as_str(),
         Some(zone),
+        None,
     )?;
     if write["action"] == "delete" {
         let after_rows = snapshots::known(&tx, &before_rows)?;
@@ -877,7 +878,7 @@ pub(super) fn stage_shared(
     else {
         return Err("正文身份无效".into());
     };
-    let tx = conn.transaction().map_err(sql_error)?;
+    let tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
     let events = tx
         .prepare("SELECT calendar_event_id FROM doc_task_calendar_link WHERE content_id=?1")
         .map_err(sql_error)?
@@ -1029,7 +1030,7 @@ pub(super) fn stage_restore(
     }
     let mut payload = stored["payload"].clone();
     payload["documentTask"]["restoreRemote"] = request["remote"].clone();
-    let mut tx = conn.transaction().map_err(sql_error)?;
+    let mut tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
     // 预检关联快照后回滚，网络提交期间不持有数据库事务。
     {
         let probe = tx.savepoint().map_err(sql_error)?;
@@ -1052,7 +1053,7 @@ pub(super) fn cancel_shared(conn: &mut Connection, plugin: &str, id: i64) -> Res
     if stored.is_null() || stored["pending"] != true {
         return Ok(Value::Null);
     }
-    let tx = conn.transaction().map_err(sql_error)?;
+    let tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
     if stored["restoring"] == true {
         tx.execute(
             "UPDATE task_assistant_operation SET phase='completed' WHERE id=?1",
@@ -1330,6 +1331,7 @@ mod tests {
                 current["document"]["documentId"].as_str(),
                 current["document"]["librarySourceId"].as_str(),
                 Some(ZONE),
+                None,
             )
             .unwrap();
             finish_shared(&tx, "fixture", operation_id, "shared").unwrap();
@@ -1375,6 +1377,7 @@ mod tests {
                 after.document_id.as_deref(),
                 after.library_source_id.as_deref(),
                 Some(ZONE),
+                None,
             )
             .unwrap();
             finish_restore(&tx, "fixture", operation_id, "shared").unwrap();

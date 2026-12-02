@@ -332,6 +332,45 @@ fn table_contents(tx: &Transaction, id: i64, delta: i64, now: i64) -> Result<(),
     Ok(())
 }
 
+pub(super) fn ensure_source(tx: &rusqlite::Connection, now: i64) -> Result<Option<String>, String> {
+    let mut source: Option<String> = tx
+        .query_row(
+            "SELECT source_id FROM library_identity WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| fail(&e.to_string()))?;
+    if source.is_none() {
+        let id = uuid::Uuid::new_v4().to_string();
+        tx.execute("INSERT INTO library_identity(id,source_id,baseline_id,create_time) VALUES (1,?1,?2,?3)", params![id, uuid::Uuid::new_v4().to_string(), now]).map_err(|e| fail(&e.to_string()))?;
+        for (kind, table) in [
+            ("whiteboard-content", "white_board_contents"),
+            ("data-table", "data_tables"),
+            ("project-item", "project_item"),
+            ("card", "cards"),
+            ("article", "articles"),
+            ("diary-moment", "diary_segments"),
+            ("whiteboard", "white_boards"),
+            ("content", "contents"),
+            ("video-note", "video_notes"),
+        ] {
+            let mut rows = tx
+                .prepare(&format!("SELECT id,create_time FROM {table}"))
+                .map_err(|e| fail(&e.to_string()))?;
+            let identities = rows
+                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+                .map_err(|e| fail(&e.to_string()))?;
+            for identity in identities {
+                let (local_id, created_at) = identity.map_err(|e| fail(&e.to_string()))?;
+                tx.execute("INSERT INTO entity_identities(entity_kind,entity_id,local_id,created_at) VALUES (?1,?2,?3,?4)", params![kind, uuid::Uuid::new_v4().to_string(), local_id, created_at]).map_err(|e| fail(&e.to_string()))?;
+            }
+        }
+        source = Some(id);
+    }
+    Ok(source)
+}
+
 /// 契约、正文关系和引用差集由调用方的同一主库事务提交。
 pub(super) fn write(
     tx: &Transaction,
@@ -342,6 +381,7 @@ pub(super) fn write(
     expected_document: Option<&str>,
     expected_source: Option<&str>,
     now: i64,
+    canonical_state: Option<&super::content_state::PreparedContentState>,
 ) -> Result<(), String> {
     let storage: Option<i64> = tx
         .query_row(
@@ -368,6 +408,7 @@ pub(super) fn write(
             Ok::<_, String>((id, serialized(&dictionary)?, revision))
         })
         .transpose()?;
+    let intent = super::content_intents::capture(tx, content_id, canonical_state.is_some())?;
     if previous.is_none() && supplied.is_none() {
         return Ok(());
     }
@@ -420,6 +461,7 @@ pub(super) fn write(
     }
     data(content, 0, &mut 0)?;
     let next = relations(content, contracts)?;
+    crate::library_resources::check_content_references(tx, content, contracts)?;
     let document_id = previous
         .as_ref()
         .map(|value| value.0.clone())
@@ -445,58 +487,47 @@ pub(super) fn write(
             .entry((source.clone(), kind.clone(), entity.clone()))
             .or_default() += 1;
     }
-    let mut source: Option<String> = tx
-        .query_row(
-            "SELECT source_id FROM library_identity WHERE id=1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|e| fail(&e.to_string()))?;
-    if source.is_none() {
-        let id = uuid::Uuid::new_v4().to_string();
-        tx.execute("INSERT INTO library_identity(id,source_id,baseline_id,create_time) VALUES (1,?1,?2,?3)", params![id, uuid::Uuid::new_v4().to_string(), now]).map_err(|e| fail(&e.to_string()))?;
-        for (kind, table) in [
-            ("whiteboard-content", "white_board_contents"),
-            ("data-table", "data_tables"),
-            ("project-item", "project_item"),
-            ("card", "cards"),
-            ("article", "articles"),
-            ("diary-moment", "diary_segments"),
-            ("whiteboard", "white_boards"),
-            ("content", "contents"),
-            ("video-note", "video_notes"),
-        ] {
-            let mut rows = tx
-                .prepare(&format!("SELECT id,create_time FROM {table}"))
-                .map_err(|e| fail(&e.to_string()))?;
-            let identities = rows
-                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
-                .map_err(|e| fail(&e.to_string()))?;
-            for identity in identities {
-                let (local_id, created_at) = identity.map_err(|e| fail(&e.to_string()))?;
-                tx.execute("INSERT INTO entity_identities(entity_kind,entity_id,local_id,created_at) VALUES (?1,?2,?3,?4)", params![kind, uuid::Uuid::new_v4().to_string(), local_id, created_at]).map_err(|e| fail(&e.to_string()))?;
-            }
-        }
-        source = Some(id);
-    }
+    let source = ensure_source(tx, now)?;
+    let mut target_deltas: std::collections::BTreeMap<(String, i64), i64> =
+        std::collections::BTreeMap::new();
     for ((origin, kind, entity), delta) in deltas {
         if delta == 0 || source.as_ref() != Some(&origin) {
             continue;
         }
-        let (table, pending, key) = match kind.as_str() {
-            "data-table" => ("data_tables", "data_table_pending_releases", "table_id"),
-            "whiteboard-content" => (
-                "white_board_contents",
-                "white_board_content_pending_releases",
-                "content_id",
-            ),
+        let table = match kind.as_str() {
+            "data-table" => "data_tables",
+            "whiteboard-content" => "white_board_contents",
             _ => continue,
         };
         let target: Option<(i64, i64)> = tx.query_row(&format!("SELECT e.local_id,coalesce(t.ref_count,0) FROM entity_identities e JOIN {table} t ON t.id=e.local_id AND t.create_time=e.created_at WHERE e.entity_kind=?1 AND e.entity_id=?2 AND e.retired_at IS NULL"), params![kind, entity], |row| Ok((row.get(0)?, row.get(1)?))).optional().map_err(|e| fail(&e.to_string()))?;
-        let Some((id, before)) = target else {
+        let Some((id, _)) = target else {
             continue;
         };
+        let entry = target_deltas.entry((kind, id)).or_default();
+        *entry = entry
+            .checked_add(delta)
+            .ok_or_else(|| fail("实体引用数无效"))?;
+    }
+    for ((kind, id), delta) in target_deltas {
+        if delta == 0 {
+            continue;
+        }
+        let (table, pending, key) = if kind == "data-table" {
+            ("data_tables", "data_table_pending_releases", "table_id")
+        } else {
+            (
+                "white_board_contents",
+                "white_board_content_pending_releases",
+                "content_id",
+            )
+        };
+        let before: i64 = tx
+            .query_row(
+                &format!("SELECT coalesce(ref_count,0) FROM {table} WHERE id=?1"),
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(|e| fail(&e.to_string()))?;
         let after = before
             .checked_add(delta)
             .filter(|value| *value >= 0)
@@ -539,6 +570,7 @@ pub(super) fn write(
         )
         .map_err(|e| fail(&e.to_string()))?;
     }
+    super::content_intents::record(tx, content_id, intent, &revision, content, contracts, now)?;
     Ok(())
 }
 
@@ -593,6 +625,57 @@ mod tests {
         let contracts = json!({id.clone(): contract});
         let content = json!([{"type":"whiteboard","collabId":"node","tauContract":id,"entityRef":{"sourceId":"library","kind":"whiteboard-content","entityId":"board"},"children":[{"text":""}]}]);
         (db, content, contracts)
+    }
+
+    #[test]
+    fn switching_aliases_updates_relations_without_releasing_the_same_target() {
+        let (mut db, content, contracts) = fixture();
+        db.execute_batch(
+            "INSERT INTO entity_identities VALUES('whiteboard-content','other-alias',7,1,NULL)",
+        )
+        .unwrap();
+        let tx = db.transaction().unwrap();
+        super::super::write_content_snapshot(
+            &tx,
+            1,
+            &content,
+            0,
+            1,
+            "TEST",
+            Some(&contracts),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let (document, revision): (String, String) = db
+            .query_row(
+                "SELECT document_id,revision FROM content_documents WHERE content_id=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        db.execute_batch("CREATE TEMP TRIGGER forbid_alias_reference_change BEFORE UPDATE OF ref_count ON white_board_contents BEGIN SELECT RAISE(ABORT,'alias-reference-changed');END").unwrap();
+        let mut next = content.clone();
+        next[0]["entityRef"]["entityId"] = json!("other-alias");
+        let tx = db.transaction().unwrap();
+        super::super::write_content_snapshot(
+            &tx,
+            1,
+            &next,
+            0,
+            2,
+            "TEST",
+            Some(&contracts),
+            Some(&revision),
+            Some(&document),
+            Some("library"),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let target: (i64,String) = db.query_row("SELECT b.ref_count,r.entity_id FROM white_board_contents b JOIN content_entity_relations r ON r.entity_kind='whiteboard-content' WHERE b.id=7",[],|row|Ok((row.get(0)?,row.get(1)?))).unwrap();
+        assert_eq!(target, (1, "other-alias".into()));
     }
 
     #[test]

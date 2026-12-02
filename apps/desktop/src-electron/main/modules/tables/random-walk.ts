@@ -228,7 +228,7 @@ export default class RandomWalkTable {
       `INSERT INTO walk_visits (kind, entity_id, last_seen_time, seen_count, muted, create_time, update_time)
        VALUES (?, ?, ?, 1, 0, ?, ?)
        ON CONFLICT(kind, entity_id) DO UPDATE SET
-         last_seen_time = excluded.last_seen_time,
+         last_seen_time = MAX(last_seen_time, excluded.last_seen_time),
          seen_count = seen_count + 1,
          update_time = excluded.update_time`
     ).run(ref.kind, ref.id, now, now, now);

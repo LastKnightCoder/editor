@@ -154,6 +154,7 @@ pub(crate) fn insert_content_record(
         None,
         None,
         now,
+        None,
     )?;
     write_operation(tx, "content", "insert", content_id, now)?;
     Ok(content_id)

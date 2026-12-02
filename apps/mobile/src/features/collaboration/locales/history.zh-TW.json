@@ -1,5 +1,8 @@
 {
   "title": "編輯歷史",
+  "resources.unavailable": "部分原附件無法驗證，暫時無法還原此版本。",
+  "resources.pending": "附件正在下載，文字可以正常檢視。",
+  "error.actionPending": "上次歷史操作尚未確認，請先重試或重新開啟正文。",
   "empty": "暫無編輯記錄",
   "loading": "載入中…",
   "older": "載入更早記錄",

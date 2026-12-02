@@ -4,4 +4,5 @@ export interface Operation {
   operation_id: number;
   operation_content_type: string;
   operation_action: string;
+  subject?: string | null;
 }

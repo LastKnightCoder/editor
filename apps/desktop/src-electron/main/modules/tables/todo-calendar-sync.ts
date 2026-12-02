@@ -49,16 +49,24 @@ export default class TodoCalendarSyncTable {
     const systemGroup = CalendarGroupTable.getSystemGroup(db);
 
     // 首先查找名为"待办清单"的分组
-    group = existingGroups.find(g => g.name === TODO_CALENDAR_GROUP_NAME);
+    const groupId = db
+      .prepare("SELECT id FROM calendar_group WHERE system_key='calendar:todos'")
+      .pluck()
+      .get() as number | undefined;
+    group = existingGroups.find(g => g.id === groupId);
 
     if (!group) {
       // 不存在，创建新的子分组（parent为系统分组）
-      group = CalendarGroupTable.createGroup(db, {
-        name: TODO_CALENDAR_GROUP_NAME,
-        isSystem: false,
-        parentGroupId: systemGroup.id,
-        orderIndex: -1,
-      });
+      group = CalendarGroupTable.createSystemGroup(
+        db,
+        {
+          name: TODO_CALENDAR_GROUP_NAME,
+          isSystem: false,
+          parentGroupId: systemGroup.id,
+          orderIndex: -1,
+        },
+        "calendar:todos"
+      );
     } else {
       // 如果已存在，确保它的parent_group_id正确
       let needsUpdate = false;
@@ -106,22 +114,30 @@ export default class TodoCalendarSyncTable {
     // 查找或创建三个日历
     const calendars: Partial<TodoCalendars> = { groupId: group.id };
     const allCalendars = CalendarTable.getAllCalendars(db);
-    const groupId = group.id;
+    const ownerGroupId = group.id;
 
     for (const config of TODO_CALENDARS) {
-      let calendar = allCalendars.find(c => c.groupId === groupId && c.title === config.title);
+      const calendarId = db
+        .prepare("SELECT id FROM calendar WHERE system_key=?")
+        .pluck()
+        .get(`todo:${config.type}`) as number | undefined;
+      let calendar = allCalendars.find(c => c.id === calendarId && c.groupId === ownerGroupId);
 
       if (!calendar) {
-        calendar = CalendarTable.createCalendar(db, {
-          title: config.title,
-          color: config.color,
-          descriptionContentId: 0,
-          archived: false,
-          pinned: false,
-          visible: true,
-          orderIndex: TODO_CALENDARS.indexOf(config),
-          groupId: group.id,
-        });
+        calendar = CalendarTable.createSystemCalendar(
+          db,
+          {
+            title: config.title,
+            color: config.color,
+            descriptionContentId: 0,
+            archived: false,
+            pinned: false,
+            visible: true,
+            orderIndex: TODO_CALENDARS.indexOf(config),
+            groupId: group.id,
+          },
+          `todo:${config.type}`
+        );
       }
 
       calendars[config.type] = calendar.id;
@@ -155,6 +171,13 @@ export default class TodoCalendarSyncTable {
     db: Database.Database,
     params: { todoItem: TodoItem; recurrenceDate?: number }
   ): number | null {
+    return db.transaction(() => this.syncTodoItemInTransaction(db, params)).immediate();
+  }
+
+  private static syncTodoItemInTransaction(
+    db: Database.Database,
+    params: { todoItem: TodoItem; recurrenceDate?: number }
+  ): number | null {
     const { todoItem, recurrenceDate } = params;
 
     // 普通任务不同步
@@ -182,14 +205,14 @@ export default class TodoCalendarSyncTable {
       if (
         db.prepare("SELECT id FROM calendar_event WHERE id=?").get(existingMapping.calendarEventId)
       ) {
-        CalendarEventTable.updateEvent(db, {
+        CalendarEventTable.updateTodoMarker(db, {
           id: existingMapping.calendarEventId,
           ...eventData,
         });
         eventId = existingMapping.calendarEventId;
       } else {
         // 如果事件不存在，创建新的
-        const newEvent = CalendarEventTable.createEvent(db, eventData);
+        const newEvent = CalendarEventTable.createTodoMarker(db, eventData);
         eventId = newEvent.id;
 
         // 更新映射
@@ -202,7 +225,7 @@ export default class TodoCalendarSyncTable {
       }
     } else {
       // 创建新事件
-      const newEvent = CalendarEventTable.createEvent(db, eventData);
+      const newEvent = CalendarEventTable.createTodoMarker(db, eventData);
       eventId = newEvent.id;
 
       // 创建映射
@@ -438,6 +461,10 @@ export default class TodoCalendarSyncTable {
 
   // 清理孤立的日历事件（待办任务已删除但日历事件仍存在）
   static cleanupOrphanedEvents(db: Database.Database): number {
+    return db.transaction(() => this.cleanupOrphanedEventsInTransaction(db)).immediate();
+  }
+
+  private static cleanupOrphanedEventsInTransaction(db: Database.Database): number {
     const calendars = this.getTodoCalendars(db);
     const todoCalendarIds = [calendars.deadline, calendars.recurring];
 
@@ -449,6 +476,7 @@ export default class TodoCalendarSyncTable {
         `
         SELECT tcm.id as mapping_id, tcm.calendar_event_id
         FROM todo_calendar_mapping tcm
+        JOIN calendar_event_origins origin ON origin.calendar_event_id=tcm.calendar_event_id AND origin.kind='todo'
         LEFT JOIN todo_item ti ON tcm.todo_item_id = ti.id
         WHERE ti.id IS NULL
       `
@@ -456,11 +484,10 @@ export default class TodoCalendarSyncTable {
       .all() as Array<{ mapping_id: number; calendar_event_id: number }>;
 
     for (const mapping of orphanedMappings) {
-      try {
-        CalendarEventTable.deleteEvent(db, mapping.calendar_event_id);
-      } catch (e) {
-        // 事件可能已经被删除
-      }
+      db.prepare("DELETE FROM calendar_event WHERE id=?").run(mapping.calendar_event_id);
+      db.prepare("DELETE FROM calendar_event_origins WHERE calendar_event_id=?").run(
+        mapping.calendar_event_id
+      );
       TodoCalendarMappingTable.deleteMapping(db, { id: mapping.mapping_id });
       cleanedCount++;
     }
@@ -473,6 +500,7 @@ export default class TodoCalendarSyncTable {
           `
           SELECT e.id, e.detail_content_id
           FROM calendar_event e
+          JOIN calendar_event_origins origin ON origin.calendar_event_id=e.id AND origin.kind='todo'
           LEFT JOIN todo_calendar_mapping tcm ON e.id = tcm.calendar_event_id
           WHERE e.calendar_id IN (${placeholders})
             AND tcm.id IS NULL
@@ -484,12 +512,8 @@ export default class TodoCalendarSyncTable {
       }>;
 
       for (const event of eventsWithoutMapping) {
-        try {
-          CalendarEventTable.deleteEvent(db, event.id);
-          cleanedCount++;
-        } catch (e) {
-          // 事件可能已经被删除
-        }
+        db.prepare("DELETE FROM calendar_event WHERE id=?").run(event.id);
+        cleanedCount++;
       }
     }
 

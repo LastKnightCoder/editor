@@ -1,4 +1,13 @@
 {
+  "notes.open": "查看备注",
+  "notes.hint": "这里保留本次专注各时段的备注，包括修改时长后从日历撤下的时段。",
+  "notes.hidden": "已从日历撤下",
+  "notes.empty": "本次专注还没有备注。",
+  "notes.loading": "正在读取备注…",
+  "notes.error": "备注读取失败，请重试。",
+  "notes.retry": "重试",
+  "notes.previous": "上一页",
+  "notes.next": "下一页",
   "ui.aFocusSessionIsAlreadyRunning": "已有进行中的专注",
   "ui.couldNotReorderPresets": "调整预设顺序失败",
   "ui.couldNotRestorePreset": "取消归档失败",

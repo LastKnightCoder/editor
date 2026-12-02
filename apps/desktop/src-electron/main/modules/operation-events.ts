@@ -1,6 +1,6 @@
-import { basename } from "node:path";
 import type Database from "better-sqlite3";
 import { warnThrottled } from "../utils/throttled-log";
+import { afterDatabaseCommit, databaseConnectionName } from "./database-replication/driver";
 
 export interface OperationRecorded {
   database: string;
@@ -18,30 +18,33 @@ export function onOperationRecorded(listener: (event: OperationRecorded) => void
 }
 
 export function emitOperationRecorded(
-  db: Pick<Database.Database, "name" | "memory">,
+  db: Database.Database,
   contentType: string,
   action: string,
   entityId: number,
   time: number
 ) {
+  if (listeners.size === 0) return;
   const event = {
-    database: db.memory ? db.name : basename(db.name),
+    database: databaseConnectionName(db),
     contentType,
     action,
     entityId,
     time,
   };
-  for (const listener of listeners) {
-    try {
-      listener(event);
-    } catch (error) {
-      // 派生记忆的失败不能中断业务流水提交；但不留痕时记忆与实体索引会悄悄过期
-      warnThrottled(
-        `operation-events:${contentType}.${action}`,
-        "[operation-events] 业务事件监听器失败",
-        error,
-        { database: event.database, contentType, action, entityId }
-      );
+  afterDatabaseCommit(db, () => {
+    for (const listener of listeners) {
+      try {
+        listener(event);
+      } catch (error) {
+        // 派生记忆的失败不能中断业务流水提交；但不留痕时记忆与实体索引会悄悄过期
+        warnThrottled(
+          `operation-events:${contentType}.${action}`,
+          "[operation-events] 业务事件监听器失败",
+          error,
+          { database: event.database, contentType, action, entityId }
+        );
+      }
     }
-  }
+  });
 }

@@ -61,7 +61,11 @@ beforeEach(() => {
   root = createRoot(host);
   invoke.mockReset();
   invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
-    const scope = args.at(-1) as { toolDatabaseConnection?: string };
+    const scope = args.at(-1) as {
+      toolDatabaseConnection?: string;
+      toolDatabaseName?: string;
+      databaseReadTracking?: number;
+    };
     if (scope.toolDatabaseConnection !== revision) {
       rejected++;
       throw new Error("DATABASE_CONNECTION_CHANGED");
@@ -79,9 +83,21 @@ beforeEach(() => {
       channel === "vl-quiz:update-set"
     )
       result = args[0];
+    const response =
+      scope.databaseReadTracking === 1
+        ? {
+            databaseReadTracking: 1,
+            receipt: {
+              databaseName: scope.toolDatabaseName,
+              connectionId: scope.toolDatabaseConnection,
+              tables: null,
+            },
+            value: result,
+          }
+        : result;
     if (heldChannels.has(channel))
-      return new Promise(resolve => pending.push(() => resolve(result)));
-    return result;
+      return new Promise(resolve => pending.push(() => resolve(response)));
+    return response;
   });
 });
 

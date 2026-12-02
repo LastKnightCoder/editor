@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS document_task_identities (
 CREATE INDEX IF NOT EXISTS idx_document_task_identity_content ON document_task_identities(content_id,part_key);
 CREATE INDEX IF NOT EXISTS idx_document_task_identity_task ON document_task_identities(content_id,content_created_at,task_id);
 CREATE TABLE IF NOT EXISTS document_task_projection_state (
-  id TEXT PRIMARY KEY CHECK(id='main'),
+  id TEXT PRIMARY KEY NOT NULL CHECK(id='main'),
   version INTEGER NOT NULL,
   after_content_id INTEGER NOT NULL DEFAULT 0,
   ready INTEGER NOT NULL DEFAULT 0,

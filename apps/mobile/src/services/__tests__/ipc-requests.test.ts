@@ -7,7 +7,11 @@ import {
   resourceSyncRefresh,
   syncCheckVersions,
   todoCreateGroup,
+  prepareOperationPage,
+  prepareOperationBackgroundPage,
+  prepareContentHistory,
 } from "../tauri";
+import { setActiveDatabase, databaseReplacementState } from "../database-runtime";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../../utils/perf", () => ({ logPerf: vi.fn() }));
@@ -26,12 +30,54 @@ async function flush() {
   for (let index = 0; index < 12; index++) await Promise.resolve();
 }
 afterEach(async () => {
+  setActiveDatabase("");
   cleanups.splice(0).forEach(cleanup => cleanup());
   await flush();
   vi.restoreAllMocks();
   vi.resetAllMocks();
   vi.useRealTimers();
 });
+
+it.each([prepareOperationPage, prepareOperationBackgroundPage])(
+  "活动分页保留 i64 文本游标，换库后的旧响应不交付且旧上下文不再写入：%#",
+  async prepare => {
+    setActiveDatabase("activity-library");
+    const native = deferred(),
+      requests: unknown[] = [];
+    vi.mocked(invoke).mockImplementation((_command, args) => {
+      requests.push(args);
+      return native.promise;
+    });
+    const context = {
+      database: "activity-library",
+      generation: "generation",
+      version: databaseReplacementState().version,
+    };
+    const pending = prepare(context, { afterId: "9223372036854775800", limit: 8 });
+    setActiveDatabase("other-library");
+    const failure = expect(pending).rejects.toThrow("DATABASE_REPLACED");
+    native.resolve({
+      afterId: "9223372036854775801",
+      hasMore: false,
+      prepared: 1,
+      recovered: 0,
+      issues: [],
+    });
+    await failure;
+    await expect(prepare(context)).rejects.toThrow("DATABASE_REPLACED");
+    expect(requests).toEqual([
+      {
+        payload: {
+          expectedDatabaseName: "activity-library",
+          expectedGeneration: "generation",
+          afterId: "9223372036854775800",
+          limit: 8,
+        },
+      },
+    ]);
+    await expect(settleLibraryRequests()).resolves.toBeUndefined();
+  }
+);
 
 it("协作投影提交了正文变更后才触发提醒重排", async () => {
   let changes = 0;
@@ -89,6 +135,56 @@ it("真正的本机写入完成后才放行，不继续等待后台网络读取"
 it("本机写入失败后释放等待，不留下永久忙态", async () => {
   vi.mocked(invoke).mockRejectedValue(new Error("写入失败"));
   await expect(todoCreateGroup({ title: "任务分组" })).rejects.toThrow("写入失败");
+  await expect(settleLibraryRequests()).resolves.toBeUndefined();
+});
+
+it("历史归档后仍等待资源缺口，换库后不把旧资源响应交付为完成", async () => {
+  setActiveDatabase("history-library");
+  const context = {
+    database: "history-library",
+    generation: "generation",
+    version: databaseReplacementState().version,
+  };
+  const detail = {
+    contentId: 7,
+    createTime: 1,
+    updateTime: 1,
+    content: [],
+    count: 0,
+    card: null,
+    librarySourceId: "source",
+    documentId: "document",
+    revision: "revision",
+    stateHash: "a".repeat(64),
+  };
+  const late = deferred();
+  let waiting = false;
+  vi.mocked(invoke).mockImplementation(command => {
+    if (command === "collab_cache_read") return Promise.resolve(null);
+    if (command === "prepare_content_history")
+      return Promise.resolve({ phase: "prepared", prepared: true });
+    if (command === "read_content_history_resources") {
+      if (waiting) return late.promise;
+      return Promise.resolve({ phase: "pending", ready: false, chain: [] });
+    }
+    throw new Error(`unexpected history boundary ${command}`);
+  });
+  expect(await prepareContentHistory(context, detail)).toEqual({
+    phase: "pending",
+    prepared: false,
+  });
+  waiting = true;
+  const task = prepareContentHistory(context, detail);
+  await vi.waitFor(() =>
+    expect(
+      vi.mocked(invoke).mock.calls.filter(call => call[0] === "read_content_history_resources")
+        .length
+    ).toBe(2)
+  );
+  setActiveDatabase("another-library");
+  const rejected = expect(task).rejects.toThrow("DATABASE_REPLACED");
+  late.resolve({ phase: "prepared", ready: true, chain: [] });
+  await rejected;
   await expect(settleLibraryRequests()).resolves.toBeUndefined();
 });
 

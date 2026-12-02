@@ -77,7 +77,7 @@ Tau 的数据都放在个人目录下的 `.editor` 文件夹里（macOS 为 `~/.
 
 ## 从源码运行
 
-需要 Node.js（20.19+ 的 20.x，或 22.12+）和 [pnpm](https://pnpm.io/)。
+需要符合[开发环境要求](docs/guides/development-quality.md)的 Node.js 和 [pnpm](https://pnpm.io/)。
 
 ```bash
 pnpm install

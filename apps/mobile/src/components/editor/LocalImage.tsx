@@ -15,28 +15,39 @@ type LocalImageProps = Omit<React.ImgHTMLAttributes<HTMLImageElement>, "src"> & 
 const LocalImage = forwardRef<HTMLImageElement, LocalImageProps>(
   ({ url, thumbnail = false, onError, onLoadError, ...restProps }, ref) => {
     const resolveResource = useOptionalService(IResourceService)?.remoteResourceToLocal;
-    const [resolvedUrl, setResolvedUrl] = useState(url);
+    const [resolvedUrl, setResolvedUrl] = useState(url.startsWith("tau-resource:") ? "" : url);
 
     useEffect(() => {
       let cancelled = false;
-      setResolvedUrl(url);
+      let retry: ReturnType<typeof setTimeout> | undefined;
+      setResolvedUrl(url.startsWith("tau-resource:") ? "" : url);
 
-      void (async () => {
+      const resolve = async () => {
         try {
           const nextUrl = await resolveLocalMediaSource(url, { thumbnail, resolveResource });
           if (!cancelled) {
             setResolvedUrl(nextUrl);
           }
         } catch (error) {
+          if (
+            !cancelled &&
+            url.startsWith("tau-resource:") &&
+            String(error).includes("RESOURCE_PENDING")
+          ) {
+            retry = setTimeout(() => void resolve(), 1000);
+            return;
+          }
           console.error("[mobile-local-image] resolve failed", error);
           if (!cancelled) {
             setResolvedUrl(url);
           }
         }
-      })();
+      };
+      void resolve();
 
       return () => {
         cancelled = true;
+        clearTimeout(retry);
       };
     }, [url, thumbnail, resolveResource]);
 
@@ -50,7 +61,13 @@ const LocalImage = forwardRef<HTMLImageElement, LocalImageProps>(
     };
 
     return (
-      <img ref={ref} src={resolvedUrl || url} loading="lazy" onError={handleError} {...restProps} />
+      <img
+        ref={ref}
+        src={resolvedUrl || (url.startsWith("tau-resource:") ? undefined : url)}
+        loading="lazy"
+        onError={handleError}
+        {...restProps}
+      />
     );
   }
 );

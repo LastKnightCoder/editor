@@ -1,4 +1,4 @@
-// 闪卡复习调度算法（FSRS-6，fsrs crate——Anki 同款实现，权威）。
+// 闪卡原生即时调度（FSRS-6）；复制宿主随后按共同评分历史生成跨端读取排期。
 // 桌面端经 @tau/shared/fsrs-schedule（ts-fsrs 公式层）逐值对齐，两端输出由
 // packages/shared/fsrs-schedule.fixture.json 对拍钉住——同一张卡在两端复习的
 // 调度结果才会收敛。修改 FSRS_WEIGHTS / DESIRED_RETENTION 前先跨端同步。

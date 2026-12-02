@@ -1,4 +1,13 @@
 {
+  "notes.open": "View notes",
+  "notes.hint": "Notes from this focus session include time segments removed from the calendar after a duration change.",
+  "notes.hidden": "Removed from calendar",
+  "notes.empty": "This focus session has no notes.",
+  "notes.loading": "Reading notes…",
+  "notes.error": "Could not read notes. Please try again.",
+  "notes.retry": "Retry",
+  "notes.previous": "Previous page",
+  "notes.next": "Next page",
   "ui.aFocusSessionIsAlreadyRunning": "A focus session is already running",
   "ui.couldNotReorderPresets": "Could not reorder presets",
   "ui.couldNotRestorePreset": "Could not restore preset",

@@ -156,4 +156,18 @@ describe("闪卡撤销评分", () => {
     expect(FlashcardTable.getFlashcard(db, card.id)).toEqual(card);
     expect(reviewCount(card.id)).toBe(0);
   });
+  it("复习携带旧卡组时不把评分记到错误卡组，卡片和历史保持原样", () => {
+    const card = FlashcardTable.createFlashcard(db, {
+      deckId,
+      type: "qa",
+      prompt: paragraph("question") as never,
+      data: { answer: "answer" },
+    });
+    const other = FlashcardTable.createDeck(db, { name: "other deck" });
+    expect(() =>
+      FlashcardTable.submitReview(db, { cardId: card.id, deckId: other.id, rating: "normal" })
+    ).toThrow("所属卡组已变化");
+    expect(FlashcardTable.getFlashcard(db, card.id)).toEqual(card);
+    expect(reviewCount(card.id)).toBe(0);
+  });
 });

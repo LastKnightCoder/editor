@@ -13,6 +13,8 @@ import {
 } from "../content-ownership/content-replacement";
 import { ContentDocumentTable } from "./content-document";
 import Operation from "./operation";
+import { prepareReplicaContentInput } from "../content-runtime/resource-input";
+import { assertReplicaContentResources } from "../content-runtime/resource-input-guard";
 
 interface ContentReplacementOptions {
   onAccepted?: () => void;
@@ -41,6 +43,7 @@ function writeColdContent(
     return;
   }
 
+  assertReplicaContentResources(db, value);
   if (expectedRevision !== undefined) {
     const row = db
       .prepare("SELECT update_time, content FROM contents WHERE id = ?")
@@ -112,7 +115,20 @@ export async function replaceContent(
   ctx: CommandContext = fallbackCommandContext,
   options?: ContentReplacementOptions
 ): Promise<void> {
-  return bindContentReplacement(db, ctx, options).replace(contentId, value);
+  const current = contentSession(db, contentId);
+  if (current) return bindContentReplacement(db, ctx, options).replace(contentId, value);
+  assertContentIsLocal(db, contentId);
+  const stored = ContentDocumentTable.read(db, contentId);
+  const prepared = await prepareReplicaContentInput(
+    db,
+    { ...value, contracts: value.contracts ?? stored?.contracts },
+    () => {
+      if (!db.open || contentSession(db, contentId))
+        throw new Error("CONTENT_VERSION_CONFLICT: 正文会话已变化，请重新读取");
+      assertContentIsLocal(db, contentId);
+    }
+  );
+  return bindContentReplacement(db, ctx, options).replace(contentId, prepared);
 }
 
 export function replaceColdContent(

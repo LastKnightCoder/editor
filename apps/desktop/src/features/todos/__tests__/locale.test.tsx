@@ -97,7 +97,7 @@ const entry = (id: number, title: string): TodoEntry => ({
   isArchived: false,
   createTime: 1,
   updateTime: 1,
-  descriptionContentId: 0,
+  descriptionContentId: id * 100,
   recurrence: null,
   occurrences: new Map(),
   noteLinks: [],
@@ -190,7 +190,7 @@ it("换语保留任务标题与真实描述实例，不自动保存；切换任�
   const editor = mocks.initialized.mock.calls.at(-1)?.[0] as SlateEditor | undefined;
   if (!editor) throw new Error("描述编辑器未挂载");
   await act(async () => Transforms.insertText(editor, "用户描述草稿"));
-  expect(mocks.attachDescription).toHaveBeenCalledExactlyOnceWith(first, expect.any(Array));
+  expect(mocks.attachDescription).not.toHaveBeenCalled();
   const source = document.querySelector("[data-slate-editor]"),
     before = JSON.stringify(editor.children);
   const saves = mocks.descriptionChanged.mock.calls.length;
@@ -219,7 +219,7 @@ it("换语保留任务标题与真实描述实例，不自动保存；切换任�
     expect(document.querySelector("[data-slate-editor]")).toBe(source);
     expect(JSON.stringify(editor.children)).toBe(before);
     expect(mocks.descriptionChanged.mock.calls.length).toBe(saves);
-    expect(mocks.attachDescription).toHaveBeenCalledTimes(1);
+    expect(mocks.attachDescription).not.toHaveBeenCalled();
     expect(mocks.updateItem).not.toHaveBeenCalled();
   }
   await act(async () =>

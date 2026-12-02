@@ -7,7 +7,7 @@ PRAGMA foreign_keys = ON;
 
 -- 两端共用的主库基线；版本与 SQL 指纹由建库事务写入。
 CREATE TABLE IF NOT EXISTS schema_meta (
-  key TEXT PRIMARY KEY,
+  key TEXT PRIMARY KEY NOT NULL,
   value TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -80,7 +80,8 @@ CREATE TABLE IF NOT EXISTS white_board_contents (
         name TEXT,
         data TEXT,
         ref_count INTEGER DEFAULT 0
-      , img_url TEXT DEFAULT '');
+      , img_url TEXT DEFAULT '', page_key TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_whiteboard_page_key ON white_board_contents(page_key) WHERE page_key IS NOT NULL;
 -- 引用归零的白板页：登记释放时间，超过宽限期且仍无引用时才删除，期间被重新引用（撤销、恢复）即撤销登记
 CREATE TABLE IF NOT EXISTS white_board_content_pending_releases (
   content_id INTEGER PRIMARY KEY,
@@ -204,12 +205,70 @@ CREATE TABLE IF NOT EXISTS operation (
             operation_time INTEGER NOT NULL,
             operation_id INTEGER,
             operation_content_type TEXT,
-            operation_action TEXT
+            operation_action TEXT,
+            subject TEXT
         );
 CREATE TABLE IF NOT EXISTS operation_daily_counts (
-            date TEXT PRIMARY KEY,
-            count INTEGER NOT NULL
+            date TEXT PRIMARY KEY NOT NULL,
+            count INTEGER NOT NULL,
+            start_ms INTEGER,
+            end_ms INTEGER,
+            time_zone TEXT
         );
+CREATE TRIGGER IF NOT EXISTS trg_operation_subject
+AFTER INSERT ON operation
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0 AND NEW.subject IS NULL
+BEGIN
+  INSERT OR IGNORE INTO schema_meta(key,value,updated_at)
+    VALUES('operation_subject_source',lower(hex(randomblob(16))),CAST(strftime('%s','now') AS INTEGER)*1000);
+  UPDATE operation SET subject=(
+    WITH target(name) AS (
+      SELECT CASE NEW.operation_content_type
+        WHEN 'content' THEN 'contents' WHEN 'card' THEN 'cards' WHEN 'article' THEN 'articles'
+        WHEN 'document' THEN 'project_item' WHEN 'document_item' THEN 'project_item' WHEN 'project-item' THEN 'project_item'
+        WHEN 'diary-entry' THEN 'diary_entries' WHEN 'diary-moment' THEN 'diary_segments'
+        WHEN 'daily' THEN 'daily_notes' WHEN 'daily-note' THEN 'daily_notes'
+        WHEN 'whiteboard' THEN 'white_boards' WHEN 'whiteboard-content' THEN 'white_board_contents'
+        WHEN 'data-table' THEN 'data_tables' WHEN 'data-table-view' THEN 'data_table_views'
+        WHEN 'database-item' THEN 'database_item' WHEN 'pdf' THEN 'pdfs'
+        WHEN 'video-note' THEN 'video_notes' WHEN 'video-note-item' THEN 'video_note_item'
+        WHEN 'web-note' THEN 'web_note' WHEN 'web-link' THEN 'web_link' WHEN 'web-clip' THEN 'web_clip'
+        WHEN 'todo' THEN 'todo_item' WHEN 'event' THEN 'calendar_event_records' WHEN 'calendar_event' THEN 'calendar_event_records'
+        WHEN 'pomodoro-session' THEN 'pomodoro_sessions' WHEN 'pomodoro-preset' THEN 'pomodoro_presets'
+        ELSE (SELECT name FROM sqlite_schema s WHERE s.type='table' AND s.name=NEW.operation_content_type
+          AND (SELECT count(*) FROM pragma_table_info(s.name) WHERE pk>0)=1) END
+    )
+    SELECT CASE
+      WHEN NEW.operation_id IS NULL OR NEW.operation_id=0 OR NEW.operation_id=''
+        THEN json_object('v',1,'kind','scope','key',json_array(typeof(NEW.operation_content_type),hex(CAST(NEW.operation_content_type AS BLOB)),typeof(NEW.operation_id),hex(CAST(NEW.operation_id AS BLOB))))
+      WHEN name IS NOT NULL AND typeof(NEW.operation_id) IN ('integer','text')
+        THEN json_object('v',1,'kind','entity','table',name,'target',CAST(NEW.operation_id AS TEXT))
+      ELSE json_object('v',1,'kind','unresolved','source',(SELECT value FROM schema_meta WHERE key='operation_subject_source'),
+        'key',json_array(typeof(NEW.operation_content_type),hex(CAST(NEW.operation_content_type AS BLOB)),typeof(NEW.operation_id),hex(CAST(NEW.operation_id AS BLOB))))
+    END FROM target
+  ) WHERE id=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_operation_daily_insert
+AFTER INSERT ON operation
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+BEGIN
+  DELETE FROM operation_daily_counts WHERE end_ms>NEW.operation_time AND start_ms<=NEW.operation_time;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_operation_daily_delete
+AFTER DELETE ON operation
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+BEGIN
+  DELETE FROM operation_daily_counts WHERE end_ms>OLD.operation_time AND start_ms<=OLD.operation_time;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_operation_daily_update
+AFTER UPDATE OF operation_time,operation_id,operation_content_type,subject ON operation
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0 AND
+  (OLD.operation_time IS NOT NEW.operation_time OR OLD.operation_id IS NOT NEW.operation_id OR OLD.operation_content_type IS NOT NEW.operation_content_type OR OLD.subject IS NOT NEW.subject)
+BEGIN
+  DELETE FROM operation_daily_counts WHERE
+    (end_ms>OLD.operation_time AND start_ms<=OLD.operation_time) OR
+    (end_ms>NEW.operation_time AND start_ms<=NEW.operation_time);
+END;
 CREATE TABLE IF NOT EXISTS statistic (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         date TEXT NOT NULL,
@@ -252,9 +311,23 @@ CREATE TABLE IF NOT EXISTS content_documents (
   format_version INTEGER NOT NULL,
   contract_ids TEXT NOT NULL,
   revision TEXT NOT NULL,
+  state_established INTEGER NOT NULL DEFAULT 0 CHECK(state_established IN (0,1)),
   migration_operation_id TEXT,
   migration_receipt TEXT
 );
+-- 与可读投影一起提交的完整协同结构，保留节点身份及删除信息。
+CREATE TABLE IF NOT EXISTS content_document_states (
+  content_id INTEGER PRIMARY KEY REFERENCES content_documents(content_id) ON DELETE CASCADE,
+  projection_revision TEXT NOT NULL,
+  state_hash TEXT NOT NULL,
+  state BLOB NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS content_document_state_established
+AFTER INSERT ON content_document_states
+BEGIN
+  UPDATE content_documents SET state_established=1
+  WHERE content_id=NEW.content_id AND state_established=0;
+END;
 CREATE TABLE IF NOT EXISTS entity_identities (
   entity_kind TEXT NOT NULL,
   entity_id TEXT NOT NULL,
@@ -272,7 +345,7 @@ CREATE TABLE IF NOT EXISTS content_entity_relations (
   entity_id TEXT NOT NULL,
   PRIMARY KEY(document_id, node_id, slot)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_entity_identities_active
+CREATE INDEX IF NOT EXISTS idx_entity_identities_active
   ON entity_identities(entity_kind, local_id) WHERE retired_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_content_entity_relations_target
   ON content_entity_relations(source_id, entity_kind, entity_id);
@@ -336,30 +409,46 @@ FROM contents c;
 -- 整篇替换使旧分块失效，移动端及其他完整快照写入沿用同一规则。
 CREATE TRIGGER IF NOT EXISTS content_document_blocks_reset
 AFTER UPDATE OF content ON contents WHEN NEW.content IS NOT NULL
+AND (SELECT active FROM replica_install_context WHERE id='main')=0
 BEGIN
   DELETE FROM content_document_blocks WHERE content_id=NEW.id;
   DELETE FROM content_document_block_counts WHERE content_id=NEW.id;
 END;
 
 CREATE TABLE IF NOT EXISTS content_history_versions (
+  id TEXT NOT NULL PRIMARY KEY,
   document_id TEXT NOT NULL REFERENCES content_documents(document_id) ON DELETE CASCADE,
-  sequence INTEGER NOT NULL,
+  sequence INTEGER NOT NULL DEFAULT -1 CHECK (sequence>=-1),
   version_key TEXT NOT NULL,
-  previous_key TEXT,
-  target_key TEXT,
+  previous_id TEXT REFERENCES content_history_versions(id) DEFERRABLE INITIALLY DEFERRED,
+  target_id TEXT REFERENCES content_history_versions(id) DEFERRABLE INITIALLY DEFERRED,
   checkpoint INTEGER NOT NULL CHECK (checkpoint IN (0,1)),
   metadata TEXT NOT NULL,
-  state BLOB NOT NULL CHECK (length(state) BETWEEN 1 AND 8388608),
-  PRIMARY KEY (document_id,sequence),
+  state BLOB CHECK (length(state) BETWEEN 1 AND 8388608),
+  retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0,1)),
   UNIQUE (document_id,version_key),
-  FOREIGN KEY (document_id,previous_key) REFERENCES content_history_versions(document_id,version_key) DEFERRABLE INITIALLY DEFERRED,
-  FOREIGN KEY (document_id,target_key) REFERENCES content_history_versions(document_id,version_key) DEFERRABLE INITIALLY DEFERRED,
-  CHECK (json_extract(metadata,'$.kind')='baseline' OR previous_key IS NOT NULL)
+  CHECK (id=json_array(document_id,version_key)),
+  CHECK (previous_id IS NULL OR (json_array_length(previous_id)=2 AND json_extract(previous_id,'$[0]')=document_id)),
+  CHECK (target_id IS NULL OR (json_array_length(target_id)=2 AND json_extract(target_id,'$[0]')=document_id)),
+  CHECK (json_extract(metadata,'$.kind')='baseline' OR previous_id IS NOT NULL),
+  CHECK (state IS NOT NULL OR retired=1)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_content_history_sequence ON content_history_versions(document_id,sequence) WHERE sequence>=0;
+
+CREATE TABLE IF NOT EXISTS content_document_history_receipts (
+  content_id INTEGER NOT NULL PRIMARY KEY REFERENCES content_documents(content_id) ON DELETE CASCADE,
+  state_hash TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS content_history_resources (
+  version_id TEXT NOT NULL PRIMARY KEY REFERENCES content_history_versions(id) ON DELETE CASCADE,
+  data TEXT NOT NULL CHECK(json_valid(data))
 );
 
 -- 已建立来源基线的白板文档；页表只存投影，完整二进制用于从库快照恢复同一 CRDT。
 CREATE TABLE IF NOT EXISTS whiteboard_documents (
-  document_id TEXT PRIMARY KEY,
+  document_id TEXT PRIMARY KEY NOT NULL,
   source_id TEXT NOT NULL,
   baseline_id TEXT NOT NULL,
   epoch INTEGER NOT NULL CHECK(epoch >= 0),
@@ -411,7 +500,7 @@ CREATE TABLE IF NOT EXISTS chat_group (
 -- （不存绝对路径：换机/换库不该带着别人的磁盘布局）。
 -- scope 区分五个聊天场景，domain_ref 指向所属对象（PDF/视频笔记/学习项目的 id；主聊天为 NULL）。
 CREATE TABLE IF NOT EXISTS chat_session (
-        id TEXT PRIMARY KEY,
+        id TEXT PRIMARY KEY NOT NULL,
         scope TEXT NOT NULL,
         domain_ref TEXT,
         session_file TEXT NOT NULL,
@@ -432,7 +521,8 @@ CREATE TABLE IF NOT EXISTS chat_session (
 CREATE TABLE IF NOT EXISTS content_links (
         content_id INTEGER NOT NULL,
         target_content_id INTEGER NOT NULL,
-        create_time INTEGER NOT NULL
+        create_time INTEGER NOT NULL,
+        PRIMARY KEY(content_id, target_content_id)
       );
 CREATE TABLE IF NOT EXISTS data_tables (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -485,7 +575,7 @@ CREATE TABLE IF NOT EXISTS project_item (
             ref_id INTEGER
         , project_item_type TEXT DEFAULT 'document', content_id INTEGER, white_board_content_id INTEGER, tags TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS migration_meta (
-        key TEXT PRIMARY KEY,
+        key TEXT PRIMARY KEY NOT NULL,
         value TEXT NOT NULL
       );
 
@@ -518,6 +608,14 @@ CREATE TABLE IF NOT EXISTS vibe_learning_project (
       );
 
 -- 资源域表
+CREATE TABLE IF NOT EXISTS resource_blobs (
+        id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=64),
+        manifest TEXT NOT NULL CHECK(json_valid(manifest) AND json_extract(manifest,'$.rootHash') IS id)
+      );
+CREATE TABLE IF NOT EXISTS resource_local_files (
+        blob_id TEXT PRIMARY KEY NOT NULL REFERENCES resource_blobs(id) ON DELETE CASCADE,
+        file_path TEXT NOT NULL
+      );
 CREATE TABLE IF NOT EXISTS web_link (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         create_time INTEGER NOT NULL,
@@ -620,7 +718,7 @@ CREATE TABLE IF NOT EXISTS todo_item (
           is_archived INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0,1)),
           create_time INTEGER NOT NULL,
           update_time INTEGER NOT NULL
-        , type TEXT NOT NULL DEFAULT 'normal', start_at INTEGER, remind_before INTEGER, priority TEXT NOT NULL DEFAULT 'none' CHECK(priority IN ('none','low','medium','high')), tags TEXT NOT NULL DEFAULT '[]');
+        , type TEXT NOT NULL DEFAULT 'normal', start_at INTEGER, remind_before INTEGER, priority TEXT NOT NULL DEFAULT 'none' CHECK(priority IN ('none','low','medium','high')), tags TEXT NOT NULL DEFAULT '[]', document_task_origin TEXT);
 CREATE TABLE IF NOT EXISTS todo_note_link (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         todo_id INTEGER NOT NULL,
@@ -630,6 +728,7 @@ CREATE TABLE IF NOT EXISTS todo_note_link (
         sort_index INTEGER NOT NULL DEFAULT 0,
         create_time INTEGER NOT NULL,
         update_time INTEGER NOT NULL
+        , document_task_origin TEXT
       );
 CREATE TABLE IF NOT EXISTS todo_recurrence (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -707,7 +806,8 @@ CREATE TABLE IF NOT EXISTS pomodoro_sessions (
         update_time INTEGER NOT NULL,
         bound_event_id INTEGER,
         bound_todo_id INTEGER,
-        bound_title TEXT
+          bound_title TEXT,
+          calendar_plan TEXT
       );
 CREATE TABLE IF NOT EXISTS pomodoro_calendar_mapping (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -723,7 +823,7 @@ CREATE TABLE IF NOT EXISTS calendar_group (
         order_index INTEGER DEFAULT 0,
         create_time INTEGER NOT NULL,
         update_time INTEGER NOT NULL
-      , parent_group_id INTEGER DEFAULT NULL);
+      , parent_group_id INTEGER DEFAULT NULL, system_key TEXT);
 CREATE TABLE IF NOT EXISTS calendar (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         create_time INTEGER NOT NULL,
@@ -735,7 +835,7 @@ CREATE TABLE IF NOT EXISTS calendar (
         pinned INTEGER DEFAULT 0,
         visible INTEGER DEFAULT 1,
         order_index INTEGER DEFAULT 0
-      , group_id INTEGER DEFAULT NULL);
+      , group_id INTEGER DEFAULT NULL, system_key TEXT);
 CREATE TABLE IF NOT EXISTS calendar_event (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         create_time INTEGER NOT NULL,
@@ -756,7 +856,7 @@ CREATE TABLE IF NOT EXISTS calendar_event (
         end_time_zone TEXT
       );
 CREATE TABLE IF NOT EXISTS weread_notebook (
-        book_id TEXT PRIMARY KEY,
+        book_id TEXT PRIMARY KEY NOT NULL,
         title TEXT NOT NULL,
         author TEXT,
         cover TEXT,
@@ -796,7 +896,7 @@ CREATE TABLE IF NOT EXISTS weread_notebook (
         updated_at INTEGER NOT NULL
       );
 CREATE TABLE IF NOT EXISTS weread_config (
-        key TEXT PRIMARY KEY,
+        key TEXT PRIMARY KEY NOT NULL,
         value TEXT,
         updated_at INTEGER NOT NULL
       );
@@ -820,7 +920,7 @@ CREATE TABLE IF NOT EXISTS excerpt (
       );
 -- 摘录提供方：来源名称持久化，插件停用或卸载后、移动端仍可显示
 CREATE TABLE IF NOT EXISTS excerpt_provider (
-        source_type TEXT PRIMARY KEY,
+        source_type TEXT PRIMARY KEY NOT NULL,
         label TEXT NOT NULL,
         update_time INTEGER NOT NULL
       );
@@ -829,13 +929,21 @@ INSERT INTO excerpt_provider (source_type, label, update_time)
   ON CONFLICT(source_type) DO NOTHING;
 -- 网页：浏览器伴读标注或存过笔记的页面索引。显示名 = COALESCE(custom_title, page_title)，同步写进该页 excerpt.source_title
 CREATE TABLE IF NOT EXISTS web_page (
-        url TEXT PRIMARY KEY,                 -- 页面键，同 excerpt.source_key（去掉 hash 的 URL）
+        url TEXT PRIMARY KEY NOT NULL,                 -- 页面键，同 excerpt.source_key（去掉 hash 的 URL）
         host TEXT NOT NULL,
         page_title TEXT NOT NULL DEFAULT '',  -- 网页最近一次上报的标题
         custom_title TEXT,                    -- 用户起的名，NULL 为未改名
         create_time INTEGER NOT NULL,
         update_time INTEGER NOT NULL
       );
+-- 展示名由网页元信息决定，原始摘录行保留来源快照。
+CREATE VIEW IF NOT EXISTS excerpt_display AS
+SELECT e.id,e.source_type,e.source_key,
+  CASE WHEN p.url IS NOT NULL THEN COALESCE(p.custom_title,p.page_title) ELSE e.source_title END AS source_title,
+  e.external_id,e.quote,e.note,e.anchor,e.color,e.source_time,e.create_time,
+  CASE WHEN p.url IS NOT NULL THEN MAX(e.update_time,p.update_time) ELSE e.update_time END AS update_time,
+  e.is_deleted,e.location,e.url
+FROM excerpt e LEFT JOIN web_page p ON e.source_type='web' AND p.url=e.source_key;
 CREATE TABLE IF NOT EXISTS flashcard_decks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
@@ -865,6 +973,8 @@ CREATE TABLE IF NOT EXISTS flashcards (
         reference_summary TEXT,
         create_time INTEGER NOT NULL,
         update_time INTEGER NOT NULL,
+        schedule_seed TEXT,
+        suspended INTEGER NOT NULL DEFAULT 0 CHECK(suspended IN (0,1)),
         FOREIGN KEY(deck_id) REFERENCES flashcard_decks(id)
       );
 CREATE TABLE IF NOT EXISTS flashcard_reviews (
@@ -877,6 +987,7 @@ CREATE TABLE IF NOT EXISTS flashcard_reviews (
         stability REAL NOT NULL DEFAULT 0,
         difficulty REAL NOT NULL DEFAULT 0,
         notes TEXT,
+        schedule_version INTEGER,
         FOREIGN KEY(card_id) REFERENCES flashcards(id),
         FOREIGN KEY(deck_id) REFERENCES flashcard_decks(id)
       );
@@ -970,7 +1081,7 @@ CREATE TABLE IF NOT EXISTS walk_daily_decks (
 
 -- 助理操作回执与撤销材料；请求身份在当前库内唯一。
 CREATE TABLE IF NOT EXISTS task_assistant_operation (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   batch_id TEXT NOT NULL,
   request_id TEXT NOT NULL UNIQUE,
   tool_name TEXT NOT NULL,
@@ -1011,12 +1122,14 @@ CREATE TABLE IF NOT EXISTS doc_task_calendar_link (
 CREATE INDEX IF NOT EXISTS idx_doc_task_calendar_source ON doc_task_calendar_link(content_id, task_id);
 
 CREATE TABLE IF NOT EXISTS todo_recurrence_history (
-  series_id TEXT PRIMARY KEY,
+  series_id TEXT PRIMARY KEY NOT NULL,
   todo_item_id INTEGER NOT NULL,
   todo_created_at INTEGER NOT NULL,
   effective_date TEXT NOT NULL,
   rule_json TEXT,
   create_time INTEGER NOT NULL,
+  rule_create_time INTEGER,
+  rule_update_time INTEGER,
   UNIQUE(todo_item_id, todo_created_at, effective_date)
 );
 CREATE INDEX IF NOT EXISTS idx_todo_recurrence_history_task ON todo_recurrence_history(todo_item_id, todo_created_at);
@@ -1037,6 +1150,13 @@ CREATE TABLE IF NOT EXISTS todo_schedule_occurrence (
   occurrence_date TEXT NOT NULL
 );
 
+-- 已接管的本机读取行，用于事实删除后的定向清理；未接管的遗留孤立行原样保全。
+CREATE TABLE IF NOT EXISTS todo_recurrence_projection_state (
+  todo_item_id INTEGER PRIMARY KEY,
+  todo_created_at INTEGER NOT NULL,
+  recurrence_id INTEGER
+);
+
 -- 提醒：owner_type = 'todo' 时只存首个之外的追加提醒（首个仍在 todo_item.remind_before），
 -- 'event' 时存日程的全部提醒；offset_ms = 基准时刻 - 提醒时刻（全天日程基准为当天零点）。
 CREATE TABLE IF NOT EXISTS item_reminder (
@@ -1049,16 +1169,19 @@ CREATE TABLE IF NOT EXISTS item_reminder (
 CREATE TRIGGER IF NOT EXISTS trg_item_reminder_todo_reset
 AFTER UPDATE OF remind_before ON todo_item
 WHEN OLD.remind_before IS NOT NEW.remind_before
+AND (SELECT active FROM replica_install_context WHERE id='main')=0
 BEGIN
   DELETE FROM item_reminder WHERE owner_type = 'todo' AND owner_id = NEW.id;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_item_reminder_todo_delete
 AFTER DELETE ON todo_item
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
 BEGIN
   DELETE FROM item_reminder WHERE owner_type = 'todo' AND owner_id = OLD.id;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_item_reminder_event_delete
 AFTER DELETE ON calendar_event
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
 BEGIN
   DELETE FROM item_reminder WHERE owner_type = 'event' AND owner_id = OLD.id;
 END;
@@ -1078,7 +1201,7 @@ BEGIN
 END;
 CREATE INDEX IF NOT EXISTS idx_data_change_domain_seq ON data_change_log(domain,seq);
 CREATE TABLE IF NOT EXISTS data_change_state (
-  id TEXT PRIMARY KEY CHECK(id='main'),
+  id TEXT PRIMARY KEY NOT NULL CHECK(id='main'),
   protocol_version INTEGER NOT NULL,
   pruned_through INTEGER NOT NULL DEFAULT 0,
   retention INTEGER NOT NULL DEFAULT 100000 CHECK(retention>0)
@@ -1428,7 +1551,7 @@ CREATE TABLE IF NOT EXISTS document_task_identities (
 CREATE INDEX IF NOT EXISTS idx_document_task_identity_content ON document_task_identities(content_id,part_key);
 CREATE INDEX IF NOT EXISTS idx_document_task_identity_task ON document_task_identities(content_id,content_created_at,task_id);
 CREATE TABLE IF NOT EXISTS document_task_projection_state (
-  id TEXT PRIMARY KEY CHECK(id='main'),
+  id TEXT PRIMARY KEY NOT NULL CHECK(id='main'),
   version INTEGER NOT NULL,
   after_content_id INTEGER NOT NULL DEFAULT 0,
   ready INTEGER NOT NULL DEFAULT 0,
@@ -1673,6 +1796,438 @@ SELECT p.content_id,p.content_created_at,p.part_key,p.task_id FROM document_task
 WHERE p.content_id=NEW.id AND NOT EXISTS(SELECT 1 FROM document_task_projection_errors e WHERE e.content_id=p.content_id AND e.part_key=p.part_key);
 END;
 
+-- 复制元数据仅在宿主显式启用后初始化；不作为跨设备用户事实复制。
+CREATE TABLE IF NOT EXISTS replica_state (
+  id TEXT PRIMARY KEY NOT NULL CHECK(id='main'),
+  source_id TEXT NOT NULL,
+  epoch TEXT NOT NULL,
+  profile_hash TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  next_sequence INTEGER NOT NULL CHECK(next_sequence>=0),
+  lamport INTEGER NOT NULL CHECK(lamport>=0),
+  revision INTEGER NOT NULL CHECK(revision>=0),
+  checkpoint BLOB NOT NULL,
+  materialized BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS replica_identity (
+  table_name TEXT NOT NULL,
+  global_key TEXT NOT NULL,
+  birth TEXT NOT NULL,
+  local_key TEXT NOT NULL,
+  PRIMARY KEY(table_name,global_key,birth),
+  UNIQUE(table_name,local_key)
+);
+CREATE TABLE IF NOT EXISTS replica_events (
+  id TEXT PRIMARY KEY NOT NULL,
+  actor TEXT NOT NULL,
+  sequence INTEGER NOT NULL CHECK(sequence>0),
+  lamport INTEGER NOT NULL CHECK(lamport>0),
+  payload BLOB NOT NULL,
+  equivocated INTEGER NOT NULL DEFAULT 0 CHECK(equivocated IN (0,1)),
+  UNIQUE(actor,sequence)
+);
+CREATE TABLE IF NOT EXISTS replica_inbox (
+  encoding_id TEXT PRIMARY KEY NOT NULL,
+  payload BLOB NOT NULL,
+  event_id TEXT,
+  status TEXT NOT NULL CHECK(status IN ('received','known','incompatible','invalid')),
+  detail TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_replica_inbox_event ON replica_inbox(event_id);
+CREATE TABLE IF NOT EXISTS replica_outbox (
+  event_id TEXT PRIMARY KEY NOT NULL REFERENCES replica_events(id) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS replica_applications (
+  event_id TEXT PRIMARY KEY NOT NULL REFERENCES replica_events(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL CHECK(status IN ('applied','waiting','conflict')),
+  detail TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_replica_applications_status ON replica_applications(status,event_id);
+CREATE TABLE IF NOT EXISTS replica_rows (
+  row_key TEXT PRIMARY KEY NOT NULL,
+  table_name TEXT NOT NULL,
+  global_key TEXT NOT NULL,
+  birth TEXT NOT NULL,
+  baseline BLOB,
+  materialized BLOB,
+  CHECK(baseline IS NOT NULL OR materialized IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS idx_replica_rows_entity ON replica_rows(table_name,global_key,birth);
+CREATE INDEX IF NOT EXISTS idx_replica_inbox_status_event ON replica_inbox(status,event_id);
+CREATE INDEX IF NOT EXISTS idx_replica_events_order ON replica_events(lamport,actor,sequence);
+CREATE INDEX IF NOT EXISTS idx_replica_events_equivocated ON replica_events(id) WHERE equivocated=1;
+
+CREATE TABLE IF NOT EXISTS replica_publications (
+  id TEXT PRIMARY KEY NOT NULL,
+  manifest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS replica_publication_members (
+  event_id TEXT PRIMARY KEY NOT NULL,
+  publication_id TEXT NOT NULL REFERENCES replica_publications(id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS idx_replica_publication_members_group
+  ON replica_publication_members(publication_id,event_id);
+
+CREATE TABLE IF NOT EXISTS replica_publication_pending (
+  event_id TEXT PRIMARY KEY NOT NULL REFERENCES replica_events(id) ON DELETE RESTRICT,
+  detail TEXT
+);
+CREATE TABLE IF NOT EXISTS replica_publication_links (
+  event_id TEXT NOT NULL REFERENCES replica_publication_pending(event_id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('scope','dependency')),
+  link_key TEXT NOT NULL,
+  PRIMARY KEY(event_id,kind,link_key)
+);
+CREATE INDEX IF NOT EXISTS idx_replica_publication_links_target
+  ON replica_publication_links(kind,link_key,event_id);
+
+CREATE TABLE IF NOT EXISTS replica_publication_disputes (
+  manifest TEXT PRIMARY KEY NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS replica_install_context (
+  id TEXT PRIMARY KEY NOT NULL CHECK(id='main'),
+  active INTEGER NOT NULL DEFAULT 0 CHECK(active IN(0,1))
+);
+INSERT OR IGNORE INTO replica_install_context(id,active) VALUES('main',0);
+
+-- 原生事务先耐久捕获，锁外转换前始终是本机原材料，不作为网络事件发布。
+CREATE TABLE IF NOT EXISTS replica_capture_state (
+  id TEXT PRIMARY KEY NOT NULL CHECK(id='main'),
+  configuration TEXT NOT NULL CHECK(json_valid(configuration)),
+  schema_cookie INTEGER NOT NULL CHECK(schema_cookie>=0)
+);
+CREATE TABLE IF NOT EXISTS replica_capture_batches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  transaction_id TEXT NOT NULL UNIQUE,
+  configuration TEXT NOT NULL CHECK(json_valid(configuration)),
+  byte_length INTEGER NOT NULL CHECK(byte_length>=0),
+  part_count INTEGER NOT NULL CHECK(part_count>=0),
+  payload_hash TEXT NOT NULL CHECK(length(payload_hash)=64)
+);
+CREATE TABLE IF NOT EXISTS replica_capture_parts (
+  batch_id INTEGER NOT NULL REFERENCES replica_capture_batches(id) ON DELETE CASCADE,
+  part INTEGER NOT NULL CHECK(part>=0),
+  bytes BLOB NOT NULL CHECK(length(bytes) BETWEEN 1 AND 524288),
+  sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+  PRIMARY KEY(batch_id,part)
+);
+
+-- 原生标量写入与协同检查点之间的耐久屏障；处理完成前不发布旧状态。
+CREATE TABLE IF NOT EXISTS content_document_intents (
+  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+  intent_id TEXT NOT NULL UNIQUE,
+  content_id INTEGER NOT NULL REFERENCES content_documents(content_id) ON DELETE CASCADE,
+  base_hash TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_content_document_intents_content
+  ON content_document_intents(content_id,sequence);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_content_document_initial_intent
+  ON content_document_intents(content_id) WHERE kind='initial';
+
+CREATE TABLE IF NOT EXISTS content_document_cache_receipts (
+  content_id INTEGER NOT NULL REFERENCES content_documents(content_id) ON DELETE CASCADE,
+  cache_id TEXT NOT NULL,
+  cache_revision TEXT NOT NULL,
+  state_hash TEXT NOT NULL,
+  PRIMARY KEY(content_id,cache_id)
+);
+
+CREATE TRIGGER IF NOT EXISTS content_initial_intent
+BEFORE INSERT ON content_document_intents
+WHEN NEW.kind IN ('title','snapshot')
+ AND NOT EXISTS(SELECT 1 FROM content_document_states WHERE content_id=NEW.content_id)
+ AND NOT EXISTS(SELECT 1 FROM content_document_intents WHERE content_id=NEW.content_id AND kind='initial')
+BEGIN
+  SELECT RAISE(ABORT,'CONTENT_STATE_CONFLICT: 正文原检查点缺失，原数据已保留')
+  WHERE EXISTS(SELECT 1 FROM content_documents WHERE content_id=NEW.content_id AND state_established=1)
+    OR EXISTS(SELECT 1 FROM content_document_intents WHERE content_id=NEW.content_id);
+  INSERT INTO content_document_intents(intent_id,content_id,base_hash,kind,payload)
+  SELECT lower(hex(randomblob(16))),NEW.content_id,NEW.base_hash,'initial',
+    CASE NEW.kind WHEN 'snapshot' THEN json_extract(NEW.payload,'$.initial') ELSE
+      json_object('sourceId',l.source_id,'documentId',d.document_id,'revision',d.revision,
+        'title',COALESCE(NULLIF((SELECT title FROM articles WHERE content_id=NEW.content_id ORDER BY id LIMIT 1),''),
+          NULLIF((SELECT title FROM project_item WHERE content_id=NEW.content_id ORDER BY id LIMIT 1),''),
+          CASE WHEN EXISTS(SELECT 1 FROM articles WHERE content_id=NEW.content_id UNION ALL
+            SELECT 1 FROM project_item WHERE content_id=NEW.content_id) THEN '' ELSE NULL END),
+        'content',json(c.content),'contracts',json((SELECT json_group_object(k.value,json(v.definition))
+          FROM json_each(d.contract_ids) k JOIN content_contract_definitions v ON v.hash=k.value))) END
+  FROM content_documents d JOIN content_snapshots c ON c.id=d.content_id JOIN library_identity l ON l.id=1
+  WHERE d.content_id=NEW.content_id AND NEW.base_hash='initial:'||json_array(l.source_id,d.document_id);
+  SELECT RAISE(ABORT,'CONTENT_STATE_CONFLICT: 正文初始化锚未保存')
+  WHERE NOT EXISTS(SELECT 1 FROM content_document_intents WHERE content_id=NEW.content_id AND kind='initial');
+END;
+
+CREATE TRIGGER IF NOT EXISTS content_article_title_intent
+BEFORE UPDATE OF title ON articles
+WHEN OLD.title IS NOT NEW.title AND OLD.content_id IS NEW.content_id
+ AND COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
+ AND NOT EXISTS(SELECT 1 FROM collaboration_bindings WHERE content_id=NEW.content_id)
+BEGIN
+  SELECT RAISE(ABORT,'CONTENT_STATE_CONFLICT: 正文原检查点缺失，原数据已保留')
+  WHERE (EXISTS(SELECT 1 FROM content_documents WHERE content_id=NEW.content_id AND state_established=1)
+    OR (EXISTS(SELECT 1 FROM content_document_intents WHERE content_id=NEW.content_id)
+      AND NOT EXISTS(SELECT 1 FROM content_document_intents WHERE content_id=NEW.content_id AND kind='initial')))
+    AND NOT EXISTS(SELECT 1 FROM content_document_states WHERE content_id=NEW.content_id);
+  INSERT INTO content_document_intents(intent_id,content_id,base_hash,kind,payload)
+  SELECT lower(hex(randomblob(16))),NEW.content_id,COALESCE(s.state_hash,'initial:'||json_array(l.source_id,d.document_id)),'title',
+    json_object('before',OLD.title,'after',NEW.title,'time',NEW.update_time)
+  FROM content_documents d JOIN library_identity l ON l.id=1 LEFT JOIN content_document_states s ON s.content_id=d.content_id
+  WHERE d.content_id=NEW.content_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS content_project_title_intent
+BEFORE UPDATE OF title ON project_item
+WHEN OLD.title IS NOT NEW.title AND OLD.content_id IS NEW.content_id
+ AND COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
+ AND NOT EXISTS(SELECT 1 FROM collaboration_bindings WHERE content_id=NEW.content_id)
+BEGIN
+  SELECT RAISE(ABORT,'CONTENT_STATE_CONFLICT: 正文原检查点缺失，原数据已保留')
+  WHERE (EXISTS(SELECT 1 FROM content_documents WHERE content_id=NEW.content_id AND state_established=1)
+    OR (EXISTS(SELECT 1 FROM content_document_intents WHERE content_id=NEW.content_id)
+      AND NOT EXISTS(SELECT 1 FROM content_document_intents WHERE content_id=NEW.content_id AND kind='initial')))
+    AND NOT EXISTS(SELECT 1 FROM content_document_states WHERE content_id=NEW.content_id);
+  INSERT INTO content_document_intents(intent_id,content_id,base_hash,kind,payload)
+  SELECT lower(hex(randomblob(16))),NEW.content_id,COALESCE(s.state_hash,'initial:'||json_array(l.source_id,d.document_id)),'title',
+    json_object('before',OLD.title,'after',NEW.title,'time',NEW.update_time)
+  FROM content_documents d JOIN library_identity l ON l.id=1 LEFT JOIN content_document_states s ON s.content_id=d.content_id
+  WHERE d.content_id=NEW.content_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS content_article_initial_title_intent
+BEFORE INSERT ON articles
+WHEN EXISTS(SELECT 1 FROM content_document_intents WHERE content_id=NEW.content_id AND kind='initial')
+ AND COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
+ AND NOT EXISTS(SELECT 1 FROM articles WHERE content_id=NEW.content_id UNION ALL SELECT 1 FROM project_item WHERE content_id=NEW.content_id)
+ AND NOT EXISTS(SELECT 1 FROM collaboration_bindings WHERE content_id=NEW.content_id)
+BEGIN
+  INSERT INTO content_document_intents(intent_id,content_id,base_hash,kind,payload)
+  SELECT lower(hex(randomblob(16))),NEW.content_id,base_hash,'title',json_object('before','','after',NEW.title,'time',NEW.update_time)
+  FROM content_document_intents WHERE content_id=NEW.content_id AND kind='initial';
+END;
+
+CREATE TRIGGER IF NOT EXISTS content_project_initial_title_intent
+BEFORE INSERT ON project_item
+WHEN EXISTS(SELECT 1 FROM content_document_intents WHERE content_id=NEW.content_id AND kind='initial')
+ AND COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
+ AND NOT EXISTS(SELECT 1 FROM articles WHERE content_id=NEW.content_id UNION ALL SELECT 1 FROM project_item WHERE content_id=NEW.content_id)
+ AND NOT EXISTS(SELECT 1 FROM collaboration_bindings WHERE content_id=NEW.content_id)
+BEGIN
+  INSERT INTO content_document_intents(intent_id,content_id,base_hash,kind,payload)
+  SELECT lower(hex(randomblob(16))),NEW.content_id,base_hash,'title',json_object('before','','after',NEW.title,'time',NEW.update_time)
+  FROM content_document_intents WHERE content_id=NEW.content_id AND kind='initial';
+END;
+
+-- 只认旧代码已使用的系统层级；保留重复历史行及其全部引用，不按名字合并用户目录。
+UPDATE calendar_group SET system_key='calendar:system'
+WHERE system_key IS NULL AND id=(SELECT MIN(id) FROM calendar_group WHERE is_system=1 AND parent_group_id IS NULL)
+AND NOT EXISTS(SELECT 1 FROM calendar_group WHERE system_key='calendar:system');
+UPDATE calendar_group SET system_key='calendar:todos'
+WHERE system_key IS NULL AND id=(SELECT MIN(child.id) FROM calendar_group child JOIN calendar_group root ON root.id=child.parent_group_id WHERE root.system_key='calendar:system' AND child.name='待办清单')
+AND NOT EXISTS(SELECT 1 FROM calendar_group WHERE system_key='calendar:todos');
+UPDATE calendar SET system_key='todo:deadline'
+WHERE system_key IS NULL AND id=(SELECT MIN(c.id) FROM calendar c JOIN calendar_group g ON g.id=c.group_id WHERE g.system_key='calendar:todos' AND c.title='截止任务')
+AND NOT EXISTS(SELECT 1 FROM calendar WHERE system_key='todo:deadline');
+UPDATE calendar SET system_key='todo:recurring'
+WHERE system_key IS NULL AND id=(SELECT MIN(c.id) FROM calendar c JOIN calendar_group g ON g.id=c.group_id WHERE g.system_key='calendar:todos' AND c.title='周期任务')
+AND NOT EXISTS(SELECT 1 FROM calendar WHERE system_key='todo:recurring');
+UPDATE calendar SET system_key='pomodoro:calendar'
+WHERE system_key IS NULL AND id=(SELECT MIN(c.id) FROM calendar c JOIN calendar_group g ON g.id=c.group_id WHERE g.system_key='calendar:system' AND c.title='番茄钟')
+AND NOT EXISTS(SELECT 1 FROM calendar WHERE system_key='pomodoro:calendar');
+
+-- 不可解释的旧记录按原始存储值保全，来源地址不能当作接收方地址。
+CREATE TABLE IF NOT EXISTS recovery_records (
+  id TEXT PRIMARY KEY NOT NULL,
+  source_id TEXT NOT NULL,
+  component_id TEXT NOT NULL,
+  reason_code TEXT NOT NULL,
+  table_name TEXT NOT NULL,
+  byte_length INTEGER NOT NULL CHECK(byte_length>0),
+  part_count INTEGER NOT NULL CHECK(part_count>0)
+);
+CREATE INDEX IF NOT EXISTS idx_recovery_records_component
+  ON recovery_records(source_id,component_id,id);
+CREATE TABLE IF NOT EXISTS recovery_record_parts (
+  record_id TEXT NOT NULL REFERENCES recovery_records(id) ON DELETE RESTRICT,
+  part_index INTEGER NOT NULL CHECK(part_index>=0),
+  data BLOB NOT NULL,
+  PRIMARY KEY(record_id,part_index)
+);
+
+-- 用户安排及已完成番茄钟保留日程事实；待办窗口标记只在本机物化。
+CREATE TABLE IF NOT EXISTS calendar_event_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  create_time INTEGER NOT NULL,
+  update_time INTEGER NOT NULL,
+  calendar_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  detail_content_id INTEGER DEFAULT 0,
+  start_date INTEGER NOT NULL,
+  end_date INTEGER,
+  start_time INTEGER,
+  end_time INTEGER,
+  color TEXT,
+  all_day INTEGER DEFAULT 0,
+  todo_item_id INTEGER,
+  start_utc_ms INTEGER,
+  end_utc_ms INTEGER,
+  start_time_zone TEXT,
+  end_time_zone TEXT
+);
+CREATE TABLE IF NOT EXISTS calendar_event_origins (
+  calendar_event_id INTEGER PRIMARY KEY NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('manual','todo','pomodoro','legacy'))
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_calendar_records_insert
+AFTER INSERT ON calendar_event
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+BEGIN
+  INSERT OR IGNORE INTO calendar_event_origins(calendar_event_id,kind)
+  VALUES(NEW.id,CASE WHEN EXISTS(SELECT 1 FROM todo_calendar_mapping WHERE calendar_event_id=NEW.id)
+    OR EXISTS(SELECT 1 FROM pomodoro_calendar_mapping WHERE calendar_event_id=NEW.id) THEN 'legacy' ELSE 'manual' END);
+  INSERT INTO calendar_event_records
+    (id,create_time,update_time,calendar_id,title,detail_content_id,start_date,end_date,start_time,end_time,color,all_day,todo_item_id,start_utc_ms,end_utc_ms,start_time_zone,end_time_zone)
+  SELECT NEW.id,NEW.create_time,NEW.update_time,NEW.calendar_id,NEW.title,NEW.detail_content_id,NEW.start_date,NEW.end_date,NEW.start_time,NEW.end_time,NEW.color,NEW.all_day,NEW.todo_item_id,NEW.start_utc_ms,NEW.end_utc_ms,NEW.start_time_zone,NEW.end_time_zone
+  WHERE (SELECT kind FROM calendar_event_origins WHERE calendar_event_id=NEW.id) IN ('manual','pomodoro','legacy')
+  ON CONFLICT(id) DO UPDATE SET
+    create_time=excluded.create_time,update_time=excluded.update_time,calendar_id=excluded.calendar_id,title=excluded.title,
+    detail_content_id=excluded.detail_content_id,start_date=excluded.start_date,end_date=excluded.end_date,
+    start_time=excluded.start_time,end_time=excluded.end_time,color=excluded.color,all_day=excluded.all_day,
+    todo_item_id=excluded.todo_item_id,start_utc_ms=excluded.start_utc_ms,end_utc_ms=excluded.end_utc_ms,
+    start_time_zone=excluded.start_time_zone,end_time_zone=excluded.end_time_zone
+  WHERE calendar_event_records.create_time IS NOT excluded.create_time OR calendar_event_records.update_time IS NOT excluded.update_time
+    OR calendar_event_records.calendar_id IS NOT excluded.calendar_id OR calendar_event_records.title IS NOT excluded.title
+    OR calendar_event_records.detail_content_id IS NOT excluded.detail_content_id OR calendar_event_records.start_date IS NOT excluded.start_date
+    OR calendar_event_records.end_date IS NOT excluded.end_date OR calendar_event_records.start_time IS NOT excluded.start_time
+    OR calendar_event_records.end_time IS NOT excluded.end_time OR calendar_event_records.color IS NOT excluded.color
+    OR calendar_event_records.all_day IS NOT excluded.all_day OR calendar_event_records.todo_item_id IS NOT excluded.todo_item_id
+    OR calendar_event_records.start_utc_ms IS NOT excluded.start_utc_ms OR calendar_event_records.end_utc_ms IS NOT excluded.end_utc_ms
+    OR calendar_event_records.start_time_zone IS NOT excluded.start_time_zone OR calendar_event_records.end_time_zone IS NOT excluded.end_time_zone;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_calendar_records_update
+AFTER UPDATE ON calendar_event
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+  AND (SELECT kind FROM calendar_event_origins WHERE calendar_event_id=NEW.id) IN ('manual','pomodoro','legacy')
+  AND NOT EXISTS(SELECT 1 FROM pomodoro_calendar_mapping m JOIN pomodoro_sessions s ON s.id=m.pomodoro_session_id WHERE m.calendar_event_id=NEW.id AND s.calendar_plan IS NOT NULL)
+BEGIN
+  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM calendar_event_records WHERE id=NEW.id)
+    THEN RAISE(ABORT,'calendar canonical record missing; preserve input and recover') END;
+  UPDATE calendar_event_records SET
+    create_time=NEW.create_time,update_time=NEW.update_time,calendar_id=NEW.calendar_id,title=NEW.title,
+    detail_content_id=NEW.detail_content_id,start_date=NEW.start_date,end_date=NEW.end_date,
+    start_time=NEW.start_time,end_time=NEW.end_time,color=NEW.color,all_day=NEW.all_day,
+    todo_item_id=NEW.todo_item_id,start_utc_ms=NEW.start_utc_ms,end_utc_ms=NEW.end_utc_ms,
+    start_time_zone=NEW.start_time_zone,end_time_zone=NEW.end_time_zone
+  WHERE id=NEW.id AND (create_time IS NOT NEW.create_time OR update_time IS NOT NEW.update_time
+    OR calendar_id IS NOT NEW.calendar_id OR title IS NOT NEW.title OR detail_content_id IS NOT NEW.detail_content_id
+    OR start_date IS NOT NEW.start_date OR end_date IS NOT NEW.end_date OR start_time IS NOT NEW.start_time
+    OR end_time IS NOT NEW.end_time OR color IS NOT NEW.color OR all_day IS NOT NEW.all_day
+    OR todo_item_id IS NOT NEW.todo_item_id OR start_utc_ms IS NOT NEW.start_utc_ms OR end_utc_ms IS NOT NEW.end_utc_ms
+    OR start_time_zone IS NOT NEW.start_time_zone OR end_time_zone IS NOT NEW.end_time_zone);
+END;
+CREATE TRIGGER IF NOT EXISTS trg_calendar_records_plan_metadata
+AFTER UPDATE ON calendar_event
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+ AND EXISTS(SELECT 1 FROM pomodoro_calendar_mapping m JOIN pomodoro_sessions s ON s.id=m.pomodoro_session_id WHERE m.calendar_event_id=NEW.id AND s.calendar_plan IS NOT NULL)
+BEGIN
+  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM calendar_event_records WHERE id=NEW.id)
+    THEN RAISE(ABORT,'calendar canonical record missing; preserve input and recover') END;
+  UPDATE calendar_event_records SET create_time=NEW.create_time,update_time=NEW.update_time,calendar_id=NEW.calendar_id,
+    title=NEW.title,detail_content_id=NEW.detail_content_id,color=NEW.color,todo_item_id=NEW.todo_item_id
+    WHERE id=NEW.id AND (create_time IS NOT NEW.create_time OR update_time IS NOT NEW.update_time OR calendar_id IS NOT NEW.calendar_id
+      OR title IS NOT NEW.title OR detail_content_id IS NOT NEW.detail_content_id OR color IS NOT NEW.color OR todo_item_id IS NOT NEW.todo_item_id);
+END;
+CREATE TRIGGER IF NOT EXISTS trg_calendar_records_plan_time_guard
+BEFORE UPDATE ON calendar_event
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+ AND (OLD.start_date,OLD.end_date,OLD.start_time,OLD.end_time,OLD.all_day,OLD.start_utc_ms,OLD.end_utc_ms,OLD.start_time_zone,OLD.end_time_zone)
+ IS NOT (NEW.start_date,NEW.end_date,NEW.start_time,NEW.end_time,NEW.all_day,NEW.start_utc_ms,NEW.end_utc_ms,NEW.start_time_zone,NEW.end_time_zone)
+ AND EXISTS(SELECT 1 FROM pomodoro_calendar_mapping m JOIN pomodoro_sessions s ON s.id=m.pomodoro_session_id WHERE m.calendar_event_id=NEW.id AND s.calendar_plan IS NOT NULL)
+BEGIN SELECT RAISE(ABORT,'pomodoro timeline must be changed through its session'); END;
+CREATE TRIGGER IF NOT EXISTS trg_calendar_records_delete
+BEFORE DELETE ON calendar_event
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+BEGIN
+  DELETE FROM calendar_event_records WHERE id=OLD.id;
+  DELETE FROM calendar_event_origins WHERE calendar_event_id=OLD.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_calendar_todo_record_guard
+BEFORE INSERT ON todo_calendar_mapping
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+ AND (EXISTS(SELECT 1 FROM replica_identity WHERE table_name='calendar_event_records'
+   AND local_key=json_array(json_object('kind','integer','value',CAST(NEW.calendar_event_id AS TEXT))))
+   OR EXISTS(SELECT 1 FROM calendar_event_origins WHERE calendar_event_id=NEW.calendar_event_id AND kind='pomodoro'))
+BEGIN SELECT RAISE(ABORT,'published manual calendar event cannot become a marker'); END;
+CREATE TRIGGER IF NOT EXISTS trg_calendar_todo_record_update_guard
+BEFORE UPDATE OF calendar_event_id ON todo_calendar_mapping
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+ AND OLD.calendar_event_id IS NOT NEW.calendar_event_id
+ AND (EXISTS(SELECT 1 FROM replica_identity WHERE table_name='calendar_event_records'
+   AND local_key=json_array(json_object('kind','integer','value',CAST(NEW.calendar_event_id AS TEXT))))
+   OR EXISTS(SELECT 1 FROM calendar_event_origins WHERE calendar_event_id=NEW.calendar_event_id AND kind='pomodoro'))
+BEGIN SELECT RAISE(ABORT,'published manual calendar event cannot become a marker'); END;
+CREATE TRIGGER IF NOT EXISTS trg_calendar_todo_record_source
+AFTER INSERT ON todo_calendar_mapping
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+BEGIN
+  UPDATE calendar_event_origins SET kind='todo' WHERE calendar_event_id=NEW.calendar_event_id AND kind='manual';
+  DELETE FROM calendar_event_records WHERE id=NEW.calendar_event_id
+    AND (SELECT kind FROM calendar_event_origins WHERE calendar_event_id=NEW.calendar_event_id)='todo';
+END;
+CREATE TRIGGER IF NOT EXISTS trg_calendar_todo_record_update
+AFTER UPDATE OF calendar_event_id ON todo_calendar_mapping
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+BEGIN
+  UPDATE calendar_event_origins SET kind='todo' WHERE calendar_event_id=NEW.calendar_event_id AND kind='manual';
+  DELETE FROM calendar_event_records WHERE id=NEW.calendar_event_id
+    AND (SELECT kind FROM calendar_event_origins WHERE calendar_event_id=NEW.calendar_event_id)='todo';
+END;
+CREATE TRIGGER IF NOT EXISTS trg_calendar_pomodoro_record_guard
+BEFORE INSERT ON pomodoro_calendar_mapping
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+ AND (EXISTS(SELECT 1 FROM replica_identity WHERE table_name='calendar_event_records'
+   AND local_key=json_array(json_object('kind','integer','value',CAST(NEW.calendar_event_id AS TEXT))))
+   OR EXISTS(SELECT 1 FROM calendar_event_origins WHERE calendar_event_id=NEW.calendar_event_id AND kind='todo'))
+BEGIN SELECT RAISE(ABORT,'published manual calendar event cannot become a marker'); END;
+CREATE TRIGGER IF NOT EXISTS trg_calendar_pomodoro_record_update_guard
+BEFORE UPDATE OF calendar_event_id ON pomodoro_calendar_mapping
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+ AND OLD.calendar_event_id IS NOT NEW.calendar_event_id
+ AND (EXISTS(SELECT 1 FROM replica_identity WHERE table_name='calendar_event_records'
+   AND local_key=json_array(json_object('kind','integer','value',CAST(NEW.calendar_event_id AS TEXT))))
+   OR EXISTS(SELECT 1 FROM calendar_event_origins WHERE calendar_event_id=NEW.calendar_event_id AND kind='todo'))
+BEGIN SELECT RAISE(ABORT,'published manual calendar event cannot become a marker'); END;
+CREATE TRIGGER IF NOT EXISTS trg_calendar_pomodoro_record_source
+AFTER INSERT ON pomodoro_calendar_mapping
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+BEGIN
+  UPDATE calendar_event_origins SET kind='pomodoro' WHERE calendar_event_id=NEW.calendar_event_id AND kind='manual';
+END;
+CREATE TRIGGER IF NOT EXISTS trg_calendar_pomodoro_record_update
+AFTER UPDATE OF calendar_event_id ON pomodoro_calendar_mapping
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+BEGIN
+  UPDATE calendar_event_origins SET kind='pomodoro' WHERE calendar_event_id=NEW.calendar_event_id AND kind='manual';
+END;
+
+-- 活动原件在通用恢复包内；这里只保留时间与统计主体，不把原地址当成本机实体。
+CREATE TABLE IF NOT EXISTS operation_recovery (
+  record_id TEXT PRIMARY KEY NOT NULL REFERENCES recovery_records(id) ON DELETE RESTRICT,
+  operation_time INTEGER,
+  subject TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_operation_recovery_time ON operation_recovery(operation_time);
+CREATE TRIGGER IF NOT EXISTS trg_operation_recovery_daily_insert
+AFTER INSERT ON operation_recovery
+WHEN (SELECT active FROM replica_install_context WHERE id='main')=0
+BEGIN
+  DELETE FROM operation_daily_counts WHERE end_ms>NEW.operation_time AND start_ms<=NEW.operation_time;
+END;
+
 -- 插件对业务数据的可恢复操作：删除前的快照或待办撤销凭据，宽限期内可由用户在插件详情页恢复
 CREATE TABLE IF NOT EXISTS plugin_operations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1736,7 +2291,7 @@ CREATE TABLE IF NOT EXISTS plugin_kv (
 -- 插件记录（context.records）：插件内部的结构化数据，按插件与集合保存 JSON，随主库云同步；
 -- 卸载默认保留，用户选择清理时与该插件的实体一并删除
 CREATE TABLE IF NOT EXISTS plugin_records (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   plugin_id TEXT NOT NULL,
   collection TEXT NOT NULL,
   data TEXT NOT NULL DEFAULT '{}',
@@ -1750,7 +2305,7 @@ CREATE INDEX IF NOT EXISTS idx_plugin_records_created ON plugin_records(plugin_i
 -- to_kind / to_id 为插件引用的类型与 ID，to_created_at 为建立时目标的创建时间（编号被复用时判为已删除）。
 -- 来源实体删除时一并删除（快照随实体进「最近删除」），目标删除时保留
 CREATE TABLE IF NOT EXISTS plugin_links (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY NOT NULL,
   plugin_id TEXT NOT NULL,
   from_id INTEGER NOT NULL,
   to_kind TEXT NOT NULL,
@@ -1808,6 +2363,7 @@ AFTER DELETE ON calendar BEGIN
 END;
 
 -- 主库索引
+CREATE INDEX IF NOT EXISTS idx_operation_subject_pending ON operation(id) WHERE subject IS NULL;
 CREATE INDEX IF NOT EXISTS idx_contents_update_time ON contents(update_time);
 CREATE INDEX IF NOT EXISTS idx_contents_create_time ON contents(create_time);
 CREATE INDEX IF NOT EXISTS idx_contents_ref_count ON contents(ref_count);
@@ -1921,62 +2477,72 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_content_links_pair ON content_links(conten
 CREATE INDEX IF NOT EXISTS idx_content_links_target ON content_links(target_content_id);
 -- 创作模式素材板：一页画布只属于一份正文
 CREATE UNIQUE INDEX IF NOT EXISTS idx_compose_boards_page ON compose_boards(page_id);
--- 首页热力图按年聚合操作流水（get-operation-daily-counts）；带 operation_id 形成覆盖索引，聚合免回表
-CREATE INDEX IF NOT EXISTS idx_operation_time ON operation(operation_time, operation_id);
+-- 日期区间内按类型和目标去重，覆盖索引避免回读活动载荷。
+CREATE INDEX IF NOT EXISTS idx_operation_time ON operation(operation_time, operation_content_type, operation_id);
+CREATE INDEX IF NOT EXISTS idx_operation_daily_counts_end ON operation_daily_counts(end_ms, start_ms);
 
 CREATE INDEX IF NOT EXISTS idx_diary_entries_content_id ON diary_entries(content_id);
 
 -- 物理删除即退役稳定身份，数值主键和创建时间同时复用也不能误读新实体。
 CREATE TRIGGER IF NOT EXISTS trg_entity_identity_white_board_contents_delete
 AFTER DELETE ON white_board_contents
+WHEN COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
 BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'whiteboard-content' AND local_id = OLD.id AND retired_at IS NULL;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_entity_identity_data_tables_delete
 AFTER DELETE ON data_tables
+WHEN COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
 BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'data-table' AND local_id = OLD.id AND retired_at IS NULL;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_entity_identity_project_item_delete
 AFTER DELETE ON project_item
+WHEN COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
 BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'project-item' AND local_id = OLD.id AND retired_at IS NULL;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_entity_identity_cards_delete
 AFTER DELETE ON cards
+WHEN COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
 BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'card' AND local_id = OLD.id AND retired_at IS NULL;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_entity_identity_articles_delete
 AFTER DELETE ON articles
+WHEN COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
 BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'article' AND local_id = OLD.id AND retired_at IS NULL;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_entity_identity_diary_segments_delete
 AFTER DELETE ON diary_segments
+WHEN COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
 BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'diary-moment' AND local_id = OLD.id AND retired_at IS NULL;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_entity_identity_white_boards_delete
 AFTER DELETE ON white_boards
+WHEN COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
 BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'whiteboard' AND local_id = OLD.id AND retired_at IS NULL;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_entity_identity_contents_delete
 AFTER DELETE ON contents
+WHEN COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
 BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'content' AND local_id = OLD.id AND retired_at IS NULL;
 END;
 CREATE TRIGGER IF NOT EXISTS trg_entity_identity_video_notes_delete
 AFTER DELETE ON video_notes
+WHEN COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
 BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'video-note' AND local_id = OLD.id AND retired_at IS NULL;

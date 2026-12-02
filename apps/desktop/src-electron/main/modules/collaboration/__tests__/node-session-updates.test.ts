@@ -87,6 +87,61 @@ async function setup() {
 }
 
 describe("协议 2 桌面增量接纳", () => {
+  it("接收资料库状态保留耐久正文而不伪造本机作者历史", async () => {
+    const { session, store, queue, update } = await setup();
+    session.info.source = {
+      databaseName: "library.db",
+      contentId: 1,
+      contentCreatedAt: 1,
+      librarySourceId: "library",
+      contentDocumentId: "document",
+    };
+    const bytes = update();
+    await queue.apply(
+      session,
+      { bytes: bytes.byteLength, build: async () => bytes, authoritative: true, history: false },
+      () => undefined
+    );
+    const cached = store.load(session.info.id);
+    try {
+      const tree = new NodeTree(cached.doc);
+      try {
+        expect(tree.nodeSnapshot("source").code).toBe("原文新增");
+      } finally {
+        tree.dispose();
+      }
+      expect(store.db.prepare("SELECT metadata FROM document_history_entries").all()).toEqual([]);
+    } finally {
+      cached.doc.destroy();
+    }
+    const next = update();
+    await queue.apply(session, next, () => undefined);
+    expect(
+      store.db
+        .prepare(
+          "SELECT metadata FROM document_history_entries WHERE json_extract(metadata,'$.kind')='edit'"
+        )
+        .all()
+    ).toHaveLength(1);
+  });
+  it("本机会话编号与二进制正文身份不同仍按原基线接纳，并按会话编号恢复日志", async () => {
+    const { session, store, queue, update } = await setup();
+    session.info = { ...session.info, id: "local-routing-id" };
+    store.create(session.info, session.doc);
+    await queue.apply(session, update(), () => undefined);
+    const cached = store.load(session.info.id);
+    try {
+      expect(cached.doc.getMap("meta").get("documentId")).toBe("document");
+      const tree = new NodeTree(cached.doc);
+      try {
+        expect(tree.nodeSnapshot("source").code).toBe("原文新增");
+      } finally {
+        tree.dispose();
+      }
+    } finally {
+      cached.doc.destroy();
+    }
+  });
   it("未确认的整份视图独立保存，迟到旧批次不覆盖；只有原代次已耐久包含全部操作才确认", async () => {
     const { state, session, peer, queue, update, store } = await setup();
     const identity = {

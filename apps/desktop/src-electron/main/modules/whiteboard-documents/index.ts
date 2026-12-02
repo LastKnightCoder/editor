@@ -390,7 +390,10 @@ export class WhiteboardDocumentsModule {
             [...this.drains].some(
               scope =>
                 inDrainDatabase(scope, name) && (!scope.documentId || scope.documentId === id)
-            )))
+            ))),
+      undefined,
+      undefined,
+      name => databaseModule.replicaIncludes(name, "whiteboard_documents")
     );
     const { store, assets } = openWhiteboardState(PathUtil.getAppDir(), async url =>
       (await this.remoteClient()).identity(url)

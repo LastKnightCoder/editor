@@ -7,6 +7,7 @@ use tauri::AppHandle;
 
 use super::index_db;
 use super::migrator;
+use super::main_connection::MainConnection;
 use crate::setting::{get_active_database_name, load_or_init_setting, resolve_database_path};
 
 pub fn ensure_database_file(app: &AppHandle, db_name: &str) -> Result<(), String> {
@@ -26,14 +27,11 @@ pub fn ensure_database_file(app: &AppHandle, db_name: &str) -> Result<(), String
     Ok(())
 }
 
-pub fn open_database_by_name(app: &AppHandle, db_name: &str) -> Result<Connection, String> {
+pub fn open_database_by_name(app: &AppHandle, db_name: &str) -> Result<MainConnection, String> {
     ensure_database_file(app, db_name)?;
     let path = resolve_database_path(app, db_name)
         .map_err(|e| format!("DB_OPEN_FAILED: Failed to resolve database path: {e}"))?;
-    let conn = Connection::open(path).map_err(|e| format!("DB_OPEN_FAILED: {e}"))?;
-    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")
-        .map_err(|e| e.to_string())?;
-    Ok(conn)
+    MainConnection::open(path).map_err(|e| format!("DB_OPEN_FAILED: {e}"))
 }
 
 pub fn open_active_database(app: &AppHandle) -> Result<ActiveConnection, String> {
@@ -56,7 +54,7 @@ pub fn open_active_database(app: &AppHandle) -> Result<ActiveConnection, String>
 
 struct CachedConnection {
     db_name: String,
-    conn: Connection,
+    conn: MainConnection,
 }
 
 /// 每次查询重开连接会连带重跑迁移检查（ensure_database_file），是 IPC 延迟的大头；
@@ -78,9 +76,9 @@ impl ActiveConnection {
 }
 
 impl Deref for ActiveConnection {
-    type Target = Connection;
+    type Target = MainConnection;
 
-    fn deref(&self) -> &Connection {
+    fn deref(&self) -> &MainConnection {
         &self
             ._guard
             .as_ref()
@@ -90,7 +88,7 @@ impl Deref for ActiveConnection {
 }
 
 impl DerefMut for ActiveConnection {
-    fn deref_mut(&mut self) -> &mut Connection {
+    fn deref_mut(&mut self) -> &mut MainConnection {
         &mut self
             ._guard
             .as_mut()

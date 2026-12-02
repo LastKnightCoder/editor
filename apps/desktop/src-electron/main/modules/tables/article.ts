@@ -3,7 +3,11 @@ import Database from "better-sqlite3";
 import { asynchronousDatabaseCommand } from "../database-command";
 import { reportStoredJsonFailure } from "../../utils/stored-json";
 import { assertContentIsLocal, findCollaborationBinding } from "../collaboration-guard";
-import { canonicalContentTitle } from "../collaboration/content-sessions";
+import {
+  canonicalContentTitle,
+  prepareCanonicalContentTitle,
+} from "../collaboration/content-sessions";
+import { ContentDocumentStateTable } from "./content-document-state";
 import {
   ICreateArticle,
   IUpdateArticle,
@@ -22,6 +26,7 @@ import VecDocumentTable from "./vec-document";
 import ContentTable from "./content";
 import ProjectTable from "./project";
 import { ArticleContentOwnership } from "../content-ownership/article-content";
+import { prepareReplicaContentInput } from "../content-runtime/resource-input";
 import type { SqliteRow } from "../../types/table";
 import { countTags, removeTagFromList, renameTagInList, sameTags } from "@/utils/tags";
 
@@ -43,7 +48,12 @@ export default class ArticleTable {
   static getListenEvents() {
     return {
       "articles:patch-scoped": this.patchScopedArticle.bind(this),
-      "create-article": this.createArticle.bind(this),
+      "create-article": asynchronousDatabaseCommand(
+        async (db: Database.Database, input: ICreateArticle) => {
+          const article = await prepareReplicaContentInput(db, input);
+          return this.createArticle(db, article);
+        }
+      ),
       "create-article-from-project-item": this.createArticleFromProjectItem.bind(this),
       "update-article": this.updateArticle.bind(this),
       "delete-article": (db: Database.Database, articleId: number) =>
@@ -187,6 +197,23 @@ export default class ArticleTable {
     );
     const createdArticleId = res.lastInsertRowid;
 
+    const checkpoint = ContentDocumentStateTable.read(db, contentId);
+    if (checkpoint) {
+      const doc = ContentDocumentStateTable.restore(checkpoint);
+      try {
+        const previous = doc.getText("title").toString();
+        if (previous !== title)
+          db.prepare(`INSERT INTO content_document_intents(intent_id,content_id,base_hash,kind,payload)
+          VALUES(lower(hex(randomblob(16))),?,?,'title',?)`).run(
+            contentId,
+            checkpoint.hash,
+            JSON.stringify({ before: previous, after: title, time: now })
+          );
+      } finally {
+        doc.destroy();
+      }
+    }
+
     Operation.insertOperation(db, "article", "insert", createdArticleId, now);
 
     return this.getArticleById(db, createdArticleId);
@@ -229,7 +256,29 @@ export default class ArticleTable {
       .prepare("SELECT is_top FROM articles WHERE id = ? AND is_delete = 0")
       .get(request.id) as { is_top: number } | undefined;
     if (!current) throw new Error("文章不存在或已删除");
-    const { tags, isTop } = request.patch;
+    const { tags, isTop, title, expectedTitle } = request.patch;
+    if (title !== undefined) {
+      const before = this.getArticleById(db, request.id);
+      if (expectedTitle !== undefined && before.title !== expectedTitle)
+        throw new Error("文章标题已变化，原输入保留，请重试");
+      const planned = prepareCanonicalContentTitle(db, before.contentId, title);
+      if (!title) planned.title = title;
+      const updated = db.transaction(() =>
+        this.writeArticleMetadata(
+          db,
+          {
+            ...before,
+            title,
+            tags: tags ?? before.tags,
+            isTop: isTop ?? before.isTop,
+          },
+          ctx,
+          planned.title ?? title
+        )
+      )();
+      planned.publish?.();
+      return updated;
+    }
     if (tags === undefined) {
       if (isTop === undefined) throw new Error("请提供文章标签或置顶状态");
       return this.updateArticleIsTop(db, request.id, isTop, ctx);

@@ -163,7 +163,7 @@ fn get_event_by_id_with_conn(
     zone: CalendarTimeZone,
 ) -> Result<CalendarEventDto, String> {
     let groups = load_group_map(conn)?;
-    let mut event = conn
+    let event = conn
         .query_row(
             &format!(
                 "SELECT {EVENT_JOIN_COLUMNS} FROM calendar_event e \
@@ -173,8 +173,8 @@ fn get_event_by_id_with_conn(
             |row| parse_event_row(row, &groups, zone),
         )
         .optional()
-        .map_err(|e| db_err("CALENDAR_EVENT_QUERY_FAILED", "get event by id", e))?
-        .ok_or_else(|| "CALENDAR_EVENT_NOT_FOUND: 日程不存在".to_string())?;
+        .map_err(|e| db_err("CALENDAR_EVENT_QUERY_FAILED", "get event by id", e))?;
+    let mut event=match event { Some(event)=>event,None=>conn.query_row(&format!("SELECT {EVENT_JOIN_COLUMNS} FROM calendar_event_records e JOIN calendar c ON c.id=e.calendar_id WHERE e.id=?1 AND EXISTS(SELECT 1 FROM pomodoro_calendar_mapping m JOIN pomodoro_sessions s ON s.id=m.pomodoro_session_id WHERE m.calendar_event_id=e.id AND s.calendar_plan IS NOT NULL)"),params![id],|row|parse_event_row(row,&groups,zone)).optional().map_err(|e|db_err("CALENDAR_EVENT_QUERY_FAILED","get retained event",e))?.ok_or_else(||"CALENDAR_EVENT_NOT_FOUND: 日程不存在".to_string())? };
     event.detail_content = content_by_id(conn, event.detail_content_id)?;
     Ok(event)
 }
@@ -449,6 +449,11 @@ pub fn calendar_event_create(
     time_zone: CalendarTimeZone,
 ) -> Result<CalendarEventDto, String> {
     let mut conn = schema::open_active_database(&app)?;
+    crate::library_resources::check_write_scope(
+        &conn,
+        conn.database_name(),
+        payload.resource_scope.as_ref(),
+    )?;
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| db_err("CALENDAR_EVENT_CREATE_FAILED", "begin transaction", e))?;
@@ -536,6 +541,11 @@ pub fn calendar_event_update(
     time_zone: CalendarTimeZone,
 ) -> Result<CalendarEventDto, String> {
     let mut conn = schema::open_active_database(&app)?;
+    crate::library_resources::check_write_scope(
+        &conn,
+        conn.database_name(),
+        payload.resource_scope.as_ref(),
+    )?;
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| db_err("CALENDAR_EVENT_UPDATE_FAILED", "begin transaction", e))?;
@@ -680,6 +690,25 @@ pub(crate) fn delete_event_in_tx(tx: &Transaction<'_>, event_id: i64) -> Result<
 mod time_zone_tests {
     use super::*;
     use chrono_tz::{America::New_York, Asia::Tokyo};
+
+    #[test]
+    fn retained_pomodoro_note_is_readable_after_its_timeline_segment_is_hidden() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::database::migrator::ensure_main_schema(&db).unwrap();
+        db.execute_batch("INSERT INTO calendar(id,title,color,create_time,update_time)VALUES(1,'history','red',1,1);INSERT INTO contents(id,content,ref_count,create_time,update_time)VALUES(5,'[]',1,1,1);INSERT INTO pomodoro_sessions(id,preset_id,start_time,end_time,status,create_time,update_time,calendar_plan)VALUES(1,1,0,100,'completed',1,1,'[]');INSERT INTO calendar_event(id,calendar_id,title,detail_content_id,start_date,create_time,update_time)VALUES(10,1,'retained label',5,0,1,1);INSERT INTO pomodoro_calendar_mapping(pomodoro_session_id,calendar_event_id,create_time)VALUES(1,10,1);UPDATE replica_install_context SET active=1 WHERE id='main';DELETE FROM calendar_event WHERE id=10;UPDATE replica_install_context SET active=0 WHERE id='main'").unwrap();
+        let event = get_event_by_id_with_conn(&db, 10, CalendarTimeZone(Tokyo)).unwrap();
+        assert_eq!(event.title, "retained label");
+        assert_eq!(event.detail_content_id, 5);
+        assert!(event.detail_content.is_some());
+        assert_eq!(
+            db.query_row("SELECT ref_count FROM contents WHERE id=5", [], |row| row
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            1
+        );
+    }
 
     #[test]
     fn native_calendar_creation_is_visible_on_the_next_day_in_tokyo() {

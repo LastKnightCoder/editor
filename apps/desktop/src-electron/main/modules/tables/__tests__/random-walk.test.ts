@@ -279,6 +279,26 @@ describe("RandomWalkTable.pick 候选过滤", () => {
     ).toBeNull();
   });
 
+  it("设备时钟回拨后足迹次数仍增加，上次浏览时间不退回过去", () => {
+    const body = insertContent("足迹时间用于跨设备漫步权重，不能在时钟回拨后倒退。", 40);
+    const id = insertCard(body),
+      now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValueOnce(2000).mockReturnValueOnce(1000);
+      RandomWalkTable.markSeen(db, { kind: "card", id });
+      RandomWalkTable.markSeen(db, { kind: "card", id });
+      expect(
+        db
+          .prepare(
+            "SELECT seen_count,last_seen_time FROM walk_visits WHERE kind='card' AND entity_id=?"
+          )
+          .get(id)
+      ).toEqual({ seen_count: 2, last_seen_time: 2000 });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("kinds 过滤候选：只抽指定类型，缺省 / 空数组 / 全部非法值 = 全部", () => {
     const cardContent = insertContent(
       "一张足够长的卡片正文内容，用来通过三十字的碎片下限校验。",

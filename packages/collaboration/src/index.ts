@@ -1,5 +1,11 @@
 export * from "./protocol";
+export { prepareNodeResourceUpdate } from "./node-resource-update";
 export { replaceText } from "./shared-values";
+export {
+  applyContentTitleIntents,
+  type ContentDocumentIntent,
+  type ContentIntentReplay,
+} from "./content-intents";
 export {
   assertCurrentDocumentVersion,
   readDocumentIdentity,
@@ -12,6 +18,8 @@ export { NodeTreeHistory, type NodeTreeHistoryOptions } from "./node-tree-histor
 export * from "./model-limits";
 export * from "./whiteboard-contract";
 export * from "./node-document";
+export { contentProjectionsEqual } from "./content-projection";
+export * from "./content-initial-state";
 export * from "./document-protocol";
 export { leaveDocument } from "./document-membership";
 export * from "./document-installation";
@@ -27,6 +35,8 @@ export * from "./scoped-content-edit";
 export * from "./document-sync";
 export * from "./document-history";
 export * from "./document-history-edit";
+export * from "./history-resources";
+export { mapContractDocumentResources } from "./contract-resource-map";
 
 export {
   exportWhiteboardTransfer,
@@ -37,6 +47,7 @@ export type { WhiteboardTransfer } from "./whiteboard-types";
 
 export {
   isSafeResource,
+  isManagedResource,
   isVideoResource,
   imageMimeFromBytes,
   collaborationAssetMime,

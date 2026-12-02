@@ -1,5 +1,8 @@
 import type Database from "better-sqlite3";
-import { readContractDictionary, storeContractDictionary } from "../content-contract-store";
+import {
+  readContractDictionary,
+  storeContractDictionary,
+} from "@tau/database-replication/main/content-contract-store";
 import { createHash } from "node:crypto";
 import { BLOCK_CONTENT_STORAGE_VERSION, isSupportedContentStorageVersion } from "@tau/db-schema";
 import { validateContentContractsSync } from "@tau/db-schema/content-contracts-node";
@@ -9,7 +12,7 @@ import {
 } from "@tau/db-schema/content-contracts";
 import type { ContentEntityRelation } from "@tau/db-schema/content-identities";
 import type { ContentNode } from "@tau/collaboration";
-import { inspectStoredContent } from "./content-document";
+import { inspectStoredContent } from "@tau/database-replication/main/content-document";
 import { applyContentEntityRelations } from "./content-entity-relations";
 
 interface BlockRow {

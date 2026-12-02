@@ -4,8 +4,76 @@ use crate::database::common::release_content_reference;
 #[cfg(test)]
 mod creation_tests {
     use super::*;
+    use rusqlite::Connection;
     use serde_json::json;
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn moving_a_task_keeps_its_complete_subtree_in_the_destination_group_and_rolls_back_together() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::database::migrator::ensure_main_schema(&conn).unwrap();
+        conn.execute_batch("INSERT INTO todo_group(id,title,create_time,update_time) VALUES(1,'原目录',1,1),(2,'目标目录',1,1);
+          INSERT INTO todo_item(id,group_id,parent_id,title,create_time,update_time) VALUES
+          (1,1,NULL,'父任务',10,10),(2,1,1,'子任务',11,11),(3,1,2,'孙任务',12,12),
+          (4,1,NULL,'独立任务',13,13),(5,2,NULL,'目标父任务',14,14);").unwrap();
+        let payload: MoveAndReorderPayload = serde_json::from_value(json!({
+            "id":1,"toGroupId":2,"toParentId":5
+        }))
+        .unwrap();
+        let tx = conn.transaction().unwrap();
+        let moved = move_and_reorder_in_tx(&tx, &payload).unwrap();
+        assert_eq!(moved.group_id, 2);
+        assert_eq!(moved.parent_id, Some(5));
+        tx.commit().unwrap();
+        let facts = |conn: &Connection| {
+            conn.prepare("SELECT id,group_id,parent_id FROM todo_item ORDER BY id")
+                .unwrap()
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert_eq!(
+            facts(&conn),
+            vec![
+                (1, 2, Some(5)),
+                (2, 2, Some(1)),
+                (3, 2, Some(2)),
+                (4, 1, None),
+                (5, 2, None)
+            ]
+        );
+        conn.execute_batch("CREATE TEMP TRIGGER reject_subtree_move BEFORE UPDATE OF group_id ON todo_item WHEN NEW.id=3 BEGIN SELECT RAISE(ABORT,'subtree-move-failure'); END;").unwrap();
+        let before = facts(&conn);
+        let notifications: i64 = conn
+            .query_row("SELECT COUNT(*) FROM data_change_log", [], |row| row.get(0))
+            .unwrap();
+        let payload: MoveAndReorderPayload =
+            serde_json::from_value(json!({"id":1,"toGroupId":1,"toParentId":null})).unwrap();
+        let tx = conn.transaction().unwrap();
+        assert!(move_and_reorder_in_tx(&tx, &payload)
+            .unwrap_err()
+            .contains("subtree-move-failure"));
+        drop(tx);
+        assert_eq!(facts(&conn), before);
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM data_change_log", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            notifications
+        );
+        assert_eq!(
+            conn.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+                .unwrap(),
+            "ok"
+        );
+    }
 
     #[test]
     fn prepared_description_and_todo_share_the_original_transaction() {
@@ -321,6 +389,19 @@ pub(crate) fn move_and_reorder_in_tx(
         ],
     )
     .map_err(|e| format_db_error("TODO_REORDER_FAILED", "update todo order", e))?;
+
+    // 子树沿用根任务的目录，避免跨目录移动后把子任务留成孤儿。
+    tx.execute(
+        "WITH RECURSIVE descendants(id) AS (
+          SELECT id FROM todo_item WHERE parent_id=?1
+          UNION
+          SELECT child.id FROM todo_item child JOIN descendants parent ON child.parent_id=parent.id
+        )
+        UPDATE todo_item SET group_id=?2,update_time=?3
+        WHERE id IN(SELECT id FROM descendants) AND group_id!=?2",
+        params![payload.id, payload.to_group_id, now],
+    )
+    .map_err(|e| format_db_error("TODO_REORDER_FAILED", "move descendant groups", e))?;
 
     normalize_order_for_siblings(tx, payload.to_group_id, payload.to_parent_id)?;
     get_item_by_id(tx, payload.id)?.ok_or_else(|| "TODO_NOT_FOUND: todo item not found".to_string())

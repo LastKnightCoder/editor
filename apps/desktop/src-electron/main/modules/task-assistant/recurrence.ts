@@ -13,7 +13,7 @@ import {
 export { taskOccurrencesInRange as occurrences } from "@tau/shared/task-assistant";
 import TodoRecurrenceTable from "../tables/todo-recurrence";
 import type { SqliteRow } from "../../types/table";
-import { dateTime, fail, localDate } from "./common";
+import { canonical, dateTime, fail, localDate } from "./common";
 
 export function independentSegments(
   db: Database.Database,
@@ -34,6 +34,14 @@ export function independentSegments(
       effectiveDate: row.effective_date,
       rule: row.rule_json ? normalizeTaskRecurrenceRule(JSON.parse(row.rule_json)) : null,
     }));
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM todo_recurrence_projection_state WHERE todo_item_id=? AND todo_created_at=?"
+      )
+      .get(ref.todoId, ref.createdAt)
+  )
+    return [];
   const oldRow = db
     .prepare("SELECT * FROM todo_recurrence WHERE todo_item_id=?")
     .get(ref.todoId) as SqliteRow | undefined;
@@ -88,6 +96,7 @@ export function storeSegments(
 ) {
   const states = independentStates(db, ref);
   const legacy = TodoRecurrenceTable.getRecurrenceByItemId(db, { todoItemId: ref.todoId });
+  const previousSegments = independentSegments(db, ref);
   const fallback = !db
     .prepare(
       "SELECT 1 FROM todo_recurrence_history WHERE todo_item_id=? AND todo_created_at=? LIMIT 1"
@@ -109,17 +118,33 @@ export function storeSegments(
     db.prepare(
       "DELETE FROM todo_occurrence_override WHERE todo_item_id=? AND todo_created_at=? AND series_id=?"
     ).run(ref.todoId, ref.createdAt, `native:${legacy.id}:${legacy.createTime}`);
-  const insert = db.prepare(`INSERT INTO todo_recurrence_history VALUES (?,?,?,?,?,?)
-    ON CONFLICT(todo_item_id,todo_created_at,effective_date) DO UPDATE SET rule_json=excluded.rule_json WHERE todo_recurrence_history.rule_json IS NOT excluded.rule_json`);
-  for (const segment of segments)
+  const now = Date.now();
+  const retainedBaselines = new Set<string>();
+  const insert =
+    db.prepare(`INSERT INTO todo_recurrence_history(series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time,rule_create_time,rule_update_time) VALUES (?,?,?,?,?,?,?,?)
+    ON CONFLICT(todo_item_id,todo_created_at,effective_date) DO UPDATE SET rule_json=excluded.rule_json,rule_create_time=coalesce(todo_recurrence_history.rule_create_time,excluded.rule_create_time),rule_update_time=excluded.rule_update_time WHERE todo_recurrence_history.rule_json IS NOT excluded.rule_json`);
+  for (const segment of segments) {
+    const retainedBaseline =
+      fallback &&
+      legacy &&
+      previousSegments.some(
+        previous =>
+          previous.seriesId === segment.seriesId &&
+          previous.effectiveDate === segment.effectiveDate &&
+          canonical(previous.rule) === canonical(segment.rule)
+      );
+    if (retainedBaseline) retainedBaselines.add(segment.seriesId);
     insert.run(
       segment.seriesId,
       ref.todoId,
       ref.createdAt,
       segment.effectiveDate,
       segment.rule ? JSON.stringify(segment.rule) : null,
-      Date.now()
+      now,
+      legacy?.createTime ?? null,
+      retainedBaseline ? legacy.updateTime : now
     );
+  }
   const today = localDate(Date.now());
   const active = [...segments].reverse().find(segment => segment.effectiveDate <= today);
   const current = active?.rule
@@ -133,14 +158,27 @@ export function storeSegments(
       startDate: dateTime(rule.startDate),
       endDate: rule.endDate ? dateTime(rule.endDate) : null,
     };
-    if (old)
-      TodoRecurrenceTable.updateRecurrence(db, { id: old.id, ...input }, { preserveHistory: true });
-    else
-      TodoRecurrenceTable.createRecurrence(
-        db,
-        { todoItemId: ref.todoId, ...input },
-        { preserveHistory: true }
+    const projected = old
+      ? TodoRecurrenceTable.updateRecurrence(
+          db,
+          { id: old.id, ...input },
+          { preserveHistory: true }
+        )
+      : TodoRecurrenceTable.createRecurrence(
+          db,
+          { todoItemId: ref.todoId, ...input },
+          { preserveHistory: true }
+        );
+    const updateTime =
+      retainedBaselines.has(current.seriesId) && legacy ? legacy.updateTime : projected.updateTime;
+    if (updateTime !== projected.updateTime)
+      db.prepare("UPDATE todo_recurrence SET update_time=? WHERE id=?").run(
+        updateTime,
+        projected.id
       );
+    db.prepare(
+      "UPDATE todo_recurrence_history SET rule_create_time=?,rule_update_time=? WHERE series_id=? AND (rule_create_time IS NOT ? OR rule_update_time IS NOT ?)"
+    ).run(projected.createTime, updateTime, current.seriesId, projected.createTime, updateTime);
     db.prepare("UPDATE todo_item SET type='recurring',update_time=? WHERE id=?").run(
       Date.now(),
       ref.todoId
@@ -166,13 +204,21 @@ export function independentStates(
     .prepare("SELECT * FROM todo_recurrence WHERE todo_item_id=?")
     .get(ref.todoId) as SqliteRow | undefined;
   const old = oldRow ? TodoRecurrenceTable.parse(oldRow) : null;
-  if (old) {
+  const adopted = Boolean(
+    db
+      .prepare(
+        "SELECT 1 FROM todo_recurrence_projection_state WHERE todo_item_id=? AND todo_created_at=?"
+      )
+      .get(ref.todoId, ref.createdAt)
+  );
+  if (old && !adopted) {
     const rows = db
       .prepare("SELECT * FROM todo_recurrence_completion WHERE recurrence_id=?")
       .all(old.id) as Array<{
       scheduled_date: number;
       completed_at: number | null;
       skipped: number;
+      create_time: number;
     }>;
     const segments = independentSegments(db, ref);
     for (const row of rows) {
@@ -182,10 +228,12 @@ export function independentStates(
         result[occurrenceKey({ seriesId: segment.seriesId, occurrenceDate: day })] = {
           completedAt: row.completed_at,
           skipped: !!row.skipped,
+          completionCreatedAt: row.create_time,
         };
     }
   }
   const fallback =
+    !adopted &&
     old &&
     independentSegments(db, ref).some(
       segment => segment.seriesId === `recurrence:${old.id}:${old.createTime}`
@@ -201,9 +249,13 @@ export function independentStates(
       fallback && row.series_id === `native:${old.id}:${old.createTime}`
         ? `recurrence:${old.id}:${old.createTime}`
         : row.series_id;
-    result[occurrenceKey({ seriesId, occurrenceDate: row.occurrence_date })] = JSON.parse(
-      row.state_json
-    );
+    const parsed: unknown = JSON.parse(row.state_json);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+      throw new Error("周期发生状态无效，原资料保留");
+    const key = occurrenceKey({ seriesId, occurrenceDate: row.occurrence_date }),
+      state = parsed as TaskOccurrenceState,
+      created = state.completionCreatedAt ?? result[key]?.completionCreatedAt;
+    result[key] = { ...state, ...(created === undefined ? {} : { completionCreatedAt: created }) };
   }
   return result;
 }

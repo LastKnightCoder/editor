@@ -23,13 +23,15 @@ if (collaborationUrl) {
   assert.equal(collaborationUrl.href, `${collaborationUrl.origin}/`);
   assert(collaborationPort > 0 && collaborationPort !== port && collaborationPort !== 24678);
 }
-assert.equal(process.env.HOME, path.join(directory, "home"));
+const isolatedHome = path.join(directory, "home");
+if (process.env.TAU_HOME_DIR) assert.equal(process.env.TAU_HOME_DIR, isolatedHome);
+else assert.equal(process.env.HOME, isolatedHome);
 assert.equal(process.env.TAU_TELEMETRY_DISABLED, "1");
 const profile = path.join(directory, "user-data");
 fs.mkdirSync(profile, { recursive: true });
 app.setPath("userData", profile);
 app.setPath("sessionData", path.join(directory, "session-data"));
-app.setPath("home", process.env.HOME);
+app.setPath("home", isolatedHome);
 app.commandLine.appendSwitch("use-mock-keychain");
 if (process.env.TAU_CONTENT_PRODUCTION_FOREGROUND_TIMING === "1") {
   app.commandLine.appendSwitch("disable-renderer-backgrounding");
@@ -53,6 +55,46 @@ globalThis.__tauContentProductionAudit = audit;
 
 // 仅在隔离测试中观察真实 SQLite 事务返回，应用代码尚未开始下一步会话日志写入。
 const Sqlite = createRequire(path.join(application, "package.json"))("better-sqlite3");
+if (process.env.TAU_REPLICA_VALIDATION === "1") {
+  audit.sqliteFiles = [];
+  const checked = filename => {
+    if (
+      filename === undefined ||
+      filename === "" ||
+      filename === ":memory:" ||
+      Buffer.isBuffer(filename)
+    )
+      return;
+    assert.equal(typeof filename, "string");
+    const resolved = path.resolve(filename),
+      relative = path.relative(directory, resolved);
+    assert(
+      relative && !relative.startsWith("..") && !path.isAbsolute(relative),
+      "replica validation SQLite must stay in its isolated directory"
+    );
+    if (!audit.sqliteFiles.includes(resolved)) audit.sqliteFiles.push(resolved);
+  };
+  const modulePath = createRequire(path.join(application, "package.json")).resolve(
+    "better-sqlite3"
+  );
+  require.cache[modulePath].exports = new Proxy(Sqlite, {
+    construct(target, args, receiver) {
+      checked(args[0]);
+      return Reflect.construct(target, args, receiver);
+    },
+    apply(target, receiver, args) {
+      checked(args[0]);
+      return Reflect.apply(target, receiver, args);
+    },
+  });
+  app.on("browser-window-created", (_event, window) => {
+    window.on("page-title-updated", event => {
+      event.preventDefault();
+      window.setTitle("Tau 本机隔离复制验证");
+    });
+    window.on("show", () => window.hide());
+  });
+}
 const transaction = Sqlite.prototype.transaction;
 Sqlite.prototype.transaction = function (...args) {
   const database = this;
@@ -138,7 +180,13 @@ ipcMain.on("perf-monitor:renderer-event", (_event, payload) => {
       audit.stages.push(event.label);
 });
 const loopback = host => ["localhost", "127.0.0.1", "::1", "[::1]"].includes(host);
-const allowedPort = value => Number(value) === port || Number(value) === collaborationPort;
+const replicaUrl = process.env.TAU_REPLICA_RELAY_URL
+  ? new URL(process.env.TAU_REPLICA_RELAY_URL)
+  : undefined;
+if (replicaUrl) assert(replicaUrl.protocol === "http:" && replicaUrl.hostname === "127.0.0.1");
+const replicaPort = replicaUrl ? Number(replicaUrl.port) : undefined;
+const allowedPort = value =>
+  Number(value) === port || Number(value) === collaborationPort || Number(value) === replicaPort;
 const denied = () => {
   audit.externalBlocked++;
   return new Error("CONTENT_PRODUCTION_TEST_NETWORK_BLOCKED");

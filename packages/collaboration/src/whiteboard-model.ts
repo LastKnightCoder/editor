@@ -16,6 +16,7 @@ import {
   type WhiteboardElementContract,
 } from "@tau/db-schema/content-contracts";
 import { NodeTree, type NodeTextEdit } from "./node-tree";
+import { validateNodeTreeWithContracts } from "./node-document";
 import {
   createNodeTreeHistory,
   preserveNodeInitialization,
@@ -2238,11 +2239,24 @@ export class WhiteboardModel {
 
   /** 服务端校验完整候选，已有记录的物理身份不能被普通更新替换。 */
   async validate(previous?: WhiteboardModel): Promise<void> {
+    const dictionary = await validateContentContracts(this.contracts.toJSON());
+    this.validateWithContracts(dictionary, previous);
+  }
+
+  validateWithContracts(dictionary: ContentContractDictionary, previous?: WhiteboardModel): void {
     this.active();
     if (this.doc.store.pendingStructs || this.doc.store.pendingDs)
       throw new Error("MISSING_DEPENDENCIES");
-    await validateContentContracts(this.contracts.toJSON());
+    if (!sharedValueEquals(dictionary, this.contracts.toJSON()))
+      throw new Error("已核验契约与白板不一致");
     this.validateState();
+    for (const record of this.elements.values()) {
+      const body = this.bindings(record).body;
+      if (body?.mode === "richtext")
+        validateNodeTreeWithContracts(this.doc, dictionary, body.rootId, previous?.doc, {
+          allowLocalResources: true,
+        });
+    }
     if (previous) {
       for (const [key, value] of previous.contracts)
         if (!sharedValueEquals(value, this.contracts.get(key)))

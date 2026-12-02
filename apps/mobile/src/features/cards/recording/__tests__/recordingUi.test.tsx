@@ -92,7 +92,7 @@ it("换语保留进行中的录音、展开面板与离开确认，不代替用�
   const editor = createDocument();
   const editorRef = { current: { getEditor: () => editor } as EditorRef };
   const persistence = {
-    prepareResource: (src: string) => src,
+    prepareResource: async (src: string) => src,
     flush: vi.fn(async () => undefined),
   };
   await startEditorRecording({
@@ -155,7 +155,7 @@ it("恢复录音在换语时保留同一保存任务与原标题，耐久保存�
   native.pendingRecordings.mockResolvedValueOnce([pending]).mockResolvedValueOnce([]);
   let finish!: () => void;
   const persistence = {
-    prepareResource: vi.fn(() => "mapped-resource"),
+    prepareResource: vi.fn(async () => "mapped-resource"),
     flush: vi.fn(
       () =>
         new Promise<void>(resolve => {

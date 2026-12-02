@@ -2,6 +2,7 @@ import { invokingCommandScope, type CommandScope } from "@/services/command-cont
 import { logThrottled } from "@/utils/throttled-log";
 import { beginPerfOperation, currentPerfTrace } from "@/utils/perf-trace";
 import { isTracedDatabaseCommand } from "../shared/perf-diagnostics";
+import { readDatabaseReadResponse } from "../shared/database-reads";
 
 const bridge = window.electron;
 
@@ -114,6 +115,7 @@ export const invoke = <T = unknown>(channel: string, ...args: unknown[]): Promis
         })
       : undefined;
   const metadata = {
+    ...(scope?.onDatabaseRead ? { databaseReadTracking: 1 } : {}),
     ...(scope?.databaseName
       ? {
           toolDatabaseName: scope.databaseName,
@@ -122,11 +124,23 @@ export const invoke = <T = unknown>(channel: string, ...args: unknown[]): Promis
       : {}),
     ...(operation ? { perfTrace: operation.trace } : {}),
   };
-  const request = invokeWithRetry<T>(
+  const response = invokeWithRetry<unknown>(
     channel,
     Object.keys(metadata).length ? [...args, metadata] : args,
     scope
   );
+  const request = response.then(value => {
+    if (!scope?.onDatabaseRead) return value as T;
+    const tracked = readDatabaseReadResponse(value);
+    if (
+      tracked.receipt.databaseName.replace(/\.db$/, "") !==
+        scope.databaseName?.replace(/\.db$/, "") ||
+      tracked.receipt.connectionId !== scope.connectionId
+    )
+      throw new Error("DATABASE_CONNECTION_CHANGED: 读取依赖不属于当前资料库连接");
+    scope.onDatabaseRead(tracked.receipt);
+    return tracked.value as T;
+  });
   if (!operation) return request;
   return request.then(
     value => {

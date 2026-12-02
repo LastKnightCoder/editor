@@ -8,6 +8,11 @@ import type {
 } from "@/types";
 import { useBackendWebsocketStore } from "@/stores/useBackendWebsocketStore";
 import type { BackgroundSoundType } from "@/types/pomodoro";
+import type { PomodoroNoteRequest, PomodoroNotePage } from "@tau/db-schema/pomodoro";
+
+export function listPomodoroNotes(params: PomodoroNoteRequest): Promise<PomodoroNotePage> {
+  return invoke("pomodoro:list-notes", params);
+}
 
 export const listPomodoroPresets = async (): Promise<PomodoroPreset[]> => {
   return invoke("pomodoro:list-presets");

@@ -1,17 +1,25 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockConvertFileSrc, mockAppDataDir, mockRemoteResourceToLocal, mockReadResourceBytes } =
-  vi.hoisted(() => ({
-    mockConvertFileSrc: vi.fn(async (path: string) => `asset://${path}`),
-    mockAppDataDir: vi.fn(async () => "/app/data/"),
-    mockRemoteResourceToLocal: vi.fn(
-      async (url: string) => `/app/data/.editor/remote-resources/${encodeURIComponent(url)}`
-    ),
-    // 默认失败：走 asset protocol 回退（与旧行为一致）；blob 通道用例单独覆盖
-    mockReadResourceBytes: vi.fn(async (_path: string): Promise<string> => {
-      throw new Error("MOCK_UNAVAILABLE");
-    }),
-  }));
+const {
+  mockConvertFileSrc,
+  mockAppDataDir,
+  mockRemoteResourceToLocal,
+  mockReadResourceBytes,
+  mockResolveLibraryResource,
+} = vi.hoisted(() => ({
+  mockResolveLibraryResource: vi.fn(async (): Promise<string> => {
+    throw new Error("RESOURCE_PENDING");
+  }),
+  mockConvertFileSrc: vi.fn(async (path: string) => `asset://${path}`),
+  mockAppDataDir: vi.fn(async () => "/app/data/"),
+  mockRemoteResourceToLocal: vi.fn(
+    async (url: string) => `/app/data/.editor/remote-resources/${encodeURIComponent(url)}`
+  ),
+  // 默认失败：走 asset protocol 回退（与旧行为一致）；blob 通道用例单独覆盖
+  mockReadResourceBytes: vi.fn(async (_path: string): Promise<string> => {
+    throw new Error("MOCK_UNAVAILABLE");
+  }),
+}));
 
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: mockConvertFileSrc,
@@ -24,11 +32,43 @@ vi.mock("@tauri-apps/api/path", () => ({
 vi.mock("../../../services/tauri", () => ({
   remoteResourceToLocal: mockRemoteResourceToLocal,
   readResourceBytes: mockReadResourceBytes,
+  resolveLibraryResource: mockResolveLibraryResource,
 }));
 
 import { isDirectMediaSource, resolveLocalMediaSource } from "../localMedia";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import LocalImage from "../LocalImage";
+
+afterEach(() => vi.useRealTimers());
 
 describe("localMedia", () => {
+  it("资料库图片缺字节时保留等待，原组件在分片就绪后显示且卸载停止重试", async () => {
+    vi.useFakeTimers();
+    const reference = `tau-resource:${"a".repeat(64)}`;
+    mockResolveLibraryResource.mockRejectedValueOnce(new Error("RESOURCE_PENDING"));
+    const container = document.createElement("div"),
+      root = createRoot(container);
+    try {
+      await act(async () => root.render(createElement(LocalImage, { url: reference })));
+      expect(container.querySelector("img")?.getAttribute("src")).toBeNull();
+      mockResolveLibraryResource.mockResolvedValue("/app/data/.editor/replica-resources/image.png");
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(container.querySelector("img")?.getAttribute("src")).toBe(
+        "asset:///app/data/.editor/replica-resources/image.png"
+      );
+      mockResolveLibraryResource.mockRejectedValue(new Error("RESOURCE_PENDING"));
+      await act(async () =>
+        root.render(createElement(LocalImage, { url: `tau-resource:${"b".repeat(64)}` }))
+      );
+    } finally {
+      await act(async () => root.unmount());
+    }
+    const requests = mockResolveLibraryResource.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(mockResolveLibraryResource.mock.calls.length).toBe(requests);
+  });
+
   it("协作图片先经所属会话解析，再读取本地缓存文件", async () => {
     const reference = "tau-collab-asset:11111111-1111-4111-8111-111111111111";
     const resolveResource = vi.fn(async () => "/app/data/.editor/collaboration/assets/image.png");

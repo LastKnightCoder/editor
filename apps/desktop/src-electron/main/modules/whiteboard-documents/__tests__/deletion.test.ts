@@ -42,6 +42,7 @@ vi.mock("../../database", () => ({
     ...host,
     getDatabase: (name: string) => host.databases.get(name),
     onDatabaseConnected: vi.fn(),
+    replicaIncludes: () => false,
   },
 }));
 vi.mock("../../../utils/PathUtil", () => ({ default: { getAppDir: () => host.dir } }));

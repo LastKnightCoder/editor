@@ -899,7 +899,7 @@ fn excerpt_node(conn: &Connection, id: i64) -> Option<ResolvedNode> {
         .query_row(
             "SELECT e.source_type, COALESCE(p.label, e.source_type), e.source_key, e.source_title,
                     e.quote, e.location, e.url, e.is_deleted
-             FROM excerpt e LEFT JOIN excerpt_provider p ON p.source_type = e.source_type
+             FROM excerpt_display e LEFT JOIN excerpt_provider p ON p.source_type = e.source_type
              WHERE e.id = ?1",
             params![id],
             |row| {

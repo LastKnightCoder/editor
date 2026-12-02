@@ -1,6 +1,7 @@
 import { IResourceService } from "@tau/shared/host-services";
-import React, { forwardRef, useState } from "react";
-import { useAsyncEffect, useMemoizedFn } from "ahooks";
+import React, { forwardRef, useEffect, useState } from "react";
+import { RESOURCE_REFERENCE_PREFIX } from "@tau/db-schema/replication";
+import { useMemoizedFn } from "ahooks";
 import { remoteResourceToLocal } from "@/utils";
 import useSettingStore from "@/stores/useSettingStore";
 import { useOptionalService } from "@tau/editor";
@@ -37,35 +38,57 @@ const LocalImage = forwardRef<HTMLImageElement, ILocalImageProps>((props, ref) =
     previewCache.get(cacheKey)
   );
   const [isConverting, setIsConverting] = useState(() => !previewCache.has(cacheKey));
+  const [attempt, setAttempt] = useState(0);
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    if (!waiting || !url.startsWith(RESOURCE_REFERENCE_PREFIX)) return;
+    const timer = setTimeout(() => setAttempt(value => value + 1), 1000);
+    return () => clearTimeout(timer);
+  }, [waiting, url, attempt]);
 
-  useAsyncEffect(async () => {
-    const cached = previewCache.get(cacheKey);
-    if (cached) {
-      setPreviewUrl(cached);
-      setIsConverting(false);
-      return;
-    }
-    setIsConverting(true);
-    try {
-      const resolved = await resolveMediaSource(url, {
-        kind: "image",
-        autoCacheRemote: autoCacheRemoteImage,
-        title: alt,
-        resolveCollaborationResource: remoteResourceToLocalService,
-      });
-      if (!resolved) {
-        setPreviewUrl(undefined);
+  useEffect(() => {
+    let active = true;
+    const prepare = async () => {
+      const cached = previewCache.get(cacheKey);
+      if (cached) {
+        setPreviewUrl(cached);
+        setIsConverting(false);
         return;
       }
-      if (!resolved.failed) previewCache.set(cacheKey, resolved.url);
-      setPreviewUrl(resolved.url);
-    } catch (e) {
-      console.error(e);
-      setPreviewUrl(url);
-    } finally {
-      setIsConverting(false);
-    }
-  }, [cacheKey, url, autoCacheRemoteImage, alt, remoteResourceToLocalService]);
+      setIsConverting(true);
+      setWaiting(false);
+      try {
+        const resolved = await resolveMediaSource(url, {
+          kind: "image",
+          autoCacheRemote: autoCacheRemoteImage,
+          title: alt,
+          resolveCollaborationResource: remoteResourceToLocalService,
+        });
+        if (!active) return;
+        if (!resolved) {
+          setPreviewUrl(undefined);
+          return;
+        }
+        if (!resolved.failed) previewCache.set(cacheKey, resolved.url);
+        setPreviewUrl(resolved.url);
+      } catch (e) {
+        if (!active) return;
+        if (url.startsWith(RESOURCE_REFERENCE_PREFIX)) {
+          setPreviewUrl(undefined);
+          setWaiting(true);
+        } else {
+          console.error(e);
+          setPreviewUrl(url);
+        }
+      } finally {
+        if (active) setIsConverting(false);
+      }
+    };
+    void prepare();
+    return () => {
+      active = false;
+    };
+  }, [cacheKey, url, autoCacheRemoteImage, alt, remoteResourceToLocalService, attempt]);
 
   const onError = useMemoizedFn(() => {
     // 缓存的地址失效了（本地缓存文件被清等）就作废，下次挂载重新解析

@@ -1,9 +1,9 @@
-WITH RECURSIVE chain(sequence,previous_key,checkpoint) AS (
-  SELECT sequence,previous_key,checkpoint FROM content_history_versions WHERE document_id=?1 AND sequence=?2
+WITH RECURSIVE chain(id,previous_id,checkpoint,depth,visited) AS (
+  SELECT id,previous_id,checkpoint,0,','||hex(id)||',' FROM content_history_versions WHERE document_id=?1 AND sequence=?2
   UNION ALL
-  SELECT p.sequence,p.previous_key,p.checkpoint FROM content_history_versions p JOIN chain c
-    ON p.document_id=?1 AND p.version_key=c.previous_key AND p.sequence<c.sequence
-  WHERE c.checkpoint=0
+  SELECT p.id,p.previous_id,p.checkpoint,c.depth+1,c.visited||hex(p.id)||',' FROM content_history_versions p JOIN chain c
+    ON p.id=c.previous_id AND p.document_id=?1
+  WHERE c.checkpoint=0 AND instr(c.visited,','||hex(p.id)||',')=0
 )
-SELECT v.state,v.checkpoint,v.version_key,v.previous_key FROM chain JOIN content_history_versions v
-  ON v.document_id=?1 AND v.sequence=chain.sequence ORDER BY v.sequence;
+SELECT v.state,v.checkpoint,v.version_key,json_extract(v.previous_id,'$[1]') AS previous_key FROM chain JOIN content_history_versions v
+  ON v.id=chain.id ORDER BY chain.depth DESC;

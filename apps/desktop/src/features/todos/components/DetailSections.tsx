@@ -6,7 +6,8 @@ import { monthDay, dayWord } from "@/utils/date-format";
  */
 
 import { useRef, useState, type ReactNode } from "react";
-import type { Descendant } from "slate";
+import { Editor, Transforms, type Descendant } from "slate";
+import { ReactEditor } from "slate-react";
 import {
   ChevronDown,
   ExternalLink,
@@ -516,34 +517,34 @@ const EMPTY_DESC: Descendant[] = [
   { type: "paragraph", children: [{ type: "formatted", text: "" }] } as Descendant,
 ];
 
-/** 空文档判定：只有空段落（图片、代码块等非段落节点算有内容） */
-function isEmptyContent(content: Descendant[]): boolean {
-  return content.every(node => {
-    const el = node as { type?: string; children?: { text?: unknown }[] };
-    // 段落内只有空文本叶子才算空（行内图片 / 公式等非文本叶子没有 text 字段）
-    return el.type === "paragraph" && (el.children ?? []).every(child => child.text === "");
-  });
-}
-
 export function DescriptionSection({
   entry,
   mutations,
+  active = true,
 }: {
   entry: TodoEntry;
   mutations: TodoMutations;
+  active?: boolean;
 }) {
   useTodosI18n();
   const creating = useRef(false);
+  const focusAfterCreation = useRef(false);
+  const [pending, setPending] = useState(false);
 
-  const handleChange = (content: Descendant[]) => {
-    if (entry.descriptionContentId || isEmptyContent(content)) return;
-    if (!creating.current) {
-      // 首次写入非空内容才建正文，后续编辑由文档会话持久化。
-      creating.current = true;
-      mutations
-        .attachDescription(entry, content)
-        .catch(() => toast.error(t("description.failed")))
-        .finally(() => (creating.current = false));
+  const createDescription = async () => {
+    if (entry.descriptionContentId || creating.current) return;
+    creating.current = true;
+    focusAfterCreation.current = true;
+    setPending(true);
+    try {
+      // 先建立持久会话再开放输入，避免临时正文换源吞掉创建期间的键入。
+      await mutations.attachDescription(entry, EMPTY_DESC);
+    } catch {
+      focusAfterCreation.current = false;
+      toast.error(t("description.failed"));
+    } finally {
+      creating.current = false;
+      setPending(false);
     }
   };
 
@@ -551,18 +552,34 @@ export function DescriptionSection({
     <>
       <SectionTitle title={t("description.title")} />
       <div className="border-line-1 focus-within:border-ink-3 min-h-16 rounded-[10px] border px-3 py-1.5 transition-[border-color] duration-150">
-        <ErrorBoundary>
-          <ContentEditor
-            key={entry.id}
-            contentId={entry.descriptionContentId ?? undefined}
-            initValue={entry.descriptionContent?.length ? entry.descriptionContent : EMPTY_DESC}
-            onChange={handleChange}
-            readonly={false}
-            showDragHandle={false}
-            placeHolder={t("description.placeholder")}
-            className="text-tau-body min-h-12"
-          />
-        </ErrorBoundary>
+        {entry.descriptionContentId ? (
+          <ErrorBoundary>
+            <ContentEditor
+              contentId={entry.descriptionContentId}
+              initValue={entry.descriptionContent?.length ? entry.descriptionContent : EMPTY_DESC}
+              onReady={editor => {
+                if (!active || !focusAfterCreation.current) return;
+                focusAfterCreation.current = false;
+                Transforms.select(editor, Editor.end(editor, []));
+                ReactEditor.focus(editor);
+              }}
+              readonly={false}
+              showDragHandle={false}
+              placeHolder={t("description.placeholder")}
+              className="text-tau-body min-h-12"
+            />
+          </ErrorBoundary>
+        ) : (
+          <button
+            type="button"
+            disabled={pending}
+            aria-busy={pending}
+            onClick={() => void createDescription()}
+            className="text-ink-3 text-tau-body min-h-12 w-full cursor-text text-left"
+          >
+            {t("description.placeholder")}
+          </button>
+        )}
       </div>
     </>
   );

@@ -3,6 +3,7 @@ import * as Y from "yjs";
 import {
   NodeTree,
   readNodeDocument,
+  readDocumentIdentity,
   validateNodeDocument,
   type ContentNode,
 } from "@tau/collaboration";
@@ -15,6 +16,7 @@ import databaseModule from "../database";
 import { contentRevision } from "../collaboration/content-sessions";
 import type { RuntimeSession } from "../collaboration/types";
 import type { ContentSessionRuntime } from "./index";
+import { prepareReplicaCandidateResources } from "./resource-preparation";
 
 export async function replaceContentSnapshot(
   runtime: ContentSessionRuntime,
@@ -84,12 +86,14 @@ export async function replaceContentSnapshot(
           );
     checkRevision();
     applyNodeTreeContent(tree, mapped.content, {});
-    const meta = session.doc.getMap("meta"),
-      identity = {
-        documentId: session.info.id,
-        baselineId: String(meta.get("baselineId")),
-        epoch: Number(meta.get("epoch")),
-      };
+    const preparedResources = await prepareReplicaCandidateResources(
+      runtime,
+      session,
+      Y.encodeStateAsUpdate(candidate),
+      checkRevision
+    );
+    if (preparedResources) Y.applyUpdate(candidate, preparedResources);
+    const identity = readDocumentIdentity(session.doc);
     await validateNodeDocument(candidate, identity, session.doc, {
       allowLocalResources: session.info.mode === "local",
     });
@@ -116,7 +120,11 @@ export async function replaceContentSnapshot(
       return;
     }
     runtime.contentState.saveDocumentDraft(
-      { workspaceId: session.info.source?.databaseName ?? "application", ...identity },
+      {
+        workspaceId: session.info.source?.databaseName ?? "application",
+        ...identity,
+        documentId: session.info.id,
+      },
       `operation:${operationId}`,
       { state: candidateState, sequence: 1 }
     );

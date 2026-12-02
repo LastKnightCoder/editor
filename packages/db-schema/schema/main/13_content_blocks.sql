@@ -57,6 +57,7 @@ FROM contents c;
 -- 整篇替换使旧分块失效，移动端及其他完整快照写入沿用同一规则。
 CREATE TRIGGER IF NOT EXISTS content_document_blocks_reset
 AFTER UPDATE OF content ON contents WHEN NEW.content IS NOT NULL
+AND (SELECT active FROM replica_install_context WHERE id='main')=0
 BEGIN
   DELETE FROM content_document_blocks WHERE content_id=NEW.id;
   DELETE FROM content_document_block_counts WHERE content_id=NEW.id;

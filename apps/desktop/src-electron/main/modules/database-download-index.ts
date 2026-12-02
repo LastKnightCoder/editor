@@ -39,12 +39,12 @@ const sources = new Map<string, Source>([
   [
     "excerpt",
     {
-      tables: ["excerpt"],
+      tables: ["excerpt", "web_page", "excerpt_display"],
       fields: ["source_key", "source_title", "quote", "note", "location", "url"],
       select: schema => `
         SELECT b.key, e.update_time AS revision, e.source_key, e.source_title,
                e.quote, e.note, e.location, e.url
-        FROM batch b JOIN ${schema}.excerpt e ON e.id = b.id
+        FROM batch b JOIN ${schema}.excerpt_display e ON e.id = b.id
         WHERE e.is_deleted = 0
       `,
     },

@@ -174,8 +174,7 @@ pub(super) fn create_card(
     }
     let now = now_millis();
     let detail = payload.detail.clone().unwrap_or_else(empty_paragraph_text);
-    let tx = conn
-        .transaction()
+    let tx = crate::database::capture::transaction(conn)
         .map_err(|e| format_db_error("FLASHCARD_SAVE_FAILED", "begin transaction", e))?;
     // deck 存在性前置校验：FK 约束报错对用户不友好，这里给出明确的错误码
     let deck_exists: bool = tx
@@ -217,6 +216,11 @@ pub(super) fn create_card(
     )
     .map_err(|e| format_db_error("FLASHCARD_SAVE_FAILED", "insert card", e))?;
     let card_id = tx.last_insert_rowid();
+    tx.execute(
+        include_str!("../../../../../packages/db-schema/src/flashcard-schedule-seed.sql"),
+        [card_id],
+    )
+    .map_err(|e| format_db_error("FLASHCARD_SAVE_FAILED", "prepare schedule baseline", e))?;
     if let Some(references) = &payload.references {
         replace_references(&tx, card_id, references)?;
         update_reference_summary(&tx, card_id)?;

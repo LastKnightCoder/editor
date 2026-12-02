@@ -1,4 +1,13 @@
 {
+  "notes.open": "查看備註",
+  "notes.hint": "這裡保留本次專注各時段的備註，包括修改時長後從日曆撤下的時段。",
+  "notes.hidden": "已從日曆撤下",
+  "notes.empty": "本次專注還沒有備註。",
+  "notes.loading": "正在讀取備註…",
+  "notes.error": "備註讀取失敗，請重試。",
+  "notes.retry": "重試",
+  "notes.previous": "上一頁",
+  "notes.next": "下一頁",
   "ui.aFocusSessionIsAlreadyRunning": "已有進行中的專注",
   "ui.couldNotReorderPresets": "調整預設順序失敗",
   "ui.couldNotRestorePreset": "取消歸檔失敗",

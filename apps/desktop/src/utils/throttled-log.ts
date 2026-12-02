@@ -9,7 +9,7 @@ interface Bucket {
     fields?: Record<string, unknown>;
     error?: unknown;
   };
-  timer?: number;
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 const buckets = new Map<string, Bucket>();
@@ -60,5 +60,5 @@ export function logThrottled(
   }
   current.suppressed++;
   current.last = { level, message, fields, error };
-  if (!current.timer) current.timer = window.setTimeout(() => flush(key), current.windowEnd - now);
+  if (!current.timer) current.timer = setTimeout(() => flush(key), current.windowEnd - now);
 }

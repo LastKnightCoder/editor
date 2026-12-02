@@ -52,6 +52,9 @@ const mocks = vi.hoisted(() => ({
   finish: vi.fn(async () => ({ phase: "COMPLETE" })),
 }));
 vi.mock("@/commands", () => ({
+  getAllWhiteboards: vi.fn(),
+  getWhiteboardById: vi.fn(),
+  getWhiteboardByContentId: vi.fn(),
   searchEntities: async () => [],
   getProjectItemById: async (id: number) => ({
     id,

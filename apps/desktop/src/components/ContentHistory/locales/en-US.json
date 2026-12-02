@@ -1,5 +1,7 @@
 {
   "title": "Edit history",
+  "resources.unavailable": "Some attachments have no verified historical copy. The original version is preserved",
+  "resources.pending": "Attachments are syncing. This preview will update when they arrive",
   "empty": "No edit history yet",
   "loading": "Loading…",
   "older": "Load older entries",

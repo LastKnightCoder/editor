@@ -23,7 +23,27 @@ mod calendar_holidays;
 mod calendar_time;
 mod collaboration;
 mod common;
+pub(crate) mod capture;
 mod content_contracts;
+mod content_intent_history;
+mod content_intents;
+mod content_preparation;
+pub(crate) mod legacy_history_payload;
+mod operation_preparation;
+mod pomodoro_columns;
+pub use pomodoro_columns::{PomodoroColumnPreparationPage, PomodoroColumnPreparationPayload};
+mod recovery_rows;
+pub use operation_preparation::{
+    OperationPreparationPage, OperationPreparationPayload, OperationPreparationProgress,
+};
+mod content_projection;
+pub use content_preparation::{
+    ContentCacheConfirmation, ContentPreparationPage, ContentPreparationPagePayload,
+};
+mod content_state;
+pub use content_state::{
+    ContentDocumentStateWrite, ContentStateReadResponse, ReadContentStatePayload,
+};
 mod contract_storage;
 mod diary;
 mod document_task_header;
@@ -33,6 +53,7 @@ mod flashcard;
 mod home_stats;
 mod index_db;
 mod migrator;
+mod main_connection;
 mod plugin_app;
 mod query_database_migration;
 pub use plugin_app::*;
@@ -62,6 +83,12 @@ mod project;
 mod query;
 mod reconcile;
 mod reminders;
+#[allow(dead_code)]
+mod replica_commit;
+#[allow(dead_code)]
+mod replica_native;
+pub(crate) mod capture_exchange;
+pub(crate) mod replica_exchange;
 mod schema;
 mod search;
 mod sql_query;
@@ -89,9 +116,27 @@ pub use todo::*;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateQuickCardPayload {
+    pub resource_scope: Option<crate::library_resources::ResourceScope>,
     pub contracts: Option<Value>,
     pub content: Value,
     pub count: i64,
+}
+
+#[cfg(test)]
+pub(crate) fn resource_input_read(conn: &rusqlite::Connection, id: i64) -> Result<Value, String> {
+    Ok(serde_json::json!({"detail":query::query_content_detail(conn,id)?,"state":content_state::read_response(conn,id)?}))
+}
+#[cfg(test)]
+pub(crate) fn resource_plugin_read(conn: &rusqlite::Connection, reference: &str, plugin: &str) -> Result<Value, String> {
+    plugin_data::read_content(conn, reference, plugin)
+}
+pub(crate) fn ensure_resource_source(conn: &mut rusqlite::Connection) -> Result<(), String> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM replica_state)", [], |row| row.get::<_, bool>(0)).map_err(|e| e.to_string())? {
+        return Err("RESOURCE_MIGRATION_REQUIRED: 资料库身份尚未接管旧复制日志".into());
+    }
+    content_contracts::ensure_source(&tx, common::now_millis())?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,6 +162,7 @@ pub struct CardsByIdsPayload {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateContentPayload {
+    pub document_state: Option<ContentDocumentStateWrite>,
     pub expected_generation: Option<String>,
     pub expected_database_name: Option<String>,
     pub expected_source_id: Option<String>,
@@ -154,9 +200,10 @@ fn write_content_snapshot(
         expected_document_id,
         expected_source_id,
         None,
+        None,
     )
 }
-pub(super) fn write_content_snapshot_in_zone(
+fn write_content_snapshot_in_zone(
     tx: &rusqlite::Transaction,
     content_id: i64,
     content: &Value,
@@ -168,7 +215,19 @@ pub(super) fn write_content_snapshot_in_zone(
     expected_document_id: Option<&str>,
     expected_source_id: Option<&str>,
     zone: Option<calendar_time::CalendarTimeZone>,
+    canonical_state: Option<&content_state::PreparedContentState>,
 ) -> Result<i64, String> {
+    let already_current = canonical_state.is_none()
+        && expected_revision.is_some()
+        && tx
+            .query_row(
+                "SELECT revision FROM content_documents WHERE content_id=?1",
+                [content_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .is_some_and(|revision| Some(revision.as_str()) != expected_revision);
     let had_tasks = tx
         .query_row(
             "SELECT COALESCE(instr(content,'check-list-item'),0)>0 FROM content_snapshots WHERE id=?1",
@@ -187,7 +246,14 @@ pub(super) fn write_content_snapshot_in_zone(
         expected_document_id,
         expected_source_id,
         now,
+        canonical_state,
     )?;
+    // 旧修订仅在契约层确认同内容重试后到达这里，不能再制造时间、流水或捕获事实。
+    if already_current {
+        return tx
+            .query_row("SELECT update_time FROM contents WHERE id=?1", [content_id], |row| row.get(0))
+            .map_err(|e| e.to_string());
+    }
     let normalized_content = if content.is_array() {
         content.clone()
     } else {
@@ -458,6 +524,11 @@ pub fn create_quick_card(
     payload: CreateQuickCardPayload,
 ) -> Result<CardDetailResponse, String> {
     let mut conn = schema::open_active_database(&app)?;
+    crate::library_resources::check_write_scope(
+        &conn,
+        conn.database_name(),
+        payload.resource_scope.as_ref(),
+    )?;
     let normalized_content = if payload.content.is_array() {
         payload.content
     } else {
@@ -501,6 +572,7 @@ pub fn create_quick_card(
         None,
         None,
         now,
+        None,
     )?;
 
     tx.execute(
@@ -566,6 +638,123 @@ pub fn update_content(
     query::query_content_detail(&conn, payload.content_id)
 }
 
+#[tauri::command]
+pub fn read_content_state(
+    app: AppHandle,
+    payload: ReadContentStatePayload,
+) -> Result<Option<ContentStateReadResponse>, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    if conn.database_name() != payload.expected_database_name {
+        return Err("DATABASE_REPLACED: 资料库已切换".into());
+    }
+    schema::database_generation(&conn)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if schema::database_generation(&tx)? != payload.expected_generation {
+        return Err("DATABASE_REPLACED: 正文读取上下文已失效".into());
+    }
+    let result = content_state::read_current(&tx, &payload)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn read_content_preparation_page(
+    app: AppHandle,
+    payload: ContentPreparationPagePayload,
+) -> Result<ContentPreparationPage, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    if conn.database_name() != payload.expected_database_name {
+        return Err("DATABASE_REPLACED: 资料库已切换".into());
+    }
+    schema::database_generation(&conn)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let result = content_preparation::read_page(&tx, &payload)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn prepare_operation_page(
+    app: AppHandle,
+    payload: OperationPreparationPayload,
+) -> Result<OperationPreparationPage, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    if conn.database_name() != payload.expected_database_name {
+        return Err("DATABASE_REPLACED: 资料库已切换".into());
+    }
+    schema::database_generation(&conn)?;
+    operation_preparation::prepare_page(
+        &mut conn,
+        payload.after_id.as_deref(),
+        payload.limit,
+        Some(&payload.expected_generation),
+    )
+}
+
+#[tauri::command]
+pub fn prepare_operation_background_page(
+    app: AppHandle,
+    payload: OperationPreparationPayload,
+) -> Result<OperationPreparationProgress, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    if conn.database_name() != payload.expected_database_name {
+        return Err("DATABASE_REPLACED: 资料库已切换".into());
+    }
+    schema::database_generation(&conn)?;
+    operation_preparation::prepare_background_page(
+        &mut conn,
+        payload.after_id.as_deref(),
+        payload.limit,
+        Some(&payload.expected_generation),
+    )
+}
+
+#[tauri::command]
+pub fn prepare_pomodoro_columns_page(
+    app: AppHandle,
+    payload: PomodoroColumnPreparationPayload,
+) -> Result<PomodoroColumnPreparationPage, String> {
+    let mut conn = schema::open_active_database(&app)?;
+    if conn.database_name() != payload.expected_database_name {
+        return Err("DATABASE_REPLACED: 资料库已切换".into());
+    }
+    schema::database_generation(&conn)?;
+    pomodoro_columns::prepare_page(
+        &mut conn,
+        &payload.source,
+        payload.limit,
+        Some(&payload.expected_generation),
+    )
+}
+
+pub(crate) fn content_preparation_scope(
+    app: &AppHandle,
+    database: &str,
+    generation: &str,
+) -> Result<String, String> {
+    let conn = schema::open_active_database(app)?;
+    if conn.database_name() != database {
+        return Err("DATABASE_REPLACED: 资料库已切换".into());
+    }
+    content_preparation::scope(&conn, generation)
+}
+
+pub(crate) fn history_generation(conn:&rusqlite::Connection)->Result<String,String>{schema::database_generation(conn)}
+
+pub(crate) fn content_cache_receipt_matches(
+    app: &AppHandle,
+    payload: &ContentCacheConfirmation,
+) -> Result<bool, String> {
+    let mut conn = schema::open_active_database(app)?;
+    if conn.database_name() != payload.expected_database_name {
+        return Err("DATABASE_REPLACED: 资料库已切换".into());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let result = content_preparation::receipt_matches(&tx, payload)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
 pub(crate) fn update_content_snapshot(
     conn: &mut rusqlite::Connection,
     payload: &UpdateContentPayload,
@@ -579,8 +768,7 @@ pub(crate) fn update_content_snapshot(
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or(0);
 
-    let tx = conn
-        .transaction()
+    let tx = capture::transaction(conn)
         .map_err(|e| format!("CONTENT_UPDATE_FAILED: Failed to begin transaction: {e}"))?;
     if payload
         .expected_database_name
@@ -590,18 +778,58 @@ pub(crate) fn update_content_snapshot(
     {
         return Err("DATABASE_REPLACED: 正文写入上下文已失效".into());
     }
-    write_content_snapshot(
-        &tx,
-        payload.content_id,
-        &payload.content,
-        payload.count,
-        now,
-        "CONTENT_UPDATE_FAILED",
-        payload.contracts.as_ref(),
-        payload.expected_revision.as_deref(),
-        payload.expected_document_id.as_deref(),
-        payload.expected_source_id.as_deref(),
-    )?;
+    let state_context = content_state::ContentStateContext {
+        generation: payload.expected_generation.as_deref(),
+        content_id: payload.content_id,
+        source_id: payload.expected_source_id.as_deref(),
+        document_id: payload.expected_document_id.as_deref(),
+        revision: payload.expected_revision.as_deref(),
+    };
+    let state = payload
+        .document_state
+        .as_ref()
+        .map(|state| {
+            content_state::prepare(
+                &tx,
+                &state_context,
+                &payload.content,
+                payload.contracts.as_ref(),
+                state,
+            )
+        })
+        .transpose()?;
+    let metadata_only = state
+        .as_ref()
+        .map(|state| {
+            state.write_metadata(
+                &tx,
+                &state_context,
+                &payload.content,
+                payload.contracts.as_ref(),
+                now,
+            )
+        })
+        .transpose()?
+        .unwrap_or(false);
+    if !metadata_only {
+        write_content_snapshot_in_zone(
+            &tx,
+            payload.content_id,
+            &payload.content,
+            payload.count,
+            now,
+            "CONTENT_UPDATE_FAILED",
+            payload.contracts.as_ref(),
+            payload.expected_revision.as_deref(),
+            payload.expected_document_id.as_deref(),
+            payload.expected_source_id.as_deref(),
+            None,
+            state.as_ref(),
+        )?;
+    }
+    if let Some(state) = state {
+        content_state::commit(&tx, payload.content_id, state)?;
+    }
     tx.commit()
         .map_err(|e| format!("CONTENT_UPDATE_FAILED: Failed to commit transaction: {e}"))?;
 

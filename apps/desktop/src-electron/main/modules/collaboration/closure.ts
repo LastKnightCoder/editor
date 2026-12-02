@@ -14,6 +14,7 @@ import {
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import databaseModule from "../database";
 import { ContentDocumentTable } from "../tables/content-document";
+import { ContentDocumentStateTable } from "../tables/content-document-state";
 import { ContentIdentityTable } from "../tables/content-identity";
 import { bindingMatches } from "./content-repository";
 import { getContentLength } from "@/utils/helper";
@@ -160,6 +161,12 @@ export async function demoteSession(manager: CollaborationManager, session: Runt
             expectedRevision,
             count: getContentLength(value.content as import("slate").Descendant[]),
           }
+        );
+        ContentDocumentStateTable.commit(
+          db,
+          source.contentId,
+          committed.revision,
+          ContentDocumentStateTable.capture(doc)
         );
         body.stageDemotion(
           {

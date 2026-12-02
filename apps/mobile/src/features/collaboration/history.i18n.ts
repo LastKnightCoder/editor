@@ -30,6 +30,8 @@ const ERROR_KEYS: Partial<Record<string, HistoryKey>> = {
   FORBIDDEN: "error.forbidden",
   UI_HISTORY_DOCUMENT_UNAVAILABLE: "error.documentUnavailable",
   UI_HISTORY_SYNC_PENDING: "error.syncPending",
+  HISTORY_RESOURCE_UNAVAILABLE: "resources.unavailable",
+  HISTORY_ACTION_PENDING: "error.actionPending",
 };
 export function historyErrorText({ cause, fallback }: HistoryIssue, { t }: HistoryLocale): string {
   const message = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";

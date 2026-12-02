@@ -55,7 +55,9 @@ pub(super) fn create_deck(
         return Err("FLASHCARD_INVALID_NAME: 卡组名称不能为空".to_string());
     }
     let now = now_millis();
-    conn.execute(
+    let tx = crate::database::capture::transaction(conn)
+        .map_err(|e| format_db_error("FLASHCARD_CREATE_FAILED", "begin transaction", e))?;
+    tx.execute(
         "INSERT INTO flashcard_decks (name, description, cover_color, emoji, sort_order, meta, create_time, update_time) \
          VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?6)",
         params![
@@ -68,8 +70,12 @@ pub(super) fn create_deck(
         ],
     )
     .map_err(|e| format_db_error("FLASHCARD_CREATE_FAILED", "insert deck", e))?;
-    let id = conn.last_insert_rowid();
-    query_deck_by_id(&conn, id)?.ok_or_else(|| "FLASHCARD_CREATE_FAILED: 建后读取失败".to_string())
+    let id = tx.last_insert_rowid();
+    let deck = query_deck_by_id(&tx, id)?
+        .ok_or_else(|| "FLASHCARD_CREATE_FAILED: 建后读取失败".to_string())?;
+    tx.commit()
+        .map_err(|e| format_db_error("FLASHCARD_CREATE_FAILED", "commit transaction", e))?;
+    Ok(deck)
 }
 
 #[tauri::command]

@@ -2,7 +2,10 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
 use tauri::AppHandle;
 
-fn connection(app: &AppHandle, database: &str) -> Result<rusqlite::Connection, String> {
+fn connection(
+    app: &AppHandle,
+    database: &str,
+) -> Result<super::main_connection::MainConnection, String> {
     let setting = crate::setting::load_or_init_setting(app)?;
     if crate::setting::get_active_database_name(&setting) != database {
         return Err("PLUGIN_WORKSPACE_CHANGED: 工作区已切换".into());
@@ -56,6 +59,16 @@ pub fn plugin_kv_write(
 ) -> Result<(), String> {
     validate(&[&plugin_id, &key])?;
     let conn = connection(&app, &database)?;
+    write_value(&conn, &plugin_id, &key, value, remove)
+}
+
+pub(super) fn write_value(
+    conn: &super::main_connection::MainConnection,
+    plugin_id: &str,
+    key: &str,
+    value: Option<Value>,
+    remove: bool,
+) -> Result<(), String> {
     if remove {
         conn.execute(
             "DELETE FROM plugin_kv WHERE plugin_id=?1 AND key=?2",
@@ -90,7 +103,7 @@ fn clear_plugin_storage(
     plugin_id: &str,
     include_content: bool,
 ) -> Result<(), String> {
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = crate::database::capture::transaction(&conn).map_err(|error| error.to_string())?;
     if include_content {
         let content_ids = {
             let mut statement = tx

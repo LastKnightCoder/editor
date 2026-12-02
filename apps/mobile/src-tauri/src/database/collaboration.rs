@@ -278,8 +278,7 @@ pub(super) fn project_content_snapshot(
     payload: &ProjectContentPayload,
     now: i64,
 ) -> Result<Value, String> {
-    let tx = conn
-        .transaction()
+    let tx = crate::database::capture::transaction(&conn)
         .map_err(|e| db_err("COLLAB_PROJECT_FAILED", "begin transaction", e))?;
     if let Some(expected) = &payload.expected_source_id {
         let source: Option<String> = tx
@@ -339,6 +338,7 @@ pub(super) fn project_content_snapshot(
         payload.expected_document_id.as_deref(),
         payload.expected_source_id.as_deref(),
         payload.plugin.as_ref().and_then(|origin| origin.time_zone),
+        None,
     )?;
     if let Some(origin) = &payload.plugin {
         if let Some(id) = origin.task_operation_id {

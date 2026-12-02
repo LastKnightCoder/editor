@@ -3,7 +3,8 @@ import {
   readPluginSharedContent,
   writePluginSharedContent,
 } from "../../services/pluginContentSession";
-import type { ContentNode } from "@tau/collaboration";
+import { isSafeResource, type ContentNode } from "@tau/collaboration";
+import { prepareLibraryContentResources } from "../../services/library-content-resources";
 import { invoke } from "@tauri-apps/api/core";
 import type { Descendant } from "slate";
 import type { DataAdapter } from "@tau/plugins/host";
@@ -17,6 +18,8 @@ import {
 } from "@tau/plugins";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import type { ContentDetailResponse } from "../../types";
+import type { ContentSaveSnapshot } from "../../services/content-document-state";
+import { assertContentWriteContext } from "../../services/content-write-context";
 import { mobileImportFromMarkdown, mobileMarkdown } from "../../services/editorMarkdown";
 import { getMobileContentKit } from "../../services/editorKit";
 import { mobileContentMetrics, mobileContentPlugins } from "./content";
@@ -55,7 +58,8 @@ export interface MobileDataAdapter extends DataAdapter {
     ref: string,
     nodes: Descendant[],
     contracts: ContentContractDictionary,
-    expectedRevision: string
+    expectedRevision: string,
+    snapshot?: ContentSaveSnapshot
   ): Promise<ContentDetailResponse>;
   projectComponentContent(
     context: PluginContext,
@@ -86,6 +90,45 @@ const permissionDomains = {
   document: "documents",
 } as const;
 const empty: Descendant[] = [{ type: "paragraph", children: [{ type: "formatted", text: "" }] }];
+
+/** 已观察到的同类型／契约节点保留身份，新增或重复使用的身份仍由准备器分配。 */
+function retainEditedIdentities(
+  original: readonly ContentNode[],
+  input: readonly ContentNode[],
+  prepared: ContentNode[]
+) {
+  const known = new Map<string, ContentNode>(),
+    used = new Set<string>();
+  const remember = (nodes: readonly ContentNode[]) => {
+    for (const node of nodes) {
+      if (Array.isArray(node.children)) {
+        if (typeof node.collabId === "string") known.set(node.collabId, node);
+        remember(node.children);
+      }
+    }
+  };
+  remember(original);
+  const retain = (nodes: readonly ContentNode[], result: ContentNode[]) => {
+    for (const [index, node] of nodes.entries()) {
+      const target = result[index];
+      if (!target || !Array.isArray(node.children) || !Array.isArray(target.children)) continue;
+      const id = node.collabId,
+        source = typeof id === "string" ? known.get(id) : undefined;
+      if (
+        typeof id === "string" &&
+        source &&
+        !used.has(id) &&
+        source.type === target.type &&
+        source.tauContract === target.tauContract
+      ) {
+        target.collabId = id;
+        used.add(id);
+      }
+      retain(node.children, target.children);
+    }
+  };
+  retain(input, prepared);
+}
 
 export function createMobileData(
   database: string,
@@ -162,7 +205,14 @@ export function createMobileData(
     changed();
     return result;
   };
-  const prepare = async (context: PluginContext, input?: PluginContentInput) => {
+  const prepare = async (
+    context: PluginContext,
+    input?: PluginContentInput,
+    libraryResources = true,
+    existing?: readonly ContentNode[]
+  ) => {
+    input = input && structuredClone(input);
+    const observed = existing && structuredClone(existing);
     let nodes: Descendant[] = structuredClone(empty);
     let contracts: ContentContractDictionary | undefined;
     if (input && "shareOf" in input) throw new Error("shareOf 只用于新建卡片、文章或项目文档");
@@ -182,11 +232,22 @@ export function createMobileData(
       getMobileContentKit().extensions
     );
     const value = await catalog.createDocument(nodes, contracts);
+    if (observed)
+      retainEditedIdentities(observed, nodes as ContentNode[], value.content as ContentNode[]);
     check(context);
+    const prepared = libraryResources
+      ? await prepareLibraryContentResources(value.content, value.contracts, {
+          prepare: async (reference, field) =>
+            isSafeResource(reference, field) && !reference.startsWith("tau-collab")
+              ? reference
+              : call<string>("plugin_library_resource", context.pluginId, { reference }, context),
+          check: () => check(context),
+        })
+      : value;
     return {
-      nodes: value.content,
-      contracts: value.contracts,
-      count: mobileContentMetrics.count(value.content),
+      nodes: prepared.content as Descendant[],
+      contracts: prepared.contracts,
+      count: mobileContentMetrics.count(prepared.content),
     };
   };
   const prepareNew = async (context: PluginContext, input?: PluginContentInput) => {
@@ -241,7 +302,8 @@ export function createMobileData(
   const editNodes = async (
     context: PluginContext,
     original: ContentDetailResponse,
-    edit: PluginContentEdit
+    edit: PluginContentEdit,
+    libraryResources = true
   ) => {
     if (edit.op === "replaceText") {
       const markdown = await mobileMarkdown.getMarkdown(original.content as Descendant[]);
@@ -251,9 +313,18 @@ export function createMobileData(
         markdown.indexOf(edit.find) !== markdown.lastIndexOf(edit.find)
       )
         throw new Error("待替换文本必须恰好出现一次");
-      return prepare(context, { markdown: markdown.replace(edit.find, () => edit.markdown) });
+      return prepare(
+        context,
+        { markdown: markdown.replace(edit.find, () => edit.markdown) },
+        libraryResources
+      );
     }
-    const next = await prepare(context, edit.content);
+    const next = await prepare(
+      context,
+      edit.content,
+      libraryResources,
+      edit.op === "replaceAll" ? (original.content as ContentNode[]) : undefined
+    );
     if (edit.op === "replaceAll") return next;
     const nodes =
       edit.op === "append"
@@ -267,16 +338,51 @@ export function createMobileData(
   };
   return {
     resolveComponentContent,
-    async saveComponentContent(context, ref, nodes, contracts, expectedRevision) {
+    async saveComponentContent(context, ref, nodes, contracts, expectedRevision, documentSnapshot) {
+      if (documentSnapshot) assertContentWriteContext(documentSnapshot.context);
+      if (documentSnapshot && documentSnapshot.context.database !== database)
+        throw new PluginConflictError("正文保存候选不属于当前资料库");
+      const prepared = await documentSnapshot?.prepare();
+      expectedRevision = prepared?.expectedRevision ?? expectedRevision;
       const current = await componentWriteTarget(context, ref);
+      if (
+        documentSnapshot &&
+        prepared &&
+        !current.binding &&
+        current.document.stateHash === prepared.documentState.hash
+      ) {
+        await documentSnapshot.assertCommitted(current.document);
+        assertContentWriteContext(documentSnapshot.context);
+        check(context);
+        return current.document;
+      }
       if (current.document.revision !== expectedRevision) throw new PluginConflictError();
-      const content = await prepare(context, { nodes, contracts });
+      if (
+        prepared &&
+        (prepared.contentId !== current.document.contentId ||
+          prepared.expectedDocumentId !== current.document.documentId ||
+          prepared.expectedSourceId !== current.document.librarySourceId)
+      )
+        throw new PluginConflictError("正文来源已变化");
+      const content = prepared
+        ? {
+            nodes: prepared.content,
+            contracts: prepared.contracts,
+            count: mobileContentMetrics.count(prepared.content),
+          }
+        : await prepare(
+            context,
+            { nodes, contracts },
+            !current.binding,
+            current.document.content as ContentNode[]
+          );
       const guard = async () => {
         const latest = await componentWriteTarget(context, ref);
         if (latest.binding !== current.binding || latest.document.revision !== expectedRevision)
           throw new PluginConflictError();
       };
       if (current.binding) {
+        if (documentSnapshot) throw new PluginConflictError("正文已切换为共享权威");
         await writePluginSharedContent(
           current.binding,
           content.nodes as ContentNode[],
@@ -297,12 +403,23 @@ export function createMobileData(
         return saved.document;
       }
       await guard();
+      if (documentSnapshot) assertContentWriteContext(documentSnapshot.context);
       const result = await write<MobileContentSnapshot>(context, {
         method: "content",
         ref,
         expectedRevision,
         ...content,
+        ...(prepared
+          ? {
+              expectedDocumentId: prepared.expectedDocumentId,
+              expectedSourceId: prepared.expectedSourceId,
+              documentState: prepared.documentState,
+              expectedGeneration: documentSnapshot?.context.generation,
+            }
+          : {}),
       });
+      if (documentSnapshot) assertContentWriteContext(documentSnapshot.context);
+      await documentSnapshot?.assertCommitted(result.document);
       return result.document;
     },
     async projectComponentContent(context, ref, viewGuard) {
@@ -405,7 +522,7 @@ export function createMobileData(
       if (current.binding) {
         const sharedCurrent = current;
         if (current.document.revision !== expectedRevision) throw new PluginConflictError();
-        const next = await editNodes(context, current.document, edit);
+        const next = await editNodes(context, current.document, edit, false);
         const revision = await writePluginSharedContent(
           current.binding,
           next.nodes as ContentNode[],

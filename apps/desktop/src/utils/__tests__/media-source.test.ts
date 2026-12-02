@@ -76,6 +76,26 @@ it("协作资源只经作用域解析，失败时抛出", async () => {
   ).rejects.toThrow("未共享");
 });
 
+it("资料库资源通过当前正文解析本机地址，附件未就绪时不把稳定引用当文件路径", async () => {
+  const reference = `tau-resource:${"a".repeat(64)}`;
+  const value = await resolveMediaSource(reference, {
+    kind: "image",
+    autoCacheRemote: false,
+    resolveCollaborationResource: async () => "/replica/blobs/image.bin",
+  });
+  expect(value?.url).toBe("preview:/replica/blobs/image.bin");
+  await expect(
+    resolveMediaSource(reference, {
+      kind: "image",
+      autoCacheRemote: false,
+      resolveCollaborationResource: async () => {
+        throw new Error("pending");
+      },
+    })
+  ).rejects.toThrow("pending");
+  expect(mocks.resolveLocalMediaPath).not.toHaveBeenCalled();
+});
+
 it("远程图片遵守缓存设置，下载失败回退原地址并标记", async () => {
   const url = "https://example.com/a.png";
   expect(await resolveMediaSource(url, { kind: "image", autoCacheRemote: false })).toEqual({

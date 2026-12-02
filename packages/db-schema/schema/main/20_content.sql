@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS chat_group (
 -- （不存绝对路径：换机/换库不该带着别人的磁盘布局）。
 -- scope 区分五个聊天场景，domain_ref 指向所属对象（PDF/视频笔记/学习项目的 id；主聊天为 NULL）。
 CREATE TABLE IF NOT EXISTS chat_session (
-        id TEXT PRIMARY KEY,
+        id TEXT PRIMARY KEY NOT NULL,
         scope TEXT NOT NULL,
         domain_ref TEXT,
         session_file TEXT NOT NULL,
@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS chat_session (
 CREATE TABLE IF NOT EXISTS content_links (
         content_id INTEGER NOT NULL,
         target_content_id INTEGER NOT NULL,
-        create_time INTEGER NOT NULL
+        create_time INTEGER NOT NULL,
+        PRIMARY KEY(content_id, target_content_id)
       );
 CREATE TABLE IF NOT EXISTS data_tables (
           id INTEGER PRIMARY KEY AUTOINCREMENT,

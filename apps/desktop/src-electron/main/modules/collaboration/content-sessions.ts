@@ -5,6 +5,7 @@ import isEqual from "lodash/isEqual";
 import * as Y from "yjs";
 import {
   replaceText,
+  applyContentTitleIntents,
   NODE_DOCUMENT_VERSION,
   ASSET_PREFIX,
   isLocalAssetReference,
@@ -22,6 +23,8 @@ import { nodeText } from "../content-node-patches";
 import { ContentIdentityTable } from "../tables/content-identity";
 import { findCollaborationBinding } from "../collaboration-guard";
 import { isSupportedContentStorageVersion } from "@tau/db-schema";
+import { ContentDocumentStateTable } from "../tables/content-document-state";
+import { ContentDocumentIntents } from "../tables/content-document-intents";
 export type { NodeAttributePatcher, TextPatcher } from "../content-node-patches";
 
 const sessions = new Map<Database.Database, Map<number, RuntimeSession>>();
@@ -271,7 +274,17 @@ export function prepareCanonicalContentTitle(
         text.toString() !== previous
       )
         return;
-      session.doc.transact(() => replaceText(text, title), "content-title-rename");
+      const intents = ContentDocumentIntents.read(db, contentId);
+      const checkpoint = intents.length ? ContentDocumentStateTable.read(db, contentId) : undefined;
+      if (checkpoint) {
+        const candidate = ContentDocumentStateTable.restore(checkpoint);
+        try {
+          applyContentTitleIntents(candidate, checkpoint.hash, intents);
+          Y.applyUpdate(session.doc, Y.encodeStateAsUpdate(candidate), "content-title-rename");
+        } finally {
+          candidate.destroy();
+        }
+      } else session.doc.transact(() => replaceText(text, title), "content-title-rename");
     },
   };
 }

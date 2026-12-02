@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync, rmSync } from "node:fs";
-import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, extname, join, sep } from "node:path";
+import { localResourcePath } from "./local-resource-path";
+import { mapContractDocumentResources } from "@tau/collaboration";
 import log from "electron-log";
-import { normalizeLocalResourcePath } from "@tau/shared/resource-path";
 import {
   ASSET_PREFIX,
   LOCAL_ASSET_PREFIX,
@@ -18,15 +18,9 @@ import {
 import {
   collectContentResources,
   mapContentResources,
-  contentResourceSlots,
-  contentResourceValues,
-  mapNodeResources,
   type ContentResourceDeclarations,
 } from "@tau/db-schema/content-resources";
-import {
-  NODE_CONTRACT_PROPERTY,
-  type ContentContractDictionary,
-} from "@tau/db-schema/content-contracts";
+import { type ContentContractDictionary } from "@tau/db-schema/content-contracts";
 import type { CollaborationLocalStore } from "./local-store";
 import type { CollaborationImageFile } from "../../../../shared/collaboration-image-storage";
 
@@ -112,29 +106,7 @@ export class CollaborationAssetService {
   ) {}
 
   private localPath(value: string): string | null {
-    value = normalizeLocalResourcePath(value);
-    if (value.startsWith("file:")) return fileURLToPath(value);
-    if (value.startsWith("ltoh:///")) return decodeURIComponent(value.slice("ltoh:///".length));
-    if (value.startsWith("~/") || value.startsWith("~\\")) {
-      const relative = value.slice(2).replace(/\\/g, "/");
-      // 历史 Windows 引用跨平台读取，应用内资源跟随当前资料目录。
-      return relative.startsWith(".editor/")
-        ? join(this.appDirectory, relative.slice(".editor/".length))
-        : join(resolve(this.appDirectory, ".."), relative);
-    }
-    if (isAbsolute(value)) return resolve(value);
-    let url: URL;
-    try {
-      url = new URL(value);
-    } catch {
-      return null;
-    }
-    if (["localhost", "127.0.0.1"].includes(url.hostname) && url.port === "24678") {
-      const path = resolve(this.appDirectory, `.${decodeURIComponent(url.pathname)}`);
-      if (!path.startsWith(resolve(this.appDirectory) + sep)) throw new Error("本地资源路径不合法");
-      return path;
-    }
-    return null;
+    return localResourcePath(value, this.appDirectory);
   }
 
   private record(resource: ResourceRow) {
@@ -561,7 +533,7 @@ export class CollaborationAssetService {
     value: SharedContent,
     contracts: ContentContractDictionary
   ): Promise<SharedContent> {
-    return this.mapContractDocument(value, contracts, reference =>
+    return mapContractDocumentResources(value, contracts, reference =>
       this.localizeReference(url, documentId, reference)
     );
   }
@@ -571,7 +543,7 @@ export class CollaborationAssetService {
     value: SharedContent,
     contracts: ContentContractDictionary
   ): Promise<SharedContent> {
-    return this.mapContractDocument(value, contracts, async reference => {
+    return mapContractDocumentResources(value, contracts, async reference => {
       const local = isLocalAssetReference(reference);
       const row = local ? this.localRow(documentId, reference) : undefined;
       if (local && !row) return reference;
@@ -595,51 +567,12 @@ export class CollaborationAssetService {
     value: SharedContent,
     contracts: ContentContractDictionary
   ): Promise<SharedContent> {
-    return this.mapContractDocument(value, contracts, async (reference, field) => {
+    return mapContractDocumentResources(value, contracts, async (reference, field) => {
       const local =
         reference.startsWith(ASSET_PREFIX) || isLocalAssetReference(reference)
           ? await this.localizeReference(url, fromDocumentId, reference)
           : reference;
       return this.shareReference(url, toDocumentId, local, field);
     });
-  }
-
-  private async mapContractDocument(
-    value: SharedContent,
-    contracts: ContentContractDictionary,
-    map: (reference: string, field: string) => Promise<string>
-  ): Promise<SharedContent> {
-    const mapped = new Map<string, Promise<string>>();
-    const transform = (reference: string, field = "") => {
-      const key = JSON.stringify([reference, field]);
-      let result = mapped.get(key);
-      if (!result) {
-        result = map(reference, field);
-        mapped.set(key, result);
-      }
-      return result;
-    };
-    const visit = async (
-      node: SharedContent["content"][number]
-    ): Promise<SharedContent["content"][number]> => {
-      if (!Array.isArray(node.children)) return node;
-      const id = node[NODE_CONTRACT_PROPERTY];
-      const contract = typeof id === "string" ? contracts[id] : undefined;
-      if (!contract || contract.domain !== "editor-node" || contract.type !== node.type)
-        throw new Error("资源投影缺少匹配的节点契约");
-      const replacements = new Map<string, string>();
-      for (const slot of contentResourceSlots(node, contract.resources))
-        for (const reference of contentResourceValues(slot))
-          replacements.set(reference, await transform(reference));
-      return {
-        ...mapNodeResources(node, contract.resources, reference => replacements.get(reference)),
-        children: await Promise.all(node.children.map(visit)),
-      };
-    };
-    return {
-      ...value,
-      bannerBg: value.bannerBg ? await transform(value.bannerBg, "bannerBg") : value.bannerBg,
-      content: await Promise.all(value.content.map(visit)),
-    };
   }
 }

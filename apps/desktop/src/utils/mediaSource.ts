@@ -1,4 +1,4 @@
-import { isCollaborationResource } from "@tau/collaboration";
+import { isManagedResource } from "@tau/collaboration";
 import { getHomeDir } from "@/commands";
 import { addRemoteImageCacheEntry } from "@/commands/remote-image-cache";
 import { addRemoteVideoCacheEntry } from "@/commands/remote-video-cache";
@@ -112,7 +112,7 @@ export async function resolveMediaSource(
   request: MediaSourceRequest
 ): Promise<MediaSource | undefined> {
   if (!source) return undefined;
-  if (request.resolveCollaborationResource && isCollaborationResource(source)) {
+  if (request.resolveCollaborationResource && isManagedResource(source)) {
     return await fromLocalPath(await request.resolveCollaborationResource(source));
   }
   try {

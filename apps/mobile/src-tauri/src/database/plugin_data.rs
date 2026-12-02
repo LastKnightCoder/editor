@@ -208,7 +208,7 @@ fn todo_description_writable(conn: &Connection, id: i64) -> Result<bool, String>
     }
     Ok(true)
 }
-fn read_content(conn: &Connection, reference: &str, plugin_id: &str) -> Result<Value, String> {
+pub(super) fn read_content(conn: &Connection, reference: &str, plugin_id: &str) -> Result<Value, String> {
     let (id, created) = content_ref(reference)?;
     if !conn
         .query_row(
@@ -377,7 +377,7 @@ fn change(conn: &mut Connection, plugin_id: &str, request: &Value) -> Result<Val
     let table = table(entity)?;
     let method = string(request, "method")?;
     let now = common::now_millis();
-    let tx = conn.transaction().map_err(sql_error)?;
+    let tx = super::capture::transaction(conn).map_err(sql_error)?;
     let result = match method {
         "create" => {
             let input = &request["input"];
@@ -503,10 +503,16 @@ fn edit_content(conn: &mut Connection, plugin_id: &str, request: &Value) -> Resu
     drop(events);
     super::collaboration::assert_content_local(conn, id)?;
     let expected = string(request, "expectedRevision")?;
-    if snapshot["document"]["revision"].as_str() != Some(expected) {
+    let document_state: Option<super::content_state::ContentDocumentStateWrite> = request
+        .get("documentState")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| "正文协同状态载荷无效")?;
+    if document_state.is_none() && snapshot["document"]["revision"].as_str() != Some(expected) {
         return Err("PLUGIN_CONFLICT: 正文已变化".into());
     }
-    let tx = conn.transaction().map_err(sql_error)?;
+    let tx = super::capture::transaction(conn).map_err(sql_error)?;
     if !tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM content_snapshots WHERE id=?1 AND create_time=?2)",
@@ -527,19 +533,57 @@ fn edit_content(conn: &mut Connection, plugin_id: &str, request: &Value) -> Resu
         .map(serde_json::from_value)
         .transpose()
         .map_err(|_| "正文写入时区无效")?;
-    super::write_content_snapshot_in_zone(
-        &tx,
-        id,
-        &request["nodes"],
-        count,
-        common::now_millis(),
-        "PLUGIN_DATA",
-        request.get("contracts"),
-        Some(expected),
-        Some(string(&snapshot["document"], "documentId")?),
-        Some(string(&snapshot["document"], "librarySourceId")?),
-        zone,
-    )?;
+    let state_context = super::content_state::ContentStateContext {
+        generation: request.get("expectedGeneration").and_then(Value::as_str),
+        content_id: id,
+        source_id: request.get("expectedSourceId").and_then(Value::as_str),
+        document_id: request.get("expectedDocumentId").and_then(Value::as_str),
+        revision: Some(expected),
+    };
+    let state = document_state
+        .as_ref()
+        .map(|value| {
+            super::content_state::prepare(
+                &tx,
+                &state_context,
+                &request["nodes"],
+                request.get("contracts"),
+                value,
+            )
+        })
+        .transpose()?;
+    let metadata_only = state
+        .as_ref()
+        .map(|state| {
+            state.write_metadata(
+                &tx,
+                &state_context,
+                &request["nodes"],
+                request.get("contracts"),
+                common::now_millis(),
+            )
+        })
+        .transpose()?
+        .unwrap_or(false);
+    if !metadata_only {
+        super::write_content_snapshot_in_zone(
+            &tx,
+            id,
+            &request["nodes"],
+            count,
+            common::now_millis(),
+            "PLUGIN_DATA",
+            request.get("contracts"),
+            Some(expected),
+            Some(string(&snapshot["document"], "documentId")?),
+            Some(string(&snapshot["document"], "librarySourceId")?),
+            zone,
+            state.as_ref(),
+        )?;
+    }
+    if let Some(state) = state {
+        super::content_state::commit(&tx, id, state)?;
+    }
     tx.commit().map_err(sql_error)?;
     read_content(conn, reference, plugin_id)
 }
@@ -559,16 +603,19 @@ pub fn plugin_data_write(
         if conn.database_name() != database {
             return Err("插件工作区已失效".into());
         }
-        let before = last_operation(&conn)?;
-        let result = if request["method"] == "content" {
-            edit_content(&mut conn, &plugin_id, &request)
-        } else {
-            change(&mut conn, &plugin_id, &request)
-        }?;
-        remember_origin(&conn, &token, &plugin_id, before)?;
-        Ok(result)
+        write_plugin_data_in(&mut conn, &token, &plugin_id, &request)
     })?;
     super::reconcile::trigger_reconcile(&app, &database);
+    Ok(result)
+}
+pub(crate) fn write_plugin_data_in(conn: &mut Connection, token: &str, plugin_id: &str, request: &Value) -> Result<Value, String> {
+    let before = last_operation(conn)?;
+    let result = if request["method"] == "content" {
+        edit_content(conn, plugin_id, request)
+    } else {
+        change(conn, plugin_id, request)
+    }?;
+    remember_origin(conn, token, plugin_id, before)?;
     Ok(result)
 }
 fn operations(conn: &Connection, plugin_id: &str) -> Result<Value, String> {
@@ -577,7 +624,7 @@ fn operations(conn: &Connection, plugin_id: &str) -> Result<Value, String> {
     Ok(json!(items))
 }
 pub(super) fn restore(conn: &mut Connection, plugin_id: &str, id: i64) -> Result<Value, String> {
-    let tx = conn.transaction().map_err(sql_error)?;
+    let tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
     let (entity,payload,created,restored):(String,String,i64,Option<i64>)=tx.query_row("SELECT entity,payload,create_time,restored_time FROM plugin_operations WHERE id=?1 AND plugin_id=?2",params![id,plugin_id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).map_err(sql_error)?;
     if restored.is_some() || created < common::now_millis() - 7 * 24 * 60 * 60 * 1000 {
         return Err("操作已恢复或超过七天保留期".into());
@@ -953,7 +1000,7 @@ pub(super) fn changes(conn: &Connection, token: &str, after: Option<i64>) -> Res
         state.entries.clear();
     }
     state.entries.retain(|id, _| *id > after);
-    let mut stmt=conn.prepare("SELECT id,operation_time,operation_id,operation_content_type,operation_action FROM operation WHERE id>?1 ORDER BY id LIMIT 200").map_err(sql_error)?;
+    let mut stmt=conn.prepare("SELECT id,operation_time,operation_id,operation_content_type,operation_action,subject FROM operation WHERE id>?1 ORDER BY id LIMIT 200").map_err(sql_error)?;
     let rows = stmt
         .query_map([after], |row| {
             Ok((
@@ -962,17 +1009,18 @@ pub(super) fn changes(conn: &Connection, token: &str, after: Option<i64>) -> Res
                 row.get::<_, Option<i64>>(2)?,
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         })
         .map_err(sql_error)?;
     let mut cursor = after;
     let mut events = vec![];
     for row in rows {
-        let (sequence, at, id, kind, action) = row.map_err(sql_error)?;
+        let (sequence, at, id, kind, action, subject) = row.map_err(sql_error)?;
         cursor = sequence;
-        let Some(id) = id else {
+        if id.is_none() {
             continue;
-        };
+        }
         let origin = state
             .entries
             .get(&sequence)
@@ -997,6 +1045,29 @@ pub(super) fn changes(conn: &Connection, token: &str, after: Option<i64>) -> Res
             events.push(event);
             continue;
         }
+        let Some(subject) = subject else {
+            continue;
+        };
+        let subject: Value = serde_json::from_str(&subject).map_err(|_| "活动目标格式损坏")?;
+        if subject["v"] != 1 || subject["kind"] != "entity" {
+            continue;
+        }
+        let expected = match kind.as_deref() {
+            Some("card") => "cards",
+            Some("article") => "articles",
+            Some("project") => "project",
+            Some("project-item") => "project_item",
+            Some("content") => "contents",
+            _ => continue,
+        };
+        if subject["table"].as_str() != Some(expected) {
+            return Err("活动目标类型不一致".into());
+        }
+        let id = subject["target"]
+            .as_str()
+            .ok_or("活动目标地址无效")?
+            .parse::<i64>()
+            .map_err(|_| "活动目标地址超出范围")?;
         let action = match action.as_deref() {
             Some("insert") => "created",
             Some("delete") => "deleted",
@@ -1279,6 +1350,20 @@ mod own_event_tests {
             assert_eq!(batch["events"][index]["kind"], "note");
             assert_eq!(batch["events"][index]["origin"], json!({"kind":"app"}));
         }
+    }
+
+    #[test]
+    fn content_activity_uses_verified_target_and_never_joins_legacy_source_address() {
+        let _guard = crate::plugin_transport::test_host("subject-content-events");
+        let conn = Connection::open_in_memory().unwrap();
+        super::super::migrator::ensure_main_schema(&conn).unwrap();
+        conn.execute_batch("INSERT INTO contents(id,create_time,update_time,content,count,ref_count)VALUES(1,1,1,'[]',0,1),(9,1,1,'[]',0,1);INSERT INTO plugin_entities(id,plugin_id,kind,key,title,content_id,meta,create_time,update_time)VALUES(1,'owner.one','note','one','one',1,'{}',1,1),(2,'owner.two','note','two','two',9,'{}',1,1)").unwrap();
+        let before = last_operation(&conn).unwrap();
+        conn.execute("INSERT INTO operation(operation_time,operation_id,operation_content_type,operation_action,subject)VALUES(2,1,'content','update',?1)",[json!({"v":1,"kind":"entity","table":"contents","target":"9"}).to_string()]).unwrap();
+        conn.execute("INSERT INTO operation(operation_time,operation_id,operation_content_type,operation_action,subject)VALUES(3,1,'content','update',?1)",[json!({"v":1,"kind":"legacy","source":"old","key":["text","636F6E74656E74","integer","31"]}).to_string()]).unwrap();
+        let batch = changes(&conn, "subject-content-events", Some(before)).unwrap();
+        assert_eq!(batch["events"].as_array().unwrap().len(), 1);
+        assert_eq!(batch["events"][0]["ownerPluginId"], "owner.two");
     }
 }
 

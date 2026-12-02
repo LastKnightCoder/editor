@@ -70,12 +70,14 @@ export interface NodeTextEdit {
 
 export interface NodeTreeOptions {
   rootId?: string;
+  initializationId?: () => string;
 }
 const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
 
 /** 内容保留在节点池；移动只改位置引用，不能删除并复制共享文本。 */
 export class NodeTree {
   readonly rootId: string;
+  private readonly initializationId: () => string;
   private disposed = false;
   private cleanups: (() => void)[] = [];
   readonly nodes: Y.Map<Y.Map<unknown>>;
@@ -92,6 +94,7 @@ export class NodeTree {
     readonly doc: Y.Doc,
     options: NodeTreeOptions = {}
   ) {
+    this.initializationId = options.initializationId ?? (() => crypto.randomUUID());
     this.rootId = options.rootId === undefined ? "content" : options.rootId;
     if (
       doc.isDestroyed ||
@@ -115,7 +118,8 @@ export class NodeTree {
       id => this.record(id),
       id => this.content(id),
       id => this.mergedOwner(id),
-      id => this.mergeTarget(id)?.target
+      id => this.mergeTarget(id)?.target,
+      () => this.createId()
     );
     const onNodes: Parameters<typeof this.nodes.observeDeep>[0] = (events, transaction) => {
       const changes = this.changeSet(transaction);
@@ -180,6 +184,10 @@ export class NodeTree {
 
   get isDisposed(): boolean {
     return this.disposed || this.doc.isDestroyed;
+  }
+
+  createId(): string {
+    return this.initializationId();
   }
 
   private assertActive(): void {
@@ -764,7 +772,7 @@ export class NodeTree {
       this.segments.merge(source, target);
       for (const child of children)
         this.record(child).set("placement", { ...this.placement(child), parent: target });
-      const deletion = crypto.randomUUID();
+      const deletion = this.createId();
       (this.record(source).get("deletions") as Y.Map<boolean>).set(deletion, true);
       this.record(source).set("mergeTarget", { target, deletion });
       this.invalidate({ structural: true, nodes: new Set() });
@@ -798,7 +806,9 @@ export class NodeTree {
         throw new Error("元素节点缺少子节点");
       if (ids.has(value)) throw new Error("节点对象不能出现在多个位置");
       const id =
-        preserveIds && typeof value.collabId === "string" ? value.collabId : crypto.randomUUID();
+        preserveIds && typeof value.collabId === "string"
+          ? value.collabId
+          : this.initializationId();
       if (!id || this.nodes.has(id) || allocated.has(id)) throw new Error("节点身份重复");
       allocated.add(id);
       ids.set(value, id);
@@ -820,7 +830,7 @@ export class NodeTree {
     this.assertDepth(parent, height);
     if (parent !== null && this.isDeleted(parent)) throw new Error("不能写入已删除节点");
 
-    const creation = crypto.randomUUID();
+    const creation = this.initializationId();
     const insert = (
       value: ContentNode,
       target: string | null,
@@ -840,7 +850,7 @@ export class NodeTree {
       record.set("creation", creation);
       record.set("deletions", new Y.Map<boolean>());
       this.nodes.set(id, record);
-      this.segments.initialize(id);
+      this.segments.initialize(id, this.initializationId());
       for (const [key, entry] of Object.entries(value)) {
         if (key !== "children" && key !== "collabId" && !contract?.textFields.includes(key))
           properties.set(key, structuredClone(entry));
@@ -855,7 +865,7 @@ export class NodeTree {
           else if (children.length === 1) record.set("emptyMarks", structuredClone(marks));
         } else insert(child, id, content.length);
       }
-      const token = crypto.randomUUID();
+      const token = this.initializationId();
       record.set("placement", { parent: target, token });
       this.content(source).insertEmbed(at, { node: id, token });
       return id;
@@ -966,10 +976,10 @@ export class NodeTree {
         offset += span.length;
       }
     }
-    const token = crypto.randomUUID();
+    const token = this.createId();
     this.doc.transact(transaction => {
       for (const recovered of [...recover].sort()) {
-        const recoveryToken = crypto.randomUUID();
+        const recoveryToken = this.createId();
         const client = this.doc.clientID,
           clock = Y.getState(this.doc.store, client);
         this.root.insertEmbed(this.root.length, { node: recovered, token: recoveryToken });
@@ -1007,7 +1017,7 @@ export class NodeTree {
       return deletions as Y.Map<boolean>;
     });
     if (!targets.length) return;
-    const deletion = crypto.randomUUID();
+    const deletion = this.createId();
     this.doc.transact(() => {
       for (const target of targets) target.set(deletion, true);
       this.invalidate({ structural: true, nodes: new Set() });

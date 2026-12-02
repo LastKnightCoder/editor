@@ -76,8 +76,7 @@ pub(super) fn write(conn: &mut Connection, plugin: &str, write: &Value) -> Resul
                 .ok_or("创建请求 ID 无效")
         })
         .transpose()?;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
+    let tx = crate::database::capture::transaction_with_behavior(&conn, TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let mut changed = false;
     let result = if create {

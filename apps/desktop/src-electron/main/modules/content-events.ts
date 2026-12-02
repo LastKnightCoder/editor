@@ -6,11 +6,15 @@
  * 以及协作投影写库成功处（日常编辑走这条，不经过 IPC 与 onDatabaseWrite）。
  * 后台格式升级完成后同样发出更新，避免连接对账早于转换而留下旧投影。
  *
- * 写入方可能处在事务中，事件可能早于提交；订阅方应防抖后再读库。监听器的异常只记日志。
+ * 原事务提交后通知；保存点和外层回滚不通知。监听器的异常只记日志。
  */
 
-import { basename } from "node:path";
 import type Database from "better-sqlite3";
+import {
+  afterDatabaseCommit,
+  bindDatabaseConnectionName,
+  databaseConnectionName,
+} from "./database-replication/driver";
 
 export type ContentWriteAction = "create" | "update" | "delete";
 
@@ -24,30 +28,31 @@ export interface ContentWrittenEvent {
 type Listener = (event: ContentWrittenEvent) => void;
 
 const listeners = new Set<Listener>();
-const connectionNames = new WeakMap<Pick<Database.Database, "name" | "memory">, string>();
 
 export function bindContentWriteConnection(db: Database.Database, name: string): void {
-  connectionNames.set(db, name);
+  bindDatabaseConnectionName(db, name);
 }
 
 export function emitContentWritten(
-  db: Pick<Database.Database, "name" | "memory">,
+  db: Database.Database,
   contentId: number,
   action: ContentWriteAction
 ): void {
   if (listeners.size === 0) return;
   const event: ContentWrittenEvent = {
-    dbName: connectionNames.get(db) ?? (db.memory ? db.name : basename(db.name)),
+    dbName: databaseConnectionName(db),
     contentId,
     action,
   };
-  for (const listener of listeners) {
-    try {
-      listener(event);
-    } catch (error) {
-      console.error("[content-events] 监听器出错", error);
+  afterDatabaseCommit(db, () => {
+    for (const listener of listeners) {
+      try {
+        listener(event);
+      } catch (error) {
+        console.error("[content-events] 监听器出错", error);
+      }
     }
-  }
+  });
 }
 
 export function onContentWritten(listener: Listener): () => void {

@@ -29,6 +29,10 @@ import { saveSourceInput } from "./recovery";
 import { contentRevision } from "../collaboration/content-sessions";
 import { localContentHistoryId } from "../collaboration/session-identity";
 import type { CollaborationImageFile } from "../../../../shared/collaboration-image-storage";
+import { prepareReplicaResourceReference } from "./resource-preparation";
+import { RESOURCE_REFERENCE_PREFIX } from "@tau/db-schema/replication";
+import { HistoryResourceSets } from "./history-resources";
+import { mapContractDocumentResources } from "@tau/collaboration";
 
 type Commands = Omit<typeof localContentCommands, "openContent">;
 export type ContentIpcContext = Pick<
@@ -147,12 +151,71 @@ export function registerContentIpc(
       compare ? session.doc : undefined,
       session.doc
     );
-    preview.value = await context.assets.localizeDocument(
-      session.info.serverUrl,
-      id,
-      preview.value,
-      preview.contracts
-    );
+    if (
+      databaseModule.replicaIncludes(
+        session.info.source?.databaseName ?? "",
+        "content_history_resources"
+      )
+    ) {
+      const source = session.info.source,
+        db = source && databaseModule.getDatabase(source.databaseName);
+      if (!source || !db) throw new Error("历史资料库来源已变化");
+      const sets = new HistoryResourceSets(db),
+        version = JSON.stringify([documentId, archive.versionKey(documentId, sequence)]),
+        resources = sets.prepareVersion(version);
+      let previousUnavailable = false;
+      if (preview.canUndo) {
+        const previous = archive.previousSequence(documentId, sequence);
+        libraryHistory(session, previous);
+        previousUnavailable =
+          sets.prepareVersion(
+            JSON.stringify([documentId, archive.versionKey(documentId, previous)])
+          ).unresolved.length > 0;
+      }
+      let pending = 0;
+      const check = () => {
+        if (
+          historySession(event, id) !== session ||
+          databaseModule.getDatabase(source.databaseName) !== db
+        )
+          throw new Error("历史资料库来源已变化");
+      };
+      preview.value = await mapContractDocumentResources(
+        preview.value,
+        preview.contracts,
+        async (reference, field) => {
+          check();
+          if (reference.startsWith(RESOURCE_REFERENCE_PREFIX)) {
+            const local = await databaseModule.resolveReplicaResource(
+              source.databaseName,
+              reference,
+              check
+            );
+            if (!local) {
+              pending++;
+              return "";
+            }
+            return local;
+          }
+          if (!reference.startsWith("tau-collab") && isSafeResource(reference, field))
+            return reference;
+          return "";
+        }
+      );
+      preview.unavailableResourceCount = resources.unresolved.length;
+      preview.pendingResourceCount = pending;
+      if (resources.unresolved.length) {
+        preview.canRestore = false;
+        preview.canUndo = false;
+      }
+      if (previousUnavailable) preview.canUndo = false;
+    } else
+      preview.value = await context.assets.localizeDocument(
+        session.info.serverUrl,
+        id,
+        preview.value,
+        preview.contracts
+      );
     if (historySession(event, id) !== session) throw new Error("正文会话已变化");
     return preview;
   });
@@ -198,6 +261,33 @@ export function registerContentIpc(
           }
           // 在取得写队列后读取已提交的撤销目标；另一窗口可能刚刚撤销了同一版本。
           const latest = libraryHistory(session, action.sequence);
+          if (
+            databaseModule.replicaIncludes(
+              session.info.source?.databaseName ?? "",
+              "content_history_resources"
+            )
+          ) {
+            const source = session.info.source,
+              db = source && databaseModule.getDatabase(source.databaseName);
+            if (!db) throw new Error("历史资料库来源已变化");
+            const sets = new HistoryResourceSets(db),
+              version = JSON.stringify([
+                historyId,
+                latest.archive.versionKey(historyId, action.sequence),
+              ]);
+            if (sets.prepareVersion(version).unresolved.length)
+              throw new Error("该版本的部分附件没有可验证的历史副本，原正文保留");
+            if (action.kind === "undo") {
+              const previous = latest.archive.previousSequence(historyId, action.sequence);
+              libraryHistory(session, previous);
+              if (
+                sets.prepareVersion(
+                  JSON.stringify([historyId, latest.archive.versionKey(historyId, previous)])
+                ).unresolved.length
+              )
+                throw new Error("前一版本的部分附件没有可验证的历史副本，原正文保留");
+            }
+          }
           return buildDocumentHistoryUpdate(
             latest.archive,
             historyId,
@@ -515,7 +605,8 @@ export function registerContentIpc(
   handle("prepareResource", async (event, viewId: string, reference: string) => {
     const { session, check } = resourceView(event, viewId);
     if (typeof reference !== "string" || !reference) throw new Error("上传未返回资源地址");
-    if (session.info.mode === "local") return reference;
+    if (session.info.mode === "local")
+      return prepareReplicaResourceReference(context, session, reference, check);
     if (session.info.role !== "owner") throw new Error("成员图片必须先上传到协作服务器");
     const prepared = await context.assets.shareReference(
       session.info.serverUrl,
@@ -533,8 +624,29 @@ export function registerContentIpc(
     }
     return prepared;
   });
-  handle("resolveResource", (_event, id: string, reference: string) => {
+  handle("resolveResource", async (event, id: string, reference: string) => {
     const session = context.requireSession(id);
+    if (reference.startsWith(RESOURCE_REFERENCE_PREFIX)) {
+      const source = session.info.source;
+      if (!source || session.info.mode !== "local") throw new Error("资料库资源没有本机会话来源");
+      const windowId = BrowserWindow.fromWebContents(event.sender)?.id;
+      if (windowId === undefined) throw new Error("资源读取窗口已关闭");
+      context.checkLocalSubscribe?.(event, windowId, session);
+      const path = await databaseModule.resolveReplicaResource(
+        source.databaseName,
+        reference,
+        () => {
+          if (
+            context.findSession(id) !== session ||
+            session.info.source !== source ||
+            session.info.leaving
+          )
+            throw new Error("资源读取会话已变化");
+        }
+      );
+      if (!path) throw new Error("附件仍在同步，请稍后重试");
+      return path;
+    }
     return context.assets.resolveReference(session.info.serverUrl, session.info.id, reference);
   });
 }

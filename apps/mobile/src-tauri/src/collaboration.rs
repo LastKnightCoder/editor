@@ -20,6 +20,9 @@ use tauri::AppHandle;
 
 use crate::setting::resolve_app_dir;
 
+pub(crate) mod local_preparation;
+pub use local_preparation::*;
+
 const IDENTITY_FILE: &str = "collaboration/identity.json";
 const DEFAULT_NICKNAME: &str = "Tau 用户";
 const NICKNAME_MAX_CHARS: usize = 40;
@@ -607,12 +610,34 @@ fn last_sequence(conn: &rusqlite::Connection, id: &str) -> Result<i64, String> {
 }
 
 #[tauri::command]
-pub fn collab_cache_read(app: AppHandle, document_id: String) -> Result<Value, String> {
+pub fn collab_cache_read(
+    app: AppHandle,
+    document_id: String,
+    preserve_corrupt: Option<bool>,
+) -> Result<Value, String> {
     session_id(&document_id)?;
     let _lock = CACHE_WRITE_LOCK.lock().map_err(|_| "缓存保存锁不可用")?;
     let directory = resolve_app_dir(&app)?.join("collaboration");
     let mut connection = session_store(&app)?;
-    read_cache_or_discard(&mut connection, &directory, &document_id)
+    read_cache_with_policy(
+        &mut connection,
+        &directory,
+        &document_id,
+        preserve_corrupt.unwrap_or(false),
+    )
+}
+
+fn read_cache_with_policy(
+    connection: &mut rusqlite::Connection,
+    directory: &std::path::Path,
+    document_id: &str,
+    preserve_corrupt: bool,
+) -> Result<Value, String> {
+    if preserve_corrupt {
+        read_cache(connection, document_id)
+    } else {
+        read_cache_or_discard(connection, directory, document_id)
+    }
 }
 
 /// 读不出的缓存（摘要不符、元数据损坏）备份到 discarded/ 后删除并返回空，调用方按主库或服务器重建。
@@ -971,7 +996,7 @@ fn cache_baseline(tx: &rusqlite::Transaction, input: &SessionCacheWrite) -> Resu
     }
     Ok(true)
 }
-fn cache_revision(conn: &rusqlite::Connection, id: &str) -> Result<String, String> {
+pub(crate) fn cache_revision(conn: &rusqlite::Connection, id: &str) -> Result<String, String> {
     let (hash, metadata): (String, String) = conn
         .query_row(
             "SELECT state_hash,metadata FROM sessions WHERE id=?1",
@@ -1024,7 +1049,32 @@ fn write_cache_snapshot(
 pub fn collab_cache_append(app: AppHandle, payload: SessionCacheWrite) -> Result<String, String> {
     let _lock = CACHE_WRITE_LOCK.lock().map_err(|_| "缓存保存锁不可用")?;
     let mut conn = session_store(&app)?;
+    if payload.metadata["mode"] == "local"
+        && payload.history.as_ref().is_some_and(|write| write.is_action())
+    {
+        let mut main = crate::database::open_active_database(&app)?;
+        if payload.metadata["source"]["databaseName"] != main.database_name() {
+            return Err("DATABASE_REPLACED: 历史资料库已切换".into());
+        }
+        return write_cache_history_update(&mut main, &mut conn, payload);
+    }
     write_cache_update(&mut conn, payload)
+}
+pub(crate) fn write_cache_history_update(
+    main: &mut rusqlite::Connection,
+    cache: &mut rusqlite::Connection,
+    payload: SessionCacheWrite,
+) -> Result<String, String> {
+    let tx = main
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let write = payload
+        .history
+        .as_ref()
+        .ok_or("CONTENT_HISTORY_INVALID: 历史操作缺少依据")?;
+    crate::content_history::verify_resources(&tx, &payload.metadata, write)?;
+    // 主库依据持锁至缓存事务结束，后到历史变化不能穿过确认窗口。
+    write_cache_update(cache, payload)
 }
 fn write_cache_update(
     conn: &mut rusqlite::Connection,
@@ -1157,6 +1207,45 @@ mod cache_tests {
             state: base64::engine::general_purpose::STANDARD.encode(bytes),
             expected_revision: expected,
             history: None,
+        }
+    }
+    #[test]
+    fn preserved_reads_keep_corrupt_snapshot_updates_and_metadata_in_place() {
+        for damage in ["snapshot", "update", "metadata"] {
+            let mut db = database();
+            write_cache_snapshot(&mut db, payload(&[1], None)).unwrap();
+            write_cache_update(&mut db, payload(&[2], None)).unwrap();
+            db.execute_batch(match damage {
+                "snapshot" => "UPDATE sessions SET state=x'03'",
+                "update" => "UPDATE updates SET state=x'04'",
+                _ => "UPDATE sessions SET metadata='broken'",
+            })
+            .unwrap();
+            let snapshot = |db: &rusqlite::Connection| {
+                let session: (String, Vec<u8>, Option<String>) = db
+                    .query_row(
+                        "SELECT metadata,state,state_hash FROM sessions WHERE id='doc'",
+                        [],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .unwrap();
+                let updates = db
+                    .prepare("SELECT state,hash FROM updates ORDER BY id")
+                    .unwrap()
+                    .query_map([], |row| {
+                        Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Option<String>>(1)?))
+                    })
+                    .unwrap()
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .unwrap();
+                (session, updates)
+            };
+            let before = snapshot(&db);
+            let directory =
+                std::env::temp_dir().join(format!("tau-preserved-cache-{}", uuid::Uuid::new_v4()));
+            assert!(read_cache_with_policy(&mut db, &directory, "doc", true).is_err());
+            assert_eq!(snapshot(&db), before);
+            assert!(!directory.exists());
         }
     }
     #[test]

@@ -2,7 +2,7 @@
  * FSRS 调度封装（桌面主进程/桌面渲染层/移动前端共用）。
  *
  * 契约：FSRS-6 默认 21 参数（与 fsrs-rs DEFAULT_PARAMETERS 逐值一致）、期望保留率 0.9、
- * 关闭 fuzz、间隔以天为单位不取整——与移动端 Rust 权威实现
+ * 关闭 fuzz、间隔以天为单位不取整——与移动端 Rust 原生实现
  * （apps/mobile/src-tauri/src/database/flashcard_schedule.rs，fsrs crate）逐值对齐，
  * 由 fsrs-schedule.fixture.json 两端对拍钉住；修改任何常量前先跨端同步。
  */

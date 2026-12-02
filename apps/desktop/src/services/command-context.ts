@@ -1,9 +1,11 @@
 import type { DatabaseConnection } from "@/types/database-connection";
+import type { DatabaseReadReceipt } from "../../shared/database-reads";
 
 export interface CommandScope {
   databaseName?: string;
   connectionId?: string;
   signal?: AbortSignal;
+  onDatabaseRead?: (receipt: DatabaseReadReceipt) => void;
 }
 
 const connections = new Map<string, DatabaseConnection>();
@@ -68,12 +70,27 @@ export function bindDatabaseCommands<T extends object>(commands: T, scope?: Comm
     };
     capturedScopes.set(scope, captured);
   }
+  const contracts = new WeakMap<object, object>();
   // 构建产物会冻结模块导出；以可写副本承载代理，避免包装函数违反只读属性约束。
   return new Proxy(
     { ...commands },
     {
       get(_target, key) {
         const command = Reflect.get(commands, key);
+        if (
+          command &&
+          typeof command === "object" &&
+          typeof Reflect.get(command, "channel") === "string" &&
+          typeof Reflect.get(command, "call") === "function" &&
+          captured
+        ) {
+          let bound = contracts.get(command);
+          if (!bound) {
+            bound = bindDatabaseCommands(command, captured);
+            contracts.set(command, bound);
+          }
+          return bound;
+        }
         if (typeof command !== "function" || !captured) return command;
         return (...args: unknown[]) => {
           captured.signal?.throwIfAborted();

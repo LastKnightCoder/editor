@@ -22,6 +22,7 @@ import { unregisterContentSession } from "../content-sessions";
 import { sourceDraftKey } from "../content-local-state";
 import { setup } from "./manager-node-document.helpers";
 import { preserveSessionCheckpoints } from "../../content-runtime/drain";
+import { LocalContentSource } from "../../content-runtime/local-content-source";
 import { must } from "../../../test-support";
 
 afterEach(resetAfterEach);
@@ -267,7 +268,7 @@ describe("冷缓存恢复与资料库切换", () => {
     }
   });
 
-  it("缓存缺失重建使用新协作基线，稳定正文身份不变", async () => {
+  it("缓存缺失时从主库恢复原协作基线，稳定正文身份不变", async () => {
     const { local, localSessions, db, localStore: store, localId, event } = await setup();
     const previous = must(localSessions.get(localId), "localSessions.get(localId)");
     const identity = must(
@@ -285,7 +286,7 @@ describe("冷缓存恢复与资料库切换", () => {
       localSessions.get(opened.documentId),
       "localSessions.get(opened.documentId)"
     );
-    expect(current.doc.getMap("meta").get("baselineId")).not.toBe(baseline);
+    expect(current.doc.getMap("meta").get("baselineId")).toBe(baseline);
     expect(
       must(ContentDocumentTable.read(db, 7), "ContentDocumentTable.read(db, 7)").documentId
     ).toBe(identity);
@@ -425,16 +426,8 @@ describe("冷缓存恢复与资料库切换", () => {
     expect(send).not.toHaveBeenCalledWith("collaboration:notice", expect.anything());
   });
 
-  it("重启后主库先被其它入口改写：打开正文显示新内容，旧缓存备份后重建，后续编辑能落库", async () => {
-    const {
-      local,
-      localSessions,
-      localDirectory,
-      db,
-      localStore: store,
-      localId,
-      event,
-    } = await setup();
+  it("重启后主库被其它入口改写时沿同一基线合并冷写与未投影输入，后续编辑能落库", async () => {
+    const { local, localSessions, db, localStore: store, localId, event } = await setup();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const previous = must(localSessions.get(localId), "localSessions.get(localId)");
     const tree = new NodeTree(previous.doc);
@@ -453,7 +446,7 @@ describe("冷缓存恢复与资料库切换", () => {
     // 打开前插件/MCP 改写了主库
     const before = must(ContentDocumentTable.read(db, 7), "ContentDocumentTable.read(db, 7)");
     const replacement = structuredClone(before);
-    replacement.content[0].children = [{ text: "外部新正文" }];
+    replacement.content[0].children = [{ text: "正文外部新输入" }];
     ContentDocumentTable.commit(db, 7, replacement, {
       expectedRevision: before.revision,
       count: 5,
@@ -461,28 +454,12 @@ describe("冷缓存恢复与资料库切换", () => {
 
     await local.open(event, { contentId: 7 });
     const reopened = must(localSessions.get(localId), "localSessions.get(localId)");
-    expect(JSON.stringify(readNodeDocument(reopened.doc).content)).toContain("外部新正文");
+    expect(JSON.stringify(readNodeDocument(reopened.doc).content)).toContain(
+      "缓存里未投影的正文外部新输入"
+    );
     expect(reopened.info.source?.projectionRevision).toBe(
       must(ContentDocumentTable.read(db, 7), "ContentDocumentTable.read(db, 7)").revision
     );
-    const [backup] = readdirSync(join(localDirectory, "discarded"));
-    expect(backup).toBeDefined();
-    expect(
-      JSON.stringify(
-        readNodeDocument(
-          (() => {
-            const doc = new Y.Doc({ gc: false });
-            const saved = JSON.parse(
-              readFileSync(join(localDirectory, "discarded", backup), "utf8")
-            );
-            Y.applyUpdate(doc, Buffer.from(saved.state, "base64"));
-            for (const update of saved.updates) Y.applyUpdate(doc, Buffer.from(update, "base64"));
-            return doc;
-          })()
-        ).content
-      )
-    ).toContain("缓存里未投影的");
-
     reopened.doc.getText("title").insert(0, "新标题");
     await expect(local.project(reopened)).resolves.toBeUndefined();
   });
@@ -721,9 +698,10 @@ describe("冷缓存恢复与资料库切换", () => {
     expect(readFileSync(path, "utf8")).toBe("待保全的图片");
     const discarded = join(localDirectory, "discarded");
     expect(
-      readdirSync(discarded).some(name =>
-        readFileSync(join(discarded, name), "utf8").includes(path)
-      )
+      readdirSync(discarded).some(name => {
+        const archived = JSON.parse(readFileSync(join(discarded, name), "utf8"));
+        return archived.resources?.some((resource: { path: string }) => resource.path === path);
+      })
     ).toBe(true);
     expect((await local.open(event, { contentId: 7 })).frozen).toBe(false);
     localAssets.removeDocumentCache(localId);
@@ -752,15 +730,7 @@ describe("冷缓存恢复与资料库切换", () => {
   });
 
   it("同名资料库换连接时在途旧打开拒绝，重试复用新连接会话", async () => {
-    const {
-      local,
-      localSessions,
-      localAssets,
-      localStore: store,
-      event,
-      db,
-      localId,
-    } = await setup();
+    const { local, localSessions, localStore: store, event, db, localId } = await setup();
     const original = must(ContentDocumentTable.read(db, 7), "ContentDocumentTable.read(db, 7)");
     await local.removeSession(must(localSessions.get(localId), "localSessions.get(localId)"));
     const replacement = new Database(join(host.dir, "replacement.db"));
@@ -784,11 +754,14 @@ describe("冷缓存恢复与资料库切换", () => {
     );
     const entered = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
-    const prepare = localAssets.prepareLocalDocument.bind(localAssets);
-    vi.spyOn(localAssets, "prepareLocalDocument").mockImplementationOnce(async (...args) => {
+    const repair = LocalContentSource.prototype.repair;
+    vi.spyOn(LocalContentSource.prototype, "repair").mockImplementationOnce(async function (
+      this: LocalContentSource,
+      check
+    ) {
       entered.resolve();
       await resume.promise;
-      return prepare(...args);
+      return repair.call(this, check);
     });
     const opening = local.open(event, { contentId: 7 });
     void opening.catch(() => undefined);

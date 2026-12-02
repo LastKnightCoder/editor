@@ -61,14 +61,31 @@ pub fn flashcard_submit_review(
     payload: SubmitFlashcardReviewPayload,
 ) -> Result<Flashcard, String> {
     let mut conn = schema::open_active_database(&app)?;
+    submit_review(&mut conn, payload)
+}
+
+pub(crate) fn submit_review(
+    conn: &mut rusqlite::Connection,
+    payload: SubmitFlashcardReviewPayload,
+) -> Result<Flashcard, String> {
     let now = now_millis();
     // IMMEDIATE：进入事务即取写锁，避免桌面端同库并发写导致 BUSY/丢失更新
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| format_db_error("FLASHCARD_REVIEW_FAILED", "begin transaction", e))?;
+    let tx = crate::database::capture::transaction_with_behavior(
+        conn,
+        rusqlite::TransactionBehavior::Immediate,
+    )
+    .map_err(|e| format_db_error("FLASHCARD_REVIEW_FAILED", "begin transaction", e))?;
     // 卡片读取放在事务内：桌面端可能同时打开同一库，事务外的读改写会丢失并发的调度更新
     let card = query_card_by_id(&tx, payload.card_id)?
         .ok_or_else(|| "FLASHCARD_NOT_FOUND: 卡片不存在".to_string())?;
+    if card.deck_id != payload.deck_id {
+        return Err("FLASHCARD_CONFLICT: 闪卡所属卡组已变化，请重新打开复习".into());
+    }
+    tx.execute(
+        include_str!("../../../../../packages/db-schema/src/flashcard-schedule-seed.sql"),
+        [payload.card_id],
+    )
+    .map_err(|e| format_db_error("FLASHCARD_REVIEW_FAILED", "prepare schedule baseline", e))?;
     let schedule = calculate_schedule(
         card.memory_stability,
         card.memory_difficulty,
@@ -80,7 +97,7 @@ pub fn flashcard_submit_review(
     tx.execute(
         "UPDATE flashcards SET \
          due_time = ?1, last_review_time = ?2, review_count = review_count + 1, \
-         memory_stability = ?3, memory_difficulty = ?4, status = ?5, update_time = ?2 \
+         memory_stability = ?3, memory_difficulty = ?4, status = ?5, suspended=0, update_time = ?2 \
          WHERE id = ?6",
         params![
             schedule.due_ms,
@@ -93,8 +110,8 @@ pub fn flashcard_submit_review(
     )
     .map_err(|e| format_db_error("FLASHCARD_REVIEW_FAILED", "update card schedule", e))?;
     tx.execute(
-        "INSERT INTO flashcard_reviews (card_id, deck_id, rating, review_time, interval, stability, difficulty, notes) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO flashcard_reviews (card_id, deck_id, rating, review_time, interval, stability, difficulty, notes, schedule_version) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1)",
         params![
             payload.card_id,
             payload.deck_id,

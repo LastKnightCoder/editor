@@ -11,7 +11,7 @@ import log from "electron-log";
 import { recordIpcCall, recordDatabaseCommand } from "./perf-monitor";
 import { withPerfTrace } from "./perf-record";
 import { isTracedDatabaseCommand, parsePerfTrace } from "../../../shared/perf-diagnostics";
-import { executeDatabaseCommand } from "./database-command";
+import { executeDatabaseCommand, executeDatabaseCommandWithReads } from "./database-command";
 import { createContentAgentCommands } from "./content-runtime/agent/commands";
 import { bindContentWriteConnection } from "./content-events";
 import { setCommandBroadcastSink, type CommandContext } from "@tau/rpc";
@@ -96,6 +96,9 @@ import { assertDatabaseNotSyncing } from "@tau/db-schema/sync";
 import { ensureMainSchema } from "./main-schema";
 import { broadcastScheduleChange, isScheduleWrite } from "./schedule-changes";
 import { broadcastDatabaseChange } from "./database-notifications";
+import { OperationPreparationService } from "./database-replication/operation-preparation-service";
+import { DesktopReplicaHost } from "./database-replication/host";
+import { readReplicaValidation } from "./database-replication/validation";
 
 export type DatabaseConnectMode = "normal" | "maintenance";
 export type DatabaseReconnectSource = "sync_upload_reconnect" | "sync_download_reconnect";
@@ -213,6 +216,68 @@ class DatabaseModule implements Module {
   private readonly syncReconnectTasks = new Map<string, Promise<void>>();
   private readyDatabaseTasks: Map<string, Promise<Database.Database>> = new Map();
   private databaseWriteCallbacks: Array<(dbName: string, eventName: string) => void> = [];
+  private readonly operationPreparation = new OperationPreparationService(() => this.databases);
+  private readonly replicaHost = new DesktopReplicaHost(notice => {
+    broadcastDatabaseChange("database:replica-committed", notice.databaseName, { ...notice });
+    const database = this.databases.get(notice.databaseName);
+    if (
+      database &&
+      notice.tables.some(table =>
+        ["contents", "content_documents", "content_document_states"].includes(table)
+      )
+    )
+      void import("./content-runtime/composition")
+        .then(({ getLocalContentRuntime }) => {
+          if (this.databases.get(notice.databaseName) !== database || !database.open) return;
+          return getLocalContentRuntime().refreshReplicaContent({
+            db: database,
+            name: notice.databaseName,
+          });
+        })
+        .catch(error => {
+          log.warn("[database-replication] 正文会话合入尚未完成，原输入保留", {
+            errorName: error instanceof Error ? error.name : "Error",
+          });
+        });
+    if (
+      database &&
+      notice.tables.some(table =>
+        ["whiteboard_documents", "whiteboard_document_pages", "white_board_contents"].includes(
+          table
+        )
+      )
+    )
+      void import("./whiteboard-documents")
+        .then(({ default: boards }) => {
+          if (
+            this.databases.get(notice.databaseName) !== database ||
+            !database.open ||
+            !boards.sessions
+          )
+            return;
+          return boards.sessions.refreshReplica(notice.databaseName);
+        })
+        .then(results => {
+          const failed = results?.filter(result => result.status === "failed");
+          if (failed?.length)
+            log.warn("[database-replication] 白板会话保留待处理输入", { documents: failed.length });
+        })
+        .catch(error =>
+          log.warn("[database-replication] 白板会话合入尚未完成，原输入保留", {
+            errorName: error instanceof Error ? error.name : "Error",
+          })
+        );
+  });
+
+  replicaIncludes(name: string, table: string): boolean {
+    return this.replicaHost.includes(name, table);
+  }
+  importReplicaResource(name: string, path: string, check: () => void) {
+    return this.replicaHost.importResource(name, path, check);
+  }
+  resolveReplicaResource(name: string, reference: string, check: () => void = () => undefined) {
+    return this.replicaHost.resolveResource(name, reference, check);
+  }
 
   /** 渲染进程发起的数据库写命令提交成功后回调（索引调度等据此感知内容变化） */
   onDatabaseWrite(callback: (dbName: string, eventName: string) => void): () => void {
@@ -580,19 +645,23 @@ class DatabaseModule implements Module {
         busy,
         log: frames,
         checkpointed,
-      } = db.prepare("PRAGMA wal_checkpoint(FULL)").get() as {
-        busy: number;
-        log: number;
-        checkpointed: number;
-      };
-      if (busy !== 0) throw new Error("存在未释放的数据库锁");
-      if (checkpointed < frames) throw new Error("WAL 文件未完全合并");
-      if (indexDb) {
-        const indexCheckpoint = indexDb.prepare("PRAGMA wal_checkpoint(FULL)").get() as {
+      } = (
+        db.pragma("wal_checkpoint(FULL)") as {
           busy: number;
           log: number;
           checkpointed: number;
-        };
+        }[]
+      )[0];
+      if (busy !== 0) throw new Error("存在未释放的数据库锁");
+      if (checkpointed < frames) throw new Error("WAL 文件未完全合并");
+      if (indexDb) {
+        const indexCheckpoint = (
+          indexDb.pragma("wal_checkpoint(FULL)") as {
+            busy: number;
+            log: number;
+            checkpointed: number;
+          }[]
+        )[0];
         if (indexCheckpoint?.busy !== 0) {
           throw new Error("索引数据库存在未释放的数据库锁");
         }
@@ -663,10 +732,33 @@ class DatabaseModule implements Module {
     if (pending) return pending;
     const task = Promise.resolve()
       .then(async () => {
-        const database = this.openDatabase(name, mode, allowOwnedSync);
-        bindContentWriteConnection(database, name);
-        this.databases.set(name, database);
-        return database;
+        const database = this.openDatabase(
+          name,
+          this.replicaHost.joining(name) ? "normal" : mode,
+          allowOwnedSync
+        );
+        try {
+          const key = this.formatDatabaseName(name);
+          const connectionId = this.connectionIds.get(key) ?? randomUUID();
+          this.connectionIds.set(key, connectionId);
+          const managed = await this.replicaHost.open(name, database, {
+            databaseName: name,
+            connectionId,
+          });
+          bindContentWriteConnection(managed, name);
+          this.databases.set(name, managed);
+          // 先交付本机连接，再启动网络；离线不把资料库保持在加载状态。
+          void this.replicaHost.start(name).catch(error => {
+            log.warn("[database-replication] 首轮传输暂未完成，本机队列保留", {
+              databaseName: name,
+              errorName: error instanceof Error ? error.name : "Error",
+            });
+          });
+          return managed;
+        } catch (error) {
+          if (database.open) database.close();
+          throw error;
+        }
       })
       .finally(() => {
         this.readyDatabaseTasks.delete(name);
@@ -676,6 +768,7 @@ class DatabaseModule implements Module {
   }
 
   async reconnectForSync(name: string, source: DatabaseReconnectSource) {
+    if (this.replicaHost.configured(name)) throw new Error("增量同步资料库不能使用整库替换重连");
     const key = JSON.stringify([this.formatDatabaseName(name), source]);
     const pending = this.syncReconnectTasks.get(key);
     if (pending) return pending;
@@ -702,6 +795,8 @@ class DatabaseModule implements Module {
   }
 
   async closeForSync(name: string, replace = false) {
+    if (replace && this.replicaHost.configured(name))
+      throw new Error("增量同步资料库需要显式分支恢复，不能覆盖原队列");
     const drain = await prepareDurableDocuments({
       databaseName: name,
       reason: "database-sync",
@@ -730,7 +825,8 @@ class DatabaseModule implements Module {
       }
       withLocalHistoryStore(store => captureLibraryHistory(db, store, undefined, replace));
       if (!this.forceCheckpoint(name)) throw new Error("数据库仍在使用，不能安全关闭和同步");
-      db.close();
+      await this.replicaHost.close(name);
+      if (db.open) db.close();
       this.databases.delete(name);
       if (replace) this.connectionIds.delete(this.formatDatabaseName(name));
       this.indexEnsurePromises.delete(name);
@@ -748,6 +844,12 @@ class DatabaseModule implements Module {
   }
 
   async init() {
+    const validation = readReplicaValidation();
+    if (validation) this.replicaHost.register(validation.database, validation.registration);
+    ipcMain.handle("database-replica:status", (_event, name: string) =>
+      this.replicaHost.status(name)
+    );
+    this.operationPreparation.start();
     // 无来源上下文（联动调用链）的全广播出口，须早于任何命令调用装配
     setCommandBroadcastSink((channel, args) => {
       for (const window of BrowserWindow.getAllWindows()) {
@@ -784,8 +886,9 @@ class DatabaseModule implements Module {
             `[database] create-or-connect-database start: db=${name}, dbPath=${dbPath}, force=${Boolean(force)}, mode=${connectMode}`
           );
           if (this.databases.has(name)) {
+            await this.replicaHost.close(name);
             const existing = this.databases.get(name);
-            if (existing) existing.close();
+            if (existing?.open) existing.close();
             this.databases.delete(name);
             await mainContentIndexDBManager.closeDatabase(name);
           }
@@ -940,6 +1043,7 @@ class DatabaseModule implements Module {
         if (!this.windowToDatabase.has(win.id)) throw new Error("资料库窗口尚未连接");
         const explicit =
           scope && typeof scope.toolDatabaseName === "string" ? scope.toolDatabaseName : undefined;
+        const trackReads = explicit !== undefined && scope?.databaseReadTracking === 1;
         if (explicit !== undefined || perfTrace) args.pop();
         const dbName = explicit
           ? [...this.databases.keys()].find(
@@ -952,6 +1056,7 @@ class DatabaseModule implements Module {
 
         const db = this.getDatabase(dbName);
         if (!db) throw new Error("No database found");
+        const readConnection = trackReads ? this.commandConnection(dbName) : undefined;
 
         const call = trackDatabaseCall("调用", dbName, eventName);
         try {
@@ -963,14 +1068,25 @@ class DatabaseModule implements Module {
               windowId: win.id,
               webContentsId: sender.id,
             },
-            () =>
-              executeDatabaseCommand(
+            () => {
+              const handler = this.eventAndHandlers[eventName];
+              if (!readConnection)
+                return executeDatabaseCommand(
+                  db,
+                  handler,
+                  db,
+                  ...args,
+                  createWindowCommandContext(win)
+                );
+              return executeDatabaseCommandWithReads(
                 db,
-                this.eventAndHandlers[eventName],
+                readConnection,
+                handler,
                 db,
                 ...args,
                 createWindowCommandContext(win)
-              )
+              );
+            }
           );
           const elapsedMs = call.done();
           withPerfTrace(
@@ -1040,6 +1156,10 @@ class DatabaseModule implements Module {
 
         const mainDb = this.getDatabase(dbName);
         if (!mainDb) throw new Error("No main database found");
+        const readConnection =
+          explicit !== undefined && scope?.databaseReadTracking === 1
+            ? this.commandConnection(dbName)
+            : undefined;
 
         await this.ensureIndexDatabaseReady(dbName, `ipc:${eventName}`);
 
@@ -1061,6 +1181,12 @@ class DatabaseModule implements Module {
             const elapsedMs = call.done();
             recordDatabaseCommand(dbName, eventName, elapsedMs, true);
             recordIpcCall(eventName, elapsedMs, true);
+            if (readConnection)
+              return {
+                databaseReadTracking: 1,
+                receipt: { ...readConnection, tables: null },
+                value: res,
+              };
             return res;
           } catch (e) {
             const elapsedMs = call.failed();
@@ -1086,6 +1212,12 @@ class DatabaseModule implements Module {
           const elapsedMs = call.done();
           recordDatabaseCommand(dbName, eventName, elapsedMs, true);
           recordIpcCall(eventName, elapsedMs, true);
+          if (readConnection)
+            return {
+              databaseReadTracking: 1,
+              receipt: { ...readConnection, tables: null },
+              value: res,
+            };
           return res;
         } catch (e) {
           const elapsedMs = call.failed();
@@ -1107,7 +1239,8 @@ class DatabaseModule implements Module {
     ipcMain.handle("close-all-database", async () =>
       withDurableDocuments({ reason: "database-change" }, async () => {
         for (const [name, database] of this.databases) {
-          database.close();
+          await this.replicaHost.close(name);
+          if (database.open) database.close();
           this.databases.delete(name);
           this.indexEnsurePromises.delete(name);
         }

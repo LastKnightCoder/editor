@@ -45,6 +45,8 @@ export interface DocumentHistoryPreview {
   matchesCurrent?: boolean;
   canRestore: boolean;
   canUndo: boolean;
+  unavailableResourceCount?: number;
+  pendingResourceCount?: number;
 }
 
 export interface DocumentHistoryReader {

@@ -462,7 +462,7 @@ pub(super) fn change(
 ) -> Result<Value, String> {
     let entity = string(request, "entity")?;
     let method = string(request, "method")?;
-    let tx = conn.transaction().map_err(sql_error)?;
+    let tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
     let result = match (entity, method) {
         ("project", "create") => {
             let id = super::project::next_project_id(&tx)?;

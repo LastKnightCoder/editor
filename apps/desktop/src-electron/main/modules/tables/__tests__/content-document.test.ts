@@ -6,7 +6,8 @@ import schema from "@tau/db-schema/schema/main.sql?raw";
 import { prepareContentContract } from "@tau/db-schema/content-contracts";
 import { validateContentContractsSync } from "@tau/db-schema/content-contracts-node";
 import { ContentIdentityTable } from "../content-identity";
-import { ContentDocumentTable, type ContentDocumentWrite } from "../content-document";
+import { ContentDocumentTable } from "../content-document";
+import { type ContentDocumentWrite } from "@tau/database-replication/main/content-document";
 import ContentTable from "../content";
 import { createNodeDocument, readNodeDocument } from "@tau/collaboration";
 import {
@@ -484,6 +485,43 @@ describe("正文身份、契约与关系账的持久化", () => {
     expect(db.prepare("SELECT count(*) AS n FROM contents").get()).toEqual(size);
     expect(count(db)).toBe(2);
   });
+  it("切换同一实体的别名只更新关系账，不能临时释放实体或重复修改其拥有正文", async () => {
+    const db = database();
+    const value = await payload(db);
+    const first = value.content[0]
+      .entityRef as import("@tau/db-schema/content-identities").ContentEntityReference;
+    db.prepare(
+      "INSERT INTO entity_identities VALUES('whiteboard-content','other-alias',7,1,NULL)"
+    ).run();
+    let saved = ContentDocumentTable.commit(db, 1, value, { count: 0, installDocument: true });
+    const before = db
+      .prepare("SELECT ref_count FROM white_board_contents WHERE id=7")
+      .pluck()
+      .get();
+    db.exec(
+      "CREATE TEMP TRIGGER forbid_alias_reference_change BEFORE UPDATE OF ref_count ON white_board_contents BEGIN SELECT RAISE(ABORT,'alias-reference-changed');END"
+    );
+    saved = ContentDocumentTable.commit(
+      db,
+      1,
+      {
+        ...value,
+        content: value.content.map(node => ({
+          ...node,
+          entityRef: { ...first, entityId: "other-alias" },
+        })),
+      },
+      { count: 0, expectedRevision: saved.revision }
+    );
+    expect(db.prepare("SELECT ref_count FROM white_board_contents WHERE id=7").pluck().get()).toBe(
+      before
+    );
+    expect(db.prepare("SELECT entity_id FROM content_entity_relations").pluck().get()).toBe(
+      "other-alias"
+    );
+    expect(saved.content[0].entityRef).toMatchObject({ entityId: "other-alias" });
+  });
+
   it("真实表计数按净关系提交，多个块只持有一份单元格正文，归零与撤销不重复释放", async () => {
     const db = database();
     db.prepare(

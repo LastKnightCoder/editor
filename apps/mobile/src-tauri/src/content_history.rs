@@ -35,6 +35,76 @@ pub struct ContentHistoryWrite {
     #[serde(default)]
     strict_group: bool,
     merged_state: Option<String>,
+    pub(crate) resource_proofs: Option<Vec<crate::history_resources::HistoryResourceCommit>>,
+}
+impl ContentHistoryWrite {
+    pub(crate) fn is_action(&self) -> bool {
+        matches!(self.kind.as_deref(), Some("undo" | "restore"))
+    }
+}
+
+pub(crate) fn verify_resources(
+    db: &Connection,
+    metadata: &Value,
+    write: &ContentHistoryWrite,
+) -> Result<(), String> {
+    if metadata["mode"] != "local" || !matches!(write.kind.as_deref(), Some("undo" | "restore")) {
+        return Ok(());
+    }
+    let proofs = write
+        .resource_proofs
+        .as_ref()
+        .ok_or("HISTORY_RESOURCE_UNAVAILABLE: 历史操作缺少资源依据")?;
+    let expected = if write.kind.as_deref() == Some("undo") {
+        2
+    } else {
+        1
+    };
+    if proofs.len() != expected {
+        return Err("CONTENT_HISTORY_INVALID: 历史资源依据数量无效".into());
+    }
+    let target = proofs
+        .first()
+        .ok_or("CONTENT_HISTORY_INVALID: 缺少历史依据")?;
+    for proof in proofs {
+        let scope = &proof.scope;
+        if metadata["source"]["databaseName"] != scope.expected_database_name
+            || metadata["source"]["generation"] != scope.expected_generation
+            || metadata["source"]["librarySourceId"] != scope.expected_source_id
+            || metadata["source"]["contentDocumentId"] != scope.expected_document_id
+            || metadata["source"]["contentId"].as_i64() != Some(scope.content_id)
+            || metadata["source"]["contentCreatedAt"].as_i64() != Some(scope.expected_created_at)
+        {
+            return Err("CONTENT_SOURCE_CONFLICT: 历史依据与本机会话不一致".into());
+        }
+        crate::history_resources::verify_basis(db, proof)?;
+    }
+    if target.version_id
+        != json!([
+            target.scope.expected_document_id,
+            write
+                .target_version
+                .as_deref()
+                .ok_or("CONTENT_HISTORY_INVALID: 缺少目标版本")?
+        ])
+        .to_string()
+    {
+        return Err("CONTENT_HISTORY_CONFLICT: 历史依据不是操作目标".into());
+    }
+    if expected == 2 {
+        if db.query_row("SELECT EXISTS(SELECT 1 FROM content_history_versions WHERE target_id=?1 AND json_extract(metadata,'$.kind')='undo')",[&target.version_id],|row|row.get::<_,bool>(0)).map_err(|e|e.to_string())? {return Err("SCOPE_CONFLICT: 该历史已被撤销".into());}
+        let previous: Option<String> = db
+            .query_row(
+                "SELECT previous_id FROM content_history_versions WHERE id=?1",
+                [&target.version_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if previous.as_deref() != proofs.get(1).map(|p| p.version_id.as_str()) {
+            return Err("CONTENT_HISTORY_CONFLICT: 撤销依据不是目标前序".into());
+        }
+    }
+    Ok(())
 }
 
 fn archive_id(metadata: &Value) -> Option<String> {
@@ -293,6 +363,9 @@ pub fn collab_local_history(
     before: Option<i64>,
     sequence: Option<i64>,
 ) -> Result<Value, String> {
+    let _lock = crate::collaboration::CACHE_WRITE_LOCK
+        .lock()
+        .map_err(|_| "缓存保存锁不可用")?;
     let connection = crate::collaboration::session_store(&app)?;
     let metadata: String = connection
         .query_row(

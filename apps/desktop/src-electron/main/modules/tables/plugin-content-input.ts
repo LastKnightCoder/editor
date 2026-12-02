@@ -5,6 +5,7 @@ import { contentExecutor } from "../../services/content-execution";
 import type { PluginContentSource } from "@/types/plugin-data";
 import ContentTable from "./content";
 import EntitySearchTable from "./entity-search";
+import { prepareReplicaContentInput } from "../content-runtime/resource-input";
 
 const ADDRESSABLE_KINDS = new Set(["card", "article", "project-item"]);
 
@@ -87,5 +88,8 @@ export async function resolvePluginContent(
   } else if (source && "shareOf" in source)
     throw new Error("shareOf 只能用于新建卡片、文章、项目文档与插入到项目");
   else if (source) throw new Error("正文输入无效");
-  return contentExecutor.execute({ operation: "prepare-content", input });
+  const prepared = await contentExecutor.execute<
+    Pick<import("@/types/content").IContent, "content" | "contracts">
+  >({ operation: "prepare-content", input });
+  return prepareReplicaContentInput(db, prepared);
 }

@@ -94,7 +94,8 @@ export class WhiteboardDocumentSessions {
       action?: "reclaim" | "shared-reclaim"
     ) => boolean = () => false,
     private readonly repairs = join(journalDirectory(journal), "repairs"),
-    private readonly discarded = join(journalDirectory(journal), "discarded")
+    private readonly discarded = join(journalDirectory(journal), "discarded"),
+    private readonly replicated: (name: string) => boolean = () => false
   ) {
     this.reclaims = new IdleWhiteboardReclaims(
       journal,
@@ -109,7 +110,8 @@ export class WhiteboardDocumentSessions {
           job.databaseName,
           job.documentId,
           job.confirmed ? "shared-reclaim" : "reclaim"
-        )
+        ) &&
+        !this.replicated(job.databaseName)
     );
   }
   private repository(name: string): WhiteboardDocumentRepository {
@@ -141,7 +143,14 @@ export class WhiteboardDocumentSessions {
   private project(session: Session, prepared?: PreparedProjection, bodyOnly = false): void {
     try {
       const previous = session.value.projectedRevision;
-      this.connection(session).project(session.value, session.model, prepared);
+      const repo = this.connection(session);
+      if (
+        this.replicated(session.value.databaseName) &&
+        !session.shared &&
+        session.value.hash === session.value.projectedHash
+      )
+        repo.acknowledgeReplica(session.value);
+      else repo.project(session.value, session.model, prepared);
       this.journal.markProjected(session.value);
       session.value = {
         ...session.value,
@@ -185,6 +194,90 @@ export class WhiteboardDocumentSessions {
         /* 通知失败不能撤销已经耐久接纳的更新。 */
       }
     }
+  }
+  private async mergeReplica(session: Session): Promise<boolean> {
+    if (session.shared || !this.replicated(session.value.databaseName)) return false;
+    const repo = this.connection(session),
+      observed = repo.read(session.value.documentId),
+      previous = session.value;
+    if (!observed) throw new Error("复制白板已不存在，原日志保留");
+    if (
+      (observed.revision === previous.projectedRevision &&
+        observed.hash === previous.projectedHash) ||
+      (observed.revision === previous.revision && observed.hash === previous.hash)
+    )
+      return false;
+    const revision = Math.max(previous.revision, observed.revision) + 1;
+    if (!Number.isSafeInteger(revision)) throw new Error("白板复制修订超出范围");
+    const prepared = await prepareDocumentAppend(
+      { identity: observed, state: previous.state, revision, update: observed.state },
+      session
+    );
+    const current = this.connection(session).read(observed.documentId);
+    if (
+      session.model.doc.isDestroyed ||
+      session.value !== previous ||
+      this.blocked(previous.databaseName, previous.documentId) ||
+      current?.revision !== observed.revision ||
+      current.hash !== observed.hash
+    )
+      throw new Error("复制白板在合入期间已变化，原日志保留");
+    const candidate = new Y.Doc({ gc: false });
+    let update: Uint8Array;
+    try {
+      Y.applyUpdate(candidate, prepared.projection.state);
+      if (candidate.share.has("meta")) throw new Error("个人库复制不能接管共享白板");
+      update = Y.encodeStateAsUpdate(candidate, Y.encodeStateVector(session.model.doc));
+    } finally {
+      candidate.destroy();
+    }
+    const next = this.journal.rebaseReplica(
+      previous,
+      observed,
+      update,
+      prepared.projection.state,
+      prepared.retained
+    );
+    Y.applyUpdate(session.model.doc, update, "replica-persisted");
+    session.value = next;
+    this.project(session, prepared.projection);
+    this.notify(session, update);
+    return true;
+  }
+  async refreshReplica(databaseName: string) {
+    const results: {
+      documentId: string;
+      status: "merged" | "unchanged" | "failed";
+      error?: string;
+    }[] = [];
+    for (const [key, session] of this.sessions) {
+      if (
+        session.value.databaseName.replace(/\.db$/, "") !== databaseName.replace(/\.db$/, "") ||
+        session.shared
+      )
+        continue;
+      try {
+        const changed = await this.run(key, 0, async () => {
+          const changed = await this.mergeReplica(session);
+          if (!changed && session.error) this.project(session);
+          if (session.error) throw new Error(session.error);
+          return changed;
+        });
+        results.push({
+          documentId: session.value.documentId,
+          status: changed ? "merged" : "unchanged",
+        });
+      } catch (error) {
+        session.error = error instanceof Error ? error.message : String(error);
+        this.notify(session);
+        results.push({
+          documentId: session.value.documentId,
+          status: "failed",
+          error: session.error,
+        });
+      }
+    }
+    return results;
   }
   installSharedCheckpoint(
     leaseId: string,
@@ -354,6 +447,7 @@ export class WhiteboardDocumentSessions {
     }
     if (
       cached &&
+      !this.replicated(source.databaseName) &&
       !(
         (source.revision === cached.projectedRevision && source.hash === cached.projectedHash) ||
         (source.revision === cached.revision && source.hash === cached.hash)
@@ -382,8 +476,10 @@ export class WhiteboardDocumentSessions {
           collectWhiteboardRelations(model, true).map(ref => ref.target)
         );
       const session: Session = { value, model, db: repo.db, shared: doc.share.has("meta") };
+      await this.mergeReplica(session);
       this.project(session);
-      if (value.state.byteLength >= 128 * 1024) session.appendWorker = new WhiteboardAppendWorker();
+      if (session.value.state.byteLength >= 128 * 1024 && !session.appendWorker)
+        session.appendWorker = new WhiteboardAppendWorker();
       this.sessions.set(key, session);
       return session;
     } catch (error) {
@@ -407,7 +503,7 @@ export class WhiteboardDocumentSessions {
     const live = [...this.sessions.values()].some(
       session => session.value.documentId === row.document_id && session.db === repo.db
     );
-    if (live) return;
+    if (live || this.replicated(repo.databaseName)) return;
     await repairWhiteboardDocument(repo.db, row.document_id, this.repairs);
   }
   private require(
@@ -444,6 +540,7 @@ export class WhiteboardDocumentSessions {
     const update = new Uint8Array(input);
     return this.run(lease.key, update.byteLength, async () => {
       this.connection(session);
+      await this.mergeReplica(session);
       if (this.blocked(session.value.databaseName, session.value.documentId))
         throw new Error("白板共享提交尚未完成");
       if (lease.seals.size) throw new Error("白板视图已经封存");
@@ -535,6 +632,7 @@ export class WhiteboardDocumentSessions {
       const contracts = await agentContracts();
       return await this.run(lease.key, batch.bytes, async () => {
         const { session } = this.require(leaseId, owner, true);
+        await this.mergeReplica(session);
         signal?.throwIfAborted();
         let revision = this.journal.agentReceipt(lease.key, batch.prefix, batch.batchId);
         alreadySaved = revision !== undefined;
@@ -667,6 +765,7 @@ export class WhiteboardDocumentSessions {
   async flush(leaseId: string, owner: number): Promise<WhiteboardDocumentReceipt> {
     const { lease, session } = this.require(leaseId, owner);
     return this.run(lease.key, 0, async () => {
+      await this.mergeReplica(session);
       this.project(session);
       this.notify(session);
       if (session.error) throw new Error(session.error);
@@ -809,6 +908,7 @@ export class WhiteboardDocumentSessions {
           if (this.opening.get(key) === pending) this.opening.delete(key);
         }
       }
+      await this.mergeReplica(session);
       this.project(session);
       if (session.error) throw new Error(session.error);
       this.evict(key);
@@ -822,6 +922,7 @@ export class WhiteboardDocumentSessions {
         session.value.databaseName === databaseName &&
         ![...this.leases.values()].some(lease => lease.key === key)
       ) {
+        await this.mergeReplica(session);
         this.project(session);
         if (session.error) throw new Error(session.error);
         this.evict(key);

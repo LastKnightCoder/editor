@@ -1,9 +1,10 @@
 import { BrowserWindow } from "electron";
-import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import {
   SOURCE_TYPES,
-  createNodeDocument,
+  createInitialNodeDocument,
+  readDocumentIdentity,
+  validateNodeDocument,
   type CollaborationSession,
   type ContentSessionSnapshot,
   type ContentSessionTarget,
@@ -11,10 +12,12 @@ import {
 } from "@tau/collaboration";
 import databaseModule from "../database";
 import ContentTable from "../tables/content";
+import { ContentDocumentStateTable } from "../tables/content-document-state";
 import { findContentTitle, registerContentSession } from "../collaboration/content-sessions";
 import { localContentHistoryId, localSessionId } from "../collaboration/session-identity";
 import { recoverContentDrafts } from "./recovery";
 import { importClosedContentHistory } from "./closed-content-history";
+import { reconcileContentState } from "./reconcile-content-state";
 import type { ContentOpenContext } from "./sharing";
 import type { ContentDatabase, ContentSessionRuntime } from "./index";
 
@@ -97,6 +100,46 @@ export async function openContent(
   check();
   if (repository.shared()) return runtime.openSharedContent(event, target, check);
 
+  const titles = await reconcileContentState(repository, check, async state => {
+    const observed = repository.head();
+    if (!observed) throw new Error("正文已不存在");
+    const cacheId = localSessionId(db.name, contentId, observed.createdAt);
+    const active = runtime.sessions.get(cacheId);
+    const cached = active
+      ? undefined
+      : runtime.store.db.prepare("SELECT 1 FROM sessions WHERE id=?").get(cacheId)
+        ? runtime.store.load(cacheId)
+        : undefined;
+    const saved = active ?? cached;
+    if (!saved) return;
+    const canonical = ContentDocumentStateTable.restore(state);
+    try {
+      const binding = saved.info.source,
+        actual = readDocumentIdentity(saved.doc),
+        expected = readDocumentIdentity(canonical);
+      if (
+        !binding ||
+        saved.info.mode !== "local" ||
+        binding.librarySourceId !== observed.librarySourceId ||
+        binding.contentDocumentId !== observed.documentId ||
+        binding.contentCreatedAt !== observed.createdAt ||
+        actual.documentId !== expected.documentId ||
+        actual.baselineId !== expected.baselineId ||
+        actual.epoch !== expected.epoch
+      )
+        throw new Error("CONTENT_STATE_CONFLICT: 初始化锚与既有缓存基线不同，原缓存及输入已保留");
+      await validateNodeDocument(saved.doc, expected, undefined, { allowLocalResources: true });
+      check();
+    } finally {
+      canonical.destroy();
+      cached?.doc.destroy();
+    }
+  });
+  for (const entry of titles ?? [])
+    runtime.broadcast(entry.channel, { databaseName: name, [entry.field]: entry.id });
+  check();
+  if (repository.shared()) return runtime.openSharedContent(event, target, check);
+
   const head = repository.head();
   if (!head) throw new Error("内容不存在");
   const id = localSessionId(db.name, contentId, head.createdAt);
@@ -135,6 +178,53 @@ export async function openContent(
       return runtime.openContent(event, target, { db, name }, check);
     }
     const recovered = session;
+    const checkpoint = repository.checkpoint();
+    if (checkpoint) {
+      if (checkpoint.projectionRevision !== head.revision)
+        throw new Error("正文检查点与主库投影尚未对齐，原日志已保留");
+      const canonical = ContentDocumentStateTable.restore(checkpoint);
+      try {
+        await validateNodeDocument(canonical, undefined, undefined, { allowLocalResources: true });
+        check();
+        const current = readDocumentIdentity(session.doc),
+          saved = readDocumentIdentity(canonical);
+        if (
+          current.documentId !== saved.documentId ||
+          current.baselineId !== saved.baselineId ||
+          current.epoch !== saved.epoch
+        ) {
+          runtime.releaseReplacedSession(session, "主库正文已有另一份协同基线，旧日志另行保全");
+          return runtime.openContent(event, target, { db, name }, check);
+        }
+        const assertCurrent = () => {
+          check();
+          if (
+            runtime.sessions.get(id) !== recovered ||
+            recovered.info.source !== source ||
+            repository.shared() ||
+            repository.head()?.revision !== head.revision ||
+            repository.checkpoint()?.hash !== checkpoint.hash
+          )
+            throw new Error("正文在恢复期间已变化，请重试");
+        };
+        assertCurrent();
+        await runtime.contentUpdates().apply(
+          session,
+          {
+            bytes: checkpoint.state.byteLength,
+            build: async () => checkpoint.state,
+            authoritative: true,
+            history: false,
+          },
+          assertCurrent
+        );
+        assertCurrent();
+        source.projectionRevision = head.revision ?? undefined;
+        runtime.store.metadata(session.info);
+      } finally {
+        canonical.destroy();
+      }
+    }
     if (!hasViews() && !session.info.frozen) {
       if (
         runtime.contentState &&
@@ -221,31 +311,41 @@ export async function openContent(
       contentDocumentId: stored.documentId,
       projectionRevision: stored.revision,
     };
-    const title =
-      target.sourceType !== "card" && target.sourceTitle !== undefined
-        ? target.sourceTitle
-        : findContentTitle(db, contentId);
+    const title = findContentTitle(db, contentId);
     const value = { title, content: stored.content, bannerBg: "", bannerPosition: "center" };
-    const prepared = await runtime.assets.prepareLocalDocument(id, value, stored.contracts);
-    check();
-    const doc = await createNodeDocument(
-      { documentId: id, baselineId: randomUUID(), epoch: 0 },
-      prepared,
-      stored.contracts,
-      { allowLocalResources: true }
-    );
+    const checkpoint = repository.checkpoint();
+    if (checkpoint && checkpoint.projectionRevision !== stored.revision)
+      throw new Error("正文检查点与主库投影尚未对齐，原数据已保留");
+    const doc = checkpoint
+      ? ContentDocumentStateTable.restore(checkpoint)
+      : await createInitialNodeDocument(
+          {
+            sourceId: head.librarySourceId,
+            documentId: stored.documentId,
+            revision: stored.revision,
+          },
+          await runtime.assets.prepareLocalDocument(id, value, stored.contracts),
+          stored.contracts,
+          { allowLocalResources: true }
+        );
     try {
+      if (checkpoint)
+        await validateNodeDocument(doc, undefined, undefined, { allowLocalResources: true });
       check();
       if (repository.shared()) return runtime.openSharedContent(event, target, check);
       if (runtime.sessions.has(id)) return runtime.openContent(event, target, { db, name }, check);
       const latest = repository.head();
-      if (!matches(source, latest) || latest?.revision !== stored.revision)
+      if (
+        !matches(source, latest) ||
+        latest?.revision !== stored.revision ||
+        repository.checkpoint()?.hash !== checkpoint?.hash
+      )
         throw new Error("正文在打开期间已变化，请重试");
       const info: CollaborationSession = {
         id,
         mode: "local",
         source,
-        title,
+        title: doc.getText("title").toString(),
         ownerId: "local",
         role: "owner",
         status: "active",
@@ -256,6 +356,14 @@ export async function openContent(
         pending: false,
         leaving: false,
       };
+      if (!checkpoint)
+        repository.commitCheckpoint({
+          documentId: stored.documentId,
+          librarySourceId: head.librarySourceId,
+          revision: stored.revision,
+          checkpoint: ContentDocumentStateTable.capture(doc),
+          expectedTitle: title,
+        });
       runtime.store.create(info, doc);
       session = runtime.restore(info, doc);
     } finally {

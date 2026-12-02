@@ -1,6 +1,6 @@
 -- 已建立来源基线的白板文档；页表只存投影，完整二进制用于从库快照恢复同一 CRDT。
 CREATE TABLE IF NOT EXISTS whiteboard_documents (
-  document_id TEXT PRIMARY KEY,
+  document_id TEXT PRIMARY KEY NOT NULL,
   source_id TEXT NOT NULL,
   baseline_id TEXT NOT NULL,
   epoch INTEGER NOT NULL CHECK(epoch >= 0),

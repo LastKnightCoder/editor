@@ -286,13 +286,13 @@ fn to_json_value(value: ValueRef<'_>) -> Value {
 
 /// 执行期间把连接置为 query_only 并挂超时回调；Drop 时恢复原状态，共享连接不会被污染
 struct ReadOnlyScope<'a> {
-    conn: &'a Connection,
+    conn: &'a mut Connection,
     previous_query_only: bool,
 }
 
 impl<'a> ReadOnlyScope<'a> {
     fn enter(
-        conn: &'a Connection,
+        conn: &'a mut Connection,
         deadline: Instant,
         timed_out: Arc<AtomicBool>,
     ) -> Result<Self, SqlQueryError> {
@@ -302,33 +302,42 @@ impl<'a> ReadOnlyScope<'a> {
             != 0;
         conn.pragma_update(None, "query_only", true)
             .map_err(|e| classify(&e))?;
-        conn.progress_handler(
-            PROGRESS_OPS,
-            Some(move || {
-                if Instant::now() >= deadline {
-                    timed_out.store(true, Ordering::SeqCst);
-                    return true;
-                }
-                false
-            }),
-        );
-        Ok(Self {
+        let scope = Self {
             conn,
             previous_query_only,
-        })
+        };
+        scope
+            .conn
+            .progress_handler(
+                PROGRESS_OPS,
+                Some(move || {
+                    if Instant::now() >= deadline {
+                        timed_out.store(true, Ordering::SeqCst);
+                        return true;
+                    }
+                    false
+                }),
+            )
+            .map_err(|error| classify(&error))?;
+        Ok(scope)
     }
 }
 
 impl Drop for ReadOnlyScope<'_> {
     fn drop(&mut self) {
-        self.conn.progress_handler(0, None::<fn() -> bool>);
+        if let Err(error) = self.conn.progress_handler(0, None::<fn() -> bool>) {
+            eprintln!("清理只读 SQL 超时回调失败: {error}");
+        }
         let _ = self
             .conn
             .pragma_update(None, "query_only", self.previous_query_only);
     }
 }
 
-pub fn execute_read_only(conn: &Connection, input: &SqlQueryInput) -> Result<Value, SqlQueryError> {
+pub fn execute_read_only(
+    conn: &mut Connection,
+    input: &SqlQueryInput,
+) -> Result<Value, SqlQueryError> {
     let started_at = Instant::now();
     let sql = scan_sql(&input.sql)?;
     let max_rows = clamp_option(input.max_rows, DEFAULT_ROWS, 1, MAX_ROWS) as usize;
@@ -341,6 +350,7 @@ pub fn execute_read_only(conn: &Connection, input: &SqlQueryInput) -> Result<Val
     let timed_out = Arc::new(AtomicBool::new(false));
     let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
     let _scope = ReadOnlyScope::enter(conn, deadline, timed_out.clone())?;
+    let conn = &*_scope.conn;
 
     let map_run_error = |error: rusqlite::Error| {
         if timed_out.load(Ordering::SeqCst) || is_interrupted(&error) {
@@ -364,7 +374,6 @@ pub fn execute_read_only(conn: &Connection, input: &SqlQueryInput) -> Result<Val
     }
     let columns: Vec<Value> = statement
         .columns()
-        .iter()
         .map(|column| match column.decl_type() {
             Some(declared) => json!({ "name": column.name(), "declaredType": declared }),
             None => json!({ "name": column.name() }),
@@ -419,11 +428,11 @@ pub fn ai_sql_query(
     input: SqlQueryInput,
 ) -> Result<Value, String> {
     crate::plugin_transport::window_allowed(&window)?;
-    let conn = schema::open_active_database(&app)?;
+    let mut conn = schema::open_active_database(&app)?;
     if conn.database_name() != database {
         return Err("数据库已切换".into());
     }
-    execute_read_only(&conn, &input).map_err(|error| error.to_error_string())
+    execute_read_only(&mut conn, &input).map_err(|error| error.to_error_string())
 }
 
 #[cfg(test)]
@@ -496,10 +505,10 @@ mod tests {
 
     #[test]
     fn truncates_by_max_rows() {
-        let conn = memory_db();
+        let mut conn = memory_db();
         let mut request = input("select id, title from notes order by id");
         request.max_rows = Some(2.0);
-        let result = execute_read_only(&conn, &request).unwrap();
+        let result = execute_read_only(&mut conn, &request).unwrap();
         assert_eq!(result["truncated"], true);
         assert_eq!(result["rowCount"], 2);
         assert_eq!(result["rows"][1]["title"], "b");
@@ -508,24 +517,24 @@ mod tests {
 
     #[test]
     fn binds_positional_and_named_params() {
-        let conn = memory_db();
+        let mut conn = memory_db();
         let mut positional = input("select title from notes where id = ?");
         positional.params = Some(json!([2]));
-        let result = execute_read_only(&conn, &positional).unwrap();
+        let result = execute_read_only(&mut conn, &positional).unwrap();
         assert_eq!(result["rows"][0]["title"], "b");
 
         let mut named =
             input("select title from notes where id = :id or title = @title or title = $other");
         named.params = Some(json!({ "id": 1, "title": "c", "$other": null }));
-        let result = execute_read_only(&conn, &named).unwrap();
+        let result = execute_read_only(&mut conn, &named).unwrap();
         assert_eq!(result["rowCount"], 2);
     }
 
     #[test]
     fn converts_blob_and_large_integer() {
-        let conn = memory_db();
+        let mut conn = memory_db();
         let result = execute_read_only(
-            &conn,
+            &mut conn,
             &input("select data, 9007199254740993 as big from notes where id = 1"),
         )
         .unwrap();
@@ -535,10 +544,10 @@ mod tests {
 
     #[test]
     fn maps_schema_and_syntax_errors() {
-        let conn = memory_db();
-        let err = execute_read_only(&conn, &input("select missing from notes")).unwrap_err();
+        let mut conn = memory_db();
+        let err = execute_read_only(&mut conn, &input("select missing from notes")).unwrap_err();
         assert_eq!(err.code, "SQL_SCHEMA_ERROR");
-        let err = execute_read_only(&conn, &input("select from where")).unwrap_err();
+        let err = execute_read_only(&mut conn, &input("select from where")).unwrap_err();
         assert_eq!(err.code, "SQL_SYNTAX_ERROR");
         assert!(err
             .to_error_string()
@@ -547,12 +556,12 @@ mod tests {
 
     #[test]
     fn times_out_slow_query_and_restores_connection() {
-        let conn = memory_db();
+        let mut conn = memory_db();
         let mut request = input(
             "with recursive r(n) as (select 1 union all select n + 1 from r) select count(*) from r",
         );
         request.timeout_ms = Some(100.0);
-        let err = execute_read_only(&conn, &request).unwrap_err();
+        let err = execute_read_only(&mut conn, &request).unwrap_err();
         assert_eq!(err.code, "SQL_TIMEOUT");
         let query_only: i64 = conn
             .query_row("PRAGMA query_only", [], |row| row.get(0))

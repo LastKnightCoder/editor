@@ -14,6 +14,7 @@ import { getNextTaskEntityId } from "./module-entity-id";
 import type { SqliteRow } from "../../types/table";
 
 import { localEventPoint, eventTimeStorage, type EventZoneInput } from "./calendar-event-time";
+import { localPomodoroCalendarPlan } from "@tau/database-replication/main/pomodoro-calendar-plan";
 
 export default class CalendarEventTable {
   static listEventIds(
@@ -111,6 +112,33 @@ export default class CalendarEventTable {
     data: CreateCalendarEvent,
     source?: EventZoneInput | false
   ): CalendarEvent {
+    return db.transaction(() => this.createEventInTransaction(db, data, source)).immediate();
+  }
+
+  static createTodoMarker(db: Database.Database, data: CreateCalendarEvent): CalendarEvent {
+    this.assertTodoMarkerCalendar(db, data.calendarId);
+    return db
+      .transaction(() => this.createEventInTransaction(db, data, false, "projection"))
+      .immediate();
+  }
+
+  private static assertTodoMarkerCalendar(db: Database.Database, id: number) {
+    if (
+      !db
+        .prepare(
+          "SELECT 1 FROM calendar WHERE id=? AND system_key IN ('todo:deadline','todo:recurring')"
+        )
+        .get(id)
+    )
+      throw new Error("待办标记只能写入待办系统日历");
+  }
+
+  private static createEventInTransaction(
+    db: Database.Database,
+    data: CreateCalendarEvent,
+    source?: EventZoneInput | false,
+    activity: "user" | "projection" = "user"
+  ): CalendarEvent {
     const now = Date.now();
     const independent =
       source !== false &&
@@ -143,7 +171,8 @@ export default class CalendarEventTable {
       ...zoned
     );
 
-    Operation.insertOperation(db, "calendar_event", "insert", res.lastInsertRowid, now);
+    if (activity === "user")
+      Operation.insertOperation(db, "calendar_event", "insert", res.lastInsertRowid, now);
 
     return this.getEventById(db, Number(res.lastInsertRowid));
   }
@@ -220,6 +249,24 @@ export default class CalendarEventTable {
     data: UpdateCalendarEvent,
     source?: EventZoneInput | false
   ): CalendarEvent {
+    return db.transaction(() => this.updateEventInTransaction(db, data, source)).immediate();
+  }
+
+  static updateTodoMarker(db: Database.Database, data: UpdateCalendarEvent): CalendarEvent {
+    this.assertTodoMarkerCalendar(db, data.calendarId);
+    if (!db.prepare("SELECT 1 FROM todo_calendar_mapping WHERE calendar_event_id=?").get(data.id))
+      throw new Error("待办标记来源映射缺失，原日程保留");
+    return db
+      .transaction(() => this.updateEventInTransaction(db, data, false, "projection"))
+      .immediate();
+  }
+
+  private static updateEventInTransaction(
+    db: Database.Database,
+    data: UpdateCalendarEvent,
+    source?: EventZoneInput | false,
+    activity: "user" | "projection" = "user"
+  ): CalendarEvent {
     const now = Date.now();
     const previous = db.prepare("SELECT * FROM calendar_event WHERE id=?").get(data.id) as
       | SqliteRow
@@ -279,14 +326,38 @@ export default class CalendarEventTable {
       data.id
     );
 
-    Operation.insertOperation(db, "calendar_event", "update", data.id, now);
+    if (activity === "user")
+      Operation.insertOperation(db, "calendar_event", "update", data.id, now);
 
     return this.getEventById(db, data.id);
   }
 
   static deleteEvent(db: Database.Database, id: number): number {
-    // 删除关联的详情内容
+    return db.transaction(() => this.deleteEventInTransaction(db, id)).immediate();
+  }
+
+  private static deleteEventInTransaction(db: Database.Database, id: number): number {
     const event = this.getEventById(db, id);
+    const owners = db
+      .prepare(
+        "SELECT s.id AS session_id,s.calendar_plan FROM pomodoro_calendar_mapping m LEFT JOIN pomodoro_sessions s ON s.id=m.pomodoro_session_id WHERE m.calendar_event_id=?"
+      )
+      .safeIntegers(true)
+      .all(id) as { session_id: bigint | null; calendar_plan: string | null }[];
+    if (owners.length > 1 || owners.some(owner => owner.session_id === null))
+      throw new Error("日程的番茄钟来源不能安全解释，原资料保留");
+    for (const owner of owners) {
+      const plan = localPomodoroCalendarPlan(owner.calendar_plan);
+      if (plan === null) continue;
+      const retained = plan.filter(span => span.eventId !== BigInt(id));
+      if (retained.length !== plan.length)
+        db.prepare("UPDATE pomodoro_sessions SET calendar_plan=?,update_time=? WHERE id=?").run(
+          JSON.stringify(retained.map(span => ({ ...span, eventId: String(span.eventId) }))),
+          Date.now(),
+          owner.session_id
+        );
+    }
+    db.prepare("DELETE FROM pomodoro_calendar_mapping WHERE calendar_event_id=?").run(id);
     if (event && event.detailContentId) {
       ContentTable.deleteContent(db, event.detailContentId);
     }
@@ -295,12 +366,22 @@ export default class CalendarEventTable {
 
     const stmt = db.prepare("DELETE FROM calendar_event WHERE id = ?");
     Operation.insertOperation(db, "calendar_event", "delete", id, Date.now());
-    return stmt.run(id).changes;
+    const changed = stmt.run(id).changes;
+    if (!changed) {
+      const retained = db.prepare("DELETE FROM calendar_event_records WHERE id=?").run(id).changes;
+      db.prepare("DELETE FROM calendar_event_origins WHERE calendar_event_id=?").run(id);
+      return retained;
+    }
+    return changed;
   }
 
   static getEventById(db: Database.Database, id: number): CalendarEvent {
     const stmt = db.prepare("SELECT * FROM calendar_event WHERE id = ?");
-    const row = stmt.get(id) as SqliteRow | undefined;
+    const row = (stmt.get(id) ??
+      db
+        .prepare(`SELECT r.* FROM calendar_event_records r WHERE r.id=?
+      AND EXISTS(SELECT 1 FROM pomodoro_calendar_mapping m JOIN pomodoro_sessions s ON s.id=m.pomodoro_session_id WHERE m.calendar_event_id=r.id AND s.calendar_plan IS NOT NULL)`)
+        .get(id)) as SqliteRow | undefined;
     if (!row) {
       throw new Error(`CalendarEvent with id ${id} not found`);
     }

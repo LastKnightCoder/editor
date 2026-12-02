@@ -81,21 +81,21 @@ pub(crate) fn valid_name(name: &str) -> bool {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Chunk {
-    size: u64,
-    sha256: String,
+    pub(crate) size: u64,
+    pub(crate) sha256: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Manifest {
-    format: String,
-    version: u64,
+    pub(crate) format: String,
+    pub(crate) version: u64,
     pub name: String,
     pub size: u64,
     pub root_hash: String,
-    chunks: Vec<Chunk>,
+    pub(crate) chunks: Vec<Chunk>,
 }
 impl Manifest {
-    fn root_payload(&self) -> Vec<u8> {
+    pub(crate) fn root_payload(&self) -> Vec<u8> {
         let mut text = format!(
             "{}:{}\n{}\n{}\n",
             protocol().format,

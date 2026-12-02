@@ -20,6 +20,8 @@ vi.mock("../../services/content-execution", () => ({
 vi.mock("electron");
 vi.mock("../video-note-index-queue");
 
+// EditorKit 的冷加载属于夹具准备，不占用异步等待与事务回滚用例的执行时间。
+import "@/services/editorKit";
 import schema from "../../../../../../packages/db-schema/schema/main.sql?raw";
 import PluginDataTable from "../tables/plugin-data";
 import ContentTable from "../tables/content";

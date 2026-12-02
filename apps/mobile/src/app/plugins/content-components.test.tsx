@@ -19,6 +19,7 @@ const io = vi.hoisted(() => ({
   shared: vi.fn(),
   mention: vi.fn(),
   flush: vi.fn<() => Promise<void>>(async () => undefined),
+  snapshot: { boundary: "host-checkpoint" },
 }));
 vi.mock("../../services/tauri", () => ({ getContentDetail: vi.fn(), updateContent: vi.fn() }));
 vi.mock("@tau/editor", () => ({
@@ -43,14 +44,33 @@ vi.mock("../../services/editorKit", () => ({
 vi.mock("../../hooks/useLocalContentDocument", () => ({
   default: (options: any) => {
     io.local(options);
+    let content = options.content;
     return options.metadata
       ? {
           lineage: `local:${options.metadata.librarySourceId}:${options.metadata.documentId}`,
           history: "external",
           initialValue: options.content,
-          onChange: options.onChange,
+          onChange: (value: Descendant[], contracts: unknown) => {
+            content = value;
+            options.onChange(value, contracts);
+          },
           readonly: !options.canWrite(),
           flush: io.flush,
+          checkpoint: {
+            dirty: true,
+            receive: async () => undefined,
+            save: (write: (payload: unknown) => Promise<ContentDetailResponse>) =>
+              write({
+                contentId: options.metadata.contentId,
+                content,
+                count: 0,
+                contracts: options.metadata.contracts,
+                expectedRevision: options.metadata.revision,
+                expectedDocumentId: options.metadata.documentId,
+                expectedSourceId: options.metadata.librarySourceId,
+                snapshot: io.snapshot,
+              }),
+          },
         }
       : undefined;
   },
@@ -310,12 +330,19 @@ it("本地编辑复用保存协调并携带原版本，不调用活动库直写�
   const options = io.local.mock.calls.at(-1)?.[0];
   expect(options.canWrite()).toBe(true);
   await act(async () => {
-    options.onChange(nodes("修改"), {});
+    currentEditor().document.onChange(nodes("修改"), {});
   });
   await act(async () => {
     for (const guard of guards) expect(await guard()).toBe(true);
   });
-  expect(state.save).toHaveBeenCalledWith(state.context, "7:1", nodes("修改"), {}, "revision");
+  expect(state.save).toHaveBeenCalledWith(
+    state.context,
+    "7:1",
+    nodes("修改"),
+    {},
+    "revision",
+    io.snapshot
+  );
   expect(tauri.updateContent).not.toHaveBeenCalled();
   expect(tauri.getContentDetail).not.toHaveBeenCalled();
   state.setWrite(false);

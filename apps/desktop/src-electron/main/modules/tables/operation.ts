@@ -3,6 +3,68 @@ import { Operation } from "@/types";
 import dayjs from "dayjs";
 import { emitOperationRecorded } from "../operation-events";
 import type { SqliteRow } from "../../types/table";
+import { legacyOperationSubject } from "../database-replication/operation-recovery";
+
+const countFunctions = new WeakMap<Database.Database, Map<string, string>>();
+
+function legacyCountKeys(db: Database.Database): Map<string, string> {
+  let keys = countFunctions.get(db);
+  if (!keys) {
+    const values = new Map<string, string>();
+    db.function("tau_operation_legacy_count_key", { safeIntegers: true }, (id: unknown) => {
+      const key = typeof id === "bigint" ? values.get(String(id)) : undefined;
+      if (key === undefined) throw new Error("历史活动统计材料尚未准备");
+      return key;
+    });
+    countFunctions.set(db, values);
+    keys = values;
+  }
+  return keys;
+}
+
+function countWithLegacyKeys(
+  db: Database.Database,
+  start: number,
+  end: number,
+  read: () => unknown
+) {
+  const keys = legacyCountKeys(db);
+  try {
+    const source =
+      db
+        .prepare("SELECT value FROM schema_meta WHERE key='operation_subject_source'")
+        .pluck()
+        .get() ?? "unprepared-local";
+    if (typeof source !== "string") throw new Error("历史活动统计来源无效");
+    let after: bigint | undefined;
+    for (;;) {
+      const rows = db
+        .prepare(`SELECT id FROM operation WHERE subject IS NULL AND operation_time>=? AND operation_time<?
+        AND COALESCE(length(CAST(operation_content_type AS BLOB)),0)+COALESCE(length(CAST(operation_id AS BLOB)),0)>65536
+        ${after === undefined ? "" : "AND id>?"} ORDER BY id LIMIT 128`)
+        .safeIntegers(true)
+        .pluck()
+        .all(start, end, ...(after === undefined ? [] : [after])) as bigint[];
+      // 驱动不允许在 SQL 函数回调里重入连接；大地址先在有界分页中流式计算。
+      for (const id of rows) {
+        const subject = JSON.parse(legacyOperationSubject(db, source, id)) as {
+          kind: string;
+          source: string;
+          key: unknown;
+        };
+        keys.set(
+          String(id),
+          JSON.stringify([subject.kind, null, null, subject.source, subject.key])
+        );
+      }
+      if (rows.length < 128) break;
+      after = rows.at(-1);
+    }
+    return read();
+  } finally {
+    keys.clear();
+  }
+}
 
 type ParsedOperation = Operation & {
   operationTime: number;
@@ -53,9 +115,7 @@ export default class OperationTable {
     return this.parseOperation(operation);
   }
 
-  /** 每日操作数物化：昨天及以前的聚合结果落库复用，仅实时聚合当年物化水位之后的少量行（通常是今天）。
-   *  安全前提：operation 流水纯追加且时间戳恒为写入时刻，历史日期不会落入新行；
-   *  当年无物化记录时退化为全年实时聚合并惰性回填（一次性）。 */
+  /** 历史日期缓存由实际活动变化失效；日期区间和时区必须与本次读取一致。 */
   static getOperationDailyCounts(
     db: Database.Database,
     year: number
@@ -63,45 +123,67 @@ export default class OperationTable {
     if (!Number.isInteger(year) || year < 100 || year > 9998) {
       throw new Error("无效的统计年份");
     }
-    const yearStart = new Date(year, 0, 1).getTime();
-    const yearEnd = new Date(year + 1, 0, 1).getTime();
-    const yearStartStr = dayjs(yearStart).format("YYYY-MM-DD");
-    const yearEndStr = dayjs(yearEnd).format("YYYY-MM-DD");
-
-    const yearMaterializedMax = (
-      db
-        .prepare("SELECT MAX(date) AS d FROM operation_daily_counts WHERE date >= ? AND date < ?")
-        .get(yearStartStr, yearEndStr) as { d: string | null }
-    ).d;
-    const liveFrom =
-      yearMaterializedMax === null ? yearStart : dayjs(yearMaterializedMax).add(1, "day").valueOf();
-
-    const archived = db
-      .prepare("SELECT date, count FROM operation_daily_counts WHERE date >= ? AND date < ?")
-      .all(yearStartStr, yearEndStr) as Array<{ date: string; count: number }>;
-
-    const live = db
-      .prepare(
-        `SELECT date(operation_time / 1000, 'unixepoch', 'localtime') AS time,
-                COUNT(DISTINCT COALESCE(operation_id, -1)) AS count
-         FROM operation
-         WHERE operation_time >= ? AND operation_time < ?
-         GROUP BY time`
-      )
-      .all(liveFrom, yearEnd) as Array<{ time: string; count: number }>;
-
-    const todayStr = dayjs().format("YYYY-MM-DD");
-    const upsert = db.prepare(
-      `INSERT INTO operation_daily_counts (date, count) VALUES (?, ?)
-       ON CONFLICT(date) DO UPDATE SET count = excluded.count`
-    );
-    for (const row of live) {
-      if (row.time < todayStr) upsert.run(row.time, row.count);
-    }
-
-    return [...archived.map(row => ({ time: row.date, count: row.count })), ...live].sort((a, b) =>
-      b.time.localeCompare(a.time)
-    );
+    legacyCountKeys(db);
+    return db.transaction(() => {
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const today = dayjs().format("YYYY-MM-DD");
+      const cached = new Map(
+        (
+          db
+            .prepare(
+              "SELECT date,count,start_ms,end_ms,time_zone FROM operation_daily_counts WHERE date>=? AND date<?"
+            )
+            .all(
+              dayjs(new Date(year, 0, 1)).format("YYYY-MM-DD"),
+              dayjs(new Date(year + 1, 0, 1)).format("YYYY-MM-DD")
+            ) as {
+            date: string;
+            count: number | bigint;
+            start_ms: number | bigint | null;
+            end_ms: number | bigint | null;
+            time_zone: string | null;
+          }[]
+        ).map(row => [row.date, row])
+      );
+      const count = db
+        .prepare(
+          `SELECT count(DISTINCT CASE WHEN subject IS NULL THEN
+            CASE WHEN COALESCE(length(CAST(operation_content_type AS BLOB)),0)+COALESCE(length(CAST(operation_id AS BLOB)),0)>65536
+              THEN tau_operation_legacy_count_key(id)
+              ELSE json_array('legacy',NULL,NULL,COALESCE((SELECT value FROM schema_meta WHERE key='operation_subject_source'),'unprepared-local'),json_array(typeof(operation_content_type),hex(CAST(operation_content_type AS BLOB)),typeof(operation_id),hex(CAST(operation_id AS BLOB)))) END
+            ELSE json_array(json_extract(subject,'$.kind'),json_extract(subject,'$.table'),json_extract(subject,'$.target'),json_extract(subject,'$.source'),json_extract(subject,'$.key')) END) AS count
+            FROM (SELECT id,subject,operation_content_type,operation_id FROM operation WHERE operation_time>=? AND operation_time<? UNION ALL SELECT NULL,subject,NULL,NULL FROM operation_recovery WHERE operation_time>=? AND operation_time<?)`
+        )
+        .pluck();
+      const save = db.prepare(
+        "INSERT INTO operation_daily_counts(date,count,start_ms,end_ms,time_zone)VALUES(?,?,?,?,?) ON CONFLICT(date)DO UPDATE SET count=excluded.count,start_ms=excluded.start_ms,end_ms=excluded.end_ms,time_zone=excluded.time_zone"
+      );
+      const result: Array<{ time: string; count: number }> = [];
+      const current = new Date(year, 0, 1);
+      while (current.getFullYear() === year) {
+        const start = current.getTime();
+        const time = dayjs(current).format("YYYY-MM-DD");
+        current.setDate(current.getDate() + 1);
+        const end = current.getTime();
+        const known = cached.get(time);
+        const reusable =
+          time < today &&
+          known != null &&
+          known.start_ms !== null &&
+          known.end_ms !== null &&
+          Number(known.start_ms) === start &&
+          Number(known.end_ms) === end &&
+          known.time_zone === timeZone;
+        const value = reusable
+          ? Number(known.count)
+          : Number(countWithLegacyKeys(db, start, end, () => count.get(start, end, start, end)));
+        if (!Number.isSafeInteger(value) || value < 0)
+          throw new Error("活动统计数量不能安全读取，原活动保留");
+        if (time < today && !reusable) save.run(time, value, start, end, timeZone);
+        if (value > 0) result.push({ time, count: value });
+      }
+      return result.reverse();
+    })();
   }
 
   static insertOperation(
@@ -222,12 +304,19 @@ export default class OperationTable {
       const updateOps: Operation[] = [];
 
       operations.forEach(op => {
+        const subject =
+          typeof op.subject === "string"
+            ? (JSON.parse(op.subject) as { kind?: string; target?: unknown })
+            : null;
+        if (subject?.kind !== "entity" || typeof subject.target !== "string") return;
+        const target = Number(subject.target);
+        if (!Number.isSafeInteger(target)) return;
         if (op.operation_action === "insert") {
-          created.push(op.operation_id);
+          created.push(target);
         } else if (op.operation_action === "delete") {
-          deleted.push(op.operation_id);
+          deleted.push(target);
         } else if (op.operation_action === "update") {
-          updateOps.push(op);
+          updateOps.push({ ...op, operation_id: target });
         }
       });
 

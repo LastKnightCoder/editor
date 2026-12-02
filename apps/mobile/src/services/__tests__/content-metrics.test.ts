@@ -1,6 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
+// 编辑器冷加载在收集阶段完成，计数用例只承担准备与提交。
+import "../editorKit";
 import { definePlugin, defineEditorExtension } from "@tau/plugins";
 import { mobileContentPlugins } from "../../app/plugins/content";
+import { NodeTree, createNodeDocument, readNodeDocument, base64ToBytes } from "@tau/collaboration";
+import * as Y from "yjs";
+import { prepareContentContract } from "@tau/db-schema/content-contracts";
+import { ContentSaveSnapshot, type PreparedContentSnapshot } from "../content-document-state";
+import { setActiveDatabase } from "../database-runtime";
 import {
   articleCreate,
   collabProjectContent,
@@ -26,6 +33,7 @@ const invoke = vi.hoisted(() =>
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("../../utils/perf", () => ({ logPerf: vi.fn() }));
 afterEach(() => {
+  setActiveDatabase("");
   mobileContentPlugins.install([]);
   vi.restoreAllMocks();
   invoke.mockReset();
@@ -36,6 +44,199 @@ afterEach(() => {
     segments: [],
     activeDatabase: "a.db",
   });
+});
+
+it("正文新建在资源保全后传递原库作用域，保全过程换库时不提交正文", async () => {
+  setActiveDatabase("input.db");
+  const image = await prepareContentContract("tau.test-image", {
+      type: "image",
+      dataVersion: 1,
+      kind: "block",
+      isVoid: true,
+      resources: [{ path: "url", kind: "image" }],
+    }),
+    content = [
+      {
+        type: "image",
+        tauContract: image.id,
+        url: "~/.editor/resources/source.png",
+        children: [{ type: "formatted", text: "" }],
+      },
+    ],
+    contracts = { [image.id]: image.contract };
+  let switchLibrary = false;
+  invoke.mockImplementation(async command => {
+    if (command === "database_generation") return "generation";
+    if (command === "library_resource") {
+      if (switchLibrary) setActiveDatabase("other.db");
+      return `tau-resource:${"a".repeat(64)}`;
+    }
+    if (command === "create_content") return 7;
+    throw new Error(`unexpected input command ${command}`);
+  });
+  expect(await createContent({ content, contracts })).toBe(7);
+  expect(invoke).toHaveBeenLastCalledWith("create_content", {
+    payload: expect.objectContaining({
+      resourceScope: { expectedDatabaseName: "input.db", expectedGeneration: "generation" },
+      content: [expect.objectContaining({ url: `tau-resource:${"a".repeat(64)}` })],
+    }),
+  });
+  expect(content[0].url).toBe("~/.editor/resources/source.png");
+  invoke.mockClear();
+  switchLibrary = true;
+  await expect(createContent({ content, contracts })).rejects.toThrow("DATABASE_REPLACED");
+  expect(invoke.mock.calls.some(call => call[0] === "create_content")).toBe(false);
+});
+
+it("关闭正文的普通保存使用已保全资源与准确原修订，原输入不被改写", async () => {
+  setActiveDatabase("input.db");
+  const image = await prepareContentContract("tau.test-image", {
+      type: "image",
+      dataVersion: 1,
+      kind: "block",
+      isVoid: true,
+      resources: [{ path: "url", kind: "image" }],
+    }),
+    content = [
+      {
+        type: "image",
+        tauContract: image.id,
+        url: "~/.editor/resources/source.png",
+        children: [{ type: "formatted", text: "" }],
+      },
+    ],
+    contracts = { [image.id]: image.contract };
+  invoke.mockImplementation(async command => {
+    if (command === "database_generation") return "generation";
+    if (command === "library_resource") return `tau-resource:${"b".repeat(64)}`;
+    if (command === "update_content") return {};
+    throw new Error(`unexpected content input ${command}`);
+  });
+  await updateContent({
+    contentId: 7,
+    content,
+    contracts,
+    count: 0,
+    expectedRevision: "original-revision",
+    expectedDocumentId: "document",
+    expectedSourceId: "source",
+  });
+  expect(invoke).toHaveBeenLastCalledWith("update_content", {
+    payload: expect.objectContaining({
+      expectedRevision: "original-revision",
+      expectedDocumentId: "document",
+      expectedSourceId: "source",
+      expectedGeneration: "generation",
+      expectedDatabaseName: "input.db",
+      content: [expect.objectContaining({ url: `tau-resource:${"b".repeat(64)}` })],
+    }),
+  });
+  expect(content[0].url).toBe("~/.editor/resources/source.png");
+});
+
+it("主库命令使用同一捕获候选的正文、契约和状态，不混入调用方较晚的数据", async () => {
+  const paragraph = await prepareContentContract("tau.paragraph", {
+    type: "paragraph",
+    kind: "block",
+    dataVersion: 1,
+  });
+  const doc = await createNodeDocument(
+    { documentId: "body", baselineId: "baseline", epoch: 0 },
+    {
+      title: "",
+      bannerBg: "",
+      bannerPosition: "center",
+      content: [
+        {
+          type: "paragraph",
+          collabId: "p",
+          tauContract: paragraph.id,
+          children: [{ type: "formatted", text: "原文" }],
+        },
+      ],
+    },
+    { [paragraph.id]: paragraph.contract }
+  );
+  const source = {
+    contentId: 7,
+    librarySourceId: "source",
+    documentId: "body",
+    revision: "observed",
+  };
+  const snapshot = ContentSaveSnapshot.capture(doc, source, {
+      database: "",
+      generation: "",
+      version: 0,
+    }),
+    tree = new NodeTree(doc);
+  let delivered:
+    | (PreparedContentSnapshot & {
+        documentState: { cacheReceipt?: { cacheId: string; cacheRevision: string } };
+      })
+    | undefined;
+  invoke.mockImplementation(async (command, args) => {
+    if (command !== "update_content") throw new Error("非预期命令");
+    delivered = (args as { payload: NonNullable<typeof delivered> }).payload;
+    return {
+      ...source,
+      content: delivered.content,
+      contracts: delivered.contracts,
+      stateHash: delivered.documentState.hash,
+      revision: "committed",
+      createTime: 1,
+      updateTime: 2,
+      count: 2,
+      card: null,
+    };
+  });
+  try {
+    tree.insertText("p", 0, "后来输入", {});
+    const cacheReceipt = {
+      cacheId: "local:source:body:generation",
+      cacheRevision: "observed-prefix",
+    };
+    const saving = updateContent({
+      contentId: 7,
+      content: [{ type: "paragraph", children: [{ text: "不应混入" }] }],
+      count: 999,
+      contracts: {},
+      expectedRevision: "unobserved",
+      snapshot,
+      cacheReceipt,
+    });
+    cacheReceipt.cacheRevision = "later-prefix";
+    await saving;
+    if (!delivered) throw new Error("未收到保存载荷");
+    expect(delivered.content[0].children?.[0].text).toBe("原文");
+    expect(delivered.expectedRevision).toBe("observed");
+    expect(delivered.documentState.cacheReceipt?.cacheRevision).toBe("observed-prefix");
+    expect(delivered).not.toHaveProperty("cacheReceipt");
+    const recovered = new Y.Doc({ gc: false });
+    try {
+      Y.applyUpdate(recovered, base64ToBytes(delivered.documentState.state));
+      expect(readNodeDocument(recovered).content).toEqual(delivered.content);
+    } finally {
+      recovered.destroy();
+    }
+    await expect(updateContent({ contentId: 9, content: [], count: 0, snapshot })).rejects.toThrow(
+      "CONTENT_SOURCE_CONFLICT"
+    );
+    await expect(
+      updateContent({
+        contentId: 7,
+        content: [],
+        count: 0,
+        snapshot,
+        writeContext: { database: "", generation: "different-generation", version: 0 },
+      })
+    ).rejects.toThrow("DATABASE_REPLACED");
+    await expect(
+      updateContent({ contentId: 7, content: [], count: 0, cacheReceipt })
+    ).rejects.toThrow("CONTENT_STATE_CONFLICT");
+  } finally {
+    tree.dispose();
+    doc.destroy();
+  }
 });
 
 it("卡片、正文、文章、协作和日记提交使用当前插件规则，忽略调用方旧计数", async () => {

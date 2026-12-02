@@ -517,7 +517,7 @@ mod tests {
         conn
     }
     fn execute(conn: &mut Connection, plugin: &str, request: Value) -> Result<Value, String> {
-        let tx = conn.transaction().map_err(sql_error)?;
+        let tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
         let result = write(&tx, plugin, &request)?;
         tx.commit().map_err(sql_error)?;
         Ok(result)
@@ -550,7 +550,7 @@ mod tests {
         plugin: &str,
         operation: i64,
     ) -> Result<Value, String> {
-        let tx = conn.transaction().map_err(sql_error)?;
+        let tx = crate::database::capture::transaction(&conn).map_err(sql_error)?;
         let result = restore(&tx, plugin, operation)?;
         tx.commit().map_err(sql_error)?;
         Ok(result)

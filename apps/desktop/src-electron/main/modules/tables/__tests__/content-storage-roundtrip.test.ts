@@ -1,4 +1,4 @@
-import { readContractDictionary } from "../../content-contract-store";
+import { readContractDictionary } from "@tau/database-replication/main/content-contract-store";
 // @vitest-environment node
 import Database from "better-sqlite3";
 import { execFile } from "node:child_process";
@@ -9,13 +9,36 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ContentNode } from "@tau/collaboration";
+import {
+  createNodeDocument,
+  createInitialNodeDocument,
+  NodeTree,
+  readDocumentIdentity,
+  readNodeDocument,
+  contentProjectionsEqual,
+  type ContentNode,
+} from "@tau/collaboration";
+import * as Y from "yjs";
+import {
+  ContentSaveSnapshot,
+  normalizeContentStateRead,
+  observedContentStateHash,
+  type ContentStateReadResponse,
+  type ContentDocumentStateResponse,
+} from "../../../../../../mobile/src/services/content-document-state";
+import type { ContentDetailResponse } from "../../../../../../mobile/src/types";
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
+import { prepareContentContract } from "@tau/db-schema/content-contracts";
 import schema from "@tau/db-schema/schema/main.sql?raw";
 import { getContentLength } from "@/utils/helper";
 import { restoreContentBinding } from "../../collaboration/content-repository";
 import { SqliteContentProjection } from "../../content-runtime/sqlite-content-projection";
+import { LocalContentSource } from "../../content-runtime/local-content-source";
+import { reconcileContentState } from "../../content-runtime/reconcile-content-state";
+import { LibraryHistory } from "../../content-runtime/library-history";
 import { ContentDocumentTable } from "../content-document";
+import { ContentDocumentStateTable } from "../content-document-state";
+import { ContentDocumentIntents } from "../content-document-intents";
 import { ContentDocumentBlocks } from "../content-document-blocks";
 
 vi.mock("electron");
@@ -253,6 +276,41 @@ describe.runIf(process.env.TAU_CONTENT_STORAGE_ROUNDTRIP === "1")(
           countRules: "roundtrip-v1",
         });
         assertMain(initial, fixture, fixture.desktopInitial, fixture.counts.initial, 5);
+        const identity = {
+          documentId: fixture.documentId,
+          baselineId: "roundtrip-content-baseline",
+          epoch: 0,
+        };
+        let checkpointHash: string | undefined;
+        if (!shared) {
+          const doc = await createNodeDocument(
+            identity,
+            {
+              title: "保留文章标题",
+              bannerBg: "",
+              bannerPosition: "center",
+              content: fixture.desktopInitial,
+            },
+            fixture.contracts,
+            { allowLocalResources: true }
+          );
+          try {
+            const checkpoint = ContentDocumentStateTable.capture(doc);
+            const current = ContentDocumentTable.read(initial, fixture.contentId);
+            if (!current) throw new Error("往返正文缺少当前修订");
+            initial.transaction(() =>
+              ContentDocumentStateTable.commit(
+                initial,
+                fixture.contentId,
+                current.revision,
+                checkpoint
+              )
+            )();
+            checkpointHash = checkpoint.hash;
+          } finally {
+            doc.destroy();
+          }
+        }
         expect(
           initial.prepare("SELECT content FROM contents WHERE id=?").get(fixture.contentId)
         ).toEqual({ content: null });
@@ -310,6 +368,11 @@ describe.runIf(process.env.TAU_CONTENT_STORAGE_ROUNDTRIP === "1")(
         const returned = new Database(path);
         cleanup.push(() => returned.open && returned.close());
         assertMain(returned, fixture, fixture.mobileExpected, fixture.counts.mobile, 4);
+        if (checkpointHash) {
+          expect(ContentDocumentStateTable.read(returned, fixture.contentId)?.hash).toBe(
+            checkpointHash
+          );
+        }
         for (const table of [
           "content_document_blocks",
           "content_document_node_blocks",
@@ -368,6 +431,7 @@ describe.runIf(process.env.TAU_CONTENT_STORAGE_ROUNDTRIP === "1")(
         expect(mobile.content).toEqual(fixture.mobileExpected);
         const blocks = {
           documentId: fixture.documentId,
+          title: "",
           expectedRevision: mobile.revision,
           contracts: fixture.contracts,
           blocks: [structuredClone(fixture.desktopExpected[0])],
@@ -406,6 +470,24 @@ describe.runIf(process.env.TAU_CONTENT_STORAGE_ROUNDTRIP === "1")(
           assertDataTables(returned, true);
         } else ContentDocumentBlocks.commit(returned, fixture.contentId, blocks);
         assertMain(returned, fixture, fixture.desktopExpected, fixture.counts.desktop, 5);
+        if (!shared) {
+          await reconcileContentState(
+            new LocalContentSource(returned, "roundtrip", fixture.contentId),
+            () => undefined
+          );
+          const checkpoint = ContentDocumentStateTable.read(returned, fixture.contentId);
+          if (!checkpoint) throw new Error("真实 Rust 往返后缺少协同检查点");
+          const restored = ContentDocumentStateTable.restore(checkpoint);
+          try {
+            expect(readDocumentIdentity(restored)).toMatchObject(identity);
+            expect(readNodeDocument(restored).content).toMatchObject(fixture.desktopExpected);
+            expect(checkpoint.projectionRevision).toBe(
+              ContentDocumentTable.read(returned, fixture.contentId)?.revision
+            );
+          } finally {
+            restored.destroy();
+          }
+        }
         expect(readEntities()).toEqual(entities);
         expect(
           returned.prepare("SELECT id,ref_count FROM white_board_contents ORDER BY id").all()
@@ -442,4 +524,461 @@ describe.runIf(process.env.TAU_CONTENT_STORAGE_ROUNDTRIP === "1")(
       330_000
     );
   }
+);
+
+it.runIf(process.env.TAU_CONTENT_STORAGE_ROUNDTRIP === "1").each([false, true])(
+  "移动保存候选经真实 Rust 原子提交，晚到输入、只改状态和仅删除保持正确基线（首笔后台：%s）",
+  async initialCold => {
+    const directory = mkdtempSync(join(tmpdir(), "tau-content-storage-roundtrip-"));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const path = join(directory, "roundtrip.db"),
+      database = new Database(path);
+    cleanup.push(() => database.open && database.close());
+    database.exec(schema);
+    const generation = crypto.randomUUID(),
+      content = [structuredClone(baseline.desktopInitial[0])];
+    database
+      .prepare("INSERT INTO schema_meta(key,value,updated_at) VALUES('local_generation',?,1)")
+      .run(generation);
+    database
+      .prepare("INSERT INTO library_identity VALUES(1,?,?,NULL,1)")
+      .run(baseline.sourceId, baseline.libraryBaselineId);
+    database
+      .prepare(
+        "INSERT INTO contents(id,create_time,update_time,content,count,ref_count) VALUES(7,1,2,'[]',0,1)"
+      )
+      .run();
+    ContentDocumentTable.commit(
+      database,
+      7,
+      { documentId: baseline.documentId, contracts: baseline.contracts, content },
+      { installDocument: true, count: getContentLength(content as never) }
+    );
+    const initial = ContentDocumentTable.read(database, 7);
+    if (!initial) throw new Error("缺少初始正文");
+    const projected = structuredClone(content);
+    const leaf = projected[0].children?.[0];
+    if (!leaf) throw new Error("缺少初始文本");
+    delete leaf.type;
+    ContentDocumentBlocks.commit(database, 7, {
+      documentId: baseline.documentId,
+      expectedRevision: initial.revision,
+      contracts: baseline.contracts,
+      blocks: projected,
+      order: projected.map(node => String(node.collabId)),
+      count: nodes => getContentLength(nodes as never),
+      countRules: "candidate-count-rules",
+    });
+    let initialTime = database.prepare("SELECT update_time FROM contents WHERE id=7").pluck().get();
+    let initialBlocks = database
+      .prepare("SELECT * FROM content_document_blocks WHERE content_id=7")
+      .all();
+    let initialLayout = 5,
+      initialOperations = 0;
+    const head = ContentDocumentTable.read(database, 7);
+    if (!head) throw new Error("缺少初始正文");
+    const doc = await createInitialNodeDocument(
+      { sourceId: baseline.sourceId, documentId: baseline.documentId, revision: head.revision },
+      {
+        title: initialCold ? "" : "原有标题",
+        bannerBg: "",
+        bannerPosition: "center",
+        content: head.content,
+      },
+      baseline.contracts,
+      { allowLocalResources: true }
+    );
+    const tree = new NodeTree(doc),
+      block = String(content[0].collabId);
+    const insertOwners = () =>
+      database.exec(`INSERT INTO articles(id,title,create_time,update_time,content_id) VALUES(1,'原有标题',1,1,7);
+      INSERT INTO project_item(id,title,content_id,create_time,update_time) VALUES(2,'原有标题',7,1,1);`);
+    if (!initialCold) insertOwners();
+    expect(ContentDocumentStateTable.read(database, 7)).toBeUndefined();
+    let checkpoint: ContentDocumentStateResponse | undefined;
+    let receipt:
+      | {
+          document: ContentDetailResponse;
+          checkpoint: ContentDocumentStateResponse;
+          operations: number;
+        }
+      | undefined;
+    const exchange = async (value: Record<string, unknown> | Record<string, unknown>[]) => {
+      const context = (item: Record<string, unknown>) => ({
+        ...item,
+        contentId: 7,
+        expectedDatabaseName: "roundtrip",
+        expectedGeneration: generation,
+      });
+      writeFileSync(
+        join(directory, "prepared-state.json"),
+        JSON.stringify(Array.isArray(value) ? value.map(context) : context(value))
+      );
+      const rust = await execute(
+        "cargo",
+        [
+          "test",
+          "--offline",
+          "--locked",
+          "--manifest-path",
+          join(root, "apps/mobile/src-tauri/Cargo.toml"),
+          "--lib",
+          "database::content_state::tests::desktop_prepared_snapshot_roundtrip",
+          "--",
+          "--ignored",
+          "--exact",
+          "--nocapture",
+        ],
+        {
+          cwd: root,
+          timeout: 300_000,
+          maxBuffer: 4 * 1024 * 1024,
+          env: { ...process.env, TAU_CONTENT_STORAGE_ROUNDTRIP_DB: path },
+        }
+      );
+      expect(rust.stdout).toMatch(/test result: ok\. 1 passed; 0 failed/);
+      const result = JSON.parse(readFileSync(join(directory, "state-receipt.json"), "utf8")) as {
+        document: ContentDetailResponse;
+        checkpoint: ContentStateReadResponse;
+        operations: number;
+      };
+      const checkpoint = await normalizeContentStateRead(result.checkpoint, {
+        sourceId: baseline.sourceId,
+        documentId: baseline.documentId,
+      });
+      if (!checkpoint) throw new Error("缺少原生正文状态或初始化锚");
+      return { ...result, checkpoint };
+    };
+    try {
+      for (let step = 0; step < 9; step++) {
+        let coldVersions: { id: string; content: ContentNode[] }[] = [];
+        let expectedInitialHistory: unknown;
+        if (step === 0) {
+          const extra = await prepareContentContract("candidate.heading", {
+            type: "header",
+            kind: "block",
+            dataVersion: 1,
+          });
+          await tree.installContracts({ [extra.id]: extra.contract }, {});
+        } else if (step === 1) tree.insertText(block, 0, "已捕获", {});
+        else if (step <= 3) doc.getText("title").insert(0, `标题${step}`);
+        else if (step === 4) {
+          const vector = Y.encodeStateVector(doc);
+          tree.deleteText(block, 0, 1, {});
+          expect(Y.encodeStateVector(doc)).toEqual(vector);
+        }
+        if (step === 5) database.exec("UPDATE project_item SET title='原生队列改名' WHERE id=2");
+        if (step === 6) {
+          tree.insertText(block, 0, "本机未投影", {});
+          const stored = ContentDocumentTable.read(database, 7);
+          if (!stored) throw new Error("缺少冷写来源");
+          const changed = structuredClone(stored.content);
+          const last = changed[0].children?.at(-1);
+          if (!last || typeof last.text !== "string") throw new Error("缺少冷写文本");
+          last.text += "后台";
+          ContentDocumentTable.commit(
+            database,
+            7,
+            { ...stored, content: changed },
+            {
+              projection: true,
+              expectedRevision: stored.revision,
+              count: getContentLength(changed as never),
+            }
+          );
+        }
+        if (step === 0 && initialCold) {
+          const current = ContentDocumentTable.read(database, 7);
+          if (!current) throw new Error("缺少未初始化原投影");
+          const versions: ContentNode[][] = [],
+            commands: Record<string, unknown>[] = [];
+          let changed = structuredClone(current.content);
+          for (let index = 0; index < 2; index++) {
+            changed = structuredClone(changed);
+            const last = changed[0].children?.at(-1);
+            if (!last || typeof last.text !== "string") throw new Error("缺少首笔后台文本");
+            last.text += `首笔后台${index}`;
+            commands.push({
+              content: changed,
+              contracts: current.contracts,
+              count: getContentLength(changed as never),
+              expectedSourceId: baseline.sourceId,
+              expectedDocumentId: baseline.documentId,
+              expectedRevision: current.revision,
+            });
+            versions.push(changed);
+          }
+          const raw = await exchange(commands);
+          expect(raw.document.stateHash ?? undefined).toBeUndefined();
+          expect(raw.checkpoint.initial?.kind).toBe("initial");
+          expect(
+            raw.checkpoint.intents?.map(intent => JSON.parse(intent.payload).after.content)
+          ).toEqual(versions);
+          coldVersions = (raw.checkpoint.intents ?? []).map((intent, index) => ({
+            id: intent.id,
+            content: versions[index],
+          }));
+          insertOwners();
+          checkpoint = {
+            ...raw.checkpoint,
+            intents: ContentDocumentIntents.read(database, 7).filter(
+              intent => intent.kind !== "initial"
+            ),
+          };
+          receipt = { ...raw, checkpoint };
+          initialTime = database
+            .prepare("SELECT update_time FROM contents WHERE id=7")
+            .pluck()
+            .get();
+          initialBlocks = database
+            .prepare("SELECT * FROM content_document_blocks WHERE content_id=7")
+            .all();
+          initialLayout = 4;
+          initialOperations = raw.operations;
+        }
+        if (step >= 7) {
+          if (!checkpoint) throw new Error("缺少已有原生检查点");
+          const baseHash = checkpoint.hash;
+          const current = ContentDocumentTable.read(database, 7);
+          if (!current) throw new Error("缺少真实 Rust 冷写基准");
+          const commands: Record<string, unknown>[] = [],
+            versions: ContentNode[][] = [];
+          let changed = structuredClone(current.content);
+          const rounds = process.env.TAU_CONTENT_INTENT_STRESS === "1" ? 160 : 2;
+          for (let index = 0; index < rounds; index++) {
+            changed = structuredClone(changed);
+            const original = changed.find(node => node.collabId === block),
+              text = original?.children?.at(-1);
+            if (!text || typeof text.text !== "string") throw new Error("缺少真实 Rust 冷写文本");
+            text.text += `原生${step}-${index}`;
+            if (rounds > 2 && original) {
+              if (index % 9 === 1)
+                changed.push({ ...structuredClone(original), collabId: `new-${step}-${index}` });
+              if (index % 9 === 4 && changed.length > 1) {
+                const position = changed.findIndex(node => node.collabId !== block);
+                if (position >= 0) changed.splice(position, 1);
+              }
+              if (index % 5 === 3) changed.reverse();
+            }
+            commands.push({
+              content: changed,
+              contracts: current.contracts,
+              count: getContentLength(changed as never),
+              expectedSourceId: baseline.sourceId,
+              expectedDocumentId: baseline.documentId,
+              expectedRevision: current.revision,
+            });
+            versions.push(changed);
+          }
+          const raw = await exchange(commands);
+          expect(raw.checkpoint.hash).toBe(baseHash);
+          expect(
+            raw.checkpoint.intents?.map(intent => JSON.parse(intent.payload).after.content)
+          ).toEqual(versions);
+          coldVersions = (raw.checkpoint.intents ?? []).map((intent, index) => ({
+            id: intent.id,
+            content: versions[index],
+          }));
+          receipt = raw;
+          checkpoint = raw.checkpoint;
+          tree.insertText(block, 0, `原生写入期间的本机输入${step}`, {});
+          if (step === 8) {
+            if (!receipt) throw new Error("缺少跨端恢复投影");
+            const mobile = await (
+              await ContentSaveSnapshot.reconcile(
+                receipt.document,
+                { database: "roundtrip", generation, version: 0 },
+                checkpoint
+              )
+            ).prepare();
+            await reconcileContentState(
+              new LocalContentSource(database, "roundtrip", 7),
+              () => undefined
+            );
+            const restored = ContentDocumentStateTable.read(database, 7);
+            if (!restored) throw new Error("桌面未提交原生冷写检查点");
+            expect(restored.hash).toBe(mobile.documentState.hash);
+            Y.applyUpdate(doc, restored.state);
+            checkpoint = { ...restored, state: Buffer.from(restored.state).toString("base64") };
+          }
+        }
+        const observed = ContentDocumentTable.read(database, 7);
+        if (!observed) throw new Error("缺少保存观察头");
+        const source = {
+          contentId: 7,
+          librarySourceId: baseline.sourceId,
+          documentId: baseline.documentId,
+          revision: observed.revision,
+          stateHash: observedContentStateHash(checkpoint),
+          documentTitle: receipt?.document.documentTitle ?? "原有标题",
+        };
+        let snapshot: ContentSaveSnapshot;
+        if (step >= 5 || checkpoint?.initial) {
+          if (!checkpoint) throw new Error("缺少恢复检查点");
+          const pending = ContentDocumentIntents.read(database, 7).filter(
+            intent => intent.kind !== "initial"
+          );
+          const actual = {
+            ...receipt?.document,
+            ...source,
+            createTime: 1,
+            updateTime: 2,
+            card: null,
+            count: 0,
+            content: observed.content as ContentDetailResponse["content"],
+            contracts: observed.contracts,
+            stateIntent: pending.at(-1)?.id,
+          };
+          const recovered = await ContentSaveSnapshot.reconcile(
+            actual,
+            { database: "roundtrip", generation, version: 0 },
+            { ...checkpoint, intents: pending }
+          );
+          const prepared = await recovered.prepare();
+          if (step === 0 && initialCold) {
+            const clone = join(directory, "desktop-initial.db");
+            await database.backup(clone);
+            const other = new Database(clone);
+            try {
+              other.pragma("foreign_keys=ON");
+              await reconcileContentState(
+                new LocalContentSource(other, "roundtrip", 7),
+                () => undefined,
+                () => undefined
+              );
+              expect(ContentDocumentStateTable.read(other, 7)?.hash).toBe(
+                prepared.documentState.hash
+              );
+              expectedInitialHistory = other
+                .prepare(
+                  "SELECT version_key,json_extract(previous_id,'$[1]') AS previous_key,checkpoint,metadata,state FROM content_history_versions WHERE document_id=? ORDER BY sequence"
+                )
+                .all(baseline.documentId)
+                .map(row => {
+                  const item = row as { metadata: string };
+                  return { ...item, metadata: JSON.parse(item.metadata) };
+                });
+              expect(other.pragma("foreign_key_check")).toEqual([]);
+            } finally {
+              other.close();
+            }
+          }
+          Y.applyUpdate(doc, Buffer.from(prepared.documentState.state, "base64"));
+          snapshot = recovered.withDocument(doc);
+        } else
+          snapshot = ContentSaveSnapshot.capture(
+            doc,
+            source,
+            { database: "roundtrip", generation, version: 0 },
+            { base: checkpoint }
+          );
+        const prepared = await snapshot.prepare();
+        if (step === 1) tree.insertText(block, 0, "等待期间的输入", {});
+        const previous = receipt;
+        const contentOperations = database
+          .prepare("SELECT COUNT(*) FROM operation WHERE operation_content_type='content'")
+          .pluck()
+          .get();
+        receipt = await exchange({
+          ...prepared,
+          count: getContentLength(prepared.content as never),
+        });
+        if (!receipt) throw new Error("缺少原生提交回执");
+        await snapshot.assertCommitted(receipt.document);
+        expect(database.prepare("SELECT title FROM articles WHERE id=1").pluck().get()).toBe(
+          prepared.documentState.title
+        );
+        expect(database.prepare("SELECT title FROM project_item WHERE id=2").pluck().get()).toBe(
+          prepared.documentState.title
+        );
+        expect(database.prepare("SELECT intent_id FROM content_document_intents").all()).toEqual(
+          []
+        );
+        if (expectedInitialHistory) {
+          const nativeHistory = database
+            .prepare(
+              "SELECT version_key,json_extract(previous_id,'$[1]') AS previous_key,checkpoint,metadata,state FROM content_history_versions WHERE document_id=? ORDER BY sequence"
+            )
+            .all(baseline.documentId)
+            .map(row => {
+              const item = row as { metadata: string };
+              return { ...item, metadata: JSON.parse(item.metadata) };
+            });
+          expect(nativeHistory).toEqual(expectedInitialHistory);
+        }
+        const history = new LibraryHistory(database);
+        for (const version of coldVersions) {
+          const sequence = database
+            .prepare(
+              "SELECT sequence FROM content_history_versions WHERE document_id=? AND version_key=?"
+            )
+            .pluck()
+            .get(baseline.documentId, `op:content-intent:${version.id}`) as number;
+          expect(Number.isSafeInteger(sequence)).toBe(true);
+          const restored = history.replay(baseline.documentId, sequence);
+          try {
+            expect(
+              contentProjectionsEqual(readNodeDocument(restored).content, version.content)
+            ).toBe(true);
+          } finally {
+            restored.destroy();
+          }
+        }
+        const restored = ContentDocumentStateTable.restore({
+          state: Buffer.from(receipt.checkpoint.state, "base64"),
+          hash: receipt.checkpoint.hash,
+        });
+        try {
+          expect(Y.encodeStateAsUpdate(restored)).toEqual(
+            new Uint8Array(Buffer.from(prepared.documentState.state, "base64"))
+          );
+          expect(readNodeDocument(restored).content).toEqual(prepared.content);
+          if (step === 0) {
+            expect(
+              database.prepare("SELECT update_time FROM contents WHERE id=7").pluck().get()
+            ).toBe(initialTime);
+            expect(
+              database.prepare("SELECT * FROM content_document_blocks WHERE content_id=7").all()
+            ).toEqual(initialBlocks);
+            expect(
+              database
+                .prepare("SELECT format_version FROM content_documents WHERE content_id=7")
+                .pluck()
+                .get()
+            ).toBe(initialLayout);
+            expect(receipt.operations).toBe(initialOperations);
+          }
+          if (step === 1) expect(JSON.stringify(prepared.content)).not.toContain("等待期间的输入");
+          if (step === 5) expect(restored.getText("title").toString()).toBe("原生队列改名");
+          if (step === 6) {
+            expect(JSON.stringify(prepared.content)).toContain("本机未投影");
+            expect(JSON.stringify(prepared.content)).toContain("后台");
+          }
+          if (step >= 7)
+            expect(JSON.stringify(prepared.content)).toContain(`原生写入期间的本机输入${step}`);
+          if (step === 3 && previous) {
+            expect(receipt.document.revision).toBe(previous.document.revision);
+            expect(receipt.document.updateTime).toBe(previous.document.updateTime);
+            expect(receipt.operations).toBe(previous.operations + 2);
+            expect(
+              database
+                .prepare("SELECT COUNT(*) FROM operation WHERE operation_content_type='content'")
+                .pluck()
+                .get()
+            ).toBe(contentOperations);
+            expect(receipt.checkpoint.hash).not.toBe(previous.checkpoint.hash);
+          }
+        } finally {
+          restored.destroy();
+        }
+        checkpoint = receipt.checkpoint;
+      }
+      expect(database.pragma("foreign_key_check")).toEqual([]);
+      expect(database.pragma("integrity_check", { simple: true })).toBe("ok");
+    } finally {
+      tree.dispose();
+      doc.destroy();
+    }
+  },
+  process.env.TAU_CONTENT_INTENT_STRESS === "1" ? 600_000 : 330_000
 );

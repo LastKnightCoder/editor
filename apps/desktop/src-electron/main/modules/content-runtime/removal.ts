@@ -173,13 +173,30 @@ export function removeView(runtime: ContentSessionRuntime, viewId: string) {
   if (awareness) removeAwarenessStates(awareness, view.clientIds, "view-closed");
   const session = runtime.sessions.get(view.documentId);
   if (session?.info.mode !== "local") return;
+  scheduleIdleClose(runtime, session);
+}
+
+export function scheduleIdleClose(
+  runtime: ContentSessionRuntime,
+  session: RuntimeSession,
+  checkScope?: () => void
+) {
+  if (session.info.mode !== "local") return;
   const closure = {};
   runtime.idleClosures.set(session, closure);
-  const idle = () =>
-    runtime.idleClosures.get(session) === closure &&
-    runtime.sessions.get(session.info.id) === session &&
-    !session.info.frozen &&
-    ![...runtime.views.values()].some(entry => entry.documentId === session.info.id);
+  const idle = () => {
+    try {
+      checkScope?.();
+    } catch {
+      return false;
+    }
+    return (
+      runtime.idleClosures.get(session) === closure &&
+      runtime.sessions.get(session.info.id) === session &&
+      !session.info.frozen &&
+      ![...runtime.views.values()].some(entry => entry.documentId === session.info.id)
+    );
+  };
   setTimeout(() => {
     if (!idle()) return;
     void runtime

@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::models::{
@@ -326,6 +326,30 @@ pub fn query_card_detail(conn: &Connection, card_id: i64) -> Result<CardDetailRe
     })
 }
 
+pub(super) fn find_content_title(
+    conn: &Connection,
+    content_id: i64,
+) -> Result<Option<String>, String> {
+    let mut owned = false;
+    for table in ["articles", "project_item"] {
+        let title: Option<String> = conn
+            .query_row(
+                &format!("SELECT title FROM {table} WHERE content_id=?1 ORDER BY id LIMIT 1"),
+                [content_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("DB_OPEN_FAILED: 正文标题读取失败: {e}"))?;
+        if let Some(title) = title {
+            owned = true;
+            if !title.is_empty() {
+                return Ok(Some(title));
+            }
+        }
+    }
+    Ok(owned.then(String::new))
+}
+
 pub fn query_content_detail(
     conn: &Connection,
     content_id: i64,
@@ -425,6 +449,16 @@ pub fn query_content_detail(
         .optional()
         .map_err(|e| format!("DB_OPEN_FAILED: 资料库来源读取失败: {e}"))?;
     Ok(ContentDetailResponse {
+        document_title: find_content_title(conn, id)?,
+        state_intent: conn.query_row("SELECT intent_id FROM content_document_intents WHERE content_id=?1 ORDER BY sequence DESC LIMIT 1", [id], |row| row.get(0)).optional().map_err(|e| format!("DB_OPEN_FAILED: 正文意图水位读取失败: {e}"))?,
+        state_hash: conn
+            .query_row(
+                "SELECT state_hash FROM content_document_states WHERE content_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("DB_OPEN_FAILED: 正文协同摘要读取失败: {e}"))?,
         library_source_id,
         contracts,
         revision,
@@ -468,4 +502,3 @@ pub fn query_cards_overview(
         items: to_card_items(rows),
     })
 }
-use rusqlite::OptionalExtension;

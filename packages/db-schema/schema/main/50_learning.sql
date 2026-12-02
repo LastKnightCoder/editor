@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS todo_item (
           is_archived INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0,1)),
           create_time INTEGER NOT NULL,
           update_time INTEGER NOT NULL
-        , type TEXT NOT NULL DEFAULT 'normal', start_at INTEGER, remind_before INTEGER, priority TEXT NOT NULL DEFAULT 'none' CHECK(priority IN ('none','low','medium','high')), tags TEXT NOT NULL DEFAULT '[]');
+        , type TEXT NOT NULL DEFAULT 'normal', start_at INTEGER, remind_before INTEGER, priority TEXT NOT NULL DEFAULT 'none' CHECK(priority IN ('none','low','medium','high')), tags TEXT NOT NULL DEFAULT '[]', document_task_origin TEXT);
 CREATE TABLE IF NOT EXISTS todo_note_link (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         todo_id INTEGER NOT NULL,
@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS todo_note_link (
         sort_index INTEGER NOT NULL DEFAULT 0,
         create_time INTEGER NOT NULL,
         update_time INTEGER NOT NULL
+        , document_task_origin TEXT
       );
 CREATE TABLE IF NOT EXISTS todo_recurrence (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -108,7 +109,8 @@ CREATE TABLE IF NOT EXISTS pomodoro_sessions (
         update_time INTEGER NOT NULL,
         bound_event_id INTEGER,
         bound_todo_id INTEGER,
-        bound_title TEXT
+          bound_title TEXT,
+          calendar_plan TEXT
       );
 CREATE TABLE IF NOT EXISTS pomodoro_calendar_mapping (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -124,7 +126,7 @@ CREATE TABLE IF NOT EXISTS calendar_group (
         order_index INTEGER DEFAULT 0,
         create_time INTEGER NOT NULL,
         update_time INTEGER NOT NULL
-      , parent_group_id INTEGER DEFAULT NULL);
+      , parent_group_id INTEGER DEFAULT NULL, system_key TEXT);
 CREATE TABLE IF NOT EXISTS calendar (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         create_time INTEGER NOT NULL,
@@ -136,7 +138,7 @@ CREATE TABLE IF NOT EXISTS calendar (
         pinned INTEGER DEFAULT 0,
         visible INTEGER DEFAULT 1,
         order_index INTEGER DEFAULT 0
-      , group_id INTEGER DEFAULT NULL);
+      , group_id INTEGER DEFAULT NULL, system_key TEXT);
 CREATE TABLE IF NOT EXISTS calendar_event (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         create_time INTEGER NOT NULL,
@@ -157,7 +159,7 @@ CREATE TABLE IF NOT EXISTS calendar_event (
         end_time_zone TEXT
       );
 CREATE TABLE IF NOT EXISTS weread_notebook (
-        book_id TEXT PRIMARY KEY,
+        book_id TEXT PRIMARY KEY NOT NULL,
         title TEXT NOT NULL,
         author TEXT,
         cover TEXT,
@@ -197,7 +199,7 @@ CREATE TABLE IF NOT EXISTS weread_notebook (
         updated_at INTEGER NOT NULL
       );
 CREATE TABLE IF NOT EXISTS weread_config (
-        key TEXT PRIMARY KEY,
+        key TEXT PRIMARY KEY NOT NULL,
         value TEXT,
         updated_at INTEGER NOT NULL
       );
@@ -221,7 +223,7 @@ CREATE TABLE IF NOT EXISTS excerpt (
       );
 -- 摘录提供方：来源名称持久化，插件停用或卸载后、移动端仍可显示
 CREATE TABLE IF NOT EXISTS excerpt_provider (
-        source_type TEXT PRIMARY KEY,
+        source_type TEXT PRIMARY KEY NOT NULL,
         label TEXT NOT NULL,
         update_time INTEGER NOT NULL
       );
@@ -230,13 +232,21 @@ INSERT INTO excerpt_provider (source_type, label, update_time)
   ON CONFLICT(source_type) DO NOTHING;
 -- 网页：浏览器伴读标注或存过笔记的页面索引。显示名 = COALESCE(custom_title, page_title)，同步写进该页 excerpt.source_title
 CREATE TABLE IF NOT EXISTS web_page (
-        url TEXT PRIMARY KEY,                 -- 页面键，同 excerpt.source_key（去掉 hash 的 URL）
+        url TEXT PRIMARY KEY NOT NULL,                 -- 页面键，同 excerpt.source_key（去掉 hash 的 URL）
         host TEXT NOT NULL,
         page_title TEXT NOT NULL DEFAULT '',  -- 网页最近一次上报的标题
         custom_title TEXT,                    -- 用户起的名，NULL 为未改名
         create_time INTEGER NOT NULL,
         update_time INTEGER NOT NULL
       );
+-- 展示名由网页元信息决定，原始摘录行保留来源快照。
+CREATE VIEW IF NOT EXISTS excerpt_display AS
+SELECT e.id,e.source_type,e.source_key,
+  CASE WHEN p.url IS NOT NULL THEN COALESCE(p.custom_title,p.page_title) ELSE e.source_title END AS source_title,
+  e.external_id,e.quote,e.note,e.anchor,e.color,e.source_time,e.create_time,
+  CASE WHEN p.url IS NOT NULL THEN MAX(e.update_time,p.update_time) ELSE e.update_time END AS update_time,
+  e.is_deleted,e.location,e.url
+FROM excerpt e LEFT JOIN web_page p ON e.source_type='web' AND p.url=e.source_key;
 CREATE TABLE IF NOT EXISTS flashcard_decks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
@@ -266,6 +276,8 @@ CREATE TABLE IF NOT EXISTS flashcards (
         reference_summary TEXT,
         create_time INTEGER NOT NULL,
         update_time INTEGER NOT NULL,
+        schedule_seed TEXT,
+        suspended INTEGER NOT NULL DEFAULT 0 CHECK(suspended IN (0,1)),
         FOREIGN KEY(deck_id) REFERENCES flashcard_decks(id)
       );
 CREATE TABLE IF NOT EXISTS flashcard_reviews (
@@ -278,6 +290,7 @@ CREATE TABLE IF NOT EXISTS flashcard_reviews (
         stability REAL NOT NULL DEFAULT 0,
         difficulty REAL NOT NULL DEFAULT 0,
         notes TEXT,
+        schedule_version INTEGER,
         FOREIGN KEY(card_id) REFERENCES flashcards(id),
         FOREIGN KEY(deck_id) REFERENCES flashcard_decks(id)
       );

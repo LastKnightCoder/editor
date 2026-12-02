@@ -22,6 +22,7 @@ import {
 import { WEB_EXCERPT_SOURCE, type Excerpt } from "@/entity/excerpt/types";
 import { normalizeWebPageUrl, parseWebPagePayload, WEB_PAGE_LIMITS } from "@/entity/excerpt/web";
 import databaseModule from "../database";
+import { prepareReplicaContentInput } from "../content-runtime/resource-input";
 import { broadcastDatabaseChange } from "../database-notifications";
 import ExcerptTable, { WEB_EXCERPT_SYNCED_EVENT } from "../tables/excerpt";
 import CardTable from "../tables/card";
@@ -187,10 +188,13 @@ export async function saveNote(raw: unknown): Promise<{ cardId: number }> {
   const db = currentDatabase();
   const title = WebPageTable.previewTouchTitle(db, url, pageTitle) || url;
 
-  const document = (await contentExecutor.execute({
-    operation: "prepare-content",
-    input: { nodes: [...structuredClone(content), sourceParagraph(title, url)] as never },
-  })) as Pick<IContent, "content" | "contracts">;
+  const document = await prepareReplicaContentInput(
+    db,
+    (await contentExecutor.execute({
+      operation: "prepare-content",
+      input: { nodes: [...structuredClone(content), sourceParagraph(title, url)] as never },
+    })) as Pick<IContent, "content" | "contracts">
+  );
   if (!db.open || databaseModule.getCurrentDatabase() !== db)
     throw new Error("准备笔记期间资料库已切换，请重新保存");
   const card = db.transaction(() => {

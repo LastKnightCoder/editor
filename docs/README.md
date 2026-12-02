@@ -6,22 +6,23 @@
 
 记录职责、依赖、协议、数据流与系统约束，原地维护当前事实。修复经过、验证成绩、迁移批次与局部实现细节不在架构文档累计。
 
-| 文档                                                 | 范围                                 |
-| ---------------------------------------------------- | ------------------------------------ |
-| [桌面架构](./architecture/desktop/)                  | 壳层、Page、宿主、数据与业务域边界   |
-| [设计系统](./architecture/design-system.md)          | 主题契约、运行时与公共 UI 的职责     |
-| [国际化](./architecture/i18n.md)                     | 语言运行时、词典所有权与展示边界     |
-| [AI 入口与能力](./architecture/ai-capabilities.md)   | 各场景模型、Skill、工具与审批范围    |
-| [子 Agent](./architecture/subagents.md)              | 身份、执行、权限、消息与持久化       |
-| [正文持久化](./architecture/content-storage.md)      | 文档身份、主库投影、业务持有与历史   |
-| [实时协作](./architecture/collaboration.md)          | 共享协议、回执、资源及身份           |
-| [宿主分块同步](./architecture/storage-sync.md)       | 资料库、资源与会话文件同步           |
-| [实时查询数据库](./architecture/query-database.md)   | 只读执行、刷新、定义与宿主适配       |
-| [跨端 RPC](./architecture/platform-rpc.md)           | 命令契约、平台能力与 Web 适配        |
-| [移动架构](./architecture/mobile.md)                 | 页面栈、资源生命周期、键盘与原生宿主 |
-| [跨端插件宿主](./architecture/plugin-portability.md) | 包协议、权限、内容和平台装配         |
-| [浏览器伴读](./architecture/browser-companion.md)    | 配对、授权、页面数据和桌面通信       |
-| [插件窗口图示](./architecture/plugin-windows.html)   | 窗口模块与通信时序                   |
+| 文档                                                     | 范围                                 |
+| -------------------------------------------------------- | ------------------------------------ |
+| [桌面架构](./architecture/desktop/)                      | 壳层、Page、宿主、数据与业务域边界   |
+| [设计系统](./architecture/design-system.md)              | 主题契约、运行时与公共 UI 的职责     |
+| [国际化](./architecture/i18n.md)                         | 语言运行时、词典所有权与展示边界     |
+| [AI 入口与能力](./architecture/ai-capabilities.md)       | 各场景模型、Skill、工具与审批范围    |
+| [子 Agent](./architecture/subagents.md)                  | 身份、执行、权限、消息与持久化       |
+| [正文持久化](./architecture/content-storage.md)          | 文档身份、主库投影、业务持有与历史   |
+| [实时协作](./architecture/collaboration.md)              | 共享协议、回执、资源及身份           |
+| [宿主分块同步](./architecture/storage-sync.md)           | 资料库、资源与会话文件同步           |
+| [数据库增量复制](./architecture/database-replication.md) | 通用事件、身份、耐久、合并与传输边界 |
+| [实时查询数据库](./architecture/query-database.md)       | 只读执行、刷新、定义与宿主适配       |
+| [跨端 RPC](./architecture/platform-rpc.md)               | 命令契约、平台能力与 Web 适配        |
+| [移动架构](./architecture/mobile.md)                     | 页面栈、资源生命周期、键盘与原生宿主 |
+| [跨端插件宿主](./architecture/plugin-portability.md)     | 包协议、权限、内容和平台装配         |
+| [浏览器伴读](./architecture/browser-companion.md)        | 配对、授权、页面数据和桌面通信       |
+| [插件窗口图示](./architecture/plugin-windows.html)       | 窗口模块与通信时序                   |
 
 包级内核说明就近维护：[Database](/packages/database/docs/architecture.md)、[Whiteboard](/packages/whiteboard/docs/architecture.md)、[Editor](/packages/editor/docs/architecture.md)、[正文绑定](/packages/editor-collab/README.md)、[Markdown](/packages/markdown/README.md)、[AI](/packages/ai/README.md)、[主题](/packages/themes/README.md)与 [UI](/packages/ui/README.md)。作者接口以 [SDK 文档](/plugins/tau-plugin-template/docs/portability.md)为准。
 
@@ -76,6 +77,8 @@
 
 按 [任务收尾规则](./tasks/README.md)维护目标、方案、决策、进度和验证；完成或放弃后评估事实变化、退役任务并更新索引。期限 90 天。
 
+[通用数据库增量同步](./tasks/database-sync/README.md) 收敛通用存储契约、存量库改造、跨端驱动与原位更新的实施方案。
+
 [存量界面三语迁移](./tasks/i18n-migration/README.md) 记录按功能闭环推进的替换批次、词典归属、每批验收和后续计划。
 
 [画框性能](./tasks/whiteboard-frame-performance/README.md) 记录 1× / 2× / 4× CPU 降速的实际位移验收、提交优化与尚未达标的结构操作。
@@ -91,8 +94,6 @@
 [白板思维导图增强](./tasks/whiteboard-mindmap.md) 记录多种布局、快捷键与 Markdown 互转、概要/外框/联系线的分批方案与验证。
 
 [平板适配](./tasks/tablet-layout.md) 记录窗口三档、左导航条、浮层居中与宽屏排版的方案、批次与验证。
-
-[桌面与移动正文 Yjs 合并同步](./tasks/content-sync/README.md) 记录三种同步偏好、共同 Yjs 基线、正文状态发布、两端适配与一致性验证方案。
 
 ## notes/ — 一次性产物
 

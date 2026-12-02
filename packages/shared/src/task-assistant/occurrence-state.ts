@@ -18,6 +18,12 @@ export function patchOccurrenceState(
   if (patch.skipped !== undefined) result.skipped = patch.skipped;
   if (patch.completed === true) result.skipped = false;
   if (patch.skipped === true) result.completedAt = null;
+  if (
+    (result.completedAt != null || result.skipped === true) &&
+    state.completedAt == null &&
+    state.skipped !== true
+  )
+    result.completionCreatedAt = now;
   if ("scheduledAt" in patch) result.scheduledAt = patch.scheduledAt;
   return result;
 }

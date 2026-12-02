@@ -110,6 +110,7 @@
   "control.share": "Start sharing",
   "control.hint": "Share this content for live editing on other devices. It stays here so you can keep writing.",
   "asset.hint": "Videos are not uploaded to the collaboration server. Files missing on the contributor’s device cannot be shared either",
+  "asset.pending": "Attachment is syncing. Playback will become available when it arrives",
   "asset.video": "Video is not shared. It can only be played on the device that added it",
   "asset.audio": "Audio is not shared. It can only be played on the device that added it",
   "control.pendingHint": "Pausing local editing, uploading attachments, and creating the shared document…"

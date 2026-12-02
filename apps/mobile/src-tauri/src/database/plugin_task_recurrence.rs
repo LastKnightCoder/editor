@@ -24,6 +24,7 @@ pub(super) fn patch_state(
         return Err("实例状态补丁无效".into());
     }
     let mut result = state.clone();
+    let now = common::now_millis();
     for key in ["completed", "skipped"] {
         if fields.contains_key(key) && !patch[key].is_boolean() {
             return Err("实例状态须为布尔值".into());
@@ -35,7 +36,7 @@ pub(super) fn patch_state(
                 .get("completedAt")
                 .filter(|v| !v.is_null())
                 .cloned()
-                .unwrap_or(json!(common::now_millis()))
+                .unwrap_or(json!(now))
         } else {
             Value::Null
         };
@@ -48,6 +49,12 @@ pub(super) fn patch_state(
     }
     if patch["skipped"] == true {
         result["completedAt"] = Value::Null;
+    }
+    if (!result["completedAt"].is_null() || result["skipped"] == true)
+        && state["completedAt"].is_null()
+        && state["skipped"] != true
+    {
+        result["completionCreatedAt"] = json!(now);
     }
     if let Some(time) = fields.get("scheduledAt") {
         if !time.is_null() {
@@ -188,17 +195,58 @@ pub(super) fn store(
 ) -> Result<(), String> {
     let id = row["id"].as_i64().ok_or("任务身份缺失")?;
     let created = row["create_time"].as_i64().ok_or("任务身份缺失")?;
+    let fallback = !conn.query_row("SELECT EXISTS(SELECT 1 FROM todo_recurrence_history WHERE todo_item_id=?1 AND todo_created_at=?2)",params![id,created],|r|r.get::<_,bool>(0)).map_err(sql_error)?;
+    let previous = if fallback {
+        Some(plugin_tasks::metadata(conn, row, zone)?)
+    } else {
+        None
+    };
+    let legacy = conn
+        .query_row(
+            "SELECT create_time,update_time FROM todo_recurrence WHERE todo_item_id=?1",
+            [id],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .map_err(sql_error)?;
     for (key, state) in states.as_object().ok_or("实例状态无效")? {
         let (series, date) = key.rsplit_once('/').ok_or("实例身份无效")?;
         conn.execute("INSERT INTO todo_occurrence_override VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(todo_item_id,todo_created_at,series_id,occurrence_date) DO UPDATE SET state_json=excluded.state_json,update_time=excluded.update_time",params![id,created,series,date,state.to_string(),common::now_millis()]).map_err(sql_error)?;
     }
-    if !conn.query_row("SELECT EXISTS(SELECT 1 FROM todo_recurrence_history WHERE todo_item_id=?1 AND todo_created_at=?2)",params![id,created],|r|r.get::<_,bool>(0)).map_err(sql_error)? {
-        if let Some((rule,time))=conn.query_row("SELECT id,create_time FROM todo_recurrence WHERE todo_item_id=?1",[id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).optional().map_err(sql_error)? {conn.execute("DELETE FROM todo_occurrence_override WHERE todo_item_id=?1 AND todo_created_at=?2 AND series_id=?3",params![id,created,format!("native:{rule}:{time}")]).map_err(sql_error)?;}
+    if fallback {
+        if let Some((rule, time)) = conn
+            .query_row(
+                "SELECT id,create_time FROM todo_recurrence WHERE todo_item_id=?1",
+                [id],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .map_err(sql_error)?
+        {
+            conn.execute("DELETE FROM todo_occurrence_override WHERE todo_item_id=?1 AND todo_created_at=?2 AND series_id=?3",params![id,created,format!("native:{rule}:{time}")]).map_err(sql_error)?;
+        }
     }
     let segments = segments.as_array().ok_or("规则分段无效")?;
+    let mut retained_baselines = std::collections::BTreeSet::new();
     for segment in segments {
+        let retained_baseline = previous
+            .as_ref()
+            .and_then(|value| value["segments"].as_array())
+            .is_some_and(|rows| {
+                rows.iter().any(|value| {
+                    value["seriesId"] == segment["seriesId"]
+                        && value["effectiveDate"] == segment["effectiveDate"]
+                        && normalize_rule(&value["rule"]) == normalize_rule(&segment["rule"])
+                })
+            });
+        let now = common::now_millis();
+        if retained_baseline {
+            if let Some(series) = segment["seriesId"].as_str() {
+                retained_baselines.insert(series);
+            }
+        }
         conn.execute(
-            "INSERT INTO todo_recurrence_history VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(todo_item_id,todo_created_at,effective_date) DO UPDATE SET rule_json=excluded.rule_json WHERE todo_recurrence_history.rule_json IS NOT excluded.rule_json",
+            "INSERT INTO todo_recurrence_history(series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time,rule_create_time,rule_update_time) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(todo_item_id,todo_created_at,effective_date) DO UPDATE SET rule_json=excluded.rule_json,rule_create_time=coalesce(todo_recurrence_history.rule_create_time,excluded.rule_create_time),rule_update_time=excluded.rule_update_time WHERE todo_recurrence_history.rule_json IS NOT excluded.rule_json",
             params![
                 segment["seriesId"].as_str(),
                 id,
@@ -209,7 +257,9 @@ pub(super) fn store(
                 } else {
                     Some(segment["rule"].to_string())
                 },
-                common::now_millis()
+                now,
+                legacy.map(|value|value.0),
+                if retained_baseline {legacy.map(|value|value.1).unwrap_or(now)} else {now}
             ],
         )
         .map_err(sql_error)?;
@@ -251,6 +301,27 @@ pub(super) fn store(
         } else {
             conn.execute("INSERT INTO todo_recurrence(todo_item_id,type,interval,weekdays,month_day,year_month,year_day,exclude_holidays,start_date,end_date,max_occurrences,create_time,update_time) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)",params![id,rule["type"].as_str(),rule["interval"].as_i64(),rule.get("weekdays").filter(|v|!v.is_null()).map(Value::to_string),rule["monthDay"].as_i64(),rule["yearMonth"].as_i64(),rule["yearDay"].as_i64(),rule["excludeHolidays"]==true,start,end,rule["maxOccurrences"].as_i64(),common::now_millis()]).map_err(sql_error)?;
         }
+        let materialized = conn
+            .query_row(
+                "SELECT create_time,update_time FROM todo_recurrence WHERE todo_item_id=?1",
+                [id],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .map_err(sql_error)?;
+        let series = current.and_then(|value| value["seriesId"].as_str());
+        let update_time = if series.is_some_and(|value| retained_baselines.contains(value)) {
+            legacy.map(|value| value.1).unwrap_or(materialized.1)
+        } else {
+            materialized.1
+        };
+        if update_time != materialized.1 {
+            conn.execute(
+                "UPDATE todo_recurrence SET update_time=?1 WHERE todo_item_id=?2",
+                params![update_time, id],
+            )
+            .map_err(sql_error)?;
+        }
+        conn.execute("UPDATE todo_recurrence_history SET rule_create_time=?1,rule_update_time=?2 WHERE series_id=?3 AND (rule_create_time IS NOT ?1 OR rule_update_time IS NOT ?2)",params![materialized.0,update_time,series]).map_err(sql_error)?;
     } else {
         conn.execute("DELETE FROM todo_recurrence_completion WHERE recurrence_id IN (SELECT id FROM todo_recurrence WHERE todo_item_id=?1)",[id]).map_err(sql_error)?;
         conn.execute("DELETE FROM todo_recurrence WHERE todo_item_id=?1", [id])
@@ -460,15 +531,19 @@ mod tests {
         ))
         .unwrap();
         let zone = CalendarTimeZone(chrono_tz::Asia::Shanghai);
-        for case in cases.as_array().unwrap() {
+        let cases = cases.as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
             let result = patch_state(&case["state"], &case["patch"], zone);
             if case["reject"] == true {
                 assert!(result.is_err());
             } else {
                 let mut result = result.unwrap();
-                if case["expected"]["completedAt"] == "now" {
-                    assert!(result["completedAt"].as_i64().is_some_and(|v| v > 0));
-                    result["completedAt"] = json!("now");
+                for key in ["completedAt", "completionCreatedAt"] {
+                    if case["expected"][key] == "now" {
+                        assert!(result[key].as_i64().is_some_and(|v| v > 0));
+                        result[key] = json!("now");
+                    }
                 }
                 assert_eq!(result, case["expected"]);
             }

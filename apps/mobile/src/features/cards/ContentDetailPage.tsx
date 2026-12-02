@@ -226,11 +226,14 @@ export function ContentDetailPage(props: ContentDetailPageProps) {
     issue: saveIssue,
     handleEditorContentChange,
     flushNow,
+    handleStateChange,
+    acceptInitialized,
   } = useEditContent(props.contentId, {
     refreshKey: props.refreshKey,
     beforeSave: async () => {
       await localDocumentRef.current?.flush();
     },
+    checkpoint: () => localDocumentRef.current?.checkpoint,
     // 绑定协作后只由会话落库，未就绪时不创建独立写入分支。
     saveMode: editMode === "local" ? "direct" : false,
     canWrite: () => editMode === "local",
@@ -251,6 +254,9 @@ export function ContentDetailPage(props: ContentDetailPageProps) {
         contracts: saved.contracts,
         revision: saved.revision,
         documentId: saved.documentId,
+        stateHash: saved.stateHash,
+        stateIntent: saved.stateIntent,
+        documentTitle: saved.documentTitle,
       }));
       props.onSaved?.(saved);
     },
@@ -296,6 +302,8 @@ export function ContentDetailPage(props: ContentDetailPageProps) {
     content,
     metadata: detail ?? undefined,
     version: syncVersion,
+    onInitialized: acceptInitialized,
+    onStateChange: handleStateChange,
     canWrite: () => editMode === "local",
     onChange: (value, contracts) => {
       handleEditorContentChange(value, contracts);

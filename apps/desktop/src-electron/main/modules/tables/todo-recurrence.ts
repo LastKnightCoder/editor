@@ -159,6 +159,7 @@ export default class TodoRecurrenceTable {
           start_date: number;
           end_date: number | null;
           max_occurrences: number | null;
+          create_time: number;
         }
       | undefined;
 
@@ -231,14 +232,16 @@ export default class TodoRecurrenceTable {
         const segment = segments.at(-1);
         if (!segment) throw new Error("周期分段为空，无法写入历史");
         db.prepare(
-          `INSERT INTO todo_recurrence_history VALUES (?,?,?,?,?,?) ON CONFLICT(todo_item_id,todo_created_at,effective_date)
-          DO UPDATE SET rule_json=excluded.rule_json`
+          `INSERT INTO todo_recurrence_history(series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time,rule_create_time,rule_update_time) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(todo_item_id,todo_created_at,effective_date)
+          DO UPDATE SET rule_json=excluded.rule_json,rule_create_time=excluded.rule_create_time,rule_update_time=excluded.rule_update_time`
         ).run(
           segment.seriesId,
           ref.todoId,
           ref.createdAt,
           segment.effectiveDate,
           JSON.stringify(segment.rule),
+          now,
+          cur.create_time,
           now
         );
       }
@@ -278,10 +281,15 @@ export default class TodoRecurrenceTable {
     const ref = { kind: "todo" as const, todoId, createdAt: row.create_time };
     const segment = amendSegments(independentSegments(db, ref), localDate(Date.now()), null).at(-1);
     if (!segment) throw new Error("周期分段为空，无法终止历史");
+    const rule = db
+      .prepare("SELECT create_time FROM todo_recurrence WHERE todo_item_id=?")
+      .pluck()
+      .get(todoId) as number | undefined;
+    const now = Date.now();
     db.prepare(
-      `INSERT INTO todo_recurrence_history VALUES (?,?,?,?,NULL,?) ON CONFLICT(todo_item_id,todo_created_at,effective_date)
-      DO UPDATE SET rule_json=NULL`
-    ).run(segment.seriesId, todoId, ref.createdAt, segment.effectiveDate, Date.now());
+      `INSERT INTO todo_recurrence_history(series_id,todo_item_id,todo_created_at,effective_date,rule_json,create_time,rule_create_time,rule_update_time) VALUES (?,?,?,?,NULL,?,?,?) ON CONFLICT(todo_item_id,todo_created_at,effective_date)
+      DO UPDATE SET rule_json=NULL,rule_create_time=coalesce(todo_recurrence_history.rule_create_time,excluded.rule_create_time),rule_update_time=excluded.rule_update_time`
+    ).run(segment.seriesId, todoId, ref.createdAt, segment.effectiveDate, now, rule ?? null, now);
   }
 
   // 计算下一个周期日期

@@ -1,5 +1,7 @@
 {
   "title": "编辑历史",
+  "resources.unavailable": "部分附件没有可验证的历史副本，原版本已保留",
+  "resources.pending": "附件正在同步，收到后会更新预览",
   "empty": "暂无编辑记录",
   "loading": "载入中…",
   "older": "加载更早记录",

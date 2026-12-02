@@ -1,4 +1,10 @@
 import type { ContentContractDictionary } from "@tau/db-schema/content-contracts";
+import type { PomodoroNoteRequest, PomodoroNotePage } from "@tau/db-schema/pomodoro";
+import {
+  normalizeContentStateRead,
+  type ContentSaveSnapshot,
+  type ContentStateReadResponse,
+} from "./content-document-state";
 import { countTextWords } from "@tau/db-schema/content-metrics";
 import { mobileContentMetrics, mobileContentPlugins } from "../app/plugins/content";
 import type { SettingCompat } from "../types";
@@ -271,15 +277,215 @@ export function getContentDetail(contentId: number) {
   return trackedInvoke<ContentDetailResponse>("get_content_detail", { contentId });
 }
 
+export async function prepareOperationPage(
+  context: import("./content-write-context").ContentWriteContext,
+  options: { afterId?: string; limit?: number } = {}
+) {
+  assertContentWriteContext(context);
+  const page = await trackedInvoke<{
+    afterId: string;
+    hasMore: boolean;
+    prepared: number;
+    recovered: number;
+    issues: readonly { id: string; reason: string }[];
+  }>("prepare_operation_page", {
+    payload: {
+      expectedDatabaseName: context.database,
+      expectedGeneration: context.generation,
+      afterId: options.afterId ?? null,
+      limit: options.limit ?? 500,
+    },
+  });
+  assertContentWriteContext(context);
+  return page;
+}
+
+export async function prepareOperationBackgroundPage(
+  context: import("./content-write-context").ContentWriteContext,
+  options: { afterId?: string; limit?: number } = {}
+) {
+  assertContentWriteContext(context);
+  const page = await trackedInvoke<
+    import("@tau/db-schema/operation-subject").OperationPreparationProgress
+  >("prepare_operation_background_page", {
+    payload: {
+      expectedDatabaseName: context.database,
+      expectedGeneration: context.generation,
+      afterId: options.afterId ?? null,
+      limit: options.limit ?? 128,
+    },
+  });
+  assertContentWriteContext(context);
+  return page;
+}
+
+export async function readContentPreparationPage(
+  context: import("./content-write-context").ContentWriteContext,
+  options: { after?: number; limit?: number; pendingOnly?: boolean } = {}
+) {
+  assertContentWriteContext(context);
+  const page = await trackedInvoke<{ contentIds: number[]; after: number; hasMore: boolean }>(
+    "read_content_preparation_page",
+    {
+      payload: {
+        expectedDatabaseName: context.database,
+        expectedGeneration: context.generation,
+        after: options.after ?? 0,
+        limit: options.limit ?? 8,
+        pendingOnly: options.pendingOnly ?? true,
+      },
+    }
+  );
+  assertContentWriteContext(context);
+  return page;
+}
+
+export async function prepareContentHistory(
+  context: ContentWriteContext,
+  detail: ContentDetailResponse
+) {
+  assertContentWriteContext(context);
+  if (!detail.documentId || !detail.librarySourceId || !detail.revision || !detail.stateHash)
+    throw new Error("CONTENT_STATE_CONFLICT: 历史准备缺少已提交正文状态");
+  const { prepareHistoryCachePrefix } = await import("./content-history-preparation");
+  const cachePrefix = await prepareHistoryCachePrefix(detail, context, {
+    readState: () => readContentState(detail, context),
+    readCache: id => collabReadCache(id, { preserveCorrupt: true }),
+    check: () => assertContentWriteContext(context),
+  });
+  const result = await trackedInvoke<{
+    phase: "prepared" | "pending" | "migration-required";
+    prepared: boolean;
+  }>("prepare_content_history", {
+    payload: {
+      expectedDatabaseName: context.database,
+      expectedGeneration: context.generation,
+      contentId: detail.contentId,
+      expectedCreatedAt: detail.createTime,
+      expectedSourceId: detail.librarySourceId,
+      expectedDocumentId: detail.documentId,
+      expectedRevision: detail.revision,
+      expectedStateHash: detail.stateHash,
+      cachePrefix,
+    },
+  });
+  assertContentWriteContext(context);
+  if (!result.prepared) return result;
+  const { prepareHistoryResources } = await import("./content-history-resources");
+  const scope = {
+    expectedDatabaseName: context.database,
+    expectedGeneration: context.generation,
+    contentId: detail.contentId,
+    expectedCreatedAt: detail.createTime,
+    expectedSourceId: detail.librarySourceId,
+    expectedDocumentId: detail.documentId,
+  };
+  const ready = await prepareHistoryResources({
+    read: () => trackedInvoke("read_content_history_resources", { payload: scope }),
+    commit: value =>
+      trackedInvoke("commit_content_history_resources", { payload: { scope, ...value } }),
+    check: () => assertContentWriteContext(context),
+  });
+  return ready ? result : { phase: "pending" as const, prepared: false };
+}
+
+export async function prepareLibraryResource(
+  context: ContentWriteContext,
+  sourceId: string | undefined,
+  reference: string,
+  field = ""
+) {
+  assertContentWriteContext(context);
+  const { isSafeResource } = await import("@tau/collaboration");
+  assertContentWriteContext(context);
+  if (isSafeResource(reference, field) && !reference.startsWith("tau-collab")) return reference;
+  const prepared = await trackedInvoke<string>("library_resource", {
+    payload: {
+      scope: {
+        expectedDatabaseName: context.database,
+        expectedGeneration: context.generation,
+        expectedSourceId: sourceId,
+      },
+      action: "prepare",
+      reference,
+    },
+  });
+  assertContentWriteContext(context);
+  return prepared;
+}
+
+export async function resolveLibraryResource(
+  reference: string,
+  scope?: { context: ContentWriteContext; sourceId: string }
+) {
+  const context = scope?.context ?? (await captureContentWriteContext());
+  assertContentWriteContext(context);
+  const path = await trackedInvoke<string | null>("library_resource", {
+    payload: {
+      scope: {
+        expectedDatabaseName: context.database,
+        expectedGeneration: context.generation,
+        ...(scope ? { expectedSourceId: scope.sourceId } : {}),
+      },
+      action: "resolve",
+      reference,
+    },
+  });
+  assertContentWriteContext(context);
+  if (!path) throw new Error("RESOURCE_PENDING: 附件尚未完整接收");
+  return path;
+}
+
+export async function readContentState(
+  detail: ContentDetailResponse,
+  writeContext?: ContentWriteContext
+) {
+  const context = writeContext ?? (await captureContentWriteContext());
+  assertContentWriteContext(context);
+  if (!detail.librarySourceId || !detail.documentId || !detail.revision)
+    throw new Error("正文来源身份尚未建立");
+  const result = await trackedInvoke<ContentStateReadResponse | null>("read_content_state", {
+    payload: {
+      contentId: detail.contentId,
+      expectedDatabaseName: context.database,
+      expectedGeneration: context.generation,
+      expectedSourceId: detail.librarySourceId,
+      expectedDocumentId: detail.documentId,
+      expectedRevision: detail.revision,
+    },
+  });
+  assertContentWriteContext(context);
+  const normalized = await normalizeContentStateRead(result, {
+    sourceId: detail.librarySourceId,
+    documentId: detail.documentId,
+  });
+  assertContentWriteContext(context);
+  return normalized;
+}
+
 async function prepareCreatedContent(
   content: readonly unknown[],
   contracts?: ContentContractDictionary
 ) {
+  const context = await captureContentWriteContext();
   const { getMobileContentKit } = await import("./editorKit");
   const catalog = await mobileContentPlugins.prepareEditorContracts(
     getMobileContentKit().extensions
   );
-  return catalog.createDocument(content as import("slate").Descendant[], contracts);
+  assertContentWriteContext(context);
+  const document = await catalog.createDocument(content as import("slate").Descendant[], contracts);
+  const { prepareLibraryContentResources } = await import("./library-content-resources");
+  const prepared = await prepareLibraryContentResources(document.content, document.contracts, {
+    prepare: (reference, field) => prepareLibraryResource(context, undefined, reference, field),
+    check: () => assertContentWriteContext(context),
+  });
+  return {
+    ...prepared,
+    resourceScope: {
+      expectedDatabaseName: context.database,
+      expectedGeneration: context.generation,
+    },
+  };
 }
 
 export async function createQuickCard(params: {
@@ -300,6 +506,8 @@ export async function createQuickCard(params: {
 }
 
 export async function updateContent(params: {
+  snapshot?: ContentSaveSnapshot;
+  cacheReceipt?: ContentCacheReceipt;
   writeContext?: ContentWriteContext;
   contentId: number;
   content: unknown[];
@@ -309,19 +517,58 @@ export async function updateContent(params: {
   expectedDocumentId?: string;
   expectedSourceId?: string;
 }) {
-  const context = params.writeContext ?? (await captureContentWriteContext());
+  const cacheReceipt = params.cacheReceipt && Object.freeze({ ...params.cacheReceipt });
+  if (cacheReceipt && !params.snapshot)
+    throw new Error("CONTENT_STATE_CONFLICT: 缓存前缀需要准确正文候选");
+  const context =
+    params.snapshot?.context ?? params.writeContext ?? (await captureContentWriteContext());
+  if (
+    params.snapshot &&
+    params.writeContext &&
+    (params.writeContext.database !== context.database ||
+      params.writeContext.generation !== context.generation ||
+      params.writeContext.version !== context.version)
+  )
+    throw new Error("DATABASE_REPLACED: 保存候选上下文不一致");
   assertContentWriteContext(context);
-  return withCardTimeout(
+  const { snapshot, ...input } = params;
+  delete input.cacheReceipt;
+  delete input.writeContext;
+  const prepared = snapshot ? await snapshot.prepare() : undefined;
+  if (prepared && prepared.contentId !== params.contentId)
+    throw new Error("CONTENT_SOURCE_CONFLICT: 正文保存候选不属于当前目标");
+  assertContentWriteContext(context);
+  const mapped =
+    !snapshot && params.contracts
+      ? await (
+          await import("./library-content-resources")
+        ).prepareLibraryContentResources(params.content, params.contracts, {
+          prepare: (reference, field) =>
+            prepareLibraryResource(context, params.expectedSourceId, reference, field),
+          check: () => assertContentWriteContext(context),
+        })
+      : undefined;
+  const content = prepared?.content ?? mapped?.content ?? params.content;
+  assertContentWriteContext(context);
+  const result = await withCardTimeout(
     trackedInvoke<ContentDetailResponse>("update_content", {
       payload: {
-        ...params,
+        ...input,
+        ...prepared,
+        ...(mapped ? { content: mapped.content } : {}),
+        ...(prepared && cacheReceipt
+          ? { documentState: { ...prepared.documentState, cacheReceipt } }
+          : {}),
         expectedGeneration: context.generation,
         expectedDatabaseName: context.database || undefined,
-        count: mobileContentMetrics.count(params.content),
+        count: mobileContentMetrics.count(content),
       },
     }),
     "保存卡片内容"
   );
+  assertContentWriteContext(context);
+  await snapshot?.assertCommitted(result);
+  return result;
 }
 
 export function updateCardTags(params: { id: number; tags: string[] }) {
@@ -704,9 +951,14 @@ export function pomodoroListSessions(payload: ListPomodoroSessionsPayload = {}) 
   return trackedInvoke<PomodoroSession[]>("pomodoro_list_sessions", { payload });
 }
 
+export function pomodoroListNotes(payload: PomodoroNoteRequest) {
+  return trackedInvoke<PomodoroNotePage>("pomodoro_list_notes", { payload });
+}
+
 export function pomodoroUpdateSession(sessionId: number, focusMs: number) {
   return trackedInvoke<PomodoroSession>("pomodoro_update_session", {
     payload: { sessionId, focusMs },
+    timeZone: localTimeZone(),
   });
 }
 
@@ -1061,14 +1313,76 @@ export type CachedContentSession = import("@tau/collaboration").CollaborationSes
 };
 export type CachedInputDraft = import("@tau/collaboration").ContentInputDraft & { viewId: string };
 
-export function collabReadCache(documentId: string) {
+export interface ContentCacheReceipt {
+  cacheId: string;
+  cacheRevision: string;
+}
+
+export interface LocalCachePreparationEntry {
+  cacheId: string;
+  contentId: number;
+  librarySourceId: string;
+  documentId: string;
+  createdAt: number;
+}
+
+export async function readLocalCachePreparationPage(
+  context: import("./content-write-context").ContentWriteContext,
+  options: { after?: string; limit?: number } = {}
+) {
+  assertContentWriteContext(context);
+  const page = await trackedInvoke<{
+    entries: LocalCachePreparationEntry[];
+    after: string;
+    hasMore: boolean;
+  }>("collab_local_cache_preparation_page", {
+    payload: {
+      expectedDatabaseName: context.database,
+      expectedGeneration: context.generation,
+      after: options.after ?? "",
+      limit: options.limit ?? 4,
+    },
+  });
+  assertContentWriteContext(context);
+  return page;
+}
+
+export async function confirmPreparedContentCache(
+  context: import("./content-write-context").ContentWriteContext,
+  detail: ContentDetailResponse,
+  receipt: ContentCacheReceipt
+) {
+  assertContentWriteContext(context);
+  if (!detail.documentId || !detail.librarySourceId || !detail.revision || !detail.stateHash)
+    throw new Error("CONTENT_STATE_CONFLICT: 缓存前缀缺少已提交的正文状态");
+  const confirmed = await trackedInvoke<boolean>("collab_cache_confirm_prepared", {
+    payload: {
+      expectedDatabaseName: context.database,
+      expectedGeneration: context.generation,
+      contentId: detail.contentId,
+      expectedCreatedAt: detail.createTime,
+      expectedSourceId: detail.librarySourceId,
+      expectedDocumentId: detail.documentId,
+      expectedRevision: detail.revision,
+      expectedStateHash: detail.stateHash,
+      ...receipt,
+    },
+  });
+  assertContentWriteContext(context);
+  return confirmed;
+}
+
+export function collabReadCache(documentId: string, options?: { preserveCorrupt?: boolean }) {
   return trackedInvoke<{
     metadata: CachedContentSession;
     state: string;
     updates: string[];
     revision: string;
     inputDrafts: CachedInputDraft[];
-  } | null>("collab_cache_read", { documentId });
+  } | null>("collab_cache_read", {
+    documentId,
+    ...(options?.preserveCorrupt ? { preserveCorrupt: true } : {}),
+  });
 }
 /** 缓存与主库或服务器对不上时备份到 collaboration/discarded/ 后删除，随后按权威数据重建。 */
 export function collabDiscardCache(documentId: string, reason: string) {
@@ -1100,6 +1414,7 @@ export function collabWriteCache(
       mergeInto?: string;
       strictGroup?: boolean;
       mergedState?: string;
+      resourceProofs?: import("./content-history-resources").ScopedHistoryResourceCommit[];
     };
   },
   snapshot = false
@@ -1115,13 +1430,10 @@ export function collabLocalHistoryList(documentId: string, before?: number) {
   );
 }
 export function collabLocalHistoryVersion(documentId: string, sequence: number) {
-  return trackedInvoke<{
-    entry: import("@tau/collaboration").DocumentHistoryEntry;
-    updates: string[];
-    previousSequence: number | null;
-    versionKey: string;
-    undone: boolean;
-  }>("collab_local_history", { documentId, sequence });
+  return trackedInvoke<import("./content-history-resources").LocalHistoryResourceVersion>(
+    "collab_local_history",
+    { documentId, sequence }
+  );
 }
 export function collabNodeViews(documentId: string) {
   return trackedInvoke<Record<string, Record<string, unknown>>>("collab_node_views", {
@@ -1356,6 +1668,7 @@ export async function calendarEventCreate(payload: CreateCalendarEventInput) {
       ...(document
         ? {
             detailContent: document.content,
+            resourceScope: document.resourceScope,
             contracts: document.contracts,
             detailContentCount: mobileContentMetrics.count(document.content),
           }
@@ -1376,6 +1689,7 @@ export async function calendarEventUpdate(payload: UpdateCalendarEventInput) {
       ...(document
         ? {
             detailContent: document.content,
+            resourceScope: document.resourceScope,
             contracts: document.contracts,
             detailContentCount: mobileContentMetrics.count(document.content),
           }

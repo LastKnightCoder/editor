@@ -94,6 +94,7 @@ pub struct CalendarByIdPayload {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateCalendarEventPayload {
+    pub resource_scope: Option<crate::library_resources::ResourceScope>,
     pub calendar_id: i64,
     pub title: String,
     pub detail_content_id: Option<i64>,
@@ -111,6 +112,7 @@ pub struct CreateCalendarEventPayload {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCalendarEventPayload {
+    pub resource_scope: Option<crate::library_resources::ResourceScope>,
     pub id: i64,
     pub calendar_id: i64,
     pub title: String,

@@ -59,7 +59,7 @@ const SEARCH_SQL: Record<RowKind, (kw: boolean) => string> = {
     ${kw ? "WHERE ct.content LIKE @kw" : ""}
     ORDER BY t DESC, s.id DESC LIMIT @limit`,
   // 摘录可达数万条：LIKE 全表扫 + LIMIT，规模实测见 entity-search-scale.eval.test.ts
-  excerpt: kw => `SELECT id, update_time AS t FROM excerpt WHERE is_deleted = 0
+  excerpt: kw => `SELECT id, update_time AS t FROM excerpt_display WHERE is_deleted = 0
     ${kw ? "AND (quote LIKE @kw OR note LIKE @kw OR source_title LIKE @kw)" : ""}
     ORDER BY update_time DESC LIMIT @limit`,
   pdf: kw => `SELECT id, COALESCE(last_open_time, update_time) AS t FROM pdfs

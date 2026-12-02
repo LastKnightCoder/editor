@@ -6,42 +6,64 @@ import { produce } from "immer";
 import { getContentLength } from "@/utils";
 import { IArticle } from "@/types";
 import { DEFAULT_ARTICLE_CONTENT } from "@/constants";
-import { findOneArticle, updateArticle } from "@/commands";
+import { updateArticle } from "@/commands";
+import { articleCommands } from "@/commands/contracts/article";
+import { patchScopedArticle } from "@/commands/article";
+import useSettingStore from "@/stores/useSettingStore";
+import { useDatabaseConnectionId } from "./useDatabaseCommands";
+import { useDatabaseQuery } from "./useDatabaseQuery";
 
 const useEditArticle = (articleId?: number, onLoadError?: () => void) => {
   const [readonly, setReadonly] = useState(false);
-  const [initLoading, setInitLoading] = useState(false);
-  const [loadError, setLoadError] = useState<unknown>();
+  const databaseName = useSettingStore(state => state.setting.database.active);
+  const connectionId = useDatabaseConnectionId(databaseName);
+  const loaded = useRef<string | undefined>(undefined);
+  const scope = `${databaseName}:${connectionId}:${articleId}`;
+  const query = useDatabaseQuery(
+    articleCommands,
+    { databaseName, connectionId },
+    {
+      queryKey: ["articles", "detail", databaseName, connectionId, articleId],
+      queryFn: commands => commands.getById.call(articleId ?? 0),
+      enabled: Boolean(articleId && databaseName),
+    }
+  );
+  const initLoading = Boolean(articleId) && query.isPending;
+  const loadError = query.error;
   const [initValue, setInitValue] = useState<Descendant[]>(DEFAULT_ARTICLE_CONTENT);
   const [editingArticle, setEditingArticle] = useState<IArticle | undefined>(undefined);
 
   const prevArticle = useRef<IArticle | undefined>(undefined);
 
   useEffect(() => {
-    if (!articleId) return;
-    let active = true;
-    setInitLoading(true);
-    setLoadError(undefined);
-    void findOneArticle(articleId)
-      .then(article => {
-        if (!active) return;
-        if (!article) throw new Error("CONTENT_NOT_FOUND");
-        setInitValue(article.content);
-        setEditingArticle(article);
-        prevArticle.current = article;
-      })
-      .catch(error => {
-        if (!active) return;
-        onLoadError?.();
-        setLoadError(error);
-      })
-      .finally(() => {
-        if (active) setInitLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [articleId, onLoadError]);
+    const article = query.data;
+    if (!article || article.id !== articleId) return;
+    const previous = prevArticle.current;
+    const fresh = loaded.current !== scope || !previous;
+    if (fresh) setInitValue(article.content);
+    setEditingArticle(current => {
+      if (fresh || !current || current.id !== article.id || !previous) return article;
+      const merged = { ...article, content: current.content, count: current.count };
+      for (const key of [
+        "title",
+        "tags",
+        "isTop",
+        "isDelete",
+        "bannerBg",
+        "bannerPosition",
+        "author",
+        "links",
+      ] as const)
+        if (JSON.stringify(current[key]) !== JSON.stringify(previous[key]))
+          Object.assign(merged, { [key]: current[key] });
+      return merged;
+    });
+    prevArticle.current = article;
+    loaded.current = scope;
+  }, [query.data, articleId, scope]);
+  useEffect(() => {
+    if (query.error) onLoadError?.();
+  }, [query.error, onLoadError]);
 
   const onInit = useMemoizedFn((editor: Editor, content: Descendant[]) => {
     if (!editor || !editingArticle) return;
@@ -108,7 +130,17 @@ const useEditArticle = (articleId?: number, onLoadError?: () => void) => {
         count: undefined,
       });
     if (!changed) return null;
-    const newEditingArticle = await updateArticle(editingArticle);
+    const titleChanged = editingArticle.title !== prevArticle.current?.title;
+    const updatedTitle = titleChanged
+      ? await patchScopedArticle(databaseName, editingArticle.id, {
+          title: editingArticle.title,
+          expectedTitle: prevArticle.current?.title,
+        })
+      : undefined;
+    const newEditingArticle = await updateArticle({
+      ...editingArticle,
+      title: updatedTitle?.title ?? editingArticle.title,
+    });
     prevArticle.current = newEditingArticle;
     return newEditingArticle;
   });

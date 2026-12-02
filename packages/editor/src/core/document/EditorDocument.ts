@@ -53,6 +53,8 @@ export interface EditorDocumentBinding {
   rebind?(editor: Editor): boolean;
   /** 让之后的修改另起一个撤销步（输入规则等自动转换用）；history 为 "external" 时应提供 */
   splitUndoStep?(editor: Editor): void;
+  /** 文档源在浏览器组词结束后合入排队的远端更新，避免替换其 DOM 输入范围。 */
+  setComposing?(editor: Editor, composing: boolean): void;
   /**
    * 元素渲染拦截（如私有块占位）；返回 undefined 走正常分发。
    * `renderByType` 按 kit 分发，该类型没有扩展时返回 undefined。

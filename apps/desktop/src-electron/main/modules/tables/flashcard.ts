@@ -1,6 +1,8 @@
-import { readContractDictionaries } from "../content-contract-store";
+import { readContractDictionaries } from "@tau/database-replication/main/content-contract-store";
 import { basename } from "node:path";
 import Database from "better-sqlite3";
+import { createHash } from "node:crypto";
+import seedScheduleSql from "@tau/db-schema/src/flashcard-schedule-seed.sql?raw";
 import log from "electron-log";
 import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
 import type { Descendant } from "slate";
@@ -429,6 +431,20 @@ class FlashcardTable {
       cardId
     );
   }
+  private static reviewToken(db: Database.Database, cardId: number): string {
+    return createHash("sha256")
+      .update(
+        JSON.stringify(
+          db
+            .prepare(
+              "SELECT id,card_id,deck_id,rating,review_time,interval,stability,difficulty,notes,schedule_version FROM flashcard_reviews WHERE card_id=? ORDER BY id"
+            )
+            .safeIntegers(false)
+            .all(cardId)
+        )
+      )
+      .digest("hex");
+  }
 
   static listDecks(db: Database.Database): FlashcardDeck[] {
     const decks = db
@@ -678,6 +694,7 @@ class FlashcardTable {
       updateTime: now,
     });
     const cardId = Number(res.lastInsertRowid);
+    db.prepare(seedScheduleSql).run(cardId);
     this.replaceReferences(db, cardId, payload.references);
     this.updateReferenceSummary(db, cardId);
     this.changed(db, ctx);
@@ -708,6 +725,7 @@ class FlashcardTable {
         tags = ?,
         difficulty = ?,
         status = ?,
+        suspended = ?,
         update_time = ?
        WHERE id = ?`
     ).run(
@@ -719,6 +737,7 @@ class FlashcardTable {
       payload.tags ? JSON.stringify(payload.tags) : existingRow.tags,
       payload.difficulty ?? existingRow.difficulty,
       payload.status ?? existingRow.status,
+      (payload.status ?? existingRow.status) === "suspended" ? 1 : 0,
       now,
       payload.id
     );
@@ -820,6 +839,9 @@ class FlashcardTable {
         | undefined;
       if (!row) return null;
 
+      if (payload.deckId !== row.deck_id) throw new Error("闪卡所属卡组已变化，请重新打开复习");
+      db.prepare(seedScheduleSql).run(payload.cardId);
+
       const now = Date.now();
       const { stability, difficulty, dueTime, interval, status } = this.calculateSchedule(
         row,
@@ -835,14 +857,15 @@ class FlashcardTable {
         memory_stability = ?,
         memory_difficulty = ?,
         status = ?,
+        suspended = 0,
         update_time = ?
        WHERE id = ?`
       ).run(dueTime, now, stability, difficulty, status, now, payload.cardId);
 
       const review = db
         .prepare(
-          `INSERT INTO flashcard_reviews (card_id, deck_id, rating, review_time, interval, stability, difficulty, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO flashcard_reviews (card_id, deck_id, rating, review_time, interval, stability, difficulty, notes, schedule_version)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`
         )
         .run(
           payload.cardId,
@@ -863,6 +886,7 @@ class FlashcardTable {
         undo: {
           cardId: row.id,
           reviewId,
+          scheduleToken: this.reviewToken(db, payload.cardId),
           previous: {
             memoryStability: row.memory_stability,
             memoryDifficulty: row.memory_difficulty,
@@ -901,6 +925,10 @@ class FlashcardTable {
         | { id: number; review_time: number; stability: number; difficulty: number }
         | undefined;
       if (
+        (payload.scheduleToken === undefined &&
+          Boolean(db.prepare("SELECT 1 FROM replica_state LIMIT 1").get())) ||
+        (payload.scheduleToken !== undefined &&
+          payload.scheduleToken !== this.reviewToken(db, payload.cardId)) ||
         !latest ||
         latest.id !== payload.reviewId ||
         row.review_count !== previous.reviewCount + 1 ||

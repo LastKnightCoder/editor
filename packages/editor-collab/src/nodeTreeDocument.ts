@@ -19,6 +19,7 @@ import {
 import type { ContentCollaborationBinding } from "./types";
 import { CollaborationContext } from "./context";
 import { NodeTreeCursors } from "./NodeTreeCursors";
+import { holdRemoteDocumentUpdates } from "./remoteUpdates";
 
 export interface NodeTreeDocumentOptions {
   clipboardDocumentId?: string;
@@ -43,6 +44,7 @@ export interface NodeTreeDocumentOptions {
 let bindingSequence = 0;
 const bindingIdentities = new WeakMap<NodeTree, number>();
 const collaborationEditors = new WeakMap<ContentCollaborationBinding, Set<NodeTreeEditor>>();
+const compositionHolds = new WeakMap<Editor, () => void>();
 
 /** 节点树及注入历史由宿主持有；编辑视图只释放自身的订阅和写入来源。 */
 export function createNodeTreeDocument(
@@ -120,10 +122,22 @@ export function createNodeTreeDocument(
         retainEditor(editor as NodeTreeEditor);
       },
       disconnect: editor => {
+        compositionHolds.get(editor)?.();
+        compositionHolds.delete(editor);
         (editor as NodeTreeEditor).disconnectNodeTree();
         editors.delete(editor as NodeTreeEditor);
       },
       splitUndoStep: editor => (editor as NodeTreeEditor).undoManager.stopCapturing(),
+      setComposing: (editor, composing) => {
+        if (composing) {
+          if (!compositionHolds.has(editor))
+            compositionHolds.set(editor, holdRemoteDocumentUpdates(tree.doc));
+        } else {
+          const release = compositionHolds.get(editor);
+          compositionHolds.delete(editor);
+          release?.();
+        }
+      },
       rebind: editor => {
         const bound = editor as NodeTreeEditor;
         if (bound.nodeTree !== tree) return false;
@@ -164,7 +178,7 @@ export function applyNodeTreeContent(tree: NodeTree, content: ContentNode[], ori
     if (!node.children) return structuredClone(node);
     const next: ContentNode & { collabId: string } = {
       ...structuredClone(node),
-      collabId: typeof node.collabId === "string" ? node.collabId : crypto.randomUUID(),
+      collabId: typeof node.collabId === "string" ? node.collabId : tree.createId(),
       children: node.children.map(prepare),
     };
     // 检查点中的旧节点仍在池中，撤回已观察到的删除标记后复用其共享存储。

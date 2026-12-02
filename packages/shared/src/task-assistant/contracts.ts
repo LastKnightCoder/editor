@@ -38,6 +38,7 @@ export function normalizeTaskRecurrenceRule(rule: TaskRecurrenceRule): TaskRecur
 export interface TaskOccurrenceState {
   completedAt?: number | null;
   skipped?: boolean;
+  completionCreatedAt?: number;
   scheduledAt?: string | null;
 }
 

@@ -41,6 +41,13 @@ import { acknowledgeFreeze, freeze, unfreeze } from "./freeze";
 import { drainDatabase, hasViews, prepareSessionDrain, sessionsForDrain } from "./drain";
 import { beginOpen, open, openContent, openForDatabase, resumeLocalOpen } from "./open";
 import { project, projectSession } from "./content-projection";
+import { refreshReplicaContent } from "./replication";
+import {
+  prepareContent,
+  prepareContentPage,
+  PendingContentPreparation,
+  type ContentPreparationOptions,
+} from "./prepare";
 import { replaceContentSnapshot } from "./replacement";
 import {
   discardRemoteSession,
@@ -83,7 +90,18 @@ export interface ContentRuntimeStorage {
     db: Database.Database,
     name: string,
     contentId: number
-  ): Pick<LocalContentSource, "shared" | "repair" | "head" | "snapshot">;
+  ): Pick<
+    LocalContentSource,
+    | "shared"
+    | "repair"
+    | "head"
+    | "snapshot"
+    | "checkpoint"
+    | "commitCheckpoint"
+    | "pendingIntents"
+    | "initial"
+    | "title"
+  >;
   projection(
     db: Database.Database,
     source: SourceBinding,
@@ -122,6 +140,8 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
   readonly draining = new Set<RuntimeSession>();
 
   readonly idleClosures = new WeakMap<RuntimeSession, object>();
+
+  private readonly pendingPreparation = new PendingContentPreparation(this);
 
   sharing?: SharedContentBridge;
 
@@ -287,6 +307,24 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
     return this.project(session);
   }
 
+  refreshReplicaContent(binding: ContentDatabase) {
+    return refreshReplicaContent(this, binding);
+  }
+
+  prepareContent(binding: ContentDatabase, contentId: number, check?: () => void) {
+    return prepareContent(this, binding, contentId, check);
+  }
+
+  prepareContentPage(binding: ContentDatabase, options?: ContentPreparationOptions) {
+    return prepareContentPage(this, binding, options);
+  }
+
+  preparePendingContent() {
+    return this.pendingPreparation.flush(databaseModule.databases, name =>
+      databaseModule.replicaIncludes(name, "content_document_states")
+    );
+  }
+
   async finishPublishedShare(id: string, source: SourceBinding, published: PublishedContentShare) {
     return finishPublishedShare(this, id, source, published);
   }
@@ -400,6 +438,7 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
     this.frozenForDownload.clear();
     this.lifecycle.clear();
     this.draining.clear();
+    for (const session of this.sessions.values()) this.idleClosures.delete(session);
   }
 
   broadcast(channel: string, value: unknown) {
@@ -621,6 +660,20 @@ export class ContentSessionRuntime implements LocalContentSharingAccess {
           this.changed(session);
         }
       }
+      if (!this.sharedEffects)
+        void this.preparePendingContent()
+          .then(page => {
+            const failed = page?.results.filter(result => result.status === "failed");
+            if (failed?.length)
+              console.warn("[content-save] 后台正文准备保留待处理项", {
+                contentIds: failed.map(result => result.contentId),
+              });
+          })
+          .catch(error => {
+            console.warn("[content-save] 后台正文准备中断，意图已保留", {
+              errorName: error instanceof Error ? error.name : "Error",
+            });
+          });
       this.sharedEffects?.flushResources();
     }, 1000);
     this.autoFlushInterval.unref();
