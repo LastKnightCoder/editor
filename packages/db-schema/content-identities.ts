@@ -1,17 +1,10 @@
-export const CONTENT_ENTITY_KINDS = [
-  "whiteboard-content",
-  "data-table",
-  "project-item",
-  "card",
-  "article",
-  "diary-moment",
-  "whiteboard",
-  "content",
-  "video-note",
-  "audio-note",
-  "pdf",
-] as const;
-export type ContentEntityKind = (typeof CONTENT_ENTITY_KINDS)[number];
+import entityTables from "./content-entity-tables.json";
+
+export const CONTENT_ENTITY_TABLES = Object.freeze(entityTables);
+export type ContentEntityKind = keyof typeof CONTENT_ENTITY_TABLES;
+export const CONTENT_ENTITY_KINDS: readonly ContentEntityKind[] = Object.freeze(
+  Object.keys(CONTENT_ENTITY_TABLES) as ContentEntityKind[]
+);
 export interface ContentEntityReference {
   sourceId: string;
   kind: ContentEntityKind;

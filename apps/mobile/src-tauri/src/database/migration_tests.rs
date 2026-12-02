@@ -1,6 +1,69 @@
 use super::*;
 
 #[test]
+fn audio_identity_upgrade_preserves_queue_and_retires_only_source_deletions() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(&MAIN_SCHEMA_SQL.replace("\r\n", "\n").replace(
+        "AFTER DELETE ON audio_note_sources\nWHEN COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0\nBEGIN",
+        "AFTER DELETE ON audio_note_sources\nBEGIN"
+    )).unwrap();
+    db.execute_batch("INSERT INTO audio_note_sources(id,create_time,update_time,meta_info)VALUES(991,10,10,'original'),(992,20,20,'local');INSERT INTO entity_identities VALUES('audio-note','received',991,10,NULL),('audio-note','source',992,20,NULL);INSERT INTO replica_inbox VALUES('queued',x'00FF',NULL,'received',NULL);INSERT INTO schema_meta VALUES('main_schema_version','36',1);CREATE TRIGGER reject_audio_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'audio-upgrade-failure');END").unwrap();
+    assert!(ensure_main_schema(&db)
+        .unwrap_err()
+        .contains("audio-upgrade-failure"));
+    assert_eq!(
+        db.query_row(
+            "SELECT meta_info FROM audio_note_sources WHERE id=991",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "original"
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM entity_identities WHERE retired_at IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    db.execute_batch("DROP TRIGGER reject_audio_upgrade")
+        .unwrap();
+    ensure_main_schema(&db).unwrap();
+    db.execute_batch("BEGIN;UPDATE replica_install_context SET active=1;DELETE FROM audio_note_sources WHERE id=991;UPDATE replica_install_context SET active=0;COMMIT").unwrap();
+    assert!(db
+        .query_row(
+            "SELECT retired_at FROM entity_identities WHERE entity_id='received'",
+            [],
+            |r| r.get::<_, Option<i64>>(0)
+        )
+        .unwrap()
+        .is_none());
+    db.execute("DELETE FROM audio_note_sources WHERE id=992", [])
+        .unwrap();
+    assert!(db
+        .query_row(
+            "SELECT retired_at FROM entity_identities WHERE entity_id='source'",
+            [],
+            |r| r.get::<_, Option<i64>>(0)
+        )
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        db.query_row(
+            "SELECT hex(payload) FROM replica_inbox WHERE encoding_id='queued'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "00FF"
+    );
+    assert!(!needs_main_initialization(&db).unwrap());
+}
+
+#[test]
 fn flashcard_schedule_upgrade_preserves_legacy_state_and_rollback_without_seeding_history() {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch(MAIN_SCHEMA_SQL).unwrap();

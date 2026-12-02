@@ -2599,6 +2599,7 @@ BEGIN
 END;
 CREATE TRIGGER IF NOT EXISTS trg_entity_identity_audio_note_sources_delete
 AFTER DELETE ON audio_note_sources
+WHEN COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0
 BEGIN
   UPDATE entity_identities SET retired_at = CAST(strftime('%s','now') AS INTEGER) * 1000
   WHERE entity_kind = 'audio-note' AND local_id = OLD.id AND retired_at IS NULL;

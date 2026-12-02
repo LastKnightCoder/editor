@@ -1,5 +1,6 @@
 import type { MainReplicationDeclarations } from "../../main-replication";
 import { sqlValue, type TablePolicy } from "../../replication";
+import { CONTENT_ENTITY_TABLES } from "../../content-identities";
 
 export const contentDocumentReplicationPolicy = {
   identity: "natural",
@@ -46,18 +47,7 @@ export const entityIdentityReplicationPolicy = {
       targetColumns: ["id"],
       discriminator: "entity_kind",
       required: false,
-      variants: {
-        content: "contents",
-        card: "cards",
-        article: "articles",
-        "project-item": "project_item",
-        "whiteboard-content": "white_board_contents",
-        "data-table": "data_tables",
-        "diary-moment": "diary_segments",
-        whiteboard: "white_boards",
-        "video-note": "video_notes",
-        pdf: "pdfs",
-      },
+      variants: CONTENT_ENTITY_TABLES,
     },
   ],
 } satisfies TablePolicy;

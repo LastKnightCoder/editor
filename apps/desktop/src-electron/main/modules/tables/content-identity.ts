@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import {
+  CONTENT_ENTITY_TABLES as tables,
   isContentEntityReference,
   type ContentEntityKind,
   type ContentEntityReference,
@@ -12,20 +13,6 @@ export interface LibraryIdentity {
   baselineId: string;
   confirmedSnapshot: string | null;
 }
-
-const tables: Record<ContentEntityKind, string> = {
-  "whiteboard-content": "white_board_contents",
-  "data-table": "data_tables",
-  "project-item": "project_item",
-  card: "cards",
-  article: "articles",
-  "diary-moment": "diary_segments",
-  whiteboard: "white_boards",
-  content: "contents",
-  "video-note": "video_notes",
-  "audio-note": "audio_note_sources",
-  pdf: "pdfs",
-};
 
 export class ContentIdentityTable {
   static requireTarget(

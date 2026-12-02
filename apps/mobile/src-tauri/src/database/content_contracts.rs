@@ -373,18 +373,11 @@ pub(super) fn ensure_source(tx: &rusqlite::Connection, now: i64) -> Result<Optio
     if source.is_none() {
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute("INSERT INTO library_identity(id,source_id,baseline_id,create_time) VALUES (1,?1,?2,?3)", params![id, uuid::Uuid::new_v4().to_string(), now]).map_err(|e| fail(&e.to_string()))?;
-        for (kind, table) in [
-            ("whiteboard-content", "white_board_contents"),
-            ("data-table", "data_tables"),
-            ("project-item", "project_item"),
-            ("card", "cards"),
-            ("article", "articles"),
-            ("diary-moment", "diary_segments"),
-            ("whiteboard", "white_boards"),
-            ("content", "contents"),
-            ("video-note", "video_notes"),
-            ("audio-note", "audio_note_sources"),
-        ] {
+        let targets: BTreeMap<String, String> = serde_json::from_str(include_str!(
+            "../../../../../packages/db-schema/content-entity-tables.json"
+        ))
+        .map_err(|error| fail(&error.to_string()))?;
+        for (kind, table) in targets {
             let mut rows = tx
                 .prepare(&format!("SELECT id,create_time FROM {table}"))
                 .map_err(|e| fail(&e.to_string()))?;
@@ -632,6 +625,55 @@ mod tests {
     use super::*;
     use rusqlite::Connection;
     use serde_json::json;
+
+    #[test]
+    fn source_initialization_keeps_media_aliases_atomic_and_stable() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!(
+            "../../../../../packages/db-schema/schema/main.sql"
+        ))
+        .unwrap();
+        db.execute_batch("INSERT INTO audio_note_sources(id,create_time,update_time,meta_info)VALUES(71,10,10,'{}');INSERT INTO pdfs(id,create_time,update_time,is_local,file_name)VALUES(81,20,20,0,'existing.pdf')").unwrap();
+        {
+            let tx = db.transaction().unwrap();
+            ensure_source(&tx, 100).unwrap();
+            tx.rollback().unwrap();
+        }
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM library_identity", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM entity_identities", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert!(ensure_source(&db, 100).is_ok());
+        let aliases = || {
+            db.prepare("SELECT e.entity_kind,e.entity_id,e.local_id,e.created_at FROM entity_identities e ORDER BY e.entity_kind,e.entity_id").unwrap().query_map([], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,i64>(2)?,row.get::<_,i64>(3)?))).unwrap().collect::<Result<Vec<_>,_>>().unwrap()
+        };
+        let original = aliases();
+        let audio = db.query_row("SELECT a.meta_info FROM entity_identities e JOIN audio_note_sources a ON a.id=e.local_id AND a.create_time=e.created_at WHERE e.entity_kind='audio-note'",[],|r|r.get::<_,String>(0)).unwrap();
+        assert_eq!(audio, "{}");
+        let pdf = db.query_row("SELECT p.file_name FROM entity_identities e JOIN pdfs p ON p.id=e.local_id AND p.create_time=e.created_at WHERE e.entity_kind='pdf'",[],|r|r.get::<_,String>(0)).unwrap();
+        assert_eq!(pdf, "existing.pdf");
+        let source = ensure_source(&db, 200).unwrap();
+        assert_eq!(source, ensure_source(&db, 300).unwrap());
+        assert_eq!(aliases(), original);
+        db.execute("DELETE FROM audio_note_sources WHERE id=71", [])
+            .unwrap();
+        assert!(db
+            .query_row(
+                "SELECT retired_at FROM entity_identities WHERE entity_kind='audio-note'",
+                [],
+                |r| r.get::<_, Option<i64>>(0)
+            )
+            .unwrap()
+            .is_some());
+    }
 
     fn fixture() -> (Connection, Value, Value) {
         let db = Connection::open_in_memory().unwrap();

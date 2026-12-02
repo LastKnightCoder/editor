@@ -13,6 +13,47 @@ import { canonicalContractJson, prepareContentContract } from "@tau/db-schema/co
 import { readContractDictionary } from "@tau/database-replication/main/content-contract-store";
 import OperationTable from "../tables/operation";
 
+it("旧音频删除规则升级失败保全身份与队列，成功后接收不重造退役而来源删除仍退役", () => {
+  db.exec(
+    currentSchema
+      .replaceAll("\r\n", "\n")
+      .replace(
+        "AFTER DELETE ON audio_note_sources\nWHEN COALESCE((SELECT active FROM replica_install_context WHERE id='main'),0)=0\nBEGIN",
+        "AFTER DELETE ON audio_note_sources\nBEGIN"
+      )
+  );
+  db.exec(
+    "INSERT INTO audio_note_sources(id,create_time,update_time,meta_info)VALUES(991,10,10,'original'),(992,20,20,'local');INSERT INTO entity_identities VALUES('audio-note','received',991,10,NULL),('audio-note','source',992,20,NULL);INSERT INTO replica_inbox VALUES('queued',x'00FF',NULL,'received',NULL);INSERT INTO schema_meta VALUES('main_schema_version','36',1);CREATE TRIGGER reject_audio_upgrade BEFORE INSERT ON schema_meta WHEN NEW.key='main_schema_hash' BEGIN SELECT RAISE(ABORT,'audio-upgrade-failure');END"
+  );
+  const original = db.prepare("SELECT * FROM audio_note_sources ORDER BY id").all();
+  expect(() => ensureMainSchema(db)).toThrow("audio-upgrade-failure");
+  expect(db.prepare("SELECT * FROM audio_note_sources ORDER BY id").all()).toEqual(original);
+  expect(db.prepare("SELECT retired_at FROM entity_identities").pluck().all()).toEqual([
+    null,
+    null,
+  ]);
+  db.exec("DROP TRIGGER reject_audio_upgrade");
+  ensureMainSchema(db);
+  db.exec(
+    "BEGIN;UPDATE replica_install_context SET active=1;DELETE FROM audio_note_sources WHERE id=991;UPDATE replica_install_context SET active=0;COMMIT"
+  );
+  expect(
+    db.prepare("SELECT retired_at FROM entity_identities WHERE entity_id='received'").pluck().get()
+  ).toBeNull();
+  db.exec("DELETE FROM audio_note_sources WHERE id=992");
+  expect(
+    Number(
+      db.prepare("SELECT retired_at FROM entity_identities WHERE entity_id='source'").pluck().get()
+    )
+  ).toBeGreaterThan(0);
+  expect(
+    db.prepare("SELECT hex(payload) FROM replica_inbox WHERE encoding_id='queued'").pluck().get()
+  ).toBe("00FF");
+  const changes = db.prepare("SELECT total_changes()").pluck().get();
+  ensureMainSchema(db);
+  expect(db.prepare("SELECT total_changes()").pluck().get()).toBe(changes);
+});
+
 it("闪卡排期升级保留原进度与旧评分，失败回滚且不会从旧历史猜测新共同起点", () => {
   db.exec(
     currentSchema

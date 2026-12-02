@@ -73,6 +73,10 @@ export const articleReplicationPolicy = {
   },
 } satisfies TablePolicy;
 
+export const audioSourceReplicationPolicy = {
+  triggerRoles: { trg_entity_identity_audio_note_sources_delete: "fact" },
+} satisfies TablePolicy;
+
 export default {
   white_board_contents: {
     policy: whiteboardPageReplicationPolicy,
@@ -173,7 +177,8 @@ export default {
   video_note_item: { pending: ["视频／正文引用与实体身份投影尚未接线"] },
   video_notes: { pending: ["媒体来源、转录与资源引用尚未接线"] },
   audio_note_sources: {
-    pending: ["音频来源资源、转录／说话人合并及跨端实体身份尚未接线"],
+    policy: audioSourceReplicationPolicy,
+    pending: ["音频来源资源、转录／说话人并发与完整生产者生命周期尚未接线"],
   },
   audio_note_entries: {
     policy: {
