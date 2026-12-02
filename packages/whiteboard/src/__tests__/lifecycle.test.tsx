@@ -566,6 +566,103 @@ describe("白板挂载与事件归属", () => {
     expect(disposed).toBe(1);
   });
 
+  it("中键拖动可平移画布、穿透舞台内停止冒泡的子节点，且不触发右键菜单并阻止默认中键行为", async () => {
+    vi.stubGlobal("ResizeObserver", observer);
+    let board!: Board;
+    function Capture() {
+      board = useBoard();
+      return null;
+    }
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(
+          <Whiteboard
+            initData={[]}
+            showToolbar={false}
+            showAttributeSetter={false}
+            showStatusBar={false}
+            extensions={extensionsWithLayer(Capture)}
+          />
+        )
+      );
+      const stage = container.querySelector<HTMLElement>("[data-whiteboard-stage]")!;
+      const blocker = document.createElement("div");
+      blocker.addEventListener("pointerdown", e => e.stopPropagation());
+      blocker.addEventListener("mousedown", e => e.stopPropagation());
+      stage.append(blocker);
+      const contextMenu = vi.fn();
+      board.on("internal:context-menu", contextMenu);
+
+      const mousedown = new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        button: 1,
+        buttons: 4,
+      });
+      await act(async () => {
+        blocker.dispatchEvent(mousedown);
+      });
+      expect(mousedown.defaultPrevented).toBe(true);
+
+      const auxclick = new MouseEvent("auxclick", {
+        bubbles: true,
+        cancelable: true,
+        button: 1,
+      });
+      await act(async () => {
+        blocker.dispatchEvent(auxclick);
+      });
+      expect(auxclick.defaultPrevented).toBe(true);
+
+      const down = new MouseEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 10,
+        clientY: 10,
+        button: 1,
+        buttons: 4,
+      });
+      Object.defineProperty(down, "pointerId", { value: 9 });
+      await act(async () => {
+        blocker.dispatchEvent(down);
+      });
+      expect(board.interactions.activePointerState?.name).toBe("panning");
+
+      const move = new MouseEvent("pointermove", {
+        bubbles: true,
+        clientX: 50,
+        clientY: 30,
+        button: 1,
+        buttons: 4,
+      });
+      Object.defineProperty(move, "pointerId", { value: 9 });
+      await act(async () => {
+        document.dispatchEvent(move);
+      });
+      expect(board.viewPort.minX).toBeLessThan(0);
+      expect(board.viewPort.minY).toBeLessThan(0);
+
+      const up = new MouseEvent("pointerup", {
+        bubbles: true,
+        clientX: 50,
+        clientY: 30,
+        button: 1,
+        buttons: 0,
+      });
+      Object.defineProperty(up, "pointerId", { value: 9 });
+      await act(async () => {
+        document.dispatchEvent(up);
+      });
+      expect(board.interactions.activePointerState).toBeNull();
+      expect(contextMenu).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("嵌套白板事件只属于最内层实例", () => {
     const outer = document.createElement("div"),
       inner = document.createElement("div");

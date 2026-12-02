@@ -927,7 +927,39 @@ const WhiteboardCanvas = forwardRef<WhiteboardRef, WhiteboardProps & { board: Bo
                           )}
                           {toolbarVisible && <HandwriteToolBar />}
 
-                          <div data-whiteboard-stage className="absolute inset-0 overflow-hidden">
+                          <div
+                            data-whiteboard-stage
+                            className="absolute inset-0 overflow-hidden"
+                            onMouseDownCapture={event => {
+                              // 阻止 Windows/Linux Chromium 中键自动滚屏（含命中子元素时）
+                              if (
+                                event.button === 1 &&
+                                !isPresentationMode &&
+                                ownsBoardEvent(board, event.nativeEvent)
+                              )
+                                event.preventDefault();
+                            }}
+                            onAuxClickCapture={event => {
+                              if (
+                                event.button === 1 &&
+                                !isPresentationMode &&
+                                ownsBoardEvent(board, event.nativeEvent)
+                              )
+                                event.preventDefault();
+                            }}
+                            onPointerDownCapture={event => {
+                              // 中键平移在舞台捕获层接管，避免富文本/图片等子元素 stopPropagation 拦截
+                              if (
+                                event.button === 1 &&
+                                !isPresentationMode &&
+                                ownsBoardEvent(board, event.nativeEvent)
+                              ) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                handleContainerPointerDown(event);
+                              }
+                            }}
+                          >
                             <BoardContent
                               cameraRef={cameraRef}
                               board={board}

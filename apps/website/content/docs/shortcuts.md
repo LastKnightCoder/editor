@@ -8,16 +8,16 @@
 
 这些快捷键在任何页面都可以用。
 
-| 操作                   | macOS                          | Windows                                |
-| ---------------------- | ------------------------------ | -------------------------------------- |
-| 搜索或跳转（命令面板） | <kbd>⌘K</kbd> 或 <kbd>⌘P</kbd> | <kbd>Ctrl+K</kbd> 或 <kbd>Ctrl+P</kbd> |
-| 打开或关闭设置         | <kbd>⌘,</kbd>                  | <kbd>Ctrl+,</kbd>                      |
-| 打开或收起 AI 对话栏   | <kbd>⌘J</kbd>                  | <kbd>Ctrl+J</kbd>                      |
-| 快捷输入并发起新对话   | <kbd>⌘⇧J</kbd>                 | <kbd>Ctrl+Shift+J</kbd>                |
-| 在当前页面查找         | <kbd>⌘F</kbd>                  | <kbd>Ctrl+F</kbd>                      |
-| 弹出速记卡片窗口       | <kbd>⌘⇧N</kbd>                 | <kbd>Ctrl+Shift+N</kbd>                |
-| 后退 / 前进            | <kbd>⌥←</kbd> / <kbd>⌥→</kbd>  | <kbd>Alt+←</kbd> / <kbd>Alt+→</kbd>    |
-| 关闭弹窗、面板等浮层   | <kbd>Esc</kbd>                 | <kbd>Esc</kbd>                         |
+| 操作                   | macOS                                     | Windows                                         |
+| ---------------------- | ----------------------------------------- | ----------------------------------------------- |
+| 搜索或跳转（命令面板） | <kbd>⌘K</kbd> 或 <kbd>⌘P</kbd>            | <kbd>Ctrl+K</kbd> 或 <kbd>Ctrl+P</kbd>          |
+| 打开或关闭设置         | <kbd>⌘,</kbd>                             | <kbd>Ctrl+,</kbd>                               |
+| 打开或收起 AI 对话栏   | <kbd>⌘J</kbd>                             | <kbd>Ctrl+J</kbd>                               |
+| 快捷输入并发起新对话   | <kbd>⌘⇧J</kbd>                            | <kbd>Ctrl+Shift+J</kbd>                         |
+| 在当前页面查找         | <kbd>⌘F</kbd>                             | <kbd>Ctrl+F</kbd>                               |
+| 弹出速记卡片窗口       | <kbd>⌘⇧N</kbd>                            | <kbd>Ctrl+Shift+N</kbd>                         |
+| 后退 / 前进            | <kbd>⌥←</kbd> / <kbd>⌥→</kbd>，或鼠标侧键 | <kbd>Alt+←</kbd> / <kbd>Alt+→</kbd>，或鼠标侧键 |
+| 关闭弹窗、面板等浮层   | <kbd>Esc</kbd>                            | <kbd>Esc</kbd>                                  |
 
 :::tip{title="Tau 没在前台也能速记"}
 <kbd>⌘⇧N</kbd> 是系统级快捷键：在浏览器或其他软件里看到值得记下的内容，按一下就能弹出速记窗口，写完继续回去做原来的事。

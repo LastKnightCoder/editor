@@ -886,7 +886,11 @@ class Board {
   }
 
   onPointerDown(event: PointerEvent) {
-    if (this.activeTool === HAND_TOOL_ID && this.interactions.tryStartPanning(event)) return;
+    if (
+      (event.button === 1 || this.activeTool === HAND_TOOL_ID) &&
+      this.interactions.tryStartPanning(event)
+    )
+      return;
     // 创建型工具最优先接管：整个创建手势不进入 claimed gesture、插件广播与常规手势
     if (this.interactions.tryStartCreateGesture(event)) return;
     // 元素类型自定义手势优先（原插件 return false 抢占的显式化）

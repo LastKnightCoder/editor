@@ -3,7 +3,6 @@ import { useAppI18n } from "@/app/i18n/react";
  * 标题栏 —— 右列专属，不横贯全宽；样式 Tailwind 优先。
  */
 
-import { useEffect } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,7 +16,6 @@ import {
 import { isWinOrLinux } from "@/platform";
 import { usePage } from "@/page/PageProvider";
 import { getPageMeta } from "@/page/core/pageMeta";
-import { isEditableTarget } from "@tau/ui";
 import { IconButton } from "@tau/ui";
 import { nextAppearance, useThemeStore } from "@tau/themes/react";
 import { useSearchStore } from "@/features/search/searchStore";
@@ -28,30 +26,14 @@ import { useVisibleAssist } from "./useVisibleAssist";
 import { SubagentAttention } from "@/features/chat/components/subagents/SubagentAttention";
 import { PiTerminalAttention } from "@/features/chat/components/PiTerminalAttention";
 import { useFeatureEnabled } from "./featureQueries";
+import { useHistoryNavigation } from "./useHistoryNavigation";
 
 export function Titlebar() {
   const { resolve, t } = useAppI18n();
   const { navigator, state, breadcrumbs } = usePage();
   const togglePalette = useSearchStore(s => s.togglePalette);
 
-  // Alt+←/→ 全局键盘导航（Esc 在 PageProvider 内处理）；
-  // 编辑上下文让位（macOS Option+←/→ 是按词移动光标）、输入法组合期间不抢键
-  useEffect(() => {
-    const onKeydown = (e: KeyboardEvent) => {
-      if (!e.altKey || e.isComposing || isEditableTarget(e.target)) return;
-      if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        const shell = useShellStore.getState();
-        if (shell.assistExpanded) shell.setAssistExpanded(false);
-        else navigator.back();
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        navigator.forward();
-      }
-    };
-    window.addEventListener("keydown", onKeydown);
-    return () => window.removeEventListener("keydown", onKeydown);
-  }, [navigator]);
+  useHistoryNavigation(navigator);
 
   const currentKey = state.back[state.back.length - 1]?.key;
   const assistOwned = useAssistOwned(currentKey);

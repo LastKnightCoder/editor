@@ -10,7 +10,7 @@
   touch-action: none;
 }
 
-[data-whiteboard-root].cursor-grab[data-panning] > div > [data-whiteboard-stage]::after {
+[data-whiteboard-root][data-panning] > div > [data-whiteboard-stage]::after {
   cursor: grabbing;
 }
 

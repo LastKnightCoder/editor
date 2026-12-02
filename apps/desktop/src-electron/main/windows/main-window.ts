@@ -23,6 +23,12 @@ export function createMainWindow(): BrowserWindow {
     webPreferences: { webviewTag: true },
   });
   guardWebDockGuests(win);
+  // Windows / Linux 鼠标侧键与多媒体前进后退键经 app-command 到达主窗口
+  win.on("app-command", (_event, cmd) => {
+    if (win.isDestroyed()) return;
+    if (cmd === "browser-backward") win.webContents.send("window-history-navigate", "back");
+    else if (cmd === "browser-forward") win.webContents.send("window-history-navigate", "forward");
+  });
   mainWindows.add(win);
   win.on("closed", () => mainWindows.delete(win));
   log.info(`创建主窗口，当前主窗口数量: ${mainWindows.size}`);

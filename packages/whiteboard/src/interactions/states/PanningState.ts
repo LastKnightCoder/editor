@@ -7,7 +7,7 @@ import { BoardUtil, PointUtil } from "../../utils";
 import type { InteractionState } from "../InteractionState";
 
 /**
- * 抓手左键或任意工具右键拖拽平移视口。
+ * 抓手左键、任意工具右键或中键拖拽平移视口。
  * 移动超过 3px 视为平移（并在 document pointerup 结束）；
  * 右键未移动且在画布内松开时触发右键菜单。
  */
@@ -25,13 +25,14 @@ export class PanningState implements InteractionState {
     private button: number
   ) {}
 
-  /** pointerdown 仲裁（原 ViewPortPlugin.onPointerDown 的右键分支） */
+  /** pointerdown 仲裁（抓手左键、任意工具右键或中键） */
   static tryStart(board: Board, e: PointerEvent): PanningState | null {
     if (board.presentationManager.isPresentationMode) return null;
-    if (e.button !== 2 && !(board.activeTool === HAND_TOOL_ID && e.button === 0)) return null;
+    if (e.button !== 2 && e.button !== 1 && !(board.activeTool === HAND_TOOL_ID && e.button === 0))
+      return null;
 
-    // 避免原生 mousedown 把焦点从画布转移到 SVG portal 宿主并画出聚焦轮廓。
-    if (e.button === 2) e.preventDefault();
+    // 避免原生 mousedown 把焦点从画布转移到 SVG portal 宿主，并抑制中键默认行为。
+    if (e.button === 2 || e.button === 1) e.preventDefault();
 
     return new PanningState(board.viewPort, e.clientX, e.clientY, e.button);
   }
@@ -45,10 +46,11 @@ export class PanningState implements InteractionState {
       this.moved = true;
       const container = BOARD_TO_CONTAINER.get(board);
       container?.setAttribute("data-panning", "");
+      const expectedButtons = this.button === 2 ? 2 : this.button === 1 ? 4 : 1;
       if (
         container &&
         e.isTrusted &&
-        e.buttons === (this.button === 2 ? 2 : 1) &&
+        e.buttons === expectedButtons &&
         container.setPointerCapture
       ) {
         container.setPointerCapture(e.pointerId);
