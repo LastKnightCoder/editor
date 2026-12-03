@@ -37,18 +37,36 @@ const ImageSelectorModal = ({ open, onClose, board, action }: ImageSelectorModal
     }
   }, [open, action]);
 
+  const handleClose = useMemoizedFn(() => {
+    onClose();
+  });
+
+  // 取消系统文件选择时释放当前 open/action，避免再次点「本地上传」不触发 effect
+  useEffect(() => {
+    const input = imageInputRef.current;
+    if (!input) return;
+    input.addEventListener("cancel", handleClose);
+    return () => input.removeEventListener("cancel", handleClose);
+  }, [handleClose]);
+
   const handleAddImage = useMemoizedFn(async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = "";
     if (file) {
       const toastId = toast.loading(imageWebviewTranslator.t("image.processing"));
       try {
         await ImageUtil.insertImage(file, board, whiteboardMedia(board));
+      } catch (error) {
+        console.error("添加本地图片失败:", error);
+        toast.error(imageWebviewTranslator.t("error.imageInsert"));
       } finally {
         toast.dismiss(toastId);
+        onClose();
       }
+    } else {
+      onClose();
     }
-    event.target.value = "";
-    onClose();
   });
 
   const handleUrlModalCancel = useMemoizedFn(() => {

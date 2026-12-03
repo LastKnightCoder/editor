@@ -117,7 +117,12 @@ const ImageUrlModal: React.FC<ImageUrlModalProps> = ({ open, onCancel, onConfirm
           </label>
 
           {/* 预览：常驻占位，地址变化只换内容，不顶开布局 */}
-          <div className="bg-page ring-line-1 rounded-tau-md relative grid h-40 place-items-center overflow-hidden ring-1 ring-inset">
+          <div
+            className={cn(
+              "border-line-1 bg-hover/50 rounded-tau-md relative grid h-40 place-items-center overflow-hidden border",
+              preview !== "ok" && "border-dashed"
+            )}
+          >
             {previewUrl && (
               <img
                 key={previewUrl}

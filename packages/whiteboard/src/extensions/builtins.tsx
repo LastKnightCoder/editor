@@ -646,10 +646,7 @@ export interface MediaFactoryOptions extends MediaExtensionOptions {
   layers?: WhiteboardContributions["layers"];
 }
 
-export function createImageExtension(
-  options: MediaFactoryOptions = {},
-  Tool: ComponentType<WhiteboardToolProps> = urlTool("image")
-) {
+export function createImageExtension(options: MediaFactoryOptions = {}) {
   const { actions, Image: ImageComponent, layers = [] } = options;
   const media = lazyMediaCapabilities(actions);
   return builtin(
@@ -666,7 +663,17 @@ export function createImageExtension(
     },
     {
       layers,
-      tools: [tool("tau.image.create", 60, "media", "图片", Image, Tool, open("image"))],
+      tools: [
+        tool(
+          "tau.image.create",
+          60,
+          "media",
+          "图片",
+          Image,
+          options.Tool ?? urlTool("image"),
+          open("image")
+        ),
+      ],
       inspectors: { image: ImageSetter },
     }
   );
@@ -694,10 +701,7 @@ export function createVideoExtension(options: MediaFactoryOptions & ReferencedEl
     }
   );
 }
-export function createAudioExtension(
-  options: MediaFactoryOptions = {},
-  Tool: ComponentType<WhiteboardToolProps> = urlTool("audio")
-) {
+export function createAudioExtension(options: MediaFactoryOptions = {}) {
   const { actions, audioSources, layers = [] } = options;
   const media = lazyMediaCapabilities(actions);
   return builtin(
@@ -716,7 +720,17 @@ export function createAudioExtension(
     },
     {
       layers,
-      tools: [tool("tau.audio.create", 80, "media", "音频", AudioLines, Tool, open("audio"))],
+      tools: [
+        tool(
+          "tau.audio.create",
+          80,
+          "media",
+          "音频",
+          AudioLines,
+          options.Tool ?? urlTool("audio"),
+          open("audio")
+        ),
+      ],
       inspectors: { audio: MediaSetter },
     }
   );

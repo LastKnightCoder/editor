@@ -53,6 +53,14 @@ const VideoSelectorModal = ({ open, onClose, board, action }: VideoSelectorModal
     onClose();
   });
 
+  // 取消系统文件选择时释放当前 open/action，避免再次点「本地上传」不触发 effect
+  useEffect(() => {
+    const input = videoInputRef.current;
+    if (!input) return;
+    input.addEventListener("cancel", handleClose);
+    return () => input.removeEventListener("cancel", handleClose);
+  }, [handleClose]);
+
   const handleAddVideo = useMemoizedFn(async (event: React.ChangeEvent<HTMLInputElement>) => {
     const input = event.currentTarget;
     const file = input.files?.[0];
