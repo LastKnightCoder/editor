@@ -372,6 +372,45 @@ async function renderBoard(children: BoardElement[]) {
   return { board: current, host, container };
 }
 
+// 回归：容器只移动位置不会触发 ResizeObserver，旧坐标曾让节点拖动变成偏移的框选。
+it("画布只移动位置后仍能点选导图节点，并从下一处位置开始拖动", async () => {
+  const node = {
+    ...buildMindRootElement(100, 100, 13),
+    id: "mind",
+    width: 100,
+    defaultFocus: false,
+  };
+  const { board, container } = await renderBoard([node]);
+  let origin = { x: 238, y: 50 };
+  container.getBoundingClientRect = () => new DOMRect(origin.x, origin.y, 1000, 700);
+  board.invalidateContainerRect();
+  const pointer = (type: string, clientX: number, clientY: number) =>
+    act(async () => {
+      container.dispatchEvent(
+        new MouseEvent(type, {
+          clientX,
+          clientY,
+          button: 0,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+
+  await pointer("pointermove", 358, 170);
+  origin = { x: 0, y: 0 };
+  await pointer("pointerdown", 120, 120);
+  await pointer("pointerup", 120, 120);
+  expect(board.selection.selectedElements.map(element => element.id)).toEqual(["mind"]);
+
+  origin = { x: 120, y: 80 };
+  await pointer("pointerdown", 240, 200);
+  await pointer("pointermove", 300, 240);
+  expect(board.selection.selectArea ?? null).toBeNull();
+  await pointer("pointerup", 300, 240);
+  expect(board.children[0]).toMatchObject({ id: "mind", x: 160, y: 140 });
+});
+
 it("选中时解锁会重新启用缩放手柄", async () => {
   const { board, host, container } = await renderBoard([
     { ...FrameUtil.createFrame(100, 100, 300, 300), id: "frame", locked: true },

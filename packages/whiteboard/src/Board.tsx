@@ -300,8 +300,8 @@ class Board {
   /**
    * 容器视口矩形（缓存）：指针热路径（每次 pointermove 的坐标转换）高频读取，
    * getBoundingClientRect 在上一帧 DOM 写入后会把整文档强制重排（大页面百 ms 级）。
-   * 平移/手势期间容器几何不变，缓存恒命中；布局变化经 invalidateContainerRect 失效
-   * （容器 ResizeObserver 与窗口滚动捕获，见 Whiteboard 接线）。
+   * 新手势在 pointerdown 捕获阶段刷新，移动期间复用；尺寸变化与滚动也会失效缓存
+   * （见 Whiteboard 接线），避免只移位时沿用上一手势的位置。
    */
   getContainerRect(): { x: number; y: number } | null {
     const container = BOARD_TO_CONTAINER.get(this);

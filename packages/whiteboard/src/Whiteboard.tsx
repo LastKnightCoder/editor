@@ -900,10 +900,13 @@ const WhiteboardCanvas = forwardRef<WhiteboardRef, WhiteboardProps & { board: Bo
                         }}
                         onPointerDownCapture={event => {
                           if (
-                            ownsBoardEvent(board, event.nativeEvent) &&
-                            !isCanvasOverlayEvent(event) &&
-                            board.framePresentation.isRebasing()
+                            !ownsBoardEvent(board, event.nativeEvent) ||
+                            isCanvasOverlayEvent(event)
                           )
+                            return;
+                          // 只移位不会触发 ResizeObserver；在子元素手势读取坐标前刷新。
+                          board.invalidateContainerRect();
+                          if (board.framePresentation.isRebasing())
                             flushSync(() => board.framePresentation.finishForInteraction());
                         }}
                         onPointerDown={handleContainerPointerDown}
