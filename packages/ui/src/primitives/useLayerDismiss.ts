@@ -26,7 +26,7 @@ interface LayerRegistry {
   layers: LayerEntry[];
   dispose(): void;
 }
-const registries = new WeakMap<Document, LayerRegistry>();
+const registries = new WeakMap<Document | ShadowRoot, LayerRegistry>();
 
 /** entry 的祖先链（含自身） */
 function chainOf(entry: LayerEntry): Set<LayerEntry> {
@@ -39,7 +39,7 @@ function chainOf(entry: LayerEntry): Set<LayerEntry> {
   return chain;
 }
 
-function getRegistry(owner: Document): LayerRegistry {
+function getRegistry(owner: Document | ShadowRoot): LayerRegistry {
   const existing = registries.get(owner);
   if (existing) return existing;
   const layers: LayerEntry[] = [];
@@ -53,11 +53,18 @@ function getRegistry(owner: Document): LayerRegistry {
       for (const layer of [...layers]) if (!layer.isAnchor(target)) layer.close();
     }
   };
-  owner.addEventListener("pointerdown", listener, true);
+  const document = owner.ownerDocument ?? (owner as Document);
+  const outside = (event: Event) => {
+    if (owner.nodeType === 11 && event.composedPath().includes((owner as ShadowRoot).host)) return;
+    listener(event as PointerEvent);
+  };
+  owner.addEventListener("pointerdown", listener as EventListener, true);
+  if (owner !== document) document.addEventListener("pointerdown", outside, true);
   const registry = {
     layers,
     dispose: () => {
-      owner.removeEventListener("pointerdown", listener, true);
+      owner.removeEventListener("pointerdown", listener as EventListener, true);
+      if (owner !== document) document.removeEventListener("pointerdown", outside, true);
       registries.delete(owner);
     },
   };
@@ -92,7 +99,7 @@ export function registerDismissLayer({
   close,
   anchorEl = null,
 }: RegisterDismissLayerOptions): () => void {
-  const registry = getRegistry(el.ownerDocument);
+  const registry = getRegistry(el.getRootNode() as Document | ShadowRoot);
   const { layers } = registry;
   el.style.zIndex = String(
     Math.max(

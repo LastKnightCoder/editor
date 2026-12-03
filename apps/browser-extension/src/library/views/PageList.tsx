@@ -44,6 +44,9 @@ function PageRow({
               {t("items", { count: page.count, amount: page.count.toLocaleString(locale) })}
             </span>
           )}
+          {page.archives && page.archives.length > 0 && (
+            <Badge tone="ok">{t(`archive.${page.archives[0].target}`)}</Badge>
+          )}
           {notes && notes.draft !== null && <Badge tone="warn">{t("draft")}</Badge>}
           {notes && notes.saved.length > 0 && (
             <Badge tone="ok">
@@ -85,12 +88,12 @@ export function PageList({
   const pages = useLibraryPages(filter, online);
   const items = pages.data?.pages.flatMap(page => page.items) ?? [];
   const grouped = filter.sort === "recent" || filter.sort === "oldest";
-  const filtering = !!(filter.query || filter.noted || filter.host);
+  const filtering = !!(filter.query || filter.noted || filter.archived || filter.host);
   // 只有本机笔记、没有标注的页面不在 Tau 的列表里：列表加载完后接在末尾
   const listed = new Set(items.map(page => page.url));
   const keyword = filter.query?.toLowerCase();
   const noteOnly =
-    pages.isPending || pages.hasNextPage || filter.noted
+    pages.isPending || pages.hasNextPage || filter.noted || filter.archived
       ? []
       : [...notes.values()]
           .filter(page => !listed.has(page.url))
@@ -115,15 +118,22 @@ export function PageList({
         />
         <div className="flex items-center gap-1.5">
           <FilterPill
-            active={!filter.noted}
+            active={!filter.noted && !filter.archived}
             label={t("all")}
-            onClick={() => onFilter({ ...filter, noted: undefined })}
+            onClick={() => onFilter({ ...filter, noted: undefined, archived: undefined })}
           />
           <FilterPill
             active={!!filter.noted}
             label={t("noted")}
-            onClick={() => onFilter({ ...filter, noted: true })}
+            onClick={() => onFilter({ ...filter, noted: filter.noted ? undefined : true })}
           />
+          {online && (
+            <FilterPill
+              active={!!filter.archived}
+              label={t("archived")}
+              onClick={() => onFilter({ ...filter, archived: filter.archived ? undefined : true })}
+            />
+          )}
           <span className="flex-1" />
           <Menu
             align="end"

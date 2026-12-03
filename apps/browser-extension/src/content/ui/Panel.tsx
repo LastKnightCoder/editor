@@ -1,13 +1,24 @@
 import { useEffect, useRef, useState } from "react";
-import { EyeOff, Library, MoreHorizontal, Pin, RotateCcw, X } from "lucide-react";
+import {
+  BookmarkCheck,
+  BookmarkPlus,
+  EyeOff,
+  Library,
+  MoreHorizontal,
+  Pin,
+  RotateCcw,
+  X,
+} from "lucide-react";
 import { cn, IconButton } from "@tau/ui";
 import { useCompanion, type PanelTab } from "../state/store";
 import { useController, useEscLayer } from "./context";
 import { ChatTab } from "./ChatTab";
 import { AnnotationsTab } from "./AnnotationsTab";
 import { NoteTab } from "./NoteTab";
+import { ClipView } from "./ClipView";
 import { SessionNav } from "./SessionNav";
 import { useConnectionI18n } from "../i18n";
+import { useActionsI18n } from "../actions.i18n";
 
 const DEFAULT_WIDTH = 400;
 const MIN_WIDTH = 340;
@@ -43,8 +54,13 @@ const defaultFrame = (side: "left" | "right", orbRatio: number): Frame => {
 /** 浮窗面板：可拖可缩放，页签 对话 / 标注 / 笔记；Esc 关闭 */
 export function Panel() {
   const { t, locale } = useConnectionI18n();
+  const { t: ta } = useActionsI18n();
   const controller = useController();
   const open = useCompanion(state => state.panelOpen);
+  const clipOpen = useCompanion(state => state.clip.open);
+  const archived = useCompanion(state =>
+    Boolean(state.clip.lastArchive || state.clip.targets?.archives.length)
+  );
   const tab = useCompanion(state => state.tab);
   const side = useCompanion(state => state.side);
   const orbRatio = useCompanion(state => state.orbRatio);
@@ -54,7 +70,7 @@ export function Panel() {
   const [menu, setMenu] = useState(false);
   const [pinned, setPinned] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
-  useEscLayer(open, () => (menu ? setMenu(false) : controller.closePanel()));
+  useEscLayer(open && !clipOpen, () => (menu ? setMenu(false) : controller.closePanel()));
 
   // 未固定时切到别的标签页就收起
   useEffect(() => {
@@ -136,111 +152,129 @@ export function Panel() {
       className="bg-surface shadow-float animate-tau-panel rounded-tau-lg fixed z-[35] flex flex-col overflow-hidden"
       style={current}
     >
-      <header
-        className="flex cursor-move items-center gap-2.5 py-3 pr-2.5 pl-3.5 select-none"
-        onPointerDown={startDrag}
-      >
-        <SiteIcon />
-        <div className="min-w-0 flex-1">
-          <b className="text-tau-body-lg text-ink-1 block truncate font-semibold">
-            {document.title || location.hostname}
-          </b>
-          <small className="text-tau-sm text-ink-3 flex items-center gap-1.5">
-            <span className="truncate">{location.hostname}</span>
-            <span className={cn("size-1.5 flex-none rounded-full", statusInfo.dot)} />
-            <span className="flex-none">{statusInfo.label}</span>
-          </small>
-        </div>
-        <IconButton
-          aria-label={pinned ? t("panel.unpin") : t("panel.pinHint")}
-          title={pinned ? t("panel.pinned") : t("panel.pin")}
-          className={cn("size-7", pinned && "bg-accent-soft text-accent-text")}
-          onClick={() => setPinned(value => !value)}
-        >
-          <Pin size={15} strokeWidth={1.8} />
-        </IconButton>
-        <div className="relative">
-          <IconButton
-            aria-label={t("panel.more")}
-            className="size-7"
-            onClick={() => setMenu(value => !value)}
+      {clipOpen ? (
+        <ClipView onStartDrag={startDrag} />
+      ) : (
+        <>
+          <header
+            className="flex cursor-move items-center gap-2.5 py-3 pr-2.5 pl-3.5 select-none"
+            onPointerDown={startDrag}
           >
-            <MoreHorizontal size={16} strokeWidth={1.8} />
-          </IconButton>
-          {menu && (
-            <div
-              role="menu"
-              className="bg-surface shadow-float rounded-tau-md absolute top-9 right-0 z-10 min-w-[200px] p-1"
-            >
-              <MenuItem
-                icon={Library}
-                onClick={() => {
-                  setMenu(false);
-                  controller.openLibrary();
-                }}
-              >
-                {t("panel.library")}
-              </MenuItem>
-              <MenuItem
-                icon={EyeOff}
-                onClick={() => {
-                  setMenu(false);
-                  controller.hideOnSite();
-                }}
-              >
-                {t("panel.hide")}
-              </MenuItem>
-              <MenuItem
-                icon={RotateCcw}
-                onClick={() => {
-                  setMenu(false);
-                  setFrame(null);
-                }}
-              >
-                {t("panel.reset")}
-              </MenuItem>
+            <SiteIcon />
+            <div className="min-w-0 flex-1">
+              <b className="text-tau-body-lg text-ink-1 block truncate font-semibold">
+                {document.title || location.hostname}
+              </b>
+              <small className="text-tau-sm text-ink-3 flex items-center gap-1.5">
+                <span className="truncate">{location.hostname}</span>
+                <span className={cn("size-1.5 flex-none rounded-full", statusInfo.dot)} />
+                <span className="flex-none">{statusInfo.label}</span>
+              </small>
             </div>
-          )}
-        </div>
-        <IconButton
-          aria-label={t("panel.close")}
-          title={t("panel.closeEsc")}
-          className="size-7"
-          onClick={() => controller.closePanel()}
-        >
-          <X size={16} strokeWidth={1.8} />
-        </IconButton>
-      </header>
-      <nav className="relative flex gap-[18px] px-4" aria-label={t("panel.tabs")}>
-        {TABS.map(item => (
-          <button
-            key={item}
-            type="button"
-            aria-current={tab === item}
-            onClick={() => controller.setTab(item)}
-            className={cn(
-              "relative inline-flex h-[34px] items-center gap-1 font-medium",
-              tab === item ? "text-ink-1" : "text-ink-3 hover:text-ink-2"
-            )}
-          >
-            {t(`tab.${item}`)}
-            {item === "annotations" && count > 0 && (
-              <span className="text-tau-micro text-ink-3 tabular-nums">
-                {count.toLocaleString(locale)}
-              </span>
-            )}
-            {tab === item && (
-              <span className="bg-accent absolute inset-x-0 bottom-1 h-0.5 rounded-full" />
-            )}
-          </button>
-        ))}
-        {tab === "chat" && status === "ready" && <SessionNav />}
-      </nav>
-      <div className="flex min-h-0 flex-1 flex-col">
-        {tab === "chat" && <ChatTab />}
-        {tab === "annotations" && <AnnotationsTab />}
-        {tab === "note" && <NoteTab />}
-      </div>
+            <IconButton
+              aria-label={archived ? ta("orb.clipped") : ta("orb.clip")}
+              title={archived ? ta("orb.clipped") : ta("orb.clip")}
+              className={cn("size-7", archived && "bg-ok-soft text-ok")}
+              onClick={() => controller.openClip()}
+            >
+              {archived ? (
+                <BookmarkCheck size={15} strokeWidth={1.9} />
+              ) : (
+                <BookmarkPlus size={15} strokeWidth={1.8} />
+              )}
+            </IconButton>
+            <IconButton
+              aria-label={pinned ? t("panel.unpin") : t("panel.pinHint")}
+              title={pinned ? t("panel.pinned") : t("panel.pin")}
+              className={cn("size-7", pinned && "bg-accent-soft text-accent-text")}
+              onClick={() => setPinned(value => !value)}
+            >
+              <Pin size={15} strokeWidth={1.8} />
+            </IconButton>
+            <div className="relative">
+              <IconButton
+                aria-label={t("panel.more")}
+                className="size-7"
+                onClick={() => setMenu(value => !value)}
+              >
+                <MoreHorizontal size={16} strokeWidth={1.8} />
+              </IconButton>
+              {menu && (
+                <div
+                  role="menu"
+                  className="bg-surface shadow-float rounded-tau-md absolute top-9 right-0 z-10 min-w-[200px] p-1"
+                >
+                  <MenuItem
+                    icon={Library}
+                    onClick={() => {
+                      setMenu(false);
+                      controller.openLibrary();
+                    }}
+                  >
+                    {t("panel.library")}
+                  </MenuItem>
+                  <MenuItem
+                    icon={EyeOff}
+                    onClick={() => {
+                      setMenu(false);
+                      controller.hideOnSite();
+                    }}
+                  >
+                    {t("panel.hide")}
+                  </MenuItem>
+                  <MenuItem
+                    icon={RotateCcw}
+                    onClick={() => {
+                      setMenu(false);
+                      setFrame(null);
+                    }}
+                  >
+                    {t("panel.reset")}
+                  </MenuItem>
+                </div>
+              )}
+            </div>
+            <IconButton
+              aria-label={t("panel.close")}
+              title={t("panel.closeEsc")}
+              className="size-7"
+              onClick={() => controller.closePanel()}
+            >
+              <X size={16} strokeWidth={1.8} />
+            </IconButton>
+          </header>
+          <nav className="relative flex gap-[18px] px-4" aria-label={t("panel.tabs")}>
+            {TABS.map(item => (
+              <button
+                key={item}
+                type="button"
+                aria-current={tab === item}
+                onClick={() => controller.setTab(item)}
+                className={cn(
+                  "relative inline-flex h-[34px] items-center gap-1 font-medium",
+                  tab === item ? "text-ink-1" : "text-ink-3 hover:text-ink-2"
+                )}
+              >
+                {t(`tab.${item}`)}
+                {item === "annotations" && count > 0 && (
+                  <span className="text-tau-micro text-ink-3 tabular-nums">
+                    {count.toLocaleString(locale)}
+                  </span>
+                )}
+                {tab === item && (
+                  <span className="bg-accent absolute inset-x-0 bottom-1 h-0.5 rounded-full" />
+                )}
+              </button>
+            ))}
+            {tab === "chat" && status === "ready" && <SessionNav />}
+          </nav>
+          <div className="flex min-h-0 flex-1 flex-col">
+            {tab === "chat" && <ChatTab />}
+            {tab === "annotations" && <AnnotationsTab />}
+            {tab === "note" && <NoteTab />}
+          </div>
+        </>
+      )}
       <div
         aria-hidden
         onPointerDown={startResize}

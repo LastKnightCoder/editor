@@ -59,6 +59,12 @@ export const COMPANION_METHODS = {
   annotationsSync: "annotations.sync",
   noteSave: "note.save",
   noteOpen: "note.open",
+  // 整页剪藏
+  clipTargets: "clip.targets",
+  clipUploadImage: "clip.uploadImage",
+  clipStart: "clip.start",
+  clipEvent: "clip.event",
+  clipOpen: "clip.open",
   // 伴读库（跨页面的管理视角）
   libraryPages: "library.pages",
   librarySites: "library.sites",
@@ -89,6 +95,10 @@ export const METHOD_SCOPES: Readonly<Record<string, CompanionScope>> = {
   [COMPANION_METHODS.libraryRename]: "annotations",
   [COMPANION_METHODS.noteSave]: "notes",
   [COMPANION_METHODS.noteOpen]: "notes",
+  [COMPANION_METHODS.clipTargets]: "notes",
+  [COMPANION_METHODS.clipUploadImage]: "notes",
+  [COMPANION_METHODS.clipStart]: "notes",
+  [COMPANION_METHODS.clipOpen]: "notes",
 };
 
 export const RPC_FRAME = {
@@ -273,6 +283,130 @@ export interface NoteSaveResult {
   cardId: number;
 }
 
+// ———————— 整页剪藏 ————————
+
+export const CLIP_TARGETS = ["project", "article", "card", "notebook"] as const;
+export type ClipTargetKind = (typeof CLIP_TARGETS)[number];
+
+export const CLIP_ENGINES = ["llm", "smart"] as const;
+export type ClipEngine = (typeof CLIP_ENGINES)[number];
+export const CLIP_IMAGE_MAX_BYTES = 16 * 1024 * 1024;
+
+export interface ClipProjectParentOption {
+  id: number;
+  title: string;
+  /** 相对项目根的缩进深度（0 起） */
+  depth: number;
+}
+
+export interface ClipProjectOption {
+  id: number;
+  title: string;
+  itemCount: number;
+  webCount: number;
+  lastOpenTime: number | null;
+  parents: ClipProjectParentOption[];
+}
+
+export interface ClipNotebookOption {
+  id: number;
+  title: string;
+  resourceCount: number;
+  updateTime: number;
+}
+
+/** 该网页已归档到 Tau 的一条真实记录（只返回目标实体仍存在的记录） */
+export interface ClipArchiveRecord {
+  connectionId?: string;
+  target: ClipTargetKind;
+  /** project: projectItemId; article: articleId; card: cardId; notebook: resourceId */
+  entityId: number;
+  /** project: projectId; notebook: notebookId */
+  containerId?: number;
+  containerTitle?: string;
+  title: string;
+  engine?: ClipEngine;
+  translated?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ClipTargetsParams {
+  url: string;
+}
+
+export interface ClipTargetsResult {
+  contextId: string;
+  tasks: ClipEventNotification[];
+  hasLlmModel: boolean;
+  llmModelLabel?: string;
+  projects: ClipProjectOption[];
+  notebooks: ClipNotebookOption[];
+  articleTags: string[];
+  cardTags: string[];
+  archives: ClipArchiveRecord[];
+}
+
+export interface ClipUploadImageParams {
+  contextId: string;
+  dataBase64: string;
+  mimeType: string;
+  fileName: string;
+}
+
+export interface ClipUploadImageResult {
+  url: string;
+}
+
+export interface ClipAnnotationSnapshot {
+  color: HighlightColor;
+  text: string;
+  note: string;
+}
+
+export interface ClipStartParams {
+  contextId: string;
+  taskId: string;
+  url: string;
+  title: string;
+  html: string;
+  target: ClipTargetKind;
+  engine: ClipEngine;
+  translateToChinese?: boolean;
+  projectId?: number;
+  parentProjectItemId?: number;
+  notebookId?: number;
+  tags?: string[];
+  updateEntityId?: number;
+  annotations?: ClipAnnotationSnapshot[];
+  noteNodes?: unknown[];
+  imageMap?: Record<string, string>;
+}
+
+export type ClipStartResult =
+  | { status: "done"; archive: ClipArchiveRecord }
+  | { status: "running"; taskId: string };
+
+export type ClipEventNotification =
+  | {
+      taskId: string;
+      url: string;
+      type: "progress";
+      chars: number;
+      target?: ClipTargetKind;
+      translated?: boolean;
+    }
+  | { taskId: string; url: string; type: "done"; archive: ClipArchiveRecord }
+  | { taskId: string; url: string; type: "error"; error: string; cancelled?: boolean };
+
+export interface ClipOpenParams {
+  connectionId?: string;
+  target: ClipTargetKind;
+  entityId: number;
+  containerId?: number;
+  contextId?: string;
+}
+
 // ———————— 伴读库 ————————
 
 /** 单次分页的条数上限 */
@@ -295,6 +429,8 @@ export interface WebPageSummary {
   colors: Partial<Record<HighlightColor, number>>;
   /** 最近一条标注的时间；没有标注时为页面记录的更新时间 */
   lastTime: number;
+  /** 该页已归档到 Tau 的记录（项目网页 / 文章 / 卡片 / Notebook） */
+  archives?: ClipArchiveRecord[];
 }
 
 export interface LibraryPagesParams {
@@ -308,6 +444,8 @@ export interface LibraryPagesParams {
   url?: string;
   /** 只要带批注的页面 */
   noted?: boolean;
+  /** 只要已剪藏归档的页面 */
+  archived?: boolean;
 }
 
 export interface LibraryList<T> {

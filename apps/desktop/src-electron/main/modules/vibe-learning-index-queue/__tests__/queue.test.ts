@@ -7,6 +7,16 @@ import type { IndexTask, TaskStatus } from "../types";
 vi.mock("electron", () => ({
   BrowserWindow: { getAllWindows: () => [] },
 }));
+vi.mock("../../../services/library-storage/host", () => ({
+  libraryRegistry: {
+    location: () => ({
+      root: "/library",
+      name: "test.db",
+      locationId: "test",
+      historicalRoots: [],
+    }),
+  },
+}));
 vi.mock("../../database", () => ({
   default: { getDatabase: () => undefined },
 }));
@@ -147,4 +157,30 @@ describe("学习资料队列的失败收尾", () => {
     expect(queue.queue).toEqual([]);
     expect(queue.taskProgressMap.has(task.resourceId)).toBe(false);
   });
+});
+
+it("同一资料索引中多次更新只处理最新版，旧任务不能提交结果", async () => {
+  const queue = createQueue();
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const processed: string[] = [],
+    committed: string[] = [];
+  queue.processTask = async item => {
+    processed.push(item.originalPath);
+    if (item.originalPath === "old.md") await waiting;
+    if (!queue.isTaskStale(item)) committed.push(item.originalPath);
+    item.status = "completed";
+  };
+  addTask(queue, { ...task, originalPath: "old.md" });
+  const old = queue.queue[0];
+  addTask(queue, { ...task, originalPath: "middle.md", replaceRunning: true });
+  addTask(queue, { ...task, originalPath: "latest.md", replaceRunning: true });
+  expect(queue.isTaskStale(old)).toBe(true);
+  expect(processed).toEqual(["old.md"]);
+  release();
+  await vi.waitFor(() => expect(queue.activeTaskCount).toBe(0));
+  expect(committed).toEqual(["latest.md"]);
+  expect(processed).toEqual(["old.md", "latest.md"]);
 });

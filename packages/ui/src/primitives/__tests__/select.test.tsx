@@ -270,3 +270,59 @@ describe("Select（数据驱动）", () => {
     expect(h.menu.getAttribute("aria-activedescendant")).toBe(sel?.id);
   });
 });
+
+it("闭合 Shadow DOM 中点击选项、Esc 和外点分别按所属层处理", async () => {
+  const { PortalScope } = await import("../../UiProvider");
+  const host = document.createElement("tau-companion");
+  document.body.append(host);
+  const shadow = host.attachShadow({ mode: "closed" });
+  const container = document.createElement("div");
+  shadow.append(container);
+  const root = createRoot(container);
+  const selected = vi.fn(),
+    outerEscape = vi.fn();
+  const onEscape = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && !event.defaultPrevented) outerEscape();
+  };
+  window.addEventListener("keydown", onEscape);
+  try {
+    await act(async () =>
+      root.render(
+        <PortalScope>
+          <Select options={OPTIONS} onValueChange={selected} />
+        </PortalScope>
+      )
+    );
+    const trigger = shadow.querySelector('[role="combobox"]')!;
+    click(trigger);
+    const option = shadow.querySelectorAll('[role="option"]')[1];
+    await act(async () =>
+      option.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, composed: true }))
+    );
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    click(option);
+    expect(selected).toHaveBeenCalledWith("ideas");
+    click(trigger);
+    await act(async () =>
+      trigger.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        })
+      )
+    );
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(outerEscape).not.toHaveBeenCalled();
+    click(trigger);
+    await act(async () =>
+      document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, composed: true }))
+    );
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  } finally {
+    window.removeEventListener("keydown", onEscape);
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

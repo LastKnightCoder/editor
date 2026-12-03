@@ -52,7 +52,7 @@
 | ------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
 | `chat`        | `ai.run.*`、`chat.history` / `chat.sessions` / `chat.session` / `chat.delete` / `chat.open`、`models.list`              | 必需                                 |
 | `annotations` | `annotations.list` / `annotations.sync`，伴读库的 `library.pages` / `library.sites` / `library.feed` / `library.rename` | 必需                                 |
-| `notes`       | `note.save` / `note.open`                                                                                               | 必需                                 |
+| `notes`       | `note.save` / `note.open`、`clip.targets` / `clip.uploadImage` / `clip.start` / `clip.open`                             | 必需                                 |
 | `tools`       | 对话时使用桌面对话的同一份应用工具（ToolRegistry、Skill、MCP、插件工具）                                                | 可选，授权弹窗里默认勾选；设置里可关 |
 
 不在 `METHOD_SCOPES` 表里的方法一律拒绝；`models.list` 只返回模型名，不外发服务商配置。
@@ -74,6 +74,9 @@
 
 - 标注 = `excerpt` 表 `source_type = 'web'` 的摘录，`source_key` 为去掉 hash 的 URL。页面索引 = `web_page` 表（每页一行：域名、网页标题 `page_title`、用户起的名 `custom_title`）；显示名 = `custom_title` 否则 `page_title`，`annotations.sync` 先记网页标题再以显示名写该页摘录的 `source_title`，改名时同步改写，Tau 里其余读 `source_title` 的地方（搜索、脉络、移动端）直接读到显示名；`note.save` 的来源段同样用显示名。`annotations.sync` 是整页快照语义（`ExcerptTable.syncSource` 按 external_id diff），写后补发 `excerpt:sync-web-page` 写事件，索引与脉络随之刷新。锚点为 `{quote:{exact,prefix,suffix}, position:{start,end}}`，颜色只收编辑器行内色板的五个色相 id（yellow/green/blue/purple/red）。
 - 页面笔记 = 扩展本机按页保存的草稿（Tau 编辑器的原生节点，`note:<页面键>`）。`note.save` 把节点交给 Tau（主进程 `assertContentNodes` 校验、2 MB 上限），新建一张卡片，正文末尾附「来源：<网页标题>」链接段落。正文准备前固定资料库连接，准备后核对同一连接。网页登记、正文、卡片及流水一并提交。
+- 整页剪藏由主进程管理任务与提交：`clip.targets` 签发绑定扩展实例的目标快照身份，图片上传和 `clip.start` 携带该身份；受理前校验原库与目标，受理后固定数据库连接及资源位置身份，切换活动库不改变写入目标。目标更新必须匹配当前 URL、实体种类与所属容器，父目录必须属于所选项目；草稿节点在任何实体创建前校验结构与大小。主窗口渲染端仅执行 Defuddle 提取、AI 转换及图片上传，正文和实体写入经主进程任务提交入口，提交前再次校验连接与目标存活，归档谱系与实体元数据一并写入原库。项目保留原生 `web_link`、`project_item(WebView)`、`web_clip` 和可选 `web_note`；文章、卡片沿用正文写入服务；Notebook 使用库内独立 Markdown 文件与规范路径，自动进入索引队列。索引中更新正常保存，待处理更新合并为最新版本，旧任务不能提交覆盖新版本的索引。
+- 剪藏任务按唯一任务 ID 区分，终态仅发送一次；关闭网页不取消已经受理的桌面任务，重连通过目标查询中的任务快照恢复状态。主窗口重载或原连接失效时任务明确失败，不转写活动库。整页图片在浏览器会话中获取，逐图失败保留原链，不限制总张数；主进程验证单图字节预算及实际格式后交给 `uploadResource`，正文转换完成后只替换图片节点引用。归档列表、筛选、分页计数与站点统计共用存活端点查询，弱引用不使已删除目标继续显示为已剪藏。
+
 - 对话按页面存放在 `browser-sessions/<页面键>/` 的 pi 会话文件中。`chat.history` 取最近一段，`chat.sessions` 按最近活动列出全部，标题取会话名或首条用户消息。`chat.session` 和 `chat.delete` 按文件头精确匹配会话 ID。运行登记覆盖 pi 宿主释放，删除在同一主进程同步检查运行状态并删除文件。
 - 新建对话先在扩展生成草稿 ID，`ai.run.start` 用 `sessionMode: "create"` 发起首轮。桌面在结束事件中确认文件是否落盘，扩展确认后按页记下仍选中的会话。继续已有会话用 `sessionMode: "continue"`，目标缺失时桌面返回 `missingSession`，扩展清理旧历史并进入空对话。未声明 `sessionMode` 的旧扩展沿用首次发送与续聊共用入口的行为。
 - 当前选择保存在 `chrome.storage.local` 的 `chat-session:<页面键>`。刷新优先读取该会话，读不到则显示最近一段。内容脚本按页面和选择版本校验异步结果。运行事件和交互归属原连接、原标签页，其他标签页查询只能得知运行中。原标签页离开后，同一扩展连接下的标签页可凭 `ai.run.state` 快照接回运行，后续事件按序号衔接。
@@ -94,7 +97,7 @@
 ## 伴读库
 
 - 入口：面板 ⋯ 菜单「在伴读库中查看本页」（带上页面键 `library.html?page=`）、快捷键 `⌥⇧J`（manifest `commands` 的 `open-library`）。后台 `LibraryTab` 记住打开过的标签页，再次打开时切过去，关掉了就新开。
-- 视图：页面（列表 + 详情）、全部标注（跨页按时间倒序）、笔记（本机草稿与已存卡片）；左栏按站点筛选。数据走 react-query：页面、站点、全部标注由 Tau 分页给出（`library.*`，每次至多 100 条，按 `web_page` LEFT JOIN 摘录聚合；只列还有标注或改过名的页面，只有本机笔记的页面由扩展在列表加载完后接在末尾「只有笔记」组）；单页标注经后台 `annotations.load`（与内容脚本同一份缓存与发件箱）。没有标题的页面显示「域名 + 路径」。
+- 视图：页面（列表 + 详情）、全部标注（跨页按时间倒序）、笔记（本机草稿与已存卡片）；左栏按站点筛选。数据走 react-query：页面、站点、全部标注由 Tau 分页给出（`library.*`，每次至多 100 条，按 `web_page` LEFT JOIN 摘录聚合；列出还有标注、改过名或已剪藏归档的页面，支持按「已剪藏」筛选，并在详情页右栏展示真实归档记录供直达 Tau；只有本机笔记的页面由扩展在列表加载完后接在末尾「只有笔记」组）；单页标注经后台 `annotations.load`（与内容脚本同一份缓存与发件箱）。没有标题的页面显示「域名 + 路径」。
 - 改名：点详情标题就地改，回车保存、Esc 取消、清空恢复网页标题；`library.rename` 写 `web_page.custom_title`（页面还没记录时新建，只有笔记的页面也能改名）并改写该页摘录的 `source_title`，补发摘录写事件；`note.save` 同样记下页面。
 - 离线：页面列表、详情与全部标注退回本机 `ann:*` 缓存（只含在这个浏览器里看过的页面，同口径筛选排序），不能改名；站点筛选要连上 Tau。本机笔记与缓存随 `chrome.storage` 变化失效重取。
 - 不在伴读库里删标注：打开着该页的标签页会以内存里的快照写回。

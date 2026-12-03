@@ -300,11 +300,22 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
     log.info("[VibeLearningIndexQueue] Module initialized");
   }
 
-  isTaskStale(task: Pick<IndexTask, "resourceId" | "generation">): boolean {
+  isTaskStale(
+    task: Pick<
+      IndexTask,
+      "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId"
+    >
+  ): boolean {
     return isTaskStale(this, task);
   }
 
-  throwIfTaskStale(task: Pick<IndexTask, "resourceId" | "generation">, stage: string): void {
+  throwIfTaskStale(
+    task: Pick<
+      IndexTask,
+      "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId"
+    >,
+    stage: string
+  ): void {
     return throwIfTaskStale(this, task, stage);
   }
 
@@ -456,7 +467,10 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
     projectId: number,
     resourceId: number,
     content: string,
-    task?: Pick<IndexTask, "resourceId" | "generation">
+    task?: Pick<
+      IndexTask,
+      "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId"
+    >
   ): Promise<void> {
     return createIndex(this, mainDbName, projectId, resourceId, content, task);
   }
@@ -466,7 +480,10 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
     projectId: number,
     resourceId: number,
     content: string,
-    task?: Pick<IndexTask, "resourceId" | "generation">
+    task?: Pick<
+      IndexTask,
+      "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId"
+    >
   ): Promise<void> {
     return createEmbeddingOnly(this, mainDbName, projectId, resourceId, content, task);
   }

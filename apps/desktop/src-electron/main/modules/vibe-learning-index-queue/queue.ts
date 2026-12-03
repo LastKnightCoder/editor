@@ -33,14 +33,22 @@ import { sendToAllWindows, resourceTaskStatus } from "./broadcast";
 
 export function isTaskStale(
   manager: VibeLearningIndexQueue,
-  task: Pick<IndexTask, "resourceId" | "generation">
+  task: Pick<IndexTask, "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId">
 ): boolean {
-  return task.generation !== manager.queueGeneration;
+  if (task.superseded || task.generation !== manager.queueGeneration) return true;
+  if (task.connectionId !== undefined) {
+    const db = databaseModule.getDatabase(task.mainDbName);
+    return (
+      !db?.open ||
+      databaseModule.commandConnection(task.mainDbName).connectionId !== task.connectionId
+    );
+  }
+  return false;
 }
 
 export function throwIfTaskStale(
   manager: VibeLearningIndexQueue,
-  task: Pick<IndexTask, "resourceId" | "generation">,
+  task: Pick<IndexTask, "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId">,
   stage: string
 ): void {
   if (!manager.isTaskStale(task)) {
@@ -178,9 +186,22 @@ export function addTask(
   task: Omit<IndexTask, "status" | "retryCount" | "generation">
 ): AddTaskResult {
   // 检查是否已存在相同资源的任务
-  const existingTask = manager.queue.find(t => t.resourceId === task.resourceId);
+  const existingTask = manager.queue.find(
+    t => t.resourceId === task.resourceId && t.mainDbName === task.mainDbName && !t.superseded
+  );
 
   if (existingTask) {
+    if (existingTask.status !== "pending" && task.replaceRunning) {
+      existingTask.superseded = true;
+      manager.queue.push({
+        ...task,
+        status: "pending",
+        retryCount: 0,
+        generation: manager.queueGeneration,
+      });
+      manager.processQueue();
+      return { accepted: true, reason: "queued_new" };
+    }
     if (existingTask.status !== "pending") {
       log.info(
         `[VibeLearningIndexQueue] Skip duplicate task for running resource ${task.resourceId}, currentStatus=${existingTask.status}`
@@ -193,6 +214,8 @@ export function addTask(
     }
 
     // pending 任务就地更新，避免替换对象导致运行引用错乱
+    existingTask.connectionId = task.connectionId;
+    existingTask.replaceRunning = task.replaceRunning;
     existingTask.projectId = task.projectId;
     existingTask.mainDbName = task.mainDbName;
     existingTask.originalPath = task.originalPath;
@@ -286,7 +309,17 @@ export async function processQueue(manager: VibeLearningIndexQueue): Promise<voi
 
   try {
     while (manager.queue.length > 0 && manager.activeTaskCount < manager.maxConcurrency) {
-      const task = manager.queue.find(t => t.status === "pending");
+      const task = manager.queue.find(
+        t =>
+          t.status === "pending" &&
+          !manager.queue.some(
+            other =>
+              other !== t &&
+              other.resourceId === t.resourceId &&
+              other.mainDbName === t.mainDbName &&
+              !["pending", "completed", "failed"].includes(other.status)
+          )
+      );
       if (!task) break;
 
       task.status = "converting";
@@ -422,6 +455,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
         }
       }
 
+      manager.throwIfTaskStale(task, "before_markdown_save");
       // 始终保存完整 Markdown；长文档不再经过 LLM 分章/摘要。
       markdownPath = await saveMarkdown(
         mainDbName,
@@ -435,6 +469,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
         `[VibeLearningIndexQueue] Saved markdown for resource ${resourceId}: ${markdownPath}`
       );
 
+      manager.throwIfTaskStale(task, "before_markdown_commit");
       // 更新数据库中的 markdown_path
       await updateResourceMarkdownPath(mainDbName, resourceId, markdownPath);
       log.info(
@@ -488,6 +523,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
       log.info(`[VibeLearningIndexQueue] Generated embedding for resource ${resourceId}`);
     }
 
+    manager.throwIfTaskStale(task, "before_completed");
     // 完成
     task.status = "completed";
     manager.processingStatus.delete(resourceId);
@@ -503,7 +539,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
 
     log.info(`[VibeLearningIndexQueue] Completed task for resource ${resourceId}`);
   } catch (error) {
-    if (isTaskStaleError(error)) {
+    if (isTaskStaleError(error) || manager.isTaskStale(task)) {
       manager.processingStatus.delete(resourceId);
       manager.taskProgressMap.delete(resourceId);
       return;

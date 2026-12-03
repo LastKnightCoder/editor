@@ -22,12 +22,13 @@ const install = () => {
   addEventListener(
     "keydown",
     event => {
-      if (event.key !== "Escape" || event.isComposing || !stack.length) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !stack.length)
+        return;
       event.preventDefault();
       event.stopPropagation();
       stack[stack.length - 1].close();
     },
-    true
+    false
   );
 };
 

@@ -260,6 +260,7 @@ export default class VibeLearningResourceTable {
       UPDATE vibe_learning_resources SET
         update_time = ?,
         name = ?,
+        original_path = ?,
         markdown_path = ?,
         file_size = ?,
         duration = ?
@@ -269,6 +270,7 @@ export default class VibeLearningResourceTable {
     stmt.run(
       now,
       params.name ?? existing.name,
+      params.originalPath ?? existing.originalPath,
       params.markdownPath !== undefined ? params.markdownPath : existing.markdownPath,
       params.fileSize ?? existing.fileSize,
       params.duration ?? existing.duration,

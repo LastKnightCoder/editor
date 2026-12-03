@@ -29,6 +29,10 @@ const RPC_PASSTHROUGH = new Set<string>([
   COMPANION_METHODS.modelsList,
   COMPANION_METHODS.noteSave,
   COMPANION_METHODS.noteOpen,
+  COMPANION_METHODS.clipTargets,
+  COMPANION_METHODS.clipUploadImage,
+  COMPANION_METHODS.clipStart,
+  COMPANION_METHODS.clipOpen,
 ]);
 
 export type ExtensionPage = "note" | "library";
@@ -42,6 +46,7 @@ const EXTENSION_PAGE_METHODS: Readonly<Record<ExtensionPage, ReadonlySet<string>
     COMPANION_METHODS.libraryFeed,
     COMPANION_METHODS.libraryRename,
     COMPANION_METHODS.noteOpen,
+    COMPANION_METHODS.clipOpen,
     "annotations.load",
   ]),
 };
@@ -74,6 +79,8 @@ export interface LibraryOpener {
 const PAGE_TOOL_TIMEOUT_MS = 90_000;
 /** 对话可能很长（模型思考 + 工具），start 只等受理，不等回答 */
 const RPC_TIMEOUT_MS = 60_000;
+/** 剪藏上传与快速提取在长文时耗时略久 */
+const CLIP_RPC_TIMEOUT_MS = 95_000;
 
 export interface PortLike {
   postMessage(message: BackgroundToContent): void;
@@ -261,11 +268,12 @@ export class CompanionHub {
         }
         const page = this.ports.get(port);
         try {
-          const result = await this.connection.request(
-            request.method,
-            request.params,
-            RPC_TIMEOUT_MS
-          );
+          const timeout =
+            request.method === COMPANION_METHODS.clipStart ||
+            request.method === COMPANION_METHODS.clipUploadImage
+              ? CLIP_RPC_TIMEOUT_MS
+              : RPC_TIMEOUT_MS;
+          const result = await this.connection.request(request.method, request.params, timeout);
           if (request.method === COMPANION_METHODS.runState) {
             const resumed = (result as AiRunStateResult | null)?.runId;
             if (resumed) {

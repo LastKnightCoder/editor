@@ -3,7 +3,11 @@ import { Globe } from "lucide-react";
 import { create } from "zustand";
 import { Button, Dialog, DialogBody, Switch } from "@tau/ui";
 import { useThemeStore } from "@tau/themes/react";
-import { REQUIRED_SCOPES, type CompanionScope } from "@tau/shared/browser-companion";
+import {
+  REQUIRED_SCOPES,
+  type ClipOpenParams,
+  type CompanionScope,
+} from "@tau/shared/browser-companion";
 import { off, on, send } from "@/electron";
 import { decidePairPrompt, getPendingPairPrompts } from "@/commands/browser-companion";
 import { showAndFocusWindow } from "@/commands/window";
@@ -48,8 +52,32 @@ export function BrowserCompanionHost() {
     const onOpenChat = (_event: unknown, target: { url: string; session: string }) => {
       void showAndFocusWindow().then(() => openPage("browser-chat", target));
     };
+    const onOpenClip = (_event: unknown, target: ClipOpenParams) => {
+      void showAndFocusWindow().then(() => {
+        if (target.target === "project") {
+          if (target.containerId) {
+            openPage("project-detail", { id: target.containerId, itemId: target.entityId });
+          } else {
+            void openContent("project-item", target.entityId);
+          }
+          return;
+        }
+        if (target.target === "article") {
+          void openContent("article", target.entityId);
+          return;
+        }
+        if (target.target === "card") {
+          void openContent("card", target.entityId);
+          return;
+        }
+        if (target.target === "notebook") {
+          openPage("vibe-learning-detail", { id: target.containerId ?? target.entityId });
+        }
+      });
+    };
     on("browser-companion:open-card", onOpenCard);
     on("browser-companion:open-chat", onOpenChat);
+    on("browser-companion:open-clip", onOpenClip);
     // 窗口重载期间到达的请求从主进程补拉
     void getPendingPairPrompts()
       .then(prompts => prompts.forEach(addPrompt))
@@ -59,6 +87,7 @@ export function BrowserCompanionHost() {
       off("browser-companion:pair-closed", onClosed);
       off("browser-companion:open-card", onOpenCard);
       off("browser-companion:open-chat", onOpenChat);
+      off("browser-companion:open-clip", onOpenClip);
     };
   }, []);
 

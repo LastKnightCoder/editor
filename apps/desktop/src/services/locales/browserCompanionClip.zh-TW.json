@@ -1,0 +1,10 @@
+{
+  "annotations": "我的標註",
+  "source": "來源",
+  "failed": "剪藏失敗",
+  "cancelled": "剪藏已取消",
+  "modelMissing": "請先在設定中配置網頁剪藏模型",
+  "empty": "未擷取到有效正文",
+  "replaced": "剪藏已被新工作取代",
+  "notes": "伴讀筆記"
+}

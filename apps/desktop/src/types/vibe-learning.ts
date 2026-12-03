@@ -122,6 +122,7 @@ export interface CreateVLResource {
 }
 
 export interface UpdateVLResource {
+  originalPath?: string;
   id: number;
   name?: string;
   markdownPath?: string | null;

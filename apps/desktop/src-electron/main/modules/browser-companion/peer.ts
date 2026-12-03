@@ -12,8 +12,8 @@ export interface PeerSocket {
 
 export type RequestHandler = (method: string, params: unknown) => unknown;
 
-/** 单帧上限：页面正文走对话请求，给足但不无限 */
-export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+/** 单帧上限：放宽到 64MB 以支持整页剪藏 HTML 及单张高清图片上传 */
+export const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 
 export class CompanionPeer {
   private readonly pending = new Map<

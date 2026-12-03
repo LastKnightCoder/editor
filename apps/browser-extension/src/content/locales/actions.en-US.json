@@ -3,6 +3,8 @@
   "coach.body": "Select text to highlight, annotate, or ask a question. Hover over the orb for quick actions, or drag it to move.",
   "coach.shortcut": "⌥J Open panel",
   "coach.dismiss": "Got it",
+  "orb.clip": "Clip this page",
+  "orb.clipped": "Clipped (view or update)",
   "orb.ask": "Ask about this page",
   "orb.annotations": "Page annotations",
   "note.page": "Page notes",

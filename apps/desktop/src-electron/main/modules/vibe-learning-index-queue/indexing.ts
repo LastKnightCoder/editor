@@ -16,7 +16,7 @@ export async function createIndex(
   projectId: number,
   resourceId: number,
   content: string,
-  task?: Pick<IndexTask, "resourceId" | "generation">
+  task?: Pick<IndexTask, "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId">
 ): Promise<void> {
   if (task) {
     manager.throwIfTaskStale(task, "create_index_start");
@@ -171,7 +171,7 @@ export async function createEmbeddingOnly(
   projectId: number,
   resourceId: number,
   content: string,
-  task?: Pick<IndexTask, "resourceId" | "generation">
+  task?: Pick<IndexTask, "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId">
 ): Promise<void> {
   if (task) {
     manager.throwIfTaskStale(task, "embedding_only_start");

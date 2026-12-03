@@ -5,7 +5,7 @@ import { Button, toast } from "@tau/ui";
 import type { LocalNotePage } from "../local";
 import { usePageAnnotations, useRenamePage } from "../queries";
 import { AnnotationItem, Badge, SiteMark } from "./parts";
-import { formatTime, openCard, openPage, pageLabel } from "../helpers";
+import { formatTime, openArchive, openCard, openPage, pageLabel } from "../helpers";
 import { useLibraryI18n, libraryErrorText } from "../i18n";
 
 /** 按原文顺序；没有锚点的（早期标注）按时间排在后面 */
@@ -184,6 +184,59 @@ export function PageDetail({
             )}
           </section>
           <aside>
+            {page.archives && page.archives.length > 0 && (
+              <div className="mb-4">
+                <p className="text-tau-sm text-ink-3 mt-4 mb-2">{t("archivedSection")}</p>
+                {page.archives.map(item => {
+                  const targetLabel = item.containerTitle
+                    ? `${t(`archive.${item.target}`)} · ${item.containerTitle}`
+                    : t(`archive.${item.target}`);
+                  const metaParts = [
+                    item.engine === "llm"
+                      ? t("archive.ai")
+                      : item.engine === "smart"
+                        ? t("archive.quick")
+                        : null,
+                    item.translated ? t("archive.translated") : null,
+                  ].filter(Boolean);
+                  return (
+                    <button
+                      key={`${item.target}:${item.entityId}:${item.containerId ?? ""}`}
+                      type="button"
+                      onClick={() =>
+                        openArchive({
+                          target: item.target,
+                          entityId: item.entityId,
+                          containerId: item.containerId,
+                          connectionId: item.connectionId,
+                        })
+                      }
+                      className="border-line-1 hover:bg-surface-hover rounded-tau-md mb-2 block w-full border p-3 text-left"
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <Badge tone="ok">{targetLabel}</Badge>
+                        <span className="text-tau-sm text-ink-3 flex-none">
+                          {formatTime(item.updatedAt, context)}
+                        </span>
+                      </span>
+                      {item.title && (
+                        <span className="text-tau-meta text-ink-1 mt-2 line-clamp-2 block font-medium">
+                          {item.title}
+                        </span>
+                      )}
+                      {metaParts.length > 0 && (
+                        <span className="text-tau-micro text-ink-3 mt-1 block">
+                          {metaParts.join(" · ")}
+                        </span>
+                      )}
+                      <span className="text-tau-sm text-accent-text mt-2 block">
+                        {t("openTau")}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <p className="text-tau-sm text-ink-3 mt-4 mb-2">{t("view.notes")}</p>
             {notes && notes.draft !== null && (
               <button

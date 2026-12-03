@@ -224,3 +224,91 @@ describe("批注草稿", () => {
     expect((controller as any).saveNoteOf).toHaveBeenCalledExactlyOnceWith(item.id, "未保存的内容");
   });
 });
+
+it("剪藏层中的 Select 先消费 Esc，第二次 Esc 才退出剪藏", async () => {
+  const { Select, PortalScope } = await import("@tau/ui");
+  const { useEscLayer } = await import("../content/ui/context");
+  const close = vi.fn();
+  function ClipLayer() {
+    useEscLayer(true, close);
+    return (
+      <PortalScope>
+        <Select options={[{ value: "root", label: "Root" }]} />
+      </PortalScope>
+    );
+  }
+  const host = document.createElement("tau-companion");
+  document.body.append(host);
+  const shadow = host.attachShadow({ mode: "closed" });
+  const mount = document.createElement("div");
+  shadow.append(mount);
+  const scopedRoot = createRoot(mount);
+  try {
+    await act(async () => scopedRoot.render(<ClipLayer />));
+    const trigger = shadow.querySelector('[role="combobox"]');
+    if (!trigger) throw new Error("missing select trigger");
+    await act(async () =>
+      trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }))
+    );
+    await act(async () =>
+      trigger.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        })
+      )
+    );
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(close).not.toHaveBeenCalled();
+    await act(async () =>
+      trigger.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        })
+      )
+    );
+    expect(close).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => scopedRoot.unmount());
+    host.remove();
+  }
+});
+
+it("选区模式拦截页面控件激活，退出后完整归还事件", async () => {
+  const { RegionPickerOverlay } = await import("../content/ui/RegionPickerOverlay");
+  const { initialClip } = await import("../content/state/store");
+  const selected = vi.fn(),
+    activated = vi.fn();
+  const pageButton = document.createElement("button");
+  pageButton.addEventListener("mousedown", activated);
+  document.body.append(pageButton);
+  const pickingController = { clip: { selectRegion: selected, cancelPicking: vi.fn() } } as never;
+  try {
+    useCompanion.setState({ clip: { ...initialClip(), picking: true } });
+    await act(async () =>
+      root.render(
+        <ControllerContext.Provider value={pickingController}>
+          <RegionPickerOverlay />
+        </ControllerContext.Provider>
+      )
+    );
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    pageButton.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    expect(activated).not.toHaveBeenCalled();
+    await act(async () =>
+      pageButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    );
+    expect(selected).toHaveBeenCalledWith(pageButton);
+    await act(async () => useCompanion.setState({ clip: initialClip() }));
+    pageButton.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    expect(activated).toHaveBeenCalledTimes(1);
+  } finally {
+    pageButton.remove();
+  }
+});

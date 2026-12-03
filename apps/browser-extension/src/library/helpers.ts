@@ -2,6 +2,7 @@
 import {
   COMPANION_METHODS,
   WEB_HIGHLIGHT_HASH,
+  type ClipOpenParams,
   type WebPageSummary,
 } from "@tau/shared/browser-companion";
 import { toast } from "@tau/ui";
@@ -16,6 +17,11 @@ export const openPage = (url: string, annotationId?: string) =>
 
 export const openCard = (cardId: number) =>
   void callBackground(COMPANION_METHODS.noteOpen, { cardId })
+    .then(() => toast.success(libraryTranslator.t("opened")))
+    .catch(() => toast.error(libraryTranslator.t("disconnected")));
+
+export const openArchive = (params: ClipOpenParams) =>
+  void callBackground(COMPANION_METHODS.clipOpen, params)
     .then(() => toast.success(libraryTranslator.t("opened")))
     .catch(() => toast.error(libraryTranslator.t("disconnected")));
 

@@ -3,6 +3,8 @@
   "coach.body": "选中文字即可高亮、批注或提问；悬停这颗球看快捷动作，拖动可换位置。",
   "coach.shortcut": "⌥J 打开面板",
   "coach.dismiss": "知道了",
+  "orb.clip": "剪藏本页",
+  "orb.clipped": "已剪藏（查看或更新）",
   "orb.ask": "问这页",
   "orb.annotations": "本页标注",
   "note.page": "页面笔记",

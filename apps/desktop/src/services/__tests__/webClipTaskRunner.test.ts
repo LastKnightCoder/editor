@@ -103,13 +103,16 @@ describe("WebClipTaskRunner", () => {
     await waitForAsyncWork();
 
     expect(chatStream.mock.calls[0]?.[0].source?.feature).toBe("webClip");
+    expect(progress.mock.calls[0][0].taskId).toEqual(expect.any(String));
     expect(progress).toHaveBeenCalledWith({
+      taskId: progress.mock.calls[0][0].taskId,
       databaseName,
       projectItemId: 1,
       markdown: "# 标题",
       delta: "# 标题",
     });
     expect(saveWebClip).toHaveBeenCalledWith({
+      scope: { databaseName },
       databaseName,
       projectItemId: 1,
       markdown: "# 标题",
@@ -117,6 +120,7 @@ describe("WebClipTaskRunner", () => {
       title: "页面标题",
     });
     expect(complete).toHaveBeenCalledWith({
+      taskId: progress.mock.calls[0][0].taskId,
       databaseName,
       projectItemId: 1,
       markdown: "# 标题",
@@ -254,5 +258,31 @@ describe("WebClipTaskRunner", () => {
     } finally {
       useSettingStore.setState({ setting: original });
     }
+  });
+});
+
+it("任务保存适配返回的正文身份与最终 Markdown 交给现有完成消费者", async () => {
+  const { runner } = createRunner();
+  const completed = vi.fn();
+  runner.onComplete(completed);
+  await runner.start(startParams, {
+    taskId: "companion-task",
+    scope: { databaseName: "original.db", connectionId: "original" },
+    save: async () => ({
+      webClipId: 42,
+      contentId: 43,
+      markdown: "![offline](~/.editor/resources/image.png)",
+    }),
+  });
+  await vi.waitFor(() => expect(completed).toHaveBeenCalled());
+  expect(completed.mock.calls[0][0]).toEqual({
+    taskId: "companion-task",
+    databaseName: "original.db",
+    projectItemId: startParams.projectItemId,
+    markdown: "![offline](~/.editor/resources/image.png)",
+    url: startParams.url,
+    title: startParams.title,
+    webClipId: 42,
+    contentId: 43,
   });
 });

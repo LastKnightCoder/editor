@@ -81,5 +81,14 @@
   "page.writeNote": "Write a note",
   "page.annotations": "Annotations",
   "page.emptyAnnotations": "No annotations yet. Open the webpage and select text to highlight or annotate.",
-  "page.emptyNote": "No notes for this page yet. Write one"
+  "page.emptyNote": "No notes for this page yet. Write one",
+  "archived": "Clipped",
+  "archivedSection": "Archived in Tau",
+  "archive.project": "Project",
+  "archive.article": "Article",
+  "archive.card": "Card",
+  "archive.notebook": "Notebook",
+  "archive.ai": "AI Clip",
+  "archive.quick": "Quick Clip",
+  "archive.translated": "Translated"
 }

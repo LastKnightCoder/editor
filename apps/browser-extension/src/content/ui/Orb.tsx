@@ -1,6 +1,6 @@
 import { useActionsI18n } from "../actions.i18n";
 import { useRef, useState } from "react";
-import { Highlighter, NotebookPen, Sparkles } from "lucide-react";
+import { BookmarkCheck, BookmarkPlus, Highlighter, NotebookPen, Sparkles } from "lucide-react";
 import { cn } from "@tau/ui";
 import { useCompanion } from "../state/store";
 import { useController } from "./context";
@@ -27,6 +27,9 @@ export function Orb() {
   const panelOpen = useCompanion(state => state.panelOpen);
   const status = useCompanion(state => state.status.state);
   const count = useCompanion(state => state.annotations.length);
+  const archived = useCompanion(state =>
+    Boolean(state.clip.lastArchive || state.clip.targets?.archives.length)
+  );
   const [drag, setDrag] = useState<{ top: number; side: "left" | "right" } | null>(null);
   const start = useRef<{ x: number; y: number; top: number; moved: boolean } | null>(null);
 
@@ -44,7 +47,7 @@ export function Orb() {
       {/* 悬停热区：从视口边缘一直盖到滑出后的球外侧，并向上覆盖快捷动作列 */}
       <div
         className={cn(
-          "absolute bottom-0 hidden h-[168px] w-14 group-hover:block",
+          "absolute bottom-0 hidden h-[204px] w-14 group-hover:block",
           edge === "right" ? "right-0" : "left-0"
         )}
       />
@@ -64,6 +67,17 @@ export function Orb() {
       >
         {!drag && (
           <div className="bg-surface shadow-float pointer-events-none absolute bottom-[46px] left-1/2 flex -translate-x-1/2 flex-col gap-0.5 rounded-full p-1 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100">
+            <QuickAction
+              label={archived ? t("orb.clipped") : t("orb.clip")}
+              side={edge}
+              onClick={() => controller.openClip()}
+            >
+              {archived ? (
+                <BookmarkCheck size={15} strokeWidth={1.9} className="text-ok" />
+              ) : (
+                <BookmarkPlus size={15} strokeWidth={1.8} />
+              )}
+            </QuickAction>
             <QuickAction
               label={t("orb.ask")}
               hint="⌥J"

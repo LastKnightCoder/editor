@@ -1,0 +1,10 @@
+{
+  "annotations": "My Highlights",
+  "source": "Source",
+  "failed": "Clipping failed",
+  "cancelled": "Clipping cancelled",
+  "modelMissing": "Configure a web clipping model in Settings first",
+  "empty": "No content could be extracted",
+  "replaced": "Clipping was replaced by a new task",
+  "notes": "Companion notes"
+}

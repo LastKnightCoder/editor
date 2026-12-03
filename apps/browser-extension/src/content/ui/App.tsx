@@ -7,6 +7,7 @@ import { SelectionToolbar } from "./SelectionToolbar";
 import { MarginMarkers, NoteEditor } from "./Annotations";
 import { QuickBubble } from "./QuickBubble";
 import { Panel } from "./Panel";
+import { RegionPickerOverlay } from "./RegionPickerOverlay";
 
 const prefersDark = () => matchMedia("(prefers-color-scheme: dark)").matches;
 
@@ -27,6 +28,7 @@ export function App() {
         <SelectionToolbar />
         <NoteEditor />
         <QuickBubble />
+        <RegionPickerOverlay />
         <Panel />
         <Coach />
         <Toast />

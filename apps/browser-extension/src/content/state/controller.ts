@@ -7,6 +7,7 @@ import {
   BROWSER_COMPANION_DEEP_LINK,
   COMPANION_METHODS,
   WEB_HIGHLIGHT_HASH,
+  type ClipEventNotification,
   type CompanionRunEventNotification,
   type HighlightColor,
 } from "@tau/shared/browser-companion";
@@ -18,10 +19,12 @@ import { readBlocks } from "../page/extract";
 import { PageAnnotations } from "./annotations";
 import { configureToolInteractions, registerInteractionRenderers } from "@tau/chat-ui/conversation";
 import { PageChat, QUICK_REQUEST_LABELS } from "./chat";
+import { PageClip } from "./clip";
 import { createInteractionHost } from "./interactions";
 import {
   getState,
   patchChat,
+  patchClip,
   setState,
   showToast,
   toRect,
@@ -44,6 +47,7 @@ export class CompanionController {
   readonly bridge: BackgroundBridge;
   readonly annotations: PageAnnotations;
   readonly chat: PageChat;
+  readonly clip: PageClip;
   private url = location.href;
   private selectionRange: Range | null = null;
   /** 快答气泡对应的原文，「存为批注」时用 */
@@ -60,6 +64,8 @@ export class CompanionController {
       onNotify: (method, data) => {
         if (method === COMPANION_METHODS.runEvent)
           this.chat.onEvent(data as CompanionRunEventNotification);
+        if (method === COMPANION_METHODS.clipEvent)
+          this.clip.onEvent(data as ClipEventNotification);
       },
       onPageTool: (name, args) => this.runPageTool(name, args),
       onToggle: () => this.togglePanel(),
@@ -72,6 +78,7 @@ export class CompanionController {
       })
     );
     this.chat = new PageChat(this.bridge);
+    this.clip = new PageClip(this.bridge);
   }
 
   async start(): Promise<void> {
@@ -82,6 +89,7 @@ export class CompanionController {
     this.bridge.setPage(this.url);
     setState({ pageUrl: this.url });
     this.chat.setPage(this.url);
+    this.clip.setPage(this.url);
     await this.loadPrefs();
     await this.loadPage();
     this.observe();
@@ -91,6 +99,7 @@ export class CompanionController {
     configureToolInteractions(null);
     this.disposers.forEach(dispose => dispose());
     this.annotations.dispose();
+    this.clip.dispose();
   }
 
   // ———————— 页面与偏好 ————————
@@ -152,7 +161,11 @@ export class CompanionController {
   private async onReady(): Promise<void> {
     // 离线期间本机的标注已由后台补发；这里以 Tau 为准重新载入
     await this.loadPage();
-    if (getState().panelOpen) void this.chat.load();
+    if (getState().panelOpen) {
+      void this.chat.load();
+      if (getState().clip.open) void this.clip.loadTargets();
+      else void this.clip.refreshArchivesSilently();
+    }
   }
 
   private onUrlChange(): void {
@@ -164,9 +177,13 @@ export class CompanionController {
     setState({ pageUrl: this.url });
     this.bridge.setPage(this.url);
     this.chat.setPage(this.url);
+    this.clip.setPage(this.url);
     setState({ selection: null, bubble: null, editingNoteId: null, pinnedNoteId: null });
     void this.loadPage().then(() => {
-      if (getState().panelOpen) void this.chat.load();
+      if (getState().panelOpen) {
+        void this.chat.load();
+        void this.clip.refreshArchivesSilently();
+      }
     });
   }
 
@@ -425,9 +442,25 @@ export class CompanionController {
     if (state === "unpaired" || state === "offline" || state === "revoked")
       void this.bridge.call("connect", undefined);
     void this.chat.load();
+    void this.clip.refreshArchivesSilently();
+  }
+
+  openClip(): void {
+    setState({ panelOpen: true, hiddenOnSite: false });
+    patchClip({ open: true });
+    this.dismissCoach();
+    const { state } = getState().status;
+    if (state === "unpaired" || state === "offline" || state === "revoked")
+      void this.bridge.call("connect", undefined);
+    void this.clip.loadTargets();
+  }
+
+  closeClip(): void {
+    patchClip({ open: false, picking: false });
   }
 
   closePanel(): void {
+    patchClip({ picking: false });
     setState({ panelOpen: false });
   }
 

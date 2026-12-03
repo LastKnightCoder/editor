@@ -28,6 +28,7 @@ import CardTable from "../tables/card";
 import WebPageTable from "../tables/web-page";
 import { contentExecutor } from "../../services/content-execution";
 import { assertContentNodes } from "@tau/plugins/content-input";
+import { listArchivesForUrls } from "./clip-archives";
 
 /** 笔记节点序列化后的上限 */
 const NOTE_MAX_BYTES = 2 * 1024 * 1024;
@@ -108,7 +109,8 @@ const optionalText = (value: unknown): string | undefined =>
 
 export function listLibraryPages(raw: unknown): LibraryList<WebPageSummary> {
   const value = record(raw);
-  return WebPageTable.listPages(currentDatabase(), {
+  const db = currentDatabase();
+  const list = WebPageTable.listPages(db, {
     ...paging(value),
     sort: (LIBRARY_SORTS as readonly unknown[]).includes(value.sort)
       ? (value.sort as LibrarySort)
@@ -117,7 +119,19 @@ export function listLibraryPages(raw: unknown): LibraryList<WebPageSummary> {
     host: optionalText(value.host),
     url: value.url === undefined ? undefined : requirePageUrl(value.url),
     noted: value.noted === true,
+    archived: value.archived === true,
   });
+  const archivesByUrl = listArchivesForUrls(
+    db,
+    list.items.map(item => item.url)
+  );
+  return {
+    items: list.items.map(item => {
+      const archives = archivesByUrl.get(item.url);
+      return archives?.length ? { ...item, archives } : item;
+    }),
+    total: list.total,
+  };
 }
 
 export function listLibrarySites(): LibrarySite[] {

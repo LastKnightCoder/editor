@@ -1,3 +1,4 @@
+import { libraryExecution } from "../../services/library-storage/host";
 /**
  * 浏览器伴读（主进程）：扩展经 `ws://127.0.0.1:24678/browser` 直连本模块。
  *
@@ -66,6 +67,13 @@ import {
   saveNote,
   syncAnnotations,
 } from "./library";
+import { ClipRendererBridge } from "./clip";
+import {
+  validateClipOpenParams,
+  validateClipStartParams,
+  validateClipUploadImageParams,
+} from "./clip-input";
+import type { ClipEventNotification } from "@tau/shared/browser-companion";
 
 /** 同时在等用户裁决的配对请求上限（防弹窗轰炸） */
 const MAX_PENDING_PAIRS = 3;
@@ -115,6 +123,7 @@ class BrowserCompanionModule {
   private readonly connections = new Set<Connection>();
   private readonly pending = new Map<string, PendingPair>();
   private readonly runs = new Map<string, Connection>();
+  private readonly clipBridge = new ClipRendererBridge();
   private registry!: BrowserRunRegistry;
   private appearance: AppearanceData = { theme: "paper", mode: "light" };
   private appearanceGeneration = 0;
@@ -373,6 +382,8 @@ class BrowserCompanionModule {
   // ———————— 已授权连接的方法 ————————
 
   private dispatch(connection: Connection, method: string, params: unknown): unknown {
+    const owner = connection.clientId;
+    if (!owner) throw new Error("尚未完成授权");
     const scope = METHOD_SCOPES[method];
     if (!scope) throw new Error(`未知方法：${method}`);
     if (!connection.scopes.has(scope)) throw new Error("没有这项权限，请在 Tau 设置中开启");
@@ -493,6 +504,26 @@ class BrowserCompanionModule {
         showOrCreateMainWindow();
         const [win] = getMainWindows();
         win?.webContents.send("browser-companion:open-card", cardId);
+        return { ok: true };
+      }
+      case COMPANION_METHODS.clipTargets:
+        return this.clipBridge.targets(params, owner);
+      case COMPANION_METHODS.clipUploadImage:
+        return this.clipBridge.uploadImage(validateClipUploadImageParams(params), owner);
+      case COMPANION_METHODS.clipStart: {
+        const validated = validateClipStartParams(params);
+        return this.clipBridge.startClip(validated, owner, event => {
+          for (const active of this.connections)
+            if (active.clientId === owner && !active.peer.isClosed)
+              active.peer.notify(COMPANION_METHODS.clipEvent, event);
+        });
+      }
+      case COMPANION_METHODS.clipOpen: {
+        const target = validateClipOpenParams(params);
+        this.clipBridge.assertOpen(target, owner);
+        showOrCreateMainWindow();
+        const [win] = getMainWindows();
+        win?.webContents.send("browser-companion:open-clip", target);
         return { ok: true };
       }
       default:
@@ -634,6 +665,66 @@ class BrowserCompanionModule {
       fromMainWindow(event);
       await this.store.setAcceptNew(accept === true);
       this.broadcastChanged();
+    });
+    ipcMain.handle(
+      "browser-companion:clip-prepare",
+      async (event, input: { taskId: string; noteNodes: unknown; noteTitle?: string }) => {
+        fromMainWindow(event);
+        if (event.senderFrame !== event.sender.mainFrame) throw new Error("无效剪藏来源");
+        const task = this.clipBridge.task(input.taskId, event.sender.id);
+        const { prepareClipTask } = await import("./clip-save");
+        return libraryExecution.run(task.context.databaseName, task.context.locationId, () =>
+          prepareClipTask(task, input.noteNodes, input.noteTitle)
+        );
+      }
+    );
+    ipcMain.handle(
+      "browser-companion:clip-save",
+      async (event, input: { taskId: string; nodes: unknown; markdown: unknown }) => {
+        fromMainWindow(event);
+        if (event.senderFrame !== event.sender.mainFrame) throw new Error("无效剪藏来源");
+        const task = this.clipBridge.task(input.taskId, event.sender.id);
+        const { saveClipTask } = await import("./clip-save");
+        const archive = await libraryExecution.run(
+          task.context.databaseName,
+          task.context.locationId,
+          () => saveClipTask(task, input.nodes, input.markdown)
+        );
+        this.clipBridge.complete(task, archive);
+        return { archive, webClipId: task.webClipId, contentId: task.contentId };
+      }
+    );
+    ipcMain.on(
+      "browser-bridge:clip-result",
+      (event, payload: { requestId: string; result?: unknown; error?: string }) => {
+        const win = BrowserWindow.fromWebContents(event.sender);
+        if (!win || !isMainWindow(win) || event.senderFrame !== event.sender.mainFrame) return;
+        if (
+          !payload ||
+          typeof payload.requestId !== "string" ||
+          (payload.error !== undefined && typeof payload.error !== "string")
+        )
+          return;
+        this.clipBridge.resolveResult(
+          payload.requestId,
+          payload.result,
+          payload.error,
+          event.sender.id
+        );
+      }
+    );
+    ipcMain.on("browser-bridge:clip-event", (event, payload: ClipEventNotification) => {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (!win || !isMainWindow(win)) return;
+      if (event.senderFrame !== event.sender.mainFrame) return;
+      if (
+        !payload ||
+        typeof payload.taskId !== "string" ||
+        typeof payload.url !== "string" ||
+        !["progress", "error"].includes(payload.type)
+      )
+        return;
+      this.clipBridge.emitEvent(payload, event.sender.id);
     });
     // 主题只在渲染端：主窗口上报，转给所有已授权连接
     ipcMain.on("browser-companion:appearance", (event, appearance: AppearanceData) => {

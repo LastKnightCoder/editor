@@ -16,6 +16,7 @@ import {
 import { getChatDatabase } from "./chatDatabase";
 import useSkillStore from "@/stores/useSkillStore";
 import { buildPiChatSystemPrompt } from "./piChatSession";
+import { installBrowserCompanionClipBridge } from "./browserCompanionClip";
 
 let installed = false;
 const catalogs = new Map<string, { requestId: string; controller: AbortController }>();
@@ -39,6 +40,7 @@ export function installBrowserBridgeRenderer(): void {
   if (installed) return;
   installed = true;
   initPiToolBridge();
+  installBrowserCompanionClipBridge();
   on(
     "browser-bridge:tool-release",
     (_event: unknown, payload: { sessionId: string; requestId?: string }) => {

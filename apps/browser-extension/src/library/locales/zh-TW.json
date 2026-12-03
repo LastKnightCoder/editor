@@ -81,5 +81,14 @@
   "page.writeNote": "寫筆記",
   "page.annotations": "標註",
   "page.emptyAnnotations": "還沒有標註。開啟網頁，選取文字即可螢光標記或批註。",
-  "page.emptyNote": "這一頁還沒有筆記，寫一則"
+  "page.emptyNote": "這一頁還沒有筆記，寫一則",
+  "archived": "已剪藏",
+  "archivedSection": "已歸檔到 Tau",
+  "archive.project": "專案",
+  "archive.article": "文章",
+  "archive.card": "卡片",
+  "archive.notebook": "Notebook",
+  "archive.ai": "AI 剪藏",
+  "archive.quick": "快速剪藏",
+  "archive.translated": "中文版"
 }

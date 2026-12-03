@@ -6,6 +6,9 @@ import type {
 } from "@tau/shared/chat-core";
 import type {
   ChatSessionSummary,
+  ClipArchiveRecord,
+  ClipTargetKind,
+  ClipTargetsResult,
   HighlightColor,
   ModelOption,
   WebAnnotation,
@@ -81,6 +84,28 @@ export interface ChatState {
   questions: AiRunQuestionRequest[];
 }
 
+export interface ClipState {
+  submitting: boolean;
+  open: boolean;
+  picking: boolean;
+  regionLabel: string | null;
+  wordCount: number;
+  imageCount: number;
+  author: string;
+  hasDraftNote: boolean;
+  loading: boolean;
+  targets: ClipTargetsResult | null;
+  error: string | null;
+  uploading: { done: number; total: number } | null;
+  running: {
+    taskId: string;
+    chars: number;
+    target: ClipTargetKind;
+    translated: boolean;
+  } | null;
+  lastArchive: ClipArchiveRecord | null;
+}
+
 export interface CompanionState {
   status: ConnectionStatus;
   /** 当前页面地址（SPA 路由变化时更新） */
@@ -102,10 +127,28 @@ export interface CompanionState {
   hoverNoteId: string | null;
   bubble: QuickBubble | null;
   chat: ChatState;
+  clip: ClipState;
   toast: string | null;
   /** 滚动 / 尺寸 / DOM 变化后递增，页边标记据此重算位置 */
   layoutVersion: number;
 }
+
+export const initialClip = (): ClipState => ({
+  submitting: false,
+  open: false,
+  picking: false,
+  regionLabel: null,
+  wordCount: 0,
+  imageCount: 0,
+  author: "",
+  hasDraftNote: false,
+  loading: false,
+  targets: null,
+  error: null,
+  uploading: null,
+  running: null,
+  lastArchive: null,
+});
 
 export const initialChat = (sessionId: string): ChatState => ({
   loaded: false,
@@ -142,6 +185,7 @@ export const useCompanion = create<CompanionState>()(() => ({
   hoverNoteId: null,
   bubble: null,
   chat: initialChat(""),
+  clip: initialClip(),
   toast: null,
   layoutVersion: 0,
 }));
@@ -152,6 +196,11 @@ export const getState = useCompanion.getState;
 export const patchChat = (patch: Partial<ChatState> | ((chat: ChatState) => Partial<ChatState>)) =>
   setState(state => ({
     chat: { ...state.chat, ...(typeof patch === "function" ? patch(state.chat) : patch) },
+  }));
+
+export const patchClip = (patch: Partial<ClipState> | ((clip: ClipState) => Partial<ClipState>)) =>
+  setState(state => ({
+    clip: { ...state.clip, ...(typeof patch === "function" ? patch(state.clip) : patch) },
   }));
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
