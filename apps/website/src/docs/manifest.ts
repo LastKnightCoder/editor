@@ -218,6 +218,18 @@ const DOC_GROUPS: DocGroup[] = [
         summary: "使用 Tau 时常被问到的问题。",
       },
       {
+        slug: "privacy",
+        title: "Tau 隐私政策",
+        summary: "说明 Tau 会处理哪些数据、存在哪里、系统权限用途以及如何管理自己的数据。",
+        hidden: true,
+      },
+      {
+        slug: "support",
+        title: "技术支持",
+        summary: "使用 Tau 时的问题排查、帮助文档入口与开发者联系渠道。",
+        hidden: true,
+      },
+      {
         slug: "browser-companion-privacy",
         title: "Tau 伴读隐私政策",
         summary: "「Tau 伴读」浏览器扩展会处理哪些数据、存在哪里、交给谁。",
