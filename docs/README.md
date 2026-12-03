@@ -117,6 +117,8 @@
 
 [桌面与移动正文 Yjs 合并同步](./tasks/content-sync/README.md) 记录三种同步偏好、共同 Yjs 基线、正文状态发布、两端适配与一致性验证方案。
 
+[Tau Markdown 写入侧块级语法糖（tau-md）](./tasks/tau-markdown-block-sugar.md) 记录面向 Agent 写入容器新子树的只进不出 `tau-md` 围栏方案、安全与防降级边界及验证计划。
+
 ## notes/ — 一次性产物
 
 调研快照、审查结果与验证记录按日期命名，写完冻结，超期评估清理。活文档和代码不得依赖 notes，长期有效的内容应归入对应权威位置。
