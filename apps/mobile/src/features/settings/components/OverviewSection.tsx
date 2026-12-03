@@ -63,6 +63,7 @@ import { findAssignedModel, modelLabel } from "../../../services/ai-settings";
 import { useSkillCatalog, useToolSources } from "../../aiCapabilities/data";
 import { useSourceEnabled } from "../../aiCapabilities/sources";
 import { skillModeOf, useLibraryPreferences } from "../../../services/aiChat/capabilityPreferences";
+import { MOBILE_AI_ENABLED } from "../../../config/aiFeature";
 import { feedbackText } from "../feedback/i18n";
 import { useFeedbackUnread } from "../feedback/inboxStore";
 
@@ -170,21 +171,24 @@ export function OverviewSection(props: OverviewSectionProps) {
         />
       </SettingsGroup>
 
-      <SettingsGroup title={t("group.ai")}>
-        <AiModelsItem onOpen={() => props.onOpenModule("ai-models")} />
-        <ListItem
-          icon={<IconImage />}
-          label={t("module.image-generation")}
-          value={
-            syncSettings.safeSetting?.imageGeneration?.providers.find(
-              account => account.id === syncSettings.safeSetting?.imageGeneration?.currentProviderId
-            )?.name ?? t("notConfigured")
-          }
-          onClick={() => props.onOpenModule("image-generation")}
-        />
-        <SkillsItem />
-        <McpItem />
-      </SettingsGroup>
+      {MOBILE_AI_ENABLED && (
+        <SettingsGroup title={t("group.ai")}>
+          <AiModelsItem onOpen={() => props.onOpenModule("ai-models")} />
+          <ListItem
+            icon={<IconImage />}
+            label={t("module.image-generation")}
+            value={
+              syncSettings.safeSetting?.imageGeneration?.providers.find(
+                account =>
+                  account.id === syncSettings.safeSetting?.imageGeneration?.currentProviderId
+              )?.name ?? t("notConfigured")
+            }
+            onClick={() => props.onOpenModule("image-generation")}
+          />
+          <SkillsItem />
+          <McpItem />
+        </SettingsGroup>
+      )}
 
       <SettingsGroup title={t("group.voice")}>
         <ListItem

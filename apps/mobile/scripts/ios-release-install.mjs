@@ -10,7 +10,7 @@ const appleRoot = path.join(mobileRoot, "src-tauri/gen/apple");
 const args = process.argv.slice(2);
 if (args.includes("--help")) {
   console.log(
-    "用法：pnpm ios:install [--device <设备标识或 UDID>]\n用数据线连接并解锁 iPhone 或 iPad 后运行，构建 Release、覆盖安装并启动；多台设备时须指定 --device。"
+    "用法：pnpm ios:install [--device <设备标识或 UDID>]\n用数据线连接并解锁 iPhone 或 iPad 后运行，构建 Release、覆盖安装并启动；多台设备时须指定 --device。\n默认遵循 iOS 上架配置关闭 AI 入口；开发自用满血版请加环境变量：TAU_MOBILE_ENABLE_AI=1 pnpm ios:install"
   );
   process.exit(0);
 }
@@ -144,8 +144,10 @@ async function main() {
       path.basename(temporary)
     );
     fs.mkdirSync(output, { recursive: true });
+    const aiRaw = process.env.TAU_MOBILE_ENABLE_AI?.trim().toLowerCase();
+    const aiEnabled = aiRaw === "1" || aiRaw === "true";
     console.log(
-      `\n目标：${device.deviceProperties.name}，Release ${config.version}（${config.bundle.iOS.bundleVersion}）\n产物：${output}`
+      `\n目标：${device.deviceProperties.name}，Release ${config.version}（${config.bundle.iOS.bundleVersion}），AI：${aiEnabled ? "开启（开发者自用）" : "关闭（App Store 默认）"}\n产物：${output}`
     );
     await run("pnpm", ["run", "check:rust"], path.join(output, "checks.log"));
     await run("pnpm", ["run", "sync:ios:icons"], path.join(output, "checks.log"));
@@ -242,6 +244,7 @@ async function main() {
       configuration: "release",
       architecture: "arm64",
       signing: "Apple Development",
+      aiEnabled,
       sourceCommit: capture("git", ["rev-parse", "HEAD"]).trim(),
       sha256: capture("shasum", ["-a", "256", ipa]).split(" ")[0],
       installed: false,

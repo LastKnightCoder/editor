@@ -6,6 +6,7 @@ import {
   type SettingsDraftController,
 } from "@tau/plugins/settings-draft";
 import { PluginPageComponentScope } from "../../app/plugins/component-page-scope";
+import { MOBILE_AI_ENABLED } from "../../config/aiFeature";
 import { PluginPermissionControls } from "./PluginPermissionControls";
 import { MobileProviderSettings } from "./ProviderSettings";
 import { useEffect, useId, useState, type ReactNode } from "react";
@@ -704,13 +705,17 @@ function PermissionsTab({
   usePluginI18n();
   const navigator = useNavigator();
   // Skill 与 MCP 可点：直达对应管理页，其余贡献只展示数量
-  const openers: Partial<Record<keyof typeof CONTRIBUTION_LABELS, () => void>> = {
-    skills: () => navigator.push("aiSkills", { sourceId: pluginId }),
-    ...(mcpSourceId ? { mcp: () => navigator.push("aiMcpDetail", { sourceId: mcpSourceId }) } : {}),
-  };
+  const openers: Partial<Record<keyof typeof CONTRIBUTION_LABELS, () => void>> = MOBILE_AI_ENABLED
+    ? {
+        skills: () => navigator.push("aiSkills", { sourceId: pluginId }),
+        ...(mcpSourceId
+          ? { mcp: () => navigator.push("aiMcpDetail", { sourceId: mcpSourceId }) }
+          : {}),
+      }
+    : {};
   const provided = contributions
     ? (Object.keys(CONTRIBUTION_LABELS) as (keyof typeof CONTRIBUTION_LABELS)[]).filter(
-        key => contributions[key] > 0
+        key => (MOBILE_AI_ENABLED || (key !== "skills" && key !== "mcp")) && contributions[key] > 0
       )
     : [];
   return (

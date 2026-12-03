@@ -7,6 +7,7 @@ import { useMemoizedFn } from "ahooks";
 import { Search } from "lucide-react";
 import { HomeDashboard } from "../features/home/HomeDashboard";
 import { AskBar } from "../features/aiChat/AskBar";
+import { MOBILE_AI_ENABLED } from "../config/aiFeature";
 import { PluginHomePanels } from "../features/home/PluginHomePanels";
 import { useTodayAgenda } from "../features/home/useTodayAgenda";
 import { useTodoStore } from "../features/todo/store/useTodoStore";
@@ -152,7 +153,7 @@ export function HomeScreen() {
       >
         {/* 宽屏仍是一列，顺序同手机；多出的宽度只给插件卡片按宽度多排 */}
         <div className="mx-auto w-full max-w-[960px]">
-          <AskBar />
+          {MOBILE_AI_ENABLED && <AskBar />}
           <PluginHomePanels />
           <HomeDashboard
             cardsTotal={cards?.total ?? 0}

@@ -20,6 +20,7 @@ import { TtsSettingsSection } from "./tts/TtsSettingsSection";
 import { SpeechInputSection } from "./speech/SpeechInputSection";
 import { AiModelsSection } from "./ai/AiModelsSection";
 import { ImageGenerationSection } from "./images/ImageGenerationSection";
+import { MOBILE_AI_ENABLED } from "../../config/aiFeature";
 import type { SettingModuleKey, SettingsPageProps } from "./components/types";
 import { CheckBubble } from "../../components/CheckBubble";
 import { GroupLabel } from "../../components/GroupLabel";
@@ -156,9 +157,9 @@ function ModuleSection(props: ModuleSectionProps) {
     case "speech-input":
       return <SpeechInputSection />;
     case "ai-models":
-      return <AiModelsSection />;
+      return MOBILE_AI_ENABLED ? <AiModelsSection /> : null;
     case "image-generation":
-      return <ImageGenerationSection />;
+      return MOBILE_AI_ENABLED ? <ImageGenerationSection /> : null;
     case "about":
       return <AboutSection />;
     case "feedback":

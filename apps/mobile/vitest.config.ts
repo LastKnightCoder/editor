@@ -2,6 +2,9 @@ import { configDefaults, defineConfig } from "vitest/config";
 import path from "node:path";
 
 export default defineConfig({
+  define: {
+    __TAU_MOBILE_AI_ENABLED__: true,
+  },
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "src"),

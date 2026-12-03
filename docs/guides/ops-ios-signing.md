@@ -16,7 +16,7 @@
 ## 数据线一键安装 Release
 
 1. 将 iPhone 或 iPad 通过数据线连接 Mac，解锁并确认信任电脑，启用“设置 → 隐私与安全性 → 开发者模式”。Xcode 已登录项目团队，并有可用于该设备的 Apple Development 证书和描述文件；首次缺少描述文件时先在 Xcode 的 Signing & Capabilities 完成自动开发签名。
-2. 在仓库根执行 `pnpm ios:install`。连接多台设备时执行 `pnpm ios:install --device <设备标识或 UDID>`；标识可用 `xcrun devicectl list devices` 查询。在 apps/mobile 目录可执行相同命令。
+2. 在仓库根执行 `pnpm ios:install`（默认按 iOS 上架口径关闭 AI 入口；个人开发自用满血版可执行 `TAU_MOBILE_ENABLE_AI=1 pnpm ios:install`）。连接多台设备时执行 `pnpm ios:install --device <设备标识或 UDID>`；标识可用 `xcrun devicectl list devices` 查询。在 apps/mobile 目录可执行相同命令。
 3. 等待 Rust 检查、图标同步、数据库校验、前端类型检查与生产构建、arm64 Release 归档完成。脚本临时将生成工程的 release 配置切换为自动开发签名，构建结束、失败或收到中断信号后恢复原工程文件；不改正式导出配置。钥匙串授权或设备上的提示仍由本人处理。
 4. 脚本核验签名、版本、团队、描述文件有效期与设备列表，通过后覆盖安装，读取设备上的版本再次核对并启动应用。检查设备上的原工作区与实际功能；脚本不卸载或清空数据。安装成功但启动失败时解锁设备，查看输出与核验报告后重试。
 5. 归档、设备安装用途 IPA、检查/构建/安装日志和 verification.json 保留在 `output/ios-device-<版本>-build<构建号>/<本次运行目录>/`，每次独立保存。此包采用 Release 编译和 Apple Development 签名，设备必须包含在描述文件中：第一次装到一台新 iPad 时，描述文件里还没有它，脚本会在核验这一步停下，先按上文让 Xcode 注册设备再重试；上传 App Store Connect 仍使用下文正式构建入口。
@@ -45,7 +45,7 @@ export pnpm_config_verify_deps_before_run=warn
 pnpm --filter mobile build:ios:release
 ```
 
-入口明确选择 aarch64 真机目标、release 构建与 app-store-connect 导出。前端构建和数据库 schema 校验随构建运行；`prebuild:ios:release` 先运行 `check:rust`（Rust 格式检查、clippy 与单元测试，rustc 级 warning 即失败）；版本读取移动项目配置，上传新构建前递增 `bundle.iOS.bundleVersion`。输出路径以本次 CLI 完成信息为准，不拿模拟器 .app 或旧目录里的 IPA 代替本次结果。
+入口明确选择 aarch64 真机目标、release 构建与 app-store-connect 导出。iOS 构建在未显式设置 `TAU_MOBILE_ENABLE_AI=1` 时默认关闭生成式 AI 入口（`__TAU_MOBILE_AI_ENABLED__ = false`），移除 AI 页面注册与界面入口；Android 与常规开发默认开启。前端构建和数据库 schema 校验随构建运行；`prebuild:ios:release` 先运行 `check:rust`（Rust 格式检查、clippy 与单元测试，rustc 级 warning 即失败）；版本读取移动项目配置，上传新构建前递增 `bundle.iOS.bundleVersion`。输出路径以本次 CLI 完成信息为准，不拿模拟器 .app 或旧目录里的 IPA 代替本次结果。
 
 `prebuild:ios:release` 和 `predev:ios` 会运行 `sync:ios:icons`，按生成工程 `AppIcon.appiconset/Contents.json` 从已提交的 `src-tauri/icons/ios` 同步全部图标，缺图即失败。同步使用 Xcode 自带 Swift / ImageIO，按现有白色背景合成为不含透明通道的 PNG，不新增图像处理依赖；品牌背景变化时同步调整该合成步骤。品牌源图 `src-tauri/app-icon.png` 须为满铺正方形（不带圆角、阴影或透明边，圆角由系统裁切），否则主屏图标会多出一圈白边。修改源图后先运行 `pnpm --filter mobile icon:regen` 并提交图标资源：生成工程存在时 `tauri icon` 只写入 `gen/apple`，该命令末尾由 `collect-ios-icons.mjs` 回收到 `src-tauri/icons/ios`，单独调用 `tauri icon` 会让新图在下次同步时被旧图覆盖；重新初始化工程后也须同步，避免使用 Tauri 模板图标。直接调用 Tauri CLI 或 Xcode 构建时，先手动运行 `pnpm --filter mobile sync:ios:icons`。
 

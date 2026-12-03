@@ -7,6 +7,7 @@ import {
   subscribeMobileSettingSnapshot,
 } from "../../services/mobileSettingsBridge";
 import { prepareSpeechRefinement } from "../../services/speechRefinement";
+import { MOBILE_AI_ENABLED } from "../../config/aiFeature";
 import { useOptionalPageInstanceContext } from "../../router/pageLifecycle";
 import { speechInputNeedsSettings } from "../../services/speechInputState";
 import { speechFailureText } from "./workspace.binding";
@@ -68,7 +69,10 @@ export function useVoiceDictation(options: VoiceDictationOptions) {
     getMobileSettingSnapshot,
     getMobileSettingSnapshot
   );
-  const assignedRefine = useMemo(() => prepareSpeechRefinement(setting), [setting]);
+  const assignedRefine = useMemo(
+    () => (MOBILE_AI_ENABLED ? prepareSpeechRefinement(setting) : undefined),
+    [setting]
+  );
   const refine = options.refine ?? assignedRefine;
   const unavailableReason = useSpeechUnavailableReason();
   const [cancelArmed, setCancelArmedState] = useState(false);

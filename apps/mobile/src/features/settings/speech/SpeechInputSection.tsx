@@ -23,6 +23,7 @@ import { GroupCard, GroupNote, GroupRow } from "../components/ui";
 import { TtsStatus } from "../tts/components/TtsUi";
 import { useSpeechInputProviders } from "./providers";
 import { SpeechRefinementGroup } from "./SpeechRefinementGroup";
+import { MOBILE_AI_ENABLED } from "../../../config/aiFeature";
 
 const NATIVE = "native";
 
@@ -137,7 +138,7 @@ export function SpeechInputSection() {
         })}
       </GroupCard>
       <GroupNote>{speechText("ui.recognitionIsUsedForVoiceInputIn")}</GroupNote>
-      <SpeechRefinementGroup />
+      {MOBILE_AI_ENABLED && <SpeechRefinementGroup />}
       {providers.length === 0 && (
         <>
           <div className="h-2" />
