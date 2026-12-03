@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use tauri::AppHandle;
 
 use super::migrator;
-use crate::setting::{load_or_init_setting, resolve_app_dir};
+use crate::setting::load_or_init_setting;
 
 pub const REBUILD_STATE_KEY: &str = "rebuild_state";
 const MAIN_CONTENT_EMBEDDING_FINGERPRINT_KEY: &str = "main_content_embedding_fingerprint";
@@ -198,21 +198,21 @@ fn set_vec_meta(conn: &Connection, key: &str, value: &str) -> Result<(), String>
     Ok(())
 }
 
-pub fn resolve_index_database_name(main_db_name: &str) -> String {
-    let base = main_db_name.trim_end_matches(".db");
-    format!("{base}.index.db")
-}
-
 pub fn resolve_index_database_path(app: &AppHandle, main_db_name: &str) -> Result<PathBuf, String> {
-    Ok(resolve_app_dir(app)?.join(resolve_index_database_name(main_db_name)))
+    let main = crate::setting::resolve_database_path(app, main_db_name)?;
+    Ok(crate::library_files::index_path(&main))
 }
 
 /// 同步替换主库后本地索引的 ID 空间整体失效，删除索引文件令其按需全量重建。
 pub fn reset_index_database(app: &AppHandle, main_db_name: &str) -> Result<(), String> {
     let path = resolve_index_database_path(app, main_db_name)?;
+    reset_index_file(&path, main_db_name)
+}
+
+fn reset_index_file(path: &std::path::Path, main_db_name: &str) -> Result<(), String> {
     // 先标记待重建再删文件：删除失败（如 Windows 文件锁）时，残留索引也会在下次开库触发全量重建
     if path.exists() {
-        match Connection::open(&path) {
+        match Connection::open(path) {
             Ok(conn) => {
                 let marked = conn
                     .execute_batch("PRAGMA busy_timeout=5000;")
@@ -320,6 +320,66 @@ pub fn set_rebuild_state(conn: &Connection, state: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_registry_recovers_main_files_and_keeps_indexes_separate() {
+        use crate::library_files::{create, discover, index_path, main_path};
+        use rusqlite::OpenFlags;
+        use std::path::Path;
+
+        let root = std::env::temp_dir().join(format!("tau-library-{}", uuid::Uuid::new_v4()));
+        assert!(discover(&root).unwrap().is_empty());
+        assert!(!root.exists());
+        fs::create_dir(&root).unwrap();
+        let main = |path: &Path| {
+            Connection::open(path)
+                .unwrap()
+                .execute_batch("CREATE TABLE cards(id INTEGER); INSERT INTO cards VALUES(42);")
+                .map_err(|e| e.to_string())
+        };
+        main(&root.join("work.db")).unwrap();
+        Connection::open(root.join("work.index.db"))
+            .unwrap()
+            .execute_batch("CREATE TABLE index_meta(key TEXT)")
+            .unwrap();
+        assert_eq!(discover(&root).unwrap(), ["work.db"]);
+        create(&root, "work.index.db", main, || Ok(())).unwrap();
+        assert!(create(&root, "retry.db", main, || Err(
+            "setting write failed".into()
+        ))
+        .is_err());
+        assert!(!main_path(&root, "retry.db").exists());
+        let long = format!("{}.db", "学".repeat(120));
+        create(&root, &long, main, || Ok(())).unwrap();
+        assert_eq!(
+            discover(&root).unwrap(),
+            ["work.db", "work.index.db", long.as_str()]
+        );
+        let index = index_path(&main_path(&root, "work.db"));
+        fs::create_dir_all(index.parent().unwrap()).unwrap();
+        Connection::open(&index)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE index_meta(key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER)",
+            )
+            .unwrap();
+        reset_index_file(&index, "work.db").unwrap();
+        assert!(!index.exists());
+        for name in ["work.index.db", long.as_str()] {
+            let conn = Connection::open_with_flags(
+                main_path(&root, name),
+                OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            assert_eq!(
+                conn.query_row("SELECT id FROM cards", [], |row| row.get::<_, i64>(0))
+                    .unwrap(),
+                42
+            );
+            assert!(create(&root, name, main, || Ok(())).is_err());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn active_missing_or_incomplete_falls_back_to_default_snapshot() {

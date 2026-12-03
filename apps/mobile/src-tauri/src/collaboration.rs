@@ -1160,6 +1160,42 @@ mod cache_tests {
         }
     }
     #[test]
+    fn downloading_a_double_suffix_library_preserves_ambiguous_and_foreign_sessions() {
+        let db = database();
+        for (id, source) in [
+            (
+                "mine",
+                json!({"librarySourceId":"B", "databaseName":"archive.db"}),
+            ),
+            (
+                "foreign",
+                json!({"librarySourceId":"A", "databaseName":"archive.db.db"}),
+            ),
+            ("ambiguous", json!({"databaseName":"archive.db"})),
+            ("legacy", json!({"databaseName":"archive.db.db"})),
+        ] {
+            db.execute(
+                "INSERT INTO sessions(id,metadata,state) VALUES(?1,?2,X'00')",
+                rusqlite::params![id, json!({"mode":"local","source":source}).to_string()],
+            )
+            .unwrap();
+        }
+        let registered = ["archive.db", "archive.db.db"].map(|name| crate::models::DatabaseItem {
+            name: name.into(),
+            version: 0,
+        });
+        release_library_sessions(&db, "archive.db.db", Some("B"), &registered).unwrap();
+        let remaining: Vec<String> = db
+            .prepare("SELECT id FROM sessions ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(remaining, ["ambiguous", "foreign"]);
+    }
+
+    #[test]
     fn local_history_keeps_previous_edits_after_cache_snapshot_compaction() {
         let mut db = database();
         let local = |bytes: &[u8], expected| {
@@ -1646,15 +1682,23 @@ pub(crate) static CACHE_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new
 /// 整库被同步下载替换后，本库的正文缓存对应的是旧库：本地会话删除，共享会话解除来源。
 pub(crate) fn release_library_sessions(
     conn: &rusqlite::Connection,
-    database: &str,
+    name: &str,
     workspace: Option<&str>,
+    registered: &[crate::models::DatabaseItem],
 ) -> Result<(), String> {
-    let stem = database.trim_end_matches(".db");
-    let full = format!("{stem}.db");
+    let unambiguous = |alias: &str| {
+        !registered.iter().any(|item| {
+            item.name != name
+                && (item.name == alias || item.name.strip_suffix(".db") == Some(alias))
+        })
+    };
+    let stem = name.strip_suffix(".db").unwrap_or(name);
+    let stem = unambiguous(stem).then_some(stem);
+    let full = unambiguous(name).then_some(name);
     conn.execute_batch("BEGIN IMMEDIATE")
         .map_err(|e| e.to_string())?;
     let result = (|| {
-        let owned = "(json_extract(metadata,'$.source.databaseName') IN (?1,?2) OR json_extract(metadata,'$.source.librarySourceId')=?3)";
+        let owned = "(json_extract(metadata,'$.source.librarySourceId')=?3 OR (json_extract(metadata,'$.source.librarySourceId') IS NULL AND json_extract(metadata,'$.source.databaseName') IN (?1,?2)))";
         let local =
             format!("{owned} AND coalesce(json_extract(metadata,'$.mode'),'shared')='local'");
         for table in ["updates", "resources", "input_drafts", "document_drafts"] {
@@ -1687,8 +1731,8 @@ pub(crate) fn release_library_sessions(
             "migrations",
         ] {
             conn.execute(
-                &format!("DELETE FROM {table} WHERE workspace_id IN (?1,?2,?3)"),
-                rusqlite::params![stem, full, workspace],
+                &format!("DELETE FROM {table} WHERE workspace_id=?1"),
+                rusqlite::params![workspace],
             )
             .map_err(|e| e.to_string())?;
         }

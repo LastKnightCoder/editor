@@ -29,27 +29,85 @@ pub fn resolve_setting_path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 pub fn resolve_database_path(app: &AppHandle, db_name: &str) -> Result<PathBuf, String> {
-    Ok(resolve_app_dir(app)?.join(db_name))
+    if db_name.is_empty() {
+        return Err("DB_NOT_INITIALIZED: 尚未创建数据库".to_string());
+    }
+    let name = stored_database_name(db_name)?;
+    Ok(crate::library_files::main_path(
+        &resolve_app_dir(app)?,
+        &name,
+    ))
 }
 
+fn is_reserved_database_name(base: &str) -> bool {
+    let head = base.split('.').next().unwrap_or("");
+    let lower = head.to_lowercase();
+    if matches!(lower.as_str(), "con" | "prn" | "aux" | "nul") {
+        return true;
+    }
+    for prefix in ["com", "lpt"] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            let mut chars = rest.chars();
+            if let (Some(ch), None) = (chars.next(), chars.next()) {
+                if matches!(ch, '1'..='9' | '¹' | '²' | '³') {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// 跨端统一的数据库名称规范化，与桌面端 normalizeLibraryName 保持字节级一致。
 pub fn normalize_database_name(input: &str) -> Result<String, String> {
-    let mut name = input.trim().to_string();
-    if name.is_empty() {
+    // ECMAScript trim 包含 BOM，保留 U+0085。
+    let trimmed =
+        input.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{0085}'));
+    let normalized = icu_normalizer::ComposingNormalizer::new_nfc().normalize(trimmed);
+    let bytes = normalized.as_bytes();
+    let base = if bytes.len() >= 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".db") {
+        &normalized[..bytes.len() - 3]
+    } else {
+        normalized.as_ref()
+    };
+    if base.is_empty()
+        || base == "."
+        || base == ".."
+        || base.encode_utf16().count() > 120
+        || base.chars().any(|ch| {
+            matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+                || (ch as u32) < 32
+                || (ch as u32) == 127
+        })
+        || base.ends_with('.')
+        || base.ends_with(' ')
+        || is_reserved_database_name(base)
+    {
         return Err("DB_NAME_INVALID".to_string());
     }
-    if !name.ends_with(".db") {
-        name.push_str(".db");
-    }
-    if name.contains('/') || name.contains('\\') || name.contains("..") {
-        return Err("DB_NAME_INVALID".to_string());
-    }
-    let valid = name
-        .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.');
-    if !valid {
-        return Err("DB_NAME_INVALID".to_string());
-    }
-    Ok(name)
+    Ok(format!("{base}.db"))
+}
+
+/// 老版本已登记的 ASCII 文件名仍可按原名打开，新建始终单独执行当前校验。
+pub fn stored_database_name(input: &str) -> Result<String, String> {
+    normalize_database_name(input).or_else(|error| {
+        if input.ends_with(".db")
+            && !input.contains("..")
+            && input
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+        {
+            Ok(input.to_owned())
+        } else {
+            Err(error)
+        }
+    })
+}
+
+pub fn database_name_key(name: &str) -> String {
+    normalize_database_name(name)
+        .unwrap_or_else(|_| name.trim().to_string())
+        .to_lowercase()
 }
 
 fn default_setting_value() -> Value {
@@ -74,8 +132,8 @@ fn default_setting_value() -> Value {
         "plugin": { "id": "", "configurations": {} }
       },
       "database": {
-        "active": "data.db",
-        "databases": [{ "name": "data.db", "version": 1 }]
+        "active": "",
+        "databases": []
       },
       "collaboration": {
         "enable": true,
@@ -259,7 +317,7 @@ fn database_items_from_setting(setting: &Value) -> Vec<DatabaseItem> {
     {
         for item in array {
             let raw_name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let Ok(name) = normalize_database_name(raw_name) else {
+            let Ok(name) = stored_database_name(raw_name) else {
                 continue;
             };
             let version = item["version"]
@@ -275,27 +333,34 @@ fn database_items_from_setting(setting: &Value) -> Vec<DatabaseItem> {
 }
 
 fn normalize_database_section(setting: &mut Value) {
+    let mut databases = database_items_from_setting(setting);
     let active_raw = setting
         .get("database")
         .and_then(|v| v.get("active"))
         .and_then(|v| v.as_str())
-        .unwrap_or(DEFAULT_DATABASE_NAME);
-    let active =
-        normalize_database_name(active_raw).unwrap_or_else(|_| DEFAULT_DATABASE_NAME.to_string());
-
-    let mut databases = database_items_from_setting(setting);
-    if databases.is_empty() {
-        databases.push(DatabaseItem {
-            name: DEFAULT_DATABASE_NAME.to_string(),
-            version: 0,
-        });
-    }
-    if databases.iter().all(|db| db.name != active) {
-        databases.push(DatabaseItem {
-            name: active.clone(),
-            version: 0,
-        });
-    }
+        .unwrap_or("");
+    let active = match stored_database_name(active_raw) {
+        Ok(name) => {
+            let key = database_name_key(&name);
+            if let Some(existing) = databases.iter().find(|db| db.name == name).or_else(|| {
+                databases
+                    .iter()
+                    .find(|db| database_name_key(&db.name) == key)
+            }) {
+                existing.name.clone()
+            } else {
+                databases.push(DatabaseItem {
+                    name: name.clone(),
+                    version: 0,
+                });
+                name
+            }
+        }
+        Err(_) => databases
+            .first()
+            .map(|db| db.name.clone())
+            .unwrap_or_default(),
+    };
 
     if let Some(database) = setting.get_mut("database") {
         database["active"] = Value::String(active);
@@ -340,13 +405,9 @@ pub fn save_setting_value(app: &AppHandle, setting: &Value) -> Result<(), String
 
 pub fn load_or_init_setting(app: &AppHandle) -> Result<Value, String> {
     let app_dir = resolve_app_dir(app)?;
-    fs::create_dir_all(&app_dir).map_err(|e| format!("Failed to create app dir: {e}"))?;
-
     let setting_path = resolve_setting_path(app)?;
     if !setting_path.exists() {
-        let setting = normalize_setting(json!({}));
-        save_setting_value(app, &setting)?;
-        return Ok(setting);
+        return Ok(normalize_setting(json!({})));
     }
 
     let content =
@@ -417,32 +478,23 @@ pub fn mutate_setting_value<T>(
 }
 
 pub fn get_active_database_name(setting: &Value) -> String {
-    let raw = setting
-        .get("database")
-        .and_then(|v| v.get("active"))
-        .and_then(|v| v.as_str())
-        .unwrap_or(DEFAULT_DATABASE_NAME);
-    normalize_database_name(raw).unwrap_or_else(|_| DEFAULT_DATABASE_NAME.to_string())
+    setting
+        .pointer("/database/active")
+        .and_then(Value::as_str)
+        .and_then(|name| stored_database_name(name).ok())
+        .unwrap_or_default()
 }
 
 pub fn get_database_items(setting: &Value) -> Vec<DatabaseItem> {
-    let active = get_active_database_name(setting);
-    let mut items = database_items_from_setting(setting);
-    if items.iter().all(|db| db.name != active) {
-        items.push(DatabaseItem {
-            name: active,
-            version: 0,
-        });
-    }
-    items
+    database_items_from_setting(setting)
 }
 
 pub fn get_database_version(setting: &Value, db_name: &str) -> u64 {
     get_database_items(setting)
         .into_iter()
-        .find(|db| db.name == db_name)
-        .map(|db| db.version)
-        .unwrap_or(0)
+        .find(|item| item.name == db_name)
+        .map(|item| item.version)
+        .unwrap_or_default()
 }
 
 pub fn ensure_database_entry(setting: &mut Value, db_name: &str) -> bool {
@@ -539,11 +591,13 @@ pub fn write_setting_json(app: AppHandle, payload: String) -> SettingWriteRespon
     let next_fingerprint = resolve_embedding_fingerprint_for_setting(&normalized);
     if previous_fingerprint != next_fingerprint {
         let db_name = get_active_database_name(&normalized);
-        crate::logger::info(format!(
-            "[mobile-setting] embedding fingerprint changed, trigger reconcile: db={}",
-            db_name
-        ));
-        trigger_reconcile_for_database(&app, &db_name);
+        if !db_name.is_empty() {
+            crate::logger::info(format!(
+                "[mobile-setting] embedding fingerprint changed, trigger reconcile: db={}",
+                db_name
+            ));
+            trigger_reconcile_for_database(&app, &db_name);
+        }
     }
 
     SettingWriteResponse {
@@ -555,19 +609,61 @@ pub fn write_setting_json(app: AppHandle, payload: String) -> SettingWriteRespon
 
 #[tauri::command]
 pub fn bootstrap_app(app: AppHandle) -> Result<BootstrapResponse, String> {
+    let app_dir = resolve_app_dir(&app)?;
+    let setting_path = resolve_setting_path(&app)?;
     let mut setting = load_or_init_setting(&app)?;
-    let active_database = get_active_database_name(&setting);
-    let _ = ensure_database_entry(&mut setting, &active_database);
-    save_setting_value(&app, &setting)?;
-
+    let mut active_database = get_active_database_name(&setting);
+    if active_database.is_empty() {
+        let names = crate::library_files::discover(&app_dir)?;
+        if names.len() == 1 || names.iter().any(|n| n == DEFAULT_DATABASE_NAME) {
+            active_database = if names.len() == 1 {
+                names[0].clone()
+            } else {
+                DEFAULT_DATABASE_NAME.to_string()
+            };
+            setting = mutate_setting_value(&app, |current| {
+                for name in &names {
+                    ensure_database_entry(current, name);
+                }
+                set_active_database_name(current, &active_database);
+                Ok(current.clone())
+            })?;
+        } else {
+            return Ok(BootstrapResponse {
+                app_dir: app_dir.to_string_lossy().into_owned(),
+                setting_path: setting_path.to_string_lossy().into_owned(),
+                active_database,
+                databases: names
+                    .into_iter()
+                    .map(|name| DatabaseItem { name, version: 0 })
+                    .collect(),
+                needs_database: true,
+            });
+        }
+    }
+    let items = get_database_items(&setting);
+    let missing: Vec<_> = crate::library_files::managed_names(&app_dir)?
+        .into_iter()
+        .filter(|name| !items.iter().any(|db| &db.name == name))
+        .collect();
+    if !missing.is_empty() {
+        setting = mutate_setting_value(&app, |current| {
+            for name in &missing {
+                ensure_database_entry(current, name);
+            }
+            Ok(current.clone())
+        })?;
+    }
+    crate::logger::init(&app);
     crate::database::ensure_database_file(&app, &active_database)?;
     crate::database::trigger_reconcile_for_database(&app, &active_database);
 
     Ok(BootstrapResponse {
-        app_dir: resolve_app_dir(&app)?.to_string_lossy().to_string(),
-        setting_path: resolve_setting_path(&app)?.to_string_lossy().to_string(),
+        app_dir: app_dir.to_string_lossy().to_string(),
+        setting_path: setting_path.to_string_lossy().to_string(),
         active_database,
         databases: get_database_items(&setting),
+        needs_database: false,
     })
 }
 
@@ -751,11 +847,114 @@ mod tests {
             "{:?}",
             validate_setting_shape(&healed)
         );
-        assert_eq!(healed["database"]["active"], json!(DEFAULT_DATABASE_NAME));
+        assert_eq!(healed["database"]["active"], json!(""));
+        assert_eq!(healed["database"]["databases"], json!([]));
         assert_eq!(healed["sync"]["active"], json!("plugin"));
         assert_eq!(healed["ttsProviders"], json!([]));
         assert_eq!(healed["ttsUsageSettings"]["default"], Value::Null);
         assert!(!changes.is_empty());
+    }
+
+    #[test]
+    fn malformed_active_falls_back_to_first_existing_database() {
+        let mut setting = normalize_setting(json!({}));
+        setting["database"] = json!({
+            "active": 1,
+            "databases": [{ "name": "工作资料.db", "version": 3 }]
+        });
+        let (healed, changes) = repair(&setting);
+        assert!(validate_setting_shape(&healed).is_ok());
+        assert_eq!(healed["database"]["active"], json!("工作资料.db"));
+        assert!(changes.contains(&"/database/active".to_string()));
+    }
+
+    #[test]
+    fn database_name_normalization_matches_desktop_contract() {
+        assert_eq!(
+            normalize_database_name("  工作资料.DB ").unwrap(),
+            "工作资料.db"
+        );
+        assert_eq!(
+            normalize_database_name("My Notes 2026").unwrap(),
+            "My Notes 2026.db"
+        );
+        assert_eq!(
+            normalize_database_name("Cafe\u{0301}").unwrap(),
+            normalize_database_name("Café.db").unwrap()
+        );
+        assert_eq!(normalize_database_name("data.db.db").unwrap(), "data.db.db");
+
+        for invalid in [
+            "",
+            "   ",
+            ".db",
+            ".",
+            "..",
+            "a/b",
+            "a\\b",
+            "a:b",
+            "a*b",
+            "a?b",
+            "a\"b",
+            "a<b",
+            "a>b",
+            "a|b",
+            "notes.",
+            "notes .db",
+            "CON",
+            "con.txt",
+            "com1",
+            "lpt³",
+            "a\u{0000}b",
+            &"a".repeat(121),
+        ] {
+            assert!(
+                normalize_database_name(invalid).is_err(),
+                "expected invalid: {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cloud_lookup_matches_cross_platform_name_vectors() {
+        let vectors: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../../packages/db-schema/fixtures/library-names.json"
+        ))
+        .unwrap();
+        for vector in vectors {
+            let result = normalize_database_name(vector["input"].as_str().unwrap());
+            assert_eq!(result.as_deref().ok(), vector["name"].as_str());
+            if let Ok(name) = result {
+                assert_eq!(
+                    crate::chunked_sync::hash(name.as_bytes()),
+                    vector["hash"].as_str().unwrap()
+                );
+            }
+        }
+        let legacy = normalize_setting(
+            json!({ "database": {"active":"CON.db", "databases":[{"name":"CON.db","version":7}]}}),
+        );
+        assert_eq!(get_active_database_name(&legacy), "CON.db");
+        assert_eq!(get_database_version(&legacy, "CON.db"), 7);
+    }
+
+    #[test]
+    fn existing_case_distinct_libraries_keep_their_versions() {
+        let setting = normalize_setting(json!({
+            "database": {
+                "active": "Work.db",
+                "databases": [
+                    { "name": "work.db", "version": 4 },
+                    { "name": "Work.db", "version": 9 }
+                ]
+            }
+        }));
+        let items = get_database_items(&setting);
+        assert_eq!(items.len(), 2);
+        assert_eq!(get_database_version(&setting, "Work.db"), 9);
+        assert_eq!(items[0].name, "work.db");
+        assert_eq!(items[0].version, 4);
+        assert_eq!(get_active_database_name(&setting), "Work.db");
     }
 
     #[test]

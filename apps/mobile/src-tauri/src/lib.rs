@@ -17,6 +17,7 @@ mod image_settings;
 mod incoming_file;
 #[cfg(target_os = "ios")]
 mod ios_input_accessory;
+mod library_files;
 mod logger;
 mod mcp_settings;
 mod models;
@@ -376,8 +377,6 @@ pub fn run() {
             request_background
         ])
         .setup(|app| {
-            // 最先打开日志文件，后续所有模块的启动输出才能落盘
-            logger::init(app.handle());
             #[cfg(target_os = "ios")]
             {
                 use tauri::Manager;

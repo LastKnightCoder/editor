@@ -39,6 +39,9 @@ pub fn open_database_by_name(app: &AppHandle, db_name: &str) -> Result<Connectio
 pub fn open_active_database(app: &AppHandle) -> Result<ActiveConnection, String> {
     let setting = load_or_init_setting(app)?;
     let db_name = get_active_database_name(&setting);
+    if db_name.is_empty() {
+        return Err("DB_NOT_INITIALIZED: 尚未创建数据库".to_string());
+    }
     let cache = ACTIVE_CONNECTION_CACHE.get_or_init(|| Mutex::new(None));
     let mut guard = match cache.lock() {
         Ok(guard) => guard,
@@ -105,6 +108,9 @@ impl DerefMut for ActiveConnection {
 pub fn active_database_size_bytes(app: &AppHandle) -> Result<u64, String> {
     let setting = load_or_init_setting(app)?;
     let db_name = get_active_database_name(&setting);
+    if db_name.is_empty() {
+        return Err("DB_NOT_INITIALIZED: 尚未创建数据库".to_string());
+    }
     let path = resolve_database_path(app, &db_name)
         .map_err(|e| format!("DB_SIZE_FAILED: Failed to resolve database path: {e}"))?;
     let mut total = path.metadata().map(|m| m.len()).unwrap_or(0);
@@ -201,19 +207,26 @@ fn install_download_locked(
         main.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
             .map_err(|e| e.to_string())?;
         drop(main);
-        let backup = crate::setting::resolve_app_dir(app)?.join("backup");
+        let backup = crate::setting::resolve_app_dir(app)?
+            .join("backup")
+            .join(crate::chunked_sync::hash(name.as_bytes()));
         fs::create_dir_all(&backup).map_err(|e| e.to_string())?;
-        let stamp = chrono::Local::now().format("%Y-%m-%d-%H-%M-%S");
+        fs::write(backup.join("name"), name).map_err(|e| e.to_string())?;
         fs::copy(
             &destination,
-            backup.join(format!("version-{local_version}-{stamp}-{name}")),
+            backup.join(format!(
+                "version-{local_version}-{}.db",
+                uuid::Uuid::new_v4()
+            )),
         )
         .map_err(|e| format!("备份本地数据库失败: {e}"))?;
     }
+    let registered = crate::setting::get_database_items(&load_or_init_setting(app)?);
     crate::collaboration::release_library_sessions(
         &crate::collaboration::session_store(app)?,
         name,
         workspace.as_deref(),
+        &registered,
     )?;
     let root = crate::setting::resolve_app_dir(app)?;
     crate::ai::install::prepare(&root, name, true)?;
@@ -235,7 +248,7 @@ fn replace_database_file(
     download: &std::path::PathBuf,
     destination: &std::path::PathBuf,
 ) -> std::io::Result<()> {
-    let previous = destination.with_extension(format!("db.{}.previous", uuid::Uuid::new_v4()));
+    let previous = destination.with_file_name(format!("{}.previous", uuid::Uuid::new_v4()));
     let existed = destination.exists();
     if existed {
         fs::rename(destination, &previous)?;

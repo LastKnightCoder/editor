@@ -40,6 +40,7 @@ const appStub = {
     statusFile: null,
     isResourceSyncing: false,
   },
+  handleCreateDatabase: async () => {},
   handleSwitchDatabase: async () => {},
   handleSaveSetting: async () => {},
   handleCheckVersions: async () => ({}),

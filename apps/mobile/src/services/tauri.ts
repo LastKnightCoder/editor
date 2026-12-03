@@ -17,6 +17,7 @@ import type {
   CardsOverviewResponse,
   UnifiedSearchResponse,
   CollaborationBinding,
+  DatabaseItem,
   DatabaseListResponse,
   DiaryEntry,
   HomeStats,
@@ -237,6 +238,10 @@ export function getActiveDatabaseSize() {
   return trackedInvoke<number>("get_active_database_size");
 }
 
+export function createDatabase(name: string) {
+  return trackedInvoke<DatabaseItem>("create_database", { name });
+}
+
 export function setActiveDatabase(name: string) {
   return trackedInvoke<ActiveDatabaseResponse>("set_active_database", { name });
 }
@@ -358,6 +363,8 @@ export function entityRefsPending(limit: number) {
 }
 
 export function entityRefsApply(payload: {
+  database: string;
+  generation: string;
   applied: Array<{
     contentId: number;
     updateTime: number;

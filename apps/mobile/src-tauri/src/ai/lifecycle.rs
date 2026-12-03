@@ -18,6 +18,7 @@ struct State {
     session_runs: HashMap<(String, String), (String, String)>,
     maintenance: HashSet<String>,
     switching: bool,
+    resource_sync: bool,
 }
 fn state() -> &'static Mutex<State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
@@ -140,6 +141,22 @@ pub fn run(
     }
     Ok(())
 }
+pub struct ResourceSyncGuard;
+impl Drop for ResourceSyncGuard {
+    fn drop(&mut self) {
+        if let Ok(mut state) = state().lock() {
+            state.resource_sync = false;
+        }
+    }
+}
+pub fn begin_resource_sync() -> Result<ResourceSyncGuard, String> {
+    let mut state = state().lock().map_err(|_| "数据库状态不可用")?;
+    if state.switching || state.resource_sync {
+        return Err("数据库正在切换或资源同步正在进行中".into());
+    }
+    state.resource_sync = true;
+    Ok(ResourceSyncGuard)
+}
 pub struct SwitchGuard;
 impl Drop for SwitchGuard {
     fn drop(&mut self) {
@@ -152,6 +169,9 @@ pub fn begin_switch() -> Result<SwitchGuard, String> {
     let mut state = state()
         .lock()
         .map_err(|_| "AI_STORAGE_FAILED:库租约不可用")?;
+    if state.resource_sync {
+        return Err("RESOURCE_SYNC_ALREADY_RUNNING:资源同步正在进行中".into());
+    }
     if state.switching
         || !state.maintenance.is_empty()
         || state.runs.values().any(|runs| !runs.is_empty())

@@ -1,6 +1,7 @@
 import { themeDisplayName } from "../appearance/i18n";
 import { readingFontDisplayName } from "../readingFont/i18n";
 import { useSettingsShellI18n, type SettingsShellKey } from "../shell.i18n";
+import { databaseDisplayName } from "../../../services/database-name";
 import { useMobileI18n } from "../../../services/i18n-react";
 import { APP_LANGUAGES, normalizeLanguagePreference } from "@tau/shared/language";
 // 我的页根视图（v2 模板）：行内直显关键值，数据域入口收敛为两个独立页面——
@@ -108,7 +109,7 @@ export function OverviewSection(props: OverviewSectionProps) {
 
   // 数据库文件大小（主库 + WAL/SHM）
   const dbSizeQuery = useQuery({
-    queryKey: ["settings", "db-size"],
+    queryKey: ["settings", "db-size", props.activeDatabase],
     queryFn: () => tauri.getActiveDatabaseSize(),
     staleTime: 30_000,
   });
@@ -148,8 +149,8 @@ export function OverviewSection(props: OverviewSectionProps) {
           label={t("module.database")}
           value={
             dbSizeQuery.data != null
-              ? `${props.activeDatabase ?? t("local")} · ${formatBytes(dbSizeQuery.data, locale)}`
-              : props.activeDatabase
+              ? `${databaseDisplayName(props.activeDatabase) || t("local")} · ${formatBytes(dbSizeQuery.data, locale)}`
+              : databaseDisplayName(props.activeDatabase)
           }
           onClick={() => props.onOpenModule("database")}
         />

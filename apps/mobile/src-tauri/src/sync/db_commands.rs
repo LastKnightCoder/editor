@@ -216,22 +216,17 @@ async fn sync_upload_database_impl(
     let data_object = crate::chunked_sync::database_file_object(&ctx.database_name);
     if let Err(error) = ctx
         .provider
-        .upload_chunked(
-            &data_object,
-            &ctx.database_name,
-            &snapshot.path,
-            &|done, total| {
-                let fraction = if total == 0 {
-                    1.0
-                } else {
-                    done as f64 / total as f64
-                };
-                report(
-                    5.0 + fraction * 55.0,
-                    DatabaseSyncStatus::UploadDatabaseProgress { done, total },
-                );
-            },
-        )
+        .upload_chunked(&data_object, "data.db", &snapshot.path, &|done, total| {
+            let fraction = if total == 0 {
+                1.0
+            } else {
+                done as f64 / total as f64
+            };
+            report(
+                5.0 + fraction * 55.0,
+                DatabaseSyncStatus::UploadDatabaseProgress { done, total },
+            );
+        })
         .await
     {
         return fail(remote_version, AppError::new("SYNC_UPLOAD_FAILED", error));

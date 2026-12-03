@@ -59,8 +59,8 @@ export function applyReadingFontVars(option: ReadingFontOption | null) {
 }
 
 /** 壳层挂载：所选字体或已安装列表变化时重新应用 */
-export function useReadingFontRuntime(selected: ReadingFontId) {
-  const installed = useInstalledReadingFonts().data;
+export function useReadingFontRuntime(selected: ReadingFontId, enabled = true) {
+  const installed = useInstalledReadingFonts(enabled).data;
   useEffect(() => {
     const font = selected === "system" ? undefined : installed?.find(item => item.id === selected);
     if (!font) {

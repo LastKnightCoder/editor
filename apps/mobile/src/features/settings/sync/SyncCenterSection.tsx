@@ -29,6 +29,7 @@ import type {
   SyncVersionResponse,
 } from "../../../types";
 import { GroupLabel } from "../../../components/GroupLabel";
+import { databaseDisplayName } from "../../../services/database-name";
 import { toast } from "../../../components/toast";
 import { useNavigator, usePageLifecycle } from "../../../router";
 import type { SettingModuleKey } from "../components/types";
@@ -120,7 +121,7 @@ function SyncHero(props: {
           <span>
             {syncTranslator.t("hero.remoteVersion", { version: props.versions.remoteVersion })}
           </span>
-          <span className="truncate">{props.versions.databaseName}</span>
+          <span className="truncate">{databaseDisplayName(props.versions.databaseName)}</span>
         </p>
       )}
     </section>
@@ -263,10 +264,25 @@ export function SyncCenterSection(props: SyncCenterProps) {
   if (!props.setting) {
     return null;
   }
+  const databaseRow = (
+    <GroupRow onClick={() => props.onOpenModule("databases")} disabled={syncing}>
+      <span className="bg-tag-3-soft text-tag-3 grid h-[34px] w-[34px] shrink-0 place-items-center rounded-xl">
+        <Database size={17} strokeWidth={1.9} aria-hidden="true" />
+      </span>
+      <span className="text-ink-1 text-tau-body min-w-0 flex-1 font-medium">
+        {syncTranslator.t("database")}
+      </span>
+      <span className="text-ink-3 text-tau-meta max-w-[45%] truncate">
+        {databaseDisplayName(props.activeDatabase)}
+      </span>
+      <ChevronRight size={16} className="text-ink-3" aria-hidden="true" />
+    </GroupRow>
+  );
   if (!provider || !configured) {
     return (
       <div className="page-enter">
         <FirstRunView setting={props.setting} onOpenProvider={openProvider} />
+        <GroupCard>{databaseRow}</GroupCard>
       </div>
     );
   }
@@ -331,18 +347,7 @@ export function SyncCenterSection(props: SyncCenterProps) {
 
       <GroupLabel>{syncTranslator.t("contents")}</GroupLabel>
       <GroupCard>
-        <GroupRow onClick={() => props.onOpenModule("databases")} disabled={syncing}>
-          <span className="bg-tag-3-soft text-tag-3 grid h-[34px] w-[34px] shrink-0 place-items-center rounded-xl">
-            <Database size={17} strokeWidth={1.9} aria-hidden="true" />
-          </span>
-          <span className="text-ink-1 text-tau-body min-w-0 flex-1 font-medium">
-            {syncTranslator.t("database")}
-          </span>
-          <span className="text-ink-3 text-tau-meta max-w-[45%] truncate">
-            {props.activeDatabase}
-          </span>
-          <ChevronRight size={16} className="text-ink-3" aria-hidden="true" />
-        </GroupRow>
+        {databaseRow}
         <GroupRow onClick={() => props.onOpenModule("sync-status-resource")}>
           <span className="bg-tag-4-soft text-tag-4 grid h-[34px] w-[34px] shrink-0 place-items-center rounded-xl">
             <ImageIcon size={17} strokeWidth={1.9} aria-hidden="true" />

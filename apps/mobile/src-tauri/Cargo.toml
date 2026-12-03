@@ -41,6 +41,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"
 sha1 = "0.10"
 base64 = "0.22"
 url = "2.5"
+icu_normalizer = "2.1"
 percent-encoding = "2.3"
 httpdate = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

@@ -543,7 +543,7 @@ impl MediaCleanup {
         }
         let root = crate::setting::resolve_app_dir(app)?;
         let sessions = crate::ai::store::session_dir(&root, database)?;
-        let normalized = crate::setting::normalize_database_name(database)?;
+        let normalized = crate::setting::stored_database_name(database)?;
         let base = normalized.strip_suffix(".db").unwrap_or(&normalized);
         let mut paths: Vec<_> = self
             .sessions

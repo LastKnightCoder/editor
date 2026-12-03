@@ -10,7 +10,7 @@ pub(crate) const STATUS_DIR_NAME: &str = "sync-status";
 pub(crate) const DEFAULT_RESOURCE_SYNC_RETRY_COUNT: u32 = 3;
 pub(crate) const DEFAULT_RESOURCE_SYNC_RETRY_DELAY_MS: u64 = 1_000;
 pub(crate) const DEFAULT_RESOURCE_SYNC_RETRY_BACKOFF_MULTIPLIER: u64 = 2;
-pub(crate) const DEFAULT_DB_NAME: &str = "data.db";
+pub(crate) const DEFAULT_DB_NAME: &str = "";
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResourceSyncRateLimit {

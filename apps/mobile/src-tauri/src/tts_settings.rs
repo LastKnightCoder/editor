@@ -416,6 +416,7 @@ mod tests {
 
     fn base_setting() -> Value {
         crate::setting::normalize_setting(json!({
+            "database": { "active": "data.db" },
             "ttsProviders": [
                 {
                     "id": "a",
@@ -486,7 +487,8 @@ mod tests {
 
     #[test]
     fn create_save_and_rename_validate_account_identity() {
-        let mut setting = crate::setting::normalize_setting(json!({}));
+        let mut setting =
+            crate::setting::normalize_setting(json!({ "database": { "active": "data.db" } }));
         let snapshot = mutate(
             &mut setting,
             json!({ "type": "create", "pluginId": "tau.tts-minimax", "name": "个人" }),

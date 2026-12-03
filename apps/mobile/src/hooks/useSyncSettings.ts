@@ -57,7 +57,7 @@ export function normalizeSetting(setting: SettingCompat): SettingCompat {
       },
     },
     database: {
-      active: typeof database.active === "string" ? database.active : "data.db",
+      active: typeof database.active === "string" ? database.active : "",
       databases: Array.isArray(database.databases) ? database.databases : [],
     },
     imageBed: {

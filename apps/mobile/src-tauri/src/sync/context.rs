@@ -39,10 +39,13 @@ pub(crate) fn build_sync_context_for(
     let setting = load_or_init_setting(app).map_err(|err| {
         AppError::new("SETTING_INVALID", format!("读取 setting.json 失败: {err}"))
     })?;
+    let database_name = get_active_database_name(&setting);
+    if database_name.is_empty() {
+        return Err(AppError::new("DB_NOT_INITIALIZED", "尚未创建数据库"));
+    }
     let provider = SyncProvider::from_setting(app, &setting, "sync", provider_override)
         .map(SyncProvider::with_transfer_retries)
         .map_err(|error| provider_error(error, "SYNC_CONFIG_MISSING"))?;
-    let database_name = get_active_database_name(&setting);
     let local_version = get_database_version(&setting, &database_name);
     let database_path = resolve_database_path(app, &database_name)
         .map_err(|err| AppError::new("DB_OPEN_FAILED", format!("数据库路径解析失败: {err}")))?;

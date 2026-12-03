@@ -32,7 +32,7 @@ function mergePages(pages: CardsPage[]): CardsOverviewResponse {
   };
 }
 
-export function useCardsQuery() {
+export function useCardsQuery(database: string) {
   const queryClient = useQueryClient();
   const [queryState, setQueryState] = useState<CardsQueryState>({
     query: "",
@@ -41,12 +41,13 @@ export function useCardsQuery() {
   });
 
   const queryKey = useMemo(
-    () => ["cards", { query: queryState.query }] as const,
-    [queryState.query]
+    () => ["cards", database, { query: queryState.query }] as const,
+    [database, queryState.query]
   );
 
   const infiniteQuery = useInfiniteQuery({
     queryKey,
+    enabled: Boolean(database),
     queryFn: ({ pageParam }) =>
       tauri.getCardsOverview({
         page: pageParam,
@@ -117,7 +118,7 @@ export function useCardsQuery() {
   const patchCardsByContent = useMemoizedFn(
     (payload: { contentId: number; content: Descendant[]; updateTime: number }) => {
       queryClient.setQueriesData<{ pages: CardsPage[]; pageParams: number[] }>(
-        { queryKey: ["cards"] },
+        { queryKey: ["cards", database] },
         prev => {
           if (!prev) return prev;
           let changed = false;

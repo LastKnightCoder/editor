@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>移动端 · 数据库创建与首次引导设计稿</title>
+  <link rel="stylesheet" href="../../../../packages/themes/src/tokens.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="page-head">
+    <div class="head-row">
+      <h1>
+        移动端 · 数据库创建与首次引导
+        <small>基于 @tau/themes 暖纸语言 · 手机帧 360×760 · 对齐桌面端库名规范</small>
+      </h1>
+      <div class="theme-pick">
+        <select id="theme-family" aria-label="主题族">
+          <option value="paper">暖纸</option>
+          <option value="ocean">海盐</option>
+          <option value="mint">薄荷</option>
+          <option value="wisteria">紫藤</option>
+          <option value="sakura">樱花</option>
+          <option value="ink">水墨</option>
+        </select>
+        <button id="theme-mode">浅色</button>
+      </div>
+    </div>
+    <nav class="tabs">
+      <button class="tab" data-tab="overview">0 现状与约束</button>
+      <button class="tab" data-tab="first">1 首次启动建库<span class="rec">推荐</span></button>
+      <button class="tab" data-tab="manage">2 设置 › 数据库管理</button>
+      <button class="tab" data-tab="sync">3 电脑同步接通路径</button>
+      <button class="tab" data-tab="play">4 边界态与交互试玩</button>
+      <button class="tab" data-tab="decide">5 待你确认</button>
+    </nav>
+  </header>
+
+  <!-- ═══════════ 0 现状与约束 ═══════════ -->
+  <section class="scene" data-scene="overview">
+    <p class="intro">
+      本次需要同时解决三件事：<b>① 新用户首次启动能自己起库名</b>（不再静默生成 <code>data.db</code>），
+      <b>② 已有用户能在设置里新建数据库</b>，<b>③ 两端命名规则完全对齐</b>，让电脑端起的中文/空格库名在手机上也能建出同名库并正常同步。
+    </p>
+    <div class="cards3">
+      <div class="card">
+        <h3><span class="tile t-ok" data-i="circle-check" data-s="16" style="width:26px;height:26px;border-radius:8px"></span>移动端 data.db 审计：非常干净</h3>
+        <ul>
+          <li>所有业务读写都通过 <code>get_active_database_name()</code> 动态读当前库，<b>没有业务模块写死 <code>data.db</code></b>。</li>
+          <li>生产代码里仅 3 处默认值：<code>setting.rs</code> 启动初始化兜底、<code>useSyncSettings.ts</code> 前端缺省、<code>sync/common.rs</code> 错误响应占位。</li>
+          <li><code>chunked_sync.rs</code> 中的 <code>/data.db</code> 与 <code>ai/install.rs</code> 备份文件名是协议/临时固定名，与用户库名无关。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="tile t-acc" data-i="triangle-alert" data-s="16" style="width:26px;height:26px;border-radius:8px"></span>两端命名校验必须对齐</h3>
+        <ul>
+          <li>云端目录按 <code>SHA-256(库名 UTF-8)</code> 定位，两端库名必须字节级一致（如 <code>工作资料.db</code>）。</li>
+          <li>桌面端 <code>normalizeLibraryName</code> 支持中文、空格、Unicode NFC，并自动补 <code>.db</code>；展示时去掉 <code>.db</code>。</li>
+          <li>移动端 <code>setting.rs</code> 目前硬限制为仅 ASCII 字母数字，需要同步改为桌面同款校验 + NFC 规范化 + 大小写去重。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3><span class="tile t-info" data-i="smartphone" data-s="16" style="width:26px;height:26px;border-radius:8px"></span>老用户零打扰升级</h3>
+        <ul>
+          <li>只要 <code>setting.json</code> 已存在数据库记录，或应用目录里已有老用户的 <code>data.db</code>，就<b>不弹首次建库页</b>。</li>
+          <li>老用户继续照常进入「今天」，需要同步电脑新库时，在「设置 › 同步 › 数据库」右上角点「新建」即可。</li>
+          <li>新用户停在首次建库屏，<b>确认创建前不往磁盘写 <code>data.db</code></b>。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 1 首次启动建库 ═══════════ -->
+  <section class="scene" data-scene="first">
+    <p class="intro">
+      首次启动在 <code>AppShell</code> 的 <code>startupState</code> 增加 <code>needs-database</code> 门禁（位于根路由之前，无底部 Dock，系统返回静默）。
+      与桌面端 <code>LibraryGate</code> 一致：一屏直接起名创建，不额外做复杂向导。
+    </p>
+    <div class="frames">
+      <!-- F1 -->
+      <div class="frame">
+        <div class="phone-box">
+          <div class="phone">
+            <div class="status" data-status></div>
+            <div class="scr pad-wide">
+              <div class="m-hero">
+                <div class="brand-mark">T</div>
+                <div class="m-title">创建你的数据库</div>
+                <div class="m-sub">卡片、日记和文章都保存在里面。如果要和电脑同步，填写和电脑上相同的名称。</div>
+              </div>
+
+              <div class="field">
+                <label>数据库名称</label>
+                <div class="input-box">
+                  <span class="ph">例如：工作资料</span>
+                </div>
+                <div class="hint">
+                  <span data-i="smartphone" data-s="14"></span>
+                  <span>保存在这台手机本地，卸载应用会一并删除；进入后可在「设置 › 同步」开启云端同步。</span>
+                </div>
+              </div>
+
+              <div class="m-foot">
+                <button class="btn pri block dis">创建并开始</button>
+              </div>
+
+              <span class="anno" style="right:16px;top:248px">默认不弹键盘，先看清说明</span>
+              <span class="anno" style="right:16px;bottom:84px">空名称禁用，不悄悄建 data.db</span>
+            </div>
+          </div>
+        </div>
+        <div class="frame-cap"><span class="no">1A</span>新用户首次打开</div>
+        <div class="frame-note">复用桌面端同款名称提示与规则，支持中文、英文与空格。</div>
+      </div>
+
+      <!-- F2 -->
+      <div class="frame">
+        <div class="phone-box">
+          <div class="phone">
+            <div class="status" data-status></div>
+            <div class="scr pad-wide">
+              <div class="m-hero compact">
+                <div class="brand-mark sm">T</div>
+                <div class="m-title">创建你的数据库</div>
+              </div>
+
+              <div class="field tight">
+                <label>数据库名称</label>
+                <div class="input-box focus">
+                  <span>工作资料</span><span class="caret"></span>
+                </div>
+                <div class="hint">
+                  <span data-i="info" data-s="14"></span>
+                  <span>与电脑上同名即可在「设置 › 同步」直接拉取数据。</span>
+                </div>
+              </div>
+
+              <div class="m-foot" style="padding-bottom:10px">
+                <button class="btn pri block">创建并开始</button>
+              </div>
+
+              <span class="anno" style="right:16px;top:16px">聚焦时头部收成一行</span>
+            </div>
+            <div class="kb" data-kb="工作资料　　工作　　资料"></div>
+          </div>
+        </div>
+        <div class="frame-cap"><span class="no">1B</span>输入名称（键盘弹起）</div>
+        <div class="frame-note">主按钮随 KeyboardViewportProvider 贴在键盘上方；键盘「完成」直接提交。</div>
+      </div>
+
+      <!-- F3 -->
+      <div class="frame">
+        <div class="phone-box">
+          <div class="phone">
+            <div class="status" data-status></div>
+            <div class="scr pad-wide">
+              <div class="m-title" style="font-size:28px;margin-top:10px">今天</div>
+              <div class="empty-state" style="margin-top:130px">
+                <span class="tile lg t-acc" data-i="sparkles" data-s="22"></span>
+                <b>数据库已准备好</b>
+                写一张卡片，或者前往「我的 › 同步」拉取电脑上的数据。
+              </div>
+              <div class="m-toast">
+                <span data-i="circle-check" data-s="16"></span>
+                已创建数据库「工作资料」
+              </div>
+            </div>
+            <div class="m-tabbar">
+              <span class="on"><span data-i="house" data-s="20"></span>今天</span>
+              <span><span data-i="layers" data-s="20"></span>卡片</span>
+              <span><span data-i="notebook-pen" data-s="20"></span>日记</span>
+              <span><span data-i="user" data-s="20"></span>我的</span>
+            </div>
+          </div>
+        </div>
+        <div class="frame-cap"><span class="no">1C</span>创建完成进入应用</div>
+        <div class="frame-note">写入 setting.json、建库并初始化索引，进入正常主界面。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 2 设置 › 数据库管理 ═══════════ -->
+  <section class="scene" data-scene="manage">
+    <p class="intro">
+      入口保持在现有的「<b>我的 › 同步 › 数据库</b>」。遵循本仓库交互原则：<b>主动作「新建」放在顶栏右侧</b>（不用右下角 FAB），列表展示去掉 <code>.db</code> 后的可读名称；点「新建」唤起底部抽屉（宽屏自动变居中卡片）。
+    </p>
+    <div class="frames">
+      <!-- M1 -->
+      <div class="frame">
+        <div class="phone-box">
+          <div class="phone">
+            <div class="status" data-status></div>
+            <div class="nav">
+              <span class="ib" data-i="chevron-left" data-s="22"></span>
+              <span class="t">同步</span>
+              <span class="ib"></span>
+            </div>
+            <div class="scr">
+              <div class="hero-card">
+                <div class="icon-wrap t-ok" data-i="cloud-check" data-s="22"></div>
+                <div class="ht">已是最新</div>
+                <div class="hd">当前同步「data」· 刚刚检查过</div>
+                <button class="btn sec block" style="height:42px">立即同步</button>
+              </div>
+
+              <div class="gl">同步到</div>
+              <div class="grp">
+                <div class="row">
+                  <span class="tile t-info">W</span>
+                  <span class="mid"><b>WebDAV</b><span class="sub">dav.jianguoyun.com</span></span>
+                  <span class="chev" data-i="chevron-right" data-s="16"></span>
+                </div>
+              </div>
+
+              <div class="gl">同步内容</div>
+              <div class="grp">
+                <div class="row" style="background:var(--tau-bg-selected)">
+                  <span class="tile t-tag3" data-i="database" data-s="17"></span>
+                  <span class="mid"><b>数据库</b></span>
+                  <span class="val">data</span>
+                  <span class="chev" data-i="chevron-right" data-s="16"></span>
+                </div>
+                <div class="row">
+                  <span class="tile t-tag4" data-i="image" data-s="17"></span>
+                  <span class="mid"><b>资源文件</b><span class="sub">12 个文件已同步</span></span>
+                  <span class="pill ok">全部已同步</span>
+                  <span class="chev" data-i="chevron-right" data-s="16"></span>
+                </div>
+              </div>
+
+              <div class="gl">更多</div>
+              <div class="grp">
+                <div class="row">
+                  <span class="tile t-tag5" data-i="shield-alert" data-s="17"></span>
+                  <span class="mid"><b>整库覆盖</b></span>
+                  <span class="chev" data-i="chevron-right" data-s="16"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="frame-cap"><span class="no">2A</span>同步中心入口</div>
+        <div class="frame-note">「数据库」行展示当前库显示名（去 .db），点击进入列表页。</div>
+      </div>
+
+      <!-- M2 -->
+      <div class="frame">
+        <div class="phone-box">
+          <div class="phone">
+            <div class="status" data-status></div>
+            <div class="nav">
+              <span class="ib" data-i="chevron-left" data-s="22"></span>
+              <span class="t">数据库</span>
+              <button class="nav-action"><span data-i="plus" data-s="14"></span>新建</button>
+            </div>
+            <div class="scr">
+              <div class="gl">这台手机上的数据库</div>
+              <div class="grp">
+                <div class="row">
+                  <span class="tile t-acc" data-i="database" data-s="17"></span>
+                  <span class="mid">
+                    <b>工作资料 <span class="pill acc">正在使用</span></b>
+                    <span class="sub">已同步 · 版本 12</span>
+                  </span>
+                  <span class="check-bubble" data-i="check" data-s="13"></span>
+                </div>
+                <div class="row">
+                  <span class="tile t-mute" data-i="database" data-s="17"></span>
+                  <span class="mid">
+                    <b>data</b>
+                    <span class="sub">仅本机 · 尚未同步</span>
+                  </span>
+                  <span class="more-btn" data-i="ellipsis" data-s="17" title="可选：删除非当前库"></span>
+                </div>
+                <div class="row">
+                  <span class="tile t-mute" data-i="database" data-s="17"></span>
+                  <span class="mid">
+                    <b>读书笔记</b>
+                    <span class="sub">已同步 · 版本 5</span>
+                  </span>
+                  <span class="more-btn" data-i="ellipsis" data-s="17"></span>
+                </div>
+              </div>
+              <div class="gn">
+                切换后应用会重新加载数据，同步也会改用所选数据库。如果要同步电脑上的数据库，新建一个同名数据库即可。
+              </div>
+
+              <span class="anno" style="right:14px;top:6px">主动作在顶栏右侧</span>
+              <span class="anno" style="right:14px;top:128px">点整行切换；⋯ 为可选删除入口</span>
+            </div>
+          </div>
+        </div>
+        <div class="frame-cap"><span class="no">2B</span>数据库列表页</div>
+        <div class="frame-note">同步进行中时禁用「新建」与行切换，防止竞态。</div>
+      </div>
+
+      <!-- M3 -->
+      <div class="frame">
+        <div class="phone-box">
+          <div class="phone">
+            <div class="status" data-status></div>
+            <div class="nav">
+              <span class="ib" data-i="chevron-left" data-s="22"></span>
+              <span class="t">数据库</span>
+              <button class="nav-action"><span data-i="plus" data-s="14"></span>新建</button>
+            </div>
+            <div class="scr">
+              <div class="gl">这台手机上的数据库</div>
+              <div class="grp">
+                <div class="row">
+                  <span class="tile t-acc" data-i="database" data-s="17"></span>
+                  <span class="mid"><b>data</b><span class="sub">仅本机 · 尚未同步</span></span>
+                  <span class="check-bubble" data-i="check" data-s="13"></span>
+                </div>
+              </div>
+            </div>
+            <div class="sheet-scrim"></div>
+            <div class="sheet above-kb">
+              <div class="grab"></div>
+              <div class="sheet-head">
+                <h3>新建数据库</h3>
+                <span class="more-btn" data-i="x" data-s="18"></span>
+              </div>
+              <div class="sheet-sub">创建成功后会自动切换过去。要和电脑同步，请输入与电脑相同的名称。</div>
+              <div class="field tight">
+                <label>数据库名称</label>
+                <div class="input-box focus">
+                  <span>工作资料</span><span class="caret"></span>
+                </div>
+                <div class="hint">
+                  <span data-i="info" data-s="14"></span>
+                  <span>支持中文与空格，不需要手写 .db 后缀</span>
+                </div>
+              </div>
+              <div style="margin-top:16px">
+                <button class="btn pri block">创建并切换</button>
+              </div>
+            </div>
+            <div class="kb" data-kb="工作资料　　工作　　笔记"></div>
+          </div>
+        </div>
+        <div class="frame-cap"><span class="no">2C</span>新建数据库面板（BottomSheet）</div>
+        <div class="frame-note">接入现有 BottomSheet + 统一返回仲裁，返回手势直接关闭面板。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 3 电脑同步接通路径 ═══════════ -->
+  <section class="scene" data-scene="sync">
+    <p class="intro">
+      解决「电脑已建好自定义名称数据库，手机端同步不上」的完整闭环：新建同名库并自动切换 → 回到同步中心自动按新库名检测云端 → 一键拉取电脑数据。
+    </p>
+    <div class="frames">
+      <!-- S1 -->
+      <div class="frame">
+        <div class="phone-box">
+          <div class="phone">
+            <div class="status" data-status></div>
+            <div class="nav">
+              <span class="ib" data-i="chevron-left" data-s="22"></span>
+              <span class="t">数据库</span>
+              <button class="nav-action"><span data-i="plus" data-s="14"></span>新建</button>
+            </div>
+            <div class="scr">
+              <div class="gl">这台手机上的数据库</div>
+              <div class="grp">
+                <div class="row">
+                  <span class="tile t-acc" data-i="database" data-s="17"></span>
+                  <span class="mid">
+                    <b>工作资料 <span class="pill acc">正在使用</span></b>
+                    <span class="sub">仅本机 · 尚未同步</span>
+                  </span>
+                  <span class="check-bubble" data-i="check" data-s="13"></span>
+                </div>
+                <div class="row">
+                  <span class="tile t-mute" data-i="database" data-s="17"></span>
+                  <span class="mid">
+                    <b>data</b>
+                    <span class="sub">仅本机 · 尚未同步</span>
+                  </span>
+                </div>
+              </div>
+              <div class="m-toast">
+                <span data-i="circle-check" data-s="16"></span>
+                已创建并切换到「工作资料」
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="frame-cap"><span class="no">3A</span>新建同名库「工作资料」</div>
+        <div class="frame-note">创建后自动设为 active，触发 emitDatabaseChange 刷新云端版本。</div>
+      </div>
+
+      <!-- S2 -->
+      <div class="frame">
+        <div class="phone-box">
+          <div class="phone">
+            <div class="status" data-status></div>
+            <div class="nav">
+              <span class="ib" data-i="chevron-left" data-s="22"></span>
+              <span class="t">同步</span>
+              <span class="ib"></span>
+            </div>
+            <div class="scr">
+              <div class="hero-card">
+                <div class="icon-wrap t-info" data-i="cloud-download" data-s="22"></div>
+                <div class="ht">云端有更新</div>
+                <div class="hd">发现云端已有「工作资料」（版本 12），下载后将同步到这台手机。</div>
+                <button class="btn pri block" style="height:44px">
+                  <span data-i="cloud-download" data-s="17"></span>从云端下载
+                </button>
+              </div>
+
+              <div class="gl">同步内容</div>
+              <div class="grp">
+                <div class="row">
+                  <span class="tile t-tag3" data-i="database" data-s="17"></span>
+                  <span class="mid"><b>数据库</b></span>
+                  <span class="val">工作资料</span>
+                  <span class="chev" data-i="chevron-right" data-s="16"></span>
+                </div>
+                <div class="row">
+                  <span class="tile t-tag4" data-i="image" data-s="17"></span>
+                  <span class="mid"><b>资源文件</b><span class="sub">下载数据库后可拉取附件</span></span>
+                  <span class="chev" data-i="chevron-right" data-s="16"></span>
+                </div>
+              </div>
+
+              <span class="anno" style="right:18px;top:16px">自动按 工作资料.db 哈希查云端</span>
+            </div>
+          </div>
+        </div>
+        <div class="frame-cap"><span class="no">3B</span>返回同步中心直接识别云端库</div>
+        <div class="frame-note">本地 v0 &lt; 云端 v12，同步中心自动把主按钮切为「从云端下载」。</div>
+      </div>
+
+      <!-- S3 -->
+      <div class="frame">
+        <div class="phone-box">
+          <div class="phone">
+            <div class="status" data-status></div>
+            <div class="nav">
+              <span class="ib" data-i="chevron-left" data-s="22"></span>
+              <span class="t">同步</span>
+              <span class="ib"></span>
+            </div>
+            <div class="scr">
+              <div class="hero-card">
+                <div class="icon-wrap t-ok" data-i="cloud-check" data-s="22"></div>
+                <div class="ht">同步完成</div>
+                <div class="hd">「工作资料」已与云端保持一致（版本 12）。</div>
+                <button class="btn sec block" style="height:42px">
+                  <span data-i="refresh-cw" data-s="16"></span>检查更新
+                </button>
+              </div>
+
+              <div class="gl">同步内容</div>
+              <div class="grp">
+                <div class="row">
+                  <span class="tile t-tag3" data-i="database" data-s="17"></span>
+                  <span class="mid"><b>数据库</b></span>
+                  <span class="val">工作资料</span>
+                  <span class="chev" data-i="chevron-right" data-s="16"></span>
+                </div>
+                <div class="row">
+                  <span class="tile t-tag4" data-i="image" data-s="17"></span>
+                  <span class="mid"><b>资源文件</b><span class="sub">42 个文件已同步</span></span>
+                  <span class="pill ok">全部已同步</span>
+                  <span class="chev" data-i="chevron-right" data-s="16"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="frame-cap"><span class="no">3C</span>拉取完成，两端持续同步</div>
+        <div class="frame-note">后续新增修改直接双向同步，老库 <code>data</code> 仍保留在列表可随时切回。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 4 边界态与交互试玩 ═══════════ -->
+  <section class="scene" data-scene="play">
+    <p class="intro">
+      左侧手机帧可<b>直接点击「新建」、输入中文/空格/非法字符或点示例测试</b>，校验逻辑与桌面端 <code>normalizeLibraryName</code> 一致；右侧查看实时规范化结果和云端哈希路径，下方列出所有边界状态。
+    </p>
+
+    <div class="play-layout">
+      <div class="frame">
+        <div class="phone-box">
+          <div class="phone">
+            <div class="status" data-status></div>
+            <div class="nav">
+              <span class="ib" data-i="chevron-left" data-s="22"></span>
+              <span class="t">数据库</span>
+              <button id="play-open-create" class="nav-action">
+                <span data-i="plus" data-s="14"></span>新建
+              </button>
+            </div>
+            <div class="scr">
+              <div class="gl">这台手机上的数据库（可点击切换）</div>
+              <div id="play-db-list" class="grp"></div>
+              <div class="gn">
+                切换后应用会重新加载数据，同步也会改用所选数据库。
+              </div>
+              <div id="play-toast" class="m-toast hidden"></div>
+            </div>
+            <div id="play-sheet-scrim" class="sheet-scrim hidden"></div>
+            <div id="play-sheet" class="sheet hidden">
+              <div class="grab"></div>
+              <div class="sheet-head">
+                <h3>新建数据库</h3>
+                <button id="play-close-sheet" class="more-btn" aria-label="关闭">
+                  <span data-i="x" data-s="18"></span>
+                </button>
+              </div>
+              <div class="sheet-sub">创建成功后自动切换。输入与电脑相同的名称即可同步。</div>
+              <div class="field tight">
+                <label for="play-input">数据库名称</label>
+                <div id="play-input-box" class="input-box">
+                  <input id="play-input" type="text" placeholder="例如：工作资料" autocomplete="off" />
+                </div>
+                <div id="play-hint" class="hint"></div>
+              </div>
+              <div style="margin-top:16px">
+                <button id="play-submit" class="btn pri block" disabled>创建并切换</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="frame-cap"><span class="no">试玩</span>真实校验逻辑预览</div>
+      </div>
+
+      <div class="play-panel">
+        <h3>点选测试用例</h3>
+        <p>验证中文、空格、大小写重名、自动去重 <code>.db</code> 后缀以及非法字符校验：</p>
+        <div class="chip-row">
+          <button class="sample-chip" data-sample="工作资料">工作资料</button>
+          <button class="sample-chip" data-sample="My Notes 2026">My Notes 2026</button>
+          <button class="sample-chip" data-sample="个人知识库.DB">个人知识库.DB</button>
+          <button class="sample-chip" data-sample="DATA">DATA（大小写重名）</button>
+          <button class="sample-chip" data-sample="工作/笔记">工作/笔记（非法字符）</button>
+          <button class="sample-chip" data-sample="CON">CON（保留名）</button>
+          <button class="sample-chip" data-sample="notes.">notes.（末尾点）</button>
+        </div>
+
+        <table class="kv-table">
+          <tr>
+            <th>界面显示名</th>
+            <td id="play-out-display">—</td>
+          </tr>
+          <tr>
+            <th>规范化文件名</th>
+            <td><code id="play-out-file">—</code></td>
+          </tr>
+          <tr>
+            <th>云端定位路径</th>
+            <td><code id="play-out-sync">—</code></td>
+          </tr>
+        </table>
+      </div>
+    </div>
+
+    <div class="state-grid">
+      <div class="state">
+        <div class="cap"><span data-i="triangle-alert" data-s="15"></span>非法字符 / 系统保留名</div>
+        <div class="when">输入 <code>/ \ : * ? " &lt; &gt; |</code>、末尾空格/点、<code>CON</code> 等实时提示。</div>
+        <div class="input-box err"><span>工作/笔记</span></div>
+        <div class="hint err"><span data-i="info" data-s="14"></span><span>名称不能包含 / \ : * ? " &lt; &gt; |</span></div>
+      </div>
+
+      <div class="state">
+        <div class="cap"><span data-i="triangle-alert" data-s="15"></span>重名拦截（不区分大小写）</div>
+        <div class="when">避免 iOS / macOS 大小写不敏感文件系统下 <code>Data.db</code> 与 <code>data.db</code> 碰撞。</div>
+        <div class="input-box err"><span>DATA</span></div>
+        <div class="hint err"><span data-i="info" data-s="14"></span><span>这台手机上已有同名数据库，请换一个名称</span></div>
+      </div>
+
+      <div class="state">
+        <div class="cap"><span data-i="info" data-s="15"></span>同步中 / AI 运行中保护</div>
+        <div class="when">同步进行时入口置灰；AI 会话运行中调用 <code>create_database</code> / <code>set_active_database</code> 返回明确忙态提示。</div>
+        <div class="banner warn">
+          <span data-i="triangle-alert" data-s="16"></span>
+          <span><b>当前有 AI 对话或同步任务正在运行</b>请等待任务结束后再创建或切换数据库。</span>
+        </div>
+      </div>
+
+      <div class="state">
+        <div class="cap"><span data-i="trash" data-s="15"></span>（可选）删除非当前数据库</div>
+        <div class="when">仅对非当前库开放，删除前二次确认，清理主库、索引库与对应会话目录。</div>
+        <div class="banner danger">
+          <span data-i="trash" data-s="16"></span>
+          <span><b>删除「data」？</b>会删除这台手机上该库的全部本地数据，不影响已上传到云端的副本。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ 5 待你确认 ═══════════ -->
+  <section class="scene" data-scene="decide">
+    <p class="intro">
+      下面 4 个点会影响具体实现范围和交互细节，请确认你的选择，确认后我就按方案开始落地代码：
+    </p>
+    <div class="dec">
+      <div class="q">
+        <div class="q-head"><span class="no">1</span>首次启动建库：输入框默认留空还是预填名称？</div>
+        <div class="opt">
+          <div class="o r">
+            <b>A. 留空 + placeholder「例如：工作资料」（推荐）</b>
+            <span>与桌面端首次建库完全一致，强制用户有意识地起一个名字（或填电脑上的名字），不会手快点成无意义的默认名。</span>
+          </div>
+          <div class="o">
+            <b>B. 预填「我的数据库」</b>
+            <span>纯新用户可一键点「创建并开始」，代价是老用户换手机如果不留意容易顺手点过。</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="q">
+        <div class="q-head"><span class="no">2</span>数据库名称在界面上是否去掉 <code>.db</code> 后缀展示？</div>
+        <div class="opt">
+          <div class="o r">
+            <b>A. 去掉 <code>.db</code> 展示（推荐）</b>
+            <span>与桌面端 <code>libraryDisplayName</code> 一致（<code>工作资料.db</code> 显示为「工作资料」，老库 <code>data.db</code> 显示为「data」）；底层文件与云端哈希仍严格使用带 <code>.db</code> 的规范名。</span>
+          </div>
+          <div class="o">
+            <b>B. 保留 <code>.db</code> 原样显示</b>
+            <span>与移动端现状一致，技术用户直观，但和桌面端视觉叫法不统一。</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="q">
+        <div class="q-head"><span class="no">3</span>首次启动是否只管起名建库，还是内嵌「从云端恢复」流程？</div>
+        <div class="opt">
+          <div class="o r">
+            <b>A. 首次只起名建库，同步走「设置 › 同步」（推荐）</b>
+            <span>与桌面端一致，不重复造一遍插件安装与存储配置页；输入和电脑相同的名字进应用后，配好同步即可直接拉取。</span>
+          </div>
+          <div class="o">
+            <b>B. 首次启动内嵌云端恢复向导</b>
+            <span>换机老用户可一步到位，但需要在首次启动态处理插件中心安装、登录凭证与网络异常，工程量较大。</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="q">
+        <div class="q-head"><span class="no">4</span>「数据库」列表页本期是否顺带支持「删除非当前库」？</div>
+        <div class="opt">
+          <div class="o r">
+            <b>A. 本期聚焦「首次建库 + 新建 + 切换 + 命名对齐」（推荐）</b>
+            <span>先彻底解决多库创建和跨端同步阻塞，风险面最小、交付最快。</span>
+          </div>
+          <div class="o">
+            <b>B. 一并加上「删除非当前数据库」</b>
+            <span>支持删掉不再用的旧 <code>data.db</code> 释放手机空间（需补 Rust 删除命令：校验非当前、无活跃租约、清主库/索引库/会话/备份记录）。</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -2,12 +2,21 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LibraryDirectoryMarker } from "@/commands/contracts/library-storage";
 import { LibraryRegistry } from "../registry";
 import { normalizeLibraryName } from "../files";
 import { localSessionId } from "../../../modules/collaboration/session-identity";
+
+import nameCases from "../../../../../../../packages/db-schema/fixtures/library-names.json";
+
+it("按跨端名称样例定位同一个云端目录", () => {
+  for (const { input, name, hash } of nameCases) {
+    if (name === null) expect(() => normalizeLibraryName(input)).toThrow();
+    else expect(createHash("sha256").update(normalizeLibraryName(input)).digest("hex")).toBe(hash);
+  }
+});
 
 let root: string;
 let profile: string;

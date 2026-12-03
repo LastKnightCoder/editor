@@ -170,6 +170,9 @@ pub fn error(message: impl AsRef<str>) {
 /// 打开本次 session 文件并冲洗启动早期的缓冲；重复调用无效果。
 /// 过期清理放到阻塞线程池，不占用启动关键路径。
 pub fn init(app: &AppHandle) {
+    if matches!(&*lock(), State::Ready(_)) {
+        return;
+    }
     let dir = match crate::setting::resolve_app_dir(app) {
         Ok(dir) => dir.join(LOG_DIR_NAME),
         Err(reason) => {

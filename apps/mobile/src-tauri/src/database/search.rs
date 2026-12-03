@@ -27,24 +27,13 @@ fn has_fts5_support(conn: &Connection) -> bool {
     .unwrap_or(false)
 }
 
-fn escape_sql_string(input: &str) -> String {
-    input.replace('\'', "''")
-}
-
 fn resolve_main_db_path(conn: &Connection) -> Option<String> {
     let mut stmt = conn
         .prepare("SELECT file FROM pragma_database_list WHERE name='main'")
         .ok()?;
-    stmt.query_row([], |row| row.get::<_, String>(0)).ok()
-}
-
-fn resolve_index_db_path(main_db_path: &str) -> String {
-    if main_db_path.ends_with(".db") {
-        let base = &main_db_path[..main_db_path.len() - 3];
-        format!("{base}.index.db")
-    } else {
-        format!("{main_db_path}.index.db")
-    }
+    stmt.query_row([], |row| row.get::<_, String>(0))
+        .ok()
+        .filter(|path| !path.is_empty())
 }
 
 fn ensure_index_attached(conn: &Connection) -> bool {
@@ -63,15 +52,17 @@ fn ensure_index_attached(conn: &Connection) -> bool {
     let Some(main_db_path) = resolve_main_db_path(conn) else {
         return false;
     };
-    let index_db_path = resolve_index_db_path(&main_db_path);
-    if !Path::new(&index_db_path).exists() {
+    let index_db_path = crate::library_files::index_path(Path::new(&main_db_path));
+    if !index_db_path.is_file() {
         return false;
     }
 
-    let escaped = escape_sql_string(&index_db_path);
-    conn.execute_batch(&format!("ATTACH DATABASE '{escaped}' AS idx"))
-        .map(|_| true)
-        .unwrap_or(false)
+    conn.execute(
+        "ATTACH DATABASE ?1 AS idx",
+        [index_db_path.to_string_lossy().as_ref()],
+    )
+    .map(|_| true)
+    .unwrap_or(false)
 }
 
 fn has_content_fts_table(conn: &Connection) -> bool {
@@ -814,7 +805,8 @@ mod tests {
     #[test]
     fn unified_search_uses_fts_index_when_ready() {
         let base = std::env::temp_dir().join(format!("tau-search-test-{}.db", std::process::id()));
-        let index_path = base.with_extension("index.db");
+        let index_path = crate::library_files::index_path(&base);
+        std::fs::create_dir_all(index_path.parent().unwrap()).unwrap();
         let _ = std::fs::remove_file(&base);
         let _ = std::fs::remove_file(&index_path);
         let conn = Connection::open(&base).unwrap();

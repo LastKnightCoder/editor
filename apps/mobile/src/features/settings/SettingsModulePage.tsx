@@ -5,11 +5,13 @@ import { settingsShellTranslator, useSettingsShellI18n } from "./shell.i18n";
 // 数据域两个主页：「同步」是同步中心（数据库 + 资源文件，服务页见 syncProvider 页），
 // 「图片与附件」管新插入图片的上传位置（服务页见 uploadProvider 页）。
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { Plus } from "lucide-react";
 import { AboutSection } from "./about/AboutSection";
 import { FeedbackSection } from "./feedback/FeedbackSection";
 import { NotificationsSection } from "../reminders/NotificationsSection";
 import { CollaborationSection } from "./components/CollaborationSection";
+import { CreateDatabaseSheet } from "./components/CreateDatabaseSheet";
 import { OverwriteSection } from "./sync/OverwriteSection";
 import { ResourceFilesSection } from "./sync/ResourceFilesSection";
 import { SyncCenterSection } from "./sync/SyncCenterSection";
@@ -20,11 +22,13 @@ import { AiModelsSection } from "./ai/AiModelsSection";
 import { ImageGenerationSection } from "./images/ImageGenerationSection";
 import type { SettingModuleKey, SettingsPageProps } from "./components/types";
 import { CheckBubble } from "../../components/CheckBubble";
+import { GroupLabel } from "../../components/GroupLabel";
 import { GroupCard, GroupNote, GroupRow, IconDatabase } from "./components/ui";
 import { PageHeader } from "../../components/PageHeader";
 import { useEdgeFade } from "../../hooks/useScrollState";
 import { useAppContext } from "../../app/AppContext";
 import { useNavigator } from "../../router";
+import { databaseDisplayName } from "../../services/database-name";
 
 function getTitle(module: SettingModuleKey): string {
   switch (module) {
@@ -64,24 +68,42 @@ type ModuleSectionProps = SettingsPageProps & {
   onOpenModule: (module: SettingModuleKey) => void;
 };
 
-/** 数据库列表：切换当前数据库（低频，从同步中心「更多」进入） */
+/** 数据库列表：切换与新建数据库（从同步中心进入） */
 function DatabasesView(props: ModuleSectionProps) {
   const { t, locale } = useSettingsShellI18n();
+  const activeName = props.databases?.activeDatabase ?? "";
   return (
     <div className="page-enter space-y-1">
+      <GroupLabel>{t("database.listLabel")}</GroupLabel>
       <GroupCard>
-        {(props.databases?.databases ?? []).map(db => (
-          <GroupRow key={db.name} onClick={() => void props.onSwitchDatabase(db.name)}>
-            <IconDatabase />
-            <span className="min-w-0 flex-1">
-              <span className="text-ink-1 block text-[14.5px] font-medium">{db.name}</span>
-              <span className="text-ink-3 block text-[11.5px] tabular-nums">
-                {t("database.version", { version: db.version.toLocaleString(locale) })}
+        {(props.databases?.databases ?? []).map(db => {
+          const isCurrent = activeName === db.name;
+          return (
+            <GroupRow
+              key={db.name}
+              disabled={props.isSyncing || props.isResourceSyncing}
+              onClick={() => void props.onSwitchDatabase(db.name)}
+            >
+              <IconDatabase />
+              <span className="min-w-0 flex-1">
+                <span className="text-ink-1 flex items-center gap-1.5 text-[14.5px] font-medium">
+                  <span className="truncate">{databaseDisplayName(db.name)}</span>
+                  {isCurrent && (
+                    <span className="bg-accent-soft text-accent-text shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold">
+                      {t("database.currentBadge")}
+                    </span>
+                  )}
+                </span>
+                <span className="text-ink-3 block text-[11.5px] tabular-nums">
+                  {db.version > 0
+                    ? t("database.syncedVersion", { version: db.version.toLocaleString(locale) })
+                    : t("database.localOnly")}
+                </span>
               </span>
-            </span>
-            {props.databases?.activeDatabase === db.name && <CheckBubble />}
-          </GroupRow>
-        ))}
+              {isCurrent && <CheckBubble />}
+            </GroupRow>
+          );
+        })}
       </GroupCard>
       <GroupNote>{t("database.switchHint")}</GroupNote>
     </div>
@@ -163,19 +185,37 @@ function ModuleSection(props: ModuleSectionProps) {
 }
 
 export function SettingsModulePage(props: { module: SettingModuleKey }) {
-  useSettingsShellI18n();
+  const { t } = useSettingsShellI18n();
   const navigator = useNavigator();
   const app = useAppContext();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [createDatabaseOpen, setCreateDatabaseOpen] = useState(false);
   useEdgeFade(scrollRef, { bottom: false });
 
   const openModule = (module: SettingModuleKey) => {
     navigator.push("settingsModule", { module });
   };
 
+  const headerActions =
+    props.module === "databases" ? (
+      <button
+        type="button"
+        disabled={app.syncSettings.isSyncing || app.resourceSync.isResourceSyncing}
+        onClick={() => setCreateDatabaseOpen(true)}
+        className="bg-accent text-ink-inverse active:bg-accent-hover inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-[13px] font-semibold transition-opacity disabled:opacity-45"
+      >
+        <Plus size={14} strokeWidth={2.4} aria-hidden="true" />
+        <span>{t("database.newAction")}</span>
+      </button>
+    ) : undefined;
+
   return (
     <div className="mobile-kb-screen bg-page fixed inset-0 z-50 flex flex-col">
-      <PageHeader title={getTitle(props.module)} onBack={() => navigator.goBack("ui")} />
+      <PageHeader
+        title={getTitle(props.module)}
+        actions={headerActions}
+        onBack={() => navigator.goBack("ui")}
+      />
 
       <div
         ref={scrollRef}
@@ -205,6 +245,16 @@ export function SettingsModulePage(props: { module: SettingModuleKey }) {
           updateSetting={app.syncSettings.updateSetting}
         />
       </div>
+
+      {props.module === "databases" && (
+        <CreateDatabaseSheet
+          open={createDatabaseOpen}
+          busy={app.syncSettings.isSyncing || app.resourceSync.isResourceSyncing}
+          existingNames={(app.bootstrap.databases?.databases ?? []).map(db => db.name)}
+          onClose={() => setCreateDatabaseOpen(false)}
+          onCreate={app.handleCreateDatabase}
+        />
+      )}
     </div>
   );
 }

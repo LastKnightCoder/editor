@@ -147,6 +147,7 @@ function Harness({
     },
     bootstrap: { databases: null, versions: null },
     resourceSync: { progress: null, statusFile: null, isResourceSyncing: false },
+    handleCreateDatabase: async () => undefined,
     handleSwitchDatabase: async () => undefined,
     handleSaveSetting: async () => undefined,
     handleCheckVersions: async () => ({}),

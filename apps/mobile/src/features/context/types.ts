@@ -86,6 +86,8 @@ export interface PendingRefContent {
 }
 
 export interface PendingRefBatch {
+  database: string;
+  generation: string;
   pending: PendingRefContent[];
   removed: number[];
 }

@@ -137,6 +137,7 @@ function createApp(options: {
       statusFile: options.resourceStatusFile ?? null,
       isResourceSyncing: false,
     },
+    handleCreateDatabase: vi.fn(async () => {}),
     handleSwitchDatabase: vi.fn(async () => {}),
     handleSaveSetting: vi.fn(async () => {}),
     handleCheckVersions: vi.fn(
@@ -381,6 +382,27 @@ describe("同步中心", () => {
     await click(findButton("阿里云 OSS", activePage()));
     await waitFor(() => activeTitle() === "阿里云 OSS");
     expect(findButton("设为当前", activePage())?.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("未配置云端时也能进入本机数据库并提交新库名", async () => {
+    const { app } = createApp({ setting: makeSetting("s3", false), versions: null });
+    mount(app);
+    await openCenter(app);
+    await click(findButton(syncTranslator.t("database"), activePage()));
+    await click(findButton("新建", activePage()));
+    await vi.waitFor(() =>
+      expect(document.getElementById("create-database-name")).toBeInstanceOf(HTMLInputElement)
+    );
+    const input = document.getElementById("create-database-name") as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        input,
+        " 工作资料.DB "
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(findButton("创建并切换", document.body));
+    expect(app.handleCreateDatabase).toHaveBeenCalledWith("工作资料.db");
   });
 
   it("服务列表点选：云端已有数据时先确认再切换", async () => {

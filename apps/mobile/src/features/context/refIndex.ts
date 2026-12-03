@@ -48,7 +48,12 @@ async function rebuildEntityRefs(): Promise<void> {
         updateTime: item.updateTime,
         refs: parseRefs(item.content),
       }));
-      await tauri.entityRefsApply({ applied, removed: batch.removed });
+      await tauri.entityRefsApply({
+        database: batch.database,
+        generation: batch.generation,
+        applied,
+        removed: batch.removed,
+      });
       // removed 随首轮全量清除，pending 不足一批即对账完成
       if (batch.pending.length < BATCH) break;
     }

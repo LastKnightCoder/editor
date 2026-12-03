@@ -18,6 +18,7 @@ export interface BootstrapResponse {
   settingPath: string;
   activeDatabase: string;
   databases: DatabaseItem[];
+  needsDatabase: boolean;
 }
 
 export interface DatabaseListResponse {

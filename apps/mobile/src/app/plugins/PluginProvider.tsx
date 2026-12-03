@@ -90,7 +90,7 @@ export function MobilePluginProvider({
     let stopStatusRefresh: (() => void) | undefined;
     const previous = cleanup;
     setSession(null);
-    mobilePluginState.set({ phase: "starting", message: "" });
+    mobilePluginState.set({ database, phase: "starting", message: "" });
     const preparation = (async () => {
       await previous;
       if (cancelled) return;
@@ -158,7 +158,9 @@ export function MobilePluginProvider({
       localStorage.removeItem(STARTING_KEY);
       setSession(runtime);
       mobilePluginState.set(
-        safe ? { phase: "safe", message: SAFE_MESSAGE } : { phase: "ready", message: "" }
+        safe
+          ? { database, phase: "safe", message: SAFE_MESSAGE }
+          : { database, phase: "ready", message: "" }
       );
       const openInstalled = () => navigator.push("plugins", { tab: "installed" });
       if (safe) {
@@ -234,7 +236,7 @@ export function MobilePluginProvider({
       .catch(error => {
         if (cancelled) return;
         console.error("[plugins] 插件会话启动失败", error);
-        mobilePluginState.set({ phase: "failed", message: String(error) });
+        mobilePluginState.set({ database, phase: "failed", message: String(error) });
         toast({
           type: "error",
           text: `插件启动失败：${String(error)}`,
@@ -269,7 +271,7 @@ export function MobilePluginProvider({
     let stop: (() => void) | undefined;
     void listen<string>("plugin-workspace-reset", ({ payload }) => {
       if (!cancelled && payload === database) {
-        mobilePluginState.set({ phase: "starting", message: "" });
+        mobilePluginState.set({ database, phase: "starting", message: "" });
         reload();
       }
     })

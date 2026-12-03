@@ -12,8 +12,8 @@ use crate::models::{
     ContentDetailResponse, DatabaseItem, DatabaseListResponse, DatabaseSchemaStatusResponse,
 };
 use crate::setting::{
-    ensure_database_entry, get_active_database_name, get_database_items, load_or_init_setting,
-    mutate_setting_value, normalize_database_name, set_active_database_name,
+    database_name_key, ensure_database_entry, get_active_database_name, get_database_items,
+    load_or_init_setting, mutate_setting_value, normalize_database_name, set_active_database_name,
 };
 
 mod article;
@@ -295,37 +295,81 @@ pub fn get_active_database_size(app: AppHandle) -> Result<u64, String> {
 #[tauri::command]
 pub fn create_database(app: AppHandle, name: String) -> Result<DatabaseItem, String> {
     let _ai_switch = crate::ai::lifecycle::begin_switch()?;
-    let db_name = normalize_database_name(&name).map_err(|_| "DB_NAME_INVALID".to_string())?;
-    ensure_database_file(&app, &db_name)?;
-    let (setting, changed) = mutate_setting_value(&app, |setting| {
-        let changed = get_active_database_name(setting) != db_name;
-        let _ = ensure_database_entry(setting, &db_name);
-        set_active_database_name(setting, &db_name);
-        Ok((setting.clone(), changed))
-    })?;
-    if changed {
-        crate::ai::lifecycle::invalidate_all();
-        crate::plugin_transport::invalidate();
-    }
-    reconcile::trigger_reconcile(&app, &db_name);
+    let db_name = normalize_database_name(&name)?;
+    create_and_activate(&app, &db_name)
+}
 
-    let item = get_database_items(&setting)
-        .into_iter()
-        .find(|db| db.name == db_name)
-        .unwrap_or(DatabaseItem {
-            name: db_name,
-            version: 0,
-        });
-    Ok(item)
+fn create_and_activate(app: &AppHandle, db_name: &str) -> Result<DatabaseItem, String> {
+    let root = crate::setting::resolve_app_dir(app)?;
+    let target_key = database_name_key(db_name);
+    let setting = load_or_init_setting(app)?;
+    if get_database_items(&setting)
+        .iter()
+        .any(|db| database_name_key(&db.name) == target_key)
+        || crate::library_files::discover(&root)?
+            .iter()
+            .any(|name| database_name_key(name) == target_key)
+    {
+        return Err("DB_ALREADY_EXISTS: 该数据库已存在".into());
+    }
+    crate::library_files::create(
+        &root,
+        db_name,
+        |path| {
+            let conn = rusqlite::Connection::open(path).map_err(|e| e.to_string())?;
+            migrator::ensure_main_schema(&conn)
+        },
+        || {
+            mutate_setting_value(app, |setting| {
+                ensure_database_entry(setting, db_name);
+                set_active_database_name(setting, db_name);
+                Ok(())
+            })
+        },
+    )?;
+    crate::ai::lifecycle::invalidate_all();
+    crate::plugin_transport::invalidate();
+    reconcile::trigger_reconcile(app, db_name);
+    Ok(DatabaseItem {
+        name: db_name.to_owned(),
+        version: 0,
+    })
 }
 
 #[tauri::command]
 pub fn set_active_database(app: AppHandle, name: String) -> Result<ActiveDatabaseResponse, String> {
     let _ai_switch = crate::ai::lifecycle::begin_switch()?;
-    let db_name = normalize_database_name(&name).map_err(|_| "DB_NAME_INVALID".to_string())?;
+    let existing = load_or_init_setting(&app)?;
+    let mut items = get_database_items(&existing);
+    let recovered = if items.is_empty() {
+        crate::library_files::discover(&crate::setting::resolve_app_dir(&app)?)?
+    } else {
+        vec![]
+    };
+    items.extend(recovered.iter().map(|name| DatabaseItem {
+        name: name.clone(),
+        version: 0,
+    }));
+    let requested = crate::setting::stored_database_name(&name)?;
+    let key = database_name_key(&requested);
+    let item = items
+        .iter()
+        .find(|db| db.name == requested)
+        .or_else(|| items.iter().find(|db| database_name_key(&db.name) == key));
+    let Some(item) = item else {
+        let created = create_and_activate(&app, &normalize_database_name(&name)?)?;
+        return Ok(ActiveDatabaseResponse {
+            active_database: created.name,
+            created: true,
+        });
+    };
+    let db_name = item.name.clone();
     ensure_database_file(&app, &db_name)?;
     let (created, changed) = mutate_setting_value(&app, |setting| {
         let changed = get_active_database_name(setting) != db_name;
+        for name in &recovered {
+            ensure_database_entry(setting, name);
+        }
         let created = ensure_database_entry(setting, &db_name);
         set_active_database_name(setting, &db_name);
         Ok((created, changed))
@@ -364,14 +408,25 @@ pub fn get_database_schema_status(
     app: AppHandle,
     name: Option<String>,
 ) -> Result<DatabaseSchemaStatusResponse, String> {
+    let setting = load_or_init_setting(&app)?;
     let db_name = if let Some(raw_name) = name {
-        normalize_database_name(&raw_name).map_err(|_| "DB_NAME_INVALID".to_string())?
+        let requested = crate::setting::stored_database_name(&raw_name)?;
+        let items = get_database_items(&setting);
+        let key = database_name_key(&requested);
+        items
+            .iter()
+            .find(|db| db.name == requested)
+            .or_else(|| items.iter().find(|db| database_name_key(&db.name) == key))
+            .ok_or("DB_NOT_INITIALIZED: 资料库未登记")?
+            .name
+            .clone()
     } else {
-        let setting = load_or_init_setting(&app)?;
         get_active_database_name(&setting)
     };
+    if db_name.is_empty() {
+        return Err("DB_NOT_INITIALIZED: 尚未创建数据库".into());
+    }
 
-    ensure_database_file(&app, &db_name)?;
     let main_conn = schema::open_database_by_name(&app, &db_name)?;
     let index_conn = index_db::open_index_database(&app, &db_name)?;
 

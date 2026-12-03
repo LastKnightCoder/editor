@@ -42,14 +42,14 @@ fn safe_operation_id(value: &str) -> Result<(), String> {
     Ok(())
 }
 pub fn session_dir(root: &Path, database: &str) -> Result<PathBuf, String> {
-    let database = crate::setting::normalize_database_name(database)?;
-    let parent = root.join("sessions");
+    let database = crate::setting::stored_database_name(database)?;
     let stem = database.strip_suffix(".db").unwrap_or(&database);
     if stem.is_empty() || matches!(stem, "." | "..") {
         return Err("AI_SESSION_INVALID:会话库名无效".into());
     }
-    let directory = parent.join(stem);
-    for path in [&parent, &directory] {
+    let directory = crate::library_files::auxiliary_path(root, &database, "sessions", stem);
+    let parent = directory.parent().unwrap();
+    for path in [parent, directory.as_path()] {
         if path
             .symlink_metadata()
             .is_ok_and(|metadata| metadata.file_type().is_symlink())
@@ -311,15 +311,19 @@ struct Journal {
 
 impl Store {
     pub fn connection(&self) -> Result<Connection, String> {
-        Connection::open(self.root.join(&self.database)).map_err(failure)
+        Connection::open(crate::library_files::main_path(&self.root, &self.database))
+            .map_err(failure)
     }
     pub fn directory(&self) -> Result<PathBuf, String> {
         session_dir(&self.root, &self.database)
     }
     fn journal_dir(&self) -> PathBuf {
-        self.root
-            .join("ai-journals")
-            .join(self.database.strip_suffix(".db").unwrap_or(&self.database))
+        crate::library_files::auxiliary_path(
+            &self.root,
+            &self.database,
+            "ai-journals",
+            self.database.strip_suffix(".db").unwrap_or(&self.database),
+        )
     }
     pub fn row(&self, id: &str) -> Result<Value, String> {
         safe_id(id)?;

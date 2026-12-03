@@ -273,7 +273,7 @@ const uploadWithProvider = async (syncProvider: ISyncProvider, options?: UploadO
       emitProgress(options, shown, status);
     };
     report(0);
-    await uploadChunkedPath(syncProvider, objects.database, databasePath, databaseName, report);
+    await uploadChunkedPath(syncProvider, objects.database, databasePath, "data.db", report);
 
     status = { kind: "upload-sessions" };
     report(0);

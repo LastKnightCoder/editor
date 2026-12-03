@@ -59,7 +59,7 @@ pub fn ai_library_acquire(
     database_name: String,
 ) -> Result<lifecycle::LibraryLease, String> {
     window_allowed(&window)?;
-    let name = crate::setting::normalize_database_name(&database_name)?;
+    let name = crate::setting::stored_database_name(&database_name)?;
     let setting = crate::setting::load_or_init_setting(&app)?;
     if !crate::setting::get_database_items(&setting)
         .iter()

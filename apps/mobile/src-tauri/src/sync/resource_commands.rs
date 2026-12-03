@@ -12,6 +12,24 @@ use super::resource_core::{
 
 #[tauri::command]
 pub async fn resource_sync_start(app: AppHandle) -> ResourceSyncActionResponse {
+    start_job(app, false)
+}
+
+#[tauri::command]
+pub async fn resource_sync_retry_failed(app: AppHandle) -> ResourceSyncActionResponse {
+    start_job(app, true)
+}
+
+fn start_job(app: AppHandle, retry: bool) -> ResourceSyncActionResponse {
+    let guard = match crate::ai::lifecycle::begin_resource_sync() {
+        Ok(guard) => guard,
+        Err(message) => {
+            return resource_response_err(super::error::AppError::new(
+                "RESOURCE_SYNC_ALREADY_RUNNING",
+                message,
+            ))
+        }
+    };
     let provider = match build_resource_provider(&app) {
         Ok(provider) => provider,
         Err(error) => return resource_response_err(error),
@@ -33,7 +51,8 @@ pub async fn resource_sync_start(app: AppHandle) -> ResourceSyncActionResponse {
 
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let result = run_resource_sync_job(app_handle, provider, false).await;
+        let _guard = guard;
+        let result = run_resource_sync_job(app_handle, provider, retry).await;
         if let Err(error) = result {
             let mut runtime = resource_runtime().lock().unwrap();
             runtime.progress.status = "error".to_string();
@@ -46,46 +65,11 @@ pub async fn resource_sync_start(app: AppHandle) -> ResourceSyncActionResponse {
         }
         set_resource_sync_running(false);
     });
-    resource_response_ok("资源同步已启动")
-}
-
-#[tauri::command]
-pub async fn resource_sync_retry_failed(app: AppHandle) -> ResourceSyncActionResponse {
-    let provider = match build_resource_provider(&app) {
-        Ok(provider) => provider,
-        Err(error) => return resource_response_err(error),
-    };
-    {
-        let mut runtime = resource_runtime().lock().unwrap();
-        if runtime.running {
-            return resource_response_err(super::error::AppError::new(
-                "RESOURCE_SYNC_ALREADY_RUNNING",
-                "资源同步正在进行中",
-            ));
-        }
-        runtime.running = true;
-        runtime.cancel_requested = false;
-        runtime.progress = empty_resource_progress();
-        runtime.progress.status = "scanning".to_string();
-        runtime.progress.start_time = Some(now_millis_u64());
-    }
-
-    let app_handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let result = run_resource_sync_job(app_handle, provider, true).await;
-        if let Err(error) = result {
-            let mut runtime = resource_runtime().lock().unwrap();
-            runtime.progress.status = "error".to_string();
-            runtime.progress.current_file = None;
-            runtime.progress.error_message = Some(error.message.clone());
-            println!(
-                "[resource-sync] retry failed start failed: {}:{}",
-                error.code, error.message
-            );
-        }
-        set_resource_sync_running(false);
-    });
-    resource_response_ok("失败文件重试已启动")
+    resource_response_ok(if retry {
+        "失败文件重试已启动"
+    } else {
+        "资源同步已启动"
+    })
 }
 
 #[tauri::command]

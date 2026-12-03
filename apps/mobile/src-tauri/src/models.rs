@@ -16,6 +16,7 @@ pub struct BootstrapResponse {
     pub setting_path: String,
     pub active_database: String,
     pub databases: Vec<DatabaseItem>,
+    pub needs_database: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

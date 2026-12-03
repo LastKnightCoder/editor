@@ -16,6 +16,7 @@ export const mobilePluginElementSupport = new Map<string, "none" | "render" | "e
 export type MobilePluginPhase = "starting" | "ready" | "safe" | "failed";
 export interface MobilePluginState {
   phase: MobilePluginPhase;
+  database?: string;
   /** safe / failed 的说明文案 */
   message: string;
 }
@@ -27,7 +28,12 @@ const listeners = new Set<() => void>();
 export const mobilePluginState = {
   get: () => state,
   set(next: MobilePluginState) {
-    if (next.phase === state.phase && next.message === state.message) return;
+    if (
+      next.phase === state.phase &&
+      next.message === state.message &&
+      next.database === state.database
+    )
+      return;
     state = next;
     for (const listener of listeners) listener();
   },
@@ -42,7 +48,7 @@ export const mobilePluginState = {
 export const isMobilePluginSettled = () => state.phase !== "starting";
 
 /** 下载替换资料库后，资源同步须等插件会话重新就绪。 */
-export function waitForMobilePluginReady(signal?: AbortSignal): Promise<void> {
+export function waitForMobilePluginReady(signal?: AbortSignal, database?: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const cleanup = () => {
       clearTimeout(timer);
@@ -59,7 +65,7 @@ export function waitForMobilePluginReady(signal?: AbortSignal): Promise<void> {
     }, 30000);
     const check = () => {
       const current = mobilePluginState.get();
-      if (current.phase === "starting") return;
+      if (current.phase === "starting" || (database && current.database !== database)) return;
       cleanup();
       if (current.phase === "ready") resolve();
       else reject(new Error("SYNC_PROVIDER_UNAVAILABLE:同步插件不可用，请到插件中心检查"));

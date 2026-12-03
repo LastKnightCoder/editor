@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use tauri::AppHandle;
 
 use super::schema;
-use crate::setting::{get_active_database_name, load_or_init_setting};
 
 /** 与桌面 ref-indexer.ts 的 REF_INDEX_VERSION 保持一致 */
 const REF_INDEX_VERSION: &str = "6";
@@ -31,6 +30,15 @@ pub struct PendingRefBatch {
     pub pending: Vec<PendingRefContent>,
     /// 主库已删除、需要清除索引行的正文
     pub removed: Vec<i64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopedRefBatch {
+    database: String,
+    generation: String,
+    #[serde(flatten)]
+    batch: PendingRefBatch,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,15 +64,15 @@ pub struct AppliedRefContent {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplyRefsPayload {
+    pub database: String,
+    pub generation: String,
     pub applied: Vec<AppliedRefContent>,
     pub removed: Vec<i64>,
 }
 
 fn open_connections(app: &AppHandle) -> Result<(schema::ActiveConnection, Connection), String> {
     let conn = schema::open_active_database(app)?;
-    let setting = load_or_init_setting(app)?;
-    let db_name = get_active_database_name(&setting);
-    let index_conn = super::index_db::open_index_database(app, &db_name)?;
+    let index_conn = super::index_db::open_index_database(app, conn.database_name())?;
     Ok((conn, index_conn))
 }
 
@@ -191,19 +199,25 @@ fn read_contents(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, Option<S
 }
 
 #[tauri::command]
-pub fn entity_refs_pending(
-    app: AppHandle,
-    limit: Option<usize>,
-) -> Result<PendingRefBatch, String> {
+pub fn entity_refs_pending(app: AppHandle, limit: Option<usize>) -> Result<ScopedRefBatch, String> {
     let limit = limit.unwrap_or(50).clamp(1, 200);
     let (conn, index_conn) = open_connections(&app)?;
     ensure_ref_index_version(&index_conn)?;
-    diff_pending(&conn, &index_conn, limit)
+    Ok(ScopedRefBatch {
+        database: conn.database_name().to_owned(),
+        generation: schema::database_generation(&conn)?,
+        batch: diff_pending(&conn, &index_conn, limit)?,
+    })
 }
 
 #[tauri::command]
 pub fn entity_refs_apply(app: AppHandle, payload: ApplyRefsPayload) -> Result<(), String> {
-    let (_conn, index_conn) = open_connections(&app)?;
+    let (conn, index_conn) = open_connections(&app)?;
+    if conn.database_name() != payload.database
+        || schema::database_generation(&conn)? != payload.generation
+    {
+        return Err("DATABASE_REPLACED: 引用索引所属资料库已变更".into());
+    }
     index_conn
         .execute_batch("BEGIN IMMEDIATE")
         .map_err(|e| format!("ENTITY_REFS_FAILED: Failed to begin transaction: {e}"))?;
