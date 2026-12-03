@@ -119,6 +119,19 @@ it("处理失败时保留失败状态并清除旧阶段进度", async () => {
   expect(state.getProgress(7)).toBeUndefined();
 });
 
+it.each(["snapshot", "event"] as const)("%s 中的失败原因保留到重试开始", async source => {
+  const failure = { status: "failed", error: "文档已加密，无法解析", needsAssets: false };
+  if (source === "snapshot") mocks.snapshot.mockResolvedValue({ 7: failure });
+  await mount();
+  if (source === "event")
+    await act(async () =>
+      mocks.listeners.get("vibe-learning-status-change")?.(null, { resourceId: 7, ...failure })
+    );
+  expect(state.getFailure(7)?.error).toBe("文档已加密，无法解析");
+  await emit("converting");
+  expect(state.getFailure(7)).toBeUndefined();
+});
+
 it.each(["cancelled", "failed"])("快照中的 %s 不保留处理进度", async status => {
   mocks.snapshot.mockResolvedValue({ 7: { status, taskProgress: progress } });
   await mount();

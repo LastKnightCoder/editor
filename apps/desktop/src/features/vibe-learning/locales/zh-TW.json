@@ -474,5 +474,7 @@
   "status.failed": "失敗",
   "note.pptPreview": "簡報預覽",
   "note.reportPreview": "報告預覽",
-  "resource.loadFailed": "載入資料失敗"
+  "resource.loadFailed": "載入資料失敗",
+  "resource.processingFailed": "資料處理失敗，請重試",
+  "resource.downloadTranscription": "前往下載"
 }

@@ -34,7 +34,7 @@ import type { RegisteredPluginNotebookOutput } from "@/app/plugins/runtime";
 import { useSettingsStore } from "@/app/settingsStore";
 import { openPage } from "@/services/page-navigation";
 import { aiNotifyText } from "@/services/notifications/ai.i18n";
-import { isViewingPage, notifyAiTask } from "@/services/notifications/aiNotify";
+import { dismissAiNotice, isViewingPage, notifyAiTask } from "@/services/notifications/aiNotify";
 import {
   useVLTaskStore,
   type VLOpenTarget,
@@ -528,6 +528,8 @@ async function executeInner(
     const title = completedTask?.title || input.title || aiNotifyText("notebook.untitledProduct");
     const isOnNotebook = () =>
       isViewingPage("vibe-learning-detail", params => Number(params.id) === input.projectId);
+    if (patch.status === "succeeded" && input.kind === "plugin")
+      dismissAiNotice(`vl-task:${taskId}`);
     if (patch.status === "succeeded" && input.kind !== "plugin") {
       notifyAiTask({
         id: `vl-task:${taskId}`,

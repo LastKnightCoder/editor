@@ -41,7 +41,6 @@
   "notebook.resourcePartialTitle": "學習資料處理完成（部分失敗）",
   "notebook.resourcePartialBody": "成功 {{succeeded}} 項，失敗 {{failed}} 項",
   "notebook.resourceFailedTitle": "學習資料處理失敗",
-  "notebook.resourceFailedBody": "{{count}} 項資料處理失敗，點擊檢視詳情",
   "webClip.doneTitle": "網頁剪藏完成",
   "webClip.doneBody": "「{{title}}」已整理為內文",
   "webClip.failedTitle": "網頁剪藏失敗",
@@ -94,5 +93,14 @@
   "error.targetUnavailable": "目標內容已刪除或無法開啟",
   "notebook.untitledProduct": "學習產物",
   "action.download": "去下載",
-  "notebook.assetsArrival": "下載 Notebook 資料轉錄需要的模型，然後在資料裡重試"
+  "notebook.assetsArrival": "下載 Notebook 資料轉錄需要的模型，然後在資料裡重試",
+  "source.audioTranscription": "音訊轉錄",
+  "notebook.resourceItemFailedTitle": "「{{title}}」處理失敗",
+  "notebook.resourceErrorFallback": "資料處理失敗，請重試",
+  "audioTranscription.doneTitle": "音訊轉錄完成",
+  "audioTranscription.optimizedDoneTitle": "轉錄與斷句最佳化完成",
+  "audioTranscription.partialDoneTitle": "轉錄已完成（部分最佳化未生效）",
+  "audioTranscription.failedTitle": "音訊轉錄失敗",
+  "audioTranscription.bodyUntitled": "點擊回到音訊筆記查看",
+  "voiceClone.partialTitle": "聲線複製部分失敗"
 }

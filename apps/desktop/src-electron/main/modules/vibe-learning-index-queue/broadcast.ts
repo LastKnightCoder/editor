@@ -12,6 +12,8 @@ export function resourceTaskStatus(
     resourceId: task.resourceId,
     projectId: task.projectId,
     mainDbName: task.mainDbName,
+    resourceName: task.resourceName,
+    ...(task.error ? { error: task.error } : {}),
     status,
   };
 }

@@ -474,5 +474,7 @@
   "status.failed": "失败",
   "note.pptPreview": "PPT 预览",
   "note.reportPreview": "报告预览",
-  "resource.loadFailed": "加载资源失败"
+  "resource.loadFailed": "加载资源失败",
+  "resource.processingFailed": "资料处理失败，请重试",
+  "resource.downloadTranscription": "去下载"
 }

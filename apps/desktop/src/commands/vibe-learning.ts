@@ -3,7 +3,6 @@ import { queryClient } from "@/queryClient";
 import type {
   VLResource,
   VLResourceStatus,
-  TaskProgress,
   CreateVLResource,
   UpdateVLResource,
   VLNote,
@@ -11,6 +10,7 @@ import type {
   UpdateVLNote,
   VLNoteType,
   VLResourceTaskStatus,
+  VLResourceProcessingStatus,
 } from "@/types/vibe-learning";
 
 export type VLAddTaskResult =
@@ -138,9 +138,7 @@ export const addVLIndexTask = async (params: {
 
 export const getVLResourceStatuses = async (
   resourceIds: number[]
-): Promise<
-  Record<number, { status: VLResourceTaskStatus["status"] | null; taskProgress?: TaskProgress }>
-> => {
+): Promise<Record<number, VLResourceProcessingStatus>> => {
   return await invoke("vl-get-resource-statuses", resourceIds);
 };
 

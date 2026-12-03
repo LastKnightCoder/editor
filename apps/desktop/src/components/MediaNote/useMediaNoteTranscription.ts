@@ -31,6 +31,7 @@ import {
   type ParsedSubtitle,
 } from "@/utils/subtitle-parser";
 import { aiNotifyText } from "@/services/notifications/ai.i18n";
+import { openMediaNoteTarget } from "@/services/notifications/aiTaskTargets";
 import {
   isCurrentDatabase,
   isSurfaceActive,
@@ -232,6 +233,23 @@ export function useMediaNoteTranscription({
     !useSettingsStore.getState().open &&
     isSurfaceActive(`${media}-note:${recordId}`);
 
+  const notificationId = `${media}-transcription:${databaseName}:${recordId ?? "current"}`;
+  const transcriptionText = (
+    key: "doneTitle" | "optimizedDoneTitle" | "partialDoneTitle" | "failedTitle" | "bodyUntitled"
+  ) => aiNotifyText(`${media === "audio" ? "audioTranscription" : "transcription"}.${key}`);
+  const notificationSource = aiNotifyText(
+    media === "audio" ? "source.audioTranscription" : "source.transcription"
+  );
+  const viewAction =
+    recordId === undefined
+      ? undefined
+      : {
+          label: aiNotifyText("action.view"),
+          primary: true,
+          reveal: true,
+          onClick: () => openMediaNoteTarget(media, recordId, databaseName),
+        };
+
   const finish = () => {
     setIsTranscribing(false);
     setProgress(null);
@@ -285,16 +303,15 @@ export function useMediaNoteTranscription({
         return;
       }
       const notified = notifyAiTask({
-        id: `${media}-transcription:${databaseName}:${recordId}`,
-        title: aiNotifyText(
-          result.error ? "transcription.partialDoneTitle" : "transcription.optimizedDoneTitle"
-        ),
-        body: aiNotifyText("transcription.bodyUntitled"),
-        source: aiNotifyText("source.transcription"),
+        id: notificationId,
+        title: transcriptionText(result.error ? "partialDoneTitle" : "optimizedDoneTitle"),
+        body: transcriptionText("bodyUntitled"),
+        source: notificationSource,
         icon: "audioLines",
         tone: result.error ? "neutral" : "ok",
         databaseName,
         isOnSurface: isOnRecordSurface,
+        actions: viewAction ? [viewAction] : undefined,
       });
       if (!notified && isCurrentDatabase(databaseName)) {
         if (result.error) toast.warning(videoTranscriptionT("notice.partialOptimization"));
@@ -305,15 +322,16 @@ export function useMediaNoteTranscription({
       console.error("Failed to save optimized transcript:", error);
       const message = videoTranscriptionT("notice.saveFailed");
       const notified = notifyAiTask({
-        id: `${media}-transcription:${databaseName}:${recordId}`,
-        title: aiNotifyText("transcription.failedTitle"),
+        id: notificationId,
+        title: transcriptionText("failedTitle"),
         body: message,
-        source: aiNotifyText("source.transcription"),
+        source: notificationSource,
         icon: "audioLines",
         tone: "danger",
         sticky: true,
         databaseName,
         isOnSurface: isOnRecordSurface,
+        actions: viewAction ? [viewAction] : undefined,
       });
       if (!notified && isCurrentDatabase(databaseName)) toast.error(message);
     } finally {
@@ -457,14 +475,15 @@ export function useMediaNoteTranscription({
         if (transcriptionTask.current === controller) transcriptionTask.current = null;
         finish();
         const notified = notifyAiTask({
-          id: `${media}-transcription:${recordId ?? "current"}`,
-          title: aiNotifyText("transcription.doneTitle"),
-          body: aiNotifyText("transcription.bodyUntitled"),
-          source: aiNotifyText("source.transcription"),
+          id: notificationId,
+          title: transcriptionText("doneTitle"),
+          body: transcriptionText("bodyUntitled"),
+          source: notificationSource,
           icon: "audioLines",
           tone: "ok",
           databaseName,
           isOnSurface: isOnRecordSurface,
+          actions: viewAction ? [viewAction] : undefined,
         });
         if (!notified && isCurrentDatabase(databaseName))
           toast.success(videoTranscriptionT("notice.complete"));
@@ -489,16 +508,16 @@ export function useMediaNoteTranscription({
             }
           : undefined;
         const notified = notifyAiTask({
-          id: `${media}-transcription:${recordId ?? "current"}`,
-          title: aiNotifyText("transcription.failedTitle"),
+          id: notificationId,
+          title: transcriptionText("failedTitle"),
           body: message,
-          source: aiNotifyText("source.transcription"),
+          source: notificationSource,
           icon: "audioLines",
           tone: "danger",
           sticky: true,
           databaseName,
           isOnSurface: isOnRecordSurface,
-          actions: download && [download],
+          actions: [...(viewAction ? [viewAction] : []), ...(download ? [download] : [])],
         });
         if (!notified && isCurrentDatabase(databaseName))
           toast.error(

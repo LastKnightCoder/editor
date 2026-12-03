@@ -486,5 +486,7 @@
   "status.failed": "Failed",
   "note.pptPreview": "Presentation preview",
   "note.reportPreview": "Report preview",
-  "resource.loadFailed": "Could not load resources"
+  "resource.loadFailed": "Could not load resources",
+  "resource.processingFailed": "Resource processing failed. Please try again.",
+  "resource.downloadTranscription": "Download"
 }

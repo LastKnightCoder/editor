@@ -54,6 +54,7 @@ function createQueue() {
     isProcessing: false,
     queueGeneration: 0,
     processingStatus: new Map<number, TaskStatus>(),
+    resourceFailures: new Map(),
     taskProgressMap: new Map<number, { status: TaskStatus; taskProgress: TaskProgress }>(),
     getImageDescriptionConfig: async () => null,
   }) as VibeLearningIndexQueue;
@@ -156,6 +157,21 @@ describe("学习资料队列的失败收尾", () => {
     expect(failures).toEqual([{ resourceId: task.resourceId, error: conversionFailure.error }]);
     expect(queue.queue).toEqual([]);
     expect(queue.taskProgressMap.has(task.resourceId)).toBe(false);
+    expect(getResourceStatuses(queue, [task.resourceId])[task.resourceId]).toMatchObject({
+      status: "failed",
+      error: conversionFailure.error,
+    });
+
+    vi.mocked(markitdownModule.convertFile).mockResolvedValue({
+      success: true,
+      textContent: "# 已恢复",
+      title: null,
+      filePath: task.originalPath,
+      error: null,
+    });
+    addTask(queue, task);
+    await vi.waitFor(() => expect(getResourceStatus(queue, task.resourceId)).toBeNull());
+    expect(getResourceStatuses(queue, [task.resourceId])[task.resourceId].error).toBeUndefined();
   });
 });
 

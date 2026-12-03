@@ -41,7 +41,6 @@
   "notebook.resourcePartialTitle": "学习资料处理完成（部分失败）",
   "notebook.resourcePartialBody": "成功 {{succeeded}} 项，失败 {{failed}} 项",
   "notebook.resourceFailedTitle": "学习资料处理失败",
-  "notebook.resourceFailedBody": "{{count}} 项资料处理失败，点击查看详情",
   "webClip.doneTitle": "网页剪藏完成",
   "webClip.doneBody": "「{{title}}」已整理为正文",
   "webClip.failedTitle": "网页剪藏失败",
@@ -94,5 +93,14 @@
   "error.targetUnavailable": "目标内容已删除或无法打开",
   "notebook.untitledProduct": "学习产物",
   "action.download": "去下载",
-  "notebook.assetsArrival": "下载 Notebook 资料转录需要的模型，然后在资料里重试"
+  "notebook.assetsArrival": "下载 Notebook 资料转录需要的模型，然后在资料里重试",
+  "source.audioTranscription": "音频转录",
+  "notebook.resourceItemFailedTitle": "「{{title}}」处理失败",
+  "notebook.resourceErrorFallback": "资料处理失败，请重试",
+  "audioTranscription.doneTitle": "音频转录完成",
+  "audioTranscription.optimizedDoneTitle": "转录与断句优化完成",
+  "audioTranscription.partialDoneTitle": "转录已完成（部分优化未生效）",
+  "audioTranscription.failedTitle": "音频转录失败",
+  "audioTranscription.bodyUntitled": "点击回到音频笔记查看",
+  "voiceClone.partialTitle": "声线复刻部分失败"
 }

@@ -71,7 +71,7 @@ afterEach(() => {
 });
 
 describe("notifyAiTask 三态分流与可见面抑制", () => {
-  it("窗口聚焦且处于任务可见面时抑制不发", () => {
+  it("窗口聚焦且处于任务可见面时抑制普通通知", () => {
     setDocumentAttended(true);
     const id = notifyAiTask({
       id: "task-1",
@@ -81,6 +81,25 @@ describe("notifyAiTask 三态分流与可见面抑制", () => {
     expect(id).toBeNull();
     expect(mocks.appNotify).not.toHaveBeenCalled();
   });
+
+  it.each(["away-from-surface", "unfocused-only"] as const)(
+    "%s 模式在窗口聚焦且处于任务可见面时仍发送错误通知",
+    mode => {
+      // Notebook 缺少转录程序时，用户留在当前页仍需要收到可处理的失败通知。
+      const id = notifyAiTask({
+        id: "task-failed",
+        title: "处理失败",
+        tone: "danger",
+        mode,
+        isOnSurface: () => true,
+      });
+
+      expect(id).toBe("task-failed");
+      expect(mocks.appNotify).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "task-failed", tone: "danger" })
+      );
+    }
+  );
 
   it("窗口聚焦但已离开可见面时发送通知", () => {
     setDocumentAttended(true);
@@ -104,7 +123,7 @@ describe("notifyAiTask 三态分流与可见面抑制", () => {
     expect(mocks.appNotify).toHaveBeenCalledTimes(1);
   });
 
-  it("unfocused-only 模式在窗口聚焦时一律抑制，仅失焦时发送", () => {
+  it("unfocused-only 模式在窗口聚焦时抑制普通通知，仅失焦时发送", () => {
     setDocumentAttended(true);
     expect(notifyAiTask({ id: "modal-1", title: "生图完成", mode: "unfocused-only" })).toBeNull();
     expect(mocks.appNotify).not.toHaveBeenCalled();
@@ -118,6 +137,21 @@ describe("notifyAiTask 三态分流与可见面抑制", () => {
 });
 
 describe("耗时门槛与高优先豁免", () => {
+  it.each(["surface", "elapsed"] as const)("重试成功被 %s 规则抑制时撤销旧失败通知", reason => {
+    notifyAiTask({ id: "retryable", title: "失败", tone: "danger", sticky: true });
+    const result = notifyAiTask({
+      id: "retryable",
+      title: "完成",
+      tone: "ok",
+      isOnSurface: () => reason === "surface",
+      elapsedMs: 1,
+      minElapsedMs: 5000,
+    });
+    expect(result).toBeNull();
+    expect(mocks.appNotify.dismiss).toHaveBeenCalledWith("retryable");
+    expect(mocks.appNotify).toHaveBeenCalledOnce();
+  });
+
   it("纯完成通知未达到 minElapsedMs 时抑制，达到后发送", () => {
     setDocumentAttended(false);
     expect(
@@ -187,10 +221,10 @@ describe("切库保护、可见面注册与批量回收", () => {
     expect(mocks.closeSettings).toHaveBeenCalledTimes(1);
   });
 
-  it("旧库任务在切库后结束时不重新创建通知", () => {
+  it.each(["ok", "danger"] as const)("旧库任务在切库后结束时不重新创建 %s 通知", tone => {
     setDocumentAttended(false);
     mocks.activeDb = "other.db";
-    const result = notifyAiTask({ title: "完成", databaseName: "work.db", sticky: true });
+    const result = notifyAiTask({ title: "结果", tone, databaseName: "work.db", sticky: true });
     expect(result).toBeNull();
     expect(mocks.appNotify).not.toHaveBeenCalled();
   });

@@ -26,6 +26,26 @@ afterEach(() => {
 });
 
 describe("桌面插件通知", () => {
+  it("错误发生在当前插件可见面时仍通知，并保留处理动作", async () => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const handle = vi.fn();
+    desktopPluginNotifications.send(
+      { signal: new AbortController().signal } as PluginContext,
+      { id: "sample", name: "示例插件" },
+      {
+        title: "失败",
+        tone: "danger",
+        isOnSurface: () => true,
+        actions: [{ label: "处理", reveal: true, onClick: handle }],
+      }
+    );
+    const action = mocks.notify.mock.calls[0]?.[0].actions?.[0];
+    if (!action?.onClick) throw new Error("错误通知未保留处理入口");
+    await action.onClick();
+    expect(handle).toHaveBeenCalledOnce();
+  });
+
   it("设置覆盖插件可见面时照常通知，查看动作先关闭设置", async () => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     vi.spyOn(document, "hasFocus").mockReturnValue(true);

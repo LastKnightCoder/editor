@@ -16,7 +16,7 @@ export interface PluginNotificationOptions {
   body?: string;
   /** 默认 auto：插件所在窗口聚焦时应用内展示，否则进入独立通知窗口。 */
   mode?: PluginNotificationMode;
-  /** 当前是否正在展示任务结果；auto 模式由宿主结合焦点和覆盖浮层决定是否抑制。 */
+  /** 当前是否正在展示任务结果；auto 模式由宿主决定是否抑制普通通知，danger 不抑制。 */
   isOnSurface?: () => boolean;
   tone?: "neutral" | "ok" | "danger";
   /** 常驻到用户处理或关闭，默认 false。 */

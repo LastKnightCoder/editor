@@ -24,7 +24,7 @@ import {
   useRecordVibeLearningOpen,
 } from "../../queries";
 import type { VibeLearningProject } from "@/types";
-import type { VLNote, VLResource } from "@/types/vibe-learning";
+import type { VLNote, VLResource, VLResourceStatus } from "@/types/vibe-learning";
 
 import ChatPanel from "./ChatPanel";
 import useChatSessionStore from "@/stores/useChatSessionStore";
@@ -54,12 +54,14 @@ type Opened =
 interface VibeLearningViewProps {
   projectId: number;
   requestedChatId?: string;
+  requestedResourceId?: number;
+  onResourceOpened?: () => void;
   onChatOpened?: () => void;
 }
 
 const VibeLearningView = memo((props: VibeLearningViewProps) => {
   useNotebookI18n();
-  const { projectId, requestedChatId, onChatOpened } = props;
+  const { projectId, requestedChatId, onChatOpened, requestedResourceId, onResourceOpened } = props;
   const mainDbName = useSettingStore(state => state.setting.database.active);
   const treeCollapsed = useVibeLearningPanelStore(s => s.collapsed);
 
@@ -185,7 +187,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
   const hasStage =
     !loading &&
     (opened?.kind === "new-note" ||
-      (openedResource !== null && canOpenInStage(openedResource)) ||
+      openedResource !== null ||
       openedNote !== null ||
       openedPluginOutput !== null ||
       (pluginTask !== undefined && pluginTask.status !== "succeeded") ||
@@ -219,8 +221,16 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
     setOpened(next);
   });
 
-  const openResource = useMemoizedFn((resource: VLResource) => {
-    if (canOpenInStage(resource)) openStage({ kind: "resource", id: resource.id });
+  useEffect(() => {
+    if (loading || requestedResourceId === undefined) return;
+    if (resources.some(resource => resource.id === requestedResourceId))
+      openStage({ kind: "resource", id: requestedResourceId });
+    onResourceOpened?.();
+  }, [loading, requestedResourceId, onResourceOpened, resources, openStage]);
+
+  const openResource = useMemoizedFn((resource: VLResource, status?: VLResourceStatus) => {
+    if (status === "failed" || canOpenInStage(resource))
+      openStage({ kind: "resource", id: resource.id });
     else void openResourceExternally(resource); // 尚未转换出文本的文档：交给系统默认程序
   });
 

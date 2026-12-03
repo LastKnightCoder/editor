@@ -21,7 +21,7 @@ vi.mock("@/commands/project", () => ({
 vi.mock("@/services/page-navigation", () => ({ openPage: mocks.openPage }));
 vi.mock("../notify", () => ({ appNotify: vi.fn() }));
 
-import { openChatTarget, openContentById } from "../aiTaskTargets";
+import { openChatTarget, openContentById, openMediaNoteTarget } from "../aiTaskTargets";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -29,6 +29,27 @@ beforeEach(() => {
 });
 
 describe("AI 通知目标定位", () => {
+  it.each(["video", "audio"] as const)("%s 转录通知打开所属项目笔记，不切换对话", async media => {
+    mocks.projectItems.mockResolvedValue([{ id: 21, projects: [3] }]);
+    await openMediaNoteTarget(media, 7, "work");
+    expect(mocks.projectItems).toHaveBeenCalledWith(`${media}-note`, 7);
+    expect(mocks.openPage).toHaveBeenCalledWith("project-detail", { id: 3, itemId: 21 });
+  });
+
+  it("定位媒体笔记期间切库后不打开旧资料库的笔记", async () => {
+    let resolveItems!: (items: { id: number; projects: number[] }[]) => void;
+    mocks.projectItems.mockReturnValue(
+      new Promise(resolve => {
+        resolveItems = resolve;
+      })
+    );
+    const opening = openMediaNoteTarget("audio", 7, "work");
+    mocks.databaseName = "other.db";
+    resolveItems([{ id: 21, projects: [3] }]);
+    await expect(opening).rejects.toThrow();
+    expect(mocks.openPage).not.toHaveBeenCalled();
+  });
+
   it("定位正文期间切库后拒绝打开查询返回的旧库实体", async () => {
     let resolveLocation!: (location: { kind: string; id: number }) => void;
     mocks.locate.mockReturnValue(

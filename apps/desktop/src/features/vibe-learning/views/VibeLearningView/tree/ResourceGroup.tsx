@@ -74,7 +74,15 @@ const splitName = (fileName: string) => {
 };
 
 /** 状态标记：完成不标；处理中 accent + 进度，失败 danger，待处理 / 需重建等 warn */
-function StatusFlag({ status, percent }: { status: VLResourceStatus; percent: number | null }) {
+function StatusFlag({
+  status,
+  percent,
+  error,
+}: {
+  status: VLResourceStatus;
+  percent: number | null;
+  error?: string;
+}) {
   useNotebookI18n();
   if (status === "completed") return null;
   const config = statusConfig[status];
@@ -85,7 +93,12 @@ function StatusFlag({ status, percent }: { status: VLResourceStatus; percent: nu
         {percent !== null && ` ${percent}%`}
       </span>
     );
-  if (status === "failed") return <span className="text-danger">{t("common.failed")}</span>;
+  if (status === "failed")
+    return (
+      <Tooltip content={error || t("resource.processingFailed")}>
+        <span className="text-danger">{t("common.failed")}</span>
+      </Tooltip>
+    );
   if (status === "pending")
     return <span className="text-ink-3">{t(`status.${status}` as NotebookMessageKey)}</span>;
   return <span className="text-warn">{t(`status.${status}` as NotebookMessageKey)}</span>;
@@ -95,11 +108,12 @@ interface ResourceRowProps {
   resource: VLResource;
   status: VLResourceStatus;
   percent: number | null;
+  error?: string;
   active: boolean;
   onMove: (dragId: number, hoverId: number, place: DropPlace) => void;
   onCommitOrder: () => void;
   onCancelOrder: () => void;
-  onOpen: (resource: VLResource) => void;
+  onOpen: (resource: VLResource, status: VLResourceStatus) => void;
   onReprocess: (resource: VLResource, indexOnly: boolean) => void;
   onRename: (resource: VLResource) => void;
   onDelete: (resource: VLResource) => void;
@@ -142,8 +156,8 @@ function ResourceRow(props: ResourceRowProps) {
       title={resource.name}
       active={active}
       className={cn(isDragging && "opacity-40")}
-      flag={<StatusFlag status={status} percent={percent} />}
-      onClick={() => props.onOpen(resource)}
+      flag={<StatusFlag status={status} percent={percent} error={props.error} />}
+      onClick={() => props.onOpen(resource, status)}
       menu={
         <>
           {!busy && (
@@ -187,7 +201,7 @@ interface ResourceGroupProps {
   mainDbName: string;
   resources: VLResource[];
   activeResourceId: number | null;
-  onOpen: (resource: VLResource) => void;
+  onOpen: (resource: VLResource, status: VLResourceStatus) => void;
   onAdd: (tab?: AddResourceTab) => void;
   onResourcesChange: () => void | Promise<void>;
   /** 资源被删除（阅读区若正打开它要关掉） */
@@ -218,6 +232,7 @@ export function ResourceGroup(props: ResourceGroupProps) {
   const {
     getStatus,
     getProgress,
+    getFailure,
     refresh: refreshStatus,
   } = useResourcesStatus(resources, mainDbName, {
     projectId,
@@ -371,6 +386,7 @@ export function ResourceGroup(props: ResourceGroupProps) {
                 resource={resource}
                 status={getStatus(resource.id)}
                 percent={percentOf(resource.id)}
+                error={getFailure(resource.id)?.error}
                 active={resource.id === activeResourceId}
                 onMove={handleMove}
                 onCommitOrder={handleCommitOrder}

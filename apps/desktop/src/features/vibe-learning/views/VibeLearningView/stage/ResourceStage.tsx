@@ -13,7 +13,10 @@ import Editor from "@/components/ContentEditor";
 import { ErrorBoundary } from "@tau/ui";
 import LocalImage from "@/components/LocalImage";
 import { FadeScroll } from "@tau/ui";
-import { getContentById } from "@/commands";
+import { addVLIndexTask, getContentById } from "@/commands";
+import { useResourceStatus } from "@/hooks/useVibeLearningStatus";
+import { missingAsrAssets, openAsrAssets } from "@/services/prerequisites";
+import { defaultTranscriptionSelection } from "@/utils/transcription";
 import {
   isOnlineVideoSourceType,
   type NoteSourceMeta,
@@ -251,6 +254,28 @@ export function ResourceStage(props: ResourceStageProps) {
   const Icon = resourceIcon(resource);
   const noteMeta = parseNoteMeta(resource);
   const { providers } = useVideoProviders();
+  const { status, failure, refresh } = useResourceStatus(resource, mainDbName);
+  const [retrying, setRetrying] = useState(false);
+  const retry = async () => {
+    setRetrying(true);
+    try {
+      await addVLIndexTask({
+        resourceId: resource.id,
+        projectId,
+        mainDbName,
+        originalPath: resource.originalPath,
+        resourceName: resource.name,
+        markdownPath: resource.markdownPath || undefined,
+        type: "full",
+      });
+      await refresh();
+    } catch (error) {
+      console.error("Reprocess resource failed:", error);
+      toast.error(t("resource.queueFailed"));
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   const body = (() => {
     if (resource.sourceType === "note")
@@ -291,6 +316,7 @@ export function ResourceStage(props: ResourceStageProps) {
           </div>
         );
       default:
+        if (status === "failed" && !resource.markdownPath) return null;
         return <MarkdownReader resource={resource} projectId={projectId} mainDbName={mainDbName} />;
     }
   })();
@@ -317,6 +343,27 @@ export function ResourceStage(props: ResourceStageProps) {
           )
         }
       />
+      {status === "failed" && (
+        <div role="alert" className="text-danger mx-4 mb-3 flex flex-wrap items-center gap-3">
+          <p className="text-tau-meta min-w-0 flex-1 break-words">
+            {failure?.error || t("resource.processingFailed")}
+          </p>
+          {failure?.needsAssets && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={async () =>
+                openAsrAssets(await missingAsrAssets(defaultTranscriptionSelection()))
+              }
+            >
+              {t("resource.downloadTranscription")}
+            </Button>
+          )}
+          <Button size="sm" variant="secondary" loading={retrying} onClick={() => void retry()}>
+            {t("common.retry")}
+          </Button>
+        </div>
+      )}
       {body}
       {resource.markdownPath && (
         <QuickGenerate

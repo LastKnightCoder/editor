@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { VoiceClonePanel } from "../VoiceClonePanel";
 import type { CloneVoiceItem } from "../types";
+import * as notificationTransport from "@/services/notifications/notify";
 const mocks = vi.hoisted(() => ({ clone: vi.fn(), add: vi.fn(), notify: vi.fn() }));
 vi.mock("@/utils/tts", () => ({
   TTSProviderFactory: { getVoiceCloner: () => ({ cloneVoice: mocks.clone }) },
@@ -29,6 +30,53 @@ function Harness() {
     />
   );
 }
+
+it("前台批量复刻失败时只发一条错误通知，并保留每个失败的原因", async () => {
+  vi.clearAllMocks();
+  const notify = vi.spyOn(notificationTransport, "appNotify").mockReturnValue("voice-clone-failed");
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  let failSecond!: (reason: Error) => void;
+  mocks.clone.mockRejectedValueOnce(new Error("first request failed")).mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        failSecond = reject;
+      })
+  );
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<Harness />));
+    for (const input of container.querySelectorAll<HTMLInputElement>('input[type="file"]')) {
+      await act(async () => {
+        Object.defineProperty(input, "files", {
+          configurable: true,
+          value: [new File(["audio"], "sample.wav", { type: "audio/wav" })],
+        });
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    }
+    const button =
+      container.querySelector<HTMLButtonElement>('button[type="submit"]') ??
+      [...container.querySelectorAll("button")].find(item =>
+        item.textContent?.includes("开始批量克隆")
+      );
+    if (!button) throw new Error("复刻操作未挂载");
+    await act(async () => button.click());
+    expect(notify.mock.calls.filter(([options]) => options.tone === "danger")).toHaveLength(1);
+    await act(async () => failSecond(new Error("second request failed")));
+    const errors = notify.mock.calls.filter(([options]) => options.tone === "danger");
+    expect(new Set(errors.map(([options]) => options.id))).toEqual(new Set(["voice-clone"]));
+    expect(errors.at(-1)?.[0].body).toContain("first request failed");
+    expect(errors.at(-1)?.[0].body).toContain("second request failed");
+    expect(mocks.notify.mock.calls.filter(([type]) => type === "error")).toEqual([]);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+  }
+});
 it("每音色只保留一个参考文件，仍可批量创建且使用返回的真实ID", async () => {
   mocks.clone.mockImplementation(async (file: File) => ({
     id: "voice-" + file.name,

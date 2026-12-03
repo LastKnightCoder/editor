@@ -8,6 +8,26 @@ import { openPage } from "@/services/page-navigation";
 import { assertCurrentDatabase, currentDatabaseName } from "./aiNotify";
 import { aiNotifyText } from "./ai.i18n";
 
+export async function openMediaNoteTarget(
+  media: "video" | "audio",
+  recordId: number,
+  databaseName: string,
+  chatId?: string
+): Promise<void> {
+  assertCurrentDatabase(databaseName);
+  const commands = bindDatabaseCommands({ getProjectItemByRef }, { databaseName });
+  const items = await commands.getProjectItemByRef(`${media}-note`, recordId);
+  assertCurrentDatabase(databaseName);
+  const item = items.find(item => item.projects.length > 0);
+  if (!item) throw new Error(aiNotifyText("error.targetUnavailable"));
+  useSettingsStore.getState().closeSettings();
+  openPage("project-detail", {
+    id: item.projects[0],
+    itemId: item.id,
+    ...(chatId ? { chatId } : {}),
+  });
+}
+
 export async function openChatTarget(
   chatScope: string,
   chatId: string,
@@ -21,15 +41,12 @@ export async function openChatTarget(
   } else if (scope === "vibe-learning-chat" && ref) {
     openPage("vibe-learning-detail", { id: Number(ref), chatId });
   } else if ((scope === "video-note-chat" || scope === "audio-note-chat") && ref) {
-    const commands = bindDatabaseCommands({ getProjectItemByRef }, { databaseName });
-    const items = await commands.getProjectItemByRef(
-      scope === "video-note-chat" ? "video-note" : "audio-note",
-      Number(ref)
+    await openMediaNoteTarget(
+      scope === "video-note-chat" ? "video" : "audio",
+      Number(ref),
+      databaseName,
+      chatId
     );
-    assertCurrentDatabase(databaseName);
-    const item = items.find(item => item.projects.length > 0);
-    if (!item) throw new Error(aiNotifyText("error.targetUnavailable"));
-    openPage("project-detail", { id: item.projects[0], itemId: item.id, chatId });
   } else {
     openPage("chat", chatId ? { id: chatId } : undefined);
   }

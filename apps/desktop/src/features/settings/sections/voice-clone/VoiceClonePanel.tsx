@@ -192,7 +192,21 @@ export const VoiceClonePanel = ({
     controllerRef.current?.abort();
     controllerRef.current = controller;
     let successCount = 0;
+    const failures: string[] = [];
     const totalVoices = cloneItems.length;
+    const reportFailure = (message: string, partial = false) => {
+      const notified = notifyAiTask({
+        id: "voice-clone",
+        mode: "unfocused-only",
+        title: aiNotifyText(partial ? "voiceClone.partialTitle" : "voiceClone.failedTitle"),
+        body: message,
+        source: aiNotifyText("source.voiceClone"),
+        icon: "audioLines",
+        tone: "danger",
+        sticky: true,
+      });
+      if (!notified) notify(partial ? "warning" : "error", message);
+    };
 
     try {
       notify(
@@ -251,14 +265,14 @@ export const VoiceClonePanel = ({
           const errorMsg = ttsErrorText(error);
           if (error instanceof Error && error.name === "AbortError") throw error;
           console.error(`处理音色 ${voiceId} 失败:`, error);
-          notify(
-            "error",
+          failures.push(
             ttsText("message.voiceCloningFailed", {
               index: ttsValue(voiceNum),
               total: ttsValue(totalVoices),
               error: ttsValue(errorMsg),
             })
           );
+          reportFailure(failures.join("\n"));
         }
       }
 
@@ -278,20 +292,14 @@ export const VoiceClonePanel = ({
           tone: "ok",
         });
       } else {
-        const partial = ttsText("message.partiallyCompleteClonedVoices", {
-          succeeded: ttsValue(successCount),
-          total: ttsValue(totalVoices),
-        });
-        notify("warning", partial);
-        notifyAiTask({
-          id: "voice-clone",
-          mode: "unfocused-only",
-          title: aiNotifyText("voiceClone.doneTitle"),
-          body: partial,
-          source: aiNotifyText("source.voiceClone"),
-          icon: "audioLines",
-          tone: "neutral",
-        });
+        const partial = [
+          ttsText("message.partiallyCompleteClonedVoices", {
+            succeeded: ttsValue(successCount),
+            total: ttsValue(totalVoices),
+          }),
+          ...failures,
+        ].join("\n");
+        reportFailure(partial, true);
       }
 
       setShowCloneForm(false);
@@ -305,18 +313,8 @@ export const VoiceClonePanel = ({
       ]);
     } catch (error) {
       if (!controller.signal.aborted) {
-        const message = ttsErrorText(error);
-        notify("error", message);
-        notifyAiTask({
-          id: "voice-clone",
-          mode: "unfocused-only",
-          title: aiNotifyText("voiceClone.failedTitle"),
-          body: message,
-          source: aiNotifyText("source.voiceClone"),
-          icon: "audioLines",
-          tone: "danger",
-          sticky: true,
-        });
+        const message = [ttsErrorText(error), ...failures].join("\n");
+        reportFailure(message);
       }
     } finally {
       await cloner.dispose?.();

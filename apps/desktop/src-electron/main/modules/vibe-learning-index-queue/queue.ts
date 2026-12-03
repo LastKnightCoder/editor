@@ -9,7 +9,7 @@ import markitdownModule from "../markitdown";
 import vibeLearningDBManager from "../vibe-learning-db";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
 import { isOnlineVideoSourceType } from "@/types/vibe-learning";
-import type { TaskProgress } from "@/types/vibe-learning";
+import type { VLResourceProcessingStatus } from "@/types/vibe-learning";
 import type { VibeLearningIndexQueue } from "./index";
 import {
   VL_TASK_STALE_ERROR_CODE,
@@ -86,6 +86,7 @@ export function clearQueueForNewGeneration(manager: VibeLearningIndexQueue): {
 
   manager.queue = [];
   manager.processingStatus.clear();
+  manager.resourceFailures.clear();
   manager.taskProgressMap.clear();
 
   return { droppedPending };
@@ -271,14 +272,15 @@ export function getResourceStatus(
 export function getResourceStatuses(
   manager: VibeLearningIndexQueue,
   resourceIds: number[]
-): Record<number, { status: TaskStatus | null; taskProgress?: TaskProgress }> {
-  const result: Record<number, { status: TaskStatus | null; taskProgress?: TaskProgress }> = {};
+): Record<number, VLResourceProcessingStatus> {
+  const result: Record<number, VLResourceProcessingStatus> = {};
 
   for (const resourceId of resourceIds) {
     const status = manager.getResourceStatus(resourceId);
     const progressEntry = manager.taskProgressMap.get(resourceId);
     result[resourceId] = {
       status,
+      ...(status === "failed" ? manager.resourceFailures.get(resourceId) : {}),
       ...(status && progressEntry && progressEntry.status === status && progressEntry.taskProgress
         ? { taskProgress: progressEntry.taskProgress }
         : {}),
@@ -363,6 +365,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
     let markdownPath = task.markdownPath;
 
     manager.throwIfTaskStale(task, "task_start");
+    manager.resourceFailures.delete(resourceId);
 
     // 获取资源信息以检查 sourceType
     const db = databaseModule.getDatabase(mainDbName);
@@ -573,6 +576,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
     // 标记为失败
     task.status = "failed";
     manager.processingStatus.set(resourceId, "failed");
+    manager.resourceFailures.set(resourceId, { error: errorMessage, needsAssets });
     manager.taskProgressMap.delete(resourceId);
     manager.emit("status-change", resourceId, "failed", errorMessage, needsAssets);
 
@@ -609,6 +613,7 @@ export async function deleteResourceComplete(
 
     // 清除处理状态
     manager.processingStatus.delete(resourceId);
+    manager.resourceFailures.delete(resourceId);
 
     // 2. 删除 FTS 和向量索引
     try {

@@ -193,12 +193,69 @@ describe("AI 通知宿主事件竞态", () => {
     expect(mocks.notify).not.toHaveBeenCalled();
     emit({ ...first, status: "failed" });
     await vi.advanceTimersByTimeAsync(1_200);
-    expect(mocks.notify).toHaveBeenCalledTimes(1);
+    expect(mocks.notify).toHaveBeenCalledTimes(2);
     expect(mocks.notify).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "vl-resources-batch:1", tone: "danger" })
+      expect.objectContaining({ id: "vl-resource:1:1", tone: "danger" })
     );
     emit({ ...second, status: "completed" });
     await vi.advanceTimersByTimeAsync(1_200);
-    expect(mocks.notify).toHaveBeenCalledTimes(1);
+    expect(mocks.notify).toHaveBeenCalledTimes(2);
+  });
+
+  it("当前 Notebook 缺少转录资源时仍显示带下载入口的失败通知", async () => {
+    vi.useFakeTimers();
+    mocks.page = { key: "vibe-learning-detail", params: { id: 1 } };
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    await mount();
+
+    mocks.events.get("vibe-learning-status-change")?.(null, {
+      taskId: "missing-transcription",
+      resourceId: 1,
+      projectId: 1,
+      mainDbName: "work",
+      status: "failed",
+      needsAssets: true,
+    });
+    await vi.advanceTimersByTimeAsync(1_200);
+
+    expect(mocks.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "vl-resource:1:1", tone: "danger", sticky: true })
+    );
+    const notification = mocks.notify.mock.calls.find(
+      ([options]) => options.id === "vl-resource:1:1"
+    )?.[0];
+    const downloadAction = notification?.actions?.find(action => !action.reveal);
+    expect(downloadAction?.onClick).toEqual(expect.any(Function));
+  });
+
+  it("其他资料尚未完成且初始快照未返回时，失败立即通知并可定位该资料", async () => {
+    vi.useFakeTimers();
+    mocks.activeTasks.mockReturnValue(new Promise(() => undefined));
+    await mount();
+    const failure: VLResourceTaskStatus = {
+      taskId: "failed",
+      resourceId: 7,
+      projectId: 1,
+      mainDbName: "work",
+      status: "failed",
+      error: "下载连接已失效",
+      resourceName: "课程视频",
+    };
+    const emit = (task: VLResourceTaskStatus) =>
+      mocks.events.get("vibe-learning-status-change")?.(null, task);
+    emit({ ...failure, taskId: "slow", resourceId: 8, status: "indexing" });
+    emit(failure);
+    const notification = mocks.notify.mock.calls.find(
+      ([options]) => options.tone === "danger"
+    )?.[0];
+    expect(notification).toMatchObject({ body: "下载连接已失效", sticky: true });
+    const view = notification?.actions?.find(action => action.reveal);
+    if (!view?.onClick) throw new Error("失败通知缺少资料定位入口");
+    await view.onClick();
+    expect(mocks.openPage).toHaveBeenCalledWith("vibe-learning-detail", { id: 1, resourceId: 7 });
+    emit(failure);
+    expect(mocks.notify).toHaveBeenCalledOnce();
+    emit({ ...failure, taskId: "retry", status: "completed", error: undefined });
+    expect(mocks.notify.dismiss).toHaveBeenCalledWith("vl-resource:1:7");
   });
 });

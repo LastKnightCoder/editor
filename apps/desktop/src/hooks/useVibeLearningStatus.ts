@@ -6,6 +6,7 @@ import type {
   VLResourceStatus,
   VLResourceTaskStatus,
   TaskProgress,
+  VLResourceFailure,
 } from "@/types/vibe-learning";
 import { on, off } from "@/electron";
 
@@ -13,6 +14,7 @@ interface StatusChangeData {
   resourceId: number;
   status: VLResourceTaskStatus["status"];
   error?: string;
+  needsAssets?: boolean;
   taskProgress?: TaskProgress;
 }
 
@@ -29,6 +31,7 @@ const normalizeQueueStatus = (status: unknown): VLResourceStatus | null => {
 const useIndexingStatus = (resourceIds?: number[]) => {
   const [statusMap, setStatusMap] = useState<Map<number, VLResourceStatus>>(new Map());
   const [progressMap, setProgressMap] = useState<Map<number, TaskProgress>>(new Map());
+  const [failureMap, setFailureMap] = useState<Map<number, VLResourceFailure>>(new Map());
   const eventVersions = useRef(new Map<number, number>());
   const normalizedResourceIds = useMemo(
     () =>
@@ -46,6 +49,13 @@ const useIndexingStatus = (resourceIds?: number[]) => {
         (eventVersions.current.get(data.resourceId) ?? 0) + 1
       );
       const status = normalizeQueueStatus(data.status);
+      setFailureMap(prev => {
+        const next = new Map(prev);
+        if (status === "failed" && data.error)
+          next.set(data.resourceId, { error: data.error, needsAssets: data.needsAssets });
+        else next.delete(data.resourceId);
+        return next;
+      });
       setStatusMap(prev => {
         const next = new Map(prev);
         if (status === null) {
@@ -98,6 +108,8 @@ const useIndexingStatus = (resourceIds?: number[]) => {
             resourceId,
             status: normalizeQueueStatus(snapshot[resourceId]?.status),
             taskProgress: snapshot[resourceId]?.taskProgress,
+            error: snapshot[resourceId]?.error,
+            needsAssets: snapshot[resourceId]?.needsAssets,
           }));
 
         setStatusMap(prev => {
@@ -123,6 +135,14 @@ const useIndexingStatus = (resourceIds?: number[]) => {
           }
           return next;
         });
+        setFailureMap(prev => {
+          const next = new Map(prev);
+          for (const { resourceId, status, error, needsAssets } of items) {
+            if (status === "failed" && error) next.set(resourceId, { error, needsAssets });
+            else next.delete(resourceId);
+          }
+          return next;
+        });
       } catch (error) {
         console.error("Failed to sync vibe learning status snapshot:", error);
       }
@@ -134,7 +154,7 @@ const useIndexingStatus = (resourceIds?: number[]) => {
     };
   }, [resourceIdsKey]);
 
-  return { statusMap, progressMap };
+  return { statusMap, progressMap, failureMap };
 };
 
 export const computeResourceStatus = async (
@@ -179,7 +199,9 @@ export const useResourceStatus = (resource: VLResource | null, mainDbName: strin
   const [status, setStatus] = useState<VLResourceStatus>("pending");
   const [loading, setLoading] = useState(true);
 
-  const { statusMap: indexingStatus } = useIndexingStatus(resource ? [resource.id] : []);
+  const { statusMap: indexingStatus, failureMap } = useIndexingStatus(
+    resource ? [resource.id] : []
+  );
   const queueStatus = resource ? indexingStatus.get(resource.id) || null : null;
 
   const computeStatus = useMemoizedFn(async () => {
@@ -206,7 +228,12 @@ export const useResourceStatus = (resource: VLResource | null, mainDbName: strin
     computeStatus();
   }, [resource?.id, resource?.markdownPath, queueStatus, computeStatus]);
 
-  return { status, loading, refresh: computeStatus };
+  return {
+    status,
+    loading,
+    refresh: computeStatus,
+    failure: resource ? failureMap.get(resource.id) : undefined,
+  };
 };
 
 interface UseResourcesStatusOptions {
@@ -223,7 +250,7 @@ export const useResourcesStatus = (
   const [loading, setLoading] = useState(true);
 
   const resourceIds = useMemo(() => resources.map(resource => resource.id), [resources]);
-  const { statusMap: indexingStatus, progressMap } = useIndexingStatus(resourceIds);
+  const { statusMap: indexingStatus, progressMap, failureMap } = useIndexingStatus(resourceIds);
 
   const computeAllStatus = useMemoizedFn(async () => {
     if (resources.length === 0) {
@@ -303,6 +330,7 @@ export const useResourcesStatus = (
     loading,
     getStatus,
     getProgress,
+    getFailure: (resourceId: number) => failureMap.get(resourceId),
     refresh: computeAllStatus,
   };
 };

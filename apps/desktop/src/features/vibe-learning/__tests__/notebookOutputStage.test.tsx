@@ -6,6 +6,7 @@ import type { PluginEntityRecord } from "@/types/plugin-entities";
 
 const mocks = vi.hoisted(() => ({
   outputs: vi.fn<() => Promise<PluginEntityRecord[]>>(),
+  resources: vi.fn(),
   listeners: new Map<
     string,
     (event: unknown, payload: { databaseName: string; projectId: number }) => void
@@ -24,7 +25,7 @@ vi.mock("@/commands/vibe-learning-project", () => ({
 }));
 vi.mock("@/commands/vibe-learning", () => ({
   getVLNotesByProjectId: async () => [],
-  getVLResourcesByProjectId: async () => [],
+  getVLResourcesByProjectId: mocks.resources,
 }));
 vi.mock("@/stores/useSettingStore", () => ({
   default: (select: (state: unknown) => unknown) =>
@@ -87,6 +88,7 @@ const entity = {
 } as PluginEntityRecord;
 
 beforeEach(() => {
+  mocks.resources.mockResolvedValue([]);
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
   localStorage.setItem(selectionKey, JSON.stringify({ kind: "plugin-output", id: 81 }));
@@ -126,6 +128,30 @@ async function waitFor(check: () => void) {
     await vi.waitFor(check);
   });
 }
+
+it("通知请求的资料在列表加载后打开，未转换的失败文档也保留在阅读区", async () => {
+  mocks.resources.mockResolvedValue([
+    {
+      id: 11,
+      projectId: 7,
+      name: "encrypted.pdf",
+      resourceType: "pdf",
+      sourceType: "local",
+      originalPath: "/encrypted.pdf",
+      markdownPath: null,
+    },
+  ]);
+  const consumed = vi.fn();
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <VibeLearningView projectId={7} requestedResourceId={11} onResourceOpened={consumed} />
+      </QueryClientProvider>
+    )
+  );
+  await waitFor(() => expect(readSelection()).toEqual({ kind: "resource", id: 11 }));
+  expect(consumed).toHaveBeenCalledOnce();
+});
 
 it("产物查询迟到时保留选择，加载成功后恢复阅读区；已确认删除时才清除选择", async () => {
   await mount();

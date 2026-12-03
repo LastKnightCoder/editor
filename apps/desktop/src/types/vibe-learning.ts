@@ -69,7 +69,21 @@ export interface VLResourceTaskStatus {
   projectId: number;
   mainDbName: string;
   status: VLResourceStatus | "embedding" | "cancelled";
+  resourceName?: string;
+  error?: string;
   /** 失败原因是本地转录资源未下载 */
+  needsAssets?: boolean;
+}
+
+export interface VLResourceFailure {
+  error: string;
+  needsAssets?: boolean;
+}
+
+export interface VLResourceProcessingStatus {
+  status: VLResourceTaskStatus["status"] | null;
+  taskProgress?: TaskProgress;
+  error?: string;
   needsAssets?: boolean;
 }
 

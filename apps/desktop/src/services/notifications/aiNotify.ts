@@ -1,10 +1,11 @@
 /**
  * AI 任务通知统一分流与可见面抑制：
- * - 应用聚焦且用户正在看对应可见面 → 抑制不发；
- * - 应用聚焦但不在对应可见面 → 走 appNotify 落应用内卡栈；
+ * - 普通通知在应用聚焦且用户正在看对应可见面时抑制；
+ * - 错误通知不受可见面与前台弹窗抑制；
+ * - 发送时应用聚焦 → 走 appNotify 落应用内卡栈；
  * - 应用失焦 → 走 appNotify 落系统独立通知窗（/notification-host）。
  *
- * 弹窗/模态内运行的任务传 mode="unfocused-only"：窗口聚焦时始终抑制，仅应用失焦时提醒。
+ * 弹窗/模态内运行的任务传 mode="unfocused-only"：非错误通知仅在应用失焦时提醒。
  */
 
 import { useSettingsStore, type SettingsLocation } from "@/app/settingsStore";
@@ -19,6 +20,7 @@ export interface AiNotifyOptions extends AppNotifyOptions {
   /**
    * away-from-surface（默认）：聚焦且在可见面抑制，否则按焦点路由到应用内或系统窗口。
    * unfocused-only：仅应用失焦时发送（适合无法切页的弹窗内任务）。
+   * 错误通知不受这两种模式抑制。
    */
   mode?: "away-from-surface" | "unfocused-only";
   /** 返回 true 表示用户正在看着该任务对应的可见面 */
@@ -134,19 +136,17 @@ export function notifyAiTask(options: AiNotifyOptions): string | null {
   if (databaseName && !isCurrentDatabase(databaseName)) return null;
 
   const attended = isWindowAttended();
-  if (mode === "unfocused-only") {
-    if (attended) return null;
-  } else if (attended && isOnSurface?.()) {
-    return null;
-  }
-
-  const bypassElapsed = Boolean(notifyOptions.sticky) || notifyOptions.tone === "danger";
-  if (
+  const isError = notifyOptions.tone === "danger";
+  const bypassElapsed = Boolean(notifyOptions.sticky) || isError;
+  const suppressBySurface = !isError && attended && (mode === "unfocused-only" || isOnSurface?.());
+  const suppressByElapsed =
     !bypassElapsed &&
     minElapsedMs !== undefined &&
     elapsedMs !== undefined &&
-    elapsedMs < minElapsedMs
-  ) {
+    elapsedMs < minElapsedMs;
+  if (suppressBySurface || suppressByElapsed) {
+    if (options.id && !notifyOptions.sticky && activeNoticeIds.has(options.id))
+      dismissAiNotice(options.id);
     return null;
   }
 
@@ -159,7 +159,7 @@ export function notifyAiTask(options: AiNotifyOptions): string | null {
 }
 
 export function dismissAiNotice(id: string): void {
-  activeNoticeIds.delete(id);
+  if (!activeNoticeIds.delete(id)) return;
   appNotify.dismiss(id);
 }
 

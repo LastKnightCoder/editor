@@ -442,27 +442,20 @@ export function AiTaskNotificationHost() {
     const flushVlBatch = (projectId: number) => {
       vlBatchTimers.delete(projectId);
       const batch = resourceBatches.takeReady(projectId);
-      if (!batch) return;
-      const { succeeded, failed, needsAssets } = batch;
+      if (!batch || !batch.succeeded) return;
+      const { succeeded, failed } = batch;
       notifyAiTask({
         id: `vl-resources-batch:${projectId}`,
         title: aiNotifyText(
-          failed > 0
-            ? succeeded > 0
-              ? "notebook.resourcePartialTitle"
-              : "notebook.resourceFailedTitle"
-            : "notebook.resourceDoneTitle"
+          failed > 0 ? "notebook.resourcePartialTitle" : "notebook.resourceDoneTitle"
         ),
         body:
           failed > 0
-            ? succeeded > 0
-              ? aiNotifyText("notebook.resourcePartialBody", { succeeded, failed })
-              : aiNotifyText("notebook.resourceFailedBody", { count: failed })
+            ? aiNotifyText("notebook.resourcePartialBody", { succeeded, failed })
             : aiNotifyText("notebook.resourceDoneBody", { count: succeeded }),
         source: aiNotifyText("source.notebook"),
         icon: "sparkles",
-        tone: failed > 0 ? "danger" : "ok",
-        sticky: failed > 0,
+        tone: failed > 0 ? "neutral" : "ok",
         databaseName: dbName,
         isOnSurface: () =>
           isViewingPage("vibe-learning-detail", params => Number(params.id) === projectId),
@@ -473,22 +466,51 @@ export function AiTaskNotificationHost() {
             reveal: true,
             onClick: () => openPage("vibe-learning-detail", { id: projectId }),
           },
-          ...(needsAssets
-            ? [
-                {
-                  label: aiNotifyText("action.download"),
-                  onClick: async () =>
-                    openAsrAssets(await missingAsrAssets(defaultTranscriptionSelection()), {
-                      reason: aiNotifyText("notebook.assetsArrival"),
-                    }),
-                },
-              ]
-            : []),
         ],
       });
     };
     const receiveVlStatus = (payload: VLResourceTaskStatus) => {
-      resourceBatches.receive(payload);
+      if (!resourceBatches.receive(payload)) return;
+      const failureId = `vl-resource:${payload.projectId}:${payload.resourceId}`;
+      if (payload.status === "failed") {
+        notifyAiTask({
+          id: failureId,
+          title: payload.resourceName
+            ? aiNotifyText("notebook.resourceItemFailedTitle", { title: payload.resourceName })
+            : aiNotifyText("notebook.resourceFailedTitle"),
+          body: payload.error || aiNotifyText("notebook.resourceErrorFallback"),
+          source: aiNotifyText("source.notebook"),
+          icon: "sparkles",
+          tone: "danger",
+          sticky: true,
+          databaseName: payload.mainDbName,
+          actions: [
+            {
+              label: aiNotifyText("action.view"),
+              primary: true,
+              reveal: true,
+              onClick: () =>
+                openPage("vibe-learning-detail", {
+                  id: payload.projectId,
+                  resourceId: payload.resourceId,
+                }),
+            },
+            ...(payload.needsAssets
+              ? [
+                  {
+                    label: aiNotifyText("action.download"),
+                    onClick: async () =>
+                      openAsrAssets(await missingAsrAssets(defaultTranscriptionSelection()), {
+                        reason: aiNotifyText("notebook.assetsArrival"),
+                      }),
+                  },
+                ]
+              : []),
+          ],
+        });
+      } else {
+        dismissAiNotice(failureId);
+      }
       const previousTimer = vlBatchTimers.get(payload.projectId);
       if (previousTimer) clearTimeout(previousTimer);
       vlBatchTimers.set(
@@ -498,8 +520,10 @@ export function AiTaskNotificationHost() {
     };
     const handleVlStatus = (_event: unknown, payload: VLResourceTaskStatus) => {
       if (disposed || !payload?.taskId || !isCurrentDatabase(payload.mainDbName)) return;
-      if (initialVlEvents) initialVlEvents.push(payload);
-      else receiveVlStatus(payload);
+      if (initialVlEvents && payload.status !== "failed") {
+        dismissAiNotice(`vl-resource:${payload.projectId}:${payload.resourceId}`);
+        initialVlEvents.push(payload);
+      } else receiveVlStatus(payload);
     };
     on("vibe-learning-status-change", handleVlStatus);
     void getVLActiveTasks()

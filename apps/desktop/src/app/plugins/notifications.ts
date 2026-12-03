@@ -14,6 +14,7 @@ export const desktopPluginNotifications: NotificationsAdapter = {
     const { mode = "auto", actions, isOnSurface, ...content } = options;
     if (
       mode === "auto" &&
+      content.tone !== "danger" &&
       isWindowAttended() &&
       !useSettingsStore.getState().open &&
       isOnSurface?.()

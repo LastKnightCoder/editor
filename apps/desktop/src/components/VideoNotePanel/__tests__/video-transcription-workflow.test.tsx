@@ -12,6 +12,8 @@ import type { TranscriptionResponse } from "@/commands/transcription";
 import type { PiChatResult } from "@/services/piLLM";
 import { useVideoNoteTranscription } from "../useVideoNoteTranscription";
 import { runSpeakerTask, speakerTaskKey } from "@/components/MediaNote/speakerTasks";
+import * as notificationTransport from "@/services/notifications/notify";
+import * as notificationTargets from "@/services/notifications/aiTaskTargets";
 
 const wire = vi.hoisted(() => ({
   models: vi.fn(),
@@ -179,6 +181,25 @@ afterEach(async () => {
   client.clear();
   desktopLocaleSource.setLocale("zh-CN");
   vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+it("转录完成通知可回到原笔记查看结果", async () => {
+  const notify = vi.spyOn(notificationTransport, "appNotify").mockReturnValue("transcription");
+  const open = vi.spyOn(notificationTargets, "openMediaNoteTarget").mockResolvedValue();
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  await render();
+  await act(async () => workflow.transcribe(selection));
+  const notification = notify.mock.calls.find(([options]) => options.tone === "ok")?.[0];
+  const view = notification?.actions?.find(action => action.reveal);
+  if (!view?.onClick) throw new Error("转录结果缺少查看入口");
+  await view.onClick();
+  expect(open).toHaveBeenCalledWith(
+    "video",
+    note.id,
+    useSettingStore.getState().setting.database.active
+  );
 });
 
 it("下载与分段识别中换语保持同一任务和原语言参数，原服务进度不被猜译", async () => {

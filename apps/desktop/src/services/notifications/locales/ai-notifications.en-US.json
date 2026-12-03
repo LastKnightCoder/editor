@@ -41,7 +41,6 @@
   "notebook.resourcePartialTitle": "Resources processed with errors",
   "notebook.resourcePartialBody": "{{succeeded}} succeeded, {{failed}} failed",
   "notebook.resourceFailedTitle": "Resource processing failed",
-  "notebook.resourceFailedBody": "{{count}} resources failed. Click to view details.",
   "webClip.doneTitle": "Web clip ready",
   "webClip.doneBody": "\"{{title}}\" has been converted to notes",
   "webClip.failedTitle": "Web clip failed",
@@ -94,5 +93,14 @@
   "error.targetUnavailable": "The target content was deleted or cannot be opened",
   "notebook.untitledProduct": "Learning output",
   "action.download": "Download",
-  "notebook.assetsArrival": "Download the models Notebook sources need for transcription, then retry them"
+  "notebook.assetsArrival": "Download the models Notebook sources need for transcription, then retry them",
+  "source.audioTranscription": "Audio transcription",
+  "notebook.resourceItemFailedTitle": "Failed to process \"{{title}}\"",
+  "notebook.resourceErrorFallback": "Resource processing failed. Please try again.",
+  "audioTranscription.doneTitle": "Audio transcription complete",
+  "audioTranscription.optimizedDoneTitle": "Transcription and sentence cleanup complete",
+  "audioTranscription.partialDoneTitle": "Transcription complete (some cleanup failed)",
+  "audioTranscription.failedTitle": "Audio transcription failed",
+  "audioTranscription.bodyUntitled": "Click to return to the audio note",
+  "voiceClone.partialTitle": "Some voice clones failed"
 }

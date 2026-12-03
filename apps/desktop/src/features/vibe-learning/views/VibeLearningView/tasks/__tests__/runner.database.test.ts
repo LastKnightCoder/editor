@@ -229,6 +229,8 @@ it("插件产物：prepare 建占位并挂到 Notebook，宿主生成后把正�
 });
 
 it("插件产物：complete 出错时通知插件，重试复用仍存在的产物", async () => {
+  const { appNotify } = await import("@/services/notifications/notify");
+  const dismiss = vi.spyOn(appNotify, "dismiss");
   state.invoke.mockClear();
   state.finish = null;
   const { output, prepare, fail, grantNotebook } = pluginOutput(async () => {
@@ -256,6 +258,8 @@ it("插件产物：complete 出错时通知插件，重试复用仍存在的产�
   );
   expect(prepare).toHaveBeenCalledTimes(1);
   expect(grantNotebook).toHaveBeenCalledTimes(1);
+  expect(dismiss).toHaveBeenCalledWith(`vl-task:${started.taskId}`);
+  dismiss.mockRestore();
   useVLTaskStore.getState().remove(started.taskId);
 });
 
