@@ -11,5 +11,6 @@
   "opened": "已在 Tau 中打开",
   "disconnected": "Tau 未连接",
   "readFailed": "草稿读取失败",
-  "unsupportedDraft": "笔记草稿格式不受支持，原始数据未改动"
+  "unsupportedDraft": "笔记草稿格式不受支持，原始数据未改动",
+  "insertTimestampHint": "插入当前视频播放时间戳（Alt+T）"
 }

@@ -4,6 +4,7 @@ import { AnnotationStore } from "../background/annotation-store";
 import { CompanionHub, extensionPageOf, type PortLike } from "../background/hub";
 import { describeClient } from "../background/client-info";
 import { LibraryTab } from "../background/library-tab";
+import { CompanionAction } from "../background/action";
 import { PORT_NAME, type ExtensionPageMessage, type ExtensionPageReply } from "../shared/messages";
 import { STATUS_KEY } from "../shared/note-storage";
 
@@ -68,11 +69,23 @@ export default defineBackground(() => {
       );
     return true;
   });
+  const action = new CompanionAction();
+  const actionFailed = (error: unknown) =>
+    console.warn("[browser-companion] 更新扩展入口失败", error);
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo.url || changeInfo.status === "complete")
+      void action.update({ ...tab, id: tabId }).catch(actionFailed);
+  });
+  chrome.tabs.onActivated.addListener(
+    ({ tabId }) => void action.refresh(tabId).catch(actionFailed)
+  );
+  chrome.tabs.onRemoved.addListener(tabId => action.remove(tabId));
   chrome.commands.onCommand.addListener((command, tab) => {
-    if (command === "toggle-companion") hub.toggle(tab?.id);
+    if (command === "toggle-companion" && tab) void action.toggle(tab).catch(actionFailed);
     if (command === "open-library") void library.open();
   });
-  chrome.action.onClicked.addListener(tab => hub.toggle(tab.id));
+  chrome.action.onClicked.addListener(tab => void action.toggle(tab).catch(actionFailed));
+  void action.initialize().catch(actionFailed);
 
   void connection.start();
 });

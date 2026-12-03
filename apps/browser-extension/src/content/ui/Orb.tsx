@@ -1,7 +1,15 @@
 import { useActionsI18n } from "../actions.i18n";
 import { useRef, useState } from "react";
-import { BookmarkCheck, BookmarkPlus, Highlighter, NotebookPen, Sparkles } from "lucide-react";
+import {
+  BookmarkCheck,
+  BookmarkPlus,
+  Highlighter,
+  NotebookPen,
+  Play,
+  Sparkles,
+} from "lucide-react";
 import { cn } from "@tau/ui";
+import { detectVideoPlatform } from "../../shared/media";
 import { useCompanion } from "../state/store";
 import { useController } from "./context";
 
@@ -27,15 +35,23 @@ export function Orb() {
   const panelOpen = useCompanion(state => state.panelOpen);
   const status = useCompanion(state => state.status.state);
   const count = useCompanion(state => state.annotations.length);
+  const pageUrl = useCompanion(state => state.pageUrl);
+  const isVideoPage = detectVideoPlatform(pageUrl || location.href) !== null;
   const archived = useCompanion(state =>
     Boolean(state.clip.lastArchive || state.clip.targets?.archives.length)
   );
   const [drag, setDrag] = useState<{ top: number; side: "left" | "right" } | null>(null);
   const start = useRef<{ x: number; y: number; top: number; moved: boolean } | null>(null);
-
-  const top = drag?.top ?? ratio * innerHeight;
+  const actionCount = isVideoPage ? 5 : 4;
+  const menuHeight = actionCount * 30 + (actionCount - 1) * 2 + 8;
+  const actionsBelow = innerHeight < menuHeight + ORB + 44;
+  const clampTop = (value: number) =>
+    Math.max(
+      actionsBelow ? ORB : menuHeight + 36,
+      Math.min(actionsBelow ? innerHeight - menuHeight - 36 : innerHeight - ORB, value)
+    );
+  const top = clampTop(drag?.top ?? ratio * innerHeight);
   const edge = drag?.side ?? side;
-  const clampTop = (value: number) => Math.max(ORB + 120, Math.min(innerHeight - ORB, value));
 
   return (
     // 悬停判定挂在不动的外层：外层只盖住收起时露出的半颗球，滑出的位移只作用在内层，
@@ -47,9 +63,11 @@ export function Orb() {
       {/* 悬停热区：从视口边缘一直盖到滑出后的球外侧，并向上覆盖快捷动作列 */}
       <div
         className={cn(
-          "absolute bottom-0 hidden h-[204px] w-14 group-hover:block",
+          "absolute hidden w-14 group-hover:block",
+          actionsBelow ? "top-0" : "bottom-0",
           edge === "right" ? "right-0" : "left-0"
         )}
+        style={{ height: menuHeight + 46 }}
       />
       <div
         className={cn(
@@ -66,7 +84,25 @@ export function Orb() {
         )}
       >
         {!drag && (
-          <div className="bg-surface shadow-float pointer-events-none absolute bottom-[46px] left-1/2 flex -translate-x-1/2 flex-col gap-0.5 rounded-full p-1 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100">
+          <div
+            className={cn(
+              "bg-surface shadow-float pointer-events-none absolute left-1/2 flex -translate-x-1/2 flex-col gap-0.5 rounded-full p-1 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100",
+              actionsBelow ? "top-[46px]" : "bottom-[46px]"
+            )}
+            style={{
+              maxHeight: Math.max(30, innerHeight - ORB - 28),
+              overflowY: actionsBelow ? "auto" : undefined,
+            }}
+          >
+            {isVideoPage && (
+              <QuickAction
+                label={t("handoff.videoShort")}
+                side={edge}
+                onClick={() => controller.openVideoHandoff()}
+              >
+                <Play size={15} strokeWidth={1.8} className="text-accent-text" />
+              </QuickAction>
+            )}
             <QuickAction
               label={archived ? t("orb.clipped") : t("orb.clip")}
               side={edge}

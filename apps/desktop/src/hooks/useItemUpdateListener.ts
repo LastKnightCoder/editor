@@ -120,6 +120,20 @@ export const useItemUpdateListener = () => {
       void client.invalidateQueries({ queryKey: ["projects", "ref-white-boards"] });
     };
 
+    const handlePdfUpdated = (_event: unknown, data: { databaseName: string }) => {
+      if (receivesUpdate(data.databaseName)) void client.invalidateQueries({ queryKey: ["pdfs"] });
+    };
+    const handleProjectUpdated = (
+      _event: unknown,
+      data: { databaseName: string; projectId: number }
+    ) => {
+      if (!receivesUpdate(data.databaseName)) return;
+      void client.invalidateQueries({ queryKey: ["projects", "list"] });
+      void client.invalidateQueries({ queryKey: ["projects", "item-counts"] });
+      void client.invalidateQueries({ queryKey: ["projects", "detail", data.projectId] });
+      void client.invalidateQueries({ queryKey: ["projects", "tree", data.projectId] });
+    };
+
     const handleDatabaseItemDeleted = (
       _event: unknown,
       data: { databaseName: string; deletedItemId?: number }
@@ -134,6 +148,8 @@ export const useItemUpdateListener = () => {
     };
 
     on("query-database:changed", handleDatabaseItemDeleted);
+    on("pdf:updated", handlePdfUpdated);
+    on("project:updated", handleProjectUpdated);
     on("whiteboard:updated", handleWhiteboardUpdated);
     on("card:updated", handleCardUpdated);
     on("article:updated", handleArticleUpdated);
@@ -141,6 +157,8 @@ export const useItemUpdateListener = () => {
     on("content:updated", handleContentUpdated);
     return () => {
       off("query-database:changed", handleDatabaseItemDeleted);
+      off("pdf:updated", handlePdfUpdated);
+      off("project:updated", handleProjectUpdated);
       disposed = true;
       pending.clear();
       off("whiteboard:updated", handleWhiteboardUpdated);

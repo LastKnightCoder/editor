@@ -202,3 +202,56 @@ describe("LibraryTab", () => {
     expect(api.create).toHaveBeenCalledTimes(2);
   });
 });
+
+it("PDF 下载与导入在后台完成，重复入口共用在途任务且不把字节交回 popup", async () => {
+  const data: Record<string, unknown> = {};
+  vi.stubGlobal("chrome", {
+    storage: {
+      local: {
+        get: async (key: string) => ({ [key]: data[key] }),
+        set: async (values: Record<string, unknown>) => Object.assign(data, values),
+      },
+    },
+  });
+  const bytes = new TextEncoder().encode("%PDF-1.7 background");
+  let finish: (() => void) | undefined;
+  const fetcher = vi.fn(
+    async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            finish = () => {
+              controller.enqueue(bytes);
+              controller.close();
+            };
+          },
+        })
+      )
+  );
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const { hub, connection } = setup();
+    const result = { pdfId: 12, connectionId: "A", fileName: "paper.pdf", isLocal: true };
+    connection.request.mockResolvedValue(result);
+    const params = { url: "https://a.com/paper.pdf", connectionId: "A", mode: "upload" };
+    const original = hub.handleExtensionPage("handoff", "pdf.import", params);
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    const reopened = hub.handleExtensionPage("handoff", "pdf.import", params);
+    finish?.();
+    expect(await original).toEqual(result);
+    expect(await reopened).toEqual(result);
+    expect(connection.request).toHaveBeenCalledTimes(1);
+    const sent = connection.request.mock.calls[0] as unknown as [
+      string,
+      { dataBase64: string; connectionId: string },
+    ];
+    expect(atob(sent[1].dataBase64)).toBe("%PDF-1.7 background");
+    expect(sent[1].connectionId).toBe("A");
+    expect(
+      await hub.handleExtensionPage("handoff", "pdf.importState", { url: params.url })
+    ).toEqual({ state: "done", result });
+    expect(JSON.stringify(data)).not.toContain("dataBase64");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

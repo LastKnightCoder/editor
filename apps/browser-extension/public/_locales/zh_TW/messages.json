@@ -10,5 +10,8 @@
   },
   "openLibrary": {
     "message": "開啟伴讀庫：所有標註過的網頁"
+  },
+  "refreshPage": {
+    "message": "請重新整理網頁後開啟 Tau 伴讀"
   }
 }

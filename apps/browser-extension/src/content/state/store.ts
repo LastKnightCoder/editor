@@ -141,6 +141,7 @@ export interface CompanionState {
   bubble: QuickBubble | null;
   chat: ChatState;
   clip: ClipState;
+  handoffView: "pdf" | "video" | null;
   toast: ToastNotice | null;
   /** 滚动 / 尺寸 / DOM 变化后递增，页边标记据此重算位置 */
   layoutVersion: number;
@@ -202,6 +203,7 @@ export const useCompanion = create<CompanionState>()(() => ({
   bubble: null,
   chat: initialChat(""),
   clip: initialClip(),
+  handoffView: null,
   toast: null,
   layoutVersion: 0,
 }));

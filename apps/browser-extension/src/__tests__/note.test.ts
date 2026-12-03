@@ -1,10 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Descendant } from "slate";
-import { EMPTY_NOTE, isEmptyNote, loadDraft, notePreview, appendPending } from "../note/draft";
+import {
+  EMPTY_NOTE,
+  isEmptyNote,
+  loadDraft,
+  loadNoteSnapshot,
+  notePreview,
+  appendPending,
+} from "../note/draft";
 import { NoteQueue } from "../background/note-queue";
 import { annotationsToMarkdown } from "../shared/annotations-export";
 import type { PendingExcerpt } from "../shared/note-storage";
-import { markdownToNodes } from "../note/kit";
+import { markdownToNodes } from "../note/markdown";
 import { extensionPageOf } from "../background/hub";
 import type { KeyValueStore } from "../background/connection";
 
@@ -114,4 +121,46 @@ describe("extensionPageOf", () => {
       null
     );
   });
+});
+
+it("交接快照合并草稿与待追加摘录，但不清空或改写任一来源", async () => {
+  const url = "https://a.com/video";
+  const draft = markdownToNodes("已有正文");
+  const pending = [{ id: "excerpt", markdown: "> 待追加摘录" }];
+  const storage = memory({ ["note:" + url]: draft, ["note-pending:" + url]: pending });
+  const snapshot = await loadNoteSnapshot(storage, url, markdownToNodes);
+  expect(notePreview(snapshot)).toBe("已有正文");
+  expect(JSON.stringify(snapshot)).toContain("待追加摘录");
+  expect(storage.data["note:" + url]).toEqual(draft);
+  expect(storage.data["note-pending:" + url]).toEqual(pending);
+  const onlyPending = await loadNoteSnapshot(
+    memory({ ["note-pending:" + url]: pending }),
+    url,
+    markdownToNodes
+  );
+  expect(notePreview(onlyPending)).toContain("待追加摘录");
+});
+
+it("卡片保存只清除与提交快照相同的草稿，其他窗口的新编辑仍保留", async () => {
+  const url = "https://a.com/video";
+  const saved = markdownToNodes("提交快照"),
+    newer = markdownToNodes("其他窗口的新编辑");
+  const storage = memory({ ["note:" + url]: newer });
+  vi.stubGlobal("chrome", {
+    storage: {
+      local: {
+        get: async (key: string) => ({ [key]: storage.data[key] }),
+        set: async (values: Record<string, unknown>) => Object.assign(storage.data, values),
+      },
+    },
+  });
+  try {
+    const queue = new NoteQueue();
+    expect(await queue.clearSavedDraft(url, saved)).toBe(false);
+    expect(storage.data["note:" + url]).toEqual(newer);
+    expect(await queue.clearSavedDraft(url, newer)).toBe(true);
+    expect(isEmptyNote(storage.data["note:" + url] as Descendant[])).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

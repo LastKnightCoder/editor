@@ -1,0 +1,22 @@
+@import "tailwindcss";
+@import "@tau/themes/tokens.css";
+@import "@tau/themes/tailwind.css";
+
+@source "../../handoff";
+@source "./";
+@source "../../../../../packages/ui/src";
+
+@custom-variant dark (.dark &);
+
+html,
+body,
+#root {
+  margin: 0;
+  min-width: 352px;
+}
+
+body {
+  background: var(--tau-bg-surface);
+  color: var(--tau-ink-1);
+  font-family: var(--tau-font);
+}

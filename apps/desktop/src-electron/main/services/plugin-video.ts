@@ -41,6 +41,7 @@ export class PluginMediaRelay<
   private readonly hosts = new Map<number, Host>();
   private readonly pending = new Map<string, Pending>();
   private readonly watched = new WeakSet<WebContents>();
+  private readonly providerListeners = new Set<() => void>();
 
   connect(contents: WebContents, session: string) {
     this.release(contents.id);
@@ -57,6 +58,30 @@ export class PluginMediaRelay<
     return this.hostFor(null)?.state ?? { ready: false, providers: [] };
   }
 
+  waitUntilReady(signal: AbortSignal): Promise<VideoProvidersState> {
+    signal.throwIfAborted();
+    if (this.providers().ready) return Promise.resolve(this.providers());
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        this.providerListeners.delete(changed);
+        signal.removeEventListener("abort", cancelled);
+      };
+      const changed = () => {
+        const state = this.providers();
+        if (!state.ready) return;
+        cleanup();
+        resolve(state);
+      };
+      const cancelled = () => {
+        cleanup();
+        reject(new Error("视频插件尚未就绪，请稍后重试"));
+      };
+      this.providerListeners.add(changed);
+      signal.addEventListener("abort", cancelled, { once: true });
+      changed();
+    });
+  }
+
   publish(owner: number, session: string, state: VideoProvidersState) {
     const host = this.hosts.get(owner);
     if (host?.session !== session) return;
@@ -68,6 +93,7 @@ export class PluginMediaRelay<
   }
 
   private broadcast() {
+    for (const listener of this.providerListeners) listener();
     const providers = this.providers();
     for (const window of BrowserWindow.getAllWindows()) {
       try {

@@ -48,12 +48,12 @@
 
 ## scope
 
-| scope         | 方法                                                                                                                    | 授予                                 |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `chat`        | `ai.run.*`、`chat.history` / `chat.sessions` / `chat.session` / `chat.delete` / `chat.open`、`models.list`              | 必需                                 |
-| `annotations` | `annotations.list` / `annotations.sync`，伴读库的 `library.pages` / `library.sites` / `library.feed` / `library.rename` | 必需                                 |
-| `notes`       | `note.save` / `note.open`、`annotations.toCard`、`clip.targets` / `clip.uploadImage` / `clip.start` / `clip.open`       | 必需                                 |
-| `tools`       | 对话时使用桌面对话的同一份应用工具（ToolRegistry、Skill、MCP、插件工具）                                                | 可选，授权弹窗里默认勾选；设置里可关 |
+| scope         | 方法                                                                                                                                                                                                                          | 授予                                 |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `chat`        | `ai.run.*`、`chat.history` / `chat.sessions` / `chat.session` / `chat.delete` / `chat.open`、`models.list`                                                                                                                    | 必需                                 |
+| `annotations` | `annotations.list` / `annotations.sync`，伴读库的 `library.pages` / `library.sites` / `library.feed` / `library.rename`                                                                                                       | 必需                                 |
+| `notes`       | `note.save` / `note.open`、`annotations.toCard`、`clip.targets` / `clip.uploadImage` / `clip.start` / `clip.open`、`pdf.inspect` / `pdf.import` / `pdf.open`、`video.inspect` / `video.import` / `video.open`、`plugins.open` | 必需                                 |
+| `tools`       | 对话时使用桌面对话的同一份应用工具（ToolRegistry、Skill、MCP、插件工具）                                                                                                                                                      | 可选，授权弹窗里默认勾选；设置里可关 |
 
 不在 `METHOD_SCOPES` 表里的方法一律拒绝；`models.list` 只返回模型名，不外发服务商配置。
 
@@ -91,7 +91,12 @@
 - 正文提取：`article` / `main` 里文字最多的容器，取最内层段落级块按序编号；对话的 `[n]` 引用回链第 n 段。
 - 样式：Tailwind v4 + `@tau/themes` 的 `tokens.css` 内联进 shadow root（`:root` 改写为 `:host`、rem 换算 px，`@property` 另注入页面文档）；主题族与明暗跟随 Tau（未连接时暖纸 + 系统明暗）。
 - 页面笔记页签是扩展自己的页面 `note.html`（iframe，`web_accessible_resources`；伴读库的笔记抽屉嵌的是同一个页面）：Tau 编辑器在独立文档里运行（选区读取与浮层按普通页面工作，不受网页与 Shadow DOM 影响），只在打开该页签时加载。组件为基础集：段落、标题、列表与待办、引用、代码块、链接、分割线、行内格式与着色、下划线，斜杠菜单与格式工具条，粘贴 Markdown 自动转换（`src/note/kit.ts`）。草稿只由笔记页写入；内容脚本的摘录与「存为笔记」往待追加队列 `note-pending:<页面键>` 放 Markdown，笔记页转换成节点接到末尾。笔记页写草稿或存卡片时顺带记 `note-meta:<页面键>`（页面标题与时间），供伴读库的笔记汇总；连接状态与主题经后台写入的 `companion.status` 读取。
-- 扩展页面经 `runtime.sendMessage`（`page-rpc`）调后台；后台按发送方页面路径（`extensionPageOf`：`/note.html`、`/library.html`）只放行各自白名单里的方法（`EXTENSION_PAGE_METHODS`），内容脚本与别的扩展页面一律拒绝。
+- 扩展页面经 `runtime.sendMessage`（`page-rpc`）调后台；后台按发送方页面路径（`extensionPageOf`：`/note.html`、`/library.html`、`/handoff.html`）只放行各自白名单里的方法（`EXTENSION_PAGE_METHODS`），内容脚本与别的扩展页面一律拒绝。
+- 在线 PDF 入口不新增浏览器权限：后台启动时扫描已有标签页，并按 `tabs.onUpdated` / `onActivated` 的标签页代次维护 `handoff.html` 弹窗和 `PDF` 角标。普通网页图标直接联系内容脚本切换面板，不依赖 worker 内存中的端口登记；没有接收方时检查响应类型，非 HTML 页进入交接，扩展重载后的 HTML 页提示刷新。学术摘要页通过 `citation_pdf_url` 提供面板内的 PDF 入口。
+- `pdf.import` 与 `video.import` 携带检查阶段的 `connectionId`，受理时固定资料库连接和位置身份，提交前复核同一连接与目标存活。PDF 副本由扩展后台完整编排下载和导入，逐块限制实际字节数（≤ 40 MB）并设置响应与下载截止时间；popup 关闭不取消已受理任务，本机状态只保留进度与结果，不保存文件字节。主进程校验 PDF 文件头，文件写入受库执行上下文保护，建档和流水同事务提交，失败清理未提交文件；成功后广播 PDF 集合变化。
+- 视频交接复用已启用的 `pluginVideoRelay` 提供方或直链 `remote`。提供方启动、解析失败与确实没有匹配插件分别反馈，可重新检查；查重优先使用精确谱系，并比较结构化视频身份，B 站历史笔记按 `bvid + cid` 区分分 P，结果限制在匹配后应用。`video_note`、`project_item`、可选页面笔记及 `saved_from` 谱系同事务提交，并广播项目和父目录变化。PDF、视频与插件页的导航请求保留在主进程，主窗口宿主就绪后补拉，核对连接身份并确认消费，窗口加载或重载不丢请求。
+- 含 `<video>` 的网页通过限定父窗口及来源的 `postMessage` 同步有限播放秒数。笔记支持一键 / `Alt+T` 插入时间链接，按编辑器链接操作保留旧链接边界，代码块后的时间戳进入段落；普通点击仅在相同业务页面就地 seek，⌘/Ctrl 点击保留外部打开。切入视频交接前等待笔记刷新确认，复制快照合并草稿和待追加摘录并保留本机原内容；存卡片只清理仍与提交快照相同的草稿，保存期间的新编辑继续保留。
+
 - Esc 仲裁：页内浮层自建 LIFO 栈，无浮层时不拦截网页的 Esc；`⌥J`（manifest `commands`）与工具栏按钮切换面板。
 - 选区快答：解释 / 翻译这类短问在选区下方就地气泡回答，气泡底部「在面板继续」接入浮窗面板；整页提问与多轮对话都在面板里。
 - 浮窗面板的对话页签顶部是会话条（`SessionNav`，独立会话条并入页签行，可查看全部），空对话时显示「最近聊过」两条。

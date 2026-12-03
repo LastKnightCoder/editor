@@ -184,3 +184,23 @@ it("跨桥只给自有错误附码，未知同名同code异常保原name/message
     videoHostFailureData(new VideoHostFailure("providerMissing", { pluginId: "raw-id" }))
   ).toMatchObject({ code: "providerMissing", params: { pluginId: "raw-id" } });
 });
+
+it("等待就绪不会把启动中的空提供方误报为未安装，取消后不影响下一次等待", async () => {
+  const relay = new PluginVideoRelay();
+  const host = window(91);
+  relay.connect(host, "starting");
+  const first = new AbortController();
+  const cancelled = relay.waitUntilReady(first.signal);
+  first.abort();
+  await expect(cancelled).rejects.toThrow("尚未就绪");
+  const pending = relay.waitUntilReady(new AbortController().signal);
+  relay.publish(91, "starting", { ready: false, providers: [] });
+  relay.publish(91, "starting", {
+    ready: true,
+    providers: [{ id: "video.provider", name: "Video" }],
+  });
+  expect(await pending).toEqual({
+    ready: true,
+    providers: [{ id: "video.provider", name: "Video" }],
+  });
+});

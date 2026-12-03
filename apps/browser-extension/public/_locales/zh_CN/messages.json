@@ -10,5 +10,8 @@
   },
   "openLibrary": {
     "message": "打开伴读库：所有标注过的网页"
+  },
+  "refreshPage": {
+    "message": "请刷新网页后打开 Tau 伴读"
   }
 }

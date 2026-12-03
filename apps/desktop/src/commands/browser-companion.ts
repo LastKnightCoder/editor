@@ -1,6 +1,10 @@
 import { invoke } from "@/electron";
 import { withModule } from "./module-init";
-import type { BrowserCompanionSnapshot, PairPrompt } from "@/types/browser-companion";
+import type {
+  BrowserCompanionSnapshot,
+  PairPrompt,
+  PendingCompanionHandoff,
+} from "@/types/browser-companion";
 import type { CompanionScope } from "@tau/shared/browser-companion";
 import type { ChatSessionMessage } from "@tau/shared/chat-core";
 
@@ -12,6 +16,12 @@ export const getBrowserCompanionSnapshot = () =>
 
 export const getPendingPairPrompts = () =>
   request<PairPrompt[]>("browser-companion:pending-prompts");
+
+export const getPendingCompanionHandoffs = () =>
+  request<PendingCompanionHandoff[]>("browser-companion:pending-handoffs");
+
+export const acknowledgeCompanionHandoff = (id: string) =>
+  request<void>("browser-companion:ack-handoff", id);
 
 export const decidePairPrompt = (requestId: string, allow: boolean, scopes: CompanionScope[]) =>
   request<void>("browser-companion:pair-decide", requestId, allow, scopes);

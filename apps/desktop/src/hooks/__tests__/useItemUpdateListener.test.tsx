@@ -137,3 +137,20 @@ it.runIf(process.env.TAU_PROJECT_TREE_STRESS === "1")(
     expect(getProjectItemById).toHaveBeenCalledTimes(pending.length);
   }
 );
+
+it("PDF 与项目写通知只失效所属资料库的集合和项目树", async () => {
+  const keys = [
+    ["pdfs", "library", "a"],
+    ["projects", "detail", 7],
+    ["projects", "tree", 7, "a", "old"],
+  ] as const;
+  for (const key of keys) client.setQueryData(key, { cached: true });
+  const pdfUpdated = handlers.get("pdf:updated");
+  const projectUpdated = handlers.get("project:updated");
+  if (!pdfUpdated || !projectUpdated) throw new Error("集合变化监听未安装");
+  await pdfUpdated({}, { databaseName: "other" });
+  expect(client.getQueryState(keys[0])?.isInvalidated).toBe(false);
+  await pdfUpdated({}, { databaseName: "a.db" });
+  await projectUpdated({}, { databaseName: "a.db", projectId: 7 });
+  for (const key of keys) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+});

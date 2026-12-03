@@ -1,6 +1,7 @@
 import { KeyedQueue } from "./keyed-queue";
 import { storageGet } from "../shared/chrome-storage";
 import type { Descendant } from "slate";
+import { EMPTY_NOTE } from "../note/draft";
 import {
   noteDraftKey,
   noteMetaKey,
@@ -11,6 +12,15 @@ import {
 /** 同一页的生产者与消费者都经 service worker 串行提交。 */
 export class NoteQueue {
   private readonly queue = new KeyedQueue();
+
+  clearSavedDraft(url: string, expected: Descendant[]): Promise<boolean> {
+    return this.queue.run(notePendingKey(url), async () => {
+      const current = await storageGet<Descendant[]>(noteDraftKey(url));
+      if (JSON.stringify(current) !== JSON.stringify(expected)) return false;
+      await chrome.storage.local.set({ [noteDraftKey(url)]: EMPTY_NOTE });
+      return true;
+    });
+  }
 
   append(url: string, markdown: string) {
     const key = notePendingKey(url);

@@ -69,6 +69,16 @@ import {
   saveNote,
   syncAnnotations,
 } from "./library";
+import {
+  importPdf,
+  importVideo,
+  inspectPdf,
+  inspectVideo,
+  openPdf,
+  openPlugins,
+  openVideoNote,
+} from "./handoff";
+import { handoffNavigation } from "./handoff-navigation";
 import { ClipRendererBridge } from "./clip";
 import {
   validateClipOpenParams,
@@ -531,6 +541,20 @@ class BrowserCompanionModule {
         win?.webContents.send("browser-companion:open-clip", target);
         return { ok: true };
       }
+      case COMPANION_METHODS.pdfInspect:
+        return inspectPdf(params);
+      case COMPANION_METHODS.pdfImport:
+        return importPdf(params);
+      case COMPANION_METHODS.pdfOpen:
+        return openPdf(params);
+      case COMPANION_METHODS.videoInspect:
+        return inspectVideo(params);
+      case COMPANION_METHODS.videoImport:
+        return importVideo(params);
+      case COMPANION_METHODS.videoOpen:
+        return openVideoNote(params);
+      case COMPANION_METHODS.pluginsOpen:
+        return openPlugins(params);
       default:
         throw new Error(`未知方法：${method}`);
     }
@@ -605,6 +629,17 @@ class BrowserCompanionModule {
   }
 
   private registerIpc(): void {
+    ipcMain.handle("browser-companion:pending-handoffs", event => {
+      fromMainWindow(event);
+      const [win] = getMainWindows();
+      return win?.webContents === event.sender ? handoffNavigation.pending() : [];
+    });
+    ipcMain.handle("browser-companion:ack-handoff", (event, id: string) => {
+      fromMainWindow(event);
+      const [win] = getMainWindows();
+      if (win?.webContents === event.sender && typeof id === "string")
+        handoffNavigation.acknowledge(id);
+    });
     ipcMain.handle("browser-companion:snapshot", event => {
       fromMainWindow(event);
       return this.snapshot();

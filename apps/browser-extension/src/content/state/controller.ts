@@ -24,6 +24,7 @@ import { storageGet, storageSet } from "../../shared/chrome-storage";
 
 import { BackgroundBridge } from "../bridge";
 import { readBlocks } from "../page/extract";
+import { findAcademicPdfMeta } from "../page/media";
 import { PageAnnotations } from "./annotations";
 import { configureToolInteractions, registerInteractionRenderers } from "@tau/chat-ui/conversation";
 import { PageChat, QUICK_REQUEST_LABELS } from "./chat";
@@ -61,6 +62,14 @@ export class CompanionController {
   /** 快答气泡对应的原文，「存为批注」时用 */
   private bubbleRange: Range | null = null;
   private disposers: Array<() => void> = [];
+  private noteFlusher: (() => Promise<void>) | undefined;
+
+  registerNoteFlusher(flush: () => Promise<void>): () => void {
+    this.noteFlusher = flush;
+    return () => {
+      if (this.noteFlusher === flush) this.noteFlusher = undefined;
+    };
+  }
 
   constructor(private readonly host: HTMLElement) {
     this.bridge = new BackgroundBridge({
@@ -102,6 +111,18 @@ export class CompanionController {
   }
 
   async start(): Promise<void> {
+    const onAction = (
+      message: { kind?: string },
+      sender: chrome.runtime.MessageSender,
+      reply: (result: unknown) => void
+    ) => {
+      if (message?.kind !== "tau:toggle-companion" || sender.id !== chrome.runtime.id) return false;
+      this.togglePanel();
+      reply({ html: true });
+      return false;
+    };
+    chrome.runtime.onMessage.addListener(onAction);
+    this.disposers.push(() => chrome.runtime.onMessage.removeListener(onAction));
     // 审批条与提问卡与桌面同一套，状态取自本页对话
     configureToolInteractions(createInteractionHost(this.chat));
     registerInteractionRenderers();
@@ -201,7 +222,7 @@ export class CompanionController {
       return;
     }
     this.url = location.href;
-    setState({ pageUrl: this.url, annotations: [], unlocated: [] });
+    setState({ pageUrl: this.url, annotations: [], unlocated: [], handoffView: null });
     this.bridge.setPage(this.url);
     this.chat.setPage(this.url);
     this.clip.setPage(this.url);
@@ -225,6 +246,23 @@ export class CompanionController {
       }, MUTATION_DEBOUNCE_MS);
     });
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    const metadataSnapshot = () => JSON.stringify([document.title, findAcademicPdfMeta(document)]);
+    let metadata = metadataSnapshot();
+    const metadataObserver = new MutationObserver(() => {
+      const next = metadataSnapshot();
+      if (metadata === next) return;
+      metadata = next;
+      setState(state => ({ layoutVersion: state.layoutVersion + 1 }));
+    });
+    if (document.head)
+      metadataObserver.observe(document.head, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["name", "content"],
+      });
+    this.disposers.push(() => metadataObserver.disconnect());
 
     const poll = setInterval(() => {
       if (location.href !== this.url) this.onUrlChange();
@@ -568,7 +606,7 @@ export class CompanionController {
   }
 
   openClip(): void {
-    setState({ panelOpen: true, hiddenOnSite: false });
+    setState({ panelOpen: true, hiddenOnSite: false, handoffView: null });
     patchClip({ open: true });
     this.dismissCoach();
     const { state } = getState().status;
@@ -581,9 +619,48 @@ export class CompanionController {
     patchClip({ open: false, picking: false });
   }
 
+  openPdfHandoff(): void {
+    patchClip({ open: false, picking: false });
+    setState({ panelOpen: true, hiddenOnSite: false, handoffView: "pdf" });
+    this.dismissCoach();
+    const { state } = getState().status;
+    if (state === "unpaired" || state === "offline" || state === "revoked")
+      void this.bridge.call("connect", undefined);
+  }
+
+  openVideoHandoff(): void {
+    const url = this.url;
+    void Promise.resolve(this.noteFlusher?.())
+      .then(() => {
+        if (url !== this.url) return;
+        patchClip({ open: false, picking: false });
+        setState({ panelOpen: true, hiddenOnSite: false, handoffView: "video" });
+        this.dismissCoach();
+        const { state } = getState().status;
+        if (state === "unpaired" || state === "offline" || state === "revoked")
+          void this.bridge.call("connect", undefined);
+      })
+      .catch(error => {
+        console.warn("[browser-companion] 同步页面笔记失败", error);
+        showToast(actionsTranslator.t("toast.appendFailed"));
+      });
+  }
+
+  closeHandoff(): void {
+    setState({ handoffView: null });
+  }
+
+  callRpc<T>(method: string, params?: unknown): Promise<T> {
+    return this.bridge.call("rpc", { method, params }) as Promise<T>;
+  }
+
+  pdfImportState(url: string) {
+    return this.bridge.call("pdf.importState", { url });
+  }
+
   closePanel(): void {
     patchClip({ picking: false });
-    setState({ panelOpen: false });
+    setState({ panelOpen: false, handoffView: null });
   }
 
   setTab(tab: PanelTab): void {

@@ -5,6 +5,8 @@
  */
 import {
   COMPANION_METHODS,
+  type PdfImportParams,
+  type PdfImportResult,
   type AnnotationToCardParams,
   type CompanionRunStartResult,
 } from "@tau/shared/browser-companion";
@@ -16,6 +18,9 @@ import {
   type ConnectionStatus,
 } from "../shared/messages";
 import { NoteQueue } from "./note-queue";
+import { downloadPdfBase64 } from "./pdf";
+import { pdfHandoffKey, type PdfHandoffState } from "../shared/pdf-handoff-state";
+import { storageGet } from "../shared/chrome-storage";
 import type { PendingExcerpt } from "../shared/note-storage";
 import type { Descendant } from "slate";
 import type { AnnotationStore } from "./annotation-store";
@@ -41,13 +46,25 @@ const RPC_PASSTHROUGH = new Set<string>([
   COMPANION_METHODS.clipUploadImage,
   COMPANION_METHODS.clipStart,
   COMPANION_METHODS.clipOpen,
+  COMPANION_METHODS.pdfInspect,
+  COMPANION_METHODS.pdfImport,
+  COMPANION_METHODS.pdfOpen,
+  COMPANION_METHODS.videoInspect,
+  COMPANION_METHODS.videoImport,
+  COMPANION_METHODS.videoOpen,
+  COMPANION_METHODS.pluginsOpen,
 ]);
 
-export type ExtensionPage = "note" | "library";
+export type ExtensionPage = "note" | "library" | "handoff";
 
 /** 扩展自己的页面可经 runtime.sendMessage 调用的方法：Tau 方法透传，annotations.load 走本机缓存 */
 const EXTENSION_PAGE_METHODS: Readonly<Record<ExtensionPage, ReadonlySet<string>>> = {
-  note: new Set(["note.commitPending", COMPANION_METHODS.noteSave, COMPANION_METHODS.noteOpen]),
+  note: new Set([
+    "note.commitPending",
+    "note.clearSavedDraft",
+    COMPANION_METHODS.noteSave,
+    COMPANION_METHODS.noteOpen,
+  ]),
   library: new Set([
     COMPANION_METHODS.libraryPages,
     COMPANION_METHODS.librarySites,
@@ -59,11 +76,21 @@ const EXTENSION_PAGE_METHODS: Readonly<Record<ExtensionPage, ReadonlySet<string>
     "note.append",
     "annotations.load",
   ]),
+  handoff: new Set([
+    COMPANION_METHODS.pdfInspect,
+    COMPANION_METHODS.pdfImport,
+    COMPANION_METHODS.pdfOpen,
+    "pdf.importState",
+    "connect",
+    "connect.after-launch",
+    "library.open",
+  ]),
 };
 
 const EXTENSION_PAGE_PATHS: Record<string, ExtensionPage> = {
   "/note.html": "note",
   "/library.html": "library",
+  "/handoff.html": "handoff",
 };
 
 /** 认出发消息的是本扩展的哪个页面；内容脚本的 sender.url 是网页地址，扩展页面才是扩展协议 */
@@ -118,6 +145,8 @@ export class CompanionHub {
     }
   >();
   private readonly noteQueue = new NoteQueue();
+  private readonly pdfImports = new Map<string, Promise<PdfImportResult>>();
+  private readonly pdfStateOwners = new Map<string, string>();
   private toolSeq = 0;
   private connection!: CompanionConnection;
   private annotations!: AnnotationStore;
@@ -155,6 +184,10 @@ export class CompanionHub {
   ): Promise<unknown> {
     if (!EXTENSION_PAGE_METHODS[page].has(method)) throw new Error(`不支持的方法：${method}`);
     if (method === "note.append") return this.appendNote(params);
+    if (method === "note.clearSavedDraft") {
+      const { url, expected } = params as { url: string; expected: Descendant[] };
+      return this.noteQueue.clearSavedDraft(url, expected);
+    }
     if (method === "note.commitPending") {
       const { url, expected, draft, title } = params as {
         url: string;
@@ -166,8 +199,71 @@ export class CompanionHub {
     }
     if (method === "annotations.load")
       return this.annotations.load((params as { url: string }).url);
+    if (method === "pdf.importState") return this.pdfImportState(params);
+    if (method === COMPANION_METHODS.pdfImport) return this.importPdf(params);
+    if (method === "connect") return this.connection.connect();
+    if (method === "connect.after-launch") return this.connection.connectAfterLaunch();
+    if (method === "library.open")
+      return this.library.open((params as { page?: string } | undefined)?.page);
     if (method === COMPANION_METHODS.annotationsToCard) return this.toCard(params);
-    return this.connection.request(method, params, RPC_TIMEOUT_MS);
+    const timeout =
+      method === COMPANION_METHODS.pdfImport || method === COMPANION_METHODS.videoImport
+        ? CLIP_RPC_TIMEOUT_MS
+        : RPC_TIMEOUT_MS;
+    return this.connection.request(method, params, timeout);
+  }
+
+  private async pdfImportState(raw: unknown): Promise<PdfHandoffState | null> {
+    const url = (raw as { url: string }).url;
+    const key = pdfHandoffKey(url);
+    const stored = await storageGet<PdfHandoffState>(key);
+    if (
+      stored?.state === "running" &&
+      !this.pdfImports.has(`${stored.connectionId}:${pageKeyOf(url)}`)
+    ) {
+      const failed: PdfHandoffState = { state: "failed", error: "扩展后台已重启，请重新操作" };
+      await chrome.storage.local.set({ [key]: failed });
+      return failed;
+    }
+    return stored ?? null;
+  }
+
+  private importPdf(raw: unknown): Promise<PdfImportResult> {
+    const params = raw as PdfImportParams;
+    const identity = `${params.connectionId}:${pageKeyOf(params.url)}`;
+    const existing = this.pdfImports.get(identity);
+    if (existing) return existing;
+    const key = pdfHandoffKey(params.url);
+    this.pdfStateOwners.set(key, identity);
+    const writeState = async (state: PdfHandoffState) => {
+      if (this.pdfStateOwners.get(key) !== identity) return;
+      await chrome.storage.local
+        .set({ [key]: state })
+        .catch(error => console.warn("[browser-companion] 保存 PDF 交接状态失败", error));
+    };
+    const pending = (async () => {
+      try {
+        await writeState({ state: "running", connectionId: params.connectionId });
+        const dataBase64 =
+          params.mode === "upload" ? await downloadPdfBase64(params.url) : undefined;
+        const result = await this.connection.request<PdfImportResult>(
+          COMPANION_METHODS.pdfImport,
+          { ...params, dataBase64 },
+          CLIP_RPC_TIMEOUT_MS
+        );
+        await writeState({ state: "done", result });
+        return result;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await writeState({ state: "failed", error: message });
+        throw error;
+      } finally {
+        this.pdfImports.delete(identity);
+        if (this.pdfStateOwners.get(key) === identity) this.pdfStateOwners.delete(key);
+      }
+    })();
+    this.pdfImports.set(identity, pending);
+    return pending;
   }
 
   private appendNote(raw: unknown) {
@@ -304,12 +400,15 @@ export class CompanionHub {
       }
       case "library.open":
         return this.library.open((params as { page?: string } | undefined)?.page);
+      case "pdf.importState":
+        return this.pdfImportState(params);
       case "rpc": {
         const request = params as { method: string; params?: unknown };
         if (!RPC_PASSTHROUGH.has(request.method))
           throw new Error(`不支持的方法：${request.method}`);
         if (request.method === COMPANION_METHODS.annotationsToCard)
           return this.toCard(request.params);
+        if (request.method === COMPANION_METHODS.pdfImport) return this.importPdf(request.params);
         // 先登记 runId 再发起，避免漏掉最早的事件
         const runId = (request.params as { runId?: unknown } | undefined)?.runId;
         const starting = request.method === COMPANION_METHODS.runStart && typeof runId === "string";
@@ -321,7 +420,9 @@ export class CompanionHub {
         try {
           const timeout =
             request.method === COMPANION_METHODS.clipStart ||
-            request.method === COMPANION_METHODS.clipUploadImage
+            request.method === COMPANION_METHODS.clipUploadImage ||
+            request.method === COMPANION_METHODS.pdfImport ||
+            request.method === COMPANION_METHODS.videoImport
               ? CLIP_RPC_TIMEOUT_MS
               : RPC_TIMEOUT_MS;
           const result = await this.connection.request(request.method, request.params, timeout);

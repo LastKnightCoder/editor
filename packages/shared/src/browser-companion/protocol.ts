@@ -66,6 +66,14 @@ export const COMPANION_METHODS = {
   clipStart: "clip.start",
   clipEvent: "clip.event",
   clipOpen: "clip.open",
+  // 在线 PDF 与视频送到 Tau
+  pdfInspect: "pdf.inspect",
+  pdfImport: "pdf.import",
+  pdfOpen: "pdf.open",
+  videoInspect: "video.inspect",
+  videoImport: "video.import",
+  videoOpen: "video.open",
+  pluginsOpen: "plugins.open",
   // 伴读库（跨页面的管理视角）
   libraryPages: "library.pages",
   librarySites: "library.sites",
@@ -101,6 +109,13 @@ export const METHOD_SCOPES: Readonly<Record<string, CompanionScope>> = {
   [COMPANION_METHODS.clipUploadImage]: "notes",
   [COMPANION_METHODS.clipStart]: "notes",
   [COMPANION_METHODS.clipOpen]: "notes",
+  [COMPANION_METHODS.pdfInspect]: "notes",
+  [COMPANION_METHODS.pdfImport]: "notes",
+  [COMPANION_METHODS.pdfOpen]: "notes",
+  [COMPANION_METHODS.videoInspect]: "notes",
+  [COMPANION_METHODS.videoImport]: "notes",
+  [COMPANION_METHODS.videoOpen]: "notes",
+  [COMPANION_METHODS.pluginsOpen]: "notes",
 };
 
 export const RPC_FRAME = {
@@ -504,3 +519,103 @@ export interface LibraryRenameParams {
 
 /** 从 Tau 打开网页划线时附在 URL 上的 hash（桌面 excerpt 同值） */
 export const WEB_HIGHLIGHT_HASH = "tau-hl";
+
+// ———————— 在线 PDF 与视频送到 Tau ————————
+
+/** 扩展端下载 PDF 副本经本机 WebSocket 传给 Tau 的单文件字节上限（Base64 后低于 64MB 帧上限） */
+export const PDF_UPLOAD_MAX_BYTES = 40 * 1024 * 1024;
+
+export type PdfImportMode = "remote" | "upload";
+
+export interface PdfExistingRecord {
+  id: number;
+  fileName: string;
+  isLocal: boolean;
+  pageCount: number | null;
+  lastPage: number | null;
+  annotationCount: number;
+  tags: string[];
+}
+
+export interface PdfInspectParams {
+  url: string;
+}
+
+export interface PdfInspectResult {
+  connectionId: string;
+  existing: PdfExistingRecord | null;
+  recentTags: string[];
+}
+
+export interface PdfImportParams {
+  url: string;
+  connectionId: string;
+  fileName?: string;
+  mode?: PdfImportMode;
+  /** mode === "upload" 时携带 PDF 原文 Base64（扩展以浏览器登录态拉取） */
+  dataBase64?: string;
+  tags?: string[];
+}
+
+export interface PdfImportResult {
+  pdfId: number;
+  connectionId: string;
+  fileName: string;
+  isLocal: boolean;
+}
+
+export interface PdfOpenParams {
+  pdfId: number;
+  connectionId?: string;
+}
+
+export interface VideoExistingRecord {
+  videoNoteId: number;
+  projectId: number;
+  itemId: number;
+  projectTitle: string;
+  title: string;
+  noteCount: number;
+}
+
+export interface VideoInspectParams {
+  url: string;
+}
+
+export interface VideoInspectResult {
+  connectionId: string;
+  provider: { id: string; name: string } | null;
+  providerError?: string;
+  isDirectVideo: boolean;
+  projects: ClipProjectOption[];
+  existing: VideoExistingRecord[];
+}
+
+export interface VideoImportParams {
+  url: string;
+  connectionId: string;
+  title?: string;
+  projectId: number;
+  parentProjectItemId?: number;
+  /** 可选同步本页页面笔记（编辑器原生 Slate 节点）为视频笔记正文 */
+  noteNodes?: unknown[];
+  noteTitle?: string;
+}
+
+export interface VideoImportResult {
+  videoNoteId: number;
+  projectId: number;
+  itemId: number;
+  connectionId: string;
+  title: string;
+}
+
+export interface VideoOpenParams {
+  projectId: number;
+  itemId: number;
+  connectionId?: string;
+}
+
+export interface PluginsOpenParams {
+  tab?: string;
+}

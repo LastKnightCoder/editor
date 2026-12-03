@@ -45,5 +45,7 @@
   "chat.missing": "这段对话已不存在",
   "chat.missingHint": "可能已在浏览器伴读里开始了新的对话。",
   "chat.continue": "继续这段对话请回到网页里的伴读面板",
-  "pair.extensionVersion": "Tau 伴读 {{version}}"
+  "pair.extensionVersion": "Tau 伴读 {{version}}",
+  "handoff.libraryChanged": "资料库已切换，内容已保存在原资料库，请切回后打开",
+  "handoff.openFailed": "打开交接目标失败，请重试"
 }

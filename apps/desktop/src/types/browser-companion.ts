@@ -35,3 +35,13 @@ export interface PairPrompt {
   code: string;
   requestedAt: number;
 }
+
+export type CompanionHandoffTarget =
+  | { kind: "pdf"; pdfId: number; connectionId: string }
+  | { kind: "video"; projectId: number; itemId: number; connectionId: string }
+  | { kind: "plugins"; tab: string };
+
+export interface PendingCompanionHandoff {
+  id: string;
+  target: CompanionHandoffTarget;
+}

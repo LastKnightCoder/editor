@@ -48,6 +48,10 @@ export interface BackgroundMethods {
   };
   /** 打开伴读库（已开着就切过去），page 为要选中的页面键 */
   "library.open": { params: { page?: string }; result: void };
+  "pdf.importState": {
+    params: { url: string };
+    result: import("./pdf-handoff-state").PdfHandoffState | null;
+  };
 }
 
 export type BackgroundMethod = keyof BackgroundMethods;

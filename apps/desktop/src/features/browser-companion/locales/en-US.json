@@ -47,5 +47,7 @@
   "chat.missing": "This conversation is no longer available",
   "chat.missingHint": "A new conversation may have been started in the browser companion.",
   "chat.continue": "Return to the companion panel on the webpage to continue this conversation",
-  "pair.extensionVersion": "Tau Companion {{version}}"
+  "pair.extensionVersion": "Tau Companion {{version}}",
+  "handoff.libraryChanged": "The library changed. Your content was saved in the original library. Switch back to open it.",
+  "handoff.openFailed": "Could not open the saved content. Please retry."
 }

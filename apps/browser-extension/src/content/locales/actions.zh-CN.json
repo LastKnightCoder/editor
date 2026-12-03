@@ -77,5 +77,9 @@
   "source": "来源：",
   "toast.copyFailed": "未能复制 Markdown，请重试",
   "toast.appendFailed": "无法写入本页笔记，请检查扩展存储后重试",
-  "toast.openFailed": "无法打开卡片，请连接 Tau 后刷新标注"
+  "toast.openFailed": "无法打开卡片，请连接 Tau 后刷新标注",
+  "handoff.pdfShort": "送 PDF",
+  "handoff.pdfHint": "将本页对应 PDF 送到 Tau PDF 阅读器",
+  "handoff.videoShort": "视频笔记",
+  "handoff.videoHint": "将当前视频送到 Tau 视频笔记"
 }

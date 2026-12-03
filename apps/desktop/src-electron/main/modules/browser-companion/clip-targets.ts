@@ -38,7 +38,10 @@ const parseStringArray = (raw: unknown): string[] => {
   }
 };
 
-const topRecentTags = (db: Database.Database, table: "articles" | "cards"): string[] => {
+export const topRecentTags = (
+  db: Database.Database,
+  table: "articles" | "cards" | "pdfs"
+): string[] => {
   const where = table === "articles" ? "WHERE COALESCE(is_delete, 0) = 0" : "";
   const rows = db
     .prepare(`SELECT tags FROM ${table} ${where} ORDER BY update_time DESC LIMIT 120`)
@@ -56,16 +59,8 @@ const topRecentTags = (db: Database.Database, table: "articles" | "cards"): stri
   return result;
 };
 
-/** 查询可选目标与该 URL 已有归档 */
-export async function getClipTargets(
-  raw: unknown,
-  db: Database.Database
-): Promise<ClipTargetsResult> {
-  const value = (raw ?? {}) as Record<string, unknown>;
-  const url = normalizeWebPageUrl(String(value.url ?? ""));
-  if (!url) throw new Error("url 必须是 http(s) 地址");
-
-  // 1. 项目列表与文档树父节点（未归档，按最近打开与更新排序）
+/** 查询当前库中所有未归档文档树项目与可选挂靠目录（剪藏与视频笔记共用） */
+export function listClipProjects(db: Database.Database): ClipProjectOption[] {
   const projectRows = db
     .prepare(
       `SELECT id, title, children, last_open_time, update_time
@@ -96,7 +91,7 @@ export async function getClipTargets(
     });
   }
 
-  const projects: ClipProjectOption[] = projectRows.map(row => {
+  return projectRows.map(row => {
     const rootChildren = parseIntArray(row.children);
     const parents: ClipProjectParentOption[] = [];
     const visited = new Set<number>();
@@ -129,6 +124,18 @@ export async function getClipTargets(
       parents,
     };
   });
+}
+
+/** 查询可选目标与该 URL 已有归档 */
+export async function getClipTargets(
+  raw: unknown,
+  db: Database.Database
+): Promise<ClipTargetsResult> {
+  const value = (raw ?? {}) as Record<string, unknown>;
+  const url = normalizeWebPageUrl(String(value.url ?? ""));
+  if (!url) throw new Error("url 必须是 http(s) 地址");
+
+  const projects = listClipProjects(db);
 
   // 2. Notebook 列表（未归档）
   const notebookRows = db

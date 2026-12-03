@@ -45,5 +45,7 @@
   "chat.missing": "這段對話已不存在",
   "chat.missingHint": "可能已在瀏覽器伴讀裡開始了新的對話。",
   "chat.continue": "繼續這段對話請回到網頁裡的伴讀面板",
-  "pair.extensionVersion": "Tau 伴讀 {{version}}"
+  "pair.extensionVersion": "Tau 伴讀 {{version}}",
+  "handoff.libraryChanged": "資料庫已切換，內容已儲存在原資料庫，請切回後開啟",
+  "handoff.openFailed": "開啟交接目標失敗，請重試"
 }

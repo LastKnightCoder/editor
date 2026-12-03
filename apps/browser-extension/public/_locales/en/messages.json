@@ -10,5 +10,8 @@
   },
   "openLibrary": {
     "message": "Open the companion library: all annotated pages"
+  },
+  "refreshPage": {
+    "message": "Refresh this page to open Tau Companion"
   }
 }

@@ -1,21 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookmarkCheck,
   BookmarkPlus,
   EyeOff,
+  FileText,
   Library,
   MoreHorizontal,
   Pin,
+  Play,
   RotateCcw,
   X,
 } from "lucide-react";
 import { cn, IconButton } from "@tau/ui";
+import { detectVideoPlatform } from "../../shared/media";
+import { findAcademicPdfMeta } from "../page/media";
 import { useCompanion, type PanelTab } from "../state/store";
 import { useController, useEscLayer } from "./context";
 import { ChatTab } from "./ChatTab";
 import { AnnotationsTab } from "./AnnotationsTab";
 import { NoteTab } from "./NoteTab";
 import { ClipView } from "./ClipView";
+import { PdfHandoffView, VideoHandoffView } from "./HandoffViews";
 import { SessionNav } from "./SessionNav";
 import { useConnectionI18n } from "../i18n";
 import { useActionsI18n } from "../actions.i18n";
@@ -58,6 +63,7 @@ export function Panel() {
   const controller = useController();
   const open = useCompanion(state => state.panelOpen);
   const clipOpen = useCompanion(state => state.clip.open);
+  const handoffView = useCompanion(state => state.handoffView);
   const archived = useCompanion(state =>
     Boolean(state.clip.lastArchive || state.clip.targets?.archives.length)
   );
@@ -66,11 +72,21 @@ export function Panel() {
   const orbRatio = useCompanion(state => state.orbRatio);
   const status = useCompanion(state => state.status.state);
   const count = useCompanion(state => state.annotations.length);
+  const pageUrl = useCompanion(state => state.pageUrl);
+  useCompanion(state => state.layoutVersion);
   const [frame, setFrame] = useState<Frame | null>(null);
   const [menu, setMenu] = useState(false);
   const [pinned, setPinned] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
-  useEscLayer(open && !clipOpen, () => (menu ? setMenu(false) : controller.closePanel()));
+  const academicPdf = findAcademicPdfMeta(document);
+  const isVideoPage = useMemo(
+    () => detectVideoPlatform(pageUrl || location.href) !== null,
+    [pageUrl]
+  );
+
+  useEscLayer(open && !clipOpen && !handoffView, () =>
+    menu ? setMenu(false) : controller.closePanel()
+  );
 
   // 未固定时切到别的标签页就收起
   useEffect(() => {
@@ -154,6 +170,10 @@ export function Panel() {
     >
       {clipOpen ? (
         <ClipView onStartDrag={startDrag} />
+      ) : handoffView === "pdf" ? (
+        <PdfHandoffView key={pageUrl} onStartDrag={startDrag} />
+      ) : handoffView === "video" ? (
+        <VideoHandoffView key={pageUrl} onStartDrag={startDrag} />
       ) : (
         <>
           <header
@@ -171,6 +191,28 @@ export function Panel() {
                 <span className="flex-none">{statusInfo.label}</span>
               </small>
             </div>
+            {academicPdf && (
+              <button
+                type="button"
+                title={ta("handoff.pdfHint")}
+                onClick={() => controller.openPdfHandoff()}
+                className="bg-accent-soft text-accent-text text-tau-micro rounded-tau-sm inline-flex h-7 flex-none items-center gap-1 px-2 font-medium hover:opacity-85"
+              >
+                <FileText size={13} strokeWidth={1.9} />
+                <span>{ta("handoff.pdfShort")}</span>
+              </button>
+            )}
+            {!academicPdf && isVideoPage && (
+              <button
+                type="button"
+                title={ta("handoff.videoHint")}
+                onClick={() => controller.openVideoHandoff()}
+                className="bg-accent-soft text-accent-text text-tau-micro rounded-tau-sm inline-flex h-7 flex-none items-center gap-1 px-2 font-medium hover:opacity-85"
+              >
+                <Play size={13} strokeWidth={1.9} />
+                <span>{ta("handoff.videoShort")}</span>
+              </button>
+            )}
             <IconButton
               aria-label={archived ? ta("orb.clipped") : ta("orb.clip")}
               title={archived ? ta("orb.clipped") : ta("orb.clip")}
