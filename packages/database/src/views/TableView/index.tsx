@@ -426,7 +426,11 @@ const TableView: React.FC<TableViewProps> = memo(
         dragAnchor.current = null;
       };
       window.addEventListener("mouseup", release);
-      return () => window.removeEventListener("mouseup", release);
+      window.addEventListener("blur", release);
+      return () => {
+        window.removeEventListener("mouseup", release);
+        window.removeEventListener("blur", release);
+      };
     }, []);
 
     const handleSelectColumn = useMemoizedFn((columnId: string) => {

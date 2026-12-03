@@ -2,6 +2,7 @@ import React, { memo, useContext, useRef, useState } from "react";
 import { DatabaseFocusContext } from "../../../DatabaseFocusContext";
 import { useMemoizedFn } from "ahooks";
 import classNames from "classnames";
+import { isEditableTarget } from "@tau/ui";
 
 import {
   CellValue,
@@ -220,10 +221,20 @@ const Cell: React.FC<CellProps> = memo(
     });
 
     const handleMouseDown = useMemoizedFn((event: React.MouseEvent) => {
-      if (event.button !== 0 || !onPointerDown) return;
+      if (
+        event.button !== 0 ||
+        !onPointerDown ||
+        !(event.target instanceof Node) ||
+        !event.currentTarget.contains(event.target) ||
+        isEditableTarget(event.target)
+      ) {
+        return;
+      }
       wasSelected.current = isSelected && !edges && !event.shiftKey;
-      // Shift 扩展选区时不要顺带选中文字
-      if (event.shiftKey) event.preventDefault();
+      // 拖选和 Shift 扩展选区时阻止浏览器原生文本选中，避免波及虚拟列表上下行及外部正文
+      event.preventDefault();
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed) selection.removeAllRanges();
       onPointerDown(rowId, columnId, event.shiftKey);
     });
 
@@ -306,7 +317,7 @@ const Cell: React.FC<CellProps> = memo(
     return (
       <div
         className={classNames(
-          "h-full p-0",
+          "h-full p-0 select-none",
           isFrozen
             ? classNames(
                 "sticky",

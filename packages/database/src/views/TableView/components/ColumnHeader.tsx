@@ -181,7 +181,7 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
         ref={ref}
         data-frozen-col={isFrozen ? "true" : undefined}
         className={classNames(
-          "border-line-2 box-border h-10 border-r p-0 transition-[box-shadow,opacity,background-color,transform] duration-150 ease-linear",
+          "border-line-2 box-border h-10 border-r p-0 select-none transition-[box-shadow,opacity,background-color,transform] duration-150 ease-linear",
           isFrozen ? "sticky z-[21] bg-surface" : "relative",
           isFreezeEdge &&
             isScrolledX &&

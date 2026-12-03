@@ -86,4 +86,64 @@ describe("表格单元格编辑", () => {
     render("external", true);
     expect(container.querySelector('[data-testid="editor-value"]')!.textContent).toBe("external");
   });
+
+  // 回归：普通左键拖选多格未阻止 mousedown 默认行为时，浏览器原生文字选区会跨虚拟行选中上下行与外部正文
+  it("左键按下非编辑态单元格时阻止原生拖选并清空残留文本选区，且仍可二次点击进入编辑", () => {
+    const onPointerDown = vi.fn();
+    const onStartEditing = vi.fn();
+    const outside = document.createElement("p");
+    outside.textContent = "表格下方正文";
+    document.body.append(outside);
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(outside);
+      const selection = window.getSelection();
+      expect(selection).not.toBeNull();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(selection?.isCollapsed).toBe(false);
+
+      act(() =>
+        root.render(
+          <Cell
+            rowId="r1"
+            columnId="c1"
+            column={{ id: "c1", title: "列", type: "fake" }}
+            value="hello"
+            width={120}
+            isSelected
+            isEditing={false}
+            theme="light"
+            readonly={false}
+            plugin={plugin}
+            onSelect={vi.fn()}
+            onDoubleClick={vi.fn()}
+            onStartEditing={onStartEditing}
+            onStopEditing={onStopEditing}
+            onValueChange={onValueChange}
+            onColumnChange={vi.fn()}
+            onPointerDown={onPointerDown}
+          />
+        )
+      );
+
+      const cell = container.querySelector<HTMLElement>('[data-cell="r1:c1"]');
+      expect(cell).not.toBeNull();
+      const down = new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
+      act(() => {
+        cell?.dispatchEvent(down);
+      });
+
+      expect(down.defaultPrevented).toBe(true);
+      expect(selection?.rangeCount).toBe(0);
+      expect(onPointerDown).toHaveBeenCalledExactlyOnceWith("r1", "c1", false);
+
+      act(() => {
+        cell?.click();
+      });
+      expect(onStartEditing).toHaveBeenCalledExactlyOnceWith("r1", "c1");
+    } finally {
+      outside.remove();
+    }
+  });
 });

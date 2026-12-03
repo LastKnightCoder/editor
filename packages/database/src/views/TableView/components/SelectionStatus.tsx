@@ -64,7 +64,7 @@ const SelectionStatus = ({
   return (
     <div
       onMouseDown={event => event.stopPropagation()}
-      className="text-ink-3 text-tau-meta sticky left-0 flex h-8 w-fit max-w-full items-center gap-3.5 px-2.5"
+      className="text-ink-3 text-tau-meta sticky left-0 flex h-8 w-fit max-w-full items-center gap-3.5 px-2.5 select-none"
     >
       <span>
         {t("selection.size", { rows: range.rowIds.length, columns: range.columnIds.length })}
