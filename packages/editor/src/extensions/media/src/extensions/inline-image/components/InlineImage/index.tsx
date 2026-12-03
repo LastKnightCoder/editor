@@ -156,7 +156,7 @@ const InlineImageComponent: React.FC<InlineImageProps> = memo(props => {
           {failed ? (
             <span
               title={t("image.loadFailedUrl", { url })}
-              className="inline-grid h-full min-h-[1.5em] w-full min-w-[1.5em] place-items-center rounded-[4px] bg-[var(--ed-bg-sunken)] align-bottom text-[var(--ed-text-tertiary)]"
+              className="inline-grid h-full min-h-[1.5em] w-full min-w-[1.5em] place-items-center rounded-[4px] bg-[color-mix(in_srgb,var(--ed-bg-hover)_58%,transparent)] align-bottom text-[var(--ed-text-tertiary)] shadow-[inset_0_0_0_1px_var(--ed-border-soft)]"
             >
               <ImageOff size="0.9em" />
             </span>

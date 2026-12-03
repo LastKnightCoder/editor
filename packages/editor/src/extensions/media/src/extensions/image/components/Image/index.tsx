@@ -4,7 +4,7 @@ import { useMemoizedFn } from "ahooks";
 import { Transforms } from "slate";
 import { RenderElementProps, useReadOnly, useSlateStatic } from "slate-react";
 import { Button, Spinner, cn } from "@tau/ui";
-import { ImageOff } from "lucide-react";
+import { Image as ImageIcon, ImageOff } from "lucide-react";
 import { EditText } from "@tau/shared";
 import type { EditTextHandle } from "@tau/shared";
 
@@ -583,9 +583,9 @@ const Image: React.FC<React.PropsWithChildren<IImageProps>> = props => {
   const renderFrameContent = () => {
     if (status === "error") {
       return (
-        <div className="absolute inset-0 grid place-items-center bg-[var(--ed-bg-sunken)] p-4">
+        <div className="absolute inset-0 grid place-items-center rounded-[inherit] border border-dashed border-[var(--ed-border)] bg-[color-mix(in_srgb,var(--ed-bg-hover)_48%,transparent)] p-4">
           <div className="flex max-w-full flex-col items-center gap-1.5 text-center">
-            <span className="grid size-9 place-items-center rounded-full bg-[var(--ed-bg-surface)] text-[var(--ed-text-secondary)]">
+            <span className="grid size-9 place-items-center rounded-full bg-[var(--ed-bg-surface)] text-[var(--ed-text-secondary)] shadow-[inset_0_0_0_1px_var(--ed-border-soft)]">
               <ImageOff size={17} />
             </span>
             <span className="text-tau-body font-medium text-[var(--ed-text)]">
@@ -626,7 +626,15 @@ const Image: React.FC<React.PropsWithChildren<IImageProps>> = props => {
     return (
       <>
         {status === "loading" && (
-          <div className="absolute inset-0 animate-pulse bg-[var(--ed-bg-sunken)]" />
+          <div
+            aria-hidden="true"
+            className="ed-image-skeleton absolute inset-0 grid place-items-center overflow-hidden"
+          >
+            <ImageIcon
+              className="relative z-[1] size-[22px] text-[var(--ed-text-tertiary)] opacity-60"
+              strokeWidth={1.35}
+            />
+          </div>
         )}
         <ImageSlot
           key={`${reloadKey}:${displayUrl}`}
@@ -636,7 +644,7 @@ const Image: React.FC<React.PropsWithChildren<IImageProps>> = props => {
           crossOrigin="anonymous"
           draggable={false}
           className={cn(
-            "absolute inset-0 block h-full w-full object-contain transition-opacity duration-200",
+            "ease-tau-out absolute inset-0 block h-full w-full object-contain transition-opacity duration-[260ms]",
             status === "loaded" ? "opacity-100" : "opacity-0"
           )}
           onLoad={handleDisplayImageLoad}

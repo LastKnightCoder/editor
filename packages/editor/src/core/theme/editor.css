@@ -135,3 +135,43 @@
 .ed-inline-suggestion-anchor [data-slate-zero-width="n"] > br {
   display: none;
 }
+
+/* 图片加载占位（柔光扫影）：极浅纸面透明层 + 细内描边 + 105° 宣纸亮白扫光 */
+:root,
+[data-mode="light"] {
+  --ed-shimmer-peak: color-mix(in srgb, var(--ed-bg-surface) 78%, transparent);
+}
+
+[data-mode="dark"] {
+  --ed-shimmer-peak: color-mix(in srgb, var(--ed-text) 9%, transparent);
+}
+
+@keyframes ed-shimmer-sweep {
+  from {
+    transform: translateX(-115%);
+  }
+  to {
+    transform: translateX(115%);
+  }
+}
+
+.ed-image-skeleton {
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--ed-bg-hover) 58%, transparent);
+  box-shadow: inset 0 0 0 1px var(--ed-border-soft);
+}
+
+.ed-image-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 22%, var(--ed-shimmer-peak) 50%, transparent 78%);
+  animation: ed-shimmer-sweep 1.85s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ed-image-skeleton::after {
+    animation: none;
+  }
+}
