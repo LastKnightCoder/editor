@@ -6,21 +6,19 @@ import type { AggregateRegistry } from "../../../core/formula/aggregateRegistry"
 import {
   AGGREGATE_LABELS,
   aggregatesFor,
+  columnRefText,
   createFormulaContext,
   evaluateFooter,
+  exprToSource,
   formatScalar,
+  formulaErrorText,
+  parseFormula,
   type FormulaContext,
 } from "../../../core/formula";
 import type { DatabaseAggregateDefinition } from "../../../core/formula/aggregateRegistry";
-import { useDatabaseI18n } from "../../../i18n";
+import { useDatabaseI18n, type DatabaseT } from "../../../i18n";
 import FormulaBuilder from "../../../components/FormulaBuilder";
-import { checkFormula, createFormContext } from "../../../components/FormulaBuilder/check";
-import {
-  exprToForm,
-  formToExpr,
-  hasHole,
-  type FormulaForm,
-} from "../../../components/FormulaBuilder/model";
+import { checkFormula } from "../../../components/FormulaBuilder/check";
 
 interface FooterRowProps {
   formulaContext?: FormulaContext;
@@ -47,10 +45,11 @@ function formatResult(
   rows: RowData[],
   ctx: FormulaContext,
   pluginManager: PluginManager,
-  aggregateRegistry: AggregateRegistry
+  aggregateRegistry: AggregateRegistry,
+  t: DatabaseT
 ): { text: string; title?: string } {
   const result = evaluateFooter(column.id, spec, rows, ctx, aggregateRegistry);
-  if (!result.ok) return { text: "—", title: result.error.message };
+  if (!result.ok) return { text: "—", title: formulaErrorText(result.error, t) };
   const footer = result.value;
   // 算子未登记（扩展被移除）：显示为空，配置原样保留
   if (footer.kind === "unregistered") return { text: "" };
@@ -61,9 +60,10 @@ function formatResult(
   return { text: format ? format(footer.value, column) : formatScalar(footer.value, "number") };
 }
 
-/** 表尾组合公式：叶子是各列的汇总，例如「小计 · 求和 × 汇率」 */
+/** 表尾组合公式：叶子是各列的汇总，例如 round(sum([金额]) * 0.9, 2) */
 const FooterFormulaDialog: React.FC<{
   open: boolean;
+  ctx: FormulaContext;
   column: ColumnDef;
   spec: FooterSpec | undefined;
   columns: ColumnDef[];
@@ -71,72 +71,67 @@ const FooterFormulaDialog: React.FC<{
   pluginManager: PluginManager;
   onClose: () => void;
   onSave: (spec: FooterSpec) => void;
-}> = ({ open, column, spec, columns, rows, pluginManager, onClose, onSave }) => {
+}> = ({ open, ctx, column, spec, columns, rows, pluginManager, onClose, onSave }) => {
   const { t } = useDatabaseI18n();
-  // 没有组合公式时从本列的汇总开始，用户再往后加项；公式只认内置算子
-  const initial = (): FormulaForm => {
-    if (spec?.kind === "expr")
-      return exprToForm(spec.expr, undefined, createFormContext(columns, pluginManager, "footer"));
-    const ctx = createFormulaContext(columns, pluginManager);
+  const initialSource = () => {
+    if (spec?.kind === "expr") return exprToSource(spec.expr, columns, ctx);
     const specOp = spec?.kind === "aggregate" && isBuiltinOp(spec.op) ? spec.op : undefined;
     const op = specOp ?? aggregatesFor(ctx.resolveColumn(column.id)?.valueType ?? null)[0];
-    return { kind: "calc", terms: [{ value: { kind: "column", columnId: column.id, agg: op } }] };
+    return `${op}(${columnRefText(column, columns)})`;
   };
-  const [form, setForm] = useState<FormulaForm>(initial);
+  const [draft, setDraft] = useState<string | null>(null);
+  const source = draft ?? (open ? initialSource() : "");
   const [error, setError] = useState<string | null>(null);
+
+  const handleSave = () => {
+    if (draft === null && spec?.kind === "expr") return onClose();
+    const parsed = parseFormula(source, columns, "footer", ctx, t);
+    if (!parsed.ok) {
+      setError(parsed.error.message);
+      return;
+    }
+    const check = checkFormula(parsed.expr, "footer", columns, rows, pluginManager, undefined, t);
+    if (!check.ok) {
+      setError(check.message);
+      return;
+    }
+    onSave({ kind: "expr", expr: parsed.expr });
+  };
 
   return (
     <Dialog
       open={open}
       onOpenChange={next => !next && onClose()}
-      onAfterClose={() => {
-        setForm(initial());
-        setError(null);
-      }}
       title={t("table.footer.title")}
       context={column.title}
-      width={880}
+      width={820}
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => {
-              if (form?.kind === "unsupported" && spec?.kind === "expr") return onClose();
-              const expr = formToExpr(form, "footer");
-              if (hasHole(expr) || expr.kind === "hole") {
-                setError(t("formula.check.incomplete"));
-                return;
-              }
-              const check = checkFormula(expr, "footer", columns, rows, pluginManager);
-              if (!check.ok) {
-                setError(check.message);
-                return;
-              }
-              onSave({ kind: "expr", expr });
-            }}
-          >
+          <Button variant="primary" size="sm" onClick={handleSave}>
             {t("common.save")}
           </Button>
         </>
       }
     >
       <DialogBody>
-        <FormulaBuilder
-          scope="footer"
-          value={form}
-          onChange={next => {
-            setForm(next);
-            setError(null);
-          }}
-          columns={columns}
-          rows={rows}
-          pluginManager={pluginManager}
-          error={error}
-        />
+        {open && (
+          <FormulaBuilder
+            scope="footer"
+            source={source}
+            onChange={next => {
+              setDraft(next.source);
+              setError(null);
+            }}
+            columns={columns}
+            rows={rows}
+            pluginManager={pluginManager}
+            error={error}
+            onSubmit={handleSave}
+          />
+        )}
       </DialogBody>
     </Dialog>
   );
@@ -168,10 +163,12 @@ const FooterCell: React.FC<{
   }) => {
     const { t } = useDatabaseI18n();
     const [open, setOpen] = useState(false);
+    const [session, setSession] = useState(0);
     const [formulaOpen, setFormulaOpen] = useState(false);
     const display = useMemo(
-      () => (spec ? formatResult(column, spec, rows, ctx, pluginManager, aggregateRegistry) : null),
-      [column, spec, rows, ctx, pluginManager, aggregateRegistry]
+      () =>
+        spec ? formatResult(column, spec, rows, ctx, pluginManager, aggregateRegistry, t) : null,
+      [column, spec, rows, ctx, pluginManager, aggregateRegistry, t]
     );
     // 菜单按值类型过滤：内置保持「数值类 → 计数类」分组，扩展算子放最后一组
     const available = useMemo(
@@ -239,6 +236,7 @@ const FooterCell: React.FC<{
                 onValueChange={value => {
                   setOpen(false);
                   if (value === FORMULA_OPTION) {
+                    setSession(previous => previous + 1);
                     setFormulaOpen(true);
                     return;
                   }
@@ -259,6 +257,8 @@ const FooterCell: React.FC<{
               </Menu.RadioGroup>
             </Menu>
             <FooterFormulaDialog
+              key={session}
+              ctx={ctx}
               open={formulaOpen}
               column={column}
               spec={spec}

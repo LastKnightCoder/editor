@@ -227,6 +227,7 @@ export interface FieldCapabilities {
 export interface FieldConfigPanelProps<T> {
   config: T | undefined;
   onChange(config: T): void;
+  onSubmit?(): void;
   /** 正在编辑的列；新建时为 null */
   column: ColumnDef<T> | null;
   columns: ColumnDef[];

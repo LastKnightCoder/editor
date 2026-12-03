@@ -1,3 +1,5 @@
+import { formulaFailure } from "./diagnostic";
+import { evaluateFormulaCall } from "./functions";
 import type { Expr, FormulaContext, FormulaResult, Scalar } from "./types";
 
 const ok = (value: Scalar): FormulaResult => ({ ok: true, value });
@@ -18,15 +20,12 @@ export function evaluateExpr(
         return ok(node.value);
       case "column": {
         const ref = ctx.resolveColumn(node.columnId);
-        if (ref === undefined)
-          return { ok: false, error: { code: "missing-column", message: "引用的列已被删除" } };
-        if (ref === null)
-          return { ok: false, error: { code: "type", message: "这一列不能参与计算" } };
+        if (ref === undefined) return formulaFailure("missing-column", "formula.error.deleted");
+        if (ref === null) return formulaFailure("type", "formula.error.unusable");
         return ok(ref.read(row));
       }
       case "aggregate": {
-        if (!ctx.aggregate)
-          return { ok: false, error: { code: "bad-ref", message: "汇总只能用在表尾" } };
+        if (!ctx.aggregate) return formulaFailure("bad-ref", "formula.error.aggregateScope");
         return ctx.aggregate(node.columnId, node.op);
       }
       case "binary": {
@@ -45,7 +44,7 @@ export function evaluateExpr(
           case "*":
             return ok(finite(a * b));
           case "/":
-            if (b === 0) return { ok: false, error: { code: "div0", message: "除数为 0" } };
+            if (b === 0) return formulaFailure("div0", "formula.error.div0");
             return ok(finite(a / b));
         }
         return ok(null);
@@ -106,6 +105,22 @@ export function evaluateExpr(
           if (result.value !== null) text += String(result.value);
         }
         return ok(text);
+      }
+      case "call": {
+        if (node.fn === "coalesce") {
+          for (const arg of node.args) {
+            const result = visit(arg);
+            if (!result.ok || (result.value !== null && result.value !== "")) return result;
+          }
+          return ok(null);
+        }
+        const evaluatedArgs: Scalar[] = [];
+        for (const arg of node.args) {
+          const result = visit(arg);
+          if (!result.ok) return result;
+          evaluatedArgs.push(result.value);
+        }
+        return evaluateFormulaCall(node.fn, evaluatedArgs);
       }
     }
   };

@@ -1,9 +1,11 @@
+import { useDatabaseI18n } from "../../i18n";
 import React, { memo } from "react";
 import { Sigma } from "lucide-react";
 import type { CellPlugin, CellValue, ColumnDef } from "../../types";
 import type { FormulaColumnConfig } from "@tau/shared/database-types";
 import {
   formatScalar,
+  formulaErrorText,
   formulaConfigOf,
   formulaEnumOfColumn,
   formulaTagColor,
@@ -23,7 +25,12 @@ import {
 const outputOf = (column: ColumnDef) => formulaConfigOf(column).output;
 
 const Renderer: React.FC<{ value: CellValue; column: ColumnDef }> = memo(({ value, column }) => {
-  const error = isFormulaCell(value) ? value.error : undefined;
+  const { t } = useDatabaseI18n();
+  const error = isFormulaCell(value)
+    ? value.diagnostic
+      ? formulaErrorText(value.diagnostic, t)
+      : value.error
+    : undefined;
   const output = outputOf(column);
   const text = error ? "—" : formatScalar(scalarOf(value), output);
   const color = error ? null : formulaTagColor(column, scalarOf(value));

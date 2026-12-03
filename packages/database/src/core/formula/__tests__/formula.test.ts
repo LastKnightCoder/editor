@@ -120,7 +120,10 @@ describe("校验", () => {
       { kind: "binary", op: "*", left: col("title"), right: col("qty") },
       ctx
     );
-    expect(result).toEqual({ ok: false, error: { code: "type", message: "「乘」两边都要是数字" } });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "type", key: "formula.error.binaryType", values: { op: "*" } },
+    });
     expect(codeOf({ kind: "compare", op: ">", left: col("qty"), right: col("title") })).toBe(
       "type"
     );
@@ -197,9 +200,9 @@ describe("单行求值", () => {
   });
 
   it("除 0 与缺列只让这一格出错", () => {
-    expect(run({ kind: "binary", op: "/", left: col("qty"), right: lit(0) })).toEqual({
+    expect(run({ kind: "binary", op: "/", left: col("qty"), right: lit(0) })).toMatchObject({
       ok: false,
-      error: { code: "div0", message: "除数为 0" },
+      error: { code: "div0", key: "formula.error.div0" },
     });
     expect(run(col("ghost"))).toMatchObject({ ok: false, error: { code: "missing-column" } });
   });

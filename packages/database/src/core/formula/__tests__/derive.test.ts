@@ -89,8 +89,8 @@ describe("公式派生", () => {
     ];
     expect([...orderFormulaColumns(cyclic).cyclic].sort()).toEqual(["a", "b"]);
     const derived = getRowDeriver(cyclic, plugins())?.({ id: "x", n: 1 });
-    expect(derived?.a).toEqual({ value: null, error: "公式之间互相引用了" });
-    expect(derived?.bad).toEqual({ value: null, error: "还有没填完的地方" });
+    expect(derived?.a).toMatchObject({ value: null, diagnostic: { code: "cycle" } });
+    expect(derived?.bad).toMatchObject({ value: null, diagnostic: { code: "bad-ref" } });
     expect(derived?.ok).toEqual({ value: 1 });
   });
 
@@ -234,9 +234,9 @@ describe("保存前检查", () => {
   const manager = plugins();
 
   it("空位、成环与结果类型", () => {
-    expect(checkFormula({ kind: "hole" }, "row", columns, rows, manager)).toEqual({
+    expect(checkFormula({ kind: "hole" }, "row", columns, rows, manager)).toMatchObject({
       ok: false,
-      message: "先选择要计算的内容",
+      code: "bad-ref",
     });
     expect(
       checkFormula(
@@ -246,14 +246,14 @@ describe("保存前检查", () => {
         rows,
         manager
       )
-    ).toEqual({ ok: false, message: "还有没填完的地方" });
-    expect(checkFormula(col("priority"), "row", columns, rows, manager, "subtotal")).toEqual({
+    ).toMatchObject({ ok: false, code: "bad-ref" });
+    expect(checkFormula(col("priority"), "row", columns, rows, manager, "subtotal")).toMatchObject({
       ok: false,
-      message: "公式之间互相引用了",
+      code: "cycle",
     });
-    expect(checkFormula(lit(null), "row", columns, rows, manager)).toEqual({
+    expect(checkFormula(lit(null), "row", columns, rows, manager)).toMatchObject({
       ok: false,
-      message: "结果不能总是空",
+      code: "type",
     });
     expect(checkFormula(priorityExpr, "row", columns, rows, manager, "priority")).toMatchObject({
       ok: true,

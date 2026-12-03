@@ -1,1032 +1,846 @@
+import { formulaFunctionDocs, type FormulaFnDoc, type FormulaFnCategory } from "./catalog";
 import React, {
-  createContext,
   memo,
-  useContext,
+  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { Sparkles } from "lucide-react";
-import { produce } from "immer";
-import { cn, Menu } from "@tau/ui";
+import { FunctionSquare, Search, Sparkles } from "lucide-react";
+import { cn } from "@tau/ui";
 import type PluginManager from "../../PluginManager";
-import type { ColumnDef, RowData, SelectOption } from "../../types";
+import type { ColumnDef, RowData } from "../../types";
 import {
+  AGGREGATE_LABELS,
   aggregatesFor,
+  columnRefText,
   createFormulaContext,
-  formatScalar,
   enumTagColor,
+  formatScalar,
+  formulaErrorText,
   formulaEnumOf,
   getRowDeriver,
+  inspectFormulaCursor,
   isFormulaCell,
+  parseFormula,
   referencedColumns,
-  type BinaryOp,
+  tokenizeFormula,
   type Expr,
   type FormulaContext,
   type FormulaScope,
+  type ValueType,
 } from "../../core/formula";
 import { checkFormula, formulaColumnsWith } from "./check";
-import {
-  COMPARES,
-  MAX_NEST,
-  NO_VALUE,
-  emptyValue,
-  formToExpr,
-  hasHole,
-  newForm,
-  slotForFamily,
-  type CalcNode,
-  type Case,
-  type CompareFamily,
-  type Condition,
-  type ConcatNode,
-  type FormulaForm,
-  type IfNode,
-  type SlotKind,
-  type ValueNode,
-} from "./model";
-import { describeForm } from "./describe";
 import { generateFormula } from "./assist";
 import { useDatabaseSlots } from "../../DatabaseHostContext";
 import SelectList from "../../views/TableView/components/SelectList";
 import { useDatabaseI18n, type DatabaseMessageKey, type DatabaseT } from "../../i18n";
 
-type Path = (string | number)[];
+const PREVIEW_ROWS = 4;
+const editorTextClass =
+  "px-3 py-2.5 font-mono text-[13px] leading-[1.65] break-words whitespace-pre-wrap [scrollbar-gutter:stable]";
 
-const OPS: [BinaryOp, string, "add" | "sub" | "mul" | "div"][] = [
-  ["+", "+", "add"],
-  ["-", "−", "sub"],
-  ["*", "×", "mul"],
-  ["/", "÷", "div"],
-];
-const OP_SIGN = Object.fromEntries(OPS.map(([op, sign]) => [op, sign])) as Record<BinaryOp, string>;
+export interface FormulaDraftValue {
+  source: string;
+  expr: Expr | null;
+  output?: ValueType;
+  parseError?: string | null;
+}
 
-interface BuilderContextValue {
+export interface FormulaBuilderProps {
   scope: FormulaScope;
+  source: string;
+  onChange: (next: FormulaDraftValue) => void;
   columns: ColumnDef[];
-  ctx: FormulaContext;
-  pluginManager: PluginManager;
-  /** 可参与运算的列（不含正在编辑的公式列自身） */
-  usable: ColumnDef[];
-  familyOf: (columnId: string) => CompareFamily | undefined;
-  set: (path: Path, value: unknown) => void;
-  edit: <T>(path: Path, recipe: (node: T) => void) => void;
-}
-
-const BuilderContext = createContext<BuilderContextValue | null>(null);
-const useBuilder = () => {
-  const value = useContext(BuilderContext);
-  if (!value) throw new Error("FormulaBuilder context missing");
-  return value;
-};
-
-const getAt = (root: unknown, path: Path) =>
-  path.reduce<unknown>((node, key) => (node as Record<string | number, unknown>)[key], root);
-
-/* ───────── 样式 ───────── */
-
-const control =
-  "border-line-1 bg-surface rounded-tau-sm text-tau-body inline-flex h-8 shrink-0 items-center border";
-const pickerClass = cn(
-  control,
-  "hover:border-accent cursor-pointer gap-1.5 whitespace-nowrap pl-2.5 pr-2 transition-colors"
-);
-const Caret = () => <span className="text-ink-3 text-[10px]">▾</span>;
-const linkButton =
-  "text-ink-2 hover:bg-hover hover:text-ink-1 rounded-tau-sm text-tau-sm h-7 shrink-0 self-start px-2.5 transition-colors";
-const miniButton =
-  "text-ink-2 hover:bg-hover hover:text-ink-1 rounded-tau-sm text-tau-sm h-6 shrink-0 px-2 transition-colors";
-const removeButton =
-  "text-ink-3 hover:bg-hover hover:text-ink-1 rounded-tau-sm grid size-6 shrink-0 place-items-center text-[15px]";
-
-const ColumnIcon: React.FC<{ column: ColumnDef }> = ({ column }) => {
-  const { pluginManager } = useBuilder();
-  const Icon = pluginManager.getPlugin(column.type)?.Icon;
-  return Icon ? <Icon className="size-3.5" /> : null;
-};
-
-/* ───────── 菜单 ───────── */
-
-/** 「改成计算 / 条件」：到层数上限时变灰并提示拆列 */
-function nestItems(
-  t: DatabaseT,
-  depth: number,
-  slot: SlotKind,
-  onPick: (to: "calc" | "if") => void,
-  allowIf: boolean
-) {
-  if (slot !== "number" && slot !== "text") return null;
-  if (depth + 1 > MAX_NEST)
-    return (
-      <>
-        <Menu.Separator />
-        <Menu.Item disabled>{t("formula.nestLimit", { count: MAX_NEST })}</Menu.Item>
-      </>
-    );
-  return (
-    <>
-      <Menu.Separator />
-      <Menu.Item onSelect={() => onPick("calc")}>{t("formula.toCalc")}</Menu.Item>
-      {allowIf && <Menu.Item onSelect={() => onPick("if")}>{t("formula.toCondition")}</Menu.Item>}
-    </>
-  );
-}
-
-const ColumnItems: React.FC<{
-  columns: ColumnDef[];
-  current?: string;
-  onPick: (id: string) => void;
-}> = ({ columns, current, onPick }) => {
-  const { t } = useDatabaseI18n();
-  if (!columns.length) return null;
-  return (
-    <>
-      <Menu.Group>{t("formula.useColumnValue")}</Menu.Group>
-      {columns.map(column => (
-        <Menu.Item
-          key={column.id}
-          icon={<ColumnIcon column={column} />}
-          className={column.id === current ? "text-accent-text" : undefined}
-          onSelect={() => onPick(column.id)}
-        >
-          {column.title}
-        </Menu.Item>
-      ))}
-    </>
-  );
-};
-
-/** 值框可选的列：数字框只列数字列，日期框只列日期列；表尾任何列都能汇总 */
-function useSlotColumns(slot: SlotKind) {
-  const { scope, usable, familyOf } = useBuilder();
-  if (scope === "footer") return usable;
-  return usable.filter(column => {
-    const family = familyOf(column.id);
-    if (!family) return false;
-    if (slot === "number") return family === "number";
-    if (slot === "date") return family === "date";
-    return slot === "text";
-  });
-}
-
-/** 把一个值改成嵌套的计算或条件，原值作为第一项 / 第一种情况的结果 */
-function useNest() {
-  const { usable, familyOf, set } = useBuilder();
-  return (path: Path, node: ValueNode, slot: SlotKind, to: "calc" | "if") => {
-    if (to === "calc") {
-      const seed: ValueNode =
-        node.kind === "column" || (node.kind === "number" && node.value !== "")
-          ? node
-          : emptyValue("number");
-      const calc: CalcNode = {
-        kind: "calc",
-        terms: [{ value: seed }, { op: "+", value: emptyValue("number") }],
-      };
-      set(path, calc);
-      return;
-    }
-    const first =
-      usable.find(column => familyOf(column.id) === "number") ??
-      usable.find(column => familyOf(column.id));
-    const family = (first && familyOf(first.id)) || "text";
-    const nested: IfNode = {
-      kind: "if",
-      slot,
-      cases: [
-        {
-          join: "and",
-          conds: [
-            {
-              left: { kind: "column", columnId: first?.id ?? "" },
-              cmp: COMPARES[family][0][0],
-              value: emptyValue(slotForFamily(family)),
-            },
-          ],
-          result: node,
-        },
-      ],
-      otherwise: emptyValue(slot),
-    };
-    set(path, nested);
-  };
-}
-
-/* ───────── 值框 ───────── */
-
-interface SlotProps {
-  path: Path;
-  node: ValueNode;
-  slot: SlotKind;
-  depth: number;
-  options?: SelectOption[];
-}
-
-const ValueBox: React.FC<SlotProps> = memo(({ path, node, slot, depth, options }) => {
-  const { scope, columns, ctx, set } = useBuilder();
-  const slotColumns = useSlotColumns(slot);
-  const nest = useNest();
-  const { t } = useDatabaseI18n();
-  const titleOf = (id: string) =>
-    columns.find(column => column.id === id)?.title ?? t("formula.deletedColumn");
-
-  const pickColumn = (id: string) =>
-    set(
-      path,
-      scope === "footer"
-        ? {
-            kind: "column",
-            columnId: id,
-            agg: aggregatesFor(ctx.resolveColumn(id)?.valueType ?? null)[0],
-          }
-        : { kind: "column", columnId: id }
-    );
-  const menu = (trigger: React.ReactElement, extra?: ReactNode) => (
-    <Menu fit trigger={trigger}>
-      <ColumnItems
-        columns={slotColumns}
-        current={node.kind === "column" ? node.columnId : undefined}
-        onPick={pickColumn}
-      />
-      {nestItems(t, depth, slot, to => nest(path, node, slot, to), scope === "row")}
-      {extra}
-    </Menu>
-  );
-
-  if (slot === "option") {
-    const picked = node.kind === "option" ? node.value : null;
-    return (
-      <Menu
-        fit
-        trigger={
-          <button type="button" className={cn(pickerClass, !picked && "text-ink-3 border-dashed")}>
-            {picked ?? t("formula.selectOption")}
-            <Caret />
-          </button>
-        }
-      >
-        {(options ?? []).map(option => (
-          <Menu.Item
-            key={option.id}
-            onSelect={() => set(path, { kind: "option", value: option.name })}
-          >
-            {option.name}
-          </Menu.Item>
-        ))}
-      </Menu>
-    );
-  }
-
-  if (node.kind === "column" && scope === "footer") {
-    const ops = aggregatesFor(ctx.resolveColumn(node.columnId)?.valueType ?? null);
-    return (
-      <>
-        {menu(
-          <button type="button" className={pickerClass}>
-            {titleOf(node.columnId)}
-            <Caret />
-          </button>,
-          <>
-            <Menu.Separator />
-            <Menu.Item onSelect={() => set(path, emptyValue("number"))}>
-              {t("formula.toNumber")}
-            </Menu.Item>
-          </>
-        )}
-        <Menu
-          fit
-          trigger={
-            <button type="button" className={pickerClass}>
-              {node.agg ? t(`formula.agg.${node.agg}` as const) : t("formula.aggPlaceholder")}
-              <Caret />
-            </button>
-          }
-        >
-          {ops.map(op => (
-            <Menu.Item key={op} onSelect={() => set(path, { ...node, agg: op })}>
-              {t(`formula.agg.${op}` as const)}
-            </Menu.Item>
-          ))}
-        </Menu>
-      </>
-    );
-  }
-
-  const dropdown = menu(
-    <button
-      type="button"
-      title={t("formula.valueHint")}
-      aria-label={t("formula.moreOptions")}
-      className="text-ink-3 hover:text-ink-1 border-line-1 h-full shrink-0 border-l px-2 text-[11px]"
-    >
-      ▾
-    </button>
-  );
-
-  if (node.kind === "column")
-    return (
-      <span className={cn(control, "focus-within:border-accent pl-1")}>
-        <span className="bg-accent-soft text-accent-text rounded-tau-sm text-tau-sm mx-0.5 inline-flex h-6 items-center gap-1 whitespace-nowrap pl-2 pr-1">
-          {titleOf(node.columnId)}
-          <button
-            type="button"
-            aria-label={t("formula.directInput")}
-            className="hover:bg-hover grid size-4 place-items-center rounded opacity-70 hover:opacity-100"
-            onClick={() => set(path, emptyValue(slot))}
-          >
-            ×
-          </button>
-        </span>
-        {dropdown}
-      </span>
-    );
-
-  const value =
-    node.kind === "number" || node.kind === "text" || node.kind === "date" ? node.value : "";
-  const kind = slot === "number" ? "number" : slot === "date" ? "date" : "text";
-  return (
-    <span className={cn(control, "focus-within:border-accent")}>
-      <input
-        type={kind}
-        aria-label={t(
-          slot === "number" ? "formula.numberLabel" : slot === "date" ? "formula.dateLabel" : "formula.textLabel"
-        )}
-        placeholder={
-          slot === "number"
-            ? t("formula.numberLabel")
-            : slot === "text"
-              ? t("formula.textLabel")
-              : undefined
-        }
-        value={value}
-        onChange={e => set(path, { kind, value: e.target.value })}
-        className={cn(
-          "text-ink-1 placeholder:text-ink-3 h-full bg-transparent px-2 outline-none",
-          slot === "number" ? "w-[90px] tabular-nums" : slot === "date" ? "w-[140px]" : "w-[120px]"
-        )}
-      />
-      {dropdown}
-    </span>
-  );
-});
-ValueBox.displayName = "FormulaValueBox";
-
-const ValueSlot: React.FC<SlotProps> = props => {
-  const { node, path, depth } = props;
-  if (node.kind === "calc") return <CalcForm path={path} node={node} depth={depth + 1} />;
-  if (node.kind === "if") return <IfForm path={path} node={node} depth={depth + 1} />;
-  return <ValueBox {...props} />;
-};
-
-/** 嵌套的小表单：原地展开、带边框，层与层交替底色 */
-const NestBox: React.FC<{
-  label: string;
-  depth: number;
-  block?: boolean;
-  onUnwrap: () => void;
-  tail?: ReactNode;
-  children: ReactNode;
-}> = ({ label, depth, block, onUnwrap, tail, children }) => {
-  const { t } = useDatabaseI18n();
-  const unwrap = (
-    <button type="button" className={miniButton} title={t("formula.unwrap")} onClick={onUnwrap}>
-      {t("formula.undo")}
-    </button>
-  );
-  return (
-    <div
-      className={cn(
-        "border-line-1 rounded-tau-md border",
-        depth % 2 ? "bg-surface-hover" : "bg-surface",
-        block
-          ? "flex basis-full flex-col gap-2 px-2.5 py-2"
-          : "inline-flex flex-wrap items-center gap-1.5 py-1 pl-2 pr-1"
-      )}
-    >
-      {block ? (
-        <div className="flex items-center">
-          <span className="text-ink-3 text-tau-tiny">{label}</span>
-          <span className="ml-auto">{unwrap}</span>
-        </div>
-      ) : (
-        <span className="text-ink-3 text-tau-tiny">{label}</span>
-      )}
-      {children}
-      {!block && tail}
-      {!block && unwrap}
-    </div>
-  );
-};
-
-/* ───────── 计算 ───────── */
-
-const OpMenu: React.FC<{
-  trigger: React.ReactElement;
-  current?: BinaryOp;
-  onPick: (op: BinaryOp) => void;
-}> = ({ trigger, current, onPick }) => {
-  const { t } = useDatabaseI18n();
-  return (
-    <Menu fit trigger={trigger}>
-      {OPS.map(([op, sign, nameKey]) => (
-        <Menu.Item
-          key={op}
-          icon={<span className="w-3 text-center font-semibold">{sign}</span>}
-          className={op === current ? "text-accent-text" : undefined}
-          onSelect={() => onPick(op)}
-        >
-          {t(`formula.op.${nameKey}` as const)}
-        </Menu.Item>
-      ))}
-    </Menu>
-  );
-};
-
-/** 撤销嵌套：条件左侧只能是列，其他位置保留第一项 */
-function unwrapValue(path: Path, first: ValueNode): ValueNode {
-  if (path[path.length - 1] !== "left") return first;
-  return { kind: "column", columnId: first.kind === "column" ? first.columnId : "" };
-}
-
-const CalcForm: React.FC<{ path: Path; node: CalcNode; depth: number }> = ({
-  path,
-  node,
-  depth,
-}) => {
-  const { set, edit } = useBuilder();
-  const { t } = useDatabaseI18n();
-  const addTerm = (op: BinaryOp) =>
-    edit<CalcNode>(path, draft => void draft.terms.push({ op, value: emptyValue("number") }));
-  const removeTerm = (index: number) =>
-    edit<CalcNode>(path, draft => {
-      draft.terms.splice(index, 1);
-      delete draft.terms[0].op;
-    });
-
-  const terms = node.terms.map((term, index) => (
-    <span key={index} className="inline-flex flex-wrap items-center gap-1.5">
-      {index > 0 && (
-        <OpMenu
-          current={term.op}
-          onPick={op => set([...path, "terms", index, "op"], op)}
-          trigger={
-            <button
-              type="button"
-              aria-label={t("formula.operation")}
-              className={cn(pickerClass, "min-w-10 justify-center px-2 font-semibold")}
-            >
-              {OP_SIGN[term.op ?? "+"]}
-            </button>
-          }
-        />
-      )}
-      <ValueSlot
-        path={[...path, "terms", index, "value"]}
-        node={term.value}
-        slot="number"
-        depth={depth}
-      />
-      {node.terms.length > 1 && (
-        <button
-          type="button"
-          className={removeButton}
-          aria-label={t("formula.removeTerm")}
-          onClick={() => removeTerm(index)}
-        >
-          ×
-        </button>
-      )}
-    </span>
-  ));
-
-  if (depth === 0)
-    return (
-      <>
-        <div className="flex flex-wrap items-center gap-1.5">{terms}</div>
-        <OpMenu
-          onPick={addTerm}
-          trigger={
-            <button type="button" className={linkButton}>
-              {t("formula.addTerm")}
-            </button>
-          }
-        />
-      </>
-    );
-  return (
-    <NestBox
-      label={t("formula.calcLabel")}
-      depth={depth}
-      onUnwrap={() => set(path, unwrapValue(path, node.terms[0].value))}
-      tail={
-        <OpMenu
-          onPick={addTerm}
-          trigger={
-            <button type="button" className={miniButton} aria-label={t("formula.addTerm")}>
-              ＋
-            </button>
-          }
-        />
-      }
-    >
-      {terms}
-    </NestBox>
-  );
-};
-
-/* ───────── 按条件显示 ───────── */
-
-const ConditionRow: React.FC<{
-  path: Path;
-  cond: Condition;
-  depth: number;
-  lead: ReactNode;
-  onRemove?: () => void;
-}> = ({ path, cond, depth, lead, onRemove }) => {
-  const { columns, usable, familyOf, edit } = useBuilder();
-  const { t } = useDatabaseI18n();
-  const leftColumn =
-    cond.left.kind === "column"
-      ? columns.find(column => column.id === (cond.left as { columnId: string }).columnId)
-      : undefined;
-  const family: CompareFamily =
-    cond.left.kind === "calc" ? "number" : ((leftColumn && familyOf(leftColumn.id)) ?? "text");
-  const compares = COMPARES[family];
-  const options =
-    family === "select"
-      ? ((leftColumn?.config as { options?: SelectOption[] } | undefined)?.options ?? [])
-      : undefined;
-
-  const setLeft = (left: Condition["left"]) =>
-    edit<Condition>(path, draft => {
-      draft.left = left;
-      const next: CompareFamily =
-        left.kind === "calc" ? "number" : (familyOf(left.columnId) ?? "text");
-      if (!COMPARES[next].some(([key]) => key === draft.cmp)) draft.cmp = COMPARES[next][0][0];
-      draft.value = emptyValue(slotForFamily(next));
-    });
-
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-ink-2 text-tau-body w-[58px] shrink-0">{lead}</span>
-      {cond.left.kind === "calc" ? (
-        <CalcForm path={[...path, "left"]} node={cond.left} depth={depth + 1} />
-      ) : (
-        <Menu
-          fit
-          trigger={
-            <button
-              type="button"
-              className={cn(pickerClass, !leftColumn && "text-ink-3 border-dashed")}
-            >
-              {leftColumn?.title ?? t("formula.selectColumn")}
-              <Caret />
-            </button>
-          }
-        >
-          <ColumnItems
-            columns={usable.filter(column => familyOf(column.id))}
-            current={leftColumn?.id}
-            onPick={id => setLeft({ kind: "column", columnId: id })}
-          />
-          {nestItems(
-            t,
-            depth,
-            "number",
-            () =>
-              setLeft({
-                kind: "calc",
-                terms: [
-                  {
-                    value: leftColumn
-                      ? { kind: "column", columnId: leftColumn.id }
-                      : emptyValue("number"),
-                  },
-                  { op: "*", value: emptyValue("number") },
-                ],
-              }),
-            false
-          )}
-        </Menu>
-      )}
-      <Menu
-        fit
-        trigger={
-          <button type="button" className={pickerClass}>
-            {compares.find(([key]) => key === cond.cmp)
-              ? t(`formula.compare.${family}.${cond.cmp}` as DatabaseMessageKey)
-              : t("formula.selectCompare")}
-            <Caret />
-          </button>
-        }
-      >
-        {compares.map(([key]) => (
-          <Menu.Item
-            key={key}
-            onSelect={() => edit<Condition>(path, draft => void (draft.cmp = key))}
-          >
-            {t(`formula.compare.${family}.${key}` as DatabaseMessageKey)}
-          </Menu.Item>
-        ))}
-      </Menu>
-      {!NO_VALUE.has(cond.cmp) && (
-        <ValueSlot
-          path={[...path, "value"]}
-          node={cond.value}
-          slot={slotForFamily(family)}
-          depth={depth}
-          options={options}
-        />
-      )}
-      {onRemove && (
-        <button
-          type="button"
-          className={removeButton}
-          aria-label={t("formula.removeCondition")}
-          onClick={onRemove}
-        >
-          ×
-        </button>
-      )}
-    </div>
-  );
-};
-
-const IfForm: React.FC<{ path: Path; node: IfNode; depth: number }> = ({ path, node, depth }) => {
-  const { usable, familyOf, set, edit } = useBuilder();
-  const { t } = useDatabaseI18n();
-  const newCondition = (): Condition => {
-    const first = usable.find(column => familyOf(column.id));
-    const family = (first && familyOf(first.id)) || "text";
-    return {
-      left: { kind: "column", columnId: first?.id ?? "" },
-      cmp: COMPARES[family][0][0],
-      value: emptyValue(slotForFamily(family)),
-    };
-  };
-
-  const body = (
-    <>
-      {node.cases.map((item, caseIndex) => {
-        const casePath = [...path, "cases", caseIndex];
-        return (
-          <div
-            key={caseIndex}
-            className="border-line-1 rounded-tau-md flex flex-col gap-2 border px-3 py-2.5"
-          >
-            <div className="text-ink-3 text-tau-sm flex items-center">
-              {t("formula.caseLabel", { index: caseIndex + 1 })}
-              {node.cases.length > 1 && (
-                <button
-                  type="button"
-                  className={cn(miniButton, "ml-auto")}
-                  onClick={() => edit<IfNode>(path, draft => void draft.cases.splice(caseIndex, 1))}
-                >
-                  {t("formula.deleteCase")}
-                </button>
-              )}
-            </div>
-            {item.conds.map((cond, condIndex) => (
-              <ConditionRow
-                key={condIndex}
-                path={[...casePath, "conds", condIndex]}
-                cond={cond}
-                depth={depth}
-                onRemove={
-                  item.conds.length > 1
-                    ? () => edit<Case>(casePath, draft => void draft.conds.splice(condIndex, 1))
-                    : undefined
-                }
-                lead={
-                  condIndex === 0 ? (
-                    t("formula.ifLead")
-                  ) : (
-                    <button
-                      type="button"
-                      title={t("formula.toggleJoin")}
-                      className="bg-accent-soft text-accent-text rounded-tau-sm text-tau-sm h-6 px-2"
-                      onClick={() => set([...casePath, "join"], item.join === "and" ? "or" : "and")}
-                    >
-                      {item.join === "and" ? t("formula.and") : t("formula.or")}
-                    </button>
-                  )
-                }
-              />
-            ))}
-            <button
-              type="button"
-              className={cn(linkButton, "ml-[52px]")}
-              onClick={() => edit<Case>(casePath, draft => void draft.conds.push(newCondition()))}
-            >
-              {t("formula.addCondition")}
-            </button>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-ink-2 text-tau-body w-[58px] shrink-0">{t("formula.show")}</span>
-              <ValueSlot
-                path={[...casePath, "result"]}
-                node={item.result}
-                slot={node.slot}
-                depth={depth}
-              />
-            </div>
-          </div>
-        );
-      })}
-      <button
-        type="button"
-        className={linkButton}
-        onClick={() =>
-          edit<IfNode>(
-            path,
-            draft =>
-              void draft.cases.push({
-                join: "and",
-                conds: [newCondition()],
-                result: emptyValue(node.slot),
-              })
-          )
-        }
-      >
-        {t("formula.addCase")}
-      </button>
-      <div className="flex flex-wrap items-center gap-1.5 px-3">
-        <span className="text-ink-2 text-tau-body shrink-0">{t("formula.otherwise")}</span>
-        <ValueSlot
-          path={[...path, "otherwise"]}
-          node={node.otherwise}
-          slot={node.slot}
-          depth={depth}
-        />
-      </div>
-    </>
-  );
-
-  if (depth === 0) return body;
-  return (
-    <NestBox
-      label={t("formula.conditionLabel")}
-      depth={depth}
-      block
-      onUnwrap={() => set(path, node.cases[0].result)}
-    >
-      {body}
-    </NestBox>
-  );
-};
-
-const ConcatForm: React.FC<{ node: ConcatNode }> = ({ node }) => {
-  const { edit } = useBuilder();
-  const { t } = useDatabaseI18n();
-  return (
-    <>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {node.parts.map((part, index) => (
-          <span key={index} className="inline-flex items-center gap-1.5">
-            {index > 0 && <span className="text-ink-3">＋</span>}
-            <ValueSlot path={["parts", index]} node={part} slot="text" depth={0} />
-            {node.parts.length > 1 && (
-              <button
-                type="button"
-                className={removeButton}
-                aria-label={t("formula.removePart")}
-                onClick={() => edit<ConcatNode>([], draft => void draft.parts.splice(index, 1))}
-              >
-                ×
-              </button>
-            )}
-          </span>
-        ))}
-      </div>
-      <button
-        type="button"
-        className={linkButton}
-        onClick={() => edit<ConcatNode>([], draft => void draft.parts.push(emptyValue("text")))}
-      >
-        {t("formula.addPart")}
-      </button>
-    </>
-  );
-};
-
-/* ───────── 根 ───────── */
-
-const INTENTS = [
-  { mode: "calc", icon: "±" },
-  { mode: "if", icon: "?" },
-  { mode: "concat", icon: "“" },
-] as const;
-
-interface FormulaBuilderProps {
-  scope: FormulaScope;
-  value: FormulaForm;
-  onChange: (value: FormulaForm) => void;
-  columns: ColumnDef[];
-  /** 预览用：row 作用域取前几行，footer 作用域对全部（筛选后）行汇总 */
   rows: RowData[];
   pluginManager: PluginManager;
-  /** 正在编辑的公式列（不能引用自身） */
   selfColumnId?: string;
-  /** 预览表头里结果列的名字 */
   resultLabel?: string;
-  /** 保存时的检查结果 */
   error?: string | null;
+  onSubmit?: () => void;
 }
 
-const PREVIEW_ROWS = 5;
+interface QuickTemplate {
+  label: string;
+  code: string;
+}
 
-const FormulaBuilder: React.FC<FormulaBuilderProps> = ({
-  scope,
-  value,
-  onChange,
-  columns,
-  rows,
-  pluginManager,
-  selfColumnId,
-  resultLabel,
-  error,
-}) => {
-  const { t } = useDatabaseI18n();
-  const ctx = useMemo(() => createFormulaContext(columns, pluginManager), [columns, pluginManager]);
-  const builder = useMemo<BuilderContextValue>(() => {
-    const familyOf = (columnId: string): CompareFamily | undefined => {
-      const column = columns.find(item => item.id === columnId);
-      if (column && pluginManager.hasCapability(column.type, "singleOption")) return "select";
-      return ctx.resolveColumn(columnId)?.valueType;
+interface CompletionItem {
+  id: string;
+  kind: "column" | "function" | "aggregate";
+  label: string;
+  hint: string;
+  insertText: string;
+  cursorOffset: number;
+}
+
+function buildQuickTemplates(
+  t: DatabaseT,
+  scope: FormulaScope,
+  usable: ColumnDef[],
+  columns: ColumnDef[],
+  ctx: FormulaContext
+): QuickTemplate[] {
+  const refOf = (col: ColumnDef) => columnRefText(col, columns);
+  const byType = (type: ValueType) =>
+    usable.filter(col => ctx.resolveColumn(col.id)?.valueType === type);
+
+  const dates = byType("date");
+  const numbers = byType("number");
+  const texts = byType("text");
+  const list: QuickTemplate[] = [];
+
+  if (scope === "footer") {
+    if (numbers[0]) {
+      list.push({
+        label: t("formula.tpl.footerSum"),
+        code: `round(sum(${refOf(numbers[0])}), 2)`,
+      });
+    }
+    if (numbers.length >= 2) {
+      list.push({
+        label: t("formula.tpl.footerRatio"),
+        code: `round(sum(${refOf(numbers[0])}) / sum(${refOf(numbers[1])}) * 100, 1)`,
+      });
+    }
+    if (usable[0]) {
+      list.push({
+        label: t("formula.tpl.footerCount"),
+        code: `countAll(${refOf(usable[0])})`,
+      });
+    }
+    return list;
+  }
+
+  if (dates[0]) {
+    list.push({
+      label: t("formula.tpl.daysLeft"),
+      code: `dateDiff(today(), ${refOf(dates[0])}, "day")`,
+    });
+    list.push({
+      label: t("formula.tpl.overdueStatus"),
+      code: `if(dateDiff(today(), ${refOf(dates[0])}, "day") < 0, "${t("formula.tpl.overdueYes")}", "${t("formula.tpl.overdueNo")}")`,
+    });
+    list.push({
+      label: t("formula.tpl.monthBucket"),
+      code: `formatDate(${refOf(dates[0])}, "YYYY-MM")`,
+    });
+  }
+  if (numbers.length >= 2) {
+    list.push({
+      label: t("formula.tpl.percentRound"),
+      code: `round(${refOf(numbers[0])} / ${refOf(numbers[1])} * 100, 1)`,
+    });
+  } else if (numbers[0]) {
+    list.push({
+      label: t("formula.tpl.coalesceZero"),
+      code: `coalesce(${refOf(numbers[0])}, 0)`,
+    });
+  }
+  if (texts[0] && list.length < 4) {
+    list.push({
+      label: t("formula.tpl.textTrim"),
+      code: `trim(${refOf(texts[0])})`,
+    });
+  }
+  return list.slice(0, 4);
+}
+
+const VALUE_TYPE_LABEL_KEYS: Record<ValueType, DatabaseMessageKey> = {
+  number: "formula.type.number",
+  text: "formula.type.text",
+  boolean: "formula.type.boolean",
+  date: "formula.type.date",
+};
+
+const CATEGORY_TABS: readonly { key: "all" | FormulaFnCategory; labelKey: DatabaseMessageKey }[] = [
+  { key: "all", labelKey: "formula.cat.all" },
+  { key: "date", labelKey: "formula.cat.date" },
+  { key: "math", labelKey: "formula.cat.math" },
+  { key: "text", labelKey: "formula.cat.text" },
+  { key: "logic", labelKey: "formula.cat.logic" },
+];
+
+const FormulaBuilder: React.FC<FormulaBuilderProps> = memo(
+  ({
+    scope,
+    source,
+    onChange,
+    columns,
+    rows,
+    pluginManager,
+    selfColumnId,
+    resultLabel,
+    error,
+    onSubmit,
+  }) => {
+    const { t } = useDatabaseI18n();
+    const functionDocs = useMemo(() => formulaFunctionDocs(t), [t]);
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const highlightRef = useRef<HTMLDivElement>(null);
+    const pendingSelectionRef = useRef<number | null>(null);
+
+    const [focused, setFocused] = useState(false);
+    const [cursor, setCursor] = useState(source.length);
+    const [refSearch, setRefSearch] = useState("");
+    const [category, setCategory] = useState<"all" | FormulaFnCategory>("all");
+    const [selectedFnName, setSelectedFnName] = useState<string>("dateDiff");
+    const [completionDismissedAt, setCompletionDismissedAt] = useState<number | null>(null);
+    const [completionIndex, setCompletionIndex] = useState(0);
+
+    const ctx = useMemo(
+      () => createFormulaContext(columns, pluginManager),
+      [columns, pluginManager]
+    );
+    const usable = useMemo(
+      () =>
+        columns.filter(column => {
+          if (column.id === selfColumnId) return false;
+          if (scope === "footer") return true;
+          return Boolean(ctx.resolveColumn(column.id));
+        }),
+      [columns, selfColumnId, scope, ctx]
+    );
+
+    const parsed = useMemo(
+      () => (source.trim() ? parseFormula(source, columns, scope, ctx, t) : null),
+      [source, columns, scope, ctx, t]
+    );
+
+    const check = useMemo(() => {
+      if (!parsed || !parsed.ok) return null;
+      return checkFormula(parsed.expr, scope, columns, rows, pluginManager, selfColumnId, t);
+    }, [parsed, scope, columns, rows, pluginManager, selfColumnId, t]);
+
+    const diagnostic =
+      error ??
+      (parsed && !parsed.ok ? parsed.error.message : null) ??
+      (check && !check.ok ? check.message : null);
+
+    const emitSource = (nextSource: string) => {
+      if (!nextSource.trim()) {
+        onChange({ source: nextSource, expr: null, parseError: null });
+        return;
+      }
+      const nextParsed = parseFormula(nextSource, columns, scope, ctx, t);
+      if (!nextParsed.ok) {
+        onChange({ source: nextSource, expr: null, parseError: nextParsed.error.message });
+        return;
+      }
+      const nextCheck = checkFormula(
+        nextParsed.expr,
+        scope,
+        columns,
+        rows,
+        pluginManager,
+        selfColumnId,
+        t
+      );
+      onChange({
+        source: nextSource,
+        expr: nextParsed.expr,
+        output: nextCheck.ok ? nextCheck.output : undefined,
+        parseError: nextCheck.ok ? null : nextCheck.message,
+      });
     };
-    return {
-      scope,
+
+    useLayoutEffect(() => {
+      const nextCaret = pendingSelectionRef.current;
+      if (nextCaret === null || !textareaRef.current) return;
+      pendingSelectionRef.current = null;
+      textareaRef.current.focus();
+      textareaRef.current.setSelectionRange(nextCaret, nextCaret);
+    }, [source]);
+
+    const insertSnippet = (
+      snippet: string,
+      caretOffset: number,
+      replaceRange?: { start: number; end: number }
+    ) => {
+      const ta = textareaRef.current;
+      const start = replaceRange?.start ?? ta?.selectionStart ?? source.length;
+      const end = replaceRange?.end ?? ta?.selectionEnd ?? source.length;
+      const nextSource = source.slice(0, start) + snippet + source.slice(end);
+      const nextCaret = start + caretOffset;
+      if (nextSource === source && ta) {
+        pendingSelectionRef.current = null;
+        ta.focus();
+        ta.setSelectionRange(nextCaret, nextCaret);
+      } else {
+        pendingSelectionRef.current = nextCaret;
+      }
+      setCompletionDismissedAt(null);
+      setCursor(nextCaret);
+      emitSource(nextSource);
+    };
+
+    const templates = useMemo(
+      () => buildQuickTemplates(t, scope, usable, columns, ctx),
+      [t, scope, usable, columns, ctx]
+    );
+
+    // 词法高亮 tokens
+    const tokens = useMemo(() => tokenizeFormula(source), [source]);
+
+    // 光标上下文：补全 + 当前函数参数签名高亮
+    const cursorContext = useMemo(() => inspectFormulaCursor(source, cursor), [source, cursor]);
+    const aggregateArgument =
+      scope === "footer" &&
+      !!cursorContext.activeCall &&
+      cursorContext.activeCall.argIndex === 0 &&
+      Object.hasOwn(AGGREGATE_LABELS, cursorContext.activeCall.name);
+    const activeFnDoc = useMemo(() => {
+      const activeName = cursorContext.activeCall?.name;
+      if (!activeName) return null;
+      return functionDocs.find(doc => doc.name.toLowerCase() === activeName.toLowerCase()) ?? null;
+    }, [cursorContext.activeCall, functionDocs]);
+
+    // 联想补全候选列表
+    const completions = useMemo<CompletionItem[]>(() => {
+      const comp = cursorContext.completion;
+      if (!focused || !comp || completionDismissedAt === cursor) return [];
+      const q = comp.query.toLowerCase();
+      const items: CompletionItem[] = [];
+
+      if (comp.mode === "column" || q.length > 0) {
+        for (const col of usable) {
+          if (q && !col.title.toLowerCase().includes(q)) continue;
+          const ref = columnRefText(col, columns);
+          const type = ctx.resolveColumn(col.id)?.valueType;
+          const hint = type ? t(VALUE_TYPE_LABEL_KEYS[type]) : t("formula.type.other");
+          if (scope === "footer" && !aggregateArgument) {
+            const aggOp = aggregatesFor(type ?? null)[0];
+            const snippet = `${aggOp}(${ref})`;
+            items.push({
+              id: `agg:${col.id}`,
+              kind: "aggregate",
+              label: snippet,
+              hint: t(`formula.agg.${aggOp}` as DatabaseMessageKey),
+              insertText: snippet,
+              cursorOffset: snippet.length,
+            });
+          } else {
+            items.push({
+              id: `col:${col.id}`,
+              kind: "column",
+              label: col.title,
+              hint,
+              insertText: ref,
+              cursorOffset: ref.length,
+            });
+          }
+        }
+      }
+
+      if (comp.mode === "any" && q.length > 0) {
+        for (const doc of functionDocs) {
+          if (!doc.name.toLowerCase().includes(q)) continue;
+          items.push({
+            id: `fn:${doc.name}`,
+            kind: "function",
+            label: `${doc.name}()`,
+            hint: doc.description,
+            insertText: doc.insertTemplate,
+            cursorOffset: doc.cursorOffset,
+          });
+        }
+      }
+
+      return items.slice(0, 8);
+    }, [
+      cursorContext.completion,
+      completionDismissedAt,
+      cursor,
+      usable,
       columns,
       ctx,
-      pluginManager,
-      familyOf,
-      usable: columns.filter(
-        column => column.id !== selfColumnId && ctx.resolveColumn(column.id) !== undefined
-      ),
-      set: (path, next) =>
-        onChange(
-          produce(value, draft => {
-            const parent = getAt(draft, path.slice(0, -1)) as Record<string | number, unknown>;
-            parent[path[path.length - 1]] = next;
-          })
+      scope,
+      t,
+      focused,
+      aggregateArgument,
+      functionDocs,
+    ]);
+
+    useEffect(() => {
+      setCompletionIndex(0);
+    }, [completions.length, cursorContext.completion?.query]);
+
+    const applyCompletion = (item: CompletionItem) => {
+      const comp = cursorContext.completion;
+      if (!comp) return;
+      insertSnippet(item.insertText, item.cursorOffset, {
+        start: comp.replaceStart,
+        end: comp.replaceEnd,
+      });
+    };
+
+    // 参考面板筛选
+    const trimmedRefSearch = refSearch.trim().toLowerCase();
+    const filteredColumns = useMemo(
+      () =>
+        usable.filter(
+          col => !trimmedRefSearch || col.title.toLowerCase().includes(trimmedRefSearch)
         ),
-      edit: (path, recipe) =>
-        onChange(produce(value, draft => void recipe(getAt(draft, path) as never))),
-    };
-  }, [scope, columns, ctx, pluginManager, selfColumnId, value, onChange]);
+      [usable, trimmedRefSearch]
+    );
+    const filteredFunctions = useMemo(
+      () =>
+        functionDocs.filter(
+          doc =>
+            (category === "all" || doc.category === category) &&
+            (!trimmedRefSearch ||
+              doc.name.toLowerCase().includes(trimmedRefSearch) ||
+              doc.description.toLowerCase().includes(trimmedRefSearch))
+        ),
+      [category, trimmedRefSearch, functionDocs]
+    );
 
-  const draft = useMemo(() => formToExpr(value, scope), [value, scope]);
-  const editable = value !== null && value.kind !== "unsupported";
-  const complete = editable && !hasHole(draft);
-  const check = useMemo(
-    () =>
-      complete ? checkFormula(draft, scope, columns, rows, pluginManager, selfColumnId, t) : null,
-    [complete, draft, scope, columns, rows, pluginManager, selfColumnId, t]
-  );
-  const message = error ?? (check && !check.ok ? check.message : null);
+    const activeDoc: FormulaFnDoc =
+      filteredFunctions.find(doc => doc.name === selectedFnName) ??
+      filteredFunctions[0] ??
+      functionDocs[0];
 
-  const startWith = (mode: (typeof INTENTS)[number]["mode"]) => {
-    const firstOf = (match: (family: CompareFamily) => boolean) => {
-      for (const column of builder.usable) {
-        const family = builder.familyOf(column.id);
-        if (family && match(family)) return { id: column.id, family };
+    const outputLabel = check?.ok && check.output ? t(VALUE_TYPE_LABEL_KEYS[check.output]) : null;
+
+    const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.nativeEvent.isComposing) return;
+
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && onSubmit) {
+        event.preventDefault();
+        onSubmit();
+        return;
       }
-      return undefined;
-    };
-    onChange(
-      newForm(
-        mode,
-        scope,
-        mode === "if"
-          ? firstOf(() => true)
-          : mode === "calc"
-            ? firstOf(f => f === "number")
-            : undefined
-      )
-    );
-  };
 
-  let main: ReactNode;
-  if (!value)
-    main = (
-      <>
-        <b className="text-tau-body font-semibold">{t("formula.whatToCalculate")}</b>
-        <div className="grid grid-cols-3 gap-2.5">
-          {INTENTS.map(intent => (
-            <button
-              key={intent.mode}
-              type="button"
-              aria-label={t(`formula.intent.${intent.mode}.title` as DatabaseMessageKey)}
-              onClick={() => startWith(intent.mode)}
-              className="border-line-1 hover:border-accent hover:bg-accent-soft rounded-tau-md flex flex-col items-start gap-1.5 border p-3.5 text-left transition-colors"
-            >
-              <span className="bg-hover text-accent-text rounded-tau-sm grid size-7 place-items-center font-bold">
-                {intent.icon}
+      if (completions.length > 0) {
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          setCompletionIndex(prev => (prev + 1) % completions.length);
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          setCompletionIndex(prev => (prev - 1 + completions.length) % completions.length);
+          return;
+        }
+        if (event.key === "Enter" || event.key === "Tab") {
+          event.preventDefault();
+          const target = completions[completionIndex] ?? completions[0];
+          if (target) applyCompletion(target);
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          setCompletionDismissedAt(cursor);
+          return;
+        }
+      }
+    };
+
+    const syncCursor = () => {
+      if (!textareaRef.current) return;
+      setCursor(textareaRef.current.selectionStart ?? 0);
+    };
+
+    return (
+      <div className="flex min-w-0 flex-col gap-3">
+        {/* AI 一句话生成 */}
+        <AssistBar
+          source={source}
+          scope={scope}
+          columns={columns}
+          rows={rows}
+          pluginManager={pluginManager}
+          selfColumnId={selfColumnId}
+          usable={usable}
+          onGenerated={generatedSource => {
+            emitSource(generatedSource);
+            setCursor(generatedSource.length);
+          }}
+        />
+
+        {/* 快捷公式模板 */}
+        {templates.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-ink-3 text-[11.5px]">{t("formula.templatesLabel")}</span>
+            {templates.map(tpl => {
+              const active = source.trim() === tpl.code.trim();
+              return (
+                <button
+                  key={tpl.label}
+                  type="button"
+                  onClick={() => {
+                    emitSource(tpl.code);
+                    setCursor(tpl.code.length);
+                    textareaRef.current?.focus();
+                  }}
+                  className={cn(
+                    "h-6 cursor-pointer rounded-full px-2.5 text-[11.5px] transition-colors",
+                    active
+                      ? "bg-accent-soft text-accent-text font-medium"
+                      : "bg-hover text-ink-2 hover:bg-press hover:text-ink-1"
+                  )}
+                >
+                  {tpl.label}
+                </button>
+              );
+            })}
+            {outputLabel && (
+              <span className="bg-hover text-ink-2 ml-auto inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[11.5px]">
+                <span className="bg-ok size-1.5 rounded-full" />
+                {t("formula.outputType", { type: outputLabel })}
               </span>
-              <b className="text-tau-body font-semibold">
-                {t(`formula.intent.${intent.mode}.title` as DatabaseMessageKey)}
-              </b>
-              <span className="text-ink-2 text-tau-sm">
-                {t(`formula.intent.${intent.mode}.text` as DatabaseMessageKey)}
-              </span>
-              <span className="text-ink-3 text-tau-sm">
-                {t(`formula.intent.${intent.mode}.example` as DatabaseMessageKey)}
-              </span>
-            </button>
-          ))}
-        </div>
-      </>
-    );
-  else if (value.kind === "unsupported")
-    main = (
-      <div className="flex flex-col items-start gap-3">
-        <p className="text-ink-2 text-tau-body">{t("formula.unsupported")}</p>
-        <button
-          type="button"
-          className={linkButton}
-          onClick={() => (scope === "footer" ? startWith("calc") : onChange(null))}
-        >
-          {t("formula.reset")}
-        </button>
-      </div>
-    );
-  else
-    main = (
-      <>
-        <div className="flex items-center">
-          <b className="text-tau-body font-semibold">
-            {t(
-              value.kind === "calc"
-                ? "formula.intent.calc.title"
-                : value.kind === "if"
-                  ? "formula.intent.if.title"
-                  : "formula.intent.concat.title"
             )}
-          </b>
-          {scope === "row" && (
-            <button
-              type="button"
-              className="text-ink-3 hover:text-ink-1 text-tau-sm ml-auto"
-              onClick={() => onChange(null)}
+          </div>
+        )}
+
+        {/* 单框 Overlay 语法高亮编辑区 */}
+        <div className="relative">
+          <div
+            className={cn(
+              "bg-surface rounded-tau-md overflow-hidden border transition-colors",
+              diagnostic ? "border-danger" : "border-line-1 focus-within:border-accent"
+            )}
+          >
+            <div className="relative min-h-[78px]">
+              <div
+                ref={highlightRef}
+                aria-hidden="true"
+                className={cn(
+                  editorTextClass,
+                  "text-ink-1 pointer-events-none min-h-[78px] max-h-[160px] overflow-hidden"
+                )}
+              >
+                {source ? (
+                  <>
+                    {tokens.map((tok, index) => {
+                      const cls =
+                        tok.kind === "column"
+                          ? "bg-accent-soft text-accent-text rounded-[4px]"
+                          : tok.kind === "string"
+                            ? "text-tag-1"
+                            : tok.kind === "number"
+                              ? "text-tag-3"
+                              : tok.kind === "ident"
+                                ? "text-tag-2"
+                                : tok.kind === "op"
+                                  ? "text-ink-2"
+                                  : tok.kind === "unknown"
+                                    ? "decoration-danger underline decoration-wavy underline-offset-2"
+                                    : undefined;
+                      return (
+                        <span key={`${tok.start}-${index}`} className={cls}>
+                          {source.slice(tok.start, tok.end)}
+                        </span>
+                      );
+                    })}
+                    {source.endsWith("\n") ? " " : null}
+                  </>
+                ) : (
+                  <span className="text-ink-3 font-sans text-[12.5px]">
+                    {scope === "footer"
+                      ? t("formula.editor.footerPlaceholder")
+                      : t("formula.editor.rowPlaceholder")}
+                  </span>
+                )}
+              </div>
+              <textarea
+                ref={textareaRef}
+                aria-label={t("formula.editor.ariaLabel")}
+                value={source}
+                spellCheck={false}
+                onChange={event => {
+                  setCompletionDismissedAt(null);
+                  setCursor(event.target.selectionStart ?? event.target.value.length);
+                  emitSource(event.target.value);
+                }}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                onSelect={syncCursor}
+                onKeyDown={handleKeyDown}
+                onKeyUp={syncCursor}
+                onClick={syncCursor}
+                onScroll={event => {
+                  if (highlightRef.current) {
+                    highlightRef.current.scrollTop = event.currentTarget.scrollTop;
+                  }
+                }}
+                className={cn(
+                  editorTextClass,
+                  "caret-ink-1 selection:bg-accent-soft absolute inset-0 h-full w-full resize-none bg-transparent text-transparent outline-none"
+                )}
+              />
+            </div>
+
+            {/* 底沿状态条：纯纸底 + 细上边线，错误时转柔和危险底 */}
+            <div
+              className={cn(
+                "flex min-h-[30px] items-center gap-2 border-t px-3 py-1 text-[12px]",
+                diagnostic
+                  ? "bg-danger-soft text-danger border-transparent"
+                  : "bg-surface border-line-2 text-ink-3"
+              )}
             >
-              {t("formula.changeType")}
-            </button>
+              {diagnostic && <span className="min-w-0 flex-1 truncate">{diagnostic}</span>}
+              {activeFnDoc ? (
+                <span className="text-ink-2 min-w-0 flex-1 truncate font-mono text-[11.5px]">
+                  <span className="text-tag-2 font-semibold">{activeFnDoc.name}</span>(
+                  {activeFnDoc.params.map((param, idx) => (
+                    <React.Fragment key={param}>
+                      {idx > 0 && ", "}
+                      <span
+                        className={cn(
+                          idx === cursorContext.activeCall?.argIndex &&
+                            "bg-accent-soft text-accent-text rounded px-1 py-0.5 font-semibold"
+                        )}
+                      >
+                        {param}
+                      </span>
+                    </React.Fragment>
+                  ))}
+                  )
+                </span>
+              ) : (
+                !diagnostic && (
+                  <span className="min-w-0 flex-1 truncate">
+                    {scope === "footer"
+                      ? t("formula.status.footerHint")
+                      : t("formula.status.rowHint")}
+                  </span>
+                )
+              )}
+              {onSubmit && !diagnostic && (
+                <span className="text-ink-3 shrink-0 font-mono text-[11px]">⌘Enter</span>
+              )}
+            </div>
+          </div>
+
+          {/* 键入联想补全弹层 */}
+          {completions.length > 0 && (
+            <div
+              role="listbox"
+              className="bg-surface border-line-1 shadow-float absolute top-[calc(100%+4px)] left-0 z-30 w-[320px] max-w-full rounded-[10px] border p-1"
+            >
+              {completions.map((item, idx) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === completionIndex}
+                  onMouseDown={event => {
+                    event.preventDefault();
+                    applyCompletion(item);
+                  }}
+                  className={cn(
+                    "flex w-full cursor-pointer items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] transition-colors",
+                    idx === completionIndex
+                      ? "bg-accent-soft text-accent-text"
+                      : "text-ink-1 hover:bg-hover"
+                  )}
+                >
+                  <span
+                    className={cn("shrink-0 font-medium", item.kind !== "column" && "font-mono")}
+                  >
+                    {item.label}
+                  </span>
+                  <span className="text-ink-3 ml-auto truncate text-[11px]">{item.hint}</span>
+                </button>
+              ))}
+            </div>
           )}
         </div>
-        {value.kind === "calc" && <CalcForm path={[]} node={value} depth={0} />}
-        {value.kind === "if" && <IfForm path={[]} node={value} depth={0} />}
-        {value.kind === "concat" && <ConcatForm node={value} />}
-        <p className="text-ink-2 text-tau-sm bg-surface-hover rounded-tau-sm px-3 py-2 leading-[1.8]">
-          {describeForm(t, value, scope, columns, builder.familyOf)}
-        </p>
-      </>
-    );
 
-  return (
-    <BuilderContext.Provider value={builder}>
-      <div className="border-line-1 rounded-tau-md flex flex-col overflow-hidden border">
-        <div className="flex min-w-0 flex-col gap-3.5 p-4">
-          <AssistBar
-            scope={scope}
-            columns={columns}
-            rows={rows}
-            pluginManager={pluginManager}
-            selfColumnId={selfColumnId}
-            usable={builder.usable}
-            onGenerated={onChange}
-          />
-          {main}
-          {message && <p className="text-danger text-tau-sm">{message}</p>}
+        {/* 两栏参考面板（左：字段 + 函数；右：说明 + 填入示例） */}
+        <div className="border-line-1 bg-surface rounded-tau-md grid h-[236px] grid-cols-[256px_1fr] overflow-hidden border">
+          <div className="border-line-1 flex min-h-0 flex-col border-r">
+            <div className="border-line-2 flex h-8 shrink-0 items-center gap-1.5 border-b px-2.5">
+              <Search className="text-ink-3 size-3.5 shrink-0" strokeWidth={1.75} />
+              <input
+                type="text"
+                value={refSearch}
+                onChange={event => setRefSearch(event.target.value)}
+                placeholder={t("formula.ref.searchPlaceholder")}
+                className="text-ink-1 placeholder:text-ink-3 min-w-0 flex-1 bg-transparent text-[12px] outline-none"
+              />
+            </div>
+            <div className="border-line-2 flex shrink-0 gap-0.5 overflow-x-auto border-b px-1.5 py-1">
+              {CATEGORY_TABS.map(tab => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setCategory(tab.key)}
+                  className={cn(
+                    "h-[22px] shrink-0 cursor-pointer rounded-[5px] px-2 text-[11.5px] transition-colors",
+                    category === tab.key
+                      ? "bg-accent-soft text-accent-text font-medium"
+                      : "text-ink-3 hover:bg-hover hover:text-ink-1"
+                  )}
+                >
+                  {t(tab.labelKey)}
+                </button>
+              ))}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-1">
+              {filteredColumns.length > 0 && (
+                <>
+                  <div className="text-ink-3 px-2 pt-1 pb-0.5 text-[11px]">
+                    {scope === "footer" ? t("formula.ref.footerColumns") : t("formula.ref.columns")}
+                  </div>
+                  {filteredColumns.map(col => {
+                    const Icon = pluginManager.getPlugin(col.type)?.Icon;
+                    const valueType = ctx.resolveColumn(col.id)?.valueType;
+                    const ref = columnRefText(col, columns);
+                    const aggOp =
+                      scope === "footer" && !aggregateArgument
+                        ? aggregatesFor(valueType ?? null)[0]
+                        : null;
+                    const snippet = aggOp ? `${aggOp}(${ref})` : ref;
+                    return (
+                      <button
+                        key={col.id}
+                        type="button"
+                        onClick={() => insertSnippet(snippet, snippet.length)}
+                        className="text-ink-1 hover:bg-hover flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-[6px] px-2 text-left text-[12.5px] transition-colors"
+                      >
+                        {Icon && <Icon className="text-ink-3 size-3.5 shrink-0" />}
+                        <span className="min-w-0 flex-1 truncate">
+                          {aggOp ? `${aggOp}(${col.title})` : col.title}
+                        </span>
+                        <span className="text-ink-3 shrink-0 text-[10.5px]">
+                          {valueType
+                            ? t(VALUE_TYPE_LABEL_KEYS[valueType])
+                            : t("formula.type.other")}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+
+              {filteredFunctions.length > 0 && (
+                <>
+                  <div className="text-ink-3 px-2 pt-2 pb-0.5 text-[11px]">
+                    {t("formula.ref.functions")}
+                  </div>
+                  {filteredFunctions.map(doc => (
+                    <button
+                      key={doc.name}
+                      type="button"
+                      onMouseEnter={() => setSelectedFnName(doc.name)}
+                      onFocus={() => setSelectedFnName(doc.name)}
+                      onClick={() => {
+                        setSelectedFnName(doc.name);
+                        insertSnippet(doc.insertTemplate, doc.cursorOffset);
+                      }}
+                      className={cn(
+                        "flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-[6px] px-2 text-left text-[12px] transition-colors",
+                        activeDoc.name === doc.name
+                          ? "bg-hover text-accent-text font-medium"
+                          : "text-ink-1 hover:bg-hover"
+                      )}
+                    >
+                      <FunctionSquare className="text-ink-3 size-3.5 shrink-0" strokeWidth={1.75} />
+                      <span className="min-w-0 flex-1 truncate font-mono">{doc.name}()</span>
+                      <span className="text-ink-3 shrink-0 text-[10.5px]">
+                        {doc.returnType === "any"
+                          ? t("formula.type.any")
+                          : t(VALUE_TYPE_LABEL_KEYS[doc.returnType])}
+                      </span>
+                    </button>
+                  ))}
+                </>
+              )}
+
+              {filteredColumns.length === 0 && filteredFunctions.length === 0 && (
+                <div className="text-ink-3 py-6 text-center text-[12px]">
+                  {t("formula.ref.empty")}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 右栏：选中函数说明与示例（纯纸底） */}
+          <div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto px-4 py-3.5">
+            <div className="flex items-center gap-2">
+              <span className="text-ink-1 font-mono text-[14px] font-semibold">
+                {activeDoc.name}
+              </span>
+              <span className="bg-hover text-ink-2 rounded-full px-2 py-0.5 text-[11px]">
+                {t("formula.ref.returns", {
+                  type:
+                    activeDoc.returnType === "any"
+                      ? t("formula.type.any")
+                      : t(VALUE_TYPE_LABEL_KEYS[activeDoc.returnType]),
+                })}
+              </span>
+              <button
+                type="button"
+                onClick={() => insertSnippet(activeDoc.insertTemplate, activeDoc.cursorOffset)}
+                className="bg-accent-soft text-accent-text hover:bg-accent hover:text-ink-inverse ml-auto h-6 cursor-pointer rounded-[6px] px-2.5 text-[11.5px] font-medium transition-colors"
+              >
+                {t("formula.ref.insertFn")}
+              </button>
+            </div>
+            <p className="text-ink-2 text-[12.5px] leading-[1.55]">{activeDoc.description}</p>
+            <div className="border-line-2 bg-surface text-ink-1 rounded-[7px] border px-2.5 py-1.5 font-mono text-[12px]">
+              {activeDoc.signature}
+            </div>
+            <div className="border-line-2 flex items-center justify-between gap-2 rounded-[7px] border px-2.5 py-2">
+              <div className="min-w-0">
+                <div className="text-ink-1 truncate font-mono text-[12px]">{activeDoc.example}</div>
+                <div className="text-ink-3 mt-0.5 text-[11.5px]">
+                  {t("formula.ref.exampleResult", { result: activeDoc.exampleResult })}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  emitSource(activeDoc.example);
+                  setCursor(activeDoc.example.length);
+                  textareaRef.current?.focus();
+                }}
+                className="bg-hover text-ink-2 hover:bg-press hover:text-ink-1 h-6 shrink-0 cursor-pointer rounded-[6px] px-2.5 text-[11.5px] transition-colors"
+              >
+                {t("formula.ref.useExample")}
+              </button>
+            </div>
+          </div>
         </div>
-        {value && value.kind !== "unsupported" && (
-          <Preview
-            scope={scope}
-            draft={check?.ok ? (draft as Expr) : null}
-            output={check?.ok ? check.output : undefined}
-            footerText={check?.ok ? check.footerText : undefined}
-            columns={columns}
-            rows={rows}
-            ctx={ctx}
-            pluginManager={pluginManager}
-            selfColumnId={selfColumnId}
-            resultLabel={resultLabel}
-            hint={t("formula.preview.hint")}
-          />
-        )}
+
+        {/* 底部实时预览：纯纸底 + 留白分层，不画多余顶线 */}
+        <Preview
+          scope={scope}
+          draft={parsed?.ok && check?.ok ? parsed.expr : null}
+          output={check?.ok ? check.output : undefined}
+          footerText={check?.ok ? check.footerText : undefined}
+          columns={columns}
+          rows={rows}
+          ctx={ctx}
+          pluginManager={pluginManager}
+          selfColumnId={selfColumnId}
+          resultLabel={resultLabel}
+          hint={t("formula.preview.hint")}
+        />
       </div>
-    </BuilderContext.Provider>
-  );
-};
+    );
+  }
+);
+
+FormulaBuilder.displayName = "FormulaBuilder";
 
 /** 一句话描述生成公式；宿主未提供模型能力时不显示 */
 const AssistBar: React.FC<{
+  source: string;
   scope: FormulaScope;
   columns: ColumnDef[];
   rows: RowData[];
   pluginManager: PluginManager;
   selfColumnId?: string;
   usable: ColumnDef[];
-  onGenerated: (form: FormulaForm) => void;
-}> = ({ scope, columns, rows, pluginManager, selfColumnId, usable, onGenerated }) => {
+  onGenerated: (source: string) => void;
+}> = ({ source, scope, columns, rows, pluginManager, selfColumnId, usable, onGenerated }) => {
   const slots = useDatabaseSlots();
   const assist = slots.useFormulaAssist?.();
   const { t } = useDatabaseI18n();
@@ -1034,6 +848,13 @@ const AssistBar: React.FC<{
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const version = useRef(0);
+  useLayoutEffect(() => {
+    setLoading(false);
+    setError(null);
+    return () => {
+      version.current += 1;
+    };
+  }, [source, scope, selfColumnId]);
   if (!assist) return null;
 
   const run = async () => {
@@ -1050,17 +871,18 @@ const AssistBar: React.FC<{
       plugins: pluginManager,
       selfColumnId,
       ask: assist,
+      t,
     });
     if (current !== version.current) return;
     setLoading(false);
-    if (result.ok) onGenerated(result.form);
+    if (result.ok) onGenerated(result.source);
     else setError(result.message);
   };
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="border-line-1 bg-surface focus-within:border-accent rounded-tau-md flex h-10 items-center gap-2 border pl-3 pr-1">
-        <Sparkles className="text-ink-3 size-4 shrink-0" strokeWidth={1.75} />
+      <div className="border-line-1 bg-surface focus-within:border-accent rounded-tau-md flex h-9 items-center gap-2 border pr-1 pl-3">
+        <Sparkles className="text-accent-text size-3.5 shrink-0" strokeWidth={1.75} />
         <input
           aria-label={t("formula.assist.label")}
           value={prompt}
@@ -1073,15 +895,17 @@ const AssistBar: React.FC<{
             }
           }}
           placeholder={
-            scope === "row" ? t("formula.assist.rowPlaceholder") : t("formula.assist.footerPlaceholder")
+            scope === "row"
+              ? t("formula.assist.rowPlaceholder")
+              : t("formula.assist.footerPlaceholder")
           }
-          className="text-ink-1 placeholder:text-ink-3 text-tau-body min-w-0 flex-1 bg-transparent outline-none"
+          className="text-ink-1 placeholder:text-ink-3 text-tau-sm min-w-0 flex-1 bg-transparent outline-none"
         />
         <button
           type="button"
           disabled={!prompt.trim() || loading}
           onClick={() => void run()}
-          className="bg-accent text-ink-inverse hover:bg-accent-hover rounded-tau-sm text-tau-sm h-8 shrink-0 px-3 transition-colors disabled:opacity-40"
+          className="bg-accent-soft text-accent-text hover:bg-accent hover:text-ink-inverse rounded-tau-sm h-7 shrink-0 cursor-pointer px-2.5 text-[12px] font-medium transition-colors disabled:cursor-default disabled:opacity-40"
         >
           {loading ? t("formula.assist.generating") : t("formula.assist.generate")}
         </button>
@@ -1131,7 +955,7 @@ const Preview: React.FC<{
         const ref = ctx.resolveColumn(id);
         return ref ? [ref] : [];
       })
-      .slice(0, 4);
+      .slice(0, 3);
     const enumValues = output === "text" ? formulaEnumOf(draft) : null;
     return {
       shown,
@@ -1144,46 +968,58 @@ const Preview: React.FC<{
           values: shown.map(ref => formatScalar(ref.read(row), ref.valueType) || "—"),
           result:
             isFormulaCell(cell) && !cell.error ? formatScalar(cell.value, output) || "—" : "—",
-          error: isFormulaCell(cell) ? cell.error : undefined,
+          error: isFormulaCell(cell)
+            ? cell.diagnostic
+              ? formulaErrorText(cell.diagnostic, t)
+              : cell.error
+            : undefined,
         };
       }),
     };
-  }, [scope, draft, output, columns, previewId, pluginManager, primary, ctx, rows]);
+  }, [scope, draft, output, columns, previewId, pluginManager, primary, ctx, rows, t]);
 
   let body: ReactNode = <span className="text-ink-3 text-tau-sm">{hint}</span>;
-  if (scope === "footer" && footerText)
+  if (scope === "footer" && footerText) {
     body = (
-      <span className="text-ink-1 text-tau-title font-semibold tabular-nums">{footerText}</span>
+      <span className="text-ink-1 font-mono text-[20px] font-semibold tabular-nums">
+        {footerText}
+      </span>
     );
-  if (table)
+  }
+  if (table) {
     body = (
       <table className="text-tau-sm w-full border-collapse">
         <thead>
-          <tr className="text-ink-3 border-line-1 border-b text-left">
-            <th className="py-1 pr-1 font-medium">{primary?.title ?? t("formula.preview.rowLabel")}</th>
+          <tr className="text-ink-3 border-line-2 border-b text-left text-[11.5px]">
+            <th className="py-1.5 pr-2 font-medium">
+              {primary?.title ?? t("formula.preview.rowLabel")}
+            </th>
             {table.shown.map(ref => (
-              <th key={ref.id} className="py-1 pr-1 text-right font-medium">
+              <th key={ref.id} className="py-1.5 pr-2 text-right font-medium">
                 {ref.title}
               </th>
             ))}
-            <th className="py-1 text-right font-medium">
+            <th className="py-1.5 text-right font-medium">
               {resultLabel || t("formula.preview.result")}
             </th>
           </tr>
         </thead>
         <tbody>
           {table.rows.map(row => (
-            <tr key={row.id} className="border-line-1 border-b border-dashed last:border-b-0">
-              <td className="text-ink-2 max-w-[240px] truncate py-1 pr-1">
+            <tr key={row.id} className="border-line-2 border-b border-dashed last:border-b-0">
+              <td className="text-ink-2 max-w-[240px] truncate py-1.5 pr-2">
                 {row.label || t("common.unnamed")}
               </td>
               {row.values.map((text, index) => (
-                <td key={index} className="text-ink-2 py-1 pr-1 text-right tabular-nums">
+                <td
+                  key={index}
+                  className="text-ink-2 py-1.5 pr-2 text-right font-mono tabular-nums"
+                >
                   {text}
                 </td>
               ))}
               <td
-                className="text-ink-1 py-1 text-right font-semibold tabular-nums"
+                className="text-ink-1 py-1.5 text-right font-mono font-semibold tabular-nums"
                 title={row.error}
               >
                 {(() => {
@@ -1203,10 +1039,11 @@ const Preview: React.FC<{
         </tbody>
       </table>
     );
+  }
 
   return (
-    <div className="border-line-1 bg-surface-hover flex min-w-0 flex-col gap-2 border-t px-4 py-3">
-      <span className="text-ink-3 text-tau-tiny font-semibold tracking-[0.03em]">
+    <div className="bg-surface flex min-w-0 flex-col gap-1.5 pt-2">
+      <span className="text-ink-3 text-[11.5px]">
         {scope === "row"
           ? t("formula.preview.rows", { count: PREVIEW_ROWS })
           : t("formula.preview.footer")}

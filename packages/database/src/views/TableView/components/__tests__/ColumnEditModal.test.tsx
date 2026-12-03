@@ -1,3 +1,4 @@
+import { DatabaseHostContext, type FormulaAssistMessage } from "../../../../DatabaseHostContext";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -39,30 +40,35 @@ const renderModal = (options: {
   initialTitle?: string;
   initialType?: string;
   initialTitleTouched?: boolean;
+  assist?: (messages: FormulaAssistMessage[]) => Promise<string>;
 }) => {
   const pluginManager = options.pluginManager ?? buildPluginManager();
   const columns = options.columns ?? [];
   const rows = options.rows ?? [];
   const store = createDatabaseStore(columns, rows, undefined, undefined, undefined, pluginManager);
   const onSave = vi.fn<(column: Partial<ColumnDef>, cellValues?: ColumnCellValue[]) => void>();
-  host = document.createElement("div");
-  document.body.appendChild(host);
-  root = createRoot(host);
+  if (!root) {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  }
   void act(() => {
     root!.render(
-      <DatabaseContext.Provider value={store}>
-        <ColumnEditModal
-          open
-          column={options.column ?? null}
-          initialTitle={options.initialTitle ?? "列名"}
-          initialType={options.initialType}
-          initialTitleTouched={options.initialTitleTouched}
-          onCancel={() => {}}
-          onSave={onSave}
-          theme="light"
-          pluginManager={pluginManager}
-        />
-      </DatabaseContext.Provider>
+      <DatabaseHostContext.Provider value={{ useFormulaAssist: () => options.assist }}>
+        <DatabaseContext.Provider value={store}>
+          <ColumnEditModal
+            open
+            column={options.column ?? null}
+            initialTitle={options.initialTitle ?? "列名"}
+            initialType={options.initialType}
+            initialTitleTouched={options.initialTitleTouched}
+            onCancel={() => {}}
+            onSave={onSave}
+            theme="light"
+            pluginManager={pluginManager}
+          />
+        </DatabaseContext.Provider>
+      </DatabaseHostContext.Provider>
     );
   });
   return onSave;
@@ -302,12 +308,12 @@ describe("ColumnEditModal（字段声明配置面板）", () => {
     expect(column.config).toEqual({ keep: true });
   });
 
-  it("新建 formula：未选择内容保存中止并提示「先选择要计算的内容」", async () => {
+  it("新建 formula：未填写公式保存中止并提示「请输入公式」", async () => {
     const onSave = renderModal({});
     await pickType("公式");
     clickSave();
     expect(onSave).not.toHaveBeenCalled();
-    expect(bodyText("先选择要计算的内容")).toBeTruthy();
+    expect(bodyText("请输入公式")).toBeTruthy();
   });
 
   it("编辑 formula：已有合法表达式保存时原样带出（unsupported 同理不丢）", () => {
@@ -333,6 +339,35 @@ describe("ColumnEditModal（字段声明配置面板）", () => {
     const payload = onSave.mock.calls[0][0];
     expect(payload.type).toBe("formula");
     expect(payload.config).toEqual(column.config);
+  });
+
+  it("切列后旧 AI 回复不能覆盖当前显示和提交的公式", async () => {
+    const formulaColumn = (id: string, value: number): ColumnDef => ({
+      id,
+      type: "formula",
+      title: id,
+      config: { expr: { kind: "literal", value }, output: "number" },
+    });
+    const columns = [formulaColumn("a", 11), formulaColumn("b", 22)];
+    let finish!: (reply: string) => void;
+    const assist = () =>
+      new Promise<string>(resolve => {
+        finish = resolve;
+      });
+    renderModal({ columns, column: columns[0], assist });
+    const prompt = document.querySelector<HTMLInputElement>('[aria-label="用一句话描述公式"]')!;
+    typeInto(prompt, "1 + 1");
+    act(() => prompt.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    const save = renderModal({ columns, column: columns[1], assist });
+    await act(async () => finish('{"formula":"123"}'));
+    const field = document.querySelector("textarea")!;
+    expect(field.value).toBe("22");
+    act(() =>
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true })
+      )
+    );
+    expect(save.mock.calls[0][0].config).toEqual(columns[1].config);
   });
 
   it("切换类型再切回：草稿配置回到该列原 config", async () => {

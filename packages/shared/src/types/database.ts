@@ -154,6 +154,30 @@ export type FormulaValueType = "number" | "text" | "boolean" | "date";
 export type FormulaBinaryOp = "+" | "-" | "*" | "/";
 export type FormulaCompareOp = ">" | ">=" | "<" | "<=" | "==" | "!=" | "contains";
 
+export type FormulaFn =
+  | "today"
+  | "now"
+  | "dateDiff"
+  | "dateAdd"
+  | "formatDate"
+  | "year"
+  | "month"
+  | "day"
+  | "round"
+  | "floor"
+  | "ceil"
+  | "abs"
+  | "min"
+  | "max"
+  | "length"
+  | "trim"
+  | "replace"
+  | "lower"
+  | "upper"
+  | "coalesce"
+  | "toNumber"
+  | "toText";
+
 /**
  * 受限表达式树：只在存储与校验层使用，不向用户展示。
  * column 只出现在单行公式里，aggregate 只出现在表尾组合表达式里。
@@ -168,7 +192,8 @@ export type FormulaExpr =
   | { kind: "not"; operand: FormulaExpr }
   | { kind: "if"; test: FormulaExpr; then: FormulaExpr; else: FormulaExpr }
   | { kind: "concat"; parts: FormulaExpr[] }
-  | { kind: "empty"; operand: FormulaExpr };
+  | { kind: "empty"; operand: FormulaExpr }
+  | { kind: "call"; fn: FormulaFn; args: FormulaExpr[] };
 
 /** 公式列的 ColumnDef.config；output 由校验推导后写入 */
 export interface FormulaColumnConfig {

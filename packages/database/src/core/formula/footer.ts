@@ -1,3 +1,4 @@
+import { formulaFailure } from "./diagnostic";
 import type { FooterSpec } from "@tau/shared/database-types";
 import type { AggregateRegistry } from "./aggregateRegistry";
 import { evaluateExpr } from "./evaluate";
@@ -26,13 +27,12 @@ function aggregateColumn(
   registry: AggregateRegistry
 ): FormulaResult<FooterValue> {
   const ref = ctx.resolveColumn(columnId);
-  if (ref === undefined)
-    return { ok: false, error: { code: "missing-column", message: "引用的列已被删除" } };
+  if (ref === undefined) return formulaFailure("missing-column", "formula.error.deleted");
   const definition = registry.get(op);
   if (!definition) return { ok: true, value: { kind: "unregistered" } };
   const valueType = ref?.valueType ?? null;
   if (definition.valueTypes && (valueType === null || !definition.valueTypes.includes(valueType)))
-    return { ok: false, error: { code: "type", message: "这一列不是数字，只能计数" } };
+    return formulaFailure("type", "formula.error.countOnly");
   // 未声明值类型的列只能计数：以原始值是否为空判断
   const values = rows.map(row =>
     ref ? ref.read(row) : isEmptyRaw(row[columnId]) ? null : JSON.stringify(row[columnId])
@@ -62,7 +62,7 @@ export function evaluateFooter(
       // 公式叶子只认内置算子（校验已拒绝扩展算子），未登记分支不可达
       if (result.value.kind === "count" || result.value.kind === "numeric")
         return { ok: true, value: result.value.value };
-      return { ok: false, error: { code: "type", message: "这一列不是数字，只能计数" } };
+      return formulaFailure("type", "formula.error.countOnly");
     },
   };
   const valid = validateFormula(spec.expr, footerCtx, "footer");

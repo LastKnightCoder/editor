@@ -1,3 +1,4 @@
+import type { DatabaseMessageKey } from "../../databaseMessages";
 /**
  * 汇总与公式的内部表达式结构。只在存储与校验层使用，不向用户展示。
  * 持久化形态定义在 @tau/shared/database-types，这里给引擎内的短名。
@@ -8,6 +9,7 @@ import type {
   FormulaBinaryOp,
   FormulaCompareOp,
   FormulaExpr,
+  FormulaFn,
   FormulaValueType,
 } from "@tau/shared/database-types";
 
@@ -15,6 +17,7 @@ export type ValueType = FormulaValueType;
 export type BinaryOp = FormulaBinaryOp;
 export type CompareOp = FormulaCompareOp;
 export type Expr = FormulaExpr;
+export type { FormulaFn };
 
 /** 参与运算的标量；date 为毫秒时间戳，null 表示空 */
 export type Scalar = number | string | boolean | null;
@@ -26,6 +29,8 @@ export type FormulaScope = "row" | "footer";
 export type FormulaErrorCode = "type" | "div0" | "missing-column" | "depth" | "bad-ref" | "cycle";
 
 export interface FormulaError {
+  key?: DatabaseMessageKey;
+  values?: Record<string, string | number>;
   code: FormulaErrorCode;
   /** 面向用户的一句话原因 */
   message: string;

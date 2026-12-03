@@ -222,9 +222,11 @@ const ColumnEditModal: React.FC<ColumnEditModalProps> = ({
           </div>
 
           {/* 字段配置：由字段插件声明，未声明的类型不显示也不改动 config */}
-          {ConfigPanel && (
+          {open && ConfigPanel && (
             <div className="border-line-1 border-t pt-3.5">
               <ConfigPanel
+                key={column?.id ?? "new"}
+                onSubmit={handleOk}
                 config={draftConfig as never}
                 onChange={setDraftConfig}
                 column={column as never}

@@ -65,9 +65,11 @@ const onChange = vi.fn();
 const renderFooter = (footer: Record<string, FooterSpec> | undefined, withExtensions = true) => {
   const pluginManager = new PluginManager();
   pluginManager.registerPlugins(builtInPlugins as unknown as CellPlugin<unknown>[]);
-  host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
+  if (!root) {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  }
   void act(() => {
     root!.render(
       <FooterRow
@@ -162,6 +164,25 @@ describe("FooterRow 扩展聚合算子", () => {
     openMenuAt(1);
     expect(menuLabels()).not.toContain("极差");
     expect(checkedLabels()).toEqual([]);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("打开公式时采用最新汇总，原样保存已有表达式保留原配置", () => {
+    const openFormula = () => {
+      openMenuAt(1);
+      click(document.querySelector('[role="menu"][data-open="true"] [data-label="公式…"]')!);
+    };
+    renderFooter({ qty: { kind: "aggregate", op: "sum" } });
+    renderFooter({ qty: { kind: "aggregate", op: "avg" } });
+    openFormula();
+    expect(document.querySelector("textarea")?.value).toBe("avg([数量])");
+    const findAction = (label: string) =>
+      [...document.querySelectorAll("button")].find(button => button.textContent === label)!;
+    click(findAction("取消"));
+    renderFooter({ qty: { kind: "expr", expr: { kind: "literal", value: 3 } } });
+    openFormula();
+    expect(document.querySelector("textarea")?.value).toBe("3");
+    click(findAction("保存"));
     expect(onChange).not.toHaveBeenCalled();
   });
 

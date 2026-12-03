@@ -3,8 +3,10 @@ import type { FormulaColumnConfig } from "@tau/shared/database-types";
 import type PluginManager from "../../PluginManager";
 import type { ColumnDef, RowData } from "../../types";
 import { createFormulaContext } from "./context";
+import { formulaFailure } from "./diagnostic";
 import { evaluateExpr } from "./evaluate";
-import type { Expr, FormulaContext, Scalar, ValueType } from "./types";
+import { exprUsesCurrentTime } from "./functions";
+import type { Expr, FormulaContext, FormulaError, Scalar, ValueType } from "./types";
 import { referencedColumns, validateFormula } from "./validate";
 
 export const FORMULA_TYPE = "formula";
@@ -14,6 +16,7 @@ export interface FormulaCellValue {
   value: Scalar;
   /** 算不出来时给用户的一句话原因 */
   error?: string;
+  diagnostic?: FormulaError;
 }
 
 export const isFormulaCell = (value: unknown): value is FormulaCellValue =>
@@ -77,13 +80,17 @@ export function createRowDeriverFromContext(
   if (!columns.some(column => column.type === FORMULA_TYPE)) return null;
   const { order, cyclic } = orderFormulaColumns(columns);
   const fixed = new Map<string, FormulaCellValue>();
-  for (const id of cyclic) fixed.set(id, { value: null, error: "公式之间互相引用了" });
+  for (const id of cyclic) {
+    const { error } = formulaFailure("cycle", "formula.check.cyclic");
+    fixed.set(id, { value: null, error: error.message, diagnostic: error });
+  }
   const runnable = order.flatMap(column => {
     const { expr } = formulaConfigOf(column);
     const valid = validateFormula(expr, ctx);
     if (!valid.ok || !expr) {
       fixed.set(column.id, {
         value: null,
+        diagnostic: valid.ok ? undefined : valid.error,
         error: valid.ok ? "还有没填完的地方" : valid.error.message,
       });
       return [];
@@ -91,19 +98,22 @@ export function createRowDeriverFromContext(
     return [{ id: column.id, expr }];
   });
 
+  const timeDependent = runnable.some(item => exprUsesCurrentTime(item.expr));
   const cache = new WeakMap<RowData, RowData>();
   return row => {
-    const cached = cache.get(row);
-    if (cached) return cached;
+    if (!timeDependent) {
+      const cached = cache.get(row);
+      if (cached) return cached;
+    }
     const derived: RowData = { ...row };
     fixed.forEach((value, id) => (derived[id] = value));
     for (const { id, expr } of runnable) {
       const result = evaluateExpr(expr, derived, ctx);
       derived[id] = result.ok
         ? { value: result.value }
-        : { value: null, error: result.error.message };
+        : { value: null, error: result.error.message, diagnostic: result.error };
     }
-    cache.set(row, derived);
+    if (!timeDependent) cache.set(row, derived);
     return derived;
   };
 }
@@ -151,11 +161,11 @@ export function formulaEnumOf(expr: unknown): string[] | null {
   if (node?.kind !== "if") return null;
   const values: string[] = [];
   const take = (leaf: Expr) => {
-    if (leaf.kind !== "literal") return false;
+    if (leaf?.kind !== "literal") return false;
     if (typeof leaf.value === "string") values.push(leaf.value.trim());
     return typeof leaf.value === "string" || leaf.value === null;
   };
-  while (node.kind === "if") {
+  while (node?.kind === "if") {
     if (!take(node.then)) return null;
     node = node.else;
   }
