@@ -81,5 +81,14 @@
   "handoff.pdfShort": "送 PDF",
   "handoff.pdfHint": "將本頁對應 PDF 送到 Tau PDF 閱讀器",
   "handoff.videoShort": "影片筆記",
-  "handoff.videoHint": "將目前影片送到 Tau 影片筆記"
+  "handoff.videoHint": "將目前影片送到 Tau 影片筆記",
+  "toast.siteDndOn": "已在 {{site}} 開啟勿擾模式（可在 ⋯ 選單或伴讀庫恢復）",
+  "toast.siteDndOff": "已恢復 {{site}} 預設伴讀設定",
+  "toast.selectionMuted": "已在 {{site}} 暫停選取工具列",
+  "toast.imageFetchFailed": "無法讀取這張圖片，請稍後重試",
+  "toast.imageExcerptUnsupported": "這張圖片暫不支援直接摘錄到筆記",
+  "toast.imageExcerpted": "圖片已摘錄到頁面筆記",
+  "image.actions": "圖片操作",
+  "image.ask": "問這張圖",
+  "image.excerpt": "摘錄"
 }

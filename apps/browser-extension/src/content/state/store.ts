@@ -13,7 +13,16 @@ import type {
   ModelOption,
   WebAnnotation,
 } from "@tau/shared/browser-companion";
-import type { ConnectionStatus } from "../../shared/messages";
+import type { ConnectionStatus, OpenPageOption } from "../../shared/messages";
+import { DEFAULT_READING_PREFS, type ReadingPrefs } from "../../shared/reading-prefs";
+
+export interface AttachedImage {
+  dataUrl: string;
+  mimeType: string;
+  alt: string;
+  url: string;
+  bytes: number;
+}
 
 export type PanelTab = "chat" | "annotations" | "note";
 export type QuickKind = "explain" | "translate" | "summarize";
@@ -75,6 +84,8 @@ export interface ChatState {
   runId: string | null;
   error: ChatIssue | null;
   quote: QuoteContext | null;
+  attachedImage: AttachedImage | null;
+  comparePages: OpenPageOption[];
   usePage: boolean;
   useAnnotations: boolean;
   models: ModelOption[];
@@ -126,6 +137,8 @@ export interface CompanionState {
   /** 悬浮球中心离视口顶部的比例（0–1），按站点记忆 */
   orbRatio: number;
   hiddenOnSite: boolean;
+  muteSelection: boolean;
+  readingPrefs: ReadingPrefs;
   coachSeen: boolean;
   annotations: WebAnnotation[];
   /** 页面上找不到原文的标注 id */
@@ -173,6 +186,8 @@ export const initialChat = (sessionId: string): ChatState => ({
   runId: null,
   error: null,
   quote: null,
+  attachedImage: null,
+  comparePages: [],
   usePage: true,
   useAnnotations: false,
   models: [],
@@ -189,6 +204,8 @@ export const useCompanion = create<CompanionState>()(() => ({
   side: "right",
   orbRatio: 0.62,
   hiddenOnSite: false,
+  muteSelection: false,
+  readingPrefs: { ...DEFAULT_READING_PREFS },
   coachSeen: true,
   annotations: [],
   unlocated: [],

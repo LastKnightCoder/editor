@@ -4,6 +4,7 @@
  * - 对话事件按 runId 只回给发起那一轮的标签页，连接状态与外观变化广播给所有标签页。
  */
 import {
+  COMPANION_MAX_FRAME_BYTES,
   COMPANION_METHODS,
   type PdfImportParams,
   type PdfImportResult,
@@ -16,6 +17,8 @@ import {
   type BackgroundToContent,
   type ContentToBackground,
   type ConnectionStatus,
+  type FetchedImageResult,
+  type OpenPageOption,
 } from "../shared/messages";
 import { NoteQueue } from "./note-queue";
 import { downloadPdfBase64 } from "./pdf";
@@ -42,6 +45,7 @@ const RPC_PASSTHROUGH = new Set<string>([
   COMPANION_METHODS.annotationsToCard,
   COMPANION_METHODS.noteSave,
   COMPANION_METHODS.noteOpen,
+  COMPANION_METHODS.noteContext,
   COMPANION_METHODS.clipTargets,
   COMPANION_METHODS.clipUploadImage,
   COMPANION_METHODS.clipStart,
@@ -53,6 +57,8 @@ const RPC_PASSTHROUGH = new Set<string>([
   COMPANION_METHODS.videoImport,
   COMPANION_METHODS.videoOpen,
   COMPANION_METHODS.pluginsOpen,
+  COMPANION_METHODS.notebookList,
+  COMPANION_METHODS.notebookBatchImport,
 ]);
 
 export type ExtensionPage = "note" | "library" | "handoff";
@@ -64,15 +70,20 @@ const EXTENSION_PAGE_METHODS: Readonly<Record<ExtensionPage, ReadonlySet<string>
     "note.clearSavedDraft",
     COMPANION_METHODS.noteSave,
     COMPANION_METHODS.noteOpen,
+    COMPANION_METHODS.noteContext,
   ]),
   library: new Set([
     COMPANION_METHODS.libraryPages,
     COMPANION_METHODS.librarySites,
     COMPANION_METHODS.libraryFeed,
     COMPANION_METHODS.libraryRename,
+    COMPANION_METHODS.libraryNotes,
+    COMPANION_METHODS.noteContext,
     COMPANION_METHODS.annotationsToCard,
     COMPANION_METHODS.noteOpen,
     COMPANION_METHODS.clipOpen,
+    COMPANION_METHODS.notebookList,
+    COMPANION_METHODS.notebookBatchImport,
     "note.append",
     "annotations.load",
   ]),
@@ -114,10 +125,87 @@ export interface LibraryOpener {
 }
 
 const PAGE_TOOL_TIMEOUT_MS = 90_000;
+const PAGE_EXCERPT_TIMEOUT_MS = 12_000;
+const IMAGE_FETCH_TIMEOUT_MS = 120_000;
+const ALLOWED_IMAGE_MIME = /^image\/(?:png|jpeg|jpg|webp|gif)$/i;
 /** 对话可能很长（模型思考 + 工具），start 只等受理，不等回答 */
 const RPC_TIMEOUT_MS = 60_000;
 /** 剪藏上传与快速提取在长文时耗时略久 */
 const CLIP_RPC_TIMEOUT_MS = 95_000;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + step)));
+  }
+  return btoa(chunks.join(""));
+}
+
+async function fetchImageDataUrl(rawUrl: string): Promise<FetchedImageResult> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error("图片地址无效");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("只支持 http(s) 图片地址");
+  }
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, IMAGE_FETCH_TIMEOUT_MS);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    const response = await fetch(parsed.href, {
+      credentials: "include",
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`拉取图片失败（HTTP ${response.status}）`);
+    const rawMime = (response.headers.get("content-type") ?? "")
+      .split(";", 1)[0]
+      ?.trim()
+      .toLowerCase();
+    const mimeType = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+    if (!mimeType || !ALLOWED_IMAGE_MIME.test(mimeType)) {
+      throw new Error("暂不支持该图片格式");
+    }
+    const prefix = `data:${mimeType};base64,`;
+    const maxBytes = Math.floor((COMPANION_MAX_FRAME_BYTES - prefix.length) / 4) * 3;
+    const tooLarge = () => new Error("图片数据超出伴读的传输容量，请缩小图片后重试");
+    if (Number(response.headers.get("content-length")) > maxBytes) throw tooLarge();
+    if (!response.body) throw new Error("图片内容为空");
+    reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > maxBytes) throw tooLarge();
+      chunks.push(value);
+    }
+    if (!length) throw new Error("图片内容为空");
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { dataUrl: `${prefix}${bytesToBase64(bytes)}`, mimeType, bytes: length };
+  } catch (error) {
+    controller.abort();
+    if (timedOut) throw new Error("拉取图片超时，请重试");
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    await reader?.cancel().catch(() => undefined);
+    reader?.releaseLock();
+  }
+}
 
 export interface PortLike {
   postMessage(message: BackgroundToContent): void;
@@ -130,6 +218,7 @@ export interface PortLike {
 interface PortState {
   tabId: number | undefined;
   url: string;
+  title: string;
   lastActive: number;
 }
 
@@ -151,19 +240,22 @@ export class CompanionHub {
   private connection!: CompanionConnection;
   private annotations!: AnnotationStore;
   private library!: LibraryOpener;
+  private beforeReady: Promise<unknown> = Promise.resolve();
 
   bind(
     connection: CompanionConnection,
     annotations: AnnotationStore,
-    library: LibraryOpener
+    library: LibraryOpener,
+    beforeReady?: Promise<unknown>
   ): void {
     this.connection = connection;
     this.annotations = annotations;
     this.library = library;
+    if (beforeReady) this.beforeReady = beforeReady.catch(() => undefined);
   }
 
   attach(port: PortLike, tabId: number | undefined): void {
-    this.ports.set(port, { tabId, url: "", lastActive: Date.now() });
+    this.ports.set(port, { tabId, url: "", title: "", lastActive: Date.now() });
     port.onDisconnect.addListener(() => {
       this.ports.delete(port);
       this.releaseRuns(port);
@@ -183,6 +275,7 @@ export class CompanionHub {
     params: unknown
   ): Promise<unknown> {
     if (!EXTENSION_PAGE_METHODS[page].has(method)) throw new Error(`不支持的方法：${method}`);
+    await this.beforeReady;
     if (method === "note.append") return this.appendNote(params);
     if (method === "note.clearSavedDraft") {
       const { url, expected } = params as { url: string; expected: Descendant[] };
@@ -313,6 +406,82 @@ export class CompanionHub {
     for (const port of this.ports.keys()) port.postMessage({ kind: "notify", method, data });
   }
 
+  private runPortTool(
+    port: PortLike,
+    name: string,
+    args: unknown,
+    timeoutMs: number
+  ): Promise<string> {
+    const id = `t${++this.toolSeq}`;
+    return new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pageTools.delete(id);
+        reject(new Error("页面工具超时"));
+      }, timeoutMs);
+      this.pageTools.set(id, { resolve, reject, timer });
+      port.postMessage({ kind: "pageTool", id, name, args });
+    });
+  }
+
+  private findPortByUrl(pageUrl: string): [PortLike, PortState] | null {
+    const key = pageKeyOf(pageUrl);
+    const candidates = [...this.ports].filter(([, state]) => pageKeyOf(state.url) === key);
+    candidates.sort((a, b) => b[1].lastActive - a[1].lastActive);
+    return candidates[0] ?? null;
+  }
+
+  private listOpenPages(caller: PortLike, raw: unknown): OpenPageOption[] {
+    const excludeRaw = (raw as { excludeUrl?: string } | undefined)?.excludeUrl;
+    const callerState = this.ports.get(caller);
+    const excludeKey = excludeRaw
+      ? pageKeyOf(excludeRaw)
+      : callerState?.url
+        ? pageKeyOf(callerState.url)
+        : "";
+    const byKey = new Map<string, OpenPageOption>();
+    for (const [, state] of this.ports) {
+      if (!state.url || !/^https?:\/\//i.test(state.url)) continue;
+      const key = pageKeyOf(state.url);
+      if (excludeKey && key === excludeKey) continue;
+      let host = "";
+      try {
+        host = new URL(key).hostname;
+      } catch {
+        continue;
+      }
+      const existing = byKey.get(key);
+      if (existing && existing.lastActive >= state.lastActive) continue;
+      byKey.set(key, {
+        url: key,
+        title: state.title.trim() || host,
+        host,
+        lastActive: state.lastActive,
+      });
+    }
+    return [...byKey.values()].sort((a, b) => b.lastActive - a.lastActive);
+  }
+
+  private async readPageExcerpt(
+    raw: unknown
+  ): Promise<{ url: string; title: string; text: string }> {
+    const { url, maxChars } = (raw ?? {}) as { url?: string; maxChars?: number };
+    if (!url) throw new Error("缺少网页地址");
+    const hit = this.findPortByUrl(url);
+    if (!hit) throw new Error("这个网页已经关闭");
+    const [targetPort, targetState] = hit;
+    const text = await this.runPortTool(
+      targetPort,
+      "read_excerpt",
+      { maxChars: typeof maxChars === "number" ? maxChars : 6000 },
+      PAGE_EXCERPT_TIMEOUT_MS
+    );
+    return {
+      url: pageKeyOf(targetState.url),
+      title: targetState.title.trim() || pageKeyOf(targetState.url),
+      text,
+    };
+  }
+
   /** Tau 反向请求：在发起对话的页面上执行页面工具 */
   async onRequest(method: string, params: unknown): Promise<unknown> {
     if (method !== COMPANION_METHODS.pageTool) throw new Error(`扩展不支持：${method}`);
@@ -321,20 +490,9 @@ export class CompanionHub {
       name: string;
       args: unknown;
     };
-    const key = pageKeyOf(pageUrl);
-    const candidates = [...this.ports].filter(([, state]) => pageKeyOf(state.url) === key);
-    candidates.sort((a, b) => b[1].lastActive - a[1].lastActive);
-    const port = candidates[0]?.[0];
-    if (!port) throw new Error("这个网页已经关闭");
-    const id = `t${++this.toolSeq}`;
-    const content = await new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pageTools.delete(id);
-        reject(new Error("页面工具超时"));
-      }, PAGE_TOOL_TIMEOUT_MS);
-      this.pageTools.set(id, { resolve, reject, timer });
-      port.postMessage({ kind: "pageTool", id, name, args });
-    });
+    const hit = this.findPortByUrl(pageUrl);
+    if (!hit) throw new Error("这个网页已经关闭");
+    const content = await this.runPortTool(hit[0], name, args, PAGE_TOOL_TIMEOUT_MS);
     return { content };
   }
 
@@ -348,11 +506,13 @@ export class CompanionHub {
       return;
     }
     if (message.kind === "page") {
+      const nextTitle = typeof message.title === "string" ? message.title : state.title;
       if (pageKeyOf(state.url) !== pageKeyOf(message.url)) {
-        this.ports.set(port, { ...state, url: message.url });
+        this.ports.set(port, { ...state, url: message.url, title: nextTitle });
         this.releaseRuns(port);
       } else {
         state.url = message.url;
+        if (typeof message.title === "string") state.title = message.title;
       }
       return;
     }
@@ -387,10 +547,13 @@ export class CompanionHub {
       case "connect.after-launch":
         return this.connection.connectAfterLaunch();
       case "note.append":
+        await this.beforeReady;
         return this.appendNote(params);
       case "annotations.load":
+        await this.beforeReady;
         return this.annotations.load((params as { url: string }).url);
       case "annotations.save": {
+        await this.beforeReady;
         const { url, title, items } = params as {
           url: string;
           title: string;
@@ -402,6 +565,12 @@ export class CompanionHub {
         return this.library.open((params as { page?: string } | undefined)?.page);
       case "pdf.importState":
         return this.pdfImportState(params);
+      case "image.fetch":
+        return fetchImageDataUrl((params as { url: string }).url);
+      case "pages.listOpen":
+        return this.listOpenPages(port, params);
+      case "pages.readExcerpt":
+        return this.readPageExcerpt(params);
       case "rpc": {
         const request = params as { method: string; params?: unknown };
         if (!RPC_PASSTHROUGH.has(request.method))

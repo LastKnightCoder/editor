@@ -15,9 +15,15 @@ import {
   type HighlightColor,
   type LibraryFeedItem,
   type LibraryList,
+  type LibraryNotePage,
+  type LibraryNotesResult,
   type LibrarySite,
   type LibrarySort,
+  type NoteContextParams,
+  type NoteContextResult,
   type NoteSaveParams,
+  type NoteSaveResult,
+  type NoteSavedCard,
   type WebAnchor,
   type WebAnnotation,
   type WebPageSummary,
@@ -29,18 +35,27 @@ import databaseModule from "../database";
 import { broadcastDatabaseChange } from "../database-notifications";
 import ExcerptTable, { WEB_EXCERPT_SYNCED_EVENT } from "../tables/excerpt";
 import CardTable from "../tables/card";
+import { parseContentAiMeta } from "../tables/content-ai-meta";
 import EntityLineageTable from "../tables/entity-lineage";
 import WebPageTable from "../tables/web-page";
 import { contentExecutor } from "../../services/content-execution";
 import { assertContentNodes } from "@tau/plugins/content-input";
 import { listArchivesForUrls } from "./clip-archives";
+import { topRecentTags } from "./clip-targets";
+import { ensureNormalizedWebPageUrls } from "./url-migration";
 
 /** 笔记节点序列化后的上限 */
 const NOTE_MAX_BYTES = 2 * 1024 * 1024;
+const NOTE_MAX_TAGS = 20;
+const NOTE_TAG_MAX_CHARS = 50;
+const CARD_PREVIEW_MAX_CHARS = 140;
 
 function currentDatabase(): Database.Database {
   const db = databaseModule.getCurrentDatabase();
   if (!db?.open) throw new Error("Tau 还没有打开知识库");
+  if (ensureNormalizedWebPageUrls(db) > 0) {
+    databaseModule.notifyExternalWrite(WEB_EXCERPT_SYNCED_EVENT);
+  }
   return db;
 }
 
@@ -238,7 +253,69 @@ const isBlankNode = (node: unknown): boolean => {
   return Array.isArray(value.children) && value.children.every(isBlankNode);
 };
 
-export async function saveNote(raw: unknown): Promise<{ cardId: number }> {
+const sanitizeCardTags = (raw: unknown): string[] => {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const clean = item.trim().replace(/^#+/, "").trim().slice(0, NOTE_TAG_MAX_CHARS);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    tags.push(clean);
+    if (tags.length >= NOTE_MAX_TAGS) break;
+  }
+  return tags;
+};
+
+const parseStoredTags = (raw: unknown): string[] => {
+  if (typeof raw !== "string" || !raw) return [];
+  try {
+    return sanitizeCardTags(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+};
+
+const plainTextOfNode = (node: unknown): string => {
+  if (!node || typeof node !== "object") return "";
+  const value = node as { text?: unknown; children?: unknown[] };
+  if (typeof value.text === "string") return value.text;
+  if (!Array.isArray(value.children)) return "";
+  return value.children.map(plainTextOfNode).join("");
+};
+
+const extractCardPreview = (contentJson: unknown, aiMetaJson: unknown): string => {
+  const aiTitle = parseContentAiMeta(typeof aiMetaJson === "string" ? aiMetaJson : null)?.title;
+  if (aiTitle) return aiTitle;
+  if (typeof contentJson !== "string" || !contentJson) return "";
+  try {
+    const nodes = JSON.parse(contentJson);
+    if (!Array.isArray(nodes)) return "";
+    const lines = nodes
+      .map(node => plainTextOfNode(node).replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    const body =
+      lines.length > 1 && lines[lines.length - 1]?.startsWith("来源：")
+        ? lines.slice(0, -1)
+        : lines;
+    return body.join(" ").slice(0, CARD_PREVIEW_MAX_CHARS);
+  } catch {
+    return "";
+  }
+};
+
+const toSavedCard = (row: SqliteRow, connectionId: string): NoteSavedCard => ({
+  cardId: Number(row.card_id),
+  preview: extractCardPreview(row.content, row.ai_meta),
+  tags: parseStoredTags(row.tags),
+  isTop: Number(row.is_top) === 1,
+  savedAt: Number(row.create_time),
+  updatedAt: Number(row.update_time),
+  connectionId,
+});
+
+export async function saveNote(raw: unknown): Promise<NoteSaveResult> {
   const params = raw as Partial<NoteSaveParams>;
   const url = normalizeWebPageUrl(params?.url as string);
   if (!url) throw new Error("url 必须是 http(s) 地址");
@@ -252,6 +329,8 @@ export async function saveNote(raw: unknown): Promise<{ cardId: number }> {
     typeof params.title === "string"
       ? params.title.trim().slice(0, WEB_PAGE_LIMITS.titleChars)
       : "";
+  const tags = sanitizeCardTags(params.tags);
+  const isTop = params.isTop === true;
   const db = currentDatabase();
   const title = WebPageTable.previewTouchTitle(db, url, pageTitle) || url;
 
@@ -263,11 +342,107 @@ export async function saveNote(raw: unknown): Promise<{ cardId: number }> {
     throw new Error("准备笔记期间资料库已切换，请重新保存");
   const card = db.transaction(() => {
     WebPageTable.touch(db, url, pageTitle);
-    return CardTable.createCard(db, { ...document, count: 0, tags: [], isTop: false });
+    const created = CardTable.createCard(db, { ...document, count: 0, tags, isTop });
+    db.prepare(
+      `INSERT OR IGNORE INTO entity_lineage
+        (src_kind, src_id, src_anchor, dst_kind, dst_id, relation, create_time)
+       VALUES ('web-page', ?, NULL, 'card', ?, 'saved_from', ?)`
+    ).run(url, String(created.id), created.create_time);
+    return created;
   })();
   databaseModule.notifyExternalWrite("create-card");
   broadcastDatabaseChange("card:updated", basename(db.name), { cardId: card.id });
-  return { cardId: card.id };
+  return {
+    cardId: card.id,
+    connectionId: connectionIdOf(db),
+    tags: card.tags,
+    isTop: card.isTop,
+    savedAt: card.create_time,
+  };
+}
+
+/** 查指定网页已保存的存活笔记卡片与最近常用卡片标签（跨端回显） */
+export function getNoteContext(raw: unknown): NoteContextResult {
+  const params = (raw ?? {}) as Partial<NoteContextParams>;
+  const url = requirePageUrl(params.url);
+  const db = currentDatabase();
+  const connectionId = connectionIdOf(db);
+  const rows = db
+    .prepare(
+      `SELECT c.id AS card_id, c.tags, c.is_top, c.create_time, c.update_time,
+              ct.content, m.meta AS ai_meta
+         FROM entity_lineage l
+         JOIN cards c ON c.id = CAST(l.dst_id AS INTEGER)
+         LEFT JOIN content_snapshots ct ON ct.id = c.content_id
+         LEFT JOIN content_ai_meta m ON m.content_id = c.content_id
+        WHERE l.src_kind = 'web-page' AND l.src_id = ?
+          AND l.dst_kind = 'card' AND l.relation = 'saved_from'
+        ORDER BY c.is_top DESC, c.create_time DESC
+        LIMIT 50`
+    )
+    .all(url) as SqliteRow[];
+  return {
+    connectionId,
+    cards: rows.map(row => toSavedCard(row, connectionId)),
+    recentTags: topRecentTags(db, "cards"),
+  };
+}
+
+/** 伴读库跨端页面笔记汇总：按页面聚合所有存活的 saved_from 笔记卡片 */
+export function listLibraryNotes(): LibraryNotesResult {
+  const db = currentDatabase();
+  const connectionId = connectionIdOf(db);
+  const rows = db
+    .prepare(
+      `SELECT l.src_id AS url,
+              COALESCE(p.host, '') AS host,
+              COALESCE(p.custom_title, p.page_title, '') AS title,
+              c.id AS card_id, c.tags, c.is_top, c.create_time, c.update_time,
+              ct.content, m.meta AS ai_meta
+         FROM entity_lineage l
+         JOIN cards c ON c.id = CAST(l.dst_id AS INTEGER)
+         LEFT JOIN web_page p ON p.url = l.src_id
+         LEFT JOIN content_snapshots ct ON ct.id = c.content_id
+         LEFT JOIN content_ai_meta m ON m.content_id = c.content_id
+        WHERE l.src_kind = 'web-page' AND l.dst_kind = 'card' AND l.relation = 'saved_from'
+        ORDER BY c.create_time DESC
+        LIMIT 500`
+    )
+    .all() as SqliteRow[];
+
+  const pages = new Map<string, LibraryNotePage>();
+  for (const row of rows) {
+    const url = String(row.url ?? "");
+    if (!url) continue;
+    const card = toSavedCard(row, connectionId);
+    let page = pages.get(url);
+    if (!page) {
+      let host = String(row.host ?? "");
+      if (!host) {
+        try {
+          host = new URL(url).host;
+        } catch {
+          host = "";
+        }
+      }
+      page = {
+        url,
+        host,
+        title: String(row.title ?? ""),
+        updatedAt: card.savedAt,
+        cards: [],
+      };
+      pages.set(url, page);
+    }
+    page.cards.push(card);
+    if (card.savedAt > page.updatedAt) page.updatedAt = card.savedAt;
+  }
+
+  for (const page of pages.values()) {
+    page.cards.sort((a, b) => Number(b.isTop) - Number(a.isTop) || b.savedAt - a.savedAt);
+  }
+  const items = [...pages.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+  return { connectionId, items };
 }
 
 const paragraph = (value: string) => ({ type: "paragraph", children: [text(value)] });

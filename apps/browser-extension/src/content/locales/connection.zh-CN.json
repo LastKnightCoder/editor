@@ -55,5 +55,15 @@
   "missing.action": "重新连接",
   "quick.explain": "解释",
   "quick.translate": "翻译",
-  "quick.summarize": "概括这段"
+  "quick.summarize": "概括这段",
+  "url.stripped": "已忽略 {{count}} 个追踪参数",
+  "url.normalizedTitle": "链接已自动归一化",
+  "url.normalizedHint": "伴读按规范化地址匹配高亮与笔记，避免追踪参数拆散同一篇文章：",
+  "url.ignoredParams": "已忽略：",
+  "url.collapse": "收起",
+  "panel.siteSection": "当前站点 · {{site}}",
+  "panel.hideOrb": "隐藏悬浮球",
+  "panel.muteSelection": "暂停选区工具条",
+  "panel.siteDnd": "在此网站免打扰",
+  "panel.restoreSite": "恢复此网站默认"
 }

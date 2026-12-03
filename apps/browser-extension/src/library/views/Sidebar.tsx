@@ -1,17 +1,18 @@
 import type { LucideIcon } from "lucide-react";
-import { Highlighter, LayoutList, NotebookPen } from "lucide-react";
+import { Highlighter, LayoutList, NotebookPen, SlidersHorizontal } from "lucide-react";
 import { cn } from "@tau/ui";
 import type { ConnectionState } from "../../shared/messages";
 import { useLibrarySites } from "../queries";
 import { SiteMark } from "./parts";
 import { useLibraryI18n } from "../i18n";
 
-export type LibraryView = "pages" | "feed" | "notes";
+export type LibraryView = "pages" | "feed" | "notes" | "preferences";
 
 const VIEWS: Array<{ key: LibraryView; icon: LucideIcon }> = [
   { key: "pages", icon: LayoutList },
   { key: "feed", icon: Highlighter },
   { key: "notes", icon: NotebookPen },
+  { key: "preferences", icon: SlidersHorizontal },
 ];
 
 const STATUS_DOT: Partial<Record<ConnectionState, string>> = {

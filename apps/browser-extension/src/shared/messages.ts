@@ -2,7 +2,12 @@
  * 内容脚本 ↔ 后台 service worker 的消息（经 runtime.Port「tau-companion」）。
  * 只有后台持有到 Tau 的 WebSocket（内容脚本发起的连接 Origin 是网页，过不了 Tau 的来源校验）。
  */
-import type { AppearanceData, CompanionScope, WebAnnotation } from "@tau/shared/browser-companion";
+import {
+  normalizeWebPageUrl,
+  type AppearanceData,
+  type CompanionScope,
+  type WebAnnotation,
+} from "@tau/shared/browser-companion";
 
 export const PORT_NAME = "tau-companion";
 
@@ -31,6 +36,19 @@ export interface ConnectionStatus {
   appearance?: AppearanceData;
 }
 
+export interface OpenPageOption {
+  url: string;
+  title: string;
+  host: string;
+  lastActive: number;
+}
+
+export interface FetchedImageResult {
+  dataUrl: string;
+  mimeType: string;
+  bytes: number;
+}
+
 /** 后台代办的方法：Tau RPC 透传 + 本地缓存读写 */
 export interface BackgroundMethods {
   status: { params: void; result: ConnectionStatus };
@@ -52,12 +70,21 @@ export interface BackgroundMethods {
     params: { url: string };
     result: import("./pdf-handoff-state").PdfHandoffState | null;
   };
+  /** 后台跨域拉取网页图片转 dataUrl（复用浏览器登录态） */
+  "image.fetch": { params: { url: string }; result: FetchedImageResult };
+  /** 列出当前已连接内容脚本端口的打开标签页（零 tabs 权限） */
+  "pages.listOpen": { params: { excludeUrl?: string } | void; result: OpenPageOption[] };
+  /** 按需读取另一打开标签页的正文摘录（用于多页对比阅读与批量送入 Notebook） */
+  "pages.readExcerpt": {
+    params: { url: string; maxChars?: number };
+    result: { url: string; title: string; text: string };
+  };
 }
 
 export type BackgroundMethod = keyof BackgroundMethods;
 
 export type ContentToBackground =
-  | { kind: "page"; url: string }
+  | { kind: "page"; url: string; title?: string }
   | { kind: "chatSelection" }
   | { kind: "call"; id: number; method: BackgroundMethod; params: unknown }
   | { kind: "pageToolResult"; id: string; content?: string; error?: string };
@@ -77,5 +104,6 @@ export type ExtensionPageMessage = {
 };
 export type ExtensionPageReply = { ok: true; result: unknown } | { ok: false; error: string };
 
-/** 页面键：只去掉 #hash（与 Tau 的 normalizeWebPageUrl 一致） */
-export const pageKeyOf = (url: string): string => url.split("#", 1)[0] ?? url;
+/** 页面键：与桌面端共用 normalizeWebPageUrl（去 #hash、剥离追踪参数、参数稳定排序） */
+export const pageKeyOf = (url: string): string =>
+  normalizeWebPageUrl(url) ?? url.split("#", 1)[0] ?? url;

@@ -10,10 +10,12 @@ const cardClass =
 /** 笔记汇总：本机草稿与已存成 Tau 卡片的笔记，按页面最近写过的在前 */
 export function NotesView({
   notes,
+  synced = false,
   onEditDraft,
   onOpenPage,
 }: {
   notes: LocalNotePage[];
+  synced?: boolean;
   onEditDraft: (page: LocalNotePage) => void;
   onOpenPage: (url: string) => void;
 }) {
@@ -24,14 +26,17 @@ export function NotesView({
 
   return (
     <main className="bg-surface min-h-0 flex-1 overflow-y-auto">
-      <header className="border-line-2 bg-surface sticky top-0 z-[1] border-b px-9 pt-6 pb-4">
-        <h1 className="text-tau-title-lg text-ink-1 font-serif font-bold">{t("view.notes")}</h1>
-        <p className="text-tau-sm text-ink-3 mt-1">
-          {t("notes.summary", {
-            drafts: drafts.toLocaleString(locale),
-            cards: cards.toLocaleString(locale),
-          })}
-        </p>
+      <header className="border-line-2 bg-surface sticky top-0 z-[1] flex items-center justify-between gap-3 border-b px-9 pt-6 pb-4">
+        <div>
+          <h1 className="text-tau-title-lg text-ink-1 font-serif font-bold">{t("view.notes")}</h1>
+          <p className="text-tau-sm text-ink-3 mt-1">
+            {t("notes.summary", {
+              drafts: drafts.toLocaleString(locale),
+              cards: cards.toLocaleString(locale),
+            })}
+          </p>
+        </div>
+        {synced && <Badge tone="ok">{t("notes.synced")}</Badge>}
       </header>
       {notes.length === 0 ? (
         <EmptyState icon={<NotebookPen size={22} strokeWidth={1.6} />}>
@@ -68,14 +73,27 @@ export function NotesView({
                     key={card.cardId}
                     type="button"
                     className={cardClass}
-                    onClick={() => openCard(card.cardId)}
+                    onClick={() => openCard(card.cardId, card.connectionId)}
                   >
                     <span className="flex items-center gap-1.5">
-                      <Badge tone="ok">{t("card")}</Badge>
+                      <Badge tone="ok">{t("cardBadge", { id: card.cardId })}</Badge>
+                      {card.isTop && <Badge tone="accent">{t("pinned")}</Badge>}
                     </span>
                     <span className="text-tau-meta text-ink-1 line-clamp-3">
                       {card.preview || t("noText")}
                     </span>
+                    {card.tags && card.tags.length > 0 && (
+                      <span className="flex flex-wrap gap-1 pt-0.5">
+                        {card.tags.slice(0, 4).map(tag => (
+                          <span
+                            key={tag}
+                            className="text-tau-micro bg-page text-ink-3 rounded px-1.5 py-0.5"
+                          >
+                            #{tag}
+                          </span>
+                        ))}
+                      </span>
+                    )}
                     <span className="text-tau-sm text-ink-3 mt-auto flex justify-between pt-1">
                       {formatTime(card.savedAt, context)}
                       <span className="text-accent-text">{t("openTau")}</span>

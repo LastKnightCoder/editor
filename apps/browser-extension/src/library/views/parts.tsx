@@ -60,12 +60,16 @@ export function ColorBar({ colors, count }: Pick<WebPageSummary, "colors" | "cou
   );
 }
 
-export function Badge({ tone, children }: { tone: "warn" | "ok"; children: ReactNode }) {
+export function Badge({ tone, children }: { tone: "warn" | "ok" | "accent"; children: ReactNode }) {
   return (
     <span
       className={cn(
         "text-tau-tiny rounded-tau-sm px-1.5 leading-4",
-        tone === "warn" ? "bg-warn-soft text-warn" : "bg-ok-soft text-ok"
+        tone === "warn"
+          ? "bg-warn-soft text-warn"
+          : tone === "accent"
+            ? "bg-accent-soft text-accent-text"
+            : "bg-ok-soft text-ok"
       )}
     >
       {children}

@@ -6,6 +6,7 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { off, on } from "@/electron";
+import useSettingStore from "@/stores/useSettingStore";
 import { listNotebookPluginOutputs } from "@/commands/plugin-entities";
 import type { DomainEventMessage } from "@/types/domain-events";
 import type { PluginEntityRecord } from "@/types/plugin-entities";
@@ -27,10 +28,25 @@ import type { CockpitMutations } from "@/features/shared/cockpit/types";
 /* 空值兜底用模块级常量：?? [] 每次渲染新建引用会击穿下游 useMemo deps 链 */
 const EMPTY_ITEMS: VibeLearningProjectSummary[] = [];
 
+export function useNotebookUpdates(projectId?: number, refreshResources?: () => void) {
+  const databaseName = useSettingStore(state => state.setting.database.active);
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    const changed = (_event: unknown, update: { databaseName: string; projectId: number }) => {
+      if (update.databaseName.replace(/\.db$/, "") !== databaseName.replace(/\.db$/, "")) return;
+      void queryClient.invalidateQueries({ queryKey: ["vibe-learning"] });
+      if (update.projectId === projectId) refreshResources?.();
+    };
+    on("vibe-learning:updated", changed);
+    return () => off("vibe-learning:updated", changed);
+  }, [databaseName, projectId, queryClient, refreshResources]);
+}
+
 export function useVibeLearningSnapshot(): {
   items: VibeLearningProjectSummary[];
   loading: boolean;
 } {
+  useNotebookUpdates();
   const query = useQuery({
     queryKey: ["vibe-learning", "list"],
     queryFn: listVibeLearningProjects,

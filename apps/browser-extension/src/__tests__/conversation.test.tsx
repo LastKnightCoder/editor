@@ -15,6 +15,7 @@ import { ControllerContext } from "../content/ui/context";
 import { ChatTab } from "../content/ui/ChatTab";
 import { createInteractionHost } from "../content/state/interactions";
 import { initialChat, useCompanion } from "../content/state/store";
+import type { OpenPageOption } from "../shared/messages";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -26,7 +27,13 @@ const chat = {
   answer: vi.fn(async () => {}),
   openInTau: vi.fn(async () => {}),
 };
-const controller = { chat, appendToNote: vi.fn(), scrollToBlock: vi.fn() } as never;
+const openPages = vi.fn<() => Promise<OpenPageOption[]>>(async () => []);
+const controller = {
+  chat,
+  listOpenPages: openPages,
+  appendToNote: vi.fn(),
+  scrollToBlock: vi.fn(),
+} as never;
 
 const assistantWith = (executions: ToolCallExecutionState[], text = "") => {
   const message = createAssistantMessage();
@@ -195,6 +202,69 @@ describe("扩展对话与桌面同一套消息渲染", () => {
 });
 
 describe("对话语言与请求边界", () => {
+  it("对比浮层支持 Esc 和外点关闭，切页后不接收旧候选", async () => {
+    useCompanion.setState({
+      pageUrl: "https://a.com/",
+      status: { state: "ready" },
+      chat: { ...initialChat("a"), loaded: true },
+    });
+    render();
+    await act(async () => buttonByText(chatTranslator.t("compare.add"))!.click());
+    const dialog = document.querySelector('[role="dialog"]');
+    if (!dialog) throw new Error("未打开对比浮层");
+    await act(async () =>
+      dialog.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+      )
+    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await act(async () => buttonByText(chatTranslator.t("compare.add"))!.click());
+    await act(async () =>
+      document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))
+    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    let resolve!: (pages: OpenPageOption[]) => void;
+    openPages.mockImplementationOnce(
+      () =>
+        new Promise(done => {
+          resolve = done;
+        })
+    );
+    await act(async () => buttonByText(chatTranslator.t("compare.add"))!.click());
+    await act(async () =>
+      useCompanion.setState({
+        pageUrl: "https://b.com/",
+        chat: { ...initialChat("b"), loaded: true },
+      })
+    );
+    await act(async () =>
+      resolve([{ url: "https://b.com/", title: "旧候选", host: "b.com", lastActive: 1 }])
+    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(useCompanion.getState().chat.comparePages).toEqual([]);
+  });
+
+  it("历史中的标准图片附件可继续在伴读里查看", () => {
+    const image = "data:image/png;base64,aGVsbG8=";
+    useCompanion.setState({
+      status: { state: "ready" },
+      chat: {
+        ...initialChat("images"),
+        messages: [
+          {
+            role: Role.User,
+            content: [
+              { type: "text", text: "解释图表" },
+              { type: "image", image },
+            ],
+          },
+        ],
+      },
+    });
+    render();
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(image);
+  });
+
   it("切换语言保留输入与上下文并且只在提交时发送原稿", async () => {
     const quote = { text: "原始网页选区", block: 7 };
     const model = {

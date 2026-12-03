@@ -12,5 +12,16 @@
   "disconnected": "Tau is disconnected",
   "readFailed": "Could not read the draft",
   "unsupportedDraft": "This note draft format is not supported. The original data has not been changed",
+  "openTau": "Open in Tau",
+  "synced": "Synced",
+  "pinned": "Pinned",
+  "pin": "Pin",
+  "pinCard": "Save as pinned card",
+  "unpinCard": "Unpin card",
+  "tagsLabel": "Card tags",
+  "tagPlaceholder": "Add tags, press Enter…",
+  "tagPlaceholderMore": "Add another…",
+  "recentTags": "Recent:",
+  "removeTag": "Remove tag {{tag}}",
   "insertTimestampHint": "Insert current video timestamp (Alt+T)"
 }

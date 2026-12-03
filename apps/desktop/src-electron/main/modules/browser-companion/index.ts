@@ -18,6 +18,7 @@ import log from "electron-log";
 import WebSocket, { WebSocketServer } from "ws";
 import {
   BROWSER_COMPANION_PATH,
+  COMPANION_MAX_FRAME_BYTES,
   COMPANION_METHODS,
   HANDSHAKE_TIMEOUT_MS,
   METHOD_SCOPES,
@@ -55,14 +56,16 @@ import { dismissNotification, routeNotification } from "../../windows/notificati
 import { notificationT } from "../notification-locale";
 import type { BrowserCompanionSnapshot, PairPrompt } from "@/types/browser-companion";
 import { BrowserClientStore } from "../../services/browser-clients";
-import { CompanionPeer, MAX_FRAME_BYTES } from "./peer";
+import { CompanionPeer } from "./peer";
 import { isClientId, isExtensionOrigin, PairingGate } from "./pairing-gate";
 import { createCompanionRunDriver } from "./run-driver";
 import {
   annotationToCard,
   assertAnnotationCardOpen,
+  getNoteContext,
   listAnnotations,
   listLibraryFeed,
+  listLibraryNotes,
   listLibraryPages,
   listLibrarySites,
   renameLibraryPage,
@@ -78,6 +81,7 @@ import {
   openPlugins,
   openVideoNote,
 } from "./handoff";
+import { batchImportToNotebook, listNotebooks } from "./notebook-batch";
 import { handoffNavigation } from "./handoff-navigation";
 import { ClipRendererBridge } from "./clip";
 import {
@@ -170,7 +174,7 @@ class BrowserCompanionModule {
         connection?.peer.notify(COMPANION_METHODS.runEvent, data);
       }
     );
-    this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: COMPANION_MAX_FRAME_BYTES });
     serverModule.registerUpgradeRoute(BROWSER_COMPANION_PATH, (request, socket, head) =>
       this.handleUpgrade(request, socket, head)
     );
@@ -510,8 +514,12 @@ class BrowserCompanionModule {
         return listLibraryFeed(params);
       case COMPANION_METHODS.libraryRename:
         return renameLibraryPage(params);
+      case COMPANION_METHODS.libraryNotes:
+        return listLibraryNotes();
       case COMPANION_METHODS.noteSave:
         return saveNote(params);
+      case COMPANION_METHODS.noteContext:
+        return getNoteContext(params);
       case COMPANION_METHODS.noteOpen: {
         const cardId = Number(value.cardId);
         if (!Number.isSafeInteger(cardId) || cardId <= 0) throw new Error("卡片无效");
@@ -555,6 +563,10 @@ class BrowserCompanionModule {
         return openVideoNote(params);
       case COMPANION_METHODS.pluginsOpen:
         return openPlugins(params);
+      case COMPANION_METHODS.notebookList:
+        return listNotebooks();
+      case COMPANION_METHODS.notebookBatchImport:
+        return batchImportToNotebook(params);
       default:
         throw new Error(`未知方法：${method}`);
     }

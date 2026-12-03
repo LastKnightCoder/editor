@@ -125,9 +125,20 @@ export class PageChat {
   private selectionVersion = 0;
   private listVersion = 0;
   private loading: Promise<void> | null = null;
+  private preparingRunId: string | null = null;
   private readonly deletedSessions = new Set<string>();
 
   constructor(private readonly bridge: BackgroundBridge) {}
+
+  get contextVersion(): number {
+    return this.selectionVersion;
+  }
+
+  dispose(): void {
+    this.selectionVersion += 1;
+    this.preparingRunId = null;
+    this.filters.clear();
+  }
 
   /** 换页（含 SPA 路由变化）：丢掉旧对话状态，下次打开面板再拉 */
   setPage(url: string): void {
@@ -138,6 +149,7 @@ export class PageChat {
     this.selectionVersion += 1;
     this.listVersion += 1;
     this.loading = null;
+    this.preparingRunId = null;
     this.deletedSessions.clear();
     this.filters.clear();
     setState({ chat: initialChat(randomId("p")) });
@@ -339,7 +351,9 @@ export class PageChat {
     return selection === this.selectionVersion && !this.deletedSessions.has(sessionId);
   }
 
-  private systemPrompt(): string {
+  private systemPrompt(
+    compareExcerpts: Array<{ title: string; url: string; text: string }> = []
+  ): string {
     const { chat, annotations } = getState();
     const parts: string[] = [];
     if (chat.usePage) {
@@ -351,6 +365,15 @@ export class PageChat {
         `用户在本页的标注：\n${annotations
           .map(item => `- 「${item.text}」${item.note ? `　批注：${item.note}` : ""}`)
           .join("\n")}`
+      );
+    }
+    if (compareExcerpts.length > 0) {
+      const sections = compareExcerpts.map(
+        (item, index) =>
+          `--- 参考网页 ${index + 1}：${item.title} (${item.url}) ---\n\n${item.text}`
+      );
+      parts.push(
+        `对比参考网页（共 ${compareExcerpts.length} 篇，供与当前网页对照分析，回答时请清晰区分来源）：\n\n${sections.join("\n\n")}`
       );
     }
     return parts.join("\n\n");
@@ -371,34 +394,65 @@ export class PageChat {
       patchChat({ error: { kind: "busy" } });
       return null;
     }
-    this.changeSelection();
+    const selection = this.changeSelection();
     const quote = options.quote ?? null;
+    const attachedImage = options.quick ? null : chat.attachedImage;
+    const comparePages = options.quick ? [] : chat.comparePages;
     const text = composeUserText(options.quick ? QUICK_PROMPTS[options.quick] : question, quote);
+    const messageContent: unknown = attachedImage
+      ? [
+          { type: "text", text },
+          { type: "image_url", image_url: { url: attachedImage.dataUrl } },
+        ]
+      : text;
     const runId = randomId("r");
-    const user = { role: Role.User, content: text } as never;
+    this.preparingRunId = runId;
+    const user = { role: Role.User, content: messageContent } as never;
     const answer = createAssistantMessage();
     this.filters.set(runId, createRunEventFilter(runId));
     patchChat(current => ({
       messages: [...current.messages, user, answer],
       runId,
       error: null,
-      quote: null,
       approvals: [],
       questions: [],
     }));
-    const params: CompanionRunStartParams = {
-      runId,
-      session: { id: chat.sessionId, pageUrl: pageKeyOf(this.url) },
-      sessionMode: chat.sessionSaved ? "continue" : "create",
-      messages: [{ role: "user", content: text }],
-      pageContext: { url: this.url, title: document.title },
-      systemPrompt: this.systemPrompt(),
-      browserTools: PAGE_TOOLS,
-      ...(chat.model
-        ? { model: { providerId: chat.model.providerId, modelId: chat.model.modelId } }
-        : {}),
-    };
     try {
+      const compareExcerpts = (
+        await Promise.all(
+          comparePages.map(page =>
+            this.bridge
+              .call("pages.readExcerpt", { url: page.url, maxChars: 6000 })
+              .catch(() => null)
+          )
+        )
+      ).filter((item): item is { url: string; title: string; text: string } =>
+        Boolean(item && item.text.trim())
+      );
+      if (
+        selection !== this.selectionVersion ||
+        this.preparingRunId !== runId ||
+        getState().chat.runId !== runId
+      )
+        return null;
+      this.preparingRunId = null;
+      patchChat(current => ({
+        quote: current.quote === chat.quote ? null : current.quote,
+        attachedImage:
+          !options.quick && current.attachedImage === attachedImage ? null : current.attachedImage,
+      }));
+      const params: CompanionRunStartParams = {
+        runId,
+        session: { id: chat.sessionId, pageUrl: pageKeyOf(this.url) },
+        sessionMode: chat.sessionSaved ? "continue" : "create",
+        messages: [{ role: "user", content: messageContent }],
+        pageContext: { url: this.url, title: document.title },
+        systemPrompt: this.systemPrompt(compareExcerpts),
+        browserTools: PAGE_TOOLS,
+        ...(chat.model
+          ? { model: { providerId: chat.model.providerId, modelId: chat.model.modelId } }
+          : {}),
+      };
       const result = await this.bridge.rpc<CompanionRunStartResult>(
         COMPANION_METHODS.runStart,
         params
@@ -420,11 +474,19 @@ export class PageChat {
         messages: current.messages.slice(0, -2),
       }));
       return null;
+    } finally {
+      if (this.preparingRunId === runId) this.preparingRunId = null;
     }
   }
 
   async abort(): Promise<void> {
     const { runId } = getState().chat;
+    if (runId && this.preparingRunId === runId) {
+      this.preparingRunId = null;
+      this.filters.delete(runId);
+      patchChat(current => ({ runId: null, messages: current.messages.slice(0, -2) }));
+      return;
+    }
     if (runId) await this.bridge.rpc(COMPANION_METHODS.runAbort, { runId }).catch(() => {});
   }
 

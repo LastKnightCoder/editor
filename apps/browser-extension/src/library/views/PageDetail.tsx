@@ -15,7 +15,12 @@ import {
 } from "../../shared/annotations-export";
 import { callBackground } from "../../shared/extension-page";
 import type { LocalNotePage } from "../local";
-import { useAnnotationToCard, usePageAnnotations, useRenamePage } from "../queries";
+import {
+  useAnnotationToCard,
+  usePageAnnotations,
+  usePageNoteContext,
+  useRenamePage,
+} from "../queries";
 import { AnnotationItem, Badge, Dot, SiteMark } from "./parts";
 import { formatTime, openArchive, openCard, openPage, pageLabel } from "../helpers";
 import { useLibraryI18n, libraryErrorText } from "../i18n";
@@ -135,7 +140,18 @@ export function PageDetail({
   const { t, locale } = context;
   const hasDraft = Boolean(notes && notes.draft !== null);
   const annotations = usePageAnnotations(page.url);
+  const noteContext = usePageNoteContext(page.url, canRename);
   const toCard = useAnnotationToCard(canRename);
+  const savedNoteCards = noteContext.data
+    ? noteContext.data.cards.map(card => ({
+        cardId: card.cardId,
+        savedAt: card.savedAt,
+        preview: card.preview,
+        tags: card.tags,
+        isTop: card.isTop,
+        connectionId: card.connectionId ?? noteContext.data?.connectionId,
+      }))
+    : (notes?.saved ?? []);
   const appending = useRef(false);
   const [adding, setAdding] = useState(false);
   const [colorFilter, setColorFilter] = useState<HighlightColor | null>(null);
@@ -385,7 +401,10 @@ export function PageDetail({
                 ))}
               </div>
             )}
-            <p className="text-tau-sm text-ink-3 mt-4 mb-2">{t("view.notes")}</p>
+            <div className="mt-4 mb-2 flex items-center justify-between gap-2">
+              <p className="text-tau-sm text-ink-3">{t("view.notes")}</p>
+              {noteContext.data && <Badge tone="ok">{t("notes.synced")}</Badge>}
+            </div>
             {notes && notes.draft !== null && (
               <button
                 type="button"
@@ -404,15 +423,22 @@ export function PageDetail({
                 <span className="text-tau-sm text-accent-text mt-2 block">{t("edit")}</span>
               </button>
             )}
-            {notes?.saved.map(card => (
+            {savedNoteCards.map(card => (
               <button
                 key={card.cardId}
                 type="button"
-                onClick={() => openCard(card.cardId)}
+                onClick={() => openCard(card.cardId, card.connectionId)}
                 className="border-line-1 hover:bg-surface-hover rounded-tau-md mb-2 block w-full border p-3 text-left"
               >
-                <span className="flex items-center justify-between">
-                  <Badge tone="ok">{t("card")}</Badge>
+                <span className="flex items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1.5">
+                    <Badge tone="ok">{t("cardBadge", { id: card.cardId })}</Badge>
+                    {card.isTop && (
+                      <span className="text-tau-micro bg-accent-soft text-accent-text rounded px-1.5 py-0.5 font-medium">
+                        {t("pinned")}
+                      </span>
+                    )}
+                  </span>
                   <span className="text-tau-sm text-ink-3">
                     {formatTime(card.savedAt, context)}
                   </span>
@@ -420,10 +446,22 @@ export function PageDetail({
                 <span className="text-tau-meta text-ink-1 mt-2 line-clamp-4">
                   {card.preview || t("noText")}
                 </span>
+                {card.tags && card.tags.length > 0 && (
+                  <span className="mt-1.5 flex flex-wrap gap-1">
+                    {card.tags.slice(0, 4).map(tag => (
+                      <span
+                        key={tag}
+                        className="text-tau-micro bg-page text-ink-3 rounded px-1.5 py-0.5"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </span>
+                )}
                 <span className="text-tau-sm text-accent-text mt-2 block">{t("openTau")}</span>
               </button>
             ))}
-            {!hasDraft && !notes?.saved.length && (
+            {!hasDraft && !savedNoteCards.length && (
               <button
                 type="button"
                 onClick={onWriteNote}

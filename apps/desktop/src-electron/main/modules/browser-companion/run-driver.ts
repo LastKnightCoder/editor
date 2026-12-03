@@ -88,6 +88,9 @@ interface ToolCallPayload {
   args: unknown;
 }
 
+const MAX_PROMPT_IMAGES = 4;
+const IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/;
+
 const promptTextOf = (content: unknown): string => {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -97,6 +100,38 @@ const promptTextOf = (content: unknown): string => {
     )
     .filter(Boolean)
     .join("\n");
+};
+
+const promptImagesOf = (content: unknown): Array<{ dataUrl: string }> => {
+  if (!Array.isArray(content)) return [];
+  const images: Array<{ dataUrl: string }> = [];
+  for (const raw of content) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as {
+      type?: unknown;
+      image_url?: { url?: unknown };
+      data?: unknown;
+      mimeType?: unknown;
+    };
+    let dataUrl: string | null = null;
+    if (item.type === "image_url" && typeof item.image_url?.url === "string") {
+      dataUrl = item.image_url.url;
+    } else if (
+      item.type === "image" &&
+      typeof item.data === "string" &&
+      typeof item.mimeType === "string"
+    ) {
+      dataUrl = `data:${item.mimeType};base64,${item.data}`;
+    }
+    if (!dataUrl) continue;
+    const match = IMAGE_DATA_URL_RE.exec(dataUrl);
+    if (!match) continue;
+    const approxBytes = Math.floor((match[1].length * 3) / 4);
+    if (approxBytes <= 0) continue;
+    images.push({ dataUrl });
+    if (images.length >= MAX_PROMPT_IMAGES) break;
+  }
+  return images;
 };
 
 /** 扩展指定的模型必须是设置里已配置的；否则按功能默认 */
@@ -225,8 +260,7 @@ export function createCompanionRunDriver(
         const outcome = await PiSessionHostModule.prompt(
           hostId,
           promptTextOf(message.content),
-          [],
-          Array.isArray(message.content) ? { content: message.content as never } : undefined
+          promptImagesOf(message.content)
         );
         if (!outcome.ok)
           return { ok: false, aborted, error: (outcome as { error?: string }).error };

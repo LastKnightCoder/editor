@@ -6,6 +6,7 @@ import { actionsTranslator } from "../actions.i18n";
 import {
   BROWSER_COMPANION_DEEP_LINK,
   COMPANION_METHODS,
+  HIGHLIGHT_COLORS,
   WEB_HIGHLIGHT_HASH,
   type AnnotationToCardResult,
   type ClipEventNotification,
@@ -19,11 +20,24 @@ import {
   copyMarkdown,
   formatAnnotationExcerpt,
 } from "../../shared/annotations-export";
-import { pageKeyOf } from "../../shared/messages";
+import { pageKeyOf, type OpenPageOption } from "../../shared/messages";
 import { storageGet, storageSet } from "../../shared/chrome-storage";
+import {
+  legacyHiddenKey,
+  parseReadingPrefs,
+  parseSitePref,
+  READING_PREFS_KEY,
+  readReadingPrefs,
+  readSitePref,
+  sitePrefKey,
+  writeReadingPrefs,
+  writeSitePref,
+  type ReadingPrefs,
+  type SitePref,
+} from "../../shared/reading-prefs";
 
 import { BackgroundBridge } from "../bridge";
-import { readBlocks } from "../page/extract";
+import { pageAsPrompt, readBlocks } from "../page/extract";
 import { findAcademicPdfMeta } from "../page/media";
 import { PageAnnotations } from "./annotations";
 import { configureToolInteractions, registerInteractionRenderers } from "@tau/chat-ui/conversation";
@@ -48,7 +62,10 @@ const URL_POLL_MS = 1000;
 const isEditable = (node: Node | null) => {
   const element = node instanceof Element ? node : node?.parentElement;
   return Boolean(
-    element?.closest("input, textarea, [contenteditable=''], [contenteditable='true']")
+    (element instanceof HTMLElement && element.isContentEditable) ||
+    element?.closest(
+      "input, textarea, [contenteditable=''], [contenteditable='true'], [contenteditable='plaintext-only']"
+    )
   );
 };
 
@@ -63,6 +80,7 @@ export class CompanionController {
   private bubbleRange: Range | null = null;
   private disposers: Array<() => void> = [];
   private noteFlusher: (() => Promise<void>) | undefined;
+  private imageRequestId = 0;
 
   registerNoteFlusher(flush: () => Promise<void>): () => void {
     this.noteFlusher = flush;
@@ -127,7 +145,7 @@ export class CompanionController {
     configureToolInteractions(createInteractionHost(this.chat));
     registerInteractionRenderers();
     this.bridge.start();
-    this.bridge.setPage(this.url);
+    this.bridge.setPage(this.url, document.title);
     setState({ pageUrl: this.url });
     this.chat.setPage(this.url);
     this.clip.setPage(this.url);
@@ -137,9 +155,11 @@ export class CompanionController {
   }
 
   dispose(): void {
+    this.imageRequestId += 1;
     configureToolInteractions(null);
     this.disposers.forEach(dispose => dispose());
     this.annotations.dispose();
+    this.chat.dispose();
     this.clip.dispose();
   }
 
@@ -151,15 +171,18 @@ export class CompanionController {
 
   private async loadPrefs(): Promise<void> {
     const site = this.siteKey();
-    const [position, hidden, coachSeen] = await Promise.all([
+    const [position, sitePref, readingPrefs, coachSeen] = await Promise.all([
       storageGet<{ side: "left" | "right"; ratio: number }>(`orb:${site}`),
-      storageGet<boolean>(`hidden:${site}`),
+      readSitePref(site),
+      readReadingPrefs(),
       storageGet<boolean>("coach.seen"),
     ]);
     setState({
       side: position?.side ?? "right",
       orbRatio: position?.ratio ?? 0.62,
-      hiddenOnSite: hidden === true,
+      hiddenOnSite: sitePref.hideOrb,
+      muteSelection: sitePref.muteSelection,
+      readingPrefs,
       coachSeen: coachSeen === true,
     });
   }
@@ -174,10 +197,40 @@ export class CompanionController {
     void storageSet("coach.seen", true);
   }
 
+  async setSitePref(patch: Partial<SitePref>, silent = false): Promise<void> {
+    const site = this.siteKey();
+    const next = await writeSitePref(site, patch);
+    setState(state => ({
+      hiddenOnSite: next.hideOrb,
+      muteSelection: next.muteSelection,
+      selection: next.muteSelection ? null : state.selection,
+    }));
+    if (silent) return;
+    if (next.hideOrb && next.muteSelection) {
+      showToast(actionsTranslator.t("toast.siteDndOn", { site }));
+    } else if (!next.hideOrb && !next.muteSelection) {
+      showToast(actionsTranslator.t("toast.siteDndOff", { site }));
+    } else if (patch.hideOrb === true) {
+      showToast(actionsTranslator.t("toast.hidden", { site }));
+    } else if (patch.muteSelection === true) {
+      showToast(actionsTranslator.t("toast.selectionMuted", { site }));
+    }
+  }
+
+  async toggleSiteDnd(): Promise<void> {
+    const { hiddenOnSite, muteSelection } = getState();
+    const enable = !(hiddenOnSite && muteSelection);
+    await this.setSitePref({ hideOrb: enable, muteSelection: enable });
+  }
+
+  async setReadingPrefs(patch: Partial<ReadingPrefs>): Promise<void> {
+    const next = await writeReadingPrefs(patch);
+    setState({ readingPrefs: next });
+  }
+
   hideOnSite(): void {
-    setState({ hiddenOnSite: true, panelOpen: false });
-    void storageSet(`hidden:${this.siteKey()}`, true);
-    showToast(actionsTranslator.t("toast.hidden", { site: this.siteKey() }));
+    setState({ panelOpen: false });
+    void this.setSitePref({ hideOrb: true });
   }
 
   /** 在伴读库里打开本页 */
@@ -223,7 +276,7 @@ export class CompanionController {
     }
     this.url = location.href;
     setState({ pageUrl: this.url, annotations: [], unlocated: [], handoffView: null });
-    this.bridge.setPage(this.url);
+    this.bridge.setPage(this.url, document.title);
     this.chat.setPage(this.url);
     this.clip.setPage(this.url);
     setState({ selection: null, bubble: null, editingNoteId: null, pinnedNoteId: null });
@@ -252,6 +305,7 @@ export class CompanionController {
       const next = metadataSnapshot();
       if (metadata === next) return;
       metadata = next;
+      this.bridge.setPage(this.url, document.title);
       setState(state => ({ layoutVersion: state.layoutVersion + 1 }));
     });
     if (document.head)
@@ -288,8 +342,41 @@ export class CompanionController {
       if (event.shiftKey || event.key.startsWith("Arrow"))
         setTimeout(() => this.captureSelection(), 0);
     };
+    const onShortcutKeyDown = (event: KeyboardEvent) => this.onSelectionShortcut(event);
+    const onStorageChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      area: string
+    ) => {
+      if (area !== "local") return;
+      const site = this.siteKey();
+      const sKey = sitePrefKey(site);
+      const lKey = legacyHiddenKey(site);
+      if (sKey in changes || lKey in changes) {
+        const nextPref = parseSitePref(changes[sKey]?.newValue, changes[lKey]?.newValue);
+        if (sKey in changes) {
+          setState(state => ({
+            hiddenOnSite: nextPref.hideOrb,
+            muteSelection: nextPref.muteSelection,
+            selection: nextPref.muteSelection ? null : state.selection,
+          }));
+        } else {
+          void readSitePref(site).then(pref =>
+            setState(state => ({
+              hiddenOnSite: pref.hideOrb,
+              muteSelection: pref.muteSelection,
+              selection: pref.muteSelection ? null : state.selection,
+            }))
+          );
+        }
+      }
+      if (READING_PREFS_KEY in changes) {
+        setState({ readingPrefs: parseReadingPrefs(changes[READING_PREFS_KEY]?.newValue) });
+      }
+    };
     document.addEventListener("mouseup", onPointerUp);
     document.addEventListener("keyup", onKeyUp);
+    document.addEventListener("keydown", onShortcutKeyDown, true);
+    chrome.storage?.onChanged?.addListener(onStorageChange);
 
     this.disposers.push(
       () => observer.disconnect(),
@@ -297,13 +384,87 @@ export class CompanionController {
       () => removeEventListener("scroll", relayout, { capture: true }),
       () => removeEventListener("resize", relayout),
       () => document.removeEventListener("mouseup", onPointerUp),
-      () => document.removeEventListener("keyup", onKeyUp)
+      () => document.removeEventListener("keyup", onKeyUp),
+      () => document.removeEventListener("keydown", onShortcutKeyDown, true),
+      () => chrome.storage?.onChanged?.removeListener(onStorageChange)
     );
   }
 
   // ———————— 选区 ————————
 
+  private onSelectionShortcut(event: KeyboardEvent): void {
+    const { selection, readingPrefs, editingNoteId } = getState();
+    if (!selection || !readingPrefs.selectionShortcuts || editingNoteId) return;
+    if (
+      event.defaultPrevented ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat
+    )
+      return;
+    if (
+      event.composedPath().includes(this.host) ||
+      isEditable(event.target as Node | null) ||
+      event.composedPath().some(node => node instanceof Node && isEditable(node))
+    ) {
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if (key >= "1" && key <= "5") {
+      const color = HIGHLIGHT_COLORS[Number(key) - 1];
+      if (!color) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.highlight(color);
+      return;
+    }
+    if (key === "n") {
+      event.preventDefault();
+      event.stopPropagation();
+      this.annotate();
+      return;
+    }
+    if (key === "q") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (selection.annotationId) {
+        this.excerptAnnotation(selection.annotationId);
+        this.clearSelection();
+      } else {
+        this.excerpt();
+      }
+      return;
+    }
+    if (key === "a") {
+      event.preventDefault();
+      event.stopPropagation();
+      void this.quickAsk("free");
+      return;
+    }
+    if (key === "c" && selection.annotationId) {
+      event.preventDefault();
+      event.stopPropagation();
+      const id = selection.annotationId;
+      this.clearSelection();
+      void this.annotationToCard(id);
+      return;
+    }
+    if ((event.key === "Backspace" || event.key === "Delete") && selection.annotationId) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.removeAnnotation(selection.annotationId);
+      this.clearSelection();
+    }
+  }
+
   private onPagePointerUp(event: MouseEvent): void {
+    if (getState().muteSelection) {
+      if (getState().selection) setState({ selection: null });
+      return;
+    }
     if (this.captureSelection()) return;
     const id = this.annotations.hitTest(event.clientX, event.clientY);
     if (id) this.selectAnnotation(id);
@@ -312,6 +473,7 @@ export class CompanionController {
 
   /** 页面上有非空选区就显示工具条；返回是否有选区 */
   private captureSelection(): boolean {
+    if (getState().muteSelection) return false;
     const selection = getSelection();
     if (!selection || selection.isCollapsed || !selection.rangeCount) return false;
     const range = selection.getRangeAt(0);
@@ -596,7 +758,7 @@ export class CompanionController {
   }
 
   openPanel(tab?: PanelTab): void {
-    setState(state => ({ panelOpen: true, hiddenOnSite: false, tab: tab ?? state.tab }));
+    setState(state => ({ panelOpen: true, tab: tab ?? state.tab }));
     this.dismissCoach();
     const { state } = getState().status;
     if (state === "unpaired" || state === "offline" || state === "revoked")
@@ -606,7 +768,7 @@ export class CompanionController {
   }
 
   openClip(): void {
-    setState({ panelOpen: true, hiddenOnSite: false, handoffView: null });
+    setState({ panelOpen: true, handoffView: null });
     patchClip({ open: true });
     this.dismissCoach();
     const { state } = getState().status;
@@ -621,7 +783,7 @@ export class CompanionController {
 
   openPdfHandoff(): void {
     patchClip({ open: false, picking: false });
-    setState({ panelOpen: true, hiddenOnSite: false, handoffView: "pdf" });
+    setState({ panelOpen: true, handoffView: "pdf" });
     this.dismissCoach();
     const { state } = getState().status;
     if (state === "unpaired" || state === "offline" || state === "revoked")
@@ -634,7 +796,7 @@ export class CompanionController {
       .then(() => {
         if (url !== this.url) return;
         patchClip({ open: false, picking: false });
-        setState({ panelOpen: true, hiddenOnSite: false, handoffView: "video" });
+        setState({ panelOpen: true, handoffView: "video" });
         this.dismissCoach();
         const { state } = getState().status;
         if (state === "unpaired" || state === "offline" || state === "revoked")
@@ -644,6 +806,77 @@ export class CompanionController {
         console.warn("[browser-companion] 同步页面笔记失败", error);
         showToast(actionsTranslator.t("toast.appendFailed"));
       });
+  }
+
+  // ———————— 正文图片与多页对比 ————————
+
+  async askImage(src: string, alt: string): Promise<void> {
+    const trimmed = src.trim();
+    if (!trimmed) return;
+    const requestId = ++this.imageRequestId;
+    const contextVersion = this.chat.contextVersion;
+    const isCurrent = () =>
+      requestId === this.imageRequestId && contextVersion === this.chat.contextVersion;
+    try {
+      let dataUrl: string;
+      let mimeType: string;
+      let bytes: number;
+      if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) {
+        const mimeMatch = /^data:(image\/[^;]+);base64,(.+)$/i.exec(trimmed);
+        if (!mimeMatch) throw new Error("图片数据无效");
+        mimeType =
+          mimeMatch[1].toLowerCase() === "image/jpg" ? "image/jpeg" : mimeMatch[1].toLowerCase();
+        dataUrl = trimmed;
+        bytes = Math.floor((mimeMatch[2].length * 3) / 4);
+      } else {
+        const fetched = await this.bridge.call("image.fetch", { url: trimmed });
+        dataUrl = fetched.dataUrl;
+        mimeType = fetched.mimeType;
+        bytes = fetched.bytes;
+      }
+      if (!isCurrent()) return;
+      patchChat({
+        attachedImage: {
+          dataUrl,
+          mimeType,
+          alt: alt.trim(),
+          url: trimmed,
+          bytes,
+        },
+      });
+      this.openPanel("chat");
+    } catch (error) {
+      if (!isCurrent()) return;
+      showToast(
+        error instanceof Error && error.message
+          ? error.message
+          : actionsTranslator.t("toast.imageFetchFailed")
+      );
+    }
+  }
+
+  excerptImage(src: string, alt: string): void {
+    const trimmed = src.trim();
+    if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+      showToast(actionsTranslator.t("toast.imageExcerptUnsupported"));
+      return;
+    }
+    const cleanAlt = alt.replace(/[\r\n[\]]+/g, " ").trim() || "image";
+    void this.appendToNote(
+      `![${cleanAlt}](${trimmed})`,
+      actionsTranslator.t("toast.imageExcerpted")
+    );
+  }
+
+  listOpenPages(): Promise<OpenPageOption[]> {
+    return this.bridge.call("pages.listOpen", { excludeUrl: this.url });
+  }
+
+  readPageExcerpt(
+    url: string,
+    maxChars = 6000
+  ): Promise<{ url: string; title: string; text: string }> {
+    return this.bridge.call("pages.readExcerpt", { url, maxChars });
   }
 
   closeHandoff(): void {
@@ -718,11 +951,15 @@ export class CompanionController {
   // ———————— 页面工具（Tau 反向请求） ————————
 
   private async runPageTool(name: string, args: unknown): Promise<string> {
-    const value = (args ?? {}) as { from?: number; to?: number };
+    const value = (args ?? {}) as { from?: number; to?: number; maxChars?: number };
     if (name === "read_page") {
       const from = Number(value.from) || 1;
       const to = Math.min(Number(value.to) || from + 39, from + 39);
       return readBlocks(this.chat.content(), from, to);
+    }
+    if (name === "read_excerpt") {
+      const maxChars = Math.max(500, Math.min(Number(value.maxChars) || 6000, 32_000));
+      return pageAsPrompt(this.chat.content(), maxChars);
     }
     if (name === "get_annotations") {
       const items = getState().annotations;

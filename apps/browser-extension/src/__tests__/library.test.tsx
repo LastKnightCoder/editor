@@ -40,6 +40,19 @@ const summary = (url: string, title: string, extra: Partial<WebPageSummary> = {}
 
 const reply = (method: string, params: Record<string, unknown>): unknown => {
   switch (method) {
+    case "notebook.list":
+      return {
+        connectionId: "library-c",
+        notebooks: [{ id: 7, title: "已有 Notebook", resourceCount: 0, updateTime: 0 }],
+      };
+    case "notebook.batchImport":
+      return {
+        notebookId: 8,
+        connectionId: "library-c",
+        title: params.newNotebookTitle,
+        importedCount: 1,
+        created: true,
+      };
     case "library.pages": {
       const items = params.url ? pages.filter(page => page.url === params.url) : pages;
       return { items, total: items.length };
@@ -293,6 +306,41 @@ describe("伴读库页", () => {
       params: { title: "" },
     });
     expect(text()).not.toContain("React 19 新特性");
+  });
+
+  it("已有 Notebook 时仍可明确选择新建并导入选中网页", async () => {
+    store["companion.status"] = { state: "ready" };
+    await render();
+    const { libraryTranslator } = await import("../library/i18n");
+    await act(async () => button(libraryTranslator.t("batch.toggle"))!.click());
+    await flush();
+    await act(async () => button("React v19")!.click());
+    const select = container.querySelector<HTMLButtonElement>('[role="combobox"]');
+    if (!select) throw new Error("未显示 Notebook 选择器");
+    await act(async () => select.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      item => item.textContent === libraryTranslator.t("batch.newNotebook")
+    );
+    if (!option) throw new Error("未显示新建选项");
+    await act(async () => option.click());
+    const input = container.querySelector<HTMLInputElement>(
+      `input[placeholder="${libraryTranslator.t("batch.titlePlaceholder")}"]`
+    );
+    if (!input) throw new Error("新建标题输入框被错误清除");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        input,
+        "调研资料"
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button(libraryTranslator.t("batch.confirm"))!.click());
+    await flush();
+    expect(sent.find(message => message.method === "notebook.batchImport")?.params).toMatchObject({
+      connectionId: "library-c",
+      newNotebookTitle: "调研资料",
+      pages: [{ url: "https://a.com/x" }],
+    });
   });
 
   it("只有草稿的页面：列在「只有笔记」下，没有标题时显示域名而不是完整网址，连上 Tau 可改名", async () => {

@@ -1,7 +1,7 @@
 /**
  * 到 Tau 的一条 WebSocket 上的对等 RPC：发请求、收响应与通知，也响应 Tau 的反向请求（页面工具）。
  */
-import { parseRpcFrame, RPC_FRAME } from "@tau/shared/browser-companion";
+import { COMPANION_MAX_FRAME_BYTES, parseRpcFrame, RPC_FRAME } from "@tau/shared/browser-companion";
 
 export interface SocketLike {
   readonly readyState: number;
@@ -69,12 +69,17 @@ export class RpcSocket {
     if (!this.isOpen) return Promise.reject(new Error("Tau 未连接"));
     const id = `e${++this.seq}`;
     return new Promise<T>((resolve, reject) => {
+      const payload = JSON.stringify({ type: RPC_FRAME.request, id, method, params });
+      if (new TextEncoder().encode(payload).byteLength > COMPANION_MAX_FRAME_BYTES) {
+        reject(new Error("本次内容超出伴读的传输容量，请减少附件或正文后重试"));
+        return;
+      }
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`Tau 响应超时：${method}`));
       }, timeoutMs);
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
-      this.socket.send(JSON.stringify({ type: RPC_FRAME.request, id, method, params }));
+      this.socket.send(payload);
     });
   }
 

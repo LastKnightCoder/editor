@@ -110,6 +110,8 @@ export function BrowserCompanionHost() {
               openPage("pdf-detail", { pdfId: target.pdfId });
             } else if (target.kind === "video") {
               openPage("project-detail", { id: target.projectId, itemId: target.itemId });
+            } else if (target.kind === "notebook") {
+              openPage("vibe-learning-detail", { id: target.notebookId });
             } else {
               openPage("plugins", { tab: target.tab });
             }

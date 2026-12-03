@@ -3,7 +3,12 @@
  * 与 ws 解耦（只依赖 send/close），便于用假 socket 单测。
  */
 import { randomUUID } from "node:crypto";
-import { parseRpcFrame, RPC_FRAME, type RpcFrame } from "@tau/shared/browser-companion";
+import {
+  COMPANION_MAX_FRAME_BYTES,
+  parseRpcFrame,
+  RPC_FRAME,
+  type RpcFrame,
+} from "@tau/shared/browser-companion";
 
 export interface PeerSocket {
   send(data: string): void;
@@ -11,9 +16,6 @@ export interface PeerSocket {
 }
 
 export type RequestHandler = (method: string, params: unknown) => unknown;
-
-/** 单帧上限：放宽到 64MB 以支持整页剪藏 HTML 及单张高清图片上传 */
-export const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 
 export class CompanionPeer {
   private readonly pending = new Map<
@@ -55,7 +57,7 @@ export class CompanionPeer {
 
   /** 收到一帧；返回解析出的帧（握手阶段调用方要看首帧） */
   async receive(raw: string): Promise<RpcFrame | null> {
-    if (raw.length > MAX_FRAME_BYTES) {
+    if (Buffer.byteLength(raw, "utf8") > COMPANION_MAX_FRAME_BYTES) {
       this.close(1009, "frame too large");
       return null;
     }

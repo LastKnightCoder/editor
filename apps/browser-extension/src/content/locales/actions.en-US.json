@@ -81,5 +81,14 @@
   "handoff.pdfShort": "Send PDF",
   "handoff.pdfHint": "Open this paper's PDF in Tau PDF Reader",
   "handoff.videoShort": "Video note",
-  "handoff.videoHint": "Send this video to Tau Video Notes"
+  "handoff.videoHint": "Send this video to Tau Video Notes",
+  "toast.siteDndOn": "Do Not Disturb enabled on {{site}} (restore anytime in ⋯ or Library)",
+  "toast.siteDndOff": "Restored default companion settings on {{site}}",
+  "toast.selectionMuted": "Selection toolbar paused on {{site}}",
+  "toast.imageFetchFailed": "Could not load this image. Please try again.",
+  "toast.imageExcerptUnsupported": "This image cannot be excerpted to notes directly.",
+  "toast.imageExcerpted": "Image excerpted to page notes",
+  "image.actions": "Image actions",
+  "image.ask": "Ask about image",
+  "image.excerpt": "Excerpt"
 }

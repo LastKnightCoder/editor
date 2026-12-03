@@ -18,7 +18,11 @@ import { useDatabaseChangeEffect } from "@/hooks/useDatabaseChangeEffect";
 import { ResizableAndHideableSidebar as ResizeableAndHideableSidebar } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
 import { useVibeLearningPanelStore } from "../../panelStore";
-import { useNotebookPluginOutputs, useRecordVibeLearningOpen } from "../../queries";
+import {
+  useNotebookPluginOutputs,
+  useNotebookUpdates,
+  useRecordVibeLearningOpen,
+} from "../../queries";
 import type { VibeLearningProject } from "@/types";
 import type { VLNote, VLResource } from "@/types/vibe-learning";
 
@@ -112,6 +116,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
       console.error("Failed to refresh resources:", error);
     }
   });
+  useNotebookUpdates(projectId, refreshResources);
 
   const refreshNotes = useMemoizedFn(async () => {
     try {

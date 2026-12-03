@@ -5,18 +5,27 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  Columns2,
+  FolderPlus,
   Highlighter,
   History,
+  Image as ImageIcon,
   KeyRound,
   List,
   NotebookPen,
   Plug,
+  Plus,
   Quote,
   Search,
   Sparkles,
   Square,
   X,
 } from "lucide-react";
+import {
+  COMPANION_METHODS,
+  type NotebookBatchImportResult,
+  type NotebookListResult,
+} from "@tau/shared/browser-companion";
 import {
   getAssistantContentBlocks,
   Role,
@@ -30,8 +39,11 @@ import {
   ToolApprovalBar,
   ToolCallBlock,
   ToolCallRow,
+  type MessageViewImage,
 } from "@tau/chat-ui/conversation";
-import { Button, cn, IconButton } from "@tau/ui";
+import { Button, cn, IconButton, Input, Popover, Select } from "@tau/ui";
+import { pageKeyOf, type OpenPageOption } from "../../shared/messages";
+import { pageAsPrompt } from "../page/extract";
 import { messageText, PAGE_TOOLS, splitQuote } from "../state/chat";
 import { stripCites } from "../state/controller";
 import { patchChat, showToast, useCompanion } from "../state/store";
@@ -40,6 +52,36 @@ import { Markdown } from "./Markdown";
 import { sessionTitle } from "./SessionNav";
 import { chatTranslator, chatIssueText, relativeDay, useContentChatI18n } from "../chat.i18n";
 import { useConnectionI18n } from "../i18n";
+
+function extractUserImages(content: unknown): MessageViewImage[] {
+  if (!Array.isArray(content)) return [];
+  const images: MessageViewImage[] = [];
+  for (const item of content) {
+    if (!item || typeof item !== "object") continue;
+    const part = item as {
+      type?: unknown;
+      image_url?: { url?: unknown };
+      data?: unknown;
+      mimeType?: unknown;
+      image?: unknown;
+    };
+    if (part.type === "image_url" && typeof part.image_url?.url === "string") {
+      images.push({ url: part.image_url.url });
+    } else if (part.type === "image" && typeof part.image === "string") {
+      images.push({ url: part.image });
+    } else if (
+      part.type === "image" &&
+      typeof part.data === "string" &&
+      typeof part.mimeType === "string"
+    ) {
+      images.push({ url: `data:${part.mimeType};base64,${part.data}` });
+    }
+  }
+  return images;
+}
+
+const MAX_COMPARE_PAGES = 3;
+const NEW_NOTEBOOK_VALUE = "__new__";
 
 const SUGGESTIONS = [
   { id: "summary", icon: BookOpen, request: "总结本页" },
@@ -165,6 +207,10 @@ const ConversationMessage = memo(function ConversationMessage({
   const { quote, body } = isUser
     ? splitQuote(messageText(message.content))
     : { quote: null, body: "" };
+  const userImages = useMemo(
+    () => (isUser ? extractUserImages(message.content) : []),
+    [isUser, message.content]
+  );
   const blocks = useMemo(
     () => (isUser ? [] : (getAssistantContentBlocks(message as ResponseMessage) as ContentBlock[])),
     [isUser, message]
@@ -207,6 +253,7 @@ const ConversationMessage = memo(function ConversationMessage({
         role={isUser ? "user" : "assistant"}
         messageIndex={index}
         userText={body}
+        images={userImages}
         assistantBlocks={blocks}
         renderExtraActions={
           isUser || streaming
@@ -269,24 +316,237 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
   const { t } = useContentChatI18n();
   const controller = useController();
   const chat = useCompanion(state => state.chat);
+  const pageUrl = useCompanion(state => state.pageUrl);
   const length = controller.chat.content().length;
   const [value, setValue] = useState("");
   const [modelMenu, setModelMenu] = useState(false);
+  const [compareMenu, setCompareMenu] = useState(false);
+  const [openPages, setOpenPages] = useState<OpenPageOption[]>([]);
+  const [loadingOpenPages, setLoadingOpenPages] = useState(false);
+  const [notebookMenu, setNotebookMenu] = useState(false);
+  const [notebooks, setNotebooks] = useState<NotebookListResult | null>(null);
+  const [selectedNotebook, setSelectedNotebook] = useState<string | null>(null);
+  const [newNotebookTitle, setNewNotebookTitle] = useState("");
+  const [importingNotebook, setImportingNotebook] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const compareAnchor = useRef<HTMLButtonElement>(null);
+  const notebookAnchor = useRef<HTMLButtonElement>(null);
+  const compareRequest = useRef(0);
+  const notebookRequest = useRef(0);
+  const importRequest = useRef(0);
+
+  useEffect(() => {
+    compareRequest.current += 1;
+    notebookRequest.current += 1;
+    importRequest.current += 1;
+    setCompareMenu(false);
+    setNotebookMenu(false);
+    setModelMenu(false);
+    setOpenPages([]);
+    setNotebooks(null);
+    setLoadingOpenPages(false);
+    setImportingNotebook(false);
+    setSelectedNotebook(null);
+    setNewNotebookTitle("");
+    return () => {
+      compareRequest.current += 1;
+      notebookRequest.current += 1;
+      importRequest.current += 1;
+    };
+  }, [pageUrl, chat.sessionId]);
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, [chat.quote]);
+  }, [chat.quote, chat.attachedImage]);
 
   const submit = () => {
-    const text = value.trim();
-    if (!text || chat.runId) return;
+    if (chat.runId) return;
+    const text = value.trim() || (chat.attachedImage ? t("image.defaultPrompt") : "");
+    if (!text) return;
     setValue("");
     onSend(text);
   };
 
+  const openComparePicker = () => {
+    const request = ++compareRequest.current;
+    const next = !compareMenu;
+    setCompareMenu(next);
+    setModelMenu(false);
+    setNotebookMenu(false);
+    if (!next) return;
+    setLoadingOpenPages(true);
+    void controller
+      .listOpenPages()
+      .then(list => {
+        if (request === compareRequest.current) setOpenPages(list);
+      })
+      .catch(() => {
+        if (request === compareRequest.current) setOpenPages([]);
+      })
+      .finally(() => {
+        if (request === compareRequest.current) setLoadingOpenPages(false);
+      });
+  };
+
+  const toggleComparePage = (page: OpenPageOption) => {
+    patchChat(current => {
+      const exists = current.comparePages.some(item => item.url === page.url);
+      if (exists) {
+        return { comparePages: current.comparePages.filter(item => item.url !== page.url) };
+      }
+      if (current.comparePages.length >= MAX_COMPARE_PAGES) {
+        showToast(t("compare.limit", { max: MAX_COMPARE_PAGES }));
+        return {};
+      }
+      return { comparePages: [...current.comparePages, page] };
+    });
+  };
+
+  const openNotebookPicker = () => {
+    const request = ++notebookRequest.current;
+    const next = !notebookMenu;
+    setNotebookMenu(next);
+    setCompareMenu(false);
+    setModelMenu(false);
+    if (!next) return;
+    setNotebooks(null);
+    setSelectedNotebook(null);
+    void controller
+      .callRpc<NotebookListResult>(COMPANION_METHODS.notebookList, {})
+      .then(result => {
+        if (request !== notebookRequest.current) return;
+        setNotebooks(result);
+        setSelectedNotebook(
+          current =>
+            current ??
+            (result.notebooks.length > 0 ? String(result.notebooks[0].id) : NEW_NOTEBOOK_VALUE)
+        );
+      })
+      .catch(error => {
+        if (request !== notebookRequest.current) return;
+        showToast(
+          error instanceof Error && error.message ? error.message : t("compare.notebookFail")
+        );
+      });
+  };
+
+  const handleBatchNotebook = async () => {
+    if (importingNotebook || !notebooks || !selectedNotebook) return;
+    const request = ++importRequest.current;
+    const contextVersion = controller.chat.contextVersion;
+    const isCurrent = () =>
+      request === importRequest.current && contextVersion === controller.chat.contextVersion;
+    const currentUrl = pageKeyOf(pageUrl || location.href);
+    const currentTitle = document.title || location.hostname;
+    const isNew = selectedNotebook === NEW_NOTEBOOK_VALUE;
+    const title = newNotebookTitle.trim();
+    if (isNew && !title) {
+      showToast(t("compare.notebookTitleRequired"));
+      return;
+    }
+    setImportingNotebook(true);
+    try {
+      const currentMarkdown = pageAsPrompt(controller.chat.content(), 24_000);
+      const extraPages = await Promise.all(
+        chat.comparePages.map(async page => {
+          const excerpt = await controller.readPageExcerpt(page.url, 24_000).catch(() => null);
+          return {
+            url: page.url,
+            title: excerpt?.title || page.title,
+            markdown: excerpt?.text || undefined,
+          };
+        })
+      );
+      if (!isCurrent()) return;
+      const result = await controller.callRpc<NotebookBatchImportResult>(
+        COMPANION_METHODS.notebookBatchImport,
+        {
+          connectionId: notebooks.connectionId,
+          ...(isNew ? { newNotebookTitle: title } : { notebookId: Number(selectedNotebook) }),
+          pages: [
+            {
+              url: currentUrl,
+              title: currentTitle,
+              markdown: currentMarkdown,
+            },
+            ...extraPages,
+          ],
+          openInTau: true,
+        }
+      );
+      if (!isCurrent()) return;
+      setNotebookMenu(false);
+      setNewNotebookTitle("");
+      showToast(t("compare.notebookDone", { count: result.importedCount, title: result.title }));
+    } catch (error) {
+      if (!isCurrent()) return;
+      showToast(
+        error instanceof Error && error.message ? error.message : t("compare.notebookFail")
+      );
+    } finally {
+      if (isCurrent()) setImportingNotebook(false);
+    }
+  };
+
   return (
     <div className="px-3 pt-2 pb-3">
+      {chat.attachedImage && (
+        <div className="bg-surface border-line-1 rounded-tau-sm mb-2 flex items-center gap-2 border p-1.5">
+          <img
+            src={chat.attachedImage.dataUrl}
+            alt={chat.attachedImage.alt}
+            className="border-line-1 size-9 flex-none rounded border object-cover"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="text-tau-sm text-ink-1 flex items-center gap-1 font-medium">
+              <ImageIcon size={12} strokeWidth={1.8} className="text-accent-text flex-none" />
+              <span className="truncate">{chat.attachedImage.alt || t("context.image")}</span>
+            </div>
+            <div className="text-tau-micro text-ink-3">
+              {Math.max(1, Math.round(chat.attachedImage.bytes / 1024))} KB
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label={t("context.removeImage")}
+            onClick={() => patchChat({ attachedImage: null })}
+            className="text-ink-3 hover:bg-hover hover:text-ink-1 grid size-6 flex-none place-items-center rounded"
+          >
+            <X size={13} strokeWidth={2} />
+          </button>
+        </div>
+      )}
+      {chat.comparePages.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+          {chat.comparePages.map(page => (
+            <span
+              key={page.url}
+              title={page.title}
+              className="bg-accent-soft text-accent-text text-tau-sm inline-flex h-6 max-w-[168px] items-center gap-1 rounded-full pr-1 pl-2"
+            >
+              <Columns2 size={12} strokeWidth={1.8} className="flex-none" />
+              <span className="truncate">{page.title}</span>
+              <button
+                type="button"
+                aria-label={t("compare.remove")}
+                onClick={() => toggleComparePage(page)}
+                className="hover:bg-press grid size-3.5 flex-none place-items-center rounded"
+              >
+                <X size={11} strokeWidth={2} />
+              </button>
+            </span>
+          ))}
+          <button
+            type="button"
+            ref={notebookAnchor}
+            onClick={openNotebookPicker}
+            className="text-tau-micro text-accent-text hover:bg-accent-soft/70 ml-auto inline-flex h-6 items-center gap-1 rounded-full px-2 font-medium"
+          >
+            <FolderPlus size={12} strokeWidth={1.9} />
+            <span>{t("compare.toNotebook")}</span>
+          </button>
+        </div>
+      )}
       <div className="relative mb-2 flex flex-wrap items-center gap-1.5">
         <ContextChip
           active={chat.usePage}
@@ -320,15 +580,138 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
         >
           {t("context.annotations")}
         </ContextChip>
+        <ContextChip
+          active={chat.comparePages.length > 0 || compareMenu}
+          ref={compareAnchor}
+          icon={Plus}
+          title={t("compare.hint")}
+          onClick={openComparePicker}
+        >
+          {chat.comparePages.length > 0
+            ? t("compare.count", { count: chat.comparePages.length })
+            : t("compare.add")}
+        </ContextChip>
         {chat.model && (
           <button
             type="button"
-            onClick={() => setModelMenu(open => !open)}
+            onClick={() => {
+              setModelMenu(open => !open);
+              setCompareMenu(false);
+              setNotebookMenu(false);
+            }}
             className="text-ink-2 hover:bg-hover text-tau-sm ml-auto inline-flex h-6 max-w-[150px] items-center gap-1 rounded-md pr-1.5 pl-2"
           >
             <span className="truncate">{chat.model.label}</span>
             <ChevronDown size={13} strokeWidth={1.8} className="flex-none" />
           </button>
+        )}
+        {compareMenu && (
+          <Popover
+            anchor={compareAnchor.current}
+            open={compareMenu}
+            onOpenChange={open => {
+              setCompareMenu(open);
+              if (!open) compareRequest.current += 1;
+            }}
+            placement="top"
+            arrow={false}
+            className="w-[290px] p-2"
+          >
+            <Popover.Header>
+              {t("compare.title")}
+              <span className="text-tau-micro text-ink-3">
+                {chat.comparePages.length}/{MAX_COMPARE_PAGES}
+              </span>
+            </Popover.Header>
+            {loadingOpenPages ? (
+              <p className="text-tau-sm text-ink-3 px-1 py-3 text-center">{t("compare.loading")}</p>
+            ) : openPages.length === 0 ? (
+              <p className="text-tau-sm text-ink-3 px-1 py-3 text-center">{t("compare.empty")}</p>
+            ) : (
+              <div className="max-h-[210px] space-y-1 overflow-y-auto">
+                {openPages.map(page => {
+                  const picked = chat.comparePages.some(item => item.url === page.url);
+                  return (
+                    <button
+                      key={page.url}
+                      type="button"
+                      onClick={() => toggleComparePage(page)}
+                      className={cn(
+                        "rounded-tau-sm flex w-full items-start gap-2 border px-2 py-1.5 text-left transition-colors",
+                        picked
+                          ? "border-accent/35 bg-accent-soft/75 text-ink-1"
+                          : "border-transparent hover:bg-hover text-ink-1"
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "mt-0.5 grid size-4 flex-none place-items-center rounded-[4px] border",
+                          picked
+                            ? "border-accent bg-accent text-ink-inverse"
+                            : "border-line-1 bg-surface"
+                        )}
+                      >
+                        {picked && <Check size={11} strokeWidth={2.4} />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="text-tau-sm block truncate font-medium">{page.title}</span>
+                        <span className="text-tau-micro text-ink-3 block truncate">
+                          {page.host}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </Popover>
+        )}
+        {notebookMenu && (
+          <Popover
+            anchor={notebookAnchor.current}
+            open={notebookMenu}
+            onOpenChange={open => {
+              setNotebookMenu(open);
+              if (!open) notebookRequest.current += 1;
+            }}
+            placement="top"
+            arrow={false}
+            className="w-[276px] space-y-2 p-3"
+          >
+            <Popover.Header>
+              {t("compare.notebookHeading", { count: chat.comparePages.length + 1 })}
+            </Popover.Header>
+            <Select
+              aria-label={t("compare.notebookSelect")}
+              size="sm"
+              value={selectedNotebook}
+              onValueChange={setSelectedNotebook}
+              options={[
+                ...(notebooks?.notebooks ?? []).map(item => ({
+                  value: String(item.id),
+                  label: item.title,
+                })),
+                { value: NEW_NOTEBOOK_VALUE, label: t("compare.notebookNew") },
+              ]}
+            />
+            {selectedNotebook === NEW_NOTEBOOK_VALUE && (
+              <Input
+                size="sm"
+                placeholder={t("compare.notebookPlaceholder")}
+                value={newNotebookTitle}
+                onChange={event => setNewNotebookTitle(event.target.value)}
+              />
+            )}
+            <Button
+              variant="primary"
+              size="sm"
+              className="w-full"
+              disabled={importingNotebook || !notebooks || !selectedNotebook}
+              onClick={() => void handleBatchNotebook()}
+            >
+              {importingNotebook ? t("compare.notebookSaving") : t("compare.notebookConfirm")}
+            </Button>
+          </Popover>
         )}
         {modelMenu && (
           <div
@@ -391,7 +774,7 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
           <button
             type="button"
             aria-label={t("send")}
-            disabled={!value.trim()}
+            disabled={!value.trim() && !chat.attachedImage}
             onClick={submit}
             className="bg-accent text-ink-inverse hover:bg-accent-hover disabled:bg-press disabled:text-ink-3 absolute right-2 bottom-2 grid size-7 place-items-center rounded-full"
           >
@@ -404,12 +787,14 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
 }
 
 function ContextChip({
+  ref,
   active,
   icon: Icon,
   title,
   onClick,
   children,
 }: {
+  ref?: React.Ref<HTMLButtonElement>;
   active: boolean;
   icon: typeof X;
   title: string;
@@ -418,6 +803,7 @@ function ContextChip({
 }) {
   return (
     <button
+      ref={ref}
       type="button"
       title={title}
       aria-pressed={active}

@@ -55,5 +55,15 @@
   "missing.action": "重新連線",
   "quick.explain": "解釋",
   "quick.translate": "翻譯",
-  "quick.summarize": "概括這段"
+  "quick.summarize": "概括這段",
+  "url.stripped": "已忽略 {{count}} 個追蹤參數",
+  "url.normalizedTitle": "連結已自動正規化",
+  "url.normalizedHint": "伴讀會依正規化網址比對重點與筆記，避免追蹤參數拆散同一篇文章：",
+  "url.ignoredParams": "已忽略：",
+  "url.collapse": "收合",
+  "panel.siteSection": "目前網站 · {{site}}",
+  "panel.hideOrb": "隱藏懸浮球",
+  "panel.muteSelection": "暫停選取工具列",
+  "panel.siteDnd": "在此網站勿擾",
+  "panel.restoreSite": "恢復此網站預設"
 }

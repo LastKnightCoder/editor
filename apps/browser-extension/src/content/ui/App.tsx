@@ -9,6 +9,7 @@ import { MarginMarkers, NoteEditor } from "./Annotations";
 import { QuickBubble } from "./QuickBubble";
 import { Panel } from "./Panel";
 import { RegionPickerOverlay } from "./RegionPickerOverlay";
+import { ImageOverlay } from "./ImageOverlay";
 
 const prefersDark = () => matchMedia("(prefers-color-scheme: dark)").matches;
 
@@ -16,7 +17,6 @@ const prefersDark = () => matchMedia("(prefers-color-scheme: dark)").matches;
 export function App() {
   const appearance = useCompanion(state => state.status.appearance);
   const hidden = useCompanion(state => state.hiddenOnSite);
-  const panelOpen = useCompanion(state => state.panelOpen);
   return (
     <div
       className="tau-root font-tau text-tau-body text-ink-1 antialiased"
@@ -24,8 +24,9 @@ export function App() {
       data-mode={appearance?.mode ?? (prefersDark() ? "dark" : "light")}
     >
       <PortalScope>
-        {(!hidden || panelOpen) && <Orb />}
+        {!hidden && <Orb />}
         <MarginMarkers />
+        <ImageOverlay />
         <SelectionToolbar />
         <NoteEditor />
         <QuickBubble />

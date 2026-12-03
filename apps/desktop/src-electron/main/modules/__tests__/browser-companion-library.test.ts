@@ -67,7 +67,13 @@ describe("saveNote", () => {
     const content = [{ type: "header", level: 2, children: [text("要点")] }, paragraph("正文")];
     await expect(
       saveNote({ url: "https://a.com/x#h", title: "一篇文章", content })
-    ).resolves.toEqual({ cardId: 1 });
+    ).resolves.toEqual({
+      cardId: 1,
+      connectionId: "test-connection",
+      tags: [],
+      isTop: false,
+      savedAt: expect.any(Number),
+    });
     expect(env.prepared).toEqual([
       ...content,
       {
@@ -113,7 +119,13 @@ describe("saveNote", () => {
   it("没有文字的分割线也算内容", async () => {
     await expect(
       saveNote({ url: "https://a.com", content: [{ type: "divide-line", children: [text("")] }] })
-    ).resolves.toEqual({ cardId: 1 });
+    ).resolves.toEqual({
+      cardId: 1,
+      connectionId: "test-connection",
+      tags: [],
+      isTop: false,
+      savedAt: expect.any(Number),
+    });
   });
 
   it("准备笔记时切库，两份资料库都不写入", async () => {
@@ -143,7 +155,13 @@ describe("saveNote", () => {
     expect(counts(db)).toEqual([0, 0, 0, 0]);
     expect(env.writes).toEqual([]);
     db.exec("DROP TRIGGER reject_note_creation");
-    await expect(write()).resolves.toEqual({ cardId: 1 });
+    await expect(write()).resolves.toEqual({
+      cardId: 1,
+      connectionId: "test-connection",
+      tags: [],
+      isTop: false,
+      savedAt: expect.any(Number),
+    });
     expect(counts(db)).toEqual([1, 1, 1, 2]);
   });
 });

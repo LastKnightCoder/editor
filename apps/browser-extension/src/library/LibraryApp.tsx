@@ -9,11 +9,14 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import type { WebPageSummary } from "@tau/shared/browser-companion";
 import { Drawer, ToastHost } from "@tau/ui";
 import { useCompanionStatus } from "../shared/extension-page";
-import { summarize, type LocalNotePage } from "./local";
+import { pageKeyOf } from "../shared/messages";
+import { mergeNotePages, summarize, type LocalNotePage } from "./local";
 import {
+  useLibraryNotes,
   useLibraryPage,
   useLocalNotes,
   useStorageInvalidation,
+  useUrlMigrationNotice,
   type FeedFilter,
   type PagesFilter,
 } from "./queries";
@@ -21,6 +24,7 @@ import { FeedView } from "./views/FeedView";
 import { NotesView } from "./views/NotesView";
 import { PageDetail } from "./views/PageDetail";
 import { PageList } from "./views/PageList";
+import { PreferencesView } from "./views/PreferencesView";
 import { EmptyState } from "./views/parts";
 import { pageLabel } from "./helpers";
 import { Sidebar, type LibraryView } from "./views/Sidebar";
@@ -63,9 +67,10 @@ function Library() {
   const online = status.state === "ready";
 
   const [view, setView] = useState<LibraryView>("pages");
-  const [selected, setSelected] = useState<string | null>(() =>
-    new URLSearchParams(location.search).get("page")
-  );
+  const [selected, setSelected] = useState<string | null>(() => {
+    const raw = new URLSearchParams(location.search).get("page");
+    return raw ? pageKeyOf(raw) : null;
+  });
   /** 列表里点中的那一行：详情查询回来之前先用它渲染 */
   const [clicked, setClicked] = useState<WebPageSummary | null>(null);
   const [pagesFilter, setPagesFilter] = useState<PagesFilter>({ sort: "recent" });
@@ -76,11 +81,14 @@ function Library() {
   const debouncedPagesQuery = useDebounce(pagesQuery, SEARCH_DEBOUNCE);
   const debouncedFeedQuery = useDebounce(feedQuery, SEARCH_DEBOUNCE);
 
-  const notes = useLocalNotes().data;
-  const notesByUrl = useMemo(
-    () => new Map((notes ?? []).map(page => [page.url, page] as const)),
-    [notes]
+  const localNotes = useLocalNotes().data;
+  const remoteNotes = useLibraryNotes(online).data;
+  const migration = useUrlMigrationNotice();
+  const notes = useMemo(
+    () => mergeNotePages(localNotes ?? [], online ? remoteNotes?.items : undefined),
+    [localNotes, remoteNotes, online]
   );
+  const notesByUrl = useMemo(() => new Map(notes.map(page => [page.url, page] as const)), [notes]);
   const fromTau = useLibraryPage(selected, online);
   const selectedNotes = selected ? notesByUrl.get(selected) : undefined;
   // 只有笔记、没有标注的页面不在 Tau 的页面索引里，用本机笔记拼一个汇总
@@ -101,64 +109,87 @@ function Library() {
     setDrawer({ url: target.url, title: target.title });
 
   return (
-    <div className="bg-page text-ink-1 font-tau text-tau-body flex h-full">
-      <Sidebar
-        view={view}
-        host={pagesFilter.host ?? null}
-        state={status.state}
-        onView={setView}
-        onHost={host => setPagesFilter(filter => ({ ...filter, host: host ?? undefined }))}
-      />
-      {view === "pages" && (
-        <>
-          <PageList
-            filter={{
-              ...pagesFilter,
-              query: debouncedPagesQuery.trim() || undefined,
-            }}
-            query={pagesQuery}
-            online={online}
-            selected={selected}
-            notes={notesByUrl}
-            onQuery={setPagesQuery}
-            onFilter={filter => setPagesFilter({ ...filter, query: undefined })}
-            onSelect={item => {
-              setSelected(item.url);
-              setClicked(item);
-            }}
-          />
-          {page ? (
-            <PageDetail
-              page={page}
-              canRename={online}
-              notes={selectedNotes}
-              onWriteNote={() => writeNote({ url: page.url, title: page.title })}
-            />
-          ) : (
-            <main className="bg-surface min-h-0 flex-1">
-              <EmptyState icon={<LayoutList size={22} strokeWidth={1.6} />}>
-                {t("selectPage")}
-              </EmptyState>
-            </main>
-          )}
-        </>
+    <div className="bg-page text-ink-1 font-tau text-tau-body flex h-full flex-col">
+      {migration.mergedPages > 0 && (
+        <div
+          role="status"
+          className="border-line-1 bg-ok-soft text-ink-1 flex items-center justify-between gap-3 border-b px-5 py-2 text-xs"
+        >
+          <span>{t("migration.merged", { count: migration.mergedPages })}</span>
+          <button
+            type="button"
+            onClick={() => void migration.dismiss()}
+            className="text-ok flex-none font-medium hover:underline"
+          >
+            {t("migration.dismiss")}
+          </button>
+        </div>
       )}
-      {view === "feed" && (
-        <FeedView
-          filter={{
-            ...feedFilter,
-            query: debouncedFeedQuery.trim() || undefined,
-          }}
-          query={feedQuery}
-          online={online}
-          onQuery={setFeedQuery}
-          onFilter={filter => setFeedFilter({ ...filter, query: undefined })}
-          onOpenPage={openPageDetail}
+      <div className="flex min-h-0 flex-1">
+        <Sidebar
+          view={view}
+          host={pagesFilter.host ?? null}
+          state={status.state}
+          onView={setView}
+          onHost={host => setPagesFilter(filter => ({ ...filter, host: host ?? undefined }))}
         />
-      )}
-      {view === "notes" && (
-        <NotesView notes={notes ?? []} onEditDraft={writeNote} onOpenPage={openPageDetail} />
-      )}
+        {view === "pages" && (
+          <>
+            <PageList
+              filter={{
+                ...pagesFilter,
+                query: debouncedPagesQuery.trim() || undefined,
+              }}
+              query={pagesQuery}
+              online={online}
+              selected={selected}
+              notes={notesByUrl}
+              onQuery={setPagesQuery}
+              onFilter={filter => setPagesFilter({ ...filter, query: undefined })}
+              onSelect={item => {
+                setSelected(item.url);
+                setClicked(item);
+              }}
+            />
+            {page ? (
+              <PageDetail
+                page={page}
+                canRename={online}
+                notes={selectedNotes}
+                onWriteNote={() => writeNote({ url: page.url, title: page.title })}
+              />
+            ) : (
+              <main className="bg-surface min-h-0 flex-1">
+                <EmptyState icon={<LayoutList size={22} strokeWidth={1.6} />}>
+                  {t("selectPage")}
+                </EmptyState>
+              </main>
+            )}
+          </>
+        )}
+        {view === "feed" && (
+          <FeedView
+            filter={{
+              ...feedFilter,
+              query: debouncedFeedQuery.trim() || undefined,
+            }}
+            query={feedQuery}
+            online={online}
+            onQuery={setFeedQuery}
+            onFilter={filter => setFeedFilter({ ...filter, query: undefined })}
+            onOpenPage={openPageDetail}
+          />
+        )}
+        {view === "notes" && (
+          <NotesView
+            notes={notes}
+            synced={Boolean(online && remoteNotes)}
+            onEditDraft={writeNote}
+            onOpenPage={openPageDetail}
+          />
+        )}
+        {view === "preferences" && <PreferencesView />}
+      </div>
       <NoteDrawer page={drawer} onClose={() => setDrawer(null)} />
       <ToastHost />
     </div>

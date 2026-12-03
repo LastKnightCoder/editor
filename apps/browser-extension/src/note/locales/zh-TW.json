@@ -12,5 +12,16 @@
   "disconnected": "Tau 未連線",
   "readFailed": "草稿讀取失敗",
   "unsupportedDraft": "筆記草稿格式不受支援，原始資料未變更",
+  "openTau": "在 Tau 開啟",
+  "synced": "跨端同步",
+  "pinned": "置頂",
+  "pin": "置頂",
+  "pinCard": "儲存為置頂卡片",
+  "unpinCard": "取消置頂",
+  "tagsLabel": "卡片標籤",
+  "tagPlaceholder": "新增標籤，Enter 確認…",
+  "tagPlaceholderMore": "繼續新增…",
+  "recentTags": "常用：",
+  "removeTag": "移除標籤 {{tag}}",
   "insertTimestampHint": "插入目前影片播放時間戳（Alt+T）"
 }

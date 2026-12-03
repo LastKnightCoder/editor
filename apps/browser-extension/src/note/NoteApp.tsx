@@ -1,14 +1,19 @@
 /**
  * 页面笔记页：伴读面板「笔记」页签里的 iframe（扩展自己的页面，编辑器在独立文档里运行，
  * 选区、浮层与样式都不受网页影响）。草稿是编辑器原生节点，按页面存在本机；
- * 「保存为卡片」把节点交给 Tau 新建一张带来源链接的卡片，草稿随即清空。
+ * 「保存为卡片」把节点与轻量归档元数据（标签 / 置顶）交给 Tau 新建带来源链接的卡片，
+ * 在线时自动回显 Tau 中该页所有存活的笔记卡片（跨浏览器同步），草稿随即清空。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Clock } from "lucide-react";
+import { ArrowUpRight, Clock, Pin, X } from "lucide-react";
 import { Editor as SlateEditor, Transforms, type Descendant } from "slate";
 import { Editor } from "@tau/editor";
-import { Button, ToastHost, toast } from "@tau/ui";
-import { COMPANION_METHODS, type NoteSaveResult } from "@tau/shared/browser-companion";
+import { Button, cn, ToastHost, toast } from "@tau/ui";
+import {
+  COMPANION_METHODS,
+  type NoteContextResult,
+  type NoteSaveResult,
+} from "@tau/shared/browser-companion";
 import { formatTimestamp, parseTimestampFromUrl } from "../shared/media";
 import { pageKeyOf } from "../shared/messages";
 import {
@@ -28,10 +33,15 @@ import { insertVideoTimestamp } from "./timestamps";
 import { useNoteI18n, noteTranslator, noteErrorText } from "./i18n";
 
 const SAVE_DEBOUNCE_MS = 400;
+const MAX_DRAFT_TAGS = 20;
+const MAX_TAG_CHARS = 50;
 
 const params = new URLSearchParams(location.search);
 const pageUrl = pageKeyOf(params.get("url") ?? "");
 const pageTitle = params.get("title") ?? "";
+
+const normalizeTag = (raw: string): string =>
+  raw.trim().replace(/^#+/, "").trim().slice(0, MAX_TAG_CHARS);
 
 export function NoteApp() {
   const { t } = useNoteI18n();
@@ -40,6 +50,11 @@ export function NoteApp() {
   const [empty, setEmpty] = useState(true);
   const status = useCompanionStatus();
   const [saved, setSaved] = useState<SavedNote[]>([]);
+  const [syncedFromTau, setSyncedFromTau] = useState(false);
+  const [recentTags, setRecentTags] = useState<string[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagDraft, setTagDraft] = useState("");
+  const [isTop, setIsTop] = useState(false);
   const [videoState, setVideoState] = useState<{
     present: boolean;
     currentTime: number;
@@ -49,24 +64,30 @@ export function NoteApp() {
   const [editorKey, setEditorKey] = useState(0);
   const editorRef = useRef<SlateEditor | null>(null);
   const valueRef = useRef<Descendant[]>(EMPTY_NOTE);
+  const tagsRef = useRef<string[]>([]);
+  const isTopRef = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const savingRef = useRef(false);
   const revision = useRef(0);
   const persistedRevision = useRef(0);
   const ownDraftWrites = useRef(new Map<string, number>());
+  const tagDraftRef = useRef(tagDraft);
+  tagDraftRef.current = tagDraft;
   const kit = useMemo(() => getNoteKit(), []);
   useEffect(() => {
     document.title = t("title");
   }, [t]);
 
-  const touchMeta = useCallback(
-    () =>
-      extensionStorage.set(noteMetaKey(pageUrl), {
-        title: pageTitle,
-        updatedAt: Date.now(),
-      } satisfies NoteMeta),
-    []
-  );
+  /** 伴读库的笔记汇总据此显示页面标题与时间，同时保留草稿期暂存的标签与置顶状态 */
+  const touchMeta = useCallback((nextTags = tagsRef.current, nextIsTop = isTopRef.current) => {
+    const meta: NoteMeta = {
+      title: pageTitle,
+      updatedAt: Date.now(),
+      ...(nextTags.length ? { draftTags: nextTags } : {}),
+      ...(nextIsTop ? { draftIsTop: true } : {}),
+    };
+    return extensionStorage.set(noteMetaKey(pageUrl), meta);
+  }, []);
 
   const writeDraft = useCallback(
     async (value: Descendant[], savedRevision = revision.current) => {
@@ -119,12 +140,7 @@ export function NoteApp() {
       const editor = editorRef.current;
       if (!pending?.length || !editor || savingRef.current) return;
       const draft = appendPending(editor.children, pending, markdownToNodes);
-      await callBackground("note.commitPending", {
-        url: pageUrl,
-        title: pageTitle,
-        expected: pending,
-        draft,
-      });
+      await callBackground("note.commitPending", { url: pageUrl, expected: pending, draft });
     } catch (cause) {
       toast.error(noteErrorText(cause, "readFailed"));
     }
@@ -134,9 +150,10 @@ export function NoteApp() {
     let observedDraft: Descendant[] | undefined;
     let disposed = false;
     void (async () => {
-      const [draft, savedNotes] = await Promise.all([
+      const [draft, savedNotes, meta] = await Promise.all([
         loadDraft(extensionStorage, pageUrl),
         extensionStorage.get<SavedNote[]>(noteSavedKey(pageUrl)),
+        extensionStorage.get<NoteMeta>(noteMetaKey(pageUrl)),
       ]);
       if (disposed) return;
       const value = observedDraft ?? draft;
@@ -144,6 +161,12 @@ export function NoteApp() {
       setEmpty(isEmptyNote(value));
       setInitial(value);
       setSaved(savedNotes ?? []);
+      const restoredTags = Array.isArray(meta?.draftTags) ? meta.draftTags : [];
+      const restoredTop = Boolean(meta?.draftIsTop);
+      tagsRef.current = restoredTags;
+      isTopRef.current = restoredTop;
+      setTags(restoredTags);
+      setIsTop(restoredTop);
     })().catch(cause => setLoadError({ cause }));
     const onChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area !== "local") return;
@@ -199,8 +222,67 @@ export function NoteApp() {
 
   const ready = status.state === "ready";
 
-  const openCard = (cardId: number) =>
-    void callBackground(COMPANION_METHODS.noteOpen, { cardId })
+  // 连上 Tau 后拉取该页跨端已存笔记卡片与常用卡片标签，并同步刷新本机离线缓存
+  useEffect(() => {
+    if (!ready || !pageUrl) {
+      setSyncedFromTau(false);
+      setRecentTags([]);
+      return;
+    }
+    let cancelled = false;
+    void callBackground<NoteContextResult | null>(COMPANION_METHODS.noteContext, { url: pageUrl })
+      .then(context => {
+        if (cancelled || !context || !Array.isArray(context.cards)) return;
+        const remoteCards: SavedNote[] = context.cards.map(card => ({
+          cardId: card.cardId,
+          savedAt: card.savedAt,
+          preview: card.preview,
+          ...(card.tags.length ? { tags: card.tags } : {}),
+          ...(card.isTop ? { isTop: true } : {}),
+          connectionId: card.connectionId ?? context.connectionId,
+        }));
+        setSaved(remoteCards);
+        setSyncedFromTau(true);
+        setRecentTags(Array.isArray(context.recentTags) ? context.recentTags : []);
+        void extensionStorage.set(noteSavedKey(pageUrl), remoteCards.slice(0, 20));
+      })
+      .catch(() => {
+        if (!cancelled) setSyncedFromTau(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready]);
+
+  const updateTags = (next: string[]) => {
+    tagsRef.current = next;
+    setTags(next);
+    void touchMeta(next, isTopRef.current);
+  };
+
+  const addTag = (raw: string) => {
+    const clean = normalizeTag(raw);
+    if (!clean || tagsRef.current.includes(clean) || tagsRef.current.length >= MAX_DRAFT_TAGS)
+      return;
+    updateTags([...tagsRef.current, clean]);
+  };
+
+  const removeTag = (tag: string) => {
+    updateTags(tagsRef.current.filter(item => item !== tag));
+  };
+
+  const togglePin = () => {
+    const next = !isTopRef.current;
+    isTopRef.current = next;
+    setIsTop(next);
+    void touchMeta(tagsRef.current, next);
+  };
+
+  const openCard = (cardId: number, connectionId?: string) =>
+    void callBackground(COMPANION_METHODS.noteOpen, {
+      cardId,
+      ...(connectionId ? { connectionId } : {}),
+    })
       .then(() => toast.success(noteTranslator.t("opened")))
       .catch(() => toast.error(noteTranslator.t("disconnected")));
 
@@ -208,6 +290,14 @@ export function NoteApp() {
     const content = structuredClone(editorRef.current?.children ?? valueRef.current);
     if (isEmptyNote(content) || !ready || savingRef.current) return;
     const submittedRevision = revision.current;
+    const submittedTags = tagsRef.current;
+    const submittedTagDraft = tagDraftRef.current;
+    const pendingTag = normalizeTag(tagDraft);
+    const submitTags =
+      pendingTag && !tagsRef.current.includes(pendingTag) && tagsRef.current.length < MAX_DRAFT_TAGS
+        ? [...tagsRef.current, pendingTag]
+        : tagsRef.current;
+    const submitTop = isTopRef.current;
     savingRef.current = true;
     setSaving(true);
     try {
@@ -216,14 +306,34 @@ export function NoteApp() {
         url: pageUrl,
         title: pageTitle,
         content,
+        ...(submitTags.length ? { tags: submitTags } : {}),
+        ...(submitTop ? { isTop: true } : {}),
       });
       const created: SavedNote = {
         cardId: result.cardId,
-        savedAt: Date.now(),
+        savedAt: result.savedAt ?? Date.now(),
         preview: notePreview(content),
+        ...(result.tags?.length
+          ? { tags: result.tags }
+          : submitTags.length
+            ? { tags: submitTags }
+            : {}),
+        ...((result.isTop ?? submitTop) ? { isTop: true } : {}),
+        ...(result.connectionId ? { connectionId: result.connectionId } : {}),
       };
       const next = [created, ...saved.filter(item => item.cardId !== created.cardId)].slice(0, 20);
       await extensionStorage.set(noteSavedKey(pageUrl), next);
+      if (
+        tagsRef.current === submittedTags &&
+        isTopRef.current === submitTop &&
+        tagDraftRef.current === submittedTagDraft
+      ) {
+        tagsRef.current = [];
+        isTopRef.current = false;
+        setTags([]);
+        setTagDraft("");
+        setIsTop(false);
+      }
       await touchMeta();
       setSaved(next);
       const cleared = await callBackground<boolean>("note.clearSavedDraft", {
@@ -241,7 +351,12 @@ export function NoteApp() {
       } else {
         await flushDraft();
       }
-      toast.success(noteTranslator.t("saved"));
+      toast.success(noteTranslator.t("saved"), {
+        action: {
+          label: noteTranslator.t("openTau"),
+          onClick: () => openCard(result.cardId, result.connectionId),
+        },
+      });
     } catch (error) {
       toast.error(noteErrorText(error, "saveFailed"));
     } finally {
@@ -250,6 +365,11 @@ export function NoteApp() {
       void drainPending();
     }
   };
+
+  const suggestedTags = useMemo(
+    () => recentTags.filter(tag => !tags.includes(tag)).slice(0, 6),
+    [recentTags, tags]
+  );
 
   const parentOrigin = useMemo(() => {
     try {
@@ -392,24 +512,118 @@ export function NoteApp() {
       </div>
 
       {saved.length > 0 && (
-        <div className="mx-4 pt-2">
-          <p className="text-tau-sm text-ink-3 mb-1">{t("savedCards")}</p>
-          <ul className="max-h-[96px] overflow-y-auto">
+        <div className="border-line-2 mx-4 border-t pt-2">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <p className="text-tau-sm text-ink-3">{t("savedCards")}</p>
+            {syncedFromTau && (
+              <span className="text-tau-micro bg-ok-soft text-ok rounded-full px-1.5 py-0.5">
+                {t("synced")}
+              </span>
+            )}
+          </div>
+          <ul className="max-h-[112px] space-y-0.5 overflow-y-auto">
             {saved.map(item => (
               <li key={item.cardId}>
                 <button
                   type="button"
-                  onClick={() => openCard(item.cardId)}
-                  className="text-tau-meta text-ink-2 hover:bg-hover hover:text-ink-1 rounded-tau-sm flex w-full items-center gap-1.5 px-1.5 py-1 text-left"
+                  onClick={() => openCard(item.cardId, item.connectionId)}
+                  className="text-tau-meta text-ink-2 hover:bg-hover hover:text-ink-1 rounded-tau-sm flex w-full flex-col gap-1 px-1.5 py-1 text-left"
                 >
-                  <span className="min-w-0 flex-1 truncate">{item.preview || t("noText")}</span>
-                  <ArrowUpRight size={13} strokeWidth={1.8} className="flex-none" />
+                  <span className="flex w-full items-center gap-1.5">
+                    {item.isTop && (
+                      <span className="text-tau-micro bg-accent-soft text-accent-text flex-none rounded px-1">
+                        {t("pinned")}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate">{item.preview || t("noText")}</span>
+                    <ArrowUpRight size={13} strokeWidth={1.8} className="flex-none" />
+                  </span>
+                  {item.tags && item.tags.length > 0 && (
+                    <span className="flex flex-wrap gap-1">
+                      {item.tags.slice(0, 4).map(tag => (
+                        <span
+                          key={tag}
+                          className="text-tau-micro bg-page text-ink-3 rounded px-1.5 py-0.5"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}
           </ul>
         </div>
       )}
+
+      {/* 轻量归档条：标签输入 + 常用标签一键联想，不阻塞写作 */}
+      <div className="border-line-2 mx-4 mt-2 border-t pt-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-tau-sm text-ink-3 flex-none">#</span>
+          {tags.map(tag => (
+            <span
+              key={tag}
+              className="text-tau-micro bg-accent-soft text-accent-text inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium"
+            >
+              <span>{tag}</span>
+              <button
+                type="button"
+                aria-label={t("removeTag", { tag })}
+                onClick={() => removeTag(tag)}
+                className="hover:opacity-70"
+              >
+                <X size={11} strokeWidth={2} />
+              </button>
+            </span>
+          ))}
+          <input
+            type="text"
+            value={tagDraft}
+            aria-label={t("tagsLabel")}
+            placeholder={tags.length ? t("tagPlaceholderMore") : t("tagPlaceholder")}
+            onChange={event => {
+              tagDraftRef.current = event.target.value;
+              setTagDraft(event.target.value);
+            }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter" || event.key === ",") {
+                event.preventDefault();
+                if (tagDraft.trim()) {
+                  addTag(tagDraft);
+                  setTagDraft("");
+                }
+              } else if (event.key === "Backspace" && !tagDraft && tags.length > 0) {
+                removeTag(tags[tags.length - 1]);
+              }
+            }}
+            onBlur={() => {
+              if (tagDraft.trim()) {
+                addTag(tagDraft);
+                setTagDraft("");
+              }
+            }}
+            className="text-tau-sm text-ink-1 placeholder:text-ink-3 min-w-[110px] flex-1 bg-transparent py-0.5 outline-none"
+          />
+        </div>
+        {suggestedTags.length > 0 && (
+          <div className="mt-1.5 flex items-center gap-1 overflow-x-auto pb-0.5">
+            <span className="text-tau-micro text-ink-3 flex-none">{t("recentTags")}</span>
+            {suggestedTags.map(tag => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => addTag(tag)}
+                className="text-tau-micro border-line-1 bg-page text-ink-2 hover:text-ink-1 flex-none rounded border px-1.5 py-0.5 whitespace-nowrap"
+              >
+                + {tag}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
       <div className="text-tau-sm text-ink-3 flex items-center gap-2 px-4 pt-2 pb-3">
         {videoState?.present && (
           <button
@@ -425,6 +639,21 @@ export function NoteApp() {
         )}
         <span className="truncate">{t("autoSaved")}</span>
         <span className="flex-1" />
+        <button
+          type="button"
+          aria-pressed={isTop}
+          title={isTop ? t("unpinCard") : t("pinCard")}
+          onClick={togglePin}
+          className={cn(
+            "rounded-tau-sm inline-flex h-7 items-center gap-1 border px-2 text-xs transition-colors",
+            isTop
+              ? "border-accent bg-accent-soft text-accent-text"
+              : "border-line-1 bg-surface text-ink-2 hover:bg-hover hover:text-ink-1"
+          )}
+        >
+          <Pin size={13} strokeWidth={1.8} />
+          <span>{t("pin")}</span>
+        </button>
         <Button
           size="sm"
           variant="primary"

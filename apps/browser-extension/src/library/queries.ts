@@ -17,9 +17,14 @@ import {
   type LibraryFeedItem,
   type LibraryFeedParams,
   type LibraryList,
+  type LibraryNotesResult,
   type LibraryPagesParams,
   type LibraryRenameParams,
   type LibrarySite,
+  type NoteContextResult,
+  type NotebookBatchImportParams,
+  type NotebookBatchImportResult,
+  type NotebookListResult,
   type WebAnnotation,
   type WebPageSummary,
 } from "@tau/shared/browser-companion";
@@ -27,6 +32,18 @@ import { toast } from "@tau/ui";
 import { openCard } from "./helpers";
 import { libraryTranslator, libraryErrorText } from "./i18n";
 import { callBackground } from "../shared/extension-page";
+import { URL_MIGRATION_KEY, type UrlMigrationState } from "../shared/note-storage";
+import {
+  LEGACY_HIDDEN_PREFIX,
+  listSitePrefs,
+  READING_PREFS_KEY,
+  readReadingPrefs,
+  SITE_PREF_PREFIX,
+  writeReadingPrefs,
+  writeSitePref,
+  type ReadingPrefs,
+  type SitePref,
+} from "../shared/reading-prefs";
 import {
   queryCachedFeed,
   queryCachedPages,
@@ -123,6 +140,65 @@ export function useLocalNotes() {
   });
 }
 
+/** 跨端已存笔记卡片汇总（来自 Tau 主库 saved_from 谱系；旧宿主不支持时返回 null 退回本机缓存） */
+export function useLibraryNotes(online: boolean) {
+  return useQuery({
+    queryKey: [...libraryKeys.all, "notes"],
+    queryFn: async () => {
+      try {
+        const res = await callBackground<LibraryNotesResult | null>(
+          COMPANION_METHODS.libraryNotes,
+          {}
+        );
+        return res && Array.isArray(res.items) ? res : null;
+      } catch {
+        return null;
+      }
+    },
+    enabled: online,
+  });
+}
+
+/** 单页已存笔记卡片回显（在线时作为页面详情右侧栏真相源） */
+export function usePageNoteContext(url: string | null, online: boolean) {
+  return useQuery({
+    queryKey: [...libraryKeys.all, "note-context", url],
+    queryFn: async () => {
+      try {
+        const res = await callBackground<NoteContextResult | null>(COMPANION_METHODS.noteContext, {
+          url,
+        });
+        return res && Array.isArray(res.cards) ? res : null;
+      } catch {
+        return null;
+      }
+    },
+    enabled: online && !!url,
+  });
+}
+
+/** URL 追踪参数归一化一次性迁移横幅状态（有合并页且未关闭时提示一次） */
+export function useUrlMigrationNotice() {
+  const client = useQueryClient();
+  const query = useQuery({
+    queryKey: [...libraryKeys.local, "url-migration"],
+    queryFn: async () => {
+      const value = await chrome.storage.local.get(URL_MIGRATION_KEY);
+      return (value[URL_MIGRATION_KEY] as UrlMigrationState | undefined) ?? null;
+    },
+  });
+  const dismiss = async () => {
+    const current = query.data;
+    if (!current || current.dismissed) return;
+    await chrome.storage.local.set({ [URL_MIGRATION_KEY]: { ...current, dismissed: true } });
+    await client.invalidateQueries({ queryKey: [...libraryKeys.local, "url-migration"] });
+  };
+  return {
+    mergedPages: query.data && !query.data.dismissed ? query.data.mergedPages : 0,
+    dismiss,
+  };
+}
+
 export function useRenamePage() {
   const client = useQueryClient();
   return useMutation({
@@ -163,7 +239,73 @@ export function useAnnotationToCard(online: boolean) {
   return { convert, busy };
 }
 
-const LOCAL_PREFIXES = ["ann:", "note:", "note-meta:", "notes-saved:"];
+export function useReadingPrefs() {
+  return useQuery({
+    queryKey: [...libraryKeys.local, "reading-prefs"],
+    queryFn: () => readReadingPrefs(),
+  });
+}
+
+export function useUpdateReadingPrefs() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: Partial<ReadingPrefs>) => writeReadingPrefs(patch),
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: [...libraryKeys.local, "reading-prefs"] }),
+  });
+}
+
+export function useSitePrefs() {
+  return useQuery({
+    queryKey: [...libraryKeys.local, "site-prefs"],
+    queryFn: async () => listSitePrefs(await readSnapshot()),
+  });
+}
+
+export function useUpdateSitePref() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ host, patch }: { host: string; patch: Partial<SitePref> }) =>
+      writeSitePref(host, patch),
+    onSuccess: () => client.invalidateQueries({ queryKey: [...libraryKeys.local, "site-prefs"] }),
+  });
+}
+
+export function useNotebooks(online: boolean) {
+  return useQuery({
+    queryKey: [...libraryKeys.all, "notebooks"],
+    queryFn: () => callBackground<NotebookListResult>(COMPANION_METHODS.notebookList, {}),
+    enabled: online,
+  });
+}
+
+export function useBatchImportNotebook() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (params: NotebookBatchImportParams) =>
+      callBackground<NotebookBatchImportResult>(COMPANION_METHODS.notebookBatchImport, params),
+    onSuccess: result => {
+      toast.success(
+        libraryTranslator.t("batch.done", { count: result.importedCount, title: result.title })
+      );
+      void client.invalidateQueries({ queryKey: libraryKeys.all });
+    },
+    onError: error => {
+      toast.error(libraryErrorText(error, "batch.failed"));
+    },
+  });
+}
+
+const LOCAL_PREFIXES = [
+  "ann:",
+  "note:",
+  "note-meta:",
+  "notes-saved:",
+  URL_MIGRATION_KEY,
+  SITE_PREF_PREFIX,
+  LEGACY_HIDDEN_PREFIX,
+  READING_PREFS_KEY,
+];
 
 /** 面板里划线（标注缓存随之更新）、笔记页写草稿时重取；Tau 那边的汇总也随标注变化，一并失效 */
 export function useStorageInvalidation(client: QueryClient) {

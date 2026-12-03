@@ -26,13 +26,15 @@ export class BackgroundBridge {
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
   >();
   private url = "";
+  private title = "";
 
   constructor(private readonly handlers: BridgeHandlers) {}
 
-  /** 当前页 URL（SPA 路由变化时重报） */
-  setPage(url: string): void {
+  /** 当前页 URL 与标题（SPA 路由或标题变化时重报） */
+  setPage(url: string, title?: string): void {
     this.url = url;
-    this.post({ kind: "page", url });
+    if (typeof title === "string") this.title = title;
+    this.post({ kind: "page", url, title: this.title || undefined });
   }
 
   changeChatSelection(): void {
@@ -65,7 +67,12 @@ export class BackgroundBridge {
       this.pending.clear();
     });
     this.port = port;
-    if (this.url) port.postMessage({ kind: "page", url: this.url } satisfies ContentToBackground);
+    if (this.url)
+      port.postMessage({
+        kind: "page",
+        url: this.url,
+        title: this.title || undefined,
+      } satisfies ContentToBackground);
     return port;
   }
 

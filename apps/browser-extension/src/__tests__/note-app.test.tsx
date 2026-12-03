@@ -152,6 +152,7 @@ describe("笔记页", () => {
     expect(container.querySelector("[data-slate-editor]")?.textContent).toContain("旧草稿");
     const editor = container.querySelector("[data-slate-editor]");
     const before = store[`note:${URL_KEY}`];
+    const sentBeforeLocale = [...sent];
     const stopLanguage = bindExtensionLanguage(document.documentElement);
     for (const locale of ["zh-TW", "en-US"]) {
       await act(async () =>
@@ -165,7 +166,7 @@ describe("笔记页", () => {
       expect(container.querySelector("[data-slate-editor]")).toBe(editor);
       expect(store[`note:${URL_KEY}`]).toBe(before);
       expect(document.documentElement.lang).toBe(locale);
-      expect(sent).toEqual([]);
+      expect(sent).toEqual(sentBeforeLocale);
     }
     stopLanguage();
     // 编辑器缺省只读，笔记页必须可编辑

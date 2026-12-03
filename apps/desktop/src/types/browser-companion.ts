@@ -39,6 +39,7 @@ export interface PairPrompt {
 export type CompanionHandoffTarget =
   | { kind: "pdf"; pdfId: number; connectionId: string }
   | { kind: "video"; projectId: number; itemId: number; connectionId: string }
+  | { kind: "notebook"; notebookId: number; connectionId: string }
   | { kind: "plugins"; tab: string };
 
 export interface PendingCompanionHandoff {

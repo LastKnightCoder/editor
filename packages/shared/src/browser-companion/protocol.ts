@@ -11,6 +11,8 @@ import type { AiRunEventNotification, AiRunStartParams } from "../chat-core/aiRu
 import type { ChatSessionMessage } from "../chat-core/messages";
 
 export const BROWSER_COMPANION_PATH = "/browser";
+/** 扩展与桌面的单帧传输容量，包含信封、正文和附件。 */
+export const COMPANION_MAX_FRAME_BYTES = 64 * 1024 * 1024;
 /** 仅唤起桌面主窗口，连接与授权仍走本机 WebSocket。 */
 export const BROWSER_COMPANION_DEEP_LINK = "tau://browser-companion";
 /** 「Tau 伴读」在 Chrome 应用商店的详情页（Edge 也可从这里安装） */
@@ -60,6 +62,8 @@ export const COMPANION_METHODS = {
   annotationsToCard: "annotations.toCard",
   noteSave: "note.save",
   noteOpen: "note.open",
+  /** 某网页已保存的笔记卡片（跨端回显）与最近卡片标签建议 */
+  noteContext: "note.context",
   // 整页剪藏
   clipTargets: "clip.targets",
   clipUploadImage: "clip.uploadImage",
@@ -74,11 +78,15 @@ export const COMPANION_METHODS = {
   videoImport: "video.import",
   videoOpen: "video.open",
   pluginsOpen: "plugins.open",
+  // 多页面批量送入 Notebook
+  notebookList: "notebook.list",
+  notebookBatchImport: "notebook.batchImport",
   // 伴读库（跨页面的管理视角）
   libraryPages: "library.pages",
   librarySites: "library.sites",
   libraryFeed: "library.feed",
   libraryRename: "library.rename",
+  libraryNotes: "library.notes",
   // 外观（桌面 → 扩展，通知）
   appearanceChanged: "appearance.changed",
 } as const;
@@ -103,8 +111,10 @@ export const METHOD_SCOPES: Readonly<Record<string, CompanionScope>> = {
   [COMPANION_METHODS.librarySites]: "annotations",
   [COMPANION_METHODS.libraryFeed]: "annotations",
   [COMPANION_METHODS.libraryRename]: "annotations",
+  [COMPANION_METHODS.libraryNotes]: "notes",
   [COMPANION_METHODS.noteSave]: "notes",
   [COMPANION_METHODS.noteOpen]: "notes",
+  [COMPANION_METHODS.noteContext]: "notes",
   [COMPANION_METHODS.clipTargets]: "notes",
   [COMPANION_METHODS.clipUploadImage]: "notes",
   [COMPANION_METHODS.clipStart]: "notes",
@@ -116,6 +126,8 @@ export const METHOD_SCOPES: Readonly<Record<string, CompanionScope>> = {
   [COMPANION_METHODS.videoImport]: "notes",
   [COMPANION_METHODS.videoOpen]: "notes",
   [COMPANION_METHODS.pluginsOpen]: "notes",
+  [COMPANION_METHODS.notebookList]: "notes",
+  [COMPANION_METHODS.notebookBatchImport]: "notes",
 };
 
 export const RPC_FRAME = {
@@ -314,10 +326,52 @@ export interface NoteSaveParams {
   url: string;
   title: string;
   content: unknown[];
+  /** 可选轻量归档标签（支持层级标签如 `架构/本地优先`） */
+  tags?: string[];
+  /** 是否置顶 */
+  isTop?: boolean;
 }
 
 export interface NoteSaveResult {
   cardId: number;
+  connectionId: string;
+  tags: string[];
+  isTop: boolean;
+  savedAt: number;
+}
+
+/** 某网页通过页面笔记存成的一张卡片（来自 Tau 谱系回显） */
+export interface NoteSavedCard {
+  cardId: number;
+  preview: string;
+  tags: string[];
+  isTop: boolean;
+  savedAt: number;
+  updatedAt: number;
+  connectionId?: string;
+}
+
+export interface NoteContextParams {
+  url: string;
+}
+
+export interface NoteContextResult {
+  connectionId: string;
+  cards: NoteSavedCard[];
+  recentTags: string[];
+}
+
+export interface LibraryNotePage {
+  url: string;
+  host: string;
+  title: string;
+  updatedAt: number;
+  cards: NoteSavedCard[];
+}
+
+export interface LibraryNotesResult {
+  connectionId: string;
+  items: LibraryNotePage[];
 }
 
 // ———————— 整页剪藏 ————————
@@ -618,4 +672,36 @@ export interface VideoOpenParams {
 
 export interface PluginsOpenParams {
   tab?: string;
+}
+
+// ———————— 多页面调研批量送入 Notebook ————————
+
+export interface NotebookListResult {
+  connectionId: string;
+  notebooks: ClipNotebookOption[];
+}
+
+export interface NotebookBatchImportPage {
+  url: string;
+  title?: string;
+  /** 可选正文 Markdown（例如当前打开标签页的实时正文）；缺省时由桌面用已同步标注与来源拼装 */
+  markdown?: string;
+}
+
+export interface NotebookBatchImportParams {
+  connectionId?: string;
+  /** 写入已有 Notebook；与 newNotebookTitle 二选一 */
+  notebookId?: number;
+  /** 新建 Notebook 标题；与 notebookId 二选一 */
+  newNotebookTitle?: string;
+  pages: NotebookBatchImportPage[];
+  openInTau?: boolean;
+}
+
+export interface NotebookBatchImportResult {
+  notebookId: number;
+  connectionId: string;
+  title: string;
+  importedCount: number;
+  created: boolean;
 }

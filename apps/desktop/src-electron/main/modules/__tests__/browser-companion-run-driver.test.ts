@@ -8,6 +8,11 @@ const state = vi.hoisted(() => ({
   toolCall: null as null | ((payload: unknown) => void),
   handled: [] as unknown[],
   window: null as any,
+  promptInput: null as {
+    text: string;
+    images: Array<{ dataUrl: string }>;
+    display?: unknown;
+  } | null,
 }));
 vi.mock("electron", async () => ({ ipcMain: new (await import("node:events")).EventEmitter() }));
 vi.mock("../../windows", () => ({ getMainWindows: () => (state.window ? [state.window] : []) }));
@@ -27,7 +32,10 @@ vi.mock("../pi-session-host", () => ({
       return { ok: true };
     },
     transcriptOf: () => [],
-    prompt: () => new Promise(resolve => (state.finish = resolve)),
+    prompt: (_id: string, text: string, images: Array<{ dataUrl: string }>, display?: unknown) => {
+      state.promptInput = { text, images, display };
+      return new Promise(resolve => (state.finish = resolve));
+    },
     dispose: vi.fn(),
     abort: vi.fn(),
     interactionsOf: () => ({ questions: state.questions }),
@@ -58,6 +66,31 @@ const start = (driver: ReturnType<typeof createCompanionRunDriver>, extra = {}) 
   );
 
 describe("伴读对话 driver", () => {
+  it("图片仅写入权威消息，历史展示使用标准投影而不重复存储附件", async () => {
+    const dataUrl = "data:image/png;base64,aGVsbG8=";
+    const handle = await start(
+      createCompanionRunDriver(() => ({ peer: fakePeer(null), allowTools: false })),
+      {
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "解释图表" },
+              { type: "image_url", image_url: { url: dataUrl } },
+            ],
+          },
+        ],
+      }
+    );
+    expect(state.promptInput).toEqual({
+      text: "解释图表",
+      images: [{ dataUrl }],
+      display: undefined,
+    });
+    state.finish({ ok: true });
+    await handle.done;
+  });
+
   it("原生输入直接完成且没有 agent_settled 事件时仍结束并释放", async () => {
     const handle = await start(
       createCompanionRunDriver(() => ({ peer: fakePeer(null), allowTools: false }))

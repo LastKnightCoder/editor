@@ -55,5 +55,15 @@
   "missing.action": "Reconnect",
   "quick.explain": "Explain",
   "quick.translate": "Translate",
-  "quick.summarize": "Summarize selection"
+  "quick.summarize": "Summarize selection",
+  "url.stripped": "{{count}} tracking params ignored",
+  "url.normalizedTitle": "URL normalized automatically",
+  "url.normalizedHint": "Highlights and notes match this canonical URL so tracking parameters do not split the same article:",
+  "url.ignoredParams": "Ignored:",
+  "url.collapse": "Hide",
+  "panel.siteSection": "This site · {{site}}",
+  "panel.hideOrb": "Hide floating orb",
+  "panel.muteSelection": "Pause selection toolbar",
+  "panel.siteDnd": "Do Not Disturb on this site",
+  "panel.restoreSite": "Restore defaults for this site"
 }

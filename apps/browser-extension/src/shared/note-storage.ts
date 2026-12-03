@@ -11,10 +11,22 @@ export const noteSavedKey = (url: string) => `notes-saved:${pageKeyOf(url)}`;
 export const noteMetaKey = (url: string) => `note-meta:${pageKeyOf(url)}`;
 /** 后台把连接状态写在这里，笔记页据此决定能否保存、取主题 */
 export const STATUS_KEY = "companion.status";
+/** 浏览器本机 URL 归一化迁移标记（一次性幂等执行） */
+export const URL_MIGRATION_KEY = "url-norm.v1";
+
+export interface UrlMigrationState {
+  migratedAt: number;
+  mergedPages: number;
+  dismissed?: boolean;
+}
 
 export interface NoteMeta {
   title: string;
   updatedAt: number;
+  /** 草稿期暂存的轻量归档标签（保存为卡片后清空） */
+  draftTags?: string[];
+  /** 草稿期暂存的置顶开关（保存为卡片后清空） */
+  draftIsTop?: boolean;
 }
 
 /** 旧队列项为纯 Markdown 字符串。 */
@@ -24,4 +36,7 @@ export interface SavedNote {
   cardId: number;
   savedAt: number;
   preview: string;
+  tags?: string[];
+  isTop?: boolean;
+  connectionId?: string;
 }

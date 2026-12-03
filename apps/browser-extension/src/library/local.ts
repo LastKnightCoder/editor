@@ -8,6 +8,7 @@ import {
   type LibraryFeedItem,
   type LibraryFeedParams,
   type LibraryList,
+  type LibraryNotePage,
   type LibraryPagesParams,
   type WebAnnotation,
   type WebPageSummary,
@@ -77,6 +78,45 @@ export function readLocalNotes(snapshot: StorageSnapshot): LocalNotePage[] {
       page.updatedAt = Math.max(...page.saved.map(item => item.savedAt));
   }
   return [...pages.values()].sort((a, b) => (b.updatedAt ?? -1) - (a.updatedAt ?? -1));
+}
+
+/** 将本机草稿/缓存与 Tau 跨端笔记卡片按 URL 合并；连上 Tau 时已保存卡片以 Tau 存活记录为准 */
+export function mergeNotePages(
+  local: readonly LocalNotePage[],
+  remote: readonly LibraryNotePage[] | undefined
+): LocalNotePage[] {
+  if (!remote) return [...local];
+  const merged = new Map<string, LocalNotePage>();
+  for (const page of local) {
+    if (page.draft !== null) {
+      merged.set(page.url, { ...page, saved: [] });
+    }
+  }
+  for (const page of remote) {
+    const existing = merged.get(page.url);
+    const saved: SavedNote[] = page.cards.map(card => ({
+      cardId: card.cardId,
+      savedAt: card.savedAt,
+      preview: card.preview,
+      ...(card.tags.length ? { tags: card.tags } : {}),
+      ...(card.isTop ? { isTop: true } : {}),
+      ...(card.connectionId ? { connectionId: card.connectionId } : {}),
+    }));
+    if (existing) {
+      existing.title = page.title || existing.title;
+      existing.updatedAt = Math.max(page.updatedAt, existing.updatedAt ?? 0);
+      existing.saved = saved;
+    } else {
+      merged.set(page.url, {
+        url: page.url,
+        title: page.title,
+        updatedAt: page.updatedAt,
+        draft: null,
+        saved,
+      });
+    }
+  }
+  return [...merged.values()].sort((a, b) => (b.updatedAt ?? -1) - (a.updatedAt ?? -1));
 }
 
 export const hostOf = (url: string) => {

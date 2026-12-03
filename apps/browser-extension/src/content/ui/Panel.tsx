@@ -1,16 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  BellOff,
   BookmarkCheck,
   BookmarkPlus,
+  Check,
   EyeOff,
   FileText,
   Library,
   MoreHorizontal,
+  MousePointerClick,
   Pin,
   Play,
   RotateCcw,
   X,
 } from "lucide-react";
+import { inspectWebPageUrl } from "@tau/shared/browser-companion";
 import { cn, IconButton } from "@tau/ui";
 import { detectVideoPlatform } from "../../shared/media";
 import { findAcademicPdfMeta } from "../page/media";
@@ -73,19 +77,28 @@ export function Panel() {
   const status = useCompanion(state => state.status.state);
   const count = useCompanion(state => state.annotations.length);
   const pageUrl = useCompanion(state => state.pageUrl);
+  const hiddenOnSite = useCompanion(state => state.hiddenOnSite);
+  const muteSelection = useCompanion(state => state.muteSelection);
   useCompanion(state => state.layoutVersion);
   const [frame, setFrame] = useState<Frame | null>(null);
   const [menu, setMenu] = useState(false);
+  const [urlDetailOpen, setUrlDetailOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const urlInfo = useMemo(() => inspectWebPageUrl(pageUrl || location.href), [pageUrl]);
+  const strippedCount = urlInfo?.stripped.length ?? 0;
   const academicPdf = findAcademicPdfMeta(document);
   const isVideoPage = useMemo(
     () => detectVideoPlatform(pageUrl || location.href) !== null,
     [pageUrl]
   );
 
+  useEffect(() => {
+    setUrlDetailOpen(false);
+  }, [pageUrl]);
+
   useEscLayer(open && !clipOpen && !handoffView, () =>
-    menu ? setMenu(false) : controller.closePanel()
+    menu ? setMenu(false) : urlDetailOpen ? setUrlDetailOpen(false) : controller.closePanel()
   );
 
   // 未固定时切到别的标签页就收起
@@ -189,6 +202,16 @@ export function Panel() {
                 <span className="truncate">{location.hostname}</span>
                 <span className={cn("size-1.5 flex-none rounded-full", statusInfo.dot)} />
                 <span className="flex-none">{statusInfo.label}</span>
+                {strippedCount > 0 && (
+                  <button
+                    type="button"
+                    aria-expanded={urlDetailOpen}
+                    onClick={() => setUrlDetailOpen(value => !value)}
+                    className="bg-info-soft text-info text-tau-micro flex-none rounded-full px-1.5 py-0.5 hover:opacity-85"
+                  >
+                    {t("url.stripped", { count: strippedCount })}
+                  </button>
+                )}
               </small>
             </div>
             {academicPdf && (
@@ -244,7 +267,7 @@ export function Panel() {
               {menu && (
                 <div
                   role="menu"
-                  className="bg-surface shadow-float rounded-tau-md absolute top-9 right-0 z-10 min-w-[200px] p-1"
+                  className="bg-surface shadow-float rounded-tau-md absolute top-9 right-0 z-10 min-w-[228px] p-1"
                 >
                   <MenuItem
                     icon={Library}
@@ -255,15 +278,38 @@ export function Panel() {
                   >
                     {t("panel.library")}
                   </MenuItem>
+                  <div className="bg-line-1 my-1 h-px" />
+                  <div className="text-tau-micro text-ink-3 truncate px-2 py-1">
+                    {t("panel.siteSection", { site: location.hostname || "local" })}
+                  </div>
                   <MenuItem
                     icon={EyeOff}
+                    checked={hiddenOnSite}
                     onClick={() => {
-                      setMenu(false);
-                      controller.hideOnSite();
+                      void controller.setSitePref({ hideOrb: !hiddenOnSite });
                     }}
                   >
-                    {t("panel.hide")}
+                    {t("panel.hideOrb")}
                   </MenuItem>
+                  <MenuItem
+                    icon={MousePointerClick}
+                    checked={muteSelection}
+                    onClick={() => {
+                      void controller.setSitePref({ muteSelection: !muteSelection });
+                    }}
+                  >
+                    {t("panel.muteSelection")}
+                  </MenuItem>
+                  <MenuItem
+                    icon={BellOff}
+                    onClick={() => {
+                      setMenu(false);
+                      void controller.toggleSiteDnd();
+                    }}
+                  >
+                    {hiddenOnSite && muteSelection ? t("panel.restoreSite") : t("panel.siteDnd")}
+                  </MenuItem>
+                  <div className="bg-line-1 my-1 h-px" />
                   <MenuItem
                     icon={RotateCcw}
                     onClick={() => {
@@ -285,6 +331,36 @@ export function Panel() {
               <X size={16} strokeWidth={1.8} />
             </IconButton>
           </header>
+          {urlDetailOpen && urlInfo && strippedCount > 0 && (
+            <div className="bg-page border-line-1 rounded-tau-md mx-3.5 mb-2 border px-3 py-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ink-1 font-medium">{t("url.normalizedTitle")}</span>
+                <button
+                  type="button"
+                  onClick={() => setUrlDetailOpen(false)}
+                  className="text-ink-3 hover:text-ink-1 text-[11px]"
+                >
+                  {t("url.collapse")}
+                </button>
+              </div>
+              <p className="text-ink-2 mt-1 leading-relaxed">{t("url.normalizedHint")}</p>
+              <div className="bg-surface text-ok mt-1.5 rounded px-2 py-1 font-mono text-[11px] break-all">
+                {urlInfo.canonical}
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1 font-mono text-[10px]">
+                <span className="text-ink-3 font-sans">{t("url.ignoredParams")}</span>
+                {urlInfo.stripped.map((param, index) => (
+                  <span
+                    key={`${param.key}-${index}`}
+                    className="bg-danger-soft text-danger rounded px-1.5 py-0.5 line-through"
+                  >
+                    {param.key}
+                    {param.value ? `=${param.value.slice(0, 24)}` : ""}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           <nav className="relative flex gap-[18px] px-4" aria-label={t("panel.tabs")}>
             {TABS.map(item => (
               <button
@@ -347,22 +423,32 @@ function SiteIcon() {
 
 function MenuItem({
   icon: Icon,
+  checked,
   onClick,
   children,
 }: {
   icon: typeof X;
+  checked?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }) {
   return (
     <button
       type="button"
-      role="menuitem"
+      role={checked === undefined ? "menuitem" : "menuitemcheckbox"}
+      aria-checked={checked}
       onClick={onClick}
       className="text-ink-1 hover:bg-hover rounded-tau-sm flex h-[30px] w-full items-center gap-2 px-2 text-left"
     >
-      <Icon size={15} strokeWidth={1.8} className="text-ink-2" />
-      {children}
+      <Icon size={15} strokeWidth={1.8} className="text-ink-2 flex-none" />
+      <span className="min-w-0 flex-1 truncate">{children}</span>
+      {checked !== undefined && (
+        <Check
+          size={14}
+          strokeWidth={2}
+          className={cn("flex-none", checked ? "text-accent-text opacity-100" : "opacity-0")}
+        />
+      )}
     </button>
   );
 }

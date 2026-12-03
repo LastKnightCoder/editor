@@ -81,5 +81,14 @@
   "handoff.pdfShort": "送 PDF",
   "handoff.pdfHint": "将本页对应 PDF 送到 Tau PDF 阅读器",
   "handoff.videoShort": "视频笔记",
-  "handoff.videoHint": "将当前视频送到 Tau 视频笔记"
+  "handoff.videoHint": "将当前视频送到 Tau 视频笔记",
+  "toast.siteDndOn": "已在 {{site}} 开启免打扰（可在 ⋯ 菜单或伴读库恢复）",
+  "toast.siteDndOff": "已恢复 {{site}} 默认伴读设置",
+  "toast.selectionMuted": "已在 {{site}} 暂停选区工具条",
+  "toast.imageFetchFailed": "无法读取这张图片，请稍后重试",
+  "toast.imageExcerptUnsupported": "这张图片暂不支持直接摘录到笔记",
+  "toast.imageExcerpted": "图片已摘录到页面笔记",
+  "image.actions": "图片操作",
+  "image.ask": "问这张图",
+  "image.excerpt": "摘录"
 }
