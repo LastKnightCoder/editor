@@ -65,6 +65,15 @@ try {
     ".",
     "./tailwind.css",
     "./package",
+    "./unified",
+    "./agent",
+    "./agent-pi",
+    "./agent-services",
+    "./agent-plugin-services",
+    "./agent-submissions",
+    "./agent-protocol",
+    "./agent-blobs",
+    "./agent-blob-client",
     "./portable",
     "./backend",
     "./sync",
@@ -87,7 +96,7 @@ try {
       // 只允许作者文档公开的子路径，防止 host / node / backend-runtime 等宿主内部入口随包泄露。
       assert.deepEqual(
         Object.keys(info.exports).sort(),
-        (name === "@tau/plugins" ? publicPluginExports : ["."]).sort()
+        (name === "@tau/plugins" ? publicPluginExports : [".", "./charts"]).sort()
       );
       assert.equal(
         Object.values(info.dependencies).some(value => String(value).startsWith("workspace:")),

@@ -11,7 +11,8 @@ export function readContributionText(
   text: DisplayText | undefined,
   resolve: ResolveText
 ): string | undefined {
-  return text === undefined || typeof text === "string" ? text : resolve(snapshotDisplayText(text));
+  if (text === undefined) return undefined;
+  return typeof text === "string" ? text : resolve(snapshotDisplayText(text));
 }
 
 export function snapshotContributionText(text: DisplayText, trim = false): DisplayText {

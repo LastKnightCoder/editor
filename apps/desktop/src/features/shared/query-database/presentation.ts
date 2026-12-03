@@ -5,6 +5,30 @@ export interface QueryPresentation {
   views: DatabaseView[];
   activeViewId: number;
 }
+const chartFields = [
+  "dimensionColumnId",
+  "valueColumnId",
+  "secondaryValueColumnId",
+  "sizeColumnId",
+  "splitColumnId",
+  "scatterXColumnId",
+  "scatterYColumnId",
+  "heatmapDateColumnId",
+] as const;
+
+export function pruneMissingChartFields(
+  config: TableViewConfig,
+  missing: ReadonlySet<string>
+): TableViewConfig {
+  const chart = config.viewOptions?.chart;
+  if (!chart || typeof chart !== "object") return config;
+  const options = { ...chart } as Record<string, unknown>;
+  for (const key of chartFields) {
+    const id = options[key];
+    if (typeof id === "string" && missing.has(id)) delete options[key];
+  }
+  return { ...config, viewOptions: { ...config.viewOptions, chart: options } };
+}
 export function queryViewReferences(config: TableViewConfig): Set<string> {
   const refs = new Set<string>();
   const visit = (value: unknown) => {
@@ -23,6 +47,11 @@ export function queryViewReferences(config: TableViewConfig): Set<string> {
     }
   };
   visit([config.filters, config.sorts, config.groupBy, config.viewOptions]);
+  const chart = config.viewOptions?.chart as Record<string, unknown> | undefined;
+  for (const key of chartFields) {
+    const id = chart?.[key];
+    if (typeof id === "string" && id) refs.add(id);
+  }
   return refs;
 }
 export function initialQueryPresentation(): QueryPresentation {

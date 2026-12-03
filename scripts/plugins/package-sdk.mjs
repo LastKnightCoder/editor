@@ -52,6 +52,7 @@ try {
     rootDir: root,
   };
   const entries = ["plugins", "ui"].map(name => path.join(root, `packages/${name}/src/index.ts`));
+  const chartsEntry = path.join(root, "packages/ui/src/charts/index.ts");
   const whiteboardEntry = path.join(root, "packages/plugins/src/whiteboard.ts");
   const syncEntry = path.join(root, "packages/plugins/src/sync.ts");
   const publishEntry = path.join(root, "packages/plugins/src/publish-data.ts");
@@ -76,6 +77,7 @@ try {
   const graph = ts.createProgram(
     [
       ...entries,
+      chartsEntry,
       path.join(root, "packages/shared/styles.d.ts"),
       whiteboardEntry,
       syncEntry,
@@ -218,6 +220,7 @@ try {
       for (const dependency of pending) await copyDeclaration(dependency);
     };
     await copyDeclaration(entries[index]);
+    if (name === "ui") await copyDeclaration(chartsEntry);
     if (name === "plugins") {
       await copyDeclaration(packageEntry);
       await copyDeclaration(portableEntry);
@@ -267,6 +270,9 @@ try {
           description: "Tau 插件作者类型契约；插件实现由宿主提供，发布数据客户端可独立使用",
           exports: {
             ".": { types: "./" + targetOf(entries[index]), default: "./runtime.js" },
+            ...(name === "ui"
+              ? { "./charts": { types: "./" + targetOf(chartsEntry), default: "./runtime.js" } }
+              : {}),
             ...(name === "plugins"
               ? {
                   "./tailwind.css": "./tailwind.css",

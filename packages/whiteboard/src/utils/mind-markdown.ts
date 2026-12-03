@@ -42,7 +42,7 @@ const escapeText = (text: string) => text.replace(/[\\`*~[\]]/g, char => `\\${ch
 const serializeLeaf = (leaf: Leaf) => {
   if (!leaf.text) return "";
   if (leaf.code) {
-    const runs = leaf.text.match(/`+/g) ?? [];
+    const runs: readonly string[] = leaf.text.match(/`+/g) ?? [];
     const fence = "`".repeat(runs.reduce((longest, run) => Math.max(longest, run.length), 0) + 1);
     const pad = /^`|`$/.test(leaf.text) || (/^ .* $/.test(leaf.text) && /[^ ]/.test(leaf.text));
     return `${fence}${pad ? " " : ""}${leaf.text}${pad ? " " : ""}${fence}`;

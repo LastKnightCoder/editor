@@ -59,5 +59,19 @@
   "color.gray": "灰",
   "color.blue": "蓝",
   "color.purple": "紫",
-  "rating.label": "评分"
+  "rating.label": "评分",
+  "charts.emptyTitle": "暂无图表数据",
+  "charts.emptyHint": "调整筛选条件或添加数据后自动生成",
+  "charts.exportFailed": "图片导出失败，请重试",
+  "charts.exportPng": "导出 PNG",
+  "charts.total": "合计",
+  "charts.other": "其他",
+  "charts.loading": "正在加载图表…",
+  "charts.change": "变动",
+  "charts.balance": "当前结余",
+  "charts.funnelShare": "占最大阶段",
+  "charts.funnelPrevious": "较上一阶段",
+  "charts.data": "数据",
+  "charts.size": "大小",
+  "charts.renderFailed": "图表加载失败"
 }

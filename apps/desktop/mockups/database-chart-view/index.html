@@ -1,0 +1,2062 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库图表视图 &amp; @tau/ui/charts 组件库 · 交互设计稿</title>
+<style>
+  /* ================= 主题 tokens（严格取自 packages/themes/src/tokens.css） ================= */
+  [data-theme="paper"][data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef; --bg-track: #e6dccb;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: #aa572d; --accent-soft: rgba(170,87,45,.12); --accent-text: #a05236;
+    --c1: #aa572d; --c2: #5c7d99; --c3: #61795f; --c4: #a38c4d; --c5: #8a7aa6; --c6: #b06a5e;
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6; --t5: #b0564d; --t5s: #f6e3e0;
+    --heat-0: #efe9dc; --heat-1: #ebd2be; --heat-2: #dfab87; --heat-3: #c77d53; --heat-4: #9f4f28;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 16px 38px -12px rgba(100,82,56,.32);
+  }
+  [data-theme="paper"][data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b; --bg-track: #463d31;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: rgba(221,148,108,.18);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: #de946c; --accent-soft: rgba(222,148,108,.16); --accent-text: #e6a37f;
+    --c1: #de946c; --c2: #83aecf; --c3: #8cab87; --c4: #c4a458; --c5: #a596c8; --c6: #d97e66;
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917; --t5: #d97e66; --t5s: #34201a;
+    --heat-0: #383127; --heat-1: #5a3c2d; --heat-2: #83513a; --heat-3: #b36e4b; --heat-4: #de946c;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.48);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+  }
+  [data-theme="ocean"][data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #edf1f6; --bg-surface: #fbfcfe; --bg-surface-hover: #f2f3f6; --bg-track: #dce3ec;
+    --bg-hover: rgba(45,54,68,.05); --bg-press: rgba(45,54,68,.09); --bg-selected: rgba(77,127,196,.12);
+    --ink-1: #2b3441; --ink-2: #586577; --ink-3: #8c98a9; --ink-inverse: #f7fafd;
+    --line-1: #dfe5ee; --line-2: rgba(215,223,234,.6);
+    --accent: #386ca8; --accent-soft: rgba(56,108,168,.12); --accent-text: #2e5d94;
+    --c1: #386ca8; --c2: #4b8f7a; --c3: #7f6fb0; --c4: #b58d46; --c5: #b8666c; --c6: #548ea3;
+    --t1: #4b8f7a; --t1s: #e2eee6; --t2: #386ca8; --t2s: #dfe9f5; --t3: #7f6fb0; --t3s: #e8e5f3; --t4: #b58d46; --t4s: #f3eed6; --t5: #b8666c; --t5s: #f5e3e4;
+    --heat-0: #e5ebf3; --heat-1: #c2d6ec; --heat-2: #8fb4de; --heat-3: #5b8dc8; --heat-4: #3366a3;
+    --shadow-card: 0 1px 2px rgba(40,60,90,.05), 0 10px 24px -14px rgba(40,60,90,.16);
+    --shadow-float: 0 16px 38px -12px rgba(35,55,85,.28);
+  }
+  [data-theme="ocean"][data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #181e27; --bg-surface: #222a36; --bg-surface-hover: #2b333f; --bg-track: #354052;
+    --bg-hover: rgba(227,234,244,.06); --bg-press: rgba(227,234,244,.11); --bg-selected: rgba(114,165,226,.18);
+    --ink-1: #e3eaf4; --ink-2: #9ba8bc; --ink-3: #6f7e94; --ink-inverse: #141a22;
+    --line-1: #313b4b; --line-2: rgba(55,66,84,.6);
+    --accent: #72a5e2; --accent-soft: rgba(114,165,226,.16); --accent-text: #8bb7ea;
+    --c1: #72a5e2; --c2: #72b69e; --c3: #a698d4; --c4: #cfb069; --c5: #d6858b; --c6: #74b2c7;
+    --t1: #72b69e; --t1s: #1e312b; --t2: #72a5e2; --t2s: #1f2d3f; --t3: #a698d4; --t3s: #29243a; --t4: #cfb069; --t4s: #2e2a1a; --t5: #d6858b; --t5s: #362225;
+    --heat-0: #2b3443; --heat-1: #284260; --heat-2: #345c8a; --heat-3: #4f80b8; --heat-4: #72a5e2;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.25), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+  }
+  [data-theme="celadon"][data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #edf2ed; --bg-surface: #fbfdfb; --bg-surface-hover: #f1f4f1; --bg-track: #dae4dc;
+    --bg-hover: rgba(46,61,49,.05); --bg-press: rgba(46,61,49,.09); --bg-selected: rgba(74,157,120,.12);
+    --ink-1: #2a392e; --ink-2: #576b5c; --ink-3: #899c8e; --ink-inverse: #f7fbf8;
+    --line-1: #dce6de; --line-2: rgba(212,224,215,.6);
+    --accent: #3d8566; --accent-soft: rgba(61,133,102,.12); --accent-text: #2f6e53;
+    --c1: #3d8566; --c2: #547d9c; --c3: #9e8546; --c4: #8472a3; --c5: #b3665d; --c6: #5d947c;
+    --t1: #3d8566; --t1s: #e2f0e8; --t2: #547d9c; --t2s: #e1ecf4; --t3: #8472a3; --t3s: #eae6f3; --t4: #9e8546; --t4s: #f4eed9; --t5: #b3665d; --t5s: #f5e4e2;
+    --heat-0: #e5ede6; --heat-1: #c3decb; --heat-2: #8fc4a7; --heat-3: #5ea381; --heat-4: #36785a;
+    --shadow-card: 0 1px 2px rgba(40,65,48,.05), 0 10px 24px -14px rgba(40,65,48,.16);
+    --shadow-float: 0 16px 38px -12px rgba(35,60,44,.28);
+  }
+  [data-theme="celadon"][data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #19201c; --bg-surface: #232b26; --bg-surface-hover: #2a312d; --bg-track: #36413a;
+    --bg-hover: rgba(224,234,227,.06); --bg-press: rgba(224,234,227,.11); --bg-selected: rgba(114,186,151,.18);
+    --ink-1: #e0eae3; --ink-2: #9ab0a1; --ink-3: #6e8275; --ink-inverse: #151c18;
+    --line-1: #313d36; --line-2: rgba(54,68,60,.6);
+    --accent: #72ba97; --accent-soft: rgba(114,186,151,.16); --accent-text: #89caa9;
+    --c1: #72ba97; --c2: #7faad0; --c3: #c7ad63; --c4: #a596c8; --c5: #d6857a; --c6: #8bc9ad;
+    --t1: #72ba97; --t1s: #1e3229; --t2: #7faad0; --t2s: #1e2c38; --t3: #a596c8; --t3s: #292437; --t4: #c7ad63; --t4s: #2e2a1b; --t5: #d6857a; --t5s: #362220;
+    --heat-0: #2b352f; --heat-1: #284b3b; --heat-2: #366c54; --heat-3: #519274; --heat-4: #72ba97;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.25), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+  }
+
+  :root {
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.55 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input, select { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ================= 顶部控制栏 ================= */
+  .ctrl { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sub { font-size: 12px; color: var(--ink-3); }
+  .ctrl .sp { flex: 1; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--bg-hover); gap: 2px; }
+  .seg button { height: 24px; padding: 0 10px; border-radius: 6px; font-size: 12px; color: var(--ink-2); transition: background .15s, color .15s; }
+  .seg button:hover { color: var(--ink-1); }
+  .seg button.on { background: var(--bg-surface); color: var(--ink-1); font-weight: 500; box-shadow: var(--shadow-card); }
+  .mode { height: 28px; padding: 0 12px; border-radius: 8px; font-size: 12px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  /* ================= 主布局 ================= */
+  .layout { display: grid; grid-template-columns: 224px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 12px 10px 4px; font-size: 11.5px; color: var(--ink-3); }
+  .rail .grp:first-child { padding-top: 2px; }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 16px; }
+
+  .stage { padding: 22px 32px 96px; min-width: 0; }
+  .screen { display: none; max-width: 1180px; }
+  .screen.on { display: block; }
+
+  details.note { margin-bottom: 16px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 9px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计要点 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 12px 32px; }
+  details.note li { margin: 4px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+  details.note code { font: 11.5px var(--mono); background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; }
+
+  /* ================= 数据库纸面壳 ================= */
+  .paper { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 14px; box-shadow: var(--shadow-card); overflow: hidden; }
+  .viewtabs { display: flex; align-items: center; height: 46px; padding: 0 16px; border-bottom: 1px solid var(--line-1); gap: 18px; }
+  .vtab { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 100%; font-size: 13px; color: var(--ink-3); }
+  .vtab:hover { color: var(--ink-2); }
+  .vtab.on { color: var(--ink-1); font-weight: 500; }
+  .vtab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 99px; background: var(--ink-1); }
+  .vt-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; color: var(--ink-3); transition: background .15s, color .15s; }
+  .pill:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .pill.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+
+  /* ================= 图表视图工作台：左画布 + 右可折叠配置栏 ================= */
+  .workbench { display: grid; grid-template-columns: 1fr 276px; min-height: 540px; transition: grid-template-columns .18s ease; }
+  .workbench.collapsed { grid-template-columns: 1fr 0px; }
+  .wb-canvas { position: relative; padding: 24px 28px 24px; display: flex; flex-direction: column; min-width: 0; }
+  .wb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  .wb-title { font-size: 15px; font-weight: 600; color: var(--ink-1); }
+  .wb-sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+  .wb-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .leg-item { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); padding: 2px 6px; border-radius: 6px; transition: background .15s, opacity .15s; }
+  .leg-item:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .leg-item.off { opacity: .35; text-decoration: line-through; }
+  .leg-dot { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+  .chart-stage { flex: 1; min-height: 390px; display: flex; align-items: center; justify-content: center; position: relative; }
+  .wb-foot { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--ink-3); }
+
+  /* 右侧配置栏（无深凹底，与纸同色，靠细线分隔） */
+  .wb-config { border-left: 1px solid var(--line-1); padding: 16px; overflow-y: auto; overflow-x: hidden; background: var(--bg-surface); display: flex; flex-direction: column; gap: 16px; }
+  .workbench.collapsed .wb-config { padding: 0; border-left: 0; opacity: 0; pointer-events: none; }
+  .cfg-sec { display: flex; flex-direction: column; gap: 8px; }
+  .cfg-lbl { font-size: 11.5px; font-weight: 600; color: var(--ink-2); display: flex; align-items: center; justify-content: space-between; }
+  .cfg-lbl span.hint { font-weight: 400; color: var(--ink-3); font-size: 11px; }
+  .type-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .type-btn { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 7px; height: 34px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line-2); color: var(--ink-2); font-size: 12px; transition: border-color .15s, background .15s, color .15s; }
+  .type-btn:hover { background: var(--bg-hover); color: var(--ink-1); border-color: var(--line-1); }
+  .type-btn.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+  .cfg-select { width: 100%; height: 30px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line-1); background: var(--bg-surface); font-size: 12.5px; color: var(--ink-1); }
+  .cfg-select:focus { border-color: var(--accent); }
+  .cfg-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--ink-2); }
+  .switch { width: 32px; height: 18px; border-radius: 99px; background: var(--bg-track); position: relative; transition: background .15s; flex-shrink: 0; }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg-surface); box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .15s; }
+  .switch.on { background: var(--accent); }
+  .switch.on::after { transform: translateX(14px); }
+
+  /* ================= 点击下钻浮层（不透明纸卡） ================= */
+  .drill { position: absolute; right: 20px; bottom: 20px; width: 330px; max-height: 300px; display: none; flex-direction: column; background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 12px; box-shadow: var(--shadow-float); z-index: 20; overflow: hidden; }
+  .drill.open { display: flex; }
+  .drill-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--line-2); }
+  .drill-title { font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .drill-list { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+  .drill-row { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 7px; font-size: 12.5px; }
+  .drill-row:hover { background: var(--bg-hover); }
+  .drill-row .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-1); }
+  .drill-row .val { font-size: 12px; color: var(--ink-2); }
+  .tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 5px; font-size: 11px; font-weight: 500; white-space: nowrap; }
+
+  /* ================= 统一暖纸 Tooltip（纯不透明浮层） ================= */
+  #tooltip { position: fixed; pointer-events: none; z-index: 90; opacity: 0; transition: opacity .1s; background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 9px; padding: 8px 11px; box-shadow: var(--shadow-float); min-width: 136px; font-size: 12px; }
+  #tooltip.show { opacity: 1; }
+  #tooltip .tt-h { font-weight: 600; color: var(--ink-1); margin-bottom: 4px; }
+  #tooltip .tt-r { display: flex; align-items: center; justify-content: space-between; gap: 14px; color: var(--ink-2); margin-top: 2px; }
+  #tooltip .tt-k { display: inline-flex; align-items: center; gap: 6px; }
+  #tooltip .tt-v { font-weight: 600; color: var(--ink-1); font-variant-numeric: tabular-nums; }
+  #tooltip .tt-hint { margin-top: 5px; padding-top: 4px; border-top: 1px solid var(--line-2); font-size: 10.5px; color: var(--ink-3); }
+
+  /* ================= SVG 图表通用交互样式 ================= */
+  svg.chart { width: 100%; height: 100%; display: block; overflow: visible; }
+  .grid-line { stroke: var(--line-2); stroke-dasharray: 3 3; }
+  .axis-line { stroke: var(--line-1); }
+  .axis-txt { fill: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .val-lbl { fill: var(--ink-2); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .bar-rect { transition: opacity .15s, filter .15s; cursor: pointer; }
+  .bar-rect:hover { opacity: .86; }
+  .slice-path { transition: opacity .15s; cursor: pointer; }
+  .slice-path:hover { opacity: .86; }
+  .heat-cell { cursor: pointer; transition: stroke .1s; }
+  .heat-cell:hover { stroke: var(--ink-1); stroke-width: 1.5; }
+  .ref-line { stroke: var(--accent); stroke-dasharray: 5 4; stroke-width: 1.25; opacity: .75; }
+  .ref-lbl { fill: var(--accent-text); font-size: 10.5px; font-weight: 500; }
+
+  /* ================= 单指标视图 / MetricCard ================= */
+  .kpi-hero { width: 100%; max-width: 680px; display: flex; flex-direction: column; gap: 22px; padding: 12px 4px; }
+  .kpi-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+  .kpi-val { font-size: 46px; font-weight: 600; line-height: 1.05; letter-spacing: -0.02em; color: var(--ink-1); }
+  .kpi-unit { font-size: 16px; font-weight: 400; color: var(--ink-3); margin-left: 6px; }
+  .kpi-delta { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 500; background: var(--t1s); color: var(--t1); }
+  .prog-track { height: 7px; border-radius: 99px; background: var(--bg-track); overflow: hidden; }
+  .prog-fill { height: 100%; border-radius: 99px; background: var(--accent); transition: width .25s ease; }
+  .kpi-breakdown { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; padding-top: 14px; border-top: 1px solid var(--line-2); }
+  .kpi-sub { display: flex; flex-direction: column; gap: 2px; }
+  .kpi-sub .k { font-size: 11.5px; color: var(--ink-3); }
+  .kpi-sub .v { font-size: 18px; font-weight: 600; color: var(--ink-1); }
+
+  /* ================= 组件库画廊 ================= */
+  .gal-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .gal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .cframe { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 14px; box-shadow: var(--shadow-card); padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .cframe.wide { grid-column: span 2; }
+  .cf-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .cf-title { font-size: 13.5px; font-weight: 600; color: var(--ink-1); display: flex; align-items: center; gap: 7px; }
+  .cf-badge { font: 10.5px var(--mono); padding: 1px 6px; border-radius: 5px; background: var(--bg-hover); color: var(--ink-3); font-weight: 400; }
+  .cf-sub { font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
+  .cf-body { height: 220px; position: relative; display: flex; align-items: center; justify-content: center; }
+  .cf-body.compact { height: 156px; }
+  .empty-box { display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--ink-3); text-align: center; }
+  .skel { width: 100%; height: 100%; display: flex; align-items: flex-end; gap: 12px; padding: 24px 16px 12px; }
+  .skel span { flex: 1; border-radius: 6px 6px 2px 2px; background: var(--bg-hover); animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: .45; } 50% { opacity: .95; } }
+
+  /* ================= API 文档卡片 ================= */
+  .api-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .api-card { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 14px; padding: 18px 20px; box-shadow: var(--shadow-card); }
+  .api-card.wide { grid-column: span 2; }
+  .api-card h3 { font-size: 13.5px; font-weight: 600; margin-bottom: 6px; }
+  .api-card p { font-size: 12.5px; color: var(--ink-2); margin-bottom: 10px; }
+  pre.code { background: var(--bg-page); border: 1px solid var(--line-2); border-radius: 10px; padding: 12px 14px; font: 12px/1.6 var(--mono); color: var(--ink-1); overflow-x: auto; }
+  .kw { color: var(--accent-text); font-weight: 500; }
+  .str { color: var(--t1); }
+  .cmt { color: var(--ink-3); }
+
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(16px); opacity: 0; pointer-events: none; background: var(--ink-1); color: var(--ink-inverse); padding: 7px 14px; border-radius: 9px; font-size: 12.5px; box-shadow: var(--shadow-float); transition: opacity .18s, transform .18s; z-index: 95; }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: 1fr; }
+    .rail { position: static; border-right: 0; border-bottom: 1px solid var(--line-1); display: flex; flex-wrap: wrap; gap: 4px; }
+    .rail .grp { display: none; }
+    .rail button { width: auto; }
+    .workbench { grid-template-columns: 1fr; }
+    .wb-config { border-left: 0; border-top: 1px solid var(--line-1); }
+    .gal-grid, .api-grid { grid-template-columns: 1fr; }
+    .cframe.wide, .api-card.wide { grid-column: span 1; }
+  }
+</style>
+</head>
+<body>
+<div class="ctrl">
+  <h1>数据库图表视图 &amp; @tau/ui/charts</h1>
+  <span class="sub">混合引擎（ECharts 6 按需 + 纯 SVG 微图表）· 暖纸皮肤实时联动</span>
+  <span class="sp"></span>
+  <div class="seg" id="themeSeg" aria-label="切换主题族">
+    <button class="on" data-theme="paper">暖纸 Paper</button>
+    <button data-theme="ocean">天青 Ocean</button>
+    <button data-theme="celadon">青瓷 Celadon</button>
+  </div>
+  <button class="mode" id="modeBtn">切换暗色</button>
+</div>
+
+<div class="layout">
+  <aside class="rail">
+    <div class="grp">数据库视图</div>
+    <button class="on" data-screen="s1"><span class="n">01</span>图表视图工作台</button>
+    <div class="grp">@tau/ui/charts 组件库</div>
+    <button data-screen="s2"><span class="n">02</span>十二类组件画廊</button>
+    <button data-screen="s3"><span class="n">03</span>插件 API 与架构边界</button>
+  </aside>
+
+  <main class="stage">
+    <!-- ==================== 屏幕 01：数据库图表视图工作台 ==================== -->
+    <section class="screen on" id="s1">
+      <details class="note">
+        <summary>数据库图表视图（ChartView）交互与布局约定</summary>
+        <ul>
+          <li><b>一整张纸，不做碎卡片</b>：图表直接铺在纸面上，右侧 276px 配置栏可一键折叠，收起后图表撑满整个阅读区。</li>
+          <li><b>自然映射二维表字段</b>：支持 10 种数据库视图形态（柱状/条形、折线/面积、柱折组合、环形/饼图、散点/气泡、雷达、漏斗、矩形树图、日历热力、单指标），复用当前视图的筛选结果；日期列自动提供按天/周/月分桶。</li>
+          <li><b>不是死图，支持点击下钻</b>：点击任意柱子、扇区、散点或热力格，右下角浮出不透明记录明细卡，可直接定位到原行。</li>
+          <li><b>零配置主题派生</b>：序列色自动从 <code>--tau-accent</code> 与 <code>--tau-tag-1…5</code> 推导，切上方主题族与明暗模式可实时预览。</li>
+        </ul>
+      </details>
+
+      <div class="paper">
+        <div class="viewtabs">
+          <button class="vtab" onclick="showToast('已切换回「全部阅读」表格视图（示意）')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+            全部阅读
+          </button>
+          <button class="vtab" onclick="showToast('已切换到「阅读看板」视图（示意）')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="5" height="18" rx="1"/><rect x="10" y="3" width="5" height="12" rx="1"/><rect x="17" y="3" width="4" height="15" rx="1"/></svg>
+            进度看板
+          </button>
+          <button class="vtab on">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><path d="M7 16v-5M12 16V8M17 16v-8"/></svg>
+            阅读洞察
+          </button>
+          <div class="vt-tools">
+            <button class="pill" id="filterStatusBtn" onclick="toggleDoneFilter()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+              <span id="filterLabel">筛选</span>
+            </button>
+            <button class="pill" onclick="showToast('已将当前图表导出为高清 PNG（示意）')">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              导出
+            </button>
+            <button class="pill on" id="toggleCfgBtn" onclick="toggleConfigRail()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+              配置
+            </button>
+          </div>
+        </div>
+
+        <div class="workbench" id="workbench">
+          <div class="wb-canvas">
+            <div class="wb-head">
+              <div>
+                <div class="wb-title" id="wbTitle">各分类阅读页数对比</div>
+                <div class="wb-sub" id="wbSub">数据来自「书单与笔记」· 当前 14 条记录 · 点击图形查看明细</div>
+              </div>
+              <div class="wb-legend" id="wbLegend"></div>
+            </div>
+
+            <div class="chart-stage" id="wbChartStage"></div>
+
+            <div class="wb-foot">
+              <span id="wbFootLeft">数据源：实时响应筛选与公式列 · 序列色跟随当前主题</span>
+              <span class="num" id="wbFootRight">14 条记录</span>
+            </div>
+
+            <!-- 点击下钻浮层 -->
+            <div class="drill" id="drillPanel">
+              <div class="drill-head">
+                <span class="drill-title" id="drillTitle">明细记录</span>
+                <button class="pill" style="height:22px;padding:0 6px" onclick="closeDrill()">关闭</button>
+              </div>
+              <div class="drill-list" id="drillList"></div>
+            </div>
+          </div>
+
+          <aside class="wb-config" id="wbConfig">
+            <div class="cfg-sec">
+              <div class="cfg-lbl">图表形态</div>
+              <div class="type-grid" id="chartTypeGrid">
+                <button class="type-btn on" data-type="bar">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h16"/><rect x="6" y="10" width="3" height="10" rx="1"/><rect x="11" y="5" width="3" height="15" rx="1"/><rect x="16" y="13" width="3" height="7" rx="1"/></svg>
+                  柱状图
+                </button>
+                <button class="type-btn" data-type="line">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 20h18"/><path d="M4 15l5-5 4 3 7-8"/></svg>
+                  折线/面积
+                </button>
+                <button class="type-btn" data-type="combo">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 20h18"/><rect x="5" y="12" width="3" height="8" rx=".8"/><rect x="11" y="9" width="3" height="11" rx=".8"/><rect x="17" y="14" width="3" height="6" rx=".8"/><path d="M6.5 8l6-3.5 6 4.5"/></svg>
+                  柱折组合
+                </button>
+                <button class="type-btn" data-type="donut">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 4v4.5M19.5 14.5L15 13"/></svg>
+                  环形/饼图
+                </button>
+                <button class="type-btn" data-type="scatter">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><circle cx="8.5" cy="14" r="2"/><circle cx="13" cy="9" r="3"/><circle cx="18" cy="12" r="1.8"/><circle cx="16.5" cy="6.5" r="2.2"/></svg>
+                  散点/气泡
+                </button>
+                <button class="type-btn" data-type="radar">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 3 20 8.5 17 18.5 7 18.5 4 8.5"/><polygon points="12 7.5 16.5 10.5 15 15.5 9 15.5 7.5 10.5" fill="currentColor" fill-opacity=".18"/></svg>
+                  雷达图
+                </button>
+                <button class="type-btn" data-type="funnel">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16l-2.2 4H6.2L4 5z"/><path d="M7 11h10l-1.8 4H8.8L7 11z"/><path d="M9.8 17h4.4l-1.1 3h-2.2L9.8 17z"/></svg>
+                  漏斗图
+                </button>
+                <button class="type-btn" data-type="treemap">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="10" height="16" rx="1.5"/><rect x="15" y="4" width="6" height="9" rx="1.5"/><rect x="15" y="15" width="6" height="5" rx="1.5"/></svg>
+                  矩形树图
+                </button>
+                <button class="type-btn" data-type="heatmap">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="4" height="4" rx="1"/><rect x="10" y="4" width="4" height="4" rx="1" fill="currentColor" fill-opacity=".35"/><rect x="16" y="4" width="4" height="4" rx="1"/><rect x="4" y="10" width="4" height="4" rx="1" fill="currentColor" fill-opacity=".75"/><rect x="10" y="10" width="4" height="4" rx="1"/><rect x="16" y="10" width="4" height="4" rx="1" fill="currentColor" fill-opacity=".4"/><rect x="4" y="16" width="4" height="4" rx="1"/><rect x="10" y="16" width="4" height="4" rx="1" fill="currentColor"/><rect x="16" y="16" width="4" height="4" rx="1" fill="currentColor" fill-opacity=".25"/></svg>
+                  日历热力
+                </button>
+                <button class="type-btn" data-type="kpi">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 11h5M7 15h10"/></svg>
+                  单指标
+                </button>
+              </div>
+            </div>
+
+            <div class="cfg-sec" id="cfgDimSec">
+              <div class="cfg-lbl">维度（X 轴 / 分组）</div>
+              <select class="cfg-select" id="cfgDim">
+                <option value="category">分类（单选）</option>
+                <option value="status">阅读状态（单选）</option>
+                <option value="month">完成月份（日期 · 按月）</option>
+              </select>
+            </div>
+
+            <div class="cfg-sec" id="cfgMetricSec">
+              <div class="cfg-lbl">指标（Y 轴聚合）</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <select class="cfg-select" id="cfgAgg">
+                  <option value="sum">求和</option>
+                  <option value="count">计数</option>
+                  <option value="avg">平均</option>
+                </select>
+                <select class="cfg-select" id="cfgValField">
+                  <option value="pages">页数</option>
+                  <option value="notes">笔记数</option>
+                  <option value="rating">评分</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="cfg-sec" id="cfgSeriesSec">
+              <div class="cfg-lbl">拆分系列 <span class="hint">可选</span></div>
+              <select class="cfg-select" id="cfgSplit">
+                <option value="none">不拆分（单系列）</option>
+                <option value="status">按「阅读状态」堆叠</option>
+              </select>
+            </div>
+
+            <div class="cfg-sec" id="cfgSortSec">
+              <div class="cfg-lbl">排序方式</div>
+              <select class="cfg-select" id="cfgSort">
+                <option value="desc">按数值从高到低</option>
+                <option value="asc">按数值从低到高</option>
+                <option value="label">按维度顺序</option>
+              </select>
+            </div>
+
+            <div class="cfg-sec" id="cfgOptionsSec" style="border-top:1px solid var(--line-2);padding-top:12px">
+              <div class="cfg-lbl">显示选项</div>
+              <div class="cfg-row" id="optHorizontalRow">
+                <span>横向条形图</span>
+                <button class="switch" id="swHorizontal" role="switch" aria-checked="false"></button>
+              </div>
+              <div class="cfg-row" id="optAreaRow" style="display:none">
+                <span>柔和渐变面积</span>
+                <button class="switch on" id="swArea" role="switch" aria-checked="true"></button>
+              </div>
+              <div class="cfg-row" id="optSolidPieRow" style="display:none">
+                <span>实心饼图（关则为环形）</span>
+                <button class="switch" id="swSolidPie" role="switch" aria-checked="false"></button>
+              </div>
+              <div class="cfg-row" id="optLabelsRow">
+                <span>显示数据标签</span>
+                <button class="switch on" id="swLabels" role="switch" aria-checked="true"></button>
+              </div>
+              <div class="cfg-row" id="optRefLineRow">
+                <span>显示均值参考线</span>
+                <button class="switch" id="swRefLine" role="switch" aria-checked="false"></button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏幕 02：@tau/ui/charts 组件库画廊 ==================== -->
+    <section class="screen" id="s2">
+      <details class="note">
+        <summary>@tau/ui/charts 统一皮肤与交互约定（数据库视图 + 内部统计 + 插件作者共用）</summary>
+        <ul>
+          <li><b>按需子路径导出</b>：从 <code>@tau/ui/charts</code> 引入，主包 <code>@tau/ui</code> 保持轻量；插件宿主经 <code>portable-shared-modules.ts</code> 直接共享，插件无需单独打包图表引擎。</li>
+          <li><b>混合渲染引擎（共 12 类组件）</b>：8 类坐标/层级图（<code>BarChart</code> / <code>LineChart</code> / <code>ComboChart</code> / <code>DonutChart</code> / <code>ScatterChart</code> / <code>RadarChart</code> / <code>FunnelChart</code> / <code>WaterfallChart</code> / <code>TreemapChart</code>）走 <code>echarts/core</code> 按需模块；<code>CalendarHeatmap</code>、<code>MetricCard</code>、<code>Sparkline</code>、<code>GaugeChart / ProgressRings</code> 用纯 React SVG。</li>
+          <li><b>统一容器 <code>ChartFrame</code></b>：内置标题、交互式图例开关、空态、骨架加载态与导出按钮，所有图表视觉密度和 Tooltip 一致。</li>
+        </ul>
+      </details>
+
+      <div class="gal-bar">
+        <div class="seg" id="galStateSeg">
+          <button class="on" data-state="normal">正常数据态</button>
+          <button data-state="empty">空态（Empty）</button>
+          <button data-state="loading">加载态（Loading）</button>
+        </div>
+        <span style="font-size:12px;color:var(--ink-3)">可点击顶部「主题族 / 暗色」实时观察全套图表自动换肤</span>
+      </div>
+
+      <div class="gal-grid" id="galleryGrid">
+        <!-- 1. BarChart -->
+        <div class="cframe">
+          <div class="cf-head">
+            <div>
+              <div class="cf-title">BarChart <span class="cf-badge">ECharts</span></div>
+              <div class="cf-sub">分组 / 堆叠柱状与横向条形，圆角柱帽 + 虚线辅助网格</div>
+            </div>
+            <div class="wb-legend" id="gBarLeg"></div>
+          </div>
+          <div class="cf-body" id="gBar"></div>
+        </div>
+
+        <!-- 2. LineChart -->
+        <div class="cframe">
+          <div class="cf-head">
+            <div>
+              <div class="cf-title">LineChart <span class="cf-badge">ECharts</span></div>
+              <div class="cf-sub">折线 / 柔和面积图，适合专注时长、写作字数、模型用量趋势</div>
+            </div>
+            <div class="wb-legend" id="gLineLeg"></div>
+          </div>
+          <div class="cf-body" id="gLine"></div>
+        </div>
+
+        <!-- 3. DonutChart -->
+        <div class="cframe">
+          <div class="cf-head">
+            <div>
+              <div class="cf-title">DonutChart <span class="cf-badge">ECharts</span></div>
+              <div class="cf-sub">默认暖纸环形带中心读数，小占比自动合并「其他」</div>
+            </div>
+          </div>
+          <div class="cf-body" id="gDonut"></div>
+        </div>
+
+        <!-- 4. ScatterChart -->
+        <div class="cframe">
+          <div class="cf-head">
+            <div>
+              <div class="cf-title">ScatterChart <span class="cf-badge">ECharts</span></div>
+              <div class="cf-sub">双轴相关性 + 气泡大小 + 分类着色 + 象限参考线</div>
+            </div>
+          </div>
+          <div class="cf-body" id="gScatter"></div>
+        </div>
+
+        <!-- 5. ComboChart -->
+        <div class="cframe">
+          <div class="cf-head">
+            <div>
+              <div class="cf-title">ComboChart <span class="cf-badge">ECharts</span></div>
+              <div class="cf-sub">双 Y 轴柱折组合：左轴柱状看当期量，右轴折线看累计或均值</div>
+            </div>
+            <div class="wb-legend">
+              <span class="leg-item"><i class="leg-dot" style="background:var(--c2)"></i>页数</span>
+              <span class="leg-item"><i class="leg-dot" style="background:var(--c1)"></i>累计</span>
+            </div>
+          </div>
+          <div class="cf-body" id="gCombo"></div>
+        </div>
+
+        <!-- 6. RadarChart -->
+        <div class="cframe">
+          <div class="cf-head">
+            <div>
+              <div class="cf-title">RadarChart <span class="cf-badge">ECharts</span></div>
+              <div class="cf-sub">多维能力与评分画像，支持双对象柔和叠加对比</div>
+            </div>
+            <div class="wb-legend">
+              <span class="leg-item"><i class="leg-dot" style="background:var(--c1)"></i>本季度</span>
+              <span class="leg-item"><i class="leg-dot" style="background:var(--c2)"></i>上季度</span>
+            </div>
+          </div>
+          <div class="cf-body" id="gRadar"></div>
+        </div>
+
+        <!-- 7. FunnelChart -->
+        <div class="cframe">
+          <div class="cf-head">
+            <div>
+              <div class="cf-title">FunnelChart <span class="cf-badge">ECharts</span></div>
+              <div class="cf-sub">阶段转化漏斗，自动标注各环节数量与较上层转化率</div>
+            </div>
+          </div>
+          <div class="cf-body" id="gFunnel"></div>
+        </div>
+
+        <!-- 8. WaterfallChart -->
+        <div class="cframe">
+          <div class="cf-head">
+            <div>
+              <div class="cf-title">WaterfallChart <span class="cf-badge">ECharts</span></div>
+              <div class="cf-sub">收支与净变化瀑布图，绿增 / 红减 / 陶土橙结余 + 桥接虚线</div>
+            </div>
+          </div>
+          <div class="cf-body" id="gWaterfall"></div>
+        </div>
+
+        <!-- 9. TreemapChart -->
+        <div class="cframe">
+          <div class="cf-head">
+            <div>
+              <div class="cf-title">TreemapChart <span class="cf-badge">ECharts</span></div>
+              <div class="cf-sub">层级面积矩形树图，展示知识库分类与子主题占比结构</div>
+            </div>
+          </div>
+          <div class="cf-body" id="gTreemap"></div>
+        </div>
+
+        <!-- 10. GaugeChart & ProgressRings -->
+        <div class="cframe">
+          <div class="cf-head">
+            <div>
+              <div class="cf-title">GaugeChart &amp; ProgressRings <span class="cf-badge">Pure SVG</span></div>
+              <div class="cf-sub">暖纸半圆仪表盘与多环目标达成率，适合 OKR、习惯与番茄插件</div>
+            </div>
+          </div>
+          <div class="cf-body" id="gGauge"></div>
+        </div>
+
+        <!-- 11. CalendarHeatmap -->
+        <div class="cframe wide">
+          <div class="cf-head">
+            <div>
+              <div class="cf-title">CalendarHeatmap <span class="cf-badge">Pure SVG</span></div>
+              <div class="cf-sub">知识库高频刚需：写作字数、习惯打卡、番茄专注、复习热力图（5 阶暖纸色阶，无模糊）</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--ink-3)">
+              <span>少</span>
+              <i style="width:10px;height:10px;border-radius:2px;background:var(--heat-0);display:inline-block"></i>
+              <i style="width:10px;height:10px;border-radius:2px;background:var(--heat-1);display:inline-block"></i>
+              <i style="width:10px;height:10px;border-radius:2px;background:var(--heat-2);display:inline-block"></i>
+              <i style="width:10px;height:10px;border-radius:2px;background:var(--heat-3);display:inline-block"></i>
+              <i style="width:10px;height:10px;border-radius:2px;background:var(--heat-4);display:inline-block"></i>
+              <span>多</span>
+            </div>
+          </div>
+          <div class="cf-body compact" id="gHeat"></div>
+        </div>
+
+        <!-- 6. MetricCard + Sparkline -->
+        <div class="cframe wide">
+          <div class="cf-head">
+            <div>
+              <div class="cf-title">MetricCard &amp; Sparkline <span class="cf-badge">Pure SVG</span></div>
+              <div class="cf-sub">轻量单值指标卡 + 迷你折线/柱形走势，适合数据库单指标视图与插件概览区</div>
+            </div>
+          </div>
+          <div class="cf-body compact" id="gMetric" style="height:auto;padding:4px 0"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏幕 03：插件作者 API 与架构边界 ==================== -->
+    <section class="screen" id="s3">
+      <div class="api-grid">
+        <div class="api-card">
+          <h3>插件作者用法（零额外包）</h3>
+          <p>无需发新 npm 包，也不用自配 ECharts option 或色板。从 <code>@tau/ui/charts</code> 引入即可自动获得暖纸主题、暗色适配与无障碍标签：</p>
+          <pre class="code"><span class="kw">import</span> {
+  ChartFrame, BarChart, LineChart,
+  DonutChart, CalendarHeatmap, MetricCard,
+} <span class="kw">from</span> <span class="str">"@tau/ui/charts"</span>;
+
+<span class="kw">export function</span> ReadingStats({ rows, daily }) {
+  <span class="kw">return</span> (
+    &lt;ChartFrame title=<span class="str">"月度阅读页数"</span> exportable&gt;
+      &lt;BarChart
+        data={rows}
+        xKey=<span class="str">"month"</span>
+        series={[{ key: <span class="str">"pages"</span>, label: <span class="str">"页数"</span> }]}
+        referenceLine={{ value: 420, label: <span class="str">"月目标"</span> }}
+        onDatumClick={d =&gt; openDetail(d)}
+      /&gt;
+    &lt;/ChartFrame&gt;
+  );
+}</pre>
+        </div>
+
+        <div class="api-card">
+          <h3>日历热力图 &amp; 迷你指标卡（Pure SVG）</h3>
+          <p>习惯打卡、复习、写作统计等插件一行即可接入；不加载 ECharts runtime，极速渲染：</p>
+          <pre class="code"><span class="kw">import</span> { CalendarHeatmap, MetricCard } <span class="kw">from</span> <span class="str">"@tau/ui/charts"</span>;
+
+&lt;CalendarHeatmap
+  data={dailyWords}   <span class="cmt">// { date: "2026-11-18", value: 1420 }[]</span>
+  weeks={26}
+  unit=<span class="str">"字"</span>
+  onDayClick={day =&gt; openDiary(day.date)}
+/&gt;
+
+&lt;MetricCard
+  label=<span class="str">"本月写作"</span>
+  value={28450}
+  unit=<span class="str">"字"</span>
+  delta={{ value: <span class="str">"+18%"</span>, tone: <span class="str">"positive"</span> }}
+  sparkline={last14Days}
+/&gt;</pre>
+        </div>
+
+        <div class="api-card">
+          <h3>高阶组合、雷达与瀑布图（ECharts 按需）</h3>
+          <p>双轴柱折、多维雷达、转化漏斗、瀑布与矩形树图同样用声明式 props，无需手写 ECharts 复杂配置：</p>
+          <pre class="code"><span class="kw">import</span> { ComboChart, RadarChart, WaterfallChart, GaugeChart } <span class="kw">from</span> <span class="str">"@tau/ui/charts"</span>;
+
+&lt;ComboChart
+  data={monthly}
+  xKey=<span class="str">"month"</span>
+  barSeries={[{ key: <span class="str">"pages"</span>, label: <span class="str">"当月页数"</span> }]}
+  lineSeries={[{ key: <span class="str">"cumPages"</span>, label: <span class="str">"累计页数"</span>, yAxis: <span class="str">"right"</span> }]}
+/&gt;
+
+&lt;WaterfallChart
+  data={[
+    { label: <span class="str">"期初"</span>, value: 12000, kind: <span class="str">"total"</span> },
+    { label: <span class="str">"收入"</span>, value: 8600 },
+    { label: <span class="str">"房租"</span>, value: -3800 },
+    { label: <span class="str">"餐饮"</span>, value: -2100 },
+    { label: <span class="str">"结余"</span>, value: 14700, kind: <span class="str">"total"</span> },
+  ]}
+/&gt;</pre>
+        </div>
+
+        <div class="api-card wide">
+          <h3>模块分层与依赖边界</h3>
+          <p>遵循仓库 pure core + React shell 与边界守护规则，避免把 ECharts 泄漏到无图表场景：</p>
+          <pre class="code">packages/ui/
+  ├── src/index.ts                    <span class="cmt">← @tau/ui 主入口（保持零 ECharts 依赖）</span>
+  └── src/charts/                     <span class="cmt">← @tau/ui/charts 独立子入口（共 12 类图表）</span>
+        ├── theme.ts                  <span class="cmt">← useChartTheme()：读取 --tau-* + toRgba 归一化，跟随 9 主题×明暗</span>
+        ├── ChartFrame.tsx            <span class="cmt">← 统一标题、图例交互、空态/骨架态、导出 PNG/SVG</span>
+        ├── EChartsCanvas.tsx         <span class="cmt">← echarts/core 按需模块（Bar/Line/Pie/Scatter/Radar/Funnel/Treemap）</span>
+        ├── BarChart / LineChart / ComboChart / DonutChart / ScatterChart
+        ├── RadarChart / FunnelChart / WaterfallChart / TreemapChart
+        └── CalendarHeatmap / MetricCard / Sparkline / GaugeChart / ProgressRings  <span class="cmt">← 纯 React SVG</span>
+
+packages/plugins/src/portable-shared-modules.ts
+  └── 新增 <span class="str">"@tau/ui/charts"</span> 共享模块  <span class="cmt">← 插件作者免打包直接 import</span>
+
+packages/database/src/views/ChartView/
+  ├── aggregate.ts                    <span class="cmt">← 纯函数：二维表行数据 → 分桶/聚合/排序/下钻索引</span>
+  ├── definition.ts                   <span class="cmt">← 内置第 6 种视图 "chart"（支持所有普通表与实时查询表）</span>
+  └── index.tsx                       <span class="cmt">← 画布 + 可折叠配置栏 + 点击下钻记录浮层</span>
+
+apps/desktop/src/features/settings/components/UsageChart.tsx
+  └── 后续可平滑迁移到 @tau/ui/charts，消除重复 ECharts 包装</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="tooltip"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ================= 真实示例数据集（书单与阅读笔记：14 条） ================= */
+const BOOKS = [
+  { id: "b1", title: "设计心理学", category: "设计", status: "读完", month: "2026-07", pages: 312, notes: 18, rating: 4.8 },
+  { id: "b2", title: "版式设计原理", category: "设计", status: "读完", month: "2026-08", pages: 224, notes: 11, rating: 4.4 },
+  { id: "b3", title: "交互设计精髓", category: "设计", status: "在读", month: "2026-11", pages: 480, notes: 14, rating: 4.6 },
+  { id: "b4", title: "数据密集型应用系统设计", category: "工程", status: "读完", month: "2026-08", pages: 560, notes: 34, rating: 4.9 },
+  { id: "b5", title: "重构：改善既有代码的设计", category: "工程", status: "读完", month: "2026-09", pages: 418, notes: 22, rating: 4.7 },
+  { id: "b6", title: "软件设计哲学", category: "工程", status: "读完", month: "2026-10", pages: 196, notes: 19, rating: 4.9 },
+  { id: "b7", title: "编写可读代码的艺术", category: "工程", status: "在读", month: "2026-11", pages: 210, notes: 8, rating: 4.3 },
+  { id: "b8", title: "卡片笔记写作法", category: "方法", status: "读完", month: "2026-07", pages: 238, notes: 26, rating: 4.6 },
+  { id: "b9", title: "深度工作", category: "方法", status: "读完", month: "2026-09", pages: 286, notes: 15, rating: 4.5 },
+  { id: "b10", title: "系统之美", category: "方法", status: "在读", month: "2026-10", pages: 268, notes: 12, rating: 4.7 },
+  { id: "b11", title: "人类简史", category: "历史", status: "读完", month: "2026-08", pages: 440, notes: 16, rating: 4.5 },
+  { id: "b12", title: "枪炮、病菌与钢铁", category: "历史", status: "想读", month: "2026-11", pages: 472, notes: 4, rating: 4.4 },
+  { id: "b13", title: "置身事内", category: "社科", status: "读完", month: "2026-10", pages: 342, notes: 28, rating: 4.9 },
+  { id: "b14", title: "思考，快与慢", category: "社科", status: "在读", month: "2026-11", pages: 462, notes: 13, rating: 4.2 },
+];
+
+const CAT_TAG = {
+  "设计": { fg: "var(--t5)", bg: "var(--t5s)", c: "var(--c1)" },
+  "工程": { fg: "var(--t2)", bg: "var(--t2s)", c: "var(--c2)" },
+  "方法": { fg: "var(--t1)", bg: "var(--t1s)", c: "var(--c3)" },
+  "历史": { fg: "var(--t4)", bg: "var(--t4s)", c: "var(--c4)" },
+  "社科": { fg: "var(--t3)", bg: "var(--t3s)", c: "var(--c5)" },
+};
+const STATUS_COLORS = { "读完": "var(--c3)", "在读": "var(--c1)", "想读": "var(--c4)" };
+const PALETTE = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)", "var(--c5)", "var(--c6)"];
+
+/* 生成 20 周真实感阅读/写作每日热力数据（固定种子避免闪烁） */
+const HEAT_DAYS = (() => {
+  const days = [];
+  const end = new Date(2026, 11, 3); // 2026-12-03
+  let seed = 42;
+  const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  for (let i = 139; i >= 0; i--) {
+    const d = new Date(end);
+    d.setDate(end.getDate() - i);
+    const dow = d.getDay();
+    const base = (dow === 0 || dow === 6) ? 0.62 : 0.48;
+    const r = rand();
+    let pages = 0;
+    if (r < base) pages = Math.round(8 + rand() * 58);
+    if (r < 0.14) pages = Math.round(52 + rand() * 44);
+    const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), dd = String(d.getDate()).padStart(2, "0");
+    days.push({
+      date: `${y}-${m}-${dd}`,
+      month: d.getMonth() + 1,
+      day: d.getDate(),
+      dow,
+      pages,
+      level: pages === 0 ? 0 : pages < 20 ? 1 : pages < 40 ? 2 : pages < 65 ? 3 : 4,
+      book: BOOKS[Math.floor(rand() * BOOKS.length)],
+    });
+  }
+  return days;
+})();
+
+/* ================= 状态管理 ================= */
+const state = {
+  type: "bar",
+  dim: "category",
+  agg: "sum",
+  valField: "pages",
+  split: "none",
+  sort: "desc",
+  horizontal: false,
+  area: true,
+  solidPie: false,
+  showLabels: true,
+  refLine: false,
+  onlyDone: false,
+  hiddenSeries: new Set(),
+  galState: "normal",
+  galHiddenBar: new Set(),
+  galHiddenLine: new Set(),
+};
+
+const FIELD_LABEL = { category: "分类", status: "阅读状态", month: "完成月份", pages: "页数", notes: "笔记数", rating: "评分" };
+const AGG_LABEL = { sum: "总和", count: "条数", avg: "均值" };
+const FIELD_UNIT = { pages: "页", notes: "条", rating: "分" };
+
+/* ================= 工具：Tooltip & Toast ================= */
+const tt = document.getElementById("tooltip");
+function showTooltip(e, html) {
+  tt.innerHTML = html;
+  tt.classList.add("show");
+  moveTooltip(e);
+}
+function moveTooltip(e) {
+  const pad = 14;
+  let x = e.clientX + pad, y = e.clientY + pad;
+  const r = tt.getBoundingClientRect();
+  if (x + r.width > window.innerWidth - 10) x = e.clientX - r.width - pad;
+  if (y + r.height > window.innerHeight - 10) y = e.clientY - r.height - pad;
+  tt.style.left = x + "px";
+  tt.style.top = y + "px";
+}
+function hideTooltip() { tt.classList.remove("show"); }
+
+let toastTimer;
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2000);
+}
+
+/* ================= 下钻浮层 ================= */
+function openDrill(title, rows, metricField) {
+  const panel = document.getElementById("drillPanel");
+  document.getElementById("drillTitle").innerHTML = `${title} <span style="font-weight:400;color:var(--ink-3)">(${rows.length} 条)</span>`;
+  const list = document.getElementById("drillList");
+  list.innerHTML = rows.map(r => {
+    const tag = CAT_TAG[r.category] || { fg: "var(--ink-2)", bg: "var(--bg-hover)" };
+    const vText = metricField === "rating" ? `${r.rating.toFixed(1)} 分` : metricField === "notes" ? `${r.notes} 条笔记` : `${r.pages} 页`;
+    return `<button class="drill-row" onclick="showToast('打开《${r.title}》行详情（示意）')">
+      <span class="title">${r.title}</span>
+      <span class="tag" style="color:${tag.fg};background:${tag.bg}">${r.category}</span>
+      <span class="val num">${vText}</span>
+    </button>`;
+  }).join("");
+  panel.classList.add("open");
+}
+function closeDrill() { document.getElementById("drillPanel").classList.remove("open"); }
+
+/* ================= 数据聚合纯函数（对应未来 aggregate.ts） ================= */
+function activeRows() {
+  return state.onlyDone ? BOOKS.filter(b => b.status === "读完") : BOOKS;
+}
+function calcAgg(rows, agg, field) {
+  if (!rows.length) return 0;
+  if (agg === "count") return rows.length;
+  const sum = rows.reduce((s, r) => s + r[field], 0);
+  return agg === "avg" ? +(sum / rows.length).toFixed(1) : sum;
+}
+function formatVal(v, agg, field) {
+  if (agg === "count") return `${v}`;
+  if (field === "rating") return Number(v).toFixed(1);
+  return Math.round(v).toLocaleString();
+}
+function unitOf(agg, field) {
+  return agg === "count" ? "本" : (FIELD_UNIT[field] || "");
+}
+function groupBooks(rows) {
+  const buckets = new Map();
+  for (const r of rows) {
+    const key = r[state.dim];
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(r);
+  }
+  let entries = [...buckets.entries()].map(([label, list]) => ({
+    label,
+    rows: list,
+    value: calcAgg(list, state.agg, state.valField),
+  }));
+  if (state.sort === "desc") entries.sort((a, b) => b.value - a.value);
+  else if (state.sort === "asc") entries.sort((a, b) => a.value - b.value);
+  else entries.sort((a, b) => a.label.localeCompare(b.label, "zh"));
+  return entries;
+}
+
+/* ================= 渲染工作台主图 ================= */
+function renderWorkbench() {
+  closeDrill();
+  const rows = activeRows();
+  const stage = document.getElementById("wbChartStage");
+  const leg = document.getElementById("wbLegend");
+  leg.innerHTML = "";
+  document.getElementById("wbFootRight").textContent = `${rows.length} 条记录`;
+
+  // 根据图表形态切换相关配置项显隐
+  const isBar = state.type === "bar";
+  const isLine = state.type === "line";
+  const isCombo = state.type === "combo";
+  const isDonut = state.type === "donut";
+  const isScatter = state.type === "scatter";
+  const isRadar = state.type === "radar";
+  const isFunnel = state.type === "funnel";
+  const isTreemap = state.type === "treemap";
+  const isHeat = state.type === "heatmap";
+  const isKpi = state.type === "kpi";
+
+  document.getElementById("cfgDimSec").style.display = (isBar || isDonut || isTreemap) ? "flex" : "none";
+  document.getElementById("cfgMetricSec").style.display = (isBar || isLine || isDonut || isTreemap || isKpi) ? "flex" : "none";
+  document.getElementById("cfgSeriesSec").style.display = isBar ? "flex" : "none";
+  document.getElementById("cfgSortSec").style.display = (isBar || isDonut) ? "flex" : "none";
+  document.getElementById("optHorizontalRow").style.display = isBar ? "flex" : "none";
+  document.getElementById("optAreaRow").style.display = isLine ? "flex" : "none";
+  document.getElementById("optSolidPieRow").style.display = isDonut ? "flex" : "none";
+  document.getElementById("optLabelsRow").style.display = (isBar || isLine || isCombo || isDonut) ? "flex" : "none";
+  document.getElementById("optRefLineRow").style.display = (isBar || isLine) ? "flex" : "none";
+
+  const metricName = state.agg === "count" ? "记录数" : `${FIELD_LABEL[state.valField]}${AGG_LABEL[state.agg]}`;
+  const filterNote = state.onlyDone ? " · 已筛选：仅读完" : "";
+
+  if (isBar) {
+    document.getElementById("wbTitle").textContent = `按「${FIELD_LABEL[state.dim]}」统计${metricName}`;
+    document.getElementById("wbSub").textContent = `数据来自「书单与笔记」${filterNote} · 点击柱条查看下钻明细`;
+    renderBarWorkbench(stage, leg, rows);
+  } else if (isLine) {
+    document.getElementById("wbTitle").textContent = `月度${metricName}变化趋势`;
+    document.getElementById("wbSub").textContent = `日期按月自动分桶${filterNote} · 点击节点查看当月书目`;
+    renderLineWorkbench(stage, leg, rows);
+  } else if (isCombo) {
+    document.getElementById("wbTitle").textContent = "月度阅读页数（柱）× 累计页数（折线双轴）";
+    document.getElementById("wbSub").textContent = `左轴当月新增 · 右轴累计沉淀${filterNote} · 点击月份柱条下钻`;
+    renderComboWorkbench(stage, leg, rows);
+  } else if (isDonut) {
+    document.getElementById("wbTitle").textContent = `按「${FIELD_LABEL[state.dim]}」看${metricName}占比`;
+    document.getElementById("wbSub").textContent = `${state.solidPie ? "实心饼图" : "暖纸环形图 · 中心自动汇总"}${filterNote} · 点击扇区下钻`;
+    renderDonutWorkbench(stage, leg, rows);
+  } else if (isScatter) {
+    document.getElementById("wbTitle").textContent = "页数 × 评分 × 笔记数（四维气泡分析）";
+    document.getElementById("wbSub").textContent = `X：页数 · Y：评分 · 气泡大小：笔记数 · 颜色：分类${filterNote}`;
+    renderScatterWorkbench(stage, leg, rows);
+  } else if (isRadar) {
+    document.getElementById("wbTitle").textContent = "各分类五维阅读画像（综合强度对比）";
+    document.getElementById("wbSub").textContent = `按「分类」比较平均评分与笔记密度${filterNote} · 点击顶点查看该分类书目`;
+    renderRadarWorkbench(stage, leg, rows);
+  } else if (isFunnel) {
+    document.getElementById("wbTitle").textContent = "阅读沉淀转化漏斗";
+    document.getElementById("wbSub").textContent = `入库书单 → 开始阅读 → 已读完 → 产出 15+ 深度笔记${filterNote} · 点击层级下钻`;
+    renderFunnelWorkbench(stage, leg, rows);
+  } else if (isTreemap) {
+    document.getElementById("wbTitle").textContent = `按「${FIELD_LABEL[state.dim]}」矩形树图面积构成`;
+    document.getElementById("wbSub").textContent = `面积代表${metricName}占比${filterNote} · 点击区块下钻`;
+    renderTreemapWorkbench(stage, leg, rows);
+  } else if (isHeat) {
+    document.getElementById("wbTitle").textContent = "近 20 周每日阅读活跃热力图";
+    document.getElementById("wbSub").textContent = "纯 SVG 暖纸 5 阶色板 · 悬停看当日页数，点击日期查看记录";
+    renderHeatWorkbench(stage, leg);
+  } else if (isKpi) {
+    document.getElementById("wbTitle").textContent = `阅读核心指标：${metricName}`;
+    document.getElementById("wbSub").textContent = `单指标汇总视图（附 12 周迷你走势与状态拆解）${filterNote}`;
+    renderKpiWorkbench(stage, rows);
+  }
+}
+
+/* ---------- 1. 柱状 / 条形图 ---------- */
+function renderBarWorkbench(stage, leg, rows) {
+  const entries = groupBooks(rows);
+  const unit = unitOf(state.agg, state.valField);
+  const splitActive = state.split === "status" && state.dim !== "status";
+  const seriesKeys = splitActive ? ["读完", "在读", "想读"] : ["__single__"];
+
+  if (splitActive) {
+    leg.innerHTML = seriesKeys.map(k => {
+      const off = state.hiddenSeries.has(k);
+      return `<button class="leg-item ${off ? "off" : ""}" data-s="${k}"><i class="leg-dot" style="background:${STATUS_COLORS[k]}"></i>${k}</button>`;
+    }).join("");
+    leg.querySelectorAll(".leg-item").forEach(btn => {
+      btn.onclick = () => {
+        const k = btn.dataset.s;
+        if (state.hiddenSeries.has(k)) state.hiddenSeries.delete(k); else state.hiddenSeries.add(k);
+        renderWorkbench();
+      };
+    });
+  }
+
+  const visibleSeries = splitActive ? seriesKeys.filter(k => !state.hiddenSeries.has(k)) : seriesKeys;
+  const computed = entries.map(e => {
+    if (!splitActive) return { ...e, segs: [{ key: e.label, color: "var(--c1)", value: e.value, rows: e.rows }], total: e.value };
+    const segs = visibleSeries.map(sk => {
+      const sub = e.rows.filter(r => r.status === sk);
+      return { key: sk, color: STATUS_COLORS[sk], value: calcAgg(sub, state.agg, state.valField), rows: sub };
+    });
+    return { ...e, segs, total: segs.reduce((s, x) => s + x.value, 0) };
+  });
+
+  const maxV = Math.max(1, ...computed.map(c => c.total)) * 1.15;
+  const avgV = computed.reduce((s, c) => s + c.total, 0) / Math.max(1, computed.length);
+  const W = 720, H = 370;
+
+  if (!state.horizontal) {
+    const pad = { t: 28, r: 24, b: 42, l: 54 };
+    const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+    const step = pw / Math.max(1, computed.length);
+    const bw = Math.min(46, step * 0.52);
+
+    let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
+    for (let i = 0; i <= 4; i++) {
+      const y = pad.t + ph - (ph * i / 4);
+      const tv = (maxV * i / 4);
+      svg += `<line class="grid-line" x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}"/>`;
+      svg += `<text class="axis-txt" x="${pad.l - 10}" y="${y + 4}" text-anchor="end">${formatVal(tv, state.agg, state.valField)}</text>`;
+    }
+    svg += `<line class="axis-line" x1="${pad.l}" y1="${pad.t + ph}" x2="${W - pad.r}" y2="${pad.t + ph}"/>`;
+
+    computed.forEach((item, idx) => {
+      const cx = pad.l + step * idx + step / 2;
+      let accY = pad.t + ph;
+      item.segs.forEach((seg, sIdx) => {
+        if (seg.value <= 0) return;
+        const h = (seg.value / maxV) * ph;
+        accY -= h;
+        const isTop = sIdx === item.segs.length - 1 || item.segs.slice(sIdx + 1).every(x => x.value <= 0);
+        const r = isTop ? 5 : 0;
+        svg += `<rect class="bar-rect" data-idx="${idx}" data-sidx="${sIdx}" x="${cx - bw / 2}" y="${accY}" width="${bw}" height="${Math.max(2, h)}" rx="${r}" fill="${seg.color}"/>`;
+      });
+      if (state.showLabels && item.total > 0) {
+        svg += `<text class="val-lbl" x="${cx}" y="${accY - 7}" text-anchor="middle">${formatVal(item.total, state.agg, state.valField)}</text>`;
+      }
+      svg += `<text class="axis-txt" x="${cx}" y="${pad.t + ph + 22}" text-anchor="middle" style="fill:var(--ink-2)">${item.label}</text>`;
+    });
+
+    if (state.refLine) {
+      const ry = pad.t + ph - (avgV / maxV) * ph;
+      svg += `<line class="ref-line" x1="${pad.l}" y1="${ry}" x2="${W - pad.r}" y2="${ry}"/>`;
+      svg += `<text class="ref-lbl" x="${W - pad.r}" y="${ry - 6}" text-anchor="end">均值 ${formatVal(avgV, state.agg, state.valField)} ${unit}</text>`;
+    }
+    svg += `</svg>`;
+    stage.innerHTML = svg;
+  } else {
+    const pad = { t: 18, r: 58, b: 32, l: 74 };
+    const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+    const step = ph / Math.max(1, computed.length);
+    const bh = Math.min(30, step * 0.56);
+
+    let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
+    for (let i = 0; i <= 4; i++) {
+      const x = pad.l + (pw * i / 4);
+      const tv = (maxV * i / 4);
+      svg += `<line class="grid-line" x1="${x}" y1="${pad.t}" x2="${x}" y2="${pad.t + ph}"/>`;
+      svg += `<text class="axis-txt" x="${x}" y="${pad.t + ph + 20}" text-anchor="middle">${formatVal(tv, state.agg, state.valField)}</text>`;
+    }
+    svg += `<line class="axis-line" x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${pad.t + ph}"/>`;
+
+    computed.forEach((item, idx) => {
+      const cy = pad.t + step * idx + step / 2;
+      let accX = pad.l;
+      item.segs.forEach((seg, sIdx) => {
+        if (seg.value <= 0) return;
+        const w = (seg.value / maxV) * pw;
+        svg += `<rect class="bar-rect" data-idx="${idx}" data-sidx="${sIdx}" x="${accX}" y="${cy - bh / 2}" width="${Math.max(2, w)}" height="${bh}" rx="4" fill="${seg.color}"/>`;
+        accX += w;
+      });
+      svg += `<text class="axis-txt" x="${pad.l - 10}" y="${cy + 4}" text-anchor="end" style="fill:var(--ink-2)">${item.label}</text>`;
+      if (state.showLabels && item.total > 0) {
+        svg += `<text class="val-lbl" x="${accX + 8}" y="${cy + 4}">${formatVal(item.total, state.agg, state.valField)} ${unit}</text>`;
+      }
+    });
+
+    if (state.refLine) {
+      const rx = pad.l + (avgV / maxV) * pw;
+      svg += `<line class="ref-line" x1="${rx}" y1="${pad.t}" x2="${rx}" y2="${pad.t + ph}"/>`;
+      svg += `<text class="ref-lbl" x="${rx + 5}" y="${pad.t + 10}">均值 ${formatVal(avgV, state.agg, state.valField)}</text>`;
+    }
+    svg += `</svg>`;
+    stage.innerHTML = svg;
+  }
+
+  stage.querySelectorAll(".bar-rect").forEach(el => {
+    const item = computed[+el.dataset.idx];
+    const seg = item.segs[+el.dataset.sidx];
+    el.addEventListener("mouseenter", e => {
+      const rowsHtml = splitActive
+        ? `<div class="tt-r"><span class="tt-k"><i class="leg-dot" style="background:${seg.color}"></i>${seg.key}</span><span class="tt-v">${formatVal(seg.value, state.agg, state.valField)} ${unit}</span></div>`
+        : `<div class="tt-r"><span class="tt-k">${FIELD_LABEL[state.valField]}</span><span class="tt-v">${formatVal(item.total, state.agg, state.valField)} ${unit}</span></div>`;
+      showTooltip(e, `<div class="tt-h">${item.label}</div>${rowsHtml}<div class="tt-r"><span>包含记录</span><span class="tt-v">${seg.rows.length} 条</span></div><div class="tt-hint">点击查看明细记录</div>`);
+    });
+    el.addEventListener("mousemove", moveTooltip);
+    el.addEventListener("mouseleave", hideTooltip);
+    el.addEventListener("click", () => {
+      openDrill(splitActive ? `${item.label} · ${seg.key}` : item.label, seg.rows, state.valField);
+    });
+  });
+}
+
+/* ---------- 2. 折线 / 面积图 ---------- */
+function renderLineWorkbench(stage, leg, rows) {
+  const months = ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11"];
+  const unit = unitOf(state.agg, state.valField);
+  const pts = months.map(m => {
+    const sub = rows.filter(r => r.month === m);
+    return { label: m.slice(5) + "月", month: m, rows: sub, value: calcAgg(sub, state.agg, state.valField) };
+  });
+  const W = 720, H = 370, pad = { t: 28, r: 28, b: 42, l: 54 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const maxV = Math.max(1, ...pts.map(p => p.value)) * 1.18;
+  const avgV = pts.reduce((s, p) => s + p.value, 0) / pts.length;
+  const coords = pts.map((p, i) => ({
+    ...p,
+    x: pad.l + (pw * i / Math.max(1, pts.length - 1)),
+    y: pad.t + ph - (p.value / maxV) * ph,
+  }));
+
+  let dPath = "";
+  coords.forEach((c, i) => {
+    if (i === 0) dPath += `M ${c.x} ${c.y}`;
+    else {
+      const prev = coords[i - 1];
+      const cx = (prev.x + c.x) / 2;
+      dPath += ` C ${cx} ${prev.y}, ${cx} ${c.y}, ${c.x} ${c.y}`;
+    }
+  });
+  const areaPath = `${dPath} L ${coords[coords.length - 1].x} ${pad.t + ph} L ${coords[0].x} ${pad.t + ph} Z`;
+
+  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">
+    <defs><linearGradient id="wbAreaGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="var(--c1)" stop-opacity=".22"/>
+      <stop offset="100%" stop-color="var(--c1)" stop-opacity="0"/>
+    </linearGradient></defs>`;
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.t + ph - (ph * i / 4);
+    svg += `<line class="grid-line" x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}"/>`;
+    svg += `<text class="axis-txt" x="${pad.l - 10}" y="${y + 4}" text-anchor="end">${formatVal(maxV * i / 4, state.agg, state.valField)}</text>`;
+  }
+  svg += `<line class="axis-line" x1="${pad.l}" y1="${pad.t + ph}" x2="${W - pad.r}" y2="${pad.t + ph}"/>`;
+  if (state.area) svg += `<path d="${areaPath}" fill="url(#wbAreaGrad)"/>`;
+  svg += `<path d="${dPath}" fill="none" stroke="var(--c1)" stroke-width="2.5" stroke-linecap="round"/>`;
+  if (state.refLine) {
+    const ry = pad.t + ph - (avgV / maxV) * ph;
+    svg += `<line class="ref-line" x1="${pad.l}" y1="${ry}" x2="${W - pad.r}" y2="${ry}"/>`;
+    svg += `<text class="ref-lbl" x="${W - pad.r}" y="${ry - 6}" text-anchor="end">月均 ${formatVal(avgV, state.agg, state.valField)} ${unit}</text>`;
+  }
+  coords.forEach((c, idx) => {
+    svg += `<text class="axis-txt" x="${c.x}" y="${pad.t + ph + 22}" text-anchor="middle" style="fill:var(--ink-2)">${c.label}</text>`;
+    if (state.showLabels) svg += `<text class="val-lbl" x="${c.x}" y="${c.y - 12}" text-anchor="middle">${formatVal(c.value, state.agg, state.valField)}</text>`;
+    svg += `<circle class="bar-rect" data-idx="${idx}" cx="${c.x}" cy="${c.y}" r="5.5" fill="var(--bg-surface)" stroke="var(--c1)" stroke-width="2.5"/>`;
+  });
+  svg += `</svg>`;
+  stage.innerHTML = svg;
+
+  stage.querySelectorAll("circle[data-idx]").forEach(el => {
+    const c = coords[+el.dataset.idx];
+    el.addEventListener("mouseenter", e => {
+      showTooltip(e, `<div class="tt-h">${c.month}</div><div class="tt-r"><span>${FIELD_LABEL[state.valField]}</span><span class="tt-v">${formatVal(c.value, state.agg, state.valField)} ${unit}</span></div><div class="tt-r"><span>记录数</span><span class="tt-v">${c.rows.length} 条</span></div><div class="tt-hint">点击查看当月记录</div>`);
+    });
+    el.addEventListener("mousemove", moveTooltip);
+    el.addEventListener("mouseleave", hideTooltip);
+    el.addEventListener("click", () => openDrill(c.month, c.rows, state.valField));
+  });
+}
+
+/* ---------- 3. 环形 / 饼图 ---------- */
+function arcPath(cx, cy, rOut, rIn, startAng, endAng) {
+  const x1 = cx + rOut * Math.cos(startAng), y1 = cy + rOut * Math.sin(startAng);
+  const x2 = cx + rOut * Math.cos(endAng), y2 = cy + rOut * Math.sin(endAng);
+  const large = (endAng - startAng) > Math.PI ? 1 : 0;
+  if (rIn <= 0) return `M ${cx} ${cy} L ${x1} ${y1} A ${rOut} ${rOut} 0 ${large} 1 ${x2} ${y2} Z`;
+  const x3 = cx + rIn * Math.cos(endAng), y3 = cy + rIn * Math.sin(endAng);
+  const x4 = cx + rIn * Math.cos(startAng), y4 = cy + rIn * Math.sin(startAng);
+  return `M ${x1} ${y1} A ${rOut} ${rOut} 0 ${large} 1 ${x2} ${y2} L ${x3} ${y3} A ${rIn} ${rIn} 0 ${large} 0 ${x4} ${y4} Z`;
+}
+function renderDonutWorkbench(stage, leg, rows) {
+  const entries = groupBooks(rows);
+  const total = entries.reduce((s, e) => s + e.value, 0) || 1;
+  const unit = unitOf(state.agg, state.valField);
+  const W = 720, H = 370, cx = 250, cy = 185, rOut = 132, rIn = state.solidPie ? 0 : 82;
+
+  let ang = -Math.PI / 2;
+  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
+  const slices = entries.map((e, i) => {
+    const share = e.value / total;
+    const sweep = Math.max(0.02, share * Math.PI * 2);
+    const s = { ...e, color: PALETTE[i % PALETTE.length], share, start: ang, end: ang + sweep };
+    ang += sweep;
+    return s;
+  });
+
+  slices.forEach((s, i) => {
+    svg += `<path class="slice-path" data-idx="${i}" d="${arcPath(cx, cy, rOut, rIn, s.start, s.end - 0.015)}" fill="${s.color}"/>`;
+  });
+
+  if (!state.solidPie) {
+    svg += `<text id="donutCenterVal" x="${cx}" y="${cy + 4}" text-anchor="middle" style="font-size:28px;font-weight:600;fill:var(--ink-1)" class="num">${formatVal(total, state.agg, state.valField)}</text>`;
+    svg += `<text id="donutCenterLbl" x="${cx}" y="${cy + 26}" text-anchor="middle" style="font-size:12px;fill:var(--ink-3)">合计 (${unit})</text>`;
+  }
+
+  // 右侧整洁图例列表
+  slices.forEach((s, i) => {
+    const y = 78 + i * 38;
+    svg += `<g class="slice-path" data-idx="${i}">
+      <rect x="444" y="${y - 10}" width="10" height="10" rx="3" fill="${s.color}"/>
+      <text x="462" y="${y - 1}" style="font-size:13px;fill:var(--ink-1);font-weight:500">${s.label}</text>
+      <text x="646" y="${y - 1}" text-anchor="end" class="num" style="font-size:12.5px;fill:var(--ink-2)">${formatVal(s.value, state.agg, state.valField)} ${unit} · ${Math.round(s.share * 100)}%</text>
+    </g>`;
+  });
+  svg += `</svg>`;
+  stage.innerHTML = svg;
+
+  stage.querySelectorAll("[data-idx]").forEach(el => {
+    const s = slices[+el.dataset.idx];
+    el.addEventListener("mouseenter", e => {
+      const cv = document.getElementById("donutCenterVal");
+      const cl = document.getElementById("donutCenterLbl");
+      if (cv && cl) { cv.textContent = `${Math.round(s.share * 100)}%`; cl.textContent = `${s.label} · ${formatVal(s.value, state.agg, state.valField)} ${unit}`; }
+      showTooltip(e, `<div class="tt-h">${s.label}</div><div class="tt-r"><span>占比</span><span class="tt-v">${(s.share * 100).toFixed(1)}%</span></div><div class="tt-r"><span>数值</span><span class="tt-v">${formatVal(s.value, state.agg, state.valField)} ${unit}</span></div><div class="tt-hint">点击查看该分组记录</div>`);
+    });
+    el.addEventListener("mousemove", moveTooltip);
+    el.addEventListener("mouseleave", () => {
+      hideTooltip();
+      const cv = document.getElementById("donutCenterVal");
+      const cl = document.getElementById("donutCenterLbl");
+      if (cv && cl) { cv.textContent = formatVal(total, state.agg, state.valField); cl.textContent = `合计 (${unit})`; }
+    });
+    el.addEventListener("click", () => openDrill(s.label, s.rows, state.valField));
+  });
+}
+
+/* ---------- 4. 散点 / 气泡图 ---------- */
+function renderScatterWorkbench(stage, leg, rows) {
+  const cats = Object.keys(CAT_TAG);
+  leg.innerHTML = cats.map(c => `<span class="leg-item"><i class="leg-dot" style="background:${CAT_TAG[c].c}"></i>${c}</span>`).join("");
+
+  const W = 720, H = 370, pad = { t: 24, r: 28, b: 44, l: 54 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const xMin = 150, xMax = 600, yMin = 4.0, yMax = 5.0;
+  const sx = v => pad.l + ((v - xMin) / (xMax - xMin)) * pw;
+  const sy = v => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+
+  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
+  for (let yv = 4.0; yv <= 5.01; yv += 0.2) {
+    const y = sy(yv);
+    svg += `<line class="grid-line" x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}"/>`;
+    svg += `<text class="axis-txt" x="${pad.l - 10}" y="${y + 4}" text-anchor="end">${yv.toFixed(1)}</text>`;
+  }
+  for (let xv = 200; xv <= 600; xv += 100) {
+    const x = sx(xv);
+    svg += `<line class="grid-line" x1="${x}" y1="${pad.t}" x2="${x}" y2="${pad.t + ph}"/>`;
+    svg += `<text class="axis-txt" x="${x}" y="${pad.t + ph + 20}" text-anchor="middle">${xv} 页</text>`;
+  }
+  // 象限均线
+  svg += `<line class="ref-line" x1="${sx(350)}" y1="${pad.t}" x2="${sx(350)}" y2="${pad.t + ph}"/>`;
+  svg += `<line class="ref-line" x1="${pad.l}" y1="${sy(4.6)}" x2="${W - pad.r}" y2="${sy(4.6)}"/>`;
+  svg += `<text class="ref-lbl" x="${W - pad.r - 4}" y="${pad.t + 14}" text-anchor="end">大部头高分经典 ↗</text>`;
+  svg += `<text class="ref-lbl" x="${pad.l + 6}" y="${pad.t + 14}">短小精悍高分 ↖</text>`;
+
+  rows.forEach((r, idx) => {
+    const cx = sx(r.pages), cy = sy(r.rating), rad = 6 + r.notes * 0.42;
+    const col = CAT_TAG[r.category]?.c || "var(--c1)";
+    svg += `<circle class="bar-rect" data-idx="${idx}" cx="${cx}" cy="${cy}" r="${rad}" fill="${col}" fill-opacity=".28" stroke="${col}" stroke-width="2"/>`;
+  });
+  svg += `</svg>`;
+  stage.innerHTML = svg;
+
+  stage.querySelectorAll("circle[data-idx]").forEach(el => {
+    const r = rows[+el.dataset.idx];
+    el.addEventListener("mouseenter", e => {
+      showTooltip(e, `<div class="tt-h">${r.title}</div>
+        <div class="tt-r"><span>页数</span><span class="tt-v">${r.pages} 页</span></div>
+        <div class="tt-r"><span>评分</span><span class="tt-v">${r.rating.toFixed(1)} 分</span></div>
+        <div class="tt-r"><span>笔记数</span><span class="tt-v">${r.notes} 条</span></div>
+        <div class="tt-hint">点击查看该条记录</div>`);
+    });
+    el.addEventListener("mousemove", moveTooltip);
+    el.addEventListener("mouseleave", hideTooltip);
+    el.addEventListener("click", () => openDrill(r.title, [r], "rating"));
+  });
+}
+
+/* ---------- 2b. 柱折组合双轴图 ---------- */
+function renderComboWorkbench(stage, leg, rows) {
+  leg.innerHTML = `<span class="leg-item"><i class="leg-dot" style="background:var(--c2)"></i>当月页数（左轴）</span>
+    <span class="leg-item"><i class="leg-dot" style="background:var(--c1)"></i>累计页数（右轴）</span>`;
+  const months = ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11"];
+  let acc = 0;
+  const pts = months.map(m => {
+    const sub = rows.filter(r => r.month === m);
+    const val = sub.reduce((s, r) => s + r.pages, 0);
+    acc += val;
+    return { label: m.slice(5) + "月", month: m, rows: sub, val, cum: acc };
+  });
+  const W = 720, H = 370, pad = { t: 28, r: 62, b: 42, l: 56 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  const maxBar = Math.max(100, ...pts.map(p => p.val)) * 1.2;
+  const maxCum = Math.max(100, acc) * 1.15;
+  const step = pw / pts.length;
+  const bw = 38;
+
+  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.t + ph - (ph * i / 4);
+    svg += `<line class="grid-line" x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}"/>`;
+    svg += `<text class="axis-txt" x="${pad.l - 10}" y="${y + 4}" text-anchor="end">${Math.round(maxBar * i / 4)}</text>`;
+    svg += `<text class="axis-txt" x="${W - pad.r + 10}" y="${y + 4}" style="fill:var(--c1)">${Math.round(maxCum * i / 4)}</text>`;
+  }
+  svg += `<line class="axis-line" x1="${pad.l}" y1="${pad.t + ph}" x2="${W - pad.r}" y2="${pad.t + ph}"/>`;
+
+  const linePts = [];
+  pts.forEach((p, idx) => {
+    const cx = pad.l + step * idx + step / 2;
+    const bh = (p.val / maxBar) * ph;
+    const by = pad.t + ph - bh;
+    const ly = pad.t + ph - (p.cum / maxCum) * ph;
+    linePts.push({ ...p, x: cx, y: ly });
+    svg += `<rect class="bar-rect" data-idx="${idx}" x="${cx - bw / 2}" y="${by}" width="${bw}" height="${Math.max(2, bh)}" rx="5" fill="var(--c2)" fill-opacity=".85"/>`;
+    if (state.showLabels && p.val > 0) svg += `<text class="val-lbl" x="${cx}" y="${by - 6}" text-anchor="middle">${p.val}</text>`;
+    svg += `<text class="axis-txt" x="${cx}" y="${pad.t + ph + 22}" text-anchor="middle" style="fill:var(--ink-2)">${p.label}</text>`;
+  });
+  const d = linePts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
+  svg += `<path d="${d}" fill="none" stroke="var(--c1)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+  linePts.forEach((p, idx) => {
+    svg += `<circle class="bar-rect" data-idx="${idx}" cx="${p.x}" cy="${p.y}" r="5" fill="var(--bg-surface)" stroke="var(--c1)" stroke-width="2.4"/>`;
+  });
+  svg += `</svg>`;
+  stage.innerHTML = svg;
+
+  stage.querySelectorAll("[data-idx]").forEach(el => {
+    const p = pts[+el.dataset.idx];
+    el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${p.month}</div>
+      <div class="tt-r"><span class="tt-k"><i class="leg-dot" style="background:var(--c2)"></i>当月页数</span><span class="tt-v">${p.val} 页</span></div>
+      <div class="tt-r"><span class="tt-k"><i class="leg-dot" style="background:var(--c1)"></i>累计页数</span><span class="tt-v">${p.cum.toLocaleString()} 页</span></div>
+      <div class="tt-hint">点击查看当月 ${p.rows.length} 条记录</div>`);
+    el.onmousemove = moveTooltip;
+    el.onmouseleave = hideTooltip;
+    el.onclick = () => openDrill(p.month, p.rows, "pages");
+  });
+}
+
+/* ---------- 4b. 雷达图 ---------- */
+function renderRadarWorkbench(stage, leg, rows) {
+  leg.innerHTML = `<span class="leg-item"><i class="leg-dot" style="background:var(--c1)"></i>综合评分指数</span>
+    <span class="leg-item"><i class="leg-dot" style="background:var(--c2)"></i>笔记深度指数</span>`;
+  const cats = ["设计", "工程", "方法", "历史", "社科"];
+  const W = 720, H = 370, cx = 360, cy = 192, R = 132;
+  const metrics = cats.map((cat, i) => {
+    const sub = rows.filter(r => r.category === cat);
+    const avgRate = sub.length ? sub.reduce((s, r) => s + r.rating, 0) / sub.length : 0;
+    const avgNotes = sub.length ? sub.reduce((s, r) => s + r.notes, 0) / sub.length : 0;
+    const ang = -Math.PI / 2 + (Math.PI * 2 * i / cats.length);
+    return { cat, rows: sub, ang, rateNorm: Math.min(1, avgRate / 5), noteNorm: Math.min(1, avgNotes / 30), avgRate, avgNotes };
+  });
+
+  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
+  for (let lv = 1; lv <= 4; lv++) {
+    const rr = R * lv / 4;
+    const poly = metrics.map(m => `${cx + rr * Math.cos(m.ang)},${cy + rr * Math.sin(m.ang)}`).join(" ");
+    svg += `<polygon points="${poly}" fill="none" stroke="var(--line-1)" stroke-width="1"/>`;
+  }
+  metrics.forEach(m => {
+    const x2 = cx + R * Math.cos(m.ang), y2 = cy + R * Math.sin(m.ang);
+    const lx = cx + (R + 24) * Math.cos(m.ang), ly = cy + (R + 20) * Math.sin(m.ang);
+    svg += `<line x1="${cx}" y1="${cy}" x2="${x2}" y2="${y2}" stroke="var(--line-2)"/>`;
+    svg += `<text class="axis-txt" x="${lx}" y="${ly + 4}" text-anchor="middle" style="fill:var(--ink-1);font-weight:500">${m.cat}</text>`;
+  });
+  const p1 = metrics.map(m => `${cx + R * m.rateNorm * Math.cos(m.ang)},${cy + R * m.rateNorm * Math.sin(m.ang)}`).join(" ");
+  const p2 = metrics.map(m => `${cx + R * m.noteNorm * Math.cos(m.ang)},${cy + R * m.noteNorm * Math.sin(m.ang)}`).join(" ");
+  svg += `<polygon points="${p1}" fill="var(--c1)" fill-opacity=".18" stroke="var(--c1)" stroke-width="2.2"/>`;
+  svg += `<polygon points="${p2}" fill="var(--c2)" fill-opacity=".16" stroke="var(--c2)" stroke-width="2.2"/>`;
+  metrics.forEach((m, i) => {
+    const x1 = cx + R * m.rateNorm * Math.cos(m.ang), y1 = cy + R * m.rateNorm * Math.sin(m.ang);
+    const x2 = cx + R * m.noteNorm * Math.cos(m.ang), y2 = cy + R * m.noteNorm * Math.sin(m.ang);
+    svg += `<circle class="bar-rect" data-idx="${i}" cx="${x1}" cy="${y1}" r="5" fill="var(--bg-surface)" stroke="var(--c1)" stroke-width="2.2"/>`;
+    svg += `<circle class="bar-rect" data-idx="${i}" cx="${x2}" cy="${y2}" r="4.5" fill="var(--bg-surface)" stroke="var(--c2)" stroke-width="2"/>`;
+  });
+  svg += `</svg>`;
+  stage.innerHTML = svg;
+
+  stage.querySelectorAll("[data-idx]").forEach(el => {
+    const m = metrics[+el.dataset.idx];
+    el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${m.cat}（${m.rows.length} 本）</div>
+      <div class="tt-r"><span class="tt-k"><i class="leg-dot" style="background:var(--c1)"></i>平均评分</span><span class="tt-v">${m.avgRate.toFixed(2)} / 5.0</span></div>
+      <div class="tt-r"><span class="tt-k"><i class="leg-dot" style="background:var(--c2)"></i>篇均笔记</span><span class="tt-v">${m.avgNotes.toFixed(1)} 条</span></div>
+      <div class="tt-hint">点击查看该分类书目</div>`);
+    el.onmousemove = moveTooltip;
+    el.onmouseleave = hideTooltip;
+    el.onclick = () => openDrill(m.cat, m.rows, "rating");
+  });
+}
+
+/* ---------- 4c. 转化漏斗图 ---------- */
+function renderFunnelWorkbench(stage, leg, rows) {
+  const stages = [
+    { label: "全部入库书单", rows: rows, c: "var(--c2)" },
+    { label: "已开始阅读", rows: rows.filter(r => r.status !== "想读"), c: "var(--c4)" },
+    { label: "完整读完", rows: rows.filter(r => r.status === "读完"), c: "var(--c3)" },
+    { label: "深度沉淀（15+ 笔记）", rows: rows.filter(r => r.status === "读完" && r.notes >= 15), c: "var(--c1)" },
+  ];
+  const W = 720, H = 370, maxN = Math.max(1, stages[0].rows.length);
+  const topY = 34, stepH = 74, gap = 10, maxW = 420, cx = 295;
+  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
+  stages.forEach((st, i) => {
+    const nextN = stages[i + 1] ? stages[i + 1].rows.length : Math.max(st.rows.length * 0.65, 1);
+    const wTop = Math.max(96, (st.rows.length / maxN) * maxW);
+    const wBot = i === stages.length - 1 ? wTop * 0.78 : Math.max(82, (nextN / maxN) * maxW);
+    const y1 = topY + i * stepH, y2 = y1 + stepH - gap;
+    const pts = `${cx - wTop / 2},${y1} ${cx + wTop / 2},${y1} ${cx + wBot / 2},${y2} ${cx - wBot / 2},${y2}`;
+    const rate = i === 0 ? "100%" : `${Math.round((st.rows.length / Math.max(1, stages[i - 1].rows.length)) * 100)}%`;
+    const totalRate = `${Math.round((st.rows.length / maxN) * 100)}%`;
+    svg += `<polygon class="slice-path" data-idx="${i}" points="${pts}" fill="${st.c}" fill-opacity=".86" rx="6"/>`;
+    svg += `<text x="${cx}" y="${(y1 + y2) / 2 + 4}" text-anchor="middle" style="fill:var(--ink-inverse);font-size:13px;font-weight:600;pointer-events:none">${st.label} · ${st.rows.length} 本</text>`;
+    svg += `<text x="${cx + wTop / 2 + 18}" y="${(y1 + y2) / 2 + 4}" class="axis-txt" style="fill:var(--ink-2)">总占比 ${totalRate}${i > 0 ? ` · 较上层 ${rate}` : ""}</text>`;
+  });
+  svg += `</svg>`;
+  stage.innerHTML = svg;
+
+  stage.querySelectorAll("[data-idx]").forEach(el => {
+    const st = stages[+el.dataset.idx];
+    el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${st.label}</div><div class="tt-r"><span>书目数量</span><span class="tt-v">${st.rows.length} 本</span></div><div class="tt-r"><span>总转化率</span><span class="tt-v">${Math.round((st.rows.length / maxN) * 100)}%</span></div><div class="tt-hint">点击查看该阶段书目</div>`);
+    el.onmousemove = moveTooltip;
+    el.onmouseleave = hideTooltip;
+    el.onclick = () => openDrill(st.label, st.rows, "notes");
+  });
+}
+
+/* ---------- 4d. 矩形树图 ---------- */
+function renderTreemapWorkbench(stage, leg, rows) {
+  const entries = groupBooks(rows);
+  const total = entries.reduce((s, e) => s + e.value, 0) || 1;
+  const unit = unitOf(state.agg, state.valField);
+  const W = 720, H = 370, pad = 16;
+  // 简洁二分矩形切分算法（保持暖纸大块面比例美观）
+  const rects = [];
+  function slice(items, x, y, w, h) {
+    if (!items.length) return;
+    if (items.length === 1) { rects.push({ ...items[0], x, y, w, h }); return; }
+    const sum = items.reduce((s, it) => s + it.value, 0) || 1;
+    let acc = 0, cut = 1;
+    for (let i = 0; i < items.length - 1; i++) {
+      acc += items[i].value;
+      cut = i + 1;
+      if (acc >= sum * 0.45) break;
+    }
+    const left = items.slice(0, cut), right = items.slice(cut);
+    const ratio = left.reduce((s, it) => s + it.value, 0) / sum;
+    if (w >= h) {
+      const lw = w * ratio;
+      slice(left, x, y, lw, h);
+      slice(right, x + lw, y, w - lw, h);
+    } else {
+      const lh = h * ratio;
+      slice(left, x, y, w, lh);
+      slice(right, x, y + lh, w, h - lh);
+    }
+  }
+  slice(entries.map((e, i) => ({ ...e, c: PALETTE[i % PALETTE.length] })), pad, pad, W - pad * 2, H - pad * 2);
+
+  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}">`;
+  rects.forEach((r, idx) => {
+    const share = Math.round((r.value / total) * 100);
+    svg += `<g class="slice-path" data-idx="${idx}">
+      <rect x="${r.x + 3}" y="${r.y + 3}" width="${Math.max(4, r.w - 6)}" height="${Math.max(4, r.h - 6)}" rx="9" fill="${r.c}" fill-opacity=".2" stroke="${r.c}" stroke-width="1.5"/>
+      ${r.w > 90 && r.h > 54 ? `<text x="${r.x + 15}" y="${r.y + 28}" style="font-size:13.5px;font-weight:600;fill:var(--ink-1)">${r.label}</text>
+      <text x="${r.x + 15}" y="${r.y + 47}" class="num" style="font-size:12px;fill:var(--ink-2)">${formatVal(r.value, state.agg, state.valField)} ${unit} · ${share}%</text>` : ""}
+    </g>`;
+  });
+  svg += `</svg>`;
+  stage.innerHTML = svg;
+
+  stage.querySelectorAll("[data-idx]").forEach(el => {
+    const r = rects[+el.dataset.idx];
+    el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${r.label}</div><div class="tt-r"><span>${FIELD_LABEL[state.valField]}</span><span class="tt-v">${formatVal(r.value, state.agg, state.valField)} ${unit}</span></div><div class="tt-r"><span>占比</span><span class="tt-v">${((r.value / total) * 100).toFixed(1)}%</span></div><div class="tt-hint">点击查看该区块 ${r.rows.length} 条记录</div>`);
+    el.onmousemove = moveTooltip;
+    el.onmouseleave = hideTooltip;
+    el.onclick = () => openDrill(r.label, r.rows, state.valField);
+  });
+}
+
+/* ---------- 5. 日历热力图（Pure SVG） ---------- */
+function renderHeatSvg(days, cellSize = 22, gap = 5) {
+  const weeks = Math.ceil(days.length / 7);
+  const padL = 32, padT = 26;
+  const W = padL + weeks * (cellSize + gap) + 8;
+  const H = padT + 7 * (cellSize + gap) + 8;
+  const dowLabels = ["", "一", "", "三", "", "五", ""];
+
+  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" style="max-width:${W}px;height:auto">`;
+  dowLabels.forEach((lbl, i) => {
+    if (lbl) svg += `<text class="axis-txt" x="${padL - 8}" y="${padT + i * (cellSize + gap) + cellSize * 0.72}" text-anchor="end">${lbl}</text>`;
+  });
+  let lastM = -1;
+  days.forEach((d, idx) => {
+    const w = Math.floor(idx / 7), r = idx % 7;
+    const x = padL + w * (cellSize + gap), y = padT + r * (cellSize + gap);
+    if (r === 0 && d.month !== lastM) {
+      svg += `<text class="axis-txt" x="${x}" y="${padT - 9}">${d.month}月</text>`;
+      lastM = d.month;
+    }
+    svg += `<rect class="heat-cell" data-hidx="${idx}" x="${x}" y="${y}" width="${cellSize}" height="${cellSize}" rx="${Math.max(3, Math.round(cellSize * 0.2))}" fill="var(--heat-${d.level})"/>`;
+  });
+  svg += `</svg>`;
+  return svg;
+}
+function renderHeatWorkbench(stage, leg) {
+  leg.innerHTML = `<span style="font-size:11.5px;color:var(--ink-3);display:inline-flex;align-items:center;gap:5px">少
+    <i style="width:11px;height:11px;border-radius:3px;background:var(--heat-0);display:inline-block"></i>
+    <i style="width:11px;height:11px;border-radius:3px;background:var(--heat-1);display:inline-block"></i>
+    <i style="width:11px;height:11px;border-radius:3px;background:var(--heat-2);display:inline-block"></i>
+    <i style="width:11px;height:11px;border-radius:3px;background:var(--heat-3);display:inline-block"></i>
+    <i style="width:11px;height:11px;border-radius:3px;background:var(--heat-4);display:inline-block"></i>多</span>`;
+  stage.innerHTML = renderHeatSvg(HEAT_DAYS, 26, 5);
+  bindHeatEvents(stage, true);
+}
+function bindHeatEvents(root, withDrill) {
+  root.querySelectorAll(".heat-cell").forEach(el => {
+    const d = HEAT_DAYS[+el.dataset.hidx];
+    el.addEventListener("mouseenter", e => {
+      showTooltip(e, `<div class="tt-h">${d.date}</div><div class="tt-r"><span>当日阅读</span><span class="tt-v">${d.pages} 页</span></div>${d.pages > 0 ? `<div class="tt-r"><span>在读书目</span><span class="tt-v">${d.book.title}</span></div>` : ""}${withDrill ? `<div class="tt-hint">点击查看当日记录</div>` : ""}`);
+    });
+    el.addEventListener("mousemove", moveTooltip);
+    el.addEventListener("mouseleave", hideTooltip);
+    if (withDrill) {
+      el.addEventListener("click", () => {
+        if (d.pages > 0) openDrill(`${d.date} 阅读记录`, [d.book], "pages");
+        else showToast(`${d.date} 暂无阅读记录`);
+      });
+    }
+  });
+}
+
+/* ---------- 6. 单指标视图 ---------- */
+function renderSparklineSvg(values, color = "var(--c1)", W = 220, H = 56) {
+  const max = Math.max(...values), min = Math.min(...values);
+  const span = max - min || 1;
+  const pts = values.map((v, i) => [4 + (W - 8) * i / (values.length - 1), H - 6 - ((v - min) / span) * (H - 12)]);
+  const line = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p[0]} ${p[1]}`).join(" ");
+  const area = `${line} L ${pts[pts.length - 1][0]} ${H} L ${pts[0][0]} ${H} Z`;
+  const last = pts[pts.length - 1];
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block;overflow:visible">
+    <path d="${area}" fill="${color}" fill-opacity=".12"/>
+    <path d="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="${last[0]}" cy="${last[1]}" r="3.5" fill="${color}"/>
+  </svg>`;
+}
+function renderKpiWorkbench(stage, rows) {
+  const val = calcAgg(rows, state.agg, state.valField);
+  const unit = unitOf(state.agg, state.valField);
+  const doneCount = rows.filter(r => r.status === "读完").length;
+  const target = state.agg === "count" ? 20 : state.valField === "pages" ? 6000 : state.valField === "notes" ? 300 : 5;
+  const pct = Math.min(100, Math.round((val / target) * 100));
+  stage.innerHTML = `<div class="kpi-hero">
+    <div class="kpi-top">
+      <div>
+        <div class="kpi-val num">${formatVal(val, state.agg, state.valField)}<span class="kpi-unit">${unit}</span></div>
+        <div class="kpi-delta">↗ 较上月 +14.2%</div>
+      </div>
+      <div>${renderSparklineSvg([180, 240, 210, 320, 290, 410, 380, 470, 520, 490, 610, 680], "var(--c1)", 240, 64)}</div>
+    </div>
+    <div>
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--ink-2);margin-bottom:6px">
+        <span>年度目标进度</span><span class="num">${pct}%（目标 ${target.toLocaleString()} ${unit}）</span>
+      </div>
+      <div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>
+    </div>
+    <div class="kpi-breakdown">
+      <div class="kpi-sub"><span class="k">已读完</span><span class="v num">${doneCount} 本</span></div>
+      <div class="kpi-sub"><span class="k">累计笔记</span><span class="v num">${rows.reduce((s, r) => s + r.notes, 0)} 条</span></div>
+      <div class="kpi-sub"><span class="k">平均评分</span><span class="v num">${(rows.reduce((s, r) => s + r.rating, 0) / Math.max(1, rows.length)).toFixed(2)} 分</span></div>
+    </div>
+  </div>`;
+}
+
+/* ================= 渲染屏幕 02：@tau/ui/charts 组件库画廊 ================= */
+function renderEmptyOrLoading(el, label) {
+  if (state.galState === "empty") {
+    el.innerHTML = `<div class="empty-box"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".5"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6" stroke-dasharray="2 2"/></svg><div style="font-size:12.5px;color:var(--ink-2)">暂无${label}数据</div><div style="font-size:11.5px">调整筛选条件或添加记录后自动生成</div></div>`;
+    return true;
+  }
+  if (state.galState === "loading") {
+    el.innerHTML = `<div class="skel"><span style="height:42%"></span><span style="height:76%"></span><span style="height:58%"></span><span style="height:90%"></span><span style="height:64%"></span><span style="height:50%"></span></div>`;
+    return true;
+  }
+  return false;
+}
+
+function renderGallery() {
+  // 1. BarChart（多系列分组）
+  const gBar = document.getElementById("gBar");
+  const gBarLeg = document.getElementById("gBarLeg");
+  const barSeries = [{ k: "notes", lbl: "笔记", c: "var(--c1)" }, { k: "cards", lbl: "卡片", c: "var(--c2)" }];
+  gBarLeg.innerHTML = barSeries.map(s => `<button class="leg-item ${state.galHiddenBar.has(s.k) ? "off" : ""}" data-gs="${s.k}"><i class="leg-dot" style="background:${s.c}"></i>${s.lbl}</button>`).join("");
+  gBarLeg.querySelectorAll(".leg-item").forEach(b => b.onclick = () => {
+    const k = b.dataset.gs;
+    state.galHiddenBar.has(k) ? state.galHiddenBar.delete(k) : state.galHiddenBar.add(k);
+    renderGallery();
+  });
+  if (!renderEmptyOrLoading(gBar, "柱状图")) {
+    const data = [
+      { m: "7月", notes: 18, cards: 28 }, { m: "8月", notes: 26, cards: 34 },
+      { m: "9月", notes: 21, cards: 24 }, { m: "10月", notes: 32, cards: 42 }, { m: "11月", notes: 29, cards: 38 },
+    ];
+    const active = barSeries.filter(s => !state.galHiddenBar.has(s.k));
+    let svg = `<svg class="chart" viewBox="0 0 460 210">`;
+    for (let i = 0; i <= 4; i++) {
+      const y = 180 - i * 40;
+      svg += `<line class="grid-line" x1="36" y1="${y}" x2="448" y2="${y}"/><text class="axis-txt" x="28" y="${y + 4}" text-anchor="end">${i * 12}</text>`;
+    }
+    data.forEach((d, idx) => {
+      const gx = 78 + idx * 80;
+      active.forEach((s, si) => {
+        const h = (d[s.k] / 48) * 160;
+        const x = gx + (si - (active.length - 1) / 2) * 18 - 7;
+        svg += `<rect class="bar-rect" x="${x}" y="${180 - h}" width="14" height="${h}" rx="3.5" fill="${s.c}" data-m="${d.m}" data-s="${s.lbl}" data-v="${d[s.k]}"/>`;
+      });
+      svg += `<text class="axis-txt" x="${gx}" y="198" text-anchor="middle">${d.m}</text>`;
+    });
+    svg += `</svg>`;
+    gBar.innerHTML = svg;
+    gBar.querySelectorAll(".bar-rect").forEach(el => {
+      el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${el.dataset.m}</div><div class="tt-r"><span>${el.dataset.s}</span><span class="tt-v">${el.dataset.v} 条</span></div>`);
+      el.onmousemove = moveTooltip;
+      el.onmouseleave = hideTooltip;
+    });
+  }
+
+  // 2. LineChart（双系列折线+面积）
+  const gLine = document.getElementById("gLine");
+  const gLineLeg = document.getElementById("gLineLeg");
+  const lineSeries = [{ k: "focus", lbl: "专注(h)", c: "var(--c3)" }, { k: "read", lbl: "阅读(h)", c: "var(--c1)" }];
+  gLineLeg.innerHTML = lineSeries.map(s => `<button class="leg-item ${state.galHiddenLine.has(s.k) ? "off" : ""}" data-gs="${s.k}"><i class="leg-dot" style="background:${s.c}"></i>${s.lbl}</button>`).join("");
+  gLineLeg.querySelectorAll(".leg-item").forEach(b => b.onclick = () => {
+    const k = b.dataset.gs;
+    state.galHiddenLine.has(k) ? state.galHiddenLine.delete(k) : state.galHiddenLine.add(k);
+    renderGallery();
+  });
+  if (!renderEmptyOrLoading(gLine, "折线图")) {
+    const days = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+    const vals = { focus: [2.4, 3.1, 2.8, 4.2, 3.6, 5.1, 4.4], read: [1.2, 1.5, 1.0, 2.1, 1.8, 3.2, 2.9] };
+    let svg = `<svg class="chart" viewBox="0 0 460 210">`;
+    for (let i = 0; i <= 3; i++) {
+      const y = 180 - i * 52;
+      svg += `<line class="grid-line" x1="36" y1="${y}" x2="448" y2="${y}"/><text class="axis-txt" x="28" y="${y + 4}" text-anchor="end">${i * 2}h</text>`;
+    }
+    lineSeries.filter(s => !state.galHiddenLine.has(s.k)).forEach(s => {
+      const pts = vals[s.k].map((v, i) => [54 + i * 63, 180 - (v / 6) * 156]);
+      const d = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p[0]} ${p[1]}`).join(" ");
+      svg += `<path d="${d} L ${pts[6][0]} 180 L ${pts[0][0]} 180 Z" fill="${s.c}" fill-opacity=".1"/>`;
+      svg += `<path d="${d}" fill="none" stroke="${s.c}" stroke-width="2.2" stroke-linecap="round"/>`;
+      pts.forEach((p, i) => {
+        svg += `<circle class="bar-rect" cx="${p[0]}" cy="${p[1]}" r="4" fill="var(--bg-surface)" stroke="${s.c}" stroke-width="2" data-d="${days[i]}" data-s="${s.lbl}" data-v="${vals[s.k][i]}"/>`;
+      });
+    });
+    days.forEach((d, i) => { svg += `<text class="axis-txt" x="${54 + i * 63}" y="198" text-anchor="middle">${d}</text>`; });
+    svg += `</svg>`;
+    gLine.innerHTML = svg;
+    gLine.querySelectorAll("circle").forEach(el => {
+      el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${el.dataset.d}</div><div class="tt-r"><span>${el.dataset.s}</span><span class="tt-v">${el.dataset.v} 小时</span></div>`);
+      el.onmousemove = moveTooltip;
+      el.onmouseleave = hideTooltip;
+    });
+  }
+
+  // 3. DonutChart
+  const gDonut = document.getElementById("gDonut");
+  if (!renderEmptyOrLoading(gDonut, "环形图")) {
+    const items = [
+      { l: "工程", v: 42, c: "var(--c2)" }, { l: "设计", v: 26, c: "var(--c1)" },
+      { l: "方法", v: 19, c: "var(--c3)" }, { l: "其他", v: 13, c: "var(--c4)" },
+    ];
+    let ang = -Math.PI / 2;
+    let svg = `<svg class="chart" viewBox="0 0 460 210">`;
+    items.forEach(it => {
+      const sw = (it.v / 100) * Math.PI * 2;
+      svg += `<path class="slice-path" d="${arcPath(130, 105, 76, 48, ang, ang + sw - 0.02)}" fill="${it.c}" data-l="${it.l}" data-v="${it.v}"/>`;
+      ang += sw;
+    });
+    svg += `<text x="130" y="106" text-anchor="middle" style="font-size:21px;font-weight:600;fill:var(--ink-1)" class="num">100%</text><text x="130" y="123" text-anchor="middle" style="font-size:11px;fill:var(--ink-3)">知识分布</text>`;
+    items.forEach((it, i) => {
+      const y = 58 + i * 32;
+      svg += `<rect x="248" y="${y - 9}" width="9" height="9" rx="2.5" fill="${it.c}"/><text x="264" y="${y - 1}" style="font-size:12.5px;fill:var(--ink-1)">${it.l}</text><text x="410" y="${y - 1}" text-anchor="end" class="num" style="font-size:12px;fill:var(--ink-2)">${it.v}%</text>`;
+    });
+    svg += `</svg>`;
+    gDonut.innerHTML = svg;
+    gDonut.querySelectorAll(".slice-path").forEach(el => {
+      el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${el.dataset.l}</div><div class="tt-r"><span>占比</span><span class="tt-v">${el.dataset.v}%</span></div>`);
+      el.onmousemove = moveTooltip;
+      el.onmouseleave = hideTooltip;
+    });
+  }
+
+  // 4. ScatterChart
+  const gScatter = document.getElementById("gScatter");
+  if (!renderEmptyOrLoading(gScatter, "散点图")) {
+    const pts = BOOKS.slice(0, 10);
+    let svg = `<svg class="chart" viewBox="0 0 460 210">`;
+    for (let i = 0; i <= 3; i++) {
+      const y = 178 - i * 50;
+      svg += `<line class="grid-line" x1="36" y1="${y}" x2="444" y2="${y}"/>`;
+    }
+    svg += `<line class="ref-line" x1="235" y1="20" x2="235" y2="178"/><line class="ref-line" x1="36" y1="98" x2="444" y2="98"/>`;
+    pts.forEach(r => {
+      const x = 44 + ((r.pages - 180) / 400) * 380;
+      const y = 176 - ((r.rating - 4.1) / 0.9) * 148;
+      const c = CAT_TAG[r.category]?.c || "var(--c1)";
+      svg += `<circle class="bar-rect" cx="${x}" cy="${y}" r="${4.5 + r.notes * 0.25}" fill="${c}" fill-opacity=".3" stroke="${c}" stroke-width="1.8" data-t="${r.title}" data-p="${r.pages}" data-r="${r.rating}"/>`;
+    });
+    svg += `<text class="axis-txt" x="240" y="198" text-anchor="middle">页数 →</text></svg>`;
+    gScatter.innerHTML = svg;
+    gScatter.querySelectorAll("circle").forEach(el => {
+      el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${el.dataset.t}</div><div class="tt-r"><span>页数 / 评分</span><span class="tt-v">${el.dataset.p} 页 · ${el.dataset.r}</span></div>`);
+      el.onmousemove = moveTooltip;
+      el.onmouseleave = hideTooltip;
+    });
+  }
+
+  // 5. ComboChart
+  const gCombo = document.getElementById("gCombo");
+  if (!renderEmptyOrLoading(gCombo, "柱折组合图")) {
+    const data = [
+      { m: "7月", v: 550, c: 550 }, { m: "8月", v: 1224, c: 1774 }, { m: "9月", v: 704, c: 2478 },
+      { m: "10月", v: 806, c: 3284 }, { m: "11月", v: 1624, c: 4908 },
+    ];
+    let svg = `<svg class="chart" viewBox="0 0 460 210">`;
+    for (let i = 0; i <= 3; i++) {
+      const y = 178 - i * 48;
+      svg += `<line class="grid-line" x1="38" y1="${y}" x2="418" y2="${y}"/>`;
+      svg += `<text class="axis-txt" x="32" y="${y + 4}" text-anchor="end">${i * 600}</text>`;
+      svg += `<text class="axis-txt" x="424" y="${y + 4}" style="fill:var(--c1)">${i * 2}k</text>`;
+    }
+    const lpts = [];
+    data.forEach((d, i) => {
+      const cx = 76 + i * 76;
+      const bh = (d.v / 1800) * 144;
+      const ly = 178 - (d.c / 6000) * 144;
+      lpts.push([cx, ly, d]);
+      svg += `<rect class="bar-rect" x="${cx - 13}" y="${178 - bh}" width="26" height="${bh}" rx="4" fill="var(--c2)" fill-opacity=".85" data-m="${d.m}" data-v="${d.v}" data-c="${d.c}"/>`;
+      svg += `<text class="axis-txt" x="${cx}" y="198" text-anchor="middle">${d.m}</text>`;
+    });
+    svg += `<path d="${lpts.map((p, i) => `${i === 0 ? "M" : "L"} ${p[0]} ${p[1]}`).join(" ")}" fill="none" stroke="var(--c1)" stroke-width="2.2" stroke-linecap="round"/>`;
+    lpts.forEach(p => {
+      svg += `<circle class="bar-rect" cx="${p[0]}" cy="${p[1]}" r="4" fill="var(--bg-surface)" stroke="var(--c1)" stroke-width="2" data-m="${p[2].m}" data-v="${p[2].v}" data-c="${p[2].c}"/>`;
+    });
+    svg += `</svg>`;
+    gCombo.innerHTML = svg;
+    gCombo.querySelectorAll("[data-m]").forEach(el => {
+      el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${el.dataset.m}</div><div class="tt-r"><span>当月页数</span><span class="tt-v">${el.dataset.v} 页</span></div><div class="tt-r"><span>累计页数</span><span class="tt-v">${Number(el.dataset.c).toLocaleString()} 页</span></div>`);
+      el.onmousemove = moveTooltip;
+      el.onmouseleave = hideTooltip;
+    });
+  }
+
+  // 6. RadarChart
+  const gRadar = document.getElementById("gRadar");
+  if (!renderEmptyOrLoading(gRadar, "雷达图")) {
+    const dims = ["输出", "阅读", "工程", "设计", "思考", "复习"];
+    const s1 = [0.88, 0.78, 0.92, 0.74, 0.84, 0.68];
+    const s2 = [0.64, 0.72, 0.80, 0.60, 0.70, 0.56];
+    const cx = 230, cy = 108, R = 74;
+    let svg = `<svg class="chart" viewBox="0 0 460 210">`;
+    for (let lv = 1; lv <= 3; lv++) {
+      const rr = R * lv / 3;
+      const poly = dims.map((_, i) => {
+        const a = -Math.PI / 2 + Math.PI * 2 * i / dims.length;
+        return `${cx + rr * Math.cos(a)},${cy + rr * Math.sin(a)}`;
+      }).join(" ");
+      svg += `<polygon points="${poly}" fill="none" stroke="var(--line-1)"/>`;
+    }
+    dims.forEach((d, i) => {
+      const a = -Math.PI / 2 + Math.PI * 2 * i / dims.length;
+      svg += `<line x1="${cx}" y1="${cy}" x2="${cx + R * Math.cos(a)}" y2="${cy + R * Math.sin(a)}" stroke="var(--line-2)"/>`;
+      svg += `<text class="axis-txt" x="${cx + (R + 18) * Math.cos(a)}" y="${cy + (R + 14) * Math.sin(a) + 4}" text-anchor="middle" style="fill:var(--ink-2)">${d}</text>`;
+    });
+    const toPoly = arr => arr.map((v, i) => {
+      const a = -Math.PI / 2 + Math.PI * 2 * i / dims.length;
+      return `${cx + R * v * Math.cos(a)},${cy + R * v * Math.sin(a)}`;
+    }).join(" ");
+    svg += `<polygon points="${toPoly(s2)}" fill="var(--c2)" fill-opacity=".14" stroke="var(--c2)" stroke-width="1.8"/>`;
+    svg += `<polygon points="${toPoly(s1)}" fill="var(--c1)" fill-opacity=".2" stroke="var(--c1)" stroke-width="2.1"/>`;
+    dims.forEach((d, i) => {
+      const a = -Math.PI / 2 + Math.PI * 2 * i / dims.length;
+      svg += `<circle class="bar-rect" cx="${cx + R * s1[i] * Math.cos(a)}" cy="${cy + R * s1[i] * Math.sin(a)}" r="3.8" fill="var(--bg-surface)" stroke="var(--c1)" stroke-width="2" data-d="${d}" data-a="${Math.round(s1[i] * 100)}" data-b="${Math.round(s2[i] * 100)}"/>`;
+    });
+    svg += `</svg>`;
+    gRadar.innerHTML = svg;
+    gRadar.querySelectorAll("circle").forEach(el => {
+      el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${el.dataset.d}</div><div class="tt-r"><span>本季度</span><span class="tt-v">${el.dataset.a} 分</span></div><div class="tt-r"><span>上季度</span><span class="tt-v">${el.dataset.b} 分</span></div>`);
+      el.onmousemove = moveTooltip;
+      el.onmouseleave = hideTooltip;
+    });
+  }
+
+  // 7. FunnelChart
+  const gFunnel = document.getElementById("gFunnel");
+  if (!renderEmptyOrLoading(gFunnel, "漏斗图")) {
+    const steps = [
+      { l: "收集剪藏", v: 180, c: "var(--c2)" },
+      { l: "精读划线", v: 112, c: "var(--c4)" },
+      { l: "提炼卡片", v: 68, c: "var(--c3)" },
+      { l: "形成长文", v: 24, c: "var(--c1)" },
+    ];
+    let svg = `<svg class="chart" viewBox="0 0 460 210">`;
+    steps.forEach((s, i) => {
+      const w1 = 260 * (s.v / 180);
+      const w2 = i === steps.length - 1 ? w1 * 0.72 : 260 * (steps[i + 1].v / 180);
+      const y1 = 16 + i * 46, y2 = y1 + 38, cx = 175;
+      svg += `<polygon class="slice-path" points="${cx - w1 / 2},${y1} ${cx + w1 / 2},${y1} ${cx + w2 / 2},${y2} ${cx - w2 / 2},${y2}" fill="${s.c}" fill-opacity=".86" data-l="${s.l}" data-v="${s.v}" data-p="${Math.round((s.v / 180) * 100)}"/>`;
+      svg += `<text x="${cx}" y="${(y1 + y2) / 2 + 4}" text-anchor="middle" style="fill:var(--ink-inverse);font-size:11.5px;font-weight:600;pointer-events:none">${s.l} ${s.v}</text>`;
+      svg += `<text x="${cx + w1 / 2 + 12}" y="${(y1 + y2) / 2 + 4}" class="axis-txt">${Math.round((s.v / 180) * 100)}%</text>`;
+    });
+    svg += `</svg>`;
+    gFunnel.innerHTML = svg;
+    gFunnel.querySelectorAll(".slice-path").forEach(el => {
+      el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${el.dataset.l}</div><div class="tt-r"><span>数量</span><span class="tt-v">${el.dataset.v}</span></div><div class="tt-r"><span>总转化</span><span class="tt-v">${el.dataset.p}%</span></div>`);
+      el.onmousemove = moveTooltip;
+      el.onmouseleave = hideTooltip;
+    });
+  }
+
+  // 8. WaterfallChart（收支瀑布图）
+  const gWaterfall = document.getElementById("gWaterfall");
+  if (!renderEmptyOrLoading(gWaterfall, "瀑布图")) {
+    const items = [
+      { l: "期初", start: 0, end: 12000, delta: 12000, kind: "total" },
+      { l: "薪资", start: 12000, end: 20600, delta: 8600, kind: "pos" },
+      { l: "房租", start: 20600, end: 16800, delta: -3800, kind: "neg" },
+      { l: "餐饮", start: 16800, end: 14700, delta: -2100, kind: "neg" },
+      { l: "书课", start: 14700, end: 13800, delta: -900, kind: "neg" },
+      { l: "结余", start: 0, end: 13800, delta: 13800, kind: "total" },
+    ];
+    const maxV = 22000;
+    const sy = v => 178 - (v / maxV) * 150;
+    let svg = `<svg class="chart" viewBox="0 0 460 210">`;
+    for (let i = 0; i <= 3; i++) {
+      const y = 178 - i * 50;
+      svg += `<line class="grid-line" x1="42" y1="${y}" x2="448" y2="${y}"/><text class="axis-txt" x="36" y="${y + 4}" text-anchor="end">${Math.round((maxV * i / 3) / 1000)}k</text>`;
+    }
+    items.forEach((it, i) => {
+      const x = 60 + i * 64;
+      const yTop = sy(Math.max(it.start, it.end));
+      const yBot = sy(Math.min(it.start, it.end));
+      const fill = it.kind === "total" ? "var(--c1)" : it.kind === "pos" ? "var(--t1)" : "var(--t5)";
+      svg += `<rect class="bar-rect" x="${x}" y="${yTop}" width="32" height="${Math.max(3, yBot - yTop)}" rx="4" fill="${fill}" data-l="${it.l}" data-d="${it.delta}" data-e="${it.end}"/>`;
+      if (i < items.length - 1) {
+        const bridgeY = sy(it.end);
+        svg += `<line x1="${x + 32}" y1="${bridgeY}" x2="${x + 64}" y2="${bridgeY}" stroke="var(--line-1)" stroke-dasharray="3 2"/>`;
+      }
+      svg += `<text class="axis-txt" x="${x + 16}" y="198" text-anchor="middle">${it.l}</text>`;
+    });
+    svg += `</svg>`;
+    gWaterfall.innerHTML = svg;
+    gWaterfall.querySelectorAll(".bar-rect").forEach(el => {
+      const d = Number(el.dataset.d);
+      el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${el.dataset.l}</div><div class="tt-r"><span>变动</span><span class="tt-v">${d > 0 ? "+" : ""}${d.toLocaleString()}</span></div><div class="tt-r"><span>余额</span><span class="tt-v">${Number(el.dataset.e).toLocaleString()}</span></div>`);
+      el.onmousemove = moveTooltip;
+      el.onmouseleave = hideTooltip;
+    });
+  }
+
+  // 9. TreemapChart
+  const gTreemap = document.getElementById("gTreemap");
+  if (!renderEmptyOrLoading(gTreemap, "矩形树图")) {
+    const blocks = [
+      { l: "工程笔记", v: "1,384 页", x: 10, y: 12, w: 205, h: 184, c: "var(--c2)" },
+      { l: "设计方法", v: "1,016 页", x: 221, y: 12, w: 126, h: 106, c: "var(--c1)" },
+      { l: "思维与效率", v: "792 页", x: 353, y: 12, w: 97, h: 106, c: "var(--c3)" },
+      { l: "历史人文", v: "912 页", x: 221, y: 124, w: 118, h: 72, c: "var(--c4)" },
+      { l: "经济社科", v: "804 页", x: 345, y: 124, w: 105, h: 72, c: "var(--c5)" },
+    ];
+    let svg = `<svg class="chart" viewBox="0 0 460 210">`;
+    blocks.forEach(b => {
+      svg += `<g class="slice-path" data-l="${b.l}" data-v="${b.v}">
+        <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="${b.c}" fill-opacity=".18" stroke="${b.c}" stroke-width="1.4"/>
+        <text x="${b.x + 10}" y="${b.y + 23}" style="font-size:12px;font-weight:600;fill:var(--ink-1)">${b.l}</text>
+        <text x="${b.x + 10}" y="${b.y + 40}" class="num" style="font-size:11px;fill:var(--ink-2)">${b.v}</text>
+      </g>`;
+    });
+    svg += `</svg>`;
+    gTreemap.innerHTML = svg;
+    gTreemap.querySelectorAll("[data-l]").forEach(el => {
+      el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${el.dataset.l}</div><div class="tt-r"><span>体量</span><span class="tt-v">${el.dataset.v}</span></div>`);
+      el.onmousemove = moveTooltip;
+      el.onmouseleave = hideTooltip;
+    });
+  }
+
+  // 10. GaugeChart & ProgressRings（Pure SVG）
+  const gGauge = document.getElementById("gGauge");
+  if (!renderEmptyOrLoading(gGauge, "仪表与进度环")) {
+    const gaugePct = 0.78;
+    const gStart = Math.PI, gEnd = Math.PI * 2;
+    const gValEnd = gStart + Math.PI * gaugePct;
+    const rings = [
+      { l: "阅读", pct: 0.82, r: 58, c: "var(--c1)" },
+      { l: "专注", pct: 0.68, r: 44, c: "var(--c3)" },
+      { l: "复习", pct: 0.91, r: 30, c: "var(--c2)" },
+    ];
+    let svg = `<svg class="chart" viewBox="0 0 460 210">
+      <path d="${arcPath(122, 138, 78, 64, gStart, gEnd)}" fill="var(--bg-track)"/>
+      <path class="slice-path" d="${arcPath(122, 138, 78, 64, gStart, gValEnd)}" fill="var(--c1)" data-l="年度阅读达成" data-v="78%"/>
+      <text x="122" y="126" text-anchor="middle" class="num" style="font-size:24px;font-weight:600;fill:var(--ink-1)">78%</text>
+      <text x="122" y="145" text-anchor="middle" style="font-size:11px;fill:var(--ink-3)">年度阅读目标</text>
+      <text x="46" y="160" class="axis-txt">0%</text><text x="198" y="160" class="axis-txt" text-anchor="end">100%</text>
+      <line x1="234" y1="28" x2="234" y2="184" stroke="var(--line-2)"/>`;
+    rings.forEach(rg => {
+      svg += `<circle cx="318" cy="108" r="${rg.r}" fill="none" stroke="var(--bg-track)" stroke-width="8"/>`;
+      const circ = 2 * Math.PI * rg.r;
+      svg += `<circle class="slice-path" cx="318" cy="108" r="${rg.r}" fill="none" stroke="${rg.c}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${circ * rg.pct} ${circ}" transform="rotate(-90 318 108)" data-l="${rg.l}目标" data-v="${Math.round(rg.pct * 100)}%"/>`;
+    });
+    rings.forEach((rg, i) => {
+      const y = 78 + i * 28;
+      svg += `<rect x="394" y="${y - 8}" width="8" height="8" rx="2" fill="${rg.c}"/><text x="408" y="${y}" style="font-size:11.5px;fill:var(--ink-2)">${rg.l} ${Math.round(rg.pct * 100)}%</text>`;
+    });
+    svg += `</svg>`;
+    gGauge.innerHTML = svg;
+    gGauge.querySelectorAll("[data-l]").forEach(el => {
+      el.onmouseenter = e => showTooltip(e, `<div class="tt-h">${el.dataset.l}</div><div class="tt-r"><span>达成率</span><span class="tt-v">${el.dataset.v}</span></div>`);
+      el.onmousemove = moveTooltip;
+      el.onmouseleave = hideTooltip;
+    });
+  }
+
+  // 11. CalendarHeatmap
+  const gHeat = document.getElementById("gHeat");
+  if (!renderEmptyOrLoading(gHeat, "热力图")) {
+    gHeat.innerHTML = renderHeatSvg(HEAT_DAYS, 16, 4);
+    bindHeatEvents(gHeat, false);
+  }
+
+  // 6. MetricCard + Sparkline
+  const gMetric = document.getElementById("gMetric");
+  if (!renderEmptyOrLoading(gMetric, "指标卡")) {
+    const cards = [
+      { lbl: "本月写作字数", val: "28,450", unit: "字", delta: "+18%", c: "var(--c1)", pts: [12, 18, 15, 22, 27, 24, 31, 35] },
+      { lbl: "番茄专注时长", val: "42.5", unit: "小时", delta: "+9%", c: "var(--c3)", pts: [4, 5, 6, 5, 7, 6, 8, 7.5] },
+      { lbl: "知识卡片沉淀", val: "126", unit: "张", delta: "+24%", c: "var(--c2)", pts: [8, 12, 11, 16, 15, 21, 19, 24] },
+    ];
+    gMetric.innerHTML = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;width:100%">
+      ${cards.map(c => `<div style="padding:14px 16px;border-radius:11px;border:1px solid var(--line-1);background:var(--bg-surface);display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <span style="font-size:12px;color:var(--ink-2)">${c.lbl}</span>
+          <span class="tag" style="background:var(--t1s);color:var(--t1)">↗ ${c.delta}</span>
+        </div>
+        <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:10px">
+          <span class="num" style="font-size:24px;font-weight:600;line-height:1.1">${c.val}<span style="font-size:12px;font-weight:400;color:var(--ink-3);margin-left:4px">${c.unit}</span></span>
+          ${renderSparklineSvg(c.pts, c.c, 92, 30)}
+        </div>
+      </div>`).join("")}
+    </div>`;
+  }
+}
+
+/* ================= 事件绑定 ================= */
+document.querySelectorAll(".rail button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll(".rail button").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    document.querySelectorAll(".screen").forEach(s => s.classList.remove("on"));
+    document.getElementById(btn.dataset.screen).classList.add("on");
+    hideTooltip();
+  };
+});
+
+document.querySelectorAll("#themeSeg button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#themeSeg button").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    document.documentElement.dataset.theme = btn.dataset.theme;
+  };
+});
+
+document.getElementById("modeBtn").onclick = function () {
+  const dark = document.documentElement.dataset.mode === "dark";
+  document.documentElement.dataset.mode = dark ? "light" : "dark";
+  this.textContent = dark ? "切换暗色" : "切换浅色";
+};
+
+document.querySelectorAll("#chartTypeGrid .type-btn").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#chartTypeGrid .type-btn").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    state.type = btn.dataset.type;
+    renderWorkbench();
+  };
+});
+
+document.getElementById("cfgDim").onchange = e => { state.dim = e.target.value; renderWorkbench(); };
+document.getElementById("cfgAgg").onchange = e => {
+  state.agg = e.target.value;
+  document.getElementById("cfgValField").disabled = state.agg === "count";
+  renderWorkbench();
+};
+document.getElementById("cfgValField").onchange = e => { state.valField = e.target.value; renderWorkbench(); };
+document.getElementById("cfgSplit").onchange = e => { state.split = e.target.value; state.hiddenSeries.clear(); renderWorkbench(); };
+document.getElementById("cfgSort").onchange = e => { state.sort = e.target.value; renderWorkbench(); };
+
+function bindSwitch(id, key) {
+  const el = document.getElementById(id);
+  el.onclick = () => {
+    state[key] = !state[key];
+    el.classList.toggle("on", state[key]);
+    el.setAttribute("aria-checked", String(state[key]));
+    renderWorkbench();
+  };
+}
+bindSwitch("swHorizontal", "horizontal");
+bindSwitch("swArea", "area");
+bindSwitch("swSolidPie", "solidPie");
+bindSwitch("swLabels", "showLabels");
+bindSwitch("swRefLine", "refLine");
+
+function toggleConfigRail() {
+  const wb = document.getElementById("workbench");
+  const collapsed = wb.classList.toggle("collapsed");
+  document.getElementById("toggleCfgBtn").classList.toggle("on", !collapsed);
+}
+function toggleDoneFilter() {
+  state.onlyDone = !state.onlyDone;
+  const btn = document.getElementById("filterStatusBtn");
+  btn.classList.toggle("on", state.onlyDone);
+  document.getElementById("filterLabel").textContent = state.onlyDone ? "筛选 1" : "筛选";
+  renderWorkbench();
+}
+
+document.querySelectorAll("#galStateSeg button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#galStateSeg button").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    state.galState = btn.dataset.state;
+    renderGallery();
+  };
+});
+
+renderWorkbench();
+renderGallery();
+</script>
+</body>
+</html>

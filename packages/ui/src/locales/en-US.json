@@ -61,5 +61,19 @@
   "color.gray": "Gray",
   "color.blue": "Blue",
   "color.purple": "Purple",
-  "rating.label": "Rating"
+  "rating.label": "Rating",
+  "charts.emptyTitle": "No chart data",
+  "charts.emptyHint": "Adjust filters or add records to visualize data",
+  "charts.exportFailed": "Image export failed. Please try again.",
+  "charts.exportPng": "Export PNG",
+  "charts.total": "Total",
+  "charts.other": "Other",
+  "charts.loading": "Loading chart…",
+  "charts.change": "Change",
+  "charts.balance": "Current balance",
+  "charts.funnelShare": "Of largest stage",
+  "charts.funnelPrevious": "From previous stage",
+  "charts.data": "Data",
+  "charts.size": "Size",
+  "charts.renderFailed": "Unable to load chart"
 }

@@ -11,6 +11,7 @@ test("博客正文允许资源、字数、节点版本协议与浏览器依赖",
       "packages/db-schema/content-metrics.ts",
       "packages/db-schema/data-versions.ts",
       "packages/db-schema/content-contracts.ts",
+      "packages/db-schema/content-import.ts",
       "node_modules/words-count/index.js",
     ])
   );

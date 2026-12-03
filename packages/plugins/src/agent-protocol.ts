@@ -41,8 +41,11 @@ export function agentJson(value: unknown): JsonValue {
       continue;
     }
     const current = frame.value;
+    if (current === null) {
+      frame.assign(null);
+      continue;
+    }
     if (
-      current === null ||
       typeof current === "string" ||
       typeof current === "boolean" ||
       (typeof current === "number" && Number.isFinite(current))

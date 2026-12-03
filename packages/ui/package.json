@@ -1,6 +1,6 @@
 {
   "name": "@tau/ui",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -8,6 +8,7 @@
   "types": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./charts": "./src/charts/index.ts",
     "./styles.css": "./src/styles.css"
   },
   "scripts": {
@@ -15,11 +16,13 @@
     "check": "tsc --noEmit"
   },
   "dependencies": {
+    "@zumer/snapdom": "^2.0.1",
     "ahooks": "^3.7.8",
     "motion": "12.26.2",
     "gsap": "^3.12.5",
     "@tau/themes": "workspace:*",
     "clsx": "^2.1.1",
+    "echarts": "^6.0.0",
     "lucide-react": "^0.399.0",
     "tailwind-merge": "^3.7.0",
     "zustand": "^4.3.8",

@@ -50,6 +50,8 @@ export type RelationIssue =
 export interface LookupCellValue {
   /** 原样显示时为各关联行的目标字段值（按关联顺序），汇总时为空数组 */
   values: CellValue[];
+  /** 原样引用的逐项显示文本，与非空值的目标字段格式一致。 */
+  displayValues?: string[];
   value: Scalar;
   error?: RelationIssue;
 }
@@ -286,15 +288,10 @@ function createRelationDeriver(
       if (cell && typeof cell === "object" && "error" in cell && cell.error)
         return failure(cell.error === "cycle" ? "cycle" : "dependency");
     const op = config.op ?? "show";
-    if (op === "show")
-      return {
-        values: cells,
-        value:
-          cells
-            .map(value => plugins.getCellText(value, field))
-            .filter(Boolean)
-            .join("、") || null,
-      };
+    if (op === "show") {
+      const displayValues = cells.map(cell => plugins.getCellText(cell, field)).filter(Boolean);
+      return { values: cells, displayValues, value: displayValues.join("、") || null };
+    }
     const result = aggregate(
       op,
       cells.map(value => scalarOf(value, field, plugins))

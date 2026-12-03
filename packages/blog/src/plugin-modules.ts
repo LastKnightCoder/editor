@@ -4,6 +4,7 @@ import * as reactDomClient from "react-dom/client";
 import * as jsx from "react/jsx-runtime";
 import * as jsxDev from "react/jsx-dev-runtime";
 import * as ui from "@tau/ui";
+import * as uiCharts from "@tau/ui/charts";
 import * as sdk from "@tau/plugins";
 import { sourceEditorRuntime, inlineSourceRuntime, elementRuntime } from "@tau/editor/source";
 import { blogMediaRuntime } from "./media-runtime";
@@ -18,6 +19,7 @@ export const pluginModules: Readonly<Record<string, unknown>> = Object.freeze({
     ...blogMediaRuntime,
   }),
   "@tau/ui": ui,
+  "@tau/ui/charts": uiCharts,
   react,
   "react-dom": reactDom,
   "react-dom/client": reactDomClient,

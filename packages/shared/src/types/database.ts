@@ -57,14 +57,21 @@ export interface DatabaseDataChange {
 // ============ View Types ============
 
 /**
- * 数据表视图类型：内置五值为 BUILT_IN_VIEW_TYPES（"table" / "gallery" / "calendar" / "kanban" / "timeline"）；
+ * 数据表视图类型：内置六值为 BUILT_IN_VIEW_TYPES（"table" / "gallery" / "calendar" / "kanban" / "timeline" / "chart"）；
  * 扩展贡献的视图要求带命名空间（如 "acme.timeline"，含 "."），以免与内置及其它扩展冲突。
  * 持久化列 data_table_views.type 为 TEXT，不约束取值。
  */
 export type DataTableViewType = string;
 
 /** 内置视图类型（顺序即创建弹窗与类型下拉的展示顺序） */
-export const BUILT_IN_VIEW_TYPES = ["table", "gallery", "calendar", "kanban", "timeline"] as const;
+export const BUILT_IN_VIEW_TYPES = [
+  "table",
+  "gallery",
+  "calendar",
+  "kanban",
+  "timeline",
+  "chart",
+] as const;
 
 export interface GalleryViewConfig {
   coverType: "detail" | "image";
@@ -111,6 +118,48 @@ export interface TimelineViewConfig {
   colorColumnId?: string;
   zoom?: TimelineZoom;
   showSidebar?: boolean;
+}
+
+export type ChartViewKind =
+  | "bar"
+  | "line"
+  | "combo"
+  | "donut"
+  | "scatter"
+  | "radar"
+  | "funnel"
+  | "treemap"
+  | "heatmap"
+  | "kpi";
+
+export type ChartDateBucket = "day" | "week" | "month" | "quarter" | "year";
+
+export type ChartAggOp = "count" | "sum" | "avg" | "min" | "max" | "median";
+
+export type ChartSortMode = "desc" | "asc" | "label";
+
+export interface ChartViewConfig {
+  kind?: ChartViewKind;
+  dimensionColumnId?: string;
+  scatterXColumnId?: string;
+  scatterYColumnId?: string;
+  heatmapDateColumnId?: string;
+  dateBucket?: ChartDateBucket;
+  agg?: ChartAggOp;
+  valueColumnId?: string;
+  splitColumnId?: string;
+  secondaryValueColumnId?: string;
+  sizeColumnId?: string;
+  sort?: ChartSortMode;
+  horizontal?: boolean;
+  stacked?: boolean;
+  area?: boolean;
+  solidPie?: boolean;
+  showLabels?: boolean;
+  showReferenceLine?: boolean;
+  heatmapWeeks?: number;
+  kpiTarget?: number;
+  configCollapsed?: boolean;
 }
 
 export type TableRowHeight = "compact" | "medium" | "tall";

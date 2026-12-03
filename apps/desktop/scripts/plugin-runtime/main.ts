@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain } from "electron";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import assert from "node:assert/strict";
 import localModule from "../../src-electron/main/modules/plugin-local";
@@ -31,6 +31,7 @@ app
   .then(async () => {
     app.dock?.hide();
     await localModule.init();
+    ipcMain.handle("get-home-dir", () => directory);
     ipcMain.handle("module-init:init-module", () => ({ success: true }));
     // 验收不访问插件门户，目录与社区接口按离线处理。
     for (const channel of ["catalog", "release", "versions", "community"]) {
@@ -47,10 +48,10 @@ app
         preload: path.join(directory, "preload.cjs"),
       },
     });
+    window.webContents.on("console-message", event => {
+      if (event.level === "error") console.error("[plugin-runtime]", event.message);
+    });
     await window.loadFile(path.join(directory, "index.html"));
-    await window.webContents.executeJavaScript(
-      await readFile(path.join(directory, "renderer.js"), "utf8")
-    );
     const { run, wait, click, menu, text } = createDriver(window);
     type Snapshot = {
       plugins: { id: string; state: string; version: string }[];
@@ -199,13 +200,18 @@ app
       await click("启用 计数器示例");
       await stateIs(COUNTER, "active");
     } else if (phase === "missing" || phase === "incompatible") {
-      // 包不可用的插件不进入宿主，只作为问题展示，且不影响其他插件。
-      assert.equal(await plugin(COUNTER), undefined);
-      assert.equal((await snapshot()).issues.length, 1);
+      if (phase === "missing") {
+        // 发现阶段只读清单；丢失代码在激活加载时才暴露。
+        await stateIs(COUNTER, "failed");
+        assert.match((await snapshot()).errors[COUNTER] ?? "", /main\.js/);
+      } else {
+        assert.equal(await plugin(COUNTER), undefined);
+        assert.equal((await snapshot()).issues.length, 1);
+        await text("需要处理");
+      }
       await stateIs(OTHER, "active");
       assert.equal((await snapshot()).commands.length, 1);
       assert.equal((await snapshot()).styles, 1);
-      await text("需要处理");
     } else if (phase.startsWith("recover-")) {
       if (phase === "recover-cleanup") {
         assert.equal((await plugin(COUNTER))?.state, "disabled");

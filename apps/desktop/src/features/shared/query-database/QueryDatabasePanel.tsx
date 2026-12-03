@@ -36,6 +36,7 @@ import {
   initialQueryPresentation,
   toQueryDataset,
   queryViewReferences,
+  pruneMissingChartFields,
   type QueryPresentation,
 } from "./presentation";
 import { locateQueryError, starterQuery, summarizeQuery } from "./summary";
@@ -336,7 +337,7 @@ export function QueryDatabasePanel({
       return children.length ? { ...group, children } : null;
     };
     applyViewConfig({
-      ...config,
+      ...pruneMissingChartFields(config, missing),
       filters: pruneFilters(config.filters ?? null),
       sorts: config.sorts.filter(sort => !missing.has(sort.fieldId)),
       groupBy: config.groupBy && missing.has(config.groupBy.fieldId) ? null : config.groupBy,

@@ -2,8 +2,16 @@ import PluginManager from "../../PluginManager";
 import { builtInPlugins } from "../../plugins";
 import type { CellPlugin } from "../../types";
 import { assert, describe, expect, it } from "vitest";
-import { CalendarDays, GanttChart, LayoutGrid, SquareKanban, Table2 } from "lucide-react";
+import {
+  BarChart3,
+  CalendarDays,
+  GanttChart,
+  LayoutGrid,
+  SquareKanban,
+  Table2,
+} from "lucide-react";
 import CalendarView from "../CalendarView";
+import ChartView from "../ChartView";
 import GalleryView from "../GalleryView";
 import KanbanView from "../KanbanView";
 import TableView from "../TableView";
@@ -12,7 +20,14 @@ import { builtInViewDefinitions } from "../builtInViews";
 import { ViewRegistry } from "../ViewRegistry";
 
 // 与 @tau/shared 的 BUILT_IN_VIEW_TYPES 字面量对账（边界脚本禁止本包运行时导入 shared 值）
-const SHARED_BUILT_IN_VIEW_TYPES = ["table", "gallery", "calendar", "kanban", "timeline"] as const;
+const SHARED_BUILT_IN_VIEW_TYPES = [
+  "table",
+  "gallery",
+  "calendar",
+  "kanban",
+  "timeline",
+  "chart",
+] as const;
 
 describe("内置视图定义", () => {
   it("顺序与名称与创建弹窗的既有展示一致，并与 shared 的内置清单对账", () => {
@@ -25,6 +40,7 @@ describe("内置视图定义", () => {
       "日历",
       "看板",
       "时间轴",
+      "图表",
     ]);
   });
 
@@ -38,6 +54,7 @@ describe("内置视图定义", () => {
       calendar: { Component: CalendarView, icon: CalendarDays },
       kanban: { Component: KanbanView, icon: SquareKanban },
       timeline: { Component: TimelineView, icon: GanttChart },
+      chart: { Component: ChartView, icon: BarChart3 },
     } as const;
     for (const definition of builtInViewDefinitions) {
       expect(definition.Component).toBe(expected[definition.type as "table"].Component);
@@ -83,15 +100,18 @@ describe("内置视图定义", () => {
     });
   });
 
-  it("table 与 gallery 无必需列、无创建配置；gallery/calendar/kanban/timeline 有专属配置面板", () => {
+  it("table 与 gallery 无必需列、无创建配置；gallery/calendar/kanban/timeline/chart 有专属配置面板", () => {
     for (const type of ["table", "gallery"] as const) {
       const definition = builtInViewDefinitions.find(item => item.type === type)!;
       expect(definition.requiredColumn).toBeUndefined();
       expect(definition.createOptions).toBeUndefined();
     }
+    const chart = builtInViewDefinitions.find(item => item.type === "chart")!;
+    expect(chart.requiredColumn).toBeUndefined();
+    expect(chart.createOptions?.()).toStrictEqual({ kind: "bar" });
     const table = builtInViewDefinitions.find(item => item.type === "table")!;
     expect(table.OptionsPanel).toBeUndefined();
-    for (const type of ["gallery", "calendar", "kanban", "timeline"] as const) {
+    for (const type of ["gallery", "calendar", "kanban", "timeline", "chart"] as const) {
       const definition = builtInViewDefinitions.find(item => item.type === type)!;
       expect(definition.OptionsPanel).toBeDefined();
     }
@@ -118,6 +138,7 @@ describe("ViewRegistry", () => {
       "calendar",
       "kanban",
       "timeline",
+      "chart",
     ]);
     expect(registry.get("nonexistent")).toBeUndefined();
     expect(registry.has("nonexistent")).toBe(false);

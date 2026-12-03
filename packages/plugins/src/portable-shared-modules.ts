@@ -1,5 +1,6 @@
 import * as plugins from "./index";
 import * as ui from "@tau/ui";
+import * as uiCharts from "@tau/ui/charts";
 import * as react from "react";
 import * as reactDom from "react-dom";
 import * as reactDomClient from "react-dom/client";
@@ -10,6 +11,7 @@ import * as jsxDev from "react/jsx-dev-runtime";
 export const portableSharedPluginModules = Object.freeze({
   "@tau/plugins": plugins,
   "@tau/ui": ui,
+  "@tau/ui/charts": uiCharts,
   react,
   "react-dom": reactDom,
   "react-dom/client": reactDomClient,

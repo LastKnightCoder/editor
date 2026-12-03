@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- 此文件验证作者声明，不作为热更新组件入口。 */
 import { usePluginEnvironment, type PluginContext, type PluginPageProps } from "@tau/plugins";
 import { AnchoredPanel, Button, ConfirmDialog, Popover, SettingRow, TimeField } from "@tau/ui";
+import { Sparkline } from "@tau/ui/charts";
 import type { PublishSettings } from "@tau/plugins/publish-data";
 import {
   validatePortablePluginManifest,
@@ -32,6 +33,7 @@ export function floatingUiContract(
   const avoid = () => anchor?.getBoundingClientRect() ?? null;
   return (
     <>
+      <Sparkline data={[1, 2, 3]} />
       <AnchoredPanel anchor={anchor} avoid={avoid} followAnchor>
         选项
       </AnchoredPanel>

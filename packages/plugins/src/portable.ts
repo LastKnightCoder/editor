@@ -93,6 +93,7 @@ export const PORTABLE_SHARED_MODULES = [
   "@tau/plugins",
   "@tau/plugins/whiteboard",
   "@tau/ui",
+  "@tau/ui/charts",
   "react",
   "react-dom",
   "react-dom/client",

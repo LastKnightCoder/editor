@@ -2692,12 +2692,18 @@ importers:
       '@tau/themes':
         specifier: workspace:*
         version: link:../themes
+      '@zumer/snapdom':
+        specifier: ^2.0.1
+        version: 2.24.15
       ahooks:
         specifier: ^3.7.8
         version: 3.10.0(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
+      echarts:
+        specifier: ^6.0.0
+        version: 6.1.0
       gsap:
         specifier: ^3.12.5
         version: 3.14.2

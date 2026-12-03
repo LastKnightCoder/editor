@@ -59,5 +59,19 @@
   "color.gray": "灰",
   "color.blue": "藍",
   "color.purple": "紫",
-  "rating.label": "評分"
+  "rating.label": "評分",
+  "charts.emptyTitle": "暫無圖表資料",
+  "charts.emptyHint": "調整篩選條件或新增資料後自動產生",
+  "charts.exportFailed": "圖片匯出失敗，請再試一次",
+  "charts.exportPng": "匯出 PNG",
+  "charts.total": "合計",
+  "charts.other": "其他",
+  "charts.loading": "正在載入圖表…",
+  "charts.change": "變動",
+  "charts.balance": "目前結餘",
+  "charts.funnelShare": "占最大階段",
+  "charts.funnelPrevious": "較上一階段",
+  "charts.data": "資料",
+  "charts.size": "大小",
+  "charts.renderFailed": "圖表載入失敗"
 }

@@ -13,7 +13,7 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 - 入口：`Database.tsx`——装配扩展（`extensions.ts` 的 installDatabaseExtensions）、创建 Zustand store、绑定键盘/列宽事件、渲染视图与 tabs。
 - 状态：`DatabaseStore.ts`——单一数据源（columns/rows/views/viewConfig/history/selection/query/projection）。
 - 插件：`plugins/*`——内置列类型、过滤/排序/分组/搜索策略、beforeSave/afterLoad；公式引擎在 `core/formula/*`。
-- 视图：`views/TableView | GalleryView | CalendarView | KanbanView`——同源数据（store 内统一投影）不同呈现；类型元数据在 `views/registry.ts`，组件映射在 `views/components.ts`。
+- 视图：`views/TableView | GalleryView | CalendarView | KanbanView | TimelineView | ChartView`——同源数据（store 内统一投影）不同呈现；各视图通过 `definition.ts` 合并声明组件、配置面板和投影行为，`views/builtInViews.ts` 汇总内置定义，`ViewRegistry` 管理实例注册表。
 - 组件：`components/RowDetailModal`、`components/FormulaBuilder`、`ViewTabs`、`FilterPanel/GroupPanel/SortPanel`、`ViewTypeSelectModal` 等。
 - Hook：`hooks/*`（单元格编辑、列宽、可见列、键盘导航、校验、行详情开合）。
 - 常量：`constants/select.ts` 的 SELECT_COLORS 与 `@tau/ui` Tag 七色板对应。
@@ -73,7 +73,8 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 - **画廊**：响应式列数（ResizeObserver，最小 320px，1~6 列）+ 以卡片行为虚拟项；分组头用插件 Renderer + 计数；分组下新增行继承分组字段值；封面正文/资源预览由宿主 GalleryCover 插槽提供。
 - **日历**：依赖声明 capabilities.date 的日期列（isRange 决定 endDate）；行映射为事件（title 取主列）；点击日期/拖拽区间创建行。
 - **看板**：依赖声明 capabilities.singleOption 的单选列；分组键 optionId，未设置/未知归「未分类」；列顺序 kanbanConfig.columnOrder 持久化；行拖拽更新 rowOrder 与分组字段。
-- 视图管理：ViewTabs 处理切换、拖拽排序、内联重命名、ConfirmDialog 删除、ViewTypeSelectModal 创建（类型卡片与必填列校验由 views/registry.ts 元数据驱动）；创建时复制当前配置并附加专属配置。
+- **图表**：`ChartView` 消费筛选后的投影，聚合层保留数值精度并提供稳定系列 key 与下钻成员；分组维度、散点 X/Y 和热力日期字段分别保存在 `viewOptions.chart`。图表在展开分类与系列的成员交集前检查展示预算，超限时提示筛选；KPI 仍使用完整统计。缺失值与同名文本分别分桶，下钻成员按页显示。原始多值维度按成员拆项，同一行在同一类别与系列中只记一次；跨类别的合计表示类别归属数量，可能大于原始记录数。
+- 视图管理：ViewTabs 处理切换、拖拽排序、内联重命名、ConfirmDialog 删除、ViewTypeSelectModal 创建（类型卡片与必填列校验由视图定义驱动）；创建时复制当前配置并附加专属配置。只有使用通用分组的视图提供分组工具，`grouping: "none"`、`"view"` 与自定义分组视图不消费通用 groupBy。
 
 ## 交互
 
@@ -96,7 +97,7 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 
 **新列类型**：实现 CellPlugin（Renderer 必需、Editor 可选）；需要持久化格式转换提供 beforeSave/afterLoad；需要作为日历/看板/封面列时声明 capabilities；在 plugins/index.ts 注册到 builtInPlugins，或业务专属字段经宿主扩展 fieldTypes 贡献（不必进包）；自定义筛选在插件 filters 加操作符与初始值（operator 文本唯一）。
 
-**新视图类型**：扩展 @tau/shared 的 DataTableView.type 与 TableViewConfig；新视图组件（参考 Table/Gallery）透传 pluginManager/theme/readonly 与行列回调；在 views/registry.ts 登记类型元数据、views/components.ts 注册组件映射（创建弹窗由注册表驱动，不在 ViewTabs/Database.tsx 加分支）；持久化专属配置到 viewConfig 并经 onUpdateView 回写。
+**新视图类型**：声明 `DatabaseViewDefinition`，组件参考 Table/Gallery 透传 pluginManager/theme/readonly 与行列回调；内置定义加入 `views/builtInViews.ts`，扩展定义由实例注册表装配。创建弹窗由注册表驱动，不在 ViewTabs/Database.tsx 加类型分支；专属配置保存到 `viewConfig.viewOptions[type]`。
 
 ## 排查与调试
 

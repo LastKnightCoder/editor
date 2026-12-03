@@ -3,6 +3,7 @@ const contentProtocols = new Set([
   "packages/db-schema/content-metrics.ts",
   "packages/db-schema/data-versions.ts",
   "packages/db-schema/content-contracts.ts",
+  "packages/db-schema/content-import.ts",
 ]);
 
 export function assertBlogRuntimeInputs(inputs) {

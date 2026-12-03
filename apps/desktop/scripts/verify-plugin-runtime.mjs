@@ -1,11 +1,12 @@
 import { build } from "esbuild";
+import { build as buildVite } from "vite";
 import { mkdtemp, rm, writeFile, cp, mkdir, readFile, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
-import { mainBuildOptions, rendererBuildOptions } from "./plugin-runtime/esbuild-options.mjs";
+import { mainBuildOptions } from "./plugin-runtime/esbuild-options.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 if (process.argv.length < 8) throw new Error("需要两个插件及升级、失败、挂起和清理故障构建目录");
@@ -35,16 +36,31 @@ try {
       external: ["electron"],
       logLevel: "error",
     }),
-    build(
-      rendererBuildOptions(root, {
-        entry: "scripts/plugin-runtime/renderer.tsx",
-        outfile: path.join(directory, "renderer.js"),
-      })
-    ),
+    buildVite({
+      root,
+      configFile: false,
+      define: { "process.env.NODE_ENV": JSON.stringify("production") },
+      base: "./",
+      resolve: {
+        alias: { "@": path.join(root, "src") },
+        dedupe: ["react", "react-dom", "slate", "slate-dom", "slate-react", "react-dnd"],
+      },
+      logLevel: "error",
+      build: {
+        outDir: path.join(directory, "renderer"),
+        minify: false,
+        lib: {
+          entry: path.join(root, "scripts/plugin-runtime/renderer.tsx"),
+          formats: ["es"],
+          fileName: () => "renderer.js",
+          cssFileName: "renderer",
+        },
+      },
+    }),
   ]);
   await writeFile(
     path.join(directory, "index.html"),
-    '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div></body></html>'
+    '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="./renderer/renderer.css"><script type="module" src="./renderer/renderer.js"></script></head><body><div id="root"></div></body></html>'
   );
   const env = {
     ...process.env,

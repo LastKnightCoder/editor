@@ -12,6 +12,7 @@ import {
   type ContentEditorKit,
 } from "@tau/plugins";
 import { createElement } from "react";
+import { BarChart, type ComboChartProps, type DonutChartProps } from "@tau/ui/charts";
 import type {
   PluginContext,
   PluginExcerptItem,
@@ -27,6 +28,27 @@ import type {
   PluginEntityPanelProps,
   PluginSidebarItemHandle,
 } from "@tau/plugins";
+
+export function checkChartContract() {
+  const combo: ComboChartProps<{ category: string; amount: number }> = {
+    data: [],
+    xKey: "category",
+    barSeries: [{ key: "amount" }],
+    lineSeries: [],
+    leftValueFormatter: value => "¥" + value,
+    rightValueFormatter: value => value * 100 + "%",
+  };
+  const inspect: NonNullable<DonutChartProps["onDatumClick"]> = ({ datums }) => {
+    const total: number = datums.reduce((sum, datum) => sum + datum.value, 0);
+    console.log(total);
+  };
+  void [combo, inspect];
+  return createElement(BarChart<{ category: string; amount: number }>, {
+    data: [],
+    xKey: "category",
+    series: [{ key: "amount" }],
+  });
+}
 
 export function checkPageContextContract({ pageContext }: PluginPageProps) {
   const api: PluginPageContext = pageContext;

@@ -191,7 +191,7 @@ function readSiteFields(
       return Object.freeze({
         ...base,
         type: "switch",
-        ...(item.default === undefined ? {} : { default: item.default }),
+        ...(typeof item.default === "boolean" ? { default: item.default } : {}),
       });
     }
     const fallback = optionalText(item.default, "默认值");

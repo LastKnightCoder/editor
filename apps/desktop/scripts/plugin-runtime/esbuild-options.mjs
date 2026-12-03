@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 
 /** 与 vite.config.mts 的主进程 external 一致：原生或体积大的运行时依赖不进包。 */
@@ -78,7 +77,7 @@ export function rendererBuildOptions(desktop, { entry, outfile, stubs = {}, dev 
 
 /** 主进程（输出 .mjs）：应用目录指向临时目录；产物不在工作区内，外部依赖改写为绝对路径以便运行时 require。 */
 export function mainBuildOptions(desktop, { entry, outfile, stubs = {} }) {
-  const require = createRequire(path.join(desktop, "package.json"));
+  const resolvingExternal = Symbol("resolving-external");
   const externals = new RegExp(`^(${RUNTIME_EXTERNALS.map(escape).join("|")})(/.*)?$`);
   return {
     entryPoints: [path.join(desktop, entry)],
@@ -98,10 +97,17 @@ export function mainBuildOptions(desktop, { entry, outfile, stubs = {} }) {
         name: "runtime-externals",
         setup(build) {
           build.onResolve({ filter: /^electron$/ }, () => ({ path: "electron", external: true }));
-          build.onResolve({ filter: externals }, args => ({
-            path: require.resolve(args.path),
-            external: true,
-          }));
+          build.onResolve({ filter: externals }, async args => {
+            if (args.pluginData === resolvingExternal) return;
+            const resolved = await build.resolve(args.path, {
+              kind: args.kind,
+              resolveDir: desktop,
+              pluginData: resolvingExternal,
+            });
+            return resolved.errors.length
+              ? { errors: resolved.errors }
+              : { path: resolved.path, external: true };
+          });
         },
       },
       viteCompat({

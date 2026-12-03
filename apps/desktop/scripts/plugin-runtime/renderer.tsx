@@ -12,6 +12,9 @@ import "../../src/features/plugins/pages/plugins.page";
 import "../../src/features/plugins/pages/plugin-detail.page";
 import "../../src/features/plugins/pages/plugin-page.page";
 
+import { I18nRuntimeProvider } from "@tau/i18n/react";
+import { desktopI18n } from "../../src/app/i18n/runtime";
+
 const COUNTER = "example.external-counter";
 const container = document.getElementById("root");
 if (!container) throw new Error("验证容器缺失");
@@ -98,11 +101,13 @@ export function Harness({ workspaceId }: { workspaceId: string }) {
 async function mountWorkspace(name: string) {
   const workspaceId = await getPluginWorkspace(name);
   root.render(
-    <QueryClientProvider key={workspaceId} client={new QueryClient()}>
-      <PageProvider initialKey="plugins" initialParams={{ tab: "installed" }}>
-        <Harness workspaceId={workspaceId} />
-      </PageProvider>
-    </QueryClientProvider>
+    <I18nRuntimeProvider runtime={desktopI18n}>
+      <QueryClientProvider key={workspaceId} client={new QueryClient()}>
+        <PageProvider initialKey="plugins" initialParams={{ tab: "installed" }}>
+          <Harness workspaceId={workspaceId} />
+        </PageProvider>
+      </QueryClientProvider>
+    </I18nRuntimeProvider>
   );
 }
 void mountWorkspace("runtime-verification");

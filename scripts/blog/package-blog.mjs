@@ -161,25 +161,33 @@ const program = ts.createProgram(
   sources.map(file => file.fileName),
   options
 );
-const result = program.emit(
-  undefined,
-  (_name, text, _bom, _error, sourceFiles) => {
-    if (sourceFiles?.length === 1) declarations.set(path.resolve(sourceFiles[0].fileName), text);
-  },
-  undefined,
-  true
-);
-if (result.emitSkipped)
-  throw new Error(
-    ts.formatDiagnosticsWithColorAndContext(
-      [...ts.getPreEmitDiagnostics(program), ...result.diagnostics],
-      {
+function checkDiagnostics(diagnostics) {
+  if (diagnostics.length)
+    throw new Error(
+      ts.formatDiagnosticsWithColorAndContext(diagnostics, {
         getCanonicalFileName: value => value,
         getCurrentDirectory: () => root,
         getNewLine: () => "\n",
-      }
-    )
+      })
+    );
+}
+checkDiagnostics(ts.getPreEmitDiagnostics(program));
+for (const source of program.getSourceFiles()) {
+  if (
+    !isWorkspaceSource(source.fileName) ||
+    source.isDeclarationFile ||
+    source.fileName.endsWith(".json")
+  )
+    continue;
+  const emitted = program.emit(
+    source,
+    (_name, text) => declarations.set(path.resolve(source.fileName), text),
+    undefined,
+    true
   );
+  checkDiagnostics(emitted.diagnostics);
+  if (emitted.emitSkipped) throw new Error(`缺少类型声明：${source.fileName}`);
+}
 const dependencies = { "@types/react": "19.2.0", "@types/react-dom": "19.2.0" };
 const visited = new Set();
 const targetOf = source =>
@@ -188,15 +196,22 @@ const targetOf = source =>
     .relative(root, source)
     .split(path.sep)
     .join("/")
-    .replace(/\.(?:tsx?|jsx?)$/, ".d.ts");
+    .replace(/\.(?:tsx?|jsx?|json)$/, ".d.ts");
 async function copyDeclaration(source) {
   if (visited.has(source)) return;
   visited.add(source);
-  const text =
-    declarations.get(path.resolve(source)) ??
-    (source.endsWith(".d.ts") ? await readFile(source, "utf8") : undefined);
+  const text = source.endsWith(".json")
+    ? `declare const value: ${JSON.stringify(JSON.parse(await readFile(source, "utf8")))};\nexport default value;\n`
+    : (declarations.get(path.resolve(source)) ??
+      (source.endsWith(".d.ts") ? await readFile(source, "utf8") : undefined));
   if (!text) throw new Error(`缺少类型声明：${source}`);
-  const ast = ts.createSourceFile(source, text, ts.ScriptTarget.Latest, true);
+  const ast = ts.createSourceFile(
+    targetOf(source),
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS
+  );
   const edits = [],
     pending = [];
   function visit(node) {

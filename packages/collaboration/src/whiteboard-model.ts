@@ -865,15 +865,10 @@ export class WhiteboardModel {
             trial.contracts.set(command.contractId, structuredClone(contract));
           }
           // 原锚点只影响真实父级的顺序，载荷候选不复制既有兄弟。
-          trial.execute(
-            [
-              {
-                ...plan,
-                command: { ...structuredClone(command), beforeId: undefined, afterId: undefined },
-              },
-            ],
-            null
-          );
+          const trialCommand = structuredClone(command);
+          delete trialCommand.beforeId;
+          delete trialCommand.afterId;
+          trial.execute([{ ...plan, command: trialCommand }], null);
           created.add(plan.id);
           if (this.creations.has(plan.creation) || usedCreations.has(plan.creation))
             throw new Error("白板创建身份重复");

@@ -18,7 +18,8 @@ const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 function property(value: unknown, depth = 0): ImportProperty {
   if (depth > 12) throw new Error("来源信息嵌套过深");
-  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (value === null) return null;
+  if (typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (Array.isArray(value)) return value.map(item => property(item, depth + 1));
   if (object(value) && [Object.prototype, null].includes(Object.getPrototypeOf(value))) {

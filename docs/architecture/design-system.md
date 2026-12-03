@@ -35,6 +35,8 @@
 
 公共原语和纯视觉模式位于 `packages/ui`；单域业务件归功能域，跨域业务件归应用共享组件。组件、hooks 与 `cn` 经 `@tau/ui` 根入口使用，主题经 `@tau/themes` 对应入口使用。
 
+图表经 `@tau/ui/charts` 独立入口使用，插件作者 SDK 与各内容宿主提供相同子入口。ECharts 运行时仅在画布挂载后加载，纯 SVG 消费者与无界面模块求值不启动图表实例；公共 API 见 [UI 包](/packages/ui/README.md#图表)。
+
 Tailwind 工具类是组件样式载体。根 reset、动画、主题数据块和工具类不能表达的复杂伪元素或全局状态使用手写 CSS。需要让调用方覆盖默认类时使用 `cn()`；自定义尺度与类合并规则需要保持一致。
 
 颜色、字体、字号、圆角和动效的取值由主题包维护。字体设置、正文留白和局部编辑器主题由宿主桥接，见 [Page 协议](./desktop/page-protocol.md)。公共组件的焦点、关闭与 Portal 契约见 [桌面交互](./desktop/ui-interaction.md#浮层与焦点)。

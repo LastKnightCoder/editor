@@ -29,6 +29,7 @@ export const PLUGIN_SHARED_MODULES = [
   "@tau/plugins/whiteboard",
   "@tau/plugins/sync",
   "@tau/ui",
+  "@tau/ui/charts",
   "react",
   "react-dom",
   "react-dom/client",

@@ -20,7 +20,7 @@ afterEach(async () => {
   host?.remove();
 });
 
-const buildFixture = () => {
+const buildFixture = (type: "table" | "chart" = "table") => {
   const pluginManager = new PluginManager();
   pluginManager.registerPlugins(builtInPlugins as never);
 
@@ -48,7 +48,7 @@ const buildFixture = () => {
     {
       id: 1,
       name: "全部卡片",
-      type: "table",
+      type,
       order: 0,
       config: viewConfig,
     },
@@ -58,7 +58,10 @@ const buildFixture = () => {
   return { pluginManager, store };
 };
 
-const renderViewTabs = (fixture = buildFixture()) => {
+const renderViewTabs = (
+  fixture = buildFixture(),
+  permissions: { readonly?: boolean; allowViewEditing?: boolean } = {}
+) => {
   const { pluginManager, store } = fixture;
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -67,7 +70,7 @@ const renderViewTabs = (fixture = buildFixture()) => {
     root!.render(
       <DndProvider backend={HTML5Backend}>
         <DatabaseContext.Provider value={store}>
-          <ViewTabs pluginManager={pluginManager} theme="light" />
+          <ViewTabs pluginManager={pluginManager} theme="light" {...permissions} />
         </DatabaseContext.Provider>
       </DndProvider>
     );
@@ -92,6 +95,28 @@ const setInputValue = (input: HTMLInputElement, value: string) => {
 };
 
 describe("ViewTabs 工具栏", () => {
+  it.each([false, true])("数据只读时图表页签编辑入口服从 allowViewEditing=%s", allowViewEditing => {
+    renderViewTabs(buildFixture("chart"), { readonly: true, allowViewEditing });
+    const tabActions = host.querySelector('button[title="视图操作"]');
+    expect(Boolean(tabActions)).toBe(allowViewEditing);
+    if (tabActions) {
+      click(tabActions);
+      expect(document.querySelector('[role="menuitem"][data-label="编辑"]')).not.toBeNull();
+    }
+  });
+  it("禁用通用分组的图表视图在宽屏和折叠菜单均不提供分组操作", async () => {
+    const fixture = buildFixture("chart");
+    renderViewTabs(fixture);
+    expect(pill("分组")).toBeNull();
+    const trigger = pill("筛选、排序与分组");
+    if (!trigger) throw new Error("折叠工具栏入口未挂载");
+    click(trigger);
+    expect(
+      Array.from(document.querySelectorAll('[role="menuitem"]')).some(
+        item => item.textContent?.trim() === "分组"
+      )
+    ).toBe(false);
+  });
   it("冻结档位跟随实际可见列，隐藏列后保持配置偏好并保留其他表格选项", async () => {
     const fixture = buildFixture();
     fixture.store.getState().editColumn("update_time", { hidden: true });

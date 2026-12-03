@@ -73,13 +73,13 @@ const click = (el: Element) =>
   });
 
 describe("ViewTypeSelectModal（注册表驱动）", () => {
-  it("五类视图按注册表顺序展示，候选列充足时全部可选", () => {
+  it("六类视图按注册表顺序展示，候选列充足时全部可选", () => {
     renderModal(withCapabilities());
 
     const names = Array.from(document.body.querySelectorAll("span.text-tau-body"))
       .map(span => span.textContent)
       .filter(Boolean);
-    expect(names).toEqual(["表格", "画廊", "日历", "看板", "时间轴"]);
+    expect(names).toEqual(["表格", "画廊", "日历", "看板", "时间轴", "图表"]);
     for (const name of names) {
       expect(viewTypeCard(name!)!.hasAttribute("disabled")).toBe(false);
     }
