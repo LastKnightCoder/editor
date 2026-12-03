@@ -4,10 +4,18 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import dayjs from "dayjs";
 import { v4 as uuidv4 } from "uuid";
 import { useDatabaseStore, useRowDetail } from "../../hooks";
-import { RowData, ColumnDef, ColumnCellValue, CalendarViewConfig } from "../../types";
+import {
+  RowData,
+  ColumnDef,
+  ColumnCellValue,
+  CalendarViewConfig,
+  CalendarViewMode,
+} from "../../types";
 import { getViewOptions } from "../../core/viewOptions";
 import { DateValue, DatePluginConfig } from "../../plugins/DatePlugin";
 import MonthGrid from "./MonthGrid";
+import WeekGrid from "./WeekGrid";
+import { getIsoWeekNumber, getWeekDays } from "./weekModel";
 import RowDetailModal from "../../components/RowDetailModal";
 import ColumnEditModal from "../TableView/components/ColumnEditModal";
 import { Button, ConfirmDialog, cn } from "@tau/ui";
@@ -30,16 +38,27 @@ const CalendarView: React.FC<CalendarViewProps> = memo(
     const { t } = useDatabaseI18n();
     const [confirmDeleteRowId, setConfirmDeleteRowId] = useState<string | null>(null);
 
-    const { columns, viewConfig, addRow, addColumn, editColumn, columnWidths, deleteRow } =
-      useDatabaseStore(state => ({
-        columns: state.columns,
-        viewConfig: state.viewConfig,
-        addRow: state.addRow,
-        addColumn: state.addColumn,
-        editColumn: state.editColumn,
-        columnWidths: state.columnWidths,
-        deleteRow: state.deleteRow,
-      }));
+    const {
+      columns,
+      viewConfig,
+      addRow,
+      updateCellValue,
+      addColumn,
+      editColumn,
+      columnWidths,
+      deleteRow,
+      setViewOptions,
+    } = useDatabaseStore(state => ({
+      columns: state.columns,
+      viewConfig: state.viewConfig,
+      addRow: state.addRow,
+      updateCellValue: state.updateCellValue,
+      addColumn: state.addColumn,
+      editColumn: state.editColumn,
+      columnWidths: state.columnWidths,
+      deleteRow: state.deleteRow,
+      setViewOptions: state.setViewOptions,
+    }));
 
     const [currentDate, setCurrentDate] = useState(Date.now());
     const { detailRowId, openRowDetail, showRowDetail, closeRowDetail } =
@@ -52,6 +71,10 @@ const CalendarView: React.FC<CalendarViewProps> = memo(
 
     const calendar = getViewOptions<CalendarViewConfig>(viewConfig, "calendar");
     const dateColumnId = calendar?.dateColumnId;
+    const [localMode, setLocalMode] = useState<CalendarViewMode>();
+    const canEditView = !readonly || config?.allowViewEditing;
+    const mode = (!canEditView && localMode) || calendar?.mode || "month";
+    const weekStartsOn: 0 | 1 = calendar?.weekStartsOn ?? 1;
 
     // 找到日期列
     const dateColumn = useMemo(() => {
@@ -104,17 +127,60 @@ const CalendarView: React.FC<CalendarViewProps> = memo(
     const currentYear = dayjs(currentDate).year();
     const currentMonth = dayjs(currentDate).month() + 1;
 
-    const handlePreviousMonth = useMemoizedFn(() => {
-      setCurrentDate(dayjs(currentDate).subtract(1, "month").valueOf());
+    const handlePrevious = useMemoizedFn(() => {
+      setCurrentDate(
+        dayjs(currentDate)
+          .subtract(1, mode === "week" ? "week" : "month")
+          .valueOf()
+      );
     });
 
-    const handleNextMonth = useMemoizedFn(() => {
-      setCurrentDate(dayjs(currentDate).add(1, "month").valueOf());
+    const handleNext = useMemoizedFn(() => {
+      setCurrentDate(
+        dayjs(currentDate)
+          .add(1, mode === "week" ? "week" : "month")
+          .valueOf()
+      );
     });
 
     const handleToday = useMemoizedFn(() => {
       setCurrentDate(Date.now());
     });
+
+    const handleModeChange = useMemoizedFn((nextMode: CalendarViewMode) => {
+      if (nextMode === mode) return;
+      if (!canEditView) {
+        setLocalMode(nextMode);
+        return;
+      }
+      setViewOptions("calendar", {
+        ...calendar,
+        dateColumnId: calendar?.dateColumnId ?? dateColumn?.id,
+        mode: nextMode,
+      });
+    });
+
+    const handleEventReschedule = useMemoizedFn(
+      (rowId: string, nextStart: number, nextEnd: number | null) => {
+        if (readonly || !dateColumn || dateColumn.readonly) return;
+        const dateConfig = dateColumn.config as DatePluginConfig | undefined;
+        const nextValue: DateValue = {
+          start: nextStart,
+          end: dateConfig?.isRange ? nextEnd : nextStart,
+        };
+        updateCellValue(rowId, dateColumn.id, nextValue);
+      }
+    );
+
+    const weekSubtitle = useMemo(() => {
+      if (mode !== "week") return "";
+      const days = getWeekDays(currentDate, weekStartsOn);
+      const weekNum = getIsoWeekNumber(days[3].date);
+      return t("calendar.weekTitle", {
+        week: weekNum,
+        range: `${days[0].mdLabel} – ${days[6].mdLabel}`,
+      });
+    }, [mode, currentDate, weekStartsOn, t]);
 
     const handleEventClick = openRowDetail;
 
@@ -236,13 +302,15 @@ const CalendarView: React.FC<CalendarViewProps> = memo(
         >
           <div className="flex items-center gap-1">
             <button
-              onClick={handlePreviousMonth}
+              type="button"
+              onClick={handlePrevious}
               className="text-ink-2 hover:bg-hover hover:text-ink-1 grid size-7 place-items-center rounded-full transition-colors"
             >
               <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
             </button>
             <button
-              onClick={handleNextMonth}
+              type="button"
+              onClick={handleNext}
               className="text-ink-2 hover:bg-hover hover:text-ink-1 grid size-7 place-items-center rounded-full transition-colors"
             >
               <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
@@ -251,29 +319,75 @@ const CalendarView: React.FC<CalendarViewProps> = memo(
               {t("calendar.today")}
             </Button>
           </div>
-          <h2 className="text-ink-1 text-tau-title-lg font-semibold">
-            {t("calendar.title", {
-              year: currentYear,
-              monthName: t(`calendar.monthName.${currentMonth}` as DatabaseMessageKey),
-            })}
+          <h2 className="text-ink-1 text-tau-title-lg flex items-baseline gap-2 font-semibold">
+            <span>
+              {t("calendar.title", {
+                year: currentYear,
+                monthName: t(`calendar.monthName.${currentMonth}` as DatabaseMessageKey, {
+                  month: currentMonth,
+                }),
+              })}
+            </span>
+            {mode === "week" && weekSubtitle && (
+              <span className="text-ink-3 font-mono text-[12px] font-normal">{weekSubtitle}</span>
+            )}
           </h2>
-          <div className="w-32" /> {/* 占位，保持标题居中 */}
+          <div
+            role="tablist"
+            aria-label={t("calendar.mode.label")}
+            className="bg-hover inline-flex items-center gap-0.5 rounded-[9px] p-0.5"
+          >
+            {(["month", "week"] as const).map(item => (
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                aria-selected={mode === item}
+                onClick={() => handleModeChange(item)}
+                className={cn(
+                  "h-6 cursor-pointer rounded-[7px] px-2.5 text-[12px] transition-colors",
+                  mode === item
+                    ? "bg-surface text-ink-1 font-medium shadow-xs"
+                    : "text-ink-2 hover:text-ink-1"
+                )}
+              >
+                {t(item === "month" ? "calendar.mode.month" : "calendar.mode.week")}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* 月视图网格 */}
+        {/* 月视图 / 周视图网格 */}
         <div className="flex-1 overflow-hidden">
-          <MonthGrid
-            year={currentYear}
-            month={currentMonth}
-            events={calendarEvents}
-            theme={theme}
-            readonly={readonly || config?.allowAddRow === false || Boolean(dateColumn.readonly)}
-            dateConfig={dateColumn?.config as DatePluginConfig}
-            onEventClick={handleEventClick}
-            onDateClick={handleDateClick}
-            onDateRangeSelect={handleDateRangeSelect}
-            onEventDelete={handleEventDelete}
-          />
+          {mode === "week" ? (
+            <WeekGrid
+              currentDate={currentDate}
+              weekStartsOn={weekStartsOn}
+              events={calendarEvents}
+              columns={columns}
+              pluginManager={pluginManager}
+              theme={theme}
+              readonly={readonly || Boolean(dateColumn.readonly)}
+              allowAddRow={config?.allowAddRow !== false}
+              dateConfig={dateColumn?.config as DatePluginConfig}
+              onEventClick={handleEventClick}
+              onDateClick={handleDateClick}
+              onEventReschedule={handleEventReschedule}
+            />
+          ) : (
+            <MonthGrid
+              year={currentYear}
+              month={currentMonth}
+              events={calendarEvents}
+              theme={theme}
+              readonly={readonly || config?.allowAddRow === false || Boolean(dateColumn.readonly)}
+              dateConfig={dateColumn?.config as DatePluginConfig}
+              onEventClick={handleEventClick}
+              onDateClick={handleDateClick}
+              onDateRangeSelect={handleDateRangeSelect}
+              onEventDelete={handleEventDelete}
+            />
+          )}
         </div>
 
         {detailRowId && (

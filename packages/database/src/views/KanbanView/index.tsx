@@ -1,21 +1,23 @@
 import React, { memo, useState, useMemo, useEffect, useRef } from "react";
 import { useMemoizedFn } from "ahooks";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useDatabaseStore, useRowDetail } from "../../hooks";
-import {
-  RowData,
-  ColumnDef,
-  ColumnCellValue,
-  CellValue,
-  SelectOption,
-  KanbanViewConfig,
-} from "../../types";
+import { RowData, ColumnDef, ColumnCellValue, CellValue, KanbanViewConfig } from "../../types";
 import { getViewOptions } from "../../core/viewOptions";
+import type { KanbanCardDragItem } from "./KanbanCard";
 import KanbanColumn from "./KanbanColumn";
 import RowDetailModal from "../../components/RowDetailModal";
 import ColumnEditModal from "../TableView/components/ColumnEditModal";
-import { cn, ConfirmDialog } from "@tau/ui";
+import { cn, ConfirmDialog, Tag } from "@tau/ui";
 import { v4 as uuidv4 } from "uuid";
 import { resolveKanbanCardDisplay, createCardFieldPredicate } from "./cardDisplayConfig";
+import {
+  buildKanbanSwimlanes,
+  isKanbanGroupableColumn,
+  isKanbanGroupReadonly,
+  kanbanGroupKindOf,
+  resolveKanbanDropValue,
+} from "./grouping";
 import type { DatabaseViewComponentProps } from "../types";
 import { useDatabaseI18n } from "../../i18n";
 
@@ -25,12 +27,16 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
   ({ pluginManager, theme, readonly, onRowDetailOpen, onRowAdd, onRowDelete, config }) => {
     const { t } = useDatabaseI18n();
     const [confirmDeleteRowId, setConfirmDeleteRowId] = useState<string | null>(null);
+    const [collapsedSwimlanes, setCollapsedSwimlanes] = useState<Set<string>>(() => new Set());
 
     const {
       columns,
+      rows,
+      related,
       viewConfig,
       addRow,
       updateCellValue,
+      updateCells,
       addColumn,
       editColumn,
       columnWidths,
@@ -39,9 +45,12 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
       deleteRow,
     } = useDatabaseStore(state => ({
       columns: state.columns,
+      rows: state.rows,
+      related: state.related,
       viewConfig: state.viewConfig,
       addRow: state.addRow,
       updateCellValue: state.updateCellValue,
+      updateCells: state.updateCells,
       addColumn: state.addColumn,
       editColumn: state.editColumn,
       columnWidths: state.columnWidths,
@@ -74,10 +83,18 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
 
     const kanban = getViewOptions<KanbanViewConfig>(viewConfig, "kanban");
     const groupColumnId = kanban?.groupColumnId;
+    const swimlaneColumnId = kanban?.swimlaneColumnId;
 
-    const groupColumn = useMemo(() => {
-      return columns.find(col => col.id === groupColumnId);
-    }, [columns, groupColumnId]);
+    const groupColumn = useMemo(
+      () => columns.find(col => col.id === groupColumnId),
+      [columns, groupColumnId]
+    );
+    const swimlaneColumn = useMemo(() => {
+      if (!swimlaneColumnId || swimlaneColumnId === groupColumnId) return undefined;
+      const found = columns.find(col => col.id === swimlaneColumnId);
+      return found && isKanbanGroupableColumn(found, pluginManager) ? found : undefined;
+    }, [columns, swimlaneColumnId, groupColumnId, pluginManager]);
+
     const primaryColumn = useMemo(() => columns.find(column => column.isPrimary), [columns]);
     const isBooleanColumn = useMemoizedFn((column: ColumnDef) =>
       pluginManager.hasCapability(column.type, "boolean")
@@ -100,20 +117,57 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
     const projection = useDatabaseStore(state => state.projection);
     const groupedData = projection.groups;
 
-    const handleAddCard = useMemoizedFn((groupValue: CellValue) => {
-      if (!groupColumnId) return;
+    const groupKind = groupColumn ? kanbanGroupKindOf(groupColumn, pluginManager) : null;
+    const groupReadonly = groupColumn ? isKanbanGroupReadonly(groupColumn, pluginManager) : true;
+    const allowColumnReorder =
+      groupKind === "select" || groupKind === "boolean" || groupKind === "relation";
 
-      const newRowData: Partial<RowData> = {
-        [groupColumnId]: groupValue,
-      };
+    const swimlanes = useMemo(() => {
+      if (!swimlaneColumn) return null;
+      return buildKanbanSwimlanes(
+        groupedData,
+        swimlaneColumn,
+        columns,
+        pluginManager,
+        related,
+        rows
+      );
+    }, [groupedData, swimlaneColumn, columns, pluginManager, related, rows]);
 
-      // 如果提供了自定义回调，调用它而不是默认行为
+    const rowMap = useMemo(() => new Map(rows.map(r => [r.id, r])), [rows]);
+
+    const handleAddCard = useMemoizedFn((groupValue: CellValue, swimlaneValue?: CellValue) => {
+      if (!groupColumn || groupReadonly) return;
+      const cellVal = resolveKanbanDropValue(
+        groupColumn,
+        groupValue,
+        null,
+        pluginManager,
+        kanban?.dateBucketMode ?? "smart"
+      );
+      const newRowData: Partial<RowData> = {};
+      if (cellVal !== undefined) newRowData[groupColumn.id] = cellVal;
+
+      if (
+        swimlaneColumn &&
+        !isKanbanGroupReadonly(swimlaneColumn, pluginManager) &&
+        swimlaneValue !== undefined
+      ) {
+        const swimVal = resolveKanbanDropValue(
+          swimlaneColumn,
+          swimlaneValue,
+          null,
+          pluginManager,
+          "smart"
+        );
+        if (swimVal !== undefined) newRowData[swimlaneColumn.id] = swimVal;
+      }
+
       if (onRowAdd) {
         onRowAdd(newRowData);
       } else {
         const newId = uuidv4();
         newRowData.id = newId;
-
         addRow(newRowData);
         showRowDetail(newId);
       }
@@ -123,52 +177,98 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
       moveRow(dragRowId, hoverRowId);
     });
 
-    const handleChangeCardGroup = useMemoizedFn((rowId: string, newGroupValue: CellValue) => {
-      if (!groupColumnId) return;
-      updateCellValue(rowId, groupColumnId, newGroupValue);
-    });
+    const dropPatches = useMemoizedFn(
+      (item: KanbanCardDragItem, group: CellValue, lane?: CellValue) => {
+        const row = rowMap.get(item.rowId);
+        if (readonly || !row || !groupColumn) return [];
+        const patches: { rowId: string; columnId: string; value: CellValue }[] = [];
+        if (item.groupValue !== group) {
+          const value = resolveKanbanDropValue(
+            groupColumn,
+            group,
+            row,
+            pluginManager,
+            kanban?.dateBucketMode
+          );
+          if (value === undefined) return [];
+          patches.push({ rowId: row.id, columnId: groupColumn.id, value });
+        }
+        if (swimlaneColumn && item.swimlaneValue !== lane) {
+          const value = resolveKanbanDropValue(swimlaneColumn, lane, row, pluginManager);
+          if (value === undefined) return [];
+          patches.push({ rowId: row.id, columnId: swimlaneColumn.id, value });
+        }
+        return patches;
+      }
+    );
+    const canMoveCard = useMemoizedFn(
+      (item: KanbanCardDragItem, group: CellValue, lane?: CellValue) =>
+        dropPatches(item, group, lane).length > 0
+    );
+    const handleChangeCardGroup = useMemoizedFn(
+      (item: KanbanCardDragItem, group: CellValue, lane?: CellValue) =>
+        updateCells(dropPatches(item, group, lane))
+    );
+    const canAddInGroup =
+      !readonly &&
+      config?.allowAddRow !== false &&
+      config?.allowAddRowInGroup !== false &&
+      !groupReadonly &&
+      (!swimlaneColumn || !isKanbanGroupReadonly(swimlaneColumn, pluginManager));
+
     const handleToggleDone = useMemoizedFn((rowId: string, checked: boolean) => {
       if (readonly) return;
-      if (!cardDisplay.doneColumnId) return;
+      if (
+        !cardDisplay.doneColumnId ||
+        columns.find(col => col.id === cardDisplay.doneColumnId)?.readonly
+      )
+        return;
       updateCellValue(rowId, cardDisplay.doneColumnId, checked);
     });
 
-    const handleMoveColumn = useMemoizedFn(
-      (dragGroupValue: CellValue, hoverGroupValue: CellValue) => {
-        if (!groupColumn || !pluginManager.hasCapability(groupColumn.type, "singleOption")) return;
+    const handleMoveColumn = useMemoizedFn((dragGroupKey: string, hoverGroupKey: string) => {
+      if (!groupColumn || !allowColumnReorder) return;
+      const currentOrder = kanban?.columnOrder?.length
+        ? [...kanban.columnOrder]
+        : groupedData.map(group => group.key).filter(key => key !== "__uncategorized__");
 
-        const selectConfig = groupColumn.config as { options?: SelectOption[] };
-        const options = selectConfig?.options || [];
-
-        const currentOrder = kanban?.columnOrder || options.map(opt => opt.id);
-
-        // 找到拖拽和悬停的索引
-        const dragIndex = currentOrder.indexOf(String(dragGroupValue));
-        const hoverIndex = currentOrder.indexOf(String(hoverGroupValue));
-
-        if (dragIndex === -1 || hoverIndex === -1) return;
-
-        // 重新排序
-        const newOrder = [...currentOrder];
-        const [removed] = newOrder.splice(dragIndex, 1);
-        newOrder.splice(hoverIndex, 0, removed);
-
-        setViewOptions("kanban", {
-          ...kanban,
-          groupColumnId: groupColumn.id,
-          columnOrder: newOrder,
-        });
+      // 确保拖拽双方都在序列表里
+      for (const g of groupedData) {
+        if (g.key !== "__uncategorized__" && !currentOrder.includes(g.key)) {
+          currentOrder.push(g.key);
+        }
       }
-    );
+
+      const dragIndex = currentOrder.indexOf(dragGroupKey);
+      const hoverIndex = currentOrder.indexOf(hoverGroupKey);
+      if (dragIndex === -1 || hoverIndex === -1) return;
+
+      const newOrder = [...currentOrder];
+      const [removed] = newOrder.splice(dragIndex, 1);
+      newOrder.splice(hoverIndex, 0, removed);
+
+      setViewOptions("kanban", {
+        ...kanban,
+        groupColumnId: groupColumn.id,
+        columnOrder: newOrder,
+      });
+    });
 
     const handleDeleteCard = useMemoizedFn((rowId: string) => {
       if (onRowDelete) {
-        // 如果提供了自定义删除回调，直接调用它（外部会处理确认）
         onRowDelete(rowId);
       } else {
-        // 否则显示确认对话框后使用内部的 deleteRow
         setConfirmDeleteRowId(rowId);
       }
+    });
+
+    const toggleSwimlane = useMemoizedFn((key: string) => {
+      setCollapsedSwimlanes(prev => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
     });
 
     const allowAddColumn = config?.allowAddColumn ?? true;
@@ -197,7 +297,7 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
       }
     );
 
-    if (!groupColumn || !pluginManager.hasCapability(groupColumn.type, "singleOption")) {
+    if (!groupColumn || !isKanbanGroupableColumn(groupColumn, pluginManager)) {
       return (
         <div className="text-ink-2 flex h-full w-full items-center justify-center">
           <div className="text-center">
@@ -214,45 +314,132 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
 
     return (
       <div className="flex h-full w-full flex-col">
-        {/* 看板列容器 */}
-        {/* 横向滚动条常显：全局滚动条样式（@tau/ui styles.css）未分层且滑块默认透明，只在纵向
-            可滚容器上自动显形，横向看板永远不显形，故用 important 覆盖。轨道左右让出卡片内边距，
-            容器底部留白让滚动条不贴卡片底边 */}
-        <div
-          className={cn(
-            "mb-2.5 min-h-0 flex-1 overflow-x-auto overflow-y-hidden",
-            "[&::-webkit-scrollbar]:h-1! [&::-webkit-scrollbar-track]:mx-4",
-            "[&::-webkit-scrollbar-thumb]:bg-track! [&::-webkit-scrollbar-thumb:hover]:bg-sunken! [&::-webkit-scrollbar-thumb]:rounded-full!"
-          )}
-          ref={scrollParentRef}
-        >
-          <div className="flex h-full w-max gap-2 px-2 pt-3 pb-2">
-            {groupedData.map((group, index) => (
-              <KanbanColumn
-                key={group.value == null ? "__uncategorized__" : String(group.value)}
-                groupValue={group.value ?? null}
-                groupLabel={group.label}
-                rows={group.rows}
-                columns={columns}
-                groupColumn={groupColumn}
-                pluginManager={pluginManager}
-                theme={theme}
-                readonly={readonly}
-                onCardClick={openRowDetail}
-                onAddCard={config?.allowAddRow !== false ? handleAddCard : undefined}
-                onMoveCard={projection.canReorder ? handleMoveCard : undefined}
-                onChangeCardGroup={handleChangeCardGroup}
-                onToggleDone={handleToggleDone}
-                onMoveColumn={handleMoveColumn}
-                onDeleteCard={config?.allowDeleteRow !== false ? handleDeleteCard : undefined}
-                doneColumnId={cardDisplay.doneColumnId}
-                visibleFieldIds={cardDisplay.visibleFieldIds}
-                showFieldLabels={cardDisplay.showFieldLabels}
-                index={index}
-              />
-            ))}
+        {groupReadonly && (
+          <div className="border-line-2 flex items-center gap-2 border-b px-4 py-1.5">
+            <span className="bg-warn-soft text-warn inline-flex h-6 items-center rounded-full px-2.5 text-[11.5px]">
+              {t("kanban.readonlyGrouping")}
+            </span>
           </div>
-        </div>
+        )}
+
+        {swimlanes ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+            <div className="space-y-3">
+              {swimlanes.map(lane => {
+                const collapsed = collapsedSwimlanes.has(lane.key);
+                return (
+                  <div
+                    key={lane.key}
+                    className="border-line-1 bg-surface rounded-tau-md overflow-hidden border"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleSwimlane(lane.key)}
+                      className="border-line-2 hover:bg-hover flex w-full cursor-pointer items-center gap-2 border-b px-3 py-2 text-left transition-colors"
+                    >
+                      {collapsed ? (
+                        <ChevronRight className="text-ink-3 size-4 shrink-0" strokeWidth={1.75} />
+                      ) : (
+                        <ChevronDown className="text-ink-3 size-4 shrink-0" strokeWidth={1.75} />
+                      )}
+                      <Tag color={lane.empty ? "gray" : "blue"}>
+                        {lane.labelKey ? t(lane.labelKey) : lane.label}
+                      </Tag>
+                      <span className="text-ink-3 font-mono text-[11.5px]">{lane.totalCount}</span>
+                    </button>
+                    {!collapsed && (
+                      <div className="overflow-x-auto p-2.5">
+                        <div className="flex w-max gap-2.5">
+                          {lane.groups.map((group, index) => (
+                            <KanbanColumn
+                              key={`${lane.key}:${group.key}`}
+                              groupKey={group.key}
+                              groupValue={group.value ?? null}
+                              groupLabel={group.labelKey ? t(group.labelKey) : group.label}
+                              subLabel={group.subLabel}
+                              rows={group.rows}
+                              columns={columns}
+                              groupColumn={groupColumn}
+                              pluginManager={pluginManager}
+                              theme={theme}
+                              readonly={readonly}
+                              groupReadonly={
+                                groupReadonly &&
+                                (!swimlaneColumn ||
+                                  isKanbanGroupReadonly(swimlaneColumn, pluginManager))
+                              }
+                              allowColumnReorder={allowColumnReorder}
+                              compactHeight
+                              swimlaneValue={lane.value}
+                              onCardClick={openRowDetail}
+                              onAddCard={
+                                canAddInGroup ? val => handleAddCard(val, lane.value) : undefined
+                              }
+                              onMoveCard={projection.canReorder ? handleMoveCard : undefined}
+                              canMoveCard={canMoveCard}
+                              onChangeCardGroup={handleChangeCardGroup}
+                              onToggleDone={handleToggleDone}
+                              onMoveColumn={handleMoveColumn}
+                              onDeleteCard={
+                                config?.allowDeleteRow !== false ? handleDeleteCard : undefined
+                              }
+                              doneColumnId={cardDisplay.doneColumnId}
+                              visibleFieldIds={cardDisplay.visibleFieldIds}
+                              showFieldLabels={cardDisplay.showFieldLabels}
+                              index={index}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          /* 看板列容器：横向滚动条常显 */
+          <div
+            className={cn(
+              "mb-2.5 min-h-0 flex-1 overflow-x-auto overflow-y-hidden",
+              "[&::-webkit-scrollbar]:h-1! [&::-webkit-scrollbar-track]:mx-4",
+              "[&::-webkit-scrollbar-thumb]:bg-track! [&::-webkit-scrollbar-thumb:hover]:bg-sunken! [&::-webkit-scrollbar-thumb]:rounded-full!"
+            )}
+            ref={scrollParentRef}
+          >
+            <div className="flex h-full w-max gap-2 px-2 pt-3 pb-2">
+              {groupedData.map((group, index) => (
+                <KanbanColumn
+                  key={group.key}
+                  groupKey={group.key}
+                  groupValue={group.value ?? null}
+                  groupLabel={group.labelKey ? t(group.labelKey) : group.label}
+                  subLabel={group.subLabel}
+                  rows={group.rows}
+                  columns={columns}
+                  groupColumn={groupColumn}
+                  pluginManager={pluginManager}
+                  theme={theme}
+                  readonly={readonly}
+                  groupReadonly={groupReadonly}
+                  allowColumnReorder={allowColumnReorder}
+                  onCardClick={openRowDetail}
+                  onAddCard={canAddInGroup ? handleAddCard : undefined}
+                  onMoveCard={projection.canReorder ? handleMoveCard : undefined}
+                  canMoveCard={canMoveCard}
+                  onChangeCardGroup={handleChangeCardGroup}
+                  onToggleDone={handleToggleDone}
+                  onMoveColumn={handleMoveColumn}
+                  onDeleteCard={config?.allowDeleteRow !== false ? handleDeleteCard : undefined}
+                  doneColumnId={cardDisplay.doneColumnId}
+                  visibleFieldIds={cardDisplay.visibleFieldIds}
+                  showFieldLabels={cardDisplay.showFieldLabels}
+                  index={index}
+                />
+              ))}
+            </div>
+          </div>
+        )}
 
         {detailRowId && (
           <RowDetailModal
@@ -268,7 +455,6 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
           />
         )}
 
-        {/* 列编辑弹窗 */}
         {columnEditOpen && (
           <ColumnEditModal
             open={columnEditOpen}

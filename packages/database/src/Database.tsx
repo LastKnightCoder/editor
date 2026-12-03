@@ -15,6 +15,7 @@ import { RelationContext } from "./RelationHostContext";
 import { emptyRelated } from "./core/relations";
 import { hasRelativeDateFilter } from "./core/dateFilter";
 import { hasTimeDependentFormula } from "./core/formula";
+import { getViewOptions } from "./core/viewOptions";
 import { useLocalDay } from "./hooks/useLocalDay";
 import { DatabaseSaveError } from "./core/reconcile";
 import { DatabaseWriteContext } from "./DatabaseWriteContext";
@@ -143,12 +144,29 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
       []
     );
 
-    const usesLocalDay = store(
-      state =>
+    const usesLocalDay = store(state => {
+      if (
         hasRelativeDateFilter(state.viewConfig.filters) ||
         hasRelativeDateFilter(state.query.filters) ||
         hasTimeDependentFormula(state.columns, state.viewConfig.footer)
-    );
+      ) {
+        return true;
+      }
+      const activeView = state.views.find(view => view.id === state.activeViewId);
+      if (activeView?.type !== "kanban") return false;
+      const kanbanOpts = getViewOptions<{
+        groupColumnId?: string;
+        swimlaneColumnId?: string;
+        dateBucketMode?: string;
+      }>(state.viewConfig, "kanban");
+      return state.columns.some(
+        col =>
+          pluginMgr.hasCapability(col.type, "date") &&
+          ((col.id === kanbanOpts?.groupColumnId &&
+            (kanbanOpts.dateBucketMode ?? "smart") === "smart") ||
+            (col.id === kanbanOpts?.swimlaneColumnId && col.id !== kanbanOpts.groupColumnId))
+      );
+    });
     const localDay = useLocalDay(usesLocalDay);
     const projectionDay = useRef(localDay);
     useEffect(() => {

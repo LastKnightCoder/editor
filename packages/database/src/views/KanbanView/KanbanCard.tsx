@@ -10,9 +10,10 @@ interface KanbanCardProps {
   pluginManager: PluginManager;
   theme: "light" | "dark";
   readonly?: boolean;
+  /** 分组列只读（如公式列）时禁止拖拽跨列改值，仍可点击详情与勾选完成 */
+  groupReadonly?: boolean;
   onClick: () => void;
   onMove?: (dragRowId: string, hoverRowId: string) => void;
-  onChangeGroup: (rowId: string, newGroupValue: CellValue) => void;
   onToggleDone: (rowId: string, checked: boolean) => void;
   onDelete?: () => void;
   doneColumnId?: string;
@@ -20,13 +21,15 @@ interface KanbanCardProps {
   showFieldLabels: boolean;
   index: number;
   groupValue: CellValue;
+  swimlaneValue?: CellValue;
 }
 
-interface DragItem {
+export interface KanbanCardDragItem {
   type: string;
   rowId: string;
   index: number;
   groupValue: CellValue;
+  swimlaneValue?: CellValue;
 }
 
 const emptyOnCellChange = () => {
@@ -47,9 +50,9 @@ const KanbanCard: React.FC<KanbanCardProps> = memo(
     pluginManager,
     theme,
     readonly,
+    groupReadonly,
     onClick,
     onMove,
-    onChangeGroup,
     onToggleDone,
     onDelete,
     doneColumnId,
@@ -57,36 +60,31 @@ const KanbanCard: React.FC<KanbanCardProps> = memo(
     showFieldLabels,
     index,
     groupValue,
+    swimlaneValue,
   }) => {
     const ref = useRef<HTMLDivElement>(null);
     const [isHovered, setIsHovered] = useState(false);
+    const dragDisabled = Boolean(readonly || groupReadonly);
 
     const [{ isDragging }, drag] = useDrag({
       type: "kanban-card",
-      item: { type: "kanban-card", rowId: row.id, index, groupValue },
-      canDrag: () => !readonly,
+      item: { type: "kanban-card", rowId: row.id, index, groupValue, swimlaneValue },
+      canDrag: () => !dragDisabled,
       collect: monitor => ({
         isDragging: monitor.isDragging(),
       }),
     });
 
-    const [, drop] = useDrop<DragItem>({
+    const [, drop] = useDrop<KanbanCardDragItem>({
       accept: "kanban-card",
       hover: item => {
-        if (!ref.current || readonly) return;
+        if (!ref.current || dragDisabled) return;
 
         // 如果是同一张卡片，不处理
         if (item.rowId === row.id) return;
 
-        // 如果拖到不同的组，更新卡片的分组值
-        if (item.groupValue !== groupValue) {
-          onChangeGroup(item.rowId, groupValue);
-          item.groupValue = groupValue;
-          item.index = index;
-          return;
-        }
+        if (item.groupValue !== groupValue || item.swimlaneValue !== swimlaneValue) return;
 
-        // 同一组内的重新排序
         if (onMove && item.index !== index) {
           onMove(item.rowId, row.id);
           item.index = index;
@@ -122,7 +120,7 @@ const KanbanCard: React.FC<KanbanCardProps> = memo(
       >
         {!readonly && onDelete && isHovered && (
           <div
-            className="text-ink-3 hover:bg-danger-soft hover:text-danger rounded-tau-sm absolute right-2 top-2 z-20 flex h-6 w-6 cursor-pointer items-center justify-center transition-colors"
+            className="text-ink-3 hover:bg-danger-soft hover:text-danger rounded-tau-sm absolute top-2 right-2 z-20 flex h-6 w-6 cursor-pointer items-center justify-center transition-colors"
             onClick={e => {
               e.stopPropagation();
               onDelete();
@@ -132,7 +130,7 @@ const KanbanCard: React.FC<KanbanCardProps> = memo(
           </div>
         )}
         {/* 渲染器按表格单元格设计（单行不换行），卡片内改为：标题折行、多选标签换行、超长标签截断 */}
-        <div className="space-y-2 [&_.flex-nowrap>*]:max-w-full [&_.flex-nowrap]:flex-wrap [&_.whitespace-nowrap]:whitespace-normal [&_.whitespace-nowrap]:[overflow-wrap:anywhere]">
+        <div className="space-y-2 [&_.flex-nowrap]:flex-wrap [&_.flex-nowrap>*]:max-w-full [&_.whitespace-nowrap]:[overflow-wrap:anywhere] [&_.whitespace-nowrap]:whitespace-normal">
           {primaryColumn &&
             (() => {
               const plugin = pluginManager.getPlugin(primaryColumn.type);
@@ -173,7 +171,7 @@ const KanbanCard: React.FC<KanbanCardProps> = memo(
                           value={row[doneColumn.id]}
                           column={doneColumn}
                           theme={theme}
-                          readonly={Boolean(readonly)}
+                          readonly={Boolean(readonly || doneColumn.readonly)}
                           onCellValueChange={newValue => onToggleDone(row.id, Boolean(newValue))}
                         />
                       </div>

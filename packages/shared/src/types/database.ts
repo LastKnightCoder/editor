@@ -57,25 +57,32 @@ export interface DatabaseDataChange {
 // ============ View Types ============
 
 /**
- * 数据表视图类型：内置四值为 BUILT_IN_VIEW_TYPES（"table" / "gallery" / "calendar" / "kanban"）；
+ * 数据表视图类型：内置五值为 BUILT_IN_VIEW_TYPES（"table" / "gallery" / "calendar" / "kanban" / "timeline"）；
  * 扩展贡献的视图要求带命名空间（如 "acme.timeline"，含 "."），以免与内置及其它扩展冲突。
  * 持久化列 data_table_views.type 为 TEXT，不约束取值。
  */
 export type DataTableViewType = string;
 
 /** 内置视图类型（顺序即创建弹窗与类型下拉的展示顺序） */
-export const BUILT_IN_VIEW_TYPES = ["table", "gallery", "calendar", "kanban"] as const;
+export const BUILT_IN_VIEW_TYPES = ["table", "gallery", "calendar", "kanban", "timeline"] as const;
 
 export interface GalleryViewConfig {
   coverType: "detail" | "image";
   coverImageColumnId?: string;
 }
 
+export type CalendarViewMode = "month" | "week";
+
 export interface CalendarViewConfig {
   dateColumnId?: string;
+  mode?: CalendarViewMode;
+  /** 周起始日：1 为周一（默认），0 为周日 */
+  weekStartsOn?: 0 | 1;
 }
 
 export type KanbanCardTemplate = "compact" | "task" | "detail";
+
+export type KanbanDateBucketMode = "smart" | "day" | "week" | "month";
 
 export interface KanbanCardDisplayConfig {
   template?: KanbanCardTemplate;
@@ -88,6 +95,22 @@ export interface KanbanViewConfig {
   groupColumnId: string;
   columnOrder?: string[];
   cardDisplay?: KanbanCardDisplayConfig;
+  /** 日期列分组时的时间分桶模式（默认 smart：已逾期 / 本周内 / 下周及以后 / 无日期） */
+  dateBucketMode?: KanbanDateBucketMode;
+  /** 可选次级分组（泳道）列 id */
+  swimlaneColumnId?: string;
+  /** 是否隐藏没有卡片的空列 */
+  hideEmptyColumns?: boolean;
+}
+
+export type TimelineZoom = "day" | "week" | "month" | "quarter";
+
+export interface TimelineViewConfig {
+  startDateColumnId?: string;
+  endDateColumnId?: string;
+  colorColumnId?: string;
+  zoom?: TimelineZoom;
+  showSidebar?: boolean;
 }
 
 export interface TableViewConfig {

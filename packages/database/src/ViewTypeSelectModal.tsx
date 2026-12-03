@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useState } from "react";
 import { cn, Button, Dialog, DialogBody, Input, Select } from "@tau/ui";
-import { DatabaseViewType } from "./types";
+import { ColumnDef, DatabaseViewType } from "./types";
 import { builtInViewRegistry } from "./views/builtInViewRegistry";
 import type { ViewRegistry } from "./views/ViewRegistry";
 import type { DatabaseViewDefinition } from "./views/types";
@@ -11,23 +11,26 @@ interface ViewTypeSelectModalProps {
   open: boolean;
   onCancel: () => void;
   onConfirm: (type: DatabaseViewType, name: string, columnId?: string) => void;
-  columns: Array<{ id: string; title: string; type: string }>;
+  columns: Array<Pick<ColumnDef, "id" | "title" | "type"> & Partial<ColumnDef>>;
   pluginManager: PluginManager;
-  /** 运行时视图注册表；缺省为仅含内置四视图的注册表 */
+  /** 运行时视图注册表；缺省为仅含内置视图的注册表 */
   viewRegistry?: ViewRegistry;
   theme: "light" | "dark";
 }
 
-/** 该视图创建时是否有可选的必需列（按视图定义声明的字段能力过滤） */
+/** 该视图创建时是否有可选的必需列（按视图定义声明的自定义谓词或字段能力过滤） */
 const requiredColumnCandidates = (
   definition: DatabaseViewDefinition,
   columns: ViewTypeSelectModalProps["columns"],
   pluginManager: PluginManager
 ) => {
   const requiredColumn = definition.requiredColumn;
-  return requiredColumn
-    ? columns.filter(col => pluginManager.hasCapability(col.type, requiredColumn.capability))
-    : null;
+  if (!requiredColumn) return null;
+  return columns.filter(col =>
+    requiredColumn.matchColumn
+      ? requiredColumn.matchColumn(col as ColumnDef, pluginManager)
+      : pluginManager.hasCapability(col.type, requiredColumn.capability)
+  );
 };
 
 const ViewTypeSelectModal: React.FC<ViewTypeSelectModalProps> = memo(

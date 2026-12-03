@@ -73,13 +73,13 @@ const click = (el: Element) =>
   });
 
 describe("ViewTypeSelectModal（注册表驱动）", () => {
-  it("四类视图按注册表顺序展示，候选列充足时全部可选", () => {
+  it("五类视图按注册表顺序展示，候选列充足时全部可选", () => {
     renderModal(withCapabilities());
 
     const names = Array.from(document.body.querySelectorAll("span.text-tau-body"))
       .map(span => span.textContent)
       .filter(Boolean);
-    expect(names).toEqual(["表格", "画廊", "日历", "看板"]);
+    expect(names).toEqual(["表格", "画廊", "日历", "看板", "时间轴"]);
     for (const name of names) {
       expect(viewTypeCard(name!)!.hasAttribute("disabled")).toBe(false);
     }
@@ -98,7 +98,7 @@ describe("ViewTypeSelectModal（注册表驱动）", () => {
 
     const kanban = viewTypeCard("看板")!;
     expect(kanban.hasAttribute("disabled")).toBe(true);
-    expect(kanban.getAttribute("title")).toBe("需要至少一个单选列");
+    expect(kanban.getAttribute("title")).toBe("需要至少一个可分组的字段");
   });
 
   it("创建看板：自动命名、选定分组列后才能确认，payload 携带列 id", () => {
@@ -115,7 +115,6 @@ describe("ViewTypeSelectModal（注册表驱动）", () => {
     expect(document.body.textContent).toContain("分组列");
     const trigger = document.body.querySelector<HTMLButtonElement>('button[role="combobox"]')!;
     expect(trigger).toBeTruthy();
-    expect(trigger.textContent).toContain("选择用于看板分组的单选列");
 
     const createButton = bodyButton("创建")!;
     expect(createButton.hasAttribute("disabled")).toBe(true);

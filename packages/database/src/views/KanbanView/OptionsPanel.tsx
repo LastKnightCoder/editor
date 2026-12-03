@@ -2,13 +2,19 @@ import React, { memo, useEffect, useMemo } from "react";
 import { useMemoizedFn } from "ahooks";
 import { Checkbox, Radio, RadioGroup } from "@tau/ui";
 import ColumnDropdown from "../../ColumnDropdown";
-import type { ColumnDef, KanbanCardTemplate, KanbanViewConfig } from "../../types";
+import type {
+  ColumnDef,
+  KanbanCardTemplate,
+  KanbanDateBucketMode,
+  KanbanViewConfig,
+} from "../../types";
 import type { ViewOptionsPanelProps } from "../types";
 import {
   createCardFieldPredicate,
   getTemplateDefaultCardDisplay,
   resolveKanbanCardDisplay,
 } from "./cardDisplayConfig";
+import { isKanbanGroupableColumn, kanbanGroupKindOf } from "./grouping";
 import { useDatabaseI18n } from "../../i18n";
 
 /** 看板视图的专属配置区块（受控，viewOptions.kanban）：分组列、卡片模板、完成列与可见字段 */
@@ -48,6 +54,7 @@ const KanbanOptionsPanel: React.FC<ViewOptionsPanelProps<KanbanViewConfig>> = me
     const patchCardDisplay = useMemoizedFn(
       (cardDisplay: Partial<NonNullable<KanbanViewConfig["cardDisplay"]>>) => {
         onChange({
+          ...options,
           groupColumnId,
           cardDisplay: {
             template: kanbanDisplay.template,
@@ -59,6 +66,20 @@ const KanbanOptionsPanel: React.FC<ViewOptionsPanelProps<KanbanViewConfig>> = me
         });
       }
     );
+
+    const patchOptions = useMemoizedFn((patch: Partial<KanbanViewConfig>) => {
+      onChange({
+        ...options,
+        groupColumnId,
+        cardDisplay: {
+          template: kanbanDisplay.template,
+          doneColumnId: kanbanDisplay.doneColumnId,
+          visibleFieldIds: kanbanDisplay.visibleFieldIds,
+          showFieldLabels: kanbanDisplay.showFieldLabels,
+        },
+        ...patch,
+      });
+    });
 
     const handleTemplateChange = useMemoizedFn((template: KanbanCardTemplate) => {
       const preset = getTemplateDefaultCardDisplay({
@@ -94,7 +115,11 @@ const KanbanOptionsPanel: React.FC<ViewOptionsPanelProps<KanbanViewConfig>> = me
         isCardField,
       });
       onChange({
+        ...options,
         groupColumnId: nextGroupColumnId,
+        columnOrder: undefined,
+        swimlaneColumnId:
+          options?.swimlaneColumnId === nextGroupColumnId ? undefined : options?.swimlaneColumnId,
         cardDisplay: {
           template: resolved.template,
           doneColumnId: resolved.doneColumnId,
@@ -148,9 +173,12 @@ const KanbanOptionsPanel: React.FC<ViewOptionsPanelProps<KanbanViewConfig>> = me
       patchCardDisplay({ visibleFieldIds: nextVisibleFieldIds });
     });
 
-    const selectColumns = columns.filter(col =>
-      pluginManager.hasCapability(col.type, "singleOption")
-    );
+    const groupableColumns = columns.filter(col => isKanbanGroupableColumn(col, pluginManager));
+    const selectedGroupColumn = columns.find(col => col.id === groupColumnId);
+    const groupKind = selectedGroupColumn
+      ? kanbanGroupKindOf(selectedGroupColumn, pluginManager)
+      : null;
+    const swimlaneCandidates = groupableColumns.filter(col => col.id !== groupColumnId);
     const checkboxColumns = columns.filter(col => isBooleanColumn(col) && !col.hidden);
 
     return (
@@ -167,20 +195,54 @@ const KanbanOptionsPanel: React.FC<ViewOptionsPanelProps<KanbanViewConfig>> = me
         </RadioGroup>
 
         <ColumnDropdown
-          columns={selectColumns}
+          columns={groupableColumns}
           selectedId={groupColumnId}
           onSelect={handleGroupColumnChange}
           placeholder={
-            selectColumns.length === 0
+            groupableColumns.length === 0
               ? t("kanban.groupColumnEmpty")
               : t("kanban.groupColumnPlaceholder")
           }
-          disabled={selectColumns.length === 0}
+          disabled={groupableColumns.length === 0}
           label={t("kanban.groupColumnLabel")}
         />
-        {selectColumns.length === 0 && (
+        {groupableColumns.length === 0 && (
           <div className="text-tau-sm text-ink-3">{t("kanban.groupColumnHint")}</div>
         )}
+
+        {groupKind === "date" && (
+          <RadioGroup
+            label={t("kanban.dateBucket.label")}
+            value={options?.dateBucketMode ?? "smart"}
+            onValueChange={value => patchOptions({ dateBucketMode: value as KanbanDateBucketMode })}
+            orientation="horizontal"
+          >
+            <Radio value="smart" label={t("kanban.dateBucket.smart")} />
+            <Radio value="day" label={t("kanban.dateBucket.day")} />
+            <Radio value="week" label={t("kanban.dateBucket.week")} />
+            <Radio value="month" label={t("kanban.dateBucket.month")} />
+          </RadioGroup>
+        )}
+
+        <ColumnDropdown
+          columns={swimlaneCandidates}
+          selectedId={options?.swimlaneColumnId ?? ""}
+          onSelect={nextId => patchOptions({ swimlaneColumnId: nextId || undefined })}
+          placeholder={t("kanban.swimlane.placeholder")}
+          disabled={swimlaneCandidates.length === 0}
+          allowClear
+          label={t("kanban.swimlane.label")}
+        />
+
+        <label className="bg-page rounded-tau-md flex cursor-pointer items-center justify-between px-3 py-2">
+          <span className="text-tau-sm text-ink-1">{t("kanban.hideEmptyColumns")}</span>
+          <Checkbox
+            checked={Boolean(options?.hideEmptyColumns)}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+              patchOptions({ hideEmptyColumns: event.target.checked })
+            }
+          />
+        </label>
 
         <ColumnDropdown
           columns={checkboxColumns}

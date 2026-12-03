@@ -117,10 +117,12 @@ export function projectDatabase(
   if (viewDefinition && typeof viewDefinition.grouping === "function") {
     groups = viewDefinition.grouping({
       rows: ordered,
+      sourceRows: rows,
       columns,
       columnMap,
       options: getViewOptions(view, viewDefinition.type),
       plugins,
+      related,
     });
   } else if (groupColumn) {
     const granularity = view.groupBy?.granularity;

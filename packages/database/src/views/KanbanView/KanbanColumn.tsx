@@ -1,27 +1,37 @@
 import React, { memo, useRef } from "react";
 import { useDrag, useDrop } from "react-dnd";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { cn, Tag } from "@tau/ui";
 import { RowData, ColumnDef, CellValue } from "../../types";
 import PluginManager from "../../PluginManager";
-import KanbanCard from "./KanbanCard";
+import KanbanCard, { type KanbanCardDragItem } from "./KanbanCard";
 import AddCard from "./AddCard";
 import { useDatabaseI18n } from "../../i18n";
+import { kanbanGroupKindOf } from "./grouping";
+import { formulaTagColor } from "../../core/formula";
 
 interface KanbanColumnProps {
+  groupKey: string;
   groupValue: CellValue;
   groupLabel: string;
+  subLabel?: string;
   rows: RowData[];
   columns: ColumnDef[];
   groupColumn: ColumnDef;
   pluginManager: PluginManager;
   theme: "light" | "dark";
   readonly: boolean;
+  groupReadonly?: boolean;
+  allowColumnReorder?: boolean;
+  compactHeight?: boolean;
+  swimlaneValue?: CellValue;
   onCardClick: (row: RowData) => void;
   onAddCard?: (groupValue: CellValue) => void;
   onMoveCard?: (dragRowId: string, hoverRowId: string) => void;
-  onChangeCardGroup: (rowId: string, newGroupValue: CellValue) => void;
+  canMoveCard: (item: KanbanCardDragItem, group: CellValue, lane?: CellValue) => boolean;
+  onChangeCardGroup: (item: KanbanCardDragItem, group: CellValue, lane?: CellValue) => void;
   onToggleDone: (rowId: string, checked: boolean) => void;
-  onMoveColumn: (dragGroupValue: CellValue, hoverGroupValue: CellValue) => void;
+  onMoveColumn: (dragGroupKey: string, hoverGroupKey: string) => void;
   onDeleteCard?: (rowId: string) => void;
   doneColumnId?: string;
   visibleFieldIds: string[];
@@ -29,9 +39,9 @@ interface KanbanColumnProps {
   index: number;
 }
 
-interface DragItem {
+interface ColumnDragItem {
   type: string;
-  groupValue: CellValue;
+  groupKey: string;
   index: number;
 }
 
@@ -41,17 +51,24 @@ const emptyOnCellChange = () => {
 
 const KanbanColumn: React.FC<KanbanColumnProps> = memo(
   ({
+    groupKey,
     groupValue,
     groupLabel,
+    subLabel,
     rows,
     columns,
     groupColumn,
     pluginManager,
     theme,
     readonly,
+    groupReadonly = false,
+    allowColumnReorder = false,
+    compactHeight = false,
+    swimlaneValue,
     onCardClick,
     onAddCard,
     onMoveCard,
+    canMoveCard,
     onChangeCardGroup,
     onToggleDone,
     onMoveColumn,
@@ -64,136 +81,205 @@ const KanbanColumn: React.FC<KanbanColumnProps> = memo(
     const ref = useRef<HTMLDivElement>(null);
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const { t } = useDatabaseI18n();
+    const kind = kanbanGroupKindOf(groupColumn, pluginManager);
 
     const [{ isDragging }, drag] = useDrag({
       type: "kanban-column",
-      item: { type: "kanban-column", groupValue, index },
-      canDrag: () => !readonly,
+      item: { type: "kanban-column", groupKey, index },
+      canDrag: () => !readonly && allowColumnReorder && groupKey !== "__uncategorized__",
       collect: monitor => ({
         isDragging: monitor.isDragging(),
       }),
     });
 
-    const [, drop] = useDrop<DragItem>({
+    const [, dropColumn] = useDrop<ColumnDragItem>({
       accept: "kanban-column",
       hover: item => {
-        if (!ref.current || readonly) return;
-        if (item.groupValue === groupValue) return;
+        if (!ref.current || readonly || !allowColumnReorder) return;
+        if (item.groupKey === groupKey || groupKey === "__uncategorized__") return;
 
-        onMoveColumn(item.groupValue, groupValue);
+        onMoveColumn(item.groupKey, groupKey);
         item.index = index;
       },
     });
 
-    drag(drop(ref));
-
-    // 虚拟滚动
-    const virtualizer = useVirtualizer({
-      count: rows.length,
-      getScrollElement: () => scrollContainerRef.current,
-      estimateSize: () => 120, // 预估卡片高度 + 间距
-      overscan: 5,
-      // 支持动态高度测量
-      measureElement: el => {
-        const card = el.firstElementChild;
-        if (!card) return 120; // 默认高度
-        // 包括元素自身高度和间距（space-y-2 = 8px）
-        return card.getBoundingClientRect().height + 8;
+    // 允许把卡片直接拖放到空列或列底空白区域
+    const [{ isCardOver }, dropCard] = useDrop<KanbanCardDragItem, void, { isCardOver: boolean }>({
+      accept: "kanban-card",
+      canDrop: item => !readonly && canMoveCard(item, groupValue, swimlaneValue),
+      drop: item => {
+        onChangeCardGroup(item, groupValue, swimlaneValue);
       },
-      getItemKey: index => rows[index]?.id || index,
+      collect: monitor => ({
+        isCardOver: monitor.isOver({ shallow: true }) && monitor.canDrop(),
+      }),
     });
 
-    // 渲染列标题
-    const renderHeader = () => {
-      // 对于"未分类"列，直接显示文字（分组值是数据，空桶标签经词典投影）
-      if (groupValue === null || groupValue === undefined || groupValue === "") {
-        return <span className="text-ink-2">{t("kanban.uncategorized")}</span>;
-      }
+    drag(dropColumn(ref));
 
-      // 对于有值的列，使用 SelectPlugin 的 Renderer
-      const plugin = pluginManager.getPlugin(groupColumn.type);
-      const Renderer = plugin?.Renderer;
-      if (!Renderer) {
+    const virtualizer = useVirtualizer({
+      count: compactHeight ? 0 : rows.length,
+      getScrollElement: () => scrollContainerRef.current,
+      estimateSize: () => 120,
+      overscan: 5,
+      measureElement: el => {
+        const card = el.firstElementChild;
+        if (!card) return 120;
+        return card.getBoundingClientRect().height + 8;
+      },
+      getItemKey: i => rows[i]?.id || i,
+    });
+
+    const renderHeader = () => {
+      if (kind === "select") {
+        if (groupValue === null || groupValue === undefined || groupValue === "") {
+          return <span className="text-ink-2">{t("kanban.uncategorized")}</span>;
+        }
+        const Renderer = pluginManager.getPlugin(groupColumn.type)?.Renderer;
+        if (Renderer) {
+          return (
+            <Renderer
+              value={groupValue}
+              column={groupColumn}
+              theme={theme}
+              readonly
+              onCellValueChange={emptyOnCellChange}
+            />
+          );
+        }
         return <span>{groupLabel}</span>;
       }
 
-      return (
-        <Renderer
-          value={groupValue}
-          column={groupColumn}
-          theme={theme}
-          readonly
-          onCellValueChange={emptyOnCellChange}
-        />
-      );
+      if (kind === "boolean") {
+        return (
+          <Tag color={groupValue === true ? "green" : "yellow"}>
+            {groupValue === true ? t("kanban.bucket.done") : t("kanban.bucket.todo")}
+          </Tag>
+        );
+      }
+
+      if (kind === "date") {
+        if (groupKey === "overdue") return <Tag color="red">{t("kanban.bucket.overdue")}</Tag>;
+        if (groupKey === "week") return <Tag color="blue">{t("kanban.bucket.thisWeek")}</Tag>;
+        if (groupKey === "next") return <Tag color="purple">{t("kanban.bucket.next")}</Tag>;
+        if (groupKey === "none") return <Tag color="gray">{t("kanban.bucket.noDate")}</Tag>;
+        return <Tag color="blue">{groupLabel}</Tag>;
+      }
+
+      if (kind === "relation") {
+        if (groupValue === null || groupValue === undefined || groupValue === "") {
+          return <Tag color="gray">{t("kanban.bucket.unlinked")}</Tag>;
+        }
+        return <Tag color="blue">↗ {groupLabel}</Tag>;
+      }
+
+      if (kind === "formula") {
+        if (groupValue === null || groupValue === undefined || groupValue === "") {
+          return <Tag color="gray">{t("kanban.uncategorized")}</Tag>;
+        }
+        if (typeof groupValue === "boolean") {
+          return <Tag color={groupValue ? "green" : "gray"}>{groupLabel}</Tag>;
+        }
+        const color = formulaTagColor(groupColumn, String(groupValue));
+        return <Tag color={color ?? "gray"}>{groupLabel}</Tag>;
+      }
+
+      return <span>{groupLabel}</span>;
     };
+
+    const renderCard = (row: RowData, cardIndex: number) => (
+      <KanbanCard
+        row={row}
+        columns={columns}
+        pluginManager={pluginManager}
+        theme={theme}
+        readonly={readonly}
+        groupReadonly={groupReadonly}
+        onClick={() => onCardClick(row)}
+        onMove={onMoveCard}
+        onToggleDone={onToggleDone}
+        onDelete={onDeleteCard ? () => onDeleteCard(row.id) : undefined}
+        doneColumnId={doneColumnId}
+        visibleFieldIds={visibleFieldIds}
+        showFieldLabels={showFieldLabels}
+        index={cardIndex}
+        groupValue={groupValue}
+        swimlaneValue={swimlaneValue}
+      />
+    );
 
     return (
       <div
         ref={ref}
         style={{
-          width: "308px",
+          width: compactHeight ? "264px" : "308px",
           opacity: isDragging ? 0.5 : 1,
         }}
-        className="flex h-full shrink-0 flex-col px-2"
+        className={cn(
+          "flex shrink-0 flex-col px-2",
+          compactHeight ? "rounded-tau-md border-line-1 bg-surface border py-2" : "h-full"
+        )}
       >
         {/* 列头 */}
-        <div className="mb-1 flex items-center justify-between px-2 py-2">
-          <div className="text-ink-1 flex items-center gap-2 font-medium">{renderHeader()}</div>
-          <span className="text-ink-3 text-tau-sm px-1 tabular-nums">{rows.length}</span>
-        </div>
-
-        {/* 卡片列表 */}
-        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-1">
-          <div
-            style={{
-              height: `${virtualizer.getTotalSize()}px`,
-              width: "100%",
-              position: "relative",
-            }}
-          >
-            {virtualizer.getVirtualItems().map(virtualItem => {
-              const row = rows[virtualItem.index];
-              return (
-                <div
-                  key={virtualItem.key}
-                  data-index={virtualItem.index}
-                  ref={virtualizer.measureElement}
-                  className="pt-2"
-                  style={{
-                    position: "absolute",
-                    top: 0,
-                    left: 0,
-                    width: "100%",
-                    transform: `translateY(${virtualItem.start}px)`,
-                  }}
-                >
-                  <KanbanCard
-                    row={row}
-                    columns={columns}
-                    pluginManager={pluginManager}
-                    theme={theme}
-                    readonly={readonly}
-                    onClick={() => onCardClick(row)}
-                    onMove={onMoveCard}
-                    onChangeGroup={onChangeCardGroup}
-                    onToggleDone={onToggleDone}
-                    onDelete={onDeleteCard ? () => onDeleteCard(row.id) : undefined}
-                    doneColumnId={doneColumnId}
-                    visibleFieldIds={visibleFieldIds}
-                    showFieldLabels={showFieldLabels}
-                    index={virtualItem.index}
-                    groupValue={groupValue}
-                  />
-                </div>
-              );
-            })}
+        <div className="mb-1 flex items-center justify-between gap-2 px-2 py-1.5">
+          <div className="text-ink-1 flex min-w-0 items-center gap-2 font-medium">
+            {renderHeader()}
+            <span className="text-ink-3 text-tau-sm shrink-0 tabular-nums">{rows.length}</span>
           </div>
+          {subLabel && (
+            <span className="text-ink-3 shrink-0 font-mono text-[11px]">{subLabel}</span>
+          )}
         </div>
 
-        {/* 添加按钮 */}
-        {!readonly && onAddCard && (
-          <div className="p-2">
+        {/* 卡片列表（支持直接拖入空列） */}
+        <div
+          ref={node => {
+            scrollContainerRef.current = node;
+            dropCard(node);
+          }}
+          className={cn(
+            "rounded-tau-md px-1 transition-colors",
+            compactHeight ? "min-h-[48px] space-y-2 py-1" : "flex-1 overflow-y-auto",
+            isCardOver && "bg-accent-soft/40 ring-accent ring-1 ring-inset"
+          )}
+        >
+          {compactHeight ? (
+            rows.map((row, idx) => <div key={row.id}>{renderCard(row, idx)}</div>)
+          ) : (
+            <div
+              style={{
+                height: `${Math.max(virtualizer.getTotalSize(), 48)}px`,
+                width: "100%",
+                position: "relative",
+              }}
+            >
+              {virtualizer.getVirtualItems().map(virtualItem => {
+                const row = rows[virtualItem.index];
+                return (
+                  <div
+                    key={virtualItem.key}
+                    data-index={virtualItem.index}
+                    ref={virtualizer.measureElement}
+                    className="pt-2"
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: `translateY(${virtualItem.start}px)`,
+                    }}
+                  >
+                    {renderCard(row, virtualItem.index)}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* 添加按钮（公式等只读分组不显示） */}
+        {!readonly && !groupReadonly && onAddCard && (
+          <div className={compactHeight ? "pt-1.5" : "p-2"}>
             <AddCard onClick={() => onAddCard(groupValue)} theme={theme} />
           </div>
         )}

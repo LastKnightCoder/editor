@@ -10,6 +10,8 @@ import type {
 import type PluginManager from "../PluginManager";
 import type { DatabaseCommandsRuntime } from "../commands";
 import type { AggregateRegistry } from "../core/formula/aggregateRegistry";
+import type { DatabaseMessageKey } from "../databaseMessages";
+import type { RelatedTables } from "../core/relations";
 
 /** 四个视图组件统一的 props：共用字段必填，各视图专用字段可选（不用的视图忽略） */
 export interface DatabaseViewComponentProps {
@@ -30,9 +32,11 @@ export interface DatabaseViewComponentProps {
   bare?: boolean;
 }
 
-/** 创建某视图必须选定的一列：候选列由字段能力决定，无候选时该视图不可选 */
+/** 创建某视图必须选定的一列：候选列由字段能力或自定义谓词决定，无候选时该视图不可选 */
 export interface RequiredColumnSpec {
   capability: keyof FieldCapabilities;
+  /** 可选自定义匹配：优先于 capability，用于支持多种字段类型（如看板扩展分组） */
+  matchColumn?: (column: ColumnDef, pluginManager: PluginManager) => boolean;
   /** 无候选列时按钮禁用并展示的原因 */
   unavailableReason: string;
   /** 创建弹窗中列选择器的标签 */
@@ -59,12 +63,17 @@ export interface ViewGroupingContext<TOptions = unknown> {
   columnMap: Map<string, ColumnDef>;
   options: TOptions | undefined;
   plugins: PluginManager;
+  related?: RelatedTables;
+  /** 自关联候选来自完整表，独立于视图筛选。 */
+  sourceRows?: RowData[];
 }
 
 /** 投影产出的一个行组：通用 groupBy 与视图自带分组（看板）共用 */
 export interface RowGroup {
   key: string;
   label: string;
+  subLabel?: string;
+  labelKey?: DatabaseMessageKey;
   empty?: boolean;
   rows: RowData[];
   column: ColumnDef | null;
