@@ -34,6 +34,8 @@ class ElementContainers {
     if (!node) {
       node = document.createElementNS("http://www.w3.org/2000/svg", "g");
       node.dataset.elementHost = id;
+      // React portal 在 SVG 宿主挂载焦点事件代理，Chromium 会将其判为可鼠标聚焦元素；禁掉原生轮廓
+      node.style.outline = "none";
       this.portals.set(id, node);
     }
     return node;

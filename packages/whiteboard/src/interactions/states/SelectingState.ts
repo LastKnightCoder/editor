@@ -1,3 +1,4 @@
+import { isEditableTarget } from "@tau/ui";
 import { allowsElementInteraction } from "../../constants/tools";
 import type Board from "../../Board";
 import { BoardElement } from "../../types";
@@ -74,6 +75,11 @@ export class SelectingState implements InteractionState {
       state.hitElements.length === 0 &&
       isPointInAnySelectedGroupBounds(board, selectedElements, startPoint.x, startPoint.y);
     state.hitSelectedGroupBounds = isHitSelectedGroupBounds;
+
+    // 阻止原生 mousedown 把焦点从画布转移到 SVG portal 宿主（点击锁定元素/多选/框选不经过 DraggingState）
+    if (!isEditablePointerTarget(e.target)) {
+      e.preventDefault();
+    }
 
     SelectTransforms.updateSelectArea(
       board,
@@ -225,3 +231,14 @@ export class SelectingState implements InteractionState {
     });
   }
 }
+
+const isEditablePointerTarget = (target: EventTarget | null): boolean => {
+  if (isEditableTarget(target)) return true;
+  const element =
+    target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  return Boolean(
+    element?.closest(
+      '[contenteditable="true"], [contenteditable="plaintext-only"], input, textarea, select'
+    )
+  );
+};

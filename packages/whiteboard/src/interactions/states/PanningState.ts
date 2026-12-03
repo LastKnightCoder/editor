@@ -31,8 +31,8 @@ export class PanningState implements InteractionState {
     if (e.button !== 2 && e.button !== 1 && !(board.activeTool === HAND_TOOL_ID && e.button === 0))
       return null;
 
-    // 避免原生 mousedown 把焦点从画布转移到 SVG portal 宿主，并抑制中键默认行为。
-    if (e.button === 2 || e.button === 1) e.preventDefault();
+    // 避免原生 mousedown 把焦点从画布转移到 SVG portal 宿主，并抑制右键/中键默认行为。
+    e.preventDefault();
 
     return new PanningState(board.viewPort, e.clientX, e.clientY, e.button);
   }
