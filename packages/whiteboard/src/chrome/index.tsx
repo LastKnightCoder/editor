@@ -139,7 +139,7 @@ export function ChromeButton({
           "ease-tau-out transition-[background-color,color] duration-150",
           "hover:bg-hover hover:text-ink-1 aria-expanded:bg-press aria-expanded:text-ink-1",
           "disabled:pointer-events-none disabled:opacity-35",
-          "[&_svg]:size-4 [&_svg]:shrink-0",
+          inToolbar ? "[&_svg]:size-[18px] [&_svg]:shrink-0" : "[&_svg]:size-4 [&_svg]:shrink-0",
           active &&
             (inToolbar
               ? "text-accent-text hover:text-accent-text hover:bg-transparent"

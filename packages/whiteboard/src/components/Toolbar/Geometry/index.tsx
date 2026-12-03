@@ -11,21 +11,23 @@ import { transformPath } from "../../../utils";
 import { ChromeButton, stopCanvasEvents } from "../../../chrome";
 import { GEOMETRY_TOOL_ID } from "../../../constants/tools";
 
-/** 当前形状的小图（按钮图标跟随最近选择的形状；路径为单位方形，缩放到 20×20 视窗） */
+/** 当前形状的小图（按 Lucide 24×24 坐标内缩 3px，与相邻工具图标保持统一光学尺度与描边粗细） */
 function ShapeGlyph({ geometryType }: { geometryType: string }) {
   const item = geometryItems.find(entry => entry.geometryType === geometryType) ?? geometryItems[0];
   return (
-    <svg width={20} height={20} viewBox="0 0 20 20" className="overflow-visible">
-      {item.paths.map((path, index) => (
-        <path
-          key={index}
-          d={transformPath(path, 20, 20)}
-          fill="none"
-          strokeWidth={1.75}
-          strokeLinejoin="round"
-          stroke="currentColor"
-        />
-      ))}
+    <svg width={24} height={24} viewBox="0 0 24 24" className="overflow-visible">
+      <g transform="translate(3 3)">
+        {item.paths.map((path, index) => (
+          <path
+            key={index}
+            d={transformPath(path, 18, 18)}
+            fill="none"
+            strokeWidth={1.75}
+            strokeLinejoin="round"
+            stroke="currentColor"
+          />
+        ))}
+      </g>
     </svg>
   );
 }
