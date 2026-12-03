@@ -1,0 +1,1257 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库 · 按视图显隐列与字段管理面板</title>
+<style>
+  /* tokens：取自 packages/themes/src/tokens.css 暖纸主题 */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-faint: hsla(22,58%,42%,.06); --accent-text: #a05236;
+    --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e3e0;
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6;
+    --star: #e9a21b;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 16px 40px -12px rgba(120,100,70,.38);
+    --scrim: rgba(67,57,44,.16);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-faint: hsla(22,62%,65%,.08); --accent-text: hsl(22 66% 70%);
+    --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #34201a;
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917;
+    --star: #e0a33a;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+    --scrim: rgba(0,0,0,.38);
+  }
+  :root {
+    --ease: cubic-bezier(.22,1,.36,1);
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* ---------- mock 外壳（不属于方案） ---------- */
+  .ctrl { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sub { font-size: 12px; color: var(--ink-3); }
+  .ctrl .sp { flex: 1; }
+  .ctrl .mode { height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .ctrl .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .layout { display: grid; grid-template-columns: 244px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 12px 10px 4px; font-size: 12px; color: var(--ink-3); }
+  .rail .grp:first-child { padding-top: 2px; }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 14px; }
+  .stage { padding: 24px 36px 96px; min-width: 0; }
+  .screen { display: none; } .screen.on { display: block; }
+
+  details.note { margin-bottom: 18px; max-width: 1080px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 10px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计说明 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 14px 32px; }
+  details.note li { margin: 4px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+
+  .demo-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; max-width: 1080px; flex-wrap: wrap; }
+  .demo-bar .lbl { font-size: 12px; color: var(--ink-3); margin-right: 2px; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--bg-hover); gap: 2px; }
+  .seg button { height: 26px; padding: 0 11px; border-radius: 7px; font-size: 12.5px; color: var(--ink-2); }
+  .seg button:hover { color: var(--ink-1); }
+  .seg button.on { background: var(--bg-surface); color: var(--ink-1); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .demo-btn { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); background: var(--bg-surface); }
+  .demo-btn:hover { background: var(--bg-surface-hover); color: var(--ink-1); }
+  .demo-hint { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+
+  /* ---------- 数据库整纸 ---------- */
+  .page { position: relative; max-width: 1080px; padding: 26px 32px 32px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .page.narrow { max-width: 660px; }
+  .page-head { display: flex; align-items: center; gap: 10px; }
+  .page h2 { font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+  .page .desc { color: var(--ink-3); margin-top: 2px; font-size: 12.5px; }
+  .live-badge { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 99px; font-size: 11.5px; background: var(--bg-hover); color: var(--ink-2); font-weight: 500; }
+  .live-badge .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--t1); }
+  .head-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .head-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .head-btn:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .head-btn svg.i { width: 13px; height: 13px; }
+
+  /* ---------- 视图页签与工具栏 ---------- */
+  .tb { display: flex; align-items: center; height: 44px; margin-top: 12px; border-bottom: 1px solid var(--line-1); gap: 8px; position: relative; }
+  .tabs { display: flex; gap: 18px; height: 100%; padding-left: 2px; align-items: center; min-width: 0; overflow-x: auto; }
+  .bm { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 100%; color: var(--ink-3); white-space: nowrap; font-size: 13px; transition: color .14s; }
+  .bm:hover { color: var(--ink-1); }
+  .bm.on { color: var(--ink-1); font-weight: 500; }
+  .bm.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--ink-1); }
+  .bm svg.i { width: 13.5px; height: 13.5px; }
+  .tab-add { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--ink-3); margin-left: -8px; }
+  .tab-add:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  .tools { margin-left: auto; display: flex; align-items: center; gap: 2px; flex: none; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border-radius: 8px; font-size: 12.5px; color: var(--ink-3); transition: background-color .16s var(--ease), color .16s var(--ease); white-space: nowrap; }
+  .pill svg.i { width: 13px; height: 13px; }
+  .pill:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .pill:active { background: var(--bg-press); }
+  .pill.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+  .pill.open:not(.on) { background: var(--bg-hover); color: var(--ink-1); }
+  .pill .cnt { font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .tool-ico { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--ink-3); }
+  .tool-ico:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .tool-ico svg.i { width: 14px; height: 14px; }
+
+  /* ---------- 表格 ---------- */
+  .tbl-wrap { width: 100%; overflow-x: auto; }
+  .tbl { width: 100%; min-width: 100%; user-select: none; }
+  .row { display: grid; align-items: stretch; }
+  .row.hdr { border-bottom: 1px solid var(--line-1); }
+  .row.data { border-bottom: 1px solid var(--line-2); transition: background .14s var(--ease); }
+  .row.data:hover { background: var(--bg-hover); }
+  .row.ftr { border-top: 1px solid var(--line-1); color: var(--ink-3); font-size: 12px; }
+
+  .th, .td, .tf { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 10px; border-right: 1px solid var(--line-2); position: relative; overflow: hidden; white-space: nowrap; }
+  .th:last-child, .td:last-child, .tf:last-child { border-right: 0; }
+  .th { height: 36px; color: var(--ink-2); font-size: 12.5px; font-weight: 500; }
+  .th svg.i { width: 13.5px; height: 13.5px; color: var(--ink-3); }
+  .th.idx, .td.idx, .tf.idx { justify-content: center; padding: 0 4px; color: var(--ink-3); font: 12px var(--mono); }
+  .th.add { justify-content: center; padding: 0; }
+  .th.add .add-btn { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 99px; color: var(--ink-3); }
+  .th.add .add-btn:hover { background: var(--accent-soft); color: var(--accent-text); }
+  .th .col-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .th .col-more { margin-left: auto; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; color: var(--ink-3); opacity: 0; transition: opacity .12s, background .12s, color .12s; flex: none; }
+  .th:hover .col-more, .th.menu-open .col-more { opacity: 1; }
+  .th .col-more:hover, .th.menu-open .col-more { background: var(--bg-hover); color: var(--ink-1); }
+  .th.flash, .td.flash { background: var(--accent-faint); }
+
+  .td { height: 40px; }
+  .td.num, .tf.num { justify-content: flex-end; font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .tf { height: 34px; }
+  .tf .sum-lbl { color: var(--ink-3); font-family: var(--font); font-size: 11.5px; margin-right: 2px; }
+  .tf .sum-val { color: var(--ink-1); font-weight: 500; }
+
+  .primary-wrap { display: flex; align-items: center; gap: 6px; width: 100%; height: 100%; position: relative; }
+  .primary-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-1); font-weight: 450; }
+  .open-pill { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--bg-surface); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1), 0 1px 2px rgba(0,0,0,.05); font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .12s var(--ease); }
+  .row.data:hover .open-pill { opacity: 1; pointer-events: auto; }
+  .open-pill:hover { color: var(--ink-1); box-shadow: inset 0 0 0 1px var(--ink-3); }
+
+  .tag { display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 8px; border-radius: 99px; font-size: 12px; white-space: nowrap; flex: none; background: var(--cs); color: var(--c); }
+  .tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .s-done { --c: var(--t1); --cs: var(--t1s); }
+  .s-doing { --c: var(--t2); --cs: var(--t2s); }
+  .s-want { --c: var(--t3); --cs: var(--t3s); }
+  .s-jp { --c: var(--t4); --cs: var(--t4s); }
+  .rel-pill { display: inline-flex; align-items: center; height: 21px; padding: 0 7px; border-radius: 6px; font-size: 12px; background: var(--bg-hover); color: var(--ink-1); }
+  .stars { display: flex; gap: 1px; color: var(--star); }
+  .stars svg.i { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+  .stars .off { color: var(--line-1); }
+  .chk { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--line-1); display: grid; place-items: center; color: var(--ink-inverse); }
+  .chk.on { background: var(--accent); border-color: var(--accent); }
+  .chk svg.i { width: 11px; height: 11px; stroke-width: 2.4; }
+  .link-txt { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; overflow: hidden; text-overflow: ellipsis; }
+  .muted { color: var(--ink-3); }
+
+  /* ---------- 浮层通用（不透明暖纸） ---------- */
+  .float { position: absolute; z-index: 30; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); }
+  .menu { width: 204px; padding: 5px; }
+  .menu .mi { display: flex; align-items: center; gap: 8px; width: 100%; height: 31px; padding: 0 9px; border-radius: 7px; text-align: left; font-size: 12.5px; color: var(--ink-1); transition: background .12s; }
+  .menu .mi:hover { background: var(--bg-hover); }
+  .menu .mi svg.i { width: 14px; height: 14px; color: var(--ink-2); }
+  .menu .mi .k { margin-left: auto; font: 11px var(--mono); color: var(--ink-3); }
+  .menu .mi .cnt-badge { margin-left: auto; font: 11px var(--mono); padding: 0 5px; height: 18px; line-height: 18px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+  .menu .mi.dis { color: var(--ink-3); cursor: default; }
+  .menu .mi.dis:hover { background: none; }
+  .menu .mi.dis svg.i { color: var(--ink-3); opacity: .65; }
+  .menu .mi.danger { color: var(--danger); }
+  .menu .mi.danger svg.i { color: var(--danger); }
+  .menu .sep { height: 1px; background: var(--line-1); margin: 4px 6px; }
+  .menu .hint-row { padding: 3px 9px 5px; font-size: 11.5px; color: var(--ink-3); line-height: 1.45; }
+
+  /* ---------- 字段管理面板（核心设计） ---------- */
+  .field-pop { width: 296px; display: flex; flex-direction: column; overflow: hidden; }
+  .fp-search { padding: 10px 10px 6px; }
+  .fp-search-box { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 9px; border-radius: 8px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); transition: box-shadow .14s; }
+  .fp-search-box:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .fp-search-box svg.i { width: 13.5px; height: 13.5px; color: var(--ink-3); }
+  .fp-search-box input { flex: 1; min-width: 0; font-size: 12.5px; color: var(--ink-1); }
+  .fp-search-box input::placeholder { color: var(--ink-3); }
+  .fp-clear { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; color: var(--ink-3); }
+  .fp-clear:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .fp-clear svg.i { width: 12px; height: 12px; }
+
+  .fp-body { max-height: 360px; overflow-y: auto; padding: 4px 6px 8px; }
+  .fp-sec-hd { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 4px; font-size: 11.5px; color: var(--ink-3); }
+  .fp-sec-hd.second { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line-2); }
+  .fp-sec-act { font-size: 11.5px; color: var(--ink-2); padding: 1px 6px; border-radius: 5px; transition: background .12s, color .12s; }
+  .fp-sec-act:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .fp-sec-act:disabled { color: var(--ink-3); opacity: .55; cursor: default; }
+  .fp-sec-act:disabled:hover { background: none; color: var(--ink-3); }
+
+  .fp-row { position: relative; display: flex; align-items: center; gap: 6px; height: 33px; padding: 0 6px 0 4px; border-radius: 8px; transition: background-color .12s; }
+  .fp-row:hover { background: var(--bg-hover); }
+  .fp-row.is-hidden { color: var(--ink-3); }
+  .fp-row.is-hidden .fp-ico { opacity: .65; }
+  .fp-row.dragging { opacity: .4; }
+  .fp-row.drop-before::before, .fp-row.drop-after::after { content: ""; position: absolute; left: 8px; right: 8px; height: 2px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+  .fp-row.drop-before::before { top: -1px; }
+  .fp-row.drop-after::after { bottom: -1px; }
+
+  .fp-drag { width: 16px; height: 22px; display: grid; place-items: center; color: var(--ink-3); border-radius: 4px; flex: none; cursor: grab; opacity: .55; transition: opacity .12s, color .12s; }
+  .fp-row:hover .fp-drag { opacity: 1; color: var(--ink-2); }
+  .fp-drag:active { cursor: grabbing; }
+  .fp-drag.placeholder { visibility: hidden; cursor: default; }
+  .fp-drag svg.i { width: 12px; height: 12px; }
+
+  .fp-ico { width: 15px; height: 15px; display: grid; place-items: center; color: var(--ink-2); flex: none; }
+  .fp-ico svg.i { width: 13.5px; height: 13.5px; }
+
+  .fp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: inherit; }
+  .fp-name mark { background: var(--accent-soft); color: var(--accent-text); border-radius: 3px; padding: 0 1px; }
+
+  .fp-badge { font-size: 10.5px; height: 17px; line-height: 17px; padding: 0 5px; border-radius: 4px; background: var(--bg-hover); color: var(--ink-3); flex: none; }
+  .fp-badge.used { color: var(--ink-2); }
+
+  /* 右侧固定槽位：悬停出编辑按钮，不挤开右侧眼睛开关 */
+  .fp-edit { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: var(--ink-3); opacity: 0; transition: opacity .12s, background .12s, color .12s; flex: none; }
+  .fp-row:hover .fp-edit, .fp-edit:focus-visible { opacity: 1; }
+  .fp-edit:hover { background: var(--bg-press); color: var(--ink-1); }
+  .fp-edit svg.i { width: 12.5px; height: 12.5px; }
+
+  .fp-eye { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; color: var(--ink-2); flex: none; transition: background .12s, color .12s; }
+  .fp-eye:hover { background: var(--bg-press); color: var(--ink-1); }
+  .fp-eye.off { color: var(--ink-3); }
+  .fp-eye.off:hover { color: var(--ink-1); }
+  .fp-eye.locked { color: var(--ink-3); opacity: .45; cursor: not-allowed; }
+  .fp-eye.locked:hover { background: none; color: var(--ink-3); }
+  .fp-eye svg.i { width: 14px; height: 14px; }
+
+  .fp-empty { padding: 24px 12px; text-align: center; color: var(--ink-3); font-size: 12px; }
+  .fp-foot { border-top: 1px solid var(--line-1); padding: 6px; display: flex; align-items: center; gap: 4px; }
+  .fp-add { display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 8px; border-radius: 7px; font-size: 12.5px; color: var(--ink-2); transition: background .12s, color .12s; }
+  .fp-add:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .fp-add svg.i { width: 13.5px; height: 13.5px; }
+
+  /* 轻反馈条（用于「隐藏列」或「新建列」演示反馈） */
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 80; display: inline-flex; align-items: center; gap: 10px; height: 36px; padding: 0 14px; border-radius: 10px; background: var(--ink-1); color: var(--ink-inverse); font-size: 12.5px; box-shadow: var(--shadow-float); opacity: 0; pointer-events: none; transition: opacity .18s var(--ease); }
+  .toast.show { opacity: 1; pointer-events: auto; }
+  .toast button { color: var(--accent); font-weight: 500; padding: 2px 4px; border-radius: 5px; }
+  [data-mode="light"] .toast button { color: hsl(22 72% 72%); }
+
+  .split-two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-width: 1080px; align-items: start; }
+  @media (max-width: 1100px) { .split-two { grid-template-columns: 1fr; } }
+  .sub-cap { font-size: 12px; color: var(--ink-3); margin-bottom: 8px; }
+</style>
+</head>
+<body>
+
+<div class="ctrl">
+  <h1>数据库 · 按视图显隐列与字段管理面板</h1>
+  <span class="sub">动态交互设计稿 · 点击/拖拽/搜索/切视图均可实时操作</span>
+  <div class="sp"></div>
+  <button class="mode" id="modeBtn" type="button">深色模式</button>
+</div>
+
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">核心交互</div>
+    <button class="on" data-scr="s1"><span class="n">01</span>完整可交互面板</button>
+    <button data-scr="s2"><span class="n">02</span>表头菜单与主列保护</button>
+    <button data-scr="s3"><span class="n">03</span>搜索过滤与多字段</button>
+    <div class="grp">多视图与宿主边界</div>
+    <button data-scr="s4"><span class="n">04</span>窄工具栏合并与视图独立</button>
+    <button data-scr="s5"><span class="n">05</span>实时查询只读态统一</button>
+  </nav>
+
+  <main class="stage">
+    <!-- ==================== 屏 01：完整可交互面板 ==================== -->
+    <section class="screen on" id="s1">
+      <details class="note" open>
+        <summary>工具栏入口、按视图显隐、拖拽排布与快捷操作</summary>
+        <ul>
+          <li><b>按视图存储</b>：写入当前视图的 <code>viewConfig.hiddenColumnIds</code> 与 <code>viewConfig.columnOrder</code>。切换下方「全部书目 / 精简阅读」视图页签，可体验各自独立的隐藏列与列序。</li>
+          <li><b>激活计数语义</b>：无隐藏列时工具栏胶囊呈中性态（<code>字段</code>）；有隐藏列时转为 accent 柔底并显示<b>已隐藏列数</b>（如 <code>字段 2</code>），一眼可辨当前视图藏了几列。</li>
+          <li><b>显示/隐藏分区</b>：上方「当前视图显示」区支持<b>拖拽调序</b>（实时同步表格列序）与「全部隐藏（保留主列）」；下方「已隐藏」区淡墨归组并支持「全部显示」。无隐藏列时不渲染空分组。</li>
+          <li><b>主列锁定</b>：主列（书名）带「主列」微标，始终显示且开关锁定，保证每行有标题锚点与「打开详情」入口。</li>
+          <li><b>不删数据、不阻断逻辑</b>：隐藏列仅隐藏当前视图渲染与导出，行详情仍展示全部字段；已用于筛选/排序/分组的列仍可隐藏，行内轻标「已用于筛选」等状态提示。</li>
+        </ul>
+      </details>
+
+      <div class="demo-bar">
+        <span class="lbl">快捷测试：</span>
+        <button class="demo-btn" id="s1TogglePop" type="button">打开 / 收起字段面板</button>
+        <button class="demo-btn" id="s1Reset" type="button">重置示例状态</button>
+        <span class="demo-hint">提示：试试切视图页签、在面板里点眼睛开关、拖动 ⋮⋮ 排顺序、或点表头 ⋯ → 隐藏此列</span>
+      </div>
+
+      <div class="page" id="s1Page" style="min-height: 520px;">
+        <div class="page-head">
+          <h2>2026 书单</h2>
+        </div>
+        <div class="tb" id="s1Toolbar">
+          <div class="tabs" id="s1Tabs"></div>
+          <div class="tools" id="s1Tools"></div>
+        </div>
+        <div class="tbl-wrap">
+          <div class="tbl" id="s1Table"></div>
+        </div>
+        <!-- 悬浮字段面板 -->
+        <div class="float field-pop" id="s1FieldPop" style="top: 112px; right: 62px;"></div>
+        <!-- 表头菜单 -->
+        <div class="float menu" id="s1ColMenu" style="display:none;"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 02：表头菜单与主列保护 ==================== -->
+    <section class="screen" id="s2">
+      <details class="note" open>
+        <summary>表头「⋯」快捷隐藏与主列保护边界</summary>
+        <ul>
+          <li><b>表头菜单补位</b>：非主列在列头 <code>⋯</code> 菜单中，于「在右侧插入列」下方增加<b>「隐藏此列」</b>（在「删除」之前，并用分隔线与破坏性删除隔开）。</li>
+          <li><b>主列不出现隐藏项</b>：主列的列头菜单不提供「隐藏此列」（也不提供「删除」），避免出现无意义的置灰项；字段管理面板内保留主列条目并明确标出「主列」且锁定眼睛图标。</li>
+          <li><b>点击隐藏的联动</b>：从表头隐藏一列后，该列立即从表格、表尾汇总与当前视图导出中移除，工具栏 <code>字段</code> 胶囊亮起计数；不会删除列数据，也不进入数据撤销栈（属于视图配置变更）。</li>
+        </ul>
+      </details>
+
+      <div class="split-two">
+        <div>
+          <div class="sub-cap">普通列头菜单（含「隐藏此列」，与危险项「删除」分层）</div>
+          <div class="page" style="padding: 20px 22px 240px;">
+            <div class="tbl">
+              <div class="row hdr" style="grid-template-columns: 44px 1.2fr 1.1fr;">
+                <div class="th idx">#</div>
+                <div class="th"><span class="ico-slot" data-ico="type"></span><span class="col-title">书名</span></div>
+                <div class="th menu-open">
+                  <span class="ico-slot" data-ico="hash"></span>
+                  <span class="col-title">页数</span>
+                  <button class="col-more" type="button"><span class="ico-slot" data-ico="more"></span></button>
+                </div>
+              </div>
+              <div class="row data" style="grid-template-columns: 44px 1.2fr 1.1fr;">
+                <div class="td idx">1</div>
+                <div class="td">乡土中国</div>
+                <div class="td num">168</div>
+              </div>
+              <div class="row data" style="grid-template-columns: 44px 1.2fr 1.1fr;">
+                <div class="td idx">2</div>
+                <div class="td">设计心理学</div>
+                <div class="td num">342</div>
+              </div>
+            </div>
+            <div class="float menu" style="top: 60px; right: 24px;">
+              <button class="mi" type="button"><span class="ico-slot" data-ico="edit"></span>编辑字段</button>
+              <div class="sep"></div>
+              <button class="mi" type="button"><span class="ico-slot" data-ico="insL"></span>在左侧插入列</button>
+              <button class="mi" type="button"><span class="ico-slot" data-ico="insR"></span>在右侧插入列</button>
+              <div class="sep"></div>
+              <button class="mi" type="button" style="background: var(--bg-hover);"><span class="ico-slot" data-ico="eyeOff"></span>隐藏此列</button>
+              <div class="sep"></div>
+              <button class="mi danger" type="button"><span class="ico-slot" data-ico="trash"></span>删除字段</button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="sub-cap">主列菜单（仅编辑与右侧插列，不提供隐藏与删除）</div>
+          <div class="page" style="padding: 20px 22px 240px;">
+            <div class="tbl">
+              <div class="row hdr" style="grid-template-columns: 44px 1.3fr 1fr;">
+                <div class="th idx">#</div>
+                <div class="th menu-open">
+                  <span class="ico-slot" data-ico="type"></span>
+                  <span class="col-title">书名</span>
+                  <button class="col-more" type="button"><span class="ico-slot" data-ico="more"></span></button>
+                </div>
+                <div class="th"><span class="ico-slot" data-ico="tag"></span><span class="col-title">状态</span></div>
+              </div>
+              <div class="row data" style="grid-template-columns: 44px 1.3fr 1fr;">
+                <div class="td idx">1</div>
+                <div class="td">乡土中国</div>
+                <div class="td"><span class="tag s-done">已读</span></div>
+              </div>
+              <div class="row data" style="grid-template-columns: 44px 1.3fr 1fr;">
+                <div class="td idx">2</div>
+                <div class="td">设计心理学</div>
+                <div class="td"><span class="tag s-doing">在读</span></div>
+              </div>
+            </div>
+            <div class="float menu" style="top: 60px; left: 132px;">
+              <button class="mi" type="button"><span class="ico-slot" data-ico="edit"></span>编辑字段</button>
+              <div class="sep"></div>
+              <button class="mi" type="button"><span class="ico-slot" data-ico="insR"></span>在右侧插入列</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 03：搜索过滤与多字段 ==================== -->
+    <section class="screen" id="s3">
+      <details class="note" open>
+        <summary>12+ 列场景下的搜索高亮、滚动与空态</summary>
+        <ul>
+          <li><b>顶部搜索框</b>：按字段名实时过滤并高亮命中片段；搜索期间自动隐藏拖拽手柄（避免在局部子集里拖拽导致列序不可预期），显隐开关仍可直接点击。</li>
+          <li><b>滚动上限</b>：列表区 <code>max-height: 360px</code> 内部滚动，顶部搜索与底部「+ 新建字段」固定不滚走。</li>
+          <li><b>搜索空态</b>：无匹配字段时居中淡墨提示「没有匹配的字段」，不展示空分组头。</li>
+        </ul>
+      </details>
+
+      <div class="split-two" style="grid-template-columns: 310px 310px 310px; gap: 20px;">
+        <div>
+          <div class="sub-cap">多字段滚动态（12 列，隐藏 4 列）</div>
+          <div class="float field-pop" id="s3Full" style="position: static; width: 296px;"></div>
+        </div>
+        <div>
+          <div class="sub-cap">搜索命中态（高亮关键词，暂停拖拽）</div>
+          <div class="float field-pop" id="s3Match" style="position: static; width: 296px;"></div>
+        </div>
+        <div>
+          <div class="sub-cap">搜索无匹配空态</div>
+          <div class="float field-pop" id="s3Empty" style="position: static; width: 296px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 04：窄工具栏合并与视图独立 ==================== -->
+    <section class="screen" id="s4">
+      <details class="note" open>
+        <summary>响应式容器查询（&lt; 720px）与非表格视图边界</summary>
+        <ul>
+          <li><b>窄容器合并</b>：沿用 <code>ViewTabs</code> 现有的 <code>@min-[720px]/db-toolbar</code> 断点——工具栏宽度不足时，「字段」与「筛选 / 排序 / 分组」一同收进「视图」合并菜单，菜单项右侧以徽标展示隐藏列数；点击后锚定同一按钮弹开字段面板。</li>
+          <li><b>合并按钮计数</b>：「视图」按钮的角标计入 <code>filterCount + sortCount + (groupBy ? 1 : 0) + (hiddenCount &gt; 0 ? 1 : 0)</code>（隐藏列作为一个维度加 1，而不是按列数膨胀）。</li>
+          <li><b>非表格视图不展示空入口</b>：画廊（仅展示封面 + 主列）、日历（仅展示主列事件）、看板（卡片字段在视图编辑面板独立配置）不渲染「字段」按钮，避免入口点开后无视觉反馈。</li>
+        </ul>
+      </details>
+
+      <div class="demo-bar">
+        <span class="lbl">切换视图类型观察工具栏：</span>
+        <div class="seg" id="s4ViewSeg">
+          <button class="on" data-v="table" type="button">表格视图（窄容器 640px）</button>
+          <button data-v="gallery" type="button">画廊视图</button>
+          <button data-v="calendar" type="button">日历视图</button>
+        </div>
+      </div>
+
+      <div class="page narrow" id="s4Page" style="min-height: 360px;">
+        <div class="page-head">
+          <h2>2026 书单</h2>
+        </div>
+        <div class="tb" id="s4Toolbar"></div>
+        <div id="s4Body"></div>
+        <div class="float menu" id="s4MergedMenu" style="top: 112px; right: 64px; display:none;"></div>
+        <div class="float field-pop" id="s4FieldPop" style="top: 112px; right: 64px; display:none;"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 05：实时查询只读态统一 ==================== -->
+    <section class="screen" id="s5">
+      <details class="note" open>
+        <summary>实时查询数据库（readonly）复用同一面板</summary>
+        <ul>
+          <li><b>消除重复实现</b>：现有 <code>QueryDatabasePanel</code> 在 <code>toolbar.extra</code> 自建了一个极简的 Checkbox 显隐菜单；本面板内置进 <code>@tau/database</code> 后，实时查询直接复用，同时补齐<b>拖拽列序、字段搜索、全部显示/隐藏</b>。</li>
+          <li><b>只读模式边界</b>：当 <code>readonly = true</code> 时（查询数据库与只读表），面板保留<b>显隐切换、拖拽调整列序、全部显示/隐藏</b>（这些属于视图展示配置），自动隐藏每行的「编辑字段 ✎」与底部「+ 新建字段」；列头菜单也仅保留「隐藏此列」（非主列）。</li>
+        </ul>
+      </details>
+
+      <div class="page" style="min-height: 460px;">
+        <div class="page-head">
+          <h2>近 30 天读过的书</h2>
+          <span class="live-badge"><span class="dot"></span>实时查询</span>
+          <div class="head-right">
+            <button class="head-btn" type="button"><span class="ico-slot" data-ico="code"></span>查看查询</button>
+            <button class="head-btn" type="button"><span class="ico-slot" data-ico="refresh"></span>刷新</button>
+          </div>
+        </div>
+        <div class="tb" id="s5Toolbar"></div>
+        <div class="tbl-wrap">
+          <div class="tbl" id="s5Table"></div>
+        </div>
+        <div class="float field-pop" id="s5FieldPop" style="top: 112px; right: 62px;"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast"><span id="toastMsg"></span><button id="toastAct" type="button" style="display:none;"></button></div>
+
+<script>
+const ICONS = {
+  eye: '<svg class="i" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>',
+  eyeOff: '<svg class="i" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>',
+  cols: '<svg class="i" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/></svg>',
+  grip: '<svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="5" r="1" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="9" cy="19" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="5" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="19" r="1" fill="currentColor" stroke="none"/></svg>',
+  search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+  x: '<svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+  plus: '<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg>',
+  more: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>',
+  edit: '<svg class="i" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/></svg>',
+  trash: '<svg class="i" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>',
+  insL: '<svg class="i" viewBox="0 0 24 24"><path d="M3 19V5"/><path d="m13 6-6 6 6 6"/><path d="M7 12h14"/></svg>',
+  insR: '<svg class="i" viewBox="0 0 24 24"><path d="M17 12H3"/><path d="m11 18 6-6-6-6"/><path d="M21 5v14"/></svg>',
+  filter: '<svg class="i" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>',
+  sort: '<svg class="i" viewBox="0 0 24 24"><path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/></svg>',
+  group: '<svg class="i" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg>',
+  sliders: '<svg class="i" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>',
+  table: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/></svg>',
+  gallery: '<svg class="i" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>',
+  cal: '<svg class="i" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>',
+  type: '<svg class="i" viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/></svg>',
+  hash: '<svg class="i" viewBox="0 0 24 24"><line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/></svg>',
+  tag: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 12h6"/></svg>',
+  star: '<svg class="i" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+  link: '<svg class="i" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+  rel: '<svg class="i" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>',
+  fx: '<svg class="i" viewBox="0 0 24 24"><path d="M18 7V4H6l6 8-6 8h12v-3"/></svg>',
+  check: '<svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+  checkSq: '<svg class="i" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/></svg>',
+  open: '<svg class="i" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+  code: '<svg class="i" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+  refresh: '<svg class="i" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>',
+  lock: '<svg class="i" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+};
+
+document.querySelectorAll('.ico-slot').forEach(el => {
+  el.innerHTML = ICONS[el.dataset.ico] || '';
+});
+
+/* ---------- 浅深色切换 & 导航 ---------- */
+const modeBtn = document.getElementById('modeBtn');
+modeBtn.onclick = () => {
+  const html = document.documentElement;
+  const dark = html.getAttribute('data-mode') === 'dark';
+  html.setAttribute('data-mode', dark ? 'light' : 'dark');
+  modeBtn.textContent = dark ? '深色模式' : '浅色模式';
+};
+
+document.querySelectorAll('#rail button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#rail button').forEach(b => b.classList.remove('on'));
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('on'));
+    btn.classList.add('on');
+    document.getElementById(btn.dataset.scr).classList.add('on');
+  };
+});
+
+let toastTimer = null;
+function showToast(msg, actLabel, actFn) {
+  const el = document.getElementById('toast');
+  const m = document.getElementById('toastMsg');
+  const b = document.getElementById('toastAct');
+  m.textContent = msg;
+  if (actLabel && actFn) {
+    b.textContent = actLabel;
+    b.style.display = '';
+    b.onclick = () => { actFn(); el.classList.remove('show'); };
+  } else {
+    b.style.display = 'none';
+  }
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+/* ==================== 屏 01：完整可交互原型 ==================== */
+const INITIAL_COLUMNS = [
+  { id: 'title', title: '书名', type: 'text', ico: 'type', width: '1.5fr', isPrimary: true },
+  { id: 'author', title: '作者', type: 'relation', ico: 'rel', width: '110px' },
+  { id: 'status', title: '状态', type: 'select', ico: 'tag', width: '96px', badge: '筛选' },
+  { id: 'rating', title: '评分', type: 'star', ico: 'star', width: '104px' },
+  { id: 'pages', title: '页数', type: 'number', ico: 'hash', width: '84px', num: true, footer: { lbl: '总计', val: '1,346' } },
+  { id: 'price', title: '定价', type: 'number', ico: 'hash', width: '88px', num: true, footer: { lbl: '均价', val: '¥62.5' } },
+  { id: 'readDate', title: '读完日期', type: 'date', ico: 'cal', width: '110px' },
+  { id: 'owned', title: '已购纸书', type: 'checkbox', ico: 'checkSq', width: '88px' },
+  { id: 'isbn', title: 'ISBN', type: 'text', ico: 'type', width: '132px' },
+  { id: 'link', title: '豆瓣链接', type: 'link', ico: 'link', width: '126px' },
+];
+
+const ROWS_S1 = [
+  { title: '乡土中国', author: '费孝通', status: ['已读','s-done'], rating: 5, pages: 168, price: '¥42.0', readDate: '2026-09-14', owned: true, isbn: '978-7-101-14203', link: 'douban.com/1045' },
+  { title: '设计心理学 1：日常的设计', author: '唐·诺曼', status: ['在读','s-doing'], rating: 4, pages: 342, price: '¥68.0', readDate: '—', owned: true, isbn: '978-7-508-64833', link: 'douban.com/2636' },
+  { title: '东京八平米', author: '吉井忍', status: ['已读','s-done'], rating: 5, pages: 288, price: '¥59.0', readDate: '2026-10-03', owned: false, isbn: '978-7-532-79012', link: 'douban.com/3602' },
+  { title: '卡片笔记写作法', author: '申克·阿伦斯', status: ['已读','s-done'], rating: 4, pages: 260, price: '¥64.0', readDate: '2026-08-21', owned: true, isbn: '978-7-115-56128', link: 'douban.com/3549' },
+  { title: '金阁寺', author: '三岛由纪夫', status: ['想读','s-want'], rating: 0, pages: 288, price: '¥79.5', readDate: '—', owned: false, isbn: '978-7-544-27651', link: 'douban.com/1018' },
+];
+
+function createS1State() {
+  return {
+    columns: INITIAL_COLUMNS.map(c => ({ ...c })),
+    activeViewId: 'all',
+    views: [
+      {
+        id: 'all',
+        name: '全部书目',
+        columnOrder: INITIAL_COLUMNS.map(c => c.id),
+        hiddenColumnIds: ['isbn', 'link'],
+        filterCount: 1,
+      },
+      {
+        id: 'reading',
+        name: '精简阅读',
+        columnOrder: ['title', 'status', 'rating', 'author', 'readDate', 'pages', 'price', 'owned', 'isbn', 'link'],
+        hiddenColumnIds: ['pages', 'price', 'owned', 'isbn', 'link'],
+        filterCount: 0,
+      },
+    ],
+    popOpen: true,
+    search: '',
+    colMenuId: null,
+    flashColId: null,
+    dragId: null,
+    dropTargetId: null,
+    dropPos: null,
+  };
+}
+
+let s1 = createS1State();
+
+function activeView() { return s1.views.find(v => v.id === s1.activeViewId); }
+function orderedCols(view, cols) {
+  const map = new Map(cols.map(c => [c.id, c]));
+  const res = [];
+  const seen = new Set();
+  view.columnOrder.forEach(id => { if (map.has(id) && !seen.has(id)) { res.push(map.get(id)); seen.add(id); } });
+  cols.forEach(c => { if (!seen.has(c.id)) res.push(c); });
+  return res;
+}
+
+function renderCell(col, r) {
+  const v = r[col.id];
+  if (col.isPrimary) {
+    return `<div class="primary-wrap"><span class="primary-text">${v}</span><button class="open-pill" type="button" onclick="showToast('已打开「${v}」行详情（全部 ${s1.columns.length} 个字段均可见）')">${ICONS.open}打开</button></div>`;
+  }
+  if (col.type === 'relation') return `<span class="rel-pill">${v}</span>`;
+  if (col.type === 'select') return `<span class="tag ${v[1]}">${v[0]}</span>`;
+  if (col.type === 'star') {
+    if (!v) return '<span class="muted">—</span>';
+    return `<div class="stars">${Array.from({length:5}, (_,i) => `<span class="${i < v ? '' : 'off'}">${ICONS.star}</span>`).join('')}</div>`;
+  }
+  if (col.type === 'checkbox') return `<span class="chk ${v ? 'on' : ''}">${v ? ICONS.check : ''}</span>`;
+  if (col.type === 'link') return `<span class="link-txt">${v}</span>`;
+  if (v === '—' || v === undefined || v === '') return '<span class="muted">—</span>';
+  return v;
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function highlight(text, q) {
+  if (!q) return escapeHtml(text);
+  const idx = text.toLowerCase().indexOf(q.toLowerCase());
+  if (idx < 0) return escapeHtml(text);
+  return escapeHtml(text.slice(0, idx)) + '<mark>' + escapeHtml(text.slice(idx, idx + q.length)) + '</mark>' + escapeHtml(text.slice(idx + q.length));
+}
+
+function flashColumn(id) {
+  s1.flashColId = id;
+  renderS1();
+  setTimeout(() => { if (s1.flashColId === id) { s1.flashColId = null; renderS1(); } }, 650);
+}
+
+function renderS1() {
+  const v = activeView();
+  const cols = orderedCols(v, s1.columns);
+  const hiddenSet = new Set(v.hiddenColumnIds);
+  const visibleCols = cols.filter(c => !hiddenSet.has(c.id));
+  const hiddenCols = cols.filter(c => hiddenSet.has(c.id));
+
+  // Tabs
+  document.getElementById('s1Tabs').innerHTML = s1.views.map(vw => `
+    <button class="bm ${vw.id === s1.activeViewId ? 'on' : ''}" data-vid="${vw.id}" type="button">
+      ${ICONS.table}<span>${vw.name}</span>
+    </button>
+  `).join('') + `<button class="tab-add" type="button" title="新建视图">${ICONS.plus}</button>`;
+
+  document.querySelectorAll('#s1Tabs .bm').forEach(b => {
+    b.onclick = () => {
+      s1.activeViewId = b.dataset.vid;
+      s1.colMenuId = null;
+      renderS1();
+    };
+  });
+
+  // Tools
+  const hc = hiddenCols.length;
+  document.getElementById('s1Tools').innerHTML = `
+    <button class="tool-ico" type="button" title="搜索">${ICONS.search}</button>
+    <button class="pill ${v.filterCount ? 'on' : ''}" type="button">${ICONS.filter}<span>筛选</span>${v.filterCount ? `<span class="cnt">${v.filterCount}</span>` : ''}</button>
+    <button class="pill" type="button">${ICONS.sort}<span>排序</span></button>
+    <button class="pill" type="button">${ICONS.group}<span>分组</span></button>
+    <button class="pill ${hc ? 'on' : ''} ${s1.popOpen ? 'open' : ''}" id="s1FieldsBtn" type="button" aria-pressed="${hc > 0}">
+      ${ICONS.eye}<span>字段</span>${hc ? `<span class="cnt">${hc}</span>` : ''}
+    </button>
+    <button class="tool-ico" type="button" title="导入导出">${ICONS.more}</button>
+  `;
+  document.getElementById('s1FieldsBtn').onclick = (e) => {
+    e.stopPropagation();
+    s1.colMenuId = null;
+    s1.popOpen = !s1.popOpen;
+    renderS1();
+  };
+
+  // Table
+  const gridCols = ['44px', ...visibleCols.map(c => c.width), '36px'].join(' ');
+  const hdrHtml = `
+    <div class="row hdr" style="grid-template-columns:${gridCols};">
+      <div class="th idx">#</div>
+      ${visibleCols.map(c => `
+        <div class="th ${s1.colMenuId === c.id ? 'menu-open' : ''} ${s1.flashColId === c.id ? 'flash' : ''}" data-col="${c.id}">
+          ${ICONS[c.ico] || ICONS.type}
+          <span class="col-title">${c.title}</span>
+          <button class="col-more" data-col-menu="${c.id}" type="button" title="列操作">${ICONS.more}</button>
+        </div>
+      `).join('')}
+      <div class="th add"><button class="add-btn" id="s1QuickAddCol" type="button" title="新建列">${ICONS.plus}</button></div>
+    </div>
+  `;
+
+  const rowsHtml = ROWS_S1.map((r, i) => `
+    <div class="row data" style="grid-template-columns:${gridCols};">
+      <div class="td idx">${i + 1}</div>
+      ${visibleCols.map(c => `<div class="td ${c.num ? 'num' : ''} ${s1.flashColId === c.id ? 'flash' : ''}">${renderCell(c, r)}</div>`).join('')}
+      <div class="td"></div>
+    </div>
+  `).join('');
+
+  const ftrHtml = `
+    <div class="row ftr" style="grid-template-columns:${gridCols};">
+      <div class="tf idx"></div>
+      ${visibleCols.map((c, idx) => {
+        if (idx === 0) return `<div class="tf"><span class="sum-lbl">计数</span><span class="sum-val">${ROWS_S1.length}</span></div>`;
+        if (c.footer) return `<div class="tf num"><span class="sum-lbl">${c.footer.lbl}</span><span class="sum-val">${c.footer.val}</span></div>`;
+        return `<div class="tf"></div>`;
+      }).join('')}
+      <div class="tf"></div>
+    </div>
+  `;
+
+  document.getElementById('s1Table').innerHTML = hdrHtml + rowsHtml + ftrHtml;
+
+  document.querySelectorAll('#s1Table [data-col-menu]').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const cid = btn.dataset.colMenu;
+      s1.popOpen = false;
+      if (s1.colMenuId === cid) { s1.colMenuId = null; renderS1(); return; }
+      s1.colMenuId = cid;
+      renderS1();
+      const pageRect = document.getElementById('s1Page').getBoundingClientRect();
+      const btnRect = btn.getBoundingClientRect();
+      const menuEl = document.getElementById('s1ColMenu');
+      menuEl.style.left = Math.max(16, Math.min(pageRect.width - 220, btnRect.right - pageRect.left - 196)) + 'px';
+      menuEl.style.top = (btnRect.bottom - pageRect.top + 4) + 'px';
+    };
+  });
+
+  const qAdd = document.getElementById('s1QuickAddCol');
+  if (qAdd) qAdd.onclick = () => addDemoColumn();
+
+  // Column Menu
+  const menuEl = document.getElementById('s1ColMenu');
+  if (s1.colMenuId) {
+    const col = s1.columns.find(c => c.id === s1.colMenuId);
+    menuEl.style.display = 'block';
+    menuEl.innerHTML = `
+      <button class="mi" type="button" data-act="edit">${ICONS.edit}编辑字段</button>
+      <div class="sep"></div>
+      ${col.isPrimary ? '' : `<button class="mi" type="button" data-act="insL">${ICONS.insL}在左侧插入列</button>`}
+      <button class="mi" type="button" data-act="insR">${ICONS.insR}在右侧插入列</button>
+      ${col.isPrimary ? '' : `
+        <div class="sep"></div>
+        <button class="mi" type="button" data-act="hide">${ICONS.eyeOff}隐藏此列</button>
+        <div class="sep"></div>
+        <button class="mi danger" type="button" data-act="del">${ICONS.trash}删除字段</button>
+      `}
+    `;
+    menuEl.querySelectorAll('.mi').forEach(mi => {
+      mi.onclick = (e) => {
+        e.stopPropagation();
+        const act = mi.dataset.act;
+        if (act === 'hide') {
+          v.hiddenColumnIds.push(col.id);
+          s1.colMenuId = null;
+          renderS1();
+          showToast(`已在「${v.name}」隐藏「${col.title}」`, '撤销隐藏', () => {
+            v.hiddenColumnIds = v.hiddenColumnIds.filter(id => id !== col.id);
+            flashColumn(col.id);
+          });
+        } else {
+          s1.colMenuId = null;
+          renderS1();
+          showToast(`触发「${mi.textContent.trim()}」— ${col.title}`);
+        }
+      };
+    });
+  } else {
+    menuEl.style.display = 'none';
+  }
+
+  // Field Popover
+  const popEl = document.getElementById('s1FieldPop');
+  popEl.style.display = s1.popOpen ? 'flex' : 'none';
+  if (s1.popOpen) {
+    renderFieldPopover(popEl, {
+      columns: cols,
+      hiddenSet,
+      search: s1.search,
+      readonly: false,
+      onSearch: (val) => { s1.search = val; renderS1(); restoreSearchFocus(popEl, val); },
+      onToggle: (cid) => {
+        const col = s1.columns.find(c => c.id === cid);
+        if (!col || col.isPrimary) return;
+        if (hiddenSet.has(cid)) {
+          v.hiddenColumnIds = v.hiddenColumnIds.filter(id => id !== cid);
+          flashColumn(cid);
+        } else {
+          v.hiddenColumnIds = [...v.hiddenColumnIds, cid];
+          renderS1();
+        }
+      },
+      onHideAll: () => {
+        v.hiddenColumnIds = cols.filter(c => !c.isPrimary).map(c => c.id);
+        renderS1();
+      },
+      onShowAll: () => {
+        v.hiddenColumnIds = [];
+        renderS1();
+      },
+      onReorder: (fromId, toId, pos) => {
+        if (!fromId || !toId || fromId === toId) return;
+        const order = cols.map(c => c.id).filter(id => id !== fromId);
+        let idx = order.indexOf(toId);
+        if (pos === 'after') idx += 1;
+        order.splice(idx, 0, fromId);
+        v.columnOrder = order;
+        flashColumn(fromId);
+      },
+      onEdit: (col) => showToast(`打开字段配置弹窗：${col.title}`),
+      onAdd: () => addDemoColumn(),
+    });
+  }
+}
+
+function addDemoColumn() {
+  const n = s1.columns.length - INITIAL_COLUMNS.length + 1;
+  const id = 'custom_' + Date.now();
+  const title = '备注 ' + n;
+  s1.columns.push({ id, title, type: 'text', ico: 'type', width: '110px' });
+  s1.views.forEach(vw => vw.columnOrder.push(id));
+  flashColumn(id);
+  showToast(`已新建字段「${title}」并在当前视图显示`);
+}
+
+function restoreSearchFocus(popEl, val) {
+  const inp = popEl.querySelector('input');
+  if (inp) { inp.focus(); inp.setSelectionRange(val.length, val.length); }
+}
+
+function renderFieldPopover(container, opts) {
+  const { columns, hiddenSet, search, readonly, onSearch, onToggle, onHideAll, onShowAll, onReorder, onEdit, onAdd } = opts;
+  const q = (search || '').trim().toLowerCase();
+  const matches = c => !q || c.title.toLowerCase().includes(q) || c.type.toLowerCase().includes(q);
+
+  const visible = columns.filter(c => !hiddenSet.has(c.id) && matches(c));
+  const hidden = columns.filter(c => hiddenSet.has(c.id) && matches(c));
+  const totalVisibleNonPrimary = columns.filter(c => !hiddenSet.has(c.id) && !c.isPrimary).length;
+  const totalHidden = columns.filter(c => hiddenSet.has(c.id)).length;
+  const canDrag = !q && typeof onReorder === 'function';
+
+  let bodyHtml = '';
+  if (visible.length === 0 && hidden.length === 0) {
+    bodyHtml = `<div class="fp-empty">没有匹配的字段</div>`;
+  } else {
+    if (visible.length > 0) {
+      bodyHtml += `
+        <div class="fp-sec-hd">
+          <span>当前视图显示 (${visible.length})</span>
+          ${!q ? `<button class="fp-sec-act" data-act="hideAll" type="button" ${totalVisibleNonPrimary === 0 ? 'disabled' : ''}>全部隐藏</button>` : ''}
+        </div>
+      `;
+      bodyHtml += visible.map(c => {
+        const dragAllowed = canDrag;
+        return `
+          <div class="fp-row" data-fid="${c.id}" draggable="${dragAllowed ? 'true' : 'false'}">
+            <span class="fp-drag ${dragAllowed ? '' : 'placeholder'}" title="${dragAllowed ? '拖拽调整列顺序' : ''}">${ICONS.grip}</span>
+            <span class="fp-ico">${ICONS[c.ico] || ICONS.type}</span>
+            <span class="fp-name">${highlight(c.title, search)}</span>
+            ${c.isPrimary ? '<span class="fp-badge">主列</span>' : ''}
+            ${c.badge ? `<span class="fp-badge used">${c.badge}</span>` : ''}
+            ${!readonly ? `<button class="fp-edit" data-edit="${c.id}" type="button" title="编辑字段">${ICONS.edit}</button>` : ''}
+            <button class="fp-eye ${c.isPrimary ? 'locked' : ''}" data-toggle="${c.id}" type="button" title="${c.isPrimary ? '主列始终显示' : '在当前视图隐藏'}">
+              ${c.isPrimary ? ICONS.eye : ICONS.eye}
+            </button>
+          </div>
+        `;
+      }).join('');
+    }
+    if (hidden.length > 0) {
+      bodyHtml += `
+        <div class="fp-sec-hd ${visible.length > 0 ? 'second' : ''}">
+          <span>已隐藏 (${hidden.length})</span>
+          ${!q ? `<button class="fp-sec-act" data-act="showAll" type="button" ${totalHidden === 0 ? 'disabled' : ''}>全部显示</button>` : ''}
+        </div>
+      `;
+      bodyHtml += hidden.map(c => `
+        <div class="fp-row is-hidden" data-fid="${c.id}">
+          <span class="fp-drag placeholder">${ICONS.grip}</span>
+          <span class="fp-ico">${ICONS[c.ico] || ICONS.type}</span>
+          <span class="fp-name">${highlight(c.title, search)}</span>
+          ${c.badge ? `<span class="fp-badge used">${c.badge}</span>` : ''}
+          ${!readonly ? `<button class="fp-edit" data-edit="${c.id}" type="button" title="编辑字段">${ICONS.edit}</button>` : ''}
+          <button class="fp-eye off" data-toggle="${c.id}" type="button" title="在当前视图显示">${ICONS.eyeOff}</button>
+        </div>
+      `).join('');
+    }
+  }
+
+  container.innerHTML = `
+    <div class="fp-search">
+      <div class="fp-search-box">
+        ${ICONS.search}
+        <input type="text" placeholder="搜索字段…" value="${escapeHtml(search || '')}" />
+        ${search ? `<button class="fp-clear" type="button" title="清空">${ICONS.x}</button>` : ''}
+      </div>
+    </div>
+    <div class="fp-body">${bodyHtml}</div>
+    ${!readonly ? `
+      <div class="fp-foot">
+        <button class="fp-add" type="button">${ICONS.plus}<span>新建字段</span></button>
+      </div>
+    ` : ''}
+  `;
+
+  // Bind events
+  const inp = container.querySelector('.fp-search-box input');
+  if (inp && onSearch) {
+    inp.oninput = (e) => onSearch(e.target.value);
+  }
+  const clr = container.querySelector('.fp-clear');
+  if (clr && onSearch) clr.onclick = () => onSearch('');
+
+  const hideAll = container.querySelector('[data-act="hideAll"]');
+  if (hideAll && onHideAll) hideAll.onclick = () => onHideAll();
+  const showAll = container.querySelector('[data-act="showAll"]');
+  if (showAll && onShowAll) showAll.onclick = () => onShowAll();
+
+  container.querySelectorAll('[data-toggle]').forEach(btn => {
+    btn.onclick = (e) => { e.stopPropagation(); onToggle && onToggle(btn.dataset.toggle); };
+  });
+  container.querySelectorAll('[data-edit]').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const col = columns.find(c => c.id === btn.dataset.edit);
+      onEdit && col && onEdit(col);
+    };
+  });
+  const addBtn = container.querySelector('.fp-add');
+  if (addBtn && onAdd) addBtn.onclick = () => onAdd();
+
+  // Drag reorder within visible rows
+  if (canDrag) {
+    let draggingId = null;
+    container.querySelectorAll('.fp-row[draggable="true"]').forEach(row => {
+      row.ondragstart = (e) => {
+        draggingId = row.dataset.fid;
+        row.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', draggingId);
+      };
+      row.ondragend = () => {
+        draggingId = null;
+        container.querySelectorAll('.fp-row').forEach(r => r.classList.remove('dragging', 'drop-before', 'drop-after'));
+      };
+      row.ondragover = (e) => {
+        if (!draggingId || draggingId === row.dataset.fid) return;
+        e.preventDefault();
+        const rect = row.getBoundingClientRect();
+        const pos = (e.clientY - rect.top) < rect.height / 2 ? 'before' : 'after';
+        container.querySelectorAll('.fp-row').forEach(r => r.classList.remove('drop-before', 'drop-after'));
+        row.classList.add(pos === 'before' ? 'drop-before' : 'drop-after');
+        row.dataset.dropPos = pos;
+      };
+      row.ondrop = (e) => {
+        e.preventDefault();
+        const pos = row.dataset.dropPos || 'after';
+        const targetId = row.dataset.fid;
+        if (draggingId && targetId && draggingId !== targetId) {
+          onReorder(draggingId, targetId, pos);
+        }
+      };
+    });
+  }
+}
+
+document.getElementById('s1TogglePop').onclick = (e) => {
+  e.stopPropagation();
+  s1.colMenuId = null;
+  s1.popOpen = !s1.popOpen;
+  renderS1();
+};
+document.getElementById('s1Reset').onclick = () => {
+  s1 = createS1State();
+  renderS1();
+  showToast('已重置示例状态');
+};
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('#s1ColMenu') && !e.target.closest('[data-col-menu]')) {
+    if (s1.colMenuId) { s1.colMenuId = null; renderS1(); }
+  }
+});
+
+/* ==================== 屏 03：搜索与多字段 ==================== */
+const S3_COLS = [
+  ...INITIAL_COLUMNS,
+  { id: 'progress', title: '阅读进度', type: 'progress', ico: 'hash' },
+  { id: 'formula', title: '日均页数', type: 'formula', ico: 'fx' },
+];
+let s3Hidden = new Set(['price', 'owned', 'isbn', 'link']);
+let s3Search = '页';
+
+function renderS3() {
+  renderFieldPopover(document.getElementById('s3Full'), {
+    columns: S3_COLS,
+    hiddenSet: s3Hidden,
+    search: '',
+    readonly: false,
+    onToggle: id => { if (id === 'title') return; s3Hidden.has(id) ? s3Hidden.delete(id) : s3Hidden.add(id); renderS3(); },
+    onHideAll: () => { s3Hidden = new Set(S3_COLS.filter(c => !c.isPrimary).map(c => c.id)); renderS3(); },
+    onShowAll: () => { s3Hidden = new Set(); renderS3(); },
+    onEdit: c => showToast('编辑字段：' + c.title),
+    onAdd: () => showToast('打开新建字段'),
+  });
+  renderFieldPopover(document.getElementById('s3Match'), {
+    columns: S3_COLS,
+    hiddenSet: s3Hidden,
+    search: s3Search,
+    readonly: false,
+    onSearch: val => { s3Search = val; renderS3(); restoreSearchFocus(document.getElementById('s3Match'), val); },
+    onToggle: id => { if (id === 'title') return; s3Hidden.has(id) ? s3Hidden.delete(id) : s3Hidden.add(id); renderS3(); },
+    onEdit: c => showToast('编辑字段：' + c.title),
+    onAdd: () => showToast('打开新建字段'),
+  });
+  renderFieldPopover(document.getElementById('s3Empty'), {
+    columns: S3_COLS,
+    hiddenSet: s3Hidden,
+    search: '出版社',
+    readonly: false,
+  });
+}
+
+/* ==================== 屏 04：窄工具栏合并 & 视图类型边界 ==================== */
+let s4State = { viewType: 'table', panel: 'menu', hidden: new Set(['pages', 'price', 'isbn', 'link']) };
+
+function renderS4() {
+  const { viewType, panel, hidden } = s4State;
+  const hc = hidden.size;
+  const isTable = viewType === 'table';
+  const mergedCount = 1 + (isTable && hc > 0 ? 1 : 0); // 1 筛选 + 隐藏列维度
+
+  document.getElementById('s4Toolbar').innerHTML = `
+    <div class="tabs">
+      <button class="bm ${viewType==='table'?'on':''}" type="button">${ICONS.table}全部书目</button>
+      <button class="bm ${viewType==='gallery'?'on':''}" type="button">${ICONS.gallery}书架</button>
+      <button class="bm ${viewType==='calendar'?'on':''}" type="button">${ICONS.cal}阅读日历</button>
+    </div>
+    <div class="tools">
+      <button class="tool-ico" type="button">${ICONS.search}</button>
+      <button class="pill on" id="s4MergedBtn" type="button">
+        ${ICONS.sliders}<span>视图</span><span class="cnt">${mergedCount}</span>
+      </button>
+      <button class="tool-ico" type="button">${ICONS.more}</button>
+    </div>
+  `;
+
+  document.getElementById('s4MergedBtn').onclick = () => {
+    s4State.panel = s4State.panel === 'menu' ? 'none' : 'menu';
+    renderS4();
+  };
+
+  if (isTable) {
+    document.getElementById('s4Body').innerHTML = `
+      <div class="tbl">
+        <div class="row hdr" style="grid-template-columns: 40px 1.5fr 100px 92px 96px;">
+          <div class="th idx">#</div>
+          <div class="th">${ICONS.type}书名</div>
+          <div class="th">${ICONS.rel}作者</div>
+          <div class="th">${ICONS.tag}状态</div>
+          <div class="th">${ICONS.star}评分</div>
+        </div>
+        ${ROWS_S1.slice(0,4).map((r,i) => `
+          <div class="row data" style="grid-template-columns: 40px 1.5fr 100px 92px 96px;">
+            <div class="td idx">${i+1}</div>
+            <div class="td">${r.title}</div>
+            <div class="td"><span class="rel-pill">${r.author}</span></div>
+            <div class="td"><span class="tag ${r.status[1]}">${r.status[0]}</span></div>
+            <div class="td">${renderCell({type:'star'}, r)}</div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  } else if (viewType === 'gallery') {
+    document.getElementById('s4Body').innerHTML = `
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding-top:16px;">
+        ${ROWS_S1.slice(0,3).map((r,i) => `
+          <div style="border:1px solid var(--line-1);border-radius:10px;overflow:hidden;background:var(--bg-surface);">
+            <div style="height:108px;background:${['linear-gradient(135deg,#e5ede2,#d9e4d5)','linear-gradient(135deg,#e2ebf3,#d4e1ee)','linear-gradient(135deg,#ebe6f3,#dfd8ec)'][i]};"></div>
+            <div style="padding:10px 12px;font-weight:500;font-size:13px;">${r.title}</div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  } else {
+    document.getElementById('s4Body').innerHTML = `
+      <div style="padding:36px 0;text-align:center;color:var(--ink-3);font-size:12.5px;">
+        日历视图只以主列展示日期事件，工具栏合并菜单不渲染无作用的「字段」入口。
+      </div>
+    `;
+  }
+
+  const menuEl = document.getElementById('s4MergedMenu');
+  const popEl = document.getElementById('s4FieldPop');
+  if (panel === 'menu') {
+    menuEl.style.display = 'block';
+    popEl.style.display = 'none';
+    menuEl.innerHTML = `
+      <button class="mi" type="button">${ICONS.filter}筛选<span class="k">1</span></button>
+      <button class="mi" type="button">${ICONS.sort}排序</button>
+      <button class="mi" type="button">${ICONS.group}分组</button>
+      ${isTable ? `<div class="sep"></div><button class="mi" id="s4OpenFields" type="button">${ICONS.eye}字段${hc ? `<span class="cnt-badge">${hc} 隐藏</span>` : ''}</button>` : ''}
+    `;
+    const btn = document.getElementById('s4OpenFields');
+    if (btn) btn.onclick = () => { s4State.panel = 'fields'; renderS4(); };
+  } else if (panel === 'fields' && isTable) {
+    menuEl.style.display = 'none';
+    popEl.style.display = 'flex';
+    renderFieldPopover(popEl, {
+      columns: INITIAL_COLUMNS,
+      hiddenSet: s4State.hidden,
+      search: '',
+      readonly: false,
+      onToggle: id => { if (id === 'title') return; s4State.hidden.has(id) ? s4State.hidden.delete(id) : s4State.hidden.add(id); renderS4(); },
+      onHideAll: () => { s4State.hidden = new Set(INITIAL_COLUMNS.filter(c => !c.isPrimary).map(c => c.id)); renderS4(); },
+      onShowAll: () => { s4State.hidden = new Set(); renderS4(); },
+      onAdd: () => showToast('打开新建字段'),
+    });
+  } else {
+    menuEl.style.display = 'none';
+    popEl.style.display = 'none';
+  }
+}
+
+document.querySelectorAll('#s4ViewSeg button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('#s4ViewSeg button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    s4State.viewType = b.dataset.v;
+    s4State.panel = 'menu';
+    renderS4();
+  };
+});
+
+/* ==================== 屏 05：实时查询只读态 ==================== */
+const S5_COLS = [
+  { id: 'q:title', title: '标题', type: 'entity', ico: 'type', width: '1.5fr', isPrimary: true },
+  { id: 'q:source', title: '来源', type: 'select', ico: 'tag', width: '96px' },
+  { id: 'q:updated', title: '最近更新', type: 'date', ico: 'cal', width: '116px' },
+  { id: 'q:words', title: '字数', type: 'number', ico: 'hash', width: '88px', num: true },
+  { id: 'q:tags', title: '标签', type: 'multiSelect', ico: 'tag', width: '124px' },
+  { id: 'q:id', title: '记录 ID', type: 'text', ico: 'hash', width: '96px' },
+];
+const S5_ROWS = [
+  { 'q:title': '乡土中国 · 差序格局笔记', 'q:source': ['卡片','s-done'], 'q:updated': '2026-11-28', 'q:words': '1,420', 'q:tags': '社会学', 'q:id': 'card:892' },
+  { 'q:title': '设计心理学第 3 章摘录', 'q:source': ['文章','s-doing'], 'q:updated': '2026-11-25', 'q:words': '2,180', 'q:tags': '设计', 'q:id': 'art:314' },
+  { 'q:title': '东京八平米读后随想', 'q:source': ['日记','s-jp'], 'q:updated': '2026-11-19', 'q:words': '860', 'q:tags': '随笔', 'q:id': 'diary:44' },
+  { 'q:title': '卡片笔记法实践复盘', 'q:source': ['项目文档','s-want'], 'q:updated': '2026-11-12', 'q:words': '3,050', 'q:tags': '写作', 'q:id': 'doc:120' },
+];
+let s5State = { order: S5_COLS.map(c => c.id), hidden: new Set(['q:id']), open: true, search: '' };
+
+function renderS5() {
+  const map = new Map(S5_COLS.map(c => [c.id, c]));
+  const ordered = s5State.order.map(id => map.get(id)).filter(Boolean);
+  const vis = ordered.filter(c => !s5State.hidden.has(c.id));
+  const hc = s5State.hidden.size;
+
+  document.getElementById('s5Toolbar').innerHTML = `
+    <div class="tabs">
+      <button class="bm on" type="button">${ICONS.table}默认表格</button>
+      <button class="tab-add" type="button">${ICONS.plus}</button>
+    </div>
+    <div class="tools">
+      <button class="tool-ico" type="button">${ICONS.search}</button>
+      <button class="pill" type="button">${ICONS.filter}筛选</button>
+      <button class="pill" type="button">${ICONS.sort}排序</button>
+      <button class="pill" type="button">${ICONS.group}分组</button>
+      <button class="pill ${hc ? 'on' : ''} ${s5State.open ? 'open' : ''}" id="s5FieldsBtn" type="button">
+        ${ICONS.eye}<span>字段</span>${hc ? `<span class="cnt">${hc}</span>` : ''}
+      </button>
+      <button class="tool-ico" type="button">${ICONS.more}</button>
+    </div>
+  `;
+  document.getElementById('s5FieldsBtn').onclick = () => { s5State.open = !s5State.open; renderS5(); };
+
+  const gridCols = ['44px', ...vis.map(c => c.width)].join(' ');
+  document.getElementById('s5Table').innerHTML = `
+    <div class="row hdr" style="grid-template-columns:${gridCols};">
+      <div class="th idx">#</div>
+      ${vis.map(c => `<div class="th">${ICONS[c.ico]}<span class="col-title">${c.title}</span></div>`).join('')}
+    </div>
+    ${S5_ROWS.map((r, i) => `
+      <div class="row data" style="grid-template-columns:${gridCols};">
+        <div class="td idx">${i + 1}</div>
+        ${vis.map(c => {
+          const val = r[c.id];
+          if (c.type === 'select') return `<div class="td"><span class="tag ${val[1]}">${val[0]}</span></div>`;
+          if (c.isPrimary) return `<div class="td"><div class="primary-wrap"><span class="primary-text">${val}</span></div></div>`;
+          return `<div class="td ${c.num ? 'num' : ''}">${val}</div>`;
+        }).join('')}
+      </div>
+    `).join('')}
+  `;
+
+  const popEl = document.getElementById('s5FieldPop');
+  popEl.style.display = s5State.open ? 'flex' : 'none';
+  if (s5State.open) {
+    renderFieldPopover(popEl, {
+      columns: ordered,
+      hiddenSet: s5State.hidden,
+      search: s5State.search,
+      readonly: true,
+      onSearch: val => { s5State.search = val; renderS5(); restoreSearchFocus(popEl, val); },
+      onToggle: id => { if (id === 'q:title') return; s5State.hidden.has(id) ? s5State.hidden.delete(id) : s5State.hidden.add(id); renderS5(); },
+      onHideAll: () => { s5State.hidden = new Set(S5_COLS.filter(c => !c.isPrimary).map(c => c.id)); renderS5(); },
+      onShowAll: () => { s5State.hidden = new Set(); renderS5(); },
+      onReorder: (fromId, toId, pos) => {
+        const order = s5State.order.filter(id => id !== fromId);
+        let idx = order.indexOf(toId);
+        if (pos === 'after') idx += 1;
+        if (idx === 0) idx = 1;
+        order.splice(idx, 0, fromId);
+        s5State.order = order;
+        renderS5();
+      },
+    });
+  }
+}
+
+renderS1();
+renderS3();
+renderS4();
+renderS5();
+</script>
+</body>
+</html>

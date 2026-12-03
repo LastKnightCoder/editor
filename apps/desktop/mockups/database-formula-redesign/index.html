@@ -1,0 +1,914 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库 · 公式编辑器重设计与日期/常用函数</title>
+<style>
+  /* tokens：取自 packages/themes/src/tokens.css 暖纸主题 */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-faint: hsla(22,58%,42%,.06); --accent-text: #a05236;
+    --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e3e0;
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 16px 40px -12px rgba(120,100,70,.38);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-faint: hsla(22,62%,65%,.08); --accent-text: hsl(22 66% 70%);
+    --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #34201a;
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+  }
+  :root {
+    --ease: cubic-bezier(.22,1,.36,1);
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input, textarea { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* ---------- mock 外壳 ---------- */
+  .ctrl { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sub { font-size: 12px; color: var(--ink-3); }
+  .ctrl .sp { flex: 1; }
+  .ctrl .mode { height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .ctrl .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .layout { display: grid; grid-template-columns: 244px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 12px 10px 4px; font-size: 12px; color: var(--ink-3); }
+  .rail .grp:first-child { padding-top: 2px; }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 14px; }
+  .stage { padding: 24px 36px 96px; min-width: 0; }
+  .screen { display: none; } .screen.on { display: block; }
+
+  details.note { margin-bottom: 18px; max-width: 1040px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 10px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计说明 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 14px 32px; }
+  details.note li { margin: 4px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+  details.note code { font: 12px var(--mono); background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; }
+
+  .demo-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; max-width: 1040px; flex-wrap: wrap; }
+  .demo-bar .lbl { font-size: 12px; color: var(--ink-3); }
+  .seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--bg-hover); gap: 2px; }
+  .seg button { height: 26px; padding: 0 10px; border-radius: 7px; font-size: 12px; color: var(--ink-2); }
+  .seg button:hover { color: var(--ink-1); }
+  .seg button.on { background: var(--bg-surface); color: var(--ink-1); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .demo-hint { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+
+  /* ---------- 公式编辑弹窗外壳（暖纸，760px 比旧版 880px 更紧致） ---------- */
+  .modal-card { max-width: 820px; border-radius: 14px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); overflow: hidden; }
+  .mc-head { display: flex; align-items: center; gap: 10px; padding: 16px 20px 12px; border-bottom: 1px solid var(--line-2); }
+  .mc-head h3 { font-size: 15px; font-weight: 600; }
+  .col-name-inp { height: 30px; padding: 0 10px; border-radius: 7px; font-size: 13px; font-weight: 500; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); width: 200px; }
+  .col-name-inp:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .out-badge { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 99px; font-size: 11.5px; background: var(--bg-hover); color: var(--ink-2); }
+  .out-badge .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--t1); }
+  .out-badge.err { background: var(--danger-soft); color: var(--danger); }
+  .out-badge.err .dot { background: var(--danger); }
+
+  /* AI 一句话生成条 */
+  .ai-bar { display: flex; align-items: center; gap: 8px; padding: 10px 20px 0; }
+  .ai-box { display: flex; align-items: center; gap: 8px; flex: 1; height: 36px; padding: 0 6px 0 11px; border-radius: 9px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); transition: box-shadow .14s; }
+  .ai-box:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .ai-box svg.i { color: var(--accent-text); width: 14px; height: 14px; }
+  .ai-box input { flex: 1; min-width: 0; font-size: 12.5px; }
+  .ai-box input::placeholder { color: var(--ink-3); }
+  .ai-go { height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 500; background: var(--accent-soft); color: var(--accent-text); transition: background .14s, color .14s; }
+  .ai-go:hover { background: var(--accent); color: var(--ink-inverse); }
+
+  /* 快捷公式芯片 */
+  .tpl-bar { display: flex; align-items: center; gap: 6px; padding: 8px 20px 0; flex-wrap: wrap; }
+  .tpl-lbl { font-size: 11.5px; color: var(--ink-3); }
+  .tpl-chip { height: 24px; padding: 0 9px; border-radius: 99px; font-size: 11.5px; color: var(--ink-2); background: var(--bg-hover); transition: background .12s, color .12s; }
+  .tpl-chip:hover { background: var(--bg-press); color: var(--ink-1); }
+  .tpl-chip.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+
+  /* ---------- 公式编辑区（单框实时高亮 overlay + 纯纸底状态条） ---------- */
+  .ed-wrap { padding: 12px 20px 0; }
+  .ed-box { border-radius: 10px; border: 1px solid var(--line-1); background: var(--bg-surface); overflow: hidden; transition: border-color .14s, box-shadow .14s; }
+  .ed-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-faint); }
+  .ed-box.has-err { border-color: var(--danger); }
+
+  .ed-overlay-wrap { position: relative; min-height: 76px; }
+  .ed-hi, .ed-ta {
+    font: 13.5px/1.65 var(--mono);
+    padding: 11px 13px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    letter-spacing: 0;
+  }
+  .ed-hi { pointer-events: none; min-height: 76px; color: var(--ink-1); }
+  .ed-ta {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    resize: none; background: transparent;
+    color: transparent; caret-color: var(--ink-1);
+    overflow: hidden;
+  }
+  .ed-ta::selection { background: var(--accent-soft); }
+  .ed-ta::placeholder { color: var(--ink-3); font-family: var(--font); }
+
+  /* 静态展示屏（屏 02 / 屏 04）沿用的可视化渲染条 */
+  .ed-visual { padding: 11px 13px; font: 13.5px/1.7 var(--mono); min-height: 46px; display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+  .tok-col { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); font: 500 12px var(--font); vertical-align: middle; }
+  .tok-col-inline { background: var(--accent-soft); color: var(--accent-text); border-radius: 4px; font-weight: 500; }
+  .tok-fn { color: var(--t2); font-weight: 600; }
+  .tok-str { color: var(--t1); }
+  .tok-num { color: var(--t3); }
+  .tok-op { color: var(--ink-2); }
+  .tok-err { text-decoration: wavy underline var(--danger); text-underline-offset: 3px; }
+  .tok-ph { color: var(--ink-3); font-family: var(--font); font-size: 12.5px; }
+
+  /* 编辑框底沿：纯纸底 + 细上边线，不做灰条 */
+  .ed-status { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 13px; background: var(--bg-surface); border-top: 1px solid var(--line-2); font-size: 12px; color: var(--ink-3); }
+  .ed-status.err { background: var(--danger-soft); color: var(--danger); border-top-color: transparent; }
+  .ed-status .sig { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+  .ed-status .sig .cur { color: var(--accent-text); font-weight: 600; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; }
+  .ed-status .kbd-hint { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+
+  /* ---------- 两栏参考区（左：字段+函数列表，右：函数文档与示例） ---------- */
+  .ref-grid { display: grid; grid-template-columns: 268px 1fr; margin: 12px 20px 0; border: 1px solid var(--line-1); border-radius: 10px; overflow: hidden; height: 248px; background: var(--bg-surface); }
+  .ref-left { display: flex; flex-direction: column; border-right: 1px solid var(--line-1); min-height: 0; }
+  .ref-search { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border-bottom: 1px solid var(--line-2); }
+  .ref-search svg.i { width: 13px; height: 13px; color: var(--ink-3); }
+  .ref-search input { flex: 1; min-width: 0; font-size: 12px; }
+  .ref-search input::placeholder { color: var(--ink-3); }
+  .ref-cats { display: flex; gap: 2px; padding: 5px 6px; border-bottom: 1px solid var(--line-2); overflow-x: auto; }
+  .cat-btn { height: 22px; padding: 0 7px; border-radius: 5px; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
+  .cat-btn:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .cat-btn.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+
+  .ref-list { flex: 1; overflow-y: auto; padding: 5px; }
+  .ref-sec { padding: 5px 7px 3px; font-size: 11px; color: var(--ink-3); }
+  .ref-item { display: flex; align-items: center; gap: 7px; width: 100%; height: 29px; padding: 0 8px; border-radius: 6px; font-size: 12.5px; color: var(--ink-1); text-align: left; }
+  .ref-item:hover, .ref-item.on { background: var(--bg-hover); }
+  .ref-item.on { color: var(--accent-text); font-weight: 500; }
+  .ref-item svg.i { width: 13px; height: 13px; color: var(--ink-3); }
+  .ref-item .fn-mono { font-family: var(--mono); font-size: 12px; }
+  .ref-item .type-tag { margin-left: auto; font-size: 10.5px; color: var(--ink-3); }
+
+  .ref-right { padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; overflow-y: auto; }
+  .doc-head { display: flex; align-items: center; gap: 8px; }
+  .doc-name { font: 600 14px var(--mono); color: var(--ink-1); }
+  .doc-ret { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--bg-hover); color: var(--ink-2); }
+  .doc-desc { font-size: 12.5px; color: var(--ink-2); line-height: 1.55; }
+  .doc-code { padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--bg-surface); font: 12px/1.55 var(--mono); color: var(--ink-1); }
+  .doc-ex { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line-2); }
+  .doc-ex-l { min-width: 0; }
+  .doc-ex-code { font: 12px var(--mono); color: var(--ink-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .doc-ex-res { font-size: 11.5px; color: var(--ink-3); margin-top: 1px; }
+  .ins-btn { height: 24px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; font-weight: 500; background: var(--accent-soft); color: var(--accent-text); flex: none; }
+  .ins-btn:hover { background: var(--accent); color: var(--ink-inverse); }
+
+  /* ---------- 底部实时预览条（纯纸底 + 留白分层，不画多余顶线） ---------- */
+  .prev-box { margin: 18px 20px 6px; padding: 0; background: var(--bg-surface); }
+  .prev-hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 11.5px; color: var(--ink-3); }
+  .prev-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .prev-tbl th { text-align: left; font-weight: 500; color: var(--ink-3); padding: 4px 6px 6px; border-bottom: 1px solid var(--line-2); font-size: 11.5px; }
+  .prev-tbl td { padding: 6px; border-bottom: 1px dashed var(--line-2); color: var(--ink-2); }
+  .prev-tbl tr:last-child td { border-bottom: 0; }
+  .prev-tbl .r { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .prev-tbl .res { text-align: right; font-weight: 600; color: var(--ink-1); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .tag-pill { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 99px; font: 500 11.5px var(--font); }
+  .tag-over { background: var(--danger-soft); color: var(--danger); }
+  .tag-ok { background: var(--t1s); color: var(--t1); }
+  .tag-warn { background: var(--warn-soft); color: var(--warn); }
+
+  .mc-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line-1); background: var(--bg-surface); }
+  .btn { height: 30px; padding: 0 14px; border-radius: 8px; font-size: 12.5px; }
+  .btn-sec { color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .btn-sec:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .btn-pri { background: var(--accent); color: var(--ink-inverse); font-weight: 500; }
+  .btn-pri:hover { filter: brightness(1.06); }
+
+  /* ---------- 屏 02 / 03 / 04 / 05 辅助布局 ---------- */
+  .cards-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; max-width: 1040px; align-items: start; }
+  .cards-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; max-width: 1040px; align-items: start; }
+  @media (max-width: 1120px) { .cards-3, .cards-2 { grid-template-columns: 1fr; } }
+  .mini-card { border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-card); padding: 14px 16px; }
+  .mini-card h4 { font-size: 13px; font-weight: 600; margin-bottom: 10px; }
+  .ac-pop { margin-top: 6px; border-radius: 10px; border: 1px solid var(--line-1); background: var(--bg-surface); box-shadow: var(--shadow-float); padding: 5px; }
+  .ac-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 12px; }
+  .ac-item.on { background: var(--accent-soft); }
+  .ac-item .fn { font: 600 12px var(--mono); color: var(--ink-1); }
+  .ac-item.on .fn { color: var(--accent-text); }
+  .ac-item .d { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+
+  .fn-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .fn-tbl th, .fn-tbl td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line-2); vertical-align: top; }
+  .fn-tbl th { color: var(--ink-3); font-weight: 500; font-size: 12px; }
+  .fn-tbl code { font: 12px var(--mono); color: var(--accent-text); }
+  .fn-tbl .ex { font: 11.5px var(--mono); color: var(--ink-2); }
+</style>
+</head>
+<body>
+
+<div class="ctrl">
+  <h1>数据库 · 公式编辑器重设计与日期/常用函数</h1>
+  <span class="sub">动态交互设计稿 · 可直接键入、点选字段/函数、实时计算真实行预览</span>
+  <div class="sp"></div>
+  <button class="mode" id="modeBtn" type="button">深色模式</button>
+</div>
+
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">重设计核心</div>
+    <button class="on" data-scr="s1"><span class="n">01</span>交互式公式编辑器</button>
+    <button data-scr="s2"><span class="n">02</span>补全、参数提示与报错</button>
+    <div class="grp">新增函数与场景</div>
+    <button data-scr="s3"><span class="n">03</span>日期与常用函数一览</button>
+    <button data-scr="s4"><span class="n">04</span>表尾组合公式复用</button>
+    <button data-scr="s5"><span class="n">05</span>旧版对比与 AST 兼容</button>
+  </nav>
+
+  <main class="stage">
+    <!-- ==================== 屏 01：完整可交互公式编辑器 ==================== -->
+    <section class="screen on" id="s1">
+      <details class="note" open>
+        <summary>抛弃笨重三卡片表单：直接敲 + 点字段/函数插入 + 实时行预览</summary>
+        <ul>
+          <li><b>为什么重做</b>：旧构造器只能点三张固定意图卡片（计算 / 条件 / 拼接）并层层嵌套小下拉（最多 2 层），加日期/数学函数会越做越臃肿，改个公式结构还得清空重来。</li>
+          <li><b>新形态「双模式合一」</b>：键盘党直接打公式（<code>dateDiff(today(), [截止日期], "day")</code>），鼠标党点下方字段与函数直接插入光标处；不想自己写还能在顶部一句话让 AI 写。</li>
+          <li><b>字段即稳定胶囊</b>：编辑区把 <code>[截止日期]</code> 渲染成暖陶土胶囊（底层存 <code>columnId</code>，改列名不失效）；输入或悬停函数时右侧直接看参数与真实示例，零记忆负担。</li>
+          <li><b>内置实时求值</b>：下方示例可直接改表达式、点模板芯片、点左栏字段/函数插入，底部 4 行真实数据立刻重算！</li>
+        </ul>
+      </details>
+
+      <div class="demo-bar">
+        <span class="lbl">模拟今天（验证 <code>today()</code>）：</span>
+        <div class="seg" id="s1TodaySeg">
+          <button class="on" data-d="2026-12-03" type="button">12-03（周四）</button>
+          <button data-d="2026-12-06" type="button">12-06（周日）</button>
+          <button data-d="2026-12-10" type="button">12-10（下周四）</button>
+        </div>
+        <span class="demo-hint">提示：点击下方快捷示例、左栏字段/函数，或直接编辑文本框</span>
+      </div>
+
+      <div class="modal-card">
+        <div class="mc-head">
+          <h3>编辑公式列</h3>
+          <input class="col-name-inp" id="s1ColTitle" value="剩余天数" />
+          <span class="out-badge" id="s1OutBadge"><span class="dot"></span>输出：数字</span>
+        </div>
+
+        <div class="ai-bar">
+          <div class="ai-box">
+            <span class="ico-slot" data-ico="spark"></span>
+            <input id="s1AiInput" type="text" placeholder="用一句话描述，例如：计算距离截止日期还有几天，超期显示「已逾期」…" />
+            <button class="ai-go" id="s1AiBtn" type="button">生成</button>
+          </div>
+        </div>
+
+        <div class="tpl-bar" id="s1Tpls"></div>
+
+        <div class="ed-wrap">
+          <div class="ed-box" id="s1EdBox">
+            <div class="ed-overlay-wrap">
+              <div class="ed-hi" id="s1Visual" aria-hidden="true"></div>
+              <textarea class="ed-ta" id="s1Ta" spellcheck="false" placeholder="输入公式，或点击下方字段 / 函数插入…"></textarea>
+            </div>
+            <div class="ed-status" id="s1Status"></div>
+          </div>
+        </div>
+
+        <div class="ref-grid">
+          <div class="ref-left">
+            <div class="ref-search">
+              <span class="ico-slot" data-ico="search"></span>
+              <input id="s1RefSearch" type="text" placeholder="搜索字段或函数…" />
+            </div>
+            <div class="ref-cats" id="s1Cats"></div>
+            <div class="ref-list" id="s1RefList"></div>
+          </div>
+          <div class="ref-right" id="s1RefDoc"></div>
+        </div>
+
+        <div class="prev-box">
+          <div class="prev-hd">
+            <span>实时预览（前 4 行真实数据）</span>
+            <span id="s1PrevMeta" style="font-family:var(--mono);"></span>
+          </div>
+          <table class="prev-tbl" id="s1PrevTbl"></table>
+        </div>
+
+        <div class="mc-foot">
+          <button class="btn btn-sec" type="button">取消</button>
+          <button class="btn btn-pri" id="s1SaveBtn" type="button">保存公式</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 02：补全、参数提示与报错 ==================== -->
+    <section class="screen" id="s2">
+      <details class="note" open>
+        <summary>编辑体验三大细节：光标联想补全 / 当前参数高亮 / 人话错误诊断</summary>
+        <ul>
+          <li><b>键入联想补全</b>：输入字母或 <code>[</code> 时，光标正下方浮出紧凑补全列表，同时列出匹配字段与函数，↑↓ 选择、Tab / Enter 一键补全并自动放好括号与光标位置。</li>
+          <li><b>实时参数高亮</b>：光标位于函数括号内时，编辑框底沿实时高亮当前正在输入的第 N 个参数，不需要切出去查文档。</li>
+          <li><b>精准人话报错</b>：类型不匹配、参数个数错误、除 0、引用已删列、循环引用时，标出问题位置并用一句话说明原因与修正方式。</li>
+        </ul>
+      </details>
+
+      <div class="cards-3">
+        <div class="mini-card">
+          <h4>A · 键入联想补全</h4>
+          <div class="ed-box">
+            <div class="ed-visual" style="border-bottom:0; min-height:54px;">
+              <span class="tok-fn">round</span><span>(</span><span style="border-right:1.5px solid var(--accent); padding-right:1px;">date</span><span>)</span>
+            </div>
+          </div>
+          <div class="ac-pop">
+            <div class="ac-item on"><span class="fn">dateDiff(a, b, unit)</span><span class="d">日期差</span></div>
+            <div class="ac-item"><span class="fn">dateAdd(d, n, unit)</span><span class="d">日期加减</span></div>
+            <div class="ac-item"><span class="fn">formatDate(d, fmt)</span><span class="d">格式化日期</span></div>
+            <div class="ac-item"><span class="tok-col">截止日期</span><span class="d">日期列</span></div>
+          </div>
+        </div>
+
+        <div class="mini-card">
+          <h4>B · 当前参数实时高亮</h4>
+          <div class="ed-box">
+            <div class="ed-visual" style="border-bottom:0; min-height:74px; align-items:flex-start;">
+              <span class="tok-fn">dateDiff</span><span>(</span><span class="tok-fn">today</span><span>(),</span>
+              <span class="tok-col">截止日期</span><span>,</span>
+              <span class="tok-str">"day"</span><span style="border-right:1.5px solid var(--accent); height:16px;"></span><span>)</span>
+            </div>
+            <div class="ed-status">
+              <span class="sig">dateDiff(start, end, <span class="cur">unit: "day"|"week"|"month"|"year"</span>)</span>
+            </div>
+          </div>
+          <p style="margin-top:10px; font-size:12px; color:var(--ink-3);">
+            光标移到任意参数位，底沿自动切换高亮对应参数说明与可选枚举值。
+          </p>
+        </div>
+
+        <div class="mini-card">
+          <h4>C · 类型与语法诊断</h4>
+          <div class="ed-box has-err">
+            <div class="ed-visual" style="border-bottom:0; min-height:74px; align-items:flex-start;">
+              <span class="tok-fn">dateDiff</span><span>(</span><span class="tok-fn">today</span><span>(),</span>
+              <span class="tok-col tok-err">已读页数</span><span>,</span>
+              <span class="tok-str">"day"</span><span>)</span>
+            </div>
+            <div class="ed-status err">
+              <span>dateDiff 第 2 个参数需要「日期」，但「已读页数」是数字</span>
+            </div>
+          </div>
+          <p style="margin-top:10px; font-size:12px; color:var(--ink-3);">
+            保存按钮在存在未解决错误时提示定位，不静默存下坏公式。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 03：日期与常用函数一览 ==================== -->
+    <section class="screen" id="s3">
+      <details class="note" open>
+        <summary>首批扩充的 18 个高频函数（克制精炼，覆盖 95% 个人表格计算场景）</summary>
+        <ul>
+          <li><b>日期函数（8 个）</b>：彻底打通工期计算、倒计时、逾期标记、截止日推算与按月归档拼接；含 <code>today()</code> / <code>now()</code> 的公式列同样接入跨午夜自动重算。</li>
+          <li><b>数学函数（6 个）</b>：四舍五入、向上/向下取整、绝对值、最值钳制。</li>
+          <li><b>文本与容错（4+ 个）</b>：字数统计、去空白、文本替换、大小写、空值兜底 <code>coalesce</code> 与类型转换。</li>
+        </ul>
+      </details>
+
+      <div class="demo-bar">
+        <span class="lbl">按分类查看：</span>
+        <div class="seg" id="s3CatSeg">
+          <button class="on" data-c="all" type="button">全部</button>
+          <button data-c="date" type="button">日期（8）</button>
+          <button data-c="math" type="button">数学（6）</button>
+          <button data-c="text" type="button">文本（5）</button>
+          <button data-c="logic" type="button">逻辑与容错（4）</button>
+        </div>
+      </div>
+
+      <div class="mini-card" style="max-width:1040px; padding:6px 14px;">
+        <table class="fn-tbl" id="s3Table"></table>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 04：表尾组合公式复用 ==================== -->
+    <section class="screen" id="s4">
+      <details class="note" open>
+        <summary>同一套编辑器无缝复用至「表尾组合汇总」</summary>
+        <ul>
+          <li><b>告别表尾专用积木</b>：在表尾点击「自定义汇总公式」时弹出同一套轻量公式编辑器，左栏从「本表字段」自动切换为「列汇总（如 <code>sum([已读页数])</code>、<code>avg([评分])</code>）」。</li>
+          <li><b>直接用上新数学函数</b>：例如 <code>round(sum([已读页数]) / sum([总页数]) * 100, 1)</code>，以前表尾算完成率常出现 <code>63.6363636363%</code>，现在一步 <code>round</code> 搞定。</li>
+        </ul>
+      </details>
+
+      <div class="modal-card" style="max-width:740px;">
+        <div class="mc-head">
+          <h3>表尾汇总公式 · 阅读总进度</h3>
+          <span class="out-badge"><span class="dot"></span>输出：数字</span>
+        </div>
+        <div class="ed-wrap">
+          <div class="ed-box">
+            <div class="ed-visual">
+              <span class="tok-fn">round</span><span>(</span>
+              <span class="tok-fn">sum</span><span>(</span><span class="tok-col">已读页数</span><span>)</span>
+              <span class="tok-op">/</span>
+              <span class="tok-fn">sum</span><span>(</span><span class="tok-col">总页数</span><span>)</span>
+              <span class="tok-op">*</span>
+              <span class="tok-num">100</span><span>,</span>
+              <span class="tok-num">1</span><span>)</span>
+            </div>
+            <div class="ed-status">
+              <span class="sig">表尾作用域 · 支持列汇总（sum / avg / min / max / count）与数学/逻辑函数</span>
+            </div>
+          </div>
+        </div>
+        <div class="prev-box" style="margin-top:14px;">
+          <div class="prev-hd"><span>当前视图汇总预览（按筛选后的 4 行计算）</span></div>
+          <div style="display:flex; align-items:baseline; gap:10px;">
+            <span style="font:600 22px var(--mono); color:var(--ink-1);">67.9</span>
+            <span style="font-size:12px; color:var(--ink-3);">sum(已读页数)=652 ÷ sum(总页数)=960 × 100 → 四舍五入保留 1 位</span>
+          </div>
+        </div>
+        <div class="mc-foot">
+          <button class="btn btn-sec" type="button">取消</button>
+          <button class="btn btn-pri" type="button">应用到表尾</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 05：旧版对比与 AST 兼容 ==================== -->
+    <section class="screen" id="s5">
+      <details class="note" open>
+        <summary>平滑升级方案：AST 仅增 1 种节点，老公式 100% 无损兼容</summary>
+        <ul>
+          <li><b>存储协议零破坏</b>：<code>FormulaExpr</code> 保留全部现有 10 种节点，仅新增 <code>{ kind: "call"; fn: FormulaFn; args: FormulaExpr[] }</code>；不改 SQLite Schema、不迁移历史数据。</li>
+          <li><b>双向无损转换</b>：打开已有旧公式时，纯函数 <code>exprToSource(expr, columns)</code> 自动格式化为可读文本（如 <code>[单价] * [数量]</code>、<code>if([评分] &gt;= 4, "推荐", "一般")</code>）；保存时经手写轻量递归下降解析器 <code>parseFormula(source, columns)</code> 编回 <code>FormulaExpr</code> AST 并做静态类型检查。</li>
+          <li><b>AI 辅助更简单更准</b>：<code>assist.ts</code> 从让模型拼复杂 JSON 表单改为直接生成自然公式表达式并经同一解析器+类型校验，命中率大幅提升且自动支持全部新函数。</li>
+        </ul>
+      </details>
+
+      <div class="cards-2">
+        <div class="mini-card">
+          <h4>旧版构造器 vs 新版编辑器</h4>
+          <table class="fn-tbl">
+            <thead><tr><th>维度</th><th>旧版（3 卡片表单）</th><th>新版（统一公式编辑器）</th></tr></thead>
+            <tbody>
+              <tr><td>输入效率</td><td>层层点下拉，最多 2 层嵌套</td><td>直接打字 + 点击字段/函数插入，不限自然嵌套</td></tr>
+              <tr><td>结构调整</td><td>「换一种计算」直接清空重来</td><td>外层随手包 <code>round(...)</code> 或 <code>if(...)</code></td></tr>
+              <tr><td>函数扩展</td><td>每加一类运算要新造表单 UI</td><td>函数注册表驱动，自动进补全、文档与求值</td></tr>
+              <tr><td>列重命名</td><td>依赖 columnId</td><td>编辑态胶囊 + 存储仍绑定 columnId，改名自动同步</td></tr>
+              <tr><td>日期实时性</td><td>不支持日期函数</td><td>支持 <code>today()/now()</code> 且跨午夜自动重算</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="mini-card">
+          <h4>AST 扩展与引擎边界</h4>
+          <pre style="padding:12px; border-radius:9px; background:var(--bg-hover); font:11.5px/1.6 var(--mono); color:var(--ink-1); overflow-x:auto;">// packages/shared/src/types/database.ts
+export type FormulaFn =
+  // 日期
+  | "today" | "now" | "dateDiff" | "dateAdd"
+  | "formatDate" | "year" | "month" | "day"
+  // 数学
+  | "round" | "floor" | "ceil" | "abs" | "min" | "max"
+  // 文本
+  | "length" | "trim" | "replace" | "lower" | "upper"
+  // 容错与转换
+  | "coalesce" | "toNumber" | "toText";
+
+// FormulaExpr 仅新增一种节点：
+| { kind: "call"; fn: FormulaFn; args: FormulaExpr[] }</pre>
+          <p style="margin-top:10px; font-size:12px; color:var(--ink-3);">
+            注：纯公式解析器 + 类型推导 + 求值器全在 <code>packages/database/src/core/formula/</code>（零 React/DOM 依赖），桌面主进程 MCP 导出公式值也可无缝同步获得全部新函数求值能力。
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+const ICONS = {
+  spark: '<svg class="i" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>',
+  search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+  type: '<svg class="i" viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/></svg>',
+  hash: '<svg class="i" viewBox="0 0 24 24"><line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/></svg>',
+  cal: '<svg class="i" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>',
+  fx: '<svg class="i" viewBox="0 0 24 24"><path d="M18 7V4H6l6 8-6 8h12v-3"/></svg>',
+};
+document.querySelectorAll('.ico-slot').forEach(el => { el.innerHTML = ICONS[el.dataset.ico] || ''; });
+
+const modeBtn = document.getElementById('modeBtn');
+modeBtn.onclick = () => {
+  const h = document.documentElement;
+  const d = h.getAttribute('data-mode') === 'dark';
+  h.setAttribute('data-mode', d ? 'light' : 'dark');
+  modeBtn.textContent = d ? '深色模式' : '浅色模式';
+};
+document.querySelectorAll('#rail button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#rail button').forEach(b => b.classList.remove('on'));
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('on'));
+    btn.classList.add('on');
+    document.getElementById(btn.dataset.scr).classList.add('on');
+  };
+});
+
+/* ---------- 函数目录 ---------- */
+const FN_DOCS = [
+  { name: 'today', cat: 'date', ret: '日期', sig: 'today()', desc: '返回本地时区今天的日期（00:00），跨午夜自动更新。', ex: 'dateDiff(today(), [截止日期], "day")', exRes: '2（还剩 2 天）', tpl: 'today()' },
+  { name: 'now', cat: 'date', ret: '日期', sig: 'now()', desc: '返回当前精确日期时间。', ex: 'dateDiff(now(), [截止日期], "hour")', exRes: '36（小时）', tpl: 'now()' },
+  { name: 'dateDiff', cat: 'date', ret: '数字', sig: 'dateDiff(开始日期, 结束日期, 单位)', desc: '计算两个日期相差的天/周/月/年/小时数（结束减开始；负值表示已过）。', ex: 'dateDiff(today(), [截止日期], "day")', exRes: '-2（已逾期 2 天）', tpl: 'dateDiff(today(), [截止日期], "day")' },
+  { name: 'dateAdd', cat: 'date', ret: '日期', sig: 'dateAdd(日期, 数量, 单位)', desc: '在日期基础上加减天/周/月/年（支持负数），用于自动推算到期日。', ex: 'dateAdd([开始日期], 14, "day")', exRes: '2026-12-15', tpl: 'dateAdd([开始日期], 14, "day")' },
+  { name: 'formatDate', cat: 'date', ret: '文字', sig: 'formatDate(日期, 格式)', desc: '按模板把日期格式化为文字（YYYY / MM / DD / HH / mm）。', ex: 'formatDate([截止日期], "YYYY-MM")', exRes: '"2026-12"', tpl: 'formatDate([截止日期], "YYYY-MM")' },
+  { name: 'year', cat: 'date', ret: '数字', sig: 'year(日期)', desc: '提取日期所在的年份（如 2026）。', ex: 'year([截止日期])', exRes: '2026', tpl: 'year([截止日期])' },
+  { name: 'month', cat: 'date', ret: '数字', sig: 'month(日期)', desc: '提取日期所在的月份（1–12）。', ex: 'month([截止日期])', exRes: '12', tpl: 'month([截止日期])' },
+  { name: 'day', cat: 'date', ret: '数字', sig: 'day(日期)', desc: '提取日期是当月第几天（1–31）。', ex: 'day([截止日期])', exRes: '5', tpl: 'day([截止日期])' },
+
+  { name: 'round', cat: 'math', ret: '数字', sig: 'round(数字, 小数位?)', desc: '四舍五入，小数位省略时取整数。', ex: 'round([已读页数] / [总页数] * 100, 1)', exRes: '68.4', tpl: 'round([已读页数] / [总页数] * 100, 1)' },
+  { name: 'floor', cat: 'math', ret: '数字', sig: 'floor(数字)', desc: '向下取整。', ex: 'floor([总页数] / 30)', exRes: '9（按每天 30 页算天数）', tpl: 'floor([总页数] / 30)' },
+  { name: 'ceil', cat: 'math', ret: '数字', sig: 'ceil(数字)', desc: '向上取整。', ex: 'ceil(([总页数] - [已读页数]) / 30)', exRes: '4（还需 4 天读完）', tpl: 'ceil(([总页数] - [已读页数]) / 30)' },
+  { name: 'abs', cat: 'math', ret: '数字', sig: 'abs(数字)', desc: '取绝对值。', ex: 'abs(dateDiff(today(), [截止日期], "day"))', exRes: '2', tpl: 'abs()' },
+  { name: 'min', cat: 'math', ret: '数字', sig: 'min(数1, 数2, ...)', desc: '返回多个数字中的最小值，常用于上限钳制。', ex: 'min(100, round([已读页数] / [总页数] * 100))', exRes: '100', tpl: 'min(100, )' },
+  { name: 'max', cat: 'math', ret: '数字', sig: 'max(数1, 数2, ...)', desc: '返回多个数字中的最大值，常用于避免出现负数。', ex: 'max(0, dateDiff(today(), [截止日期], "day"))', exRes: '0（超期显示 0）', tpl: 'max(0, )' },
+
+  { name: 'length', cat: 'text', ret: '数字', sig: 'length(文字)', desc: '返回文字的字符长度。', ex: 'length([书名])', exRes: '6', tpl: 'length([书名])' },
+  { name: 'trim', cat: 'text', ret: '文字', sig: 'trim(文字)', desc: '去除文字首尾空格与换行。', ex: 'trim([书名])', exRes: '"设计心理学"', tpl: 'trim([书名])' },
+  { name: 'replace', cat: 'text', ret: '文字', sig: 'replace(文字, 查找, 替换为)', desc: '替换文字中全部匹配的片段。', ex: 'replace([书名], "：", " · ")', exRes: '"设计心理学 · 日常"', tpl: 'replace([书名], "", "")' },
+  { name: 'lower', cat: 'text', ret: '文字', sig: 'lower(文字)', desc: '将英文字母转为小写。', ex: 'lower([标签])', exRes: '"design"', tpl: 'lower()' },
+  { name: 'upper', cat: 'text', ret: '文字', sig: 'upper(文字)', desc: '将英文字母转为大写。', ex: 'upper([标签])', exRes: '"DESIGN"', tpl: 'upper()' },
+
+  { name: 'if', cat: 'logic', ret: '任意', sig: 'if(条件, 成立结果, 否则结果)', desc: '按条件返回不同结果，可自由嵌套多分支。', ex: 'if(dateDiff(today(), [截止日期], "day") < 0, "已逾期", "进行中")', exRes: '"已逾期"', tpl: 'if(dateDiff(today(), [截止日期], "day") < 0, "已逾期", "正常")' },
+  { name: 'empty', cat: 'logic', ret: '是非', sig: 'empty(值)', desc: '判断字段或结果是否为空。', ex: 'if(empty([截止日期]), "未排期", "已排期")', exRes: '"已排期"', tpl: 'empty([截止日期])' },
+  { name: 'coalesce', cat: 'logic', ret: '任意', sig: 'coalesce(值1, 值2, ...)', desc: '返回第一个非空的值，用于空值兜底。', ex: 'coalesce([已读页数], 0)', exRes: '0', tpl: 'coalesce([已读页数], 0)' },
+  { name: 'toText', cat: 'logic', ret: '文字', sig: 'toText(值)', desc: '将数字、日期或布尔值转为文字，方便拼接。', ex: 'concat("还剩 ", toText(dateDiff(today(), [截止日期], "day")), " 天")', exRes: '"还剩 2 天"', tpl: 'toText()' },
+];
+
+const COLS = [
+  { id: 'title', name: '书名', type: '文字', ico: 'type' },
+  { id: 'start', name: '开始日期', type: '日期', ico: 'cal' },
+  { id: 'due', name: '截止日期', type: '日期', ico: 'cal' },
+  { id: 'read', name: '已读页数', type: '数字', ico: 'hash' },
+  { id: 'total', name: '总页数', type: '数字', ico: 'hash' },
+];
+
+const SAMPLE_ROWS = [
+  { title: '乡土中国', start: '2026-11-20', due: '2026-12-01', read: 168, total: 168 },
+  { title: '设计心理学', start: '2026-11-25', due: '2026-12-05', read: 240, total: 342 },
+  { title: '东京八平米', start: '2026-11-28', due: '2026-12-09', read: 124, total: 288 },
+  { title: '卡片笔记写作法', start: '2026-12-01', due: '2026-12-15', read: 120, total: 162 },
+];
+
+const TEMPLATES = [
+  { label: '距截止还有几天', title: '剩余天数', code: 'dateDiff(today(), [截止日期], "day")' },
+  { label: '逾期状态标签', title: '进度状态', code: 'if([已读页数] >= [总页数], "已读完", if(dateDiff(today(), [截止日期], "day") < 0, "已逾期", "进行中"))' },
+  { label: '阅读进度取整', title: '阅读进度', code: 'concat(toText(round([已读页数] / [总页数] * 100, 1)), "%")' },
+  { label: '按 14 天推算到期日', title: '建议完成日', code: 'dateAdd([开始日期], 14, "day")' },
+  { label: '归档月份', title: '归档月', code: 'formatDate([截止日期], "YYYY-MM")' },
+];
+
+/* ---------- 迷你实时求值器（仅用于交互原型即时算真实行预览） ---------- */
+function parseYMD(s) {
+  if (!s) return null;
+  const [y, m, d] = String(s).split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+function fmtYMD(d) {
+  if (!(d instanceof Date) || isNaN(d)) return '—';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function evalFormulaDemo(code, row, todayStr) {
+  const todayDate = parseYMD(todayStr);
+  const env = {
+    today: () => new Date(todayDate.getTime()),
+    now: () => new Date(todayDate.getTime() + 9 * 3600000),
+    dateDiff: (a, b, unit = 'day') => {
+      if (!(a instanceof Date) || !(b instanceof Date)) return null;
+      const ms = b.getTime() - a.getTime();
+      if (unit === 'hour') return Math.round(ms / 3600000);
+      if (unit === 'week') return Math.trunc(ms / (86400000 * 7));
+      if (unit === 'month') return (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth());
+      if (unit === 'year') return b.getFullYear() - a.getFullYear();
+      return Math.round(ms / 86400000);
+    },
+    dateAdd: (d, n, unit = 'day') => {
+      if (!(d instanceof Date) || typeof n !== 'number') return null;
+      const r = new Date(d.getTime());
+      if (unit === 'day') r.setDate(r.getDate() + n);
+      else if (unit === 'week') r.setDate(r.getDate() + n * 7);
+      else if (unit === 'month') r.setMonth(r.getMonth() + n);
+      else if (unit === 'year') r.setFullYear(r.getFullYear() + n);
+      return r;
+    },
+    formatDate: (d, fmt = 'YYYY-MM-DD') => {
+      if (!(d instanceof Date)) return '';
+      return fmt
+        .replace('YYYY', String(d.getFullYear()))
+        .replace('MM', String(d.getMonth() + 1).padStart(2, '0'))
+        .replace('DD', String(d.getDate()).padStart(2, '0'));
+    },
+    year: d => (d instanceof Date ? d.getFullYear() : null),
+    month: d => (d instanceof Date ? d.getMonth() + 1 : null),
+    day: d => (d instanceof Date ? d.getDate() : null),
+    round: (n, d = 0) => (typeof n === 'number' ? Number(n.toFixed(Math.max(0, d))) : null),
+    floor: n => (typeof n === 'number' ? Math.floor(n) : null),
+    ceil: n => (typeof n === 'number' ? Math.ceil(n) : null),
+    abs: n => (typeof n === 'number' ? Math.abs(n) : null),
+    min: (...xs) => Math.min(...xs.filter(x => typeof x === 'number')),
+    max: (...xs) => Math.max(...xs.filter(x => typeof x === 'number')),
+    length: s => String(s ?? '').length,
+    trim: s => String(s ?? '').trim(),
+    replace: (s, a, b) => String(s ?? '').split(a).join(b),
+    lower: s => String(s ?? '').toLowerCase(),
+    upper: s => String(s ?? '').toUpperCase(),
+    empty: v => v === null || v === undefined || v === '',
+    coalesce: (...xs) => xs.find(x => x !== null && x !== undefined && x !== '') ?? null,
+    toText: v => (v instanceof Date ? fmtYMD(v) : v == null ? '' : String(v)),
+    toNumber: v => (v == null || v === '' ? null : Number(v)),
+    concat: (...xs) => xs.map(v => (v instanceof Date ? fmtYMD(v) : v ?? '')).join(''),
+    __if: (c, t, f) => (c ? t : f),
+  };
+
+  // 把 [列名] 替换为 env.__col("列名")，把 if( 替换为 __if(
+  const colValues = {
+    '书名': row.title,
+    '开始日期': parseYMD(row.start),
+    '截止日期': parseYMD(row.due),
+    '已读页数': row.read,
+    '总页数': row.total,
+  };
+  const unknownCols = [];
+  let js = code.replace(/\[([^\]]+)\]/g, (_, name) => {
+    if (!(name in colValues)) unknownCols.push(name);
+    return `__col(${JSON.stringify(name)})`;
+  });
+  if (unknownCols.length) return { ok: false, error: `找不到列「${unknownCols[0]}」` };
+  js = js.replace(/\bif\s*\(/g, '__if(');
+
+  try {
+    const keys = Object.keys(env);
+    const fn = new Function('__col', ...keys, `return (${js});`);
+    const value = fn(name => colValues[name], ...keys.map(k => env[k]));
+    return { ok: true, value };
+  } catch (e) {
+    return { ok: false, error: '公式语法未完成或有误：' + (e.message || '请检查括号与逗号') };
+  }
+}
+
+function renderHighlightedFormula(code) {
+  if (!code) return '&nbsp;';
+  const re = /(\[[^\]]+\]|"[^"]*"|\b(?:today|now|dateDiff|dateAdd|formatDate|year|month|day|round|floor|ceil|abs|min|max|length|trim|replace|lower|upper|if|empty|coalesce|toText|toNumber|concat)\b|\b\d+(?:\.\d+)?\b|[+\-*/<>=!&|]+)/g;
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = re.exec(code)) !== null) {
+    if (m.index > last) out += escapeHtml(code.slice(last, m.index));
+    const tok = m[0];
+    if (tok.startsWith('[')) out += `<span class="tok-col-inline">${escapeHtml(tok)}</span>`;
+    else if (tok.startsWith('"')) out += `<span class="tok-str">${escapeHtml(tok)}</span>`;
+    else if (/^\d/.test(tok)) out += `<span class="tok-num">${escapeHtml(tok)}</span>`;
+    else if (/^[a-zA-Z]/.test(tok)) out += `<span class="tok-fn">${escapeHtml(tok)}</span>`;
+    else out += `<span class="tok-op">${escapeHtml(tok)}</span>`;
+    last = re.lastIndex;
+  }
+  if (last < code.length) out += escapeHtml(code.slice(last));
+  return out + (code.endsWith('\n') ? ' ' : '');
+}
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+/* ==================== 屏 01 状态与渲染 ==================== */
+let s1 = {
+  today: '2026-12-03',
+  code: TEMPLATES[0].code,
+  activeTpl: 0,
+  cat: 'all',
+  search: '',
+  selectedFn: 'dateDiff',
+};
+
+const taEl = document.getElementById('s1Ta');
+taEl.value = s1.code;
+taEl.oninput = () => { s1.code = taEl.value; s1.activeTpl = -1; renderS1(); };
+
+function insertAtCursor(text) {
+  const start = taEl.selectionStart ?? s1.code.length;
+  const end = taEl.selectionEnd ?? s1.code.length;
+  s1.code = s1.code.slice(0, start) + text + s1.code.slice(end);
+  taEl.value = s1.code;
+  taEl.focus();
+  const pos = start + text.length;
+  taEl.setSelectionRange(pos, pos);
+  s1.activeTpl = -1;
+  renderS1();
+}
+
+function renderS1() {
+  // Templates
+  document.getElementById('s1Tpls').innerHTML = `<span class="tpl-lbl">常用模板：</span>` +
+    TEMPLATES.map((t, i) => `<button type="button" class="tpl-chip ${s1.activeTpl===i?'on':''}" data-tpl="${i}">${t.label}</button>`).join('');
+  document.querySelectorAll('[data-tpl]').forEach(b => {
+    b.onclick = () => {
+      const i = Number(b.dataset.tpl);
+      s1.activeTpl = i;
+      s1.code = TEMPLATES[i].code;
+      taEl.value = s1.code;
+      document.getElementById('s1ColTitle').value = TEMPLATES[i].title;
+      renderS1();
+    };
+  });
+
+  // Visual + evaluation
+  document.getElementById('s1Visual').innerHTML = renderHighlightedFormula(s1.code);
+  const results = SAMPLE_ROWS.map(r => evalFormulaDemo(s1.code, r, s1.today));
+  const firstErr = results.find(r => !r.ok);
+  const firstOk = results.find(r => r.ok && r.value !== null && r.value !== undefined);
+
+  const edBox = document.getElementById('s1EdBox');
+  const statusEl = document.getElementById('s1Status');
+  const outBadge = document.getElementById('s1OutBadge');
+
+  if (firstErr) {
+    edBox.classList.add('has-err');
+    statusEl.className = 'ed-status err';
+    statusEl.innerHTML = `<span>${escapeHtml(firstErr.error)}</span>`;
+    outBadge.className = 'out-badge err';
+    outBadge.innerHTML = `<span class="dot"></span>待修正`;
+  } else {
+    edBox.classList.remove('has-err');
+    statusEl.className = 'ed-status';
+    const doc = FN_DOCS.find(f => s1.code.includes(f.name + '(')) || FN_DOCS.find(f => f.name === s1.selectedFn);
+    statusEl.innerHTML = `<span class="sig">${escapeHtml(doc ? doc.sig : '支持四则运算、比较与函数调用')}</span><span class="kbd-hint">⌘Enter 保存</span>`;
+    let outType = '文字';
+    if (firstOk) {
+      if (firstOk.value instanceof Date) outType = '日期';
+      else if (typeof firstOk.value === 'number') outType = '数字';
+      else if (typeof firstOk.value === 'boolean') outType = '是非';
+    }
+    outBadge.className = 'out-badge';
+    outBadge.innerHTML = `<span class="dot"></span>自动推导输出：${outType}`;
+  }
+
+  // Categories
+  const CATS = [['all','全部'],['date','日期'],['math','数学'],['text','文本'],['logic','逻辑']];
+  document.getElementById('s1Cats').innerHTML = CATS.map(([k,l]) =>
+    `<button type="button" class="cat-btn ${s1.cat===k?'on':''}" data-cat="${k}">${l}</button>`
+  ).join('');
+  document.querySelectorAll('#s1Cats .cat-btn').forEach(b => {
+    b.onclick = () => { s1.cat = b.dataset.cat; renderS1(); };
+  });
+
+  // Left ref list
+  const q = s1.search.trim().toLowerCase();
+  const matchCols = COLS.filter(c => !q || c.name.toLowerCase().includes(q));
+  const matchFns = FN_DOCS.filter(f => (s1.cat === 'all' || f.cat === s1.cat) && (!q || f.name.toLowerCase().includes(q) || f.desc.includes(q)));
+
+  document.getElementById('s1RefList').innerHTML = `
+    ${matchCols.length ? `<div class="ref-sec">本表字段（点击插入）</div>` + matchCols.map(c => `
+      <button type="button" class="ref-item" data-ins-col="${c.name}">
+        ${ICONS[c.ico]}<span>${c.name}</span><span class="type-tag">${c.type}</span>
+      </button>
+    `).join('') : ''}
+    ${matchFns.length ? `<div class="ref-sec">内置函数</div>` + matchFns.map(f => `
+      <button type="button" class="ref-item ${s1.selectedFn===f.name?'on':''}" data-pick-fn="${f.name}">
+        ${ICONS.fx}<span class="fn-mono">${f.name}()</span><span class="type-tag">${f.ret}</span>
+      </button>
+    `).join('') : ''}
+  `;
+  document.querySelectorAll('[data-ins-col]').forEach(b => {
+    b.onclick = () => insertAtCursor(`[${b.dataset.insCol}]`);
+  });
+  document.querySelectorAll('[data-pick-fn]').forEach(b => {
+    b.onmouseenter = () => { s1.selectedFn = b.dataset.pickFn; renderDocRight(); };
+    b.onclick = () => { s1.selectedFn = b.dataset.pickFn; insertAtCursor(`${b.dataset.pickFn}()`); };
+  });
+
+  renderDocRight();
+
+  // Preview table
+  const colTitle = document.getElementById('s1ColTitle').value || '结果';
+  document.getElementById('s1PrevMeta').textContent = `基准今天：${s1.today}`;
+  document.getElementById('s1PrevTbl').innerHTML = `
+    <thead>
+      <tr><th>书名</th><th class="r">截止日期</th><th class="r">已读 / 总页数</th><th class="r">${escapeHtml(colTitle)}</th></tr>
+    </thead>
+    <tbody>
+      ${SAMPLE_ROWS.map((r, i) => {
+        const res = results[i];
+        let cellHtml = '—';
+        if (res.ok) {
+          const v = res.value;
+          if (v instanceof Date) cellHtml = fmtYMD(v);
+          else if (v === '已逾期') cellHtml = '<span class="tag-pill tag-over">已逾期</span>';
+          else if (v === '已读完') cellHtml = '<span class="tag-pill tag-ok">已读完</span>';
+          else if (v === '进行中') cellHtml = '<span class="tag-pill tag-warn">进行中</span>';
+          else if (v !== null && v !== undefined) cellHtml = escapeHtml(String(v));
+        }
+        return `
+          <tr>
+            <td>${r.title}</td>
+            <td class="r">${r.due}</td>
+            <td class="r">${r.read} / ${r.total}</td>
+            <td class="res">${cellHtml}</td>
+          </tr>
+        `;
+      }).join('')}
+    </tbody>
+  `;
+}
+
+function renderDocRight() {
+  const f = FN_DOCS.find(x => x.name === s1.selectedFn) || FN_DOCS[0];
+  document.getElementById('s1RefDoc').innerHTML = `
+    <div class="doc-head">
+      <span class="doc-name">${f.name}</span>
+      <span class="doc-ret">返回：${f.ret}</span>
+    </div>
+    <p class="doc-desc">${f.desc}</p>
+    <div class="doc-code">${escapeHtml(f.sig)}</div>
+    <div class="doc-ex">
+      <div class="doc-ex-l">
+        <div class="doc-ex-code">${escapeHtml(f.ex)}</div>
+        <div class="doc-ex-res">示例结果：${escapeHtml(f.exRes)}</div>
+      </div>
+      <button type="button" class="ins-btn" id="s1UseEx">填入示例</button>
+    </div>
+  `;
+  document.getElementById('s1UseEx').onclick = () => {
+    s1.code = f.ex;
+    taEl.value = f.ex;
+    s1.activeTpl = -1;
+    renderS1();
+  };
+}
+
+document.getElementById('s1RefSearch').oninput = (e) => { s1.search = e.target.value; renderS1(); };
+document.getElementById('s1ColTitle').oninput = () => renderS1();
+document.getElementById('s1AiBtn').onclick = () => {
+  const q = document.getElementById('s1AiInput').value.trim();
+  const pick = q.includes('进度') || q.includes('百分比') ? TEMPLATES[2]
+    : q.includes('到期') || q.includes('推算') ? TEMPLATES[3]
+    : q.includes('逾期') || q.includes('状态') ? TEMPLATES[1]
+    : TEMPLATES[0];
+  s1.code = pick.code;
+  taEl.value = pick.code;
+  document.getElementById('s1ColTitle').value = pick.title;
+  renderS1();
+};
+document.querySelectorAll('#s1TodaySeg button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('#s1TodaySeg button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    s1.today = b.dataset.d;
+    renderS1();
+  };
+});
+
+/* ==================== 屏 03：函数目录表 ==================== */
+let s3Cat = 'all';
+function renderS3() {
+  const list = FN_DOCS.filter(f => s3Cat === 'all' || f.cat === s3Cat);
+  document.getElementById('s3Table').innerHTML = `
+    <thead><tr><th style="width:220px;">函数签名</th><th style="width:68px;">返回</th><th>说明</th><th>真实示例</th></tr></thead>
+    <tbody>
+      ${list.map(f => `
+        <tr>
+          <td><code>${escapeHtml(f.sig)}</code></td>
+          <td>${f.ret}</td>
+          <td>${f.desc}</td>
+          <td class="ex">${escapeHtml(f.ex)}</td>
+        </tr>
+      `).join('')}
+    </tbody>
+  `;
+}
+document.querySelectorAll('#s3CatSeg button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('#s3CatSeg button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    s3Cat = b.dataset.c;
+    renderS3();
+  };
+});
+
+renderS1();
+renderS3();
+</script>
+</body>
+</html>

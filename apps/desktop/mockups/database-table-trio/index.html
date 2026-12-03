@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库 · 表格三件套交互设计稿（冻结列 · 行高换行 · 条件高亮）</title>
+<style>
+  /* tokens：暖纸主题（取自 packages/themes/src/tokens.css） */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-faint: hsla(22,58%,42%,.06); --accent-text: #a05236;
+
+    /* 条件高亮：暖纸纯不透明浅底（保证冻结列 sticky 不透出底下文字！） */
+    --hl-red-bg: #fdf1ef; --hl-red-fg: #b0564d; --hl-red-bar: #c96d63;
+    --hl-amber-bg: #fcf6e6; --hl-amber-fg: #997e38; --hl-amber-bar: #c5a44d;
+    --hl-green-bg: #f1f6ef; --hl-green-fg: #516b4f; --hl-green-bar: #6d8a6b;
+    --hl-blue-bg: #f0f5fa; --hl-blue-fg: #4b6e8c; --hl-blue-bar: #688dae;
+    --hl-purple-bg: #f5f2fa; --hl-purple-fg: #756396; --hl-purple-bar: #907db3;
+    --hl-muted-bg: #faf7f0; --hl-muted-fg: #9b8e7b; --hl-muted-bar: #d4c9b8;
+
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6; --t5: #b0564d; --t5s: #f6e3e0;
+    --freeze-shadow: 6px 0 14px -6px rgba(100,82,56,.22);
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 8px 20px -14px rgba(120,100,70,.16);
+    --shadow-float: 0 16px 38px -12px rgba(100,82,56,.32);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-faint: hsla(22,62%,65%,.08); --accent-text: hsl(22 66% 70%);
+
+    --hl-red-bg: #3b2621; --hl-red-fg: #e28d76; --hl-red-bar: #d97e66;
+    --hl-amber-bg: #372f1e; --hl-amber-fg: #d1b365; --hl-amber-bar: #c4a458;
+    --hl-green-bg: #263325; --hl-green-fg: #99b894; --hl-green-bar: #8cab87;
+    --hl-blue-bg: #232f3a; --hl-blue-fg: #91badb; --hl-blue-bar: #83aecf;
+    --hl-purple-bg: #2e273a; --hl-purple-fg: #b4a5d6; --hl-purple-bar: #a596c8;
+    --hl-muted-bg: #29231c; --hl-muted-fg: #7f7263; --hl-muted-bar: #4b4135;
+
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917; --t5: #d97e66; --t5s: #34201a;
+    --freeze-shadow: 8px 0 18px -6px rgba(0,0,0,.55);
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.48);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+  }
+  :root {
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.55 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input, select { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+
+  /* 壳层 */
+  .ctrl { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sub { font-size: 12px; color: var(--ink-3); }
+  .ctrl .sp { flex: 1; }
+  .ctrl .mode { height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .ctrl .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  .layout { display: grid; grid-template-columns: 232px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 12px 10px 4px; font-size: 11.5px; color: var(--ink-3); }
+  .rail .grp:first-child { padding-top: 2px; }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 16px; }
+
+  .stage { padding: 22px 32px 96px; min-width: 0; }
+  .screen { display: none; max-width: 1120px; }
+  .screen.on { display: block; }
+
+  details.note { margin-bottom: 16px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 9px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计要点 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 12px 32px; }
+  details.note li { margin: 4px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+  details.note code { font: 11.5px var(--mono); background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; }
+
+  .demo-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .demo-bar .lbl { font-size: 12px; color: var(--ink-3); }
+  .seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--bg-hover); gap: 2px; }
+  .seg button { height: 25px; padding: 0 10px; border-radius: 7px; font-size: 12px; color: var(--ink-2); }
+  .seg button:hover { color: var(--ink-1); }
+  .seg button.on { background: var(--bg-surface); color: var(--ink-1); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .demo-hint { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+
+  /* ---------- 数据库画布 ---------- */
+  .db-shell { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 14px; box-shadow: var(--shadow-card); position: relative; }
+  .db-tabs { display: flex; align-items: center; gap: 4px; height: 46px; padding: 0 14px; border-bottom: 1px solid var(--line-1); position: relative; }
+  .db-tab { display: inline-flex; align-items: center; gap: 6px; height: 46px; padding: 0 10px; font-size: 12.5px; color: var(--ink-2); position: relative; }
+  .db-tab.on { color: var(--ink-1); font-weight: 500; }
+  .db-tab.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: var(--accent); border-radius: 2px; }
+  .db-tabs .sp { flex: 1; }
+  .tb-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border-radius: 7px; font-size: 12px; color: var(--ink-2); position: relative; }
+  .tb-btn:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .tb-btn.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+  .tb-btn .cnt { font: 11px var(--mono); }
+
+  /* 悬浮配置面板（不透明纯纸底 + 投影） */
+  .pop { position: absolute; top: 44px; right: 14px; z-index: 40; background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 12px; box-shadow: var(--shadow-float); padding: 14px 16px; display: none; }
+  .pop.open { display: block; }
+  .pop-density { width: 284px; right: 108px; }
+  .pop-hl { width: 640px; max-width: calc(100vw - 64px); }
+  .pop-title { font-size: 12.5px; font-weight: 600; color: var(--ink-1); margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; }
+  .pop-sec { margin-bottom: 12px; }
+  .pop-sec:last-child { margin-bottom: 0; }
+  .pop-sec-lbl { font-size: 11.5px; color: var(--ink-3); margin-bottom: 6px; }
+
+  .density-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .density-opt { border: 1px solid var(--line-1); border-radius: 8px; padding: 8px 6px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-2); }
+  .density-opt:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .density-opt.on { border-color: var(--accent); background: var(--accent-faint); color: var(--accent-text); font-weight: 500; }
+  .density-lines { display: flex; flex-direction: column; gap: 2.5px; width: 22px; }
+  .density-lines span { height: 2px; border-radius: 1px; background: currentColor; opacity: .65; }
+  .density-opt .sub { font-size: 10.5px; color: var(--ink-3); font-weight: 400; }
+
+  .freeze-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line-2); }
+
+  /* 高亮规则行（单层扁平，零嵌套面板） */
+  .hl-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+  .hl-rule { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--line-1); border-radius: 9px; background: var(--bg-surface); flex-wrap: nowrap; }
+  .hl-rule.off { opacity: .52; }
+  .hl-sel { height: 27px; padding: 0 7px; border-radius: 6px; border: 1px solid var(--line-1); background: var(--bg-surface); font-size: 12px; color: var(--ink-1); cursor: pointer; }
+  .hl-inp { height: 27px; width: 74px; padding: 0 7px; border-radius: 6px; border: 1px solid var(--line-1); background: var(--bg-surface); font-size: 12px; font-family: var(--mono); }
+  .hl-inp:focus, .hl-sel:focus { border-color: var(--accent); }
+  .swatches { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; }
+  .sw { width: 17px; height: 17px; border-radius: 99px; border: 1.5px solid transparent; position: relative; }
+  .sw.on { border-color: var(--ink-1); transform: scale(1.08); }
+  .sw.red { background: var(--hl-red-bar); }
+  .sw.amber { background: var(--hl-amber-bar); }
+  .sw.green { background: var(--hl-green-bar); }
+  .sw.blue { background: var(--hl-blue-bar); }
+  .sw.purple { background: var(--hl-purple-bar); }
+  .sw.muted { background: var(--hl-muted-bar); }
+  .hl-del { width: 24px; height: 24px; border-radius: 6px; color: var(--ink-3); display: grid; place-items: center; margin-left: auto; }
+  .hl-del:hover { background: var(--hl-red-bg); color: var(--hl-red-fg); }
+  .hl-add { height: 28px; padding: 0 10px; border-radius: 7px; font-size: 12px; color: var(--accent-text); background: var(--accent-faint); font-weight: 500; }
+  .hl-add:hover { background: var(--accent-soft); }
+
+  /* ---------- 真实可横向滚动的表格 ---------- */
+  .tbl-scroll { overflow-x: auto; position: relative; border-radius: 0 0 14px 14px; }
+  .tbl { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+  .tbl th, .tbl td { border-right: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); text-align: left; background: var(--bg-surface); transition: background .15s; }
+  .tbl th { height: 36px; padding: 0 10px; font-size: 12px; font-weight: 500; color: var(--ink-2); position: sticky; top: 0; z-index: 4; border-bottom-color: var(--line-1); user-select: none; }
+  .tbl th .th-in { display: flex; align-items: center; gap: 6px; }
+  .tbl th .th-more { margin-left: auto; width: 22px; height: 22px; border-radius: 5px; display: grid; place-items: center; color: var(--ink-3); opacity: 0; }
+  .tbl th:hover .th-more { opacity: 1; }
+  .tbl th .th-more:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .tbl th .pin-dot { font-size: 10px; color: var(--accent-text); }
+
+  /* 行高三档（紧凑 / 适中 / 宽松） */
+  .tbl td { padding: 0 10px; font-size: 13px; vertical-align: middle; }
+  .tbl.d-compact td { height: 36px; }
+  .tbl.d-medium td { height: 56px; vertical-align: top; padding-top: 8px; padding-bottom: 8px; }
+  .tbl.d-tall td { height: 92px; vertical-align: top; padding-top: 9px; padding-bottom: 9px; }
+
+  .cell-txt { overflow: hidden; text-overflow: ellipsis; }
+  .tbl.d-compact .cell-txt { white-space: nowrap; }
+  .tbl.d-medium .cell-txt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.48; }
+  .tbl.d-tall .cell-txt { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; line-height: 1.48; }
+
+  /* 粘性冻结列（不透明底色 + 滚动后才出现柔和阴影） */
+  .sticky-col { position: sticky; z-index: 5; }
+  .tbl th.sticky-col { z-index: 8; }
+  .tbl-scroll.scrolled .freeze-edge { border-right-color: var(--line-1) !important; box-shadow: var(--freeze-shadow); }
+
+  /* 行号列 */
+  .col-num { width: 48px; text-align: center !important; color: var(--ink-3); font: 11.5px var(--mono); }
+
+  /* 整行条件高亮（注意：所有单元格含冻结列均采用不透明底色！） */
+  tr.hl-row-red td { background: var(--hl-red-bg); }
+  tr.hl-row-red td:first-child { box-shadow: inset 3px 0 0 var(--hl-red-bar); }
+  tr.hl-row-amber td { background: var(--hl-amber-bg); }
+  tr.hl-row-amber td:first-child { box-shadow: inset 3px 0 0 var(--hl-amber-bar); }
+  tr.hl-row-green td { background: var(--hl-green-bg); }
+  tr.hl-row-green td:first-child { box-shadow: inset 3px 0 0 var(--hl-green-bar); }
+  tr.hl-row-blue td { background: var(--hl-blue-bg); }
+  tr.hl-row-blue td:first-child { box-shadow: inset 3px 0 0 var(--hl-blue-bar); }
+  tr.hl-row-purple td { background: var(--hl-purple-bg); }
+  tr.hl-row-purple td:first-child { box-shadow: inset 3px 0 0 var(--hl-purple-bar); }
+  tr.hl-row-muted td { background: var(--hl-muted-bg); color: var(--hl-muted-fg); }
+  tr.hl-row-muted .primary-title { text-decoration: line-through; opacity: .72; }
+
+  /* 单元格条件高亮（优先级叠在整行之上） */
+  td.hl-cell-red { background: var(--hl-red-bg) !important; color: var(--hl-red-fg) !important; font-weight: 600; }
+  td.hl-cell-amber { background: var(--hl-amber-bg) !important; color: var(--hl-amber-fg) !important; font-weight: 600; }
+  td.hl-cell-green { background: var(--hl-green-bg) !important; color: var(--hl-green-fg) !important; font-weight: 600; }
+  td.hl-cell-blue { background: var(--hl-blue-bg) !important; color: var(--hl-blue-fg) !important; font-weight: 600; }
+  td.hl-cell-purple { background: var(--hl-purple-bg) !important; color: var(--hl-purple-fg) !important; font-weight: 600; }
+  td.hl-cell-muted { background: var(--hl-muted-bg) !important; color: var(--hl-muted-fg) !important; }
+
+  .tag { display: inline-flex; align-items: center; height: 21px; padding: 0 8px; border-radius: 99px; font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+  .tag.t1 { background: var(--t1s); color: var(--t1); }
+  .tag.t2 { background: var(--t2s); color: var(--t2); }
+  .tag.t3 { background: var(--t3s); color: var(--t3); }
+  .tag.t4 { background: var(--t4s); color: var(--t4); }
+  .tag.t5 { background: var(--t5s); color: var(--t5); }
+  .tags-wrap { display: flex; gap: 4px; }
+  .tbl.d-compact .tags-wrap { flex-wrap: nowrap; overflow: hidden; }
+  .tbl.d-medium .tags-wrap, .tbl.d-tall .tags-wrap { flex-wrap: wrap; }
+
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .primary-title { font-weight: 500; }
+
+  /* 表尾汇总行同样支持冻结列粘性对齐 */
+  .tbl tfoot td { height: 34px !important; padding: 0 10px !important; vertical-align: middle !important; background: var(--bg-surface); border-top: 1px solid var(--line-1); border-bottom: 0; font-size: 11.5px; color: var(--ink-3); }
+  .tbl tfoot td b { color: var(--ink-1); font-family: var(--mono); font-weight: 500; margin-left: 4px; }
+
+  /* 第 3 屏：表头菜单细节 */
+  .menu-demo-grid { display: grid; grid-template-columns: 320px 1fr; gap: 18px; align-items: start; }
+  .fake-menu { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 11px; box-shadow: var(--shadow-float); padding: 6px; }
+  .fake-menu-item { display: flex; align-items: center; gap: 8px; height: 31px; padding: 0 10px; border-radius: 7px; font-size: 12.5px; color: var(--ink-1); }
+  .fake-menu-item:hover { background: var(--bg-hover); }
+  .fake-menu-item.hi { background: var(--accent-faint); color: var(--accent-text); font-weight: 500; }
+  .fake-menu-sep { height: 1px; background: var(--line-2); margin: 5px 4px; }
+  .fake-menu-item.danger { color: var(--hl-red-fg); }
+
+  .info-card { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 12px; padding: 16px 18px; }
+  .info-card h3 { font-size: 13.5px; font-weight: 600; margin-bottom: 8px; }
+  .info-card p { font-size: 12.5px; color: var(--ink-2); margin-bottom: 8px; line-height: 1.65; }
+  .info-card code { font: 11.5px var(--mono); background: var(--bg-hover); padding: 1px 5px; border-radius: 4px; color: var(--ink-1); }
+
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--ink-1); color: var(--ink-inverse); padding: 7px 14px; border-radius: 9px; font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 100; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<header class="ctrl">
+  <h1>数据库 · 表格三件套交互设计稿</h1>
+  <span class="sub">冻结列 · 行高与自动换行 · 条件高亮（复用筛选引擎与公式/相对日期）</span>
+  <span class="sp"></span>
+  <button class="mode" id="modeBtn">切换暗色</button>
+</header>
+
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">交互原型</div>
+    <button class="on" data-screen="s1"><span class="n">01</span>完整表格交互体验</button>
+    <button data-screen="s2"><span class="n">02</span>表头冻结菜单与存储协议</button>
+  </nav>
+
+  <main class="stage">
+    <!-- ==================== 01. 完整表格体验 ==================== -->
+    <section class="screen on" id="s1">
+      <details class="note" open>
+        <summary>三件套交互与视觉约定</summary>
+        <ul>
+          <li><b>冻结列（左粘性 + 滚动浮影）</b>：行号列 + 前 N 列（默认冻结首列，最多 3 列）使用不透明语义底色粘性固定；<b>横向滚动后才出现柔和右阴影</b>，未滚动时零额外噪音；表尾汇总行同步冻结对齐。</li>
+          <li><b>行高与自动换行</b>：支持 <code>紧凑（单行 36px）</code> / <code>适中（最多 2 行）</code> / <code>宽松（最多 4 行）</code> 三档；适中与宽松模式下文本自动折行、多选标签自动换行，单元格改顶部对齐避免飘忽。</li>
+          <li><b>条件高亮（整行 + 单格共存）</b>：直接复用现有筛选操作符（天然支持公式列与相对日期）；提供 6 组暖纸柔和色板（含「淡墨弱化」专用于已完成行），每条规则一行扁平配置，无面板套面板。</li>
+        </ul>
+      </details>
+
+      <div class="demo-bar">
+        <span class="lbl">快捷体验</span>
+        <div class="seg" id="quickDensity">
+          <button data-d="compact">紧凑（单行）</button>
+          <button class="on" data-d="medium">适中（2 行）</button>
+          <button data-d="tall">宽松（4 行）</button>
+        </div>
+        <div class="seg" id="quickFreeze">
+          <button data-f="0">不冻结</button>
+          <button class="on" data-f="1">冻结首列</button>
+          <button data-f="2">冻结前 2 列</button>
+        </div>
+        <span class="demo-hint">试一试：横向拖动表格看冻结阴影，或点工具栏「行高」「高亮」面板</span>
+      </div>
+
+      <div class="db-shell" id="dbShell">
+        <div class="db-tabs">
+          <button class="db-tab on">表格</button>
+          <button class="db-tab">看板</button>
+          <button class="db-tab">时间轴</button>
+          <span class="sp"></span>
+          <button class="tb-btn">筛选</button>
+          <button class="tb-btn">排序</button>
+          <button class="tb-btn">分组</button>
+          <button class="tb-btn">字段</button>
+          <button class="tb-btn" id="densityBtn">行高 · 适中</button>
+          <button class="tb-btn active" id="hlBtn">高亮 <span class="cnt" id="hlCount">3</span></button>
+        </div>
+
+        <!-- 浮层 1：行高与冻结列（极轻单层面板） -->
+        <div class="pop pop-density" id="densityPop">
+          <div class="pop-title"><span>表格排版</span></div>
+          <div class="pop-sec">
+            <div class="pop-sec-lbl">行高与文本换行</div>
+            <div class="density-grid" id="popDensityGrid">
+              <button class="density-opt" data-d="compact">
+                <span class="density-lines"><span></span></span>
+                <span>紧凑</span><span class="sub">单行截断</span>
+              </button>
+              <button class="density-opt on" data-d="medium">
+                <span class="density-lines"><span></span><span></span></span>
+                <span>适中</span><span class="sub">最多 2 行</span>
+              </button>
+              <button class="density-opt" data-d="tall">
+                <span class="density-lines"><span></span><span></span><span></span></span>
+                <span>宽松</span><span class="sub">最多 4 行</span>
+              </button>
+            </div>
+          </div>
+          <div class="pop-sec freeze-row">
+            <div>
+              <div style="font-size:12.5px;font-weight:500">冻结左侧列</div>
+              <div style="font-size:11px;color:var(--ink-3)">横向滚动时固定标题列</div>
+            </div>
+            <div class="seg" id="popFreezeSeg">
+              <button data-f="0">无</button>
+              <button class="on" data-f="1">首列</button>
+              <button data-f="2">前 2 列</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 浮层 2：条件高亮规则面板（单行扁平，复用筛选操作符） -->
+        <div class="pop pop-hl" id="hlPop">
+          <div class="pop-title">
+            <span>条件高亮规则</span>
+            <span style="font-size:11.5px;color:var(--ink-3);font-weight:400">按顺序匹配；单元格规则可叠加在整行之上</span>
+          </div>
+          <div class="hl-list" id="hlList"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <button class="hl-add" id="hlAddBtn">+ 添加高亮规则</button>
+            <span style="font-size:11.5px;color:var(--ink-3)">支持普通列、公式列与动态相对日期</span>
+          </div>
+        </div>
+
+        <!-- 可横向滚动的宽表格（9 列，总宽 ~1420px，天然触发横向滚动） -->
+        <div class="tbl-scroll" id="tblScroll">
+          <table class="tbl d-medium" id="mainTbl"></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 02. 表头菜单与配置协议 ==================== -->
+    <section class="screen" id="s2">
+      <details class="note" open>
+        <summary>表头快捷冻结 & viewOptions.table 配置协议（零主进程 Schema 变更）</summary>
+        <ul>
+          <li>所有三件套配置统一保存在当前视图的 <code>viewOptions.table</code> 中，主进程 <code>normalizeViewOptions</code> 已自动原样保留，无需数据库迁移。</li>
+          <li>不同视图可以有各自独立的行高、冻结列数与条件高亮规则（例如「总览表」用紧凑行高 + 逾期红标，「读书笔记表」用宽松行高完整看摘要）。</li>
+        </ul>
+      </details>
+
+      <div class="menu-demo-grid">
+        <div class="fake-menu">
+          <div style="padding:4px 10px 6px;font-size:11.5px;color:var(--ink-3)">表头「⋯」菜单（例：状态列）</div>
+          <div class="fake-menu-item">编辑列</div>
+          <div class="fake-menu-item">在左侧插入列</div>
+          <div class="fake-menu-item">在右侧插入列</div>
+          <div class="fake-menu-sep"></div>
+          <div class="fake-menu-item hi">📌 冻结到此列（固定前 2 列）</div>
+          <div class="fake-menu-item">隐藏此列</div>
+          <div class="fake-menu-sep"></div>
+          <div class="fake-menu-item danger">删除列</div>
+        </div>
+
+        <div class="info-card">
+          <h3>数据结构（TableViewOptions）</h3>
+          <p>扩展现有 <code>viewOptions.table</code>（兼容已有的 <code>collapsedGroups</code>）：</p>
+          <pre style="font:11.5px/1.6 var(--mono);border:1px solid var(--line-2);border-radius:8px;padding:10px 12px;overflow-x:auto;color:var(--ink-1)">{
+  "collapsedGroups": ["..."],
+  "rowHeight": "compact" | "medium" | "tall",
+  "frozenColumnCount": 0 | 1 | 2 | 3,
+  "highlightRules": [
+    {
+      "id": "hl-1",
+      "enabled": true,
+      "scope": "row" | "cell",
+      "fieldId": "daysLeft",
+      "operator": "小于",
+      "value": 0,
+      "color": "red" | "amber" | "green" | "blue" | "purple" | "muted"
+    }
+  ]
+}</pre>
+          <p style="margin-top:10px"><b>零重复求值</b>：条件匹配直接复用 <code>PluginManager.getFilterDefinitions(column)</code> 的 <code>rule.filter(value, row, column)</code>，因此天然支持日期相对条件、公式列与关联列，且与筛选面板的行为完全一致。</p>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const modeBtn = document.getElementById("modeBtn");
+modeBtn.onclick = () => {
+  const html = document.documentElement;
+  const dark = html.getAttribute("data-mode") === "dark";
+  html.setAttribute("data-mode", dark ? "light" : "dark");
+  modeBtn.textContent = dark ? "切换暗色" : "切换浅色";
+};
+document.querySelectorAll("#rail button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#rail button").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    document.querySelectorAll(".screen").forEach(s => s.classList.remove("on"));
+    document.getElementById(btn.dataset.screen).classList.add("on");
+  };
+});
+
+let toastTimer;
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 1800);
+}
+
+// ==================== 表格三件套状态 ====================
+const COLUMNS = [
+  { id: "title",    title: "书名",       w: 190, type: "primary" },
+  { id: "status",   title: "状态",       w: 108, type: "select" },
+  { id: "daysLeft", title: "剩余天数 ƒ", w: 112, type: "number" },
+  { id: "due",      title: "截止日期",   w: 120, type: "date" },
+  { id: "notes",    title: "核心笔记摘要（测试自动换行）", w: 280, type: "text" },
+  { id: "tags",     title: "主题标签",   w: 180, type: "tags" },
+  { id: "read",     title: "已读页数",   w: 96,  type: "number" },
+  { id: "total",    title: "总页数",     w: 92,  type: "number" },
+  { id: "author",   title: "作者",       w: 130, type: "text" },
+];
+
+const ROWS = [
+  { id: "r1", title: "乡土中国", status: "在读", sc: "t2", daysLeft: -2, due: "2026-12-01", notes: "差序格局像把石头丢进水里泛起的同心圆波纹，与西方团体格局形成鲜明对照；需要结合第 4 章再做一张概念对比表。", tags: ["社会学", "精读", "批注中"], read: 148, total: 168, author: "费孝通" },
+  { id: "r2", title: "设计心理学", status: "在读", sc: "t2", daysLeft: 2, due: "2026-12-05", notes: "示能（Affordance）、意符（Signifier）与反馈闭环是降低用户认知负担的关键，设计表格冻结列与高亮时要避免过度装饰。", tags: ["交互设计", "产品思维", "工作参考"], read: 240, total: 342, author: "唐·诺曼" },
+  { id: "r3", title: "卡片笔记写作法", status: "想读", sc: "t4", daysLeft: 12, due: "2026-12-15", notes: "把阅读摘录转化为原子化永久卡片，按主题生长而不是按时间归档，减少从零起稿的心理阻力。", tags: ["写作", "知识管理"], read: 32, total: 196, author: "申克·阿伦斯" },
+  { id: "r4", title: "深度工作", status: "读完", sc: "t1", daysLeft: -8, due: "2026-11-25", notes: "高频切换上下文会造成严重的注意力残留。把每天上午留出连续 2 小时免打扰时段，只推进一件高难度核心任务。", tags: ["效率", "已整理"], read: 288, total: 288, author: "卡尔·纽波特" },
+  { id: "r5", title: "思考，快与慢", status: "在读", sc: "t2", daysLeft: 6, due: "2026-12-09", notes: "系统 1 直觉快而省力，容易被可得性启发式和锚定效应带偏；重要决策前刻意唤醒系统 2 核查基准率。", tags: ["心理学", "决策", "精读", "长文摘录"], read: 164, total: 424, author: "丹尼尔·卡尼曼" },
+  { id: "r6", title: "东京八平米", status: "读完", sc: "t1", daysLeft: 0, due: "2026-12-03", notes: "小空间里的日常秩序与城市公共空间的延伸，读起来非常轻盈克制，适合睡前翻阅。", tags: ["随笔", "建筑生活"], read: 220, total: 220, author: "吉井忍" },
+];
+
+const DENSITY_LABELS = { compact: "紧凑", medium: "适中", tall: "宽松" };
+const COLORS = ["red", "amber", "green", "blue", "purple", "muted"];
+
+let state = {
+  density: "medium", // compact | medium | tall
+  frozenCount: 1,    // 0 | 1 | 2
+  rules: [
+    { id: "h1", enabled: true, scope: "row",  fieldId: "status",   op: "eq", val: "读完", color: "muted" },
+    { id: "h2", enabled: true, scope: "cell", fieldId: "daysLeft", op: "lt", val: "0",    color: "red" },
+    { id: "h3", enabled: true, scope: "row",  fieldId: "daysLeft", op: "lte", val: "3",   color: "amber" },
+  ],
+};
+
+function matchesRule(rule, row) {
+  if (!rule.enabled) return false;
+  const val = row[rule.fieldId];
+  if (rule.op === "eq") return String(val) === String(rule.val);
+  if (rule.op === "neq") return String(val) !== String(rule.val);
+  const num = Number(val);
+  const target = Number(rule.val);
+  if (!Number.isFinite(num) || !Number.isFinite(target)) return false;
+  if (rule.op === "lt") return num < target;
+  if (rule.op === "lte") return num <= target;
+  if (rule.op === "gt") return num > target;
+  return false;
+}
+
+function renderTable() {
+  const tbl = document.getElementById("mainTbl");
+  tbl.className = `tbl d-${state.density}`;
+
+  // 计算每列左粘性偏移量（行号列 48px + 冻结列累加）
+  const stickyLeft = new Map();
+  if (state.frozenCount > 0) {
+    let acc = 48;
+    for (let i = 0; i < Math.min(state.frozenCount, COLUMNS.length); i++) {
+      stickyLeft.set(COLUMNS[i].id, acc);
+      acc += COLUMNS[i].w;
+    }
+  }
+  const lastFrozenColId = state.frozenCount > 0 ? COLUMNS[Math.min(state.frozenCount, COLUMNS.length) - 1].id : null;
+
+  // 表头
+  const numSticky = state.frozenCount > 0 ? `class="col-num sticky-col" style="left:0"` : `class="col-num"`;
+  let thead = `<thead><tr><th ${numSticky}>#</th>`;
+  COLUMNS.forEach((col, idx) => {
+    const isSticky = stickyLeft.has(col.id);
+    const isEdge = col.id === lastFrozenColId;
+    const cls = [isSticky ? "sticky-col" : "", isEdge ? "freeze-edge" : ""].filter(Boolean).join(" ");
+    const st = `width:${col.w}px${isSticky ? `;left:${stickyLeft.get(col.id)}px` : ""}`;
+    thead += `<th class="${cls}" style="${st}">
+      <div class="th-in">
+        <span>${col.title}</span>
+        ${isSticky ? `<span class="pin-dot" title="已冻结">•</span>` : ""}
+        <button class="th-more" data-pin-col="${idx + 1}" title="冻结到此列">⋯</button>
+      </div>
+    </th>`;
+  });
+  thead += `</tr></thead>`;
+
+  // 表体
+  let tbody = `<tbody>`;
+  ROWS.forEach((row, rIdx) => {
+    // 整行规则取第一条命中；单元格规则按列取第一条命中
+    const rowRule = state.rules.find(r => r.scope === "row" && matchesRule(r, row));
+    const rowCls = rowRule ? `hl-row-${rowRule.color}` : "";
+    tbody += `<tr class="${rowCls}">`;
+    tbody += `<td ${numSticky}>${rIdx + 1}</td>`;
+
+    COLUMNS.forEach(col => {
+      const isSticky = stickyLeft.has(col.id);
+      const isEdge = col.id === lastFrozenColId;
+      const cellRule = state.rules.find(r => r.scope === "cell" && r.fieldId === col.id && matchesRule(r, row));
+      const cls = [
+        isSticky ? "sticky-col" : "",
+        isEdge ? "freeze-edge" : "",
+        cellRule ? `hl-cell-${cellRule.color}` : "",
+      ].filter(Boolean).join(" ");
+      const st = `width:${col.w}px${isSticky ? `;left:${stickyLeft.get(col.id)}px` : ""}`;
+
+      let inner = "";
+      if (col.type === "primary") {
+        inner = `<div class="cell-txt primary-title">${row.title}</div>`;
+      } else if (col.type === "select") {
+        inner = `<span class="tag ${row.sc}">${row.status}</span>`;
+      } else if (col.type === "tags") {
+        inner = `<div class="tags-wrap">${row.tags.map(t => `<span class="tag t3">${t}</span>`).join("")}</div>`;
+      } else if (col.type === "number" || col.type === "date") {
+        inner = `<div class="mono">${row[col.id]}</div>`;
+      } else {
+        inner = `<div class="cell-txt">${row[col.id]}</div>`;
+      }
+      tbody += `<td class="${cls}" style="${st}">${inner}</td>`;
+    });
+    tbody += `</tr>`;
+  });
+  tbody += `</tbody>`;
+
+  // 表尾汇总（同样跟随粘性冻结对齐）
+  const sumRead = ROWS.reduce((a, r) => a + r.read, 0);
+  const sumTotal = ROWS.reduce((a, r) => a + r.total, 0);
+  let tfoot = `<tfoot><tr><td ${numSticky}></td>`;
+  COLUMNS.forEach(col => {
+    const isSticky = stickyLeft.has(col.id);
+    const isEdge = col.id === lastFrozenColId;
+    const cls = [isSticky ? "sticky-col" : "", isEdge ? "freeze-edge" : ""].filter(Boolean).join(" ");
+    const st = `width:${col.w}px${isSticky ? `;left:${stickyLeft.get(col.id)}px` : ""}`;
+    let txt = "";
+    if (col.id === "title") txt = `计数 <b>${ROWS.length}</b>`;
+    else if (col.id === "read") txt = `求和 <b>${sumRead}</b>`;
+    else if (col.id === "total") txt = `求和 <b>${sumTotal}</b>`;
+    tfoot += `<td class="${cls}" style="${st}">${txt}</td>`;
+  });
+  tfoot += `</tr></tfoot>`;
+
+  tbl.innerHTML = thead + tbody + tfoot;
+
+  // 表头快捷冻结体验
+  tbl.querySelectorAll("[data-pin-col]").forEach(btn => {
+    btn.onclick = () => {
+      const n = Math.min(2, Number(btn.dataset.pinCol));
+      setFreeze(state.frozenCount === n ? 0 : n);
+      showToast(state.frozenCount ? `已冻结前 ${state.frozenCount} 列` : "已取消列冻结");
+    };
+  });
+
+  // 同步工具栏文案
+  document.getElementById("densityBtn").textContent = `行高 · ${DENSITY_LABELS[state.density]}`;
+  const activeRules = state.rules.filter(r => r.enabled).length;
+  document.getElementById("hlCount").textContent = String(activeRules);
+  document.getElementById("hlBtn").classList.toggle("active", activeRules > 0);
+}
+
+function renderRules() {
+  const list = document.getElementById("hlList");
+  list.innerHTML = state.rules.map(r => `
+    <div class="hl-rule ${r.enabled ? "" : "off"}" data-rid="${r.id}">
+      <input type="checkbox" ${r.enabled ? "checked" : ""} data-act="toggle" title="启用/停用">
+      <select class="hl-sel" data-act="scope">
+        <option value="row" ${r.scope === "row" ? "selected" : ""}>整行</option>
+        <option value="cell" ${r.scope === "cell" ? "selected" : ""}>仅该格</option>
+      </select>
+      <span style="font-size:12px;color:var(--ink-3)">当</span>
+      <select class="hl-sel" data-act="field">
+        <option value="status" ${r.fieldId === "status" ? "selected" : ""}>状态</option>
+        <option value="daysLeft" ${r.fieldId === "daysLeft" ? "selected" : ""}>剩余天数 ƒ</option>
+        <option value="read" ${r.fieldId === "read" ? "selected" : ""}>已读页数</option>
+      </select>
+      <select class="hl-sel" data-act="op">
+        <option value="eq" ${r.op === "eq" ? "selected" : ""}>等于</option>
+        <option value="neq" ${r.op === "neq" ? "selected" : ""}>不等于</option>
+        <option value="lt" ${r.op === "lt" ? "selected" : ""}>小于</option>
+        <option value="lte" ${r.op === "lte" ? "selected" : ""}>小于等于</option>
+        <option value="gt" ${r.op === "gt" ? "selected" : ""}>大于</option>
+      </select>
+      <input class="hl-inp" value="${r.val}" data-act="val">
+      <div class="swatches">
+        ${COLORS.map(c => `<button class="sw ${c} ${r.color === c ? "on" : ""}" data-act="color" data-color="${c}" title="${c}"></button>`).join("")}
+      </div>
+      <button class="hl-del" data-act="del" title="删除规则">×</button>
+    </div>
+  `).join("");
+
+  list.querySelectorAll(".hl-rule").forEach(el => {
+    const rule = state.rules.find(x => x.id === el.dataset.rid);
+    if (!rule) return;
+    el.querySelector('[data-act="toggle"]').onchange = e => { rule.enabled = e.target.checked; renderRules(); renderTable(); };
+    el.querySelector('[data-act="scope"]').onchange = e => { rule.scope = e.target.value; renderTable(); };
+    el.querySelector('[data-act="field"]').onchange = e => { rule.fieldId = e.target.value; renderTable(); };
+    el.querySelector('[data-act="op"]').onchange = e => { rule.op = e.target.value; renderTable(); };
+    el.querySelector('[data-act="val"]').oninput = e => { rule.val = e.target.value; renderTable(); };
+    el.querySelectorAll('[data-act="color"]').forEach(btn => {
+      btn.onclick = () => { rule.color = btn.dataset.color; renderRules(); renderTable(); };
+    });
+    el.querySelector('[data-act="del"]').onclick = () => {
+      state.rules = state.rules.filter(x => x.id !== rule.id);
+      renderRules();
+      renderTable();
+    };
+  });
+}
+
+function setDensity(d) {
+  state.density = d;
+  document.querySelectorAll("#quickDensity button, #popDensityGrid button").forEach(b => b.classList.toggle("on", b.dataset.d === d));
+  renderTable();
+}
+function setFreeze(f) {
+  state.frozenCount = Number(f);
+  document.querySelectorAll("#quickFreeze button, #popFreezeSeg button").forEach(b => b.classList.toggle("on", Number(b.dataset.f) === state.frozenCount));
+  renderTable();
+}
+
+document.querySelectorAll("#quickDensity button, #popDensityGrid button").forEach(b => {
+  b.onclick = () => setDensity(b.dataset.d);
+});
+document.querySelectorAll("#quickFreeze button, #popFreezeSeg button").forEach(b => {
+  b.onclick = () => setFreeze(b.dataset.f);
+});
+
+const densityPop = document.getElementById("densityPop");
+const hlPop = document.getElementById("hlPop");
+document.getElementById("densityBtn").onclick = e => {
+  e.stopPropagation();
+  hlPop.classList.remove("open");
+  densityPop.classList.toggle("open");
+};
+document.getElementById("hlBtn").onclick = e => {
+  e.stopPropagation();
+  densityPop.classList.remove("open");
+  hlPop.classList.toggle("open");
+};
+document.addEventListener("click", e => {
+  if (!densityPop.contains(e.target)) densityPop.classList.remove("open");
+  if (!hlPop.contains(e.target)) hlPop.classList.remove("open");
+});
+
+document.getElementById("hlAddBtn").onclick = () => {
+  state.rules.push({
+    id: "h" + Date.now(),
+    enabled: true,
+    scope: "cell",
+    fieldId: "read",
+    op: "gt",
+    val: "200",
+    color: "green",
+  });
+  renderRules();
+  renderTable();
+};
+
+// 监听横向滚动：只有 scrollLeft > 0 时冻结边界才浮现柔和投影
+const tblScroll = document.getElementById("tblScroll");
+tblScroll.addEventListener("scroll", () => {
+  tblScroll.classList.toggle("scrolled", tblScroll.scrollLeft > 1);
+});
+
+renderRules();
+renderTable();
+</script>
+</body>
+</html>

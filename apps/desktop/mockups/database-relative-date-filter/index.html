@@ -1,0 +1,1159 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库 · 动态相对日期筛选（等高单行 + 轻下拉）</title>
+<style>
+  /* tokens：取自 packages/themes/src/tokens.css 暖纸主题 */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-faint: hsla(22,58%,42%,.06); --accent-text: #a05236;
+    --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e3e0;
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 16px 40px -12px rgba(120,100,70,.38);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-faint: hsla(22,62%,65%,.08); --accent-text: hsl(22 66% 70%);
+    --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #34201a;
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+  }
+  :root {
+    --ease: cubic-bezier(.22,1,.36,1);
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input, select { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* ---------- mock 外壳 ---------- */
+  .ctrl { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sub { font-size: 12px; color: var(--ink-3); }
+  .ctrl .sp { flex: 1; }
+  .ctrl .mode { height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .ctrl .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .layout { display: grid; grid-template-columns: 244px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 12px 10px 4px; font-size: 12px; color: var(--ink-3); }
+  .rail .grp:first-child { padding-top: 2px; }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 14px; }
+  .stage { padding: 24px 36px 96px; min-width: 0; }
+  .screen { display: none; } .screen.on { display: block; }
+
+  details.note { margin-bottom: 18px; max-width: 1080px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 10px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计说明 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 14px 32px; }
+  details.note li { margin: 4px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+  details.note code { font: 12px var(--mono); background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; }
+
+  .demo-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; max-width: 1080px; flex-wrap: wrap; }
+  .demo-bar .lbl { font-size: 12px; color: var(--ink-3); }
+  .seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--bg-hover); gap: 2px; }
+  .seg button { height: 26px; padding: 0 10px; border-radius: 7px; font-size: 12px; color: var(--ink-2); transition: color .14s; }
+  .seg button:hover { color: var(--ink-1); }
+  .seg button.on { background: var(--bg-surface); color: var(--ink-1); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .demo-btn { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); background: var(--bg-surface); }
+  .demo-btn:hover { background: var(--bg-surface-hover); color: var(--ink-1); }
+  .demo-hint { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+
+  /* ---------- 数据库整纸 ---------- */
+  .page { position: relative; max-width: 1080px; padding: 26px 32px 32px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .page-head { display: flex; align-items: center; gap: 10px; }
+  .page h2 { font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+  .today-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 99px; font-size: 12px; background: var(--bg-hover); color: var(--ink-2); font-family: var(--mono); }
+  .today-pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+  /* ---------- 视图栏 ---------- */
+  .tb { display: flex; align-items: center; height: 44px; margin-top: 12px; border-bottom: 1px solid var(--line-1); gap: 8px; }
+  .tabs { display: flex; gap: 18px; height: 100%; align-items: center; }
+  .bm { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 100%; color: var(--ink-3); font-size: 13px; white-space: nowrap; }
+  .bm:hover { color: var(--ink-1); }
+  .bm.on { color: var(--ink-1); font-weight: 500; }
+  .bm.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--ink-1); }
+  .bm svg.i { width: 13.5px; height: 13.5px; }
+  .tools { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border-radius: 8px; font-size: 12.5px; color: var(--ink-3); transition: background-color .16s var(--ease), color .16s var(--ease); }
+  .pill svg.i { width: 13px; height: 13px; }
+  .pill:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .pill.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+  .pill.open:not(.on) { background: var(--bg-hover); color: var(--ink-1); }
+  .pill .cnt { font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  /* ---------- 表格 ---------- */
+  .tbl { width: 100%; user-select: none; }
+  .row { display: grid; align-items: stretch; }
+  .row.hdr { border-bottom: 1px solid var(--line-1); }
+  .row.data { border-bottom: 1px solid var(--line-2); transition: background .14s var(--ease); }
+  .row.data:hover { background: var(--bg-hover); }
+  .th, .td { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 10px; border-right: 1px solid var(--line-2); overflow: hidden; white-space: nowrap; }
+  .th:last-child, .td:last-child { border-right: 0; }
+  .th { height: 36px; color: var(--ink-2); font-size: 12.5px; font-weight: 500; }
+  .th svg.i { width: 13.5px; height: 13.5px; color: var(--ink-3); }
+  .th.idx, .td.idx { justify-content: center; padding: 0 4px; color: var(--ink-3); font: 12px var(--mono); }
+  .td { height: 40px; }
+  .td.date { font-family: var(--mono); font-size: 12.5px; font-variant-numeric: tabular-nums; gap: 8px; }
+  .date-rel-hint { font-family: var(--font); font-size: 11px; color: var(--ink-3); }
+  .date-rel-hint.over { color: var(--danger); }
+  .date-rel-hint.today { color: var(--accent-text); font-weight: 500; }
+
+  .tag { display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 8px; border-radius: 99px; font-size: 12px; background: var(--cs); color: var(--c); }
+  .tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .s-high { --c: var(--danger); --cs: var(--danger-soft); }
+  .s-mid { --c: var(--t4); --cs: var(--t4s); }
+  .chk { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--line-1); display: grid; place-items: center; color: var(--ink-inverse); }
+  .chk.on { background: var(--accent); border-color: var(--accent); }
+  .chk svg.i { width: 11px; height: 11px; stroke-width: 2.4; }
+  .tbl-empty { padding: 40px 0; text-align: center; color: var(--ink-3); font-size: 13px; }
+  .tbl-foot { display: flex; align-items: center; justify-content: space-between; padding-top: 10px; font-size: 12px; color: var(--ink-3); }
+
+  /* ---------- 单层筛选面板（所有条件等高单行对齐） ---------- */
+  .float { position: absolute; z-index: 30; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); }
+  .filter-pop { width: 452px; padding: 10px; }
+  .fp-head { display: flex; align-items: baseline; gap: 8px; padding: 2px 4px 8px; }
+  .fp-head .title { font-size: 12.5px; font-weight: 600; color: var(--ink-1); }
+  .fp-head .cnt { font-size: 11.5px; color: var(--ink-3); }
+  .logic-bar { display: flex; padding: 2px; border-radius: 8px; background: var(--bg-hover); margin-bottom: 8px; }
+  .logic-bar button { flex: 1; height: 25px; border-radius: 6px; font-size: 12px; color: var(--ink-2); transition: color .14s; }
+  .logic-bar button.on { background: var(--bg-surface); color: var(--ink-1); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.07); }
+
+  .cond-list { display: flex; flex-direction: column; gap: 2px; }
+  .cond-row { display: flex; align-items: center; gap: 4px; height: 34px; padding: 0 4px; border-radius: 8px; transition: background .14s; position: relative; }
+  .cond-row:hover { background: var(--bg-hover); }
+
+  /* 左侧字段与操作符：轻量无框 */
+  .dd-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 7px; border-radius: 7px; font-size: 12.5px; color: var(--ink-1); transition: background .14s; white-space: nowrap; min-width: 0; }
+  .dd-btn:hover { background: var(--bg-surface-hover); }
+  .dd-btn.field { width: 104px; flex: none; }
+  .dd-btn.op { color: var(--ink-2); flex: none; }
+  .dd-btn svg.i { width: 13px; height: 13px; color: var(--ink-3); }
+  .dd-btn .chev { margin-left: auto; width: 12px; height: 12px; opacity: .55; }
+  .dd-btn .lbl { overflow: hidden; text-overflow: ellipsis; }
+
+  /* 统一的值位单行控件：克制纸底 + 细描边，绝不掉第二行 */
+  .val-wrap { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+
+  /* 1) 快捷预设单行按钮：[↻ 本周      11/30–12/06 ▾] */
+  .val-dd { display: inline-flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px; border-radius: 7px; font-size: 12.5px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); transition: box-shadow .14s, background .14s; text-align: left; }
+  .val-dd:hover { box-shadow: inset 0 0 0 1px var(--ink-3); }
+  .val-dd.open { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .val-dd .ico-rel { color: var(--accent-text); display: inline-flex; }
+  .val-dd svg.i { width: 13px; height: 13px; }
+  .val-dd .txt { color: var(--ink-1); white-space: nowrap; }
+  .val-dd .rng { margin-left: auto; font: 11px var(--mono); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .val-dd .chev { width: 12px; height: 12px; opacity: .55; color: var(--ink-3); flex: none; }
+
+  /* 2) 自定义滚动范围一体单行框：[过去▾ | 14 | 天▾ | ▾] */
+  .val-combo { display: flex; align-items: center; width: 100%; height: 28px; border-radius: 7px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); overflow: hidden; transition: box-shadow .14s; }
+  .val-combo:hover { box-shadow: inset 0 0 0 1px var(--ink-3); }
+  .val-combo:focus-within, .val-combo.open { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .vc-ico { display: grid; place-items: center; width: 24px; height: 100%; color: var(--accent-text); flex: none; }
+  .vc-ico svg.i { width: 12.5px; height: 12.5px; }
+  .vc-sel { height: 100%; padding: 0 4px 0 2px; font-size: 12.5px; color: var(--ink-1); cursor: pointer; }
+  .vc-sep { width: 1px; height: 14px; background: var(--line-1); flex: none; }
+  .vc-num { width: 42px; height: 100%; text-align: center; font: 12.5px var(--mono); color: var(--ink-1); }
+  .vc-rng { margin-left: auto; padding-right: 4px; font: 10.5px var(--mono); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vc-switch { display: grid; place-items: center; width: 24px; height: 100%; border-left: 1px solid var(--line-2); color: var(--ink-3); flex: none; transition: background .12s, color .12s; }
+  .vc-switch:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .vc-switch svg.i { width: 12px; height: 12px; }
+
+  /* 3) 指定日期一体单行框：[📅 2026-12-15 | ▾] */
+  .vc-date { flex: 1; min-width: 0; height: 100%; padding: 0 6px 0 8px; font: 12px var(--mono); color: var(--ink-1); }
+
+  .cond-del { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 7px; color: var(--ink-3); opacity: 0; transition: opacity .14s, background .14s, color .14s; flex: none; margin-left: auto; }
+  .cond-row:hover .cond-del { opacity: 1; }
+  .cond-del:hover { background: var(--danger-soft); color: var(--danger); }
+  .cond-del svg.i { width: 13px; height: 13px; }
+
+  .fp-adds { display: flex; gap: 4px; padding: 6px 4px 2px; }
+  .fp-add { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: 7px; font-size: 12.5px; color: var(--ink-2); }
+  .fp-add:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .fp-add svg.i { width: 13px; height: 13px; }
+
+  .fp-foot { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 10px 4px 2px; border-top: 1px solid var(--line-2); }
+  .btn { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 12px; border-radius: 7px; font-size: 12.5px; transition: background .14s, color .14s; }
+  .btn-ghost { color: var(--ink-2); }
+  .btn-ghost:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .btn-primary { background: var(--accent); color: var(--ink-inverse); font-weight: 500; }
+  .btn-primary:hover { filter: brightness(1.06); }
+  .btn-clear { font-size: 12px; color: var(--ink-3); padding: 0 6px; height: 26px; border-radius: 6px; }
+  .btn-clear:hover { color: var(--danger); }
+
+  /* 轻下拉菜单（单列、无双 Tab/大卡片） */
+  .dd-menu { position: absolute; z-index: 45; top: 32px; right: 0; min-width: 224px; max-height: 316px; overflow-y: auto; padding: 5px; border-radius: 10px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); }
+  .dd-menu.left { right: auto; left: 0; min-width: 130px; }
+  .dd-menu .cap { padding: 5px 8px 3px; font-size: 11px; color: var(--ink-3); }
+  .dd-menu .cap:first-child { padding-top: 2px; }
+  .dd-menu .mi { display: flex; align-items: center; gap: 7px; width: 100%; height: 28px; padding: 0 8px; border-radius: 6px; font-size: 12.5px; color: var(--ink-1); text-align: left; }
+  .dd-menu .mi:hover { background: var(--bg-hover); }
+  .dd-menu .mi.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+  .dd-menu .mi svg.i { width: 13px; height: 13px; color: var(--ink-3); }
+  .dd-menu .mi.on svg.i { color: var(--accent-text); }
+  .dd-menu .mi .r { margin-left: auto; font: 11px var(--mono); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .dd-menu .mi.on .r { color: var(--accent-text); opacity: .85; }
+  .dd-menu .sep { height: 1px; background: var(--line-1); margin: 4px 5px; }
+
+  /* ---------- 布局辅助 ---------- */
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-width: 1080px; align-items: start; }
+  @media (max-width: 1120px) { .two-col { grid-template-columns: 1fr; } }
+  .sub-cap { font-size: 12px; color: var(--ink-3); margin-bottom: 8px; }
+
+  /* 屏 04 时间轴重叠示意 */
+  .tl-box { padding: 18px 20px; border-radius: 12px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .tl-week { position: relative; margin-top: 12px; border: 1px solid var(--line-1); border-radius: 10px; overflow: hidden; }
+  .tl-hdr { display: grid; grid-template-columns: 150px repeat(7, 1fr); border-bottom: 1px solid var(--line-1); font-size: 11.5px; color: var(--ink-3); }
+  .tl-hdr > div { padding: 7px 6px; text-align: center; border-right: 1px solid var(--line-2); }
+  .tl-hdr > div:first-child { text-align: left; padding-left: 10px; }
+  .tl-hdr > div:last-child { border-right: 0; }
+  .tl-hdr .wk { background: var(--accent-faint); color: var(--accent-text); font-weight: 500; }
+  .tl-row { display: grid; grid-template-columns: 150px 1fr; align-items: center; height: 38px; border-bottom: 1px solid var(--line-2); font-size: 12.5px; }
+  .tl-row:last-child { border-bottom: 0; }
+  .tl-row .name { padding: 0 10px; display: flex; align-items: center; gap: 6px; border-right: 1px solid var(--line-2); height: 100%; }
+  .tl-track { position: relative; height: 100%; display: flex; align-items: center; }
+  .tl-win { position: absolute; top: 0; bottom: 0; left: 28.57%; width: 42.86%; background: var(--accent-faint); border-left: 1px dashed var(--accent); border-right: 1px dashed var(--accent); pointer-events: none; }
+  .tl-bar { position: absolute; height: 20px; border-radius: 6px; font-size: 11px; display: flex; align-items: center; padding: 0 7px; white-space: nowrap; }
+  .tl-bar.hit { background: var(--t1s); color: var(--t1); font-weight: 500; }
+  .tl-bar.miss { background: var(--bg-hover); color: var(--ink-3); }
+  .hit-dot { font-size: 11px; padding: 0 6px; height: 18px; line-height: 18px; border-radius: 99px; margin-left: auto; }
+  .hit-dot.y { background: var(--t1s); color: var(--t1); }
+  .hit-dot.n { background: var(--bg-hover); color: var(--ink-3); }
+
+  /* 规则卡片 */
+  .rule-card { padding: 16px 18px; border-radius: 12px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .rule-card h4 { font-size: 13.5px; font-weight: 600; margin-bottom: 8px; }
+  .rule-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .rule-tbl th, .rule-tbl td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line-2); }
+  .rule-tbl th { color: var(--ink-3); font-weight: 500; }
+  .rule-tbl td code { font: 11.5px var(--mono); color: var(--accent-text); }
+</style>
+</head>
+<body>
+
+<div class="ctrl">
+  <h1>数据库 · 动态相对日期筛选</h1>
+  <span class="sub">等高单行排版 + 轻下拉（无面板套面板、无错位换行）</span>
+  <div class="sp"></div>
+  <button class="mode" id="modeBtn" type="button">深色模式</button>
+</div>
+
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">核心交互</div>
+    <button class="on" data-scr="s1"><span class="n">01</span>完整可交互筛选</button>
+    <button data-scr="s2"><span class="n">02</span>三种单行形态对比</button>
+    <button data-scr="s3"><span class="n">03</span>高频场景组合</button>
+    <div class="grp">语义与边界</div>
+    <button data-scr="s4"><span class="n">04</span>单日列 vs 日期区间列</button>
+    <button data-scr="s5"><span class="n">05</span>比较口径与跨午夜刷新</button>
+  </nav>
+
+  <main class="stage">
+    <!-- ==================== 屏 01：完整可交互筛选 ==================== -->
+    <section class="screen on" id="s1">
+      <details class="note" open>
+        <summary>所有条件严格 34px 等高单行 + 预览收进控件右侧 + 轻下拉</summary>
+        <ul>
+          <li><b>消除下方错位小字</b>：实时日期区间（如 <code>11/30–12/06</code>）以淡墨等宽字收进值控件右侧紧贴小箭头，既填平空白又保持 <b>34px 严格单行</b>。</li>
+          <li><b>克制纸面视觉</b>：值控件统一使用纸白底 + 细描边，只用小小的 <code>↻</code> 图标点一抹暖陶土色区分“动态相对”，不再用重橙框抢戏。</li>
+          <li><b>三种值形态全单行</b>：快捷预设（<code>↻ 本周  11/30–12/06 ▾</code>）、自定义范围（<code>↻ 过去▾ | 14 | 天▾ | ▾</code> 一体分段框）、指定日期（<code>2026-12-15 | ▾</code> 一体框）全部不折行、不套第二层面板。</li>
+          <li><b>模拟跨天</b>：切上方「模拟今天」观察表格结果与值框内日期区间同步滚动。</li>
+        </ul>
+      </details>
+
+      <div class="demo-bar">
+        <span class="lbl">模拟当前「今天」：</span>
+        <div class="seg" id="s1TodaySeg">
+          <button class="on" data-d="2026-12-02" type="button">12-02（周三）</button>
+          <button data-d="2026-12-04" type="button">12-04（周五）</button>
+          <button data-d="2026-12-08" type="button">12-08（下周二）</button>
+        </div>
+        <button class="demo-btn" id="s1TogglePop" type="button">打开 / 收起筛选面板</button>
+        <span class="demo-hint">提示：点击右侧值框切换预设、自定义范围或指定日期</span>
+      </div>
+
+      <div class="page" id="s1Page" style="min-height: 540px;">
+        <div class="page-head">
+          <h2>个人事务清单</h2>
+          <span class="today-pill" id="s1TodayBadge"><span class="dot"></span>今天 2026-12-02 周三</span>
+        </div>
+        <div class="tb">
+          <div class="tabs" id="s1Tabs"></div>
+          <div class="tools" id="s1Tools"></div>
+        </div>
+        <div class="tbl" id="s1Table"></div>
+        <div class="tbl-foot" id="s1Foot"></div>
+
+        <!-- 单层筛选面板 -->
+        <div class="float filter-pop" id="s1FilterPop" style="top: 112px; right: 32px;"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 02：三种单行形态对比 ==================== -->
+    <section class="screen" id="s2">
+      <details class="note" open>
+        <summary>预设 / 自定义滚动 / 指定日期：全部 34px 等高单行，零换行零套娃</summary>
+        <ul>
+          <li><b>第 1 行（快捷预设）</b>：<code>↻ 本周</code> + 右侧淡墨 <code>11/30–12/06</code> + <code>▾</code>，悬停/点击直接切其它预设。</li>
+          <li><b>第 2 行（自定义滚动）</b>：一体分段框内嵌 <code>过去/未来</code> + 数字 + <code>天/周/月</code>，悬停显示完整区间 tooltip，点最右 <code>▾</code> 切回预设或指定日期。</li>
+          <li><b>第 3 行（指定日期）</b>：直接编辑具体日期，右侧细分隔线后的 <code>▾</code> 可一键切回相对日期。</li>
+        </ul>
+      </details>
+
+      <div class="two-col" style="grid-template-columns: 452px 1fr;">
+        <div>
+          <div class="sub-cap">三种值形态并存（均可直接点击编辑与切换）</div>
+          <div class="float filter-pop" id="s2Demo" style="position:static; width:452px;"></div>
+        </div>
+        <div>
+          <div class="sub-cap">轻下拉菜单展开态（单列分组，右侧直接给实时日期预览）</div>
+          <div class="dd-menu" id="s2Menu" style="position:static; max-height:none; width:244px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 03：高频场景组合 ==================== -->
+    <section class="screen" id="s3">
+      <details class="note" open>
+        <summary>无需维护的自动滚动视图（单人场景最高频 3 个模板）</summary>
+        <ul>
+          <li><b>已过期未完成</b>：<code>截止日期 早于 ↻今天</code> 且 <code>完成 是未勾选</code> — 每天醒来自动浮出逾期项。</li>
+          <li><b>未来 7 天到期</b>：<code>截止日期 是 ↻未来 7 天</code> 且 <code>完成 是未勾选</code> — 临近周末平滑看到下周初。</li>
+          <li><b>本月已完成</b>：<code>截止日期 是 ↻本月</code> 且 <code>完成 是已勾选</code> — 跨月自动清零迎接新月份。</li>
+        </ul>
+      </details>
+
+      <div class="demo-bar">
+        <span class="lbl">一键切换场景视图：</span>
+        <div class="seg" id="s3Seg">
+          <button class="on" data-p="overdue" type="button">已过期未完成</button>
+          <button data-p="upcoming" type="button">未来 7 天到期</button>
+          <button data-p="monthDone" type="button">本月已完成</button>
+        </div>
+      </div>
+
+      <div class="page" style="min-height: 440px;">
+        <div class="page-head">
+          <h2 id="s3Title">已过期未完成</h2>
+          <span class="today-pill"><span class="dot"></span>基准今天 2026-12-02 周三</span>
+        </div>
+        <div style="display:grid; grid-template-columns: 1fr 428px; gap: 22px; margin-top: 16px; align-items: start;">
+          <div>
+            <div class="tbl" id="s3Table"></div>
+            <div class="tbl-foot" id="s3Foot"></div>
+          </div>
+          <div class="float filter-pop" id="s3Filter" style="position:static; width:100%; box-shadow:none;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 04：单日列 vs 日期区间列 ==================== -->
+    <section class="screen" id="s4">
+      <details class="note" open>
+        <summary>按列配置动态瘦身操作符 + 区间列的自然重叠语义</summary>
+        <ul>
+          <li><b>单日期列（<code>isRange = false</code>）</b>：操作符精简为 <b>7 项</b>（<code>是 / 早于 / 晚于 / 不早于 / 不晚于 / 为空 / 不为空</code>），不再把 6 个「开始日期… / 结束日期…」堆在单日期列里。</li>
+          <li><b>区间日期列（<code>isRange = true</code>）</b>：对整段区间用「<b>是 → ↻本周</b>」时采用<b>区间重叠判定</b>（<code>cell.start ≤ window.end && cell.end ≥ window.start</code>），横跨本周的排期自然命中；同时保留「开始日期… / 结束日期…」满足精确端点筛选。</li>
+        </ul>
+      </details>
+
+      <div class="two-col" style="grid-template-columns: 290px 1fr;">
+        <div class="rule-card">
+          <h4>操作符下拉对比</h4>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px;">
+            <div>
+              <div class="sub-cap">单日期列（7 项）</div>
+              <div class="dd-menu" style="position:static; box-shadow:none; min-width:0; max-height:none;">
+                <div class="mi on">是</div>
+                <div class="mi">早于</div>
+                <div class="mi">晚于</div>
+                <div class="mi">不早于</div>
+                <div class="mi">不晚于</div>
+                <div class="sep"></div>
+                <div class="mi">为空</div>
+                <div class="mi">不为空</div>
+              </div>
+            </div>
+            <div>
+              <div class="sub-cap">区间列（扩展）</div>
+              <div class="dd-menu" style="position:static; box-shadow:none; min-width:0; max-height:none;">
+                <div class="cap">整段区间</div>
+                <div class="mi on">是（含重叠）</div>
+                <div class="mi">早于 / 晚于…</div>
+                <div class="sep"></div>
+                <div class="cap">起止端点</div>
+                <div class="mi">开始日期…</div>
+                <div class="mi">结束日期…</div>
+                <div class="sep"></div>
+                <div class="mi">为空 / 不为空</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tl-box">
+          <div style="display:flex; align-items:center; justify-content:space-between;">
+            <strong style="font-size:13.5px;">区间列筛选：<code>排期 是 ↻本周（11/30–12/06）</code></strong>
+            <span style="font-size:12px; color:var(--ink-3);">虚线框内为「本周」窗口</span>
+          </div>
+          <div class="tl-week">
+            <div class="tl-hdr">
+              <div>项目</div>
+              <div>11/28</div><div>11/29</div>
+              <div class="wk">11/30 一</div><div class="wk">12/02 三</div><div class="wk">12/06 日</div>
+              <div>12/07</div><div>12/08</div>
+            </div>
+            <div class="tl-row">
+              <div class="name">年度复盘<span class="hit-dot y">命中</span></div>
+              <div class="tl-track"><div class="tl-win"></div><div class="tl-bar hit" style="left:32%; width:34%;">12/01 – 12/05（完全在内）</div></div>
+            </div>
+            <div class="tl-row">
+              <div class="name">多维表格迭代<span class="hit-dot y">命中</span></div>
+              <div class="tl-track"><div class="tl-win"></div><div class="tl-bar hit" style="left:8%; width:46%;">11/28 – 12/03（跨入本周）</div></div>
+            </div>
+            <div class="tl-row">
+              <div class="name">年末旅行计划<span class="hit-dot y">命中</span></div>
+              <div class="tl-track"><div class="tl-win"></div><div class="tl-bar hit" style="left:12%; width:76%;">11/29 – 12/08（横跨整周）</div></div>
+            </div>
+            <div class="tl-row">
+              <div class="name">双十一采购<span class="hit-dot n">不命中</span></div>
+              <div class="tl-track"><div class="tl-win"></div><div class="tl-bar miss" style="left:3%; width:22%;">11/27 – 11/29</div></div>
+            </div>
+            <div class="tl-row">
+              <div class="name">下周发版准备<span class="hit-dot n">不命中</span></div>
+              <div class="tl-track"><div class="tl-win"></div><div class="tl-bar miss" style="left:74%; width:22%;">12/07 – 12/08</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 05：比较口径与跨午夜刷新 ==================== -->
+    <section class="screen" id="s5">
+      <details class="note" open>
+        <summary>自然日比较口径、边界确定性、公式/引用复用与跨午夜刷新</summary>
+        <ul>
+          <li><b>按本地自然日比较</b>：所有日期筛选统一按本地时区自然日 <code>[00:00:00.000, 23:59:59.999]</code> 求值，修复旧实现带时间日期 <code>===</code> 无法匹配的问题。</li>
+          <li><b>自然周与滚动窗口口径</b>：自然周按周一至周日；<code>过去 N 天</code> 含今天（<code>[today-(N-1)d, today]</code>）；<code>未来 N 天</code> 含今天（<code>[today, today+(N-1)d]</code>）；下拉项右侧与值框内直接标出起止日期。</li>
+          <li><b>跨午夜自动刷新</b>：视图存在动态相对日期筛选时，注册指向次日 00:00 的一次性定时器并在窗口切回前台检查跨天，自动重算投影。</li>
+          <li><b>公式/引用日期列与旧数据兼容</b>：<code>FormulaPlugin</code> 与 <code>LookupPlugin</code> 的日期型结果复用同一解析与求值逻辑；旧绝对日期 <code>{ start, end }</code> 原样兼容，不改 Schema。</li>
+        </ul>
+      </details>
+
+      <div class="two-col">
+        <div class="rule-card">
+          <h4>各操作符 × 相对值的确定边界（基准 2026-12-02 周三）</h4>
+          <table class="rule-tbl">
+            <thead>
+              <tr><th>条件</th><th>等价判定区间</th><th>常见用途</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>是 ↻今天</code></td><td>12-02 00:00 ~ 12-02 23:59</td><td>今日任务</td></tr>
+              <tr><td><code>早于 ↻今天</code></td><td>&lt; 12-02 00:00</td><td>已过期</td></tr>
+              <tr><td><code>晚于 ↻今天</code></td><td>&gt; 12-02 23:59</td><td>明日及以后</td></tr>
+              <tr><td><code>是 ↻本周</code></td><td>11-30 00:00 ~ 12-06 23:59</td><td>本周计划</td></tr>
+              <tr><td><code>早于 ↻本周</code></td><td>&lt; 11-30 00:00</td><td>本周以前遗留</td></tr>
+              <tr><td><code>不晚于 ↻本周</code></td><td>≤ 12-06 23:59</td><td>含过期与本周</td></tr>
+              <tr><td><code>是 ↻过去 7 天</code></td><td>11-26 00:00 ~ 12-02 23:59</td><td>近一周回顾</td></tr>
+              <tr><td><code>是 ↻未来 7 天</code></td><td>12-02 00:00 ~ 12-08 23:59</td><td>未来一周预警</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="rule-card">
+          <h4>数据结构（无需迁移 Schema，向后兼容）</h4>
+          <pre style="margin-top:8px; padding:12px; border-radius:9px; background:var(--bg-hover); font:11.5px/1.6 var(--mono); color:var(--ink-1); overflow-x:auto;">// 1. 已有绝对日期（原样保留）
+{ start: 1796140800000, end: null }
+
+// 2. 动态相对日期 · 预设
+{ kind: "relative", preset: "today" }
+// preset: "today" | "yesterday" | "tomorrow"
+//       | "thisWeek" | "lastWeek" | "nextWeek"
+//       | "thisMonth" | "lastMonth" | "nextMonth"
+//       | "thisYear"
+
+// 3. 动态相对日期 · 滚动窗口
+{
+  kind: "relative",
+  direction: "past" | "next",
+  amount: 7,
+  unit: "day" | "week" | "month"
+}</pre>
+          <p style="margin-top:10px; font-size:12px; color:var(--ink-3);">
+            说明：<code>FilterCondition.value</code> 原本即为 <code>CellValue | null</code>，主进程视图配置原样透传 JSON，不改动表结构与迁移脚本。
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+const ICONS = {
+  filter: '<svg class="i" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>',
+  sort: '<svg class="i" viewBox="0 0 24 24"><path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/></svg>',
+  group: '<svg class="i" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg>',
+  eye: '<svg class="i" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>',
+  table: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/></svg>',
+  cal: '<svg class="i" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>',
+  rel: '<svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>',
+  sliders: '<svg class="i" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>',
+  chev: '<svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
+  plus: '<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg>',
+  x: '<svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+  check: '<svg class="i" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+  checkSq: '<svg class="i" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/></svg>',
+  tag: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 12h6"/></svg>',
+  type: '<svg class="i" viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/></svg>',
+};
+
+const modeBtn = document.getElementById('modeBtn');
+modeBtn.onclick = () => {
+  const h = document.documentElement;
+  const d = h.getAttribute('data-mode') === 'dark';
+  h.setAttribute('data-mode', d ? 'light' : 'dark');
+  modeBtn.textContent = d ? '深色模式' : '浅色模式';
+};
+document.querySelectorAll('#rail button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#rail button').forEach(b => b.classList.remove('on'));
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('on'));
+    btn.classList.add('on');
+    document.getElementById(btn.dataset.scr).classList.add('on');
+  };
+});
+
+/* ---------- 日期计算工具 ---------- */
+function parseYMD(s) {
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+function fmtYMD(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function fmtShort(d) {
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+}
+function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+function startOfWeek(d) { return addDays(d, -((d.getDay() + 6) % 7)); }
+function startOfMonth(d, off = 0) { return new Date(d.getFullYear(), d.getMonth() + off, 1); }
+function endOfMonth(d, off = 0) { return new Date(d.getFullYear(), d.getMonth() + off + 1, 0); }
+function dowLabel(d) { return '日一二三四五六'[d.getDay()]; }
+
+const PRESETS = [
+  { key: 'today', label: '今天' },
+  { key: 'yesterday', label: '昨天' },
+  { key: 'tomorrow', label: '明天' },
+  { key: 'thisWeek', label: '本周' },
+  { key: 'lastWeek', label: '上周' },
+  { key: 'nextWeek', label: '下周' },
+  { key: 'thisMonth', label: '本月' },
+  { key: 'lastMonth', label: '上月' },
+  { key: 'nextMonth', label: '下月' },
+  { key: 'thisYear', label: '今年' },
+];
+const QUICK_ROLLING = [
+  { key: 'past:7:day', direction: 'past', amount: 7, unit: 'day', label: '过去 7 天' },
+  { key: 'past:30:day', direction: 'past', amount: 30, unit: 'day', label: '过去 30 天' },
+  { key: 'next:7:day', direction: 'next', amount: 7, unit: 'day', label: '未来 7 天' },
+  { key: 'next:30:day', direction: 'next', amount: 30, unit: 'day', label: '未来 30 天' },
+];
+const UNIT_LABEL = { day: '天', week: '周', month: '月' };
+const DIR_LABEL = { past: '过去', next: '未来' };
+
+function resolveDateRange(val, todayStr) {
+  const today = parseYMD(todayStr);
+  if (!val) return null;
+  if (val.kind === 'exact') {
+    if (!val.date) return null;
+    const d = parseYMD(val.date);
+    return { start: d, end: d };
+  }
+  if (val.kind === 'relative' && val.preset) {
+    switch (val.preset) {
+      case 'today': return { start: today, end: today };
+      case 'yesterday': { const d = addDays(today, -1); return { start: d, end: d }; }
+      case 'tomorrow': { const d = addDays(today, 1); return { start: d, end: d }; }
+      case 'thisWeek': { const s = startOfWeek(today); return { start: s, end: addDays(s, 6) }; }
+      case 'lastWeek': { const s = addDays(startOfWeek(today), -7); return { start: s, end: addDays(s, 6) }; }
+      case 'nextWeek': { const s = addDays(startOfWeek(today), 7); return { start: s, end: addDays(s, 6) }; }
+      case 'thisMonth': return { start: startOfMonth(today, 0), end: endOfMonth(today, 0) };
+      case 'lastMonth': return { start: startOfMonth(today, -1), end: endOfMonth(today, -1) };
+      case 'nextMonth': return { start: startOfMonth(today, 1), end: endOfMonth(today, 1) };
+      case 'thisYear': return { start: new Date(today.getFullYear(), 0, 1), end: new Date(today.getFullYear(), 11, 31) };
+    }
+  }
+  if (val.kind === 'relative' && val.direction) {
+    const n = Math.max(1, Number(val.amount) || 1);
+    const days = val.unit === 'week' ? n * 7 : val.unit === 'month' ? n * 30 : n;
+    if (val.direction === 'past') return { start: addDays(today, -(days - 1)), end: today };
+    return { start: today, end: addDays(today, days - 1) };
+  }
+  return null;
+}
+
+function shortRangeText(val, todayStr, op) {
+  const rng = resolveDateRange(val, todayStr);
+  if (!rng) return '';
+  if (op === '早于' || op === '不早于') return fmtShort(rng.start);
+  if (op === '晚于' || op === '不晚于') return fmtShort(rng.end);
+  if (val.preset === 'thisYear') return String(rng.start.getFullYear());
+  if (fmtYMD(rng.start) === fmtYMD(rng.end)) return fmtShort(rng.start);
+  return `${fmtShort(rng.start)}–${fmtShort(rng.end)}`;
+}
+
+function valueLabel(val) {
+  if (!val) return '选择日期…';
+  if (val.kind === 'exact') return val.date || '指定日期';
+  if (val.kind === 'relative' && val.preset) {
+    return PRESETS.find(p => p.key === val.preset)?.label || val.preset;
+  }
+  if (val.kind === 'relative' && val.direction) {
+    return `${DIR_LABEL[val.direction]} ${val.amount} ${UNIT_LABEL[val.unit]}`;
+  }
+  return '选择日期…';
+}
+
+function matchDate(cellDateStr, op, val, todayStr) {
+  if (op === '为空') return !cellDateStr;
+  if (op === '不为空') return Boolean(cellDateStr);
+  if (!cellDateStr) return false;
+  const rng = resolveDateRange(val, todayStr);
+  if (!rng) return true;
+  const c = parseYMD(cellDateStr).getTime();
+  const s = rng.start.getTime();
+  const e = rng.end.getTime();
+  if (op === '是') return c >= s && c <= e;
+  if (op === '早于') return c < s;
+  if (op === '不早于') return c >= s;
+  if (op === '晚于') return c > e;
+  if (op === '不晚于') return c <= e;
+  return true;
+}
+
+/* ---------- 示例数据 ---------- */
+const TASKS = [
+  { id: 1, title: '提交季度复盘文档', due: '2026-11-25', done: false, pri: ['高','s-high'] },
+  { id: 2, title: '整理书单关联字段设计', due: '2026-11-30', done: true, pri: ['中','s-mid'] },
+  { id: 3, title: '评审字段管理面板 PR', due: '2026-12-01', done: false, pri: ['高','s-high'] },
+  { id: 4, title: '定稿相对日期筛选交互稿', due: '2026-12-02', done: false, pri: ['高','s-high'] },
+  { id: 5, title: '补充数据库官网使用文档', due: '2026-12-03', done: false, pri: ['中','s-mid'] },
+  { id: 6, title: '预约周末牙科复查', due: '2026-12-05', done: false, pri: ['中','s-mid'] },
+  { id: 7, title: '发布桌面端 0.72 预览版', due: '2026-12-08', done: false, pri: ['高','s-high'] },
+  { id: 8, title: '整理 12 月读书笔记', due: '2026-12-18', done: false, pri: ['中','s-mid'] },
+  { id: 9, title: '年底资料库冷备份', due: '2026-12-29', done: false, pri: ['中','s-mid'] },
+  { id: 10, title: '长期灵感收集（未排期）', due: '', done: false, pri: ['中','s-mid'] },
+];
+
+const DATE_OPS = ['是', '早于', '晚于', '不早于', '不晚于', '为空', '不为空'];
+const BOOL_OPS = ['是未勾选', '是已勾选'];
+
+function relHint(dateStr, todayStr) {
+  if (!dateStr) return '';
+  const diff = Math.round((parseYMD(dateStr) - parseYMD(todayStr)) / 86400000);
+  if (diff === 0) return '<span class="date-rel-hint today">今天</span>';
+  if (diff === 1) return '<span class="date-rel-hint">明天</span>';
+  if (diff === -1) return '<span class="date-rel-hint over">昨天</span>';
+  if (diff < 0) return `<span class="date-rel-hint over">过期 ${-diff} 天</span>`;
+  return `<span class="date-rel-hint">${diff} 天后</span>`;
+}
+
+function evalTasks(filterObj, todayStr) {
+  const conds = filterObj.conditions;
+  if (!conds.length) return TASKS;
+  return TASKS.filter(row => {
+    const results = conds.map(c => {
+      if (c.field === 'due') return matchDate(row.due, c.op, c.value, todayStr);
+      if (c.field === 'done') return c.op === '是已勾选' ? row.done : !row.done;
+      return true;
+    });
+    return filterObj.logic === 'and' ? results.every(Boolean) : results.some(Boolean);
+  });
+}
+
+function renderTaskTable(el, footEl, rows, todayStr) {
+  const cols = '44px 1.6fr 176px 96px 86px';
+  el.innerHTML = `
+    <div class="row hdr" style="grid-template-columns:${cols};">
+      <div class="th idx">#</div>
+      <div class="th">${ICONS.type}事项</div>
+      <div class="th">${ICONS.cal}截止日期</div>
+      <div class="th">${ICONS.tag}优先级</div>
+      <div class="th">${ICONS.checkSq}完成</div>
+    </div>
+    ${rows.length ? rows.map((r, i) => `
+      <div class="row data" style="grid-template-columns:${cols};">
+        <div class="td idx">${i + 1}</div>
+        <div class="td">${r.title}</div>
+        <div class="td date">${r.due ? `<span>${r.due}</span>${relHint(r.due, todayStr)}` : '<span style="color:var(--ink-3);">—</span>'}</div>
+        <div class="td"><span class="tag ${r.pri[1]}">${r.pri[0]}</span></div>
+        <div class="td"><span class="chk ${r.done ? 'on' : ''}">${r.done ? ICONS.check : ''}</span></div>
+      </div>
+    `).join('') : '<div class="tbl-empty">当前筛选条件下没有匹配的事项</div>'}
+  `;
+  footEl.innerHTML = `<span>共 ${rows.length} / ${TASKS.length} 条</span><span>动态日期随本地日期自动滚动计算</span>`;
+}
+
+function buildDateDropdownHtml(condId, currentVal, todayStr) {
+  const isPreset = k => currentVal && currentVal.kind === 'relative' && currentVal.preset === k;
+  const isQuick = q => currentVal && currentVal.kind === 'relative' && !currentVal.custom &&
+    currentVal.direction === q.direction && Number(currentVal.amount) === q.amount && currentVal.unit === q.unit;
+  const isCustom = Boolean(currentVal && currentVal.kind === 'relative' && currentVal.custom);
+  const isExact = Boolean(currentVal && currentVal.kind === 'exact');
+
+  return `
+    <div class="cap">快捷相对</div>
+    ${PRESETS.map(p => {
+      const val = { kind: 'relative', preset: p.key };
+      return `<button type="button" class="mi ${isPreset(p.key)?'on':''}" data-pick-val="${condId}:preset:${p.key}">
+        ${ICONS.rel}<span>${p.label}</span><span class="r">${shortRangeText(val, todayStr)}</span>
+      </button>`;
+    }).join('')}
+    <div class="sep"></div>
+    <div class="cap">滚动窗口（含今天）</div>
+    ${QUICK_ROLLING.map(q => `
+      <button type="button" class="mi ${isQuick(q)?'on':''}" data-pick-val="${condId}:roll:${q.key}">
+        ${ICONS.rel}<span>${q.label}</span><span class="r">${shortRangeText({kind:'relative', ...q}, todayStr)}</span>
+      </button>
+    `).join('')}
+    <button type="button" class="mi ${isCustom?'on':''}" data-pick-val="${condId}:custom">
+      ${ICONS.sliders}<span>自定义范围…</span>
+    </button>
+    <div class="sep"></div>
+    <button type="button" class="mi ${isExact?'on':''}" data-pick-val="${condId}:exact">
+      ${ICONS.cal}<span>指定日期…</span>
+    </button>
+  `;
+}
+
+function renderConditionRow(c, todayStr, openMenu, editable = true) {
+  const isDate = c.field === 'due';
+  const needsVal = isDate && c.op !== '为空' && c.op !== '不为空';
+  const isRel = Boolean(c.value && c.value.kind === 'relative');
+  const isCustom = Boolean(isRel && c.value.custom);
+  const isExact = Boolean(c.value && c.value.kind === 'exact');
+  const opOpen = openMenu && openMenu.id === c.id && openMenu.kind === 'op';
+  const valOpen = openMenu && openMenu.id === c.id && openMenu.kind === 'val';
+  const rangeStr = needsVal && c.value ? shortRangeText(c.value, todayStr, c.op) : '';
+
+  let valHtml = '';
+  if (needsVal) {
+    if (isCustom) {
+      valHtml = `
+        <div class="val-wrap">
+          <div class="val-combo ${valOpen ? 'open' : ''}" title="当前生效：${shortRangeText(c.value, todayStr)}（含今天）">
+            <span class="vc-ico">${ICONS.rel}</span>
+            <select class="vc-sel" data-sub-dir="${c.id}" ${editable ? '' : 'disabled'}>
+              <option value="past" ${c.value.direction==='past'?'selected':''}>过去</option>
+              <option value="next" ${c.value.direction==='next'?'selected':''}>未来</option>
+            </select>
+            <span class="vc-sep"></span>
+            <input class="vc-num" type="number" min="1" max="999" value="${c.value.amount}" data-sub-amt="${c.id}" ${editable ? '' : 'disabled'} />
+            <span class="vc-sep"></span>
+            <select class="vc-sel" data-sub-unit="${c.id}" ${editable ? '' : 'disabled'}>
+              <option value="day" ${c.value.unit==='day'?'selected':''}>天</option>
+              <option value="week" ${c.value.unit==='week'?'selected':''}>周</option>
+              <option value="month" ${c.value.unit==='month'?'selected':''}>月</option>
+            </select>
+            <span class="vc-rng">${rangeStr}</span>
+            ${editable ? `<button type="button" class="vc-switch" data-open-val="${c.id}" title="切换日期模式">${ICONS.chev}</button>` : ''}
+          </div>
+          ${valOpen ? `<div class="dd-menu">${buildDateDropdownHtml(c.id, c.value, todayStr)}</div>` : ''}
+        </div>
+      `;
+    } else if (isExact) {
+      valHtml = `
+        <div class="val-wrap">
+          <div class="val-combo ${valOpen ? 'open' : ''}">
+            <input class="vc-date" type="date" value="${c.value.date || todayStr}" data-sub-date="${c.id}" ${editable ? '' : 'disabled'} />
+            ${editable ? `<button type="button" class="vc-switch" data-open-val="${c.id}" title="切换为动态相对日期">${ICONS.chev}</button>` : ''}
+          </div>
+          ${valOpen ? `<div class="dd-menu">${buildDateDropdownHtml(c.id, c.value, todayStr)}</div>` : ''}
+        </div>
+      `;
+    } else {
+      valHtml = `
+        <div class="val-wrap">
+          <button type="button" class="val-dd ${valOpen ? 'open' : ''}" ${editable ? `data-open-val="${c.id}"` : ''}>
+            <span class="ico-rel">${ICONS.rel}</span>
+            <span class="txt">${valueLabel(c.value)}</span>
+            ${rangeStr ? `<span class="rng">${rangeStr}</span>` : ''}
+            ${editable ? `<span class="chev">${ICONS.chev}</span>` : ''}
+          </button>
+          ${valOpen ? `<div class="dd-menu">${buildDateDropdownHtml(c.id, c.value, todayStr)}</div>` : ''}
+        </div>
+      `;
+    }
+  }
+
+  return `
+    <div class="cond-row" data-cid="${c.id}">
+      <button type="button" class="dd-btn field" ${editable ? `data-toggle-field="${c.id}"` : ''}>
+        ${isDate ? ICONS.cal : ICONS.checkSq}
+        <span class="lbl">${isDate ? '截止日期' : '完成'}</span>
+        ${editable ? `<span class="chev">${ICONS.chev}</span>` : ''}
+      </button>
+      <div style="position:relative;">
+        <button type="button" class="dd-btn op" ${editable ? `data-open-op="${c.id}"` : ''}>
+          <span>${c.op}</span>
+          ${editable ? `<span class="chev">${ICONS.chev}</span>` : ''}
+        </button>
+        ${opOpen ? `
+          <div class="dd-menu left">
+            ${(isDate ? DATE_OPS : BOOL_OPS).map(op => `
+              <button type="button" class="mi ${c.op === op ? 'on' : ''}" data-pick-op="${c.id}:${op}">${op}</button>
+            `).join('')}
+          </div>
+        ` : ''}
+      </div>
+      ${valHtml}
+      ${editable ? `<button type="button" class="cond-del" data-del="${c.id}" title="移除条件">${ICONS.x}</button>` : ''}
+    </div>
+  `;
+}
+
+function bindFilterEvents(container, stateObj, onUpdate, applyNow) {
+  const d = stateObj.draft;
+  container.querySelectorAll('[data-logic]').forEach(b => {
+    b.onclick = () => { d.logic = b.dataset.logic; applyNow && applyNow(); onUpdate(); };
+  });
+  container.querySelectorAll('[data-toggle-field]').forEach(b => {
+    b.onclick = () => {
+      const c = d.conditions.find(x => x.id === b.dataset.toggleField);
+      if (!c) return;
+      if (c.field === 'due') { c.field = 'done'; c.op = '是未勾选'; c.value = null; }
+      else { c.field = 'due'; c.op = '是'; c.value = { kind: 'relative', preset: 'today' }; }
+      stateObj.openMenu = null;
+      applyNow && applyNow();
+      onUpdate();
+    };
+  });
+  container.querySelectorAll('[data-open-op]').forEach(b => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const id = b.dataset.openOp;
+      stateObj.openMenu = (stateObj.openMenu?.id === id && stateObj.openMenu.kind === 'op') ? null : { id, kind: 'op' };
+      onUpdate();
+    };
+  });
+  container.querySelectorAll('[data-open-val]').forEach(b => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const id = b.dataset.openVal;
+      stateObj.openMenu = (stateObj.openMenu?.id === id && stateObj.openMenu.kind === 'val') ? null : { id, kind: 'val' };
+      onUpdate();
+    };
+  });
+  container.querySelectorAll('[data-pick-op]').forEach(b => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const [id, op] = b.dataset.pickOp.split(':');
+      const c = d.conditions.find(x => x.id === id);
+      if (c) {
+        c.op = op;
+        if (op === '为空' || op === '不为空') c.value = null;
+        else if (c.field === 'due' && !c.value) c.value = { kind: 'relative', preset: 'today' };
+      }
+      stateObj.openMenu = null;
+      applyNow && applyNow();
+      onUpdate();
+    };
+  });
+  container.querySelectorAll('[data-pick-val]').forEach(b => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const parts = b.dataset.pickVal.split(':');
+      const id = parts[0], mode = parts[1];
+      const c = d.conditions.find(x => x.id === id);
+      if (!c) return;
+      if (mode === 'preset') {
+        c.value = { kind: 'relative', preset: parts[2] };
+      } else if (mode === 'roll') {
+        c.value = { kind: 'relative', direction: parts[2], amount: Number(parts[3]), unit: parts[4] };
+      } else if (mode === 'custom') {
+        c.value = { kind: 'relative', custom: true, direction: 'past', amount: 14, unit: 'day' };
+      } else if (mode === 'exact') {
+        c.value = { kind: 'exact', date: stateObj.today || '2026-12-02' };
+      }
+      stateObj.openMenu = null;
+      applyNow && applyNow();
+      onUpdate();
+    };
+  });
+  container.querySelectorAll('[data-sub-dir]').forEach(el => {
+    el.onchange = () => {
+      const c = d.conditions.find(x => x.id === el.dataset.subDir);
+      if (c && c.value) { c.value.direction = el.value; applyNow && applyNow(); onUpdate(); }
+    };
+  });
+  container.querySelectorAll('[data-sub-amt]').forEach(el => {
+    el.oninput = () => {
+      const c = d.conditions.find(x => x.id === el.dataset.subAmt);
+      if (c && c.value) { c.value.amount = Math.max(1, Number(el.value) || 1); applyNow && applyNow(); onUpdate(); }
+    };
+  });
+  container.querySelectorAll('[data-sub-unit]').forEach(el => {
+    el.onchange = () => {
+      const c = d.conditions.find(x => x.id === el.dataset.subUnit);
+      if (c && c.value) { c.value.unit = el.value; applyNow && applyNow(); onUpdate(); }
+    };
+  });
+  container.querySelectorAll('[data-sub-date]').forEach(el => {
+    el.onchange = () => {
+      const c = d.conditions.find(x => x.id === el.dataset.subDate);
+      if (c && c.value) { c.value.date = el.value; applyNow && applyNow(); onUpdate(); }
+    };
+  });
+  container.querySelectorAll('[data-del]').forEach(b => {
+    b.onclick = () => {
+      d.conditions = d.conditions.filter(x => x.id !== b.dataset.del);
+      stateObj.openMenu = null;
+      applyNow && applyNow();
+      onUpdate();
+    };
+  });
+}
+
+/* ==================== 屏 01 ==================== */
+let s1 = {
+  today: '2026-12-02',
+  popOpen: true,
+  applied: {
+    logic: 'and',
+    conditions: [
+      { id: 'c1', field: 'due', op: '是', value: { kind: 'relative', preset: 'thisWeek' } },
+      { id: 'c2', field: 'done', op: '是未勾选', value: null },
+    ],
+  },
+  draft: null,
+  openMenu: null,
+};
+s1.draft = JSON.parse(JSON.stringify(s1.applied));
+
+function renderS1() {
+  const td = parseYMD(s1.today);
+  document.getElementById('s1TodayBadge').innerHTML = `<span class="dot"></span>今天 ${s1.today} 周${dowLabel(td)}`;
+  document.getElementById('s1Tabs').innerHTML = `
+    <button class="bm on" type="button">${ICONS.table}本周待办</button>
+    <button class="bm" type="button">${ICONS.table}全部事项</button>
+  `;
+  const cnt = s1.applied.conditions.length;
+  document.getElementById('s1Tools').innerHTML = `
+    <button class="pill ${cnt ? 'on' : ''} ${s1.popOpen ? 'open' : ''}" id="s1FilterBtn" type="button">
+      ${ICONS.filter}<span>筛选</span>${cnt ? `<span class="cnt">${cnt}</span>` : ''}
+    </button>
+    <button class="pill" type="button">${ICONS.sort}<span>排序</span></button>
+    <button class="pill" type="button">${ICONS.group}<span>分组</span></button>
+    <button class="pill" type="button">${ICONS.eye}<span>字段</span></button>
+  `;
+  document.getElementById('s1FilterBtn').onclick = (e) => {
+    e.stopPropagation();
+    s1.popOpen = !s1.popOpen;
+    s1.openMenu = null;
+    renderS1();
+  };
+
+  renderTaskTable(
+    document.getElementById('s1Table'),
+    document.getElementById('s1Foot'),
+    evalTasks(s1.applied, s1.today),
+    s1.today
+  );
+
+  const pop = document.getElementById('s1FilterPop');
+  pop.style.display = s1.popOpen ? 'block' : 'none';
+  if (!s1.popOpen) return;
+
+  const d = s1.draft;
+  pop.innerHTML = `
+    <div class="fp-head">
+      <span class="title">筛选条件</span>
+      ${d.conditions.length ? `<span class="cnt">${d.conditions.length} 条</span>` : ''}
+    </div>
+    <div class="logic-bar">
+      <button type="button" class="${d.logic==='and'?'on':''}" data-logic="and">满足全部条件</button>
+      <button type="button" class="${d.logic==='or'?'on':''}" data-logic="or">满足任一条件</button>
+    </div>
+    <div class="cond-list">
+      ${d.conditions.map(c => renderConditionRow(c, s1.today, s1.openMenu, true)).join('')}
+    </div>
+    <div class="fp-adds">
+      <button type="button" class="fp-add" id="s1AddCond">${ICONS.plus}添加条件</button>
+    </div>
+    <div class="fp-foot">
+      ${d.conditions.length ? '<button type="button" class="btn-clear" id="s1Clear">清空</button>' : ''}
+      <span style="flex:1;"></span>
+      <button type="button" class="btn btn-ghost" id="s1Cancel">取消</button>
+      <button type="button" class="btn btn-primary" id="s1Confirm">确定</button>
+    </div>
+  `;
+
+  bindFilterEvents(pop, s1, renderS1, () => {
+    s1.applied = JSON.parse(JSON.stringify(s1.draft));
+  });
+
+  document.getElementById('s1AddCond').onclick = () => {
+    const id = 'c_' + Date.now();
+    d.conditions.push({ id, field: 'due', op: '是', value: { kind: 'relative', preset: 'today' } });
+    s1.openMenu = { id, kind: 'val' };
+    s1.applied = JSON.parse(JSON.stringify(s1.draft));
+    renderS1();
+  };
+  const clr = document.getElementById('s1Clear');
+  if (clr) clr.onclick = () => {
+    d.conditions = [];
+    s1.openMenu = null;
+    s1.applied = JSON.parse(JSON.stringify(s1.draft));
+    renderS1();
+  };
+  document.getElementById('s1Cancel').onclick = () => { s1.popOpen = false; s1.openMenu = null; renderS1(); };
+  document.getElementById('s1Confirm').onclick = () => {
+    s1.applied = JSON.parse(JSON.stringify(s1.draft));
+    s1.popOpen = false;
+    s1.openMenu = null;
+    renderS1();
+  };
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.dd-menu') && !e.target.closest('[data-open-op]') && !e.target.closest('[data-open-val]')) {
+    if (s1.openMenu) { s1.openMenu = null; renderS1(); }
+    if (s2.openMenu) { s2.openMenu = null; renderS2(); }
+  }
+});
+document.querySelectorAll('#s1TodaySeg button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('#s1TodaySeg button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    s1.today = b.dataset.d;
+    renderS1();
+  };
+});
+document.getElementById('s1TogglePop').onclick = (e) => { e.stopPropagation(); s1.popOpen = !s1.popOpen; renderS1(); };
+
+/* ==================== 屏 02 ==================== */
+let s2 = {
+  today: '2026-12-02',
+  openMenu: null,
+  draft: {
+    logic: 'and',
+    conditions: [
+      { id: 'd1', field: 'due', op: '是', value: { kind: 'relative', preset: 'thisWeek' } },
+      { id: 'd2', field: 'due', op: '是', value: { kind: 'relative', custom: true, direction: 'next', amount: 14, unit: 'day' } },
+      { id: 'd3', field: 'due', op: '不早于', value: { kind: 'exact', date: '2026-12-15' } },
+    ],
+  },
+};
+
+function renderS2() {
+  const el = document.getElementById('s2Demo');
+  const d = s2.draft;
+  el.innerHTML = `
+    <div class="fp-head"><span class="title">筛选条件</span><span class="cnt">${d.conditions.length} 条</span></div>
+    <div class="logic-bar">
+      <button type="button" class="${d.logic==='and'?'on':''}" data-logic="and">满足全部条件</button>
+      <button type="button" class="${d.logic==='or'?'on':''}" data-logic="or">满足任一条件</button>
+    </div>
+    <div class="cond-list">
+      ${d.conditions.map(c => renderConditionRow(c, s2.today, s2.openMenu, true)).join('')}
+    </div>
+    <div class="fp-foot">
+      <span style="flex:1; font-size:11.5px; color:var(--ink-3);">3 种形态等高单行对齐</span>
+      <button type="button" class="btn btn-ghost">取消</button>
+      <button type="button" class="btn btn-primary">确定</button>
+    </div>
+  `;
+  bindFilterEvents(el, s2, renderS2);
+  document.getElementById('s2Menu').innerHTML = buildDateDropdownHtml('preview', { kind: 'relative', preset: 'thisWeek' }, '2026-12-02');
+}
+
+/* ==================== 屏 03 ==================== */
+const S3_PRESETS = {
+  overdue: {
+    title: '已过期未完成',
+    filter: {
+      logic: 'and',
+      conditions: [
+        { id: 'p1', field: 'due', op: '早于', value: { kind: 'relative', preset: 'today' } },
+        { id: 'p2', field: 'done', op: '是未勾选', value: null },
+      ],
+    },
+  },
+  upcoming: {
+    title: '未来 7 天到期',
+    filter: {
+      logic: 'and',
+      conditions: [
+        { id: 'p1', field: 'due', op: '是', value: { kind: 'relative', direction: 'next', amount: 7, unit: 'day' } },
+        { id: 'p2', field: 'done', op: '是未勾选', value: null },
+      ],
+    },
+  },
+  monthDone: {
+    title: '本月已完成',
+    filter: {
+      logic: 'and',
+      conditions: [
+        { id: 'p1', field: 'due', op: '是', value: { kind: 'relative', preset: 'thisMonth' } },
+        { id: 'p2', field: 'done', op: '是已勾选', value: null },
+      ],
+    },
+  },
+};
+let s3Key = 'overdue';
+
+function renderS3() {
+  const item = S3_PRESETS[s3Key];
+  document.getElementById('s3Title').textContent = item.title;
+  renderTaskTable(
+    document.getElementById('s3Table'),
+    document.getElementById('s3Foot'),
+    evalTasks(item.filter, '2026-12-02'),
+    '2026-12-02'
+  );
+  document.getElementById('s3Filter').innerHTML = `
+    <div class="fp-head"><span class="title">当前视图筛选规则</span><span class="cnt">${item.filter.conditions.length} 条</span></div>
+    <div class="logic-bar">
+      <button type="button" class="on">满足全部条件</button>
+      <button type="button">满足任一条件</button>
+    </div>
+    <div class="cond-list">
+      ${item.filter.conditions.map(c => renderConditionRow(c, '2026-12-02', null, false)).join('')}
+    </div>
+  `;
+}
+
+document.querySelectorAll('#s3Seg button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('#s3Seg button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    s3Key = b.dataset.p;
+    renderS3();
+  };
+});
+
+renderS1();
+renderS2();
+renderS3();
+</script>
+</body>
+</html>

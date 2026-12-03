@@ -1,0 +1,1235 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库 · 批次 6 视图设计稿（时间轴 · 日历周视图 · 看板扩展分组）</title>
+<style>
+  /* tokens：取自 packages/themes/src/tokens.css 暖纸主题 */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-faint: hsla(22,58%,42%,.06); --accent-text: #a05236;
+    --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e3e0;
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6; --t5: #b0564d; --t5s: #f6e3e0;
+    --weekend: rgba(67,57,44,.024);
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 8px 20px -12px rgba(120,100,70,.16);
+    --shadow-float: 0 16px 40px -12px rgba(120,100,70,.32);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-faint: hsla(22,62%,65%,.08); --accent-text: hsl(22 66% 70%);
+    --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #34201a;
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917; --t5: #d97e66; --t5s: #34201a;
+    --weekend: rgba(236,226,208,.025);
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+  }
+  :root {
+    --ease: cubic-bezier(.22,1,.36,1);
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.55 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input, select { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* ---------- 外壳 ---------- */
+  .ctrl { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sub { font-size: 12px; color: var(--ink-3); }
+  .ctrl .sp { flex: 1; }
+  .ctrl .mode { height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .ctrl .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .layout { display: grid; grid-template-columns: 232px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 12px 10px 4px; font-size: 11.5px; color: var(--ink-3); }
+  .rail .grp:first-child { padding-top: 2px; }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 14px; }
+  .stage { padding: 22px 32px 84px; min-width: 0; }
+  .screen { display: none; } .screen.on { display: block; }
+
+  details.note { margin-bottom: 16px; max-width: 1120px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 9px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计要点 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 12px 32px; }
+  details.note li { margin: 4px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+  details.note code { font: 11.5px var(--mono); background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; }
+
+  .demo-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; max-width: 1120px; flex-wrap: wrap; }
+  .demo-bar .lbl { font-size: 12px; color: var(--ink-3); }
+  .seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--bg-hover); gap: 2px; }
+  .seg button { height: 25px; padding: 0 10px; border-radius: 7px; font-size: 12px; color: var(--ink-2); transition: background .15s, color .15s; }
+  .seg button:hover { color: var(--ink-1); }
+  .seg button.on { background: var(--bg-surface); color: var(--ink-1); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .toggle-pill { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; color: var(--ink-2); background: var(--bg-surface); border: 1px solid var(--line-1); display: inline-flex; align-items: center; gap: 6px; }
+  .toggle-pill:hover { background: var(--bg-surface-hover); color: var(--ink-1); }
+  .toggle-pill.on { border-color: var(--accent); background: var(--accent-faint); color: var(--accent-text); font-weight: 500; }
+  .demo-hint { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+
+  /* ---------- 仿真数据库画布外壳 ---------- */
+  .db-shell { max-width: 1120px; background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 14px; box-shadow: var(--shadow-card); overflow: hidden; }
+  .db-tabs { display: flex; align-items: center; gap: 4px; padding: 10px 16px 0; border-bottom: 1px solid var(--line-1); background: var(--bg-surface); }
+  .db-tab { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border-radius: 8px 8px 0 0; font-size: 12.5px; color: var(--ink-2); position: relative; }
+  .db-tab:hover { color: var(--ink-1); background: var(--bg-hover); }
+  .db-tab.on { color: var(--ink-1); font-weight: 500; }
+  .db-tab.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; background: var(--accent); border-radius: 2px; }
+  .db-tabs .sp { flex: 1; }
+  .tb-btn { display: inline-flex; align-items: center; gap: 5px; height: 27px; padding: 0 9px; border-radius: 7px; font-size: 12px; color: var(--ink-2); }
+  .tb-btn:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .tb-btn.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+  .btn-sec { height: 27px; padding: 0 10px; border-radius: 7px; font-size: 12px; color: var(--ink-2); border: 1px solid var(--line-1); background: var(--bg-surface); display: inline-flex; align-items: center; gap: 5px; }
+  .btn-sec:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .btn-pri { height: 27px; padding: 0 11px; border-radius: 7px; font-size: 12px; color: var(--ink-inverse); background: var(--accent); font-weight: 500; display: inline-flex; align-items: center; gap: 5px; }
+  .icon-round { width: 27px; height: 27px; border-radius: 99px; display: inline-grid; place-items: center; color: var(--ink-2); }
+  .icon-round:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  /* 标签胶囊 */
+  .tag { display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 8px; border-radius: 99px; font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+  .tag.t1 { background: var(--t1s); color: var(--t1); }
+  .tag.t2 { background: var(--t2s); color: var(--t2); }
+  .tag.t3 { background: var(--t3s); color: var(--t3); }
+  .tag.t4 { background: var(--t4s); color: var(--t4); }
+  .tag.t5 { background: var(--t5s); color: var(--t5); }
+  .tag.neu { background: var(--bg-hover); color: var(--ink-2); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+
+  /* =========================================================
+     1. 时间轴视图（Timeline View）
+     ========================================================= */
+  .tl-toolbar { display: flex; align-items: center; gap: 8px; padding: 9px 16px; border-bottom: 1px solid var(--line-2); }
+  .tl-title { font-size: 14px; font-weight: 600; margin-left: 4px; }
+  .tl-toolbar .sp { flex: 1; }
+  .tl-body { display: flex; position: relative; min-height: 410px; }
+  .tl-side { width: 248px; flex: none; border-right: 1px solid var(--line-1); background: var(--bg-surface); transition: width .2s var(--ease); overflow: hidden; }
+  .tl-side.collapsed { width: 0; border-right: 0; }
+  .tl-side-head { height: 52px; display: flex; align-items: flex-end; justify-content: space-between; padding: 0 14px 8px; border-bottom: 1px solid var(--line-1); font-size: 11.5px; color: var(--ink-3); }
+  .tl-side-group { height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border-bottom: 1px solid var(--line-2); font-size: 12px; font-weight: 500; color: var(--ink-2); background: var(--bg-surface); cursor: pointer; }
+  .tl-side-group:hover { background: var(--bg-hover); }
+  .tl-side-group .cnt { font: 11px var(--mono); color: var(--ink-3); margin-left: 2px; }
+  .tl-side-row { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--line-2); cursor: pointer; }
+  .tl-side-row:hover { background: var(--bg-hover); }
+  .tl-side-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+  .tl-side-row .dur { font: 11px var(--mono); color: var(--ink-3); flex: none; }
+  .tl-side-add { height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 14px; font-size: 12px; color: var(--ink-3); }
+  .tl-side-add:hover { color: var(--ink-1); background: var(--bg-hover); }
+
+  .tl-canvas-wrap { flex: 1; min-width: 0; overflow-x: auto; position: relative; user-select: none; }
+  .tl-canvas { position: relative; min-width: 100%; }
+  .tl-head { position: sticky; top: 0; z-index: 10; background: var(--bg-surface); border-bottom: 1px solid var(--line-1); height: 52px; }
+  .tl-head-top { display: flex; height: 24px; border-bottom: 1px solid var(--line-2); }
+  .tl-head-top .band { display: flex; align-items: center; padding-left: 10px; font-size: 11.5px; font-weight: 500; color: var(--ink-2); border-right: 1px solid var(--line-2); overflow: hidden; white-space: nowrap; }
+  .tl-head-bot { display: flex; height: 28px; }
+  .tl-tick { flex: none; display: flex; align-items: center; justify-content: center; font: 11px var(--mono); color: var(--ink-3); border-right: 1px solid var(--line-2); position: relative; }
+  .tl-tick.wknd { background: var(--weekend); }
+  .tl-tick.today { color: var(--accent-text); font-weight: 600; }
+  .tl-tick.today::after { content: ""; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 16px; height: 2px; border-radius: 2px; background: var(--accent); }
+
+  .tl-grid-bg { position: absolute; top: 52px; bottom: 0; left: 0; right: 0; display: flex; pointer-events: none; }
+  .tl-grid-col { flex: none; border-right: 1px solid var(--line-2); height: 100%; }
+  .tl-grid-col.wknd { background: var(--weekend); }
+  .tl-today-line { position: absolute; top: 52px; bottom: 0; width: 1.5px; background: var(--accent); z-index: 6; pointer-events: none; }
+  .tl-today-line::before { content: ""; position: absolute; top: -4px; left: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+
+  .tl-lane-group { height: 32px; border-bottom: 1px solid var(--line-2); position: relative; z-index: 2; }
+  .tl-lane { height: 40px; border-bottom: 1px solid var(--line-2); position: relative; z-index: 3; }
+  .tl-lane:hover { background: rgba(67,57,44,.018); }
+
+  .tl-bar { position: absolute; top: 6px; height: 28px; border-radius: 7px; display: flex; align-items: center; gap: 6px; padding: 0 10px; font-size: 12px; font-weight: 500; cursor: grab; z-index: 4; border: 1px solid transparent; transition: box-shadow .15s, border-color .15s; overflow: hidden; }
+  .tl-bar:hover { box-shadow: 0 2px 8px rgba(67,57,44,.12); }
+  .tl-bar.dragging { cursor: grabbing; box-shadow: var(--shadow-float); z-index: 15; }
+  .tl-bar .prog { position: absolute; left: 0; top: 0; bottom: 0; opacity: .16; pointer-events: none; }
+  .tl-bar .lbl { position: relative; z-index: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tl-bar .pct { position: relative; z-index: 1; margin-left: auto; font: 10.5px var(--mono); opacity: .75; flex: none; }
+  .tl-bar .handle { position: absolute; top: 3px; bottom: 3px; width: 7px; cursor: ew-resize; z-index: 5; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .15s; }
+  .tl-bar:hover .handle, .tl-bar.dragging .handle { opacity: 1; }
+  .tl-bar .handle::after { content: ""; width: 2.5px; height: 12px; border-radius: 2px; background: currentColor; opacity: .55; }
+  .tl-bar .handle.l { left: 1px; }
+  .tl-bar .handle.r { right: 1px; }
+
+  .tl-bar.c-accent { background: var(--accent-soft); color: var(--accent-text); border-color: hsla(22,58%,42%,.22); }
+  .tl-bar.c-accent .prog { background: var(--accent); }
+  .tl-bar.c-t1 { background: var(--t1s); color: var(--t1); border-color: rgba(97,121,95,.24); }
+  .tl-bar.c-t1 .prog { background: var(--t1); }
+  .tl-bar.c-t2 { background: var(--t2s); color: var(--t2); border-color: rgba(92,125,153,.24); }
+  .tl-bar.c-t2 .prog { background: var(--t2); }
+  .tl-bar.c-t3 { background: var(--t3s); color: var(--t3); border-color: rgba(138,122,166,.24); }
+  .tl-bar.c-t3 .prog { background: var(--t3); }
+  .tl-bar.c-t4 { background: var(--t4s); color: var(--t4); border-color: rgba(163,140,77,.24); }
+  .tl-bar.c-t4 .prog { background: var(--t4); }
+
+  /* 里程碑节点（单日期无区间） */
+  .tl-mile { position: absolute; top: 8px; height: 24px; display: inline-flex; align-items: center; gap: 7px; cursor: grab; z-index: 4; padding-right: 8px; }
+  .tl-mile .diamond { width: 12px; height: 12px; transform: rotate(45deg); border-radius: 2.5px; background: var(--accent); box-shadow: 0 0 0 2.5px var(--bg-surface); flex: none; }
+  .tl-mile .lbl { font-size: 12px; font-weight: 500; color: var(--ink-1); white-space: nowrap; }
+
+  .tl-drag-tip { position: fixed; z-index: 100; padding: 4px 9px; border-radius: 7px; background: var(--ink-1); color: var(--ink-inverse); font: 11.5px var(--mono); pointer-events: none; box-shadow: var(--shadow-float); display: none; white-space: nowrap; }
+
+  /* 底部未排期收纳条 */
+  .tl-unsched { border-top: 1px solid var(--line-1); background: var(--bg-surface); }
+  .tl-unsched-head { display: flex; align-items: center; gap: 8px; padding: 8px 16px; font-size: 12px; color: var(--ink-2); cursor: pointer; }
+  .tl-unsched-head:hover { background: var(--bg-hover); }
+  .tl-unsched-list { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 12px; }
+  .tl-unsched-item { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px dashed var(--line-1); background: var(--bg-surface); font-size: 12px; }
+  .tl-unsched-item button { font-size: 11.5px; color: var(--accent-text); padding: 2px 6px; border-radius: 5px; background: var(--accent-soft); }
+  .tl-unsched-item button:hover { opacity: .85; }
+
+  /* =========================================================
+     2. 日历周视图（Calendar Week View）
+     ========================================================= */
+  .cal-top { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid var(--line-2); }
+  .cal-top-l { display: flex; align-items: center; gap: 4px; }
+  .cal-top-title { font-size: 14.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .cal-top-title .wk-tag { font: 11.5px var(--mono); color: var(--ink-3); font-weight: 400; }
+
+  /* 7 列日程卡片周视图（日期列不含时间时） */
+  .wk-card-head { display: grid; grid-template-columns: repeat(7, 1fr); border-bottom: 1px solid var(--line-1); }
+  .wk-day-hdr { padding: 10px 10px 8px; border-right: 1px solid var(--line-2); display: flex; align-items: center; justify-content: space-between; }
+  .wk-day-hdr:last-child { border-right: 0; }
+  .wk-day-hdr.wknd { background: var(--weekend); }
+  .wk-day-hdr .dow { font-size: 11.5px; color: var(--ink-3); }
+  .wk-day-hdr .num { width: 24px; height: 24px; border-radius: 99px; display: grid; place-items: center; font: 12.5px var(--mono); font-weight: 500; color: var(--ink-1); }
+  .wk-day-hdr.today .num { background: var(--accent); color: var(--ink-inverse); }
+  .wk-day-hdr.today .dow { color: var(--accent-text); font-weight: 500; }
+
+  /* 跨天条带（置于 7 列上方） */
+  .wk-span-band { position: relative; border-bottom: 1px solid var(--line-1); padding: 6px 0; background: var(--bg-surface); }
+  .wk-span-row { display: grid; grid-template-columns: repeat(7, 1fr); gap: 0; padding: 2px 0; }
+  .wk-span-bar { margin: 0 5px; height: 24px; border-radius: 6px; padding: 0 8px; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; background: var(--accent-soft); color: var(--accent-text); border: 1px solid hsla(22,58%,42%,.2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+  .wk-span-bar.t2 { background: var(--t2s); color: var(--t2); border-color: rgba(92,125,153,.24); }
+
+  .wk-card-grid { display: grid; grid-template-columns: repeat(7, 1fr); min-height: 360px; }
+  .wk-day-col { border-right: 1px solid var(--line-2); padding: 8px 7px 12px; display: flex; flex-direction: column; gap: 7px; min-width: 0; transition: background .15s; }
+  .wk-day-col:last-child { border-right: 0; }
+  .wk-day-col.wknd { background: var(--weekend); }
+  .wk-day-col.drag-over { background: var(--accent-faint); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .wk-card { padding: 8px 9px; border-radius: 9px; border: 1px solid var(--line-1); background: var(--bg-surface); cursor: grab; transition: border-color .15s, box-shadow .15s; }
+  .wk-card:hover { border-color: var(--accent); box-shadow: 0 2px 8px rgba(67,57,44,.07); }
+  .wk-card .t { font-size: 12.5px; font-weight: 500; line-height: 1.4; margin-bottom: 5px; }
+  .wk-card .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 11px; color: var(--ink-3); }
+  .wk-col-add { margin-top: auto; height: 26px; border-radius: 7px; font-size: 11.5px; color: var(--ink-3); opacity: 0; transition: opacity .15s, background .15s; display: flex; align-items: center; justify-content: center; gap: 4px; }
+  .wk-day-col:hover .wk-col-add { opacity: 1; }
+  .wk-col-add:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  /* 时间轴周视图（日期列包含时间时） */
+  .wk-time-wrap { display: grid; grid-template-columns: 56px 1fr; }
+  .wk-time-allday-lbl { border-right: 1px solid var(--line-1); border-bottom: 1px solid var(--line-1); font-size: 11px; color: var(--ink-3); display: flex; align-items: center; justify-content: center; }
+  .wk-time-scroll { max-height: 416px; overflow-y: auto; display: grid; grid-template-columns: 56px 1fr; position: relative; }
+  .wk-time-axis { border-right: 1px solid var(--line-1); }
+  .wk-hour-lbl { height: 52px; padding: 0 8px; text-align: right; font: 11px var(--mono); color: var(--ink-3); transform: translateY(-7px); }
+  .wk-time-cols { display: grid; grid-template-columns: repeat(7, 1fr); position: relative; }
+  .wk-time-col { border-right: 1px solid var(--line-2); position: relative; height: 520px; }
+  .wk-time-col:last-child { border-right: 0; }
+  .wk-time-col.wknd { background: var(--weekend); }
+  .wk-hour-line { height: 52px; border-bottom: 1px solid var(--line-2); }
+  .wk-now-line { position: absolute; left: 0; right: 0; height: 1.5px; background: var(--accent); z-index: 8; pointer-events: none; }
+  .wk-now-line::before { content: ""; position: absolute; left: -4px; top: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .wk-timed-ev { position: absolute; left: 4px; right: 4px; border-radius: 7px; padding: 5px 7px; font-size: 11.5px; overflow: hidden; border-left: 3px solid var(--accent); background: var(--accent-soft); color: var(--accent-text); cursor: pointer; }
+  .wk-timed-ev.t2 { border-left-color: var(--t2); background: var(--t2s); color: var(--t2); }
+  .wk-timed-ev.t1 { border-left-color: var(--t1); background: var(--t1s); color: var(--t1); }
+  .wk-timed-ev .tm { font: 10.5px var(--mono); opacity: .82; }
+  .wk-timed-ev .tt { font-weight: 500; line-height: 1.3; margin-top: 1px; }
+
+  /* 月视图缩略态（用于点「月 / 周」切换验证） */
+  .mo-grid { display: grid; grid-template-columns: repeat(7, 1fr); }
+  .mo-hdr { padding: 7px 10px; font-size: 11.5px; color: var(--ink-3); border-bottom: 1px solid var(--line-1); border-right: 1px solid var(--line-2); text-align: center; }
+  .mo-cell { min-height: 78px; padding: 5px 6px; border-bottom: 1px solid var(--line-2); border-right: 1px solid var(--line-2); }
+  .mo-cell .d { font: 11.5px var(--mono); color: var(--ink-2); margin-bottom: 4px; display: inline-flex; width: 22px; height: 22px; align-items: center; justify-content: center; border-radius: 99px; }
+  .mo-cell.today .d { background: var(--accent); color: var(--ink-inverse); }
+  .mo-cell.dim .d { color: var(--ink-3); opacity: .55; }
+  .mo-pill { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-text); margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* =========================================================
+     3. 看板扩展分组（Kanban Extended Grouping）
+     ========================================================= */
+  .kb-bar { display: flex; align-items: center; gap: 8px; padding: 9px 16px; border-bottom: 1px solid var(--line-2); flex-wrap: wrap; }
+  .kb-readonly-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 99px; font-size: 11.5px; background: var(--warn-soft); color: var(--warn); }
+  .kb-board { padding: 14px 16px 18px; overflow-x: auto; }
+  .kb-cols { display: flex; gap: 12px; align-items: flex-start; min-width: max-content; }
+  .kb-col { width: 256px; flex: none; border-radius: 11px; border: 1px solid var(--line-1); background: var(--bg-surface); padding: 10px; display: flex; flex-direction: column; gap: 8px; transition: border-color .15s, background .15s; }
+  .kb-col.drag-over { border-color: var(--accent); background: var(--accent-faint); }
+  .kb-col.no-drop { opacity: .75; }
+  .kb-col-head { display: flex; align-items: center; gap: 7px; padding: 2px 2px 4px; }
+  .kb-col-head .cnt { font: 11.5px var(--mono); color: var(--ink-3); }
+  .kb-col-head .sub { margin-left: auto; font: 11px var(--mono); color: var(--ink-3); }
+  .kb-card { padding: 10px 11px; border-radius: 9px; border: 1px solid var(--line-1); background: var(--bg-surface); box-shadow: 0 1px 2px rgba(67,57,44,.04); cursor: grab; transition: border-color .15s, transform .15s; }
+  .kb-card:hover { border-color: var(--accent); }
+  .kb-card.readonly-drag { cursor: pointer; }
+  .kb-card .top { display: flex; align-items: flex-start; gap: 7px; }
+  .kb-chk { width: 15px; height: 15px; margin-top: 2px; border-radius: 4px; border: 1.5px solid var(--ink-3); display: grid; place-items: center; flex: none; }
+  .kb-chk.on { background: var(--t1); border-color: var(--t1); color: #fff; }
+  .kb-card .title { font-size: 13px; font-weight: 500; line-height: 1.4; }
+  .kb-card.done .title { text-decoration: line-through; color: var(--ink-3); }
+  .kb-card .fields { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 11.5px; color: var(--ink-2); align-items: center; }
+  .kb-add { height: 28px; border-radius: 7px; font-size: 12px; color: var(--ink-3); display: flex; align-items: center; gap: 5px; padding: 0 6px; }
+  .kb-add:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  /* 泳道模式 */
+  .kb-swim { border: 1px solid var(--line-1); border-radius: 11px; margin-bottom: 12px; overflow: hidden; }
+  .kb-swim-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line-2); background: var(--bg-surface); font-size: 12.5px; font-weight: 500; cursor: pointer; }
+  .kb-swim-head:hover { background: var(--bg-hover); }
+  .kb-swim-body { padding: 10px 12px; overflow-x: auto; }
+  .kb-swim-body .kb-col { width: 232px; background: var(--bg-surface); }
+
+  /* =========================================================
+     4. 创建视图与配置面板
+     ========================================================= */
+  .cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; max-width: 1120px; }
+  .cfg-card { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 13px; padding: 16px 18px; box-shadow: var(--shadow-card); }
+  .cfg-card h3 { font-size: 14px; font-weight: 600; margin-bottom: 3px; }
+  .cfg-card .desc { font-size: 12px; color: var(--ink-3); margin-bottom: 14px; }
+  .field-row { margin-bottom: 12px; }
+  .field-row label { display: block; font-size: 12px; color: var(--ink-2); margin-bottom: 5px; }
+  .fake-sel { height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-1); background: var(--bg-surface); display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; }
+  .view-pick-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  .view-pick { padding: 10px 8px; border-radius: 10px; border: 1px solid var(--line-1); background: var(--bg-surface); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 12px; color: var(--ink-2); }
+  .view-pick:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .view-pick.on { border-color: var(--accent); background: var(--accent-faint); color: var(--accent-text); font-weight: 500; }
+  .view-pick .badge-new { font-size: 10px; padding: 0 5px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-text); }
+
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--ink-1); color: var(--ink-inverse); padding: 7px 14px; border-radius: 9px; font-size: 12.5px; box-shadow: var(--shadow-float); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 120; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<header class="ctrl">
+  <h1>数据库 · 批次 6 视图设计稿</h1>
+  <span class="sub">时间轴（Timeline）· 日历周视图 · 看板扩展分组</span>
+  <span class="sp"></span>
+  <button class="mode" id="modeBtn">切换暗色</button>
+</header>
+
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">批次 6 · 三项核心能力</div>
+    <button class="on" data-screen="s1"><span class="n">01</span>时间轴视图（Timeline）</button>
+    <button data-screen="s2"><span class="n">02</span>日历周视图（月/周切换）</button>
+    <button data-screen="s3"><span class="n">03</span>看板扩展分组 + 泳道</button>
+    <div class="grp">接入与配置</div>
+    <button data-screen="s4"><span class="n">04</span>新建视图与配置面板</button>
+  </nav>
+
+  <main class="stage">
+    <!-- ==================== 01. 时间轴视图 ==================== -->
+    <section class="screen on" id="s1">
+      <details class="note" open>
+        <summary>时间轴视图（Timeline / 甘特排期）</summary>
+        <ul>
+          <li><b>零强制字段结构</b>：既支持单个「包含结束日期」的日期列（如 <code>排期</code>），也支持选两列日期（<code>开始日期</code> + <code>截止日期</code>，含公式列）；只有单日期的行渲染为<b>菱形里程碑 ◆</b>，没填日期的行收纳在底部可折叠条 <code>未排期</code>，一键填入今天排期。</li>
+          <li><b>左表可折叠 + 右画布对齐</b>：行高严格对齐（40px），支持按任意字段分组泳道（复用 <code>groupBy</code>）、按单选列着色、以及 <code>日 / 周 / 月 / 季</code> 四档刻度。</li>
+          <li><b>直接拖拽改期</b>：拖动任务条中间整体平移，拖动左右手柄调整开始/结束日期，拖拽时实时显示起止日期与持续天数。</li>
+        </ul>
+      </details>
+
+      <div class="demo-bar">
+        <span class="lbl">视图演示控制</span>
+        <button class="toggle-pill on" id="tlSideToggle">显示左侧列表</button>
+        <button class="toggle-pill on" id="tlGroupToggle">按「阶段」泳道分组</button>
+        <button class="toggle-pill on" id="tlColorToggle">按「状态」着色</button>
+        <span class="demo-hint">试一试：直接拖拽任务条或其左右边缘调整排期</span>
+      </div>
+
+      <div class="db-shell">
+        <div class="db-tabs">
+          <button class="db-tab">表格</button>
+          <button class="db-tab">看板</button>
+          <button class="db-tab">日历</button>
+          <button class="db-tab on">时间轴</button>
+          <span class="sp"></span>
+          <button class="tb-btn">筛选</button>
+          <button class="tb-btn">排序</button>
+          <button class="tb-btn active">分组 · 阶段</button>
+          <button class="tb-btn">设置</button>
+        </div>
+
+        <div class="tl-toolbar">
+          <button class="icon-round" id="tlPrev" title="向前翻页">‹</button>
+          <button class="icon-round" id="tlNext" title="向后翻页">›</button>
+          <button class="btn-sec" id="tlTodayBtn">今天</button>
+          <span class="tl-title" id="tlRangeTitle">2026 年 12 月</span>
+          <span class="sp"></span>
+          <div class="seg" id="tlZoomSeg">
+            <button class="on" data-zoom="day">日</button>
+            <button data-zoom="week">周</button>
+            <button data-zoom="month">月</button>
+            <button data-zoom="quarter">季</button>
+          </div>
+          <button class="btn-pri" id="tlAddBtn">+ 新建</button>
+        </div>
+
+        <div class="tl-body">
+          <div class="tl-side" id="tlSide"></div>
+          <div class="tl-canvas-wrap" id="tlCanvasWrap">
+            <div class="tl-canvas" id="tlCanvas"></div>
+          </div>
+        </div>
+
+        <div class="tl-unsched" id="tlUnsched"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 02. 日历周视图 ==================== -->
+    <section class="screen" id="s2">
+      <details class="note" open>
+        <summary>日历周视图（月 / 周切换 + 智能适配含时间 / 纯日期列）</summary>
+        <ul>
+          <li><b>无侵入接入</b>：直接利用现有 <code>CalendarView</code> 顶栏右侧占位区放入 <code>月 / 周</code> 分段器，配置保存在 <code>viewOptions.calendar.mode</code>（默认 <code>month</code> 兼容历史视图）。</li>
+          <li><b>两种数据形态自动适配</b>：
+            ① 当日期列<b>未开启「包含时间」</b>时，展示 7 列全高纸面日程卡片（上方跨天条带 + 下方带状态/字段的卡片），不画空荡荡的 24 小时格；
+            ② 当日期列<b>开启「包含时间」</b>时，自动展示「顶部全天/跨天区 + 下方小时时间轴 + 当前时间线」。
+          </li>
+          <li><b>直接跨天拖拽改期</b>：在日程卡片周视图中，把卡片拖到另一列即可修改日期。</li>
+        </ul>
+      </details>
+
+      <div class="demo-bar">
+        <span class="lbl">模拟日期列配置</span>
+        <div class="seg" id="calDateTypeSeg">
+          <button class="on" data-timed="0">纯日期列（日程卡片周视图）</button>
+          <button data-timed="1">含时间日期列（小时时间轴周视图）</button>
+        </div>
+        <span class="demo-hint">试一试：在顶栏切换「月 / 周」，或在卡片周视图中跨列拖拽卡片改日期</span>
+      </div>
+
+      <div class="db-shell">
+        <div class="db-tabs">
+          <button class="db-tab">表格</button>
+          <button class="db-tab">看板</button>
+          <button class="db-tab on">日历</button>
+          <button class="db-tab">时间轴</button>
+          <span class="sp"></span>
+          <button class="tb-btn">筛选</button>
+          <button class="tb-btn">设置</button>
+        </div>
+
+        <div class="cal-top">
+          <div class="cal-top-l">
+            <button class="icon-round" id="calPrev">‹</button>
+            <button class="icon-round" id="calNext">›</button>
+            <button class="btn-sec" id="calToday">今天</button>
+          </div>
+          <div class="cal-top-title" id="calTitle"></div>
+          <div class="seg" id="calModeSeg">
+            <button data-mode="month">月</button>
+            <button class="on" data-mode="week">周</button>
+          </div>
+        </div>
+
+        <div id="calViewport"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 03. 看板扩展分组 ==================== -->
+    <section class="screen" id="s3">
+      <details class="note" open>
+        <summary>看板扩展分组（打破单选限制 + 可选次级泳道）</summary>
+        <ul>
+          <li><b>支持的分组字段</b>：除原有<b>单选</b>外，新增 <b>复选框</b>（未完成/已完成）、<b>日期时间桶</b>（已逾期/本周/下周/更晚/无日期）、<b>关联列</b>（按关联项目分列）及<b>公式列（枚举/布尔）</b>。</li>
+          <li><b>写回语义清晰</b>：单选/复选框/日期/关联列均支持跨列拖拽自动回写单元格值；公式列只读，列顶显示柔和的 <code>公式分组 · 仅查看</code> 标记并禁止跨列拖放，避免困惑。</li>
+          <li><b>可选泳道（次级分组）</b>：支持叠加一个次级分组（如按「优先级」分行），将大型看板变成清晰的二维矩阵。</li>
+        </ul>
+      </details>
+
+      <div class="demo-bar">
+        <span class="lbl">按列分组</span>
+        <div class="seg" id="kbGroupSeg">
+          <button class="on" data-by="status">状态（单选）</button>
+          <button data-by="done">完成（复选框）</button>
+          <button data-by="dueBucket">截止日期（时间桶）</button>
+          <button data-by="project">所属项目（关联）</button>
+          <button data-by="priorityFormula">优先级（公式·只读）</button>
+        </div>
+        <button class="toggle-pill" id="kbSwimToggle">次级分组 · 泳道</button>
+        <button class="toggle-pill" id="kbHideEmptyToggle">隐藏空列</button>
+        <span class="demo-hint">试一试：拖动卡片跨列自动改值</span>
+      </div>
+
+      <div class="db-shell">
+        <div class="db-tabs">
+          <button class="db-tab">表格</button>
+          <button class="db-tab on">看板</button>
+          <button class="db-tab">日历</button>
+          <button class="db-tab">时间轴</button>
+          <span class="sp"></span>
+          <button class="tb-btn">筛选</button>
+          <button class="tb-btn">排序</button>
+          <button class="tb-btn active" id="kbActivePill">分组 · 状态</button>
+          <button class="tb-btn">设置</button>
+        </div>
+
+        <div class="kb-bar" id="kbSubBar"></div>
+        <div class="kb-board" id="kbBoard"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 04. 新建视图与视图配置 ==================== -->
+    <section class="screen" id="s4">
+      <details class="note" open>
+        <summary>视图注册与配置面板（复用既有 ViewOptionsPanel 机制）</summary>
+        <ul>
+          <li><code>builtInViewDefinitions</code> 新增第 5 个内置视图 <code>timelineViewDefinition</code>，沿用同一套 <code>requiredColumn</code> 与 <code>OptionsPanel</code> 协议，零主进程变更（<code>viewOptions</code> 为按视图类型分桶的 JSON 对象）。</li>
+          <li>日历与看板配置面板仅做增量字段扩充，旧视图配置全部自动向后兼容。</li>
+        </ul>
+      </details>
+
+      <div class="cfg-card" style="max-width: 1120px; margin-bottom: 16px;">
+        <h3>新建视图弹窗 · 内置 5 种视图</h3>
+        <div class="desc">与现有表格 / 画廊 / 日历 / 看板平级展示；没有日期列时「时间轴」与「日历」一致给出「需要至少一个日期列」提示。</div>
+        <div class="view-pick-grid">
+          <div class="view-pick"><span>⊞</span><span>表格</span></div>
+          <div class="view-pick"><span>▦</span><span>画廊</span></div>
+          <div class="view-pick"><span>◫</span><span>日历</span></div>
+          <div class="view-pick"><span>▥</span><span>看板</span></div>
+          <div class="view-pick on"><span>▬</span><span>时间轴</span><span class="badge-new">新增</span></div>
+        </div>
+      </div>
+
+      <div class="cfg-grid">
+        <div class="cfg-card">
+          <h3>时间轴设置（viewOptions.timeline）</h3>
+          <div class="desc">支持单范围日期列或双日期列，无需改造表结构。</div>
+          <div class="field-row">
+            <label>开始日期列（必填）</label>
+            <div class="fake-sel"><span>排期（含起止日期）</span><span>▾</span></div>
+          </div>
+          <div class="field-row">
+            <label>结束日期列（可选 · 覆盖或配合单日期列）</label>
+            <div class="fake-sel"><span style="color:var(--ink-3)">使用「排期」的结束日期</span><span>▾</span></div>
+          </div>
+          <div class="field-row">
+            <label>任务条配色依据</label>
+            <div class="fake-sel"><span>状态（单选）</span><span>▾</span></div>
+          </div>
+          <div class="field-row" style="margin-bottom:0">
+            <label>默认时间刻度</label>
+            <div class="seg"><button class="on">日</button><button>周</button><button>月</button><button>季</button></div>
+          </div>
+        </div>
+
+        <div class="cfg-card">
+          <h3>日历设置（viewOptions.calendar）</h3>
+          <div class="desc">新增默认视图粒度与周起始日，老配置默认月视图。</div>
+          <div class="field-row">
+            <label>日期列</label>
+            <div class="fake-sel"><span>截止日期</span><span>▾</span></div>
+          </div>
+          <div class="field-row">
+            <label>显示粒度</label>
+            <div class="seg"><button>月视图</button><button class="on">周视图</button></div>
+          </div>
+          <div class="field-row" style="margin-bottom:0">
+            <label>周起始日</label>
+            <div class="seg"><button class="on">周一</button><button>周日</button></div>
+          </div>
+        </div>
+
+        <div class="cfg-card">
+          <h3>看板设置（viewOptions.kanban）</h3>
+          <div class="desc">分组列放开为单选 / 复选框 / 日期 / 关联 / 公式枚举，并增加可选泳道。</div>
+          <div class="field-row">
+            <label>分组列（纵列）</label>
+            <div class="fake-sel"><span>截止日期 · 按智能时间桶</span><span>▾</span></div>
+          </div>
+          <div class="field-row">
+            <label>次级分组 · 泳道（可选）</label>
+            <div class="fake-sel"><span>优先级（单选）</span><span>▾</span></div>
+          </div>
+          <div class="field-row" style="margin-bottom:0">
+            <label>空列显示</label>
+            <div class="seg"><button class="on">显示空列</button><button>隐藏空列</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="tl-drag-tip" id="dragTip"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+// ==================== 通用壳层切换 ====================
+const modeBtn = document.getElementById("modeBtn");
+modeBtn.onclick = () => {
+  const html = document.documentElement;
+  const dark = html.getAttribute("data-mode") === "dark";
+  html.setAttribute("data-mode", dark ? "light" : "dark");
+  modeBtn.textContent = dark ? "切换暗色" : "切换浅色";
+};
+document.querySelectorAll("#rail button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#rail button").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    document.querySelectorAll(".screen").forEach(s => s.classList.remove("on"));
+    document.getElementById(btn.dataset.screen).classList.add("on");
+  };
+});
+
+let toastTimer;
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2000);
+}
+
+// ==================== 1. 时间轴视图交互引擎 ====================
+const BASE_DATE = new Date(2026, 10, 29); // 2026-11-29 (day 0)
+const TODAY_OFFSET = 4; // 2026-12-03
+function addDays(offset) {
+  const d = new Date(BASE_DATE.getFullYear(), BASE_DATE.getMonth(), BASE_DATE.getDate() + offset);
+  return d;
+}
+function fmtMD(offset) {
+  const d = addDays(offset);
+  return `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+}
+const ZOOM_CFG = {
+  day:     { colW: 40, days: 22, label: "2026 年 12 月" },
+  week:    { colW: 20, days: 42, label: "2026 年 12 月 – 2027 年 1 月" },
+  month:   { colW: 11, days: 76, label: "2026 Q4 – 2027 Q1" },
+  quarter: { colW: 6,  days: 120, label: "2026 Q4 – 2027 Q1" },
+};
+
+let tlState = {
+  zoom: "day",
+  showSide: true,
+  grouped: true,
+  colorByStatus: true,
+  collapsedGroups: new Set(),
+  unschedOpen: true,
+  rows: [
+    { id: "t1", title: "数据库视图架构调研", stage: "设计阶段", status: "已完成", color: "c-t1", start: 0, end: 3, progress: 100 },
+    { id: "t2", title: "批次 6 交互稿与视觉走查", stage: "设计阶段", status: "进行中", color: "c-t2", start: 3, end: 5, progress: 70 },
+    { id: "t3", title: "设计稿冻结里程碑", stage: "设计阶段", status: "待开始", color: "c-accent", start: 6, end: null, progress: 0 },
+    { id: "t4", title: "Timeline 时间轴引擎与拖拽", stage: "研发实现", status: "进行中", color: "c-t2", start: 5, end: 11, progress: 35 },
+    { id: "t5", title: "日历周视图（卡片 + 时间轴）", stage: "研发实现", status: "待开始", color: "c-t3", start: 8, end: 13, progress: 0 },
+    { id: "t6", title: "看板扩展分组与泳道", stage: "研发实现", status: "待开始", color: "c-t4", start: 10, end: 15, progress: 0 },
+    { id: "t7", title: "集成测试与文档发布", stage: "发布验收", status: "待开始", color: "c-t1", start: 15, end: 18, progress: 0 },
+    { id: "t8", title: "公测版本发布", stage: "发布验收", status: "待开始", color: "c-accent", start: 19, end: null, progress: 0 },
+    { id: "t9", title: "多选列看板分桶调研", stage: "设计阶段", status: "待开始", color: "c-t4", start: null, end: null, progress: 0 },
+    { id: "t10", title: "甘特依赖连线（后续迭代）", stage: "研发实现", status: "待开始", color: "c-t3", start: null, end: null, progress: 0 },
+  ],
+};
+
+function renderTimeline() {
+  const cfg = ZOOM_CFG[tlState.zoom];
+  document.getElementById("tlRangeTitle").textContent = cfg.label;
+  const sideEl = document.getElementById("tlSide");
+  sideEl.classList.toggle("collapsed", !tlState.showSide);
+
+  const scheduled = tlState.rows.filter(r => r.start !== null);
+  const unscheduled = tlState.rows.filter(r => r.start === null);
+
+  // 分组结构
+  const groups = tlState.grouped
+    ? ["设计阶段", "研发实现", "发布验收"].map(g => ({
+        name: g,
+        items: scheduled.filter(r => r.stage === g),
+      }))
+    : [{ name: null, items: scheduled }];
+
+  // 渲染左侧列表
+  let sideHtml = `<div class="tl-side-head"><span>任务</span><span>工期</span></div>`;
+  for (const g of groups) {
+    if (g.name) {
+      const collapsed = tlState.collapsedGroups.has(g.name);
+      sideHtml += `<div class="tl-side-group" data-grp="${g.name}"><span>${collapsed ? "▸" : "▾"}</span><span>${g.name}</span><span class="cnt">${g.items.length}</span></div>`;
+      if (collapsed) continue;
+    }
+    for (const r of g.items) {
+      const dur = r.end === null ? "里程碑" : `${r.end - r.start + 1}天`;
+      const dotColor = r.color === "c-t1" ? "var(--t1)" : r.color === "c-t2" ? "var(--t2)" : r.color === "c-t3" ? "var(--t3)" : r.color === "c-t4" ? "var(--t4)" : "var(--accent)";
+      sideHtml += `<div class="tl-side-row" data-row="${r.id}"><span class="dot" style="background:${dotColor}"></span><span class="name">${r.title}</span><span class="dur">${dur}</span></div>`;
+    }
+  }
+  sideHtml += `<button class="tl-side-add" id="tlSideAdd">+ 新建任务</button>`;
+  sideEl.innerHTML = sideHtml;
+  sideEl.querySelectorAll(".tl-side-group").forEach(el => {
+    el.onclick = () => {
+      const name = el.dataset.grp;
+      if (tlState.collapsedGroups.has(name)) tlState.collapsedGroups.delete(name);
+      else tlState.collapsedGroups.add(name);
+      renderTimeline();
+    };
+  });
+  sideEl.querySelector("#tlSideAdd")?.addEventListener("click", addTimelineRow);
+
+  // 渲染右侧画布
+  const totalW = cfg.days * cfg.colW;
+  const canvas = document.getElementById("tlCanvas");
+  canvas.style.width = `${totalW}px`;
+
+  // 表头上层（按月归组）
+  const monthBands = [];
+  for (let i = 0; i < cfg.days; i++) {
+    const d = addDays(i);
+    const key = `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
+    const last = monthBands[monthBands.length - 1];
+    if (last && last.key === key) last.count++;
+    else monthBands.push({ key, count: 1 });
+  }
+  let headTop = monthBands.map(b => `<div class="band" style="width:${b.count * cfg.colW}px">${b.key}</div>`).join("");
+
+  // 表头下层（刻度）
+  let headBot = "";
+  let gridCols = "";
+  if (tlState.zoom === "day") {
+    for (let i = 0; i < cfg.days; i++) {
+      const d = addDays(i);
+      const dow = d.getDay();
+      const wknd = dow === 0 || dow === 6;
+      const isToday = i === TODAY_OFFSET;
+      headBot += `<div class="tl-tick ${wknd ? "wknd" : ""} ${isToday ? "today" : ""}" style="width:${cfg.colW}px">${d.getDate()}</div>`;
+      gridCols += `<div class="tl-grid-col ${wknd ? "wknd" : ""}" style="width:${cfg.colW}px"></div>`;
+    }
+  } else if (tlState.zoom === "week") {
+    for (let i = 0; i < cfg.days; i += 7) {
+      const span = Math.min(7, cfg.days - i);
+      const isToday = TODAY_OFFSET >= i && TODAY_OFFSET < i + span;
+      headBot += `<div class="tl-tick ${isToday ? "today" : ""}" style="width:${span * cfg.colW}px">${fmtMD(i)} 周</div>`;
+      gridCols += `<div class="tl-grid-col" style="width:${span * cfg.colW}px"></div>`;
+    }
+  } else {
+    for (const b of monthBands) {
+      headBot += `<div class="tl-tick" style="width:${b.count * cfg.colW}px">${b.key.slice(6)}</div>`;
+      gridCols += `<div class="tl-grid-col" style="width:${b.count * cfg.colW}px"></div>`;
+    }
+  }
+
+  let lanesHtml = "";
+  for (const g of groups) {
+    if (g.name) {
+      lanesHtml += `<div class="tl-lane-group"></div>`;
+      if (tlState.collapsedGroups.has(g.name)) continue;
+    }
+    for (const r of g.items) {
+      const left = r.start * cfg.colW;
+      if (r.end === null) {
+        lanesHtml += `<div class="tl-lane"><div class="tl-mile" data-id="${r.id}" style="left:${left + cfg.colW / 2 - 6}px"><span class="diamond"></span><span class="lbl">${r.title}</span></div></div>`;
+      } else {
+        const w = Math.max(cfg.colW, (r.end - r.start + 1) * cfg.colW - 4);
+        const cls = tlState.colorByStatus ? r.color : "c-accent";
+        lanesHtml += `<div class="tl-lane"><div class="tl-bar ${cls}" data-id="${r.id}" style="left:${left + 2}px;width:${w}px">
+          <div class="prog" style="width:${r.progress}%"></div>
+          <span class="handle l" data-edge="l"></span>
+          <span class="lbl">${r.title}</span>
+          ${r.progress > 0 && w > 120 ? `<span class="pct">${r.progress}%</span>` : ""}
+          <span class="handle r" data-edge="r"></span>
+        </div></div>`;
+      }
+    }
+  }
+  lanesHtml += `<div style="height:36px"></div>`;
+
+  const todayX = TODAY_OFFSET * cfg.colW + cfg.colW / 2;
+  canvas.innerHTML = `
+    <div class="tl-head">
+      <div class="tl-head-top">${headTop}</div>
+      <div class="tl-head-bot">${headBot}</div>
+    </div>
+    <div class="tl-grid-bg">${gridCols}</div>
+    <div class="tl-today-line" style="left:${todayX}px"></div>
+    ${lanesHtml}
+  `;
+
+  // 绑定条形与里程碑拖拽
+  bindTimelineDrag(canvas, cfg.colW);
+
+  // 未排期抽屉
+  const unEl = document.getElementById("tlUnsched");
+  unEl.innerHTML = `
+    <div class="tl-unsched-head" id="tlUnToggle">
+      <span>${tlState.unschedOpen ? "▾" : "▸"}</span>
+      <span>未排期（${unscheduled.length} 条无日期记录）</span>
+      <span style="margin-left:auto;font-size:11.5px;color:var(--ink-3)">点击右侧按钮一键排入今天</span>
+    </div>
+    ${tlState.unschedOpen ? `<div class="tl-unsched-list">${
+      unscheduled.length
+        ? unscheduled.map(r => `<div class="tl-unsched-item"><span>${r.title}</span><button data-sched="${r.id}">排入今天</button></div>`).join("")
+        : `<span style="font-size:12px;color:var(--ink-3)">全部记录已排期</span>`
+    }</div>` : ""}
+  `;
+  unEl.querySelector("#tlUnToggle").onclick = () => { tlState.unschedOpen = !tlState.unschedOpen; renderTimeline(); };
+  unEl.querySelectorAll("[data-sched]").forEach(btn => {
+    btn.onclick = () => {
+      const row = tlState.rows.find(r => r.id === btn.dataset.sched);
+      if (row) {
+        row.start = TODAY_OFFSET;
+        row.end = TODAY_OFFSET + 2;
+        showToast(`已将「${row.title}」排期为 ${fmtMD(row.start)} → ${fmtMD(row.end)}`);
+        renderTimeline();
+      }
+    };
+  });
+}
+
+function bindTimelineDrag(canvas, colW) {
+  const tip = document.getElementById("dragTip");
+  canvas.querySelectorAll(".tl-bar, .tl-mile").forEach(el => {
+    el.onmousedown = e => {
+      e.preventDefault();
+      const row = tlState.rows.find(r => r.id === el.dataset.id);
+      if (!row) return;
+      const edge = e.target.dataset.edge || "move";
+      const startX = e.clientX;
+      const origStart = row.start;
+      const origEnd = row.end;
+      el.classList.add("dragging");
+
+      const onMove = ev => {
+        const delta = Math.round((ev.clientX - startX) / colW);
+        if (origEnd === null) {
+          row.start = Math.max(0, origStart + delta);
+        } else if (edge === "move") {
+          const span = origEnd - origStart;
+          row.start = Math.max(0, origStart + delta);
+          row.end = row.start + span;
+        } else if (edge === "l") {
+          row.start = Math.max(0, Math.min(origEnd, origStart + delta));
+        } else if (edge === "r") {
+          row.end = Math.max(origStart, origEnd + delta);
+        }
+        // 实时位置反馈
+        if (origEnd === null) {
+          el.style.left = `${row.start * colW + colW / 2 - 6}px`;
+          tip.textContent = `里程碑 · ${fmtMD(row.start)}`;
+        } else {
+          el.style.left = `${row.start * colW + 2}px`;
+          el.style.width = `${Math.max(colW, (row.end - row.start + 1) * colW - 4)}px`;
+          tip.textContent = `${fmtMD(row.start)} → ${fmtMD(row.end)} · ${row.end - row.start + 1} 天`;
+        }
+        tip.style.display = "block";
+        tip.style.left = `${ev.clientX + 12}px`;
+        tip.style.top = `${ev.clientY - 28}px`;
+      };
+      const onUp = () => {
+        document.removeEventListener("mousemove", onMove);
+        document.removeEventListener("mouseup", onUp);
+        tip.style.display = "none";
+        renderTimeline();
+      };
+      document.addEventListener("mousemove", onMove);
+      document.addEventListener("mouseup", onUp);
+    };
+  });
+}
+
+function addTimelineRow() {
+  const id = "t" + (tlState.rows.length + 1);
+  tlState.rows.push({ id, title: `新建排期任务 ${tlState.rows.length + 1}`, stage: "研发实现", status: "待开始", color: "c-accent", start: TODAY_OFFSET, end: TODAY_OFFSET + 3, progress: 0 });
+  showToast("已新建任务并排入今天起 4 天");
+  renderTimeline();
+}
+
+document.querySelectorAll("#tlZoomSeg button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#tlZoomSeg button").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    tlState.zoom = btn.dataset.zoom;
+    renderTimeline();
+  };
+});
+document.getElementById("tlSideToggle").onclick = function () {
+  tlState.showSide = !tlState.showSide;
+  this.classList.toggle("on", tlState.showSide);
+  renderTimeline();
+};
+document.getElementById("tlGroupToggle").onclick = function () {
+  tlState.grouped = !tlState.grouped;
+  this.classList.toggle("on", tlState.grouped);
+  renderTimeline();
+};
+document.getElementById("tlColorToggle").onclick = function () {
+  tlState.colorByStatus = !tlState.colorByStatus;
+  this.classList.toggle("on", tlState.colorByStatus);
+  renderTimeline();
+};
+document.getElementById("tlPrev").onclick = () => {
+  const wrap = document.getElementById("tlCanvasWrap");
+  wrap.scrollBy({ left: -240, behavior: "smooth" });
+};
+document.getElementById("tlNext").onclick = () => {
+  const wrap = document.getElementById("tlCanvasWrap");
+  wrap.scrollBy({ left: 240, behavior: "smooth" });
+};
+document.getElementById("tlTodayBtn").onclick = () => {
+  const wrap = document.getElementById("tlCanvasWrap");
+  wrap.scrollTo({ left: 0, behavior: "smooth" });
+  showToast("已定位至今天（12/03）");
+};
+document.getElementById("tlAddBtn").onclick = addTimelineRow;
+renderTimeline();
+
+// ==================== 2. 日历周视图交互 ====================
+const WEEK_DAYS = [
+  { idx: 0, dow: "周一", num: 30, md: "11/30", wknd: false, today: false },
+  { idx: 1, dow: "周二", num: 1,  md: "12/01", wknd: false, today: false },
+  { idx: 2, dow: "周三", num: 2,  md: "12/02", wknd: false, today: false },
+  { idx: 3, dow: "周四", num: 3,  md: "12/03", wknd: false, today: true  },
+  { idx: 4, dow: "周五", num: 4,  md: "12/04", wknd: false, today: false },
+  { idx: 5, dow: "周六", num: 5,  md: "12/05", wknd: true,  today: false },
+  { idx: 6, dow: "周日", num: 6,  md: "12/06", wknd: true,  today: false },
+];
+
+let calState = {
+  mode: "week", // week | month
+  timed: false,
+  weekShift: 0,
+  cards: [
+    { id: "c1", day: 0, title: "字段管理面板 Review", tag: "已完成", tc: "t1", time: "10:00 – 11:30", startH: 10, durH: 1.5 },
+    { id: "c2", day: 1, title: "相对日期筛选联调", tag: "已完成", tc: "t1", time: "14:00 – 16:00", startH: 14, durH: 2 },
+    { id: "c3", day: 3, title: "公式编辑器重构验收", tag: "进行中", tc: "t2", time: "09:30 – 11:00", startH: 9.5, durH: 1.5 },
+    { id: "c4", day: 3, title: "批次 6 视图设计评审", tag: "进行中", tc: "t2", time: "14:30 – 16:00", startH: 14.5, durH: 1.5 },
+    { id: "c5", day: 4, title: "Timeline 时间轴启动", tag: "待开始", tc: "t4", time: "10:00 – 12:00", startH: 10, durH: 2 },
+    { id: "c6", day: 5, title: "阅读《设计心理学》第 5 章", tag: "个人", tc: "t3", time: "15:00 – 17:00", startH: 15, durH: 2 },
+  ],
+};
+
+function renderCalendar() {
+  const titleEl = document.getElementById("calTitle");
+  const vp = document.getElementById("calViewport");
+  if (calState.mode === "month") {
+    titleEl.innerHTML = `2026 年 12 月`;
+    const headers = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"].map(d => `<div class="mo-hdr">${d}</div>`).join("");
+    let cells = "";
+    // 2026-12-01 是周二，补 11/30
+    const days = [{ n: 30, dim: true, idx: 0 }];
+    for (let d = 1; d <= 31; d++) days.push({ n: d, dim: false, idx: d });
+    for (let d = 1; d <= 3; d++) days.push({ n: d, dim: true, idx: 31 + d });
+    for (const cell of days) {
+      const evs = !cell.dim && cell.n <= 6 ? calState.cards.filter(c => c.day === cell.n) : (cell.dim && cell.n === 30 ? calState.cards.filter(c => c.day === 0) : []);
+      cells += `<div class="mo-cell ${!cell.dim && cell.n === 3 ? "today" : ""} ${cell.dim ? "dim" : ""}">
+        <span class="d">${cell.n}</span>
+        ${evs.map(e => `<div class="mo-pill">${e.title}</div>`).join("")}
+      </div>`;
+    }
+    vp.innerHTML = `<div class="mo-grid">${headers}${cells}</div>`;
+    return;
+  }
+
+  const weekNum = 49 + calState.weekShift;
+  titleEl.innerHTML = `2026 年 12 月 <span class="wk-tag">第 ${weekNum} 周 · 11/30 – 12/06</span>`;
+
+  const dayHdrs = WEEK_DAYS.map(d => `
+    <div class="wk-day-hdr ${d.wknd ? "wknd" : ""} ${d.today ? "today" : ""}">
+      <span class="dow">${d.dow}</span>
+      <span class="num">${d.num}</span>
+    </div>
+  `).join("");
+
+  const spanBand = `
+    <div class="wk-span-band">
+      <div class="wk-span-row">
+        <div class="wk-span-bar" style="grid-column: 2 / span 4;">数据库第 5–6 批迭代开发（12/01 – 12/04）</div>
+        <div class="wk-span-bar t2" style="grid-column: 6 / span 2;">周末整理</div>
+      </div>
+    </div>
+  `;
+
+  if (!calState.timed) {
+    // 日程卡片周视图（纯日期列）
+    const cols = WEEK_DAYS.map(d => {
+      const list = calState.cards.filter(c => c.day === d.idx);
+      return `<div class="wk-day-col ${d.wknd ? "wknd" : ""}" data-day="${d.idx}">
+        ${list.map(c => `
+          <div class="wk-card" draggable="true" data-cid="${c.id}">
+            <div class="t">${c.title}</div>
+            <div class="meta"><span class="tag ${c.tc}">${c.tag}</span></div>
+          </div>
+        `).join("")}
+        <button class="wk-col-add" data-add-day="${d.idx}">+ 新建</button>
+      </div>`;
+    }).join("");
+    vp.innerHTML = `<div class="wk-card-head">${dayHdrs}</div>${spanBand}<div class="wk-card-grid">${cols}</div>`;
+
+    // 跨列拖拽改期
+    let dragCid = null;
+    vp.querySelectorAll(".wk-card").forEach(el => {
+      el.ondragstart = () => { dragCid = el.dataset.cid; };
+    });
+    vp.querySelectorAll(".wk-day-col").forEach(col => {
+      col.ondragover = e => { e.preventDefault(); col.classList.add("drag-over"); };
+      col.ondragleave = () => col.classList.remove("drag-over");
+      col.ondrop = e => {
+        e.preventDefault();
+        col.classList.remove("drag-over");
+        const card = calState.cards.find(c => c.id === dragCid);
+        const day = Number(col.dataset.day);
+        if (card && card.day !== day) {
+          card.day = day;
+          showToast(`已将「${card.title}」改期到 ${WEEK_DAYS[day].md}`);
+          renderCalendar();
+        }
+      };
+    });
+    vp.querySelectorAll("[data-add-day]").forEach(btn => {
+      btn.onclick = () => {
+        const day = Number(btn.dataset.addDay);
+        calState.cards.push({ id: "c" + (calState.cards.length + 1), day, title: "新建日程事项", tag: "待开始", tc: "t4", time: "11:00 – 12:00", startH: 11, durH: 1 });
+        renderCalendar();
+      };
+    });
+  } else {
+    // 含时间日期列：小时时间轴周视图（08:00 - 18:00）
+    const hours = Array.from({ length: 10 }, (_, i) => i + 8);
+    const axis = hours.map(h => `<div class="wk-hour-lbl">${String(h).padStart(2, "0")}:00</div>`).join("");
+    const cols = WEEK_DAYS.map(d => {
+      const list = calState.cards.filter(c => c.day === d.idx);
+      const lines = hours.map(() => `<div class="wk-hour-line"></div>`).join("");
+      const evs = list.map(c => {
+        const top = (c.startH - 8) * 52;
+        const h = Math.max(36, c.durH * 52 - 4);
+        const cls = c.tc === "t1" ? "t1" : c.tc === "t2" ? "t2" : "";
+        return `<div class="wk-timed-ev ${cls}" style="top:${top}px;height:${h}px"><div class="tm">${c.time}</div><div class="tt">${c.title}</div></div>`;
+      }).join("");
+      const nowLine = d.today ? `<div class="wk-now-line" style="top:${(11.3 - 8) * 52}px"></div>` : "";
+      return `<div class="wk-time-col ${d.wknd ? "wknd" : ""}">${lines}${evs}${nowLine}</div>`;
+    }).join("");
+    vp.innerHTML = `
+      <div class="wk-time-wrap">
+        <div style="border-right:1px solid var(--line-1);border-bottom:1px solid var(--line-1)"></div>
+        <div class="wk-card-head">${dayHdrs}</div>
+        <div class="wk-time-allday-lbl">跨天</div>
+        ${spanBand}
+      </div>
+      <div class="wk-time-scroll">
+        <div class="wk-time-axis">${axis}</div>
+        <div class="wk-time-cols">${cols}</div>
+      </div>
+    `;
+  }
+}
+
+document.querySelectorAll("#calModeSeg button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#calModeSeg button").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    calState.mode = btn.dataset.mode;
+    renderCalendar();
+  };
+});
+document.querySelectorAll("#calDateTypeSeg button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#calDateTypeSeg button").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    calState.timed = btn.dataset.timed === "1";
+    if (calState.mode !== "week") {
+      calState.mode = "week";
+      document.querySelectorAll("#calModeSeg button").forEach(b => b.classList.toggle("on", b.dataset.mode === "week"));
+    }
+    renderCalendar();
+  };
+});
+document.getElementById("calPrev").onclick = () => { calState.weekShift--; renderCalendar(); };
+document.getElementById("calNext").onclick = () => { calState.weekShift++; renderCalendar(); };
+document.getElementById("calToday").onclick = () => { calState.weekShift = 0; renderCalendar(); };
+renderCalendar();
+
+// ==================== 3. 看板扩展分组 + 泳道 ====================
+const KB_GROUPS = {
+  status: {
+    label: "状态（单选）",
+    readonly: false,
+    buckets: [
+      { key: "待开始", label: "待开始", tc: "neu" },
+      { key: "进行中", label: "进行中", tc: "t2" },
+      { key: "已完成", label: "已完成", tc: "t1" },
+    ],
+    get: c => c.status,
+    set: (c, v) => { c.status = v; if (v === "已完成") c.done = true; },
+  },
+  done: {
+    label: "完成（复选框）",
+    readonly: false,
+    buckets: [
+      { key: "false", label: "未完成", tc: "t4" },
+      { key: "true",  label: "已完成", tc: "t1" },
+    ],
+    get: c => String(c.done),
+    set: (c, v) => { c.done = v === "true"; },
+  },
+  dueBucket: {
+    label: "截止日期（智能时间桶）",
+    readonly: false,
+    buckets: [
+      { key: "overdue", label: "已逾期", tc: "t5", sub: "< 12/03" },
+      { key: "week",    label: "本周内", tc: "t2", sub: "12/03–12/06" },
+      { key: "next",    label: "下周及以后", tc: "t3", sub: "≥ 12/07" },
+      { key: "none",    label: "无日期", tc: "neu", sub: "—" },
+    ],
+    get: c => c.dueBucket,
+    set: (c, v) => {
+      c.dueBucket = v;
+      c.dueText = v === "overdue" ? "12/01" : v === "week" ? "12/05" : v === "next" ? "12/12" : "无日期";
+    },
+  },
+  project: {
+    label: "所属项目（关联列）",
+    readonly: false,
+    buckets: [
+      { key: "数据库 2.0", label: "↗ 数据库 2.0", tc: "t2" },
+      { key: "编辑器体验", label: "↗ 编辑器体验", tc: "t3" },
+      { key: "未关联",    label: "未关联", tc: "neu" },
+    ],
+    get: c => c.project,
+    set: (c, v) => { c.project = v; },
+  },
+  priorityFormula: {
+    label: "优先级（公式列 · 只读）",
+    readonly: true,
+    buckets: [
+      { key: "高", label: "高", tc: "t5" },
+      { key: "中", label: "中", tc: "t4" },
+      { key: "低", label: "低", tc: "neu" },
+    ],
+    get: c => c.priorityFormula,
+    set: () => {},
+  },
+};
+
+let kbState = {
+  by: "status",
+  swimlane: false,
+  hideEmpty: false,
+  cards: [
+    { id: "k1", title: "时间轴视图拖拽引擎", status: "进行中", done: false, dueBucket: "week", dueText: "12/05", project: "数据库 2.0", priorityFormula: "高", swim: "高优先" },
+    { id: "k2", title: "日历周视图双模式适配", status: "待开始", done: false, dueBucket: "next", dueText: "12/10", project: "数据库 2.0", priorityFormula: "高", swim: "高优先" },
+    { id: "k3", title: "看板按日期/复选框/关联分列", status: "待开始", done: false, dueBucket: "next", dueText: "12/12", project: "数据库 2.0", priorityFormula: "中", swim: "常规" },
+    { id: "k4", title: "公式编辑器语法高亮优化", status: "已完成", done: true, dueBucket: "overdue", dueText: "12/01", project: "数据库 2.0", priorityFormula: "高", swim: "高优先" },
+    { id: "k5", title: "底部留白排版走查", status: "进行中", done: false, dueBucket: "week", dueText: "12/04", project: "编辑器体验", priorityFormula: "中", swim: "常规" },
+    { id: "k6", title: "官网文档数据库章节润色", status: "待开始", done: false, dueBucket: "none", dueText: "无日期", project: "未关联", priorityFormula: "低", swim: "常规" },
+  ],
+};
+
+function renderCardHtml(c, readonly) {
+  return `<div class="kb-card ${c.done ? "done" : ""} ${readonly ? "readonly-drag" : ""}" ${readonly ? "" : 'draggable="true"'} data-kid="${c.id}">
+    <div class="top">
+      <button class="kb-chk ${c.done ? "on" : ""}" data-toggle-done="${c.id}">${c.done ? "✓" : ""}</button>
+      <div class="title">${c.title}</div>
+    </div>
+    <div class="fields">
+      <span class="tag neu">${c.dueText}</span>
+      ${c.project !== "未关联" ? `<span class="tag t2">${c.project}</span>` : ""}
+    </div>
+  </div>`;
+}
+
+function renderColsHtml(buckets, items, readonly, swimKey = "") {
+  const shown = kbState.hideEmpty ? buckets.filter(b => items.some(c => KB_GROUPS[kbState.by].get(c) === b.key)) : buckets;
+  return `<div class="kb-cols">${shown.map(b => {
+    const list = items.filter(c => KB_GROUPS[kbState.by].get(c) === b.key);
+    return `<div class="kb-col" data-bucket="${b.key}" data-swim="${swimKey}">
+      <div class="kb-col-head">
+        <span class="tag ${b.tc}">${b.label}</span>
+        <span class="cnt">${list.length}</span>
+        ${b.sub ? `<span class="sub">${b.sub}</span>` : ""}
+      </div>
+      ${list.map(c => renderCardHtml(c, readonly)).join("")}
+      ${readonly ? "" : `<button class="kb-add" data-add-bucket="${b.key}" data-add-swim="${swimKey}">+ 新建卡片</button>`}
+    </div>`;
+  }).join("")}</div>`;
+}
+
+function renderKanban() {
+  const cfg = KB_GROUPS[kbState.by];
+  document.getElementById("kbActivePill").textContent = `分组 · ${cfg.label.split("（")[0]}`;
+  document.getElementById("kbSubBar").innerHTML = `
+    <span style="font-size:12px;color:var(--ink-2)">当前分组：<b>${cfg.label}</b></span>
+    ${kbState.swimlane ? `<span class="tag neu">泳道 · 优先级</span>` : ""}
+    ${cfg.readonly ? `<span class="kb-readonly-pill">公式分组 · 仅查看（禁用跨列拖拽改值）</span>` : `<span style="margin-left:auto;font-size:11.5px;color:var(--ink-3)">支持拖拽卡片跨列自动回写字段值</span>`}
+  `;
+
+  const board = document.getElementById("kbBoard");
+  if (!kbState.swimlane) {
+    board.innerHTML = renderColsHtml(cfg.buckets, kbState.cards, cfg.readonly);
+  } else {
+    const swims = ["高优先", "常规"];
+    board.innerHTML = swims.map(sw => {
+      const list = kbState.cards.filter(c => c.swim === sw);
+      return `<div class="kb-swim">
+        <div class="kb-swim-head"><span>▾</span><span class="tag ${sw === "高优先" ? "t5" : "neu"}">${sw}</span><span style="font:11.5px var(--mono);color:var(--ink-3)">${list.length}</span></div>
+        <div class="kb-swim-body">${renderColsHtml(cfg.buckets, list, cfg.readonly, sw)}</div>
+      </div>`;
+    }).join("");
+  }
+
+  // 勾选完成
+  board.querySelectorAll("[data-toggle-done]").forEach(btn => {
+    btn.onclick = e => {
+      e.stopPropagation();
+      const card = kbState.cards.find(c => c.id === btn.dataset.toggleDone);
+      if (card) { card.done = !card.done; renderKanban(); }
+    };
+  });
+
+  // 跨列拖拽
+  if (!cfg.readonly) {
+    let dragKid = null;
+    board.querySelectorAll(".kb-card").forEach(el => {
+      el.ondragstart = () => { dragKid = el.dataset.kid; };
+    });
+    board.querySelectorAll(".kb-col").forEach(col => {
+      col.ondragover = e => { e.preventDefault(); col.classList.add("drag-over"); };
+      col.ondragleave = () => col.classList.remove("drag-over");
+      col.ondrop = e => {
+        e.preventDefault();
+        col.classList.remove("drag-over");
+        const card = kbState.cards.find(c => c.id === dragKid);
+        if (!card) return;
+        const target = col.dataset.bucket;
+        const swim = col.dataset.swim;
+        cfg.set(card, target);
+        if (swim) card.swim = swim;
+        const bLabel = cfg.buckets.find(b => b.key === target)?.label ?? target;
+        showToast(`已将「${card.title}」移至「${bLabel}」`);
+        renderKanban();
+      };
+    });
+    board.querySelectorAll("[data-add-bucket]").forEach(btn => {
+      btn.onclick = () => {
+        const c = { id: "k" + (kbState.cards.length + 1), title: `新建任务 ${kbState.cards.length + 1}`, status: "待开始", done: false, dueBucket: "week", dueText: "12/05", project: "数据库 2.0", priorityFormula: "中", swim: btn.dataset.addSwim || "常规" };
+        cfg.set(c, btn.dataset.addBucket);
+        kbState.cards.push(c);
+        renderKanban();
+      };
+    });
+  }
+}
+
+document.querySelectorAll("#kbGroupSeg button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#kbGroupSeg button").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    kbState.by = btn.dataset.by;
+    renderKanban();
+  };
+});
+document.getElementById("kbSwimToggle").onclick = function () {
+  kbState.swimlane = !kbState.swimlane;
+  this.classList.toggle("on", kbState.swimlane);
+  renderKanban();
+};
+document.getElementById("kbHideEmptyToggle").onclick = function () {
+  kbState.hideEmpty = !kbState.hideEmpty;
+  this.classList.toggle("on", kbState.hideEmpty);
+  renderKanban();
+};
+renderKanban();
+</script>
+</body>
+</html>

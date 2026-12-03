@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库 · AI / MCP 工具聊天渲染视图设计稿</title>
+<style>
+  /* tokens：暖纸主题（与 packages/themes/src/tokens.css 保持一致） */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-faint: hsla(22,58%,42%,.06); --accent-text: #a05236;
+    --ok: #61795f; --ok-soft: #e5ede2;
+    --info: #5c7d99; --info-soft: #e2ebf3;
+    --warn: #a38c4d; --warn-soft: #f6efd6;
+    --danger: #b0564d; --danger-soft: #f6e3e0;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 8px 20px -14px rgba(120,100,70,.16);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-faint: hsla(22,62%,65%,.08); --accent-text: hsl(22 66% 70%);
+    --ok: #8cab87; --ok-soft: #243023;
+    --info: #83aecf; --info-soft: #1e2a35;
+    --warn: #c4a458; --warn-soft: #302917;
+    --danger: #d97e66; --danger-soft: #34201a;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.45);
+  }
+  :root {
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; background: none; border: 0; outline: none; cursor: pointer; }
+
+  /* 壳层 */
+  .ctrl { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sub { font-size: 12px; color: var(--ink-3); }
+  .ctrl .sp { flex: 1; }
+  .ctrl .mode { height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .ctrl .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  .layout { display: grid; grid-template-columns: 236px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 12px 10px 4px; font-size: 11.5px; color: var(--ink-3); }
+  .rail .grp:first-child { padding-top: 2px; }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 16px; }
+
+  .stage { padding: 24px 36px 88px; min-width: 0; }
+  .screen { display: none; max-width: 820px; }
+  .screen.on { display: block; }
+
+  details.note { margin-bottom: 18px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 9px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计原则 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 12px 32px; }
+  details.note li { margin: 4px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+  details.note code { font: 11.5px var(--mono); background: var(--bg-surface); padding: 1px 5px; border-radius: 4px; }
+
+  /* 模拟聊天画布 */
+  .chat-paper { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 14px; padding: 22px 26px; box-shadow: var(--shadow-card); display: flex; flex-direction: column; gap: 14px; }
+  .user-msg { align-self: flex-end; max-width: 82%; background: var(--bg-hover); color: var(--ink-1); padding: 9px 14px; border-radius: 14px 14px 4px 14px; font-size: 13px; }
+  .ai-text { color: var(--ink-1); font-size: 13.5px; line-height: 1.7; }
+  .ai-text code { font: 12px var(--mono); background: var(--bg-hover); padding: 1px 5px; border-radius: 4px; }
+
+  /* 1. 默认轻过程行（read 工具 & 成功试跑折叠态） */
+  .quiet-step { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink-3); padding: 3px 0; }
+  .quiet-step button { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); padding: 2px 6px; border-radius: 6px; transition: background .15s, color .15s; }
+  .quiet-step button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .quiet-step .st-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
+  .quiet-step .st-dot.muted { background: var(--ink-3); opacity: .5; }
+  .quiet-step .st-dot.err { background: var(--danger); }
+  .quiet-step .meta { font: 11.5px var(--mono); color: var(--ink-3); }
+
+  /* 2. @tau/chat-ui ToolCard 风格结果卡 */
+  .tcard { border: 1px solid var(--line-1); border-radius: 11px; background: var(--bg-surface); overflow: hidden; }
+  .tcard.err { border-color: color-mix(in srgb, var(--danger) 35%, var(--line-1)); }
+  .tcard.danger { border-color: color-mix(in srgb, var(--danger) 30%, var(--line-1)); }
+  .tcard-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; flex-wrap: wrap; }
+  .tcard-head.clickable { cursor: pointer; }
+  .tcard-head.clickable:hover { background: var(--bg-hover); }
+  .tcard-icon { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 12px; flex: none; }
+  .tcard-icon.ok { background: var(--ok-soft); color: var(--ok); }
+  .tcard-icon.info { background: var(--info-soft); color: var(--info); }
+  .tcard-icon.accent { background: var(--accent-soft); color: var(--accent-text); }
+  .tcard-icon.danger { background: var(--danger-soft); color: var(--danger); }
+  .tcard-title { font-size: 13px; font-weight: 500; color: var(--ink-1); }
+  .tcard-sub { font-size: 12px; color: var(--ink-3); }
+  .tcard-sp { flex: 1; }
+
+  .badge { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 99px; font-size: 11px; font-weight: 500; white-space: nowrap; }
+  .badge.ok { background: var(--ok-soft); color: var(--ok); }
+  .badge.info { background: var(--info-soft); color: var(--info); }
+  .badge.warn { background: var(--warn-soft); color: var(--warn); }
+  .badge.danger { background: var(--danger-soft); color: var(--danger); }
+  .badge.neu { background: var(--bg-hover); color: var(--ink-2); }
+
+  .open-link { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border-radius: 7px; font-size: 11.5px; font-weight: 500; color: var(--accent-text); background: var(--accent-faint); transition: background .15s; }
+  .open-link:hover { background: var(--accent-soft); }
+
+  .tcard-body { border-top: 1px solid var(--line-2); padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 9px; }
+  .tcard-body.hidden, .preview-stack.hidden { display: none; }
+  .preview-stack { display: flex; flex-direction: column; gap: 8px; }
+
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line-2); font-size: 11.5px; color: var(--ink-2); background: var(--bg-surface); }
+  .pill b { color: var(--ink-1); font-weight: 500; }
+  .pill.auto { border-color: color-mix(in srgb, var(--accent) 30%, var(--line-1)); color: var(--accent-text); background: var(--accent-faint); }
+
+  /* 纯纸底迷你代码与预览表（不加灰底） */
+  .code-box { border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 11px; font: 12px/1.55 var(--mono); color: var(--ink-1); white-space: pre-wrap; background: var(--bg-surface); }
+  .err-box { border-radius: 8px; padding: 8px 11px; font-size: 12px; background: var(--danger-soft); color: var(--danger); line-height: 1.5; }
+  .err-box code { font: 11.5px var(--mono); }
+
+  .mini-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .mini-tbl th { text-align: left; font-weight: 500; color: var(--ink-3); font-size: 11px; padding: 4px 8px 5px 0; border-bottom: 1px solid var(--line-2); }
+  .mini-tbl td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--line-2); color: var(--ink-1); }
+  .mini-tbl tr:last-child td { border-bottom: 0; }
+  .mini-tbl .mono { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); }
+
+  .diff-list { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+  .diff-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line-2); }
+  .diff-row:last-child { border-bottom: 0; }
+  .diff-row .act { font: 11px var(--mono); width: 34px; text-align: center; border-radius: 4px; padding: 1px 0; flex: none; }
+  .diff-row .act.add { background: var(--ok-soft); color: var(--ok); }
+  .diff-row .act.upd { background: var(--info-soft); color: var(--info); }
+  .diff-row .act.del { background: var(--danger-soft); color: var(--danger); }
+  .diff-row .name { font-weight: 500; color: var(--ink-1); }
+  .diff-row .chg { color: var(--ink-2); margin-left: auto; font-size: 11.5px; }
+
+  /* 审批态卡片 */
+  .approve-bar { display: flex; align-items: center; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line-2); }
+  .btn-pri { height: 28px; padding: 0 12px; border-radius: 7px; font-size: 12px; font-weight: 500; background: var(--accent); color: var(--ink-inverse); }
+  .btn-danger { height: 28px; padding: 0 12px; border-radius: 7px; font-size: 12px; font-weight: 500; background: var(--danger); color: var(--ink-inverse); }
+  .btn-sec { height: 28px; padding: 0 12px; border-radius: 7px; font-size: 12px; color: var(--ink-2); border: 1px solid var(--line-1); }
+  .btn-sec:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  /* 工具总览表 */
+  .spec-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 12px; overflow: hidden; }
+  .spec-tbl th, .spec-tbl td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line-2); }
+  .spec-tbl th { font-size: 11.5px; color: var(--ink-3); font-weight: 500; }
+  .spec-tbl tr:last-child td { border-bottom: 0; }
+  .spec-tbl code { font: 11.5px var(--mono); color: var(--ink-1); }
+
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--ink-1); color: var(--ink-inverse); padding: 7px 14px; border-radius: 9px; font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .2s; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<header class="ctrl">
+  <h1>数据库 · AI / MCP 工具聊天渲染视图设计稿</h1>
+  <span class="sub">遵循「过程轻、结果重 · 失败才默认展开 · 纯纸底」原则</span>
+  <span class="sp"></span>
+  <button class="mode" id="modeBtn">切换暗色</button>
+</header>
+
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">聊天渲染视图</div>
+    <button class="on" data-screen="s1"><span class="n">01</span>查询试跑与纠错闭环</button>
+    <button data-screen="s2"><span class="n">02</span>数据表增 / 改 / 删卡片</button>
+    <button data-screen="s3"><span class="n">03</span>工具清单与渲染策略</button>
+  </nav>
+
+  <main class="stage">
+    <!-- ==================== 01. 查询试跑闭环 ==================== -->
+    <section class="screen on" id="s1">
+      <details class="note" open>
+        <summary>QueryDatabaseToolRenderer（覆盖 run / create / update_query_database）</summary>
+        <ul>
+          <li><b>读工具保持沉默</b>：<code>list_data_tables</code> / <code>read_data_table</code> 不建独立卡片，沿用默认一行淡墨折叠，不抢正文注意力。</li>
+          <li><b>试跑失败默认展开，成功默认折叠</b>：第 1 次试跑报错时直接摊开错误行与原因；AI 修正后再试跑通过，自动收起为单行（点击可展开源码与纯纸迷你预览表）。</li>
+          <li><b>落库结果轻而可点</b>：<code>create_query_database</code> / <code>update_query_database</code> 展示表名、DSL/JS 徽标、验证命中行数与「打开查询 ↗」一键跳转，源码与预览表按需展开。</li>
+        </ul>
+      </details>
+
+      <div class="chat-paper">
+        <div class="user-msg">帮我建一个实时查询数据库，汇总本周未完成的待办和近期到期的书单任务</div>
+
+        <!-- 中间只读探测：默认淡墨一行 -->
+        <div class="quiet-step">
+          <span class="st-dot muted"></span>
+          <button onclick="showToast('展开默认只读折叠详情')">已查看数据表目录（4 张普通表 · 2 张查询表）</button>
+          <span class="meta">list_data_tables</span>
+        </div>
+
+        <!-- 试跑 1：失败，默认展开 -->
+        <div class="tcard err">
+          <div class="tcard-head clickable" data-toggle="run1">
+            <span class="tcard-icon danger">!</span>
+            <span class="tcard-title">试跑查询失败</span>
+            <span class="badge danger">DSL 解析错误</span>
+            <span class="tcard-sp"></span>
+            <span class="tcard-sub">收起 ▴</span>
+          </div>
+          <div class="tcard-body" id="run1">
+            <div class="err-box">第 3 行：来源 <code>todos</code> 不存在字段 <code>deadline</code>，可用日期字段为 <code>dueAt</code>。</div>
+            <div class="code-box">TABLE title AS "事项", deadline AS "截止", completed AS "完成"
+FROM todos
+WHERE completed == false AND deadline &lt;= today() + 7d</div>
+          </div>
+        </div>
+
+        <!-- 试跑 2：成功，默认折叠为极轻一行，点击可展开预览 -->
+        <div class="tcard">
+          <div class="tcard-head clickable" data-toggle="run2">
+            <span class="tcard-icon ok">✓</span>
+            <span class="tcard-title">试跑查询通过</span>
+            <span class="badge ok">命中 12 行 · 3 列</span>
+            <span class="badge neu">DSL</span>
+            <span class="tcard-sp"></span>
+            <span class="tcard-sub">点击展开预览 ▾</span>
+          </div>
+          <div class="tcard-body hidden" id="run2">
+            <div class="code-box">TABLE title AS "事项", dueAt AS "截止", listId AS "清单"
+FROM todos
+WHERE completed == false AND dueAt &lt;= today() + 7d
+SORT dueAt ASC</div>
+            <table class="mini-tbl">
+              <thead><tr><th>事项</th><th>截止</th><th>清单</th></tr></thead>
+              <tbody>
+                <tr><td>批次 6 视图代码审查</td><td class="mono">2026-12-03</td><td>研发</td></tr>
+                <tr><td>官网文档同步</td><td class="mono">2026-12-04</td><td>研发</td></tr>
+                <tr><td>阅读《设计心理学》</td><td class="mono">2026-12-06</td><td>阅读</td></tr>
+              </tbody>
+            </table>
+            <div class="tcard-sub">仅预览前 3 行，共 12 行 · 依赖来源：todos</div>
+          </div>
+        </div>
+
+        <!-- 落库卡片：create_query_database -->
+        <div class="tcard">
+          <div class="tcard-head">
+            <span class="tcard-icon accent">⊞</span>
+            <span class="tcard-title">已创建实时查询「本周待办总览」</span>
+            <span class="badge ok">已验证 · 12 行</span>
+            <span class="badge neu">DSL · v1</span>
+            <span class="tcard-sp"></span>
+            <button class="open-link" onclick="showToast('跳转至 database-detail（实时查询页）')">打开查询 ↗</button>
+          </div>
+          <div class="tcard-body">
+            <div class="pills">
+              <span class="pill">来源 <b>todos</b></span>
+              <span class="pill">列 <b>事项 · 截止 · 清单</b></span>
+              <span class="pill">自动刷新 <b>跨日/变动实时更新</b></span>
+            </div>
+            <button style="align-self:flex-start;font-size:11.5px;color:var(--ink-3)" data-toggle="q1preview">展开源码与结果预览 ▾</button>
+            <div class="preview-stack hidden" id="q1preview">
+              <div class="code-box">TABLE title AS "事项", dueAt AS "截止", listId AS "清单"
+FROM todos
+WHERE completed == false AND dueAt &lt;= today() + 7d
+SORT dueAt ASC</div>
+              <table class="mini-tbl">
+                <thead><tr><th>事项</th><th>截止</th><th>清单</th></tr></thead>
+                <tbody>
+                  <tr><td>批次 6 视图代码审查</td><td class="mono">2026-12-03</td><td>研发</td></tr>
+                  <tr><td>官网文档同步</td><td class="mono">2026-12-04</td><td>研发</td></tr>
+                  <tr><td>阅读《设计心理学》</td><td class="mono">2026-12-06</td><td>阅读</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="ai-text">已为你创建实时查询数据库「本周待办总览」，并在沙箱试跑验证通过（当前命中 12 条待办）。点上方「打开查询」即可按表格、看板或日历查看。</div>
+      </div>
+    </section>
+
+    <!-- ==================== 02. 普通表增/改/删操作卡片 ==================== -->
+    <section class="screen" id="s2">
+      <details class="note" open>
+        <summary>DataTableOperationRenderer（覆盖建表 / 写行 / 加列 / 删行 / 删列 / 删表）</summary>
+        <ul>
+          <li><b>统一结构</b>：头部 = 语义图标 + 动词与表名 + 数量徽标 +「打开数据库 ↗」；主体 = 紧凑摘要 pills + 按需展开的变更清单（最多展示前 5 条，不刷屏）。</li>
+          <li><b>自动新建选项透明可见</b>：当 AI 写入单选/多选触发自动建选项（选项 A）时，在摘要里用暖橙浅胶囊标注 <code>自动新增选项：加急</code>，用户一眼知情。</li>
+          <li><b>删除态清晰且克制</b>：使用柔和暖红徽标标出删除数量与受影响条目名称，不搞惊悚全红背景。</li>
+        </ul>
+      </details>
+
+      <div class="chat-paper">
+        <!-- 1. 建表 -->
+        <div class="tcard">
+          <div class="tcard-head">
+            <span class="tcard-icon ok">＋</span>
+            <span class="tcard-title">已新建数据表「2026 书单」</span>
+            <span class="badge ok">5 列 · 3 行</span>
+            <span class="tcard-sp"></span>
+            <button class="open-link" onclick="showToast('跳转至 database-detail：2026 书单')">打开数据库 ↗</button>
+          </div>
+          <div class="tcard-body">
+            <div class="pills">
+              <span class="pill"><b>书名</b> 文本</span>
+              <span class="pill"><b>状态</b> 单选</span>
+              <span class="pill"><b>截止日期</b> 日期</span>
+              <span class="pill"><b>总页数</b> 数字</span>
+              <span class="pill"><b>评分</b> 评分</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. 写入/更新行（含自动创建选项） -->
+        <div class="tcard">
+          <div class="tcard-head clickable" data-toggle="opUpsert">
+            <span class="tcard-icon info">✎</span>
+            <span class="tcard-title">已更新「2026 书单」</span>
+            <span class="badge info">新增 2 行 · 更新 1 行</span>
+            <span class="tcard-sp"></span>
+            <button class="open-link" onclick="event.stopPropagation();showToast('跳转至 database-detail：2026 书单')">打开数据库 ↗</button>
+          </div>
+          <div class="tcard-body" id="opUpsert">
+            <div class="pills">
+              <span class="pill auto">自动新增选项 · 状态：<b>重读中</b></span>
+            </div>
+            <div class="diff-list">
+              <div class="diff-row"><span class="act add">新增</span><span class="name">卡片笔记写作法</span><span class="chg">状态=在读 · 截止=2026-12-15</span></div>
+              <div class="diff-row"><span class="act add">新增</span><span class="name">设计心理学</span><span class="chg">状态=重读中 · 总页数=342</span></div>
+              <div class="diff-row"><span class="act upd">更新</span><span class="name">乡土中国</span><span class="chg">状态 → 读完 · 评分 → 5</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. 新增公式列 -->
+        <div class="tcard">
+          <div class="tcard-head">
+            <span class="tcard-icon accent">ƒ</span>
+            <span class="tcard-title">已为「2026 书单」新增 1 列</span>
+            <span class="badge neu">公式 · 输出数字</span>
+            <span class="tcard-sp"></span>
+            <button class="open-link" onclick="showToast('跳转至 database-detail：2026 书单')">打开数据库 ↗</button>
+          </div>
+          <div class="tcard-body">
+            <div class="code-box">剩余天数 = dateDiff(today(), [截止日期], "day")</div>
+          </div>
+        </div>
+
+        <!-- 4. 删除行（带暖红语义 + 明细） -->
+        <div class="tcard danger">
+          <div class="tcard-head">
+            <span class="tcard-icon danger">−</span>
+            <span class="tcard-title">已从「2026 书单」删除 2 行</span>
+            <span class="badge danger">删除行</span>
+            <span class="tcard-sp"></span>
+            <button class="open-link" onclick="showToast('跳转至 database-detail：2026 书单')">打开数据库 ↗</button>
+          </div>
+          <div class="tcard-body">
+            <div class="diff-list">
+              <div class="diff-row"><span class="act del">删除</span><span class="name">测试草稿条目 A</span><span class="chg">含关联清理</span></div>
+              <div class="diff-row"><span class="act del">删除</span><span class="name">重复导入条目 B</span><span class="chg">rowId: r-9f2a</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. 删除数据表 -->
+        <div class="tcard danger">
+          <div class="tcard-head">
+            <span class="tcard-icon danger">×</span>
+            <span class="tcard-title">已删除数据表「临时导入草稿」</span>
+            <span class="badge danger">删除表 · 原 14 行</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 03. 工具清单与渲染策略 ==================== -->
+    <section class="screen" id="s3">
+      <details class="note" open>
+        <summary>10 个工具与仅 2 个自定义渲染器（克制不膨胀）</summary>
+        <ul>
+          <li>所有工具统一归入 <code>data-table-tools</code>，读工具 <code>risk: "read"</code>，增/改/删工具 <code>risk: "write"</code>（在手动审批模式下写/删会自动触发确认）。</li>
+          <li>只注册 <b>2 个</b>高复用聊天渲染器：<code>QueryDatabaseToolRenderer</code>（3 个查询工具）与 <code>DataTableOperationRenderer</code>（6 个普通表写/删工具）；<code>list_data_tables</code> 与 <code>read_data_table</code> 保留默认淡墨折叠。</li>
+        </ul>
+      </details>
+
+      <table class="spec-tbl">
+        <thead>
+          <tr>
+            <th>工具名</th>
+            <th>Risk</th>
+            <th>用途</th>
+            <th>聊天渲染视图</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><code>list_data_tables</code></td><td><span class="badge neu">read</span></td><td>列出普通表与查询表（含 kind/revision）</td><td>默认淡墨折叠</td></tr>
+          <tr><td><code>read_data_table</code></td><td><span class="badge neu">read</span></td><td>读普通表（支持 rowId/options）或查询表源码</td><td>默认淡墨折叠</td></tr>
+          <tr><td><code>run_query_database</code></td><td><span class="badge neu">read</span></td><td>沙箱试跑 DSL/JS，返回错误或预览行</td><td><code>QueryDatabaseToolRenderer</code>（成功折叠/失败展开）</td></tr>
+          <tr><td><code>create_query_database</code></td><td><span class="badge warn">write</span></td><td>默认试跑通过后新建独立实时查询表</td><td><code>QueryDatabaseToolRenderer</code>（带打开查询 ↗）</td></tr>
+          <tr><td><code>update_query_database</code></td><td><span class="badge warn">write</span></td><td>带 expectedRevision 与试跑校验更新查询定义</td><td><code>QueryDatabaseToolRenderer</code>（带打开查询 ↗）</td></tr>
+          <tr><td><code>create_data_table</code></td><td><span class="badge warn">write</span></td><td>新建普通数据表与初始行列（自动归一化值）</td><td><code>DataTableOperationRenderer</code>（带打开数据库 ↗）</td></tr>
+          <tr><td><code>upsert_data_table_rows</code></td><td><span class="badge warn">write</span></td><td>新增或按 rowId 更新行（自动建单选选项）</td><td><code>DataTableOperationRenderer</code></td></tr>
+          <tr><td><code>add_data_table_columns</code></td><td><span class="badge warn">write</span></td><td>增量加列（含公式列解析校验）</td><td><code>DataTableOperationRenderer</code></td></tr>
+          <tr><td><code>delete_data_table_rows</code></td><td><span class="badge danger">write</span></td><td>按 rowId 列表删除行（自动同步双向关联）</td><td><code>DataTableOperationRenderer</code>（暖红删行明细）</td></tr>
+          <tr><td><code>delete_data_table_columns</code></td><td><span class="badge danger">write</span></td><td>按列 id 删除非主列（保留主列保护）</td><td><code>DataTableOperationRenderer</code>（暖红删列明细）</td></tr>
+          <tr><td><code>delete_data_table</code></td><td><span class="badge danger">write</span></td><td>删除独立数据库条目（走既有延迟回收链路）</td><td><code>DataTableOperationRenderer</code>（暖红删表卡片）</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const modeBtn = document.getElementById("modeBtn");
+modeBtn.onclick = () => {
+  const html = document.documentElement;
+  const dark = html.getAttribute("data-mode") === "dark";
+  html.setAttribute("data-mode", dark ? "light" : "dark");
+  modeBtn.textContent = dark ? "切换暗色" : "切换浅色";
+};
+
+document.querySelectorAll("#rail button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#rail button").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    document.querySelectorAll(".screen").forEach(s => s.classList.remove("on"));
+    document.getElementById(btn.dataset.screen).classList.add("on");
+  };
+});
+
+document.querySelectorAll("[data-toggle]").forEach(el => {
+  el.onclick = () => {
+    const target = document.getElementById(el.dataset.toggle);
+    if (!target) return;
+    target.classList.toggle("hidden");
+  };
+});
+
+let toastTimer;
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 1800);
+}
+</script>
+</body>
+</html>
