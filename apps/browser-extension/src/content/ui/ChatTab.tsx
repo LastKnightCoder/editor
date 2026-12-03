@@ -217,8 +217,7 @@ const ConversationMessage = memo(function ConversationMessage({
                   title={t("saveNote")}
                   className="size-[26px] [&_svg]:size-3.5"
                   onClick={() => {
-                    controller.appendToNote(stripCites(text));
-                    showToast(chatTranslator.t("toast.noteSaved"));
+                    void controller.appendToNote(stripCites(text));
                   }}
                 >
                   <NotebookPen strokeWidth={1.75} />

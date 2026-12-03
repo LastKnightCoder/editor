@@ -40,6 +40,7 @@ export interface BackgroundMethods {
   "connect.after-launch": { params: void; result: ConnectionStatus };
   /** 透传给 Tau（ai.run.*、chat.*、models.list、note.save、note.open） */
   rpc: { params: { method: string; params?: unknown }; result: unknown };
+  "note.append": { params: { url: string; markdown: string }; result: void };
   "annotations.load": { params: { url: string }; result: WebAnnotation[] };
   "annotations.save": {
     params: { url: string; title: string; items: WebAnnotation[] };

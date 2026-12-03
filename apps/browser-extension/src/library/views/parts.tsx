@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ArrowUpRight, Copy } from "lucide-react";
+import { ArrowUpRight, Copy, Layers } from "lucide-react";
 import {
   HIGHLIGHT_COLORS,
   type HighlightColor,
@@ -8,7 +8,7 @@ import {
 } from "@tau/shared/browser-companion";
 import { cn, toast } from "@tau/ui";
 import { HIGHLIGHT_HEX } from "../../content/page/highlights";
-import { formatTime, openPage } from "../helpers";
+import { formatTime, openCard, openPage } from "../helpers";
 import { useLibraryI18n, libraryTranslator } from "../i18n";
 
 export function SiteMark({ host, className }: { host: string; className?: string }) {
@@ -73,15 +73,19 @@ export function Badge({ tone, children }: { tone: "warn" | "ok"; children: React
   );
 }
 
-/** 一条标注：色条 + 原文 + 批注；悬停出现「在原页定位」「复制」 */
+/** 一条标注：色条 + 原文 + 批注；悬停出现「转为卡片」「在原页定位」「复制」 */
 export function AnnotationItem({
   url,
   item,
   footer,
+  onToCard,
+  busy,
 }: {
   url: string;
   item: WebAnnotation;
   footer?: ReactNode;
+  onToCard?: () => void;
+  busy?: boolean;
 }) {
   const context = useLibraryI18n();
   const { t } = context;
@@ -106,9 +110,33 @@ export function AnnotationItem({
             {item.note}
           </p>
         )}
-        <div className="text-tau-sm text-ink-3 mt-1.5 flex items-center gap-3">
+        <div className="text-tau-sm text-ink-3 mt-1.5 flex flex-wrap items-center gap-3">
           {footer ?? <span>{formatTime(item.createdAt, context)}</span>}
-          <span className="flex gap-3 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+          {item.cardId !== undefined && (
+            <button
+              type="button"
+              onClick={() => {
+                const cardId = item.cardId;
+                if (cardId) openCard(cardId, item.connectionId);
+              }}
+              className="bg-ok-soft text-ok text-tau-tiny rounded-tau-sm inline-flex items-center gap-0.5 px-1.5 py-0.5 font-medium hover:underline"
+            >
+              {t("cardBadge", { id: item.cardId })}
+              <ArrowUpRight size={10} strokeWidth={2} />
+            </button>
+          )}
+          <span className="flex flex-wrap items-center gap-3 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+            {onToCard && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onToCard}
+                className="text-accent-text inline-flex items-center gap-1 font-medium hover:underline"
+              >
+                <Layers size={12} strokeWidth={1.85} />
+                {t("toCard")}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => openPage(url, item.id)}

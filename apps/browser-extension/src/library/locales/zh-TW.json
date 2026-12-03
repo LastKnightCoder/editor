@@ -90,5 +90,21 @@
   "archive.notebook": "Notebook",
   "archive.ai": "AI 剪藏",
   "archive.quick": "快速剪藏",
-  "archive.translated": "中文版"
+  "archive.translated": "中文版",
+  "toCard": "轉為卡片",
+  "toCard.done": "已轉為卡片",
+  "toCard.failed": "轉為卡片失敗",
+  "toCard.offline": "連上 Tau 後可轉為卡片",
+  "cardBadge": "卡片 #{{id}}",
+  "excerptCardsSection": "由本頁劃線轉成的卡片",
+  "page.toNote": "彙總到筆記",
+  "page.toNoteCount": "彙總 {{count}} 則到筆記",
+  "page.copyMd": "複製為 Markdown",
+  "page.copyMdCount": "複製 {{count}} 則為 Markdown",
+  "page.toNoteDone": "已將 {{count}} 則標註彙總到頁面筆記",
+  "page.copiedMd": "已複製 {{count}} 則標註為 Markdown",
+  "page.noMatchingAnnotations": "沒有符合條件的標註",
+  "source": "來源：",
+  "page.copyFailed": "未能複製 Markdown，請重試",
+  "page.appendFailed": "無法寫入本頁筆記，請檢查擴充功能儲存空間後重試"
 }

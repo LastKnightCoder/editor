@@ -9,6 +9,9 @@ import {
   HIGHLIGHT_COLORS,
   LIBRARY_PAGE_LIMIT,
   LIBRARY_SORTS,
+  WEB_HIGHLIGHT_HASH,
+  type AnnotationToCardParams,
+  type AnnotationToCardResult,
   type HighlightColor,
   type LibraryFeedItem,
   type LibraryList,
@@ -21,10 +24,12 @@ import {
 } from "@tau/shared/browser-companion";
 import { WEB_EXCERPT_SOURCE, type Excerpt } from "@/entity/excerpt/types";
 import { normalizeWebPageUrl, parseWebPagePayload, WEB_PAGE_LIMITS } from "@/entity/excerpt/web";
+import type { SqliteRow } from "../../types/table";
 import databaseModule from "../database";
 import { broadcastDatabaseChange } from "../database-notifications";
 import ExcerptTable, { WEB_EXCERPT_SYNCED_EVENT } from "../tables/excerpt";
 import CardTable from "../tables/card";
+import EntityLineageTable from "../tables/entity-lineage";
 import WebPageTable from "../tables/web-page";
 import { contentExecutor } from "../../services/content-execution";
 import { assertContentNodes } from "@tau/plugins/content-input";
@@ -52,14 +57,49 @@ const toWebAnchor = (anchor: unknown): WebAnchor | null => {
     : null;
 };
 
-const toAnnotation = (row: Excerpt): WebAnnotation => ({
+const connectionIdOf = (db: Database.Database) =>
+  databaseModule.commandConnection(basename(db.name)).connectionId;
+
+function findCardIdsForExcerpts(db: Database.Database, ids: number[], latestOnly = false) {
+  const result = new Map<number, number[]>();
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    const batch = ids.slice(offset, offset + 500);
+    const rows = db
+      .prepare(
+        `SELECT l.src_id AS excerpt_id, ${latestOnly ? "MAX(c.id)" : "c.id"} AS card_id
+         FROM entity_lineage l JOIN cards c ON c.id = CAST(l.dst_id AS INTEGER)
+        WHERE l.src_kind = 'excerpt' AND l.dst_kind = 'card' AND l.relation = 'excerpt_of'
+          AND l.src_id IN (${batch.map(() => "?").join(",")})
+        ${latestOnly ? "GROUP BY l.src_id" : "ORDER BY c.id DESC"}`
+      )
+      .all(...batch.map(String)) as SqliteRow[];
+    for (const row of rows) {
+      const id = Number(row.excerpt_id);
+      const cards = result.get(id) ?? [];
+      cards.push(Number(row.card_id));
+      result.set(id, cards);
+    }
+  }
+  return result;
+}
+
+const toAnnotation = (row: Excerpt, connectionId: string, cardIds?: number[]): WebAnnotation => ({
   id: row.externalId,
   color: toHighlightColor(row.color),
   text: row.quote,
   note: row.note,
   anchor: toWebAnchor(row.anchor),
   createdAt: row.sourceTime ?? row.createTime,
+  connectionId,
+  ...(cardIds?.length ? { cardId: cardIds[0], cardIds } : {}),
 });
+
+export function assertAnnotationCardOpen(cardId: number, connectionId: unknown): void {
+  const db = currentDatabase();
+  if (connectionId !== connectionIdOf(db)) throw new Error("资料库已切换，请刷新标注");
+  if (!db.prepare("SELECT 1 FROM cards WHERE id = ?").get(cardId))
+    throw new Error("卡片已删除，请刷新标注");
+}
 
 const requirePageUrl = (url: unknown): string => {
   const pageUrl = normalizeWebPageUrl(url as string);
@@ -68,11 +108,18 @@ const requirePageUrl = (url: unknown): string => {
 };
 
 export function listAnnotations(url: unknown): WebAnnotation[] {
-  return ExcerptTable.listWebPage(currentDatabase(), requirePageUrl(url)).map(toAnnotation);
+  const db = currentDatabase();
+  const rows = ExcerptTable.listWebPage(db, requirePageUrl(url));
+  const cards = findCardIdsForExcerpts(
+    db,
+    rows.map(row => row.id)
+  );
+  const connectionId = connectionIdOf(db);
+  return rows.map(row => toAnnotation(row, connectionId, cards.get(row.id)));
 }
 
 /** 写入时 source_title 用页面显示名：用户起过名就一直用它，网页标题只记进 web_page */
-export function syncAnnotations(payload: unknown): { ok: true } {
+export function syncAnnotations(payload: unknown): { ok: true; connectionId: string } {
   const db = currentDatabase();
   const { url, title, inputs } = parseWebPagePayload(payload);
   db.transaction(() => {
@@ -85,7 +132,7 @@ export function syncAnnotations(payload: unknown): { ok: true } {
     );
   })();
   databaseModule.notifyExternalWrite(WEB_EXCERPT_SYNCED_EVENT);
-  return { ok: true };
+  return { ok: true, connectionId: connectionIdOf(db) };
 }
 
 // ———————— 伴读库 ————————
@@ -143,15 +190,22 @@ export function listLibraryFeed(raw: unknown): LibraryList<LibraryFeedItem> {
   const color = (HIGHLIGHT_COLORS as readonly unknown[]).includes(value.color)
     ? (value.color as HighlightColor)
     : undefined;
-  const { items, total } = WebPageTable.listFeed(currentDatabase(), {
+  const db = currentDatabase();
+  const { items, total } = WebPageTable.listFeed(db, {
     ...paging(value),
     color,
     noted: value.noted === true,
     query: optionalText(value.query),
   });
+  const cards = findCardIdsForExcerpts(
+    db,
+    items.map(row => row.id),
+    true
+  );
+  const connectionId = connectionIdOf(db);
   return {
     items: items.map(row => ({
-      ...toAnnotation(row),
+      ...toAnnotation(row, connectionId, cards.get(row.id)),
       url: row.sourceKey,
       title: row.sourceTitle,
     })),
@@ -214,4 +268,93 @@ export async function saveNote(raw: unknown): Promise<{ cardId: number }> {
   databaseModule.notifyExternalWrite("create-card");
   broadcastDatabaseChange("card:updated", basename(db.name), { cardId: card.id });
   return { cardId: card.id };
+}
+
+const paragraph = (value: string) => ({ type: "paragraph", children: [text(value)] });
+
+/** 单条网页标注转为卡片（对齐 PDF / 微信读书：引用块原文 + 批注正文 + 可回跳出处，记 excerpt_of 谱系） */
+export async function annotationToCard(raw: unknown): Promise<AnnotationToCardResult> {
+  const params = (raw ?? {}) as Partial<AnnotationToCardParams>;
+  const url = requirePageUrl(params.url);
+  const annotationId = params.annotationId;
+  if (typeof annotationId !== "string" || !annotationId.trim() || annotationId.length > 100)
+    throw new Error("标注 ID 无效");
+  const pageTitle =
+    typeof params.title === "string"
+      ? params.title.trim().slice(0, WEB_PAGE_LIMITS.titleChars)
+      : "";
+  const db = currentDatabase();
+  const connectionId = connectionIdOf(db);
+  if (params.connectionId !== undefined && params.connectionId !== connectionId)
+    throw new Error("资料库已切换，请刷新标注");
+  const readExcerpt = () => {
+    const row = ExcerptTable.findByExternal(db, WEB_EXCERPT_SOURCE, [annotationId]);
+    if (!row || row.isDeleted || row.sourceKey !== url)
+      throw new Error("标注尚未同步或已删除，请刷新后重试");
+    if (
+      (params.text !== undefined && params.text !== row.quote) ||
+      (params.note !== undefined && params.note.trim() !== row.note)
+    )
+      throw new Error("标注内容已变化，请刷新后重试");
+    return row;
+  };
+  if (
+    (params.text !== undefined && typeof params.text !== "string") ||
+    (params.note !== undefined && typeof params.note !== "string")
+  )
+    throw new Error("标注文字无效");
+  const excerpt = readExcerpt();
+  const quote = toWebAnchor(excerpt.anchor)?.quote.exact || excerpt.quote;
+  const note = excerpt.note;
+  if (!quote.trim() && !note.trim()) throw new Error("这条标注没有可转的文字");
+
+  const displayTitle = WebPageTable.previewTouchTitle(db, url, pageTitle) || url;
+  const locateUrl = `${url}#${WEB_HIGHLIGHT_HASH}=${encodeURIComponent(annotationId)}`;
+
+  const nodes: unknown[] = [];
+  if (quote) {
+    nodes.push({ type: "blockquote", children: quote.split(/\r?\n/).map(paragraph) });
+  }
+  if (note) nodes.push(...note.split(/\r?\n/).map(paragraph));
+  nodes.push({
+    type: "paragraph",
+    children: [
+      text("—— 网页 · "),
+      { type: "link", url: locateUrl, children: [text(displayTitle)] },
+      text(""),
+    ],
+  });
+
+  assertContentNodes(nodes);
+  const document = (await contentExecutor.execute({
+    operation: "prepare-content",
+    input: { nodes },
+  })) as Pick<IContent, "content" | "contracts">;
+
+  if (!db.open || databaseModule.getCurrentDatabase() !== db)
+    throw new Error("准备卡片期间资料库已切换，请重新操作");
+
+  const card = db.transaction(() => {
+    const latest = readExcerpt();
+    const latestTitle = WebPageTable.touch(db, url, pageTitle) || url;
+    if (
+      latest.id !== excerpt.id ||
+      latest.quote !== excerpt.quote ||
+      latest.note !== note ||
+      (toWebAnchor(latest.anchor)?.quote.exact || latest.quote) !== quote ||
+      latestTitle !== displayTitle
+    )
+      throw new Error("标注或网页标题已变化，请重试");
+    const created = CardTable.createCard(db, { ...document, count: 0, tags: [], isTop: false });
+    EntityLineageTable.record(db, {
+      src: { kind: "excerpt", id: latest.id },
+      dst: { kind: "card", id: created.id },
+      relation: "excerpt_of",
+    });
+    return created;
+  })();
+
+  databaseModule.notifyExternalWrite("create-card");
+  broadcastDatabaseChange("card:updated", basename(db.name), { cardId: card.id });
+  return { cardId: card.id, connectionId };
 }

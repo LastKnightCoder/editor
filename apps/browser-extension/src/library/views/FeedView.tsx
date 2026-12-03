@@ -1,7 +1,7 @@
 import { Highlighter, Search } from "lucide-react";
-import { HIGHLIGHT_COLORS } from "@tau/shared/browser-companion";
+import { HIGHLIGHT_COLORS, type LibraryFeedItem } from "@tau/shared/browser-companion";
 import { FilterPill, Input } from "@tau/ui";
-import { useLibraryFeed, type FeedFilter } from "../queries";
+import { useAnnotationToCard, useLibraryFeed, type FeedFilter } from "../queries";
 import { AnnotationItem, Dot, EmptyState, LoadMore } from "./parts";
 import { formatTime } from "../helpers";
 import { useLibraryI18n } from "../i18n";
@@ -25,8 +25,18 @@ export function FeedView({
   const context = useLibraryI18n();
   const { t, locale } = context;
   const feed = useLibraryFeed(filter, online);
+  const toCard = useAnnotationToCard(online);
   const items = feed.data?.pages.flatMap(page => page.items) ?? [];
   const total = feed.data?.pages[0]?.total ?? 0;
+
+  const handleToCard = (item: LibraryFeedItem) =>
+    toCard.convert({
+      url: item.url,
+      annotationId: item.id,
+      connectionId: item.connectionId,
+      text: item.text,
+      note: item.note,
+    });
 
   return (
     <main className="bg-surface min-h-0 flex-1 overflow-y-auto">
@@ -95,6 +105,8 @@ export function FeedView({
                 url={item.url}
                 item={item}
                 footer={<span>{formatTime(item.createdAt, context)}</span>}
+                busy={toCard.busy.has(item.id)}
+                onToCard={() => void handleToCard(item)}
               />
             </div>
           ))

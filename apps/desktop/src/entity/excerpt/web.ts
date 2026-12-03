@@ -87,14 +87,15 @@ export function parseWebPagePayload(raw: unknown): WebPageExcerpts {
     const id = str(item.id, "id", 100);
     if (!id) throw new Error("标注 id 不能为空");
     const quote = str(item.text, "text", WEB_PAGE_LIMITS.quoteChars).trim();
-    if (!quote) continue;
+    const note = item.note == null ? "" : str(item.note, "note", WEB_PAGE_LIMITS.noteChars).trim();
+    if (!quote && !note) continue;
     if (!(HIGHLIGHT_COLORS as readonly unknown[]).includes(item.color)) {
       throw new Error("标注颜色无效");
     }
     inputs.push({
       externalId: id,
       quote,
-      note: item.note == null ? "" : str(item.note, "note", WEB_PAGE_LIMITS.noteChars).trim(),
+      note,
       location: "",
       url: webExcerptUrl(url, id),
       anchor: parseAnchor(item.anchor),

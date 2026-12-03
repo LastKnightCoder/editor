@@ -70,8 +70,7 @@ export function QuickBubble() {
           <BubbleAction
             icon={NotebookPen}
             onClick={() => {
-              controller.appendToNote(stripCites(bubble.text));
-              showToast(actionsTranslator.t("toast.noteSaved"));
+              void controller.appendToNote(stripCites(bubble.text));
             }}
           >
             {t("quick.saveNote")}

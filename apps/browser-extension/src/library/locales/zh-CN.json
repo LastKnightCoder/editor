@@ -90,5 +90,21 @@
   "archive.notebook": "Notebook",
   "archive.ai": "AI 剪藏",
   "archive.quick": "快速剪藏",
-  "archive.translated": "中文版"
+  "archive.translated": "中文版",
+  "toCard": "转为卡片",
+  "toCard.done": "已转为卡片",
+  "toCard.failed": "转为卡片失败",
+  "toCard.offline": "连上 Tau 后可转为卡片",
+  "cardBadge": "卡片 #{{id}}",
+  "excerptCardsSection": "由本页划线转成的卡片",
+  "page.toNote": "汇总到笔记",
+  "page.toNoteCount": "汇总 {{count}} 条到笔记",
+  "page.copyMd": "复制为 Markdown",
+  "page.copyMdCount": "复制 {{count}} 条为 Markdown",
+  "page.toNoteDone": "已将 {{count}} 条标注汇总到页面笔记",
+  "page.copiedMd": "已复制 {{count}} 条标注为 Markdown",
+  "page.noMatchingAnnotations": "没有符合条件的标注",
+  "source": "来源：",
+  "page.copyFailed": "未能复制 Markdown，请重试",
+  "page.appendFailed": "无法写入本页笔记，请检查扩展存储后重试"
 }

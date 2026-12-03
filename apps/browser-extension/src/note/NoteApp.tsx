@@ -16,9 +16,10 @@ import {
   noteSavedKey,
   type NoteMeta,
   type SavedNote,
+  type PendingExcerpt,
 } from "../shared/note-storage";
 import { callBackground, extensionStorage, useCompanionStatus } from "../shared/extension-page";
-import { EMPTY_NOTE, isEmptyNote, loadDraft, notePreview, takePending } from "./draft";
+import { EMPTY_NOTE, isEmptyNote, loadDraft, notePreview, appendPending } from "./draft";
 import { getNoteKit, markdownToNodes } from "./kit";
 import { useNoteI18n, noteTranslator, noteErrorText } from "./i18n";
 
@@ -47,6 +48,7 @@ export function NoteApp() {
   const editorRef = useRef<SlateEditor | null>(null);
   const valueRef = useRef<Descendant[]>(EMPTY_NOTE);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const savingRef = useRef(false);
   const kit = useMemo(() => getNoteKit(), []);
   useEffect(() => {
     document.title = t("title");
@@ -55,34 +57,40 @@ export function NoteApp() {
   const persist = useCallback((value: Descendant[]) => {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
+      timer.current = undefined;
       void extensionStorage.set(noteDraftKey(pageUrl), value);
       void touchMeta();
     }, SAVE_DEBOUNCE_MS);
   }, []);
 
-  /** 把待追加的片段接到编辑器末尾；编辑器还没就绪时留在队列里，就绪后再取 */
   const drainPending = useCallback(async () => {
-    if (!editorRef.current) return;
-    const nodes = await takePending(extensionStorage, pageUrl, markdownToNodes);
-    const editor = editorRef.current;
-    if (!nodes?.length || !editor) return;
-    SlateEditor.withoutNormalizing(editor, () => {
-      if (isEmptyNote(editor.children)) {
-        Transforms.removeNodes(editor, { at: [0] });
-        Transforms.insertNodes(editor, nodes, { at: [0] });
-      } else {
-        Transforms.insertNodes(editor, nodes, { at: [editor.children.length] });
-      }
-    });
+    if (!editorRef.current || savingRef.current) return;
+    try {
+      const pending = await extensionStorage.get<PendingExcerpt[]>(notePendingKey(pageUrl));
+      const editor = editorRef.current;
+      if (!pending?.length || !editor || savingRef.current) return;
+      const draft = appendPending(editor.children, pending, markdownToNodes);
+      await callBackground("note.commitPending", {
+        url: pageUrl,
+        expected: pending,
+        title: pageTitle,
+        draft,
+      });
+    } catch (cause) {
+      toast.error(noteErrorText(cause, "readFailed"));
+    }
   }, []);
 
   useEffect(() => {
+    let observedDraft: Descendant[] | undefined;
+    let disposed = false;
     void (async () => {
       const [draft, savedNotes] = await Promise.all([
         loadDraft(extensionStorage, pageUrl),
         extensionStorage.get<SavedNote[]>(noteSavedKey(pageUrl)),
       ]);
-      const value = draft;
+      if (disposed) return;
+      const value = observedDraft ?? draft;
       valueRef.current = value;
       setEmpty(isEmptyNote(value));
       setInitial(value);
@@ -90,19 +98,59 @@ export function NoteApp() {
     })().catch(cause => setLoadError({ cause }));
     const onChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area !== "local") return;
-      if (changes[notePendingKey(pageUrl)]?.newValue) void drainPending();
+      const queue = changes[notePendingKey(pageUrl)];
+      const updated = changes[noteDraftKey(pageUrl)]?.newValue as Descendant[] | undefined;
+      if (updated) {
+        observedDraft = updated;
+        const editor = editorRef.current;
+        if (editor && JSON.stringify(editor.children) !== JSON.stringify(updated)) {
+          const oldQueue = queue?.oldValue as PendingExcerpt[] | undefined;
+          const remaining = queue?.newValue as PendingExcerpt[] | undefined;
+          const consumed =
+            oldQueue && remaining ? oldQueue.slice(0, oldQueue.length - remaining.length) : [];
+          // 另一笔记窗口提交汇总时，保住本窗口尚未落盘的键入。
+          const merged =
+            timer.current && consumed.length
+              ? appendPending(editor.children, consumed, markdownToNodes)
+              : updated;
+          if (consumed.length || !timer.current) {
+            clearTimeout(timer.current);
+            timer.current = undefined;
+            const length = editor.children.length;
+            const appendOnly =
+              JSON.stringify(editor.children) === JSON.stringify(merged.slice(0, length));
+            SlateEditor.withoutNormalizing(editor, () => {
+              if (appendOnly) {
+                Transforms.insertNodes(editor, merged.slice(length), { at: [length] });
+              } else {
+                for (let i = length - 1; i >= 0; i--) Transforms.removeNodes(editor, { at: [i] });
+                Transforms.insertNodes(editor, merged, { at: [0] });
+              }
+            });
+            valueRef.current = editor.children;
+            if (merged !== updated) persist(editor.children);
+            setEmpty(isEmptyNote(merged));
+          }
+        } else if (!editor) setInitial(updated);
+      }
+      if (Array.isArray(queue?.newValue) && queue.newValue.length) void drainPending();
       const nextSaved = changes[noteSavedKey(pageUrl)];
       if (nextSaved) setSaved((nextSaved.newValue as SavedNote[] | undefined) ?? []);
     };
     chrome.storage.onChanged.addListener(onChanged);
-    return () => chrome.storage.onChanged.removeListener(onChanged);
-  }, [drainPending]);
+    return () => {
+      disposed = true;
+      editorRef.current = null;
+      chrome.storage.onChanged.removeListener(onChanged);
+    };
+  }, [drainPending, persist]);
 
   const ready = status.state === "ready";
 
   const save = async () => {
     const content = valueRef.current;
     if (isEmptyNote(content) || !ready || saving) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       const result = await callBackground<NoteSaveResult>(COMPANION_METHODS.noteSave, {
@@ -117,18 +165,26 @@ export function NoteApp() {
       await extensionStorage.set(noteSavedKey(pageUrl), next);
       await touchMeta();
       setSaved(next);
+      const current = editorRef.current?.children ?? valueRef.current;
+      const savedPrefix =
+        JSON.stringify(current.slice(0, content.length)) === JSON.stringify(content);
+      const rest = savedPrefix ? current.slice(content.length) : current;
+      const draft = rest.length ? rest : EMPTY_NOTE;
       clearTimeout(timer.current);
-      await extensionStorage.set(noteDraftKey(pageUrl), EMPTY_NOTE);
-      valueRef.current = EMPTY_NOTE;
-      setEmpty(true);
-      setInitial(EMPTY_NOTE);
+      timer.current = undefined;
+      await extensionStorage.set(noteDraftKey(pageUrl), draft);
+      valueRef.current = draft;
+      setEmpty(isEmptyNote(draft));
+      setInitial(draft);
       editorRef.current = null;
       setEditorKey(key => key + 1);
       toast.success(noteTranslator.t("saved"));
     } catch (error) {
       toast.error(noteErrorText(error, "saveFailed"));
     } finally {
+      savingRef.current = false;
       setSaving(false);
+      void drainPending();
     }
   };
 

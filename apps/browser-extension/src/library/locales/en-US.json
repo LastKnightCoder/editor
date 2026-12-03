@@ -90,5 +90,21 @@
   "archive.notebook": "Notebook",
   "archive.ai": "AI Clip",
   "archive.quick": "Quick Clip",
-  "archive.translated": "Translated"
+  "archive.translated": "Translated",
+  "toCard": "Make a card",
+  "toCard.done": "Card created",
+  "toCard.failed": "Could not create card",
+  "toCard.offline": "Connect to Tau to create a card",
+  "cardBadge": "Card #{{id}}",
+  "excerptCardsSection": "Cards from highlights",
+  "page.toNote": "Send to note",
+  "page.toNoteCount": "Send {{count}} to note",
+  "page.copyMd": "Copy as Markdown",
+  "page.copyMdCount": "Copy {{count}} as Markdown",
+  "page.toNoteDone": "Added {{count}} annotations to page notes",
+  "page.copiedMd": "Copied {{count}} annotations as Markdown",
+  "page.noMatchingAnnotations": "No matching annotations",
+  "source": "Source:",
+  "page.copyFailed": "Could not copy Markdown. Please try again.",
+  "page.appendFailed": "Could not write to page notes. Check extension storage and try again."
 }

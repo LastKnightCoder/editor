@@ -7,7 +7,7 @@ import {
 } from "@tau/shared/browser-companion";
 import { toast } from "@tau/ui";
 import { callBackground } from "../shared/extension-page";
-import { libraryTranslator, type LibraryLocale } from "./i18n";
+import { libraryTranslator, libraryErrorText, type LibraryLocale } from "./i18n";
 
 /** 打开原网页；带标注 id 时伴读滚到那条标注 */
 export const openPage = (url: string, annotationId?: string) =>
@@ -15,10 +15,10 @@ export const openPage = (url: string, annotationId?: string) =>
     url: annotationId ? `${url}#${WEB_HIGHLIGHT_HASH}=${encodeURIComponent(annotationId)}` : url,
   });
 
-export const openCard = (cardId: number) =>
-  void callBackground(COMPANION_METHODS.noteOpen, { cardId })
+export const openCard = (cardId: number, connectionId?: string) =>
+  void callBackground(COMPANION_METHODS.noteOpen, { cardId, connectionId })
     .then(() => toast.success(libraryTranslator.t("opened")))
-    .catch(() => toast.error(libraryTranslator.t("disconnected")));
+    .catch(error => toast.error(libraryErrorText(error, "disconnected")));
 
 export const openArchive = (params: ClipOpenParams) =>
   void callBackground(COMPANION_METHODS.clipOpen, params)

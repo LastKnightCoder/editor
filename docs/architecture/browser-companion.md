@@ -52,7 +52,7 @@
 | ------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
 | `chat`        | `ai.run.*`、`chat.history` / `chat.sessions` / `chat.session` / `chat.delete` / `chat.open`、`models.list`              | 必需                                 |
 | `annotations` | `annotations.list` / `annotations.sync`，伴读库的 `library.pages` / `library.sites` / `library.feed` / `library.rename` | 必需                                 |
-| `notes`       | `note.save` / `note.open`、`clip.targets` / `clip.uploadImage` / `clip.start` / `clip.open`                             | 必需                                 |
+| `notes`       | `note.save` / `note.open`、`annotations.toCard`、`clip.targets` / `clip.uploadImage` / `clip.start` / `clip.open`       | 必需                                 |
 | `tools`       | 对话时使用桌面对话的同一份应用工具（ToolRegistry、Skill、MCP、插件工具）                                                | 可选，授权弹窗里默认勾选；设置里可关 |
 
 不在 `METHOD_SCOPES` 表里的方法一律拒绝；`models.list` 只返回模型名，不外发服务商配置。
@@ -73,6 +73,8 @@
 ## 数据
 
 - 标注 = `excerpt` 表 `source_type = 'web'` 的摘录，`source_key` 为去掉 hash 的 URL。页面索引 = `web_page` 表（每页一行：域名、网页标题 `page_title`、用户起的名 `custom_title`）；显示名 = `custom_title` 否则 `page_title`，`annotations.sync` 先记网页标题再以显示名写该页摘录的 `source_title`，改名时同步改写，Tau 里其余读 `source_title` 的地方（搜索、脉络、移动端）直接读到显示名；`note.save` 的来源段同样用显示名。`annotations.sync` 是整页快照语义（`ExcerptTable.syncSource` 按 external_id diff），写后补发 `excerpt:sync-web-page` 写事件，索引与脉络随之刷新。锚点为 `{quote:{exact,prefix,suffix}, position:{start,end}}`，颜色只收编辑器行内色板的五个色相 id（yellow/green/blue/purple/red）。
+- 划线转卡片与同页标注同步按序执行。`annotations.toCard` 在当前资料库内读取已同步的摘录，准备引用、批注与带 `#tau-hl=<id>` 的出处链接。主进程在提交前复核资料库连接、摘录身份与正文，网页登记、建卡与 `excerpt_of` 谱系在同一事务内提交。页面详情返回每条划线的全部存活衍生卡片，标注徽章与动态展示最新一张。打开衍生卡片时校验资料库连接身份。
+- 批量导出与笔记汇总按原文位置处理当前筛选结果，可离线使用。笔记追加经扩展后台按页面键写入 `note-pending:<页面键>`。笔记编辑器把队首批次转换成草稿，后台核对该批次，将草稿和剩余队列一起写入本机存储。
 - 页面笔记 = 扩展本机按页保存的草稿（Tau 编辑器的原生节点，`note:<页面键>`）。`note.save` 把节点交给 Tau（主进程 `assertContentNodes` 校验、2 MB 上限），新建一张卡片，正文末尾附「来源：<网页标题>」链接段落。正文准备前固定资料库连接，准备后核对同一连接。网页登记、正文、卡片及流水一并提交。
 - 整页剪藏由主进程管理任务与提交：`clip.targets` 签发绑定扩展实例的目标快照身份，图片上传和 `clip.start` 携带该身份；受理前校验原库与目标，受理后固定数据库连接及资源位置身份，切换活动库不改变写入目标。目标更新必须匹配当前 URL、实体种类与所属容器，父目录必须属于所选项目；草稿节点在任何实体创建前校验结构与大小。主窗口渲染端仅执行 Defuddle 提取、AI 转换及图片上传，正文和实体写入经主进程任务提交入口，提交前再次校验连接与目标存活，归档谱系与实体元数据一并写入原库。项目保留原生 `web_link`、`project_item(WebView)`、`web_clip` 和可选 `web_note`；文章、卡片沿用正文写入服务；Notebook 使用库内独立 Markdown 文件与规范路径，自动进入索引队列。索引中更新正常保存，待处理更新合并为最新版本，旧任务不能提交覆盖新版本的索引。
 - 剪藏任务按唯一任务 ID 区分，终态仅发送一次；关闭网页不取消已经受理的桌面任务，重连通过目标查询中的任务快照恢复状态。主窗口重载或原连接失效时任务明确失败，不转写活动库。整页图片在浏览器会话中获取，逐图失败保留原链，不限制总张数；主进程验证单图字节预算及实际格式后交给 `uploadResource`，正文转换完成后只替换图片节点引用。归档列表、筛选、分页计数与站点统计共用存活端点查询，弱引用不使已删除目标继续显示为已剪藏。

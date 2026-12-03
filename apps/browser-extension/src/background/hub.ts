@@ -3,7 +3,11 @@
  * - 端口按标签页登记当前页 URL，Tau 反向请求页面工具时按 URL 找到对应标签页；
  * - 对话事件按 runId 只回给发起那一轮的标签页，连接状态与外观变化广播给所有标签页。
  */
-import { COMPANION_METHODS, type CompanionRunStartResult } from "@tau/shared/browser-companion";
+import {
+  COMPANION_METHODS,
+  type AnnotationToCardParams,
+  type CompanionRunStartResult,
+} from "@tau/shared/browser-companion";
 import type { AiRunEventNotification, AiRunStateResult } from "@tau/shared/chat-core";
 import {
   pageKeyOf,
@@ -11,6 +15,9 @@ import {
   type ContentToBackground,
   type ConnectionStatus,
 } from "../shared/messages";
+import { NoteQueue } from "./note-queue";
+import type { PendingExcerpt } from "../shared/note-storage";
+import type { Descendant } from "slate";
 import type { AnnotationStore } from "./annotation-store";
 import type { CompanionConnection } from "./connection";
 
@@ -27,6 +34,7 @@ const RPC_PASSTHROUGH = new Set<string>([
   COMPANION_METHODS.chatDelete,
   COMPANION_METHODS.chatOpen,
   COMPANION_METHODS.modelsList,
+  COMPANION_METHODS.annotationsToCard,
   COMPANION_METHODS.noteSave,
   COMPANION_METHODS.noteOpen,
   COMPANION_METHODS.clipTargets,
@@ -39,14 +47,16 @@ export type ExtensionPage = "note" | "library";
 
 /** 扩展自己的页面可经 runtime.sendMessage 调用的方法：Tau 方法透传，annotations.load 走本机缓存 */
 const EXTENSION_PAGE_METHODS: Readonly<Record<ExtensionPage, ReadonlySet<string>>> = {
-  note: new Set([COMPANION_METHODS.noteSave, COMPANION_METHODS.noteOpen]),
+  note: new Set(["note.commitPending", COMPANION_METHODS.noteSave, COMPANION_METHODS.noteOpen]),
   library: new Set([
     COMPANION_METHODS.libraryPages,
     COMPANION_METHODS.librarySites,
     COMPANION_METHODS.libraryFeed,
     COMPANION_METHODS.libraryRename,
+    COMPANION_METHODS.annotationsToCard,
     COMPANION_METHODS.noteOpen,
     COMPANION_METHODS.clipOpen,
+    "note.append",
     "annotations.load",
   ]),
 };
@@ -107,6 +117,7 @@ export class CompanionHub {
       timer: ReturnType<typeof setTimeout>;
     }
   >();
+  private readonly noteQueue = new NoteQueue();
   private toolSeq = 0;
   private connection!: CompanionConnection;
   private annotations!: AnnotationStore;
@@ -143,9 +154,45 @@ export class CompanionHub {
     params: unknown
   ): Promise<unknown> {
     if (!EXTENSION_PAGE_METHODS[page].has(method)) throw new Error(`不支持的方法：${method}`);
+    if (method === "note.append") return this.appendNote(params);
+    if (method === "note.commitPending") {
+      const { url, expected, draft, title } = params as {
+        url: string;
+        title: string;
+        expected: PendingExcerpt[];
+        draft: Descendant[];
+      };
+      return this.noteQueue.commit(url, expected, draft, title);
+    }
     if (method === "annotations.load")
       return this.annotations.load((params as { url: string }).url);
+    if (method === COMPANION_METHODS.annotationsToCard) return this.toCard(params);
     return this.connection.request(method, params, RPC_TIMEOUT_MS);
+  }
+
+  private appendNote(raw: unknown) {
+    const { url, markdown } = raw as { url: string; markdown: string };
+    if (!markdown.trim()) return;
+    return this.noteQueue.append(url, markdown);
+  }
+
+  private async toCard(raw: unknown) {
+    const params = raw as AnnotationToCardParams;
+    const result = await this.annotations.toCard(params);
+    const url = pageKeyOf(params.url);
+    for (const [port, page] of this.ports) {
+      if (pageKeyOf(page.url) !== url) continue;
+      try {
+        port.postMessage({
+          kind: "notify",
+          method: "annotations.cardCreated",
+          data: { url, annotationId: params.annotationId, ...result },
+        });
+      } catch (error) {
+        console.debug("标注页已断开，重新载入时从缓存恢复", error);
+      }
+    }
+    return result;
   }
 
   /** 快捷键 / 工具栏按钮：切换该标签页的面板 */
@@ -243,6 +290,8 @@ export class CompanionHub {
         return this.connection.connect();
       case "connect.after-launch":
         return this.connection.connectAfterLaunch();
+      case "note.append":
+        return this.appendNote(params);
       case "annotations.load":
         return this.annotations.load((params as { url: string }).url);
       case "annotations.save": {
@@ -259,6 +308,8 @@ export class CompanionHub {
         const request = params as { method: string; params?: unknown };
         if (!RPC_PASSTHROUGH.has(request.method))
           throw new Error(`不支持的方法：${request.method}`);
+        if (request.method === COMPANION_METHODS.annotationsToCard)
+          return this.toCard(request.params);
         // 先登记 runId 再发起，避免漏掉最早的事件
         const runId = (request.params as { runId?: unknown } | undefined)?.runId;
         const starting = request.method === COMPANION_METHODS.runStart && typeof runId === "string";

@@ -57,6 +57,7 @@ export const COMPANION_METHODS = {
   // 标注与笔记
   annotationsList: "annotations.list",
   annotationsSync: "annotations.sync",
+  annotationsToCard: "annotations.toCard",
   noteSave: "note.save",
   noteOpen: "note.open",
   // 整页剪藏
@@ -89,6 +90,7 @@ export const METHOD_SCOPES: Readonly<Record<string, CompanionScope>> = {
   [COMPANION_METHODS.modelsList]: "chat",
   [COMPANION_METHODS.annotationsList]: "annotations",
   [COMPANION_METHODS.annotationsSync]: "annotations",
+  [COMPANION_METHODS.annotationsToCard]: "notes",
   [COMPANION_METHODS.libraryPages]: "annotations",
   [COMPANION_METHODS.librarySites]: "annotations",
   [COMPANION_METHODS.libraryFeed]: "annotations",
@@ -264,6 +266,26 @@ export interface WebAnnotation {
   note: string;
   anchor: WebAnchor | null;
   createdAt: number;
+  /** 若该条摘录已转为卡片，回显最新且仍存在的卡片 ID（只读展示，同步时忽略） */
+  cardId?: number;
+  /** 本页详情使用的全部存活衍生卡片，最新在前 */
+  cardIds?: number[];
+  connectionId?: string;
+}
+
+export interface AnnotationToCardParams {
+  url: string;
+  title?: string;
+  annotationId: string;
+  connectionId?: string;
+  /** 点击时看到的原文与批注，用于检出过期快照 */
+  text?: string;
+  note?: string;
+}
+
+export interface AnnotationToCardResult {
+  connectionId: string;
+  cardId: number;
 }
 
 export interface AnnotationsSyncParams {

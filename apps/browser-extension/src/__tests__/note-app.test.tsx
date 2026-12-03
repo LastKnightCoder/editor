@@ -1,3 +1,5 @@
+import { NoteQueue } from "../background/note-queue";
+import type { PendingExcerpt } from "../shared/note-storage";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Descendant } from "slate";
@@ -14,10 +16,12 @@ const listeners = new Set<
 const sent: unknown[] = [];
 const saveNote = vi.fn(async () => ({ cardId: 7 }));
 
+const queue = new NoteQueue();
 const setLocal = async (items: Record<string, unknown>) => {
+  const old = { ...store };
   Object.assign(store, items);
   const changes = Object.fromEntries(
-    Object.entries(items).map(([key, value]) => [key, { newValue: value }])
+    Object.entries(items).map(([key, value]) => [key, { oldValue: old[key], newValue: value }])
   );
   listeners.forEach(listener => listener(changes, "local"));
 };
@@ -37,7 +41,20 @@ vi.stubGlobal("chrome", {
     },
   },
   runtime: {
-    sendMessage: async (message: { method: string }) => {
+    sendMessage: async (message: {
+      method: string;
+      params: { url: string; title: string; expected: PendingExcerpt[]; draft: Descendant[] };
+    }) => {
+      if (message.method === "note.commitPending")
+        return {
+          ok: true,
+          result: await queue.commit(
+            message.params.url,
+            message.params.expected,
+            message.params.draft,
+            message.params.title
+          ),
+        };
       sent.push(message);
       return message.method === "note.save"
         ? { ok: true, result: await saveNote() }
@@ -132,7 +149,7 @@ describe("笔记页", () => {
     await act(async () => setLocal({ [`note-pending:${URL_KEY}`]: ["> 摘录的一句"] }));
     await flush();
     expect(container.querySelector("[data-slate-editor]")?.textContent).toContain("摘录的一句");
-    expect(store[`note-pending:${URL_KEY}`]).toBeUndefined();
+    expect(store[`note-pending:${URL_KEY}`]).toEqual([]);
 
     const save = [...container.querySelectorAll("button")].find(
       button => button.textContent === noteTranslator.t("saveCard")
@@ -175,6 +192,47 @@ describe("笔记页", () => {
     )!;
     expect(save.disabled).toBe(true);
   });
+});
+
+it("同页两处笔记编辑器只消费一次，新打开的编辑器读到已汇总的草稿", async () => {
+  const secondHost = document.createElement("div");
+  document.body.append(secondHost);
+  const secondRoot = createRoot(secondHost);
+  const app = (
+    <I18nRuntimeProvider runtime={extensionI18n}>
+      <NoteApp />
+    </I18nRuntimeProvider>
+  );
+  try {
+    await act(async () => {
+      root.render(app);
+      secondRoot.render(app);
+    });
+    await editorReady();
+    await vi.waitFor(() => expect(secondHost.querySelector("[data-slate-editor]")).not.toBeNull());
+    await act(async () => {
+      await queue.append(URL_KEY + "#hash", "> 一段摘录");
+    });
+    await vi.waitFor(() => {
+      for (const host of [container, secondHost]) {
+        expect(
+          host.querySelector("[data-slate-editor]")?.textContent?.match(/一段摘录/g)
+        ).toHaveLength(1);
+      }
+    });
+    await act(async () => {
+      secondRoot.render(null);
+    });
+    await act(async () => {
+      secondRoot.render(app);
+    });
+    await vi.waitFor(() =>
+      expect(secondHost.querySelector("[data-slate-editor]")?.textContent).toContain("一段摘录")
+    );
+  } finally {
+    act(() => secondRoot.unmount());
+    secondHost.remove();
+  }
 });
 
 it("保存进行中换语不重发或清草稿，结果仅按原页面标题和原节点保存", async () => {

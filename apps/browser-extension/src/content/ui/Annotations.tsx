@@ -1,6 +1,6 @@
 import { useActionsI18n, annotationRelativeTime } from "../actions.i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MessageSquareText, PenLine, Sparkles, Trash2 } from "lucide-react";
+import { Layers, MessageSquareText, PenLine, Sparkles, Trash2 } from "lucide-react";
 import type { WebAnnotation } from "@tau/shared/browser-companion";
 import { Button, IconButton } from "@tau/ui";
 import { findContentRoot } from "../page/extract";
@@ -151,6 +151,7 @@ export function MarginMarkers() {
 function NoteCard({ item, x, y }: { item: WebAnnotation; x: number; y: number }) {
   const { t, locale } = useActionsI18n();
   const controller = useController();
+  const cardId = item.cardId;
   const roomRight = x + MARKER + 8 + CARD_WIDTH < innerWidth - 12;
   return (
     <div
@@ -164,6 +165,15 @@ function NoteCard({ item, x, y }: { item: WebAnnotation; x: number; y: number })
       }}
     >
       <p className="text-ink-1 whitespace-pre-wrap">{item.note}</p>
+      {cardId && (
+        <button
+          type="button"
+          className="text-ok hover:underline"
+          onClick={() => controller.openCard(cardId, item.connectionId)}
+        >
+          {t("annotations.cardBadge", { id: cardId })} ↗
+        </button>
+      )}
       <div className="text-tau-sm text-ink-3 mt-1.5 flex items-center gap-0.5">
         <span className="mr-auto">
           {t("annotation.time", { time: annotationRelativeTime(item.createdAt, { locale, t }) })}
@@ -190,6 +200,17 @@ function NoteCard({ item, x, y }: { item: WebAnnotation; x: number; y: number })
           }}
         >
           <Sparkles size={14} strokeWidth={1.8} />
+        </IconButton>
+        <IconButton
+          aria-label={t("annotations.toCard")}
+          title={t("annotations.toCard")}
+          className="size-6"
+          onClick={() => {
+            useCompanion.setState({ pinnedNoteId: null, hoverNoteId: null });
+            void controller.annotationToCard(item.id);
+          }}
+        >
+          <Layers size={14} strokeWidth={1.8} />
         </IconButton>
         <IconButton
           aria-label={t("annotation.delete")}

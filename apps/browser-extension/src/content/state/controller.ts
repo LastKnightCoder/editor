@@ -7,13 +7,21 @@ import {
   BROWSER_COMPANION_DEEP_LINK,
   COMPANION_METHODS,
   WEB_HIGHLIGHT_HASH,
+  type AnnotationToCardResult,
   type ClipEventNotification,
   type CompanionRunEventNotification,
   type HighlightColor,
+  type WebAnnotation,
 } from "@tau/shared/browser-companion";
+import {
+  annotationsToMarkdown,
+  formatAnnotations,
+  copyMarkdown,
+  formatAnnotationExcerpt,
+} from "../../shared/annotations-export";
 import { pageKeyOf } from "../../shared/messages";
 import { storageGet, storageSet } from "../../shared/chrome-storage";
-import { notePendingKey } from "../../shared/note-storage";
+
 import { BackgroundBridge } from "../bridge";
 import { readBlocks } from "../page/extract";
 import { PageAnnotations } from "./annotations";
@@ -62,6 +70,18 @@ export class CompanionController {
         if (status.state === "ready" && previous !== "ready") void this.onReady();
       },
       onNotify: (method, data) => {
+        if (method === "annotations.cardCreated") {
+          const result = data as AnnotationToCardResult & { url: string; annotationId: string };
+          if (pageKeyOf(this.url) === pageKeyOf(result.url)) {
+            setState(state => ({
+              annotations: state.annotations.map(item =>
+                item.id === result.annotationId
+                  ? { ...item, cardId: result.cardId, connectionId: result.connectionId }
+                  : item
+              ),
+            }));
+          }
+        }
         if (method === COMPANION_METHODS.runEvent)
           this.chat.onEvent(data as CompanionRunEventNotification);
         if (method === COMPANION_METHODS.clipEvent)
@@ -147,15 +167,20 @@ export class CompanionController {
   private async loadPage(): Promise<void> {
     const key = pageKeyOf(this.url);
     const items = await this.bridge.call("annotations.load", { url: key }).catch(() => []);
+    if (key !== pageKeyOf(this.url)) return;
     this.annotations.replaceAll(items);
     this.revealHashTarget();
   }
 
   /** 从 Tau 打开网页划线：URL 带 #tau-hl=<id> 时滚到那一条 */
   private revealHashTarget(): void {
-    const match = location.hash.match(new RegExp(`${WEB_HIGHLIGHT_HASH}=([^&]+)`));
-    const id = match?.[1];
-    if (id) setTimeout(() => this.annotations.scrollTo(decodeURIComponent(id)), 300);
+    const id = new URLSearchParams(location.hash.slice(1)).get(WEB_HIGHLIGHT_HASH);
+    if (id) {
+      const url = location.href;
+      setTimeout(() => {
+        if (location.href === url) this.annotations.scrollTo(id);
+      }, 300);
+    }
   }
 
   private async onReady(): Promise<void> {
@@ -170,11 +195,13 @@ export class CompanionController {
 
   private onUrlChange(): void {
     if (pageKeyOf(location.href) === pageKeyOf(this.url)) {
+      const changed = this.url !== location.href;
       this.url = location.href;
+      if (changed) this.revealHashTarget();
       return;
     }
     this.url = location.href;
-    setState({ pageUrl: this.url });
+    setState({ pageUrl: this.url, annotations: [], unlocated: [] });
     this.bridge.setPage(this.url);
     this.chat.setPage(this.url);
     this.clip.setPage(this.url);
@@ -354,13 +381,108 @@ export class CompanionController {
     this.annotations.scrollTo(id);
   }
 
+  openCard(cardId: number, connectionId?: string): void {
+    void this.bridge
+      .rpc(COMPANION_METHODS.noteOpen, { cardId, connectionId })
+      .then(() => showToast(actionsTranslator.t("toast.cardOpened")))
+      .catch(error =>
+        showToast(
+          error instanceof Error && getState().status.state === "ready"
+            ? error.message
+            : actionsTranslator.t("toast.openFailed")
+        )
+      );
+  }
+
+  async annotationToCard(id: string): Promise<void> {
+    if (getState().status.state !== "ready") {
+      showToast(actionsTranslator.t("toast.toCardOffline"));
+      return;
+    }
+    const item = getState().annotations.find(annotation => annotation.id === id);
+    if (!item || getState().converting.includes(id)) return;
+    const url = pageKeyOf(this.url);
+    setState(state => ({ converting: [...state.converting, id] }));
+    try {
+      const { cardId, connectionId } = await this.bridge.rpc<AnnotationToCardResult>(
+        COMPANION_METHODS.annotationsToCard,
+        {
+          url,
+          connectionId: item.connectionId,
+          title: document.title,
+          annotationId: item.id,
+          text: item.text,
+          note: item.note,
+        }
+      );
+      if (url !== pageKeyOf(this.url)) return;
+      showToast(actionsTranslator.t("toast.toCardDone"), {
+        label: `${actionsTranslator.t("toast.openInTau")} ↗`,
+        onClick: () => this.openCard(cardId, connectionId),
+      });
+    } catch (error) {
+      showToast(
+        error instanceof Error && error.message
+          ? error.message
+          : actionsTranslator.t("toast.toCardFailed")
+      );
+    } finally {
+      setState(state => ({ converting: state.converting.filter(item => item !== id) }));
+    }
+  }
+
+  excerptAnnotation(id: string): void {
+    const item = getState().annotations.find(annotation => annotation.id === id);
+    if (!item) return;
+    const chunk = formatAnnotationExcerpt(item);
+    if (!chunk) return;
+    void this.appendToNote(chunk, actionsTranslator.t("toast.excerpted"));
+  }
+
+  async annotationsToNote(items: readonly WebAnnotation[]): Promise<void> {
+    if (getState().appending) return;
+    const url = pageKeyOf(this.url);
+    const { count, markdown } = formatAnnotations(items);
+    if (!count) return;
+    setState({ appending: true });
+    try {
+      await this.bridge.call("note.append", { url, markdown });
+      if (url === pageKeyOf(this.url)) {
+        this.setTab("note");
+        showToast(actionsTranslator.t("toast.batchToNote", { count }));
+      }
+    } catch {
+      showToast(actionsTranslator.t("toast.appendFailed"));
+    } finally {
+      setState({ appending: false });
+    }
+  }
+
+  async copyAnnotationsMarkdown(items: readonly WebAnnotation[]): Promise<void> {
+    if (!items.length) return;
+    try {
+      await copyMarkdown(
+        annotationsToMarkdown(
+          { title: document.title || location.hostname, url: pageKeyOf(this.url) },
+          items,
+          actionsTranslator.t("source")
+        )
+      );
+      showToast(actionsTranslator.t("toast.copiedMd", { count: items.length }));
+    } catch {
+      showToast(actionsTranslator.t("toast.copyFailed"));
+    }
+  }
+
   excerpt(): void {
     const quote = this.currentQuote();
     if (!quote) return;
     const source = quote.block ? `（第 ${quote.block} 段）` : "";
-    this.appendToNote(`> ${quote.text.replace(/\n/g, "\n> ")}\n> ${source}`.trimEnd());
+    void this.appendToNote(
+      `> ${quote.text.replace(/\n/g, "\n> ")}\n> ${source}`.trimEnd(),
+      actionsTranslator.t("toast.excerpted")
+    );
     this.clearSelection();
-    showToast(actionsTranslator.t("toast.excerpted"));
   }
 
   copySelection(): void {
@@ -497,9 +619,17 @@ export class CompanionController {
    * 追加到页面笔记：草稿由笔记页（编辑器）独占写入，这里只往待追加队列放 Markdown，
    * 笔记页转换成编辑器节点后接到末尾（笔记页没打开时，下次打开再并入）。
    */
-  appendToNote(markdown: string): void {
-    const key = notePendingKey(this.url);
-    void storageGet<string[]>(key).then(pending => storageSet(key, [...(pending ?? []), markdown]));
+  async appendToNote(
+    markdown: string,
+    success = actionsTranslator.t("toast.noteSaved")
+  ): Promise<void> {
+    if (!markdown.trim()) return;
+    try {
+      await this.bridge.call("note.append", { url: pageKeyOf(this.url), markdown });
+      showToast(success);
+    } catch {
+      showToast(actionsTranslator.t("toast.appendFailed"));
+    }
   }
 
   /** 笔记页地址（扩展页面，带当前网页与标题） */

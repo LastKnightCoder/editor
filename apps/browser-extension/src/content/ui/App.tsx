@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useActionsI18n } from "../actions.i18n";
 import { PortalScope } from "@tau/ui";
 import { useCompanion } from "../state/store";
@@ -73,13 +74,47 @@ function Coach() {
 
 function Toast() {
   const toast = useCompanion(state => state.toast);
+  const [hover, setHover] = useState(false);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!toast) {
+      setHover(false);
+      setFocused(false);
+      return;
+    }
+    if (toast.action && (hover || focused)) return;
+    const timer = setTimeout(
+      () => {
+        if (useCompanion.getState().toast === toast) useCompanion.setState({ toast: null });
+      },
+      toast.action ? 4000 : 2400
+    );
+    return () => clearTimeout(timer);
+  }, [toast, hover, focused]);
   if (!toast) return null;
   return (
     <div
       role="status"
-      className="bg-ink-1 text-surface shadow-float animate-tau-pop text-tau-meta fixed bottom-7 left-1/2 z-50 -translate-x-1/2 rounded-[10px] px-3.5 py-2"
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      className="bg-ink-1 text-surface shadow-float animate-tau-pop text-tau-meta fixed bottom-7 left-1/2 z-50 flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-3 rounded-[10px] px-3.5 py-2"
     >
-      {toast}
+      <span className="min-w-0 break-words">{toast.message}</span>
+      {toast.action && (
+        <button
+          type="button"
+          onClick={() => {
+            const run = toast.action?.onClick;
+            useCompanion.setState({ toast: null });
+            run?.();
+          }}
+          className="text-surface shrink-0 font-semibold underline underline-offset-2 hover:opacity-85"
+        >
+          {toast.action.label}
+        </button>
+      )}
     </div>
   );
 }

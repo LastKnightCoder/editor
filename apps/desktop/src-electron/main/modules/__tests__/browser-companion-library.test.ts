@@ -15,14 +15,11 @@ vi.mock("../video-note-index-queue");
 vi.mock("../database", () => ({
   default: {
     getCurrentDatabase: () => env.db,
+    commandConnection: () => ({ connectionId: "test-connection" }),
     notifyExternalWrite: (event: string) => env.writes.push(event),
   },
 }));
 vi.mock("../database-notifications", () => ({ broadcastDatabaseChange: vi.fn() }));
-vi.mock("../tables/excerpt", () => ({
-  default: {},
-  WEB_EXCERPT_SYNCED_EVENT: "excerpt:sync-web-page",
-}));
 vi.mock("../../services/content-execution", () => ({
   contentExecutor: {
     execute: async (request: { input: { nodes: unknown } }) => {
@@ -33,7 +30,13 @@ vi.mock("../../services/content-execution", () => ({
   },
 }));
 
-import { saveNote } from "../browser-companion/library";
+import {
+  saveNote,
+  annotationToCard,
+  listAnnotations,
+  listLibraryFeed,
+  syncAnnotations,
+} from "../browser-companion/library";
 
 const text = (value: string) => ({ type: "formatted", text: value });
 const paragraph = (value: string) => ({ type: "paragraph", children: [text(value)] });
@@ -142,5 +145,56 @@ describe("saveNote", () => {
     db.exec("DROP TRIGGER reject_note_creation");
     await expect(write()).resolves.toEqual({ cardId: 1 });
     expect(counts(db)).toEqual([1, 1, 1, 2]);
+  });
+});
+
+describe("网页划线转卡片", () => {
+  const url = "https://a.com/x";
+  const item = {
+    id: "h1",
+    text: "第一行 第二行",
+    note: "想法",
+    color: "yellow",
+    createdAt: 1,
+    anchor: {
+      quote: { exact: "第一行\n第二行", prefix: "", suffix: "" },
+      position: { start: 0, end: 7 },
+    },
+  };
+  const convert = () =>
+    annotationToCard({ url, annotationId: item.id, text: item.text, note: item.note });
+  it("同步前、正文准备中删除或改写摘录都不会留下孤立卡片", async () => {
+    await expect(convert()).rejects.toThrow();
+    for (const items of [[], [{ ...item, note: "改写" }]]) {
+      syncAnnotations({ url, items: [item] });
+      const wait = Promise.withResolvers<void>();
+      env.preparation = wait.promise;
+      const pending = convert();
+      syncAnnotations({ url, items });
+      wait.resolve();
+      await expect(pending).rejects.toThrow();
+    }
+    expect(db.prepare("SELECT COUNT(*) FROM cards").pluck().get()).toBe(0);
+  });
+  it("重复转出保留每条谱系，删除最新卡片后在详情与动态中回退到上一张", async () => {
+    syncAnnotations({ url, items: [item] });
+    const first = await convert(),
+      second = await convert();
+    expect(env.prepared).toEqual([
+      { type: "blockquote", children: [paragraph("第一行"), paragraph("第二行")] },
+      paragraph("想法"),
+      expect.objectContaining({
+        children: expect.arrayContaining([
+          expect.objectContaining({ type: "link", url: url + "#tau-hl=h1" }),
+        ]),
+      }),
+    ]);
+    expect(listAnnotations(url)[0]).toMatchObject({
+      cardId: second.cardId,
+      cardIds: [second.cardId, first.cardId],
+    });
+    db.prepare("DELETE FROM cards WHERE id=?").run(second.cardId);
+    expect(listAnnotations(url)[0]?.cardIds).toEqual([first.cardId]);
+    expect(listLibraryFeed({}).items[0]?.cardId).toBe(first.cardId);
   });
 });

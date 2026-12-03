@@ -1,17 +1,24 @@
-import { useRef, useState } from "react";
-import { ArrowUpRight, Highlighter, NotebookPen, PencilLine } from "lucide-react";
-import type { WebAnnotation, WebPageSummary } from "@tau/shared/browser-companion";
-import { Button, toast } from "@tau/ui";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight, Copy, Highlighter, NotebookPen, PencilLine } from "lucide-react";
+import {
+  HIGHLIGHT_COLORS,
+  type HighlightColor,
+  type WebAnnotation,
+  type WebPageSummary,
+} from "@tau/shared/browser-companion";
+import { Button, FilterPill, toast } from "@tau/ui";
+import {
+  annotationsToMarkdown,
+  copyMarkdown,
+  formatAnnotations,
+  sortAnnotationsByPosition,
+} from "../../shared/annotations-export";
+import { callBackground } from "../../shared/extension-page";
 import type { LocalNotePage } from "../local";
-import { usePageAnnotations, useRenamePage } from "../queries";
-import { AnnotationItem, Badge, SiteMark } from "./parts";
+import { useAnnotationToCard, usePageAnnotations, useRenamePage } from "../queries";
+import { AnnotationItem, Badge, Dot, SiteMark } from "./parts";
 import { formatTime, openArchive, openCard, openPage, pageLabel } from "../helpers";
 import { useLibraryI18n, libraryErrorText } from "../i18n";
-
-/** 按原文顺序；没有锚点的（早期标注）按时间排在后面 */
-const byPosition = (a: WebAnnotation, b: WebAnnotation) =>
-  (a.anchor?.position.start ?? Infinity) - (b.anchor?.position.start ?? Infinity) ||
-  a.createdAt - b.createdAt;
 
 function PageTitle({ page, canRename }: { page: WebPageSummary; canRename: boolean }) {
   const { t } = useLibraryI18n();
@@ -128,8 +135,70 @@ export function PageDetail({
   const { t, locale } = context;
   const hasDraft = Boolean(notes && notes.draft !== null);
   const annotations = usePageAnnotations(page.url);
-  const items = [...(annotations.data ?? [])].sort(byPosition);
+  const toCard = useAnnotationToCard(canRename);
+  const appending = useRef(false);
+  const [adding, setAdding] = useState(false);
+  const [colorFilter, setColorFilter] = useState<HighlightColor | null>(null);
+  const [notedOnly, setNotedOnly] = useState(false);
+
+  useEffect(() => {
+    setColorFilter(null);
+    setNotedOnly(false);
+  }, [page.url]);
+
+  const items = sortAnnotationsByPosition(annotations.data ?? []);
+  const availableColors = HIGHLIGHT_COLORS.filter(color =>
+    items.some(item => item.color === color)
+  );
+  const filtering = Boolean(colorFilter || notedOnly);
+  const visibleItems = items.filter(
+    item =>
+      (!colorFilter || item.color === colorFilter) && (!notedOnly || Boolean(item.note.trim()))
+  );
   const noted = items.filter(item => item.note.trim()).length;
+  const convertedCards = new Map<number, WebAnnotation>();
+  for (const item of items) {
+    for (const cardId of item.cardIds ?? (item.cardId ? [item.cardId] : []))
+      convertedCards.set(cardId, item);
+  }
+
+  const handleToCard = (item: WebAnnotation) =>
+    toCard.convert({
+      url: page.url,
+      title: page.pageTitle,
+      annotationId: item.id,
+      connectionId: item.connectionId,
+      text: item.text,
+      note: item.note,
+    });
+
+  const handleCopyMarkdown = async () => {
+    try {
+      await copyMarkdown(
+        annotationsToMarkdown({ title: pageLabel(page), url: page.url }, visibleItems, t("source"))
+      );
+      toast.success(t("page.copiedMd", { count: visibleItems.length }));
+    } catch {
+      toast.error(t("page.copyFailed"));
+    }
+  };
+
+  const handleToNote = async () => {
+    const { count, markdown } = formatAnnotations(visibleItems);
+    if (!count || appending.current) return;
+    appending.current = true;
+    setAdding(true);
+    try {
+      await callBackground("note.append", { url: page.url, markdown });
+      toast.success(t("page.toNoteDone", { count }));
+      onWriteNote();
+    } catch {
+      toast.error(t("page.appendFailed"));
+    } finally {
+      appending.current = false;
+      setAdding(false);
+    }
+  };
 
   const summary = [
     items.length
@@ -143,7 +212,7 @@ export function PageDetail({
   ].filter(Boolean);
 
   return (
-    <main className="bg-surface min-h-0 flex-1 overflow-y-auto">
+    <main className="bg-surface @container min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[1040px] px-10 pt-7 pb-12">
         <header>
           <p className="text-tau-sm text-ink-3 flex min-w-0 items-center gap-1.5" title={page.url}>
@@ -157,7 +226,7 @@ export function PageDetail({
             )}
           </p>
           <PageTitle key={page.url} page={page} canRename={canRename} />
-          <div className="mt-4 flex gap-1.5">
+          <div className="mt-4 flex flex-wrap gap-1.5">
             <Button
               size="sm"
               variant="primary"
@@ -169,18 +238,76 @@ export function PageDetail({
             <Button size="sm" icon={NotebookPen} onClick={onWriteNote}>
               {hasDraft ? t("page.continueNote") : t("page.writeNote")}
             </Button>
+            {visibleItems.length > 0 && (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={NotebookPen}
+                  disabled={adding}
+                  onClick={handleToNote}
+                >
+                  {filtering
+                    ? t("page.toNoteCount", { count: visibleItems.length })
+                    : t("page.toNote")}
+                </Button>
+                <Button size="sm" variant="ghost" icon={Copy} onClick={handleCopyMarkdown}>
+                  {filtering
+                    ? t("page.copyMdCount", { count: visibleItems.length })
+                    : t("page.copyMd")}
+                </Button>
+              </>
+            )}
           </div>
         </header>
-        <div className="border-line-2 mt-6 grid grid-cols-[minmax(0,1fr)_260px] gap-10 border-t pt-2">
+        <div className="border-line-2 mt-6 grid grid-cols-1 gap-10 border-t pt-2 @min-[620px]:grid-cols-[minmax(0,1fr)_260px]">
           <section aria-label={t("page.annotations")}>
-            <p className="text-tau-sm text-ink-3 mt-4 mb-1">{t("page.annotations")}</p>
+            <p className="text-tau-sm text-ink-3 mt-4 mb-2">{t("page.annotations")}</p>
+            {items.length > 0 && (availableColors.length > 1 || noted > 0) && (
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                <FilterPill
+                  active={!filtering}
+                  label={t("all")}
+                  onClick={() => {
+                    setColorFilter(null);
+                    setNotedOnly(false);
+                  }}
+                />
+                {availableColors.map(color => (
+                  <FilterPill
+                    key={color}
+                    active={colorFilter === color}
+                    label={t(`color.${color}`)}
+                    icon={<Dot color={color} />}
+                    onClick={() => setColorFilter(current => (current === color ? null : color))}
+                  />
+                ))}
+                {noted > 0 && (
+                  <FilterPill
+                    active={notedOnly}
+                    label={t("noted")}
+                    onClick={() => setNotedOnly(value => !value)}
+                  />
+                )}
+              </div>
+            )}
             {annotations.isPending ? null : items.length === 0 ? (
               <p className="text-tau-meta text-ink-3 flex items-center gap-2 py-3">
                 <Highlighter size={15} strokeWidth={1.8} className="flex-none" />
                 {t("page.emptyAnnotations")}
               </p>
+            ) : visibleItems.length === 0 ? (
+              <p className="text-tau-meta text-ink-3 py-3">{t("page.noMatchingAnnotations")}</p>
             ) : (
-              items.map(item => <AnnotationItem key={item.id} url={page.url} item={item} />)
+              visibleItems.map(item => (
+                <AnnotationItem
+                  key={item.id}
+                  url={page.url}
+                  item={item}
+                  busy={toCard.busy.has(item.id)}
+                  onToCard={() => void handleToCard(item)}
+                />
+              ))
             )}
           </section>
           <aside>
@@ -235,6 +362,27 @@ export function PageDetail({
                     </button>
                   );
                 })}
+              </div>
+            )}
+            {convertedCards.size > 0 && (
+              <div className="mb-4">
+                <p className="text-tau-sm text-ink-3 mt-4 mb-2">{t("excerptCardsSection")}</p>
+                {Array.from(convertedCards, ([cardId, item]) => (
+                  <button
+                    key={cardId}
+                    type="button"
+                    onClick={() => openCard(cardId, item.connectionId)}
+                    className="border-line-1 hover:bg-surface-hover rounded-tau-md mb-2 block w-full border p-3 text-left"
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <Badge tone="ok">{t("cardBadge", { id: cardId })}</Badge>
+                    </span>
+                    <span className="text-tau-meta text-ink-1 mt-2 line-clamp-2 block">
+                      {item.note || item.text}
+                    </span>
+                    <span className="text-tau-sm text-accent-text mt-2 block">{t("openTau")}</span>
+                  </button>
+                ))}
               </div>
             )}
             <p className="text-tau-sm text-ink-3 mt-4 mb-2">{t("view.notes")}</p>

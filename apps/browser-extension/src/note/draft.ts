@@ -3,7 +3,7 @@
  * 待追加队列里的 Markdown 片段在这里转换后接到草稿末尾，并清空队列。
  */
 import type { Descendant } from "slate";
-import { noteDraftKey, notePendingKey } from "../shared/note-storage";
+import { noteDraftKey, type PendingExcerpt } from "../shared/note-storage";
 import type { KeyValueStore } from "../background/connection";
 
 export const EMPTY_NOTE: Descendant[] = [
@@ -37,14 +37,12 @@ export async function loadDraft(storage: KeyValueStore, url: string): Promise<De
   return Array.isArray(stored) && stored.length ? (stored as Descendant[]) : EMPTY_NOTE;
 }
 
-/** 取出待追加的片段并清空队列；没有返回 null */
-export async function takePending(
-  storage: KeyValueStore,
-  url: string,
+/** 兼容已有字符串队列；解析成功后由后台原子提交草稿与剩余队列。 */
+export function appendPending(
+  draft: Descendant[],
+  pending: PendingExcerpt[],
   toNodes: (markdown: string) => Descendant[]
-): Promise<Descendant[] | null> {
-  const pending = await storage.get<string[]>(notePendingKey(url));
-  if (!pending?.length) return null;
-  await storage.remove(notePendingKey(url));
-  return pending.flatMap(markdown => toNodes(markdown));
+): Descendant[] {
+  const nodes = pending.flatMap(item => toNodes(typeof item === "string" ? item : item.markdown));
+  return isEmptyNote(draft) ? nodes : [...draft, ...nodes];
 }

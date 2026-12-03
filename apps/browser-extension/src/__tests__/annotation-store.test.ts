@@ -59,10 +59,43 @@ describe("AnnotationStore", () => {
       throw new Error("网络断了");
     });
     await store.save("https://a.com/x", "A", [item("local")]);
-    expect(await store.load("https://a.com/x")).toEqual([item("local")]);
-    expect(request).toHaveBeenLastCalledWith(
+    expect(await store.load("https://a.com/x")).toEqual(remote);
+    expect(request).toHaveBeenCalledWith(
       "annotations.sync",
       expect.objectContaining({ items: [item("local")] })
     );
   });
+});
+
+it("刚划完即建卡要等同步，旧快照保存后离线重载仍能打开已建的卡片", async () => {
+  let ready = true;
+  const started = Promise.withResolvers<void>(),
+    synced = Promise.withResolvers<void>();
+  const request = vi.fn(async (method: string) => {
+    if (method === "annotations.sync") {
+      started.resolve();
+      await synced.promise;
+      return { connectionId: "A" };
+    }
+    return { cardId: 13, connectionId: "A" };
+  });
+  const storage = memory();
+  const store = new AnnotationStore(storage, { isReady: () => ready, request: request as never });
+  const url = "https://a.com/x";
+  const saving = store.save(url, "网页", [item("one")]);
+  const conversion = store.toCard({ url, annotationId: "one" });
+  await started.promise;
+  expect(request.mock.calls.map(call => call[0])).toEqual(["annotations.sync"]);
+  synced.resolve();
+  await Promise.all([saving, conversion]);
+  expect(request).toHaveBeenCalledWith("annotations.toCard", {
+    url,
+    annotationId: "one",
+    connectionId: "A",
+  });
+  ready = false;
+  await store.save(url, "网页", [{ ...item("one"), note: "新批注" }]);
+  expect(await store.load(url)).toEqual([
+    expect.objectContaining({ note: "新批注", cardId: 13, connectionId: "A" }),
+  ]);
 });

@@ -2,7 +2,7 @@
  * 伴读库的数据协议（react-query）：连上 Tau 时页面、站点、全部标注都由 Tau 分页给出；
  * 没连上时页面列表退回本机标注缓存。本机笔记与缓存随 chrome.storage 变化失效重取。
  */
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   useInfiniteQuery,
   useMutation,
@@ -12,6 +12,8 @@ import {
 } from "@tanstack/react-query";
 import {
   COMPANION_METHODS,
+  type AnnotationToCardParams,
+  type AnnotationToCardResult,
   type LibraryFeedItem,
   type LibraryFeedParams,
   type LibraryList,
@@ -21,6 +23,9 @@ import {
   type WebAnnotation,
   type WebPageSummary,
 } from "@tau/shared/browser-companion";
+import { toast } from "@tau/ui";
+import { openCard } from "./helpers";
+import { libraryTranslator, libraryErrorText } from "./i18n";
 import { callBackground } from "../shared/extension-page";
 import {
   queryCachedFeed,
@@ -125,6 +130,37 @@ export function useRenamePage() {
       callBackground<WebPageSummary>(COMPANION_METHODS.libraryRename, params),
     onSuccess: () => client.invalidateQueries({ queryKey: libraryKeys.all }),
   });
+}
+
+export function useAnnotationToCard(online: boolean) {
+  const client = useQueryClient();
+  const pending = useRef(new Set<string>());
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const convert = async (params: AnnotationToCardParams) => {
+    if (!online) return toast.error(libraryTranslator.t("toCard.offline"));
+    if (pending.current.has(params.annotationId)) return;
+    pending.current.add(params.annotationId);
+    setBusy(new Set(pending.current));
+    try {
+      const { cardId, connectionId } = await callBackground<AnnotationToCardResult>(
+        COMPANION_METHODS.annotationsToCard,
+        params
+      );
+      toast.success(libraryTranslator.t("toCard.done"), {
+        action: {
+          label: libraryTranslator.t("openTau"),
+          onClick: () => openCard(cardId, connectionId),
+        },
+      });
+      void client.invalidateQueries({ queryKey: libraryKeys.all });
+    } catch (error) {
+      toast.error(libraryErrorText(error, "toCard.failed"));
+    } finally {
+      pending.current.delete(params.annotationId);
+      setBusy(new Set(pending.current));
+    }
+  };
+  return { convert, busy };
 }
 
 const LOCAL_PREFIXES = ["ann:", "note:", "note-meta:", "notes-saved:"];

@@ -1,7 +1,6 @@
 /**
  * 页面笔记在 chrome.storage.local 里的键：草稿（编辑器原生节点，按页面）、待追加队列、已保存的卡片、页面标题与时间。
- * 内容脚本只往待追加队列里放 Markdown（摘录、AI 回答），由笔记页转换成编辑器节点后并入草稿，
- * 草稿只有笔记页一个写入方，不会互相覆盖。
+ * 后台按页串行追加 Markdown，笔记页转换为编辑器节点后由后台原子提交草稿与剩余队列。
  */
 import { pageKeyOf } from "./messages";
 
@@ -17,6 +16,9 @@ export interface NoteMeta {
   title: string;
   updatedAt: number;
 }
+
+/** 旧队列项为纯 Markdown 字符串。 */
+export type PendingExcerpt = string | { id: string; markdown: string };
 
 export interface SavedNote {
   cardId: number;

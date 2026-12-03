@@ -23,11 +23,11 @@ describe("parseWebPagePayload", () => {
     expect(normalizeWebPageUrl("file:///etc/passwd")).toBeNull();
   });
 
-  it("转成摘录输入；空原文跳过", () => {
+  it("保留仅有批注的摘录，跳过原文与批注均为空的条目", () => {
     const result = parseWebPagePayload({
       url: "https://a.com/x",
       title: "标题",
-      items: [item("h1"), item("h2", "  ")],
+      items: [item("h1"), item("h2", "  ", { anchor: null }), item("blank", " ", { note: " " })],
     });
     expect(result.url).toBe("https://a.com/x");
     expect(result.inputs).toEqual([
@@ -41,6 +41,7 @@ describe("parseWebPagePayload", () => {
         color: "green",
         sourceTime: 5,
       },
+      expect.objectContaining({ externalId: "h2", quote: "", note: "想法", anchor: null }),
     ]);
   });
 

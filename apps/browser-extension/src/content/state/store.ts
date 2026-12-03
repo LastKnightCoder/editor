@@ -106,6 +106,16 @@ export interface ClipState {
   lastArchive: ClipArchiveRecord | null;
 }
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface ToastNotice {
+  message: string;
+  action?: ToastAction;
+}
+
 export interface CompanionState {
   status: ConnectionStatus;
   /** 当前页面地址（SPA 路由变化时更新） */
@@ -121,6 +131,9 @@ export interface CompanionState {
   /** 页面上找不到原文的标注 id */
   unlocated: string[];
   filter: HighlightColor | null;
+  notedOnly: boolean;
+  converting: string[];
+  appending: boolean;
   selection: SelectionTarget | null;
   editingNoteId: string | null;
   pinnedNoteId: string | null;
@@ -128,7 +141,7 @@ export interface CompanionState {
   bubble: QuickBubble | null;
   chat: ChatState;
   clip: ClipState;
-  toast: string | null;
+  toast: ToastNotice | null;
   /** 滚动 / 尺寸 / DOM 变化后递增，页边标记据此重算位置 */
   layoutVersion: number;
 }
@@ -179,6 +192,9 @@ export const useCompanion = create<CompanionState>()(() => ({
   annotations: [],
   unlocated: [],
   filter: null,
+  notedOnly: false,
+  converting: [],
+  appending: false,
   selection: null,
   editingNoteId: null,
   pinnedNoteId: null,
@@ -203,9 +219,5 @@ export const patchClip = (patch: Partial<ClipState> | ((clip: ClipState) => Part
     clip: { ...state.clip, ...(typeof patch === "function" ? patch(state.clip) : patch) },
   }));
 
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
-export const showToast = (message: string) => {
-  setState({ toast: message });
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => setState({ toast: null }), 2400);
-};
+export const showToast = (message: string, action?: ToastAction) =>
+  setState({ toast: { message, action } });

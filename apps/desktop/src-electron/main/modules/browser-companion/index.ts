@@ -59,6 +59,8 @@ import { CompanionPeer, MAX_FRAME_BYTES } from "./peer";
 import { isClientId, isExtensionOrigin, PairingGate } from "./pairing-gate";
 import { createCompanionRunDriver } from "./run-driver";
 import {
+  annotationToCard,
+  assertAnnotationCardOpen,
   listAnnotations,
   listLibraryFeed,
   listLibraryPages,
@@ -488,6 +490,8 @@ class BrowserCompanionModule {
         return listAnnotations(value.url);
       case COMPANION_METHODS.annotationsSync:
         return syncAnnotations(params);
+      case COMPANION_METHODS.annotationsToCard:
+        return annotationToCard(params);
       case COMPANION_METHODS.libraryPages:
         return listLibraryPages(params);
       case COMPANION_METHODS.librarySites:
@@ -501,6 +505,7 @@ class BrowserCompanionModule {
       case COMPANION_METHODS.noteOpen: {
         const cardId = Number(value.cardId);
         if (!Number.isSafeInteger(cardId) || cardId <= 0) throw new Error("卡片无效");
+        if (value.connectionId !== undefined) assertAnnotationCardOpen(cardId, value.connectionId);
         showOrCreateMainWindow();
         const [win] = getMainWindows();
         win?.webContents.send("browser-companion:open-card", cardId);

@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Copy,
   Languages,
+  Layers,
   List,
   MessageCircle,
   MessageSquareText,
@@ -71,7 +72,7 @@ export function SelectionToolbar() {
       12,
       Math.min(innerWidth - width - 12, rect.left + rect.width / 2 - width / 2)
     );
-    let top = rect.top - 38 - TOOLBAR_GAP;
+    let top = rect.top - ref.current.offsetHeight - TOOLBAR_GAP;
     if (top < 12) top = rect.bottom + TOOLBAR_GAP;
     setPosition({ left, top });
   }, [selection]);
@@ -87,7 +88,7 @@ export function SelectionToolbar() {
       role="toolbar"
       aria-label={t("selection.actions")}
       onMouseDown={event => event.preventDefault()}
-      className="bg-surface shadow-float animate-tau-pop rounded-tau-md fixed z-40 flex h-[38px] items-center gap-0.5 px-[5px]"
+      className="bg-surface shadow-float animate-tau-pop rounded-tau-md fixed z-40 flex min-h-[38px] max-w-[calc(100vw-24px)] flex-wrap items-center gap-0.5 px-[5px]"
       style={position ?? { left: -9999, top: -9999 }}
     >
       {HIGHLIGHT_COLORS.map(color => (
@@ -133,11 +134,24 @@ export function SelectionToolbar() {
       </div>
       {selection.annotationId ? (
         <>
+          <ToolButton
+            icon={Layers}
+            onClick={() => {
+              const id = selection.annotationId;
+              controller.clearSelection();
+              if (id) void controller.annotationToCard(id);
+            }}
+          >
+            {t("annotations.toCard")}
+          </ToolButton>
           <Divider />
           <ToolButton
             icon={Trash2}
             danger
-            onClick={() => controller.removeAnnotation(selection.annotationId!)}
+            onClick={() => {
+              const id = selection.annotationId;
+              if (id) controller.removeAnnotation(id);
+            }}
           >
             {t("delete")}
           </ToolButton>
