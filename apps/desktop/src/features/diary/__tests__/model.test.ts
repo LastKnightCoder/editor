@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Descendant } from "slate";
 import {
-  buildContent,
+  extractInlineTags,
   filterMoments,
   groupByDay,
   hashQueryAt,
@@ -139,9 +139,22 @@ describe("diary model", () => {
     expect(hashQueryAt("a#b", 3)).toBeNull();
   });
 
-  it("buildContent + plainText：按行分段", () => {
-    const content = buildContent("第一行\n第二行");
-    expect(content).toHaveLength(2);
-    expect(plainText(content)).toBe("第一行\n第二行");
+  it("extractInlineTags：剥离行内 #标签并跳过代码，仅含标签的段落一并移除", () => {
+    const content = [
+      p("第一段 #生活"),
+      p("#散步"),
+      {
+        type: "paragraph",
+        children: [{ type: "formatted", text: "#fff", code: true }],
+      },
+      {
+        type: "code-block",
+        children: [{ type: "formatted", text: "#include <stdio.h>" }],
+      },
+    ] as unknown as Descendant[];
+    const extracted = extractInlineTags(content);
+    expect(extracted.tags).toEqual(["生活", "散步"]);
+    expect(extracted.content).toHaveLength(3);
+    expect(plainText(extracted.content)).toBe("第一段\n#fff\n#include <stdio.h>");
   });
 });

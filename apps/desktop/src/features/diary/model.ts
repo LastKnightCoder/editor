@@ -86,12 +86,104 @@ export function plainText(content: Descendant[]): string {
 
 export const firstLine = (content: Descendant[]) => plainText(content).split("\n")[0] ?? "";
 
-const paragraph = (text: string): Descendant =>
-  ({ type: "paragraph", children: [{ type: "formatted", text }] }) as unknown as Descendant;
+const INLINE_TAG = /(^|\s)#([^\s#]+)(?=\s|$)/g;
+const SKIP_TAG_ELEMENT_TYPES = new Set([
+  "code-block",
+  "math",
+  "inline-math",
+  "link",
+  "content-link",
+  "skill-ref",
+  "front-matter",
+]);
 
-/** 输入条纯文本 → Slate 正文：每行一段 */
-export const buildContent = (text: string): Descendant[] =>
-  text.split("\n").map(line => paragraph(line));
+type RichNode = {
+  type?: string;
+  text?: string;
+  code?: boolean;
+  children?: RichNode[];
+};
+
+function isEmptyParagraph(node: RichNode): boolean {
+  return (
+    node.type === "paragraph" &&
+    Array.isArray(node.children) &&
+    node.children.every(
+      child =>
+        typeof child.text === "string" && !Array.isArray(child.children) && child.text.trim() === ""
+    )
+  );
+}
+
+/**
+ * 从富文本正文中提取残留的行内 `#词` 标签并从对应文本叶子中剥离：
+ * 跳过代码块、行内代码、链接与公式；仅因剥离标签而变空的顶层段落一并移除。
+ */
+export function extractInlineTags(content: Descendant[]): {
+  content: Descendant[];
+  tags: string[];
+} {
+  const tags: string[] = [];
+
+  const walk = (node: RichNode): { node: RichNode; changed: boolean } => {
+    if (typeof node.text === "string" && !Array.isArray(node.children)) {
+      if (node.code) return { node, changed: false };
+      let changed = false;
+      const nextText = node.text.replace(INLINE_TAG, (_, lead: string, name: string) => {
+        changed = true;
+        tags.push(name);
+        return /^[ \t]+$/.test(lead) ? "" : lead;
+      });
+      return changed
+        ? { node: { ...node, text: nextText }, changed: true }
+        : { node, changed: false };
+    }
+    if (node.type && SKIP_TAG_ELEMENT_TYPES.has(node.type)) {
+      return { node, changed: false };
+    }
+    if (!Array.isArray(node.children)) {
+      return { node, changed: false };
+    }
+
+    let anyChanged = false;
+    const nextChildren = node.children.map(child => {
+      const result = walk(child);
+      if (result.changed) anyChanged = true;
+      return result.node;
+    });
+    if (!anyChanged) return { node, changed: false };
+
+    if (node.type === "paragraph" && nextChildren.length > 0) {
+      const first = nextChildren[0];
+      if (typeof first.text === "string" && !first.code) {
+        nextChildren[0] = { ...first, text: first.text.replace(/^[ \t]+/, "") };
+      }
+      const lastIndex = nextChildren.length - 1;
+      const last = nextChildren[lastIndex];
+      if (typeof last.text === "string" && !last.code) {
+        nextChildren[lastIndex] = { ...last, text: last.text.replace(/[ \t]+$/, "") };
+      }
+    }
+
+    return { node: { ...node, children: nextChildren }, changed: true };
+  };
+
+  let anyTopChanged = false;
+  const nextTop: RichNode[] = [];
+  for (const block of content as RichNode[]) {
+    const result = walk(block);
+    if (result.changed) {
+      anyTopChanged = true;
+      if (isEmptyParagraph(result.node)) continue;
+    }
+    nextTop.push(result.node);
+  }
+
+  return {
+    content: anyTopChanged ? (nextTop as unknown as Descendant[]) : content,
+    tags,
+  };
+}
 
 /* ───────── 条目 ───────── */
 

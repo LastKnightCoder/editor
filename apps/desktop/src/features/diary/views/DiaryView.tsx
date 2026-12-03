@@ -10,6 +10,7 @@
 
 import { shortDate } from "../format";
 import { useDiaryI18n } from "../i18n";
+import type { Descendant } from "slate";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { History, Loader2, PenLine, Search, SearchX, X } from "lucide-react";
@@ -17,7 +18,6 @@ import { Button, IconButton, Loading, Tag, cn, toast } from "@tau/ui";
 import { FadeScroll } from "@tau/ui";
 import { usePage, usePageParams } from "@/page/PageProvider";
 import {
-  buildContent,
   dayKey,
   dayStats,
   filterMoments,
@@ -296,11 +296,11 @@ export function DiaryView() {
 
   /* ---------- 发布 ---------- */
   const submit = useCallback(
-    async ({ text, tags: chosen }: { text: string; tags: string[] }) => {
+    async ({ content, tags: chosen }: { content: Descendant[]; tags: string[] }) => {
       try {
         const moment = await mutations.create({
           day: today,
-          content: buildContent(text),
+          content,
           tags: chosen,
         });
         setQuery("");
