@@ -11,6 +11,7 @@ import { useVideoProviders } from "@/hooks/useVideoProviders";
 import { useAudioProviders } from "@/hooks/useAudioProviders";
 import { queryClient } from "@/queryClient";
 import useSettingStore from "@/stores/useSettingStore";
+import { isOnlineAudioType } from "@/types/online-audio";
 import { isOnlineVideoType } from "@/types/online-video";
 import { videoSourceKey, type VideoSourceRef, type VideoSourceStatus } from "@/types/video-source";
 
@@ -76,7 +77,7 @@ export function useVideoSourceStatus(source: VideoSourceRef | undefined): Resolv
     if (status.localMissing) problem = "local-missing";
     else if (status.media === "audio") {
       if (
-        !["local", "remote", "recording"].includes(type) &&
+        isOnlineAudioType(type) &&
         audioProviders.ready &&
         !audioProviders.providers.some(item => item.id === type)
       )

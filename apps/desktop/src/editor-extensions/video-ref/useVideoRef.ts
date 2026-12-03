@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { useSlateSelector, useSlateStatic } from "slate-react";
 import { useVideoProviderName } from "@/hooks/useVideoProviders";
 import { useAudioProviderName } from "@/hooks/useAudioProviders";
+import { isOnlineAudioType } from "@/types/online-audio";
 import { isOnlineVideoType } from "@/types/online-video";
 import { isVideoSourceRef, videoSourceKey, type VideoSourceRef } from "@/types/video-source";
 import { useVideoRefHost } from "./context";
@@ -38,7 +39,9 @@ export function useVideoRef(element: VideoRefElement) {
   const videoProviderName = useVideoProviderName(
     status && !audio && isOnlineVideoType(status.metaInfo.type) ? status.metaInfo.type : undefined
   );
-  const audioProviderName = useAudioProviderName(audio ? status.metaInfo.type : undefined);
+  const audioProviderName = useAudioProviderName(
+    status && audio && isOnlineAudioType(status.metaInfo.type) ? status.metaInfo.type : undefined
+  );
   const providerName = audio ? audioProviderName : videoProviderName;
 
   const dot = useMemo(() => {
