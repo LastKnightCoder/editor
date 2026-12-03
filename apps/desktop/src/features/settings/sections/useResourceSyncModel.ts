@@ -1,6 +1,7 @@
 import { syncErrorText, useSyncI18n } from "../sync/i18n";
 import { useMemo } from "react";
 import { toast } from "@tau/ui";
+import { isLargeResourceFile, type LargeFileCandidate } from "@tau/shared/sync-large-files";
 import useResourceSync from "@/hooks/useResourceSync";
 import useResourceSyncBlacklist from "@/hooks/useResourceSyncBlacklist";
 import { ResourceSyncStatus } from "@/types";
@@ -8,8 +9,8 @@ import { ResourceSyncStatus } from "@/types";
 const FILE_STATUS_ORDER: Record<ResourceSyncStatus, number> = {
   [ResourceSyncStatus.Syncing]: 0,
   [ResourceSyncStatus.Error]: 1,
-  [ResourceSyncStatus.Synced]: 2,
-  [ResourceSyncStatus.Pending]: 3,
+  [ResourceSyncStatus.Pending]: 2,
+  [ResourceSyncStatus.Synced]: 3,
 };
 
 export type FileFilter = "all" | "upload" | "download" | "error";
@@ -18,7 +19,7 @@ export function useResourceSyncModel() {
   useSyncI18n();
   const sync = useResourceSync();
   const blacklist = useResourceSyncBlacklist();
-  const { progress, statusFile } = sync;
+  const { progress, statusFile, thresholdMB, localSkipDownloads } = sync;
   const isSyncing =
     sync.submitting || progress.status === "scanning" || progress.status === "syncing";
   const entries = useMemo(
@@ -29,6 +30,29 @@ export function useResourceSyncModel() {
       }),
     [statusFile]
   );
+
+  const blacklistSet = useMemo(
+    () => new Set(blacklist.items.map(item => item.fileName)),
+    [blacklist.items]
+  );
+  const skipDownloadSet = useMemo(
+    () => new Set(localSkipDownloads.map(item => item.fileName)),
+    [localSkipDownloads]
+  );
+
+  const largePending = useMemo<LargeFileCandidate[]>(() => {
+    const list: LargeFileCandidate[] = [];
+    for (const [name, file] of entries) {
+      if (file.syncStatus !== ResourceSyncStatus.Pending || !file.syncDirection) continue;
+      if (blacklistSet.has(name)) continue;
+      if (file.syncDirection === "download" && skipDownloadSet.has(name)) continue;
+      if (isLargeResourceFile(file.fileSize, thresholdMB)) {
+        list.push({ name, direction: file.syncDirection, size: file.fileSize ?? 0 });
+      }
+    }
+    return list.sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+  }, [entries, blacklistSet, skipDownloadSet, thresholdMB]);
+
   const counts = useMemo(() => {
     const result = {
       all: entries.length,
@@ -59,13 +83,27 @@ export function useResourceSyncModel() {
     statusFile,
     entries,
     counts,
+    thresholdMB,
+    largePending,
     blacklist,
+    localSkipDownloads: {
+      items: localSkipDownloads,
+      addItems: sync.addSkipDownloads,
+      removeItems: sync.removeSkipDownloads,
+    },
     isSyncing,
     refreshing: sync.refreshing,
     stopping: sync.stopping,
     readError: sync.error ? syncErrorText(sync.error) : undefined,
-    handleSync: (fileName?: string) =>
-      sync.run(counts.error ? "retry" : "sync", fileName).catch(reportError),
+    handleSync: (fileName?: string, approvedLargeFiles?: string[]) =>
+      sync
+        .run(counts.error && !approvedLargeFiles ? "retry" : "sync", fileName, approvedLargeFiles)
+        .catch(reportError),
+    handleSyncStart: (approvedLargeFiles?: string[]) =>
+      sync.run("sync", undefined, approvedLargeFiles),
+    handleDownloadFile: (fileName: string) => sync.downloadFile(fileName),
+    scanLocalLarge: sync.scanLocalLarge,
+    planSync: sync.plan,
     handleCancel: () => sync.cancel().catch(reportError),
     handleRefresh: () => sync.run("refresh").catch(reportError),
   };

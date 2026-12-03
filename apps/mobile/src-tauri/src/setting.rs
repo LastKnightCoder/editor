@@ -129,6 +129,7 @@ fn default_setting_value() -> Value {
       },
       "sync": {
         "active": "plugin", "version": 1, "autoSyncEnabled": false,
+        "checkUpdateOnLaunch": true, "largeFileThresholdMB": 50,
         "plugin": { "id": "", "configurations": {} }
       },
       "database": {

@@ -3,6 +3,7 @@ import { useMemoizedFn } from "ahooks";
 import type {
   ResourceSyncActionResponse,
   ResourceSyncProgress,
+  ResourceSyncStartOptions,
   ResourceSyncStatusFile,
 } from "../types";
 import * as tauri from "../services/tauri";
@@ -125,7 +126,10 @@ export function useResourceSync() {
   });
 
   const runResourceSync = useMemoizedFn(
-    async (retry: boolean): Promise<ResourceSyncActionResponse> => {
+    async (
+      retry: boolean,
+      options?: ResourceSyncStartOptions
+    ): Promise<ResourceSyncActionResponse> => {
       if (starting.current) throw new Error("RESOURCE_SYNC_ALREADY_RUNNING:资源同步正在准备中");
       if (pollTimer.current) return { ok: true, message: "资源同步正在进行中" };
       starting.current = true;
@@ -139,7 +143,11 @@ export function useResourceSync() {
         if (getMobileSettingSnapshot() !== setting) {
           throw new Error("SYNC_PROVIDER_UNAVAILABLE:同步设置已改变，请重新同步资源文件");
         }
-        const result = await (retry ? tauri.resourceSyncRetryFailed() : tauri.resourceSyncStart());
+        const result = await (retry
+          ? tauri.resourceSyncRetryFailed()
+          : options
+            ? tauri.resourceSyncStart(options)
+            : tauri.resourceSyncStart());
         if (!result.ok)
           throw new Error(`${result.code ?? "RESOURCE_SYNC_FAILED"}:${result.message}`);
         await refreshResourceProgress();
@@ -157,7 +165,9 @@ export function useResourceSync() {
     }
   );
 
-  const startResourceSync = useMemoizedFn(() => runResourceSync(false));
+  const startResourceSync = useMemoizedFn((options?: ResourceSyncStartOptions) =>
+    runResourceSync(false, options)
+  );
   const retryFailedResourceSync = useMemoizedFn(() => runResourceSync(true));
 
   const cancelResourceSync = useMemoizedFn(async (): Promise<ResourceSyncActionResponse> => {

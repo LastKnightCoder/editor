@@ -149,6 +149,10 @@ export interface ISetting {
     active: ESync;
     version: number;
     autoSyncEnabled: boolean;
+    /** 打开应用时后台静默检查云端更新（默认开启，仅轻提醒不阻塞） */
+    checkUpdateOnLaunch?: boolean;
+    /** 单文件大文件提醒阈值（MB），0 表示不限，缺省 50 */
+    largeFileThresholdMB?: number;
     plugin?: { id: string; configurations: Record<string, unknown> };
   };
   database: {
@@ -283,6 +287,8 @@ interface IActions {
   setAutoCacheRemoteImage: (enabled: boolean) => void;
   setAutoCacheRemoteAudio: (enabled: boolean) => void;
   setAutoSyncEnabled: (enabled: boolean) => void;
+  setCheckUpdateOnLaunch: (enabled: boolean) => void;
+  setLargeFileThresholdMB: (thresholdMB: number) => void;
   setAutoCheckUpdate: (enabled: boolean) => void;
   setLongVideoSegmentationEnabled: (enabled: boolean) => void;
 }
@@ -383,6 +389,8 @@ const initialState: IState = {
       active: ESync.Plugin,
       version: 1,
       autoSyncEnabled: false,
+      checkUpdateOnLaunch: true,
+      largeFileThresholdMB: 50,
     },
     database: {
       active: "",
@@ -632,6 +640,22 @@ const useSettingStore = create<IState & IActions>((set, get) => ({
     set({
       setting: produce(setting, draft => {
         draft.sync.autoSyncEnabled = enabled;
+      }),
+    });
+  },
+  setCheckUpdateOnLaunch: enabled => {
+    const { setting } = get();
+    set({
+      setting: produce(setting, draft => {
+        draft.sync.checkUpdateOnLaunch = enabled;
+      }),
+    });
+  },
+  setLargeFileThresholdMB: thresholdMB => {
+    const { setting } = get();
+    set({
+      setting: produce(setting, draft => {
+        draft.sync.largeFileThresholdMB = thresholdMB;
       }),
     });
   },

@@ -3,5 +3,10 @@
   "upload.title": "正在自动同步数据",
   "upload.description": "应用将在同步完成后自动关闭，请稍候。",
   "download.title": "正在下载远程数据",
-  "download.description": "检测到云端存在新的数据库版本，正在为你下载并刷新数据。"
+  "download.description": "检测到云端存在新的数据库版本，正在为你下载并刷新数据。",
+  "probe.source": "云端同步",
+  "probe.title": "云端有新版本（v{{remote}}）",
+  "probe.body": "当前本机为 v{{local}}，可前往同步页拉取最新数据库、对话与资源文件。",
+  "probe.later": "稍后再说",
+  "probe.openSync": "去拉取更新"
 }

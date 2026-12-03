@@ -5,6 +5,10 @@ import useSettingStore from "@/stores/useSettingStore";
 import { toLocalMediaPreviewUrl } from "@/utils/localMediaPath";
 import { resolveMediaSource } from "@/utils/mediaSource";
 import { AudioPlayer, type AudioPlayerProps } from "@tau/shared";
+import {
+  MissingSyncedResourceCard,
+  useMissingSyncedResource,
+} from "@/components/MissingSyncedResourceCard";
 
 type LocalAudioProps = AudioPlayerProps & {
   src: string;
@@ -22,10 +26,14 @@ const LocalAudio = memo(
     // 远程流式播放中（未命中缓存时先播远程地址，后台缓存）
     const [streaming, setStreaming] = useState(false);
     const [streamFailed, setStreamFailed] = useState(false);
+    const [reloadNonce, setReloadNonce] = useState(0);
     const innerRef = useRef<HTMLAudioElement>(null);
     const resolveIdRef = useRef(0);
     const autoCacheSetting = useSettingStore(state => state.setting.misc.audio.autoCacheRemote);
     const autoCacheRemoteAudio = autoCacheRemote ?? autoCacheSetting;
+    const missing = useMissingSyncedResource(src, {
+      onDownloaded: () => setReloadNonce(n => n + 1),
+    });
 
     const applyLocalFile = useCallback(async (path: string) => {
       const { url } = await toLocalMediaPreviewUrl(path);
@@ -57,7 +65,7 @@ const LocalAudio = memo(
       } finally {
         if (!isStale()) setLoading(false);
       }
-    }, [src, autoCacheRemoteAudio]);
+    }, [src, autoCacheRemoteAudio, reloadNonce]);
 
     // 远程地址播不了（跨域、鉴权等）时，等后台缓存就绪后改播本地文件
     useAsyncEffect(async () => {
@@ -69,9 +77,15 @@ const LocalAudio = memo(
     const handleError = useCallback<NonNullable<AudioPlayerProps["onError"]>>(
       event => {
         if (streaming) setStreamFailed(true);
+        if (missing.fileName) {
+          void missing.inspect().then(found => {
+            if (!found) onError?.(event);
+          });
+          return;
+        }
         onError?.(event);
       },
-      [streaming, onError]
+      [streaming, onError, missing]
     );
 
     const loadWaveformData = useCallback(async () => {
@@ -83,6 +97,18 @@ const LocalAudio = memo(
     }, [localFilePath]);
 
     const audioRef = ref || innerRef;
+
+    if (missing.info) {
+      return (
+        <MissingSyncedResourceCard
+          info={missing.info}
+          kind="audio"
+          downloading={missing.downloading}
+          error={missing.error}
+          onDownload={() => void missing.download()}
+        />
+      );
+    }
 
     // 解析期间以空 src 渲染，播放器保留卡片占位显示加载态，避免块凭空消失再出现
     return (

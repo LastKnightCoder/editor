@@ -62,6 +62,7 @@ import { IncomingFileHost } from "../features/markdownImport/IncomingFileHost";
 import { replaceLocalLibrary, setActiveDatabase } from "../services/database-runtime";
 import { ReminderHost } from "../features/reminders/ReminderHost";
 import { FeedbackInboxHost } from "../features/settings/feedback/FeedbackInboxHost";
+import { SyncLaunchProbeHost } from "../features/settings/sync/SyncLaunchProbeHost";
 import { UpgradePromptSheet } from "../features/upgradePrompt/UpgradePromptSheet";
 import { CollaborationBackground } from "../features/collaboration/CollaborationBackground";
 import "../pages";
@@ -588,6 +589,7 @@ function AppShellInner() {
                       <IncomingFileHost />
                       <ReminderHost />
                       <FeedbackInboxHost />
+                      <SyncLaunchProbeHost />
                       {import.meta.env.DEV && <RouterDevTools />}
                     </main>
                   </MobilePluginProvider>

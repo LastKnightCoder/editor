@@ -1,23 +1,36 @@
 import { SyncOperationError } from "@/features/settings/sync/errors";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { normalizeLargeFileThresholdMB } from "@tau/shared/sync-large-files";
 import {
+  addLocalSkipDownloads,
   cancelResourceSync,
+  downloadSingleResourceFile,
   getResourceSyncSnapshot,
+  listLocalSkipDownloads,
+  planResourceSync,
   refreshResourceSyncStatuses,
+  removeLocalSkipDownloads,
   retryFailedResourceSync,
+  scanLocalLargeResources,
   startResourceSync,
 } from "@/commands";
-import type { IResourceSyncProgress, ResourceSyncOptions } from "@/types";
+import type { IResourceSyncProgress, LocalSkipDownloadItem, ResourceSyncOptions } from "@/types";
 import useSettingStore, { ESync } from "@/stores/useSettingStore";
 import { useBackendWebsocketStore } from "@/stores/useBackendWebsocketStore";
 import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
 
 const resourceCommands = {
+  addLocalSkipDownloads,
   cancelResourceSync,
+  downloadSingleResourceFile,
   getResourceSyncSnapshot,
+  listLocalSkipDownloads,
+  planResourceSync,
   refreshResourceSyncStatuses,
+  removeLocalSkipDownloads,
   retryFailedResourceSync,
+  scanLocalLargeResources,
   startResourceSync,
 };
 
@@ -42,6 +55,7 @@ export default function useResourceSync() {
   const { commands, connectionId } = useDatabaseCommands(resourceCommands, databaseName);
   const id = sync.active === ESync.Plugin ? sync.plugin?.id : undefined;
   const config = id ? sync.plugin?.configurations[id] : undefined;
+  const thresholdMB = normalizeLargeFileThresholdMB(sync.largeFileThresholdMB);
   // 查询按配置实例隔离，避免把服务密钥写入查询键。
   const { options, queryId } = useMemo(
     () => ({
@@ -53,17 +67,42 @@ export default function useResourceSync() {
     }),
     [id, config]
   );
+  const withThreshold = useCallback(
+    (approvedLargeFiles?: string[]): ResourceSyncOptions | null =>
+      options
+        ? {
+            ...options,
+            largeFileThresholdMB: thresholdMB,
+            ...(approvedLargeFiles?.length ? { approvedLargeFiles } : {}),
+          }
+        : null,
+    [options, thresholdMB]
+  );
   const identity = JSON.stringify([databaseName, connectionId, queryId]);
   const lock = useRef(false);
   const [action, setAction] = useState<Action | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [localSkipDownloads, setLocalSkipDownloads] = useState<LocalSkipDownloadItem[]>([]);
   const latest = useRef(identity);
   latest.current = identity;
+
+  const refreshSkipDownloads = useCallback(async () => {
+    if (typeof commands.listLocalSkipDownloads !== "function") return;
+    try {
+      const list = await commands.listLocalSkipDownloads();
+      if (Array.isArray(list)) setLocalSkipDownloads(list);
+    } catch {
+      // 读取失败不阻断主界面
+    }
+  }, [commands]);
+
   useEffect(() => {
     lock.current = false;
     setAction(null);
     setStopping(false);
-  }, [identity]);
+    void refreshSkipDownloads();
+  }, [identity, refreshSkipDownloads]);
+
   const { data, refetch, error } = useQuery({
     queryKey: ["settings", "resource-sync", databaseName, connectionId, queryId],
     gcTime: 0,
@@ -98,18 +137,19 @@ export default function useResourceSync() {
     return () => client.unregisterNotificationHandler("resource-sync:progress-update", onProgress);
   }, [client, options, refetch, databaseName]);
 
-  const run = async (next: Action, fileName?: string) => {
-    if (!options || lock.current || latest.current !== identity) return;
+  const run = async (next: Action, fileName?: string, approvedLargeFiles?: string[]) => {
+    const requestOptions = withThreshold(approvedLargeFiles);
+    if (!requestOptions || lock.current || latest.current !== identity) return;
     lock.current = true;
     setAction(next);
     setStopping(false);
     try {
       if (next === "refresh") {
-        await commands.refreshResourceSyncStatuses(options);
+        await commands.refreshResourceSyncStatuses(requestOptions);
       } else {
         const result = await (next === "retry"
-          ? commands.retryFailedResourceSync(options, fileName)
-          : commands.startResourceSync(options));
+          ? commands.retryFailedResourceSync(requestOptions, fileName)
+          : commands.startResourceSync(requestOptions));
         if (!result.ok && !result.cancelled)
           throw new SyncOperationError(
             "RESOURCE_SYNC_FAILED",
@@ -129,6 +169,51 @@ export default function useResourceSync() {
       }
     }
   };
+
+  const scanLocalLarge = useCallback(async () => {
+    const requestOptions = withThreshold();
+    if (!requestOptions || typeof commands.scanLocalLargeResources !== "function") return null;
+    return commands.scanLocalLargeResources(requestOptions);
+  }, [commands, withThreshold]);
+
+  const plan = useCallback(async () => {
+    const requestOptions = withThreshold();
+    if (!requestOptions || typeof commands.planResourceSync !== "function") return null;
+    const summary = await commands.planResourceSync(requestOptions);
+    await refetch();
+    return summary;
+  }, [commands, withThreshold, refetch]);
+
+  const downloadFile = useCallback(
+    async (fileName: string) => {
+      const requestOptions = withThreshold();
+      if (!requestOptions || typeof commands.downloadSingleResourceFile !== "function") {
+        return { ok: false, message: "同步配置不完整" };
+      }
+      const result = await commands.downloadSingleResourceFile(requestOptions, fileName);
+      await Promise.all([refetch(), refreshSkipDownloads()]);
+      return result;
+    },
+    [commands, withThreshold, refetch, refreshSkipDownloads]
+  );
+
+  const addSkipDownloads = useCallback(
+    async (items: Array<{ fileName: string; fileSize?: number | null }>) => {
+      if (!items.length || typeof commands.addLocalSkipDownloads !== "function") return;
+      const next = await commands.addLocalSkipDownloads(items);
+      if (Array.isArray(next)) setLocalSkipDownloads(next);
+    },
+    [commands]
+  );
+
+  const removeSkipDownloads = useCallback(
+    async (fileNames: string[]) => {
+      if (!fileNames.length || typeof commands.removeLocalSkipDownloads !== "function") return;
+      const next = await commands.removeLocalSkipDownloads(fileNames);
+      if (Array.isArray(next)) setLocalSkipDownloads(next);
+    },
+    [commands]
+  );
 
   const cancel = async () => {
     setStopping(true);
@@ -156,7 +241,14 @@ export default function useResourceSync() {
     refreshing: action === "refresh" || progress.status === "checking",
     stopping:
       stopping && (submitting || progress.status === "scanning" || progress.status === "syncing"),
+    thresholdMB,
+    localSkipDownloads,
     run,
+    scanLocalLarge,
+    plan,
+    downloadFile,
+    addSkipDownloads,
+    removeSkipDownloads,
     cancel,
   };
 }

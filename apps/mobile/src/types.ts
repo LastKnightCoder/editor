@@ -735,6 +735,8 @@ export interface SettingCompat {
   };
   sync: {
     active: string;
+    checkUpdateOnLaunch?: boolean;
+    largeFileThresholdMB?: number;
     plugin?: { id: string; configurations: Record<string, import("@tau/plugins").JsonValue> };
   };
 
@@ -788,4 +790,57 @@ export interface CollaborationBinding {
 export interface IncomingMarkdownFile {
   title: string;
   markdown: string;
+}
+
+export interface LargeFileCandidate {
+  name: string;
+  direction: "upload" | "download";
+  size: number;
+}
+
+export interface ResourceSyncPlan {
+  thresholdMb: number;
+  normalUploadCount: number;
+  normalDownloadCount: number;
+  normalTotalBytes: number;
+  largePending: LargeFileCandidate[];
+}
+
+export interface LocalLargeScanResult {
+  thresholdMb: number;
+  normalUploadCount: number;
+  normalTotalBytes: number;
+  largePending: LargeFileCandidate[];
+}
+
+export interface ResourceSyncBlacklistItem {
+  id: number;
+  fileName: string;
+  createTime: number;
+  updateTime: number;
+}
+
+export interface LocalSkipDownloadItem {
+  fileName: string;
+  fileSize?: number | null;
+  updatedAt: number;
+}
+
+export interface ResourceSyncStartOptions {
+  approvedLargeFiles?: string[];
+  largeFileThresholdMb?: number;
+}
+
+export type MissingResourceReason =
+  | "present"
+  | "upload-excluded"
+  | "download-skipped"
+  | "not-downloaded"
+  | "missing";
+
+export interface MissingResourceInfo {
+  fileName: string;
+  reason: MissingResourceReason;
+  fileSize?: number | null;
+  canDownload: boolean;
 }

@@ -1,4 +1,5 @@
 import { normalizeLanguagePreference } from "@tau/shared/language";
+import { normalizeLargeFileThresholdMB } from "@tau/shared/sync-large-files";
 import { useMemo, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
 import type {
@@ -71,6 +72,9 @@ export function normalizeSetting(setting: SettingCompat): SettingCompat {
     sync: {
       ...sync,
       active: typeof sync.active === "string" ? sync.active : "plugin",
+      checkUpdateOnLaunch:
+        typeof sync.checkUpdateOnLaunch === "boolean" ? sync.checkUpdateOnLaunch : true,
+      largeFileThresholdMB: normalizeLargeFileThresholdMB(sync.largeFileThresholdMB),
       plugin: sync.plugin ?? { id: "", configurations: {} },
     },
   } as SettingCompat;

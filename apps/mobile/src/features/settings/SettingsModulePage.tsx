@@ -127,6 +127,7 @@ function ModuleSection(props: ModuleSectionProps) {
           resourceStatusFile={props.resourceSyncStatusFile}
           onResourceSyncRefresh={props.onResourceSyncRefresh}
           onResourceSyncStart={props.onResourceSyncStart}
+          onUpdateSetting={props.updateSetting}
           onOpenModule={props.onOpenModule}
         />
       );
@@ -172,6 +173,7 @@ function ModuleSection(props: ModuleSectionProps) {
           progress={props.resourceSyncProgress}
           statusFile={props.resourceSyncStatusFile}
           isSyncing={props.isResourceSyncing}
+          thresholdMB={props.safeSetting?.sync.largeFileThresholdMB}
           onRefresh={props.onResourceSyncRefresh}
           onStart={props.onResourceSyncStart}
           onRetryFailed={props.onResourceSyncRetryFailed}

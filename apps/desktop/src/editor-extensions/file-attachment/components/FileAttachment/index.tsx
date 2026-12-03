@@ -4,6 +4,10 @@ import { FileAttachmentElement } from "@/editor-extensions/file-attachment/types
 import { AddParagraph, useNotifier, type EditorLoadingHandle } from "@tau/editor";
 import { showInFolder } from "@/commands";
 import { remoteResourceToLocal } from "@/utils";
+import {
+  MissingSyncedResourceCard,
+  useMissingSyncedResource,
+} from "@/components/MissingSyncedResourceCard";
 
 import { fileAttachmentTranslator } from "../../i18n";
 
@@ -18,6 +22,7 @@ const FileAttachment = (props: IFileAttachmentProps) => {
 
   const { fileName, filePath, isLocal, localFilePath = filePath } = element;
   const notifier = useNotifier();
+  const missing = useMissingSyncedResource(localFilePath || filePath, { checkOnMount: true });
 
   const handleClickCard = async () => {
     if (isLocal) {
@@ -45,15 +50,26 @@ const FileAttachment = (props: IFileAttachmentProps) => {
   return (
     <div className="relative" contentEditable={false}>
       <div {...attributes}>
-        <div
-          className="border-line-1 bg-surface hover:bg-hover flex cursor-pointer flex-col gap-[0.5em] border px-[1em] py-[0.75em]"
-          onClick={handleClickCard}
-        >
-          <div className="text-ink-1 text-[1em] font-medium">{fileName}</div>
-          <div className="text-ink-3 overflow-hidden text-[0.75em] text-ellipsis whitespace-nowrap">
-            {filePath}
+        {missing.info ? (
+          <MissingSyncedResourceCard
+            info={missing.info}
+            kind="file"
+            displayName={fileName}
+            downloading={missing.downloading}
+            error={missing.error}
+            onDownload={() => void missing.download()}
+          />
+        ) : (
+          <div
+            className="border-line-1 bg-surface hover:bg-hover flex cursor-pointer flex-col gap-[0.5em] border px-[1em] py-[0.75em]"
+            onClick={handleClickCard}
+          >
+            <div className="text-ink-1 text-[1em] font-medium">{fileName}</div>
+            <div className="text-ink-3 overflow-hidden text-[0.75em] text-ellipsis whitespace-nowrap">
+              {filePath}
+            </div>
           </div>
-        </div>
+        )}
         {children}
         <AddParagraph element={element} />
       </div>

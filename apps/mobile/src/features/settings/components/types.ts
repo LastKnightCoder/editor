@@ -2,6 +2,7 @@ import type {
   DatabaseListResponse,
   ResourceSyncActionResponse,
   ResourceSyncProgress,
+  ResourceSyncStartOptions,
   ResourceSyncStatusFile,
   SettingCompat,
   SyncActionResponse,
@@ -45,7 +46,7 @@ export type SettingsPageProps = {
   onSyncUpload: () => Promise<SyncActionResponse>;
   onSyncDownload: () => Promise<SyncActionResponse>;
   onResourceSyncRefresh: () => Promise<void>;
-  onResourceSyncStart: () => Promise<ResourceSyncActionResponse>;
+  onResourceSyncStart: (options?: ResourceSyncStartOptions) => Promise<ResourceSyncActionResponse>;
   onResourceSyncRetryFailed: () => Promise<ResourceSyncActionResponse>;
   onResourceSyncCancel: () => Promise<ResourceSyncActionResponse>;
   updateSetting: (

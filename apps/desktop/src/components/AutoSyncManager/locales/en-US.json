@@ -3,5 +3,10 @@
   "upload.title": "Syncing automatically",
   "upload.description": "The app will close when sync finishes. Please wait.",
   "download.title": "Downloading cloud data",
-  "download.description": "A newer database is available in the cloud. Downloading it and refreshing your data."
+  "download.description": "A newer database is available in the cloud. Downloading it and refreshing your data.",
+  "probe.source": "Cloud sync",
+  "probe.title": "Cloud update available (v{{remote}})",
+  "probe.body": "Local version is v{{local}}. Open Sync settings to pull the latest database, conversations, and files.",
+  "probe.later": "Later",
+  "probe.openSync": "Pull update"
 }

@@ -38,6 +38,17 @@ function trimTrailingSlash(value: string): string {
    媒体统一改走 Rust 读文件 + 二进制 IPC + blob URL；asset protocol 仅作回退 */
 const objectUrlCache = new Map<string, string>();
 
+/** 单文件按需下载完成后清理其旧缓存，触发媒体元素重新读取本地文件。 */
+export function invalidateLocalMediaCache(fileName: string): void {
+  const suffix = `/${fileName}`;
+  for (const [key, url] of objectUrlCache.entries()) {
+    if (key.endsWith(suffix) || key === fileName) {
+      URL.revokeObjectURL(url);
+      objectUrlCache.delete(key);
+    }
+  }
+}
+
 // 媒体读取并发上限：首屏多张封面同时打 base64 IPC 会把主线程压出密集 longtask，
 // 限流让帧率优先、图片渐次到位（实测无限流时打开文章列表 avg 帧间隔 >50ms）
 const MAX_CONCURRENT_MEDIA_READS = 3;

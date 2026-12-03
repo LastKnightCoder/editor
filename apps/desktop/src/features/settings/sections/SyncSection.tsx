@@ -1,10 +1,12 @@
-/** 同步操作由客户端负责，存储配置由启用的同步插件提供。 */
+/** 统一云端同步：数据库、对话记录与资源文件合为一次同步流程，大文件按阈值温和拦截。 */
 
 import { formatDatabaseSyncStatus, type DatabaseSyncStatus } from "@tau/shared/sync-progress";
-import { syncTranslator, useSyncI18n } from "../sync/i18n";
+import type { LargeFileCandidate } from "@tau/shared/sync-large-files";
+import { syncCount, syncDisplayContext, syncTranslator, useSyncI18n } from "../sync/i18n";
+import { formatSyncFileSize } from "../sync/format";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CloudUpload, Database, Download, RefreshCw } from "lucide-react";
+import { Cloud, CloudUpload, Download, RefreshCw, Square } from "lucide-react";
 import { localDatabaseVersion } from "@tau/db-schema/sync-protocol";
 import { Button, ConfirmDialog, Panel, ProgressStatus, toast } from "@tau/ui";
 import { useDesktopPlugins } from "@/app/plugins/context";
@@ -19,10 +21,17 @@ import { StatusChip } from "../components/StatusChip";
 import { SyncActions, SyncStats } from "../components/SyncCard";
 import { LocalDatabasePanel } from "./LocalDatabasePanel";
 import { isProviderSection, ProviderChoiceList } from "../components/ProviderChoiceList";
-import { ResourceSyncCard, ResourceSyncFiles } from "./ResourceSync";
+import { SyncRulesAndFiles } from "./ResourceSync";
+import { LargeFileConfirmDialog, type LargeFileDecision } from "./LargeFileConfirmDialog";
 import { useResourceSyncModel, type FileFilter } from "./useResourceSyncModel";
 
 type SyncTab = "overview" | "database";
+
+interface PendingLargePrompt {
+  mode: "upload" | "download-resources" | "review";
+  files: LargeFileCandidate[];
+  normalCount: number;
+}
 
 export function SyncSection() {
   const { locale } = useSyncI18n();
@@ -36,13 +45,18 @@ export function SyncSection() {
   const switcher = useSyncProviderSwitch();
   const storedConfig = sync.plugin?.id ? sync.plugin.configurations[sync.plugin.id] : undefined;
 
-  const [isSyncing, setIsSyncing] = useState(false);
+  const [isDbSyncing, setIsDbSyncing] = useState(false);
   const [syncPercent, setSyncPercent] = useState(0);
   const [syncStatus, setSyncStatus] = useState<DatabaseSyncStatus | null>(null);
   const [syncDirection, setSyncDirection] = useState<"upload" | "download" | null>(null);
   const [isChecking, setIsChecking] = useState(false);
   const [downloadConfirmOpen, setDownloadConfirmOpen] = useState(false);
   const [forceSyncConfirmOpen, setForceSyncConfirmOpen] = useState(false);
+  const [largePrompt, setLargePrompt] = useState<PendingLargePrompt | null>(null);
+
+  const [tab, setTab] = useState<SyncTab>("overview");
+  const [fileFilter, setFileFilter] = useState<FileFilter>("all");
+  const resourceSync = useResourceSyncModel();
 
   const activeDatabase = database.databases.find(item => item.name === database.active);
   const localVersion = localDatabaseVersion(activeDatabase);
@@ -57,8 +71,6 @@ export function SyncSection() {
   // 启用意图先于异步激活完成，检查与同步必须等待当前窗口的插件就绪。
   const isReady = isConfigured && pluginState === "active";
 
-  /* 远程版本：网络查询，配置就绪才拉；检查更新 refetch，同步/下载后手动更新。
-     key 含当前库、服务与已保存配置：切换服务或在插件页保存新配置后重新探测 */
   const remoteKey = [
     "settings",
     "sync",
@@ -78,12 +90,26 @@ export function SyncSection() {
   const remoteVersion = remoteQuery.data?.version ?? 0;
   const hasUpdate = remoteKnown && remoteVersion > localVersion;
 
-  const doUpload = async () => {
-    if (isSyncing || !isReady) return;
-    setIsSyncing(true);
+  const isAnySyncing = isDbSyncing || resourceSync.isSyncing;
+
+  const persistLargeDecision = async (decision: LargeFileDecision) => {
+    if (!decision.rememberSkipped) return;
+    if (decision.skippedUploadNames.length > 0) {
+      await resourceSync.blacklist.addItems(decision.skippedUploadNames);
+    }
+    if (decision.skippedDownloadItems.length > 0) {
+      await resourceSync.localSkipDownloads.addItems(decision.skippedDownloadItems);
+    }
+  };
+
+  /** 执行两阶段上传：阶段 1 数据库与对话发版 → 阶段 2 自动衔接资源文件同步。 */
+  const executeUploadFlow = async (approvedLargeFiles?: string[]) => {
+    if (isAnySyncing || !isReady) return;
+    setIsDbSyncing(true);
     setSyncDirection("upload");
     setSyncPercent(0);
     setSyncStatus({ kind: "prepare-upload" });
+    let dbSucceeded = false;
     try {
       const ok = await upload({
         onProgress: ({ value, status }) => {
@@ -92,6 +118,7 @@ export function SyncSection() {
         },
       });
       if (ok) {
+        dbSucceeded = true;
         queryClient.setQueryData(remoteKey, {
           version: localDatabaseVersion(
             useSettingStore
@@ -99,7 +126,6 @@ export function SyncSection() {
               .setting.database.databases.find(item => item.name === database.active)
           ),
         });
-        toast.success(syncTranslator.t("feedback.synced"));
         // 用量记录搭车同步，后台跑、失败只记在用量统计页
         void runUsageSync();
       } else {
@@ -113,24 +139,59 @@ export function SyncSection() {
         })
       );
     } finally {
-      setIsSyncing(false);
+      setIsDbSyncing(false);
       setSyncDirection(null);
+    }
+
+    if (!dbSucceeded) return;
+
+    // 阶段 2：紧接资源同步（独立可停止，不回滚已发布的数据库版本）
+    try {
+      await resourceSync.handleSyncStart(approvedLargeFiles);
+      toast.success(syncTranslator.t("feedback.synced"));
+    } catch (error) {
+      toast.error(
+        syncTranslator.t("error.withReason", {
+          reason: error instanceof Error ? error.message : String(error),
+          message: syncTranslator.t("error.resource"),
+        })
+      );
     }
   };
 
-  /* 本地落后远程时拦截并警示风险，用户可强制继续 */
+  /** 上传前先做本地快扫（零网络开销），首次发现超阈值大文件时先弹确认窗。 */
+  const startUploadWithLargeCheck = async () => {
+    if (isAnySyncing || !isReady) return;
+    try {
+      const scan = await resourceSync.scanLocalLarge();
+      if (scan && scan.largePending.length > 0) {
+        setLargePrompt({
+          mode: "upload",
+          files: scan.largePending,
+          normalCount: scan.normalUploadCount,
+        });
+        return;
+      }
+    } catch {
+      // 本地扫描异常不阻断核心同步
+    }
+    await executeUploadFlow();
+  };
+
   const onSyncClick = () => {
-    if (isSyncing || !isReady) return;
+    if (isAnySyncing || !isReady) return;
     if (hasUpdate) {
       setForceSyncConfirmOpen(true);
       return;
     }
-    void doUpload();
+    void startUploadWithLargeCheck();
   };
 
   const onCheckUpdate = async () => {
-    if (!isReady || isSyncing) return;
+    if (!isReady || isAnySyncing) return;
     setIsChecking(true);
+    // 同时刷新远端数据库版本与资源文件账本
+    const refreshResources = resourceSync.handleRefresh();
     try {
       const remote = await getRemoteDatabaseVersion();
       const originVersion = remote.version;
@@ -148,16 +209,19 @@ export function SyncSection() {
         })
       );
     } finally {
+      await refreshResources;
       setIsChecking(false);
     }
   };
 
+  /** 执行两阶段拉取：阶段 1 下载数据库与对话 → 规划资源 → 有新大文件则弹窗 → 阶段 2 拉取资源。 */
   const onDownload = async () => {
-    if (isSyncing || !isReady) return;
-    setIsSyncing(true);
+    if (isAnySyncing || !isReady) return;
+    setIsDbSyncing(true);
     setSyncDirection("download");
     setSyncPercent(0);
     setSyncStatus({ kind: "prepare-download" });
+    let dbSucceeded = false;
     try {
       const ok = await download({
         onProgress: ({ value, status }) => {
@@ -166,8 +230,8 @@ export function SyncSection() {
         },
       });
       if (ok) {
+        dbSucceeded = true;
         queryClient.setQueryData(remoteKey, remoteQuery.data);
-        toast.success(syncTranslator.t("feedback.downloaded"));
       } else {
         toast.error(syncTranslator.t("error.download"));
       }
@@ -179,16 +243,78 @@ export function SyncSection() {
         })
       );
     } finally {
-      setIsSyncing(false);
+      setIsDbSyncing(false);
       setSyncDirection(null);
+    }
+
+    if (!dbSucceeded) return;
+
+    try {
+      const plan = await resourceSync.planSync();
+      if (plan && plan.largePending.length > 0) {
+        setLargePrompt({
+          mode: "download-resources",
+          files: plan.largePending,
+          normalCount: plan.normalDownloadCount + plan.normalUploadCount,
+        });
+        return;
+      }
+      await resourceSync.handleSyncStart();
+      toast.success(syncTranslator.t("feedback.downloaded"));
+    } catch (error) {
+      toast.error(
+        syncTranslator.t("error.withReason", {
+          reason: error instanceof Error ? error.message : String(error),
+          message: syncTranslator.t("error.resource"),
+        })
+      );
     }
   };
 
-  const [tab, setTab] = useState<SyncTab>("overview");
-  const [fileFilter, setFileFilter] = useState<FileFilter>("all");
-  const resourceSync = useResourceSyncModel();
+  const handleLargeDecision = async (decision: LargeFileDecision) => {
+    const prompt = largePrompt;
+    setLargePrompt(null);
+    if (!prompt) return;
+    await persistLargeDecision(decision);
+    if (prompt.mode === "upload") {
+      await executeUploadFlow(decision.approvedNames);
+      return;
+    }
+    try {
+      await resourceSync.handleSyncStart(decision.approvedNames);
+      toast.success(
+        syncTranslator.t(
+          prompt.mode === "download-resources" ? "feedback.downloaded" : "feedback.synced"
+        )
+      );
+    } catch (error) {
+      toast.error(
+        syncTranslator.t("error.withReason", {
+          reason: error instanceof Error ? error.message : String(error),
+          message: syncTranslator.t("error.resource"),
+        })
+      );
+    }
+  };
 
-  const dbChip = !isConfigured ? (
+  const providerTitle =
+    pluginSections.find(section => section.context.pluginId === selectedId)?.definition.title ??
+    selectedId;
+
+  const resourceSummaryText =
+    resourceSync.counts.error > 0
+      ? syncTranslator.t("unified.resourceSummaryFailed", { amount: resourceSync.counts.error })
+      : resourceSync.largePending.length > 0
+        ? syncTranslator.t("unified.resourceSummaryLarge", {
+            amount: resourceSync.largePending.length,
+          })
+        : resourceSync.counts.pending > 0
+          ? syncTranslator.t("unified.resourceSummaryPending", {
+              amount: resourceSync.counts.pending,
+            })
+          : syncTranslator.t("unified.resourceSummaryLatest");
+
+  const statusChip = !isConfigured ? (
     <StatusChip tone="warn">{syncTranslator.t("status.unconfigured")}</StatusChip>
   ) : !isReady ? (
     <StatusChip tone="warn">
@@ -196,13 +322,21 @@ export function SyncSection() {
         ? syncTranslator.t("status.pluginUnavailable")
         : syncTranslator.t("status.preparing")}
     </StatusChip>
-  ) : isSyncing ? (
+  ) : isDbSyncing ? (
     <StatusChip tone="accent">
       {syncDirection === "download"
         ? syncTranslator.t("status.downloading")
         : syncTranslator.t("status.uploading")}
     </StatusChip>
-  ) : remoteQuery.isFetching ? (
+  ) : resourceSync.isSyncing ? (
+    <StatusChip tone="accent">
+      {resourceSync.stopping
+        ? syncTranslator.t("status.stopping")
+        : resourceSync.progress.status === "syncing"
+          ? syncTranslator.t("status.transferring")
+          : syncTranslator.t("status.scanning")}
+    </StatusChip>
+  ) : remoteQuery.isFetching || resourceSync.refreshing ? (
     <StatusChip tone="accent">{syncTranslator.t("status.checking")}</StatusChip>
   ) : remoteQuery.isError ? (
     <StatusChip tone="danger">{syncTranslator.t("error.check")}</StatusChip>
@@ -210,9 +344,23 @@ export function SyncSection() {
     <StatusChip>{syncTranslator.t("status.unchecked")}</StatusChip>
   ) : hasUpdate ? (
     <StatusChip tone="warn">{syncTranslator.t("status.remoteNewer")}</StatusChip>
+  ) : resourceSync.counts.error > 0 ? (
+    <StatusChip tone="danger">{syncCount("count.failed", resourceSync.counts.error)}</StatusChip>
+  ) : resourceSync.largePending.length > 0 ? (
+    <StatusChip tone="warn">
+      {syncTranslator.t("unified.resourceSummaryLarge", {
+        amount: resourceSync.largePending.length,
+      })}
+    </StatusChip>
   ) : (
     <StatusChip tone="ok">{syncTranslator.t("status.latest")}</StatusChip>
   );
+
+  const largeTotalBytes = resourceSync.largePending.reduce((sum, item) => sum + item.size, 0);
+  const resourceProgressValue =
+    resourceSync.progress.totalFiles > 0
+      ? (100 * resourceSync.progress.processedFiles) / resourceSync.progress.totalFiles
+      : 0;
 
   return (
     <>
@@ -229,127 +377,200 @@ export function SyncSection() {
       {tab === "overview" ? (
         <>
           <SettingsGroup bare>
-            <div className="grid grid-cols-2 gap-3">
-              <Panel pad="none" className="flex min-w-0 flex-col rounded-[14px] px-4 pt-4 pb-3.5">
-                <div className="text-tau-body-lg flex items-center gap-2 font-semibold">
-                  <Database size={15} strokeWidth={1.75} className="text-ink-2" />
-                  {syncTranslator.t("database")}
-                  <span className="ml-auto font-normal">{dbChip}</span>
-                </div>
-                <div className="text-tau-meta text-ink-2 mt-0.5 truncate">
-                  {database.active}
-                  {isConfigured &&
-                    ` · ${
-                      pluginSections.find(section => section.context.pluginId === selectedId)
-                        ?.definition.title ?? selectedId
-                    }`}
-                </div>
-                <SyncStats
-                  items={[
-                    { id: "local", label: syncTranslator.t("version.local"), value: localVersion },
-                    {
-                      id: "remote",
-                      label: syncTranslator.t("version.remote"),
-                      value: remoteKnown ? remoteVersion : "—",
-                      valueClassName: hasUpdate ? "text-accent-text" : !remoteKnown && "text-ink-3",
-                    },
-                  ]}
+            <Panel pad="none" className="flex min-w-0 flex-col rounded-[14px] px-4 pt-4 pb-4">
+              <div className="text-tau-body-lg flex items-center gap-2 font-semibold">
+                <Cloud size={16} strokeWidth={1.75} className="text-ink-2" />
+                {syncTranslator.t("unified.title")}
+                <span className="ml-auto font-normal">{statusChip}</span>
+              </div>
+              <div className="text-tau-meta text-ink-2 mt-0.5 truncate">
+                {database.active}
+                {isConfigured && providerTitle ? ` · ${providerTitle}` : ""}
+                {` · ${syncTranslator.t("unified.subtitle")}`}
+              </div>
+
+              <SyncStats
+                items={[
+                  { id: "local", label: syncTranslator.t("version.local"), value: localVersion },
+                  {
+                    id: "remote",
+                    label: syncTranslator.t("version.remote"),
+                    value: remoteKnown ? remoteVersion : "—",
+                    valueClassName: hasUpdate ? "text-accent-text" : !remoteKnown && "text-ink-3",
+                  },
+                  {
+                    id: "resources",
+                    label: syncTranslator.t("resource.title"),
+                    value: isConfigured ? resourceSummaryText : "—",
+                    valueClassName:
+                      resourceSync.counts.error > 0
+                        ? "text-danger"
+                        : resourceSync.largePending.length > 0
+                          ? "text-warn"
+                          : !isConfigured && "text-ink-3",
+                  },
+                ]}
+              />
+
+              {isDbSyncing && (
+                <ProgressStatus
+                  className="mt-4"
+                  value={syncPercent}
+                  label={
+                    syncStatus
+                      ? formatDatabaseSyncStatus(syncStatus, locale)
+                      : syncTranslator.t("unified.phaseDb")
+                  }
                 />
-                {isSyncing && (
-                  <ProgressStatus
-                    className="mt-4"
-                    value={syncPercent}
-                    label={syncStatus ? formatDatabaseSyncStatus(syncStatus, locale) : ""}
-                  />
-                )}
-                <SyncActions>
-                  {!isConfigured ? (
-                    <span className="text-tau-meta text-ink-2">
-                      {syncTranslator.t("service.chooseHint")}
-                    </span>
-                  ) : hasUpdate ? (
-                    <>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        icon={Download}
-                        disabled={isSyncing || !isReady}
-                        onClick={() => setDownloadConfirmOpen(true)}
-                      >
-                        {syncTranslator.t("action.pull")}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        icon={CloudUpload}
-                        loading={syncDirection === "upload"}
-                        loadingText={syncTranslator.t("progress.uploadPercent", {
-                          percent: Math.floor(syncPercent),
-                        })}
-                        disabled={isSyncing || !isReady}
-                        onClick={() => setForceSyncConfirmOpen(true)}
-                      >
-                        {syncTranslator.t("action.forceUpload")}
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        icon={CloudUpload}
-                        loading={isSyncing}
-                        loadingText={syncTranslator.t("progress.syncPercent", {
-                          percent: Math.floor(syncPercent),
-                        })}
-                        disabled={!isReady || isSyncing}
-                        onClick={onSyncClick}
-                      >
-                        {syncTranslator.t("action.uploadCloud")}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        icon={RefreshCw}
-                        loading={isChecking}
-                        loadingText={syncTranslator.t("action.checking")}
-                        disabled={!isReady || isSyncing}
-                        onClick={() => void onCheckUpdate()}
-                      >
-                        {syncTranslator.t("action.check")}
-                      </Button>
-                    </>
-                  )}
-                </SyncActions>
-              </Panel>
-              {isConfigured ? (
-                <ResourceSyncCard
-                  model={resourceSync}
-                  ready={isReady}
-                  onSync={() => {
-                    setFileFilter("all");
-                    void resourceSync.handleSync();
-                  }}
-                />
-              ) : (
-                <Panel
-                  pad="none"
-                  className="text-tau-meta text-ink-2 grid place-items-center rounded-[14px] px-6 text-center"
-                >
-                  {syncTranslator.t("resource.serviceHint")}
-                </Panel>
               )}
-            </div>
+
+              {!isDbSyncing && resourceSync.isSyncing && (
+                <div className="mt-4 space-y-2">
+                  <ProgressStatus
+                    value={resourceSync.progress.status === "syncing" ? resourceProgressValue : 0}
+                    label={
+                      resourceSync.progress.status === "syncing" &&
+                      resourceSync.progress.totalFiles > 0
+                        ? syncTranslator.t("unified.phaseResource", {
+                            processed: resourceSync.progress.processedFiles,
+                            total: resourceSync.progress.totalFiles,
+                          })
+                        : syncTranslator.t("unified.phaseResourceScanning")
+                    }
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-tau-meta text-ink-3 truncate">
+                      {resourceSync.progress.currentFile ?? ""}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={Square}
+                      disabled={resourceSync.stopping}
+                      onClick={() => void resourceSync.handleCancel()}
+                    >
+                      {resourceSync.stopping
+                        ? syncTranslator.t("action.stopping")
+                        : syncTranslator.t("unified.stopResource")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {isConfigured &&
+                !isAnySyncing &&
+                resourceSync.largePending.length > 0 &&
+                resourceSync.thresholdMB > 0 && (
+                  <div className="bg-warn-soft mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-tau-meta text-ink-1 font-medium">
+                        {syncTranslator.t("large.bannerTitle", {
+                          amount: resourceSync.largePending.length,
+                          threshold: resourceSync.thresholdMB,
+                          size: formatSyncFileSize(largeTotalBytes, syncDisplayContext().locale),
+                        })}
+                      </div>
+                      <div className="text-tau-meta text-ink-2">
+                        {syncTranslator.t("large.bannerDescription")}
+                      </div>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={!isReady}
+                      onClick={() =>
+                        setLargePrompt({
+                          mode: "review",
+                          files: resourceSync.largePending,
+                          normalCount: Math.max(
+                            0,
+                            resourceSync.counts.pending - resourceSync.largePending.length
+                          ),
+                        })
+                      }
+                    >
+                      {syncTranslator.t("large.bannerAction")}
+                    </Button>
+                  </div>
+                )}
+
+              <SyncActions>
+                {!isConfigured ? (
+                  <span className="text-tau-meta text-ink-2">
+                    {syncTranslator.t("service.chooseHint")}
+                  </span>
+                ) : hasUpdate ? (
+                  <>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon={Download}
+                      loading={syncDirection === "download"}
+                      loadingText={syncTranslator.t("progress.downloadPercent", {
+                        percent: Math.floor(syncPercent),
+                      })}
+                      disabled={isAnySyncing || !isReady}
+                      onClick={() => setDownloadConfirmOpen(true)}
+                    >
+                      {syncTranslator.t("action.pull")}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={CloudUpload}
+                      loading={syncDirection === "upload"}
+                      loadingText={syncTranslator.t("progress.uploadPercent", {
+                        percent: Math.floor(syncPercent),
+                      })}
+                      disabled={isAnySyncing || !isReady}
+                      onClick={() => setForceSyncConfirmOpen(true)}
+                    >
+                      {syncTranslator.t("action.forceUpload")}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon={CloudUpload}
+                      loading={isAnySyncing}
+                      loadingText={
+                        isDbSyncing
+                          ? syncTranslator.t("progress.syncPercent", {
+                              percent: Math.floor(syncPercent),
+                            })
+                          : syncTranslator.t("action.syncing")
+                      }
+                      disabled={!isReady || isAnySyncing}
+                      onClick={onSyncClick}
+                    >
+                      {syncTranslator.t("action.uploadCloud")}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={RefreshCw}
+                      loading={isChecking || resourceSync.refreshing}
+                      loadingText={syncTranslator.t("action.checking")}
+                      disabled={!isReady || isAnySyncing}
+                      onClick={() => void onCheckUpdate()}
+                    >
+                      {syncTranslator.t("action.check")}
+                    </Button>
+                  </>
+                )}
+              </SyncActions>
+            </Panel>
           </SettingsGroup>
 
-          {isConfigured && (
-            <ResourceSyncFiles
-              ready={isReady}
-              model={resourceSync}
-              filter={fileFilter}
-              onFilterChange={setFileFilter}
-            />
-          )}
+          <SyncRulesAndFiles
+            ready={isReady}
+            configured={isConfigured}
+            model={resourceSync}
+            filter={fileFilter}
+            onFilterChange={setFileFilter}
+          />
 
           <SettingsGroup
             title={syncTranslator.t("service.title")}
@@ -360,7 +581,7 @@ export function SyncSection() {
               configurations={sync.plugin?.configurations}
               current={sync.plugin?.id ?? ""}
               from="sync"
-              disabled={isSyncing || resourceSync.isSyncing || resourceSync.refreshing}
+              disabled={isAnySyncing || resourceSync.refreshing}
               probing={switcher.probing}
               addLabel={syncTranslator.t("service.add")}
               onSelect={(pluginId, title) => void switcher.request(pluginId, title)}
@@ -371,6 +592,15 @@ export function SyncSection() {
       ) : (
         <LocalDatabasePanel />
       )}
+
+      <LargeFileConfirmDialog
+        open={largePrompt !== null}
+        thresholdMB={resourceSync.thresholdMB}
+        files={largePrompt?.files ?? []}
+        normalCount={largePrompt?.normalCount ?? 0}
+        onCancel={() => setLargePrompt(null)}
+        onConfirm={decision => void handleLargeDecision(decision)}
+      />
 
       <ConfirmDialog
         open={downloadConfirmOpen}
@@ -390,7 +620,7 @@ export function SyncSection() {
         }
         impact={syncTranslator.t("download.backup")}
         confirmText={syncTranslator.t("action.download")}
-        confirmDisabled={isSyncing || !isReady}
+        confirmDisabled={isAnySyncing || !isReady}
         loadingText={syncTranslator.t("progress.downloadPercent", {
           percent: Math.floor(syncPercent),
         })}
@@ -408,8 +638,8 @@ export function SyncSection() {
         })}
         impact={syncTranslator.t("overwrite.remoteLoss")}
         confirmText={syncTranslator.t("action.forceSync")}
-        confirmDisabled={isSyncing || !isReady}
-        onConfirm={doUpload}
+        confirmDisabled={isAnySyncing || !isReady}
+        onConfirm={() => void startUploadWithLargeCheck()}
       />
     </>
   );

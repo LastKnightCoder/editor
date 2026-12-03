@@ -3,6 +3,10 @@ import type { SyntheticEvent } from "react";
 import { resolveLocalMediaSource } from "./localMedia";
 import { useOptionalService } from "@tau/editor";
 import { IResourceService } from "@tau/shared/host-services";
+import {
+  MobileMissingSyncedResourceCard,
+  useMobileMissingSyncedResource,
+} from "./MissingSyncedResourceCard";
 
 type LocalImageProps = Omit<React.ImgHTMLAttributes<HTMLImageElement>, "src"> & {
   url: string;
@@ -16,6 +20,10 @@ const LocalImage = forwardRef<HTMLImageElement, LocalImageProps>(
   ({ url, thumbnail = false, onError, onLoadError, ...restProps }, ref) => {
     const resolveResource = useOptionalService(IResourceService)?.remoteResourceToLocal;
     const [resolvedUrl, setResolvedUrl] = useState(url);
+    const [reloadNonce, setReloadNonce] = useState(0);
+    const missing = useMobileMissingSyncedResource(url, {
+      onDownloaded: () => setReloadNonce(n => n + 1),
+    });
 
     useEffect(() => {
       let cancelled = false;
@@ -38,16 +46,37 @@ const LocalImage = forwardRef<HTMLImageElement, LocalImageProps>(
       return () => {
         cancelled = true;
       };
-    }, [url, thumbnail, resolveResource]);
+    }, [url, thumbnail, resolveResource, reloadNonce]);
 
     const handleError = (event: SyntheticEvent<HTMLImageElement, Event>) => {
       if (resolvedUrl !== url) {
         setResolvedUrl(url);
-      } else {
-        onLoadError?.();
+        onError?.(event);
+        return;
       }
+      if (!thumbnail && missing.fileName) {
+        void missing.inspect().then(found => {
+          if (!found) onLoadError?.();
+        });
+        onError?.(event);
+        return;
+      }
+      onLoadError?.();
       onError?.(event);
     };
+
+    if (!thumbnail && missing.info) {
+      return (
+        <MobileMissingSyncedResourceCard
+          info={missing.info}
+          kind="image"
+          displayName={typeof restProps.alt === "string" ? restProps.alt : undefined}
+          downloading={missing.downloading}
+          error={missing.error}
+          onDownload={() => void missing.download()}
+        />
+      );
+    }
 
     return (
       <img ref={ref} src={resolvedUrl || url} loading="lazy" onError={handleError} {...restProps} />

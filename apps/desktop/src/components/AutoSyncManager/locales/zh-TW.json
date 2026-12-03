@@ -3,5 +3,10 @@
   "upload.title": "正在自動同步資料",
   "upload.description": "應用程式將在同步完成後自動關閉，請稍候。",
   "download.title": "正在下載遠端資料",
-  "download.description": "偵測到雲端有新的資料庫版本，正在下載並重新載入資料。"
+  "download.description": "偵測到雲端有新的資料庫版本，正在下載並重新載入資料。",
+  "probe.source": "雲端同步",
+  "probe.title": "雲端有新版本（v{{remote}}）",
+  "probe.body": "目前本機為 v{{local}}，可前往同步頁拉取最新資料庫、對話與資源檔案。",
+  "probe.later": "稍後再說",
+  "probe.openSync": "去拉取更新"
 }

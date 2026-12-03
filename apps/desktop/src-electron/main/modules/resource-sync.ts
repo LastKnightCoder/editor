@@ -21,7 +21,16 @@ import {
   ResourceSyncOptions,
   ResourceSyncProvider,
   ResourceSyncSnapshot,
+  LocalSkipDownloadItem,
+  LocalLargeScanResult,
+  MissingResourceInfo,
+  ResourceSyncPlan,
 } from "@/types/resource-sync";
+import {
+  classifyResourceCandidates,
+  isLargeResourceFile,
+  normalizeLargeFileThresholdMB,
+} from "@tau/shared/sync-large-files";
 import { IRemoteFileInfo } from "@/types/sync";
 import databaseModule from "./database";
 import { pluginSyncSessions } from "../services/plugin-sync";
@@ -50,6 +59,7 @@ interface StatusFileMeta {
 
 const RESOURCE_PREFIX = "resources";
 const STATUS_DIR_NAME = "sync-status";
+const LOCAL_SKIP_DOWNLOADS_FILE = "local-skip-downloads.json";
 
 const sleep = (ms: number) =>
   new Promise(resolve => {
@@ -308,6 +318,48 @@ class ResourceSyncModule {
         throw error;
       }
     });
+
+    handle("resource-sync:scan-local-large", async (sync, _event, options: ResourceSyncOptions) => {
+      return await sync.scanLocalLarge(options);
+    });
+
+    handle("resource-sync:plan", async (sync, event, options: ResourceSyncOptions) => {
+      const payload = options || sync.lastOptions;
+      if (!payload) throw new Error("缺少同步配置");
+      if (sync.running) throw new Error("资源同步正在进行中，无法规划");
+      return await sync.planStatus(payload, event.sender.id);
+    });
+
+    handle(
+      "resource-sync:download-file",
+      async (sync, event, options: ResourceSyncOptions, fileName: string) => {
+        const payload = options || sync.lastOptions;
+        if (!payload) return { ok: false, message: "缺少同步配置" };
+        return await sync.downloadSingleFile(payload, event.sender.id, fileName);
+      }
+    );
+
+    handle("resource-sync:skip-downloads-list", async sync => {
+      return await sync.readLocalSkipDownloads();
+    });
+
+    handle(
+      "resource-sync:skip-downloads-add",
+      async (sync, _event, items: Array<{ fileName: string; fileSize?: number | null }>) => {
+        return await sync.addLocalSkipDownloads(items);
+      }
+    );
+
+    handle("resource-sync:skip-downloads-remove", async (sync, _event, fileNames: string[]) => {
+      return await sync.removeLocalSkipDownloads(fileNames);
+    });
+
+    handle(
+      "resource-sync:inspect-file",
+      async (sync, _event, options: ResourceSyncOptions | null, fileName: string) => {
+        return await sync.inspectResourceFile(options, fileName);
+      }
+    );
   }
 
   private getRateLimitConfig(provider: ResourceSyncProvider, override?: Partial<IRateLimitConfig>) {
@@ -363,15 +415,25 @@ class ResourceSyncModule {
       this.statuses = { ...statusMeta.file.files };
 
       const blacklist = this.getResourceBlacklist();
+      const localSkipDownloads = new Set(
+        (await this.readLocalSkipDownloads()).map(item => item.fileName)
+      );
+      const approvedLargeFiles = new Set(options.approvedLargeFiles ?? []);
       let retryTargets: Set<string> | null = null;
       if (flags?.retryFailedOnly) {
         retryTargets = this.markErrorsPending(flags.fileName);
+        if (flags.fileName) {
+          approvedLargeFiles.add(flags.fileName);
+        }
         if (blacklist.size && retryTargets?.size) {
           blacklist.forEach(name => retryTargets?.delete(name));
         }
       }
 
-      const plan = await this.buildPlan(this.adapter, retryTargets, blacklist);
+      const plan = await this.buildPlan(this.adapter, retryTargets, blacklist, localSkipDownloads, {
+        thresholdMB: normalizeLargeFileThresholdMB(options.largeFileThresholdMB),
+        approvedLargeFiles,
+      });
       if (this.cancelRequested) {
         this.progress.status = "cancelled";
         this.notifyProgress();
@@ -381,6 +443,7 @@ class ResourceSyncModule {
         total: plan.tasks.length,
         uploads: plan.tasks.filter(t => t.direction === "upload").length,
         downloads: plan.tasks.filter(t => t.direction === "download").length,
+        largeSkipped: plan.summary.largePending.length,
       });
       this.planReady = true;
       if (plan.tasks.length) {
@@ -400,9 +463,12 @@ class ResourceSyncModule {
         this.progress.message = "部分资源同步失败";
       } else {
         this.progress.status = "completed";
-        if (
-          Object.values(this.statuses).every(file => file.syncStatus === ResourceSyncStatus.Synced)
-        ) {
+        const largePendingSet = new Set(plan.summary.largePending.map(item => item.name));
+        const hasRemainingNormal = Object.entries(this.statuses).some(
+          ([name, file]) =>
+            !largePendingSet.has(name) && file.syncStatus !== ResourceSyncStatus.Synced
+        );
+        if (!hasRemainingNormal) {
           statusMeta.file.lastSyncTime = Date.now();
         }
       }
@@ -433,6 +499,16 @@ class ResourceSyncModule {
   }
 
   private async refreshStatus(options: ResourceSyncOptions, owner: number) {
+    const { statusFile } = await this.compareWithRemote(options, owner);
+    return statusFile;
+  }
+
+  private async planStatus(options: ResourceSyncOptions, owner: number): Promise<ResourceSyncPlan> {
+    const { summary } = await this.compareWithRemote(options, owner);
+    return summary;
+  }
+
+  private async compareWithRemote(options: ResourceSyncOptions, owner: number) {
     if (this.running) throw new Error("资源同步或刷新正在进行中");
     this.running = true;
     this.currentStatusName = this.getStatusFileName(options).fileName;
@@ -447,7 +523,13 @@ class ResourceSyncModule {
       this.statusMeta = statusMeta;
       this.statuses = { ...statusMeta.file.files };
       const blacklist = this.getResourceBlacklist();
-      const plan = await this.buildPlan(adapter, null, blacklist);
+      const localSkipDownloads = new Set(
+        (await this.readLocalSkipDownloads()).map(item => item.fileName)
+      );
+      const plan = await this.buildPlan(adapter, null, blacklist, localSkipDownloads, {
+        thresholdMB: normalizeLargeFileThresholdMB(options.largeFileThresholdMB),
+        approvedLargeFiles: new Set(options.approvedLargeFiles ?? []),
+      });
 
       this.planReady = true;
       this.progress.status = "idle";
@@ -460,9 +542,10 @@ class ResourceSyncModule {
         total: plan.tasks.length,
         upload: plan.tasks.filter(t => t.direction === "upload").length,
         download: plan.tasks.filter(t => t.direction === "download").length,
+        largePending: plan.summary.largePending.length,
         adapterReady: !!adapter,
       });
-      return this.statusMeta?.file || null;
+      return { statusFile: this.statusMeta?.file || null, summary: plan.summary };
     } catch (error) {
       this.progress.status = "error";
       this.progress.message = error instanceof Error ? error.message : "资源文件比对失败";
@@ -475,6 +558,185 @@ class ResourceSyncModule {
         this.running = false;
       }
     }
+  }
+
+  /** 上传前快速本地扫盘：无需网络即可检出尚未同步且超过阈值的大文件。 */
+  private async scanLocalLarge(options: ResourceSyncOptions): Promise<LocalLargeScanResult> {
+    const thresholdMB = normalizeLargeFileThresholdMB(options.largeFileThresholdMB);
+    const resourcesDir = path.join(this.owner().root, RESOURCE_PREFIX);
+    await ensureDir(resourcesDir);
+    const [statusMeta, localFiles] = await Promise.all([
+      this.prepareStatusFile(options),
+      this.scanLocalFiles(resourcesDir),
+    ]);
+    const blacklist = this.getResourceBlacklist();
+    const largePending: LocalLargeScanResult["largePending"] = [];
+    let normalUploadCount = 0;
+    let normalTotalBytes = 0;
+
+    for (const local of localFiles) {
+      if (blacklist.has(local.name)) continue;
+      const recorded = statusMeta.file.files[local.name];
+      if (recorded?.syncStatus === ResourceSyncStatus.Synced) continue;
+      if (isLargeResourceFile(local.size, thresholdMB)) {
+        largePending.push({ name: local.name, direction: "upload", size: local.size });
+      } else {
+        normalUploadCount++;
+        normalTotalBytes += local.size;
+      }
+    }
+
+    largePending.sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+    return { thresholdMB, normalUploadCount, normalTotalBytes, largePending };
+  }
+
+  /** 按需单独下载单个远端资源（绕过大文件阈值与本机跳过下载名单，成功后自动移出跳过名单）。 */
+  private async downloadSingleFile(options: ResourceSyncOptions, owner: number, fileName: string) {
+    if (this.running) return { ok: false, message: "资源同步正在进行中" };
+    assertFileName(fileName);
+    this.running = true;
+    this.cancelRequested = false;
+    let adapter: ProviderAdapter | null = null;
+    try {
+      adapter = await this.createAdapter(options, owner);
+      const statusMeta = await this.prepareStatusFile(options);
+      this.statusMeta = statusMeta;
+      this.statuses = { ...statusMeta.file.files };
+      const resourcesDir = path.join(this.owner().root, RESOURCE_PREFIX);
+      await ensureDir(resourcesDir);
+      const remoteObject = await resourceManifestObject(fileName, chunkDigest);
+      const localPath = path.join(resourcesDir, fileName);
+      await adapter.downloadPath(remoteObject, localPath, () => {
+        this.owner();
+        if (this.cancelRequested) throw new DOMException("资源同步已取消", "AbortError");
+      });
+      const stat = await fs.stat(localPath);
+      this.statuses[fileName] = {
+        syncStatus: ResourceSyncStatus.Synced,
+        syncDirection: "download",
+        fileSize: stat.size,
+        lastSyncTime: Date.now(),
+        errorMessage: null,
+        retryCount: 0,
+      };
+      await this.removeLocalSkipDownloads([fileName]);
+      await this.saveStatusFile();
+      this.notifyProgress();
+      return { ok: true };
+    } catch (error) {
+      log.error("[resource-sync] downloadSingleFile failed", { fileName, error });
+      return { ok: false, message: error instanceof Error ? error.message : "下载失败" };
+    } finally {
+      try {
+        await adapter?.dispose?.();
+      } finally {
+        this.running = false;
+      }
+    }
+  }
+
+  private localSkipDownloadsPath(): string {
+    const location = this.owner();
+    return path.join(location.root, STATUS_DIR_NAME, location.id, LOCAL_SKIP_DOWNLOADS_FILE);
+  }
+
+  private async readLocalSkipDownloads(): Promise<LocalSkipDownloadItem[]> {
+    const filePath = this.localSkipDownloadsPath();
+    if (!(await pathExists(filePath))) return [];
+    try {
+      const parsed = JSON.parse(await fs.readFile(filePath, "utf-8"));
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(
+        (item): item is LocalSkipDownloadItem =>
+          Boolean(item) && typeof item.fileName === "string" && item.fileName.trim().length > 0
+      );
+    } catch (error) {
+      log.warn("[resource-sync] failed to read local-skip-downloads.json", error);
+      return [];
+    }
+  }
+
+  private async writeLocalSkipDownloads(items: LocalSkipDownloadItem[]) {
+    const filePath = this.localSkipDownloadsPath();
+    await ensureDir(path.dirname(filePath));
+    await fs.writeFile(filePath, JSON.stringify(items, null, 2), "utf-8");
+  }
+
+  private async addLocalSkipDownloads(
+    incoming: Array<{ fileName: string; fileSize?: number | null }>
+  ): Promise<LocalSkipDownloadItem[]> {
+    const existing = await this.readLocalSkipDownloads();
+    const map = new Map<string, LocalSkipDownloadItem>(existing.map(item => [item.fileName, item]));
+    const now = Date.now();
+    for (const raw of incoming || []) {
+      const name = raw?.fileName?.trim();
+      if (!name) continue;
+      map.set(name, {
+        fileName: name,
+        fileSize: raw.fileSize ?? map.get(name)?.fileSize ?? null,
+        updatedAt: now,
+      });
+    }
+    const next = Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+    await this.writeLocalSkipDownloads(next);
+    return next;
+  }
+
+  private async removeLocalSkipDownloads(fileNames: string[]): Promise<LocalSkipDownloadItem[]> {
+    const toRemove = new Set((fileNames || []).map(name => name?.trim()).filter(Boolean));
+    const existing = await this.readLocalSkipDownloads();
+    const next = existing.filter(item => !toRemove.has(item.fileName));
+    await this.writeLocalSkipDownloads(next);
+    return next;
+  }
+
+  /** 本地快速诊断缺失资源的同步状态（不发网络请求），供正文占位卡片展示准确提示与按需下载入口。 */
+  private async inspectResourceFile(
+    options: ResourceSyncOptions | null,
+    fileName: string
+  ): Promise<MissingResourceInfo> {
+    const trimmed = fileName?.trim() ?? "";
+    if (!trimmed) return { fileName: trimmed, reason: "missing", canDownload: false };
+    try {
+      assertFileName(trimmed);
+    } catch {
+      return { fileName: trimmed, reason: "missing", canDownload: false };
+    }
+    const localPath = path.join(this.owner().root, RESOURCE_PREFIX, trimmed);
+    if (await pathExists(localPath)) {
+      return { fileName: trimmed, reason: "present", canDownload: false };
+    }
+    const blacklist = this.getResourceBlacklist();
+    if (blacklist.has(trimmed)) {
+      return { fileName: trimmed, reason: "upload-excluded", canDownload: false };
+    }
+    const skipDownloads = await this.readLocalSkipDownloads();
+    const skippedEntry = skipDownloads.find(item => item.fileName === trimmed);
+    if (skippedEntry) {
+      return {
+        fileName: trimmed,
+        reason: "download-skipped",
+        fileSize: skippedEntry.fileSize ?? null,
+        canDownload: Boolean(options),
+      };
+    }
+    if (options) {
+      const { file } = await this.prepareStatusFile(options);
+      const status = file.files[trimmed];
+      if (
+        status &&
+        status.syncDirection === "download" &&
+        status.syncStatus !== ResourceSyncStatus.Synced
+      ) {
+        return {
+          fileName: trimmed,
+          reason: "not-downloaded",
+          fileSize: status.fileSize ?? null,
+          canDownload: true,
+        };
+      }
+    }
+    return { fileName: trimmed, reason: "missing", canDownload: false };
   }
 
   private markErrorsPending(fileName?: string) {
@@ -587,8 +849,10 @@ class ResourceSyncModule {
   private async buildPlan(
     adapter: ProviderAdapter,
     retryTargets?: Set<string> | null,
-    blacklist?: Set<string> | null
-  ) {
+    blacklist?: Set<string> | null,
+    localSkipDownloads?: Set<string> | null,
+    policy?: { thresholdMB: number; approvedLargeFiles?: ReadonlySet<string> }
+  ): Promise<{ tasks: SyncTask[]; summary: ResourceSyncPlan }> {
     const resourcesDir = path.join(this.owner().root, RESOURCE_PREFIX);
     await ensureDir(resourcesDir);
 
@@ -599,9 +863,11 @@ class ResourceSyncModule {
     const remoteMap = new Map<string, IRemoteFileInfo>(remoteFiles.map(item => [item.name, item]));
 
     const newStatuses: Record<string, IFileSyncStatus> = {};
-    const tasks: SyncTask[] = [];
+    const candidates: SyncTask[] = [];
     const limitToRetry = !!retryTargets;
     const blacklistSet = blacklist ?? new Set<string>();
+    const skipDownloadSet = localSkipDownloads ?? new Set<string>();
+    const thresholdMB = normalizeLargeFileThresholdMB(policy?.thresholdMB);
     let skippedCount = 0;
 
     for (const local of localFiles) {
@@ -631,7 +897,7 @@ class ResourceSyncModule {
         status.syncStatus === ResourceSyncStatus.Pending &&
         (!limitToRetry || retryTargets?.has(local.name))
       ) {
-        tasks.push({
+        candidates.push({
           name: local.name,
           direction: "upload",
           localPath: local.path,
@@ -642,7 +908,7 @@ class ResourceSyncModule {
     }
 
     remoteMap.forEach((remote, name) => {
-      if (blacklistSet.has(name)) {
+      if (blacklistSet.has(name) || skipDownloadSet.has(name)) {
         return;
       }
       const existing = this.statuses[name];
@@ -652,7 +918,7 @@ class ResourceSyncModule {
         status.syncStatus === ResourceSyncStatus.Pending &&
         (!limitToRetry || retryTargets?.has(name))
       ) {
-        tasks.push({
+        candidates.push({
           name,
           direction: "download",
           localPath: path.join(resourcesDir, name),
@@ -661,6 +927,26 @@ class ResourceSyncModule {
         });
       }
     });
+
+    const classified = classifyResourceCandidates({
+      candidates,
+      thresholdMB,
+      uploadBlacklist: blacklistSet,
+      localSkipDownloads: skipDownloadSet,
+      approvedLargeFiles: policy?.approvedLargeFiles,
+    });
+    const tasks = [...classified.normal, ...classified.approvedLarge];
+    const largePending = classified.undecidedLarge
+      .map(item => ({ name: item.name, direction: item.direction, size: item.size }))
+      .sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
+
+    const summary: ResourceSyncPlan = {
+      thresholdMB,
+      normalUploadCount: classified.normal.filter(t => t.direction === "upload").length,
+      normalDownloadCount: classified.normal.filter(t => t.direction === "download").length,
+      normalTotalBytes: classified.normal.reduce((sum, t) => sum + t.size, 0),
+      largePending,
+    };
 
     this.statuses = newStatuses;
     this.progress.totalFiles = tasks.length;
@@ -671,7 +957,7 @@ class ResourceSyncModule {
       ? 0
       : Object.values(newStatuses).filter(file => file.syncStatus === ResourceSyncStatus.Error)
           .length;
-    return { tasks };
+    return { tasks, summary };
   }
 
   private initStatus(

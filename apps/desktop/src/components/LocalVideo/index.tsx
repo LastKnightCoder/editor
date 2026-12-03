@@ -5,6 +5,10 @@ import { remoteResourceToLocal } from "@/utils";
 import { resolveLocalMediaPath, toLocalMediaPreviewUrl } from "@/utils/localMediaPath";
 import { resolveMediaSource } from "@/utils/mediaSource";
 import { VideoPlayer, type VideoPlayerProps } from "@tau/shared";
+import {
+  MissingSyncedResourceCard,
+  useMissingSyncedResource,
+} from "@/components/MissingSyncedResourceCard";
 
 type LocalVideoProps = VideoPlayerProps & {
   src: string;
@@ -23,6 +27,10 @@ const LocalVideo = memo(
     }, []);
 
     const [previewUrl, setPreviewUrl] = useState<string>("");
+    const [reloadNonce, setReloadNonce] = useState(0);
+    const missing = useMissingSyncedResource(src, {
+      onDownloaded: () => setReloadNonce(n => n + 1),
+    });
     const videoTitle = typeof rest?.title === "string" ? (rest.title as string) : undefined;
     // 标题只写进缓存条目，变化时不重新解析
     const videoTitleRef = useRef(videoTitle);
@@ -85,11 +93,12 @@ const LocalVideo = memo(
           if (version !== sourceVersion.current) return;
           console.error("[video] 视频取源失败", error);
           setPreviewUrl("");
-          loadError.current?.(error);
+          const found = await missing.inspect();
+          if (!found) loadError.current?.(error);
         }
       })();
       return cancelSource;
-    }, [src, resolveResource, getVideoElement, cancelSource]);
+    }, [src, resolveResource, getVideoElement, cancelSource, reloadNonce, missing.inspect]);
 
     useEffect(() => {
       const videoElement = getVideoElement();
@@ -149,15 +158,30 @@ const LocalVideo = memo(
             setPreviewUrl(src);
             currentMethod.current = "default";
           } else {
-            onError?.(e);
+            const found = await missing.inspect();
+            if (!found) onError?.(e);
           }
         } catch (error) {
           if (version !== sourceVersion.current) return;
           console.error("[video] 视频备用取源失败", error);
-          loadError.current?.(error);
+          const found = await missing.inspect();
+          if (!found) loadError.current?.(error);
         }
       }
     );
+
+    if (missing.info) {
+      return (
+        <MissingSyncedResourceCard
+          info={missing.info}
+          kind="video"
+          displayName={videoTitle}
+          downloading={missing.downloading}
+          error={missing.error}
+          onDownload={() => void missing.download()}
+        />
+      );
+    }
 
     if (!previewUrl) {
       return null;

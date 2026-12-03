@@ -59,6 +59,7 @@
     },
     "./language": "./language.ts",
     "./sync-progress": "./sync-progress.ts",
+    "./sync-large-files": "./sync-large-files.ts",
     "./document-media-notice": "./document-media-notice.ts",
     "./upgrade-prompt": "./upgrade-prompt.ts"
   },

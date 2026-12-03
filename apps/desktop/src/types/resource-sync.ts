@@ -1,3 +1,11 @@
+import type {
+  LargeFileCandidate,
+  MissingResourceInfo,
+  ResourceSyncPlan,
+} from "@tau/shared/sync-large-files";
+
+export type { LargeFileCandidate, MissingResourceInfo, ResourceSyncPlan };
+
 export enum ResourceSyncStatus {
   Pending = "pending",
   Syncing = "syncing",
@@ -54,6 +62,23 @@ export type ResourceSyncProvider = "plugin";
 interface BaseResourceSyncOptions {
   provider: ResourceSyncProvider;
   rateLimit?: Partial<IRateLimitConfig>;
+  /** 单文件大文件提醒阈值（MB）；0 表示不限，缺省 50 */
+  largeFileThresholdMB?: number;
+  /** 本轮经用户确认放行的大文件名列表 */
+  approvedLargeFiles?: string[];
+}
+
+export interface LocalSkipDownloadItem {
+  fileName: string;
+  fileSize?: number | null;
+  updatedAt: number;
+}
+
+export interface LocalLargeScanResult {
+  thresholdMB: number;
+  normalUploadCount: number;
+  normalTotalBytes: number;
+  largePending: LargeFileCandidate[];
 }
 
 export type ResourceSyncOptions = BaseResourceSyncOptions & {

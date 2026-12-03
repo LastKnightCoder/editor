@@ -19,6 +19,23 @@ vi.mock("@/commands", () => ({
   retryFailedResourceSync: wire.retry,
   refreshResourceSyncStatuses: wire.refresh,
   cancelResourceSync: wire.cancel,
+  scanLocalLargeResources: vi.fn(async () => ({
+    thresholdMB: 50,
+    normalUploadCount: 0,
+    normalTotalBytes: 0,
+    largePending: [],
+  })),
+  planResourceSync: vi.fn(async () => ({
+    thresholdMB: 50,
+    normalUploadCount: 0,
+    normalDownloadCount: 0,
+    normalTotalBytes: 0,
+    largePending: [],
+  })),
+  downloadSingleResourceFile: vi.fn(async () => ({ ok: true })),
+  listLocalSkipDownloads: vi.fn(async () => []),
+  addLocalSkipDownloads: vi.fn(async () => []),
+  removeLocalSkipDownloads: vi.fn(async () => []),
 }));
 let root: Root, host: HTMLDivElement, query: QueryClient, hook: ReturnType<typeof useResourceSync>;
 const original = useSettingStore.getState().setting;

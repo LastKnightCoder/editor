@@ -1,6 +1,7 @@
 // 资源文件页：resources 目录与同步服务之间的双向镜像。状态卡 + 拇指区一个主按钮（同同步中心），
 // 下方按「需要处理 / 待上传 / 待下载 / 全部」列出文件。进入与返回时静默刷新一次账本。
 
+import { isLargeResourceFile } from "@tau/shared/sync-large-files";
 import { formatSyncFileSize } from "./format";
 import {
   syncTranslator,
@@ -26,6 +27,7 @@ import type {
   ResourceSyncProgress,
   ResourceSyncStatusFile,
 } from "../../../types";
+import * as tauri from "../../../services/tauri";
 import { toast } from "../../../components/toast";
 import { usePageLifecycle } from "../../../router";
 import { parseInvokeError } from "../../../services/errors";
@@ -88,6 +90,7 @@ export type ResourceFilesProps = {
   progress: ResourceSyncProgress;
   statusFile: ResourceSyncStatusFile | null;
   isSyncing: boolean;
+  thresholdMB?: number;
   onRefresh: () => Promise<void>;
   onStart: () => Promise<ResourceSyncActionResponse>;
   onRetryFailed: () => Promise<ResourceSyncActionResponse>;
@@ -101,6 +104,7 @@ export function ResourceFilesSection(props: ResourceFilesProps) {
   const errorMessage = failure ? syncFailureText(failure) : null;
   const [configMissing, setConfigMissing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [downloadingName, setDownloadingName] = useState<string | null>(null);
   const [filter, setFilter] = useState<ResourceFilter | null>(null);
   const [limit, setLimit] = useState(PAGE_SIZE);
 
@@ -268,45 +272,70 @@ export function ResourceFilesSection(props: ResourceFilesProps) {
           </div>
           <div className="pt-2">
             <GroupCard>
-              {entries.slice(0, limit).map(([path, status]) => (
-                <GroupRow key={path}>
-                  <span className="bg-page text-ink-3 grid h-[34px] w-[34px] shrink-0 place-items-center rounded-xl">
-                    {IMAGE_EXT_RE.test(path) ? (
-                      <ImageIcon size={16} aria-hidden="true" />
-                    ) : (
-                      <FileIcon size={16} aria-hidden="true" />
+              {entries.slice(0, limit).map(([path, status]) => {
+                const isLargePending =
+                  status.syncStatus === "pending" &&
+                  isLargeResourceFile(status.fileSize, props.thresholdMB);
+                return (
+                  <GroupRow key={path}>
+                    <span className="bg-page text-ink-3 grid h-[34px] w-[34px] shrink-0 place-items-center rounded-xl">
+                      {IMAGE_EXT_RE.test(path) ? (
+                        <ImageIcon size={16} aria-hidden="true" />
+                      ) : (
+                        <FileIcon size={16} aria-hidden="true" />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="text-ink-1 text-tau-body block truncate font-medium">
+                        {baseName(path)}
+                      </span>
+                      <span
+                        className={`text-tau-sm block ${status.syncStatus === "error" ? "text-danger break-words" : "text-ink-3 truncate"}`}
+                      >
+                        {status.syncStatus === "error"
+                          ? [
+                              status.errorMessage || syncTranslator.t("error.sync"),
+                              status.retryCount > 0
+                                ? syncCount("resource.retryCount", status.retryCount)
+                                : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")
+                          : [
+                              formatSyncFileSize(status.fileSize, syncDisplayContext().locale),
+                              status.syncStatus === "synced"
+                                ? syncTranslator.t("status.synced")
+                                : status.syncDirection === "download"
+                                  ? syncTranslator.t("filter.download")
+                                  : syncTranslator.t("filter.upload"),
+                              isLargePending ? syncTranslator.t("large.tag") : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                      </span>
+                    </span>
+                    {isLargePending && status.syncDirection === "download" && !running && (
+                      <button
+                        type="button"
+                        disabled={downloadingName !== null}
+                        onClick={async () => {
+                          setDownloadingName(path);
+                          try {
+                            const res = await tauri.resourceSyncDownloadFile(path);
+                            if (!res.ok) toast.error(res.message);
+                            else await refresh({ silent: true });
+                          } finally {
+                            setDownloadingName(null);
+                          }
+                        }}
+                        className="bg-page text-accent-text text-tau-sm h-7 shrink-0 rounded-full px-3 font-semibold disabled:opacity-50"
+                      >
+                        {syncTranslator.t("action.downloadSingle")}
+                      </button>
                     )}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="text-ink-1 text-tau-body block truncate font-medium">
-                      {baseName(path)}
-                    </span>
-                    <span
-                      className={`text-tau-sm block ${status.syncStatus === "error" ? "text-danger break-words" : "text-ink-3 truncate"}`}
-                    >
-                      {status.syncStatus === "error"
-                        ? [
-                            status.errorMessage || syncTranslator.t("error.sync"),
-                            status.retryCount > 0
-                              ? syncCount("resource.retryCount", status.retryCount)
-                              : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")
-                        : [
-                            formatSyncFileSize(status.fileSize, syncDisplayContext().locale),
-                            status.syncStatus === "synced"
-                              ? syncTranslator.t("status.synced")
-                              : status.syncDirection === "download"
-                                ? syncTranslator.t("filter.download")
-                                : syncTranslator.t("filter.upload"),
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                    </span>
-                  </span>
-                </GroupRow>
-              ))}
+                  </GroupRow>
+                );
+              })}
               {entries.length > limit && (
                 <button
                   type="button"

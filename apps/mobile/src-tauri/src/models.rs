@@ -293,6 +293,75 @@ pub struct ResourceSyncActionResponse {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LargeFileCandidate {
+    pub name: String,
+    pub direction: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceSyncPlan {
+    pub threshold_mb: u64,
+    pub normal_upload_count: u64,
+    pub normal_download_count: u64,
+    pub normal_total_bytes: u64,
+    pub large_pending: Vec<LargeFileCandidate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalLargeScanResult {
+    pub threshold_mb: u64,
+    pub normal_upload_count: u64,
+    pub normal_total_bytes: u64,
+    pub large_pending: Vec<LargeFileCandidate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceSyncBlacklistItem {
+    pub id: i64,
+    pub file_name: String,
+    pub create_time: i64,
+    pub update_time: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSkipDownloadItem {
+    pub file_name: String,
+    pub file_size: Option<u64>,
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalSkipDownloadInput {
+    pub file_name: String,
+    pub file_size: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceSyncStartOptions {
+    #[serde(default)]
+    pub approved_large_files: Option<Vec<String>>,
+    #[serde(default)]
+    pub large_file_threshold_mb: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingResourceInfo {
+    pub file_name: String,
+    pub reason: String,
+    pub file_size: Option<u64>,
+    pub can_download: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingWriteResponse {
