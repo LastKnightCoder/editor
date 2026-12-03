@@ -1,6 +1,7 @@
 import { createCenterMock } from "./center";
 import { centerManifestTargets, type CenterRelease } from "@tau/plugins/center";
 import { distributionPackageKind } from "@tau/plugins/template";
+import { comparePluginVersions } from "@tau/plugins/package";
 import type { PortalApi } from "../types";
 import type {
   FeedbackMessage,
@@ -374,6 +375,7 @@ export function createMockApi(
         changes_requested: 0,
         rejected: 0,
         approved: 0,
+        superseded: 0,
       };
       for (const row of scoped) counts[row.status] += 1;
       return {
@@ -396,6 +398,7 @@ export function createMockApi(
         group.submissions.push({
           id: row.id,
           status: row.status,
+          supersededBy: row.supersededBy,
           pluginId: key,
           name: manifest?.name ?? null,
           version: manifest?.version ?? null,
@@ -453,13 +456,29 @@ export function createMockApi(
       if (row.status === "pending_review") return structuredClone(row);
       if (!row.canEdit) fail("SUBMISSION_LOCKED", "该提交已结束");
       if (row.revision !== revision) fail("REVISION_CONFLICT", "草稿已变化");
-      if (!row.content || !row.repository) fail("INVALID_INPUT", "请上传ZIP并关联仓库");
+      if (!row.content || !row.repository) return fail("INVALID_INPUT", "请上传ZIP并关联仓库");
+      const manifest = row.content.manifest;
+      let newer: Submission["supersededBy"];
+      for (const value of records.values()) {
+        const candidate = value.content?.manifest;
+        if (
+          value.status === "approved" &&
+          candidate?.id === manifest.id &&
+          comparePluginVersions(candidate.version, manifest.version) > 0 &&
+          (!newer || comparePluginVersions(candidate.version, newer.version) > 0)
+        )
+          newer = { submissionId: value.id, version: candidate.version };
+      }
+      const time = new Date().toISOString();
       const next = {
         ...row,
-        status: "pending_review" as const,
+        status: newer ? ("superseded" as const) : ("pending_review" as const),
+        supersededBy: newer,
+        pluginId: manifest.id,
         canEdit: false,
         revision: revision + 1,
-        submittedAt: new Date().toISOString(),
+        submittedAt: time,
+        updatedAt: time,
         commit: "a".repeat(40),
       };
       records.set(id, next);
@@ -508,6 +527,21 @@ export function createMockApi(
         revision: row.revision + 1,
         lastEvent: event("review", input.decision, "reviewer", input.comment),
       });
+      if (input.decision === "approve")
+        for (const value of records.values())
+          if (
+            value.status === "pending_review" &&
+            value.content?.manifest.id === record.manifest.id &&
+            comparePluginVersions(value.content.manifest.version, record.manifest.version) < 0
+          )
+            records.set(value.id, {
+              ...value,
+              status: "superseded",
+              supersededBy: { submissionId: id, version: record.manifest.version },
+              canEdit: false,
+              revision: value.revision + 1,
+              updatedAt: record.createdAt,
+            });
       if (input.decision === "approve")
         published.set(record.id, {
           systemReviewed,

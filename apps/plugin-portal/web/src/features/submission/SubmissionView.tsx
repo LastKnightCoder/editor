@@ -32,6 +32,7 @@ import { useReviewDetails } from "./queries";
 import { isTaskActive, useUploadTasks } from "./useUploadTasks";
 import { precheckFile } from "./validation";
 import { blockingRelease } from "./versions";
+import { SupersededNotice } from "./SupersededNotice";
 
 const GITHUB_REPOSITORY = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/;
 const THREAD_ID = "submission-thread";
@@ -54,6 +55,8 @@ function StatusBanner({
   const latest = details?.reviews[0];
   const release = details?.release;
   switch (submission.status) {
+    case "superseded":
+      return <SupersededNotice submission={submission} />;
     case "changes_requested":
       return (
         <Notice

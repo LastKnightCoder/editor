@@ -15,6 +15,7 @@ const OPTIONS: StatusOption[] = [
   { value: "changes_requested", label: "等待作者修改" },
   { value: "approved", label: "已批准" },
   { value: "rejected", label: "已拒绝" },
+  { value: "superseded", label: "已被新版替代" },
   { value: null, label: "全部" },
 ];
 

@@ -1,4 +1,4 @@
-import { Check, FilePlus2, Pencil, Rocket, Send, X, type LucideIcon } from "lucide-react";
+import { Archive, Check, FilePlus2, Pencil, Rocket, Send, X, type LucideIcon } from "lucide-react";
 import { Panel, cn } from "@tau/ui";
 import type { ReviewDetails, Submission } from "../../../../contracts";
 import { formatRelative } from "../../components/format";
@@ -64,7 +64,7 @@ export function ProgressTimeline({
     });
   }
   // submittedAt 只保留最近一次提交时间，早先的提交由审核记录体现
-  if (submission.submittedAt && submission.status === "pending_review")
+  if (submission.submittedAt && ["pending_review", "superseded"].includes(submission.status))
     steps.push({
       key: "submitted",
       icon: Send,
@@ -72,6 +72,17 @@ export function ProgressTimeline({
       title: `提交 v${submission.content?.manifest.version ?? ""} 审核`,
       meta: formatRelative(submission.submittedAt),
       time: submission.submittedAt,
+    });
+  if (submission.status === "superseded")
+    steps.push({
+      key: "superseded",
+      icon: Archive,
+      tone: "plain",
+      title: submission.supersededBy
+        ? `已被 v${submission.supersededBy.version} 替代`
+        : "已被新版替代",
+      meta: formatRelative(submission.updatedAt),
+      time: submission.updatedAt,
     });
   const release = details?.release;
   if (release)
@@ -91,7 +102,7 @@ export function ProgressTimeline({
         {steps.map((step, index) => (
           <li key={step.key} className="relative flex gap-2.5 pb-3.5 last:pb-0">
             {index < steps.length - 1 && (
-              <span className="bg-line-1 absolute bottom-0 left-[9px] top-5 w-px" aria-hidden />
+              <span className="bg-line-1 absolute top-5 bottom-0 left-[9px] w-px" aria-hidden />
             )}
             <span
               className={cn(

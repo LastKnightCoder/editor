@@ -137,6 +137,55 @@ describe("数据库迁移对账", () => {
       db.close();
     }
   });
+  it("0018扩展终态时保留提交、反馈、审核和发行，替代关系与外键仍有效", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const root = new URL("../infra/migrations/", import.meta.url);
+      for (const name of readdirSync(root).sort())
+        if (name.endsWith(".sql") && name < "0018" && !name.startsWith("0002"))
+          db.exec(readFileSync(new URL(name, root), "utf8"));
+      db.exec(`
+        INSERT INTO publishers VALUES('p','author','');
+        INSERT INTO plugins(id,publisher_id,repository_id,repository) VALUES('test.reader','p','repo','https://github.com/author/plugin');
+        INSERT INTO uploads(id,publisher_id,status,file_name,size,sha256,created_at) VALUES('u','p','ready','p.zip',1,'hash','t');
+        INSERT INTO submissions(id,publisher_id,client_request_id,status,plugin_id,plugin_version,package_upload_id,content_json,created_at,updated_at,submitted_at) VALUES
+          ('old','p','old','pending_review','test.reader','1.0.0','u','{"readme":"原始说明"}','t','t','t'),
+          ('new','p','new','approved','test.reader','1.1.0','u','{"readme":"新版说明"}','t','t','t');
+        INSERT INTO submission_feedback VALUES('f','old','p','f','author','已有反馈','t');
+        INSERT INTO submission_reviews(id,submission_id,reviewed_revision,package_upload_id,sha256,manifest_json,repository,source_commit,reviewer_id,decision,comment,created_at) VALUES('r','new',1,'u','hash','{}','repo','commit','p','approve','已有审核','t');
+        INSERT INTO releases(id,plugin_id,version,submission_id,package_upload_id,publisher_id,object_key,sha256,size,content_json,repository,source_commit,state,created_at) VALUES('release','test.reader','1.1.0','new','u','p','key','hash',1,'{"manifest":{"formatVersion":1}}','repo','commit','published','t');
+      `);
+      const tables = [
+        "submissions",
+        "submission_feedback",
+        "submission_reviews",
+        "releases",
+        "release_targets",
+      ];
+      const before = tables.map(table => db.prepare(`SELECT * FROM ${table} ORDER BY 1,2`).all());
+      db.exec(
+        `BEGIN;${readFileSync(new URL("0018_submission_supersession.sql", root), "utf8")}COMMIT;`
+      );
+      for (const [index, table] of tables.entries()) {
+        const after = db.prepare(`SELECT * FROM ${table} ORDER BY 1,2`).all();
+        expect(after).toEqual(
+          table === "submissions"
+            ? before[index].map(row => ({ ...row, superseded_by: null }))
+            : before[index]
+        );
+      }
+      db.exec(
+        "UPDATE submissions SET status='superseded',superseded_by='new',revision=revision+1 WHERE id='old'"
+      );
+      expect(
+        db.prepare("SELECT status,superseded_by FROM submissions WHERE id='old'").get()
+      ).toEqual({ status: "superseded", superseded_by: "new" });
+      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+      expect(() => db.exec("DELETE FROM submissions WHERE id='new'")).toThrow();
+    } finally {
+      db.close();
+    }
+  });
   it("新库单步初始化得到当前结构，误重复初始化不会清空已有数据", () => {
     const db = new DatabaseSync(":memory:");
     try {

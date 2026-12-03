@@ -12,6 +12,12 @@ import type {
 import { body, fail, isReviewer, json, type Env } from "./platform";
 import { readyUpload } from "./uploads";
 import { verifyRepository } from "./github";
+import {
+  readReviewState,
+  reconcileSupersededSubmissions,
+  REVIEW_REVISION,
+  supersedingVersion,
+} from "./submission-supersession";
 
 export interface SubmissionRow {
   id: string;
@@ -27,13 +33,15 @@ export interface SubmissionRow {
   created_at: string;
   updated_at: string;
   submitted_at: string | null;
+  superseded_by: string | null;
+  superseding_version: string | null;
   /** 来自 plugins 左连接；未绑定插件或未禁用时为 null。 */
   disabled_at: string | null;
   disabled_reason: string | null;
 }
 /** 提交行统一带上所属插件的禁用状态；plugin_id 只在归属校验后写入，连接仍限定同一作者以防越权读取。 */
 export const SUBMISSION_SELECT =
-  "SELECT s.*,p.disabled_at,p.disabled_reason FROM submissions s LEFT JOIN plugins p ON p.id=s.plugin_id AND p.publisher_id=s.publisher_id";
+  "SELECT s.*,p.disabled_at,p.disabled_reason,newer.plugin_version AS superseding_version FROM submissions s LEFT JOIN plugins p ON p.id=s.plugin_id AND p.publisher_id=s.publisher_id LEFT JOIN submissions newer ON newer.id=s.superseded_by";
 const disabledOf = (row: { disabled_at: string | null; disabled_reason: string | null }) =>
   row.disabled_at ? { reason: row.disabled_reason ?? "", at: row.disabled_at } : null;
 interface EventRow {
@@ -53,11 +61,20 @@ const STATUSES: SubmissionStatus[] = [
   "changes_requested",
   "rejected",
   "approved",
+  "superseded",
 ];
+const supersessionOf = (row: {
+  superseded_by: string | null;
+  superseding_version: string | null;
+}) =>
+  row.superseded_by && row.superseding_version
+    ? { supersededBy: { submissionId: row.superseded_by, version: row.superseding_version } }
+    : {};
 const dto = (row: SubmissionRow, owner: string): Omit<Submission, "lastEvent"> => ({
   id: row.id,
   revision: row.revision,
   status: row.status,
+  ...supersessionOf(row),
   packageUploadId: row.package_upload_id,
   content: row.content_json ? JSON.parse(row.content_json) : null,
   repository: row.repository,
@@ -120,6 +137,8 @@ async function withLastEvents(
 interface SummaryRow {
   id: string;
   status: SubmissionStatus;
+  superseded_by: string | null;
+  superseding_version: string | null;
   group_id: string | null;
   name: string | null;
   version: string | null;
@@ -135,11 +154,12 @@ async function submissionGroups(env: Env, owner: string): Promise<SubmissionGrou
   // 归组键优先取预绑定/已提交的 plugin_id，否则取包内 manifest.id；禁用状态只认本人登记的插件。
   const [rows, latest] = await Promise.all([
     env.DB.prepare(
-      `SELECT s.id,s.status,COALESCE(s.plugin_id,json_extract(s.content_json,'$.manifest.id')) AS group_id,
+      `SELECT s.id,s.status,s.superseded_by,newer.plugin_version AS superseding_version,COALESCE(s.plugin_id,json_extract(s.content_json,'$.manifest.id')) AS group_id,
         json_extract(s.content_json,'$.manifest.name') AS name,json_extract(s.content_json,'$.manifest.version') AS version,
         s.package_upload_id IS NOT NULL AS has_package,p.disabled_at,p.disabled_reason,
         s.created_at,s.updated_at,s.submitted_at
       FROM submissions s LEFT JOIN plugins p ON p.id=COALESCE(s.plugin_id,json_extract(s.content_json,'$.manifest.id')) AND p.publisher_id=s.publisher_id
+      LEFT JOIN submissions newer ON newer.id=s.superseded_by
       WHERE s.publisher_id=? ORDER BY s.created_at DESC,s.id DESC`
     )
       .bind(owner)
@@ -152,6 +172,7 @@ async function submissionGroups(env: Env, owner: string): Promise<SubmissionGrou
     const summary: SubmissionSummary = {
       id: row.id,
       status: row.status,
+      ...supersessionOf(row),
       pluginId: row.group_id,
       name: row.name,
       version: row.version,
@@ -236,7 +257,7 @@ export async function submissionRoute(
       fail(
         409,
         "LIMIT_EXCEEDED",
-        `未完成的提交已达 ${MAX_UNFINISHED_SUBMISSIONS} 条上限（草稿、待审核、要求修改）。请先删除不需要且允许删除的草稿，或等待审核完成；已批准、已拒绝的历史记录不占额度。`
+        `未完成的提交已达 ${MAX_UNFINISHED_SUBMISSIONS} 条上限（草稿、待审核、要求修改）。请先删除不需要且允许删除的草稿，或等待审核完成；已结束的历史记录不占额度。`
       );
     const upload = await readyUpload(env, owner, input.packageUploadId);
     if (!upload.content_json) fail(409, "UPLOAD_NOT_READY", "插件包资料尚未就绪");
@@ -285,6 +306,7 @@ export async function submissionRoute(
     if (review && !isReviewer(env, owner)) fail(403, "FORBIDDEN", "仅审核者可查看待审队列");
     const status = url.searchParams.get("status") as SubmissionStatus | null;
     if (status !== null && !STATUSES.includes(status)) fail(400, "INVALID_INPUT", "状态筛选无效");
+    if (review) await reconcileSupersededSubmissions(env);
     let after: { time: string; id: string } | null = null;
     const cursor = url.searchParams.get("cursor");
     if (cursor) {
@@ -443,6 +465,8 @@ export async function submissionRoute(
     await readyUpload(env, owner, current.packageUploadId);
     const source = await verifyRepository(await token(), current.repository),
       manifest = current.content.manifest,
+      state = await readReviewState(env, manifest.id, owner),
+      newer = supersedingVersion(state, manifest.version),
       time = new Date().toISOString();
     try {
       const result = await env.DB.batch([
@@ -450,8 +474,10 @@ export async function submissionRoute(
           "INSERT OR IGNORE INTO plugins(id,publisher_id,repository_id,repository) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM submissions WHERE id=? AND publisher_id=? AND status IN ('draft','changes_requested') AND revision=?)"
         ).bind(manifest.id, owner, source.id, current.repository, row.id, owner, row.revision),
         env.DB.prepare(
-          "UPDATE submissions SET status='pending_review',plugin_id=?,plugin_version=?,repository_id=?,source_commit=?,submitted_at=?,updated_at=?,revision=revision+1 WHERE id=? AND publisher_id=? AND revision=? AND status IN ('draft','changes_requested') AND EXISTS(SELECT 1 FROM plugins WHERE id=? AND publisher_id=? AND repository_id=?)"
+          `UPDATE submissions SET status=?,superseded_by=?,plugin_id=?,plugin_version=?,repository_id=?,source_commit=?,submitted_at=?,updated_at=?,revision=revision+1 WHERE id=? AND publisher_id=? AND revision=? AND status IN ('draft','changes_requested') AND EXISTS(SELECT 1 FROM plugins WHERE id=? AND publisher_id=? AND repository_id=?) AND ${REVIEW_REVISION}`
         ).bind(
+          newer ? "superseded" : "pending_review",
+          newer?.submissionId ?? null,
           manifest.id,
           manifest.version,
           source.id,
@@ -463,15 +489,24 @@ export async function submissionRoute(
           row.revision,
           manifest.id,
           owner,
-          source.id
+          source.id,
+          manifest.id,
+          state.revision
         ),
       ]);
       if (!result[1].meta.changes) {
         const value = await latestRow();
-        if (value.status === "pending_review") return json(await present(env, value, owner));
+        if (value.status === "pending_review" || value.status === "superseded")
+          return json(await present(env, value, owner));
         if (value.revision !== row.revision)
           fail(409, "REVISION_CONFLICT", "草稿已变化，请重新读取");
-        fail(409, "PLUGIN_OWNERSHIP_CONFLICT", "插件ID已属于其他作者或仓库");
+        const plugin = await env.DB.prepare(
+          "SELECT id FROM plugins WHERE id=? AND publisher_id=? AND repository_id=?"
+        )
+          .bind(manifest.id, owner, source.id)
+          .first();
+        if (!plugin) fail(409, "PLUGIN_OWNERSHIP_CONFLICT", "插件ID已属于其他作者或仓库");
+        fail(409, "REVISION_CONFLICT", "同插件的提交已变化，请刷新后重试");
       }
     } catch (error) {
       if (String(error).includes("UNIQUE constraint failed"))

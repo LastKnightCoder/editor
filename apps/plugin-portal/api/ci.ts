@@ -5,6 +5,7 @@ import { inspectPackage } from "./package";
 import { decideSubmission } from "./reviews";
 import { SUBMISSION_SELECT, type SubmissionRow } from "./submissions";
 import { getRelease, releaseDto } from "./releases";
+import { readReviewState, REVIEW_REVISION, supersedingVersion } from "./submission-supersession";
 
 const ISSUER = "https://token.actions.githubusercontent.com";
 const CLOCK_SKEW_SECONDS = 60;
@@ -136,7 +137,7 @@ export async function ciRoute(request: Request, env: Env, path: string): Promise
   const hash = await sha256(bytes);
 
   let row = await env.DB.prepare(
-    `${SUBMISSION_SELECT} WHERE s.plugin_id=? AND s.plugin_version=? AND s.status IN ('pending_review','changes_requested','approved')`
+    `${SUBMISSION_SELECT} WHERE s.plugin_id=? AND s.plugin_version=? AND s.status IN ('pending_review','changes_requested','approved','superseded')`
   )
     .bind(manifest.id, manifest.version)
     .first<SubmissionRow>();
@@ -154,6 +155,8 @@ export async function ciRoute(request: Request, env: Env, path: string): Promise
       .bind(owner, new Date(Date.now() - 86400000).toISOString())
       .first<{ n: number }>();
     if ((count?.n ?? 0) >= 100) fail(409, "LIMIT_EXCEEDED", "今日上传次数已达上限，请明天再试");
+    const state = await readReviewState(env, manifest.id, owner);
+    const newer = supersedingVersion(state, manifest.version);
     const uploadId = crypto.randomUUID(),
       submissionId = crypto.randomUUID(),
       objectKey = `${owner}/${uploadId}`,
@@ -161,9 +164,9 @@ export async function ciRoute(request: Request, env: Env, path: string): Promise
       snapshot = JSON.stringify(content);
     await env.PENDING.put(objectKey, bytes, { httpMetadata: { contentType: "application/zip" } });
     try {
-      await env.DB.batch([
+      const result = await env.DB.batch([
         env.DB.prepare(
-          "INSERT INTO uploads(id,publisher_id,status,file_name,size,object_key,sha256,content_json,created_at) VALUES (?,?,'ready',?,?,?,?,?,?)"
+          `INSERT INTO uploads(id,publisher_id,status,file_name,size,object_key,sha256,content_json,created_at) SELECT ?,?,'ready',?,?,?,?,?,? WHERE ${REVIEW_REVISION}`
         ).bind(
           uploadId,
           owner,
@@ -172,14 +175,17 @@ export async function ciRoute(request: Request, env: Env, path: string): Promise
           objectKey,
           hash,
           snapshot,
-          time
+          time,
+          manifest.id,
+          state.revision
         ),
         env.DB.prepare(
-          "INSERT INTO submissions(id,publisher_id,client_request_id,status,package_upload_id,content_json,repository,source_commit,repository_id,plugin_id,plugin_version,created_at,updated_at,submitted_at) VALUES (?,?,?,'pending_review',?,?,?,?,?,?,?,?,?,?)"
+          `INSERT INTO submissions(id,publisher_id,client_request_id,status,package_upload_id,content_json,repository,source_commit,repository_id,plugin_id,plugin_version,created_at,updated_at,submitted_at,superseded_by) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${REVIEW_REVISION}`
         ).bind(
           submissionId,
           owner,
           `ci:${submissionId}`,
+          newer ? "superseded" : "pending_review",
           uploadId,
           snapshot,
           plugin.repository,
@@ -189,9 +195,13 @@ export async function ciRoute(request: Request, env: Env, path: string): Promise
           manifest.version,
           time,
           time,
-          time
+          time,
+          newer?.submissionId ?? null,
+          manifest.id,
+          state.revision
         ),
       ]);
+      if (!result[1].meta.changes) fail(409, "REVISION_CONFLICT", "同插件的提交已变化，请重跑任务");
     } catch (error) {
       await env.PENDING.delete(objectKey);
       if (String(error).includes("UNIQUE constraint failed"))
@@ -217,7 +227,7 @@ export async function ciRoute(request: Request, env: Env, path: string): Promise
       version: manifest.version,
       submissionId: row.id,
       status: row.status as CiRelease["status"],
-      autoApproved: autoApprove,
+      autoApproved: autoApprove && row.status !== "superseded",
       release: release ? releaseDto(release, env) : null,
     },
     201

@@ -67,6 +67,22 @@ async function setup(withBackend = false) {
   return { api, client, pending };
 }
 describe("审核操作", () => {
+  it("旧提交被新版替代后关闭审核操作，并提供新版提交入口", async () => {
+    const { client, pending } = await setup();
+    await screen.findByRole("radiogroup", { name: "审核决定" });
+    act(() =>
+      client.setQueryData(queryKeys.submission(pending.id), {
+        ...pending,
+        status: "superseded",
+        revision: pending.revision + 1,
+        supersededBy: { submissionId: "approved-newer", version: "1.2.0" },
+      })
+    );
+    await waitFor(() => expect(screen.queryByRole("radiogroup", { name: "审核决定" })).toBeNull());
+    expect(
+      (await screen.findByRole("link", { name: /查看 v1.2.0 的提交/ })).getAttribute("href")
+    ).toBe("/review/approved-newer");
+  });
   it("后台批准需要额外确认，修订变化后确认失效", async () => {
     const { api, client, pending } = await setup(true);
     const review = vi.spyOn(api, "reviewSubmission");

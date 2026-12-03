@@ -119,6 +119,32 @@ afterEach(() => {
 });
 
 describe("CI 发布", () => {
+  it("新版自动获批结束旧待审版，同包重跑与迟到的旧版本不能重新入队", async () => {
+    const oldBytes = zip();
+    const old = (await (await publish(await token({ actor_id: "7" }), oldBytes)).json()).data;
+    expect(old.status).toBe("pending_review");
+    const current = (
+      await (await publish(await token({ ref: "refs/tags/v1.2.0" }), zip("1.2.0"))).json()
+    ).data;
+    expect(current.status).toBe("approved");
+    const repeated = (await (await publish(await token(), oldBytes)).json()).data;
+    expect(repeated).toMatchObject({
+      submissionId: old.submissionId,
+      status: "superseded",
+      autoApproved: false,
+      release: null,
+    });
+    const late = (
+      await (await publish(await token({ ref: "refs/tags/v1.0.0" }), zip("1.0.0"))).json()
+    ).data;
+    expect(late).toMatchObject({ status: "superseded", autoApproved: false, release: null });
+    expect(f.sqlite.prepare("SELECT submission_id FROM submission_reviews").all()).toEqual([
+      { submission_id: current.submissionId },
+    ]);
+    expect(
+      f.sqlite.prepare("SELECT id FROM submissions WHERE status='pending_review'").all()
+    ).toEqual([]);
+  });
   it("审核者自己的后台包也必须进入人工重点审核", async () => {
     const archive = new AdmZip(zip());
     const manifest = JSON.parse(archive.readAsText("test.reader/manifest.json"));

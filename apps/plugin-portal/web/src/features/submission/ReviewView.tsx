@@ -27,6 +27,7 @@ import { ProgressTimeline } from "./ProgressTimeline";
 import { RevokeRelease } from "./RevokeRelease";
 import { VersionDiff } from "./VersionDiff";
 import { useRefreshSubmission, useReviewDetails } from "./queries";
+import { SupersededNotice } from "./SupersededNotice";
 
 export interface QueueNeighbors {
   position: number;
@@ -101,18 +102,24 @@ function ResultPanel({
   });
   return (
     <Panel className="flex flex-col gap-3">
-      <h2 className="text-tau-body text-ink-1 font-semibold">
-        {latest ? DECISION_LABELS[latest.decision] : "已处理"}
-        {latest && (
-          <span className="text-tau-micro text-ink-3 ml-2 font-normal">
-            @{latest.reviewer.login} · {formatRelative(latest.createdAt)}
-          </span>
-        )}
-      </h2>
-      {latest?.comment && (
-        <p className="text-tau-meta text-ink-2 border-line-1 whitespace-pre-wrap border-l-[3px] pl-3">
-          {latest.comment}
-        </p>
+      {submission.status === "superseded" ? (
+        <SupersededNotice submission={submission} reviewer />
+      ) : (
+        <>
+          <h2 className="text-tau-body text-ink-1 font-semibold">
+            {latest ? DECISION_LABELS[latest.decision] : "已处理"}
+            {latest && (
+              <span className="text-tau-micro text-ink-3 ml-2 font-normal">
+                @{latest.reviewer.login} · {formatRelative(latest.createdAt)}
+              </span>
+            )}
+          </h2>
+          {latest?.comment && (
+            <p className="text-tau-meta text-ink-2 border-line-1 border-l-[3px] pl-3 whitespace-pre-wrap">
+              {latest.comment}
+            </p>
+          )}
+        </>
       )}
       {submission.status === "changes_requested" && (
         <p className="text-tau-sm text-ink-3">等待作者修改后重新提交。</p>

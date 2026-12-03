@@ -54,7 +54,7 @@ export function SubmissionsPage() {
   // 筛选与计数都以每个插件「最该关注的那次提交」为准，一个插件只算一次
   const counts = groups.reduce<SubmissionCounts>(
     (sum, group) => ({ ...sum, [headlineOf(group).status]: sum[headlineOf(group).status] + 1 }),
-    { draft: 0, pending_review: 0, changes_requested: 0, rejected: 0, approved: 0 }
+    { draft: 0, pending_review: 0, changes_requested: 0, rejected: 0, approved: 0, superseded: 0 }
   );
   const visible = groups.filter(group => !status || headlineOf(group).status === status);
   const toggle = (key: string) =>

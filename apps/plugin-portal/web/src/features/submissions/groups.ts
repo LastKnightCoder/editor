@@ -8,7 +8,7 @@ export function headlineOf(group: SubmissionGroup): SubmissionSummary {
     const hit = group.submissions.find(item => item.status === status);
     if (hit) return hit;
   }
-  return group.submissions[0];
+  return group.submissions.find(item => item.status !== "superseded") ?? group.submissions[0];
 }
 
 export function lastActivity(item: SubmissionSummary): string {

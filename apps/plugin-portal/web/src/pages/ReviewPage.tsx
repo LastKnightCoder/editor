@@ -30,8 +30,12 @@ function useQueueNeighbors(id: string): QueueNeighbors | null {
   return {
     position: index + 1,
     total: snapshot.length,
-    prev: snapshot[index - 1] ?? null,
-    next: snapshot[index + 1] ?? null,
+    prev:
+      snapshot
+        .slice(0, index)
+        .reverse()
+        .find(value => ids?.includes(value)) ?? null,
+    next: snapshot.slice(index + 1).find(value => ids?.includes(value)) ?? null,
   };
 }
 

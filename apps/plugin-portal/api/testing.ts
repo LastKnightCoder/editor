@@ -24,12 +24,13 @@ export function testEnvironment(
     "0015_unified_packages.sql",
     "0016_app_feedback_replies.sql",
     "0017_app_feedback_staff_login.sql",
+    "0018_submission_supersession.sql",
   ].filter(
     name =>
       (options.portableSchema !== false || Number(name.slice(0, 4)) < 12) &&
       (options.catalogCacheSchema !== false || !name.startsWith("0014_"))
   ))
-    sqlite.exec(readFileSync(new URL(name, migrations), "utf8"));
+    sqlite.exec(`BEGIN;${readFileSync(new URL(name, migrations), "utf8")}COMMIT;`);
   class Statement {
     constructor(
       readonly sql: string,

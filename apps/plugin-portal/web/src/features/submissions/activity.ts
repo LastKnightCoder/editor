@@ -1,4 +1,8 @@
-import type { SubmissionEvent, SubmissionStatus } from "../../../../contracts";
+import type {
+  SubmissionEvent,
+  SubmissionStatus,
+  SubmissionSupersession,
+} from "../../../../contracts";
 
 const DECISION_TEXT = {
   approve: "审核通过",
@@ -17,9 +21,14 @@ export function activityText(
     lastEvent: SubmissionEvent | null;
     hasPackage: boolean;
     submittedAt?: string | null;
+    supersededBy?: SubmissionSupersession;
   },
   viewer: "author" | "reviewer"
 ): string {
+  if (item.status === "superseded")
+    return item.supersededBy
+      ? `已被 v${item.supersededBy.version} 替代，无需审核`
+      : "已被新版替代，无需审核";
   const event = item.lastEvent;
   if (event) {
     if (event.kind === "review") {

@@ -677,6 +677,153 @@ describe("包资料与站内反馈", () => {
       (await (await req("/v2/plugins/test.reader/releases?platform=desktop")).json()).data.items
     ).toHaveLength(1);
   });
+  it("新版获批即结束更低待审版，发布失败不回退，历史证据与其他状态保留", async () => {
+    // 曾出现新版已获批、旧版仍要求人工审核的积压，替代必须跟批准原子生效。
+    await login();
+    f.env.REVIEWER_GITHUB_IDS = "42";
+    const approve = (record: Submission) =>
+      req(`/v1/submissions/${record.id}/review`, "POST", {
+        revision: record.revision,
+        decision: "approve",
+        comment: "",
+      });
+    const published = (await (await submit(await ready("1.0.0"))).json()).data;
+    await approve(published);
+    const old = (await (await submit(await ready("1.0.5"))).json()).data as Submission;
+    const current = (await (await submit(await ready("1.0.10"))).json()).data as Submission;
+    const future = (await (await submit(await ready("1.1.0"))).json()).data as Submission;
+    const draftRecord = await ready("1.0.4");
+    const changes = (await (await submit(await ready("1.0.3"))).json()).data as Submission;
+    await req(`/v1/submissions/${changes.id}/review`, "POST", {
+      revision: changes.revision,
+      decision: "request_changes",
+      comment: "补充说明",
+    });
+    const otherUpload = await upload(zip({ id: "test.other", version: "1.0.1" }));
+    const otherDraft = await draft(otherUpload);
+    const otherSaved = (
+      await (
+        await req(`/v1/submissions/${otherDraft.id}`, "PATCH", {
+          revision: otherDraft.revision,
+          packageUploadId: otherUpload.id,
+          repository: "https://github.com/author/plugin",
+        })
+      ).json()
+    ).data;
+    const other = (await (await submit(otherSaved)).json()).data as Submission;
+    const get = async (id: string): Promise<Submission> =>
+      (await (await req(`/v1/submissions/${id}`)).json()).data;
+    expect((await get(old.id)).status).toBe("pending_review");
+    vi.spyOn(f.env.RELEASES, "put").mockRejectedValueOnce(new Error("storage unavailable"));
+    const result = await approve(current);
+    expect(result.status).toBe(200);
+    expect((await result.json()).data.release.state).toBe("failed");
+    const ended = await get(old.id);
+    expect(ended).toMatchObject({
+      status: "superseded",
+      canEdit: false,
+      revision: old.revision + 1,
+      supersededBy: { submissionId: current.id, version: "1.0.10" },
+      content: old.content,
+      commit: old.commit,
+    });
+    expect((await get(published.id)).status).toBe("approved");
+    expect((await get(future.id)).status).toBe("pending_review");
+    expect((await get(draftRecord.id)).status).toBe("draft");
+    expect((await get(changes.id)).status).toBe("changes_requested");
+    expect((await get(other.id)).status).toBe("pending_review");
+    expect((await approve(old)).status).toBe(409);
+    expect(
+      (await req(`/v1/submissions/${old.id}/withdraw`, "POST", { revision: ended.revision })).status
+    ).toBe(409);
+    expect((await submit(ended)).status).toBe(409);
+    expect((await (await req(`/v1/submissions/${old.id}/reviews`)).json()).data.reviews).toEqual(
+      []
+    );
+    const queue = (await (await req("/v1/submissions?scope=review&status=pending_review")).json())
+      .data;
+    expect(queue.items.map((value: Submission) => value.id).sort()).toEqual(
+      [future.id, other.id].sort()
+    );
+    expect(queue.counts.superseded).toBe(1);
+    const groups = (await (await req("/v1/submission-groups")).json()).data as SubmissionGroups;
+    expect(
+      groups.groups.flatMap(group => group.submissions).find(value => value.id === old.id)
+        ?.supersededBy
+    ).toEqual(ended.supersededBy);
+    expect((await approve(current)).status).toBe(200);
+    expect((await get(old.id)).revision).toBe(ended.revision);
+    expect((await req(`/v1/submissions/${current.id}/publish`, "POST")).status).toBe(200);
+    const late = (await (await submit(await ready("1.0.2"))).json()).data as Submission;
+    expect(late).toMatchObject({ status: "superseded", supersededBy: ended.supersededBy });
+    const duplicate = await submit(await ready("1.0.5"));
+    expect((await duplicate.json()).error.code).toBe("VERSION_ALREADY_SUBMITTED");
+    const download = (await (await req(`/v1/submissions/${published.id}/reviews`)).json()).data
+      .release.downloadUrl;
+    expect((await req(new URL(download).pathname)).status).toBe(200);
+  });
+  it.each(["reject", "request_changes"])("新版被%s时旧版仍可审核", async decision => {
+    await login();
+    f.env.REVIEWER_GITHUB_IDS = "42";
+    const old = (await (await submit(await ready("1.0.0"))).json()).data;
+    const next = (await (await submit(await ready("1.1.0"))).json()).data;
+    await req(`/v1/submissions/${next.id}/review`, "POST", {
+      revision: next.revision,
+      decision,
+      comment: "需要处理",
+    });
+    expect((await (await req(`/v1/submissions/${old.id}`)).json()).data.status).toBe(
+      "pending_review"
+    );
+  });
+  it("批准读取集合后若出现并发提交则返回冲突，重试会一并结束所有旧待审版", async () => {
+    await login();
+    f.env.REVIEWER_GITHUB_IDS = "42";
+    const old = (await (await submit(await ready("1.0.5"))).json()).data;
+    const next = (await (await submit(await ready("1.0.10"))).json()).data;
+    const raced = await ready("1.0.4");
+    const batch = f.env.DB.batch.bind(f.env.DB);
+    vi.spyOn(f.env.DB, "batch").mockImplementationOnce(async statements => {
+      f.sqlite
+        .prepare(
+          "UPDATE submissions SET status='pending_review',plugin_id='test.reader',plugin_version='1.0.4',source_commit=?,submitted_at=? WHERE id=?"
+        )
+        .run("a".repeat(40), new Date().toISOString(), raced.id);
+      return batch(statements);
+    });
+    const decide = () =>
+      req(`/v1/submissions/${next.id}/review`, "POST", {
+        revision: next.revision,
+        decision: "approve",
+        comment: "",
+      });
+    expect((await decide()).status).toBe(409);
+    expect(f.sqlite.prepare("SELECT decision FROM submission_reviews").all()).toEqual([]);
+    expect((await decide()).status).toBe(200);
+    for (const id of [old.id, raced.id])
+      expect((await (await req(`/v1/submissions/${id}`)).json()).data.status).toBe("superseded");
+  });
+  it("访问审核队列补齐历史积压，按SemVer选择最高获批版且重复读取不改修订", async () => {
+    await login();
+    f.env.REVIEWER_GITHUB_IDS = "42";
+    const old = (await (await submit(await ready("1.0.5"))).json()).data;
+    const approved = (await (await submit(await ready("1.0.10"))).json()).data;
+    const future = (await (await submit(await ready("1.1.0-beta.2"))).json()).data;
+    f.sqlite.prepare("UPDATE submissions SET status='approved' WHERE id=?").run(approved.id);
+    const queue = async () =>
+      (await (await req("/v1/submissions?scope=review&status=pending_review")).json()).data;
+    expect((await queue()).items.map((value: Submission) => value.id)).toEqual([future.id]);
+    const ended = (await (await req(`/v1/submissions/${old.id}`)).json()).data;
+    expect(ended).toMatchObject({
+      status: "superseded",
+      revision: old.revision + 1,
+      supersededBy: { submissionId: approved.id, version: "1.0.10" },
+    });
+    expect((await queue()).counts.superseded).toBe(1);
+    expect((await (await req(`/v1/submissions/${old.id}`)).json()).data.revision).toBe(
+      ended.revision
+    );
+  });
   it("要求修改必须给原因，作者可同版本修订重提，旧审核不可沿用", async () => {
     await login();
     f.env.REVIEWER_GITHUB_IDS = "42";
@@ -1207,6 +1354,7 @@ describe("包资料与站内反馈", () => {
       changes_requested: 1,
       rejected: 0,
       approved: 1,
+      superseded: 0,
     };
     const all = await page();
     expect(all.counts).toEqual(mine);
@@ -1237,6 +1385,7 @@ describe("包资料与站内反馈", () => {
       changes_requested: 1,
       rejected: 1,
       approved: 1,
+      superseded: 0,
     });
     expect((await page("?scope=review")).counts).toEqual(queue.counts);
   });

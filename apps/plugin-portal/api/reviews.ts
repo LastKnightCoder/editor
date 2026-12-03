@@ -1,10 +1,17 @@
 import { assertPortablePublication } from "./portable-review";
+import { comparePluginVersions } from "@tau/plugins/package";
 import type { PackageContent, ReviewDecision, ReviewDetails, ReviewRecord } from "../contracts";
 import { requiresSystemReview } from "../contracts/execution";
 import { body, fail, isReviewer, json, type Env } from "./platform";
 import { submissionAccess, type SubmissionRow } from "./submissions";
 import { getUpload, readyUpload } from "./uploads";
 import { getRelease, publishRelease, releaseDto, submittedPackage } from "./releases";
+import {
+  readReviewState,
+  REVIEW_REVISION,
+  supersedeCommand,
+  supersedingVersion,
+} from "./submission-supersession";
 
 interface ReviewRow {
   system_reviewed?: number;
@@ -190,6 +197,14 @@ export async function decideSubmission(
   const systemReviewed = requiresSystemReview(manifest) && decision === "approve";
   if (systemReviewed && !systemReviewConfirmed)
     fail(400, "INVALID_INPUT", "批准后台插件前必须明确完成系统能力审核");
+  const state = await readReviewState(env, manifest.id, row.publisher_id);
+  const newer = supersedingVersion(state, manifest.version);
+  if (newer) {
+    await env.DB.batch([
+      supersedeCommand(env, row.id, newer.submissionId, new Date().toISOString()),
+    ]);
+    fail(409, "REVISION_CONFLICT", "该提交已被通过审核的新版替代，请刷新");
+  }
   const id = crypto.randomUUID(),
     time = new Date().toISOString();
   const status = { approve: "approved", request_changes: "changes_requested", reject: "rejected" }[
@@ -197,7 +212,7 @@ export async function decideSubmission(
   ];
   const commands = [
     env.DB.prepare(
-      "INSERT INTO submission_reviews(id,submission_id,reviewed_revision,package_upload_id,sha256,manifest_json,repository,source_commit,reviewer_id,decision,comment,created_at,system_reviewed) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? FROM submissions WHERE id=? AND status='pending_review' AND revision=?"
+      `INSERT INTO submission_reviews(id,submission_id,reviewed_revision,package_upload_id,sha256,manifest_json,repository,source_commit,reviewer_id,decision,comment,created_at,system_reviewed) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? FROM submissions WHERE id=? AND status='pending_review' AND revision=? AND ${REVIEW_REVISION}`
     ).bind(
       id,
       row.id,
@@ -213,13 +228,15 @@ export async function decideSubmission(
       time,
       systemReviewed ? 1 : 0,
       row.id,
-      row.revision
+      row.revision,
+      manifest.id,
+      state.revision
     ),
     env.DB.prepare(
       "UPDATE submissions SET status=?,revision=revision+1,updated_at=? WHERE id=? AND status='pending_review' AND revision=? AND EXISTS(SELECT 1 FROM submission_reviews WHERE id=?)"
     ).bind(status, time, row.id, row.revision, id),
   ];
-  if (decision === "approve")
+  if (decision === "approve") {
     commands.push(
       env.DB.prepare(
         "INSERT INTO releases(id,plugin_id,version,submission_id,package_upload_id,publisher_id,object_key,sha256,size,content_json,repository,source_commit,name,description,min_app_version,categories,keywords,state,created_at,system_reviewed) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,? WHERE EXISTS(SELECT 1 FROM submission_reviews WHERE id=?)"
@@ -246,6 +263,16 @@ export async function decideSubmission(
         id
       )
     );
+    commands.push(
+      ...state.versions
+        .filter(
+          value =>
+            value.status === "pending_review" &&
+            comparePluginVersions(value.plugin_version, manifest.version) < 0
+        )
+        .map(value => supersedeCommand(env, value.id, row.id, time))
+    );
+  }
   const result = await env.DB.batch(commands);
   if (!result[0].meta.changes) fail(409, "REVISION_CONFLICT", "该修订已被其他请求处理，请刷新");
   if (decision === "approve") {

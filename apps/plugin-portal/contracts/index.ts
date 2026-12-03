@@ -94,7 +94,8 @@ export type SubmissionStatus =
   | "pending_review"
   | "changes_requested"
   | "rejected"
-  | "approved";
+  | "approved"
+  | "superseded";
 export type ReviewDecision = "approve" | "request_changes" | "reject";
 export interface ReviewRequest {
   systemReviewConfirmed?: boolean;
@@ -195,12 +196,15 @@ export interface VisitorSession {
   /** 仅无 Origin 的桌面申请返回，网页通过 HttpOnly Cookie 使用。 */
   token?: string;
 }
-/** POST /v1/ci/releases 的结果；autoApproved 为真时 release 随即发布。 */
+/** CI 提交结果；被新版替代时不触发自动批准或发布。 */
 export interface CiRelease {
   pluginId: string;
   version: string;
   submissionId: string;
-  status: Extract<SubmissionStatus, "pending_review" | "changes_requested" | "approved">;
+  status: Extract<
+    SubmissionStatus,
+    "pending_review" | "changes_requested" | "approved" | "superseded"
+  >;
   autoApproved: boolean;
   release: Release | null;
 }
@@ -224,10 +228,16 @@ export interface PluginDisabled {
   reason: string;
   at: string;
 }
+export interface SubmissionSupersession {
+  submissionId: string;
+  version: string;
+}
 export interface Submission {
   id: string;
   revision: number;
   status: SubmissionStatus;
+  /** 已被新版替代时，指向通过审核的新版提交。 */
+  supersededBy?: SubmissionSupersession;
   packageUploadId: string | null;
   content: PackageContent | null;
   repository: string;
@@ -267,6 +277,7 @@ export interface SubmissionPage {
 export interface SubmissionSummary {
   id: string;
   status: SubmissionStatus;
+  supersededBy?: SubmissionSupersession;
   /** 预绑定或包内插件 ID；都没有的草稿为 null。 */
   pluginId: string | null;
   name: string | null;

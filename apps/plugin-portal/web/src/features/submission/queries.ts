@@ -22,7 +22,7 @@ export function useRefreshSubmission(submissionId: string) {
   return () =>
     Promise.all([
       client.invalidateQueries({ queryKey: reviewKey(submissionId) }),
-      client.invalidateQueries({ queryKey: queryKeys.submission(submissionId) }),
+      client.invalidateQueries({ queryKey: ["submission"] }),
       client.invalidateQueries({ queryKey: queryKeys.submissions }),
     ]);
 }

@@ -46,6 +46,7 @@ export const STATUS_LABELS: Record<SubmissionStatus, string> = {
   changes_requested: "需修改",
   rejected: "已拒绝",
   approved: "已批准",
+  superseded: "已被新版替代",
 };
 
 const STATUS_COLORS: Record<SubmissionStatus, TagColor> = {
@@ -54,6 +55,7 @@ const STATUS_COLORS: Record<SubmissionStatus, TagColor> = {
   changes_requested: "yellow",
   rejected: "red",
   approved: "green",
+  superseded: "gray",
 };
 
 export function StatusTag({ status }: { status: SubmissionStatus }) {
