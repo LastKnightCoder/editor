@@ -30,6 +30,7 @@ export interface ApplyDataTableChanges {
   rows: DatabaseRowChanges;
   columns?: ColumnDef[];
   expectedColumns?: ColumnDef[];
+  requiredRelationTargets?: Array<{ tableId: number; rowIds: string[] }>;
 }
 
 export interface DataTableDeleteImpact {

@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import type { RelationColumnConfig } from "@tau/shared/database-types";
 import { applyRelationDelta, syncSelfRelationRows } from "@tau/database/model";
-import type { DataTable } from "@/types";
+import type { ApplyDataTableChanges, DataTable } from "@/types";
 import Operation from "./operation";
 import DataTableViewTable from "./data-table-view";
 import DataTableQueryTable from "./data-table-query";
@@ -44,6 +44,23 @@ function loadTarget(db: Database.Database, id: number): (TableData & { id: numbe
     .get(id) as { columns: string; rows: string; ref_count: number } | undefined;
   if (!row || row.ref_count <= 0 || DataTableQueryTable.get(db, id)) return null;
   return { id, columns: JSON.parse(row.columns || "[]"), rows: JSON.parse(row.rows || "[]") };
+}
+
+export function assertRelationTargets(
+  db: Database.Database,
+  tableId: number,
+  next: TableData,
+  required: ApplyDataTableChanges["requiredRelationTargets"]
+): void {
+  for (const target of required ?? []) {
+    const table = target.tableId === tableId ? next : loadTarget(db, target.tableId);
+    const valid = new Set(table?.rows.map(row => row.id));
+    if (!table || target.rowIds.some(id => !valid.has(id))) {
+      throw new Error(
+        "DATA_TABLE_CONFLICT: 关联目标已被修改或删除，当前修改尚未保存，请重新读取后重试"
+      );
+    }
+  }
 }
 
 function writeTable(db: Database.Database, id: number, table: TableData, columnsChanged: boolean) {

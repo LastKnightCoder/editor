@@ -47,7 +47,12 @@ const DatabaseDetailView = memo(() => {
   });
 
   if (loading) return <Loading />;
-  if (!item) return null;
+  if (!item)
+    return (
+      <div role="status" className="text-ink-3 p-6">
+        {t("view.item.unavailable")}
+      </div>
+    );
 
   return (
     <DatabaseWorkspace

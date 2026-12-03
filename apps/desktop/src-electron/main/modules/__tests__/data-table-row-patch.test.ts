@@ -155,3 +155,73 @@ it("只允许显式新增行，列修改与行差量不改写其他最新字段"
   expect(table.rows[2]).toEqual({ id: "new", title: "新增" });
   expect(table.columns[0].width).toBe(720);
 });
+
+it("只改行也校验列基线，列已改型时整笔拒绝", () => {
+  const before = must(DataTableTable.getById(db, 1));
+  db.prepare("UPDATE data_tables SET columns = ? WHERE id = 1").run(
+    JSON.stringify([{ ...before.columns[0], type: "number" }])
+  );
+  expect(() =>
+    DataTableTable.applyChanges(db, {
+      id: 1,
+      expectedColumns: before.columns,
+      rows: {
+        upsert: [{ id: "r", title: "不能写进数字列" }],
+        expected: [{ id: "r", title: before.rows[0].title }],
+        remove: [],
+      },
+    })
+  ).toThrow("DATA_TABLE_CONFLICT");
+  expect(must(DataTableTable.getById(db, 1)).rows).toEqual(before.rows);
+});
+
+it("空字段被并发填写后拒绝覆盖，独立字段差量仍能合并", () => {
+  const before = must(DataTableTable.getById(db, 1));
+  db.prepare("UPDATE data_tables SET columns = ? WHERE id = 1").run(
+    JSON.stringify([...before.columns, { id: "n", title: "数量", type: "number" }])
+  );
+  DataTableTable.applyChanges(db, { id: 1, rows: { upsert: [{ id: "r", n: 1 }], remove: [] } });
+  expect(() =>
+    DataTableTable.applyChanges(db, {
+      id: 1,
+      rows: {
+        upsert: [{ id: "r", n: 2 }],
+        expected: [{ id: "r", n: null }],
+        remove: [],
+      },
+    })
+  ).toThrow("DATA_TABLE_CONFLICT");
+  const saved = must(
+    DataTableTable.applyChanges(db, {
+      id: 1,
+      rows: {
+        upsert: [{ id: "r", title: "独立修改" }],
+        expected: [{ id: "r", title: before.rows[0].title }],
+        remove: [],
+      },
+    })
+  );
+  expect(saved.rows[0]).toMatchObject({ title: "独立修改", n: 1 });
+});
+
+it("有基线的行已删除或已修改时，更新和删除都拒绝过期请求", () => {
+  const before = must(DataTableTable.getById(db, 1)).rows[0];
+  DataTableTable.applyChanges(db, {
+    id: 1,
+    rows: { upsert: [{ id: "r", title: "新编辑" }], remove: [] },
+  });
+  expect(() =>
+    DataTableTable.applyChanges(db, {
+      id: 1,
+      rows: { upsert: [], remove: ["r"], expected: [before] },
+    })
+  ).toThrow("DATA_TABLE_CONFLICT");
+  DataTableTable.applyChanges(db, { id: 1, rows: { upsert: [], remove: ["r"] } });
+  expect(() =>
+    DataTableTable.applyChanges(db, {
+      id: 1,
+      rows: { upsert: [{ id: "r", title: "迟到" }], remove: [], expected: [before] },
+    })
+  ).toThrow("DATA_TABLE_CONFLICT");
+  expect(must(DataTableTable.getById(db, 1)).rows.map(row => row.id)).toEqual(["s"]);
+});

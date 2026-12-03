@@ -48,7 +48,13 @@ export default class DataTableQueryTable {
       "data-table-query:read": asynchronousDatabaseCommand(
         async (db: Database.Database, request: QueryReadRequest) => this.read(db, request)
       ),
-      "data-table-query:update": this.update.bind(this),
+      "data-table-query:update": asynchronousDatabaseCommand(
+        async (
+          db: Database.Database,
+          input: Parameters<typeof this.update>[1],
+          ctx?: CommandContext
+        ) => this.update(db, input, ctx)
+      ),
       "data-table-query:detail": (
         db: Database.Database,
         target: Parameters<typeof readQueryDetail>[1]

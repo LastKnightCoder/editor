@@ -5,6 +5,9 @@ import Operation from "./operation";
 import DataTableTable from "./data-table";
 import DataTableQueryTable from "./data-table-query";
 import { getNextModuleEntityId } from "./module-entity-id";
+import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
+import { basename } from "node:path";
+import { asynchronousDatabaseCommand } from "../database-command";
 
 /**
  * 「数据库」模块的列表实体表。
@@ -55,7 +58,10 @@ export default class DatabaseItemTable {
     return {
       "database-item:create": this.create.bind(this),
       "database-item:update": this.update.bind(this),
-      "database-item:delete": this.remove.bind(this),
+      "database-item:delete": asynchronousDatabaseCommand(
+        async (db: Database.Database, id: number, ctx?: CommandContext) =>
+          this.removeAndNotify(db, id, ctx)
+      ),
       "database-item:get": this.getById.bind(this),
       "database-item:list": this.list.bind(this),
       "database-item:record-open": this.recordOpen.bind(this),
@@ -209,17 +215,31 @@ export default class DatabaseItemTable {
     return this.getById(db, payload.id);
   }
 
-  static remove(db: Database.Database, id: number): number {
+  private static removeAndNotify(
+    db: Database.Database,
+    id: number,
+    ctx: CommandContext = fallbackCommandContext
+  ): number {
     const item = this.getById(db, id);
-    if (!item) return 0;
+    const removed = this.remove(db, id);
+    if (removed && item)
+      ctx.broadcastAll("query-database:changed", {
+        databaseName: basename(db.name),
+        tableId: item.dataTableId,
+        deletedItemId: item.id,
+      });
+    return removed;
+  }
 
-    // 减少数据表格引用计数（可能仍被编辑器内嵌块或文档树的 table-view 条目引用）
-    if (item.dataTableId) {
-      DataTableTable.remove(db, item.dataTableId);
-    }
-
-    const changes = db.prepare(`DELETE FROM database_item WHERE id = ?`).run(id).changes;
-    Operation.insertOperation(db, "database-item", "delete", id, Date.now());
-    return changes;
+  static remove(db: Database.Database, id: number): number {
+    return db.transaction(() => {
+      const item = this.getById(db, id);
+      if (!item) return 0;
+      // 条目与其表持有必须一起提交，其他内嵌持有继续保留。
+      if (item.dataTableId) DataTableTable.remove(db, item.dataTableId);
+      db.prepare("DELETE FROM database_item WHERE id = ?").run(id);
+      Operation.insertOperation(db, "database-item", "delete", id, Date.now());
+      return 1;
+    })();
   }
 }

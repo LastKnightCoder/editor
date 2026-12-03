@@ -15,6 +15,8 @@ import { SUBAGENT_RESEARCH_RENDERER_KEY } from "@/agent/subagentResearch";
 import VLProductRenderer from "@/features/vibe-learning/views/VibeLearningView/chat/ProductCard";
 import { VL_PRODUCT_RENDERER_KEY } from "@/features/vibe-learning/views/VibeLearningView/chat/productPayload";
 import AssistantTaskRenderer from "./AssistantTaskRenderer";
+import QueryDatabaseToolRenderer from "./QueryDatabaseToolRenderer";
+import DataTableOperationRenderer from "./DataTableOperationRenderer";
 import { TASK_READ_SCHEMAS, TASK_WRITE_SCHEMAS } from "@tau/shared/task-assistant";
 
 export function initToolCallRenderers(): void {
@@ -285,6 +287,42 @@ export function initToolCallRenderers(): void {
       {
         toolName: "ask_about_content",
         renderer: ContentQuestionRenderer,
+      },
+      {
+        toolName: "run_query_database",
+        renderer: QueryDatabaseToolRenderer,
+      },
+      {
+        toolName: "create_query_database",
+        renderer: QueryDatabaseToolRenderer,
+      },
+      {
+        toolName: "update_query_database",
+        renderer: QueryDatabaseToolRenderer,
+      },
+      {
+        toolName: "create_data_table",
+        renderer: DataTableOperationRenderer,
+      },
+      {
+        toolName: "upsert_data_table_rows",
+        renderer: DataTableOperationRenderer,
+      },
+      {
+        toolName: "add_data_table_columns",
+        renderer: DataTableOperationRenderer,
+      },
+      {
+        toolName: "delete_data_table_rows",
+        renderer: DataTableOperationRenderer,
+      },
+      {
+        toolName: "delete_data_table_columns",
+        renderer: DataTableOperationRenderer,
+      },
+      {
+        toolName: "delete_data_table",
+        renderer: DataTableOperationRenderer,
       },
     ].filter(entry => !assistantNames.has(entry.toolName))
   );

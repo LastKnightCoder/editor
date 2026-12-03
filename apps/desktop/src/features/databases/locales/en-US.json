@@ -46,5 +46,6 @@
   "view.import.dropHint": "Next you'll confirm each column's type",
   "view.import.unsupported": "Only CSV, TSV and Excel (.xlsx) files can be imported",
   "view.import.readFailed": "Couldn't read this file",
-  "view.import.createFailed": "Couldn't create the database. Please try again"
+  "view.import.createFailed": "Couldn't create the database. Please try again",
+  "view.item.unavailable": "This database has been deleted or is unavailable."
 }

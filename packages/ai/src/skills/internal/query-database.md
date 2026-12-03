@@ -9,7 +9,7 @@
 - 根据用户当前需求区分正文里的查询块与独立数据库。修改查询定义不会修改源卡片、文章、项目文档、待办或日程。
 - 用户指“当前文档”“这个查询”时，有 get_current_context 工具就先定位实际 contentId、选区、光标块与前后文；contentId 不等于 cardId/articleId/projectItemId。
 - 用 get_content_markdown 读取目标正文和 snapshotId；必要时用 resolve_entity_content_id 定位正文。正文中的 tau-query/tau-queryjs 围栏给出当前语言、代码，以及可选 qdb 元数据。
-- 主对话不会自动得到查询面板的实时错误、结果行与当前列结构；只能使用实际取得的信息，不能把“用户没提供错误”说成“执行无错误”。
+- 主对话不会自动同步界面上尚未保存的面板报错；需要核对真实运行结果或排错时，优先调用 `run_query_database` 在隔离沙箱中试跑并取得精确错误或预览行，不得在未试跑时声称“执行无错误”。
 - 元数据中的真实项目、表、正文和字段 ID 来自当前定义、参数、用户或可用的只读工具；不编造编号。使用 sql_query 探查结构前读取 database-schema 技能。
 
 ## 编辑已有正文查询
@@ -37,10 +37,11 @@ WHERE hasTag("读书")
 
 JavaScript 使用 tau-queryjs。普通 javascript 围栏只展示代码。不要把实时结果写成静态 Markdown 表格替代查询，也不要把整个正文改造成一个查询块。
 
-## 独立数据库与验证边界
+## 独立数据库与试跑闭环
 
-独立查询定义在 data_table_queries，计算结果只存在内存；data_tables.rows 为空不能证明查询结果为空。只读数据表工具也不等于查询执行器。
+独立查询定义保存在 `data_table_queries`，计算结果只在运行期计算；`data_tables.rows` 为空不能证明查询结果为空。
 
-只有提供了可写查询定义的工具，才按其版本与权限提交；工具缺失时提供可使用的代码和所需参数，明确尚未写入。不得通过 SQL UPDATE、直接文件改库或写 data_tables.rows 绕过只读接口。
-
-正文编辑的 dryRun 仅验证编辑可应用，不代表 DSL/脚本已执行。没有查询执行或结果反馈工具时，不声称已运行成功；按实际返回说明代码或建议已提交，必要时让用户通过面板“刷新”取得运行错误。编写和修复代码时使用下方共用参考。
+1. **查看与定位**：先用 `list_data_tables`（按 `kind: "query"` 识别查询表）与 `read_data_table` 取得当前源码、参数与 `revision`。
+2. **沙箱试跑验证**：编写或修改查询（无论是独立查询表还是正文 `tau-query` / `tau-queryjs` 块）后，先调用 `run_query_database` 在同款隔离沙箱中试跑。若返回解析或运行错误，依据报错修正代码并再次试跑，直至通过。
+3. **受控写入**：新建独立查询表调用 `create_query_database`，修改已有独立查询表调用 `update_query_database`（传入最新 `expectedRevision` 避免覆盖用户改动；默认会在保存前自动试跑校验）。不得通过 SQL UPDATE、直接文件改库或写 `data_tables.rows` 绕过接口。
+4. **未配置工具时的降级**：若当前运行环境（如手机端）未提供查询执行或写入工具，则提供完整代码与参数并明确说明尚未运行或写入。编写和修复代码时使用下方共用参考。

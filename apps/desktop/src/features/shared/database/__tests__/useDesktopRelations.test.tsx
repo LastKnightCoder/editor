@@ -217,3 +217,14 @@ it("关联行已创建后刷新失败仍返回创建结果，避免重试重复�
   expect(tables.get(2)?.rows.filter(row => row.title === "新增")).toEqual([result]);
   report.mockRestore();
 });
+
+it("目标表退役通知会移除旧快照，并把关联目标标为缺失", async () => {
+  await render();
+  expect(latest?.related.tables.has(2)).toBe(true);
+  const target = tables.get(2);
+  if (!target) throw new Error("目标表不存在");
+  tables.set(2, { ...target, refCount: 0 });
+  await changed(2);
+  expect(latest?.related.tables.has(2)).toBe(false);
+  expect(latest?.related.missing.has(2)).toBe(true);
+});

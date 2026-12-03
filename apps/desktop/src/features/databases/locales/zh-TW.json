@@ -44,5 +44,6 @@
   "view.import.dropHint": "下一步確認每欄的類型",
   "view.import.unsupported": "只能匯入 CSV、TSV 或 Excel（.xlsx）檔案",
   "view.import.readFailed": "無法讀取這個檔案",
-  "view.import.createFailed": "無法建立資料庫，請重試"
+  "view.import.createFailed": "無法建立資料庫，請重試",
+  "view.item.unavailable": "資料庫已被刪除或無法使用。"
 }

@@ -255,7 +255,11 @@ export function runGenerationTask(
               if (!outcome) return null;
               return {
                 content: outcome.content ?? "",
-                ...(outcome.isParameterError || outcome.isCancelled ? { isError: true } : {}),
+                ...(outcome.isParameterError ||
+                outcome.isCancelled ||
+                outcome.metadata?.isError === true
+                  ? { isError: true }
+                  : {}),
                 ...(typeof outcome.modelContent === "string"
                   ? { modelContent: outcome.modelContent }
                   : {}),

@@ -19,8 +19,10 @@ import { dataFieldModels } from "./field-models";
 import DataTableQueryTable from "./data-table-query";
 import { fallbackCommandContext, type CommandContext } from "@tau/rpc";
 import { basename } from "node:path";
+import { asynchronousDatabaseCommand } from "../database-command";
 import {
   collectRowReferenceChanges,
+  assertRelationTargets,
   serializeRowReferenceUndo,
   restoreRowReferences,
   removeRowReferences,
@@ -40,7 +42,10 @@ export default class DataTableTable {
       "data-table:create-pending": this.createPending.bind(this),
       "data-table:update": this.update.bind(this),
       "data-table:patch-row": this.patchRow.bind(this),
-      "data-table:apply-changes": this.applyChanges.bind(this),
+      "data-table:apply-changes": asynchronousDatabaseCommand(
+        async (db: Database.Database, input: ApplyDataTableChanges, ctx?: CommandContext) =>
+          this.applyChanges(db, input, ctx)
+      ),
       "data-table:get-by-id": this.getById.bind(this),
       "data-table:get-detail": this.getDetail.bind(this),
       "data-table:set-active-view": this.setActiveView.bind(this),
@@ -436,6 +441,7 @@ export default class DataTableTable {
         if (inserted.has(id) && !removed.has(id)) rows.push(row);
       }
       const next = { columns, rows };
+      assertRelationTargets(db, table.id, next, input.requiredRelationTargets);
       const referenceChanges = collectRowReferenceChanges(db, table.id, [...removed]);
       const restored = input.restore
         ? restoreRowReferences(

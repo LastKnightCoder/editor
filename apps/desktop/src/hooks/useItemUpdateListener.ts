@@ -120,12 +120,27 @@ export const useItemUpdateListener = () => {
       void client.invalidateQueries({ queryKey: ["projects", "ref-white-boards"] });
     };
 
+    const handleDatabaseItemDeleted = (
+      _event: unknown,
+      data: { databaseName: string; deletedItemId?: number }
+    ) => {
+      if (data.deletedItemId === undefined || !receivesUpdate(data.databaseName)) return;
+      const detail = { queryKey: ["databases", "detail", data.deletedItemId], exact: true };
+      void client.cancelQueries(detail);
+      client.setQueryData(detail.queryKey, null);
+      const lists = { queryKey: ["databases", "list"] };
+      void client.cancelQueries(lists);
+      void client.invalidateQueries(lists);
+    };
+
+    on("query-database:changed", handleDatabaseItemDeleted);
     on("whiteboard:updated", handleWhiteboardUpdated);
     on("card:updated", handleCardUpdated);
     on("article:updated", handleArticleUpdated);
     on("project-item:updated", handleProjectItemUpdated);
     on("content:updated", handleContentUpdated);
     return () => {
+      off("query-database:changed", handleDatabaseItemDeleted);
       disposed = true;
       pending.clear();
       off("whiteboard:updated", handleWhiteboardUpdated);

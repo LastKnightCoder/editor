@@ -6,6 +6,9 @@ vi.mock("electron");
 vi.mock("../../video-note-index-queue");
 
 import DataTableTable from "../data-table";
+import DatabaseItemTable from "../database-item";
+import DataTableQueryTable from "../data-table-query";
+import { executeDatabaseCommand } from "../../database-command";
 import { must } from "../../../test-support";
 import type { ApplyDataTableChanges } from "@/types";
 
@@ -21,6 +24,103 @@ describe("数据表关联的写入维护", () => {
   afterEach(() => db.close());
 
   const read = (id: number) => must(DataTableTable.getById(db, id));
+
+  it("写行与查询更新经真实命令分发后，通知都发生在顶层提交之后", async () => {
+    const table = DataTableTable.create(db, {
+      columns: [TITLE],
+      rows: [{ id: "r", title: "原值" }],
+    });
+    const item = DatabaseItemTable.create(db, {
+      title: "查询",
+      query: { version: 1, language: "dsl", code: "TABLE title FROM cards" },
+    });
+    const observed: number[] = [];
+    const broadcastAll = (_channel: string, message: unknown) => {
+      expect(db.inTransaction).toBe(false);
+      if (
+        message &&
+        typeof message === "object" &&
+        "tableId" in message &&
+        typeof message.tableId === "number"
+      )
+        observed.push(message.tableId);
+    };
+    const ctx = { broadcastAll, broadcastOthers: vi.fn() };
+    await executeDatabaseCommand(
+      db,
+      DataTableTable.getListenEvents()["data-table:apply-changes"],
+      db,
+      { id: table.id, rows: { upsert: [{ id: "r", title: "新值" }], remove: [] } },
+      ctx
+    );
+    await executeDatabaseCommand(
+      db,
+      DataTableQueryTable.getListenEvents()["data-table-query:update"],
+      db,
+      {
+        tableId: item.dataTableId,
+        expectedRevision: 1,
+        definition: { version: 1, language: "dsl", code: "TABLE title FROM cards LIMIT 1" },
+      },
+      ctx
+    );
+    expect(observed).toEqual([table.id, item.dataTableId]);
+    expect(read(table.id).rows[0].title).toBe("新值");
+    expect(DataTableQueryTable.get(db, item.dataTableId)?.revision).toBe(2);
+  });
+
+  it("独立条目删除提交后通知所有订阅者，额外内嵌持有继续保留", async () => {
+    const item = DatabaseItemTable.create(db, { title: "独立表" });
+    DataTableTable.incrementRefCount(db, item.dataTableId);
+    const messages: unknown[] = [];
+    const broadcastAll = (channel: string, message: unknown) => {
+      expect(db.inTransaction).toBe(false);
+      expect(DatabaseItemTable.getById(db, item.id)).toBeNull();
+      messages.push({ channel, message });
+    };
+    expect(
+      await executeDatabaseCommand(
+        db,
+        DatabaseItemTable.getListenEvents()["database-item:delete"],
+        db,
+        item.id,
+        {
+          broadcastAll,
+          broadcastOthers: vi.fn(),
+        }
+      )
+    ).toBe(1);
+    expect(read(item.dataTableId).refCount).toBe(1);
+    expect(messages).toEqual([
+      {
+        channel: "query-database:changed",
+        message: { databaseName: ":memory:", tableId: item.dataTableId, deletedItemId: item.id },
+      },
+    ]);
+  });
+
+  it("删除失败会回滚条目与表持有，且不发布已删除通知", async () => {
+    const item = DatabaseItemTable.create(db, { title: "不能删" });
+    db.exec(
+      "CREATE TRIGGER reject_item_delete BEFORE DELETE ON database_item BEGIN SELECT RAISE(ABORT, 'delete rejected'); END"
+    );
+    const broadcastAll = vi.fn();
+    await expect(
+      executeDatabaseCommand(
+        db,
+        DatabaseItemTable.getListenEvents()["database-item:delete"],
+        db,
+        item.id,
+        {
+          broadcastAll,
+          broadcastOthers: vi.fn(),
+        }
+      )
+    ).rejects.toThrow("delete rejected");
+    expect(DatabaseItemTable.getById(db, item.id)?.dataTableId).toBe(item.dataTableId);
+    expect(read(item.dataTableId).refCount).toBe(1);
+    expect(broadcastAll).not.toHaveBeenCalled();
+  });
   const apply = (input: ApplyDataTableChanges) => {
     const table = read(input.id as number);
     return DataTableTable.applyChanges(db, {
@@ -179,6 +279,50 @@ describe("数据表关联的写入维护", () => {
     });
     expect(cell(books, "b1", "author")).toEqual(["a2"]);
     expect(cell(single.id, "s1", "lead")).toEqual(["a1"]);
+  });
+
+  it("要求存在的关联行在提交前被删时，源表修改整笔回滚", () => {
+    const { authors, books } = booksAndAuthors();
+    const before = read(books);
+    apply({ id: authors, rows: { upsert: [], remove: ["a2"] } });
+    const broadcastAll = vi.fn();
+    expect(() =>
+      DataTableTable.applyChanges(
+        db,
+        {
+          id: books,
+          requiredRelationTargets: [{ tableId: authors, rowIds: ["a2"] }],
+          rows: { upsert: [{ id: "b1", title: "不应保存", author: ["a2"] }], remove: [] },
+        },
+        { broadcastAll, broadcastOthers: vi.fn() }
+      )
+    ).toThrow("DATA_TABLE_CONFLICT");
+    expect(read(books).rows).toEqual(before.rows);
+    expect(broadcastAll).not.toHaveBeenCalled();
+  });
+
+  it("要求存在的目标表已退役时拒绝新增关联，同批自关联新行仍可提交", () => {
+    const { authors, books } = booksAndAuthors();
+    DataTableTable.remove(db, authors);
+    expect(() =>
+      DataTableTable.applyChanges(db, {
+        id: books,
+        requiredRelationTargets: [{ tableId: authors, rowIds: ["a1"] }],
+        rows: { upsert: [{ id: "b1", author: ["a1"] }], remove: [] },
+      })
+    ).toThrow("DATA_TABLE_CONFLICT");
+    const self = DataTableTable.create(db, { columns: [TITLE], rows: [] });
+    DataTableTable.applyChanges(db, {
+      id: self.id,
+      columns: [
+        TITLE,
+        { id: "rel", title: "自关联", type: "relation", config: { targetTableId: self.id } },
+      ],
+      expectedColumns: self.columns,
+      requiredRelationTargets: [{ tableId: self.id, rowIds: ["b"] }],
+      rows: { upsert: [{ id: "a", rel: ["b"] }, { id: "b" }], remove: [], inserted: ["a", "b"] },
+    });
+    expect(cell(self.id, "a", "rel")).toEqual(["b"]);
   });
 
   it("自关联的双向列建在同一张表，两列互相同步", () => {

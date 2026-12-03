@@ -35,17 +35,19 @@ export function assertTableReplacement(table: DataTable, input: UpdateDataTable)
 
 export function assertTableChanges(table: DataTable, input: ApplyDataTableChanges) {
   const columns = input.columns ?? table.columns;
-  if (input.columns) {
-    if (!input.expectedColumns) {
-      if (hasRelations(table.columns) || hasRelations(columns)) conflict();
-    } else if (!equal(comparableColumns(table.columns), comparableColumns(input.expectedColumns)))
+  if (input.expectedColumns) {
+    if (!equal(comparableColumns(table.columns), comparableColumns(input.expectedColumns)))
       conflict();
-  }
+  } else if (input.columns && (hasRelations(table.columns) || hasRelations(columns))) conflict();
   const expected = new Map(input.rows.expected?.map(row => [row.id, row]));
   const rows = new Map(table.rows.map(row => [row.id, row]));
   for (const patch of input.rows.upsert) {
     const row = rows.get(patch.id);
-    if (!row || input.rows.inserted?.includes(patch.id)) continue;
+    if (!row) {
+      if (expected.has(patch.id)) conflict();
+      continue;
+    }
+    if (input.rows.inserted?.includes(patch.id)) continue;
     const original = expected.get(row.id);
     for (const field of Object.keys(patch)) {
       if (field === "id" || equal(row[field], patch[field])) continue;
@@ -56,6 +58,10 @@ export function assertTableChanges(table: DataTable, input: ApplyDataTableChange
         if (!equal(row[field], original[field])) conflict();
       } else if (relational) conflict();
     }
+  }
+  for (const id of input.rows.remove) {
+    const original = expected.get(id);
+    if (original && !equal(rows.get(id), original)) conflict();
   }
 }
 
