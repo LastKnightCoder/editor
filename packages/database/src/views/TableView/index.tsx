@@ -9,7 +9,14 @@ import React, {
 } from "react";
 import { useClickAway, useMemoizedFn } from "ahooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ColumnDef, ColumnCellValue, CellValue, CellCoord, RowData } from "../../types";
+import {
+  ColumnDef,
+  ColumnCellValue,
+  CellValue,
+  CellCoord,
+  RowData,
+  TableViewOptions,
+} from "../../types";
 import { useDatabaseStore, useRowDetail } from "../../hooks";
 import { DatabaseContext } from "../../DatabaseContext";
 import { DatabaseFocusContext } from "../../DatabaseFocusContext";
@@ -26,6 +33,7 @@ import BatchActionBar from "./components/BatchActionBar";
 import BatchEditPopover from "./components/BatchEditPopover";
 import FillOptionsButton from "./components/FillOptionsPopover";
 import { useFillPointer, type FillPointer } from "./useFillPointer";
+import { useTableTextLayout } from "./useTableTextLayout";
 import { Check, Minus, Plus } from "lucide-react";
 import { Tooltip, ConfirmDialog, Button, isEditableTarget, toast, cn } from "@tau/ui";
 import { builtInAggregateRegistry, createFormulaContext } from "../../core/formula";
@@ -40,6 +48,13 @@ import {
   canAddRowInGroup,
   groupInitialCellValue,
 } from "../../core/tableGroups";
+import {
+  MAX_FROZEN_COLUMNS,
+  TABLE_ROW_HEIGHT_PX,
+  createHighlightEvaluator,
+  readTableViewOptions,
+  type RowHighlightResult,
+} from "../../core/tableHighlight";
 import type { InsertColumnAnchor } from "../../DatabaseStore";
 import {
   canFillColumn,
@@ -832,17 +847,74 @@ const TableView: React.FC<TableViewProps> = memo(
 
     const { groups: groupedRows, grouped: isGrouped, columnIds: visibleColumnOrder } = projection;
 
-    /* ---------- 分组折叠态（持久化在 viewOptions.table.collapsedGroups） ---------- */
-    const tableOptions = useMemo(
-      () => getViewOptions<{ collapsedGroups?: string[] }>(viewConfig, "table") ?? {},
+    /* ---------- 表格专属配置（分组折叠 / 行高 / 冻结列 / 条件高亮，持久化在 viewOptions.table） ---------- */
+    const rawTableOptions = useMemo(
+      () => getViewOptions<TableViewOptions>(viewConfig, "table") ?? {},
       [viewConfig]
     );
+    const normalizedTableOptions = useMemo(() => readTableViewOptions(viewConfig), [viewConfig]);
+    const rowHeight = normalizedTableOptions.rowHeight;
+    const rowHeightPx = TABLE_ROW_HEIGHT_PX[rowHeight];
+    const textLayout = useTableTextLayout(rowHeight);
+    const frozenColumnCount = Math.min(
+      normalizedTableOptions.frozenColumnCount,
+      visibleColumnOrder.length
+    );
+    const highlightRules = normalizedTableOptions.highlightRules;
+
     const collapsedGroupSet = projection.collapsedGroups;
     const collapsedGroups = useMemo(() => [...collapsedGroupSet], [collapsedGroupSet]);
 
     const setCollapsedGroups = useMemoizedFn((next: string[]) => {
-      setViewOptions("table", { ...tableOptions, collapsedGroups: next });
+      setViewOptions("table", { ...rawTableOptions, collapsedGroups: next });
     });
+
+    const setFrozenColumnCount = useMemoizedFn((count: number) => {
+      setViewOptions("table", { ...rawTableOptions, frozenColumnCount: count });
+    });
+
+    const { stickyLeftMap, lastFrozenColId, frozenWidth } = useMemo(() => {
+      const map = new Map<string, number>();
+      let left = 52;
+      let lastId: string | null = null;
+      for (let i = 0; i < frozenColumnCount && i < visibleColumnOrder.length; i++) {
+        const id = visibleColumnOrder[i];
+        map.set(id, left);
+        left += columnWidths[id] || 200;
+        lastId = id;
+      }
+      return {
+        stickyLeftMap: map,
+        lastFrozenColId: lastId,
+        frozenWidth: map.size > 0 ? left : 0,
+      };
+    }, [frozenColumnCount, visibleColumnOrder, columnWidths]);
+
+    const [isScrolledX, setIsScrolledX] = useState(false);
+    useEffect(() => {
+      const scrollElement = scrollParentRef.current;
+      if (!scrollElement) return;
+      const syncScrollX = () => setIsScrolledX(scrollElement.scrollLeft > 1);
+      syncScrollX();
+      scrollElement.addEventListener("scroll", syncScrollX, { passive: true });
+      return () => scrollElement.removeEventListener("scroll", syncScrollX);
+    }, []);
+
+    const evaluateHighlight = useMemo(
+      () => createHighlightEvaluator(highlightRules, storeColumns, pluginManager, related),
+      [highlightRules, storeColumns, pluginManager, related]
+    );
+    const highlightCache = useMemo(
+      () => new WeakMap<RowData, RowHighlightResult>(),
+      [evaluateHighlight, projection]
+    );
+    const getRowHighlight = (row: RowData): RowHighlightResult => {
+      const cached = highlightCache.get(row);
+      if (cached) return cached;
+      const result = evaluateHighlight(row);
+      highlightCache.set(row, result);
+      return result;
+    };
 
     const handleToggleGroupCollapse = useMemoizedFn((groupKey: string) => {
       const next = collapsedGroupSet.has(groupKey)
@@ -946,8 +1018,8 @@ const TableView: React.FC<TableViewProps> = memo(
           : undefined;
 
     const flatItems = useMemo(
-      () => buildTableVirtualItems(groupedRows, isGrouped, collapsedGroupSet),
-      [groupedRows, isGrouped, collapsedGroupSet]
+      () => buildTableVirtualItems(groupedRows, isGrouped, collapsedGroupSet, rowHeightPx),
+      [groupedRows, isGrouped, collapsedGroupSet, rowHeightPx]
     );
 
     const formulaContext = useMemo(
@@ -967,7 +1039,7 @@ const TableView: React.FC<TableViewProps> = memo(
     const rowVirtualizer = useVirtualizer({
       count: flatItems.length,
       getScrollElement: () => scrollParentRef.current,
-      estimateSize: index => flatItems[index]?.height ?? TABLE_ROW_HEIGHT,
+      estimateSize: index => flatItems[index]?.height ?? rowHeightPx ?? TABLE_ROW_HEIGHT,
       getItemKey: getVirtualItemKey,
       overscan: 10,
     });
@@ -979,7 +1051,8 @@ const TableView: React.FC<TableViewProps> = memo(
 
     useFillPointer(Boolean(fillDrag), scrollParentRef, fillPointer, pointer => {
       const body = tableBodyRef.current;
-      if (!body || !fillDrag || !visibleColumnOrder.length) return;
+      const scroll = scrollParentRef.current;
+      if (!body || !scroll || !fillDrag || !visibleColumnOrder.length) return;
       const rect = body.getBoundingClientRect();
       const offset = Math.max(0, Math.min(rowVirtualizer.getTotalSize() - 1, pointer.y - rect.top));
       const virtualRow = rowVirtualizer.getVirtualItemForOffset(offset);
@@ -991,7 +1064,9 @@ const TableView: React.FC<TableViewProps> = memo(
       }
       const item = flatItems[index];
       if (!item || item.type !== "row") return;
-      let x = pointer.x - rect.left - 52;
+      const viewportX = pointer.x - scroll.getBoundingClientRect().left - scroll.clientLeft;
+      // 冻结区不随内容横向滚动，命中坐标必须与实际显示位置一致。
+      let x = (frozenWidth > 0 && viewportX < frozenWidth ? viewportX : pointer.x - rect.left) - 52;
       let columnId = visibleColumnOrder[visibleColumnOrder.length - 1];
       for (const id of visibleColumnOrder) {
         if (x < (columnWidths[id] || 200)) {
@@ -1043,14 +1118,28 @@ const TableView: React.FC<TableViewProps> = memo(
     }, [reveal, flatItems, rowVirtualizer]);
     useLayoutEffect(() => {
       if (!reveal || located.current === reveal) return;
-      const cell = scrollParentRef.current?.querySelector<HTMLElement>(
+      const scroll = scrollParentRef.current;
+      const cell = scroll?.querySelector<HTMLElement>(
         `[data-cell="${CSS.escape(`${reveal.rowId}:${reveal.columnId}`)}"]`
       );
-      if (cell) {
+      if (cell && scroll) {
+        const previousScrollLeft = scroll.scrollLeft;
         cell.scrollIntoView({ block: "nearest", inline: "nearest" });
+        if (stickyLeftMap.has(reveal.columnId)) {
+          scroll.scrollLeft = previousScrollLeft;
+        } else if (frozenWidth > 0) {
+          const viewportLeft = scroll.getBoundingClientRect().left + scroll.clientLeft;
+          const cellLeft = cell.getBoundingClientRect().left;
+          if (cellLeft < viewportLeft + frozenWidth) {
+            scroll.scrollLeft = Math.max(
+              0,
+              scroll.scrollLeft + cellLeft - viewportLeft - frozenWidth
+            );
+          }
+        }
         located.current = reveal;
       }
-    }, [reveal, virtualItems]);
+    }, [reveal, virtualItems, stickyLeftMap, frozenWidth]);
 
     useEffect(() => {
       const scrollElement = scrollParentRef.current;
@@ -1112,10 +1201,17 @@ const TableView: React.FC<TableViewProps> = memo(
       projection.rowIds.length > 0 && checkedRowIds.length === projection.rowIds.length;
     const someRowsChecked = anyRowChecked && !allRowsChecked;
 
+    const canEditViewLayout = !readonly || Boolean(config?.allowViewEditing);
+
     const renderHeader = useMemoizedFn(() => (
-      <div className="border-line-1 bg-surface sticky top-0 z-10 box-border flex w-full flex-col border-b">
+      <div className="border-line-1 bg-surface sticky top-0 z-20 box-border flex w-full flex-col border-b">
         <div className="flex w-full min-w-max flex-row">
-          <div className="group/hdr-idx border-line-2 box-border flex h-10 w-[52px] min-w-[52px] items-center justify-center border-r px-1 select-none">
+          <div
+            className={cn(
+              "group/hdr-idx border-line-2 box-border flex h-10 w-[52px] min-w-[52px] items-center justify-center border-r px-1 select-none",
+              frozenColumnCount > 0 && "bg-surface sticky left-0 z-[22]"
+            )}
+          >
             <div className="text-ink-3 text-tau-sm flex items-center gap-0.5 tabular-nums">
               {/* 与数据行手柄槽位等宽，保证表头全选框与每行复选框垂直对齐 */}
               <span className="size-[18px] shrink-0" aria-hidden="true" />
@@ -1155,7 +1251,7 @@ const TableView: React.FC<TableViewProps> = memo(
               )}
             </div>
           </div>
-          {visibleColumnOrder.map(columnId => {
+          {visibleColumnOrder.map((columnId, colIndex) => {
             const column = storeColumns.find(col => col.id === columnId);
             if (!column) return null;
             return (
@@ -1167,10 +1263,10 @@ const TableView: React.FC<TableViewProps> = memo(
                 moveColumn={handleMoveColumn}
                 onEdit={readonly ? undefined : handleEditColumn}
                 onDelete={readonly ? undefined : handleDeleteColumn}
-                onHide={!readonly || config?.allowViewEditing ? toggleColumnHidden : undefined}
+                onHide={canEditViewLayout ? toggleColumnHidden : undefined}
                 pluginManager={pluginManager}
                 theme={theme}
-                readonly={readonly && !config?.allowViewEditing}
+                readonly={!canEditViewLayout}
                 allowEditColumn={!readonly}
                 allowAddColumn={!readonly && allowAddColumn}
                 allowDeleteColumn={!readonly && allowDeleteColumn}
@@ -1183,6 +1279,21 @@ const TableView: React.FC<TableViewProps> = memo(
                 })()}
                 onSelect={handleSelectColumn}
                 inRange={Boolean(multiRange?.columnIds.includes(columnId))}
+                stickyLeft={stickyLeftMap.get(columnId)}
+                isFreezeEdge={columnId === lastFrozenColId}
+                isScrolledX={isScrolledX}
+                onFreezeUpTo={
+                  canEditViewLayout &&
+                  colIndex < MAX_FROZEN_COLUMNS &&
+                  frozenColumnCount !== colIndex + 1
+                    ? () => setFrozenColumnCount(colIndex + 1)
+                    : undefined
+                }
+                onUnfreeze={
+                  canEditViewLayout && colIndex < frozenColumnCount
+                    ? () => setFrozenColumnCount(0)
+                    : undefined
+                }
               />
             );
           })}
@@ -1218,7 +1329,18 @@ const TableView: React.FC<TableViewProps> = memo(
     }, [readonly, multiRange, storeColumns, pluginManager]);
 
     return (
-      <div ref={viewRootRef} className="relative flex h-full min-h-0 w-full flex-1 flex-col">
+      <div
+        ref={viewRootRef}
+        className="relative flex h-full min-h-0 w-full flex-1 flex-col"
+        style={textLayout.style}
+      >
+        <span
+          ref={textLayout.metricsRef}
+          aria-hidden="true"
+          className="text-tau-body pointer-events-none invisible absolute w-px leading-[1.45] whitespace-nowrap"
+        >
+          M
+        </span>
         {/* 滚动条内缩同 FadeScroll：4px 细条 + 右侧 6px 透明边；不接 edge fade，免得渐隐吸顶表头 */}
         <div
           className="min-h-0 w-full flex-1 overflow-auto border-r-[6px] border-r-transparent [&::-webkit-scrollbar]:h-1 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-[2px] [&::-webkit-scrollbar-track:horizontal]:mx-2.5 [&::-webkit-scrollbar-track:vertical]:my-2.5"
@@ -1287,6 +1409,9 @@ const TableView: React.FC<TableViewProps> = memo(
                 }
 
                 const actualRow = item.row;
+                const rowHighlight = getRowHighlight(actualRow);
+                const isActiveRow =
+                  fillHandleCell?.rowId === actualRow.id || editingCell?.rowId === actualRow.id;
                 return (
                   <div
                     key={virtualRow.key}
@@ -1297,6 +1422,7 @@ const TableView: React.FC<TableViewProps> = memo(
                       width: "100%",
                       height: `${virtualRow.size}px`,
                       transform: `translateY(${virtualRow.start}px)`,
+                      zIndex: isActiveRow ? 1 : undefined,
                     }}
                   >
                     <Row
@@ -1347,6 +1473,12 @@ const TableView: React.FC<TableViewProps> = memo(
                       onFillHandleDoubleClick={handleFillHandleDoubleClick}
                       onCellPointerDown={handleCellPointerDown}
                       onCellPointerEnter={handleCellPointerEnter}
+                      rowHeight={rowHeight}
+                      stickyLeftMap={stickyLeftMap}
+                      lastFrozenColId={lastFrozenColId}
+                      isScrolledX={isScrolledX}
+                      rowHighlightColor={rowHighlight.rowColor}
+                      cellHighlightColors={rowHighlight.cellColors}
                     />
                   </div>
                 );
@@ -1393,8 +1525,11 @@ const TableView: React.FC<TableViewProps> = memo(
               footer={footer}
               pluginManager={pluginManager}
               aggregateRegistry={aggregateRegistry ?? builtInAggregateRegistry}
-              readonly={readonly && !config?.allowViewEditing}
+              readonly={!canEditViewLayout}
               onChange={setFooter}
+              stickyLeftMap={stickyLeftMap}
+              lastFrozenColId={lastFrozenColId}
+              isScrolledX={isScrolledX}
             />
             <SelectionStatus
               range={multiRange}

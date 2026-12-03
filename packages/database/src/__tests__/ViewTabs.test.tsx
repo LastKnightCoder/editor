@@ -58,8 +58,8 @@ const buildFixture = () => {
   return { pluginManager, store };
 };
 
-const renderViewTabs = () => {
-  const { pluginManager, store } = buildFixture();
+const renderViewTabs = (fixture = buildFixture()) => {
+  const { pluginManager, store } = fixture;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -92,6 +92,43 @@ const setInputValue = (input: HTMLInputElement, value: string) => {
 };
 
 describe("ViewTabs 工具栏", () => {
+  it("冻结档位跟随实际可见列，隐藏列后保持配置偏好并保留其他表格选项", async () => {
+    const fixture = buildFixture();
+    fixture.store.getState().editColumn("update_time", { hidden: true });
+    fixture.store.getState().setViewOptions("table", {
+      frozenColumnCount: 3,
+      rowHeight: "tall",
+      highlightRules: [],
+    });
+    renderViewTabs(fixture);
+    const layoutButton = pill("行高");
+    if (!layoutButton) throw new Error("布局入口未挂载");
+    click(layoutButton);
+    const freezeOptions = () =>
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>(
+          '[role="radiogroup"][aria-label="冻结左侧列"] button'
+        )
+      );
+    expect(freezeOptions()[2].getAttribute("aria-checked")).toBe("true");
+    expect(freezeOptions()[3].disabled).toBe(true);
+    await act(async () => fixture.store.getState().toggleColumnHidden("category"));
+    expect(freezeOptions()[1].getAttribute("aria-checked")).toBe("true");
+    expect(freezeOptions()[2].disabled).toBe(true);
+
+    const heightOptions = document.querySelectorAll<HTMLButtonElement>(
+      '[role="radiogroup"][aria-label="行高与自动换行"] button'
+    );
+    click(heightOptions[1]);
+    expect(fixture.store.getState().viewConfig.viewOptions?.table).toEqual({
+      frozenColumnCount: 3,
+      rowHeight: "medium",
+      highlightRules: [],
+    });
+    await act(async () => fixture.store.getState().toggleColumnHidden("category"));
+    expect(freezeOptions()[2].getAttribute("aria-checked")).toBe("true");
+  });
+
   it("渲染折叠搜索图标与三个胶囊钮，激活计数来自视图配置", () => {
     renderViewTabs();
 

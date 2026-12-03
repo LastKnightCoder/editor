@@ -15,6 +15,7 @@ import { RelationContext } from "./RelationHostContext";
 import { emptyRelated } from "./core/relations";
 import { hasRelativeDateFilter } from "./core/dateFilter";
 import { hasTimeDependentFormula } from "./core/formula";
+import { hasRelativeDateHighlight, readTableViewOptions } from "./core/tableHighlight";
 import { getViewOptions } from "./core/viewOptions";
 import { useLocalDay } from "./hooks/useLocalDay";
 import { DatabaseSaveError } from "./core/reconcile";
@@ -153,6 +154,9 @@ const Database = forwardRef<DatabaseRef, DatabaseProps>(
         return true;
       }
       const activeView = state.views.find(view => view.id === state.activeViewId);
+      if (activeView?.type === "table") {
+        return hasRelativeDateHighlight(readTableViewOptions(state.viewConfig).highlightRules);
+      }
       if (activeView?.type !== "kanban") return false;
       const kanbanOpts = getViewOptions<{
         groupColumnId?: string;

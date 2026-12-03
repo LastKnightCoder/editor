@@ -36,14 +36,15 @@ export type TableVirtualItem =
 
 /**
  * 构建表格虚拟列表的异构项：
- * - 非分组视图只包含 row 项（40px）
+ * - 非分组视图只包含 row 项（默认 40px，可随行高档位调整）
  * - 分组视图按组输出 group-header（首组或紧邻折叠组 40px；展开组后 56px 含 16px 上留白），
  *   折叠态直接省略该组全部行，避免大组折叠时仍占虚拟项与布局计算
  */
 export function buildTableVirtualItems(
   groups: readonly RowGroup[],
   isGrouped: boolean,
-  collapsedKeys: ReadonlySet<string>
+  collapsedKeys: ReadonlySet<string>,
+  rowHeightPx: number = TABLE_ROW_HEIGHT
 ): TableVirtualItem[] {
   const items: TableVirtualItem[] = [];
   let rowIndex = 0;
@@ -73,7 +74,7 @@ export function buildTableVirtualItems(
         key: JSON.stringify(["row", row.id]),
         row,
         rowIndex: ++rowIndex,
-        height: TABLE_ROW_HEIGHT,
+        height: rowHeightPx,
       });
     }
   });

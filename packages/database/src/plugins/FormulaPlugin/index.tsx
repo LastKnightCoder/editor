@@ -42,10 +42,12 @@ const Renderer: React.FC<{ value: CellValue; column: ColumnDef }> = memo(({ valu
     );
   return (
     <div
-      className={`box-border flex h-full w-full items-center overflow-hidden px-2 py-2 text-ellipsis whitespace-nowrap ${error ? "text-ink-3" : ""} ${output === "number" ? "tabular-nums" : ""}`}
+      className={`text-tau-body box-border flex h-full w-full items-center overflow-hidden px-2 py-2 [[data-row-height=medium]_&]:items-start [[data-row-height=tall]_&]:items-start [[data-row-height=tall]_&]:py-1 ${error ? "text-ink-3" : ""} ${output === "number" ? "tabular-nums" : ""}`}
       title={error}
     >
-      {text}
+      <span className="block w-full overflow-hidden text-ellipsis whitespace-nowrap [[data-row-height=medium]_&]:line-clamp-[var(--table-text-lines,2)] [[data-row-height=medium]_&]:max-h-[var(--table-text-max-height,none)] [[data-row-height=medium]_&]:leading-[1.45] [[data-row-height=medium]_&]:break-words [[data-row-height=medium]_&]:whitespace-normal [[data-row-height=tall]_&]:line-clamp-[var(--table-text-lines,4)] [[data-row-height=tall]_&]:max-h-[var(--table-text-max-height,none)] [[data-row-height=tall]_&]:leading-[1.45] [[data-row-height=tall]_&]:break-words [[data-row-height=tall]_&]:whitespace-normal">
+        {text}
+      </span>
     </div>
   );
 });

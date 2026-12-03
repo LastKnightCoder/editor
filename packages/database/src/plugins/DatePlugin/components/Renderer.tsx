@@ -18,7 +18,7 @@ interface DateRendererProps {
 
 // 看板卡片会把 .whitespace-nowrap / .flex-nowrap 改成可换行，这里用 text-nowrap 保持单行
 const CELL_CLASS =
-  "@container box-border flex h-full w-full min-w-0 items-center overflow-hidden px-2 py-2 text-tau-body tabular-nums text-nowrap";
+  "@container box-border flex h-full w-full min-w-0 items-center overflow-hidden px-2 py-2 text-tau-body tabular-nums text-nowrap [[data-row-height=medium]_&]:items-start [[data-row-height=tall]_&]:items-start";
 
 // 窄列退化：先隐藏相对提示，再隐藏时间，主文案最后截断
 const HINT_CLASS = "text-tau-sm shrink-0 @max-[190px]:hidden";
@@ -28,7 +28,7 @@ const SingleDate: React.FC<{ display: SingleDateDisplay }> = ({ display }) => (
   <div className="flex min-w-0 items-center gap-1.5">
     <span
       className={cn(
-        "truncate",
+        "truncate [[data-cell-highlight]_&]:text-inherit",
         display.tone === "today" && "text-accent-text font-medium",
         display.tone === "past" && "text-ink-3"
       )}
@@ -81,7 +81,7 @@ const RangeDate: React.FC<{ display: RangeDateDisplay }> = ({ display }) => {
         )}
         {status === "done" && <span className="bg-hover absolute inset-0" />}
         {status === "open" && (
-          <span className="from-accent-soft bg-linear-to-r absolute inset-0 from-60% to-transparent" />
+          <span className="from-accent-soft absolute inset-0 bg-linear-to-r from-60% to-transparent" />
         )}
         <span className="relative flex min-w-0 items-center gap-1.5">
           <span className="truncate">

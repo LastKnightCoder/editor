@@ -113,6 +113,33 @@ export interface TimelineViewConfig {
   showSidebar?: boolean;
 }
 
+export type TableRowHeight = "compact" | "medium" | "tall";
+
+export type TableHighlightColor = "red" | "amber" | "green" | "blue" | "purple" | "muted";
+
+export type TableHighlightScope = "row" | "cell";
+
+export interface TableHighlightRule {
+  id: string;
+  enabled: boolean;
+  scope: TableHighlightScope;
+  fieldId: string | null;
+  operator: string | null;
+  value: CellValue | null;
+  color: TableHighlightColor;
+}
+
+export interface TableViewOptions {
+  /** 已折叠的分组键 */
+  collapsedGroups?: string[];
+  /** 行高与自动换行档位：compact 40px / medium 60px / tall 96px */
+  rowHeight?: TableRowHeight;
+  /** 冻结左侧前 N 个可见数据列（0–3；> 0 时序号列同步固定） */
+  frozenColumnCount?: number;
+  /** 条件高亮规则列表 */
+  highlightRules?: TableHighlightRule[];
+}
+
 export interface TableViewConfig {
   columnOrder: string[];
   rowOrder: string[];

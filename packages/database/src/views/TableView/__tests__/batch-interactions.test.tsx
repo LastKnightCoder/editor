@@ -307,6 +307,79 @@ it("进入行勾选后粘贴撤销入口收起，不与批量操作条叠放", a
   expect(button("撤销")).toBeUndefined();
 });
 
+it.each([
+  { columnId: "a", frozenColumnCount: 1, pointerX: 150, value: 5 },
+  { columnId: "b", frozenColumnCount: 2, pointerX: 350, value: 6 },
+])("横向滚动后向下填充冻结列 $columnId 不会覆盖源行的其他列", async options => {
+  vi.useFakeTimers();
+  const rows = [
+    { id: "r0", a: 5, b: 6, c: 30, d: 40, e: 50 },
+    { id: "r1", a: 0, b: 0, c: 0, d: 0, e: 0 },
+  ];
+  const { store } = await mount({
+    rows,
+    columns: ["a", "b", "c", "d", "e"].map(id => ({
+      id,
+      title: id,
+      type: "number",
+      width: 200,
+    })),
+  });
+  await act(async () => {
+    store.getState().setViewOptions("table", { frozenColumnCount: options.frozenColumnCount });
+    store.getState().selectCell("r0", options.columnId);
+  });
+  const scroll = findElement("[data-table-scroll]", host);
+  scroll.scrollLeft = 600;
+  vi.spyOn(findElement("[data-table-body]", host), "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(-scroll.scrollLeft, 40, 1092, 80)
+  );
+  const cell = findElement(`[data-cell="r0:${options.columnId}"]`, host);
+  // 冻结区仍在视口原位；旧命中逻辑会把这次纵向拖动误判为横向填充。
+  await act(async () =>
+    findElement('button[aria-label="fill-handle"]', cell).dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, clientX: options.pointerX, clientY: 79 })
+    )
+  );
+  await act(async () =>
+    window.dispatchEvent(
+      new MouseEvent("mousemove", { buttons: 1, clientX: options.pointerX, clientY: 100 })
+    )
+  );
+  await act(async () => window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true })));
+  expect(store.getState().rows).toEqual([
+    rows[0],
+    { ...rows[1], [options.columnId]: options.value },
+  ]);
+  await act(async () => store.getState().undo());
+  expect(store.getState().rows).toEqual(rows);
+});
+
+it("定位被冻结区覆盖的单元格会滚回可见区域，定位冻结格保持横向位置", async () => {
+  const { store } = await mount({
+    columns: ["a", "b", "c", "d"].map(id => ({ id, title: id, type: "number", width: 200 })),
+  });
+  await act(async () => store.getState().setViewOptions("table", { frozenColumnCount: 1 }));
+  const scroll = findElement("[data-table-scroll]", host);
+  scroll.scrollLeft = 200;
+  Object.defineProperty(scroll, "clientWidth", { value: 600 });
+  vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 200));
+  const covered = findElement('[data-cell="a:b"]', host);
+  vi.spyOn(covered, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(252 - scroll.scrollLeft, 40, 200, 40)
+  );
+  await act(async () => store.getState().requestCellReveal({ rowId: "a", columnId: "b" }));
+  expect(scroll.scrollLeft).toBe(0);
+
+  scroll.scrollLeft = 200;
+  const frozen = findElement('[data-cell="a:a"]', host);
+  vi.spyOn(frozen, "scrollIntoView").mockImplementation(() => {
+    scroll.scrollLeft = 0;
+  });
+  await act(async () => store.getState().requestCellReveal({ rowId: "a", columnId: "a" }));
+  expect(scroll.scrollLeft).toBe(200);
+});
+
 it.each([false, true])("填充拖出可视区时自动滚动并越过分组头，Option=%s", async altKey => {
   vi.useFakeTimers();
   const rows = Array.from({ length: 24 }, (_, index) => ({

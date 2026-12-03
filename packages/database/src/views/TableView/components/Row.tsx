@@ -12,8 +12,20 @@ import {
 } from "lucide-react";
 import { ContextMenu, Menu } from "@tau/ui";
 
-import { ColumnDef, RowData, CellCoord, CellValue } from "../../../types";
+import {
+  ColumnDef,
+  RowData,
+  CellCoord,
+  CellValue,
+  TableHighlightColor,
+  TableRowHeight,
+} from "../../../types";
 import { edgesOf, type CellRange } from "../../../core/selection";
+import {
+  EMPTY_CELL_HIGHLIGHTS,
+  HIGHLIGHT_BAR_CLASS,
+  HIGHLIGHT_BG_CLASS,
+} from "../../../core/tableHighlight";
 import type { DatabaseCommandsRuntime } from "../../../commands";
 import { visibleCommands } from "../../../commands";
 import Cell from "./Cell";
@@ -75,6 +87,18 @@ interface RowProps {
   onFillHandleDoubleClick?: (event: React.MouseEvent) => void;
   onCellPointerDown?: (rowId: string, columnId: string, extend: boolean) => void;
   onCellPointerEnter?: (rowId: string, columnId: string) => void;
+  /** 行高档位 */
+  rowHeight?: TableRowHeight;
+  /** 冻结列吸左偏移映射（仅包含已冻结的数据列；非空时序号列 # 也吸左） */
+  stickyLeftMap?: ReadonlyMap<string, number>;
+  /** 最后一列冻结列 id */
+  lastFrozenColId?: string | null;
+  /** 容器是否已水平滚动 */
+  isScrolledX?: boolean;
+  /** 整行高亮颜色 */
+  rowHighlightColor?: TableHighlightColor | null;
+  /** 单元格高亮颜色映射（columnId -> color） */
+  cellHighlightColors?: Readonly<Record<string, TableHighlightColor>>;
 }
 
 const Row: React.FC<RowProps> = memo(
@@ -118,6 +142,12 @@ const Row: React.FC<RowProps> = memo(
     onFillHandleDoubleClick,
     onCellPointerDown,
     onCellPointerEnter,
+    rowHeight = "compact",
+    stickyLeftMap,
+    lastFrozenColId = null,
+    isScrolledX = false,
+    rowHighlightColor = null,
+    cellHighlightColors = EMPTY_CELL_HIGHLIGHTS,
   }) => {
     const ref = useRef<HTMLDivElement>(null);
     const handleRef = useRef<HTMLDivElement>(null);
@@ -250,24 +280,49 @@ const Row: React.FC<RowProps> = memo(
       </>
     ) : null;
 
+    const hasFrozenColumns = Boolean(stickyLeftMap && stickyLeftMap.size > 0);
+    const indexStickyBg = isChecked
+      ? "bg-surface bg-[linear-gradient(var(--tau-bg-selected),var(--tau-bg-selected))]"
+      : inCellRange
+        ? "bg-surface bg-[linear-gradient(var(--tau-accent-soft),var(--tau-accent-soft))]"
+        : rowHighlightColor
+          ? HIGHLIGHT_BG_CLASS[rowHighlightColor]
+          : "bg-surface group-hover/row:bg-surface-hover";
+
     const rowNode = (
       <div
         ref={ref}
+        data-row-highlight={rowHighlightColor ?? undefined}
         className={classnames(
-          "group/row border-line-2 flex h-10 w-full min-w-max flex-row border-b",
+          "group/row border-line-2 flex h-full w-full min-w-max flex-row border-b",
           "ease-tau-out transition-colors duration-[160ms]",
-          isChecked ? "bg-selected" : "hover:bg-hover"
+          isChecked
+            ? "bg-selected"
+            : rowHighlightColor
+              ? HIGHLIGHT_BG_CLASS[rowHighlightColor]
+              : "hover:bg-hover"
         )}
       >
         <div
           ref={handleRef}
           title={canDragRow ? t("table.dragToReorder") : reorderDisabledReason}
           className={classnames(
-            "border-line-2 relative box-border flex w-[52px] min-w-[52px] select-none items-center justify-center border-r px-1",
+            "border-line-2 box-border flex w-[52px] min-w-[52px] select-none justify-center border-r px-1",
+            rowHeight === "compact" ? "items-center" : "items-start pt-2.5",
+            hasFrozenColumns ? classnames("sticky left-0 z-[7]", indexStickyBg) : "relative",
             canDragRow ? "cursor-grab" : "cursor-default",
-            inCellRange && !isChecked && "bg-accent-soft"
+            !hasFrozenColumns && inCellRange && !isChecked && "bg-accent-soft"
           )}
         >
+          {rowHighlightColor && (
+            <span
+              aria-hidden="true"
+              className={classnames(
+                "pointer-events-none absolute inset-y-0 left-0 w-[3px]",
+                HIGHLIGHT_BAR_CLASS[rowHighlightColor]
+              )}
+            />
+          )}
           <div className="text-ink-3 text-tau-sm flex items-center gap-0.5 tabular-nums">
             {rowMenuContent ? (
               <Menu
@@ -407,6 +462,13 @@ const Row: React.FC<RowProps> = memo(
               onFillHandleDoubleClick={onFillHandleDoubleClick}
               onPointerDown={onCellPointerDown}
               onPointerEnter={onCellPointerEnter}
+              rowHeight={rowHeight}
+              isRowChecked={isChecked}
+              stickyLeft={stickyLeftMap?.get(columnId)}
+              isFreezeEdge={columnId === lastFrozenColId}
+              isScrolledX={isScrolledX}
+              rowHighlightColor={rowHighlightColor}
+              cellHighlightColor={cellHighlightColors[columnId] ?? null}
             />
           );
         })}

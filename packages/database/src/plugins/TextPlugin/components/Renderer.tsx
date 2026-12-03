@@ -46,7 +46,7 @@ const TextRenderer: React.FC<TextRendererProps> = memo(({ value, column }) => {
       >
         <div
           ref={cellRef}
-          className="h-full w-full"
+          className="box-border flex h-full w-full items-center overflow-hidden px-2 py-2 [[data-row-height=medium]_&]:items-start [[data-row-height=tall]_&]:items-start [[data-row-height=tall]_&]:py-1"
           onMouseEnter={onMouseEnter}
           onMouseLeave={onMouseLeave}
         >
@@ -54,7 +54,7 @@ const TextRenderer: React.FC<TextRendererProps> = memo(({ value, column }) => {
             key={text}
             defaultValue={text}
             contentEditable={false}
-            className="text-ink-1 text-tau-body box-border flex h-full w-full items-center overflow-hidden px-2 py-2 text-ellipsis whitespace-nowrap"
+            className="text-ink-1 text-tau-body block w-full overflow-hidden text-ellipsis whitespace-nowrap [[data-cell-highlight]_&]:text-inherit [[data-row-height=medium]_&]:line-clamp-[var(--table-text-lines,2)] [[data-row-height=medium]_&]:max-h-[var(--table-text-max-height,none)] [[data-row-height=medium]_&]:leading-[1.45] [[data-row-height=medium]_&]:break-words [[data-row-height=medium]_&]:whitespace-normal [[data-row-height=tall]_&]:line-clamp-[var(--table-text-lines,4)] [[data-row-height=tall]_&]:max-h-[var(--table-text-max-height,none)] [[data-row-height=tall]_&]:leading-[1.45] [[data-row-height=tall]_&]:break-words [[data-row-height=tall]_&]:whitespace-normal [[data-row-highlight=muted]_&]:text-inherit"
           />
         </div>
       </Tooltip>

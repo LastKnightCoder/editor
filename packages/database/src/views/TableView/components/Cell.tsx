@@ -3,8 +3,16 @@ import { DatabaseFocusContext } from "../../../DatabaseFocusContext";
 import { useMemoizedFn } from "ahooks";
 import classNames from "classnames";
 
-import { CellValue, ColumnDef, CellPlugin, RowData } from "../../../types";
+import {
+  CellValue,
+  ColumnDef,
+  CellPlugin,
+  RowData,
+  TableHighlightColor,
+  TableRowHeight,
+} from "../../../types";
 import type { RangeEdges } from "../../../core/selection";
+import { HIGHLIGHT_BG_CLASS, HIGHLIGHT_CELL_TEXT_CLASS } from "../../../core/tableHighlight";
 import { useCellEditor } from "../../../hooks";
 import PrimaryColumnRenderer from "../../../plugins/TextPlugin/PrimaryColumnRenderer";
 
@@ -44,6 +52,20 @@ interface CellProps {
   onFillHandleDoubleClick?: (event: React.MouseEvent) => void;
   onPointerDown?: (rowId: string, columnId: string, extend: boolean) => void;
   onPointerEnter?: (rowId: string, columnId: string) => void;
+  /** 行高档位（透传给单元格渲染器决定是否换行与顶对齐） */
+  rowHeight?: TableRowHeight;
+  /** 行勾选态（供冻结列在实色纸底上叠选中底色，避免透底） */
+  isRowChecked?: boolean;
+  /** 冻结吸左像素偏移 */
+  stickyLeft?: number;
+  /** 是否是最后一列冻结列 */
+  isFreezeEdge?: boolean;
+  /** 容器是否已水平滚动 */
+  isScrolledX?: boolean;
+  /** 整行条件高亮颜色 */
+  rowHighlightColor?: TableHighlightColor | null;
+  /** 单元格条件高亮颜色（优先级高于整行高亮） */
+  cellHighlightColor?: TableHighlightColor | null;
 }
 
 const MemoizedRenderer = memo(
@@ -146,6 +168,13 @@ const Cell: React.FC<CellProps> = memo(
     onFillHandleDoubleClick,
     onPointerDown,
     onPointerEnter,
+    rowHeight = "compact",
+    isRowChecked = false,
+    stickyLeft,
+    isFreezeEdge = false,
+    isScrolledX = false,
+    rowHighlightColor = null,
+    cellHighlightColor = null,
   }) => {
     const restoreFocus = useContext(DatabaseFocusContext);
     const finishing = useRef(false);
@@ -218,20 +247,39 @@ const Cell: React.FC<CellProps> = memo(
       }
     });
 
+    const isFrozen = stickyLeft !== undefined;
+    const stickyBgClass = cellHighlightColor
+      ? HIGHLIGHT_BG_CLASS[cellHighlightColor]
+      : isRowChecked
+        ? "bg-surface bg-[linear-gradient(var(--tau-bg-selected),var(--tau-bg-selected))]"
+        : rowHighlightColor
+          ? HIGHLIGHT_BG_CLASS[rowHighlightColor]
+          : "bg-surface group-hover/row:bg-surface-hover";
+    const freezeEdgeClass =
+      isFrozen && isFreezeEdge && isScrolledX
+        ? "shadow-[4px_0_12px_-2px_rgba(24,22,19,0.09)]"
+        : undefined;
+
     // 单元格样式
-    const cellStyle = {
+    const cellStyle: React.CSSProperties = {
       width: `${width}px`,
       minWidth: `${width}px`,
       maxWidth: `${width}px`,
+      ...(isFrozen ? { left: `${stickyLeft}px` } : {}),
     };
 
     // 根据模式渲染
     if (isEditing) {
       return (
         <div
-          className={classNames("ring-accent relative z-[3] h-10 overflow-hidden p-0 ring-2")}
+          className={classNames(
+            "ring-accent h-full overflow-hidden p-0 ring-2",
+            isFrozen ? "sticky z-[9] bg-surface" : "relative z-[3]",
+            freezeEdgeClass
+          )}
           style={cellStyle}
           data-table-cell
+          data-row-height={rowHeight}
         >
           {plugin?.Editor ? (
             <MemoizedEditor
@@ -258,12 +306,28 @@ const Cell: React.FC<CellProps> = memo(
     return (
       <div
         className={classNames(
-          "relative h-10 p-0",
-          showFillHandle ? "z-[4] overflow-visible" : "overflow-hidden"
+          "h-full p-0",
+          isFrozen
+            ? classNames(
+                "sticky",
+                showFillHandle ? "z-[8] overflow-visible" : "z-[6] overflow-hidden",
+                stickyBgClass
+              )
+            : classNames(
+                "relative",
+                showFillHandle ? "z-[4] overflow-visible" : "overflow-hidden",
+                cellHighlightColor && HIGHLIGHT_BG_CLASS[cellHighlightColor]
+              ),
+          freezeEdgeClass,
+          cellHighlightColor && HIGHLIGHT_CELL_TEXT_CLASS[cellHighlightColor],
+          !cellHighlightColor && rowHighlightColor === "muted" && "text-ink-3"
         )}
         style={cellStyle}
         // 表格格子标记：字段渲染器据此只在表格里调整对齐（如数字右对齐），行详情与卡片不受影响
         data-table-cell
+        data-row-height={rowHeight}
+        data-cell-highlight={cellHighlightColor ?? undefined}
+        data-frozen-col={isFrozen ? "true" : undefined}
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         onMouseDown={handleMouseDown}
@@ -299,7 +363,12 @@ const Cell: React.FC<CellProps> = memo(
         {isSelected && !edges ? (
           <div className="border-accent pointer-events-none absolute top-0 left-0 z-[2] box-border h-full w-full border-2" />
         ) : (
-          <div className="border-line-2 pointer-events-none absolute top-0 right-0 h-full border-r" />
+          <div
+            className={classNames(
+              "pointer-events-none absolute top-0 right-0 h-full border-r",
+              isFrozen && isFreezeEdge && isScrolledX ? "border-line-1" : "border-line-2"
+            )}
+          />
         )}
         {marked && (
           <div className="bg-warn pointer-events-none absolute right-1 bottom-0 left-1 h-0.5 rounded-full" />

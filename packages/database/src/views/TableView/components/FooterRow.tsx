@@ -1,5 +1,5 @@
 import React, { memo, useMemo, useState } from "react";
-import { Button, Dialog, DialogBody, Menu } from "@tau/ui";
+import { Button, Dialog, DialogBody, Menu, cn } from "@tau/ui";
 import type PluginManager from "../../../PluginManager";
 import type { AggregateOp, ColumnDef, FooterSpec, RowData } from "../../../types";
 import type { AggregateRegistry } from "../../../core/formula/aggregateRegistry";
@@ -33,6 +33,9 @@ interface FooterRowProps {
   aggregateRegistry: AggregateRegistry;
   readonly: boolean;
   onChange: (columnId: string, spec: FooterSpec | null) => void;
+  stickyLeftMap?: ReadonlyMap<string, number>;
+  lastFrozenColId?: string | null;
+  isScrolledX?: boolean;
 }
 
 const isBuiltinOp = (op: string): op is AggregateOp => op in AGGREGATE_LABELS;
@@ -148,6 +151,9 @@ const FooterCell: React.FC<{
   aggregateRegistry: AggregateRegistry;
   readonly: boolean;
   onChange: FooterRowProps["onChange"];
+  stickyLeft?: number;
+  isFreezeEdge?: boolean;
+  isScrolledX?: boolean;
 }> = memo(
   ({
     column,
@@ -160,6 +166,9 @@ const FooterCell: React.FC<{
     aggregateRegistry,
     readonly,
     onChange,
+    stickyLeft,
+    isFreezeEdge = false,
+    isScrolledX = false,
   }) => {
     const { t } = useDatabaseI18n();
     const [open, setOpen] = useState(false);
@@ -209,10 +218,24 @@ const FooterCell: React.FC<{
       </Menu.RadioItem>
     );
 
+    const isFrozen = stickyLeft !== undefined;
+
     return (
       <div
-        className="border-line-2 box-border flex h-9 items-center border-r px-1"
-        style={{ width, minWidth: width, maxWidth: width }}
+        className={cn(
+          "border-line-2 box-border flex h-9 items-center border-r px-1",
+          isFrozen && "bg-surface sticky z-[21]",
+          isFrozen &&
+            isFreezeEdge &&
+            isScrolledX &&
+            "border-r-line-1 shadow-[4px_0_12px_-2px_rgba(24,22,19,0.09)]"
+        )}
+        style={{
+          width,
+          minWidth: width,
+          maxWidth: width,
+          ...(isFrozen ? { left: `${stickyLeft}px` } : {}),
+        }}
       >
         {readonly ? (
           display && <div className="text-tau-sm w-full px-2">{content}</div>
@@ -291,16 +314,25 @@ const FooterRow: React.FC<FooterRowProps> = memo(
     aggregateRegistry,
     readonly,
     onChange,
+    stickyLeftMap,
+    lastFrozenColId = null,
+    isScrolledX = false,
   }) => {
     const ctx = useMemo(
       () => formulaContext ?? createFormulaContext(columns, pluginManager),
       [formulaContext, columns, pluginManager]
     );
     if (readonly && !footer) return null;
+    const hasFrozenColumns = Boolean(stickyLeftMap && stickyLeftMap.size > 0);
 
     return (
-      <div className="group/footer border-line-1 bg-surface sticky bottom-0 z-10 flex w-full min-w-max flex-row border-t">
-        <div className="border-line-2 box-border h-9 w-[52px] min-w-[52px] border-r" />
+      <div className="group/footer border-line-1 bg-surface sticky bottom-0 z-20 flex w-full min-w-max flex-row border-t">
+        <div
+          className={cn(
+            "border-line-2 box-border h-9 w-[52px] min-w-[52px] border-r",
+            hasFrozenColumns && "bg-surface sticky left-0 z-[22]"
+          )}
+        />
         {columnOrder.map(columnId => {
           const column = columns.find(col => col.id === columnId);
           if (!column) return null;
@@ -317,6 +349,9 @@ const FooterRow: React.FC<FooterRowProps> = memo(
               aggregateRegistry={aggregateRegistry}
               readonly={readonly}
               onChange={onChange}
+              stickyLeft={stickyLeftMap?.get(columnId)}
+              isFreezeEdge={columnId === lastFrozenColId}
+              isScrolledX={isScrolledX}
             />
           );
         })}

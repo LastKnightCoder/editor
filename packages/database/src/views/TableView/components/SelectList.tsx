@@ -17,7 +17,9 @@ const SelectList = memo((props: SelectListProps) => {
   }
 
   return (
-    <div className={`flex h-full flex-nowrap items-center gap-1 ${className}`}>
+    <div
+      className={`flex h-full flex-nowrap items-center gap-1 [[data-row-height=medium]_&]:flex-wrap [[data-row-height=medium]_&]:content-start [[data-row-height=medium]_&]:items-start [[data-row-height=tall]_&]:flex-wrap [[data-row-height=tall]_&]:content-start [[data-row-height=tall]_&]:items-start ${className ?? ""}`}
+    >
       {options.map(option => {
         return (
           <Tag

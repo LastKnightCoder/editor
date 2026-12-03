@@ -462,7 +462,7 @@ interface FilterValueEditorProps {
   theme: "light" | "dark";
 }
 
-const FilterValueEditor: React.FC<FilterValueEditorProps> = memo(
+export const FilterValueEditor: React.FC<FilterValueEditorProps> = memo(
   ({ column, operator, definition, value, onChange, pluginManager, theme }) => {
     const { t } = useDatabaseI18n();
     const plugin = pluginManager.getPlugin(column.type);

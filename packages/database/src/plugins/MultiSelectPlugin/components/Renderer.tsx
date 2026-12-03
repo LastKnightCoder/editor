@@ -28,7 +28,7 @@ const Renderer: React.FC<RendererProps> = memo(({ value, column }) => {
     });
 
     return (
-      <div className="box-border flex h-full w-full items-center px-2 py-1">
+      <div className="box-border flex h-full w-full items-center px-2 py-1 [[data-row-height=medium]_&]:items-start [[data-row-height=medium]_&]:py-2 [[data-row-height=tall]_&]:items-start [[data-row-height=tall]_&]:py-2">
         {coloredOptions.length > 0 && <SelectList options={coloredOptions} />}
       </div>
     );

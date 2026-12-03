@@ -3,9 +3,11 @@ import {
   ArrowDownUp,
   Eye,
   Filter,
+  Highlighter,
   Layers,
   MoreHorizontal,
   Plus,
+  Rows3,
   Search,
   SlidersHorizontal,
   Table2,
@@ -15,14 +17,18 @@ import { useMemoizedFn } from "ahooks";
 import { useDrag, useDrop } from "react-dnd";
 import { cn, Menu, Popover, Tooltip } from "@tau/ui";
 import { EditText, EditTextHandle } from "@tau/ui";
-import { DatabaseView, type DatabaseToolbarOptions } from "./types";
+import { DatabaseView, type DatabaseToolbarOptions, type TableViewOptions } from "./types";
 import { useDatabaseStore } from "./hooks";
 import GroupPanel from "./GroupPanel";
 import SortPanel from "./SortPanel";
 import PluginManager from "./PluginManager";
 import FilterPanel from "./FilterPanel";
 import FieldsPanel, { countHiddenViewColumns } from "./FieldsPanel";
+import TableLayoutPanel from "./TableLayoutPanel";
+import HighlightRulesPanel from "./HighlightRulesPanel";
 import { countFilterConditions } from "./core/filterTree";
+import { readTableViewOptions } from "./core/tableHighlight";
+import { getViewOptions } from "./core/viewOptions";
 import ViewTypeSelectModal from "./ViewTypeSelectModal";
 import ViewEditPanel from "./ViewEditPanel";
 import { DatabaseViewType } from "./types";
@@ -395,9 +401,11 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
       viewConfig,
       setGroupBy,
       columns,
+      visibleColumnCount,
       related,
       setSorts,
       setFilters,
+      setViewOptions,
       setActiveViewId,
       toggleColumnHidden,
       setHiddenColumnIds,
@@ -411,9 +419,11 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
       viewConfig: state.viewConfig,
       setGroupBy: state.setGroupBy,
       columns: state.columns,
+      visibleColumnCount: state.projection.columnIds.length,
       related: state.related,
       setSorts: state.setSorts,
       setFilters: state.setFilters,
+      setViewOptions: state.setViewOptions,
       setActiveViewId: state.setActiveViewId,
       toggleColumnHidden: state.toggleColumnHidden,
       setHiddenColumnIds: state.setHiddenColumnIds,
@@ -426,6 +436,8 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
     const [showSorting, setShowSorting] = useState(false);
     const [showFilter, setShowFilter] = useState(false);
     const [showFields, setShowFields] = useState(false);
+    const [showTableLayout, setShowTableLayout] = useState(false);
+    const [showHighlight, setShowHighlight] = useState(false);
     const [showViewTypeSelect, setShowViewTypeSelect] = useState(false);
 
     // 切换视图时清空搜索词并收起搜索框（不跨视图保留）
@@ -435,6 +447,8 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
         previousViewIdRef.current = activeViewId;
         if (searchKeyword !== "") setQuery({ text: "" });
         setShowFields(false);
+        setShowTableLayout(false);
+        setShowHighlight(false);
       }
     }, [activeViewId, searchKeyword, setQuery]);
 
@@ -442,8 +456,10 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
     const sortButtonRef = useRef<HTMLButtonElement>(null);
     const groupButtonRef = useRef<HTMLButtonElement>(null);
     const fieldsButtonRef = useRef<HTMLButtonElement>(null);
+    const layoutButtonRef = useRef<HTMLButtonElement>(null);
+    const highlightButtonRef = useRef<HTMLButtonElement>(null);
     const mergedButtonRef = useRef<HTMLButtonElement>(null);
-    // 视图栏窄时筛选 / 排序 / 分组 / 字段并成一个按钮，面板锚到实际点击的那个按钮
+    // 视图栏窄时筛选 / 排序 / 分组 / 字段 / 行高 / 高亮并成一个按钮，面板锚到实际点击的那个按钮
     const [panelAnchor, setPanelAnchor] = useState<HTMLElement | null>(null);
     const openPanel = (anchor: HTMLElement | null, open: (value: boolean) => void) => {
       setPanelAnchor(anchor);
@@ -454,10 +470,24 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
     const isTableView = !activeView || activeView.type === "table";
     const canEditView = !readonly || allowViewEditing;
     const showFieldsTool = isTableView && canEditView && columns.length > 0;
+    const showTableTools = isTableView && canEditView && columns.length > 0;
     const hiddenColumnCount = useMemo(
       () => (showFieldsTool ? countHiddenViewColumns(columns, viewConfig.hiddenColumnIds) : 0),
       [showFieldsTool, columns, viewConfig.hiddenColumnIds]
     );
+    const tableOptions = useMemo(() => readTableViewOptions(viewConfig), [viewConfig]);
+    const frozenColumnCount = Math.min(tableOptions.frozenColumnCount, visibleColumnCount);
+    const layoutActive =
+      showTableTools && (tableOptions.rowHeight !== "compact" || frozenColumnCount > 0);
+    const activeHighlightCount = useMemo(
+      () => (showTableTools ? tableOptions.highlightRules.filter(rule => rule.enabled).length : 0),
+      [showTableTools, tableOptions.highlightRules]
+    );
+
+    const updateTableOptions = useMemoizedFn((patch: Partial<TableViewOptions>) => {
+      const existing = getViewOptions<TableViewOptions>(viewConfig, "table") ?? {};
+      setViewOptions("table", { ...existing, ...patch });
+    });
 
     const filterCount = useMemo(
       () => countFilterConditions(viewConfig.filters),
@@ -468,7 +498,9 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
       filterCount +
       sortCount +
       (viewConfig.groupBy !== null ? 1 : 0) +
-      (hiddenColumnCount > 0 ? 1 : 0);
+      (hiddenColumnCount > 0 ? 1 : 0) +
+      (layoutActive ? 1 : 0) +
+      activeHighlightCount;
 
     const orderedIds = useMemo(() => views.map(view => view.id), [views]);
     const orderedIdsRef = useRef<number[]>(orderedIds);
@@ -678,6 +710,36 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
               }
             />
           )}
+          {showTableTools && (
+            <>
+              <ToolbarPill
+                active={layoutActive}
+                count={frozenColumnCount > 0 ? frozenColumnCount : undefined}
+                label={t("table.layout.trigger")}
+                icon={Rows3}
+                buttonRef={layoutButtonRef}
+                className="hidden @min-[720px]/db-toolbar:flex"
+                onClick={() =>
+                  showTableLayout
+                    ? setShowTableLayout(false)
+                    : openPanel(layoutButtonRef.current, setShowTableLayout)
+                }
+              />
+              <ToolbarPill
+                active={activeHighlightCount > 0}
+                count={activeHighlightCount}
+                label={t("table.highlight.trigger")}
+                icon={Highlighter}
+                buttonRef={highlightButtonRef}
+                className="hidden @min-[720px]/db-toolbar:flex"
+                onClick={() =>
+                  showHighlight
+                    ? setShowHighlight(false)
+                    : openPanel(highlightButtonRef.current, setShowHighlight)
+                }
+              />
+            </>
+          )}
           <Menu
             align="end"
             trigger={
@@ -733,6 +795,38 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
                 </Menu.Item>
               </>
             )}
+            {showTableTools && (
+              <>
+                <Menu.Item
+                  icon={<Rows3 />}
+                  kbd={
+                    frozenColumnCount > 0
+                      ? String(frozenColumnCount)
+                      : tableOptions.rowHeight !== "compact"
+                        ? t(`table.rowHeight.${tableOptions.rowHeight}` as const)
+                        : undefined
+                  }
+                  onSelect={() =>
+                    requestAnimationFrame(() =>
+                      openPanel(mergedButtonRef.current, setShowTableLayout)
+                    )
+                  }
+                >
+                  {t("table.layout.trigger")}
+                </Menu.Item>
+                <Menu.Item
+                  icon={<Highlighter />}
+                  kbd={activeHighlightCount ? String(activeHighlightCount) : undefined}
+                  onSelect={() =>
+                    requestAnimationFrame(() =>
+                      openPanel(mergedButtonRef.current, setShowHighlight)
+                    )
+                  }
+                >
+                  {t("table.highlight.trigger")}
+                </Menu.Item>
+              </>
+            )}
           </Menu>
           <Popover
             anchor={panelAnchor}
@@ -784,6 +878,44 @@ const ViewTabs: React.FC<ViewTabsProps> = memo(
                 }
               />
             </Popover>
+          )}
+          {showTableTools && (
+            <>
+              <Popover
+                anchor={panelAnchor}
+                open={showTableLayout}
+                onOpenChange={setShowTableLayout}
+                placement="bottom-end"
+                arrow={false}
+              >
+                <TableLayoutPanel
+                  rowHeight={tableOptions.rowHeight}
+                  frozenColumnCount={frozenColumnCount}
+                  visibleColumnCount={visibleColumnCount}
+                  onRowHeightChange={rowHeight => updateTableOptions({ rowHeight })}
+                  onFrozenColumnCountChange={frozenColumnCount =>
+                    updateTableOptions({ frozenColumnCount })
+                  }
+                />
+              </Popover>
+              <Popover
+                anchor={panelAnchor}
+                open={showHighlight}
+                onOpenChange={setShowHighlight}
+                placement="bottom-end"
+                arrow={false}
+                className="max-w-[544px]"
+              >
+                <HighlightRulesPanel
+                  columns={columns}
+                  related={related}
+                  rules={tableOptions.highlightRules}
+                  pluginManager={pluginManager}
+                  onChange={highlightRules => updateTableOptions({ highlightRules })}
+                  theme={theme}
+                />
+              </Popover>
+            </>
           )}
           {dataMenu}
         </div>

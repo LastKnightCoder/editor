@@ -5,6 +5,8 @@ import {
   ArrowRightToLine,
   EyeOff,
   MoreHorizontal,
+  Pin,
+  PinOff,
   TriangleAlert,
 } from "lucide-react";
 import { Menu, ConfirmDialog } from "@tau/ui";
@@ -45,6 +47,16 @@ interface ColumnHeaderProps {
   onSelect?: (columnId: string) => void;
   /** 这一列在当前多格选区里 */
   inRange?: boolean;
+  /** 冻结吸左像素偏移；undefined 表示未冻结 */
+  stickyLeft?: number;
+  /** 是否是最后一列冻结列（水平滚动时绘制右侧分隔阴影） */
+  isFreezeEdge?: boolean;
+  /** 容器是否已发生水平滚动 */
+  isScrolledX?: boolean;
+  /** 菜单「冻结到此列」回调（传入时显示该菜单项） */
+  onFreezeUpTo?: () => void;
+  /** 菜单「取消冻结」回调（传入时显示该菜单项） */
+  onUnfreeze?: () => void;
 }
 
 interface DragItem {
@@ -72,6 +84,11 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
     onInsertLeft,
     onInsertRight,
     commands,
+    stickyLeft,
+    isFreezeEdge = false,
+    isScrolledX = false,
+    onFreezeUpTo,
+    onUnfreeze,
   }) => {
     const ref = useRef<HTMLDivElement>(null);
     const [confirmDelete, setConfirmDelete] = useState(false);
@@ -143,27 +160,36 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
     const showInsert =
       !readonly && !column.readonly && allowAddColumn && Boolean(onInsertLeft || onInsertRight);
     const showHide = !readonly && !column.isPrimary && Boolean(onHide);
+    const showFreeze = !readonly && Boolean(onFreezeUpTo || onUnfreeze);
     const showCommands =
       !readonly && !column.readonly && columnCommands.length > 0 && Boolean(commands);
     const showDelete = !readonly && !column.readonly && !column.isPrimary && allowDeleteColumn;
-    const hasMenu = showEdit || showInsert || showHide || showCommands || showDelete;
+    const hasMenu = showEdit || showInsert || showFreeze || showHide || showCommands || showDelete;
+    const isFrozen = stickyLeft !== undefined;
 
     // 列标题样式
-    const headerStyle = {
+    const headerStyle: React.CSSProperties = {
       width: `${width}px`,
       minWidth: `${width}px`,
       maxWidth: `${width}px`,
       opacity: isDragging ? 0.5 : 1,
+      ...(isFrozen ? { left: `${stickyLeft}px` } : {}),
     };
 
     return (
       <div
         ref={ref}
+        data-frozen-col={isFrozen ? "true" : undefined}
         className={classNames(
-          "border-line-2 relative box-border h-10 border-r p-0 transition-[box-shadow,opacity,background-color,transform] duration-150 ease-linear",
+          "border-line-2 box-border h-10 border-r p-0 transition-[box-shadow,opacity,background-color,transform] duration-150 ease-linear",
+          isFrozen ? "sticky z-[21] bg-surface" : "relative",
+          isFreezeEdge &&
+            isScrolledX &&
+            "border-r-line-1 shadow-[4px_0_12px_-2px_rgba(24,22,19,0.09)]",
           {
-            "z-10 cursor-grabbing opacity-50": isDragging,
-            "bg-accent-soft": isOver && canDrop && !isDragging,
+            "z-30 cursor-grabbing opacity-50": isDragging,
+            "bg-surface bg-[linear-gradient(var(--tau-accent-soft),var(--tau-accent-soft))]":
+              isOver && canDrop && !isDragging,
           }
         )}
         onDoubleClick={onDoubleClick}
@@ -236,9 +262,30 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
                   )}
                 </>
               )}
-              {showHide && (
+              {showFreeze && (
                 <>
                   {(showEdit || showInsert) && <Menu.Separator />}
+                  {onFreezeUpTo && (
+                    <Menu.Item onSelect={onFreezeUpTo}>
+                      <span className="flex items-center gap-2">
+                        <Pin className="text-ink-2 size-3.5" strokeWidth={1.75} />
+                        <span>{t("table.freeze.upToHere")}</span>
+                      </span>
+                    </Menu.Item>
+                  )}
+                  {onUnfreeze && (
+                    <Menu.Item onSelect={onUnfreeze}>
+                      <span className="flex items-center gap-2">
+                        <PinOff className="text-ink-2 size-3.5" strokeWidth={1.75} />
+                        <span>{t("table.freeze.unfreeze")}</span>
+                      </span>
+                    </Menu.Item>
+                  )}
+                </>
+              )}
+              {showHide && (
+                <>
+                  {(showEdit || showInsert || showFreeze) && <Menu.Separator />}
                   <Menu.Item onSelect={() => onHide?.(column.id)}>
                     <span className="flex items-center gap-2">
                       <EyeOff className="text-ink-2 size-3.5" strokeWidth={1.75} />
@@ -249,7 +296,7 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
               )}
               {showCommands && commands && (
                 <>
-                  {(showEdit || showInsert || showHide) && <Menu.Separator />}
+                  {(showEdit || showInsert || showFreeze || showHide) && <Menu.Separator />}
                   <CommandMenuItems
                     items={columnCommands}
                     api={commands.api}
@@ -259,7 +306,9 @@ const ColumnHeader: React.FC<ColumnHeaderProps> = memo(
               )}
               {showDelete && (
                 <>
-                  {(showEdit || showInsert || showHide || showCommands) && <Menu.Separator />}
+                  {(showEdit || showInsert || showFreeze || showHide || showCommands) && (
+                    <Menu.Separator />
+                  )}
                   <Menu.Item
                     danger
                     onSelect={() => {
