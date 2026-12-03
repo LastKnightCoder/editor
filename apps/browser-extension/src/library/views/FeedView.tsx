@@ -11,6 +11,7 @@ export function FeedView({
   filter,
   query,
   online,
+  canToCard = true,
   onQuery,
   onFilter,
   onOpenPage,
@@ -18,6 +19,7 @@ export function FeedView({
   filter: FeedFilter;
   query: string;
   online: boolean;
+  canToCard?: boolean;
   onQuery: (query: string) => void;
   onFilter: (filter: FeedFilter) => void;
   onOpenPage: (url: string) => void;
@@ -25,7 +27,7 @@ export function FeedView({
   const context = useLibraryI18n();
   const { t, locale } = context;
   const feed = useLibraryFeed(filter, online);
-  const toCard = useAnnotationToCard(online);
+  const toCard = useAnnotationToCard(online && canToCard);
   const items = feed.data?.pages.flatMap(page => page.items) ?? [];
   const total = feed.data?.pages[0]?.total ?? 0;
 
@@ -106,7 +108,7 @@ export function FeedView({
                 item={item}
                 footer={<span>{formatTime(item.createdAt, context)}</span>}
                 busy={toCard.busy.has(item.id)}
-                onToCard={() => void handleToCard(item)}
+                onToCard={canToCard ? () => void handleToCard(item) : undefined}
               />
             </div>
           ))

@@ -32,6 +32,7 @@ import { toast } from "@tau/ui";
 import { openCard } from "./helpers";
 import { libraryTranslator, libraryErrorText } from "./i18n";
 import { callBackground } from "../shared/extension-page";
+import { isUnsupportedMethodError } from "../shared/compat";
 import { URL_MIGRATION_KEY, type UrlMigrationState } from "../shared/note-storage";
 import {
   LEGACY_HIDDEN_PREFIX,
@@ -230,7 +231,11 @@ export function useAnnotationToCard(online: boolean) {
       });
       void client.invalidateQueries({ queryKey: libraryKeys.all });
     } catch (error) {
-      toast.error(libraryErrorText(error, "toCard.failed"));
+      toast.error(
+        isUnsupportedMethodError(error)
+          ? libraryTranslator.t("toCard.unsupported")
+          : libraryErrorText(error, "toCard.failed")
+      );
     } finally {
       pending.current.delete(params.annotationId);
       setBusy(new Set(pending.current));
@@ -291,7 +296,11 @@ export function useBatchImportNotebook() {
       void client.invalidateQueries({ queryKey: libraryKeys.all });
     },
     onError: error => {
-      toast.error(libraryErrorText(error, "batch.failed"));
+      toast.error(
+        isUnsupportedMethodError(error)
+          ? libraryTranslator.t("batch.unsupported")
+          : libraryErrorText(error, "batch.failed")
+      );
     },
   });
 }

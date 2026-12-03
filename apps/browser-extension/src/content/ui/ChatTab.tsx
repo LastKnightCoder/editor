@@ -42,6 +42,7 @@ import {
   type MessageViewImage,
 } from "@tau/chat-ui/conversation";
 import { Button, cn, IconButton, Input, Popover, Select } from "@tau/ui";
+import { hostSupportsMethod, isUnsupportedMethodError } from "../../shared/compat";
 import { pageKeyOf, type OpenPageOption } from "../../shared/messages";
 import { pageAsPrompt } from "../page/extract";
 import { messageText, PAGE_TOOLS, splitQuote } from "../state/chat";
@@ -424,6 +425,11 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
       })
       .catch(error => {
         if (request !== notebookRequest.current) return;
+        if (isUnsupportedMethodError(error)) {
+          setNotebookMenu(false);
+          showToast(t("compare.notebookUnsupported"));
+          return;
+        }
         showToast(
           error instanceof Error && error.message ? error.message : t("compare.notebookFail")
         );
@@ -481,7 +487,11 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
     } catch (error) {
       if (!isCurrent()) return;
       showToast(
-        error instanceof Error && error.message ? error.message : t("compare.notebookFail")
+        isUnsupportedMethodError(error)
+          ? t("compare.notebookUnsupported")
+          : error instanceof Error && error.message
+            ? error.message
+            : t("compare.notebookFail")
       );
     } finally {
       if (isCurrent()) setImportingNotebook(false);
@@ -536,15 +546,20 @@ function Composer({ onSend }: { onSend: (text: string) => void }) {
               </button>
             </span>
           ))}
-          <button
-            type="button"
-            ref={notebookAnchor}
-            onClick={openNotebookPicker}
-            className="text-tau-micro text-accent-text hover:bg-accent-soft/70 ml-auto inline-flex h-6 items-center gap-1 rounded-full px-2 font-medium"
-          >
-            <FolderPlus size={12} strokeWidth={1.9} />
-            <span>{t("compare.toNotebook")}</span>
-          </button>
+          {hostSupportsMethod(
+            useCompanion.getState().status,
+            COMPANION_METHODS.notebookBatchImport
+          ) && (
+            <button
+              type="button"
+              ref={notebookAnchor}
+              onClick={openNotebookPicker}
+              className="text-tau-micro text-accent-text hover:bg-accent-soft/70 ml-auto inline-flex h-6 items-center gap-1 rounded-full px-2 font-medium"
+            >
+              <FolderPlus size={12} strokeWidth={1.9} />
+              <span>{t("compare.toNotebook")}</span>
+            </button>
+          )}
         </div>
       )}
       <div className="relative mb-2 flex flex-wrap items-center gap-1.5">

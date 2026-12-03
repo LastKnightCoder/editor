@@ -1,8 +1,9 @@
 import { useActionsI18n, annotationRelativeTime } from "../actions.i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Layers, MessageSquareText, PenLine, Sparkles, Trash2 } from "lucide-react";
-import type { WebAnnotation } from "@tau/shared/browser-companion";
+import { COMPANION_METHODS, type WebAnnotation } from "@tau/shared/browser-companion";
 import { Button, IconButton } from "@tau/ui";
+import { hostSupportsMethod } from "../../shared/compat";
 import { findContentRoot } from "../page/extract";
 import { HIGHLIGHT_HEX } from "../page/highlights";
 import { useCompanion } from "../state/store";
@@ -201,17 +202,25 @@ function NoteCard({ item, x, y }: { item: WebAnnotation; x: number; y: number })
         >
           <Sparkles size={14} strokeWidth={1.8} />
         </IconButton>
-        <IconButton
-          aria-label={t("annotations.toCard")}
-          title={t("annotations.toCard")}
-          className="size-6"
-          onClick={() => {
-            useCompanion.setState({ pinnedNoteId: null, hoverNoteId: null });
-            void controller.annotationToCard(item.id);
-          }}
-        >
-          <Layers size={14} strokeWidth={1.8} />
-        </IconButton>
+        {(() => {
+          const status = useCompanion.getState().status;
+          const canToCard =
+            status.state !== "ready" ||
+            hostSupportsMethod(status, COMPANION_METHODS.annotationsToCard);
+          return canToCard ? (
+            <IconButton
+              aria-label={t("annotations.toCard")}
+              title={t("annotations.toCard")}
+              className="size-6"
+              onClick={() => {
+                useCompanion.setState({ pinnedNoteId: null, hoverNoteId: null });
+                void controller.annotationToCard(item.id);
+              }}
+            >
+              <Layers size={14} strokeWidth={1.8} />
+            </IconButton>
+          ) : null;
+        })()}
         <IconButton
           aria-label={t("annotation.delete")}
           className="size-6"

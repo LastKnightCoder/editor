@@ -20,8 +20,14 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import type { ClipArchiveRecord, ClipEngine, ClipTargetKind } from "@tau/shared/browser-companion";
+import {
+  COMPANION_METHODS,
+  type ClipArchiveRecord,
+  type ClipEngine,
+  type ClipTargetKind,
+} from "@tau/shared/browser-companion";
 import { Button, cn, IconButton, Select, Switch, type SelectOption } from "@tau/ui";
+import { hostSupportsMethod } from "../../shared/compat";
 import { useClipI18n } from "../clip.i18n";
 import { showToast, useCompanion } from "../state/store";
 import { useController, useEscLayer } from "./context";
@@ -38,12 +44,15 @@ const ROOT_PARENT_VALUE = "__root__";
 export function ClipView({ onStartDrag }: { onStartDrag: (event: React.PointerEvent) => void }) {
   const { t, locale } = useClipI18n();
   const controller = useController();
-  const status = useCompanion(state => state.status.state);
+  const statusObj = useCompanion(state => state.status);
+  const status = statusObj.state;
   const pageUrl = useCompanion(state => state.pageUrl);
   const annotations = useCompanion(state => state.annotations);
   const clip = useCompanion(state => state.clip);
 
   const online = status === "ready";
+  const unsupported =
+    online && (clip.unsupported || !hostSupportsMethod(statusObj, COMPANION_METHODS.clipTargets));
   const targets = clip.targets;
   const hasLlmModel = targets?.hasLlmModel ?? false;
 
@@ -300,7 +309,15 @@ export function ClipView({ onStartDrag }: { onStartDrag: (event: React.PointerEv
           </div>
         )}
 
-        {clip.error && (
+        {/* 旧版 Tau 降级提示 */}
+        {unsupported && (
+          <div className="border-line-1 bg-page rounded-tau-md text-tau-sm space-y-1 border px-3 py-2.5">
+            <div className="text-ink-1 font-medium">{t("banner.unsupportedTitle")}</div>
+            <div className="text-ink-2">{t("banner.unsupportedSub")}</div>
+          </div>
+        )}
+
+        {clip.error && !unsupported && (
           <p role="alert" className="text-tau-meta text-danger">
             {clip.error}
           </p>

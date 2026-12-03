@@ -57,5 +57,11 @@
   "video.openedPlugins": "已在 Tau 中開啟外掛市集",
   "video.failed": "建立影片筆記失敗",
   "back": "返回",
-  "recheck": "重新檢查"
+  "recheck": "重新檢查",
+  "pdf.unsupportedTitle": "目前 Tau 版本暫不支援一鍵匯入 PDF",
+  "pdf.unsupportedBody": "請升級 Tau 桌面端後使用；現在可以先複製連結，在 Tau 的「PDF › 新增 PDF › 連結」中手動匯入。",
+  "pdf.copyUrl": "複製 PDF 連結",
+  "pdf.copiedUrl": "已複製 PDF 連結",
+  "video.unsupportedTitle": "目前 Tau 版本暫不支援一鍵建立影片筆記",
+  "video.unsupportedBody": "請升級 Tau 桌面端後使用；在伴讀面板的「筆記」頁籤仍可照常記錄並一鍵插入播放時間戳。"
 }

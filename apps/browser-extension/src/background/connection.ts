@@ -16,6 +16,7 @@ import {
   type ReadyData,
 } from "@tau/shared/browser-companion";
 import type { ConnectionStatus } from "../shared/messages";
+import { LEGACY_COMPANION_METHODS } from "../shared/compat";
 import { RpcSocket, type SocketLike } from "./rpc-socket";
 
 export interface KeyValueStore {
@@ -202,7 +203,14 @@ export class CompanionConnection {
   private becomeReady(ready: ReadyData): void {
     this.attempt = 0;
     this.clearRetry();
-    this.setStatus({ state: "ready", scopes: ready.scopes, appearance: ready.appearance });
+    this.setStatus({
+      state: "ready",
+      scopes: ready.scopes,
+      appearance: ready.appearance,
+      appVersion: ready.appVersion,
+      methods: Array.isArray(ready.methods) ? ready.methods : [...LEGACY_COMPANION_METHODS],
+      capabilities: Array.isArray(ready.capabilities) ? ready.capabilities : [],
+    });
     if (this.keepalive) clearInterval(this.keepalive);
     // 有 WebSocket 活动时 MV3 service worker 不会被回收
     this.keepalive = setInterval(() => this.socket?.notify("ping"), KEEPALIVE_MS);

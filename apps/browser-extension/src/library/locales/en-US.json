@@ -139,5 +139,7 @@
   "batch.importing": "Importing…",
   "batch.confirm": "Import & open in Tau",
   "batch.done": "Imported {{count}} pages into “{{title}}”",
-  "batch.failed": "Could not import pages to Notebook"
+  "batch.failed": "Could not import pages to Notebook",
+  "batch.unsupported": "Batch Notebook import requires a newer Tau desktop app",
+  "toCard.unsupported": "Creating cards from highlights requires a newer Tau desktop app"
 }

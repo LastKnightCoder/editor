@@ -12,8 +12,13 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { HIGHLIGHT_COLORS, type HighlightColor } from "@tau/shared/browser-companion";
+import {
+  COMPANION_METHODS,
+  HIGHLIGHT_COLORS,
+  type HighlightColor,
+} from "@tau/shared/browser-companion";
 import { cn } from "@tau/ui";
+import { hostSupportsMethod } from "../../shared/compat";
 import { HIGHLIGHT_HEX } from "../page/highlights";
 import { useCompanion } from "../state/store";
 import { useController, useEscLayer } from "./context";
@@ -54,6 +59,9 @@ export function SelectionToolbar() {
   const controller = useController();
   const selection = useCompanion(state => state.selection);
   const annotations = useCompanion(state => state.annotations);
+  const status = useCompanion(state => state.status);
+  const canToCard =
+    status.state !== "ready" || hostSupportsMethod(status, COMPANION_METHODS.annotationsToCard);
   const shortcuts = useCompanion(state => state.readingPrefs.selectionShortcuts);
   const ref = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState(false);
@@ -146,18 +154,20 @@ export function SelectionToolbar() {
       </div>
       {selection.annotationId ? (
         <>
-          <ToolButton
-            icon={Layers}
-            tooltip={t("annotations.toCard")}
-            shortcut={shortcuts ? "C" : undefined}
-            onClick={() => {
-              const id = selection.annotationId;
-              controller.clearSelection();
-              if (id) void controller.annotationToCard(id);
-            }}
-          >
-            {t("annotations.toCard")}
-          </ToolButton>
+          {canToCard && (
+            <ToolButton
+              icon={Layers}
+              tooltip={t("annotations.toCard")}
+              shortcut={shortcuts ? "C" : undefined}
+              onClick={() => {
+                const id = selection.annotationId;
+                controller.clearSelection();
+                if (id) void controller.annotationToCard(id);
+              }}
+            >
+              {t("annotations.toCard")}
+            </ToolButton>
+          )}
           <Divider />
           <ToolButton
             icon={Trash2}

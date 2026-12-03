@@ -90,5 +90,7 @@
   "toast.imageExcerpted": "Image excerpted to page notes",
   "image.actions": "Image actions",
   "image.ask": "Ask about image",
-  "image.excerpt": "Excerpt"
+  "image.excerpt": "Excerpt",
+  "toast.toCardUnsupported": "Creating cards from highlights requires a newer Tau desktop app",
+  "toast.imageAskUnsupported": "Asking AI about images requires a newer Tau desktop app"
 }

@@ -82,5 +82,7 @@
   "toast.openFailed": "開啟失敗，請確認 Tau 已執行",
   "error.targets": "讀取剪藏目標失敗，請重新整理後重試",
   "error.failed": "剪藏未完成，請重新整理目標後重試",
-  "project.untitled": "未命名文件"
+  "project.untitled": "未命名文件",
+  "banner.unsupportedTitle": "目前 Tau 版本暫不支援整頁剪藏",
+  "banner.unsupportedSub": "請升級 Tau 桌面端以儲存到專案、文章、卡片或 Notebook；現在仍可直接複製本頁 Markdown。"
 }

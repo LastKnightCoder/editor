@@ -139,5 +139,7 @@
   "batch.importing": "正在收錄…",
   "batch.confirm": "收進 Notebook 並開啟",
   "batch.done": "已將 {{count}} 篇網頁收錄到「{{title}}」",
-  "batch.failed": "批次收錄到 Notebook 失敗"
+  "batch.failed": "批次收錄到 Notebook 失敗",
+  "batch.unsupported": "目前 Tau 版本暫不支援批次收錄到 Notebook，請升級 Tau 桌面端",
+  "toCard.unsupported": "目前 Tau 版本暫不支援「轉為卡片」，請升級 Tau 桌面端"
 }

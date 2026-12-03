@@ -14,6 +14,7 @@ import {
 } from "@tau/shared/browser-companion";
 import { Button, cn, ToastHost, toast } from "@tau/ui";
 import { callBackground, useCompanionStatus } from "../shared/extension-page";
+import { hostSupportsMethod, isUnsupportedMethodError } from "../shared/compat";
 import { usePdfHandoff } from "../shared/pdf-handoff";
 import { inferPdfFileName } from "../shared/media";
 import { handoffErrorText, handoffTranslator, useHandoffI18n } from "./i18n";
@@ -51,9 +52,12 @@ export function HandoffApp() {
   const [inspect, setInspect] = useState<PdfInspectResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [inspectError, setInspectError] = useState("");
+  const [inspectUnsupported, setInspectUnsupported] = useState(false);
   const [checkVersion, setCheckVersion] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const unsupported =
+    online && (inspectUnsupported || !hostSupportsMethod(status, COMPANION_METHODS.pdfInspect));
 
   useEffect(() => {
     document.title = t("pdf.title");
@@ -62,11 +66,20 @@ export function HandoffApp() {
   useEffect(() => {
     if (!online || !validUrl) {
       setInspect(null);
+      setInspectUnsupported(false);
+      return;
+    }
+    if (!hostSupportsMethod(status, COMPANION_METHODS.pdfInspect)) {
+      setInspect(null);
+      setInspectError("");
+      setInspectUnsupported(true);
+      setLoading(false);
       return;
     }
     let cancelled = false;
     setInspect(null);
     setInspectError("");
+    setInspectUnsupported(false);
     setLoading(true);
     void callBackground<PdfInspectResult>(COMPANION_METHODS.pdfInspect, { url: initialUrl })
       .then(result => {
@@ -75,7 +88,12 @@ export function HandoffApp() {
       .catch(error => {
         if (!cancelled) {
           setInspect(null);
-          setInspectError(handoffErrorText(error, "pdf.failed"));
+          if (isUnsupportedMethodError(error)) {
+            setInspectUnsupported(true);
+            setInspectError("");
+          } else {
+            setInspectError(handoffErrorText(error, "pdf.failed"));
+          }
         }
       })
       .finally(() => {
@@ -84,7 +102,7 @@ export function HandoffApp() {
     return () => {
       cancelled = true;
     };
-  }, [online, validUrl, task?.state, checkVersion]);
+  }, [online, status, validUrl, task?.state, checkVersion]);
 
   const addTag = (raw: string) => {
     const clean = normalizeTag(raw);
@@ -206,6 +224,26 @@ export function HandoffApp() {
               {t("pdf.retryConnect")}
             </Button>
           </div>
+        </div>
+      ) : unsupported ? (
+        <div className="space-y-3 p-4 text-xs">
+          <div className="border-line-1 bg-page rounded-tau-md space-y-1 border p-3">
+            <p className="text-ink-1 font-medium">{t("pdf.unsupportedTitle")}</p>
+            <p className="text-ink-2 leading-relaxed">{t("pdf.unsupportedBody")}</p>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="w-full"
+            onClick={() => {
+              void navigator.clipboard
+                .writeText(initialUrl)
+                .then(() => toast.success(t("pdf.copiedUrl")))
+                .catch(() => undefined);
+            }}
+          >
+            {t("pdf.copyUrl")}
+          </Button>
         </div>
       ) : (
         <div className="space-y-3.5 p-4 text-xs">

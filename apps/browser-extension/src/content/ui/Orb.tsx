@@ -8,7 +8,9 @@ import {
   Play,
   Sparkles,
 } from "lucide-react";
+import { COMPANION_METHODS } from "@tau/shared/browser-companion";
 import { cn } from "@tau/ui";
+import { hostSupportsMethod } from "../../shared/compat";
 import { detectVideoPlatform } from "../../shared/media";
 import { useCompanion } from "../state/store";
 import { useController } from "./context";
@@ -33,10 +35,13 @@ export function Orb() {
   const side = useCompanion(state => state.side);
   const ratio = useCompanion(state => state.orbRatio);
   const panelOpen = useCompanion(state => state.panelOpen);
-  const status = useCompanion(state => state.status.state);
+  const statusObj = useCompanion(state => state.status);
+  const status = statusObj.state;
   const count = useCompanion(state => state.annotations.length);
   const pageUrl = useCompanion(state => state.pageUrl);
-  const isVideoPage = detectVideoPlatform(pageUrl || location.href) !== null;
+  const isVideoPage =
+    detectVideoPlatform(pageUrl || location.href) !== null &&
+    (status !== "ready" || hostSupportsMethod(statusObj, COMPANION_METHODS.videoInspect));
   const archived = useCompanion(state =>
     Boolean(state.clip.lastArchive || state.clip.targets?.archives.length)
   );

@@ -48,6 +48,7 @@
   "toast.deleted": "已刪除這段對話",
   "toast.runningElsewhere": "這段對話正在另一個分頁或瀏覽器中回答",
   "image.defaultPrompt": "請結合目前網頁內容，解讀這張圖片裡的關鍵資訊。",
+  "image.unsupported": "目前 Tau 版本暫不支援向 AI 傳送圖片，請升級 Tau 桌面端",
   "context.image": "附帶圖片",
   "context.removeImage": "移除附帶圖片",
   "compare.add": "對比網頁",
@@ -67,5 +68,6 @@
   "compare.notebookSaving": "正在收錄…",
   "compare.notebookConfirm": "收進 Notebook 並開啟 ↗",
   "compare.notebookDone": "已將 {{count}} 篇網頁收錄到「{{title}}」",
-  "compare.notebookFail": "收錄到 Notebook 失敗"
+  "compare.notebookFail": "收錄到 Notebook 失敗",
+  "compare.notebookUnsupported": "目前 Tau 版本暫不支援批次收進 Notebook，請升級 Tau 桌面端"
 }

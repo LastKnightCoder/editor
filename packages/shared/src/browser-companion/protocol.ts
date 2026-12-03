@@ -219,10 +219,17 @@ export interface AppearanceData {
   mode: "light" | "dark";
 }
 
+export const COMPANION_CAPABILITIES = ["chat.images"] as const;
+export type CompanionCapability = (typeof COMPANION_CAPABILITIES)[number];
+
 export interface ReadyData {
   scopes: CompanionScope[];
   appVersion: string;
   appearance: AppearanceData;
+  /** 宿主支持的扩展 RPC 方法清单；旧版 Tau 不返回该字段 */
+  methods?: string[];
+  /** 宿主支持的附加能力标记；旧版 Tau 不返回该字段 */
+  capabilities?: CompanionCapability[];
 }
 
 // ———————— 对话 ————————

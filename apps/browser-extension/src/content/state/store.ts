@@ -106,6 +106,7 @@ export interface ClipState {
   hasDraftNote: boolean;
   loading: boolean;
   targets: ClipTargetsResult | null;
+  unsupported: boolean;
   error: string | null;
   uploading: { done: number; total: number } | null;
   running: {
@@ -171,6 +172,7 @@ export const initialClip = (): ClipState => ({
   hasDraftNote: false,
   loading: false,
   targets: null,
+  unsupported: false,
   error: null,
   uploading: null,
   running: null,

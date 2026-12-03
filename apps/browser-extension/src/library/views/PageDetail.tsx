@@ -128,11 +128,15 @@ function PageTitle({ page, canRename }: { page: WebPageSummary; canRename: boole
 export function PageDetail({
   page,
   canRename,
+  canToCard = true,
+  canNoteContext = canRename,
   notes,
   onWriteNote,
 }: {
   page: WebPageSummary;
   canRename: boolean;
+  canToCard?: boolean;
+  canNoteContext?: boolean;
   notes: LocalNotePage | undefined;
   onWriteNote: () => void;
 }) {
@@ -140,8 +144,8 @@ export function PageDetail({
   const { t, locale } = context;
   const hasDraft = Boolean(notes && notes.draft !== null);
   const annotations = usePageAnnotations(page.url);
-  const noteContext = usePageNoteContext(page.url, canRename);
-  const toCard = useAnnotationToCard(canRename);
+  const noteContext = usePageNoteContext(page.url, canNoteContext);
+  const toCard = useAnnotationToCard(canRename && canToCard);
   const savedNoteCards = noteContext.data
     ? noteContext.data.cards.map(card => ({
         cardId: card.cardId,
@@ -321,7 +325,7 @@ export function PageDetail({
                   url={page.url}
                   item={item}
                   busy={toCard.busy.has(item.id)}
-                  onToCard={() => void handleToCard(item)}
+                  onToCard={canToCard ? () => void handleToCard(item) : undefined}
                 />
               ))
             )}

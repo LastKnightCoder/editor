@@ -26,6 +26,7 @@ import {
   type PendingExcerpt,
 } from "../shared/note-storage";
 import { callBackground, extensionStorage, useCompanionStatus } from "../shared/extension-page";
+import { hostSupportsMethod } from "../shared/compat";
 import { EMPTY_NOTE, isEmptyNote, loadDraft, notePreview, appendPending } from "./draft";
 import { getNoteKit } from "./kit";
 import { markdownToNodes } from "./markdown";
@@ -222,9 +223,12 @@ export function NoteApp() {
 
   const ready = status.state === "ready";
 
+  const supportsNoteContext = ready && hostSupportsMethod(status, COMPANION_METHODS.noteContext);
+  const showNoteMeta = !ready || supportsNoteContext;
+
   // 连上 Tau 后拉取该页跨端已存笔记卡片与常用卡片标签，并同步刷新本机离线缓存
   useEffect(() => {
-    if (!ready || !pageUrl) {
+    if (!supportsNoteContext || !pageUrl) {
       setSyncedFromTau(false);
       setRecentTags([]);
       return;
@@ -252,7 +256,7 @@ export function NoteApp() {
     return () => {
       cancelled = true;
     };
-  }, [ready]);
+  }, [supportsNoteContext]);
 
   const updateTags = (next: string[]) => {
     tagsRef.current = next;
@@ -557,72 +561,74 @@ export function NoteApp() {
         </div>
       )}
 
-      {/* 轻量归档条：标签输入 + 常用标签一键联想，不阻塞写作 */}
-      <div className="border-line-2 mx-4 mt-2 border-t pt-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-tau-sm text-ink-3 flex-none">#</span>
-          {tags.map(tag => (
-            <span
-              key={tag}
-              className="text-tau-micro bg-accent-soft text-accent-text inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium"
-            >
-              <span>{tag}</span>
-              <button
-                type="button"
-                aria-label={t("removeTag", { tag })}
-                onClick={() => removeTag(tag)}
-                className="hover:opacity-70"
+      {/* 轻量归档条：标签输入 + 常用标签一键联想，不阻塞写作（旧版 Tau 不支持标签/置顶时自动收起） */}
+      {showNoteMeta && (
+        <div className="border-line-2 mx-4 mt-2 border-t pt-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-tau-sm text-ink-3 flex-none">#</span>
+            {tags.map(tag => (
+              <span
+                key={tag}
+                className="text-tau-micro bg-accent-soft text-accent-text inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium"
               >
-                <X size={11} strokeWidth={2} />
-              </button>
-            </span>
-          ))}
-          <input
-            type="text"
-            value={tagDraft}
-            aria-label={t("tagsLabel")}
-            placeholder={tags.length ? t("tagPlaceholderMore") : t("tagPlaceholder")}
-            onChange={event => {
-              tagDraftRef.current = event.target.value;
-              setTagDraft(event.target.value);
-            }}
-            onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Enter" || event.key === ",") {
-                event.preventDefault();
+                <span>{tag}</span>
+                <button
+                  type="button"
+                  aria-label={t("removeTag", { tag })}
+                  onClick={() => removeTag(tag)}
+                  className="hover:opacity-70"
+                >
+                  <X size={11} strokeWidth={2} />
+                </button>
+              </span>
+            ))}
+            <input
+              type="text"
+              value={tagDraft}
+              aria-label={t("tagsLabel")}
+              placeholder={tags.length ? t("tagPlaceholderMore") : t("tagPlaceholder")}
+              onChange={event => {
+                tagDraftRef.current = event.target.value;
+                setTagDraft(event.target.value);
+              }}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter" || event.key === ",") {
+                  event.preventDefault();
+                  if (tagDraft.trim()) {
+                    addTag(tagDraft);
+                    setTagDraft("");
+                  }
+                } else if (event.key === "Backspace" && !tagDraft && tags.length > 0) {
+                  removeTag(tags[tags.length - 1]);
+                }
+              }}
+              onBlur={() => {
                 if (tagDraft.trim()) {
                   addTag(tagDraft);
                   setTagDraft("");
                 }
-              } else if (event.key === "Backspace" && !tagDraft && tags.length > 0) {
-                removeTag(tags[tags.length - 1]);
-              }
-            }}
-            onBlur={() => {
-              if (tagDraft.trim()) {
-                addTag(tagDraft);
-                setTagDraft("");
-              }
-            }}
-            className="text-tau-sm text-ink-1 placeholder:text-ink-3 min-w-[110px] flex-1 bg-transparent py-0.5 outline-none"
-          />
-        </div>
-        {suggestedTags.length > 0 && (
-          <div className="mt-1.5 flex items-center gap-1 overflow-x-auto pb-0.5">
-            <span className="text-tau-micro text-ink-3 flex-none">{t("recentTags")}</span>
-            {suggestedTags.map(tag => (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => addTag(tag)}
-                className="text-tau-micro border-line-1 bg-page text-ink-2 hover:text-ink-1 flex-none rounded border px-1.5 py-0.5 whitespace-nowrap"
-              >
-                + {tag}
-              </button>
-            ))}
+              }}
+              className="text-tau-sm text-ink-1 placeholder:text-ink-3 min-w-[110px] flex-1 bg-transparent py-0.5 outline-none"
+            />
           </div>
-        )}
-      </div>
+          {suggestedTags.length > 0 && (
+            <div className="mt-1.5 flex items-center gap-1 overflow-x-auto pb-0.5">
+              <span className="text-tau-micro text-ink-3 flex-none">{t("recentTags")}</span>
+              {suggestedTags.map(tag => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => addTag(tag)}
+                  className="text-tau-micro border-line-1 bg-page text-ink-2 hover:text-ink-1 flex-none rounded border px-1.5 py-0.5 whitespace-nowrap"
+                >
+                  + {tag}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="text-tau-sm text-ink-3 flex items-center gap-2 px-4 pt-2 pb-3">
         {videoState?.present && (
@@ -639,21 +645,23 @@ export function NoteApp() {
         )}
         <span className="truncate">{t("autoSaved")}</span>
         <span className="flex-1" />
-        <button
-          type="button"
-          aria-pressed={isTop}
-          title={isTop ? t("unpinCard") : t("pinCard")}
-          onClick={togglePin}
-          className={cn(
-            "rounded-tau-sm inline-flex h-7 items-center gap-1 border px-2 text-xs transition-colors",
-            isTop
-              ? "border-accent bg-accent-soft text-accent-text"
-              : "border-line-1 bg-surface text-ink-2 hover:bg-hover hover:text-ink-1"
-          )}
-        >
-          <Pin size={13} strokeWidth={1.8} />
-          <span>{t("pin")}</span>
-        </button>
+        {showNoteMeta && (
+          <button
+            type="button"
+            aria-pressed={isTop}
+            title={isTop ? t("unpinCard") : t("pinCard")}
+            onClick={togglePin}
+            className={cn(
+              "rounded-tau-sm inline-flex h-7 items-center gap-1 border px-2 text-xs transition-colors",
+              isTop
+                ? "border-accent bg-accent-soft text-accent-text"
+                : "border-line-1 bg-surface text-ink-2 hover:bg-hover hover:text-ink-1"
+            )}
+          >
+            <Pin size={13} strokeWidth={1.8} />
+            <span>{t("pin")}</span>
+          </button>
+        )}
         <Button
           size="sm"
           variant="primary"

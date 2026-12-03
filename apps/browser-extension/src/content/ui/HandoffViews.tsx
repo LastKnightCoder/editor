@@ -14,6 +14,7 @@ import {
 } from "@tau/shared/browser-companion";
 import { Button, cn, IconButton, Select, Switch, type SelectOption } from "@tau/ui";
 import { handoffErrorText, handoffTranslator, useHandoffI18n } from "../../handoff/i18n";
+import { hostSupportsMethod, isUnsupportedMethodError } from "../../shared/compat";
 import { detectVideoPlatform, formatTimestamp, inferPdfFileName } from "../../shared/media";
 import { noteDraftKey, notePendingKey } from "../../shared/note-storage";
 import { usePdfHandoff } from "../../shared/pdf-handoff";
@@ -40,7 +41,8 @@ export function PdfHandoffView({
 }) {
   const { t } = useHandoffI18n();
   const controller = useController();
-  const status = useCompanion(state => state.status.state);
+  const statusObj = useCompanion(state => state.status);
+  const status = statusObj.state;
   useCompanion(state => state.layoutVersion);
   const online = status === "ready";
 
@@ -68,9 +70,12 @@ export function PdfHandoffView({
   const [inspect, setInspect] = useState<PdfInspectResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [inspectError, setInspectError] = useState("");
+  const [inspectUnsupported, setInspectUnsupported] = useState(false);
   const [checkVersion, setCheckVersion] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const unsupported =
+    online && (inspectUnsupported || !hostSupportsMethod(statusObj, COMPANION_METHODS.pdfInspect));
 
   useEscLayer(true, () => controller.closeHandoff());
 
@@ -81,11 +86,20 @@ export function PdfHandoffView({
   useEffect(() => {
     if (!online || !pdfUrl) {
       setInspect(null);
+      setInspectUnsupported(false);
+      return;
+    }
+    if (!hostSupportsMethod(statusObj, COMPANION_METHODS.pdfInspect)) {
+      setInspect(null);
+      setInspectError("");
+      setInspectUnsupported(true);
+      setLoading(false);
       return;
     }
     let cancelled = false;
     setInspect(null);
     setInspectError("");
+    setInspectUnsupported(false);
     setLoading(true);
     void controller
       .callRpc<PdfInspectResult>(COMPANION_METHODS.pdfInspect, { url: pdfUrl })
@@ -95,7 +109,12 @@ export function PdfHandoffView({
       .catch(error => {
         if (!cancelled) {
           setInspect(null);
-          setInspectError(handoffErrorText(error, "pdf.failed"));
+          if (isUnsupportedMethodError(error)) {
+            setInspectUnsupported(true);
+            setInspectError("");
+          } else {
+            setInspectError(handoffErrorText(error, "pdf.failed"));
+          }
         }
       })
       .finally(() => {
@@ -104,7 +123,7 @@ export function PdfHandoffView({
     return () => {
       cancelled = true;
     };
-  }, [online, pdfUrl, controller, task?.state, checkVersion]);
+  }, [online, statusObj, pdfUrl, controller, task?.state, checkVersion]);
 
   const addTag = (raw: string) => {
     const clean = normalizeTag(raw);
@@ -202,6 +221,23 @@ export function PdfHandoffView({
             <p className="text-ink-2 leading-relaxed">{t("pdf.offlineBody")}</p>
             <Button size="sm" variant="primary" onClick={() => controller.openTau()}>
               {t("pdf.openTauConnect")}
+            </Button>
+          </div>
+        ) : unsupported ? (
+          <div className="border-line-1 bg-page rounded-tau-md space-y-2.5 border p-3.5">
+            <div className="text-ink-1 font-medium">{t("pdf.unsupportedTitle")}</div>
+            <p className="text-ink-2 leading-relaxed">{t("pdf.unsupportedBody")}</p>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(pdfUrl)
+                  .then(() => showToast(t("pdf.copiedUrl")))
+                  .catch(() => undefined);
+              }}
+            >
+              {t("pdf.copyUrl")}
             </Button>
           </div>
         ) : (
@@ -388,7 +424,8 @@ export function VideoHandoffView({
 }) {
   const { t } = useHandoffI18n();
   const controller = useController();
-  const status = useCompanion(state => state.status.state);
+  const statusObj = useCompanion(state => state.status);
+  const status = statusObj.state;
   const pageUrl = useCompanion(state => state.pageUrl) || location.href;
   const online = status === "ready";
   const platform = detectVideoPlatform(pageUrl);
@@ -407,7 +444,11 @@ export function VideoHandoffView({
   const [syncNote, setSyncNote] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [inspectError, setInspectError] = useState("");
+  const [inspectUnsupported, setInspectUnsupported] = useState(false);
   const [checkVersion, setCheckVersion] = useState(0);
+  const unsupported =
+    online &&
+    (inspectUnsupported || !hostSupportsMethod(statusObj, COMPANION_METHODS.videoInspect));
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -453,12 +494,21 @@ export function VideoHandoffView({
   useEffect(() => {
     if (!online || !pageUrl) {
       setInspect(null);
+      setInspectUnsupported(false);
+      return;
+    }
+    if (!hostSupportsMethod(statusObj, COMPANION_METHODS.videoInspect)) {
+      setInspect(null);
+      setInspectError("");
+      setInspectUnsupported(true);
+      setLoading(false);
       return;
     }
     let cancelled = false;
     setInspect(null);
     setLoading(true);
     setInspectError("");
+    setInspectUnsupported(false);
     void controller
       .callRpc<VideoInspectResult>(COMPANION_METHODS.videoInspect, { url: pageUrl })
       .then(result => {
@@ -472,7 +522,12 @@ export function VideoHandoffView({
       .catch(error => {
         if (!cancelled) {
           setInspect(null);
-          setInspectError(handoffErrorText(error, "video.failed"));
+          if (isUnsupportedMethodError(error)) {
+            setInspectUnsupported(true);
+            setInspectError("");
+          } else {
+            setInspectError(handoffErrorText(error, "video.failed"));
+          }
         }
       })
       .finally(() => {
@@ -481,7 +536,7 @@ export function VideoHandoffView({
     return () => {
       cancelled = true;
     };
-  }, [online, pageUrl, controller, checkVersion]);
+  }, [online, statusObj, pageUrl, controller, checkVersion]);
 
   const selectedProject = useMemo(
     () => inspect?.projects.find(item => item.id === projectId) ?? inspect?.projects[0],
@@ -639,6 +694,11 @@ export function VideoHandoffView({
             <Button size="sm" variant="primary" onClick={() => controller.openTau()}>
               {t("pdf.openTauConnect")}
             </Button>
+          </div>
+        ) : unsupported ? (
+          <div className="border-line-1 bg-page rounded-tau-md space-y-2 border p-3.5">
+            <div className="text-ink-1 font-medium">{t("video.unsupportedTitle")}</div>
+            <p className="text-ink-2 leading-relaxed">{t("video.unsupportedBody")}</p>
           </div>
         ) : (
           <>

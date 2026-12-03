@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NotebookPen, Sparkles } from "lucide-react";
+import { hostSupportsCapability } from "../../shared/compat";
 import { useActionsI18n } from "../actions.i18n";
 import { findContentRoot } from "../page/extract";
 import { useCompanion } from "../state/store";
@@ -160,8 +161,12 @@ export function ImageOverlay() {
     };
   }, [enabled, pageUrl, dismiss, scheduleHide]);
 
+  const status = useCompanion(state => state.status);
+  const canAskImage = status.state !== "ready" || hostSupportsCapability(status, "chat.images");
+
   if (!enabled || !hovered) return null;
   const canExcerpt = /^https?:\/\//i.test(hovered.src);
+  if (!canAskImage && !canExcerpt) return null;
 
   return (
     <div
@@ -179,21 +184,23 @@ export function ImageOverlay() {
       className="bg-surface/92 shadow-float animate-tau-pop border-line-1 fixed z-[34] inline-flex items-center gap-0.5 rounded-full border p-0.5 backdrop-blur-sm"
       style={{ top: hovered.top, right: hovered.right }}
     >
-      <button
-        type="button"
-        onClick={() => {
-          const target = hovered;
-          dismiss();
-          void controller.askImage(target.src, target.alt);
-        }}
-        className="text-ink-1 hover:bg-hover text-tau-micro inline-flex h-[26px] items-center gap-1 rounded-full px-2 font-medium"
-      >
-        <Sparkles size={13} strokeWidth={1.85} className="text-accent-text" />
-        <span>{t("image.ask")}</span>
-      </button>
+      {canAskImage && (
+        <button
+          type="button"
+          onClick={() => {
+            const target = hovered;
+            dismiss();
+            void controller.askImage(target.src, target.alt);
+          }}
+          className="text-ink-1 hover:bg-hover text-tau-micro inline-flex h-[26px] items-center gap-1 rounded-full px-2 font-medium"
+        >
+          <Sparkles size={13} strokeWidth={1.85} className="text-accent-text" />
+          <span>{t("image.ask")}</span>
+        </button>
+      )}
       {canExcerpt && (
         <>
-          <span className="bg-line-1 h-3.5 w-px" />
+          {canAskImage && <span className="bg-line-1 h-3.5 w-px" />}
           <button
             type="button"
             onClick={() => {

@@ -90,5 +90,7 @@
   "toast.imageExcerpted": "图片已摘录到页面笔记",
   "image.actions": "图片操作",
   "image.ask": "问这张图",
-  "image.excerpt": "摘录"
+  "image.excerpt": "摘录",
+  "toast.toCardUnsupported": "当前 Tau 版本暂不支持「转为卡片」，请升级 Tau 桌面端",
+  "toast.imageAskUnsupported": "当前 Tau 版本暂不支持向 AI 发送图片，请升级 Tau 桌面端"
 }

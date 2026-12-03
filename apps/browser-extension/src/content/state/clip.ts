@@ -18,6 +18,7 @@ import {
 } from "@tau/shared/browser-companion";
 import { clipTranslator } from "../clip.i18n";
 import { pageKeyOf } from "../../shared/messages";
+import { hostSupportsMethod, isUnsupportedMethodError } from "../../shared/compat";
 import { storageGet } from "../../shared/chrome-storage";
 import { noteDraftKey } from "../../shared/note-storage";
 import type { BackgroundBridge } from "../bridge";
@@ -107,20 +108,29 @@ export class PageClip {
   /** 从 Tau 拉取可选目标与本页已有归档记录 */
   async loadTargets(): Promise<void> {
     this.inspectPage();
-    if (getState().status.state !== "ready") return;
+    const { status } = getState();
+    if (status.state !== "ready") return;
+    if (!hostSupportsMethod(status, COMPANION_METHODS.clipTargets)) {
+      patchClip({ loading: false, targets: null, unsupported: true, error: null });
+      return;
+    }
     const version = this.pageVersion;
     const request = ++this.targetVersion;
     const url = pageKeyOf(this.url);
-    patchClip({ loading: true, error: null });
+    patchClip({ loading: true, unsupported: false, error: null });
     try {
       const targets = await this.bridge.rpc<ClipTargetsResult>(COMPANION_METHODS.clipTargets, {
         url,
       });
       if (version !== this.pageVersion || request !== this.targetVersion) return;
       this.acceptTargets(targets);
-      patchClip({ loading: false, error: null });
+      patchClip({ loading: false, unsupported: false, error: null });
     } catch (error) {
       if (version !== this.pageVersion || request !== this.targetVersion) return;
+      if (isUnsupportedMethodError(error)) {
+        patchClip({ loading: false, targets: null, unsupported: true, error: null });
+        return;
+      }
       patchClip({
         loading: false,
         error: clipTranslator.t("error.targets"),
@@ -130,7 +140,12 @@ export class PageClip {
 
   /** 面板就绪时静默拉取归档状态，让顶栏图标在已归档页面自动点亮 */
   async refreshArchivesSilently(): Promise<void> {
-    if (getState().status.state !== "ready") return;
+    const { status } = getState();
+    if (status.state !== "ready") return;
+    if (!hostSupportsMethod(status, COMPANION_METHODS.clipTargets)) {
+      patchClip({ unsupported: true });
+      return;
+    }
     const version = this.pageVersion;
     const request = ++this.targetVersion;
     const url = pageKeyOf(this.url);
@@ -140,7 +155,8 @@ export class PageClip {
       });
       if (version !== this.pageVersion || request !== this.targetVersion) return;
       if (!getState().clip.submitting) this.acceptTargets(targets);
-    } catch {
+    } catch (error) {
+      if (isUnsupportedMethodError(error)) patchClip({ unsupported: true });
       // 静默探测失败不打扰阅读
     }
   }
@@ -269,6 +285,10 @@ export class PageClip {
       return result;
     } catch (error) {
       if (version === this.pageVersion && getState().clip.targets?.contextId === contextId) {
+        if (isUnsupportedMethodError(error)) {
+          patchClip({ uploading: null, unsupported: true, error: null });
+          return null;
+        }
         patchClip({
           uploading: null,
           error: clipTranslator.t("error.failed"),

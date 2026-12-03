@@ -24,6 +24,7 @@ import {
   type ModelOption,
 } from "@tau/shared/browser-companion";
 import { pageKeyOf } from "../../shared/messages";
+import { hostSupportsCapability } from "../../shared/compat";
 import { storageGet, storageRemove, storageSet } from "../../shared/chrome-storage";
 import type { BackgroundBridge } from "../bridge";
 import { extractPage, pageAsPrompt, type PageContent } from "../page/extract";
@@ -397,6 +398,11 @@ export class PageChat {
     const selection = this.changeSelection();
     const quote = options.quote ?? null;
     const attachedImage = options.quick ? null : chat.attachedImage;
+    if (attachedImage && !hostSupportsCapability(getState().status, "chat.images")) {
+      patchChat({ attachedImage: null });
+      showToast(chatTranslator.t("image.unsupported"));
+      return null;
+    }
     const comparePages = options.quick ? [] : chat.comparePages;
     const text = composeUserText(options.quick ? QUICK_PROMPTS[options.quick] : question, quote);
     const messageContent: unknown = attachedImage

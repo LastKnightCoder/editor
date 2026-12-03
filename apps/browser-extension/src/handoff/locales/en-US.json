@@ -57,5 +57,11 @@
   "video.openedPlugins": "Opened Plugins in Tau",
   "video.failed": "Could not create video note",
   "back": "Back",
-  "recheck": "Check again"
+  "recheck": "Check again",
+  "pdf.unsupportedTitle": "One-click PDF import requires a newer Tau desktop app",
+  "pdf.unsupportedBody": "Update Tau to open PDFs directly from your browser. You can copy the PDF link now and add it manually in Tau.",
+  "pdf.copyUrl": "Copy PDF link",
+  "pdf.copiedUrl": "PDF link copied",
+  "video.unsupportedTitle": "One-click video notes require a newer Tau desktop app",
+  "video.unsupportedBody": "Update Tau to create video notes directly. Page notes and video timestamps still work in the Note tab."
 }

@@ -18,6 +18,7 @@ import log from "electron-log";
 import WebSocket, { WebSocketServer } from "ws";
 import {
   BROWSER_COMPANION_PATH,
+  COMPANION_CAPABILITIES,
   COMPANION_MAX_FRAME_BYTES,
   COMPANION_METHODS,
   HANDSHAKE_TIMEOUT_MS,
@@ -281,7 +282,13 @@ class BrowserCompanionModule {
     connection.scopes = new Set(scopes);
     connection.peer.setHandler((method, params) => this.dispatch(connection, method, params));
     this.broadcastChanged();
-    return { scopes, appVersion: app.getVersion(), appearance: this.appearance };
+    return {
+      scopes,
+      appVersion: app.getVersion(),
+      appearance: this.appearance,
+      methods: Object.keys(METHOD_SCOPES),
+      capabilities: [...COMPANION_CAPABILITIES],
+    };
   }
 
   private async requestPair(connection: Connection, value: Record<string, unknown>) {

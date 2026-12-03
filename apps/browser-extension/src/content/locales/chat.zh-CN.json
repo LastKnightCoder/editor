@@ -48,6 +48,7 @@
   "toast.deleted": "已删除这段对话",
   "toast.runningElsewhere": "这段对话正在另一个标签页或浏览器中回答",
   "image.defaultPrompt": "请结合当前网页内容，解读这张图片里的关键信息。",
+  "image.unsupported": "当前 Tau 版本暂不支持向 AI 发送图片，请升级 Tau 桌面端",
   "context.image": "附带图片",
   "context.removeImage": "移除附带图片",
   "compare.add": "对比网页",
@@ -67,5 +68,6 @@
   "compare.notebookSaving": "正在收录…",
   "compare.notebookConfirm": "收进 Notebook 并打开 ↗",
   "compare.notebookDone": "已将 {{count}} 篇网页收录到「{{title}}」",
-  "compare.notebookFail": "收录到 Notebook 失败"
+  "compare.notebookFail": "收录到 Notebook 失败",
+  "compare.notebookUnsupported": "当前 Tau 版本暂不支持批量收进 Notebook，请升级 Tau 桌面端"
 }

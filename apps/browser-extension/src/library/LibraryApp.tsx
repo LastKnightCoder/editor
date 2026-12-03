@@ -6,8 +6,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useDebounce } from "ahooks";
 import { LayoutList } from "lucide-react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import type { WebPageSummary } from "@tau/shared/browser-companion";
+import { COMPANION_METHODS, type WebPageSummary } from "@tau/shared/browser-companion";
 import { Drawer, ToastHost } from "@tau/ui";
+import { hostSupportsMethod } from "../shared/compat";
 import { useCompanionStatus } from "../shared/extension-page";
 import { pageKeyOf } from "../shared/messages";
 import { mergeNotePages, summarize, type LocalNotePage } from "./local";
@@ -65,6 +66,12 @@ function Library() {
   useStorageInvalidation(client);
   const status = useCompanionStatus();
   const online = status.state === "ready";
+  const canClip = online && hostSupportsMethod(status, COMPANION_METHODS.clipTargets);
+  const canBatchNotebook =
+    online && hostSupportsMethod(status, COMPANION_METHODS.notebookBatchImport);
+  const canToCard = !online || hostSupportsMethod(status, COMPANION_METHODS.annotationsToCard);
+  const canNoteContext = online && hostSupportsMethod(status, COMPANION_METHODS.noteContext);
+  const canLibraryNotes = online && hostSupportsMethod(status, COMPANION_METHODS.libraryNotes);
 
   const [view, setView] = useState<LibraryView>("pages");
   const [selected, setSelected] = useState<string | null>(() => {
@@ -82,11 +89,11 @@ function Library() {
   const debouncedFeedQuery = useDebounce(feedQuery, SEARCH_DEBOUNCE);
 
   const localNotes = useLocalNotes().data;
-  const remoteNotes = useLibraryNotes(online).data;
+  const remoteNotes = useLibraryNotes(canLibraryNotes).data;
   const migration = useUrlMigrationNotice();
   const notes = useMemo(
-    () => mergeNotePages(localNotes ?? [], online ? remoteNotes?.items : undefined),
-    [localNotes, remoteNotes, online]
+    () => mergeNotePages(localNotes ?? [], canLibraryNotes ? remoteNotes?.items : undefined),
+    [localNotes, remoteNotes, canLibraryNotes]
   );
   const notesByUrl = useMemo(() => new Map(notes.map(page => [page.url, page] as const)), [notes]);
   const fromTau = useLibraryPage(selected, online);
@@ -138,10 +145,13 @@ function Library() {
             <PageList
               filter={{
                 ...pagesFilter,
+                archived: canClip ? pagesFilter.archived : undefined,
                 query: debouncedPagesQuery.trim() || undefined,
               }}
               query={pagesQuery}
               online={online}
+              canClip={canClip}
+              canBatchNotebook={canBatchNotebook}
               selected={selected}
               notes={notesByUrl}
               onQuery={setPagesQuery}
@@ -155,6 +165,8 @@ function Library() {
               <PageDetail
                 page={page}
                 canRename={online}
+                canToCard={canToCard}
+                canNoteContext={canNoteContext}
                 notes={selectedNotes}
                 onWriteNote={() => writeNote({ url: page.url, title: page.title })}
               />
@@ -175,6 +187,7 @@ function Library() {
             }}
             query={feedQuery}
             online={online}
+            canToCard={canToCard}
             onQuery={setFeedQuery}
             onFilter={filter => setFeedFilter({ ...filter, query: undefined })}
             onOpenPage={openPageDetail}
@@ -183,7 +196,7 @@ function Library() {
         {view === "notes" && (
           <NotesView
             notes={notes}
-            synced={Boolean(online && remoteNotes)}
+            synced={Boolean(canLibraryNotes && remoteNotes)}
             onEditDraft={writeNote}
             onOpenPage={openPageDetail}
           />

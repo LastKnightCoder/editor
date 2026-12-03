@@ -14,8 +14,9 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { inspectWebPageUrl } from "@tau/shared/browser-companion";
+import { COMPANION_METHODS, inspectWebPageUrl } from "@tau/shared/browser-companion";
 import { cn, IconButton } from "@tau/ui";
+import { hostSupportsMethod } from "../../shared/compat";
 import { detectVideoPlatform } from "../../shared/media";
 import { findAcademicPdfMeta } from "../page/media";
 import { useCompanion, type PanelTab } from "../state/store";
@@ -74,7 +75,12 @@ export function Panel() {
   const tab = useCompanion(state => state.tab);
   const side = useCompanion(state => state.side);
   const orbRatio = useCompanion(state => state.orbRatio);
-  const status = useCompanion(state => state.status.state);
+  const statusObj = useCompanion(state => state.status);
+  const status = statusObj.state;
+  const canPdfHandoff =
+    status !== "ready" || hostSupportsMethod(statusObj, COMPANION_METHODS.pdfInspect);
+  const canVideoHandoff =
+    status !== "ready" || hostSupportsMethod(statusObj, COMPANION_METHODS.videoInspect);
   const count = useCompanion(state => state.annotations.length);
   const pageUrl = useCompanion(state => state.pageUrl);
   const hiddenOnSite = useCompanion(state => state.hiddenOnSite);
@@ -214,7 +220,7 @@ export function Panel() {
                 )}
               </small>
             </div>
-            {academicPdf && (
+            {academicPdf && canPdfHandoff && (
               <button
                 type="button"
                 title={ta("handoff.pdfHint")}
@@ -225,7 +231,7 @@ export function Panel() {
                 <span>{ta("handoff.pdfShort")}</span>
               </button>
             )}
-            {!academicPdf && isVideoPage && (
+            {!(academicPdf && canPdfHandoff) && isVideoPage && canVideoHandoff && (
               <button
                 type="button"
                 title={ta("handoff.videoHint")}

@@ -57,5 +57,11 @@
   "video.openedPlugins": "已在 Tau 中打开插件市场",
   "video.failed": "创建视频笔记失败",
   "back": "返回",
-  "recheck": "重新检查"
+  "recheck": "重新检查",
+  "pdf.unsupportedTitle": "当前 Tau 版本暂不支持一键导入 PDF",
+  "pdf.unsupportedBody": "请升级 Tau 桌面端后使用；现在可以先复制链接，在 Tau 的「PDF › 添加 PDF › 链接」中手动导入。",
+  "pdf.copyUrl": "复制 PDF 链接",
+  "pdf.copiedUrl": "已复制 PDF 链接",
+  "video.unsupportedTitle": "当前 Tau 版本暂不支持一键创建视频笔记",
+  "video.unsupportedBody": "请升级 Tau 桌面端后使用；在伴读面板的「笔记」页签仍可照常记录并一键插入播放时间戳。"
 }

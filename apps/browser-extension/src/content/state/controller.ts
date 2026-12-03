@@ -21,6 +21,11 @@ import {
   formatAnnotationExcerpt,
 } from "../../shared/annotations-export";
 import { pageKeyOf, type OpenPageOption } from "../../shared/messages";
+import {
+  hostSupportsCapability,
+  hostSupportsMethod,
+  isUnsupportedMethodError,
+} from "../../shared/compat";
 import { storageGet, storageSet } from "../../shared/chrome-storage";
 import {
   legacyHiddenKey,
@@ -595,8 +600,13 @@ export class CompanionController {
   }
 
   async annotationToCard(id: string): Promise<void> {
-    if (getState().status.state !== "ready") {
+    const { status } = getState();
+    if (status.state !== "ready") {
       showToast(actionsTranslator.t("toast.toCardOffline"));
+      return;
+    }
+    if (!hostSupportsMethod(status, COMPANION_METHODS.annotationsToCard)) {
+      showToast(actionsTranslator.t("toast.toCardUnsupported"));
       return;
     }
     const item = getState().annotations.find(annotation => annotation.id === id);
@@ -622,9 +632,11 @@ export class CompanionController {
       });
     } catch (error) {
       showToast(
-        error instanceof Error && error.message
-          ? error.message
-          : actionsTranslator.t("toast.toCardFailed")
+        isUnsupportedMethodError(error)
+          ? actionsTranslator.t("toast.toCardUnsupported")
+          : error instanceof Error && error.message
+            ? error.message
+            : actionsTranslator.t("toast.toCardFailed")
       );
     } finally {
       setState(state => ({ converting: state.converting.filter(item => item !== id) }));
@@ -813,6 +825,11 @@ export class CompanionController {
   async askImage(src: string, alt: string): Promise<void> {
     const trimmed = src.trim();
     if (!trimmed) return;
+    const { status } = getState();
+    if (status.state === "ready" && !hostSupportsCapability(status, "chat.images")) {
+      showToast(actionsTranslator.t("toast.imageAskUnsupported"));
+      return;
+    }
     const requestId = ++this.imageRequestId;
     const contextVersion = this.chat.contextVersion;
     const isCurrent = () =>

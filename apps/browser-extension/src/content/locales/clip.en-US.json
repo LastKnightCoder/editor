@@ -82,5 +82,7 @@
   "toast.openFailed": "Could not open in Tau. Check if Tau is running.",
   "error.targets": "Could not load clipping targets. Refresh and try again.",
   "error.failed": "Clipping could not finish. Refresh targets and try again.",
-  "project.untitled": "Untitled document"
+  "project.untitled": "Untitled document",
+  "banner.unsupportedTitle": "Web clipping requires a newer Tau desktop app",
+  "banner.unsupportedSub": "Update Tau to save webpages into Projects, Articles, Cards, or Notebooks. You can still copy this page as Markdown now."
 }

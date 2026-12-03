@@ -139,5 +139,7 @@
   "batch.importing": "正在收录…",
   "batch.confirm": "收进 Notebook 并打开",
   "batch.done": "已将 {{count}} 篇网页收录到「{{title}}」",
-  "batch.failed": "批量收录到 Notebook 失败"
+  "batch.failed": "批量收录到 Notebook 失败",
+  "batch.unsupported": "当前 Tau 版本暂不支持批量收录到 Notebook，请升级 Tau 桌面端",
+  "toCard.unsupported": "当前 Tau 版本暂不支持「转为卡片」，请升级 Tau 桌面端"
 }

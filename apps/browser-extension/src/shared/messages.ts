@@ -5,6 +5,7 @@
 import {
   normalizeWebPageUrl,
   type AppearanceData,
+  type CompanionCapability,
   type CompanionScope,
   type WebAnnotation,
 } from "@tau/shared/browser-companion";
@@ -34,6 +35,11 @@ export interface ConnectionStatus {
   retryAt?: number;
   scopes?: CompanionScope[];
   appearance?: AppearanceData;
+  appVersion?: string;
+  /** 宿主在 ready 中宣告的可用方法清单；旧版 Tau 缺省时由连接层折算为 0.1.0 基础方法集 */
+  methods?: string[];
+  /** 宿主在 ready 中宣告的扩展能力标记；旧版 Tau 缺省为空数组 */
+  capabilities?: CompanionCapability[];
 }
 
 export interface OpenPageOption {

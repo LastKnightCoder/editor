@@ -100,6 +100,8 @@ export function PageList({
   filter,
   query,
   online,
+  canClip = online,
+  canBatchNotebook = online,
   selected,
   notes,
   onQuery,
@@ -110,6 +112,8 @@ export function PageList({
   filter: PagesFilter;
   query: string;
   online: boolean;
+  canClip?: boolean;
+  canBatchNotebook?: boolean;
   selected: string | null;
   notes: Map<string, LocalNotePage>;
   onQuery: (query: string) => void;
@@ -139,7 +143,7 @@ export function PageList({
 
   const [multiSelect, setMultiSelect] = useState(false);
   const [picked, setPicked] = useState<Map<string, WebPageSummary>>(() => new Map());
-  const notebooksQuery = useNotebooks(online && multiSelect);
+  const notebooksQuery = useNotebooks(canBatchNotebook && multiSelect);
   const batchImport = useBatchImportNotebook();
   const [targetNotebook, setTargetNotebook] = useState<string | null>(null);
   const [newNotebookTitle, setNewNotebookTitle] = useState("");
@@ -151,12 +155,12 @@ export function PageList({
   }, [notebooksQuery.data, targetNotebook]);
 
   useEffect(() => {
-    if (!online && multiSelect) {
+    if (!canBatchNotebook && multiSelect) {
       setMultiSelect(false);
       setPicked(new Map());
       setTargetNotebook(null);
     }
-  }, [online, multiSelect]);
+  }, [canBatchNotebook, multiSelect]);
 
   const togglePicked = (page: WebPageSummary) => {
     setPicked(current => {
@@ -236,7 +240,7 @@ export function PageList({
             label={t("noted")}
             onClick={() => onFilter({ ...filter, noted: filter.noted ? undefined : true })}
           />
-          {online && (
+          {canClip && (
             <FilterPill
               active={!!filter.archived}
               label={t("archived")}
@@ -244,7 +248,7 @@ export function PageList({
             />
           )}
           <span className="flex-1" />
-          {online && (
+          {canBatchNotebook && (
             <button
               type="button"
               aria-pressed={multiSelect}

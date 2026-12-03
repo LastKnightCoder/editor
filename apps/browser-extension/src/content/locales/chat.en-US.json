@@ -48,6 +48,7 @@
   "toast.deleted": "Conversation deleted",
   "toast.runningElsewhere": "This conversation is being answered in another tab or browser",
   "image.defaultPrompt": "Explain the key details in this image in the context of this webpage.",
+  "image.unsupported": "Asking AI about images requires a newer Tau desktop app",
   "context.image": "Attached image",
   "context.removeImage": "Remove attached image",
   "compare.add": "Compare pages",
@@ -67,5 +68,6 @@
   "compare.notebookSaving": "Saving…",
   "compare.notebookConfirm": "Save & open in Tau ↗",
   "compare.notebookDone": "Saved {{count}} pages to “{{title}}”",
-  "compare.notebookFail": "Could not save pages to Notebook"
+  "compare.notebookFail": "Could not save pages to Notebook",
+  "compare.notebookUnsupported": "Batch Notebook import requires a newer Tau desktop app"
 }

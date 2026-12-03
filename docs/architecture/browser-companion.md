@@ -55,7 +55,7 @@
 | `notes`       | `note.save` / `note.open` / `note.context`、`library.notes`、`annotations.toCard`、`clip.targets` / `clip.uploadImage` / `clip.start` / `clip.open`、`pdf.inspect` / `pdf.import` / `pdf.open`、`video.inspect` / `video.import` / `video.open`、`plugins.open`、`notebook.list` / `notebook.batchImport` | 必需                                 |
 | `tools`       | 对话时使用桌面对话的同一份应用工具（ToolRegistry、Skill、MCP、插件工具）                                                                                                                                                                                                                                  | 可选，授权弹窗里默认勾选；设置里可关 |
 
-不在 `METHOD_SCOPES` 表里的方法一律拒绝；`models.list` 只返回模型名，不外发服务商配置。
+不在 `METHOD_SCOPES` 表里的方法一律拒绝；`models.list` 只返回模型名，不外发服务商配置。`ready` 首包除 `scopes` / `appVersion` / `appearance` 外还可选携带 `methods`（当前宿主 `METHOD_SCOPES` 键清单）与 `capabilities`（如 `["chat.images"]`）；连接未携带这两项的旧版 Tau 时，扩展连接层将其折算为 0.1.0 基础方法集与空能力集，所有新能力静默降级或提示升级，不弹出原始「未知方法」报错，并保留运行时错误兜底识别。
 
 ## 对话的工具与审批
 
