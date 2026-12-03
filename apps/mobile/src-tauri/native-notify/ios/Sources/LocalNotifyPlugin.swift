@@ -35,6 +35,36 @@ private let feedbackPrefix = "tau.feedback."
 private let actionsKey = "tau.local-notify.actions"
 private let snoozeKey = "tau.local-notify.snooze-minutes"
 private let categoriesKey = "tau.local-notify.category-snapshots"
+private let diagnosticsKey = "tau.local-notify.diagnostics"
+private let diagnosticsLock = NSLock()
+
+private func recordDiagnostic(_ message: String, level: String = "info") {
+  diagnosticsLock.lock()
+  defer { diagnosticsLock.unlock() }
+  var rows = UserDefaults.standard.array(forKey: diagnosticsKey) as? [[String: Any]] ?? []
+  rows.append(["at": Int64(Date().timeIntervalSince1970 * 1000), "level": level, "message": message])
+  let removed = max(0, rows.count - 256)
+  if removed > 0 {
+    let key = diagnosticsKey + ".dropped"
+    UserDefaults.standard.set(UserDefaults.standard.integer(forKey: key) + removed, forKey: key)
+  }
+  UserDefaults.standard.set(Array(rows.suffix(256)), forKey: diagnosticsKey)
+}
+
+private func takeDiagnostics() -> [[String: Any]] {
+  diagnosticsLock.lock()
+  defer { diagnosticsLock.unlock() }
+  var rows = UserDefaults.standard.array(forKey: diagnosticsKey) as? [[String: Any]] ?? []
+  let key = diagnosticsKey + ".dropped"
+  let dropped = UserDefaults.standard.integer(forKey: key)
+  if dropped > 0 {
+    rows.append(["at": Int64(Date().timeIntervalSince1970 * 1000), "level": "warn",
+                 "message": "diagnostics-truncated dropped=\(dropped)"])
+  }
+  UserDefaults.standard.removeObject(forKey: diagnosticsKey)
+  UserDefaults.standard.removeObject(forKey: key)
+  return rows
+}
 
 /// 「稍后提醒」间隔（分钟），由前端随排期写入；通知按钮在 App 未运行时也要用到
 private func snoozeMinutes() -> Int {
@@ -101,7 +131,16 @@ class LocalNotifyPlugin: Plugin, UNUserNotificationCenterDelegate {
   @objc public func takeActions(_ invoke: Invoke) {
     let list = UserDefaults.standard.array(forKey: actionsKey) as? [[String: Any]] ?? []
     UserDefaults.standard.removeObject(forKey: actionsKey)
-    invoke.resolve(["actions": list])
+    // 后台投递由系统完成，恢复时观察仍在通知中心的番茄通知，不把观察当作投递回调。
+    center.getDeliveredNotifications { notifications in
+      for notification in notifications {
+        guard let entry = ReminderEntry.from(notification.request.content.userInfo["entry"]),
+          entry.kind == "pomodoro" else { continue }
+        let deliveredAt = Int64(notification.date.timeIntervalSince1970 * 1000)
+        recordDiagnostic("delivered-observed key=\(entry.key) at=\(entry.at) delivered_at=\(deliveredAt) delay_ms=\(deliveredAt - entry.at)")
+      }
+      invoke.resolve(["actions": list, "diagnostics": takeDiagnostics()])
+    }
   }
 
   // MARK: 代理
@@ -128,6 +167,7 @@ class LocalNotifyPlugin: Plugin, UNUserNotificationCenterDelegate {
       completionHandler([])
       return
     }
+    recordDiagnostic("notification-present key=\(entry.key) at=\(entry.at) route=\(foregroundBanner ? "in-app" : "system")")
     // 前端开启应用内横幅时交给前端展示，避免与系统横幅重复
     if foregroundBanner {
       if let data = JSTypes.coerceDictionaryToJSObject(entry.json as NSDictionary) {
@@ -158,6 +198,7 @@ class LocalNotifyPlugin: Plugin, UNUserNotificationCenterDelegate {
     guard request.identifier.hasPrefix(idPrefix),
       let entry = ReminderEntry.from(request.content.userInfo["entry"])
     else { return }
+    recordDiagnostic("notification-action key=\(entry.key) action=\(response.actionIdentifier)")
     switch response.actionIdentifier {
     case UNNotificationDefaultActionIdentifier:
       queue(["action": "tap", "key": entry.key, "owner": entry.owner])
@@ -186,7 +227,14 @@ class LocalNotifyPlugin: Plugin, UNUserNotificationCenterDelegate {
 
   private func add(_ entry: ReminderEntry, trigger: UNNotificationTrigger) {
     center.add(
-      UNNotificationRequest(identifier: idPrefix + entry.key, content: content(entry), trigger: trigger))
+      UNNotificationRequest(identifier: idPrefix + entry.key, content: content(entry), trigger: trigger)
+    ) { error in
+      if let error = error as NSError? {
+        recordDiagnostic("schedule-entry-failed key=\(entry.key) at=\(entry.at) domain=\(error.domain) code=\(error.code)", level: "warn")
+      } else if entry.kind == "pomodoro" {
+        recordDiagnostic("schedule-entry-accepted key=\(entry.key) at=\(entry.at)")
+      }
+    }
   }
 
   private func calendarTrigger(_ at: Int64) -> UNNotificationTrigger {
@@ -210,6 +258,7 @@ class LocalNotifyPlugin: Plugin, UNUserNotificationCenterDelegate {
   /// 整体替换排期；「稍后提醒」只在归属仍在 owners 里时保留（系统上限 64 条，前端已截断）
   @objc public func schedule(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(ScheduleArgs.self)
+    recordDiagnostic("schedule requested=\(args.items.count) pomodoro=\(args.items.filter { $0.kind == "pomodoro" }.count)")
     if let minutes = args.snoozeMinutes, minutes > 0, minutes != snoozeMinutes() {
       UserDefaults.standard.set(min(minutes, 120), forKey: snoozeKey)
     }
@@ -223,9 +272,13 @@ class LocalNotifyPlugin: Plugin, UNUserNotificationCenterDelegate {
         if !(isSnooze && active.contains(owner)) { stale.append(request.identifier) }
       }
       self.center.removePendingNotificationRequests(withIdentifiers: stale)
+      recordDiagnostic("schedule-remove count=\(stale.count)")
       let now = Int64(Date().timeIntervalSince1970 * 1000)
       for entry in args.items where entry.at > now {
         self.add(entry, trigger: self.calendarTrigger(entry.at))
+      }
+      for entry in args.items where entry.at <= now && entry.kind == "pomodoro" {
+        recordDiagnostic("schedule-entry-expired key=\(entry.key) at=\(entry.at) now=\(now)", level: "warn")
       }
       self.resolveState(invoke)
     }
@@ -285,9 +338,11 @@ class LocalNotifyPlugin: Plugin, UNUserNotificationCenterDelegate {
         case .denied: state = "denied"
         default: state = "granted"
         }
+        recordDiagnostic("permissions notifications=\(state) sound=\(settings.soundSetting.rawValue) alert=\(settings.alertSetting.rawValue) pending=\(requests.count)")
         invoke.resolve([
           "notifications": state, "exactAlarm": "granted",
           "pending": requests.filter { $0.identifier.hasPrefix(idPrefix) }.count,
+          "diagnostics": takeDiagnostics(),
         ])
       }
     }

@@ -10,10 +10,15 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val key = intent.getStringExtra(ReminderStore.EXTRA_KEY) ?: return
     val entries = ReminderStore.entries(context)
-    val entry = entries.remove(key) ?: return
+    val entry = entries.remove(key)
+    NotifyDiagnostics.record(context,
+      "alarm-received key=$key found=${entry != null} at=${entry?.at} delay_ms=${entry?.let { System.currentTimeMillis() - it.at }}")
+    if (entry == null) return
     ReminderStore.save(context, entries)
     val plugin = LocalNotifyPlugin.instance
-    if (plugin != null && plugin.deliverInForeground(entry)) return
+    val inApp = plugin != null && plugin.deliverInForeground(entry)
+    NotifyDiagnostics.record(context, "notification-route key=$key route=${if (inApp) "in-app" else "system"}")
+    if (inApp) return
     ReminderStore.show(context, entry)
   }
 }
@@ -31,6 +36,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
 /** 开机、应用更新或准点权限变化后重排闹钟 */
 class ReminderBootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    NotifyDiagnostics.record(context, "alarms-rearm reason=${intent.action}")
     ReminderStore.rearmAll(context)
   }
 }

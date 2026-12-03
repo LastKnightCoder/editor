@@ -138,12 +138,13 @@ export function ReminderHost() {
       // 冷启动时点通知拉起的动作已在队列里，监听就绪后取一次
       void drain();
     });
-    void resyncReminders();
+    void resyncReminders("startup");
     const offSource = onReminderSourceChanged(scheduleResync);
     const onVisible = () => {
+      console.info("[reminders] visibility-changed", { visibility: document.visibilityState });
       if (document.visibilityState !== "visible") return;
       void drain();
-      void resyncReminders();
+      void resyncReminders("foreground");
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {

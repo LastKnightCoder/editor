@@ -428,6 +428,8 @@ Android 清单包含 RECORD_AUDIO/MODIFY_AUDIO_SETTINGS，iOS 包信息包含麦
 
 前端 console 劫持（`src/utils/console-logger.ts`，main.tsx 首个 import 安装）：保留原输出同时经 `app_log` 命令写入同一文件（带 `[ui]` 来源标记）；单条 4000 字截断、每秒 100 条限流并汇总丢弃数，未捕获异常与 unhandledrejection 一并上报；非 Tauri 环境（浏览器 dev）不安装。关键埋点：插件加载/启用失败（runtime.ts 的 errors.set 处）、插件会话失败与安全模式（PluginProvider）、错误 toast 呈现（AppShell presentError）、同步结果（sync 的 response_ok/response_err 出口）、插件暂存/提交/应用待生效（plugins.rs）与协作服务启动失败、协作会话持久化失败（`features/collaboration/core`）。
 
+番茄钟记录会话操作、阶段到点与实际结算时间，提醒排期记录权限和到点时刻；不记录预设名称、通知标题或正文。通知插件把原生事件暂存于本机偏好，随权限查询、排期结果或前台动作读取携带原始发生时间汇入同一日志；缓存有上限，截断会留痕。Android 记录闹钟接收、前后台分流、通知提交与渠道状态；iOS 记录排期受理、前台展示和通知动作，恢复时观察通知中心仍保留的番茄通知。提交成功仅表示系统调用返回，不保证用户实际看到或听到。
+
 反馈入口在「我的 → 关于与更新 → 反馈」（settingsModule 的 `feedback` 模块，`features/settings/feedback/`），页内分「发送反馈 / 我的反馈」。表单含类型（问题/建议/其他）、正文（≤4000 字）、截图（≤3 张，前端压 WebP/JPEG 长边 1920 后暂存 Rust）、环境信息开关（版本/系统/主题，platform/arch 由 Rust 补齐）、日志开关。文本草稿持久化 localStorage（提交成功后清除），clientRequestId 按草稿签名生成、原样重试复用（服务端幂等）。
 
 提交链路（`src-tauri/src/app_feedback.rs`）：截图经 `app_feedback_image_write` 按 256KB base64 分块暂存内存（Android 字符串 IPC 限制，与 uploadResource 同一模式）；`app_feedback_submit` 先取匿名身份（`.editor/feedback/visitor.json`，`/v1/visitor-session` 传 `client:"mobile"`，与 desktop 同为无 Origin 原生客户端），再 multipart POST `/v1/app-feedback`（`meta` + `image`×N + `log` gzip，日志取本次运行尾部 2MiB + 上次 1MiB）。网络失败返回可重试结果并保留草稿；协议与限额以 `apps/plugin-portal/contracts` 为准。移动端不提供截图标注与性能日志附件。

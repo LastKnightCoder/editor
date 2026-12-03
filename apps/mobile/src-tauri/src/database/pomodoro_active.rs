@@ -12,6 +12,21 @@ use super::pomodoro_types::{
 use crate::database::calendar_time::CalendarTimeZone;
 use crate::database::schema;
 
+fn log_session(event: &str, session: &PomodoroSession) {
+    crate::logger::info(format!(
+        "[pomodoro] {event} session_id={} start_at={} expected_ms={:?} pause_total_ms={} status={} cycle_id={:?} phase={:?} round={:?} waiting={}",
+        session.id,
+        session.start_time,
+        session.expected_ms,
+        session.pause_total_ms,
+        session.status,
+        session.cycle.as_ref().map(|cycle| cycle.cycle_id),
+        session.cycle.as_ref().map(|cycle| cycle.phase),
+        session.cycle.as_ref().map(|cycle| cycle.round),
+        session.cycle.as_ref().is_some_and(|cycle| cycle.waiting.is_some()),
+    ));
+}
+
 /// 把活动循环里已经到点的阶段结算到现在：到点的专注在同一事务里落库，成功后才推进槽位；
 /// 落库失败时槽位不变，下次调用重试，不会重复记。
 fn settle_active(
@@ -25,9 +40,31 @@ fn settle_active(
     if active.session.cycle.is_none() {
         return Ok(());
     }
-    let (next, mut records) = settle(&active.session, now_millis());
+    let now = now_millis();
+    let (next, mut records) = settle(&active.session, now);
+    let changed = next.as_ref() != Some(&active.session);
+    if changed {
+        let due_at = active.session.start_time
+            + active.session.pause_total_ms
+            + active.session.expected_ms.unwrap_or(0);
+        log_session("settle-start", &active.session);
+        crate::logger::info(format!(
+            "[pomodoro] settle-timing due_at={due_at} processed_at={now} delay_ms={} records={}",
+            now - due_at,
+            records.len(),
+        ));
+    }
     if !records.is_empty() {
-        insert_finished_sessions(app, &mut records, time_zone)?;
+        if let Err(error) = insert_finished_sessions(app, &mut records, time_zone) {
+            crate::logger::warn(format!("[pomodoro] settle-failed: {error}"));
+            return Err(error);
+        }
+    }
+    if changed {
+        match &next {
+            Some(session) => log_session("settle-complete", session),
+            None => crate::logger::info("[pomodoro] cycle-completed"),
+        }
     }
     match next {
         Some(session) => slot.as_mut().unwrap().session = session,
@@ -103,6 +140,7 @@ pub fn pomodoro_start_session(
             db_name: db_name.to_string(),
             session: session.clone(),
         });
+        log_session("session-started", &session);
         Ok(session)
     })
 }
@@ -133,6 +171,7 @@ pub fn pomodoro_pause_session(
         active.session.pause_count += 1;
         active.session.status = "paused".to_string();
         active.session.update_time = now;
+        log_session("session-paused", &active.session);
         Ok(Some(active.session.clone()))
     })
 }
@@ -161,6 +200,7 @@ pub fn pomodoro_resume_session(app: AppHandle) -> Result<Option<PomodoroSession>
             .max(0);
         active.session.status = "running".to_string();
         active.session.update_time = now;
+        log_session("session-resumed", &active.session);
         Ok(Some(active.session.clone()))
     })
 }
@@ -183,9 +223,11 @@ pub fn pomodoro_stop_session(
         (true, None) => return Ok(None),
         (false, None) => return Err("POMODORO_NO_ACTIVE: 没有进行中的专注".to_string()),
     };
+    log_session("session-stop-request", &session);
     // 休息中或停住等确认时结束只收组，没有要记的专注
     if let Some(cycle) = &session.cycle {
         if cycle.phase != PomodoroPhase::Focus || cycle.waiting.is_some() {
+            crate::logger::info("[pomodoro] session-stopped saved=false reason=rest-or-waiting");
             return Ok(None);
         }
     }
@@ -213,6 +255,10 @@ pub fn pomodoro_stop_session(
     }
     // 对齐桌面端：不足 5 分钟不落库，直接丢弃
     if focus_ms < MIN_FOCUS_MS {
+        crate::logger::info(format!(
+            "[pomodoro] session-stopped session_id={} saved=false reason=too-short focus_ms={focus_ms}",
+            session.id,
+        ));
         return Ok(None);
     }
     session.end_time = Some(end_time);
@@ -225,6 +271,12 @@ pub fn pomodoro_stop_session(
     }
     .to_string();
     session.update_time = now;
+    crate::logger::info(format!(
+        "[pomodoro] session-stop-timing session_id={} ended_at={end_time} processed_at={now} delay_ms={} as_complete={}",
+        session.id,
+        now - end_time,
+        payload.as_complete,
+    ));
     let live = session.clone();
     session.cycle_id = live.cycle.as_ref().map(|c| c.cycle_id);
     session.cycle_round = live.cycle.as_ref().map(|c| c.round);
@@ -232,6 +284,7 @@ pub fn pomodoro_stop_session(
 
     let mut records = vec![session];
     if let Err(error) = insert_finished_sessions(&app, &mut records, time_zone) {
+        crate::logger::warn(format!("[pomodoro] session-save-failed: {error}"));
         let _ = with_active(&app, |slot, db_name| {
             if slot.is_none() {
                 *slot = Some(ActivePomodoro {
@@ -243,6 +296,10 @@ pub fn pomodoro_stop_session(
         });
         return Err(error);
     }
+    crate::logger::info(format!(
+        "[pomodoro] session-stopped saved=true record_id={:?}",
+        records.last().map(|session| session.id),
+    ));
     Ok(records.pop())
 }
 
@@ -268,6 +325,10 @@ pub fn pomodoro_skip_break(
             PhaseStep::Phase { phase, round } => {
                 enter_phase(&mut active.session, phase, round, now_millis())
             }
+        }
+        match slot.as_ref() {
+            Some(active) => log_session("break-skipped", &active.session),
+            None => crate::logger::info("[pomodoro] break-skipped cycle_completed=true"),
         }
         Ok(slot.as_ref().map(|a| a.session.clone()))
     })
@@ -297,6 +358,7 @@ pub fn pomodoro_advance_phase(
             cycle.round
         };
         enter_phase(&mut active.session, next, round, now_millis());
+        log_session("phase-advanced", &active.session);
         Ok(Some(active.session.clone()))
     })
 }

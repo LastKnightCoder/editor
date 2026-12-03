@@ -71,10 +71,12 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
 
   override fun onResume() {
     foreground = true
+    NotifyDiagnostics.record(activity, "lifecycle foreground=true pending=${ReminderStore.entries(activity).size}")
   }
 
   override fun onPause() {
     foreground = false
+    NotifyDiagnostics.record(activity, "lifecycle foreground=false pending=${ReminderStore.entries(activity).size}")
   }
 
   /** 点通知本体或「完成」拉起的 Activity：取出 key 与动作，排队交给前端 */
@@ -113,11 +115,13 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
     result.put("notifications", notificationState())
     result.put("exactAlarm", if (ReminderStore.canExact(activity)) "granted" else "denied")
     result.put("pending", ReminderStore.entries(activity).size)
+    result.put("diagnostics", NotifyDiagnostics.take(activity))
     return result
   }
 
   @Command
   fun permissionState(invoke: Invoke) {
+    NotifyDiagnostics.record(activity, "permissions notifications=${notificationState()} exact_alarm=${ReminderStore.canExact(activity)}")
     invoke.resolve(stateObject())
   }
 
@@ -130,6 +134,7 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
 
   @PermissionCallback
   fun notificationPermissionResult(invoke: Invoke) {
+    NotifyDiagnostics.record(activity, "permission-result notifications=${notificationState()}")
     invoke.resolve(stateObject())
   }
 
@@ -173,6 +178,8 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
         next[entry.key] = entry
       }
       val current = ReminderStore.entries(activity)
+      NotifyDiagnostics.record(activity,
+        "schedule requested=${next.size} pomodoro=${next.values.count { it.kind == "pomodoro" }} previous=${current.size} notifications=${notificationState()} exact_alarm=${ReminderStore.canExact(activity)}")
       for ((key, entry) in current) {
         val keepSnooze = key.endsWith(":snooze") && activeOwners.contains(entry.owner)
         if (keepSnooze) next[key] = entry
@@ -180,8 +187,10 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
       }
       ReminderStore.save(activity, next)
       next.values.forEach { ReminderStore.arm(activity, it) }
+      NotifyDiagnostics.record(activity, "schedule-complete pending=${next.size}")
       invoke.resolve(stateObject())
     } catch (error: Exception) {
+      NotifyDiagnostics.record(activity, "schedule-failed error=${error.javaClass.simpleName}", "warn")
       invoke.reject(error.message ?: "提醒排期失败")
     }
   }
@@ -216,6 +225,7 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
   fun takeActions(invoke: Invoke) {
     val result = JSObject()
     result.put("actions", JSArray(ReminderStore.takeActions(activity).toString()))
+    result.put("diagnostics", NotifyDiagnostics.take(activity))
     invoke.resolve(result)
   }
 

@@ -131,6 +131,15 @@ export function usePomodoroController(
     if (!session || !cycle || session.status !== "running" || cycle.waiting) return;
     if (remainMs == null || remainMs > 0 || phaseEndRef.current === session.id) return;
     phaseEndRef.current = session.id;
+    console.info("[pomodoro] cycle-phase-due", {
+      sessionId: session.id,
+      cycleId: cycle.cycleId,
+      phase: cycle.phase,
+      round: cycle.round,
+      dueAt: session.startTime + session.pauseTotalMs + (session.expectedMs ?? 0),
+      processedAt: Date.now(),
+      visibility: document.visibilityState,
+    });
     // busy 期间沉浸页不会因「暂无会话」退场：整组走完时要先切到庆祝态
     setBusy(true);
     void (async () => {
@@ -155,6 +164,12 @@ export function usePomodoroController(
     if (remainMs == null || remainMs > 0) return;
     if (autoStopRef.current) return;
     autoStopRef.current = true;
+    console.info("[pomodoro] session-due", {
+      sessionId: session.id,
+      dueAt: session.startTime + session.pauseTotalMs + (session.expectedMs ?? 0),
+      processedAt: Date.now(),
+      visibility: document.visibilityState,
+    });
     void (async () => {
       const saved = await stop(true);
       if (saved) {

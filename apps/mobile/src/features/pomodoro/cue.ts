@@ -60,13 +60,18 @@ export function useCueSettings(): CueSettings {
   );
 }
 
-/** 响几下提示音；失败（无 Web Audio、被系统挂起）静默 */
+/** 响几下提示音；后台提醒由系统通知承担。 */
 export function ringCue(times: number, settings: CueSettings = snapshot) {
-  if (!settings.sound || settings.volume <= 0) return;
+  const details = { ...settings, times, visibility: document.visibilityState };
+  if (!settings.sound || settings.volume <= 0) {
+    console.info("[pomodoro] cue-disabled", details);
+    return;
+  }
   try {
     playCue({ sound: settings.sound, volume: settings.volume, times });
-  } catch {
-    // 尽力而为：放不出来时靠系统通知
+    console.info("[pomodoro] cue-scheduled", details);
+  } catch (error) {
+    console.warn("[pomodoro] cue-failed", details, error);
   }
 }
 

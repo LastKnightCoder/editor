@@ -15,6 +15,34 @@ export interface NotifyState {
   pending: number;
 }
 
+interface NativeDiagnostic {
+  at: number;
+  level: "info" | "warn";
+  message: string;
+}
+
+interface NativeDiagnostics {
+  diagnostics?: NativeDiagnostic[];
+}
+
+function reportDiagnostics<T extends NativeDiagnostics>(result: T): T {
+  // 原生积累的事件分批上报，避免恢复时撞上 console 的单秒限流和单条长度上限。
+  for (const level of ["info", "warn"] as const) {
+    let batch = "";
+    for (const entry of result.diagnostics ?? []) {
+      if (entry.level !== level) continue;
+      const line = `occurred_at=${entry.at} ${entry.message}\n`;
+      if (batch.length + line.length > 3500 && batch) {
+        console[level]("[local-notify]\n" + batch);
+        batch = "";
+      }
+      batch += line;
+    }
+    if (batch) console[level]("[local-notify]\n" + batch);
+  }
+  return result;
+}
+
 export interface NotifyUi {
   locale: string;
   /** 显示与类别快照；实际稍后排期仍读取原生偏好。 */
@@ -58,8 +86,10 @@ const command = (name: string) => `plugin:local-notify|${name}`;
 export const isNativeNotifyAvailable = () =>
   Boolean((globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
 
-export const notifyPermissionState = () => invoke<NotifyState>(command("permission_state"));
-export const notifyRequestPermission = () => invoke<NotifyState>(command("request_permission"));
+export const notifyPermissionState = () =>
+  invoke<NotifyState & NativeDiagnostics>(command("permission_state")).then(reportDiagnostics);
+export const notifyRequestPermission = () =>
+  invoke<NotifyState & NativeDiagnostics>(command("request_permission")).then(reportDiagnostics);
 export const notifyOpenSettings = (target: "notifications" | "exactAlarm" = "notifications") =>
   invoke<void>(command("open_settings"), { target });
 export const notifySchedule = (
@@ -68,12 +98,12 @@ export const notifySchedule = (
   snoozeMinutes: number,
   uiChannels?: NotifyUiChannels
 ) =>
-  invoke<NotifyState>(command("schedule"), {
+  invoke<NotifyState & NativeDiagnostics>(command("schedule"), {
     items,
     owners,
     snoozeMinutes,
     ...(uiChannels ? { uiChannels } : {}),
-  });
+  }).then(reportDiagnostics);
 export const notifySnooze = (item: NotifyEntry) => invoke<void>(command("snooze"), { item });
 export const notifyCancelOwner = (owner: string) =>
   invoke<void>(command("cancel_owner"), { owner });
@@ -94,7 +124,9 @@ export const notifyPost = (entry: {
 }) => invoke<void>(command("post"), entry);
 
 export async function notifyTakeActions(): Promise<NotifyAction[]> {
-  const result = await invoke<{ actions: NotifyAction[] }>(command("take_actions"));
+  const result = reportDiagnostics(
+    await invoke<{ actions: NotifyAction[] } & NativeDiagnostics>(command("take_actions"))
+  );
   return result.actions ?? [];
 }
 

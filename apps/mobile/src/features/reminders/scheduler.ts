@@ -104,13 +104,17 @@ async function pomodoroEntries(now: number, locale: string): Promise<NotifyEntry
 let running: Promise<NotifyState | null> | null = null;
 let again = false;
 
-async function run(): Promise<NotifyState | null> {
+async function run(reason: string): Promise<NotifyState | null> {
   const now = Date.now();
+  console.info("[reminders] resync-start", { reason, visibility: document.visibilityState });
   const locale = mobileI18n.getSnapshot();
   const limit = isIOS() ? 50 : 200;
   const [upcoming, pomodoro] = await Promise.all([
     tauri.reminderUpcoming(now, now + WINDOW_MS, limit),
-    pomodoroEntries(now, locale).catch(() => []),
+    pomodoroEntries(now, locale).catch(error => {
+      console.warn("[reminders] pomodoro-entries-failed", error);
+      return [];
+    }),
   ]);
   // 番茄阶段排在前面，iOS 名额不够时先挤掉最远的提醒
   const items = [
@@ -118,22 +122,34 @@ async function run(): Promise<NotifyState | null> {
     ...upcoming.items.map(item => toNotifyEntry(item, now, locale)),
   ].slice(0, limit);
   const snoozeMinutes = readReminderSettings().snoozeMinutes;
-  return notifySchedule(
+  console.info("[reminders] schedule-request", {
+    reason,
+    count: items.length,
+    pomodoro: pomodoro.map(entry => ({ key: entry.key, at: entry.at })),
+  });
+  const state = await notifySchedule(
     items.map(entry => ({ ...entry, ui: notificationEntryUi(entry, locale, snoozeMinutes) })),
     upcoming.owners,
     snoozeMinutes,
     notificationChannelUi(locale)
   );
+  console.info("[reminders] schedule-result", {
+    reason,
+    notifications: state.notifications,
+    exactAlarm: state.exactAlarm,
+    pending: state.pending,
+  });
+  return state;
 }
 
 /** 重排一次；进行中再次请求时排在其后合并为一次 */
-export function resyncReminders(): Promise<NotifyState | null> {
+export function resyncReminders(reason = "manual"): Promise<NotifyState | null> {
   if (!isNativeNotifyAvailable()) return Promise.resolve(null);
   if (running) {
     again = true;
     return running;
   }
-  running = run()
+  running = run(reason)
     .catch(error => {
       console.warn("提醒排期失败:", error);
       return null;
@@ -142,7 +158,7 @@ export function resyncReminders(): Promise<NotifyState | null> {
       running = null;
       if (again) {
         again = false;
-        void resyncReminders();
+        void resyncReminders("merged");
       }
     });
   return running;
@@ -153,5 +169,5 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 /** 写命令后调用：连续写入（含正文自动保存）合并为一次重排 */
 export function scheduleResync() {
   clearTimeout(timer);
-  timer = setTimeout(() => void resyncReminders(), 1500);
+  timer = setTimeout(() => void resyncReminders("source-change"), 1500);
 }
