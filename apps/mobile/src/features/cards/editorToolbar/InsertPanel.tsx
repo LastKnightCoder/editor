@@ -1,3 +1,4 @@
+import { allowsParagraphBlockInsertion } from "@tau/editor/api";
 import { mobileEditorTranslator, useMobileEditorI18n, EditorText } from "./i18n";
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 
@@ -86,9 +87,17 @@ export function InsertPanel(props: InsertPanelProps) {
   const browseHeightRef = useRef(0);
 
   // 录音与文档绑定，只在宿主声明了录音能力的编辑器里出现
+  const editor = controller.getEditor();
+  const allowBlocks =
+    !editor || allowsParagraphBlockInsertion(editor, controller.panelSelection ?? editor.selection);
   const hostItems = useMemo(
-    () => (controller.recordingEnabled ? items : items.filter(item => item.kind !== "record")),
-    [controller.recordingEnabled, items]
+    () =>
+      items.filter(
+        item =>
+          (controller.recordingEnabled || item.kind !== "record") &&
+          (allowBlocks || item.group === "inline")
+      ),
+    [controller.recordingEnabled, items, allowBlocks]
   );
   const availableItems = useMemo<PanelItem[]>(
     () =>

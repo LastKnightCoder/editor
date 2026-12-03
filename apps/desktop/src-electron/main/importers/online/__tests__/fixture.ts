@@ -135,6 +135,30 @@ export async function notionFixture() {
       });
     }
     if (part[2] === "blocks") {
+      const columnId = (index: number) => "60000000-0000-4000-8000-00000000000" + index;
+      if (part[3] === columnId(0))
+        return response({
+          ...emptyList(),
+          results: [1, 2].map(i => ({
+            id: columnId(i),
+            type: "column",
+            has_children: true,
+            column: { width_ratio: i === 1 ? 0.75 : 0.25 },
+          })),
+        });
+      if (part[3] === columnId(1) || part[3] === columnId(2)) {
+        const left = part[3] === columnId(1);
+        return response({
+          ...emptyList(),
+          results: [
+            {
+              id: columnId(left ? 3 : 4),
+              type: "paragraph",
+              paragraph: { rich_text: rich(left ? "左栏" : "右栏") },
+            },
+          ],
+        });
+      }
       if (part[3] === root) {
         if (!url.searchParams.has("start_cursor"))
           return response({
@@ -145,6 +169,7 @@ export async function notionFixture() {
         return response({
           ...emptyList(),
           results: [
+            { id: columnId(0), type: "column_list", has_children: true, column_list: {} },
             { id: child, type: "child_page", child_page: { title: "Child 中文" } },
             {
               id: databaseId,

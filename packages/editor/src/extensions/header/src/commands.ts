@@ -1,6 +1,10 @@
 import { Editor, Element as SlateElement, Transforms } from "slate";
 
-import type { EditorCommand, EditorHotkey } from "@tau/editor/api";
+import {
+  allowsParagraphBlockInsertion,
+  type EditorCommand,
+  type EditorHotkey,
+} from "@tau/editor/api";
 import type { HeaderElement } from "./types";
 
 /** 选区所在的标题或段落（段落时视为从 h6 开始升级） */
@@ -16,6 +20,7 @@ const promote: EditorCommand = {
   id: "tau.header.promote",
   title: "提高标题级别",
   run: (editor, ctx) => {
+    if (!allowsParagraphBlockInsertion(editor)) return;
     const match = targetOf(editor, ["paragraph", "header"]);
     if (!match) return;
     const [element, path] = match;

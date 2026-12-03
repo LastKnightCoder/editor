@@ -4,6 +4,7 @@
  */
 @import "@tau/themes/tokens.css";
 @import "@tau/editor/extensions/callout/styles.css";
+@import "@tau/editor/extensions/columns/styles.css";
 @import "@tau/editor/extensions/text-formatting/styles.css";
 @import "@tau/editor/extensions/comment/styles.css";
 @import "@tau/editor/extensions/list/styles.css";

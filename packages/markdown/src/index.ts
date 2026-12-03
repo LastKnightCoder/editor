@@ -17,6 +17,7 @@ export {
   type MarkdownCachePolicy,
 } from "./processor.ts";
 export type { MarkdownTextCodec, MarkdownTextRule, LeafSerializationResult } from "./textCodec.ts";
+export { serializeContainerDirective } from "./codec.ts";
 export type {
   MarkdownCodec,
   CustomDirectiveHandler,

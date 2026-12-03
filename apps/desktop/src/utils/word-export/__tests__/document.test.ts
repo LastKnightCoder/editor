@@ -144,3 +144,15 @@ describe("Word 静态内容转换", () => {
     expect(document.documentElement.textContent).toContain("图一");
   });
 });
+
+it("分栏导出保留原列内容和相对宽度", async () => {
+  const { document } = await exportHtml(
+    '<div class="columns"><div class="column" style="flex:2 1 0%"><p>A</p><p>B</p></div><div class="column" style="flex:1 1 0%"><p>C</p></div></div>'
+  );
+  const cells = Array.from(document.getElementsByTagNameNS(word, "tc"));
+  expect(cells.map(cell => cell.textContent)).toEqual(["AB", "C"]);
+  const widths = cells.map(cell =>
+    Number(cell.getElementsByTagNameNS(word, "tcW")[0].getAttributeNS(word, "w"))
+  );
+  expect(Math.abs(widths[0] - widths[1] * 2)).toBeLessThanOrEqual(1);
+});

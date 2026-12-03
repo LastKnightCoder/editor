@@ -42,6 +42,8 @@ export interface MarkdownCodec {
   type: string;
   /** 省略时归当前节点契约；历史版本只用于明确的导出分发。 */
   dataVersion?: number;
+  /** 只认领块容器围栏，可根据原始子项恢复显式空容器。 */
+  containerDirectives?: Record<string, (node: MarkdownImportNode) => Descendant>;
   /** 导入：按 directive 名解析（container / leaf / text 三种都查），优先于内置分支 */
   directives?: Record<string, CustomDirectiveHandler>;
   /**
@@ -96,4 +98,15 @@ export interface MarkdownCodec {
   fenceSourceProperty?: string | { property: string; path: readonly number[] };
   /** 导出：子块级元素之间的接续符，默认 "\n\n"；列表与表格声明 "\n" */
   childSeparator?: "\n" | "\n\n";
+}
+
+/** 围栏长度必须超过所有可被解析为闭合标记的正文行，包括缩进的代码内容。 */
+export function serializeContainerDirective(header: string, body: string, minimum = 3): string {
+  let length = minimum;
+  for (const line of body.split("\n")) {
+    const match = /^\s*(:+)/.exec(line);
+    if (match) length = Math.max(length, match[1].length + 1);
+  }
+  const fence = ":".repeat(length);
+  return fence + header + "\n" + body + "\n" + fence;
 }

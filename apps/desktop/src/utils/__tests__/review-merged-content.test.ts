@@ -370,3 +370,37 @@ describe("buildMergedReviewContent", () => {
     );
   });
 });
+
+it("只改变列宽的审阅在对应列标出旧权重和新权重", () => {
+  const beforeMarkdown = [
+    "::::columns",
+    ":::column",
+    "A",
+    ":::",
+    ":::column",
+    "B",
+    ":::",
+    "::::",
+  ].join("\n");
+  const afterMarkdown = beforeMarkdown.replace(":::column\nA", ":::column{weight=2}\nA");
+  const { content } = buildMergedReviewContent({
+    beforeMarkdown,
+    afterMarkdown,
+    patches: [
+      {
+        operationId: "resize",
+        op: "replace",
+        start: 0,
+        end: beforeMarkdown.length,
+        beforeText: beforeMarkdown,
+        afterText: afterMarkdown,
+        charDelta: afterMarkdown.length - beforeMarkdown.length,
+      },
+    ],
+  });
+  expect(
+    collectTextLeaves(content)
+      .filter(leaf => leaf.diffId === "resize")
+      .map(leaf => leaf.reviewDisplay)
+  ).toEqual([{ kind: "column-weight", before: "1", after: "2" }]);
+});

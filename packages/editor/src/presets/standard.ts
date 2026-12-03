@@ -6,6 +6,7 @@ import highlightBlock from "../extensions/highlight-block/src";
 import { defaultMenuExtension } from "../core/menu/defaultMenu";
 import { textFormattingExtension } from "../extensions/text-formatting/src";
 import { tabsExtensions } from "../extensions/tabs/src";
+import { columnsExtensions } from "../extensions/columns/src";
 import header from "../extensions/header/src";
 import { tableExtensions } from "../extensions/table/src";
 import { listExtensions } from "../extensions/list/src";
@@ -29,6 +30,7 @@ export const standardExtensions: readonly EditorExtension[] = [
   inlineImage,
   ...listExtensions,
   ...tabsExtensions,
+  ...columnsExtensions,
   detail,
   highlightBlock,
   blockquote,

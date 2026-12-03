@@ -265,6 +265,46 @@ class WordBody {
           children: await this.inlineNodes(el.childNodes, {}, ctx.width),
         },
       ];
+    if (el.matches("div.columns")) {
+      const columns = Array.from(el.querySelectorAll<HTMLElement>(":scope > .column"));
+      if (columns.length) {
+        const weights = columns.map(column => Number(column.style.flexGrow) || 1);
+        const total = weights.reduce((sum, weight) => sum + weight, 0);
+        let sum = 0,
+          used = 0;
+        const widths = weights.map(weight => {
+          sum += weight;
+          const end = Math.round((ctx.width * sum) / total);
+          const width = end - used;
+          used = end;
+          return width;
+        });
+        const cells: TableCell[] = [];
+        for (const [i, column] of columns.entries()) {
+          const content = await this.flow(column.childNodes, {
+            ...ctx,
+            width: widths[i],
+            origin: 0,
+            listIndent: 0,
+          });
+          cells.push(
+            new TableCell({
+              width: { size: widths[i], type: WidthType.DXA },
+              children: content.length
+                ? layoutBlocks(content, cellParagraphGap)
+                : [new Paragraph("")],
+            })
+          );
+        }
+        return [
+          new Table({
+            ...fixedTable(ctx.width, widths, ctx.origin),
+            borders: TableBorders.NONE,
+            rows: [new TableRow({ children: cells })],
+          }),
+        ];
+      }
+    }
     // 静态 HTML 中的等宽图片列在 Word 中用无边框表格保留并排关系。
     const grid = (el as HTMLElement).style;
     if (

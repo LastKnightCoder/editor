@@ -1,3 +1,4 @@
+import { normalizeColumnWeight } from "@tau/editor/extensions/columns/types";
 import { contentResourceDeclarations } from "@/services/content-resources";
 import type { Descendant } from "slate";
 import type { FormattedText } from "@tau/editor";
@@ -16,6 +17,7 @@ export type ReviewMetadataChange =
 export type ReviewSyntheticDisplay =
   | { kind: "collapsed" }
   | { kind: "callout" | "code"; changes: ReviewMetadataChange[] }
+  | { kind: "column-weight"; before: string; after: string }
   | { kind: "highlight-color"; before: string; after: string }
   | { kind: "list-icon" };
 
@@ -58,6 +60,8 @@ const CONTAINER_TYPES = new Set([
   "blockquote",
   "callout",
   "highlight-block",
+  "columns",
+  "column",
 ]);
 
 const TEXT_BLOCK_TYPES = new Set(["paragraph", "header"]);
@@ -240,6 +244,8 @@ const getNodeMetadata = (node: Descendant) => {
   if (!isElementNode(node)) return {};
 
   switch (node.type) {
+    case "column":
+      return { weight: normalizeColumnWeight(node.weight) };
     case "header":
       return { level: (node as { level?: number }).level || 1 };
     case "callout":
@@ -282,6 +288,13 @@ const describeMetadataDiff = (
   }
 
   switch (afterNode.type) {
+    case "column": {
+      if (beforeNode.type !== "column") return null;
+      const before = String(normalizeColumnWeight(beforeNode.weight));
+      const after = String(normalizeColumnWeight(afterNode.weight));
+      if (before === after) return null;
+      return { text: before + " → " + after, display: { kind: "column-weight", before, after } };
+    }
     case "callout": {
       const beforeCallout = beforeNode as {
         calloutType?: string;

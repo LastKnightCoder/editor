@@ -409,6 +409,28 @@ export const blockSerializers: HtmlSerializer[] = [
     },
   },
 
+  // Columns（平行多列布局）
+  {
+    type: "columns",
+    isBlock: true,
+    toHtml: (_element, childrenHtml) => {
+      return `<div class="columns" style="display:flex;gap:32px;align-items:flex-start;">${childrenHtml}</div>`;
+    },
+  },
+
+  // Column
+  {
+    type: "column",
+    isBlock: true,
+    toHtml: (element, childrenHtml) => {
+      const weight =
+        typeof element.weight === "number" && Number.isFinite(element.weight) && element.weight > 0
+          ? element.weight
+          : 1;
+      return `<div class="column" style="flex:${weight} 1 0%;min-width:0;">${childrenHtml}</div>`;
+    },
+  },
+
   // 插件不可用时保留乐谱源码；已启用插件的 SVG 导出优先于此回退。
   {
     type: "abc",

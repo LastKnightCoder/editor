@@ -1,3 +1,4 @@
+import { allowsParagraphBlockInsertion } from "@tau/editor/api";
 import {
   Editor,
   Element as SlateElement,
@@ -232,6 +233,7 @@ export const withTablePaste: Plugin = editor => {
     if (htmlGrid) {
       if (target) fillAndSelect(editor, target, textGrid(htmlGrid.texts), htmlGrid.spans);
       else {
+        if (!allowsParagraphBlockInsertion(editor)) return;
         if (editor.selection && Range.isExpanded(editor.selection)) Transforms.delete(editor);
         const path = setOrInsertNode(editor, tableFromGrid(htmlGrid));
         if (path) Transforms.select(editor, Editor.end(editor, path));

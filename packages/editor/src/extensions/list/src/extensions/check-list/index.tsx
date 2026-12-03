@@ -1,4 +1,4 @@
-import type { Element } from "slate";
+import { Editor, type Element } from "slate";
 
 import { defineElement, defineExtension } from "@tau/editor/api";
 
@@ -18,6 +18,8 @@ export const checkListExtension = defineExtension({
     defineElement<CheckListElement>({
       type: "check-list",
       dataVersion: 1,
+      needsSharedStructureRepair: (_editor, [list]) =>
+        !list.children.length || list.children.some(child => child.type !== "check-list-item"),
       kind: "block",
       isEmpty: (element, context) => element.children.every(context.isEmpty),
       render: CheckList,
@@ -44,7 +46,13 @@ export const checkListItemExtension = defineExtension({
   elements: [
     defineElement<CheckListItemElement>({
       type: "check-list-item",
+      fixedParagraphBody: true,
       dataVersion: 1,
+      needsSharedStructureRepair: (editor, [item, path]) =>
+        Editor.parent(editor, path)[0].type !== "check-list" ||
+        item.children[0]?.type !== "paragraph" ||
+        item.children.length > 2 ||
+        (item.children.length > 1 && item.children[1]?.type !== "check-list"),
       kind: "block",
       isEmpty: (element, context) => element.children.every(context.isEmpty),
       render: CheckListItem,

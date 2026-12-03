@@ -1,3 +1,4 @@
+import { MAX_COLUMNS, type ColumnElement } from "@tau/editor/extensions/columns/types";
 import { randomUUID } from "node:crypto";
 import type { BlockElement } from "@tau/editor/api";
 import { importDocumentUrl, type ImportDiagnostic, type ImportResource } from "@tau/content-import";
@@ -224,6 +225,31 @@ export class NotionBody {
       } else if (["bookmark", "embed", "link_preview"].includes(type)) {
         const url = typeof value.url === "string" ? string(value.url, 16384) : "";
         output.push(paragraph([link(url, notionText(value.caption) || url)]));
+      } else if (type === "column_list") {
+        const rows = this.store.children(this.page, row.id);
+        if (
+          rows.length >= 2 &&
+          rows.length <= MAX_COLUMNS &&
+          rows.every(r => object(JSON.parse(r.raw)).type === "column")
+        ) {
+          const columns: ColumnElement[] = [];
+          for (const source of rows) {
+            this.checkpoint();
+            const ratio = object(object(JSON.parse(source.raw)).column ?? {}).width_ratio;
+            const children = await this.blocks(source.id, depth + 2);
+            columns.push({
+              type: "column",
+              children: children.length ? children : [paragraph()],
+              ...(typeof ratio === "number" && Number.isFinite(ratio) && ratio > 0
+                ? { weight: ratio * rows.length }
+                : {}),
+            });
+          }
+          output.push({ type: "columns", children: columns });
+        } else {
+          output.push(...(await body()));
+          this.warn("notion-columns", "无法直接表示的 Notion 分栏已按列顺序展开");
+        }
       } else if (type === "table") {
         const width = Number(value.table_width),
           rows = this.store.children(this.page, row.id);

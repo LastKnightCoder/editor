@@ -83,3 +83,6 @@ export type {
   InlineSuggestionProvider,
   InlineSuggestionContext,
 } from "./inlineSuggestion/controller";
+
+export { registerUndoStepSplitter } from "./utils/undoStep";
+export { currentElementDefinition } from "./api/elementVersions";

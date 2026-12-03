@@ -1,8 +1,13 @@
 import { useCallback, useMemo, type RefObject } from "react";
 import { mobileContentPlugins } from "../../../app/plugins/content";
-import type { IBlockPanelListItem } from "@tau/editor/api";
+import {
+  allowsParagraphBlockInsertion,
+  getAvailableBlockPanelItems,
+  type IBlockPanelListItem,
+} from "@tau/editor/api";
 import type { EditorRef } from "@tau/editor";
 import { insertTabs } from "@tau/editor/extensions/tabs";
+import { insertColumns } from "@tau/editor/extensions/columns";
 import { insertCallout } from "@tau/editor/extensions/callout";
 import { insertDetails } from "@tau/editor/extensions/detail";
 import { insertHighlightBlock } from "@tau/editor/extensions/highlight-block";
@@ -44,6 +49,7 @@ const COLLAPSE_BEFORE_INSERT_KINDS = new Set<InsertSheetItemKind>([
   "check-list",
   "divider",
   "tabs",
+  "columns",
   "details",
   "highlight-block",
   "callout",
@@ -83,6 +89,12 @@ export function useToolbarInsert({
       if (!editor) {
         return;
       }
+      if (
+        kind !== "annotation" &&
+        kind !== "content-link" &&
+        !allowsParagraphBlockInsertion(editor)
+      )
+        return;
       // 行内标记类（批注/关联内容/样式文本/快捷键）依赖展开选区，不可收拢
       if (
         COLLAPSE_BEFORE_INSERT_KINDS.has(kind) &&
@@ -132,6 +144,9 @@ export function useToolbarInsert({
         case "tabs":
           insertTabs(editor);
           break;
+        case "columns":
+          insertColumns(editor, 2);
+          break;
         case "details":
           insertDetails(editor);
           break;
@@ -180,6 +195,7 @@ export function useToolbarInsert({
     if (!editor) {
       return;
     }
+    if (!allowsParagraphBlockInsertion(editor)) return;
     if (editor.selection && !Range.isCollapsed(editor.selection)) {
       Transforms.collapse(editor, { edge: "end" });
     }
@@ -207,6 +223,7 @@ export function useToolbarInsert({
                 run: () => {
                   const current = restoreEditorSelection();
                   if (current !== editor || ReactEditor.isReadOnly(editor)) return;
+                  if (item.requiresBlockInsertion && !allowsParagraphBlockInsertion(editor)) return;
                   item.onClick?.(editor);
                   markSelectionDirty();
                 },
@@ -216,9 +233,7 @@ export function useToolbarInsert({
       });
     return flatten(
       mobileContentPlugins.extensions.flatMap(extension =>
-        typeof extension.blockPanel === "function"
-          ? extension.blockPanel(editor)
-          : (extension.blockPanel ?? [])
+        getAvailableBlockPanelItems(editor, extension)
       )
     );
   }, [activePanel, editorRef, restoreEditorSelection, markSelectionDirty]);

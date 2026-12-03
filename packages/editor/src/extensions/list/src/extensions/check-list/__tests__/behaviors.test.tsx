@@ -9,6 +9,8 @@ import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
 
 import { Editor, createEditorKit } from "@tau/editor";
+import { setOrInsertNode, canSetOrInsertNode } from "@tau/editor/api";
+import { insertColumns, columnsExtensions } from "@tau/editor/extensions/columns";
 import { checkListExtension, checkListItemExtension } from "..";
 import type { EditorRef } from "@tau/editor";
 import { createDefaultEditorSlots } from "@tau/editor/extensions/media/slots";
@@ -59,7 +61,7 @@ const mount = async (initValue: Descendant[]) => {
   const root: Root = createRoot(container);
   const ref = createRef<EditorRef>();
   const kit = createEditorKit({
-    extensions: [checkListExtension, checkListItemExtension],
+    extensions: [checkListExtension, checkListItemExtension, ...columnsExtensions],
     services: [register => register(IEditorSlots, createDefaultEditorSlots())],
   });
   await act(async () => {
@@ -423,4 +425,46 @@ describe("check-list-item taskId", () => {
     expect(JSON.stringify(editor.children)).not.toContain('"completedAt":42');
     await done();
   });
+});
+
+it.each(["", "任务正文"])("任务正文 %j 中的通用块插入保持任务、选区和撤销栈", async text => {
+  const task = createCheckListItem(text, true);
+  task.children = [createParagraph(text), createCheckList([createCheckListItem("子任务")])];
+  const { editor, done } = await mount([createCheckList([task])]);
+  try {
+    await selectTextStart(editor, [0, 0, 0]);
+    const before = editor.children,
+      selection = editor.selection,
+      undos = editor.history.undos.length;
+    expect(canSetOrInsertNode(editor)).toBe(false);
+    insertColumns(editor);
+    setOrInsertNode(editor, { type: "divide-line", children: [{ type: "formatted", text: "" }] });
+    expect(editor.children).toBe(before);
+    expect(editor.selection).toEqual(selection);
+    expect(editor.history.undos).toHaveLength(undos);
+  } finally {
+    await done();
+  }
+});
+
+it("非法插入修复时把分栏移出列表并保留原任务和子任务", async () => {
+  const task = { ...createCheckListItem("正文", true), taskId: "parent" };
+  task.children = [
+    createParagraph("正文"),
+    createCheckList([{ ...createCheckListItem("子任务"), taskId: "child" }]),
+  ];
+  const { editor, done } = await mount([createCheckList([task])]);
+  const layout = {
+    type: "columns" as const,
+    children: ["左", "右"].map(text => ({
+      type: "column" as const,
+      children: [createParagraph(text)],
+    })),
+  };
+  try {
+    await act(async () => Transforms.insertNodes(editor, layout, { at: [0, 0, 0] }));
+    expect(editor.children).toEqual([createCheckList([task]), layout]);
+  } finally {
+    await done();
+  }
 });

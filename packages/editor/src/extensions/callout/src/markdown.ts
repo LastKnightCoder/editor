@@ -1,5 +1,5 @@
 import type { Descendant } from "slate";
-import type { MarkdownCodec } from "@tau/markdown";
+import { serializeContainerDirective, type MarkdownCodec } from "@tau/markdown";
 import type { CalloutType } from "./variants.ts";
 
 const DEFAULT_TITLE: Record<CalloutType, string> = {
@@ -11,6 +11,17 @@ const DEFAULT_TITLE: Record<CalloutType, string> = {
 };
 
 const CALLOUT_TYPES: readonly CalloutType[] = ["note", "tip", "warning", "info", "danger"];
+
+const serialize: NonNullable<MarkdownCodec["serializer"]>["toMarkdown"] = (
+  element,
+  childrenStr
+) => {
+  const title = element.title
+    ? ` title="${element.title}"`
+    : ` title=${DEFAULT_TITLE[element.calloutType as CalloutType]}`;
+  const type = element.calloutType || "note";
+  return serializeContainerDirective(`${type}{${title}}`, childrenStr);
+};
 
 export const calloutCodec: MarkdownCodec = {
   type: "callout",
@@ -28,22 +39,10 @@ export const calloutCodec: MarkdownCodec = {
   ),
   serializer: {
     isBlock: true,
-    toMarkdown: (element, childrenStr) => {
-      const title = element.title
-        ? ` title="${element.title}"`
-        : ` title=${DEFAULT_TITLE[element.calloutType as CalloutType]}`;
-      const type = element.calloutType || "note";
-      return `:::${type}{${title}}\n${childrenStr}\n:::`;
-    },
-    toMarkdownStructured: (element, childrenStr) => {
-      const title = element.title
-        ? ` title="${element.title}"`
-        : ` title=${DEFAULT_TITLE[element.calloutType as CalloutType]}`;
-      const type = element.calloutType || "note";
-      return {
-        output: `:::${type}{${title}}\n${childrenStr}\n:::`,
-        childrenStart: { line: 1, ch: 0 },
-      };
-    },
+    toMarkdown: serialize,
+    toMarkdownStructured: (element, childrenStr, parent) => ({
+      output: serialize(element, childrenStr, parent),
+      childrenStart: { line: 1, ch: 0 },
+    }),
   },
 };

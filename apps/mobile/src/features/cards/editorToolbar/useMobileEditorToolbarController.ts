@@ -52,6 +52,7 @@ export type InsertSheetItemKind =
   | "check-list"
   | "divider"
   | "tabs"
+  | "columns"
   | "details"
   | "highlight-block"
   | "callout"

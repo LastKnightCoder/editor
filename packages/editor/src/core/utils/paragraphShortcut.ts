@@ -1,3 +1,4 @@
+import { allowsParagraphBlockInsertion } from "./insertElement";
 import { Editor, Element, Node, Range, type NodeEntry } from "slate";
 import type { FormattedText } from "../types/text";
 
@@ -7,6 +8,7 @@ export function getParagraphShortcutEntry(
   text: string
 ): NodeEntry<FormattedText> | undefined {
   if (!text.endsWith(" ") || !editor.selection || !Range.isCollapsed(editor.selection)) return;
+  if (!allowsParagraphBlockInsertion(editor)) return;
   const [paragraph] = Editor.nodes(editor, {
     match: node => Element.isElement(node) && node.type === "paragraph",
   });

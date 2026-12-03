@@ -1,3 +1,4 @@
+import { getAvailableBlockPanelItems } from "./blockPanelItems";
 import { createElement, Suspense, type ReactElement } from "react";
 import type {
   ContentResourceDeclarations,
@@ -9,7 +10,7 @@ import { ElementFrame } from "../components/ElementFrame";
 
 import type { EditorExtension, ElementBehaviors, ElementSpec } from "../api/extension";
 import { CommandRegistry, type EditorHotkey } from "../api/command";
-import { normalizeDragSpec, type ElementDragSpec } from "../api/drag";
+import { normalizeDragSpec, type BlockSideDropHandler, type ElementDragSpec } from "../api/drag";
 import type { ElementIngestSpec } from "../api/ingest";
 import type { MenuContributionSource } from "../menu/resolveMenu";
 import { elementTypesOf } from "../api/extension";
@@ -115,6 +116,8 @@ export class ExtensionAssembly {
   readonly menuSources: readonly MenuContributionSource[];
   /** 元素类型 → 拖拽声明；未收录的类型没有拖拽 chrome（BlockDragHost 查询） */
   readonly dragSpecs: ReadonlyMap<string, ElementDragSpec>;
+  /** 块左右边缘放置处理器（由布局扩展声明） */
+  readonly sideDropHandlers: readonly BlockSideDropHandler[];
   /** 内容注入声明（drop/paste 认领管线）；相同 accept 重复声明在构造时抛错 */
   readonly ingestSources: readonly IngestSource[];
   /** 本装配能渲染的元素类型（按扩展顺序） */
@@ -141,6 +144,7 @@ export class ExtensionAssembly {
     const hoveringBarElements: IConfigItem[] = [];
     const menuSources: MenuContributionSource[] = [];
     const dragSpecs = new Map<string, ElementDragSpec>();
+    const sideDropHandlers: BlockSideDropHandler[] = [];
     const ingestSources: IngestSource[] = [];
     const own = new Map<string, ElementBehaviorEntry>();
     const attached = new Map<string, ElementBehaviorEntry[]>();
@@ -155,6 +159,7 @@ export class ExtensionAssembly {
         }
         hoveringBarElements.push(...collected.toolbar);
         for (const [type, spec] of collected.dragSpecs) dragSpecs.set(type, spec);
+        sideDropHandlers.push(...collected.sideDropHandlers);
         for (const source of collected.ingest) ingestSources.push(source);
         if (collected.menu) {
           const types = elementTypesOf(extension);
@@ -265,6 +270,7 @@ export class ExtensionAssembly {
     this.hoveringBarElements = hoveringBarElements;
     this.menuSources = menuSources;
     this.dragSpecs = dragSpecs;
+    this.sideDropHandlers = sideDropHandlers;
     // 相同 accept 重复声明冒泡到 kit 创建处（对齐命令 id / 元素 type 的冲突检测），
     // 不让 per-extension 容错吞掉
     const acceptOwners = new Map<string, string>();
@@ -332,6 +338,7 @@ export class ExtensionAssembly {
       menu: extension.menu,
       menuFor: Object.entries(extension.menuFor ?? {}),
       dragSpecs,
+      sideDropHandlers: [...(extension.sideDrop ?? [])],
       ingest,
       renderers,
       behaviors,
@@ -357,10 +364,7 @@ export class ExtensionAssembly {
   getBlockPanelItems(editor: Editor): IBlockPanelListItem[] {
     return this.extensions.flatMap(extension => {
       try {
-        const { blockPanel } = extension;
-        return blockPanel
-          ? [...(typeof blockPanel === "function" ? blockPanel(editor) : blockPanel)]
-          : [];
+        return getAvailableBlockPanelItems(editor, extension);
       } catch (error) {
         console.error(`[editor] 扩展 "${extension.id}" 块菜单出错:`, error);
         return [];

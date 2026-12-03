@@ -1,3 +1,4 @@
+import { allowsParagraphBlockInsertion } from "@tau/editor/api";
 import { useCallback, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { EditorRef } from "@tau/editor";
 import {
@@ -126,6 +127,7 @@ export function useToolbarActions({
       } else if (actionId === "comment") {
         toggleComment(editor);
       } else if (isBlockAction(actionId)) {
+        if (!allowsParagraphBlockInsertion(editor)) return;
         if (actionId === "heading-one") {
           applyHeaderBlock(editor, 1);
         } else if (actionId === "heading-two") {
@@ -157,6 +159,7 @@ export function useToolbarActions({
       if (!editor) {
         return;
       }
+      if (!allowsParagraphBlockInsertion(editor)) return;
       applyHeaderBlock(editor, level);
       if (editor.selection) {
         lastSelectionRef.current = editor.selection;

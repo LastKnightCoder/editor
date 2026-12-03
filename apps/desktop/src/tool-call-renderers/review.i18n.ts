@@ -33,6 +33,8 @@ export function reviewSyntheticLabel(
       return t("review.synthetic.collapsed");
     case "list-icon":
       return t("review.synthetic.listIcon");
+    case "column-weight":
+      return t("review.synthetic.columnWeight", { before: display.before, after: display.after });
     case "highlight-color":
       return t("review.synthetic.color", {
         before: display.before || t("review.synthetic.default"),

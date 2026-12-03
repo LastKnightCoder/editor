@@ -1,3 +1,4 @@
+import { allowsParagraphBlockInsertion } from "../utils/insertElement";
 import { create } from "zustand";
 import { Editor } from "slate";
 
@@ -6,7 +7,7 @@ import { IBlockPanelListItem } from "../types";
 const getListAtLevel = (
   items: IBlockPanelListItem[],
   path: number[],
-  level: number,
+  level: number
 ): IBlockPanelListItem[] => {
   if (level <= 0) return items;
 
@@ -26,7 +27,7 @@ const getListAtLevel = (
 
 const getItemByPath = (
   items: IBlockPanelListItem[],
-  path: number[],
+  path: number[]
 ): IBlockPanelListItem | undefined => {
   if (path.length === 0) return undefined;
 
@@ -43,8 +44,7 @@ const getItemByPath = (
   return currentItem;
 };
 
-const getInitialActivePath = (items: IBlockPanelListItem[]) =>
-  items.length > 0 ? [0] : [];
+const getInitialActivePath = (items: IBlockPanelListItem[]) => (items.length > 0 ? [0] : []);
 
 type InteractionMode = "keyboard" | "pointer";
 
@@ -99,14 +99,12 @@ const useBlockPanelStore = create<IState & IActions>((set, get) => ({
     }
 
     // 递归搜索，扁平化显示所有匹配的叶子节点
-    const flattenAndFilter = (
-      items: IBlockPanelListItem[],
-    ): IBlockPanelListItem[] => {
+    const flattenAndFilter = (items: IBlockPanelListItem[]): IBlockPanelListItem[] => {
       const result: IBlockPanelListItem[] = [];
 
-      items.forEach((item) => {
+      items.forEach(item => {
         const matches =
-          item.keywords.some((keyword) => keyword.includes(searchText)) ||
+          item.keywords.some(keyword => keyword.includes(searchText)) ||
           item.title.includes(searchText) ||
           item.description.includes(searchText);
 
@@ -152,10 +150,7 @@ const useBlockPanelStore = create<IState & IActions>((set, get) => ({
       return;
     }
 
-    const currentIndex = Math.min(
-      activePath[level] ?? 0,
-      currentList.length - 1,
-    );
+    const currentIndex = Math.min(activePath[level] ?? 0, currentList.length - 1);
     const nextIndex = next
       ? (currentIndex + 1) % currentList.length
       : (currentIndex + currentList.length - 1) % currentList.length;
@@ -177,6 +172,10 @@ const useBlockPanelStore = create<IState & IActions>((set, get) => ({
     }
 
     if (item.onClick) {
+      if (item.requiresBlockInsertion && !allowsParagraphBlockInsertion(editor)) {
+        reset();
+        return;
+      }
       const deleteCount = inputValue.length;
       for (let i = 0; i < deleteCount; i++) {
         editor.deleteBackward("character");
@@ -209,8 +208,7 @@ const useBlockPanelStore = create<IState & IActions>((set, get) => ({
   setActivePath: (path: number[]) => {
     const { activePath } = get();
     const isSameLength = path.length === activePath.length;
-    const isSame =
-      isSameLength && path.every((value, index) => value === activePath[index]);
+    const isSame = isSameLength && path.every((value, index) => value === activePath[index]);
 
     if (isSame) return;
 

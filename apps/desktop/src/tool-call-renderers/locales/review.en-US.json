@@ -85,6 +85,7 @@
   "review.synthetic.type": "Type: {{before}} -> {{after}}",
   "review.synthetic.title": "Title: {{before}} -> {{after}}",
   "review.synthetic.callout": "Callout properties changed: {{changes}}",
+  "review.synthetic.columnWeight": "Column weight {{before}} → {{after}}",
   "review.synthetic.color": "Highlight color changed: {{before}} -> {{after}}",
   "review.synthetic.listIcon": "List item icon changed",
   "review.synthetic.language": "Language: {{before}} -> {{after}}",

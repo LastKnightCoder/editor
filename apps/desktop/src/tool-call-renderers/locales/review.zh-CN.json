@@ -80,6 +80,7 @@
   "review.synthetic.type": "类型：{{before}} -> {{after}}",
   "review.synthetic.title": "标题：{{before}} -> {{after}}",
   "review.synthetic.callout": "Callout 属性已修改：{{changes}}",
+  "review.synthetic.columnWeight": "列宽权重 {{before}} → {{after}}",
   "review.synthetic.color": "高亮块颜色已修改：{{before}} -> {{after}}",
   "review.synthetic.listIcon": "列表项图标已修改",
   "review.synthetic.language": "语言：{{before}} -> {{after}}",

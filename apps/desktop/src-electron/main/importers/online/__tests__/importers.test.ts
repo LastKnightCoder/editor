@@ -127,6 +127,14 @@ it("reads nested Notion block and data-source pages, preserves styled native tab
       true,
       false,
     ]);
+    expect(nodes(root.body.nodes, "columns")).toMatchObject([
+      {
+        children: [
+          { type: "column", weight: 1.5, children: [{ children: [{ text: "左栏" }] }] },
+          { type: "column", weight: 0.5, children: [{ children: [{ text: "右栏" }] }] },
+        ],
+      },
+    ]);
     expect(nodes(root.body.nodes, "table-cell")).toHaveLength(4);
     expect(nodes(root.body.nodes, "block-math")[0].tex).toBe("E = mc^2");
     expect(nodes(root.body.nodes, "formatted").some(item => item.bold)).toBe(true);

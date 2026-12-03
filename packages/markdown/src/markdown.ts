@@ -250,7 +250,8 @@ const markdownToDescendant = (
     if (customContainerHandler) {
       return customContainerHandler(node.attributes || {});
     }
-    return null;
+    const handlers = parseContext.containerDirectives;
+    return Object.hasOwn(handlers, node.name) ? handlers[node.name](node) : null;
   }
 
   if (node.type === "text") {
@@ -308,6 +309,7 @@ export interface ImportFromMarkdownOptions {
 interface MarkdownParseContext {
   textRegistry: MarkdownTextRegistry;
   footnoteDefinitions: Map<string, string>;
+  containerDirectives: NonNullable<MarkdownCodec["containerDirectives"]>;
   customDirectiveHandlers: Map<string, CustomDirectiveHandler>;
   /** 位置映射只记元素级范围的类型 */
   voidTypes: ReadonlySet<string>;
@@ -330,6 +332,7 @@ interface MarkdownParseContext {
 /** 处理器级配置：宿主 codec 合并后的结果（框架不自带任何元素类型） */
 export interface ImportConfig {
   textRegistry: MarkdownTextRegistry;
+  containerDirectives?: MarkdownCodec["containerDirectives"];
   directives: Record<string, CustomDirectiveHandler>;
   voidTypes: ReadonlySet<string>;
   blockTypes: ReadonlySet<string>;
@@ -361,6 +364,7 @@ const withParseContext = <T>(
     textRegistry: config.textRegistry,
     footnoteDefinitions: new Map(),
     // 调用时传入的 customDirectives 覆盖处理器级 codec
+    containerDirectives: config.containerDirectives ?? {},
     customDirectiveHandlers: new Map(
       Object.entries({ ...config.directives, ...options?.customDirectives })
     ),

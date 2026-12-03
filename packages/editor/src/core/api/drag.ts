@@ -1,9 +1,26 @@
-import type { Element } from "slate";
+import type { Editor, Element, Path } from "slate";
 
 /**
  * 拖拽声明（01 §5.4）：知识归属容器——块自己声明可拖性与放置谓词，
  * 内核（BlockDragHost）统一渲染手柄 / 插入线 / 悬停标记，块组件只渲染内容。
  */
+
+export type BlockDropSide = "left" | "right";
+
+export interface BlockSideDropContext {
+  editor: Editor;
+  dragElement: Element;
+  dragPath: Path;
+  dropElement: Element;
+  dropPath: Path;
+  side: BlockDropSide;
+}
+
+/** 块左右边缘放置处理器：由布局类扩展声明，内核仅负责热区判定与竖向指示线渲染。 */
+export interface BlockSideDropHandler {
+  canDrop(ctx: BlockSideDropContext): boolean;
+  drop(ctx: BlockSideDropContext): boolean;
+}
 
 export interface ElementDragSpec {
   /** 自身可拖（显示手柄）；false 时本块仅作为放置目标参与 */

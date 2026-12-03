@@ -1,0 +1,88 @@
+/* 平行布局（多列）：常态无背景、无边框、无列头，仅悬停列间缝隙显现 2px 调宽线 */
+.ed-columns {
+  display: flex;
+  align-items: stretch;
+  --ed-column-gap: max(32px, calc(1.25em + 12px));
+  gap: var(--ed-column-gap);
+  width: 100%;
+  min-width: 0;
+  margin: 0.25em 0;
+}
+
+.ed-column {
+  position: relative;
+  min-width: 0;
+}
+
+/* 第一列左侧无列间缝隙；其余列在 32px 缝隙左半区放 12px 静默调宽热区，右半区留给块 ⋮⋮ 手柄避让 */
+.ed-column:first-child > .ed-column-gutter {
+  display: none;
+}
+
+.ed-column-gutter {
+  position: absolute;
+  left: calc(-1 * var(--ed-column-gap));
+  top: 0;
+  bottom: 0;
+  width: 12px;
+  cursor: col-resize;
+  user-select: none;
+  display: flex;
+  justify-content: center;
+  z-index: 4;
+}
+
+.ed-column-gutter::before {
+  content: "";
+  width: 2px;
+  margin: 2px 0;
+  border-radius: 2px;
+  background-color: transparent;
+  transition:
+    background-color var(--tau-dur-fast, 160ms) var(--tau-ease-out, ease),
+    width var(--tau-dur-fast, 160ms) var(--tau-ease-out, ease);
+}
+
+.ed-column-gutter:hover::before {
+  background-color: var(--ed-border);
+}
+
+body:has(.ed-column-gutter[data-resizing="true"]) {
+  cursor: col-resize;
+}
+
+.ed-column-gutter[data-resizing="true"]::before {
+  background-color: var(--ed-text-secondary);
+}
+
+.ed-column-gutter[data-snapped="true"]::before {
+  width: 2.5px;
+  background-color: var(--ed-accent);
+}
+
+/* 触屏端与窄屏视口自动纵向堆叠，不修改底层列宽权重 */
+.ed-columns[data-touch="true"] {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ed-columns[data-touch="true"] > .ed-column {
+  flex: none !important;
+  width: 100%;
+}
+
+@media (max-width: 640px) {
+  .ed-columns {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .ed-columns > .ed-column {
+    flex: none !important;
+    width: 100%;
+  }
+
+  .ed-column-gutter {
+    display: none;
+  }
+}

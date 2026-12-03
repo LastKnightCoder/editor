@@ -8,8 +8,14 @@ import useDragAndDrop from "../../hooks/useDragAndDrop";
 import { useDragHandlerMenu } from "../../hooks/useDragHandlerMenu";
 import { useTouchInteraction } from "../../services/interaction";
 import EditorContextMenu from "../EditorContextMenu";
-import type { ElementDragSpec } from "../../api/drag";
-import { BLOCK_DRAG_GROUP, DragHandle, DropIndicator, dimWhileDragging } from ".";
+import type { BlockSideDropHandler, ElementDragSpec } from "../../api/drag";
+import {
+  BLOCK_DRAG_GROUP,
+  DragHandle,
+  DropIndicator,
+  SideDropIndicator,
+  dimWhileDragging,
+} from ".";
 import { ShowDragHandleContext } from "./context";
 
 /**
@@ -22,22 +28,26 @@ function BlockDragHostInner({
   element,
   dragSpec,
   dragSpecs,
+  sideDropHandlers,
   children,
 }: {
   element: Element;
   dragSpec: ElementDragSpec;
   dragSpecs: ReadonlyMap<string, ElementDragSpec>;
+  sideDropHandlers?: readonly BlockSideDropHandler[];
   children: ReactNode;
 }) {
   const editor = useSlateStatic();
   const readOnly = useReadOnly();
   const showDragHandle = useContext(ShowDragHandleContext);
 
-  const { drag, drop, isDragging, isBefore, isOverCurrent, canDrop, canDrag } = useDragAndDrop({
-    element,
-    dragSpec,
-    dragSpecs,
-  });
+  const { drag, drop, isDragging, isBefore, dropSide, isOverCurrent, canDrop, canDrag } =
+    useDragAndDrop({
+      element,
+      dragSpec,
+      dragSpecs,
+      sideDropHandlers,
+    });
   const { menuProps, dragHandlerProps } = useDragHandlerMenu({ element, editor });
 
   const dropActive = isOverCurrent && canDrop;
@@ -47,7 +57,8 @@ function BlockDragHostInner({
       ref={drop}
       className={cn("relative", BLOCK_DRAG_GROUP, dimWhileDragging(isDragging || dropActive))}
     >
-      <DropIndicator active={dropActive} before={isBefore} />
+      <DropIndicator active={dropActive && dropSide === null} before={isBefore} />
+      <SideDropIndicator active={dropActive && dropSide !== null} side={dropSide ?? "left"} />
       {children}
       {canDrag && showDragHandle && (
         <>
@@ -75,7 +86,12 @@ export function BlockDragHost({ element, children }: { element: Element; childre
   const dragSpec = dragSpecs?.get(element.type);
   if (touch || !dragSpec || !dragSpecs) return <>{children}</>;
   return (
-    <BlockDragHostInner element={element} dragSpec={dragSpec} dragSpecs={dragSpecs}>
+    <BlockDragHostInner
+      element={element}
+      dragSpec={dragSpec}
+      dragSpecs={dragSpecs}
+      sideDropHandlers={kit?.assembly.sideDropHandlers}
+    >
       {children}
     </BlockDragHostInner>
   );

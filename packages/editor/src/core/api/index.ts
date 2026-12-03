@@ -62,6 +62,13 @@ export {
   type EditorMenuContribution,
   type MenuValue,
 } from "./menu";
+export type {
+  BlockDropSide,
+  BlockSideDropContext,
+  BlockSideDropHandler,
+  ElementDrag,
+  ElementDragSpec,
+} from "./drag";
 
 // 服务：扩展只经服务访问宿主能力，不碰宿主全局对象
 export {
@@ -86,6 +93,7 @@ export { useEditorTheme, type EditorTheme } from "../theme/context";
 export type { ThemeService, EditorThemeMode } from "../theme/ThemeService";
 
 // 块菜单 / 工具条条目的形状
+export { getAvailableBlockPanelItems } from "../kit/blockPanelItems";
 export type { IBlockPanelListItem, IConfigItem } from "../types";
 
 // 扩展行为引用目标元素的类型
@@ -95,6 +103,7 @@ export type { CustomElement, InlineElement, BlockElement } from "../types/custom
 export {
   setOrInsertNode,
   canSetOrInsertNode,
+  allowsParagraphBlockInsertion,
   focusInsertedPreviewElement,
 } from "../utils/insertElement";
 export { default as ElementMenu, type ElementMenuProps } from "../components/ElementMenu";

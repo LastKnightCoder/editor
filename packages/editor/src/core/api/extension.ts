@@ -7,7 +7,7 @@ import type { Plugin } from "../utils/plugin";
 import type { IBlockPanelListItem, IConfigItem } from "../types";
 import type { EditorCommand, EditorHotkey } from "./command";
 import type { EditorMenuContribution } from "./menu";
-import type { ElementDrag } from "./drag";
+import type { BlockSideDropHandler, ElementDrag } from "./drag";
 import type { ElementIngestSpec } from "./ingest";
 import type { ElementCopy } from "./copy";
 import type { DecorationSpec, MarkSpec } from "./marks";
@@ -73,6 +73,10 @@ export interface ElementSpec<E extends Element = Element> {
   isVoid?: boolean;
   /** 后代的方向键/退格导航由领域接管，核心不执行默认相邻块导航。 */
   isolateBlockNavigation?: boolean;
+  /** 直属段落承担固定结构角色，不能用通用块插入操作替换或拆分。 */
+  fixedParagraphBody?: boolean;
+  /** 此元素的结构修复要提交到共享正文，远端投影阶段保留共享树的父子关系。 */
+  needsSharedStructureRepair?(editor: Editor, entry: NodeEntry<E>): boolean;
   /** 判定源码等非 children 内容是否为空；未声明时内核不推断扩展私有字段 */
   isEmpty?: (element: E, context: ElementEmptyContext) => boolean;
   /** 渲染组件，可以是 `lazy()`：加载期间内核显示保留结构的空壳 */
@@ -121,11 +125,12 @@ export interface EditorExtension {
   readonly menu?: EditorMenuContribution;
   /** 贡献到指定源类型的菜单；不改变 menu 默认归属自身元素的规则。 */
   readonly menuFor?: Readonly<Record<string, EditorMenuContribution>>;
-  /**
-   * 挂到**其他**元素类型上的行为，给「在别的元素里触发、产出本元素」的场景，
+  /** 挂到**其他**元素类型上的行为，给「在别的元素里触发、产出本元素」的场景，
    * 典型是快捷语法（段落里输入 `---` 回车变分割线）。与该类型自身的行为按扩展顺序一起分发。
    */
   readonly behaviorsFor?: Readonly<Record<string, ElementBehaviors>>;
+  /** 块左右边缘放置处理器（如并列分栏），内核不感知具体布局节点类型。 */
+  readonly sideDrop?: readonly BlockSideDropHandler[];
   /**
    * @internal 受信任层（ER-005）：原始 Slate 插件，只给内核内置扩展表达声明式写不出的跨节点逻辑。
    * 将来开放第三方时不进公开类型。

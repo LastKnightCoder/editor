@@ -1,9 +1,11 @@
+import { allowsParagraphBlockInsertion } from "@tau/editor/api";
 import { useCallback, type RefObject } from "react";
 import type { EditorRef } from "@tau/editor";
 import { Range, type BaseSelection } from "slate";
 
 import {
   getBlockKindAt,
+  isBlockAction,
   getSelectionMarks,
   isActionSelectionRequired,
   isToolbarActionActive,
@@ -35,12 +37,17 @@ export function useToolbarSelectionQueries({
       if (!editor) {
         return true;
       }
+      if (
+        isBlockAction(actionId) &&
+        !allowsParagraphBlockInsertion(editor, activePanel ? panelSelection : editor.selection)
+      )
+        return true;
       if (!isActionSelectionRequired(actionId)) {
         return false;
       }
       return !editor.selection || Range.isCollapsed(editor.selection);
     },
-    [editorRef, selectionVersion]
+    [editorRef, selectionVersion, activePanel, panelSelection]
   );
 
   const isActionActive = useCallback(

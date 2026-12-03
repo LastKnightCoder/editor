@@ -1,6 +1,15 @@
-import { Editor, NodeEntry, Path, Range, Element as SlateElement, Transforms } from "slate";
+import {
+  Editor,
+  Node,
+  Text,
+  NodeEntry,
+  Path,
+  Range,
+  Element as SlateElement,
+  Transforms,
+} from "slate";
 
-import type { ElementBehaviors } from "@tau/editor/api";
+import { createParagraph, type ElementBehaviors } from "@tau/editor/api";
 import { mergeConsecutiveLists } from "../../normalization";
 import type { CheckListElement, CheckListItemElement, ParagraphElement } from "../../types";
 import {
@@ -259,34 +268,28 @@ const normalizeContainer: ElementBehaviors<CheckListElement>["normalize"] = (
   editor,
   [node, path]
 ) => {
-  const children = node.children;
+  const children: Node[] = node.children;
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
-    if (child.type !== "check-list-item") {
-      // 如果是 paragraph 节点，则转换为 check-list-item，否则删除
-      if (child.type === "paragraph") {
-        Transforms.wrapNodes(
-          editor,
-          {
-            type: "check-list-item",
-            checked: false,
-            children: [child as unknown as ParagraphElement],
-          },
-          { at: [...path, i] }
-        );
-        return true;
-      } else {
-        Transforms.removeNodes(editor, { at: [...path, i] });
-        return true;
-      }
+    if (child.type === "check-list-item") continue;
+    const at = [...path, i];
+    if (Text.isText(child) && child.text === "" && children.length === 1) {
+      Transforms.removeNodes(editor, { at: path });
+    } else if (Text.isText(child) || (SlateElement.isElement(child) && editor.isInline(child))) {
+      Transforms.wrapNodes(editor, createParagraph(), { at });
+    } else if (child.type === "paragraph") {
+      Transforms.wrapNodes(
+        editor,
+        { type: "check-list-item", checked: false, children: [createParagraph()] },
+        { at }
+      );
+    } else {
+      Transforms.liftNodes(editor, { at, voids: true });
     }
+    return true;
   }
-
-  // 如果check-list没有子节点，则移除它
-  if (children.length === 0) {
-    Transforms.removeNodes(editor, {
-      at: path,
-    });
+  if (!children.length) {
+    Transforms.removeNodes(editor, { at: path });
     return true;
   }
   return mergeConsecutiveLists(editor, node, path);
@@ -303,71 +306,68 @@ const normalizeItem: ElementBehaviors<CheckListItemElement>["normalize"] = (
     return true;
   }
 
-  const children = node.children;
-
-  // @ts-ignore
-  if (children.length === 0 || (children.length >= 1 && children[0].type !== "paragraph")) {
-    Transforms.removeNodes(editor, { at: path });
+  const children: Node[] = node.children;
+  if (children[0]?.type !== "paragraph") {
+    const first = children[0];
+    const paragraphIndex = children.findIndex(child => child.type === "paragraph");
+    if (paragraphIndex > 0) {
+      Transforms.moveNodes(editor, { at: [...path, paragraphIndex], to: [...path, 0] });
+    } else if (
+      first &&
+      (Text.isText(first) || (SlateElement.isElement(first) && editor.isInline(first)))
+    ) {
+      Transforms.wrapNodes(editor, createParagraph(), { at: [...path, 0] });
+    } else {
+      Transforms.insertNodes(editor, createParagraph(), { at: [...path, 0] });
+    }
     return true;
   }
 
-  if (needsNewTaskId(editor, node.taskId, path)) {
-    if (normalizeTaskIds(editor)) return true;
+  if (needsNewTaskId(editor, node.taskId, path) && normalizeTaskIds(editor)) return true;
+  if (children[1]?.type === "paragraph") {
+    // 回车拆段时，原任务及其子任务跟随后半段。
+    Editor.withoutNormalizing(editor, () => {
+      Transforms.insertNodes(
+        editor,
+        { type: "check-list-item", checked: false, children: [createParagraph()] },
+        { at: path }
+      );
+      Transforms.moveNodes(editor, { at: [...Path.next(path), 0], to: [...path, 0] });
+      Transforms.removeNodes(editor, { at: [...path, 1] });
+    });
+    return true;
   }
-
-  if (children.length >= 2) {
-    // 收集所有 paragraph 节点和 check-list 节点：找到第一个 check-list 前的所有 paragraph，后面的忽略
-    const paragraphNodes: ParagraphElement[] = [];
-    let checkListNode: CheckListElement | null = null;
-
-    for (let i = 0; i < children.length; i++) {
-      if (children[i].type === "paragraph") {
-        paragraphNodes.push(children[i] as unknown as ParagraphElement);
-      } else if (children[i].type === "check-list") {
-        checkListNode = children[i] as unknown as CheckListElement;
-        break;
-      }
-    }
-
-    if (paragraphNodes.length > 0) {
-      if (paragraphNodes.length === 1) {
-        // 否则会无限循环
-        return true;
-      }
-      editor.withoutNormalizing(() => {
-        const newCheckListItems: CheckListItemElement[] = [];
-        for (let i = 0; i < paragraphNodes.length - 1; i++) {
-          newCheckListItems.push({
-            type: "check-list-item",
-            checked: false,
-            children: [paragraphNodes[i]],
-          });
-        }
-
-        for (let i = 0; i < paragraphNodes.length - 1; i++) {
-          Transforms.removeNodes(editor, { at: [...path, i] });
-        }
-
-        const newChildren = checkListNode
-          ? [paragraphNodes[paragraphNodes.length - 1], checkListNode]
-          : [paragraphNodes[paragraphNodes.length - 1]];
-
-        Transforms.setNodes(
-          editor,
-          {
-            children: newChildren,
-          },
-          { at: path }
-        );
-
-        Transforms.insertNodes(editor, newCheckListItems, { at: path });
-      });
-      return true;
+  const extra = children.findIndex(
+    (child, i) => i > 0 && !(i === 1 && child.type === "check-list")
+  );
+  if (extra >= 0) {
+    const at = [...path, extra];
+    const child = children[extra];
+    if (Text.isText(child) || (SlateElement.isElement(child) && editor.isInline(child))) {
+      Transforms.wrapNodes(editor, createParagraph(), { at });
+    } else if (children[extra].type === "check-list" && children[1].type === "check-list") {
+      Transforms.mergeNodes(editor, { at });
     } else {
-      // 如果没有 paragraph 节点，则删除此节点
-      Transforms.removeNodes(editor, { at: path });
-      return true;
+      // 从外层列表之后接续保留不兼容块，移动节点保留其协作身份。
+      const outer = Editor.above(editor, {
+        at: path,
+        mode: "highest",
+        match: n => SlateElement.isElement(n) && n.type === "check-list",
+      });
+      if (!outer) return false;
+      const excess = children.slice(extra);
+      Editor.withoutNormalizing(editor, () => {
+        for (let i = excess.length - 1; i >= 0; i--) {
+          if (children[extra + i].type !== "check-list")
+            Transforms.moveNodes(editor, {
+              at: [...path, extra + i],
+              to: Path.next(outer[1]),
+              voids: true,
+            });
+        }
+      });
     }
+    return true;
   }
   return false;
 };

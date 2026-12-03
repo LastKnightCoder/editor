@@ -2,6 +2,7 @@ import { bindEditorI18n } from "../i18n-runtime";
 import { EditorText, useEditorI18nRuntime } from "../i18n";
 import { IEditorTextFields } from "../../source-contracts";
 import { createLocalTextFields } from "./kit/localTextFields";
+import { withParagraphBodyInsertion } from "./utils/insertElement";
 import { bindElementDefinitions } from "./api/elementVersions";
 import {
   useCallback,
@@ -348,6 +349,7 @@ const Index = memo(
       initializeSubmissionScope(slateEditor);
       const definitions = assembly.extensions.flatMap(extension => extension.elements ?? []);
       bindElementDefinitions(slateEditor, definitions);
+      withParagraphBodyInsertion(slateEditor);
       const localFields = initialBinding
         ? undefined
         : createLocalTextFields(slateEditor, definitions);

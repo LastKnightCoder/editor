@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { currentElementDefinition, registerUndoStepSplitter } from "@tau/editor/core";
 import {
   Editor,
   Element,
@@ -264,8 +265,75 @@ export function withNodeTree<T extends Editor>(
     }
     return true;
   };
+  const repairOrigin = {};
+  const repairPaths = new Map<string, import("slate").PathRef>();
+  let repairing = false;
+  let scheduledRepair = false;
+  registerUndoStepSplitter(
+    editor,
+    () => history.stopCapturing(),
+    run => tree.doc.transact(run, origin)
+  );
+
+  const releaseRepairs = () => {
+    const paths = [...repairPaths.values()];
+    repairPaths.clear();
+    return paths;
+  };
+
+  const repairSharedStructure = () => {
+    scheduledRepair = false;
+    const paths = releaseRepairs();
+    try {
+      if (
+        !connected ||
+        disposed ||
+        tree.isDisposed ||
+        configuration.readonly ||
+        configuration.canWrite?.() === false
+      )
+        return;
+      repairing = true;
+      tree.doc.transact(() => {
+        for (const ref of paths) {
+          const path = ref.current;
+          if (path && Node.has(editor, path) && editablePath(path)) {
+            editor.normalizeNode(Editor.node(editor, path), {});
+          }
+        }
+      }, repairOrigin);
+    } catch (error) {
+      notifierOf(editor).error(error instanceof Error ? error.message : String(error));
+    } finally {
+      repairing = false;
+      paths.forEach(ref => ref.unref());
+    }
+  };
+  function deferSharedNormalization(node: Element, path: Path): boolean {
+    const definition =
+      configuration.resolveVersion?.(node)?.element ?? currentElementDefinition(editor, node.type);
+    if (!definition?.needsSharedStructureRepair) return false;
+    if (configuration.readonly || configuration.canWrite?.() === false) return true;
+    const id = nodeIdentity(node);
+    if (id && !repairPaths.has(id) && definition.needsSharedStructureRepair(editor, [node, path])) {
+      repairPaths.set(id, Editor.pathRef(editor, path));
+      if (!scheduledRepair) {
+        scheduledRepair = true;
+        queueMicrotask(repairSharedStructure);
+      }
+    }
+    return true;
+  }
+
   editor.normalizeNode = (entry, options) => {
     if (!editablePath(entry[1])) return;
+    const [node, path] = entry;
+    if (
+      (projecting || configuration.readonly) &&
+      Element.isElement(node) &&
+      deferSharedNormalization(node, path)
+    )
+      return;
     // 只读规范化只整理 Slate 投影，不能写回节点树或新增撤销记录。
     const wasProjecting = projecting;
     if (configuration.readonly) projecting = true;
@@ -357,7 +425,14 @@ export function withNodeTree<T extends Editor>(
     }
   };
   const refresh = (transaction: Y.Transaction) => {
-    if (!connected || disposed || tree.isDisposed || transaction.origin === origin) return;
+    if (
+      !connected ||
+      disposed ||
+      tree.isDisposed ||
+      transaction.origin === origin ||
+      transaction.origin === repairOrigin
+    )
+      return;
     const changes = tree.transactionChanges(transaction);
     if (!changes) return;
     projecting = true;
@@ -450,17 +525,18 @@ export function withNodeTree<T extends Editor>(
         marks: properties(Node.get(editor, operation.path) as Descendant),
       };
     })();
+    const writeOrigin = repairing ? repairOrigin : origin;
     const write = (tree: NodeTree) => {
       if (textEdit) {
         const { nodeId, offset, text, marks } = textEdit;
-        if (textEdit.action === "insert") tree.insertText(nodeId, offset, text, origin, marks);
-        else tree.deleteText(nodeId, offset, text.length, origin);
+        if (textEdit.action === "insert") tree.insertText(nodeId, offset, text, writeOrigin, marks);
+        else tree.deleteText(nodeId, offset, text.length, writeOrigin);
         return;
       }
       if (operation.type === "insert_node" && Element.isElement(operation.node)) {
         const location = context(operation.path);
         const node = operation.node;
-        tree.insertNode(node as ContentNode, location.parent, location.offset, origin, true);
+        tree.insertNode(node as ContentNode, location.parent, location.offset, writeOrigin, true);
         operation = { ...operation, node };
       } else if (operation.type === "move_node") {
         const move = operation;
@@ -482,12 +558,12 @@ export function withNodeTree<T extends Editor>(
             destination.parent,
             offset,
             node.text.length,
-            origin
+            writeOrigin
           );
         } else {
           const id = nodeIdentity(node);
           if (!id) throw new Error("不能移动无身份节点");
-          tree.moveNode(id, destination.parent, offset, origin);
+          tree.moveNode(id, destination.parent, offset, writeOrigin);
         }
       } else if (operation.type !== "set_selection") {
         const location = context(operation.path);
@@ -496,18 +572,24 @@ export function withNodeTree<T extends Editor>(
         ) as Descendant;
         if (operation.type === "insert_node" && Text.isText(node)) {
           if (!location.parent) throw new Error("正文根不能直接插入文本");
-          tree.insertText(location.parent, location.offset, node.text, origin, properties(node));
+          tree.insertText(
+            location.parent,
+            location.offset,
+            node.text,
+            writeOrigin,
+            properties(node)
+          );
         } else if (operation.type === "remove_node") {
           if (Text.isText(node)) {
             if (!location.parent) throw new Error("正文根不能直接删除文本");
-            tree.deleteText(location.parent, location.offset, node.text.length, origin);
+            tree.deleteText(location.parent, location.offset, node.text.length, writeOrigin);
           } else {
             const observed = [...Node.elements(node)].map(([element]) => {
               const id = nodeIdentity(element);
               if (!id) throw new Error("删除节点缺少稳定身份");
               return id;
             });
-            tree.removeNodes(observed, origin);
+            tree.removeNodes(observed, writeOrigin);
           }
         } else if (operation.type === "set_node") {
           if (Element.isElement(node)) {
@@ -521,13 +603,13 @@ export function withNodeTree<T extends Editor>(
               const target = configuration.currentContract?.(nextType);
               if (!target) throw new Error("目标节点版本不可用");
               const previous = (node as unknown as Record<string, unknown>)[NODE_CONTRACT_PROPERTY];
-              tree.convertNode(requireIdentity(node), target, changes, origin);
+              tree.convertNode(requireIdentity(node), target, changes, writeOrigin);
               operation = {
                 ...operation,
                 properties: { ...operation.properties, [NODE_CONTRACT_PROPERTY]: previous },
                 newProperties: { ...operation.newProperties, [NODE_CONTRACT_PROPERTY]: target },
               } as unknown as Operation;
-            } else tree.setProperties(requireIdentity(node), changes, origin);
+            } else tree.setProperties(requireIdentity(node), changes, writeOrigin);
           } else {
             if (!location.parent) throw new Error("正文根不能格式化文本");
             // Slate 省略已删除的标记，Yjs 需要用 null 显式清除。
@@ -537,7 +619,7 @@ export function withNodeTree<T extends Editor>(
                 Object.entries(operation.newProperties).map(([key, value]) => [key, value ?? null])
               ),
             };
-            tree.formatText(location.parent, location.offset, node.text.length, marks, origin);
+            tree.formatText(location.parent, location.offset, node.text.length, marks, writeOrigin);
           }
         } else if (operation.type === "split_node" && Element.isElement(node)) {
           const id = splitIdentity;
@@ -545,7 +627,7 @@ export function withNodeTree<T extends Editor>(
           const offset = node.children
             .slice(0, operation.position)
             .reduce((sum, child) => sum + width(child), 0);
-          tree.splitNode(requireIdentity(node), offset, next, origin);
+          tree.splitNode(requireIdentity(node), offset, next, writeOrigin);
           operation = {
             ...operation,
             properties: { ...operation.properties, collabId: id },
@@ -559,16 +641,16 @@ export function withNodeTree<T extends Editor>(
                   requireIdentity(node),
                   mergeContract,
                   { type: previous.type },
-                  origin
+                  writeOrigin
                 );
-              tree.mergeNodes(requireIdentity(node), requireIdentity(previous), origin);
-            }, origin);
+              tree.mergeNodes(requireIdentity(node), requireIdentity(previous), writeOrigin);
+            }, writeOrigin);
           } else if (Text.isText(node) && Text.isText(previous) && location.parent) {
             const marks = {
               ...Object.fromEntries(Object.keys(properties(node)).map(key => [key, null])),
               ...properties(previous),
             };
-            tree.formatText(location.parent, location.offset, node.text.length, marks, origin);
+            tree.formatText(location.parent, location.offset, node.text.length, marks, writeOrigin);
           }
         }
       }
@@ -576,7 +658,7 @@ export function withNodeTree<T extends Editor>(
     if (operation.type !== "set_selection") {
       if (configuration.mutate) {
         try {
-          configuration.mutate(write, origin, textEdit);
+          configuration.mutate(write, writeOrigin, textEdit);
         } catch (error) {
           projecting = true;
           try {
@@ -604,6 +686,12 @@ export function withNodeTree<T extends Editor>(
       projecting = Boolean(configuration.readonly);
       try {
         if (configuration.normalizeOnConnect !== false) Editor.normalize(editor, { force: true });
+        else if (!configuration.readonly && configuration.canWrite?.() !== false) {
+          // 离线合并可能在没有可写视图时发生，连接时仅检查声明了共享树约束的元素。
+          for (const [element, path] of Node.elements(editor)) {
+            if (Element.isElement(element)) deferSharedNormalization(element, path);
+          }
+        }
       } finally {
         projecting = false;
       }
@@ -627,6 +715,7 @@ export function withNodeTree<T extends Editor>(
     editor.flushNodeTreeInputs();
     tree.doc.off("afterTransaction", refresh);
     connected = false;
+    releaseRepairs().forEach(ref => ref.unref());
     releaseOrigin?.();
     releaseOrigin = undefined;
     history.stopCapturing();

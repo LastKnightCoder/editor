@@ -78,5 +78,28 @@ export function DropIndicator({ active, before, className }: DropIndicatorProps)
   );
 }
 
+export interface SideDropIndicatorProps {
+  active: boolean;
+  side: "left" | "right";
+  className?: string;
+}
+
+/** 拖拽经过块左右边缘时的竖向 accent 插入线；父元素需 position: relative */
+export function SideDropIndicator({ active, side, className }: SideDropIndicatorProps): ReactNode {
+  if (!active) return null;
+  return (
+    <div
+      contentEditable={false}
+      aria-hidden
+      data-drop-indicator={side}
+      className={cn(
+        "pointer-events-none absolute inset-y-0 z-10 w-[3px] rounded-full bg-[var(--ed-accent-text)]",
+        side === "left" ? "-left-[8px]" : "-right-[8px]",
+        className
+      )}
+    />
+  );
+}
+
 /** 拖拽源 / 放置目标的半透明（原 .dragging / .drop 的 opacity: 0.5） */
 export const dimWhileDragging = (dragging: boolean) => (dragging ? "opacity-50" : undefined);

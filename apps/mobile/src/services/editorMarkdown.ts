@@ -1,5 +1,6 @@
 import { blockquoteCodec } from "@tau/editor/extensions/blockquote/markdown";
 import { calloutCodec } from "@tau/editor/extensions/callout/markdown";
+import { columnsMarkdownCodecs } from "@tau/editor/extensions/columns/markdown";
 import { detailCodec } from "@tau/editor/extensions/detail/markdown";
 import { highlightBlockCodec } from "@tau/editor/extensions/highlight-block/markdown";
 import { tableMarkdownCodecs } from "@tau/editor/extensions/table/markdown";
@@ -29,6 +30,7 @@ export const mobileCodecComposition = [
   ...editorMarkdownCodecs,
   blockquoteCodec,
   calloutCodec,
+  ...columnsMarkdownCodecs,
   detailCodec,
   highlightBlockCodec,
   ...tableMarkdownCodecs,
