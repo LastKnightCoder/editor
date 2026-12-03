@@ -327,6 +327,11 @@ class LocalNotifyPlugin: Plugin, UNUserNotificationCenterDelegate {
     invoke.resolve()
   }
 
+  /// 安卓端实时横幅命令在 iOS 上留空实现，后续接入 Live Activities 时替换
+  @objc public func syncPomodoroLive(_ invoke: Invoke) {
+    invoke.resolve()
+  }
+
   // MARK: 权限
 
   private func resolveState(_ invoke: Invoke) {
