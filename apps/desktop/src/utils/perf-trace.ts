@@ -9,7 +9,7 @@ import {
 
 let page: PerfContext = {};
 let editorCount = 0;
-let focusedEditor: { id: string; contentId?: number } | undefined;
+let focusedEditor: { id: string; contentId?: number; blockCount?: number } | undefined;
 let sequence = 0;
 const prefix = Math.random().toString(36).slice(2, 10);
 let queue: PerfInput[] = [];
@@ -28,10 +28,114 @@ function context(): PerfContext {
     editorId: undefined,
     role: window.electron?.windowRole,
     editorCount,
-    ...(focusedEditor ? { editorId: focusedEditor.id, contentId: focusedEditor.contentId } : {}),
+    ...(focusedEditor
+      ? {
+          editorId: focusedEditor.id,
+          contentId: focusedEditor.contentId,
+          blockCount: focusedEditor.blockCount,
+        }
+      : {}),
     visible: !document.hidden,
     focused: document.hasFocus(),
   };
+}
+
+export const currentPerfContext = (): PerfContext => context();
+
+const phaseSamples = new Map<
+  string,
+  {
+    label: string;
+    context: PerfContext;
+    t: number;
+    count: number;
+    total: number;
+    max: number;
+    inputCount?: number;
+    outputCount?: number;
+  }
+>();
+let phaseTimer: ReturnType<typeof setTimeout> | undefined;
+let phaseDropped = 0;
+
+export function flushPerfPhases(): void {
+  if (phaseTimer) clearTimeout(phaseTimer);
+  phaseTimer = undefined;
+  const samples = [...phaseSamples.values()];
+  phaseSamples.clear();
+  for (const row of samples)
+    reportPerfEvent({
+      t: row.t,
+      kind: "stage",
+      label: row.label,
+      ms: row.max,
+      context: row.context,
+      values: {
+        sampleCount: row.count,
+        meanMs: row.total / row.count,
+        maxMs: row.max,
+        ...(row.inputCount === undefined ? {} : { inputCount: row.inputCount }),
+        ...(row.outputCount === undefined ? {} : { outputCount: row.outputCount }),
+      },
+    });
+  if (phaseDropped) {
+    reportPerfEvent({
+      kind: "collector",
+      label: "editor.phase-overflow",
+      values: { dropped: phaseDropped },
+    });
+    phaseDropped = 0;
+  }
+}
+
+/** 同步热点只聚合耗时与规模，避免每次输入产生一组操作开始/结束事件。 */
+export function measurePerfPhase<T>(
+  label: string,
+  run: () => T,
+  inputCount?: number,
+  extra?: PerfContext
+): T {
+  if (typeof window === "undefined" || !window.electron) return run();
+  const started = performance.now();
+  const captured = { ...context(), ...extra };
+  if (extra && Object.hasOwn(extra, "contentId") && extra.contentId !== focusedEditor?.contentId) {
+    captured.editorId = undefined;
+    captured.blockCount = undefined;
+  }
+  let result: T | undefined;
+  try {
+    result = run();
+    return result;
+  } finally {
+    const ms = performance.now() - started;
+    const key = `${label}:${captured.editorId ?? captured.contentId ?? "window"}`;
+    const row = phaseSamples.get(key);
+    if (row) {
+      row.count++;
+      row.total += ms;
+      if (ms >= row.max) {
+        row.max = ms;
+        row.t = performance.timeOrigin + started;
+        row.context = captured;
+        row.inputCount = inputCount;
+        row.outputCount = typeof result === "number" ? result : undefined;
+      }
+    } else if (phaseSamples.size < 32) {
+      phaseSamples.set(key, {
+        label,
+        context: captured,
+        t: performance.timeOrigin + started,
+        count: 1,
+        total: ms,
+        max: ms,
+        inputCount,
+        outputCount: typeof result === "number" ? result : undefined,
+      });
+    } else {
+      phaseDropped++;
+    }
+    phaseTimer ??= setTimeout(flushPerfPhases, 5000);
+  }
 }
 
 export function flushPerfEvents(): void {
@@ -82,14 +186,19 @@ export function setPerfPageContext(next: PerfContext) {
 
 export function registerPerfEditor(contentId?: number) {
   const id = `${prefix}-editor-${++sequence}`;
+  const editor = { id, contentId, blockCount: 0 };
   editorCount++;
   let disposed = false;
   reportPerfEvent({ kind: "context" });
   return {
     id,
+    size(blockCount: number) {
+      if (!disposed && Number.isFinite(blockCount) && blockCount >= 0)
+        editor.blockCount = blockCount;
+    },
     focus(active: boolean) {
       if (disposed) return;
-      if (active) focusedEditor = { id, contentId };
+      if (active) focusedEditor = editor;
       else if (focusedEditor?.id === id) focusedEditor = undefined;
       reportPerfEvent({ kind: "context" });
     },

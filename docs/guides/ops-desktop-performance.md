@@ -15,6 +15,12 @@
 5. 在同一时段对照 CPU、堆、事件循环、交互、query/IPC 计数与异常。后台任务按 parentId/operationId 关联到索引、预热、嵌入批次和本地推理阶段，区分排队、模型加载、执行与落库，检查 summary.unfinished 的当前阶段。相同正文或命令反复出现只是候选，需复现确认；单次堆上涨不能证明泄漏。
 6. 在普通日志里搜索 React 错误、componentStack、节点身份错误和未捕获异常。性能事件不含错误正文，依靠会话、PID/窗口编号和时间关联。
 
+编辑输入卡顿时，先读 `summary.inputs` 的 `count/observedCount`、最大延迟和 `maxObservedWindowP95Ms`，按编辑器身份、正文 ID 与 `blockCount` 找到问题规模。百分位只覆盖浏览器实际上报的样本，窗口 P95 的最大值不是整段日志的 P95；缺少观测不能当作流畅。
+
+- 对照 `editor.input` 的排队、事件处理和呈现等待：排队长时找输入前的长任务；事件处理长时对照 `editor.snapshot`、`editor.word-count`、`editor.preview`、`editor.notify` 及 CPU 栈；呈现等待长时同时检查 React 后续工作与长帧的脚本、布局、绘制阶段。
+- 阶段汇总保留调用数量、平均/最大同步耗时；用最慢调用的时间与上下文关联输入。并发后台工作只在时间上相关，不能仅凭相邻事件判断因果。
+- 连续慢输入会触发现有异常片段及 CPU/渲染轨迹采样。检查采样状态和覆盖时间；若输入已经结束，后续空闲 CPU 栈不能否定刚才的卡顿。
+
 显卡问题先看 graphics.environment、featureStatus 与 counters 的能力状态。Windows 的 gpuPercent 是按进程最繁忙物理引擎聚合的系统计数；resource 中 cpuMachinePercent/cpuCorePercent 始终是 CPU。计数失败或平台不支持不能解释成显卡空闲。异常片段 graphics 记录短时布局、绘制、栅格化与合成阶段聚合；它不覆盖触发前的 GPU 工作，也不提供原生推理调用栈。
 
 旧快照没有 schemaVersion 2 时按原 renderer/main 数组阅读，不假设它具备操作关联或持久异常证据。
@@ -25,7 +31,7 @@
 pnpm --filter desktop bench:perf-diagnostics
 ```
 
-该环境门控基准运行真实记录器的常态和突发输入，输出每条事件耗时、摘要耗时、保留字节及丢弃数量。它不加载桌面窗口，不能代替目标用户设备上的端到端 CPU 验证。
+该环境门控基准运行真实记录器的常态、突发事件和 20Hz 编辑输入的采集/合并/摘要，输出每条事件或输入的采集耗时、摘要耗时、保留字节及丢弃数量。它不加载桌面窗口，不能代替目标用户设备上的端到端 CPU 验证。
 
 在目标设备复现时检查 collector.collectionMs 采样事件、事件速率、资源趋势和操作耗时。若采集队列持续丢弃，先缩小高频事件范围或提高聚合程度，再比较相同操作。
 

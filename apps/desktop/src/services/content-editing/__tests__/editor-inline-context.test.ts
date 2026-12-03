@@ -7,8 +7,49 @@ import {
   buildInlineEditorContextFromSnapshot,
 } from "../editor-inline-context";
 import type { SerializedSelection } from "../types";
+import { createEditor } from "slate";
+import {
+  bindActiveEditingSessionEditor,
+  getActiveEditingSession,
+  removeActiveEditingSession,
+  upsertActiveEditingSession,
+} from "../active-editor-session";
 
 describe("content-editing/editor-inline-context", () => {
+  it("输入后立即读取 AI 上下文时使用最新正文和对应选区，不等待展示快照", () => {
+    const id = "immediate-context";
+    const editor = createEditor();
+    editor.children = importFromMarkdown("old");
+    upsertActiveEditingSession({
+      sessionId: id,
+      contentId: 101,
+      entityType: "article",
+      entityId: 1,
+      content: editor.children,
+    });
+    bindActiveEditingSessionEditor(id, editor);
+    try {
+      editor.select({ path: [0, 0], offset: 3 });
+      editor.insertText(" new");
+      editor.select({
+        anchor: { path: [0, 0], offset: 4 },
+        focus: { path: [0, 0], offset: 7 },
+      });
+      const session = getActiveEditingSession();
+      if (!session) throw new Error("编辑会话未注册");
+      const context = buildInlineEditorContextFromSnapshot({
+        snapshot: session.snapshot,
+        snapshotSource: "active-session",
+        selection: session.selection,
+        target: { contentId: 101, source: "active-session" },
+      });
+      expect(context.selectedMarkdown).toBe("new");
+      expect(context.currentBlockMarkdown).toContain("old new");
+    } finally {
+      removeActiveEditingSession(id);
+    }
+  });
+
   it("有选区时应正确提取选中文本与范围信息", () => {
     const content = importFromMarkdown("hello world\n\nnext");
     const snapshot = createContentSnapshot(content, "database");

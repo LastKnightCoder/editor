@@ -109,8 +109,24 @@ export function createContentMetrics(initialRules: readonly ContentMetricRule[] 
   let rules = normalizeContentMetricRules(initialRules);
   let byType = new Map(rules.map(rule => [rule.type, rule]));
   let revision = 0;
+  let textCounts = new Map<string, number>();
   const count = (content: readonly unknown[]): number => {
     let total = 0;
+    const nextTextCounts = new Map<string, number>();
+    let cachedTextBytes = 0;
+    const countText = (text: string): number => {
+      if (!text) return 0;
+      const current = nextTextCounts.get(text);
+      if (current !== undefined) return current;
+      const count = textCounts.get(text) ?? countTextWords(text);
+      const bytes = text.length * 2;
+      // 快照重建后按文本复用；本轮结束再换缓存，避免超大正文顺序扫描时反复淘汰。
+      if (nextTextCounts.size < 8192 && cachedTextBytes + bytes <= 4 * 1024 * 1024) {
+        nextTextCounts.set(text, count);
+        cachedTextBytes += bytes;
+      }
+      return count;
+    };
     const active = new Set<object>();
     const visit = (value: unknown) => {
       if (!record(value)) return;
@@ -118,13 +134,13 @@ export function createContentMetrics(initialRules: readonly ContentMetricRule[] 
       active.add(value);
       try {
         if (typeof value.text === "string" && !Array.isArray(value.children)) {
-          total += countTextWords(value.text);
+          total += countText(value.text);
           return;
         }
         const rule = byType.get(String(value.type ?? ""));
         for (const path of rule?.textFields ?? [])
           for (const text of valuesAt(value, path))
-            if (typeof text === "string") total += countTextWords(text);
+            if (typeof text === "string") total += countText(text);
         if (Array.isArray(value.children)) value.children.forEach(visit);
         for (const source of rule?.additionalChildren ?? []) {
           if (source.when && value[source.when] !== true) continue;
@@ -150,6 +166,7 @@ export function createContentMetrics(initialRules: readonly ContentMetricRule[] 
       }
     };
     content.forEach(visit);
+    textCounts = nextTextCounts;
     return total;
   };
   const extractText = (

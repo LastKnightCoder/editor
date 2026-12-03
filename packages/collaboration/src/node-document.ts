@@ -381,9 +381,12 @@ function assertReadableNodeDocument(doc: Y.Doc) {
     fail("INVALID_DOCUMENT", "文档根结构与协议不匹配");
 }
 
-export function readNodeDocument(doc: Y.Doc): SharedContent {
+/** 可借用调用方持有的投影；返回值始终是可独立修改的快照。 */
+export function readNodeDocument(doc: Y.Doc, projection?: NodeTree): SharedContent {
+  if (projection && (projection.doc !== doc || projection.rootId !== "content"))
+    throw new Error("正文投影属于另一份文档或根作用域");
   assertReadableNodeDocument(doc);
-  const tree = new NodeTree(doc),
+  const tree = projection ?? new NodeTree(doc),
     meta = doc.getMap("meta");
   try {
     return {
@@ -393,7 +396,7 @@ export function readNodeDocument(doc: Y.Doc): SharedContent {
       content: tree.read() as ContentNode[],
     };
   } finally {
-    tree.dispose();
+    if (!projection) tree.dispose();
   }
 }
 

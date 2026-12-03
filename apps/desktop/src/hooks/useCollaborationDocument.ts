@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
 import {
   isCollaborationResource,
   readNodeDocument,
+  NodeTree,
   NODE_DOCUMENT_VERSION,
   validateNodeDocument,
   type SharedContent,
@@ -15,10 +16,15 @@ import { useHooksFeedbackI18n } from "@/hooks/i18n";
 import { on, off } from "@/electron";
 import { collaborationCommands, localContentCommands } from "@/commands/contracts/collaboration";
 import { uploadResource } from "@/hooks/useUploadResource";
+import { measurePerfPhase } from "@/utils/perf-trace";
 
 const IPC_ORIGIN = Symbol("main-process");
 
-export default function useCollaborationDocument(documentId?: string, mode?: "local" | "shared") {
+export default function useCollaborationDocument(
+  documentId?: string,
+  mode?: "local" | "shared",
+  contentId?: number
+) {
   const { t } = useHooksFeedbackI18n();
   const [binding, setBinding] = useState<ContentCollaborationBinding>();
   const [article, setArticle] = useState<SharedContent>();
@@ -47,6 +53,8 @@ export default function useCollaborationDocument(documentId?: string, mode?: "lo
     let pending: Uint8Array[] = [];
     let sending: Promise<void> | undefined;
     let activeBinding: ContentCollaborationBinding | undefined;
+    let projection: NodeTree | undefined;
+    let publishTimer: ReturnType<typeof setTimeout> | undefined;
     // 输入草稿独立排队并在失败时重试，确保最终送达主进程。
     const pendingDrafts = new Map<string, ContentInputDraft>();
     let draftSequence = 0;
@@ -79,9 +87,22 @@ export default function useCollaborationDocument(documentId?: string, mode?: "lo
     };
     const publish = () => {
       if (!disposed) {
-        const value = readNodeDocument(doc);
+        const value = measurePerfPhase(
+          "editor.snapshot",
+          () => readNodeDocument(doc, projection),
+          undefined,
+          { contentId }
+        );
         setArticle(value);
       }
+    };
+    const schedulePublish = () => {
+      if (publishTimer !== undefined || disposed) return;
+      // 主进程同步不等待快照；合并外部预览更新，避免每次按键都重建整篇正文。
+      publishTimer = setTimeout(() => {
+        publishTimer = undefined;
+        startTransition(publish);
+      }, 100);
     };
     const sendUpdates = (): Promise<void> => {
       if (sending) return sending;
@@ -186,8 +207,10 @@ export default function useCollaborationDocument(documentId?: string, mode?: "lo
         for (const state of states)
           applyAwarenessUpdate(awareness, new Uint8Array(state), IPC_ORIGIN);
         ready = true;
+        // 跟随文档释放，复用未改动节点的投影缓存。
+        projection = new NodeTree(doc);
         doc.on("update", (update: Uint8Array, origin: unknown) => {
-          publish();
+          schedulePublish();
           if (origin !== IPC_ORIGIN) {
             pending.push(update);
             void sendUpdates().catch(() => {});
@@ -278,6 +301,7 @@ export default function useCollaborationDocument(documentId?: string, mode?: "lo
         // 后续重试仍会发送已经进入 Y 文档的更新。
       }
       disposed = true;
+      if (publishTimer !== undefined) clearTimeout(publishTimer);
       clearInterval(retry);
       off("collaboration:update", onUpdate);
       off("collaboration:awareness", onAwareness);
@@ -309,7 +333,7 @@ export default function useCollaborationDocument(documentId?: string, mode?: "lo
       };
       finish();
     };
-  }, [documentId, mode, generation]);
+  }, [documentId, mode, generation, contentId]);
   return {
     binding:
       binding && binding.doc.guid === documentId && binding.viewId === currentView.current

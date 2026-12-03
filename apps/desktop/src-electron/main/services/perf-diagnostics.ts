@@ -24,6 +24,7 @@ export function summarizePerf(events: readonly PerfEvent[]): PerfSummary {
   const stages = new Map<string, PerfSummary["slowStages"][number]>();
   const active = new Map<string, { operationId: string; label: string; pid: number }>();
   const processes = new Map<string, PerfSummary["processes"][number]>();
+  const inputs = new Map<string, NonNullable<PerfSummary["inputs"]>[number]>();
   let errors = 0;
   for (const event of events) {
     const { kind, ms, label = kind, operationId, source, values = {} } = event;
@@ -41,14 +42,43 @@ export function summarizePerf(events: readonly PerfEvent[]): PerfSummary {
         totalMs: 0,
         maxMs: 0,
       };
-      row.count++;
-      row.totalMs += ms;
+      const count = Math.max(1, Math.min(1_000_000, Math.trunc(values.sampleCount ?? 1)));
+      row.count += count;
+      row.totalMs += values.sampleCount ? Math.max(0, values.meanMs ?? ms) * count : ms;
       if (ms >= row.maxMs) {
         row.maxMs = ms;
         row.context = event.context;
         row.operationId = operationId;
       }
       stages.set(stageKey, row);
+    }
+    if (kind === "interaction" && label === "editor.input-summary") {
+      const inputKey = `${source.pid}:${event.context?.editorId}:${event.context?.reason}`;
+      if (inputs.has(inputKey) || inputs.size < 32) {
+        const row = inputs.get(inputKey) ?? {
+          pid: source.pid,
+          context: event.context,
+          count: 0,
+          observedCount: 0,
+        };
+        row.count += Math.max(0, values.count ?? 0);
+        row.observedCount += Math.max(0, values.observedCount ?? 0);
+        for (const [sourceKey, targetKey] of [
+          ["p95Ms", "maxObservedWindowP95Ms"],
+          ["inputDelayMaxMs", "inputDelayMaxMs"],
+          ["processingMaxMs", "processingMaxMs"],
+          ["presentationDelayMaxMs", "presentationDelayMaxMs"],
+        ] as const) {
+          const value = values[sourceKey];
+          if (value !== undefined) row[targetKey] = Math.max(row[targetKey] ?? 0, value);
+        }
+        const maximum = values.maxMs ?? ms;
+        if (maximum !== undefined && maximum >= (row.maxMs ?? 0)) {
+          row.maxMs = maximum;
+          row.context = event.context;
+        }
+        inputs.set(inputKey, row);
+      }
     }
     const creationTime =
       source.creationTime ?? identities.get(source.pid)?.findLast(at => at <= event.t);
@@ -74,6 +104,7 @@ export function summarizePerf(events: readonly PerfEvent[]): PerfSummary {
     to: events.length ? Math.max(...events.map(event => event.t)) : null,
     events: events.length,
     errors,
+    inputs: [...inputs.values()],
     slowStages: [...stages.values()].sort((a, b) => b.maxMs - a.maxMs).slice(0, 12),
     unfinished: [...active.values()].slice(0, 32),
     processes: [...processes.values()].slice(0, 32),
@@ -102,6 +133,7 @@ export class PerfDiagnostics {
   private cpu = new Map<number, { since: number; last: number }>();
   private gpu = new Map<number, { since: number; last: number }>();
   private heaps = new Map<number, Array<{ t: number; mb: number }>>();
+  private slowInputs = new Map<string, number[]>();
   private operations = new Map<
     string,
     {
@@ -233,6 +265,23 @@ export class PerfDiagnostics {
     )
       return "slow-operation";
     const pid = event.source.pid;
+    if (
+      event.kind === "interaction" &&
+      event.label === "editor.input" &&
+      (event.ms ?? 0) >= 100 &&
+      event.context?.focused &&
+      event.context.visible &&
+      event.t + (event.ms ?? 0) >= event.receivedAt - 2000
+    ) {
+      const key = `${pid}:${event.context.editorId}`;
+      const times = [...(this.slowInputs.get(key) ?? []), event.t]
+        .filter(at => event.receivedAt - at <= 10_000)
+        .slice(-3);
+      this.slowInputs.set(key, times);
+      if (this.slowInputs.size > 64)
+        this.slowInputs.delete(this.slowInputs.keys().next().value as string);
+      if (times.length >= 3) return "ui-blocked";
+    }
     if (event.kind === "resource") {
       if ((event.values?.gpuPercent ?? 0) >= 80) {
         const previous = this.gpu.get(pid);

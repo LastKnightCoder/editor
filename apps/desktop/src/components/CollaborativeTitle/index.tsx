@@ -1,4 +1,11 @@
-import { forwardRef, useEffect, useRef, type ComponentProps } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  type ComponentProps,
+} from "react";
 import * as Y from "yjs";
 import { replaceText, type ContentSessionTarget, type SharedContent } from "@tau/collaboration";
 import type { ContentCollaborationBinding } from "@tau/editor-collab";
@@ -47,7 +54,20 @@ const CollaborativeTitle = forwardRef<EditTextHandle, Props>(
  */
 export const CollaborativeTitleField = forwardRef<EditTextHandle, FieldProps>(
   ({ binding, article, frozen = false, error, onChange, ...props }, ref) => {
-    const title = article?.title;
+    const subscribeTitle = useCallback(
+      (notify: () => void) => {
+        const text = binding?.doc.getText("title");
+        if (!text) return () => undefined;
+        text.observe(notify);
+        return () => text.unobserve(notify);
+      },
+      [binding]
+    );
+    const readTitle = useCallback(
+      () => (binding ? binding.doc.getText("title").toString() : article?.title),
+      [binding, article?.title]
+    );
+    const title = useSyncExternalStore(subscribeTitle, readTitle);
     const presence = useCollaborationPresence(binding, !props.contentEditable || frozen);
     const container = useRef<HTMLSpanElement>(null);
     const input = useRef<EditTextHandle | null>(null);

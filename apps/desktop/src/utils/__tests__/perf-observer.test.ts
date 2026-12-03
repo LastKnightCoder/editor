@@ -9,8 +9,12 @@ import { flushPerfEvents } from "../perf-trace";
 import type { PerfBatch } from "../../../shared/perf-diagnostics";
 
 const events = () => sent.mock.calls.flatMap(([, batch]) => batch.events);
+let stop: (() => void) | undefined;
 
 afterEach(() => {
+  stop?.();
+  stop = undefined;
+  vi.clearAllTimers();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -34,10 +38,11 @@ describe("性能采集", () => {
           const type = options.type ?? options.entryTypes?.[0];
           if (type) observers.set(type, this.callback);
         }
+        disconnect = vi.fn();
       }
     );
     sent.mockClear();
-    startPerfObserver();
+    stop = startPerfObserver();
     vi.advanceTimersByTime(5000);
     flushPerfEvents();
     heap *= 3;

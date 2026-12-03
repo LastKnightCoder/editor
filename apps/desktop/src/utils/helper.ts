@@ -1,5 +1,6 @@
 import type { Descendant } from "slate";
 import { desktopContentMetrics } from "../../shared/content-metrics";
+import { measurePerfPhase } from "./perf-trace";
 export { isContentEmpty } from "@tau/db-schema/content-metrics";
 
 export const dfs = (editor: Descendant[], visit: (node: Descendant) => void) => {
@@ -14,4 +15,5 @@ export const dfs = (editor: Descendant[], visit: (node: Descendant) => void) => 
 };
 
 // 统计与持久化共用宿主的扩展声明快照。
-export const getContentLength = (value: Descendant[]): number => desktopContentMetrics.count(value);
+export const getContentLength = (value: Descendant[]): number =>
+  measurePerfPhase("editor.word-count", () => desktopContentMetrics.count(value), value.length);

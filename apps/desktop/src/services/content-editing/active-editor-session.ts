@@ -3,7 +3,7 @@ import type { ActiveEditingSession, EntityType, SerializedSelection } from "./ty
 import { createContentSnapshot } from "./snapshot";
 
 const sessions = new Map<string, ActiveEditingSession>();
-/** 会话对应的编辑器实例：只给本窗口内的插入操作用（如对话「引用」插到正文），不进快照 */
+/** 本窗口可写编辑器，用于正文插入及按需读取最新 AI 上下文；实例不进入快照。 */
 const editors = new Map<string, Editor>();
 
 const toSerializedSelection = (selection: Range | null): SerializedSelection | null => {
@@ -131,12 +131,16 @@ export const getActiveEditingSession = (): ActiveEditingSession | null => {
   const focused = values
     .filter(session => session.focused)
     .sort((a, b) => b.focusedAt - a.focusedAt);
-  if (focused.length > 0) {
-    return focused[0];
-  }
-
   values.sort((a, b) => b.updatedAt - a.updatedAt);
-  return values[0];
+  const session = focused[0] ?? values[0];
+  const editor = editors.get(session.id);
+  if (!editor) return session;
+  // AI 按需读取实时正文和选区，不等待展示快照的合并刷新。
+  return {
+    ...session,
+    snapshot: createContentSnapshot(editor.children, "active-session", session.contentId),
+    selection: toSerializedSelection(editor.selection),
+  };
 };
 
 export const getActiveEditingSessionByContentId = (

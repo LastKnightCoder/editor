@@ -45,8 +45,14 @@ import {
 import type { EntityType } from "@/services/content-editing";
 import type { ContentSessionTarget } from "@tau/collaboration";
 import type { Descendant } from "slate";
-import { measurePerf, registerPerfEditor, reportPerfEvent } from "@/utils/perf-trace";
+import {
+  measurePerf,
+  measurePerfPhase,
+  registerPerfEditor,
+  reportPerfEvent,
+} from "@/utils/perf-trace";
 import { PageViewportContext } from "@/page/viewport";
+import { useMemoizedFn } from "ahooks";
 
 const commandContexts = new WeakMap<ReturnType<EditorRef["getEditor"]>, { contentId?: number }>();
 
@@ -177,6 +183,7 @@ const ContentEditor = forwardRef<EditorRef, ContentEditorProps>(
           values: { inputCount: content.length },
         });
         initializedEditor.current = { editor, contentId };
+        perfEditor.current?.size(content.length);
         if (atRef.current)
           setLocationEditor(previous =>
             previous?.editor === editor && previous.contentId === contentId
@@ -330,8 +337,15 @@ const ContentEditor = forwardRef<EditorRef, ContentEditorProps>(
 
     useEffect(() => {
       if (binding && article && editorRef.current) {
+        perfEditor.current?.size(article.content.length);
         trackEditingContent(article.content as Descendant[]);
-        callback.current?.(article.content as Descendant[], editorRef.current.getEditor());
+        const editor = editorRef.current.getEditor();
+        measurePerfPhase(
+          "editor.notify",
+          () => callback.current?.(article.content as Descendant[], editor),
+          article.content.length,
+          { contentId }
+        );
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [binding?.doc, article?.content]);
@@ -353,6 +367,38 @@ const ContentEditor = forwardRef<EditorRef, ContentEditorProps>(
         editingSessionRef.current = null;
       };
     }, [canRegisterEditing, contentId, entityType, entityId]);
+
+    const handleSelectionChange = useMemoizedFn(() => {
+      props.onSelectionChange?.();
+      if (!editingSessionRef.current) return;
+      updateActiveEditingSessionSelection(
+        editingSessionRef.current,
+        editorRef.current?.getEditor().selection ?? null
+      );
+    });
+    const handleFocus = useMemoizedFn(() => {
+      perfEditor.current?.focus(true);
+      presence.onFocus();
+      props.onFocus?.();
+      if (!editingSessionRef.current) return;
+      setActiveEditingSessionFocus(editingSessionRef.current, true);
+      bindActiveEditingSessionEditor(
+        editingSessionRef.current,
+        editorReadonly ? null : (editorRef.current?.getEditor() ?? null)
+      );
+      updateActiveEditingSessionSelection(
+        editingSessionRef.current,
+        editorRef.current?.getEditor().selection ?? null
+      );
+    });
+    const handleBlur = useMemoizedFn(() => {
+      perfEditor.current?.focus(false);
+      presence.onBlur();
+      props.onBlur?.();
+      if (editingSessionRef.current) {
+        setActiveEditingSessionFocus(editingSessionRef.current, false);
+      }
+    });
 
     if ((contentId || hasContracts) && !document) {
       return sessionError || error ? (
@@ -381,6 +427,7 @@ const ContentEditor = forwardRef<EditorRef, ContentEditorProps>(
         )}
         <Editor
           {...props}
+          initValue={document ? undefined : props.initValue}
           extensions={editorExtensions}
           decorate={decorations.decorate}
           renderTopLevelBlock={decorations.renderTopLevelBlock}
@@ -399,37 +446,9 @@ const ContentEditor = forwardRef<EditorRef, ContentEditorProps>(
                   props.onChange?.(value, editor);
                 }
           }
-          onSelectionChange={() => {
-            props.onSelectionChange?.();
-            if (!editingSessionRef.current) return;
-            updateActiveEditingSessionSelection(
-              editingSessionRef.current,
-              editorRef.current?.getEditor().selection ?? null
-            );
-          }}
-          onFocus={() => {
-            perfEditor.current?.focus(true);
-            presence.onFocus();
-            props.onFocus?.();
-            if (!editingSessionRef.current) return;
-            setActiveEditingSessionFocus(editingSessionRef.current, true);
-            bindActiveEditingSessionEditor(
-              editingSessionRef.current,
-              editorReadonly ? null : (editorRef.current?.getEditor() ?? null)
-            );
-            updateActiveEditingSessionSelection(
-              editingSessionRef.current,
-              editorRef.current?.getEditor().selection ?? null
-            );
-          }}
-          onBlur={() => {
-            perfEditor.current?.focus(false);
-            presence.onBlur();
-            props.onBlur?.();
-            if (editingSessionRef.current) {
-              setActiveEditingSessionFocus(editingSessionRef.current, false);
-            }
-          }}
+          onSelectionChange={handleSelectionChange}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
         />
         {/* 只给声明了编辑身份的正文（卡片 / 文章 / 项目文档 / 日记）；预览、描述等场景不出现 */}
         {canRegisterEditing && <DocTasksStatusBar contentId={contentId} />}

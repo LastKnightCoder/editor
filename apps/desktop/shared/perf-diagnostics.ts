@@ -22,6 +22,7 @@ export interface PerfContext {
   editorId?: string;
   connectionId?: string;
   editorCount?: number;
+  blockCount?: number;
   livePageCount?: number;
   visible?: boolean;
   focused?: boolean;
@@ -99,6 +100,17 @@ export interface PerfSummary {
     operationId?: string;
   }>;
   errors: number;
+  inputs?: Array<{
+    pid: number;
+    context?: PerfContext;
+    count: number;
+    observedCount: number;
+    maxMs?: number;
+    maxObservedWindowP95Ms?: number;
+    inputDelayMaxMs?: number;
+    processingMaxMs?: number;
+    presentationDelayMaxMs?: number;
+  }>;
   unfinished: Array<{
     operationId: string;
     label: string;
@@ -181,6 +193,17 @@ const kinds = new Set<PerfKind>([
 ]);
 const metricKeys = new Set([
   "meanMs",
+  "p50Ms",
+  "p95Ms",
+  "sampleCount",
+  "observedCount",
+  "thresholdMs",
+  "inputDelayMs",
+  "processingMs",
+  "presentationDelayMs",
+  "inputDelayMaxMs",
+  "processingMaxMs",
+  "presentationDelayMaxMs",
   "p99Ms",
   "maxMs",
   "delayMs",
@@ -245,7 +268,7 @@ export function parsePerfContext(value: unknown): PerfContext {
     const token = perfToken(value[key]);
     if (token) result[key] = token;
   }
-  for (const key of ["contentId", "editorCount", "livePageCount"] as const)
+  for (const key of ["contentId", "editorCount", "livePageCount", "blockCount"] as const)
     if (finite(value[key]) && value[key] >= 0) result[key] = value[key];
   for (const key of ["visible", "focused"] as const)
     if (typeof value[key] === "boolean") result[key] = value[key];

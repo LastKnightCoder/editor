@@ -68,6 +68,8 @@ const cloneRange = (selection: Range | null): Range | null => {
   };
 };
 
+const PROJECT_CARD_CONTEXT = { cardId: -1 };
+
 const EditProjectItem = (props: { projectItemId: number }) => {
   const { projectItemId } = props;
   const { navigator } = usePage();
@@ -378,11 +380,7 @@ const EditProjectItem = (props: { projectItemId: number }) => {
                       className="mb-6"
                     />
                   </header>
-                  <EditCardContext.Provider
-                    value={{
-                      cardId: -1,
-                    }}
-                  >
+                  <EditCardContext.Provider value={PROJECT_CARD_CONTEXT}>
                     {insights.frame(
                       <ErrorBoundary>
                         <Editor

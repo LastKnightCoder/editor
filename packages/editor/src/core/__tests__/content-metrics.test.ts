@@ -129,6 +129,21 @@ it("非法或重复规则不能替换已生效的快照", () => {
   expect(metrics.revision).toBe(0);
 });
 
+it("重建快照、原地改字与撤销后仍按当前文本计数", () => {
+  // 正文输入会重建快照，导入等调用方也可能复用并修改节点。
+  const metrics = createContentMetrics([{ type: "code-block", textFields: ["code"] }]);
+  const leaf = { text: "你好 world" };
+  const code = { type: "code-block", code: "" };
+  expect(metrics.count([leaf, code])).toBe(3);
+  expect(metrics.count([structuredClone(leaf), { ...code }])).toBe(3);
+  leaf.text = "正文";
+  code.code = "新代码";
+  expect(metrics.count([leaf, code])).toBe(5);
+  leaf.text = "你好 world";
+  code.code = "";
+  expect(metrics.count([leaf, code])).toBe(3);
+});
+
 describe("extractText", () => {
   const extractText = createContentMetrics(editorMetricRules).extractText;
 

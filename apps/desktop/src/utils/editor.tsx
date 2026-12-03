@@ -1,39 +1,40 @@
 import { Node, type Descendant } from "slate";
 import { FormattedText, InlineElement } from "@tau/editor";
+import { measurePerfPhase } from "./perf-trace";
 
-export const getEditorText = (value: Descendant[], maxLength = 20): string => {
+export const getEditorText = (value: Descendant[], maxLength = 20): string =>
+  measurePerfPhase("editor.preview", () => previewText(value, maxLength), value.length);
+
+function previewText(value: Descendant[], maxLength: number): string {
   if (value.length === 0) {
     return "";
   }
 
-  // 深度遍历，找到所有的 formatted 节点
-  const formattedNodes: Array<FormattedText> = [];
-  const traverse = (node: Descendant) => {
+  const parts: string[] = [];
+  const bounded = Number.isFinite(maxLength) && maxLength >= 0;
+  const limit = bounded ? Math.trunc(maxLength) : Infinity;
+  let length = 0;
+  let found = false;
+  const traverse = (node: Descendant): boolean => {
     if (node.type === "formatted") {
-      formattedNodes.push(node);
-      return;
+      found = true;
+      const text = bounded ? node.text.slice(0, limit - length) : node.text;
+      parts.push(text);
+      length += text.length;
+      return bounded && length >= limit;
     }
     if (node.children && node.children.length > 0) {
-      node.children.forEach(child => {
-        traverse(child);
-      });
+      for (const child of node.children) if (traverse(child)) return true;
     }
+    return false;
   };
-
-  value.forEach(node => {
-    traverse(node);
-  });
-
-  if (formattedNodes.length === 0) {
+  for (const node of value) if (traverse(node)) break;
+  if (!found) {
     return "空卡片";
   }
 
-  // 按照顺序拼接
-  return formattedNodes
-    .map(node => node.text)
-    .join("")
-    .slice(0, maxLength);
-};
+  return parts.join("").slice(0, maxLength);
+}
 
 export const getInlineElementText = (element: InlineElement | FormattedText): string => {
   if ("html" in element && typeof element.html === "string") return element.html;

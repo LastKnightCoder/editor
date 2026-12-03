@@ -6,6 +6,123 @@ import { parsePerfInput, type PerfIncident } from "../../../../shared/perf-diagn
 const source = { pid: 10, type: "renderer", webContentsId: 1 };
 
 describe("异常片段状态机", () => {
+  it("连续慢输入在故障仍发生时触发现场采样，并保留阶段和输入摘要", () => {
+    let now = 1000;
+    const recorder = new PerfDiagnostics("input", { now: () => now });
+    const context = {
+      editorId: "first",
+      contentId: 42,
+      blockCount: 1000,
+      visible: true,
+      focused: true,
+    };
+    for (let i = 0; i < 3; i++) {
+      recorder.record(
+        {
+          t: now,
+          kind: "interaction",
+          label: "editor.input",
+          ms: 120,
+          context,
+          values: { inputDelayMs: 10, processingMs: 70, presentationDelayMs: 40 },
+        },
+        source
+      );
+      now += 300;
+    }
+    expect(recorder.snapshot().incidents[0].reasons).toContainEqual({
+      reason: "ui-blocked",
+      pid: 10,
+      count: 1,
+    });
+    recorder.record(
+      {
+        t: now,
+        kind: "stage",
+        label: "editor.snapshot",
+        ms: 12,
+        context,
+        values: { sampleCount: 10, meanMs: 4, maxMs: 12 },
+      },
+      source
+    );
+    recorder.record(
+      {
+        t: now,
+        kind: "interaction",
+        label: "editor.input-summary",
+        ms: 120,
+        context,
+        values: {
+          count: 10,
+          observedCount: 8,
+          p95Ms: 120,
+          maxMs: 120,
+          inputDelayMaxMs: 10,
+          processingMaxMs: 70,
+          presentationDelayMaxMs: 40,
+        },
+      },
+      source
+    );
+    const summary = recorder.snapshot().summary;
+    expect(summary.slowStages).toContainEqual(
+      expect.objectContaining({ label: "stage:editor.snapshot", count: 10, totalMs: 40, maxMs: 12 })
+    );
+    expect(summary.inputs).toEqual([
+      expect.objectContaining({
+        pid: 10,
+        count: 10,
+        observedCount: 8,
+        maxObservedWindowP95Ms: 120,
+        processingMaxMs: 70,
+      }),
+    ]);
+    recorder.record(
+      {
+        t: now,
+        kind: "interaction",
+        label: "editor.input-summary",
+        context: { ...context, editorId: "unobserved" },
+        values: { count: 3, observedCount: 0, thresholdMs: 16 },
+      },
+      source
+    );
+    const unobserved = recorder
+      .snapshot()
+      .summary.inputs?.find(row => row.context?.editorId === "unobserved");
+    expect(unobserved).toMatchObject({ count: 3, observedCount: 0 });
+    expect(unobserved).not.toHaveProperty("maxMs");
+    expect(unobserved).not.toHaveProperty("maxObservedWindowP95Ms");
+  });
+
+  it("后台与迟到的慢输入不触发新的输入现场采样", () => {
+    const recorder = new PerfDiagnostics("input", { now: () => 20_000 });
+    for (let i = 0; i < 4; i++) {
+      recorder.record(
+        {
+          t: 10_000 + i,
+          kind: "interaction",
+          label: "editor.input",
+          ms: 120,
+          context: { editorId: "old", focused: true, visible: true },
+        },
+        source
+      );
+      recorder.record(
+        {
+          t: 20_000,
+          kind: "interaction",
+          label: "editor.input",
+          ms: 120,
+          context: { editorId: "background", focused: false, visible: true },
+        },
+        source
+      );
+    }
+    expect(recorder.snapshot().incidents).toEqual([]);
+  });
+
   it("触发时先保留前文，后续信号合并，到期后完成并进入冷却", () => {
     let now = 1000;
     const saved: PerfIncident[] = [];

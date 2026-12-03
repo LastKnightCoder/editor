@@ -1,4 +1,10 @@
-import { flushPerfEvents, reportPerfEvent } from "./perf-trace";
+import {
+  currentPerfContext,
+  flushPerfEvents,
+  flushPerfPhases,
+  reportPerfEvent,
+} from "./perf-trace";
+import { InputPerformance } from "./input-performance";
 import { perfToken, type PerfKind } from "../../shared/perf-diagnostics";
 import { queryClient } from "@/queryClient";
 
@@ -22,6 +28,8 @@ interface PerformanceMemoryLike {
 
 interface EventTimingEntry extends PerformanceEntry {
   interactionId: number;
+  processingStart: number;
+  processingEnd: number;
 }
 
 function report(payload: Record<string, unknown>): void {
@@ -187,14 +195,80 @@ function watchLongAnimationFrames(): void {
   }
 }
 
-// --- 慢交互：只记录事件类型与耗时，不读取 DOM 文本和属性。 ---
-function watchSlowInteractions(): void {
-  if (typeof PerformanceObserver === "undefined") return;
+// --- 输入只识别内部编辑器标记，不读取 DOM 文本或用户字段。 ---
+function watchSlowInteractions(): (() => void) | undefined {
+  if (typeof PerformanceObserver === "undefined") {
+    reportPerfEvent({ kind: "collector", label: "editor.input-unavailable", status: "cancelled" });
+    return;
+  }
   try {
+    const inputs = new InputPerformance(reportPerfEvent, performance.timeOrigin);
+    const unnamed = new WeakMap<Element, string>();
+    let unnamedSequence = 0;
+    const inputContext = (event: Event) => {
+      const context = currentPerfContext();
+      if (context.editorId || !(event.target instanceof Element)) return context;
+      const root = event.target.closest("[data-slate-editor=true]");
+      if (!root) return context;
+      let editorId = unnamed.get(root);
+      if (!editorId) {
+        editorId = `unregistered-editor-${++unnamedSequence}`;
+        unnamed.set(root, editorId);
+      }
+      return { ...context, editorId };
+    };
+    let keyboard: ReturnType<InputPerformance["capture"]>;
+    let native: ReturnType<InputPerformance["capture"]>;
+    let resetTimer: ReturnType<typeof setTimeout> | undefined;
+    const reset = () => {
+      if (resetTimer) clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        native = undefined;
+      }, 0);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        !event.isTrusted ||
+        event.isComposing ||
+        !(event.key.length === 1 || /^(Backspace|Delete|Enter|Arrow|Home|End|Page)/.test(event.key))
+      )
+        return;
+      keyboard = inputs.capture(event.timeStamp, inputContext(event), "keyboard");
+    };
+    const onBeforeInput = (event: InputEvent) => {
+      if (!event.isTrusted) return;
+      const reason = event.isComposing
+        ? "composition"
+        : event.inputType.includes("Paste")
+          ? "paste"
+          : "input";
+      native =
+        !event.isComposing && inputs.alias(keyboard, event.timeStamp)
+          ? keyboard
+          : inputs.capture(event.timeStamp, inputContext(event), reason);
+      inputs.alias(native, event.timeStamp, reason === "input" && keyboard ? undefined : reason);
+      reset();
+    };
+    const onInput = (event: Event) => {
+      if (event.isTrusted) inputs.alias(native ?? keyboard, event.timeStamp);
+    };
+    const onKeyUp = () => {
+      keyboard = undefined;
+    };
+    const onBlur = () => {
+      keyboard = undefined;
+      native = undefined;
+    };
     const observer = new PerformanceObserver(list => {
       for (const raw of list.getEntries()) {
         const entry = raw as EventTimingEntry;
+        if (
+          ["keydown", "keypress", "beforeinput", "input"].includes(entry.name) &&
+          inputs.observe(entry)
+        )
+          continue;
         if (!entry.interactionId) continue;
+        if (entry.duration < SLOW_INTERACTION_MS) continue;
         report({
           kind: "event-timing",
           t: performance.timeOrigin + entry.startTime,
@@ -206,11 +280,36 @@ function watchSlowInteractions(): void {
     // durationThreshold 尚未进入 lib.dom 的 PerformanceObserverInit，显式扩展而非 as any
     const init: PerformanceObserverInit & { durationThreshold?: number } = {
       type: "event",
-      durationThreshold: SLOW_INTERACTION_MS,
+      durationThreshold: 16,
     };
     observer.observe(init);
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("beforeinput", onBeforeInput, true);
+    document.addEventListener("input", onInput, true);
+    document.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", onBlur);
+    const slow = setInterval(() => inputs.flush(performance.now()), 250);
+    const summaries = setInterval(() => inputs.flush(performance.now(), true), 5000);
+    const flush = () => {
+      inputs.flush(performance.now() + 250, true);
+      flushPerfPhases();
+      flushPerfEvents();
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      observer.disconnect();
+      clearInterval(slow);
+      clearInterval(summaries);
+      if (resetTimer) clearTimeout(resetTimer);
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("beforeinput", onBeforeInput, true);
+      document.removeEventListener("input", onInput, true);
+      document.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("pagehide", flush);
+    };
   } catch {
-    // Event Timing 不受支持时静默降级（longtask 与事件循环心跳仍可诊断渲染端阻塞）
+    reportPerfEvent({ kind: "collector", label: "editor.input-unavailable", status: "cancelled" });
   }
 }
 
@@ -250,13 +349,14 @@ function watchQueryRate(): void {
   }, QUERY_RATE_MS);
 }
 
-export function startPerfObserver(): void {
+export function startPerfObserver(): (() => void) | undefined {
   if (!window.electron) return;
   watchEventLoopDelay();
   watchLongTasks();
   watchLongAnimationFrames();
-  watchSlowInteractions();
+  const stopInput = watchSlowInteractions();
   watchHeap();
   watchQueryRate();
   window.addEventListener("pagehide", flushPerfEvents);
+  return stopInput;
 }

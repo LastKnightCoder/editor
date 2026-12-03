@@ -49,26 +49,28 @@ export function useHistoryMarks(
 
   const decorate = useMemo(
     () =>
-      (entry: NodeEntry): Range[] => {
-        const editor = getEditor();
-        const [node, path] = entry;
-        if (!editor || targets.size === 0 || !Text.isText(node) || !path.length) return [];
-        if (!Editor.hasPath(editor, path) || !node.text.length) return [];
-        // 沿祖先向外找命中的块：嵌套块（列表项）自身不在目标里时继续向外到顶层块
-        for (const [ancestor] of Editor.levels(editor, { at: path, reverse: true })) {
-          if (!Element.isElement(ancestor) || !("collabId" in ancestor)) continue;
-          const kind = targets.get(String(ancestor.collabId));
-          if (!kind) continue;
-          return [
-            {
-              anchor: { path, offset: 0 },
-              focus: { path, offset: node.text.length },
-              ...{ [HISTORY_MARK]: { kind } },
-            },
-          ];
-        }
-        return [];
-      },
+      targets.size
+        ? (entry: NodeEntry): Range[] => {
+            const editor = getEditor();
+            const [node, path] = entry;
+            if (!editor || !Text.isText(node) || !path.length) return [];
+            if (!Editor.hasPath(editor, path) || !node.text.length) return [];
+            // 沿祖先向外找命中的块：嵌套块（列表项）自身不在目标里时继续向外到顶层块
+            for (const [ancestor] of Editor.levels(editor, { at: path, reverse: true })) {
+              if (!Element.isElement(ancestor) || !("collabId" in ancestor)) continue;
+              const kind = targets.get(String(ancestor.collabId));
+              if (!kind) continue;
+              return [
+                {
+                  anchor: { path, offset: 0 },
+                  focus: { path, offset: node.text.length },
+                  ...{ [HISTORY_MARK]: { kind } },
+                },
+              ];
+            }
+            return [];
+          }
+        : undefined,
     [targets, getEditor]
   );
 
@@ -115,19 +117,35 @@ export function useHistoryMarks(
 }
 
 type MarkLayer = Pick<EditorProps, "decorate" | "leafWrapper">;
+type Decorate = NonNullable<MarkLayer["decorate"]>;
+type LeafWrapper = NonNullable<MarkLayer["leafWrapper"]>;
+
+// 同一组标注层复用函数与组件，避免输入时重算整篇装饰、重挂文字叶子。
+const decorators = new WeakMap<Decorate, WeakMap<Decorate, Decorate>>();
+const wrappers = new WeakMap<LeafWrapper, WeakMap<LeafWrapper, LeafWrapper>>();
+
+function composeDecorators(base: Decorate | undefined, layer: Decorate | undefined) {
+  if (!base) return layer;
+  if (!layer) return base;
+  let layers = decorators.get(base);
+  if (!layers) {
+    layers = new WeakMap();
+    decorators.set(base, layers);
+  }
+  let decorate = layers.get(layer);
+  if (!decorate) {
+    decorate = entry => [...base(entry), ...layer(entry)];
+    layers.set(layer, decorate);
+  }
+  return decorate;
+}
 
 /**
  * 合并两层编辑器标注（如 insights 与编辑历史）：decorate 结果拼接，
  * leafWrapper 嵌套包装——两层各自按自己的键渲染，互不感知。
  */
 export function composeEditorMarks(base: MarkLayer, layer: MarkLayer): MarkLayer {
-  const decorate =
-    base.decorate || layer.decorate
-      ? (entry: NodeEntry): Range[] => [
-          ...(base.decorate?.(entry) ?? []),
-          ...(layer.decorate?.(entry) ?? []),
-        ]
-      : undefined;
+  const decorate = composeDecorators(base.decorate, layer.decorate);
   const leafWrapper = composeLeafWrappers(base.leafWrapper, layer.leafWrapper);
   return { decorate, leafWrapper };
 }
@@ -138,12 +156,20 @@ function composeLeafWrappers(
 ): ComponentType<MarkRenderProps> | undefined {
   if (!base) return layer;
   if (!layer) return base;
+  let layers = wrappers.get(base);
+  if (!layers) {
+    layers = new WeakMap();
+    wrappers.set(base, layers);
+  }
+  const cached = layers.get(layer);
+  if (cached) return cached;
   const outer = base;
   const inner = layer;
   function ComposedLeaf(props: MarkRenderProps) {
     // 外层处理自己的标记后，把内层包装的结果作为 children 传入
     return createElement(outer, props, createElement(inner, props));
   }
+  layers.set(layer, ComposedLeaf);
   return ComposedLeaf;
 }
 

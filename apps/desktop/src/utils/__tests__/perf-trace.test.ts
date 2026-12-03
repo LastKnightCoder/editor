@@ -15,10 +15,43 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   if (bridge) Object.defineProperty(window, "electron", bridge);
   else Reflect.deleteProperty(window, "electron");
 });
 const events = () => send.mock.calls.flatMap(([, batch]) => batch.events);
+
+it("同步阶段按发起正文聚合，保留真实调用数量和最慢阶段的规模", async () => {
+  const perf = await import("../perf-trace");
+  let now = 100;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const editor = perf.registerPerfEditor(42);
+  editor.size(1000);
+  editor.focus(true);
+  perf.measurePerfPhase(
+    "editor.snapshot",
+    () => {
+      now += 8;
+    },
+    1000
+  );
+  perf.measurePerfPhase(
+    "editor.snapshot",
+    () => {
+      now += 12;
+    },
+    1001
+  );
+  editor.dispose();
+  perf.setPerfPageContext({ pageId: "other" });
+  perf.flushPerfPhases();
+  perf.flushPerfEvents();
+  expect(events().find(event => event.label === "editor.snapshot")).toMatchObject({
+    ms: 12,
+    context: { contentId: 42, blockCount: 1000 },
+    values: { sampleCount: 2, meanMs: 10, maxMs: 12, inputCount: 1001 },
+  });
+});
 
 it("操作跨 await 和切页时保留发起正文，编辑器注销后不留下活动身份", async () => {
   const perf = await import("../perf-trace");

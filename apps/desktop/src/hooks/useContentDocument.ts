@@ -63,7 +63,8 @@ export default function useContentDocument(
   );
   const { binding, article, error, frozen } = useCollaborationDocument(
     existingBinding ? undefined : documentId,
-    entry?.mode
+    entry?.mode,
+    contentId
   );
   const lineage = contentId ? `content:${databaseName}:${contentId}` : undefined;
   const bound = useBoundContentDocument(existingBinding ?? binding, {

@@ -54,6 +54,57 @@ afterEach(() => {
     fn.mockReset();
 });
 
+it("合并预览快照期间，连续编辑仍立即送达主进程并最终呈现最新正文", async () => {
+  const identity = { documentId: "preview", baselineId: "preview", epoch: 0 };
+  const paragraph = await prepareContentContract("tau.paragraph", {
+    type: "paragraph",
+    dataVersion: 1,
+    kind: "block",
+  });
+  const source = await createNodeDocument(
+    identity,
+    {
+      title: "",
+      content: [{ type: "paragraph", tauContract: paragraph.id, children: [{ text: "原文" }] }],
+      bannerBg: "",
+      bannerPosition: "center",
+    },
+    { [paragraph.id]: paragraph.contract }
+  );
+  host.snapshot = {
+    documentIdentity: identity,
+    state: Y.encodeStateAsUpdate(source),
+    session: { mode: "local", role: "owner", frozen: false },
+    user: {},
+  };
+  host.update.mockImplementation(async (_id, update) => Y.applyUpdate(source, update));
+  host.unsubscribe.mockResolvedValue(undefined);
+  let current: ReturnType<typeof useCollaborationDocument> | undefined;
+  function Harness() {
+    current = useCollaborationDocument("preview", "local");
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Harness />));
+  await vi.waitFor(() => expect(current?.binding).toBeDefined());
+  vi.useFakeTimers();
+  try {
+    const doc = current?.binding?.doc;
+    if (!doc) throw new Error("正文尚未连接");
+    await act(async () => {
+      for (const character of "abcde")
+        doc.getText("title").insert(doc.getText("title").length, character);
+    });
+    expect(source.getText("title").toString()).toBe("abcde");
+    expect(current?.article?.title).toBe("");
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(current?.article?.title).toBe("abcde");
+  } finally {
+    await act(async () => root.unmount());
+    source.destroy();
+  }
+});
+
 it.each(["local", "shared"] as const)(
   "编辑未送达主进程时不回执冻结、不注销视图，送达后才放行（%s）",
   async mode => {

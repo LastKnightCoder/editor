@@ -44,6 +44,38 @@ async function setup() {
 }
 
 describe("节点文档协议与增量准入", () => {
+  it("复用投影后仍返回独立快照，并跟随正文、属性和标题更新", async () => {
+    const { fork, tree, dispose } = await setup();
+    try {
+      const first = readNodeDocument(fork, tree);
+      const leaf = first.content[0].children?.[0];
+      if (!leaf) throw new Error("段落缺少文本");
+      leaf.text = "调用方修改";
+      expect(readNodeDocument(fork, tree).content[0].children?.[0].text).toBe("甲乙");
+      tree.insertText("A", 1, "中", null);
+      tree.setProperties("B", { align: "center" }, null);
+      fork.getText("title").insert(0, "新");
+      const next = readNodeDocument(fork, tree);
+      expect(next.title).toBe("新测试");
+      expect(next.content[0].children?.[0].text).toBe("甲中乙");
+      expect(next.content[1].align).toBe("center");
+      expect(next).toEqual(readNodeDocument(fork));
+    } finally {
+      dispose();
+    }
+  });
+
+  it("拒绝借用其他文档或其他根的投影", async () => {
+    const { doc, fork, tree, dispose } = await setup();
+    const otherRoot = new NodeTree(fork, { rootId: "other" });
+    try {
+      expect(() => readNodeDocument(doc, tree)).toThrow("投影");
+      expect(() => readNodeDocument(fork, otherRoot)).toThrow("投影");
+    } finally {
+      dispose();
+    }
+  });
+
   it("仅本机准入显式保留图片路径，同一文档及增量不能直接进入共享", async () => {
     const image = await prepareContentContract("tau.image", {
       type: "image",
