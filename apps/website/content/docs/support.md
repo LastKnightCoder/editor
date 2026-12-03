@@ -9,6 +9,7 @@
 - **应用内反馈（推荐）**：
   - **手机**：打开「我的 › 反馈」，填写问题描述，可附带截图并选择是否附上诊断日志；提交后可在「我的反馈」中直接查看开发者回复并继续补充。
   - **电脑**：打开「设置 › 反馈」提交问题与截图，回复会直接在应用内通知提醒。
+- **电子邮件**：发送邮件至 [lastknightcoder@gmail.com](mailto:lastknightcoder@gmail.com)。
 - **GitHub Issues**：在 [github.com/LastKnightCoder/editor/issues](https://github.com/LastKnightCoder/editor/issues) 公开提交缺陷报告或功能建议，也可以搜索是否已有相同问题和解决办法。
 
 ## 常用指南

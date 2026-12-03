@@ -65,4 +65,4 @@ Tau 不面向 13 岁以下儿童，也不会有意收集未成年人的个人信
 
 ## 联系我们
 
-对本政策有疑问，或需要协助删除你通过应用内反馈提交的信息，请通过 [技术支持](/docs/support/) 页面或 [GitHub Issues](https://github.com/LastKnightCoder/editor/issues) 联系我们。
+对本政策有疑问，或需要协助删除你通过应用内反馈提交的信息，请发送邮件至 [lastknightcoder@gmail.com](mailto:lastknightcoder@gmail.com)，或通过 [技术支持](/docs/support/) 页面、[GitHub Issues](https://github.com/LastKnightCoder/editor/issues) 联系我们。
