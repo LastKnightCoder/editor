@@ -10,7 +10,8 @@ import { subscribeMobileSettingSnapshot } from "../../services/mobileSettingsBri
 import { Z_INDEX } from "../../router/zIndex";
 import { toast } from "../../components/toast";
 import { useTodoStore } from "../todo/store/useTodoStore";
-import { onReminderSourceChanged } from "./changes";
+import { invalidatePomodoroQueries } from "../pomodoro/queries";
+import { onPomodoroLiveSourceChanged, onReminderSourceChanged } from "./changes";
 import {
   FEEDBACK_NOTIFY_OWNER,
   isNativeNotifyAvailable,
@@ -20,9 +21,11 @@ import {
   notifyTakeActions,
   onNotifyAction,
   onNotifyDelivered,
+  onNotifyPomodoroChanged,
   type NotifyAction,
   type NotifyEntry,
 } from "./native";
+import { isAndroidPlatform, POMODORO_LIVE_TAP_KEY, syncPomodoroLive } from "./pomodoroLive";
 import { resyncReminders, scheduleResync } from "./scheduler";
 import { readReminderSettings } from "./settings";
 
@@ -82,6 +85,10 @@ export function ReminderHost() {
         navigator.push("contentDetail", { contentId: parsed.id, taskId: parsed.taskId });
         break;
       case "pomodoro":
+        if (key === POMODORO_LIVE_TAP_KEY) {
+          if (topKeyRef.current !== "pomodoroFocus") navigator.push("pomodoroFocus");
+          break;
+        }
         // 番茄页挂载时按会话收尾（倒计时归零自动完成），这里只负责带过去
         if (!POMODORO_PAGES.has(topKeyRef.current ?? "")) navigator.push("pomodoro");
         break;
@@ -129,6 +136,9 @@ export function ReminderHost() {
         setBanner(entry);
         timer.current = setTimeout(() => setBanner(null), BANNER_MS);
       }),
+      onNotifyPomodoroChanged(() => {
+        invalidatePomodoroQueries();
+      }),
     ]).then(registered => {
       if (disposed) {
         registered.forEach(listener => void listener.unregister());
@@ -139,17 +149,22 @@ export function ReminderHost() {
       void drain();
     });
     void resyncReminders("startup");
+    void syncPomodoroLive("startup");
     const offSource = onReminderSourceChanged(scheduleResync);
+    const offPomodoroLive = onPomodoroLiveSourceChanged(() => void syncPomodoroLive("mutation"));
     const onVisible = () => {
       console.info("[reminders] visibility-changed", { visibility: document.visibilityState });
       if (document.visibilityState !== "visible") return;
       void drain();
       void resyncReminders("foreground");
+      void syncPomodoroLive("foreground");
+      if (isAndroidPlatform()) invalidatePomodoroQueries();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       disposed = true;
       offSource();
+      offPomodoroLive();
       document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(timer.current);
       void notifySetForegroundBanner(false).catch(() => undefined);

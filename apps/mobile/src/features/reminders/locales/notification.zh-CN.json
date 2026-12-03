@@ -51,5 +51,19 @@
   "native.channel.event.name": "日程提醒",
   "native.channel.event.description": "日程开始前提醒",
   "native.channel.pomodoro.name": "番茄专注",
-  "native.channel.pomodoro.description": "倒计时专注结束"
+  "native.channel.pomodoro.description": "倒计时专注结束",
+  "native.channel.pomodoroLive.name": "番茄计时",
+  "native.channel.pomodoroLive.description": "显示进行中的番茄倒计时与快捷操作",
+  "pomodoroLive.focus": "专注",
+  "pomodoroLive.break": "休",
+  "pomodoroLive.longBreak": "长休",
+  "pomodoroLive.paused": "已暂停",
+  "pomodoroLive.waitingBreak": "待开始休息",
+  "pomodoroLive.waitingLongBreak": "待开始长休息",
+  "pomodoroLive.waitingFocus": "待开始第 {{round}} 轮",
+  "pomodoroLive.pause": "暂停",
+  "pomodoroLive.resume": "继续",
+  "pomodoroLive.skipBreak": "跳过休息",
+  "pomodoroLive.advance": "开始",
+  "pomodoroLive.stop": "结束"
 }

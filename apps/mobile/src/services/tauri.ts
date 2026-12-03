@@ -687,9 +687,32 @@ export function pomodoroDeletePreset(id: number) {
   return trackedInvoke<number>("pomodoro_delete_preset", { payload: { id } });
 }
 
+export interface PomodoroLiveSnapshot {
+  sessionId: number;
+  owner: string;
+  presetName: string;
+  status: "running" | "paused" | "waiting";
+  mode: "countdown" | "countup";
+  phase: "focus" | "break" | "long-break";
+  waitingNext?: "focus" | "break" | "long-break";
+  round?: number;
+  rounds?: number;
+  elapsedMs: number;
+  remainMs?: number;
+  targetAt?: number;
+  syncedAt: number;
+}
+
 /** 读取活动会话；循环会话里已经到点的阶段会先结算（到点的专注随之落库） */
 export function pomodoroGetActiveSession() {
   return trackedInvoke<PomodoroSession | null>("pomodoro_get_active_session", {
+    timeZone: localTimeZone(),
+  });
+}
+
+/** 读取进行中番茄的实时横幅快照（含预设名与系统计时器基准时刻） */
+export function pomodoroGetLiveSnapshot() {
+  return trackedInvoke<PomodoroLiveSnapshot | null>("pomodoro_get_live_snapshot", {
     timeZone: localTimeZone(),
   });
 }

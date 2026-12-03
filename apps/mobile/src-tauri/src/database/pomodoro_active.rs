@@ -29,7 +29,7 @@ fn log_session(event: &str, session: &PomodoroSession) {
 
 /// 把活动循环里已经到点的阶段结算到现在：到点的专注在同一事务里落库，成功后才推进槽位；
 /// 落库失败时槽位不变，下次调用重试，不会重复记。
-fn settle_active(
+pub(crate) fn settle_active(
     app: &AppHandle,
     slot: &mut Option<ActivePomodoro>,
     time_zone: CalendarTimeZone,
@@ -138,6 +138,7 @@ pub fn pomodoro_start_session(
         }
         *slot = Some(ActivePomodoro {
             db_name: db_name.to_string(),
+            preset_name: preset.name.clone(),
             session: session.clone(),
         });
         log_session("session-started", &session);
@@ -215,10 +216,10 @@ pub fn pomodoro_stop_session(
     let taken = with_active(&app, |slot, _| {
         let had_session = slot.is_some();
         settle_active(&app, slot, time_zone)?;
-        Ok((had_session, slot.take().map(|active| active.session)))
+        Ok((had_session, slot.take()))
     })?;
-    let mut session = match taken {
-        (_, Some(session)) => session,
+    let (preset_name, mut session) = match taken {
+        (_, Some(active)) => (active.preset_name, active.session),
         // 结算时整组刚好走完：记录已落库，没有可结束的了
         (true, None) => return Ok(None),
         (false, None) => return Err("POMODORO_NO_ACTIVE: 没有进行中的专注".to_string()),
@@ -289,6 +290,7 @@ pub fn pomodoro_stop_session(
             if slot.is_none() {
                 *slot = Some(ActivePomodoro {
                     db_name: db_name.to_string(),
+                    preset_name: preset_name.clone(),
                     session: live,
                 });
             }

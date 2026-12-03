@@ -10,6 +10,7 @@ permissions = [
   "allow-take-actions",
   "allow-set-foreground-banner",
   "allow-post",
+  "allow-sync-pomodoro-live",
   "allow-register-listener",
   "allow-remove-listener",
 ]

@@ -9,17 +9,18 @@ import androidx.core.app.NotificationManagerCompat
 class ReminderAlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val key = intent.getStringExtra(ReminderStore.EXTRA_KEY) ?: return
-    val entries = ReminderStore.entries(context)
-    val entry = entries.remove(key)
+    val entry = ReminderStore.takeEntry(context, key)
     NotifyDiagnostics.record(context,
       "alarm-received key=$key found=${entry != null} at=${entry?.at} delay_ms=${entry?.let { System.currentTimeMillis() - it.at }}")
     if (entry == null) return
-    ReminderStore.save(context, entries)
     val plugin = LocalNotifyPlugin.instance
     val inApp = plugin != null && plugin.deliverInForeground(entry)
     NotifyDiagnostics.record(context, "notification-route key=$key route=${if (inApp) "in-app" else "system"}")
     if (inApp) return
     ReminderStore.show(context, entry)
+    if (entry.kind == "pomodoro") {
+      PomodoroLiveService.onAlarmFired(context)
+    }
   }
 }
 

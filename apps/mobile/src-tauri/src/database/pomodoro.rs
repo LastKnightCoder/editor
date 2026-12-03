@@ -8,6 +8,8 @@ mod pomodoro_common;
 mod pomodoro_cycle;
 #[path = "pomodoro_history.rs"]
 mod pomodoro_history;
+#[path = "pomodoro_live.rs"]
+mod pomodoro_live;
 #[path = "pomodoro_presets.rs"]
 mod pomodoro_presets;
 #[path = "pomodoro_stats.rs"]
@@ -17,6 +19,7 @@ mod pomodoro_types;
 
 pub use pomodoro_active::*;
 pub use pomodoro_history::*;
+pub use pomodoro_live::*;
 pub use pomodoro_presets::*;
 pub use pomodoro_stats::*;
 #[allow(unused_imports)]

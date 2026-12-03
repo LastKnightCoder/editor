@@ -39,6 +39,12 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
       plugin.main.post { plugin.trigger("action", JSObject()) }
     }
 
+    /** 通知栏按钮改变番茄状态后通知前台刷新查询 */
+    fun notifyPomodoroChanged() {
+      val plugin = instance ?: return
+      plugin.main.post { plugin.trigger("pomodoroChanged", JSObject()) }
+    }
+
     fun snoozeFromAction(context: Context, key: String) {
       val source = ReminderStore.entries(context)[key] ?: ReminderStore.recall(context, key) ?: return
       snooze(context, source)
@@ -87,10 +93,14 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
     intent.removeExtra(ReminderStore.EXTRA_KEY)
     intent.removeExtra(ReminderStore.EXTRA_ACTION)
     intent.removeExtra(ReminderStore.EXTRA_OWNER)
-    NotificationManagerCompat.from(activity).cancel(ReminderStore.notificationId(key))
+    if (key != PomodoroLiveService.LIVE_TAP_KEY) {
+      NotificationManagerCompat.from(activity).cancel(ReminderStore.notificationId(key))
+    }
     val payload = JSONObject().put("action", action).put("key", key).put("owner", owner)
     queueAction(activity, payload)
   }
+
+  fun isInForeground(): Boolean = foreground
 
   /** 到点时 App 在前台且前端开启了应用内横幅：交给前端展示，不发系统通知 */
   fun deliverInForeground(entry: ReminderEntry): Boolean {
@@ -250,5 +260,25 @@ class LocalNotifyPlugin(private val activity: Activity) : Plugin(activity) {
       args.optString("channelName", "通知"), title, args.optString("body", "")
     )
     invoke.resolve()
+  }
+
+  /** 同步进行中番茄的锁屏/通知栏常驻实时横幅；snapshot 为空时停止前台服务 */
+  @Command
+  fun syncPomodoroLive(invoke: Invoke) {
+    try {
+      val args = invoke.getArgs()
+      ReminderStore.savePomodoroLiveUi(activity, args.optJSONObject("ui"))
+      val raw = args.optJSONObject("snapshot")
+      val snapshot = raw?.let(PomodoroLiveSnapshot::fromJson)
+      PomodoroLiveService.sync(activity, snapshot)
+      invoke.resolve()
+    } catch (error: Exception) {
+      NotifyDiagnostics.record(
+        activity,
+        "pomodoro-live-sync-failed error=${error.javaClass.simpleName}",
+        "warn",
+      )
+      invoke.reject(error.message ?: "同步番茄实时横幅失败")
+    }
   }
 }

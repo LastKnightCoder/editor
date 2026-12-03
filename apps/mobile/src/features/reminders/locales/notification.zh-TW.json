@@ -51,5 +51,19 @@
   "native.channel.event.name": "行程提醒",
   "native.channel.event.description": "行程開始前提醒",
   "native.channel.pomodoro.name": "番茄專注",
-  "native.channel.pomodoro.description": "倒數專注結束"
+  "native.channel.pomodoro.description": "倒數專注結束",
+  "native.channel.pomodoroLive.name": "番茄計時",
+  "native.channel.pomodoroLive.description": "顯示進行中的番茄倒數與快捷操作",
+  "pomodoroLive.focus": "專注",
+  "pomodoroLive.break": "休",
+  "pomodoroLive.longBreak": "長休",
+  "pomodoroLive.paused": "已暫停",
+  "pomodoroLive.waitingBreak": "待開始休息",
+  "pomodoroLive.waitingLongBreak": "待開始長休息",
+  "pomodoroLive.waitingFocus": "待開始第 {{round}} 輪",
+  "pomodoroLive.pause": "暫停",
+  "pomodoroLive.resume": "繼續",
+  "pomodoroLive.skipBreak": "跳過休息",
+  "pomodoroLive.advance": "開始",
+  "pomodoroLive.stop": "結束"
 }

@@ -289,6 +289,7 @@ pub fn run() {
             database::pomodoro_reorder_presets,
             database::pomodoro_delete_preset,
             database::pomodoro_get_active_session,
+            database::pomodoro_get_live_snapshot,
             database::pomodoro_start_session,
             database::pomodoro_pause_session,
             database::pomodoro_resume_session,
@@ -387,6 +388,7 @@ pub fn run() {
             request_background
         ])
         .setup(|app| {
+            database::register_pomodoro_live_app(app.handle().clone());
             #[cfg(target_os = "ios")]
             {
                 use tauri::Manager;

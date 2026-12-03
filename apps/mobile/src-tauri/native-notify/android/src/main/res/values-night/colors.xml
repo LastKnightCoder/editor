@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pomo_live_ink_primary">#F5F5F4</color>
+    <color name="pomo_live_ink_secondary">#A8A29E</color>
+    <color name="pomo_live_focus_accent">#D1774D</color>
+    <color name="pomo_live_break_accent">#6D9C73</color>
+    <color name="pomo_live_btn_secondary_bg">#2EFFFFFF</color>
+    <color name="pomo_live_btn_secondary_fg">#E7E5E4</color>
+</resources>

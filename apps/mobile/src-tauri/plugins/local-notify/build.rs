@@ -8,6 +8,7 @@ const COMMANDS: &[&str] = &[
     "take_actions",
     "set_foreground_banner",
     "post",
+    "sync_pomodoro_live",
     "register_listener",
     "remove_listener",
 ];

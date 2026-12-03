@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-sync-pomodoro-live"
+description = "Enables the sync_pomodoro_live command without any pre-configured scope."
+commands.allow = ["sync_pomodoro_live"]
+
+[[permission]]
+identifier = "deny-sync-pomodoro-live"
+description = "Denies the sync_pomodoro_live command without any pre-configured scope."
+commands.deny = ["sync_pomodoro_live"]

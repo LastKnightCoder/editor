@@ -1,0 +1,1 @@
+-keep class app.tauri.local_notify.PomodoroLiveBridge { *; }

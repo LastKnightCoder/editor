@@ -207,5 +207,6 @@ pub struct PomodoroRangePayload {
 
 pub(crate) struct ActivePomodoro {
     pub(crate) db_name: String,
+    pub(crate) preset_name: String,
     pub(crate) session: PomodoroSession,
 }

@@ -51,5 +51,19 @@
   "native.channel.event.name": "Calendar reminders",
   "native.channel.event.description": "Reminders before events start",
   "native.channel.pomodoro.name": "Pomodoro focus",
-  "native.channel.pomodoro.description": "Countdown focus completed"
+  "native.channel.pomodoro.description": "Countdown focus completed",
+  "native.channel.pomodoroLive.name": "Pomodoro timer",
+  "native.channel.pomodoroLive.description": "Shows active pomodoro countdown and controls",
+  "pomodoroLive.focus": "Focus",
+  "pomodoroLive.break": "Break",
+  "pomodoroLive.longBreak": "Long break",
+  "pomodoroLive.paused": "Paused",
+  "pomodoroLive.waitingBreak": "Ready for break",
+  "pomodoroLive.waitingLongBreak": "Ready for long break",
+  "pomodoroLive.waitingFocus": "Ready for round {{round}}",
+  "pomodoroLive.pause": "Pause",
+  "pomodoroLive.resume": "Resume",
+  "pomodoroLive.skipBreak": "Skip break",
+  "pomodoroLive.advance": "Start",
+  "pomodoroLive.stop": "Stop"
 }

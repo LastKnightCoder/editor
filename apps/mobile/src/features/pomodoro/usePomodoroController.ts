@@ -11,6 +11,7 @@ import * as tauri from "../../services/tauri";
 import { computeElapsedMs, computeRemainMs } from "./timer";
 import { invalidatePomodoroQueries } from "./queries";
 import { primeCueAudio, ringCue } from "./cue";
+import { syncPomodoroLive } from "../reminders/pomodoroLive";
 import { toast } from "../../components/toast";
 
 const MIN_FOCUS_MS = 5 * 60 * 1000;
@@ -146,6 +147,7 @@ export function usePomodoroController(
       try {
         const next = (await activeQuery.refetch()).data ?? null;
         invalidatePomodoroQueries();
+        void syncPomodoroLive("cycle-due");
         ringCue(!next ? 3 : cycle.phase === "focus" ? 2 : 1);
         if ("vibrate" in navigator) navigator.vibrate?.(200);
         if (!next) {

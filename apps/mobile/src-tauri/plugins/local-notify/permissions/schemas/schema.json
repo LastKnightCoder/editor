@@ -376,6 +376,18 @@
           "markdownDescription": "Denies the snooze command without any pre-configured scope."
         },
         {
+          "description": "Enables the sync_pomodoro_live command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-sync-pomodoro-live",
+          "markdownDescription": "Enables the sync_pomodoro_live command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sync_pomodoro_live command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-sync-pomodoro-live",
+          "markdownDescription": "Denies the sync_pomodoro_live command without any pre-configured scope."
+        },
+        {
           "description": "Enables the take_actions command without any pre-configured scope.",
           "type": "string",
           "const": "allow-take-actions",
@@ -388,10 +400,10 @@
           "markdownDescription": "Denies the take_actions command without any pre-configured scope."
         },
         {
-          "description": "允许移动端待办与日程的本地提醒通知，以及反馈回复的即时通知。\n#### This default permission set includes:\n\n- `allow-permission-state`\n- `allow-request-permission`\n- `allow-open-settings`\n- `allow-schedule`\n- `allow-snooze`\n- `allow-cancel-owner`\n- `allow-take-actions`\n- `allow-set-foreground-banner`\n- `allow-post`\n- `allow-register-listener`\n- `allow-remove-listener`",
+          "description": "允许移动端待办与日程的本地提醒通知，以及反馈回复的即时通知。\n#### This default permission set includes:\n\n- `allow-permission-state`\n- `allow-request-permission`\n- `allow-open-settings`\n- `allow-schedule`\n- `allow-snooze`\n- `allow-cancel-owner`\n- `allow-take-actions`\n- `allow-set-foreground-banner`\n- `allow-post`\n- `allow-sync-pomodoro-live`\n- `allow-register-listener`\n- `allow-remove-listener`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "允许移动端待办与日程的本地提醒通知，以及反馈回复的即时通知。\n#### This default permission set includes:\n\n- `allow-permission-state`\n- `allow-request-permission`\n- `allow-open-settings`\n- `allow-schedule`\n- `allow-snooze`\n- `allow-cancel-owner`\n- `allow-take-actions`\n- `allow-set-foreground-banner`\n- `allow-post`\n- `allow-register-listener`\n- `allow-remove-listener`"
+          "markdownDescription": "允许移动端待办与日程的本地提醒通知，以及反馈回复的即时通知。\n#### This default permission set includes:\n\n- `allow-permission-state`\n- `allow-request-permission`\n- `allow-open-settings`\n- `allow-schedule`\n- `allow-snooze`\n- `allow-cancel-owner`\n- `allow-take-actions`\n- `allow-set-foreground-banner`\n- `allow-post`\n- `allow-sync-pomodoro-live`\n- `allow-register-listener`\n- `allow-remove-listener`"
         }
       ]
     }

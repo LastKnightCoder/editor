@@ -13,6 +13,7 @@
 - `allow-take-actions`
 - `allow-set-foreground-banner`
 - `allow-post`
+- `allow-sync-pomodoro-live`
 - `allow-register-listener`
 - `allow-remove-listener`
 
@@ -280,6 +281,32 @@ Enables the snooze command without any pre-configured scope.
 <td>
 
 Denies the snooze command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`local-notify:allow-sync-pomodoro-live`
+
+</td>
+<td>
+
+Enables the sync_pomodoro_live command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`local-notify:deny-sync-pomodoro-live`
+
+</td>
+<td>
+
+Denies the sync_pomodoro_live command without any pre-configured scope.
 
 </td>
 </tr>
