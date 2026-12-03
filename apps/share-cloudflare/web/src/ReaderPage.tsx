@@ -208,9 +208,7 @@ export function ReaderPage({ shareId, result }: { shareId: string; result: DataR
         <div className="share-view">
           <header className={shortCard ? "share-topbar is-short-card" : "share-topbar"}>
             <span className="share-brand" aria-label={t("app.name")}>
-              <span className="share-brand-tile" aria-hidden="true">
-                τ
-              </span>
+              <img src="/tau-icon.png" alt="" draggable={false} className="share-brand-icon" />
               <span className="share-brand-name">Tau</span>
             </span>
             <div className="share-tools">

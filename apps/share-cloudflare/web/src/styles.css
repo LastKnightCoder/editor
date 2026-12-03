@@ -50,6 +50,8 @@ button {
   min-height: 100%;
   display: flex;
   flex-direction: column;
+  /* FadeScroll 的 mask-image 会建立独立合成层，铺同色底供浅色下图标 multiply 与纸面融合 */
+  background: var(--tau-bg-page);
 }
 
 .share-topbar {
@@ -72,19 +74,18 @@ button {
   color: var(--tau-ink-2);
   user-select: none;
 }
-.share-brand-tile {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  display: grid;
-  place-items: center;
-  background: var(--tau-bg-surface);
-  border: 1px solid var(--tau-line-1);
-  color: var(--tau-ink-1);
-  font-family: var(--share-serif);
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1;
+.share-brand-icon {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: block;
+  user-select: none;
+  /* 应用图标自带圆角与米白底：浅色 multiply 消隐白底，深色压暗为柔和浅灰牌 */
+  mix-blend-mode: multiply;
+}
+.dark .share-brand-icon {
+  mix-blend-mode: normal;
+  filter: brightness(0.85);
 }
 .share-brand-name {
   font-family: var(--share-serif);
@@ -440,7 +441,8 @@ button {
 @media (max-width: 600px) {
   html,
   body,
-  .share-reader {
+  .share-reader,
+  .share-view {
     background: var(--tau-bg-surface);
   }
   .share-topbar,
