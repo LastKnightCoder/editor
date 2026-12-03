@@ -108,4 +108,47 @@ describe("VideoPlayer", () => {
     expect(player.className).toContain("block");
     expect((player.firstElementChild as HTMLElement).className).toContain("flex-col");
   });
+
+  it("点击章节分割点附近时精确跳到该章起点并切换当前章节名", async () => {
+    // 29 / 49 * 49 在 IEEE-754 浮点下小于 29，回归验证不会误落到上一章
+    const chapters = [
+      { start: 0, title: "引言" },
+      { start: 29, title: "核心方法" },
+    ];
+    const el = await mount(<VideoPlayer src="a.mp4" chapters={chapters} framePreview={false} />);
+    const video = el.querySelector("video");
+    if (!video) throw new Error("未渲染 video 元素");
+    await loadMetadata(video, 49);
+
+    const slider = el.querySelector("[data-media-progress]") as HTMLElement;
+    expect(slider).not.toBeNull();
+    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 490,
+      bottom: 16,
+      width: 490,
+      height: 16,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    slider.setPointerCapture = vi.fn();
+    slider.hasPointerCapture = vi.fn(() => true);
+    slider.releasePointerCapture = vi.fn();
+
+    // 29 / 49 对应 290px，在 285px 处点击应吸附到精确的 29 秒
+    await act(async () => {
+      slider.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 285 })
+      );
+      slider.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 285 }));
+    });
+    await act(async () => {
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+
+    expect(video.currentTime).toBe(29);
+    expect(el.textContent).toContain("核心方法");
+  });
 });

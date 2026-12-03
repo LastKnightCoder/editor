@@ -373,12 +373,30 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
           : undefined,
       [chapters, duration]
     );
+    const timeForRatio = useCallback(
+      (ratio: number) => {
+        if (duration > 0 && chapters?.length) {
+          for (const chapter of chapters) {
+            if (
+              chapter.start > 0 &&
+              chapter.start < duration &&
+              Math.abs(ratio - chapter.start / duration) < 1e-9
+            ) {
+              return chapter.start;
+            }
+          }
+        }
+        return ratio * duration;
+      },
+      [chapters, duration]
+    );
     const chapterAt = useCallback(
       (time: number) => {
         if (!chapters?.length) return null;
         let found: VideoChapter | null = null;
         for (const chapter of chapters) {
-          if (chapter.start <= time) found = chapter;
+          // 容忍极小浮点误差，避免 (start / duration) * duration 落到上一章
+          if (chapter.start <= time + 1e-4) found = chapter;
           else break;
         }
         return found;
@@ -440,23 +458,26 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
       return () => observer.disconnect();
     }, [coarse]);
 
-    const renderTooltip = (value: number) => (
-      <div className="flex flex-col items-center gap-1">
-        {showPreview && (
-          <canvas
-            ref={preview.canvasRef}
-            className="rounded-[6px] bg-black"
-            style={{ width: preview.previewWidth, aspectRatio }}
-          />
-        )}
-        <span className="font-tau-mono text-tau-micro px-1 leading-snug tabular-nums">
-          {formatTime(value * duration)}
-          {chapters?.length ? (
-            <span className="font-tau ml-1.5">{chapterAt(value * duration)?.title}</span>
-          ) : null}
-        </span>
-      </div>
-    );
+    const renderTooltip = (value: number) => {
+      const targetTime = timeForRatio(value);
+      return (
+        <div className="flex flex-col items-center gap-1">
+          {showPreview && (
+            <canvas
+              ref={preview.canvasRef}
+              className="rounded-[6px] bg-black"
+              style={{ width: preview.previewWidth, aspectRatio }}
+            />
+          )}
+          <span className="font-tau-mono text-tau-micro px-1 leading-snug tabular-nums">
+            {formatTime(targetTime)}
+            {chapters?.length ? (
+              <span className="font-tau ml-1.5">{chapterAt(targetTime)?.title}</span>
+            ) : null}
+          </span>
+        </div>
+      );
+    };
 
     const renderProgress = (tone: "surface" | "float", progressClassName: string) => (
       <ProgressBar
@@ -467,15 +488,15 @@ const VideoPlayer = forwardRef<HTMLVideoElement, VideoPlayerProps>(
         value={progress}
         buffered={buffered}
         breaks={chapterBreaks}
-        onScrub={next => setScrubTime(next * duration)}
+        onScrub={next => setScrubTime(timeForRatio(next))}
         onCommit={next => {
-          seek(next * duration);
+          seek(timeForRatio(next));
           setScrubTime(null);
           resume.dismiss();
         }}
         onPointerValue={next => {
           if (showPreview && next != null) {
-            preview.request(next * duration);
+            preview.request(timeForRatio(next));
           }
         }}
         renderTooltip={renderTooltip}
