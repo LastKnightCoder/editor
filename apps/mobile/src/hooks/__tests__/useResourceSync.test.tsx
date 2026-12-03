@@ -120,10 +120,11 @@ it("启动返回失败时记录真实错误，不能只当作资源同步已开�
 
 it("下载后的插件会话尚在重建时等待就绪，再启动资源同步", async () => {
   mobilePluginState.set({ phase: "starting", message: "" });
+  const options = { approvedLargeFiles: ["selected.mp4"], largeFileThresholdMb: 50 };
   await mount();
   let task!: ReturnType<typeof hook.startResourceSync>;
   await act(async () => {
-    task = hook.startResourceSync();
+    task = hook.startResourceSync(options);
   });
   expect(tauri.resourceSyncStart).not.toHaveBeenCalled();
   expect(hook.isResourceSyncing).toBe(true);
@@ -131,7 +132,7 @@ it("下载后的插件会话尚在重建时等待就绪，再启动资源同步"
     mobilePluginState.set({ phase: "ready", message: "" });
     await task;
   });
-  expect(tauri.resourceSyncStart).toHaveBeenCalledTimes(1);
+  expect(tauri.resourceSyncStart).toHaveBeenCalledExactlyOnceWith(options);
 });
 
 it("等待插件就绪时停止同步，插件恢复后也不会继续下载", async () => {

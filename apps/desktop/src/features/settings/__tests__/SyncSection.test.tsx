@@ -17,10 +17,16 @@ import {
   refreshResourceSyncStatuses,
   scanLocalLargeResources,
   addResourceSyncBlacklist,
+  planResourceSync,
 } from "@/commands";
 import { ResourceSyncStatus, type IFileSyncStatus, type ResourceSyncSnapshot } from "@/types";
 import useSettingStore, { ESync } from "@/stores/useSettingStore";
 import { SyncSection } from "../sections/SyncSection";
+import {
+  rememberDatabaseConnection,
+  updateDatabaseConnection,
+  invokingCommandScope,
+} from "@/services/command-context";
 import type { LibraryLocation } from "@/commands/contracts/library-storage";
 
 const mocks = vi.hoisted(() => ({
@@ -399,7 +405,7 @@ it("统一同步先上传数据库再自动衔接资源同步，进行中锁定�
       })
   );
   render();
-  await vi.waitFor(() => expect(text()).toContain("已是最新"));
+  await vi.waitFor(() => expect(button("同步到云端").disabled).toBe(false));
   const syncButton = button("同步到云端");
   await act(async () => {
     syncButton.click();
@@ -456,7 +462,7 @@ it("首次发现超阈值大文件时弹出确认窗，跳过并记住后写入�
   vi.mocked(startResourceSync).mockResolvedValue({ ok: true });
 
   render();
-  await vi.waitFor(() => expect(text()).toContain("已是最新"));
+  await vi.waitFor(() => expect(button("同步到云端").disabled).toBe(false));
   await act(async () => button("同步到云端").click());
   await vi.waitFor(() => expect(document.body.textContent).toContain("demo.mp4"));
   expect(upload).not.toHaveBeenCalled();
@@ -724,4 +730,55 @@ it("切换语言保留进行中的数据库同步进度，不重发上传或重�
       desktopLocaleSource.setLocale(original);
     });
   }
+});
+
+it("换库后的资源规划与传输使用新连接，原连接不再执行命令", async () => {
+  rememberDatabaseConnection({ databaseName: "data.db", connectionId: "before-download" });
+  vi.mocked(getRemoteDatabaseVersion).mockResolvedValue({ version: 2 });
+  vi.mocked(download).mockImplementation(async () => {
+    updateDatabaseConnection({ databaseName: "data.db", connectionId: "after-download" });
+    return true;
+  });
+  const connections: Array<string | undefined> = [];
+  vi.mocked(planResourceSync).mockImplementationOnce(async () => {
+    connections.push(invokingCommandScope()?.connectionId);
+    return {
+      thresholdMB: 50,
+      normalUploadCount: 0,
+      normalDownloadCount: 0,
+      normalTotalBytes: 0,
+      largePending: [],
+    };
+  });
+  vi.mocked(startResourceSync).mockImplementationOnce(async () => {
+    connections.push(invokingCommandScope()?.connectionId);
+    return { ok: true };
+  });
+  render();
+  await vi.waitFor(() => expect(button("拉取远程")).toBeDefined());
+  await act(async () => button("拉取远程").click());
+  const confirm = [...document.body.querySelectorAll("button")].find(
+    node => node.textContent?.trim() === "下载"
+  );
+  if (!confirm) throw new Error("下载确认入口缺失");
+  await act(async () => confirm.click());
+  await vi.waitFor(() => expect(connections).toEqual(["after-download", "after-download"]));
+});
+
+it("资源比对的任务级失败保留可见错误，不能当成全部已同步", async () => {
+  vi.mocked(getRemoteDatabaseVersion).mockResolvedValue({ version: 1 });
+  const snapshot = await vi.mocked(getResourceSyncSnapshot)({
+    provider: "plugin",
+    pluginId: "test.sync",
+    config: {},
+  });
+  vi.mocked(getResourceSyncSnapshot).mockResolvedValue({
+    ...snapshot,
+    progress: { ...snapshot.progress, status: "error", errorCount: 0, message: "资源清单读取失败" },
+    statusFile: null,
+  });
+  render();
+  await vi.waitFor(() =>
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("资源清单读取失败")
+  );
 });

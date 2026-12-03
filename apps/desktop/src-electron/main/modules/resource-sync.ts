@@ -571,6 +571,10 @@ class ResourceSyncModule {
     ]);
     const blacklist = this.getResourceBlacklist();
     const largePending: LocalLargeScanResult["largePending"] = [];
+    const localNames = new Set(localFiles.map(file => file.name));
+    const skippedDownloads = new Set(
+      (await this.readLocalSkipDownloads()).map(item => item.fileName)
+    );
     let normalUploadCount = 0;
     let normalTotalBytes = 0;
 
@@ -586,6 +590,18 @@ class ResourceSyncModule {
       }
     }
 
+    for (const [name, recorded] of Object.entries(statusMeta.file.files)) {
+      if (
+        recorded.syncDirection === "download" &&
+        recorded.syncStatus === ResourceSyncStatus.Pending &&
+        !localNames.has(name) &&
+        !blacklist.has(name) &&
+        !skippedDownloads.has(name) &&
+        isLargeResourceFile(recorded.fileSize, thresholdMB)
+      ) {
+        largePending.push({ name, direction: "download", size: recorded.fileSize ?? 0 });
+      }
+    }
     largePending.sort((a, b) => b.size - a.size || a.name.localeCompare(b.name));
     return { thresholdMB, normalUploadCount, normalTotalBytes, largePending };
   }

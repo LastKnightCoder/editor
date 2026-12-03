@@ -4,7 +4,8 @@ import { formatDatabaseSyncStatus, type DatabaseSyncStatus } from "@tau/shared/s
 import type { LargeFileCandidate } from "@tau/shared/sync-large-files";
 import { syncCount, syncDisplayContext, syncTranslator, useSyncI18n } from "../sync/i18n";
 import { formatSyncFileSize } from "../sync/format";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useMemoizedFn } from "ahooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cloud, CloudUpload, Download, RefreshCw, Square } from "lucide-react";
 import { localDatabaseVersion } from "@tau/db-schema/sync-protocol";
@@ -50,6 +51,7 @@ export function SyncSection() {
   const [syncStatus, setSyncStatus] = useState<DatabaseSyncStatus | null>(null);
   const [syncDirection, setSyncDirection] = useState<"upload" | "download" | null>(null);
   const [isChecking, setIsChecking] = useState(false);
+  const [downloadedDatabase, setDownloadedDatabase] = useState<string | null>(null);
   const [downloadConfirmOpen, setDownloadConfirmOpen] = useState(false);
   const [forceSyncConfirmOpen, setForceSyncConfirmOpen] = useState(false);
   const [largePrompt, setLargePrompt] = useState<PendingLargePrompt | null>(null);
@@ -243,12 +245,15 @@ export function SyncSection() {
         })
       );
     } finally {
-      setIsDbSyncing(false);
-      setSyncDirection(null);
+      if (!dbSucceeded) {
+        setIsDbSyncing(false);
+        setSyncDirection(null);
+      }
     }
+    if (dbSucceeded) setDownloadedDatabase(database.active);
+  };
 
-    if (!dbSucceeded) return;
-
+  const continueResourceDownload = useMemoizedFn(async () => {
     try {
       const plan = await resourceSync.planSync();
       if (plan && plan.largePending.length > 0) {
@@ -259,6 +264,8 @@ export function SyncSection() {
         });
         return;
       }
+      setIsDbSyncing(false);
+      setSyncDirection(null);
       await resourceSync.handleSyncStart();
       toast.success(syncTranslator.t("feedback.downloaded"));
     } catch (error) {
@@ -268,8 +275,23 @@ export function SyncSection() {
           message: syncTranslator.t("error.resource"),
         })
       );
+    } finally {
+      setIsDbSyncing(false);
+      setSyncDirection(null);
     }
-  };
+  });
+
+  // 换库后先完成一次渲染，让资源命令绑定到新的连接代次。
+  useEffect(() => {
+    if (!downloadedDatabase) return;
+    setDownloadedDatabase(null);
+    if (downloadedDatabase !== database.active) {
+      setIsDbSyncing(false);
+      setSyncDirection(null);
+      return;
+    }
+    void continueResourceDownload();
+  }, [downloadedDatabase, database.active, continueResourceDownload]);
 
   const handleLargeDecision = async (decision: LargeFileDecision) => {
     const prompt = largePrompt;
@@ -301,18 +323,28 @@ export function SyncSection() {
     pluginSections.find(section => section.context.pluginId === selectedId)?.definition.title ??
     selectedId;
 
-  const resourceSummaryText =
-    resourceSync.counts.error > 0
-      ? syncTranslator.t("unified.resourceSummaryFailed", { amount: resourceSync.counts.error })
-      : resourceSync.largePending.length > 0
-        ? syncTranslator.t("unified.resourceSummaryLarge", {
-            amount: resourceSync.largePending.length,
-          })
-        : resourceSync.counts.pending > 0
-          ? syncTranslator.t("unified.resourceSummaryPending", {
-              amount: resourceSync.counts.pending,
-            })
-          : syncTranslator.t("unified.resourceSummaryLatest");
+  const resourceError =
+    resourceSync.readError ||
+    (resourceSync.progress.status === "error"
+      ? resourceSync.progress.message || syncTranslator.t("error.resource")
+      : null);
+  const resourceSummaryText = resourceError
+    ? syncTranslator.t("status.error")
+    : resourceSync.progress.status === "cancelled"
+      ? syncTranslator.t("status.stopped")
+      : !resourceSync.statusFile
+        ? syncTranslator.t("status.unchecked")
+        : resourceSync.counts.error > 0
+          ? syncTranslator.t("unified.resourceSummaryFailed", { amount: resourceSync.counts.error })
+          : resourceSync.largePending.length > 0
+            ? syncTranslator.t("unified.resourceSummaryLarge", {
+                amount: resourceSync.largePending.length,
+              })
+            : resourceSync.counts.pending > 0
+              ? syncTranslator.t("unified.resourceSummaryPending", {
+                  amount: resourceSync.counts.pending,
+                })
+              : syncTranslator.t("unified.resourceSummaryLatest");
 
   const statusChip = !isConfigured ? (
     <StatusChip tone="warn">{syncTranslator.t("status.unconfigured")}</StatusChip>
@@ -344,6 +376,10 @@ export function SyncSection() {
     <StatusChip>{syncTranslator.t("status.unchecked")}</StatusChip>
   ) : hasUpdate ? (
     <StatusChip tone="warn">{syncTranslator.t("status.remoteNewer")}</StatusChip>
+  ) : resourceError ? (
+    <StatusChip tone="danger">{syncTranslator.t("status.error")}</StatusChip>
+  ) : resourceSync.progress.status === "cancelled" ? (
+    <StatusChip tone="warn">{syncTranslator.t("status.stopped")}</StatusChip>
   ) : resourceSync.counts.error > 0 ? (
     <StatusChip tone="danger">{syncCount("count.failed", resourceSync.counts.error)}</StatusChip>
   ) : resourceSync.largePending.length > 0 ? (
@@ -352,6 +388,10 @@ export function SyncSection() {
         amount: resourceSync.largePending.length,
       })}
     </StatusChip>
+  ) : resourceSync.counts.pending > 0 ? (
+    <StatusChip tone="warn">{syncCount("count.pending", resourceSync.counts.pending)}</StatusChip>
+  ) : !resourceSync.statusFile ? (
+    <StatusChip>{syncTranslator.t("status.unchecked")}</StatusChip>
   ) : (
     <StatusChip tone="ok">{syncTranslator.t("status.latest")}</StatusChip>
   );
@@ -389,6 +429,11 @@ export function SyncSection() {
                 {` · ${syncTranslator.t("unified.subtitle")}`}
               </div>
 
+              {resourceError && (
+                <div role="alert" className="text-tau-meta text-danger mt-2">
+                  {resourceError}
+                </div>
+              )}
               <SyncStats
                 items={[
                   { id: "local", label: syncTranslator.t("version.local"), value: localVersion },

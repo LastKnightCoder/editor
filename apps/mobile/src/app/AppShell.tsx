@@ -422,13 +422,7 @@ function AppShellInner() {
     await resourceSync.refreshResourceStatus();
   });
 
-  const handleResourceSyncStart = useMemoizedFn(async () => {
-    const result = await resourceSync.startResourceSync();
-    if (!result.ok) {
-      throw new Error(`${result.code ?? "RESOURCE_SYNC_FAILED"}:${result.message}`);
-    }
-    return result;
-  });
+  const handleResourceSyncStart = resourceSync.startResourceSync;
 
   const handleResourceSyncRetryFailed = useMemoizedFn(async () => {
     const result = await resourceSync.retryFailedResourceSync();

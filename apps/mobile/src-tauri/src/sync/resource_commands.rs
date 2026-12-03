@@ -8,16 +8,14 @@ use crate::models::{
     ResourceSyncStartOptions, ResourceSyncStatusFile,
 };
 
-use super::common::{
-    empty_resource_progress, now_millis_u64, resource_response_err, resource_response_ok,
-};
+use super::common::{resource_response_err, resource_response_ok};
 use super::context::build_resource_provider;
 use super::resource_core::{
-    add_local_skip_downloads, add_upload_blacklist, download_single_resource_file,
-    inspect_missing_resource_file, list_upload_blacklist, load_local_skip_downloads,
-    plan_resource_sync, refresh_resource_status, remove_local_skip_downloads,
-    remove_upload_blacklist, resource_runtime, run_resource_sync_job, scan_local_large_resources,
-    set_resource_sync_running,
+    add_local_skip_downloads, add_upload_blacklist, begin_resource_job,
+    download_single_resource_file, inspect_missing_resource_file, list_upload_blacklist,
+    load_local_skip_downloads, plan_resource_sync, record_resource_sync_error,
+    refresh_resource_status, remove_local_skip_downloads, remove_upload_blacklist,
+    resource_runtime, run_resource_sync_job, scan_local_large_resources,
 };
 
 #[tauri::command]
@@ -38,34 +36,17 @@ fn start_job(
     retry: bool,
     options: ResourceSyncStartOptions,
 ) -> ResourceSyncActionResponse {
-    let guard = match crate::ai::lifecycle::begin_resource_sync() {
+    let guard = match begin_resource_job() {
         Ok(guard) => guard,
-        Err(message) => {
-            return resource_response_err(super::error::AppError::new(
-                "RESOURCE_SYNC_ALREADY_RUNNING",
-                message,
-            ))
-        }
+        Err(error) => return resource_response_err(error),
     };
     let provider = match build_resource_provider(&app) {
         Ok(provider) => provider,
-        Err(error) => return resource_response_err(error),
-    };
-    {
-        let mut runtime = resource_runtime().lock().unwrap();
-        if runtime.running {
-            return resource_response_err(super::error::AppError::new(
-                "RESOURCE_SYNC_ALREADY_RUNNING",
-                "资源同步正在进行中",
-            ));
+        Err(error) => {
+            record_resource_sync_error(&error);
+            return resource_response_err(error);
         }
-        runtime.running = true;
-        runtime.cancel_requested = false;
-        runtime.progress = empty_resource_progress();
-        runtime.progress.status = "scanning".to_string();
-        runtime.progress.start_time = Some(now_millis_u64());
-    }
-
+    };
     let approved_large: HashSet<String> = options
         .approved_large_files
         .unwrap_or_default()
@@ -85,16 +66,12 @@ fn start_job(
         )
         .await;
         if let Err(error) = result {
-            let mut runtime = resource_runtime().lock().unwrap();
-            runtime.progress.status = "error".to_string();
-            runtime.progress.current_file = None;
-            runtime.progress.error_message = Some(error.message.clone());
+            record_resource_sync_error(&error);
             println!(
                 "[resource-sync] start failed: {}:{}",
                 error.code, error.message
             );
         }
-        set_resource_sync_running(false);
     });
     resource_response_ok(if retry {
         "失败文件重试已启动"
@@ -165,13 +142,23 @@ pub async fn resource_sync_download_file(
     app: AppHandle,
     file_name: String,
 ) -> ResourceSyncActionResponse {
+    let _guard = match begin_resource_job() {
+        Ok(guard) => guard,
+        Err(error) => return resource_response_err(error),
+    };
     let provider = match build_resource_provider(&app) {
         Ok(provider) => provider,
-        Err(error) => return resource_response_err(error),
+        Err(error) => {
+            record_resource_sync_error(&error);
+            return resource_response_err(error);
+        }
     };
     match download_single_resource_file(&app, &provider, file_name).await {
         Ok(()) => resource_response_ok("文件下载完成"),
-        Err(error) => resource_response_err(error),
+        Err(error) => {
+            record_resource_sync_error(&error);
+            resource_response_err(error)
+        }
     }
 }
 

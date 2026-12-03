@@ -13,6 +13,7 @@ import {
   resourceManifestObject,
 } from "@tau/db-schema/sync-protocol";
 import type { ResourceSyncSnapshot } from "@/types/resource-sync";
+import { pluginSyncStatusFile } from "../../services/plugin-sync-status";
 import { chunkDigest } from "../../services/chunked-sync";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
@@ -339,4 +340,42 @@ it("两库同步共用原协议但计划、取消和账本归各自库，取消A
   const secondFiles = await readdir(path.join(second.root, "resources"));
   expect(secondFiles).toEqual(["b.png"]);
   expect((await readdir(path.join(second.root, "sync-status"))).length).toBeGreaterThan(0);
+});
+
+it("未记住的待下载大文件会在本地快扫再次询问，记住后仅本库跳过", async () => {
+  const location = mock.registry?.location(mock.active);
+  if (!location) throw new Error("fixture library unavailable");
+  const statusDirectory = path.join(mock.root, "sync-status", location.id);
+  await mkdir(statusDirectory, { recursive: true });
+  await writeFile(
+    path.join(statusDirectory, pluginSyncStatusFile(options.pluginId, options.config)),
+    JSON.stringify({
+      provider: "plugin",
+      config: {},
+      lastSyncTime: null,
+      files: {
+        "deferred.mp4": {
+          syncStatus: "pending",
+          syncDirection: "download",
+          fileSize: 86 * 1024 * 1024,
+          retryCount: 0,
+        },
+      },
+    })
+  );
+  const scan = () =>
+    invoke("resource-sync:scan-local-large", { ...options, largeFileThresholdMB: 50 });
+  const pending = { name: "deferred.mp4", direction: "download", size: 86 * 1024 * 1024 };
+  expect(await scan()).toMatchObject({ largePending: [pending] });
+  await invoke("resource-sync:skip-downloads-add", [
+    { fileName: pending.name, fileSize: pending.size },
+  ]);
+  expect(await scan()).toMatchObject({ largePending: [] });
+  await invoke("resource-sync:skip-downloads-remove", [pending.name]);
+  expect(await scan()).toMatchObject({ largePending: [pending] });
+  expect(
+    await invoke("resource-sync:scan-local-large", { ...options, largeFileThresholdMB: 200 })
+  ).toMatchObject({ largePending: [] });
+  expect(mock.begin).not.toHaveBeenCalled();
+  expect(mock.call).not.toHaveBeenCalled();
 });

@@ -13,18 +13,24 @@ import { syncTranslator, useSyncI18n } from "./i18n";
 
 const PROBE_COOLDOWN_MS = 5 * 60 * 1000;
 
+interface ProbeState {
+  configuration: string;
+  lastProbeAt: number | null;
+  notifiedVersion: number | null;
+  request: AbortController | null;
+}
+
 export function SyncLaunchProbeHost() {
   useSyncI18n();
   const { syncSettings } = useAppContext();
   const setting = syncSettings.safeSetting;
   const activeDatabase = setting?.database.active ?? "";
-  const lastProbeAtRef = useRef(0);
-  const notifiedVersionRef = useRef<string | null>(null);
-  const runningRef = useRef(false);
+  const probes = useRef(new Map<string, ProbeState>());
 
   const checkEnabled = setting?.sync.checkUpdateOnLaunch !== false;
   const pluginId = setting?.sync.plugin?.id ?? "";
   const pluginConfig = pluginId ? setting?.sync.plugin?.configurations?.[pluginId] : undefined;
+  const configuration = JSON.stringify(pluginConfig ?? null);
   const hasSyncTarget = Boolean(
     activeDatabase &&
     pluginId &&
@@ -36,22 +42,29 @@ export function SyncLaunchProbeHost() {
   useEffect(() => {
     if (!checkEnabled || !hasSyncTarget) return;
     let disposed = false;
+    const key = JSON.stringify([activeDatabase, pluginId]);
+    let state = probes.current.get(key);
+    if (!state || state.configuration !== configuration) {
+      state = { configuration, lastProbeAt: null, notifiedVersion: null, request: null };
+      probes.current.set(key, state);
+    }
+    const target = state;
 
     const probe = async () => {
-      if (disposed || runningRef.current || syncSettings.isSyncing) return;
+      if (disposed || target.request || syncSettings.isSyncing) return;
       const now = Date.now();
-      if (now - lastProbeAtRef.current < PROBE_COOLDOWN_MS) return;
-      runningRef.current = true;
-      lastProbeAtRef.current = now;
+      if (target.lastProbeAt !== null && now - target.lastProbeAt < PROBE_COOLDOWN_MS) return;
+      const request = new AbortController();
+      target.request = request;
       try {
-        await waitForMobilePluginReady();
+        await waitForMobilePluginReady(request.signal, activeDatabase);
         if (disposed) return;
+        target.lastProbeAt = Date.now();
         const versions = await tauri.syncCheckVersions();
-        if (disposed) return;
+        if (disposed || versions.databaseName !== activeDatabase) return;
         if (versions.remoteVersion > versions.localVersion) {
-          const key = `${versions.databaseName}:${versions.remoteVersion}`;
-          if (notifiedVersionRef.current !== key) {
-            notifiedVersionRef.current = key;
+          if (target.notifiedVersion !== versions.remoteVersion) {
+            target.notifiedVersion = versions.remoteVersion;
             toast({
               type: "info",
               text: syncTranslator.t("probe.remoteNewer", { remote: versions.remoteVersion }),
@@ -61,7 +74,7 @@ export function SyncLaunchProbeHost() {
       } catch {
         // 静默探活不打扰用户（离线、未就绪或配置异常均静默）
       } finally {
-        runningRef.current = false;
+        if (target.request === request) target.request = null;
       }
     };
 
@@ -75,9 +88,21 @@ export function SyncLaunchProbeHost() {
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       disposed = true;
+      if (target.request) {
+        target.request.abort();
+        target.request = null;
+        target.lastProbeAt = null;
+      }
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [checkEnabled, hasSyncTarget, activeDatabase, pluginId, syncSettings.isSyncing]);
+  }, [
+    checkEnabled,
+    hasSyncTarget,
+    activeDatabase,
+    pluginId,
+    configuration,
+    syncSettings.isSyncing,
+  ]);
 
   return null;
 }

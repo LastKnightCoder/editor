@@ -11,7 +11,7 @@ use crate::models::{
     MissingResourceInfo, ResourceFileSyncStatus, ResourceSyncBlacklistItem, ResourceSyncPlan,
     ResourceSyncProgress, ResourceSyncStatus, ResourceSyncStatusFile,
 };
-use crate::setting::{load_or_init_setting, resolve_app_dir};
+use crate::setting::{get_active_database_name, load_or_init_setting, resolve_app_dir};
 
 use super::common::{empty_resource_progress, now_millis_u64, RESOURCE_PREFIX, STATUS_DIR_NAME};
 use super::context::SyncProvider;
@@ -50,10 +50,19 @@ fn local_skip_downloads_path(app: &AppHandle) -> Result<PathBuf, AppError> {
     Ok(resource_status_dir(app)?.join(LOCAL_SKIP_DOWNLOADS_FILE))
 }
 
+fn resource_status_dir_for(root: &Path, database: &str) -> PathBuf {
+    root.join(STATUS_DIR_NAME)
+        .join(crate::chunked_sync::hash(database.as_bytes()))
+}
+
 pub(crate) fn load_local_skip_downloads(app: &AppHandle) -> Vec<LocalSkipDownloadItem> {
     let Ok(path) = local_skip_downloads_path(app) else {
         return Vec::new();
     };
+    load_local_skip_downloads_from(&path)
+}
+
+fn load_local_skip_downloads_from(path: &Path) -> Vec<LocalSkipDownloadItem> {
     if !path.exists() {
         return Vec::new();
     }
@@ -68,10 +77,9 @@ pub(crate) fn load_local_skip_downloads(app: &AppHandle) -> Vec<LocalSkipDownloa
 }
 
 fn persist_local_skip_downloads(
-    app: &AppHandle,
+    path: &Path,
     items: &[LocalSkipDownloadItem],
 ) -> Result<(), AppError> {
-    let path = local_skip_downloads_path(app)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| AppError::new("RESOURCE_SYNC_FAILED", format!("创建状态目录失败: {e}")))?;
@@ -87,7 +95,8 @@ pub(crate) fn add_local_skip_downloads(
     app: &AppHandle,
     incoming: Vec<LocalSkipDownloadInput>,
 ) -> Result<Vec<LocalSkipDownloadItem>, AppError> {
-    let mut map: HashMap<String, LocalSkipDownloadItem> = load_local_skip_downloads(app)
+    let path = local_skip_downloads_path(app)?;
+    let mut map: HashMap<String, LocalSkipDownloadItem> = load_local_skip_downloads_from(&path)
         .into_iter()
         .map(|item| (item.file_name.clone(), item))
         .collect();
@@ -113,7 +122,7 @@ pub(crate) fn add_local_skip_downloads(
             .cmp(&a.updated_at)
             .then_with(|| a.file_name.cmp(&b.file_name))
     });
-    persist_local_skip_downloads(app, &next)?;
+    persist_local_skip_downloads(&path, &next)?;
     Ok(next)
 }
 
@@ -126,11 +135,12 @@ pub(crate) fn remove_local_skip_downloads(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    let next: Vec<LocalSkipDownloadItem> = load_local_skip_downloads(app)
+    let path = local_skip_downloads_path(app)?;
+    let next: Vec<LocalSkipDownloadItem> = load_local_skip_downloads_from(&path)
         .into_iter()
         .filter(|item| !remove_set.contains(&item.file_name))
         .collect();
-    persist_local_skip_downloads(app, &next)?;
+    persist_local_skip_downloads(&path, &next)?;
     Ok(next)
 }
 
@@ -240,6 +250,36 @@ pub(crate) struct ResourceSyncState {
     pub(crate) status_file: Option<ResourceSyncStatusFile>,
 }
 
+pub(crate) struct ResourceJobGuard {
+    _library: crate::ai::lifecycle::ResourceSyncGuard,
+}
+
+impl Drop for ResourceJobGuard {
+    fn drop(&mut self) {
+        let mut runtime = resource_runtime().lock().unwrap();
+        runtime.running = false;
+        runtime.cancel_requested = false;
+    }
+}
+
+pub(crate) fn begin_resource_job() -> Result<ResourceJobGuard, AppError> {
+    let library = crate::ai::lifecycle::begin_resource_sync()
+        .map_err(|message| AppError::new("RESOURCE_SYNC_ALREADY_RUNNING", message))?;
+    let mut runtime = resource_runtime().lock().unwrap();
+    if runtime.running {
+        return Err(AppError::new(
+            "RESOURCE_SYNC_ALREADY_RUNNING",
+            "资源同步正在进行中",
+        ));
+    }
+    runtime.running = true;
+    runtime.cancel_requested = false;
+    runtime.progress = empty_resource_progress();
+    runtime.progress.status = "scanning".into();
+    runtime.progress.start_time = Some(now_millis_u64());
+    Ok(ResourceJobGuard { _library: library })
+}
+
 #[derive(Debug, Clone)]
 struct ResourceStatusFileMeta {
     path: PathBuf,
@@ -266,9 +306,13 @@ fn resource_local_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
 }
 
 fn resource_status_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
-    let app_dir = resolve_app_dir(app)
-        .map_err(|e| AppError::new("RESOURCE_SYNC_FAILED", format!("解析应用目录失败: {e}")))?;
-    Ok(app_dir.join(STATUS_DIR_NAME))
+    let setting = load_or_init_setting(app).map_err(|e| AppError::new("SETTING_INVALID", e))?;
+    let database = get_active_database_name(&setting);
+    if database.is_empty() {
+        return Err(AppError::new("DB_NOT_INITIALIZED", "尚未创建数据库"));
+    }
+    let root = resolve_app_dir(app).map_err(|e| AppError::new("RESOURCE_SYNC_FAILED", e))?;
+    Ok(resource_status_dir_for(&root, &database))
 }
 
 fn normalize_resource_status_files(statuses: &mut HashMap<String, ResourceFileSyncStatus>) {
@@ -425,6 +469,7 @@ fn recalculate_resource_progress(
 
 fn mark_failed_resource_statuses_pending(
     statuses: &mut HashMap<String, ResourceFileSyncStatus>,
+    approved_large_files: &mut HashSet<String>,
 ) -> HashMap<String, bool> {
     let mut retry_targets = HashMap::new();
     for (name, status) in statuses.iter_mut() {
@@ -434,6 +479,7 @@ fn mark_failed_resource_statuses_pending(
             status.sync_status = ResourceSyncStatus::Pending;
             status.error_message = None;
             retry_targets.insert(name.clone(), true);
+            approved_large_files.insert(name.clone());
         }
     }
     retry_targets
@@ -593,17 +639,24 @@ pub(crate) fn update_resource_runtime_snapshot(
     runtime.status_file = status_file;
 }
 
+pub(crate) fn record_resource_sync_error(error: &AppError) {
+    let mut runtime = resource_runtime().lock().unwrap();
+    runtime.progress.status = if error.code == "RESOURCE_SYNC_CANCELLED" {
+        "cancelled".into()
+    } else {
+        "error".into()
+    };
+    runtime.progress.current_file = None;
+    runtime.progress.error_message = if error.code == "RESOURCE_SYNC_CANCELLED" {
+        None
+    } else {
+        Some(error.message.clone())
+    };
+}
+
 pub(crate) fn should_cancel_resource_sync() -> bool {
     let runtime = resource_runtime().lock().unwrap();
     runtime.cancel_requested
-}
-
-pub(crate) fn set_resource_sync_running(running: bool) {
-    let mut runtime = resource_runtime().lock().unwrap();
-    runtime.running = running;
-    if !running {
-        runtime.cancel_requested = false;
-    }
 }
 
 async fn execute_resource_sync_task_with_retry(
@@ -649,6 +702,9 @@ async fn execute_resource_sync_task_with_retry(
         match result {
             Ok(_) => return Ok(()),
             Err(error) => {
+                if should_cancel_resource_sync() {
+                    return Err(AppError::new("RESOURCE_SYNC_CANCELLED", "同步已取消"));
+                }
                 last_error = Some(error);
                 if attempt < policy.retry_count {
                     let delay = policy
@@ -668,12 +724,15 @@ pub(crate) async fn run_resource_sync_job(
     provider: SyncProvider,
     retry_failed_only: bool,
     threshold_override: Option<u64>,
-    approved_large_files: HashSet<String>,
+    mut approved_large_files: HashSet<String>,
 ) -> Result<(), AppError> {
     let mut status_meta = load_resource_status_meta(&app, &provider)?;
     let mut statuses = status_meta.file.files.clone();
     let retry_targets = if retry_failed_only {
-        Some(mark_failed_resource_statuses_pending(&mut statuses))
+        Some(mark_failed_resource_statuses_pending(
+            &mut statuses,
+            &mut approved_large_files,
+        ))
     } else {
         None
     };
@@ -853,42 +912,60 @@ async fn compare_resource_status(
     provider: &SyncProvider,
     threshold_override: Option<u64>,
 ) -> Result<(ResourceSyncStatusFile, ResourceSyncPlan), AppError> {
-    {
-        let runtime = resource_runtime().lock().unwrap();
-        if runtime.running {
-            return Err(AppError::new(
-                "RESOURCE_SYNC_ALREADY_RUNNING",
-                "正在比对资源文件，请稍候",
-            ));
+    let _guard = begin_resource_job()?;
+    let result = async {
+        let mut status_meta = load_resource_status_meta(app, provider)?;
+        let previous = status_meta.file.files.clone();
+        let threshold_mb = resolve_threshold_mb(app, threshold_override);
+        let (_tasks, statuses, plan) = build_resource_sync_plan(
+            app,
+            provider,
+            &previous,
+            None,
+            threshold_mb,
+            &HashSet::new(),
+        )
+        .await?;
+        persist_resource_status_meta(&mut status_meta, statuses.clone())?;
+        let mut progress = empty_resource_progress();
+        progress.status = "idle".to_string();
+        recalculate_resource_progress(&mut progress, &statuses);
+        let mut runtime = resource_runtime().lock().unwrap();
+        runtime.progress = progress;
+        runtime.status_file = Some(status_meta.file.clone());
+        Ok((status_meta.file, plan))
+    }
+    .await;
+    if let Err(error) = &result {
+        record_resource_sync_error(error);
+    }
+    result
+}
+
+fn pending_large_downloads(
+    statuses: &HashMap<String, ResourceFileSyncStatus>,
+    local_names: &HashSet<String>,
+    blacklist: &HashSet<String>,
+    skipped_downloads: &HashSet<String>,
+    threshold_mb: u64,
+) -> Vec<LargeFileCandidate> {
+    let mut pending = Vec::new();
+    for (name, status) in statuses {
+        if status.sync_direction.as_deref() == Some("download")
+            && status.sync_status == ResourceSyncStatus::Pending
+            && !local_names.contains(name)
+            && !blacklist.contains(name)
+            && !skipped_downloads.contains(name)
+            && is_large_resource_file(status.file_size.unwrap_or(0), threshold_mb)
+        {
+            pending.push(LargeFileCandidate {
+                name: name.clone(),
+                direction: "download".into(),
+                size: status.file_size.unwrap_or(0),
+            });
         }
     }
-    let mut status_meta = load_resource_status_meta(app, provider)?;
-    let previous = status_meta.file.files.clone();
-    let threshold_mb = resolve_threshold_mb(app, threshold_override);
-    let (_tasks, statuses, plan) = build_resource_sync_plan(
-        app,
-        provider,
-        &previous,
-        None,
-        threshold_mb,
-        &HashSet::new(),
-    )
-    .await?;
-    // 云端列举期间可能已启动同步，不能用旧计划覆盖正在运行的任务。
-    let mut runtime = resource_runtime().lock().unwrap();
-    if runtime.running {
-        return Err(AppError::new(
-            "RESOURCE_SYNC_ALREADY_RUNNING",
-            "正在比对资源文件，请稍候",
-        ));
-    }
-    persist_resource_status_meta(&mut status_meta, statuses.clone())?;
-    let mut progress = empty_resource_progress();
-    progress.status = "idle".to_string();
-    recalculate_resource_progress(&mut progress, &statuses);
-    runtime.progress = progress;
-    runtime.status_file = Some(status_meta.file.clone());
-    Ok((status_meta.file, plan))
+    pending
 }
 
 pub(crate) fn scan_local_large_resources(
@@ -901,6 +978,14 @@ pub(crate) fn scan_local_large_resources(
     let local_files = scan_local_resource_files(&resources_dir)?;
     let status_meta = load_resource_status_meta(app, provider)?;
     let blacklist = load_upload_blacklist_set(app);
+    let local_names: HashSet<_> = local_files
+        .iter()
+        .map(|(name, _, _)| name.clone())
+        .collect();
+    let skipped_downloads: HashSet<_> = load_local_skip_downloads(app)
+        .into_iter()
+        .map(|item| item.file_name)
+        .collect();
 
     let mut large_pending = Vec::new();
     let mut normal_upload_count = 0_u64;
@@ -930,6 +1015,13 @@ pub(crate) fn scan_local_large_resources(
         }
     }
 
+    large_pending.extend(pending_large_downloads(
+        &status_meta.file.files,
+        &local_names,
+        &blacklist,
+        &skipped_downloads,
+        threshold_mb,
+    ));
     large_pending.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.name.cmp(&b.name)));
     Ok(LocalLargeScanResult {
         threshold_mb,
@@ -951,7 +1043,10 @@ pub(crate) async fn download_single_resource_file(
         || trimmed == "."
         || trimmed == ".."
     {
-        return Err(AppError::new("RESOURCE_SYNC_INVALID_NAME", "无效的资源文件名"));
+        return Err(AppError::new(
+            "RESOURCE_SYNC_INVALID_NAME",
+            "无效的资源文件名",
+        ));
     }
     let resources_dir = resource_local_dir(app)?;
     let local_path = resources_dir.join(&trimmed);
@@ -963,6 +1058,13 @@ pub(crate) async fn download_single_resource_file(
         remote_path,
         size: 0,
     };
+    {
+        let mut runtime = resource_runtime().lock().unwrap();
+        runtime.progress.status = "syncing".into();
+        runtime.progress.total_files = 1;
+        runtime.progress.download_count = 1;
+        runtime.progress.current_file = Some(trimmed.clone());
+    }
     execute_resource_sync_task_with_retry(provider, &task).await?;
     let size = fs::metadata(&local_path).map(|m| m.len()).unwrap_or(0);
     let mut status_meta = load_resource_status_meta(app, provider)?;
@@ -979,12 +1081,12 @@ pub(crate) async fn download_single_resource_file(
     );
     let next_files = status_meta.file.files.clone();
     persist_resource_status_meta(&mut status_meta, next_files)?;
-    let _ = remove_local_skip_downloads(app, vec![trimmed]);
+    remove_local_skip_downloads(app, vec![trimmed])?;
     let mut runtime = resource_runtime().lock().unwrap();
-    if !runtime.running {
-        recalculate_resource_progress(&mut runtime.progress, &status_meta.file.files);
-        runtime.status_file = Some(status_meta.file);
-    }
+    runtime.progress.status = "completed".into();
+    runtime.progress.processed_files = 1;
+    runtime.progress.current_file = None;
+    runtime.status_file = Some(status_meta.file);
     Ok(())
 }
 
@@ -1027,7 +1129,10 @@ pub(crate) fn inspect_missing_resource_file(
         });
     }
     let skip_downloads = load_local_skip_downloads(app);
-    if let Some(skipped) = skip_downloads.into_iter().find(|item| item.file_name == trimmed) {
+    if let Some(skipped) = skip_downloads
+        .into_iter()
+        .find(|item| item.file_name == trimmed)
+    {
         return Ok(MissingResourceInfo {
             file_name: trimmed,
             reason: "download-skipped".to_string(),
@@ -1092,5 +1197,124 @@ mod tests {
         assert!(!is_large_resource_file(50 * BYTES_PER_MIB, 50));
         assert!(is_large_resource_file(50 * BYTES_PER_MIB + 1, 50));
         assert!(!is_large_resource_file(500 * BYTES_PER_MIB, 0));
+    }
+    #[test]
+    fn resource_job_blocks_other_jobs_and_switches_until_released() {
+        let guard = super::begin_resource_job().expect("first resource job");
+        assert!(super::begin_resource_job().is_err());
+        assert!(crate::ai::lifecycle::begin_switch().is_err());
+        {
+            let mut runtime = super::resource_runtime().lock().unwrap();
+            runtime.cancel_requested = true;
+        }
+        assert!(super::should_cancel_resource_sync());
+        super::record_resource_sync_error(&super::AppError::new(
+            "RESOURCE_SYNC_CANCELLED",
+            "同步已取消",
+        ));
+        {
+            let runtime = super::resource_runtime().lock().unwrap();
+            assert_eq!(runtime.progress.status, "cancelled");
+            assert!(runtime.progress.error_message.is_none());
+        }
+        drop(guard);
+        assert!(!super::should_cancel_resource_sync());
+        let switch =
+            crate::ai::lifecycle::begin_switch().expect("switch after resource completion");
+        assert!(super::begin_resource_job().is_err());
+        drop(switch);
+        let _next = super::begin_resource_job().expect("next resource job");
+    }
+
+    #[test]
+    fn skip_download_decisions_are_persisted_separately_for_each_library() {
+        let root =
+            std::env::temp_dir().join(format!("tau-skip-downloads-{}", uuid::Uuid::new_v4()));
+        let a =
+            super::resource_status_dir_for(&root, "A.db").join(super::LOCAL_SKIP_DOWNLOADS_FILE);
+        let b =
+            super::resource_status_dir_for(&root, "B.db").join(super::LOCAL_SKIP_DOWNLOADS_FILE);
+        let item = crate::models::LocalSkipDownloadItem {
+            file_name: "same.pdf".into(),
+            file_size: Some(86),
+            updated_at: 1,
+        };
+        super::persist_local_skip_downloads(&a, &[item.clone()]).expect("persist A");
+        assert!(super::load_local_skip_downloads_from(&b).is_empty());
+        super::persist_local_skip_downloads(&b, &[item]).expect("persist B");
+        super::persist_local_skip_downloads(&b, &[]).expect("restore B");
+        assert_eq!(
+            super::load_local_skip_downloads_from(&a)[0].file_name,
+            "same.pdf"
+        );
+        assert!(super::load_local_skip_downloads_from(&b).is_empty());
+        std::fs::remove_dir_all(root).expect("cleanup skip decisions");
+    }
+
+    #[test]
+    fn explicit_retry_approves_failed_large_files_without_approving_undecided_files() {
+        let status = |sync_status| ResourceFileSyncStatus {
+            sync_status,
+            sync_direction: Some("upload".into()),
+            file_size: Some(86 * BYTES_PER_MIB),
+            last_sync_time: None,
+            error_message: Some("transfer interrupted".into()),
+            retry_count: 1,
+        };
+        let mut statuses = HashMap::from([
+            ("failed.mp4".into(), status(ResourceSyncStatus::Error)),
+            ("undecided.mp4".into(), status(ResourceSyncStatus::Pending)),
+        ]);
+        let mut approved = std::collections::HashSet::new();
+        let targets = super::mark_failed_resource_statuses_pending(&mut statuses, &mut approved);
+        assert!(targets.contains_key("failed.mp4"));
+        assert!(!targets.contains_key("undecided.mp4"));
+        assert!(approved.contains("failed.mp4"));
+        assert!(!approved.contains("undecided.mp4"));
+        assert_eq!(
+            statuses["failed.mp4"].sync_status,
+            ResourceSyncStatus::Pending
+        );
+        assert!(statuses["failed.mp4"].error_message.is_none());
+    }
+    #[test]
+    fn unremembered_downloads_are_offered_again_but_exclusions_and_present_files_are_not() {
+        let status = || ResourceFileSyncStatus {
+            sync_status: ResourceSyncStatus::Pending,
+            sync_direction: Some("download".into()),
+            file_size: Some(86 * BYTES_PER_MIB),
+            last_sync_time: None,
+            error_message: None,
+            retry_count: 0,
+        };
+        let statuses = [
+            "unremembered.mp4",
+            "remembered.mp4",
+            "excluded.mp4",
+            "present.mp4",
+        ]
+        .into_iter()
+        .map(|name| (name.into(), status()))
+        .collect();
+        let names = |name: &str| std::collections::HashSet::from([name.to_string()]);
+        let result = super::pending_large_downloads(
+            &statuses,
+            &names("present.mp4"),
+            &names("excluded.mp4"),
+            &names("remembered.mp4"),
+            50,
+        );
+        assert_eq!(
+            result.into_iter().map(|item| item.name).collect::<Vec<_>>(),
+            vec!["unremembered.mp4"]
+        );
+        assert!(super::pending_large_downloads(
+            &statuses,
+            &names("present.mp4"),
+            &names("excluded.mp4"),
+            &names("remembered.mp4"),
+            200
+        )
+        .is_empty());
     }
 }

@@ -5,6 +5,7 @@ import { createContext, useContext } from "react";
 import type {
   CardsOverviewResponse,
   ResourceSyncActionResponse,
+  ResourceSyncStartOptions,
   SyncActionResponse,
   SyncVersionResponse,
 } from "../types";
@@ -32,7 +33,9 @@ export type AppContextValue = {
   handleSyncUpload: () => Promise<SyncActionResponse>;
   handleSyncDownload: () => Promise<SyncActionResponse>;
   handleResourceSyncRefresh: () => Promise<void>;
-  handleResourceSyncStart: () => Promise<ResourceSyncActionResponse>;
+  handleResourceSyncStart: (
+    options?: ResourceSyncStartOptions
+  ) => Promise<ResourceSyncActionResponse>;
   handleResourceSyncRetryFailed: () => Promise<ResourceSyncActionResponse>;
   handleResourceSyncCancel: () => Promise<ResourceSyncActionResponse>;
 };

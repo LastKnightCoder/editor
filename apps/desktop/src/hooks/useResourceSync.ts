@@ -82,7 +82,12 @@ export default function useResourceSync() {
   const lock = useRef(false);
   const [action, setAction] = useState<Action | null>(null);
   const [stopping, setStopping] = useState(false);
-  const [localSkipDownloads, setLocalSkipDownloads] = useState<LocalSkipDownloadItem[]>([]);
+  const [skipDownloadsState, setSkipDownloadsState] = useState<{
+    identity: string;
+    items: LocalSkipDownloadItem[];
+  } | null>(null);
+  const localSkipDownloads =
+    skipDownloadsState?.identity === identity ? skipDownloadsState.items : [];
   const latest = useRef(identity);
   latest.current = identity;
 
@@ -90,11 +95,13 @@ export default function useResourceSync() {
     if (typeof commands.listLocalSkipDownloads !== "function") return;
     try {
       const list = await commands.listLocalSkipDownloads();
-      if (Array.isArray(list)) setLocalSkipDownloads(list);
-    } catch {
-      // 读取失败不阻断主界面
+      if (latest.current === identity && Array.isArray(list)) {
+        setSkipDownloadsState({ identity, items: list });
+      }
+    } catch (error) {
+      console.warn("[resource-sync] 读取本机跳过名单失败", error);
     }
-  }, [commands]);
+  }, [commands, identity]);
 
   useEffect(() => {
     lock.current = false;
@@ -199,20 +206,24 @@ export default function useResourceSync() {
 
   const addSkipDownloads = useCallback(
     async (items: Array<{ fileName: string; fileSize?: number | null }>) => {
-      if (!items.length || typeof commands.addLocalSkipDownloads !== "function") return;
+      if (latest.current !== identity || !items.length) return;
       const next = await commands.addLocalSkipDownloads(items);
-      if (Array.isArray(next)) setLocalSkipDownloads(next);
+      if (latest.current === identity && Array.isArray(next)) {
+        setSkipDownloadsState({ identity, items: next });
+      }
     },
-    [commands]
+    [commands, identity]
   );
 
   const removeSkipDownloads = useCallback(
     async (fileNames: string[]) => {
-      if (!fileNames.length || typeof commands.removeLocalSkipDownloads !== "function") return;
+      if (latest.current !== identity || !fileNames.length) return;
       const next = await commands.removeLocalSkipDownloads(fileNames);
-      if (Array.isArray(next)) setLocalSkipDownloads(next);
+      if (latest.current === identity && Array.isArray(next)) {
+        setSkipDownloadsState({ identity, items: next });
+      }
     },
-    [commands]
+    [commands, identity]
   );
 
   const cancel = async () => {

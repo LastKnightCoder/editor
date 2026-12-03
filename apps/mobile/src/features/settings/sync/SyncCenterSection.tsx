@@ -10,7 +10,7 @@ import { syncTranslator, syncCount, useSyncI18n, syncDisplayContext } from "./i1
 import { formatRelativeTime } from "../storage/format";
 import { storageDisplayContext } from "../storage/i18n";
 import { formatSyncFileSize } from "./format";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ProgressStatus, Switch } from "@tau/ui";
 import {
   ChevronRight,
@@ -38,6 +38,7 @@ import type {
   SyncVersionResponse,
 } from "../../../types";
 import * as tauri from "../../../services/tauri";
+import { waitForMobilePluginReady } from "../../../app/plugins/content";
 import { GroupLabel } from "../../../components/GroupLabel";
 import { databaseDisplayName } from "../../../services/database-name";
 import { toast } from "../../../components/toast";
@@ -203,6 +204,8 @@ export function SyncCenterSection(props: SyncCenterProps) {
   const [uploadBlacklist, setUploadBlacklist] = useState<ResourceSyncBlacklistItem[]>([]);
   const [localSkipDownloads, setLocalSkipDownloads] = useState<LocalSkipDownloadItem[]>([]);
   const [restoringName, setRestoringName] = useState<string | null>(null);
+  const pendingPlan = useRef<AbortController | null>(null);
+  useEffect(() => () => pendingPlan.current?.abort(), []);
   const errorMessage = failure ? syncFailureText(failure) : null;
 
   const providers = useSyncProviders();
@@ -263,9 +266,7 @@ export function SyncCenterSection(props: SyncCenterProps) {
   );
 
   const startResourcesSafely = (approvedLargeFiles?: string[]) => {
-    const startOptions = approvedLargeFiles?.length
-      ? { approvedLargeFiles, largeFileThresholdMb: thresholdMB }
-      : undefined;
+    const startOptions = { approvedLargeFiles, largeFileThresholdMb: thresholdMB };
     void props.onResourceSyncStart(startOptions).catch(error => {
       toast({
         type: "warning",
@@ -300,14 +301,28 @@ export function SyncCenterSection(props: SyncCenterProps) {
       setFailure(null);
       toast.success(syncTranslator.t("feedback.downloadComplete"));
       // 拉取数据库后再规划远端新增大文件，避免先弹窗却没拿到新引用列表
+      const controller = new AbortController();
+      pendingPlan.current = controller;
       try {
+        await waitForMobilePluginReady(controller.signal, props.activeDatabase ?? undefined);
         const plan = await tauri.resourceSyncPlan(thresholdMB);
+        if (controller.signal.aborted) return;
         if (plan && plan.largePending.length > 0) {
           setLargePrompt({ mode: "download-resources", files: plan.largePending });
           return;
         }
-      } catch {
-        // 规划失败时沿用常规资源同步启动与错误提示
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setFailure({ cause: error, fallback: "error.retry" });
+        toast({
+          type: "warning",
+          text: syncTranslator.t("feedback.resourceStartFailed", {
+            reason: syncFailureText({ cause: error, fallback: "error.retry" }),
+          }),
+        });
+        return;
+      } finally {
+        if (pendingPlan.current === controller) pendingPlan.current = null;
       }
       startResourcesSafely();
     } catch (error) {

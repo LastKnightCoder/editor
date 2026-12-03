@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import useResourceSync from "../useResourceSync";
 import useSettingStore, { ESync } from "@/stores/useSettingStore";
+import { listLocalSkipDownloads, addLocalSkipDownloads } from "@/commands";
 import { invokingCommandScope } from "@/services/command-context";
 
 const wire = vi.hoisted(() => ({
@@ -154,5 +155,56 @@ it("A的迟到回执不会清除B的进行中状态，切库后B可独立启动�
     resumeA.release();
     resumeB.release();
     await Promise.allSettled([a, b]);
+  }
+});
+
+it("切库后排除名单的迟到读取与写入回执均不污染当前库", async () => {
+  const readGate = gate(),
+    writeGate = gate();
+  vi.mocked(listLocalSkipDownloads).mockImplementation(async () => {
+    if (invokingCommandScope()?.databaseName === "A.db") {
+      await readGate.promise;
+      return [{ fileName: "a-only.pdf", updatedAt: 1 }];
+    }
+    return [{ fileName: "b-only.pdf", updatedAt: 1 }];
+  });
+  vi.mocked(addLocalSkipDownloads).mockImplementation(async () => {
+    await writeGate.promise;
+    return [{ fileName: "a-added.pdf", updatedAt: 1 }];
+  });
+  let writing: Promise<void> | undefined;
+  try {
+    await act(async () =>
+      useSettingStore.setState(state => ({
+        setting: {
+          ...state.setting,
+          sync: {
+            ...state.setting.sync,
+            plugin: { id: "fixture.sync", configurations: { "fixture.sync": { changed: true } } },
+          },
+        },
+      }))
+    );
+    await act(async () => {
+      writing = hook.addSkipDownloads([{ fileName: "a-added.pdf" }]);
+    });
+    await act(async () =>
+      useSettingStore.setState(state => ({
+        setting: { ...state.setting, database: { ...state.setting.database, active: "B.db" } },
+      }))
+    );
+    await vi.waitFor(() =>
+      expect(hook.localSkipDownloads.map(item => item.fileName)).toEqual(["b-only.pdf"])
+    );
+    await act(async () => {
+      readGate.release();
+      writeGate.release();
+      await writing;
+    });
+    expect(hook.localSkipDownloads.map(item => item.fileName)).toEqual(["b-only.pdf"]);
+  } finally {
+    readGate.release();
+    writeGate.release();
+    await writing;
   }
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AudioLines, CloudOff, Download, FileText, Film, Image as ImageIcon } from "lucide-react";
 import { Button } from "@tau/ui";
 import {
@@ -35,6 +35,11 @@ export function useMissingSyncedResource(
   options?: { checkOnMount?: boolean; onDownloaded?: () => void }
 ) {
   const fileName = extractManagedResourceFileName(source);
+  const scope = useMemo(() => ({}), [source]);
+  const activeScope = useRef<object | null>(scope);
+  activeScope.current = scope;
+  const onDownloaded = useRef(options?.onDownloaded);
+  onDownloaded.current = options?.onDownloaded;
   const [info, setInfo] = useState<MissingResourceInfo | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +48,7 @@ export function useMissingSyncedResource(
     if (!fileName) return null;
     try {
       const next = await inspectMissingResourceFile(getActiveSyncOptions(), fileName);
+      if (activeScope.current !== scope) return null;
       if (isSyncPlaceholderReason(next)) {
         setInfo(next);
         return next;
@@ -52,19 +58,23 @@ export function useMissingSyncedResource(
     } catch {
       return null;
     }
-  }, [fileName]);
+  }, [fileName, scope]);
 
   useEffect(() => {
+    activeScope.current = scope;
     setInfo(null);
     setError(null);
     setDownloading(false);
     if (options?.checkOnMount && fileName) {
       void inspect();
     }
-  }, [fileName, options?.checkOnMount, inspect]);
+    return () => {
+      if (activeScope.current === scope) activeScope.current = null;
+    };
+  }, [fileName, options?.checkOnMount, inspect, scope]);
 
   const download = useCallback(async () => {
-    if (!fileName || downloading) return;
+    if (!fileName || downloading || activeScope.current !== scope) return;
     const syncOptions = getActiveSyncOptions();
     if (!syncOptions) {
       setError(syncTranslator.t("error.config"));
@@ -74,18 +84,20 @@ export function useMissingSyncedResource(
     setError(null);
     try {
       const result = await downloadSingleResourceFile(syncOptions, fileName);
+      if (activeScope.current !== scope) return;
       if (!result.ok) {
         setError(result.message || syncTranslator.t("error.download"));
         return;
       }
       setInfo(null);
-      options?.onDownloaded?.();
+      onDownloaded.current?.();
     } catch (err) {
+      if (activeScope.current !== scope) return;
       setError(err instanceof Error ? err.message : syncTranslator.t("error.download"));
     } finally {
-      setDownloading(false);
+      if (activeScope.current === scope) setDownloading(false);
     }
-  }, [fileName, downloading, options]);
+  }, [fileName, downloading, scope]);
 
   return { fileName, info, downloading, error, inspect, download };
 }
