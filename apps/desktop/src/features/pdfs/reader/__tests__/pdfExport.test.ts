@@ -22,6 +22,7 @@ import {
   type ICreateArticle,
 } from "@/types";
 import { filterAnnotations } from "../annotationModel";
+import { encryptedPdfFixture, PDF_FIXTURE_PASSWORD } from "./pdfEncryptedFixture";
 import { getMarkdown, importFromMarkdown } from "@/utils/markdown";
 import { desktopLocaleSource } from "@/app/i18n/runtime";
 import { pdfText } from "../../i18n";
@@ -549,6 +550,40 @@ async function annotationsIn(bytes: Uint8Array) {
 const INCLUDE_ALL = { markup: true, area: true, margin: true };
 
 describe("离屏 PDF 写入契约", () => {
+  it("会话密码可导出加密 PDF 的标注且不改写原始文档", async () => {
+    const bytes = encryptedPdfFixture();
+    const original = bytes.slice();
+    const record = makeRecord(1, { pageIndex: 0, y: 40, note: "encrypted annotation" });
+    const output = await buildAnnotatedPdfBytes({
+      engine,
+      fileBytes: bytes,
+      password: PDF_FIXTURE_PASSWORD,
+      records: [record],
+      include: INCLUDE_ALL,
+    });
+    const exported = await engine.open(
+      { kind: "bytes", bytes: output },
+      { password: PDF_FIXTURE_PASSWORD }
+    );
+    const source = await engine.open(
+      { kind: "bytes", bytes: bytes.slice() },
+      { password: PDF_FIXTURE_PASSWORD }
+    );
+    try {
+      const annotations = (await exported.annotations.list()).annotations;
+      expect(
+        annotations.some(
+          ann => ann.nm === record.annotation.id && ann.contents === "encrypted annotation"
+        )
+      ).toBe(true);
+      expect((await source.annotations.list()).annotations).toEqual([]);
+      expect(bytes).toEqual(original);
+    } finally {
+      await exported.close();
+      await source.close();
+    }
+  });
+
   it("同页同名注释更新、异类型冲突保留原注释、跨页同名互不干扰且重复导出不增殖", async () => {
     const source = await engine.open({ kind: "bytes", bytes: pdfFixture() });
     let bytes: Uint8Array;

@@ -145,7 +145,7 @@ async function setup(initial = [record(1)]) {
     onError: errors,
   });
   await sync.restore();
-  return { store, annotation, selection, sync, errors };
+  return { store, annotation, selection, history, sync, errors };
 }
 
 function engineColor() {
@@ -202,6 +202,36 @@ describe("标注持久化与原生历史", () => {
     await sync.redo();
     expect(annotation.list()[0].ref).toEqual(ref);
     expect(store.getRecords()).toEqual([withNote]);
+  });
+
+  it("写入队列繁忙时连续完成的选区仍各自保留页面、颜色与样式", async () => {
+    const { store, annotation, selection, history, sync } = await setup([]);
+    const gate = deferred<void>();
+    const entered = deferred<void>();
+    const busy = history.run(async () => {
+      entered.resolve();
+      await gate.promise;
+    });
+    await entered.promise;
+    // 连续划线曾在队列出队时读取新选区，导致前一段丢失、后一段用错颜色。
+    await selectText(selection);
+    const first = sync.createFromSelection("highlight", EHighlightColor.Yellow);
+    selection.selectPage(1);
+    await vi.waitFor(() =>
+      expect(selection.getSnapshot().pages[0]?.segments.length).toBeGreaterThan(0)
+    );
+    const second = sync.createFromSelection("underline", EHighlightColor.Blue);
+    gate.resolve();
+    await Promise.all([busy, first, second]);
+
+    expect(
+      store.getRecords().map(row => ({ page: row.annotation.pageIndex, color: row.color }))
+    ).toEqual([
+      { page: 0, color: EHighlightColor.Yellow },
+      { page: 1, color: EHighlightColor.Blue },
+    ]);
+    expect(annotation.list().map(ann => ann.subtype)).toEqual(["highlight", "underline"]);
+    expect(selection.hasSelection()).toBe(false);
   });
 
   it("新建落库失败没有幽灵标注，也没有失败操作可重做", async () => {

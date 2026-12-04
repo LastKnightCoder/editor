@@ -5,19 +5,14 @@
  * 以 id + updateTime 作重载键：阅读状态经 pdf:record-* 写入，不改 updateTime，翻页不会重挂载。
  */
 
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
 import { annotationPlugin } from "@embedpdf/react/annotation";
 import { interactionPlugin } from "@embedpdf/react/interaction";
 import { linkPlugin } from "@embedpdf/react/link";
 import { outlinePlugin } from "@embedpdf/react/outline";
 import { renderPlugin } from "@embedpdf/react/render";
-import {
-  DocumentGate,
-  Viewer,
-  type AnyPlugin,
-  type InitialDocument,
-} from "@embedpdf/react/runtime";
+import { DocumentGate, Viewer, type AnyPlugin, type Kernel } from "@embedpdf/react/runtime";
 import { searchPlugin } from "@embedpdf/react/search";
 import { selectionPlugin } from "@embedpdf/react/selection";
 import { stagePlugin } from "@embedpdf/react/stage";
@@ -29,7 +24,8 @@ import { useDatabaseReady } from "../queries";
 import { usePdfIndex } from "./data";
 import { getPdfEngine } from "./engine";
 import { annotationHistoryPlugin } from "./annotationHistory";
-import { THUMBS_STAGE_TOKEN } from "./readerContext";
+import { PdfPasswordPrompt } from "./components/PdfPasswordPrompt";
+import { SPLIT_STAGE_TOKEN, THUMBS_STAGE_TOKEN } from "./readerContext";
 import { ReaderLayout, type ReaderLayoutProps } from "./ReaderLayout";
 import { usePdfFile, type PdfFileSource } from "./usePdfFile";
 
@@ -68,6 +64,17 @@ function buildPlugins(): AnyPlugin[] {
       pageFrame: { top: 0, right: 0, bottom: 24, left: 0 },
       interaction: false,
       zoomGestures: false,
+      responsive: [],
+    }),
+    stagePlugin({
+      id: "stage-split",
+      token: SPLIT_STAGE_TOKEN,
+      zoom: { mode: "fit-width" },
+      padding: { top: 18, right: 20, bottom: 24, left: 20 },
+      gap: 16,
+      zoomGestures: true,
+      panFallback: true,
+      interaction: false,
       responsive: [],
     }),
     renderPlugin({
@@ -111,16 +118,26 @@ function ReaderOpenError({ pdf, error }: { pdf: Pdf; error: unknown }) {
   );
 }
 
-export function PdfReaderView({ pdf, file, index, ...layout }: PdfReaderViewProps) {
+export function PdfReaderView(props: PdfReaderViewProps) {
+  return <PdfReaderSession key={`${props.pdf.id}-${props.pdf.updateTime}`} {...props} />;
+}
+
+function PdfReaderSession({ pdf, file, index, ...layout }: PdfReaderViewProps) {
   usePdfI18n();
 
   const { database } = useDatabaseReady();
   const plugins = useMemo(buildPlugins, []);
-  const identity = `${pdf.id}-${pdf.updateTime}`;
-  const session = useRef({ identity, position: layout.initialPosition ?? null });
-  if (session.current.identity !== identity) {
-    session.current = { identity, position: layout.initialPosition ?? null };
-  }
+  const [passwordDraft, setPasswordDraft] = useState("");
+  const session = useRef({
+    position: layout.initialPosition ?? null,
+    password: undefined as string | undefined,
+  });
+  const getPassword = useMemoizedFn(() => session.current.password);
+  const onUnlocked = (password: string) => {
+    session.current.password = password;
+    setPasswordDraft("");
+    void index.ensure(password).catch(() => undefined);
+  };
   const getInitialPosition = useMemoizedFn(() => session.current.position);
   const onPositionChange = useMemoizedFn(
     (position: NonNullable<typeof session.current.position>) => {
@@ -128,28 +145,30 @@ export function PdfReaderView({ pdf, file, index, ...layout }: PdfReaderViewProp
       layout.onPositionChange?.(position);
     }
   );
-  const initialDocuments = useMemo<InitialDocument[]>(
-    () =>
-      file.bytes
-        ? [{ source: { kind: "bytes", bytes: file.bytes.slice() }, name: pdf.fileName }]
-        : [],
-    [file.bytes, pdf.fileName]
-  );
+  const openDocument = (kernel: Kernel) => {
+    if (!file.bytes) return;
+    // Viewer 在保活恢复时重建内核，必须在每次启动时读取最新会话密码。
+    void kernel.documents
+      .open(
+        { kind: "bytes", bytes: file.bytes.slice() },
+        { name: pdf.fileName, password: session.current.password }
+      )
+      .catch(() => undefined);
+  };
 
   // 宿主是左右排列（阅读器｜对话栏），加载 / 出错时也要撑满阅读器那一格
   if (file.error) {
     return <ReaderOpenError pdf={pdf} error={file.error} />;
   }
-  if (initialDocuments.length === 0) {
+  if (!file.bytes) {
     return <Loading minHeight={0} className="min-w-0 flex-1" />;
   }
 
   return (
     <Viewer
-      key={`embed-pdf-${identity}`}
       engine={getPdfEngine()}
       plugins={plugins}
-      initialDocuments={initialDocuments}
+      onReady={openDocument}
       identity={READER_IDENTITY}
       fallback={<Loading minHeight={0} className="min-w-0 flex-1" />}
       renderError={err => <ReaderOpenError pdf={pdf} error={err} />}
@@ -157,7 +176,14 @@ export function PdfReaderView({ pdf, file, index, ...layout }: PdfReaderViewProp
       <DocumentGate
         fallback={<Loading minHeight={0} className="min-w-0 flex-1" />}
         locked={doc => (
-          <ReaderOpenError pdf={pdf} error={new Error(`PDF 需要密码解锁：${doc.name}`)} />
+          <PdfPasswordPrompt
+            docId={doc.id}
+            fileName={pdf.fileName}
+            initialError={doc.passwordProvided}
+            password={passwordDraft}
+            onPasswordChange={setPasswordDraft}
+            onUnlocked={onUnlocked}
+          />
         )}
         error={doc => <ReaderOpenError pdf={pdf} error={doc.error} />}
       >
@@ -167,6 +193,7 @@ export function PdfReaderView({ pdf, file, index, ...layout }: PdfReaderViewProp
           fileBytes={file.bytes}
           mainDbName={database}
           index={index}
+          getPassword={getPassword}
           {...layout}
           getInitialPosition={getInitialPosition}
           onPositionChange={onPositionChange}

@@ -303,6 +303,22 @@ const failedStatus = (pdfId: number, error: unknown): PdfIndexStatus => ({
   error: error instanceof Error ? error.message : String(error),
 });
 
+interface IndexRequestScope {
+  identity: string;
+  latestRequest: number;
+}
+
+interface IndexRequest {
+  queryKey: ReturnType<typeof indexKey>;
+  scopeKey: string;
+  scope: IndexRequestScope;
+  sequence: number;
+  force: boolean;
+  params: Omit<Parameters<typeof ensurePdfIndex>[0], "resolvedPath" | "force"> & {
+    resolvedPath: string | null;
+  };
+}
+
 /**
  * 这份 PDF 的索引状态。文件就位后自动准备一次索引（沿用旧阅读器：对话与「按意思找」都依赖它）；
  * 状态只经批量接口读——单查接口会为没建过索引的文件新建库。建索引期间轮询进度。
@@ -311,6 +327,15 @@ export function usePdfIndex(pdf: Pdf, resolvedPath: string | null) {
   const client = useQueryClient();
   const { database, ready } = useDatabaseReady();
   const key = indexKey(database, pdf.id);
+  const identity = `${database}:${pdf.id}:${pdf.updateTime}:${resolvedPath}`;
+  const passwordRef = useRef<{ identity: string; value?: string }>({ identity });
+  if (passwordRef.current.identity !== identity) passwordRef.current = { identity };
+  const scopes = useRef(new Map<string, IndexRequestScope>());
+  const scopeKey = JSON.stringify(key);
+  const previousScope = scopes.current.get(scopeKey);
+  const scope =
+    previousScope?.identity === identity ? previousScope : { identity, latestRequest: 0 };
+  if (scope !== previousScope) scopes.current.set(scopeKey, scope);
 
   const status = useQuery({
     queryKey: key,
@@ -324,44 +349,87 @@ export function usePdfIndex(pdf: Pdf, resolvedPath: string | null) {
         : false,
   });
 
-  const keyRef = useRef(key);
-  keyRef.current = key;
-  const settle = useCallback(
-    (next: PdfIndexStatus) => {
-      client.setQueryData(keyRef.current, next);
-      // 列表页的索引列跟着刷新
-      void client.invalidateQueries({ queryKey: ["pdfs", "index"] });
+  const isCurrentRequest = useCallback(
+    (request: IndexRequest) =>
+      scopes.current.get(request.scopeKey) === request.scope &&
+      request.scope.latestRequest === request.sequence,
+    []
+  );
+  const createRequest = useCallback(
+    (force: boolean): IndexRequest => {
+      const requestScope = scopes.current.get(scopeKey);
+      if (!requestScope || requestScope.identity !== identity)
+        throw new Error("PDF 阅读会话已变化");
+      return {
+        queryKey: indexKey(database, pdf.id),
+        scopeKey,
+        scope: requestScope,
+        sequence: ++requestScope.latestRequest,
+        force,
+        params: {
+          pdfId: pdf.id,
+          resolvedPath,
+          fileName: pdf.fileName,
+          mainDbName: database,
+          sourceVersion: pdf.updateTime,
+          password:
+            passwordRef.current.identity === identity ? passwordRef.current.value : undefined,
+        },
+      };
     },
-    [client]
+    [database, pdf.id, pdf.fileName, pdf.updateTime, resolvedPath, scopeKey, identity]
+  );
+  const settle = useCallback(
+    (next: PdfIndexStatus, request: IndexRequest) => {
+      if (!isCurrentRequest(request)) return;
+      client.setQueryData(request.queryKey, next);
+      // 列表页的索引列跟着刷新
+      void client.invalidateQueries({ queryKey: ["pdfs", "index", request.params.mainDbName] });
+    },
+    [client, isCurrentRequest]
   );
 
   const prepare = useMutation({
-    mutationFn: async (force: boolean) => {
+    gcTime: 0,
+    mutationFn: async (request: IndexRequest) => {
+      const { resolvedPath, ...fields } = request.params;
       if (!resolvedPath) throw new Error("PDF 文件尚未就位");
-      const params = { pdfId: pdf.id, resolvedPath, fileName: pdf.fileName, mainDbName: database };
+      const params = { ...fields, resolvedPath };
       // 发起后立即刷一次状态，建库过程由状态查询轮询进度
-      const task = force ? rebuildPdfIndex(params) : ensurePdfIndex(params);
-      window.setTimeout(() => void client.invalidateQueries({ queryKey: keyRef.current }), 300);
+      const task = request.force ? rebuildPdfIndex(params) : ensurePdfIndex(params);
+      window.setTimeout(() => {
+        if (isCurrentRequest(request))
+          void client.invalidateQueries({ queryKey: request.queryKey });
+      }, 300);
       return task;
     },
     onSuccess: settle,
-    onError: error => settle(failedStatus(pdf.id, error)),
+    onError: (error, request) => settle(failedStatus(request.params.pdfId, error), request),
+    onSettled: (_next, _error, request) => {
+      request.params.password = undefined;
+    },
   });
   const { mutate, mutateAsync } = prepare;
 
-  // 每个阅读器实例只自动准备一次
-  const autoPrepared = useRef(false);
+  const autoPrepared = useRef<string | null>(null);
   useEffect(() => {
-    if (!ready || !resolvedPath || autoPrepared.current) return;
-    autoPrepared.current = true;
-    mutate(false);
-  }, [ready, resolvedPath, mutate]);
+    if (!ready || !resolvedPath || autoPrepared.current === identity) return;
+    autoPrepared.current = identity;
+    mutate(createRequest(false));
+  }, [ready, resolvedPath, identity, mutate, createRequest]);
 
   return {
     status: status.data ?? null,
     preparing: prepare.isPending,
     /** 确保索引就绪（已就绪直接返回），返回最终状态 */
-    ensure: () => mutateAsync(false),
-    rebuild: () => mutate(true),
+    ensure: (password?: string) => {
+      if (passwordRef.current.identity !== identity)
+        return Promise.reject(new Error("PDF 阅读会话已变化"));
+      if (password !== undefined) passwordRef.current.value = password;
+      return mutateAsync(createRequest(false));
+    },
+    rebuild: () => {
+      if (passwordRef.current.identity === identity) mutate(createRequest(true));
+    },
   };
 }

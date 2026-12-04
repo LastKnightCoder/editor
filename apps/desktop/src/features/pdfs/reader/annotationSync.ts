@@ -152,52 +152,64 @@ export function createAnnotationSync({
   return {
     restore,
     createFromSelection: (style: "highlight" | "underline", color: EHighlightColor) =>
-      attempt(
-        () =>
-          history.run(async () => {
-            if (!selection.hasSelection()) return [];
-            const text = joinSelectedLines((await selection.readText()).split(/\r?\n/));
-            annotation.tools.updateDefaults(style, {
-              color: COLOR_SPECS[color].pdfHex,
-              opacity: 1,
-              blendMode: style === "highlight" ? "multiply" : "normal",
-            });
-            const { value, changes } = await history.capture(() =>
-              annotation.createFromSelection(style, { clear: true })
-            );
-            const saved: PdfAnnotation[] = [];
-            for (const ann of value.annotations) {
-              const change = changeFor(changes, ann.ref);
-              try {
-                if (!isMarkup(ann) || !ann.nm) throw new Error("引擎返回的文本标注缺少身份");
-                const pageIndex = pageIndexOf(ann);
-                if (pageIndex === undefined) throw new Error("引擎返回了未知页面的标注");
-                const nm = ann.nm;
-                refs.set(nm, ann.ref);
-                known.add(nm);
-                let record = await store.upsertObject(
-                  mergeEngineAnnotation(null, ann, pageIndex, text),
-                  color
+      attempt(async () => {
+        // 出队前用户可能已经划下一段，几何与文本范围必须在提交入口一起冻结。
+        const snapshot = structuredClone(selection.getSnapshot());
+        selection.clear();
+        const selectedPages = snapshot.pages.filter(entry => entry.segments.length > 0);
+        if (!snapshot.range || selectedPages.length === 0) return [];
+        const range = snapshot.range;
+        return history.run(async () => {
+          const text = joinSelectedLines((await selection.readTextInRange(range)).split(/\r?\n/));
+          const { value, changes } = await history.capture(() =>
+            Promise.all(
+              selectedPages.map(entry => {
+                const fields = {
+                  quadPoints: entry.segments.map(segment => segment.quad),
+                  color: COLOR_SPECS[color].pdfHex,
+                  opacity: 1,
+                };
+                return annotation.create(
+                  entry.page,
+                  style === "highlight"
+                    ? { ...fields, subtype: "highlight", blendMode: "multiply" }
+                    : { ...fields, subtype: "underline", blendMode: "normal" }
                 );
-                history.record(change, {
-                  undo: async () => {
-                    record = recordOf(nm) ?? record;
-                    await store.remove(record);
-                  },
-                  redo: async () => {
-                    record = await store.restore(record);
-                  },
-                });
-                saved.push(record);
-              } catch (error) {
-                await history.reverse(change, "undo");
-                onError(error);
-              }
+              })
+            )
+          );
+          const saved: PdfAnnotation[] = [];
+          for (const { annotation: ann } of value) {
+            const change = changeFor(changes, ann.ref);
+            try {
+              if (!isMarkup(ann) || !ann.nm) throw new Error("引擎返回的文本标注缺少身份");
+              const pageIndex = pageIndexOf(ann);
+              if (pageIndex === undefined) throw new Error("引擎返回了未知页面的标注");
+              const nm = ann.nm;
+              refs.set(nm, ann.ref);
+              known.add(nm);
+              let record = await store.upsertObject(
+                mergeEngineAnnotation(null, ann, pageIndex, text),
+                color
+              );
+              history.record(change, {
+                undo: async () => {
+                  record = recordOf(nm) ?? record;
+                  await store.remove(record);
+                },
+                redo: async () => {
+                  record = await store.restore(record);
+                },
+              });
+              saved.push(record);
+            } catch (error) {
+              await history.reverse(change, "undo");
+              onError(error);
             }
-            return saved;
-          }),
-        []
-      ),
+          }
+          return saved;
+        });
+      }, []),
     updateMarkup: (record: PdfAnnotation, patch: EngineMarkupPatch, color?: EHighlightColor) =>
       attempt(() => history.run(() => update(record, patch, color)), null),
     toggleMarkupStyle: (record: PdfAnnotation) =>

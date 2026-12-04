@@ -47,6 +47,7 @@ export interface PdfExportDialogProps {
   databaseName: string;
   fileName: string;
   fileBytes: Uint8Array | null;
+  getPassword?: () => string | undefined;
   records: readonly PdfAnnotation[];
   outline: readonly OutlineRow[];
 }
@@ -72,6 +73,7 @@ export function PdfExportDialog({
   databaseName,
   fileName,
   fileBytes,
+  getPassword,
   records,
   outline,
 }: PdfExportDialogProps) {
@@ -160,6 +162,7 @@ export function PdfExportDialog({
       const bytes = await buildAnnotatedPdfBytes({
         engine: getPdfEngine(),
         fileBytes,
+        password: getPassword?.(),
         records: filtered,
         include: pdfInclude,
       });

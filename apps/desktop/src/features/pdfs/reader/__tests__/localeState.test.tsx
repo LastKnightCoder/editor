@@ -1,10 +1,10 @@
-import { act, Fragment, useState, type ReactNode } from "react";
+import { act, Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Descendant } from "slate";
 import type { ReaderLayoutProps } from "../ReaderLayout";
-import type { AnyPlugin, InitialDocument } from "@embedpdf/react/runtime";
+import type { AnyPlugin, Kernel } from "@embedpdf/react/runtime";
 import type { Note, Pdf } from "@/types";
 import { desktopLocaleSource } from "@/app/i18n/runtime";
 
@@ -13,6 +13,7 @@ const boundary = vi.hoisted(() => ({
   resolve: vi.fn(),
   statuses: vi.fn(),
   ensure: vi.fn(),
+  open: vi.fn(),
   engine: {},
   layout: vi.fn<(props: ReaderLayoutProps) => void>(),
 }));
@@ -38,7 +39,6 @@ vi.mock("../engine", () => ({
 }));
 
 let capturedPlugins: AnyPlugin[] | undefined;
-let capturedInitialDocs: InitialDocument[] | undefined;
 vi.mock("@embedpdf/react/runtime", async importOriginal => {
   const actual = await importOriginal<typeof import("@embedpdf/react/runtime")>();
   return {
@@ -46,15 +46,19 @@ vi.mock("@embedpdf/react/runtime", async importOriginal => {
     // Simulate only the foreign engine host; PdfReader, file/query/index hooks, and plugin registration are real.
     Viewer: ({
       plugins,
-      initialDocuments,
+      onReady,
       children,
     }: {
       plugins: AnyPlugin[];
-      initialDocuments?: InitialDocument[];
+      onReady?: (kernel: { documents: Pick<Kernel["documents"], "open"> }) => void;
       children?: ReactNode;
     }) => {
       capturedPlugins = plugins;
-      capturedInitialDocs = initialDocuments;
+      const readyRef = useRef(onReady);
+      readyRef.current = onReady;
+      useEffect(() => {
+        readyRef.current?.({ documents: { open: boundary.open } });
+      }, []);
       const [page, setPage] = useState(7);
       return (
         <section>
@@ -113,11 +117,11 @@ beforeEach(() => {
   vi.useFakeTimers();
   original = desktopLocaleSource.getSnapshot();
   capturedPlugins = undefined;
-  capturedInitialDocs = undefined;
   boundary.read.mockResolvedValue(Uint8Array.of(1, 2));
   boundary.resolve.mockResolvedValue(pdf.filePath);
   boundary.statuses.mockResolvedValue([status]);
   boundary.ensure.mockResolvedValue(status);
+  boundary.open.mockResolvedValue({});
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   host = document.createElement("div");
   document.body.append(host);
@@ -145,11 +149,10 @@ it("换语不重读文件、重建注册或重启索引，保留外部阅读实�
     await vi.waitFor(() => expect(boundary.ensure).toHaveBeenCalledTimes(1));
   });
   const button = host.querySelector("button");
-  if (!button || !capturedPlugins || !capturedInitialDocs) throw new Error("阅读器尚未就绪");
+  if (!button || !capturedPlugins) throw new Error("阅读器尚未就绪");
   act(() => button.click());
   const instance = host.querySelector("output");
   const plugins = capturedPlugins;
-  const initialDocs = capturedInitialDocs;
   const queries = client
     .getQueryCache()
     .getAll()
@@ -159,7 +162,7 @@ it("换语不重读文件、重建注册或重启索引，保留外部阅读实�
     expect(host.querySelector("output")).toBe(instance);
     expect(instance?.textContent).toBe("8");
     expect(capturedPlugins).toBe(plugins);
-    expect(capturedInitialDocs).toBe(initialDocs);
+    expect(boundary.open).toHaveBeenCalledTimes(1);
     expect(boundary.read).toHaveBeenCalledExactlyOnceWith(pdf.filePath);
     expect(boundary.resolve).toHaveBeenCalledExactlyOnceWith(pdf);
     expect(boundary.ensure).toHaveBeenCalledTimes(1);

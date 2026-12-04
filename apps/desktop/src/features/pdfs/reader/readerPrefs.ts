@@ -6,6 +6,7 @@ import { EHighlightColor } from "@/types";
 
 export type LeftTab = "toc" | "thumbs" | "anns" | "marks";
 export type NewMarkupStyle = "highlight" | "underline";
+export type SplitDirection = "vertical" | "horizontal";
 
 export const CHAT_MIN_W = 320;
 export const CHAT_MAX_W = 560;
@@ -19,6 +20,8 @@ interface ReaderPrefs {
   nightPage: boolean;
   /** 页面右侧展开页边（笔记常显、可在空白处写批注）；关着时笔记收成页内图钉 */
   marginOpen: boolean;
+  /** 同文档分屏对照方向（默认上下分屏，避免论文双栏与右对话栏挤窄） */
+  splitDirection: SplitDirection;
   chatOpen: boolean;
   chatWidth: number;
   setLeftOpen: (open: boolean) => void;
@@ -28,6 +31,7 @@ interface ReaderPrefs {
   setLastStyle: (style: NewMarkupStyle) => void;
   toggleNightPage: () => void;
   toggleMargin: () => void;
+  toggleSplitDirection: () => void;
   setChatOpen: (open: boolean) => void;
   setChatWidth: (width: number) => void;
 }
@@ -41,6 +45,7 @@ export const useReaderPrefs = create<ReaderPrefs>()(
       lastStyle: "highlight",
       nightPage: false,
       marginOpen: true,
+      splitDirection: "vertical",
       chatOpen: true,
       chatWidth: CHAT_DEFAULT_W,
       setLeftOpen: leftOpen => set({ leftOpen }),
@@ -50,6 +55,8 @@ export const useReaderPrefs = create<ReaderPrefs>()(
       setLastStyle: lastStyle => set({ lastStyle }),
       toggleNightPage: () => set(s => ({ nightPage: !s.nightPage })),
       toggleMargin: () => set(s => ({ marginOpen: !s.marginOpen })),
+      toggleSplitDirection: () =>
+        set(s => ({ splitDirection: s.splitDirection === "vertical" ? "horizontal" : "vertical" })),
       setChatOpen: chatOpen => set({ chatOpen }),
       setChatWidth: w =>
         set({ chatWidth: Math.min(CHAT_MAX_W, Math.max(CHAT_MIN_W, Math.round(w))) }),
@@ -63,6 +70,7 @@ export const useReaderPrefs = create<ReaderPrefs>()(
         lastStyle,
         nightPage,
         marginOpen,
+        splitDirection,
         chatOpen,
         chatWidth,
       }) => ({
@@ -72,6 +80,7 @@ export const useReaderPrefs = create<ReaderPrefs>()(
         lastStyle,
         nightPage,
         marginOpen,
+        splitDirection,
         chatOpen,
         chatWidth,
       }),

@@ -6,6 +6,7 @@ import type { StageCapability } from "@embedpdf/react/stage";
 import type { EHighlightColor, Note, PdfAnnotation, PdfOriginRect } from "@/types";
 
 export const THUMBS_STAGE_TOKEN = createCapabilityToken<StageCapability>("stage-thumbs");
+export const SPLIT_STAGE_TOKEN = createCapabilityToken<StageCapability>("stage-split");
 
 export type ReaderOverlay =
   /** 点中已有区域标注 */

@@ -88,6 +88,8 @@ export const ensurePdfIndex = async (params: {
   fileName: string;
   mainDbName: string;
   force?: boolean;
+  password?: string;
+  sourceVersion?: number;
 }): Promise<PdfIndexStatus> => {
   return await invoke("pdf-index:ensure", params);
 };
@@ -97,6 +99,8 @@ export const rebuildPdfIndex = async (params: {
   resolvedPath: string;
   fileName: string;
   mainDbName: string;
+  password?: string;
+  sourceVersion?: number;
 }): Promise<PdfIndexStatus> => {
   return await invoke("pdf-index:rebuild", params);
 };

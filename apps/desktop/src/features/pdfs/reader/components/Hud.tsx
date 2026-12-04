@@ -15,6 +15,7 @@ import {
   Expand,
   FolderOpen,
   Hand,
+  Highlighter,
   MessageCircle,
   Minus,
   Moon,
@@ -24,9 +25,14 @@ import {
   Plus,
   RefreshCw,
   RotateCw,
+  Rows2,
   Search,
 } from "lucide-react";
 import { IconButton, Menu, cn } from "@tau/ui";
+import type { EHighlightColor } from "@/types";
+import { COLOR_SPECS, PICKABLE_COLORS } from "../annotationModel";
+import type { NewMarkupStyle } from "../readerPrefs";
+import { overlayProps } from "../readerContext";
 
 interface HudProps {
   page: number;
@@ -41,6 +47,16 @@ interface HudProps {
   /** 抓手工具常开（关着 = 选择文字） */
   handTool: boolean;
   onToggleHand: () => void;
+  /** 连续划线模式：拖选文字松手即按当前色/样式自动落标 */
+  continuousHighlight: boolean;
+  continuousColor: EHighlightColor;
+  continuousStyle: NewMarkupStyle;
+  onToggleContinuous: () => void;
+  onSelectContinuousColor: (color: EHighlightColor) => void;
+  onToggleContinuousStyle: () => void;
+  /** 同文档分屏对照 */
+  splitOpen: boolean;
+  onToggleSplit: () => void;
   spread: boolean;
   onToggleSpread: () => void;
   onRotate: () => void;
@@ -49,6 +65,7 @@ interface HudProps {
   margin: boolean;
   /** 双页 / 旋转时页边不展开 */
   marginAvailable: boolean;
+  marginUnavailableLabel?: string;
   onToggleMargin: () => void;
   onFullscreen: () => void;
   onExport?: () => void;
@@ -122,164 +139,268 @@ export function Hud(props: HudProps) {
       : pdfText("navigation.jumpForwardPageShortcut", { page: pdfValue(jumpForward.page) })
     : pdfText("navigation.jumpForwardEmpty");
 
-  return (
-    <div className="bg-surface shadow-float absolute bottom-4 left-1/2 z-30 flex h-10 -translate-x-1/2 items-center gap-0.5 rounded-full px-1.5">
-      {hasJumpHistory && (
-        <div className="bg-surface border-line-2 shadow-float absolute top-0 right-[calc(100%+8px)] flex h-10 items-center gap-0.5 rounded-full border px-1 whitespace-nowrap">
-          <button
-            type="button"
-            disabled={!jumpBack}
-            title={backTitle}
-            aria-label={backTitle}
-            onClick={jumpBack?.onBack}
-            className={cn(
-              "text-tau-sm inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 font-medium transition-colors duration-150",
-              jumpBack
-                ? "text-accent-text hover:bg-accent-soft cursor-pointer"
-                : "text-ink-3 cursor-default opacity-60"
-            )}
-          >
-            <CornerUpLeft size={14} strokeWidth={1.85} />
-            <span className="tabular-nums">
-              {jumpBack
-                ? pdfText("navigation.jumpBackLabel", { page: pdfValue(jumpBack.page) })
-                : pdfText("navigation.jumpBackAtOrigin")}
-            </span>
-          </button>
-          <IconButton
-            disabled={!jumpForward}
-            title={forwardTitle}
-            aria-label={forwardTitle}
-            onClick={jumpForward?.onForward}
-            className="size-8 rounded-full"
-          >
-            <ArrowRight size={14} strokeWidth={1.85} />
-          </IconButton>
-        </div>
+  const jumpControls = hasJumpHistory && (
+    <div
+      className={cn(
+        "bg-surface border-line-2 flex h-10 items-center gap-0.5 rounded-full border px-1 whitespace-nowrap",
+        !props.splitOpen && "shadow-float absolute top-0 right-[calc(100%+8px)]"
       )}
-      {props.onToggleLeft && (
-        <>
-          <HudButton
-            title={pdfText("reader.leftPanel")}
-            onClick={props.onToggleLeft}
-            pressed={props.leftOpen}
-            className={props.leftOpen ? "text-accent-text" : undefined}
-          >
-            <PanelLeft {...ICON} />
-          </HudButton>
-          <Divider />
-        </>
-      )}
-      <HudButton title={pdfText("navigation.previousShortcut")} onClick={props.onPrev}>
-        <ChevronUp {...ICON} />
-      </HudButton>
-      <span className="text-tau-sm text-ink-2 min-w-[64px] px-1 text-center tabular-nums">
-        <b className="text-ink-1 font-semibold">{page}</b> / {total}
-      </span>
-      <HudButton title={pdfText("navigation.nextShortcut")} onClick={props.onNext}>
-        <ChevronDown {...ICON} />
-      </HudButton>
-      <Divider />
-      <HudButton title={pdfText("zoom.out")} onClick={props.onZoomOut}>
-        <Minus {...ICON} />
-      </HudButton>
+    >
       <button
         type="button"
-        title={pdfText("zoom.cycle")}
-        onClick={props.onCycleZoom}
-        className="rounded-tau-sm text-tau-sm text-ink-2 hover:bg-hover hover:text-ink-1 h-7 min-w-[52px] px-1.5 tabular-nums"
+        disabled={!jumpBack}
+        title={backTitle}
+        aria-label={backTitle}
+        onClick={jumpBack?.onBack}
+        className={cn(
+          "text-tau-sm inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 font-medium transition-colors duration-150",
+          jumpBack
+            ? "text-accent-text hover:bg-accent-soft cursor-pointer"
+            : "text-ink-3 cursor-default opacity-60"
+        )}
       >
-        {zoomLabel}
+        <CornerUpLeft size={14} strokeWidth={1.85} />
+        <span className="tabular-nums">
+          {jumpBack
+            ? pdfText("navigation.jumpBackLabel", { page: pdfValue(jumpBack.page) })
+            : pdfText("navigation.jumpBackAtOrigin")}
+        </span>
       </button>
-      <HudButton title={pdfText("zoom.in")} onClick={props.onZoomIn}>
-        <Plus {...ICON} />
-      </HudButton>
-      <Divider />
-      <HudButton
-        title={props.handTool ? pdfText("pan.activeHint") : pdfText("pan.inactiveHint")}
-        onClick={props.onToggleHand}
-        pressed={props.handTool}
-        className={
-          props.handTool ? "bg-selected text-accent-text enabled:hover:bg-selected" : undefined
-        }
+      <IconButton
+        disabled={!jumpForward}
+        title={forwardTitle}
+        aria-label={forwardTitle}
+        onClick={jumpForward?.onForward}
+        className="size-8 rounded-full"
       >
-        <Hand {...ICON} />
-      </HudButton>
-      <HudButton title={pdfText("find.shortcut")} onClick={props.onFind}>
-        <Search {...ICON} />
-      </HudButton>
-      <Menu
-        align="end"
-        className="w-[210px]"
-        trigger={
-          <IconButton
-            title={pdfText("action.more")}
-            aria-label={pdfText("action.more")}
-            className="size-8"
+        <ArrowRight size={14} strokeWidth={1.85} />
+      </IconButton>
+    </div>
+  );
+
+  return (
+    <div
+      {...overlayProps}
+      className={cn(
+        "z-30 flex max-w-full flex-col items-center gap-2",
+        props.splitOpen
+          ? "relative shrink-0 px-2 py-2"
+          : "absolute bottom-4 left-1/2 max-w-[calc(100%-1rem)] -translate-x-1/2"
+      )}
+    >
+      {props.continuousHighlight && (
+        <div
+          {...overlayProps}
+          role="toolbar"
+          aria-label={pdfText("continuous.toolbar")}
+          onPointerDown={e => e.stopPropagation()}
+          onMouseDown={e => e.stopPropagation()}
+          className="bg-surface border-line-1 shadow-float flex min-h-9 max-w-full flex-wrap items-center justify-center gap-2 rounded-2xl border px-2.5 py-1.5 [&>*]:shrink-0"
+        >
+          <span className="text-tau-meta text-accent-text font-semibold">
+            {pdfText("continuous.activeBadge")}
+          </span>
+          <div className="flex items-center gap-1.5">
+            {PICKABLE_COLORS.map(color => {
+              const active = props.continuousColor === color;
+              const label = pdfText(`color.${color}`);
+              return (
+                <button
+                  key={color}
+                  type="button"
+                  aria-pressed={active}
+                  title={label}
+                  aria-label={label}
+                  onClick={() => props.onSelectContinuousColor(color)}
+                  className={cn(
+                    "size-3.5 shrink-0 rounded-full transition-opacity duration-150 hover:opacity-80",
+                    COLOR_SPECS[color].swatch,
+                    active && "ring-ink-1 ring-offset-surface ring-2 ring-offset-1"
+                  )}
+                />
+              );
+            })}
+          </div>
+          <span aria-hidden className="bg-line-1 h-3.5 w-px shrink-0" />
+          <button
+            type="button"
+            onClick={props.onToggleContinuousStyle}
+            className="border-line-1 bg-canvas text-tau-meta text-ink-1 hover:bg-hover h-6 rounded-full border px-2.5 transition-colors duration-150"
           >
-            <MoreHorizontal {...ICON} />
-          </IconButton>
-        }
-      >
-        <Menu.CheckboxItem
-          checked={props.margin}
-          onCheckedChange={props.onToggleMargin}
-          disabled={!props.marginAvailable}
-          icon={<PanelRight {...ICON} />}
-          kbd="M"
-        >
-          {props.marginAvailable ? pdfText("note.margin") : pdfText("note.marginUnavailable")}
-        </Menu.CheckboxItem>
-        <Menu.CheckboxItem
-          checked={props.spread}
-          onCheckedChange={props.onToggleSpread}
-          icon={<Columns2 {...ICON} />}
-          kbd="D"
-        >
-          {pdfText("reader.spread")}
-        </Menu.CheckboxItem>
-        <Menu.Item icon={<RotateCw {...ICON} />} kbd="R" onSelect={props.onRotate}>
-          {pdfText("reader.rotate")}
-        </Menu.Item>
-        <Menu.CheckboxItem
-          checked={props.night}
-          onCheckedChange={props.onToggleNight}
-          icon={<Moon {...ICON} />}
-        >
-          {pdfText("reader.night")}
-        </Menu.CheckboxItem>
-        <Menu.Item icon={<Expand {...ICON} />} onSelect={props.onFullscreen}>
-          {pdfText("reader.fullscreen")}
-        </Menu.Item>
-        {(props.onExport || props.onReveal || props.onRebuildIndex) && <Menu.Separator />}
-        {props.onExport && (
-          <Menu.Item icon={<Download {...ICON} />} onSelect={props.onExport}>
-            {pdfText("export.menuItem")}
-          </Menu.Item>
-        )}
-        {props.onReveal && (
-          <Menu.Item icon={<FolderOpen {...ICON} />} onSelect={props.onReveal}>
-            {pdfText("file.reveal")}
-          </Menu.Item>
-        )}
-        {props.onRebuildIndex && (
-          <Menu.Item icon={<RefreshCw {...ICON} />} onSelect={props.onRebuildIndex}>
-            {pdfText("index.rebuild")}
-          </Menu.Item>
-        )}
-      </Menu>
-      {props.onOpenChat && (
-        <>
+            {props.continuousStyle === "highlight"
+              ? pdfText("markup.highlight")
+              : pdfText("markup.underline")}
+          </button>
+          <button
+            type="button"
+            onClick={props.onToggleContinuous}
+            className="text-tau-meta text-ink-3 hover:bg-hover hover:text-ink-1 h-6 rounded-full px-2 transition-colors duration-150"
+          >
+            {pdfText("continuous.exit")}
+          </button>
+        </div>
+      )}
+      <div className="relative max-w-full">
+        {!props.splitOpen && jumpControls}
+        <div className="bg-surface shadow-float flex h-10 max-w-full items-center gap-0.5 overflow-x-auto rounded-full px-1.5 [&>*]:shrink-0">
+          {props.splitOpen && jumpControls}
+          {props.onToggleLeft && (
+            <>
+              <HudButton
+                title={pdfText("reader.leftPanel")}
+                onClick={props.onToggleLeft}
+                pressed={props.leftOpen}
+                className={props.leftOpen ? "text-accent-text" : undefined}
+              >
+                <PanelLeft {...ICON} />
+              </HudButton>
+              <Divider />
+            </>
+          )}
+          <HudButton title={pdfText("navigation.previousShortcut")} onClick={props.onPrev}>
+            <ChevronUp {...ICON} />
+          </HudButton>
+          <span className="text-tau-sm text-ink-2 min-w-[64px] px-1 text-center tabular-nums">
+            <b className="text-ink-1 font-semibold">{page}</b> / {total}
+          </span>
+          <HudButton title={pdfText("navigation.nextShortcut")} onClick={props.onNext}>
+            <ChevronDown {...ICON} />
+          </HudButton>
+          <Divider />
+          <HudButton title={pdfText("zoom.out")} onClick={props.onZoomOut}>
+            <Minus {...ICON} />
+          </HudButton>
+          <button
+            type="button"
+            title={pdfText("zoom.cycle")}
+            onClick={props.onCycleZoom}
+            className="rounded-tau-sm text-tau-sm text-ink-2 hover:bg-hover hover:text-ink-1 h-7 min-w-[52px] px-1.5 tabular-nums"
+          >
+            {zoomLabel}
+          </button>
+          <HudButton title={pdfText("zoom.in")} onClick={props.onZoomIn}>
+            <Plus {...ICON} />
+          </HudButton>
           <Divider />
           <HudButton
-            title={pdfText("chat.openShortcut")}
-            onClick={props.onOpenChat}
-            className="text-accent-text"
+            title={
+              props.continuousHighlight
+                ? pdfText("continuous.activeHint")
+                : pdfText("continuous.inactiveHint")
+            }
+            onClick={props.onToggleContinuous}
+            pressed={props.continuousHighlight}
+            className={cn(
+              "relative",
+              props.continuousHighlight && "bg-selected text-accent-text enabled:hover:bg-selected"
+            )}
           >
-            <MessageCircle {...ICON} />
+            <Highlighter {...ICON} />
+            <span
+              aria-hidden
+              className={cn(
+                "border-surface pointer-events-none absolute right-1 bottom-1 size-2 rounded-full border-[1.5px]",
+                COLOR_SPECS[props.continuousColor].swatch
+              )}
+            />
           </HudButton>
-        </>
-      )}
+          <HudButton
+            title={props.handTool ? pdfText("pan.activeHint") : pdfText("pan.inactiveHint")}
+            onClick={props.onToggleHand}
+            pressed={props.handTool}
+            className={
+              props.handTool ? "bg-selected text-accent-text enabled:hover:bg-selected" : undefined
+            }
+          >
+            <Hand {...ICON} />
+          </HudButton>
+          <HudButton title={pdfText("find.shortcut")} onClick={props.onFind}>
+            <Search {...ICON} />
+          </HudButton>
+          <Menu
+            align="end"
+            className="w-[210px]"
+            trigger={
+              <IconButton
+                title={pdfText("action.more")}
+                aria-label={pdfText("action.more")}
+                className="size-8"
+              >
+                <MoreHorizontal {...ICON} />
+              </IconButton>
+            }
+          >
+            <Menu.CheckboxItem
+              checked={props.splitOpen}
+              onCheckedChange={props.onToggleSplit}
+              icon={<Rows2 {...ICON} />}
+              kbd="S"
+            >
+              {pdfText("split.menuItem")}
+            </Menu.CheckboxItem>
+            <Menu.CheckboxItem
+              checked={props.margin}
+              onCheckedChange={props.onToggleMargin}
+              disabled={!props.marginAvailable}
+              icon={<PanelRight {...ICON} />}
+              kbd="M"
+            >
+              {props.marginAvailable
+                ? pdfText("note.margin")
+                : (props.marginUnavailableLabel ?? pdfText("note.marginUnavailable"))}
+            </Menu.CheckboxItem>
+            <Menu.CheckboxItem
+              checked={props.spread}
+              onCheckedChange={props.onToggleSpread}
+              icon={<Columns2 {...ICON} />}
+              kbd="D"
+            >
+              {pdfText("reader.spread")}
+            </Menu.CheckboxItem>
+            <Menu.Item icon={<RotateCw {...ICON} />} kbd="R" onSelect={props.onRotate}>
+              {pdfText("reader.rotate")}
+            </Menu.Item>
+            <Menu.CheckboxItem
+              checked={props.night}
+              onCheckedChange={props.onToggleNight}
+              icon={<Moon {...ICON} />}
+            >
+              {pdfText("reader.night")}
+            </Menu.CheckboxItem>
+            <Menu.Item icon={<Expand {...ICON} />} onSelect={props.onFullscreen}>
+              {pdfText("reader.fullscreen")}
+            </Menu.Item>
+            {(props.onExport || props.onReveal || props.onRebuildIndex) && <Menu.Separator />}
+            {props.onExport && (
+              <Menu.Item icon={<Download {...ICON} />} onSelect={props.onExport}>
+                {pdfText("export.menuItem")}
+              </Menu.Item>
+            )}
+            {props.onReveal && (
+              <Menu.Item icon={<FolderOpen {...ICON} />} onSelect={props.onReveal}>
+                {pdfText("file.reveal")}
+              </Menu.Item>
+            )}
+            {props.onRebuildIndex && (
+              <Menu.Item icon={<RefreshCw {...ICON} />} onSelect={props.onRebuildIndex}>
+                {pdfText("index.rebuild")}
+              </Menu.Item>
+            )}
+          </Menu>
+          {props.onOpenChat && (
+            <>
+              <Divider />
+              <HudButton
+                title={pdfText("chat.openShortcut")}
+                onClick={props.onOpenChat}
+                className="text-accent-text"
+              >
+                <MessageCircle {...ICON} />
+              </HudButton>
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

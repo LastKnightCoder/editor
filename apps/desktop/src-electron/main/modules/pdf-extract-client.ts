@@ -96,14 +96,15 @@ class PdfExtractClient {
 
   extract(
     resolvedPath: string,
-    onProgress?: (progress: PdfExtractProgress) => void
+    onProgress?: (progress: PdfExtractProgress) => void,
+    password?: string
   ): Promise<ExtractPdfResult> {
     this.clearIdleTimer();
     const worker = this.ensureWorker();
     const id = this.nextId++;
     return new Promise<ExtractPdfResult>((resolve, reject) => {
       this.pending.set(id, { resolve, reject, onProgress });
-      const request: PdfExtractWorkerRequest = { id, resolvedPath };
+      const request: PdfExtractWorkerRequest = { id, resolvedPath, password };
       worker.postMessage(request);
     });
   }
@@ -123,9 +124,10 @@ const pdfExtractClient = new PdfExtractClient();
 
 export function extractPdfInWorker(
   resolvedPath: string,
-  onProgress?: (progress: PdfExtractProgress) => void
+  onProgress?: (progress: PdfExtractProgress) => void,
+  password?: string
 ): Promise<ExtractPdfResult> {
-  return pdfExtractClient.extract(resolvedPath, onProgress);
+  return pdfExtractClient.extract(resolvedPath, onProgress, password);
 }
 
 export function disposePdfExtractWorker(): Promise<void> {

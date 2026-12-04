@@ -394,19 +394,21 @@ export async function buildAnnotatedPdfBytes({
   records,
   include,
   author = "Tau",
+  password,
 }: {
   engine: LocalEngine;
   fileBytes: Uint8Array;
   records: readonly PdfAnnotation[];
   include: PdfExportInclude;
   author?: string;
+  password?: string;
 }): Promise<Uint8Array> {
   const { markups, areas, margins } = selectPdfExportRecords(records, include);
   if (markups.length === 0 && areas.length === 0 && margins.length === 0) {
     return fileBytes.slice();
   }
 
-  const doc = await engine.open({ kind: "bytes", bytes: fileBytes.slice() });
+  const doc = await engine.open({ kind: "bytes", bytes: fileBytes.slice() }, { password });
   try {
     const pages = (await doc.pages.list()).pages;
     const pageByIndex = new Map(pages.map(page => [page.index, page]));

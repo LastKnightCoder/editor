@@ -62,7 +62,10 @@ function post(message: PdfExtractWorkerMessage) {
 async function handleRequest(request: PdfExtractWorkerRequest): Promise<ExtractPdfResult> {
   const buffer = await fs.promises.readFile(request.resolvedPath);
   const engine = getWorkerEngine();
-  const doc = await engine.open({ kind: "bytes", bytes: new Uint8Array(buffer) });
+  const doc = await engine.open(
+    { kind: "bytes", bytes: new Uint8Array(buffer) },
+    { password: request.password }
+  );
   try {
     const { pages: pageList, pageCount } = await doc.pages.list();
     const pages: PdfPageExtraction[] = [];

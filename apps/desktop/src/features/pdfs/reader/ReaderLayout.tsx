@@ -78,6 +78,7 @@ import { MarginColumn } from "./components/MarginColumn";
 import { PageLayer } from "./components/PageLayer";
 import { PdfLinkLayer } from "./components/PdfLinkLayer";
 import { PdfExportDialog, type PdfExportTab } from "./components/PdfExportDialog";
+import { SplitViewPane } from "./components/SplitViewPane";
 import { bookmarkPage, useReaderAnnotations, useReaderBookmarks, type usePdfIndex } from "./data";
 import { boxToOriginRect } from "./engineAdapter";
 import { EMPTY_JUMP_HISTORY, classifyLinkUri, nextJump, previousJump } from "./jumpHistory";
@@ -103,6 +104,7 @@ export interface ReaderLayoutProps {
   pdf: Pdf;
   resolvedPath: string | null;
   fileBytes?: Uint8Array | null;
+  getPassword?: () => string | undefined;
   mainDbName: string;
   index: ReturnType<typeof usePdfIndex>;
   jumpTarget?: PdfCitationTarget | null;
@@ -149,6 +151,7 @@ export function ReaderLayout({
   pdf,
   resolvedPath,
   fileBytes = null,
+  getPassword,
   mainDbName,
   index,
   jumpTarget,
@@ -181,6 +184,12 @@ export function ReaderLayout({
   const renderCap = useRender();
   const [snapshot, setSnapshot] = useState<ReaderSnapshot | null>(null);
   const [handTool, setHandTool] = useState(false);
+  const [continuousHighlight, setContinuousHighlight] = useState(false);
+  const [splitOpen, setSplitOpen] = useState(false);
+  const [splitRatio, setSplitRatio] = useState(0.54);
+  const [splitDragging, setSplitDragging] = useState(false);
+  const splitPointerRef = useRef<{ element: HTMLDivElement; pointerId: number } | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
   const interaction = useInteraction();
   const activeToolId = useInteractionState(state => state.activeToolId);
   const linkCap = useLink();
@@ -285,7 +294,11 @@ export function ReaderLayout({
     }
   );
 
-  const marginActive = prefs.marginOpen && spreadMode === "none" && stageState.viewRotation === 0;
+  const marginAvailable =
+    spreadMode === "none" &&
+    stageState.viewRotation === 0 &&
+    (!splitOpen || prefs.splitDirection === "vertical");
+  const marginActive = prefs.marginOpen && marginAvailable;
   const marginWidth = marginActive
     ? viewportWidth > 0
       ? Math.round(Math.min(MARGIN_MAX_PX, Math.max(MARGIN_MIN_PX, viewportWidth * 0.27)))
@@ -349,6 +362,7 @@ export function ReaderLayout({
     setOverlay(null);
   });
   useOverlayDismiss(() => selection.clear(), hasSelection);
+  useOverlayDismiss(() => setContinuousHighlight(false), continuousHighlight);
   useOverlayDismiss(() => setSnapshot(null), snapshot !== null);
   useOverlayDismiss(() => setOverlay(null), overlay !== null);
   useOverlayDismiss(() => setPinned(null), pinned !== null);
@@ -865,8 +879,67 @@ export function ReaderLayout({
 
   const panning = activeToolId === "pan";
   const toggleHandTool = useMemoizedFn(() => {
-    if (readerInteraction.toggleHand()) selection.clear();
+    const enabled = readerInteraction.toggleHand();
+    if (enabled) {
+      selection.clear();
+      setContinuousHighlight(false);
+    }
   });
+
+  const toggleContinuousHighlight = useMemoizedFn(() => {
+    const next = !continuousHighlight;
+    if (next) {
+      selection.clear();
+      if (handTool) readerInteraction.toggleHand();
+    }
+    setContinuousHighlight(next);
+  });
+
+  useEffect(() => {
+    if (!continuousHighlight) return;
+    return selection.onCommitted(() => {
+      void sync.createFromSelection(prefs.lastStyle, prefs.lastColor);
+    });
+  }, [continuousHighlight, selection, sync, prefs.lastStyle, prefs.lastColor]);
+
+  const handleSplitterPointerEnd = useMemoizedFn(() => {
+    const capture = splitPointerRef.current;
+    splitPointerRef.current = null;
+    if (capture?.element.hasPointerCapture(capture.pointerId)) {
+      capture.element.releasePointerCapture(capture.pointerId);
+    }
+    setSplitDragging(false);
+  });
+
+  const closeSplitView = useMemoizedFn(() => {
+    handleSplitterPointerEnd();
+    setSplitOpen(false);
+  });
+
+  const toggleSplitView = useMemoizedFn(() => {
+    handleSplitterPointerEnd();
+    setSplitOpen(prev => !prev);
+  });
+
+  const handleSplitterPointerDown = useMemoizedFn((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || splitPointerRef.current) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    splitPointerRef.current = { element: e.currentTarget, pointerId: e.pointerId };
+    setSplitDragging(true);
+  });
+
+  const handleSplitterPointerMove = useMemoizedFn((e: React.PointerEvent<HTMLDivElement>) => {
+    if (splitPointerRef.current?.pointerId !== e.pointerId || !splitContainerRef.current) return;
+    const rect = splitContainerRef.current.getBoundingClientRect();
+    const ratio =
+      prefs.splitDirection === "vertical"
+        ? (e.clientY - rect.top) / Math.max(1, rect.height)
+        : (e.clientX - rect.left) / Math.max(1, rect.width);
+    setSplitRatio(Math.min(0.75, Math.max(0.25, ratio)));
+  });
+
+  useEffect(() => handleSplitterPointerEnd, [handleSplitterPointerEnd]);
 
   // Ctrl/⌘+F 由全局查找条统一接收，阅读器在场时经查找接管转给阅读器自己的查找条
   useFindOwner(find.open);
@@ -879,7 +952,13 @@ export function ReaderLayout({
       Boolean(target.closest("button, a, [role=button], [role=menuitem]"));
     const popHeldTools = readerInteraction.releaseHeld;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || isEditableTarget(e.target) || !withinReader(e.target)) return;
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        isEditableTarget(e.target) ||
+        !withinReader(e.target)
+      )
+        return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "y") {
         e.preventDefault();
@@ -948,6 +1027,14 @@ export function ReaderLayout({
         case "H":
           toggleHandTool();
           break;
+        case "a":
+        case "A":
+          if (!e.repeat) toggleContinuousHighlight();
+          break;
+        case "s":
+        case "S":
+          if (!e.repeat) toggleSplitView();
+          break;
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -969,6 +1056,8 @@ export function ReaderLayout({
     stage,
     toggleBookmark,
     toggleHandTool,
+    toggleContinuousHighlight,
+    toggleSplitView,
     toggleSpread,
     readerInteraction,
     sync,
@@ -1016,53 +1105,148 @@ export function ReaderLayout({
         />
         <div
           onPointerDownCapture={onViewerPointerDownCapture}
-          // 阅读井：阅读区比两侧栏下沉一档，左右栏成为对称的两翼；上下内边距让滚动内容不贴着井的边缘裁切
-          className={cn(
-            "rounded-tau-lg inset-ring-line-2 bg-surface-hover relative m-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden py-2.5 inset-ring",
-            panning && "cursor-grab active:cursor-grabbing"
-          )}
+          className="rounded-tau-lg inset-ring-line-2 bg-surface-hover relative m-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden inset-ring"
         >
-          <Stage
-            className="min-h-0 min-w-0 flex-1"
-            pageChrome={page => {
-              if (page.frame.right <= 0) return null;
-              const rgb = paperRgbByPage[page.pageIndex] ?? null;
-              const paper = rgb ? paperPalette(prefs.nightPage ? nightPaper(rgb) : rgb) : null;
-              return <MarginColumn page={page} paper={paper} />;
-            }}
-            overlay={
-              <>
-                <Scrollbar axis="y" className="right-1" />
-                <Scrollbar axis="x" className="bottom-1" />
-                <SelectionMenu gap={8} placement="top">
-                  <div
-                    {...overlayProps}
-                    className="pointer-events-auto"
-                    onPointerDown={e => e.stopPropagation()}
-                    onMouseDown={e => e.stopPropagation()}
-                  >
-                    <FloatToolbar
-                      mode="selection"
-                      markupStyle={prefs.lastStyle}
-                      canAsk={Boolean(onAskAI)}
-                      onColor={readerValue.markSelection}
-                      onToggleStyle={readerValue.toggleNewStyle}
-                      onNote={readerValue.noteSelection}
-                      onAsk={readerValue.askSelection}
-                      onCopy={readerValue.copySelection}
-                      onSendToBoard={
-                        readerValue.canSendToBoard ? readerValue.sendSelectionToBoard : undefined
-                      }
-                    />
-                  </div>
-                </SelectionMenu>
-                <AnnotationMenu recordForAnnotation={sync.recordForAnnotation} />
-                {linkPreview && !linkPreview.pinned && (
+          <div
+            ref={splitContainerRef}
+            className={cn(
+              "relative flex min-h-0 min-w-0 flex-1",
+              splitOpen && prefs.splitDirection === "horizontal" ? "flex-row" : "flex-col"
+            )}
+          >
+            <div
+              className={cn(
+                "relative flex min-h-0 min-w-0 flex-col overflow-hidden py-2.5",
+                !splitOpen && "flex-1",
+                panning && "cursor-grab active:cursor-grabbing"
+              )}
+              style={
+                splitOpen
+                  ? { flexBasis: `${(splitRatio * 100).toFixed(2)}%`, flexGrow: 0, flexShrink: 0 }
+                  : undefined
+              }
+            >
+              <Stage
+                className="min-h-0 min-w-0 flex-1"
+                pageChrome={page => {
+                  if (page.frame.right <= 0) return null;
+                  const rgb = paperRgbByPage[page.pageIndex] ?? null;
+                  const paper = rgb ? paperPalette(prefs.nightPage ? nightPaper(rgb) : rgb) : null;
+                  return <MarginColumn page={page} paper={paper} />;
+                }}
+                overlay={
+                  <>
+                    <Scrollbar axis="y" className="right-1" />
+                    <Scrollbar axis="x" className="bottom-1" />
+                    {!continuousHighlight && (
+                      <SelectionMenu gap={8} placement="top">
+                        <div
+                          {...overlayProps}
+                          className="pointer-events-auto"
+                          onPointerDown={e => e.stopPropagation()}
+                          onMouseDown={e => e.stopPropagation()}
+                        >
+                          <FloatToolbar
+                            mode="selection"
+                            markupStyle={prefs.lastStyle}
+                            canAsk={Boolean(onAskAI)}
+                            onColor={readerValue.markSelection}
+                            onToggleStyle={readerValue.toggleNewStyle}
+                            onNote={readerValue.noteSelection}
+                            onAsk={readerValue.askSelection}
+                            onCopy={readerValue.copySelection}
+                            onSendToBoard={
+                              readerValue.canSendToBoard
+                                ? readerValue.sendSelectionToBoard
+                                : undefined
+                            }
+                          />
+                        </div>
+                      </SelectionMenu>
+                    )}
+                    <AnnotationMenu recordForAnnotation={sync.recordForAnnotation} />
+                    {linkPreview && !linkPreview.pinned && (
+                      <LinkPreviewCard
+                        preview={linkPreview}
+                        night={prefs.nightPage}
+                        onMouseEnter={clearHoverTimers}
+                        onMouseLeave={() => handleLinkHoverLeave(linkPreview.linkId)}
+                        onTogglePin={() =>
+                          setLinkPreview(current =>
+                            current ? { ...current, pinned: !current.pinned } : null
+                          )
+                        }
+                        onJump={() => {
+                          const dest = linkPreview.destination;
+                          setLinkPreview(null);
+                          jumpToDestination(dest);
+                        }}
+                        onClose={() => setLinkPreview(null)}
+                      />
+                    )}
+                    {extHint && <ExternalLinkPill hint={extHint} />}
+                    {snapshot && (
+                      <Anchored
+                        anchor={{ page: snapshot.page, bounds: snapshot.rect }}
+                        gap={8}
+                        placement="bottom"
+                      >
+                        <div
+                          {...overlayProps}
+                          className="pointer-events-auto"
+                          onPointerDown={e => e.stopPropagation()}
+                          onMouseDown={e => e.stopPropagation()}
+                        >
+                          <FloatToolbar
+                            mode="area-new"
+                            canAsk={Boolean(onAskAI)}
+                            onSaveArea={readerValue.saveNewArea}
+                            onAsk={readerValue.askNewArea}
+                            onCopy={readerValue.copyNewArea}
+                          />
+                        </div>
+                      </Anchored>
+                    )}
+                  </>
+                }
+              >
+                {page => (
+                  <PageContent
+                    page={page}
+                    night={prefs.nightPage}
+                    onPaperSampled={handlePaperSampled}
+                    onSearchHitClick={hit => search.goToHit(hit)}
+                    onLinkHoverEnter={handleLinkHoverEnter}
+                    onLinkHoverLeave={handleLinkHoverLeave}
+                    onLinkActivate={handleLinkActivate}
+                  />
+                )}
+              </Stage>
+
+              <div className="pointer-events-none absolute top-3 right-3 z-30 flex max-h-[calc(100%-72px)] max-w-[calc(100%-24px)] flex-col items-end gap-2 overflow-y-auto">
+                {find.isOpen && (
+                  <FindBar
+                    mode={find.mode}
+                    query={find.query}
+                    results={find.rows}
+                    current={find.current}
+                    loading={find.loading}
+                    notice={find.notice}
+                    onModeChange={find.setMode}
+                    onQueryChange={find.setQuery}
+                    onSubmit={find.submitSemantic}
+                    onPick={find.pick}
+                    onPrev={find.prev}
+                    onNext={find.next}
+                    onClose={find.close}
+                  />
+                )}
+                {linkPreview?.pinned && (
                   <LinkPreviewCard
                     preview={linkPreview}
                     night={prefs.nightPage}
                     onMouseEnter={clearHoverTimers}
-                    onMouseLeave={() => handleLinkHoverLeave(linkPreview.linkId)}
+                    onMouseLeave={() => undefined}
                     onTogglePin={() =>
                       setLinkPreview(current =>
                         current ? { ...current, pinned: !current.pinned } : null
@@ -1070,89 +1254,76 @@ export function ReaderLayout({
                     }
                     onJump={() => {
                       const dest = linkPreview.destination;
-                      setLinkPreview(null);
                       jumpToDestination(dest);
                     }}
                     onClose={() => setLinkPreview(null)}
                   />
                 )}
-                {extHint && <ExternalLinkPill hint={extHint} />}
-                {snapshot && (
-                  <Anchored
-                    anchor={{ page: snapshot.page, bounds: snapshot.rect }}
-                    gap={8}
-                    placement="bottom"
-                  >
-                    <div
-                      {...overlayProps}
-                      className="pointer-events-auto"
-                      onPointerDown={e => e.stopPropagation()}
-                      onMouseDown={e => e.stopPropagation()}
-                    >
-                      <FloatToolbar
-                        mode="area-new"
-                        canAsk={Boolean(onAskAI)}
-                        onSaveArea={readerValue.saveNewArea}
-                        onAsk={readerValue.askNewArea}
-                        onCopy={readerValue.copyNewArea}
-                      />
-                    </div>
-                  </Anchored>
-                )}
+              </div>
+            </div>
+            {splitOpen && (
+              <>
+                <div
+                  {...overlayProps}
+                  role="separator"
+                  tabIndex={0}
+                  aria-orientation={prefs.splitDirection === "vertical" ? "horizontal" : "vertical"}
+                  aria-label={pdfText("split.resize")}
+                  onPointerDown={handleSplitterPointerDown}
+                  onPointerMove={handleSplitterPointerMove}
+                  onPointerUp={handleSplitterPointerEnd}
+                  onPointerCancel={handleSplitterPointerEnd}
+                  onLostPointerCapture={handleSplitterPointerEnd}
+                  onKeyDown={e => {
+                    const step = 0.05;
+                    if (
+                      (prefs.splitDirection === "vertical" && e.key === "ArrowUp") ||
+                      (prefs.splitDirection === "horizontal" && e.key === "ArrowLeft")
+                    ) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSplitRatio(r => Math.max(0.25, r - step));
+                    } else if (
+                      (prefs.splitDirection === "vertical" && e.key === "ArrowDown") ||
+                      (prefs.splitDirection === "horizontal" && e.key === "ArrowRight")
+                    ) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSplitRatio(r => Math.min(0.75, r + step));
+                    }
+                  }}
+                  className={cn(
+                    "bg-line-1 hover:bg-accent/35 flex shrink-0 items-center justify-center transition-colors duration-150 select-none focus:outline-none focus-visible:bg-accent/45",
+                    splitDragging && "bg-accent/45",
+                    prefs.splitDirection === "vertical"
+                      ? "border-line-2 h-1.5 cursor-row-resize border-y"
+                      : "border-line-2 w-1.5 cursor-col-resize border-x"
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "bg-ink-3/45 rounded-full",
+                      prefs.splitDirection === "vertical" ? "h-0.5 w-8" : "h-8 w-0.5"
+                    )}
+                  />
+                </div>
+                <SplitViewPane
+                  initialPageIndex={stageState.currentPageIndex}
+                  primaryPage={currentPage}
+                  totalPages={totalPages}
+                  night={prefs.nightPage}
+                  records={records}
+                  direction={prefs.splitDirection}
+                  onToggleDirection={() => {
+                    handleSplitterPointerEnd();
+                    prefs.toggleSplitDirection();
+                  }}
+                  onClose={closeSplitView}
+                />
               </>
-            }
-          >
-            {page => (
-              <PageContent
-                page={page}
-                night={prefs.nightPage}
-                onPaperSampled={handlePaperSampled}
-                onSearchHitClick={hit => search.goToHit(hit)}
-                onLinkHoverEnter={handleLinkHoverEnter}
-                onLinkHoverLeave={handleLinkHoverLeave}
-                onLinkActivate={handleLinkActivate}
-              />
-            )}
-          </Stage>
-
-          <div className="pointer-events-none absolute top-3 right-3 z-30 flex max-h-[calc(100%-72px)] max-w-[calc(100%-24px)] flex-col items-end gap-2 overflow-y-auto">
-            {find.isOpen && (
-              <FindBar
-                mode={find.mode}
-                query={find.query}
-                results={find.rows}
-                current={find.current}
-                loading={find.loading}
-                notice={find.notice}
-                onModeChange={find.setMode}
-                onQueryChange={find.setQuery}
-                onSubmit={find.submitSemantic}
-                onPick={find.pick}
-                onPrev={find.prev}
-                onNext={find.next}
-                onClose={find.close}
-              />
-            )}
-            {linkPreview?.pinned && (
-              <LinkPreviewCard
-                preview={linkPreview}
-                night={prefs.nightPage}
-                onMouseEnter={clearHoverTimers}
-                onMouseLeave={() => undefined}
-                onTogglePin={() =>
-                  setLinkPreview(current =>
-                    current ? { ...current, pinned: !current.pinned } : null
-                  )
-                }
-                onJump={() => {
-                  const dest = linkPreview.destination;
-                  jumpToDestination(dest);
-                }}
-                onClose={() => setLinkPreview(null)}
-              />
             )}
           </div>
-
           {layoutReady && (
             <Hud
               page={currentPage}
@@ -1166,13 +1337,26 @@ export function ReaderLayout({
               onFind={find.open}
               handTool={handTool}
               onToggleHand={toggleHandTool}
+              continuousHighlight={continuousHighlight}
+              continuousColor={prefs.lastColor}
+              continuousStyle={prefs.lastStyle}
+              onToggleContinuous={toggleContinuousHighlight}
+              onSelectContinuousColor={prefs.setLastColor}
+              onToggleContinuousStyle={readerValue.toggleNewStyle}
+              splitOpen={splitOpen}
+              onToggleSplit={toggleSplitView}
               spread={spreadMode !== "none"}
               onToggleSpread={toggleSpread}
               onRotate={() => stage.rotateViewBy(90)}
               night={prefs.nightPage}
               onToggleNight={prefs.toggleNightPage}
               margin={prefs.marginOpen}
-              marginAvailable={spreadMode === "none" && stageState.viewRotation === 0}
+              marginAvailable={marginAvailable}
+              marginUnavailableLabel={pdfText(
+                splitOpen && prefs.splitDirection === "horizontal"
+                  ? "note.marginUnavailableSplit"
+                  : "note.marginUnavailable"
+              )}
               onToggleMargin={prefs.toggleMargin}
               onFullscreen={toggleFullscreen}
               onExport={() => setExportDialog({ open: true, initialTab: "pdf" })}
@@ -1215,6 +1399,7 @@ export function ReaderLayout({
         initialFilter={exportDialog.initialFilter}
         fileName={pdf.fileName}
         fileBytes={fileBytes}
+        getPassword={getPassword}
         records={records}
         outline={outline}
       />

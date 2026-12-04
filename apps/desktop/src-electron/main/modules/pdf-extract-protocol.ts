@@ -26,6 +26,7 @@ export type PdfExtractProgress = Pick<
 export interface PdfExtractWorkerRequest {
   id: number;
   resolvedPath: string;
+  password?: string;
 }
 
 export type PdfExtractWorkerMessage =

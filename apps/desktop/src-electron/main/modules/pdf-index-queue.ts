@@ -27,6 +27,8 @@ export interface EnsurePdfIndexParams {
   fileName: string;
   mainDbName: string;
   force?: boolean;
+  password?: string;
+  sourceVersion?: number;
 }
 
 interface SearchPdfParams {
@@ -72,7 +74,14 @@ const DEFAULT_CHUNK_MIN = 400;
 
 class PdfIndexQueue implements Module {
   name = "pdf-index-queue";
-  private inFlight = new Map<string, Promise<PdfIndexStatus>>();
+  private inFlight = new Map<
+    string,
+    {
+      task: Promise<PdfIndexStatus>;
+      hasPassword: boolean;
+      source: Pick<EnsurePdfIndexParams, "resolvedPath" | "sourceVersion">;
+    }
+  >();
   private activeMainDbName: string | null = null;
   private progressByTaskKey = new Map<
     string,
@@ -188,12 +197,24 @@ class PdfIndexQueue implements Module {
     const key = this.buildTaskKey(params);
     const current = this.inFlight.get(key);
     if (current) {
-      return current;
+      // 文件变化或刚解锁的请求不能直接复用旧任务的结果。
+      const sourceChanged =
+        current.source.resolvedPath !== params.resolvedPath ||
+        current.source.sourceVersion !== params.sourceVersion;
+      if (sourceChanged || (params.password !== undefined && !current.hasPassword)) {
+        await current.task.catch(() => undefined);
+        return this.ensureIndexed(params);
+      }
+      return current.task;
     }
     const task = this.runEnsureIndexed(params).finally(() => {
       this.inFlight.delete(key);
     });
-    this.inFlight.set(key, task);
+    this.inFlight.set(key, {
+      task,
+      hasPassword: params.password !== undefined,
+      source: { resolvedPath: params.resolvedPath, sourceVersion: params.sourceVersion },
+    });
     return task;
   }
 
@@ -234,9 +255,13 @@ class PdfIndexQueue implements Module {
     });
 
     try {
-      const extracted = await this.extractPdf(resolvedPath, progress => {
-        this.updateProgress(taskKey, progress);
-      });
+      const extracted = await this.extractPdf(
+        resolvedPath,
+        progress => {
+          this.updateProgress(taskKey, progress);
+        },
+        params.password
+      );
       this.updateProgress(taskKey, {
         currentStage: "structuring",
         progressCurrent: 0,
@@ -318,9 +343,10 @@ class PdfIndexQueue implements Module {
         PdfIndexStatus,
         "currentStage" | "progressCurrent" | "progressTotal" | "progressLabel"
       >
-    ) => void
+    ) => void,
+    password?: string
   ): Promise<ExtractPdfResult> {
-    return extractPdfInWorker(resolvedPath, onProgress);
+    return extractPdfInWorker(resolvedPath, onProgress, password);
   }
 
   private buildSections(outline: PdfOutlineNode[], pages: PdfPageExtraction[]): PdfSectionRecord[] {
