@@ -39,6 +39,7 @@ import type {
 } from "../../../types";
 import * as tauri from "../../../services/tauri";
 import { waitForMobilePluginReady } from "../../../app/plugins/content";
+import { useMobilePlugins, useMobilePluginStatus } from "../../../app/plugins/context";
 import { GroupLabel } from "../../../components/GroupLabel";
 import { databaseDisplayName } from "../../../services/database-name";
 import { toast } from "../../../components/toast";
@@ -208,6 +209,8 @@ export function SyncCenterSection(props: SyncCenterProps) {
   useEffect(() => () => pendingPlan.current?.abort(), []);
   const errorMessage = failure ? syncFailureText(failure) : null;
 
+  const runtime = useMobilePlugins();
+  const { phase: pluginPhase } = useMobilePluginStatus();
   const providers = useSyncProviders();
   const provider = providers.find(item => item.id === props.setting?.sync.plugin?.id);
   const configured = Boolean(props.setting && provider?.isConfigured(props.setting));
@@ -474,6 +477,10 @@ export function SyncCenterSection(props: SyncCenterProps) {
     </GroupRow>
   );
   if (!provider || !configured) {
+    // 首次进入且插件会话仍在启动时，不抢先展示「服务未安装」引导页
+    if (!provider && !runtime && pluginPhase === "starting" && props.setting.sync.plugin?.id) {
+      return null;
+    }
     return (
       <div className="page-enter">
         <FirstRunView setting={props.setting} onOpenProvider={openProvider} />

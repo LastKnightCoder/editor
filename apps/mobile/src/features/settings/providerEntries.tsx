@@ -3,7 +3,7 @@ import { storageTranslator, useStorageI18n } from "./storage/i18n";
 /* 同步与上传提供方投影：订阅插件注册表，表单声明来自插件设置分区，配置读写经原生串行保存。 */
 import { savePluginProviderConfig } from "../../services/tauri";
 import { enqueueProviderConfigWrite, mergeProviderSettings } from "../../services/provider-config";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { copyJson } from "@tau/plugins/host";
 import {
   isProviderFormComplete,
@@ -11,7 +11,8 @@ import {
   type JsonValue,
   type ProviderForm,
 } from "@tau/plugins";
-import { useMobilePlugins } from "../../app/plugins/context";
+import type { MobilePluginRuntime } from "../../app/plugins/runtime";
+import { useMobilePlugins, useMobilePluginStatus } from "../../app/plugins/context";
 import { useAppContext } from "../../app/AppContext";
 import type { SettingCompat } from "../../types";
 
@@ -26,12 +27,22 @@ export interface ProviderEntry {
   summary: (setting: SettingCompat) => string;
 }
 
+const EMPTY_ENTRIES: readonly ProviderEntry[] = [];
+
+type RetainedEntries = {
+  runtime: MobilePluginRuntime;
+  revision: number;
+  target: "sync" | "upload";
+  entries: readonly ProviderEntry[];
+};
+
 export function useProviderEntries(target: "sync" | "upload"): readonly ProviderEntry[] {
   useStorageI18n();
   const runtime = useMobilePlugins();
+  const { phase } = useMobilePluginStatus();
   const revision = runtime?.getSnapshot();
-  return useMemo(() => {
-    if (!runtime || revision === undefined) return [];
+  const liveEntries = useMemo<readonly ProviderEntry[] | null>(() => {
+    if (!runtime || revision === undefined) return null;
     const section = target === "sync" ? "sync" : "imageBed";
     const registrations = target === "sync" ? runtime.sync.list() : runtime.upload.list();
     return registrations
@@ -66,6 +77,28 @@ export function useProviderEntries(target: "sync" | "upload"): readonly Provider
         };
       });
   }, [runtime, revision, target]);
+
+  // 同步下载换库或插件热重载会短暂重建插件会话，期间保留上一份纯展示投影，避免设置页闪回未配置态
+  const [retained, setRetained] = useState<RetainedEntries | null>(() =>
+    liveEntries !== null && runtime && revision !== undefined
+      ? { runtime, revision, target, entries: liveEntries }
+      : null
+  );
+  useEffect(() => {
+    if (liveEntries !== null && runtime && revision !== undefined) {
+      setRetained(prev =>
+        prev && prev.runtime === runtime && prev.revision === revision && prev.target === target
+          ? prev
+          : { runtime, revision, target, entries: liveEntries }
+      );
+    } else if (phase !== "starting") {
+      setRetained(null);
+    }
+  }, [liveEntries, runtime, revision, target, phase]);
+
+  if (liveEntries !== null) return liveEntries;
+  if (phase === "starting" && retained?.target === target) return retained.entries;
+  return EMPTY_ENTRIES;
 }
 
 /** 保存一个提供方的配置：原生按库与插件串行原子写入，不改变当前选用。 */

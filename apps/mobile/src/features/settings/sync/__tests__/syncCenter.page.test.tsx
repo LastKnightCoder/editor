@@ -7,7 +7,7 @@ let storageRuntime: Awaited<ReturnType<typeof createStorageRuntime>>;
 // 同步中心集成测试：经真实 router 入栈，覆盖状态卡主按钮（同步后顺带同步资源文件）、首次配置、出错、
 // 服务列表页点选切换（先探测云端再确认）、服务页显式保存与连接测试、选择层与离开确认、资源文件行与整库覆盖。
 
-import { act } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageHost, RouterProvider, getNavigator } from "../../../../router";
@@ -676,5 +676,69 @@ describe("同步中心", () => {
         largeFileThresholdMb: 50,
       })
     );
+  });
+
+  // 回归：下载换库会触发 plugin-workspace-reset，重建期间 session 暂为 null、phase 为 starting；
+  // 同步中心必须保留当前服务视图，不能短暂闪回「在多台设备间同步 / 原有配置已保留」引导页。
+  it("下载换库重建插件会话期间不闪回未配置引导页，失败时才退回", async () => {
+    const versions = { databaseName: "data.db", localVersion: 1, remoteVersion: 2 };
+    const { app } = createApp({ setting: makeSetting("s3"), versions });
+    let setRuntime: (next: typeof storageRuntime | null) => void = () => undefined;
+    function RuntimeHarness({ children }: { children: ReactNode }) {
+      const [current, setCurrent] = useState<typeof storageRuntime | null>(storageRuntime);
+      setRuntime = setCurrent;
+      return (
+        <MobilePluginsContext.Provider value={current}>{children}</MobilePluginsContext.Provider>
+      );
+    }
+    vi.mocked(app.handleSyncDownload).mockImplementation(async () => {
+      mobilePluginState.set({ phase: "starting", database: "data.db", message: "" });
+      setRuntime(null);
+      return {
+        ok: true,
+        message: "下载成功",
+        databaseName: "data.db",
+        localVersion: 2,
+        remoteVersion: 2,
+      };
+    });
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() => {
+      root!.render(
+        <RouterProvider rootKey="home">
+          <RuntimeHarness>
+            <AppContext.Provider value={app}>
+              <PageHost rootContent={<div data-testid="root" />} />
+            </AppContext.Provider>
+          </RuntimeHarness>
+        </RouterProvider>
+      );
+    });
+
+    await openCenter(app);
+    expect(activePage()?.textContent).toContain("S3 兼容存储");
+
+    await click(findButton("下载更新", activePage()));
+    expect(activePage()?.textContent).not.toContain("在多台设备间同步");
+    expect(activePage()?.textContent).not.toContain("原有配置已保留");
+    expect(activePage()?.textContent).toContain("S3 兼容存储");
+
+    await act(async () => {
+      setRuntime(storageRuntime);
+      mobilePluginState.set({ phase: "ready", database: "data.db", message: "" });
+    });
+    await vi.waitFor(() => expect(tauriMock.resourceSyncPlan).toHaveBeenCalledOnce());
+    expect(activePage()?.textContent).toContain("S3 兼容存储");
+    expect(activePage()?.textContent).not.toContain("在多台设备间同步");
+
+    // 会话真正失败而非启动中时，应退回未配置引导并提示保留原配置
+    await act(async () => {
+      setRuntime(null);
+      mobilePluginState.set({ phase: "failed", database: "data.db", message: "boom" });
+    });
+    expect(activePage()?.textContent).toContain("在多台设备间同步");
+    expect(activePage()?.textContent).toContain("原有配置已保留");
   });
 });
