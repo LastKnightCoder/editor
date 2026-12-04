@@ -1,6 +1,11 @@
-import { PdfActionType } from "@embedpdf/models";
 import { bindDatabaseCommands } from "@/services/command-context";
-import type { PdfAnnotationContext, PdfAnnotation, PdfBookmark, ToolDefinition } from "@/types";
+import {
+  PDF_ACTION_TYPE,
+  type PdfAnnotationContext,
+  type PdfAnnotation,
+  type PdfBookmark,
+  type ToolDefinition,
+} from "@/types";
 import { buildPdfCitationMarkdown } from "@/utils/pdfCitation";
 import {
   getPdfAnnotations,
@@ -43,7 +48,7 @@ const getBookmarkPageNumber = (bookmark: PdfBookmark): number | null => {
   if (target.type === "action") {
     const action = target.action;
     if (
-      (action.type === PdfActionType.Goto || action.type === PdfActionType.RemoteGoto) &&
+      (action.type === PDF_ACTION_TYPE.Goto || action.type === PDF_ACTION_TYPE.RemoteGoto) &&
       "destination" in action &&
       action.destination
     ) {

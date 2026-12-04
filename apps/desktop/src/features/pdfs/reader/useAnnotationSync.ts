@@ -5,6 +5,7 @@
  */
 
 import { useCallback, useEffect, useRef } from "react";
+import type { PdfAnnotationObject } from "@embedpdf/models";
 import { useAnnotationCapability } from "@embedpdf/plugin-annotation/react";
 import type { AnnotationEvent } from "@embedpdf/plugin-annotation";
 import type { PdfAnnotation } from "@/types";
@@ -28,7 +29,9 @@ export function useAnnotationSync(pluginsReady: boolean, store: ReaderAnnotation
         importing.current.add(record.annotation.id);
         imported.current.add(record.annotation.id);
       }
-      capability.importAnnotations(fresh.map(record => ({ annotation: record.annotation })));
+      capability.importAnnotations(
+        fresh.map(record => ({ annotation: record.annotation as unknown as PdfAnnotationObject }))
+      );
     },
     [capability]
   );

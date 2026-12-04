@@ -1,5 +1,89 @@
 import { Descendant } from "slate";
-import type { PdfAnnotationObject, PdfBookmarkObject } from "@embedpdf/models";
+
+/** 持久化在 SQLite 中的 PDF 标注子类型编码（与既有历史数据保持一致） */
+export const PDF_ANNOTATION_SUBTYPE = {
+  UNKNOWN: 0,
+  HIGHLIGHT: 9,
+  UNDERLINE: 10,
+  SQUIGGLY: 11,
+  STRIKEOUT: 12,
+} as const;
+
+/** 持久化在 SQLite 中的混合模式编码（与 PDF 规范及存量数据 16 档编码一致） */
+export const PDF_BLEND_MODE = {
+  Normal: 0,
+  Multiply: 1,
+  Screen: 2,
+  Overlay: 3,
+  Darken: 4,
+  Lighten: 5,
+  ColorDodge: 6,
+  ColorBurn: 7,
+  HardLight: 8,
+  SoftLight: 9,
+  Difference: 10,
+  Exclusion: 11,
+  Hue: 12,
+  Saturation: 13,
+  Color: 14,
+  Luminosity: 15,
+} as const;
+
+/** 持久化在 SQLite 中的书签动作类型编码 */
+export const PDF_ACTION_TYPE = {
+  Goto: 1,
+  RemoteGoto: 2,
+} as const;
+
+/** 持久化在 SQLite 中的书签缩放模式编码 */
+export const PDF_ZOOM_MODE = {
+  Unknown: 0,
+} as const;
+
+export interface PdfOriginRect {
+  origin: { x: number; y: number };
+  size: { width: number; height: number };
+}
+
+/** 存入 pdf_annotations.annotation_payload 的 Tau 自有结构 */
+export interface StoredPdfAnnotation {
+  id: string;
+  type: number;
+  pageIndex: number;
+  rect: PdfOriginRect;
+  segmentRects?: PdfOriginRect[];
+  color?: string;
+  opacity?: number;
+  blendMode?: number;
+  contents?: string;
+  author?: string;
+  created?: Date | string;
+  modified?: Date | string;
+  custom?: { text?: string; [key: string]: unknown };
+}
+
+export interface StoredPdfDestination {
+  pageIndex: number;
+  zoom?: { mode: number; params?: unknown };
+  view?: number[];
+}
+
+export type StoredPdfBookmarkTarget =
+  | { type: "destination"; destination: StoredPdfDestination }
+  | {
+      type: "action";
+      action: {
+        type: number;
+        destination?: StoredPdfDestination;
+      };
+    };
+
+/** 存入 pdf_bookmarks.bookmark_payload 的 Tau 自有结构 */
+export interface StoredPdfBookmark {
+  title?: string;
+  target?: StoredPdfBookmarkTarget;
+  children?: StoredPdfBookmark[];
+}
 
 export enum EHighlightColor {
   Red = "red",
@@ -58,7 +142,7 @@ export interface PdfBookmark {
   createTime: number;
   updateTime: number;
   pdfId: number;
-  bookmark: PdfBookmarkObject;
+  bookmark: StoredPdfBookmark;
 }
 
 export type CreatePdfBookmark = Omit<PdfBookmark, "id" | "createTime" | "updateTime">;
@@ -68,7 +152,7 @@ export interface PdfAnnotation {
   createTime: number;
   updateTime: number;
   pdfId: number;
-  annotation: PdfAnnotationObject;
+  annotation: StoredPdfAnnotation;
   color?: EHighlightColor;
   notes: Array<Note>;
   // 新增：区分标注类型

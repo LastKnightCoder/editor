@@ -4,9 +4,15 @@
  */
 
 import type { Descendant } from "slate";
-import { PdfAnnotationSubtype, PdfBlendMode, type PdfAnnotationObject } from "@embedpdf/models";
 import type { MessageContentItem } from "@tau/shared";
-import { EHighlightColor, type Note, type PdfAnnotation } from "@/types";
+import {
+  EHighlightColor,
+  PDF_ANNOTATION_SUBTYPE,
+  PDF_BLEND_MODE,
+  type Note,
+  type PdfAnnotation,
+  type StoredPdfAnnotation,
+} from "@/types";
 import { richTextPlainText } from "@tau/shared/rich-text-text";
 
 /** 新建可选的 5 色（粉色只保留给旧标注显示） */
@@ -130,18 +136,18 @@ export function annotationColor(record: PdfAnnotation): EHighlightColor {
 
 export type MarkupStyle = "highlight" | "underline" | "squiggly" | "strikeout";
 
-const SUBTYPE_STYLE: Partial<Record<PdfAnnotationSubtype, MarkupStyle>> = {
-  [PdfAnnotationSubtype.HIGHLIGHT]: "highlight",
-  [PdfAnnotationSubtype.UNDERLINE]: "underline",
-  [PdfAnnotationSubtype.SQUIGGLY]: "squiggly",
-  [PdfAnnotationSubtype.STRIKEOUT]: "strikeout",
+const SUBTYPE_STYLE: Partial<Record<number, MarkupStyle>> = {
+  [PDF_ANNOTATION_SUBTYPE.HIGHLIGHT]: "highlight",
+  [PDF_ANNOTATION_SUBTYPE.UNDERLINE]: "underline",
+  [PDF_ANNOTATION_SUBTYPE.SQUIGGLY]: "squiggly",
+  [PDF_ANNOTATION_SUBTYPE.STRIKEOUT]: "strikeout",
 };
 
-export function markupStyleOf(annotation: PdfAnnotationObject): MarkupStyle | null {
-  return SUBTYPE_STYLE[annotation.type as PdfAnnotationSubtype] ?? null;
+export function markupStyleOf(annotation: Pick<StoredPdfAnnotation, "type">): MarkupStyle | null {
+  return SUBTYPE_STYLE[annotation.type] ?? null;
 }
 
-export function isTextMarkup(annotation: PdfAnnotationObject): boolean {
+export function isTextMarkup(annotation: Pick<StoredPdfAnnotation, "type">): boolean {
   return markupStyleOf(annotation) !== null;
 }
 
@@ -149,35 +155,37 @@ export function isTextMarkup(annotation: PdfAnnotationObject): boolean {
 export function markupDefaults(style: "highlight" | "underline", color: EHighlightColor) {
   return style === "highlight"
     ? {
-        type: PdfAnnotationSubtype.HIGHLIGHT,
+        type: PDF_ANNOTATION_SUBTYPE.HIGHLIGHT,
         color: COLOR_SPECS[color].pdfHex,
         opacity: 1,
-        blendMode: PdfBlendMode.Multiply,
+        blendMode: PDF_BLEND_MODE.Multiply,
       }
     : {
-        type: PdfAnnotationSubtype.UNDERLINE,
+        type: PDF_ANNOTATION_SUBTYPE.UNDERLINE,
         color: COLOR_SPECS[color].pdfHex,
         opacity: 1,
       };
 }
 
 /** 已有标注切换高亮 / 下划线的补丁（波浪线、删除线切换时一律转成高亮） */
-export function toggleStylePatch(current: MarkupStyle): Partial<PdfAnnotationObject> {
+export function toggleStylePatch(current: MarkupStyle): Partial<StoredPdfAnnotation> {
   return current === "highlight"
-    ? ({
-        type: PdfAnnotationSubtype.UNDERLINE,
+    ? {
+        type: PDF_ANNOTATION_SUBTYPE.UNDERLINE,
         blendMode: undefined,
-      } as Partial<PdfAnnotationObject>)
-    : ({
-        type: PdfAnnotationSubtype.HIGHLIGHT,
-        blendMode: PdfBlendMode.Multiply,
-      } as Partial<PdfAnnotationObject>);
+      }
+    : {
+        type: PDF_ANNOTATION_SUBTYPE.HIGHLIGHT,
+        blendMode: PDF_BLEND_MODE.Multiply,
+      };
 }
 
 /* ───────── 摘录、页码、位置 ───────── */
 
 /** 文本标注的原文：引擎写在 custom.text，旧数据写在 contents */
-export function annotationText(annotation?: PdfAnnotationObject): string {
+export function annotationText(
+  annotation?: Pick<StoredPdfAnnotation, "custom" | "contents">
+): string {
   if (!annotation) return "";
   const custom = annotation.custom as { text?: unknown } | undefined;
   const text = typeof custom?.text === "string" ? custom.text : (annotation.contents ?? "");

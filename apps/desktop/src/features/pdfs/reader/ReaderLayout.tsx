@@ -699,7 +699,11 @@ export function ReaderLayout({
     toggleStyle: object => {
       const style = markupStyleOf(object);
       if (!style) return;
-      annotationCap?.updateAnnotation(object.pageIndex ?? 0, object.id, toggleStylePatch(style));
+      annotationCap?.updateAnnotation(
+        object.pageIndex ?? 0,
+        object.id,
+        toggleStylePatch(style) as Partial<PdfAnnotationObject>
+      );
     },
     openNote,
     ask: target => askWith(quoteOf(target)),

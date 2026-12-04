@@ -6,7 +6,6 @@
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PdfZoomMode, type PdfAnnotationObject, type PdfBookmarkObject } from "@embedpdf/models";
 import {
   addPdfAnnotation,
   addPdfBookmark,
@@ -19,14 +18,17 @@ import {
   removePdfBookmark,
   updatePdfAnnotation,
 } from "@/commands";
-import type {
-  AreaAnnotationData,
-  EHighlightColor,
-  Note,
-  Pdf,
-  PdfAnnotation,
-  PdfBookmark,
-  PdfIndexStatus,
+import {
+  PDF_ZOOM_MODE,
+  type AreaAnnotationData,
+  type EHighlightColor,
+  type Note,
+  type Pdf,
+  type PdfAnnotation,
+  type PdfBookmark,
+  type PdfIndexStatus,
+  type StoredPdfAnnotation,
+  type StoredPdfBookmark,
 } from "@/types";
 import { useDatabaseReady } from "../queries";
 import { targetPage } from "./outline";
@@ -39,7 +41,7 @@ const indexKey = (database: string, pdfId: number) =>
   ["pdfs", "index-one", database, pdfId] as const;
 
 /** 主进程按 JSON 存取，日期回来是字符串；引擎要 Date */
-function reviveDates(annotation: PdfAnnotationObject): PdfAnnotationObject {
+function reviveDates(annotation: StoredPdfAnnotation): StoredPdfAnnotation {
   const toDate = (value: unknown) => {
     if (value instanceof Date) return value;
     if (typeof value === "string" || typeof value === "number") {
@@ -62,12 +64,12 @@ const revive = (record: PdfAnnotation): PdfAnnotation => ({
 
 /* ───────── 标注 ───────── */
 
-/** 不进引擎的标注（区域、页边）也存一个引擎对象，只是占位：定位与排序用 */
+/** 不进引擎的标注（区域、页边）也存一个占位对象：定位与排序用 */
 function placeholderObject(
   prefix: string,
   pageIndex: number,
   rect: { x: number; y: number; width: number; height: number }
-): PdfAnnotationObject {
+): StoredPdfAnnotation {
   return {
     id: `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
     type: 0,
@@ -76,7 +78,7 @@ function placeholderObject(
     contents: "",
     created: new Date(),
     modified: new Date(),
-  } as PdfAnnotationObject;
+  };
 }
 
 /** 只读：白板 PDF 卡面的页边标记用，与阅读器共用同一份缓存 */
@@ -133,7 +135,7 @@ export function useReaderAnnotations(pdfId: number) {
   const actions = useMemo(
     () => ({
       /** 引擎里的标注落库：没有就建，有且内容变了就更新 */
-      upsertObject: (object: PdfAnnotationObject, color?: EHighlightColor) =>
+      upsertObject: (object: StoredPdfAnnotation, color?: EHighlightColor) =>
         serial(object.id, async () => {
           const existing = read().find(r => r.annotation.id === object.id);
           if (!existing) {
@@ -269,13 +271,13 @@ export function useReaderBookmarks(pdfId: number) {
   const actions = useMemo(
     () => ({
       add: async (pageNumber: number, title: string) => {
-        const object: PdfBookmarkObject = {
+        const object: StoredPdfBookmark = {
           title,
           target: {
             type: "destination",
             destination: {
               pageIndex: pageNumber - 1,
-              zoom: { mode: PdfZoomMode.Unknown },
+              zoom: { mode: PDF_ZOOM_MODE.Unknown },
               view: [],
             },
           },
