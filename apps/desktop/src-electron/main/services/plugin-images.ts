@@ -28,6 +28,9 @@ export class PluginImagesRelay {
   hasHost(owner: number, generation: string) {
     return this.hosts.get(owner)?.generation === generation;
   }
+  isReady() {
+    return [...this.hosts.values()].some(host => !host.contents.isDestroyed());
+  }
   private readonly hosts = new Map<number, Host>();
   private readonly sessions = new Map<string, Session>();
   private readonly pending = new Map<string, Pending>();

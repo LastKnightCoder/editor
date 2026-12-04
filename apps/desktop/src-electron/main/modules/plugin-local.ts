@@ -313,6 +313,7 @@ export default {
         await userSetting.updateImagePlugin(instanceId, pluginId, copyJson(config), modelId);
       }
     );
+    ipcMain.handle("plugin-local:images-ready", () => pluginImagesRelay.isReady());
     ipcMain.handle("plugin-local:images-connect", (event, session: string) => {
       if (!getMainWindows().some(window => window.webContents.id === event.sender.id))
         throw new Error("图片插件只能由主窗口执行");

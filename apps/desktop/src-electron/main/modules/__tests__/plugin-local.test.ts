@@ -366,7 +366,9 @@ it("图片宿主先销毁 WebContents 时广播不中断，仍通知存活窗口
     webContents: { isDestroyed: () => false, send: vi.fn() },
   };
   mock.windows = [{ isDestroyed: () => false, webContents: host }, racing, alive];
+  expect(await invoke("plugin-local:images-ready")).toBe(false);
   pluginImagesRelay.connect(host, "generation");
+  expect(await invoke("plugin-local:images-ready")).toBe(true);
   const pending = pluginImagesRelay.request(caller, "open", {
     kind: "open",
     session: "pending",
@@ -377,6 +379,7 @@ it("图片宿主先销毁 WebContents 时广播不中断，仍通知存活窗口
   vi.mocked(host.send).mockClear();
   alive.webContents.send.mockClear();
   destroyed = true;
+  expect(await invoke("plugin-local:images-ready")).toBe(false);
   expect(() => host.emit("destroyed")).not.toThrow();
   expect(host.send).not.toHaveBeenCalled();
   expect(alive.webContents.send).toHaveBeenCalledWith("plugin-images:changed");

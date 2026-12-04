@@ -16,6 +16,22 @@ const open = (session: string) => ({
   config: {},
   modelId: "a",
 });
+it("宿主连接后就绪，旧代释放不影响新连接，最后一个宿主离开后不可用", () => {
+  const relay = new PluginImagesRelay(),
+    first = window(1),
+    second = window(2);
+  expect(relay.isReady()).toBe(false);
+  relay.connect(first, "old");
+  expect(relay.isReady()).toBe(true);
+  relay.connect(first, "current");
+  relay.release(first.id, "old");
+  expect(relay.isReady()).toBe(true);
+  relay.connect(second, "another");
+  first.emit("destroyed");
+  expect(relay.isReady()).toBe(true);
+  second.emit("did-navigate");
+  expect(relay.isReady()).toBe(false);
+});
 it("任务固定主窗口与调用者，外部窗口不能调用或取消；关闭回收等待", async () => {
   const relay = new PluginImagesRelay(),
     host = window(1),

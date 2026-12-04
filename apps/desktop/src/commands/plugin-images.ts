@@ -12,6 +12,9 @@ export const savePluginImagesConfig = (
   );
 import type { ImagesRendererRequest, ImagesRendererReply } from "../../shared/images-renderer";
 
+export const isPluginImagesHostReady = (): Promise<boolean> =>
+  withModule("plugin-local", () => invoke<boolean>("plugin-local:images-ready"));
+
 export function callPluginImages<T>(
   request: ImagesRendererRequest,
   signal?: AbortSignal

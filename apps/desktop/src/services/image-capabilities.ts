@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { on, off, isElectron } from "@/electron";
 import useSettingStore from "@/stores/useSettingStore";
+import { isPluginImagesHostReady } from "@/commands/plugin-images";
 import { openPluginImages } from "./plugin-images";
 
 interface ImageCapabilities {
@@ -50,6 +51,12 @@ export function startImageCapabilities() {
     probedProviderId = setting?.id;
     if (!setting) return;
     void (async () => {
+      const ready = await isPluginImagesHostReady();
+      signal.throwIfAborted();
+      if (!ready) {
+        useImageCapabilities.setState({ canGenerate: false, canEdit: false, error: undefined });
+        return;
+      }
       const instance = await openPluginImages(setting, signal);
       try {
         signal.throwIfAborted();
