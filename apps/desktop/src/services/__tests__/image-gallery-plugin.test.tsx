@@ -105,7 +105,7 @@ describe("图册插件", () => {
   it("点选后出现属性条，切换布局写回节点；Enter 打开编辑弹窗", async () => {
     const editor = await mount([gallery([{ url: "a.png" }, { url: "b.png" }], 1), paragraph()]);
     await act(async () => body().dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
-    const toolbar = host.querySelector('[role="toolbar"][aria-label="图册属性"]');
+    const toolbar = document.querySelector('[role="toolbar"][aria-label="图册属性"]');
     expect(toolbar).toBeTruthy();
     await act(async () =>
       toolbar!.querySelector<HTMLButtonElement>('[aria-label="瀑布流"]')!.click()
@@ -125,7 +125,7 @@ describe("图册插件", () => {
   it("只读时不选中，单击图片打开文档图片查看器", async () => {
     await mount([gallery([{ url: "a.png", desc: "清晨" }, { url: "b.png" }]), paragraph()], true);
     await act(async () => body().dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
-    expect(host.querySelector('[role="toolbar"]')).toBeNull();
+    expect(document.querySelector('[role="toolbar"]')).toBeNull();
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 0));
     });

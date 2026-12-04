@@ -171,7 +171,7 @@ describe("真实编辑器浮层与页面仲裁", () => {
     if (!frame) throw new Error("图片未挂载");
     await act(async () => frame.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await act(async () =>
-      host.querySelector<HTMLButtonElement>('button[aria-label="更多"]')?.click()
+      document.querySelector<HTMLButtonElement>('button[aria-label="更多"]')?.click()
     );
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
     await escape();

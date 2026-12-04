@@ -428,8 +428,13 @@ it("媒体更多菜单由核心聚合已有贡献并经命令执行", async () =
     const frame = view.host.querySelector(".cursor-pointer.relative.overflow-hidden");
     if (!frame) throw new Error("图片选择区域缺失");
     await act(async () => frame.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    const more = view.host.querySelector<HTMLButtonElement>('button[aria-label="更多"]');
+    const more = document.querySelector<HTMLButtonElement>('button[aria-label="更多"]');
     expect(more).not.toBeNull();
+    // 工具条经 Portal 挂到浮层容器；按下按钮不触发外部点击取消选中
+    await act(async () => {
+      more?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('[role="toolbar"][aria-label="图片属性"]')).not.toBeNull();
     await act(async () => more?.click());
     const edit = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
       button => button.textContent === "添加说明"
@@ -453,7 +458,7 @@ it("更多菜单打开后目标移动，删除仍只作用于原图片", async (
     if (!frame) throw new Error("图片未挂载");
     await act(async () => frame.dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await act(async () =>
-      view.host.querySelector<HTMLButtonElement>('button[aria-label="更多"]')?.click()
+      document.querySelector<HTMLButtonElement>('button[aria-label="更多"]')?.click()
     );
     await act(async () =>
       Transforms.insertNodes(
@@ -484,7 +489,7 @@ it.each(["Escape", "宿主返回"])("更多菜单通过%s关闭，释放登记�
     const frame = view.host.querySelector(".cursor-pointer.relative.overflow-hidden");
     if (!frame) throw new Error("图片未挂载");
     await act(async () => frame.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    const more = view.host.querySelector<HTMLButtonElement>('button[aria-label="更多"]');
+    const more = document.querySelector<HTMLButtonElement>('button[aria-label="更多"]');
     if (!more) throw new Error("更多按钮未挂载");
     await act(async () => more.focus());
     await act(async () => more.click());
