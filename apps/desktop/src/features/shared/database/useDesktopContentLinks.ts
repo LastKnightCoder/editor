@@ -6,9 +6,15 @@ import { createCard } from "@/commands/card";
 import { resolveEntitiesBatch, searchEntities } from "@/commands/entity";
 import { off, on } from "@/electron";
 import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
+import { queryClient } from "@/queryClient";
 import { openEntity } from "@/services/open-content";
 import { openPage } from "@/services/page-navigation";
-import { syncContentLinkTitleCache, type ContentLinkHost } from "./ContentLinkHostContext";
+import { defaultCardEventBus } from "@/utils";
+import {
+  retainContentLinkTitleScope,
+  syncContentLinkTitleCache,
+  type ContentLinkHost,
+} from "./ContentLinkHostContext";
 import { sharedDatabaseTranslator } from "./i18n";
 import { collectContentLinkRefs, contentLinkKey } from "./plugins/ContentLinkPlugin/model";
 import type {
@@ -58,6 +64,7 @@ export function useDesktopContentLinks(
   refsRef.current = refs;
 
   useEffect(() => {
+    const releaseScope = retainContentLinkTitleScope(scope);
     setSnapshot({ binding: commands, map: new Map() });
     const db = instance.current;
     if (db) {
@@ -70,8 +77,11 @@ export function useDesktopContentLinks(
           : { binding: commands, columns: data.columns, rows: data.rows }
       );
     });
-    return () => unsubscribe?.();
-  }, [commands, instance]);
+    return () => {
+      unsubscribe?.();
+      releaseScope();
+    };
+  }, [commands, instance, scope]);
 
   const readSeq = useRef(0);
   const fetchResolved = useCallback(
@@ -82,13 +92,17 @@ export function useDesktopContentLinks(
         const fetched = await commands.resolveEntitiesBatch({ refs: targetRefs });
         if (!isCurrent() || seq !== readSeq.current) return;
         const map = new Map<string, ResolvedContentLink>(Object.entries(fetched));
-        syncContentLinkTitleCache(scope, map);
+        const titlesChanged = syncContentLinkTitleCache(scope, map);
         setSnapshot({ binding: commands, map });
+        // 实时标题变更后显式重算表格投影（排序/筛选/分组），不污染撤销栈
+        if (titlesChanged) {
+          instance.current?.dispatch({ type: "projection.refresh" }, "external");
+        }
       } catch (error) {
         if (isCurrent()) console.error("批量解析关联内容失败:", error);
       }
     },
-    [commands, isCurrent, scope]
+    [commands, instance, isCurrent, scope]
   );
 
   useEffect(() => {
@@ -101,19 +115,29 @@ export function useDesktopContentLinks(
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const handleChanged = (_: unknown, payload: { databaseName?: string }) => {
-      if (!isCurrent() || !sameDatabase(payload?.databaseName, databaseName)) return;
-      if (!refsRef.current.length) return;
+    const scheduleRefresh = () => {
+      if (!isCurrent() || !refsRef.current.length) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
         void fetchResolved(refsRef.current);
       }, REFRESH_DEBOUNCE_MS);
     };
+    const handleChanged = (_: unknown, payload: { databaseName?: string }) => {
+      if (!sameDatabase(payload?.databaseName, databaseName)) return;
+      scheduleRefresh();
+    };
+    const handleVisible = () => {
+      if (document.visibilityState === "visible") scheduleRefresh();
+    };
     on("entity-context:changed", handleChanged);
+    on("content:updated", handleChanged);
+    document.addEventListener("visibilitychange", handleVisible);
     return () => {
       if (timer) clearTimeout(timer);
       off("entity-context:changed", handleChanged);
+      off("content:updated", handleChanged);
+      document.removeEventListener("visibilitychange", handleVisible);
     };
   }, [databaseName, isCurrent, fetchResolved]);
 
@@ -179,6 +203,7 @@ export function useDesktopContentLinks(
             isTop: false,
           });
           if (!created?.id) return null;
+          defaultCardEventBus.createEditor().publishCardEvent("card:created", created);
           const item: ContentLinkItem = { kind: "card", id: created.id, title };
           setSnapshot(prev => {
             const map = new Map(prev.binding === commands ? prev.map : []);
@@ -206,6 +231,7 @@ export function useDesktopContentLinks(
           count: 0,
         });
         if (!created?.id) return null;
+        void queryClient.invalidateQueries({ queryKey: ["articles"] });
         const item: ContentLinkItem = { kind: "article", id: created.id, title };
         setSnapshot(prev => {
           const map = new Map(prev.binding === commands ? prev.map : []);

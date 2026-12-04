@@ -39,14 +39,19 @@ function parseTableJson<T>(raw: string | null, field: string): T[] {
   }
 }
 
+export interface DataTableRefIndexResult extends RefIndexResult {
+  /** 引用集合未变，但存在引用的表本身已更新（如行主列标题或列名变化），需刷新脉络展示 */
+  displayChanged: number;
+}
+
 /** 重建一批数据表的实体引用（已删除、待回收或查询表则清除），在索引库的一个事务里完成 */
 export function reindexDataTables(
   mainDb: Database.Database,
   indexDb: Database.Database,
   tableIds: number[]
-): RefIndexResult {
+): DataTableRefIndexResult {
   const ids = [...new Set(tableIds.filter(id => Number.isSafeInteger(id) && id > 0))];
-  if (ids.length === 0) return { processed: 0, changed: 0 };
+  if (ids.length === 0) return { processed: 0, changed: 0, displayChanged: 0 };
   const marks = ids.map(() => "?").join(",");
   const tables = new Map(
     (
@@ -77,6 +82,7 @@ export function reindexDataTables(
   );
 
   let changed = 0;
+  let displayChanged = 0;
   indexDb.transaction(() => {
     for (const id of ids) {
       const before = refsSignature(
@@ -110,9 +116,10 @@ export function reindexDataTables(
         }))
       );
       if (before !== after) changed++;
+      else if (after) displayChanged++;
     }
   })();
-  return { processed: ids.length, changed };
+  return { processed: ids.length, changed, displayChanged };
 }
 
 /** 主库与索引库不一致的数据表：新增或更新过的普通表，以及主库已删除/退出的表 */
@@ -149,16 +156,18 @@ export async function reconcileDataTableRefs(
   mainDb: Database.Database,
   indexDb: Database.Database,
   isAborted: () => boolean
-): Promise<RefIndexResult & { aborted: boolean }> {
+): Promise<DataTableRefIndexResult & { aborted: boolean }> {
   const stale = diffDataTableSources(mainDb, indexDb);
   let processed = 0;
   let changed = 0;
+  let displayChanged = 0;
   for (let start = 0; start < stale.length; start += RECONCILE_BATCH) {
-    if (isAborted()) return { processed, changed, aborted: true };
+    if (isAborted()) return { processed, changed, displayChanged, aborted: true };
     const result = reindexDataTables(mainDb, indexDb, stale.slice(start, start + RECONCILE_BATCH));
     processed += result.processed;
     changed += result.changed;
+    displayChanged += result.displayChanged;
     if (start + RECONCILE_BATCH < stale.length) await new Promise(r => setImmediate(r));
   }
-  return { processed, changed, aborted: false };
+  return { processed, changed, displayChanged, aborted: false };
 }

@@ -6,6 +6,7 @@ import type {
 import { ContentIdentityTable } from "./content-identity";
 import DataTableTable from "./data-table";
 import WhiteboardContentTable from "./white-board-content";
+import { emitDataTableRefChanged } from "../data-table-events";
 
 /** 同一实体的关系先合并净变化，避免移动节点时短暂归零和重复释放依赖正文。 */
 export function applyContentEntityRelations(
@@ -45,15 +46,23 @@ export function applyContentEntityRelations(
       )
         throw new Error("主库实体引用数不一致，须先核对关系账");
       if (delta > 0) {
-        if (reference.kind === "data-table") DataTableTable.incrementRefCount(db, id);
-        else WhiteboardContentTable.incrementRefCount(db, id);
+        if (reference.kind === "data-table") {
+          DataTableTable.incrementRefCount(db, id);
+          emitDataTableRefChanged(db, id);
+        } else {
+          WhiteboardContentTable.incrementRefCount(db, id);
+        }
         if (delta > 1)
           db.prepare(`UPDATE ${table} SET ref_count=ref_count+? WHERE id=?`).run(delta - 1, id);
       } else {
         if (delta < -1)
           db.prepare(`UPDATE ${table} SET ref_count=ref_count+? WHERE id=?`).run(delta + 1, id);
-        if (reference.kind === "data-table") DataTableTable.remove(db, id);
-        else WhiteboardContentTable.deleteWhiteboard(db, id);
+        if (reference.kind === "data-table") {
+          DataTableTable.remove(db, id);
+          emitDataTableRefChanged(db, id);
+        } else {
+          WhiteboardContentTable.deleteWhiteboard(db, id);
+        }
       }
     }
   })();

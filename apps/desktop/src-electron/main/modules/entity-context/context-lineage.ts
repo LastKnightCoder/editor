@@ -20,6 +20,7 @@ import type {
 import ComposeBoardTable from "../tables/compose-board";
 import EntityLineageTable, { type LineageEdge } from "../tables/entity-lineage";
 import EntitySearchTable from "../tables/entity-search";
+import { locateEmbeddedDataTableContentIds } from "../tables/data-table-owners";
 import { dataFieldModels } from "../tables/field-models";
 import MaterialTable from "../tables/material";
 import { videoSourcePlace } from "../tables/video-source";
@@ -686,23 +687,11 @@ function databaseUsagesOf(
   const locateEmbeddedHost = (
     tableId: number
   ): { title: string; open: ContextOpenTarget } | null => {
-    const token = `"tableId":${tableId}`;
-    const refToken = `"id":${tableId}`;
-    const candidates = mainDb
-      .prepare(
-        `SELECT id FROM content_snapshots
-         WHERE instr(content, '"type":"database"') > 0
-           AND (instr(content, ?) > 0 OR instr(content, ?) > 0)
-         ORDER BY update_time DESC LIMIT 5`
-      )
-      .all(token, refToken) as Array<{ id: number }>;
-    if (candidates.length === 0) return null;
-    const located = EntitySearchTable.locateAll(
-      mainDb,
-      candidates.map(c => c.id)
-    );
-    for (const c of candidates) {
-      const ref = located.get(c.id)?.[0];
+    const contentIds = locateEmbeddedDataTableContentIds(mainDb, tableId, 5);
+    if (contentIds.length === 0) return null;
+    const located = EntitySearchTable.locateAll(mainDb, contentIds);
+    for (const contentId of contentIds) {
+      const ref = located.get(contentId)?.[0];
       if (!ref || identities.some(self => isSameEntityRef(self, ref))) continue;
       const entity = toEntity(ref);
       if (entity) {

@@ -14,6 +14,7 @@ import { normalizeEntityRefKind, type EntityRef } from "@/entity/ref";
 import type { ContextRelated, EntityContext } from "@/types/entity-context";
 import type { Module } from "../../types/module";
 import { onContentWritten } from "../content-events";
+import { onDataTableRefChanged } from "../data-table-events";
 import databaseModule from "../database";
 import { broadcastDatabaseChange } from "../database-notifications";
 import { getEntityContext } from "./context-query";
@@ -57,6 +58,7 @@ class EntityContextModule implements Module {
       this.enqueue(() => this.refreshRelatedThreshold(dbName, generation));
     });
     onContentWritten(({ dbName, contentId }) => this.schedule(dbName, contentId));
+    onDataTableRefChanged(({ dbName }) => this.scheduleDataTables(dbName));
     databaseModule.onDatabaseWrite((dbName, eventName) => {
       if (CONTEXT_WRITE_EVENTS.has(eventName))
         broadcastDatabaseChange(ENTITY_CONTEXT_CHANGED, dbName);
@@ -145,7 +147,8 @@ class EntityContextModule implements Module {
         `[EntityContext] data-table reconcile db=${dbName} processed=${result.processed} changed=${result.changed} aborted=${result.aborted} elapsedMs=${Date.now() - startedAt}`
       );
     }
-    if (result.changed > 0) broadcastDatabaseChange(ENTITY_CONTEXT_CHANGED, dbName);
+    if (result.changed > 0 || result.displayChanged > 0)
+      broadcastDatabaseChange(ENTITY_CONTEXT_CHANGED, dbName);
   }
 
   private scheduleDataTables(dbName: string) {
@@ -184,6 +187,8 @@ class EntityContextModule implements Module {
     if (!dbs) return;
     const { changed } = reindexContents(dbs.mainDb, dbs.indexDb, contentIds);
     if (changed > 0) broadcastDatabaseChange(ENTITY_CONTEXT_CHANGED, dbName);
+    // 无内联引用变化的正文编辑也可能改变无 AI 标题卡片/日记的首段展示标题，广播轻量内容更新供展示订阅刷新
+    broadcastDatabaseChange("content:updated", dbName);
   }
 
   /** 「相关」的相似度阈值：嵌入指纹或向量规模变化后重新抽样 */

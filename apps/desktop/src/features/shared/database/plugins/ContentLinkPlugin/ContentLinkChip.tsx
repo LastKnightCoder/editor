@@ -44,6 +44,7 @@ export const ContentLinkChip: React.FC<{
           type="button"
           aria-label={removeLabel}
           className="text-ink-3 hover:text-ink-1 hover:bg-hover -mr-0.5 grid size-4 flex-none cursor-pointer place-items-center rounded"
+          onMouseDown={event => event.preventDefault()}
           onClick={event => {
             event.stopPropagation();
             onRemove();

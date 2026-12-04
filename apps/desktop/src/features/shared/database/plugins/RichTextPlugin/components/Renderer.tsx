@@ -34,8 +34,20 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
     // 正在编辑的文档是否已是卡片（决定是否提供「转为卡片」）
     const [editingIsCard, setEditingIsCard] = useState(true);
     const [buildingCard, setBuildingCard] = useState(false);
+    const [creating, setCreating] = useState(false);
 
     const scrollContainerRef = useRef<HTMLDivElement>(null);
+    const creatingRef = useRef(false);
+    const mountedRef = useRef(true);
+    const richTextListRef = useRef(richTextList);
+    richTextListRef.current = richTextList;
+
+    useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+      };
+    }, []);
 
     const getTypeIcon = (type: RichTextItem["type"]) => {
       const iconProps = "w-4 h-4";
@@ -81,8 +93,11 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
       }
     });
 
-    // 新建单元格内独立富文本文档
+    // 新建单元格内独立富文本文档（同步 ref 防连点并发覆盖）
     const handleCreateDocument = useMemoizedFn(async () => {
+      if (readonly || creatingRef.current) return;
+      creatingRef.current = true;
+      setCreating(true);
       try {
         const emptyContent: Descendant[] = [
           {
@@ -92,6 +107,7 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
         ];
         // 以待回收状态创建正文，保存进表时由主进程按差集 retain
         const contentId = await createPendingContent(emptyContent, 0);
+        if (!mountedRef.current) return;
 
         if (contentId) {
           const newRichTextItem: RichTextItem = {
@@ -101,7 +117,7 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
             type: "custom",
           };
 
-          const newValue = [...richTextList, newRichTextItem];
+          const newValue = [...richTextListRef.current, newRichTextItem];
           onCellValueChange(newValue);
 
           setCurrentEditingContentId(contentId);
@@ -111,8 +127,13 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
           toast.success(t("editor.toast.created"));
         }
       } catch (error) {
-        console.error("创建文档失败:", error);
-        toast.error(t("editor.toast.createFailed"));
+        if (mountedRef.current) {
+          console.error("创建文档失败:", error);
+          toast.error(t("editor.toast.createFailed"));
+        }
+      } finally {
+        creatingRef.current = false;
+        if (mountedRef.current) setCreating(false);
       }
     });
 
@@ -216,14 +237,15 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
 
         {/* 点 + 直接新建一段格内富文本 */}
         {!readonly && (
-          <div
-            className="bg-hover hover:bg-press text-ink-2 hover:text-ink-1 rounded-tau-sm absolute top-1/2 right-1 flex -translate-y-1/2 cursor-pointer items-center gap-1 px-1.5 py-1 transition-colors"
-            role="button"
+          <button
+            type="button"
+            disabled={creating}
+            className="bg-hover hover:bg-press text-ink-2 hover:text-ink-1 rounded-tau-sm absolute top-1/2 right-1 flex -translate-y-1/2 cursor-pointer items-center gap-1 px-1.5 py-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
             aria-label={t("editor.add.aria")}
             onClick={() => void handleCreateDocument()}
           >
             <Plus className="h-4 w-4" strokeWidth={1.75} />
-          </div>
+          </button>
         )}
 
         <ConfirmDialog

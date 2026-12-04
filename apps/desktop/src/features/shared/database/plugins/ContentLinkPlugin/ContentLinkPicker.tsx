@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
 import { Check, Plus } from "lucide-react";
 import { cn } from "@tau/ui";
@@ -44,8 +44,26 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
   const [creating, setCreating] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const searchSeq = useRef(0);
-  const pendingCreate = useRef(false);
+
+  // 沿用 RelationPicker 会话校验：列配置、当前选择或组件卸载变化后丢弃迟到的新建回调
+  const session = useRef<object>({});
+  const pendingCreate = useRef<object | null>(null);
+  const selectionKey = value.map(contentLinkKey).join(",");
+  const current = useRef({ column, selectionKey });
+  if (current.current.column !== column || current.current.selectionKey !== selectionKey) {
+    current.current = { column, selectionKey };
+    session.current = {};
+    pendingCreate.current = null;
+  }
+  useLayoutEffect(
+    () => () => {
+      session.current = {};
+      pendingCreate.current = null;
+    },
+    []
+  );
 
   useEffect(() => {
     setFilterKind("all");
@@ -53,6 +71,7 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
     setActiveIndex(0);
     queueMicrotask(() => inputRef.current?.focus());
   }, [column.id]);
+  useEffect(() => setCreating(false), [column, selectionKey]);
 
   const effectiveKinds = useMemo<ContentLinkKind[]>(
     () => (filterKind === "all" ? allowed : allowed.includes(filterKind) ? [filterKind] : allowed),
@@ -110,6 +129,20 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
 
   const totalOptions = candidates.length + quickCreateOptions.length;
 
+  useEffect(() => {
+    const activeEl = listRef.current?.querySelector<HTMLElement>(
+      `[data-option-index="${activeIndex}"]`
+    );
+    activeEl?.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex, totalOptions]);
+
+  const changeSelection = useMemoizedFn((next: ContentLinkItem[]) => {
+    session.current = {};
+    pendingCreate.current = null;
+    setCreating(false);
+    onChange(next);
+  });
+
   const toggleCandidate = useMemoizedFn((candidate: EntityCandidate) => {
     if (!isContentLinkKind(candidate.kind)) return;
     const nextItem: ContentLinkItem = {
@@ -120,31 +153,38 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
     const key = contentLinkKey(nextItem);
     const exists = selectedKeys.has(key);
     if (single) {
-      onChange(exists ? [] : [nextItem]);
+      changeSelection(exists ? [] : [nextItem]);
       if (!exists) onClose();
       return;
     }
-    onChange(exists ? value.filter(it => contentLinkKey(it) !== key) : [...value, nextItem]);
+    changeSelection(exists ? value.filter(it => contentLinkKey(it) !== key) : [...value, nextItem]);
   });
 
   const handleQuickCreate = useMemoizedFn(async (kind: "card" | "article") => {
     if (!host?.create || pendingCreate.current || !query.trim()) return;
-    pendingCreate.current = true;
+    const epoch = session.current;
+    const request = {};
+    pendingCreate.current = request;
     setCreating(true);
     try {
       const created = await host.create(kind, query.trim());
-      if (!created) return;
-      onChange(single ? [created] : [...value, created]);
+      if (session.current !== epoch || !created) return;
+      changeSelection(single ? [created] : [...value, created]);
       setQuery("");
       if (single) onClose();
     } finally {
-      pendingCreate.current = false;
-      setCreating(false);
+      if (pendingCreate.current === request) {
+        pendingCreate.current = null;
+        setCreating(false);
+      }
     }
   });
 
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      event.stopPropagation();
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -153,7 +193,7 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
     }
     if (event.key === "Backspace" && !query && value.length > 0) {
       event.preventDefault();
-      onChange(value.slice(0, -1));
+      changeSelection(value.slice(0, -1));
       return;
     }
     if (event.key === "ArrowDown" && totalOptions > 0) {
@@ -178,7 +218,11 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
   };
 
   return (
-    <div className="flex w-[380px] flex-col p-1.5" onMouseDown={event => event.stopPropagation()}>
+    <div
+      className="flex w-[380px] flex-col p-1.5"
+      onMouseDown={event => event.stopPropagation()}
+      onKeyDown={handleKeyDown}
+    >
       {/* 顶部已选胶囊 + 关键词搜索 */}
       <div className="border-line-1 -mx-1.5 -mt-1.5 flex min-h-[38px] flex-wrap items-center gap-1 border-b px-2 py-1.5">
         {value.map(item => {
@@ -196,7 +240,7 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
               kind={item.kind}
               title={title}
               missing={missing}
-              onRemove={() => onChange(value.filter(it => contentLinkKey(it) !== key))}
+              onRemove={() => changeSelection(value.filter(it => contentLinkKey(it) !== key))}
               removeLabel={t("contentLink.remove")}
             />
           );
@@ -207,7 +251,6 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
           type="text"
           value={query}
           onChange={event => setQuery(event.target.value)}
-          onKeyDown={handleKeyDown}
           placeholder={t("contentLink.picker.placeholder")}
           className="text-ink-1 placeholder:text-ink-3 h-6 min-w-[110px] flex-1 bg-transparent text-[13px] outline-none"
         />
@@ -218,6 +261,7 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
         <div className="border-line-2 flex items-center gap-0.5 overflow-x-auto border-b py-1.5">
           <button
             type="button"
+            onMouseDown={event => event.preventDefault()}
             onClick={() => setFilterKind("all")}
             className={cn(
               "h-6 flex-none cursor-pointer rounded-md px-2 text-[12px] transition-colors",
@@ -232,6 +276,7 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
             <button
               key={kind}
               type="button"
+              onMouseDown={event => event.preventDefault()}
               onClick={() => setFilterKind(kind)}
               className={cn(
                 "h-6 flex-none cursor-pointer rounded-md px-2 text-[12px] transition-colors",
@@ -259,7 +304,7 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
       </div>
 
       {/* 候选列表 + 快捷新建 */}
-      <div className="max-h-[236px] overflow-y-auto">
+      <div ref={listRef} className="max-h-[236px] overflow-y-auto">
         {candidates.map((candidate, index) => {
           if (!isContentLinkKind(candidate.kind)) return null;
           const key = `${candidate.kind}:${candidate.id}`;
@@ -271,6 +316,8 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
             <button
               key={key}
               type="button"
+              data-option-index={index}
+              onMouseDown={event => event.preventDefault()}
               onMouseEnter={() => setActiveIndex(index)}
               onClick={() => toggleCandidate(candidate)}
               className={cn(
@@ -303,7 +350,9 @@ export const ContentLinkPicker: React.FC<ContentLinkPickerProps> = ({
             <button
               key={opt.kind}
               type="button"
+              data-option-index={index}
               disabled={creating}
+              onMouseDown={event => event.preventDefault()}
               onMouseEnter={() => setActiveIndex(index)}
               onClick={() => void handleQuickCreate(opt.kind)}
               className={cn(

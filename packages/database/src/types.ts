@@ -139,6 +139,7 @@ export type DatabaseCommand =
       submitted?: DatabaseData;
     }
   | { type: "related.receive"; related: RelatedTables }
+  | { type: "projection.refresh" }
   | { type: "column.configure"; id: string; config: unknown }
   | { type: "column.resize"; id: string; width: number }
   | { type: "view.receive"; view: DatabaseView; activate?: boolean }

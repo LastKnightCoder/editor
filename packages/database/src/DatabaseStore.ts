@@ -654,6 +654,41 @@ export const createDatabaseStore = (
           if (get().related !== command.related) commit({ related: command.related }, source);
           return;
         }
+        if (command.type === "projection.refresh") {
+          const state = get();
+          const viewType = state.views.find(view => view.id === state.activeViewId)?.type;
+          const projection = projectDatabase(
+            state.rows,
+            state.columns,
+            state.viewConfig,
+            state.query,
+            plugins,
+            viewRegistry.get(viewType ?? ""),
+            state.related
+          );
+          const validCell = (cell: CellCoord | null) =>
+            cell &&
+            projection.rowIds.includes(cell.rowId) &&
+            projection.columnIds.includes(cell.columnId)
+              ? cell
+              : null;
+          const visibleRowIds = new Set(projection.rowIds);
+          const checkedRowIds = state.checkedRowIds.filter(id => visibleRowIds.has(id));
+          setState({
+            projection,
+            checkedRowIds,
+            lastCheckedRowId:
+              checkedRowIds.length &&
+              state.lastCheckedRowId &&
+              visibleRowIds.has(state.lastCheckedRowId)
+                ? state.lastCheckedRowId
+                : null,
+            selectedCell: validCell(state.selectedCell),
+            editingCell: validCell(state.editingCell),
+            selectionAnchor: validCell(state.selectionAnchor),
+          });
+          return;
+        }
         if (command.type === "column.configure") {
           const target = get().columns.find(column => column.id === command.id);
           if (!target) return;

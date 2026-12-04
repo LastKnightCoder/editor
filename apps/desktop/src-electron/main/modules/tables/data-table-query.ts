@@ -17,6 +17,7 @@ import { dataFieldModels } from "./field-models";
 import EntitySearchTable from "./entity-search";
 import {
   CONTENT_LINK_TYPE,
+  collectContentLinkRefs,
   normalizeContentLinkItems,
 } from "@/features/shared/database/plugins/ContentLinkPlugin/model";
 import type { ResolvedContentLink } from "@/features/shared/database/plugins/ContentLinkPlugin/types";
@@ -277,7 +278,14 @@ export default class DataTableQueryTable {
         relation: "multiSelect",
         [CONTENT_LINK_TYPE]: "multiSelect",
       };
+      const pageRows = rows.slice(offset, offset + 200);
       const contentLinkCache = new Map<string, ResolvedContentLink>();
+      // 当前页全部关联内容引用一次性批量解析，避免逐格查询退化
+      const pageContentRefs = collectContentLinkRefs(columns, pageRows);
+      if (pageContentRefs.length > 0) {
+        const fetched = EntitySearchTable.resolveBatch(db, { refs: pageContentRefs });
+        for (const [key, entry] of Object.entries(fetched)) contentLinkCache.set(key, entry);
+      }
       const titleCache = new Map<number, Map<string, string>>();
       const relationTitles = (targetId: number) => {
         const cached = titleCache.get(targetId);
@@ -323,7 +331,7 @@ export default class DataTableQueryTable {
       };
       return {
         details: Object.fromEntries(
-          rows.slice(offset, offset + 200).map(row => [
+          pageRows.map(row => [
             String(row.id),
             {
               kind: "entity",
@@ -336,7 +344,7 @@ export default class DataTableQueryTable {
             },
           ])
         ),
-        items: rows.slice(offset, offset + 200).map(row => ({
+        items: pageRows.map(row => ({
           id: String(row.id),
           ...Object.fromEntries(
             columns.map(column => [column.id, readCell(column, row[column.id] ?? null)])

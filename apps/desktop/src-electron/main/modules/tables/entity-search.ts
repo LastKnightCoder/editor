@@ -140,7 +140,6 @@ export default class EntitySearchTable {
       if (!Number.isSafeInteger(id) || id <= 0) continue;
       const ref: ContentLinkRef = { kind: raw.kind, id };
       unique.set(contentLinkKey(ref), ref);
-      if (unique.size >= 1000) break;
     }
     const result: Record<string, ResolvedContentLink> = {};
     if (unique.size === 0) return result;
