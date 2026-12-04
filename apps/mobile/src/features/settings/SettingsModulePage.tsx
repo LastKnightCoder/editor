@@ -162,8 +162,6 @@ function ModuleSection(props: ModuleSectionProps) {
       return MOBILE_AI_ENABLED ? <ImageGenerationSection /> : null;
     case "about":
       return <AboutSection />;
-    case "feedback":
-      return <FeedbackSection />;
     case "notifications":
       return <NotificationsSection />;
     case "collaboration":
@@ -188,6 +186,13 @@ function ModuleSection(props: ModuleSectionProps) {
 }
 
 export function SettingsModulePage(props: { module: SettingModuleKey }) {
+  if (props.module === "feedback") {
+    return <FeedbackSection />;
+  }
+  return <SettingsModuleShell module={props.module} />;
+}
+
+function SettingsModuleShell(props: { module: SettingModuleKey }) {
   const { t } = useSettingsShellI18n();
   const navigator = useNavigator();
   const app = useAppContext();
