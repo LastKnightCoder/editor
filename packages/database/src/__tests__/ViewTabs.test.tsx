@@ -4,6 +4,7 @@ import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
 import { afterEach, describe, expect, it } from "vitest";
 import ViewTabs from "../ViewTabs";
+import { readTableViewOptions } from "../core/tableHighlight";
 import { createDatabaseStore } from "../DatabaseStore";
 import PluginManager from "../PluginManager";
 import { builtInPlugins } from "../plugins";
@@ -60,7 +61,11 @@ const buildFixture = (type: "table" | "chart" = "table") => {
 
 const renderViewTabs = (
   fixture = buildFixture(),
-  permissions: { readonly?: boolean; allowViewEditing?: boolean } = {}
+  props: {
+    readonly?: boolean;
+    allowViewEditing?: boolean;
+    onUpdateView?: () => Promise<void>;
+  } = {}
 ) => {
   const { pluginManager, store } = fixture;
   host = document.createElement("div");
@@ -70,7 +75,7 @@ const renderViewTabs = (
     root!.render(
       <DndProvider backend={HTML5Backend}>
         <DatabaseContext.Provider value={store}>
-          <ViewTabs pluginManager={pluginManager} theme="light" {...permissions} />
+          <ViewTabs pluginManager={pluginManager} theme="light" {...props} />
         </DatabaseContext.Provider>
       </DndProvider>
     );
@@ -84,6 +89,10 @@ const click = (el: Element) =>
   });
 
 const pill = (label: string) => host.querySelector(`button[aria-label="${label}"]`);
+
+const buttonByText = (text: string, container: ParentNode = document.body) =>
+  Array.from(container.querySelectorAll("button")).find(btn => btn.textContent?.includes(text)) ??
+  null;
 
 /** Popover 内容经 Portal 挂到 body，面板断言查整棵文档树 */
 const bodyText = () => document.body.textContent ?? "";
@@ -104,19 +113,17 @@ describe("ViewTabs 工具栏", () => {
       expect(document.querySelector('[role="menuitem"][data-label="编辑"]')).not.toBeNull();
     }
   });
-  it("禁用通用分组的图表视图在宽屏和折叠菜单均不提供分组操作", async () => {
-    const fixture = buildFixture("chart");
-    renderViewTabs(fixture);
+
+  it("禁用通用分组的图表视图不在视图设置中提供分组操作", () => {
+    renderViewTabs(buildFixture("chart"), { onUpdateView: async () => {} });
     expect(pill("分组")).toBeNull();
-    const trigger = pill("筛选、排序与分组");
-    if (!trigger) throw new Error("折叠工具栏入口未挂载");
-    click(trigger);
-    expect(
-      Array.from(document.querySelectorAll('[role="menuitem"]')).some(
-        item => item.textContent?.trim() === "分组"
-      )
-    ).toBe(false);
+    const settingsButton = pill("视图设置");
+    if (!settingsButton) throw new Error("视图设置入口未挂载");
+    click(settingsButton);
+    expect(buttonByText("分组")).toBeNull();
+    expect(buttonByText("视图配置")).not.toBeNull();
   });
+
   it("冻结档位跟随实际可见列，隐藏列后保持配置偏好并保留其他表格选项", async () => {
     const fixture = buildFixture();
     fixture.store.getState().editColumn("update_time", { hidden: true });
@@ -126,9 +133,13 @@ describe("ViewTabs 工具栏", () => {
       highlightRules: [],
     });
     renderViewTabs(fixture);
-    const layoutButton = pill("行高");
-    if (!layoutButton) throw new Error("布局入口未挂载");
-    click(layoutButton);
+    const settingsButton = pill("视图设置");
+    if (!settingsButton) throw new Error("视图设置入口未挂载");
+    click(settingsButton);
+    const layoutEntry = buttonByText("行高与冻结");
+    if (!layoutEntry) throw new Error("行高与冻结入口未挂载");
+    click(layoutEntry);
+
     const freezeOptions = () =>
       Array.from(
         document.querySelectorAll<HTMLButtonElement>(
@@ -154,19 +165,24 @@ describe("ViewTabs 工具栏", () => {
     expect(freezeOptions()[2].getAttribute("aria-checked")).toBe("true");
   });
 
-  it("渲染折叠搜索图标与三个胶囊钮，激活计数来自视图配置", () => {
+  it("顶栏只保留搜索、筛选、排序与视图设置，低频项收口进视图设置", () => {
     renderViewTabs();
 
     expect(pill("搜索本视图")).toBeTruthy();
     expect(pill("筛选")).toBeTruthy();
-    expect(pill("分组")).toBeTruthy();
+    expect(pill("视图设置")).toBeTruthy();
+    expect(pill("分组")).toBeNull();
+    expect(pill("字段")).toBeNull();
+    expect(pill("行高")).toBeNull();
+    expect(pill("高亮")).toBeNull();
 
     // 视图自带 1 条排序规则：排序胶囊为激活态并显示计数 1
     const sortPill = pill("排序")!;
     expect(sortPill.getAttribute("aria-pressed")).toBe("true");
     expect(sortPill.textContent).toContain("1");
-    // 无筛选规则：筛选胶囊未激活且无计数
+    // 无筛选规则与自定义视图设置：均未激活
     expect(pill("筛选")!.getAttribute("aria-pressed")).toBe("false");
+    expect(pill("视图设置")!.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("点击搜索图标展开输入框，Esc 清空关键词", () => {
@@ -207,12 +223,83 @@ describe("ViewTabs 工具栏", () => {
     expect(bodyText()).toContain("新→旧");
   });
 
-  it("点击分组胶囊打开分组面板（组数预览）", () => {
-    renderViewTabs();
+  it("视图设置首页支持快速切换行高，并可钻取分组面板与返回", () => {
+    const fixture = buildFixture();
+    renderViewTabs(fixture);
 
-    click(pill("分组")!);
+    click(pill("视图设置")!);
+    const quickHeights = document.querySelectorAll<HTMLButtonElement>(
+      '[role="radiogroup"][aria-label="快速行高"] button'
+    );
+    expect(quickHeights).toHaveLength(3);
+    click(quickHeights[1]);
+    expect(readTableViewOptions(fixture.store.getState().viewConfig).rowHeight).toBe("medium");
+
+    const groupEntry = buttonByText("分组");
+    if (!groupEntry) throw new Error("分组入口未挂载");
+    click(groupEntry);
     expect(bodyText()).toContain("按字段值聚合行");
-    // 日期列按默认粒度（月）提供组数预览
     expect(bodyText()).toMatch(/\d+ 组/);
+
+    const backButton = document.body.querySelector('button[aria-label="返回视图设置"]');
+    if (!backButton) throw new Error("返回按钮未挂载");
+    click(backButton);
+    expect(buttonByText("行高与冻结")).not.toBeNull();
+  });
+
+  it("已生效条件条零规则时不占位，生效后支持移除单条（高亮仅停用不删规则）与重置全部", () => {
+    const fixture = buildFixture();
+    fixture.store.getState().setSorts([]);
+    renderViewTabs(fixture);
+
+    // 零规则时不渲染条件条
+    expect(host.querySelector("[data-active-rules-bar]")).toBeNull();
+
+    // 启用排序 + 行高 + 条件高亮后自动浮现
+    act(() => {
+      fixture.store
+        .getState()
+        .setSorts([{ id: "s1", fieldId: "update_time", direction: "desc", priority: 0 }]);
+      fixture.store.getState().setViewOptions("table", {
+        rowHeight: "medium",
+        frozenColumnCount: 1,
+        highlightRules: [
+          {
+            id: "r1",
+            enabled: true,
+            scope: "row",
+            fieldId: "category",
+            operator: "is",
+            value: "lit",
+            color: "blue",
+          },
+        ],
+      });
+    });
+
+    const bar = host.querySelector("[data-active-rules-bar]");
+    expect(bar).not.toBeNull();
+    expect(bar!.textContent).toContain("更新时间 ↓");
+    expect(bar!.textContent).toContain("适中行高 · 冻结 1 列");
+    expect(bar!.textContent).toContain("高亮 1 条");
+    expect(pill("视图设置")!.getAttribute("aria-pressed")).toBe("true");
+
+    // 移除高亮胶囊：停用规则而非删除
+    const removeHighlight = host.querySelector('button[aria-label="移除 高亮 1 条"]');
+    if (!removeHighlight) throw new Error("移除高亮按钮未挂载");
+    click(removeHighlight);
+    expect(readTableViewOptions(fixture.store.getState().viewConfig).highlightRules).toEqual([
+      expect.objectContaining({ id: "r1", enabled: false }),
+    ]);
+    expect(host.querySelector("[data-active-rules-bar]")!.textContent).not.toContain("高亮");
+
+    // 重置全部后条件条消失
+    const resetAll = buttonByText("重置全部", host);
+    if (!resetAll) throw new Error("重置全部按钮未挂载");
+    click(resetAll);
+    expect(host.querySelector("[data-active-rules-bar]")).toBeNull();
+    expect(fixture.store.getState().viewConfig.sorts).toEqual([]);
+    expect(readTableViewOptions(fixture.store.getState().viewConfig).rowHeight).toBe("compact");
+    expect(readTableViewOptions(fixture.store.getState().viewConfig).frozenColumnCount).toBe(0);
   });
 });
