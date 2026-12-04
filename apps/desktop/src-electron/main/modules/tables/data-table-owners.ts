@@ -27,41 +27,57 @@ function containsLegacyTableNode(node: unknown, tableId: number): boolean {
     : false;
 }
 
-/** 返回嵌入了指定 data_table 的全部正文 contentId（优先走关系索引，再兜底精确校验历史节点） */
+const MODERN_PAGE_SIZE = 32;
+
+/**
+ * 返回嵌入了指定 data_table 的正文 contentId（优先走关系索引，再兜底精确校验历史节点）。
+ * 提供 accept 时先通过存活/可打开校验再计入 limit，避免已软删宿主占满配额而漏掉有效宿主。
+ */
 export function locateEmbeddedDataTableContentIds(
   db: Database.Database,
   tableId: number,
-  limit = 10
+  limit = 10,
+  accept?: (contentId: number) => boolean
 ): number[] {
   const result: number[] = [];
   const seen = new Set<number>();
+  const max = Number.isFinite(limit) && limit > 0 ? limit : Number.POSITIVE_INFINITY;
 
-  // 1. 现代 entityRef 关系索引路径
+  // 1. 现代 entityRef 关系索引路径（分页扫描，先过滤再截断）
   try {
     const ref = ContentIdentityTable.reference(db, "data-table", tableId);
-    const relRows = db
-      .prepare(
-        `SELECT DISTINCT d.content_id AS contentId
-         FROM content_entity_relations r
-         JOIN content_documents d ON d.document_id = r.document_id
-         WHERE r.source_id = ? AND r.entity_kind = 'data-table' AND r.entity_id = ?
-         ORDER BY d.content_id DESC
-         LIMIT ?`
-      )
-      .all(ref.sourceId, ref.entityId, limit) as Array<{ contentId: number }>;
-    for (const row of relRows) {
-      if (row.contentId > 0 && !seen.has(row.contentId)) {
+    const stmt = db.prepare(
+      `SELECT DISTINCT d.content_id AS contentId
+       FROM content_entity_relations r
+       JOIN content_documents d ON d.document_id = r.document_id
+       WHERE r.source_id = ? AND r.entity_kind = 'data-table' AND r.entity_id = ?
+       ORDER BY d.content_id DESC
+       LIMIT ? OFFSET ?`
+    );
+    let offset = 0;
+    while (result.length < max) {
+      const pageSize = accept ? MODERN_PAGE_SIZE : Math.min(MODERN_PAGE_SIZE, max - result.length);
+      const relRows = stmt.all(ref.sourceId, ref.entityId, pageSize, offset) as Array<{
+        contentId: number;
+      }>;
+      if (relRows.length === 0) break;
+      for (const row of relRows) {
+        if (row.contentId <= 0 || seen.has(row.contentId)) continue;
         seen.add(row.contentId);
+        if (accept && !accept(row.contentId)) continue;
         result.push(row.contentId);
+        if (result.length >= max) break;
       }
+      if (relRows.length < pageSize) break;
+      offset += relRows.length;
     }
   } catch {
     // 非持久或未登记身份的表走旧格式回退
   }
 
-  if (result.length >= limit) return result;
+  if (result.length >= max) return result;
 
-  // 2. 历史格式（仅含数值 tableId）精确节点校验：先校验再截断数量
+  // 2. 历史格式（仅含数值 tableId）精确节点校验：先校验节点和宿主有效性再截断数量
   const token = `"tableId":${tableId}`;
   const legacyRows = db
     .prepare(
@@ -72,10 +88,11 @@ export function locateEmbeddedDataTableContentIds(
     .all(token) as Array<{ id: number; content: string | null }>;
   for (const row of legacyRows) {
     if (seen.has(row.id)) continue;
-    if (!containsLegacyTableNode(parseJsonSafe(row.content), tableId)) continue;
     seen.add(row.id);
+    if (!containsLegacyTableNode(parseJsonSafe(row.content), tableId)) continue;
+    if (accept && !accept(row.id)) continue;
     result.push(row.id);
-    if (result.length >= limit) break;
+    if (result.length >= max) break;
   }
 
   return result;

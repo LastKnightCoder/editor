@@ -14,10 +14,10 @@ import { queueRowOpenIntent } from "@/features/shared/database/rowOpenIntent";
 import { getDatabaseConnection } from "@/services/command-context";
 import useSettingStore from "@/stores/useSettingStore";
 
-function queueDatabaseRowOpen(tableId: number, rowId: string) {
+function queueDatabaseRowOpen(tableId: number, rowId: string, target: string) {
   const databaseName = useSettingStore.getState().setting.database.active;
   const connectionId = getDatabaseConnection(databaseName)?.connectionId ?? "";
-  queueRowOpenIntent(`${databaseName}:${connectionId}`, tableId, rowId);
+  queueRowOpenIntent(`${databaseName}:${connectionId}`, tableId, rowId, target);
 }
 
 export async function openContextTarget(target: ContextOpenTarget): Promise<void> {
@@ -61,10 +61,12 @@ export async function openContextTarget(target: ContextOpenTarget): Promise<void
           : {}),
       });
     case "database-detail":
-      queueDatabaseRowOpen(target.tableId, target.rowId);
+      queueDatabaseRowOpen(target.tableId, target.rowId, `database:${target.id}`);
       return openPage("database-detail", { id: target.id });
     case "project-detail":
-      if (target.tableId && target.rowId) queueDatabaseRowOpen(target.tableId, target.rowId);
+      if (target.tableId && target.rowId && target.itemId !== undefined) {
+        queueDatabaseRowOpen(target.tableId, target.rowId, `project-table:${target.itemId}`);
+      }
       return openPage("project-detail", {
         id: target.id,
         itemId: target.itemId,

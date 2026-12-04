@@ -687,21 +687,20 @@ function databaseUsagesOf(
   const locateEmbeddedHost = (
     tableId: number
   ): { title: string; open: ContextOpenTarget } | null => {
-    const contentIds = locateEmbeddedDataTableContentIds(mainDb, tableId, 5);
-    if (contentIds.length === 0) return null;
-    const located = EntitySearchTable.locateAll(mainDb, contentIds);
-    for (const contentId of contentIds) {
-      const ref = located.get(contentId)?.[0];
-      if (!ref || identities.some(self => isSameEntityRef(self, ref))) continue;
-      const entity = toEntity(ref);
-      if (entity) {
-        return {
-          title: entity.title,
-          open: { page: "entity", ref },
-        };
+    let found: { title: string; open: ContextOpenTarget } | null = null;
+    locateEmbeddedDataTableContentIds(mainDb, tableId, 1, contentId => {
+      const refs = EntitySearchTable.locateAll(mainDb, [contentId]).get(contentId) ?? [];
+      for (const ref of refs) {
+        if (identities.some(self => isSameEntityRef(self, ref))) continue;
+        const entity = toEntity(ref);
+        if (entity) {
+          found = { title: entity.title, open: { page: "entity", ref } };
+          return true;
+        }
       }
-    }
-    return null;
+      return false;
+    });
+    return found;
   };
 
   const usages: ContextUsage[] = [];

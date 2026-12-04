@@ -56,6 +56,7 @@ const TableProjectItemView = memo((props: { projectItemId: number }) => {
   return (
     <DatabaseWorkspace
       tableId={tableId}
+      rowOpenTarget={`project-table:${projectItem.id}`}
       titleKey={projectItem.id}
       title={projectItem.title}
       onTitleChange={onTitleChange}

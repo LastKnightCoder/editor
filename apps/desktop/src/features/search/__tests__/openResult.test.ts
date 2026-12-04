@@ -4,6 +4,12 @@ import useChatSessionStore from "@/stores/useChatSessionStore";
 import { listChatSessions } from "@/commands/chat-session";
 import { piSessionTranscript } from "@/commands/piSession";
 import { setChatDatabase } from "@/services/chatDatabase";
+import { getDatabaseConnection } from "@/services/command-context";
+import useSettingStore from "@/stores/useSettingStore";
+import {
+  subscribeRowOpenIntent,
+  takeRowOpenIntent,
+} from "@/features/shared/database/rowOpenIntent";
 import type { ChatSessionRow } from "@/types/chat-session";
 
 vi.mock("@/services/open-content", () => ({ openEntity: vi.fn() }));
@@ -90,4 +96,33 @@ it("会话在搜索后删除时保留当前位置并报告不存在", async () =
   vi.mocked(listChatSessions).mockResolvedValue([]);
   await expect(openSearchResult(result, navigator)).rejects.toThrow("对话已不存在");
   expect(navigator.push).not.toHaveBeenCalled();
+});
+
+it("打开独立数据库行时意图按目标归属隔离，不被当前页同 tableId 内嵌表提前消费", async () => {
+  const dbName = useSettingStore.getState().setting.database.active;
+  const connId = getDatabaseConnection(dbName)?.connectionId ?? "";
+  const scope = `${dbName}:${connId}`;
+  const embeddedListener = vi.fn();
+  const unsub = subscribeRowOpenIntent(scope, 42, embeddedListener);
+  try {
+    await openSearchResult(
+      {
+        type: "database-row",
+        id: "42:row-9",
+        tableId: 42,
+        rowId: "row-9",
+        title: "目标记录",
+        snippet: "",
+        meta: "目标库",
+        updateTime: 1,
+        owner: { kind: "database", databaseItemId: 7 },
+      },
+      navigator
+    );
+    expect(embeddedListener).not.toHaveBeenCalled();
+    expect(navigator.push).toHaveBeenCalledWith("database-detail", { id: 7 });
+    expect(takeRowOpenIntent(scope, 42, "database:7")).toBe("row-9");
+  } finally {
+    unsub();
+  }
 });

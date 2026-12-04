@@ -14,6 +14,8 @@ import { useEditDatabaseWithContext } from "@tau/shared";
 
 export interface DatabaseWorkspaceProps {
   tableId?: number;
+  /** 行打开意图的目标归属键，隔离当前页内嵌表与目标详情页 */
+  rowOpenTarget?: string;
   /** 实体 id：切换实体时重建标题输入框 */
   titleKey: React.Key;
   title: string;
@@ -30,6 +32,7 @@ export interface DatabaseWorkspaceProps {
 const DatabaseWorkspace = memo(
   ({
     tableId,
+    rowOpenTarget,
     titleKey,
     title,
     onTitleChange,
@@ -113,6 +116,7 @@ const DatabaseWorkspace = memo(
               query={table.query}
               reload={reload}
               tableId={table.id}
+              rowOpenTarget={rowOpenTarget}
               exportTitle={title}
               bare
               className="min-h-0 flex-1"

@@ -20,16 +20,45 @@ import { yieldEvery, yieldToEventLoop } from "../utils/event-loop-yield";
 import {
   findDataTablesByDetailContentIds,
   reconcileDataTableRowsFts,
-  reindexDataTableRowsFts,
+  reindexDataTableRowsFtsAsync,
 } from "./data-table-fts";
 import { DATA_TABLE_REF_EVENTS } from "./entity-context/write-events";
 
 const DATA_TABLE_FTS_WRITE_EVENTS: ReadonlySet<string> = new Set([
   ...DATA_TABLE_REF_EVENTS,
+  // 独立数据库归档 / 删除 / 新建
+  "database-item:create",
   "database-item:update",
-  "project:update",
+  "database-item:delete",
+  // 项目与项目文档归档、归属变更、重命名或删除
+  "update-project",
   "delete-project",
+  "update-project-item",
+  "project-item:update-metadata",
   "delete-project-item",
+  "delete-project-items-not-in-any-project",
+  "add-root-project-item",
+  "add-child-project-item",
+  "add-ref-root-project-item",
+  "add-ref-child-project-item",
+  "remove-root-project-item",
+  "remove-child-project-item",
+  "move-project-tree-item",
+  // 关联内容与文档内嵌表宿主的改名、软删、恢复或删除
+  "update-article",
+  "delete-article",
+  "update-card",
+  "delete-card",
+  "cards:remove-scoped",
+  "update-white-board",
+  "update-white-board-meta",
+  "delete-white-board",
+  "update-pdf",
+  "delete-pdf",
+  "update-diary-entry",
+  "delete-diary-entry",
+  "update-diary-segment",
+  "delete-diary-segment",
 ]);
 
 interface MainContentFtsIndexTask {
@@ -206,8 +235,10 @@ class MainContentFtsIndexQueue implements Module {
     const indexDb = databaseModule.getIndexDatabase(dbName);
     if (!mainDb || !indexDb) return;
     let indexed = 0;
+    let entityContentChanged = false;
     for (const refs of EntitySearchTable.locateAll(mainDb, contentIds).values()) {
       for (const ref of refs) {
+        entityContentChanged = true;
         if (this.isStale(generation)) return;
         const task = await this.entityTask(mainDb, ref.kind, ref.id);
         if (this.isStale(generation) || databaseModule.getDatabase(dbName) !== mainDb) return;
@@ -220,7 +251,24 @@ class MainContentFtsIndexQueue implements Module {
     }
     const affectedTables = findDataTablesByDetailContentIds(mainDb, contentIds);
     if (affectedTables.length && !this.isStale(generation)) {
-      reindexDataTableRowsFts(mainDb, indexDb, affectedTables);
+      await reindexDataTableRowsFtsAsync(
+        mainDb,
+        indexDb,
+        affectedTables,
+        () => this.isStale(generation) || databaseModule.getDatabase(dbName) !== mainDb
+      );
+    }
+    // 正文改写可能改变无独立标题实体的展示标题（如卡片首段、日记），触发含关联内容列的数据表对账
+    if (
+      entityContentChanged &&
+      !this.isStale(generation) &&
+      mainDb
+        .prepare(
+          `SELECT 1 FROM data_tables WHERE ref_count > 0 AND instr(columns, '"content-link"') > 0 LIMIT 1`
+        )
+        .get()
+    ) {
+      this.scheduleDataTables(dbName);
     }
     log.debug(`[MainContentFtsIndexQueue] Incremental done: db=${dbName}, indexed=${indexed}`);
   }

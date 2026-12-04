@@ -245,4 +245,259 @@ describe("数据表行级 FTS 索引与全局检索", () => {
     expect(ftsHits).toHaveLength(1);
     expect(ftsHits[0].owner).toEqual({ kind: "entity", ref: { kind: "article", id: art1Id } });
   });
+
+  it("关联目标行或关联文章改名后，对账经 deps_signature 失效引用表并刷新可搜词", async () => {
+    const targetTableId = insertTable(
+      [{ id: "name", title: "名称", type: "text", isPrimary: true }],
+      [{ id: "t1", name: "Quasarold" }]
+    );
+    insertDatabaseItem("目标库", targetTableId);
+
+    const artContentId = insertContent(slateJson("正文"));
+    const artId = insertArticle("旧文章标题Alpha", artContentId);
+
+    const refTableId = insertTable(
+      [
+        { id: "title", title: "记录", type: "text", isPrimary: true },
+        {
+          id: "rel",
+          title: "关联行",
+          type: "relation",
+          config: { targetTableId, limit: "many" },
+        },
+        { id: "links", title: "关联内容", type: "content-link" },
+      ],
+      [{ id: "r1", title: "引用记录", rel: ["t1"], links: [{ kind: "article", id: artId }] }]
+    );
+    insertDatabaseItem("引用库", refTableId);
+
+    await reconcileDataTableRowsFts(mainDb, indexDb, () => false);
+    expect(
+      searchDataTableRows(mainDb, indexDb, { keyword: "Quasarold" }).map(r => r.tableId)
+    ).toContain(refTableId);
+    expect(searchDataTableRows(mainDb, indexDb, { keyword: "旧文章标题Alpha" })).toHaveLength(1);
+
+    // 1. 修改关联目标表行标题（不改引用表自身）
+    mainDb
+      .prepare(`UPDATE data_tables SET rows = ?, update_time = ? WHERE id = ?`)
+      .run(JSON.stringify([{ id: "t1", name: "Pulsarnew" }]), clock++, targetTableId);
+    expect(diffDataTableFtsSources(mainDb, indexDb)).toEqual(
+      expect.arrayContaining([targetTableId, refTableId])
+    );
+
+    await reconcileDataTableRowsFts(mainDb, indexDb, () => false);
+    expect(
+      searchDataTableRows(mainDb, indexDb, { keyword: "Pulsarnew" }).map(r => r.tableId)
+    ).toContain(refTableId);
+    expect(searchDataTableRows(mainDb, indexDb, { keyword: "Quasarold" })).toEqual([]);
+
+    // 2. 修改关联文章标题（不改引用表自身）
+    mainDb
+      .prepare(`UPDATE articles SET title = ?, update_time = ? WHERE id = ?`)
+      .run("新文章标题Beta", clock++, artId);
+    expect(diffDataTableFtsSources(mainDb, indexDb)).toEqual([refTableId]);
+
+    await reconcileDataTableRowsFts(mainDb, indexDb, () => false);
+    expect(searchDataTableRows(mainDb, indexDb, { keyword: "新文章标题Beta" })).toHaveLength(1);
+    expect(searchDataTableRows(mainDb, indexDb, { keyword: "Alpha" })).toEqual([]);
+  });
+
+  it("幽灵行占满单页候选时翻页补采有效命中，且失主表在下一次对账时自动清除", async () => {
+    const cols = [{ id: "title", title: "标题", type: "text", isPrimary: true }];
+    const ghostRows = Array.from({ length: 50 }, (_, i) => ({
+      id: `g-${i}`,
+      title: `星云信号 幽灵${i}`,
+    }));
+    const embeddedTableId = insertTable(cols, ghostRows);
+    const hostContentId = insertContent(
+      JSON.stringify([
+        {
+          type: "database",
+          id: "n-ghost",
+          tableId: embeddedTableId,
+          children: [{ type: "formatted", text: "" }],
+        },
+      ])
+    );
+    const hostArticleId = insertArticle("即将软删的宿主文章", hostContentId);
+
+    const aliveTableId = insertTable(cols, [{ id: "alive-1", title: "星云信号 有效记录" }]);
+    const aliveDbId = insertDatabaseItem("正常库", aliveTableId);
+
+    await reconcileDataTableRowsFts(mainDb, indexDb, () => false);
+
+    // 宿主文章在索引尚未刷新前被软删，索引内仍留有 50 条高排名幽灵行
+    mainDb.prepare(`UPDATE articles SET is_delete = 1 WHERE id = ?`).run(hostArticleId);
+    const hits = searchDataTableRows(mainDb, indexDb, { keyword: "星云信号", limit: 10 });
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({
+      tableId: aliveTableId,
+      rowId: "alive-1",
+      owner: { kind: "database", databaseItemId: aliveDbId },
+    });
+
+    // 再次对账后无有效宿主的内嵌表直接被移出索引
+    expect(diffDataTableFtsSources(mainDb, indexDb)).toEqual([embeddedTableId]);
+    await reconcileDataTableRowsFts(mainDb, indexDb, () => false);
+    const remaining = indexDb
+      .prepare(`SELECT COUNT(*) AS n FROM data_table_rows_fts WHERE table_id = ?`)
+      .get(embeddedTableId) as { n: number };
+    expect(remaining.n).toBe(0);
+  });
+
+  it("统一归属口径：多项目表格活跃项不被归档项否决、空项目内嵌宿主被过滤、跳过超10个软删宿主找到第11个存活宿主", async () => {
+    const insertProject = (title: string, archived: number) =>
+      Number(
+        mainDb
+          .prepare(
+            `INSERT INTO project (create_time, update_time, title, "desc", children, archived, pinned)
+             VALUES (?, ?, ?, '', '[]', ?, 0)`
+          )
+          .run(clock, clock++, title, archived).lastInsertRowid
+      );
+    const insertProjectItem = (
+      title: string,
+      projects: number[],
+      opts: { contentId?: number; itemType?: string; refType?: string; refId?: number }
+    ) =>
+      Number(
+        mainDb
+          .prepare(
+            `INSERT INTO project_item
+               (create_time, update_time, title, content_id, children, parents, projects, ref_type, ref_id, project_item_type)
+             VALUES (?, ?, ?, ?, '[]', '[]', ?, ?, ?, ?)`
+          )
+          .run(
+            clock,
+            clock++,
+            title,
+            opts.contentId ?? 0,
+            JSON.stringify(projects),
+            opts.refType ?? "",
+            opts.refId ?? 0,
+            opts.itemType ?? "document"
+          ).lastInsertRowid
+      );
+
+    const archivedProj = insertProject("归档项目", 1);
+    const activeProj = insertProject("活跃项目", 0);
+    const cols = [{ id: "title", title: "名称", type: "text", isPrimary: true }];
+
+    // 1. 同表对应两个 project_item：一个仅归档、一个活跃 -> 仍可入库与打开活跃项目
+    const sharedProjTable = insertTable(cols, [{ id: "sp-1", title: "跨项目共享表记录" }]);
+    insertProjectItem("归档副本", [archivedProj], {
+      itemType: "table-view",
+      refType: "data-table",
+      refId: sharedProjTable,
+    });
+    const activeItemId = insertProjectItem("活跃副本", [activeProj], {
+      itemType: "table-view",
+      refType: "data-table",
+      refId: sharedProjTable,
+    });
+
+    // 2. 内嵌于 projects=[] 的 project_item -> openEntity 不可打开，不得入库
+    const orphanEmbedTable = insertTable(cols, [{ id: "oe-1", title: "孤立专属词条Orphan" }]);
+    const orphanDocContent = insertContent(
+      JSON.stringify([
+        {
+          type: "database",
+          id: "n-orphan",
+          tableId: orphanEmbedTable,
+          children: [{ type: "formatted", text: "" }],
+        },
+      ])
+    );
+    insertProjectItem("孤立项目文档", [], { contentId: orphanDocContent });
+
+    // 3. 10 个较新的软删文章宿主 + 第 11 个存活文章宿主 -> 必须越过前 10 个找到存活宿主
+    const deepEmbedTable = insertTable(cols, [{ id: "de-1", title: "第十一宿主记录" }]);
+    const embedNodeJson = JSON.stringify([
+      {
+        type: "database",
+        id: "n-deep",
+        tableId: deepEmbedTable,
+        children: [{ type: "formatted", text: "" }],
+      },
+    ]);
+    const aliveContentId = insertContent(embedNodeJson);
+    const aliveArtId = insertArticle("存活的第十一宿主", aliveContentId);
+    for (let i = 0; i < 10; i++) {
+      const deadContentId = insertContent(embedNodeJson);
+      const deadArtId = insertArticle(`已删宿主${i}`, deadContentId);
+      mainDb.prepare(`UPDATE articles SET is_delete = 1 WHERE id = ?`).run(deadArtId);
+    }
+
+    await reconcileDataTableRowsFts(mainDb, indexDb, () => false);
+
+    const sharedHits = searchDataTableRows(mainDb, indexDb, { keyword: "跨项目共享表记录" });
+    expect(sharedHits).toHaveLength(1);
+    expect(sharedHits[0].owner).toEqual({
+      kind: "project-table",
+      projectId: activeProj,
+      itemId: activeItemId,
+    });
+
+    expect(searchDataTableRows(mainDb, indexDb, { keyword: "孤立专属词条Orphan" })).toEqual([]);
+
+    const deepHits = searchDataTableRows(mainDb, indexDb, { keyword: "第十一宿主记录" });
+    expect(deepHits).toHaveLength(1);
+    expect(deepHits[0].owner).toEqual({
+      kind: "entity",
+      ref: { kind: "article", id: aliveArtId },
+    });
+  });
+
+  it("单字中文在索引前后召回一致，且部分对账期间不漏搜尚未入库的表", async () => {
+    const cols = [{ id: "title", title: "主题", type: "text", isPrimary: true }];
+    const tableA = insertTable(cols, [{ id: "a1", title: "数据库" }]);
+    insertDatabaseItem("库A", tableA);
+    const tableB = insertTable(cols, [{ id: "b1", title: "未建索引独有词条" }]);
+    insertDatabaseItem("库B", tableB);
+
+    // 索引前：单字「数」「库」均可命中
+    expect(searchDataTableRows(mainDb, indexDb, { keyword: "数" }).map(r => r.rowId)).toEqual([
+      "a1",
+    ]);
+    expect(searchDataTableRows(mainDb, indexDb, { keyword: "库" }).map(r => r.rowId)).toEqual([
+      "a1",
+    ]);
+
+    // 仅单表入库（部分建成，尚未标记 ready）：表 B 仍必须可被搜到
+    reindexDataTableRowsFts(mainDb, indexDb, [tableA]);
+    expect(
+      searchDataTableRows(mainDb, indexDb, { keyword: "未建索引独有词条" }).map(r => r.rowId)
+    ).toEqual(["b1"]);
+
+    // 全量对账完成后：单字「数」「库」依然能稳定命中
+    await reconcileDataTableRowsFts(mainDb, indexDb, () => false);
+    expect(searchDataTableRows(mainDb, indexDb, { keyword: "数" }).map(r => r.rowId)).toEqual([
+      "a1",
+    ]);
+    expect(searchDataTableRows(mainDb, indexDb, { keyword: "库" }).map(r => r.rowId)).toEqual([
+      "a1",
+    ]);
+  });
+
+  it("大表异步对账在行批次间让出事件循环并响应中途取消", async () => {
+    const cols = [{ id: "title", title: "标题", type: "text", isPrimary: true }];
+    const rows = Array.from({ length: 450 }, (_, i) => ({ id: `r-${i}`, title: `大表记录${i}` }));
+    const bigTableId = insertTable(cols, rows);
+    insertDatabaseItem("大表", bigTableId);
+
+    let aborted = false;
+    let timerRan = false;
+    setTimeout(() => {
+      timerRan = true;
+      aborted = true;
+    }, 0);
+
+    const res = await reconcileDataTableRowsFts(mainDb, indexDb, () => aborted);
+    expect(timerRan).toBe(true);
+    expect(res.aborted).toBe(true);
+    const state = indexDb
+      .prepare(`SELECT value FROM index_meta WHERE key = 'data_table_fts_state'`)
+      .get() as { value?: string } | undefined;
+    expect(state).toBeUndefined();
+  });
 });

@@ -11,10 +11,10 @@ import { getDatabaseConnection } from "@/services/command-context";
 import useSettingStore from "@/stores/useSettingStore";
 import { queueRowOpenIntent } from "@/features/shared/database/rowOpenIntent";
 
-function queueRowOpen(tableId: number, rowId: string) {
+function queueRowOpen(tableId: number, rowId: string, target: string) {
   const databaseName = useSettingStore.getState().setting.database.active;
   const connectionId = getDatabaseConnection(databaseName)?.connectionId ?? "";
-  queueRowOpenIntent(`${databaseName}:${connectionId}`, tableId, rowId);
+  queueRowOpenIntent(`${databaseName}:${connectionId}`, tableId, rowId, target);
 }
 
 export async function openSearchResult(
@@ -25,11 +25,11 @@ export async function openSearchResult(
     case "database-row": {
       const { owner } = result;
       if (owner.kind === "database") {
-        queueRowOpen(result.tableId, result.rowId);
+        queueRowOpen(result.tableId, result.rowId, `database:${owner.databaseItemId}`);
         return navigator.push("database-detail", { id: owner.databaseItemId });
       }
       if (owner.kind === "project-table") {
-        queueRowOpen(result.tableId, result.rowId);
+        queueRowOpen(result.tableId, result.rowId, `project-table:${owner.itemId}`);
         return navigator.push("project-detail", { id: owner.projectId, itemId: owner.itemId });
       }
       return openEntity(owner.ref);

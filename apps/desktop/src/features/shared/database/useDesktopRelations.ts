@@ -224,7 +224,7 @@ export function useDesktopRelations(
       const epoch = lifetime.current;
       const item = (await listItems()).find(entry => entry.dataTableId === targetId);
       if (!item || !page || !isCurrent() || !epoch.active || epoch !== lifetime.current) return;
-      if (rowId) queueRowOpenIntent(scope, targetId, rowId);
+      if (rowId) queueRowOpenIntent(scope, targetId, rowId, `database:${item.id}`);
       page.navigator.push("database-detail", { id: item.id });
     },
     [listItems, page, scope, isCurrent]

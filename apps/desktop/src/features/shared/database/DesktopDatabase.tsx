@@ -34,6 +34,8 @@ const rowCommands = { patchDataTableRow, getDataTableDetail, getContentById, cre
 
 export interface DesktopDatabaseProps extends DatabaseProps {
   tableId?: number;
+  /** 行打开意图的目标归属键（如 database:<id> / project-table:<itemId>），与内嵌表实例隔离 */
+  rowOpenTarget?: string;
   /** 导出文件名与导入对话框里用的数据库名 */
   exportTitle?: string;
   /** 调用方传入的 extensions 必须引用稳定（模块级常量或 useMemo）：Database 实例生命周期内变更会抛错 */
@@ -44,6 +46,7 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
   (
     {
       tableId,
+      rowOpenTarget,
       exportTitle,
       extensions,
       onRowCleanup,
@@ -113,11 +116,11 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
       const open = (rowId: string) => {
         if (isCurrent()) instance.current?.openRowDetail(rowId);
       };
-      const pending = takeRowOpenIntent(scope, tableId);
+      const pending = takeRowOpenIntent(scope, tableId, rowOpenTarget);
       // 视图在首帧之后才订阅详情请求
       if (pending) queueMicrotask(() => open(pending));
-      return subscribeRowOpenIntent(scope, tableId, open);
-    }, [tableId, databaseName, connectionId, isCurrent]);
+      return subscribeRowOpenIntent(scope, tableId, open, rowOpenTarget);
+    }, [tableId, rowOpenTarget, databaseName, connectionId, isCurrent]);
     const saveData = useCallback<NonNullable<DatabaseProps["onDataChange"]>>(
       (data, change) => {
         if (!isCurrent()) return;

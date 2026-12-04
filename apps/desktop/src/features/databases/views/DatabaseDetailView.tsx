@@ -57,6 +57,7 @@ const DatabaseDetailView = memo(() => {
   return (
     <DatabaseWorkspace
       tableId={item.dataTableId || undefined}
+      rowOpenTarget={`database:${item.id}`}
       titleKey={item.id}
       title={item.title}
       onTitleChange={setTitleDraft}
