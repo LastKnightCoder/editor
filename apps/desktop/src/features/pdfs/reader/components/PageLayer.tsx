@@ -17,7 +17,7 @@ import {
   annotationRect,
   hasNote,
   layoutPins,
-  noteText,
+  noteContent,
 } from "../annotationModel";
 import type { PaperPalette } from "../paper";
 import { overlayProps, useReader } from "../readerContext";
@@ -25,6 +25,7 @@ import { FloatToolbar } from "./FloatToolbar";
 import { ToolbarPluginActions } from "./PluginAnnotationActions";
 import { MarginColumn } from "./MarginColumn";
 import { NoteCard } from "./NoteCard";
+import { NotePreview } from "./NotePreview";
 
 interface PageLayerProps {
   pageIndex: number;
@@ -37,7 +38,7 @@ interface PageLayerProps {
 }
 
 const PIN_SIZE = 22;
-const PIN_CARD_WIDTH = 260;
+const PIN_CARD_WIDTH = 340;
 /** 离页顶不足这个距离时工具条放到下方 */
 const ABOVE_MIN = 52;
 
@@ -324,6 +325,7 @@ function NotePins({ records, scale }: { records: PdfAnnotation[]; scale: number 
 
   if (slots.length === 0) return null;
   const openId = reader.pinned ?? hovered;
+  const editingObjectId = reader.noteTarget?.objectId ?? null;
 
   return (
     <>
@@ -366,7 +368,7 @@ function NotePins({ records, scale }: { records: PdfAnnotation[]; scale: number 
         );
       })}
       {slots
-        .filter(slot => slot.record.id === openId)
+        .filter(slot => slot.record.id === openId && slot.record.annotation.id !== editingObjectId)
         .map(({ record, top }) => (
           <PinCard
             key={record.id}
@@ -395,6 +397,7 @@ function PinCard({
 
   const reader = useReader();
   const spec = COLOR_SPECS[annotationColor(record)];
+  const content = noteContent(record);
   return (
     <div
       {...overlayProps}
@@ -404,16 +407,18 @@ function PinCard({
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       className={cn(
-        "bg-surface shadow-float rounded-tau-md text-tau-sm text-ink-1 pointer-events-auto absolute z-20 border-l-[3px] px-2.5 py-2",
+        "bg-surface shadow-float rounded-tau-md text-ink-1 pointer-events-auto absolute z-20 flex flex-col gap-2 border-l-[3px] p-3",
         spec.border
       )}
-      style={{ top: top - 4, right: 40, width: PIN_CARD_WIDTH }}
+      style={{ top: top - 4, right: 40, width: PIN_CARD_WIDTH, maxWidth: "calc(100% - 48px)" }}
     >
       <div className="text-tau-meta text-ink-3 truncate">{pdfFormat.annotationSnippet(record)}</div>
-      <div className="mt-0.5 line-clamp-6 leading-relaxed whitespace-pre-wrap">
-        {noteText(record)}
-      </div>
-      <div className="text-tau-meta text-ink-3 mt-1.5 flex items-center gap-2">
+      {content && (
+        <div className="text-tau-body max-h-[240px] overflow-y-auto overscroll-contain">
+          <NotePreview value={content} />
+        </div>
+      )}
+      <div className="text-tau-meta text-ink-3 flex items-center gap-2">
         <span className="tabular-nums">
           {pdfText("page.number", { page: pdfValue(annotationPage(record)) })}
         </span>

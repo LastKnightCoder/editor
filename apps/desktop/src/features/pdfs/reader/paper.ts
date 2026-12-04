@@ -7,6 +7,7 @@
 export type Rgb = [number, number, number];
 
 export interface PaperPalette {
+  mode: "light" | "dark";
   paper: string;
   /** 正文（笔记）色 */
   ink: string;
@@ -115,8 +116,10 @@ function inkOn(paper: Rgb, pole: Rgb, start: number, minContrast: number): Rgb {
 }
 
 export function paperPalette(paper: Rgb): PaperPalette {
-  const pole: Rgb = luminance(paper) > 0.36 ? [0, 0, 0] : [255, 255, 255];
+  const light = luminance(paper) > 0.36;
+  const pole: Rgb = light ? [0, 0, 0] : [255, 255, 255];
   return {
+    mode: light ? "light" : "dark",
     paper: css(paper),
     ink: css(inkOn(paper, pole, 0.55, 5.5)),
     inkStrong: css(inkOn(paper, pole, 0.7, 9)),

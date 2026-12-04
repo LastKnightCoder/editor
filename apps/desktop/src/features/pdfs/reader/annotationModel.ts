@@ -3,6 +3,7 @@
  * 不依赖 React 与引擎实例，单测见 __tests__/annotationModel.test.ts。
  */
 
+import type { Descendant } from "slate";
 import { PdfAnnotationSubtype, PdfBlendMode, type PdfAnnotationObject } from "@embedpdf/models";
 import type { MessageContentItem } from "@tau/shared";
 import { EHighlightColor, type Note, type PdfAnnotation } from "@/types";
@@ -216,6 +217,11 @@ export function annotationRect(record: PdfAnnotation): PageRect | null {
   const rect = record.annotation.rect;
   if (!rect) return null;
   return { x: rect.origin.x, y: rect.origin.y, width: rect.size.width, height: rect.size.height };
+}
+
+export function noteContent(record: PdfAnnotation): Descendant[] | null {
+  const first = record.notes?.[0]?.note;
+  return first && first.length > 0 ? first : null;
 }
 
 export function notesPlainText(notes: Note[] | undefined): string {
