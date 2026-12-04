@@ -234,7 +234,7 @@ function SectionHead({
       <span className="text-ink-3 text-[11px] tabular-nums">
         {t("meta.cards", { count, amount: count.toLocaleString(locale) })}
       </span>
-      <span className="bg-sunken/60 ml-1 h-px flex-1 self-center" />
+      <span className="bg-line-1 ml-1 h-px flex-1 self-center" />
     </header>
   );
 }

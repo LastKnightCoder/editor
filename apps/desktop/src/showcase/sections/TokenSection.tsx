@@ -20,7 +20,8 @@ const GROUPS: { title: string; en: string; tokens: Token[] }[] = [
     tokens: [
       ["bg-page", "页面底"],
       ["bg-surface", "表面/白卡"],
-      ["bg-sunken", "沉底/轨道"],
+      ["bg-surface-hover", "表面悬停"],
+      ["bg-track", "控件轨道"],
       ["bg-hover", "悬停", "fill"],
       ["bg-press", "按下"],
       ["bg-selected", "选中"],

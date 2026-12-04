@@ -374,7 +374,7 @@ export const AIImageDialog = ({
                       alt={referenceLabel(item)}
                     />
                   ) : (
-                    <span className="bg-sunken text-ink-3 text-tau-tiny flex h-full w-full flex-col items-center justify-center gap-0.5">
+                    <span className="bg-hover text-ink-3 text-tau-tiny flex h-full w-full flex-col items-center justify-center gap-0.5">
                       <ImageIcon className="size-4" strokeWidth={1.5} />
                       {t("candidate.none")}
                     </span>
@@ -518,7 +518,7 @@ export const AIImageDialog = ({
           </label>
           {!isGenerate && renderAIResultPicker()}
           {(aiSubmitting || (isGenerate && selectedResult)) && (
-            <div className="bg-sunken rounded-tau-md flex min-h-[160px] flex-col items-center justify-center gap-2 p-4">
+            <div className="bg-hover border-line-2 rounded-tau-md flex min-h-[160px] flex-col items-center justify-center gap-2 border p-4">
               {aiSubmitting ? (
                 <>
                   <Spinner className="size-5" />

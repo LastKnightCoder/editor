@@ -6,7 +6,7 @@
  * 侧栏透明融于 bg-page（见 03 指南 · 壳层铁律）。
  *
  * 深色（夜）：同一张暖纸在烛光下——深可可纸底 + 奶油墨 + 陶土橙提亮。层级与浅色对称翻转：
- * surface 最亮（卡片浮起）、sunken 最暗（凹陷）；交互态改奶油墨低透明叠层（对应浅色的
+ * surface 最亮（卡片浮起）；交互态改奶油墨低透明叠层（对应浅色的
  * 可可墨叠层）；阴影加深至黑系。
  *
  * 对比度按 02 规范 §2.5：ink-1 对 page/surface ≥ 7:1、ink-2 与 accent 文字 ≥ 4.5:1
@@ -22,8 +22,7 @@ defineTheme({
     palette: {
       paper: "#f3eee2", // 窗口底
       surface: "#fffdf9", // 卡片/面板
-      sunken: "#e7dbc8", // 轨道/凹槽专档：进度轨道、波形未播放段、时间轴（对 page 1.181）；输入框/代码块禁用本档——走 surface 亮底 + line-1 描边
-      track: "#e0d6c3", // 控件轨道（开关/滑杆槽）：米灰，与 thumb(surface) 拉开
+      track: "#e0d6c3", // 控件轨道（开关/滑杆槽/进度条）：米灰，与 thumb(surface) 拉开
       ink1: "#43392c",
       // 原值 #736552 对 page 仅 4.89、对 sunken 3.99——下沉底一深就跌破 AA。
       // 压深留出余量：page 5.60 / surface 6.38 / sunken 4.74。
@@ -40,7 +39,6 @@ defineTheme({
       // 实底控件的 hover 档：bg-hover 5% 墨叠 surface 的不透明合成——半透明
       // bg-hover 会整体替换实底（底色消失），浮起按钮必须用不透明 hover
       "bg-surface-hover": "#f6f3ef",
-      "bg-sunken": String(p.sunken),
       "bg-track": String(p.track),
 
       "bg-hover": "rgba(67, 57, 44, 0.05)",
@@ -102,7 +100,6 @@ defineTheme({
       surface: "#2e2820", // 卡片/面板：咖啡纸（最亮层）
       // 实底控件 hover 档：bg-hover 6% 奶油墨叠 surface 的不透明合成（同浅色口径）
       surfaceHover: "#39332b",
-      sunken: "#100d08", // 凹陷底：page 之下一档（对 page 1.159）
       track: "#463d31", // 控件轨道：中暖棕，亮于 surface——thumb 在其上可辨且不显黑
       ink1: "#ece2d0",
       ink2: "#a89a85",
@@ -116,7 +113,6 @@ defineTheme({
       "bg-page": String(p.paper),
       "bg-surface": String(p.surface),
       "bg-surface-hover": String(p.surfaceHover),
-      "bg-sunken": String(p.sunken),
       "bg-track": String(p.track),
 
       // 深色交互态：奶油墨低透明叠层（对应浅色的可可墨叠层）

@@ -4,7 +4,6 @@
  * 浅色：浅灰窗口底 + 纯白卡片 + 近黑墨；accent 就是墨色本身（主按钮黑底白字），
  * 选中靠墨色低透明叠层。
  * 深色：纯黑窗口底（OLED）+ 近黑卡片浮起；卡片阴影带一圈极淡白描边，黑底上也认得出轮廓。
- * 纯黑底之下没有更深的一档，sunken 与 page 同为纯黑，凹槽类部件靠所在卡片的亮度托出。
  *
  * 状态色与标签色是表意信息，保留但压到很低的彩度（同水墨口径）。
  * 对比度按 02 规范 §2.5，深浅两套均由 theme-parity.test.ts 校验。
@@ -23,7 +22,6 @@ defineTheme({
       surface: "#ffffff",
       // 实底控件 hover 档：bg-hover 5% 墨叠 surface 的不透明合成
       surfaceHover: "#f3f3f3",
-      sunken: "#e0e0e0",
       track: "#d9d9d9",
       ink1: "#111111",
       ink2: "#555555",
@@ -34,7 +32,6 @@ defineTheme({
       "bg-page": String(p.paper),
       "bg-surface": String(p.surface),
       "bg-surface-hover": String(p.surfaceHover),
-      "bg-sunken": String(p.sunken),
       "bg-track": String(p.track),
 
       "bg-hover": "rgba(17, 17, 17, 0.05)",
@@ -93,7 +90,6 @@ defineTheme({
       surface: "#161616",
       // 实底控件 hover 档：bg-hover 6% 浅墨叠 surface 的不透明合成
       surfaceHover: "#232323",
-      sunken: "#000000",
       track: "#333333",
       ink1: "#ededed",
       ink2: "#a0a0a0",
@@ -104,7 +100,6 @@ defineTheme({
       "bg-page": String(p.paper),
       "bg-surface": String(p.surface),
       "bg-surface-hover": String(p.surfaceHover),
-      "bg-sunken": String(p.sunken),
       "bg-track": String(p.track),
 
       "bg-hover": "rgba(237, 237, 237, 0.06)",

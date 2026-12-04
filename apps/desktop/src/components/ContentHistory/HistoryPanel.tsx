@@ -84,7 +84,7 @@ export function HistoryPanel({
         </span>
       )}
       {row.source && (
-        <span className="bg-sunken text-ink-2 max-w-24 truncate rounded-full px-1.5 text-[10px] leading-4">
+        <span className="bg-hover text-ink-2 max-w-24 truncate rounded-full px-1.5 text-[10px] leading-4">
           {row.source}
         </span>
       )}

@@ -138,7 +138,7 @@ export function SchedulePanel() {
         </PanelAction>
       </PanelTitle>
       {data.events.length > 0 ? (
-        <div className="before:bg-sunken relative pl-3.5 before:absolute before:top-2.5 before:bottom-2.5 before:left-[3.5px] before:w-[1.5px] before:rounded-[1px] before:content-['']">
+        <div className="before:bg-line-1 relative pl-3.5 before:absolute before:top-2.5 before:bottom-2.5 before:left-[3.5px] before:w-[1.5px] before:rounded-[1px] before:content-['']">
           {data.events.map(event => (
             <button
               key={event.id}
@@ -181,7 +181,7 @@ function DeckRow({ deck, onClick }: { deck: ReviewDeckLite; onClick: () => void 
       })}
     >
       <span className="text-tau-meta w-[108px] truncate font-medium">{deck.name}</span>
-      <span className="bg-sunken flex h-[7px] flex-1 overflow-hidden rounded">
+      <span className="bg-track flex h-[7px] flex-1 overflow-hidden rounded">
         <i className="bg-warn" style={{ width: pct(deck.dueCount, deck.totalCards) }} />
         <i
           className="bg-accent opacity-80"

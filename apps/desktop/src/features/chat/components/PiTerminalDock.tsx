@@ -45,7 +45,7 @@ function TerminalView({ sessionId }: { sessionId: string }) {
     <>
       <div
         ref={container}
-        className="bg-sunken min-h-0 flex-1 overflow-hidden px-2 py-1.5"
+        className="bg-page min-h-0 flex-1 overflow-hidden px-2 py-1.5"
         // 按键全部交给 xterm（含 Esc），不触发页面级快捷键。
         onKeyDown={event => event.stopPropagation()}
       />

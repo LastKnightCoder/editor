@@ -681,7 +681,7 @@ function DownloadRow({
         <div className="text-tau-meta text-ink-2 mt-0.5 truncate">{meta}</div>
         {progress && (
           <div className="mt-2">
-            <div className="bg-sunken h-1.5 overflow-hidden rounded-full">
+            <div className="bg-track h-1.5 overflow-hidden rounded-full">
               <div
                 className="bg-accent h-full rounded-full transition-[width] duration-200"
                 style={{ width: `${Math.round(progress.percent)}%` }}

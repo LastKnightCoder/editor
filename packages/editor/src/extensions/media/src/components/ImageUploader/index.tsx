@@ -207,7 +207,7 @@ const ImageUploader: React.FC<ImageUploaderProps> = ({
     <div
       className={cn(
         showTabs &&
-          "flex items-center justify-center overflow-hidden rounded border border-dashed border-[var(--ed-border)] bg-[var(--ed-bg-sunken)] px-4 py-2 transition-colors hover:border-[var(--ed-accent)]"
+          "flex items-center justify-center overflow-hidden rounded border border-dashed border-[var(--ed-border)] bg-[var(--ed-bg-hover)] px-4 py-2 transition-colors hover:border-[var(--ed-accent)]"
       )}
     >
       {blockArea}

@@ -381,7 +381,7 @@ function ProgressBar({ value, total }: { value: number; total: number }) {
   const percent = total > 0 ? Math.min(100, (value / total) * 100) : 0;
   return (
     <div
-      className="bg-sunken h-1.5 overflow-hidden rounded-full"
+      className="bg-track h-1.5 overflow-hidden rounded-full"
       role="progressbar"
       aria-valuemin={0}
       aria-valuemax={total}

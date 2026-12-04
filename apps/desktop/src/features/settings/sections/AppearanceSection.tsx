@@ -433,12 +433,12 @@ function PageMarginPreview({ preset, lit }: { preset: PageMarginPreset; lit: boo
       <div
         className={clsx(
           "h-[7px] w-[58%] rounded-full transition-colors duration-[160ms]",
-          lit ? "bg-accent" : "bg-sunken"
+          lit ? "bg-accent" : "bg-track"
         )}
       />
-      <div className="bg-sunken h-[5px] w-full rounded-full" />
-      <div className="bg-sunken h-[5px] w-[90%] rounded-full" />
-      <div className="bg-sunken h-[5px] w-[74%] rounded-full" />
+      <div className="bg-track h-[5px] w-full rounded-full" />
+      <div className="bg-track h-[5px] w-[90%] rounded-full" />
+      <div className="bg-track h-[5px] w-[74%] rounded-full" />
     </div>
   );
 }
@@ -470,7 +470,7 @@ const railStyle = (t: SemanticTokens): CSSProperties => ({
   background: t["bg-surface"],
   borderColor: t["line-1"],
 });
-const barStyle = (t: SemanticTokens): CSSProperties => ({ background: t["bg-sunken"] });
+const barStyle = (t: SemanticTokens): CSSProperties => ({ background: t["bg-track"] });
 
 /** 单一明暗的迷你窗口：侧栏 + 两行文字 + accent 按钮（选中时用该配色的 accent 点亮） */
 function WindowPreview({ tokens, lit }: { tokens: SemanticTokens; lit: boolean }) {
@@ -487,7 +487,7 @@ function WindowPreview({ tokens, lit }: { tokens: SemanticTokens; lit: boolean }
       />
       <div
         className="absolute top-10 left-[52px] h-[10px] w-[42px] rounded-[4px] transition-colors duration-[160ms]"
-        style={{ background: lit ? tokens.accent : tokens["bg-sunken"] }}
+        style={{ background: lit ? tokens.accent : tokens["bg-track"] }}
       />
     </div>
   );
@@ -511,7 +511,7 @@ function SplitPreview({ theme, lit }: { theme: ThemeDefinition; lit: boolean }) 
         />
         <div
           className="absolute top-[46px] left-[24px] h-[8px] w-[20px] rounded-[3px] transition-colors duration-[160ms]"
-          style={{ background: lit ? light.accent : light["bg-sunken"] }}
+          style={{ background: lit ? light.accent : light["bg-track"] }}
         />
       </div>
       <div className="absolute inset-y-0 right-0 w-1/2" style={pageStyle(dark)}>
@@ -526,7 +526,7 @@ function SplitPreview({ theme, lit }: { theme: ThemeDefinition; lit: boolean }) 
         />
         <div
           className="absolute top-[46px] right-[24px] h-[8px] w-[20px] rounded-[3px] transition-colors duration-[160ms]"
-          style={{ background: lit ? dark.accent : dark["bg-sunken"] }}
+          style={{ background: lit ? dark.accent : dark["bg-track"] }}
         />
       </div>
     </>

@@ -18,7 +18,6 @@ defineTheme({
       surface: "#fdfcff",
       // 实底控件 hover 档：bg-hover 5% 墨叠 surface 的不透明合成（同暖纸口径）
       surfaceHover: "#f3f2f6",
-      sunken: "#dfdbea", // 凹陷底：page 之下一档
       track: "#dad5e6", // 控件轨道：与 thumb 拉开
       ink1: "#342d46",
       ink2: "#5f5775",
@@ -32,7 +31,6 @@ defineTheme({
       "bg-page": String(p.paper),
       "bg-surface": String(p.surface),
       "bg-surface-hover": String(p.surfaceHover),
-      "bg-sunken": String(p.sunken),
       "bg-track": String(p.track),
 
       "bg-hover": "rgba(52, 45, 70, 0.05)",
@@ -91,7 +89,6 @@ defineTheme({
       surface: "#242031",
       // 实底控件 hover 档：bg-hover 6% 墨叠 surface 的不透明合成（同暖纸口径）
       surfaceHover: "#302c3d",
-      sunken: "#0e0c15", // 凹陷底：page 之下一档
       track: "#3d374d", // 控件轨道：与 thumb 拉开
       ink1: "#e8e3f2",
       ink2: "#a59fb8",
@@ -105,7 +102,6 @@ defineTheme({
       "bg-page": String(p.paper),
       "bg-surface": String(p.surface),
       "bg-surface-hover": String(p.surfaceHover),
-      "bg-sunken": String(p.sunken),
       "bg-track": String(p.track),
 
       // 深色交互态：浅墨低透明叠层

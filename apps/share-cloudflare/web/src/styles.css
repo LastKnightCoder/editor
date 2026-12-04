@@ -175,10 +175,6 @@ button {
 .share-prose [data-slate-editor] h4 {
   scroll-margin-top: 32px;
 }
-/* 图片加载占位与元素提示沿用编辑器的 --ed-bg-sunken；分享页改为浅一档的表面色，不铺深色底 */
-.share-prose .tau-editor {
-  --ed-bg-sunken: var(--tau-bg-surface-hover);
-}
 
 /* ── 宽屏右侧静谧目录：贴纸页右缘外侧，不影响纸页居中 ── */
 .share-toc {

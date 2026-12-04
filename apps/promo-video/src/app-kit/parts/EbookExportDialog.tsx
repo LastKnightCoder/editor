@@ -49,7 +49,7 @@ function StepIndicator({ current }: { current: number }) {
               <span
                 className={clsx(
                   "grid size-[18px] place-items-center rounded-full text-[10.5px] font-semibold",
-                  active ? "bg-accent text-ink-inverse" : done ? "bg-accent-soft text-accent-text" : "bg-sunken text-ink-3"
+                  active ? "bg-accent text-ink-inverse" : done ? "bg-accent-soft text-accent-text" : "bg-hover text-ink-3"
                 )}
               >
                 {done ? <Check className="size-[11px]" strokeWidth={2.5} /> : index + 1}

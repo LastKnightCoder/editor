@@ -19,7 +19,6 @@
   --tau-bg-page: #f3eee2;
   --tau-bg-surface: #fffdf9;
   --tau-bg-surface-hover: #f6f3ef;
-  --tau-bg-sunken: #e7dbc8;
   --tau-bg-track: #e0d6c3;
 
   --tau-bg-hover: rgba(67, 57, 44, 0.05);
@@ -80,7 +79,6 @@
   --tau-bg-page: #221d16;
   --tau-bg-surface: #2e2820;
   --tau-bg-surface-hover: #39332b;
-  --tau-bg-sunken: #100d08;
   --tau-bg-track: #463d31;
 
   --tau-bg-hover: rgba(236, 226, 208, 0.06);
@@ -141,7 +139,6 @@
   --tau-bg-page: #edf2f8;
   --tau-bg-surface: #fcfdff;
   --tau-bg-surface-hover: #f2f3f6;
-  --tau-bg-sunken: #d6e0ec;
   --tau-bg-track: #d3dce8;
 
   --tau-bg-hover: rgba(45, 54, 68, 0.05);
@@ -202,7 +199,6 @@
   --tau-bg-page: #161c25;
   --tau-bg-surface: #1f2733;
   --tau-bg-surface-hover: #2b333f;
-  --tau-bg-sunken: #0b1017;
   --tau-bg-track: #37424f;
 
   --tau-bg-hover: rgba(227, 234, 244, 0.06);
@@ -263,7 +259,6 @@
   --tau-bg-page: #eef4ee;
   --tau-bg-surface: #fbfefb;
   --tau-bg-surface-hover: #f1f4f1;
-  --tau-bg-sunken: #d9e6da;
   --tau-bg-track: #d4dfd5;
 
   --tau-bg-hover: rgba(46, 61, 49, 0.05);
@@ -324,7 +319,6 @@
   --tau-bg-page: #151b18;
   --tau-bg-surface: #1e2521;
   --tau-bg-surface-hover: #2a312d;
-  --tau-bg-sunken: #0a0f0c;
   --tau-bg-track: #34403a;
 
   --tau-bg-hover: rgba(224, 234, 227, 0.06);
@@ -385,7 +379,6 @@
   --tau-bg-page: #f1f2e6;
   --tau-bg-surface: #fdfdf7;
   --tau-bg-surface-hover: #f2f2eb;
-  --tau-bg-sunken: #dfe2cc;
 
   --tau-bg-track: #d9dcc6;
 
@@ -447,7 +440,6 @@
   --tau-bg-page: #18190f;
   --tau-bg-surface: #222318;
   --tau-bg-surface-hover: #2d2e23;
-  --tau-bg-sunken: #0b0c06;
 
   --tau-bg-track: #3a3c2c;
 
@@ -509,7 +501,6 @@
   --tau-bg-page: #ebf3f2;
   --tau-bg-surface: #fbfefe;
   --tau-bg-surface-hover: #eff3f3;
-  --tau-bg-sunken: #d5e4e2;
 
   --tau-bg-track: #d0dedc;
 
@@ -571,7 +562,6 @@
   --tau-bg-page: #121a1a;
   --tau-bg-surface: #1b2424;
   --tau-bg-surface-hover: #273030;
-  --tau-bg-sunken: #070d0d;
 
   --tau-bg-track: #314040;
 
@@ -633,7 +623,6 @@
   --tau-bg-page: #f1eff6;
   --tau-bg-surface: #fdfcff;
   --tau-bg-surface-hover: #f3f2f6;
-  --tau-bg-sunken: #dfdbea;
   --tau-bg-track: #dad5e6;
 
   --tau-bg-hover: rgba(52, 45, 70, 0.05);
@@ -694,7 +683,6 @@
   --tau-bg-page: #1a1724;
   --tau-bg-surface: #242031;
   --tau-bg-surface-hover: #302c3d;
-  --tau-bg-sunken: #0e0c15;
   --tau-bg-track: #3d374d;
 
   --tau-bg-hover: rgba(232, 227, 242, 0.06);
@@ -755,7 +743,6 @@
   --tau-bg-page: #f9eef1;
   --tau-bg-surface: #fffafb;
   --tau-bg-surface-hover: #f6f0f1;
-  --tau-bg-sunken: #eddde2;
   --tau-bg-track: #e8d6dc;
 
   --tau-bg-hover: rgba(66, 45, 53, 0.05);
@@ -816,7 +803,6 @@
   --tau-bg-page: #1c1719;
   --tau-bg-surface: #271f23;
   --tau-bg-surface-hover: #332b2f;
-  --tau-bg-sunken: #100b0d;
   --tau-bg-track: #42363b;
 
   --tau-bg-hover: rgba(240, 226, 232, 0.06);
@@ -877,7 +863,6 @@
   --tau-bg-page: #f2f2f2;
   --tau-bg-surface: #ffffff;
   --tau-bg-surface-hover: #f3f3f3;
-  --tau-bg-sunken: #e0e0e0;
 
   --tau-bg-track: #d9d9d9;
 
@@ -939,7 +924,6 @@
   --tau-bg-page: #000000;
   --tau-bg-surface: #161616;
   --tau-bg-surface-hover: #232323;
-  --tau-bg-sunken: #000000;
 
   --tau-bg-track: #333333;
 
@@ -1001,7 +985,6 @@
   --tau-bg-page: #f5f4f0;
   --tau-bg-surface: #fcfbf8;
   --tau-bg-surface-hover: #f1f0ed;
-  --tau-bg-sunken: #e2e0da;
   --tau-bg-track: #dcdad3;
 
   --tau-bg-hover: rgba(31, 31, 29, 0.05);
@@ -1062,7 +1045,6 @@
   --tau-bg-page: #1a1a19;
   --tau-bg-surface: #232321;
   --tau-bg-surface-hover: #2f2f2c;
-  --tau-bg-sunken: #0d0d0c;
   --tau-bg-track: #393936;
 
   --tau-bg-hover: rgba(230, 228, 223, 0.06);

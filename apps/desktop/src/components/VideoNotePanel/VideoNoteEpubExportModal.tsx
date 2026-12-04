@@ -246,7 +246,7 @@ function StepIndicator({ current }: { current: Step }) {
                     ? "bg-accent text-ink-inverse"
                     : done
                       ? "bg-accent-soft text-accent-text"
-                      : "bg-sunken text-ink-3"
+                      : "bg-hover text-ink-3"
                 )}
               >
                 {done ? (
@@ -845,7 +845,7 @@ const VideoNoteEpubExportModal = (props: VideoNoteEpubExportModalProps) => {
           className={cn(
             "rounded-tau-md group relative aspect-[3/4] w-full overflow-hidden border outline-none focus-visible:shadow-[var(--tau-focus-ring)]",
             selectedCoverPreview
-              ? "border-line-1 bg-sunken"
+              ? "border-line-1 bg-hover"
               : "border-line-1 bg-hover hover:border-ink-3 border-dashed"
           )}
         >

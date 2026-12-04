@@ -1,0 +1,1259 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>bg-sunken 全量审计 · 现状 vs 调整后</title>
+<style>
+  /* ── 真实主题 Token（同步自 packages/themes/src/tokens.css）── */
+  [data-theme="paper"][data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2;
+    --bg-surface: #fffdf9;
+    --bg-surface-hover: #f6f3ef;
+    --bg-sunken: #e7dbc8;
+    --bg-track: #e0d6c3;
+    --bg-hover: rgba(67, 57, 44, 0.05);
+    --bg-press: rgba(67, 57, 44, 0.09);
+    --ink-1: #43392c;
+    --ink-2: #6a5c49;
+    --ink-3: #a89a85;
+    --ink-inv: #fff8ef;
+    --line-1: #e9e1d2;
+    --line-2: rgba(233, 225, 210, 0.55);
+    --accent: hsl(22 58% 42%);
+    --accent-soft: hsla(22, 58%, 42%, 0.12);
+    --accent-text: #a05236;
+    --ok: #61795f;
+    --warn: #a38c4d;
+    --warn-soft: #f6efd6;
+    --danger: #b0564d;
+    --danger-soft: #f6e3e0;
+    --info: #5c7d99;
+    --info-soft: #e2ebf3;
+    --tag-1: #61795f;
+    --tag-1-soft: #e5ede2;
+    --tag-3: #8a7aa6;
+    --shadow-card: 0 1px 2px rgba(120, 100, 70, 0.05), 0 10px 24px -14px rgba(120, 100, 70, 0.18);
+    --bar-bg: rgba(243, 238, 226, 0.88);
+  }
+
+  [data-theme="paper"][data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16;
+    --bg-surface: #2e2820;
+    --bg-surface-hover: #39332b;
+    --bg-sunken: #100d08;
+    --bg-track: #463d31;
+    --bg-hover: rgba(236, 226, 208, 0.06);
+    --bg-press: rgba(236, 226, 208, 0.11);
+    --ink-1: #ece2d0;
+    --ink-2: #a89a85;
+    --ink-3: #857768;
+    --ink-inv: #241a10;
+    --line-1: #3a3227;
+    --line-2: rgba(58, 50, 39, 0.55);
+    --accent: hsl(22 62% 65%);
+    --accent-soft: hsla(22, 62%, 65%, 0.16);
+    --accent-text: hsl(22 66% 70%);
+    --ok: #8cab87;
+    --warn: #c4a458;
+    --warn-soft: #302917;
+    --danger: #d97e66;
+    --danger-soft: #34201a;
+    --info: #83aecf;
+    --info-soft: #1e2a35;
+    --tag-1: #8cab87;
+    --tag-1-soft: #243023;
+    --tag-3: #a596c8;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+    --bar-bg: rgba(34, 29, 22, 0.88);
+  }
+
+  [data-theme="ocean"][data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #edf2f8;
+    --bg-surface: #fcfdff;
+    --bg-surface-hover: #f2f3f6;
+    --bg-sunken: #d6e0ec;
+    --bg-track: #d3dce8;
+    --bg-hover: rgba(45, 54, 68, 0.05);
+    --bg-press: rgba(45, 54, 68, 0.09);
+    --ink-1: #2d3644;
+    --ink-2: #56637a;
+    --ink-3: #a6b1c2;
+    --ink-inv: #f7faff;
+    --line-1: #dde5ef;
+    --line-2: rgba(221, 229, 239, 0.55);
+    --accent: hsl(214 50% 44%);
+    --accent-soft: hsla(214, 50%, 44%, 0.12);
+    --accent-text: #35659f;
+    --ok: #527f63;
+    --warn: #97894e;
+    --warn-soft: #f3eed6;
+    --danger: #b4555b;
+    --danger-soft: #f5e3e4;
+    --info: #4d6f9e;
+    --info-soft: #dfe9f5;
+    --tag-1: #527f63;
+    --tag-1-soft: #e2eee6;
+    --tag-3: #7f74a8;
+    --shadow-card: 0 1px 2px rgba(60, 80, 120, 0.06), 0 10px 24px -14px rgba(60, 80, 120, 0.2);
+    --bar-bg: rgba(237, 242, 248, 0.88);
+  }
+
+  [data-theme="ocean"][data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #161c25;
+    --bg-surface: #1f2733;
+    --bg-surface-hover: #2b333f;
+    --bg-sunken: #0b1017;
+    --bg-track: #37424f;
+    --bg-hover: rgba(227, 234, 244, 0.06);
+    --bg-press: rgba(227, 234, 244, 0.11);
+    --ink-1: #e3eaf4;
+    --ink-2: #9aa7b9;
+    --ink-3: #748196;
+    --ink-inv: #0f1722;
+    --line-1: #2c3542;
+    --line-2: rgba(44, 53, 66, 0.55);
+    --accent: hsl(214 62% 66%);
+    --accent-soft: hsla(214, 62%, 66%, 0.16);
+    --accent-text: hsl(214 70% 72%);
+    --ok: #82b394;
+    --warn: #c9b36a;
+    --warn-soft: #2e2a1a;
+    --danger: #e0848a;
+    --danger-soft: #36202a;
+    --info: #86abd9;
+    --info-soft: #1c2838;
+    --tag-1: #82b394;
+    --tag-1-soft: #1f2e26;
+    --tag-3: #a79ad6;
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 10px 24px -14px rgba(0, 0, 0, 0.5);
+    --bar-bg: rgba(22, 28, 37, 0.88);
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", system-ui, sans-serif;
+    background: var(--bg-page);
+    color: var(--ink-1);
+    font-size: 13.5px;
+    line-height: 1.55;
+    padding-bottom: 80px;
+    -webkit-font-smoothing: antialiased;
+  }
+  code, pre, kbd, .mono {
+    font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  }
+
+  /* ── 顶栏 ── */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 10px 24px;
+    background: var(--bar-bg);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line-1);
+  }
+  .topbar h1 { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--ink-1); }
+  .topbar .sep { color: var(--ink-3); font-size: 12px; }
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 9px;
+    background: var(--bg-hover);
+    border: 1px solid var(--line-1);
+    gap: 2px;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background .15s, color .15s;
+  }
+  .seg button:hover { color: var(--ink-1); }
+  .seg button.active {
+    background: var(--bg-surface);
+    color: var(--ink-1);
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+  .nav-links { display: flex; gap: 10px; margin-left: auto; font-size: 12px; }
+  .nav-links a {
+    color: var(--ink-2);
+    text-decoration: none;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--bg-hover);
+  }
+  .nav-links a:hover { color: var(--ink-1); }
+
+  /* ── 主体容器 ── */
+  .wrap {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 24px 24px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  /* ── 表面色阶对照条 ── */
+  .swatch-bar {
+    background: var(--bg-surface);
+    border: 1px solid var(--line-1);
+    border-radius: 14px;
+    padding: 16px 18px;
+    box-shadow: var(--shadow-card);
+  }
+  .swatch-bar-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .swatch-bar-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
+  .swatch-bar-head p { margin: 0; font-size: 12px; color: var(--ink-2); }
+  .swatches {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 820px) { .swatches { grid-template-columns: repeat(3, 1fr); } }
+  .swatch {
+    border: 1px solid var(--line-1);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--bg-page);
+  }
+  .swatch.highlight { border-color: var(--danger); }
+  .swatch-chip {
+    height: 44px;
+    display: flex;
+    align-items: flex-end;
+    padding: 5px 8px;
+    font-size: 11px;
+    color: var(--ink-2);
+  }
+  .swatch-meta {
+    background: var(--bg-surface);
+    padding: 7px 9px;
+    border-top: 1px solid var(--line-2);
+  }
+  .swatch-meta .name { font-size: 11.5px; font-weight: 600; display: block; }
+  .swatch-meta .role { font-size: 11px; color: var(--ink-3); display: block; margin-top: 1px; }
+
+  /* ── 章节标题 ── */
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: -10px;
+    padding: 8px 2px 0;
+    scroll-margin-top: 64px;
+  }
+  .sec-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .sec-head span { font-size: 12px; color: var(--ink-3); }
+
+  /* ── 对比卡片 ── */
+  .case {
+    background: var(--bg-surface);
+    border: 1px solid var(--line-1);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: var(--shadow-card);
+  }
+  .case-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--line-2);
+    flex-wrap: wrap;
+  }
+  .case-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .case-num {
+    display: inline-grid;
+    place-items: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 6px;
+    background: var(--bg-hover);
+    color: var(--ink-2);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .case-file { font-size: 11.5px; color: var(--ink-3); font-weight: 400; }
+  .case-change { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink-2); }
+  .tok {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-size: 11px;
+    border: 1px solid var(--line-1);
+    background: var(--bg-page);
+  }
+  .tok.old { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
+  .tok.new { color: var(--ok); background: var(--bg-hover); border-color: var(--line-1); }
+
+  .compare { display: grid; grid-template-columns: 1fr 1fr; }
+  @media (max-width: 860px) { .compare { grid-template-columns: 1fr; } }
+  .pane {
+    padding: 18px 20px 20px;
+    background: var(--bg-page);
+    position: relative;
+  }
+  .pane + .pane { border-left: 1px solid var(--line-1); }
+  .pane.on-surface { background: var(--bg-surface); }
+  .pane-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-3);
+    margin-bottom: 12px;
+  }
+  .pane-tag i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+  .pane-tag.before i { background: var(--danger); }
+  .pane-tag.after i { background: var(--ok); }
+  .case-foot {
+    padding: 10px 18px;
+    border-top: 1px solid var(--line-2);
+    font-size: 12px;
+    color: var(--ink-2);
+    background: var(--bg-surface);
+  }
+
+  /* ── 第一组组件样式 ── */
+  .dialog-box {
+    background: var(--bg-surface);
+    border: 1px solid var(--line-1);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .ref-row { display: flex; gap: 8px; align-items: center; }
+  .ref-slot {
+    width: 68px; height: 68px; border-radius: 8px; border: 1px solid var(--line-1);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 3px; font-size: 10.5px; color: var(--ink-3); overflow: hidden;
+  }
+  .ref-slot.img { background: linear-gradient(135deg, #d7b79e 0%, #c88d6a 60%, #9b6a55 100%); color: #fff; font-weight: 500; }
+  .ref-slot.is-sunken { background: var(--bg-sunken); }
+  .ref-slot.is-fixed { background: var(--bg-hover); border-style: dashed; }
+
+  .gen-stage {
+    min-height: 116px; border-radius: 10px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 8px; padding: 16px; font-size: 12px; color: var(--ink-3);
+  }
+  .gen-stage.is-sunken { background: var(--bg-sunken); }
+  .gen-stage.is-fixed { background: var(--bg-hover); border: 1px solid var(--line-2); }
+  .spinner {
+    width: 18px; height: 18px; border-radius: 50%;
+    border: 2px solid var(--line-1); border-top-color: var(--accent);
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .editor-paper {
+    background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 10px;
+    padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .ed-p { margin: 0; font-size: 13px; color: var(--ink-1); }
+  .ed-uploader {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 6px; padding: 16px; border-radius: 8px; border: 1px dashed var(--line-1);
+    color: var(--ink-2); font-size: 12px;
+  }
+  .ed-uploader.is-sunken { background: var(--bg-sunken); }
+  .ed-uploader.is-fixed { background: var(--bg-hover); }
+  .ed-guard {
+    display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+    border-radius: 8px; border: 1px dashed var(--line-1); font-size: 12px; color: var(--ink-3);
+  }
+  .ed-guard .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
+  .ed-guard.is-sunken { background: var(--bg-sunken); }
+  .ed-guard.is-fixed { background: var(--bg-hover); }
+
+  .err-card { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 12px; padding: 14px 16px; }
+  .err-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+  .err-badge {
+    width: 22px; height: 22px; border-radius: 50%; background: var(--danger-soft);
+    color: var(--danger); display: grid; place-items: center; font-size: 12px; font-weight: 700;
+  }
+  .err-pre {
+    margin: 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line-1);
+    color: var(--ink-2); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-all;
+  }
+  .err-pre.is-sunken { background: var(--bg-sunken); }
+  .err-pre.is-fixed { background: var(--bg-page); }
+
+  .walk-col { display: flex; flex-direction: column; gap: 8px; max-width: 300px; }
+  .walk-lbl { font-size: 11.5px; color: var(--ink-3); }
+  .skel-card { height: 46px; border-radius: 10px; animation: pulse 1.8s ease-in-out infinite; }
+  .skel-card.is-sunken { background: var(--bg-sunken); }
+  .skel-card.is-fixed { background: var(--bg-hover); border: 1px solid var(--line-2); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.48; } }
+  .jump-btn {
+    margin-top: 4px; height: 36px; border-radius: 10px; border: 1px dashed var(--line-1);
+    background: transparent; color: var(--ink-2); font: inherit; font-size: 12.5px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .kbd { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; color: var(--ink-3); }
+  .kbd.is-sunken { background: var(--bg-sunken); }
+  .kbd.is-fixed { background: var(--bg-hover); border: 1px solid var(--line-1); }
+
+  .hist-panel { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 12px; overflow: hidden; max-width: 340px; }
+  .hist-row { padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--line-2); }
+  .hist-row:last-child { border-bottom: 0; }
+  .hist-top { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+  .hist-time { font-size: 11px; color: var(--ink-3); margin-left: auto; }
+  .pill { display: inline-flex; align-items: center; padding: 0 7px; height: 18px; border-radius: 999px; font-size: 10.5px; }
+  .pill.info { background: var(--info-soft); color: var(--info); }
+  .pill.is-sunken { background: var(--bg-sunken); color: var(--ink-2); }
+  .pill.is-fixed { background: var(--bg-hover); color: var(--ink-2); }
+
+  .epub-wrap { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
+  .stepper { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+  .step { display: flex; align-items: center; gap: 6px; color: var(--ink-3); }
+  .step.on { color: var(--ink-1); font-weight: 500; }
+  .step-dot { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 10.5px; font-weight: 600; }
+  .step-dot.done { background: var(--accent-soft); color: var(--accent-text); }
+  .step-dot.active { background: var(--accent); color: var(--ink-inv); }
+  .step-dot.is-sunken { background: var(--bg-sunken); color: var(--ink-3); }
+  .step-dot.is-fixed { background: var(--bg-hover); color: var(--ink-2); }
+  .step-line { width: 16px; height: 1px; background: var(--line-1); }
+  .cover-box { width: 92px; aspect-ratio: 3/4; border-radius: 8px; border: 1px solid var(--line-1); display: flex; align-items: center; justify-content: center; padding: 8px; }
+  .cover-box.is-sunken { background: var(--bg-sunken); }
+  .cover-box.is-fixed { background: var(--bg-hover); }
+  .cover-thumb { width: 100%; height: 62%; border-radius: 4px; background: linear-gradient(135deg, #c6865c, #8c5c47); display: grid; place-items: center; color: #fff8ef; font-size: 10px; }
+
+  .pi-card { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .pi-row { display: flex; align-items: center; gap: 10px; }
+  .pi-avatar { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--ink-2); flex: none; }
+  .pi-avatar.is-sunken { background: var(--bg-sunken); }
+  .pi-avatar.is-fixed { background: var(--bg-hover); }
+  .pi-hints { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pi-chip { padding: 2px 8px; border-radius: 6px; font-size: 11px; color: var(--ink-2); }
+  .pi-chip.is-sunken { background: var(--bg-sunken); }
+  .pi-chip.is-fixed { background: var(--bg-hover); }
+  .pi-log { margin: 0; padding: 8px 10px; border-radius: 7px; font-size: 11px; color: var(--ink-2); }
+  .pi-log.is-sunken { background: var(--bg-sunken); }
+  .pi-log.is-fixed { background: var(--bg-page); border: 1px solid var(--line-1); }
+
+  .lines-demo { display: flex; flex-direction: column; gap: 14px; }
+  .group-head { display: flex; align-items: baseline; gap: 8px; }
+  .group-head b { font-size: 13px; color: var(--ink-2); }
+  .group-head small { font-size: 11px; color: var(--ink-3); }
+  .group-line { height: 1px; flex: 1; align-self: center; }
+  .group-line.is-sunken { background: var(--bg-sunken); opacity: 0.6; }
+  .group-line.is-fixed { background: var(--line-1); }
+  .timeline {
+    position: relative; display: flex; flex-direction: column; gap: 6px;
+    background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 10px;
+    padding: 12px 14px 12px 24px;
+  }
+  .timeline::before { content: ""; position: absolute; left: 13px; top: 16px; bottom: 16px; width: 1.5px; border-radius: 1px; }
+  .timeline.is-sunken::before { background: var(--bg-sunken); }
+  .timeline.is-fixed::before { background: var(--line-1); }
+  .tl-item { display: flex; gap: 10px; font-size: 12.5px; }
+  .tl-item span:first-child { color: var(--ink-3); font-size: 11.5px; width: 42px; }
+
+  .cblock { padding: 18px; border-radius: 10px; font-size: 13px; color: var(--ink-1); }
+  .cblock.is-sunken { background: var(--bg-sunken); }
+  .cblock.is-fixed { background: transparent; border: 1px solid var(--line-1); }
+
+  /* ── 第二组（原拟保留项）对比样式 ── */
+  .prog-panel {
+    background: var(--bg-surface);
+    border: 1px solid var(--line-1);
+    border-radius: 12px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .prog-row { display: flex; flex-direction: column; gap: 5px; }
+  .prog-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); }
+  .prog-meta small { color: var(--ink-3); font-size: 11.5px; }
+  .prog-track { height: 7px; border-radius: 999px; overflow: hidden; display: flex; }
+  .prog-track.sm { height: 5px; }
+  .prog-track.is-sunken { background: var(--bg-sunken); }
+  .prog-track.is-track { background: var(--bg-track); }
+
+  .dock-frame {
+    background: var(--bg-surface);
+    border: 1px solid var(--line-1);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .dock-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--line-1);
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .dock-term {
+    padding: 12px 14px;
+    font-size: 11.5px;
+    line-height: 1.65;
+    color: var(--ink-1);
+  }
+  .dock-term .dim { color: var(--ink-3); }
+  .dock-term .ok { color: var(--ok); }
+  .dock-term.is-sunken { background: var(--bg-sunken); }
+  .dock-term.is-page { background: var(--bg-page); }
+
+  .mini-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .mini-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--line-1);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .mini-card small { font-size: 11px; color: var(--ink-3); }
+  .mini-win {
+    height: 76px;
+    border-radius: 7px;
+    background: var(--bg-page);
+    border: 1px solid var(--line-1);
+    position: relative;
+    overflow: hidden;
+  }
+  .mini-rail {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 32px;
+    background: var(--bg-surface);
+    border-right: 1px solid var(--line-1);
+  }
+  .mini-bar {
+    position: absolute;
+    left: 42px;
+    height: 6px;
+    border-radius: 99px;
+  }
+  .mini-btn {
+    position: absolute;
+    left: 42px;
+    top: 46px;
+    width: 38px;
+    height: 9px;
+    border-radius: 3px;
+  }
+  .mini-page-lines {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 22px;
+  }
+  .mini-line { height: 5px; border-radius: 99px; }
+  .is-sunken-fill { background: var(--bg-sunken); }
+  .is-track-fill { background: var(--bg-track); }
+
+  /* Kanban scrollbar */
+  .kb-box {
+    background: var(--bg-surface);
+    border: 1px solid var(--line-1);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .kb-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .kb-col {
+    height: 44px;
+    border-radius: 7px;
+    background: var(--bg-page);
+    border: 1px solid var(--line-2);
+    padding: 6px 8px;
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+  .sb-row { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--ink-3); }
+  .sb-rail { flex: 1; height: 6px; border-radius: 99px; background: var(--bg-page); padding: 1px; }
+  .sb-thumb { height: 4px; width: 42%; border-radius: 99px; }
+  .sb-thumb.normal { background: var(--bg-track); }
+  .sb-thumb.hover-sunken { background: var(--bg-sunken); }
+  .sb-thumb.hover-ink3 { background: var(--ink-3); opacity: 0.65; }
+
+  /* Mermaid Gantt */
+  .gantt-box {
+    background: var(--bg-surface);
+    border: 1px solid var(--line-1);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .g-row { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink-2); }
+  .g-lane { position: relative; height: 22px; border-left: 1px solid var(--line-2); }
+  .g-bar {
+    position: absolute;
+    top: 2px;
+    height: 18px;
+    border-radius: 4px;
+    padding: 0 7px;
+    font-size: 10.5px;
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--line-1);
+    color: var(--ink-1);
+  }
+  .g-bar.active { background: var(--tag-1-soft); border-color: var(--tag-1); }
+  .g-bar.todo { background: var(--accent-soft); border-color: var(--accent); }
+  .g-bar.done-sunken { background: var(--bg-sunken); border-color: var(--line-1); }
+  .g-bar.done-fixed { background: var(--bg-surface-hover); border-color: var(--line-1); color: var(--ink-2); }
+
+  /* Export backdrop */
+  .export-stage {
+    border-radius: 12px;
+    padding: 20px;
+    display: flex;
+    justify-content: center;
+    border: 1px solid var(--line-2);
+  }
+  .export-stage.old-light {
+    background:
+      radial-gradient(110% 80% at 0% 0%, color-mix(in srgb, var(--accent) 22%, var(--bg-page)) 0%, transparent 62%),
+      radial-gradient(100% 80% at 100% 100%, color-mix(in srgb, var(--tag-3) 24%, var(--bg-page)) 0%, transparent 65%),
+      var(--bg-sunken);
+  }
+  [data-mode="dark"] .export-stage.old-light {
+    background:
+      radial-gradient(110% 80% at 0% 0%, color-mix(in srgb, var(--accent) 26%, var(--bg-sunken)) 0%, transparent 62%),
+      radial-gradient(100% 80% at 100% 100%, color-mix(in srgb, var(--tag-3) 22%, var(--bg-sunken)) 0%, transparent 65%),
+      color-mix(in srgb, var(--bg-page) 70%, var(--bg-sunken));
+  }
+  .export-stage.new-bg {
+    background:
+      radial-gradient(110% 80% at 0% 0%, color-mix(in srgb, var(--accent) 18%, var(--bg-page)) 0%, transparent 62%),
+      radial-gradient(100% 80% at 100% 100%, color-mix(in srgb, var(--tag-3) 20%, var(--bg-page)) 0%, transparent 65%),
+      var(--bg-page);
+  }
+  .export-paper {
+    background: var(--bg-surface);
+    border-radius: 10px;
+    padding: 14px 16px;
+    width: 82%;
+    box-shadow: var(--shadow-card);
+    border: 1px solid var(--line-2);
+  }
+  .export-paper h5 { margin: 0 0 4px; font-size: 13px; }
+  .export-paper p { margin: 0; font-size: 11.5px; color: var(--ink-2); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <h1>bg-sunken 全量审计 · 现状 vs 调整后</h1>
+  <span class="sep">主题</span>
+  <div class="seg" id="themeSeg">
+    <button data-t="paper" data-m="light" class="active">暖纸 · 浅</button>
+    <button data-t="paper" data-m="dark">暖纸 · 深</button>
+    <button data-t="ocean" data-m="light">海盐 · 浅</button>
+    <button data-t="ocean" data-m="dark">海盐 · 深</button>
+  </div>
+  <nav class="nav-links">
+    <a href="#sec-1">一、明显偏重（9 处）</a>
+    <a href="#sec-2">二、原拟保留（6 类，同样给调整对照）</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <!-- 表面色阶 -->
+  <section class="swatch-bar">
+    <div class="swatch-bar-head">
+      <h2>当前主题表面色阶对照</h2>
+      <p>如果把第二组 6 类也改掉，整个应用就不再强依赖 <code>bg-sunken</code> 这个极深色档了</p>
+    </div>
+    <div class="swatches">
+      <div class="swatch">
+        <div class="swatch-chip" style="background:var(--bg-surface)">卡片/纸面</div>
+        <div class="swatch-meta"><span class="name mono">bg-surface</span><span class="role" data-val="--bg-surface"></span></div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-chip" style="background:var(--bg-page)">页面底</div>
+        <div class="swatch-meta"><span class="name mono">bg-page</span><span class="role" data-val="--bg-page"></span></div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-chip" style="background:var(--bg-surface);position:relative"><span style="position:absolute;inset:0;background:var(--bg-hover)"></span><span style="position:relative">淡墨叠层</span></div>
+        <div class="swatch-meta"><span class="name mono">bg-hover</span><span class="role" data-val="--bg-hover"></span></div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-chip" style="background:var(--line-1)">细描边/线</div>
+        <div class="swatch-meta"><span class="name mono">line-1</span><span class="role" data-val="--line-1"></span></div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-chip" style="background:var(--bg-track)">控件轨道</div>
+        <div class="swatch-meta"><span class="name mono">bg-track</span><span class="role" data-val="--bg-track"></span></div>
+      </div>
+      <div class="swatch highlight">
+        <div class="swatch-chip" style="background:var(--bg-sunken)">沉底/凹槽</div>
+        <div class="swatch-meta"><span class="name mono">bg-sunken</span><span class="role" data-val="--bg-sunken"></span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════════ 第一组 ═══════════════════ -->
+  <div class="sec-head" id="sec-1">
+    <h2>一、明显偏重的 9 处</h2>
+    <span>左：现状（bg-sunken） · 右：建议调整后</span>
+  </div>
+
+  <!-- 1 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title"><span class="case-num">1</span>AI 生图面板 · 参考图空槽 & 生成预览区 <span class="case-file mono">AIImagePanel.tsx</span></div>
+      <div class="case-change"><span class="tok old mono">bg-sunken</span> → <span class="tok new mono">bg-hover + border-line-2</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状</div>
+        <div class="dialog-box">
+          <div class="ref-row">
+            <div class="ref-slot img">参考 1</div>
+            <div class="ref-slot is-sunken">无参考图</div>
+          </div>
+          <div class="gen-stage is-sunken"><div class="spinner"></div><span>正在生成图片…</span></div>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后</div>
+        <div class="dialog-box">
+          <div class="ref-row">
+            <div class="ref-slot img">参考 1</div>
+            <div class="ref-slot is-fixed">无参考图</div>
+          </div>
+          <div class="gen-stage is-fixed"><div class="spinner"></div><span>正在生成图片…</span></div>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 2 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title"><span class="case-num">2</span>编辑器内 · 图片上传框 & 未知块占位 <span class="case-file mono">ImageUploader / ElementGuard</span></div>
+      <div class="case-change"><span class="tok old mono">--ed-bg-sunken</span> → <span class="tok new mono">bg-hover</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状</div>
+        <div class="editor-paper">
+          <p class="ed-p">这是一段正在书写的正文内容，下面插入了图片上传器与降级占位：</p>
+          <div class="ed-uploader is-sunken"><span>点击上传图片，或拖拽文件到这里</span></div>
+          <div class="ed-guard is-sunken"><span class="dot"></span><span>此内容需要对应插件才能展示</span></div>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后</div>
+        <div class="editor-paper">
+          <p class="ed-p">这是一段正在书写的正文内容，下面插入了图片上传器与降级占位：</p>
+          <div class="ed-uploader is-fixed"><span>点击上传图片，或拖拽文件到这里</span></div>
+          <div class="ed-guard is-fixed"><span class="dot"></span><span>此内容需要对应插件才能展示</span></div>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 3 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title"><span class="case-num">3</span>错误详情日志块 <span class="case-file mono">ErrorState/index.tsx</span></div>
+      <div class="case-change"><span class="tok old mono">bg-sunken</span> → <span class="tok new mono">bg-page + border-line-1</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状</div>
+        <div class="err-card">
+          <div class="err-head"><span class="err-badge">!</span>加载失败 · 展开错误详情</div>
+          <pre class="err-pre is-sunken">Error: SQLITE_BUSY: database is locked
+  at invokeIpc (ipc.ts:48:11)</pre>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后</div>
+        <div class="err-card">
+          <div class="err-head"><span class="err-badge">!</span>加载失败 · 展开错误详情</div>
+          <pre class="err-pre is-fixed">Error: SQLITE_BUSY: database is locked
+  at invokeIpc (ipc.ts:48:11)</pre>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 4 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title"><span class="case-num">4</span>漫游页 · 关联骨架卡片 & Space 快捷键 <span class="case-file mono">WalkForks / QueryRowDetailBody</span></div>
+      <div class="case-change"><span class="tok old mono">bg-sunken</span> → <span class="tok new mono">bg-hover (+ border-line-1)</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状</div>
+        <div class="walk-col">
+          <div class="walk-lbl">相关岔路</div>
+          <div class="skel-card is-sunken"></div>
+          <div class="skel-card is-sunken"></div>
+          <button class="jump-btn" type="button">换一篇看看 <kbd class="kbd is-sunken mono">Space</kbd></button>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后</div>
+        <div class="walk-col">
+          <div class="walk-lbl">相关岔路</div>
+          <div class="skel-card is-fixed"></div>
+          <div class="skel-card is-fixed"></div>
+          <button class="jump-btn" type="button">换一篇看看 <kbd class="kbd is-fixed mono">Space</kbd></button>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 5 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title"><span class="case-num">5</span>编辑历史 · 来源胶囊标签 <span class="case-file mono">HistoryPanel.tsx</span></div>
+      <div class="case-change"><span class="tok old mono">bg-sunken</span> → <span class="tok new mono">bg-hover</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状</div>
+        <div class="hist-panel">
+          <div class="hist-row">
+            <div class="hist-top"><strong>整理了第三节结构</strong><span class="hist-time">14:22</span></div>
+            <div style="display:flex;gap:6px"><span class="pill is-sunken">AI 助手</span></div>
+          </div>
+          <div class="hist-row">
+            <div class="hist-top"><strong>恢复到昨日版本</strong><span class="hist-time">昨天</span></div>
+            <div style="display:flex;gap:6px"><span class="pill info">恢复 #12</span><span class="pill is-sunken">桌面端</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后</div>
+        <div class="hist-panel">
+          <div class="hist-row">
+            <div class="hist-top"><strong>整理了第三节结构</strong><span class="hist-time">14:22</span></div>
+            <div style="display:flex;gap:6px"><span class="pill is-fixed">AI 助手</span></div>
+          </div>
+          <div class="hist-row">
+            <div class="hist-top"><strong>恢复到昨日版本</strong><span class="hist-time">昨天</span></div>
+            <div style="display:flex;gap:6px"><span class="pill info">恢复 #12</span><span class="pill is-fixed">桌面端</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 6 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title"><span class="case-num">6</span>EPUB 导出 · 步骤圆点 & 封面衬底 <span class="case-file mono">VideoNoteEpubExportModal.tsx</span></div>
+      <div class="case-change"><span class="tok old mono">bg-sunken</span> → <span class="tok new mono">bg-hover</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状</div>
+        <div class="epub-wrap">
+          <div class="stepper">
+            <span class="step"><span class="step-dot done">✓</span>选章节</span><span class="step-line"></span>
+            <span class="step on"><span class="step-dot active">2</span>排样式</span><span class="step-line"></span>
+            <span class="step"><span class="step-dot is-sunken">3</span>导出</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="cover-box is-sunken"><div class="cover-thumb">16:9 封面</div></div>
+            <span style="font-size:12px;color:var(--ink-3)">非 3:4 封面留白处露底</span>
+          </div>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后</div>
+        <div class="epub-wrap">
+          <div class="stepper">
+            <span class="step"><span class="step-dot done">✓</span>选章节</span><span class="step-line"></span>
+            <span class="step on"><span class="step-dot active">2</span>排样式</span><span class="step-line"></span>
+            <span class="step"><span class="step-dot is-fixed">3</span>导出</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="cover-box is-fixed"><div class="cover-thumb">16:9 封面</div></div>
+            <span style="font-size:12px;color:var(--ink-3)">与空态一致，柔和过渡</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 7 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title"><span class="case-num">7</span>Pi 扩展管理 · 图标底 / 快捷提示 / 安装日志 <span class="case-file mono">tau-plugin-pi-extensions</span></div>
+      <div class="case-change"><span class="tok old mono">--tau-bg-sunken</span> → <span class="tok new mono">--tau-bg-hover / --tau-bg-page</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状</div>
+        <div class="pi-card">
+          <div class="pi-hints"><span class="pi-chip is-sunken mono">@tau/ext-search</span><span class="pi-chip is-sunken mono">github:user/pi-tool</span></div>
+          <div class="pi-row">
+            <div class="pi-avatar is-sunken">⌘</div>
+            <div><div style="font-weight:500">pi-web-search</div><div style="font-size:11.5px;color:var(--ink-3)">已启用 · 工具扩展</div></div>
+          </div>
+          <pre class="pi-log is-sunken">Installing @tau/pi-web-search... done in 1.4s</pre>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后</div>
+        <div class="pi-card">
+          <div class="pi-hints"><span class="pi-chip is-fixed mono">@tau/ext-search</span><span class="pi-chip is-fixed mono">github:user/pi-tool</span></div>
+          <div class="pi-row">
+            <div class="pi-avatar is-fixed">⌘</div>
+            <div><div style="font-weight:500">pi-web-search</div><div style="font-size:11.5px;color:var(--ink-3)">已启用 · 工具扩展</div></div>
+          </div>
+          <pre class="pi-log is-fixed">Installing @tau/pi-web-search... done in 1.4s</pre>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 8 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title"><span class="case-num">8</span>卡片墙分组线 & 首页日程时间轴竖线 <span class="case-file mono">CardWallList / TodayPanels</span></div>
+      <div class="case-change"><span class="tok old mono">bg-sunken</span> → <span class="tok new mono">bg-line-1</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状</div>
+        <div class="lines-demo">
+          <div class="group-head"><b>今天</b><small>4 张卡片</small><span class="group-line is-sunken"></span></div>
+          <div class="timeline is-sunken">
+            <div class="tl-item"><span class="mono">09:30</span><span>设计评审：表面色阶收敛</span></div>
+            <div class="tl-item"><span class="mono">14:00</span><span>整理阅读笔记与卡片</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后</div>
+        <div class="lines-demo">
+          <div class="group-head"><b>今天</b><small>4 张卡片</small><span class="group-line is-fixed"></span></div>
+          <div class="timeline is-fixed">
+            <div class="tl-item"><span class="mono">09:30</span><span>设计评审：表面色阶收敛</span></div>
+            <div class="tl-item"><span class="mono">14:00</span><span>整理阅读笔记与卡片</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- 9 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title"><span class="case-num">9</span>自定义块插件 · 新建块默认舞台 <span class="case-file mono">tau-plugin-custom-block/insert.ts</span></div>
+      <div class="case-change"><span class="tok old mono">bg-sunken</span> → <span class="tok new mono">透明 + border-line-1</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane on-surface"><div class="pane-tag before"><i></i>现状</div><div class="cblock is-sunken">新插入的自定义 React 块默认铺满 <code>bg-sunken</code></div></div>
+      <div class="pane on-surface"><div class="pane-tag after"><i></i>调整后</div><div class="cblock is-fixed">默认透明 + 细描边，不喧宾夺主</div></div>
+    </div>
+  </article>
+
+  <!-- ═══════════════════ 第二组（原拟保留项全量对照）═══════════════════ -->
+  <div class="sec-head" id="sec-2" style="margin-top:12px">
+    <h2>二、原拟保留的 6 类用法（全部逐项给现状 vs 调整后）</h2>
+    <span>切「暖纸 · 深」能看到其中几处其实问题很大（比如缩略图黑条、滚动条 hover 变黑、甘特图黑块）</span>
+  </div>
+
+  <!-- 10: 进度条轨道 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title">
+        <span class="case-num">10</span>
+        所有细进度条轨道（共 8 处）
+        <span class="case-file mono">TodayPanels / Settings×4 / VideoLoader / ContextUsageRing / ToolCard</span>
+      </div>
+      <div class="case-change"><span class="tok old mono">bg-sunken</span> → <span class="tok new mono">bg-track</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状（bg-sunken）</div>
+        <div class="prog-panel">
+          <div class="prog-row">
+            <div class="prog-meta"><span>复习卡 · 英语词汇</span><small class="mono">12 待复习</small></div>
+            <div class="prog-track is-sunken">
+              <i style="width:22%;background:var(--warn)"></i>
+              <i style="width:28%;background:var(--accent);opacity:.85"></i>
+              <i style="width:20%;background:var(--ok);opacity:.65"></i>
+            </div>
+          </div>
+          <div class="prog-row">
+            <div class="prog-meta"><span>模型下载进度（设置页 / 视频加载）</span><small class="mono">64%</small></div>
+            <div class="prog-track sm is-sunken"><i style="width:64%;background:var(--accent)"></i></div>
+          </div>
+          <div class="prog-row">
+            <div class="prog-meta"><span>上下文用量（ChatComposer）</span><small class="mono">42k / 128k</small></div>
+            <div class="prog-track sm is-sunken"><i style="width:33%;background:var(--ok)"></i></div>
+          </div>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后（bg-track）</div>
+        <div class="prog-panel">
+          <div class="prog-row">
+            <div class="prog-meta"><span>复习卡 · 英语词汇</span><small class="mono">12 待复习</small></div>
+            <div class="prog-track is-track">
+              <i style="width:22%;background:var(--warn)"></i>
+              <i style="width:28%;background:var(--accent);opacity:.85"></i>
+              <i style="width:20%;background:var(--ok);opacity:.65"></i>
+            </div>
+          </div>
+          <div class="prog-row">
+            <div class="prog-meta"><span>模型下载进度（设置页 / 视频加载）</span><small class="mono">64%</small></div>
+            <div class="prog-track sm is-track"><i style="width:64%;background:var(--accent)"></i></div>
+          </div>
+          <div class="prog-row">
+            <div class="prog-meta"><span>上下文用量（ChatComposer）</span><small class="mono">42k / 128k</small></div>
+            <div class="prog-track sm is-track"><i style="width:33%;background:var(--ok)"></i></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="case-foot">深色模式下 <code>bg-sunken</code> 轨道是纯黑凹槽（<code>#100d08</code>），而 <code>bg-track</code>（<code>#463d31</code>）本就是控件轨道专档，浅深色视觉节奏更一致。</div>
+  </article>
+
+  <!-- 11: 外观设置迷你缩略图 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title">
+        <span class="case-num">11</span>
+        外观设置 · 页边距 & 主题族迷你窗口示意条
+        <span class="case-file mono">AppearanceSection.tsx</span>
+      </div>
+      <div class="case-change"><span class="tok old mono">bg-sunken</span> → <span class="tok new mono">bg-track</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状（bg-sunken）</div>
+        <div class="mini-grid">
+          <div class="mini-card">
+            <div class="mini-win">
+              <div class="mini-rail"></div>
+              <div class="mini-bar is-sunken-fill" style="top:14px;width:54px"></div>
+              <div class="mini-bar is-sunken-fill" style="top:28px;width:78px"></div>
+              <div class="mini-btn is-sunken-fill"></div>
+            </div>
+            <small>未选中主题卡（文字线+按钮）</small>
+          </div>
+          <div class="mini-card">
+            <div class="mini-win">
+              <div class="mini-page-lines">
+                <div class="mini-line is-sunken-fill" style="width:58%;height:7px"></div>
+                <div class="mini-line is-sunken-fill" style="width:100%"></div>
+                <div class="mini-line is-sunken-fill" style="width:88%"></div>
+                <div class="mini-line is-sunken-fill" style="width:72%"></div>
+              </div>
+            </div>
+            <small>页边距预设示意</small>
+          </div>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后（bg-track）</div>
+        <div class="mini-grid">
+          <div class="mini-card">
+            <div class="mini-win">
+              <div class="mini-rail"></div>
+              <div class="mini-bar is-track-fill" style="top:14px;width:54px"></div>
+              <div class="mini-bar is-track-fill" style="top:28px;width:78px"></div>
+              <div class="mini-btn is-track-fill"></div>
+            </div>
+            <small>未选中主题卡（文字线+按钮）</small>
+          </div>
+          <div class="mini-card">
+            <div class="mini-win">
+              <div class="mini-page-lines">
+                <div class="mini-line is-track-fill" style="width:58%;height:7px"></div>
+                <div class="mini-line is-track-fill" style="width:100%"></div>
+                <div class="mini-line is-track-fill" style="width:88%"></div>
+                <div class="mini-line is-track-fill" style="width:72%"></div>
+              </div>
+            </div>
+            <small>页边距预设示意</small>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="case-foot"><strong>切「暖纸 · 深」和「海盐 · 深」重点看</strong>：现状用 <code>bg-sunken</code> 画文字线在深色下是比背景还黑的凹洞；换成 <code>bg-track</code> 后深色下变暖灰高亮条，浅色下也更轻。</div>
+  </article>
+
+  <!-- 12: Pi 终端停靠面板 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title">
+        <span class="case-num">12</span>
+        Pi 终端交互面板（xterm 背景）
+        <span class="case-file mono">PiTerminalDock.tsx / piTerminal.ts</span>
+      </div>
+      <div class="case-change"><span class="tok old mono">bg-sunken</span> → <span class="tok new mono">bg-page</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状（bg-sunken）</div>
+        <div class="dock-frame">
+          <div class="dock-bar"><span>Pi 终端交互 · 等待输入</span><span style="font-size:11px;color:var(--ink-3)">Esc 取消</span></div>
+          <div class="dock-term mono is-sunken">
+            <div class="dim">~/projects/editor</div>
+            <div>$ pnpm --filter @tau/desktop typecheck</div>
+            <div class="ok">✓ No errors found (1.8s)</div>
+            <div>? Apply patch to 3 files? (Y/n) ▋</div>
+          </div>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后（bg-page）</div>
+        <div class="dock-frame">
+          <div class="dock-bar"><span>Pi 终端交互 · 等待输入</span><span style="font-size:11px;color:var(--ink-3)">Esc 取消</span></div>
+          <div class="dock-term mono is-page">
+            <div class="dim">~/projects/editor</div>
+            <div>$ pnpm --filter @tau/desktop typecheck</div>
+            <div class="ok">✓ No errors found (1.8s)</div>
+            <div>? Apply patch to 3 files? (Y/n) ▋</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="case-foot">终端停靠面板本身包在 <code>bg-surface</code> 壳里，内部用 <code>bg-page</code> 已经比面板沉一档，不会像 <code>bg-sunken</code> 那样在浅色下发暗黄/灰蓝、深色下发死黑。</div>
+  </article>
+
+  <!-- 13: 看板滚动条 hover -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title">
+        <span class="case-num">13</span>
+        数据库看板 · 横向滚动条 hover 态
+        <span class="case-file mono">KanbanView/index.tsx</span>
+      </div>
+      <div class="case-change"><span class="tok old mono">hover:bg-sunken</span> → <span class="tok new mono">hover:bg-ink-3/65</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状（常态 bg-track → hover bg-sunken）</div>
+        <div class="kb-box">
+          <div class="kb-cols"><div class="kb-col">待办</div><div class="kb-col">进行中</div><div class="kb-col">已完成</div></div>
+          <div class="sb-row"><span style="width:46px">常态</span><div class="sb-rail"><div class="sb-thumb normal"></div></div></div>
+          <div class="sb-row"><span style="width:46px">悬停</span><div class="sb-rail"><div class="sb-thumb hover-sunken"></div></div></div>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后（常态 bg-track → hover ink-3）</div>
+        <div class="kb-box">
+          <div class="kb-cols"><div class="kb-col">待办</div><div class="kb-col">进行中</div><div class="kb-col">已完成</div></div>
+          <div class="sb-row"><span style="width:46px">常态</span><div class="sb-rail"><div class="sb-thumb normal"></div></div></div>
+          <div class="sb-row"><span style="width:46px">悬停</span><div class="sb-rail"><div class="sb-thumb hover-ink3"></div></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="case-foot">深色模式下，鼠标移到滚动条上时现状会从暖灰 <code>#463d31</code> 突然变黑 <code>#100d08</code>（反而更看不清）；换成 <code>ink-3</code> 在深浅色下都是自然提亮/加重。</div>
+  </article>
+
+  <!-- 14: Mermaid 甘特图已完成任务 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title">
+        <span class="case-num">14</span>
+        Mermaid 甘特图 · 已完成任务条
+        <span class="case-file mono">mermaid-theme.ts</span>
+      </div>
+      <div class="case-change"><span class="tok old mono">doneTaskBkgColor: bg-sunken</span> → <span class="tok new mono">bg-surface-hover</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状（bg-sunken）</div>
+        <div class="gantt-box">
+          <div class="g-row"><span>需求调研</span><div class="g-lane"><span class="g-bar done-sunken" style="left:2%;width:38%">已完成</span></div></div>
+          <div class="g-row"><span>界面实现</span><div class="g-lane"><span class="g-bar active" style="left:36%;width:36%">进行中</span></div></div>
+          <div class="g-row"><span>验收发布</span><div class="g-lane"><span class="g-bar todo" style="left:68%;width:28%">待开始</span></div></div>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后（bg-surface-hover）</div>
+        <div class="gantt-box">
+          <div class="g-row"><span>需求调研</span><div class="g-lane"><span class="g-bar done-fixed" style="left:2%;width:38%">已完成</span></div></div>
+          <div class="g-row"><span>界面实现</span><div class="g-lane"><span class="g-bar active" style="left:36%;width:36%">进行中</span></div></div>
+          <div class="g-row"><span>验收发布</span><div class="g-lane"><span class="g-bar todo" style="left:68%;width:28%">待开始</span></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="case-foot">已完成任务应是“退后一档的安静灰”，现状用 <code>bg-sunken</code> 反而比进行中/待开始更抢眼、更黑。</div>
+  </article>
+
+  <!-- 15: 长图导出背景 -->
+  <article class="case">
+    <div class="case-head">
+      <div class="case-title">
+        <span class="case-num">15</span>
+        内容导出长图 · 渐变氛围背景
+        <span class="case-file mono">ContentExportModal/exportStyle.ts</span>
+      </div>
+      <div class="case-change"><span class="tok old mono">底色用 bg-sunken</span> → <span class="tok new mono">底色用 bg-page</span></div>
+    </div>
+    <div class="compare">
+      <div class="pane"><div class="pane-tag before"><i></i>现状（含 bg-sunken 混色）</div>
+        <div class="export-stage old-light">
+          <div class="export-paper">
+            <h5>阅读笔记 · 暖纸设计语言</h5>
+            <p>导出成分享长图时，外圈渐变背景会直接衬在白色正文纸外面。</p>
+          </div>
+        </div>
+      </div>
+      <div class="pane"><div class="pane-tag after"><i></i>调整后（以 bg-page 为底）</div>
+        <div class="export-stage new-bg">
+          <div class="export-paper">
+            <h5>阅读笔记 · 暖纸设计语言</h5>
+            <p>导出成分享长图时，外圈渐变背景会直接衬在白色正文纸外面。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="case-foot">浅色（尤其海盐浅色）下 <code>bg-sunken</code> 让导出外框发灰发闷；以 <code>bg-page</code> 为底叠淡彩光晕会通透很多，同时依然与中间 <code>bg-surface</code> 纸张有清晰层次。</div>
+  </article>
+</main>
+
+<script>
+  const html = document.documentElement;
+  const seg = document.getElementById("themeSeg");
+
+  function refreshSwatches() {
+    const cs = getComputedStyle(html);
+    document.querySelectorAll("[data-val]").forEach(el => {
+      el.textContent = cs.getPropertyValue(el.dataset.val).trim();
+    });
+  }
+
+  seg.addEventListener("click", e => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    seg.querySelectorAll("button").forEach(b => b.classList.toggle("active", b === btn));
+    html.dataset.theme = btn.dataset.t;
+    html.dataset.mode = btn.dataset.m;
+    refreshSwatches();
+  });
+
+  refreshSwatches();
+</script>
+</body>
+</html>

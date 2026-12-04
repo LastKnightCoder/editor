@@ -4,7 +4,6 @@ import { buildMermaidTheme, parseColor, withSvgBackground } from "../renderers/m
 const tokens: Record<string, string> = {
   "bg-surface": "#ffffff",
   "bg-surface-hover": "#f6f3ef",
-  "bg-sunken": "#e7dbc8",
   "ink-1": "#43392c",
   "ink-2": "#6a5c49",
   "ink-3": "#a89a85",

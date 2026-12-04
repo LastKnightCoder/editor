@@ -57,7 +57,7 @@ function ReviewPanel({ go }: { go: Go }) {
           className={cn(ROW, "flex w-full items-center gap-2.5 px-2 py-[5px]")}
         >
           <span className="text-tau-meta w-[80px] truncate text-left font-medium">{deck.name}</span>
-          <span className="bg-sunken flex h-[7px] flex-1 overflow-hidden rounded">
+          <span className="bg-track flex h-[7px] flex-1 overflow-hidden rounded">
             <i className="bg-warn" style={{ width: `${(deck.due / deck.total) * 100}%` }} />
             <i
               className="bg-accent opacity-80"
@@ -133,7 +133,7 @@ function SchedulePanel({ go }: { go: Go }) {
           前往日程 <ChevronRight size={13} strokeWidth={1.75} />
         </PanelAction>
       </PanelTitle>
-      <div className="before:bg-sunken relative pl-3.5 before:absolute before:top-2.5 before:bottom-2.5 before:left-[3.5px] before:w-[1.5px] before:rounded-[1px] before:content-['']">
+      <div className="before:bg-line-1 relative pl-3.5 before:absolute before:top-2.5 before:bottom-2.5 before:left-[3.5px] before:w-[1.5px] before:rounded-[1px] before:content-['']">
         {events.map(event => (
           <button
             key={event.time}

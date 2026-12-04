@@ -18,18 +18,18 @@ export const ToolBadge = ({ children }: PropsWithChildren<DarkProp>) => (
 );
 
 export const ToolCard = ({ children }: PropsWithChildren<DarkProp>) => (
-  <div className="border-line-1 bg-surface rounded-tau-md my-2 w-full min-w-0 max-w-full overflow-hidden border">
+  <div className="border-line-1 bg-surface rounded-tau-md my-2 w-full max-w-full min-w-0 overflow-hidden border">
     {children}
   </div>
 );
 
 export const ToolCardHeader = ({ children }: PropsWithChildren<DarkProp>) => (
   // 分组靠卡体留白，不再画分隔线
-  <div className="px-3.5 pb-1 pt-3">{children}</div>
+  <div className="px-3.5 pt-3 pb-1">{children}</div>
 );
 
 export const ToolCardBody = ({ children }: PropsWithChildren) => (
-  <div className="space-y-3 px-3.5 pb-3.5 pt-2">{children}</div>
+  <div className="space-y-3 px-3.5 pt-2 pb-3.5">{children}</div>
 );
 
 export const ToolMutedText = ({
@@ -71,7 +71,7 @@ export const ToolProgressBar = ({
   if (total === 0) return null;
 
   return (
-    <div className="bg-sunken flex h-1.5 w-full overflow-hidden rounded-full">
+    <div className="bg-track flex h-1.5 w-full overflow-hidden rounded-full">
       {segments.map((segment, i) =>
         segment.value > 0 ? (
           <div

@@ -112,7 +112,7 @@ function Track({ label, percent, detail }: ProgressTrack) {
         aria-valuenow={Math.round(percent)}
         aria-valuemin={0}
         aria-valuemax={100}
-        className="bg-sunken h-1 overflow-hidden rounded-full"
+        className="bg-track h-1 overflow-hidden rounded-full"
       >
         <div
           className="bg-accent ease-tau-out h-full rounded-full transition-[width] duration-300"

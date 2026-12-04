@@ -94,7 +94,7 @@ export function TodayPage({
                 return (
                   <div key={deck.name} className={clsx(ROW, "flex items-center gap-2.5 px-2 py-[5px]")}>
                     <span className="text-tau-meta w-[108px] truncate font-medium">{deck.name}</span>
-                    <span className="bg-sunken flex h-[7px] flex-1 overflow-hidden rounded">
+                    <span className="bg-track flex h-[7px] flex-1 overflow-hidden rounded">
                       <i className="bg-warn" style={{ width: pct(deck.due) }} />
                       <i className="bg-accent opacity-80" style={{ width: pct(deck.learning) }} />
                       <i className="bg-ok opacity-55" style={{ width: pct(mastered) }} />
@@ -143,7 +143,7 @@ export function TodayPage({
                   <ChevronRight size={13} strokeWidth={1.75} />
                 </PanelAction>
               </PanelTitle>
-              <div className="before:bg-sunken relative pl-3.5 before:absolute before:top-2.5 before:bottom-2.5 before:left-[3.5px] before:w-[1.5px] before:rounded-[1px] before:content-['']">
+              <div className="before:bg-line-1 relative pl-3.5 before:absolute before:top-2.5 before:bottom-2.5 before:left-[3.5px] before:w-[1.5px] before:rounded-[1px] before:content-['']">
                 {events.map(event => (
                   <div
                     key={event.time + event.title}

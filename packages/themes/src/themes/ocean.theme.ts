@@ -2,10 +2,10 @@
  * 主题「海盐」—— 取自移动端海盐 Ocean（浅色·沉静）：盐雾蓝灰纸底 + 石板墨 + 海盐蓝 accent。
  *
  * 浅色（晴）：底色 / 墨色 / 品牌蓝沿用移动端取值；桌面对比度门禁更严（02 规范 §2.5），
- * ink-2 与 accent 按 AA 压深，并补齐移动端没有的 sunken / track 档。
+ * ink-2 与 accent 按 AA 压深，并补齐移动端没有的 track 档。
  *
  * 深色（夜）：移动端无深色版，按同色相推演为「夜海」——深海军蓝底 + 盐白墨 + 海盐蓝提亮。
- * 层级与浅色对称翻转（同暖纸 · 夜的口径）：surface 最亮、sunken 最暗；交互态改盐白墨低透明
+ * 层级与浅色对称翻转（同暖纸 · 夜的口径）：surface 最亮；交互态改盐白墨低透明
  * 叠层；阴影加深至黑系。
  */
 
@@ -20,7 +20,6 @@ defineTheme({
       surface: "#fcfdff", // 卡片/面板（移动端 --bg-surface）
       // 实底控件 hover 档：bg-hover 5% 石板墨叠 surface 的不透明合成（同暖纸口径）
       surfaceHover: "#f2f3f6",
-      sunken: "#d6e0ec", // 轨道/凹槽专档：page 之下一档；输入框/代码块禁用本档
       track: "#d3dce8", // 控件轨道：灰蓝，与 thumb(surface) 拉开
       ink1: "#2d3644", // 石板墨（移动端 --ink-1）
       // 移动端 #728096 对 page 仅 ~3.7，压深到 sunken 上仍过 AA
@@ -35,7 +34,6 @@ defineTheme({
       "bg-page": String(p.paper),
       "bg-surface": String(p.surface),
       "bg-surface-hover": String(p.surfaceHover),
-      "bg-sunken": String(p.sunken),
       "bg-track": String(p.track),
 
       "bg-hover": "rgba(45, 54, 68, 0.05)",
@@ -96,7 +94,6 @@ defineTheme({
       surface: "#1f2733", // 卡片/面板：最亮层
       // 实底控件 hover 档：bg-hover 6% 盐白墨叠 surface 的不透明合成
       surfaceHover: "#2b333f",
-      sunken: "#0b1017", // 凹陷底：page 之下一档
       track: "#37424f", // 控件轨道：亮于 surface，thumb 在其上可辨
       ink1: "#e3eaf4",
       ink2: "#9aa7b9",
@@ -110,7 +107,6 @@ defineTheme({
       "bg-page": String(p.paper),
       "bg-surface": String(p.surface),
       "bg-surface-hover": String(p.surfaceHover),
-      "bg-sunken": String(p.sunken),
       "bg-track": String(p.track),
 
       // 深色交互态：盐白墨低透明叠层（对应浅色的石板墨叠层）

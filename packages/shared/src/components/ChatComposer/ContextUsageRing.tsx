@@ -33,6 +33,7 @@ export function ContextUsageRing({
   usage?: ChatContextUsage | null;
   compaction?: ChatCompactionUsage;
 }) {
+  const { t } = useChatComposerI18n();
   if (typeof contextWindowK !== "number" || !Number.isFinite(contextWindowK) || contextWindowK <= 0)
     return null;
 
@@ -41,7 +42,6 @@ export function ContextUsageRing({
   const percent = hasUsage ? summary.usedPercent : 0;
   const tone =
     percent >= 90 ? "var(--tau-danger)" : percent >= 75 ? "var(--tau-warn)" : "var(--tau-ok)";
-  const { t } = useChatComposerI18n();
   const used = hasUsage
     ? `${compaction?.isCurrent ? t("usage.approxPrefix") : ""}${formatTokenCount(summary.usedTokens)}`
     : "--";
@@ -96,7 +96,7 @@ export function ContextUsageRing({
             </span>
             <span>{hasUsage ? formatPercent(summary.usedPercent) : ""}</span>
           </div>
-          <div className="bg-sunken h-1.5 overflow-hidden rounded-full">
+          <div className="bg-track h-1.5 overflow-hidden rounded-full">
             <div
               className="ease-tau-out h-full rounded-full transition-[width] duration-[240ms]"
               style={{

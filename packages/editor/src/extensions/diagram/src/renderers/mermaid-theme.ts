@@ -183,7 +183,7 @@ export const buildMermaidTheme = (
     taskTextOutsideColor: ink1,
     activeTaskBkgColor: tag(1, true),
     activeTaskBorderColor: tag(1),
-    doneTaskBkgColor: color("bg-sunken"),
+    doneTaskBkgColor: surfaceHover,
     doneTaskBorderColor: line1,
     critBkgColor: color("danger-soft"),
     critBorderColor: color("danger"),

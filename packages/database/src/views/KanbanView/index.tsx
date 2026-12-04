@@ -403,7 +403,7 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
             className={cn(
               "mb-2.5 min-h-0 flex-1 overflow-x-auto overflow-y-hidden",
               "[&::-webkit-scrollbar]:h-1! [&::-webkit-scrollbar-track]:mx-4",
-              "[&::-webkit-scrollbar-thumb]:bg-track! [&::-webkit-scrollbar-thumb:hover]:bg-sunken! [&::-webkit-scrollbar-thumb]:rounded-full!"
+              "[&::-webkit-scrollbar-thumb]:bg-track! [&::-webkit-scrollbar-thumb:hover]:bg-ink-3/65! [&::-webkit-scrollbar-thumb]:rounded-full!"
             )}
             ref={scrollParentRef}
           >

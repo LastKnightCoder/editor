@@ -101,18 +101,17 @@ export function resolveExportBackground(
   const glow = `var(--tau-${GLOW_TAG[themeKey] ?? "tag-3"})`;
   const accent = "var(--tau-accent)";
   const page = "var(--tau-bg-page)";
-  const sunken = "var(--tau-bg-sunken)";
   if (mode === "dark") {
     return [
-      `radial-gradient(110% 80% at 0% 0%, ${mix(accent, 26, sunken)} 0%, transparent 62%)`,
-      `radial-gradient(100% 80% at 100% 100%, ${mix(glow, 22, sunken)} 0%, transparent 65%)`,
-      mix(page, 70, sunken),
+      `radial-gradient(110% 80% at 0% 0%, ${mix(accent, 22, page)} 0%, transparent 62%)`,
+      `radial-gradient(100% 80% at 100% 100%, ${mix(glow, 20, page)} 0%, transparent 65%)`,
+      page,
     ].join(", ");
   }
   return [
-    `radial-gradient(110% 80% at 0% 0%, ${mix(accent, 22, page)} 0%, transparent 62%)`,
-    `radial-gradient(100% 80% at 100% 100%, ${mix(glow, 24, page)} 0%, transparent 65%)`,
-    sunken,
+    `radial-gradient(110% 80% at 0% 0%, ${mix(accent, 18, page)} 0%, transparent 62%)`,
+    `radial-gradient(100% 80% at 100% 100%, ${mix(glow, 20, page)} 0%, transparent 65%)`,
+    page,
   ].join(", ");
 }
 

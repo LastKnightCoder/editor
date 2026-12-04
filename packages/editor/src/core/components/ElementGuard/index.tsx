@@ -30,7 +30,7 @@ function ElementPlaceholder({ props, message, title }: PlaceholderProps) {
       className={
         inline
           ? "mx-[0.125em] inline-flex items-center gap-[0.375em] rounded-[0.375em] border border-dashed border-[var(--ed-border)] px-[0.375em] align-baseline text-[0.875em] text-[var(--ed-text-tertiary)]"
-          : "my-[0.375em] flex items-center gap-[0.5em] rounded-[0.5em] border border-dashed border-[var(--ed-border)] bg-[var(--ed-bg-sunken)] px-[0.75em] py-[0.5em] text-[0.8125em] text-[var(--ed-text-tertiary)]"
+          : "my-[0.375em] flex items-center gap-[0.5em] rounded-[0.5em] border border-dashed border-[var(--ed-border)] bg-[var(--ed-bg-hover)] px-[0.75em] py-[0.5em] text-[0.8125em] text-[var(--ed-text-tertiary)]"
       }
     >
       <i className="h-[0.4375em] w-[0.4375em] flex-none rounded-full bg-[var(--ed-warn)]" />

@@ -143,7 +143,7 @@ export function CacheLoader({ source, progress, done, appear = 1 }: { source: st
     { label: "音频", total: 24.6 },
   ];
   return (
-    <div data-hit="cache" className="rounded-tau-md bg-sunken relative aspect-video w-full overflow-hidden">
+    <div data-hit="cache" className="rounded-tau-md border-line-1 bg-surface relative aspect-video w-full overflow-hidden border">
       <div className="flex h-full min-h-[220px] w-full items-center justify-center px-8 py-6" style={{ opacity: appear }}>
         <div className="flex w-full max-w-[360px] flex-col gap-5">
           <div className="flex items-center gap-3">

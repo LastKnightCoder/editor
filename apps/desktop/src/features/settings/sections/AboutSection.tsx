@@ -117,7 +117,7 @@ export function AboutSection() {
             </div>
           </div>
           {status === "downloading" && (
-            <div className="bg-sunken mt-3.5 h-1.5 overflow-hidden rounded-full">
+            <div className="bg-track mt-3.5 h-1.5 overflow-hidden rounded-full">
               <div
                 className="bg-accent h-full rounded-full transition-[width] duration-200"
                 style={{ width: `${percent}%` }}

@@ -12,10 +12,10 @@ function themeOf(element: HTMLElement): ITheme {
   const style = getComputedStyle(element);
   const token = (name: string) => style.getPropertyValue(name).trim() || undefined;
   return {
-    background: token("--tau-bg-sunken"),
+    background: token("--tau-bg-page"),
     foreground: token("--tau-ink-1"),
     cursor: token("--tau-accent"),
-    cursorAccent: token("--tau-bg-sunken"),
+    cursorAccent: token("--tau-bg-page"),
     selectionBackground: token("--tau-accent-soft"),
   };
 }

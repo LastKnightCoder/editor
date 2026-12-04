@@ -328,7 +328,7 @@ function DetailSkeleton() {
       {[96, 90, 72, 86].map(width => (
         <div
           key={width}
-          className="bg-sunken h-3.5 animate-pulse rounded-[6px] opacity-60"
+          className="bg-hover h-3.5 animate-pulse rounded-[6px]"
           style={{ width: `${width}%` }}
         />
       ))}

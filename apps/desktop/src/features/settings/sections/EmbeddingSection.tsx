@@ -768,7 +768,7 @@ function LocalModelRow({
       </div>
       {downloading && (
         <div className="mt-1">
-          <div className="bg-sunken h-1.5 overflow-hidden rounded-full">
+          <div className="bg-track h-1.5 overflow-hidden rounded-full">
             <div
               className="bg-accent h-full rounded-full transition-[width] duration-200"
               style={{ width: `${downloadProgress}%` }}

@@ -31,7 +31,10 @@ export function WalkForks({
       </p>
       {loading ? (
         [0, 1, 2].map(i => (
-          <div key={i} className="rounded-tau-md bg-sunken h-[58px] animate-pulse" />
+          <div
+            key={i}
+            className="rounded-tau-md border-line-2 bg-hover h-[58px] animate-pulse border"
+          />
         ))
       ) : neighbors.length === 0 ? (
         <p className="text-tau-meta text-ink-3 px-0.5">{t("forks.empty")}</p>
@@ -76,7 +79,7 @@ export function WalkForks({
       >
         <Shuffle className="size-3.5" strokeWidth={1.75} />
         {t("forks.jump")}
-        <kbd className="bg-sunken font-tau-mono text-tau-tiny text-ink-3 ml-1 rounded px-1.5">
+        <kbd className="bg-hover border-line-1 font-tau-mono text-tau-tiny text-ink-3 ml-1 rounded border px-1.5">
           Space
         </kbd>
       </button>
