@@ -14,7 +14,7 @@ export function evaluateExpr(
   row: Record<string, unknown>,
   ctx: FormulaContext
 ): FormulaResult {
-  const visit = (node: Expr): FormulaResult => {
+  const evaluateNode = (node: Expr): FormulaResult => {
     switch (node.kind) {
       case "literal":
         return ok(node.value);
@@ -102,7 +102,11 @@ export function evaluateExpr(
         for (const part of node.parts) {
           const result = visit(part);
           if (!result.ok) return result;
-          if (result.value !== null) text += String(result.value);
+          if (result.value !== null) {
+            const part = String(result.value);
+            ctx.budget?.checkString(text.length + part.length);
+            text += part;
+          }
         }
         return ok(text);
       }
@@ -120,9 +124,18 @@ export function evaluateExpr(
           if (!result.ok) return result;
           evaluatedArgs.push(result.value);
         }
-        return evaluateFormulaCall(node.fn, evaluatedArgs);
+        return evaluateFormulaCall(node.fn, evaluatedArgs, undefined, ctx.budget);
       }
     }
   };
+  function visit(node: Expr): FormulaResult {
+    ctx.budget?.consume();
+    const result = evaluateNode(node);
+    if (result.ok && typeof result.value === "string") {
+      ctx.budget?.checkString(result.value.length);
+      ctx.budget?.consumeText(result.value);
+    }
+    return result;
+  }
   return visit(expr);
 }

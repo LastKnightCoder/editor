@@ -264,3 +264,92 @@ describe("全量刷新调度", () => {
     expect(publish).not.toHaveBeenCalled();
   });
 });
+
+it("数据源时间派生在 DSL 和 JavaScript 查询中都登记时钟刷新", async () => {
+  let handle: ((event: MessageEvent) => void) | null = null;
+  let finish: (message: { type: string; result?: QueryResult; error?: string }) => void = () => {
+    throw new Error("查询尚未启动");
+  };
+  const messages: string[] = [];
+  vi.stubGlobal("onmessage", null);
+  vi.stubGlobal(
+    "postMessage",
+    (message: { type: string; id?: number; result?: QueryResult; error?: string }) => {
+      messages.push(message.type);
+      if (message.type === "read") {
+        queueMicrotask(() =>
+          handle?.({
+            data: {
+              type: "read-result",
+              id: message.id,
+              page: {
+                usesCurrentTime: true,
+                fields: [{ key: "value", title: "值", type: "number" }],
+                items: [{ id: "a", value: 7 }],
+              },
+            },
+          } as MessageEvent)
+        );
+      } else if (message.type === "result" || message.type === "error") finish(message);
+    }
+  );
+  try {
+    await import("../worker");
+    handle = globalThis.onmessage;
+    for (const language of ["dsl", "javascript"] as const) {
+      messages.length = 0;
+      const completed = new Promise<{ type: string; result?: QueryResult; error?: string }>(
+        resolve => (finish = resolve)
+      );
+      const code =
+        language === "dsl"
+          ? "TABLE value FROM tables"
+          : 'const rows = await data.tables.collect({tableId: 1}); return {columns: [{key: "value", title: "值", type: "number"}], rows: rows.map(row => ({id: row.id, values: {value: row.value}}))};';
+      handle?.({
+        data: { type: "run", definition: { version: 1, language, code }, context },
+      } as MessageEvent);
+      const response = await completed;
+      expect(response.type).toBe("result");
+      expect(response.result?.rows[0].values.value).toBe(7);
+      expect(messages).toContain("clock");
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("JSON 字节计量与实际编码一致，包含转义、孤立代理字符及省略值", () => {
+  const values: unknown[] = [
+    null,
+    true,
+    -0,
+    NaN,
+    Infinity,
+    '中😀\ud800x\udc00\u0000\b\t\n\r\f"\\',
+    [undefined, "中", 1e30],
+    { a: undefined, b: ["😀", null], c: "\u2028" },
+    {
+      rows: [
+        {
+          id: "nested",
+          values: { cell: Array.from({ length: 20 }).reduce<unknown>(value => [value], null) },
+        },
+      ],
+    },
+  ];
+  for (const value of values) {
+    const expected = new TextEncoder().encode(JSON.stringify(value)).byteLength;
+    expect(querySerializedBytes(value, expected)).toBe(expected);
+    expect(() => querySerializedBytes(value, expected - 1)).toThrow("体积过大");
+  }
+});
+
+it("达到字节预算后停止访问后续数据，不先序列化完整结果", () => {
+  const value = {
+    first: "x".repeat(100),
+    get later() {
+      throw new Error("读取了预算外数据");
+    },
+  };
+  expect(() => querySerializedBytes(value, 20)).toThrow("体积过大");
+});

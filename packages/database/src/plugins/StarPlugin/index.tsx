@@ -2,19 +2,7 @@ import React from "react";
 import { CellPlugin, CellValue, ColumnDef } from "../../types";
 import Star from "./Star";
 import { Star as StarIcon } from "lucide-react";
-import { starFieldModel, type StarConfig } from "./model";
-
-const clamp = (val: number, min: number, max: number) => Math.min(max, Math.max(min, val));
-
-const normalize = (value: CellValue, config?: StarConfig) => {
-  const max = Math.max(0, Number(config?.max ?? 5) || 5);
-  const step = (config?.step ?? 0.5) === 1 ? 1 : 0.5;
-  if (value === null || value === undefined || value === "") return 0;
-  const num = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(num)) return 0;
-  const rounded = step === 0.5 ? Math.round(num * 2) / 2 : Math.round(num);
-  return clamp(rounded, 0, max);
-};
+import { normalizeStar, starFieldModel, type StarConfig } from "./model";
 
 const Renderer: React.FC<{
   value: CellValue;
@@ -26,7 +14,7 @@ const Renderer: React.FC<{
   const config = column.config as StarConfig;
   const max = Math.max(0, Number(config?.max ?? 5) || 5);
   const step = (config?.step ?? 0.5) === 1 ? 1 : 0.5;
-  const current = normalize(value, { max, step });
+  const current = normalizeStar(value, { max, step });
 
   const handleChange = (v: number | null) => {
     if (readonly) return;
@@ -63,8 +51,8 @@ const StarPlugin: CellPlugin<StarConfig> = {
   formatScalar: value => String(Math.round(value * 10) / 10),
   Renderer,
   Icon: ({ className }) => <StarIcon className={className} />,
-  beforeSave: (value, config) => normalize(value, config),
-  afterLoad: (value, config) => normalize(value, config),
+  beforeSave: (value, config) => normalizeStar(value, config),
+  afterLoad: starFieldModel.afterLoad,
   getGroupKey: (row, column) => {
     const value = row[column.id];
     if (!value) return "";

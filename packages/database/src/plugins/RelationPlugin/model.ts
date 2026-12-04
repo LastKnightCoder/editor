@@ -1,3 +1,4 @@
+import { joinText } from "../../core/formula/budget";
 import { defineFieldModel } from "../../model/field-model";
 import type { RelationColumnConfig } from "@tau/shared/database-types";
 import { RELATION_TYPE, relationIdsOf } from "../../core/relations";
@@ -8,5 +9,5 @@ import { RELATION_TYPE, relationIdsOf } from "../../core/relations";
  */
 export const relationFieldModel = defineFieldModel<RelationColumnConfig>({
   type: RELATION_TYPE,
-  toText: value => relationIdsOf(value).join("、"),
+  toText: (value, _column, budget) => joinText(relationIdsOf(value), "、", budget),
 });

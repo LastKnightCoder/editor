@@ -1,7 +1,7 @@
 import { parseNumberText } from "../../core/textValues";
 import { defineFieldModel } from "../../model/field-model";
 import type { CellValue, ColumnDef } from "../../types";
-import { formatNumber, type NumberFormatConfig } from "./utils/numberUtils";
+import { formatNumber, parseNumber, type NumberFormatConfig } from "./utils/numberUtils";
 
 export type NumberColumnConfig = NumberFormatConfig;
 
@@ -13,6 +13,7 @@ export function numberText(value: CellValue, column: ColumnDef): string {
 
 export const numberFieldModel = defineFieldModel<NumberColumnConfig>({
   type: "number",
+  afterLoad: value => (value == null ? null : parseNumber(value as string | number)),
   valueType: "number",
   toText: numberText,
   // 表格软件里的百分比会以「80%」复制出来，按百分比存的小数读回；不带 % 的数字原样存

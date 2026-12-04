@@ -289,3 +289,32 @@ describe("枚举型结果", () => {
     expect(sorted.rowIds[0]).toBe("r1");
   });
 });
+
+it("长列依赖链按顺序求值，闭环只标记环内列且不消耗调用栈", () => {
+  const length = 6000;
+  const chain: ColumnDef[] = Array.from({ length }, (_, i) => ({
+    id: `f${i}`,
+    title: `列${i}`,
+    type: "formula",
+    config: { output: "number", expr: i === length - 1 ? lit(7) : col(`f${i + 1}`) },
+  }));
+  const manager = new PluginManager();
+  manager.registerPlugins(builtInPlugins as CellPlugin<unknown>[]);
+  expect(getRowDeriver(chain, manager)?.({ id: "r" }).f0).toEqual({ value: 7 });
+  const cyclic = chain.map((column, i) =>
+    i === length - 1 ? { ...column, config: { output: "number", expr: col("f0") } } : column
+  );
+  const ordered = orderFormulaColumns([
+    {
+      id: "outside",
+      title: "环外",
+      type: "formula",
+      config: { output: "number", expr: col("f0") },
+    },
+    ...cyclic,
+  ]);
+  expect(ordered.cyclic.has("f0")).toBe(true);
+  expect(ordered.cyclic.has(`f${length - 1}`)).toBe(true);
+  expect(ordered.cyclic.has("outside")).toBe(false);
+  expect(ordered.order.map(column => column.id)).toEqual(["outside"]);
+});

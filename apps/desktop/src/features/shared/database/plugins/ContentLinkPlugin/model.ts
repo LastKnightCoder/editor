@@ -1,4 +1,4 @@
-import { defineFieldModel } from "@tau/database/model";
+import { joinText, defineFieldModel } from "@tau/database/model";
 import type { CellValue, ColumnDef, RowData } from "@tau/database/model";
 import {
   CONTENT_LINK_KINDS,
@@ -130,8 +130,10 @@ export function mergeContentLinkItems(
 /** 关联内容字段的纯数据部分：供主进程、MCP 与导出使用，不依赖 UI */
 export const contentLinkFieldModel = defineFieldModel({
   type: CONTENT_LINK_TYPE,
-  toText: value =>
-    normalizeContentLinkItems(value)
-      .map(item => item.title || `${item.kind}#${item.id}`)
-      .join("、"),
+  toText: (value, _column, budget) =>
+    joinText(
+      normalizeContentLinkItems(value).map(item => item.title || `${item.kind}#${item.id}`),
+      "、",
+      budget
+    ),
 });

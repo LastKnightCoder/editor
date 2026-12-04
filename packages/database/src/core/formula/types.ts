@@ -1,4 +1,5 @@
 import type { DatabaseMessageKey } from "../../databaseMessages";
+import type { FormulaBudget } from "./budget";
 /**
  * 汇总与公式的内部表达式结构。只在存储与校验层使用，不向用户展示。
  * 持久化形态定义在 @tau/shared/database-types，这里给引擎内的短名。
@@ -47,6 +48,7 @@ export interface ColumnRef {
 }
 
 export interface FormulaContext {
+  budget?: FormulaBudget;
   /** 列不存在返回 undefined；存在但不可参与运算（未声明 valueType）返回 null */
   resolveColumn: (columnId: string) => ColumnRef | null | undefined;
   /** 表尾作用域下求某列的汇总值 */

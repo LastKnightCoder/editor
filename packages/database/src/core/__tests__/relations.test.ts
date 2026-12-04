@@ -3,6 +3,7 @@ import PluginManager from "../../PluginManager";
 import { builtInPlugins } from "../../plugins";
 import type { CellPlugin, ColumnDef, RowData } from "../../types";
 import { deriveRelatedRows, relationTitlesOf, type RelatedTables } from "../relations";
+import { createFormulaBudget } from "../formula/budget";
 import { getRowDeriver } from "../formula";
 
 const plugins = new PluginManager();
@@ -194,4 +195,92 @@ it.each([
   expect(
     deriveRelatedRows([{ id: "a", books: ["b1", "b2", "b3"] }], columns, related, plugins)[0].avg
   ).toMatchObject({ value: expected });
+});
+
+it("长自关联公式链不消耗调用栈，闭环后仍返回循环错误", () => {
+  const columns: ColumnDef[] = [
+    { id: "name", title: "名称", type: "text", isPrimary: true },
+    { id: "rel", title: "下一行", type: "relation", config: { targetTableId: 7 } },
+    {
+      id: "lookup",
+      title: "引用",
+      type: "lookup",
+      config: { relationColumnId: "rel", targetColumnId: "formula", op: "sum" },
+    },
+    {
+      id: "formula",
+      title: "公式",
+      type: "formula",
+      config: {
+        output: "number",
+        expr: {
+          kind: "call",
+          fn: "coalesce",
+          args: [
+            { kind: "column", columnId: "lookup" },
+            { kind: "literal", value: 1 },
+          ],
+        },
+      },
+    },
+  ];
+  const rows: RowData[] = Array.from({ length: 1000 }, (_, i) => ({
+    id: `r${i}`,
+    name: `行${i}`,
+    rel: i < 999 ? [`r${i + 1}`] : [],
+  }));
+  const related: RelatedTables = { selfId: 7, tables: new Map(), missing: new Set() };
+  // 审查复现：第一页沿无环依赖访问第 1000 行时曾耗尽 V8 调用栈。
+  expect(deriveRelatedRows(rows, columns, related, plugins)[0].lookup).toMatchObject({ value: 1 });
+  const cyclic = rows.map((row, i) => (i === 999 ? { ...row, rel: ["r0"] } : row));
+  expect(deriveRelatedRows(cyclic, columns, related, plugins)[0].lookup).toMatchObject({
+    value: null,
+    error: "cycle",
+  });
+});
+
+it("派生条件尚未求值时不提前遍历未选中的循环分支", () => {
+  const columns: ColumnDef[] = [
+    { id: "rel", title: "关联", type: "relation", config: { targetTableId: 7 } },
+    {
+      id: "lookup",
+      title: "引用",
+      type: "lookup",
+      config: { relationColumnId: "rel", targetColumnId: "formula", op: "sum" },
+    },
+    {
+      id: "flag",
+      title: "条件",
+      type: "formula",
+      config: { output: "boolean", expr: { kind: "literal", value: true } },
+    },
+    {
+      id: "formula",
+      title: "公式",
+      type: "formula",
+      config: {
+        output: "number",
+        expr: {
+          kind: "if",
+          test: { kind: "column", columnId: "flag" },
+          then: { kind: "literal", value: 7 },
+          else: { kind: "column", columnId: "lookup" },
+        },
+      },
+    },
+  ];
+  const rows = [{ id: "a", rel: ["a"] }];
+  const related: RelatedTables = { selfId: 7, tables: new Map(), missing: new Set() };
+  expect(deriveRelatedRows(rows, columns, related, plugins)[0].lookup).toMatchObject({ value: 7 });
+  expect(() =>
+    deriveRelatedRows(rows, columns, { ...related, budget: createFormulaBudget(2, 1000) }, plugins)
+  ).toThrow("计算量过大");
+  expect(
+    deriveRelatedRows(
+      rows,
+      columns,
+      { ...related, budget: createFormulaBudget(100, 1000) },
+      plugins
+    )[0].lookup
+  ).toMatchObject({ value: 7 });
 });

@@ -1,3 +1,4 @@
+import type { FormulaBudget } from "./budget";
 import { formulaFailure as fail } from "./diagnostic";
 import { someFormulaNode } from "./walk";
 import type { ColumnDef, FooterSpec } from "../../types";
@@ -273,11 +274,32 @@ const roundFormats = new Map<number, Intl.NumberFormat>();
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
+function replaceText(
+  text: string,
+  find: string,
+  replacement: string,
+  budget?: FormulaBudget
+): string {
+  if (!find) return text;
+  let cursor = 0;
+  let result = "";
+  let match: number;
+  while ((match = text.indexOf(find, cursor)) !== -1) {
+    budget?.consume();
+    budget?.checkString(result.length + match - cursor + replacement.length);
+    result += text.slice(cursor, match) + replacement;
+    cursor = match + find.length;
+  }
+  budget?.checkString(result.length + text.length - cursor);
+  return result + text.slice(cursor);
+}
+
 /** 运行期求值内置函数 */
 export function evaluateFormulaCall(
   fn: Exclude<FormulaFn, "coalesce">,
   args: Scalar[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  budget?: FormulaBudget
 ): FormulaResult {
   switch (fn) {
     case "today":
@@ -333,13 +355,16 @@ export function evaluateFormulaCall(
       const d = toDateObj(args[0] ?? null);
       const fmt = typeof args[1] === "string" ? args[1] : "";
       if (!d || !fmt) return ok("");
-      const text = fmt
-        .replace(/YYYY/g, String(d.getFullYear()))
-        .replace(/MM/g, pad2(d.getMonth() + 1))
-        .replace(/DD/g, pad2(d.getDate()))
-        .replace(/HH/g, pad2(d.getHours()))
-        .replace(/mm/g, pad2(d.getMinutes()))
-        .replace(/ss/g, pad2(d.getSeconds()));
+      let text = fmt;
+      for (const [token, value] of [
+        ["YYYY", String(d.getFullYear())],
+        ["MM", pad2(d.getMonth() + 1)],
+        ["DD", pad2(d.getDate())],
+        ["HH", pad2(d.getHours())],
+        ["mm", pad2(d.getMinutes())],
+        ["ss", pad2(d.getSeconds())],
+      ])
+        text = replaceText(text, token, value, budget);
       return ok(text);
     }
 
@@ -393,7 +418,7 @@ export function evaluateFormulaCall(
         (value): value is number => typeof value === "number" && Number.isFinite(value)
       );
       if (!nums.length) return ok(null);
-      return ok(fn === "min" ? Math.min(...nums) : Math.max(...nums));
+      return ok(nums.reduce((a, b) => (fn === "min" ? Math.min(a, b) : Math.max(a, b))));
     }
 
     case "length": {
@@ -421,7 +446,7 @@ export function evaluateFormulaCall(
       const find = typeof args[1] === "string" ? args[1] : "";
       const to = typeof args[2] === "string" ? args[2] : "";
       if (!find) return ok(text);
-      return ok(text.split(find).join(to));
+      return ok(replaceText(text, find, to, budget));
     }
 
     case "toNumber": {

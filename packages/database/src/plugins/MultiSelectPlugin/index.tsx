@@ -36,10 +36,7 @@ const MultiSelectPlugin: CellPlugin<{ options: SelectOption[] }> = {
     return value.filter(v => configs.options.find(opt => opt.id === v));
   },
 
-  afterLoad: (value: string[], configs) => {
-    if (!value || !Array.isArray(value)) return [];
-    return value.filter(v => configs.options.find(opt => opt.id === v));
-  },
+  afterLoad: multiSelectFieldModel.afterLoad,
   getGroupKey: (row, column) => {
     const value = row[column.id];
     if (!value || !Array.isArray(value)) return "";

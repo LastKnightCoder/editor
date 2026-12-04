@@ -1,6 +1,8 @@
 import type Database from "better-sqlite3";
 import {
   isQuerySource,
+  QUERY_LIMITS,
+  querySerializedBytes,
   readQueryDefinition,
   legacyQueryDetail,
   type QueryColumnType,
@@ -11,8 +13,27 @@ import {
   type QuerySource,
   type QueryValue,
 } from "@tau/shared/query-database";
-import type { ColumnDef } from "@tau/shared/database-types";
-import { isDerivedFieldType, tableRowTitles } from "@tau/database/model";
+import {
+  FORMULA_TYPE,
+  LOOKUP_TYPE,
+  RELATION_TYPE,
+  createTableRowDeriver,
+  createFormulaBudget,
+  joinText,
+  hasTimeDependentFormula,
+  formatScalar,
+  formulaConfigOf,
+  isFormulaCell,
+  isLookupCell,
+  lookupConfigOf,
+  relationTargetIds,
+  relationIdsOf,
+  relationTitlesOf,
+  type ColumnDef,
+  type RelatedTable,
+  type RelatedTables,
+  type RowData,
+} from "@tau/database/model";
 import { dataFieldModels } from "./field-models";
 import EntitySearchTable from "./entity-search";
 import {
@@ -48,6 +69,136 @@ const numeric = (value: unknown, name: string) => {
   if (!Number.isSafeInteger(number) || number <= 0) throw new Error(`${name} 无效`);
   return number;
 };
+
+const RELATED_SQL_BATCH = 500;
+const MAX_QUERY_TABLES = 1000;
+const MAX_QUERY_EVALUATIONS = 500_000;
+
+interface StoredTable {
+  id: number;
+  columns: string;
+  rows: string;
+}
+
+function parseStoredArray<T>(raw: string, tableId: number, field: string): T[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed as T[];
+  } catch {
+    throw new Error(`数据库 ${tableId} 的${field}数据损坏`);
+  }
+  throw new Error(`数据库 ${tableId} 的${field}数据不是数组`);
+}
+
+/** 单次读取独占快照和预算；只在求值实际访问另一张表时扩展。 */
+function createTableSnapshot(db: Database.Database, source: StoredTable) {
+  const tables = new Map<number, RelatedTable>();
+  const missing = new Set<number>();
+  const contentLinkCache = new Map<string, ResolvedContentLink>();
+  let bytes = 0;
+  let rowCount = 0;
+  let usesCurrentTime = false;
+  const add = (record: StoredTable): RelatedTable => {
+    bytes += Buffer.byteLength(record.columns) + Buffer.byteLength(record.rows);
+    if (bytes > QUERY_LIMITS.bytes) throw new Error("查询数据库依赖过多或体积过大，请缩小范围");
+    const columns = parseStoredArray<ColumnDef>(record.columns, record.id, "列").filter(column => {
+      if (
+        !column ||
+        typeof column.id !== "string" ||
+        typeof column.type !== "string" ||
+        typeof column.title !== "string"
+      )
+        throw new Error(`数据库 ${record.id} 的列定义损坏`);
+      return record.id !== source.id || column.id !== "id";
+    });
+    const rows = parseStoredArray<RowData>(record.rows, record.id, "行");
+    rowCount += rows.length;
+    if (rowCount > QUERY_LIMITS.readRows) throw new Error("查询数据库及其依赖行数过多，请缩小范围");
+    const ids = new Set<string>();
+    for (const row of rows) {
+      if (!row || typeof row.id !== "string" || !row.id || ids.has(row.id))
+        throw new Error(`数据库 ${record.id} 的行身份无效或重复`);
+      ids.add(row.id);
+    }
+    usesCurrentTime ||= hasTimeDependentFormula(columns);
+    const refs = collectContentLinkRefs(columns, rows).filter(
+      ref => !contentLinkCache.has(`${ref.kind}:${ref.id}`)
+    );
+    if (refs.length) {
+      const fetched = EntitySearchTable.resolveBatch(db, { refs });
+      for (const [key, entry] of Object.entries(fetched)) contentLinkCache.set(key, entry);
+    }
+    const table = { id: record.id, title: "", columns, rows };
+    tables.set(record.id, table);
+    return table;
+  };
+  const load = (ids: readonly number[]) => {
+    const pending = [...new Set(ids)].filter(id => !tables.has(id) && !missing.has(id));
+    if (tables.size + missing.size + pending.length > MAX_QUERY_TABLES)
+      throw new Error("查询数据库依赖过多，请缩小范围");
+    for (let start = 0; start < pending.length; start += RELATED_SQL_BATCH) {
+      const batch = pending.slice(start, start + RELATED_SQL_BATCH);
+      const marks = batch.map(() => "?").join(",");
+      const sizes = db
+        .prepare(
+          `SELECT t.id, length(CAST(t.columns AS BLOB))+length(CAST(t.rows AS BLOB)) AS bytes
+         FROM data_tables t LEFT JOIN data_table_queries q ON q.table_id=t.id
+         WHERE t.ref_count>0 AND q.table_id IS NULL AND t.id IN (${marks})`
+        )
+        .all(...batch) as Array<{ id: number; bytes: number }>;
+      if (bytes + sizes.reduce((sum, record) => sum + record.bytes, 0) > QUERY_LIMITS.bytes)
+        throw new Error("查询数据库依赖体积过大，请缩小范围");
+      const found = db
+        .prepare(
+          `SELECT t.id, t.columns, t.rows FROM data_tables t
+         LEFT JOIN data_table_queries q ON q.table_id=t.id
+         WHERE t.ref_count>0 AND q.table_id IS NULL AND t.id IN (${marks})`
+        )
+        .all(...batch) as StoredTable[];
+      const foundIds = new Set(found.map(record => record.id));
+      for (const record of found) add(record);
+      for (const id of batch) if (!foundIds.has(id)) missing.add(id);
+    }
+  };
+  const table = add(source);
+  load(
+    relationTargetIds(
+      table.columns.filter(
+        column =>
+          column.type === RELATION_TYPE &&
+          table.rows.some(row => relationIdsOf(row[column.id]).length > 0)
+      )
+    )
+  );
+  const related: RelatedTables = {
+    selfId: source.id,
+    budget: createFormulaBudget(MAX_QUERY_EVALUATIONS, QUERY_LIMITS.bytes),
+    tables,
+    missing,
+    resolveTable: id => {
+      load([id]);
+      return tables.get(id);
+    },
+  };
+  const models = dataFieldModels.map(model =>
+    model.type === CONTENT_LINK_TYPE
+      ? {
+          ...model,
+          toText: (value: RowData[string]) =>
+            joinText(
+              EntitySearchTable.resolveContentLinkTitles(
+                db,
+                normalizeContentLinkItems(value),
+                contentLinkCache
+              ),
+              "、",
+              related.budget
+            ),
+        }
+      : model
+  );
+  return { table, related, models, contentLinkCache, usesCurrentTime: () => usesCurrentTime };
+}
 
 export default class DataTableQueryTable {
   static getListenEvents() {
@@ -256,112 +407,163 @@ export default class DataTableQueryTable {
       };
     }
     if (request.source === "tables") {
-      const tableId = numeric(options.tableId, "tableId");
-      if (this.get(db, tableId)) throw new Error("当前仅支持读取普通数据库");
-      const record = db
-        .prepare("SELECT columns,rows,create_time FROM data_tables WHERE id=? AND ref_count>0")
-        .get(tableId) as { columns: string; rows: string; create_time: number } | undefined;
-      if (!record) throw new Error("数据库不存在");
-      const columns = (JSON.parse(record.columns) as ColumnDef[]).filter(
-        column => !isDerivedFieldType(column.type)
-      );
-      const rows = JSON.parse(record.rows) as QueryRecord[];
-      const offset = request.cursor ? numeric(request.cursor, "游标") : 0;
-      const typeMap: Record<string, QueryColumnType> = {
-        text: "text",
-        number: "number",
-        checkbox: "boolean",
-        date: "date",
-        select: "select",
-        multiSelect: "multiSelect",
-        // 关联与关联内容按标题列出，查询里可按名字筛选
-        relation: "multiSelect",
-        [CONTENT_LINK_TYPE]: "multiSelect",
-      };
-      const pageRows = rows.slice(offset, offset + 200);
-      const contentLinkCache = new Map<string, ResolvedContentLink>();
-      // 当前页全部关联内容引用一次性批量解析，避免逐格查询退化
-      const pageContentRefs = collectContentLinkRefs(columns, pageRows);
-      if (pageContentRefs.length > 0) {
-        const fetched = EntitySearchTable.resolveBatch(db, { refs: pageContentRefs });
-        for (const [key, entry] of Object.entries(fetched)) contentLinkCache.set(key, entry);
-      }
-      const titleCache = new Map<number, Map<string, string>>();
-      const relationTitles = (targetId: number) => {
-        const cached = titleCache.get(targetId);
-        if (cached) return cached;
-        const target = db
-          .prepare("SELECT columns,rows FROM data_tables WHERE id=? AND ref_count>0")
-          .get(targetId) as { columns: string; rows: string } | undefined;
-        const targetColumns = JSON.parse(target?.columns || "[]") as ColumnDef[];
-        const titles = tableRowTitles(
-          { columns: targetColumns, rows: JSON.parse(target?.rows || "[]") },
-          dataFieldModels
-        );
-        titleCache.set(targetId, titles);
-        return titles;
-      };
-      const readCell = (column: ColumnDef, value: QueryValue): QueryValue => {
-        if (column.type === "relation") {
-          const targetId = (column.config as { targetTableId?: unknown } | undefined)
-            ?.targetTableId;
-          if (typeof targetId !== "number" || !Array.isArray(value)) return [];
-          const titles = relationTitles(targetId);
-          return value.flatMap(id => {
-            const title = typeof id === "string" ? titles.get(id) : undefined;
-            return title ? [title] : [];
-          });
-        }
-        if (column.type === CONTENT_LINK_TYPE) {
-          return EntitySearchTable.resolveContentLinkTitles(
-            db,
-            normalizeContentLinkItems(value),
-            contentLinkCache
-          );
-        }
-        if (column.type === "date" && value && typeof value === "object" && !Array.isArray(value))
-          return value.start ?? null;
-        if (column.type === "select" || column.type === "multiSelect") {
-          const config = column.config as { options?: { id: string; name: string }[] } | undefined;
-          const name = (id: QueryValue) =>
-            config?.options?.find(option => option.id === id)?.name ?? String(id);
-          return Array.isArray(value) ? value.map(name) : value === null ? null : name(value);
-        }
-        return value;
-      };
-      return {
-        details: Object.fromEntries(
-          pageRows.map(row => [
-            String(row.id),
-            {
-              kind: "entity",
-              ref: {
-                kind: "table-row",
-                tableId,
-                rowId: String(row.id),
-                createdAt: record.create_time,
-              },
-            },
-          ])
-        ),
-        items: pageRows.map(row => ({
-          id: String(row.id),
-          ...Object.fromEntries(
-            columns.map(column => [column.id, readCell(column, row[column.id] ?? null)])
-          ),
-        })),
-        fields: [
-          { key: "id", title: "编号", type: "text" },
-          ...columns
-            .filter(column => column.id !== "id")
-            .map(column => ({
+      return db.transaction(() => {
+        const tableId = numeric(options.tableId, "tableId");
+        if (this.get(db, tableId)) throw new Error("当前仅支持读取普通数据库");
+        const size = db
+          .prepare(
+            "SELECT length(CAST(columns AS BLOB))+length(CAST(rows AS BLOB)) AS bytes FROM data_tables WHERE id=? AND ref_count>0"
+          )
+          .get(tableId) as { bytes: number } | undefined;
+        if (size && size.bytes > QUERY_LIMITS.bytes) throw new Error("读取的数据过大，请缩小范围");
+        const record = db
+          .prepare("SELECT columns,rows,create_time FROM data_tables WHERE id=? AND ref_count>0")
+          .get(tableId) as { columns: string; rows: string; create_time: number } | undefined;
+        if (!record) throw new Error("数据库不存在");
+        if (request.cursor) throw new Error("普通数据库按完整快照读取，不支持分页游标");
+        const snapshot = createTableSnapshot(db, { id: tableId, ...record });
+        const { columns, rows } = snapshot.table;
+        if (rows.length * columns.length > MAX_QUERY_EVALUATIONS)
+          throw new Error("查询数据库计算量过大，请缩小来源数据库规模");
+        const typeMap: Record<string, QueryColumnType> = {
+          text: "text",
+          number: "number",
+          checkbox: "boolean",
+          date: "date",
+          select: "select",
+          multiSelect: "multiSelect",
+          // 关联与关联内容按标题列出，查询里可按名字筛选
+          relation: "multiSelect",
+          [CONTENT_LINK_TYPE]: "multiSelect",
+        };
+        const queryColumnTypeOf = (column: ColumnDef): QueryColumnType => {
+          if (column.type === FORMULA_TYPE) {
+            const output = formulaConfigOf(column).output;
+            return output === "number" ||
+              output === "boolean" ||
+              output === "date" ||
+              output === "text"
+              ? output
+              : "text";
+          }
+          if (column.type === LOOKUP_TYPE) {
+            return (lookupConfigOf(column).op ?? "show") === "show" ? "multiSelect" : "number";
+          }
+          return typeMap[column.type] ?? "json";
+        };
+        const deriveRow = createTableRowDeriver(columns, snapshot.related, snapshot.models, rows);
+        const readCell = (column: ColumnDef, row: RowData): QueryValue => {
+          if (column.type === RELATION_TYPE) {
+            return relationTitlesOf(row, column.id).filter(Boolean);
+          }
+          if (column.type === LOOKUP_TYPE) {
+            const raw = row[column.id];
+            if ((lookupConfigOf(column).op ?? "show") === "show") {
+              return isLookupCell(raw) && !raw.error ? (raw.displayValues ?? []) : [];
+            }
+            return isLookupCell(raw) &&
+              !raw.error &&
+              typeof raw.value === "number" &&
+              Number.isFinite(raw.value)
+              ? raw.value
+              : null;
+          }
+          if (column.type === FORMULA_TYPE) {
+            const raw = row[column.id];
+            if (!isFormulaCell(raw) || raw.error || raw.value === null || raw.value === undefined) {
+              return null;
+            }
+            const colType = queryColumnTypeOf(column);
+            if (colType === "number") {
+              return typeof raw.value === "number" && Number.isFinite(raw.value) ? raw.value : null;
+            }
+            if (colType === "boolean") {
+              return typeof raw.value === "boolean" ? raw.value : null;
+            }
+            if (colType === "date") {
+              return typeof raw.value === "number" &&
+                Number.isFinite(raw.value) &&
+                !Number.isNaN(new Date(raw.value).getTime())
+                ? raw.value
+                : null;
+            }
+            return formatScalar(raw.value, formulaConfigOf(column).output);
+          }
+          const model = snapshot.models.find(model => model.type === column.type);
+          const stored = row[column.id];
+          const value = ((model?.afterLoad
+            ? model.afterLoad(stored, column.config, snapshot.related.budget)
+            : stored) ?? null) as QueryValue;
+          if (column.type === CONTENT_LINK_TYPE) {
+            return EntitySearchTable.resolveContentLinkTitles(
+              db,
+              normalizeContentLinkItems(value),
+              snapshot.contentLinkCache
+            );
+          }
+          if (column.type === "number")
+            return typeof value === "number" && Number.isFinite(value) ? value : null;
+          if (column.type === "date") {
+            const start =
+              value && typeof value === "object" && !Array.isArray(value) ? value.start : value;
+            return typeof start === "number" &&
+              Number.isFinite(start) &&
+              !Number.isNaN(new Date(start).getTime())
+              ? start
+              : null;
+          }
+          if (column.type === "select" || column.type === "multiSelect") {
+            const config = column.config as
+              | { options?: { id: string; name: string }[] }
+              | undefined;
+            const name = (id: QueryValue) =>
+              config?.options?.find(option => option.id === id)?.name ?? String(id);
+            return Array.isArray(value) ? value.map(name) : value === null ? null : name(value);
+          }
+          return value;
+        };
+        const page: QueryReadPage = {
+          usesCurrentTime: snapshot.usesCurrentTime(),
+          details: {},
+          items: [],
+          fields: [
+            { key: "id", title: "编号", type: "text" },
+            ...columns.map(column => ({
               key: column.id,
               title: column.title,
-              type: typeMap[column.type] ?? "json",
+              type: queryColumnTypeOf(column),
             })),
-        ],
-        ...(offset + 200 < rows.length ? { cursor: String(offset + 200) } : {}),
-      };
+          ],
+        };
+        let remainingBytes = QUERY_LIMITS.bytes - querySerializedBytes(page, QUERY_LIMITS.bytes);
+        for (const source of rows) {
+          const row = deriveRow(source);
+          const item = {
+            ...Object.fromEntries(columns.map(column => [column.id, readCell(column, row)])),
+            id: source.id,
+          };
+          const detail = {
+            kind: "entity" as const,
+            ref: {
+              kind: "table-row" as const,
+              tableId,
+              rowId: source.id,
+              createdAt: record.create_time,
+            },
+          };
+          remainingBytes -= querySerializedBytes(item, remainingBytes);
+          // 条目与详情各自的分隔符、详情键和冒号也计入同一预算。
+          remainingBytes -=
+            querySerializedBytes(source.id, remainingBytes) + 1 + (page.items.length ? 2 : 0);
+          remainingBytes -= querySerializedBytes(detail, remainingBytes);
+          page.items.push(item);
+          if (!page.details) throw new Error("查询详情容器缺失");
+          Object.defineProperty(page.details, source.id, { value: detail, enumerable: true });
+        }
+        page.usesCurrentTime = snapshot.usesCurrentTime();
+        querySerializedBytes(page, QUERY_LIMITS.bytes);
+        return page;
+      })();
     }
     throw new Error("待办和日程须通过对应业务查询读取");
   }

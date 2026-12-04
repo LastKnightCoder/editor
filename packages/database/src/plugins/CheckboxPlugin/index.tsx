@@ -59,7 +59,7 @@ const CheckboxPlugin: CellPlugin<unknown> = {
   Renderer,
   Icon: ({ className }) => <SquareCheck className={className} />,
   beforeSave: value => Boolean(value),
-  afterLoad: value => Boolean(value),
+  afterLoad: checkboxFieldModel.afterLoad,
   getGroupKey: (row, column) => {
     return String(row[column.id]);
   },

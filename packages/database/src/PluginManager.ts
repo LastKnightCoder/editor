@@ -53,7 +53,9 @@ export class PluginManager {
 
   getCellText(value: CellValue, column: ColumnDef): string {
     const model = this.getModel(column.type);
-    return model ? model.toText(value, column) : String(value ?? "");
+    return model
+      ? model.toText(this.transformAfterLoad(column.type, value, column.config), column)
+      : String(value ?? "");
   }
 
   /** 某列参与运算的值类型：插件可按列声明（如公式列取结果类型）；未注册或未声明返回 undefined */

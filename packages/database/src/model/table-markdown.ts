@@ -3,11 +3,9 @@
  * 供只读 MCP 数据表工具等非 UI 消费方使用。零 React / DOM 依赖。
  */
 
-import { defaultScalar } from "../core/formula/context";
 import { createRowDeriverFromContext } from "../core/formula/derive";
-import type { ColumnRef, FormulaContext } from "../core/formula/types";
 import type { CellValue, ColumnDef, RowData } from "../types";
-import type { DatabaseFieldModel } from "./field-model";
+import { createModelFormulaContext, loadedModelValue } from "./formula-context";
 import { toFieldModelMap, type FieldModelRegistry } from "./content-refs";
 
 export interface TableToMarkdownInput {
@@ -42,40 +40,18 @@ export function tableRowTitles(
   const primary = columns.find(column => column.isPrimary) ?? columns[0];
   const registry = toFieldModelMap(models);
   const model = primary ? registry.get(primary.type) : undefined;
-  const derive = createRowDeriverFromContext(columns, modelFormulaContext(columns, registry));
+  const derive = createRowDeriverFromContext(columns, createModelFormulaContext(columns, registry));
   return new Map(
     (table.rows ?? []).map(source => {
       const row = derive ? derive(source) : source;
-      return [row.id, primary && model ? model.toText(row[primary.id], primary) : row.id];
+      return [
+        row.id,
+        primary && model
+          ? model.toText(loadedModelValue(model, row[primary.id], primary), primary)
+          : row.id,
+      ];
     })
   );
-}
-
-/** 按字段 model 建立公式求值上下文：valueType/toScalar 取自 model（输入为存储原值） */
-function modelFormulaContext(
-  columns: readonly ColumnDef[],
-  registry: ReadonlyMap<string, DatabaseFieldModel>
-): FormulaContext {
-  const refs = new Map<string, ColumnRef | null>();
-  for (const column of columns) {
-    const model = registry.get(column.type);
-    const declared = model?.valueType;
-    const valueType = typeof declared === "function" ? declared(column) : declared;
-    if (!model || !valueType) {
-      refs.set(column.id, null);
-      continue;
-    }
-    refs.set(column.id, {
-      id: column.id,
-      title: column.title,
-      valueType,
-      read: row => {
-        const value = (row as Record<string, unknown>)[column.id] as CellValue;
-        return model.toScalar ? model.toScalar(value, column) : defaultScalar(value, valueType);
-      },
-    });
-  }
-  return { resolveColumn: columnId => refs.get(columnId) };
 }
 
 /** columnOrder 优先、未列入的列按原序追加；hidden 列不输出 */
@@ -140,7 +116,7 @@ export function tableToMarkdown(input: TableToMarkdownInput): TableToMarkdownRes
 
   const registry = toFieldModelMap(models);
   // 公式值不落库、只在投影中派生：取文本前先按字段 model 的 valueType/toScalar 求值
-  const derive = createRowDeriverFromContext(columns, modelFormulaContext(columns, registry));
+  const derive = createRowDeriverFromContext(columns, createModelFormulaContext(columns, registry));
 
   const visibleColumns = orderVisibleColumns(columns, columnOrder);
   if (!visibleColumns.length) return empty;
@@ -163,7 +139,10 @@ export function tableToMarkdown(input: TableToMarkdownInput): TableToMarkdownRes
     const cells = visibleColumns.map(column => {
       const model = registry.get(column.type);
       const value = (row as Record<string, unknown>)[column.id] as CellValue;
-      return formatCell(model ? model.toText(value, column) : jsonCellText(value), maxCellLength);
+      return formatCell(
+        model ? model.toText(loadedModelValue(model, value, column), column) : jsonCellText(value),
+        maxCellLength
+      );
     });
     lines.push(`| ${cells.join(" | ")} |`);
   }

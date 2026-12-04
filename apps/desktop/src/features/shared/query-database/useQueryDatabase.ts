@@ -73,6 +73,7 @@ export function useQueryDatabase(definition: QueryDefinition) {
         })),
     });
     refresh.current = () => session.invalidate();
+    const readsContent = () => dependencies.has("contents") || dependencies.has("tables");
     const changed = (_: unknown, message: DomainEventMessage) => {
       if (message.databaseName.replace(/\.db$/, "") !== databaseName.replace(/\.db$/, "")) return;
       if (
@@ -80,7 +81,7 @@ export function useQueryDatabase(definition: QueryDefinition) {
           event =>
             event.type === "workspace.reset" ||
             !dependencies.size ||
-            dependencies.has("contents") ||
+            readsContent() ||
             (event.type.startsWith("project.") && dependencies.has("documents")) ||
             dependencies.has(domains[event.type.split(".")[0]])
         )
@@ -88,7 +89,15 @@ export function useQueryDatabase(definition: QueryDefinition) {
         session.invalidate();
     };
     const diaryChanged = () => {
-      if (dependencies.has("diary")) session.invalidate();
+      if (dependencies.has("diary") || dependencies.has("tables")) session.invalidate();
+    };
+    const contentChanged = (_: unknown, message?: { databaseName?: string }) => {
+      if (
+        message?.databaseName &&
+        message.databaseName.replace(/\.db$/, "") !== databaseName.replace(/\.db$/, "")
+      )
+        return;
+      if (readsContent()) session.invalidate();
     };
     const tableChanged = () => {
       if (dependencies.has("tables")) session.invalidate();
@@ -99,6 +108,7 @@ export function useQueryDatabase(definition: QueryDefinition) {
     }, 60_000);
     on("domain-events", changed);
     on("diary:changed", diaryChanged);
+    on("entity-context:changed", contentChanged);
     on("query-database:changed", tableChanged);
     document.addEventListener("visibilitychange", visible);
     visible();
@@ -109,6 +119,7 @@ export function useQueryDatabase(definition: QueryDefinition) {
       clearInterval(interval);
       off("domain-events", changed);
       off("diary:changed", diaryChanged);
+      off("entity-context:changed", contentChanged);
       off("query-database:changed", tableChanged);
       document.removeEventListener("visibilitychange", visible);
       releaseRuntime();

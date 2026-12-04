@@ -94,6 +94,7 @@ scope.onmessage = event => {
         readBytes += querySerializedBytes(page);
         if (readRows > QUERY_LIMITS.readRows || readBytes > QUERY_LIMITS.bytes)
           throw new Error("读取的数据过多，请缩小查询范围");
+        if (page.usesCurrentTime) send({ type: "clock" });
         operation.resolve(page);
       } catch (error) {
         operation.reject(error instanceof Error ? error : new Error("数据源返回值无效"));

@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { builtInFieldModels, defineFieldModel, type DatabaseFieldModel } from "../model";
+import {
+  builtInFieldModels,
+  defineFieldModel,
+  deriveTableRows,
+  type DatabaseFieldModel,
+} from "../model";
+import PluginManager from "../PluginManager";
+import { deriveFormulaRows } from "../core/formula/derive";
 import { builtInPlugins } from "../plugins";
-import type { ColumnDef } from "../types";
+import type { CellPlugin, ColumnDef } from "../types";
 
 const column = (type: string, config?: unknown): ColumnDef => ({
   id: "col",
@@ -263,4 +270,106 @@ describe("内置字段 toScalar（与 CellPlugin 同源抽查）", () => {
       modelOf("progress").toScalar?.({ current: 5, target: 0 }, column("progress"))
     ).toBeNull();
   });
+});
+
+it("存储值经 model 与前端插件求公式时保持加载语义一致", () => {
+  const fields: ColumnDef[] = [
+    { id: "date", title: "日期", type: "date" },
+    { id: "number", title: "数字", type: "number" },
+    { id: "progress", title: "进度", type: "progress" },
+    { id: "star", title: "评分", type: "star", config: { max: 3, step: 1 } },
+    { id: "checkbox", title: "勾选", type: "checkbox" },
+    {
+      id: "select",
+      title: "单选",
+      type: "select",
+      config: { options: [{ id: "a", name: "选项" }] },
+    },
+    {
+      id: "multiSelect",
+      title: "多选",
+      type: "multiSelect",
+      config: { options: [{ id: "a", name: "选项" }] },
+    },
+  ];
+  const outputs = ["date", "number", "number", "number", "boolean", "text", "text"];
+  const columns: ColumnDef[] = [
+    ...fields,
+    ...fields.map((field, i) => ({
+      id: `f:${field.id}`,
+      title: field.title,
+      type: "formula",
+      config: { expr: { kind: "column", columnId: field.id }, output: outputs[i] },
+    })),
+  ];
+  const rows = [
+    {
+      id: "r",
+      date: 1735689600000,
+      number: "12",
+      progress: 50,
+      star: 4.5,
+      select: "a",
+      multiSelect: ["a", "gone"],
+    },
+  ];
+  const plugins = new PluginManager();
+  plugins.registerPlugins(builtInPlugins as CellPlugin<unknown>[]);
+  const expected = {
+    "f:date": { value: 1735689600000 },
+    "f:number": { value: 12 },
+    "f:progress": { value: 0.5 },
+    "f:star": { value: 3 },
+    "f:checkbox": { value: false },
+    "f:select": { value: "选项" },
+    "f:multiSelect": { value: "选项" },
+  };
+  expect(deriveTableRows(rows, columns, undefined, builtInFieldModels)[0]).toMatchObject(expected);
+  expect(deriveFormulaRows(rows, columns, plugins)[0]).toMatchObject(expected);
+});
+
+it("链接的公式取值、关联标题和原样引用都与前端使用相同的归一化", () => {
+  const url = "https://example.com";
+  const target: ColumnDef = { id: "url", title: "链接", type: "link", isPrimary: true };
+  const columns: ColumnDef[] = [
+    target,
+    {
+      id: "same",
+      title: "匹配",
+      type: "formula",
+      config: {
+        output: "boolean",
+        expr: {
+          kind: "compare",
+          op: "==",
+          left: { kind: "column", columnId: "url" },
+          right: { kind: "literal", value: url },
+        },
+      },
+    },
+  ];
+  const rows = [{ id: "a", url: ` ${url} ` }];
+  const plugins = new PluginManager();
+  plugins.registerPlugins(builtInPlugins as CellPlugin<unknown>[]);
+  expect(deriveTableRows(rows, columns, undefined, builtInFieldModels)[0].same).toEqual({
+    value: true,
+  });
+  expect(deriveFormulaRows(rows, columns, plugins)[0].same).toEqual({ value: true });
+  const related = {
+    selfId: 7,
+    tables: new Map([[8, { id: 8, title: "目标", columns: [target], rows }]]),
+    missing: new Set<number>(),
+  };
+  const source: ColumnDef[] = [
+    { id: "rel", title: "关联", type: "relation", config: { targetTableId: 8 } },
+    {
+      id: "lookup",
+      title: "引用",
+      type: "lookup",
+      config: { relationColumnId: "rel", targetColumnId: "url", op: "show" },
+    },
+  ];
+  const [result] = deriveTableRows([{ id: "b", rel: ["a"] }], source, related, builtInFieldModels);
+  expect(result.lookup).toMatchObject({ displayValues: [url] });
+  expect(result["__relationTitles:rel"]).toEqual([url]);
 });

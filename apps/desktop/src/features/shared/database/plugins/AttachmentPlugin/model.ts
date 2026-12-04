@@ -1,4 +1,4 @@
-import { defineFieldModel } from "@tau/database/model";
+import { joinText, defineFieldModel } from "@tau/database/model";
 import type { CellValue } from "@tau/database/model";
 import type { AttachmentPluginValue } from "./types";
 
@@ -15,5 +15,6 @@ const attachmentItemName = (item: AttachmentPluginValue[number]): string => {
 export const attachmentFieldModel = defineFieldModel({
   type: "attachment",
   resources: [{ path: "value[].filePath", kind: "file" }],
-  toText: value => itemsOf(value).map(attachmentItemName).filter(Boolean).join("、"),
+  toText: (value, _column, budget) =>
+    joinText(itemsOf(value).map(attachmentItemName).filter(Boolean), "、", budget),
 });

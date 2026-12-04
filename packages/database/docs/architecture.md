@@ -51,7 +51,7 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 
 - relation 列的值是目标表行 id 数组，config 为 `RelationColumnConfig`（targetTableId、limit、双向时的 reverseColumnId；新建双向列时带 reverseTitle，由宿主写路径建好反向列后换成 reverseColumnId）。lookup 列 config 为 `LookupColumnConfig`（relationColumnId、targetColumnId、op：show 或 9 个汇总算子），值不落库。
 - 包内不读取其他表：宿主经 `relations`（`DatabaseRelationHost`）提供 `related` 快照（selfId、目标表的列与行、已确认删除的目标）以及 listTargets / openRow / openTable / createRow / patchRow。`related` 变化经 `related.receive` 进入 store 并重新投影，不进撤销与保存。
-- `core/relations.ts` 的 `deriveRelatedRows` 在公式之前派生：关联列的目标行标题写在派生行的隐藏键上（只供搜索、筛选、排序、分组），lookup 列写成 `{ values, value, error? }`。引用与其依赖的公式按实际字段依赖求值，循环依赖返回稳定错误码；自关联读实例内的最新行；lookup 不能直接引用另一个 lookup。派生结果按列定义、关联快照缓存，依赖本表（含间接依赖）时同时以全部行失效缓存。
+- `core/relations.ts` 的 `deriveRelatedRows` 在公式之前派生：关联列的目标行标题写在派生行的隐藏键上（只供搜索、筛选、排序、分组），lookup 列写成 `{ values, value, error? }`。引用与其依赖的公式通过显式栈按实际字段依赖求值，公式列排序也使用显式栈，长依赖链不占用 JavaScript 调用栈，未选中的条件分支不触发依赖；循环依赖返回稳定错误码；自关联读实例内的最新行；lookup 不能直接引用另一个 lookup。派生结果按列定义、关联快照缓存，依赖本表（含间接依赖）时同时以全部行失效缓存。纯数据入口 `deriveTableRows` 与逐行入口 `createTableRowDeriver` 复用同一求值器；非 UI 宿主可通过 `RelatedTables.resolveTable` 按需提供目标表，通过共享 `budget` 限制公式节点、依赖遍历与派生文本。字段 model 的 `afterLoad` 与 UI 插件共用，可接收同一预算；model 公式编译、派生与 Markdown 导出共用唯一求值上下文。
 - 日期引用筛选读取目标日期字段（含日期公式）的规则，对每个来源原值求值，任一来源满足即命中；空值条件仍判断整个引用结果。原样显示的文本标量与历史文本筛选保持原语义；目标暂未加载或失效时，已有日期比较条件不命中行。
 - 列失效（目标表已删除、关联列或目标字段不存在）由 `relationColumnIssue` 返回错误码、展示层翻译：表头换成警示样式，关联的数据库已删除时视图上方给出说明与删除此列。
 - 没有宿主的实例不提供关联与引用类型；引用要先有关联列。行详情里关联字段显示为关联行列表，点击后在同一个详情里叠开目标行的字段（经宿主 patchRow 写回），可逐层返回或在原表中打开。

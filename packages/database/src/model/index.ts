@@ -22,10 +22,26 @@ export {
   emptyRelated,
   primaryColumnOf,
   relationTargetIds,
+  relationIdsOf,
+  relationTitlesOf,
+  lookupConfigOf,
+  lookupValueType,
+  isLookupCell,
   isDerivedFieldType,
+  type LookupCellValue,
   type RelatedTable,
   type RelatedTables,
 } from "../core/relations";
+export {
+  FORMULA_TYPE,
+  formulaConfigOf,
+  isFormulaCell,
+  formatScalar,
+  type FormulaCellValue,
+} from "../core/formula/derive";
+export { deriveTableRows, createTableRowDeriver } from "./derive";
+export { createFormulaBudget, joinText } from "../core/formula/budget";
+export { hasTimeDependentFormula } from "../core/formula/functions";
 export { diffRows } from "../core/changes";
 export { DatabaseSaveError, revertRejectedData } from "../core/reconcile";
 export type { RawCell } from "../core/cells";

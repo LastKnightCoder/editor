@@ -24,11 +24,7 @@ const NumberPlugin: CellPlugin<NumberConfigDraft> = {
     return parseNumber(value);
   },
 
-  afterLoad: value => {
-    if (value === null || value === undefined) return null;
-    return parseNumber(value);
-  },
-
+  afterLoad: numberFieldModel.afterLoad,
   getGroupKey: (row, column) => {
     return String(row[column.id]);
   },

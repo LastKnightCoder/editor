@@ -13,6 +13,24 @@ export const formatProgressRatio = (ratio: number): string => `${Math.round(rati
 
 export const progressFieldModel = defineFieldModel<null>({
   type: "progress",
+  afterLoad: (value: CellValue) => {
+    if (typeof value === "string") {
+      const num = parseFloat(value);
+      return Number.isFinite(num) ? { current: num, target: 100 } : { current: 0, target: 100 };
+    }
+    if (typeof value === "number") {
+      return { current: Number.isFinite(value) ? value : 0, target: 100 };
+    }
+    if (value && typeof value === "object" && "current" in value && "target" in value) {
+      const current = Number(value.current);
+      const target = Number(value.target);
+      return {
+        current: Number.isFinite(current) ? Math.max(0, current) : 0,
+        target: Number.isFinite(target) ? Math.max(0.01, target || 100) : 100,
+      };
+    }
+    return { current: 0, target: 100 };
+  },
   valueType: "number",
   toText: value => {
     const ratio = ratioOf(value);

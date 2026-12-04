@@ -43,16 +43,7 @@ const SelectPlugin: CellPlugin<{ options: SelectOption[] }> = {
     }
   },
 
-  afterLoad: (value: string, config: { options: SelectOption[] }) => {
-    if (value === null || value === undefined || value === "") return null;
-    const options = Array.isArray(config?.options) ? config.options : [];
-    const option = options.find(opt => opt.id === value);
-    if (option) {
-      return option.id;
-    } else {
-      return null;
-    }
-  },
+  afterLoad: selectFieldModel.afterLoad,
   getGroupKey: (row, column) => {
     const value = row[column.id];
     if (!value) return "";

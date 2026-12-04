@@ -7,6 +7,7 @@ import { formulaFailure } from "./diagnostic";
 import { evaluateExpr } from "./evaluate";
 import { exprUsesCurrentTime } from "./functions";
 import type { Expr, FormulaContext, FormulaError, Scalar, ValueType } from "./types";
+import type { FormulaBudget } from "./budget";
 import { referencedColumns, validateFormula } from "./validate";
 
 export const FORMULA_TYPE = "formula";
@@ -36,7 +37,10 @@ export function formatScalar(value: Scalar, valueType: ValueType | undefined): s
 }
 
 /** 公式列的依赖顺序；互相引用（含自引用）的列单独列出 */
-export function orderFormulaColumns(columns: readonly ColumnDef[]): {
+export function orderFormulaColumns(
+  columns: readonly ColumnDef[],
+  budget?: FormulaBudget
+): {
   order: ColumnDef[];
   cyclic: Set<string>;
 } {
@@ -45,24 +49,44 @@ export function orderFormulaColumns(columns: readonly ColumnDef[]): {
   );
   const order: ColumnDef[] = [];
   const cyclic = new Set<string>();
-  const state = new Map<string, "visiting" | "done">();
-  const visit = (id: string, path: string[]): void => {
-    const column = formulas.get(id);
-    if (!column) return;
-    if (state.get(id) === "done") return;
-    if (state.get(id) === "visiting") {
-      path.slice(path.indexOf(id)).forEach(member => cyclic.add(member));
-      return;
-    }
-    state.set(id, "visiting");
+  const done = new Set<string>();
+  const active = new Map<string, number>();
+  const stack: Array<{ column: ColumnDef; dependencies: string[]; next: number }> = [];
+  const push = (column: ColumnDef) => {
+    budget?.consume();
     const expr = formulaConfigOf(column).expr;
-    if (expr && typeof expr === "object") {
-      for (const dependency of referencedColumns(expr)) visit(dependency, [...path, id]);
-    }
-    state.set(id, "done");
-    order.push(column);
+    active.set(column.id, stack.length);
+    stack.push({
+      column,
+      dependencies: expr && typeof expr === "object" ? referencedColumns(expr, budget) : [],
+      next: 0,
+    });
   };
-  formulas.forEach((_, id) => visit(id, []));
+  for (const column of formulas.values()) {
+    if (done.has(column.id)) continue;
+    push(column);
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      if (frame.next < frame.dependencies.length) {
+        budget?.consume();
+        const id = frame.dependencies[frame.next++];
+        const dependency = formulas.get(id);
+        if (!dependency || done.has(id)) continue;
+        const start = active.get(id);
+        if (start !== undefined) {
+          for (let i = start; i < stack.length; i++) {
+            budget?.consume();
+            cyclic.add(stack[i].column.id);
+          }
+        } else push(dependency);
+      } else {
+        active.delete(frame.column.id);
+        done.add(frame.column.id);
+        order.push(frame.column);
+        stack.pop();
+      }
+    }
+  }
   return { order: order.filter(column => !cyclic.has(column.id)), cyclic };
 }
 
@@ -78,7 +102,7 @@ export function createRowDeriverFromContext(
   ctx: FormulaContext
 ): RowDeriver | null {
   if (!columns.some(column => column.type === FORMULA_TYPE)) return null;
-  const { order, cyclic } = orderFormulaColumns(columns);
+  const { order, cyclic } = orderFormulaColumns(columns, ctx.budget);
   const fixed = new Map<string, FormulaCellValue>();
   for (const id of cyclic) {
     const { error } = formulaFailure("cycle", "formula.check.cyclic");

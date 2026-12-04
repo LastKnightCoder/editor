@@ -8,6 +8,7 @@ import { createFormulaContext } from "./formula/context";
 import { validateFormula } from "./formula/validate";
 import { evaluateExpr } from "./formula/evaluate";
 import type { FormulaContext } from "./formula/types";
+import { joinText, type FormulaBudget } from "./formula/budget";
 import type { Scalar, ValueType } from "./formula/types";
 
 export const RELATION_TYPE = "relation";
@@ -27,6 +28,10 @@ export interface RelatedTable {
 export interface RelatedTables {
   /** 本实例对应的表；自关联时直接用实例内的最新行 */
   selfId?: number;
+  /** 非 UI 宿主按实际求值依赖加载，失败须抛错，不伪装为空表。 */
+  resolveTable?(id: number): RelatedTable | undefined;
+  /** 宿主可限制单次依赖遍历的工作量，超限明确失败。 */
+  budget?: FormulaBudget;
   tables: ReadonlyMap<number, RelatedTable>;
   /** 已确认不存在的目标表；尚未读到的表不在这里，按空值显示 */
   missing: ReadonlySet<number>;
@@ -94,12 +99,34 @@ export function relationTargetIds(columns: readonly ColumnDef[]): number[] {
   return [...new Set(ids)];
 }
 
+/** 关联与公式派生所需的最小字段能力抽象（可由 PluginManager 或纯数据 FieldModel 适配） */
+export interface RelationFieldAdapter {
+  getValueType(column: ColumnDef): ValueType | undefined;
+  getCellText(value: CellValue, column: ColumnDef): string;
+  toScalar(value: CellValue, column: ColumnDef): Scalar;
+  createFormulaContext(columns: readonly ColumnDef[]): FormulaContext;
+}
+
 /** 关联 / 引用列整列失效的原因（表头提示用）；正常或目标尚未读到时返回 null */
 export function relationColumnIssue(
   column: ColumnDef,
   columns: readonly ColumnDef[],
   related: RelatedTables,
   plugins?: PluginManager
+): RelationIssue | null {
+  return relationColumnIssueWithAdapter(
+    column,
+    columns,
+    related,
+    plugins ? pluginManagerAdapter(plugins) : undefined
+  );
+}
+
+export function relationColumnIssueWithAdapter(
+  column: ColumnDef,
+  columns: readonly ColumnDef[],
+  related: RelatedTables,
+  adapter?: Pick<RelationFieldAdapter, "getValueType">
 ): RelationIssue | null {
   if (column.type === RELATION_TYPE) {
     const id = relationConfigOf(column).targetTableId;
@@ -118,10 +145,10 @@ export function relationColumnIssue(
   if (!target) return "field-missing";
   if (target.type === LOOKUP_TYPE) return "lookup-target";
   if (
-    plugins &&
+    adapter &&
     config.op &&
     !["show", "countAll", "countEmpty", "countNonEmpty", "unique"].includes(config.op) &&
-    plugins.getValueType(target) !== "number"
+    adapter.getValueType(target) !== "number"
   )
     return "not-numeric";
   return null;
@@ -147,6 +174,15 @@ function scalarOf(value: CellValue, column: ColumnDef, plugins: PluginManager): 
       : JSON.stringify(value);
   const loaded = plugins.transformAfterLoad(column.type, value, column.config);
   return plugin.toScalar ? plugin.toScalar(loaded, column) : defaultScalar(loaded, valueType);
+}
+
+function pluginManagerAdapter(plugins: PluginManager): RelationFieldAdapter {
+  return {
+    getValueType: column => plugins.getValueType(column),
+    getCellText: (value, column) => plugins.getCellText(value, column),
+    toScalar: (value, column) => scalarOf(value, column, plugins),
+    createFormulaContext: columns => createFormulaContext(columns, plugins),
+  };
 }
 
 interface DeriveCache {
@@ -185,17 +221,29 @@ export function deriveRelatedRows(
   if (!reusable) deriveCaches.set(columns, cached);
   const missing = rows.filter(row => !cached.byRow.has(row));
   if (missing.length) {
-    const derive = createRelationDeriver(rows, columns, related, plugins);
+    const derive = createRelationDeriver(rows, columns, related, pluginManagerAdapter(plugins));
     for (const row of missing) cached.byRow.set(row, derive(row));
   }
   return rows.map(row => cached.byRow.get(row) ?? row);
+}
+
+/** 一次派生共用完整本表索引，按行调用时保持跨行依赖缓存。 */
+export function createRelatedRowDeriverWithAdapter(
+  rows: RowData[],
+  columns: readonly ColumnDef[],
+  related: RelatedTables,
+  adapter: RelationFieldAdapter
+): (row: RowData) => RowData {
+  if (!columns.some(column => column.type === RELATION_TYPE || column.type === LOOKUP_TYPE))
+    return row => row;
+  return createRelationDeriver(rows, columns, related, adapter);
 }
 
 function createRelationDeriver(
   rows: RowData[],
   columns: readonly ColumnDef[],
   related: RelatedTables,
-  plugins: PluginManager
+  adapter: RelationFieldAdapter
 ): (row: RowData) => RowData {
   const selfId = related.selfId ?? -1;
   const self: RelatedTable = {
@@ -207,37 +255,44 @@ function createRelationDeriver(
   const tables = new Map(related.tables);
   tables.set(selfId, self);
   const indices = new Map<number, TableIndex>();
-  for (const table of tables.values())
-    indices.set(table.id, {
+  const getIndex = (id: number): TableIndex | undefined => {
+    const cached = indices.get(id);
+    if (cached) return cached;
+    const table = tables.get(id) ?? related.resolveTable?.(id);
+    if (!table) return undefined;
+    tables.set(id, table);
+    const index = {
       table,
       byId: new Map(table.rows.map(row => [row.id, row])),
-      context: createFormulaContext(table.columns, plugins),
-    });
-  const root = indices.get(selfId);
+      context: adapter.createFormulaContext(table.columns),
+    };
+    indices.set(id, index);
+    return index;
+  };
+  const root = getIndex(selfId);
   if (!root) throw new Error("关联派生缺少本表索引");
   const cache = new WeakMap<RowData, Map<string, CellValue>>();
   const visiting = new WeakMap<RowData, Set<string>>();
   const failure = (error: RelationIssue): LookupCellValue => ({ values: [], value: null, error });
-  const read = (index: TableIndex, row: RowData, column: ColumnDef): CellValue => {
-    if (column.type !== LOOKUP_TYPE && column.type !== FORMULA_TYPE) return row[column.id];
-    const values = cache.get(row) ?? new Map<string, CellValue>();
-    cache.set(row, values);
-    if (values.has(column.id)) return values.get(column.id);
-    const active = visiting.get(row) ?? new Set<string>();
-    visiting.set(row, active);
-    if (active.has(column.id))
-      return column.type === LOOKUP_TYPE ? failure("cycle") : { value: null, error: "cycle" };
-    active.add(column.id);
-    const result =
-      column.type === LOOKUP_TYPE ? lookup(index, row, column) : formula(index, row, column);
-    active.delete(column.id);
-    values.set(column.id, result);
-    return result;
+  const cellText = (value: CellValue, column: ColumnDef) => {
+    const text = adapter.getCellText(value, column);
+    related.budget?.consumeText(text);
+    return text;
   };
-  const formula = (index: TableIndex, row: RowData, column: ColumnDef): CellValue => {
+  interface CellRequest {
+    index: TableIndex;
+    row: RowData;
+    column: ColumnDef;
+  }
+  type CellEvaluation = Generator<CellRequest, CellValue, CellValue>;
+  function* formula({ index, row, column }: CellRequest): CellEvaluation {
     const { expr } = formulaConfigOf(column);
-    let dependency: string | undefined;
+    const resolved = new Map<string, CellValue>();
+    const dependencies: { pending?: CellRequest; error?: string } = {};
+    const waiting = Symbol("待求值依赖");
     const context: FormulaContext = {
+      ...index.context,
+      budget: related.budget ?? index.context.budget,
       resolveColumn: id => {
         const ref = index.context.resolveColumn(id);
         const field = index.table.columns.find(item => item.id === id);
@@ -245,70 +300,151 @@ function createRelationDeriver(
         return {
           ...ref,
           read: () => {
-            const value = read(index, row, field);
+            if (isDerivedFieldType(field.type) && !resolved.has(id)) {
+              dependencies.pending ??= { index, row, column: field };
+              throw waiting;
+            }
+            const value = isDerivedFieldType(field.type) ? resolved.get(id) : row[id];
             if (
               value &&
               typeof value === "object" &&
               "error" in value &&
               typeof value.error === "string"
             )
-              dependency = value.error;
+              dependencies.error = value.error;
             return ref.read({ ...row, [id]: value });
           },
         };
       },
     };
+    const resetDependencies = () => {
+      dependencies.pending = undefined;
+      dependencies.error = undefined;
+    };
     const valid = validateFormula(expr, context);
     if (!valid.ok || !expr)
       return { value: null, error: valid.ok ? "还有没填完的地方" : valid.error.message };
-    const result = evaluateExpr(expr, row, context);
-    if (dependency) return { value: null, error: dependency };
-    return result.ok ? { value: result.value } : { value: null, error: result.error.message };
-  };
-  const lookup = (index: TableIndex, row: RowData, column: ColumnDef): LookupCellValue => {
-    const issue = relationColumnIssue(
+    while (true) {
+      resetDependencies();
+      try {
+        const result = evaluateExpr(expr, row, context);
+        if (dependencies.error) return { value: null, error: dependencies.error };
+        return result.ok ? { value: result.value } : { value: null, error: result.error.message };
+      } catch (error) {
+        if (error !== waiting) throw error;
+        const requested = dependencies.pending;
+        if (!requested) throw new Error("缺少待求值依赖");
+        resolved.set(requested.column.id, yield requested);
+      }
+    }
+  }
+  function* lookup({ index, row, column }: CellRequest): CellEvaluation {
+    const config = lookupConfigOf(column);
+    const relation = index.table.columns.find(item => item.id === config.relationColumnId);
+    if (!relation || relation.type !== RELATION_TYPE) return failure("relation-missing");
+    const targetIndex = getIndex(relationConfigOf(relation).targetTableId ?? -2);
+    const issue = relationColumnIssueWithAdapter(
       column,
       index.table.columns,
       { ...related, tables, selfId: index.table.id },
-      plugins
+      adapter
     );
     if (issue) return failure(issue);
-    const config = lookupConfigOf(column);
-    const relation = index.table.columns.find(item => item.id === config.relationColumnId);
-    const targetIndex = relation
-      ? indices.get(relationConfigOf(relation).targetTableId ?? -2)
-      : undefined;
     const field = targetIndex?.table.columns.find(item => item.id === config.targetColumnId);
     if (!relation || !targetIndex || !field) return { values: [], value: null };
-    const cells = relationIdsOf(row[relation.id]).flatMap(id => {
+    const cells: CellValue[] = [];
+    for (const id of relationIdsOf(row[relation.id])) {
       const target = targetIndex.byId.get(id);
-      return target ? [read(targetIndex, target, field)] : [];
-    });
+      if (target) cells.push(yield { index: targetIndex, row: target, column: field });
+    }
     for (const cell of cells)
       if (cell && typeof cell === "object" && "error" in cell && cell.error)
         return failure(cell.error === "cycle" ? "cycle" : "dependency");
     const op = config.op ?? "show";
     if (op === "show") {
-      const displayValues = cells.map(cell => plugins.getCellText(cell, field)).filter(Boolean);
-      return { values: cells, displayValues, value: displayValues.join("、") || null };
+      const displayValues = cells.map(cell => cellText(cell, field)).filter(Boolean);
+      const value = joinText(displayValues, "、", related.budget) || null;
+      related.budget?.consumeText(value);
+      return { values: cells, displayValues, value };
     }
     const result = aggregate(
       op,
-      cells.map(value => scalarOf(value, field, plugins))
+      cells.map(value => adapter.toScalar(value, field))
     );
     return result.ok ? { values: [], value: result.value.value } : failure("not-numeric");
+  }
+  const read = (index: TableIndex, row: RowData, column: ColumnDef): CellValue => {
+    interface Frame {
+      request: CellRequest;
+      evaluate: CellEvaluation;
+      input?: CellValue;
+    }
+    const stack: Frame[] = [];
+    const push = (request: CellRequest) => {
+      const active = visiting.get(request.row) ?? new Set<string>();
+      visiting.set(request.row, active);
+      active.add(request.column.id);
+      stack.push({
+        request,
+        evaluate: request.column.type === LOOKUP_TYPE ? lookup(request) : formula(request),
+      });
+    };
+    const cachedValue = (request: CellRequest): { value: CellValue } | undefined => {
+      if (!isDerivedFieldType(request.column.type))
+        return { value: request.row[request.column.id] };
+      const values = cache.get(request.row);
+      if (values?.has(request.column.id)) return { value: values.get(request.column.id) };
+      if (visiting.get(request.row)?.has(request.column.id))
+        return {
+          value:
+            request.column.type === LOOKUP_TYPE
+              ? failure("cycle")
+              : { value: null, error: "cycle" },
+        };
+      return undefined;
+    };
+    const request = { index, row, column };
+    related.budget?.consume();
+    const cached = cachedValue(request);
+    if (cached) return cached.value;
+    push(request);
+    while (stack.length) {
+      related.budget?.consume();
+      const frame = stack[stack.length - 1];
+      const step = frame.evaluate.next(frame.input);
+      if (step.done) {
+        const { row: source, column: field } = frame.request;
+        const values = cache.get(source) ?? new Map<string, CellValue>();
+        cache.set(source, values);
+        values.set(field.id, step.value);
+        visiting.get(source)?.delete(field.id);
+        stack.pop();
+        if (!stack.length) return step.value;
+        stack[stack.length - 1].input = step.value;
+      } else {
+        const value = cachedValue(step.value);
+        if (value) frame.input = value.value;
+        else push(step.value);
+      }
+    }
+    throw new Error("字段依赖求值未完成");
   };
   return row => {
     const derived: RowData = { ...row };
     for (const column of columns) {
       if (column.type === LOOKUP_TYPE) derived[column.id] = read(root, row, column);
       if (column.type !== RELATION_TYPE) continue;
-      const index = indices.get(relationConfigOf(column).targetTableId ?? -2);
+      const ids = relationIdsOf(row[column.id]);
+      if (!ids.length) {
+        derived[relationTitlesKey(column.id)] = [];
+        continue;
+      }
+      const index = getIndex(relationConfigOf(column).targetTableId ?? -2);
       const primary = index ? primaryColumnOf(index.table.columns) : undefined;
-      derived[relationTitlesKey(column.id)] = relationIdsOf(row[column.id]).flatMap(id => {
+      derived[relationTitlesKey(column.id)] = ids.flatMap(id => {
         const target = index?.byId.get(id);
         return target && index
-          ? [primary ? plugins.getCellText(read(index, target, primary), primary) : ""]
+          ? [primary ? cellText(read(index, target, primary), primary) : ""]
           : [];
       });
     }

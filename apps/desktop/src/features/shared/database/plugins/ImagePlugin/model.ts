@@ -1,4 +1,4 @@
-import { defineFieldModel } from "@tau/database/model";
+import { joinText, defineFieldModel } from "@tau/database/model";
 import type { CellValue } from "@tau/database/model";
 import type { ImagePluginValue } from "./types";
 
@@ -20,5 +20,6 @@ const imageItemName = (item: ImagePluginValue[number]): string => {
 export const imageFieldModel = defineFieldModel({
   type: "image",
   resources: [{ path: "value[].url", kind: "image", alt: "alt" }],
-  toText: value => itemsOf(value).map(imageItemName).filter(Boolean).join("、"),
+  toText: (value, _column, budget) =>
+    joinText(itemsOf(value).map(imageItemName).filter(Boolean), "、", budget),
 });

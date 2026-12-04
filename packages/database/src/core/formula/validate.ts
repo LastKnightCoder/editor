@@ -1,3 +1,4 @@
+import type { FormulaBudget } from "./budget";
 import { formulaFailure as fail } from "./diagnostic";
 import { someFormulaNode } from "./walk";
 import { aggregatesFor } from "./aggregate";
@@ -37,6 +38,7 @@ export function validateExpr(
   scope: FormulaScope = "row"
 ): FormulaResult<InferredType> {
   const visit = (node: unknown, depth: number): FormulaResult<InferredType> => {
+    ctx.budget?.consume();
     if (depth > MAX_DEPTH) return fail("depth", "formula.error.depth", { max: MAX_DEPTH });
     if (!isRecord(node)) return fail("bad-ref", "formula.check.incomplete");
 
@@ -183,9 +185,10 @@ export function validateFormula(
 }
 
 /** 表达式直接引用的列 */
-export function referencedColumns(expr: Expr): string[] {
+export function referencedColumns(expr: Expr, budget?: FormulaBudget): string[] {
   const ids = new Set<string>();
   someFormulaNode(expr, node => {
+    budget?.consume();
     if (node.kind === "column" || node.kind === "aggregate") ids.add(node.columnId);
     return false;
   });

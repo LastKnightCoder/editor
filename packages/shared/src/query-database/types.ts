@@ -1,3 +1,5 @@
+import { queryJsonBytes } from "./json-bytes";
+
 export type QueryValue =
   | null
   | string
@@ -76,6 +78,8 @@ export interface QueryReadRequest {
 }
 export interface QueryReadPage {
   items: QueryRecord[];
+  /** 数据源派生值依赖当前时间，宿主须登记时钟刷新。 */
+  usesCurrentTime?: boolean;
   cursor?: string;
   fields?: QueryColumn[];
   /** 来源身份独立于业务字段，普通表中名为 detail 的列仍是用户数据。 */
@@ -103,8 +107,8 @@ export const QUERY_LIMITS = {
 export const DEFAULT_QUERY_CODE =
   'TABLE title AS "内容", tags AS "标签", updatedAt AS "更新时间"\nFROM cards\nWHERE hasTag("读书")\nSORT updatedAt DESC';
 
-export function querySerializedBytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
+export function querySerializedBytes(value: unknown, limit = Infinity): number {
+  return queryJsonBytes(value, limit);
 }
 
 export function readQueryDefinition(value: unknown): QueryDefinition {
