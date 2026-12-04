@@ -474,6 +474,97 @@ function syncedProvider(session: RuntimeSession) {
   } as unknown as RuntimeSession["provider"];
 }
 
+function recoveryRecord() {
+  const record = io.records.get("doc");
+  if (!record) throw new Error("共享恢复记录尚未建立");
+  return record;
+}
+
+it("整库覆盖移除本机绑定后，作者仍能按云端修订结束共享并在响应丢失后续办", async () => {
+  // 房间仍在服务器，本机正文已经被整库覆盖，不能再向旧 contentId 投影。
+  const { doc, info, state } = await imageFixture();
+  const session = await manager.createSession(info);
+  syncedProvider(session);
+  const record = recoveryRecord();
+  delete record.source;
+  record.sourceVersion = "replacement";
+  await collaborationManager.project("doc");
+  expect(session.info.source).toBeUndefined();
+  expect(io.project).not.toHaveBeenCalled();
+  const revision = await setFinalSnapshot(state);
+  io.close.mockRejectedValueOnce(new Error("关闭已执行但响应丢失"));
+  await expect(collaborationManager.leave("doc")).rejects.toThrow("响应丢失");
+  expect(session.info.leaving).toBe(true);
+  expect(io.records.get("doc")?.close).toEqual({ revision, confirmed: false });
+  expect(io.records.get("doc")?.source).toBeUndefined();
+  session.detachDocListener?.();
+  session.releaseResourceSource?.();
+  manager.sessions.delete("doc");
+  session.awareness.destroy();
+  session.doc.destroy();
+  io.read.mockResolvedValue(null);
+  io.remote.mockClear();
+  await collaborationManager.refresh();
+  expect(io.close).toHaveBeenLastCalledWith(info.serverUrl, "doc", revision);
+  expect(io.remote).not.toHaveBeenCalled();
+  expect(io.project).not.toHaveBeenCalled();
+  expect(io.unbind).not.toHaveBeenCalled();
+  expect(io.records.has("doc")).toBe(false);
+  doc.destroy();
+});
+
+it("覆盖后的合法新绑定替换运行时旧来源，后续投影携带新修订和来源代次", async () => {
+  const { doc, info } = await fixture();
+  const session = await manager.createSession(info);
+  const record = recoveryRecord();
+  if (!info.source) throw new Error("测试文档缺少本机来源");
+  record.source = {
+    ...info.source,
+    contentId: 8,
+    contentDocumentId: "downloaded-body",
+    projectionRevision: "downloaded-revision",
+  };
+  record.sourceVersion = "replacement";
+  await collaborationManager.project("doc");
+  expect(io.project).toHaveBeenCalledWith(
+    expect.objectContaining({
+      contentId: 8,
+      expectedDocumentId: "downloaded-body",
+      expectedRevision: "downloaded-revision",
+      expectedSourceVersion: "replacement",
+    })
+  );
+  expect(session.info.source?.contentId).toBe(8);
+  expect(io.records.get("doc")?.source?.projectionRevision).toBe("projected");
+  doc.destroy();
+});
+
+it("等待关闭回执期间覆盖数据库，收尾重新核对新库绑定后才解绑", async () => {
+  const { doc, info, state } = await fixture();
+  const session = await manager.createSession(info);
+  syncedProvider(session);
+  await setFinalSnapshot(state);
+  const source = info.source;
+  if (!source) throw new Error("测试文档缺少本机来源");
+  io.close.mockImplementation(async (_url, _id, revision) => {
+    const record = recoveryRecord();
+    record.source = { ...source, contentId: 9 };
+    record.sourceVersion = "replacement-during-close";
+    return { ok: true, revision };
+  });
+  await collaborationManager.leave("doc");
+  expect(io.unbind).toHaveBeenCalledWith(9, {
+    documentId: "doc",
+    sourceId: "source",
+    sourceVersion: "replacement-during-close",
+  });
+  expect(manager.sessions.has("doc")).toBe(false);
+  expect(io.records.has("doc")).toBe(false);
+  session.awareness.destroy();
+  session.doc.destroy();
+  doc.destroy();
+});
+
 it("结束共享等待旧投影，禁止定时器插队，并在最终远端快照落库后才关闭", async () => {
   const { doc, info, state } = await imageFixture();
   const session = await manager.createSession(info);
@@ -574,6 +665,7 @@ it.each(["response", "receipt-storage", "receipt-ack", "cleanup", "cleanup-ack"]
     expect(io.project).not.toHaveBeenCalled();
     expect(io.unbind).toHaveBeenLastCalledWith(7, { documentId: "doc", sourceId: "source" });
     expect(io.records.has("doc")).toBe(false);
+    expect(manager.sessions.has("doc")).toBe(false);
     if (failureAt === "cleanup-ack") {
       session.awareness.destroy();
       session.doc.destroy();

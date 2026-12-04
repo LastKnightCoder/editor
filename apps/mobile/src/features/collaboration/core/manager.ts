@@ -53,6 +53,7 @@ import {
   refreshProtocol,
   rebuildSession,
   createSession,
+  resolveSource,
   discardCache,
   loadState,
   revokeSession,
@@ -332,6 +333,10 @@ export class CollaborationManager {
 
   createSession(info: SharedDocumentInfo): Promise<RuntimeSession> {
     return createSession(this, info);
+  }
+
+  resolveSource(session: RuntimeSession) {
+    return resolveSource(this, session);
   }
 
   discardCache(info: SharedDocumentInfo, reason: string): Promise<null> {

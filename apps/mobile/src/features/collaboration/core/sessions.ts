@@ -215,6 +215,7 @@ export async function createSession(
       nodeViews: {},
       resourcesDirty: true,
       close,
+      sourceVersion: recovery?.sourceVersion ?? cached?.metadata.sourceVersion,
     };
     await tauri.collabWriteCache(
       {
@@ -222,6 +223,7 @@ export async function createSession(
         ...nodeRetentions(doc),
         metadata: {
           ...session.info,
+          sourceVersion: session.sourceVersion,
           close,
           baselineId: readDocumentIdentity(doc).baselineId,
           epoch: Number(doc.getMap("meta").get("epoch") ?? 0),
@@ -232,6 +234,7 @@ export async function createSession(
       },
       true
     );
+    await manager.resolveSource(session);
     session.nodeViews = await tauri.collabNodeViews(info.id);
     session.assetsPending = await tauri.collabResource<boolean>(
       manager.resourceContext(session),
@@ -270,6 +273,14 @@ export async function createSession(
     doc.destroy();
     throw failure;
   }
+}
+
+export async function resolveSource(manager: CollaborationManager, session: RuntimeSession) {
+  const record = await tauri.collabRecovery(session.info.id, "resolve-source");
+  if (!record) throw new Error("共享恢复记录不存在，原数据已保留");
+  if (manager.stopped) throw new Error("COLLAB_STOPPED: 协作运行时已停止");
+  session.info.source = record.source;
+  session.sourceVersion = record.sourceVersion;
 }
 
 /** 缓存可重建：备份后丢弃。返回 null 表示已无缓存。 */

@@ -64,8 +64,6 @@ export async function leaveSession(manager: CollaborationManager, documentId: st
     if (session.inputDrafts.size) throw new Error("还有尚未提交的编辑，请完成输入后再结束共享");
     manager.pauseProvider(session);
     if (session.info.role === "owner") {
-      if (!session.info.source?.librarySourceId)
-        throw new Error("原正文关联缺失，请恢复原正文关联后再结束共享");
       const { state, protocol } = await rest.getDocumentState(session.info.serverUrl, documentId);
       const bytes = base64ToBytes(state);
       if (!protocol || (await sha256Hex(bytes)) !== protocol.revision)
@@ -131,8 +129,13 @@ export async function finishClose(
   manager: CollaborationManager,
   record: tauri.CachedContentSession
 ) {
-  const { id, serverUrl, source, close } = record;
-  if (!close || !source?.librarySourceId) throw new Error("关闭恢复记录不完整，原数据已保留");
+  const current = await tauri.collabRecovery(record.id, "resolve-source");
+  if (!current?.close && record.close?.confirmed && (!current || current.status === "closed")) {
+    finishLocalClose(manager, record.id);
+    return;
+  }
+  if (!current?.close) throw new Error("关闭恢复记录不完整，原数据已保留");
+  const { id, serverUrl, close } = current;
   const session = manager.sessions.get(id);
   try {
     if (!close.confirmed) {
@@ -146,15 +149,17 @@ export async function finishClose(
       session.close = close;
       session.info.status = "closed";
     }
-    await tauri.collabUnbindContent(source.contentId, {
-      documentId: id,
-      sourceId: source.librarySourceId,
-    });
+    const cleanup = await tauri.collabRecovery(id, "resolve-source");
+    if (!cleanup?.close?.confirmed) throw new Error("关闭回执尚未确认，原数据已保留");
+    if (cleanup.source?.librarySourceId)
+      await tauri.collabUnbindContent(cleanup.source.contentId, {
+        documentId: id,
+        sourceId: cleanup.source.librarySourceId,
+        ...(cleanup.sourceVersion ? { sourceVersion: cleanup.sourceVersion } : {}),
+      });
     await tauri.collabResource({ serverUrl, documentId: id }, "release");
     await tauri.collabRecovery(id, "release");
-    manager.rooms.delete(id);
-    manager.disposeSession(id);
-    clearCachedInvitation(id);
+    finishLocalClose(manager, id);
   } catch (failure) {
     const code =
       typeof failure === "object" && failure ? (failure as { code?: string }).code : undefined;
@@ -176,6 +181,12 @@ export async function finishClose(
     manager.changed();
     throw failure;
   }
+}
+
+function finishLocalClose(manager: CollaborationManager, documentId: string) {
+  manager.rooms.delete(documentId);
+  manager.disposeSession(documentId);
+  clearCachedInvitation(documentId);
 }
 
 /** 解除该房间的本地绑定（仅本机发起时存在）并清理协作码缓存；失败不阻塞退出，

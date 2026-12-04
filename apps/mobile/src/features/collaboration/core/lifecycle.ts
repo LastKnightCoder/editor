@@ -3,6 +3,10 @@ import { setCollaborationState } from "./store";
 import type { CollaborationManager } from "./manager";
 import { describeError } from "./utils";
 import * as tauri from "../../../services/tauri";
+import {
+  databaseReplacementState,
+  subscribeDatabaseReplacement,
+} from "../../../services/database-runtime";
 
 /** 列表新鲜度主要靠 /events 推送，轮询只作兜底（桌面为 15s，移动端放宽省电） */
 const REFRESH_INTERVAL_MS = 60_000;
@@ -70,7 +74,12 @@ export function bindLifecycle(manager: CollaborationManager) {
   };
   window.addEventListener("online", recover);
   document.addEventListener("visibilitychange", recover);
+  const unsubscribe = subscribeDatabaseReplacement(() => {
+    if (databaseReplacementState().active) return;
+    for (const session of manager.sessions.values()) session.resourcesDirty = true;
+  });
   manager.lifecycleCleanup = () => {
+    unsubscribe();
     window.removeEventListener("online", recover);
     document.removeEventListener("visibilitychange", recover);
     manager.lifecycleCleanup = null;

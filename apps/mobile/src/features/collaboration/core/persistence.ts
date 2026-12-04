@@ -59,6 +59,7 @@ export function persist(
         confirmedDrafts,
         metadata: {
           ...session.info,
+          sourceVersion: session.sourceVersion,
           close: session.close,
           baselineId: readDocumentIdentity(session.doc).baselineId,
           epoch: Number(session.doc.getMap("meta").get("epoch") ?? 0),

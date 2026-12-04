@@ -166,6 +166,77 @@ pub fn collab_list_bindings(app: AppHandle) -> Result<Vec<CollaborationBinding>,
         .map_err(|e| db_err("COLLAB_BIND_READ_FAILED", "collect bindings", e))
 }
 
+pub(crate) fn resolve_collaboration_source(
+    conn: &rusqlite::Connection,
+    record: &Value,
+) -> Result<Value, String> {
+    let document = record["id"].as_str().ok_or("共享恢复记录缺少房间身份")?;
+    let server = record["serverUrl"]
+        .as_str()
+        .ok_or("共享恢复记录缺少服务器地址")?;
+    let library: String = conn
+        .query_row(
+            "SELECT source_id FROM library_identity WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let previous = &record["source"];
+    if previous["librarySourceId"]
+        .as_str()
+        .is_some_and(|source| source != library)
+    {
+        return Ok(previous.clone());
+    }
+    conn.execute(
+        "DELETE FROM collaboration_bindings WHERE document_id=?1 AND server_url=?2
+         AND NOT EXISTS(SELECT 1 FROM contents c WHERE c.id=content_id AND c.create_time=content_created_at)",
+        params![document, server],
+    ).map_err(|e| e.to_string())?;
+    let mut statement = conn.prepare(
+        "SELECT b.content_id,b.content_created_at,b.source_type,b.source_id,b.source_title,d.document_id,d.revision
+         FROM collaboration_bindings b JOIN contents c ON c.id=b.content_id AND c.create_time=b.content_created_at
+         JOIN content_documents d ON d.content_id=b.content_id
+         WHERE b.document_id=?1 AND b.server_url=?2",
+    ).map_err(|e| e.to_string())?;
+    let sources = statement
+        .query_map(params![document, server], |row| {
+            Ok(json!({
+                "databaseName": library,
+                "librarySourceId": library,
+                "contentId": row.get::<_, i64>(0)?,
+                "contentCreatedAt": row.get::<_, i64>(1)?,
+                "sourceType": row.get::<_, Option<String>>(2)?,
+                "sourceId": row.get::<_, Option<i64>>(3)?,
+                "sourceTitle": row.get::<_, Option<String>>(4)?,
+                "contentDocumentId": row.get::<_, String>(5)?,
+                "projectionRevision": row.get::<_, String>(6)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    if sources.len() > 1 {
+        return Err("共享房间关联了多份本机正文，原数据已保留".into());
+    }
+    let Some(mut source) = sources.into_iter().next() else {
+        return Ok(Value::Null);
+    };
+    if [
+        "librarySourceId",
+        "contentDocumentId",
+        "contentId",
+        "contentCreatedAt",
+    ]
+    .iter()
+    .all(|key| source[*key] == previous[*key])
+        && previous["projectionRevision"].is_string()
+    {
+        source["projectionRevision"] = previous["projectionRevision"].clone();
+    }
+    Ok(source)
+}
+
 /// 解除绑定（结束共享或退出协作后调用）；本地内容保持不变。
 #[tauri::command]
 pub fn collab_unbind_content(
@@ -173,7 +244,20 @@ pub fn collab_unbind_content(
     content_id: i64,
     expected_document_id: Option<String>,
     expected_source_id: Option<String>,
+    expected_source_version: Option<String>,
 ) -> Result<(), String> {
+    let _lock = crate::collaboration::CACHE_WRITE_LOCK
+        .lock()
+        .map_err(|_| "缓存保存锁不可用")?;
+    if let (Some(version), Some(document)) = (&expected_source_version, &expected_document_id) {
+        if crate::collaboration::source_version(
+            &crate::collaboration::session_store(&app)?,
+            document,
+        )? != json!(version)
+        {
+            return Err("共享正文关联已变化，请重试完成解绑".into());
+        }
+    }
     let conn = open_active_database(&app)?;
     if let Some(expected) = expected_source_id {
         let source: String = conn
@@ -223,6 +307,7 @@ pub struct PluginProjectionOrigin {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectContentPayload {
     pub plugin: Option<PluginProjectionOrigin>,
+    pub expected_source_version: Option<String>,
     pub expected_source_id: Option<String>,
     pub document_id: String,
     pub contracts: Option<Value>,
@@ -251,6 +336,15 @@ pub fn collab_project_content(
 }
 
 fn project_content(app: AppHandle, payload: ProjectContentPayload) -> Result<Value, String> {
+    let _lock = crate::collaboration::CACHE_WRITE_LOCK
+        .lock()
+        .map_err(|_| "缓存保存锁不可用")?;
+    let cache = crate::collaboration::session_store(&app)?;
+    if crate::collaboration::source_version(&cache, &payload.document_id)?
+        != json!(payload.expected_source_version)
+    {
+        return Ok(json!({"projected": false, "reason": "source"}));
+    }
     let mut conn = open_active_database(&app)?;
     let database_name = conn.database_name().to_owned();
     let before = payload

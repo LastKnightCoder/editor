@@ -146,7 +146,7 @@ export function processResources(
       const references = collectNodeDocumentResources(session.doc).filter(isCollaborationResource);
       if (references.length)
         await tauri.collabResource(manager.resourceContext(session), "localize", references);
-      if (session.info.source) await manager.project(session.info.id, undefined, undefined, true);
+      await manager.project(session.info.id, undefined, undefined, true);
     }
     if (manager.sessions.get(session.info.id) !== session) return;
     if (session.info.error?.startsWith("协作图片尚未保存：")) session.info.error = undefined;

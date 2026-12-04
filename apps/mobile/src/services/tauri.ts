@@ -1175,6 +1175,7 @@ export function collabBindContent(params: {
 }
 
 export type CachedContentSession = import("@tau/collaboration").CollaborationSession & {
+  sourceVersion?: string;
   close?: { revision: string; confirmed: boolean };
   baselineId: string;
   epoch: number;
@@ -1198,7 +1199,7 @@ export function collabDiscardCache(documentId: string, reason: string) {
 }
 export function collabRecovery(
   documentId: string,
-  action: "read" | "confirm-close" | "clear-close" | "release" = "read"
+  action: "read" | "resolve-source" | "confirm-close" | "clear-close" | "release" = "read"
 ) {
   return trackedInvoke<CachedContentSession | null>("collab_recovery", { documentId, action });
 }
@@ -1275,12 +1276,13 @@ export function collabListBindings() {
 
 export function collabUnbindContent(
   contentId: number,
-  expected?: { documentId: string; sourceId?: string }
+  expected?: { documentId: string; sourceId?: string; sourceVersion?: string }
 ) {
   return trackedInvoke<void>("collab_unbind_content", {
     contentId,
     expectedDocumentId: expected?.documentId,
     expectedSourceId: expected?.sourceId,
+    expectedSourceVersion: expected?.sourceVersion,
   });
 }
 
@@ -1299,6 +1301,7 @@ export async function collabProjectContent(params: {
   expectedRevision?: string;
   expectedDocumentId?: string;
   expectedSourceId?: string;
+  expectedSourceVersion?: string;
   contentId: number;
   content: unknown[];
   count: number;

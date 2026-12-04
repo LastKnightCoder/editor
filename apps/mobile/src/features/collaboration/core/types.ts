@@ -16,6 +16,7 @@ export type RuntimeSession = {
   nodeViews: Record<string, Record<string, unknown>>;
   projection?: Promise<void>;
   close?: tauri.CachedContentSession["close"];
+  sourceVersion?: string;
   assetsPending?: boolean;
   resourceGeneration?: number;
   resourcesDirty?: boolean;

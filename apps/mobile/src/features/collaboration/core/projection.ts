@@ -21,7 +21,7 @@ export async function project(
 ): Promise<void> {
   const session = manager.sessions.get(documentId);
   if (
-    !session?.info.source ||
+    !session ||
     (session.info.leaving && !closing) ||
     session.info.frozen ||
     session.doc.getMap("meta").get("version") !== NODE_DOCUMENT_VERSION
@@ -38,7 +38,13 @@ export async function project(
   session.projection = (async () => {
     await manager.flushCache(documentId);
     await guard?.();
-    const source = session.info.source!;
+    await manager.resolveSource(session);
+    await guard?.();
+    const source = session.info.source;
+    if (!source) {
+      if (plugin) throw new Error("共享正文已不再关联当前资料库");
+      return;
+    }
     const contracts = session.doc
       .getMap("node-tree:contracts")
       .toJSON() as ContentContractDictionary;
@@ -59,6 +65,7 @@ export async function project(
       expectedRevision: source.projectionRevision,
       expectedDocumentId: source.contentDocumentId,
       expectedSourceId: source.librarySourceId,
+      expectedSourceVersion: session.sourceVersion,
     });
     if (!result.projected) {
       if (background) {

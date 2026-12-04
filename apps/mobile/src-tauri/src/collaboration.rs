@@ -363,6 +363,7 @@ fn remember_recovery(conn: &rusqlite::Connection, metadata: &Value) -> Result<()
         if previous["close"].is_object() {
             return Ok(());
         }
+        preserve_source_version(&mut value, &previous);
         if value["source"].is_null() && previous["source"].is_object() {
             value["source"] = previous["source"].clone();
         }
@@ -373,6 +374,71 @@ fn remember_recovery(conn: &rusqlite::Connection, metadata: &Value) -> Result<()
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+fn preserve_source_version(metadata: &mut Value, previous: &Value) {
+    // 覆盖或重新绑定后，迟到的缓存写入只能保存内容，不能恢复旧来源。
+    if previous["sourceVersion"].is_string()
+        && metadata["sourceVersion"] != previous["sourceVersion"]
+    {
+        metadata["sourceVersion"] = previous["sourceVersion"].clone();
+        if let Some(source) = previous.get("source") {
+            metadata["source"] = source.clone();
+        } else {
+            metadata.as_object_mut().unwrap().remove("source");
+        }
+    }
+}
+
+pub(crate) fn source_version(conn: &rusqlite::Connection, id: &str) -> Result<Value, String> {
+    Ok(read_recovery(conn, id)?
+        .map(|record| record["sourceVersion"].clone())
+        .unwrap_or(Value::Null))
+}
+
+fn resolve_recovery_source(
+    conn: &mut rusqlite::Connection,
+    main: &rusqlite::Connection,
+    id: &str,
+) -> Result<Value, String> {
+    use rusqlite::OptionalExtension;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let Some(mut record) = read_recovery(&tx, id)? else {
+        return Ok(Value::Null);
+    };
+    let source = crate::database::resolve_collaboration_source(main, &record)?;
+    if source != record["source"] || !record["sourceVersion"].is_string() {
+        if source.is_null() {
+            record.as_object_mut().unwrap().remove("source");
+        } else {
+            record["source"] = source;
+        }
+        record["sourceVersion"] = json!(uuid::Uuid::new_v4().to_string());
+        tx.execute(
+            "UPDATE settings SET value=?1 WHERE key=?2",
+            rusqlite::params![record.to_string(), format!("session-recovery:{id}")],
+        )
+        .map_err(|e| e.to_string())?;
+        let cached: Option<String> = tx
+            .query_row("SELECT metadata FROM sessions WHERE id=?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(mut cached) = cached
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .filter(Value::is_object)
+        {
+            preserve_source_version(&mut cached, &record);
+            tx.execute(
+                "UPDATE sessions SET metadata=?1 WHERE id=?2",
+                rusqlite::params![cached.to_string(), id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(record)
 }
 
 fn update_recovery(
@@ -476,6 +542,10 @@ pub fn collab_recovery(
     crate::plugin_transport::window_allowed(&window)?;
     session_id(&document_id)?;
     let _lock = CACHE_WRITE_LOCK.lock().map_err(|_| "缓存保存锁不可用")?;
+    if action == "resolve-source" {
+        let main = crate::database::open_active_database(&app)?;
+        return resolve_recovery_source(&mut session_store(&app)?, &main, &document_id);
+    }
     update_recovery(&mut session_store(&app)?, &document_id, &action)
 }
 
@@ -885,7 +955,11 @@ fn cache_metadata(tx: &rusqlite::Transaction, input: &SessionCacheWrite) -> Resu
         }
         resources.insert(resource.clone());
     }
-    let workspace = input.metadata["source"]["librarySourceId"]
+    let mut metadata = input.metadata.clone();
+    if let Some(previous) = read_recovery(tx, &input.document_id)? {
+        preserve_source_version(&mut metadata, &previous);
+    }
+    let workspace = metadata["source"]["librarySourceId"]
         .as_str()
         .unwrap_or("application");
     for reference in &input.references {
@@ -932,7 +1006,6 @@ fn cache_metadata(tx: &rusqlite::Transaction, input: &SessionCacheWrite) -> Resu
         )
         .map_err(|e| e.to_string())?;
     }
-    let mut metadata = input.metadata.clone();
     metadata["resources"] = json!(resources);
     remember_recovery(tx, &metadata)?;
     let result = metadata.to_string();
@@ -1193,6 +1266,143 @@ mod cache_tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(remaining, ["ambiguous", "foreign"]);
+    }
+
+    fn shared_payload() -> SessionCacheWrite {
+        let mut initial = payload(&[1, 2], None);
+        initial.metadata = json!({
+            "id":"doc", "baselineId":"base", "epoch":0, "mode":"shared",
+            "role":"owner", "status":"active", "serverUrl":"https://collab.test",
+            "source": {"librarySourceId":"library", "databaseName":"data.db", "contentId":7,
+                "contentCreatedAt":10, "contentDocumentId":"body", "projectionRevision":"observed"}
+        });
+        initial
+    }
+
+    #[test]
+    fn downloading_detaches_recovery_and_late_writes_keep_shared_edits_and_drafts() {
+        // 整库下载曾只清缓存来源，重启又从恢复记录取回旧关联，导致无法结束共享。
+        let mut db = database();
+        let stale = shared_payload();
+        write_cache_snapshot(&mut db, shared_payload()).unwrap();
+        db.execute_batch("INSERT INTO input_drafts VALUES('library','doc','base',0,'view','node','code','draft','revision',1,0,1);
+            INSERT INTO document_drafts VALUES('source-view','library','doc','base',0,X'03','digest',1,0);
+            INSERT INTO entity_holds VALUES('library','document:doc','shared-membership','library','content','body');
+            INSERT INTO resources VALUES('image','doc','image.png','image/png','/image.png',0);").unwrap();
+        release_library_sessions(&db, "data.db", Some("library"), &[]).unwrap();
+        assert!(read_recovery(&db, "doc")
+            .unwrap()
+            .unwrap()
+            .get("source")
+            .is_none());
+        let mut late = stale;
+        late.state = "Aw==".into();
+        write_cache_update(&mut db, late).unwrap();
+        let metadata: String = db
+            .query_row("SELECT metadata FROM sessions WHERE id='doc'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!(serde_json::from_str::<Value>(&metadata)
+            .unwrap()
+            .get("source")
+            .is_none());
+        assert!(read_recovery(&db, "doc")
+            .unwrap()
+            .unwrap()
+            .get("source")
+            .is_none());
+        for table in [
+            "input_drafts",
+            "document_drafts",
+            "entity_holds",
+            "resources",
+            "updates",
+        ] {
+            let retained: bool = db
+                .query_row(
+                    &format!("SELECT EXISTS(SELECT 1 FROM {table})"),
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(retained, "整库覆盖不能清除共享房间的 {table}");
+        }
+    }
+
+    fn shared_main_database() -> rusqlite::Connection {
+        let main = rusqlite::Connection::open_in_memory().unwrap();
+        main.execute_batch("CREATE TABLE library_identity(id INTEGER,source_id TEXT);
+            INSERT INTO library_identity VALUES(1,'library');
+            CREATE TABLE contents(id INTEGER,create_time INTEGER);
+            INSERT INTO contents VALUES(7,10);
+            CREATE TABLE content_documents(content_id INTEGER,document_id TEXT,revision TEXT);
+            INSERT INTO content_documents VALUES(7,'body','downloaded');
+            CREATE TABLE collaboration_bindings(content_id INTEGER,content_created_at INTEGER,
+                document_id TEXT,server_url TEXT,source_type TEXT,source_id INTEGER,source_title TEXT);
+            INSERT INTO collaboration_bindings VALUES(7,10,'doc','https://collab.test','article',1,'Title');").unwrap();
+        main
+    }
+
+    #[test]
+    fn downloading_rebinds_from_the_new_library_without_rebasing_later_conflicts() {
+        let mut db = database();
+        let main = shared_main_database();
+        write_cache_snapshot(&mut db, shared_payload()).unwrap();
+        release_library_sessions(&db, "data.db", Some("library"), &[]).unwrap();
+        let rebound = resolve_recovery_source(&mut db, &main, "doc").unwrap();
+        assert_eq!(rebound["source"]["projectionRevision"], "downloaded");
+        main.execute("UPDATE content_documents SET revision='concurrent'", [])
+            .unwrap();
+        let observed = resolve_recovery_source(&mut db, &main, "doc").unwrap();
+        assert_eq!(observed["source"]["projectionRevision"], "downloaded");
+        assert_eq!(observed["sourceVersion"], rebound["sourceVersion"]);
+        main.execute(
+            "UPDATE collaboration_bindings SET content_created_at=11",
+            [],
+        )
+        .unwrap();
+        let detached = resolve_recovery_source(&mut db, &main, "doc").unwrap();
+        assert!(detached.get("source").is_none());
+        assert_ne!(detached["sourceVersion"], rebound["sourceVersion"]);
+        let invalid_binding: bool = main
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM collaboration_bindings)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!invalid_binding);
+        let mut late = shared_payload();
+        late.metadata = rebound;
+        write_cache_update(&mut db, late).unwrap();
+        assert!(read_recovery(&db, "doc")
+            .unwrap()
+            .unwrap()
+            .get("source")
+            .is_none());
+    }
+
+    #[test]
+    fn downloading_keeps_pending_close_receipts_after_detaching_the_original_content() {
+        let mut db = database();
+        let main = shared_main_database();
+        main.execute("DELETE FROM collaboration_bindings", [])
+            .unwrap();
+        let mut closing = shared_payload();
+        closing.metadata["close"] = json!({"revision":"closing","confirmed":false});
+        closing.metadata["leaving"] = json!(true);
+        write_cache_snapshot(&mut db, closing).unwrap();
+        release_library_sessions(&db, "data.db", Some("library"), &[]).unwrap();
+        db.execute("UPDATE sessions SET metadata='{broken'", [])
+            .unwrap();
+        let detached = resolve_recovery_source(&mut db, &main, "doc").unwrap();
+        assert_eq!(detached["close"]["revision"], "closing");
+        assert!(detached.get("source").is_none());
+        assert!(update_recovery(&mut db, "doc", "release").is_err());
+        update_recovery(&mut db, "doc", "confirm-close").unwrap();
+        update_recovery(&mut db, "doc", "release").unwrap();
+        assert!(read_recovery(&db, "doc").unwrap().is_none());
     }
 
     #[test]
@@ -1698,6 +1908,7 @@ pub(crate) fn release_library_sessions(
     conn.execute_batch("BEGIN IMMEDIATE")
         .map_err(|e| e.to_string())?;
     let result = (|| {
+        let source_version = uuid::Uuid::new_v4().to_string();
         let owned = "(json_extract(metadata,'$.source.librarySourceId')=?3 OR (json_extract(metadata,'$.source.librarySourceId') IS NULL AND json_extract(metadata,'$.source.databaseName') IN (?1,?2)))";
         let local =
             format!("{owned} AND coalesce(json_extract(metadata,'$.mode'),'shared')='local'");
@@ -1719,17 +1930,17 @@ pub(crate) fn release_library_sessions(
         )
         .map_err(|e| e.to_string())?;
         conn.execute(
-            &format!("UPDATE sessions SET metadata=json_remove(metadata,'$.source') WHERE {owned}"),
-            rusqlite::params![stem, full, workspace],
+            &format!("UPDATE sessions SET metadata=json_set(json_remove(metadata,'$.source'),'$.sourceVersion',?4) WHERE {owned}"),
+            rusqlite::params![stem, full, workspace, source_version],
         )
         .map_err(|e| e.to_string())?;
-        for table in [
-            "node_views",
-            "input_drafts",
-            "document_drafts",
-            "entity_holds",
-            "migrations",
-        ] {
+        let recovery_owned = owned.replace("metadata", "value");
+        conn.execute(
+            &format!("UPDATE settings SET value=json_set(json_remove(value,'$.source'),'$.sourceVersion',?4) WHERE key LIKE 'session-recovery:%' AND {recovery_owned}"),
+            rusqlite::params![stem, full, workspace, source_version],
+        )
+        .map_err(|e| e.to_string())?;
+        for table in ["node_views", "migrations"] {
             conn.execute(
                 &format!("DELETE FROM {table} WHERE workspace_id=?1"),
                 rusqlite::params![workspace],
