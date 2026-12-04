@@ -6,6 +6,7 @@
  */
 
 import type Database from "better-sqlite3";
+import { tableRowTitles, type ColumnDef, type RowData } from "@tau/database/model";
 import { slatePlainText } from "@/entity/inline-refs";
 import { lineageNodeKey, type LineageNode } from "@/entity/lineage";
 import { entityRefKey, isSameEntityRef, type EntityRef, type EntityRefKind } from "@/entity/ref";
@@ -19,6 +20,7 @@ import type {
 import ComposeBoardTable from "../tables/compose-board";
 import EntityLineageTable, { type LineageEdge } from "../tables/entity-lineage";
 import EntitySearchTable from "../tables/entity-search";
+import { dataFieldModels } from "../tables/field-models";
 import MaterialTable from "../tables/material";
 import { videoSourcePlace } from "../tables/video-source";
 
@@ -581,7 +583,205 @@ function notebookUsagesOf(db: Database.Database, contentIds: number[]): ContextU
   }));
 }
 
-/** 谁在使用我：白板、待办、Notebook 资源 */
+/** 我的正文作为数据库「关联内容」列的目标：独立数据库、项目表格与文档内嵌表 */
+function databaseUsagesOf(
+  mainDb: Database.Database,
+  indexDb: Database.Database,
+  identities: EntityRef[],
+  toEntity: (ref: EntityRef) => ContextEntity | null
+): ContextUsage[] {
+  const pairs: Array<{ kind: string; id: number }> = [];
+  const seenPair = new Set<string>();
+  for (const ref of identities) {
+    const kind = PICKER_KIND[ref.kind];
+    if (!kind) continue;
+    const key = `${kind}:${ref.id}`;
+    if (seenPair.has(key)) continue;
+    seenPair.add(key);
+    pairs.push({ kind, id: ref.id });
+  }
+  if (pairs.length === 0) return [];
+
+  const clauses = pairs.map(() => "(dst_kind = ? AND dst_id = ?)").join(" OR ");
+  const params = pairs.flatMap(p => [p.kind, p.id]);
+  const hits = indexDb
+    .prepare(
+      `SELECT DISTINCT table_id, row_id, column_id FROM data_table_entity_refs
+       WHERE ${clauses} LIMIT ${LIMIT * 2}`
+    )
+    .all(...params) as Array<{ table_id: number; row_id: string; column_id: string }>;
+  if (hits.length === 0) return [];
+
+  const byTable = new Map<number, Array<{ rowId: string; columnId: string }>>();
+  for (const hit of hits) {
+    const list = byTable.get(hit.table_id) ?? [];
+    list.push({ rowId: hit.row_id, columnId: hit.column_id });
+    byTable.set(hit.table_id, list);
+  }
+
+  const tableIds = [...byTable.keys()];
+  const tables = new Map(
+    (
+      mainDb
+        .prepare(
+          `SELECT t.id, t.columns, t.rows, t.update_time FROM data_tables t
+           LEFT JOIN data_table_queries q ON q.table_id = t.id
+           WHERE t.id IN (${marks(tableIds)}) AND t.ref_count > 0 AND q.table_id IS NULL
+           ORDER BY t.update_time DESC`
+        )
+        .all(...tableIds) as Array<{
+        id: number;
+        columns: string | null;
+        rows: string | null;
+        update_time: number;
+      }>
+    ).map(row => [row.id, row])
+  );
+  if (tables.size === 0) return [];
+
+  const activeIds = [...tables.keys()];
+  const dbItems = new Map(
+    (
+      mainDb
+        .prepare(
+          `SELECT id, title, data_table_id FROM database_item WHERE data_table_id IN (${marks(activeIds)})`
+        )
+        .all(...activeIds) as Array<{ id: number; title: string | null; data_table_id: number }>
+    ).map(row => [row.data_table_id, row])
+  );
+
+  const projectTables = new Map<number, { itemId: number; projectId: number; title: string }>();
+  const remainingForProject = activeIds.filter(id => !dbItems.has(id));
+  if (remainingForProject.length) {
+    const pRows = mainDb
+      .prepare(
+        `SELECT id, title, ref_id, projects FROM project_item
+         WHERE project_item_type = 'table-view' AND ref_type = 'data-table'
+           AND ref_id IN (${marks(remainingForProject)})`
+      )
+      .all(...remainingForProject) as Array<{
+      id: number;
+      title: string | null;
+      ref_id: number;
+      projects: string | null;
+    }>;
+    for (const row of pRows) {
+      let projectId = 0;
+      try {
+        const parsed = JSON.parse(row.projects || "[]");
+        projectId = Array.isArray(parsed) ? Number(parsed[0]) || 0 : 0;
+      } catch {
+        projectId = 0;
+      }
+      if (projectId > 0) {
+        projectTables.set(row.ref_id, {
+          itemId: row.id,
+          projectId,
+          title: row.title || "未命名表格",
+        });
+      }
+    }
+  }
+
+  const locateEmbeddedHost = (
+    tableId: number
+  ): { title: string; open: ContextOpenTarget } | null => {
+    const token = `"tableId":${tableId}`;
+    const refToken = `"id":${tableId}`;
+    const candidates = mainDb
+      .prepare(
+        `SELECT id FROM content_snapshots
+         WHERE instr(content, '"type":"database"') > 0
+           AND (instr(content, ?) > 0 OR instr(content, ?) > 0)
+         ORDER BY update_time DESC LIMIT 5`
+      )
+      .all(token, refToken) as Array<{ id: number }>;
+    if (candidates.length === 0) return null;
+    const located = EntitySearchTable.locateAll(
+      mainDb,
+      candidates.map(c => c.id)
+    );
+    for (const c of candidates) {
+      const ref = located.get(c.id)?.[0];
+      if (!ref || identities.some(self => isSameEntityRef(self, ref))) continue;
+      const entity = toEntity(ref);
+      if (entity) {
+        return {
+          title: entity.title,
+          open: { page: "entity", ref },
+        };
+      }
+    }
+    return null;
+  };
+
+  const usages: ContextUsage[] = [];
+  const seen = new Set<string>();
+  for (const [tableId, table] of tables) {
+    let columns: ColumnDef[] = [];
+    let rows: RowData[] = [];
+    try {
+      const parsedCols = JSON.parse(table.columns || "[]");
+      const parsedRows = JSON.parse(table.rows || "[]");
+      columns = Array.isArray(parsedCols) ? parsedCols : [];
+      rows = Array.isArray(parsedRows) ? parsedRows : [];
+    } catch {
+      continue;
+    }
+    const rowMap = new Map(rows.map(r => [r.id, r]));
+    const colMap = new Map(columns.map(c => [c.id, c]));
+    const rowTitles = tableRowTitles({ columns, rows }, dataFieldModels);
+    const dbItem = dbItems.get(tableId);
+    const projectTable = dbItem ? undefined : projectTables.get(tableId);
+    const embeddedHost = !dbItem && !projectTable ? locateEmbeddedHost(tableId) : null;
+    if (!dbItem && !projectTable && !embeddedHost) continue;
+
+    for (const hit of byTable.get(tableId) ?? []) {
+      const row = rowMap.get(hit.rowId);
+      const col = colMap.get(hit.columnId);
+      if (!row || !col) continue;
+      const key = `database:${tableId}:${row.id}:${col.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rowTitle = clip(rowTitles.get(row.id) || "") || "未命名记录";
+      if (dbItem) {
+        usages.push({
+          kind: "database",
+          key,
+          title: rowTitle,
+          meta: `${dbItem.title || "未命名数据库"} · ${col.title}`,
+          open: { page: "database-detail", id: dbItem.id, tableId, rowId: row.id },
+        });
+      } else if (projectTable) {
+        usages.push({
+          kind: "database",
+          key,
+          title: rowTitle,
+          meta: `${projectTable.title} · ${col.title}`,
+          open: {
+            page: "project-detail",
+            id: projectTable.projectId,
+            itemId: projectTable.itemId,
+            tableId,
+            rowId: row.id,
+          },
+        });
+      } else if (embeddedHost) {
+        usages.push({
+          kind: "database",
+          key,
+          title: rowTitle,
+          meta: `${embeddedHost.title} · ${col.title}`,
+          open: embeddedHost.open,
+        });
+      }
+      if (usages.length >= LIMIT) return usages;
+    }
+  }
+  return usages;
+}
+
+/** 谁在使用我：数据库、白板、待办、Notebook 资源 */
 export function usagesOf(
   mainDb: Database.Database,
   indexDb: Database.Database,
@@ -591,6 +791,7 @@ export function usagesOf(
   toEntity: (ref: EntityRef) => ContextEntity | null
 ): ContextUsage[] {
   return [
+    ...databaseUsagesOf(mainDb, indexDb, identities, toEntity),
     ...whiteboardUsagesOf(mainDb, indexDb, identities, contentIds, unresolvedReferrers, toEntity),
     ...todoUsagesOf(mainDb, contentIds),
     ...notebookUsagesOf(mainDb, contentIds),

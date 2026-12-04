@@ -17,6 +17,7 @@ import {
   Presentation,
   Repeat,
   Puzzle,
+  Table2,
   type LucideIcon,
 } from "lucide-react";
 import type { LineageNodeKind } from "@/entity/lineage";
@@ -49,6 +50,7 @@ export const USAGE_KIND_ICON: Record<ContextUsage["kind"], LucideIcon> = {
   whiteboard: Presentation,
   todo: ListTodo,
   notebook: FlaskConical,
+  database: Table2,
 };
 
 /**

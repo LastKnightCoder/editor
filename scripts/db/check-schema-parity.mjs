@@ -29,6 +29,8 @@ const INDEX_CORE_TABLES = [
   "doc_tasks",
   "doc_task_sources",
   "doc_task_attributes",
+  "data_table_entity_refs",
+  "data_table_ref_sources",
 ];
 // 仅用于阻止已退役的业务表重新进入当前 schema。
 const REMOVED_TABLES = JSON.parse(

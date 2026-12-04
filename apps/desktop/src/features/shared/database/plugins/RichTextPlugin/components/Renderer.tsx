@@ -1,19 +1,16 @@
 import React, { memo, useState, useRef, useEffect } from "react";
-import { Button, Popover as TauPopover, ConfirmDialog, toast } from "@tau/ui";
+import { Button, ConfirmDialog, toast } from "@tau/ui";
 import { FileText, Folder, Plus, StickyNote, X } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useMemoizedFn } from "ahooks";
 import { v4 as uuid } from "uuid";
 import { ColumnDef } from "@tau/database";
 import { RichTextPluginValue, RichTextItem } from "../types";
-import { DropdownMenu } from "./index";
 import { ContentEditDialog } from "@/components/ContentEditDialog";
-import ContentSelectorModal from "@/components/ContentSelectorModal";
 import { createPendingContent } from "@/commands/content";
 import { buildCardFromContent, isContentIsCard } from "@/commands/card";
 import { useSharedDatabaseI18n } from "@/features/shared/database/i18n";
 import { defaultCardEventBus } from "@/utils";
-import { SearchResult } from "@/types";
 import { Descendant } from "slate";
 
 interface RichTextRendererProps {
@@ -25,12 +22,10 @@ interface RichTextRendererProps {
 }
 
 const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
-  ({ value, readonly, theme, onCellValueChange }) => {
+  ({ value, readonly, onCellValueChange }) => {
     const { t } = useSharedDatabaseI18n();
     const richTextList = Array.isArray(value) ? value : [];
 
-    const [addPopoverVisible, setAddPopoverVisible] = useState(false);
-    const [selectorModalVisible, setSelectorModalVisible] = useState(false);
     const [editModalVisible, setEditModalVisible] = useState(false);
     const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
     const [currentEditingContentId, setCurrentEditingContentId] = useState<number | null>(null);
@@ -41,7 +36,6 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
     const [buildingCard, setBuildingCard] = useState(false);
 
     const scrollContainerRef = useRef<HTMLDivElement>(null);
-    const addTriggerRef = useRef<HTMLDivElement>(null);
 
     const getTypeIcon = (type: RichTextItem["type"]) => {
       const iconProps = "w-4 h-4";
@@ -68,7 +62,6 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
     const handleDeleteItem = useMemoizedFn((itemId: string, e: React.MouseEvent) => {
       e.stopPropagation();
 
-      // 找到要删除的项目
       const itemToDelete = richTextList.find(item => item.id === itemId);
       if (!itemToDelete) return;
       setConfirmDeleteItem(itemToDelete);
@@ -88,16 +81,8 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
       }
     });
 
-    // 关联文档
-    const handleLinkDocument = useMemoizedFn(() => {
-      setAddPopoverVisible(false);
-      setSelectorModalVisible(true);
-    });
-
-    // 新建文档
+    // 新建单元格内独立富文本文档
     const handleCreateDocument = useMemoizedFn(async () => {
-      setAddPopoverVisible(false);
-
       try {
         const emptyContent: Descendant[] = [
           {
@@ -112,16 +97,15 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
           const newRichTextItem: RichTextItem = {
             id: uuid(),
             contentId,
-            title: "未命名文档",
+            title: t("editor.edit.titlePlaceholder"),
             type: "custom",
           };
 
           const newValue = [...richTextList, newRichTextItem];
           onCellValueChange(newValue);
 
-          // 立即打开编辑
           setCurrentEditingContentId(contentId);
-          setCurrentEditingTitle("未命名文档");
+          setCurrentEditingTitle(newRichTextItem.title);
           setEditModalVisible(true);
 
           toast.success(t("editor.toast.created"));
@@ -132,36 +116,6 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
       }
     });
 
-    // 选择搜索到的文档
-    const handleSelectDocument = useMemoizedFn(async (items: SearchResult | SearchResult[]) => {
-      const item = Array.isArray(items) ? items[0] : items;
-      if (!item) return;
-
-      const exists = richTextList.some(doc => doc.contentId === item.contentId);
-      if (exists) {
-        toast.warning(t("editor.toast.alreadyLinked"));
-        return;
-      }
-
-      try {
-        // 引用计数由数据表保存时按差集维护，这里只更新单元格值
-        const newRichTextItem: RichTextItem = {
-          id: uuid(),
-          contentId: item.contentId,
-          title: item.title || "未命名文档",
-          type: item.type as RichTextItem["type"],
-        };
-
-        const newValue = [...richTextList, newRichTextItem];
-        onCellValueChange(newValue);
-        toast.success(t("editor.toast.linked"));
-      } catch (error) {
-        console.error("关联文档失败:", error);
-        toast.error(t("editor.toast.linkFailed"));
-      }
-    });
-
-    // 编辑保存回调
     const handleEditSave = useMemoizedFn((title: string) => {
       const newValue = richTextList.map(item =>
         item.contentId === currentEditingContentId ? { ...item, title: title || item.title } : item
@@ -169,7 +123,6 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
       onCellValueChange(newValue);
     });
 
-    // 横向滚动处理
     const handleWheel = useMemoizedFn((e: React.WheelEvent) => {
       if (scrollContainerRef.current) {
         scrollContainerRef.current.scrollLeft += e.deltaY;
@@ -261,29 +214,13 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
           </div>
         </div>
 
-        {/* 添加按钮 */}
-        {!readonly && (
-          <TauPopover
-            anchor={addTriggerRef.current}
-            placement="bottom-end"
-            open={addPopoverVisible}
-            onOpenChange={setAddPopoverVisible}
-            arrow={false}
-          >
-            <DropdownMenu
-              theme={theme}
-              onLinkDocument={handleLinkDocument}
-              onCreateDocument={handleCreateDocument}
-            />
-          </TauPopover>
-        )}
+        {/* 点 + 直接新建一段格内富文本 */}
         {!readonly && (
           <div
-            ref={addTriggerRef}
             className="bg-hover hover:bg-press text-ink-2 hover:text-ink-1 rounded-tau-sm absolute top-1/2 right-1 flex -translate-y-1/2 cursor-pointer items-center gap-1 px-1.5 py-1 transition-colors"
             role="button"
             aria-label={t("editor.add.aria")}
-            onClick={() => setAddPopoverVisible(v => !v)}
+            onClick={() => void handleCreateDocument()}
           >
             <Plus className="h-4 w-4" strokeWidth={1.75} />
           </div>
@@ -300,18 +237,6 @@ const RichTextRenderer: React.FC<RichTextRendererProps> = memo(
           danger
           confirmText={t("editor.delete.confirm")}
           onConfirm={() => handleConfirmDelete()}
-        />
-
-        {/* 文档选择模态框 */}
-        <ContentSelectorModal
-          open={selectorModalVisible}
-          onCancel={() => setSelectorModalVisible(false)}
-          onSelect={handleSelectDocument}
-          contentType={["card", "article", "project-item", "diary-moment"]}
-          title={t("editor.selector.title")}
-          emptyDescription={t("editor.selector.empty")}
-          multiple={false}
-          excludeContentIds={richTextList.map(item => item.contentId)}
         />
 
         <ContentEditDialog

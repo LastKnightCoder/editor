@@ -10,6 +10,15 @@ import type { ContextOpenTarget } from "@/types/entity-context";
 import { serializeEntityLocation } from "@/entity/locate";
 import { getVideoSourceReference } from "@/commands/video-source";
 import { openVideoPage } from "@/editor-extensions/video-ref/openVideoPage";
+import { queueRowOpenIntent } from "@/features/shared/database/rowOpenIntent";
+import { getDatabaseConnection } from "@/services/command-context";
+import useSettingStore from "@/stores/useSettingStore";
+
+function queueDatabaseRowOpen(tableId: number, rowId: string) {
+  const databaseName = useSettingStore.getState().setting.database.active;
+  const connectionId = getDatabaseConnection(databaseName)?.connectionId ?? "";
+  queueRowOpenIntent(`${databaseName}:${connectionId}`, tableId, rowId);
+}
 
 export async function openContextTarget(target: ContextOpenTarget): Promise<void> {
   if (
@@ -51,7 +60,11 @@ export async function openContextTarget(target: ContextOpenTarget): Promise<void
           ? { videoNoteItemId: target.videoNoteItemId }
           : {}),
       });
+    case "database-detail":
+      queueDatabaseRowOpen(target.tableId, target.rowId);
+      return openPage("database-detail", { id: target.id });
     case "project-detail":
+      if (target.tableId && target.rowId) queueDatabaseRowOpen(target.tableId, target.rowId);
       return openPage("project-detail", {
         id: target.id,
         itemId: target.itemId,

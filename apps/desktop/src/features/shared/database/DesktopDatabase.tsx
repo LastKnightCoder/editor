@@ -23,6 +23,8 @@ import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
 import useSettingStore from "@/stores/useSettingStore";
 import { toDatabaseView } from "./viewAdapter";
 import { desktopDatabaseExtension } from "./desktopExtension";
+import { ContentLinkHostContext } from "./ContentLinkHostContext";
+import { useDesktopContentLinks } from "./useDesktopContentLinks";
 import { useDesktopRelations } from "./useDesktopRelations";
 import { subscribeRowOpenIntent, takeRowOpenIntent } from "./rowOpenIntent";
 import { sharedDatabaseTranslator } from "./i18n";
@@ -97,6 +99,13 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
       isCurrent,
       writes,
       settled
+    );
+    const contentLinks = useDesktopContentLinks(
+      props.columns,
+      props.data,
+      databaseName,
+      instance,
+      isCurrent
     );
     useEffect(() => {
       if (!tableId) return;
@@ -317,37 +326,41 @@ export const DesktopDatabase = forwardRef<DatabaseRef, DesktopDatabaseProps>(
       [rowHasBody]
     );
     return (
-      <Database
-        key={connectionId}
-        {...props}
-        views={views.map(toDatabaseView)}
-        onCreateView={onCreateView ? createView : undefined}
-        onRenameView={onRenameView ? renameView : undefined}
-        onUpdateView={onUpdateView ? updateView : undefined}
-        ref={attachRef}
-        extensions={combinedExtensions}
-        dataTransfer={dataTransfer}
-        prepareDuplicateRow={prepareDuplicateRow}
-        hasRowBody={hasRowBody}
-        getRowDeleteImpact={readRowDeleteImpact || tableId ? getRowDeleteImpact : undefined}
-        relations={relations}
-        onDataChange={saveData}
-        onViewConfigChange={saveView}
-        onDetachedRowPatch={async (rowId, patch, previousRow) => {
-          if (!isCurrent()) return false;
-          if (!tableId) return onDetachedRowPatch?.(rowId, patch, previousRow) ?? false;
-          const fields = Object.keys(patch).filter(field => field !== "id");
-          return commands.patchDataTableRow({
-            tableId,
-            rowId,
-            patch: Object.fromEntries(fields.map(field => [field, patch[field]])),
-            expected: Object.fromEntries(fields.map(field => [field, previousRow[field] ?? null])),
-          });
-        }}
-        onRowCleanup={async row => {
-          if (isCurrent()) await onRowCleanup?.(row);
-        }}
-      />
+      <ContentLinkHostContext.Provider value={contentLinks}>
+        <Database
+          key={connectionId}
+          {...props}
+          views={views.map(toDatabaseView)}
+          onCreateView={onCreateView ? createView : undefined}
+          onRenameView={onRenameView ? renameView : undefined}
+          onUpdateView={onUpdateView ? updateView : undefined}
+          ref={attachRef}
+          extensions={combinedExtensions}
+          dataTransfer={dataTransfer}
+          prepareDuplicateRow={prepareDuplicateRow}
+          hasRowBody={hasRowBody}
+          getRowDeleteImpact={readRowDeleteImpact || tableId ? getRowDeleteImpact : undefined}
+          relations={relations}
+          onDataChange={saveData}
+          onViewConfigChange={saveView}
+          onDetachedRowPatch={async (rowId, patch, previousRow) => {
+            if (!isCurrent()) return false;
+            if (!tableId) return onDetachedRowPatch?.(rowId, patch, previousRow) ?? false;
+            const fields = Object.keys(patch).filter(field => field !== "id");
+            return commands.patchDataTableRow({
+              tableId,
+              rowId,
+              patch: Object.fromEntries(fields.map(field => [field, patch[field]])),
+              expected: Object.fromEntries(
+                fields.map(field => [field, previousRow[field] ?? null])
+              ),
+            });
+          }}
+          onRowCleanup={async row => {
+            if (isCurrent()) await onRowCleanup?.(row);
+          }}
+        />
+      </ContentLinkHostContext.Provider>
     );
   }
 );

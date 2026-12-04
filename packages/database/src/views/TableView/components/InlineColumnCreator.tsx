@@ -55,8 +55,9 @@ const InlineColumnCreator: React.FC<InlineColumnCreatorProps> = ({
     const media: CellPlugin<unknown>[] = [];
     const computed: CellPlugin<unknown>[] = [];
     for (const plugin of availablePlugins) {
-      if (CONFIG_REQUIRED_TYPES.has(plugin.type)) computed.push(plugin);
-      else if (MEDIA_TYPES.has(plugin.type)) media.push(plugin);
+      if (plugin.category === "computed" || CONFIG_REQUIRED_TYPES.has(plugin.type))
+        computed.push(plugin);
+      else if (plugin.category === "media" || MEDIA_TYPES.has(plugin.type)) media.push(plugin);
       else common.push(plugin);
     }
     return [

@@ -462,6 +462,8 @@ class MainContentIndexDBManager {
           DELETE FROM doc_tasks;
           DELETE FROM doc_task_sources;
           DELETE FROM doc_task_attributes;
+          DELETE FROM data_table_entity_refs;
+          DELETE FROM data_table_ref_sources;
           DELETE FROM knowledge_map_nodes;
           DELETE FROM knowledge_map_topics;
           DELETE FROM index_meta WHERE key <> 'diary_entity_version';

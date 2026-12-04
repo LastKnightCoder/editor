@@ -96,7 +96,7 @@ function UsageLine({ usage }: { usage: ContextUsage }) {
   const Icon = USAGE_KIND_ICON[usage.kind];
   const { t } = useContextI18n();
   const meta =
-    usage.kind === "whiteboard"
+    usage.kind === "whiteboard" || usage.kind === "database"
       ? usage.meta
       : usage.kind === "todo"
         ? usage.completed

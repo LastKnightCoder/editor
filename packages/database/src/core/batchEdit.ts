@@ -8,22 +8,28 @@ import { RELATION_TYPE, relationConfigOf } from "./relations";
 export type BatchEditAction =
   | { kind: "set"; value: CellValue }
   | { kind: "clear" }
-  | { kind: "append"; ids: readonly string[] }
-  | { kind: "remove"; ids: readonly string[] };
+  | { kind: "append"; ids: readonly string[]; value?: CellValue }
+  | { kind: "remove"; ids: readonly string[]; value?: CellValue };
 
-/** 允许批量改值的列：过滤只读、公式/引用、未知插件以及富文本/图片/附件 */
+const isBatchEditable = (column: ColumnDef, plugins: PluginManager): boolean => {
+  if (acceptsCellText(column, plugins)) return true;
+  if (column.readonly) return false;
+  return Boolean(plugins.getPlugin(column.type)?.batchEdit);
+};
+
+/** 允许批量改值的列：过滤只读、公式/引用、未知插件以及未声明批量编辑的媒体列 */
 export function editableColumnsOf(
   columns: readonly ColumnDef[],
   plugins: PluginManager
 ): ColumnDef[] {
-  return columns.filter(column => acceptsCellText(column, plugins));
+  return columns.filter(column => isBatchEditable(column, plugins));
 }
 
-/** 该列是否支持「追加 / 移除」多值操作（多选列，以及允许关联多行的关联列） */
-export function supportsMultiValueBatchMode(column: ColumnDef): boolean {
+/** 该列是否支持「追加 / 移除」多值操作（多选列、多行关联列，或声明了 supportsAppendRemove 的扩展列） */
+export function supportsMultiValueBatchMode(column: ColumnDef, plugins?: PluginManager): boolean {
   if (column.type === "multiSelect") return true;
   if (column.type === RELATION_TYPE) return relationConfigOf(column).limit !== "one";
-  return false;
+  return Boolean(plugins?.getPlugin(column.type)?.batchEdit?.supportsAppendRemove?.(column.config));
 }
 
 const toIdArray = (value: CellValue): string[] =>
@@ -37,7 +43,7 @@ export function planBatchEdit(
   action: BatchEditAction
 ): CellChanges {
   const changes = emptyCellChanges();
-  if (!rowIds.length || !acceptsCellText(column, table.plugins)) return changes;
+  if (!rowIds.length || !isBatchEditable(column, table.plugins)) return changes;
 
   const rowMap = new Map(table.rows.map(row => [row.id, row]));
 
@@ -66,7 +72,18 @@ export function planBatchEdit(
       continue;
     }
 
-    if (!supportsMultiValueBatchMode(column)) continue;
+    if (!supportsMultiValueBatchMode(column, table.plugins)) continue;
+    const customMerge = table.plugins.getPlugin(column.type)?.batchEdit?.merge;
+    if (customMerge) {
+      const merged = customMerge(
+        row[column.id],
+        cloneCellValue(action.value),
+        action.kind,
+        column.config
+      );
+      changes.patches.push({ rowId, columnId: column.id, value: merged });
+      continue;
+    }
     const current = toIdArray(row[column.id]);
     if (action.kind === "append") {
       const merged = [...current];

@@ -21,7 +21,12 @@ import { relatedOf } from "./context-related";
 import { ensureRelatedThreshold } from "./related-threshold";
 import { reconcileRefs, reindexContents } from "./ref-indexer";
 import { reconcileWhiteboardRefs } from "./whiteboard-indexer";
-import { CONTEXT_WRITE_EVENTS, WHITEBOARD_CANVAS_EVENTS } from "./write-events";
+import { reconcileDataTableRefs } from "./data-table-indexer";
+import {
+  CONTEXT_WRITE_EVENTS,
+  DATA_TABLE_REF_EVENTS,
+  WHITEBOARD_CANVAS_EVENTS,
+} from "./write-events";
 
 export const ENTITY_CONTEXT_CHANGED = "entity-context:changed";
 const DEBOUNCE_MS = 2_000;
@@ -35,6 +40,7 @@ class EntityContextModule implements Module {
   private pending = new Map<string, Set<number>>();
   private timers = new Map<string, NodeJS.Timeout>();
   private whiteboardTimers = new Map<string, NodeJS.Timeout>();
+  private dataTableTimers = new Map<string, NodeJS.Timeout>();
 
   async init() {
     ipcMain.handle("entity-context:get", (event, ref: unknown) =>
@@ -47,6 +53,7 @@ class EntityContextModule implements Module {
       const generation = ++this.generation;
       this.enqueue(() => this.reconcile(dbName, generation));
       this.enqueue(() => this.reconcileWhiteboards(dbName, generation));
+      this.enqueue(() => this.reconcileDataTables(dbName, generation));
       this.enqueue(() => this.refreshRelatedThreshold(dbName, generation));
     });
     onContentWritten(({ dbName, contentId }) => this.schedule(dbName, contentId));
@@ -54,6 +61,7 @@ class EntityContextModule implements Module {
       if (CONTEXT_WRITE_EVENTS.has(eventName))
         broadcastDatabaseChange(ENTITY_CONTEXT_CHANGED, dbName);
       if (WHITEBOARD_CANVAS_EVENTS.has(eventName)) this.scheduleWhiteboards(dbName);
+      if (DATA_TABLE_REF_EVENTS.has(eventName)) this.scheduleDataTables(dbName);
     });
     log.info("[EntityContext] Module initialized");
   }
@@ -118,6 +126,37 @@ class EntityContextModule implements Module {
         if (!databaseModule.getIndexDatabase(dbName)) return;
         const generation = this.generation;
         this.enqueue(() => this.reconcileWhiteboards(dbName, generation));
+      }, DEBOUNCE_MS)
+    );
+  }
+
+  private async reconcileDataTables(dbName: string, generation: number) {
+    const dbs = await this.databases(dbName, "data-table-refs:reconcile");
+    if (!dbs || generation !== this.generation) return;
+    const startedAt = Date.now();
+    const result = await reconcileDataTableRefs(
+      dbs.mainDb,
+      dbs.indexDb,
+      () =>
+        generation !== this.generation || databaseModule.getIndexDatabase(dbName) !== dbs.indexDb
+    );
+    if (result.processed > 0) {
+      log.info(
+        `[EntityContext] data-table reconcile db=${dbName} processed=${result.processed} changed=${result.changed} aborted=${result.aborted} elapsedMs=${Date.now() - startedAt}`
+      );
+    }
+    if (result.changed > 0) broadcastDatabaseChange(ENTITY_CONTEXT_CHANGED, dbName);
+  }
+
+  private scheduleDataTables(dbName: string) {
+    clearTimeout(this.dataTableTimers.get(dbName));
+    this.dataTableTimers.set(
+      dbName,
+      setTimeout(() => {
+        this.dataTableTimers.delete(dbName);
+        if (!databaseModule.getIndexDatabase(dbName)) return;
+        const generation = this.generation;
+        this.enqueue(() => this.reconcileDataTables(dbName, generation));
       }, DEBOUNCE_MS)
     );
   }

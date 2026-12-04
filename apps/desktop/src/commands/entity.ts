@@ -1,6 +1,10 @@
 import { invoke } from "@/electron";
 import type { EntityCandidate, EntityKind, EntityLocation, EntitySearchParams } from "@/types";
 import type { CatalogSearchResult, CatalogSearchType } from "@/types/search";
+import type {
+  ContentLinkRef,
+  ResolvedContentLink,
+} from "@/features/shared/database/plugins/ContentLinkPlugin/types";
 
 export function searchCatalog(params: {
   types: CatalogSearchType[];
@@ -21,4 +25,11 @@ export async function locateEntity(params: {
   kind?: EntityKind;
 }): Promise<EntityLocation | null> {
   return invoke("entity:locate", params);
+}
+
+/** 批量解析数据库「关联内容」列引用的实体标题与存活状态 */
+export async function resolveEntitiesBatch(params: {
+  refs: ContentLinkRef[];
+}): Promise<Record<string, ResolvedContentLink>> {
+  return invoke("entity:resolve-batch", params);
 }

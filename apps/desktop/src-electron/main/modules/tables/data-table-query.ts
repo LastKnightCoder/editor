@@ -14,6 +14,12 @@ import {
 import type { ColumnDef } from "@tau/shared/database-types";
 import { isDerivedFieldType, tableRowTitles } from "@tau/database/model";
 import { dataFieldModels } from "./field-models";
+import EntitySearchTable from "./entity-search";
+import {
+  CONTENT_LINK_TYPE,
+  normalizeContentLinkItems,
+} from "@/features/shared/database/plugins/ContentLinkPlugin/model";
+import type { ResolvedContentLink } from "@/features/shared/database/plugins/ContentLinkPlugin/types";
 import PluginDataTable from "./plugin-data";
 import PluginReadonlyTable from "./plugin-data-readonly";
 import type { PluginDataEntity, PluginReadonlyEntity } from "@/types/plugin-data";
@@ -267,9 +273,11 @@ export default class DataTableQueryTable {
         date: "date",
         select: "select",
         multiSelect: "multiSelect",
-        // 关联按目标行标题列出，查询里可按名字筛选
+        // 关联与关联内容按标题列出，查询里可按名字筛选
         relation: "multiSelect",
+        [CONTENT_LINK_TYPE]: "multiSelect",
       };
+      const contentLinkCache = new Map<string, ResolvedContentLink>();
       const titleCache = new Map<number, Map<string, string>>();
       const relationTitles = (targetId: number) => {
         const cached = titleCache.get(targetId);
@@ -295,6 +303,13 @@ export default class DataTableQueryTable {
             const title = typeof id === "string" ? titles.get(id) : undefined;
             return title ? [title] : [];
           });
+        }
+        if (column.type === CONTENT_LINK_TYPE) {
+          return EntitySearchTable.resolveContentLinkTitles(
+            db,
+            normalizeContentLinkItems(value),
+            contentLinkCache
+          );
         }
         if (column.type === "date" && value && typeof value === "object" && !Array.isArray(value))
           return value.start ?? null;

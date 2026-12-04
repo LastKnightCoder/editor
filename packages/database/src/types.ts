@@ -286,9 +286,32 @@ export type FieldConfigPanelComponent<T> = React.ComponentType<FieldConfigPanelP
   dialogWidth?: number;
 };
 
+/** 字段参与批量改值的可选声明：供宿主自定义复杂多值字段复用批量操作条 */
+export interface CellBatchEditSpec<T> {
+  defaultValue: () => CellValue;
+  canSubmit?: (draft: CellValue) => boolean;
+  supportsAppendRemove?: (config: T | undefined) => boolean;
+  merge?: (
+    current: CellValue,
+    incoming: CellValue,
+    mode: "append" | "remove",
+    config: T | undefined
+  ) => CellValue;
+  Editor: React.ComponentType<{
+    column: ColumnDef<T>;
+    value: CellValue;
+    onChange: (value: CellValue) => void;
+    onEscape: () => void;
+  }>;
+}
+
 export interface CellPlugin<T> {
   type: string;
   name: string;
+  /** 表头内联建列面板的分组归属；缺省时按内置分类落位 */
+  category?: "common" | "media" | "computed";
+  /** 可选：声明该字段支持在批量改值面板中编辑及追加/移除 */
+  batchEdit?: CellBatchEditSpec<T>;
   /** 字段能力：声明该字段的值与内置同名格式兼容，视图与面板据此决定是否可用；静态声明，不从 valueType 推断 */
   capabilities?: FieldCapabilities;
   /** 字段的纯数据 model（值口径与配置版本迁移）；PluginManager 经 getModel 读取 */

@@ -7,6 +7,7 @@ import { GalleryCover } from "./GalleryCover";
 import ImagePlugin from "./plugins/ImagePlugin";
 import AttachmentPlugin from "./plugins/AttachmentPlugin";
 import RichTextPlugin from "./plugins/RichTextPlugin";
+import ContentLinkPlugin from "./plugins/ContentLinkPlugin";
 import LinkRenderer from "./plugins/LinkRenderer";
 import { useFormulaAssist } from "./useFormulaAssist";
 
@@ -16,7 +17,7 @@ const Image = ({ src, ...props }: DatabaseImageProps) => <LocalImage url={src} {
 export const desktopDatabaseExtension = defineDatabaseExtension({
   id: "tau.desktop",
   create: () => ({
-    fieldTypes: [ImagePlugin, AttachmentPlugin, RichTextPlugin],
+    fieldTypes: [ImagePlugin, AttachmentPlugin, RichTextPlugin, ContentLinkPlugin],
     fieldOverrides: [{ type: LinkPlugin.type, patch: { Renderer: LinkRenderer } }],
     slots: {
       RowDetailBody,

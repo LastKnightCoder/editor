@@ -7,6 +7,16 @@ import Database from "better-sqlite3";
 import dayjs from "dayjs";
 import { normalizeDiaryDay } from "@/utils/diary-day";
 import type { EntityCandidate, EntityKind, EntityLocation, EntitySearchParams } from "@/types";
+import type {
+  ContentLinkItem,
+  ContentLinkKind,
+  ContentLinkRef,
+  ResolvedContentLink,
+} from "@/features/shared/database/plugins/ContentLinkPlugin/types";
+import {
+  contentLinkKey,
+  isContentLinkKind,
+} from "@/features/shared/database/plugins/ContentLinkPlugin/model";
 import { ENTITY_REF_PRIORITY, type EntityRef, type EntityRefKind } from "@/entity/ref";
 import { contentBlockLines } from "@/entity/text-digest";
 import { contentTitles } from "./content-ai-meta";
@@ -110,7 +120,253 @@ export default class EntitySearchTable {
     return {
       "entity:search": this.search.bind(this),
       "entity:locate": this.locate.bind(this),
+      "entity:resolve-batch": this.resolveBatch.bind(this),
     } as const;
+  }
+
+  /**
+   * 批量解析「关联内容」引用（避免大表逐格 IPC）：按类型汇总后分批查询，
+   * 已删除的目标返回 missing=true，日记附带规范化 date 供直达定位。
+   */
+  static resolveBatch(
+    db: Database.Database,
+    params: { refs: ContentLinkRef[] }
+  ): Record<string, ResolvedContentLink> {
+    const rawRefs = Array.isArray(params?.refs) ? params.refs : [];
+    const unique = new Map<string, ContentLinkRef>();
+    for (const raw of rawRefs) {
+      if (!raw || !isContentLinkKind(raw.kind)) continue;
+      const id = Number(raw.id);
+      if (!Number.isSafeInteger(id) || id <= 0) continue;
+      const ref: ContentLinkRef = { kind: raw.kind, id };
+      unique.set(contentLinkKey(ref), ref);
+      if (unique.size >= 1000) break;
+    }
+    const result: Record<string, ResolvedContentLink> = {};
+    if (unique.size === 0) return result;
+
+    const byKind = new Map<ContentLinkKind, number[]>();
+    for (const ref of unique.values()) {
+      const list = byKind.get(ref.kind) ?? [];
+      list.push(ref.id);
+      byKind.set(ref.kind, list);
+    }
+
+    const markMissing = (kind: ContentLinkKind, id: number) => {
+      const key = `${kind}:${id}`;
+      if (!result[key]) result[key] = { kind, id, title: "", meta: "", missing: true };
+    };
+
+    const chunked = <T>(arr: T[], size = LOCATE_BATCH): T[][] => {
+      const chunks: T[][] = [];
+      for (let i = 0; i < arr.length; i += size) chunks.push(arr.slice(i, i + size));
+      return chunks;
+    };
+
+    for (const [kind, ids] of byKind) {
+      for (const batch of chunked(ids)) {
+        const marks = batch.map(() => "?").join(",");
+        switch (kind) {
+          case "card": {
+            const rows = db
+              .prepare(
+                `SELECT c.id, c.content_id, ct.content FROM cards c
+                 LEFT JOIN content_snapshots ct ON ct.id = c.content_id
+                 WHERE c.id IN (${marks})`
+              )
+              .all(...batch) as Array<{ id: number; content_id: number; content: string | null }>;
+            const aiTitles = contentTitles(
+              db,
+              rows.map(r => r.content_id),
+              0
+            );
+            for (const row of rows) {
+              let parsed: unknown = null;
+              if (row.content) {
+                try {
+                  parsed = JSON.parse(row.content);
+                } catch {
+                  parsed = null;
+                }
+              }
+              const lines = blockLines(parsed);
+              const title = aiTitles.get(row.content_id) || lines[0]?.slice(0, 80) || "无标题卡片";
+              result[`card:${row.id}`] = {
+                kind: "card",
+                id: row.id,
+                title,
+                meta: "",
+                missing: false,
+              };
+            }
+            break;
+          }
+          case "article": {
+            const rows = db
+              .prepare(`SELECT id, title FROM articles WHERE id IN (${marks}) AND is_delete = 0`)
+              .all(...batch) as Array<{ id: number; title: string | null }>;
+            for (const row of rows) {
+              result[`article:${row.id}`] = {
+                kind: "article",
+                id: row.id,
+                title: row.title || "无标题文章",
+                meta: "",
+                missing: false,
+              };
+            }
+            break;
+          }
+          case "project_item": {
+            const rows = db
+              .prepare(`SELECT id, title, projects FROM project_item WHERE id IN (${marks})`)
+              .all(...batch) as Array<{
+              id: number;
+              title: string | null;
+              projects: string | null;
+            }>;
+            const projectIds = [
+              ...new Set(
+                rows
+                  .map(r => Number(parseJsonArray(r.projects, "project_item.projects")[0]) || 0)
+                  .filter(pid => pid > 0)
+              ),
+            ];
+            const projectTitles = new Map<number, string>();
+            if (projectIds.length) {
+              const pMarks = projectIds.map(() => "?").join(",");
+              const projects = db
+                .prepare(`SELECT id, title FROM project WHERE id IN (${pMarks})`)
+                .all(...projectIds) as Array<{ id: number; title: string | null }>;
+              for (const p of projects) projectTitles.set(p.id, p.title || "");
+            }
+            for (const row of rows) {
+              const pid = Number(parseJsonArray(row.projects, "project_item.projects")[0]) || 0;
+              result[`project_item:${row.id}`] = {
+                kind: "project_item",
+                id: row.id,
+                title: row.title || "无标题文档",
+                meta: projectTitles.get(pid) ?? "",
+                missing: false,
+              };
+            }
+            break;
+          }
+          case "white_board": {
+            const rows = db
+              .prepare(
+                `SELECT id, title, white_board_content_ids FROM white_boards WHERE id IN (${marks})`
+              )
+              .all(...batch) as Array<{
+              id: number;
+              title: string | null;
+              white_board_content_ids: string | null;
+            }>;
+            for (const row of rows) {
+              const pages = parseJsonArray(
+                row.white_board_content_ids,
+                "white_boards.white_board_content_ids"
+              ).length;
+              result[`white_board:${row.id}`] = {
+                kind: "white_board",
+                id: row.id,
+                title: row.title || "无标题白板",
+                meta: pages > 1 ? `${pages} 页` : "",
+                missing: false,
+              };
+            }
+            break;
+          }
+          case "pdf": {
+            const rows = db
+              .prepare(
+                `SELECT id, file_name, page_count, last_page FROM pdfs WHERE id IN (${marks})`
+              )
+              .all(...batch) as Array<{
+              id: number;
+              file_name: string | null;
+              page_count: number | null;
+              last_page: number | null;
+            }>;
+            for (const row of rows) {
+              const pages = row.page_count;
+              const lastPage = row.last_page;
+              result[`pdf:${row.id}`] = {
+                kind: "pdf",
+                id: row.id,
+                title: (row.file_name || "未命名 PDF").replace(/\.pdf$/i, ""),
+                meta: pages
+                  ? lastPage && lastPage > 1
+                    ? `读到 ${lastPage} / ${pages} 页`
+                    : `${pages} 页`
+                  : "",
+                missing: false,
+              };
+            }
+            break;
+          }
+          case "diary-moment": {
+            const rows = db
+              .prepare(
+                `SELECT s.id, s.create_time, d.date, d.create_time AS day_create_time, ct.content
+                 FROM diary_segments s
+                 JOIN diary_entries d ON d.id = s.diary_id
+                 LEFT JOIN content_snapshots ct ON ct.id = s.content_id
+                 WHERE s.id IN (${marks})`
+              )
+              .all(...batch) as Array<{
+              id: number;
+              create_time: number;
+              date: string;
+              day_create_time: number;
+              content: string | null;
+            }>;
+            for (const row of rows) {
+              let parsed: unknown = null;
+              if (row.content) {
+                try {
+                  parsed = JSON.parse(row.content);
+                } catch {
+                  parsed = null;
+                }
+              }
+              const lines = blockLines(parsed);
+              const date = normalizeDiaryDay(row.date, row.day_create_time);
+              result[`diary-moment:${row.id}`] = {
+                kind: "diary-moment",
+                id: row.id,
+                title: lines[0]?.slice(0, 40) || "空白日记",
+                meta: `${date} ${dayjs(row.create_time).format("HH:mm")}`,
+                missing: false,
+                date,
+              };
+            }
+            break;
+          }
+        }
+        for (const id of batch) markMissing(kind, id);
+      }
+    }
+    return result;
+  }
+
+  /** 将 content-link 单元格解析为可读标题列表（优先实时标题，已删除或缺失时回退缓存） */
+  static resolveContentLinkTitles(
+    db: Database.Database,
+    items: ContentLinkItem[],
+    cache?: Map<string, ResolvedContentLink>
+  ): string[] {
+    if (items.length === 0) return [];
+    const unresolved = cache ? items.filter(item => !cache.has(contentLinkKey(item))) : items;
+    const fetched = unresolved.length ? this.resolveBatch(db, { refs: unresolved }) : {};
+    if (cache) {
+      for (const [key, entry] of Object.entries(fetched)) cache.set(key, entry);
+    }
+    return items.flatMap(item => {
+      const key = contentLinkKey(item);
+      const live = cache ? cache.get(key) : fetched[key];
+      if (live && !live.missing && live.title) return [live.title];
+      return item.title ? [item.title] : [];
+    });
   }
 
   static search(db: Database.Database, params: EntitySearchParams): EntityCandidate[] {

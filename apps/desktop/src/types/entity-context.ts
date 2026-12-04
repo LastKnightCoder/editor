@@ -32,9 +32,17 @@ export type ContextOpenTarget =
       page: "project-detail";
       id: number;
       itemId: number;
+      tableId?: number;
+      rowId?: string;
       videoNoteItemId?: number;
       audioNoteItemId?: number;
       videoNoteId?: number;
+    }
+  | {
+      page: "database-detail";
+      id: number;
+      tableId: number;
+      rowId: string;
     }
   | {
       page: "whiteboard-detail";
@@ -63,11 +71,12 @@ export interface ContextLineageItem {
   open: ContextOpenTarget | null;
 }
 
-/** 被使用：白板（含文档里嵌入的白板）、待办、Notebook 资源 */
+/** 被使用：白板（含文档里嵌入的白板）、待办、Notebook 资源、数据库 */
 export type ContextUsage =
   | { kind: "whiteboard"; key: string; title: string; meta: string; open: ContextOpenTarget }
   | { kind: "todo"; key: string; title: string; completed: boolean; open: ContextOpenTarget }
-  | { kind: "notebook"; key: string; title: string; open: ContextOpenTarget };
+  | { kind: "notebook"; key: string; title: string; open: ContextOpenTarget }
+  | { kind: "database"; key: string; title: string; meta: string; open: ContextOpenTarget };
 
 /** 脉络「相关」的一条：语义相近但还没有关系的内容（KL-057），不显示相似度 */
 export interface ContextRelated {

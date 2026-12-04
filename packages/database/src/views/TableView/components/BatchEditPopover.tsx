@@ -41,6 +41,8 @@ export interface BatchEditPopoverProps {
 type MultiMode = "replace" | "append" | "remove";
 
 const defaultValueForColumn = (column: ColumnDef, plugins: PluginManager): CellValue => {
+  const custom = plugins.getPlugin(column.type)?.batchEdit;
+  if (custom) return custom.defaultValue();
   switch (column.type) {
     case "checkbox":
       return true;
@@ -119,7 +121,7 @@ const BatchEditPopover: React.FC<BatchEditPopoverProps> = ({
   useEffect(() => {
     if (!open || !activeColumn) return;
     setClearMode(false);
-    setMultiMode(supportsMultiValueBatchMode(activeColumn) ? "append" : "replace");
+    setMultiMode(supportsMultiValueBatchMode(activeColumn, pluginManager) ? "append" : "replace");
     setDraft(defaultValueForColumn(activeColumn, pluginManager));
     setNumberText("");
     setProgressCurrent("0");
@@ -128,11 +130,15 @@ const BatchEditPopover: React.FC<BatchEditPopoverProps> = ({
 
   if (!open) return null;
 
-  const isMultiValue = activeColumn ? supportsMultiValueBatchMode(activeColumn) : false;
+  const isMultiValue = activeColumn
+    ? supportsMultiValueBatchMode(activeColumn, pluginManager)
+    : false;
 
   const canSubmit = (() => {
     if (!activeColumn || targetCount <= 0) return false;
     if (clearMode) return true;
+    const custom = pluginManager.getPlugin(activeColumn.type)?.batchEdit;
+    if (custom?.canSubmit) return custom.canSubmit(draft);
     switch (activeColumn.type) {
       case "select":
         return typeof draft === "string" && draft.length > 0;
@@ -171,6 +177,12 @@ const BatchEditPopover: React.FC<BatchEditPopoverProps> = ({
     }
 
     if (isMultiValue && (multiMode === "append" || multiMode === "remove")) {
+      const custom = pluginManager.getPlugin(activeColumn.type)?.batchEdit;
+      if (custom?.merge) {
+        onApply(activeColumn, { kind: multiMode, ids: [], value: draft });
+        onOpenChange(false);
+        return;
+      }
       const ids = Array.isArray(draft)
         ? draft.filter((item): item is string => typeof item === "string")
         : [];
@@ -208,6 +220,26 @@ const BatchEditPopover: React.FC<BatchEditPopoverProps> = ({
   };
 
   const renderValueEditor = (column: ColumnDef) => {
+    const customBatch = pluginManager.getPlugin(column.type)?.batchEdit;
+    if (customBatch) {
+      const CustomEditor = customBatch.Editor;
+      return (
+        <div className="ring-line-1 bg-surface overflow-hidden rounded-[9px] ring-1 ring-inset">
+          <CustomEditor
+            key={column.id}
+            column={column}
+            value={draft}
+            onChange={next => {
+              if (draftSession.current === editorSession) setDraft(next);
+            }}
+            onEscape={() => {
+              onOpenChange(false);
+              anchor?.focus({ preventScroll: true });
+            }}
+          />
+        </div>
+      );
+    }
     switch (column.type) {
       case "select": {
         const opts = optionsOf(column);

@@ -1,0 +1,1245 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据库 · 关联内容与脉络闭环</title>
+<style>
+  /* tokens：取自 packages/themes/src/tokens.css 暖纸主题 */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e9e1d2; --line-2: rgba(233,225,210,.55);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-text: #a05236;
+    --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e3e0;
+    --t1: #61795f; --t1s: #e5ede2; --t2: #5c7d99; --t2s: #e2ebf3; --t3: #8a7aa6; --t3s: #ebe6f3; --t4: #a38c4d; --t4s: #f6efd6;
+    --star: #e9a21b;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+    --shadow-float: 0 16px 40px -12px rgba(120,100,70,.4);
+    --scrim: rgba(67,57,44,.16);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #39332b;
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-text: hsl(22 66% 70%);
+    --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #34201a;
+    --t1: #8cab87; --t1s: #243023; --t2: #83aecf; --t2s: #1e2a35; --t3: #a596c8; --t3s: #292335; --t4: #c4a458; --t4s: #302917;
+    --star: #e0a33a;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+    --shadow-float: 0 16px 40px -12px rgba(0,0,0,.65);
+    --scrim: rgba(0,0,0,.35);
+  }
+  :root {
+    --ease: cubic-bezier(.22,1,.36,1);
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* ---------- mock 外壳 ---------- */
+  .ctrl { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sub { font-size: 12px; color: var(--ink-3); }
+  .ctrl .sp { flex: 1; }
+  .ctrl .mode { height: 28px; padding: 0 12px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .ctrl .mode:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .layout { display: grid; grid-template-columns: 232px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 10px 10px 4px; font-size: 12px; color: var(--ink-3); }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; font-size: 12.5px; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 14px; }
+  .stage { padding: 24px 36px 96px; min-width: 0; }
+  .screen { display: none; }
+  .screen.on { display: block; }
+  details.note { margin-bottom: 20px; max-width: 1080px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 10px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计说明 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 14px 32px; }
+  details.note li { margin: 3px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+
+  /* ---------- 通用页容器与工具栏 ---------- */
+  .page { position: relative; max-width: 1080px; padding: 28px 32px 32px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .page h2 { font-size: 22px; font-weight: 600; letter-spacing: .01em; }
+  .page .desc { color: var(--ink-3); margin-top: 2px; }
+  .tb { display: flex; align-items: center; height: 38px; margin-top: 14px; border-bottom: 1px solid var(--line-1); }
+  .tabs { display: flex; gap: 20px; height: 100%; padding-left: 4px; }
+  .bm { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 100%; color: var(--ink-3); }
+  .bm.on { color: var(--ink-1); font-weight: 500; }
+  .bm.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--ink-1); }
+  .tools { margin-left: auto; display: flex; gap: 2px; align-items: center; }
+  .tool { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: 8px; color: var(--ink-2); font-size: 12.5px; }
+  .tool:hover { background: var(--bg-hover); color: var(--ink-1); }
+
+  /* ---------- 表格 ---------- */
+  .grid { display: grid; }
+  .th { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px; color: var(--ink-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; border-bottom: 1px solid var(--line-1); position: relative; }
+  .th svg.i { width: 14px; height: 14px; }
+  .th.idx, .td.idx { justify-content: center; }
+  .td { position: relative; display: flex; align-items: center; gap: 5px; height: 40px; padding: 0 8px; min-width: 0; overflow: hidden; white-space: nowrap; border-bottom: 1px solid var(--line-2); }
+  .td.idx { color: var(--ink-3); font: 12px var(--mono); }
+  .td.focus { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 3px; }
+  .td.clickable { cursor: pointer; }
+  .tr-wrap { display: contents; }
+  .tr-wrap:hover > .td { background: var(--bg-hover); }
+  .tr-wrap.sel > .td { background: var(--bg-selected); }
+  .open-pill { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--bg-surface); color: var(--ink-2); font-size: 12px; box-shadow: inset 0 0 0 1px var(--line-1); opacity: 0; transition: opacity .12s var(--ease); }
+  .tr-wrap:hover .open-pill { opacity: 1; }
+  .open-pill:hover { color: var(--ink-1); box-shadow: inset 0 0 0 1px var(--ink-3); }
+  .cell-add { display: grid; place-items: center; width: 22px; height: 22px; margin-left: auto; border-radius: 6px; color: var(--ink-2); background: var(--bg-hover); flex: none; opacity: 0; transition: opacity .12s var(--ease); }
+  .td:hover .cell-add, .td.focus .cell-add, .cell-add.show { opacity: 1; }
+  .cell-add:hover { background: var(--bg-press); color: var(--ink-1); }
+  .cell-add svg.i { width: 13px; height: 13px; }
+  .empty-hint { color: var(--ink-3); font-size: 12px; opacity: 0; }
+  .td:hover .empty-hint { opacity: 1; }
+
+  /* 关联胶囊：纸面 + line-1 细描边，和单选彩色标签区分；内容胶囊带中性类型图标 */
+  .rc { display: inline-flex; align-items: center; gap: 4px; height: 23px; max-width: 100%; padding: 0 7px; border-radius: 6px; font-size: 12.5px; color: var(--ink-1); background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; transition: box-shadow .12s var(--ease), color .12s var(--ease); }
+  .rc .kind-i { width: 12.5px; height: 12.5px; color: var(--ink-3); flex: none; }
+  .rc .lbl { overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+  .rc .go { width: 11.5px; height: 11.5px; color: var(--ink-3); opacity: 0; flex: none; transition: opacity .12s var(--ease); }
+  .rc.linkable { cursor: pointer; }
+  .rc.linkable:hover, .rc.hover { box-shadow: inset 0 0 0 1px var(--ink-3); }
+  .rc.linkable:hover .go, .rc.hover .go { opacity: 1; }
+  .rc.gone { color: var(--ink-3); text-decoration: line-through; background: var(--bg-hover); }
+  .rc.gone .kind-i { opacity: .6; }
+  .rc .x { display: grid; place-items: center; width: 15px; height: 15px; margin-right: -3px; border-radius: 4px; color: var(--ink-3); }
+  .rc .x:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rc .x svg.i { width: 11px; height: 11px; }
+  .more-n { font: 11.5px var(--mono); color: var(--ink-3); padding: 0 3px; flex: none; }
+
+  .tag { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 99px; font-size: 12px; white-space: nowrap; flex: none; background: var(--cs); color: var(--c); }
+  .tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .s-done { --c: var(--t1); --cs: var(--t1s); }
+  .s-doing { --c: var(--t2); --cs: var(--t2s); }
+  .s-want { --c: var(--t3); --cs: var(--t3s); }
+
+  /* ---------- 浮层 ---------- */
+  .float { position: absolute; z-index: 20; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); }
+  .inline-creator { width: 320px; padding: 12px; }
+  .inline-creator .inp-box { display: flex; align-items: center; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--bg-surface); box-shadow: inset 0 0 0 1.5px var(--accent); margin-bottom: 10px; }
+  .inline-creator .inp-box input { width: 100%; font-size: 13px; }
+  .inline-creator .sec-title { font-size: 11.5px; color: var(--ink-3); margin: 8px 0 5px 2px; }
+  .inline-creator .sec-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .inline-creator .tbtn { display: flex; align-items: center; gap: 7px; height: 31px; padding: 0 8px; border-radius: 7px; font-size: 12.5px; color: var(--ink-1); text-align: left; }
+  .inline-creator .tbtn:hover { background: var(--bg-hover); }
+  .inline-creator .tbtn.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+  .inline-creator .tbtn svg.i { width: 14px; height: 14px; color: var(--ink-3); }
+  .inline-creator .tbtn.on svg.i { color: var(--accent-text); }
+  .inline-creator .tbtn .badge { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+  .inline-creator .foot-btn { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; margin-top: 10px; padding: 0 8px; border-top: 1px solid var(--line-1); padding-top: 8px; color: var(--ink-2); font-size: 12px; }
+  .inline-creator .foot-btn:hover { color: var(--ink-1); }
+
+  /* ---------- 列配置弹窗 ---------- */
+  .scrim { position: absolute; inset: 0; border-radius: 14px; background: var(--scrim); }
+  .modal { position: absolute; z-index: 30; left: 50%; top: 34px; transform: translateX(-50%); width: 580px; padding: 20px 22px 18px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-float); }
+  .modal h3 { font-size: 15px; font-weight: 600; margin-bottom: 14px; }
+  .fl { display: block; margin: 14px 0 6px; font-size: 12px; color: var(--ink-2); font-weight: 500; }
+  .fl:first-of-type { margin-top: 0; }
+  .inp { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .inp:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .types4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .ty { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border-radius: 8px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); font-size: 12.5px; }
+  .ty svg.i { width: 14px; height: 14px; }
+  .ty.on { color: var(--accent-text); background: var(--accent-soft); box-shadow: inset 0 0 0 1px transparent; font-weight: 500; }
+  .cfg { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-1); }
+  .kind-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .kchip { display: inline-flex; align-items: center; gap: 5px; height: 29px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; color: var(--ink-2); background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); }
+  .kchip svg.i { width: 13.5px; height: 13.5px; color: var(--ink-3); }
+  .kchip:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .kchip.on { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px transparent; font-weight: 500; }
+  .kchip.on svg.i { color: var(--accent-text); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .radio { display: flex; align-items: flex-start; gap: 9px; padding: 9px 10px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--line-1); text-align: left; }
+  .radio .dot { width: 15px; height: 15px; margin-top: 2px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-1); flex: none; }
+  .radio.on { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .radio.on .dot { box-shadow: inset 0 0 0 4.5px var(--accent); }
+  .radio .h { font-weight: 500; font-size: 12.5px; }
+  .radio .d { font-size: 11.5px; color: var(--ink-3); }
+  .say { margin-top: 14px; padding: 10px 12px; border-radius: 9px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  .say b { color: var(--ink-1); font-weight: 500; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .btn { height: 32px; padding: 0 14px; border-radius: 8px; color: var(--ink-2); font-size: 13px; }
+  .btn:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .btn.primary { background: var(--accent); color: var(--ink-inverse); font-weight: 500; }
+
+  /* ---------- 关联内容选择器 ---------- */
+  .picker { width: 396px; padding: 6px; }
+  .picker .q { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 38px; padding: 6px 8px; border-bottom: 1px solid var(--line-1); margin: -6px -6px 0; }
+  .picker .q input { flex: 1; min-width: 110px; height: 24px; font-size: 13px; }
+  .picker .q input::placeholder { color: var(--ink-3); }
+  .picker .kbar { display: flex; gap: 3px; overflow-x: auto; padding: 6px 2px; border-bottom: 1px solid var(--line-2); margin-bottom: 4px; }
+  .picker .kbar button { height: 24px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--ink-2); white-space: nowrap; flex: none; }
+  .picker .kbar button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .picker .kbar button.on { background: var(--bg-selected); color: var(--accent-text); font-weight: 500; }
+  .picker .list { max-height: 236px; overflow-y: auto; }
+  .picker .cap { display: flex; justify-content: space-between; padding: 4px 8px; font-size: 11.5px; color: var(--ink-3); }
+  .opt { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 5px 8px; border-radius: 8px; text-align: left; }
+  .opt:hover, .opt.active { background: var(--bg-hover); }
+  .opt .ck { display: grid; place-items: center; width: 15px; height: 15px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--line-1); color: var(--ink-inverse); flex: none; }
+  .opt .ck svg.i { width: 10.5px; height: 10.5px; stroke-width: 2.5; }
+  .opt.sel .ck { background: var(--accent); box-shadow: none; }
+  .opt .kind-ic { width: 14px; height: 14px; color: var(--ink-3); flex: none; }
+  .opt .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
+  .opt .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-1); font-size: 13px; }
+  .opt .meta { color: var(--ink-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .opt.create { color: var(--accent-text); min-height: 34px; }
+  .opt.create svg.i { width: 14px; height: 14px; color: var(--accent-text); }
+  .picker .foot { display: flex; align-items: center; gap: 10px; margin: 6px -6px -6px; padding: 7px 12px; border-top: 1px solid var(--line-1); font-size: 11.5px; color: var(--ink-3); }
+  .picker .foot kbd { font: 11px var(--mono); }
+
+  /* ---------- 行详情抽屉 ---------- */
+  .with-drawer { display: grid; grid-template-columns: 1fr 450px; max-width: 1080px; border-radius: 14px; overflow: hidden; box-shadow: var(--shadow-card); background: var(--bg-surface); }
+  .with-drawer .page { box-shadow: none; border-radius: 0; opacity: .45; }
+  .drawer { border-left: 1px solid var(--line-1); padding: 14px 22px 24px; background: var(--bg-surface); min-height: 600px; }
+  .dh { display: flex; align-items: center; gap: 6px; height: 30px; color: var(--ink-3); font-size: 12.5px; }
+  .dh .sp { flex: 1; }
+  .dh .ib { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--ink-2); }
+  .dh .ib:hover { background: var(--bg-hover); }
+  .drawer h4 { margin: 12px 0 14px; font-size: 20px; font-weight: 600; }
+  .props { display: grid; grid-template-columns: 94px 1fr; row-gap: 4px; font-size: 13px; }
+  .props .k { display: flex; align-items: flex-start; gap: 6px; padding-top: 7px; color: var(--ink-3); font-size: 12.5px; }
+  .props .k svg.i { width: 14px; height: 14px; margin-top: 3px; }
+  .props .v { min-height: 34px; padding: 4px 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .rel-list { display: flex; flex-direction: column; width: 100%; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--line-1); overflow: hidden; }
+  .rel-item { display: flex; align-items: center; gap: 8px; height: 37px; padding: 0 8px 0 11px; border-top: 1px solid var(--line-2); cursor: pointer; }
+  .rel-item:first-child { border-top: 0; }
+  .rel-item:hover { background: var(--bg-hover); }
+  .rel-item .kind-ic { width: 14px; height: 14px; color: var(--ink-3); flex: none; }
+  .rel-item .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-1); }
+  .rel-item .m { color: var(--ink-3); font-size: 12px; flex: none; }
+  .rel-item .go { width: 13px; height: 13px; color: var(--ink-3); opacity: 0; flex: none; }
+  .rel-item:hover .go { opacity: 1; }
+  .rel-item .x { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; color: var(--ink-3); opacity: 0; }
+  .rel-item:hover .x { opacity: 1; }
+  .rel-item .x:hover { background: var(--bg-press); color: var(--ink-1); }
+  .rel-add { display: flex; align-items: center; gap: 6px; height: 33px; padding: 0 11px; color: var(--ink-3); border-top: 1px solid var(--line-2); font-size: 12.5px; text-align: left; }
+  .rel-add:hover { color: var(--ink-1); background: var(--bg-hover); }
+  .rel-add svg.i { width: 13px; height: 13px; }
+  .body-ph { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line-1); color: var(--ink-2); font-size: 14px; line-height: 1.85; }
+
+  /* ---------- 看板 / 批量编辑 ---------- */
+  .kanban { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
+  .kcol { display: flex; flex-direction: column; gap: 8px; }
+  .kcol-h { display: flex; align-items: center; gap: 8px; height: 30px; font-size: 12.5px; color: var(--ink-2); }
+  .kcol-h .cnt { font: 11.5px var(--mono); color: var(--ink-3); }
+  .kcard { padding: 12px 13px; border-radius: 10px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--line-1); display: flex; flex-direction: column; gap: 8px; }
+  .kcard:hover { box-shadow: inset 0 0 0 1px var(--ink-3); }
+  .kcard .kt { font-weight: 500; font-size: 13.5px; }
+  .kcard .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .batch-stage { position: relative; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line-1); }
+  .batch-bar { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 12px 0 14px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); }
+  .batch-bar .cnt { font-size: 12.5px; color: var(--ink-2); padding-right: 6px; border-right: 1px solid var(--line-1); }
+  .batch-bar .act { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 7px; font-size: 12.5px; color: var(--ink-1); }
+  .batch-bar .act:hover, .batch-bar .act.on { background: var(--bg-hover); }
+  .batch-bar .act.on { color: var(--accent-text); background: var(--accent-soft); font-weight: 500; }
+  .batch-pop { width: 420px; padding: 14px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); margin-bottom: 10px; }
+  .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--bg-hover); gap: 2px; }
+  .seg button { height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; color: var(--ink-2); }
+  .seg button.on { background: var(--bg-surface); color: var(--ink-1); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+
+  /* ---------- 文章阅读页 + 脉络浮层 ---------- */
+  .article-page { position: relative; max-width: 1080px; min-height: 620px; padding: 26px 40px 48px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .art-top { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; color: var(--ink-3); font-size: 12.5px; }
+  .art-top .sp { flex: 1; }
+  .ctx-badge { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; color: var(--ink-1); background: var(--bg-selected); font-size: 12.5px; font-weight: 500; }
+  .ctx-badge svg.i { width: 14px; height: 14px; color: var(--accent-text); }
+  .art-body { max-width: 620px; }
+  .art-body h2 { font-size: 26px; font-weight: 600; margin-bottom: 8px; }
+  .art-body .meta-row { display: flex; gap: 12px; color: var(--ink-3); font-size: 12.5px; margin-bottom: 22px; }
+  .art-body p { font-size: 14.5px; line-height: 1.9; color: var(--ink-2); margin-bottom: 14px; }
+  .ctx-pop { position: absolute; right: 32px; top: 64px; width: 344px; padding: 10px 6px 8px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-float); z-index: 20; }
+  .ctx-sec { margin-bottom: 10px; }
+  .ctx-sec:last-child { margin-bottom: 0; }
+  .ctx-sec-h { display: flex; align-items: center; justify-content: space-between; padding: 4px 10px 3px; font-size: 11.5px; color: var(--ink-3); }
+  .ctx-row { display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 10px; border-radius: 8px; font-size: 12.5px; text-align: left; }
+  .ctx-row:hover { background: var(--bg-hover); }
+  .ctx-row.hl { background: var(--accent-soft); }
+  .ctx-row svg.i { width: 13.5px; height: 13.5px; color: var(--ink-3); }
+  .ctx-row.hl svg.i { color: var(--accent-text); }
+  .ctx-row b { color: var(--ink-1); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ctx-row .sub { color: var(--ink-3); font-size: 12px; margin-left: auto; flex: none; }
+  .ctx-snippet { display: block; margin: 2px 10px 6px 30px; font-size: 12.5px; color: var(--ink-2); line-height: 1.65; }
+  .ctx-snippet mark { background: transparent; color: var(--ink-1); font-weight: 500; box-shadow: inset 0 -0.42em 0 var(--accent-soft); }
+
+  /* ---------- 边界卡片 ---------- */
+  .edge-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; max-width: 1080px; }
+  .edge-card { padding: 20px 22px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .edge-card h3 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+  .edge-card .sub { font-size: 12.5px; color: var(--ink-3); margin-bottom: 14px; }
+  .banner { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 8px 12px; border-radius: 9px; background: var(--warn-soft); color: var(--warn); font-size: 12.5px; }
+  .banner b { color: var(--ink-1); font-weight: 500; }
+
+  /* ---------- 模拟跳转提示 ---------- */
+  .toast { position: fixed; right: 24px; bottom: 24px; z-index: 100; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 10px; background: var(--ink-1); color: var(--ink-inverse); font-size: 12.5px; box-shadow: var(--shadow-float); opacity: 0; pointer-events: none; transition: opacity .18s var(--ease); }
+  .toast.show { opacity: 1; }
+  .toast svg.i { width: 14px; height: 14px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></symbol>
+  <symbol id="i-num" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"/></symbol>
+  <symbol id="i-select" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-date" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></symbol>
+  <symbol id="i-fx" viewBox="0 0 24 24"><path d="M14 4h-2a3 3 0 0 0-3 3v13M6 11h7M15 11l5 7M20 11l-5 7"/></symbol>
+  <symbol id="i-rel" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="6" rx="1.5"/><rect x="13" y="14" width="8" height="6" rx="1.5"/><path d="M7 10v4a3 3 0 0 0 3 3h3"/></symbol>
+  <symbol id="i-lookup" viewBox="0 0 24 24"><path d="M4 5h9M4 10h6"/><path d="M14 9v6a3 3 0 0 0 3 3h3"/><path d="m18 15 3 3-3 3"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+  <symbol id="i-card" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></symbol>
+  <symbol id="i-article" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M8 13h8M8 17h6"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8"/></symbol>
+  <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/></symbol>
+  <symbol id="i-diary" viewBox="0 0 24 24"><path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z"/><path d="M16 8 2 22M17.5 15H9"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 10h18M9 10v10"/></symbol>
+  <symbol id="i-go" viewBox="0 0 24 24"><path d="M8 16 16 8M9 8h7v7"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/></symbol>
+  <symbol id="i-ctx" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.2 7.5 11 15.6M15.8 7.5 13 15.6M8.5 6h7"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17.5v.01"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-5-5L5 19"/></symbol>
+</svg>
+
+<div class="ctrl">
+  <h1>数据库 · 关联内容与脉络闭环</h1>
+  <span class="sub">交互设计稿（可点击操作与切换浅色 / 深色）</span>
+  <span class="sp"></span>
+  <button class="mode" id="modeBtn">切换深色</button>
+</div>
+
+<div class="layout">
+  <nav class="rail" id="rail">
+    <div class="grp">建列与配置</div>
+    <button class="on" data-s="s1"><span class="n">1</span>表头内联建列</button>
+    <button data-s="s2"><span class="n">2</span>列配置弹窗</button>
+    <div class="grp">表格与选择</div>
+    <button data-s="s3"><span class="n">3</span>表格浏览与悬停直达</button>
+    <button data-s="s4"><span class="n">4</span>单元格关联选择器</button>
+    <div class="grp">详情与多视图</div>
+    <button data-s="s5"><span class="n">5</span>行详情里的关联列表</button>
+    <button data-s="s6"><span class="n">6</span>看板与批量改值</button>
+    <div class="grp">反向闭环与边界</div>
+    <button data-s="s7"><span class="n">7</span>文章 / 卡片脉络反查</button>
+    <button data-s="s8"><span class="n">8</span>删除态与配置边界</button>
+  </nav>
+
+  <main class="stage">
+    <!-- ==================== 屏 1：表头内联建列 ==================== -->
+    <section class="screen on" id="s1">
+      <details class="note" open>
+        <summary>表头内联建列：1 步秒建「关联内容」列</summary>
+        <ul>
+          <li>在表头「+」内联建列面板的「计算与关联」分组里新增<b>关联内容</b>，紧挨「关联（数据库）」与「引用」。</li>
+          <li>与关联数据库不同，<b>关联内容默认不限类型且支持多项</b>，无需必填目标表——输入列名后点一下或回车即可 <b>1 步直接建列</b>；如需限定只关联文章/卡片或只关联一项，点底部「先配置格式或选项…」或建好后双击表头配置。</li>
+          <li>职责清晰区分：<b>关联</b> = 连另一张数据库的行（支持双向列与引用汇总）；<b>关联内容</b> = 连库里的卡片、文章、项目文档、白板、PDF、日记（反向自动出现在对方「脉络 · 被使用」）。</li>
+        </ul>
+      </details>
+
+      <div class="page" style="min-height: 440px;">
+        <h2>书单</h2>
+        <p class="desc">个人阅读记录与读书笔记索引</p>
+        <div class="tb">
+          <div class="tabs">
+            <span class="bm on">全部书</span>
+            <span class="bm">在读看板</span>
+            <span class="bm">封面墙</span>
+          </div>
+        </div>
+        <div class="grid" style="grid-template-columns: 44px 200px 110px 180px 1fr 44px;">
+          <div class="th idx">#</div>
+          <div class="th"><svg class="i"><use href="#i-text"/></svg>书名</div>
+          <div class="th"><svg class="i"><use href="#i-select"/></svg>状态</div>
+          <div class="th"><svg class="i"><use href="#i-rel"/></svg>作者</div>
+          <div class="th"><svg class="i"><use href="#i-date"/></svg>完成日期</div>
+          <div class="th idx" style="background: var(--accent-soft); color: var(--accent-text); border-radius: 6px 6px 0 0;"><svg class="i"><use href="#i-plus"/></svg></div>
+
+          <div class="tr-wrap">
+            <div class="td idx">1</div>
+            <div class="td">深度工作</div>
+            <div class="td"><span class="tag s-done">读完</span></div>
+            <div class="td"><span class="rc">卡尔·纽波特</span></div>
+            <div class="td" style="color: var(--ink-2)">2026-11-18</div>
+            <div class="td"></div>
+          </div>
+          <div class="tr-wrap">
+            <div class="td idx">2</div>
+            <div class="td">思考，快与慢</div>
+            <div class="td"><span class="tag s-doing">在读</span></div>
+            <div class="td"><span class="rc">丹尼尔·卡尼曼</span></div>
+            <div class="td" style="color: var(--ink-3)">—</div>
+            <div class="td"></div>
+          </div>
+          <div class="tr-wrap">
+            <div class="td idx">3</div>
+            <div class="td">设计心理学</div>
+            <div class="td"><span class="tag s-done">读完</span></div>
+            <div class="td"><span class="rc">唐·诺曼</span></div>
+            <div class="td" style="color: var(--ink-2)">2026-10-04</div>
+            <div class="td"></div>
+          </div>
+        </div>
+
+        <div class="float inline-creator" style="right: 32px; top: 146px;">
+          <div class="inp-box">
+            <input id="s1Title" value="相关笔记" placeholder="输入列名（留空按类型命名）">
+          </div>
+          <div class="sec-title">常用</div>
+          <div class="sec-grid">
+            <button class="tbtn"><svg class="i"><use href="#i-text"/></svg>文本</button>
+            <button class="tbtn"><svg class="i"><use href="#i-num"/></svg>数字</button>
+            <button class="tbtn"><svg class="i"><use href="#i-select"/></svg>单选</button>
+            <button class="tbtn"><svg class="i"><use href="#i-date"/></svg>日期</button>
+          </div>
+          <div class="sec-title">计算与关联</div>
+          <div class="sec-grid">
+            <button class="tbtn on" id="s1CreateContentLink">
+              <svg class="i"><use href="#i-link"/></svg>关联内容
+            </button>
+            <button class="tbtn">
+              <svg class="i"><use href="#i-rel"/></svg>关联
+              <span class="badge">配置</span>
+            </button>
+            <button class="tbtn">
+              <svg class="i"><use href="#i-lookup"/></svg>引用
+              <span class="badge">配置</span>
+            </button>
+            <button class="tbtn">
+              <svg class="i"><use href="#i-fx"/></svg>公式
+              <span class="badge">配置</span>
+            </button>
+          </div>
+          <button class="foot-btn" id="s1OpenModal">
+            <svg class="i" style="width:13px;height:13px"><use href="#i-sliders"/></svg>
+            先配置允许的类型或数量…
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 2：列配置弹窗 ==================== -->
+    <section class="screen" id="s2">
+      <details class="note" open>
+        <summary>列配置弹窗：按需限定类型与数量，底部一句话预览规则</summary>
+        <ul>
+          <li>默认「全部内容」点亮：一格可混关联卡片、文章、项目文档、白板、PDF、日记（满足「一本书关联读书卡片 + 书评文章 + 原书 PDF」）。</li>
+          <li>点选具体类型芯片可收窄本列范围（例如「书评」列只勾选「文章」，「原书」列只勾选「PDF」）；全部取消自动回退为「全部内容」。</li>
+          <li>修改已有列的允许类型时，<b>不删除已关联的其他类型数据</b>，仅影响后续新增选择。</li>
+          <li>直接点击下方类型芯片与单/多项单选框，观察底部摘要联动。</li>
+        </ul>
+      </details>
+
+      <div class="page" style="min-height: 540px;">
+        <h2>书单</h2>
+        <p class="desc">个人阅读记录与读书笔记索引</p>
+        <div class="scrim"></div>
+        <div class="modal">
+          <h3>配置列</h3>
+          <label class="fl">列名</label>
+          <div class="inp"><input id="s2Name" value="相关笔记" style="width:100%"></div>
+
+          <label class="fl">类型</label>
+          <div class="types4">
+            <div class="ty"><svg class="i"><use href="#i-text"/></svg>文本</div>
+            <div class="ty"><svg class="i"><use href="#i-num"/></svg>数字</div>
+            <div class="ty"><svg class="i"><use href="#i-select"/></svg>单选</div>
+            <div class="ty"><svg class="i"><use href="#i-date"/></svg>日期</div>
+            <div class="ty on"><svg class="i"><use href="#i-link"/></svg>关联内容</div>
+            <div class="ty"><svg class="i"><use href="#i-rel"/></svg>关联</div>
+            <div class="ty"><svg class="i"><use href="#i-lookup"/></svg>引用</div>
+            <div class="ty"><svg class="i"><use href="#i-fx"/></svg>公式</div>
+          </div>
+
+          <div class="cfg">
+            <label class="fl">允许关联的内容类型</label>
+            <div class="kind-chips" id="s2Kinds">
+              <button class="kchip on" data-k="all">全部内容</button>
+              <button class="kchip" data-k="card"><svg class="i"><use href="#i-card"/></svg>卡片</button>
+              <button class="kchip" data-k="article"><svg class="i"><use href="#i-article"/></svg>文章</button>
+              <button class="kchip" data-k="project_item"><svg class="i"><use href="#i-doc"/></svg>项目文档</button>
+              <button class="kchip" data-k="white_board"><svg class="i"><use href="#i-board"/></svg>白板</button>
+              <button class="kchip" data-k="pdf"><svg class="i"><use href="#i-pdf"/></svg>PDF</button>
+              <button class="kchip" data-k="diary-moment"><svg class="i"><use href="#i-diary"/></svg>日记</button>
+            </div>
+
+            <label class="fl">每格可以关联</label>
+            <div class="two" id="s2Limit">
+              <button class="radio on" data-l="many">
+                <span class="dot"></span>
+                <span><div class="h">多项</div><div class="d">一格可以关联多篇笔记或资料</div></span>
+              </button>
+              <button class="radio" data-l="one">
+                <span class="dot"></span>
+                <span><div class="h">仅一项</div><div class="d">选完一项自动关闭选择框</div></span>
+              </button>
+            </div>
+
+            <div class="say" id="s2Say"></div>
+          </div>
+
+          <div class="actions">
+            <button class="btn" onclick="go('s3')">取消</button>
+            <button class="btn primary" onclick="toast('已保存列「' + document.getElementById('s2Name').value + '」配置'); go('s3')">保存</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 3：表格浏览与悬停直达 ==================== -->
+    <section class="screen" id="s3">
+      <details class="note" open>
+        <summary>表格视图：同构纸面胶囊 + 中性类型图标，点击胶囊直达原文，点空白打开选择器</summary>
+        <ul>
+          <li>胶囊沿用现有「关联数据库」的<b>纸面底 + line-1 细描边</b>，不铺彩色背景，与单选状态标签明确区分；左侧放 12.5px <b>中性类型小图标</b>（与侧边栏和 EntityPicker 一致），一眼辨认是卡片、文章、项目文档、白板、PDF 还是日记。</li>
+          <li><b>点击胶囊</b>：直接跳转到该内容页面（悬停时描边加深并浮出右上角箭头，不位移、不放大）。</li>
+          <li><b>点击单元格空白处或右侧「+」</b>：弹出关联内容选择器（点任意一行试试）。超出格宽时显示 <code>+N</code>，完整列表在选择器与行详情里查看。</li>
+          <li>「作者」列（关联数据库）与「相关笔记」列（关联内容）并排时风格统一、职责清楚。</li>
+        </ul>
+      </details>
+
+      <div class="page">
+        <h2>书单</h2>
+        <p class="desc">个人阅读记录与读书笔记索引</p>
+        <div class="tb">
+          <div class="tabs">
+            <span class="bm on">全部书</span>
+            <span class="bm">在读看板</span>
+            <span class="bm">封面墙</span>
+          </div>
+          <div class="tools">
+            <span class="tool">筛选</span>
+            <span class="tool">排序</span>
+            <span class="tool">分组</span>
+            <span class="tool">字段</span>
+          </div>
+        </div>
+
+        <div class="grid" style="grid-template-columns: 44px 180px 88px 136px 1fr;">
+          <div class="th idx">#</div>
+          <div class="th"><svg class="i"><use href="#i-text"/></svg>书名</div>
+          <div class="th"><svg class="i"><use href="#i-select"/></svg>状态</div>
+          <div class="th"><svg class="i"><use href="#i-rel"/></svg>作者</div>
+          <div class="th"><svg class="i"><use href="#i-link"/></svg>相关笔记</div>
+
+          <div class="tr-wrap">
+            <div class="td idx">1</div>
+            <div class="td">
+              <span>深度工作</span>
+              <button class="open-pill" onclick="go('s5')">打开</button>
+            </div>
+            <div class="td"><span class="tag s-done">读完</span></div>
+            <div class="td"><span class="rc linkable" onclick="toast('打开「作者」库行详情：卡尔·纽波特')">卡尔·纽波特<svg class="i go"><use href="#i-go"/></svg></span></div>
+            <div class="td clickable" onclick="go('s4')">
+              <span class="rc linkable" onclick="event.stopPropagation(); go('s7')"><svg class="i kind-i"><use href="#i-article"/></svg><span class="lbl">深度工作 · 读后感</span><svg class="i go"><use href="#i-go"/></svg></span>
+              <span class="rc linkable" onclick="event.stopPropagation(); toast('打开卡片：注意力残余效应与时间块')"><svg class="i kind-i"><use href="#i-card"/></svg><span class="lbl">注意力残余效应</span><svg class="i go"><use href="#i-go"/></svg></span>
+              <span class="rc linkable" onclick="event.stopPropagation(); toast('打开白板：深度工作行动框架')"><svg class="i kind-i"><use href="#i-board"/></svg><span class="lbl">深度工作行动框架</span><svg class="i go"><use href="#i-go"/></svg></span>
+              <span class="more-n">+1</span>
+              <button class="cell-add" title="关联内容" onclick="event.stopPropagation(); go('s4')"><svg class="i"><use href="#i-plus"/></svg></button>
+            </div>
+          </div>
+
+          <div class="tr-wrap">
+            <div class="td idx">2</div>
+            <div class="td">
+              <span>思考，快与慢</span>
+              <button class="open-pill" onclick="go('s5')">打开</button>
+            </div>
+            <div class="td"><span class="tag s-doing">在读</span></div>
+            <div class="td"><span class="rc linkable" onclick="toast('打开「作者」库行详情：丹尼尔·卡尼曼')">丹尼尔·卡尼曼<svg class="i go"><use href="#i-go"/></svg></span></div>
+            <div class="td clickable" onclick="go('s4')">
+              <span class="rc linkable" onclick="event.stopPropagation(); toast('打开 PDF：Thinking, Fast and Slow.pdf')"><svg class="i kind-i"><use href="#i-pdf"/></svg><span class="lbl">Thinking, Fast and Slow.pdf</span><svg class="i go"><use href="#i-go"/></svg></span>
+              <span class="rc linkable" onclick="event.stopPropagation(); toast('打开卡片：系统1与系统2的直觉偏差')"><svg class="i kind-i"><use href="#i-card"/></svg><span class="lbl">系统1与系统2的直觉偏差</span><svg class="i go"><use href="#i-go"/></svg></span>
+              <button class="cell-add" title="关联内容" onclick="event.stopPropagation(); go('s4')"><svg class="i"><use href="#i-plus"/></svg></button>
+            </div>
+          </div>
+
+          <div class="tr-wrap">
+            <div class="td idx">3</div>
+            <div class="td">
+              <span>设计心理学</span>
+              <button class="open-pill" onclick="go('s5')">打开</button>
+            </div>
+            <div class="td"><span class="tag s-done">读完</span></div>
+            <div class="td"><span class="rc linkable" onclick="toast('打开「作者」库行详情：唐·诺曼')">唐·诺曼<svg class="i go"><use href="#i-go"/></svg></span></div>
+            <div class="td clickable" onclick="go('s4')">
+              <span class="rc linkable" onclick="event.stopPropagation(); toast('打开项目文档：可供性与心智模型笔记（交互研究）')"><svg class="i kind-i"><use href="#i-doc"/></svg><span class="lbl">可供性与心智模型</span><svg class="i go"><use href="#i-go"/></svg></span>
+              <span class="rc linkable" onclick="event.stopPropagation(); toast('打开日记：2026-10-04 晚间随记')"><svg class="i kind-i"><use href="#i-diary"/></svg><span class="lbl">10月4日 · 读完诺曼的感受</span><svg class="i go"><use href="#i-go"/></svg></span>
+              <button class="cell-add" title="关联内容" onclick="event.stopPropagation(); go('s4')"><svg class="i"><use href="#i-plus"/></svg></button>
+            </div>
+          </div>
+
+          <div class="tr-wrap">
+            <div class="td idx">4</div>
+            <div class="td">
+              <span>卡片笔记写作法</span>
+              <button class="open-pill" onclick="go('s5')">打开</button>
+            </div>
+            <div class="td"><span class="tag s-want">想读</span></div>
+            <div class="td"><span class="rc linkable" onclick="toast('打开「作者」库行详情：申克·阿伦斯')">申克·阿伦斯<svg class="i go"><use href="#i-go"/></svg></span></div>
+            <div class="td clickable" onclick="go('s4')">
+              <span class="empty-hint">点击关联卡片、文章或文档…</span>
+              <button class="cell-add" title="关联内容" onclick="event.stopPropagation(); go('s4')"><svg class="i"><use href="#i-plus"/></svg></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 4：单元格关联选择器（真可交互） ==================== -->
+    <section class="screen" id="s4">
+      <details class="note" open>
+        <summary>单元格关联选择器：轻量内联弹层，复用 EntityPicker 后端检索，支持快捷新建</summary>
+        <ul>
+          <li>锚定在目标单元格下方，不弹全屏大模态框，保持表格编辑流不中断（与现有 <code>RelationPicker</code> 交互一致）。</li>
+          <li><b>顶部输入区</b>：内联显示当前格已选胶囊（可点 <code>×</code> 移除，输入为空按 Backspace 删最后一项）+ 关键词输入框。</li>
+          <li><b>类型过滤条</b>：按本列 <code>allowedKinds</code> 动态渲染（若列已限定仅文章，则隐藏类型过滤条，减少视觉噪声）。空关键词按最近更新时间排序。</li>
+          <li><b>快捷新建并关联</b>：输入标题时底部提供「新建卡片『…』并关联」/「新建文章『…』并关联」（仅当对应类型在本列允许范围内时出现），一键落库并自动关联。</li>
+          <li>下面这个选择器是<b>完全可交互的</b>：试试输入关键词、切换类型、勾选/取消、或输入新标题点击「新建卡片并关联」。</li>
+        </ul>
+      </details>
+
+      <div class="page" style="min-height: 510px;">
+        <h2>书单</h2>
+        <div class="tb">
+          <div class="tabs"><span class="bm on">全部书</span><span class="bm">在读看板</span></div>
+        </div>
+
+        <div class="grid" style="grid-template-columns: 44px 180px 88px 136px 1fr;">
+          <div class="th idx">#</div>
+          <div class="th"><svg class="i"><use href="#i-text"/></svg>书名</div>
+          <div class="th"><svg class="i"><use href="#i-select"/></svg>状态</div>
+          <div class="th"><svg class="i"><use href="#i-rel"/></svg>作者</div>
+          <div class="th"><svg class="i"><use href="#i-link"/></svg>相关笔记</div>
+
+          <div class="tr-wrap">
+            <div class="td idx">1</div>
+            <div class="td">深度工作</div>
+            <div class="td"><span class="tag s-done">读完</span></div>
+            <div class="td"><span class="rc">卡尔·纽波特</span></div>
+            <div class="td focus" id="s4LiveCell"></div>
+          </div>
+          <div class="tr-wrap">
+            <div class="td idx">2</div>
+            <div class="td">思考，快与慢</div>
+            <div class="td"><span class="tag s-doing">在读</span></div>
+            <div class="td"><span class="rc">丹尼尔·卡尼曼</span></div>
+            <div class="td">
+              <span class="rc"><svg class="i kind-i"><use href="#i-pdf"/></svg><span class="lbl">Thinking, Fast and Slow.pdf</span></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="float picker" style="left: 480px; top: 184px;">
+          <div class="q" id="pSelected"></div>
+          <div class="kbar" id="pKinds"></div>
+          <div class="cap"><span id="pCapLeft">最近更新</span><span id="pCapRight"></span></div>
+          <div class="list" id="pList"></div>
+          <div class="foot">
+            <span><kbd>↑↓</kbd> 移动</span>
+            <span><kbd>↵</kbd> 选中</span>
+            <span><kbd>Esc</kbd> 关闭</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 5：行详情抽屉 ==================== -->
+    <section class="screen" id="s5">
+      <details class="note" open>
+        <summary>行详情抽屉：关联内容展开为带类型与归属的列表，与「关联数据库」视觉一致</summary>
+        <ul>
+          <li>行详情中，「作者（关联数据库）」点击在详情内<b>叠开</b>目标行字段；「相关笔记（关联内容）」点击直接<b>跳转到原内容页面</b>（保留导航栈，按返回键即可回到本表详情）。</li>
+          <li>每行展示：中性类型图标 + 标题 + 次级归属（文章/卡片/项目名/页数）+ 悬停右侧箭头与移除 <code>×</code>，超过 8 条自动折叠。</li>
+          <li>下方依然保留本行自带的完整富文本正文，互不干扰。</li>
+        </ul>
+      </details>
+
+      <div class="with-drawer">
+        <div class="page">
+          <h2>书单</h2>
+          <p class="desc">个人阅读记录与读书笔记索引</p>
+          <div class="tb"><div class="tabs"><span class="bm on">全部书</span></div></div>
+          <div class="grid" style="grid-template-columns: 36px 140px 80px 1fr;">
+            <div class="th idx">#</div>
+            <div class="th">书名</div>
+            <div class="th">状态</div>
+            <div class="th">相关笔记</div>
+            <div class="tr-wrap sel">
+              <div class="td idx">1</div>
+              <div class="td">深度工作</div>
+              <div class="td"><span class="tag s-done">读完</span></div>
+              <div class="td"><span class="rc"><svg class="i kind-i"><use href="#i-article"/></svg><span class="lbl">深度工作 · 读后感</span></span></div>
+            </div>
+            <div class="tr-wrap">
+              <div class="td idx">2</div>
+              <div class="td">思考，快与慢</div>
+              <div class="td"><span class="tag s-doing">在读</span></div>
+              <div class="td"><span class="rc"><svg class="i kind-i"><use href="#i-pdf"/></svg><span class="lbl">Thinking, Fast and Slow.pdf</span></span></div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="drawer">
+          <div class="dh">
+            <span>书单</span>
+            <span class="sp"></span>
+            <button class="ib" title="上一条">↑</button>
+            <button class="ib" title="下一条">↓</button>
+            <button class="ib" title="关闭" onclick="go('s3')"><svg class="i"><use href="#i-x"/></svg></button>
+          </div>
+
+          <h4>深度工作</h4>
+
+          <div class="props">
+            <div class="k"><svg class="i"><use href="#i-select"/></svg>状态</div>
+            <div class="v"><span class="tag s-done">读完</span></div>
+
+            <div class="k"><svg class="i"><use href="#i-rel"/></svg>作者</div>
+            <div class="v">
+              <div class="rel-list">
+                <div class="rel-item" onclick="toast('在详情内叠开「作者」行：卡尔·纽波特')">
+                  <span class="t">卡尔·纽波特</span>
+                  <span class="m">美国 · 3 本书</span>
+                  <button class="x" onclick="event.stopPropagation()"><svg class="i"><use href="#i-x"/></svg></button>
+                </div>
+                <button class="rel-add"><svg class="i"><use href="#i-plus"/></svg>关联「作者」</button>
+              </div>
+            </div>
+
+            <div class="k"><svg class="i"><use href="#i-link"/></svg>相关笔记</div>
+            <div class="v">
+              <div class="rel-list">
+                <div class="rel-item" onclick="go('s7')">
+                  <svg class="i kind-ic"><use href="#i-article"/></svg>
+                  <span class="t">深度工作 · 读后感</span>
+                  <span class="m">文章</span>
+                  <svg class="i go"><use href="#i-go"/></svg>
+                  <button class="x" title="移除" onclick="event.stopPropagation(); toast('已解除与「深度工作 · 读后感」的关联')"><svg class="i"><use href="#i-x"/></svg></button>
+                </div>
+                <div class="rel-item" onclick="toast('跳转到卡片：注意力残余效应与时间块')">
+                  <svg class="i kind-ic"><use href="#i-card"/></svg>
+                  <span class="t">注意力残余效应与时间块</span>
+                  <span class="m">卡片</span>
+                  <svg class="i go"><use href="#i-go"/></svg>
+                  <button class="x" title="移除" onclick="event.stopPropagation()"><svg class="i"><use href="#i-x"/></svg></button>
+                </div>
+                <div class="rel-item" onclick="toast('跳转到白板：深度工作行动框架')">
+                  <svg class="i kind-ic"><use href="#i-board"/></svg>
+                  <span class="t">深度工作行动框架</span>
+                  <span class="m">白板</span>
+                  <svg class="i go"><use href="#i-go"/></svg>
+                  <button class="x" title="移除" onclick="event.stopPropagation()"><svg class="i"><use href="#i-x"/></svg></button>
+                </div>
+                <div class="rel-item" onclick="toast('跳转到项目文档：时间块排程实践（效率体系）')">
+                  <svg class="i kind-ic"><use href="#i-doc"/></svg>
+                  <span class="t">时间块排程实践</span>
+                  <span class="m">效率体系</span>
+                  <svg class="i go"><use href="#i-go"/></svg>
+                  <button class="x" title="移除" onclick="event.stopPropagation()"><svg class="i"><use href="#i-x"/></svg></button>
+                </div>
+                <button class="rel-add" onclick="go('s4')"><svg class="i"><use href="#i-plus"/></svg>关联内容</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="body-ph">
+            本书核心命题并不是“更努力工作”，而是通过降低上下文切换，把稀缺的认知带宽留给真正难以替代的产出……
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 6：看板视图 & 批量改值 ==================== -->
+    <section class="screen" id="s6">
+      <details class="note" open>
+        <summary>多视图展示与批量编辑：卡片自然复用胶囊，批量改值支持替换 / 追加 / 移除</summary>
+        <ul>
+          <li>在看板、画廊视图中，「关联内容」字段与其他可见字段一样在卡片内紧凑排布，点击胶囊同样直接跳转原文（不误触卡片打开详情）。</li>
+          <li>在表格勾选多行后，底部常驻不透明批量操作条点「批量改值」→ 选择「关联内容」列，支持<b>替换为 / 追加 / 移除</b>三种动作（与多选、多行关联一致），支持一步 <code>⌘Z</code> 撤销。</li>
+        </ul>
+      </details>
+
+      <div class="page">
+        <h2>书单</h2>
+        <div class="tb">
+          <div class="tabs">
+            <span class="bm">全部书</span>
+            <span class="bm on">在读看板</span>
+            <span class="bm">封面墙</span>
+          </div>
+        </div>
+
+        <div class="kanban">
+          <div class="kcol">
+            <div class="kcol-h"><span class="tag s-want">想读</span><span class="cnt">1</span></div>
+            <div class="kcard">
+              <div class="kt">卡片笔记写作法</div>
+              <div class="chips"><span class="rc">申克·阿伦斯</span></div>
+            </div>
+          </div>
+          <div class="kcol">
+            <div class="kcol-h"><span class="tag s-doing">在读</span><span class="cnt">1</span></div>
+            <div class="kcard">
+              <div class="kt">思考，快与慢</div>
+              <div class="chips">
+                <span class="rc linkable" onclick="toast('打开 PDF：Thinking, Fast and Slow.pdf')"><svg class="i kind-i"><use href="#i-pdf"/></svg><span class="lbl">Thinking, Fast and Slow.pdf</span><svg class="i go"><use href="#i-go"/></svg></span>
+                <span class="rc linkable" onclick="toast('打开卡片：系统1与系统2的直觉偏差')"><svg class="i kind-i"><use href="#i-card"/></svg><span class="lbl">系统1与系统2</span><svg class="i go"><use href="#i-go"/></svg></span>
+              </div>
+            </div>
+          </div>
+          <div class="kcol">
+            <div class="kcol-h"><span class="tag s-done">读完</span><span class="cnt">2</span></div>
+            <div class="kcard">
+              <div class="kt">深度工作</div>
+              <div class="chips">
+                <span class="rc linkable" onclick="go('s7')"><svg class="i kind-i"><use href="#i-article"/></svg><span class="lbl">深度工作 · 读后感</span><svg class="i go"><use href="#i-go"/></svg></span>
+                <span class="rc linkable" onclick="toast('打开白板：深度工作行动框架')"><svg class="i kind-i"><use href="#i-board"/></svg><span class="lbl">深度工作行动框架</span><svg class="i go"><use href="#i-go"/></svg></span>
+                <span class="more-n">+2</span>
+              </div>
+            </div>
+            <div class="kcard">
+              <div class="kt">设计心理学</div>
+              <div class="chips">
+                <span class="rc linkable" onclick="toast('打开项目文档：可供性与心智模型')"><svg class="i kind-i"><use href="#i-doc"/></svg><span class="lbl">可供性与心智模型</span><svg class="i go"><use href="#i-go"/></svg></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="batch-stage">
+          <div style="font-size:12px; color:var(--ink-3); margin-bottom:10px;">表格勾选 3 行后 · 底部批量改值面板示意</div>
+          <div class="batch-pop">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+              <span style="font-weight:500;">修改「相关笔记」</span>
+              <div class="seg" id="batchSeg">
+                <button class="on" data-m="append">追加</button>
+                <button data-m="set">替换为</button>
+                <button data-m="remove">移除</button>
+              </div>
+            </div>
+            <div class="inp" style="height:auto; min-height:36px; padding:5px 8px; flex-wrap:wrap; gap:4px;">
+              <span class="rc"><svg class="i kind-i"><use href="#i-doc"/></svg>2026 年度阅读复盘<button class="x"><svg class="i"><use href="#i-x"/></svg></button></span>
+              <input placeholder="搜索要关联的内容…" style="flex:1; min-width:100px; height:24px;">
+            </div>
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-top:12px;">
+              <span id="batchDesc" style="font-size:12px; color:var(--ink-3);">向选中的 3 行追加这 1 项关联（已存在的自动去重）</span>
+              <button class="btn primary" style="height:28px; padding:0 12px; font-size:12.5px;" onclick="toast('已对 3 行应用批量关联，可按 ⌘Z 一步撤销')">应用</button>
+            </div>
+          </div>
+
+          <div class="batch-bar">
+            <span class="cnt">已选 3 行</span>
+            <button class="act on">批量改值</button>
+            <button class="act">复制行</button>
+            <button class="act" style="color:var(--danger)">删除</button>
+            <button class="act" style="color:var(--ink-3)">取消</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 7：反向闭环 · 脉络面板 ==================== -->
+    <section class="screen" id="s7">
+      <details class="note" open>
+        <summary>反向闭环：文章 / 卡片 / 项目文档的「脉络」面板自动展示所属数据库行</summary>
+        <ul>
+          <li>无需用户手工维护双向连接。在文章、卡片、项目文档或日记页打开右上角<b>脉络</b>浮层，既有的<b>「被使用」</b>分区（原含白板、待办、Notebook）自然纳入<b>数据库</b>条目。</li>
+          <li>每条格式与白板/待办完全一致：<code>数据库小图标</code> + <b>行主列标题</b>（如「深度工作」）+ 右侧次级信息 <b>数据库名 · 列名</b>（如「书单 · 相关笔记」）。</li>
+          <li><b>点击条目</b>：直接跳转到对应数据库页面，并经 <code>rowOpenIntent</code> 自动打开该行的行详情抽屉（点击下方高亮行试试）。</li>
+          <li>若卡片与文章共用同一份正文（多身份投影），查看任一身份的脉络都能查到同一条数据库使用记录，口径与白板一致。</li>
+        </ul>
+      </details>
+
+      <div class="article-page">
+        <div class="art-top">
+          <span>文章</span>
+          <span>/</span>
+          <span style="color:var(--ink-2)">深度工作 · 读后感</span>
+          <span class="sp"></span>
+          <button class="ctx-badge"><svg class="i"><use href="#i-ctx"/></svg>脉络 · 5</button>
+        </div>
+
+        <article class="art-body">
+          <h2>深度工作 · 读后感</h2>
+          <div class="meta-row">
+            <span>2026-11-19 更新</span>
+            <span>#阅读</span>
+            <span>#方法论</span>
+          </div>
+          <p>重读《深度工作》最大的收获不是“戒断社交媒体”，而是意识到碎片化协作隐形消耗了大量切换成本。每当从长文写作切去回一条消息，即使只花 30 秒，注意力残余也会让接下来的 15 分钟停留在浅层思考。</p>
+          <p>结合最近在 Tau 里整理知识库的实践，把输入、摘录、卡片与结构化书单串成一条可回溯的链条，比单纯堆砌笔记数量重要得多。</p>
+        </article>
+
+        <div class="ctx-pop">
+          <div class="ctx-sec">
+            <div class="ctx-sec-h"><span>连接</span><span style="color:var(--accent-text); cursor:pointer;">+ 添加</span></div>
+            <button class="ctx-row" onclick="toast('打开卡片：注意力残余效应与时间块')">
+              <svg class="i"><use href="#i-card"/></svg>
+              <b>注意力残余效应与时间块</b>
+              <span class="sub">卡片</span>
+            </button>
+          </div>
+
+          <div class="ctx-sec">
+            <div class="ctx-sec-h"><span>被引用</span><span>1</span></div>
+            <button class="ctx-row" onclick="toast('打开项目文档：2026 年度阅读复盘')">
+              <svg class="i"><use href="#i-doc"/></svg>
+              <b>2026 年度阅读复盘</b>
+              <span class="sub">效率体系</span>
+            </button>
+            <span class="ctx-snippet">今年最具实践价值的书评是 <mark>深度工作 · 读后感</mark>，直接改变了我上午的写作节奏。</span>
+          </div>
+
+          <div class="ctx-sec">
+            <div class="ctx-sec-h"><span>被使用</span><span>3</span></div>
+            <button class="ctx-row hl" onclick="toast('跳转到「书单」并自动打开《深度工作》行详情'); go('s5')">
+              <svg class="i"><use href="#i-db"/></svg>
+              <b>深度工作</b>
+              <span class="sub">书单 · 相关笔记</span>
+            </button>
+            <button class="ctx-row hl" onclick="toast('跳转到「季度阅读计划」并自动打开《Q4 精读主题》行详情')">
+              <svg class="i"><use href="#i-db"/></svg>
+              <b>Q4 精读主题</b>
+              <span class="sub">季度阅读计划 · 产出文章</span>
+            </button>
+            <button class="ctx-row" onclick="toast('打开白板：深度工作行动框架')">
+              <svg class="i"><use href="#i-board"/></svg>
+              <b>深度工作行动框架</b>
+              <span class="sub">白板</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 屏 8：异常态与边界 ==================== -->
+    <section class="screen" id="s8">
+      <details class="note" open>
+        <summary>边界与异常态：目标删除不丢痕迹、配置收窄不破坏旧值、单选即时关闭</summary>
+        <ul>
+          <li><b>目标已删除</b>：某篇关联的文章或卡片被移入回收站或彻底删除后，格子中胶囊显示为灰字删除线（保留上次记录的标题或「已删除内容」），不可跳转，悬停右侧或打开选择器/行详情可点击 <code>×</code> 清理。</li>
+          <li><b>配置收窄不破坏旧数据</b>：若列原本允许全部类型，用户后续改为「仅文章」，格子中已关联的卡片与 PDF 仍正常显示并可跳转；仅在新增选择时限定为文章列表。</li>
+          <li><b>只读场景与实时查询</b>：查询数据库读普通表时，<code>content-link</code> 投影为可读标题文本（或可点击的实体胶囊），不允许直接改写。</li>
+        </ul>
+      </details>
+
+      <div class="edge-grid">
+        <div class="edge-card">
+          <h3>1. 关联目标已删除</h3>
+          <p class="sub">原卡片被删除后，单元格保留删除线胶囊，不静默清空也不报错</p>
+          <div style="display:flex; flex-wrap:wrap; gap:6px; padding:10px; border-radius:9px; box-shadow:inset 0 0 0 1px var(--line-1);">
+            <span class="rc linkable" onclick="toast('打开文章：深度工作 · 读后感')"><svg class="i kind-i"><use href="#i-article"/></svg>深度工作 · 读后感<svg class="i go"><use href="#i-go"/></svg></span>
+            <span class="rc gone" title="该卡片已删除，点击 × 移除引用"><svg class="i kind-i"><use href="#i-card"/></svg>旧版时间块草稿（已删除）<button class="x" onclick="toast('已清理失效引用')"><svg class="i"><use href="#i-x"/></svg></button></span>
+          </div>
+          <div class="banner">
+            <svg class="i" style="width:14px;height:14px"><use href="#i-warn"/></svg>
+            <span>行详情中同样灰显已删除条目并提供一键「移除」，不影响同行其他有效关联。</span>
+          </div>
+        </div>
+
+        <div class="edge-card">
+          <h3>2. 列配置收窄为「仅文章」</h3>
+          <p class="sub">选择器隐藏类型过滤栏并只搜文章；旧有的卡片/PDF 关联继续保留</p>
+          <div style="padding:10px; border-radius:9px; box-shadow:inset 0 0 0 1px var(--line-1);">
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; padding-bottom:8px; border-bottom:1px solid var(--line-2);">
+              <span class="rc"><svg class="i kind-i"><use href="#i-article"/></svg>深度工作 · 读后感<button class="x"><svg class="i"><use href="#i-x"/></svg></button></span>
+              <span class="rc" title="此项为收窄配置前关联的旧数据"><svg class="i kind-i"><use href="#i-pdf"/></svg>Deep Work.pdf<button class="x"><svg class="i"><use href="#i-x"/></svg></button></span>
+            </div>
+            <div style="font-size:11.5px; color:var(--ink-3); margin-bottom:4px;">可选文章（已按列配置限定）</div>
+            <div class="opt sel"><span class="ck"><svg class="i"><use href="#i-check"/></svg></span><svg class="i kind-ic"><use href="#i-article"/></svg><span class="txt"><span class="t">深度工作 · 读后感</span><span class="meta">文章 · 2 天前</span></span></div>
+            <div class="opt"><span class="ck"></span><svg class="i kind-ic"><use href="#i-article"/></svg><span class="txt"><span class="t">慢生产力阅读札记</span><span class="meta">文章 · 1 周前</span></span></div>
+          </div>
+        </div>
+
+        <div class="edge-card">
+          <h3>3. 文档内嵌表 / 项目表格的反向跳转</h3>
+          <p class="sub">不仅独立数据库，项目里的表格和文章里的内嵌表也支持「关联内容」</p>
+          <div style="display:flex; flex-direction:column; gap:6px; padding:10px; border-radius:9px; box-shadow:inset 0 0 0 1px var(--line-1);">
+            <button class="ctx-row" onclick="toast('跳转到独立数据库「书单」并打开行详情')">
+              <svg class="i"><use href="#i-db"/></svg>
+              <b>深度工作</b>
+              <span class="sub">书单 · 相关笔记</span>
+            </button>
+            <button class="ctx-row" onclick="toast('跳转到项目「效率体系」里的表格条目')">
+              <svg class="i"><use href="#i-db"/></svg>
+              <b>阶段一调研记录</b>
+              <span class="sub">效率体系（项目表格）</span>
+            </button>
+            <button class="ctx-row" onclick="toast('跳转到文章「2026 阅读规划」中的内嵌表格')">
+              <svg class="i"><use href="#i-db"/></svg>
+              <b>精读对照项</b>
+              <span class="sub">2026 阅读规划 · 内嵌表</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="edge-card">
+          <h3>4. 每格「仅一项」模式</h3>
+          <p class="sub">适合「主书评」「原书 PDF」等一对一字段：点选即替换并自动关闭弹层</p>
+          <div style="display:flex; align-items:center; justify-content:space-between; padding:10px 12px; border-radius:9px; box-shadow:inset 0 0 0 1px var(--line-1);">
+            <span class="rc linkable" onclick="toast('打开 PDF：Thinking, Fast and Slow.pdf')"><svg class="i kind-i"><use href="#i-pdf"/></svg>Thinking, Fast and Slow.pdf<svg class="i go"><use href="#i-go"/></svg></span>
+            <span style="font-size:12px; color:var(--ink-3);">点击替换</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toastEl"><svg class="i"><use href="#i-go"/></svg><span id="toastTxt"></span></div>
+
+<script>
+  const KIND_META = {
+    card: { label: "卡片", icon: "i-card" },
+    article: { label: "文章", icon: "i-article" },
+    project_item: { label: "项目文档", icon: "i-doc" },
+    white_board: { label: "白板", icon: "i-board" },
+    pdf: { label: "PDF", icon: "i-pdf" },
+    "diary-moment": { label: "日记", icon: "i-diary" },
+  };
+
+  // 屏幕切换 & 主题切换
+  const railBtns = [...document.querySelectorAll("#rail button")];
+  const screens = [...document.querySelectorAll(".screen")];
+  function go(id) {
+    railBtns.forEach(b => b.classList.toggle("on", b.dataset.s === id));
+    screens.forEach(s => s.classList.toggle("on", s.id === id));
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+  railBtns.forEach(b => b.addEventListener("click", () => go(b.dataset.s)));
+
+  const modeBtn = document.getElementById("modeBtn");
+  modeBtn.addEventListener("click", () => {
+    const html = document.documentElement;
+    const next = html.dataset.mode === "light" ? "dark" : "light";
+    html.dataset.mode = next;
+    modeBtn.textContent = next === "light" ? "切换深色" : "切换浅色";
+  });
+
+  // Toast 提示
+  let toastTimer = null;
+  function toast(msg) {
+    const el = document.getElementById("toastEl");
+    document.getElementById("toastTxt").textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+  }
+
+  // 屏 1 动作
+  document.getElementById("s1CreateContentLink").addEventListener("click", () => {
+    const title = document.getElementById("s1Title").value.trim() || "关联内容";
+    toast("已一步创建列「" + title + "」（默认允许全部内容、多项）");
+    go("s3");
+  });
+  document.getElementById("s1OpenModal").addEventListener("click", () => {
+    const title = document.getElementById("s1Title").value.trim() || "关联内容";
+    document.getElementById("s2Name").value = title;
+    go("s2");
+  });
+
+  // 屏 2 列配置交互
+  let s2Allowed = new Set(); // 空集表示全部
+  let s2Limit = "many";
+  function renderS2() {
+    document.querySelectorAll("#s2Kinds .kchip").forEach(btn => {
+      const k = btn.dataset.k;
+      const on = k === "all" ? s2Allowed.size === 0 : s2Allowed.has(k);
+      btn.classList.toggle("on", on);
+    });
+    document.querySelectorAll("#s2Limit .radio").forEach(btn => {
+      btn.classList.toggle("on", btn.dataset.l === s2Limit);
+    });
+    const kindsText =
+      s2Allowed.size === 0
+        ? "卡片、文章、项目文档、白板、PDF 与日记"
+        : [...s2Allowed].map(k => KIND_META[k].label).join("、");
+    const limitText = s2Limit === "many" ? "多篇" : " 1 篇";
+    document.getElementById("s2Say").innerHTML =
+      `每格可关联 <b>${limitText}</b>「<b>${kindsText}</b>」，并在对方的<b>脉络 · 被使用</b>中自动显示所属记录。`;
+  }
+  document.querySelectorAll("#s2Kinds .kchip").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.k;
+      if (k === "all") s2Allowed.clear();
+      else {
+        if (s2Allowed.has(k)) s2Allowed.delete(k);
+        else s2Allowed.add(k);
+      }
+      renderS2();
+    });
+  });
+  document.querySelectorAll("#s2Limit .radio").forEach(btn => {
+    btn.addEventListener("click", () => {
+      s2Limit = btn.dataset.l;
+      renderS2();
+    });
+  });
+  renderS2();
+
+  // 屏 4 真可交互关联内容选择器
+  const CATALOG = [
+    { key: "article:101", kind: "article", title: "深度工作 · 读后感", meta: "文章 · 2 天前" },
+    { key: "card:201", kind: "card", title: "注意力残余效应与时间块", meta: "卡片 · 3 天前" },
+    { key: "white_board:301", kind: "white_board", title: "深度工作行动框架", meta: "白板 · 4 天前" },
+    { key: "project_item:401", kind: "project_item", title: "时间块排程实践", meta: "项目文档 · 效率体系" },
+    { key: "pdf:501", kind: "pdf", title: "Thinking, Fast and Slow.pdf", meta: "PDF · 499 页" },
+    { key: "card:202", kind: "card", title: "系统1与系统2的直觉偏差", meta: "卡片 · 1 周前" },
+    { key: "article:102", kind: "article", title: "慢生产力阅读札记", meta: "文章 · 1 周前" },
+    { key: "project_item:402", kind: "project_item", title: "2026 年度阅读复盘", meta: "项目文档 · 效率体系" },
+    { key: "diary-moment:601", kind: "diary-moment", title: "10月4日 · 读完诺曼的感受", meta: "日记 · 2026-10-04" },
+  ];
+  let pSelectedKeys = ["article:101", "card:201"];
+  let pFilterKind = "all";
+  let pQuery = "";
+  let nextCreatedId = 900;
+
+  function chipHtml(item, removable) {
+    const icon = KIND_META[item.kind].icon;
+    return `<span class="rc ${removable ? "" : "linkable"}" ${removable ? "" : `onclick="toast('打开${KIND_META[item.kind].label}：${item.title.replace(/'/g, "")}')"`}>` +
+      `<svg class="i kind-i"><use href="#${icon}"/></svg>` +
+      `<span class="lbl">${item.title}</span>` +
+      (removable
+        ? `<button class="x" data-rm="${item.key}" title="移除"><svg class="i"><use href="#i-x"/></svg></button>`
+        : `<svg class="i go"><use href="#i-go"/></svg>`) +
+      `</span>`;
+  }
+
+  function renderPicker() {
+    const selectedItems = pSelectedKeys.map(k => CATALOG.find(x => x.key === k)).filter(Boolean);
+    // 同步上方单元格实时展示
+    const cell = document.getElementById("s4LiveCell");
+    if (selectedItems.length === 0) {
+      cell.innerHTML = `<span style="color:var(--ink-3); font-size:12px;">空</span>`;
+    } else {
+      const head = selectedItems.slice(0, 2).map(it => chipHtml(it, false)).join("");
+      const extra = selectedItems.length > 2 ? `<span class="more-n">+${selectedItems.length - 2}</span>` : "";
+      cell.innerHTML = head + extra;
+    }
+
+    // 顶部已选区 + 输入框
+    const qBox = document.getElementById("pSelected");
+    qBox.innerHTML =
+      selectedItems.map(it => chipHtml(it, true)).join("") +
+      `<input id="pInput" value="${pQuery.replace(/"/g, "&quot;")}" placeholder="搜索卡片、文章、文档、白板或 PDF…">`;
+    qBox.querySelectorAll("[data-rm]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        pSelectedKeys = pSelectedKeys.filter(k => k !== btn.dataset.rm);
+        renderPicker();
+      });
+    });
+    const inp = document.getElementById("pInput");
+    inp.addEventListener("input", e => {
+      pQuery = e.target.value;
+      renderPickerList();
+    });
+    inp.addEventListener("keydown", e => {
+      if (e.key === "Backspace" && !pQuery && pSelectedKeys.length) {
+        pSelectedKeys = pSelectedKeys.slice(0, -1);
+        renderPicker();
+      }
+    });
+
+    // 类型过滤条
+    const kbar = document.getElementById("pKinds");
+    const kindTabs = [["all", "全部"], ...Object.entries(KIND_META).map(([k, v]) => [k, v.label])];
+    kbar.innerHTML = kindTabs
+      .map(([k, label]) => `<button class="${pFilterKind === k ? "on" : ""}" data-fk="${k}">${label}</button>`)
+      .join("");
+    kbar.querySelectorAll("button").forEach(b => {
+      b.addEventListener("click", () => {
+        pFilterKind = b.dataset.fk;
+        renderPicker();
+      });
+    });
+
+    renderPickerList();
+  }
+
+  function renderPickerList() {
+    const kw = pQuery.trim().toLowerCase();
+    const filtered = CATALOG.filter(item => {
+      if (pFilterKind !== "all" && item.kind !== pFilterKind) return false;
+      if (!kw) return true;
+      return item.title.toLowerCase().includes(kw) || item.meta.toLowerCase().includes(kw);
+    });
+    document.getElementById("pCapLeft").textContent = kw ? "匹配结果" : "最近更新";
+    document.getElementById("pCapRight").textContent = filtered.length + " 项";
+
+    const listEl = document.getElementById("pList");
+    let html = filtered
+      .map(item => {
+        const sel = pSelectedKeys.includes(item.key);
+        const icon = KIND_META[item.kind].icon;
+        return `<button class="opt ${sel ? "sel" : ""}" data-pick="${item.key}">` +
+          `<span class="ck">${sel ? `<svg class="i"><use href="#i-check"/></svg>` : ""}</span>` +
+          `<svg class="i kind-ic"><use href="#${icon}"/></svg>` +
+          `<span class="txt"><span class="t">${item.title}</span><span class="meta">${item.meta}</span></span>` +
+          `</button>`;
+      })
+      .join("");
+
+    if (kw) {
+      if (pFilterKind === "all" || pFilterKind === "card") {
+        html += `<button class="opt create" data-new="card"><svg class="i"><use href="#i-plus"/></svg><span>新建卡片「${pQuery.trim()}」并关联</span></button>`;
+      }
+      if (pFilterKind === "all" || pFilterKind === "article") {
+        html += `<button class="opt create" data-new="article"><svg class="i"><use href="#i-plus"/></svg><span>新建文章「${pQuery.trim()}」并关联</span></button>`;
+      }
+    } else if (!filtered.length) {
+      html = `<div style="padding:18px; text-align:center; color:var(--ink-3);">暂无匹配内容</div>`;
+    }
+
+    listEl.innerHTML = html;
+    listEl.querySelectorAll("[data-pick]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.pick;
+        if (pSelectedKeys.includes(key)) pSelectedKeys = pSelectedKeys.filter(k => k !== key);
+        else pSelectedKeys = [...pSelectedKeys, key];
+        renderPicker();
+      });
+    });
+    listEl.querySelectorAll("[data-new]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const kind = btn.dataset.new;
+        const title = pQuery.trim();
+        const key = `${kind}:${++nextCreatedId}`;
+        CATALOG.unshift({ key, kind, title, meta: `${KIND_META[kind].label} · 刚刚` });
+        pSelectedKeys = [...pSelectedKeys, key];
+        pQuery = "";
+        toast(`已新建${KIND_META[kind].label}「${title}」并关联`);
+        renderPicker();
+      });
+    });
+  }
+  renderPicker();
+
+  // 屏 6 批量编辑模式切换
+  const BATCH_COPY = {
+    append: "向选中的 3 行追加这 1 项关联（已存在的自动去重）",
+    set: "把选中的 3 行该列统一替换为这 1 项关联",
+    remove: "从选中的 3 行中移除这 1 项关联（保留其他项）",
+  };
+  document.querySelectorAll("#batchSeg button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#batchSeg button").forEach(b => b.classList.toggle("on", b === btn));
+      document.getElementById("batchDesc").textContent = BATCH_COPY[btn.dataset.m];
+    });
+  });
+</script>
+</body>
+</html>
