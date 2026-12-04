@@ -200,7 +200,6 @@
     "node-fetch": "^3.3.2",
     "openai": "^4.80.1",
     "path-intersection": "^3.1.0",
-    "pdfjs-dist": "^4.5.136",
     "perfect-freehand": "^1.2.3",
     "postcss": "^8.4.38",
     "rbush": "^4.0.1",

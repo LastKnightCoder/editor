@@ -107,4 +107,6 @@ Whisper/Qwen 下载运行包位于模型目录的 `runtime-packages/`，随安�
 
 pi 发行只包含被宿主消费的 SDK，不携带独立 CLI 与其构建工具。原生词典和本地推理资产从明确的外置运行路径加载，不通过重复复制或入口劫持改变依赖归属。
 
+PDF 渲染、缩略图、白板卡面与主进程文本/目录索引统一由 EmbedPDF v3（PDFium WASM）承担，不再携带 `pdfjs-dist`。渲染端通过共享 `localEngine()` 单例按需运行内联 worker，构建将唯一压缩 WASM 固定产出为 `dist/assets/embedpdf-wasm-inline.js` 并裁剪未使用的独立 `.wasm` 与 worker 回退副本；主进程索引经 `pdf-extract-worker`（`worker_threads`）执行，生产态直接解压复用同一份 `embedpdf-wasm-inline.js`，空闲自动回收线程。PDF 标注与书签的落库 JSON 保持与引擎 DTO 解耦，由适配层双向无损转换，存量标注以 `history: false` 恢复、外部嵌入标注不进入数据库。
+
 macOS 双架构构建共享 JS 产物和更新清单，原生重编与签名顺序执行，公证附票可并发；全部成功后才发布完整产物集合。任一签名、公证或完整性检查失败均不更新发行源。构建身份、源码映射与安装包绑定见 [性能诊断](./performance.md#精确构建与离线源码映射)，签名和本机打包步骤见 [macOS 手册](/docs/guides/ops-macos-code-signing.md)。

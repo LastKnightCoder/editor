@@ -1,26 +1,19 @@
 /**
- * PDF 单页位图：白板文档卡的卡面与速览用。pdfjs 按需加载，文档对象按资料库和文件身份复用，
+ * PDF 单页位图：白板文档卡的卡面与速览用。复用共享 EmbedPDF 引擎按需加载，文档句柄按资料库和文件身份复用，
  * 渲染结果是 Blob，按「文件 + 页 + 宽度」缓存；最近用过的保留 MAX_PAGES 张，超出的释放。
  * 卡面只在画面里时才请求（调用方负责），离开画面的页随缓存淘汰释放。
  */
 
 import { useEffect, useState } from "react";
+import type { DocumentHandle, PageLayout } from "@embedpdf/engine";
 import { readBinaryFile } from "@/commands";
 import type { Pdf } from "@/types";
 import { resolvePdfPath, useDatabaseReady } from "./queries";
 
-type PdfjsDocument = import("pdfjs-dist").PDFDocumentProxy;
-
-let pdfjsPromise: Promise<typeof import("pdfjs-dist")> | null = null;
-function loadPdfjs() {
-  pdfjsPromise ??= Promise.all([
-    import("pdfjs-dist"),
-    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
-  ]).then(([pdfjs, worker]) => {
-    pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-    return pdfjs;
-  });
-  return pdfjsPromise;
+interface OpenedPdf {
+  doc: DocumentHandle;
+  pages: PageLayout[];
+  pageCount: number;
 }
 
 /** 正在渲染的文档保留到最后一个使用者结束，再按最近访问顺序回收。 */
@@ -28,7 +21,7 @@ const MAX_DOCUMENTS = 4;
 const MAX_PAGES = 48;
 
 interface OpenDocument {
-  loading: Promise<PdfjsDocument>;
+  loading: Promise<OpenedPdf>;
   users: number;
 }
 
@@ -43,15 +36,25 @@ const pages = new Map<string, Promise<RenderedPage>>();
 const documentKey = (database: string, pdf: Pdf) =>
   JSON.stringify([database, pdf.id, pdf.updateTime, pdf.isLocal ? pdf.filePath : pdf.remoteUrl]);
 
-async function openDocument(pdf: Pdf): Promise<PdfjsDocument> {
-  const [pdfjs, bytes] = await Promise.all([loadPdfjs(), resolvePdfPath(pdf).then(readBinaryFile)]);
-  return pdfjs.getDocument({ data: bytes.slice() }).promise;
+async function openDocument(pdf: Pdf): Promise<OpenedPdf> {
+  const [{ getPdfEngine }, bytes] = await Promise.all([
+    import("./reader/engine"),
+    resolvePdfPath(pdf).then(readBinaryFile),
+  ]);
+  const doc = await getPdfEngine().open({ kind: "bytes", bytes: bytes.slice() });
+  try {
+    const list = await doc.pages.list();
+    return { doc, pages: list.pages, pageCount: list.pageCount };
+  } catch (error) {
+    await doc.close().catch(() => undefined);
+    throw error;
+  }
 }
 
 async function withDocument<T>(
   database: string,
   pdf: Pdf,
-  read: (doc: PdfjsDocument) => T | Promise<T>
+  read: (opened: OpenedPdf) => T | Promise<T>
 ): Promise<T> {
   const key = documentKey(database, pdf);
   let entry = documents.get(key);
@@ -73,34 +76,33 @@ async function withDocument<T>(
       if (documents.size <= MAX_DOCUMENTS) break;
       if (old.users) continue;
       documents.delete(oldKey);
-      void old.loading.then(doc => doc.destroy()).catch(() => undefined);
+      void old.loading.then(({ doc }) => doc.close()).catch(() => undefined);
     }
   }
 }
 
 export function getPdfPageCount(database: string, pdf: Pdf) {
-  return withDocument(database, pdf, doc => doc.numPages);
+  return withDocument(database, pdf, opened => opened.pageCount);
 }
 
 async function renderPage(
-  doc: PdfjsDocument,
+  opened: OpenedPdf,
   pageNumber: number,
   width: number
 ): Promise<RenderedPage> {
-  const actualPage = Math.min(Math.max(1, pageNumber), doc.numPages);
-  const page = await doc.getPage(actualPage);
-  const base = page.getViewport({ scale: 1 });
-  const viewport = page.getViewport({ scale: width / base.width });
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(viewport.width);
-  canvas.height = Math.round(viewport.height);
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("无法创建画布");
-  await page.render({ canvasContext: context, viewport }).promise;
-  page.cleanup();
-  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/webp", 0.9));
-  if (!blob) throw new Error("页面编码失败");
-  return { blob, page: actualPage, pageCount: doc.numPages };
+  if (opened.pageCount <= 0 || opened.pages.length === 0) {
+    throw new Error("PDF 不包含页面");
+  }
+  const actualPage = Math.min(Math.max(1, pageNumber), opened.pageCount);
+  const pageInfo = opened.pages[actualPage - 1];
+  const rendered = await opened.doc.page(pageInfo.ref).render.image({
+    viewport: { kind: "width", width },
+    rotation: pageInfo.rotation,
+    format: "webp",
+    quality: 0.9,
+  });
+  const blob = await rendered.blob();
+  return { blob, page: actualPage, pageCount: opened.pageCount };
 }
 
 const bucket = (width: number) => Math.max(160, Math.ceil(width / 160) * 160);
@@ -113,7 +115,9 @@ export function loadPdfPage(database: string, pdf: Pdf, pageNumber: number, widt
     pages.set(key, cached);
     return cached;
   }
-  const rendering = withDocument(database, pdf, doc => renderPage(doc, pageNumber, bucket(width)));
+  const rendering = withDocument(database, pdf, opened =>
+    renderPage(opened, pageNumber, bucket(width))
+  );
   pages.set(key, rendering);
   if (pages.size > MAX_PAGES) {
     const oldest = pages.keys().next();

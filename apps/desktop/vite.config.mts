@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { build, defineConfig } from "vite";
+import { build, defineConfig, type Plugin } from "vite";
 import { queryDatabaseWorkerPlugin } from "../../scripts/vite-query-database-worker.mjs";
 import react from "@vitejs/plugin-react-swc";
 import tailwindcss from "@tailwindcss/vite";
@@ -17,6 +17,61 @@ import {
 import * as path from "path";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * 桌面端统一走 `@embedpdf/engine/portable`（内联 worker + 单份 `wasm-inline` 载荷），
+ * 屏蔽引擎内部永远不会命中的回退引用，避免 Vite 额外产出 7.5 MB `embedpdf.wasm` 与独立 worker 副本；
+ * 主进程侧同时屏蔽 `wasm-inline` 与浏览器 worker 源码，运行时直接复用渲染端产出的同一份 `assets/embedpdf-wasm-inline.js`。
+ */
+const embedpdfDedupePlugin = (target: "renderer" | "main"): Plugin => ({
+  name: `embedpdf-dedupe-${target}`,
+  enforce: "pre",
+  resolveId(id) {
+    if (id === "@embedpdf/engine-runtime-wasm32/wasm-url") {
+      return "\0embedpdf-empty-default";
+    }
+    if (
+      target === "main" &&
+      (id === "@embedpdf/engine-runtime-wasm32/wasm-inline" ||
+        id === "@embedpdf/engine/worker-source" ||
+        /embedpdf-worker\.source-/.test(id))
+    ) {
+      return "\0embedpdf-empty-default";
+    }
+    return null;
+  },
+  load(id) {
+    if (id === "\0embedpdf-empty-default") {
+      return "export default '';";
+    }
+    return null;
+  },
+  transform(code, id) {
+    if (
+      target === "main" &&
+      id.includes("@embedpdf/engine-runtime-wasm32") &&
+      code.includes('new URL("embedpdf.wasm",import.meta.url)')
+    ) {
+      return code.replaceAll('new URL("embedpdf.wasm",import.meta.url)', 'new URL("about:blank")');
+    }
+    if (!id.includes("@embedpdf/engine")) return null;
+    if (
+      !code.includes("../workers/embedpdf-worker.js") &&
+      !code.includes("../workers/encoder-worker.js")
+    ) {
+      return null;
+    }
+    return code
+      .replaceAll(
+        'new URL("../workers/embedpdf-worker.js", import.meta.url)',
+        'new URL("about:blank")'
+      )
+      .replaceAll(
+        'new URL("../workers/encoder-worker.js?no-inline", import.meta.url)',
+        'new URL("about:blank")'
+      );
+  },
+});
 
 /** 产物级哨兵：主进程侧 chunk 禁含渲染侧动画库特征，防止依赖泄漏再次静默发生 */
 const rendererLibGuard = (distDir: string) => ({
@@ -77,6 +132,7 @@ export default defineConfig(({ mode, command }) => {
       },
     },
     plugins: [
+      embedpdfDedupePlugin("renderer"),
       queryDatabaseWorkerPlugin(build),
       ...(perfBuild ? [perfSymbolsPlugin(perfBuild, "renderer")] : []),
       {
@@ -105,6 +161,8 @@ export default defineConfig(({ mode, command }) => {
             "perf-cpu-worker": "src-electron/main/workers/perf-cpu.worker.ts",
             "content-import-worker": "src-electron/main/workers/content-import.worker.ts",
             "plugin-backend-worker": "src-electron/main/workers/plugin-backend.worker.ts",
+            // PDF 文本与目录抽取跑在 worker_threads 里，复用渲染端产出的单份 WASM
+            "pdf-extract-worker": "src-electron/main/workers/pdf-extract.worker.ts",
           },
           onstart(args) {
             if (process.env.VSCODE_DEBUG) {
@@ -115,6 +173,7 @@ export default defineConfig(({ mode, command }) => {
           },
           vite: {
             define: perfDefine,
+            plugins: [embedpdfDedupePlugin("main")],
             resolve: {
               // 主进程共用桌面入口的 pi-ai，避免不同 peer 实例重复进入同一 bundle。
               dedupe: ["@earendil-works/pi-ai"],
@@ -163,15 +222,6 @@ export default defineConfig(({ mode, command }) => {
                       );
                     },
                   },
-                  {
-                    name: "copy-pdfjs-worker",
-                    closeBundle() {
-                      fs.copySync(
-                        "node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
-                        "dist-electron/main/pdf.worker.mjs"
-                      );
-                    },
-                  },
                   // ffmpeg 改为运行时按需下载，不再随应用打包
                 ],
               },
@@ -182,6 +232,7 @@ export default defineConfig(({ mode, command }) => {
           input: "src-electron/preload/index.ts",
           vite: {
             define: perfDefine,
+            plugins: [embedpdfDedupePlugin("main")],
             resolve: {
               alias: {
                 "@": path.resolve(__dirname, "src"),
@@ -238,8 +289,18 @@ export default defineConfig(({ mode, command }) => {
         output: {
           // 保留跨分包的模块初始化顺序，避免并行加载时提前访问常量或基类。
           strictExecutionOrder: true,
+          // 固定唯一压缩 WASM 载荷的文件名，供主进程 PDF 索引 worker 直接复用，避免双份打包。
+          chunkFileNames: chunkInfo =>
+            chunkInfo.name === "embedpdf-wasm-inline"
+              ? "assets/embedpdf-wasm-inline.js"
+              : "assets/[name]-[hash].js",
           codeSplitting: {
             groups: [
+              {
+                name: "embedpdf-wasm-inline",
+                test: /[/\\]wasm-inline\.js$/,
+                priority: 60,
+              },
               { name: "react", test: /[/\\]node_modules[/\\]react[/\\]/, priority: 50 },
               { name: "react-dom", test: /[/\\]node_modules[/\\]react-dom[/\\]/, priority: 40 },
               {

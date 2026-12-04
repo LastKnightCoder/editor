@@ -9,31 +9,38 @@ const { readFile, beforeRender } = vi.hoisted(() => ({
 
 vi.mock("@/commands", () => ({ readBinaryFile: readFile }));
 vi.mock("../queries", () => ({ resolvePdfPath: async (pdf: Pdf) => pdf.filePath }));
-vi.mock("pdfjs-dist", () => ({
-  GlobalWorkerOptions: {},
-  getDocument: ({ data }: { data: Uint8Array }) => {
-    let destroyed = false;
-    return {
-      promise: Promise.resolve({
-        numPages: data[0],
-        destroy: () => {
-          destroyed = true;
+vi.mock("../reader/engine", () => ({
+  getPdfEngine: () => ({
+    open: async ({ bytes }: { kind: "bytes"; bytes: Uint8Array }) => {
+      const pageCount = bytes[0];
+      let closed = false;
+      const pages = Array.from({ length: pageCount }, (_, index) => ({
+        index,
+        ref: { kind: "objectNumber" as const, objectNumber: index + 1 },
+        label: String(index + 1),
+        size: { width: 100, height: 100 },
+        rotation: 0,
+        userUnit: 1,
+      }));
+      return {
+        pages: {
+          list: async () => ({ pageCount, pages }),
         },
-        getPage: async () => ({
-          getViewport: ({ scale }: { scale: number }) => ({
-            width: 100 * scale,
-            height: 100 * scale,
-          }),
-          render: () => ({
-            promise: beforeRender().then(() => {
-              if (destroyed) throw new Error("PDF 在页面绘制完成前已关闭");
-            }),
-          }),
-          cleanup: vi.fn(),
+        page: () => ({
+          render: {
+            image: async () => {
+              await beforeRender();
+              if (closed) throw new Error("PDF 在页面绘制完成前已关闭");
+              return { blob: async () => new Blob() };
+            },
+          },
         }),
-      }),
-    };
-  },
+        close: async () => {
+          closed = true;
+        },
+      };
+    },
+  }),
 }));
 
 const pdfFile = (id: number): Pdf => ({
@@ -48,19 +55,9 @@ const pdfFile = (id: number): Pdf => ({
   remoteUrl: "",
 });
 
-function installCanvas() {
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-    {} as CanvasRenderingContext2D
-  );
-  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(callback =>
-    callback(new Blob())
-  );
-}
-
 afterEach(() => vi.restoreAllMocks());
 
 it("其他文档被打开时，在途页面仍能完成绘制", async () => {
-  installCanvas();
   let finish!: () => void;
   let started!: () => void;
   const rendering = new Promise<void>(resolve => {
@@ -84,7 +81,6 @@ it("其他文档被打开时，在途页面仍能完成绘制", async () => {
 });
 
 it("两个库同号同时间的 PDF 各自按真实文件的末页取图", async () => {
-  installCanvas();
   const pdf = pdfFile(20);
   readFile.mockResolvedValueOnce(Uint8Array.of(2)).mockResolvedValueOnce(Uint8Array.of(5));
   const first = await loadPdfPage("first", pdf, 7, 320);

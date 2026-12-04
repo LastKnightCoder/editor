@@ -1,54 +1,43 @@
 /**
- * PDF 首页缩略图：渲染端用 pdfjs 画第 1 页 → webp，交主进程落盘并顺带记录页数。
+ * PDF 首页缩略图：渲染端复用共享 EmbedPDF 引擎（PDFium WASM worker）画第 1 页 → webp，交主进程落盘并顺带记录页数。
  * 生成时机：导入时（手里已有字节）、打开详情时（文件已就位）、列表页为缺图的本地文件补生成。
  * 远程文件在列表页不补（会触发下载），打开过一次后才有图。
  */
 
 import { readBinaryFile, savePdfThumbnail } from "@/commands";
-import { queryClient } from "@/queryClient";
 import type { LibraryFileContext } from "@/commands/contracts/library-storage";
+import { queryClient } from "@/queryClient";
 import { bindDatabaseCommands, currentCommandScope } from "@/services/command-context";
 
 /** 缩略图宽度（像素）：封面格约 140–180 CSS 像素，按 2 倍图出 */
 const THUMB_WIDTH = 360;
 
-let pdfjsPromise: Promise<typeof import("pdfjs-dist")> | null = null;
-
-// pdfjs 体积大，只在真正需要生成时加载
-function loadPdfjs() {
-  pdfjsPromise ??= Promise.all([
-    import("pdfjs-dist"),
-    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
-  ]).then(([pdfjs, worker]) => {
-    pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-    return pdfjs;
-  });
-  return pdfjsPromise;
+// 引擎模块按需加载，不进入主窗口冷启动包
+async function loadEngine() {
+  const { getPdfEngine } = await import("./reader/engine");
+  return getPdfEngine();
 }
 
 async function renderThumbnail(
   bytes: Uint8Array
 ): Promise<{ image: Uint8Array; pageCount: number }> {
-  const pdfjs = await loadPdfjs();
-  // pdfjs 会把数据转移给 worker，传副本免得调用方的字节被清空
-  const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+  const engine = await loadEngine();
+  // 传独立拷贝，避免调用方持有的字节缓冲被引擎转移
+  const doc = await engine.open({ kind: "bytes", bytes: bytes.slice() });
   try {
-    const page = await doc.getPage(1);
-    const base = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({ scale: THUMB_WIDTH / base.width });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(viewport.width);
-    canvas.height = Math.round(viewport.height);
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("无法创建画布");
-    await page.render({ canvasContext: context, viewport }).promise;
-    const blob = await new Promise<Blob | null>(resolve =>
-      canvas.toBlob(resolve, "image/webp", 0.82)
-    );
-    if (!blob) throw new Error("缩略图编码失败");
-    return { image: new Uint8Array(await blob.arrayBuffer()), pageCount: doc.numPages };
+    const { pages, pageCount } = await doc.pages.list();
+    const first = pages[0];
+    if (!first) throw new Error("PDF 不包含页面");
+    const rendered = await doc.page(first.ref).render.image({
+      viewport: { kind: "width", width: THUMB_WIDTH },
+      rotation: first.rotation,
+      format: "webp",
+      quality: 0.82,
+    });
+    const blob = await rendered.blob();
+    return { image: new Uint8Array(await blob.arrayBuffer()), pageCount };
   } finally {
-    void doc.destroy();
+    await doc.close().catch(() => undefined);
   }
 }
 

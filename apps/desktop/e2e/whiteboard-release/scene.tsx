@@ -13,23 +13,28 @@ import {
   createWhiteboardBinding,
   prepareBuiltinWhiteboardTypes,
 } from "@tau/whiteboard/collaboration";
-import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
-import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { localEngine } from "@embedpdf/engine/portable";
 import { addMixedScene } from "../whiteboard-mixed-fixture";
 import "@tau/ui/styles.css";
 import "../../../../examples/whiteboard/src/style.css";
 
 async function mount() {
-  GlobalWorkerOptions.workerSrc = worker;
-  const pdf = await getDocument("/sample.pdf").promise;
-  const page = await pdf.getPage(1);
-  const canvas = document.createElement("canvas");
-  const viewport = page.getViewport({ scale: 0.5 });
-  canvas.width = Math.ceil(viewport.width);
-  canvas.height = Math.ceil(viewport.height);
-  await page.render({ canvasContext: canvas.getContext("2d")!, viewport }).promise;
-  const image = canvas.toDataURL();
-  await pdf.destroy();
+  const engine = localEngine();
+  const bytes = new Uint8Array(await (await fetch("/sample.pdf")).arrayBuffer());
+  const doc = await engine.open({ kind: "bytes", bytes });
+  const { pages } = await doc.pages.list();
+  const first = pages[0];
+  if (!first) throw new Error("sample.pdf 不包含页面");
+  const rendered = await doc.page(first.ref).render.image({
+    viewport: { kind: "scale", scale: 0.5 },
+    rotation: first.rotation,
+    format: "webp",
+    quality: 0.85,
+  });
+  const blob = await rendered.blob();
+  const image = URL.createObjectURL(blob);
+  await doc.close();
+  await engine.destroy();
 
   const model = new WhiteboardModel(new Y.Doc({ gc: false }));
   const schema = await prepareBuiltinWhiteboardTypes();

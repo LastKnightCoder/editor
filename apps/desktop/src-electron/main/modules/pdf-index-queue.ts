@@ -1,9 +1,6 @@
 import { ipcMain } from "electron";
 import { promises as fs } from "node:fs";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
 import log from "electron-log";
-import { warnThrottled } from "../utils/throttled-log";
 import type { Module } from "../types/module";
 import type {
   PdfDocumentMap,
@@ -21,7 +18,8 @@ import { runSearchPipeline } from "./search-core/pipeline";
 import { createPdfSearchAdapter } from "./search-core/pdf-search-adapter";
 import { resolveEmbeddingConfig, type ResolvedEmbeddingConfig } from "../utils/embedding-config";
 import { shouldReusePdfIndex } from "./pdf-index-reuse";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import { extractPdfInWorker } from "./pdf-extract-client";
+import type { ExtractPdfResult, PdfPageExtraction } from "./pdf-extract-protocol";
 
 export interface EnsurePdfIndexParams {
   pdfId: number;
@@ -49,18 +47,6 @@ const toEmbeddingTarget = (config: ResolvedPdfEmbeddingConfig): EmbeddingTarget 
   devicePolicy: config.devicePolicy,
 });
 
-interface PdfPageExtraction {
-  pageNumber: number;
-  content: string;
-  charCount: number;
-}
-
-interface ExtractPdfResult {
-  pageCount: number;
-  pages: PdfPageExtraction[];
-  outline: PdfOutlineNode[];
-}
-
 interface PdfSectionDraft {
   id: string;
   parentId: string | null;
@@ -79,12 +65,6 @@ interface PdfHeadingCandidate {
   pageNumber: number;
   level: number;
   score: number;
-}
-
-interface PdfOutlineItemInput {
-  title?: string;
-  dest?: unknown;
-  items?: PdfOutlineItemInput[];
 }
 
 const DEFAULT_CHUNK_MAX = 1800;
@@ -340,116 +320,7 @@ class PdfIndexQueue implements Module {
       >
     ) => void
   ): Promise<ExtractPdfResult> {
-    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const workerPath = path.join(__dirname, "pdf.worker.mjs");
-    pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(workerPath).toString();
-    const buffer = await fs.readFile(resolvedPath);
-    const loadingTask = pdfjs.getDocument({
-      data: new Uint8Array(buffer),
-      useSystemFonts: true,
-    });
-    const document = await loadingTask.promise;
-
-    try {
-      const pages: PdfPageExtraction[] = [];
-      onProgress?.({
-        currentStage: "extracting",
-        progressCurrent: 0,
-        progressTotal: document.numPages,
-        progressLabel: `解析页面 0/${document.numPages}`,
-      });
-      for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
-        const page = await document.getPage(pageNumber);
-        const textContent = await page.getTextContent();
-        const content = this.normalizePageText(
-          textContent.items as Array<{ str?: string; hasEOL?: boolean }>
-        );
-        pages.push({
-          pageNumber,
-          content,
-          charCount: content.length,
-        });
-        onProgress?.({
-          currentStage: "extracting",
-          progressCurrent: pageNumber,
-          progressTotal: document.numPages,
-          progressLabel: `解析页面 ${pageNumber}/${document.numPages}`,
-        });
-      }
-
-      const rawOutline = ((await document.getOutline()) || []) as PdfOutlineItemInput[];
-      const outline = await this.resolveOutline(document, rawOutline);
-
-      return {
-        pageCount: document.numPages,
-        pages,
-        outline,
-      };
-    } finally {
-      await loadingTask.destroy();
-    }
-  }
-
-  private normalizePageText(items: Array<{ str?: string; hasEOL?: boolean }>): string {
-    const parts: string[] = [];
-    items.forEach(item => {
-      const text = String(item.str || "").trim();
-      if (!text) {
-        return;
-      }
-      parts.push(text);
-      parts.push(item.hasEOL ? "\n" : " ");
-    });
-
-    return parts
-      .join("")
-      .replace(/[ \t]+\n/g, "\n")
-      .replace(/\n[ \t]+/g, "\n")
-      .replace(/[ \t]{2,}/g, " ")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
-  }
-
-  private async resolveOutline(
-    document: PDFDocumentProxy,
-    items: PdfOutlineItemInput[],
-    parentPath = "outline"
-  ): Promise<PdfOutlineNode[]> {
-    const result: PdfOutlineNode[] = [];
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      const id = `${parentPath}-${index}`;
-      const pageNumber = await this.resolveOutlineDestination(document, item.dest);
-      result.push({
-        id,
-        title: String(item.title || "未命名章节"),
-        pageNumber,
-        orderIndex: index,
-        children: await this.resolveOutline(document, item.items || [], id),
-      });
-    }
-    return result;
-  }
-
-  private async resolveOutlineDestination(
-    document: PDFDocumentProxy,
-    dest: unknown
-  ): Promise<number | null> {
-    try {
-      let resolvedDest = dest;
-      if (typeof dest === "string") {
-        resolvedDest = await document.getDestination(dest);
-      }
-      if (!Array.isArray(resolvedDest) || !resolvedDest[0]) {
-        return null;
-      }
-      const pageIndex = await document.getPageIndex(resolvedDest[0]);
-      return Number.isFinite(pageIndex) ? pageIndex + 1 : null;
-    } catch (error) {
-      // 这条大纲项会没有页码，点击后跳不过去；损坏的 PDF 每个大纲项都会走到这里，按来源限频
-      warnThrottled("pdf-outline-dest", "[pdf] 大纲目标解析失败，该大纲项没有页码", error);
-      return null;
-    }
+    return extractPdfInWorker(resolvedPath, onProgress);
   }
 
   private buildSections(outline: PdfOutlineNode[], pages: PdfPageExtraction[]): PdfSectionRecord[] {
