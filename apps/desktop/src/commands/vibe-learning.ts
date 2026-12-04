@@ -155,6 +155,7 @@ export const searchVLContent = async (params: {
   mainDbName: string;
   query: string;
   limit?: number;
+  resourceIds?: number[];
 }): Promise<
   Array<{
     resourceId: number;
@@ -193,18 +194,27 @@ export interface VLRebuildAfterEmbeddingSwitchResult {
  */
 export const readVLResourceContent = async (
   projectId: number,
-  resourceName: string,
-  mainDbName: string
+  resourceName: string | undefined,
+  mainDbName: string,
+  options?: {
+    resourceId?: number;
+    allowedResourceIds?: number[];
+  }
 ): Promise<{
   success: boolean;
   content?: string;
   totalLines?: number;
+  resourceId?: number;
   resourceName?: string;
   error?: string;
 }> => {
   return await invoke("vl-read-markdown-content", {
     projectId,
-    resourceName,
+    ...(resourceName !== undefined ? { resourceName } : {}),
+    ...(options?.resourceId !== undefined ? { resourceId: options.resourceId } : {}),
+    ...(options?.allowedResourceIds !== undefined
+      ? { allowedResourceIds: options.allowedResourceIds }
+      : {}),
     mainDbName,
   });
 };
@@ -219,6 +229,7 @@ export const readVLResourceLines = async (params: {
   resourceName?: string;
   startLine: number;
   endLine: number;
+  allowedResourceIds?: number[];
 }): Promise<{
   success: boolean;
   content?: string;
@@ -240,6 +251,7 @@ export const readVLResourceRange = async (params: {
   resourceName?: string;
   startOffset: number;
   endOffset: number;
+  allowedResourceIds?: number[];
 }): Promise<{
   success: boolean;
   content?: string;
@@ -261,6 +273,7 @@ export const grepVLResourceContent = async (params: {
   isRegex?: boolean;
   ignoreCase?: boolean;
   limit?: number;
+  resourceIds?: number[];
 }): Promise<{
   success: boolean;
   query: string;

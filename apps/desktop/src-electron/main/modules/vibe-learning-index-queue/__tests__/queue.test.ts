@@ -38,6 +38,7 @@ vi.mock("../markdown-store", () => ({
 import markitdownModule from "../../markitdown";
 import {
   addTask,
+  deleteResourceComplete,
   getResourceStatus,
   getResourceStatuses,
   isTaskStale,
@@ -199,4 +200,38 @@ it("同一资料索引中多次更新只处理最新版，旧任务不能提交�
   await vi.waitFor(() => expect(queue.activeTaskCount).toBe(0));
   expect(committed).toEqual(["latest.md"]);
   expect(processed).toEqual(["old.md", "latest.md"]);
+});
+
+// 回归：删除运行中资源必须标记任务 superseded，防止完成后把孤儿文件与索引写回。
+it("删除正在处理的资源会使运行中任务失效并清理进度缓存", async () => {
+  const queue = createQueue();
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let committed = false;
+  queue.processTask = async item => {
+    queue.taskProgressMap.set(item.resourceId, {
+      status: "converting",
+      taskProgress: { total: 4, completed: 1, failed: 0, inProgress: 3 },
+    });
+    await waiting;
+    if (!queue.isTaskStale(item)) committed = true;
+    item.status = "completed";
+  };
+
+  addTask(queue, task);
+  const running = queue.queue[0];
+
+  await deleteResourceComplete(queue, {
+    resourceId: task.resourceId,
+    projectId: task.projectId,
+    mainDbName: task.mainDbName,
+  });
+
+  expect(queue.isTaskStale(running)).toBe(true);
+  expect(queue.taskProgressMap.has(task.resourceId)).toBe(false);
+  release();
+  await vi.waitFor(() => expect(queue.activeTaskCount).toBe(0));
+  expect(committed).toBe(false);
 });

@@ -14,6 +14,7 @@ import {
 import type { VLResource, VLResourceType } from "@/types/vibe-learning";
 import { remoteResourceToLocal } from "@/utils";
 import { openFileWithDefaultApp } from "@/commands/file";
+import { openExternal } from "@/commands/extra";
 import { toast } from "@tau/ui";
 
 export function resourceIcon(resource: VLResource): LucideIcon {
@@ -62,6 +63,18 @@ export const canOpenInStage = (resource: VLResource) =>
 
 export async function openResourceExternally(resource: VLResource) {
   try {
+    // 网页剪藏资源原件指向原网页链接，而非转换后的本地 Markdown 副本
+    if (resource.sourceType === "remote" && resource.sourceMetaInfo) {
+      try {
+        const meta = JSON.parse(resource.sourceMetaInfo) as { url?: unknown };
+        if (typeof meta.url === "string" && /^https?:\/\//i.test(meta.url)) {
+          await openExternal(meta.url);
+          return;
+        }
+      } catch {
+        // 元信息损坏时回退到本地文件打开
+      }
+    }
     const localPath = await remoteResourceToLocal(resource.originalPath);
     await openFileWithDefaultApp(localPath);
   } catch (error) {

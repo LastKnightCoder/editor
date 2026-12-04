@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const electronMocks = vi.hoisted(() => ({
   invoke: vi.fn(),
+  on: vi.fn(),
+  off: vi.fn(),
   platform: "web",
 }));
 
@@ -272,5 +274,63 @@ describe("vibeLearningSearchTool", () => {
     expect(payload.success).toBe(false);
     expect(String(payload.error)).toContain("query");
     expect(electronMocks.invoke).not.toHaveBeenCalled();
+  });
+
+  // 回归：生成任务指定部分资料时，检索与读取工具必须在协议层硬隔离，不能越权访问未勾选资料。
+  it("vibe_learning_query 传入 allowedResourceIds 时对 list / search / grep / read 强制隔离", async () => {
+    const tool = createUnifiedVibeLearningTool(1, "main.db", { allowedResourceIds: [10, 20] });
+
+    electronMocks.invoke.mockResolvedValueOnce([
+      { id: 10, name: "资料A.md", resourceType: "md", markdownPath: "a.md" },
+      { id: 99, name: "未勾选.md", resourceType: "md", markdownPath: "x.md" },
+    ]);
+    const listRes = parse(
+      String(
+        ((await tool.executor({ operation: "list", input: {} })) as { content: string }).content
+      )
+    );
+    expect((listRes.resources as Array<{ resourceId: number }>).map(r => r.resourceId)).toEqual([
+      10,
+    ]);
+
+    electronMocks.invoke.mockResolvedValueOnce([]);
+    await tool.executor({
+      operation: "search",
+      input: { query: "主题", resourceIds: [20, 99] },
+    });
+    expect(electronMocks.invoke).toHaveBeenLastCalledWith("vl-search-content", {
+      projectId: 1,
+      mainDbName: "main.db",
+      query: "主题",
+      limit: 5,
+      resourceIds: [20],
+    });
+
+    electronMocks.invoke.mockResolvedValueOnce({ success: true, query: "kw", results: [] });
+    await tool.executor({ operation: "grep", input: { query: "kw" } });
+    expect(electronMocks.invoke).toHaveBeenLastCalledWith("vl-grep-content", {
+      projectId: 1,
+      mainDbName: "main.db",
+      query: "kw",
+      isRegex: false,
+      ignoreCase: false,
+      limit: 20,
+      resourceIds: [10, 20],
+    });
+
+    electronMocks.invoke.mockResolvedValueOnce({
+      success: true,
+      resourceId: 10,
+      resourceName: "资料A.md",
+      totalLines: 10,
+      content: "正文",
+    });
+    await tool.executor({ operation: "read", input: { resourceId: 10 } });
+    expect(electronMocks.invoke).toHaveBeenLastCalledWith("vl-read-markdown-content", {
+      projectId: 1,
+      resourceId: 10,
+      allowedResourceIds: [10, 20],
+      mainDbName: "main.db",
+    });
   });
 });

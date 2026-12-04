@@ -4,7 +4,7 @@ import {
   useNotebookI18n,
   notebookError,
 } from "@/features/vibe-learning/i18n";
-import { memo, useState, useEffect, useMemo, useCallback } from "react";
+import { memo, useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   CheckCircle2,
   XCircle,
@@ -160,7 +160,12 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
     itemId: number;
     value: QuizAnswer;
   } | null>(null);
+  /** 问答题点击提交后进入待自评阶段，记录作答文本与耗时，等用户明确判对/判错后再写入成绩 */
+  const [pendingSelfAssess, setPendingSelfAssess] = useState<
+    Record<number, { version: number; answer: string; duration: number }>
+  >({});
   const [quizRecord, setQuizRecord] = useState<VLQuizRecord | null>(null);
+  const questionStartedAtRef = useRef<number>(Date.now());
 
   // 当前题目
   const currentItem = useMemo(() => {
@@ -169,13 +174,19 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
   }, [testSession]);
 
   const existingAnswer = currentItem ? testSession?.answers[currentItem.id] : undefined;
-  const showAnswer = !!existingAnswer;
+  const pendingQa =
+    currentItem && testSession && pendingSelfAssess[currentItem.id]?.version === testSession.version
+      ? pendingSelfAssess[currentItem.id]
+      : undefined;
+  const showAnswer = !!existingAnswer || !!pendingQa;
   // 切题首帧只读取当前题与当前会话的答案，避免上一题的数据结构进入新题渲染。
-  const currentAnswer = existingAnswer
-    ? existingAnswer.userAnswer
-    : draftAnswer?.version === testSession?.version && draftAnswer?.itemId === currentItem?.id
-      ? (draftAnswer?.value ?? null)
-      : null;
+  const currentAnswer: QuizAnswer = existingAnswer
+    ? (existingAnswer.userAnswer as QuizAnswer)
+    : pendingQa
+      ? pendingQa.answer
+      : draftAnswer?.version === testSession?.version && draftAnswer?.itemId === currentItem?.id
+        ? (draftAnswer?.value ?? null)
+        : null;
   const setCurrentAnswer = useMemoizedFn(
     (value: QuizAnswer | ((previous: QuizAnswer) => QuizAnswer)) => {
       if (!testSession || !currentItem) return;
@@ -205,8 +216,13 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
       setStep("testing");
       setQuizRecord(null);
       setDraftAnswer(null);
+      setPendingSelfAssess({});
     }
   }, [open, quizSet?.id, cancelTest]);
+
+  useEffect(() => {
+    questionStartedAtRef.current = Date.now();
+  }, [testSession?.version, currentItem?.id]);
 
   useEffect(() => {
     if (
@@ -284,11 +300,25 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
 
   // 提交当前答案
   const handleSubmitAnswer = useMemoizedFn(() => {
-    if (!currentItem || currentAnswer === null || currentAnswer === undefined) return;
+    if (!currentItem || !testSession || currentAnswer === null || currentAnswer === undefined)
+      return;
+
+    const duration = Math.max(0, Math.round((Date.now() - questionStartedAtRef.current) / 1000));
+
+    // 问答题先揭晓参考答案与解析，交由用户自评对错，不再默认判满分
+    if (currentItem.type === "qa") {
+      setPendingSelfAssess(prev => ({
+        ...prev,
+        [currentItem.id]: {
+          version: testSession.version,
+          answer: typeof currentAnswer === "string" ? currentAnswer : "",
+          duration,
+        },
+      }));
+      return;
+    }
 
     const { isCorrect, score } = checkAnswer(currentItem, currentAnswer);
-    const startTime = testSession?.startTime ?? Date.now();
-    const duration = Math.round((Date.now() - startTime) / 1000);
 
     const record: QuizAnswerRecord = {
       itemId: currentItem.id,
@@ -299,6 +329,29 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
     };
 
     submitAnswer(currentItem.id, record);
+  });
+
+  // 问答题自评：记录或修改判定结果
+  const handleSelfAssess = useMemoizedFn((isCorrect: boolean) => {
+    if (!currentItem || currentItem.type !== "qa") return;
+    const answer = existingAnswer
+      ? existingAnswer.userAnswer
+      : (pendingQa?.answer ?? (typeof currentAnswer === "string" ? currentAnswer : ""));
+    const duration = existingAnswer?.duration ?? pendingQa?.duration ?? 0;
+
+    submitAnswer(currentItem.id, {
+      itemId: currentItem.id,
+      userAnswer: answer,
+      isCorrect,
+      score: isCorrect ? 1 : 0,
+      duration,
+    });
+    setPendingSelfAssess(prev => {
+      if (!(currentItem.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[currentItem.id];
+      return next;
+    });
   });
 
   // 下一题
@@ -350,6 +403,10 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
       return false;
     if (currentItem?.type === "qa" && (typeof currentAnswer !== "string" || !currentAnswer.trim()))
       return false;
+    if (currentItem?.type === "cloze") {
+      if (typeof currentAnswer !== "object" || Array.isArray(currentAnswer)) return false;
+      return Object.values(currentAnswer).some(v => typeof v === "string" && v.trim().length > 0);
+    }
     return true;
   }, [showAnswer, currentAnswer, currentItem]);
 
@@ -507,8 +564,62 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
 
   // 渲染作答反馈
   const renderFeedback = () => {
-    if (!currentItem || !showAnswer || currentAnswerCorrect === null) return null;
-    const positive = currentAnswerCorrect || currentItem.type === "qa";
+    if (!currentItem || !showAnswer) return null;
+
+    if (currentItem.type === "qa") {
+      const assessed = currentAnswerCorrect !== null;
+      const toneClass = !assessed
+        ? "border-line-1 bg-hover/50 border"
+        : currentAnswerCorrect
+          ? "bg-ok-soft"
+          : "bg-warn-soft";
+      return (
+        <div className={cn("rounded-tau-md px-4 py-3", toneClass)}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p
+                className={cn(
+                  "text-tau-body m-0 flex items-center gap-1.5 font-medium",
+                  !assessed ? "text-ink-1" : currentAnswerCorrect ? "text-ok" : "text-warn"
+                )}
+              >
+                {t("quiz.selfAssess")}
+              </p>
+              <p className="text-ink-3 text-tau-meta m-0 mt-0.5">{t("quiz.selfAssessHint")}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant={currentAnswerCorrect === true ? "primary" : "secondary"}
+                aria-pressed={currentAnswerCorrect === true}
+                icon={Check}
+                onClick={() => handleSelfAssess(true)}
+              >
+                {t("quiz.markCorrect")}
+              </Button>
+              <Button
+                size="sm"
+                variant={currentAnswerCorrect === false ? "danger" : "secondary"}
+                aria-pressed={currentAnswerCorrect === false}
+                icon={X}
+                onClick={() => handleSelfAssess(false)}
+              >
+                {t("quiz.markWrong")}
+              </Button>
+            </div>
+          </div>
+          {currentItem.data.explanation && (
+            <div className="text-ink-2 text-tau-body mt-2 leading-relaxed">
+              <span className="text-ink-3 text-tau-meta mb-0.5 block">{t("quiz.explanation")}</span>
+              {currentItem.data.explanation}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (currentAnswerCorrect === null) return null;
+    const positive = currentAnswerCorrect;
 
     return (
       <div className={cn("rounded-tau-md px-4 py-3", positive ? "bg-ok-soft" : "bg-warn-soft")}>
@@ -518,9 +629,7 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
             positive ? "text-ok" : "text-warn"
           )}
         >
-          {currentItem.type === "qa" ? (
-            t("quiz.selfAssess")
-          ) : currentAnswerCorrect ? (
+          {currentAnswerCorrect ? (
             <>
               <Check className="size-4" strokeWidth={1.75} />
               {t("quiz.answeredCorrect")}
@@ -538,8 +647,7 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
             {currentItem.data.explanation}
           </div>
         ) : (
-          !currentAnswerCorrect &&
-          currentItem.type !== "qa" && (
+          !currentAnswerCorrect && (
             <p className="text-ink-2 text-tau-meta m-0 mt-1">{t("quiz.noExplanation")}</p>
           )
         )}
@@ -663,11 +771,17 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
           {t("quiz.submit")}
         </Button>
       ) : isLastQuestion ? (
-        <Button variant="primary" size="sm" loading={finishing} onClick={handleFinish}>
+        <Button
+          variant="primary"
+          size="sm"
+          loading={finishing}
+          disabled={!existingAnswer}
+          onClick={handleFinish}
+        >
           {t("quiz.finish")}
         </Button>
       ) : (
-        <Button variant="primary" size="sm" onClick={handleNext}>
+        <Button variant="primary" size="sm" disabled={!existingAnswer} onClick={handleNext}>
           {t("quiz.next")}
           <ChevronRight className="-mr-0.5 size-4" strokeWidth={1.75} />
         </Button>
@@ -725,6 +839,13 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
                   revealed={showAnswer}
                   isDark={isDark}
                   interactive={!showAnswer}
+                  values={
+                    currentAnswer &&
+                    typeof currentAnswer === "object" &&
+                    !Array.isArray(currentAnswer)
+                      ? (currentAnswer as Record<string, string>)
+                      : {}
+                  }
                   onBlankChange={(blankId, value) => {
                     setCurrentAnswer(previous => ({
                       ...(previous && typeof previous === "object" && !Array.isArray(previous)

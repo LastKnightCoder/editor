@@ -186,3 +186,18 @@ it.each(["snapshot", "event"] as const)(
     expect(warn).toHaveBeenCalledWith(expect.any(String), { status: "unknown_phase" });
   }
 );
+
+// 回归：同阶段内的高频进度更新不得反复触发全量 markdown/index IPC 检查。
+it("同阶段连续进度推送只更新进度，不重复触发全量状态 IPC 检查", async () => {
+  await mount();
+  await emit("converting", { total: 10, completed: 1, failed: 0, inProgress: 9 });
+  mocks.markdown.mockClear();
+  mocks.index.mockClear();
+
+  await emit("converting", { total: 10, completed: 2, failed: 0, inProgress: 8 });
+  await emit("converting", { total: 10, completed: 3, failed: 0, inProgress: 7 });
+
+  expect(state.getProgress(7)?.completed).toBe(3);
+  expect(mocks.markdown).not.toHaveBeenCalled();
+  expect(mocks.index).not.toHaveBeenCalled();
+});

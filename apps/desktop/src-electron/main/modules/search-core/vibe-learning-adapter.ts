@@ -31,6 +31,7 @@ export interface VibeLearningSearchPayload extends Record<string, unknown> {
 export interface VibeLearningAdapterContext {
   projectId: number;
   mainDbName: string;
+  resourceIds?: number[];
   vector: {
     distance: number;
     embedQuery: (queryText: string) => Promise<number[] | null>;
@@ -80,13 +81,27 @@ export function createVibeLearningAdapter(): SearchAdapter<
         return [];
       }
 
-      const vecResults = vibeLearningDBManager.searchVec(
-        context.mainDbName,
-        context.projectId,
-        queryEmbedding,
-        limit,
-        context.vector.distance
-      );
+      const rawVecResults =
+        context.resourceIds !== undefined
+          ? vibeLearningDBManager.searchVec(
+              context.mainDbName,
+              context.projectId,
+              queryEmbedding,
+              limit,
+              context.vector.distance,
+              context.resourceIds
+            )
+          : vibeLearningDBManager.searchVec(
+              context.mainDbName,
+              context.projectId,
+              queryEmbedding,
+              limit,
+              context.vector.distance
+            );
+      const allowedSet = context.resourceIds !== undefined ? new Set(context.resourceIds) : null;
+      const vecResults = allowedSet
+        ? rawVecResults.filter(result => allowedSet.has(result.resourceId))
+        : rawVecResults;
 
       return vecResults.map(result => {
         const chunkMetadata = getChunkMetadata(context, result.resourceId, result.chunkIndex);
@@ -143,12 +158,22 @@ function queryFTS(
   if (!ftsQuery) {
     return [];
   }
-  return vibeLearningDBManager.searchFTS(
-    context.mainDbName,
-    context.projectId,
-    ftsQuery,
-    limit
+  const rows = (
+    context.resourceIds !== undefined
+      ? vibeLearningDBManager.searchFTS(
+          context.mainDbName,
+          context.projectId,
+          ftsQuery,
+          limit,
+          context.resourceIds
+        )
+      : vibeLearningDBManager.searchFTS(context.mainDbName, context.projectId, ftsQuery, limit)
   ) as VibeLearningFTSRow[];
+  if (context.resourceIds === undefined) {
+    return rows;
+  }
+  const allowedSet = new Set(context.resourceIds);
+  return rows.filter(row => allowedSet.has(row.resourceId));
 }
 
 function getChunkMetadata(

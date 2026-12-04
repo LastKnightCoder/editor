@@ -600,20 +600,22 @@ export async function deleteResourceComplete(
   );
 
   try {
-    // 1. 从队列中移除待处理任务（如果存在）
-    const taskIndex = manager.queue.findIndex(t => t.resourceId === resourceId);
-    if (taskIndex >= 0) {
-      sendToAllWindows(
-        "vibe-learning-status-change",
-        resourceTaskStatus(manager.queue[taskIndex], "cancelled")
-      );
-      manager.queue.splice(taskIndex, 1);
-      log.info(`[VibeLearningIndexQueue] Removed pending task for resource ${resourceId}`);
+    // 1. 使队列中所有匹配任务失效（含正在执行的任务），避免完成后写回孤儿文件与索引
+    for (let index = manager.queue.length - 1; index >= 0; index -= 1) {
+      const queued = manager.queue[index];
+      if (queued.resourceId !== resourceId || queued.mainDbName !== mainDbName) continue;
+      queued.superseded = true;
+      sendToAllWindows("vibe-learning-status-change", resourceTaskStatus(queued, "cancelled"));
+      if (queued.status === "pending") {
+        manager.queue.splice(index, 1);
+      }
+      log.info(`[VibeLearningIndexQueue] Invalidated task for deleted resource ${resourceId}`);
     }
 
-    // 清除处理状态
+    // 清除处理状态与进度缓存
     manager.processingStatus.delete(resourceId);
     manager.resourceFailures.delete(resourceId);
+    manager.taskProgressMap.delete(resourceId);
 
     // 2. 删除 FTS 和向量索引
     try {

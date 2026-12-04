@@ -97,7 +97,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
     onChatOpened?.();
   }, [requestedChatId, projectId, onChatOpened, setChatOpen]);
   const [opened, setOpened] = useLocalStorageState<Opened | null>(
-    `vibe-learning-opened-${projectId}`,
+    `vibe-learning-opened-${mainDbName}-${projectId}`,
     { defaultValue: null }
   );
   // 列表的「最近打开」：资料 / 笔记记为上次看到的条目，生成任务与新建笔记只刷新打开时间

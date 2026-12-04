@@ -185,15 +185,24 @@ function NoteResourceBody({ meta }: { meta: NoteSourceMeta }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     setContent(null);
     getContentById(meta.contentId)
-      .then(data => data && setContent(data.content))
+      .then(data => {
+        if (!cancelled && data) setContent(data.content);
+      })
       .catch(err => {
+        if (cancelled) return;
         console.error("Failed to load note content:", err);
         toast.error(t("resource.loadNoteFailed"));
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [meta.contentId]);
 
   if (loading)

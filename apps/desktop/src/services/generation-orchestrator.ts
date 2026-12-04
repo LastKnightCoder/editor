@@ -233,7 +233,7 @@ export function runGenerationTask(
       databaseName: options.databaseName,
       cwd: options.workspaceCwd,
       hostToolsOnly: !!options.workspaceCwd,
-      ...(options.workspaceCwd && thinkingLevel ? { thinking: thinkingLevel } : {}),
+      ...(thinkingLevel ? { thinking: thinkingLevel } : {}),
       provider,
       model,
       messages: buildResult.messages,

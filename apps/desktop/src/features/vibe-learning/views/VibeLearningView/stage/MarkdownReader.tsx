@@ -42,15 +42,18 @@ export function MarkdownReader({ resource, projectId, mainDbName }: MarkdownRead
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState<number | null>(null);
   const [error, setError] = useState<{ message?: string } | null>(null);
-  const loadingRef = useRef(false);
+  // 每次切换资料递增序号：新请求不因旧请求未返回被跳过，过期响应自动丢弃
+  const requestSeqRef = useRef(0);
+  const inFlightOffsetRef = useRef<number | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   const done = total !== null && offset >= total;
 
   const loadMore = useMemoizedFn(async (from: number, reset = false) => {
-    if (loadingRef.current) return;
-    loadingRef.current = true;
+    if (!reset && inFlightOffsetRef.current === from) return;
+    const seq = reset ? ++requestSeqRef.current : requestSeqRef.current;
+    inFlightOffsetRef.current = from;
     try {
       const result = await readVLResourceRange({
         projectId,
@@ -59,6 +62,7 @@ export function MarkdownReader({ resource, projectId, mainDbName }: MarkdownRead
         startOffset: from,
         endOffset: from + CHUNK,
       });
+      if (seq !== requestSeqRef.current) return;
       if (!result.success || result.content === undefined) {
         setError({ message: result.error || undefined });
         return;
@@ -71,9 +75,12 @@ export function MarkdownReader({ resource, projectId, mainDbName }: MarkdownRead
       setOffset(from + cut);
       setChunks(prev => (reset ? [text] : [...prev, text]));
     } catch (e) {
+      if (seq !== requestSeqRef.current) return;
       setError({ message: e instanceof Error ? e.message : undefined });
     } finally {
-      loadingRef.current = false;
+      if (seq === requestSeqRef.current && inFlightOffsetRef.current === from) {
+        inFlightOffsetRef.current = null;
+      }
     }
   });
 

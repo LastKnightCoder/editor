@@ -15,7 +15,8 @@ const MAX_HIT_CONTEXT_RADIUS = 3;
 export async function findResourceByName(
   mainDbName: string,
   projectId: number,
-  resourceName: string
+  resourceName: string,
+  allowedResourceIds?: number[]
 ): Promise<{
   id: number;
   markdownPath: string | null;
@@ -27,7 +28,14 @@ export async function findResourceByName(
     return null;
   }
 
-  const resources = VibeLearningResourceTable.getResourcesByProjectId(db, projectId);
+  const allowedSet = allowedResourceIds !== undefined ? new Set(allowedResourceIds) : null;
+  if (allowedSet && allowedSet.size === 0) {
+    return null;
+  }
+
+  const resources = VibeLearningResourceTable.getResourcesByProjectId(db, projectId).filter(
+    resource => !allowedSet || allowedSet.has(resource.id)
+  );
 
   // 精确匹配或模糊匹配
   const exactMatch = resources.find(r => r.name === resourceName);
@@ -62,6 +70,7 @@ export async function resolveResource(params: {
   projectId: number;
   resourceId?: number;
   resourceName?: string;
+  allowedResourceIds?: number[];
 }): Promise<{
   id: number;
   markdownPath: string | null;
@@ -72,7 +81,16 @@ export async function resolveResource(params: {
     return null;
   }
 
+  const allowedSet =
+    params.allowedResourceIds !== undefined ? new Set(params.allowedResourceIds) : null;
+  if (allowedSet && allowedSet.size === 0) {
+    return null;
+  }
+
   if (typeof params.resourceId === "number") {
+    if (allowedSet && !allowedSet.has(params.resourceId)) {
+      return null;
+    }
     const resource = VibeLearningResourceTable.getResourceById(db, params.resourceId);
     if (resource && resource.projectId === params.projectId) {
       return {
@@ -84,7 +102,12 @@ export async function resolveResource(params: {
   }
 
   if (params.resourceName) {
-    return findResourceByName(params.mainDbName, params.projectId, params.resourceName);
+    return findResourceByName(
+      params.mainDbName,
+      params.projectId,
+      params.resourceName,
+      params.allowedResourceIds
+    );
   }
 
   return null;
@@ -95,6 +118,7 @@ export async function resolveReadableMarkdown(params: {
   projectId: number;
   resourceId?: number;
   resourceName?: string;
+  allowedResourceIds?: number[];
 }): Promise<{
   resource: {
     id: number;
@@ -132,22 +156,27 @@ export async function resolveReadableMarkdown(params: {
 
 export async function readMarkdownContent(params: {
   projectId: number;
-  resourceName: string;
+  resourceId?: number;
+  resourceName?: string;
   mainDbName: string;
+  allowedResourceIds?: number[];
 }): Promise<{
   success: boolean;
   content?: string;
   totalLines?: number;
+  resourceId?: number;
   resourceName?: string;
   error?: string;
 }> {
-  const { projectId, resourceName, mainDbName } = params;
+  const { projectId, resourceId, resourceName, mainDbName, allowedResourceIds } = params;
 
   try {
     const { resource, absolutePath } = await resolveReadableMarkdown({
       mainDbName,
       projectId,
+      resourceId,
       resourceName,
+      allowedResourceIds,
     });
 
     const content = await fs.readFile(absolutePath, "utf-8");
@@ -162,6 +191,7 @@ export async function readMarkdownContent(params: {
       success: true,
       content: truncatedContent,
       totalLines: lines.length,
+      resourceId: resource.id,
       resourceName: resource.name,
     };
   } catch (error) {
@@ -205,6 +235,7 @@ export async function readResourceLines(params: {
   mainDbName: string;
   startLine: number;
   endLine: number;
+  allowedResourceIds?: number[];
 }): Promise<{
   success: boolean;
   content?: string;
@@ -224,6 +255,7 @@ export async function readResourceLines(params: {
       projectId: params.projectId,
       resourceId: params.resourceId,
       resourceName: params.resourceName,
+      allowedResourceIds: params.allowedResourceIds,
     });
     const requestedStartLine = Math.max(1, Math.floor(startLine));
     const requestedEndLine = Math.max(requestedStartLine, Math.floor(endLine));
@@ -259,6 +291,7 @@ export async function readResourceRange(params: {
   mainDbName: string;
   startOffset: number;
   endOffset: number;
+  allowedResourceIds?: number[];
 }): Promise<{
   success: boolean;
   content?: string;
@@ -276,6 +309,7 @@ export async function readResourceRange(params: {
       projectId: params.projectId,
       resourceId: params.resourceId,
       resourceName: params.resourceName,
+      allowedResourceIds: params.allowedResourceIds,
     });
     const content = await fs.readFile(absolutePath, "utf-8");
     const range = clampRange(params.startOffset, params.endOffset, content.length);

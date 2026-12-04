@@ -165,7 +165,11 @@ function ResourceRow(props: ResourceRowProps) {
               icon={<RotateCw className="size-4" strokeWidth={1.75} />}
               onSelect={() => props.onReprocess(resource, status === "completed")}
             >
-              {status === "completed" ? t("resource.reindex") : t("resource.reprocess")}
+              {status === "completed" &&
+              resource.sourceType !== "note" &&
+              resource.sourceType !== "material"
+                ? t("resource.reindex")
+                : t("resource.reprocess")}
             </Menu.Item>
           )}
           {isDocument(resource) && (
@@ -247,6 +251,9 @@ export function ResourceGroup(props: ResourceGroupProps) {
 
   const handleReprocess = useMemoizedFn(async (resource: VLResource, indexOnly: boolean) => {
     const status = getStatus(resource.id);
+    // 笔记与摘录类资料的 Markdown 来自数据库实时内容，重处理必须走 full 重新导出再索引。
+    const forceFull = resource.sourceType === "note" || resource.sourceType === "material";
+    const useIndexOnly = !forceFull && (indexOnly || status === "need_index");
     try {
       const result = await addVLIndexTask({
         resourceId: resource.id,
@@ -255,13 +262,13 @@ export function ResourceGroup(props: ResourceGroupProps) {
         originalPath: resource.originalPath,
         resourceName: resource.name,
         markdownPath: resource.markdownPath || undefined,
-        type: indexOnly || status === "need_index" ? "index_only" : "full",
+        type: useIndexOnly ? "index_only" : "full",
       });
       if (!result.accepted && result.reason === "already_running") {
         toast.info(t("resource.busy"));
         return;
       }
-      toast.success(indexOnly ? t("resource.indexQueued") : t("resource.processQueued"));
+      toast.success(useIndexOnly ? t("resource.indexQueued") : t("resource.processQueued"));
       refreshStatus();
     } catch (error) {
       console.error("Reprocess failed:", error);

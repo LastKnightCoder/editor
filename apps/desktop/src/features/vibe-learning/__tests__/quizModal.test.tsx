@@ -148,12 +148,20 @@ describe("测验弹窗接线", () => {
         await act(async () => action("quiz.submit").click());
         await act(async () => action("quiz.previous").click());
         if (firstType === "boolean") expect(action("quiz.false").disabled).toBe(true);
+        else {
+          const inputs = document.querySelectorAll<HTMLInputElement>('[role="dialog"] input');
+          expect(inputs[0]?.value).toBe("hello");
+          expect(inputs[1]?.value).toBe("world");
+        }
         await act(async () => action("quiz.next").click());
         expect(button("选项 A").disabled).toBe(true);
         await act(async () => action("quiz.next").click());
         expect(action("quiz.submit").disabled).toBe(true);
         await act(async () => fill(document.querySelector('[role="dialog"] textarea'), "hello"));
         await act(async () => action("quiz.submit").click());
+        expect(action("quiz.finish").disabled).toBe(true);
+        await act(async () => action("quiz.markCorrect").click());
+        expect(action("quiz.finish").disabled).toBe(false);
         await act(async () => action("quiz.finish").click());
         expect(save).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -235,6 +243,70 @@ describe("测验弹窗接线", () => {
       await act(async () => root.unmount());
       host.remove();
       desktopLocaleSource.setLocale(originalLocale);
+    }
+  });
+
+  // 回归：问答题必须由用户自评对错，选择「没答对」时成绩计 0 分而非恒定满分。
+  it("问答题自评选择没答对时成绩按错题计分", async () => {
+    save.mockClear();
+    questions.set(31, [
+      {
+        id: 101,
+        quizSetId: 31,
+        type: "qa",
+        prompt: [],
+        detail: [],
+        data: { answer: "标准答案" },
+        tags: [],
+        difficulty: "standard",
+        sortOrder: 0,
+        createTime: 0,
+        updateTime: 0,
+      },
+    ]);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const action = (key: NotebookMessageKey) => {
+      const label = notebookTranslator.t(key);
+      const element = Array.from(document.querySelectorAll('[role="dialog"] button')).find(
+        item => item.textContent?.trim() === label
+      );
+      if (!(element instanceof HTMLButtonElement)) throw new Error(`未找到操作：${label}`);
+      return element;
+    };
+    try {
+      await act(async () =>
+        root.render(<QuizTestModal open quizSet={quiz(31, 9)} onClose={() => undefined} />)
+      );
+      const textarea = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea');
+      if (!textarea) throw new Error("未找到问答题输入框");
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+          textarea,
+          "随便填的"
+        );
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => action("quiz.submit").click());
+      expect(action("quiz.finish").disabled).toBe(true);
+      await act(async () => action("quiz.markWrong").click());
+      expect(action("quiz.finish").disabled).toBe(false);
+      await act(async () => action("quiz.finish").click());
+
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          projectId: 9,
+          quizSetId: 31,
+          correctCount: 0,
+          score: 0,
+          answers: [expect.objectContaining({ itemId: 101, isCorrect: false, score: 0 })],
+        })
+      );
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      questions.delete(31);
     }
   });
 });

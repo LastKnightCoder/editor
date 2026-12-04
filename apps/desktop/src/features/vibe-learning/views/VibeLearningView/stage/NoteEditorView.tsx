@@ -122,8 +122,13 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
   const [isArticle, setIsArticle] = useState(false);
   const [insertProjectModalOpen, setInsertProjectModalOpen] = useState(false);
 
-  // 标题是否有变化
+  // 标题与新建正文是否有未落库变化
   const titleChangedRef = useRef(false);
+  const contentDirtyRef = useRef(false);
+  const currentNoteRef = useRef<VLNote | null>(note);
+  const latestTitleRef = useRef(note?.title || "");
+  const latestContentRef = useRef<Descendant[]>(DEFAULT_CONTENT);
+  const saveInFlightRef = useRef<Promise<VLNote | null> | null>(null);
 
   // 是否是思维导图类型笔记
   const isMindMap = currentNote?.type === "mindmap";
@@ -193,18 +198,28 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
         if (note) {
           // 编辑现有笔记
           setTitle(note.title);
+          latestTitleRef.current = note.title;
           setCurrentNote(note);
+          currentNoteRef.current = note;
           setContentId(note.contentId);
+          titleChangedRef.current = false;
+          contentDirtyRef.current = false;
           const contentData = await getContentById(note.contentId);
           if (contentData) {
             setContent(contentData.content);
+            latestContentRef.current = contentData.content;
           }
         } else {
           // 新建笔记
           setTitle("");
+          latestTitleRef.current = "";
           setCurrentNote(null);
+          currentNoteRef.current = null;
           setContentId(null);
+          titleChangedRef.current = false;
+          contentDirtyRef.current = false;
           setContent(DEFAULT_CONTENT);
+          latestContentRef.current = DEFAULT_CONTENT;
         }
       } catch (error) {
         console.error("Failed to load note content:", error);
@@ -216,69 +231,110 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
     loadContent();
   }, [note]);
 
-  // 仅处理 VLNote 的 title 更新和新建笔记
-  const saveNote = useMemoizedFn(async () => {
-    if (!titleChangedRef.current && currentNote) return currentNote;
+  // 处理 VLNote 的 title 更新和新建笔记（去重并发保存，避免退出/失焦重复创建）
+  const saveNote = useMemoizedFn(async (): Promise<VLNote | null> => {
+    if (saveInFlightRef.current) {
+      return saveInFlightRef.current;
+    }
 
-    setSaving(true);
-    try {
-      const count = getContentLength(content);
-      const autoTitle = title || getEditorText(content, 20) || "无标题笔记";
+    const activeNote = currentNoteRef.current;
+    const nextTitle = latestTitleRef.current;
+    const nextContent = latestContentRef.current;
+    const hasTitleChange = titleChangedRef.current;
+    const hasUnsavedNewContent = !activeNote && contentDirtyRef.current;
 
-      if (currentNote && contentId) {
-        let latestNote = currentNote;
-        if (title !== currentNote.title) {
-          const updated = await updateVLNote({
-            id: currentNote.id,
+    if (!hasTitleChange && !hasUnsavedNewContent && activeNote) return activeNote;
+
+    const count = getContentLength(nextContent);
+    const hasNonEmptyDraft =
+      nextTitle.trim().length > 0 || count > 0 || getEditorText(nextContent, 1).trim().length > 0;
+    if (!activeNote && !hasNonEmptyDraft) {
+      titleChangedRef.current = false;
+      contentDirtyRef.current = false;
+      return null;
+    }
+
+    const run = (async () => {
+      setSaving(true);
+      try {
+        const autoTitle =
+          nextTitle.trim() || getEditorText(nextContent, 20).trim() || t("common.untitledNote");
+
+        if (activeNote && activeNote.contentId) {
+          let latestNote = activeNote;
+          if (nextTitle !== activeNote.title) {
+            const updated = await updateVLNote({
+              id: activeNote.id,
+              title: autoTitle,
+            });
+            if (updated) {
+              currentNoteRef.current = updated;
+              setCurrentNote(updated);
+              latestNote = updated;
+              onNoteChanged?.();
+            }
+          }
+          titleChangedRef.current = false;
+          return latestNote;
+        } else {
+          const newContentId = await createContent(nextContent, count);
+          if (!newContentId) {
+            throw new Error("Failed to create content");
+          }
+          setContentId(newContentId);
+
+          const newNote = await createVLNote({
+            projectId,
+            contentId: newContentId,
             title: autoTitle,
           });
-          if (updated) {
-            setCurrentNote(updated);
-            latestNote = updated;
-            onNoteChanged?.();
-          }
+          currentNoteRef.current = newNote;
+          setCurrentNote(newNote);
+          latestTitleRef.current = newNote.title;
+          setTitle(newNote.title);
+          onNoteSaved(newNote);
+          titleChangedRef.current = false;
+          contentDirtyRef.current = false;
+          return newNote;
         }
-        titleChangedRef.current = false;
-        return latestNote;
-      } else {
-        const newContentId = await createContent(content, count);
-        if (!newContentId) {
-          throw new Error("Failed to create content");
-        }
-        setContentId(newContentId);
-
-        const newNote = await createVLNote({
-          projectId,
-          contentId: newContentId,
-          title: autoTitle,
-        });
-        setCurrentNote(newNote);
-        setTitle(newNote.title);
-        onNoteSaved(newNote);
-        titleChangedRef.current = false;
-        return newNote;
+      } catch (error) {
+        console.error("Failed to save note:", error);
+        toast.error(t("note.saveFailed"));
+        return null;
+      } finally {
+        setSaving(false);
+        saveInFlightRef.current = null;
       }
-    } catch (error) {
-      console.error("Failed to save note:", error);
-      toast.error(t("note.saveFailed"));
-      return null;
-    } finally {
-      setSaving(false);
-    }
+    })();
+
+    saveInFlightRef.current = run;
+    return run;
   });
 
-  // 组件卸载时保存标题
+  // 组件卸载时保存未落库的标题或新建笔记正文
   useUnmount(() => {
-    if (titleChangedRef.current) {
-      saveNote();
+    if (titleChangedRef.current || (!currentNoteRef.current && contentDirtyRef.current)) {
+      void saveNote();
     }
   });
 
   const handleContentChange = useMemoizedFn((newContent: Descendant[]) => {
+    latestContentRef.current = newContent;
     setContent(newContent);
+    if (!currentNoteRef.current) {
+      contentDirtyRef.current =
+        getContentLength(newContent) > 0 || getEditorText(newContent, 1).trim().length > 0;
+    }
+  });
+
+  const handleEditorBlur = useMemoizedFn(() => {
+    if (!currentNoteRef.current && contentDirtyRef.current) {
+      void saveNote();
+    }
   });
 
   const handleTitleChange = useMemoizedFn((e: React.ChangeEvent<HTMLInputElement>) => {
+    latestTitleRef.current = e.target.value;
     setTitle(e.target.value);
     titleChangedRef.current = true;
   });
@@ -542,29 +598,32 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
         captureTarget.style.background = computed.backgroundColor || "#ffffff";
       }
 
-      // 等待遮罩层/布局更新，避免截图内容不完整
-      await new Promise<void>(resolve => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-      });
+      let blob: Blob;
+      try {
+        // 等待遮罩层/布局更新，避免截图内容不完整
+        await new Promise<void>(resolve => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
 
-      const blob = await captureBlobWithSnapdom(captureTarget, {
-        dpr: window.devicePixelRatio || 2,
-        type: "png",
-        quality: 0.95,
-        filter: element => {
-          const el = element as HTMLElement | null;
-          return !el?.hasAttribute?.("data-export-mask");
-        },
-        filterMode: "hide",
-      });
-
-      captureTarget.style.width = originalStyle.width;
-      captureTarget.style.height = originalStyle.height;
-      captureTarget.style.maxHeight = originalStyle.maxHeight;
-      captureTarget.style.overflow = originalStyle.overflow;
-      captureTarget.style.transform = originalStyle.transform;
-      captureTarget.style.transformOrigin = originalStyle.transformOrigin;
-      captureTarget.style.background = originalStyle.background;
+        blob = await captureBlobWithSnapdom(captureTarget, {
+          dpr: window.devicePixelRatio || 2,
+          type: "png",
+          quality: 0.95,
+          filter: element => {
+            const el = element as HTMLElement | null;
+            return !el?.hasAttribute?.("data-export-mask");
+          },
+          filterMode: "hide",
+        });
+      } finally {
+        captureTarget.style.width = originalStyle.width;
+        captureTarget.style.height = originalStyle.height;
+        captureTarget.style.maxHeight = originalStyle.maxHeight;
+        captureTarget.style.overflow = originalStyle.overflow;
+        captureTarget.style.transform = originalStyle.transform;
+        captureTarget.style.transformOrigin = originalStyle.transformOrigin;
+        captureTarget.style.background = originalStyle.background;
+      }
 
       const filename = `${sanitizeFileName(title, "思维导图")}.png`;
       downloadBlob(blob, filename);
@@ -741,7 +800,7 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
         ];
 
   const handleBack = useMemoizedFn(async () => {
-    if (titleChangedRef.current) {
+    if (titleChangedRef.current || (!currentNoteRef.current && contentDirtyRef.current)) {
       await saveNote();
     }
     onBack();
@@ -917,6 +976,7 @@ const NoteEditorView = memo((props: NoteEditorViewProps) => {
                   ref={editorRef}
                   initValue={content}
                   onChange={handleContentChange}
+                  onBlur={handleEditorBlur}
                   readonly={false}
                   editingContext={{ entityType: "vl-note", entityId: currentNote?.id }}
                 />

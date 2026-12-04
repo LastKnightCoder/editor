@@ -177,8 +177,9 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
   // Tab 状态
   const [activeTab, setActiveTab] = useState<TabType>("file");
 
-  // 文件上传状态
-  const [uploading, setUploading] = useState(false);
+  // 文件上传状态（多文件并发时按计数统计，避免首个文件完成就提前解锁）
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const uploading = uploadingCount > 0;
   const [uploadedFiles, setUploadedFiles] = useState<string[]>([]);
 
   // 网址剪藏状态
@@ -286,7 +287,7 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
   // 重置状态
   const resetState = useMemoizedFn(() => {
     setActiveTab(initialTab);
-    setUploading(false);
+    setUploadingCount(0);
     setUploadedFiles([]);
     setUrl("");
     setResourceTitle("");
@@ -375,7 +376,7 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
 
   // 文件上传处理
   const handleUpload = useMemoizedFn(async (file: File) => {
-    setUploading(true);
+    setUploadingCount(count => count + 1);
     try {
       // 1. 上传到云存储
       const uploadedUrl = await uploadResource(file);
@@ -408,7 +409,7 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
       });
 
       setUploadedFiles(prev => [...prev, file.name]);
-      toast.success(`上传成功: ${file.name}`);
+      toast.success(t("resource.uploadSuccess", { name: file.name }));
       onSuccess();
     } catch (error) {
       console.error("Upload failed:", error);
@@ -420,7 +421,7 @@ const AddResourceModal = memo((props: AddResourceModalProps) => {
         })
       );
     } finally {
-      setUploading(false);
+      setUploadingCount(count => Math.max(0, count - 1));
     }
 
     return false; // 阻止默认上传行为

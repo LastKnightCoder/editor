@@ -29,9 +29,14 @@ export async function searchContent(
     mainDbName: string;
     query: string;
     limit?: number;
+    resourceIds?: number[];
   }
 ): Promise<VLSearchResult[]> {
-  const { projectId, mainDbName, query, limit = 5 } = params;
+  const { projectId, mainDbName, query, limit = 5, resourceIds } = params;
+
+  if (resourceIds && resourceIds.length === 0) {
+    return [];
+  }
 
   log.info(
     `[VibeLearningIndexQueue] Searching content: projectId=${projectId}, query="${query}", limit=${limit}`
@@ -55,6 +60,7 @@ export async function searchContent(
       context: {
         projectId,
         mainDbName,
+        ...(resourceIds !== undefined ? { resourceIds } : {}),
         vector: embeddingConfig
           ? {
               distance: embeddingConfig.distance,
@@ -136,6 +142,7 @@ export async function grepContent(params: {
   isRegex?: boolean;
   ignoreCase?: boolean;
   limit?: number;
+  resourceIds?: number[];
 }): Promise<{
   success: boolean;
   query: string;
@@ -173,10 +180,21 @@ export async function grepContent(params: {
       };
     }
 
+    const allowedSet = params.resourceIds !== undefined ? new Set(params.resourceIds) : null;
+    if (allowedSet && allowedSet.size === 0) {
+      return {
+        success: true,
+        query,
+        results: [],
+      };
+    }
+
     const resources = VibeLearningResourceTable.getResourcesByProjectId(
       db,
       params.projectId
-    ).filter(resource => Boolean(resource.markdownPath));
+    ).filter(
+      resource => Boolean(resource.markdownPath) && (!allowedSet || allowedSet.has(resource.id))
+    );
     const pathToResource = new Map<string, { id: number; name: string; markdownPath: string }>();
     const filePaths = resources.map(resource => {
       const markdownPath = resource.markdownPath as string;
@@ -212,7 +230,8 @@ export async function grepContent(params: {
     if (params.ignoreCase) {
       args.push("--ignore-case");
     }
-    args.push(query, ...filePaths);
+    // 用 -- 终止选项解析，避免以 "-" 开头的查询被 ripgrep 当成命令行标志
+    args.push("--", query, ...filePaths);
 
     const child = spawn(ripgrepBinaryPath, args, {
       stdio: ["ignore", "pipe", "pipe"],

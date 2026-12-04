@@ -185,6 +185,20 @@ export default class VibeLearningResourceTable {
     return resource;
   }
 
+  static getNoteResourcesByContentId(db: Database.Database, contentId: number): VLResource[] {
+    const stmt = db.prepare(
+      `
+        SELECT *
+        FROM vibe_learning_resources
+        WHERE source_type = 'note'
+          AND original_path = ?
+        ORDER BY create_time DESC
+      `
+    );
+    const records = stmt.all(`note://${contentId}`) as VLResourceRecord[];
+    return records.map(record => this.parseResource(record));
+  }
+
   static getNoteResourceByContentId(
     db: Database.Database,
     projectId: number,

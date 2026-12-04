@@ -487,7 +487,11 @@ async function executeInner(
   const commands = commandsFor(input.mainDbName);
   const writer = createWriter(taskId);
   const store = useVLTaskStore.getState;
-  const tool = createUnifiedVibeLearningTool(input.projectId, input.mainDbName);
+  const tool = createUnifiedVibeLearningTool(
+    input.projectId,
+    input.mainDbName,
+    input.resourceIds.length > 0 ? { allowedResourceIds: input.resourceIds } : undefined
+  );
   const taskTools = [tool, ...(runtime.ppt?.workspace.tools ?? [])];
   let liveSaved = "";
   let liveTimer: ReturnType<typeof setInterval> | null = null;
@@ -677,7 +681,15 @@ async function executeInner(
           executeToolCall: async (call, options) => {
             const selected = taskTools.find(item => item.name === call.function.name);
             if (!selected) return null;
-            const args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+            let args: Record<string, unknown>;
+            try {
+              args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+            } catch (error) {
+              return {
+                content: `工具参数不是合法 JSON：${error instanceof Error ? error.message : String(error)}`,
+                isParameterError: true,
+              };
+            }
             const result = await selected.executor(args, {
               toolName: selected.name,
               toolCallId: call.id,

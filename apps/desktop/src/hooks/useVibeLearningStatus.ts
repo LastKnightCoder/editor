@@ -50,19 +50,30 @@ const useIndexingStatus = (resourceIds?: number[]) => {
       );
       const status = normalizeQueueStatus(data.status);
       setFailureMap(prev => {
-        const next = new Map(prev);
-        if (status === "failed" && data.error)
+        const current = prev.get(data.resourceId);
+        if (status === "failed" && data.error) {
+          if (current?.error === data.error && current?.needsAssets === data.needsAssets) {
+            return prev;
+          }
+          const next = new Map(prev);
           next.set(data.resourceId, { error: data.error, needsAssets: data.needsAssets });
-        else next.delete(data.resourceId);
+          return next;
+        }
+        if (!current) return prev;
+        const next = new Map(prev);
+        next.delete(data.resourceId);
         return next;
       });
       setStatusMap(prev => {
-        const next = new Map(prev);
         if (status === null) {
+          if (!prev.has(data.resourceId)) return prev;
+          const next = new Map(prev);
           next.delete(data.resourceId);
-        } else {
-          next.set(data.resourceId, status);
+          return next;
         }
+        if (prev.get(data.resourceId) === status) return prev;
+        const next = new Map(prev);
+        next.set(data.resourceId, status);
         return next;
       });
 
@@ -113,6 +124,14 @@ const useIndexingStatus = (resourceIds?: number[]) => {
           }));
 
         setStatusMap(prev => {
+          let changed = false;
+          for (const { resourceId, status } of items) {
+            if (status ? prev.get(resourceId) !== status : prev.has(resourceId)) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) return prev;
           const next = new Map(prev);
           for (const { resourceId, status } of items) {
             if (status) {

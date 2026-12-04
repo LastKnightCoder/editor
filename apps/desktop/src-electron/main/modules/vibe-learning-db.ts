@@ -548,7 +548,8 @@ class VibeLearningDBManager implements Module {
     mainDbName: string,
     projectId: number,
     query: string,
-    limit = 10
+    limit = 10,
+    resourceIds?: number[]
   ): Array<{
     resourceId: number;
     chunkIndex: number;
@@ -556,17 +557,32 @@ class VibeLearningDBManager implements Module {
     rank?: number;
   }> {
     try {
+      if (resourceIds && resourceIds.length === 0) {
+        return [];
+      }
       const db = this.getDatabase(mainDbName, projectId);
 
+      const scopedIds = resourceIds
+        ? Array.from(new Set(resourceIds.filter(id => Number.isInteger(id) && id > 0)))
+        : null;
+      if (scopedIds && scopedIds.length === 0) {
+        return [];
+      }
+
+      const whereResource = scopedIds
+        ? ` AND resource_id IN (${scopedIds.map(() => "?").join(", ")})`
+        : "";
       const stmt = db.prepare(`
         SELECT resource_id, chunk_index, content, rank
         FROM vl_content_fts
-        WHERE vl_content_fts MATCH ?
+        WHERE vl_content_fts MATCH ?${whereResource}
         ORDER BY rank
         LIMIT ?
       `);
 
-      const results = stmt.all(query, limit) as Array<{
+      const results = (
+        scopedIds ? stmt.all(query, ...scopedIds.map(String), limit) : stmt.all(query, limit)
+      ) as Array<{
         resource_id: string;
         chunk_index: number;
         content: string;
@@ -662,7 +678,8 @@ class VibeLearningDBManager implements Module {
     projectId: number,
     queryEmbedding: number[],
     limit = 10,
-    maxDistance = 0.6
+    maxDistance = 0.6,
+    resourceIds?: number[]
   ): Array<{
     resourceId: number;
     chunkIndex: number;
@@ -670,8 +687,17 @@ class VibeLearningDBManager implements Module {
     distance: number;
   }> {
     try {
+      const allowedSet = resourceIds
+        ? new Set(resourceIds.filter(id => Number.isInteger(id) && id > 0))
+        : null;
+      if (allowedSet && allowedSet.size === 0) {
+        return [];
+      }
+
       const db = this.getDatabase(mainDbName, projectId);
 
+      // sqlite-vec 虚拟表 KNN 查询不支持普通 IN 预过滤，按范围过滤时放大 k 后再截断
+      const fetchLimit = allowedSet ? Math.min(Math.max(limit * 5, 50), 400) : limit;
       const stmt = db.prepare(`
         SELECT resource_id, chunk_index, content, distance
         FROM vl_vec_documents
@@ -683,7 +709,7 @@ class VibeLearningDBManager implements Module {
       const results = stmt.all(
         maxDistance,
         JSON.stringify(queryEmbedding),
-        BigInt(limit)
+        BigInt(fetchLimit)
       ) as Array<{
         resource_id: number;
         chunk_index: number;
@@ -691,7 +717,11 @@ class VibeLearningDBManager implements Module {
         distance: number;
       }>;
 
-      return results.map(r => ({
+      const filtered = allowedSet
+        ? results.filter(r => allowedSet.has(r.resource_id)).slice(0, limit)
+        : results;
+
+      return filtered.map(r => ({
         resourceId: r.resource_id,
         chunkIndex: r.chunk_index,
         content: r.content,

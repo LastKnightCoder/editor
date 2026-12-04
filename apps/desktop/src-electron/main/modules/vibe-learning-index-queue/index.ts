@@ -4,6 +4,9 @@ import { runLibraryRequest } from "../../services/library-storage/request";
 import { libraryExecution, libraryRegistry } from "../../services/library-storage/host";
 import log from "electron-log";
 import { libraryMediaCache } from "../library-media-cache";
+import databaseModule from "../database";
+import { onContentWritten } from "../content-events";
+import VibeLearningResourceTable from "../tables/vibe-learning-resource";
 import type { Module } from "../../types/module";
 import type {
   TaskProgress,
@@ -88,6 +91,7 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
 
   // 缓存图片描述配置
   cachedImageDescriptionConfig: ImageDescriptionConfig | null | undefined = undefined;
+  private noteSyncTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor() {
     super();
@@ -196,7 +200,16 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
     // 读取 Markdown 完整内容
     ipcMain.handle(
       "vl-read-markdown-content",
-      async (_event, params: { projectId: number; resourceName: string; mainDbName: string }) => {
+      async (
+        _event,
+        params: {
+          projectId: number;
+          resourceId?: number;
+          resourceName?: string;
+          mainDbName: string;
+          allowedResourceIds?: number[];
+        }
+      ) => {
         return this.readMarkdownContent(params);
       }
     );
@@ -229,6 +242,7 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
           mainDbName: string;
           startLine: number;
           endLine: number;
+          allowedResourceIds?: number[];
         }
       ) => {
         return this.readResourceLines(params);
@@ -246,6 +260,7 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
           mainDbName: string;
           startOffset: number;
           endOffset: number;
+          allowedResourceIds?: number[];
         }
       ) => {
         return this.readResourceRange(params);
@@ -263,6 +278,7 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
           isRegex?: boolean;
           ignoreCase?: boolean;
           limit?: number;
+          resourceIds?: number[];
         }
       ) => {
         return this.grepContent(params);
@@ -303,7 +319,49 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
       }
     );
 
+    // 原笔记正文更新后防抖同步 Notebook 里的关联笔记资料，避免阅读区实时内容与检索快照漂移
+    onContentWritten(({ dbName, contentId, action }) => {
+      if (action !== "update") return;
+      this.scheduleNoteResourceSync(dbName, contentId);
+    });
+
     log.info("[VibeLearningIndexQueue] Module initialized");
+  }
+
+  private scheduleNoteResourceSync(mainDbName: string, contentId: number): void {
+    const key = `${mainDbName}:${contentId}`;
+    const existing = this.noteSyncTimers.get(key);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.noteSyncTimers.delete(key);
+      try {
+        const db = databaseModule.getDatabase(mainDbName);
+        if (!db?.open) return;
+        const linked = VibeLearningResourceTable.getNoteResourcesByContentId(db, contentId);
+        if (linked.length === 0) return;
+        const connectionId = databaseModule.commandConnection(mainDbName).connectionId;
+        for (const resource of linked) {
+          this.addTask({
+            resourceId: resource.id,
+            projectId: resource.projectId,
+            mainDbName,
+            connectionId,
+            originalPath: resource.originalPath,
+            resourceName: resource.name,
+            markdownPath: resource.markdownPath || undefined,
+            type: "full",
+            replaceRunning: true,
+          });
+        }
+      } catch (error) {
+        log.warn(
+          "[VibeLearningIndexQueue] 笔记变更同步资料索引失败",
+          { mainDbName, contentId },
+          error
+        );
+      }
+    }, 2500);
+    this.noteSyncTimers.set(key, timer);
   }
 
   isTaskStale(
@@ -507,12 +565,15 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
 
   readMarkdownContent(params: {
     projectId: number;
-    resourceName: string;
+    resourceId?: number;
+    resourceName?: string;
     mainDbName: string;
+    allowedResourceIds?: number[];
   }): Promise<{
     success: boolean;
     content?: string;
     totalLines?: number;
+    resourceId?: number;
     resourceName?: string;
     error?: string;
   }> {
@@ -544,6 +605,7 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
     mainDbName: string;
     startLine: number;
     endLine: number;
+    allowedResourceIds?: number[];
   }): Promise<{
     success: boolean;
     content?: string;
@@ -565,6 +627,7 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
     mainDbName: string;
     startOffset: number;
     endOffset: number;
+    allowedResourceIds?: number[];
   }): Promise<{
     success: boolean;
     content?: string;
@@ -606,6 +669,7 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
     mainDbName: string;
     query: string;
     limit?: number;
+    resourceIds?: number[];
   }): Promise<VLSearchResult[]> {
     return searchContent(this, params);
   }
@@ -617,6 +681,7 @@ export class VibeLearningIndexQueue extends EventEmitter implements Module {
     isRegex?: boolean;
     ignoreCase?: boolean;
     limit?: number;
+    resourceIds?: number[];
   }): Promise<{
     success: boolean;
     query: string;

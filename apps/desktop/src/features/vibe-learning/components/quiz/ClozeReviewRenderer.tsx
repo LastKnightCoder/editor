@@ -8,6 +8,7 @@ interface ClozeReviewRendererProps {
   revealed: boolean;
   isDark: boolean;
   interactive?: boolean;
+  values?: Record<string, string>;
   onBlankChange?: (blankId: string, value: string) => void;
 }
 
@@ -56,10 +57,12 @@ const ClozeReviewRenderer = ({
   revealed,
   isDark,
   interactive = true,
+  values,
   onBlankChange,
 }: ClozeReviewRendererProps) => {
   const { t } = useNotebookI18n();
-  const [userAnswers, setUserAnswers] = useState<Record<string, string>>({});
+  const [internalAnswers, setInternalAnswers] = useState<Record<string, string>>({});
+  const userAnswers = values ?? internalAnswers;
 
   // Slate 节点的最小递归形状：渲染只读 type/text/children 三类字段
   // Slate 节点的最小递归形状：渲染只读 type/text/children 三类字段
@@ -85,10 +88,12 @@ const ClozeReviewRenderer = ({
             value={userAnswer}
             onChange={e => {
               const newValue = e.target.value;
-              setUserAnswers(prev => ({
-                ...prev,
-                [element.blankId]: newValue,
-              }));
+              if (values === undefined) {
+                setInternalAnswers(prev => ({
+                  ...prev,
+                  [element.blankId]: newValue,
+                }));
+              }
               onBlankChange?.(element.blankId, newValue);
             }}
             disabled={revealed || !interactive}
