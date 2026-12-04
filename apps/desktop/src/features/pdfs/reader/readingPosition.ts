@@ -36,7 +36,11 @@ export function readStagePosition(
   };
 }
 
-export function restoreStagePosition(stage: StageCapability, position: ReadingPosition) {
+export function restoreStagePosition(
+  stage: StageCapability,
+  position: ReadingPosition,
+  behavior: "instant" | "smooth" = "instant"
+) {
   const pageIndex = Math.max(0, Math.min(stage.getPageCount() - 1, position.page - 1));
   if (position.viewRotation !== undefined && stage.getViewRotation() !== position.viewRotation) {
     stage.setViewRotation(position.viewRotation);
@@ -45,9 +49,9 @@ export function restoreStagePosition(stage: StageCapability, position: ReadingPo
     stage.reveal(pageIndex, {
       rect: { x: position.x ?? 0, y: position.y, width: 0, height: 0 },
       align: { x: position.x === undefined ? "keep" : "start", y: "start" },
-      behavior: "instant",
+      behavior,
     });
-  } else stage.goToPage(pageIndex, { behavior: "instant" });
+  } else stage.goToPage(pageIndex, { behavior });
 }
 
 const MAX_ENTRIES = 300;

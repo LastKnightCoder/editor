@@ -35,6 +35,8 @@ export interface ReaderContextValue {
   flashPin: number | null;
   /** 引用跳转闪烁 */
   flash: PageHighlight | null;
+  /** 内链跳转落地行指示（PDF 点坐标 y） */
+  landingFlash: { pageIndex: number; y: number } | null;
   snapshot: { pageIndex: number; rect: PdfOriginRect } | null;
   canAsk: boolean;
   newStyle: "highlight" | "underline";

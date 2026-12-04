@@ -106,6 +106,7 @@ export function PageLayer({ pageIndex, scale, width }: PageLayerProps) {
   const bookmarked = reader.bookmarkedPages.has(pageNumber);
   const overlay = reader.overlay;
   const flash = reader.flash?.pageIndex === pageIndex ? reader.flash : null;
+  const landingFlash = reader.landingFlash?.pageIndex === pageIndex ? reader.landingFlash : null;
   const snapshot = reader.snapshot?.pageIndex === pageIndex ? reader.snapshot : null;
   const marginOpen = reader.marginWidth > 0;
   // 页边展开时写笔记卡由页边承载
@@ -143,6 +144,18 @@ export function PageLayer({ pageIndex, scale, width }: PageLayerProps) {
           style={scaled(rect, scale)}
         />
       ))}
+      {landingFlash && (
+        <div
+          aria-hidden
+          className="bg-accent-soft pointer-events-none absolute inset-x-3 rounded-[4px]"
+          style={{
+            top: Math.max(0, landingFlash.y * scale - 4),
+            height: Math.max(22, Math.round(18 * scale)),
+          }}
+        >
+          <span className="bg-accent absolute inset-y-1 left-0 w-[3px] rounded-full" />
+        </div>
+      )}
       {snapshot && (
         <div
           className="bg-info/10 absolute border border-dashed border-current"

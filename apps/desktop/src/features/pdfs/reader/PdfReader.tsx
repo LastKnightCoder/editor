@@ -9,6 +9,7 @@ import { useMemo, useRef } from "react";
 import { useMemoizedFn } from "ahooks";
 import { annotationPlugin } from "@embedpdf/react/annotation";
 import { interactionPlugin } from "@embedpdf/react/interaction";
+import { linkPlugin } from "@embedpdf/react/link";
 import { outlinePlugin } from "@embedpdf/react/outline";
 import { renderPlugin } from "@embedpdf/react/render";
 import {
@@ -78,6 +79,7 @@ function buildPlugins(): AnyPlugin[] {
       editable: false,
       afterCreate: { select: false, tool: "default", editText: false },
     }),
+    linkPlugin(),
     searchPlugin(),
     outlinePlugin(),
     annotationHistoryPlugin(),

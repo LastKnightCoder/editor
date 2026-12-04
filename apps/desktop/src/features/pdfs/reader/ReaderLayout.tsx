@@ -14,13 +14,21 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
+import type { PageRef } from "@embedpdf/engine";
 import { Anchored } from "@embedpdf/react/anchored";
 import { AnnotationLayer, useAnnotation } from "@embedpdf/react/annotation";
 import { useInteraction, useInteractionState } from "@embedpdf/react/interaction";
+import { useLink, type Link } from "@embedpdf/react/link";
 import { useOutline, useOutlineState } from "@embedpdf/react/outline";
 import { RenderLayer, SnapshotLayer, usePictureState, useRender } from "@embedpdf/react/render";
 import { usePageList, type PageContextValue } from "@embedpdf/react/runtime";
-import { SearchLayer, useSearch, useSearchHits, useSearchState } from "@embedpdf/react/search";
+import {
+  SearchLayer,
+  useSearch,
+  useSearchHits,
+  useSearchState,
+  type SearchHit,
+} from "@embedpdf/react/search";
 import {
   SelectionClipboard,
   SelectionLayer,
@@ -37,8 +45,9 @@ import {
   useStageState,
 } from "@embedpdf/react/stage";
 import { cn, isEditableTarget, toast } from "@tau/ui";
-import { searchPdfContent, showInFolder } from "@/commands";
+import { openExternal, searchPdfContent, showInFolder } from "@/commands";
 import { useFindOwner } from "@/components/GlobalFindBar/findOwner";
+import { openWebInDock } from "@/features/web/openInDock";
 import { uploadResource } from "@/hooks/useUploadResource";
 import { useOverlayDismiss } from "@/page/PageProvider";
 import { convertMaterialToCard } from "@/services/material-to-card";
@@ -63,10 +72,14 @@ import { FindBar, type FindMode, type FindResultRow } from "./components/FindBar
 import { FloatToolbar } from "./components/FloatToolbar";
 import { Hud } from "./components/Hud";
 import { LeftPanel } from "./components/LeftPanel";
+import { ExternalLinkPill, LinkPreviewCard } from "./components/LinkPreviewCard";
 import { MarginColumn } from "./components/MarginColumn";
 import { PageLayer } from "./components/PageLayer";
+import { PdfLinkLayer } from "./components/PdfLinkLayer";
 import { bookmarkPage, useReaderAnnotations, useReaderBookmarks, type usePdfIndex } from "./data";
 import { boxToOriginRect } from "./engineAdapter";
+import { EMPTY_JUMP_HISTORY, classifyLinkUri, nextJump, previousJump } from "./jumpHistory";
+import { createJumpNavigation } from "./jumpNavigation";
 import { activeOutlineKey, outlineRowsFromEngine } from "./outline";
 import { nightPaper, paperPalette, samplePaperColor, type Rgb } from "./paper";
 import {
@@ -80,6 +93,7 @@ import {
 } from "./readerContext";
 import { useReaderPrefs } from "./readerPrefs";
 import { readStagePosition, restoreStagePosition, type ReadingPosition } from "./readingPosition";
+import { useLinkPreview } from "./useLinkPreview";
 import { useAnnotationSync } from "./useAnnotationSync";
 import { createReaderInteraction, type ReaderSnapshot } from "./readerInteraction";
 
@@ -108,14 +122,13 @@ export interface ReaderLayoutProps {
 }
 
 const FLASH_MS = 2200;
+const LANDING_FLASH_MS = 1800;
 /** 还原阅读位置后，这段时间内的滚动不记、缩放变化跟着重新对齐 */
 const RESTORE_SETTLE_MS = 600;
 const KEYWORD_DEBOUNCE_MS = 250;
 const MARGIN_MIN_PX = 220;
 const MARGIN_MAX_PX = 300;
 const MARGIN_DEFAULT_PX = 260;
-
-const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
 
 async function uploadBlob(blob: Blob, name: string): Promise<string> {
   const url = await uploadResource(new File([blob], name, { type: blob.type || "image/png" }));
@@ -166,6 +179,7 @@ export function ReaderLayout({
   const [handTool, setHandTool] = useState(false);
   const interaction = useInteraction();
   const activeToolId = useInteractionState(state => state.activeToolId);
+  const linkCap = useLink();
   const search = useSearch();
   const outlineCap = useOutline();
   const outlineItems = useOutlineState(state => state.items);
@@ -305,8 +319,9 @@ export function ReaderLayout({
   const [pinned, setPinned] = useState<number | null>(null);
   const [flashPin, setFlashPin] = useState<number | null>(null);
   const [flash, setFlash] = useState<PageHighlight | null>(null);
+  const [landingFlash, setLandingFlash] = useState<{ pageIndex: number; y: number } | null>(null);
   const [activeRecordId, setActiveRecordId] = useState<number | null>(null);
-
+  const [jumpHistory, setJumpHistory] = useState(EMPTY_JUMP_HISTORY);
   // 页边收起时页边草稿没有承载处，直接丢弃
   useEffect(() => {
     if (!marginActive) setNoteTarget(current => (current?.objectId === null ? null : current));
@@ -329,7 +344,105 @@ export function ReaderLayout({
   useOverlayDismiss(() => setOverlay(null), overlay !== null);
   useOverlayDismiss(() => setPinned(null), pinned !== null);
 
-  /* ───────── 跳转 ───────── */
+  /* ───────── 跳转与返回历史栈 ───────── */
+
+  const sectionTitleOfPage = useMemoizedFn((pageNumber: number): string | undefined => {
+    const key = activeOutlineKey(outline, pageNumber);
+    const row = key ? outline.find(item => item.key === key) : undefined;
+    return row && !row.titleMissing ? row.title : undefined;
+  });
+
+  const triggerLandingFlash = useMemoizedFn((pageIndex: number, y: number) => {
+    const next = { pageIndex, y };
+    setLandingFlash(next);
+    later(() => setLandingFlash(current => (current === next ? null : current)), LANDING_FLASH_MS);
+  });
+
+  const handleCitationHit = useMemoizedFn((pageIndex: number, hit: SearchHit) => {
+    const rects = hit.segments.map(segment => boxToOriginRect(segment.rect));
+    setFlash({ pageIndex, rects });
+    later(() => setFlash(current => (current?.rects === rects ? null : current)), FLASH_MS);
+  });
+  const jumpNavigation = useMemo(
+    () =>
+      createJumpNavigation({
+        stage,
+        search,
+        pageIndices: () => pageIndexByObjNumRef.current,
+        sectionTitle: sectionTitleOfPage,
+        onHistoryChange: setJumpHistory,
+        onCitationHit: handleCitationHit,
+        onDestination: triggerLandingFlash,
+      }),
+    [stage, search, sectionTitleOfPage, handleCitationHit, triggerLandingFlash]
+  );
+  useEffect(() => jumpNavigation.cancel, [jumpNavigation]);
+  const {
+    record: recordJump,
+    back: handleJumpBack,
+    forward: handleJumpForward,
+    toDestination: jumpToDestination,
+    toCitation: navigateToTarget,
+  } = jumpNavigation;
+
+  const {
+    preview: linkPreview,
+    setPreview: setLinkPreview,
+    externalHint: extHint,
+    setExternalHint: setExtHint,
+    enter: handleLinkHoverEnter,
+    leave: handleLinkHoverLeave,
+    clearTimers: clearHoverTimers,
+  } = useLinkPreview({
+    link: linkCap,
+    activeToolId,
+    pageIndexOf: page => pageIndexByObjNumRef.current.get(page.objectNumber),
+    sectionTitle: sectionTitleOfPage,
+  });
+
+  const handleLinkActivate = useMemoizedFn(
+    (_pageRef: PageRef, item: Link, modifiers: { external: boolean }) => {
+      clearHoverTimers();
+      setExtHint(null);
+      setLinkPreview(current => (current?.pinned ? current : null));
+      const resolution = linkCap.resolve(item.target);
+      if (resolution.kind === "destination") {
+        jumpToDestination(resolution.destination);
+        return;
+      }
+      if (resolution.kind === "named") {
+        switch (resolution.name) {
+          case "NextPage":
+            stage.nextPage({ behavior: "smooth" });
+            break;
+          case "PrevPage":
+            stage.previousPage({ behavior: "smooth" });
+            break;
+          case "FirstPage":
+            recordJump(0, 0);
+            stage.goToFirstPage({ behavior: "smooth" });
+            break;
+          case "LastPage":
+            recordJump(Math.max(0, totalPages - 1), 0);
+            stage.goToLastPage({ behavior: "smooth" });
+            break;
+        }
+        return;
+      }
+      if (resolution.kind === "uri") {
+        const classified = classifyLinkUri(resolution.uri);
+        if (classified.kind === "blocked") {
+          toast.error(pdfText("link.blockedProtocol"));
+          return;
+        }
+        if (classified.kind === "web" && !modifiers.external) {
+          void openWebInDock(classified.uri).catch(() => toast.error(pdfText("link.openFailed")));
+        } else {
+          void openExternal(classified.uri).catch(() => toast.error(pdfText("link.openFailed")));
+        }
+      }
+    }
+  );
 
   const scrollToRect = useCallback(
     (pageNumber: number, rect?: { x: number; y: number; width: number; height: number }) => {
@@ -343,34 +456,6 @@ export function ReaderLayout({
     [stage]
   );
 
-  /** 引用 / 语义结果跳转：翻到该页，再按摘录在页内找原文并闪一下 */
-  const navigateToTarget = useMemoizedFn(async (target: PdfCitationTarget) => {
-    const pageIndex = target.pageNumber - 1;
-    stage.goToPage(pageIndex, { behavior: target.previewText ? "smooth" : "instant" });
-    const preview = normalize(target.previewText ?? "");
-    if (preview.length < 4) return;
-    for (const length of [48, 24, 12]) {
-      const snippet = preview.slice(0, length).trim();
-      if (snippet.length < 4) continue;
-      try {
-        const hits = await search.findAll({ text: snippet }, { snippets: false });
-        const hit = hits.find(h => h.pageIndex === pageIndex) ?? null;
-        if (!hit || hit.segments.length === 0) continue;
-        const rects = hit.segments.map(seg => boxToOriginRect(seg.rect));
-        setFlash({ pageIndex, rects });
-        stage.reveal(pageIndex, {
-          rect: hit.bounds ?? hit.segments[0].rect,
-          align: { y: "center" },
-          behavior: "smooth",
-        });
-        later(() => setFlash(current => (current?.rects === rects ? null : current)), FLASH_MS);
-        return;
-      } catch {
-        return;
-      }
-    }
-  });
-
   // 每个跳转目标只跳一次：保活页重新显示时 effect 重跑，不能再跳回旧目标
   const handledJump = useRef<PdfCitationTarget | null>(null);
   useEffect(() => {
@@ -381,6 +466,7 @@ export function ReaderLayout({
 
   const jumpToRecord = useMemoizedFn((record: PdfAnnotation) => {
     const rect = annotationRect(record);
+    recordJump(Math.max(0, annotationPage(record) - 1), rect?.y ?? 0);
     scrollToRect(annotationPage(record), rect ?? undefined);
     setActiveRecordId(record.id);
     if (hasNote(record) || isMarginNote(record)) {
@@ -539,6 +625,7 @@ export function ReaderLayout({
     pinned,
     flashPin,
     flash,
+    landingFlash,
     snapshot: snapshot
       ? { pageIndex: snapshot.pageIndex, rect: boxToOriginRect(snapshot.rect) }
       : null,
@@ -798,6 +885,18 @@ export function ReaderLayout({
         else void sync.undo();
         return;
       }
+      if (mod && !e.altKey && !e.shiftKey && e.key === "[") {
+        e.preventDefault();
+        e.stopPropagation();
+        handleJumpBack();
+        return;
+      }
+      if (mod && !e.altKey && !e.shiftKey && e.key === "]") {
+        e.preventDefault();
+        e.stopPropagation();
+        handleJumpForward();
+        return;
+      }
       if (e.key === " " && !mod && !onControl(e.target)) {
         e.preventDefault();
         if (!e.repeat) {
@@ -864,6 +963,8 @@ export function ReaderLayout({
     toggleSpread,
     readerInteraction,
     sync,
+    handleJumpBack,
+    handleJumpForward,
   ]);
 
   /* ───────── 渲染 ───────── */
@@ -890,7 +991,11 @@ export function ReaderLayout({
           records={records}
           activeRecordId={activeRecordId}
           bookmarks={bookmarks}
-          onJumpPage={page => stage.goToPage(Math.max(0, page - 1), { behavior: "smooth" })}
+          onJumpPage={page => {
+            const pageIndex = Math.max(0, page - 1);
+            recordJump(pageIndex, 0);
+            stage.goToPage(pageIndex, { behavior: "smooth" });
+          }}
           onJumpAnnotation={jumpToRecord}
           onAnnotationToCard={record =>
             void convertMaterialToCard({ kind: "pdf-annotation", id: record.id })
@@ -940,6 +1045,26 @@ export function ReaderLayout({
                   </div>
                 </SelectionMenu>
                 <AnnotationMenu recordForAnnotation={sync.recordForAnnotation} />
+                {linkPreview && !linkPreview.pinned && (
+                  <LinkPreviewCard
+                    preview={linkPreview}
+                    night={prefs.nightPage}
+                    onMouseEnter={clearHoverTimers}
+                    onMouseLeave={() => handleLinkHoverLeave(linkPreview.linkId)}
+                    onTogglePin={() =>
+                      setLinkPreview(current =>
+                        current ? { ...current, pinned: !current.pinned } : null
+                      )
+                    }
+                    onJump={() => {
+                      const dest = linkPreview.destination;
+                      setLinkPreview(null);
+                      jumpToDestination(dest);
+                    }}
+                    onClose={() => setLinkPreview(null)}
+                  />
+                )}
+                {extHint && <ExternalLinkPill hint={extHint} />}
                 {snapshot && (
                   <Anchored
                     anchor={{ page: snapshot.page, bounds: snapshot.rect }}
@@ -971,27 +1096,50 @@ export function ReaderLayout({
                 night={prefs.nightPage}
                 onPaperSampled={handlePaperSampled}
                 onSearchHitClick={hit => search.goToHit(hit)}
+                onLinkHoverEnter={handleLinkHoverEnter}
+                onLinkHoverLeave={handleLinkHoverLeave}
+                onLinkActivate={handleLinkActivate}
               />
             )}
           </Stage>
 
-          {find.isOpen && (
-            <FindBar
-              mode={find.mode}
-              query={find.query}
-              results={find.rows}
-              current={find.current}
-              loading={find.loading}
-              notice={find.notice}
-              onModeChange={find.setMode}
-              onQueryChange={find.setQuery}
-              onSubmit={find.submitSemantic}
-              onPick={find.pick}
-              onPrev={find.prev}
-              onNext={find.next}
-              onClose={find.close}
-            />
-          )}
+          <div className="pointer-events-none absolute top-3 right-3 z-30 flex max-h-[calc(100%-72px)] max-w-[calc(100%-24px)] flex-col items-end gap-2 overflow-y-auto">
+            {find.isOpen && (
+              <FindBar
+                mode={find.mode}
+                query={find.query}
+                results={find.rows}
+                current={find.current}
+                loading={find.loading}
+                notice={find.notice}
+                onModeChange={find.setMode}
+                onQueryChange={find.setQuery}
+                onSubmit={find.submitSemantic}
+                onPick={find.pick}
+                onPrev={find.prev}
+                onNext={find.next}
+                onClose={find.close}
+              />
+            )}
+            {linkPreview?.pinned && (
+              <LinkPreviewCard
+                preview={linkPreview}
+                night={prefs.nightPage}
+                onMouseEnter={clearHoverTimers}
+                onMouseLeave={() => undefined}
+                onTogglePin={() =>
+                  setLinkPreview(current =>
+                    current ? { ...current, pinned: !current.pinned } : null
+                  )
+                }
+                onJump={() => {
+                  const dest = linkPreview.destination;
+                  jumpToDestination(dest);
+                }}
+                onClose={() => setLinkPreview(null)}
+              />
+            )}
+          </div>
 
           {layoutReady && (
             <Hud
@@ -1029,6 +1177,19 @@ export function ReaderLayout({
               onToggleLeft={leftToggleInHud ? prefs.toggleLeft : undefined}
               leftOpen={prefs.leftOpen}
               onOpenChat={onOpenChat}
+              hasJumpHistory={jumpHistory.entries.length > 1}
+              jumpBack={(() => {
+                const prev = previousJump(jumpHistory);
+                return prev
+                  ? { page: prev.pageNumber, section: prev.section, onBack: handleJumpBack }
+                  : null;
+              })()}
+              jumpForward={(() => {
+                const next = nextJump(jumpHistory);
+                return next
+                  ? { page: next.pageNumber, section: next.section, onForward: handleJumpForward }
+                  : null;
+              })()}
             />
           )}
         </div>
@@ -1047,6 +1208,9 @@ function PageContent({
   night,
   onPaperSampled,
   onSearchHitClick,
+  onLinkHoverEnter,
+  onLinkHoverLeave,
+  onLinkActivate,
 }: {
   page: PageContextValue;
   night: boolean;
@@ -1054,6 +1218,9 @@ function PageContent({
   onSearchHitClick: (
     hit: Parameters<NonNullable<React.ComponentProps<typeof SearchLayer>["onHitClick"]>>[0]
   ) => void;
+  onLinkHoverEnter: (pageRef: PageRef, link: Link) => void;
+  onLinkHoverLeave: (linkId: string) => void;
+  onLinkActivate: (pageRef: PageRef, link: Link, modifiers: { external: boolean }) => void;
 }) {
   const picture = usePictureState();
   const painted = picture.status === "ready";
@@ -1097,6 +1264,11 @@ function PageContent({
         )}
       >
         <AnnotationLayer />
+        <PdfLinkLayer
+          onLinkHoverEnter={onLinkHoverEnter}
+          onLinkHoverLeave={onLinkHoverLeave}
+          onLinkActivate={onLinkActivate}
+        />
         <PageLayer
           pageIndex={page.pageIndex}
           scale={page.transform.viewScale}

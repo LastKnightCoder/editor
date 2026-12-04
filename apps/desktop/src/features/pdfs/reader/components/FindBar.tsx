@@ -51,7 +51,7 @@ export function FindBar(props: FindBarProps) {
     <div
       role="search"
       onPointerDown={e => e.stopPropagation()}
-      className="bg-surface shadow-float rounded-tau-md absolute top-3 right-3 z-30 flex w-[360px] flex-col gap-2 p-2"
+      className="bg-surface shadow-float rounded-tau-md pointer-events-auto relative flex w-[360px] max-w-full shrink-0 flex-col gap-2 p-2"
     >
       <div className="flex items-center gap-1">
         <label className="border-line-1 bg-surface focus-within:border-accent rounded-tau-sm flex h-8 min-w-0 flex-1 items-center gap-1.5 border px-2 focus-within:shadow-[var(--tau-focus-ring)]">

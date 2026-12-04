@@ -3,12 +3,14 @@
  * 重建 AI 索引），对话关着时末尾多一个对话开关。常驻显示。
  */
 
-import { pdfText, usePdfI18n } from "../../i18n";
+import { pdfText, pdfValue, usePdfI18n } from "../../i18n";
 import type { ReactNode } from "react";
 import {
+  ArrowRight,
   ChevronDown,
   ChevronUp,
   Columns2,
+  CornerUpLeft,
   Expand,
   FolderOpen,
   Hand,
@@ -55,6 +57,10 @@ interface HudProps {
   leftOpen?: boolean;
   /** 对话关着时给出开关 */
   onOpenChat?: () => void;
+  /** 本次阅读产生过跳转历史时，在主 HUD 左侧附着独立「返回第 X 页」胶囊（不改变主 HUD 居中位置） */
+  hasJumpHistory?: boolean;
+  jumpBack?: { page: number; section?: string; onBack: () => void } | null;
+  jumpForward?: { page: number; section?: string; onForward: () => void } | null;
 }
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
@@ -96,9 +102,59 @@ function HudButton({
 export function Hud(props: HudProps) {
   usePdfI18n();
 
-  const { page, total, zoomLabel } = props;
+  const { page, total, zoomLabel, hasJumpHistory, jumpBack, jumpForward } = props;
+  const backTitle = jumpBack
+    ? jumpBack.section
+      ? pdfText("navigation.jumpBackSectionShortcut", {
+          page: pdfValue(jumpBack.page),
+          section: jumpBack.section,
+        })
+      : pdfText("navigation.jumpBackPageShortcut", { page: pdfValue(jumpBack.page) })
+    : pdfText("navigation.jumpBackEmpty");
+  const forwardTitle = jumpForward
+    ? jumpForward.section
+      ? pdfText("navigation.jumpForwardSectionShortcut", {
+          page: pdfValue(jumpForward.page),
+          section: jumpForward.section,
+        })
+      : pdfText("navigation.jumpForwardPageShortcut", { page: pdfValue(jumpForward.page) })
+    : pdfText("navigation.jumpForwardEmpty");
+
   return (
     <div className="bg-surface shadow-float absolute bottom-4 left-1/2 z-30 flex h-10 -translate-x-1/2 items-center gap-0.5 rounded-full px-1.5">
+      {hasJumpHistory && (
+        <div className="bg-surface border-line-2 shadow-float absolute top-0 right-[calc(100%+8px)] flex h-10 items-center gap-0.5 rounded-full border px-1 whitespace-nowrap">
+          <button
+            type="button"
+            disabled={!jumpBack}
+            title={backTitle}
+            aria-label={backTitle}
+            onClick={jumpBack?.onBack}
+            className={cn(
+              "text-tau-sm inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 font-medium transition-colors duration-150",
+              jumpBack
+                ? "text-accent-text hover:bg-accent-soft cursor-pointer"
+                : "text-ink-3 cursor-default opacity-60"
+            )}
+          >
+            <CornerUpLeft size={14} strokeWidth={1.85} />
+            <span className="tabular-nums">
+              {jumpBack
+                ? pdfText("navigation.jumpBackLabel", { page: pdfValue(jumpBack.page) })
+                : pdfText("navigation.jumpBackAtOrigin")}
+            </span>
+          </button>
+          <IconButton
+            disabled={!jumpForward}
+            title={forwardTitle}
+            aria-label={forwardTitle}
+            onClick={jumpForward?.onForward}
+            className="size-8 rounded-full"
+          >
+            <ArrowRight size={14} strokeWidth={1.85} />
+          </IconButton>
+        </div>
+      )}
       {props.onToggleLeft && (
         <>
           <HudButton
