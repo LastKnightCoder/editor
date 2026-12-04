@@ -1,9 +1,10 @@
-import { act, useState, type ReactNode } from "react";
+import { act, Fragment, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Descendant } from "slate";
-import type { PluginBatchRegistrations } from "@embedpdf/core";
+import type { ReaderLayoutProps } from "../ReaderLayout";
+import type { AnyPlugin, InitialDocument } from "@embedpdf/react/runtime";
 import type { Note, Pdf } from "@/types";
 import { desktopLocaleSource } from "@/app/i18n/runtime";
 
@@ -13,6 +14,7 @@ const boundary = vi.hoisted(() => ({
   statuses: vi.fn(),
   ensure: vi.fn(),
   engine: {},
+  layout: vi.fn<(props: ReaderLayoutProps) => void>(),
 }));
 vi.mock("@/commands", () => ({
   readBinaryFile: boundary.read,
@@ -31,31 +33,46 @@ vi.mock("../../queries", () => ({
   useDatabaseReady: () => ({ database: "original.db", ready: true }),
   resolvePdfPath: boundary.resolve,
 }));
-vi.mock("@embedpdf/engines/react", () => ({
-  usePdfiumEngine: () => ({ engine: boundary.engine, error: null }),
+vi.mock("../engine", () => ({
+  getPdfEngine: () => boundary.engine,
 }));
-let registrations: PluginBatchRegistrations | undefined;
-vi.mock("@embedpdf/core/react", () => ({
-  // Simulate only the foreign engine host; PdfReader, file/query/index hooks, and plugin registration are real.
-  EmbedPDF: ({
-    plugins,
-    children,
-  }: {
-    plugins: PluginBatchRegistrations;
-    children: (state: { pluginsReady: boolean }) => ReactNode;
-  }) => {
-    registrations = plugins;
-    const [page, setPage] = useState(7);
-    return (
-      <section>
-        <button type="button" onClick={() => setPage(page + 1)} />
-        <output>{page}</output>
-        {children({ pluginsReady: true })}
-      </section>
-    );
+
+let capturedPlugins: AnyPlugin[] | undefined;
+let capturedInitialDocs: InitialDocument[] | undefined;
+vi.mock("@embedpdf/react/runtime", async importOriginal => {
+  const actual = await importOriginal<typeof import("@embedpdf/react/runtime")>();
+  return {
+    ...actual,
+    // Simulate only the foreign engine host; PdfReader, file/query/index hooks, and plugin registration are real.
+    Viewer: ({
+      plugins,
+      initialDocuments,
+      children,
+    }: {
+      plugins: AnyPlugin[];
+      initialDocuments?: InitialDocument[];
+      children?: ReactNode;
+    }) => {
+      capturedPlugins = plugins;
+      capturedInitialDocs = initialDocuments;
+      const [page, setPage] = useState(7);
+      return (
+        <section>
+          <button type="button" onClick={() => setPage(page + 1)} />
+          <output>{page}</output>
+          <Fragment key={page}>{children}</Fragment>
+        </section>
+      );
+    },
+    DocumentGate: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  };
+});
+vi.mock("../ReaderLayout", () => ({
+  ReaderLayout: (props: ReaderLayoutProps) => {
+    boundary.layout(props);
+    return null;
   },
 }));
-vi.mock("../ReaderLayout", () => ({ ReaderLayout: () => null }));
 vi.mock("@/services/editorKit", () => ({ getDescriptionKit: () => ({}) }));
 vi.mock("@/page/PageProvider", () => ({ useOverlayDismiss: () => undefined }));
 vi.mock("@tau/editor", () => ({
@@ -95,7 +112,8 @@ let original: string;
 beforeEach(() => {
   vi.useFakeTimers();
   original = desktopLocaleSource.getSnapshot();
-  registrations = undefined;
+  capturedPlugins = undefined;
+  capturedInitialDocs = undefined;
   boundary.read.mockResolvedValue(Uint8Array.of(1, 2));
   boundary.resolve.mockResolvedValue(pdf.filePath);
   boundary.statuses.mockResolvedValue([status]);
@@ -127,10 +145,11 @@ it("换语不重读文件、重建注册或重启索引，保留外部阅读实�
     await vi.waitFor(() => expect(boundary.ensure).toHaveBeenCalledTimes(1));
   });
   const button = host.querySelector("button");
-  if (!button || !registrations) throw new Error("阅读器尚未就绪");
+  if (!button || !capturedPlugins || !capturedInitialDocs) throw new Error("阅读器尚未就绪");
   act(() => button.click());
   const instance = host.querySelector("output");
-  const plugins = registrations;
+  const plugins = capturedPlugins;
+  const initialDocs = capturedInitialDocs;
   const queries = client
     .getQueryCache()
     .getAll()
@@ -139,7 +158,8 @@ it("换语不重读文件、重建注册或重启索引，保留外部阅读实�
     await act(async () => desktopLocaleSource.setLocale(locale));
     expect(host.querySelector("output")).toBe(instance);
     expect(instance?.textContent).toBe("8");
-    expect(registrations).toBe(plugins);
+    expect(capturedPlugins).toBe(plugins);
+    expect(capturedInitialDocs).toBe(initialDocs);
     expect(boundary.read).toHaveBeenCalledExactlyOnceWith(pdf.filePath);
     expect(boundary.resolve).toHaveBeenCalledExactlyOnceWith(pdf);
     expect(boundary.ensure).toHaveBeenCalledTimes(1);
@@ -199,4 +219,26 @@ it("换语保留未保存批注树与编辑器实例，进行中的保存不重�
   if (!finish) throw new Error("保存未进入命令边界");
   await act(async () => finish?.());
   expect(save).toHaveBeenCalledTimes(1);
+});
+
+it("引擎文档子树重新挂载时读取 Viewer 外保存的最新位置", async () => {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <PdfReader pdf={pdf} />
+      </QueryClientProvider>
+    )
+  );
+  await act(async () => {
+    await vi.waitFor(() => expect(boundary.layout).toHaveBeenCalled());
+  });
+  const before = boundary.layout.mock.lastCall?.[0];
+  if (!before) throw new Error("阅读器尚未就绪");
+  const position = { page: 9, x: 210, y: 340, viewRotation: 90 as const };
+  before.onPositionChange?.(position);
+  const button = host.querySelector("button");
+  if (!button) throw new Error("引擎边界尚未就绪");
+  act(() => button.click());
+  const after = boundary.layout.mock.lastCall?.[0];
+  expect(after?.getInitialPosition?.()).toEqual(position);
 });

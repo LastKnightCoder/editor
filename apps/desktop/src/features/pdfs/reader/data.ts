@@ -1,7 +1,7 @@
 /**
  * 阅读器数据：标注、书签、AI 索引状态。查询按库分 key；写入后直接改缓存（不整域重拉），
- * 标注数变化时顺带失效列表。同一条标注（按引擎 id）的写入串行执行：引擎的「创建」事件还没落库时
- * 就来了「更新」，并行会写出两条记录。
+ * 标注数变化时顺带失效列表。同一条标注（按引擎 id）的写入串行执行，
+ * 笔记更新与阅读器的标注事务共用这条持久化队列。
  */
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -134,6 +134,7 @@ export function useReaderAnnotations(pdfId: number) {
 
   const actions = useMemo(
     () => ({
+      getRecords: read,
       /** 引擎里的标注落库：没有就建，有且内容变了就更新 */
       upsertObject: (object: StoredPdfAnnotation, color?: EHighlightColor) =>
         serial(object.id, async () => {
@@ -160,22 +161,12 @@ export function useReaderAnnotations(pdfId: number) {
           return updated;
         }),
 
-      /** 引擎删除了某条标注：按引擎 id 删记录 */
-      removeByObjectId: (objectId: string) =>
-        serial(objectId, async () => {
-          const existing = read().find(r => r.annotation.id === objectId);
-          if (!existing) return null;
-          await removePdfAnnotation(existing.id);
-          write(list => list.filter(r => r.id !== existing.id));
+      remove: (record: PdfAnnotation) =>
+        serial(record.annotation.id, async () => {
+          await removePdfAnnotation(record.id);
+          write(list => list.filter(r => r.id !== record.id));
           void touchLibrary();
-          return existing;
         }),
-
-      remove: async (record: PdfAnnotation) => {
-        await removePdfAnnotation(record.id);
-        write(list => list.filter(r => r.id !== record.id));
-        void touchLibrary();
-      },
 
       updateNotes: async (recordId: number, notes: Note[]) => {
         const target = read().find(r => r.id === recordId);
@@ -204,12 +195,12 @@ export function useReaderAnnotations(pdfId: number) {
         return created;
       },
 
-      /** 页边批注：y 为 PDF 坐标里的纵向位置 */
-      createMargin: async (pageIndex: number, y: number, notes: Note[]) => {
+      /** 页边批注保存页面坐标点，旋转页面的纵向锚点也能往返。 */
+      createMargin: async (pageIndex: number, point: { x: number; y: number }, notes: Note[]) => {
         const created = revive(
           await addPdfAnnotation({
             pdfId,
-            annotation: placeholderObject("margin", pageIndex, { x: 0, y, width: 0, height: 0 }),
+            annotation: placeholderObject("margin", pageIndex, { ...point, width: 0, height: 0 }),
             notes,
             type: "margin",
           })
@@ -226,22 +217,25 @@ export function useReaderAnnotations(pdfId: number) {
       },
 
       /** 撤销删除：按原样（含笔记、颜色与原 id）重新落一条记录 */
-      restore: async (record: PdfAnnotation) => {
-        const created = revive(
-          await addPdfAnnotation({
-            id: record.id,
-            pdfId,
-            annotation: record.annotation,
-            color: record.color,
-            notes: record.notes,
-            type: record.type,
-            areaData: record.areaData,
-          })
-        );
-        write(list => [...list, created]);
-        void touchLibrary();
-        return created;
-      },
+      restore: (record: PdfAnnotation) =>
+        serial(record.annotation.id, async () => {
+          const existing = read().find(item => item.annotation.id === record.annotation.id);
+          if (existing) return existing;
+          const created = revive(
+            await addPdfAnnotation({
+              id: record.id,
+              pdfId,
+              annotation: record.annotation,
+              color: record.color,
+              notes: record.notes,
+              type: record.type,
+              areaData: record.areaData,
+            })
+          );
+          write(list => [...list, created]);
+          void touchLibrary();
+          return created;
+        }),
     }),
     [pdfId, read, write, replace, serial, touchLibrary]
   );

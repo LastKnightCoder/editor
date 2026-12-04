@@ -6,7 +6,6 @@ import {
   EHighlightColor,
   PDF_ACTION_TYPE,
   PDF_ANNOTATION_SUBTYPE,
-  PDF_BLEND_MODE,
   PDF_ZOOM_MODE,
   type PdfAnnotation,
   type StoredPdfAnnotation,
@@ -25,11 +24,8 @@ import {
   joinSelectedLines,
   layoutMarginNotes,
   layoutPins,
-  marginFitClientWidth,
-  markupDefaults,
   markupStyleOf,
   sortAnnotations,
-  toggleStylePatch,
 } from "../annotationModel";
 import { activeOutlineKey, flattenOutline, targetPage } from "../outline";
 
@@ -100,21 +96,6 @@ describe("颜色", () => {
 });
 
 describe("样式", () => {
-  it("新建只给高亮 / 下划线，高亮带正片叠底", () => {
-    expect(markupDefaults("highlight", EHighlightColor.Red)).toMatchObject({
-      type: PDF_ANNOTATION_SUBTYPE.HIGHLIGHT,
-      color: COLOR_SPECS[EHighlightColor.Red].pdfHex,
-      blendMode: PDF_BLEND_MODE.Multiply,
-    });
-    expect(markupDefaults("underline", EHighlightColor.Red)).not.toHaveProperty("blendMode");
-  });
-
-  it("切换：高亮 → 下划线，其余（含波浪线 / 删除线）→ 高亮", () => {
-    expect(toggleStylePatch("highlight").type).toBe(PDF_ANNOTATION_SUBTYPE.UNDERLINE);
-    expect(toggleStylePatch("underline").type).toBe(PDF_ANNOTATION_SUBTYPE.HIGHLIGHT);
-    expect(toggleStylePatch("squiggly").type).toBe(PDF_ANNOTATION_SUBTYPE.HIGHLIGHT);
-  });
-
   it("识别旧的波浪线、删除线", () => {
     expect(markupStyleOf(markup({ type: PDF_ANNOTATION_SUBTYPE.SQUIGGLY }))).toBe("squiggly");
     expect(markupStyleOf(markup({ type: PDF_ANNOTATION_SUBTYPE.STRIKEOUT }))).toBe("strikeout");
@@ -212,13 +193,6 @@ describe("页边批注", () => {
       { id: 3, top: 300 },
     ]);
     expect(hidden).toBe(2);
-  });
-
-  it("适宽折算：页面 + 页边恰好放进视口", () => {
-    const gap = 24;
-    const fitted = marginFitClientWidth(1000, gap, 0.38);
-    const pageWidth = fitted - 2 * gap;
-    expect(pageWidth * 1.38).toBeCloseTo(1000 - 2 * gap);
   });
 
   it("对话引用标为页边批注", () => {

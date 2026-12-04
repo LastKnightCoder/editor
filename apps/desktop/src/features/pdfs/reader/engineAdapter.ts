@@ -576,22 +576,6 @@ export function mergeEngineAnnotation(
   return next;
 }
 
-/** 从操作前的引擎快照直接构造回滚补丁（Phase 2 写 DB 失败时的首选回滚方式；文本标注的 rect 由引擎根据 quadPoints 派生，不放进 patch） */
-export function toEngineRollbackPatch(snapshot: EngineMarkupSnapshot): EngineMarkupPatch {
-  const blendMode =
-    snapshot.blendMode && toStoredBlendMode(snapshot.blendMode) !== null
-      ? (snapshot.blendMode as EngineBlendMode)
-      : defaultEngineBlendMode(snapshot.subtype);
-  return {
-    subtype: snapshot.subtype,
-    color: snapshot.color,
-    opacity: snapshot.opacity,
-    blendMode,
-    contents: snapshot.contents,
-    quadPoints: snapshot.quadPoints,
-  };
-}
-
 /** 从存储记录（或 StoredPdfAnnotation）构造引擎更新补丁，与导入共用完整的默认值解析 */
 export function toEnginePatch(target: PdfAnnotation | StoredPdfAnnotation): EngineMarkupPatch {
   const stored = isPdfAnnotationRecord(target) ? target.annotation : target;

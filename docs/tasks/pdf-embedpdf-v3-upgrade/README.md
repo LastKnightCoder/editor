@@ -65,13 +65,13 @@ SQLite 的 `pdf_annotations.annotation_payload` 与 `pdf_bookmarks.bookmark_payl
 
 ### 3.2 新增与调整模块
 
-| 模块                                                                                                                   | 职责与接口边界                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | 失败与边界行为                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| :--------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/apps/desktop/src/types/pdf.ts`                                                                                       | 定义 Tau 自有 `PdfAnnotationObject` / `PdfBookmarkObject` 存储结构（兼容所有既有 JSON 字段），不再 import `@embedpdf/*`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | 与历史数据库 JSON 完全兼容，无需数据迁移                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `reader/engine.ts`（新增）                                                                                             | 暴露共享 `getPdfEngine()` 单例（封装 `localEngine()`）；按需适配 Electron 生产包 `file://` 与 Vite dev 的 worker/WASM 加载                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Worker 初始化失败时上抛给 `<Viewer renderError>`，展示 `<ErrorState>` 并允许重试                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `reader/engineAdapter.ts`（新增，纯函数）                                                                              | 1. `toAnnotationBundle(records, pages)`：将 DB 中的存量文本标注打包为 v3 `AnnotationBundle`（`format: 'embedpdf/annotations'`, `version: 1`），`pageIndex → pages[pageIndex]`、`type(9/10/11/12) → subtype`（删除线补必填 `intent: null`）、`rect { origin, size } → { x, y, width, height }`、`segmentRects → quadPoints`、`id → nm`、完整 16 种 `BlendMode` 映射、优先保留非空 `contents` 否则回退非空 `custom.text`<br>2. `mergeEngineAnnotation(existing, annot, pageIndex, fallbackText?)`：**基于原存储对象 `existing` 无损合并引擎变更**（新建时 `existing` 为 `null`），保留原始 `contents`、`custom`（含 `custom.text` 空白/换行）、`created`、全部 16 种混合模式与未映射历史字段<br>3. `toEngineRollbackPatch(snapshot)` / `toEnginePatch(record)`：优先从操作前引擎快照（或与导入共用颜色/混合模式默认值解析的存储记录）构造 DB 写失败时的回滚补丁 | 1. `pageIndex` 越界或无有效矩形的记录在构造 bundle 时跳过并记日志，不中断其余标注导入<br>2. `segmentRects` 缺失时用 `rect` 兜底构造单条 `PageQuad`<br>3. 坐标均为 top-left y-down PDF point，无需翻转；单测校验四种 DTO、全部 16 种混合模式、缺色回滚与无损合并                                                                                                                                                                                                                                                          |
-| `reader/useAnnotationSync.ts`（重构）                                                                                  | 文档就绪且 `records` 到达后，调用 `annotation.import(bundle, { history: false, attribution: 'restore' })` 批量恢复存量标注，维护 `nm → AnnotationRef` 映射表；监听引擎 `onUpdated` / `onDeleted` / `onWriteFailed`；协调引擎与数据库双向一致性                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | 1. 仅同步 `nm` 在已追踪集合中的标注，外部 PDF 原自带标注不写回 DB<br>2. 恢复导入走 `import(..., { history: false })`，打开后撤销（`⌘Z`）绝不影响存量标注<br>3. 引擎拒绝写入（如签名保护/只读文档）时由 `onWriteFailed` 提示用户，不写脏 DB<br>4. **数据库写失败时的回滚策略**（见 3.3）：按新建 / 更新 / 删除分别回滚引擎状态并 toast 提示用户重试<br>5. **关闭/卸载前未完成写入**：IPC 写操作不绑定组件取消信号，在 `data.ts` 的 `serial()` 队列内自然落库；若组件已卸载才返回失败，跳过引擎回滚但仍 toast 提示保存失败 |
-| `reader/PdfReader.tsx`、`ReaderLayout.tsx`、`LeftPanel.tsx`、`AnnotationMenu.tsx`、`PageLayer.tsx`、`MarginColumn.tsx` | 迁移到 `<Viewer>` + `<DocumentGate>` + `<Stage>`；`MarginColumn` 迁入 `pageChrome` 并按 `pageFrame.right` 预留宽度；保留 `WhiteboardPdfReader` 与 `PdfProjectItemView` 全部外部 props 契约                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | 1. `<Viewer>` 保持 `key="embed-pdf-${pdf.id}-${pdf.updateTime}"`，确保文件变更时重新加载文档，普通翻页不重挂载<br>2. 页面保活（Activity 隐藏后恢复）重新对齐 `viewpoint`                                                                                                                                                                                                                                                                                                                                                 |
+| 模块                                                                                                                   | 职责与接口边界                                                                                                                                                                             | 失败与边界行为                                                                                                                                                           |
+| :--------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/apps/desktop/src/types/pdf.ts`                                                                                       | 定义 Tau 自有 `PdfAnnotationObject` / `PdfBookmarkObject` 存储结构（兼容所有既有 JSON 字段），不再 import `@embedpdf/*`                                                                    | 与历史数据库 JSON 完全兼容，无需数据迁移                                                                                                                                 |
+| `reader/engine.ts`（新增）                                                                                             | 暴露共享 `getPdfEngine()` 单例（封装 `localEngine()`）；按需适配 Electron 生产包 `file://` 与 Vite dev 的 worker/WASM 加载                                                                 | Worker 初始化失败时上抛给 `<Viewer renderError>`，展示 `<ErrorState>` 并允许重试                                                                                         |
+| `reader/engineAdapter.ts`（纯函数）                                                                                    | `toAnnotationBundle` 与 `toEnginePatch` 将存量 JSON 转为 v3 类型；`mergeEngineAnnotation` 无损合并回存储结构，保留摘录、笔记关联和扩展字段                                                 | 存储类型与数据库 Schema 不变；缺省颜色与混合模式统一解析，无效页码或几何跳过                                                                                             |
+| `reader/useAnnotationSync.ts`、`annotationSync.ts`、`annotationHistory.ts`                                             | React 接线、标注事务、原生 journal 协调三层；只将 Tau 显式动作接入历史，所有引擎变更与 DB 提交串行执行                                                                                     | 初始导入不进入历史；写 DB 失败通过原操作 id 撤回，保留原 ref；历史与 Toast 撤销共享记录，失败可重试；文档关闭后不再调用引擎                                              |
+| `reader/PdfReader.tsx`、`ReaderLayout.tsx`、`LeftPanel.tsx`、`AnnotationMenu.tsx`、`PageLayer.tsx`、`MarginColumn.tsx` | 迁移到 `<Viewer>` + `<DocumentGate>` + `<Stage>`；`MarginColumn` 迁入 `pageChrome` 并按 `pageFrame.right` 预留宽度；保留 `WhiteboardPdfReader` 与 `PdfProjectItemView` 全部外部 props 契约 | 1. `<Viewer>` 保持 `key="embed-pdf-${pdf.id}-${pdf.updateTime}"`，确保文件变更时重新加载文档，普通翻页不重挂载<br>2. 页面保活（Activity 隐藏后恢复）重新对齐 `viewpoint` |
 
 ### 3.3 主流程与双侧一致性
 
@@ -88,81 +88,30 @@ flowchart TD
     G --> J["Stage.overlay: SelectionMenu + AnnotationMenu + SnapshotMenu + FindBar + Hud"]
 ```
 
-核心标注同步与失败回滚伪代码：
+标注写入由 `annotationHistoryPlugin` 协调 Tau 持久化与 v3 原生 undo journal，不同时装配独立的 `historyPlugin`：
 
-```ts
-// 1. 打开文档：批量导入 DB 存量文本标注，不进撤销栈（history: false）
-onDocumentAndRecordsReady(pages, dbRecords):
-  pending = dbRecords.filter(r => isEngineAnnotation(r) && !nmToRef.has(r.annotation.id))
-  if pending.length === 0: return
-  bundle = toAnnotationBundle(pending, pages) // 带入 nm = record.annotation.id 与 contents = annotationText(...)
-  if bundle.items.length === 0: return
-  // 记录导入期 nm，避免监听到同步回写
-  for item of bundle.items: importingNms.add(item.data.nm)
-  try:
-    { annotations } = await annotationCap.import(bundle, {
-      history: false,
-      attribution: 'restore',
-    })
-    for annot of annotations:
-      if annot.nm: nmToRef.set(annot.nm, annot.ref)
-  finally:
-    for item of bundle.items: importingNms.delete(item.data.nm)
+```text
+打开文档 / 记录异步到达
+  → 在同一队列内静默恢复未知的 Tau nm
+  → 已知 nm（包括待提交删除）不因旧查询结果重新导入
 
-// 2. 划词高亮 / 下划线：引擎创建 → DB 落库；若 DB 失败则回滚引擎标注
-onMarkSelection(color, style):
-  text = await selectionCap.readText()
-  annotationCap.tools.updateDefaults(style, { color: COLOR_SPECS[color].pdfHex })
-  { annotations } = await annotationCap.createFromSelection(style, { clear: true })
-  for annot of annotations:
-    nm = annot.nm ?? uuid()
-    if !annot.nm: await annotationCap.update(annot.ref, { nm })
-    nmToRef.set(nm, annot.ref)
-    stored = mergeEngineAnnotation(null, { ...annot, nm }, pageIndexOf(annot.page), text)
-    try:
-      await dbAnnotations.upsertObject(stored, color)
-    catch:
-      // DB 写失败：回滚引擎刚创建的标注，保持双侧一致
-      if mountedRef.current:
-        ignoringNms.add(nm)
-        await annotationCap.delete(annot.ref).finally(() => ignoringNms.delete(nm))
-        nmToRef.delete(nm)
-      toast.error('划线保存失败，请重试')
+新建 / 改色 / 切样式 / 删除
+  → 捕获引擎 change 的 opId、正向与反向预测
+  → 引擎拒绝：不写数据库
+  → DB 成功：登记原生 change 与 DB undo/redo 操作
+  → DB 失败：通过 undoOf 原 opId 撤回，不重新 import，不登记失败历史
 
-// 3. 改色 / 原地切样式：基于原存储对象合并后写 DB；若 DB 失败则回滚引擎属性
-onUpdateMarkup(record, patch, nextColor?):
-  ref = nmToRef.get(record.annotation.id)
-  if !ref: return
-  previous = record.annotation
-  previousSnapshot = annotationCap.get(ref)
-  if !previousSnapshot: return
-  rollbackPatch = toEngineRollbackPatch(previousSnapshot)
-  { annotation } = await annotationCap.update(ref, patch) // 切样式直接传 { subtype, blendMode }
-  merged = mergeEngineAnnotation(previous, annotation, pageIndexOf(annotation.page))
-  try:
-    await dbAnnotations.upsertObject(merged, nextColor ?? record.color)
-  catch:
-    if mountedRef.current:
-      ignoringNms.add(previous.id)
-      await annotationCap.update(ref, rollbackPatch).finally(() => ignoringNms.delete(previous.id))
-    toast.error('标注更新保存失败，请重试')
-
-// 4. 删除：引擎删 → DB 删；若 DB 失败则 import(..., { history: false }) 恢复引擎标注
-onDeleteMarkup(record):
-  ref = nmToRef.get(record.annotation.id)
-  if !ref: return
-  ignoringNms.add(record.annotation.id)
-  await annotationCap.delete(ref).finally(() => ignoringNms.delete(record.annotation.id))
-  nmToRef.delete(record.annotation.id)
-  try:
-    await dbAnnotations.removeByObjectId(record.annotation.id)
-  catch:
-    if mountedRef.current:
-      bundle = toAnnotationBundle([record], pages)
-      { annotations } = await annotationCap.import(bundle, { history: false, attribution: 'restore' })
-      if annotations[0]?.nm: nmToRef.set(annotations[0].nm, annotations[0].ref)
-    toast.error('删除标注失败，请重试')
+快捷键撤销 / 重做 / Toast 撤销删除
+  → 进入同一队列
+  → 原生 undoOf 恢复原 ref
+  → DB 恢复完整记录（含原 id、摘录、笔记）
+  → DB 失败：通过原生 journal 撤回本次历史重放，保持历史位置，可安全重试
 ```
+
+- 原文件标注由 `editable: false` 限制手工修改，Tau 工具条继续使用程序 API；原文件标注不会混入 Tau 的历史与数据库。
+- 最近阅读位置保存在 `Viewer` 外的会话中；文档子树重建时重新读取。持久化位置兼容旧的 `page + y`，新记录保留 `x` 与视图旋转，恢复使用同一页面坐标系。
+- 页边锚点通过页面 transform 双向转换，批注 JSON 的 `rect.origin` 保存完整页面坐标点；无需 Schema 迁移。
+- 临时工具按当前 Alt / Space / 抓手状态仲裁，不依赖松键顺序。完成框选后使用独立图片请求保留快照，松开 Alt 或点击页面不取消已经开始的保存 / 复制 / 问 AI。
 
 ## 4. 分阶段进度
 
@@ -171,14 +120,15 @@ onDeleteMarkup(record):
   - 新增 `reader/engineAdapter.ts`（`toAnnotationBundle`、`mergeEngineAnnotation`、`toEnginePatch`）及契约单测 `reader/__tests__/engineAdapter.test.ts`（5 条用例全部通过）：
     - 存量 JSON 导入 → `AnnotationBundle` round-trip（含 `segmentRects ↔ quadPoints`、缺失 `segmentRects` 兜底、越界页过滤）；
     - 旧数据导入 → 改色 / 切样式 → `mergeEngineAnnotation` 合并后 `custom.text`、历史 `contents`、`created` 及未映射字段不丢失。
-- [ ] **Phase 2：依赖升级与阅读器核心迁移**
-  - `/apps/desktop/package.json` 切换到 `@embedpdf/react@^3.5.0` + `@embedpdf/engine@^3.5.0`
-  - 新增 `reader/engine.ts`，迁移 `PdfReader.tsx`、`ReaderLayout.tsx`、`useAnnotationSync.ts`、`LeftPanel.tsx`、`AnnotationMenu.tsx`、`PageLayer.tsx`、`MarginColumn.tsx`、`outline.ts`、`usePdfFile.ts`、`data.ts`
-  - 删除 `useMarginFit.ts`、`usePinchZoom.ts`，更新既有测试 mock，补充「打开后撤销不影响存量标注」与「DB 写入失败回滚引擎状态」的行为测试
+- [x] **Phase 2：依赖升级与阅读器核心迁移**
+  - `/apps/desktop/package.json` 切换到 `@embedpdf/react@^3.5.0` + `@embedpdf/engine@^3.5.0`（移除 18 个 v1 `@embedpdf/*` 包）
+  - 新增 `reader/engine.ts`（基于 `@embedpdf/engine/portable` 共享引擎单例，兼容 Electron `file://` 协议），迁移 `PdfReader.tsx`、`ReaderLayout.tsx`、`useAnnotationSync.ts`、`LeftPanel.tsx`、`AnnotationMenu.tsx`、`PageLayer.tsx`、`MarginColumn.tsx`、`outline.ts`、`usePdfFile.ts`、`readerContext.ts`
+  - 删除 `useMarginFit.ts`、`usePinchZoom.ts` 及对应死导出，更新 `localeState.test.tsx` 与 `annotationModel.test.ts`，维护 `useAnnotationSync.test.tsx`，使用真实 v3 引擎覆盖静默恢复、原生历史、DB 失败回滚、并发、跨页创建、工具组合、截图生命周期与旋转坐标往返
   - 清理过时的 `/apps/desktop/docs/embedpdf/` v1 文档
-- [ ] **Phase 3：验证与验收**
-  - 跑通类型检查、PDF 域单测、文档检查与 Electron 生产构建（重点确认 WASM / worker 产物加载正常）
-  - 核对安装体积变化（参考 `/docs/guides/ops-build-size.md`）
+  - 已通过验证：`tsc --noEmit`（0 错误）、`vitest run src/features/pdfs/reader`（6 文件 / 51 用例通过）、`DocumentReader.test.tsx`（10 用例通过）、`vite build` 生产构建与 `verify-renderer-startup.mjs` Electron 生产启动验收、`pnpm check:docs`、阅读器相关文件 lint 与数据库边界检查
+- [ ] **Phase 3：用户验收与收尾**
+  - 按第 5 节回归清单完成桌面端交互与视觉验收
+  - 评估安装包体积（当前 `@embedpdf/engine/portable` 运行时走 4.29 MB 内联 `wasm-inline`，但引擎默认回退路径仍会触发 Vite 额外产出 7.91 MB 的 `embedpdf.wasm` 静态文件，若需瘦身可在 Vite 层裁剪未使用的 `wasm-url` 入口；参考 `/docs/guides/ops-build-size.md`）
 
 ## 5. 验证标准
 

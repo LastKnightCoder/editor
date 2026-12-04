@@ -1,14 +1,15 @@
 /**
  * 阅读器左面板（纸内左栏，开关在面包屑最前）：目录 / 页面 / 标注 / 书签。
- * 「标注」是查找与跳转入口（页面上只在页边留图钉）；须在 EmbedPDF 上下文内渲染（缩略图走引擎）。
+ * 「标注」是查找与跳转入口（页面上只在页边留图钉）；须在 DocumentGate 上下文内渲染（缩略图走独立 Stage 镜头）。
  */
 
-import { pdfText, pdfValue, pdfFormat, usePdfI18n } from "../../i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Bookmark, Layers, MessageSquareText, X } from "lucide-react";
-import { ThumbImg, ThumbnailsPane, type ThumbMeta } from "@embedpdf/plugin-thumbnail/react";
+import { RenderLayer } from "@embedpdf/react/render";
+import { Scrollbar, Stage } from "@embedpdf/react/stage";
 import { FADE_SCROLL_CLASS, FilterPill, IconButton, cn, useEdgeFade } from "@tau/ui";
 import type { PdfAnnotation, PdfBookmark } from "@/types";
+import { pdfFormat, pdfText, pdfValue, usePdfI18n } from "../../i18n";
 import {
   COLOR_SPECS,
   PICKABLE_COLORS,
@@ -23,9 +24,10 @@ import {
   type AnnotationFilter,
 } from "../annotationModel";
 import { bookmarkPage } from "../data";
-import { ListPluginActions } from "./PluginAnnotationActions";
 import { activeOutlineKey, type OutlineRow } from "../outline";
+import { THUMBS_STAGE_TOKEN } from "../readerContext";
 import type { LeftTab } from "../readerPrefs";
+import { ListPluginActions } from "./PluginAnnotationActions";
 
 interface LeftPanelProps {
   open: boolean;
@@ -40,7 +42,6 @@ interface LeftPanelProps {
   onJumpAnnotation: (record: PdfAnnotation) => void;
   /** 标注转为卡片（复制原文与批注，记谱系）；不传则不显示 */
   onAnnotationToCard?: (record: PdfAnnotation) => void;
-  /** 标注转为问题（标注成为问题的第一条材料）；不传则不显示 */
   onRemoveBookmark: (bookmark: PdfBookmark) => void;
 }
 
@@ -185,52 +186,48 @@ function ThumbList({
 }) {
   usePdfI18n();
 
-  // 缩略图面板是引擎组件（ref 被它占用），经标记属性取元素接边缘渐隐
-  const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
-  const [pane, setPane] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    setPane(wrap?.querySelector<HTMLElement>("[data-pdf-thumbs]") ?? null);
-  }, [wrap]);
-  useEdgeFade(pane);
   return (
-    <div ref={setWrap} className="flex min-h-0 flex-1 flex-col">
-      <ThumbnailsPane
-        data-pdf-thumbs=""
-        className={cn(FADE_SCROLL_CLASS, "relative min-h-0 flex-1")}
-      >
-        {(meta: ThumbMeta) => {
-          const page = meta.pageIndex + 1;
-          const active = page === currentPage;
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <Stage
+        token={THUMBS_STAGE_TOKEN}
+        className="min-h-0 flex-1"
+        overlay={<Scrollbar axis="y" className="right-0.5" />}
+        pageChrome={page => {
+          const pageNumber = page.pageIndex + 1;
+          const active = pageNumber === currentPage;
           return (
             <button
-              key={meta.pageIndex}
               type="button"
-              onClick={() => onJump(page)}
-              className="absolute flex w-full flex-col items-center"
-              style={{ top: meta.top, height: meta.wrapperHeight }}
+              onClick={() => onJump(pageNumber)}
+              aria-label={pdfText("page.number", { page: pdfValue(pageNumber) })}
+              aria-current={active ? "page" : undefined}
+              className="group/thumb absolute inset-0 cursor-pointer text-left focus:outline-none"
             >
               <span
+                aria-hidden
                 className={cn(
-                  "shadow-card overflow-hidden rounded-[3px]",
-                  active && "ring-accent ring-2"
+                  "pointer-events-none absolute top-0 right-0 left-0 rounded-[3px] transition-shadow duration-150",
+                  active
+                    ? "ring-accent ring-2"
+                    : "group-hover/thumb:ring-line-2 group-hover/thumb:ring-1"
                 )}
-                style={{ width: meta.width, height: meta.height }}
-              >
-                <ThumbImg meta={meta} />
-              </span>
+                style={{ height: page.transform.viewHeight }}
+              />
               <span
                 className={cn(
-                  "text-tau-meta mt-1.5 tabular-nums",
+                  "text-tau-meta absolute right-0 bottom-0 left-0 flex items-center justify-center tabular-nums",
                   active ? "text-accent-text font-medium" : "text-ink-3"
                 )}
-                style={{ height: meta.labelHeight }}
+                style={{ height: page.frame.bottom }}
               >
-                {page}
+                {pageNumber}
               </span>
             </button>
           );
         }}
-      </ThumbnailsPane>
+      >
+        {() => <RenderLayer thumbnail />}
+      </Stage>
     </div>
   );
 }

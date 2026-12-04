@@ -8,7 +8,6 @@ import type { MessageContentItem } from "@tau/shared";
 import {
   EHighlightColor,
   PDF_ANNOTATION_SUBTYPE,
-  PDF_BLEND_MODE,
   type Note,
   type PdfAnnotation,
   type StoredPdfAnnotation,
@@ -151,35 +150,6 @@ export function isTextMarkup(annotation: Pick<StoredPdfAnnotation, "type">): boo
   return markupStyleOf(annotation) !== null;
 }
 
-/** 新建只给高亮 / 下划线；返回写进 PDF 的对象字段 */
-export function markupDefaults(style: "highlight" | "underline", color: EHighlightColor) {
-  return style === "highlight"
-    ? {
-        type: PDF_ANNOTATION_SUBTYPE.HIGHLIGHT,
-        color: COLOR_SPECS[color].pdfHex,
-        opacity: 1,
-        blendMode: PDF_BLEND_MODE.Multiply,
-      }
-    : {
-        type: PDF_ANNOTATION_SUBTYPE.UNDERLINE,
-        color: COLOR_SPECS[color].pdfHex,
-        opacity: 1,
-      };
-}
-
-/** 已有标注切换高亮 / 下划线的补丁（波浪线、删除线切换时一律转成高亮） */
-export function toggleStylePatch(current: MarkupStyle): Partial<StoredPdfAnnotation> {
-  return current === "highlight"
-    ? {
-        type: PDF_ANNOTATION_SUBTYPE.UNDERLINE,
-        blendMode: undefined,
-      }
-    : {
-        type: PDF_ANNOTATION_SUBTYPE.HIGHLIGHT,
-        blendMode: PDF_BLEND_MODE.Multiply,
-      };
-}
-
 /* ───────── 摘录、页码、位置 ───────── */
 
 /** 文本标注的原文：引擎写在 custom.text，旧数据写在 contents */
@@ -289,14 +259,6 @@ export function layoutPins(records: PdfAnnotation[], scale: number, pinSize: num
 }
 
 /* ───────── 页边 ───────── */
-
-/** 页边宽度占页宽的比例（适宽 / 适页时页面与页边一起放进视口） */
-export const MARGIN_RATIO = 0.38;
-
-/** 引擎按页宽算适宽 / 适页：把视口宽度折算成「只给页面的那部分」，页边恰好放得下 */
-export function marginFitClientWidth(clientWidth: number, viewportGap: number, ratio: number) {
-  return 2 * viewportGap + (clientWidth - 2 * viewportGap) / (1 + ratio);
-}
 
 export interface MarginSlot {
   id: number;

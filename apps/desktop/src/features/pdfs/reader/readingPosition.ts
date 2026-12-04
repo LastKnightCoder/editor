@@ -5,12 +5,49 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { StageCapability } from "@embedpdf/react/stage";
 
 export interface ReadingPosition {
   /** 从 1 开始 */
   page: number;
   /** 页内纵向位置（PDF 坐标，未乘缩放） */
   y: number;
+  /** 旋转页面需要完整页面坐标；旧记录缺省为页左侧。 */
+  x?: number;
+  viewRotation?: 0 | 90 | 180 | 270;
+}
+
+export function readStagePosition(
+  stage: StageCapability,
+  pageIndexByObjectNumber: ReadonlyMap<number, number>
+): ReadingPosition | null {
+  const destination = stage.getCurrentDestination();
+  if (!destination) return null;
+  const pageIndex = pageIndexByObjectNumber.get(destination.page.objectNumber);
+  if (pageIndex === undefined) return null;
+  return {
+    page: pageIndex + 1,
+    x: destination.kind === "xyz" ? (destination.x ?? 0) : 0,
+    y:
+      destination.kind === "xyz" || destination.kind === "fitH" || destination.kind === "fitBH"
+        ? Math.max(0, destination.y ?? 0)
+        : 0,
+    viewRotation: stage.getViewRotation(),
+  };
+}
+
+export function restoreStagePosition(stage: StageCapability, position: ReadingPosition) {
+  const pageIndex = Math.max(0, Math.min(stage.getPageCount() - 1, position.page - 1));
+  if (position.viewRotation !== undefined && stage.getViewRotation() !== position.viewRotation) {
+    stage.setViewRotation(position.viewRotation);
+  }
+  if (position.y > 0 || position.x !== undefined) {
+    stage.reveal(pageIndex, {
+      rect: { x: position.x ?? 0, y: position.y, width: 0, height: 0 },
+      align: { x: position.x === undefined ? "keep" : "start", y: "start" },
+      behavior: "instant",
+    });
+  } else stage.goToPage(pageIndex, { behavior: "instant" });
 }
 
 const MAX_ENTRIES = 300;
@@ -51,5 +88,11 @@ export function initialReadingPosition(
 ): ReadingPosition | null {
   if (!lastPage || lastPage < 1) return null;
   const local = useReadingPositions.getState().positions[pdfId];
-  return { page: lastPage, y: local?.page === lastPage ? local.y : 0 };
+  if (local?.page !== lastPage) return { page: lastPage, y: 0 };
+  return {
+    page: local.page,
+    y: local.y,
+    ...(local.x === undefined ? {} : { x: local.x }),
+    ...(local.viewRotation === undefined ? {} : { viewRotation: local.viewRotation }),
+  };
 }

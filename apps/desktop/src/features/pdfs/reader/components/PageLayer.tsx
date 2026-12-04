@@ -1,15 +1,15 @@
 /**
- * 每页叠加层（随页面一起滚动、缩放）：页角书签、查找命中、跳转闪烁、区域标注框、页边（展开时）
- * 或页内笔记图钉（收起时）、新选区 / 框选 / 区域标注的浮动工具条、写笔记卡。文本标注的工具条由引擎的 selectionMenu 承载
- * （见 AnnotationMenu）。坐标一律是 PDF 坐标 × scale。
+ * 每页叠加层（挂在 Stage.children 页面坐标系内，随页面一起滚动、缩放、旋转）：
+ * 页角书签、引用跳转闪烁、已有区域标注框、收起页边时的页内笔记图钉、已有区域标注的工具条、收起页边时的写笔记卡。
+ * 新选区 / 框选 / 已有文本标注的工具条分别由 Stage.overlay 内的 SelectionMenu / SnapshotMenu / AnnotationMenu 承载；
+ * 展开时的页边由 Stage.pageChrome 承载。坐标一律是 PDF 点坐标 × viewScale。
  */
 
-import { pdfText, pdfValue, pdfFormat, usePdfI18n } from "../../i18n";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { Rect } from "@embedpdf/models";
 import { Bookmark, MessageSquareText } from "lucide-react";
 import { cn } from "@tau/ui";
-import type { PdfAnnotation } from "@/types";
+import type { PdfAnnotation, PdfOriginRect } from "@/types";
+import { pdfFormat, pdfText, pdfValue, usePdfI18n } from "../../i18n";
 import {
   COLOR_SPECS,
   annotationColor,
@@ -19,22 +19,17 @@ import {
   layoutPins,
   noteContent,
 } from "../annotationModel";
-import type { PaperPalette } from "../paper";
 import { overlayProps, useReader } from "../readerContext";
 import { FloatToolbar } from "./FloatToolbar";
-import { ToolbarPluginActions } from "./PluginAnnotationActions";
-import { MarginColumn } from "./MarginColumn";
 import { NoteCard } from "./NoteCard";
 import { NotePreview } from "./NotePreview";
+import { ToolbarPluginActions } from "./PluginAnnotationActions";
 
 interface PageLayerProps {
   pageIndex: number;
   scale: number;
-  /** 页面显示宽高（已缩放，像素） */
+  /** 页面内容显示宽高（已缩放，像素） */
   width: number;
-  height: number;
-  /** 本页纸色（页边着色用）；null = 未取到 */
-  paper: PaperPalette | null;
 }
 
 const PIN_SIZE = 22;
@@ -42,14 +37,14 @@ const PIN_CARD_WIDTH = 340;
 /** 离页顶不足这个距离时工具条放到下方 */
 const ABOVE_MIN = 52;
 
-const scaled = (rect: Rect, scale: number) => ({
+const scaled = (rect: PdfOriginRect, scale: number) => ({
   left: rect.origin.x * scale,
   top: rect.origin.y * scale,
   width: rect.size.width * scale,
   height: rect.size.height * scale,
 });
 
-const recordRect = (record: PdfAnnotation): Rect | null => {
+const recordRect = (record: PdfAnnotation): PdfOriginRect | null => {
   const r = annotationRect(record);
   return r ? { origin: { x: r.x, y: r.y }, size: { width: r.width, height: r.height } } : null;
 };
@@ -65,7 +60,7 @@ function Anchor({
   placement = "auto",
   children,
 }: {
-  rect: Rect;
+  rect: PdfOriginRect;
   scale: number;
   pageWidth: number;
   estimatedWidth: number;
@@ -99,7 +94,7 @@ function Anchor({
   );
 }
 
-export function PageLayer({ pageIndex, scale, width, height, paper }: PageLayerProps) {
+export function PageLayer({ pageIndex, scale, width }: PageLayerProps) {
   usePdfI18n();
 
   const reader = useReader();
@@ -110,8 +105,8 @@ export function PageLayer({ pageIndex, scale, width, height, paper }: PageLayerP
   );
   const bookmarked = reader.bookmarkedPages.has(pageNumber);
   const overlay = reader.overlay;
-  const hits = reader.searchHits.filter(h => h.pageIndex === pageIndex);
   const flash = reader.flash?.pageIndex === pageIndex ? reader.flash : null;
+  const snapshot = reader.snapshot?.pageIndex === pageIndex ? reader.snapshot : null;
   const marginOpen = reader.marginWidth > 0;
   // 页边展开时写笔记卡由页边承载
   const note = !marginOpen && reader.noteTarget?.pageIndex === pageIndex ? reader.noteTarget : null;
@@ -128,9 +123,11 @@ export function PageLayer({ pageIndex, scale, width, height, paper }: PageLayerP
         title={bookmarked ? pdfText("bookmark.removeShortcut") : pdfText("bookmark.addShortcut")}
         aria-label={bookmarked ? pdfText("bookmark.remove") : pdfText("bookmark.add")}
         aria-pressed={bookmarked}
+        onPointerDown={e => e.stopPropagation()}
+        onMouseDown={e => e.stopPropagation()}
         onClick={() => reader.toggleBookmark(pageNumber)}
         className={cn(
-          "rounded-tau-sm ease-tau-out pointer-events-auto absolute right-2 top-2 grid size-7 place-items-center transition-[opacity,background] duration-[160ms]",
+          "rounded-tau-sm ease-tau-out pointer-events-auto absolute top-2 right-2 grid size-7 place-items-center transition-[opacity,background] duration-[160ms]",
           bookmarked
             ? "text-accent opacity-100"
             : "text-ink-3 hover:bg-hover hover:text-ink-2 opacity-0 group-hover/page:opacity-100"
@@ -139,25 +136,6 @@ export function PageLayer({ pageIndex, scale, width, height, paper }: PageLayerP
         <Bookmark size={16} strokeWidth={1.75} fill={bookmarked ? "currentColor" : "none"} />
       </button>
 
-      {hits.flatMap((hit, i) =>
-        hit.rects.map((rect, j) => {
-          const current =
-            reader.currentHit?.pageIndex === pageIndex &&
-            reader.currentHit.rect.origin.x === rect.origin.x &&
-            reader.currentHit.rect.origin.y === rect.origin.y;
-          return (
-            <div
-              key={`${i}-${j}`}
-              className={cn(
-                "absolute rounded-[2px]",
-                current ? "bg-accent/45 ring-accent ring-1" : "bg-accent/20"
-              )}
-              style={scaled(rect, scale)}
-            />
-          );
-        })
-      )}
-
       {flash?.rects.map((rect, i) => (
         <div
           key={i}
@@ -165,6 +143,12 @@ export function PageLayer({ pageIndex, scale, width, height, paper }: PageLayerP
           style={scaled(rect, scale)}
         />
       ))}
+      {snapshot && (
+        <div
+          className="bg-info/10 absolute border border-dashed border-current"
+          style={scaled(snapshot.rect, scale)}
+        />
+      )}
 
       {pageRecords
         .filter(record => record.type === "area")
@@ -172,60 +156,7 @@ export function PageLayer({ pageIndex, scale, width, height, paper }: PageLayerP
           <AreaBox key={record.id} record={record} scale={scale} />
         ))}
 
-      {marginOpen ? (
-        <MarginColumn
-          pageIndex={pageIndex}
-          scale={scale}
-          height={height}
-          paper={paper}
-          records={pageRecords}
-        />
-      ) : (
-        <NotePins records={pageRecords.filter(hasNote)} scale={scale} />
-      )}
-
-      {overlay?.kind === "selection" && overlay.pageIndex === pageIndex && (
-        <Anchor rect={overlay.rect} scale={scale} pageWidth={width} estimatedWidth={400}>
-          <FloatToolbar
-            mode="selection"
-            markupStyle={reader.newStyle}
-            canAsk={reader.canAsk}
-            onColor={reader.markSelection}
-            onToggleStyle={reader.toggleNewStyle}
-            onNote={reader.noteSelection}
-            onAsk={reader.askSelection}
-            onCopy={reader.copySelection}
-            onSendToBoard={reader.canSendToBoard ? reader.sendSelectionToBoard : undefined}
-          />
-        </Anchor>
-      )}
-
-      {/* 刚框选的区域：引擎松手即清掉自己的框，这里画回来，直到存为标注或关闭工具条 */}
-      {overlay?.kind === "area-new" && overlay.pageIndex === pageIndex && (
-        <div
-          aria-hidden
-          className="border-accent bg-accent/10 rounded-tau-sm absolute border-2 border-dashed"
-          style={scaled(overlay.rect, scale)}
-        />
-      )}
-
-      {overlay?.kind === "area-new" && overlay.pageIndex === pageIndex && (
-        <Anchor
-          rect={overlay.rect}
-          scale={scale}
-          pageWidth={width}
-          estimatedWidth={320}
-          placement="below"
-        >
-          <FloatToolbar
-            mode="area-new"
-            canAsk={reader.canAsk}
-            onSaveArea={reader.saveNewArea}
-            onAsk={reader.askNewArea}
-            onCopy={reader.copyNewArea}
-          />
-        </Anchor>
-      )}
+      {!marginOpen && <NotePins records={pageRecords.filter(hasNote)} scale={scale} />}
 
       {overlay?.kind === "area" &&
         pageRecords

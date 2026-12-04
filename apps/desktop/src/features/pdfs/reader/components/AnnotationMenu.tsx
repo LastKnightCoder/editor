@@ -1,75 +1,67 @@
 /**
- * 点中已有文本标注时的工具条：挂在引擎 AnnotationLayer 的 selectionMenu 上（引擎按标注矩形给出定位框）。
+ * 点中已有文本标注时的浮动工具条：挂在 v3 `<AnnotationMenu>` 上，由引擎按视口自动定位。
+ * 仅对受 Tau 管理的数据库标注显示工具条（外部 PDF 原生嵌入标注不接入 Tau 编辑流）。
  * Esc 经页面浮层仲裁取消选中。
  */
 
-import type { CSSProperties } from "react";
-import type { Rect } from "@embedpdf/models";
-import type { TrackedAnnotation } from "@embedpdf/plugin-annotation";
+import type { Annotation } from "@embedpdf/engine";
+import {
+  AnnotationMenu as EngineAnnotationMenu,
+  useAnnotation,
+  useAnnotationState,
+} from "@embedpdf/react/annotation";
 import { useOverlayDismiss } from "@/page/PageProvider";
-import { colorFromHex, hasNote, markupStyleOf } from "../annotationModel";
+import type { PdfAnnotation } from "@/types";
+import { annotationColor, hasNote, markupStyleOf } from "../annotationModel";
 import { overlayProps, useReader } from "../readerContext";
 import { FloatToolbar } from "./FloatToolbar";
 import { ToolbarPluginActions } from "./PluginAnnotationActions";
 
-export interface SelectionMenuProps {
-  annotation: TrackedAnnotation;
-  selected: boolean;
-  rect: Rect;
-  menuWrapperProps: {
-    style?: CSSProperties;
-    ref?: (el: HTMLDivElement | null) => void;
-  };
+interface AnnotationMenuProps {
+  recordForAnnotation: (ann: Annotation) => PdfAnnotation | null;
 }
 
-export function AnnotationMenu({
-  annotation,
-  selected,
-  rect,
-  menuWrapperProps,
-  onDeselect,
-}: SelectionMenuProps & { onDeselect: () => void }) {
+export function AnnotationMenu({ recordForAnnotation }: AnnotationMenuProps) {
   const reader = useReader();
-  useOverlayDismiss(onDeselect, selected);
-  const object = annotation.object;
-  const style = markupStyleOf(object);
-  if (!selected || !style) return null;
-  const record = reader.records.find(r => r.annotation.id === object.id);
-  const below = rect.origin.y < 52;
+  const annotation = useAnnotation();
+  const selected = useAnnotationState(state => state.selected);
+
+  const selectedAnn = selected.length === 1 ? selected[0] : null;
+  const record = selectedAnn ? recordForAnnotation(selectedAnn) : null;
+  const style = record ? markupStyleOf(record.annotation) : null;
+  const active = Boolean(record && style);
+
+  useOverlayDismiss(() => annotation.selection.clear(), active);
+
+  if (!record || !style) return null;
 
   return (
-    <div
-      className="pointer-events-none absolute z-20"
-      style={menuWrapperProps.style}
-      ref={menuWrapperProps.ref}
-    >
+    <EngineAnnotationMenu gap={10} placement="top">
       <div
         {...overlayProps}
-        className="pointer-events-auto absolute -translate-x-1/2"
-        style={{
-          left: rect.size.width / 2,
-          ...(below ? { top: "calc(100% + 8px)" } : { bottom: "calc(100% + 8px)" }),
-        }}
+        className="pointer-events-auto"
+        onPointerDown={e => e.stopPropagation()}
+        onMouseDown={e => e.stopPropagation()}
       >
         <FloatToolbar
           mode="annotation"
-          color={colorFromHex((object as { color?: unknown }).color) ?? undefined}
+          color={annotationColor(record)}
           markupStyle={style}
-          hasNote={record ? hasNote(record) : false}
+          hasNote={hasNote(record)}
           canAsk={reader.canAsk}
-          onColor={color => reader.recolor(object, color)}
-          onToggleStyle={() => reader.toggleStyle(object)}
-          onNote={() => reader.openNote(object)}
-          onAsk={() => reader.ask(object)}
-          onSendToBoard={reader.canSendToBoard ? () => reader.sendToBoard(object) : undefined}
+          onColor={color => reader.recolor(record, color)}
+          onToggleStyle={() => reader.toggleStyle(record)}
+          onNote={() => reader.openNote(record)}
+          onAsk={() => reader.ask(record)}
+          onSendToBoard={reader.canSendToBoard ? () => reader.sendToBoard(record) : undefined}
           onSendDragStart={
-            reader.dragToBoard ? event => reader.dragToBoard?.(object, event) : undefined
+            reader.dragToBoard ? event => reader.dragToBoard?.(record, event) : undefined
           }
-          onCopy={() => reader.copy(object)}
-          onDelete={() => reader.remove(object)}
-          extra={<ToolbarPluginActions recordId={record?.id} />}
+          onCopy={() => reader.copy(record)}
+          onDelete={() => reader.remove(record)}
+          extra={<ToolbarPluginActions recordId={record.id} />}
         />
       </div>
-    </div>
+    </EngineAnnotationMenu>
   );
 }

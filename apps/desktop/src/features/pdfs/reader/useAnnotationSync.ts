@@ -1,71 +1,42 @@
-/**
- * 引擎标注 ↔ 数据库记录的双向同步（须在 EmbedPDF 上下文内调用）：
- * - 记录到达后把文本标注导入引擎（区域标注与页边批注不进引擎，由叠加层自己画）；
- * - 引擎里的创建 / 修改 / 删除落库；导入引起的事件跳过，避免回写。
- */
+/** React 生命周期接线；标注事务与原生历史协调由 annotationSync 负责。 */
 
-import { useCallback, useEffect, useRef } from "react";
-import type { PdfAnnotationObject } from "@embedpdf/models";
-import { useAnnotationCapability } from "@embedpdf/plugin-annotation/react";
-import type { AnnotationEvent } from "@embedpdf/plugin-annotation";
-import type { PdfAnnotation } from "@/types";
-import { colorFromHex, isEngineAnnotation } from "./annotationModel";
+import { useEffect, useMemo, useRef } from "react";
+import { useAnnotation, useAnnotationState } from "@embedpdf/react/annotation";
+import { useCapability, usePageList } from "@embedpdf/react/runtime";
+import { useSelection } from "@embedpdf/react/selection";
+import { toast } from "@tau/ui";
+import { pdfText } from "../i18n";
+import { ANNOTATION_HISTORY } from "./annotationHistory";
+import { createAnnotationSync } from "./annotationSync";
 import type { ReaderAnnotations } from "./data";
 
-export function useAnnotationSync(pluginsReady: boolean, store: ReaderAnnotations) {
-  const { provides: capability } = useAnnotationCapability();
-  const imported = useRef(new Set<string>());
-  const importing = useRef(new Set<string>());
-  const { records, upsertObject, removeByObjectId } = store;
-
-  const importRecords = useCallback(
-    (items: PdfAnnotation[]) => {
-      if (!capability) return;
-      const fresh = items.filter(
-        r => isEngineAnnotation(r) && r.annotation?.id && !imported.current.has(r.annotation.id)
-      );
-      if (fresh.length === 0) return;
-      for (const record of fresh) {
-        importing.current.add(record.annotation.id);
-        imported.current.add(record.annotation.id);
-      }
-      capability.importAnnotations(
-        fresh.map(record => ({ annotation: record.annotation as unknown as PdfAnnotationObject }))
-      );
-    },
-    [capability]
+export function useAnnotationSync(store: ReaderAnnotations) {
+  const annotation = useAnnotation();
+  const selection = useSelection();
+  const history = useCapability(ANNOTATION_HISTORY);
+  const pages = usePageList();
+  const status = useAnnotationState(state => state.status);
+  const pagesRef = useRef(pages);
+  pagesRef.current = pages;
+  const { getRecords, upsertObject, remove, restore } = store;
+  const sync = useMemo(
+    () =>
+      createAnnotationSync({
+        annotation,
+        selection,
+        history,
+        store: { getRecords, upsertObject, remove, restore },
+        pages: () => pagesRef.current,
+        onError: error => {
+          console.error("[pdf-reader] 标注保存或历史操作失败", error);
+          toast.error(pdfText("feedback.markupFailed"));
+        },
+      }),
+    [annotation, selection, history, getRecords, upsertObject, remove, restore]
   );
 
   useEffect(() => {
-    if (pluginsReady && records) importRecords(records);
-  }, [pluginsReady, records, importRecords]);
-
-  useEffect(() => {
-    if (!capability || !pluginsReady) return;
-    const onEvent = (event: AnnotationEvent) => {
-      if (event.type === "loaded" || !event.annotation) return;
-      const object = event.annotation;
-      if (importing.current.has(object.id)) {
-        importing.current.delete(object.id);
-        return;
-      }
-      if (event.type === "delete") {
-        imported.current.delete(object.id);
-        void removeByObjectId(object.id);
-        return;
-      }
-      if (!event.committed) return;
-      imported.current.add(object.id);
-      void upsertObject(object, colorFromHex((object as { color?: unknown }).color) ?? undefined);
-    };
-    return capability.onAnnotationEvent(onEvent);
-  }, [capability, pluginsReady, upsertObject, removeByObjectId]);
-
-  return {
-    /** 撤销删除后把恢复的记录放回引擎（不再触发落库） */
-    reimport: (record: PdfAnnotation) => {
-      imported.current.delete(record.annotation.id);
-      importRecords([record]);
-    },
-  };
+    if (status === "ready" && store.records && pages.length) void sync.restore();
+  }, [status, store.records, pages.length, sync]);
+  return sync;
 }

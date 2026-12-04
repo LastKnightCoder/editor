@@ -14,7 +14,6 @@ import {
   toAnnotationBundle,
   toEngineBlendMode,
   toEnginePatch,
-  toEngineRollbackPatch,
   toStoredBlendMode,
   type EnginePageInfo,
 } from "../engineAdapter";
@@ -285,8 +284,8 @@ describe("mergeEngineAnnotation（v3 引擎变更 → DB 无损合并写回）",
   });
 });
 
-describe("回滚补丁（toEnginePatch & toEngineRollbackPatch）", () => {
-  it("缺省 color 的旧记录按与导入一致的默认值回填色值，确保 DB 写失败时能恢复原色", () => {
+describe("存储记录更新补丁", () => {
+  it("缺省颜色的存量写入补丁与导入使用同一回退色", () => {
     const colorlessWithRecordPurple = dbRecord(1, {
       color: EHighlightColor.Purple,
       annotation: storedMarkup({ color: undefined, blendMode: PDF_BLEND_MODE.Overlay }),
@@ -308,22 +307,5 @@ describe("回滚补丁（toEnginePatch & toEngineRollbackPatch）", () => {
     expect(patchYellow.color).toBe(COLOR_SPECS[EHighlightColor.Yellow].pdfHex);
     expect(patchYellow.color).toBe(bundle.items[1].data.color);
     expect(patchStoredOnly.color).toBe(COLOR_SPECS[EHighlightColor.Yellow].pdfHex);
-  });
-
-  it("优先从操作前引擎快照直接构造完整回滚补丁", () => {
-    const beforeRecord = dbRecord(1, {
-      color: EHighlightColor.Green,
-      annotation: storedMarkup({ color: undefined, blendMode: PDF_BLEND_MODE.Screen }),
-    });
-    const beforeSnapshot = toAnnotationBundle([beforeRecord], pages).items[0].data;
-
-    expect(toEngineRollbackPatch(beforeSnapshot)).toEqual({
-      subtype: "highlight",
-      color: COLOR_SPECS[EHighlightColor.Green].pdfHex,
-      opacity: 1,
-      blendMode: "screen",
-      contents: "Attention is all you need",
-      quadPoints: beforeSnapshot.quadPoints,
-    });
   });
 });
