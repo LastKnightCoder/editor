@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { localEngine, type LocalEngine } from "@embedpdf/engine/portable";
 import { annotationPlugin, AnnotationToken } from "@embedpdf/react/annotation";
 import { interactionPlugin, InteractionToken } from "@embedpdf/react/interaction";
@@ -18,10 +18,27 @@ import {
   EHighlightColor,
   PDF_ANNOTATION_SUBTYPE,
   type PdfAnnotation,
+  type Note,
+  type AreaAnnotationData,
   type StoredPdfAnnotation,
 } from "@/types";
 import { ANNOTATION_HISTORY, annotationHistoryPlugin } from "../annotationHistory";
+import { rectToQuad } from "../engineAdapter";
 import { createAnnotationSync } from "../annotationSync";
+import { importNativeAnnotations } from "../nativeAnnotationImport";
+import {
+  findImportableNativeAnnotations,
+  isNativeMarkup,
+  pdfSourceFingerprint,
+} from "../nativeAnnotationSource";
+import { NATIVE_ANNOTATION_TEXT, nativeAnnotationTextPlugin } from "../nativeAnnotationText";
+import { nativeAnnotationFixture } from "./nativeAnnotationFixture";
+import { noteText } from "../annotationModel";
+import type { LibraryFileContext } from "@/commands/contracts/library-storage";
+import type { RenderCapability } from "@embedpdf/react/render";
+
+const upload = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/useUploadResource", () => ({ uploadResource: upload }));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -60,21 +77,73 @@ function record(id: number): PdfAnnotation {
 function database(initial: PdfAnnotation[]) {
   const rows = new Map(initial.map(row => [row.annotation.id, row]));
   let nextId = 100;
+  const overlay = (
+    type: "area" | "margin",
+    pageIndex: number,
+    rect: { x: number; y: number; width: number; height: number },
+    notes: Note[],
+    options?: { objectId?: string; nativeSourceKey?: string; nativeSourceNm?: string | null },
+    areaData?: AreaAnnotationData,
+    color?: EHighlightColor
+  ) => {
+    const id = options?.objectId ?? `overlay-${nextId}`;
+    const saved: PdfAnnotation = {
+      id: nextId++,
+      pdfId: 1,
+      createTime: 1,
+      updateTime: 1,
+      notes,
+      type,
+      areaData,
+      color,
+      annotation: {
+        id,
+        type: 0,
+        pageIndex,
+        nativeSourceKey: options?.nativeSourceKey,
+        nativeSourceNm: options?.nativeSourceNm,
+        rect: {
+          origin: { x: rect.x, y: rect.y },
+          size: { width: rect.width, height: rect.height },
+        },
+      },
+    };
+    rows.set(id, saved);
+    return saved;
+  };
   return {
     rows,
+    createArea: async (
+      area: AreaAnnotationData,
+      color?: EHighlightColor,
+      options?: {
+        objectId?: string;
+        nativeSourceKey?: string;
+        nativeSourceNm?: string | null;
+        notes?: Note[];
+      }
+    ) => overlay("area", area.pageIndex, area.rect, options?.notes ?? [], options, area, color),
+    createMargin: async (
+      pageIndex: number,
+      point: { x: number; y: number },
+      notes: Note[],
+      options?: { objectId?: string; nativeSourceKey?: string; nativeSourceNm?: string | null }
+    ) => overlay("margin", pageIndex, { ...point, width: 0, height: 0 }, notes, options),
     getRecords: () => [...rows.values()],
-    upsertObject: vi.fn(async (annotation: StoredPdfAnnotation, color?: EHighlightColor) => {
-      const previous = rows.get(annotation.id) ?? {
-        id: nextId++,
-        pdfId: 1,
-        createTime: 1,
-        updateTime: 1,
-        notes: [],
-      };
-      const saved: PdfAnnotation = { ...previous, annotation, color };
-      rows.set(annotation.id, saved);
-      return saved;
-    }),
+    upsertObject: vi.fn(
+      async (annotation: StoredPdfAnnotation, color?: EHighlightColor, initialNotes?: Note[]) => {
+        const previous = rows.get(annotation.id) ?? {
+          id: nextId++,
+          pdfId: 1,
+          createTime: 1,
+          updateTime: 1,
+          notes: initialNotes ?? [],
+        };
+        const saved: PdfAnnotation = { ...previous, annotation, color };
+        rows.set(annotation.id, saved);
+        return saved;
+      }
+    ),
     remove: vi.fn(async (target: PdfAnnotation) => {
       rows.delete(target.annotation.id);
     }),
@@ -87,6 +156,7 @@ function database(initial: PdfAnnotation[]) {
 
 let engine: LocalEngine;
 let kernel: Kernel;
+let sourceFingerprint: string;
 
 beforeEach(async () => {
   vi.stubGlobal("Worker", undefined);
@@ -98,6 +168,7 @@ beforeEach(async () => {
       selectionPlugin(),
       annotationPlugin({ editable: false }),
       annotationHistoryPlugin(),
+      nativeAnnotationTextPlugin(),
       renderPlugin(),
       stagePlugin({
         zoom: { mode: "fit-width" },
@@ -120,6 +191,7 @@ endstream
 endobj
 trailer<</Root 1 0 R>>
 %%EOF`);
+  sourceFingerprint = await pdfSourceFingerprint(bytes);
   await kernel.documents.open({ kind: "bytes", bytes });
   await kernel.capability(AnnotationToken).refresh();
 });
@@ -142,6 +214,7 @@ async function setup(initial = [record(1)]) {
     history,
     store,
     pages: () => kernel.documents.listPages(kernel.documents.getActiveId() ?? ""),
+    sourceFingerprint,
     onError: errors,
   });
   await sync.restore();
@@ -454,5 +527,407 @@ describe("标注持久化与原生历史", () => {
     pending.reject(new Error("关闭后保存失败"));
     expect(await updating).toBeNull();
     expect(errors.mock.calls[0][0]).toEqual(new Error("关闭后保存失败"));
+  });
+});
+
+const fileContext: LibraryFileContext = {
+  databaseName: "alpha.db",
+  connectionId: "alpha-connection",
+  locationId: "alpha-location",
+  directory: "/alpha",
+  home: "/home",
+};
+
+async function nativeSetup(options: Parameters<typeof nativeAnnotationFixture>[0] = {}) {
+  await kernel.documents.closeAll();
+  const bytes = nativeAnnotationFixture(options);
+  sourceFingerprint = await pdfSourceFingerprint(bytes);
+  await kernel.documents.open({ kind: "bytes", bytes });
+  await kernel.capability(AnnotationToken).refresh();
+  return setup([]);
+}
+
+function nativeImportOptions(store: ReturnType<typeof database>) {
+  const pages = kernel.documents.listPages(kernel.documents.getActiveId() ?? "");
+  const annotation = kernel.capability(AnnotationToken);
+  const renderPage = vi.fn<RenderCapability["renderPage"]>().mockResolvedValue({
+    blob: async () => new Blob(["image"], { type: "image/png" }),
+  } as Awaited<ReturnType<RenderCapability["renderPage"]>>);
+  return {
+    candidates: findImportableNativeAnnotations(
+      annotation.list(),
+      store.getRecords(),
+      new Map(pages.map(p => [p.ref.objectNumber, p.index])),
+      sourceFingerprint
+    ),
+    readText: kernel.capability(NATIVE_ANNOTATION_TEXT).readText,
+    render: { renderPage },
+    pages,
+    store,
+    fileContext,
+    signal: new AbortController().signal,
+  };
+}
+
+describe("原 PDF 标注导入与来源绑定", () => {
+  beforeEach(() => {
+    upload.mockReset();
+    upload.mockResolvedValue("~/.editor/native.png");
+  });
+
+  it.each([false, true])("提取原文并保留独立批注，不回写原生身份（只读=%s）", async readOnly => {
+    const { store, sync, annotation } = await nativeSetup({ readOnly });
+    const result = await importNativeAnnotations(nativeImportOptions(store));
+    await sync.restore();
+    const markup = store.getRecords().find(r => !r.type);
+    assert(markup);
+    expect(markup?.annotation.custom?.text).toBe("hello world");
+    expect(noteText(markup)).toBe("Reviewer comment");
+    expect(markup?.annotation.contents).toBe("Reviewer comment");
+    expect(result.failures).toEqual([]);
+    expect(annotation.list().find(isNativeMarkup)?.nm).toBeNull();
+    expect(await sync.undo()).toBe(false);
+    expect(
+      store
+        .getRecords()
+        .map(r => r.type ?? "text-markup")
+        .sort()
+    ).toEqual(["area", "margin", "text-markup"]);
+    expect(
+      await importNativeAnnotations({
+        ...nativeImportOptions(store),
+        candidates: nativeImportOptions(database([])).candidates,
+      })
+    ).toEqual({ imported: 0, failures: [] });
+    const prior = store.getRecords();
+    await kernel.documents.closeAll();
+    await kernel.documents.open({ kind: "bytes", bytes: nativeAnnotationFixture({ readOnly }) });
+    await kernel.capability(AnnotationToken).refresh();
+    const reopened = await setup(prior);
+    expect(reopened.annotation.list().filter(isNativeMarkup)).toHaveLength(1);
+    const reopenedMarkup = reopened.annotation.list().find(isNativeMarkup);
+    assert(reopenedMarkup);
+    expect(reopened.sync.recordForAnnotation(reopenedMarkup)).toEqual(markup);
+    expect(nativeImportOptions(reopened.store).candidates).toEqual([]);
+  });
+
+  it.each([false, true])(
+    "更新源文件复用无 NM 对象号时，旧摘录不覆盖新的外部标注（旧身份=%s）",
+    async legacy => {
+      const { store } = await nativeSetup();
+      await importNativeAnnotations(nativeImportOptions(store));
+      const prior = structuredClone(store.getRecords().filter(record => !record.type));
+      if (legacy) {
+        prior[0].annotation.id = "native-0-obj-6";
+        prior[0].annotation.nativeSourceKey = "native-0-obj-6";
+        delete prior[0].annotation.nativeSourceNm;
+      }
+      const changed = new TextEncoder().encode(
+        new TextDecoder()
+          .decode(nativeAnnotationFixture())
+          .replace(
+            "/Rect[40 738 120 756]/QuadPoints[40 756 120 756 40 738 120 738]",
+            "/Rect[300 574 380 592]/QuadPoints[300 592 380 592 300 574 380 574]"
+          )
+          .replace("Reviewer comment", "New external annotation")
+      );
+      await kernel.documents.closeAll();
+      sourceFingerprint = await pdfSourceFingerprint(changed);
+      await kernel.documents.open({ kind: "bytes", bytes: changed });
+      await kernel.capability(AnnotationToken).refresh();
+      const reopened = await setup(prior);
+      const external = reopened.annotation
+        .list()
+        .find(ann => ann.ref.kind === "objectNumber" && ann.ref.objectNumber === 6);
+      expect(external?.rect).toEqual({ x: 300, y: 200, width: 80, height: 18 });
+      expect(external?.contents).toBe("New external annotation");
+      const candidate = nativeImportOptions(reopened.store).candidates.find(
+        c => c.annotation.subtype === "highlight"
+      );
+      assert(candidate);
+      await importNativeAnnotations({
+        ...nativeImportOptions(reopened.store),
+        candidates: [candidate],
+      });
+      expect(
+        reopened.store
+          .getRecords()
+          .filter(r => !r.type)
+          .map(noteText)
+          .sort()
+      ).toEqual(["New external annotation", "Reviewer comment"]);
+    }
+  );
+
+  it("两页使用同一 NM 时分别导入，重开仍绑定各自页面", async () => {
+    const bytes = new TextEncoder().encode(
+      new TextDecoder()
+        .decode(nativeAnnotationFixture())
+        .replace("/Count 1/Kids[3 0 R]", "/Count 2/Kids[3 0 R 10 0 R]")
+        .replace("/Subtype/Highlight/Rect", "/Subtype/Highlight/NM(shared)/Rect")
+        .replace(
+          "trailer",
+          `10 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R/Annots[11 0 R]>>endobj
+11 0 obj<</Type/Annot/Subtype/Highlight/NM(shared)/Rect[40 738 120 756]/QuadPoints[40 756 120 756 40 738 120 738]/C[1 1 0]/Contents(Second page)>>endobj
+trailer`
+        )
+    );
+    await kernel.documents.closeAll();
+    sourceFingerprint = await pdfSourceFingerprint(bytes);
+    await kernel.documents.open({ kind: "bytes", bytes });
+    await kernel.capability(AnnotationToken).refresh();
+    const { store, sync } = await setup([]);
+    await importNativeAnnotations(nativeImportOptions(store));
+    await sync.restore();
+    const markups = store.getRecords().filter(r => !r.type);
+    expect(markups.map(r => [r.annotation.pageIndex, noteText(r)])).toEqual([
+      [0, "Reviewer comment"],
+      [1, "Second page"],
+    ]);
+    expect(new Set(markups.map(r => r.annotation.id)).size).toBe(2);
+    expect(markups.map(r => r.annotation.nativeSourceNm)).toEqual(["shared", "shared"]);
+    await kernel.documents.closeAll();
+    await kernel.documents.open({ kind: "bytes", bytes });
+    await kernel.capability(AnnotationToken).refresh();
+    const reopened = await setup(store.getRecords());
+    const originals = reopened.annotation.list().filter(isNativeMarkup);
+    expect(
+      originals.map(ann => reopened.sync.recordForAnnotation(ann)?.annotation.pageIndex)
+    ).toEqual([0, 1]);
+    expect(nativeImportOptions(reopened.store).candidates).toEqual([]);
+  });
+
+  it("倾斜四边形在导入、样式历史和重开中保持四个顶点", async () => {
+    const bytes = new TextEncoder().encode(
+      new TextDecoder()
+        .decode(nativeAnnotationFixture())
+        .replace(
+          "/Rect[40 738 120 756]/QuadPoints[40 756 120 756 40 738 120 738]",
+          "/Rect[38 718 120 756]/QuadPoints[40 756 120 736 38 738 118 718]"
+        )
+    );
+    await kernel.documents.closeAll();
+    sourceFingerprint = await pdfSourceFingerprint(bytes);
+    await kernel.documents.open({ kind: "bytes", bytes });
+    await kernel.capability(AnnotationToken).refresh();
+    const { store, sync, annotation } = await setup([]);
+    const original = annotation.list().find(isNativeMarkup);
+    assert(original);
+    const expected = [
+      {
+        upperLeft: { x: 40, y: 36 },
+        upperRight: { x: 120, y: 56 },
+        lowerLeft: { x: 38, y: 54 },
+        lowerRight: { x: 118, y: 74 },
+      },
+    ];
+    expect(original.quadPoints).toEqual(expected);
+    await importNativeAnnotations(nativeImportOptions(store));
+    await sync.restore();
+    const saved = store.getRecords().find(r => !r.type);
+    assert(saved);
+    await sync.setMarkupStyle(saved, "squiggly");
+    await sync.undo();
+    await sync.redo();
+    expect(annotation.list().find(isNativeMarkup)?.quadPoints).toEqual(expected);
+    expect(store.getRecords().find(r => !r.type)?.annotation.quadPoints).toEqual(expected);
+    await kernel.documents.closeAll();
+    await kernel.documents.open({ kind: "bytes", bytes });
+    await kernel.capability(AnnotationToken).refresh();
+    const reopened = await setup(store.getRecords());
+    expect(reopened.annotation.list().find(isNativeMarkup)?.quadPoints).toEqual(expected);
+    expect(reopened.errors).not.toHaveBeenCalled();
+  });
+
+  it("旧引用身份按原位置和批注升级，保留笔记与原记录 ID", async () => {
+    const { store, annotation } = await nativeSetup();
+    await importNativeAnnotations(nativeImportOptions(store));
+    const saved = store.getRecords().find(r => !r.type);
+    assert(saved);
+    const legacy = structuredClone(store.getRecords());
+    for (const item of legacy) {
+      const number = item.type === "area" ? 7 : item.type === "margin" ? 8 : 6;
+      item.annotation.id = `native-0-obj-${number}`;
+      item.annotation.nativeSourceKey = item.annotation.id;
+      delete item.annotation.nativeSourceNm;
+      delete item.annotation.quadPoints;
+    }
+    const reopened = await setup(legacy);
+    const migrated = reopened.store.getRecords();
+    expect(migrated.map(r => r.id)).toEqual(legacy.map(r => r.id));
+    expect(migrated.map(r => r.annotation.id)).toEqual(legacy.map(r => r.annotation.id));
+    expect(migrated.map(r => r.notes)).toEqual(legacy.map(r => r.notes));
+    expect(migrated.map(r => r.annotation.nativeSourceKey)).toEqual(
+      store.getRecords().map(r => r.annotation.nativeSourceKey)
+    );
+    expect(migrated.find(r => !r.type)?.annotation.quadPoints).toEqual(saved.annotation.quadPoints);
+    expect(annotation.list().filter(isNativeMarkup)).toHaveLength(1);
+    expect(nativeImportOptions(reopened.store).candidates).toEqual([]);
+  });
+
+  it("没有外部批注时摘录仍来自正文，恢复不把正文写入原生 Contents", async () => {
+    const { store, sync, annotation } = await nativeSetup({ comment: null });
+    await importNativeAnnotations(nativeImportOptions(store));
+    await sync.restore();
+    const saved = store.getRecords().find(r => !r.type);
+    assert(saved);
+    expect(saved.annotation.custom?.text).toBe("hello world");
+    expect(saved.notes).toEqual([]);
+    expect(annotation.list().find(isNativeMarkup)?.contents).toBeNull();
+  });
+
+  it("离散四边形只提取各自覆盖的字形，退化四边形不选中整页", async () => {
+    const { annotation } = await nativeSetup();
+    const source = annotation.list().find(isNativeMarkup);
+    assert(source);
+    const text = kernel.capability(NATIVE_ANNOTATION_TEXT);
+    expect(
+      await text.readText({
+        ...source,
+        quadPoints: [
+          rectToQuad({ origin: { x: 40, y: 36 }, size: { width: 30, height: 18 } }),
+          rectToQuad({ origin: { x: 99, y: 36 }, size: { width: 8, height: 18 } }),
+        ],
+      })
+    ).toBe("hello d");
+    expect(
+      await text.readText({
+        ...source,
+        quadPoints: [rectToQuad({ origin: { x: 40, y: 36 }, size: { width: 0, height: 0 } })],
+      })
+    ).toBe("");
+  });
+
+  it("同位但批注不同的两个原生对象分别导入", async () => {
+    const { store, sync } = await nativeSetup({ duplicate: true });
+    await importNativeAnnotations(nativeImportOptions(store));
+    await sync.restore();
+    const markups = store.getRecords().filter(r => !r.type);
+    expect(markups.map(noteText).sort()).toEqual(["Other comment", "Reviewer comment"]);
+    expect(new Set(markups.map(r => r.annotation.id)).size).toBe(2);
+  });
+
+  it.each(["squiggly", "strikeout"] as const)(
+    "导入后切为 %s，撤销、重做及重开保持样式且不增加对象",
+    async style => {
+      const { store, sync, annotation } = await nativeSetup();
+      await importNativeAnnotations(nativeImportOptions(store));
+      await sync.restore();
+      const saved = store.getRecords().find(r => !r.type);
+      assert(saved);
+      await sync.setMarkupStyle(saved, style);
+      expect(annotation.list().find(isNativeMarkup)?.subtype).toBe(style);
+      expect(annotation.list().find(isNativeMarkup)?.blendMode).toBe("normal");
+      await sync.undo();
+      expect(annotation.list().find(isNativeMarkup)?.subtype).toBe("highlight");
+      await sync.redo();
+      const prior = store.getRecords();
+      await kernel.documents.closeAll();
+      await kernel.documents.open({ kind: "bytes", bytes: nativeAnnotationFixture() });
+      await kernel.capability(AnnotationToken).refresh();
+      const reopened = await setup(prior);
+      expect(
+        reopened.annotation
+          .list()
+          .filter(isNativeMarkup)
+          .map(a => a.subtype)
+      ).toEqual([style]);
+      expect(reopened.annotation.list().find(isNativeMarkup)?.blendMode).toBe("normal");
+      expect(nativeImportOptions(reopened.store).candidates).toEqual([]);
+    }
+  );
+
+  it("读取期间取消会话，不提交当前条目或继续导入后续条目", async () => {
+    const { store } = await nativeSetup();
+    const controller = new AbortController();
+    const gate = deferred<string>();
+    const pending = importNativeAnnotations({
+      ...nativeImportOptions(store),
+      readText: () => gate.promise,
+      signal: controller.signal,
+    });
+    controller.abort(new Error("PDF 已关闭"));
+    gate.resolve("hello world");
+    await expect(pending).rejects.toThrow("PDF 已关闭");
+    expect(store.getRecords()).toEqual([]);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("上传期间取消不创建区域标注，上传使用来源资料库上下文", async () => {
+    const { store } = await nativeSetup();
+    const options = nativeImportOptions(store);
+    const controller = new AbortController();
+    const gate = deferred<string>();
+    const began = deferred<void>();
+    upload.mockImplementation((_file, signal, context) => {
+      expect(signal).toBe(controller.signal);
+      expect(context).toEqual(fileContext);
+      began.resolve();
+      return gate.promise;
+    });
+    const pending = importNativeAnnotations({
+      ...options,
+      candidates: options.candidates.filter(c => c.annotation.subtype === "square"),
+      signal: controller.signal,
+    });
+    await began.promise;
+    controller.abort(new Error("数据库已切换"));
+    gate.resolve("~/.editor/native.png");
+    await expect(pending).rejects.toThrow("数据库已切换");
+    expect(store.getRecords()).toEqual([]);
+  });
+
+  it("单条失败可观察且不阻止其余条目，重试只补齐失败项", async () => {
+    const { store } = await nativeSetup();
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      store.upsertObject.mockRejectedValueOnce(new Error("SQLITE_BUSY"));
+      const first = await importNativeAnnotations(nativeImportOptions(store));
+      expect(first.imported).toBe(2);
+      expect(first.failures.map(f => String(f.error))).toEqual(["Error: SQLITE_BUSY"]);
+      expect(nativeImportOptions(store).candidates.map(c => c.annotation.subtype)).toEqual([
+        "highlight",
+      ]);
+      const retry = await importNativeAnnotations(nativeImportOptions(store));
+      expect(retry).toEqual({ imported: 1, failures: [] });
+      expect(store.getRecords().find(r => !r.type)?.annotation.custom?.text).toBe("hello world");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("全部条目失败会返回失败结果，不能解释为没有新标注", async () => {
+    const { store } = await nativeSetup();
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      store.upsertObject.mockRejectedValue(new Error("write denied"));
+      const options = nativeImportOptions(store);
+      options.render.renderPage.mockRejectedValue(new Error("render denied"));
+      const result = await importNativeAnnotations({
+        ...options,
+        store: {
+          ...store,
+          createMargin: async () => {
+            throw new Error("write denied");
+          },
+        },
+      });
+      expect(result.imported).toBe(0);
+      expect(new Set(result.failures.map(f => f.key))).toEqual(
+        new Set(options.candidates.map(c => c.key))
+      );
+      expect(store.getRecords()).toEqual([]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("选择已有标注时清空旧文本范围，后续快捷操作没有旧选区可提交", async () => {
+    const { sync, selection, store } = await setup();
+    await selectText(selection);
+    expect(selection.getSnapshot().range).not.toBeNull();
+    sync.selectRecord(store.getRecords()[0]);
+    expect(selection.getSnapshot().range).toBeNull();
+    expect(await sync.createFromSelection("highlight", EHighlightColor.Yellow)).toEqual([]);
   });
 });

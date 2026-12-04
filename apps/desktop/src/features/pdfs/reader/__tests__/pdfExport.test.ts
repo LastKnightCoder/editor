@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { assert, afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { webcrypto } from "node:crypto";
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 import { Node, Text, type Descendant } from "slate";
 import {
@@ -21,6 +22,14 @@ import {
   type IArticle,
   type ICreateArticle,
 } from "@/types";
+import { nativeAnnotationFixture } from "./nativeAnnotationFixture";
+import {
+  nativeAnnotationKey,
+  pdfSourceFingerprint,
+  isImportableNativeAnnotation,
+  isNativeMarkup,
+} from "../nativeAnnotationSource";
+import { mergeEngineAnnotation } from "../engineAdapter";
 import { filterAnnotations } from "../annotationModel";
 import { encryptedPdfFixture, PDF_FIXTURE_PASSWORD } from "./pdfEncryptedFixture";
 import { getMarkdown, importFromMarkdown } from "@/utils/markdown";
@@ -515,6 +524,7 @@ describe("标注导出的格式与筛选契约", () => {
 
 let engine: LocalEngine;
 beforeAll(() => {
+  vi.stubGlobal("crypto", webcrypto);
   // jsdom 的 Blob 缺少 stream，真实 PNG 编码和上传文件改用 Node 的 Web API。
   vi.stubGlobal("Blob", NodeBlob);
   vi.stubGlobal("File", NodeFile);
@@ -550,6 +560,152 @@ async function annotationsIn(bytes: Uint8Array) {
 const INCLUDE_ALL = { markup: true, area: true, margin: true };
 
 describe("离屏 PDF 写入契约", () => {
+  it("导入的无 NM 标注导出时更新原对象，重复导出不叠加方框或便签", async () => {
+    const bytes = new TextEncoder().encode(
+      new TextDecoder()
+        .decode(nativeAnnotationFixture())
+        .replace(
+          "/Rect[40 738 120 756]/QuadPoints[40 756 120 756 40 738 120 738]",
+          "/Rect[38 718 120 756]/QuadPoints[40 756 120 736 38 738 118 718]"
+        )
+    );
+    const originals = await annotationsIn(bytes);
+    const fingerprint = await pdfSourceFingerprint(bytes);
+    const records: PdfAnnotation[] = originals
+      .filter(isImportableNativeAnnotation)
+      .map((ann, index) => {
+        const key = nativeAnnotationKey(ann, 0, fingerprint);
+        const annotation = isNativeMarkup(ann)
+          ? mergeEngineAnnotation(null, { ...ann, nm: key }, 0, "hello world")
+          : {
+              id: key,
+              type: 0,
+              pageIndex: 0,
+              rect: {
+                origin: { x: ann.rect.x, y: ann.rect.y },
+                size: { width: ann.rect.width, height: ann.rect.height },
+              },
+            };
+        annotation.nativeSourceKey = key;
+        return {
+          id: index + 1,
+          pdfId: 1,
+          createTime: 1,
+          updateTime: 1,
+          annotation,
+          color: EHighlightColor.Yellow,
+          notes: [],
+          type:
+            ann.subtype === "square" ? "area" : ann.subtype === "text" ? "margin" : "text-markup",
+          ...(ann.subtype === "square"
+            ? { areaData: { pageIndex: 0, rect: ann.rect, captureUrl: "~/.editor/area.png" } }
+            : {}),
+        };
+      });
+    const once = await buildAnnotatedPdfBytes({
+      engine,
+      fileBytes: bytes,
+      records,
+      include: INCLUDE_ALL,
+    });
+    const twice = await buildAnnotatedPdfBytes({
+      engine,
+      fileBytes: once,
+      records,
+      include: INCLUDE_ALL,
+    });
+    expect((await annotationsIn(once)).map(a => a.subtype).sort()).toEqual([
+      "highlight",
+      "square",
+      "text",
+    ]);
+    expect((await annotationsIn(twice)).map(a => a.nm).sort()).toEqual(
+      records.map(r => r.annotation.id).sort()
+    );
+    expect((await annotationsIn(bytes)).every(a => a.nm === null)).toBe(true);
+    expect((await annotationsIn(twice)).find(isNativeMarkup)?.quadPoints).toEqual([
+      {
+        upperLeft: { x: 40, y: 36 },
+        upperRight: { x: 120, y: 56 },
+        lowerLeft: { x: 38, y: 54 },
+        lowerRight: { x: 118, y: 74 },
+      },
+    ]);
+  });
+
+  it("跨页同名 NM 导出各自更新原对象并保留外部身份", async () => {
+    const doc = await engine.open({ kind: "bytes", bytes: pdfFixture(0) });
+    let bytes: Uint8Array;
+    try {
+      const { pages } = await doc.pages.list();
+      for (const page of pages) {
+        await doc.page(page.ref).annotations.create({
+          subtype: "highlight",
+          nm: "shared",
+          quadPoints: [
+            {
+              upperLeft: { x: 40, y: 36 },
+              upperRight: { x: 120, y: 36 },
+              lowerLeft: { x: 40, y: 54 },
+              lowerRight: { x: 120, y: 54 },
+            },
+          ],
+          contents: `Page ${page.index + 1}`,
+          color: "#ffff00",
+        });
+      }
+      bytes = await doc.download({ mode: "rewrite" });
+    } finally {
+      await doc.close();
+    }
+    const source = await engine.open({ kind: "bytes", bytes });
+    let records: PdfAnnotation[];
+    try {
+      const pages = (await source.pages.list()).pages;
+      const pageIndices = new Map(pages.map(page => [page.ref.objectNumber, page.index]));
+      const fingerprint = await pdfSourceFingerprint(bytes);
+      records = (await source.annotations.list()).annotations.filter(isNativeMarkup).map(ann => {
+        const pageIndex = pageIndices.get(ann.page.objectNumber);
+        assert(pageIndex !== undefined);
+        const key = nativeAnnotationKey(ann, pageIndex, fingerprint);
+        return {
+          id: pageIndex + 1,
+          pdfId: 1,
+          createTime: 1,
+          updateTime: 1,
+          notes: [],
+          annotation: {
+            ...mergeEngineAnnotation(
+              null,
+              { ...ann, nm: key, subtype: pageIndex ? "strikeout" : "squiggly" },
+              pageIndex
+            ),
+            nativeSourceKey: key,
+            nativeSourceNm: ann.nm,
+          },
+        };
+      });
+    } finally {
+      await source.close();
+    }
+    const output = await buildAnnotatedPdfBytes({
+      engine,
+      fileBytes: bytes,
+      records,
+      include: INCLUDE_ALL,
+    });
+    const rewritten = await buildAnnotatedPdfBytes({
+      engine,
+      fileBytes: output,
+      records,
+      include: INCLUDE_ALL,
+    });
+    const result = (await annotationsIn(rewritten)).filter(isNativeMarkup);
+    expect(result.map(ann => ann.nm)).toEqual(["shared", "shared"]);
+    expect(result.map(ann => ann.subtype)).toEqual(["squiggly", "strikeout"]);
+    expect(result.map(ann => ann.contents)).toEqual(["Page 1", "Page 2"]);
+  });
+
   it("会话密码可导出加密 PDF 的标注且不改写原始文档", async () => {
     const bytes = encryptedPdfFixture();
     const original = bytes.slice();

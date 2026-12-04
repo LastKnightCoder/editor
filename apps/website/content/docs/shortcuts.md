@@ -153,20 +153,21 @@ Windows 上把 <kbd>⌘</kbd> 换成 <kbd>Ctrl</kbd>，<kbd>⌥</kbd> 换成 <kb
 
 ## 阅读 PDF
 
-| 操作                | 按键                                                                                |
-| ------------------- | ----------------------------------------------------------------------------------- |
-| 上一页 / 下一页     | <kbd>←</kbd> / <kbd>→</kbd>                                                         |
-| 跳转后退 / 前进     | <kbd>⌘[</kbd> / <kbd>⌘]</kbd>（Windows 上为 <kbd>Ctrl+[</kbd> / <kbd>Ctrl+]</kbd>） |
-| 加书签              | <kbd>B</kbd>                                                                        |
-| 连续划线模式        | <kbd>A</kbd>（按 <kbd>Esc</kbd> 退出）                                              |
-| 同文档分屏对照      | <kbd>S</kbd>                                                                        |
-| 双页显示            | <kbd>D</kbd>                                                                        |
-| 显示 / 隐藏页边批注 | <kbd>M</kbd>                                                                        |
-| 向右旋转            | <kbd>R</kbd>                                                                        |
-| 抓手工具            | <kbd>H</kbd>，或按住 <kbd>空格</kbd> 临时拖动                                       |
-| 框选区域            | 按住 <kbd>⌥</kbd>（Windows 上为 <kbd>Alt</kbd>）拖动                                |
-| 查找                | <kbd>⌘F</kbd>（Windows 上为 <kbd>Ctrl+F</kbd>）                                     |
-| 保存批注            | <kbd>⌘↵</kbd>（Windows 上为 <kbd>Ctrl+Enter</kbd>）                                 |
+| 操作                | 按键                                                                                            |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| 上一页 / 下一页     | <kbd>←</kbd> / <kbd>→</kbd>                                                                     |
+| 跳转后退 / 前进     | <kbd>⌘[</kbd> / <kbd>⌘]</kbd>（Windows 上为 <kbd>Ctrl+[</kbd> / <kbd>Ctrl+]</kbd>）             |
+| 加书签              | <kbd>B</kbd>                                                                                    |
+| 连续划线模式        | <kbd>A</kbd>（按 <kbd>Esc</kbd> 退出）                                                          |
+| 选区快捷操作        | <kbd>1</kbd>–<kbd>5</kbd> 五色划线 / <kbd>N</kbd> 批注 / <kbd>C</kbd> 卡片 / <kbd>Q</kbd> 问 AI |
+| 同文档分屏对照      | <kbd>S</kbd>                                                                                    |
+| 双页显示            | <kbd>D</kbd>                                                                                    |
+| 显示 / 隐藏页边批注 | <kbd>M</kbd>                                                                                    |
+| 向右旋转            | <kbd>R</kbd>                                                                                    |
+| 抓手工具            | <kbd>H</kbd>，或按住 <kbd>空格</kbd> 临时拖动                                                   |
+| 框选区域            | 按住 <kbd>⌥</kbd>（Windows 上为 <kbd>Alt</kbd>）拖动                                            |
+| 查找                | <kbd>⌘F</kbd>（Windows 上为 <kbd>Ctrl+F</kbd>）                                                 |
+| 保存批注            | <kbd>⌘↵</kbd>（Windows 上为 <kbd>Ctrl+Enter</kbd>）                                             |
 
 更多阅读功能见 [收集与阅读](/docs/reading/)。
 

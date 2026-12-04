@@ -42,6 +42,8 @@ export interface MaterialInfo {
   /** 引文 + 想法 / 批注的纯文本（搜索摘要、转为卡片用） */
   quote: string;
   note: string;
+  /** 区域截图等带图材料的图片资源地址 */
+  imageUrl?: string;
   /** 源端已删除（摘录软删除）：保留引文，不可打开 */
   deleted: boolean;
   /** 无法打开（已删除、剪藏已脱离网页条目）时为 null */

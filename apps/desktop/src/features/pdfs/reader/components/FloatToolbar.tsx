@@ -9,12 +9,14 @@
  */
 
 import { pdfText, pdfValue, usePdfI18n } from "../../i18n";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Check,
+  ChevronDown,
   Copy,
   Highlighter,
   Image as ImageIcon,
+  Layers,
   MessageSquarePlus,
   Sparkles,
   BoxSelect,
@@ -27,6 +29,7 @@ import {
 import { cn } from "@tau/ui";
 import type { EHighlightColor } from "@/types";
 import { COLOR_SPECS, PICKABLE_COLORS, type MarkupStyle } from "../annotationModel";
+import { overlayProps } from "../readerContext";
 
 export type FloatToolbarMode = "selection" | "annotation" | "area-new" | "area";
 
@@ -39,8 +42,9 @@ interface FloatToolbarProps {
   hasNote?: boolean;
   canAsk: boolean;
   onColor?: (color: EHighlightColor) => void;
-  onToggleStyle?: () => void;
+  onSelectStyle?: (style: MarkupStyle) => void;
   onNote?: () => void;
+  onToCard?: () => void;
   onAsk?: () => void;
   onCopy?: () => void;
   onDelete?: () => void;
@@ -54,6 +58,8 @@ interface FloatToolbarProps {
   className?: string;
 }
 
+const MARKUP_STYLES: readonly MarkupStyle[] = ["highlight", "underline", "squiggly", "strikeout"];
+
 const STYLE_ICON = {
   highlight: Highlighter,
   underline: Underline,
@@ -62,6 +68,127 @@ const STYLE_ICON = {
 } as const;
 
 const ICON = { size: 15, strokeWidth: 1.75 } as const;
+
+/**
+ * 4 档划线样式二级菜单（高亮 / 下划线 / 波浪线 / 删除线）：
+ * 指针按下阻止默认与冒泡，确保在选区浮条上展开选样式时不抢焦点、不清空 PDF 文本选区。
+ */
+export function MarkupStyleMenu({
+  value,
+  onChange,
+  placement = "bottom",
+  showLabel = false,
+}: {
+  value: MarkupStyle;
+  onChange: (style: MarkupStyle) => void;
+  placement?: "top" | "bottom";
+  showLabel?: boolean;
+}) {
+  usePdfI18n();
+
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Node && rootRef.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open]);
+
+  const ActiveIcon = STYLE_ICON[value];
+  const currentLabel = pdfText(`markup.${value}`);
+
+  return (
+    <div ref={rootRef} {...overlayProps} className="relative inline-flex">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={pdfText("markup.styleMenuHint", { style: pdfValue(currentLabel) })}
+        onPointerDown={e => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onMouseDown={e => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onClick={() => setOpen(v => !v)}
+        className={cn(
+          "ease-tau-out inline-flex shrink-0 items-center gap-1 transition-[background,color] duration-[160ms]",
+          showLabel
+            ? "border-line-1 bg-canvas text-tau-meta text-ink-1 hover:bg-hover h-6 rounded-full border pr-2 pl-2.5"
+            : "rounded-tau-sm text-ink-2 hover:bg-hover hover:text-ink-1 h-7 px-1.5",
+          (open || (!showLabel && value !== "highlight")) && "bg-selected text-accent-text"
+        )}
+      >
+        <ActiveIcon size={showLabel ? 13 : 15} strokeWidth={1.75} />
+        {showLabel && <span>{currentLabel}</span>}
+        <ChevronDown size={11} strokeWidth={2} className="opacity-70" />
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          aria-label={pdfText("markup.styleMenu")}
+          onPointerDown={e => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onMouseDown={e => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          className={cn(
+            "bg-surface border-line-1 shadow-float rounded-tau-md absolute left-1/2 z-40 flex w-[132px] -translate-x-1/2 flex-col border p-1",
+            placement === "top" ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+6px)]"
+          )}
+        >
+          {MARKUP_STYLES.map(style => {
+            const Icon = STYLE_ICON[style];
+            const selected = style === value;
+            return (
+              <button
+                key={style}
+                type="button"
+                role="menuitemradio"
+                aria-checked={selected}
+                onClick={() => {
+                  onChange(style);
+                  setOpen(false);
+                }}
+                className={cn(
+                  "rounded-tau-sm text-tau-sm flex h-7 w-full items-center gap-2 px-2 text-left transition-colors duration-150",
+                  selected
+                    ? "bg-selected text-accent-text font-medium"
+                    : "text-ink-1 hover:bg-hover"
+                )}
+              >
+                <Icon size={14} strokeWidth={1.75} className="shrink-0" />
+                <span className="flex-1">{pdfText(`markup.${style}`)}</span>
+                {selected && <Check size={12} strokeWidth={2.2} className="shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function Divider() {
   usePdfI18n();
@@ -123,8 +250,9 @@ export function FloatToolbar({
   hasNote,
   canAsk,
   onColor,
-  onToggleStyle,
+  onSelectStyle,
   onNote,
+  onToCard,
   onAsk,
   onCopy,
   onDelete,
@@ -138,7 +266,6 @@ export function FloatToolbar({
 
   const showColors = mode !== "area-new";
   const markChecked = mode === "annotation" || mode === "area";
-  const StyleIcon = STYLE_ICON[markupStyle];
 
   return (
     <div
@@ -189,15 +316,8 @@ export function FloatToolbar({
           );
         })}
 
-      {(mode === "selection" || mode === "annotation") && (
-        <ToolButton
-          label={pdfText("markup.toggleHint", {
-            style: pdfValue(pdfText(`markup.${markupStyle}`)),
-          })}
-          icon={<StyleIcon {...ICON} />}
-          onClick={onToggleStyle}
-          active={markupStyle === "underline"}
-        />
+      {(mode === "selection" || mode === "annotation") && onSelectStyle && (
+        <MarkupStyleMenu value={markupStyle} onChange={onSelectStyle} placement="bottom" />
       )}
 
       {mode === "area-new" && (
@@ -213,12 +333,19 @@ export function FloatToolbar({
       {showColors && <Divider />}
       {mode !== "area-new" && (
         <ToolButton
-          label={pdfText("field.note")}
+          label={mode === "selection" ? pdfText("note.writeShortcut") : pdfText("field.note")}
           icon={<MessageSquarePlus {...ICON} />}
           onClick={onNote}
         >
           {mode === "selection" || !hasNote ? pdfText("note.write") : pdfText("field.note")}
         </ToolButton>
+      )}
+      {onToCard && (
+        <ToolButton
+          label={mode === "selection" ? pdfText("card.convertShortcut") : pdfText("card.convert")}
+          icon={<Layers {...ICON} />}
+          onClick={onToCard}
+        />
       )}
       {onSendToBoard && (
         <span

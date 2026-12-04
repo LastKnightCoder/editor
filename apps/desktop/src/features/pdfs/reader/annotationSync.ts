@@ -11,7 +11,7 @@ import {
   colorFromHex,
   isEngineAnnotation,
   joinSelectedLines,
-  markupStyleOf,
+  type MarkupStyle,
 } from "./annotationModel";
 import type { AnnotationChange, AnnotationHistory } from "./annotationHistory";
 import type { ReaderAnnotations } from "./data";
@@ -20,14 +20,13 @@ import {
   toAnnotationBundle,
   toEnginePatch,
   type EngineMarkupPatch,
-  type EngineMarkupSubtype,
 } from "./engineAdapter";
 
-type Markup = Extract<Annotation, { subtype: EngineMarkupSubtype }>;
-
-function isMarkup(ann: Annotation): ann is Markup {
-  return ["highlight", "underline", "squiggly", "strikeout"].includes(ann.subtype);
-}
+import {
+  matchesNativeSource,
+  migratedNativeSource,
+  isNativeMarkup as isMarkup,
+} from "./nativeAnnotationSource";
 
 function changeFor(changes: AnnotationChange[], ref: AnnotationRef): AnnotationChange {
   const change = changes.find(({ original }) =>
@@ -50,6 +49,7 @@ export function createAnnotationSync({
   history,
   store,
   pages,
+  sourceFingerprint,
   onError,
 }: {
   annotation: AnnotationCapability;
@@ -57,6 +57,7 @@ export function createAnnotationSync({
   history: AnnotationHistory;
   store: Pick<ReaderAnnotations, "getRecords" | "upsertObject" | "remove" | "restore">;
   pages: () => readonly PageInfo[];
+  sourceFingerprint: string;
   onError: (error: unknown) => void;
 }) {
   // 已知身份包括已删除的标注，旧查询结果不能将待提交删除重新导入。
@@ -78,16 +79,45 @@ export function createAnnotationSync({
     attempt(
       () =>
         history.run(async () => {
+          for (const record of store.getRecords()) {
+            for (const ann of annotation.list()) {
+              const migrated = migratedNativeSource(
+                ann,
+                record,
+                pageIndexOf(ann) ?? -1,
+                sourceFingerprint
+              );
+              if (migrated) {
+                await store.upsertObject(migrated, record.color);
+                break;
+              }
+            }
+          }
           const records = store
             .getRecords()
             .filter(record => isEngineAnnotation(record) && !known.has(record.annotation.id));
           const missing: PdfAnnotation[] = [];
           for (const record of records) {
-            const existing = annotation.list().find(ann => ann.nm === record.annotation.id);
+            const existing = annotation
+              .list()
+              .find(
+                ann =>
+                  (ann.nm === record.annotation.id &&
+                    pageIndexOf(ann) === record.annotation.pageIndex) ||
+                  matchesNativeSource(ann, record, pageIndexOf(ann) ?? -1, sourceFingerprint)
+              );
             if (existing) {
-              await annotation.update(existing.ref, toEnginePatch(record));
               refs.set(record.annotation.id, existing.ref);
               known.add(record.annotation.id);
+              const patch = toEnginePatch(record);
+              const changed = Object.entries(patch).some(
+                ([field, value]) =>
+                  JSON.stringify(existing[field as keyof typeof existing]) !== JSON.stringify(value)
+              );
+              if (changed)
+                await history.applyRestore([
+                  { type: "annotations.update", ref: existing.ref, patch },
+                ]);
             } else missing.push(record);
           }
           const bundle: AnnotationBundle = toAnnotationBundle(missing, pages());
@@ -151,7 +181,7 @@ export function createAnnotationSync({
 
   return {
     restore,
-    createFromSelection: (style: "highlight" | "underline", color: EHighlightColor) =>
+    createFromSelection: (style: MarkupStyle, color: EHighlightColor) =>
       attempt(async () => {
         // 出队前用户可能已经划下一段，几何与文本范围必须在提交入口一起冻结。
         const snapshot = structuredClone(selection.getSnapshot());
@@ -173,7 +203,11 @@ export function createAnnotationSync({
                   entry.page,
                   style === "highlight"
                     ? { ...fields, subtype: "highlight", blendMode: "multiply" }
-                    : { ...fields, subtype: "underline", blendMode: "normal" }
+                    : style === "underline"
+                      ? { ...fields, subtype: "underline", blendMode: "normal" }
+                      : style === "squiggly"
+                        ? { ...fields, subtype: "squiggly", blendMode: "normal" }
+                        : { ...fields, subtype: "strikeout", blendMode: "normal" }
                 );
               })
             )
@@ -212,18 +246,16 @@ export function createAnnotationSync({
       }, []),
     updateMarkup: (record: PdfAnnotation, patch: EngineMarkupPatch, color?: EHighlightColor) =>
       attempt(() => history.run(() => update(record, patch, color)), null),
-    toggleMarkupStyle: (record: PdfAnnotation) =>
+    setMarkupStyle: (record: PdfAnnotation, style: MarkupStyle) =>
       attempt(
         () =>
           history.run(async () => {
             const current = recordOf(record.annotation.id);
             if (!current) return null;
-            return update(
-              current,
-              markupStyleOf(current.annotation) === "highlight"
-                ? { subtype: "underline", blendMode: "normal" }
-                : { subtype: "highlight", blendMode: "multiply" }
-            );
+            return update(current, {
+              subtype: style,
+              blendMode: style === "highlight" ? "multiply" : "normal",
+            });
           }),
         null
       ),
@@ -259,14 +291,12 @@ export function createAnnotationSync({
     redo: () => attempt(history.redo, false),
     selectRecord: (record: PdfAnnotation) => {
       const ref = refs.get(record.annotation.id);
+      selection.clear();
       if (ref && annotation.get(ref)) annotation.selection.select([ref]);
     },
     recordForAnnotation: (ann: Annotation) => {
-      if (!ann.nm) return null;
-      const ref = refs.get(ann.nm);
-      return ref && annotationKey(ref) === annotationKey(ann.ref)
-        ? (recordOf(ann.nm) ?? null)
-        : null;
+      const entry = [...refs].find(([, ref]) => annotationKey(ref) === annotationKey(ann.ref));
+      return entry ? (recordOf(entry[0]) ?? null) : null;
     },
   };
 }

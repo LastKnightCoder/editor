@@ -347,6 +347,26 @@ function toIsoDate(value?: Date | string | number | null): string | null {
 function resolveQuadsAndBox(
   stored: StoredPdfAnnotation
 ): { rect: EnginePageBox; quadPoints: EnginePageQuad[] } | null {
+  const quads = (stored.quadPoints ?? []).filter(quad => {
+    const points = [quad.upperLeft, quad.upperRight, quad.lowerRight, quad.lowerLeft];
+    return (
+      points.every(point => point && Number.isFinite(point.x) && Number.isFinite(point.y)) &&
+      Math.abs(
+        points.reduce((area, point, index) => {
+          const next = points[(index + 1) % points.length];
+          return area + point.x * next.y - next.x * point.y;
+        }, 0)
+      ) > 0
+    );
+  });
+  if (quads.length) {
+    return {
+      rect: isValidOriginRect(stored.rect)
+        ? originRectToBox(stored.rect)
+        : boundingBoxOfRects(quads.map(quadToRect)),
+      quadPoints: structuredClone(quads),
+    };
+  }
   const validSegments = (stored.segmentRects ?? []).filter(isValidOriginRect);
   const hasRect = isValidOriginRect(stored.rect);
   if (validSegments.length > 0) {
@@ -380,6 +400,7 @@ export function resolveAnnotationHexColor(target: PdfAnnotation | StoredPdfAnnot
 
 /** 写入引擎 /Contents 时的文本解析：保留非空原始 contents，否则回退到非空 custom.text */
 function resolveEngineContents(stored: StoredPdfAnnotation): string | null {
+  if (stored.nativeSourceKey) return stored.contents || null;
   if (typeof stored.contents === "string" && stored.contents.trim().length > 0) {
     return stored.contents;
   }
@@ -559,6 +580,7 @@ export function mergeEngineAnnotation(
 
   if (segmentRects && segmentRects.length > 0) {
     next.segmentRects = segmentRects;
+    if (annot.quadPoints.length) next.quadPoints = structuredClone(annot.quadPoints);
   } else {
     delete next.segmentRects;
   }

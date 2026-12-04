@@ -192,6 +192,13 @@ export function PageLayer({ pageIndex, scale, width }: PageLayerProps) {
                   canAsk={reader.canAsk}
                   onColor={color => reader.recolor(record, color)}
                   onNote={() => reader.openNote(record)}
+                  onToCard={() => reader.toCard(record)}
+                  onSendToBoard={
+                    reader.canSendToBoard ? () => reader.sendToBoard(record) : undefined
+                  }
+                  onSendDragStart={
+                    reader.dragToBoard ? event => reader.dragToBoard?.(record, event) : undefined
+                  }
                   onAsk={() => reader.ask(record)}
                   onCopy={() => reader.copy(record)}
                   onDelete={() => reader.remove(record)}

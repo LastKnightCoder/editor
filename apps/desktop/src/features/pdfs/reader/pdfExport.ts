@@ -38,6 +38,7 @@ import {
   noteText,
   sortAnnotations,
 } from "./annotationModel";
+import { matchesNativeSource, pdfSourceFingerprint } from "./nativeAnnotationSource";
 import { toAnnotationBundle, toEnginePatch } from "./engineAdapter";
 import { activeOutlineKey, type OutlineRow } from "./outline";
 
@@ -408,23 +409,37 @@ export async function buildAnnotatedPdfBytes({
     return fileBytes.slice();
   }
 
+  const fingerprint = await pdfSourceFingerprint(fileBytes);
   const doc = await engine.open({ kind: "bytes", bytes: fileBytes.slice() }, { password });
   try {
     const pages = (await doc.pages.list()).pages;
     const pageByIndex = new Map(pages.map(page => [page.index, page]));
     const existing = new Map<string, Annotation>();
+    const originals = (await doc.annotations.list()).annotations;
+    const pageIndices = new Map(pages.map(page => [page.ref.objectNumber, page.index]));
     const keyOf = (page: PageRef, nm: string) => `${page.objectNumber}:${nm}`;
     const remember = (annotation: Annotation) => {
       if (annotation.nm) existing.set(keyOf(annotation.page, annotation.nm), annotation);
     };
-    for (const item of (await doc.annotations.list()).annotations) remember(item);
+    for (const item of originals) remember(item);
     const markupTypes = new Set(["highlight", "underline", "squiggly", "strikeout"]);
     const targetFor = (page: PageRef, record: PdfAnnotation, subtype: Annotation["subtype"]) => {
-      const base = record.annotation.id || `tau-${record.pdfId}-${record.id}`;
+      const base =
+        record.annotation.nativeSourceNm ||
+        record.annotation.id ||
+        `tau-${record.pdfId}-${record.id}`;
       const family = markupTypes.has(subtype) ? "markup" : subtype;
       let nm = base;
       let suffix = 0;
-      let hit = existing.get(keyOf(page, nm));
+      let hit =
+        originals.find(ann =>
+          matchesNativeSource(
+            ann,
+            record,
+            pageIndices.get(ann.page.objectNumber) ?? -1,
+            fingerprint
+          )
+        ) ?? existing.get(keyOf(page, nm));
       while (
         hit &&
         hit.subtype !== subtype &&
@@ -450,7 +465,9 @@ export async function buildAnnotatedPdfBytes({
         if (!patch.subtype) throw new Error("PDF 文本标注缺少类型");
         const { nm, hit } = targetFor(page.ref, record, patch.subtype);
         if (hit) {
-          remember((await doc.page(page.ref).annotations.update(hit.ref, patch)).annotation);
+          remember(
+            (await doc.page(page.ref).annotations.update(hit.ref, { ...patch, nm })).annotation
+          );
         } else {
           enriched = { ...enriched, annotation: { ...enriched.annotation, id: nm } };
           toImport.push(enriched);
@@ -487,7 +504,7 @@ export async function buildAnnotatedPdfBytes({
         print: true,
       };
       const annotation = hit
-        ? await doc.page(pageInfo.ref).annotations.update(hit.ref, draft)
+        ? await doc.page(pageInfo.ref).annotations.update(hit.ref, { ...draft, nm })
         : await doc.page(pageInfo.ref).annotations.create({ ...draft, nm });
       remember(annotation.annotation);
     }
@@ -521,7 +538,7 @@ export async function buildAnnotatedPdfBytes({
             print: true,
           };
           const annotation = hit
-            ? await doc.page(pageInfo.ref).annotations.update(hit.ref, draft)
+            ? await doc.page(pageInfo.ref).annotations.update(hit.ref, { ...draft, nm })
             : await doc.page(pageInfo.ref).annotations.create({ ...draft, nm });
           remember(annotation.annotation);
         }

@@ -221,7 +221,8 @@ class PdfIndexDBManager {
 
   private getMeta(db: Database.Database, key: string): string | null {
     const row = db.prepare("SELECT value FROM pdf_index_meta WHERE key = ?").get(key) as
-      { value?: string } | undefined;
+      | { value?: string }
+      | undefined;
     return row?.value ?? null;
   }
 
@@ -675,6 +676,18 @@ class PdfIndexDBManager {
       page_number: number | null;
       order_index: number;
     }>;
+
+    if (rows.length === 0) {
+      const asOutline = (nodes: PdfSectionNode[]): PdfOutlineNode[] =>
+        nodes.map(node => ({
+          id: node.id,
+          title: node.title,
+          pageNumber: node.startPage,
+          orderIndex: node.orderIndex,
+          children: asOutline(node.children),
+        }));
+      return asOutline(this.getSectionTree(mainDbName, pdfId));
+    }
 
     const nodeMap = new Map<string, PdfOutlineNode>();
     const roots: Array<PdfOutlineNode & { __parent: string | null; __order: number }> = [];

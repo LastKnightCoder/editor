@@ -21,6 +21,7 @@ export function createReaderInteraction({
   rotationOf,
   onSnapshotChange,
   onHandChange,
+  onSnapshotToolChange,
 }: {
   interaction: InteractionCapability;
   render: RenderCapability;
@@ -28,16 +29,28 @@ export function createReaderInteraction({
   rotationOf: (page: PageRef) => 0 | 90 | 180 | 270;
   onSnapshotChange: (snapshot: ReaderSnapshot | null) => void;
   onHandChange: (hand: boolean) => void;
+  onSnapshotToolChange?: (active: boolean) => void;
 }) {
   const held = { alt: false, space: false };
   let hand = false;
+  let snapshotTool = false;
   let snapshot: ReaderSnapshot | null = null;
   const setSnapshot = (value: ReaderSnapshot | null) => {
     snapshot = value;
     onSnapshotChange(value);
   };
+  const setHand = (next: boolean) => {
+    if (hand === next) return;
+    hand = next;
+    onHandChange(hand);
+  };
+  const setSnapshotTool = (next: boolean) => {
+    if (snapshotTool === next) return;
+    snapshotTool = next;
+    onSnapshotToolChange?.(snapshotTool);
+  };
   const applyTool = () => {
-    const tool = held.alt ? SNAPSHOT_TOOL : held.space || hand ? "pan" : "pointer";
+    const tool = held.alt || snapshotTool ? SNAPSHOT_TOOL : held.space || hand ? "pan" : "pointer";
     if (interaction.getActiveToolId() !== tool) interaction.activateTool(tool);
   };
 
@@ -48,10 +61,24 @@ export function createReaderInteraction({
       applyTool();
     },
     toggleHand: () => {
-      hand = !hand;
-      onHandChange(hand);
+      const next = !hand;
+      setHand(next);
+      if (next) setSnapshotTool(false);
       applyTool();
-      return hand;
+      return next;
+    },
+    toggleSnapshotTool: () => {
+      if (!snapshotTool && !interaction.hasTool(SNAPSHOT_TOOL)) return false;
+      const next = !snapshotTool;
+      setSnapshotTool(next);
+      if (next) setHand(false);
+      applyTool();
+      return next;
+    },
+    exitSnapshotTool: () => {
+      if (!snapshotTool) return;
+      setSnapshotTool(false);
+      applyTool();
     },
     releaseHeld: () => {
       held.alt = false;

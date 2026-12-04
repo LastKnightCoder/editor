@@ -45,6 +45,13 @@ export interface PdfOriginRect {
   size: { width: number; height: number };
 }
 
+export interface PdfQuad {
+  upperLeft: { x: number; y: number };
+  upperRight: { x: number; y: number };
+  lowerLeft: { x: number; y: number };
+  lowerRight: { x: number; y: number };
+}
+
 /** 存入 pdf_annotations.annotation_payload 的 Tau 自有结构 */
 export interface StoredPdfAnnotation {
   id: string;
@@ -52,6 +59,7 @@ export interface StoredPdfAnnotation {
   pageIndex: number;
   rect: PdfOriginRect;
   segmentRects?: PdfOriginRect[];
+  quadPoints?: PdfQuad[];
   color?: string;
   opacity?: number;
   blendMode?: number;
@@ -59,6 +67,9 @@ export interface StoredPdfAnnotation {
   author?: string;
   created?: Date | string;
   modified?: Date | string;
+  /** 原 PDF 标注身份；重开时绑定原对象，不向原文件回写 /NM。 */
+  nativeSourceKey?: string;
+  nativeSourceNm?: string | null;
   custom?: { text?: string; [key: string]: unknown };
 }
 

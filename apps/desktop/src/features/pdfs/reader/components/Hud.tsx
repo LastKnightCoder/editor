@@ -4,15 +4,17 @@
  */
 
 import { pdfText, pdfValue, usePdfI18n } from "../../i18n";
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
+  BoxSelect,
   ChevronDown,
   ChevronUp,
   Columns2,
   CornerUpLeft,
   Download,
   Expand,
+  FileDown,
   FolderOpen,
   Hand,
   Highlighter,
@@ -30,9 +32,9 @@ import {
 } from "lucide-react";
 import { IconButton, Menu, cn } from "@tau/ui";
 import type { EHighlightColor } from "@/types";
-import { COLOR_SPECS, PICKABLE_COLORS } from "../annotationModel";
-import type { NewMarkupStyle } from "../readerPrefs";
+import { COLOR_SPECS, PICKABLE_COLORS, type MarkupStyle } from "../annotationModel";
 import { overlayProps } from "../readerContext";
+import { MarkupStyleMenu } from "./FloatToolbar";
 
 interface HudProps {
   page: number;
@@ -40,6 +42,7 @@ interface HudProps {
   zoomLabel: string;
   onPrev: () => void;
   onNext: () => void;
+  onJumpPage: (page: number) => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onCycleZoom: () => void;
@@ -47,13 +50,16 @@ interface HudProps {
   /** 抓手工具常开（关着 = 选择文字） */
   handTool: boolean;
   onToggleHand: () => void;
+  /** 显性区域框选开关（兼容 Alt 临时框选） */
+  areaTool: boolean;
+  onToggleAreaTool: () => void;
   /** 连续划线模式：拖选文字松手即按当前色/样式自动落标 */
   continuousHighlight: boolean;
   continuousColor: EHighlightColor;
-  continuousStyle: NewMarkupStyle;
+  continuousStyle: MarkupStyle;
   onToggleContinuous: () => void;
   onSelectContinuousColor: (color: EHighlightColor) => void;
-  onToggleContinuousStyle: () => void;
+  onSelectContinuousStyle: (style: MarkupStyle) => void;
   /** 同文档分屏对照 */
   splitOpen: boolean;
   onToggleSplit: () => void;
@@ -69,6 +75,8 @@ interface HudProps {
   onToggleMargin: () => void;
   onFullscreen: () => void;
   onExport?: () => void;
+  nativeAnnotationCount?: number;
+  onImportNative?: () => void;
   onReveal?: () => void;
   onRebuildIndex?: () => void;
   /** 宿主没有面包屑时（项目里的 PDF 条目）把左面板开关放进 HUD */
@@ -122,6 +130,23 @@ export function Hud(props: HudProps) {
   usePdfI18n();
 
   const { page, total, zoomLabel, hasJumpHistory, jumpBack, jumpForward } = props;
+  const [editingPage, setEditingPage] = useState(false);
+  const [pageDraft, setPageDraft] = useState(String(page));
+  const pageInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!editingPage) return;
+    pageInputRef.current?.focus();
+    pageInputRef.current?.select();
+  }, [editingPage]);
+
+  const commitPageJump = () => {
+    setEditingPage(false);
+    const parsed = Number.parseInt(pageDraft.trim(), 10);
+    if (Number.isNaN(parsed)) return;
+    const clamped = Math.min(Math.max(1, total), Math.max(1, parsed));
+    if (clamped !== page) props.onJumpPage(clamped);
+  };
   const backTitle = jumpBack
     ? jumpBack.section
       ? pdfText("navigation.jumpBackSectionShortcut", {
@@ -222,18 +247,34 @@ export function Hud(props: HudProps) {
             })}
           </div>
           <span aria-hidden className="bg-line-1 h-3.5 w-px shrink-0" />
-          <button
-            type="button"
-            onClick={props.onToggleContinuousStyle}
-            className="border-line-1 bg-canvas text-tau-meta text-ink-1 hover:bg-hover h-6 rounded-full border px-2.5 transition-colors duration-150"
-          >
-            {props.continuousStyle === "highlight"
-              ? pdfText("markup.highlight")
-              : pdfText("markup.underline")}
-          </button>
+          <MarkupStyleMenu
+            value={props.continuousStyle}
+            onChange={props.onSelectContinuousStyle}
+            placement="top"
+            showLabel
+          />
           <button
             type="button"
             onClick={props.onToggleContinuous}
+            className="text-tau-meta text-ink-3 hover:bg-hover hover:text-ink-1 h-6 rounded-full px-2 transition-colors duration-150"
+          >
+            {pdfText("continuous.exit")}
+          </button>
+        </div>
+      )}
+      {!props.continuousHighlight && props.areaTool && (
+        <div
+          {...overlayProps}
+          onPointerDown={e => e.stopPropagation()}
+          onMouseDown={e => e.stopPropagation()}
+          className="bg-surface border-line-1 shadow-float flex min-h-8 max-w-full items-center justify-center gap-2 rounded-2xl border px-3 py-1"
+        >
+          <span className="text-tau-meta text-accent-text font-medium">
+            {pdfText("areaTool.activeBanner")}
+          </span>
+          <button
+            type="button"
+            onClick={props.onToggleAreaTool}
             className="text-tau-meta text-ink-3 hover:bg-hover hover:text-ink-1 h-6 rounded-full px-2 transition-colors duration-150"
           >
             {pdfText("continuous.exit")}
@@ -260,9 +301,44 @@ export function Hud(props: HudProps) {
           <HudButton title={pdfText("navigation.previousShortcut")} onClick={props.onPrev}>
             <ChevronUp {...ICON} />
           </HudButton>
-          <span className="text-tau-sm text-ink-2 min-w-[64px] px-1 text-center tabular-nums">
-            <b className="text-ink-1 font-semibold">{page}</b> / {total}
-          </span>
+          {editingPage ? (
+            <span className="text-tau-sm text-ink-3 inline-flex items-center gap-1 px-1 tabular-nums">
+              <input
+                ref={pageInputRef}
+                type="text"
+                inputMode="numeric"
+                aria-label={pdfText("navigation.jumpToPage")}
+                value={pageDraft}
+                onChange={e => setPageDraft(e.target.value.replace(/[^\d]/g, ""))}
+                onKeyDown={e => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitPageJump();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setEditingPage(false);
+                  }
+                }}
+                onBlur={commitPageJump}
+                className="border-accent bg-canvas text-ink-1 rounded-tau-sm h-6 w-11 border px-1 text-center text-[12.5px] tabular-nums outline-none"
+              />
+              <span>/ {total}</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              title={pdfText("navigation.jumpToPageHint")}
+              aria-label={pdfText("navigation.jumpToPageHint")}
+              onClick={() => {
+                setPageDraft(String(page));
+                setEditingPage(true);
+              }}
+              className="rounded-tau-sm text-tau-sm text-ink-2 hover:bg-hover hover:text-ink-1 h-7 min-w-[64px] px-1.5 text-center tabular-nums transition-colors duration-150"
+            >
+              <b className="text-ink-1 font-semibold">{page}</b> / {total}
+            </button>
+          )}
           <HudButton title={pdfText("navigation.nextShortcut")} onClick={props.onNext}>
             <ChevronDown {...ICON} />
           </HudButton>
@@ -303,6 +379,18 @@ export function Hud(props: HudProps) {
                 COLOR_SPECS[props.continuousColor].swatch
               )}
             />
+          </HudButton>
+          <HudButton
+            title={
+              props.areaTool ? pdfText("areaTool.activeHint") : pdfText("areaTool.inactiveHint")
+            }
+            onClick={props.onToggleAreaTool}
+            pressed={props.areaTool}
+            className={
+              props.areaTool ? "bg-selected text-accent-text enabled:hover:bg-selected" : undefined
+            }
+          >
+            <BoxSelect {...ICON} />
           </HudButton>
           <HudButton
             title={props.handTool ? pdfText("pan.activeHint") : pdfText("pan.inactiveHint")}
@@ -370,10 +458,20 @@ export function Hud(props: HudProps) {
             <Menu.Item icon={<Expand {...ICON} />} onSelect={props.onFullscreen}>
               {pdfText("reader.fullscreen")}
             </Menu.Item>
-            {(props.onExport || props.onReveal || props.onRebuildIndex) && <Menu.Separator />}
+            {(props.onExport ||
+              (props.onImportNative && (props.nativeAnnotationCount ?? 0) > 0) ||
+              props.onReveal ||
+              props.onRebuildIndex) && <Menu.Separator />}
             {props.onExport && (
               <Menu.Item icon={<Download {...ICON} />} onSelect={props.onExport}>
                 {pdfText("export.menuItem")}
+              </Menu.Item>
+            )}
+            {props.onImportNative && (props.nativeAnnotationCount ?? 0) > 0 && (
+              <Menu.Item icon={<FileDown {...ICON} />} onSelect={props.onImportNative}>
+                {pdfText("nativeImport.menuItem", {
+                  count: pdfValue(props.nativeAnnotationCount ?? 0),
+                })}
               </Menu.Item>
             )}
             {props.onReveal && (

@@ -16,12 +16,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMemoizedFn } from "ahooks";
 import type { PageRef } from "@embedpdf/engine";
 import { Anchored } from "@embedpdf/react/anchored";
-import { AnnotationLayer, useAnnotation } from "@embedpdf/react/annotation";
+import {
+  AnnotationLayer,
+  useAnnotation,
+  useAnnotationList,
+  useAnnotationState,
+  type AnnotationRenderer,
+} from "@embedpdf/react/annotation";
 import { useInteraction, useInteractionState } from "@embedpdf/react/interaction";
 import { useLink, type Link } from "@embedpdf/react/link";
 import { useOutline, useOutlineState } from "@embedpdf/react/outline";
 import { RenderLayer, SnapshotLayer, usePictureState, useRender } from "@embedpdf/react/render";
-import { usePageList, type PageContextValue } from "@embedpdf/react/runtime";
+import { useCapability, usePageList, type PageContextValue } from "@embedpdf/react/runtime";
 import {
   SearchLayer,
   useSearch,
@@ -45,10 +51,9 @@ import {
   useStageState,
 } from "@embedpdf/react/stage";
 import { cn, isEditableTarget, toast } from "@tau/ui";
-import { openExternal, searchPdfContent, showInFolder } from "@/commands";
+import { getPdfOutline, openExternal, searchPdfContent, showInFolder } from "@/commands";
 import { useFindOwner } from "@/components/GlobalFindBar/findOwner";
 import { openWebInDock } from "@/features/web/openInDock";
-import { uploadResource } from "@/hooks/useUploadResource";
 import { useOverlayDismiss } from "@/page/PageProvider";
 import { convertMaterialToCard } from "@/services/material-to-card";
 import type { Pdf, PdfAnnotation, PdfSearchResult } from "@/types";
@@ -56,6 +61,7 @@ import type { PdfCitationTarget } from "@/utils/pdfCitation";
 import { pdfText, pdfValue, usePdfI18n } from "../i18n";
 import {
   COLOR_SPECS,
+  PICKABLE_COLORS,
   annotationPage,
   annotationRect,
   annotationText,
@@ -83,7 +89,27 @@ import { bookmarkPage, useReaderAnnotations, useReaderBookmarks, type usePdfInde
 import { boxToOriginRect } from "./engineAdapter";
 import { EMPTY_JUMP_HISTORY, classifyLinkUri, nextJump, previousJump } from "./jumpHistory";
 import { createJumpNavigation } from "./jumpNavigation";
-import { activeOutlineKey, outlineRowsFromEngine } from "./outline";
+import {
+  activeOutlineKey,
+  outlineRowsFromEngine,
+  outlineRowsFromIndexed,
+  type OutlineRow,
+} from "./outline";
+import { importNativeAnnotations } from "./nativeAnnotationImport";
+import {
+  findImportableNativeAnnotations,
+  nativeAnnotationKey,
+  nativeAnnotationSourceKeys,
+} from "./nativeAnnotationSource";
+import { NATIVE_ANNOTATION_TEXT } from "./nativeAnnotationText";
+import { readLibraryFileContext } from "@/commands/library-storage";
+import { getDatabaseConnection, subscribeDatabaseConnections } from "@/services/command-context";
+import {
+  captureMaterialActionScope,
+  isMaterialActionActive,
+} from "@/services/material-action-scope";
+import { convertPdfSelectionToCard, savePdfSnapshot, uploadPdfSnapshot } from "./readerActions";
+import { usePdfSourceFingerprint } from "./usePdfSourceFingerprint";
 import { nightPaper, paperPalette, samplePaperColor, type Rgb } from "./paper";
 import {
   OVERLAY_ATTR,
@@ -135,17 +161,13 @@ const MARGIN_MIN_PX = 220;
 const MARGIN_MAX_PX = 300;
 const MARGIN_DEFAULT_PX = 260;
 
-async function uploadBlob(blob: Blob, name: string): Promise<string> {
-  const url = await uploadResource(new File([blob], name, { type: blob.type || "image/png" }));
-  if (!url) throw new Error("上传未返回地址");
-  return url;
-}
-
 async function copyImage(blob: Blob) {
   const png =
     blob.type === "image/png" ? blob : new Blob([await blob.arrayBuffer()], { type: "image/png" });
   await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }
+
+const HiddenNativeOverlay = () => null;
 
 export function ReaderLayout({
   pdf,
@@ -170,7 +192,8 @@ export function ReaderLayout({
   const prefs = useReaderPrefs();
   const annotations = useReaderAnnotations(pdf.id);
   const bookmarkStore = useReaderBookmarks(pdf.id);
-  const sync = useAnnotationSync(annotations);
+  const sourceFingerprint = usePdfSourceFingerprint(fileBytes);
+  const sync = useAnnotationSync(annotations, sourceFingerprint);
   const records = useMemo(() => annotations.records ?? [], [annotations.records]);
   const bookmarks = useMemo(() => bookmarkStore.bookmarks ?? [], [bookmarkStore.bookmarks]);
 
@@ -179,12 +202,41 @@ export function ReaderLayout({
   const spreadMode = useStageSettings(settings => settings.spread);
   const pages = usePageList();
   const annotationCap = useAnnotation();
+  const nativeText = useCapability(NATIVE_ANNOTATION_TEXT);
+  const annotationStatus = useAnnotationState(state => state.status);
+  const engineAnnotations = useAnnotationList();
   const selection = useSelection();
   const hasSelection = useSelectionState(state => state.hasSelection);
   const renderCap = useRender();
   const [snapshot, setSnapshot] = useState<ReaderSnapshot | null>(null);
   const [handTool, setHandTool] = useState(false);
+  const [areaTool, setAreaTool] = useState(false);
   const [continuousHighlight, setContinuousHighlight] = useState(false);
+  const [importingNative, setImportingNative] = useState(false);
+  const nativeImportRef = useRef<AbortController | null>(null);
+  const sessionRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const session = new AbortController();
+    sessionRef.current = session;
+    const unsubscribe = subscribeDatabaseConnections(() => {
+      if (getDatabaseConnection(mainDbName)?.connectionId !== annotations.connectionId)
+        session.abort();
+    });
+    return () => {
+      session.abort();
+      nativeImportRef.current?.abort();
+      unsubscribe();
+    };
+  }, [pdf.id, pdf.updateTime, mainDbName, annotations.connectionId, annotationCap]);
+  const captureActionScope = () => {
+    const signal = sessionRef.current?.signal ?? AbortSignal.abort();
+    const scope = captureMaterialActionScope({
+      databaseName: annotations.databaseName,
+      connectionId: annotations.connectionId,
+      signal,
+    });
+    return scope;
+  };
   const [splitOpen, setSplitOpen] = useState(false);
   const [splitRatio, setSplitRatio] = useState(0.54);
   const [splitDragging, setSplitDragging] = useState(false);
@@ -224,21 +276,148 @@ export function ReaderLayout({
             ?.transform.rotation ?? 0,
         onSnapshotChange: setSnapshot,
         onHandChange: setHandTool,
+        onSnapshotToolChange: setAreaTool,
       }),
     [interaction, renderCap, stage]
   );
   useEffect(() => readerInteraction.connect(), [readerInteraction]);
 
-  /* ───────── 目录 ───────── */
+  /* ───────── 目录（优先原生 PDF 书签，无内置目录时兜底复用后端推断章节） ───────── */
 
   useEffect(() => {
     void outlineCap.ensureLoaded().catch(() => undefined);
   }, [outlineCap]);
 
-  const outline = useMemo(
+  const nativeOutline = useMemo(
     () => outlineRowsFromEngine(outlineItems, pageIndexByObjNum),
     [outlineItems, pageIndexByObjNum]
   );
+  const [indexedOutline, setIndexedOutline] = useState<OutlineRow[]>([]);
+  const indexReady = index.status?.state === "ready";
+
+  useEffect(() => {
+    if (nativeOutline.length > 0 || !indexReady) {
+      setIndexedOutline([]);
+      return;
+    }
+    let cancelled = false;
+    void getPdfOutline({ pdfId: pdf.id, mainDbName })
+      .then(nodes => {
+        if (!cancelled) setIndexedOutline(outlineRowsFromIndexed(nodes));
+      })
+      .catch(() => {
+        if (!cancelled) setIndexedOutline([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nativeOutline.length, indexReady, pdf.id, mainDbName]);
+
+  const outline = nativeOutline.length > 0 ? nativeOutline : indexedOutline;
+  const outlineSource: "native" | "inferred" =
+    nativeOutline.length > 0 ? "native" : indexedOutline.length > 0 ? "inferred" : "native";
+
+  /* ───────── 原 PDF 标准标注探测与一键导入 ───────── */
+
+  const nativeCandidates = useMemo(() => {
+    if (!sourceFingerprint || annotationStatus !== "ready" || !annotations.records) return [];
+    return findImportableNativeAnnotations(
+      engineAnnotations,
+      records,
+      pageIndexByObjNum,
+      sourceFingerprint
+    );
+  }, [
+    annotationStatus,
+    annotations.records,
+    engineAnnotations,
+    records,
+    pageIndexByObjNum,
+    sourceFingerprint,
+  ]);
+
+  // 删除 Tau 副本后，本次会话仍抑制原生图形，避免原框立即重新出现。
+  const suppressedNative = useMemo(
+    () => ({ fileBytes, connectionId: annotations.connectionId, keys: new Set<string>() }),
+    [fileBytes, annotations.connectionId]
+  );
+  const nativeRenderers = useMemo<AnnotationRenderer[]>(() => {
+    for (const record of records) {
+      if ((record.type === "area" || record.type === "margin") && record.annotation.nativeSourceKey)
+        for (const key of nativeAnnotationSourceKeys(record.annotation))
+          suppressedNative.keys.add(key);
+    }
+    return [
+      {
+        id: "tau-native-overlay",
+        for: ann =>
+          (ann.subtype === "square" || ann.subtype === "text") &&
+          suppressedNative.keys.has(
+            nativeAnnotationKey(
+              ann,
+              pageIndexByObjNum.get(ann.page.objectNumber) ?? -1,
+              sourceFingerprint ?? ""
+            )
+          ),
+        component: HiddenNativeOverlay,
+        interactive: true,
+      },
+    ];
+  }, [records, pageIndexByObjNum, sourceFingerprint, suppressedNative]);
+
+  const handleImportNative = useMemoizedFn(async () => {
+    if (nativeImportRef.current || nativeCandidates.length === 0) return;
+    const controller = new AbortController();
+    let signal = controller.signal;
+    nativeImportRef.current = controller;
+    setImportingNative(true);
+    try {
+      const scope = captureActionScope();
+      signal = scope.signal
+        ? AbortSignal.any([controller.signal, scope.signal])
+        : controller.signal;
+      const fileContext = await readLibraryFileContext({
+        databaseName: scope.databaseName,
+        connectionId: scope.connectionId,
+        locationId: scope.locationId,
+      });
+      signal.throwIfAborted();
+      const result = await importNativeAnnotations({
+        candidates: nativeCandidates,
+        readText: nativeText.readText,
+        render: renderCap,
+        pages,
+        store: annotations,
+        signal,
+        fileContext,
+      });
+      signal.throwIfAborted();
+      await sync.restore();
+      signal.throwIfAborted();
+      if (result.failures.length > 0) {
+        if (result.imported > 0)
+          toast.warning(
+            pdfText("nativeImport.partial", {
+              count: pdfValue(result.imported),
+              failed: pdfValue(result.failures.length),
+            })
+          );
+        else toast.error(pdfText("nativeImport.failed"));
+      } else if (result.imported > 0) {
+        toast.success(pdfText("nativeImport.success", { count: pdfValue(result.imported) }));
+      } else toast.info(pdfText("nativeImport.none"));
+    } catch (error) {
+      if (!signal.aborted) {
+        console.error("[pdf-reader] 导入原 PDF 标注失败", error);
+        toast.error(pdfText("nativeImport.failed"));
+      }
+    } finally {
+      if (nativeImportRef.current === controller) {
+        nativeImportRef.current = null;
+        setImportingNative(false);
+      }
+    }
+  });
 
   /* ───────── 阅读位置 ───────── */
 
@@ -363,6 +542,7 @@ export function ReaderLayout({
   });
   useOverlayDismiss(() => selection.clear(), hasSelection);
   useOverlayDismiss(() => setContinuousHighlight(false), continuousHighlight);
+  useOverlayDismiss(() => readerInteraction.exitSnapshotTool(), areaTool);
   useOverlayDismiss(() => setSnapshot(null), snapshot !== null);
   useOverlayDismiss(() => setOverlay(null), overlay !== null);
   useOverlayDismiss(() => setPinned(null), pinned !== null);
@@ -488,6 +668,7 @@ export function ReaderLayout({
   }, [jumpTarget, layoutReady, navigateToTarget]);
 
   const jumpToRecord = useMemoizedFn((record: PdfAnnotation) => {
+    selection.clear();
     const rect = annotationRect(record);
     recordJump(Math.max(0, annotationPage(record) - 1), rect?.y ?? 0);
     scrollToRect(annotationPage(record), rect ?? undefined);
@@ -617,6 +798,7 @@ export function ReaderLayout({
   });
 
   const openNote = useMemoizedFn((record: PdfAnnotation) => {
+    selection.clear();
     const rect = annotationRect(record);
     const originRect = rect
       ? { origin: { x: rect.x, y: rect.y }, size: { width: rect.width, height: rect.height } }
@@ -657,15 +839,17 @@ export function ReaderLayout({
     marginWidth,
     toggleBookmark,
     setPinned,
-    selectArea: recordId => setOverlay(recordId == null ? null : { kind: "area", recordId }),
+    selectArea: recordId => {
+      selection.clear();
+      setOverlay(recordId == null ? null : { kind: "area", recordId });
+    },
     dismissOverlay,
 
     markSelection: color => {
       prefs.setLastColor(color);
       void sync.createFromSelection(prefs.lastStyle, color);
     },
-    toggleNewStyle: () =>
-      prefs.setLastStyle(prefs.lastStyle === "highlight" ? "underline" : "highlight"),
+    setNewStyle: style => prefs.setLastStyle(style),
     noteSelection: () => {
       void sync.createFromSelection(prefs.lastStyle, prefs.lastColor).then(created => {
         const first = created[0];
@@ -675,6 +859,16 @@ export function ReaderLayout({
           pageIndex: first.annotation.pageIndex,
           rect: first.annotation.rect,
         });
+      });
+    },
+    cardSelection: () => {
+      const scope = captureActionScope();
+      void convertPdfSelectionToCard(
+        () => sync.createFromSelection(prefs.lastStyle, prefs.lastColor),
+        scope
+      ).catch(error => {
+        if (isMaterialActionActive(scope))
+          toast.error(error instanceof Error ? error.message : "转为卡片失败");
       });
     },
     askSelection: () => {
@@ -716,42 +910,32 @@ export function ReaderLayout({
       : undefined,
 
     saveNewArea: () => {
-      void (async () => {
-        try {
-          const info = await captureSnapshotInfo();
-          if (!info) return;
-          const captureUrl = await uploadBlob(info.blob, `pdf-capture-${Date.now()}.png`);
-          await annotations.createArea(
-            {
-              rect: {
-                x: info.rect.x,
-                y: info.rect.y,
-                width: info.rect.width,
-                height: info.rect.height,
-              },
-              captureUrl,
-              pageIndex: info.pageIndex,
-            },
-            prefs.lastColor
-          );
-        } catch (error) {
+      const scope = captureActionScope();
+      void savePdfSnapshot(captureSnapshotInfo, annotations, scope, prefs.lastColor).catch(
+        error => {
+          if (!isMaterialActionActive(scope)) return;
           console.error("[pdf-reader] 保存区域标注失败", error);
           toast.error(pdfText("feedback.captureUploadFailed"));
         }
-      })();
+      );
     },
     askNewArea: () => {
-      void (async () => {
-        try {
-          const info = await captureSnapshotInfo();
-          if (!info) return;
-          const imageUrl = await uploadBlob(info.blob, `pdf-capture-${Date.now()}.png`);
-          askWith({ kind: "area", pageNumber: info.pageIndex + 1, text: "", imageUrl });
-        } catch (error) {
+      const scope = captureActionScope();
+      void uploadPdfSnapshot(captureSnapshotInfo, scope)
+        .then(area => {
+          if (!area || !isMaterialActionActive(scope)) return;
+          askWith({
+            kind: "area",
+            pageNumber: area.pageIndex + 1,
+            text: "",
+            imageUrl: area.captureUrl,
+          });
+        })
+        .catch(error => {
+          if (!isMaterialActionActive(scope)) return;
           console.error("[pdf-reader] 截图上传失败", error);
           toast.error(pdfText("feedback.captureUploadFailed"));
-        }
-      })();
+        });
     },
     copyNewArea: () => {
       void (async () => {
@@ -774,8 +958,12 @@ export function ReaderLayout({
       }
       void sync.updateMarkup(record, { color: COLOR_SPECS[color].pdfHex }, color);
     },
-    toggleStyle: record => {
-      void sync.toggleMarkupStyle(record);
+    setStyle: (record, style) => {
+      prefs.setLastStyle(style);
+      void sync.setMarkupStyle(record, style);
+    },
+    toCard: record => {
+      void convertMaterialToCard({ kind: "pdf-annotation", id: record.id }, captureActionScope());
     },
     openNote,
     ask: record => askWith(quoteOf(record)),
@@ -886,11 +1074,20 @@ export function ReaderLayout({
     }
   });
 
+  const toggleAreaTool = useMemoizedFn(() => {
+    const enabled = readerInteraction.toggleSnapshotTool();
+    if (enabled) {
+      selection.clear();
+      setContinuousHighlight(false);
+    }
+  });
+
   const toggleContinuousHighlight = useMemoizedFn(() => {
     const next = !continuousHighlight;
     if (next) {
       selection.clear();
       if (handTool) readerInteraction.toggleHand();
+      readerInteraction.exitSnapshotTool();
     }
     setContinuousHighlight(next);
   });
@@ -940,6 +1137,38 @@ export function ReaderLayout({
   });
 
   useEffect(() => handleSplitterPointerEnd, [handleSplitterPointerEnd]);
+
+  const handleSelectionKey = useMemoizedFn((key: string): boolean => {
+    if (
+      !hasSelection ||
+      continuousHighlight ||
+      noteTarget ||
+      overlay ||
+      snapshot ||
+      pinned !== null ||
+      annotationCap.selection.getSelected().length > 0
+    )
+      return false;
+    if (key >= "1" && key <= "5") {
+      const picked = PICKABLE_COLORS[Number(key) - 1];
+      if (!picked) return false;
+      readerValue.markSelection(picked);
+      return true;
+    }
+    if (key === "n" || key === "N") {
+      readerValue.noteSelection();
+      return true;
+    }
+    if (key === "c" || key === "C") {
+      readerValue.cardSelection();
+      return true;
+    }
+    if ((key === "q" || key === "Q") && onAskAI) {
+      readerValue.askSelection();
+      return true;
+    }
+    return false;
+  });
 
   // Ctrl/⌘+F 由全局查找条统一接收，阅读器在场时经查找接管转给阅读器自己的查找条
   useFindOwner(find.open);
@@ -998,6 +1227,13 @@ export function ReaderLayout({
         return;
       }
       if (mod || e.altKey || e.shiftKey) return;
+      if (e.target instanceof Element && e.target.closest('[role="search"], [role="dialog"]'))
+        return;
+      // 有文本选区且非连续划线时，支持伴读风格单键快捷键：1-5 五色落标 / N 写批注 / C 转卡片 / Q 问 AI
+      if (!e.repeat && handleSelectionKey(e.key)) {
+        e.preventDefault();
+        return;
+      }
       switch (e.key) {
         case "ArrowLeft":
           e.preventDefault();
@@ -1063,6 +1299,7 @@ export function ReaderLayout({
     sync,
     handleJumpBack,
     handleJumpForward,
+    handleSelectionKey,
   ]);
 
   /* ───────── 渲染 ───────── */
@@ -1085,10 +1322,22 @@ export function ReaderLayout({
           tab={prefs.leftTab}
           onTabChange={prefs.setLeftTab}
           outline={outline}
+          outlineSource={outlineSource}
+          onBuildIndexForOutline={
+            resolvedPath && index.status?.state !== "ready" && index.status?.state !== "building"
+              ? () => {
+                  void index.ensure();
+                  toast.info(pdfText("index.preparing"));
+                }
+              : undefined
+          }
           currentPage={currentPage}
           records={records}
           activeRecordId={activeRecordId}
           bookmarks={bookmarks}
+          nativeAnnotationCount={nativeCandidates.length}
+          importingNative={importingNative}
+          onImportNative={() => void handleImportNative()}
           onJumpPage={page => {
             const pageIndex = Math.max(0, page - 1);
             recordJump(pageIndex, 0);
@@ -1151,8 +1400,9 @@ export function ReaderLayout({
                             markupStyle={prefs.lastStyle}
                             canAsk={Boolean(onAskAI)}
                             onColor={readerValue.markSelection}
-                            onToggleStyle={readerValue.toggleNewStyle}
+                            onSelectStyle={readerValue.setNewStyle}
                             onNote={readerValue.noteSelection}
+                            onToCard={readerValue.cardSelection}
                             onAsk={readerValue.askSelection}
                             onCopy={readerValue.copySelection}
                             onSendToBoard={
@@ -1214,6 +1464,7 @@ export function ReaderLayout({
                   <PageContent
                     page={page}
                     night={prefs.nightPage}
+                    nativeRenderers={nativeRenderers}
                     onPaperSampled={handlePaperSampled}
                     onSearchHitClick={hit => search.goToHit(hit)}
                     onLinkHoverEnter={handleLinkHoverEnter}
@@ -1331,18 +1582,25 @@ export function ReaderLayout({
               zoomLabel={zoomLabel}
               onPrev={() => stage.previousPage({ behavior: "smooth" })}
               onNext={() => stage.nextPage({ behavior: "smooth" })}
+              onJumpPage={page => {
+                const pageIndex = Math.max(0, page - 1);
+                recordJump(pageIndex, 0);
+                stage.goToPage(pageIndex, { behavior: "smooth" });
+              }}
               onZoomIn={() => stage.zoomIn()}
               onZoomOut={() => stage.zoomOut()}
               onCycleZoom={cycleZoom}
               onFind={find.open}
               handTool={handTool}
               onToggleHand={toggleHandTool}
+              areaTool={areaTool}
+              onToggleAreaTool={toggleAreaTool}
               continuousHighlight={continuousHighlight}
               continuousColor={prefs.lastColor}
               continuousStyle={prefs.lastStyle}
               onToggleContinuous={toggleContinuousHighlight}
               onSelectContinuousColor={prefs.setLastColor}
-              onToggleContinuousStyle={readerValue.toggleNewStyle}
+              onSelectContinuousStyle={readerValue.setNewStyle}
               splitOpen={splitOpen}
               onToggleSplit={toggleSplitView}
               spread={spreadMode !== "none"}
@@ -1360,6 +1618,8 @@ export function ReaderLayout({
               onToggleMargin={prefs.toggleMargin}
               onFullscreen={toggleFullscreen}
               onExport={() => setExportDialog({ open: true, initialTab: "pdf" })}
+              nativeAnnotationCount={nativeCandidates.length}
+              onImportNative={() => void handleImportNative()}
               onReveal={
                 pdf.isLocal && resolvedPath ? () => void showInFolder(resolvedPath) : undefined
               }
@@ -1416,6 +1676,7 @@ function PageContent({
   page,
   night,
   onPaperSampled,
+  nativeRenderers,
   onSearchHitClick,
   onLinkHoverEnter,
   onLinkHoverLeave,
@@ -1423,6 +1684,7 @@ function PageContent({
 }: {
   page: PageContextValue;
   night: boolean;
+  nativeRenderers: AnnotationRenderer[];
   onPaperSampled: (pageIndex: number, rgb: Rgb | null) => void;
   onSearchHitClick: (
     hit: Parameters<NonNullable<React.ComponentProps<typeof SearchLayer>["onHitClick"]>>[0]
@@ -1472,7 +1734,7 @@ function PageContent({
           painted ? "opacity-100" : "pointer-events-none opacity-0"
         )}
       >
-        <AnnotationLayer />
+        <AnnotationLayer renderers={nativeRenderers} />
         <PdfLinkLayer
           onLinkHoverEnter={onLinkHoverEnter}
           onLinkHoverLeave={onLinkHoverLeave}

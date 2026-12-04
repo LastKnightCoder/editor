@@ -15,6 +15,7 @@ vi.mock("../ReaderLayout", async () => {
   return { ReaderLayout: () => <output data-document-id={useDocumentId()} /> };
 });
 
+import { rememberDatabaseConnection } from "@/services/command-context";
 import { PdfReaderView } from "../PdfReader";
 
 const pdf: Pdf = {
@@ -39,6 +40,7 @@ let host: HTMLDivElement;
 let file: { bytes: Uint8Array; resolvedPath: string; error: null };
 
 beforeEach(() => {
+  rememberDatabaseConnection({ databaseName: "original.db", connectionId: "original-connection" });
   vi.stubGlobal("Worker", undefined);
   boundary.engine = localEngine();
   host = document.createElement("div");
@@ -125,4 +127,17 @@ it("未提交的密码输入跨保活保留，文件版本变化时清空", asyn
 
   await render("visible", { ...pdf, updateTime: pdf.updateTime + 1 });
   expect((await passwordInput(restored)).value).toBe("");
+});
+
+it("同名资料库重连后重建阅读会话，不沿用旧连接的内核和输入", async () => {
+  await render("visible");
+  const previous = await passwordInput();
+  await enterPassword(previous, "旧连接草稿");
+  await act(async () => {
+    rememberDatabaseConnection({
+      databaseName: "original.db",
+      connectionId: "replacement-connection",
+    });
+  });
+  expect((await passwordInput(previous)).value).toBe("");
 });

@@ -10,7 +10,6 @@ import type { PluginMaterialRef } from "@tau/plugins";
 import { recordLineage } from "@/commands/lineage";
 import type { MaterialInfo, MaterialRef } from "@/entity/material";
 import { materialQuoteMarkdown } from "@/entity/material-markdown";
-import useSettingStore from "@/stores/useSettingStore";
 import type { ICard } from "@/types";
 import { defaultCardEventBus } from "@/utils/event-bus/card-event-bus";
 import { getContentLength } from "@/utils/helper";
@@ -18,11 +17,16 @@ import { importFromMarkdown } from "@/utils/markdown";
 import { openEntity } from "./open-content";
 import { resolveMaterials } from "./open-material";
 import { bindDatabaseCommands, type CommandScope } from "./command-context";
-import { assertMaterialActionActive, captureMaterialActionScope } from "./material-action-scope";
+import {
+  assertMaterialActionActive,
+  captureMaterialActionScope,
+  isMaterialActionActive,
+} from "./material-action-scope";
 
-/** 卡片正文的 Markdown：引用块原文，空一行写想法，末行出处 */
-export const materialCardMarkdown = (info: Pick<MaterialInfo, "quote" | "note" | "meta">) =>
-  materialQuoteMarkdown(info);
+/** 卡片正文的 Markdown：引用块原文 / 区域截图，空一行写想法，末行出处 */
+export const materialCardMarkdown = (
+  info: Pick<MaterialInfo, "quote" | "note" | "meta" | "imageUrl"> & { title?: string }
+) => materialQuoteMarkdown(info);
 
 /** 插件动作只返回结果；稳定身份解析、快照复验与谱系提交由宿主负责。 */
 export async function createCardFromPluginMaterial(
@@ -44,10 +48,7 @@ export async function createCardFromPluginMaterial(
     tags: [],
     isTop: false,
   });
-  if (
-    !scope.signal?.aborted &&
-    useSettingStore.getState().setting.database.active === scope.databaseName
-  )
+  if (isMaterialActionActive(scope))
     defaultCardEventBus.createEditor().publishCardEvent("card:created", card);
   return card;
 }
@@ -61,19 +62,20 @@ export async function createCardFromMaterial(
   const { databaseName } = scope;
   const [info] = await bindDatabaseCommands({ resolveMaterials }, scope).resolveMaterials([ref]);
   assertMaterialActionActive(scope);
-  if (!info || (!info.quote && !info.note)) throw new Error("这条划线没有可转的文字");
+  if (!info || (!info.quote && !info.note && !info.imageUrl))
+    throw new Error("这条划线没有可转的文字或图片");
   const content = importFromMarkdown(materialCardMarkdown(info));
-  const commands = bindDatabaseCommands({ createScopedCard, recordLineage }, { databaseName });
+  const commands = bindDatabaseCommands(
+    { createScopedCard, recordLineage },
+    { databaseName, connectionId: scope.connectionId, locationId: scope.locationId }
+  );
   const card = await commands.createScopedCard(databaseName, {
     content,
     count: getContentLength(content),
     tags: [],
     isTop: false,
   });
-  if (
-    !scope.signal?.aborted &&
-    useSettingStore.getState().setting.database.active === databaseName
-  ) {
+  if (isMaterialActionActive(scope)) {
     defaultCardEventBus.createEditor().publishCardEvent("card:created", card);
   }
   await commands.recordLineage({
@@ -92,11 +94,7 @@ export async function convertMaterialToCard(
   const scope = captureMaterialActionScope(options);
   try {
     const card = await createCardFromMaterial(ref, scope);
-    if (
-      scope.signal?.aborted ||
-      useSettingStore.getState().setting.database.active !== scope.databaseName
-    )
-      return;
+    if (!isMaterialActionActive(scope)) return;
     toast.success("已转为卡片", {
       action: {
         label: "打开",
@@ -111,6 +109,7 @@ export async function convertMaterialToCard(
       },
     });
   } catch (error) {
-    toast.error(error instanceof Error ? error.message : "转为卡片失败");
+    if (isMaterialActionActive(scope))
+      toast.error(error instanceof Error ? error.message : "转为卡片失败");
   }
 }

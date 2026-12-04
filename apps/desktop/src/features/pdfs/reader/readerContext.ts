@@ -4,6 +4,7 @@ import { createContext, useContext } from "react";
 import { createCapabilityToken } from "@embedpdf/react/runtime";
 import type { StageCapability } from "@embedpdf/react/stage";
 import type { EHighlightColor, Note, PdfAnnotation, PdfOriginRect } from "@/types";
+import type { MarkupStyle } from "./annotationModel";
 
 export const THUMBS_STAGE_TOKEN = createCapabilityToken<StageCapability>("stage-thumbs");
 export const SPLIT_STAGE_TOKEN = createCapabilityToken<StageCapability>("stage-split");
@@ -40,7 +41,7 @@ export interface ReaderContextValue {
   landingFlash: { pageIndex: number; y: number } | null;
   snapshot: { pageIndex: number; rect: PdfOriginRect } | null;
   canAsk: boolean;
-  newStyle: "highlight" | "underline";
+  newStyle: MarkupStyle;
   /** 页边宽度（屏幕像素）；0 = 页边收起，笔记显示为页内图钉 */
   marginWidth: number;
 
@@ -51,8 +52,9 @@ export interface ReaderContextValue {
 
   /* 新选区 */
   markSelection: (color: EHighlightColor) => void;
-  toggleNewStyle: () => void;
+  setNewStyle: (style: MarkupStyle) => void;
   noteSelection: () => void;
+  cardSelection: () => void;
   askSelection: () => void;
   copySelection: () => void;
   /** 宿主是白板时为 true：工具条多「放到白板」 */
@@ -69,7 +71,8 @@ export interface ReaderContextValue {
 
   /* 已有标注（统一传落库记录；外部 PDF 原生嵌入标注不进入 Tau 操作流） */
   recolor: (record: PdfAnnotation, color: EHighlightColor) => void;
-  toggleStyle: (record: PdfAnnotation) => void;
+  setStyle: (record: PdfAnnotation, style: MarkupStyle) => void;
+  toCard: (record: PdfAnnotation) => void;
   openNote: (record: PdfAnnotation) => void;
   ask: (record: PdfAnnotation) => void;
   copy: (record: PdfAnnotation) => void;

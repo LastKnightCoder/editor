@@ -2,10 +2,10 @@
  * PDF 阅读器入口（EmbedPDF v3）：
  * - PdfReaderView：宿主已持有文件与索引状态（阅读页要和对话栏共用它们）；
  * - PdfReader：独立使用（项目里的 PDF 条目），自己读文件、准备索引，没有对话。
- * 以 id + updateTime 作重载键：阅读状态经 pdf:record-* 写入，不改 updateTime，翻页不会重挂载。
+ * 以资料库连接 + id + updateTime 作重载键：阅读状态经 pdf:record-* 写入，不改 updateTime，翻页不会重挂载。
  */
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMemoizedFn } from "ahooks";
 import { annotationPlugin } from "@embedpdf/react/annotation";
 import { interactionPlugin } from "@embedpdf/react/interaction";
@@ -18,6 +18,7 @@ import { selectionPlugin } from "@embedpdf/react/selection";
 import { stagePlugin } from "@embedpdf/react/stage";
 import { Loading } from "@tau/ui";
 import { ErrorState } from "@/components/ErrorState";
+import { getDatabaseConnection, subscribeDatabaseConnections } from "@/services/command-context";
 import type { Pdf } from "@/types";
 import { pdfText, usePdfI18n } from "../i18n";
 import { useDatabaseReady } from "../queries";
@@ -27,6 +28,7 @@ import { annotationHistoryPlugin } from "./annotationHistory";
 import { PdfPasswordPrompt } from "./components/PdfPasswordPrompt";
 import { SPLIT_STAGE_TOKEN, THUMBS_STAGE_TOKEN } from "./readerContext";
 import { ReaderLayout, type ReaderLayoutProps } from "./ReaderLayout";
+import { nativeAnnotationTextPlugin } from "./nativeAnnotationText";
 import { usePdfFile, type PdfFileSource } from "./usePdfFile";
 
 type LayoutPassThrough = Pick<
@@ -90,6 +92,7 @@ function buildPlugins(): AnyPlugin[] {
     searchPlugin(),
     outlinePlugin(),
     annotationHistoryPlugin(),
+    nativeAnnotationTextPlugin(),
   ];
 }
 
@@ -119,7 +122,17 @@ function ReaderOpenError({ pdf, error }: { pdf: Pdf; error: unknown }) {
 }
 
 export function PdfReaderView(props: PdfReaderViewProps) {
-  return <PdfReaderSession key={`${props.pdf.id}-${props.pdf.updateTime}`} {...props} />;
+  const { database } = useDatabaseReady();
+  const connectionId = useSyncExternalStore(
+    subscribeDatabaseConnections,
+    () => getDatabaseConnection(database)?.connectionId
+  );
+  return (
+    <PdfReaderSession
+      key={`${database}:${connectionId}:${props.pdf.id}-${props.pdf.updateTime}`}
+      {...props}
+    />
+  );
 }
 
 function PdfReaderSession({ pdf, file, index, ...layout }: PdfReaderViewProps) {

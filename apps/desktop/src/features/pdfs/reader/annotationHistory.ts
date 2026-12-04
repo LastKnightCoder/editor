@@ -7,6 +7,7 @@ import {
   type PendingChange,
   type PluginContext,
 } from "@embedpdf/react/runtime";
+import type { ChangeOp } from "@embedpdf/engine";
 
 export interface AnnotationChange {
   readonly original: PendingChange;
@@ -23,6 +24,7 @@ interface HistoryEntry extends PersistenceStep {
 }
 
 export interface AnnotationHistory {
+  applyRestore: (ops: readonly ChangeOp[]) => Promise<void>;
   run: <T>(operation: () => Promise<T>) => Promise<T>;
   capture: <T>(write: () => Promise<T>) => Promise<{ value: T; changes: AnnotationChange[] }>;
   reverse: (change: AnnotationChange, direction: "undo" | "redo") => Promise<void>;
@@ -34,7 +36,14 @@ export interface AnnotationHistory {
 export const ANNOTATION_HISTORY = createCapabilityToken<AnnotationHistory>(
   "tau-annotation-history",
   {
-    promises: { run: true, capture: true, reverse: true, undo: true, redo: true },
+    promises: {
+      applyRestore: true,
+      run: true,
+      capture: true,
+      reverse: true,
+      undo: true,
+      redo: true,
+    },
   }
 );
 
@@ -118,6 +127,10 @@ function createAnnotationHistory(ctx: PluginContext) {
   };
 
   const api: AnnotationHistory = {
+    applyRestore: async ops => {
+      if (closed) throw new PluginError("instance-closed", ctx.id, "PDF 已关闭");
+      await ctx.changes.stage({ label: { key: "annotation.update" }, ops, history: false }).result;
+    },
     run,
     capture,
     reverse,

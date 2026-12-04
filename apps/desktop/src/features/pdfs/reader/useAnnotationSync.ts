@@ -10,7 +10,7 @@ import { ANNOTATION_HISTORY } from "./annotationHistory";
 import { createAnnotationSync } from "./annotationSync";
 import type { ReaderAnnotations } from "./data";
 
-export function useAnnotationSync(store: ReaderAnnotations) {
+export function useAnnotationSync(store: ReaderAnnotations, sourceFingerprint: string | null) {
   const annotation = useAnnotation();
   const selection = useSelection();
   const history = useCapability(ANNOTATION_HISTORY);
@@ -27,16 +27,18 @@ export function useAnnotationSync(store: ReaderAnnotations) {
         history,
         store: { getRecords, upsertObject, remove, restore },
         pages: () => pagesRef.current,
+        sourceFingerprint: sourceFingerprint ?? "",
         onError: error => {
           console.error("[pdf-reader] 标注保存或历史操作失败", error);
           toast.error(pdfText("feedback.markupFailed"));
         },
       }),
-    [annotation, selection, history, getRecords, upsertObject, remove, restore]
+    [annotation, selection, history, getRecords, upsertObject, remove, restore, sourceFingerprint]
   );
 
   useEffect(() => {
-    if (status === "ready" && store.records && pages.length) void sync.restore();
-  }, [status, store.records, pages.length, sync]);
+    if (sourceFingerprint && status === "ready" && store.records && pages.length)
+      void sync.restore();
+  }, [status, store.records, pages.length, sync, sourceFingerprint]);
   return sync;
 }

@@ -21,11 +21,12 @@ vi.mock("@/stores/useSettingStore", () => ({
 }));
 
 import { createCardFromMaterial, materialCardMarkdown } from "../material-to-card";
-import { currentCommandScope } from "../command-context";
+import { currentCommandScope, rememberDatabaseConnection } from "../command-context";
 
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.databaseName = "main";
+  rememberDatabaseConnection({ databaseName: "main", connectionId: "main-connection" });
 });
 
 describe("外部材料转为卡片（E4）", () => {
@@ -46,6 +47,23 @@ describe("外部材料转为卡片（E4）", () => {
     mocks.databaseName = "other";
     controller.abort();
     finish([{ quote: "原文", note: "", meta: "来源" }]);
+    await rejected;
+    expect(mocks.createScopedCard).not.toHaveBeenCalled();
+    expect(mocks.recordLineage).not.toHaveBeenCalled();
+  });
+
+  it("读取材料期间同名库重连，不在新连接上建卡", async () => {
+    let finish!: (value: unknown[]) => void;
+    mocks.resolveMaterials.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        })
+    );
+    const pending = createCardFromMaterial({ kind: "pdf-annotation", id: 7 });
+    const rejected = expect(pending).rejects.toThrow("数据库连接已切换");
+    rememberDatabaseConnection({ databaseName: "main", connectionId: "reconnected-main" });
+    finish([{ quote: "原库摘录", note: "", meta: "来源" }]);
     await rejected;
     expect(mocks.createScopedCard).not.toHaveBeenCalled();
     expect(mocks.recordLineage).not.toHaveBeenCalled();

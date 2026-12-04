@@ -3,9 +3,10 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { EHighlightColor } from "@/types";
+import type { MarkupStyle } from "./annotationModel";
 
 export type LeftTab = "toc" | "thumbs" | "anns" | "marks";
-export type NewMarkupStyle = "highlight" | "underline";
+export type NewMarkupStyle = MarkupStyle;
 export type SplitDirection = "vertical" | "horizontal";
 
 export const CHAT_MIN_W = 320;

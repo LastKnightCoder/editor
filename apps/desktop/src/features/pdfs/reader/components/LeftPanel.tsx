@@ -4,10 +4,22 @@
  */
 
 import { useMemo, useState } from "react";
-import { Bookmark, Download, Layers, MessageSquareText, X } from "lucide-react";
+import {
+  Bookmark,
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Download,
+  FileDown,
+  Layers,
+  MessageSquareText,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { RenderLayer } from "@embedpdf/react/render";
 import { Scrollbar, Stage } from "@embedpdf/react/stage";
-import { FADE_SCROLL_CLASS, FilterPill, IconButton, cn, useEdgeFade } from "@tau/ui";
+import { Button, FADE_SCROLL_CLASS, FilterPill, IconButton, cn, useEdgeFade } from "@tau/ui";
 import type { PdfAnnotation, PdfBookmark } from "@/types";
 import { pdfFormat, pdfText, pdfValue, usePdfI18n } from "../../i18n";
 import {
@@ -24,7 +36,12 @@ import {
   type AnnotationFilter,
 } from "../annotationModel";
 import { bookmarkPage } from "../data";
-import { activeOutlineKey, type OutlineRow } from "../outline";
+import {
+  activeOutlineKey,
+  collapsibleOutlineKeys,
+  filterOutlineRows,
+  type OutlineRow,
+} from "../outline";
 import { THUMBS_STAGE_TOKEN } from "../readerContext";
 import type { LeftTab } from "../readerPrefs";
 import { ListPluginActions } from "./PluginAnnotationActions";
@@ -34,10 +51,18 @@ interface LeftPanelProps {
   tab: LeftTab;
   onTabChange: (tab: LeftTab) => void;
   outline: OutlineRow[];
+  /** 目录来源：native = PDF 原生书签；inferred = 无内置目录时复用后端推断章节 */
+  outlineSource?: "native" | "inferred";
+  /** 无目录且未建索引时提供一键生成入口 */
+  onBuildIndexForOutline?: () => void;
   currentPage: number;
   records: PdfAnnotation[];
   activeRecordId: number | null;
   bookmarks: PdfBookmark[];
+  /** 尚未导入 Tau 的原 PDF 标准标注数量 */
+  nativeAnnotationCount?: number;
+  importingNative?: boolean;
+  onImportNative?: () => void;
   onJumpPage: (page: number) => void;
   onJumpAnnotation: (record: PdfAnnotation) => void;
   /** 标注转为卡片（复制原文与批注，记谱系）；不传则不显示 */
@@ -145,37 +170,157 @@ export function LeftPanel(props: LeftPanelProps) {
   );
 }
 
-function OutlineList({ outline, currentPage, onJumpPage }: LeftPanelProps) {
+function OutlineList({
+  outline,
+  outlineSource = "native",
+  onBuildIndexForOutline,
+  currentPage,
+  onJumpPage,
+}: LeftPanelProps) {
   usePdfI18n();
 
+  const [query, setQuery] = useState("");
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+
   const active = useMemo(() => activeOutlineKey(outline, currentPage), [outline, currentPage]);
-  if (outline.length === 0) return <Empty>{pdfText("outline.empty")}</Empty>;
+  const collapsibleKeys = useMemo(() => collapsibleOutlineKeys(outline), [outline]);
+  const visibleRows = useMemo(
+    () => filterOutlineRows(outline, query, collapsed),
+    [outline, query, collapsed]
+  );
+
+  if (outline.length === 0) {
+    return (
+      <div className="flex flex-col items-center gap-2 px-2 py-6 text-center">
+        <p className="text-tau-meta text-ink-3 leading-relaxed">{pdfText("outline.empty")}</p>
+        {onBuildIndexForOutline && (
+          <Button variant="secondary" size="sm" onClick={onBuildIndexForOutline}>
+            <Sparkles size={13} strokeWidth={1.75} />
+            {pdfText("outline.buildIndex")}
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  const allCollapsed = collapsibleKeys.length > 0 && collapsed.size >= collapsibleKeys.length;
+
+  const toggleNode = (key: string) => {
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const toggleAll = () => {
+    setCollapsed(allCollapsed ? new Set() : new Set(collapsibleKeys));
+  };
+
   return (
-    <ScrollBody>
-      {outline.map(row => (
-        <button
-          key={row.key}
-          type="button"
-          disabled={row.page == null}
-          onClick={() => row.page != null && onJumpPage(row.page)}
-          className={cn(
-            "rounded-tau-sm text-tau-sm ease-tau-out flex w-full items-baseline gap-2 py-1.5 pr-2 text-left transition-colors duration-[160ms]",
-            row.key === active
-              ? "bg-selected text-accent-text"
-              : "text-ink-2 hover:bg-hover hover:text-ink-1",
-            row.depth === 0 && "text-ink-1 font-medium"
+    <>
+      <div className="mr-2 flex items-center gap-1">
+        <div className="relative flex min-w-0 flex-1 items-center">
+          <Search
+            size={13}
+            strokeWidth={1.75}
+            className="text-ink-3 pointer-events-none absolute left-2"
+          />
+          <input
+            type="text"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder={pdfText("outline.searchPlaceholder")}
+            aria-label={pdfText("outline.searchPlaceholder")}
+            className="border-line-1 bg-canvas text-ink-1 placeholder:text-ink-3 focus:border-accent rounded-tau-sm h-7 w-full border pr-6 pl-7 text-[12px] transition-colors duration-150 outline-none"
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label={pdfText("action.clear")}
+              onClick={() => setQuery("")}
+              className="text-ink-3 hover:text-ink-1 absolute right-1 grid size-5 place-items-center rounded"
+            >
+              <X size={12} strokeWidth={1.8} />
+            </button>
           )}
-          style={{ paddingLeft: 8 + row.depth * 14 }}
-        >
-          <span className="min-w-0 flex-1 truncate">
-            {row.titleMissing ? pdfText("fallback.untitled") : row.title}
-          </span>
-          {row.page != null && (
-            <span className="text-tau-meta text-ink-3 shrink-0 tabular-nums">{row.page}</span>
-          )}
-        </button>
-      ))}
-    </ScrollBody>
+        </div>
+        {collapsibleKeys.length > 0 && !query.trim() && (
+          <IconButton
+            title={allCollapsed ? pdfText("outline.expandAll") : pdfText("outline.collapseAll")}
+            aria-label={
+              allCollapsed ? pdfText("outline.expandAll") : pdfText("outline.collapseAll")
+            }
+            onClick={toggleAll}
+            className="size-7 shrink-0"
+          >
+            {allCollapsed ? (
+              <ChevronsUpDown size={14} strokeWidth={1.75} />
+            ) : (
+              <ChevronsDownUp size={14} strokeWidth={1.75} />
+            )}
+          </IconButton>
+        )}
+      </div>
+
+      {outlineSource === "inferred" && (
+        <div className="bg-canvas border-line-2 text-tau-meta text-ink-2 rounded-tau-sm mr-2 flex items-center gap-1.5 border px-2 py-1.5">
+          <Sparkles size={12} strokeWidth={1.8} className="text-accent shrink-0" />
+          <span className="truncate">{pdfText("outline.inferredHint")}</span>
+        </div>
+      )}
+
+      {visibleRows.length === 0 ? (
+        <Empty>{pdfText("outline.searchEmpty")}</Empty>
+      ) : (
+        <ScrollBody>
+          {visibleRows.map(({ row, hasChildren, isCollapsed }) => (
+            <div
+              key={row.key}
+              className={cn(
+                "rounded-tau-sm ease-tau-out flex w-full items-center gap-1 pr-2 transition-colors duration-[160ms]",
+                row.key === active
+                  ? "bg-selected text-accent-text"
+                  : "text-ink-2 hover:bg-hover hover:text-ink-1",
+                row.depth === 0 && "text-ink-1 font-medium"
+              )}
+              style={{ paddingLeft: 4 + row.depth * 14 }}
+            >
+              {hasChildren ? (
+                <button
+                  type="button"
+                  aria-label={isCollapsed ? pdfText("outline.expand") : pdfText("outline.collapse")}
+                  onClick={() => toggleNode(row.key)}
+                  className="text-ink-3 hover:text-ink-1 grid size-5 shrink-0 place-items-center rounded transition-transform duration-150"
+                >
+                  <ChevronDown
+                    size={12}
+                    strokeWidth={2}
+                    className={cn(isCollapsed && "-rotate-90")}
+                  />
+                </button>
+              ) : (
+                <span aria-hidden className="size-5 shrink-0" />
+              )}
+              <button
+                type="button"
+                disabled={row.page == null}
+                onClick={() => row.page != null && onJumpPage(row.page)}
+                className="text-tau-sm flex min-w-0 flex-1 items-baseline gap-2 py-1.5 text-left"
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {row.titleMissing ? pdfText("fallback.untitled") : row.title}
+                </span>
+                {row.page != null && (
+                  <span className="text-tau-meta text-ink-3 shrink-0 tabular-nums">{row.page}</span>
+                )}
+              </button>
+            </div>
+          ))}
+        </ScrollBody>
+      )}
+    </>
   );
 }
 
@@ -237,6 +382,9 @@ function ThumbList({
 function AnnotationList({
   records,
   activeRecordId,
+  nativeAnnotationCount = 0,
+  importingNative = false,
+  onImportNative,
   onJumpAnnotation,
   onAnnotationToCard,
   onExportAnnotations,
@@ -287,6 +435,26 @@ function AnnotationList({
           </IconButton>
         )}
       </div>
+      {nativeAnnotationCount > 0 && onImportNative && (
+        <div className="bg-canvas border-line-1 rounded-tau-md mr-2 flex items-center gap-2 border px-2.5 py-2">
+          <FileDown size={15} strokeWidth={1.8} className="text-accent shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="text-tau-meta text-ink-1 font-medium">
+              {pdfText("nativeImport.bannerTitle", { count: pdfValue(nativeAnnotationCount) })}
+            </p>
+            <p className="text-ink-3 truncate text-[11px]">{pdfText("nativeImport.bannerHint")}</p>
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={importingNative}
+            onClick={onImportNative}
+            className="h-6 shrink-0 px-2 text-[11.5px]"
+          >
+            {importingNative ? pdfText("nativeImport.importing") : pdfText("nativeImport.action")}
+          </Button>
+        </div>
+      )}
       {records.length === 0 ? (
         <Empty>
           {pdfText("annotation.emptySelectHint")}
@@ -305,9 +473,10 @@ function AnnotationList({
               const margin = isMarginNote(record);
               const style = isEngineAnnotation(record) ? markupStyleOf(record.annotation) : null;
               const note = noteText(record);
-              // 区域截图没有原文，有批注才能转
-              const hasText = record.type !== "area" || Boolean(note);
-              const canToCard = onAnnotationToCard && hasText;
+              // 区域截图有图或有批注均可直接转为带图文献卡片
+              const canConvert =
+                record.type !== "area" || Boolean(record.areaData?.captureUrl || note);
+              const canToCard = onAnnotationToCard && canConvert;
               return (
                 <div key={record.id} className="group relative">
                   <button
