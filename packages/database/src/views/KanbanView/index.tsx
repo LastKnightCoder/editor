@@ -2,9 +2,16 @@ import React, { memo, useState, useMemo, useEffect, useRef } from "react";
 import { useMemoizedFn } from "ahooks";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useDatabaseStore, useRowDetail } from "../../hooks";
-import { RowData, ColumnDef, ColumnCellValue, CellValue, KanbanViewConfig } from "../../types";
+import {
+  RowData,
+  ColumnDef,
+  ColumnCellValue,
+  CellValue,
+  KanbanViewConfig,
+  SelectOption,
+} from "../../types";
 import { getViewOptions } from "../../core/viewOptions";
-import type { KanbanCardDragItem } from "./KanbanCard";
+import type { KanbanCardDragItem, KanbanHoverTarget } from "./KanbanCard";
 import KanbanColumn from "./KanbanColumn";
 import RowDetailModal from "../../components/RowDetailModal";
 import ColumnEditModal from "../TableView/components/ColumnEditModal";
@@ -28,6 +35,7 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
     const { t } = useDatabaseI18n();
     const [confirmDeleteRowId, setConfirmDeleteRowId] = useState<string | null>(null);
     const [collapsedSwimlanes, setCollapsedSwimlanes] = useState<Set<string>>(() => new Set());
+    const [hoveredMultiCard, setHoveredMultiCard] = useState<KanbanHoverTarget | null>(null);
 
     const {
       columns,
@@ -118,9 +126,28 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
     const groupedData = projection.groups;
 
     const groupKind = groupColumn ? kanbanGroupKindOf(groupColumn, pluginManager) : null;
+    const swimlaneKind = swimlaneColumn ? kanbanGroupKindOf(swimlaneColumn, pluginManager) : null;
     const groupReadonly = groupColumn ? isKanbanGroupReadonly(groupColumn, pluginManager) : true;
     const allowColumnReorder =
-      groupKind === "select" || groupKind === "boolean" || groupKind === "relation";
+      groupKind === "select" ||
+      groupKind === "multiSelect" ||
+      groupKind === "boolean" ||
+      groupKind === "relation";
+    const swimlaneOptionMap = useMemo(() => {
+      const options =
+        (swimlaneColumn?.config as { options?: SelectOption[] } | undefined)?.options ?? [];
+      return new Map(options.map(option => [option.id, option]));
+    }, [swimlaneColumn]);
+
+    const handleHoverRowChange = useMemoizedFn((target: KanbanHoverTarget, hovered: boolean) => {
+      setHoveredMultiCard(current =>
+        hovered ? target : current?.owner === target.owner ? null : current
+      );
+    });
+
+    useEffect(() => {
+      setHoveredMultiCard(null);
+    }, [groupColumnId, swimlaneColumnId]);
 
     const swimlanes = useMemo(() => {
       if (!swimlaneColumn) return null;
@@ -188,13 +215,23 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
             group,
             row,
             pluginManager,
-            kanban?.dateBucketMode
+            kanban?.dateBucketMode,
+            undefined,
+            item.groupValue
           );
           if (value === undefined) return [];
           patches.push({ rowId: row.id, columnId: groupColumn.id, value });
         }
         if (swimlaneColumn && item.swimlaneValue !== lane) {
-          const value = resolveKanbanDropValue(swimlaneColumn, lane, row, pluginManager);
+          const value = resolveKanbanDropValue(
+            swimlaneColumn,
+            lane,
+            row,
+            pluginManager,
+            "smart",
+            undefined,
+            item.swimlaneValue
+          );
           if (value === undefined) return [];
           patches.push({ rowId: row.id, columnId: swimlaneColumn.id, value });
         }
@@ -342,7 +379,15 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
                       ) : (
                         <ChevronDown className="text-ink-3 size-4 shrink-0" strokeWidth={1.75} />
                       )}
-                      <Tag color={lane.empty ? "gray" : "blue"}>
+                      <Tag
+                        color={
+                          lane.empty
+                            ? "gray"
+                            : swimlaneKind === "multiSelect"
+                              ? (swimlaneOptionMap.get(String(lane.value))?.color ?? "gray")
+                              : "blue"
+                        }
+                      >
                         {lane.labelKey ? t(lane.labelKey) : lane.label}
                       </Tag>
                       <span className="text-ink-3 font-mono text-[11.5px]">{lane.totalCount}</span>
@@ -370,11 +415,16 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
                               }
                               allowColumnReorder={allowColumnReorder}
                               compactHeight
+                              swimlaneColumn={swimlaneColumn}
                               swimlaneValue={lane.value}
-                              onCardClick={openRowDetail}
-                              onAddCard={
-                                canAddInGroup ? val => handleAddCard(val, lane.value) : undefined
+                              hoveredRowId={
+                                group.rows.some(row => row.id === hoveredMultiCard?.rowId)
+                                  ? hoveredMultiCard?.rowId
+                                  : null
                               }
+                              onHoverRowChange={handleHoverRowChange}
+                              onCardClick={openRowDetail}
+                              onAddCard={canAddInGroup ? handleAddCard : undefined}
                               onMoveCard={projection.canReorder ? handleMoveCard : undefined}
                               canMoveCard={canMoveCard}
                               onChangeCardGroup={handleChangeCardGroup}
@@ -423,6 +473,12 @@ const KanbanView: React.FC<KanbanViewProps> = memo(
                   readonly={readonly}
                   groupReadonly={groupReadonly}
                   allowColumnReorder={allowColumnReorder}
+                  hoveredRowId={
+                    group.rows.some(row => row.id === hoveredMultiCard?.rowId)
+                      ? hoveredMultiCard?.rowId
+                      : null
+                  }
+                  onHoverRowChange={handleHoverRowChange}
                   onCardClick={openRowDetail}
                   onAddCard={canAddInGroup ? handleAddCard : undefined}
                   onMoveCard={projection.canReorder ? handleMoveCard : undefined}

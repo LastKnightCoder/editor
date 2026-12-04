@@ -16,7 +16,7 @@ import { collapsedTableGroups, rowGroupIdentity } from "./grouping";
 export type { RowGroup };
 
 export interface DatabaseProjection {
-  /** 筛选、排序与分组后的全部行，包含折叠组；供汇总与导出使用。 */
+  /** 按记录 ID 去重的全部行，包含折叠组；供汇总与导出使用。 */
   allRows: RowData[];
   rows: RowData[];
   rowIds: string[];
@@ -34,6 +34,14 @@ export const emptyQuery: DatabaseQuery = {
   searchResults: null,
   grouping: "view",
 };
+
+function uniqueGroupRows(groups: RowGroup[]): RowData[] {
+  const rows = new Map<string, RowData>();
+  for (const group of groups) {
+    for (const row of group.rows) rows.set(row.id, row);
+  }
+  return [...rows.values()];
+}
 
 /** 展示与交互共用这一份投影；关联标题、引用列与公式列先派生再参与筛选 / 搜索 / 排序 / 分组。不读取组件、数据库或宿主业务状态。 */
 export function projectDatabase(
@@ -85,7 +93,10 @@ export function projectDatabase(
           plugins.executeSearch(column.type, text, row[column.id], column, row)
         ))
   );
-  const ranks = new Map((query.searchResults ?? view.rowOrder).map((id, index) => [id, index]));
+  // 与插入、拖动时的行序一致，重复 ID 以首次出现的位置为准。
+  const ranks = new Map(
+    [...new Set(query.searchResults ?? view.rowOrder)].map((id, index) => [id, index])
+  );
   const rules =
     query.searchResults === null
       ? [...(view.sorts ?? [])].sort((a, b) => a.priority - b.priority)
@@ -150,9 +161,9 @@ export function projectDatabase(
   const collapsedGroups = new Set(
     table ? collapsedTableGroups(view).filter(key => groupKeys.has(key)) : []
   );
-  const allRows = groups.flatMap(group => group.rows);
+  const allRows = uniqueGroupRows(groups);
   const projectedRows = collapsedGroups.size
-    ? groups.flatMap(group => (collapsedGroups.has(group.key) ? [] : group.rows))
+    ? uniqueGroupRows(groups.filter(group => !collapsedGroups.has(group.key)))
     : allRows;
   const columnIds = [...new Set([...view.columnOrder, ...columns.map(column => column.id)])].filter(
     id => {

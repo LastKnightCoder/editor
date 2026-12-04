@@ -6,6 +6,8 @@ import {
   createCardFieldPredicate,
   getTemplateDefaultCardDisplay,
   resolveKanbanCardDisplay,
+  createKanbanMultiSelectContext,
+  resolveKanbanMultiSelectMembership,
 } from "../cardDisplayConfig";
 
 const columns: ColumnDef[] = [
@@ -28,6 +30,60 @@ const isBooleanColumn = (column: ColumnDef) => column.type === "checkbox";
 const isCardField = (column: ColumnDef) => column.type !== "image";
 
 describe("cardDisplayConfig", () => {
+  it("列和泳道同时多选时按组合计数，并分别排除当前位置的归属", () => {
+    const tags: ColumnDef = {
+      id: "tags",
+      title: "标签",
+      type: "multiSelect",
+      config: {
+        options: [
+          { id: "a", name: "A" },
+          { id: "b", name: "B" },
+        ],
+      },
+    };
+    const teams: ColumnDef = {
+      id: "teams",
+      title: "团队",
+      type: "multiSelect",
+      config: {
+        options: [
+          { id: "x", name: "X" },
+          { id: "y", name: "Y" },
+        ],
+      },
+    };
+    const contexts = [
+      createKanbanMultiSelectContext(tags, "a"),
+      createKanbanMultiSelectContext(teams, "x"),
+    ];
+    const result = resolveKanbanMultiSelectMembership(
+      { id: "r", tags: ["a", "a", "b", "deleted"], teams: ["x", "y"] },
+      contexts
+    );
+    expect(result.totalCount).toBe(4);
+    expect(
+      result.otherGroups.map(group => [group.columnId, group.options.map(option => option.id)])
+    ).toEqual([
+      ["tags", ["b"]],
+      ["teams", ["y"]],
+    ]);
+    expect(
+      resolveKanbanMultiSelectMembership({ id: "r", tags: ["a"], teams: ["x", "y"] }, contexts)
+        .totalCount
+    ).toBe(2);
+    const emptyContexts = [createKanbanMultiSelectContext(tags, null), contexts[1]];
+    expect(
+      resolveKanbanMultiSelectMembership(
+        { id: "r", tags: ["deleted"], teams: ["x", "y"] },
+        emptyContexts
+      ).totalCount
+    ).toBe(2);
+    expect(
+      resolveKanbanMultiSelectMembership({ id: "r", tags: null, teams: "x" }, emptyContexts)
+    ).toEqual({ totalCount: 1, otherGroups: [] });
+  });
+
   it("老配置缺失 cardDisplay 时使用 task 默认配置", () => {
     const result = resolveKanbanCardDisplay({
       columns,

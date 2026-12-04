@@ -246,6 +246,8 @@ export interface FieldCapabilities {
   date?: boolean;
   /** 列 config 带选项列表且值为单个选项 id：可作看板分组列、公式中按选项比较 */
   singleOption?: boolean;
+  /** 列 config 带选项列表且值为选项 id 数组：可作看板多列分组与泳道 */
+  multiOption?: boolean;
   /** 值为布尔：可作看板「完成」列 */
   boolean?: boolean;
   /** 值为图片列表（DatabaseImage[]）：可作画廊/行详情封面来源 */

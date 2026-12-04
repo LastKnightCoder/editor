@@ -1,14 +1,19 @@
-import React, { memo, useRef } from "react";
+import React, { memo, useMemo, useRef } from "react";
 import { useDrag, useDrop } from "react-dnd";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn, Tag } from "@tau/ui";
 import { RowData, ColumnDef, CellValue } from "../../types";
 import PluginManager from "../../PluginManager";
-import KanbanCard, { type KanbanCardDragItem } from "./KanbanCard";
+import KanbanCard, { type KanbanCardDragItem, type KanbanHoverTarget } from "./KanbanCard";
 import AddCard from "./AddCard";
+import SelectList from "../TableView/components/SelectList";
 import { useDatabaseI18n } from "../../i18n";
 import { kanbanGroupKindOf } from "./grouping";
 import { formulaTagColor } from "../../core/formula";
+import {
+  createKanbanMultiSelectContext,
+  resolveKanbanMultiSelectMembership,
+} from "./cardDisplayConfig";
 
 interface KanbanColumnProps {
   groupKey: string;
@@ -24,9 +29,12 @@ interface KanbanColumnProps {
   groupReadonly?: boolean;
   allowColumnReorder?: boolean;
   compactHeight?: boolean;
+  swimlaneColumn?: ColumnDef;
   swimlaneValue?: CellValue;
+  hoveredRowId?: string | null;
+  onHoverRowChange?: (target: KanbanHoverTarget, hovered: boolean) => void;
   onCardClick: (row: RowData) => void;
-  onAddCard?: (groupValue: CellValue) => void;
+  onAddCard?: (groupValue: CellValue, swimlaneValue?: CellValue) => void;
   onMoveCard?: (dragRowId: string, hoverRowId: string) => void;
   canMoveCard: (item: KanbanCardDragItem, group: CellValue, lane?: CellValue) => boolean;
   onChangeCardGroup: (item: KanbanCardDragItem, group: CellValue, lane?: CellValue) => void;
@@ -64,7 +72,10 @@ const KanbanColumn: React.FC<KanbanColumnProps> = memo(
     groupReadonly = false,
     allowColumnReorder = false,
     compactHeight = false,
+    swimlaneColumn,
     swimlaneValue,
+    hoveredRowId,
+    onHoverRowChange,
     onCardClick,
     onAddCard,
     onMoveCard,
@@ -127,8 +138,25 @@ const KanbanColumn: React.FC<KanbanColumnProps> = memo(
         if (!card) return 120;
         return card.getBoundingClientRect().height + 8;
       },
-      getItemKey: i => rows[i]?.id || i,
+      getItemKey: i => `${groupKey}:${rows[i]?.id ?? i}`,
     });
+
+    const multiContexts = useMemo(() => {
+      const groupings = [{ column: groupColumn, value: groupValue }];
+      if (swimlaneColumn) groupings.push({ column: swimlaneColumn, value: swimlaneValue });
+      return groupings
+        .filter(group => kanbanGroupKindOf(group.column, pluginManager) === "multiSelect")
+        .map(group => createKanbanMultiSelectContext(group.column, group.value));
+    }, [groupColumn, groupValue, swimlaneColumn, swimlaneValue, pluginManager]);
+    const multiMemberships = useMemo(
+      () =>
+        new Map(
+          multiContexts.length
+            ? rows.map(row => [row.id, resolveKanbanMultiSelectMembership(row, multiContexts)])
+            : []
+        ),
+      [rows, multiContexts]
+    );
 
     const renderHeader = () => {
       if (kind === "select") {
@@ -146,6 +174,17 @@ const KanbanColumn: React.FC<KanbanColumnProps> = memo(
               onCellValueChange={emptyOnCellChange}
             />
           );
+        }
+        return <span>{groupLabel}</span>;
+      }
+
+      if (kind === "multiSelect") {
+        if (groupValue === null || groupValue === undefined || groupValue === "") {
+          return <span className="text-ink-2">{t("kanban.uncategorized")}</span>;
+        }
+        const option = multiContexts[0]?.optionMap.get(String(groupValue));
+        if (option?.color) {
+          return <SelectList options={[option]} />;
         }
         return <span>{groupLabel}</span>;
       }
@@ -187,26 +226,42 @@ const KanbanColumn: React.FC<KanbanColumnProps> = memo(
       return <span>{groupLabel}</span>;
     };
 
-    const renderCard = (row: RowData, cardIndex: number) => (
-      <KanbanCard
-        row={row}
-        columns={columns}
-        pluginManager={pluginManager}
-        theme={theme}
-        readonly={readonly}
-        groupReadonly={groupReadonly}
-        onClick={() => onCardClick(row)}
-        onMove={onMoveCard}
-        onToggleDone={onToggleDone}
-        onDelete={onDeleteCard ? () => onDeleteCard(row.id) : undefined}
-        doneColumnId={doneColumnId}
-        visibleFieldIds={visibleFieldIds}
-        showFieldLabels={showFieldLabels}
-        index={cardIndex}
-        groupValue={groupValue}
-        swimlaneValue={swimlaneValue}
-      />
+    const cardVisibleFieldIds = useMemo(
+      () =>
+        multiContexts.length
+          ? visibleFieldIds.filter(id => !multiContexts.some(context => context.column.id === id))
+          : visibleFieldIds,
+      [visibleFieldIds, multiContexts]
     );
+
+    const renderCard = (row: RowData, cardIndex: number) => {
+      const multiMembership = multiMemberships.get(row.id);
+      return (
+        <KanbanCard
+          row={row}
+          columns={columns}
+          pluginManager={pluginManager}
+          theme={theme}
+          readonly={readonly}
+          groupReadonly={groupReadonly}
+          onClick={onCardClick}
+          onMove={onMoveCard}
+          onToggleDone={onToggleDone}
+          onDelete={onDeleteCard}
+          doneColumnId={doneColumnId}
+          visibleFieldIds={cardVisibleFieldIds}
+          showFieldLabels={showFieldLabels}
+          index={cardIndex}
+          groupValue={groupValue}
+          swimlaneValue={swimlaneValue}
+          multiMembership={multiMembership}
+          isTwinHighlighted={Boolean(
+            hoveredRowId === row.id && multiMembership && multiMembership.totalCount > 1
+          )}
+          onHoverRowChange={onHoverRowChange}
+        />
+      );
+    };
 
     return (
       <div
@@ -244,7 +299,7 @@ const KanbanColumn: React.FC<KanbanColumnProps> = memo(
           )}
         >
           {compactHeight ? (
-            rows.map((row, idx) => <div key={row.id}>{renderCard(row, idx)}</div>)
+            rows.map((row, idx) => <div key={`${groupKey}:${row.id}`}>{renderCard(row, idx)}</div>)
           ) : (
             <div
               style={{
@@ -280,7 +335,7 @@ const KanbanColumn: React.FC<KanbanColumnProps> = memo(
         {/* 添加按钮（公式等只读分组不显示） */}
         {!readonly && !groupReadonly && onAddCard && (
           <div className={compactHeight ? "pt-1.5" : "p-2"}>
-            <AddCard onClick={() => onAddCard(groupValue)} theme={theme} />
+            <AddCard onClick={() => onAddCard(groupValue, swimlaneValue)} theme={theme} />
           </div>
         )}
       </div>

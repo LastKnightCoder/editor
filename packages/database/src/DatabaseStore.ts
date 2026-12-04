@@ -1465,9 +1465,7 @@ export const createDatabaseStore = (
       moveRow: (rowId, targetId) => {
         const { projection, rows, viewConfig } = get();
         if (!projection.canReorder || rowId === targetId) return;
-        const from = projection.rowIds.indexOf(rowId);
-        const to = projection.rowIds.indexOf(targetId);
-        if (from < 0 || to < 0) return;
+        if (!projection.rowIds.includes(rowId) || !projection.rowIds.includes(targetId)) return;
         if (
           projection.grouped &&
           !projection.groups.some(
@@ -1479,9 +1477,12 @@ export const createDatabaseStore = (
           return;
         const ids = new Set(rows.map(row => row.id));
         const order = [...new Set([...viewConfig.rowOrder, ...rows.map(row => row.id)])].filter(
-          id => ids.has(id) && id !== rowId
+          id => ids.has(id)
         );
-        order.splice(order.indexOf(targetId) + (from < to ? 1 : 0), 0, rowId);
+        const from = order.indexOf(rowId);
+        const to = order.indexOf(targetId);
+        order.splice(from, 1);
+        order.splice(to, 0, rowId);
         set(state => ({ viewConfig: { ...state.viewConfig, rowOrder: order } }));
       },
 

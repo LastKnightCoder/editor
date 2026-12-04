@@ -6,7 +6,8 @@ import type { CellPlugin, ColumnDef, FilterGroup, RowData, TableViewConfig } fro
 import { rangeBetween } from "../selection";
 import { resolveAutoFillDown, resolveFillTarget } from "../fill";
 import { groupInitialCellValue } from "../tableGroups";
-import { exportData } from "../../components/DataTransfer/exportRows";
+import { copyData, exportData } from "../../components/DataTransfer/exportRows";
+import { neighborRowIds } from "../../components/RowDetailModal/utils";
 
 function fixture() {
   const plugins = new PluginManager();
@@ -61,7 +62,128 @@ const filter = (fieldId: string, value: string): FilterGroup => ({
   children: [{ id: fieldId, type: "condition", fieldId, operator: "is", value }],
 });
 
+function multiSelectFixture(rowOrder?: string[]) {
+  const { store, plugins } = fixture();
+  plugins.registerPlugin({
+    type: "multiSelect",
+    name: "多选",
+    Renderer: () => null,
+    capabilities: { multiOption: true },
+  } as CellPlugin<unknown>);
+  store.getState().editColumn("group", {
+    type: "multiSelect",
+    config: {
+      options: [
+        { id: "X", name: "X" },
+        { id: "Y", name: "Y" },
+      ],
+    },
+  });
+  store.getState().dispatch(
+    {
+      type: "rows.receive",
+      rows: [
+        { id: "a", name: "apple", group: ["Y"] },
+        { id: "b", name: "berry", group: ["X", "Y"] },
+        { id: "c", name: "cherry", group: ["Y"] },
+      ],
+    },
+    "external"
+  );
+  store.getState().dispatch(
+    {
+      type: "view.receive",
+      activate: true,
+      view: {
+        id: 1,
+        name: "看板",
+        type: "kanban",
+        order: 0,
+        config: {
+          ...store.getState().viewConfig,
+          ...(rowOrder ? { rowOrder } : {}),
+          viewOptions: { kanban: { groupColumnId: "group" } },
+        },
+      },
+    },
+    "external"
+  );
+  return { store, plugins };
+}
+
 describe("统一查询投影", () => {
+  it("多选看板只在分组中展开分身，导出、选择和详情导航每条记录只消费一次", () => {
+    const { store, plugins } = multiSelectFixture();
+    const { projection } = store.getState();
+    expect(projection.groups.find(group => group.key === "Y")?.rows.map(row => row.id)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+    expect(projection.rowIds).toEqual(["b", "a", "c"]);
+    expect(projection.rows.map(row => row.id)).toEqual(["b", "a", "c"]);
+    expect(exportData(store, plugins, "view", true).rows.map(row => row[0])).toEqual([
+      "berry",
+      "apple",
+      "cherry",
+    ]);
+    expect(copyData(store, plugins, "view", true).rowCount).toBe(3);
+    expect(neighborRowIds(projection.rowIds, "b").next).toBe("a");
+    expect(neighborRowIds(projection.rowIds, "a").next).toBe("c");
+    expect(neighborRowIds(projection.rowIds, "c").next).toBeNull();
+    store.getState().toggleAllRowsChecked();
+    expect(store.getState().checkedRowIds).toEqual(["b", "a", "c"]);
+    store.getState().setQuery({ filters: filter("name", "apple") });
+    expect(store.getState().projection.allRows.map(row => row.id)).toEqual(["a"]);
+  });
+
+  it("多选分身首次出现在哪一列不影响同列上下重排的方向", () => {
+    const { store } = multiSelectFixture();
+    const groupRows = () =>
+      store
+        .getState()
+        .projection.groups.find(group => group.key === "Y")
+        ?.rows.map(row => row.id);
+    store.getState().moveRow("a", "b");
+    expect(groupRows()).toEqual(["b", "a", "c"]);
+    store.getState().moveRow("a", "b");
+    expect(groupRows()).toEqual(["a", "b", "c"]);
+    store.getState().setViewOptions("kanban", {
+      groupColumnId: "group",
+      columnOrder: ["Y", "X"],
+    });
+    store.getState().moveRow("a", "b");
+    expect(groupRows()).toEqual(["b", "a", "c"]);
+  });
+
+  it.each([
+    {
+      label: "向下移动",
+      rowOrder: ["a", "b", "a"],
+      before: ["a", "b", "c"],
+      after: ["b", "a", "c"],
+    },
+    {
+      label: "向上移动并保留未配置的行",
+      rowOrder: ["missing", "b", "a", "b"],
+      before: ["b", "a", "c"],
+      after: ["a", "b", "c"],
+    },
+  ])("重复行序按首次出现排位，首轮拖动与投影方向一致（$label）", ({ rowOrder, before, after }) => {
+    const { store } = multiSelectFixture(rowOrder);
+    const groupRows = () =>
+      store
+        .getState()
+        .projection.groups.find(group => group.key === "Y")
+        ?.rows.map(row => row.id);
+    expect(groupRows()).toEqual(before);
+    store.getState().moveRow("a", "b");
+    expect(groupRows()).toEqual(after);
+    expect(store.getState().viewConfig.rowOrder).toEqual(after);
+    store.getState().moveRow("a", "b");
+    expect(groupRows()).toEqual(before);
+  });
+
   it("折叠组只退出交互行序，汇总和导出仍保留完整筛选结果", () => {
     const { store, plugins } = fixture();
     store.getState().setGroupBy({ id: "g", fieldId: "group" });

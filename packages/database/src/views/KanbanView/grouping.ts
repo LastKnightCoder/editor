@@ -22,7 +22,13 @@ import {
 } from "../../core/relations";
 import type { DatePluginConfig, DateValue } from "../../plugins/DatePlugin";
 
-export type KanbanGroupKind = "select" | "boolean" | "date" | "relation" | "formula";
+export type KanbanGroupKind =
+  | "select"
+  | "multiSelect"
+  | "boolean"
+  | "date"
+  | "relation"
+  | "formula";
 
 function bucketLabel(labelKey: DatabaseMessageKey) {
   return { labelKey, label: databaseFallbackT(labelKey) };
@@ -44,6 +50,7 @@ export function kanbanGroupKindOf(
   plugins: PluginManager
 ): KanbanGroupKind | null {
   if (plugins.hasCapability(column.type, "singleOption")) return "select";
+  if (plugins.hasCapability(column.type, "multiOption")) return "multiSelect";
   if (plugins.hasCapability(column.type, "boolean")) return "boolean";
   if (plugins.hasCapability(column.type, "date")) return "date";
   if (column.type === RELATION_TYPE) return "relation";
@@ -54,6 +61,23 @@ export function kanbanGroupKindOf(
     if (formulaEnumOf(cfg.expr) !== null) return "formula";
   }
   return null;
+}
+
+/** 读取多选单元格中有效的去重选项 ID 列表（按原序保留） */
+export function readMultiSelectOptionIds(
+  value: CellValue,
+  validOptionIds?: ReadonlySet<string>
+): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !item || seen.has(item)) continue;
+    if (validOptionIds && !validOptionIds.has(item)) continue;
+    seen.add(item);
+    result.push(item);
+  }
+  return result;
 }
 
 export function isKanbanGroupableColumn(column: ColumnDef, plugins: PluginManager): boolean {
@@ -143,7 +167,7 @@ function datePeriodBucket(
   };
 }
 
-/** 看板统一分桶：支持单选 / 复选框 / 日期（智能桶或按天周月） / 关联 / 公式枚举或布尔 */
+/** 看板统一分桶：支持单选 / 多选 / 复选框 / 日期（智能桶或按天周月） / 关联 / 公式枚举或布尔 */
 export function groupKanbanRows(
   ctx: ViewGroupingContext<KanbanViewConfig>,
   now: Date = new Date()
@@ -176,6 +200,43 @@ export function groupKanbanRows(
         value: null,
       });
     }
+    for (const id of new Set([...(options?.columnOrder ?? []), ...optionMap.keys()])) {
+      const option = optionMap.get(id);
+      if (option) {
+        groups.push({
+          key: id,
+          label: option.name,
+          rows: buckets.get(id) ?? [],
+          column,
+          value: id,
+        });
+      }
+    }
+  } else if (kind === "multiSelect") {
+    const selectOptions =
+      (column.config as { options?: SelectOption[] } | undefined)?.options ?? [];
+    const optionMap = new Map(selectOptions.map(option => [option.id, option]));
+    const validIds = new Set(optionMap.keys());
+    const buckets = new Map(selectOptions.map(option => [option.id, [] as RowData[]]));
+    const uncategorized: RowData[] = [];
+    for (const row of rows) {
+      const ids = readMultiSelectOptionIds(row[column.id], validIds);
+      if (ids.length === 0) {
+        uncategorized.push(row);
+        continue;
+      }
+      for (const id of ids) {
+        buckets.get(id)?.push(row);
+      }
+    }
+    groups.push({
+      key: "__uncategorized__",
+      ...bucketLabel("kanban.uncategorized"),
+      empty: true,
+      rows: uncategorized,
+      column,
+      value: null,
+    });
     for (const id of new Set([...(options?.columnOrder ?? []), ...optionMap.keys()])) {
       const option = optionMap.get(id);
       if (option) {
@@ -423,7 +484,8 @@ export function resolveKanbanDropValue(
   row: RowData | null,
   plugins: PluginManager,
   dateBucketMode: KanbanDateBucketMode = "smart",
-  now: Date = new Date()
+  now: Date = new Date(),
+  sourceBucketValue?: CellValue
 ): CellValue | undefined {
   if (isKanbanGroupReadonly(groupColumn, plugins)) return undefined;
   const kind = kanbanGroupKindOf(groupColumn, plugins);
@@ -431,6 +493,39 @@ export function resolveKanbanDropValue(
 
   if (kind === "select") {
     return bucketValue ?? null;
+  }
+  if (kind === "multiSelect") {
+    const selectOptions =
+      (groupColumn.config as { options?: SelectOption[] } | undefined)?.options ?? [];
+    const validIds = new Set(selectOptions.map(option => option.id));
+    if (bucketValue === null || bucketValue === undefined || bucketValue === "") {
+      // 对齐 Notion：拖入「未分类」清空全部标签；列内新建则为空数组
+      return [];
+    }
+    const target = String(bucketValue);
+    if (!row) return [target];
+    const currentIds = readMultiSelectOptionIds(row[groupColumn.id], validIds);
+    const source =
+      typeof sourceBucketValue === "string" && sourceBucketValue !== "" ? sourceBucketValue : null;
+    if (!source) {
+      return currentIds.includes(target) ? currentIds : [...currentIds, target];
+    }
+    if (source === target) return undefined;
+    // 仅替换来源列标签，保留其余标签；若目标标签已存在则移除来源标签去重
+    const next: string[] = [];
+    let inserted = false;
+    for (const id of currentIds) {
+      if (id === source) {
+        if (!currentIds.includes(target) && !inserted) {
+          next.push(target);
+          inserted = true;
+        }
+        continue;
+      }
+      if (!next.includes(id)) next.push(id);
+    }
+    if (!inserted && !next.includes(target)) next.push(target);
+    return next;
   }
   if (kind === "boolean") {
     return Boolean(bucketValue);
@@ -514,10 +609,19 @@ export function buildKanbanSwimlanes(
   sourceRows?: RowData[],
   now: Date = new Date()
 ): KanbanSwimlane[] {
-  const allRows = columnGroups.flatMap(g => g.rows);
+  // 多选分列时同一行会出现在多列，按 row.id 去重确保泳道计数与分组无重复
+  const uniqueRows: RowData[] = [];
+  const seenIds = new Set<string>();
+  for (const group of columnGroups) {
+    for (const row of group.rows) {
+      if (seenIds.has(row.id)) continue;
+      seenIds.add(row.id);
+      uniqueRows.push(row);
+    }
+  }
   const swimBuckets = groupKanbanRows(
     {
-      rows: allRows,
+      rows: uniqueRows,
       sourceRows,
       columns,
       columnMap: new Map(columns.map(c => [c.id, c])),

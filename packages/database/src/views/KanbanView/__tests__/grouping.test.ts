@@ -114,6 +114,45 @@ const rows: RowData[] = [
 ];
 
 describe("看板扩展分组与泳道", () => {
+  it("全部记录已有选项时仍提供未分类落点，隐藏空列时可将其隐藏", () => {
+    const tags: ColumnDef = {
+      id: "tags",
+      title: "标签",
+      type: "multiSelect",
+      config: { options: [{ id: "a", name: "A" }] },
+    };
+    const cols = [...columns, tags];
+    const context = {
+      rows: [{ id: "r", tags: ["a"] }],
+      columns: cols,
+      columnMap: new Map(cols.map(column => [column.id, column])),
+      plugins,
+      options: { groupColumnId: "tags" },
+    };
+    const groups = groupKanbanRows(context);
+    const emptyTarget = groups.find(group => group.value === null);
+    expect(emptyTarget).toMatchObject({ rows: [], empty: true });
+    expect(
+      resolveKanbanDropValue(
+        tags,
+        emptyTarget?.value,
+        context.rows[0],
+        plugins,
+        "smart",
+        undefined,
+        "a"
+      )
+    ).toEqual([]);
+    expect(
+      groupKanbanRows({ ...context, options: { ...context.options, hideEmptyColumns: true } }).map(
+        group => group.value
+      )
+    ).toEqual(["a"]);
+    expect(groupKanbanRows({ ...context, rows: [] }).some(group => group.value === null)).toBe(
+      true
+    );
+  });
+
   it("识别可分组列（单选/复选框/日期/关联/枚举公式）与只读状态", () => {
     expect(isKanbanGroupableColumn(columns[0], plugins)).toBe(false); // text
     expect(isKanbanGroupableColumn(columns[1], plugins)).toBe(true); // select
@@ -260,5 +299,84 @@ describe("看板扩展分组与泳道", () => {
       ["未关联", 1],
     ]);
     expect(lanes[0].groups.map(g => g.rows.length)).toEqual([2, 0]);
+  });
+
+  it("支持按多选列（multiSelect）多列展开分桶、跨列替换与清空，以及泳道去重计数", () => {
+    const tagsColumn: ColumnDef = {
+      id: "tags",
+      title: "标签",
+      type: "multiSelect",
+      config: {
+        options: [
+          { id: "fe", name: "前端", color: "blue" },
+          { id: "be", name: "后端", color: "green" },
+          { id: "urgent", name: "紧急", color: "red" },
+        ],
+      },
+    };
+    const cols = [...columns, tagsColumn];
+    const colMap = new Map(cols.map(c => [c.id, c]));
+    const multiRows: RowData[] = [
+      { id: "m1", title: "需求一", status: "todo", tags: ["fe", "urgent"] },
+      { id: "m2", title: "需求二", status: "done", tags: ["be", "urgent", "stale-opt"] },
+      { id: "m3", title: "需求三", status: "todo", tags: [] },
+    ];
+
+    expect(isKanbanGroupableColumn(tagsColumn, plugins)).toBe(true);
+    expect(isKanbanGroupReadonly(tagsColumn, plugins)).toBe(false);
+
+    // 1. 多列展开 + 过滤失效选项 + 尊重自定义列序
+    const groups = groupKanbanRows({
+      rows: multiRows,
+      columns: cols,
+      columnMap: colMap,
+      options: { groupColumnId: "tags", columnOrder: ["urgent", "fe", "be"] },
+      plugins,
+    });
+    expect(groups.map(g => [g.key, g.rows.map(r => r.id)])).toEqual([
+      ["__uncategorized__", ["m3"]],
+      ["urgent", ["m1", "m2"]],
+      ["fe", ["m1"]],
+      ["be", ["m2"]],
+    ]);
+
+    // 2. 跨列拖拽：替换来源标签保留其余、拖入已有标签去重、拖入未分类清空全部、新建自动附带
+    expect(
+      resolveKanbanDropValue(tagsColumn, "be", multiRows[0], plugins, "smart", undefined, "fe")
+    ).toEqual(["be", "urgent"]);
+    expect(
+      resolveKanbanDropValue(tagsColumn, "urgent", multiRows[0], plugins, "smart", undefined, "fe")
+    ).toEqual(["urgent"]);
+    expect(
+      resolveKanbanDropValue(tagsColumn, null, multiRows[0], plugins, "smart", undefined, "fe")
+    ).toEqual([]);
+    expect(
+      resolveKanbanDropValue(tagsColumn, "fe", multiRows[2], plugins, "smart", undefined, null)
+    ).toEqual(["fe"]);
+    expect(resolveKanbanDropValue(tagsColumn, "fe", null, plugins)).toEqual(["fe"]);
+    expect(resolveKanbanDropValue(tagsColumn, null, null, plugins)).toEqual([]);
+
+    // 3. 多选分列叠加单选泳道时，泳道 totalCount 按唯一行去重计数，不因同卡跨列翻倍
+    const lanes = buildKanbanSwimlanes(groups, columns[1], cols, plugins);
+    expect(lanes.map(l => [l.key, l.totalCount])).toEqual([
+      ["todo", 2],
+      ["done", 1],
+    ]);
+
+    // 4. 单选分列叠加多选泳道时，同一条记录落入对应的多个泳道
+    const statusGroups = groupKanbanRows({
+      rows: multiRows,
+      columns: cols,
+      columnMap: colMap,
+      options: { groupColumnId: "status" },
+      plugins,
+    });
+    const tagLanes = buildKanbanSwimlanes(statusGroups, tagsColumn, cols, plugins);
+    expect(tagLanes.map(l => [l.key, l.totalCount])).toEqual([
+      ["__uncategorized__", 1],
+      ["fe", 1],
+      ["be", 1],
+      ["urgent", 2],
+    ]);
   });
 });

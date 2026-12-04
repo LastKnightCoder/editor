@@ -5,7 +5,7 @@ import { groupKanbanRows, isKanbanGroupableColumn } from "./grouping";
 import type { DatabaseViewDefinition } from "../types";
 import type { KanbanViewConfig } from "../../types";
 
-/** 看板视图：支持按单选 / 复选框 / 日期 / 关联 / 公式枚举分组，分组由本视图自带 */
+/** 看板视图：支持按单选 / 多选 / 复选框 / 日期 / 关联 / 公式枚举分组，分组由本视图自带 */
 export const kanbanViewDefinition: DatabaseViewDefinition<KanbanViewConfig> = {
   type: "kanban",
   name: "看板",

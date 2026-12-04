@@ -4,9 +4,46 @@ import {
   KanbanCardTemplate,
   KanbanViewConfig,
   TableViewConfig,
+  CellValue,
+  RowData,
+  SelectOption,
 } from "../../types";
 import { isDerivedFieldType } from "../../core/relations";
 import type PluginManager from "../../PluginManager";
+import { readMultiSelectOptionIds } from "./grouping";
+
+export function createKanbanMultiSelectContext(column: ColumnDef, value: CellValue) {
+  const options = (column.config as { options?: SelectOption[] } | undefined)?.options ?? [];
+  const optionMap = new Map(options.map(option => [option.id, option]));
+  return { column, value, optionMap, validIds: new Set(optionMap.keys()) };
+}
+
+export interface KanbanMultiSelectMembership {
+  totalCount: number;
+  otherGroups: { columnId: string; title: string; options: SelectOption[] }[];
+}
+
+export function resolveKanbanMultiSelectMembership(
+  row: RowData,
+  contexts: ReturnType<typeof createKanbanMultiSelectContext>[]
+): KanbanMultiSelectMembership {
+  let totalCount = 1;
+  const otherGroups: KanbanMultiSelectMembership["otherGroups"] = [];
+  for (const context of contexts) {
+    const ids = readMultiSelectOptionIds(row[context.column.id], context.validIds);
+    totalCount *= Math.max(ids.length, 1);
+    const options = ids
+      .filter(id => id !== context.value)
+      .flatMap(id => {
+        const option = context.optionMap.get(id);
+        return option ? [option] : [];
+      });
+    if (options.length) {
+      otherGroups.push({ columnId: context.column.id, title: context.column.title, options });
+    }
+  }
+  return { totalCount, otherGroups };
+}
 
 export const DEFAULT_KANBAN_TEMPLATE: KanbanCardTemplate = "task";
 export const DEFAULT_SHOW_FIELD_LABELS = false;

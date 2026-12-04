@@ -1,0 +1,849 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>看板 · 按多选列（multiSelect）分列交互设计稿</title>
+<style>
+  /* tokens：取自 packages/themes/src/tokens.css 暖纸主题 */
+  [data-mode="light"] {
+    color-scheme: light;
+    --bg-page: #f3eee2; --bg-surface: #fffdf9; --bg-surface-hover: #f6f3ef;
+    --bg-col: transparent; --bg-col-drop: rgba(169, 89, 45, .07);
+    --bg-hover: rgba(67,57,44,.05); --bg-press: rgba(67,57,44,.09); --bg-selected: rgba(217,119,87,.12);
+    --ink-1: #43392c; --ink-2: #6a5c49; --ink-3: #a89a85; --ink-inverse: #fff8ef;
+    --line-1: #e5dccb; --line-2: rgba(229,220,203,.6);
+    --accent: hsl(22 58% 42%); --accent-soft: hsla(22,58%,42%,.12); --accent-text: #a05236;
+    --warn: #a38c4d; --warn-soft: #f6efd6; --danger: #b0564d; --danger-soft: #f6e3e0;
+    /* 多选选项粉彩色板（同体系） */
+    --c-blue-bg: #e2ebf3; --c-blue-ink: #4a6b87;
+    --c-green-bg: #e5ede2; --c-green-ink: #536e51;
+    --c-purple-bg: #ebe6f3; --c-purple-ink: #72628f;
+    --c-red-bg: #f6e3e0; --c-red-ink: #a64d44;
+    --c-amber-bg: #f6efd6; --c-amber-ink: #8f7738;
+    --c-neutral-bg: rgba(67,57,44,.07); --c-neutral-ink: #6a5c49;
+    --shadow-card: 0 1px 2px rgba(120,100,70,.06), 0 6px 16px -10px rgba(120,100,70,.16);
+    --shadow-lift: 0 2px 6px rgba(120,100,70,.09), 0 12px 24px -12px rgba(120,100,70,.24);
+    --shadow-page: 0 1px 2px rgba(120,100,70,.05), 0 10px 24px -14px rgba(120,100,70,.18);
+  }
+  [data-mode="dark"] {
+    color-scheme: dark;
+    --bg-page: #221d16; --bg-surface: #2e2820; --bg-surface-hover: #373026;
+    --bg-col: transparent; --bg-col-drop: hsla(22,62%,65%,.12);
+    --bg-hover: rgba(236,226,208,.06); --bg-press: rgba(236,226,208,.11); --bg-selected: hsla(22,62%,65%,.2);
+    --ink-1: #ece2d0; --ink-2: #a89a85; --ink-3: #857768; --ink-inverse: #241a10;
+    --line-1: #3a3227; --line-2: rgba(58,50,39,.55);
+    --accent: hsl(22 62% 65%); --accent-soft: hsla(22,62%,65%,.16); --accent-text: hsl(22 66% 72%);
+    --warn: #c4a458; --warn-soft: #302917; --danger: #d97e66; --danger-soft: #34201a;
+    --c-blue-bg: #1e2a35; --c-blue-ink: #8bb4d6;
+    --c-green-bg: #243023; --c-green-ink: #92b28d;
+    --c-purple-bg: #292335; --c-purple-ink: #afa0d1;
+    --c-red-bg: #36221e; --c-red-ink: #e08d7f;
+    --c-amber-bg: #302917; --c-amber-ink: #cfb165;
+    --c-neutral-bg: rgba(236,226,208,.08); --c-neutral-ink: #a89a85;
+    --shadow-card: 0 1px 2px rgba(0,0,0,.28), 0 8px 18px -10px rgba(0,0,0,.5);
+    --shadow-lift: 0 2px 8px rgba(0,0,0,.36), 0 14px 28px -12px rgba(0,0,0,.62);
+    --shadow-page: 0 1px 2px rgba(0,0,0,.24), 0 10px 24px -14px rgba(0,0,0,.5);
+  }
+  :root {
+    --ease: cubic-bezier(.22,1,.36,1);
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg-page); color: var(--ink-1); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  button, input, select { font: inherit; color: inherit; background: none; border: 0; outline: none; }
+  button { cursor: pointer; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* ---------- 外壳 ---------- */
+  .ctrl { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 24px; background: var(--bg-page); border-bottom: 1px solid var(--line-1); }
+  .ctrl h1 { font-size: 13.5px; font-weight: 600; }
+  .ctrl .sub { font-size: 12px; color: var(--ink-3); }
+  .ctrl .sp { flex: 1; }
+  .ctrl .btn { height: 28px; padding: 0 11px; border-radius: 8px; color: var(--ink-2); font-size: 12.5px; box-shadow: inset 0 0 0 1px var(--line-1); display: inline-flex; align-items: center; gap: 5px; }
+  .ctrl .btn:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .layout { display: grid; grid-template-columns: 236px 1fr; min-height: calc(100vh - 48px); }
+  .rail { padding: 18px 12px; border-right: 1px solid var(--line-1); position: sticky; top: 48px; align-self: start; }
+  .rail .grp { padding: 10px 10px 4px; font-size: 12px; color: var(--ink-3); }
+  .rail button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--ink-2); text-align: left; font-size: 12.5px; }
+  .rail button:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .rail button.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .rail button .n { font: 11px var(--mono); color: var(--ink-3); width: 14px; }
+  .stage { padding: 24px 32px 96px; min-width: 0; }
+  .screen { display: none; }
+  .screen.on { display: block; }
+
+  details.note { margin-bottom: 18px; max-width: 1160px; border-radius: 12px; background: var(--bg-hover); color: var(--ink-2); font-size: 12.5px; }
+  details.note summary { cursor: pointer; padding: 10px 16px; color: var(--ink-1); font-weight: 500; list-style: none; }
+  details.note summary::before { content: "设计说明 · "; color: var(--ink-3); font-weight: 400; }
+  details.note ul { padding: 0 16px 14px 32px; }
+  details.note li { margin: 4px 0; }
+  details.note b { color: var(--ink-1); font-weight: 500; }
+
+  /* ---------- 纸面容器 ---------- */
+  .page { position: relative; max-width: 1160px; padding: 24px 28px 28px; border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-page); }
+  .page-hd { display: flex; align-items: flex-start; gap: 12px; }
+  .page h2 { font-size: 20px; font-weight: 600; letter-spacing: .01em; }
+  .page .desc { color: var(--ink-3); font-size: 12.5px; margin-top: 2px; }
+  .tb { display: flex; align-items: center; height: 38px; margin-top: 12px; border-bottom: 1px solid var(--line-1); gap: 8px; }
+  .tabs { display: flex; gap: 18px; height: 100%; padding-left: 2px; }
+  .bm { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 100%; color: var(--ink-3); font-size: 13px; }
+  .bm.on { color: var(--ink-1); font-weight: 500; }
+  .bm.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--ink-1); }
+  .tools { margin-left: auto; display: flex; gap: 4px; align-items: center; }
+  .tool { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border-radius: 8px; color: var(--ink-2); font-size: 12.5px; }
+  .tool:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .tool.on { background: var(--bg-selected); color: var(--accent-text); font-weight: 500; }
+
+  /* ---------- 操作反馈条 ---------- */
+  .feedback { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 8px 12px; border-radius: 10px; background: var(--bg-page); font-size: 12.5px; color: var(--ink-2); min-height: 38px; }
+  .feedback .tag-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+  .feedback .msg { flex: 1; min-width: 0; }
+  .feedback .msg b { color: var(--ink-1); font-weight: 500; }
+  .feedback code { font: 11.5px var(--mono); background: var(--bg-surface); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line-1); color: var(--ink-1); }
+  .feedback .act { height: 24px; padding: 0 9px; border-radius: 6px; font-size: 12px; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-1); background: var(--bg-surface); }
+  .feedback .act:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .feedback .act:disabled { opacity: .4; cursor: default; }
+
+  /* ---------- 选项胶囊 ---------- */
+  .pill { display: inline-flex; align-items: center; gap: 4px; height: 21px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 500; line-height: 1; white-space: nowrap; }
+  .pill.sm { height: 19px; padding: 0 7px; font-size: 11px; font-weight: 400; }
+  .pill.blue { background: var(--c-blue-bg); color: var(--c-blue-ink); }
+  .pill.green { background: var(--c-green-bg); color: var(--c-green-ink); }
+  .pill.purple { background: var(--c-purple-bg); color: var(--c-purple-ink); }
+  .pill.red { background: var(--c-red-bg); color: var(--c-red-ink); }
+  .pill.amber { background: var(--c-amber-bg); color: var(--c-amber-ink); }
+  .pill.neutral { background: var(--c-neutral-bg); color: var(--c-neutral-ink); }
+
+  /* ---------- 看板主体（对齐 KanbanColumn.tsx：无米黄分组底，靠留白与卡片投影分层） ---------- */
+  .board { display: flex; gap: 16px; overflow-x: auto; padding: 16px 2px 6px; align-items: flex-start; }
+  .col { width: 252px; flex: none; border-radius: 12px; background: var(--bg-col); padding: 4px 4px 8px; transition: background 140ms var(--ease), box-shadow 140ms var(--ease); }
+  .col.drop-over { background: var(--bg-col-drop); box-shadow: inset 0 0 0 1px var(--accent); }
+  .col-hd { display: flex; align-items: center; gap: 7px; padding: 2px 3px 9px; }
+  .col-hd .cnt { font: 11.5px var(--mono); color: var(--ink-3); }
+  .col-hd .hint { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+  .col-list { display: flex; flex-direction: column; gap: 8px; min-height: 54px; }
+
+  .card { position: relative; background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 10px; padding: 10px 11px; box-shadow: var(--shadow-card); cursor: grab; transition: box-shadow 150ms var(--ease), border-color 150ms var(--ease), opacity 150ms var(--ease), background 150ms var(--ease); }
+  .card:hover { box-shadow: var(--shadow-lift); }
+  .card.dragging { opacity: .42; cursor: grabbing; }
+  /* 同源分身联动高亮（仅换描边和浅底，不上浮不变尺寸） */
+  .card.twin-lit { border-color: var(--accent); background: var(--bg-surface-hover); box-shadow: 0 0 0 1px var(--accent-soft), var(--shadow-card); }
+  .card-top { display: flex; align-items: flex-start; gap: 7px; }
+  .chk { width: 15px; height: 15px; margin-top: 2px; border-radius: 4px; border: 1.5px solid var(--ink-3); flex: none; display: grid; place-items: center; }
+  .chk.done { background: var(--accent); border-color: var(--accent); color: var(--ink-inverse); }
+  .card-title { font-size: 13px; font-weight: 500; line-height: 1.45; color: var(--ink-1); flex: 1; }
+  .card.done .card-title { color: var(--ink-3); text-decoration: line-through; }
+  .card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 7px; font-size: 11.5px; color: var(--ink-2); }
+  .card-meta .status { font-size: 11px; color: var(--ink-3); }
+  .card-others { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 7px; padding-top: 7px; border-top: 1px dashed var(--line-2); }
+  .card-others .lbl { font-size: 11px; color: var(--ink-3); margin-right: 2px; }
+  .card-multi-badge { font: 10.5px var(--mono); color: var(--accent-text); background: var(--accent-soft); padding: 1px 5px; border-radius: 5px; margin-left: auto; flex: none; }
+
+  .add-card { display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; margin-top: 8px; padding: 0 8px; border-radius: 8px; color: var(--ink-3); font-size: 12px; }
+  .add-card:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .add-inline { margin-top: 8px; background: var(--bg-surface); border: 1px solid var(--accent); border-radius: 9px; padding: 7px 9px; }
+  .add-inline input { width: 100%; font-size: 12.5px; }
+  .add-inline .bar { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--ink-3); }
+  .add-inline .ok { height: 22px; padding: 0 8px; border-radius: 6px; background: var(--accent); color: var(--ink-inverse); font-size: 11.5px; }
+
+  /* ---------- 视图设置面板 ---------- */
+  .panel-wrap { display: grid; grid-template-columns: 1fr 312px; gap: 22px; margin-top: 16px; align-items: start; }
+  .opt-panel { border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--line-1); box-shadow: var(--shadow-card); padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  .opt-panel h3 { font-size: 13.5px; font-weight: 600; }
+  .field-grp { display: flex; flex-direction: column; gap: 5px; }
+  .field-grp label.cap { font-size: 12px; color: var(--ink-2); }
+  .sel-box { height: 34px; border-radius: 8px; border: 1px solid var(--line-1); background: var(--bg-surface); padding: 0 10px; display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; }
+  .sel-box:hover { background: var(--bg-hover); }
+  .sel-list { margin-top: 4px; border-radius: 10px; border: 1px solid var(--line-1); background: var(--bg-surface); padding: 4px; box-shadow: var(--shadow-lift); }
+  .sel-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 9px; border-radius: 7px; font-size: 12.5px; color: var(--ink-2); text-align: left; }
+  .sel-item:hover { background: var(--bg-hover); color: var(--ink-1); }
+  .sel-item.on { background: var(--bg-selected); color: var(--ink-1); font-weight: 500; }
+  .sel-item .kind { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+  .toggle-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 9px; background: var(--bg-page); font-size: 12.5px; cursor: pointer; }
+  .callout { padding: 10px 12px; border-radius: 9px; background: var(--bg-page); font-size: 12px; color: var(--ink-2); line-height: 1.55; }
+  .callout b { color: var(--ink-1); font-weight: 500; }
+
+  /* ---------- 泳道 ---------- */
+  .swim-wrap { margin-top: 14px; display: flex; flex-direction: column; gap: 14px; }
+  .swim { border-radius: 12px; border: 1px solid var(--line-1); overflow: hidden; background: var(--bg-surface); }
+  .swim-hd { display: flex; align-items: center; gap: 8px; padding: 9px 14px; background: var(--bg-surface); border-bottom: 1px solid var(--line-2); font-size: 12.5px; font-weight: 500; }
+  .swim-hd .cnt { font: 11.5px var(--mono); color: var(--ink-3); font-weight: 400; }
+  .swim-body { display: grid; grid-template-columns: repeat(4, minmax(200px, 1fr)); gap: 10px; padding: 10px; overflow-x: auto; }
+  .swim-cell { background: var(--bg-surface); border: 1px solid var(--line-1); border-radius: 10px; padding: 8px; min-height: 76px; display: flex; flex-direction: column; gap: 7px; }
+  .swim-cell-hd { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--ink-3); padding: 0 2px 3px; }
+
+  /* ---------- 方案对比 ---------- */
+  .cmp-bar { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--bg-page); gap: 2px; }
+  .seg button { height: 28px; padding: 0 12px; border-radius: 7px; font-size: 12.5px; color: var(--ink-2); }
+  .seg button.on { background: var(--bg-surface); color: var(--ink-1); font-weight: 500; box-shadow: var(--shadow-card); }
+  .cmp-table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 12.5px; }
+  .cmp-table th, .cmp-table td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line-2); vertical-align: top; }
+  .cmp-table th { color: var(--ink-3); font-weight: 500; font-size: 12px; }
+  .cmp-table td b { color: var(--ink-1); font-weight: 500; }
+  .badge-rec { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; font-size: 11px; background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+</style>
+</head>
+<body>
+<header class="ctrl">
+  <h1>看板 · 按多选列（multiSelect）分列</h1>
+  <span class="sub">交互设计稿 · 可真实拖拽卡片跨列、悬停查看同源分身、列内新建</span>
+  <div class="sp"></div>
+  <button class="btn" id="resetBtn" title="重置示例数据">重置示例</button>
+  <button class="btn" id="modeBtn">切换深色</button>
+</header>
+
+<div class="layout">
+  <nav class="rail">
+    <div class="grp">交互场景</div>
+    <button class="on" data-go="s1"><span class="n">01</span>多选分列主看板（可拖拽）</button>
+    <button data-go="s2"><span class="n">02</span>视图设置与建视图入口</button>
+    <button data-go="s3"><span class="n">03</span>泳道组合（状态 × 多选）</button>
+    <div class="grp">方案取舍</div>
+    <button data-go="s4"><span class="n">04</span>方案对比：多列展开 vs 首项</button>
+  </nav>
+
+  <main class="stage">
+    <!-- ==================== 场景 1：主看板 ==================== -->
+    <section class="screen on" id="s1">
+      <details class="note" open>
+        <summary>多选分列核心规则（方案 A · 按每个选项展开）</summary>
+        <ul>
+          <li><b>一卡多列</b>：一条记录有几个多选标签，就在对应几列里出现；无标签的记录落入「未分类」列。</li>
+          <li><b>同源分身辨认</b>：卡片内不重复显示当前列标签，只在底部虚线下轻示它「同时还在」的其他标签（并带 <code>×2</code> 轻量标记）；悬停任意分身时，其他列里的同一条记录同步高亮暖陶土边框。</li>
+          <li><b>跨列拖拽（增量替换，绝不误清其余标签）</b>：
+            <ul>
+              <li>从「前端」拖到「后端」：移除「前端」、加入「后端」、保留其余标签（如「紧急」）。</li>
+              <li>拖到该卡片已拥有的另一列（如「前端」→「紧急」）：仅移除来源标签「前端」（去重）。</li>
+              <li>拖到「未分类」列（对齐 Notion）：清空该卡片的全部标签（变为 <code>[]</code>），卡片真正落入「未分类」列，误操作可一步撤销。</li>
+            </ul>
+          </li>
+          <li><b>列内新建 &amp; 计数</b>：在某选项列新建卡片自动写入 <code>[该选项]</code>；列头计数显示本列卡片数，右上角总条数仍按唯一行计数（避免用户误以为多了重复数据）。</li>
+        </ul>
+      </details>
+
+      <div class="page">
+        <div class="page-hd">
+          <div>
+            <h2>迭代需求池</h2>
+            <div class="desc">按多选列「标签」分列 · 共 <span id="uniqueRowCount">6</span> 条记录</div>
+          </div>
+        </div>
+        <div class="tb">
+          <div class="tabs">
+            <button class="bm">表格</button>
+            <button class="bm on">按标签看板</button>
+            <button class="bm">时间轴</button>
+          </div>
+          <div class="tools">
+            <button class="tool" id="toggleHideEmpty">隐藏空列</button>
+            <button class="tool on">分组：标签（多选）</button>
+            <button class="tool" data-go-inline="s2">视图设置</button>
+          </div>
+        </div>
+
+        <div class="feedback" id="feedback">
+          <span class="tag-dot"></span>
+          <span class="msg" id="feedbackMsg">试试拖拽「支持多选列看板分列」从 <b>前端</b> 拖到 <b>后端</b> 或 <b>未分类</b>，观察其余标签如何保留；也可以把鼠标悬停在带 <code>×2</code> 的卡片上看同源高亮。</span>
+          <button class="act" id="undoBtn" disabled>撤销</button>
+        </div>
+
+        <div class="board" id="boardMain"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 场景 2：视图设置 ==================== -->
+    <section class="screen" id="s2">
+      <details class="note" open>
+        <summary>配置面板与建视图入口变化</summary>
+        <ul>
+          <li><b>新建看板门槛放宽</b>：<code>isKanbanGroupableColumn</code> 纳入多选（<code>multiSelect</code>）；表里没有单选列、只有多选标签列时，也能直接新建看板。</li>
+          <li><b>分组列 &amp; 泳道均可选多选</b>：主分组列与次级泳道候选列表都会列出多选列；两处不能选同一列（沿用现有互斥规则）。</li>
+          <li><b>不额外发明开关</b>：多选列直接按全部选项展开，不塞入「仅按首项 / 按全部选项」的复杂二级配置项，保持配置面板干净。</li>
+        </ul>
+      </details>
+
+      <div class="page">
+        <h2>视图设置 · 看板分组</h2>
+        <div class="desc">沿用现有 OptionsPanel 结构，多选列自然出现在分组列与泳道下拉中</div>
+        <div class="panel-wrap">
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div class="callout">
+              <b>交互预览（点右侧下拉切换分组列）</b><br>
+              当前选中：<span id="optPreviewText">分组列 = <b>标签（多选）</b>，泳道 = <b>无</b></span>。
+            </div>
+            <div class="board" id="optMiniBoard" style="padding-top:4px;"></div>
+          </div>
+
+          <aside class="opt-panel">
+            <h3>看板选项</h3>
+            <div class="field-grp">
+              <label class="cap">分组列</label>
+              <div class="sel-box">
+                <span id="optGroupLabel">标签</span>
+                <span style="color:var(--ink-3);font-size:11.5px;">多选 ▾</span>
+              </div>
+              <div class="sel-list" id="optGroupList">
+                <button class="sel-item" data-gcol="status">状态<span class="kind">单选</span></button>
+                <button class="sel-item on" data-gcol="tags">标签<span class="kind">多选</span></button>
+                <button class="sel-item" data-gcol="done">已完成<span class="kind">复选框</span></button>
+                <button class="sel-item" data-gcol="due">截止日期<span class="kind">日期</span></button>
+              </div>
+            </div>
+
+            <div class="field-grp">
+              <label class="cap">泳道（次级分组）</label>
+              <div class="sel-list" id="optLaneList">
+                <button class="sel-item on" data-lcol="">无泳道<span class="kind">—</span></button>
+                <button class="sel-item" data-lcol="status">状态<span class="kind">单选</span></button>
+                <button class="sel-item" data-lcol="done">已完成<span class="kind">复选框</span></button>
+              </div>
+            </div>
+
+            <label class="toggle-row">
+              <span>隐藏空列</span>
+              <input type="checkbox" id="optHideEmpty">
+            </label>
+
+            <div class="callout" style="font-size:11.5px;">
+              <b>按多选列分组说明</b>：同一条记录拥有多个标签时，会在对应各列中同时显示；跨列拖动只替换来源列的标签，其余标签保持不变。
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 场景 3：泳道组合 ==================== -->
+    <section class="screen" id="s3">
+      <details class="note" open>
+        <summary>泳道组合：状态（单选）× 标签（多选）</summary>
+        <ul>
+          <li>当<b>列 = 状态（单选）</b>、<b>泳道 = 标签（多选）</b>时，一条带 <code>[前端, 紧急]</code> 且状态为「进行中」的记录，会同时出现在「前端」泳道的「进行中」格与「紧急」泳道的「进行中」格。</li>
+          <li><b>跨泳道拖拽</b>与跨列对称：把卡片从「前端」泳道拖到「后端」泳道时，同样只替换来源泳道标签（<code>前端 → 后端</code>），保留「紧急」。</li>
+          <li>泳道头的条数计数显示该泳道下包含的唯一记录数。</li>
+        </ul>
+      </details>
+
+      <div class="page">
+        <h2>迭代需求池 · 按标签分泳道</h2>
+        <div class="desc">列：状态（单选） × 泳道：标签（多选） · 悬停卡片同样联动高亮同源分身</div>
+        <div class="swim-wrap" id="swimWrap"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 场景 4：方案对比 ==================== -->
+    <section class="screen" id="s4">
+      <details class="note" open>
+        <summary>方案 A（多列展开）与 方案 B（仅按首项）的直观对照</summary>
+        <ul>
+          <li>用同一份 6 条需求数据对照两种分列方式。注意看「紧急」列：两条标了 <code>[前端, 紧急]</code> 和 <code>[后端, 紧急]</code> 的任务，在方案 B 里「紧急」列是空的（因为「紧急」排在第二位），而在方案 A 里全部准确呈现。</li>
+        </ul>
+      </details>
+
+      <div class="page">
+        <h2>分列语义对比</h2>
+        <div class="desc">切换下方开关，用同一批数据对比「按全部选项展开」与「仅按首项分列」</div>
+        <div class="cmp-bar">
+          <div class="seg" id="cmpSeg">
+            <button class="on" data-cmp="multi">方案 A · 按全部选项展开（推荐）</button>
+            <button data-cmp="first">方案 B · 仅按首项分列（同现有关联列）</button>
+          </div>
+          <span id="cmpSummary" style="font-size:12px;color:var(--ink-3);margin-left:8px;"></span>
+        </div>
+
+        <div class="board" id="cmpBoard"></div>
+
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th style="width:140px;">维度</th>
+              <th>方案 A · 按全部选项展开 <span class="badge-rec">推荐</span></th>
+              <th>方案 B · 仅按首项分列</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><b>按标签查全量任务</b></td>
+              <td>点开「紧急」列能看到所有带「紧急」标签的任务，不漏项</td>
+              <td>只有把「紧急」排在第一个标签的任务才会出现，极易漏看</td>
+            </tr>
+            <tr>
+              <td><b>跨列拖拽改值</b></td>
+              <td>仅替换来源列标签，保留其他标签；拖到「未分类」清空全部标签（对齐 Notion，所见即所得、支持一步撤销）</td>
+              <td>替换第 1 个标签；拖到「未分类」在多标签时无法放手（需进详情手动删）</td>
+            </tr>
+            <tr>
+              <td><b>多列分身辨识</b></td>
+              <td>卡片底部轻示其他归属标签 + <code>×N</code> 标记，悬停同源联动高亮</td>
+              <td>每行只出现一次，但顺序隐含主次语义，而多选标签本身通常无主次</td>
+            </tr>
+            <tr>
+              <td><b>工程改动范围</b></td>
+              <td>`grouping.ts` 增 `multiSelect` 分桶与 `sourceGroupValue` 增量替换；`KanbanColumn` / `KanbanCard` 虚拟列表 key 改为 `${groupKey}:${row.id}` + 悬停行 ID 共享高亮</td>
+              <td>只改 `grouping.ts` 约 30 行，但产品体验明显反直觉</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+const OPTIONS = [
+  { id: "fe", name: "前端", color: "blue" },
+  { id: "be", name: "后端", color: "green" },
+  { id: "design", name: "设计", color: "purple" },
+  { id: "urgent", name: "紧急", color: "red" },
+  { id: "doc", name: "文档", color: "amber" },
+];
+const STATUS_OPTIONS = [
+  { id: "todo", name: "待处理", color: "neutral" },
+  { id: "doing", name: "进行中", color: "blue" },
+  { id: "done", name: "已完成", color: "green" },
+];
+
+const INITIAL_ROWS = [
+  { id: "r1", title: "支持多选列看板分列与跨列拖拽", tags: ["fe", "urgent"], status: "doing", done: false, due: "12/06" },
+  { id: "r2", title: "查询数据库暴露公式列与引用列", tags: ["be", "urgent"], status: "done", done: true, due: "12/04" },
+  { id: "r3", title: "暖纸主题深色模式卡片对比度微调", tags: ["design", "fe"], status: "doing", done: false, due: "12/08" },
+  { id: "r4", title: "FTS5 单字中文分词与大表分批对账", tags: ["be"], status: "done", done: true, due: "12/04" },
+  { id: "r5", title: "整理多选标签看板交互说明", tags: ["design"], status: "todo", done: false, due: "12/10" },
+  { id: "r6", title: "收集用户对看板筛选器的反馈", tags: [], status: "todo", done: false, due: "—" },
+];
+
+let rows = structuredClone(INITIAL_ROWS);
+let historyStack = [];
+let hideEmpty = false;
+let hoverRowId = null;
+let addingColId = null;
+let dragPayload = null;
+let cmpMode = "multi";
+let optGroup = "tags";
+let optLane = "";
+
+const optMap = Object.fromEntries(OPTIONS.map(o => [o.id, o]));
+const statusMap = Object.fromEntries(STATUS_OPTIONS.map(o => [o.id, o]));
+const tagName = id => optMap[id]?.name ?? id;
+const tagListText = ids => ids.length ? `[${ids.map(tagName).join("、")}]` : "[]（未分类）";
+
+function pushHistory() {
+  historyStack.push(structuredClone(rows));
+  if (historyStack.length > 30) historyStack.shift();
+  document.getElementById("undoBtn").disabled = historyStack.length === 0;
+}
+
+function setFeedback(html) {
+  document.getElementById("feedbackMsg").innerHTML = html;
+}
+
+/** 核心：方案 A 跨列拖拽值计算（与真实 resolveKanbanDropValue 对齐） */
+function computeMultiSelectDrop(currentTags, sourceBucketId, targetBucketId) {
+  if (sourceBucketId === targetBucketId) return null;
+  // 拖到未分类（对齐 Notion）：清空全部标签，所见即所得
+  if (targetBucketId === "__uncategorized__") {
+    return currentTags.length ? [] : null;
+  }
+  // 从未分类拖入某选项列：直接设为 [target]
+  if (sourceBucketId === "__uncategorized__") {
+    return currentTags.includes(targetBucketId) ? currentTags : [...currentTags, targetBucketId];
+  }
+  // 选项列 -> 选项列：保留其他标签，将 source 替换为 target（若 target 已存在则仅移除 source 去重）
+  const next = [];
+  let inserted = false;
+  for (const id of currentTags) {
+    if (id === sourceBucketId) {
+      if (!currentTags.includes(targetBucketId) && !inserted) {
+        next.push(targetBucketId);
+        inserted = true;
+      }
+      continue;
+    }
+    if (!next.includes(id)) next.push(id);
+  }
+  if (!inserted && !next.includes(targetBucketId)) next.push(targetBucketId);
+  return next;
+}
+
+function buildMultiGroups(data, mode = "multi", hideEmptyCols = false) {
+  const buckets = new Map(OPTIONS.map(o => [o.id, []]));
+  const uncat = [];
+  for (const r of data) {
+    const valid = r.tags.filter(id => buckets.has(id));
+    if (valid.length === 0) {
+      uncat.push(r);
+      continue;
+    }
+    if (mode === "first") {
+      buckets.get(valid[0]).push(r);
+    } else {
+      for (const id of valid) buckets.get(id).push(r);
+    }
+  }
+  let cols = [];
+  if (uncat.length > 0) {
+    cols.push({ key: "__uncategorized__", name: "未分类", color: "neutral", rows: uncat, emptyBucket: true });
+  }
+  for (const o of OPTIONS) {
+    cols.push({ key: o.id, name: o.name, color: o.color, rows: buckets.get(o.id) });
+  }
+  if (hideEmptyCols) {
+    const nonEmpty = cols.filter(c => c.rows.length > 0);
+    if (nonEmpty.length > 0) cols = nonEmpty;
+  }
+  return cols;
+}
+
+function renderCard(row, bucketKey, opts = {}) {
+  const { interactive = true, showAllTags = false } = opts;
+  const el = document.createElement("div");
+  el.className = "card" + (row.done ? " done" : "") + (hoverRowId === row.id ? " twin-lit" : "");
+  el.dataset.rowId = row.id;
+  if (interactive) {
+    el.draggable = true;
+    el.addEventListener("dragstart", e => {
+      dragPayload = { rowId: row.id, sourceKey: bucketKey };
+      el.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", `${bucketKey}:${row.id}`);
+    });
+    el.addEventListener("dragend", () => {
+      el.classList.remove("dragging");
+      dragPayload = null;
+      document.querySelectorAll(".col.drop-over").forEach(c => c.classList.remove("drop-over"));
+    });
+  }
+
+  // 悬停跨列同源高亮（直接切换 class，避免重绘破坏拖拽）
+  el.addEventListener("mouseenter", () => {
+    hoverRowId = row.id;
+    if (row.tags.length > 1) {
+      document.querySelectorAll(`.card[data-row-id="${row.id}"]`).forEach(n => n.classList.add("twin-lit"));
+    }
+  });
+  el.addEventListener("mouseleave", () => {
+    hoverRowId = null;
+    document.querySelectorAll(`.card[data-row-id="${row.id}"]`).forEach(n => n.classList.remove("twin-lit"));
+  });
+
+  const st = statusMap[row.status];
+  const otherTags = showAllTags
+    ? row.tags
+    : row.tags.filter(id => id !== bucketKey);
+  const multiBadge = !showAllTags && row.tags.length > 1
+    ? `<span class="card-multi-badge" title="同一条记录同时出现在 ${row.tags.length} 列">×${row.tags.length}</span>`
+    : "";
+
+  el.innerHTML = `
+    <div class="card-top">
+      <button class="chk ${row.done ? "done" : ""}" type="button" title="切换完成">
+        ${row.done ? '<svg class="i" style="width:10px;height:10px" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>' : ""}
+      </button>
+      <div class="card-title">${row.title}</div>
+      ${multiBadge}
+    </div>
+    <div class="card-meta">
+      <span class="pill sm ${st.color}">${st.name}</span>
+      <span class="status">截止 ${row.due}</span>
+    </div>
+    ${otherTags.length ? `
+      <div class="card-others">
+        <span class="lbl">${showAllTags ? "标签" : "另属"}</span>
+        ${otherTags.map(id => `<span class="pill sm ${optMap[id].color}">${optMap[id].name}</span>`).join("")}
+      </div>
+    ` : ""}
+  `;
+
+  el.querySelector(".chk").addEventListener("click", e => {
+    e.stopPropagation();
+    pushHistory();
+    row.done = !row.done;
+    setFeedback(`已更新「<b>${row.title}</b>」完成状态为 <code>${row.done ? "已完成" : "未完成"}</code>，所有分身同步更新。`);
+    renderAll();
+  });
+
+  return el;
+}
+
+function renderMainBoard() {
+  document.getElementById("uniqueRowCount").textContent = String(rows.length);
+  const board = document.getElementById("boardMain");
+  board.innerHTML = "";
+  const cols = buildMultiGroups(rows, "multi", hideEmpty);
+
+  for (const col of cols) {
+    const colEl = document.createElement("div");
+    colEl.className = "col";
+    colEl.innerHTML = `
+      <div class="col-hd">
+        <span class="pill ${col.color}">${col.name}</span>
+        <span class="cnt">${col.rows.length}</span>
+        ${col.emptyBucket ? '<span class="hint">拖入以清空标签</span>' : ""}
+      </div>
+      <div class="col-list"></div>
+    `;
+    const list = colEl.querySelector(".col-list");
+    for (const r of col.rows) {
+      list.appendChild(renderCard(r, col.key, { interactive: true }));
+    }
+
+    // 拖拽落点
+    colEl.addEventListener("dragover", e => {
+      if (!dragPayload || dragPayload.sourceKey === col.key) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      colEl.classList.add("drop-over");
+    });
+    colEl.addEventListener("dragleave", e => {
+      if (!colEl.contains(e.relatedTarget)) colEl.classList.remove("drop-over");
+    });
+    colEl.addEventListener("drop", e => {
+      e.preventDefault();
+      colEl.classList.remove("drop-over");
+      if (!dragPayload) return;
+      const { rowId, sourceKey } = dragPayload;
+      const row = rows.find(r => r.id === rowId);
+      if (!row) return;
+      const before = [...row.tags];
+      const next = computeMultiSelectDrop(before, sourceKey, col.key);
+      if (!next) return;
+      pushHistory();
+      row.tags = next;
+      const actionDesc = col.key === "__uncategorized__"
+        ? `拖入 <b>未分类</b>（清空全部标签）`
+        : sourceKey === "__uncategorized__"
+          ? `归入 <b>${col.name}</b>`
+          : `从 <b>${tagName(sourceKey)}</b> 拖到 <b>${col.name}</b>`;
+      setFeedback(`「<b>${row.title}</b>」${actionDesc}：<code>${tagListText(before)}</code> → <code>${tagListText(next)}</code>`);
+      renderAll();
+    });
+
+    // 列内新建
+    if (addingColId === col.key) {
+      const box = document.createElement("div");
+      box.className = "add-inline";
+      box.innerHTML = `
+        <input type="text" placeholder="输入需求标题，回车创建…" autofocus>
+        <div class="bar">
+          <span>自动附带：${col.key === "__uncategorized__" ? "无标签" : col.name}</span>
+          <button class="ok" type="button">添加</button>
+        </div>
+      `;
+      const input = box.querySelector("input");
+      const commit = () => {
+        const title = input.value.trim();
+        addingColId = null;
+        if (title) {
+          pushHistory();
+          const newTags = col.key === "__uncategorized__" ? [] : [col.key];
+          rows.push({
+            id: "r" + (Date.now() % 100000),
+            title,
+            tags: newTags,
+            status: "todo",
+            done: false,
+            due: "—",
+          });
+          setFeedback(`在 <b>${col.name}</b> 新建「<b>${title}</b>」：初始标签 <code>${tagListText(newTags)}</code>`);
+        }
+        renderAll();
+      };
+      input.addEventListener("keydown", e => {
+        if (e.key === "Enter") commit();
+        if (e.key === "Escape") { addingColId = null; renderAll(); }
+      });
+      box.querySelector(".ok").addEventListener("click", commit);
+      colEl.appendChild(box);
+      setTimeout(() => input.focus(), 0);
+    } else {
+      const btn = document.createElement("button");
+      btn.className = "add-card";
+      btn.innerHTML = `<svg class="i" style="width:13px;height:13px" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>新建记录`;
+      btn.addEventListener("click", () => {
+        addingColId = col.key;
+        renderMainBoard();
+      });
+      colEl.appendChild(btn);
+    }
+
+    board.appendChild(colEl);
+  }
+}
+
+function renderOptionsPreview() {
+  const labels = { status: "状态（单选）", tags: "标签（多选）", done: "已完成（复选框）", due: "截止日期（日期）", "": "无" };
+  document.getElementById("optGroupLabel").textContent = labels[optGroup].split("（")[0];
+  document.getElementById("optPreviewText").innerHTML = `分组列 = <b>${labels[optGroup]}</b>，泳道 = <b>${labels[optLane]}</b>`;
+
+  const mini = document.getElementById("optMiniBoard");
+  mini.innerHTML = "";
+  const hideE = document.getElementById("optHideEmpty").checked;
+  let cols;
+  if (optGroup === "tags") {
+    cols = buildMultiGroups(rows, "multi", hideE).slice(0, 4);
+  } else if (optGroup === "status") {
+    cols = STATUS_OPTIONS.map(s => ({ key: s.id, name: s.name, color: s.color, rows: rows.filter(r => r.status === s.id) }));
+  } else if (optGroup === "done") {
+    cols = [
+      { key: "false", name: "未完成", color: "neutral", rows: rows.filter(r => !r.done) },
+      { key: "true", name: "已完成", color: "green", rows: rows.filter(r => r.done) },
+    ];
+  } else {
+    cols = [
+      { key: "week", name: "本周内", color: "amber", rows: rows.slice(0, 3) },
+      { key: "next", name: "下周及以后", color: "blue", rows: rows.slice(3, 5) },
+      { key: "none", name: "无日期", color: "neutral", rows: rows.slice(5) },
+    ];
+  }
+  for (const c of cols) {
+    const el = document.createElement("div");
+    el.className = "col";
+    el.style.width = "196px";
+    el.innerHTML = `
+      <div class="col-hd"><span class="pill ${c.color}">${c.name}</span><span class="cnt">${c.rows.length}</span></div>
+      <div class="col-list"></div>
+    `;
+    const list = el.querySelector(".col-list");
+    for (const r of c.rows.slice(0, 2)) {
+      list.appendChild(renderCard(r, c.key, { interactive: false, showAllTags: optGroup !== "tags" }));
+    }
+    mini.appendChild(el);
+  }
+}
+
+function renderSwimlanes() {
+  const wrap = document.getElementById("swimWrap");
+  wrap.innerHTML = "";
+  const lanes = buildMultiGroups(rows, "multi", true);
+  for (const lane of lanes) {
+    const sec = document.createElement("div");
+    sec.className = "swim";
+    sec.innerHTML = `
+      <div class="swim-hd">
+        <span class="pill ${lane.color}">${lane.name}</span>
+        <span class="cnt">${lane.rows.length} 条记录</span>
+      </div>
+      <div class="swim-body"></div>
+    `;
+    const body = sec.querySelector(".swim-body");
+    body.style.gridTemplateColumns = `repeat(${STATUS_OPTIONS.length}, minmax(220px, 1fr))`;
+    for (const st of STATUS_OPTIONS) {
+      const cellRows = lane.rows.filter(r => r.status === st.id);
+      const cell = document.createElement("div");
+      cell.className = "swim-cell";
+      cell.innerHTML = `<div class="swim-cell-hd"><span>${st.name}</span><span>${cellRows.length}</span></div>`;
+      for (const r of cellRows) {
+        cell.appendChild(renderCard(r, lane.key, { interactive: false }));
+      }
+      body.appendChild(cell);
+    }
+    wrap.appendChild(sec);
+  }
+}
+
+function renderCompare() {
+  const board = document.getElementById("cmpBoard");
+  board.innerHTML = "";
+  const cols = buildMultiGroups(rows, cmpMode, false);
+  const urgentCount = cols.find(c => c.key === "urgent")?.rows.length ?? 0;
+  const totalCards = cols.reduce((sum, c) => sum + c.rows.length, 0);
+  document.getElementById("cmpSummary").innerHTML = cmpMode === "multi"
+    ? `当前「紧急」列显示 <b>${urgentCount}</b> 条（完整无遗漏） · 共渲染 ${totalCards} 个卡片投影（${rows.length} 条唯一记录）`
+    : `当前「紧急」列显示 <b style="color:var(--danger)">${urgentCount}</b> 条（2 条带紧急标签的任务因排在第二位被隐藏） · 共 ${totalCards} 张卡片`;
+
+  for (const col of cols) {
+    const colEl = document.createElement("div");
+    colEl.className = "col";
+    colEl.style.width = "204px";
+    colEl.innerHTML = `
+      <div class="col-hd"><span class="pill ${col.color}">${col.name}</span><span class="cnt">${col.rows.length}</span></div>
+      <div class="col-list"></div>
+    `;
+    const list = colEl.querySelector(".col-list");
+    for (const r of col.rows) {
+      list.appendChild(renderCard(r, col.key, { interactive: false, showAllTags: cmpMode === "first" }));
+    }
+    board.appendChild(colEl);
+  }
+}
+
+function renderAll() {
+  renderMainBoard();
+  renderOptionsPreview();
+  renderSwimlanes();
+  renderCompare();
+}
+
+// 导航切换
+function goScreen(id) {
+  document.querySelectorAll(".rail button").forEach(b => b.classList.toggle("on", b.dataset.go === id));
+  document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id));
+}
+document.querySelectorAll(".rail button").forEach(b => b.addEventListener("click", () => goScreen(b.dataset.go)));
+document.querySelectorAll("[data-go-inline]").forEach(b => b.addEventListener("click", () => goScreen(b.dataset.goInline)));
+
+// 主题 & 重置 & 撤销
+document.getElementById("modeBtn").addEventListener("click", e => {
+  const html = document.documentElement;
+  const next = html.dataset.mode === "light" ? "dark" : "light";
+  html.dataset.mode = next;
+  e.target.textContent = next === "light" ? "切换深色" : "切换浅色";
+});
+document.getElementById("resetBtn").addEventListener("click", () => {
+  rows = structuredClone(INITIAL_ROWS);
+  historyStack = [];
+  addingColId = null;
+  document.getElementById("undoBtn").disabled = true;
+  setFeedback("已重置示例数据。");
+  renderAll();
+});
+document.getElementById("undoBtn").addEventListener("click", () => {
+  if (!historyStack.length) return;
+  rows = historyStack.pop();
+  document.getElementById("undoBtn").disabled = historyStack.length === 0;
+  setFeedback("已撤销上一步操作。");
+  renderAll();
+});
+document.getElementById("toggleHideEmpty").addEventListener("click", e => {
+  hideEmpty = !hideEmpty;
+  e.target.classList.toggle("on", hideEmpty);
+  renderMainBoard();
+});
+
+// 场景 2 选项联动
+document.getElementById("optGroupList").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-gcol]");
+  if (!btn) return;
+  optGroup = btn.dataset.gcol;
+  if (optLane === optGroup) optLane = "";
+  document.querySelectorAll("#optGroupList .sel-item").forEach(b => b.classList.toggle("on", b.dataset.gcol === optGroup));
+  document.querySelectorAll("#optLaneList .sel-item").forEach(b => {
+    b.style.display = b.dataset.lcol && b.dataset.lcol === optGroup ? "none" : "flex";
+    b.classList.toggle("on", b.dataset.lcol === optLane);
+  });
+  renderOptionsPreview();
+});
+document.getElementById("optLaneList").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-lcol]");
+  if (!btn) return;
+  optLane = btn.dataset.lcol;
+  document.querySelectorAll("#optLaneList .sel-item").forEach(b => b.classList.toggle("on", b.dataset.lcol === optLane));
+  renderOptionsPreview();
+});
+document.getElementById("optHideEmpty").addEventListener("change", renderOptionsPreview);
+
+// 场景 4 对比切换
+document.getElementById("cmpSeg").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-cmp]");
+  if (!btn) return;
+  cmpMode = btn.dataset.cmp;
+  document.querySelectorAll("#cmpSeg button").forEach(b => b.classList.toggle("on", b.dataset.cmp === cmpMode));
+  renderCompare();
+});
+
+renderAll();
+</script>
+</body>
+</html>

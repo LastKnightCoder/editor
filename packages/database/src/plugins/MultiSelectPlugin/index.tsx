@@ -23,6 +23,7 @@ const MultiSelectPlugin: CellPlugin<{ options: SelectOption[] }> = {
   type: multiSelectFieldModel.type,
   name: "多选",
   editable: true,
+  capabilities: { multiOption: true },
   model: multiSelectFieldModel,
   valueType: multiSelectFieldModel.valueType,
   toScalar: multiSelectFieldModel.toScalar,

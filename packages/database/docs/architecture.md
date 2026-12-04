@@ -33,17 +33,17 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 - 用户编辑：store 更新行列数据后 `commitHistory`（最多 50 条，redo 栈遇新操作截断）；Database.tsx 订阅 store 按 `lastChange`（source 为 "user"）触发 onDataChange/onViewConfigChange。
 - 外部更新：必须经 `ref.dispatch(command, "external")`——改 props 不会覆盖本地编辑；桌面适配以 `dataset.reconcile` 合并列与行，确认基线之外的新本地修改保持不变；保存确认按 submitted 校正已有撤销快照，真正的外部变更重建撤销基线。行字段差量携带 expected，列变化携带 expectedColumns，供宿主拒绝过期覆盖。
 - 保存与失败：用户数据变更携带修改前的数据和稳定的历史操作身份；宿主拒绝保存时，实例回退该差量与对应历史，保留随后独立编辑。桌面宿主串行保存，并从后续排队差量中剔除已拒绝的修改；保存确认仅发给发起操作的同一实例与连接。
-- 查询投影：store 的 `commit` 在数据/视图/查询变化时经 `core/projection.ts` 的 `projectDatabase` 重算一次，管线为：关联标题与引用派生 → 公式派生 → filters → search → sorts → rowOrder 合并 → groupBy；四种视图、键盘导航与拖拽共用投影结果。表格折叠组从 `projection.rows/rowIds` 中省略，选区、勾选与填充只消费该可见行序；`projection.allRows` 和各组的 `rows` 保留完整筛选结果，供表尾、组小计与整表导出使用。通用分组键包含字段 id、类型、日期分组依据与粒度，并区分空值和同名文本；Store 按未筛选的分组身份清理失效折叠键，定位折叠组内的格子会先展开该组。
+- 查询投影：store 的 `commit` 在数据/视图/查询变化时经 `core/projection.ts` 的 `projectDatabase` 重算一次，管线为：关联标题与引用派生 → 公式派生 → filters → search → sorts → rowOrder 合并 → groupBy；四种视图、键盘导航与拖拽共用投影结果。组间可出现同一记录，`projection.allRows/rows/rowIds` 均按记录 ID 去重。表格折叠组从 `projection.rows/rowIds` 中省略，选区、勾选与填充只消费该可见行序；`projection.allRows` 和各组的 `rows` 保留完整筛选结果，供表尾、组小计与整表导出使用。通用分组键包含字段 id、类型、日期分组依据与粒度，并区分空值和同名文本；Store 按未筛选的分组身份清理失效折叠键，定位折叠组内的格子会先展开该组。
 - 日期筛选：日期列与日期公式按宿主本地自然日求值，周一为自然周起点，滚动窗口包含今天；区间列的整段「是」按重叠判定。视图或会话查询包含相对日期时，本地午夜、前台唤醒及保活恢复会静默刷新投影，清理填充等临时交互状态，不写入保存事件或撤销历史。
 - 行/列生命周期：删列是纯数据操作（正文引用由主进程按差集维护并延迟回收，无插件清理钩子）；删行经宿主 `onRowCleanup`（删除前行快照）；新增正文一律 `createPendingContent`（ref 0 + 待回收登记），保存进表时由主进程差集 retain。
 
 ## 插件体系（CellPlugin）
 
-- `CellPlugin`：type/name/Icon/Renderer（必需）/Editor（可选，editable）/DetailRenderer（可选，行详情里替代单元格渲染与编辑）/beforeSave/afterLoad（格式归一化）/getGroupKey/sort/filters（按列及可选的当前列集合、关联快照、插件管理器上下文给出）/search/valueType/toScalar/formatScalar（参与汇总与公式的值口径，未声明 valueType 只能计数）/capabilities（date/singleOption/boolean/images 字段能力声明）。
+- `CellPlugin`：type/name/Icon/Renderer（必需）/Editor（可选，editable）/DetailRenderer（可选，行详情里替代单元格渲染与编辑）/beforeSave/afterLoad（格式归一化）/getGroupKey/sort/filters（按列及可选的当前列集合、关联快照、插件管理器上下文给出）/search/valueType/toScalar/formatScalar（参与汇总与公式的值口径，未声明 valueType 只能计数）/capabilities（date/singleOption/multiOption/boolean/images 字段能力声明）。
 - 筛选定义：`ValueEditor` 提供条件值编辑器，`labelKey` 在渲染层翻译操作符，协议值不随语言改变；`hidden` 规则继续服务历史条件，不出现在新增菜单。投影按列解析一次规则，面板与投影使用同一份筛选上下文。
 - 注册：`PluginManager.registerPlugin` 遇重复 type 报错，显式替换用 replacePlugin；内置插件与扩展贡献（fieldTypes/fieldOverrides）在装配扩展时统一注册。字段插件无 onMount/onUnmount，实例级启停由扩展 activate() 承担。
 - 能力查询：视图与面板只经 `hasCapability(type, capability)` 判定（日历日期列、看板分组列、封面图片列），不按列类型名特判；搜索未实现时回落字符串包含。
-- 内置列类型：text / number / date（单/区间，兼容旧数据）/ select（看板依赖其 getGroupKey）/ multi-select / checkbox / link / star / progress / formula（表达式存 config，值只在投影派生 `{value, error?}`，可筛选/排序/搜索/分组）/ relation / lookup（见「关联与引用」）。
+- 内置列类型：text / number / date（单/区间，兼容旧数据）/ select / multiSelect / checkbox / link / star / progress / formula（表达式存 config，值只在投影派生 `{value, error?}`，可筛选/排序/搜索/分组）/ relation / lookup（见「关联与引用」）。
 - 图片、附件与富文本字段不在包内：由桌面扩展 tau.desktop 经 fieldTypes/fieldOverrides 贡献，缺失插件的字段不可编辑并保留原值。
 - 主列保留字段类型与原始值，表格沿用字段 Renderer 并附加详情入口。画廊、日历和详情标题经 `PluginManager.getCellText` 读取字段 model 的 `toText`，未提供 model 时转为字符串；展示不改写行值或视图配置。
 
@@ -72,7 +72,7 @@ React 19（peerDependency，宿主提供）+ TypeScript + Zustand（状态与快
 - **表格**：列拖拽/列宽调整（最小 50）/异构虚拟滚动（`core/tableGroups.ts` 生成 `group-header` 与 `row` 确定高度项，展开组后留 `16px` 顶间距，折叠组直接省略其全部行，折叠键存 `viewOptions.table.collapsedGroups`）/分组头 `GroupHeaderRow`（纯纸底、吸左控制区含计数/折叠/组内添加/全部折叠展开，仅对可视挂载组按 `viewConfig.footer` 记忆化计算所有可见列的组小计；有小计时控制区与小计在同一内容高度内分层占位，小计沿列宽横向滚动）/行拖拽与上下精确插行（继承可写分组值；排序、搜索或不可写分组下禁用位置插行；被筛选隐藏的新行打开详情并提示）/行首手柄与行右键共享统一菜单（打开详情、上下插行、复制行、删除）/首列正文标识与整行悬停「打开」胶囊/表头 `+` 与列头左右插列走 `InlineColumnCreator`（普通类型一步直建，必填配置类型带入列名切进 4 列类型网格的 `ColumnEditModal`）/表尾汇总行（配置存 `viewConfig.footer`，汇总输入是投影后的行）；主列不可删。
 - **画廊**：响应式列数（ResizeObserver，最小 320px，1~6 列）+ 以卡片行为虚拟项；分组头用插件 Renderer + 计数；分组下新增行继承分组字段值；封面正文/资源预览由宿主 GalleryCover 插槽提供。
 - **日历**：依赖声明 capabilities.date 的日期列（isRange 决定 endDate）；行映射为事件（title 取主列）；点击日期/拖拽区间创建行。
-- **看板**：依赖声明 capabilities.singleOption 的单选列；分组键 optionId，未设置/未知归「未分类」；列顺序 kanbanConfig.columnOrder 持久化；行拖拽更新 rowOrder 与分组字段。
+- **看板**：按单选、多选、复选框、日期、关联或布尔及枚举公式分列，可用次级分组生成泳道；多选列通过 `capabilities.multiOption` 识别，按有效选项展开，同一记录可跨列、跨泳道出现。分组与列序配置存 `viewOptions.kanban`；多选跨列拖动替换来源选项并保留其余选项，拖入未分类清空该字段；列与泳道同时变化经 `updateCells` 一次提交和撤销，公式及只读字段不回写。
 - **图表**：`ChartView` 消费筛选后的投影，聚合层保留数值精度并提供稳定系列 key 与下钻成员；分组维度、散点 X/Y 和热力日期字段分别保存在 `viewOptions.chart`。图表在展开分类与系列的成员交集前检查展示预算，超限时提示筛选；KPI 仍使用完整统计。缺失值与同名文本分别分桶，下钻成员按页显示。原始多值维度按成员拆项，同一行在同一类别与系列中只记一次；跨类别的合计表示类别归属数量，可能大于原始记录数。
 - 视图管理：ViewTabs 处理切换、拖拽排序、内联重命名、ConfirmDialog 删除、ViewTypeSelectModal 创建（类型卡片与必填列校验由视图定义驱动）；创建时复制当前配置并附加专属配置。只有使用通用分组的视图提供分组工具，`grouping: "none"`、`"view"` 与自定义分组视图不消费通用 groupBy。
 

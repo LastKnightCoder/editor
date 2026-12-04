@@ -1,8 +1,17 @@
-import React, { memo, useMemo, useRef, useState } from "react";
+import React, { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useDrag, useDrop } from "react-dnd";
 import { Trash2 } from "lucide-react";
+import { cn } from "@tau/ui";
 import { RowData, ColumnDef, CellValue } from "../../types";
 import PluginManager from "../../PluginManager";
+import SelectList from "../TableView/components/SelectList";
+import { useDatabaseI18n } from "../../i18n";
+import type { KanbanMultiSelectMembership } from "./cardDisplayConfig";
+
+export interface KanbanHoverTarget {
+  rowId: string;
+  owner: object;
+}
 
 interface KanbanCardProps {
   row: RowData;
@@ -12,16 +21,20 @@ interface KanbanCardProps {
   readonly?: boolean;
   /** 分组列只读（如公式列）时禁止拖拽跨列改值，仍可点击详情与勾选完成 */
   groupReadonly?: boolean;
-  onClick: () => void;
+  onClick: (row: RowData) => void;
   onMove?: (dragRowId: string, hoverRowId: string) => void;
   onToggleDone: (rowId: string, checked: boolean) => void;
-  onDelete?: () => void;
+  onDelete?: (rowId: string) => void;
   doneColumnId?: string;
   visibleFieldIds: string[];
   showFieldLabels: boolean;
   index: number;
   groupValue: CellValue;
   swimlaneValue?: CellValue;
+  multiMembership?: KanbanMultiSelectMembership;
+  /** 同源分身正在被悬停时的联动高亮 */
+  isTwinHighlighted?: boolean;
+  onHoverRowChange?: (target: KanbanHoverTarget, hovered: boolean) => void;
 }
 
 export interface KanbanCardDragItem {
@@ -61,19 +74,36 @@ const KanbanCard: React.FC<KanbanCardProps> = memo(
     index,
     groupValue,
     swimlaneValue,
+    multiMembership,
+    isTwinHighlighted = false,
+    onHoverRowChange,
   }) => {
+    const { t } = useDatabaseI18n();
     const ref = useRef<HTMLDivElement>(null);
     const [isHovered, setIsHovered] = useState(false);
     const dragDisabled = Boolean(readonly || groupReadonly);
+    const multiGroupTotalCount = multiMembership?.totalCount ?? 1;
+    const isMultiOccurrence = multiGroupTotalCount > 1;
+    const hoverTarget = useMemo(() => ({ rowId: row.id, owner: {} }), [row.id]);
 
     const [{ isDragging }, drag] = useDrag({
       type: "kanban-card",
-      item: { type: "kanban-card", rowId: row.id, index, groupValue, swimlaneValue },
+      item: () => {
+        setIsHovered(false);
+        return { type: "kanban-card", rowId: row.id, index, groupValue, swimlaneValue };
+      },
       canDrag: () => !dragDisabled,
+      end: () => onHoverRowChange?.(hoverTarget, false),
       collect: monitor => ({
         isDragging: monitor.isDragging(),
       }),
     });
+
+    useEffect(() => {
+      if (!isHovered || !isMultiOccurrence || isDragging) return;
+      onHoverRowChange?.(hoverTarget, true);
+      return () => onHoverRowChange?.(hoverTarget, false);
+    }, [isHovered, isMultiOccurrence, isDragging, hoverTarget, onHoverRowChange]);
 
     const [, drop] = useDrop<KanbanCardDragItem>({
       accept: "kanban-card",
@@ -112,18 +142,24 @@ const KanbanCard: React.FC<KanbanCardProps> = memo(
     return (
       <div
         ref={ref}
-        onClick={onClick}
-        onMouseEnter={() => setIsHovered(true)}
+        onClick={() => onClick(row)}
+        onMouseEnter={() => {
+          setIsHovered(true);
+          if (isMultiOccurrence && !isDragging) onHoverRowChange?.(hoverTarget, true);
+        }}
         onMouseLeave={() => setIsHovered(false)}
         style={{ opacity: isDragging ? 0.5 : 1 }}
-        className="bg-surface border-line-1 shadow-card rounded-tau-md ease-tau-out hover:shadow-lift group relative cursor-pointer border p-3 transition-shadow duration-[160ms]"
+        className={cn(
+          "bg-surface border-line-1 shadow-card rounded-tau-md ease-tau-out hover:shadow-lift group relative cursor-pointer border p-3 transition-shadow duration-[160ms]",
+          isTwinHighlighted && "border-accent bg-surface-hover ring-accent-soft ring-1"
+        )}
       >
         {!readonly && onDelete && isHovered && (
           <div
             className="text-ink-3 hover:bg-danger-soft hover:text-danger rounded-tau-sm absolute top-2 right-2 z-20 flex h-6 w-6 cursor-pointer items-center justify-center transition-colors"
             onClick={e => {
               e.stopPropagation();
-              onDelete();
+              onDelete(row.id);
             }}
           >
             <Trash2 className="h-4 w-4" strokeWidth={1.75} />
@@ -137,14 +173,24 @@ const KanbanCard: React.FC<KanbanCardProps> = memo(
               const Renderer = plugin?.Renderer;
               if (!Renderer) return null;
               return (
-                <div className="font-medium">
-                  <Renderer
-                    value={row[primaryColumn.id]}
-                    column={primaryColumn}
-                    theme={theme}
-                    readonly
-                    onCellValueChange={emptyOnCellChange}
-                  />
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 font-medium">
+                    <Renderer
+                      value={row[primaryColumn.id]}
+                      column={primaryColumn}
+                      theme={theme}
+                      readonly
+                      onCellValueChange={emptyOnCellChange}
+                    />
+                  </div>
+                  {isMultiOccurrence && !(isHovered && !readonly && onDelete) && (
+                    <span
+                      title={t("kanban.multiSelect.multiTooltip", { count: multiGroupTotalCount })}
+                      className="bg-accent-soft text-accent-text mt-0.5 shrink-0 rounded-[5px] px-1.5 py-0.5 font-mono text-[10.5px] leading-none"
+                    >
+                      ×{multiGroupTotalCount}
+                    </span>
+                  )}
                 </div>
               );
             })()}
@@ -209,6 +255,18 @@ const KanbanCard: React.FC<KanbanCardProps> = memo(
               })}
             </div>
           )}
+
+          {multiMembership?.otherGroups.map(group => (
+            <div
+              key={group.columnId}
+              className="border-line-2 flex flex-wrap items-center gap-1.5 border-t border-dashed pt-1.5"
+            >
+              <span className="text-ink-3 shrink-0 text-[11px]">
+                {t("kanban.multiSelect.alsoIn")} · {group.title}
+              </span>
+              <SelectList options={group.options} />
+            </div>
+          ))}
         </div>
       </div>
     );

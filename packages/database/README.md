@@ -109,7 +109,7 @@ const extensions = [acmeExtension];
 
 插槽 `useFormulaAssist` 是 hook：返回调用模型的函数，返回 undefined 时公式构造器不显示 AI 输入框。
 
-字段插件经 `capabilities`（`FieldCapabilities`：date / singleOption / boolean / images）静态声明值格式与内置同名字段兼容，视图与面板只经 `PluginManager.hasCapability` 判定可用性（日历日期列、看板分组列与完成列、日期分组粒度、封面图片列），不按列类型名特判。能力不从 `valueType` 推断：公式列结果为日期也不能作日历列。
+字段插件经 `capabilities`（`FieldCapabilities`：date / singleOption / multiOption / boolean / images）静态声明值格式与内置同名字段兼容，视图与面板只经 `PluginManager.hasCapability` 判定可用性（日历日期列、看板分组列与完成列、日期分组粒度、封面图片列），不按列类型名特判。能力不从 `valueType` 推断：公式列结果为日期也不能作日历列。
 
 扩展可贡献视图（D-137）：视图定义把元数据与组件合一（`DatabaseViewDefinition`），内置四视图（table / gallery / calendar / kanban）走同一注册路径。
 
