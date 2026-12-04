@@ -488,6 +488,7 @@ fn mark_failed_resource_statuses_pending(
 async fn build_resource_sync_plan(
     app: &AppHandle,
     provider: &SyncProvider,
+    manifest_cache_path: &Path,
     previous_statuses: &HashMap<String, ResourceFileSyncStatus>,
     retry_targets: Option<&HashMap<String, bool>>,
     threshold_mb: u64,
@@ -502,7 +503,22 @@ async fn build_resource_sync_plan(
 > {
     let resources_dir = resource_local_dir(app)?;
     let local_files = scan_local_resource_files(&resources_dir)?;
-    let remote_files = list_remote_resources(provider).await?;
+    let known_local: HashMap<String, (String, u64)> = local_files
+        .iter()
+        .map(|(name, _, size)| {
+            (
+                crate::chunked_sync::resource_object(name),
+                (name.clone(), *size),
+            )
+        })
+        .collect();
+    let remote_files = list_remote_resources(
+        provider,
+        &known_local,
+        Some(manifest_cache_path),
+        should_cancel_resource_sync,
+    )
+    .await?;
     let mut remote_map: HashMap<String, ResourceRemoteFileInfo> = HashMap::new();
     for item in remote_files {
         remote_map.insert(item.name.clone(), item);
@@ -737,9 +753,11 @@ pub(crate) async fn run_resource_sync_job(
         None
     };
     let threshold_mb = resolve_threshold_mb(&app, threshold_override);
+    let manifest_cache_path = status_meta.path.with_extension("manifests.json");
     let (tasks, mut statuses, summary) = build_resource_sync_plan(
         &app,
         &provider,
+        &manifest_cache_path,
         &statuses,
         retry_targets.as_ref(),
         threshold_mb,
@@ -917,9 +935,11 @@ async fn compare_resource_status(
         let mut status_meta = load_resource_status_meta(app, provider)?;
         let previous = status_meta.file.files.clone();
         let threshold_mb = resolve_threshold_mb(app, threshold_override);
+        let manifest_cache_path = status_meta.path.with_extension("manifests.json");
         let (_tasks, statuses, plan) = build_resource_sync_plan(
             app,
             provider,
+            &manifest_cache_path,
             &previous,
             None,
             threshold_mb,

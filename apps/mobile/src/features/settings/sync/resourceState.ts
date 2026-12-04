@@ -99,6 +99,7 @@ export function deriveResourceHero(
     configMissing: boolean;
     lastSyncText: string | null;
     checked?: boolean;
+    checking?: boolean;
   },
   language: SyncLocale
 ): ResourceHeroState {
@@ -122,6 +123,17 @@ export function deriveResourceHero(
       }),
       primaryLabel: t("action.stop"),
       primaryAction: "cancel",
+      primaryEmphasis: false,
+    };
+  }
+  if (input.checking) {
+    return {
+      tone: "run",
+      icon: "sync",
+      title: t("resource.heroScanning"),
+      description: t("resource.checkHint"),
+      primaryLabel: t("action.checkCloud"),
+      primaryAction: "refresh",
       primaryEmphasis: false,
     };
   }

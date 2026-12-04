@@ -62,5 +62,6 @@ pub(crate) fn build_resource_provider(app: &AppHandle) -> Result<SyncProvider, A
     let setting = load_or_init_setting(app)
         .map_err(|e| AppError::new("SETTING_INVALID", format!("读取 setting.json 失败: {e}")))?;
     SyncProvider::from_setting(app, &setting, "sync", None)
+        .map(SyncProvider::with_transfer_retries)
         .map_err(|error| provider_error(error, "RESOURCE_SYNC_CONFIG_MISSING"))
 }

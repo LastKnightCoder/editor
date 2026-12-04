@@ -104,6 +104,7 @@ export function ResourceFilesSection(props: ResourceFilesProps) {
   const errorMessage = failure ? syncFailureText(failure) : null;
   const [configMissing, setConfigMissing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [downloadingName, setDownloadingName] = useState<string | null>(null);
   const [filter, setFilter] = useState<ResourceFilter | null>(null);
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -129,7 +130,9 @@ export function ResourceFilesSection(props: ResourceFilesProps) {
 
   const refresh = async (options?: { silent?: boolean }) => {
     if (running) return;
+    setFailure(null);
     setBusy(true);
+    setRefreshing(true);
     try {
       await props.onRefresh();
       setFailure(null);
@@ -137,6 +140,7 @@ export function ResourceFilesSection(props: ResourceFilesProps) {
     } catch (error) {
       handleError(error, "error.readResource", Boolean(options?.silent));
     } finally {
+      setRefreshing(false);
       setBusy(false);
     }
   };
@@ -160,6 +164,7 @@ export function ResourceFilesSection(props: ResourceFilesProps) {
         ? formatRelativeTime(lastSyncTime, Date.now(), storageDisplayContext())
         : null,
       checked: props.statusFile !== null,
+      checking: refreshing,
     },
     syncDisplayContext()
   );
