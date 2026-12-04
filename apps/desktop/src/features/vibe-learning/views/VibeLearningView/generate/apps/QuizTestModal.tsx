@@ -46,6 +46,7 @@ interface QuizTestModalProps {
 }
 
 type ModalStep = "testing" | "result";
+type QuizAnswer = string | string[] | boolean | Record<string, string> | null;
 
 // 从富文本中提取填空元素
 const extractBlanksFromContent = (
@@ -154,9 +155,11 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
 
   // Local state
   const [step, setStep] = useState<ModalStep>("testing");
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [currentAnswer, setCurrentAnswer] = useState<any>(null);
-  const [showAnswer, setShowAnswer] = useState(false);
+  const [draftAnswer, setDraftAnswer] = useState<{
+    version: number;
+    itemId: number;
+    value: QuizAnswer;
+  } | null>(null);
   const [quizRecord, setQuizRecord] = useState<VLQuizRecord | null>(null);
 
   // 当前题目
@@ -165,32 +168,43 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
     return testSession.items[testSession.currentIndex];
   }, [testSession]);
 
+  const existingAnswer = currentItem ? testSession?.answers[currentItem.id] : undefined;
+  const showAnswer = !!existingAnswer;
+  // 切题首帧只读取当前题与当前会话的答案，避免上一题的数据结构进入新题渲染。
+  const currentAnswer = existingAnswer
+    ? existingAnswer.userAnswer
+    : draftAnswer?.version === testSession?.version && draftAnswer?.itemId === currentItem?.id
+      ? (draftAnswer?.value ?? null)
+      : null;
+  const setCurrentAnswer = useMemoizedFn(
+    (value: QuizAnswer | ((previous: QuizAnswer) => QuizAnswer)) => {
+      if (!testSession || !currentItem) return;
+      setDraftAnswer(previous => ({
+        version: testSession.version,
+        itemId: currentItem.id,
+        value:
+          typeof value === "function"
+            ? value(
+                previous?.version === testSession.version && previous.itemId === currentItem.id
+                  ? previous.value
+                  : null
+              )
+            : value,
+      }));
+    }
+  );
+
   // 进度信息
   const progress = getTestProgress();
   const progressPercent =
     progress && progress.total > 0 ? (progress.current / progress.total) * 100 : 0;
-
-  // 重置答案状态
-  useEffect(() => {
-    if (currentItem && testSession) {
-      const existing = testSession.answers[currentItem.id];
-      if (existing) {
-        setCurrentAnswer(existing.userAnswer);
-        setShowAnswer(true);
-      } else {
-        setCurrentAnswer(null);
-        setShowAnswer(false);
-      }
-    }
-  }, [currentItem, testSession]);
 
   useEffect(() => {
     if (open) {
       cancelTest();
       setStep("testing");
       setQuizRecord(null);
-      setCurrentAnswer(null);
-      setShowAnswer(false);
+      setDraftAnswer(null);
     }
   }, [open, quizSet?.id, cancelTest]);
 
@@ -216,8 +230,7 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
   ]);
 
   const checkAnswer = useCallback(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (item: VLQuizItem, answer: any): { isCorrect: boolean; score: number } => {
+    (item: VLQuizItem, answer: unknown): { isCorrect: boolean; score: number } => {
       const data = item.data;
 
       switch (item.type) {
@@ -230,16 +243,21 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
           const correctIds = new Set(
             data.options?.filter(opt => opt.isCorrect).map(opt => opt.id) ?? []
           );
-          const userIds = new Set(answer ?? []);
+          const userIds = new Set(Array.isArray(answer) ? answer : []);
           const isCorrect =
             correctIds.size === userIds.size && [...correctIds].every(id => userIds.has(id));
           return { isCorrect, score: isCorrect ? 1 : 0 };
         }
         case "cloze": {
           const blanks = extractBlanksFromContent(item.prompt);
+          const answers =
+            answer && typeof answer === "object" && !Array.isArray(answer)
+              ? (answer as Record<string, unknown>)
+              : {};
           let correctCount = 0;
           blanks.forEach(blank => {
-            const userAnswer = answer?.[blank.blankId]?.trim().toLowerCase();
+            const value = answers[blank.blankId];
+            const userAnswer = typeof value === "string" ? value.trim().toLowerCase() : undefined;
             const correctAnswer = blank.answer.trim().toLowerCase();
             const alternatives = blank.alternativeAnswers?.map(a => a.trim().toLowerCase()) ?? [];
             if (userAnswer === correctAnswer || alternatives.includes(userAnswer ?? "")) {
@@ -281,13 +299,13 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
     };
 
     submitAnswer(currentItem.id, record);
-    setShowAnswer(true);
   });
 
   // 下一题
   const handleNext = useMemoizedFn(() => {
     if (!progress) return;
     if (progress.current < progress.total) {
+      setDraftAnswer(null);
       nextQuestion();
     }
   });
@@ -296,6 +314,7 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
   const handlePrev = useMemoizedFn(() => {
     if (!progress) return;
     if (progress.current > 1) {
+      setDraftAnswer(null);
       prevQuestion();
     }
   });
@@ -326,11 +345,11 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
     if (currentAnswer === null || currentAnswer === undefined) return false;
     if (
       currentItem?.type === "multiple-choice" &&
-      Array.isArray(currentAnswer) &&
-      currentAnswer.length === 0
+      (!Array.isArray(currentAnswer) || currentAnswer.length === 0)
     )
       return false;
-    if (currentItem?.type === "qa" && !currentAnswer?.trim()) return false;
+    if (currentItem?.type === "qa" && (typeof currentAnswer !== "string" || !currentAnswer.trim()))
+      return false;
     return true;
   }, [showAnswer, currentAnswer, currentItem]);
 
@@ -347,12 +366,13 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
     if (!currentItem) return null;
     const data = currentItem.data;
     const isMultiple = currentItem.type === "multiple-choice";
+    const selectedIds = Array.isArray(currentAnswer) ? currentAnswer : [];
 
     return (
       <div className="flex flex-col gap-2">
         {(data.options ?? []).map(option => {
           const isSelected = isMultiple
-            ? (currentAnswer ?? []).includes(option.id)
+            ? selectedIds.includes(option.id)
             : currentAnswer === option.id;
           const isCorrect = !!option.isCorrect;
           const tone = optionTone(showAnswer, isSelected, isCorrect);
@@ -373,11 +393,10 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
               disabled={showAnswer}
               onClick={() => {
                 if (isMultiple) {
-                  const current = currentAnswer ?? [];
                   setCurrentAnswer(
-                    current.includes(option.id)
-                      ? current.filter((id: string) => id !== option.id)
-                      : [...current, option.id]
+                    selectedIds.includes(option.id)
+                      ? selectedIds.filter(id => id !== option.id)
+                      : [...selectedIds, option.id]
                   );
                 } else {
                   setCurrentAnswer(option.id);
@@ -447,7 +466,7 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
         <Textarea
           data-autofocus
           disabled={showAnswer}
-          value={currentAnswer ?? ""}
+          value={typeof currentAnswer === "string" ? currentAnswer : ""}
           onChange={e => setCurrentAnswer(e.target.value)}
           placeholder={t("quiz.answerPlaceholder")}
           rows={6}
@@ -707,8 +726,10 @@ const QuizTestModal = memo((props: QuizTestModalProps) => {
                   isDark={isDark}
                   interactive={!showAnswer}
                   onBlankChange={(blankId, value) => {
-                    setCurrentAnswer((prev: Record<string, string>) => ({
-                      ...prev,
+                    setCurrentAnswer(previous => ({
+                      ...(previous && typeof previous === "object" && !Array.isArray(previous)
+                        ? previous
+                        : {}),
                       [blankId]: value,
                     }));
                   }}
