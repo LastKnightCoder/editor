@@ -15,6 +15,7 @@ vi.mock("@/tools", () => ({
 vi.mock("@/features/mcp/metadata.binding", () => ({ mcpMetadataT: () => "Notebook" }));
 vi.mock("../chat/productTools", () => ({ createVibeLearningProductTools: () => [] }));
 vi.mock("@/commands", () => ({
+  getVLResourceOutlines: vi.fn().mockResolvedValue({ success: true, totalChars: 0, resources: [] }),
   getVLResourcesByProjectId: boundary.read,
   grepVLResourceContent: vi.fn(),
   readVLResourceContent: vi.fn(),

@@ -132,6 +132,8 @@ interface ChatContainerProps {
   beforeSubmitUserMessage?: (content: MessageContentItem[]) => boolean;
   /** 消息被宿主或队列受理后消费附带上下文；失败时保留。 */
   onUserContentSubmitted?: (content: MessageContentItem[], accepted: boolean) => void;
+  /** 每轮发送/插话前附带的隐藏上下文（仅送给模型，不进入用户可见气泡，避免改动 systemPrompt 击穿缓存）。 */
+  getTurnContext?: () => string | null | undefined;
 }
 
 export type ChatContainerHandle = {
@@ -175,6 +177,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       prepareUserContent,
       beforeSubmitUserMessage,
       onUserContentSubmitted,
+      getTurnContext,
     },
     ref
   ) => {
@@ -317,6 +320,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
         prepareUserContent,
         beforeSubmitUserMessage,
         onUserContentSubmitted,
+        getTurnContext,
         skills,
         thinkingLevel,
         getConversationKey,
@@ -391,6 +395,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       editingDraft,
       hiddenPromptContext,
       buildPromptPayload,
+      getTurnContext,
       editTextRef,
     });
 

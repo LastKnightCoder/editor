@@ -121,6 +121,8 @@
 
 [Tau Markdown 写入侧块级语法糖（tau-md）](./tasks/tau-markdown-block-sugar.md) 记录面向 Agent 写入容器新子树的只进不出 `tau-md` 围栏方案、安全与防降级边界及验证计划。
 
+[Notebook 回答质量与上下文工程优化](./tasks/notebook-answer-quality/README.md) 记录 Notebook 检索瘦身、零成本目录大纲、标题感知与 Contextual Chunking 分块、Prefix Cache 保护及多文档调研的分阶段方案与验证计划。
+
 ## notes/ — 一次性产物
 
 调研快照、审查结果与验证记录按日期命名，写完冻结，超期评估清理。活文档和代码不得依赖 notes，长期有效的内容应归入对应权威位置。

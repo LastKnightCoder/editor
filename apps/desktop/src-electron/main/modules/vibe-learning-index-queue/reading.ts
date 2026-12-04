@@ -2,10 +2,22 @@ import { promises as fs } from "fs";
 import log from "electron-log";
 import databaseModule from "../database";
 import VibeLearningResourceTable from "../tables/vibe-learning-resource";
+import vibeLearningDBManager from "../vibe-learning-db";
 import { readMarkdownLines } from "../vibe-learning-resource-read-utils";
-import { smartChunkWithRanges } from "../../utils/smart-chunk";
+import {
+  compactMarkdownOutline,
+  extractMarkdownOutline,
+  type MarkdownOutlineResult,
+} from "../../utils/markdown-outline";
 import { getAbsoluteMarkdownPath, checkMarkdownExists } from "./markdown-store";
-import { clampRange, MAX_RESOURCE_READ_CHARS } from "./utils";
+import {
+  clampRange,
+  LONG_READ_PREVIEW_CHARS,
+  LONG_READ_PREVIEW_LINES,
+  MAX_RESOURCE_READ_CHARS,
+  MAX_TOOL_READ_CHARS,
+} from "./utils";
+import type { VLResourceOutlineItem } from "@/types/vibe-learning";
 
 const MAX_HIT_CONTEXT_RADIUS = 3;
 
@@ -164,6 +176,9 @@ export async function readMarkdownContent(params: {
   success: boolean;
   content?: string;
   totalLines?: number;
+  totalChars?: number;
+  truncated?: boolean;
+  outline?: MarkdownOutlineResult;
   resourceId?: number;
   resourceName?: string;
   error?: string;
@@ -181,16 +196,37 @@ export async function readMarkdownContent(params: {
 
     const content = await fs.readFile(absolutePath, "utf-8");
     const lines = content.split("\n");
-    const truncatedContent =
-      content.length > MAX_RESOURCE_READ_CHARS
-        ? content.slice(0, MAX_RESOURCE_READ_CHARS) +
-          "\n\n... [内容已截断，请使用 read_resource_lines 或 read_resource_range 工具分段读取]"
-        : content;
+    const totalChars = content.length;
+
+    if (totalChars <= MAX_TOOL_READ_CHARS) {
+      return {
+        success: true,
+        content,
+        totalLines: lines.length,
+        totalChars,
+        truncated: false,
+        resourceId: resource.id,
+        resourceName: resource.name,
+      };
+    }
+
+    const fullOutline = extractMarkdownOutline(content);
+    const compactOutline = compactMarkdownOutline(fullOutline, { maxSections: 60 });
+    const previewLines = lines.slice(0, LONG_READ_PREVIEW_LINES).join("\n");
+    const preview =
+      previewLines.length > LONG_READ_PREVIEW_CHARS
+        ? previewLines.slice(0, LONG_READ_PREVIEW_CHARS)
+        : previewLines;
 
     return {
       success: true,
-      content: truncatedContent,
+      content:
+        preview +
+        `\n\n... [全文共 ${lines.length} 行 / ${totalChars} 字符，已返回目录大纲与开头预览。请结合 outline 中的 startLine/endLine 使用 read_lines 按章节分段读取]`,
       totalLines: lines.length,
+      totalChars,
+      truncated: true,
+      outline: compactOutline,
       resourceId: resource.id,
       resourceName: resource.name,
     };
@@ -225,6 +261,7 @@ export async function readMarkdownRange(params: {
     resourceName,
     startLine,
     endLine,
+    maxChars: MAX_RESOURCE_READ_CHARS,
   });
 }
 
@@ -236,6 +273,7 @@ export async function readResourceLines(params: {
   startLine: number;
   endLine: number;
   allowedResourceIds?: number[];
+  maxChars?: number;
 }): Promise<{
   success: boolean;
   content?: string;
@@ -245,6 +283,11 @@ export async function readResourceLines(params: {
   endLine?: number;
   totalLines?: number;
   truncated?: boolean;
+  startOffset?: number;
+  endOffset?: number;
+  partialLine?: boolean;
+  nextLine?: number;
+  nextOffset?: number;
   error?: string;
 }> {
   const { startLine, endLine } = params;
@@ -262,18 +305,14 @@ export async function readResourceLines(params: {
     const range = await readMarkdownLines(absolutePath, {
       startLine: requestedStartLine,
       endLine: requestedEndLine,
-      maxChars: MAX_RESOURCE_READ_CHARS,
+      maxChars: params.maxChars ?? MAX_RESOURCE_READ_CHARS,
     });
 
     return {
       success: true,
       resourceId: resource.id,
       resourceName: resource.name,
-      startLine: range.startLine,
-      endLine: range.endLine,
-      totalLines: range.totalLines,
-      truncated: range.truncated,
-      content: range.content,
+      ...range,
     };
   } catch (error) {
     log.error(`[VibeLearningIndexQueue] Error reading resource lines: ${error}`);
@@ -292,6 +331,7 @@ export async function readResourceRange(params: {
   startOffset: number;
   endOffset: number;
   allowedResourceIds?: number[];
+  maxChars?: number;
 }): Promise<{
   success: boolean;
   content?: string;
@@ -312,7 +352,7 @@ export async function readResourceRange(params: {
       allowedResourceIds: params.allowedResourceIds,
     });
     const content = await fs.readFile(absolutePath, "utf-8");
-    const range = clampRange(params.startOffset, params.endOffset, content.length);
+    const range = clampRange(params.startOffset, params.endOffset, content.length, params.maxChars);
 
     return {
       success: true,
@@ -362,13 +402,9 @@ export async function readSearchHitContext(params: {
       resourceName,
     });
     const content = await fs.readFile(absolutePath, "utf-8");
-    const chunks = smartChunkWithRanges(content, {
-      minLength: 1000,
-      maxLength: 2000,
-      overlap: 0,
-      splitter: "sentence",
-    });
-    const targetIndex = Math.min(Math.max(chunkIndex, 0), Math.max(0, chunks.length - 1));
+    const chunks = vibeLearningDBManager.getIndexedChunks(mainDbName, projectId, resource.id);
+    const targetIndex = chunks.findIndex(chunk => chunk.chunkIndex === chunkIndex);
+    if (targetIndex < 0) throw new Error("原索引块不存在，请重新搜索资料");
     const startChunkIndex = Math.max(0, targetIndex - radius);
     const endChunkIndex = Math.min(chunks.length - 1, targetIndex + radius);
     const selected = chunks.slice(startChunkIndex, endChunkIndex + 1);
@@ -377,19 +413,147 @@ export async function readSearchHitContext(params: {
       success: true,
       resourceName: resource.name,
       chunkIndex,
-      startChunkIndex,
-      endChunkIndex,
+      startChunkIndex: selected[0]?.chunkIndex,
+      endChunkIndex: selected[selected.length - 1]?.chunkIndex,
       chunkStartLine: selected[0]?.startLine,
       chunkEndLine: selected[selected.length - 1]?.endLine,
       startOffset: selected[0]?.startOffset,
       endOffset: selected[selected.length - 1]?.endOffset,
-      content: selected.map(chunk => chunk.text).join("\n\n---\n\n"),
+      content:
+        selected[0]?.startOffset !== undefined &&
+        selected[selected.length - 1]?.endOffset !== undefined
+          ? content.slice(selected[0].startOffset, selected[selected.length - 1].endOffset)
+          : selected.map(chunk => chunk.text).join("\n\n---\n\n"),
     };
   } catch (error) {
     log.error(`[VibeLearningIndexQueue] Error reading search hit context: ${error}`);
     return {
       success: false,
       error: `读取命中上下文失败: ${(error as Error).message}`,
+    };
+  }
+}
+
+/** 获取项目内资料的结构大纲（优先读索引库缓存，存量旧资料按需解析并回填） */
+export async function getResourceOutlines(params: {
+  projectId: number;
+  mainDbName: string;
+  resourceIds?: number[];
+  allowedResourceIds?: number[];
+  maxDepth?: number;
+  maxSections?: number;
+  startSection?: number;
+}): Promise<{
+  success: boolean;
+  totalChars: number;
+  statsComplete?: boolean;
+  resources: VLResourceOutlineItem[];
+  error?: string;
+}> {
+  try {
+    const db = databaseModule.getDatabase(params.mainDbName);
+    if (!db) {
+      return { success: false, totalChars: 0, resources: [], error: "Database not found" };
+    }
+
+    const allowedSet =
+      params.allowedResourceIds !== undefined ? new Set(params.allowedResourceIds) : null;
+    if (allowedSet && allowedSet.size === 0) {
+      return { success: true, totalChars: 0, resources: [] };
+    }
+    const requestedSet = params.resourceIds !== undefined ? new Set(params.resourceIds) : null;
+    if (requestedSet && requestedSet.size === 0) {
+      return { success: true, totalChars: 0, resources: [] };
+    }
+
+    const scopedResources = VibeLearningResourceTable.getResourcesByProjectId(
+      db,
+      params.projectId
+    ).filter(
+      resource =>
+        (!allowedSet || allowedSet.has(resource.id)) &&
+        (!requestedSet || requestedSet.has(resource.id))
+    );
+
+    const candidates = scopedResources.filter(resource => Boolean(resource.markdownPath));
+
+    if (candidates.length === 0) {
+      return { success: true, totalChars: 0, resources: [] };
+    }
+
+    const cached = vibeLearningDBManager.getResourceOutlines(
+      params.mainDbName,
+      params.projectId,
+      candidates.map(r => r.id)
+    );
+
+    const items: VLResourceOutlineItem[] = [];
+    let totalChars = 0;
+
+    for (const resource of candidates) {
+      const snapshot = cached.get(resource.id);
+      let outline = snapshot?.outline;
+      if (!resource.markdownPath) continue;
+      const absolutePath = getAbsoluteMarkdownPath(resource.markdownPath, params.mainDbName);
+      const stat = await fs.stat(absolutePath);
+      const fingerprint = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+      if (!outline || outline.sourceFingerprint !== fingerprint) {
+        const content = await fs.readFile(absolutePath, "utf-8");
+        const afterRead = await fs.stat(absolutePath);
+        if (`${afterRead.size}:${afterRead.mtimeMs}:${afterRead.ctimeMs}` !== fingerprint) {
+          throw new Error("资料已更新，请重新获取大纲");
+        }
+        outline = { ...extractMarkdownOutline(content), sourceFingerprint: fingerprint };
+        const saved = vibeLearningDBManager.upsertResourceOutline(
+          params.mainDbName,
+          params.projectId,
+          resource.id,
+          outline,
+          snapshot?.serialized ?? null
+        );
+        if (!saved) {
+          const current = vibeLearningDBManager
+            .getResourceOutlines(params.mainDbName, params.projectId, [resource.id])
+            .get(resource.id)?.outline;
+          if (!current || current.sourceFingerprint !== fingerprint) {
+            throw new Error("索引已更新，请重新获取大纲");
+          }
+          outline = current;
+        }
+      }
+      if (!outline) continue;
+      const compacted = compactMarkdownOutline(outline, {
+        maxDepth: params.maxDepth,
+        maxSections: params.maxSections,
+        startSection: params.startSection,
+      });
+      totalChars += compacted.totalChars;
+      items.push({
+        resourceId: resource.id,
+        resourceName: resource.name,
+        resourceType: resource.resourceType,
+        totalLines: compacted.totalLines,
+        totalChars: compacted.totalChars,
+        mode: compacted.mode,
+        sections: compacted.sections,
+        ...(compacted.truncated ? { truncated: true } : {}),
+        ...(compacted.nextSection !== undefined ? { nextSection: compacted.nextSection } : {}),
+      });
+    }
+
+    return {
+      success: true,
+      totalChars,
+      statsComplete: items.length === scopedResources.length,
+      resources: items,
+    };
+  } catch (error) {
+    log.error(`[VibeLearningIndexQueue] Error getting resource outlines: ${error}`);
+    return {
+      success: false,
+      totalChars: 0,
+      resources: [],
+      error: `获取资料大纲失败: ${(error as Error).message}`,
     };
   }
 }

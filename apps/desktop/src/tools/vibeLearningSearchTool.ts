@@ -1,6 +1,7 @@
 import type { ToolDefinition } from "@/types/tool";
 import { bindDatabaseCommands } from "@/services/command-context";
 import {
+  getVLResourceOutlines,
   getVLResourcesByProjectId,
   grepVLResourceContent,
   readVLResourceContent,
@@ -9,8 +10,13 @@ import {
   searchVLContent,
 } from "@/commands";
 
-import type { VLResource, VLSearchResult } from "@/types/vibe-learning";
+import { MAX_TOOL_READ_CHARS, type VLResource, type VLSearchResult } from "@/types/vibe-learning";
 import { buildVLCitationDirective, citationTargetFromResult } from "@/utils/vlCitation";
+
+const MAX_SEARCH_SNIPPET_CHARS = 1200;
+const MAX_BATCH_READ_TOTAL_CHARS = 20_000;
+const LARGE_TOOL_RESULT_CHARS = 28_000;
+const SMALL_SCOPE_DIRECT_READ_CHARS = 15_000;
 
 const stringifyResult = (payload: unknown) => ({
   content: JSON.stringify(payload),
@@ -43,24 +49,21 @@ type BatchReadSearchHitInput = {
 
 const normalizeSearchResults = (results: SearchToolResult[]) =>
   results.map(r => {
-    const displayContent = (r.displayContent || r.content).slice(0, 3000);
+    const rawText = r.displayContent || r.content;
+    const content = rawText.slice(0, MAX_SEARCH_SNIPPET_CHARS);
     return {
       resourceId: r.resourceId,
       resourceName: r.resourceName,
-      chunkLevel: r.chunkLevel || "passage",
+      ...(r.headingPath ? { headingPath: r.headingPath } : {}),
       chunkIndex: r.chunkIndex,
       chunkStartLine: r.chunkStartLine,
       chunkEndLine: r.chunkEndLine,
       startOffset: r.startOffset,
       endOffset: r.endOffset,
       charCount: r.charCount,
-      content: r.content.slice(0, 3000),
-      displayContent,
-      searchContent: (r.searchContent || r.content).slice(0, 3000),
+      content,
+      ...(rawText.length > MAX_SEARCH_SNIPPET_CHARS ? { truncated: true } : {}),
       relevanceScore: r.score,
-      evidenceScore: r.evidenceScore ?? r.score,
-      whyMatched: r.whyMatched || "命中正文内容，可继续补读上下文。",
-      rrfScore: r.rrfScore,
       citation: buildVLCitationDirective({
         resourceId: r.resourceId,
         resourceName: r.resourceName,
@@ -68,7 +71,7 @@ const normalizeSearchResults = (results: SearchToolResult[]) =>
         endLine: r.chunkEndLine,
         startOffset: r.startOffset,
         endOffset: r.endOffset,
-        snippet: displayContent,
+        snippet: content,
       }),
     };
   });
@@ -105,11 +108,11 @@ const resolveScopedResourceIds = (
  */
 export const createListResourcesTool = (
   projectId: number,
-  options?: VibeLearningToolOptions
+  options?: VibeLearningToolOptions & { mainDbName?: string }
 ): ToolDefinition => ({
   name: "list_project_resources",
   description:
-    "列出当前 Vibe Learning 项目的所有上传资源。返回资源 ID、名称、类型、是否已有 Markdown 等信息。后续读取应优先使用 resourceId，资源重命名后仍稳定。",
+    "列出当前 Vibe Learning 项目的所有上传资源。返回资源 ID、名称、类型、是否已有 Markdown、行数与字符规模等信息。后续读取应优先使用 resourceId。",
   parameters: {
     type: "object",
     properties: {},
@@ -135,19 +138,48 @@ export const createListResourcesTool = (
         });
       }
 
-      const formattedResources = resources.map(r => ({
-        resourceId: r.id,
-        name: r.name,
-        type: r.resourceType,
-        hasMarkdown: !!r.markdownPath,
-        fileSize: r.fileSize,
-        duration: r.duration,
-      }));
+      const mainDbName = options?.mainDbName || context?.databaseName;
+      const outlineStats = mainDbName
+        ? await getVLResourceOutlines({
+            projectId,
+            mainDbName,
+            ...(options?.allowedResourceIds !== undefined
+              ? { allowedResourceIds: options.allowedResourceIds }
+              : {}),
+            maxSections: 5,
+          }).catch(error => {
+            console.warn("[Notebook] Failed to load resource size statistics", error);
+            return null;
+          })
+        : null;
+      const statsMap = new Map(
+        (outlineStats?.success ? outlineStats.resources : []).map(item => [item.resourceId, item])
+      );
+
+      let totalChars = 0;
+      const formattedResources = resources.map(r => {
+        const stats = statsMap.get(r.id);
+        if (stats) totalChars += stats.totalChars;
+        return {
+          resourceId: r.id,
+          name: r.name,
+          type: r.resourceType,
+          hasMarkdown: !!r.markdownPath,
+          fileSize: r.fileSize,
+          duration: r.duration,
+          ...(stats ? { totalLines: stats.totalLines, totalChars: stats.totalChars } : {}),
+        };
+      });
+
+      const smallScopeDirectRead = totalChars > 0 && totalChars <= SMALL_SCOPE_DIRECT_READ_CHARS;
+      const statsComplete = resources.every(resource => statsMap.has(resource.id));
 
       return stringifyResult({
         success: true,
         projectId,
         message: `共有 ${resources.length} 个资源`,
+        statsComplete,
+        ...(statsComplete ? { totalChars, smallScopeDirectRead } : {}),
         resources: formattedResources,
       });
     } catch (error) {
@@ -156,6 +188,103 @@ export const createListResourcesTool = (
         success: false,
         error: `获取资源列表失败: ${errorMessage}`,
         resources: [],
+      });
+    }
+  },
+});
+
+/** 获取项目资料的 Markdown 标题大纲 / 时间轴目录，供模型先看结构再按行精读 */
+export const createOutlineResourcesTool = (
+  projectId: number,
+  mainDbName: string,
+  options?: VibeLearningToolOptions
+): ToolDefinition => ({
+  name: "outline_project_resources",
+  description:
+    "获取指定或当前范围内资料的结构大纲（标题树、起止行号与字符规模；无标题长文或音视频返回时间轴/分段目录）。适合在总结章节、查找表格或对比多份资料前先看全局地图，再配合 read_lines 精确读取。",
+  parameters: {
+    type: "object",
+    properties: {
+      resourceId: {
+        type: "number",
+        description: "单个资源 ID（可选）",
+      },
+      resourceIds: {
+        type: "array",
+        items: { type: "number" },
+        description: "多个资源 ID 列表（可选；不传则默认返回范围内最多 10 份资料的精简目录）",
+      },
+      maxDepth: {
+        type: "number",
+        description: "可选，限制标题层级深度（例如 2 表示只看 H1/H2）",
+      },
+      startSection: {
+        type: "number",
+        description:
+          "单份资料目录被截断时，传入上次返回的 nextSection 继续读取；保持 maxDepth 不变",
+      },
+    },
+  },
+  execution: LONG_RUNNING_TOOL_EXECUTION,
+  executor: async args => {
+    const { resourceId, resourceIds, maxDepth, startSection } = args as {
+      resourceId?: number;
+      resourceIds?: number[];
+      maxDepth?: number;
+      startSection?: number;
+    };
+    const requestedIds =
+      typeof resourceId === "number"
+        ? [resourceId, ...(Array.isArray(resourceIds) ? resourceIds : [])]
+        : resourceIds;
+    const scopedResourceIds = resolveScopedResourceIds(options?.allowedResourceIds, requestedIds);
+    const singleTarget = scopedResourceIds?.length === 1;
+
+    try {
+      const result = await getVLResourceOutlines({
+        projectId,
+        mainDbName,
+        ...(scopedResourceIds !== undefined ? { resourceIds: scopedResourceIds } : {}),
+        ...(options?.allowedResourceIds !== undefined
+          ? { allowedResourceIds: options.allowedResourceIds }
+          : {}),
+        ...(typeof maxDepth === "number" ? { maxDepth } : {}),
+        ...(typeof startSection === "number" ? { startSection } : {}),
+        maxSections: singleTarget ? 80 : 25,
+      });
+
+      if (!result.success) {
+        return stringifyResult({
+          success: false,
+          error: result.error ?? "获取资料大纲失败",
+          outlines: [],
+        });
+      }
+
+      const maxResources = requestedIds?.length ? result.resources.length : 10;
+      const outlines = result.resources.slice(0, maxResources);
+      const omittedResources = Math.max(0, result.resources.length - outlines.length);
+
+      return stringifyResult({
+        success: true,
+        projectId,
+        totalChars: result.totalChars,
+        statsComplete: result.statsComplete === true,
+        ...(requestedIds === undefined && result.statsComplete === true
+          ? {
+              smallScopeDirectRead:
+                result.totalChars > 0 && result.totalChars <= SMALL_SCOPE_DIRECT_READ_CHARS,
+            }
+          : {}),
+        ...(omittedResources > 0 ? { omittedResources } : {}),
+        outlines,
+      });
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return stringifyResult({
+        success: false,
+        error: `获取资料大纲失败: ${errorMessage}`,
+        outlines: [],
       });
     }
   },
@@ -215,6 +344,9 @@ export const createReadResourceContentTool = (
         ...(result.resourceId !== undefined ? { resourceId: result.resourceId } : {}),
         resourceName: result.resourceName,
         totalLines: result.totalLines,
+        ...(result.totalChars !== undefined ? { totalChars: result.totalChars } : {}),
+        ...(result.truncated ? { truncated: true } : {}),
+        ...(result.outline ? { outline: result.outline } : {}),
         contentType: "markdown",
         content: result.content,
       });
@@ -269,6 +401,7 @@ export const createReadResourceLinesTool = (
 
     try {
       const result = await readVLResourceLines({
+        maxChars: MAX_TOOL_READ_CHARS,
         projectId,
         resourceId,
         resourceName,
@@ -296,6 +429,11 @@ export const createReadResourceLinesTool = (
         endLine: result.endLine,
         totalLines: result.totalLines,
         truncated: result.truncated || false,
+        startOffset: result.startOffset,
+        endOffset: result.endOffset,
+        partialLine: result.partialLine,
+        nextLine: result.nextLine,
+        nextOffset: result.nextOffset,
         content: result.content,
         ...(typeof result.resourceId === "number"
           ? {
@@ -304,6 +442,8 @@ export const createReadResourceLinesTool = (
                 resourceName: result.resourceName,
                 startLine: result.startLine,
                 endLine: result.endLine,
+                startOffset: result.startOffset,
+                endOffset: result.endOffset,
                 snippet: result.content,
               }),
             }
@@ -360,6 +500,7 @@ export const createReadResourceRangeTool = (
 
     try {
       const result = await readVLResourceRange({
+        maxChars: MAX_TOOL_READ_CHARS,
         projectId,
         resourceId,
         resourceName,
@@ -724,6 +865,7 @@ export const createBatchReadSearchHitsTool = (
           const contextChars = Math.max(0, Math.floor(hit.contextChars ?? 500));
           if (typeof hit.startOffset === "number" && typeof hit.endOffset === "number") {
             return await readVLResourceRange({
+              maxChars: MAX_TOOL_READ_CHARS,
               projectId,
               resourceId: hit.resourceId,
               resourceName: hit.resourceName,
@@ -744,6 +886,7 @@ export const createBatchReadSearchHitsTool = (
 
           if (typeof startLine === "number" && typeof endLine === "number") {
             return await readVLResourceLines({
+              maxChars: MAX_TOOL_READ_CHARS,
               projectId,
               resourceId: hit.resourceId,
               resourceName: hit.resourceName,
@@ -771,10 +914,69 @@ export const createBatchReadSearchHitsTool = (
       })
     );
 
+    let usedChars = 0;
+    let omittedCount = 0;
+    let budgetTruncated = false;
+    const budgetedContexts: typeof contexts = [];
+
+    for (const ctx of contexts) {
+      const text =
+        ctx && typeof ctx === "object" && "content" in ctx && typeof ctx.content === "string"
+          ? ctx.content
+          : "";
+      if (!text) {
+        budgetedContexts.push(ctx);
+        continue;
+      }
+      const remaining = MAX_BATCH_READ_TOTAL_CHARS - usedChars;
+      if (remaining <= 0) {
+        omittedCount += 1;
+        budgetTruncated = true;
+        continue;
+      }
+      if (text.length <= remaining) {
+        usedChars += text.length;
+        budgetedContexts.push(ctx);
+      } else {
+        usedChars += remaining;
+        budgetTruncated = true;
+        const content = text.slice(0, remaining);
+        const startOffset = "startOffset" in ctx ? ctx.startOffset : undefined;
+        const startLine = "startLine" in ctx ? ctx.startLine : undefined;
+        const endLine =
+          typeof startLine === "number"
+            ? startLine + (content.match(/\n/g)?.length ?? 0) - (content.endsWith("\n") ? 1 : 0)
+            : undefined;
+        const partialLine =
+          !content.endsWith("\n") &&
+          text[remaining] !== "\n" &&
+          !(text[remaining] === "\r" && text[remaining + 1] === "\n");
+        budgetedContexts.push({
+          ...ctx,
+          content,
+          truncated: true,
+          ...(typeof startOffset === "number"
+            ? {
+                endOffset: startOffset + content.length,
+                nextOffset: startOffset + content.length,
+              }
+            : {}),
+          ...(endLine !== undefined
+            ? {
+                endLine,
+                partialLine,
+                nextLine: partialLine ? endLine : endLine + 1,
+              }
+            : {}),
+        });
+      }
+    }
+
     return stringifyResult({
       success: true,
       projectId,
-      contexts,
+      contexts: budgetedContexts,
+      ...(budgetTruncated ? { budgetTruncated: true, omittedCount } : {}),
     });
   },
 });
@@ -788,7 +990,8 @@ export const createUnifiedVibeLearningTool = (
   options?: VibeLearningToolOptions
 ): ToolDefinition => {
   const operations = {
-    list: createListResourcesTool(projectId, options),
+    list: createListResourcesTool(projectId, { ...options, mainDbName }),
+    outline: createOutlineResourcesTool(projectId, mainDbName, options),
     read: createReadResourceContentTool(projectId, mainDbName, options),
     read_lines: createReadResourceLinesTool(projectId, mainDbName, options),
     read_range: createReadResourceRangeTool(projectId, mainDbName, options),
@@ -802,15 +1005,16 @@ export const createUnifiedVibeLearningTool = (
     name: "vibe_learning_query",
     risk: "read",
     description:
-      "统一查询当前 Vibe Learning 项目资料；先搜索定位，再按命中范围补读原文。operation 及对应 input 参数：" +
-      "list=列出全部资源（无需参数）；" +
+      "统一查询当前 Vibe Learning 项目资料；优先先看结构（list / outline）或搜索定位，再按行/章节补读原文。operation 及对应 input 参数：" +
+      "list=列出全部资源及其行数与字符规模（无需参数）；" +
+      "outline=获取资料目录大纲与章节起止行号；截断后用 nextSection 续读 { resourceId?, resourceIds?, maxDepth?, startSection? }；" +
       "search=语义搜索 { query, limit?, resourceIds? }；" +
       "grep=ripgrep 精确文本/正则搜索 { query, isRegex?, ignoreCase?, limit?, resourceIds? }；" +
-      "read=读取资源全文 { resourceId 或 resourceName }；" +
-      "read_lines=按行号补读 { resourceId 或 resourceName, startLine, endLine }；" +
+      "read=读取资源内容（≤12k字直接返回全文，超长返回目录大纲与开头预览）{ resourceId 或 resourceName }；" +
+      "read_lines=按行号补读（截断后用 nextOffset 调用 read_range 继续）{ resourceId 或 resourceName, startLine, endLine }；" +
       "read_range=按字符范围补读 { resourceId 或 resourceName, startOffset, endOffset }；" +
       "batch_search=批量语义搜索 { queries: [{ label?, query }], limitPerQuery?, resourceIds? }；" +
-      "batch_read=批量补读命中上下文 { hits: [{ resourceId 或 resourceName, startOffset/endOffset 或 chunkStartLine/chunkEndLine/lineNumber, contextChars?/contextLines? }] }。",
+      "batch_read=批量补读命中上下文（单次总预算 20k 字）{ hits: [{ resourceId 或 resourceName, startOffset/endOffset 或 chunkStartLine/chunkEndLine/lineNumber, contextChars?/contextLines? }] }。",
     parameters: {
       type: "object",
       properties: {
@@ -899,10 +1103,25 @@ export const createUnifiedVibeLearningTool = (
               typeof item === "object" &&
               Boolean((item as Record<string, unknown>).error)
           ));
+      const enrichedPayload: Record<string, unknown> = {
+        ...(enrich(payload) as Record<string, unknown>),
+        ...origin,
+      };
+      const serializedBase = JSON.stringify(enrichedPayload);
+      if (serializedBase.length >= LARGE_TOOL_RESULT_CHARS) {
+        enrichedPayload.budgetHint =
+          "本次工具返回内容较多，请优先基于现有证据作答，仅补读明确缺口。";
+      }
+      enrichedPayload.returnedChars = 0;
+      let serialized = JSON.stringify(enrichedPayload);
+      while (enrichedPayload.returnedChars !== serialized.length) {
+        enrichedPayload.returnedChars = serialized.length;
+        serialized = JSON.stringify(enrichedPayload);
+      }
       return {
         ...result,
         ...(failed ? { metadata: { ...result.metadata, isError: true } } : {}),
-        content: JSON.stringify({ ...(enrich(payload) as Record<string, unknown>), ...origin }),
+        content: serialized,
       };
     },
   };

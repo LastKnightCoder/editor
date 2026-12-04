@@ -115,6 +115,7 @@ export async function searchContent(
         startOffset: chunkMetadata?.startOffset,
         endOffset: chunkMetadata?.endOffset,
         charCount: chunkMetadata?.charCount,
+        headingPath: chunkMetadata?.headingPath,
         chunkLevel: "passage",
         evidenceScore: result.score,
         whyMatched: "命中正文内容，可使用返回的行号或字符范围继续补读上下文。",

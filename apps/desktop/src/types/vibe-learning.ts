@@ -1,6 +1,8 @@
 import type { OnlineVideoMetaInfo } from "./online-video";
 import type { MaterialRef } from "@/entity/material";
 
+export const MAX_TOOL_READ_CHARS = 12_000;
+
 export type VLResourceType =
   | "pdf"
   | "audio"
@@ -189,9 +191,34 @@ export interface VLSearchResult {
   startOffset?: number;
   endOffset?: number;
   charCount?: number;
+  headingPath?: string;
   evidenceScore?: number;
   whyMatched?: string;
   rrfScore?: number;
+}
+
+export interface VLResourceOutlineSection {
+  level: number;
+  title: string;
+  headingPath: string;
+  startLine: number;
+  endLine: number;
+  charCount: number;
+  startOffset?: number;
+  endOffset?: number;
+  timeMs?: number;
+}
+
+export interface VLResourceOutlineItem {
+  resourceId: number;
+  resourceName: string;
+  resourceType: string;
+  totalLines: number;
+  totalChars: number;
+  mode: "headings" | "transcript" | "segments";
+  sections: VLResourceOutlineSection[];
+  truncated?: boolean;
+  nextSection?: number;
 }
 
 export interface VLSearchParams {

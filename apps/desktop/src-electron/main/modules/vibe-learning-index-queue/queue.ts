@@ -510,18 +510,7 @@ export async function processTask(manager: VibeLearningIndexQueue, task: IndexTa
 
       log.info(`[VibeLearningIndexQueue] Generating embedding for resource ${resourceId}`);
 
-      // 从文件读取 markdown 内容
-      if (!markdownContent && markdownPath) {
-        const absolutePath = getAbsoluteMarkdownPath(markdownPath, mainDbName);
-        markdownContent = await fs.readFile(absolutePath, "utf-8");
-      }
-
-      if (!markdownContent) {
-        throw new Error("No markdown content for embedding");
-      }
-
-      // 仅生成 embedding
-      await manager.createEmbeddingOnly(mainDbName, projectId, resourceId, markdownContent, task);
+      await manager.createEmbeddingOnly(mainDbName, projectId, resourceId, task);
 
       log.info(`[VibeLearningIndexQueue] Generated embedding for resource ${resourceId}`);
     }

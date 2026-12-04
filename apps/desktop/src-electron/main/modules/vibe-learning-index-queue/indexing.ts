@@ -2,32 +2,61 @@ import log from "electron-log";
 import { Jieba } from "@node-rs/jieba";
 import { dict } from "@node-rs/jieba/dict";
 import embeddingService from "../embedding-service";
-import { smartChunk, smartChunkWithRanges } from "../../utils/smart-chunk";
+import databaseModule from "../database";
+import VibeLearningResourceTable from "../tables/vibe-learning-resource";
+import { smartChunkWithRanges, VL_INDEX_CHUNK_OPTIONS } from "../../utils/smart-chunk";
+import { extractMarkdownOutline } from "../../utils/markdown-outline";
 import vibeLearningDBManager from "../vibe-learning-db";
 import { assertIndexCreated } from "../vibe-learning-resource-read-utils";
 import type { VibeLearningIndexQueue } from "./index";
 import { toEmbeddingTarget, type IndexTask } from "./types";
 
 const jieba = Jieba.withDict(dict);
+type IndexingHost = Pick<
+  VibeLearningIndexQueue,
+  "getEmbeddingConfig" | "throwIfTaskStale" | "sendStatusWithProgress"
+>;
+
+function resolveResourceName(
+  mainDbName: string,
+  resourceId: number,
+  task?: { resourceName?: string }
+): string {
+  if (task?.resourceName?.trim()) return task.resourceName.trim();
+  const db = databaseModule.getDatabase(mainDbName);
+  if (!db) return "";
+  return VibeLearningResourceTable.getResourceById(db, resourceId)?.name ?? "";
+}
+
+/** 构造带文档名与章节路径前缀的索引文本（仅用于 FTS / Embedding，不改变展示原文与偏移） */
+export function buildContextualChunkText(
+  resourceName: string,
+  headingPath: string | undefined,
+  chunkText: string
+): string {
+  const cleanName = resourceName.trim().replace(/\.[^.]+$/, "");
+  const contextPath = [cleanName, headingPath?.trim()].filter(Boolean).join(" > ");
+  return contextPath ? `[${contextPath}]\n${chunkText}` : chunkText;
+}
 
 export async function createIndex(
-  manager: VibeLearningIndexQueue,
+  manager: IndexingHost,
   mainDbName: string,
   projectId: number,
   resourceId: number,
   content: string,
-  task?: Pick<IndexTask, "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId">
+  task?: Pick<
+    IndexTask,
+    "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId"
+  > & { resourceName?: string }
 ): Promise<void> {
   if (task) {
     manager.throwIfTaskStale(task, "create_index_start");
   }
 
-  const chunks = smartChunkWithRanges(content, {
-    minLength: 1000,
-    maxLength: 2000,
-    overlap: 0,
-    splitter: "sentence",
-  });
+  const chunks = smartChunkWithRanges(content, VL_INDEX_CHUNK_OPTIONS);
+  const outline = extractMarkdownOutline(content);
+  const resourceName = resolveResourceName(mainDbName, resourceId, task);
 
   const embeddingConfig = await manager.getEmbeddingConfig();
 
@@ -42,6 +71,7 @@ export async function createIndex(
     startOffset?: number;
     endOffset?: number;
     charCount?: number;
+    headingPath?: string;
   }> = [];
 
   // 如果有 embedding 配置，批量生成向量
@@ -58,7 +88,9 @@ export async function createIndex(
       }
 
       const batchChunks = chunks.slice(i, i + batchSize);
-      const batchTexts = batchChunks.map(chunk => chunk.text);
+      const batchTexts = batchChunks.map(chunk =>
+        buildContextualChunkText(resourceName, chunk.headingPath, chunk.text)
+      );
       let batchSuccess = false;
 
       for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -82,7 +114,8 @@ export async function createIndex(
           for (let j = 0; j < batchChunks.length; j++) {
             const chunk = batchChunks[j];
             const chunkText = chunk.text;
-            const segmented = jieba.cutForSearch(chunkText, true).join(" ");
+            const contextualText = batchTexts[j];
+            const segmented = jieba.cutForSearch(contextualText, true).join(" ");
             processedChunks.push({
               text: segmented,
               original: chunkText,
@@ -94,6 +127,7 @@ export async function createIndex(
               startOffset: chunk.startOffset,
               endOffset: chunk.endOffset,
               charCount: chunk.charCount,
+              headingPath: chunk.headingPath,
             });
           }
           batchSuccess = true;
@@ -112,7 +146,8 @@ export async function createIndex(
         for (let j = 0; j < batchChunks.length; j++) {
           const chunk = batchChunks[j];
           const chunkText = chunk.text;
-          const segmented = jieba.cutForSearch(chunkText, true).join(" ");
+          const contextualText = batchTexts[j];
+          const segmented = jieba.cutForSearch(contextualText, true).join(" ");
           processedChunks.push({
             text: segmented,
             original: chunkText,
@@ -124,6 +159,7 @@ export async function createIndex(
             startOffset: chunk.startOffset,
             endOffset: chunk.endOffset,
             charCount: chunk.charCount,
+            headingPath: chunk.headingPath,
           });
         }
       }
@@ -134,7 +170,8 @@ export async function createIndex(
     // 没有 embedding 配置，只创建 FTS 索引
     for (const chunk of chunks) {
       const chunkText = chunk.text;
-      const segmented = jieba.cutForSearch(chunkText, true).join(" ");
+      const contextualText = buildContextualChunkText(resourceName, chunk.headingPath, chunkText);
+      const segmented = jieba.cutForSearch(contextualText, true).join(" ");
       processedChunks.push({
         text: segmented,
         original: chunkText,
@@ -146,6 +183,7 @@ export async function createIndex(
         startOffset: chunk.startOffset,
         endOffset: chunk.endOffset,
         charCount: chunk.charCount,
+        headingPath: chunk.headingPath,
       });
     }
   }
@@ -160,18 +198,22 @@ export async function createIndex(
     projectId,
     resourceId,
     content,
-    processedChunks
+    processedChunks,
+    0,
+    outline
   );
   assertIndexCreated(indexCreated, resourceId);
 }
 
 export async function createEmbeddingOnly(
-  manager: VibeLearningIndexQueue,
+  manager: IndexingHost,
   mainDbName: string,
   projectId: number,
   resourceId: number,
-  content: string,
-  task?: Pick<IndexTask, "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId">
+  task?: Pick<
+    IndexTask,
+    "resourceId" | "generation" | "superseded" | "mainDbName" | "connectionId"
+  > & { resourceName?: string }
 ): Promise<void> {
   if (task) {
     manager.throwIfTaskStale(task, "embedding_only_start");
@@ -185,17 +227,14 @@ export async function createEmbeddingOnly(
     return;
   }
 
-  // 分块
-  const chunks = smartChunk(content, {
-    minLength: 1000,
-    maxLength: 2000,
-    overlap: 0,
-    splitter: "sentence",
-  });
+  const resourceName = resolveResourceName(mainDbName, resourceId, task);
+  // 补向量沿用已持久化的块及编号，旧索引只在完整重索引时升级切块策略。
+  const chunks = vibeLearningDBManager.getIndexedChunks(mainDbName, projectId, resourceId);
+  if (chunks.length === 0) throw new Error("资料没有可用的正文索引，请重新索引");
 
   log.info(`[VibeLearningIndexQueue] Generating embeddings only for ${chunks.length} chunks`);
 
-  const processedChunks: Array<{ text: string; embedding: number[] }> = [];
+  const processedChunks: Array<{ chunkIndex: number; text: string; embedding: number[] }> = [];
 
   // 批量处理，每批最多重试 3 次
   const batchSize = embeddingConfig.batchSize || 8;
@@ -228,16 +267,19 @@ export async function createEmbeddingOnly(
 
         const embeddings = await embeddingService.embedTexts(
           toEmbeddingTarget(embeddingConfig),
-          batchChunks,
+          batchChunks.map(chunk =>
+            buildContextualChunkText(resourceName, chunk.headingPath, chunk.text)
+          ),
           { databaseName: mainDbName, task: "vibe-learning-index" }
         );
 
         for (let j = 0; j < batchChunks.length; j++) {
-          const chunkText = batchChunks[j];
+          const chunk = batchChunks[j];
           const embedding = embeddings[j];
-          if (embedding) {
+          if (embedding && embedding.length > 0) {
             processedChunks.push({
-              text: chunkText,
+              chunkIndex: chunk.chunkIndex,
+              text: buildContextualChunkText(resourceName, chunk.headingPath, chunk.text),
               embedding,
             });
           }
@@ -274,7 +316,13 @@ export async function createEmbeddingOnly(
     manager.throwIfTaskStale(task, "embedding_only_commit");
   }
 
-  vibeLearningDBManager.addEmbeddingsOnly(mainDbName, projectId, resourceId, processedChunks);
+  if (processedChunks.length !== chunks.length) {
+    throw new Error("部分正文向量生成失败，原索引已保留，请重试");
+  }
+  assertIndexCreated(
+    vibeLearningDBManager.addEmbeddingsOnly(mainDbName, projectId, resourceId, processedChunks),
+    resourceId
+  );
 
   log.info(`[VibeLearningIndexQueue] Added embeddings for resource ${resourceId}`);
 }

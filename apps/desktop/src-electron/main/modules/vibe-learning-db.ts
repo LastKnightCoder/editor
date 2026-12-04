@@ -17,6 +17,7 @@ import { loadSqliteVecExtension } from "../utils/sqlite-vec-loader";
 import { Module } from "../types/module";
 import { ensureIndexDbDir, getIndexDbDir, normalizeMainDbBase } from "./utils/index-db-storage";
 import { resolveEmbeddingConfig } from "../utils/embedding-config";
+import type { MarkdownOutlineResult } from "../utils/markdown-outline";
 
 class VibeLearningDBManager implements Module {
   name: string;
@@ -129,7 +130,25 @@ class VibeLearningDBManager implements Module {
         start_offset INTEGER,
         end_offset INTEGER,
         char_count INTEGER,
+        heading_path TEXT,
         PRIMARY KEY (resource_id, chunk_index)
+      )
+    `);
+
+    const metadataColumns = db.prepare("PRAGMA table_info(vl_chunk_metadata)").all() as Array<{
+      name: string;
+    }>;
+    if (!metadataColumns.some(col => col.name === "heading_path")) {
+      db.exec("ALTER TABLE vl_chunk_metadata ADD COLUMN heading_path TEXT");
+    }
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS vl_resource_outline (
+        resource_id INTEGER PRIMARY KEY,
+        total_lines INTEGER NOT NULL,
+        total_chars INTEGER NOT NULL,
+        outline_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
       )
     `);
 
@@ -357,13 +376,47 @@ class VibeLearningDBManager implements Module {
   }
 
   /**
-   * 仅添加向量索引（不影响 FTS 索引）
+   * 读取持久化块与原编号，补向量和引用补读不重新切分原文。
    */
+  getIndexedChunks(mainDbName: string, projectId: number, resourceId: number) {
+    const db = this.getDatabase(mainDbName, projectId);
+    const rows = db
+      .prepare(`
+      SELECT CAST(f.chunk_index AS INTEGER) AS chunk_index,
+        f.content AS search_content, m.display_content, m.heading_path,
+        m.chunk_start_line, m.chunk_end_line, m.start_offset, m.end_offset
+      FROM vl_content_fts f
+      LEFT JOIN vl_chunk_metadata m
+        ON m.resource_id = CAST(f.resource_id AS INTEGER)
+        AND m.chunk_index = CAST(f.chunk_index AS INTEGER)
+      WHERE f.resource_id = ? ORDER BY CAST(f.chunk_index AS INTEGER)
+    `)
+      .all(String(resourceId)) as Array<{
+      chunk_index: number;
+      search_content: string;
+      display_content: string | null;
+      heading_path: string | null;
+      chunk_start_line: number | null;
+      chunk_end_line: number | null;
+      start_offset: number | null;
+      end_offset: number | null;
+    }>;
+    return rows.map(row => ({
+      chunkIndex: row.chunk_index,
+      text: row.display_content ?? row.search_content,
+      headingPath: row.heading_path ?? undefined,
+      startLine: row.chunk_start_line ?? undefined,
+      endLine: row.chunk_end_line ?? undefined,
+      startOffset: row.start_offset ?? undefined,
+      endOffset: row.end_offset ?? undefined,
+    }));
+  }
+
   addEmbeddingsOnly(
     mainDbName: string,
     projectId: number,
     resourceId: number,
-    chunks: Array<{ text: string; embedding: number[] }>
+    chunks: Array<{ chunkIndex: number; text: string; embedding: number[] }>
   ): boolean {
     try {
       const db = this.getDatabase(mainDbName, projectId);
@@ -373,21 +426,24 @@ class VibeLearningDBManager implements Module {
       // 使用 BigInt 确保 sqlite-vec 接收到真正的整数类型
       const bigIntResourceId = BigInt(intResourceId);
 
-      // 先删除旧的向量索引
-      db.prepare("DELETE FROM vl_vec_documents WHERE resource_id = ?").run(bigIntResourceId);
-
-      // 插入新的向量索引
-      const vecStmt = db.prepare(`
+      db.transaction(() => {
+        db.prepare("DELETE FROM vl_vec_documents WHERE resource_id = ?").run(bigIntResourceId);
+        const vecStmt = db.prepare(`
         INSERT INTO vl_vec_documents (resource_id, chunk_index, content, vec_embedding)
         VALUES (?, ?, ?, vec_f32(?))
       `);
 
-      for (let i = 0; i < chunks.length; i++) {
-        const chunk = chunks[i];
-        if (chunk.embedding && chunk.embedding.length > 0) {
-          vecStmt.run(bigIntResourceId, BigInt(i), chunk.text, JSON.stringify(chunk.embedding));
+        for (const chunk of chunks) {
+          if (chunk.embedding && chunk.embedding.length > 0) {
+            vecStmt.run(
+              bigIntResourceId,
+              BigInt(chunk.chunkIndex),
+              chunk.text,
+              JSON.stringify(chunk.embedding)
+            );
+          }
         }
-      }
+      })();
 
       log.info(
         `[VibeLearningDBManager] Added embeddings for resource ${intResourceId}: ${chunks.length} chunks`
@@ -418,8 +474,10 @@ class VibeLearningDBManager implements Module {
       startOffset?: number;
       endOffset?: number;
       charCount?: number;
+      headingPath?: string;
     }>,
-    chunkIndexOffset?: number
+    chunkIndexOffset?: number,
+    outline?: MarkdownOutlineResult
   ): boolean {
     try {
       const db = this.getDatabase(mainDbName, projectId);
@@ -446,6 +504,7 @@ class VibeLearningDBManager implements Module {
           db.prepare("DELETE FROM vl_vec_documents WHERE resource_id = ?").run(bigIntResourceId);
 
           db.prepare("DELETE FROM vl_chunk_metadata WHERE resource_id = ?").run(resourceId);
+          db.prepare("DELETE FROM vl_resource_outline WHERE resource_id = ?").run(resourceId);
         }
 
         // 3. 准备插入语句
@@ -468,9 +527,10 @@ class VibeLearningDBManager implements Module {
             chunk_end_line,
             start_offset,
             end_offset,
-            char_count
+            char_count,
+            heading_path
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
 
         // 4. 插入新索引
@@ -489,7 +549,8 @@ class VibeLearningDBManager implements Module {
             chunk.chunkEndLine ?? null,
             chunk.startOffset ?? null,
             chunk.endOffset ?? null,
-            chunk.charCount ?? null
+            chunk.charCount ?? null,
+            chunk.headingPath ?? null
           );
 
           if (chunk.embedding && chunk.embedding.length > 0) {
@@ -500,6 +561,20 @@ class VibeLearningDBManager implements Module {
               JSON.stringify(chunk.embedding)
             );
           }
+        }
+
+        if (offset === 0 && outline) {
+          db.prepare(
+            `INSERT OR REPLACE INTO vl_resource_outline
+              (resource_id, total_lines, total_chars, outline_json, updated_at)
+             VALUES (?, ?, ?, ?, ?)`
+          ).run(
+            resourceId,
+            outline.totalLines,
+            outline.totalChars,
+            JSON.stringify(outline),
+            Date.now()
+          );
         }
       });
 
@@ -532,6 +607,7 @@ class VibeLearningDBManager implements Module {
       db.prepare("DELETE FROM vl_content_fts WHERE resource_id = ?").run(String(intResourceId));
       db.prepare("DELETE FROM vl_chunk_metadata WHERE resource_id = ?").run(intResourceId);
       db.prepare("DELETE FROM vl_vec_documents WHERE resource_id = ?").run(bigIntResourceId);
+      db.prepare("DELETE FROM vl_resource_outline WHERE resource_id = ?").run(intResourceId);
 
       log.info(`[VibeLearningDBManager] Removed index for resource ${intResourceId}`);
       return true;
@@ -601,6 +677,82 @@ class VibeLearningDBManager implements Module {
     }
   }
 
+  upsertResourceOutline(
+    mainDbName: string,
+    projectId: number,
+    resourceId: number,
+    outline: MarkdownOutlineResult,
+    expectedSerialized: string | null
+  ): boolean {
+    try {
+      const db = this.getDatabase(mainDbName, projectId);
+      const values = [outline.totalLines, outline.totalChars, JSON.stringify(outline), Date.now()];
+      const statement = db.prepare(
+        expectedSerialized === null
+          ? `INSERT INTO vl_resource_outline
+             (resource_id, total_lines, total_chars, outline_json, updated_at)
+           VALUES (?, ?, ?, ?, ?) ON CONFLICT(resource_id) DO NOTHING`
+          : `UPDATE vl_resource_outline SET
+             total_lines = ?, total_chars = ?, outline_json = ?, updated_at = ?
+           WHERE resource_id = ? AND outline_json = ?`
+      );
+      const result =
+        expectedSerialized === null
+          ? statement.run(Math.floor(resourceId), ...values)
+          : statement.run(...values, Math.floor(resourceId), expectedSerialized);
+      return result.changes > 0;
+    } catch (error) {
+      log.error(`[VibeLearningDBManager] Error upserting resource outline: ${error}`);
+      return false;
+    }
+  }
+
+  getResourceOutlines(
+    mainDbName: string,
+    projectId: number,
+    resourceIds?: number[]
+  ): Map<number, { outline: MarkdownOutlineResult | null; serialized: string }> {
+    const map = new Map<number, { outline: MarkdownOutlineResult | null; serialized: string }>();
+    try {
+      if (resourceIds && resourceIds.length === 0) return map;
+      const db = this.getDatabase(mainDbName, projectId);
+      const scopedIds = resourceIds
+        ? Array.from(new Set(resourceIds.filter(id => Number.isInteger(id) && id > 0)))
+        : null;
+      if (scopedIds && scopedIds.length === 0) return map;
+
+      const rows = (
+        scopedIds
+          ? db
+              .prepare(
+                `SELECT resource_id, outline_json FROM vl_resource_outline WHERE resource_id IN (${scopedIds
+                  .map(() => "?")
+                  .join(", ")})`
+              )
+              .all(...scopedIds)
+          : db.prepare("SELECT resource_id, outline_json FROM vl_resource_outline").all()
+      ) as Array<{ resource_id: number; outline_json: string }>;
+
+      for (const row of rows) {
+        try {
+          const parsed = JSON.parse(row.outline_json) as MarkdownOutlineResult;
+          if (parsed && Array.isArray(parsed.sections)) {
+            map.set(row.resource_id, { outline: parsed, serialized: row.outline_json });
+          } else {
+            map.set(row.resource_id, { outline: null, serialized: row.outline_json });
+          }
+        } catch {
+          map.set(row.resource_id, { outline: null, serialized: row.outline_json });
+          log.warn(`[VibeLearningDBManager] Invalid outline cache for resource ${row.resource_id}`);
+        }
+      }
+      return map;
+    } catch (error) {
+      log.error(`[VibeLearningDBManager] Error getting resource outlines: ${error}`);
+      return map;
+    }
+  }
+
   getChunkMetadata(
     mainDbName: string,
     projectId: number,
@@ -614,6 +766,7 @@ class VibeLearningDBManager implements Module {
     startOffset?: number;
     endOffset?: number;
     charCount?: number;
+    headingPath?: string;
   } | null {
     try {
       const db = this.getDatabase(mainDbName, projectId);
@@ -631,6 +784,7 @@ class VibeLearningDBManager implements Module {
         startOffset: row.start_offset ?? undefined,
         endOffset: row.end_offset ?? undefined,
         charCount: row.char_count ?? undefined,
+        headingPath: row.heading_path ?? undefined,
       };
     } catch (error) {
       log.error(`[VibeLearningDBManager] Error getting chunk metadata: ${error}`);
@@ -650,11 +804,12 @@ class VibeLearningDBManager implements Module {
         start_offset?: number | null;
         end_offset?: number | null;
         char_count?: number | null;
+        heading_path?: string | null;
       }
     | undefined {
     return db
       .prepare(
-        `SELECT search_content, display_content, chunk_start_line, chunk_end_line, start_offset, end_offset, char_count
+        `SELECT search_content, display_content, chunk_start_line, chunk_end_line, start_offset, end_offset, char_count, heading_path
          FROM vl_chunk_metadata
          WHERE resource_id = ? AND chunk_index = ?`
       )
@@ -667,6 +822,7 @@ class VibeLearningDBManager implements Module {
           start_offset: number | null;
           end_offset: number | null;
           char_count: number | null;
+          heading_path: string | null;
         }
       | undefined;
   }

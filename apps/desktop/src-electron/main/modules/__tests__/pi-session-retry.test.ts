@@ -74,6 +74,33 @@ async function setup() {
 }
 
 describe("失败重试不产生分支", () => {
+  it("重试接收当前隐藏上下文，重开 JSONL 后原问题与附件仍保持干净", async () => {
+    const { session, faux, file, entryId } = await setup();
+    const context = "<notebook_context>当前仅勾选 B</notebook_context>";
+    faux.setResponses([
+      modelContext => {
+        const messages = modelContext.messages.filter(message => message.role !== "system");
+        expect(JSON.stringify(messages.at(-1)?.content)).toContain(context);
+        expect(
+          messages.filter(message => JSON.stringify(message.content).includes(context))
+        ).toHaveLength(1);
+        return fauxAssistantMessage([fauxText("基于 B 作答")]);
+      },
+    ]);
+    await retryHostSession(
+      session,
+      { entryId },
+      "固定系统提示",
+      new AbortController().signal,
+      context
+    );
+    const messages = piEntriesToDesktopMessages(transcriptOf(SessionManager.open(file)));
+    expect(messages.map(message => message.role)).toEqual(["user", "assistant"]);
+    expect(messages[0]?.piEntryIds).toEqual([entryId]);
+    expect(messages[0]?.content).toContainEqual({ type: "text", text: "原问题" });
+    expect(JSON.stringify(messages)).not.toContain("notebook_context");
+  });
+
   it("首轮只有已落盘的提问时仍能重试，保留原问题与附件", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pi-first-retry-"));
     dirs.push(dir);

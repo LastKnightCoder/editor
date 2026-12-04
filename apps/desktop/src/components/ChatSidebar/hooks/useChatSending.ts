@@ -71,6 +71,7 @@ interface ChatSendingOptions {
   prepareUserContent?: (content: MessageContentItem[]) => MessageContentItem[];
   beforeSubmitUserMessage?: (content: MessageContentItem[]) => boolean;
   onUserContentSubmitted?: (content: MessageContentItem[], accepted: boolean) => void;
+  getTurnContext?: () => string | null | undefined;
   skills: Skill[];
   thinkingLevel: PiThinkingLevel;
   getConversationKey: (chatId: string) => string;
@@ -111,6 +112,7 @@ export function useChatSending({
   prepareUserContent,
   beforeSubmitUserMessage,
   onUserContentSubmitted,
+  getTurnContext,
   skills,
   thinkingLevel,
   getConversationKey,
@@ -260,6 +262,9 @@ export function useChatSending({
         const { promptText, images } = options?.retryMessage?.piEntryIds?.length
           ? { promptText: "", images: [] }
           : await buildPromptPayload(contentItems as MessageContentItem[]);
+        const turnContext = getTurnContext?.()?.trim() ?? "";
+        const finalPromptText =
+          turnContext && promptText ? `${turnContext}\n\n${promptText}` : turnContext || promptText;
         const display = toPromptDisplay(persistedRequestMessage);
 
         const retry = options?.retryMessage
@@ -269,7 +274,7 @@ export function useChatSending({
             }
           : undefined;
         const submitPrompt = () =>
-          piSessionPrompt(sessionId, promptText, images, display, retry, options?.onAccepted);
+          piSessionPrompt(sessionId, finalPromptText, images, display, retry, options?.onAccepted);
         let promptOutcome = await submitPrompt();
         let requestTimedOut = false;
         // 停止后立即发送（pi 仍在收尾）会被拒：等该会话沉淀事件后自动提交，15s 兜底放弃

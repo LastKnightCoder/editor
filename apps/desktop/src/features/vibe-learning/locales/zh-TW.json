@@ -514,6 +514,7 @@
   "citation.querySummary": "查閱了資料 · 命中 {{amount}} 處",
   "citation.queryReading": "讀取了原文片段",
   "citation.queryListed": "查看了資料清單（{{amount}} 份）",
+  "citation.queryOutlined": "查看了資料目錄（{{amount}} 份）",
   "citation.scopeMismatch": "請在引用所屬的資料庫中開啟原資料",
   "citation.unavailable": "暫時無法定位此引用，請開啟資料查看原文",
   "citation.external": "此資料暫時無法在閱讀區定位，將開啟原始檔案"

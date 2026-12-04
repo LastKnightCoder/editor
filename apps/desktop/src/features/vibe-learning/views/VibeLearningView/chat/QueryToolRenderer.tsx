@@ -60,6 +60,7 @@ function parseQueryPayload(raw: string | undefined): {
   databaseName: string;
   hits: QueryHit[];
   listCount?: number;
+  outlineCount?: number;
   isRead?: boolean;
 } | null {
   if (!raw) return null;
@@ -122,6 +123,9 @@ function parseQueryPayload(raw: string | undefined): {
       pushHit(extractHit(parsed, origin));
       return { databaseName, projectId, hits, isRead: true };
     }
+    if (Array.isArray(parsed.outlines)) {
+      return { databaseName, projectId, hits: [], outlineCount: parsed.outlines.length };
+    }
     if (Array.isArray(parsed.resources)) {
       return { databaseName, projectId, hits: [], listCount: parsed.resources.length };
     }
@@ -146,11 +150,13 @@ const VLQueryToolRenderer = ({ execution, renderDefault }: ToolCallCustomRendere
   if (!parsed) return renderDefault();
 
   const summary =
-    parsed.listCount !== undefined
-      ? notebookCount("citation.queryListed", parsed.listCount)
-      : parsed.isRead && parsed.hits.length <= 1
-        ? t("citation.queryReading")
-        : notebookCount("citation.querySummary", parsed.hits.length);
+    parsed.outlineCount !== undefined
+      ? notebookCount("citation.queryOutlined", parsed.outlineCount)
+      : parsed.listCount !== undefined
+        ? notebookCount("citation.queryListed", parsed.listCount)
+        : parsed.isRead && parsed.hits.length <= 1
+          ? t("citation.queryReading")
+          : notebookCount("citation.querySummary", parsed.hits.length);
 
   const hasExpandableHits = parsed.hits.length > 0;
 

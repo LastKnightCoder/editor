@@ -526,6 +526,7 @@
   "citation.querySummary": "Searched resources · {{amount}} hits",
   "citation.queryReading": "Read source excerpt",
   "citation.queryListed": "Listed {{amount}} resources",
+  "citation.queryOutlined": "Inspected {{amount}} resource outlines",
   "citation.scopeMismatch": "Open this source in its original library",
   "citation.unavailable": "This citation cannot be located right now. Open the source to read it.",
   "citation.external": "This source cannot be located in the reader. Opening the original file."

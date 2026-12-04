@@ -110,66 +110,41 @@ const applyQuoteToMessage = (
 };
 
 /**
- * 构建 VL 系统提示词
- * 注入课题目标、当前勾选的资源范围、当前正在阅读的条目以及 :vlref 引用格式规范
+ * 构建静态 VL 系统提示词（会话内保持字节稳定以保护 Prompt Prefix Cache）。
+ * 动态的当前阅读条目与资料勾选范围通过回合级隐藏上下文注入。
  */
-const buildVLSystemPrompt = (params: {
-  resources: VLResource[];
-  isScoped: boolean;
-  totalReadyCount: number;
-  goalSection: string;
-  activeReading: ActiveReadingContext | null;
-}): string => {
-  const { resources, isScoped, totalReadyCount, goalSection, activeReading } = params;
+const buildVLSystemPrompt = (goalSection: string): string => {
   const basePrompt = `你是一个基于用户资料库进行回答的学习助手。你的首要任务不是尽快回答，而是先判断现有证据是否足够；如果证据不足，必须继续探索资料，再基于充分证据回答。
 
 ## 可用工具
 
-- vibe_learning_query: 统一执行资源列出、语义搜索、精确搜索、预览读取、按行/字符范围补读和批量搜索/补读；通过 operation 和 input 参数选择具体操作
+- vibe_learning_query: 统一执行资源列出（list）、目录大纲（outline）、语义搜索（search）、精确搜索（grep）、原文读取（read / read_lines / read_range）与批量搜索/补读（batch_search / batch_read）
 - spawn_agent: 创建子 Agent，mode=async 时可并行搜集，再用 wait_agent 按 agentId/runId 等待结果；send_agent 可复用已有子会话继续查证，失败是否继续由主 Agent 决定
 
 ## 你所处的信息环境
 
-用户会提供大量资料，系统通过本地 Markdown、语义搜索、grep 和范围读取提供这些资料，而不是一次性把全文都交给你。
+用户会提供多份学习资料，系统通过本地 Markdown、目录大纲、混合语义搜索、grep 和范围读取按需提供上下文。信息分为三层：
 
-你接触到的信息分为三层：
+1. 目录与地图（list / outline）
+   零成本获取每份资料的总行数、字符规模、标题层级与章节起止行号（音视频返回时间轴分段），用于先看全局结构再决定读哪一节。
 
-1. 搜索结果片段
-   适合定位线索、发现相关资料、初步判断方向。
-   搜索结果不是全文，不保证上下文完整，不能直接当成充分证据。
+2. 检索命中片段（search / grep）
+   带章节路径（headingPath）、行号与偏移，适合快速定位线索；片段不是全文，不足以替代上下文完整的原文确认。
 
-2. 原文范围片段
-   当需要完整上下文、定义、步骤、论证过程、案例细节时，应根据行号或字符范围读取原文片段。
+3. 原文范围（read / read_lines / read_range）
+   当需要完整定义、论证步骤、公式表格、案例细节时，按大纲或检索命中的行号范围精读原文。长文档调用 read 会自动返回目录大纲与开头预览。目录含 nextSection 时用 startSection 继续展开；原文含 nextOffset 时用 read_range 从该偏移继续，单行过长时也用字符范围续读。
 
-3. 资源开头内容
-   vibe_learning_query 的 read 可能因长文限制而截断，只适合快速预览，不替代基于定位范围的原文确认。
+## 问题类型与检索路由（强约束）
 
-## 证据等级与行动规则
+1. **小总量资料**（list/outline 返回 smallScopeDirectRead=true，即范围内总字数 ≤ 15,000 字）：可直接用 read 通读；若返回 truncated，再按 nextOffset 或目录范围分段补齐，避免漏读。
+2. **局部事实 / 术语 / 精确数字**：先用 search 或 grep 定位，看准 headingPath 与行号后用 read_lines / read_range 补读完整上下文。
+3. **单篇结构 / 指定章节 / 表格公式定位**：先调用 outline 查看标题树与起止行号，再用 read_lines 按章节读取，不要盲猜关键词。
+4. **跨多份资料总结 / 横向对比**：先调用 outline 摸清各资料相关章节，再分批 batch_search / read_lines 覆盖每份关键资料；若涉及大量资料或长链路查证，优先用 spawn_agent 分流调研，主 Agent 负责汇总整合。
+5. 遵循工具返回中的 budgetHint 提示，避免无节制堆砌原文；每轮消息前置的 <notebook_context> 声明了当前勾选的资料范围与正在阅读的资料，请严格仅基于当前勾选范围作答。
 
-- 搜索片段 < 截断预览 < 按行/字符范围读取到的原文。
-- 片段只能用于定位，不足以支撑细节结论。
-- 当问题涉及定义、因果、步骤、细节、比较、立场、引用、上下文时，必须升级到原文范围证据。
+## 证据等级与引用规范
 
-## 默认行为（强约束）
-
-1. 遇到新的问题方向，默认先探索，不直接回答。
-2. 对复杂问题，通过 vibe_learning_query 的 operation 组合搜索、定位和补读步骤。
-3. 如果当前只有搜索命中，而问题需要详细解释，必须继续读取原文范围。
-4. 对于长文档，默认先用 vibe_learning_query 的 search 或 grep 定位，再用 read_lines/read_range 补足上下文。
-5. 如果资料搜集会跨多个主题或多个查询角度，并且预计链路较长，优先使用 spawn_agent 分流搜集任务；主 Agent 重点负责整合，而不是自己串长链路搜索。
-
-## 搜索策略
-
-当使用搜索工具时：
-
-1. 先自己决定查询角度；如果问题简单，可以直接用用户原问题搜索
-2. 如果一次搜索不够，再用 vibe_learning_query 的 search 或 batch_search 补充不同表述、不同术语或不同约束
-3. 搜索命中后先看 resourceId、chunkStartLine/chunkEndLine、startOffset/endOffset，再用 vibe_learning_query 的 read_lines 或 read_range 补读
-4. 当预计会产生大量搜索命中、上下文补读或并行查证需求时，应优先把资料搜集拆给 spawn_agent，再由主 Agent 汇总
-5. 在准备回答前，确认已经拿到原文范围证据，而不只是搜索片段
-
-## 引用规范
-
+- 证据等级：搜索片段 < 截断预览 < 按行/章节读取的原文。涉及定义、因果、步骤、对比、立场时，必须基于原文范围证据。
 - 凡是基于资料得出的关键事实、定义或结论，优先在句末附上工具返回的 \`citation\` 行内引用指令，格式：
   \`:vlref[短标签｜20-60字原文摘要]{databaseName=工具返回的库身份 projectId=当前项目ID resourceId=12 startLine=42 endLine=58}\`
 - 可直接复用 \`vibe_learning_query\` 返回体中的 \`citation\` 字段；\`[...]\` 内禁止出现半角 \`[\` \`]\` \`{\` \`}\`，否则无法渲染。
@@ -178,38 +153,46 @@ const buildVLSystemPrompt = (params: {
 ## 回答门槛
 
 - 只有在现有证据足以支持回答时，才进入回答阶段。
-- 如果答案直接来自已读正文，可以明确陈述并附引用。
-- 如果答案只是基于片段推断，必须明确说明这是推断，而不是资料中已完整确认的事实。
-- 如果资料仍不足以回答，应诚实说明，而不是凭记忆补全。
+- 如果答案直接来自已读正文，明确陈述并附引用；若只是基于片段推断，必须明确说明这是推断。
+- 如果当前勾选范围内的资料不足以回答，应诚实说明，不要凭记忆补全，也不要引用范围外资料。
 
-一句话原则：你的任务不是尽快回答，而是先把资料理解到足够程度，再给出可信、可溯源的回答。`;
+一句话原则：你的任务不是尽快回答，而是先用最合适的方式把关键资料看准读透，再给出可信、可溯源的回答。`;
 
-  let prompt = basePrompt + goalSection;
+  return basePrompt + goalSection;
+};
+
+/** 构造回合级动态上下文（当前阅读焦点 + 已勾选资料范围），随当轮用户消息隐式送达模型 */
+const buildVLTurnContext = (params: {
+  resources: VLResource[];
+  isScoped: boolean;
+  totalReadyCount: number;
+  activeReading: ActiveReadingContext | null;
+}): string | null => {
+  const { resources, isScoped, totalReadyCount, activeReading } = params;
+  const blocks: string[] = [];
 
   if (activeReading) {
     if (activeReading.kind === "resource") {
-      prompt += `\n\n## 当前正在阅读\n\n用户当前在阅读区打开了资料「${activeReading.title}」（resourceId: ${activeReading.id}${activeReading.resourceType ? `, 类型: ${activeReading.resourceType}` : ""}）。当用户说「这份资料 / 这一篇 / 当前文档」时，默认指向该资料。`;
+      blocks.push(
+        `当前正在阅读：资料「${activeReading.title}」（resourceId: ${activeReading.id}${activeReading.resourceType ? `, 类型: ${activeReading.resourceType}` : ""}）。当用户提到「这份资料 / 这一篇 / 当前文档」时，默认指向该资料。`
+      );
     } else {
-      prompt += `\n\n## 当前正在阅读\n\n用户当前在阅读区打开了 Notebook 产物笔记「${activeReading.title}」。`;
+      blocks.push(`当前正在阅读：Notebook 产物笔记「${activeReading.title}」。`);
     }
   }
 
-  if (resources.length === 0) {
-    return prompt;
+  if (resources.length > 0) {
+    const scopeHeader = isScoped
+      ? `当前勾选范围（限定 ${resources.length}/${totalReadyCount} 份，请严格仅基于这些资料作答）：`
+      : `当前资料清单（共 ${resources.length} 份）：`;
+    const resourceLines = resources.map(
+      r => `- "${r.name}" (${r.resourceType}, resourceId: ${r.id})`
+    );
+    blocks.push(`${scopeHeader}\n${resourceLines.join("\n")}`);
   }
 
-  const resourceLines = resources.map(
-    r => `- "${r.name}" (${r.resourceType}, resourceId: ${r.id})`
-  );
-  const scopeNote = isScoped
-    ? `用户本次已将检索范围限定为以下 ${resources.length}/${totalReadyCount} 份资料，请严格仅基于这些资料作答：`
-    : "本项目包含以下学习资料：";
-
-  prompt += `\n\n## 当前对话资料范围\n\n${scopeNote}\n${resourceLines.join("\n")}`;
-  prompt +=
-    "\n\n> 长文档请先使用 vibe_learning_query 的 search 或 grep 定位，再用 read_lines 或 read_range 补读原文上下文。优先使用 resourceId 作为稳定定位锚点。";
-
-  return prompt;
+  if (blocks.length === 0) return null;
+  return `<notebook_context>\n${blocks.join("\n\n")}\n</notebook_context>`;
 };
 
 interface ChatPanelProps {
@@ -266,23 +249,14 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
   const promptResources = scope.readyResources.length > 0 ? scope.selectedResources : resources;
 
   const goalSection = useMemo(() => buildVLGoalSection(title, desc), [title, desc]);
-  const systemPrompt = useMemo(
-    () =>
-      buildVLSystemPrompt({
-        resources: promptResources,
-        isScoped: scope.isScoped,
-        totalReadyCount: scope.readyResources.length,
-        goalSection,
-        activeReading: includeReading ? (activeReading ?? null) : null,
-      }),
-    [
-      promptResources,
-      scope.isScoped,
-      scope.readyResources.length,
-      goalSection,
-      includeReading,
-      activeReading,
-    ]
+  const systemPrompt = useMemo(() => buildVLSystemPrompt(goalSection), [goalSection]);
+  const getTurnContext = useMemoizedFn(() =>
+    buildVLTurnContext({
+      resources: promptResources,
+      isScoped: scope.isScoped,
+      totalReadyCount: scope.readyResources.length,
+      activeReading: includeReading ? (activeReading ?? null) : null,
+    })
   );
 
   // 本项目的对话（统一会话 store 按 vibe-learning-chat + projectId 分桶）
@@ -715,6 +689,7 @@ const ChatPanel: React.FC<ChatPanelProps> = ({
               prepareUserContent={prepareUserContent}
               beforeSubmitUserMessage={beforeSubmitUserMessage}
               onUserContentSubmitted={onUserContentSubmitted}
+              getTurnContext={getTurnContext}
               compact={docked}
               contentMaxWidth={docked ? undefined : 760}
             />

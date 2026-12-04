@@ -11,7 +11,8 @@ export async function retryHostSession(
   session: AgentSession,
   retry: PiPromptRetry,
   systemPrompt: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  turnContext = ""
 ): Promise<boolean> {
   if (session.isStreaming || session.isCompacting || session.isPreparingInput) {
     throw new Error("Agent is already processing");
@@ -40,7 +41,11 @@ export async function retryHostSession(
   // 重试沿用原轮的系统提示与工具声明，避免用自定义消息重新生成提示。
   return withHostSystemPrompt(session, systemPrompt, async () => {
     await session.sendCustomMessage(
-      { customType: "desktop-retry", content: "请重试上一条用户请求。", display: false },
+      {
+        customType: "desktop-retry",
+        content: [turnContext.trim(), "请重试上一条用户请求。"].filter(Boolean).join("\n\n"),
+        display: false,
+      },
       { triggerTurn: true }
     );
     return true;

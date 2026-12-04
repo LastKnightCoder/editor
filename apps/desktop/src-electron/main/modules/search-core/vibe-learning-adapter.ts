@@ -25,6 +25,7 @@ export interface VibeLearningSearchPayload extends Record<string, unknown> {
   startOffset?: number;
   endOffset?: number;
   charCount?: number;
+  headingPath?: string;
   rrfScore?: number;
 }
 
@@ -119,6 +120,7 @@ export function createVibeLearningAdapter(): SearchAdapter<
           startOffset: chunkMetadata?.startOffset,
           endOffset: chunkMetadata?.endOffset,
           charCount: chunkMetadata?.charCount,
+          headingPath: chunkMetadata?.headingPath,
         };
         return {
           key: `resource:${result.resourceId}:chunk:${result.chunkIndex}:vec`,
@@ -228,6 +230,7 @@ function mapFTSRowToCandidate(
     startOffset: chunkMetadata?.startOffset,
     endOffset: chunkMetadata?.endOffset,
     charCount: chunkMetadata?.charCount,
+    headingPath: chunkMetadata?.headingPath,
   };
   return {
     key: `resource:${result.resourceId}:chunk:${result.chunkIndex}:fts`,

@@ -1,5 +1,4 @@
 import { createReadStream, promises as fs } from "node:fs";
-import { createInterface } from "node:readline";
 
 /** 学习项目资料转换出的 Markdown 所在目录（相对应用数据目录），按库与项目分开 */
 export const vibeLearningMarkdownDir = (databaseName: string, projectId: number | string) =>
@@ -17,6 +16,11 @@ export interface MarkdownLineReadResult {
   endLine: number;
   totalLines: number;
   truncated: boolean;
+  startOffset: number;
+  endOffset: number;
+  partialLine: boolean;
+  nextLine?: number;
+  nextOffset?: number;
 }
 
 export interface GrepResourceInfo {
@@ -54,42 +58,78 @@ export async function readMarkdownLines(
 ): Promise<MarkdownLineReadResult> {
   const requestedStartLine = Math.max(1, Math.floor(options.startLine));
   const requestedEndLine = Math.max(requestedStartLine, Math.floor(options.endLine));
-  const selectedLines: string[] = [];
+  const selected: string[] = [];
   let totalLines = 0;
+  let offset = 0;
+  let startOffset: number | undefined;
+  let endOffset = 0;
+  let actualEndLine = requestedStartLine;
   let chars = 0;
   let truncated = false;
+  let partialLine = false;
+  let previousSeparator = "";
 
-  const rl = createInterface({
-    input: createReadStream(filePath, { encoding: "utf-8" }),
-    crlfDelay: Infinity,
-  });
-
-  for await (const line of rl) {
-    totalLines++;
-
+  const consumeLine = (raw: string) => {
+    totalLines += 1;
+    const separator = raw.endsWith("\r\n") ? "\r\n" : raw.endsWith("\n") ? "\n" : "";
+    const line = separator ? raw.slice(0, -separator.length) : raw;
     if (totalLines >= requestedStartLine && totalLines <= requestedEndLine && !truncated) {
-      const prefix = selectedLines.length > 0 ? "\n" : "";
-      const nextLength = chars + prefix.length + line.length;
-      if (nextLength > options.maxChars) {
-        const remaining = Math.max(0, options.maxChars - chars);
-        if (remaining > 0) {
-          selectedLines.push((prefix + line).slice(0, remaining));
-          chars = options.maxChars;
+      const prefix = startOffset === undefined ? "" : previousSeparator;
+      if (startOffset === undefined) {
+        startOffset = offset;
+        endOffset = offset;
+      }
+      const remaining = Math.max(0, options.maxChars - chars);
+      if (prefix.length + line.length > remaining) {
+        if (remaining > prefix.length) {
+          const text = (prefix + line).slice(0, remaining);
+          selected.push(text);
+          chars += text.length;
+          endOffset = startOffset + chars;
+          actualEndLine = totalLines;
+          partialLine = true;
         }
         truncated = true;
       } else {
-        selectedLines.push(prefix + line);
-        chars = nextLength;
+        selected.push(prefix + line);
+        chars += prefix.length + line.length;
+        endOffset = startOffset + chars;
+        actualEndLine = totalLines;
       }
     }
+    offset += raw.length;
+    previousSeparator = separator;
+  };
+
+  let pending = "";
+  for await (const chunk of createReadStream(filePath, { encoding: "utf-8" })) {
+    let searchFrom = pending.length;
+    pending += chunk;
+    let newline = pending.indexOf("\n", searchFrom);
+    while (newline >= 0) {
+      consumeLine(pending.slice(0, newline + 1));
+      pending = pending.slice(newline + 1);
+      searchFrom = 0;
+      newline = pending.indexOf("\n", searchFrom);
+    }
   }
+  if (pending || totalLines > 0) consumeLine(pending);
 
   return {
-    content: selectedLines.join(""),
+    content: selected.join(""),
     startLine: requestedStartLine,
-    endLine: Math.max(requestedStartLine, Math.min(totalLines, requestedEndLine)),
+    endLine: actualEndLine,
     totalLines,
     truncated,
+    startOffset: startOffset ?? offset,
+    endOffset: startOffset === undefined ? offset : endOffset,
+    partialLine,
+    ...(truncated
+      ? {
+          nextLine: partialLine ? actualEndLine : actualEndLine + 1,
+          nextOffset: endOffset,
+        }
+      : {}),
   };
 }
 

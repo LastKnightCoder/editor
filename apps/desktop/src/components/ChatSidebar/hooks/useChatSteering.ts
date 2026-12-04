@@ -24,6 +24,7 @@ interface ChatSteeringOptions {
   buildPromptPayload: (
     contentItems: MessageContentItem[]
   ) => ReturnType<typeof buildPiPromptPayload>;
+  getTurnContext?: () => string | null | undefined;
   editTextRef: RefObject<ChatInputAreaHandle | null>;
 }
 
@@ -35,6 +36,7 @@ export function useChatSteering({
   editingDraft,
   hiddenPromptContext,
   buildPromptPayload,
+  getTurnContext,
   editTextRef,
 }: ChatSteeringOptions) {
   const message = toast;
@@ -64,13 +66,16 @@ export function useChatSteering({
         message.warning(sidebarT("input.required"));
         return "rejected";
       }
+      const turnContext = getTurnContext?.()?.trim() ?? "";
+      const finalPromptText =
+        turnContext && promptText ? `${turnContext}\n\n${promptText}` : turnContext || promptText;
       // 先登记再发 IPC：送达事件可能先于 IPC 返回到达
       const steerId = piChatRuntime.addPendingSteer(conversationKey, {
-        text: promptText,
+        text: finalPromptText,
         content,
       });
       if (!steerId) return "rejected";
-      const outcome = await piSessionSteer(sessionId, promptText, images, {
+      const outcome = await piSessionSteer(sessionId, finalPromptText, images, {
         content,
       });
       if (outcome.ok) return "steered";

@@ -960,6 +960,7 @@ export class AgentRuntimeController {
     const session = this.require().session;
     const display = runtimeDisplay(input.display, input.text);
     const retry = runtimeRetry(input.retry);
+    const retryContext = input.text;
     const inputId =
       input.inputId === undefined
         ? (context.execution.inputId ?? randomUUID())
@@ -993,7 +994,7 @@ export class AgentRuntimeController {
           typeof input.retrySystemPrompt === "string"
             ? input.retrySystemPrompt
             : (this.promptOverride ?? ""),
-          () => retryHostSession(session, retry, "", context.signal)
+          () => retryHostSession(session, retry, "", context.signal, retryContext)
         ))
       )
         return { inputId, disposition: "handled", snapshot: this.snapshot() };

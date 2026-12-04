@@ -1,3 +1,5 @@
+import { scanMarkdownHeadings, type MarkdownHeadingPosition } from "./markdown-outline";
+
 export interface SmartChunkOptions {
   minLength?: number;
   maxLength?: number;
@@ -12,7 +14,15 @@ export interface SmartChunkRange {
   startLine: number;
   endLine: number;
   charCount: number;
+  headingPath?: string;
 }
+
+export const VL_INDEX_CHUNK_OPTIONS: SmartChunkOptions = {
+  minLength: 600,
+  maxLength: 1400,
+  overlap: 150,
+  splitter: "paragraph",
+};
 
 interface BreakPoint {
   pos: number;
@@ -29,14 +39,16 @@ const DEFAULT_MAX_LENGTH = 2000;
 const DEFAULT_WINDOW = 800;
 
 const PARAGRAPH_BREAK_PATTERNS: Array<[RegExp, number]> = [
-  [/\n#{1}(?!#)/g, 100],
-  [/\n#{2}(?!#)/g, 90],
-  [/\n#{3}(?!#)/g, 80],
-  [/\n```/g, 80],
+  [/\n(?=#{1}(?!#)\s)/g, 100],
+  [/\n(?=#{2}(?!#)\s)/g, 90],
+  [/\n(?=#{3,6}(?!#)\s)/g, 80],
+  [/\n(?=```|~~~)/g, 80],
   [/\n(?:---|\*\*\*|___)\s*\n/g, 60],
-  [/\n\n+/g, 30],
-  [/\n[-*]\s/g, 10],
-  [/\n\d+\.\s/g, 10],
+  [/\n\n+/g, 35],
+  [/[。！？!?]+(?:\s+|$)/g, 18],
+  [/[.;；]+(?:\s+|$)/g, 12],
+  [/\n(?=[-*]\s)/g, 10],
+  [/\n(?=\d+\.\s)/g, 10],
   [/\n/g, 2],
 ];
 
@@ -69,15 +81,17 @@ export function smartChunkWithRanges(
   const windowSize = Math.max(120, Math.min(DEFAULT_WINDOW, Math.floor(maxLength * 0.35)));
   const splitter = options.splitter || "paragraph";
 
+  const headings = scanMarkdownHeadings(rawContent);
+
   if (normalizedContent.length <= maxLength) {
-    return [
-      buildRangeChunk(
-        normalizedContent,
-        leadingTrimLength,
-        leadingTrimLength + normalizedContent.length,
-        rawContent
-      ),
-    ];
+    const chunk = buildRangeChunk(
+      normalizedContent,
+      leadingTrimLength,
+      leadingTrimLength + normalizedContent.length,
+      rawContent,
+      headings
+    );
+    return [chunk];
   }
 
   const breakPoints = scanBreakPoints(normalizedContent, splitter);
@@ -117,7 +131,7 @@ export function smartChunkWithRanges(
     if (chunkText) {
       const sourceStart = leadingTrimLength + charPos + trimStartOffset;
       const sourceEnd = leadingTrimLength + charPos + trimEndOffset;
-      chunks.push(buildRangeChunk(chunkText, sourceStart, sourceEnd, rawContent));
+      chunks.push(buildRangeChunk(chunkText, sourceStart, sourceEnd, rawContent, headings));
     }
 
     if (endPos >= normalizedContent.length) {
@@ -128,15 +142,51 @@ export function smartChunkWithRanges(
     charPos = nextPos > charPos ? nextPos : endPos;
   }
 
-  return mergeSmallChunks(chunks, minLength, maxLength);
+  return mergeSmallChunks(chunks, minLength, maxLength, rawContent, headings);
+}
+
+/** 选出在 [startOffset, endOffset] 内占据正文跨度最大的章节路径，避免 overlap 尾部劫持下一节的标题归属 */
+function resolveHeadingPath(
+  headings: MarkdownHeadingPosition[],
+  startOffset: number,
+  endOffset: number
+): string | undefined {
+  if (headings.length === 0) return undefined;
+  let active: MarkdownHeadingPosition | undefined;
+  const inside: MarkdownHeadingPosition[] = [];
+  for (const heading of headings) {
+    if (heading.offset <= startOffset) {
+      active = heading;
+    } else if (heading.offset < endOffset) {
+      inside.push(heading);
+    } else {
+      break;
+    }
+  }
+  if (inside.length === 0) return active?.headingPath;
+
+  let bestPath = active?.headingPath ?? inside[0].headingPath;
+  let bestSpan = active ? inside[0].offset - startOffset : 0;
+  for (let i = 0; i < inside.length; i += 1) {
+    const segStart = inside[i].offset;
+    const segEnd = i + 1 < inside.length ? inside[i + 1].offset : endOffset;
+    const span = segEnd - segStart;
+    if (span >= bestSpan) {
+      bestSpan = span;
+      bestPath = inside[i].headingPath;
+    }
+  }
+  return bestPath;
 }
 
 function buildRangeChunk(
   text: string,
   startOffset: number,
   endOffset: number,
-  source: string
+  source: string,
+  headings: MarkdownHeadingPosition[]
 ): SmartChunkRange {
+  const headingPath = resolveHeadingPath(headings, startOffset, endOffset);
   return {
     text,
     startOffset,
@@ -144,6 +194,7 @@ function buildRangeChunk(
     startLine: offsetToLine(source, startOffset),
     endLine: offsetToLine(source, endOffset),
     charCount: endOffset - startOffset,
+    ...(headingPath ? { headingPath } : {}),
   };
 }
 
@@ -246,7 +297,9 @@ function isInsideCodeFence(pos: number, codeFences: CodeFenceRegion[]): boolean 
 function mergeSmallChunks(
   chunks: SmartChunkRange[],
   minLength: number,
-  maxLength: number
+  maxLength: number,
+  source: string,
+  headings: MarkdownHeadingPosition[]
 ): SmartChunkRange[] {
   if (chunks.length <= 1) {
     return chunks;
@@ -257,16 +310,16 @@ function mergeSmallChunks(
     if (
       merged.length > 0 &&
       chunk.text.length < minLength &&
-      `${merged[merged.length - 1].text}\n\n${chunk.text}`.length <= maxLength * 1.3
+      chunk.endOffset - merged[merged.length - 1].startOffset <= maxLength * 1.3
     ) {
       const previous = merged[merged.length - 1];
-      merged[merged.length - 1] = {
-        ...previous,
-        text: `${previous.text}\n\n${chunk.text}`,
-        endOffset: chunk.endOffset,
-        endLine: chunk.endLine,
-        charCount: chunk.endOffset - previous.startOffset,
-      };
+      merged[merged.length - 1] = buildRangeChunk(
+        source.slice(previous.startOffset, chunk.endOffset),
+        previous.startOffset,
+        chunk.endOffset,
+        source,
+        headings
+      );
     } else {
       merged.push(chunk);
     }

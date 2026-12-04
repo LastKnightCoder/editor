@@ -131,6 +131,7 @@ describe("vibeLearningSearchTool", () => {
     const payload = parse(String((result as { content: string }).content));
 
     expect(electronMocks.invoke).toHaveBeenCalledWith("vl-read-resource-lines", {
+      maxChars: 12000,
       projectId: 1,
       resourceId: 1,
       mainDbName: "main.db",
@@ -160,6 +161,7 @@ describe("vibeLearningSearchTool", () => {
     const payload = parse(String((result as { content: string }).content));
 
     expect(electronMocks.invoke).toHaveBeenCalledWith("vl-read-resource-range", {
+      maxChars: 12000,
       projectId: 1,
       resourceId: 1,
       mainDbName: "main.db",
@@ -197,6 +199,7 @@ describe("vibeLearningSearchTool", () => {
     const payload = parse(String((result as { content: string }).content));
 
     expect(electronMocks.invoke).toHaveBeenCalledWith("vl-read-resource-range", {
+      maxChars: 12000,
       projectId: 1,
       resourceId: 1,
       resourceName: "Transformer 原理",
@@ -234,6 +237,7 @@ describe("vibeLearningSearchTool", () => {
     const payload = parse(String((result as { content: string }).content));
 
     expect(electronMocks.invoke).toHaveBeenCalledWith("vl-read-resource-lines", {
+      maxChars: 12000,
       projectId: 1,
       resourceId: 1,
       resourceName: "Transformer 原理",
@@ -334,6 +338,251 @@ describe("vibeLearningSearchTool", () => {
       allowedResourceIds: [10, 20],
       mainDbName: "main.db",
     });
+
+    electronMocks.invoke.mockResolvedValueOnce({
+      success: true,
+      totalChars: 4200,
+      resources: [
+        {
+          resourceId: 10,
+          resourceName: "资料A.md",
+          resourceType: "md",
+          totalLines: 80,
+          totalChars: 4200,
+          mode: "headings",
+          sections: [
+            {
+              level: 1,
+              title: "总览",
+              headingPath: "总览",
+              startLine: 1,
+              endLine: 80,
+              charCount: 4200,
+            },
+          ],
+        },
+      ],
+    });
+    const outlineRes = parse(
+      String(
+        (
+          (await tool.executor({
+            operation: "outline",
+            input: { resourceIds: [10, 99] },
+          })) as { content: string }
+        ).content
+      )
+    );
+    expect(electronMocks.invoke).toHaveBeenLastCalledWith("vl-get-resource-outlines", {
+      projectId: 1,
+      mainDbName: "main.db",
+      resourceIds: [10],
+      allowedResourceIds: [10, 20],
+      maxSections: 80,
+    });
+    expect("smallScopeDirectRead" in outlineRes).toBe(false);
+  });
+
+  it("search 返回瘦身且透传 headingPath；batch_read 受总字符预算截断", async () => {
+    electronMocks.invoke.mockResolvedValueOnce([
+      {
+        resourceId: 1,
+        resourceName: "论文.pdf",
+        content: "短",
+        displayContent: "正文内容".repeat(400),
+        searchContent: "正文 内容 ".repeat(400),
+        headingPath: "第 3 章 > 3.2 实验",
+        score: 0.9,
+        chunkIndex: 1,
+        chunkStartLine: 10,
+        chunkEndLine: 30,
+        startOffset: 100,
+        endOffset: 1700,
+      },
+    ]);
+    const searchTool = createVibeLearningSearchTool(1, "main.db");
+    const searchPayload = parse(
+      String(((await searchTool.executor({ query: "实验" })) as { content: string }).content)
+    );
+    const hit = (searchPayload.results as Array<Record<string, unknown>>)[0];
+    expect(hit.headingPath).toBe("第 3 章 > 3.2 实验");
+    expect(String(hit.content).length).toBe(1200);
+    expect(hit.truncated).toBe(true);
+    expect("searchContent" in hit).toBe(false);
+    expect("displayContent" in hit).toBe(false);
+
+    const bigText = "甲".repeat(12_000);
+    electronMocks.invoke
+      .mockResolvedValueOnce({
+        success: true,
+        resourceId: 1,
+        resourceName: "A.md",
+        startLine: 1,
+        endLine: 100,
+        totalLines: 500,
+        content: bigText,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        resourceId: 2,
+        resourceName: "B.md",
+        startLine: 1,
+        endLine: 100,
+        totalLines: 500,
+        content: bigText,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        resourceId: 3,
+        resourceName: "C.md",
+        startLine: 1,
+        endLine: 100,
+        totalLines: 500,
+        content: bigText,
+      });
+    const batchRead = createBatchReadSearchHitsTool(1, "main.db");
+    const batchPayload = parse(
+      String(
+        (
+          (await batchRead.executor({
+            hits: [
+              { resourceId: 1, lineNumber: 10 },
+              { resourceId: 2, lineNumber: 10 },
+              { resourceId: 3, lineNumber: 10 },
+            ],
+          })) as { content: string }
+        ).content
+      )
+    );
+    expect(batchPayload.budgetTruncated).toBe(true);
+    expect(batchPayload.omittedCount).toBe(1);
+    const contexts = batchPayload.contexts as Array<{ content?: string }>;
+    expect(contexts).toHaveLength(2);
+    expect(
+      (contexts[0].content?.length ?? 0) + (contexts[1].content?.length ?? 0)
+    ).toBeLessThanOrEqual(20_000);
+  });
+
+  it("批量截断后的引用范围对应实际正文，保留字符和行的续读位置", async () => {
+    const source = "rowxxxxxxxx\n".repeat(1000);
+    electronMocks.invoke.mockImplementation(async (_channel, params) => ({
+      success: true,
+      resourceId: params.resourceId,
+      resourceName: "资料",
+      content: source,
+      startLine: 1,
+      endLine: 1000,
+      startOffset: 100,
+      endOffset: 12100,
+    }));
+    const tool = createUnifiedVibeLearningTool(1, "main.db");
+    const result = await tool.executor({
+      operation: "batch_read",
+      input: {
+        hits: [
+          { resourceId: 1, lineNumber: 1 },
+          { resourceId: 2, lineNumber: 1 },
+        ],
+      },
+    });
+    if (!result || typeof result !== "object") throw new Error("工具未返回正文");
+    const payload = parse(result.content);
+    const contexts = payload.contexts as Array<{
+      content: string;
+      startOffset: number;
+      endOffset: number;
+      nextOffset?: number;
+      endLine: number;
+      partialLine?: boolean;
+      citation: string;
+    }>;
+    expect(contexts.reduce((sum, item) => sum + item.content.length, 0)).toBeLessThanOrEqual(20000);
+    for (const item of contexts) {
+      expect(item.content).toBe(source.slice(item.startOffset - 100, item.endOffset - 100));
+    }
+    expect(contexts[1]).toMatchObject({
+      endLine: 667,
+      partialLine: true,
+      endOffset: 8100,
+      nextOffset: 8100,
+    });
+    expect(contexts[1]?.citation).toContain("endOffset=8100");
+  });
+
+  it("统计不完整时不把已读小资料误报为整个范围适合通读", async () => {
+    electronMocks.invoke.mockImplementation(async channel =>
+      channel === "vl-get-resources-by-project"
+        ? [
+            { id: 1, name: "短文" },
+            { id: 2, name: "大资料" },
+          ]
+        : {
+            success: true,
+            totalChars: 1000,
+            resources: [{ resourceId: 1, totalChars: 1000, totalLines: 1 }],
+          }
+    );
+    const tool = createUnifiedVibeLearningTool(1, "main.db", { allowedResourceIds: [1, 2] });
+    const result = await tool.executor({ operation: "list" });
+    if (!result || typeof result !== "object") throw new Error("工具没有结果");
+    const payload = parse(result.content);
+    expect(payload.statsComplete).toBe(false);
+    expect("smallScopeDirectRead" in payload).toBe(false);
+    expect("totalChars" in payload).toBe(false);
+  });
+
+  it("每次返回的字符统计独立于聊天、并发调用和工具重注册", async () => {
+    electronMocks.invoke.mockResolvedValue({
+      success: true,
+      resourceId: 1,
+      content: "已确认的证据",
+    });
+    const tool = createUnifiedVibeLearningTool(1, "main.db");
+    const calls = [tool, tool, createUnifiedVibeLearningTool(1, "main.db")].map((entry, index) =>
+      entry.executor(
+        { operation: "read", input: { resourceId: 1 } },
+        {
+          toolCallId: String(index),
+          toolName: "vibe_learning_query",
+          source: "test",
+          conversationKey: index === 1 ? "chat-b" : "chat-a",
+        }
+      )
+    );
+    for (const result of await Promise.all(calls)) {
+      if (!result || typeof result !== "object") throw new Error("工具没有结果");
+      const payload = parse(result.content);
+      expect(payload.returnedChars).toBe(result.content.length);
+      expect("budgetHint" in payload).toBe(false);
+    }
+  });
+
+  it("大批搜索提示收拢证据，后续小结果不会继承提醒或累计计数", async () => {
+    electronMocks.invoke.mockImplementation(async channel =>
+      channel === "vl-search-content"
+        ? Array.from({ length: 8 }, (_, index) => ({
+            resourceId: index + 1,
+            resourceName: "资料",
+            content: "甲".repeat(1200),
+            score: 1,
+          }))
+        : { success: true, resourceId: 1, content: "短证据" }
+    );
+    const tool = createUnifiedVibeLearningTool(1, "main.db");
+    const large = await tool.executor({
+      operation: "batch_search",
+      input: {
+        queries: ["角度一", "角度二", "角度三"].map(query => ({ query })),
+        limitPerQuery: 8,
+      },
+    });
+    if (!large || typeof large !== "object") throw new Error("搜索没有结果");
+    expect(typeof parse(large.content).budgetHint).toBe("string");
+    expect(parse(large.content).returnedChars).toBe(large.content.length);
+    const small = await tool.executor({ operation: "read", input: { resourceId: 1 } });
+    if (!small || typeof small !== "object") throw new Error("读取没有结果");
+    expect("budgetHint" in parse(small.content)).toBe(false);
+    expect(parse(small.content).returnedChars).toBe(small.content.length);
   });
 });
 

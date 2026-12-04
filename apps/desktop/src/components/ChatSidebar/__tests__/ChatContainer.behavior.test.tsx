@@ -347,6 +347,7 @@ interface MountOptions {
   prepareUserContent?: (content: MessageContentItem[]) => MessageContentItem[];
   beforeSubmitUserMessage?: (content: MessageContentItem[]) => boolean;
   onUserContentSubmitted?: (content: MessageContentItem[], accepted: boolean) => void;
+  getTurnContext?: () => string | null | undefined;
 }
 
 let host: HTMLDivElement;
@@ -372,6 +373,7 @@ const mountChat = (options: MountOptions) => {
             beforeSubmitUserMessage={options.beforeSubmitUserMessage}
             queueBlocked={options.queueBlocked}
             onUserContentSubmitted={options.onUserContentSubmitted}
+            getTurnContext={options.getTurnContext}
             currentChat={options.chat}
             isDark={false}
             markdownComponents={{}}
@@ -1306,4 +1308,140 @@ it("内容准备取消时既不发送也不消费待发引用", async () => {
   expect(await send(handle, "问题")).toBe(false);
   expect(callsOf("pi-session:prompt")).toHaveLength(0);
   expect(receipt).not.toHaveBeenCalled();
+});
+
+describe("Notebook 回合上下文", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  const flushContextTimers = async () => {
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+  };
+  const renderContextChat = async (options: MountOptions) => {
+    const mounted = mountChat(options);
+    await act(async () => {
+      root.render(<mounted.Harness />);
+    });
+    await flushContextTimers();
+    return mounted;
+  };
+
+  it("getTurnContext 仅附加到发给模型的 promptText，不污染用户展示气泡", async () => {
+    const { handle } = await renderContextChat({
+      chat: draftChat("notebook-turn-context"),
+      getTurnContext: () => "<notebook_context>\n当前正在阅读：Raft论文\n</notebook_context>",
+    });
+    expect(await send(handle, "选举超时如何设置？")).toBe(true);
+    const payload = promptPayloads()[0];
+    expect(payload?.text).toBe(
+      "<notebook_context>\n当前正在阅读：Raft论文\n</notebook_context>\n\n选举超时如何设置？"
+    );
+    expect(payload?.display?.content).toEqual([{ type: "text", text: "选举超时如何设置？" }]);
+  });
+
+  it("带阅读上下文的插话只送达一次，气泡和待发队列保持干净", async () => {
+    const chat = draftChat("notebook-steer-context");
+    const context = "<notebook_context>当前阅读 A</notebook_context>";
+    const { handle } = await renderContextChat({ chat, getTurnContext: () => context });
+    await send(handle, "第一问");
+    const sessionId = createdSessionId();
+    emitPiEvent(sessionId, { type: "agent_start" });
+    emitPiEvent(sessionId, {
+      type: "message_start",
+      message: { role: "user", content: text(`${context}\n\n第一问`) },
+    });
+    act(() => handle.current?.setInputValue("插话问题"));
+    await clickStub('[aria-label="stub-steer"]');
+    const delivered = callsOf("pi-session:steer")[0]?.args[0]?.text;
+    expect(delivered).toBe(`${context}\n\n插话问题`);
+    emitPiEvent(sessionId, {
+      type: "message_start",
+      message: { role: "user", content: text(delivered) },
+    });
+    const key = chatSessionKey("main-chat", chat.id);
+    expect(piChatRuntime.listPendingSteers(key)).toEqual([]);
+    expect(useChatSessionStore.getState().opened[chat.id]?.messages.at(-2)?.content).toEqual(
+      text("插话问题")
+    );
+    emitPiEvent(sessionId, { type: "agent_settled" });
+    await flushContextTimers();
+    expect(piChatRuntime.listQueue(key)).toEqual([]);
+    expect(promptPayloads()).toHaveLength(1);
+  });
+
+  it("失败问题原位重试时附带当前阅读范围，原用户展示内容不变", async () => {
+    const chat = savedChat("notebook-retry-context", [userMessage("这篇的结论", ["u1"])]);
+    seedSessionRow(chat);
+    let context = "<notebook_context>A</notebook_context>";
+    await renderContextChat({ chat, getTurnContext: () => context });
+    context = "<notebook_context>B</notebook_context>";
+    await clickStub('[aria-label="stub-regen-0"]');
+    const payload = promptPayloads()[0];
+    expect(payload?.retry).toMatchObject({ entryId: "u1" });
+    expect(payload?.text).toBe(context);
+    expect(payload?.display?.content).toEqual(text("这篇的结论"));
+  });
+
+  it("队列实际发送时取当前上下文，纯图片也保留独立展示内容", async () => {
+    useSettingStore.setState(state => ({
+      setting: {
+        ...state.setting,
+        llmProviders: state.setting.llmProviders.map(provider => ({
+          ...provider,
+          models: provider.models.map(model => ({
+            ...model,
+            input: [...model.input, "image" as const],
+          })),
+        })),
+      },
+    }));
+    const chat = draftChat("notebook-queue-context");
+    let context = "<notebook_context>A</notebook_context>";
+    const { handle } = await renderContextChat({ chat, getTurnContext: () => context });
+    await send(handle, "第一问");
+    const sessionId = createdSessionId();
+    emitPiEvent(sessionId, { type: "agent_start" });
+    await send(handle, "排队追问");
+    context = "<notebook_context>B</notebook_context>";
+    emitPiEvent(sessionId, { type: "agent_settled" });
+    await flushContextTimers();
+    expect(promptPayloads()[1]?.text).toBe(`${context}\n\n排队追问`);
+    emitPiEvent(sessionId, { type: "agent_settled" });
+    await flushContextTimers();
+    const image: MessageContentItem = { type: "image", image: "data:image/png;base64,AQ==" };
+    await act(async () => {
+      await handle.current?.sendUserMessage([image]);
+    });
+    const imagePayload = promptPayloads().at(-1);
+    expect(imagePayload?.text).toBe(context);
+    expect(imagePayload?.images).toHaveLength(1);
+    expect(imagePayload?.display?.content).toEqual([image]);
+  });
+
+  it.each(["edit", "regenerate"])("%s 重新构造问题时只附带一份当前上下文", async operation => {
+    const chat = savedChat(`notebook-${operation}-context`, [
+      userMessage("原问题", ["u1"]),
+      assistantMessage("原回答", ["a1"]),
+    ]);
+    seedSessionRow(chat);
+    const context = "<notebook_context>当前阅读 B</notebook_context>";
+    const { handle } = await renderContextChat({ chat, getTurnContext: () => context });
+    ipc.overrides.set("pi-session:edit", () => ({ ok: true, messages: [] }));
+    if (operation === "edit") {
+      await clickStub('[aria-label="stub-edit-0"]');
+      await send(handle, "新问题");
+    } else {
+      await clickStub('[aria-label="stub-regen-0"]');
+    }
+    const body = operation === "edit" ? "新问题" : "原问题";
+    expect(promptPayloads()[0]?.text).toBe(`${context}\n\n${body}`);
+    expect(promptPayloads()[0]?.display?.content).toEqual(text(body));
+  });
 });
