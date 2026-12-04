@@ -10,6 +10,7 @@ import {
 } from "@/commands";
 
 import type { VLResource, VLSearchResult } from "@/types/vibe-learning";
+import { buildVLCitationDirective, citationTargetFromResult } from "@/utils/vlCitation";
 
 const stringifyResult = (payload: unknown) => ({
   content: JSON.stringify(payload),
@@ -41,24 +42,36 @@ type BatchReadSearchHitInput = {
 };
 
 const normalizeSearchResults = (results: SearchToolResult[]) =>
-  results.map(r => ({
-    resourceId: r.resourceId,
-    resourceName: r.resourceName,
-    chunkLevel: r.chunkLevel || "passage",
-    chunkIndex: r.chunkIndex,
-    chunkStartLine: r.chunkStartLine,
-    chunkEndLine: r.chunkEndLine,
-    startOffset: r.startOffset,
-    endOffset: r.endOffset,
-    charCount: r.charCount,
-    content: r.content.slice(0, 3000),
-    displayContent: (r.displayContent || r.content).slice(0, 3000),
-    searchContent: (r.searchContent || r.content).slice(0, 3000),
-    relevanceScore: r.score,
-    evidenceScore: r.evidenceScore ?? r.score,
-    whyMatched: r.whyMatched || "命中正文内容，可继续补读上下文。",
-    rrfScore: r.rrfScore,
-  }));
+  results.map(r => {
+    const displayContent = (r.displayContent || r.content).slice(0, 3000);
+    return {
+      resourceId: r.resourceId,
+      resourceName: r.resourceName,
+      chunkLevel: r.chunkLevel || "passage",
+      chunkIndex: r.chunkIndex,
+      chunkStartLine: r.chunkStartLine,
+      chunkEndLine: r.chunkEndLine,
+      startOffset: r.startOffset,
+      endOffset: r.endOffset,
+      charCount: r.charCount,
+      content: r.content.slice(0, 3000),
+      displayContent,
+      searchContent: (r.searchContent || r.content).slice(0, 3000),
+      relevanceScore: r.score,
+      evidenceScore: r.evidenceScore ?? r.score,
+      whyMatched: r.whyMatched || "命中正文内容，可继续补读上下文。",
+      rrfScore: r.rrfScore,
+      citation: buildVLCitationDirective({
+        resourceId: r.resourceId,
+        resourceName: r.resourceName,
+        startLine: r.chunkStartLine,
+        endLine: r.chunkEndLine,
+        startOffset: r.startOffset,
+        endOffset: r.endOffset,
+        snippet: displayContent,
+      }),
+    };
+  });
 
 export interface VibeLearningToolOptions {
   /** 限定工具仅可访问指定资料集合（用于生成任务的资料硬隔离） */
@@ -116,6 +129,7 @@ export const createListResourcesTool = (
       if (!resources || resources.length === 0) {
         return stringifyResult({
           success: true,
+          projectId,
           message: "当前项目暂无上传资源",
           resources: [],
         });
@@ -132,6 +146,7 @@ export const createListResourcesTool = (
 
       return stringifyResult({
         success: true,
+        projectId,
         message: `共有 ${resources.length} 个资源`,
         resources: formattedResources,
       });
@@ -274,6 +289,7 @@ export const createReadResourceLinesTool = (
 
       return stringifyResult({
         success: true,
+        projectId,
         resourceId: result.resourceId,
         resourceName: result.resourceName,
         startLine: result.startLine,
@@ -281,6 +297,17 @@ export const createReadResourceLinesTool = (
         totalLines: result.totalLines,
         truncated: result.truncated || false,
         content: result.content,
+        ...(typeof result.resourceId === "number"
+          ? {
+              citation: buildVLCitationDirective({
+                resourceId: result.resourceId,
+                resourceName: result.resourceName,
+                startLine: result.startLine,
+                endLine: result.endLine,
+                snippet: result.content,
+              }),
+            }
+          : {}),
       });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -353,6 +380,7 @@ export const createReadResourceRangeTool = (
 
       return stringifyResult({
         success: true,
+        projectId,
         resourceId: result.resourceId,
         resourceName: result.resourceName,
         startOffset: result.startOffset,
@@ -360,6 +388,17 @@ export const createReadResourceRangeTool = (
         totalChars: result.totalChars,
         truncated: result.truncated || false,
         content: result.content,
+        ...(typeof result.resourceId === "number"
+          ? {
+              citation: buildVLCitationDirective({
+                resourceId: result.resourceId,
+                resourceName: result.resourceName,
+                startOffset: result.startOffset,
+                endOffset: result.endOffset,
+                snippet: result.content,
+              }),
+            }
+          : {}),
       });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -432,6 +471,7 @@ export const createVibeLearningSearchTool = (
 
       return stringifyResult({
         success: true,
+        projectId,
         query,
         message: `找到 ${results.length} 条相关内容`,
         results: formattedResults,
@@ -509,7 +549,22 @@ export const createGrepResourceContentTool = (
         limit,
         ...(scopedResourceIds !== undefined ? { resourceIds: scopedResourceIds } : {}),
       });
-      return stringifyResult(result);
+      return stringifyResult({
+        ...result,
+        projectId,
+        results: (result.results ?? []).map(item => ({
+          ...item,
+          citation: buildVLCitationDirective({
+            resourceId: item.resourceId,
+            resourceName: item.resourceName,
+            startLine: item.lineNumber,
+            endLine: item.lineNumber,
+            startOffset: item.startOffset,
+            endOffset: item.endOffset,
+            snippet: item.preview || item.matchedText,
+          }),
+        })),
+      });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       return stringifyResult({
@@ -625,6 +680,7 @@ export const createBatchSearchProjectKnowledgeTool = (
 
     return stringifyResult({
       success: true,
+      projectId,
       searches,
     });
   },
@@ -717,6 +773,7 @@ export const createBatchReadSearchHitsTool = (
 
     return stringifyResult({
       success: true,
+      projectId,
       contexts,
     });
   },
@@ -801,7 +858,52 @@ export const createUnifiedVibeLearningTool = (
           }),
         };
       }
-      return selected.executor(input, context);
+      const result = await selected.executor(input, {
+        toolCallId: "",
+        toolName: "vibe_learning_query",
+        source: "vibe-learning",
+        ...context,
+        databaseName: mainDbName,
+      });
+      if (!result || typeof result !== "object") return result;
+      const origin = { projectId, databaseName: mainDbName };
+      const enrich = (value: unknown): unknown => {
+        if (Array.isArray(value)) return value.map(enrich);
+        if (!value || typeof value !== "object") return value;
+        const item = value as Record<string, unknown>;
+        const enriched = { ...item };
+        for (const key of ["results", "searches", "contexts"]) {
+          if (Array.isArray(item[key])) enriched[key] = item[key].map(enrich);
+        }
+        const target = citationTargetFromResult(item, origin);
+        if (target) {
+          enriched.timeMs = target.timeMs;
+          enriched.citation = buildVLCitationDirective({ ...target, snippet: target.previewText });
+        }
+        return enriched;
+      };
+      const payload = JSON.parse(result.content) as Record<string, unknown>;
+      const failed =
+        payload.success === false ||
+        (Array.isArray(payload.contexts) &&
+          payload.contexts.some(
+            (item: unknown) =>
+              item !== null &&
+              typeof item === "object" &&
+              (item as Record<string, unknown>).success === false
+          )) ||
+        (Array.isArray(payload.searches) &&
+          payload.searches.some(
+            (item: unknown) =>
+              item !== null &&
+              typeof item === "object" &&
+              Boolean((item as Record<string, unknown>).error)
+          ));
+      return {
+        ...result,
+        ...(failed ? { metadata: { ...result.metadata, isError: true } } : {}),
+        content: JSON.stringify({ ...(enrich(payload) as Record<string, unknown>), ...origin }),
+      };
     },
   };
 };

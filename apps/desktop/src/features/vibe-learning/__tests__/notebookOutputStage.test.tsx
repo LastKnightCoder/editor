@@ -78,7 +78,7 @@ let client: QueryClient;
 let root: Root;
 let container: HTMLDivElement;
 let complete: (outputs: PluginEntityRecord[]) => void;
-const selectionKey = "vibe-learning-opened-7";
+const selectionKey = "vibe-learning-opened-a-7";
 const readSelection = () => JSON.parse(localStorage.getItem(selectionKey) ?? "null");
 const entity = {
   id: 81,

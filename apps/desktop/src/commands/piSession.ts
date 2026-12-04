@@ -243,9 +243,38 @@ export function piSessionPrompt(
   text: string,
   images?: PiPromptImage[],
   display?: PiPromptDisplay,
-  retry?: PiPromptRetry
+  retry?: PiPromptRetry,
+  onAccepted?: () => void
 ): Promise<Outcome> {
-  return invoke<Outcome>("pi-session:prompt", { sessionId, text, images, display, retry });
+  if (!onAccepted)
+    return invoke<Outcome>("pi-session:prompt", { sessionId, text, images, display, retry });
+  const inputId = display?.clientId ?? crypto.randomUUID();
+  let accepted = false;
+  const accept = () => {
+    if (accepted) return;
+    accepted = true;
+    onAccepted();
+  };
+  const handler = (_event: unknown, payload: { sessionId?: string; inputId?: string }) => {
+    if (payload?.sessionId === sessionId && payload.inputId === inputId) accept();
+  };
+  on("pi-session-input-accepted", handler);
+  return (async () => {
+    try {
+      const outcome = await invoke<Outcome>("pi-session:prompt", {
+        sessionId,
+        text,
+        images,
+        display,
+        retry,
+        inputId,
+      });
+      if (outcome.ok) accept();
+      return outcome;
+    } finally {
+      off("pi-session-input-accepted", handler);
+    }
+  })();
 }
 
 /**

@@ -64,6 +64,8 @@ describe("vibeLearningSearchTool", () => {
     expect(firstResult.startOffset).toBe(100);
     expect(firstResult.endOffset).toBe(168);
     expect(firstResult.charCount).toBe(68);
+    expect(String(firstResult.citation)).toContain(":vlref[");
+    expect(String(firstResult.citation)).toContain("resourceId=1");
     expect("chapterIndex" in firstResult).toBe(false);
     expect("chapterTitle" in firstResult).toBe(false);
   });
@@ -333,4 +335,42 @@ describe("vibeLearningSearchTool", () => {
       mainDbName: "main.db",
     });
   });
+});
+
+it("统一查询的读取、空搜索和批量补读均保留来源身份，失败子项不伪造引用", async () => {
+  const tool = createUnifiedVibeLearningTool(7, "library-a.db", { allowedResourceIds: [1] });
+  electronMocks.invoke.mockResolvedValueOnce({
+    success: true,
+    resourceId: 1,
+    resourceName: "课程",
+    content: "**[00:05]** 原文内容",
+    totalLines: 8,
+  });
+  const read = await tool.executor({ operation: "read", input: { resourceId: 1 } });
+  if (!read || typeof read !== "object") throw new Error("没有读取结果");
+  const payload = parse(read.content);
+  expect(payload).toMatchObject({ projectId: 7, databaseName: "library-a.db", timeMs: 5000 });
+  expect(payload.citation).toEqual(expect.stringContaining("databaseName=library-a.db"));
+  electronMocks.invoke.mockResolvedValueOnce([]);
+  const search = await tool.executor({ operation: "search", input: { query: "无结果" } });
+  if (!search || typeof search !== "object") throw new Error("没有搜索结果");
+  expect(parse(search.content)).toMatchObject({
+    projectId: 7,
+    databaseName: "library-a.db",
+    results: [],
+  });
+  electronMocks.invoke.mockResolvedValueOnce({
+    success: false,
+    resourceId: 1,
+    error: "资料已删除",
+  });
+  const batch = await tool.executor({
+    operation: "batch_read",
+    input: { hits: [{ resourceId: 1, startOffset: 0, endOffset: 20 }] },
+  });
+  if (!batch || typeof batch !== "object") throw new Error("没有补读结果");
+  expect(batch.metadata).toMatchObject({ isError: true });
+  expect(parse(batch.content).contexts).toEqual([
+    { success: false, resourceId: 1, error: "资料已删除" },
+  ]);
 });

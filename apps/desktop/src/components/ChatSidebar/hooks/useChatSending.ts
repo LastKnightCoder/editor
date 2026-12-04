@@ -67,8 +67,10 @@ interface ChatSendingOptions {
   toolScope?: string;
   customSystemPrompt?: string;
   onChatCreated?: (chatId: string) => void;
-  beforeSendUserMessage?: (content: MessageContentItem[]) => Promise<boolean | void>;
+  beforeSendUserMessage?: (content: MessageContentItem[]) => Promise<boolean | void | "defer">;
   prepareUserContent?: (content: MessageContentItem[]) => MessageContentItem[];
+  beforeSubmitUserMessage?: (content: MessageContentItem[]) => boolean;
+  onUserContentSubmitted?: (content: MessageContentItem[], accepted: boolean) => void;
   skills: Skill[];
   thinkingLevel: PiThinkingLevel;
   getConversationKey: (chatId: string) => string;
@@ -107,6 +109,8 @@ export function useChatSending({
   onChatCreated,
   beforeSendUserMessage,
   prepareUserContent,
+  beforeSubmitUserMessage,
+  onUserContentSubmitted,
   skills,
   thinkingLevel,
   getConversationKey,
@@ -145,6 +149,7 @@ export function useChatSending({
       requestMessage: RequestMessage,
       options?: {
         shouldClearInput?: boolean;
+        onAccepted?: () => void;
         /** 聊天流里展示的那一版（图片编辑时模型收到的文本拼了隐藏上下文） */
         persistedRequestMessage?: RequestMessage;
         /** 编辑重发 / 重新生成：先把会话回退到这条用户消息（entry id）之前再发 */
@@ -263,7 +268,8 @@ export function useChatSending({
               clientId: options.retryMessage.clientId,
             }
           : undefined;
-        const submitPrompt = () => piSessionPrompt(sessionId, promptText, images, display, retry);
+        const submitPrompt = () =>
+          piSessionPrompt(sessionId, promptText, images, display, retry, options?.onAccepted);
         let promptOutcome = await submitPrompt();
         let requestTimedOut = false;
         // 停止后立即发送（pi 仍在收尾）会被拒：等该会话沉淀事件后自动提交，15s 兜底放弃
@@ -343,8 +349,9 @@ export function useChatSending({
   const sendMessageContent = useMemoizedFn(
     async (
       userContent: MessageContentItem[],
-      expectedConversationKey = conversationKeyRef.current
-    ) => {
+      expectedConversationKey = conversationKeyRef.current,
+      onAccepted?: () => void
+    ): Promise<boolean | "deferred"> => {
       if (
         expectedConversationKey !== conversationKeyRef.current ||
         expectedConversationKey !== getConversationKey(actualChatRef.current.id)
@@ -370,6 +377,7 @@ export function useChatSending({
 
       if (beforeSendUserMessage) {
         const shouldContinue = await beforeSendUserMessage(userContent);
+        if (shouldContinue === "defer") return "deferred";
         if (shouldContinue === false) {
           return false;
         }
@@ -419,6 +427,7 @@ export function useChatSending({
       const sent = await processMessageSending(requestMessageForModel, {
         shouldClearInput: true,
         persistedRequestMessage: newMessage,
+        onAccepted,
         ...(editedEntryId ? { rewindBeforeEntryId: editedEntryId } : {}),
       });
 
@@ -508,32 +517,50 @@ export function useChatSending({
         }
         return compactCurrentChat(conversationKey);
       }
+      if (beforeSubmitUserMessage?.(rawContent) === false) return false;
       const content = prepareUserContent ? prepareUserContent(rawContent) : rawContent;
-      if (
-        sendLoading ||
-        piChatRuntime.isPending(conversationKey) ||
-        piChatRuntime.isStreaming(conversationKey)
-      ) {
-        piChatRuntime.enqueueMessage(conversationKey, content);
-        return true;
-      }
+      let accepted = false;
+      const accept = () => {
+        if (accepted) return;
+        accepted = true;
+        onUserContentSubmitted?.(content, true);
+      };
+      try {
+        if (
+          sendLoading ||
+          piChatRuntime.isPending(conversationKey) ||
+          piChatRuntime.isStreaming(conversationKey)
+        ) {
+          piChatRuntime.enqueueMessage(conversationKey, content);
+          accept();
+          return true;
+        }
 
-      if (conversationKey !== getConversationKey(actualChatRef.current.id)) {
-        piChatRuntime.enqueueMessage(conversationKey, content);
-        return true;
-      }
+        if (conversationKey !== getConversationKey(actualChatRef.current.id)) {
+          piChatRuntime.enqueueMessage(conversationKey, content);
+          accept();
+          return true;
+        }
 
-      // 手动发送即恢复排空：停止只是暂停队列，用户自己继续发说明可以接着排
-      piChatRuntime.resumeQueue(conversationKey);
-      const sent = await sendMessageContent(content, conversationKey);
-      const isConversationInactive =
-        conversationKey !== conversationKeyRef.current ||
-        conversationKey !== getConversationKey(actualChatRef.current.id);
-      if (!sent && isConversationInactive) {
-        piChatRuntime.enqueueMessage(conversationKey, content);
-        return true;
+        // 手动发送即恢复排空：停止只是暂停队列，用户自己继续发说明可以接着排
+        piChatRuntime.resumeQueue(conversationKey);
+        const sent = await sendMessageContent(
+          content,
+          conversationKey,
+          onUserContentSubmitted ? accept : undefined
+        );
+        const isConversationInactive =
+          conversationKey !== conversationKeyRef.current ||
+          conversationKey !== getConversationKey(actualChatRef.current.id);
+        if (sent !== true && isConversationInactive) {
+          piChatRuntime.enqueueMessage(conversationKey, content);
+          accept();
+          return true;
+        }
+        return sent === true;
+      } finally {
+        if (!accepted) onUserContentSubmitted?.(content, false);
       }
-      return sent;
     }
   );
 

@@ -1,15 +1,19 @@
 import { useRef } from "react";
+import { useMediaCitation } from "./useMediaCitation";
 import LocalAudio from "@/components/LocalAudio";
 import TranscriptPanel from "@/components/MediaTranscript/TranscriptPanel";
 import { useTranscriptSync } from "@/components/MediaTranscript/useTranscriptSync";
 import type { VLResource } from "@/types/vibe-learning";
+import type { CitationJumpRequest } from "../stage/MarkdownReader";
 
 interface AudioPreviewProps {
   resource: VLResource;
+  jumpTarget?: CitationJumpRequest | null;
 }
 
-const AudioPreview: React.FC<AudioPreviewProps> = ({ resource }) => {
+const AudioPreview: React.FC<AudioPreviewProps> = ({ resource, jumpTarget }) => {
   const audioRef = useRef<HTMLAudioElement>(null);
+
   const segments = resource.transcriptSegments;
 
   const {
@@ -17,8 +21,15 @@ const AudioPreview: React.FC<AudioPreviewProps> = ({ resource }) => {
     transcriptContainerRef,
     segmentRefsMap,
     handleSegmentClick,
-    setMediaRef,
+    setMediaRef: setSyncMediaRef,
   } = useTranscriptSync({ segments, mediaRef: audioRef });
+
+  const { citedIndex, setMediaRef } = useMediaCitation({
+    resource,
+    jumpTarget,
+    setMediaRef: setSyncMediaRef,
+    segmentRefsMap,
+  });
 
   return (
     <div className="flex h-full flex-col">
@@ -28,6 +39,7 @@ const AudioPreview: React.FC<AudioPreviewProps> = ({ resource }) => {
       <TranscriptPanel
         segments={segments}
         currentSegmentIndex={currentSegmentIndex}
+        citedIndex={citedIndex}
         containerRef={transcriptContainerRef}
         segmentRefsMap={segmentRefsMap}
         onSegmentClick={handleSegmentClick}

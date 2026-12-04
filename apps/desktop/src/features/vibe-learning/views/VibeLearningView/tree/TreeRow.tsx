@@ -105,12 +105,16 @@ TreeActionRow.displayName = "TreeActionRow";
 export function TreeGroupHeader({
   title,
   count,
+  countLabel,
+  countAccent,
   open,
   onToggle,
   action,
 }: {
   title: string;
   count: number;
+  countLabel?: string;
+  countAccent?: boolean;
   open: boolean;
   onToggle: () => void;
   action?: ReactNode;
@@ -132,7 +136,16 @@ export function TreeGroupHeader({
           strokeWidth={1.75}
         />
         {title}
-        {count > 0 && <span className="text-ink-3 font-normal tabular-nums">{count}</span>}
+        {(countLabel || count > 0) && (
+          <span
+            className={cn(
+              "tabular-nums",
+              countAccent ? "text-accent-text font-medium" : "text-ink-3 font-normal"
+            )}
+          >
+            {countLabel ?? count}
+          </span>
+        )}
       </button>
       {action}
     </div>

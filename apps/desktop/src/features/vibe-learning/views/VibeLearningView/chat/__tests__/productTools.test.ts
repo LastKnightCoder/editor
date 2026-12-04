@@ -192,3 +192,18 @@ it("换语只改变风格显示，工具schema与原风格名称协议保持一�
     desktopLocaleSource.setLocale(original);
   }
 });
+
+it("对话生成仅能使用勾选范围，不能按名称重新纳入排除资料", async () => {
+  const [tool] = createVibeLearningProductTools(7, "main", [2]);
+  if (!tool) throw new Error("缺少生成工具");
+  await tool.executor({ kind: "outline", brief: "整理资料" });
+  expect(startVLTaskMock).toHaveBeenCalledWith(expect.objectContaining({ resourceIds: [2] }));
+  startVLTaskMock.mockClear();
+  const result = await tool.executor({
+    kind: "outline",
+    brief: "整理资料",
+    resources: ["第一章.pdf"],
+  });
+  expect(result).toMatchObject({ isParameterError: true });
+  expect(startVLTaskMock).not.toHaveBeenCalled();
+});

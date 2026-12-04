@@ -14,6 +14,7 @@ import SubAgentResearchRenderer from "./SubAgentResearchRenderer";
 import { SUBAGENT_RESEARCH_RENDERER_KEY } from "@/agent/subagentResearch";
 import VLProductRenderer from "@/features/vibe-learning/views/VibeLearningView/chat/ProductCard";
 import { VL_PRODUCT_RENDERER_KEY } from "@/features/vibe-learning/views/VibeLearningView/chat/productPayload";
+import VLQueryToolRenderer from "@/features/vibe-learning/views/VibeLearningView/chat/QueryToolRenderer";
 import AssistantTaskRenderer from "./AssistantTaskRenderer";
 import QueryDatabaseToolRenderer from "./QueryDatabaseToolRenderer";
 import DataTableOperationRenderer from "./DataTableOperationRenderer";
@@ -39,6 +40,10 @@ export function initToolCallRenderers(): void {
       {
         toolName: VL_PRODUCT_RENDERER_KEY,
         renderer: VLProductRenderer,
+      },
+      {
+        toolName: "vibe_learning_query",
+        renderer: VLQueryToolRenderer,
       },
       {
         toolName: "query_todos",

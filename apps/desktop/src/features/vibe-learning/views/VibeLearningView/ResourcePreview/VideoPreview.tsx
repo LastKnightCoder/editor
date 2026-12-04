@@ -1,42 +1,65 @@
-import { useRef, useState } from "react";
-import { useAsyncEffect } from "ahooks";
+import { useEffect, useRef, useState } from "react";
+import { useMediaCitation } from "./useMediaCitation";
 import LocalVideo from "@/components/LocalVideo";
 import { getOnlineVideoCacheStatus } from "@/commands/online-video-cache";
 import TranscriptPanel from "@/components/MediaTranscript/TranscriptPanel";
 import { useTranscriptSync } from "@/components/MediaTranscript/useTranscriptSync";
 import { isOnlineVideoSourceType, type VLResource } from "@/types/vibe-learning";
 import { onlineVideoRef } from "@/types/online-video";
+import type { CitationJumpRequest } from "../stage/MarkdownReader";
 
 interface VideoPreviewProps {
   resource: VLResource;
+  jumpTarget?: CitationJumpRequest | null;
 }
 
-const VideoPreview: React.FC<VideoPreviewProps> = ({ resource }) => {
+const VideoPreview: React.FC<VideoPreviewProps> = ({ resource, jumpTarget }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [videoSrc, setVideoSrc] = useState<string | null>(null);
-  const segments = resource.transcriptSegments;
 
-  useAsyncEffect(async () => {
-    const { sourceType, sourceMetaInfo } = resource;
-    if (sourceType && isOnlineVideoSourceType(sourceType) && sourceMetaInfo) {
-      // 未缓存时由后台索引任务下载，这里只取已缓存的本地文件
-      const result = await getOnlineVideoCacheStatus({
-        providerId: sourceType,
-        ref: onlineVideoRef(JSON.parse(sourceMetaInfo) as Record<string, unknown>),
-      }).catch(() => null);
-      setVideoSrc(result?.localPath ?? resource.originalPath);
-    } else {
-      setVideoSrc(resource.originalPath);
-    }
-  }, [resource.sourceType, resource.sourceMetaInfo, resource.originalPath]);
+  const segments = resource.transcriptSegments;
+  const { sourceType, sourceMetaInfo, originalPath } = resource;
+
+  useEffect(() => {
+    let cancelled = false;
+    setVideoSrc(null);
+    const load = async () => {
+      try {
+        const result =
+          sourceType && isOnlineVideoSourceType(sourceType) && sourceMetaInfo
+            ? await getOnlineVideoCacheStatus({
+                providerId: sourceType,
+                ref: onlineVideoRef(JSON.parse(sourceMetaInfo) as Record<string, unknown>),
+              })
+            : null;
+        if (!cancelled) setVideoSrc(result?.localPath ?? originalPath);
+      } catch (error) {
+        if (!cancelled) {
+          console.warn("[Notebook] 读取视频缓存失败，尝试原路径", error);
+          setVideoSrc(originalPath);
+        }
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceType, sourceMetaInfo, originalPath]);
 
   const {
     currentSegmentIndex,
     transcriptContainerRef,
     segmentRefsMap,
     handleSegmentClick,
-    setMediaRef,
+    setMediaRef: setSyncMediaRef,
   } = useTranscriptSync({ segments, mediaRef: videoRef });
+
+  const { citedIndex, setMediaRef } = useMediaCitation({
+    resource,
+    jumpTarget,
+    setMediaRef: setSyncMediaRef,
+    segmentRefsMap,
+  });
 
   if (!videoSrc) return null;
 
@@ -48,6 +71,7 @@ const VideoPreview: React.FC<VideoPreviewProps> = ({ resource }) => {
       <TranscriptPanel
         segments={segments}
         currentSegmentIndex={currentSegmentIndex}
+        citedIndex={citedIndex}
         containerRef={transcriptContainerRef}
         segmentRefsMap={segmentRefsMap}
         onSegmentClick={handleSegmentClick}

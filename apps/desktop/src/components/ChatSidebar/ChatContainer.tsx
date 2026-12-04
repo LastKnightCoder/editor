@@ -115,7 +115,9 @@ interface ChatContainerProps {
   /** 草稿首轮发送后登记为正式对话（id 不变），宿主据此把它设为当前 */
   onChatCreated?: (chatId: string) => void;
   customSystemPrompt?: string; // 自定义系统提示（覆盖默认）
-  beforeSendUserMessage?: (content: MessageContentItem[]) => Promise<boolean | void>;
+  beforeSendUserMessage?: (content: MessageContentItem[]) => Promise<boolean | void | "defer">;
+  /** 临时前置条件不满足时保留待发送队列，条件恢复后继续。 */
+  queueBlocked?: boolean;
   /** 阅读列最大宽度（对话页 760 居中；停靠栏缺省 = 撑满） */
   contentMaxWidth?: number;
   /** 紧凑档（停靠栏）：输入区工具行精简 */
@@ -126,6 +128,10 @@ interface ChatContainerProps {
   composerAccessory?: React.ReactNode;
   /** 用户消息发送（或排队）前改写内容，每条消息调用一次（如把引用并进消息） */
   prepareUserContent?: (content: MessageContentItem[]) => MessageContentItem[];
+  /** 入队前同步检查，拒绝时保留输入与附件。 */
+  beforeSubmitUserMessage?: (content: MessageContentItem[]) => boolean;
+  /** 消息被宿主或队列受理后消费附带上下文；失败时保留。 */
+  onUserContentSubmitted?: (content: MessageContentItem[], accepted: boolean) => void;
 }
 
 export type ChatContainerHandle = {
@@ -161,11 +167,14 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       onChatCreated,
       customSystemPrompt,
       beforeSendUserMessage,
+      queueBlocked,
       contentMaxWidth,
       compact = false,
       emptyState,
       composerAccessory,
       prepareUserContent,
+      beforeSubmitUserMessage,
+      onUserContentSubmitted,
     },
     ref
   ) => {
@@ -306,6 +315,8 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
         onChatCreated,
         beforeSendUserMessage,
         prepareUserContent,
+        beforeSubmitUserMessage,
+        onUserContentSubmitted,
         skills,
         thinkingLevel,
         getConversationKey,
@@ -359,6 +370,7 @@ const ChatContainer = forwardRef<ChatContainerHandle, ChatContainerProps>(
       editQueuedMessage,
       removeQueuedMessage,
     } = useChatQueue({
+      queueBlocked,
       sessionKey,
       runtimeTick,
       updateCounter,

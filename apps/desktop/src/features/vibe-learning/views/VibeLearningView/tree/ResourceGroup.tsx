@@ -1,15 +1,17 @@
 import {
+  notebookCount,
   notebookTranslator,
   type NotebookMessageKey,
   useNotebookI18n,
 } from "@/features/vibe-learning/i18n";
 /**
- * 目录「资料」组：拖拽排序、处理状态、重新处理 / 索引、重命名、删除。
+ * 目录「资料」组：拖拽排序、处理状态、重新处理 / 索引、重命名、删除、对话范围勾选。
  * 点行交给页面决定打开方式（阅读区或系统默认程序）。
  */
 
 import { useEffect, useRef, useState } from "react";
 import {
+  Check,
   Clapperboard,
   FileText,
   FolderOpen,
@@ -36,6 +38,7 @@ import EditTitleModal, { type EditTitleResult } from "@/components/EditTitleModa
 import { TreeActionRow, TreeGroupHeader, TreeRow } from "./TreeRow";
 import { isDocument, openResourceExternally, resourceIcon } from "../resourceKinds";
 import type { AddResourceTab } from "../AddResourceModal";
+import type { NotebookChatScope } from "../useNotebookChatScope";
 const t = notebookTranslator.t;
 
 const ADD_SOURCES: { tab: AddResourceTab; icon: typeof FileText; label: NotebookMessageKey }[] = [
@@ -110,6 +113,10 @@ interface ResourceRowProps {
   percent: number | null;
   error?: string;
   active: boolean;
+  scopeReady: boolean;
+  scopeChecked: boolean;
+  showCheckboxAlways: boolean;
+  onToggleScope?: () => void;
   onMove: (dragId: number, hoverId: number, place: DropPlace) => void;
   onCommitOrder: () => void;
   onCancelOrder: () => void;
@@ -121,7 +128,19 @@ interface ResourceRowProps {
 
 function ResourceRow(props: ResourceRowProps) {
   useNotebookI18n();
-  const { resource, status, percent, active, onMove, onCommitOrder, onCancelOrder } = props;
+  const {
+    resource,
+    status,
+    percent,
+    active,
+    scopeReady,
+    scopeChecked,
+    showCheckboxAlways,
+    onToggleScope,
+    onMove,
+    onCommitOrder,
+    onCancelOrder,
+  } = props;
   const rowRef = useRef<HTMLDivElement>(null);
 
   const [{ isDragging }, drag] = useDrag(
@@ -148,14 +167,56 @@ function ResourceRow(props: ResourceRowProps) {
 
   const Icon = resourceIcon(resource);
   const busy = statusConfig[status].spin;
+  const excluded = scopeReady && !scopeChecked;
+  const revealCheck = showCheckboxAlways || excluded;
+
+  // 固定 18px 行首槽：全选常态显示类型图标，悬停或进入部分勾选态原位切换为勾选框
+  const leadingIcon =
+    scopeReady && onToggleScope ? (
+      <span className="relative grid size-[18px] place-items-center">
+        <Icon
+          className={cn(
+            "size-[15px] transition-opacity duration-120",
+            revealCheck ? "opacity-0" : "group-hover:opacity-0"
+          )}
+          strokeWidth={1.75}
+        />
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={scopeChecked}
+          aria-label={scopeChecked ? t("scope.exclude") : t("scope.include")}
+          title={scopeChecked ? t("scope.exclude") : t("scope.include")}
+          onClick={event => {
+            event.stopPropagation();
+            onToggleScope();
+          }}
+          className={cn(
+            "absolute inset-0 m-auto grid size-[15px] cursor-pointer place-items-center rounded-[4px] border-[1.5px] transition-[opacity,background-color,border-color] duration-120 outline-none focus-visible:opacity-100 focus-visible:shadow-[var(--tau-focus-ring)]",
+            scopeChecked
+              ? "border-accent bg-accent text-ink-inverse"
+              : "border-ink-3 hover:border-accent bg-transparent",
+            revealCheck
+              ? "pointer-events-auto opacity-100"
+              : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100"
+          )}
+        >
+          {scopeChecked && <Check className="size-[11px]" strokeWidth={2.6} />}
+        </button>
+      </span>
+    ) : (
+      <span className="grid size-[18px] place-items-center">
+        <Icon className="size-[15px]" strokeWidth={1.75} />
+      </span>
+    );
 
   return (
     <TreeRow
       ref={rowRef}
-      icon={<Icon className="size-[15px]" strokeWidth={1.75} />}
+      icon={leadingIcon}
       title={resource.name}
       active={active}
-      className={cn(isDragging && "opacity-40")}
+      className={cn(isDragging && "opacity-40", excluded && !active && "text-ink-3 opacity-70")}
       flag={<StatusFlag status={status} percent={percent} error={props.error} />}
       onClick={() => props.onOpen(resource, status)}
       menu={
@@ -205,6 +266,7 @@ interface ResourceGroupProps {
   mainDbName: string;
   resources: VLResource[];
   activeResourceId: number | null;
+  scope?: NotebookChatScope;
   onOpen: (resource: VLResource, status: VLResourceStatus) => void;
   onAdd: (tab?: AddResourceTab) => void;
   onResourcesChange: () => void | Promise<void>;
@@ -214,7 +276,7 @@ interface ResourceGroupProps {
 
 export function ResourceGroup(props: ResourceGroupProps) {
   useNotebookI18n();
-  const { projectId, mainDbName, resources, activeResourceId, onResourcesChange } = props;
+  const { projectId, mainDbName, resources, activeResourceId, scope, onResourcesChange } = props;
   const [open, setOpen] = useState(true);
   const [ordered, setOrdered] = useState(resources);
   const [renaming, setRenaming] = useState<VLResource | null>(null);
@@ -358,18 +420,35 @@ export function ResourceGroup(props: ResourceGroupProps) {
       <TreeGroupHeader
         title={t("list.metric")}
         count={ordered.length}
+        countLabel={
+          scope?.isScoped
+            ? `${scope.selectedResources.length}/${scope.readyResources.length}`
+            : undefined
+        }
+        countAccent={Boolean(scope?.isScoped)}
         open={open}
         onToggle={() => setOpen(v => !v)}
         action={
-          <Tooltip content={t("resource.addTitle")} placement="bottom">
-            <IconButton
-              className="size-[24px]"
-              aria-label={t("resource.addTitle")}
-              onClick={() => props.onAdd()}
-            >
-              <Plus className="size-[15px]" strokeWidth={1.75} />
-            </IconButton>
-          </Tooltip>
+          <div className="flex items-center gap-0.5">
+            {scope?.isScoped && (
+              <button
+                type="button"
+                onClick={scope.selectAll}
+                className="text-tau-micro text-accent-text hover:bg-accent-soft cursor-pointer rounded-[5px] px-1.5 py-0.5 font-medium transition-colors"
+              >
+                {t("scope.selectAll")}
+              </button>
+            )}
+            <Tooltip content={t("resource.addTitle")} placement="bottom">
+              <IconButton
+                className="size-[24px]"
+                aria-label={t("resource.addTitle")}
+                onClick={() => props.onAdd()}
+              >
+                <Plus className="size-[15px]" strokeWidth={1.75} />
+              </IconButton>
+            </Tooltip>
+          </div>
         }
       />
       {open &&
@@ -386,25 +465,54 @@ export function ResourceGroup(props: ResourceGroupProps) {
             ))}
           </div>
         ) : (
-          <div className="flex flex-col gap-px">
-            {ordered.map(resource => (
-              <ResourceRow
-                key={resource.id}
-                resource={resource}
-                status={getStatus(resource.id)}
-                percent={percentOf(resource.id)}
-                error={getFailure(resource.id)?.error}
-                active={resource.id === activeResourceId}
-                onMove={handleMove}
-                onCommitOrder={handleCommitOrder}
-                onCancelOrder={handleCancelOrder}
-                onOpen={props.onOpen}
-                onReprocess={handleReprocess}
-                onRename={setRenaming}
-                onDelete={setDeleting}
-              />
-            ))}
-          </div>
+          <>
+            <div className="flex flex-col gap-px">
+              {ordered.map(resource => (
+                <ResourceRow
+                  key={resource.id}
+                  resource={resource}
+                  status={getStatus(resource.id)}
+                  percent={percentOf(resource.id)}
+                  error={getFailure(resource.id)?.error}
+                  active={resource.id === activeResourceId}
+                  scopeReady={scope ? scope.isReady(resource) : false}
+                  scopeChecked={scope ? scope.isSelected(resource.id) : true}
+                  showCheckboxAlways={Boolean(scope?.isScoped)}
+                  onToggleScope={scope ? () => scope.toggle(resource.id) : undefined}
+                  onMove={handleMove}
+                  onCommitOrder={handleCommitOrder}
+                  onCancelOrder={handleCancelOrder}
+                  onOpen={props.onOpen}
+                  onReprocess={handleReprocess}
+                  onRename={setRenaming}
+                  onDelete={setDeleting}
+                />
+              ))}
+            </div>
+            {scope?.isScoped && (
+              <div
+                className={cn(
+                  "text-tau-micro mt-1.5 flex items-center justify-between gap-2 rounded-[7px] px-2 py-1",
+                  scope.isEmptySelection
+                    ? "bg-warn-soft text-warn"
+                    : "bg-accent-soft text-accent-text"
+                )}
+              >
+                <span className="min-w-0 truncate">
+                  {scope.isEmptySelection
+                    ? t("scope.treeEmpty")
+                    : notebookCount("scope.treePartial", scope.selectedResources.length)}
+                </span>
+                <button
+                  type="button"
+                  onClick={scope.selectAll}
+                  className="shrink-0 cursor-pointer font-medium underline underline-offset-2"
+                >
+                  {t("scope.restoreAll")}
+                </button>
+              </div>
+            )}
+          </>
         ))}
 
       <EditTitleModal

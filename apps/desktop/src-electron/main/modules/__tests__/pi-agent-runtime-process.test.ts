@@ -19,6 +19,8 @@ import { nodeAgentProcess } from "../agent-runtime/node-process";
 // 只模拟传输和 OS 退出边界；握手、双向协议、会话绑定和文件租约都使用真实实现。
 class UnconfirmedProcess implements AgentRuntimeProcess {
   readonly pid = 42;
+  readonly promptEntered = Promise.withResolvers<void>();
+  readonly finishPrompt = Promise.withResolvers<void>();
   private readonly parent = new Set<(value: unknown) => void>();
   private readonly child = new Set<(value: unknown) => void>();
   private readonly exits = new Set<(exit: AgentProcessExit) => void>();
@@ -54,6 +56,28 @@ class UnconfirmedProcess implements AgentRuntimeProcess {
         },
       });
       this.worker = peer;
+      peer.register(
+        { domain: "session", method: "prompt", payloadVersion: { major: 1, minor: 0 } },
+        async (value, context) => {
+          const input = runtimeRecord(value, "提交输入");
+          const inputId = runtimeString(input.inputId, "输入身份");
+          for (const payload of [
+            { inputId: "unrelated", disposition: "accepted" },
+            { inputId, disposition: "not-streaming" },
+            { inputId, disposition: "accepted" },
+          ]) {
+            await context.report({
+              domain: "session",
+              method: "preflight",
+              payloadVersion: { major: 1, minor: 0 },
+              payload,
+            });
+          }
+          this.promptEntered.resolve();
+          await this.finishPrompt.promise;
+          return null;
+        }
+      );
       let leaseId: string | undefined;
       peer.register(
         {
@@ -151,6 +175,49 @@ class UnconfirmedProcess implements AgentRuntimeProcess {
     await this.worker?.dispose();
   }
 }
+
+it("原生 preflight 只确认对应 inputId，且不等待整轮 prompt 完成", async () => {
+  const root = await mkdtemp(join(tmpdir(), "tau-notebook-ack-"));
+  const process = new UnconfirmedProcess();
+  const accepted: string[] = [];
+  let session: RemotePiSession | undefined;
+  try {
+    session = await RemotePiSession.create({
+      id: "notebook-ack",
+      workspaceId: "library",
+      cwd: root,
+      agentDir: join(root, "agent"),
+      process: () => process,
+      initialization: {
+        initialMessages: [],
+        sessionFile: join(root, "session.jsonl"),
+        piSessionId: "notebook-ack",
+      },
+      tools: [],
+      access: new PiSessionAccess(),
+      authorize: async () => undefined,
+      systemPrompt: () => "",
+      resolveWorkspace: (_target, previous) => previous,
+      onPromptAccepted: inputId => accepted.push(inputId),
+    });
+    let completed = false;
+    const sending = session
+      .prompt("Notebook question", { inputId: "quote-input", signal: new AbortController().signal })
+      .then(() => {
+        completed = true;
+      });
+    await process.promptEntered.promise;
+    expect(accepted).toEqual(["quote-input"]);
+    expect(completed).toBe(false);
+    process.finishPrompt.resolve();
+    await sending;
+  } finally {
+    process.finishPrompt.resolve();
+    await process.exit();
+    await session?.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it("终止失败时保留写租约，真实退出到达后才释放并允许接管", async () => {
   const root = await mkdtemp(join(tmpdir(), "tau-agent-exit-"));

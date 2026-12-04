@@ -87,6 +87,7 @@ export interface RemotePiSessionOptions {
   onTerminal?(payload: JsonValue): void;
   onUiPrompt?(phase: "prompt-start" | "prompt-end", payload: JsonValue): void;
   onSubmission?(update: AgentSubmissionUpdate): void;
+  onPromptAccepted?(inputId: string): void;
   onError?(error: Error): void;
   onExit?(exit: AgentProcessExit): void;
   signal?: AbortSignal;
@@ -694,7 +695,21 @@ export class RemotePiSession implements PiSessionView, PiSessionControl, AgentSe
         );
       }
     }
-    if (message.domain === "session" && message.method === "submission-update") {
+    if (
+      message.type === "stream" &&
+      message.domain === "session" &&
+      message.method === "preflight"
+    ) {
+      if (
+        current &&
+        typeof payload?.inputId === "string" &&
+        payload.inputId === message.execution.inputId &&
+        (payload.disposition === "accepted" ||
+          payload.disposition === "queued" ||
+          payload.disposition === "handled")
+      )
+        this.options.onPromptAccepted?.(payload.inputId);
+    } else if (message.domain === "session" && message.method === "submission-update") {
       const update = parseAgentSubmissionUpdate(message.payload);
       const previous = this.pendingSubmissions.get(update.receipt.requestId);
       if (!previous || previous.sequence <= update.sequence) {

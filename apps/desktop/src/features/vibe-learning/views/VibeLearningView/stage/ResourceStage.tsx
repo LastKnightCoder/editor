@@ -4,8 +4,8 @@ import { notebookTranslator, useNotebookI18n } from "@/features/vibe-learning/i1
  * 文档（转换后的文本）。底部一行「基于这份资料」直接起生成，只预选当前这份。
  */
 
-import { Fragment, useEffect, useState } from "react";
-import { ExternalLink, Loader2, MoreHorizontal, Sparkles } from "lucide-react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CornerUpLeft, ExternalLink, Loader2, MoreHorizontal, Sparkles, X } from "lucide-react";
 import type { Descendant } from "slate";
 import { Button, IconButton, Menu, Tooltip, toast } from "@tau/ui";
 
@@ -34,7 +34,8 @@ import {
   type RegisteredPluginNotebookOutput,
 } from "@/app/plugins/notebook-outputs";
 import { isDocument, openResourceExternally, resourceIcon } from "../resourceKinds";
-import { MarkdownReader } from "./MarkdownReader";
+import { MarkdownReader, type CitationJumpRequest } from "./MarkdownReader";
+import type { NotebookChatQuote } from "../ChatPanel";
 import { StageHeader } from "@/components/StageHeader";
 const t = notebookTranslator.t;
 
@@ -246,6 +247,12 @@ function parseNoteMeta(resource: VLResource): NoteSourceMeta | null {
   }
 }
 
+export interface JumpReturnNotice {
+  title: string;
+  onReturn: () => void;
+  onDismiss: () => void;
+}
+
 interface ResourceStageProps {
   resource: VLResource;
   projectId: number;
@@ -255,16 +262,98 @@ interface ResourceStageProps {
   onClose: () => void;
   onGenerate: (key: GenerateAppKey, resourceId: number) => void;
   onGenerateOutput: (output: RegisteredPluginNotebookOutput, resourceId: number) => void;
+  jumpTarget?: CitationJumpRequest | null;
+  returnNotice?: JumpReturnNotice | null;
+  onAskQuote?: (quote: NotebookChatQuote) => void;
 }
 
 export function ResourceStage(props: ResourceStageProps) {
   useNotebookI18n();
-  const { resource, projectId, mainDbName } = props;
+  const { resource, projectId, mainDbName, jumpTarget, returnNotice, onAskQuote } = props;
   const Icon = resourceIcon(resource);
   const noteMeta = parseNoteMeta(resource);
   const { providers } = useVideoProviders();
   const { status, failure, refresh } = useResourceStatus(resource, mainDbName);
   const [retrying, setRetrying] = useState(false);
+  const pillRef = useRef<HTMLDivElement>(null);
+  const bodyHostRef = useRef<HTMLDivElement>(null);
+  const [selectionPill, setSelectionPill] = useState<{
+    text: string;
+    x: number;
+    y: number;
+    bottom: number;
+  } | null>(null);
+
+  useEffect(() => {
+    setSelectionPill(null);
+  }, [resource.id]);
+
+  // 阅读区划词浮出「问 AI」：只在选中非空文本时出现，点击外部或滚动即收起
+  useEffect(() => {
+    if (!onAskQuote) return;
+    const hide = () => setSelectionPill(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") hide();
+    };
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-vl-selection-pill]")) return;
+      hide();
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", hide, true);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", hide, true);
+    };
+  }, [onAskQuote]);
+
+  useLayoutEffect(() => {
+    const pill = pillRef.current;
+    const host = bodyHostRef.current;
+    if (!pill || !host || !selectionPill) return;
+    const bounds = host.getBoundingClientRect();
+    const width = pill.offsetWidth;
+    const height = pill.offsetHeight;
+    const left = Math.max(8, bounds.left + 8);
+    const right = Math.min(window.innerWidth - 8, bounds.right - 8);
+    pill.style.left = `${Math.max(left, Math.min(right - width, selectionPill.x - width / 2))}px`;
+    const top = selectionPill.y - height - 8;
+    pill.style.top = `${Math.max(bounds.top, Math.min(window.innerHeight - height - 8, top >= bounds.top ? top : selectionPill.bottom + 8))}px`;
+  }, [selectionPill]);
+
+  const handleBodyMouseUp = (event: React.MouseEvent) => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest("button, input, textarea, video, audio, [role=button]")
+    )
+      return;
+    if (!onAskQuote || !bodyHostRef.current) return;
+    const selection = window.getSelection();
+    const text = selection?.toString().trim() ?? "";
+    if (!selection || selection.rangeCount === 0 || text.length < 2) {
+      setSelectionPill(null);
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    if (!bodyHostRef.current.contains(range.commonAncestorContainer)) {
+      setSelectionPill(null);
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    if (!rect.width && !rect.height) {
+      setSelectionPill(null);
+      return;
+    }
+    setSelectionPill({
+      text: text.slice(0, 600),
+      x: rect.left + rect.width / 2,
+      y: rect.top,
+      bottom: rect.bottom,
+    });
+  };
   const retry = async () => {
     setRetrying(true);
     try {
@@ -286,7 +375,22 @@ export function ResourceStage(props: ResourceStageProps) {
     }
   };
 
+  const markdownReader = (
+    <MarkdownReader
+      resource={resource}
+      projectId={projectId}
+      mainDbName={mainDbName}
+      jumpTarget={jumpTarget}
+    />
+  );
   const body = (() => {
+    if (
+      jumpTarget &&
+      resource.markdownPath &&
+      resource.resourceType !== "video" &&
+      resource.resourceType !== "audio"
+    )
+      return markdownReader;
     if (resource.sourceType === "note")
       return noteMeta ? (
         <NoteResourceBody meta={noteMeta} />
@@ -299,13 +403,13 @@ export function ResourceStage(props: ResourceStageProps) {
       case "video":
         return (
           <div className="min-h-0 flex-1">
-            <VideoPreview resource={resource} />
+            <VideoPreview resource={resource} jumpTarget={jumpTarget} />
           </div>
         );
       case "audio":
         return (
           <div className="min-h-0 flex-1">
-            <AudioPreview resource={resource} />
+            <AudioPreview resource={resource} jumpTarget={jumpTarget} />
           </div>
         );
       case "html":
@@ -326,7 +430,7 @@ export function ResourceStage(props: ResourceStageProps) {
         );
       default:
         if (status === "failed" && !resource.markdownPath) return null;
-        return <MarkdownReader resource={resource} projectId={projectId} mainDbName={mainDbName} />;
+        return markdownReader;
     }
   })();
 
@@ -352,6 +456,28 @@ export function ResourceStage(props: ResourceStageProps) {
           )
         }
       />
+      {returnNotice && (
+        <div className="border-line-2 bg-hover/50 text-tau-micro text-ink-2 flex shrink-0 items-center gap-2 border-b px-4 py-1.5">
+          <CornerUpLeft className="text-accent-text size-3.5 shrink-0" strokeWidth={1.75} />
+          <span className="shrink-0">{t("citation.jumped")}</span>
+          <button
+            type="button"
+            onClick={returnNotice.onReturn}
+            className="text-accent-text hover:bg-accent-soft min-w-0 cursor-pointer truncate rounded-[5px] px-1.5 py-0.5 font-medium transition-colors"
+          >
+            {t("citation.returnTo", { title: returnNotice.title })}
+          </button>
+          <span className="flex-1" />
+          <IconButton
+            aria-label={t("citation.dismissReturn")}
+            title={t("citation.dismissReturn")}
+            onClick={returnNotice.onDismiss}
+            className="size-5 shrink-0"
+          >
+            <X className="size-3" strokeWidth={1.75} />
+          </IconButton>
+        </div>
+      )}
       {status === "failed" && (
         <div role="alert" className="text-danger mx-4 mb-3 flex flex-wrap items-center gap-3">
           <p className="text-tau-meta min-w-0 flex-1 break-words">
@@ -373,7 +499,38 @@ export function ResourceStage(props: ResourceStageProps) {
           </Button>
         </div>
       )}
-      {body}
+      <div ref={bodyHostRef} onMouseUp={handleBodyMouseUp} className="flex min-h-0 flex-1 flex-col">
+        {body}
+      </div>
+      {selectionPill && onAskQuote && (
+        <div
+          ref={pillRef}
+          data-vl-selection-pill
+          style={{
+            left: `${selectionPill.x}px`,
+            top: `${selectionPill.y}px`,
+          }}
+          className="bg-surface border-line-1 rounded-tau-md shadow-float fixed z-50 flex items-center border p-1"
+        >
+          <button
+            type="button"
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => {
+              onAskQuote({
+                resourceId: resource.id,
+                sourceName: resource.name,
+                text: selectionPill.text,
+              });
+              setSelectionPill(null);
+              window.getSelection()?.removeAllRanges();
+            }}
+            className="text-tau-sm text-accent-text hover:bg-accent-soft inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[7px] px-2.5 font-medium transition-colors"
+          >
+            <Sparkles className="size-3.5" strokeWidth={1.75} />
+            {t("reading.askAi")}
+          </button>
+        </div>
+      )}
       {resource.markdownPath && (
         <QuickGenerate
           onGenerate={key => props.onGenerate(key, resource.id)}

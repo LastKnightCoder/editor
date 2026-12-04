@@ -1,3 +1,4 @@
+import type { PluggableList } from "unified";
 import React, { useMemo, memo, useRef, Children, cloneElement, isValidElement } from "react";
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -22,6 +23,7 @@ import { Tooltip, toast } from "@tau/ui";
 import MarkdownContext, { useMarkdownContext, MarkdownMessageMeta } from "./MarkdownContext";
 import { remarkDocumentReference } from "@tau/shared";
 import remarkPdfCitation from "@/utils/remark-pdf-citation";
+import remarkVlCitation from "@/utils/remark-vl-citation";
 import { getRefTypeLabel } from "@/utils";
 import { openContent, openEntity } from "@/services/open-content";
 import { isDockContentKind, openContentInDock } from "@/features/content-dock/openInDock";
@@ -43,6 +45,7 @@ const remarkPlugins = [
   remarkCjkFriendlyGfmStrikethrough,
   remarkDocumentReference,
   remarkPdfCitation,
+  remarkVlCitation,
 ];
 const rehypePlugins = [rehypeKatex];
 
@@ -122,10 +125,19 @@ interface MarkdownRendererProps {
   shouldRender: boolean;
   messageMeta?: MarkdownMessageMeta;
   highlightText?: string;
+  extraRemarkPlugins?: PluggableList;
 }
 
 const MarkdownRenderer: React.FC<MarkdownRendererProps> = memo(
-  ({ content, className, markdownComponents, shouldRender, messageMeta, highlightText }) => {
+  ({
+    content,
+    className,
+    markdownComponents,
+    shouldRender,
+    messageMeta,
+    highlightText,
+    extraRemarkPlugins,
+  }) => {
     const baseContext = useMarkdownContext();
     const { cache, isVisible } = baseContext;
 
@@ -212,7 +224,8 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = memo(
     const componentsVersion = useMemo(() => {
       componentsVersionRef.current += 1;
       return componentsVersionRef.current;
-    }, [markdownComponents]);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- 渲染器或插件变化时必须切换缓存身份，避免复用旧 AST。
+    }, [markdownComponents, extraRemarkPlugins]);
 
     const metaKey = `${messageMeta?.chatId ?? "none"}-${messageMeta?.messageIndex ?? "none"}-${messageMeta?.blockIndex ?? "none"}-${messageMeta?.isStreaming ?? false}`;
     const highlightKey = highlightText ? `${JSON.stringify(highlightText)}-` : "";
@@ -233,7 +246,9 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = memo(
         <MarkdownContext.Provider value={contextValue}>
           <ReactMarkdown
             className={className}
-            remarkPlugins={remarkPlugins}
+            remarkPlugins={
+              extraRemarkPlugins ? [...remarkPlugins, ...extraRemarkPlugins] : remarkPlugins
+            }
             rehypePlugins={
               highlightText
                 ? [[rehypeHighlightText, highlightText], ...rehypePlugins]
@@ -257,6 +272,7 @@ const MarkdownRenderer: React.FC<MarkdownRendererProps> = memo(
       baseContext,
       messageMeta,
       highlightText,
+      extraRemarkPlugins,
     ]);
 
     // 如果侧边栏关闭或不应该渲染，则直接返回null

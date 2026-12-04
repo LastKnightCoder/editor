@@ -26,7 +26,7 @@ import {
 import type { VibeLearningProject } from "@/types";
 import type { VLNote, VLResource, VLResourceStatus } from "@/types/vibe-learning";
 
-import ChatPanel from "./ChatPanel";
+import ChatPanel, { type ActiveReadingContext, type NotebookChatQuote } from "./ChatPanel";
 import useChatSessionStore from "@/stores/useChatSessionStore";
 import AddResourceModal, { type AddResourceTab } from "./AddResourceModal";
 import GenerationHost, { type GenerationHostRef, type TaskStarted } from "./generate";
@@ -37,9 +37,12 @@ import { OutputGroup, type OutputGroupRef } from "./tree/OutputGroup";
 import { TaskStage } from "./stage/TaskStage";
 import { useNoteTask, usePluginOutputTask, useVLTaskStore } from "./tasks/store";
 import { ResourceStage } from "./stage/ResourceStage";
+import type { CitationJumpRequest } from "./stage/MarkdownReader";
 import NoteEditorView from "./stage/NoteEditorView";
 import { PluginOutputStage } from "./stage/PluginOutputStage";
 import { canOpenInStage, openResourceExternally } from "./resourceKinds";
+import { useNotebookChatScope } from "./useNotebookChatScope";
+import type { VLCitationTarget } from "@/utils/vlCitation";
 const t = notebookTranslator.t;
 
 type Opened =
@@ -76,6 +79,14 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
   const [stageKey, setStageKey] = useState(0);
   /** 笔记的「生成过程 / 产物」切换；null = 跟随任务状态（进行中看过程，完成看产物） */
   const [traceView, setTraceView] = useState<boolean | null>(null);
+  /** 引用跳转定位目标 + 跨资料跳转的返回回执 + 阅读区划词引用 */
+  const [citationJump, setCitationJump] = useState<CitationJumpRequest | null>(null);
+  const [jumpReturnFrom, setJumpReturnFrom] = useState<{
+    opened: Opened;
+    title: string;
+  } | null>(null);
+  const citationSeq = useRef(0);
+  const [chatQuote, setChatQuote] = useState<NotebookChatQuote | null>(null);
 
   const [treeWidth, setTreeWidth] = useLocalStorageState("vibe-learning-tree-width", {
     defaultValue: 256,
@@ -100,6 +111,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
     `vibe-learning-opened-${mainDbName}-${projectId}`,
     { defaultValue: null }
   );
+  const openedId = opened && "id" in opened ? opened.id : null;
   // 列表的「最近打开」：资料 / 笔记记为上次看到的条目，生成任务与新建笔记只刷新打开时间
   useRecordVibeLearningOpen(
     projectId,
@@ -110,6 +122,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
   const generationRef = useRef<GenerationHostRef>(null);
   const outputRef = useRef<OutputGroupRef>(null);
   const startDockResize = useDockResize(dockWidth, setChatWidth);
+  const chatScope = useNotebookChatScope(mainDbName, projectId, resources);
 
   const refreshResources = useMemoizedFn(async () => {
     try {
@@ -218,7 +231,60 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
   const openStage = useMemoizedFn((next: Opened) => {
     setStageKey(k => k + 1);
     setTraceView(null);
+    setCitationJump(null);
+    setJumpReturnFrom(null);
     setOpened(next);
+  });
+
+  const handleCitationClick = useMemoizedFn((target: VLCitationTarget) => {
+    if (
+      target.databaseName?.replace(/\.db$/, "") !== mainDbName.replace(/\.db$/, "") ||
+      target.projectId !== projectId
+    ) {
+      toast.warning(t("citation.scopeMismatch"));
+      return;
+    }
+    const resource = resources.find(r => r.id === target.resourceId);
+    if (!resource) {
+      toast.info(t("citation.missing"));
+      return;
+    }
+    if (!canOpenInStage(resource)) {
+      toast.info(t("citation.external"));
+      void openResourceExternally(resource);
+      return;
+    }
+    if (
+      !resource.markdownPath &&
+      !["video", "audio", "html", "image"].includes(resource.resourceType) &&
+      resource.sourceType !== "note"
+    ) {
+      toast.info(t("citation.unavailable"));
+      return;
+    }
+    const isSameResource = opened?.kind === "resource" && opened.id === resource.id;
+    if (!isSameResource) {
+      if (opened?.kind === "resource" && openedResource) {
+        setJumpReturnFrom({ opened, title: openedResource.name });
+      } else if (opened?.kind === "note" && openedNote) {
+        setJumpReturnFrom({ opened, title: openedNote.title || t("common.untitledNote") });
+      } else {
+        setJumpReturnFrom(null);
+      }
+      setStageKey(k => k + 1);
+      setTraceView(null);
+      setOpened({ kind: "resource", id: resource.id });
+    }
+    setCitationJump({ ...target, seq: ++citationSeq.current });
+  });
+
+  useEffect(() => {
+    setChatQuote(null);
+  }, [mainDbName, projectId, opened?.kind, openedId]);
+
+  const handleAskQuote = useMemoizedFn((quote: NotebookChatQuote) => {
+    setChatQuote(quote);
+    setChatOpen(true);
   });
 
   useEffect(() => {
@@ -250,22 +316,34 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
 
   // 对话里的产物卡片请求打开：笔记不在列表里（刚建、列表还没刷新）先拉一次
   const openRequest = useVLTaskStore(s =>
-    s.openRequest?.projectId === projectId ? s.openRequest : null
+    s.openRequest?.projectId === projectId &&
+    (s.openRequest.target.kind !== "citation" ||
+      s.openRequest.target.citation.databaseName?.replace(/\.db$/, "") ===
+        mainDbName.replace(/\.db$/, ""))
+      ? s.openRequest
+      : null
   );
-  const handledOpenSeq = useRef(openRequest?.seq ?? 0);
+  const handledOpenSeq = useRef(
+    openRequest?.target.kind === "citation" ? 0 : (openRequest?.seq ?? 0)
+  );
   useEffect(() => {
-    if (!openRequest || openRequest.seq === handledOpenSeq.current) return;
+    if (loading || !openRequest || openRequest.seq === handledOpenSeq.current) return;
     handledOpenSeq.current = openRequest.seq;
     const { target } = openRequest;
     if (target.kind === "task") openStage({ kind: "task", id: target.id });
     else if (target.kind === "plugin-output") openStage({ kind: "plugin-output", id: target.id });
     else if (target.kind === "quiz") outputRef.current?.startQuiz(target.id);
-    else if (notes.some(n => n.id === target.id)) openStage({ kind: "note", id: target.id });
+    else if (target.kind === "citation") {
+      useVLTaskStore.getState().consumeOpenRequest(openRequest.seq);
+      handleCitationClick(target.citation);
+    } else if (notes.some(n => n.id === target.id)) openStage({ kind: "note", id: target.id });
     else void refreshNotes().then(() => openStage({ kind: "note", id: target.id }));
-  }, [openRequest, notes, openStage, refreshNotes]);
+  }, [loading, openRequest, notes, openStage, refreshNotes, handleCitationClick]);
 
   const closeStage = useMemoizedFn(() => {
     setOpened(null);
+    setCitationJump(null);
+    setJumpReturnFrom(null);
     void refreshNotes();
   });
 
@@ -293,6 +371,20 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
 
   const dockChat = hasStage;
   const toggleChat = () => setChatOpen(!chatOpen);
+  const activeReading: ActiveReadingContext | null = openedResource
+    ? {
+        kind: "resource",
+        id: openedResource.id,
+        title: openedResource.name,
+        resourceType: openedResource.resourceType,
+      }
+    : openedNote
+      ? {
+          kind: "note",
+          id: openedNote.id,
+          title: openedNote.title || t("common.untitledNote"),
+        }
+      : null;
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col px-4 pt-1 pb-4">
@@ -316,6 +408,7 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
               mainDbName={mainDbName}
               resources={resources}
               activeResourceId={openedResource?.id ?? null}
+              scope={chatScope}
               onOpen={openResource}
               onAdd={tab => setAddTab(tab ?? "file")}
               onResourcesChange={refreshResources}
@@ -396,6 +489,17 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
                 onGenerateOutput={(output, resourceId) =>
                   generationRef.current?.openOutput(output, resourceId)
                 }
+                jumpTarget={citationJump?.resourceId === openedResource.id ? citationJump : null}
+                returnNotice={
+                  jumpReturnFrom
+                    ? {
+                        title: jumpReturnFrom.title,
+                        onReturn: () => openStage(jumpReturnFrom.opened),
+                        onDismiss: () => setJumpReturnFrom(null),
+                      }
+                    : null
+                }
+                onAskQuote={handleAskQuote}
               />
             ) : openedPluginOutput ? (
               <PluginOutputStage
@@ -454,6 +558,11 @@ const VibeLearningView = memo((props: VibeLearningViewProps) => {
             projectId={projectId}
             mainDbName={mainDbName}
             resources={resources}
+            scope={chatScope}
+            activeReading={activeReading}
+            quote={chatQuote}
+            onClearQuote={() => setChatQuote(null)}
+            onCitationClick={handleCitationClick}
             title={project.title}
             desc={project.desc}
             docked={dockChat}

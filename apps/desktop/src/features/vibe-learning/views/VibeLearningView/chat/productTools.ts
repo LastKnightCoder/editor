@@ -66,7 +66,11 @@ const productResult = (payload: VLProductPayload, message: string): ToolExecutio
 
 const asString = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
-function createGenerateTool(projectId: number, mainDbName: string): ToolDefinition {
+function createGenerateTool(
+  projectId: number,
+  mainDbName: string,
+  allowedResourceIds?: number[]
+): ToolDefinition {
   const styleHint = (["article", "ppt", "report"] as const)
     .map(kind => {
       const label = GENERATE_APPS.find(a => a.key === kind)?.toolLabel;
@@ -151,7 +155,10 @@ function createGenerateTool(projectId: number, mainDbName: string): ToolDefiniti
           { getVLResourcesByProjectId },
           { ...context, databaseName: mainDbName }
         ).getVLResourcesByProjectId(projectId)
-      ).filter(r => r.markdownPath);
+      ).filter(
+        r =>
+          r.markdownPath && (allowedResourceIds === undefined || allowedResourceIds.includes(r.id))
+      );
       if (ready.length === 0) return paramError("项目里还没有可用的资料（资料可能还在处理中）。");
       const wanted = Array.isArray(args.resources)
         ? args.resources.map(asString).filter(Boolean)
@@ -268,8 +275,9 @@ function createSaveNoteTool(projectId: number, mainDbName: string): ToolDefiniti
 
 export const createVibeLearningProductTools = (
   projectId: number,
-  mainDbName: string
+  mainDbName: string,
+  allowedResourceIds?: number[]
 ): ToolDefinition[] => [
-  createGenerateTool(projectId, mainDbName),
+  createGenerateTool(projectId, mainDbName, allowedResourceIds),
   createSaveNoteTool(projectId, mainDbName),
 ];

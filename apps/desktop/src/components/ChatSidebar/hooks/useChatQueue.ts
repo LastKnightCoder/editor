@@ -12,13 +12,14 @@ interface ChatQueueOptions {
   runtimeTick: number;
   updateCounter: number;
   sendLoading: boolean;
+  queueBlocked?: boolean;
   getConversationKey: (chatId: string) => string;
   actualChatRef: RefObject<ChatMessage>;
   conversationKeyRef: RefObject<string>;
   sendMessageContent: (
     userContent: MessageContentItem[],
     expectedConversationKey?: string
-  ) => Promise<boolean>;
+  ) => Promise<boolean | "deferred">;
   editingDraft: EditingDraftState | null;
   hiddenPromptContext: HiddenPromptContextState | null;
   editTextRef: RefObject<ChatInputAreaHandle | null>;
@@ -30,6 +31,7 @@ export function useChatQueue({
   runtimeTick,
   updateCounter,
   sendLoading,
+  queueBlocked,
   getConversationKey,
   actualChatRef,
   conversationKeyRef,
@@ -78,6 +80,7 @@ export function useChatQueue({
     const conversationKey = sessionKey;
     if (
       sendLoading ||
+      queueBlocked ||
       queueDrainInProgressRef.current ||
       piChatRuntime.isQueuePaused(conversationKey) ||
       piChatRuntime.queueSize(conversationKey) === 0 ||
@@ -96,7 +99,7 @@ export function useChatQueue({
         const isConversationInactive =
           conversationKeyRef.current !== conversationKey ||
           getConversationKey(actualChatRef.current.id) !== conversationKey;
-        if (!sent && isConversationInactive) {
+        if (sent === "deferred" || (!sent && isConversationInactive)) {
           piChatRuntime.requeueMessage(conversationKey, nextMessage);
           return;
         }
@@ -106,7 +109,7 @@ export function useChatQueue({
     })().finally(() => {
       queueDrainInProgressRef.current = false;
     });
-  }, [runtimeTick, sendLoading, sendMessageContent, sessionKey, updateCounter]);
+  }, [runtimeTick, sendLoading, queueBlocked, sendMessageContent, sessionKey, updateCounter]);
 
   return {
     queuedMessages,

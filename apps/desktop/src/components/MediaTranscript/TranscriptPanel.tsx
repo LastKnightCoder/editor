@@ -28,6 +28,8 @@ interface TranscriptPanelProps {
   chapters?: TranscriptChapter[];
   /** 已摘到笔记的句子：留浅色底 */
   quotedIndexes?: ReadonlySet<number>;
+  /** 引用跳转定位到的句子：左侧陶土橙竖线 + 暖底高亮 */
+  citedIndex?: number | null;
   /** 列表内层的宽度 / 留白（缺省为阅读区居中 760 列） */
   innerClassName?: string;
   /** 滚动视口的附加类（如纸面内视口内缩：tau-sheet-scroll、渐隐尺寸） */
@@ -57,6 +59,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   onSegmentClick,
   chapters,
   quotedIndexes,
+  citedIndex,
   innerClassName = "mx-auto max-w-[760px] px-6 pb-10 pt-2",
   className,
   speakers,
@@ -117,7 +120,11 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 className={cn(
                   "group grid cursor-pointer gap-3 rounded-[8px] px-3 py-1.5 transition-colors",
                   edit ? "grid-cols-[56px_1fr_24px]" : "grid-cols-[56px_1fr]",
-                  current ? "bg-selected" : "hover:bg-hover"
+                  citedIndex === index
+                    ? "border-accent bg-accent-soft border-l-2"
+                    : current
+                      ? "bg-selected"
+                      : "hover:bg-hover"
                 )}
                 onClick={() => {
                   // 划选文字的 mouseup 也会触发 click：有选区时不跳播

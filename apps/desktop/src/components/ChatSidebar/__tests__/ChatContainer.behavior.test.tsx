@@ -9,6 +9,7 @@
  * store、piChatRuntime、piChatSessionManager、commands 全部走真实实现，断言落在
  * store 状态 / IPC 通道与载荷 / runtime 队列 / 对宿主的回调上。
  */
+import type { MessageContentItem } from "@tau/shared";
 import { act, type ReactNode } from "react";
 import { OPENAI_IMAGE_RENDERER_KEY } from "@/tools/openaiImageTools";
 import OpenAIImageResultRenderer from "@/tool-call-renderers/OpenAIImageResultRenderer";
@@ -341,7 +342,11 @@ interface MountOptions {
   composerAccessory?: ReactNode;
   chat: ChatMessage;
   chatScope?: string;
-  beforeSendUserMessage?: (content: any[]) => Promise<boolean | void>;
+  beforeSendUserMessage?: (content: any[]) => Promise<boolean | void | "defer">;
+  queueBlocked?: boolean;
+  prepareUserContent?: (content: MessageContentItem[]) => MessageContentItem[];
+  beforeSubmitUserMessage?: (content: MessageContentItem[]) => boolean;
+  onUserContentSubmitted?: (content: MessageContentItem[], accepted: boolean) => void;
 }
 
 let host: HTMLDivElement;
@@ -363,6 +368,10 @@ const mountChat = (options: MountOptions) => {
           <ChatContainer
             ref={handle}
             composerAccessory={options.composerAccessory}
+            prepareUserContent={options.prepareUserContent}
+            beforeSubmitUserMessage={options.beforeSubmitUserMessage}
+            queueBlocked={options.queueBlocked}
+            onUserContentSubmitted={options.onUserContentSubmitted}
             currentChat={options.chat}
             isDark={false}
             markdownComponents={{}}
@@ -1160,4 +1169,141 @@ it("图片编辑提示经真实Provider和ChatContainer换语，保留同一输�
     `请调用 edit_image 工具基于这张图片继续编辑：${imageUrl}\n\n原始生成提示：${prompt}\n\n用户编辑要求：保留原始编辑要求`
   );
   expect(execution.input).toBe("original image input");
+});
+
+describe("Notebook 引用消费回执", () => {
+  it("资料全部取消勾选时保留队列及引用内容，恢复范围后按顺序发送", async () => {
+    const options: MountOptions = {
+      chat: draftChat("notebook-queue-scope"),
+      queueBlocked: false,
+      beforeSendUserMessage: async () => (options.queueBlocked ? "defer" : true),
+    };
+    const { handle, Harness } = await renderChat(options);
+    await send(handle, "首轮");
+    const sessionId = createdSessionId();
+    emitPiEvent(sessionId, { type: "agent_start" });
+    await send(handle, "> 引用正文\n\n第一个问题");
+    await send(handle, "第二个问题");
+    const key = chatSessionKey("main-chat", options.chat.id);
+    const queued = piChatRuntime.listQueue(key);
+    options.queueBlocked = true;
+    await act(async () => root.render(<Harness />));
+    emitPiEvent(sessionId, { type: "agent_settled" });
+    await settleAct();
+    expect(piChatRuntime.listQueue(key)).toEqual(queued);
+    expect(promptPayloads().map(payload => payload.text)).toEqual(["首轮"]);
+    options.queueBlocked = false;
+    await act(async () => root.render(<Harness />));
+    await settleAct();
+    expect(promptPayloads().map(payload => payload.text)).toEqual([
+      "首轮",
+      "> 引用正文\n\n第一个问题",
+    ]);
+    emitPiEvent(sessionId, { type: "agent_settled" });
+    await settleAct();
+    expect(promptPayloads().map(payload => payload.text)).toEqual([
+      "首轮",
+      "> 引用正文\n\n第一个问题",
+      "第二个问题",
+    ]);
+  });
+
+  it("范围在队列发送预检期间变空时把已取出的内容放回队首", async () => {
+    const gate = Promise.withResolvers<boolean | "defer">();
+    let checks = 0;
+    const options: MountOptions = {
+      chat: draftChat("notebook-queue-race"),
+      queueBlocked: false,
+      beforeSendUserMessage: () => (++checks === 2 ? gate.promise : Promise.resolve(true)),
+    };
+    const { handle, Harness } = await renderChat(options);
+    await send(handle, "首轮");
+    const sessionId = createdSessionId();
+    emitPiEvent(sessionId, { type: "agent_start" });
+    await send(handle, "排队问题");
+    emitPiEvent(sessionId, { type: "agent_settled" });
+    await settleAct();
+    options.queueBlocked = true;
+    await act(async () => root.render(<Harness />));
+    await act(async () => gate.resolve("defer"));
+    const key = chatSessionKey("main-chat", options.chat.id);
+    expect(piChatRuntime.listQueue(key)).toEqual([text("排队问题")]);
+    options.queueBlocked = false;
+    await act(async () => root.render(<Harness />));
+    await settleAct();
+    expect(promptPayloads().map(payload => payload.text)).toEqual(["首轮", "排队问题"]);
+  });
+
+  it("引用在本次 inputId 被接收后立即消费，其他输入和 agent_start 不构成回执", async () => {
+    const finish = Promise.withResolvers<{ ok: boolean }>();
+    ipc.overrides.set("pi-session:prompt", () => finish.promise);
+    const receipt = vi.fn();
+    const prepared = text("> 引用正文\n\n问题");
+    const { handle } = await renderChat({
+      chat: draftChat("notebook-quote-ack"),
+      prepareUserContent: () => prepared,
+      onUserContentSubmitted: receipt,
+    });
+    let sending: Promise<boolean> | undefined;
+    await act(async () => {
+      sending = handle.current?.sendUserMessage(text("问题"));
+      await flushMicrotasks();
+    });
+    await vi.waitFor(() => expect(promptPayloads()).toHaveLength(1));
+    const { sessionId, inputId } = promptPayloads()[0];
+    expect(typeof inputId).toBe("string");
+    emitPiEvent(sessionId, { type: "agent_start" });
+    act(() => ipc.emit("pi-session-input-accepted", { sessionId, inputId: "other" }));
+    act(() => ipc.emit("pi-session-input-accepted", { sessionId: "other", inputId }));
+    expect(receipt).not.toHaveBeenCalled();
+    act(() => ipc.emit("pi-session-input-accepted", { sessionId, inputId }));
+    expect(receipt).toHaveBeenCalledExactlyOnceWith(prepared, true);
+    await act(async () => {
+      finish.resolve({ ok: true });
+      await sending;
+    });
+    act(() => ipc.emit("pi-session-input-accepted", { sessionId, inputId }));
+    expect(receipt).toHaveBeenCalledTimes(1);
+  });
+
+  it("预检拒绝时保留待发引用，重试受理后才消费", async () => {
+    const receipt = vi.fn();
+    const before = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const prepared = [{ type: "text" as const, text: "> 原文引用\n\n问题" }];
+    const { handle } = await renderChat({
+      chat: draftChat("notebook-quote"),
+      beforeSendUserMessage: before,
+      prepareUserContent: () => prepared,
+      onUserContentSubmitted: receipt,
+    });
+    await send(handle, "问题");
+    expect(receipt).toHaveBeenLastCalledWith(prepared, false);
+    await send(handle, "问题");
+    expect(receipt).toHaveBeenLastCalledWith(prepared, true);
+  });
+  it("宿主拒绝发送时不将引用报告为已消费", async () => {
+    ipc.overrides.set("pi-session:prompt", () => ({ ok: false, error: "发送失败" }));
+    const receipt = vi.fn();
+    const prepared = [{ type: "text" as const, text: "> 原文引用\n\n问题" }];
+    const { handle } = await renderChat({
+      chat: draftChat("notebook-quote-failed"),
+      prepareUserContent: () => prepared,
+      onUserContentSubmitted: receipt,
+    });
+    await send(handle, "问题");
+    expect(receipt).toHaveBeenCalledWith(prepared, false);
+    expect(receipt).not.toHaveBeenCalledWith(prepared, true);
+  });
+});
+
+it("内容准备取消时既不发送也不消费待发引用", async () => {
+  const receipt = vi.fn();
+  const { handle } = await renderChat({
+    chat: draftChat("notebook-empty-scope"),
+    beforeSubmitUserMessage: () => false,
+    onUserContentSubmitted: receipt,
+  });
+  expect(await send(handle, "问题")).toBe(false);
+  expect(callsOf("pi-session:prompt")).toHaveLength(0);
+  expect(receipt).not.toHaveBeenCalled();
 });

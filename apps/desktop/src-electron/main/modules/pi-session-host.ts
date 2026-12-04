@@ -515,15 +515,17 @@ class PiSessionHostModule {
           images,
           display,
           retry,
+          inputId,
         }: {
           sessionId: string;
           text: string;
           images?: Array<{ path?: string; dataUrl?: string }>;
           display?: PiPromptDisplay;
           retry?: PiPromptRetry;
+          inputId?: string;
         }
       ) => {
-        return PiSessionHostModule.prompt(sessionId, text, images, display, retry);
+        return PiSessionHostModule.prompt(sessionId, text, images, display, retry, inputId);
       }
     );
     ipcMain.handle("pi-session:compact", (event, { sessionId }: { sessionId: string }) => {
@@ -1553,6 +1555,10 @@ class PiSessionHostModule {
           if (!sender.isDestroyed())
             sender.send("pi-session-submission", { sessionId: request.sessionId, update });
         },
+        onPromptAccepted: inputId => {
+          if (!sender.isDestroyed())
+            sender.send("pi-session-input-accepted", { sessionId: request.sessionId, inputId });
+        },
         onError: error => {
           console.error("[PiSessionHost] 原生容器错误:", error);
           if (!sender.isDestroyed())
@@ -1741,13 +1747,14 @@ class PiSessionHostModule {
     text: string,
     images?: Array<{ path?: string; dataUrl?: string }>,
     display?: PiPromptDisplay,
-    retry?: PiPromptRetry
+    retry?: PiPromptRetry,
+    submittedInputId?: string
   ): Promise<{ ok: boolean; error?: string }> {
     return PiSessionHostModule.runExclusiveSession(sessionId, async signal => {
       const hosted = PiSessionHostModule.sessions.get(sessionId);
       if (!hosted) return { ok: false, error: "会话已关闭" };
       if (hosted.operations.size > 1) return { ok: false, error: "Agent is already processing" };
-      const inputId = randomUUID();
+      const inputId = submittedInputId ?? randomUUID();
       try {
         if (hosted.chatScope) {
           const setting = await userSettingModule.getSettingSnapshot();

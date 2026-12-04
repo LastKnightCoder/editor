@@ -1,0 +1,2211 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cream">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Notebook · AI 引用溯源 + 资料范围勾选 + 阅读上下文 · 交互设计稿</title>
+<link rel="stylesheet" href="../chat/shared.css?v=3" />
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<style>
+  :root {
+    --cite-flash: rgba(217, 119, 87, 0.16);
+    --cite-flash-border: var(--accent);
+  }
+  [data-theme="cocoa"] {
+    --cite-flash: hsla(22, 62%, 65%, 0.18);
+  }
+
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink-1);
+    font: 13.5px/1.65 var(--font);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── 顶部样板间控制条（窗口外） ── */
+  .mock-bar {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    gap: 8px 14px;
+  }
+  .mock-bar .seg {
+    display: inline-flex;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .mock-bar .seg button {
+    padding: 3px 9px;
+    border-radius: 5px;
+    font-size: 12px;
+    color: #cfc5b4;
+    transition: background 140ms var(--ease), color 140ms var(--ease);
+  }
+  .mock-bar .seg button:hover {
+    color: #fff;
+  }
+  .mock-bar .seg button.on {
+    background: rgba(255, 255, 255, 0.18);
+    color: #fff;
+    font-weight: 500;
+  }
+  .mock-bar .act-btn {
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    background: rgba(217, 119, 87, 0.24);
+    color: #ffd9c7;
+    border: 1px solid rgba(217, 119, 87, 0.45);
+  }
+  .mock-bar .act-btn:hover {
+    background: rgba(217, 119, 87, 0.36);
+    color: #fff;
+  }
+  .mock-bar .sep {
+    width: 1px;
+    height: 14px;
+    background: rgba(255, 255, 255, 0.16);
+  }
+
+  /* ── 桌面窗口外框 ── */
+  .stage-outer {
+    flex: 1;
+    max-width: 1380px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 16px 20px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .app-shell {
+    background: var(--page);
+    border: 1px solid var(--line-1);
+    border-radius: 16px;
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    height: 740px;
+  }
+
+  /* 标题栏面包屑 */
+  .titlebar {
+    height: 44px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 14px;
+    background: var(--page);
+  }
+  .traffic {
+    display: flex;
+    gap: 7px;
+    margin-right: 8px;
+  }
+  .traffic span {
+    width: 11px;
+    height: 11px;
+    border-radius: 99px;
+    background: var(--line-1);
+  }
+  .tb-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    color: var(--ink-2);
+    transition: background 140ms var(--ease), color 140ms var(--ease);
+  }
+  .tb-btn:hover {
+    background: var(--hover);
+    color: var(--ink-1);
+  }
+  .crumb {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .crumb b {
+    color: var(--ink-1);
+    font-weight: 600;
+  }
+  .crumb .goal-pill {
+    margin-left: 6px;
+    font-size: 12px;
+    color: var(--ink-3);
+    max-width: 340px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ── Notebook 一整张纸 ── */
+  .paper-wrap {
+    flex: 1;
+    min-height: 0;
+    padding: 0 14px 14px;
+    display: flex;
+  }
+  .paper {
+    flex: 1;
+    min-height: 0;
+    background: var(--surface);
+    border-radius: 12px;
+    box-shadow: var(--shadow-card);
+    display: flex;
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* ── 左栏：纸内目录 ── */
+  .tree {
+    width: 264px;
+    flex: none;
+    border-right: 1px solid var(--line-2);
+    display: flex;
+    flex-direction: column;
+    padding: 10px 8px 12px 10px;
+    overflow-y: auto;
+    user-select: none;
+    transition: width 180ms var(--ease), padding 180ms var(--ease), opacity 160ms var(--ease);
+  }
+  .tree.collapsed {
+    width: 0;
+    padding-left: 0;
+    padding-right: 0;
+    border-right: 0;
+    opacity: 0;
+    overflow: hidden;
+  }
+  .group-head {
+    height: 30px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 4px 0 4px;
+  }
+  .group-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+    flex: 1;
+    min-width: 0;
+  }
+  .group-count {
+    font-weight: 400;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .group-count.scoped {
+    color: var(--accent-text);
+    font-weight: 500;
+  }
+  .scope-reset {
+    font-size: 11.5px;
+    color: var(--accent-text);
+    padding: 1px 6px;
+    border-radius: 5px;
+    transition: background 140ms var(--ease);
+  }
+  .scope-reset:hover {
+    background: var(--accent-soft);
+  }
+  .icon-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    color: var(--ink-3);
+    transition: background 140ms var(--ease), color 140ms var(--ease);
+  }
+  .icon-btn:hover {
+    background: var(--hover);
+    color: var(--ink-1);
+  }
+
+  /* 目录行 */
+  .tree-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .tree-row {
+    height: 31px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 4px 0 6px;
+    border-radius: 7px;
+    color: var(--ink-2);
+    font-size: 13px;
+    cursor: pointer;
+    position: relative;
+    transition: background 140ms var(--ease), color 140ms var(--ease), opacity 140ms var(--ease);
+  }
+  .tree-row:hover {
+    background: var(--hover);
+    color: var(--ink-1);
+  }
+  .tree-row.active {
+    background: var(--selected);
+    color: var(--ink-1);
+    font-weight: 500;
+  }
+  .tree-row.excluded {
+    color: var(--ink-3);
+  }
+  .tree-row.excluded .row-title {
+    opacity: 0.68;
+  }
+  .tree-row.processing {
+    cursor: default;
+  }
+
+  /* 方案 A：行首图标槽（全选常态显图标；悬停或进入部分勾选态切为勾选框，槽位宽度固定 18px 不跳动） */
+  .lead-slot {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    position: relative;
+  }
+  .lead-slot .row-ico {
+    width: 15px;
+    height: 15px;
+    color: var(--ink-3);
+    transition: opacity 120ms var(--ease);
+  }
+  .tree-row.active .lead-slot .row-ico {
+    color: var(--ink-2);
+  }
+
+  .check-box {
+    width: 15px;
+    height: 15px;
+    border-radius: 4px;
+    border: 1.5px solid var(--ink-3);
+    background: transparent;
+    display: grid;
+    place-items: center;
+    transition: background 120ms var(--ease), border-color 120ms var(--ease), opacity 120ms var(--ease);
+    color: var(--ink-inv);
+    flex: none;
+  }
+  .check-box:hover {
+    border-color: var(--accent);
+  }
+  .check-box.checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .check-box.disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+  .check-box svg {
+    width: 11px;
+    height: 11px;
+    stroke-width: 2.6;
+  }
+
+  /* 方案 A 显隐逻辑 */
+  .tree[data-scope-style="lead"] .lead-slot .check-box {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .tree[data-scope-style="lead"] .tree-row:hover .lead-slot .row-ico,
+  .tree[data-scope-style="lead"].partial-scope .lead-slot .row-ico,
+  .tree[data-scope-style="lead"] .tree-row.excluded .lead-slot .row-ico {
+    opacity: 0;
+  }
+  .tree[data-scope-style="lead"] .tree-row:hover .lead-slot .check-box,
+  .tree[data-scope-style="lead"].partial-scope .lead-slot .check-box,
+  .tree[data-scope-style="lead"] .tree-row.excluded .lead-slot .check-box {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .tree[data-scope-style="lead"] .tail-check {
+    display: none;
+  }
+
+  /* 方案 B：行尾常驻勾选框 */
+  .tree[data-scope-style="tail"] .lead-slot .check-box {
+    display: none;
+  }
+  .tail-check {
+    width: 20px;
+    height: 20px;
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+
+  .row-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .row-flag {
+    font-size: 11px;
+    color: var(--accent-text);
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .row-more {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    color: var(--ink-3);
+    opacity: 0;
+    flex: none;
+  }
+  .tree-row:hover .row-more {
+    opacity: 1;
+  }
+  .row-more:hover {
+    background: var(--hover);
+    color: var(--ink-1);
+  }
+  .tree-gap {
+    height: 14px;
+  }
+
+  /* 左侧底部勾选快捷提示（仅在未全选时出现，轻量不喧宾夺主） */
+  .scope-hint-bar {
+    margin-top: 6px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-size: 11.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .scope-hint-bar.warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .scope-hint-bar button {
+    font-size: 11.5px;
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  /* ── 中栏：阅读区 ── */
+  .stage {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .stage.hidden {
+    display: none;
+  }
+  .stage-head {
+    height: 48px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px 0 18px;
+    border-bottom: 1px solid var(--line-2);
+  }
+  .stage-head .ico {
+    width: 15px;
+    height: 15px;
+    color: var(--ink-2);
+    flex: none;
+  }
+  .stage-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .stage-meta {
+    font-size: 12px;
+    color: var(--ink-3);
+    white-space: nowrap;
+  }
+  .stage-head .sp {
+    flex: 1;
+  }
+
+  /* 跨资料引用跳转后的轻回执条 */
+  .jump-return-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 18px;
+    background: var(--code-bg);
+    border-bottom: 1px solid var(--line-2);
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .jump-return-bar .back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--accent-text);
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 5px;
+  }
+  .jump-return-bar .back-link:hover {
+    background: var(--accent-soft);
+  }
+  .jump-return-bar .sp {
+    flex: 1;
+  }
+
+  .stage-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 18px 34px 86px;
+    position: relative;
+  }
+  .doc-col {
+    max-width: 680px;
+    margin: 0 auto;
+    font-size: 14.5px;
+    line-height: 1.85;
+    color: var(--ink-1);
+  }
+  .doc-col h2 {
+    font-size: 19px;
+    line-height: 1.35;
+    margin: 0 0 14px;
+    font-weight: 600;
+  }
+  .doc-col h3 {
+    font-size: 15.5px;
+    margin: 22px 0 8px;
+    font-weight: 600;
+    color: var(--ink-1);
+  }
+  .doc-para {
+    position: relative;
+    margin: 0 0 14px;
+    padding: 6px 10px;
+    margin-left: -10px;
+    margin-right: -10px;
+    border-radius: 8px;
+    border-left: 2.5px solid transparent;
+    transition: background 260ms var(--ease), border-color 260ms var(--ease);
+  }
+  .doc-para.cited-active {
+    background: var(--cite-flash);
+    border-left-color: var(--cite-flash-border);
+  }
+  .doc-para .cite-anchor-tag {
+    display: none;
+    position: absolute;
+    right: 8px;
+    top: -9px;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 99px;
+    background: var(--accent);
+    color: var(--ink-inv);
+    box-shadow: var(--shadow-lift);
+  }
+  .doc-para.cited-active .cite-anchor-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .doc-para .line-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-3);
+    margin-right: 6px;
+    user-select: none;
+  }
+
+  /* 视频字幕模拟 */
+  .video-box {
+    border-radius: 10px;
+    background: #1b1814;
+    color: #efe5d5;
+    aspect-ratio: 16 / 7;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 14px 16px;
+    margin-bottom: 16px;
+    position: relative;
+  }
+  .video-box .v-top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    opacity: 0.78;
+  }
+  .video-box .v-center {
+    text-align: center;
+    font-size: 14px;
+    opacity: 0.9;
+  }
+  .video-box .v-bar {
+    height: 4px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.2);
+    overflow: hidden;
+  }
+  .video-box .v-bar > i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    width: 34%;
+    transition: width 240ms var(--ease);
+  }
+  .transcript-seg {
+    display: flex;
+    gap: 12px;
+    padding: 8px 10px;
+    margin: 0 -10px 6px;
+    border-radius: 8px;
+    border-left: 2.5px solid transparent;
+    cursor: pointer;
+    transition: background 180ms var(--ease), border-color 180ms var(--ease);
+  }
+  .transcript-seg:hover {
+    background: var(--hover);
+  }
+  .transcript-seg.cited-active {
+    background: var(--cite-flash);
+    border-left-color: var(--accent);
+  }
+  .transcript-seg .ts {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--accent-text);
+    flex: none;
+    padding-top: 2px;
+  }
+
+  /* 划词悬浮工具条（仅在选中文字时出现，不透明暖纸底） */
+  .sel-toolbar {
+    position: fixed;
+    z-index: 90;
+    display: none;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    border-radius: 10px;
+    box-shadow: var(--shadow-float);
+  }
+  .sel-toolbar.show {
+    display: flex;
+  }
+  .sel-toolbar button {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--ink-1);
+    font-weight: 500;
+  }
+  .sel-toolbar button:hover {
+    background: var(--hover);
+  }
+  .sel-toolbar button.primary-act {
+    color: var(--accent-text);
+  }
+  .sel-toolbar button.primary-act:hover {
+    background: var(--accent-soft);
+  }
+  .sel-toolbar .sep {
+    width: 1px;
+    height: 16px;
+    background: var(--line-1);
+    margin: 0 2px;
+  }
+
+  /* 底部快捷生成胶囊（沿用已定稿方案 A） */
+  .quick-gen {
+    position: absolute;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    border-radius: 12px;
+    box-shadow: var(--shadow-lift);
+  }
+  .quick-gen .lead-in {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px;
+    color: var(--accent-text);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .quick-gen .sep {
+    width: 1px;
+    height: 14px;
+    background: var(--line-1);
+    margin: 0 3px;
+  }
+  .quick-gen button {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .quick-gen button:hover {
+    background: var(--hover);
+    color: var(--ink-1);
+  }
+
+  /* ── 右栏（或居中）：AI 对话 ── */
+  .chat-pane {
+    width: 408px;
+    flex: none;
+    border-left: 1px solid var(--line-2);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: var(--surface);
+  }
+  .chat-pane.centered {
+    width: auto;
+    flex: 1;
+    border-left: 0;
+  }
+  .chat-head {
+    height: 48px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px 0 14px;
+  }
+  .chat-title-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink-1);
+    padding: 4px 8px;
+    border-radius: 7px;
+    min-width: 0;
+  }
+  .chat-title-btn:hover {
+    background: var(--hover);
+  }
+  .chat-head .sp {
+    flex: 1;
+  }
+
+  .chat-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 6px 14px 16px;
+  }
+  .chat-inner {
+    max-width: 720px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  /* 用户消息 */
+  .msg-user {
+    align-self: flex-end;
+    max-width: 88%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+  }
+  .msg-user .meta-ctx {
+    font-size: 11.5px;
+    color: var(--ink-3);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .msg-user .bubble {
+    background: var(--code-bg);
+    border: 1px solid var(--line-1);
+    border-radius: 12px;
+    padding: 8px 12px;
+    font-size: 13.5px;
+    color: var(--ink-1);
+  }
+  .msg-user .quote-in-msg {
+    font-size: 12px;
+    color: var(--ink-2);
+    border-left: 2px solid var(--accent);
+    padding-left: 8px;
+    margin-bottom: 6px;
+  }
+
+  /* AI 消息 */
+  .msg-ai {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 13.5px;
+    line-height: 1.75;
+    color: var(--ink-1);
+  }
+
+  /* 淡墨折叠的工具调用行（符合 preferences：过程轻、结果重） */
+  .tool-line {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .tool-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ink-3);
+    padding: 2px 0;
+    align-self: flex-start;
+  }
+  .tool-summary:hover {
+    color: var(--ink-2);
+  }
+  .tool-hits {
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--code-bg);
+    border: 1px solid var(--line-2);
+    font-size: 12px;
+  }
+  .tool-hits.open {
+    display: flex;
+  }
+  .tool-hit-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    color: var(--ink-2);
+    text-align: left;
+    padding: 3px 6px;
+    border-radius: 6px;
+  }
+  .tool-hit-row:hover {
+    background: var(--hover);
+    color: var(--ink-1);
+  }
+  .tool-hit-row .hit-loc {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent-text);
+    flex: none;
+  }
+
+  .ai-text p {
+    margin: 0 0 9px;
+  }
+  .ai-text p:last-child {
+    margin-bottom: 0;
+  }
+
+  /* 行内引用角标（对齐 PdfChatPanel） */
+  .cite-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 17px;
+    padding: 0 5px;
+    margin: 0 1.5px;
+    border-radius: 5px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    vertical-align: 0.15em;
+    transition: background 140ms var(--ease), color 140ms var(--ease);
+  }
+  .cite-btn:hover,
+  .cite-btn.active {
+    background: var(--accent);
+    color: var(--ink-inv);
+  }
+  .cite-btn.missing {
+    background: var(--hover);
+    color: var(--ink-3);
+    cursor: not-allowed;
+    text-decoration: line-through;
+  }
+
+  /* 回答底部的依据汇总条 */
+  .sources-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line-2);
+  }
+  .sources-foot .sf-label {
+    font-size: 11.5px;
+    color: var(--ink-3);
+    margin-right: 2px;
+  }
+  .source-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 8px 0 6px;
+    border-radius: 99px;
+    border: 1px solid var(--line-1);
+    background: var(--surface);
+    font-size: 11.5px;
+    color: var(--ink-2);
+    max-width: 180px;
+    transition: background 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+  }
+  .source-chip:hover {
+    background: var(--hover);
+    border-color: var(--accent);
+    color: var(--ink-1);
+  }
+  .source-chip .num-dot {
+    font-weight: 600;
+    color: var(--accent-text);
+    font-variant-numeric: tabular-nums;
+  }
+  .source-chip .sn {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 引用悬停预览卡（不透明浮层） */
+  .cite-popover {
+    position: fixed;
+    z-index: 100;
+    width: 304px;
+    padding: 10px 12px;
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    border-radius: 10px;
+    box-shadow: var(--shadow-float);
+    display: none;
+    pointer-events: none;
+  }
+  .cite-popover.show {
+    display: block;
+  }
+  .cite-popover .cp-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-1);
+    margin-bottom: 4px;
+  }
+  .cite-popover .cp-loc {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--accent-text);
+    margin-left: auto;
+  }
+  .cite-popover .cp-excerpt {
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--ink-2);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .cite-popover .cp-foot {
+    margin-top: 6px;
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+
+  /* ── 输入区 + composerAccessory ── */
+  .composer-area {
+    flex: none;
+    padding: 6px 12px 12px;
+  }
+  .composer-inner {
+    max-width: 720px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  /* 划词引用卡（与 PdfChatPanel / VideoNoteChatPanel 保持完全一致） */
+  .quote-card {
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    border-radius: 10px;
+    padding: 7px 10px;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .quote-card .qc-meta {
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+  .quote-card .qc-text {
+    font-size: 12.5px;
+    color: var(--ink-2);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .quick-asks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .quick-asks button {
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 99px;
+    border: 1px solid var(--line-1);
+    font-size: 11.5px;
+    color: var(--ink-2);
+  }
+  .quick-asks button:hover {
+    background: var(--hover);
+    color: var(--ink-1);
+  }
+
+  /* 上下文胶囊条（范围 + 当前正在读） */
+  .ctx-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    position: relative;
+  }
+  .ctx-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 99px;
+    border: 1px solid var(--line-1);
+    background: var(--surface);
+    font-size: 11.5px;
+    color: var(--ink-2);
+    max-width: 220px;
+    transition: background 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+  }
+  .ctx-pill:hover {
+    background: var(--hover);
+    color: var(--ink-1);
+  }
+  .ctx-pill.scoped {
+    background: var(--accent-soft);
+    border-color: transparent;
+    color: var(--accent-text);
+    font-weight: 500;
+  }
+  .ctx-pill.empty-scope {
+    background: var(--warn-soft);
+    border-color: transparent;
+    color: var(--warn);
+    font-weight: 500;
+  }
+  .ctx-pill.muted {
+    border-style: dashed;
+    color: var(--ink-3);
+  }
+  .ctx-pill .lbl {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ctx-pill .x-btn {
+    width: 15px;
+    height: 15px;
+    border-radius: 99px;
+    display: grid;
+    place-items: center;
+    margin-right: -3px;
+    color: inherit;
+    opacity: 0.7;
+  }
+  .ctx-pill .x-btn:hover {
+    background: var(--hover);
+    opacity: 1;
+  }
+
+  /* 范围快速弹出选择面板（左侧收起时也能快速改范围） */
+  .scope-popover {
+    position: absolute;
+    left: 0;
+    bottom: 30px;
+    z-index: 80;
+    width: 256px;
+    padding: 6px;
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    border-radius: 10px;
+    box-shadow: var(--shadow-float);
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .scope-popover.open {
+    display: flex;
+  }
+  .scope-popover .sp-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 3px 6px 5px;
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+  .scope-popover .sp-head button {
+    color: var(--accent-text);
+    font-size: 11.5px;
+  }
+  .scope-popover .sp-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: var(--ink-1);
+    text-align: left;
+  }
+  .scope-popover .sp-item:hover {
+    background: var(--hover);
+  }
+
+  /* 输入框本体（常态与聚焦同底色，不凹陷） */
+  .composer-box {
+    background: var(--surface);
+    border: 1px solid var(--line-1);
+    border-radius: 12px;
+    padding: 8px 10px 8px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+  }
+  .composer-box:focus-within {
+    border-color: var(--accent);
+    box-shadow: var(--focus);
+  }
+  .composer-box textarea {
+    width: 100%;
+    border: 0;
+    outline: 0;
+    resize: none;
+    background: transparent;
+    color: var(--ink-1);
+    font: inherit;
+    font-size: 13.5px;
+    line-height: 1.5;
+    min-height: 38px;
+  }
+  .composer-box textarea::placeholder {
+    color: var(--ink-3);
+  }
+  .composer-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .composer-foot .hint {
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+  .send-btn {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--ink-inv);
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 140ms var(--ease), opacity 140ms var(--ease);
+  }
+  .send-btn:hover {
+    background: var(--accent-hover);
+  }
+  .send-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  /* ── 底部设计说明与待确认分歧 ── */
+  .spec-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+  }
+  .spec-card {
+    background: var(--surface);
+    border-radius: 12px;
+    box-shadow: var(--shadow-card);
+    padding: 14px 16px;
+  }
+  .spec-card h3 {
+    margin: 0 0 6px;
+    font-size: 14px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .spec-card h3 .badge {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--accent-text);
+    background: var(--accent-soft);
+    padding: 1px 7px;
+    border-radius: 99px;
+  }
+  .spec-card ul {
+    margin: 0;
+    padding-left: 16px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .spec-card li {
+    margin: 4px 0;
+  }
+  .spec-card b {
+    color: var(--ink-1);
+  }
+
+  @media (max-width: 1080px) {
+    .spec-grid {
+      grid-template-columns: 1fr;
+    }
+    .chat-pane {
+      width: 340px;
+    }
+  }
+</style>
+</head>
+<body>
+
+<!-- 顶栏：样板间交互控制 -->
+<div class="mock-bar">
+  <b>Notebook · 引用溯源 + 资料范围 + 阅读上下文</b>
+  <span class="sep"></span>
+  <span>主题</span>
+  <div class="seg" id="themeSeg">
+    <button class="on" data-theme-set="cream">浅色暖纸</button>
+    <button data-theme-set="cocoa">深色可可</button>
+  </div>
+  <span>左栏勾选样式</span>
+  <div class="seg" id="styleSeg">
+    <button class="on" data-style="lead">A · 行首图标位渐进（推荐）</button>
+    <button data-style="tail">B · 行尾常驻勾选框</button>
+  </div>
+  <span>布局态</span>
+  <div class="seg" id="layoutSeg">
+    <button class="on" data-layout="three">三栏（阅读 + 对话）</button>
+    <button data-layout="center">居中对话（未打开资料）</button>
+    <button data-layout="collapsed">收起左栏</button>
+  </div>
+  <span class="sp"></span>
+  <button class="act-btn" id="demoQuoteBtn">✦ 模拟划词问 AI</button>
+</div>
+
+<div class="stage-outer">
+  <div class="app-shell">
+    <!-- 壳层标题栏 -->
+    <div class="titlebar">
+      <div class="traffic"><span></span><span></span><span></span></div>
+      <button class="tb-btn" id="toggleTreeBtn" title="收起/展开目录">
+        <i data-lucide="panel-left" style="width:16px;height:16px"></i>
+      </button>
+      <div class="crumb">
+        <span>Notebook</span>
+        <i data-lucide="chevron-right" style="width:13px;height:13px;color:var(--ink-3)"></i>
+        <b>专注与深度工作</b>
+        <span class="goal-pill">· 搞懂专注为什么难，以及有哪些可练习的方法</span>
+      </div>
+    </div>
+
+    <!-- Notebook 一整张纸 -->
+    <div class="paper-wrap">
+      <div class="paper">
+        <!-- 左栏：目录 -->
+        <aside class="tree" id="treePane" data-scope-style="lead">
+          <div class="group-head">
+            <span class="group-title">
+              <i data-lucide="chevron-down" style="width:13px;height:13px;color:var(--ink-3)"></i>
+              资料
+              <span class="group-count" id="resourceCount">4</span>
+            </span>
+            <button class="scope-reset" id="treeResetBtn" style="display:none">全选</button>
+            <button class="icon-btn" title="添加资料"><i data-lucide="plus" style="width:15px;height:15px"></i></button>
+          </div>
+
+          <div class="tree-list" id="resourceList"></div>
+          <div id="treeScopeHint"></div>
+
+          <div class="tree-gap"></div>
+
+          <div class="group-head">
+            <span class="group-title">
+              <i data-lucide="chevron-down" style="width:13px;height:13px;color:var(--ink-3)"></i>
+              产物
+              <span class="group-count">2</span>
+            </span>
+            <button class="icon-btn" title="新建笔记或生成"><i data-lucide="plus" style="width:15px;height:15px"></i></button>
+          </div>
+          <div class="tree-list">
+            <div class="tree-row" data-output="outline">
+              <span class="lead-slot"><i data-lucide="list-tree" class="row-ico"></i></span>
+              <span class="row-title">专注力训练路径大纲</span>
+            </div>
+            <div class="tree-row" data-output="quiz">
+              <span class="lead-slot"><i data-lucide="circle-help" class="row-ico"></i></span>
+              <span class="row-title">第三章自测</span>
+              <span class="row-flag" style="color:var(--ink-3)">8 题 · 75%</span>
+            </div>
+          </div>
+        </aside>
+
+        <!-- 中栏：阅读区 -->
+        <main class="stage" id="stagePane">
+          <div class="stage-head">
+            <i data-lucide="file-text" class="ico" id="stageIcon"></i>
+            <span class="stage-title" id="stageTitle">《心流》第三章.pdf</span>
+            <span class="stage-meta" id="stageMeta">PDF · 转换后的文本</span>
+            <span class="sp"></span>
+            <button class="icon-btn" title="用默认程序打开原件"><i data-lucide="external-link" style="width:15px;height:15px"></i></button>
+            <button class="icon-btn" id="closeStageBtn" title="关闭阅读区"><i data-lucide="x" style="width:15px;height:15px"></i></button>
+          </div>
+
+          <!-- 跨资料引用跳转回执 -->
+          <div class="jump-return-bar" id="jumpReturnBar" style="display:none">
+            <i data-lucide="corner-up-left" style="width:13px;height:13px;color:var(--accent-text)"></i>
+            <span>已从引用跳转至此</span>
+            <button class="back-link" id="jumpReturnBtn">返回上一份：《心流》第三章.pdf</button>
+            <span class="sp"></span>
+            <button class="icon-btn" id="dismissJumpBar" title="关闭提示" style="width:20px;height:20px">
+              <i data-lucide="x" style="width:13px;height:13px"></i>
+            </button>
+          </div>
+
+          <div class="stage-body" id="stageBody"></div>
+
+          <div class="quick-gen">
+            <span class="lead-in"><i data-lucide="sparkles" style="width:13px;height:13px"></i>基于这份资料</span>
+            <span class="sep"></span>
+            <button><i data-lucide="list" style="width:13px;height:13px"></i>大纲</button>
+            <button><i data-lucide="highlighter" style="width:13px;height:13px"></i>重点</button>
+            <button><i data-lucide="network" style="width:13px;height:13px"></i>导图</button>
+            <button><i data-lucide="circle-help" style="width:13px;height:13px"></i>测验</button>
+          </div>
+        </main>
+
+        <!-- 右栏 / 居中：AI 对话 -->
+        <section class="chat-pane" id="chatPane">
+          <div class="chat-head">
+            <button class="chat-title-btn">
+              <span>被打断后为何难回到专注</span>
+              <i data-lucide="chevron-down" style="width:14px;height:14px;color:var(--ink-3)"></i>
+            </button>
+            <span class="sp"></span>
+            <button class="icon-btn" title="新对话"><i data-lucide="square-pen" style="width:15px;height:15px"></i></button>
+          </div>
+
+          <div class="chat-scroll" id="chatScroll">
+            <div class="chat-inner" id="chatMessages"></div>
+          </div>
+
+          <div class="composer-area">
+            <div class="composer-inner">
+              <!-- 划词引用卡 -->
+              <div id="quoteArea"></div>
+
+              <!-- 上下文胶囊条（范围 + 正在读） -->
+              <div class="ctx-strip" id="ctxStrip">
+                <button class="ctx-pill" id="scopePill" title="点击调整参与对话的资料范围">
+                  <i data-lucide="layers" style="width:12px;height:12px;flex:none"></i>
+                  <span class="lbl" id="scopePillText">全部 4 份资料</span>
+                  <i data-lucide="chevron-down" style="width:11px;height:11px;flex:none;opacity:.7"></i>
+                </button>
+
+                <div class="ctx-pill" id="readingPill" title="自动附带当前打开的资料名与位置作为对话上下文">
+                  <i data-lucide="eye" style="width:12px;height:12px;flex:none;color:var(--accent-text)"></i>
+                  <span class="lbl" id="readingPillText">正在看：《心流》第三章.pdf</span>
+                  <button class="x-btn" id="toggleReadingBtn" title="本次对话不附带当前阅读资料">
+                    <i data-lucide="x" style="width:11px;height:11px"></i>
+                  </button>
+                </div>
+
+                <!-- 范围快速选择浮层（收起左栏时也随时可调） -->
+                <div class="scope-popover" id="scopePopover">
+                  <div class="sp-head">
+                    <span>参与本次对话的资料</span>
+                    <button id="popoverToggleAll">全选</button>
+                  </div>
+                  <div id="popoverList"></div>
+                </div>
+              </div>
+
+              <!-- 输入框 -->
+              <div class="composer-box">
+                <textarea id="chatInput" rows="2" placeholder="围绕已选资料提问…（也可在中栏正文里划词直接问 AI）"></textarea>
+                <div class="composer-foot">
+                  <span class="hint" id="composerHint">Enter 发送 · 点回复中的 [1] [2] 可直达原文</span>
+                  <button class="send-btn" id="sendBtn">
+                    <i data-lucide="arrow-up" style="width:13px;height:13px"></i>
+                    发送
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- 设计要点与待确认项 -->
+  <div class="spec-grid">
+    <div class="spec-card">
+      <h3>1. 左侧资料范围勾选 <span class="badge">主推方案 A</span></h3>
+      <ul>
+        <li><b>零噪音常态</b>：全选时左栏保持干净的资料类型图标；悬停或取消任意一项后，行首图标位原位切换为勾选框（固定 18px 槽位，不挤占窄栏标题宽度）。</li>
+        <li><b>与输入区双端联动</b>：左栏勾选与输入框上方「范围胶囊」实时同步；收起左栏时点胶囊也能直接调整范围，不逼用户展开目录。</li>
+        <li><b>未就绪资料保护</b>：处理中/失败的资料置灰不可勾选，不计入可用总数；勾选为 0 时禁用发送并给出温和提示。</li>
+      </ul>
+    </div>
+    <div class="spec-card">
+      <h3>2. 当前阅读上下文注入 <span class="badge">静默默认 + 可一键剥离</span></h3>
+      <ul>
+        <li><b>自动跟随，不加多余按钮</b>：打开某份资料或笔记时，输入框上方显示轻胶囊「正在看：X」，自动把当前资料 ID、名称与可见章节注入系统提示。</li>
+        <li><b>可单次屏蔽</b>：点胶囊上的 <code>×</code> 转为虚线「已忽略当前页」，随时可再点恢复；关闭阅读区后胶囊自动消失。</li>
+        <li><b>划词直达追问</b>：中栏选中文字时浮出「问 AI / 摘录」不透明暖纸条，点「问 AI」后复用 PDF 对话同款引用卡与快捷追问 chip。</li>
+      </ul>
+    </div>
+    <div class="spec-card">
+      <h3>3. AI 引用溯源与跨文档跳转 <span class="badge">对齐 PDF 角标</span></h3>
+      <ul>
+        <li><b>悬停即预览</b>：行内角标 <code>[1]</code> 悬停展示来源名、行号/时间戳与 3 行原文节选，不用跳转也能先核实。</li>
+        <li><b>点击精准定位</b>：同文档直接平滑滚至对应段落并亮起陶土橙竖线高亮；视频字幕同步跳到时间戳并更新进度条。</li>
+        <li><b>跨资料跳转带回执</b>：点另一份资料的引用自动切换中栏，并在顶栏挂一行「返回上一份：X」轻回执，读完一眼回到原进度。</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- 悬停引用预览浮层 -->
+<div class="cite-popover" id="citePopover">
+  <div class="cp-head">
+    <i data-lucide="file-text" style="width:13px;height:13px;color:var(--accent-text)"></i>
+    <span id="cpTitle"></span>
+    <span class="cp-loc" id="cpLoc"></span>
+  </div>
+  <div class="cp-excerpt" id="cpExcerpt"></div>
+  <div class="cp-foot">点击跳转并高亮原文位置</div>
+</div>
+
+<!-- 划词浮条 -->
+<div class="sel-toolbar" id="selToolbar">
+  <button class="primary-act" id="selAskBtn">
+    <i data-lucide="sparkles" style="width:13px;height:13px"></i>
+    问 AI
+  </button>
+  <span class="sep"></span>
+  <button id="selNoteBtn">
+    <i data-lucide="notebook-pen" style="width:13px;height:13px"></i>
+    摘录到笔记
+  </button>
+</div>
+
+<script>
+const RESOURCES = [
+  {
+    id: 1,
+    name: "《心流》第三章.pdf",
+    kind: "pdf",
+    icon: "file-text",
+    meta: "PDF · 转换后的文本",
+    ready: true,
+    section: "§ 3.2 注意力的容量边界",
+    paragraphs: [
+      {
+        id: "r1-p1",
+        lines: "L18–26",
+        heading: "3.1 意识秩序与精神熵",
+        text: "当外部信息与当前目标冲突时，意识会陷入混乱状态——即「精神熵」。哪怕只是一条简短的弹窗提醒，也会迫使意识重新分配资源来评估它的优先级。"
+      },
+      {
+        id: "r1-p2",
+        lines: "L42–58",
+        heading: "3.2 注意力的容量边界",
+        text: "人类的意识在任意时刻大约只能处理每秒 110 比特的信息。理解一段正常语速的对话就要占去约 60 比特，这就是为什么我们无法同时深入倾听两个人说话，也无法在频繁切换任务时维持心流。"
+      },
+      {
+        id: "r1-p3",
+        lines: "L71–85",
+        heading: "3.3 挑战与技能的动态匹配",
+        text: "进入心流需要清晰的目标、即时反馈，以及任务难度与当前能力处于狭窄的平衡通道。一旦被打断，不仅要重新加载工作记忆里的上下文，还要重新建立这种心理平衡。"
+      }
+    ]
+  },
+  {
+    id: 2,
+    name: "深度工作讲座.mp4",
+    kind: "video",
+    icon: "clapperboard",
+    meta: "Bilibili · 视频字幕",
+    ready: true,
+    section: "04:18",
+    segments: [
+      { id: "r2-s1", ts: "01:45", pct: 16, text: "很多人以为看一眼消息只需要十秒钟，所以觉得成本可以忽略不计。" },
+      { id: "r2-s2", ts: "04:18", pct: 44, text: "但实验表明，只要你的注意力从任务 A 切到任务 B，即使很快切回 A，仍有大量认知资源滞留在任务 B 上——这就是「注意力残余」，完全消退通常需要 15 到 23 分钟。" },
+      { id: "r2-s3", ts: "07:52", pct: 76, text: "因此真正可练习的方法不是靠意志力硬扛，而是把碎片沟通批量收进固定时段，给深度思考留出 90 分钟的完整保护窗口。" }
+    ]
+  },
+  {
+    id: 3,
+    name: "注意力残余论文摘要.md",
+    kind: "web",
+    icon: "globe",
+    meta: "网页剪藏 · 转换后的文本",
+    ready: true,
+    section: "L12–24",
+    paragraphs: [
+      {
+        id: "r3-p1",
+        lines: "L12–24",
+        heading: "Sophie Leroy (2009) 核心结论",
+        text: "在未完成前一项任务就被迫切换时，残余效应最强；如果在切换前用 30 秒写下「下一步最小动作」完成心理收口，注意力残余可显著降低约 40%。"
+      },
+      {
+        id: "r3-p2",
+        lines: "L31–44",
+        heading: "对日常知识工作的启示",
+        text: "与其试图彻底杜绝打断，不如设计「低成本恢复锚点」：离开屏幕前留下一句半截笔记，回来时 10 秒内就能找回推理链条。"
+      }
+    ]
+  },
+  {
+    id: 4,
+    name: "旧卡片：我的番茄钟记录.md",
+    kind: "note",
+    icon: "notebook-pen",
+    meta: "来自笔记 · 可编辑",
+    ready: true,
+    section: "L1–10",
+    paragraphs: [
+      {
+        id: "r4-p1",
+        lines: "L1–10",
+        heading: "个人实践复盘",
+        text: "过去两周把手机放到客厅并关闭桌面通知后，上午第一段 60 分钟写代码几乎不再走神；但下午开完站会后往往要半小时才能重新进入状态。"
+      }
+    ]
+  },
+  {
+    id: 5,
+    name: "认知负荷理论综述.pdf",
+    kind: "pdf",
+    icon: "file-text",
+    meta: "PDF · 索引中",
+    ready: false,
+    flag: "索引中 64%"
+  }
+];
+
+const CITATIONS = {
+  1: {
+    id: 1,
+    resourceId: 1,
+    targetId: "r1-p2",
+    loc: "L42–58",
+    excerpt: "人类的意识在任意时刻大约只能处理每秒 110 比特的信息……无法在频繁切换任务时维持心流。"
+  },
+  2: {
+    id: 2,
+    resourceId: 2,
+    targetId: "r2-s2",
+    loc: "04:18",
+    excerpt: "只要你的注意力从任务 A 切到任务 B，即使很快切回 A，仍有大量认知资源滞留在任务 B 上——这就是「注意力残余」，完全消退通常需要 15 到 23 分钟。"
+  },
+  3: {
+    id: 3,
+    resourceId: 3,
+    targetId: "r3-p1",
+    loc: "L12–24",
+    excerpt: "在未完成前一项任务就被迫切换时，残余效应最强；切换前用 30 秒写下「下一步最小动作」完成心理收口，残余可降低约 40%。"
+  }
+};
+
+const state = {
+  scopeStyle: "lead",
+  treeCollapsed: false,
+  openedId: 1,
+  returnFromId: null,
+  activeCiteTarget: null,
+  activeCiteNum: null,
+  selectedIds: new Set([1, 2, 3, 4]),
+  includeReading: true,
+  quote: null,
+  toolsExpanded: false,
+  messages: [
+    {
+      role: "user",
+      meta: "基于 4 份资料 · 附带正在看：《心流》第三章.pdf",
+      text: "为什么被打断之后很难立刻回到原来的专注状态？资料里有哪些可落地的缓解办法？"
+    },
+    {
+      role: "ai",
+      toolSummary: "查阅了 3 份资料 · 命中 3 段原文",
+      hits: [
+        { cite: 1, res: "《心流》第三章.pdf", loc: "L42–58", snippet: "意识带宽约 110 bit/s，切换任务会打断心流通道" },
+        { cite: 2, res: "深度工作讲座.mp4", loc: "04:18", snippet: "注意力残余需 15–23 分钟消退" },
+        { cite: 3, res: "注意力残余论文摘要.md", loc: "L12–24", snippet: "切换前写下「下一步最小动作」可降残余约 40%" }
+      ],
+      paragraphs: [
+        `被打断后难以立刻回归，主要有两层机制：第一，意识的处理带宽本身非常窄（约每秒 110 比特），重新加载工作记忆和任务规则会直接挤占思考空间 <button class="cite-btn" data-cite="1">1</button>；第二，心理学中的「注意力残余」会让大脑在切回原任务后，仍有相当一部分认知资源黏在上一个打断事件上，通常需要 15 到 23 分钟才能完全消退 <button class="cite-btn" data-cite="2">2</button>。`,
+        `结合你的资料，有两种互补的做法：一是<strong>减少切换频率</strong>，把消息与碎片沟通集中到固定时段，留出 90 分钟完整保护窗 <button class="cite-btn" data-cite="2">2</button>；二是<strong>降低不得不切换时的残余</strong>，在被迫打断前花 30 秒写下一句「下一步最小动作」做心理收口，能把注意力残余降低约 40% <button class="cite-btn" data-cite="3">3</button>。`
+      ],
+      sources: [1, 2, 3]
+    }
+  ]
+};
+
+const readyResources = () => RESOURCES.filter(r => r.ready);
+const getResource = id => RESOURCES.find(r => r.id === id);
+
+function renderAll() {
+  renderTree();
+  renderStage();
+  renderChat();
+  renderComposer();
+  lucide.createIcons();
+}
+
+function renderTree() {
+  const tree = document.getElementById("treePane");
+  tree.dataset.scopeStyle = state.scopeStyle;
+  tree.classList.toggle("collapsed", state.treeCollapsed);
+
+  const ready = readyResources();
+  const selCount = state.selectedIds.size;
+  const isPartial = selCount < ready.length;
+  tree.classList.toggle("partial-scope", isPartial);
+
+  const countEl = document.getElementById("resourceCount");
+  countEl.textContent = isPartial ? `${selCount}/${ready.length}` : `${ready.length}`;
+  countEl.classList.toggle("scoped", isPartial);
+
+  const resetBtn = document.getElementById("treeResetBtn");
+  resetBtn.style.display = isPartial ? "inline-flex" : "none";
+
+  const list = document.getElementById("resourceList");
+  list.innerHTML = RESOURCES.map(r => {
+    const checked = state.selectedIds.has(r.id);
+    const active = state.openedId === r.id;
+    const excluded = r.ready && !checked;
+    const checkHtml = r.ready
+      ? `<button class="check-box ${checked ? "checked" : ""}" data-toggle-id="${r.id}" title="${checked ? "移出对话范围" : "加入对话范围"}">${checked ? '<i data-lucide="check"></i>' : ""}</button>`
+      : `<span class="check-box disabled" title="处理完成后可参与对话"></span>`;
+    return `
+      <div class="tree-row ${active ? "active" : ""} ${excluded ? "excluded" : ""} ${!r.ready ? "processing" : ""}" data-open-id="${r.id}">
+        <span class="lead-slot">
+          <i data-lucide="${r.icon}" class="row-ico"></i>
+          ${checkHtml}
+        </span>
+        <span class="row-title">${r.name}</span>
+        ${r.flag ? `<span class="row-flag">${r.flag}</span>` : ""}
+        <span class="tail-check">${checkHtml}</span>
+        <button class="row-more" title="更多操作" onclick="event.stopPropagation()">
+          <i data-lucide="more-horizontal" style="width:14px;height:14px"></i>
+        </button>
+      </div>
+    `;
+  }).join("");
+
+  const hint = document.getElementById("treeScopeHint");
+  if (selCount === 0) {
+    hint.innerHTML = `<div class="scope-hint-bar warn"><span>未勾选任何资料，无法检索</span><button id="hintSelectAll">恢复全部</button></div>`;
+  } else if (isPartial) {
+    hint.innerHTML = `<div class="scope-hint-bar"><span>对话仅查已勾选的 ${selCount} 份资料</span><button id="hintSelectAll">全部</button></div>`;
+  } else {
+    hint.innerHTML = "";
+  }
+}
+
+function renderStage() {
+  const stage = document.getElementById("stagePane");
+  const chat = document.getElementById("chatPane");
+  if (!state.openedId) {
+    stage.classList.add("hidden");
+    chat.classList.add("centered");
+    return;
+  }
+  stage.classList.remove("hidden");
+  chat.classList.remove("centered");
+
+  const res = getResource(state.openedId);
+  document.getElementById("stageIcon").setAttribute("data-lucide", res.icon);
+  document.getElementById("stageTitle").textContent = res.name;
+  document.getElementById("stageMeta").textContent = res.meta;
+
+  const returnBar = document.getElementById("jumpReturnBar");
+  if (state.returnFromId && state.returnFromId !== state.openedId) {
+    const prev = getResource(state.returnFromId);
+    returnBar.style.display = "flex";
+    document.getElementById("jumpReturnBtn").textContent = `返回上一份：${prev.name}`;
+  } else {
+    returnBar.style.display = "none";
+  }
+
+  const body = document.getElementById("stageBody");
+  if (res.kind === "video") {
+    const activeSeg = res.segments.find(s => s.id === state.activeCiteTarget) || res.segments[0];
+    body.innerHTML = `
+      <div class="doc-col">
+        <div class="video-box">
+          <div class="v-top"><span>${res.name}</span><span class="mono">${activeSeg.ts} / 18:40</span></div>
+          <div class="v-center">▶ 正在定位播放：${activeSeg.ts} 字幕片段</div>
+          <div class="v-bar"><i style="width:${activeSeg.pct}%"></i></div>
+        </div>
+        <h3>同步字幕（点击定位 · 可划词问 AI）</h3>
+        ${res.segments.map(s => {
+          const isCited = state.activeCiteTarget === s.id;
+          return `
+            <div class="transcript-seg ${isCited ? "cited-active" : ""}" id="${s.id}" data-para-loc="${s.ts}">
+              <span class="ts">${s.ts}</span>
+              <span>${s.text}</span>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `;
+  } else {
+    body.innerHTML = `
+      <div class="doc-col">
+        <h2>${res.name.replace(/\.[^.]+$/, "")}</h2>
+        ${res.paragraphs.map(p => {
+          const isCited = state.activeCiteTarget === p.id;
+          return `
+            <h3>${p.heading}</h3>
+            <p class="doc-para ${isCited ? "cited-active" : ""}" id="${p.id}" data-para-loc="${p.lines}">
+              ${isCited ? `<span class="cite-anchor-tag">引用 [${state.activeCiteNum}] · ${p.lines}</span>` : ""}
+              <span class="line-tag">${p.lines}</span>${p.text}
+            </p>
+          `;
+        }).join("")}
+      </div>
+    `;
+  }
+}
+
+function renderChat() {
+  const box = document.getElementById("chatMessages");
+  box.innerHTML = state.messages.map(m => {
+    if (m.role === "user") {
+      return `
+        <div class="msg-user">
+          <span class="meta-ctx">${m.meta}</span>
+          <div class="bubble">
+            ${m.quote ? `<div class="quote-in-msg">${m.quote.source} · ${m.quote.text}</div>` : ""}
+            ${m.text}
+          </div>
+        </div>
+      `;
+    }
+    const sourcesHtml = (m.sources || []).map(cid => {
+      const c = CITATIONS[cid];
+      const r = getResource(c.resourceId);
+      return `<button class="source-chip" data-cite="${cid}"><span class="num-dot">${cid}</span><span class="sn">${r.name}</span></button>`;
+    }).join("");
+    return `
+      <div class="msg-ai">
+        ${m.toolSummary ? `
+          <div class="tool-line">
+            <button class="tool-summary" data-toggle-tools>
+              <i data-lucide="search" style="width:12px;height:12px"></i>
+              <span>${m.toolSummary}</span>
+              <i data-lucide="${state.toolsExpanded ? "chevron-down" : "chevron-right"}" style="width:12px;height:12px"></i>
+            </button>
+            <div class="tool-hits ${state.toolsExpanded ? "open" : ""}">
+              ${m.hits.map(h => `
+                <button class="tool-hit-row" data-cite="${h.cite}">
+                  <span class="hit-loc">${h.loc}</span>
+                  <span><b>${h.res}</b> — ${h.snippet}</span>
+                </button>
+              `).join("")}
+            </div>
+          </div>
+        ` : ""}
+        <div class="ai-text">${m.paragraphs.map(p => `<p>${p}</p>`).join("")}</div>
+        ${sourcesHtml ? `<div class="sources-foot"><span class="sf-label">依据</span>${sourcesHtml}</div>` : ""}
+      </div>
+    `;
+  }).join("");
+
+  // 高亮当前已定位的引用角标
+  if (state.activeCiteNum) {
+    box.querySelectorAll(`.cite-btn[data-cite="${state.activeCiteNum}"]`).forEach(el => el.classList.add("active"));
+  }
+}
+
+function renderComposer() {
+  const ready = readyResources();
+  const selCount = state.selectedIds.size;
+  const scopePill = document.getElementById("scopePill");
+  const scopeText = document.getElementById("scopePillText");
+
+  scopePill.classList.remove("scoped", "empty-scope");
+  if (selCount === 0) {
+    scopePill.classList.add("empty-scope");
+    scopeText.textContent = "未选择资料（点击选择）";
+  } else if (selCount < ready.length) {
+    scopePill.classList.add("scoped");
+    scopeText.textContent = `仅查 ${selCount}/${ready.length} 份资料`;
+  } else {
+    scopeText.textContent = `全部 ${ready.length} 份资料`;
+  }
+
+  // 当前阅读上下文胶囊
+  const readingPill = document.getElementById("readingPill");
+  const readingText = document.getElementById("readingPillText");
+  if (!state.openedId) {
+    readingPill.style.display = "none";
+  } else {
+    const res = getResource(state.openedId);
+    readingPill.style.display = "inline-flex";
+    readingPill.classList.toggle("muted", !state.includeReading);
+    readingText.textContent = state.includeReading
+      ? `正在看：${res.name}`
+      : `已忽略当前页（点击恢复）`;
+    document.getElementById("toggleReadingBtn").style.display = state.includeReading ? "grid" : "none";
+  }
+
+  // 范围浮层清单
+  const popList = document.getElementById("popoverList");
+  popList.innerHTML = ready.map(r => {
+    const checked = state.selectedIds.has(r.id);
+    return `
+      <button class="sp-item" data-toggle-id="${r.id}">
+        <span class="check-box ${checked ? "checked" : ""}">${checked ? '<i data-lucide="check"></i>' : ""}</span>
+        <span class="row-title">${r.name}</span>
+      </button>
+    `;
+  }).join("");
+  document.getElementById("popoverToggleAll").textContent = selCount === ready.length ? "清空" : "全选";
+
+  // 划词引用卡
+  const quoteArea = document.getElementById("quoteArea");
+  if (state.quote) {
+    quoteArea.innerHTML = `
+      <div class="quote-card">
+        <div style="flex:1;min-width:0">
+          <div class="qc-meta">${state.quote.source} · ${state.quote.loc}</div>
+          <div class="qc-text">${state.quote.text}</div>
+        </div>
+        <button class="icon-btn" id="clearQuoteBtn" title="移除引用"><i data-lucide="x" style="width:13px;height:13px"></i></button>
+      </div>
+      <div class="quick-asks">
+        <button data-quick-ask="用更通俗的例子解释这段话">通俗解释</button>
+        <button data-quick-ask="把这段观点和其他资料做个对比">跨资料对比</button>
+        <button data-quick-ask="基于这段给我出 2 个可练习的方法">转化为练习</button>
+      </div>
+    `;
+  } else {
+    quoteArea.innerHTML = "";
+  }
+
+  document.getElementById("sendBtn").disabled = selCount === 0;
+  document.getElementById("composerHint").textContent =
+    selCount === 0
+      ? "请先勾选至少 1 份资料再提问"
+      : "Enter 发送 · 悬停 [1] 预览原文，点击直接跳转高亮";
+}
+
+function jumpToCitation(cid) {
+  const cite = CITATIONS[cid];
+  if (!cite) return;
+  if (state.openedId && state.openedId !== cite.resourceId) {
+    state.returnFromId = state.openedId;
+  }
+  state.openedId = cite.resourceId;
+  state.activeCiteTarget = cite.targetId;
+  state.activeCiteNum = cid;
+  renderAll();
+  const target = document.getElementById(cite.targetId);
+  if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function toggleResourceScope(id) {
+  if (state.selectedIds.has(id)) state.selectedIds.delete(id);
+  else state.selectedIds.add(id);
+  renderAll();
+}
+
+function sendCurrentMessage() {
+  const input = document.getElementById("chatInput");
+  const text = input.value.trim();
+  if (!text || state.selectedIds.size === 0) return;
+  const ready = readyResources();
+  const scopeDesc = state.selectedIds.size === ready.length
+    ? `基于全部 ${ready.length} 份资料`
+    : `仅查 ${state.selectedIds.size}/${ready.length} 份资料`;
+  const readDesc = state.openedId && state.includeReading
+    ? ` · 附带正在看：${getResource(state.openedId).name}`
+    : "";
+
+  const pickedId = [...state.selectedIds][0];
+  const citeMatch = Object.values(CITATIONS).find(c => state.selectedIds.has(c.resourceId)) || CITATIONS[1];
+
+  state.messages.push({
+    role: "user",
+    meta: scopeDesc + readDesc,
+    quote: state.quote ? { ...state.quote } : null,
+    text
+  });
+  state.messages.push({
+    role: "ai",
+    toolSummary: `限定在已勾选的 ${state.selectedIds.size} 份资料内检索 · 命中 1 段原文`,
+    hits: [{ cite: citeMatch.id, res: getResource(citeMatch.resourceId).name, loc: citeMatch.loc, snippet: citeMatch.excerpt }],
+    paragraphs: [
+      `已仅在当前勾选的资料范围内核对${state.openedId && state.includeReading ? `（并参考你正在阅读的《${getResource(state.openedId).name}》）` : ""}：相关原文指出，核心瓶颈在于工作记忆与注意力切换成本 <button class="cite-btn" data-cite="${citeMatch.id}">${citeMatch.id}</button>。点击角标即可直接定位高亮该段。`
+    ],
+    sources: [citeMatch.id]
+  });
+
+  state.quote = null;
+  input.value = "";
+  renderAll();
+  const scroller = document.getElementById("chatScroll");
+  scroller.scrollTop = scroller.scrollHeight;
+}
+
+// ── 事件委托 ──
+document.addEventListener("click", e => {
+  // 主题切换
+  const themeBtn = e.target.closest("[data-theme-set]");
+  if (themeBtn) {
+    document.documentElement.dataset.theme = themeBtn.dataset.themeSet;
+    document.querySelectorAll("#themeSeg button").forEach(b => b.classList.toggle("on", b === themeBtn));
+    return;
+  }
+
+  // 左栏勾选方案切换
+  const styleBtn = e.target.closest("[data-style]");
+  if (styleBtn) {
+    state.scopeStyle = styleBtn.dataset.style;
+    document.querySelectorAll("#styleSeg button").forEach(b => b.classList.toggle("on", b === styleBtn));
+    renderAll();
+    return;
+  }
+
+  // 布局态切换
+  const layoutBtn = e.target.closest("[data-layout]");
+  if (layoutBtn) {
+    const mode = layoutBtn.dataset.layout;
+    document.querySelectorAll("#layoutSeg button").forEach(b => b.classList.toggle("on", b === layoutBtn));
+    if (mode === "three") {
+      state.treeCollapsed = false;
+      if (!state.openedId) state.openedId = 1;
+    } else if (mode === "center") {
+      state.treeCollapsed = false;
+      state.openedId = null;
+      state.returnFromId = null;
+    } else if (mode === "collapsed") {
+      state.treeCollapsed = true;
+      if (!state.openedId) state.openedId = 1;
+    }
+    renderAll();
+    return;
+  }
+
+  // 勾选资料
+  const toggleEl = e.target.closest("[data-toggle-id]");
+  if (toggleEl) {
+    e.stopPropagation();
+    toggleResourceScope(Number(toggleEl.dataset.toggleId));
+    return;
+  }
+
+  // 全选恢复
+  if (e.target.closest("#treeResetBtn") || e.target.closest("#hintSelectAll")) {
+    state.selectedIds = new Set(readyResources().map(r => r.id));
+    renderAll();
+    return;
+  }
+
+  // 点击打开资料
+  const openRow = e.target.closest("[data-open-id]");
+  if (openRow) {
+    const id = Number(openRow.dataset.openId);
+    const res = getResource(id);
+    if (!res || !res.ready) return;
+    state.openedId = id;
+    state.returnFromId = null;
+    state.activeCiteTarget = null;
+    state.activeCiteNum = null;
+    document.querySelectorAll("#layoutSeg button").forEach(b => b.classList.toggle("on", b.dataset.layout === (state.treeCollapsed ? "collapsed" : "three")));
+    renderAll();
+    return;
+  }
+
+  // 点击引用角标 / 依据 chip / 工具命中行
+  const citeEl = e.target.closest("[data-cite]");
+  if (citeEl) {
+    jumpToCitation(Number(citeEl.dataset.cite));
+    return;
+  }
+
+  // 展开/收起工具调用详情
+  if (e.target.closest("[data-toggle-tools]")) {
+    state.toolsExpanded = !state.toolsExpanded;
+    renderChat();
+    lucide.createIcons();
+    return;
+  }
+
+  // 返回上一份资料
+  if (e.target.closest("#jumpReturnBtn")) {
+    state.openedId = state.returnFromId;
+    state.returnFromId = null;
+    state.activeCiteTarget = null;
+    state.activeCiteNum = null;
+    renderAll();
+    return;
+  }
+  if (e.target.closest("#dismissJumpBar")) {
+    state.returnFromId = null;
+    renderStage();
+    lucide.createIcons();
+    return;
+  }
+
+  // 关闭阅读区
+  if (e.target.closest("#closeStageBtn")) {
+    state.openedId = null;
+    state.returnFromId = null;
+    document.querySelectorAll("#layoutSeg button").forEach(b => b.classList.toggle("on", b.dataset.layout === "center"));
+    renderAll();
+    return;
+  }
+
+  // 折叠目录
+  if (e.target.closest("#toggleTreeBtn")) {
+    state.treeCollapsed = !state.treeCollapsed;
+    renderAll();
+    return;
+  }
+
+  // 范围胶囊浮层开关
+  const scopePop = document.getElementById("scopePopover");
+  if (e.target.closest("#scopePill")) {
+    scopePop.classList.toggle("open");
+    return;
+  }
+  if (e.target.closest("#popoverToggleAll")) {
+    const ready = readyResources();
+    state.selectedIds = state.selectedIds.size === ready.length ? new Set() : new Set(ready.map(r => r.id));
+    renderAll();
+    scopePop.classList.add("open");
+    return;
+  }
+  if (!e.target.closest("#scopePopover")) {
+    scopePop.classList.remove("open");
+  }
+
+  // 正在看胶囊：关闭 / 恢复
+  if (e.target.closest("#toggleReadingBtn")) {
+    e.stopPropagation();
+    state.includeReading = false;
+    renderComposer();
+    lucide.createIcons();
+    return;
+  }
+  if (e.target.closest("#readingPill") && !state.includeReading) {
+    state.includeReading = true;
+    renderComposer();
+    lucide.createIcons();
+    return;
+  }
+
+  // 清除划词引用 / 快捷追问
+  if (e.target.closest("#clearQuoteBtn")) {
+    state.quote = null;
+    renderComposer();
+    lucide.createIcons();
+    return;
+  }
+  const quickAsk = e.target.closest("[data-quick-ask]");
+  if (quickAsk) {
+    const input = document.getElementById("chatInput");
+    input.value = quickAsk.dataset.quickAsk;
+    input.focus();
+    return;
+  }
+
+  // 模拟划词问 AI
+  if (e.target.closest("#demoQuoteBtn")) {
+    if (!state.openedId) state.openedId = 1;
+    const res = getResource(state.openedId);
+    const snippet = res.kind === "video" ? res.segments[1].text : res.paragraphs[0].text;
+    const loc = res.kind === "video" ? res.segments[1].ts : res.paragraphs[0].lines;
+    state.quote = { source: res.name, loc, text: snippet };
+    renderAll();
+    document.getElementById("chatInput").focus();
+    return;
+  }
+
+  // 发送消息
+  if (e.target.closest("#sendBtn")) {
+    sendCurrentMessage();
+    return;
+  }
+
+  // 隐藏划词浮条
+  if (!e.target.closest("#selToolbar")) {
+    document.getElementById("selToolbar").classList.remove("show");
+  }
+});
+
+// 真实划词监听（中栏阅读区）
+let pendingSelection = null;
+document.getElementById("stageBody").addEventListener("mouseup", () => {
+  const sel = window.getSelection();
+  const text = sel ? sel.toString().trim() : "";
+  const bar = document.getElementById("selToolbar");
+  if (!text || text.length < 4 || !state.openedId) {
+    bar.classList.remove("show");
+    pendingSelection = null;
+    return;
+  }
+  const range = sel.getRangeAt(0);
+  const rect = range.getBoundingClientRect();
+  const para = range.commonAncestorContainer.nodeType === 1
+    ? range.commonAncestorContainer.closest("[data-para-loc]")
+    : range.commonAncestorContainer.parentElement?.closest("[data-para-loc]");
+  const res = getResource(state.openedId);
+  pendingSelection = {
+    source: res.name,
+    loc: para?.dataset.paraLoc || res.section || "选段",
+    text: text.slice(0, 180)
+  };
+  bar.style.left = `${Math.max(16, Math.min(window.innerWidth - 200, rect.left + rect.width / 2 - 84))}px`;
+  bar.style.top = `${Math.max(54, rect.top - 44)}px`;
+  bar.classList.add("show");
+});
+
+document.getElementById("selAskBtn").addEventListener("click", () => {
+  if (!pendingSelection) return;
+  state.quote = pendingSelection;
+  document.getElementById("selToolbar").classList.remove("show");
+  window.getSelection()?.removeAllRanges();
+  renderComposer();
+  lucide.createIcons();
+  document.getElementById("chatInput").focus();
+});
+
+document.getElementById("selNoteBtn").addEventListener("click", () => {
+  document.getElementById("selToolbar").classList.remove("show");
+  window.getSelection()?.removeAllRanges();
+});
+
+// 悬停引用角标显示预览浮层
+const pop = document.getElementById("citePopover");
+document.addEventListener("mouseover", e => {
+  const btn = e.target.closest(".cite-btn[data-cite]");
+  if (!btn) return;
+  const c = CITATIONS[Number(btn.dataset.cite)];
+  if (!c) return;
+  const r = getResource(c.resourceId);
+  document.getElementById("cpTitle").textContent = r.name;
+  document.getElementById("cpLoc").textContent = c.loc;
+  document.getElementById("cpExcerpt").textContent = c.excerpt;
+  const rect = btn.getBoundingClientRect();
+  pop.style.left = `${Math.max(16, Math.min(window.innerWidth - 320, rect.left - 120))}px`;
+  pop.style.top = `${Math.max(52, rect.top - 114)}px`;
+  pop.classList.add("show");
+});
+document.addEventListener("mouseout", e => {
+  if (e.target.closest(".cite-btn[data-cite]")) pop.classList.remove("show");
+});
+
+document.getElementById("chatInput").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendCurrentMessage();
+  }
+});
+
+renderAll();
+</script>
+</body>
+</html>
