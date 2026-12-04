@@ -6,6 +6,7 @@ import { randomUUID, createHash } from "node:crypto";
 import Database from "better-sqlite3";
 import * as Y from "yjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resolveLibraryResourcePath } from "@tau/shared/resource-path";
 import {
   createNodeDocument,
   DocumentHistoryStore,
@@ -109,6 +110,65 @@ afterEach(async () => {
 });
 
 describe("旧共享资源的按库引用闭包与保全", () => {
+  it("历史工具结果与状态表中的文件指纹不阻断扫描，真实附件仍进入迁移清单", async () => {
+    // PDF 工具结果曾把路径、大小和修改时间拼成指纹，历史对话扫描将它误认成附件。
+    const pdf = path.join(a.root, "remote-resources", "document.pdf");
+    const fingerprint = `${pdf}:17:123456`;
+    await resource("remote-resources/document.pdf", "pdf attachment");
+    await resource("resources/attachment.png", "image attachment");
+    await resource(
+      "sessions/甲/session.jsonl",
+      JSON.stringify({
+        type: "message",
+        message: {
+          role: "toolResult",
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                filePath: pdf,
+                indexStatus: { fingerprint },
+                attachment: { url: "~/.editor/resources/attachment.png" },
+              }),
+            },
+          ],
+        },
+      })
+    );
+    const db = new Database(path.join(source, a.name));
+    try {
+      db.exec("CREATE TABLE resource_metadata (fingerprint TEXT, file_path TEXT)");
+      db.prepare("INSERT INTO resource_metadata VALUES (?, ?)").run(fingerprint, pdf);
+    } finally {
+      db.close();
+    }
+
+    const inventory = await collectLegacyLibraryInventory(a);
+    expect(inventory.missing).toEqual([]);
+    expect(inventory.tree.files.map(file => file.relative.replaceAll("\\", "/"))).toEqual(
+      expect.arrayContaining(["remote-resources/document.pdf", "resources/attachment.png"])
+    );
+  });
+
+  it.each(["~/.editor/resources/../data.db", "~/.editor/resources/document.pdf:17:123456"])(
+    "文件指纹旁的明确资源引用仍执行路径校验：%s",
+    reference => {
+      const references = new LibraryResourceReferences();
+      references.add({
+        indexStatus: { fingerprint: "/library/document.pdf:17:123456" },
+        attachment: { url: reference },
+      });
+      expect(references.values).toContain(reference);
+      expect(() =>
+        resolveLibraryResourcePath(reference, {
+          directory: a.root,
+          home: os.homedir(),
+          locationId: a.locationId,
+        })
+      ).toThrow();
+    }
+  );
+
   it("正文中的地址示例不整段入选，纯URL、明确引用与带空格的本地附件仍保留", () => {
     const references = new LibraryResourceReferences();
     const prose = "http://external.test 向 http://another.test 发起请求";

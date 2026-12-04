@@ -68,7 +68,12 @@ export class LibraryResourceReferences {
       } else if (Array.isArray(item)) {
         for (const value of item) pending.push(value);
       } else if (item && typeof item === "object" && !(item instanceof Uint8Array))
-        for (const value of Object.values(item)) pending.push(value);
+        for (const [key, value] of Object.entries(item)) {
+          // 文件索引指纹包含大小和修改时间，不是可读取的资源地址。
+          if (key === "fingerprint" && typeof value === "string" && /:\d+:-?\d+$/.test(value))
+            continue;
+          pending.push(value);
+        }
     }
   }
 
@@ -182,11 +187,10 @@ export function scanSqliteResourceReferences(
     ).map(row => row.name)
   );
   for (const table of tables) {
-    for (const row of db
-      .prepare(`SELECT * FROM ${quoted(table)}`)
-      .raw()
-      .iterate() as Iterable<unknown[]>)
-      for (const value of row) if (typeof value === "string") references.add(value);
+    for (const row of db.prepare(`SELECT * FROM ${quoted(table)}`).iterate() as Iterable<
+      Record<string, unknown>
+    >)
+      references.add(row);
   }
   if (tables.has("video_notes"))
     for (const row of db.prepare("SELECT meta_info FROM video_notes").iterate() as Iterable<{
