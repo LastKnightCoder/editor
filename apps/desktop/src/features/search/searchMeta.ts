@@ -43,7 +43,7 @@ import type { ContentIndexType, IndexType } from "@/types";
 import { CATALOG_SEARCH_TYPES, type CatalogSearchType } from "@/types/search";
 import type { PluginHost } from "@tau/plugins/host";
 
-export type PaletteSearchType = IndexType | CatalogSearchType | "document-task";
+export type PaletteSearchType = IndexType | CatalogSearchType | "document-task" | "database-row";
 
 /** 内容实体类型 → 面板呈现（标签/类型色/图标）与跳转目标模块 */
 export const CONTENT_TYPES: Record<
@@ -186,6 +186,14 @@ export const CONTENT_TYPES: Record<
     tag: "bg-tag-4-soft text-tag-4",
     icon: Table,
   },
+  "database-row": {
+    get label() {
+      return searchTranslator.t("type.database-row");
+    },
+    navKey: "databases",
+    tag: "bg-tag-4-soft text-tag-4",
+    icon: Table,
+  },
   flashcard: {
     get label() {
       return searchTranslator.t("type.flashcard");
@@ -222,6 +230,7 @@ export const SCOPE_ORDER: PaletteScope[] = [
 export function scopeTypes(scope: PaletteScope): PaletteSearchType[] {
   if (scope === "cmd") return [];
   if (scope === "todo") return ["todo", "document-task"];
+  if (scope === "database") return ["database", "database-row"];
   return scope === "material" ? [...MATERIAL_KINDS] : [scope];
 }
 
@@ -229,6 +238,7 @@ export function scopeTypes(scope: PaletteScope): PaletteSearchType[] {
 export function scopeOfType(type: PaletteSearchType): PaletteScope | null {
   if (type === "plugin-entity") return null;
   if (type === "document-task") return "todo";
+  if (type === "database-row") return "database";
   return isMaterialKind(type) ? "material" : type;
 }
 

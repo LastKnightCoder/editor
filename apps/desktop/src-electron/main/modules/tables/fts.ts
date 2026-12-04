@@ -24,6 +24,7 @@ import {
   MainContentAdapterContext,
 } from "../search-core/main-content-adapter";
 import { runSearchPipeline } from "../search-core/pipeline";
+import { searchDataTableRows } from "../data-table-fts";
 import type { SqliteRow } from "../../types/table";
 
 const jieba = Jieba.withDict(dict);
@@ -106,6 +107,11 @@ class FTSTable {
         indexDb: Database.Database,
         type?: IndexType
       ) => this.getAllFTSResults(mainDb, indexDb, type),
+      "data-table:search-rows": (
+        mainDb: Database.Database,
+        indexDb: Database.Database,
+        params: { keyword: string; limit?: number }
+      ) => searchDataTableRows(mainDb, indexDb, params),
     };
   }
 

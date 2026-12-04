@@ -11,7 +11,7 @@ import type { Translator } from "@tau/i18n";
 import { useSearchI18n, searchTranslator, type SearchMessageKey } from "./i18n";
 import { desktopLocaleSource } from "@/app/i18n/runtime";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { searchHybridContent } from "@/commands/fts";
+import { searchDataTableRows, searchHybridContent } from "@/commands/fts";
 import { searchCatalog } from "@/commands/entity";
 import { taskAssistantRequest } from "@/commands/task-assistant";
 import { useDatabaseCommands } from "@/hooks/useDatabaseCommands";
@@ -25,10 +25,15 @@ import type { IndexType, SearchResult } from "@/types";
 import {
   CATALOG_SEARCH_TYPES,
   type CatalogSearchResult,
+  type DatabaseRowSearchResult,
   type DocumentTaskSearchResult,
 } from "@/types/search";
 
-export type PaletteSearchResult = SearchResult | CatalogSearchResult | DocumentTaskSearchResult;
+export type PaletteSearchResult =
+  | SearchResult
+  | CatalogSearchResult
+  | DocumentTaskSearchResult
+  | DatabaseRowSearchResult;
 interface SearchBatch {
   items: PaletteSearchResult[];
   warnings: string[];
@@ -36,7 +41,7 @@ interface SearchBatch {
 }
 
 export interface SearchFailure {
-  source: "content" | "catalog" | "document-task";
+  source: "content" | "catalog" | "document-task" | "database-row";
   reason: string | null;
 }
 class SearchFailureError extends Error {
@@ -62,7 +67,12 @@ export function searchErrorText(error: unknown): string {
 }
 
 const RESULT_LIMIT = 24;
-const SEARCH_COMMANDS = { searchHybridContent, searchCatalog, taskAssistantRequest };
+const SEARCH_COMMANDS = {
+  searchHybridContent,
+  searchDataTableRows,
+  searchCatalog,
+  taskAssistantRequest,
+};
 
 export function useSearchContent(query: string, types?: PaletteSearchType[], enabled = true) {
   const { t } = useSearchI18n();
@@ -75,7 +85,8 @@ export function useSearchContent(query: string, types?: PaletteSearchType[], ena
     ),
     queryFn: async (): Promise<SearchBatch> => {
       const contentTypes = types?.filter(
-        (type): type is IndexType => type !== "document-task" && !isCatalogSearchType(type)
+        (type): type is IndexType =>
+          type !== "document-task" && type !== "database-row" && !isCatalogSearchType(type)
       );
       const catalogTypes = types?.filter(isCatalogSearchType);
       const requests: Array<{ source: SearchFailure["source"]; promise: Promise<SearchBatch> }> =
@@ -142,6 +153,14 @@ export function useSearchContent(query: string, types?: PaletteSearchType[], ena
               ),
               warnings: response.warnings,
             })),
+        });
+      }
+      if (!types || types.includes("database-row")) {
+        requests.push({
+          source: "database-row",
+          promise: commands
+            .searchDataTableRows({ keyword: query, limit: RESULT_LIMIT })
+            .then(items => ({ items, warnings: [] })),
         });
       }
       const settled = await Promise.allSettled(requests.map(request => request.promise));

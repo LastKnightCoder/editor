@@ -1,14 +1,39 @@
 import { searchTranslator } from "./i18n";
 import type { Navigator } from "@/page/PageProvider";
-import type { CatalogSearchResult, DocumentTaskSearchResult } from "@/types/search";
+import type {
+  CatalogSearchResult,
+  DatabaseRowSearchResult,
+  DocumentTaskSearchResult,
+} from "@/types/search";
 import { openEntity } from "@/services/open-content";
 import { getChatDatabase } from "@/services/chatDatabase";
+import { getDatabaseConnection } from "@/services/command-context";
+import useSettingStore from "@/stores/useSettingStore";
+import { queueRowOpenIntent } from "@/features/shared/database/rowOpenIntent";
+
+function queueRowOpen(tableId: number, rowId: string) {
+  const databaseName = useSettingStore.getState().setting.database.active;
+  const connectionId = getDatabaseConnection(databaseName)?.connectionId ?? "";
+  queueRowOpenIntent(`${databaseName}:${connectionId}`, tableId, rowId);
+}
 
 export async function openSearchResult(
-  result: CatalogSearchResult | DocumentTaskSearchResult,
+  result: CatalogSearchResult | DocumentTaskSearchResult | DatabaseRowSearchResult,
   navigator: Pick<Navigator, "push">
 ) {
   switch (result.type) {
+    case "database-row": {
+      const { owner } = result;
+      if (owner.kind === "database") {
+        queueRowOpen(result.tableId, result.rowId);
+        return navigator.push("database-detail", { id: owner.databaseItemId });
+      }
+      if (owner.kind === "project-table") {
+        queueRowOpen(result.tableId, result.rowId);
+        return navigator.push("project-detail", { id: owner.projectId, itemId: owner.itemId });
+      }
+      return openEntity(owner.ref);
+    }
     case "document-task":
       return openEntity(result.sourceRef, { at: { taskId: result.taskId } });
     case "todo":

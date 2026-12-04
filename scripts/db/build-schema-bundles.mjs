@@ -42,6 +42,7 @@ const indexSegments = [
   "index/70_content_sections.sql",
   "index/80_doc_tasks.sql",
   "index/90_data_table_entity_refs.sql",
+  "index/95_data_table_rows_fts.sql",
 ];
 
 function readSegment(relativePath) {

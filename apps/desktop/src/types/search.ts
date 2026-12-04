@@ -39,6 +39,25 @@ export interface DocumentTaskSearchResult {
   taskId: string;
 }
 
+export type DatabaseRowOwner =
+  | { kind: "database"; databaseItemId: number }
+  | { kind: "project-table"; projectId: number; itemId: number }
+  | { kind: "entity"; ref: EntityRef };
+
+export interface DatabaseRowSearchResult {
+  type: "database-row";
+  /** 稳定键：`${tableId}:${rowId}` */
+  id: string;
+  tableId: number;
+  rowId: string;
+  title: string;
+  snippet: string;
+  /** 所属数据库名、项目表格名或文档标题 */
+  meta: string;
+  updateTime: number;
+  owner: DatabaseRowOwner;
+}
+
 /** 我的思考：卡片、文章、项目文档、日记 */
 export type ContentIndexType = "card" | "article" | "project-item" | "diary-moment";
 /** 主库向量 / 全文索引的类型：正文实体 + 外部材料（摘录、PDF 标注、剪藏，KL-037）+ 插件自建内容 */

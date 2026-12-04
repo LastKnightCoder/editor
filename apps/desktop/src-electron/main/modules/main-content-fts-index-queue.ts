@@ -3,6 +3,7 @@ import type Database from "better-sqlite3";
 import { Module } from "../types/module";
 import databaseModule, { DatabaseConnectReason } from "./database";
 import { onContentWritten } from "./content-events";
+import { onDataTableRefChanged } from "./data-table-events";
 import EntitySearchTable from "./tables/entity-search";
 import CardTable from "./tables/card";
 import ArticleTable from "./tables/article";
@@ -16,6 +17,20 @@ import ContentTable from "./tables/content";
 import { MAIN_CHUNK_VERSION, type ContentSection } from "@/entity/sections";
 import type { IndexType } from "@/types";
 import { yieldEvery, yieldToEventLoop } from "../utils/event-loop-yield";
+import {
+  findDataTablesByDetailContentIds,
+  reconcileDataTableRowsFts,
+  reindexDataTableRowsFts,
+} from "./data-table-fts";
+import { DATA_TABLE_REF_EVENTS } from "./entity-context/write-events";
+
+const DATA_TABLE_FTS_WRITE_EVENTS: ReadonlySet<string> = new Set([
+  ...DATA_TABLE_REF_EVENTS,
+  "database-item:update",
+  "project:update",
+  "delete-project",
+  "delete-project-item",
+]);
 
 interface MainContentFtsIndexTask {
   id: number;
@@ -102,11 +117,14 @@ class MainContentFtsIndexQueue implements Module {
     string,
     { contentIds: Set<number>; timer: NodeJS.Timeout | undefined; since: number }
   >();
+  private readonly pendingDataTableTimers = new Map<string, NodeJS.Timeout>();
 
   async init() {
     databaseModule.onDatabaseConnected((dbName, reason) => {
       const generation = ++this.generation;
       this.pendingWrites.delete(dbName);
+      clearTimeout(this.pendingDataTableTimers.get(dbName));
+      this.pendingDataTableTimers.delete(dbName);
       this.enqueue(() => this.runReconcile(generation, dbName, reason)).catch(error => {
         log.error("[MainContentFtsIndexQueue] Reconcile failed:", error);
       });
@@ -114,7 +132,43 @@ class MainContentFtsIndexQueue implements Module {
     onContentWritten(event => {
       if (event.action !== "delete") this.scheduleWrite(event.dbName, event.contentId);
     });
+    onDataTableRefChanged(({ dbName }) => this.scheduleDataTables(dbName));
+    databaseModule.onDatabaseWrite?.((dbName, eventName) => {
+      if (DATA_TABLE_FTS_WRITE_EVENTS.has(eventName)) this.scheduleDataTables(dbName);
+    });
     log.info("[MainContentFtsIndexQueue] Module initialized");
+  }
+
+  private scheduleDataTables(dbName: string) {
+    clearTimeout(this.pendingDataTableTimers.get(dbName));
+    this.pendingDataTableTimers.set(
+      dbName,
+      setTimeout(() => {
+        this.pendingDataTableTimers.delete(dbName);
+        if (!databaseModule.getIndexDatabase(dbName)) return;
+        const generation = this.generation;
+        this.enqueue(() => this.runDataTableReconcile(generation, dbName)).catch(error => {
+          log.error("[MainContentFtsIndexQueue] DataTable FTS reconcile failed:", error);
+        });
+      }, MainContentFtsIndexQueue.WRITE_DEBOUNCE_MS)
+    );
+  }
+
+  private async runDataTableReconcile(generation: number, dbName: string) {
+    if (this.isStale(generation)) return;
+    const mainDb = databaseModule.getDatabase(dbName);
+    const indexDb = databaseModule.getIndexDatabase(dbName);
+    if (!mainDb || !indexDb) return;
+    const result = await reconcileDataTableRowsFts(
+      mainDb,
+      indexDb,
+      () => this.isStale(generation) || databaseModule.getDatabase(dbName) !== mainDb
+    );
+    if (result.processed > 0) {
+      log.debug(
+        `[MainContentFtsIndexQueue] DataTable FTS reconciled: db=${dbName}, tables=${result.processed}, rows=${result.indexedRows}, aborted=${result.aborted}`
+      );
+    }
   }
 
   private scheduleWrite(dbName: string, contentId: number) {
@@ -163,6 +217,10 @@ class MainContentFtsIndexQueue implements Module {
         else log.warn(`[MainContentFtsIndexQueue] Index failed: type=${task.type}, id=${task.id}`);
         await yieldToEventLoop();
       }
+    }
+    const affectedTables = findDataTablesByDetailContentIds(mainDb, contentIds);
+    if (affectedTables.length && !this.isStale(generation)) {
+      reindexDataTableRowsFts(mainDb, indexDb, affectedTables);
     }
     log.debug(`[MainContentFtsIndexQueue] Incremental done: db=${dbName}, indexed=${indexed}`);
   }
@@ -280,12 +338,22 @@ class MainContentFtsIndexQueue implements Module {
         });
       }
 
-      if (!failed)
+      if (!failed) {
+        const dtResult = await reconcileDataTableRowsFts(
+          mainDb,
+          indexDb,
+          () => this.isStale(generation) || databaseModule.getDatabase(dbName) !== mainDb
+        );
+        if (dtResult.aborted) {
+          databaseModule.setIndexRebuildState(dbName, "pending", "fts");
+          return;
+        }
         indexDb
           .prepare(
             "INSERT OR REPLACE INTO index_meta (key, value, updated_at) VALUES ('main_fts_chunk_version', ?, ?)"
           )
           .run(String(MAIN_CHUNK_VERSION), Date.now());
+      }
       databaseModule.setIndexRebuildState(dbName, failed ? "pending" : "ready", "fts");
       log.info(
         `[MainContentFtsIndexQueue] Reconcile done: db=${dbName}, reason=${reason}, generation=${generation}, queued=${tasks.length}, indexed=${indexed}, removed=${removed}`

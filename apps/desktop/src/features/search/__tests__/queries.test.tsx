@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { searchCatalog } from "@/commands/entity";
-import { searchHybridContent } from "@/commands/fts";
+import { searchDataTableRows, searchHybridContent } from "@/commands/fts";
 import useSettingStore from "@/stores/useSettingStore";
 import { useSearchContent } from "../queries";
 import type { PaletteSearchType } from "../searchMeta";
@@ -14,7 +14,7 @@ import { taskAssistantRequest } from "@/commands/task-assistant";
 
 vi.mock("@/commands/entity", () => ({ searchCatalog: vi.fn() }));
 vi.mock("@/commands/task-assistant", () => ({ taskAssistantRequest: vi.fn() }));
-vi.mock("@/commands/fts", () => ({ searchHybridContent: vi.fn() }));
+vi.mock("@/commands/fts", () => ({ searchHybridContent: vi.fn(), searchDataTableRows: vi.fn() }));
 vi.mock("@/utils/embedding-model-info", () => ({
   resolveEmbeddingModelInfoFromSetting: () => undefined,
 }));
@@ -70,6 +70,7 @@ beforeEach(() => {
   vi.mocked(taskAssistantRequest).mockReset().mockResolvedValue({ items: [], warnings: [] });
   vi.mocked(searchCatalog).mockReset().mockResolvedValue([task]);
   vi.mocked(searchHybridContent).mockReset().mockResolvedValue([article]);
+  vi.mocked(searchDataTableRows).mockReset().mockResolvedValue([]);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   container = document.createElement("div");
   root = createRoot(container);
